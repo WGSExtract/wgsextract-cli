@@ -6,11 +6,10 @@ from wgsextract_cli.api._clair3_onnx import VcfClair3OnnxParams
 from wgsextract_cli.api.vcf_specs.compare import VcfCompareParams
 from wgsextract_cli.api.vcf_specs.files import (
     VcfCompressParams,
+    VcfConvertParams,
     VcfExportParams,
     VcfFilterParams,
-    VcfGvcfToVcfParams,
     VcfIndexParams,
-    VcfInfoParams,
     VcfMergeParams,
     VcfRepairParams,
     VcfSortParams,
@@ -26,15 +25,14 @@ cmd_clair3_onnx = command_handler(
 )
 cmd_filter = command_handler("wgsextract_cli.commands.vcf.filter_trio", "cmd_filter")
 cmd_compare = command_handler("wgsextract_cli.commands.vcf.compare", "cmd_compare")
-cmd_info = command_handler("wgsextract_cli.commands.vcf.info", "cmd_vcf_info")
 cmd_index = command_handler("wgsextract_cli.commands.vcf.index_files", "cmd_vcf_index")
 cmd_unindex = command_handler(
     "wgsextract_cli.commands.vcf.index_files", "cmd_vcf_unindex"
 )
 cmd_bgzf = command_handler("wgsextract_cli.commands.vcf.index_files", "cmd_vcf_bgzf")
 cmd_sort = command_handler("wgsextract_cli.commands.vcf.index_files", "cmd_vcf_sort")
-cmd_gvcf_to_vcf = command_handler(
-    "wgsextract_cli.commands.vcf.index_files", "cmd_gvcf_to_vcf"
+cmd_convert = command_handler(
+    "wgsextract_cli.commands.vcf.index_files", "cmd_vcf_convert"
 )
 cmd_merge = command_handler("wgsextract_cli.commands.vcf.merge", "cmd_vcf_merge")
 cmd_repair = command_handler("wgsextract_cli.commands.vcf.repair", "cmd_repair")
@@ -88,11 +86,6 @@ def register(
     )
     for help_text, cls, func in (
         (
-            "Summarize a VCF, gVCF or BCF: build, samples, format and record counts.",
-            VcfInfoParams,
-            cmd_info,
-        ),
-        (
             "Index a bgzipped VCF (.tbi) or a BCF (.csi) in place.",
             VcfIndexParams,
             cmd_index,
@@ -113,9 +106,9 @@ def register(
             cmd_sort,
         ),
         (
-            "Convert gVCF variant calls to VCF.",
-            VcfGvcfToVcfParams,
-            cmd_gvcf_to_vcf,
+            "Convert a gVCF's variant calls to VCF (--to vcf).",
+            VcfConvertParams,
+            cmd_convert,
         ),
         (
             "Merge one sample's VCFs into one.",

@@ -7,7 +7,7 @@ For every command and its outputs, use the generated [command reference](https:/
 
 `wgsextract --help` orders core commands by workflow:
 `info` → `microarray` / `lineage` → `extract` → `reads realign` / `reads align` →
-`vcf` → `vep` → `report`. Setup (`ref`, `deps`, `example-genome`, `config`)
+`vcf` → `vep` → `report`. Setup (`ref`, `deps`, `library examples`, `config`)
 follows; advanced commands (optional or hard-to-install tools, format repair,
 benchmarks) are listed by name. The command reference starts from what you
 have: BAM/CRAM, FASTQ, VCF or a raw-data file.
@@ -83,14 +83,14 @@ Use `--outdir`, configured `outdir`, or the `--genome` folder; see
 [configuration](https://wgse.bio/wgsextract-cli/configuration.html) for the default `WGSEv6/` output folder.
 Detected sample sex, platform, build and depth are fingerprint-bound facts in
 [`wgsextract.sample.toml`](sample-workspace.md), reused rather than redetected.
-Correct them with, for example, `wgsextract sample set --genome ID --sex Female`.
+Correct them with, for example, `wgsextract library facts set --genome ID --sex Female`.
 
-Long workflows (`reads realign`, `call small --caller deepvariant`, `analyze comprehensive`) keep
+Long workflows (`reads realign`, `call small --caller deepvariant`, `workflow run`) keep
 verified steps in `.steps.json` journals. Rerunning after a crash, Ctrl-C or
 OOM skips completed steps. `--dry-run` explains the plan, `--force-step STEP`
 reruns that step and later ones, and `--force` reruns all. See [resuming](step-resume.md).
 
-`analyze comprehensive` uses `vcf_input_paths` from config only when you
+`workflow run` uses `vcf_input_paths` from config only when you
 don't select inputs. A configured `input_path` can be used alongside these
 VCFs. With a BAM/CRAM selected via `--input` or `--genome`, it calls variants
 from that alignment unless you supply matching `--vcf-inputs` or use
@@ -104,7 +104,7 @@ significant-variants output.
 If an output using the usual name would overwrite a selected input, use a
 different `--outdir`.
 
-`wgsextract report --genome ID` reads earlier manifests without running tools.
+`wgsextract report make --genome ID` reads earlier manifests without running tools.
 Its local HTML, Markdown, JSON and findings table cover overview/QC, Y/mtDNA,
 pharmacogenomics (including HLA-A/B), ClinVar pathogenic calls in ACMG SF v3.3
 or chosen genes (including recessive carrier/biallelic status), and microarrays.
@@ -140,11 +140,11 @@ workspace setting is given, or the sample workspace's folder name if neither
 setting is present. The chosen identity must match exactly one column,
 including case. If it doesn't, the command lists the available samples
 instead of assuming the first column.
-When `vcf merge` or `analyze comprehensive` takes a multi-sample input, its
+When `vcf merge` or `workflow run` takes a multi-sample input, its
 resolved sample name must match across inputs; it will not rename another
 person's calls to match.
 
-Site-only readers such as `info gene` and `vcf export` can still describe
+Site-only readers such as `lookup gene` and `vcf export` can still describe
 VCFs without genotypes. Cohort analyses, relationship analysis
 and VCF header inspection still read all samples by design. Site annotation
 keeps all samples unless the output is explicitly a single-person confidence
@@ -164,7 +164,7 @@ progress line and as a `contig` event.
 Persistent logging is off by default. Choose a **new, dedicated** path:
 
 ```sh
-pixi run wgsextract info --input sample.bam --log-file out/run.log
+pixi run wgsextract inspect --input sample.bam --log-file out/run.log
 ```
 
 Or set `log_dir = "~/wgse_logs"` in `config.toml` for unique per-run logs.
@@ -197,7 +197,7 @@ with its `ARD (WES)` depth, not warned about as low coverage. Missing-reference 
 name the library install command when the alignment matches a catalog model;
 no reference is downloaded automatically.
 
-`info calculate-coverage --bins` replaces the normal summary with per-contig
+`qc coverage --bins` replaces the normal summary with per-contig
 counts/fractions at depth **0 / 1–3 / 4–7 / 8+**, also written to
 `<input>_coverage_bins.tsv`. It includes unread contigs; `--region` makes
 fractions describe that interval. One streaming `samtools depth` pass writes
@@ -213,7 +213,7 @@ measured length; without them an `n_counts_unavailable` warning says breadth
 and depth include the N gaps. The printed rows are TSV (CSV with `info --csv`).
 `--with-bins` also runs the normal coverage summary but shows the bin table
 (v4's "Bin Coverage by Sequence Name") in its place, and reuses up-to-date
-whole-file reports, applying the current N counts; `info --detailed` then
+whole-file reports, applying the current N counts; `inspect --detailed` then
 shows that run's breadth. Breadth everywhere is likewise a share of the non-N
 bases. Without `--bins`, summary and cache behaviour are unchanged.
 

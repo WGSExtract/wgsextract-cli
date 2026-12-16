@@ -16,6 +16,7 @@ import math
 import re
 import shutil
 import tempfile
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -30,6 +31,12 @@ from wgsextract_cli.core.pixi_tools import pixi_env_prefix
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
+from wgsextract_cli.core.working_copies import (
+    AccessPattern,
+    slow_source,
+    working_alignment,
+    working_cram_reference,
+)
 
 from ..health.common import Alignment, env_tool, open_alignment
 
@@ -173,22 +180,60 @@ def _estimate(
     """Run VerifyBamID2; returns the estimate, its log and whether its marker
     sanity check had to be disabled (too few markers covered)."""
     output = str(Path(work, aln.stem))
-    args = ["--SVDPrefix", panel, "--Reference", aln.require_reference(),
-            "--BamFile", aln.path, "--Output", output, "--NumThread", aln.threads]  # fmt: skip
-    status, log = _run(command, args, sanity_check=True)
-    relaxed = status != 0 and _INSUFFICIENT in log
-    if relaxed and _covered_markers(log) == 0:
-        # Without the check VerifyBamID2 would still report a FREEMIX, from
-        # no reads at all (an mtDNA-only extract, say).
-        raise WGSExtractError(
-            f"{Path(aln.path).name} has no reads at any of the panel's sites "
-            "(is it a subset without the autosomes?); contamination can't be "
-            "estimated from it."
+    fasta = aln.require_reference()
+    access: AccessPattern = (
+        "concurrent-regions" if int(aln.threads) > 1 else "multi-pass"
+    )
+    disk = [(work, 16 * 1024 * 1024), (aln.outdir, 4 * 1024 * 1024)]
+    with ExitStack() as copies:
+        reads_path = working_alignment(
+            copies,
+            aln.path,
+            access=access,
+            scope_fraction=1.0,
+            disk=disk,
+            indexed=True,
         )
-    if relaxed:
-        # A region subset or low coverage covers too few markers for the
-        # check; the estimate is still made, with a warning.
-        status, log = _run(command, args, sanity_check=False)
+        tool_ref = (
+            working_cram_reference(
+                copies,
+                reads_path,
+                fasta,
+                access=access,
+                scope_fraction=1.0,
+                disk=disk,
+            )
+            or fasta
+        )
+        threads = aln.threads
+        slow_inputs = [
+            Path(candidate).name
+            for candidate in dict.fromkeys((reads_path, tool_ref))
+            if slow_source(candidate)
+        ]
+        if int(threads) > 1 and slow_inputs:
+            logging.info(
+                "Capping VerifyBamID2 threads to 1 while reading directly from "
+                "slow storage (%s) to avoid concurrent disk-head seeks.",
+                ", ".join(slow_inputs),
+            )
+            threads = "1"
+        args = ["--SVDPrefix", panel, "--Reference", tool_ref,
+                "--BamFile", reads_path, "--Output", output, "--NumThread", threads]  # fmt: skip
+        status, log = _run(command, args, sanity_check=True)
+        relaxed = status != 0 and _INSUFFICIENT in log
+        if relaxed and _covered_markers(log) == 0:
+            # Without the check VerifyBamID2 would still report a FREEMIX, from
+            # no reads at all (an mtDNA-only extract, say).
+            raise WGSExtractError(
+                f"{Path(aln.path).name} has no reads at any of the panel's sites "
+                "(is it a subset without the autosomes?); contamination can't be "
+                "estimated from it."
+            )
+        if relaxed:
+            # A region subset or low coverage covers too few markers for the
+            # check; the estimate is still made, with a warning.
+            status, log = _run(command, args, sanity_check=False)
     if status != 0 or not Path(output + ".selfSM").is_file():
         tail = "\n".join(line for line in log.splitlines() if "Process " not in line)
         raise WGSExtractError(

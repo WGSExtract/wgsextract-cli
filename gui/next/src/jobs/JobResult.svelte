@@ -11,6 +11,12 @@
   import StateNotice from "../components/StateNotice.svelte";
   import OnlineOnlyDialog from "../components/OnlineOnlyDialog.svelte";
   import {
+    describeJobActionError,
+    formatJobErrorSummary,
+    formatTechnicalMeta,
+    type JobActionErrorInfo,
+  } from "./action-errors.ts";
+  import {
     active,
     jobMayHaveStarted,
     JobRequestError,
@@ -20,9 +26,9 @@
     type OnlineOnlyApproval,
     type SavedSource,
   } from "./api.ts";
-  import { jobHref, time } from "./format.ts";
+  import { bytes, duration, jobHref, time, transferRate } from "./format.ts";
   import { taskHref } from "../tasks/routes.ts";
-  import { navigate } from "../router.ts";
+  import { currentRoute, navigate } from "../router.ts";
   import JobLog from "./JobLog.svelte";
   import JobCommand from "./JobCommand.svelte";
   import JobFailure from "./JobFailure.svelte";
@@ -40,7 +46,7 @@
   import ResultProvenance from "./ResultProvenance.svelte";
   import StepTimeline from "./StepTimeline.svelte";
   import { resultPerson, resultTitle } from "./result-details.ts";
-  import { recoveryLink, savedRecipeSelector, savedRecipeSlug, toolHref } from "./details.ts";
+  import { numberReported, recoveryLink, savedRecipeSelector, savedRecipeSlug, toolHref } from "./details.ts";
   import type { JobsStore } from "./store.svelte.ts";
   import { inputLabel, jobSubjects, subjectTitle } from "./subjects.ts";
   import { jobsText as text, statusLabel } from "./text.ts";
@@ -112,10 +118,39 @@
   );
   const rerunState = $derived(store.rerunState(id));
   const progress = $derived(job && store.progress(job));
+  const transferSummary = $derived.by(() => {
+    if (job?.status !== "running" || !progress) return "";
+    const stale = store.disconnected || pollError;
+    const parts: string[] = [];
+    if (numberReported(progress.bytes_done)) {
+      parts.push(
+        text.transferred(
+          bytes(progress.bytes_done),
+          numberReported(progress.bytes_total) ? bytes(progress.bytes_total) : undefined
+        )
+      );
+    }
+    if (!stale && numberReported(progress.bytes_per_second) && progress.bytes_per_second > 0) {
+      parts.push(transferRate(progress.bytes_per_second));
+    }
+    if (!stale && numberReported(progress.eta_s)) {
+      parts.push(text.estimate(duration(progress.eta_s), progress.fraction_scope === "job"));
+    }
+    return parts.join(" · ");
+  });
   const copySummary = $derived(
     workingCopyLabels && copyUsageText(workingCopyLabels, progress?.working_copy ?? job?.working_copy)
   );
   const alternatePending = $derived(store.alternateAttempts.has(id));
+  const failedOrInterrupted = $derived(job?.status === "failed" || job?.status === "interrupted");
+  const openLogRequested = $derived.by(() => {
+    void currentRoute();
+    return typeof location !== "undefined" && location.hash === "#log";
+  });
+  const autoOpenLog = $derived(failedOrInterrupted || openLogRequested);
+  const jobErrorSummary = $derived(job ? formatJobErrorSummary(job) : undefined);
+  let logSection = $state<HTMLDivElement>();
+  let scrolledToLogForId = $state<string>();
   let rerunButton = $state<HTMLButtonElement>();
   let reviewButton = $state<HTMLButtonElement>();
   let download = $state<{ id: string; details: Consent; onlineOnly?: OnlineOnlyApproval }>();
@@ -128,9 +163,9 @@
     changed: boolean;
   }>();
   let onlineDialog = $state<HTMLDialogElement>();
-  let rerunError = $state("");
+  let rerunError = $state<JobActionErrorInfo>();
   let reusePending = $state(false);
-  let reuseFailed = $state(false);
+  let reuseError = $state<JobActionErrorInfo>();
   let recovery = $state<ReturnType<typeof recoveryLink>>();
 
   function load(target: string, reset = true) {
@@ -184,6 +219,14 @@
     return () => clearTimeout(timer);
   });
 
+  $effect(() => {
+    if (!openLogRequested || !job || scrolledToLogForId === job.id) return;
+    scrolledToLogForId = job.id;
+    void tick().then(() => {
+      logSection?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    });
+  });
+
   async function reuseSource(event: MouseEvent, href: string) {
     if (
       !job ||
@@ -201,15 +244,20 @@
     if (!signal || signal.aborted || reusePending) return;
     const savedJob = job;
     reusePending = true;
-    reuseFailed = false;
+    reuseError = undefined;
     try {
       const { path } = await api.reuseSource(savedJob.id, source.receipt, signal);
       if (!signal.aborted) {
         onNewExport(savedJob, path, person);
         navigate(href);
       }
-    } catch {
-      if (!signal.aborted) reuseFailed = true;
+    } catch (failure) {
+      if (!signal.aborted) {
+        reuseError = describeJobActionError(failure, {
+          fallback: message("next.ui.jobs.jobResult.couldn-t-reuse-the-saved-input"),
+          preferFallbackTitle: true,
+        });
+      }
     } finally {
       reusePending = false;
     }
@@ -221,7 +269,7 @@
     const reservation = store.reserveRerun(target);
     if (!reservation) return;
     const signal = request?.signal;
-    rerunError = "";
+    rerunError = undefined;
     recovery = undefined;
     onlineOnly = undefined;
     try {
@@ -253,28 +301,49 @@
         return;
       }
       if (jobMayHaveStarted(failure)) reservation.markUncertain();
-      const code = failure instanceof JobRequestError ? failure.code : undefined;
-      recovery = recoveryLink(code);
-      rerunError =
-        code === "path_not_allowed"
-          ? text.pathIssue
-          : code === "job_rerun_original_tool"
-            ? text.downloadResumeHelp
-            : text.actionError;
+      const info = describeJobActionError(failure, { fallback: text.actionError });
+      recovery = recoveryLink(info.code);
+      rerunError = info;
     } finally {
       reservation.release();
-      if (!onlineOnly) await store.refresh();
+      if (!onlineOnly) await store.refresh().catch(() => undefined);
     }
   }
 
   async function allowRerun() {
     if (alternatePending || !store.allowRerun(id)) return;
-    rerunError = "";
+    rerunError = undefined;
     recovery = undefined;
     await tick();
     (reviewButton ?? rerunButton)?.focus();
   }
 </script>
+
+{#snippet rerunErrorDetails()}
+  {#if rerunError}
+    {#if rerunError.detail}<p class="action-error-detail">{rerunError.detail}</p>{/if}
+    {@const technical = formatTechnicalMeta(rerunError)}
+    {#if technical}
+      <details class="action-error-technical">
+        <summary>{message("next.jobs.failure.technical")}</summary>
+        <p><code>{technical}</code></p>
+      </details>
+    {/if}
+  {/if}
+{/snippet}
+
+{#snippet reuseErrorDetails()}
+  {#if reuseError}
+    {#if reuseError.detail}<p class="action-error-detail">{reuseError.detail}</p>{/if}
+    {@const technical = formatTechnicalMeta(reuseError)}
+    {#if technical}
+      <details class="action-error-technical">
+        <summary>{message("next.jobs.failure.technical")}</summary>
+        <p><code>{technical}</code></p>
+      </details>
+    {/if}
+  {/if}
+{/snippet}
 
 {#snippet resultHeading()}
   <header class="heading">
@@ -309,7 +378,17 @@
             {message("next.ui.jobs.jobResult.see-below-which-format-each-file")}
           </p>
         {:else if job.op !== moveOp || remote()}
-          <p>{statusLabel[job.status]}{job.finished ? ` · ${time(job.finished, true)}` : ""}</p>
+          {@const headingTimestamp = [job.finished, job.started, job.created].find((entry) =>
+            Boolean(entry && Number.isFinite(Date.parse(entry)))
+          )}
+          <p>
+            {statusLabel[job.status]}{headingTimestamp ? " · " : ""}{#if headingTimestamp}<time
+                datetime={headingTimestamp}
+              >
+                {time(headingTimestamp, true)}
+              </time>{/if}
+          </p>
+          {#if transferSummary}<p class="job-muted">{transferSummary}</p>{/if}
         {/if}
       {/if}
     </div>
@@ -435,7 +514,19 @@
         {/if}
         {#if job.result && !active(job) && !remote()}<ResultProvenance {id} {api} />{/if}
         {#if job.invocation}{#key id}<JobCommand invocation={job.invocation} />{/key}{/if}
-        {#key id}<JobLog {id} {api} running={active(job)} />{/key}
+        <div id="log" bind:this={logSection}>
+          {#key id}
+            <JobLog
+              {id}
+              {api}
+              running={active(job)}
+              defaultOpen={autoOpenLog}
+              showCommand={autoOpenLog && !job.invocation}
+              command={job.invocation?.command}
+              errorSummary={jobErrorSummary}
+            />
+          {/key}
+        </div>
         {#if job.rerun_of}<p><a href={jobHref(job.rerun_of)}>{text.previousJob}</a></p>{/if}
       </section>
       {#if !active(job) && job.lane !== "download" && job.op !== verifyOp && !remote()}
@@ -466,15 +557,33 @@
               </button>{/if}
           {/if}
         </div>
-        {#if reuseFailed}
+        {#if reuseError}
+          {@const reuseTechnical = formatTechnicalMeta(reuseError)}
           <StateNotice
             kind="failed"
-            title={message("next.ui.jobs.jobResult.couldn-t-reuse-the-saved-input")}
+            title={reuseError.title}
             announce="alert"
+            description={reuseError.detail || reuseTechnical ? reuseErrorDetails : undefined}
           >
-            {#snippet actions()}<a class="job-button" href={taskHref("microarray")}>
+            {#snippet actions()}
+              {#if reuseError?.recoverable === "reload"}
+                <button type="button" class="job-button" onclick={() => window.location.reload()}>
+                  {text.actionReload}
+                </button>
+              {/if}
+              <a class="job-button" href={taskHref("microarray")}>
                 {message("next.ui.jobs.jobResult.choose-an-input")}
-              </a>{/snippet}
+              </a>
+              <button
+                type="button"
+                class="job-button"
+                onclick={() => {
+                  reuseError = undefined;
+                }}
+              >
+                {text.actionDismiss}
+              </button>
+            {/snippet}
           </StateNotice>
         {/if}
         {#if rerunState === "sending"}<p role="status">{text.rerunSending}</p>
@@ -493,11 +602,37 @@
             <a href="/next/jobs">{message("next.ui.jobs.jobResult.jobs")}</a>
             {message("next.ui.jobs.jobResult.before-running-again")}
           </p>
-        {:else if rerunError}
-          <StateNotice kind="failed" title={rerunError} announce="alert">
-            {#snippet actions()}{#if recovery}<a class="job-button" href={recovery.href}>
-                  {recovery.label}
-                </a>{/if}{/snippet}
+        {/if}
+        {#if rerunError && rerunState !== "sending" && rerunState !== "accepted"}
+          {@const rerunTechnical = formatTechnicalMeta(rerunError)}
+          <StateNotice
+            kind="failed"
+            title={rerunError.title}
+            announce="alert"
+            description={rerunError.detail || rerunTechnical ? rerunErrorDetails : undefined}
+          >
+            {#snippet actions()}
+              {#if rerunError?.recoverable === "reload"}
+                <button type="button" class="job-button" onclick={() => window.location.reload()}>
+                  {text.actionReload}
+                </button>
+              {/if}
+              {#if recovery}
+                <a class="job-button" href={recovery.href}>{recovery.label}</a>
+              {:else if rerunError?.recoverable === "settings"}
+                <a class="job-button" href="/next/settings">{text.openSettings}</a>
+              {/if}
+              <button
+                type="button"
+                class="job-button"
+                onclick={() => {
+                  rerunError = undefined;
+                  recovery = undefined;
+                }}
+              >
+                {text.actionDismiss}
+              </button>
+            {/snippet}
           </StateNotice>
         {/if}
       {/if}
@@ -551,5 +686,19 @@
   }
   .result-footer {
     margin-block-start: 14px;
+  }
+  .action-error-detail {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .action-error-technical {
+    margin-top: 4px;
+  }
+  .action-error-technical summary {
+    cursor: pointer;
+    width: fit-content;
+  }
+  .action-error-technical p {
+    margin: 4px 0 0;
   }
 </style>

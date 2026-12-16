@@ -5,10 +5,13 @@
   import StateSpinner from "../components/StateSpinner.svelte";
   import Status from "../components/Status.svelte";
   import TableControls from "../components/TableControls.svelte";
+  import UseTypeNotice from "../components/UseTypeNotice.svelte";
   import { nextTableSort, type SortOption, type TableSort } from "../components/table-sort.ts";
-  import { activeLocale, formatNumber } from "../locale.ts";
+  import { desktopLocation } from "../desktop-location.ts";
+  import { activeLocale, formatNumber, message } from "../locale.ts";
   import ExternalLink from "../routes/learn/ExternalLink.svelte";
   import { text } from "../strings.ts";
+  import { disallowedUse, resolveUseTypeState } from "../use-type.ts";
   import {
     cachedToolsInventory,
     checkToolInventory,
@@ -62,6 +65,10 @@
   const cliVersion = $derived(inventory?.status === "ok" ? inventory.cliVersion : undefined);
   const optional = $derived(inventoryGroups(listed));
   const target = $derived(listed.find(({ name }) => name === requested));
+  const { installed, useType } = desktopLocation();
+  const currentUseType = $derived(
+    installed || !settings ? useType() : resolveUseTypeState({ installed: true, settings })
+  );
   const canDownload = $derived(installAllowed(settings?.network));
   let filter = $state<ToolFilter>("all");
   let query = $state("");
@@ -137,7 +144,14 @@
   });
 
   async function changeTool(tool: Tool, action: "install" | "remove") {
-    if (!settings || active || checking || (action === "install" && (!canDownload || !downloadSource(tool)))) return;
+    if (
+      !settings ||
+      active ||
+      checking ||
+      (action === "install" && (!canDownload || !downloadSource(tool) || disallowedUse(tool.name, currentUseType)))
+    ) {
+      return;
+    }
     const request = (active = new AbortController());
     running = { tool, action };
     status = t.installRunning;
@@ -235,12 +249,14 @@
   <SetupLog {log} />
   {#if inventory?.status === "ok"}
     {#snippet action(tool: Tool, kind: "install" | "remove", focused = false, members?: string[])}
+      {@const restriction = disallowedUse(tool.name, currentUseType, activeLocale())}
       <ToolAction
         {tool}
         action={kind}
         {focused}
         {members}
         {canDownload}
+        {restriction}
         busy={checking || !!active || !settings}
         working={running?.tool.name === tool.name && running.action === kind}
         cancel={() => active?.abort()}
@@ -249,6 +265,7 @@
     {/snippet}
     {#snippet row(tool: Tool, install?: Tool, remove?: Tool, managedByGroup = false, members?: string[])}
       {@const focused = tool.name === requested}
+      {@const restriction = disallowedUse(tool.name, currentUseType, activeLocale())}
       {@const showUpdate = tool.group === "mandatory" && (tool.status === "missing" || tool.status === "blocked")}
       {@const showCheck = !install && !remove && !showUpdate && !managedByGroup && tool.status !== "unavailable"}
       {@const hasAction = Boolean(install || remove || showUpdate || showCheck)}
@@ -256,8 +273,12 @@
         <th scope="row" aria-label={tool.name}>
           <div class="inventory-row-title">
             <span>{tool.name}</span>
+            {#if restriction?.status === "disallowed"}
+              <span class="tag" data-kind="plain">{message("next.policy.unavailableTag")}</span>
+            {/if}
           </div>
           {#if focused}<small class="requested-label">{t.dependencySetup(tool.name)}</small>{/if}
+          {#if restriction}<UseTypeNotice restrictions={[restriction]} compact />{/if}
           {#if tool.location || tool.note || tool.provenance || (tool.license && !install)}
             <details class="tool-details">
               <summary>{t.toolDiagnostic}</summary>
@@ -352,7 +373,7 @@
                 <SortableHeader column="name" label={t.toolName} {sort} disabled={!!active} onSort={toggleSort} />
                 <SortableHeader column="status" label={t.toolStatus} {sort} disabled={!!active} onSort={toggleSort} />
                 <SortableHeader column="version" label={t.toolVersion} {sort} disabled={!!active} onSort={toggleSort} />
-                <th scope="col">{t.toolActions}</th>
+                <th scope="col" class="actions-col">{t.toolActions}</th>
               </tr>
             </thead>
             {#if sort}
@@ -417,7 +438,7 @@
   {/if}
   {#if docsAllowed}
     <p class="tools-docs-link">
-      <ExternalLink href={`${SITE_BASE_URL}/installation.html`}>{t.installHelp}</ExternalLink>
+      <ExternalLink href={`${SITE_BASE_URL}/install.html`}>{t.installHelp}</ExternalLink>
     </p>
   {/if}
 </div>
@@ -486,16 +507,16 @@
       table-layout: fixed;
     }
     thead :global(th:nth-child(1)) {
-      width: 30%;
+      width: 56%;
     }
     thead :global(th:nth-child(2)) {
-      width: 16%;
+      width: 13%;
     }
     thead :global(th:nth-child(3)) {
-      width: 22%;
+      width: 15%;
     }
     thead :global(th:nth-child(4)) {
-      width: 32%;
+      width: 16%;
     }
     .tool-version {
       white-space: nowrap;

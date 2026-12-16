@@ -31,7 +31,7 @@ def test_1247_batch_recovers_when_dialect_sniffing_fails(tmp_path, contents):
     batch.write_text(contents, encoding="utf-8-sig")
 
     rc, _, stderr = run_cli_in_process(
-        ["analyze", "comprehensive", "--batch", str(batch), "--outdir", str(tmp_path)]
+        ["workflow", "run", "--batch", str(batch), "--outdir", str(tmp_path)]
     )
 
     assert rc == 1
@@ -45,7 +45,7 @@ def test_1247_batch_does_not_report_success_without_any_samples(tmp_path, conten
     batch = tmp_path / "empty.csv"
     batch.write_text(contents, encoding="utf-8")
     rc, _, stderr = run_cli_in_process(
-        ["analyze", "comprehensive", "--batch", str(batch), "--outdir", str(tmp_path)]
+        ["workflow", "run", "--batch", str(batch), "--outdir", str(tmp_path)]
     )
     assert rc == 2
     assert "--batch" in stderr and "sample row" in stderr
@@ -81,7 +81,7 @@ class TestAnalyzeBatch(unittest.TestCase):
         os.makedirs(empty, exist_ok=True)
         batch_file = os.path.join(self.outdir, "empty-batch.csv")
         rc, stdout, stderr = run_cli_in_process(
-            ["analyze", "batch-gen", "--directory", empty, "--output", batch_file]
+            ["workflow", "batch", "--directory", empty, "--output", batch_file]
         )
         self.assertNotEqual(rc, 0)
         self.assertIn("No BAM, CRAM or VCF files found", stdout + stderr)
@@ -91,8 +91,8 @@ class TestAnalyzeBatch(unittest.TestCase):
         """Test generating a batch file from a directory."""
         batch_file = os.path.join(self.outdir, "batch.csv")
         args = [
-            "analyze",
-            "batch-gen",
+            "workflow",
+            "batch",
             "--directory",
             self.scan_dir,
             "--output",
@@ -150,8 +150,8 @@ class TestAnalyzeBatch(unittest.TestCase):
 
         # Run with --skip-calling to avoid needing a full ref
         args = [
-            "analyze",
-            "comprehensive",
+            "workflow",
+            "run",
             "--batch",
             batch_file,
             "--outdir",

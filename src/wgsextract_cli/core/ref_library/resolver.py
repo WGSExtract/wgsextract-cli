@@ -2,6 +2,7 @@ import functools
 import logging
 import os
 import subprocess
+import sys
 from collections.abc import Collection, Iterator
 from contextlib import nullcontext
 from pathlib import Path
@@ -19,9 +20,11 @@ from wgsextract_cli.core.alignment.metadata import (
     vcf_metadata_build_hint,
 )
 from wgsextract_cli.core.builds import (
-    build_from_chr1_length,
+    build_from_contig_lengths,
     build_from_path,
     canonical_build,
+    detect_build,
+    has_contig_build_conflict,
 )
 from wgsextract_cli.core.constants import REF_GENOME_FILENAMES
 from wgsextract_cli.core.folder_scope import is_network_path
@@ -494,6 +497,8 @@ class ReferenceLibrary:
         self._confirmed_input_build: str | None = None
         self._validated_fasta_build: str | None = None
         self._assembly_build: str | None = None
+        self._explicit_fasta: bool = False
+        self._signature_match: bool = False
         self._probe = probe
         self._warn_build_mismatch = probe is None or warn_build_mismatch
         # A buildless VCF's records may change the dispatch build even when
@@ -509,6 +514,7 @@ class ReferenceLibrary:
             self.fasta = None
 
         explicit_fasta = bool(self.fasta)
+        self._explicit_fasta = explicit_fasta
         header_target = input_path or (
             root_path if root_path and Path(root_path).is_file() else None
         )
@@ -541,6 +547,7 @@ class ReferenceLibrary:
         if not self.fasta:
             self.fasta = self._fasta_matching_signature(effective_header)
             signature_match = bool(self.fasta)
+            self._signature_match = signature_match
             unresolved_chm13 = (
                 not self.fasta and self.md5 == "ed9f80c8e04c461cba35dd1b85a2e2e8"
             )
@@ -731,12 +738,26 @@ class ReferenceLibrary:
         # annotation FASTA, but cannot confirm a ploidy preset.
         if is_vcf and build:
             return build, read_header
+        fasta_evidence = (
+            fasta_build(self.fasta, probe=self._probe)
+            if self.fasta and self._fasta_build_is_input_evidence
+            else None
+        )
+        # Never infer an input's build from a library folder name or default
+        # FASTA; filename hints still consult the input's own file name only.
+        hint = build_hint(
+            *(
+                (self.input_path,)
+                if self.input_path and not self._explicit_fasta
+                else (self.resource_roots[0], self.input_path, root_path)
+            )
+        )
         return (
             self.confirmed_build
             or self._build_from_signature()
             or build
-            or (fasta_build(self.fasta, probe=self._probe) if self.fasta else None)
-            or build_hint(self.resource_roots[0], self.input_path, root_path)
+            or fasta_evidence
+            or hint
             or None
         ), read_header
 
@@ -769,8 +790,12 @@ class ReferenceLibrary:
             header = ""
         lengths = sequence_lengths(header)
         if is_vcf:
-            if build := build_from_chr1_length(lengths):
+            if build := build_from_contig_lengths(
+                lengths, allowed=("hg19", "hg38", "t2t")
+            ):
                 return build, "VCF header contig lengths", "high", header
+            if has_contig_build_conflict(lengths):
+                return None, "VCF header contig lengths", "low", header
             return (
                 # A probe never reads the VCF's records or other FASTAs.
                 vcf_metadata_build_hint(header)
@@ -793,6 +818,19 @@ class ReferenceLibrary:
                 confidence,
                 header,
             )
+        if build := detect_build(lengths, header=header, include_hg18=False):
+            if build in ("hg19", "hg38", "t2t"):
+                conf: sample_workspace.Confidence = (
+                    "high"
+                    if build_from_contig_lengths(lengths, include_hg18=False)
+                    else "low"
+                )
+                method = (
+                    "alignment contig lengths"
+                    if conf == "high"
+                    else "alignment header metadata"
+                )
+                return build, method, conf, header
         return None, "alignment header contigs", "low", header
 
     # --- Companion resources ----------------------------------------------
@@ -808,6 +846,13 @@ class ReferenceLibrary:
             self.build = build
 
     @property
+    def _fasta_build_is_input_evidence(self) -> bool:
+        """Whether ``self.fasta`` is evidence about the input (explicitly named,
+        matched by sequence dictionary signature, or opened with no input),
+        rather than the library's default fallback FASTA."""
+        return self._explicit_fasta or self._signature_match or not self.input_path
+
+    @property
     def confirmed_build(self) -> str | None:
         """Build safe for coordinate-dependent defaults, without name or count guesses."""
         return (
@@ -815,25 +860,43 @@ class ReferenceLibrary:
             or self._confirmed_input_build
             or self._validated_fasta_build
             or (
-                fasta_index_build(self.fasta, probe=self._probe) if self.fasta else None
+                fasta_index_build(self.fasta, probe=self._probe)
+                if self.fasta and self._fasta_build_is_input_evidence
+                else None
             )
         )
 
     @property
     def gtex_file(self) -> str | None:
         """Return the installed pinned GTEx track, if available."""
-        from wgsextract_cli.core import gtex_data
+        core_pkg = (__package__ or "").rpartition(".")[0]
+        gtex_mod = sys.modules.get(f"{core_pkg}.gtex_data")
+        if gtex_mod is not None:
+            gtex_path = getattr(gtex_mod, "path", None)
+            gtex_installed = getattr(gtex_mod, "installed", None)
+            if gtex_path is not None and gtex_installed is not None:
+                table = gtex_path(self.root)
+                return str(table) if gtex_installed(table) else None
+        from wgsextract_cli.core import _gtex_track
 
-        table = gtex_data.path(self.root)
-        return str(table) if gtex_data.installed(table) else None
+        table = _gtex_track.path(self.root)
+        return str(table) if _gtex_track.installed(table) else None
 
     @property
     def regulatory_file(self) -> str | None:
         """Complete installed SCREEN track, before its content verification."""
-        from wgsextract_cli.core import regulatory_data
+        core_pkg = (__package__ or "").rpartition(".")[0]
+        reg_mod = sys.modules.get(f"{core_pkg}.regulatory_data")
+        if reg_mod is not None:
+            reg_path = getattr(reg_mod, "path", None)
+            reg_provenance = getattr(reg_mod, "provenance", None)
+            if reg_path is not None and reg_provenance is not None:
+                table = reg_path(self.root)
+                return str(table) if reg_provenance(table) else None
+        from wgsextract_cli.core import _regulatory_track
 
-        table = regulatory_data.path(self.root)
-        return str(table) if regulatory_data.provenance(table) else None
+        table = _regulatory_track.path(self.root)
+        return str(table) if _regulatory_track.provenance(table) else None
 
     @property
     def ploidy_file(self) -> str | None:

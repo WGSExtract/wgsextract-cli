@@ -34,8 +34,8 @@ from tests.microarray_template_cache import (
 from tests.tool_version_cache import cached_tool_version, install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api import CancelToken
-from wgsextract_cli.api.benchmark import BenchmarkParams
-from wgsextract_cli.api.benchmark import benchmark as run_benchmark
+from wgsextract_cli.api.dev import DevBenchmarkParams
+from wgsextract_cli.api.dev import benchmark as run_benchmark
 from wgsextract_cli.commands import benchmark as _benchmark_entry
 from wgsextract_cli.commands.benchmark import core as _benchmark_core
 from wgsextract_cli.commands.benchmark import datasets as _benchmark_datasets
@@ -86,38 +86,46 @@ benchmark = _ModuleGroup(
 
 
 def test_benchmark_suite_defaults_to_heavy() -> None:
-    from wgsextract_cli.cli.registration import benchmark as benchmark_registration
+    from wgsextract_cli.cli.registration import dev as dev_registration
 
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="command")
-    benchmark_registration.register(subparsers, argparse.ArgumentParser(add_help=False))
+    dev_registration.register(subparsers, argparse.ArgumentParser(add_help=False))
 
-    args = parser.parse_args(["benchmark"])
+    args = parser.parse_args(["dev", "benchmark"])
 
     assert args.suite == "heavy"
 
 
 def test_benchmark_accepts_build_aliases() -> None:
-    from wgsextract_cli.cli.registration import benchmark as benchmark_registration
+    from wgsextract_cli.cli.registration import dev as dev_registration
 
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="command")
-    benchmark_registration.register(subparsers, argparse.ArgumentParser(add_help=False))
+    dev_registration.register(subparsers, argparse.ArgumentParser(add_help=False))
 
-    assert parser.parse_args(["benchmark", "--build", "GRCh37"]).build == "GRCh37"
-    assert parser.parse_args(["benchmark", "--build", "hs38d1"]).build == "hs38d1"
+    assert (
+        parser.parse_args(["dev", "benchmark", "--build", "GRCh37"]).build == "GRCh37"
+    )
+    assert (
+        parser.parse_args(["dev", "benchmark", "--build", "hs38d1"]).build == "hs38d1"
+    )
 
 
 def test_benchmark_accepts_real_coverage_dataset_tags() -> None:
-    from wgsextract_cli.cli.registration import benchmark as benchmark_registration
+    from wgsextract_cli.cli.registration import dev as dev_registration
 
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="command")
-    benchmark_registration.register(subparsers, argparse.ArgumentParser(add_help=False))
+    dev_registration.register(subparsers, argparse.ArgumentParser(add_help=False))
 
-    assert parser.parse_args(["benchmark", "--dataset", "real-1x"]).dataset == "real-1x"
     assert (
-        parser.parse_args(["benchmark", "--dataset", "real-30x"]).dataset == "real-30x"
+        parser.parse_args(["dev", "benchmark", "--dataset", "real-1x"]).dataset
+        == "real-1x"
+    )
+    assert (
+        parser.parse_args(["dev", "benchmark", "--dataset", "real-30x"]).dataset
+        == "real-30x"
     )
 
 
@@ -178,9 +186,10 @@ def test_benchmark_download_error_redacts_url_query(
 def test_benchmark_result_names_include_cli_command_labels() -> None:
     assert (
         benchmark._name_with_command_label(
-            "Reference N-base counting", ["ref", "count-ns", "--ref", "ref.fa"]
+            "Reference N-base counting",
+            ["ref", "check", "--count-ns", "--ref", "ref.fa"],
         )
-        == "Reference N-base counting [ref count-ns]"
+        == "Reference N-base counting [ref check]"
     )
     assert (
         benchmark._name_with_command_label(
@@ -191,10 +200,10 @@ def test_benchmark_result_names_include_cli_command_labels() -> None:
     assert (
         benchmark._name_with_command_label(
             "BAM metadata and sequencing metrics",
-            ["info", "--detailed", "--input", "sample.bam"],
-            "info --detailed",
+            ["inspect", "--detailed", "--input", "sample.bam"],
+            "inspect --detailed",
         )
-        == "BAM metadata and sequencing metrics [info --detailed]"
+        == "BAM metadata and sequencing metrics [inspect --detailed]"
     )
 
 
@@ -272,7 +281,7 @@ time.sleep(60)
     watcher.start()
     started = time.monotonic()
     result = run_benchmark(
-        BenchmarkParams(outdir=tmp_path / "o", profile="smoke", suite="core"),
+        DevBenchmarkParams(outdir=tmp_path / "o", profile="smoke", suite="core"),
         cancel=token,
         check=False,
     )
@@ -362,6 +371,7 @@ def _install_file_stdin_cli_hook(mp: pytest.MonkeyPatch) -> None:
 def _benchmark(outdir: Path, *argv: str, packaged_templates: Context) -> BenchmarkRun:
     """A real smoke benchmark on generated data, as the user runs it."""
     cli_argv = [
+        "dev",
         "benchmark",
         "--profile",
         "smoke",

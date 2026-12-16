@@ -4,7 +4,9 @@ import gzip
 import hashlib
 import io
 import json
+import os
 import platform
+import shutil
 import subprocess
 import zipfile
 from datetime import datetime, timedelta, timezone
@@ -15,8 +17,61 @@ import pytest
 
 from scripts.ci_impact_fetch import fetch
 from scripts.ci_impact_observations import SCHEMA
+from wgsextract_cli.core.file_lock import build_lock
 
 CI_POLICY = True
+
+
+@pytest.fixture(scope="module")
+def _impact_fetch_repo(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, str, str]:
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
+    cache_root = shared_basetemp_cache(tmp_path_factory, "ci-impact-fetch-repo")
+    cache_root.mkdir(parents=True, exist_ok=True)
+    repo = cache_root / "repo"
+    ready = cache_root / ".ready"
+    if not ready.is_file():
+        with build_lock(str(cache_root / ".build.lock")):
+            if not ready.is_file():
+                if repo.exists():
+                    shutil.rmtree(repo)
+                repo.mkdir()
+
+                def git(*args: str) -> str:
+                    return subprocess.check_output(
+                        [
+                            "git",
+                            "-c",
+                            "core.hooksPath=",
+                            "-c",
+                            "commit.gpgsign=false",
+                            "-c",
+                            "user.email=test@example.test",
+                            "-c",
+                            "user.name=Test",
+                            *args,
+                        ],
+                        cwd=repo,
+                        text=True,
+                        encoding="utf-8",
+                    ).strip()
+
+                git("init", "--template=", "-qb", "main")
+                (repo / "pixi.lock").write_bytes(b"lock")
+                git("add", "pixi.lock")
+                git("commit", "-qm", "Observation source")
+                source = git("rev-parse", "HEAD")
+                git("commit", "--allow-empty", "-qm", "Tested base")
+                base = git("rev-parse", "HEAD")
+                tmp_ready = cache_root / f".ready.{os.getpid()}.tmp"
+                with tmp_ready.open("w", encoding="utf-8") as stream:
+                    json.dump({"source": source, "base": base}, stream)
+                tmp_ready.replace(ready)
+
+    meta = json.loads(ready.read_text(encoding="utf-8"))
+    return repo, meta["source"], meta["base"]
 
 
 @pytest.mark.parametrize(
@@ -36,34 +91,11 @@ CI_POLICY = True
     ],
 )
 def test_1482_restores_only_a_compatible_trusted_main_artifact(
-    tmp_path: Path, newest: str
+    tmp_path: Path,
+    _impact_fetch_repo: tuple[Path, str, str],
+    newest: str,
 ) -> None:
-    def git(*args: str) -> str:
-        return subprocess.check_output(
-            [
-                "git",
-                "-c",
-                "core.hooksPath=",
-                "-c",
-                "commit.gpgsign=false",
-                "-c",
-                "user.email=test@example.test",
-                "-c",
-                "user.name=Test",
-                *args,
-            ],
-            cwd=tmp_path,
-            text=True,
-            encoding="utf-8",
-        ).strip()
-
-    git("init", "-qb", "main")
-    (tmp_path / "pixi.lock").write_bytes(b"lock")
-    git("add", "pixi.lock")
-    git("commit", "-qm", "Observation source")
-    source = git("rev-parse", "HEAD")
-    git("commit", "--allow-empty", "-qm", "Tested base")
-    base = git("rev-parse", "HEAD")
+    repo, source, base = _impact_fetch_repo
 
     repository = "owner/repo"
     digest = hashlib.sha256(b"lock").hexdigest()
@@ -173,7 +205,7 @@ def test_1482_restores_only_a_compatible_trusted_main_artifact(
 
     output = tmp_path / "linux.json.gz"
     output.write_bytes(b"previous output was not verified for this request")
-    selected_run = fetch(tmp_path, repository, base, output, api=api)
+    selected_run = fetch(repo, repository, base, output, api=api)
     if newest == "no-trusted-runs":
         assert selected_run is None and not output.exists()
     else:
@@ -182,3 +214,6 @@ def test_1482_restores_only_a_compatible_trusted_main_artifact(
         with gzip.open(output, "rt", encoding="utf-8") as stream:
             assert json.load(stream)["manifest"]["run_id"] == expected
     assert not (tmp_path / "outside").exists()
+    assert not (tmp_path.parent / "outside").exists()
+    assert not (repo / "outside").exists()
+    assert not (repo.parent / "outside").exists()

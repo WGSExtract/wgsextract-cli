@@ -1,15 +1,35 @@
 """Protein residues and domain overlaps already present in an annotated VCF."""
 
+import hashlib
+import os
+import shutil
 import sqlite3
+import subprocess
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+from tests.fast_htslib_queries import (
+    _PYSAM_LOCK,
+    _pysam,
+    install_fast_htslib_queries,
+)
 from tests.htslib_helpers import needs_htslib, write_fasta
+from tests.prepared_data import cacheable_tool
 from tests.test_vcf_table import ANN, CSQ, HEADER, _record, _tsv
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import run_command
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 _COLUMNS = ("protein_position", "protein_position_end", "domains")
 _HEADER = HEADER.replace(
@@ -18,6 +38,196 @@ _HEADER = HEADER.replace(
     f"'{ANN}'",
     f"'{ANN} | cDNA.pos / cDNA.length | CDS.pos / CDS.length | AA.pos / AA.length'",
 )
+
+
+def _install_safe_terminate_trees(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_registry_terminate = process_registry.terminate_trees
+    real_utils_terminate = core_utils.terminate_trees
+
+    def _real_processes(processes: Sequence[Any]) -> list[Any]:
+        return [
+            proc
+            for proc in processes
+            if isinstance(pid := getattr(proc, "pid", None), int) and pid > 0
+        ]
+
+    def _safe_registry_terminate(processes: Sequence[Any]) -> None:
+        if real := _real_processes(processes):
+            real_registry_terminate(real)
+
+    def _safe_utils_terminate(processes: Sequence[Any]) -> None:
+        if real := _real_processes(processes):
+            real_utils_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_registry_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_utils_terminate)
+
+
+def _matches_resolved_tool(
+    exe: object,
+    expected: Path | None,
+    *,
+    env: object = None,
+) -> bool:
+    if not isinstance(exe, str) or expected is None:
+        return False
+    try:
+        if os.sep not in exe and "/" not in exe:
+            if not isinstance(env, Mapping):
+                return False
+            path_env = env.get("PATH")
+            if not isinstance(path_env, str):
+                return False
+            candidate = shutil.which(exe, path=path_env)
+        else:
+            candidate = exe
+        return bool(candidate and Path(candidate).resolve() == expected)
+    except OSError:
+        return False
+
+
+class _ContextCompletedProcess(_CompletedProcess):
+    def __enter__(self) -> "_ContextCompletedProcess":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        for stream in (self.stdout, self.stderr):
+            if stream is not None:
+                stream.close()
+
+
+@pytest.fixture(autouse=True)
+def _fast_vcf_protein_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_safe_terminate_trees(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+    if _pysam is None:
+        return
+    configured = get_tool_path("bcftools")
+    if not configured or not cacheable_tool(configured):
+        return
+    try:
+        bcftools_expected = Path(configured).resolve()
+    except OSError:
+        return
+    prev_spawn = process_registry.ProcessRegistry.spawn
+
+    def _spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        cmd_list = list(cmd)
+        cwd = kwargs.get("cwd")
+        stdin = kwargs.get("stdin")
+        env = kwargs.get("env")
+        same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+        compatible_stdin = stdin in (None, subprocess.DEVNULL)
+        if (
+            len(cmd_list) == 4
+            and cmd_list[1] == "view"
+            and cmd_list[2] == "--no-version"
+            and same_cwd
+            and compatible_stdin
+        ):
+            if _matches_resolved_tool(cmd_list[0], bcftools_expected, env=env):
+                target = str(cmd_list[3])
+                if target != "-" and Path(target).is_file():
+                    with _PYSAM_LOCK:
+                        prev = _pysam.set_verbosity(0)
+                        try:
+                            with _pysam.VariantFile(target) as vf:
+                                if len(vf.header.samples) == 1:
+                                    body = str(vf.header) + "".join(
+                                        str(rec) for rec in vf
+                                    )
+                                else:
+                                    body = None
+                        except (OSError, ValueError):
+                            body = None
+                        finally:
+                            _pysam.set_verbosity(prev)
+                    if body is not None:
+                        text = bool(kwargs.get("text") or kwargs.get("encoding"))
+                        out_stream, out_data = _deliver_stream(
+                            kwargs.get("stdout"),
+                            body,
+                            text=text,
+                            fallback_stream=None,
+                        )
+                        err_stream, err_data = _deliver_stream(
+                            None
+                            if kwargs.get("stderr") == subprocess.STDOUT
+                            else kwargs.get("stderr"),
+                            "",
+                            text=text,
+                            fallback_stream=None,
+                        )
+                        return _ContextCompletedProcess(
+                            [str(part) for part in cmd_list],
+                            0,
+                            out_stream,
+                            err_stream,
+                            stdout_data=out_data,
+                            stderr_data=err_data,
+                        )
+        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+
+
+def _fast_write_fasta(path: Path, contigs: dict[str, str]) -> Path:
+    if _pysam is None:
+        return write_fasta(path, contigs)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines: list[str] = []
+    for name, seq in contigs.items():
+        lines.append(f">{name}\n")
+        for start in range(0, len(seq), 80):
+            lines.append(seq[start : start + 80] + "\n")
+    path.write_bytes("".join(lines).encode("utf-8"))
+    with _PYSAM_LOCK:
+        _pysam.faidx(str(path))
+    return path
+
+
+def _cached_split_vcf(
+    tmp_path_factory: pytest.TempPathFactory,
+    ref: str,
+    alts: str,
+    keep_origin: bool,
+) -> Path:
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "vcf_protein_norm_splits")
+    key = hashlib.sha256(f"{ref}|{alts}|{keep_origin}".encode()).hexdigest()[:16]
+    cached = cache_dir / f"{key}.vcf"
+    if cached.is_file():
+        return cached
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(cache_dir / f"{key}.lock")):
+        if cached.is_file():
+            return cached
+        source = cache_dir / f"{key}.{os.getpid()}.src.vcf"
+        staged = cache_dir / f"{key}.{os.getpid()}.split.vcf"
+        try:
+            source.write_text(
+                _HEADER.replace("DOMAINS", "DOMAINS|ALLELE_NUM")
+                + _record(
+                    "chr1", "200", ".", ref, alts, "40", "PASS", ".", "GT", "1/2"
+                ),
+                encoding="utf-8",
+            )
+            provenance = ["--old-rec-tag", "OLD_MULTIALLELIC"] if keep_origin else []
+            run_command([
+                get_tool_path("bcftools"), "norm", "-m", "-any", *provenance,
+                "-o", str(staged), str(source),
+            ])  # fmt: skip
+            os.replace(staged, cached)
+        finally:
+            source.unlink(missing_ok=True)
+            staged.unlink(missing_ok=True)
+    return cached
 
 
 @needs_htslib
@@ -61,7 +271,7 @@ def test_1622_protein_fields_follow_the_picked_alt_and_transcript(
         encoding="utf-8",
     )  # fmt: skip
     split = tmp_path / "split.vcf"
-    reference = write_fasta(
+    reference = _fast_write_fasta(
         tmp_path / "ref.fa",
         {"chr1": "A" * 100 + "C" + "A" * 99 + "C" + "A" * 49 + "G" + "A" * 48 + "C"},
     )
@@ -283,6 +493,7 @@ def test_1622_annotation_allele_identity_survives_splitting(
 )
 def test_1622_vep_numbering_after_split(
     tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
     ref: str,
     alts: str,
     target: str,
@@ -290,18 +501,7 @@ def test_1622_vep_numbering_after_split(
     keep_origin: bool,
     annotated: bool,
 ) -> None:
-    source = tmp_path / "source.vcf"
-    source.write_text(
-        _HEADER.replace("DOMAINS", "DOMAINS|ALLELE_NUM")
-        + _record("chr1", "200", ".", ref, alts, "40", "PASS", ".", "GT", "1/2"),
-        encoding="utf-8",
-    )
-    split = tmp_path / "split.vcf"
-    provenance = ["--old-rec-tag", "OLD_MULTIALLELIC"] if keep_origin else []
-    run_command([
-        get_tool_path("bcftools"), "norm", "-m", "-any", *provenance,
-        "-o", str(split), str(source),
-    ])  # fmt: skip
+    split = _cached_split_vcf(tmp_path_factory, ref, alts, keep_origin)
 
     consequence = "frameshift_variant" if target == "A" else "missense_variant"
     csq = "CSQ=" + ",".join(

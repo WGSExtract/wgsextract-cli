@@ -1,6 +1,6 @@
 # Reference genomes: where they come from
 
-`wgsextract ref library --install CODE` (and the app's Library page)
+`wgsextract ref get CODE` (and the app's Library page)
 downloads a genome from the first source in the catalog
 (`src/wgsextract_cli/assets/reference/seed_genomes.csv`) that works.
 For most genomes that is a copy in this repository's GitHub releases. The
@@ -14,7 +14,7 @@ audit deliberately excludes restricted or unclear third-party data.
 
 ## Listing the library
 
-`wgsextract ref library --list` shows every catalog row (one per source) with
+`wgsextract ref list` shows every catalog row (one per source) with
 its state in your library: installed (with its `.fai`), unindexed, incomplete
 (a `.partial` download) or missing, and its size on disk. `--json` prints it as
 the result manifest's `details` (fields in [api.md](https://wgsextract.github.io/wgsextract-cli/api.html), `library_list`).
@@ -59,9 +59,9 @@ also approve the files in the folder or the FASTA's indexes and checksum receipt
 This does not change how the CLI handles ordinary sample inputs you select, or
 approve separate downloads from a public reference site.
 
-`ref verify` checks gzip integrity, the FASTA index and catalog
+`ref check` checks gzip integrity, the FASTA index and catalog
 sequence-dictionary signature, failing on mismatch.
-`ref library --install` also verifies the signature after indexing.
+`ref get` also verifies the signature after indexing.
 The catalog's `md5` is a sequence-name/length dictionary signature,
 **not a FASTA content checksum**.
 
@@ -84,7 +84,7 @@ from another genome. Without `--ref`, they use the entry for the header's
 signature. A contig gets a count only at the length it was measured at, and
 none when two of the header's contigs share a name (chr1 and 1). Otherwise
 they warn `n_counts_unavailable` (`n_counts_ambiguous` when genomes sharing
-the signature differ) and leave the N gaps in; run `ref count-ns` on the
+the signature differ) and leave the N gaps in; run `ref check --count-ns` on the
 reference's FASTA and pass it with `--ref`. Maintainers regenerate the
 shipped table with `scripts/gen_reference_ncounts.py`.
 
@@ -94,7 +94,7 @@ The same download also keeps UCSC refGene's RefSeq transcripts (primary
 contigs only) as `downloads/transcripts_<build>.bed.gz`, a BGZF BED12 with a
 tabix index whose name column is `SYMBOL|ACCESSION` and whose thick part is the
 CDS. The genome viewer shows them as the **RefSeq transcripts** track, and
-[`info gene`](variants.md#one-gene) reads a gene's exons from them; a library
+[`lookup gene`](variants.md#one-gene) reads a gene's exons from them; a library
 whose gene maps came from an older version gets them by running `ref gene-map`
 again.
 
@@ -159,7 +159,7 @@ URL. MD5-pinned benchmark files enter the dev cache only after verification.
 
 ## The test genome
 
-`wgsextract ref test-genome --install` downloads and verifies the small
+`wgsextract library examples --test-genome --install` downloads and verifies the small
 HG00096 dataset. Its human-readable status identifies it as **WGS Extract hg19
 mini benchmark genome**, the same title shown by the app. The status and path
 are also available in the JSON result's `details`.
@@ -176,7 +176,7 @@ be using the library: replacing a guard can break locking between processes.
 
 ## Deleting a genome
 
-`wgsextract ref library --delete CODE` (or the file name, such as
+`wgsextract ref remove CODE` (or the file name, such as
 `hs38.fa.gz`) deletes a catalog genome from the library's genomes folder, as
 the app's Library page does: the FASTA, a partial download, its `.fai`,
 `.gzi` and `.dict`, the bwa and bwa-mem2 indexes, dense suffix-array files,

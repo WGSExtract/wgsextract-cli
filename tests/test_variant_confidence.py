@@ -25,7 +25,7 @@ from tests.vcf_pipeline_helpers import (
 )
 from wgsextract_cli.cli.dispatch import dispatch_command
 from wgsextract_cli.cli.parser import parse_args
-from wgsextract_cli.commands._analyze_workflows import run_discovery_filter
+from wgsextract_cli.commands._analyze_results import run_discovery_filter
 from wgsextract_cli.core import results
 from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.core.variant_confidence import Thresholds, label_records, label_vcf
@@ -525,7 +525,7 @@ def test_1900_structural_discovery_excludes_other_participants_calls(tmp_path):
         encoding="utf-8",
     )
     out = tmp_path / "selected.vcf.gz"
-    with results.collecting(results.CommandResult(command="analyze comprehensive")):
+    with results.collecting(results.CommandResult(command="workflow run")):
         assert run_discovery_filter(str(source), "cnv", str(out), sample="CHILD") == 3
     records = run_command(
         ["bcftools", "query", "-f", "%POS[\\t%SAMPLE]\\n", out], capture_output=True

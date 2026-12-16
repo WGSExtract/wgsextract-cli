@@ -91,7 +91,7 @@ def _seeded_fake_data(tmp_path_factory: pytest.TempPathFactory) -> Path:
     def build(root: Path) -> None:
         rc, _, stderr = run_cli_in_process(
             [
-                "qc",
+                "dev",
                 "fake-data",
                 "--outdir",
                 str(root),

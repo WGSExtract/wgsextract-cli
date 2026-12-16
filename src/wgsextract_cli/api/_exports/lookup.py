@@ -2,5 +2,8 @@
 
 from .. import lookup as lookup
 from ..lookup import (
-    LookupParams as LookupParams,
+    LookupGeneParams as LookupGeneParams,
+)
+from ..lookup import (
+    LookupVariantParams as LookupVariantParams,
 )

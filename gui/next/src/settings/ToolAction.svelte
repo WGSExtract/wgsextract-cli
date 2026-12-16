@@ -1,4 +1,6 @@
 <script lang="ts">
+  import UseTypeNotice from "../components/UseTypeNotice.svelte";
+  import type { UseTypeRestrictionInfo } from "../use-type.ts";
   import type { Tool } from "./api.ts";
   import { settingsText as t } from "./strings.ts";
   import { downloadSource } from "./tool-inventory.ts";
@@ -7,6 +9,7 @@
     tool,
     action,
     canDownload,
+    restriction,
     busy,
     focused = false,
     members,
@@ -17,6 +20,7 @@
     tool: Tool;
     action: "install" | "remove";
     canDownload: boolean;
+    restriction?: UseTypeRestrictionInfo;
     busy: boolean;
     focused?: boolean;
     members?: string[];
@@ -53,6 +57,9 @@
           <p>{t.toolLicenseUnavailable}</p>
         {/if}
       {/if}
+      {#if restriction}
+        <UseTypeNotice restrictions={[restriction]} compact />
+      {/if}
       {#if !canDownload}
         <p>{t.installOffline}</p>
         <a class="ui-button" data-size="small" href="/next/settings/network">{t.networkSettings}</a>
@@ -68,7 +75,8 @@
           class="ui-button"
           data-size="small"
           type="button"
-          disabled={busy || (install && (!canDownload || !source || (!!licensed && !tool.license)))}
+          disabled={busy ||
+            (install && (!canDownload || !source || Boolean(restriction) || (!!licensed && !tool.license)))}
           onclick={run}
         >
           {install
@@ -121,5 +129,6 @@
     border: 1px solid var(--c-border);
     border-radius: var(--v2-r);
     background: var(--c-surface-2);
+    text-align: start;
   }
 </style>

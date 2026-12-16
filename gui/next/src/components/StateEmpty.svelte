@@ -27,7 +27,6 @@
   p {
     color: var(--c-text-2);
     font-size: var(--fs-sm);
-    max-width: 72ch;
   }
   .state-actions {
     display: flex;

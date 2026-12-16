@@ -48,7 +48,7 @@ def dorado(tmp_path, monkeypatch):
 def _run(capsys, cfg: Path, *argv: str) -> tuple[int, dict]:
     capsys.readouterr()
     try:
-        main(["--json", "--config", str(cfg), "deps", *argv])
+        main(["--json", "--config", str(cfg), "tools", *argv])
         code = 0
     except SystemExit as exit_:
         code = int(exit_.code or 0)
@@ -174,7 +174,7 @@ def test_an_uninstall_succeeds_when_its_files_cant_be_deleted(dorado, capsys):
     assert _run(capsys, cfg, "install", "dorado", "--accept-license")[0] == 0
     _pin(folder / release.installed)
     try:
-        code, document = _run(capsys, cfg, "uninstall", "dorado")
+        code, document = _run(capsys, cfg, "remove", "dorado")
         (left,) = folder.glob(f".old-{release.installed}-*")
         assert code == 0, document
         assert not (folder / release.installed).exists()

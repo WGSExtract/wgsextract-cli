@@ -25,7 +25,7 @@ export function actionCertification(action: ActionSpec) {
     }
     // Tools page buttons install, remove or check one tool: a badge there reads
     // as that tool's rating, not the dependency manager's.
-    if (path?.startsWith("deps ")) return undefined;
+    if (path?.startsWith("tools ")) return undefined;
     const level = path && Object.hasOwn(commandCertifications, path) ? commandCertifications[path] : undefined;
     return path && level ? { path, level } : undefined;
 }

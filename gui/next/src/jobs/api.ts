@@ -4,6 +4,7 @@ import type { RepairHint } from "../repair.ts";
 import type { Estimate } from "../tools/api.ts";
 import { readDownloadConsent, type DownloadConsent } from "./consent.ts";
 import type { FailureAdvice } from "./failure-advice.ts";
+import { jobTimestamp } from "./format.ts";
 import type { JobOrigin } from "./origin.ts";
 import { readLogSnapshot } from "./log.ts";
 import type { WorkingCopyUsage } from "../working-copies.ts";
@@ -61,6 +62,7 @@ export interface Progress {
   fraction_scope?: "job" | "step";
   bytes_done?: number;
   bytes_total?: number;
+  bytes_per_second?: number;
   eta_s?: number;
   working_copy?: WorkingCopyUsage;
 }
@@ -133,20 +135,32 @@ export function active(job: Job) {
 
 const backgroundProbeOps = new Set([
   "ref/status",
-  "ref/library-list",
+  "ref/list",
   "ref/recheck",
-  "example-genome/list",
-  "deps/list",
-  "deps/check",
-  "mygenomes/list",
-  "mygenomes/show",
-  "mygenomes/scan",
+  "tools/list",
+  "tools/check",
+  "library/list",
+  "library/show",
+  "library/scan",
 ]);
 const userSurfaces = new Set(["tools", "person", "library", "guided", "references", "batch"]);
 
 export function isBackgroundProbe(job: Job) {
   if (job.origin?.surface === "automatic") return true;
   if (job.origin && userSurfaces.has(job.origin.surface)) return false;
+  if (job.op === "library/examples") {
+    if (
+      job.lane === "download" ||
+      job.destructive === true ||
+      job.kind === "job" ||
+      job.recipe_selector === "download" ||
+      job.recipe_selector === "test-genome-install" ||
+      job.recipe_selector === "test-genome-delete"
+    ) {
+      return false;
+    }
+    return true;
+  }
   if (backgroundProbeOps.has(job.op)) return true;
   return job.kind === "query" && !job.inputs?.paths?.length;
 }
@@ -197,7 +211,17 @@ export function groupJobs(jobs: Job[], dismissed: ReadonlySet<string> = new Set(
     attention: ordered.filter(needsAttention).reverse(),
     history: ordered
       .filter((job) => !active(job) && !needsAttention(job))
-      .sort((a, b) => (a.finished ?? a.created).localeCompare(b.finished ?? b.created))
+      .sort((a, b) => {
+        const ta = jobTimestamp(a);
+        const tb = jobTimestamp(b);
+        const msA = ta ? Date.parse(ta) : Number.NaN;
+        const msB = tb ? Date.parse(tb) : Number.NaN;
+        const validA = Number.isFinite(msA);
+        const validB = Number.isFinite(msB);
+        if (validA && validB) return msA - msB;
+        if (validA !== validB) return validA ? 1 : -1;
+        return (ta ?? a.created).localeCompare(tb ?? b.created);
+      })
       .reverse(),
   };
 }
@@ -461,12 +485,13 @@ export function createJobsApi(
             clearTimeout(heartbeatTimer);
             heartbeatTimer = undefined;
             if (stalledError) throw stalledError;
-            if (done) return;
+            if (done || streamController.signal.aborted) return;
             buffer += value;
             const blocks = buffer.split(/\r?\n\r?\n/);
             buffer = blocks.pop() ?? "";
             if (buffer.length > 256_000) throw new Error("Job event exceeded the stream limit");
             for (const block of blocks) {
+              if (streamController.signal.aborted) return;
               const event = decodeEvent(block);
               if (event) update(event);
             }
@@ -490,12 +515,15 @@ async function checked(response: Response, onUnauthorized?: () => void) {
   if (!response.ok) {
     if (response.status === 401) onUnauthorized?.();
     const problem = (await response.json().catch(() => undefined)) as
-      { error?: Diagnostic; consent?: unknown; online_only?: unknown } | undefined;
+      { error?: Diagnostic | string; code?: unknown; consent?: unknown; online_only?: unknown } | undefined;
+    const nested = problem?.error && typeof problem.error === "object" ? problem.error : undefined;
+    const flatMessage = typeof problem?.error === "string" ? problem.error : undefined;
+    const flatCode = typeof problem?.code === "string" ? problem.code : undefined;
     throw new JobRequestError(
       response.status,
-      problem?.error?.code,
+      nested?.code ?? flatCode,
       readDownloadConsent(problem?.consent),
-      problem?.error?.message,
+      nested?.message ?? flatMessage,
       readOnlineOnlyDisclosure(problem?.online_only)
     );
   }
@@ -503,6 +531,20 @@ async function checked(response: Response, onUnauthorized?: () => void) {
 }
 
 export type JobsApi = ReturnType<typeof createJobsApi>;
+
+export function readProgress(value: unknown): Progress | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  const rate = record.bytes_per_second;
+  const bytes_per_second = typeof rate === "number" && Number.isFinite(rate) && rate > 0 ? rate : undefined;
+  const progress: Progress = { ...(record as Progress) };
+  if (bytes_per_second === undefined) {
+    delete progress.bytes_per_second;
+  } else {
+    progress.bytes_per_second = bytes_per_second;
+  }
+  return progress;
+}
 
 export function decodeEvent(block: string): StreamUpdate | undefined {
   let event = "";
@@ -516,7 +558,10 @@ export function decodeEvent(block: string): StreamUpdate | undefined {
   try {
     const parsed: unknown = JSON.parse(data.join("\n"));
     if (!parsed || typeof parsed !== "object") return;
-    if (event === "progress") return { type: event, progress: { ...parsed, seq } };
+    if (event === "progress") {
+      const progress = readProgress(parsed);
+      if (progress) return { type: event, progress: { ...progress, seq } };
+    }
     if (event === "status" && "status" in parsed) {
       switch (parsed.status) {
         case "queued":

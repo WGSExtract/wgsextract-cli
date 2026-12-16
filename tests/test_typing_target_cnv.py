@@ -313,7 +313,7 @@ def test_1285_masked_y_in_declared_female_is_not_applicable(cnv_fixture, tmp_pat
     female = tmp_path / "female.bam"
     copyfile(bam, female)
     copyfile(f"{bam}.bai", f"{female}.bai")
-    api.sample.set_overrides(api.SampleSetParams(input=female, sex="female"))
+    api.library.facts_set(api.LibraryFactsSetParams(input=female, sex="female"))
     result = api.health.target_cnv(
         api.HealthTargetCnvParams(
             input=female, bed=bed, ref=ref, outdir=tmp_path, threads=1

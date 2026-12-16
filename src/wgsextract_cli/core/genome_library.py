@@ -86,7 +86,9 @@ def apply_genome_selection(
     args.genome_dir = str(genome_dir)
 
     command = getattr(args, "command", None)
-    if command in ("sample", "report"):
+    if (command == "library" and getattr(args, "library_cmd", None) == "facts") or (
+        command == "report" and getattr(args, "report_cmd", None) == "make"
+    ):
         # The genome folder is the workspace (and the folder reported on);
         # its alignment, if there is just one, is the file whose facts are shown.
         if "workspace" not in explicit_dests:
@@ -103,10 +105,8 @@ def apply_genome_selection(
     ):
         _set_vcf_input(args, genome_dir, config, explicit_dests)
     elif (
-        (command == "reads" and getattr(args, "reads_cmd", None) == "align")
-        or command == "pet-align"
-        or getattr(args, "qc_cmd", None) == "fastp"
-    ):
+        command == "reads" and getattr(args, "reads_cmd", None) == "align"
+    ) or getattr(args, "qc_cmd", None) == "fastp":
         _set_fastq_inputs(args, genome_dir, config, explicit_dests)
     else:
         _set_alignment_input(args, genome_dir, config, explicit_dests)

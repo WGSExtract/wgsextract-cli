@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { expectFulfilled, expectRejected, exploreSchedules, installControlledTimers } from "./schedule.ts";
 import {
   backgroundJobs,
   createJobsApi,
@@ -27,6 +28,7 @@ import {
 } from "../src/jobs/polling.ts";
 import { diagnosticAdvice } from "../src/jobs/failure-advice.ts";
 import { readLogSnapshot } from "../src/jobs/log.ts";
+import { jobTitle, savedRecipeSelector, savedRecipeSlug, toolHref } from "../src/jobs/details.ts";
 import { needsPublicData, publicDataHref } from "../src/jobs/recovery.ts";
 import { offlineRefHref } from "../src/tools/context.ts";
 import { relatednessPairs, relatednessPeople, relatednessSamples } from "../src/jobs/relatedness.ts";
@@ -147,7 +149,7 @@ test("Jobs keeps unexplained failures separate from attempts already rerun (#200
     { id: "work", status: "running" },
     { id: "done", status: "succeeded" },
   ];
-  const jobs = examples.map((job) => ({ op: "example-genome/list", created: "2026-01-01", ...job }));
+  const jobs = examples.map((job) => ({ op: "library/examples", created: "2026-01-01", ...job }));
   const { running, queued, attention, history } = groupJobs(jobs);
   assert.deepEqual(
     running.map((job) => job.id),
@@ -205,8 +207,8 @@ test("A replayed measured step advances the bar, but a job boundary does not (#2
 test("Jobs separates active downloads while surfacing a failed download in Needs you", () => {
   const jobs: Job[] = [
     { id: "local", op: "ref/index", status: "running", created: "2026-01-01" },
-    { id: "paused", op: "ref/library", lane: "download", status: "cancelled", created: "2026-01-01" },
-    { id: "fetch", op: "ref/library", lane: "download", status: "running", created: "2026-01-02" },
+    { id: "paused", op: "ref/get", lane: "download", status: "cancelled", created: "2026-01-01" },
+    { id: "fetch", op: "ref/get", lane: "download", status: "running", created: "2026-01-02" },
     { id: "missing", op: "ref/clinvar", lane: "download", status: "failed", created: "2026-01-03" },
   ];
   const groups = groupJobs(jobs);
@@ -231,7 +233,7 @@ test("Jobs separates active downloads while surfacing a failed download in Needs
 test("#2101: older retained job links are still available past the former 50-job cutoff", () => {
   const jobs: Job[] = Array.from({ length: 60 }, (_, index) => ({
     id: `job-${index}`,
-    op: "bam/to-cram",
+    op: "reads/convert",
     status: "succeeded",
     created: "2026-01-01",
     finished: new Date(Date.UTC(2026, 0, index + 1)).toISOString(),
@@ -252,7 +254,7 @@ test("#2180: diagnosticAdvice routes vep_cache_missing to Reference data and mis
   assert.equal(mismatch?.href, "/next/references/genomes");
 });
 
-test("#2180: public-data fallback routes non-genome jobs to Reference data and ref/library to Reference genomes", () => {
+test("#2180: public-data fallback routes non-genome jobs to Reference data and ref/get to Reference genomes", () => {
   const cancelledMicroarray: Job = {
     id: "micro-1",
     op: "microarray",
@@ -264,16 +266,65 @@ test("#2180: public-data fallback routes non-genome jobs to Reference data and r
   assert.equal(publicDataHref(cancelledMicroarray), "/next/references/data");
   assert.equal(publicDataHref({ op: "health/pgs" }), "/next/references/data");
   assert.equal(publicDataHref({ op: "ref/clinvar" }), "/next/references/data");
-  assert.equal(publicDataHref({ op: "ref/library" }), "/next/references/genomes");
+  assert.equal(publicDataHref({ op: "ref/get" }), "/next/references/genomes");
   assert.equal(
-    publicDataHref({ op: "ref/library", reference_download: { code: "hs38", library: "/ref" } }),
+    publicDataHref({ op: "ref/get", reference_download: { code: "hs38", library: "/ref" } }),
     "/next/references/genomes"
   );
   assert.equal(offlineRefHref("reads/align"), "/next/references/genomes");
   assert.equal(offlineRefHref("reads/realign"), "/next/references/genomes");
   assert.equal(offlineRefHref("ref/index"), "/next/references/genomes");
+  assert.equal(offlineRefHref("ref/check"), "/next/references/genomes");
   assert.equal(offlineRefHref("annotate/vep"), "/next/references/data");
   assert.equal(offlineRefHref("microarray"), "/next/references/data");
+});
+
+test("#2181: jobTitle distinguishes ref/index dense-sa and ref/check count-ns modes", () => {
+  assert.notEqual(jobTitle({ op: "ref/index" }), jobTitle({ op: "ref/index", recipe_selector: "dense-sa" }));
+  assert.notEqual(jobTitle({ op: "ref/check" }), jobTitle({ op: "ref/check", recipe_selector: "count-ns" }));
+  assert.equal(
+    savedRecipeSlug({
+      id: "c1",
+      op: "ref/check",
+      recipe_selector: "count-ns",
+      status: "succeeded",
+      created: "2026-01-01",
+    }),
+    "reference-n-counts"
+  );
+  assert.equal(
+    savedRecipeSlug({
+      id: "i1",
+      op: "ref/index",
+      recipe_selector: "dense-sa",
+      status: "succeeded",
+      created: "2026-01-01",
+    }),
+    "sort-index"
+  );
+  assert.equal(
+    savedRecipeSelector({
+      id: "i1",
+      op: "ref/index",
+      recipe_selector: "dense-sa",
+      status: "succeeded",
+      created: "2026-01-01",
+    }),
+    "dense-sa"
+  );
+  const verifyJob: Job = { id: "v1", op: "ref/check", status: "succeeded", created: "2026-01-01" };
+  assert.equal(toolHref(verifyJob.op, savedRecipeSlug(verifyJob), savedRecipeSelector(verifyJob)), undefined);
+  const countNsJob: Job = {
+    id: "c2",
+    op: "ref/check",
+    recipe_selector: "count-ns",
+    status: "succeeded",
+    created: "2026-01-01",
+  };
+  assert.match(
+    toolHref(countNsJob.op, savedRecipeSlug(countNsJob), savedRecipeSelector(countNsJob)) ?? "",
+    /reference-n-counts/
+  );
 });
 
 test("#2223: onlineOnlyName extracts filename from server message and falls back cleanly", () => {
@@ -510,7 +561,7 @@ test("#2684: isBackgroundProbe separates internal query probes from user jobs an
     { id: "run-1", op: "lineage/y", kind: "job", status: "running", created },
     {
       id: "user-query-with-input",
-      op: "info/coverage-sample",
+      op: "qc/coverage",
       kind: "query",
       status: "succeeded",
       created,
@@ -518,25 +569,25 @@ test("#2684: isBackgroundProbe separates internal query probes from user jobs an
     },
     {
       id: "user-query-with-surface",
-      op: "lookup",
+      op: "lookup/variant",
       kind: "query",
       status: "succeeded",
       created,
       origin: { surface: "tools" },
     },
     { id: "probe-ref", op: "ref/status", kind: "query", status: "succeeded", created },
-    { id: "probe-lib", op: "ref/library-list", status: "succeeded", created },
-    { id: "probe-deps-list", op: "deps/list", status: "running", created },
-    { id: "probe-deps-check", op: "deps/check", kind: "query", status: "succeeded", created },
+    { id: "probe-lib", op: "ref/list", status: "succeeded", created },
+    { id: "probe-deps-list", op: "tools/list", status: "running", created },
+    { id: "probe-deps-check", op: "tools/check", kind: "query", status: "succeeded", created },
     {
       id: "probe-automatic",
-      op: "mygenomes/scan",
+      op: "library/scan",
       kind: "query",
       status: "succeeded",
       created,
       origin: { surface: "automatic" },
     },
-    { id: "probe-unattached-query", op: "report-delta", kind: "query", status: "succeeded", created },
+    { id: "probe-unattached-query", op: "report/diff", kind: "query", status: "succeeded", created },
   ];
   assert.deepEqual(
     userJobs(all).map((j) => j.id),
@@ -555,11 +606,11 @@ test("#2684: isBackgroundProbe separates internal query probes from user jobs an
   assert.equal(isBackgroundProbe(surfaceQuery), false);
   assert.equal(isBackgroundProbe(probeRef), true);
 
-  // Explicit user origin (e.g. Tools-initiated deps/check) wins over the operation-name fallback,
+  // Explicit user origin (e.g. Tools-initiated tools/check) wins over the operation-name fallback,
   // while automatic origin or missing origin stays classified as background.
   const userDepsCheck: Job = {
     id: "user-deps-check",
-    op: "deps/check",
+    op: "tools/check",
     kind: "query",
     status: "running",
     created,
@@ -567,7 +618,7 @@ test("#2684: isBackgroundProbe separates internal query probes from user jobs an
   };
   const autoDepsCheck: Job = {
     id: "auto-deps-check",
-    op: "deps/check",
+    op: "tools/check",
     kind: "query",
     status: "running",
     created,
@@ -583,4 +634,167 @@ test("#2684: isBackgroundProbe separates internal query probes from user jobs an
     backgroundJobs([userDepsCheck, autoDepsCheck]).map((j) => j.id),
     ["auto-deps-check"]
   );
+});
+
+test("#2644: createJobsApi().follow stops delivering events immediately upon caller abort or heartbeat stall", async (t) => {
+  const timers = installControlledTimers(t);
+  const originalFetch = globalThis.fetch;
+  let fetchImpl: typeof globalThis.fetch = () => Promise.resolve(new Response(null, { status: 404 }));
+  globalThis.fetch = (...args) => fetchImpl(...args);
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  let sawDeliveredTerminal = false;
+  let sawStallRejection = false;
+
+  const schedules = await exploreSchedules(({ hold }) => {
+    timers.clearAll();
+    const controller = new AbortController();
+    const eventsAfterAbort: string[] = [];
+    const seen: string[] = [];
+    let stallFired = false;
+    const encoder = new TextEncoder();
+
+    fetchImpl = async (_input, init) => {
+      await hold("headers:reply");
+      if (init?.signal?.aborted) {
+        const reason: unknown = init.signal.reason;
+        throw reason instanceof Error ? reason : new DOMException("Aborted", "AbortError");
+      }
+      let sent = false;
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          async pull(stream) {
+            if (sent) {
+              stream.close();
+              return;
+            }
+            sent = true;
+            await hold("chunk:1");
+            // Two blocks in one chunk: terminal status followed by a trailing progress frame.
+            stream.enqueue(
+              encoder.encode(
+                'id: 1\nevent: status\ndata: {"status":"succeeded"}\n\nid: 2\nevent: progress\ndata: {"stage":"stale"}\n\n'
+              )
+            );
+          },
+        }),
+        { status: 200, headers: { "content-type": "text/event-stream" } }
+      );
+    };
+
+    const api = createJobsApi(true, () => "", undefined, { headerMs: 20_000, heartbeatMs: 45_000 });
+    return {
+      operations: {
+        follow: () =>
+          api.follow("j-stream", controller.signal, (event) => {
+            if (controller.signal.aborted) eventsAfterAbort.push(event.type);
+            seen.push(event.type);
+            if (event.type === "status") controller.abort();
+          }),
+        abort: () => {
+          controller.abort();
+        },
+        stallTimer: () => {
+          stallFired = timers.fireNext();
+        },
+      },
+      check(outcomes, trace) {
+        assert.deepEqual(
+          eventsAfterAbort,
+          [],
+          "aborted stream must never invoke update() on buffered or trailing blocks"
+        );
+        assert.ok(
+          seen.filter((kind) => kind === "progress").length === 0,
+          "trailing block after aborting on terminal status must not fire"
+        );
+        assert.equal(timers.pending().length, 0, "follow must clear header and heartbeat timers on exit");
+
+        const abortIdx = trace.indexOf("abort:start");
+        const stallIdx = trace.indexOf("stallTimer:start");
+        const chunkIdx = trace.indexOf("chunk:1");
+        if (chunkIdx !== -1 && chunkIdx < abortIdx && (!stallFired || chunkIdx < stallIdx)) {
+          // Chunk arrived before external abort or stall: terminal status must be delivered, trailing progress skipped.
+          expectFulfilled(outcomes.follow);
+          assert.deepEqual(seen, ["status"], "terminal status event must be delivered when chunk wins");
+          sawDeliveredTerminal = true;
+        } else if (stallFired && stallIdx < abortIdx) {
+          // Header or heartbeat timeout fired before external abort: follow must reject with timeout/stall error.
+          const reason = expectRejected(outcomes.follow);
+          assert.match(
+            reason instanceof Error ? reason.message : String(reason),
+            /timed out waiting for headers|stalled/
+          );
+          sawStallRejection = true;
+        }
+      },
+    };
+  });
+  assert.ok(schedules > 1);
+  assert.equal(sawDeliveredTerminal, true, "must verify terminal event delivery when chunk wins");
+  assert.equal(sawStallRejection, true, "must verify rejection when header/heartbeat stall timer wins");
+});
+
+test("#2181: compact library/examples list views title and classify every mode without params", () => {
+  const created = "2026-12-16T00:00:00Z";
+  // Exact compact /api/next/jobs list-response shapes (no `params` field).
+  const listJob: Job = { id: "ex-list", op: "library/examples", kind: "query", status: "succeeded", created };
+  const downloadJob: Job = {
+    id: "ex-dl",
+    op: "library/examples",
+    kind: "job",
+    lane: "download",
+    recipe_selector: "download",
+    status: "running",
+    created,
+  };
+  const statusJob: Job = {
+    id: "tg-status",
+    op: "library/examples",
+    kind: "query",
+    recipe_selector: "test-genome-status",
+    status: "succeeded",
+    created,
+  };
+  const installJob: Job = {
+    id: "tg-install",
+    op: "library/examples",
+    kind: "job",
+    lane: "download",
+    recipe_selector: "test-genome-install",
+    status: "running",
+    created,
+  };
+  const deleteJob: Job = {
+    id: "tg-delete",
+    op: "library/examples",
+    kind: "job",
+    destructive: true,
+    recipe_selector: "test-genome-delete",
+    status: "succeeded",
+    created,
+  };
+  const legacyDeleteJob: Job = {
+    id: "tg-delete-no-selector",
+    op: "library/examples",
+    kind: "job",
+    destructive: true,
+    status: "succeeded",
+    created,
+  };
+
+  assert.equal(jobTitle(listJob), "List example genomes");
+  assert.equal(jobTitle(downloadJob), "Download example genome");
+  assert.equal(jobTitle(statusJob), "Check test genome");
+  assert.equal(jobTitle(installJob), "Test genome download");
+  assert.equal(jobTitle(deleteJob), "Delete test genome");
+  assert.equal(jobTitle(legacyDeleteJob), "Delete test genome");
+
+  assert.equal(isBackgroundProbe(listJob), true);
+  assert.equal(isBackgroundProbe(statusJob), true);
+  assert.equal(isBackgroundProbe(downloadJob), false);
+  assert.equal(isBackgroundProbe(installJob), false);
+  assert.equal(isBackgroundProbe(deleteJob), false);
 });

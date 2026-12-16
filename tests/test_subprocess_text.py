@@ -2,7 +2,7 @@
 
 On Windows, Python runs in UTF-8 mode (pixi.toml), so text-mode pipes decode
 UTF-8, strictly by default; but Windows' own messages, and some tools', come in
-the console code page. A `deps check` died with "'utf-8' codec can't decode
+the console code page. A `tools check` died with "'utf-8' codec can't decode
 byte 0xf6" that way. Text-mode subprocess calls pass errors= (the wrappers in
 core.utils, popen and run_command, do it themselves).
 """
@@ -126,7 +126,9 @@ def test_1213_wait_with_cancel_terminates_and_reaps_process_tree() -> None:
             assert parent.stdout.read(1) == b""
         finally:
             with suppress(ProcessLookupError):
-                os.kill(child_pid, signal.SIGKILL)
+                from wgsextract_cli.core.process_registry import safe_kill_pid
+
+                safe_kill_pid(child_pid, signal.SIGKILL)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal delivery")
@@ -181,8 +183,12 @@ with signal_handlers():
         pid_file.unlink()
     finally:
         if pid_file.exists():
-            with suppress(ProcessLookupError):
-                os.kill(int(pid_file.read_text(encoding="utf-8")), signal.SIGKILL)
+            raw = pid_file.read_text(encoding="utf-8").strip()
+            if raw:
+                with suppress(ProcessLookupError):
+                    from wgsextract_cli.core.process_registry import safe_kill_pid
+
+                    safe_kill_pid(int(raw), signal.SIGKILL)
 
 
 @pytest.mark.parametrize("inherits_output", [True, False])

@@ -308,7 +308,7 @@ func (s *Server) runReferenceJob(
 			errMsg = "The reference operation did not finish."
 		}
 		httpStatus := http.StatusBadGateway
-		if operation == "ref/library-delete" && errKind == "usage" {
+		if operation == "ref/remove" && errKind == "usage" {
 			httpStatus = http.StatusConflict
 		}
 		return nil, &auth.HTTPError{Status: httpStatus, Message: errMsg, Code: "reference_failed"}
@@ -620,7 +620,7 @@ func (s *Server) handleNextReferences(w http.ResponseWriter, r *http.Request, in
 		if libAvail {
 			listParams = map[string]any{"ref": libPath}
 		}
-		listing, rerr := s.runReferenceJob(probeCtx, ws, caps, "ref/library-list", listParams)
+		listing, rerr := s.runReferenceJob(probeCtx, ws, caps, "ref/list", listParams)
 		if rerr != nil {
 			return referenceProbeSnapshot{}, rerr
 		}
@@ -738,7 +738,7 @@ func (s *Server) handleNextReferencesExamples(w http.ResponseWriter, r *http.Req
 	exCh := make(chan res, 1)
 	stCh := make(chan res, 1)
 	go func() {
-		d, e := s.runReferenceJob(r.Context(), ws, caps, "example-genome/list", nil)
+		d, e := s.runReferenceJob(r.Context(), ws, caps, "library/examples", nil)
 		exCh <- res{d, e}
 	}()
 	go func() {
@@ -1039,7 +1039,7 @@ func (s *Server) reviewPublicDownloadPlan(ctx context.Context, ws workspaceSnaps
 		pctx := s.buildPreflightContextForWorkspace(ws, true)
 		pctx.Network = "off"
 		pctx.AllowLargeDownload = false
-		res, supported, err := jobs.PreparePublicDownload(ctx, s.preflight, selector, pctx)
+		res, supported, err := jobs.PreparePublicDownload(ctx, s.preflight, selector, "", pctx)
 		if !supported {
 			return nil, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Downloads need a newer CLI.", Code: "upstream_unavailable"}
 		}
@@ -1069,7 +1069,7 @@ func (s *Server) launchPublicDownload(ctx context.Context, ws workspaceSnapshot,
 		if kind, _ := launchBody["kind"].(string); kind == "analysis" {
 			id, _ := launchBody["id"].(string)
 			var oerr error
-			origin, oerr = parseSubmittedOrigin(originHeader, true, id)
+			origin, oerr = parseSubmittedOrigin(originHeader, true, id, nil)
 			if oerr != nil {
 				return "", jobsErrToHTTPError(oerr)
 			}
@@ -1091,7 +1091,7 @@ func (s *Server) launchPublicDownload(ctx context.Context, ws workspaceSnapshot,
 		if al, ok := launchBody["allow_large_download"].(bool); ok {
 			pctx.AllowLargeDownload = al
 		}
-		res, supported, err := jobs.PreparePublicDownload(ctx, s.preflight, launchBody, pctx)
+		res, supported, err := jobs.PreparePublicDownload(ctx, s.preflight, launchBody, jobID, pctx)
 		if !supported {
 			return "", &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Downloads need a newer CLI.", Code: "upstream_unavailable"}
 		}
@@ -1115,6 +1115,7 @@ func (s *Server) launchPublicDownload(ctx context.Context, ws workspaceSnapshot,
 			Kind:                 subKind,
 			Params:               res.Submission.Params,
 			WriteFolders:         res.Submission.WriteFolders,
+			IsolatedOutdir:       res.Submission.IsolatedOutdir,
 			ApprovedDownloadPlan: res.Submission.ApprovedDownloadPlan,
 			Origin:               origin,
 			HeldWorkspaceLease:   wsLease,
@@ -1323,6 +1324,8 @@ func (s *Server) handleNextReferencesResource(w http.ResponseWriter, r *http.Req
 			return
 		}
 		location = tgPath
+		operation = "library/examples"
+		params["test_genome"] = true
 		params["mygenomes_library"] = filepath.Dir(location)
 		if action == "verify" {
 			if !hasExpected || expected != location {
@@ -1467,7 +1470,15 @@ func (s *Server) handleNextReferencesCheck(w http.ResponseWriter, r *http.Reques
 	if alignerStr != "" {
 		params["aligner"] = alignerStr
 	}
-	jid, serr := s.startReferenceJob(r.Context(), ws, caps, "", "ref/"+action, params)
+	op := "ref/index"
+	switch action {
+	case "verify":
+		op = "ref/check"
+	case "count-ns":
+		op = "ref/check"
+		params["count_ns"] = true
+	}
+	jid, serr := s.startReferenceJob(r.Context(), ws, caps, "", op, params)
 	if serr != nil {
 		writeHTTPError(w, serr, false)
 		return
@@ -1521,7 +1532,7 @@ func (s *Server) handleNextReferencesRemove(w http.ResponseWriter, r *http.Reque
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The active reference library is unavailable or has changed.", Code: "conflict"}, false)
 		return
 	}
-	details, derr := s.runReferenceJob(r.Context(), ws, caps, "ref/library-delete", map[string]any{
+	details, derr := s.runReferenceJob(r.Context(), ws, caps, "ref/remove", map[string]any{
 		"genome":   genome,
 		"ref":      libPath,
 		"expected": expected,

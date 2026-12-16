@@ -34,7 +34,7 @@ from tests.htslib_helpers import needs_tools as needs_tools
 from tests.htslib_helpers import sam_to_bam as sam_to_bam
 from tests.htslib_helpers import write_fasta as write_fasta
 from tests.prepared_data import sparse_truncate as sparse_truncate
-from tests.server_helpers import _serve
+from tests.server_preflight_client import _serve
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
     _cloud_stat_key,
@@ -139,7 +139,9 @@ def test_realign_aligns_an_unaligned_bam(tmp_path, genome_and_ref):
     genome, ref = genome_and_ref
     source, pairs = _old_alignment(tmp_path, genome)
     ubam_dir = tmp_path / "ubam"
-    run_wgsextract("bam", "to-ubam", "--input", source, "--outdir", str(ubam_dir))
+    run_wgsextract(
+        "reads", "convert", "--to", "ubam", "--input", source, "--outdir", str(ubam_dir)
+    )
     ubam = ubam_dir / "x_unaligned.bam"
     assert "@SQ" not in _view("view", "-H", str(ubam))
     outdir = tmp_path / "out"

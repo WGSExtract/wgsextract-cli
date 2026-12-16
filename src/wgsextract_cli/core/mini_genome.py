@@ -29,6 +29,7 @@ URL = (
     f"{DATASET_ID}.zip"
 )
 SHA256 = "ad0f8070dc5ca35c4a6de540493a81df082d160417f747ae68d9c098c110a9f6"
+SIZE = 84_191_741
 
 # Manifest file roles that become genome-config.toml keys.
 _CONFIG_ROLES = {

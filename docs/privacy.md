@@ -59,7 +59,7 @@ The genome viewer uses installed tables only and never requests UCSC data.
 LiftOver chains and microarray targets ship with the reference bootstrap;
 no microarray or liftover command downloads them.
 
-`analyze comprehensive` runs these same guarded subcommands. Provision missing
+`workflow run` runs these same guarded subcommands. Provision missing
 data first with the download command named in the error, or explicitly opt in
 through `config.toml` before running the comprehensive workflow.
 The desktop exposes the same default-off **Allow missing public-data
@@ -134,7 +134,7 @@ checking consent, recipient permissions and disclosure risk.
 
 ## Checking a run before going offline
 
-`wgsextract deps ready -- COMMAND ...` reports whether a command line can run
+`wgsextract tools ready -- COMMAND ...` reports whether a command line can run
 here without the network, before a long run or before disconnecting. It checks
 each prerequisite with the check the command's own run makes: the platform,
 the tools it runs (with their versions, Conda packages and the licences their
@@ -143,8 +143,8 @@ labels), NVIDIA GPUs and driver, Clair3 models and wgse-deepvariant weights
 against their pinned SHA-256, and the input, reference genome, indexes and
 annotation data. Each item is `runnable`, `installed`, `unverified`,
 `unsupported`, `missing`, `stale` or `incompatible`; a missing one names the
-explicit setup or download step that provides it (`deps install`,
-`ref library --install`, `docker pull`, `ref verify`, `reads index`). The check
+explicit setup or download step that provides it (`tools install`,
+`ref get`, `docker pull`, `ref check`, `reads index`). The check
 installs, pulls and downloads nothing and makes no network request; a command
 that downloads, or a remote input, is reported as needing the network. It
 exits 3 when the run isn't ready. Model and weight terms show as `unknown`
@@ -153,8 +153,8 @@ component doesn't grant a right to redistribute it. The server doesn't offer
 the check, since its command line names paths on the host.
 
 ```sh
-wgsextract deps ready -- call small --caller clair3 --input ont.bam --gpu
-wgsextract --json deps ready -- call small --caller deepvariant --input sample.cram
+wgsextract tools ready -- call small --caller clair3 --input ont.bam --gpu
+wgsextract --json tools ready -- call small --caller deepvariant --input sample.cram
 ```
 
 ## What goes where
@@ -186,9 +186,9 @@ queries. The separate `vep download` command fetches public data only.
 | `health pgs --download` | `www.pgscatalog.org`, `ftp.ebi.ac.uk`, GitHub WGSExtract releases/CDN | PGS ID, coordinate build, public scoring weights and calibration/ancestry asset names, not sample scores or genotypes |
 | `reads basecall --download` | Oxford Nanopore's Dorado model distribution | Model/modification names and POD5 chemistry metadata used to select a model. No signal/read files are uploaded. For offline use pass a local `--model` directory without `--modified-bases`. |
 | `methylation regions --download` | `hgdownload.soe.ucsc.edu` | Pinned public hg38 `cpgIslandExt` filename; no sample positions or calls. The flag is local-only, and the server can read an allowed, preinstalled table. |
-| `ref library --remote-sizes` / desktop **Look up sizes** | Each catalog entry's host, including UCSC, NCBI and EBI | HTTP(S) HEAD or FTP SIZE requests for public reference filenames with missing or at least 30-day-old cached sizes; no sample data |
+| `ref list --remote-sizes` / desktop **Look up sizes** | Each catalog entry's host, including UCSC, NCBI and EBI | HTTP(S) HEAD or FTP SIZE requests for public reference filenames with missing or at least 30-day-old cached sizes; no sample data |
 | `reads realign --input https://…` | The URL's host and redirects | Explicitly selected remote alignment/index; HEAD, index download and sample-derived genomic byte ranges. Use a local file to avoid disclosing access patterns. Server clients cannot supply URLs. |
-| `benchmark --dataset real` / `--dataset-url` | Selected public benchmark host | Dataset/index URLs; this explicitly selected dataset mode downloads public test data |
+| `dev benchmark --dataset real` / `--dataset-url` | Selected public benchmark host | Dataset/index URLs; this explicitly selected dataset mode downloads public test data |
 | Desktop startup update check (opt-in on fresh installs; **Allow check for updates** and **Network mode** **Off** control it), **Check for Updates…** or **Rerun Setup**, then **Download** | Configured GitHub release/update endpoints/CDN | Application version, platform/architecture and asset requests, not sample information |
 | Desktop **Setup**, reference/dataset download actions | GitHub, Pixi/Conda/PyPI registries and each selected resource publisher | Selected package versions, platform and public dataset identifiers, not sample information |
 | User-clicked haplogroup links from lineage results (personal reports, `--tree-links`, desktop app) | `www.yfull.com` (YTree / MTree), `hras.yseq.net` (HRAS), `discover.familytreedna.com` (CLI/report) | User-initiated exception sending sample-derived genetic information: the sample's inferred haplogroup (terminal branch marker when available for Y-DNA) — and only that — URL-encoded in the URL; opened only when you click a link, nothing is fetched in the background |
@@ -225,29 +225,29 @@ behavior. Classification describes the baseline, before this change.
 | Command/option | Network on baseline? | Classification / disposition |
 | --- | --- | --- |
 | `help`, version, `config`, `sample`, `report-issue`, `info`, coverage, chip inspection | No | Local; no install/update/size probe; support builds a redacted report but does not upload it |
-| `extract` and `bam` families, `repair`, `reads align`, local-input `reads realign`, `health panel`, `sign`, `analyze batch-gen`, VCF conversion/calling/filtering/comparison/phasing/imputation, QC fake-data/fastp/FastQC/MultiQC/VCF/somalier/contamination, non-HLA typing, Y-STR, PET, methylation | No | Local; absent references, annotation data, panels and tools give guidance |
+| `extract` and `bam` families, `repair`, `reads align`, local-input `reads realign`, `health panel`, `sign`, `workflow batch`, VCF conversion/calling/filtering/comparison/phasing/imputation, QC fake-data/fastp/FastQC/MultiQC/VCF/somalier/contamination, non-HLA typing, Y-STR, PET, methylation | No | Local; absent references, annotation data, panels and tools give guidance |
 | CRAM decoding by htslib/Java tools | No remote fallback intended | Local-only `REF_PATH` retained; no Java reference-download property; missing references fail |
 | Liftover/chip coordinates | Coordinate conversion is local; missing microarray chains were fetched | Resolved: chains ship with the reference bootstrap (v1) and are never downloaded at run time; pyliftover receives only local chain files |
 | VEP run/verify, chain-annotate, ClinVar/REVEL/gnomAD/SpliceAI/etc. annotation | Ensembl VEP could fall back to online annotation if its cache directory was missing | Local caches/indexes only; a missing cache now stops `annotate vep` and names `vep download` |
 | DeepVariant/Clair3/Parabricks containers and native callers | No registry pull | Installed images/models required. Local compute containers use `--network=none` and `--pull=never` in every mode; no runtime dependency installation. |
-| `ref download`, genome-library install, bootstrap, annotation resources, gene maps, microarray targets, ancestry/AADR/somalier/imputation/yBrowse/gnomAD-SV install, ACMG data preparation | Yes | Explicit network operations; retain downloads and mirrors |
+| `ref get --url`, genome-library install, bootstrap, annotation resources, gene maps, microarray targets, ancestry/AADR/somalier/imputation/yBrowse/gnomAD-SV install, ACMG data preparation | Yes | Explicit network operations; retain downloads and mirrors |
 | Reference/dataset listing/status/verify/count/delete | No | Local metadata; remote sizes only with the opt-in above |
 | `ref index --aligner bwa-mem2` on hs38DH | Yes if published index absent | **Default-violation** found in independent review: fetching prebuilt indexes now requires `--download`; local index building stays available |
-| `vep download`, `example-genome download` | Yes | Explicit network operations; retain downloads |
+| `vep download`, `library examples --download` | Yes | Explicit network operations; retain downloads |
 | `ancestry admixture`, calibrated `health pgs` | Yes when reference absent | **Default-violation**: require `--download` |
 | `health pgs --trait/--pgs-id` | Yes, including repeated runs | **Default-violation**: require `--download` for absent Catalog files; reuse local copies |
 | `health hla` without local index | Yes | **Default-violation**: require `--download` for IPD-IMGT/HLA |
 | `health pgx` without its reference FASTA or release files | Yes, in PharmCAT's pipeline | Require the complete extracted pipeline release and a local indexed reference. With `--download`, WGS Extract fetches the verified reference before starting PharmCAT, not through its downloader. |
 | `lineage mt`, `lineage y`, custom remote Y trees | Yes when data absent | **Default-violation**: require `--download`; cache reuse remains local |
-| `analyze comprehensive` | Inherits first-use tree downloads from lineage steps | **Default-violation**: child commands now refuse missing data without consent; pre-provision it or explicitly opt in through config |
+| `workflow run` | Inherits first-use tree downloads from lineage steps | **Default-violation**: child commands now refuse missing data without consent; pre-provision it or explicitly opt in through config |
 | `report` with clinical findings and absent selected gene list | Yes | **Default-violation**: require `--download`, not silent partial placement |
 | `report --pgx-context` with the pinned CPIC release absent | Yes | Requires `--download`; the medication list never leaves the computer |
 | Dorado `reads basecall` model names/modifications | Yes | **Default-violation**: require `--download` or a local model directory |
 | Remote realignment input, remote sizes, benchmark real-data selection | Yes | Explicit **opt-in**; request data disclosed above |
 | `serve` HTTP/MCP, desktop local backend/path picker | Loopback only | Explicit local transport, no automatic remote call; stdio MCP opens no listener |
 | Desktop launch | GitHub update check | **Off on a fresh install until you choose OK**; unchecking **Allow check for updates** or setting **Network mode** to **Off** stops it. The request for the public release feed sends no sample data. |
-| Desktop Reference Genomes page rendering | Automatically ran `ref library --list --remote-sizes`, querying catalog hosts when sizes were missing/stale | **Default-violation** found in independent review: the automatic data source now uses cached sizes only; a separate, confirmed **Look up sizes** action opts in |
-| `deps check` / shared optional-tool discovery and version probes | Pixi could resolve a changed manifest | **Default-violation**: frozen lockfile queries/probes, without environment installation |
+| Desktop Reference Genomes page rendering | Automatically ran `ref list --remote-sizes`, querying catalog hosts when sizes were missing/stale | **Default-violation** found in independent review: the automatic data source now uses cached sizes only; a separate, confirmed **Look up sizes** action opts in |
+| `tools check` / shared optional-tool discovery and version probes | Pixi could resolve a changed manifest | **Default-violation**: frozen lockfile queries/probes, without environment installation |
 | Installed CLI/desktop analysis launchers | Pixi could complete/update environments or resolve a changed manifest | **Default-violation**: always `--no-install --frozen`; Setup remains explicit |
 | CLI/app telemetry | None found | No default telemetry endpoint |
 

@@ -2,7 +2,7 @@ package classic
 
 import "strconv"
 
-// CoverageStatusValues maps `wgsextract --json info calculate-coverage --status`
+// CoverageStatusValues maps `wgsextract --json qc coverage --status`
 // to `{ values: { coverage_done: "true" | "false" } }`, matching
 // gui/examples/WGSExtract/transforms/coverage-status.mjs.
 func CoverageStatusValues(doc map[string]any) (map[string]any, error) {

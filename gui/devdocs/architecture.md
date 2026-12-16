@@ -53,7 +53,7 @@ weakening the CLI's offline guarantees:
   implicitly.
 - Runtime Pixi launches always pass `--no-install --frozen`.
 - Network access in the CLI happens *only* in:
-  1. Explicit install/download subcommands (`deps install`, `ref library --install`, `ref bootstrap`, `ref gene-map`, `vep download`, etc.); or
+  1. Explicit install/download subcommands (`tools install`, `ref get`, `ref bootstrap`, `ref gene-map`, `vep download`, etc.); or
   2. Explicit opt-in flags/settings (`--download`, `--online`, `--remote-sizes`, or `allow_reference_downloads = true`).
 - This contract keeps scripts, servers, MCP clients, and air-gapped machines
   safe by construction. See [`docs/privacy.md`](../../docs/privacy.md).
@@ -75,7 +75,7 @@ After that choice, the app distinguishes four kinds of network activity:
 | Tier | Policy | Examples |
 | --- | --- | --- |
 | **1. Automatic connections** | **Network mode** Off (**Settings → Setup**) blocks them. **Allow check for updates** (below it; Not now turns it off) gates the release checks, and **Not now** holds back automatic setup until the user runs setup. Setup downloads public files; launch checks fetch release metadata only. Neither sends sample data. See [GUI Privacy](../docs/privacy.md) for IP and HTTP-header visibility. | First-run setup after **OK**; app release checks at launch. Catalog update checks are planned, not automatic today. |
-| **2. Interactive missing-prerequisite offers** | Never downloads silently. Before running an action (or opening the Gene Page), the GUI checks local prerequisites offline (`wgsextract ref needs`), stops if required public data is missing, and offers **Cancel / Continue / Install and Continue**. Downloading occurs only on click, via the CLI's explicit install command. | Missing CRAM reference genome; missing RefSeq `gene-map` on Gene Page; missing annotation database for a VCF annotation action. |
+| **2. Interactive missing-prerequisite offers** | Never downloads silently. Before running an action (or opening the Gene Page), the GUI checks local prerequisites offline (`wgsextract tools needs`), stops if required public data is missing, and offers **Cancel / Continue / Install and Continue**. Downloading occurs only on click, via the CLI's explicit install command. | Missing CRAM reference genome; missing RefSeq `gene-map` on Gene Page; missing annotation database for a VCF annotation action. |
 | **3. Explicit management & help actions** | Runs only when the user clicks an explicit button or link. | **Run Setup**, **Install / Download** on Reference Data / Reference Genomes / Tools, confirmed **Look up sizes**, **Open GitHub issue** (redacted & confirmed), clicking rendered documentation links (`https://wgse.bio/...`). |
 | **4. Sample-derived network operations** | **Never default-on** in Basic or Advanced mode. Always requires explicit per-action user confirmation naming the destination host and the sample-derived data (paths/byte ranges) that will be transmitted. | Remote Genome Viewer (**Connect and view remote file**); remote alignment URLs (`reads realign --input https://...`); any future remote variant/position query. |
 

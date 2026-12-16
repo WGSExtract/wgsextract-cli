@@ -38,7 +38,7 @@ from ._command_migration_rewrite import (
 # Increment whenever a reorganisation phase adds entries to RENAMED_COMMANDS or
 # extends the fields rewritten, so the automatic one-time migration runs once
 # after upgrade.
-MIGRATION_VERSION = 9
+MIGRATION_VERSION = 12
 
 MARKER_SCHEMA = "wgsextract.command-migration/1"
 MARKER_FILENAME = "command-migration.json"
@@ -48,6 +48,24 @@ _AUTO_LOCK_TIMEOUT = 10.0
 _EXPLICIT_LOCK_TIMEOUT = 120.0
 
 LEGACY_CUSTOM_EXTRACT = "extract custom"
+LEGACY_LIBRARY_COMMANDS = frozenset(
+    {
+        "example-genome list",
+        "example-genome download",
+        "ref test-genome",
+        "mygenomes list",
+        "mygenomes show",
+        "mygenomes scan",
+        "mygenomes import",
+        "mygenomes add",
+        "mygenomes remove",
+        "mygenomes set",
+        "mygenomes migrate",
+    }
+)
+LEGACY_REF_LIBRARY = "ref library"
+LEGACY_REF_DENSE_SA = "ref dense-sa"
+LEGACY_VCF_INFO = "vcf info"
 
 # Retired CLI command path -> current CLI command path.
 # Only include commands renamed in landed/current phases; later phases append here.
@@ -130,11 +148,72 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         "vcf gatk": "call small",
         "vcf deepvariant": "call small",
         "vcf clair3": "call small",
+        # Phase 4: report, lookup, workflow
+        "report": "report make",
+        "report-delta": "report diff",
+        "lookup": "lookup variant",
+        "info gene": "lookup gene",
+        "analyze comprehensive": "workflow run",
+        "analyze batch-gen": "workflow batch",
+        # Phase 4: tools and dev
+        "deps list": "tools list",
+        "deps check": "tools check",
+        "deps ready": "tools ready",
+        "deps install": "tools install",
+        "deps uninstall": "tools remove",
+        "ref needs": "tools needs",
+        "ref clair3-onnx": "tools model clair3-onnx",
+        "qc fake-data": "dev fake-data",
+        "benchmark": "dev benchmark",
+        # Phase 4: reads consolidations
+        "fastq merge": "reads merge",
+        "pet-align": "reads align",
+        # Phase 4: qc coverage & vcf convert
+        "info calculate-coverage": "qc coverage",
+        "info coverage-sample": "qc coverage",
+        "vcf gvcf-to-vcf": "vcf convert",
+        # Phase 4: reads convert
+        "bam to-cram": "reads convert",
+        "bam to-bam": "reads convert",
+        "bam unalign": "reads convert",
+        "bam to-ubam": "reads convert",
+        # Phase 4: qc consolidations
+        "qc multiqc-metrics": "qc multiqc",
+        # Phase 5: library group
+        "mygenomes list": "library list",
+        "mygenomes show": "library show",
+        "mygenomes scan": "library scan",
+        "mygenomes import": "library import",
+        "mygenomes add": "library add",
+        "mygenomes remove": "library remove",
+        "mygenomes set": "library set",
+        "mygenomes migrate": "library migrate",
+        "sample show": "library facts",
+        "sample set": "library facts set",
+        "sample unset": "library facts unset",
+        "sample detect-sex": "library facts detect-sex",
+        "example-genome list": "library examples",
+        "example-genome download": "library examples",
+        "ref test-genome": "library examples",
+        # Phase 4: ref reference-genome verbs
+        "ref dense-sa": "ref index",
+        "ref verify": "ref check",
+        "ref count-ns": "ref check",
+        "ref download": "ref get",
+        "ref library": "ref get",
+        "ref library-list": "ref list",
+        "ref library-delete": "ref remove",
+        # Phase 5: inspect group
+        "info": "inspect",
+        "vcf info": "inspect",
+        "fastq info": "inspect",
+        "raw info": "inspect",
+        "bam identify": "inspect build",
     }
 )
 
 # Retired commands whose new entry point needs a selector to do the same work.
-RENAMED_COMMAND_ARGUMENTS: Mapping[str, Mapping[str, str]] = MappingProxyType(
+RENAMED_COMMAND_ARGUMENTS: Mapping[str, Mapping[str, str | bool]] = MappingProxyType(
     {
         "repair ftdna-vcf": {"source": "ftdna"},
         "vcf variantqc": {"engine": "variantqc"},
@@ -149,6 +228,17 @@ RENAMED_COMMAND_ARGUMENTS: Mapping[str, Mapping[str, str]] = MappingProxyType(
         "vcf gatk": {"caller": "gatk"},
         "vcf deepvariant": {"caller": "deepvariant"},
         "vcf clair3": {"caller": "clair3"},
+        "info coverage-sample": {"quick": "true"},
+        "vcf gvcf-to-vcf": {"to": "vcf"},
+        "bam to-cram": {"to": "cram"},
+        "bam to-bam": {"to": "bam"},
+        "bam unalign": {"to": "fastq"},
+        "bam to-ubam": {"to": "ubam"},
+        "qc multiqc-metrics": {"metrics_only": True},
+        "example-genome download": {"download": True},
+        "ref test-genome": {"test_genome": True},
+        "ref dense-sa": {"dense_sa": True},
+        "ref count-ns": {"count_ns": True},
     }
 )
 
@@ -187,7 +277,7 @@ def migrate_step_journal(path: Path) -> None:
 
         raise WGSExtractError(
             f"Could not migrate step journal {path}. Check for another writer or "
-            "a read-only journal and run 'wgsextract mygenomes migrate' to retry."
+            "a read-only journal and run 'wgsextract library migrate' to retry."
         )
 
 
@@ -593,13 +683,13 @@ def _log_summary(summary: MigrationSummary) -> None:
     if summary.skipped_files:
         logging.warning(
             "Command-name migration skipped %d file(s) (read-only, unreadable or "
-            "checksum-protected); resolve them and run 'wgsextract mygenomes migrate'.",
+            "checksum-protected); resolve them and run 'wgsextract library migrate'.",
             len(summary.skipped_files),
         )
     if summary.missing_roots:
         logging.warning(
             "Command-name migration could not reach %d configured folder(s) (%s); "
-            "once available, run 'wgsextract mygenomes migrate'.",
+            "once available, run 'wgsextract library migrate'.",
             len(summary.missing_roots),
             ", ".join(summary.missing_roots),
         )
@@ -681,7 +771,7 @@ def _migration_lock(marker: Path, *, timeout: float) -> Iterator[None]:
             raise WGSExtractError(
                 f"Timed out after {timeout:g}s waiting for command-name migration "
                 f"lock ({guard}): another migration is still running. Wait for it "
-                "to finish and run 'wgsextract mygenomes migrate' if needed."
+                "to finish and run 'wgsextract library migrate' if needed."
             ) from None
         yield
 
@@ -708,7 +798,7 @@ def _migrate_jobs_pass(
     logging.info(
         "Skipping %s during command-name migration because a wgsextract "
         "server holds its lock; stop the server and run 'wgsextract "
-        "mygenomes migrate' if old job records remain.",
+        "library migrate' if old job records remain.",
         jobs_dir,
     )
     return None, {}, str(jobs_resolved)

@@ -66,7 +66,7 @@ func (s *stubParityPreflight) PrepareSubmission(_ context.Context, req jobs.Prep
 	}, nil
 }
 
-func (s *stubParityPreflight) PreparePublicDownload(_ context.Context, body map[string]any, _ jobs.PreflightContext) (*jobs.PublicDownloadResult, error) {
+func (s *stubParityPreflight) PreparePublicDownload(_ context.Context, body map[string]any, _ string, _ jobs.PreflightContext) (*jobs.PublicDownloadResult, error) {
 	s.mu.Lock()
 	s.downloadCalls = append(s.downloadCalls, body)
 	err := s.downloadErr
@@ -296,6 +296,7 @@ func doParityRequest(t *testing.T, method, targetURL string, body any, headers m
 }
 
 func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
+	t.Parallel()
 	allowedDir := t.TempDir()
 	planDigest := strings.Repeat("a", 64)
 	spawner := &recordingWorkerSpawner{}
@@ -505,6 +506,7 @@ func TestNativePublicDownloadsReviewLaunchOfflineAndRemote403(t *testing.T) {
 }
 
 func TestCLIOnlyDownloadsPreservesWireContractAndBlocksOffWhileWaiting(t *testing.T) {
+	t.Parallel()
 	allowedDir := t.TempDir()
 	planDigest := strings.Repeat("b", 64)
 	var netMu sync.Mutex
@@ -520,7 +522,7 @@ func TestCLIOnlyDownloadsPreservesWireContractAndBlocksOffWhileWaiting(t *testin
 			"folders": []string{allowedDir},
 		},
 		downloadSub: &jobs.PreparedSubmission{
-			Op:                   "ref/download",
+			Op:                   "ref/get",
 			Kind:                 jobs.KindJob,
 			Params:               map[string]any{"outdir": allowedDir, "network": "full"},
 			Outdir:               allowedDir,
@@ -610,6 +612,7 @@ func TestCLIOnlyDownloadsPreservesWireContractAndBlocksOffWhileWaiting(t *testin
 }
 
 func TestNativeLibraryScanImportAndSuggestRoutesAndRemote403(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	intake := filepath.Join(root, "intake")
 	if err := os.MkdirAll(intake, 0o755); err != nil {
@@ -753,7 +756,7 @@ func TestNativeLibraryScanImportAndSuggestRoutesAndRemote403(t *testing.T) {
 		if st == http.StatusOK && statusView["state"] == "done" {
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(2 * time.Millisecond)
 	}
 	if statusView["state"] != "done" || statusView["plan"] == nil {
 		t.Fatalf("deep scan did not finish: %v", statusView)
@@ -775,6 +778,7 @@ func TestNativeLibraryScanImportAndSuggestRoutesAndRemote403(t *testing.T) {
 }
 
 func TestNativeGuardedConversionRemovalAndLabFileProtected(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	personDir := filepath.Join(root, "Dave")
 	if err := os.MkdirAll(personDir, 0o755); err != nil {
@@ -803,7 +807,7 @@ origin = "generated"
 	spawner := &recordingWorkerSpawner{
 		handler: func(req map[string]any) map[string]any {
 			switch req["op"] {
-			case "bam/to-cram":
+			case "reads/convert":
 				params := req["params"].(map[string]any)
 				return map[string]any{
 					"status": "ok",
@@ -841,25 +845,25 @@ origin = "generated"
 	desktopHdr := map[string]string{auth.APITokenHeader: testDesktopToken}
 
 	// 1. Remote sessions MUST get 403 on all 3 guarded ops.
-	for _, op := range []string{"ref/library-delete", "bam/verify-conversion", "bam/remove-source"} {
+	for _, op := range []string{"ref/remove", "bam/verify-conversion", "bam/remove-source"} {
 		st, _ := doParityRequest(t, http.MethodPost, remoteURL+"/v1/ops/"+op, map[string]any{}, map[string]string{"Cookie": remoteCookie})
 		if st != http.StatusForbidden {
 			t.Fatalf("remote POST /v1/ops/%s: got %d, want 403", op, st)
 		}
 	}
 
-	// 2. ref/library-delete executes cleanly when destructive is enabled.
-	st, refDel := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/ref/library-delete?wait=5",
+	// 2. ref/remove executes cleanly when destructive is enabled.
+	st, refDel := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/ref/remove?wait=5",
 		map[string]any{"genome": "hs38", "expected": "tok123"}, desktopHdr)
 	if st != http.StatusOK || refDel["status"] != "succeeded" {
-		t.Fatalf("ref/library-delete: got %d %v", st, refDel)
+		t.Fatalf("ref/remove: got %d %v", st, refDel)
 	}
 
 	// 3. Convert -> verify -> remove on catalogued LAB original MUST fail with 403 lab_file_protected (#2652)!
-	st, convLab := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/bam/to-cram?wait=5",
-		map[string]any{"input": labBAM, "outdir": personDir}, desktopHdr)
+	st, convLab := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/reads/convert?wait=5",
+		map[string]any{"to": "cram", "input": labBAM, "outdir": personDir}, desktopHdr)
 	if st != http.StatusOK || convLab["status"] != "succeeded" {
-		t.Fatalf("lab bam/to-cram: got %d %v", st, convLab)
+		t.Fatalf("lab reads/convert: got %d %v", st, convLab)
 	}
 	st, verLab := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/bam/verify-conversion?wait=5",
 		map[string]any{"conversion_job_id": convLab["id"]}, desktopHdr)
@@ -873,10 +877,10 @@ origin = "generated"
 	}
 
 	// 4. Convert -> verify -> remove on catalogued GENERATED file succeeds and passes conversion_evidence!
-	st, convGen := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/bam/to-cram?wait=5",
-		map[string]any{"input": genBAM, "outdir": personDir}, desktopHdr)
+	st, convGen := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/reads/convert?wait=5",
+		map[string]any{"to": "cram", "input": genBAM, "outdir": personDir}, desktopHdr)
 	if st != http.StatusOK || convGen["status"] != "succeeded" {
-		t.Fatalf("gen bam/to-cram: got %d %v", st, convGen)
+		t.Fatalf("gen reads/convert: got %d %v", st, convGen)
 	}
 	st, verGen := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/bam/verify-conversion?wait=5",
 		map[string]any{"conversion_job_id": convGen["id"]}, desktopHdr)
@@ -898,6 +902,7 @@ origin = "generated"
 }
 
 func TestBamRemoveSourceFailsClosedWithoutLibraryService(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	genBAM := filepath.Join(root, "gen.bam")
 	_ = os.WriteFile(genBAM, []byte("bam-gen"), 0o644)
@@ -905,7 +910,7 @@ func TestBamRemoveSourceFailsClosedWithoutLibraryService(t *testing.T) {
 	spawner := &recordingWorkerSpawner{
 		handler: func(req map[string]any) map[string]any {
 			switch req["op"] {
-			case "bam/to-cram":
+			case "reads/convert":
 				params := req["params"].(map[string]any)
 				return map[string]any{
 					"status": "ok",
@@ -939,10 +944,10 @@ func TestBamRemoveSourceFailsClosedWithoutLibraryService(t *testing.T) {
 	srv, ts, _, mgr, _ := startParityTestServer(t, stub, spawner, []string{root}, root, nil, true, true)
 	desktopHdr := map[string]string{auth.APITokenHeader: testDesktopToken}
 
-	st, conv := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/bam/to-cram?wait=5",
-		map[string]any{"input": genBAM, "outdir": root}, desktopHdr)
+	st, conv := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/reads/convert?wait=5",
+		map[string]any{"to": "cram", "input": genBAM, "outdir": root}, desktopHdr)
 	if st != http.StatusOK || conv["status"] != "succeeded" {
-		t.Fatalf("bam/to-cram: got %d %v", st, conv)
+		t.Fatalf("reads/convert: got %d %v", st, conv)
 	}
 	st, ver := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/bam/verify-conversion?wait=5",
 		map[string]any{"conversion_job_id": conv["id"]}, desktopHdr)
@@ -970,6 +975,7 @@ func TestBamRemoveSourceFailsClosedWithoutLibraryService(t *testing.T) {
 }
 
 func TestConversionReceiptPreservesNonRepresentableNanosecondInt64(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	personDir := filepath.Join(root, "Eve")
 	if err := os.MkdirAll(personDir, 0o755); err != nil {
@@ -997,7 +1003,7 @@ origin = "generated"
 	spawner := &recordingWorkerSpawner{
 		handler: func(req map[string]any) map[string]any {
 			switch req["op"] {
-			case "bam/to-cram":
+			case "reads/convert":
 				params := req["params"].(map[string]any)
 				return map[string]any{
 					"status": "ok",
@@ -1039,10 +1045,10 @@ origin = "generated"
 	_, ts, _, _, _ := startParityTestServer(t, stub, spawner, []string{root}, root, nil, true, true)
 	desktopHdr := map[string]string{auth.APITokenHeader: testDesktopToken}
 
-	st, conv := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/bam/to-cram?wait=5",
-		map[string]any{"input": genBAM, "outdir": personDir}, desktopHdr)
+	st, conv := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/reads/convert?wait=5",
+		map[string]any{"to": "cram", "input": genBAM, "outdir": personDir}, desktopHdr)
 	if st != http.StatusOK || conv["status"] != "succeeded" {
-		t.Fatalf("bam/to-cram: got %d %v", st, conv)
+		t.Fatalf("reads/convert: got %d %v", st, conv)
 	}
 	st, ver := doParityRequest(t, http.MethodPost, ts.URL+"/v1/ops/bam/verify-conversion?wait=5",
 		map[string]any{"conversion_job_id": conv["id"]}, desktopHdr)
@@ -1071,6 +1077,7 @@ origin = "generated"
 }
 
 func TestLibraryImportSerializedWithRootRevocationAndMutations(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	intake := filepath.Join(root, "intake")
 	if err := os.MkdirAll(intake, 0o755); err != nil {
@@ -1135,6 +1142,7 @@ func TestLibraryImportSerializedWithRootRevocationAndMutations(t *testing.T) {
 }
 
 func TestCompletedScansRejectedAfterWorkspaceChange(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	intake := filepath.Join(root, "intake")
 	if err := os.MkdirAll(intake, 0o755); err != nil {

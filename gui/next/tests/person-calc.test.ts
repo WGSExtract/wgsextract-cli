@@ -6,7 +6,9 @@ import { ApiError, type Estimate } from "../src/tools/api.ts";
 import {
   bestAdmixtureSource,
   bestLineageSource,
+  calcLaunchKey,
   canCalculateCoverage,
+  canCalculateMicroarrayStats,
   classifyCalcPreflight,
   classifyCalcStartError,
   derivePersonCalcState,
@@ -32,7 +34,7 @@ function makeFile(overrides: Partial<GenomeFile> = {}): GenomeFile {
 function makeJob(overrides: Partial<Job> = {}): Job {
   return {
     id: "job-1",
-    op: "info/calculate-coverage",
+    op: "qc/coverage",
     status: "running",
     created: "2026-12-13T10:00:00Z",
     inputs: { paths: ["/data/ada/sample.cram"] },
@@ -40,9 +42,13 @@ function makeJob(overrides: Partial<Job> = {}): Job {
   };
 }
 
-test("personCalcParams builds exact default params for coverage, lineage, and admixture", () => {
-  assert.deepEqual(personCalcParams("info/calculate-coverage", " /data/ada/sample.cram "), {
+test("personCalcParams builds exact default params for coverage, chip stats, lineage, and admixture", () => {
+  assert.deepEqual(personCalcParams("qc/coverage", " /data/ada/sample.cram "), {
     input: "/data/ada/sample.cram",
+  });
+  assert.deepEqual(personCalcParams("info/chip", " /data/toni/23andme.zip "), {
+    input: "/data/toni/23andme.zip",
+    detailed: true,
   });
   for (const op of ["lineage/y", "lineage/mt", "ancestry/admixture"] as const) {
     assert.deepEqual(personCalcParams(op, "/data/ada/sample.cram"), {
@@ -51,6 +57,18 @@ test("personCalcParams builds exact default params for coverage, lineage, and ad
       network: "off",
     });
   }
+});
+
+test("canCalculateMicroarrayStats enforces ready local RAW file in installed local sessions", () => {
+  const readyRaw = makeFile({ id: "raw-1", name: "23andme.zip", tag: "RAW", path: "/data/toni/23andme.zip" });
+  assert.equal(canCalculateMicroarrayStats(readyRaw, true, false), true);
+  assert.equal(canCalculateMicroarrayStats(readyRaw, false, false), false);
+  assert.equal(canCalculateMicroarrayStats(readyRaw, true, true), false);
+  assert.equal(canCalculateMicroarrayStats(makeFile(), true, false), false);
+  assert.equal(canCalculateMicroarrayStats({ ...readyRaw, status: "online_only" }, true, false), false);
+  assert.equal(canCalculateMicroarrayStats({ ...readyRaw, status: "being_made" }, true, false), false);
+  assert.equal(canCalculateMicroarrayStats({ ...readyRaw, path: "relative/23andme.zip" }, true, false), false);
+  assert.equal(canCalculateMicroarrayStats({ ...readyRaw, path: undefined }, true, false), false);
 });
 
 test("canCalculateCoverage enforces ready local alignment in installed local sessions", () => {
@@ -107,10 +125,16 @@ test("findActiveCalcJob scopes coverage by file path and lineage/admixture by pe
   const fileB = makeFile({ id: "b", path: "/data/ada/b.cram" });
   const person: Person = { id: "ada", name: "Ada", files: [fileA, fileB] };
 
-  const covA = makeJob({ id: "cov-a", op: "info/calculate-coverage", inputs: { paths: ["/data/ada/a.cram"] } });
+  const covA = makeJob({ id: "cov-a", op: "qc/coverage", inputs: { paths: ["/data/ada/a.cram"] } });
+  const covQuickA = makeJob({
+    id: "cov-quick-a",
+    op: "qc/coverage",
+    recipe_selector: "quick",
+    inputs: { paths: ["/data/ada/a.cram"] },
+  });
   const covDone = makeJob({
     id: "cov-done",
-    op: "info/calculate-coverage",
+    op: "qc/coverage",
     status: "succeeded",
     inputs: { paths: ["/data/ada/b.cram"] },
   });
@@ -122,18 +146,34 @@ test("findActiveCalcJob scopes coverage by file path and lineage/admixture by pe
   });
   const tracked = makeJob({ id: "tracked-y", op: "lineage/y", status: "running", inputs: undefined });
 
+  assert.equal(findActiveCalcJob([covQuickA], "qc/coverage", { filePath: "/data/ada/a.cram" }), undefined);
   assert.equal(
-    findActiveCalcJob([covA, covDone], "info/calculate-coverage", { filePath: "/data/ada/a.cram" })?.id,
+    findActiveCalcJob([covQuickA, covA, covDone], "qc/coverage", { filePath: "/data/ada/a.cram" })?.id,
     "cov-a"
   );
-  assert.equal(
-    findActiveCalcJob([covA, covDone], "info/calculate-coverage", { filePath: "/data/ada/b.cram" }),
-    undefined
-  );
+  assert.equal(findActiveCalcJob([covA, covDone], "qc/coverage", { filePath: "/data/ada/b.cram" }), undefined);
   assert.equal(findActiveCalcJob([mixB], "ancestry/admixture", { filePath: "/data/ada/a.cram", person })?.id, "mix-b");
   assert.equal(
     findActiveCalcJob([tracked], "lineage/y", { filePath: "/data/ada/a.cram", person, trackedJobId: "tracked-y" })?.id,
     "tracked-y"
+  );
+
+  const chipA = makeJob({ id: "chip-a", op: "info/chip", inputs: { paths: ["/data/toni/23andme.zip"] } });
+  const toni: Person = {
+    id: "toni",
+    name: "Toni Li",
+    files: [
+      makeFile({ id: "r1", tag: "RAW", path: "/data/toni/23andme.zip" }),
+      makeFile({ id: "r2", tag: "RAW", path: "/data/toni/myheritage.zip" }),
+    ],
+  };
+  assert.equal(
+    findActiveCalcJob([chipA], "info/chip", { filePath: "/data/toni/23andme.zip", person: toni })?.id,
+    "chip-a"
+  );
+  assert.equal(
+    findActiveCalcJob([chipA], "info/chip", { filePath: "/data/toni/myheritage.zip", person: toni }),
+    undefined
   );
 });
 
@@ -185,13 +225,13 @@ test("uncertain start retains submitted jobId in locked state and reconciles tha
   const uncertainError = classifyCalcStartError(new Error("timeout"), "failed", "check jobs");
   const uncertainEntry: PersonCalcLaunchEntry = {
     state: "uncertain",
-    op: "info/calculate-coverage",
+    op: "qc/coverage",
     jobId: "attempt-uuid-1",
     error: uncertainError,
   };
 
   // 1. Before refresh finds the job, the runner stays locked (busy=true) and displays the uncertain notice.
-  const lockedState = derivePersonCalcState(uncertainEntry, "info/calculate-coverage", [], {
+  const lockedState = derivePersonCalcState(uncertainEntry, "qc/coverage", [], {
     filePath: file.path,
     person,
   });
@@ -216,7 +256,7 @@ test("uncertain start retains submitted jobId in locked state and reconciles tha
   });
   assert.deepEqual(promoted.next, {
     state: "submitted",
-    op: "info/calculate-coverage",
+    op: "qc/coverage",
     jobId: "attempt-uuid-1",
     seenInStore: true,
   });
@@ -231,11 +271,11 @@ test("uncertain start retains submitted jobId in locked state and reconciles tha
   });
   assert.deepEqual(unlocked.next, {
     state: "error",
-    op: "info/calculate-coverage",
+    op: "qc/coverage",
     error: uncertainError,
     retryJobId: "attempt-uuid-1",
   });
-  const retryState = derivePersonCalcState(unlocked.next, "info/calculate-coverage", [], {
+  const retryState = derivePersonCalcState(unlocked.next, "qc/coverage", [], {
     filePath: file.path,
     person,
   });
@@ -249,7 +289,7 @@ test("empty connected refresh retains uncertain attempt ID for retry and late vi
   const uncertainError = classifyCalcStartError(new Error("timeout"), "failed", "check jobs");
   const uncertainEntry: PersonCalcLaunchEntry = {
     state: "uncertain",
-    op: "info/calculate-coverage",
+    op: "qc/coverage",
     jobId: "attempt-uuid-42",
     error: uncertainError,
   };
@@ -262,7 +302,7 @@ test("empty connected refresh retains uncertain attempt ID for retry and late vi
   });
   assert.deepEqual(afterEmpty.next, {
     state: "error",
-    op: "info/calculate-coverage",
+    op: "qc/coverage",
     error: uncertainError,
     retryJobId: "attempt-uuid-42",
   });
@@ -288,7 +328,7 @@ test("empty connected refresh retains uncertain attempt ID for retry and late vi
 
   // 4. Late visibility of the original job (active) promotes back to submitted without duplicating.
   const lateRunning = makeJob({ id: "attempt-uuid-42", status: "running", inputs: undefined });
-  const derivedLate = derivePersonCalcState(afterEmptyEntry, "info/calculate-coverage", [lateRunning], {
+  const derivedLate = derivePersonCalcState(afterEmptyEntry, "qc/coverage", [lateRunning], {
     filePath: file.path,
     person,
   });
@@ -302,7 +342,7 @@ test("empty connected refresh retains uncertain attempt ID for retry and late vi
   });
   assert.deepEqual(latePromoted.next, {
     state: "submitted",
-    op: "info/calculate-coverage",
+    op: "qc/coverage",
     jobId: "attempt-uuid-42",
     seenInStore: true,
   });
@@ -335,5 +375,20 @@ test("empty connected refresh retains uncertain attempt ID for retry and late vi
   assert.equal(
     nextCalcJobId(lateErrored.next, () => "fresh-uuid-after-terminal-failure"),
     "fresh-uuid-after-terminal-failure"
+  );
+});
+
+test("calcLaunchKey shares per-file ops across routes by canonical path while scoping person ops by scopeKey", () => {
+  assert.equal(
+    calcLaunchKey("info/chip", "toni:file-1", "/data/toni/23andme_v5.zip"),
+    calcLaunchKey("info/chip", "unassigned:file-1", "/data/toni/23andme_v5.zip")
+  );
+  assert.equal(
+    calcLaunchKey("qc/coverage", "person-a:f1", "/data/ada/sample.cram"),
+    calcLaunchKey("qc/coverage", "person-b:f2", "/data/ada/sample.cram")
+  );
+  assert.notEqual(
+    calcLaunchKey("lineage/y", "person-a", "/data/ada/sample.cram"),
+    calcLaunchKey("lineage/y", "person-b", "/data/ada/sample.cram")
   );
 });

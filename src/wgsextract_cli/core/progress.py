@@ -3,12 +3,13 @@
 import contextlib
 import logging
 import re
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
 from typing import NamedTuple
 
-from wgsextract_cli.core.execution_context import context_thread
+from wgsextract_cli.core.execution_context import context_thread, current
 
 _READS = re.compile(r"(?:Processed|mapped)\s+(\d+)\s+(?:reads|sequences)", re.I)
 # Aligners report reads per batch; a batch of ultra-long ONT reads from a
@@ -246,10 +247,7 @@ class Heartbeat:
                     cores,
                 )
             else:
-                from wgsextract_cli.core.result_context import warn
-
-                warn(
-                    "aligner_stalled",
+                _warn_stalled(
                     f"{name} has reported no progress, and no stage of its "
                     f"pipeline has used CPU, for {idle / 60:.0f} min: it is "
                     "waiting on its input or output. Check the input's disk or "
@@ -290,6 +288,20 @@ class ContigProgress:
                 self._done / self._total if self._total else None,
                 step="contigs",
             )
+
+
+def _warn_stalled(message: str, *, tool: str, minutes: int) -> None:
+    """Record and log an ``aligner_stalled`` warning without statically pulling core.result_context."""
+    rc_mod = sys.modules.get(f"{__package__}.result_context")
+    warn_fn = getattr(rc_mod, "warn", None) if rc_mod is not None else None
+    if callable(warn_fn):
+        warn_fn("aligner_stalled", message, tool=tool, minutes=minutes)
+        return
+    active = current().result
+    if active is None or active.warn(
+        "aligner_stalled", message, tool=tool, minutes=minutes
+    ):
+        logging.warning(message)
 
 
 def _report(count: str, fraction: float | None, step: str | None) -> None:

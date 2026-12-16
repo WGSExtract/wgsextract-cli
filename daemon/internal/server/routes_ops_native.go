@@ -14,17 +14,31 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	toml "github.com/pelletier/go-toml/v2"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
+	toml "github.com/pelletier/go-toml/v2"
 )
 
 var automaticOriginOps = map[string]struct{}{
-	"ref/status":          {},
-	"ref/library-list":    {},
-	"example-genome/list": {},
-	"deps/list":           {},
+	"ref/status": {},
+	"ref/list":   {},
+	"tools/list": {},
+}
+
+func isAutomaticOriginOp(op string, params map[string]any) bool {
+	if _, auto := automaticOriginOps[op]; auto {
+		return true
+	}
+	if op != "library/examples" {
+		return false
+	}
+	for _, key := range []string{"download", "install", "delete"} {
+		if v, ok := params[key].(bool); ok && v {
+			return false
+		}
+	}
+	return true
 }
 
 var allowedOriginSurfaces = map[string]struct{}{
@@ -37,9 +51,9 @@ var allowedOriginSurfaces = map[string]struct{}{
 }
 
 var configuredDataRootKeys = []struct {
-	key             string
-	underWorkspace  bool
-	underConfigDir  bool
+	key            string
+	underWorkspace bool
+	underConfigDir bool
 }{
 	{key: "mygenomes_library", underWorkspace: true},
 	{key: "reference_library", underConfigDir: true},
@@ -541,10 +555,18 @@ func (s *Server) handleNativeV1Estimate(
 		}
 		estJobID = vals[0]
 	}
-	estOrigin, err := parseSubmittedOrigin(r.Header.Get("X-WGSE-Origin"), true, opName)
+	estOrigin, err := parseSubmittedOrigin(r.Header.Get("X-WGSE-Origin"), true, opName, offlineParams)
 	if err != nil {
 		writeJobsError(w, err, true)
 		return
+	}
+	if estJobID == "" && jobs.NeedsPreGeneratedJobID(opName, estOrigin) {
+		genID, gerr := jobs.GenerateUUIDv4()
+		if gerr != nil {
+			writeJobsError(w, gerr, true)
+			return
+		}
+		estJobID = genID
 	}
 
 	pctx := s.buildPreflightContextForWorkspace(ws, true)
@@ -616,7 +638,7 @@ func (s *Server) handleNativeV1RunOp(
 		card = &v
 	}
 
-	origin, err := parseSubmittedOrigin(r.Header.Get("X-WGSE-Origin"), true, opName)
+	origin, err := parseSubmittedOrigin(r.Header.Get("X-WGSE-Origin"), true, opName, params)
 	if err != nil {
 		writeJobsError(w, err, true)
 		return
@@ -661,8 +683,8 @@ func (s *Server) handleNativeV1RunOp(
 		}
 	}()
 
-	if jobID == "" && origin != nil && (origin.Surface == "guided" || origin.Surface == "batch") {
-		genID, gerr := mgr.GenerateJobID()
+	if jobID == "" && jobs.NeedsPreGeneratedJobID(opName, origin) {
+		genID, gerr := jobs.GenerateUUIDv4()
 		if gerr != nil {
 			writeJobsError(w, gerr, true)
 			return
@@ -670,8 +692,13 @@ func (s *Server) handleNativeV1RunOp(
 		jobID = genID
 	}
 
+	callCtx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stopWatch := context.AfterFunc(ws.ctx, cancel)
+	defer stopWatch()
+
 	pctx := s.buildPreflightContextForWorkspace(ws, true)
-	sub, err := preflight.PrepareSubmission(r.Context(), jobs.PrepareRequest{
+	sub, err := preflight.PrepareSubmission(callCtx, jobs.PrepareRequest{
 		Op:               opName,
 		Params:           params,
 		JobID:            jobID,
@@ -680,7 +707,18 @@ func (s *Server) handleNativeV1RunOp(
 		OnlineOnlyDigest: onlineOnlyDigest,
 		Context:          pctx,
 	})
+	if !s.isCurrentWorkspace(ws.generation) {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusConflict,
+			Code:    "workspace_changed",
+			Message: "The job server changed. Refresh and try again.",
+		}, true)
+		return
+	}
 	if err != nil {
+		if r.Context().Err() != nil {
+			return
+		}
 		writeJobsError(w, err, true)
 		return
 	}
@@ -729,6 +767,22 @@ func (s *Server) handleNativeV1RunOp(
 		}
 	}
 
+	if s.onBeforeNativeSubmit != nil {
+		s.onBeforeNativeSubmit()
+	}
+	// Hold workspaceMu.RLock across the final generation check and mgr.Submit so no
+	// concurrent UpdateWorkspace / swapWorkspaceIfGeneration can advance the workspace
+	// generation between validation and job admission (lock order: workspaceMu -> mgr.mu).
+	s.workspaceMu.RLock()
+	if s.workspace.generation != ws.generation {
+		s.workspaceMu.RUnlock()
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusConflict,
+			Code:    "workspace_changed",
+			Message: "The job server changed. Refresh and try again.",
+		}, true)
+		return
+	}
 	leaseTransferred = true
 	snap, err := mgr.Submit(jobs.SubmitRequest{
 		ID:                   jobID,
@@ -736,6 +790,7 @@ func (s *Server) handleNativeV1RunOp(
 		Kind:                 sub.Kind,
 		Params:               sub.Params,
 		WriteFolders:         sub.WriteFolders,
+		IsolatedOutdir:       sub.IsolatedOutdir,
 		Card:                 card,
 		ApprovedDownloadPlan: sub.ApprovedDownloadPlan,
 		ApprovedOnlineOnly:   approvedOnlineOnly,
@@ -744,6 +799,7 @@ func (s *Server) handleNativeV1RunOp(
 		Origin:               origin,
 		HeldWorkspaceLease:   wsLease,
 	})
+	s.workspaceMu.RUnlock()
 	if err != nil {
 		writeJobsError(w, err, true)
 		return
@@ -963,6 +1019,7 @@ func (s *Server) handleNativeAnalysisBatch(
 			Params:             member.Params,
 			WriteFolders:       member.WriteFolders,
 			BatchMember:        true,
+			IsolatedOutdir:     member.IsolatedOutdir,
 			ApprovedOnlineOnly: memberApprovedOnlineOnly[i],
 			Origin: &jobs.JobOrigin{
 				Surface:  "batch",
@@ -972,7 +1029,18 @@ func (s *Server) handleNativeAnalysisBatch(
 		}
 	}
 
+	s.workspaceMu.RLock()
+	if s.workspace.generation != ws.generation {
+		s.workspaceMu.RUnlock()
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusConflict,
+			Code:    "workspace_changed",
+			Message: "The job server changed. Refresh and try again.",
+		}, jobServerErrorShape)
+		return
+	}
 	ids, err := mgr.SubmitBatch(submitReqs)
+	s.workspaceMu.RUnlock()
 	if err != nil {
 		writeJobsError(w, err, jobServerErrorShape)
 		return
@@ -1206,6 +1274,16 @@ func (s *Server) handleNativeAlternateOutput(
 	if kind == "" {
 		kind = jobs.KindJob
 	}
+	s.workspaceMu.RLock()
+	if s.workspace.generation != ws.generation {
+		s.workspaceMu.RUnlock()
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusConflict,
+			Code:    "workspace_changed",
+			Message: "The job server changed. Refresh and try again.",
+		}, jobServerErrorShape)
+		return
+	}
 	leaseTransferred = true
 	snap, err := mgr.Submit(jobs.SubmitRequest{
 		ID:                 newJobID,
@@ -1219,6 +1297,7 @@ func (s *Server) handleNativeAlternateOutput(
 		Origin:             origSnap.Origin(),
 		HeldWorkspaceLease: wsLease,
 	})
+	s.workspaceMu.RUnlock()
 	if err != nil {
 		writeJobsError(w, err, jobServerErrorShape)
 		return
@@ -1238,6 +1317,9 @@ func snapshotToPreflightJobMap(snap *jobs.JobSnapshot) map[string]any {
 	}
 	if view.Started != "" {
 		m["started"] = view.Started
+	}
+	if snap.IsolatedOutdir() {
+		m["isolated_outdir"] = true
 	}
 	if view.Lane != "" {
 		m["lane"] = view.Lane
@@ -1272,11 +1354,11 @@ func (s *Server) readBoundedJSONBody(r *http.Request) ([]byte, *auth.HTTPError) 
 }
 
 // parseSubmittedOrigin ports submitted_origin() from src/wgsextract_cli/server/job_origin.py.
-func parseSubmittedOrigin(header string, local bool, op string) (*jobs.JobOrigin, error) {
+func parseSubmittedOrigin(header string, local bool, op string, params map[string]any) (*jobs.JobOrigin, error) {
 	if !local {
 		return nil, nil
 	}
-	if _, auto := automaticOriginOps[op]; auto {
+	if isAutomaticOriginOp(op, params) {
 		return &jobs.JobOrigin{Surface: "automatic"}, nil
 	}
 	if header == "" {

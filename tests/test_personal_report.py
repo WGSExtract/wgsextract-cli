@@ -1,4 +1,4 @@
-"""``wgsextract report``: a sample's results as one local report.
+"""``wgsextract report make``: a sample's results as one local report.
 
 Sections follow which runs exist (missing ones say how to run them), findings
 keep their confidence labels and always carry evidence and the "technical
@@ -28,7 +28,7 @@ import jsonschema as jsonschema
 import pytest as pytest
 from markdown_it import MarkdownIt as MarkdownIt
 
-from tests.fakes.in_process_cli import _CompletedProcess
+from tests.fakes._subprocess_shim import _CompletedProcess
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib as needs_htslib
 from tests.htslib_helpers import needs_tools as needs_tools
@@ -36,12 +36,11 @@ from tests.htslib_helpers import write_fasta as write_fasta
 from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import install_tool_version_cache
 from tests.vcf_pipeline_helpers import (
-    cached_eager_parser,
-    cached_lazy_parser,
-    fast_bgzip_index_text,
+    fast_bgzip_index as bgzip_index,
 )
 from tests.vcf_pipeline_helpers import (
-    fast_bgzip_index as bgzip_index,
+    fast_bgzip_index_text,
+    install_cached_build_parser,
 )
 from wgsextract_cli import api as api
 from wgsextract_cli.core import gene_lists as gene_lists
@@ -372,23 +371,15 @@ def sample(tmp_path: Path) -> Path:
 
 
 def _cli(*argv: str) -> tuple[int, str]:
-    from wgsextract_cli.cli import parser as cli_parser
-
-    real_build_parser = cli_parser.build_parser
-
-    def _cached_build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-        with patch.object(cli_parser, "build_parser", real_build_parser):
-            return cached_lazy_parser() if lazy else cached_eager_parser()
-
     out = io.StringIO()
     code = 0
     with (
         redirect_stdout(out),
-        patch.object(sys, "argv", ["wgsextract", *argv]),
-        patch.object(cli_parser, "build_parser", _cached_build_parser),
+        pytest.MonkeyPatch.context() as mp,
     ):
+        install_cached_build_parser(mp)
         try:
-            main()
+            main(list(argv))
         except SystemExit as e:
             code = int(e.code or 0)
     return code, out.getvalue()
@@ -412,7 +403,7 @@ def test_sections_follow_the_runs_and_missing_ones_say_how_to_run(sample):
     }
     hints = {n: [m["command"] for m in s["missing"]] for n, s in sections.items()}
     assert hints["overview"] == [
-        "wgsextract info --detailed -i HG002.cram",
+        "wgsextract inspect --detailed -i HG002.cram",
         "wgsextract qc contamination -i HG002.cram",  # #616
     ]
     assert hints["lineage"] == ["wgsextract lineage y -i HG002.cram"]
@@ -638,7 +629,7 @@ def _phased_mutyh_report(
             for entry in document["details"]["confidence"]:
                 entry["findings_truncated"] = True
         manifest.write_text(json.dumps(document), encoding="utf-8")
-    code, log = _cli("report", "--input", vcf, "--results", str(results),
+    code, log = _cli("report", "make", "--input", vcf, "--results", str(results),
                      "--outdir", str(out))  # fmt: skip
     assert code == 0, log
     (document,) = out.glob("*_personal_report.json")
@@ -704,7 +695,7 @@ def _hostile(value: Any) -> Any:
 
 def test_report_needs_a_sample():
     with pytest.raises(api.UsageError):
-        api.ReportParams()
+        api.ReportMakeParams()
 
 
 def _two_people(folder: Path) -> Path:

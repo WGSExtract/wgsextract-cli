@@ -196,7 +196,7 @@ def single_output_path(
 ) -> str:
     """``output``, else ``<outdir>/<name>`` (outdir defaults to the input's
     folder), refusing a path that is the input itself or not a regular file."""
-    from wgsextract_cli.core.utils import WGSExtractError
+    from wgsextract_cli.core.errors import WGSExtractError
 
     if output:
         target = absolute_path(expand_path(fspath(output)))

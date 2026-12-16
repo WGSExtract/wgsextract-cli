@@ -5,7 +5,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from wgsextract_cli.api._specs.pet import PetAlignParams
+from wgsextract_cli.api._specs.reads import ReadsAlignParams
 from wgsextract_cli.commands._messages.pet import LOG_MESSAGES
 from wgsextract_cli.core.alignment.memory import check_mapping_memory
 from wgsextract_cli.core.alignment.read_counts import fastq_input_reads
@@ -13,6 +13,7 @@ from wgsextract_cli.core.alignment.samtools_commands import (
     regular_files_bytes,
     sort_memory,
 )
+from wgsextract_cli.core.certification import CertificationLevel
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
@@ -63,10 +64,18 @@ class PetJob(AlignJob):
     species: str
 
 
-def run_pet(params: PetAlignParams) -> None:
-    """The ``pet-align`` operation (``api.pet.align``)."""
+def run_pet(params: ReadsAlignParams) -> None:
+    """The ``reads align --species dog|cat`` path (``api.reads.align``)."""
+    current_result().certification = CertificationLevel.TESTED.value
     add_read_inputs(params.r1, params.r2)
-    run(PetJob.of(params))
+    job = PetJob.of(params)
+    for field_name in ("r1", "r2"):
+        path = getattr(job, field_name)
+        if path:
+            setattr(job, field_name, str(Path(path).expanduser()))
+    if not job.format:
+        job.format = "BAM"
+    run(job)
 
 
 def run(job: PetJob) -> None:
@@ -93,7 +102,7 @@ def run(job: PetJob) -> None:
         ref_file = str(
             Path(reference_genomes_dir(job.ref), _SPECIES_REFERENCES[job.species])
         )
-        hint = " Download it with `wgsextract ref library --install`."
+        hint = " Download it with `wgsextract ref get`."
     logging.debug(f"Resolved reference: {ref_file}")
     if not Path(ref_file).is_file():
         raise WGSExtractError(

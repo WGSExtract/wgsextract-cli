@@ -7,7 +7,10 @@ import subprocess
 import pytest
 
 from tests.cli_helpers import get_cli_command
-from tests.fakes.in_process_cli import install_spawn_hooks, run_cli_in_process
+from tests.fakes.in_process_cli import run_cli_in_process
+from tests.fakes.spawn_hooks import (
+    install_tool_spawn_hooks as install_spawn_hooks,
+)
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.microarray_helpers import kit_text
 from tests.smoke_utils import (
@@ -22,11 +25,10 @@ from tests.smoke_utils import (
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
-    cached_eager_parser,
-    cached_lazy_parser,
     fast_bgzip,
     fast_bgzip_index_text,
     fast_tabix_tsv,
+    install_cached_build_parser,
 )
 from wgsextract_cli.core.file_lock import build_lock
 
@@ -72,18 +74,7 @@ def run_cli(
 def _cache_bwa_index(monkeypatch: pytest.MonkeyPatch) -> None:
     install_spawn_hooks(monkeypatch, cache_bwa_index=True)
     install_fast_htslib_queries(monkeypatch)
-    from wgsextract_cli.cli import parser as cli_parser
-
-    real_build_parser = cli_parser.build_parser
-
-    def _cached_build_parser(*, lazy: bool = False):
-        monkeypatch.setattr(cli_parser, "build_parser", real_build_parser)
-        try:
-            return cached_lazy_parser() if lazy else cached_eager_parser()
-        finally:
-            monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
-
-    monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
+    install_cached_build_parser(monkeypatch)
 
 
 @pytest.fixture(scope="session")
@@ -108,7 +99,7 @@ def _small_align_fastq(tmp_path_factory: pytest.TempPathFactory) -> str:
         try:
             rc, _stdout, stderr = run_cli_in_process(
                 [
-                    "qc",
+                    "dev",
                     "fake-data",
                     "--outdir",
                     str(staging),
@@ -348,7 +339,7 @@ class TestBamBasicsSmoke:
         self.fake_ref = os.path.join(FAKE_DIR, "fake_ref.fa")
 
     def test_bam_identify(self):
-        rc, stdout, stderr = run_cli(["bam", "identify", "--input", self.fake_bam])
+        rc, stdout, stderr = run_cli(["inspect", "build", "--input", self.fake_bam])
         assert rc == 0
 
     @pytest.mark.skipif(SAMTOOLS_MISSING, reason="samtools not found in PATH")
@@ -365,8 +356,10 @@ class TestBamBasicsSmoke:
     @pytest.mark.skipif(SAMTOOLS_MISSING, reason="samtools not found in PATH")
     def test_bam_to_cram(self):
         args = [
-            "bam",
-            "to-cram",
+            "reads",
+            "convert",
+            "--to",
+            "cram",
             "--input",
             self.fake_bam,
             "--outdir",
@@ -391,8 +384,10 @@ class TestBamAdvancedSmoke:
     @pytest.mark.skipif(SAMTOOLS_MISSING, reason="samtools missing")
     def test_bam_unalign(self):
         args = [
-            "bam",
-            "unalign",
+            "reads",
+            "convert",
+            "--to",
+            "fastq",
             "--input",
             self.fake_bam,
             "--outdir",
@@ -492,14 +487,15 @@ class TestInfoCoverageSmoke:
         self.fake_bam = os.path.join(FAKE_DIR, "fake.bam")
 
     def test_info_base(self):
-        rc, stdout, stderr = run_cli(["info", "--input", self.fake_bam])
+        rc, stdout, stderr = run_cli(["inspect", "--input", self.fake_bam])
         assert rc == 0
         assert "Avg Read Length" in stdout or "Avg Read Length" in stderr
 
-    def test_info_coverage_sample(self):
+    def test_qc_coverage_quick(self):
         args = [
-            "info",
-            "coverage-sample",
+            "qc",
+            "coverage",
+            "--quick",
             "--input",
             self.fake_bam,
             "--outdir",
@@ -647,13 +643,15 @@ class TestRefBasicsSmoke:
         assert rc == 0
         assert os.path.exists(downloaded + ".fai")
 
-        # 4. Test 'ref count-ns'
-        rc, stdout, stderr = run_cli(["ref", "count-ns", "--ref", downloaded])
+        # 4. Test 'ref check --count-ns'
+        rc, stdout, stderr = run_cli(
+            ["ref", "check", "--count-ns", "--ref", downloaded]
+        )
         assert rc == 0, stderr
         assert os.path.exists(os.path.join(self.outdir, "downloaded_nbin.csv"))
 
-        # 5. Test 'ref verify'
-        rc, stdout, stderr = run_cli(["ref", "verify", "--ref", downloaded])
+        # 5. Test 'ref check'
+        rc, stdout, stderr = run_cli(["ref", "check", "--ref", downloaded])
         assert rc == 0
         assert "appears to be valid" in stdout or "appears to be valid" in stderr
 
@@ -730,7 +728,7 @@ class TestQCFakeDataSmoke:
     def test_qc_fake_data_generation(self, tmp_path):
         outdir = str(tmp_path)
         args = [
-            "qc",
+            "dev",
             "fake-data",
             "--outdir",
             outdir,
@@ -789,7 +787,7 @@ class TestRobustnessSmoke:
 
     def test_invalid_input_file(self, tmp_path):
         outdir = str(tmp_path)
-        args = ["info", "--input", "/non/existent/file.bam", "--outdir", outdir]
+        args = ["inspect", "--input", "/non/existent/file.bam", "--outdir", outdir]
         rc, stdout, stderr = run_cli(args)
         # Current CLI returns 0 but prints error to stderr/stdout.
         # Ideally it should return != 0, but we test current behavior.
@@ -805,6 +803,6 @@ class TestPixiFallbackSmoke:
 
     def test_pixi_help(self):
         # Just check if the pixi-related help or info is accessible
-        rc, stdout, stderr = run_cli(["deps", "check", "--tool", "samtools"])
+        rc, stdout, stderr = run_cli(["tools", "check", "--tool", "samtools"])
         assert rc == 0
         assert "samtools" in stdout

@@ -103,23 +103,12 @@ jobs:
         with:
           environments: ${{ inputs.environments }}
           writer: ${{ strategy.job-index == 0 }}
-      - name: Set up Go for wgsextractd
-        uses: ./.github/actions/setup-gui
+      - name: Set up wgsextractd
+        uses: ./.github/actions/setup-wgsextractd
         with:
-          npm-install: none
-          go: "true"
-      - name: Build wgsextractd
-        shell: bash
-        run: |
-          mkdir -p out
-          if [ "${{ inputs.os }}" = windows ]; then
-            bin="$(pwd -W)/out/wgsextractd.exe"
-          else
-            bin="$PWD/out/wgsextractd"
-          fi
-          (cd daemon && CGO_ENABLED=0 go build -o "$bin" ./cmd/wgsextractd)
-          echo "WGSE_DAEMON_BIN=$bin" >> "$GITHUB_ENV"
-          echo "WGSEXTRACTD_BIN=$bin" >> "$GITHUB_ENV"
+          writer: ${{ strategy.job-index == 0 }}
+          # Unsharded Ubuntu PR jobs can widen selection via the symbol gate after setup.
+          require-go: ${{ (matrix.selection || inputs.tests || 'all') == 'all' || contains(matrix.selection || inputs.tests, 'tests/test_policy_core.py') || (inputs.os == 'ubuntu' && github.event_name == 'pull_request' && matrix.selection == '') }}
       - name: Test installer
         if: inputs.os != 'windows' && strategy.job-index == 0 && inputs.setup-checks
         run: scripts/test_install_sh.sh
@@ -132,7 +121,7 @@ jobs:
         run: chmod +x scripts/verify_tools.sh && pixi run scripts/verify_tools.sh
       - name: Check tools
         if: inputs.os == 'windows' || inputs.os == 'linux-arm64'
-        run: pixi run wgsextract deps check
+        run: pixi run wgsextract tools check
       - name: Check native lineage and VEP entry points
         if: inputs.os == 'linux-arm64'
         run: |
@@ -403,7 +392,7 @@ jobs:
       # and whole-genome data; about 30 s, no downloads.
       - name: Run end-to-end tests on generated data
         if: strategy.job-index == 0 && (inputs.tests == 'all' || inputs.tests == '' || contains(inputs.tests, 'tests/test_e2e_'))
-        run: pixi run test-e2e-fake --junitxml=out/e2e-fake.xml
+        run: pixi run -e dev --no-install test-e2e-fake -n logical --dist loadgroup --junitxml=out/e2e-fake.xml
       - name: Publish test timings and non-gating coverage
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

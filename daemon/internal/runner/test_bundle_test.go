@@ -34,6 +34,7 @@ func testPathToolValue(t *testing.T) string {
 }
 
 func TestRunBundleTest_SetupAndActionProgressAndUsersWorkspace(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell fixture test")
 	}
@@ -205,6 +206,7 @@ func TestRunBundleTest_SetupAndActionProgressAndUsersWorkspace(t *testing.T) {
 }
 
 func TestRunBundleTest_RealWGSExtractPlanDryRun(t *testing.T) {
+	t.Parallel()
 	bundleRoot := filepath.Join("..", "..", "..", "gui", "examples", "WGSExtract")
 	planPath := filepath.Join("..", "..", "..", "scripts", "installlab", "gui", "wgsextract-plan.json")
 	if _, err := os.Stat(bundleRoot); err != nil {

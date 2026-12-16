@@ -8,7 +8,7 @@ For a source checkout:
 
 ```sh
 pixi install --locked
-pixi run wgsextract deps check
+pixi run wgsextract tools check
 pixi run wgsextract --help
 ```
 
@@ -59,7 +59,7 @@ the image must already exist and pass native engine/image checks.
 Only DeepVariant's default WGS model is enabled: other models, `--wes`,
 `--pacbio`, `--checkpoint` and `--gpu` remain unavailable.
 The phase-2 explanation is shown for gated commands, version probes, selected
-`deps check --tool` requests and missing optional tools in `deps check`.
+`tools check --tool` requests and missing optional tools in `tools check`.
 Unavailable tools are marked missing, without an unusable installation hint.
 Use bcftools for phase-1 variant calling.
 

@@ -1,5 +1,8 @@
+import { desktopLocation } from "../desktop-location.ts";
+import { activeLocale } from "../locale.ts";
 import { describe, ApiError } from "../tools/api.ts";
 import type { Draft, InputSchema } from "../tools/schema.ts";
+import { disallowedForDrafts, disallowedForOperation, effectiveToolDrafts } from "../use-type.ts";
 import { collectGuidedOptions, remainingOptionFields } from "./guided-options.ts";
 import type { Parameters } from "./operations.ts";
 
@@ -8,6 +11,7 @@ import type { Parameters } from "./operations.ts";
 export function useGuidedOptions({
   op,
   slug,
+  mode,
   enabled,
   curated,
   drafts,
@@ -15,6 +19,7 @@ export function useGuidedOptions({
 }: {
   op: string;
   slug: string;
+  mode?: string;
   enabled: () => boolean;
   curated: () => readonly string[];
   drafts: () => Readonly<Record<string, Draft>>;
@@ -23,6 +28,7 @@ export function useGuidedOptions({
   let schema = $state.raw<InputSchema>();
   let status = $state<"loading" | "ready" | "missing" | "error">("loading");
   let retry = $state(0);
+  const { useType } = desktopLocation();
 
   $effect(() => {
     if (!enabled() || schema || retry < 0) return;
@@ -44,7 +50,7 @@ export function useGuidedOptions({
   });
 
   const fields = $derived(
-    schema ? remainingOptionFields(schema, op, slug, curated()).filter(({ name }) => visible(name)) : []
+    schema ? remainingOptionFields(schema, op, slug, curated(), mode).filter(({ name }) => visible(name)) : []
   );
   const active = $derived.by(() => {
     const values = drafts();
@@ -64,6 +70,11 @@ export function useGuidedOptions({
       active
     );
   });
+  const opRestrictions = $derived(disallowedForOperation(op, useType(), activeLocale()));
+  const restrictions = $derived(
+    disallowedForDrafts(op, effectiveToolDrafts(schema, active), useType(), activeLocale())
+  );
+  const restricted = $derived(opRestrictions.length > 0 || Object.keys(restrictions).length > 0);
 
   return {
     op,
@@ -76,11 +87,17 @@ export function useGuidedOptions({
     get errors() {
       return validated?.errors;
     },
+    get restrictions() {
+      return restrictions;
+    },
+    get opRestrictions() {
+      return opRestrictions;
+    },
     retry() {
       retry += 1;
     },
     extend<T extends Parameters>(params: T | undefined): T | undefined {
-      if (!params || (validated && Object.keys(validated.errors).length)) return;
+      if (!params || restricted || (validated && Object.keys(validated.errors).length)) return;
       // Nonempty restored drafts must not be silently dropped before the schema loads.
       if (!schema && Object.values(drafts()).some((value) => typeof value === "boolean" || value.trim())) return;
       return { ...params, ...validated?.params };

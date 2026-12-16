@@ -855,7 +855,9 @@ func (s *Service) UploadPersonPhoto(ctx context.Context, personID string, data [
 		}
 	}
 
-	s.Invalidate()
+	if ierr := s.invalidateCacheDurable(); ierr != nil {
+		return nil, ierr
+	}
 	if regPath := strings.TrimSpace(s.RegistryPath()); regPath != "" {
 		InvalidatePersonPhotoThumbnails(filepath.Dir(regPath), personID)
 	}
@@ -927,7 +929,9 @@ func (s *Service) DeletePersonPhoto(ctx context.Context, personID string) (bool,
 		removed = true
 	}
 
-	s.Invalidate()
+	if ierr := s.invalidateCacheDurable(); ierr != nil {
+		return removed, nil, ierr
+	}
 	if regPath := strings.TrimSpace(s.RegistryPath()); regPath != "" {
 		InvalidatePersonPhotoThumbnails(filepath.Dir(regPath), personID)
 	}

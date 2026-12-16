@@ -131,7 +131,7 @@ try {
         }
         $Machine | ConvertTo-Json | Set-Content (Join-Path $Evidence 'machine.json')
         . (Join-Path $PSScriptRoot 'qualify_30x_helpers.ps1')
-        Invoke-Step 'deps_check' @($Pixi, 'run', '--frozen', '--no-install', 'wgsextract', 'deps', 'check')
+        Invoke-Step 'deps_check' @($Pixi, 'run', '--frozen', '--no-install', 'wgsextract', 'tools', 'check')
         $Sam = Find-Tool 'samtools'
         $Bcf = Find-Tool 'bcftools'
         Invoke-Step 'samtools_version' @($Sam, '--version')
@@ -145,7 +145,7 @@ try {
                         '--output', $item[1], "$BaseUrl/$([IO.Path]::GetFileName($item[1]))") @($item[1])
                 }
             }
-            foreach ($item in @(@('reference_bootstrap', 'ref', 'bootstrap'), @('reference_install', 'ref', 'library', '--install', 'hs38'))) {
+            foreach ($item in @(@('reference_bootstrap', 'ref', 'bootstrap'), @('reference_install', 'ref', 'get', 'hs38'))) {
                 if (-not (Test-Complete $item[0])) {
                     if (-not $Download) { throw "Missing public reference step $($item[0]). Re-run with -Download to confirm the documented fetches." }
                     Invoke-Wgse $item[0] $item[1..($item.Count - 1)]

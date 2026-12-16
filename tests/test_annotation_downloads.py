@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import json
 import os
+import shutil
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -11,16 +12,36 @@ from pathlib import Path
 
 import pytest
 
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import bgzip_index, needs_htslib
 from tests.http_server import serving
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.core import annotation_resources, pharmgkb
 from wgsextract_cli.core.annotation_resources import REVEL_URLS
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.network_policy import network_options
-from wgsextract_cli.core.ref_library import downloads, processing, segmented
+from wgsextract_cli.core.ref_library import downloads, processing, removal, segmented
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
 DOWNLOAD_WATCHDOG = 60
+_SITES_CACHE_DIR: Path | None = None
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _bind_sites_cache_dir(tmp_path_factory: pytest.TempPathFactory) -> None:
+    global _SITES_CACHE_DIR
+    _SITES_CACHE_DIR = shared_basetemp_cache(
+        tmp_path_factory, "annotation-downloads-sites"
+    )
+
+
+@pytest.fixture(autouse=True)
+def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_fast_htslib_queries(monkeypatch)
 
 
 @pytest.fixture
@@ -74,16 +95,30 @@ def test_1901_failed_archive_manifest_write_restores_previous_destination(
     assert not manifest_path(key).exists()
 
 
-def test_1901_concurrent_download_cannot_rebind_an_active_partial(server, tmp_path):
+def test_1901_concurrent_download_cannot_rebind_an_active_partial(
+    server, tmp_path, monkeypatch
+):
     dest = tmp_path / "resource.gz"
     server.files.update({"first": b"data", "other": b"changed"})
-    writing, release, second_started = (threading.Event() for _ in range(3))
+    writing, release, second_started, second_waiting = (
+        threading.Event() for _ in range(4)
+    )
+    second_tid: list[int] = []
+    real_lock = downloads.publication_lock
+
+    def _tracking_lock(path, *args, **kwargs):
+        if second_tid and threading.get_ident() == second_tid[0]:
+            second_waiting.set()
+        return real_lock(path, *args, **kwargs)
+
+    monkeypatch.setattr(downloads, "publication_lock", _tracking_lock)
 
     def pause(*_progress):
         writing.set()
         assert release.wait(timeout=DOWNLOAD_WATCHDOG)
 
     def another_source():
+        second_tid.append(threading.get_ident())
         second_started.set()
         return downloads.download_file(server.url_for("other"), str(dest))
 
@@ -95,8 +130,9 @@ def test_1901_concurrent_download_cannot_rebind_an_active_partial(server, tmp_pa
             assert writing.wait(timeout=DOWNLOAD_WATCHDOG)
             second = threads.submit(another_source)
             assert second_started.wait(timeout=DOWNLOAD_WATCHDOG)
+            assert second_waiting.wait(timeout=DOWNLOAD_WATCHDOG)
             with pytest.raises(TimeoutError):
-                second.result(timeout=0.25)
+                second.result(timeout=0.05)
         finally:
             release.set()
         assert first.result(timeout=DOWNLOAD_WATCHDOG)
@@ -206,12 +242,48 @@ def test_1245_revel_that_differs_from_its_pinned_digest_is_not_installed(
 
 
 def _indexed_sites(tmp_path, name, alt="G"):
+    if _SITES_CACHE_DIR is not None:
+        cache_dir = _SITES_CACHE_DIR
+        entry = cache_dir / f"sites-{alt}"
+        marker = entry / "complete"
+        cached_gz = entry / "sites.vcf.gz"
+        cached_tbi = entry / "sites.vcf.gz.tbi"
+        if not (marker.is_file() and cached_gz.is_file() and cached_tbi.is_file()):
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            with build_lock(str(entry) + ".lock"):
+                if not (
+                    marker.is_file() and cached_gz.is_file() and cached_tbi.is_file()
+                ):
+                    staging = cache_dir / f"sites-{alt}-staging.{os.getpid()}"
+                    shutil.rmtree(staging, ignore_errors=True)
+                    staging.mkdir(parents=True)
+                    try:
+                        plain = staging / "sites.vcf"
+                        plain.write_text(
+                            "##fileformat=VCFv4.2\n"
+                            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+                            f"1\t10\t.\tA\t{alt}\t.\tPASS\t.\n",
+                            encoding="utf-8",
+                            newline="\n",
+                        )
+                        bgzip_index(plain)
+                        (staging / "complete").touch()
+                        if entry.exists():
+                            shutil.rmtree(entry)
+                        staging.rename(entry)
+                    finally:
+                        shutil.rmtree(staging, ignore_errors=True)
+        dest_gz = tmp_path / f"{name}.vcf.gz"
+        shutil.copy2(cached_gz, dest_gz)
+        shutil.copy2(cached_tbi, tmp_path / f"{name}.vcf.gz.tbi")
+        return dest_gz
     plain = tmp_path / f"{name}.vcf"
     plain.write_text(
         "##fileformat=VCFv4.2\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
         f"1\t10\t.\tA\t{alt}\t.\tPASS\t.\n",
         encoding="utf-8",
+        newline="\n",
     )
     return Path(bgzip_index(plain))
 
@@ -249,6 +321,12 @@ def test_1901_pharmgkb_delete_cannot_remove_an_active_download(
     server.files["clinical.zip"] = b"data"
     monkeypatch.setattr(pharmgkb, "CLINICAL_URL", server.url_for("clinical.zip"))
     monkeypatch.setattr(pharmgkb, "VARIANTS_URL", server.url_for("missing.zip"))
+    real_removal_lock = removal.exclusive_lock
+
+    def _fast_removal_lock(path, timeout=30, **kwargs):
+        return real_removal_lock(path, timeout=min(timeout, 0.03), **kwargs)
+
+    monkeypatch.setattr(removal, "exclusive_lock", _fast_removal_lock)
     started, release, cancel = (threading.Event() for _ in range(3))
     server.body_pauses["clinical.zip"] = (None, started, release)
     with ThreadPoolExecutor(max_workers=1) as threads:

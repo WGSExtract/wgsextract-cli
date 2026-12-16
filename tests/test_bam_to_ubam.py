@@ -1,4 +1,4 @@
-"""bam to-ubam: unaligned BAMs from BAM/CRAM/FASTQ read back with samtools."""
+"""reads convert --to ubam: unaligned BAMs from BAM/CRAM/FASTQ read back with samtools."""
 
 import gzip
 import logging
@@ -7,24 +7,60 @@ from pathlib import Path
 
 import pytest
 
-from tests.cli_helpers import run_wgsextract
-from tests.htslib_helpers import needs_tools, write_fasta
+from tests._vcf_cli_helpers import (
+    fast_run_wgsextract as run_wgsextract,
+)
+from tests._vcf_cli_helpers import (
+    install_cached_build_parser,
+)
+from tests.htslib_helpers import needs_tools
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.commands import _bam_ubam
 from wgsextract_cli.commands._bam_ubam import read_group_from_name
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError
 
-pytestmark = needs_tools("samtools")
+pytestmark = [
+    needs_tools("samtools"),
+    pytest.mark.usefixtures("reuse_tool_versions"),
+]
 
 _GENOME = "ACGTTGCAACGGATCCTTAG" * 10  # 200 bp
 _COMP = str.maketrans("ACGT", "TGCA")
 _NAME = "A00123:8:HABCDEFXX:2:1101:{}:2000"
 
 
-def _samtools(*args: str, stdin: str | None = None) -> str:
+@pytest.fixture(autouse=True)
+def _cache_cli_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_cached_build_parser(monkeypatch)
+
+
+def _write_fasta_and_fai(path: Path, contigs: dict[str, str]) -> Path:
+    fa_chunks: list[bytes] = []
+    fai_lines: list[bytes] = []
+    offset = 0
+    for name, seq in contigs.items():
+        header = f">{name}\n".encode()
+        fa_chunks.append(header)
+        offset += len(header)
+        seq_bytes = seq.encode("ascii")
+        line_bases = len(seq_bytes)
+        body = seq_bytes + b"\n"
+        fa_chunks.append(body)
+        fai_lines.append(
+            f"{name}\t{line_bases}\t{offset}\t{line_bases}\t{line_bases + 1}\n".encode(
+                "ascii"
+            )
+        )
+        offset += len(body)
+    path.write_bytes(b"".join(fa_chunks))
+    Path(f"{path}.fai").write_bytes(b"".join(fai_lines))
+    return path
+
+
+def _samtools(*args: str) -> str:
     return subprocess.run(
         [get_tool_path("samtools"), *args],
-        input=stdin,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -32,12 +68,22 @@ def _samtools(*args: str, stdin: str | None = None) -> str:
     ).stdout
 
 
-def _aligned(path: Path, rg: bool = False, ref=None) -> str:
+def _header(bam: Path) -> str:
+    try:
+        import pysam
+    except ImportError:
+        return _samtools("view", "-H", str(bam))
+
+    with pysam.AlignmentFile(str(bam), "rb", check_sq=False) as af:
+        return str(af.header)
+
+
+def _aligned(path: Path, rg: bool = False, ref: Path | None = None) -> str:
     """Two aligned pairs and an unmapped read, with alignment-only tags, a soft
     clip and an original-quality (OQ) tag to keep."""
     q1, q2 = "ABCDEFGHIJ", "abcdefghij"
     tag = "\tRG:Z:lane1" if rg else ""
-    records = [
+    records_text = [
         f"{_NAME.format(2)}\t99\tchr1\t11\t60\t2S8M\t=\t51\t50\t{_GENOME[8:18]}\t{q1}"
         f"\tNM:i:0\tMD:Z:8\tAS:i:8\tOQ:Z:{q2}{tag}",
         f"{_NAME.format(2)}\t147\tchr1\t51\t60\t10M\t=\t11\t-50\t{_GENOME[50:60]}\t{q2}"
@@ -50,22 +96,58 @@ def _aligned(path: Path, rg: bool = False, ref=None) -> str:
         f"\t{q1}{tag}",  # supplementary: must not become a second read
         f"{_NAME.format(3)}\t4\t*\t0\t0\t*\t*\t0\t0\tGGGGCCCCAA\t{q1}{tag}",
     ]
-    header = (
-        "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:200\n"
-        + ("@RG\tID:lane1\tSM:NA1\tPL:ILLUMINA\n" if rg else "")
-        + "@PG\tID:bwa\tPN:bwa\tCL:bwa mem\n@PG\tID:samtools\tPP:bwa\tPN:samtools\n"
+    try:
+        import pysam
+    except ImportError:
+        header_text = (
+            "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:200\n"
+            + ("@RG\tID:lane1\tSM:NA1\tPL:ILLUMINA\n" if rg else "")
+            + "@PG\tID:bwa\tPN:bwa\tCL:bwa mem\n@PG\tID:samtools\tPP:bwa\tPN:samtools\n"
+        )
+        sam = header_text + "".join(r + "\n" for r in records_text)
+        unsorted = path.with_suffix(".unsorted.sam")
+        unsorted.write_bytes(sam.encode())
+        ref_opt = ["--reference", str(ref)] if ref else []
+        out_fmt = path.suffix[1:]
+        _samtools("sort", "-O", out_fmt, *ref_opt, "-o", str(path), str(unsorted))
+        return str(path)
+
+    header_dict: dict[str, object] = {
+        "HD": {"VN": "1.6", "SO": "coordinate"},
+        "SQ": [{"SN": "chr1", "LN": 200}],
+        "PG": [
+            {"ID": "bwa", "PN": "bwa", "CL": "bwa mem"},
+            {"ID": "samtools", "PP": "bwa", "PN": "samtools"},
+        ],
+    }
+    if rg:
+        header_dict["RG"] = [{"ID": "lane1", "SM": "NA1", "PL": "ILLUMINA"}]
+    header = pysam.AlignmentHeader.from_dict(header_dict)
+    records = [pysam.AlignedSegment.fromstring(line, header) for line in records_text]
+    records.sort(
+        key=lambda r: (
+            r.reference_id if r.reference_id >= 0 else 1_000_000,
+            r.reference_start,
+        )
     )
-    sam = header + "".join(r + "\n" for r in records)
-    unsorted = path.with_suffix(".unsorted.sam")
-    unsorted.write_text(sam, encoding="utf-8")
-    ref_opt = ["--reference", str(ref)] if ref else []
-    out_fmt = path.suffix[1:]
-    _samtools("sort", "-O", out_fmt, *ref_opt, "-o", str(path), str(unsorted))
+    mode = "wc" if path.suffix == ".cram" else "wb"
+    kwargs: dict[str, object] = {"header": header}
+    if ref is not None:
+        kwargs["reference_filename"] = str(ref)
+    with pysam.AlignmentFile(str(path), mode, **kwargs) as out:
+        for rec in records:
+            out.write(rec)
     return str(path)
 
 
 def _reads(bam: Path) -> list[list[str]]:
-    return [line.split("\t") for line in _samtools("view", str(bam)).splitlines()]
+    try:
+        import pysam
+    except ImportError:
+        return [line.split("\t") for line in _samtools("view", str(bam)).splitlines()]
+
+    with pysam.AlignmentFile(str(bam), "rb", check_sq=False) as af:
+        return [rec.to_string().split("\t") for rec in af.fetch(until_eof=True)]
 
 
 def _expected_reads(rg: str) -> list[list[str]]:
@@ -89,9 +171,18 @@ def _sorted_tags(reads):
 
 def test_bam_without_read_group_gets_one_from_read_names(tmp_path):
     bam = _aligned(tmp_path / "NA1.bam")
-    run_wgsextract("bam", "to-ubam", "--input", bam, "--outdir", str(tmp_path / "o"))
+    run_wgsextract(
+        "reads",
+        "convert",
+        "--to",
+        "ubam",
+        "--input",
+        bam,
+        "--outdir",
+        str(tmp_path / "o"),
+    )
     out = tmp_path / "o" / "NA1_unaligned.bam"
-    header = _samtools("view", "-H", str(out))
+    header = _header(out)
     assert "@RG\tID:HABCDEFXX.2\tSM:NA1\tLB:lib1\tPU:HABCDEFXX.2\tPL:ILLUMINA" in header
     assert "@SQ" not in header and "ID:bwa" not in header and "SO:queryname" in header
     expected = _expected_reads("HABCDEFXX.2")
@@ -102,30 +193,39 @@ def test_existing_read_groups_win_over_sample_and_platform(tmp_path, caplog):
     bam = _aligned(tmp_path / "NA1.bam", rg=True)
     with caplog.at_level(logging.WARNING):
         run_wgsextract(
-            "bam", "to-ubam", "--input", bam, "--sample", "other", "--platform", "ONT"
+            "reads",
+            "convert",
+            "--to",
+            "ubam",
+            "--input",
+            bam,
+            "--sample",
+            "other",
+            "--platform",
+            "ONT",
         )
     out = tmp_path / "WGSEv6" / "NA1_unaligned.bam"
-    assert "@RG\tID:lane1\tSM:NA1\tPL:ILLUMINA" in _samtools("view", "-H", str(out))
+    assert "@RG\tID:lane1\tSM:NA1\tPL:ILLUMINA" in _header(out)
     assert _sorted_tags(_reads(out)) == _sorted_tags(_expected_reads("lane1"))
     assert "--sample/--platform are ignored" in caplog.text
 
 
 def test_cram_input_needs_and_uses_its_reference(tmp_path):
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": _GENOME})
+    ref = _write_fasta_and_fai(tmp_path / "ref.fa", {"chr1": _GENOME})
     (tmp_path / "kit").mkdir()
     cram = _aligned(tmp_path / "kit" / "s.cram", ref=ref)
     run_wgsextract(
-        "bam", "to-ubam", "--input", cram, "--ref", str(ref), "--sample", "S9",
-        "--library", "L7",
+        "reads", "convert", "--to", "ubam", "--input", cram, "--ref", str(ref),
+        "--sample", "S9", "--library", "L7",
     )  # fmt: skip
     out = tmp_path / "kit" / "WGSEv6" / "s_unaligned.bam"
-    header = _samtools("view", "-H", str(out))
+    header = _header(out)
     assert "@RG\tID:HABCDEFXX.2\tSM:S9\tLB:L7\tPU:HABCDEFXX.2\tPL:ILLUMINA" in header
     assert _sorted_tags(_reads(out)) == _sorted_tags(_expected_reads("HABCDEFXX.2"))
     with pytest.raises(WGSExtractError, match="--ref is required"):
         run_wgsextract(
-            "bam", "to-ubam", "--input", cram, "--ref", str(tmp_path / "none.fa"),
-            "--outdir", str(tmp_path / "o2"),
+            "reads", "convert", "--to", "ubam", "--input", cram,
+            "--ref", str(tmp_path / "none.fa"), "--outdir", str(tmp_path / "o2"),
         )  # fmt: skip
 
 
@@ -133,11 +233,11 @@ def test_single_end_gzipped_fastq_with_platform_override(tmp_path):
     fq = tmp_path / "HG002.read1.fastq.gz"
     with gzip.open(fq, "wt", encoding="utf-8") as f:
         f.write("@m1\nACGTA\n+\nIIIII\n@m0\nTTGCA\n+\n!!!!!\n")
-    run_wgsextract("bam", "to-ubam", "--r1", str(fq), "--platform", "PACBIO")
-    out = tmp_path / "WGSEv6" / "HG002_unaligned.bam"
-    assert "@RG\tID:HG002\tSM:HG002\tLB:lib1\tPL:PACBIO" in _samtools(
-        "view", "-H", str(out)
+    run_wgsextract(
+        "reads", "convert", "--to", "ubam", "--r1", str(fq), "--platform", "PACBIO"
     )
+    out = tmp_path / "WGSEv6" / "HG002_unaligned.bam"
+    assert "@RG\tID:HG002\tSM:HG002\tLB:lib1\tPL:PACBIO" in _header(out)
     assert [r[:2] + r[9:] for r in _reads(out)] == [
         ["m0", "4", "TTGCA", "!!!!!", "RG:Z:HG002"],
         ["m1", "4", "ACGTA", "IIIII", "RG:Z:HG002"],
@@ -148,10 +248,10 @@ def test_undetectable_platform_warns(tmp_path, caplog):
     fq = tmp_path / "x.fq"
     fq.write_text("@read7\nACGT\n+\nIIII\n", encoding="utf-8")
     with caplog.at_level(logging.WARNING):
-        run_wgsextract("bam", "to-ubam", "--r1", str(fq))
+        run_wgsextract("reads", "convert", "--to", "ubam", "--r1", str(fq))
     assert "pass --platform" in caplog.text
-    assert "@RG\tID:x\tSM:x\tLB:lib1\n" in _samtools(
-        "view", "-H", str(tmp_path / "WGSEv6" / "x_unaligned.bam")
+    assert "@RG\tID:x\tSM:x\tLB:lib1\n" in _header(
+        tmp_path / "WGSEv6" / "x_unaligned.bam"
     )
 
 
@@ -179,7 +279,7 @@ def test_bad_inputs_are_rejected(tmp_path, argv, message):
     paths["fq"].write_text("@r\nA\n+\nI\n", encoding="utf-8")
     argv = [a.format(**paths) for a in argv]
     with pytest.raises(WGSExtractError, match=message):
-        run_wgsextract("bam", "to-ubam", *argv)
+        run_wgsextract("reads", "convert", "--to", "ubam", *argv)
 
 
 def test_insufficient_space_and_failed_pipeline_leave_no_output(tmp_path, monkeypatch):
@@ -187,7 +287,7 @@ def test_insufficient_space_and_failed_pipeline_leave_no_output(tmp_path, monkey
     fq.write_text("@read7\nACGT\n+\nIIII\n", encoding="utf-8")
     monkeypatch.setattr(_bam_ubam, "check_free_space", lambda *_: False)
     with pytest.raises(WGSExtractError, match="Insufficient free disk space"):
-        run_wgsextract("bam", "to-ubam", "--r1", str(fq))
+        run_wgsextract("reads", "convert", "--to", "ubam", "--r1", str(fq))
     monkeypatch.setattr(_bam_ubam, "check_free_space", lambda *_: True)
 
     def broken(stages, description=""):
@@ -198,7 +298,7 @@ def test_insufficient_space_and_failed_pipeline_leave_no_output(tmp_path, monkey
 
     monkeypatch.setattr(_bam_ubam, "run_pipeline", broken)
     with pytest.raises(WGSExtractError, match="Unaligned BAM creation failed"):
-        run_wgsextract("bam", "to-ubam", "--r1", str(fq))
+        run_wgsextract("reads", "convert", "--to", "ubam", "--r1", str(fq))
     # The run may leave its (empty) wgse/ output folder, but no file.
     assert [p.name for p in tmp_path.rglob("*") if p.is_file()] == ["x.fq"]
 
@@ -211,7 +311,7 @@ def test_pre_casava_illumina_name_gets_no_bogus_platform_unit():
 def test_uppercase_fastq_extension_is_stripped(tmp_path):
     fq = tmp_path / "NA1_R1.FASTQ.GZ"
     fq.write_bytes(gzip.compress(b"@read7\nACGT\n+\nIIII\n"))
-    run_wgsextract("bam", "to-ubam", "--r1", str(fq))
+    run_wgsextract("reads", "convert", "--to", "ubam", "--r1", str(fq))
     assert (tmp_path / "WGSEv6" / "NA1_unaligned.bam").exists()
 
 
@@ -220,17 +320,69 @@ def test_bcl2fastq_read_one_suffix_is_not_the_sample_name(tmp_path):
     r2 = tmp_path / "Sample_S1_L001_R2_001.fastq"
     r1.write_text(f"@{_NAME.format(1)} 1:N:0:1\nACGT\n+\nIIII\n", encoding="utf-8")
     r2.write_text(f"@{_NAME.format(1)} 2:N:0:1\nACGT\n+\nIIII\n", encoding="utf-8")
-    run_wgsextract("bam", "to-ubam", "--r1", str(r1), "--r2", str(r2))
+    run_wgsextract("reads", "convert", "--to", "ubam", "--r1", str(r1), "--r2", str(r2))
     (out,) = (tmp_path / "WGSEv6").glob("*_unaligned.bam")
     assert "R1" not in out.name
-    (rg,) = [
-        h for h in _samtools("view", "-H", str(out)).splitlines() if h[:3] == "@RG"
-    ]
+    (rg,) = [h for h in _header(out).splitlines() if h[:3] == "@RG"]
     assert "SM:Sample_S1_L001\t" in rg
 
 
 def test_single_end_fastq_with_slash_one_names_stays_unpaired(tmp_path):
     fq = tmp_path / "se.fq"
     fq.write_text("@HWI-ST1234:8:1101:1000:2000#0/1\nACGT\n+\nIIII\n", encoding="utf-8")
-    run_wgsextract("bam", "to-ubam", "--r1", str(fq), "--platform", "ILLUMINA")
+    run_wgsextract(
+        "reads", "convert", "--to", "ubam", "--r1", str(fq), "--platform", "ILLUMINA"
+    )
     assert [r[1] for r in _reads(tmp_path / "WGSEv6" / "se_unaligned.bam")] == ["4"]
+
+
+def test_fastq_to_ubam_ignores_configured_input_and_ref_but_rejects_explicit(
+    tmp_path, monkeypatch
+):
+    from wgsextract_cli.core.config import settings
+
+    fq = tmp_path / "NA1_R1.fastq.gz"
+    fq.write_bytes(gzip.compress(b"@read7\nACGT\n+\nIIII\n"))
+    configured_bam = tmp_path / "configured.bam"
+    configured_bam.write_bytes(gzip.compress(b"BAM\1"))
+    configured_ref = tmp_path / "configured.fa"
+    configured_ref.write_text(">chr1\nACGT\n", encoding="utf-8")
+
+    monkeypatch.setitem(settings, "input_path", str(configured_bam))
+    monkeypatch.setitem(settings, "reference_fasta", str(configured_ref))
+    monkeypatch.setitem(settings, "mimalloc", "off")
+
+    run_wgsextract(
+        "reads",
+        "convert",
+        "--to",
+        "ubam",
+        "--r1",
+        str(fq),
+        "--platform",
+        "ILLUMINA",
+    )
+    assert (tmp_path / "WGSEv6" / "NA1_unaligned.bam").exists()
+
+    with pytest.raises(WGSExtractError, match="either --input"):
+        run_wgsextract(
+            "reads",
+            "convert",
+            "--to",
+            "ubam",
+            "--input",
+            str(configured_bam),
+            "--r1",
+            str(fq),
+        )
+    with pytest.raises(WGSExtractError, match="--ref does not apply"):
+        run_wgsextract(
+            "reads",
+            "convert",
+            "--to",
+            "ubam",
+            "--r1",
+            str(fq),
+            "--ref",
+            str(configured_ref),
+        )

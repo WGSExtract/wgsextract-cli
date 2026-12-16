@@ -17,7 +17,11 @@ function tightText(node) {
   return true;
 }
 
+const MIDDOT_OR_ENTITY = /·|&(?:middot|centerdot|#0*183|#x0*b7);?/i;
+const IF_BLOCK_START = /\{\s*#if\b/;
+
 function gluedMiddots(source) {
+  if (!MIDDOT_OR_ENTITY.test(source) || !IF_BLOCK_START.test(source)) return [];
   const { fragment, options } = parse(source, { modern: true });
   if (options?.preserveWhitespace) return [];
   const offsets = [];

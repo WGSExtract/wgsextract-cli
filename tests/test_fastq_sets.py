@@ -1,18 +1,243 @@
-"""fastq merge and reads split on vendor-style FASTQ sets: per-lane pairs (as
+"""FASTQ mode of reads merge, and reads split on vendor-style FASTQ sets: per-lane pairs (as
 Nucleus Genomics delivers), several runs, and interleaved or mixed files."""
 
 from __future__ import annotations
 
 import gzip
+import io
+import os
+import shutil
+import struct
+import subprocess
+import threading
+import zlib
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.htslib_helpers import needs_tools
+from tests.session_probe_cache import install_session_probe_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
-from wgsextract_cli.api import FastqMergeParams, ReadsSplitParams
+from wgsextract_cli.api import ReadsMergeParams, ReadsSplitParams
+from wgsextract_cli.core import process_registry
 
 pytestmark = needs_tools("bgzip")
+
+_BGZF_MAX_BLOCK = 65280
+_SUPPORTED_SPAWN_KEYS = frozenset(
+    {"stdout", "stderr", "stdin", "text", "encoding", "errors", "env", "cwd"}
+)
+
+
+def _bgzf_block(data: bytes) -> bytes:
+    compressor = zlib.compressobj(1, zlib.DEFLATED, -zlib.MAX_WBITS)
+    compressed = compressor.compress(data) + compressor.flush()
+    bsize = 18 + len(compressed) + 8 - 1
+    header = (
+        b"\x1f\x8b\x08\x04"
+        + b"\x00\x00\x00\x00"
+        + b"\x00\xff"
+        + struct.pack("<H", 6)
+        + b"BC"
+        + struct.pack("<HH", 2, bsize)
+    )
+    trailer = struct.pack("<II", zlib.crc32(data) & 0xFFFFFFFF, len(data))
+    return header + compressed + trailer
+
+
+def _write_bgzf(data: bytes, stream: Any) -> None:
+    for offset in range(0, len(data), _BGZF_MAX_BLOCK):
+        stream.write(_bgzf_block(data[offset : offset + _BGZF_MAX_BLOCK]))
+    stream.write(_bgzf_block(b""))
+    stream.flush()
+
+
+class _BgzfStdinBuffer(io.BytesIO):
+    def __init__(self, on_close: Any) -> None:
+        super().__init__()
+        self._on_close = on_close
+        self._flushed = False
+
+    def close(self) -> None:
+        if not self._flushed:
+            self._flushed = True
+            payload = self.getvalue()
+            super().close()
+            self._on_close(payload)
+        else:
+            super().close()
+
+
+class _InProcessBgzfWriterProcess:
+    def __init__(self, stdout_stream: Any, *, capture_stderr: bool) -> None:
+        self.pid = 0
+        self.returncode: int | None = None
+        self.stdout = None
+        self.stderr = io.BytesIO(b"") if capture_stderr else None
+        self._done = threading.Event()
+        self._stdout_stream = stdout_stream
+        self.stdin = _BgzfStdinBuffer(self._finish)
+
+    def _finish(self, payload: bytes) -> None:
+        try:
+            _write_bgzf(payload, self._stdout_stream)
+            self.returncode = 0
+        except OSError as exc:
+            if self.stderr is not None:
+                self.stderr = io.BytesIO(str(exc).encode("utf-8", "replace"))
+            self.returncode = 1
+        finally:
+            self._done.set()
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        if not self._done.wait(timeout):
+            raise subprocess.TimeoutExpired(["bgzip", "-c"], timeout or 0)
+        assert self.returncode is not None
+        return self.returncode
+
+    def terminate(self) -> None:
+        if not self._done.is_set():
+            self.returncode = -15
+            self._done.set()
+
+    def kill(self) -> None:
+        if not self._done.is_set():
+            self.returncode = -9
+            self._done.set()
+
+    def __enter__(self) -> _InProcessBgzfWriterProcess:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        if not self.stdin.closed:
+            self.stdin.close()
+        self.wait()
+
+
+def _valid_env_and_cwd(
+    kwargs: Mapping[str, Any],
+) -> tuple[Mapping[str, str], Path | None] | None:
+    env = kwargs.get("env")
+    if not (
+        isinstance(env, Mapping)
+        and isinstance(env.get("PATH"), str)
+        and all(isinstance(k, str) and isinstance(v, str) for k, v in env.items())
+    ):
+        return None
+    cwd = kwargs.get("cwd")
+    if cwd is None:
+        return env, None
+    if not (isinstance(cwd, str) and bool(cwd) and Path(cwd).is_dir()):
+        return None
+    return env, Path(cwd)
+
+
+def _resolve_executable(
+    exe: str, env_path: str, resolved_cwd: Path | None
+) -> str | None:
+    cwd_differs = (
+        resolved_cwd is not None and resolved_cwd.resolve() != Path.cwd().resolve()
+    )
+    if cwd_differs and not os.path.isabs(exe):
+        if os.name == "nt" or os.path.dirname(exe):
+            return None
+        entries = env_path.split(os.pathsep) if env_path else [""]
+        if any(not entry or not os.path.isabs(entry) for entry in entries):
+            return None
+    located = shutil.which(exe, path=env_path)
+    return os.path.realpath(located) if located else None
+
+
+def _is_positive_ascii_int(value: str) -> bool:
+    return value.isascii() and value.isdigit() and int(value) >= 1
+
+
+def _is_bgzip_compress_args(args: Sequence[str]) -> bool:
+    if args == ["-c"]:
+        return True
+    if (
+        len(args) == 3
+        and args[0] == "-c"
+        and args[1] == "-@"
+        and _is_positive_ascii_int(args[2])
+    ):
+        return True
+    return (
+        len(args) == 3
+        and args[0] == "-@"
+        and _is_positive_ascii_int(args[1])
+        and args[2] == "-c"
+    )
+
+
+@pytest.fixture(autouse=True)
+def _in_process_bgzip(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+    reuse_tool_versions: None,
+) -> None:
+    del reuse_tool_versions
+    real_bgzip = shutil.which("bgzip")
+    if not real_bgzip:
+        return
+    real_bgzip_path = os.path.realpath(real_bgzip)
+    real_spawn = process_registry.ProcessRegistry.spawn
+
+    def _spawn(
+        self: process_registry.ProcessRegistry,
+        key: str,
+        command: Any,
+        *,
+        new_group: bool = True,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        if (
+            factory is None
+            and isinstance(command, (list, tuple))
+            and len(command) >= 2
+            and isinstance(command[0], str)
+            and all(isinstance(part, str) for part in command)
+            and set(kwargs).issubset(_SUPPORTED_SPAWN_KEYS)
+            and not kwargs.get("text")
+            and kwargs.get("encoding") is None
+            and kwargs.get("errors") is None
+        ):
+            checked = _valid_env_and_cwd(kwargs)
+            if checked is not None:
+                env, resolved_cwd = checked
+                resolved_exe = _resolve_executable(
+                    command[0], env["PATH"], resolved_cwd
+                )
+                if resolved_exe == real_bgzip_path:
+                    args = list(command[1:])
+                    stderr_opt = kwargs.get("stderr")
+                    if (
+                        _is_bgzip_compress_args(args)
+                        and kwargs.get("stdin") is subprocess.PIPE
+                        and stderr_opt in (None, subprocess.PIPE)
+                    ):
+                        stdout_stream = kwargs.get("stdout")
+                        if hasattr(stdout_stream, "write") and not isinstance(
+                            stdout_stream, (int, bool)
+                        ):
+                            return _InProcessBgzfWriterProcess(
+                                stdout_stream,
+                                capture_stderr=stderr_opt is subprocess.PIPE,
+                            )
+        return real_spawn(
+            self, key, command, new_group=new_group, factory=factory, **kwargs
+        )
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+    install_session_probe_cache(monkeypatch, tmp_path_factory, trusted_spawns=(_spawn,))
+
 
 SEQ, QUAL = "ACGTACGTAC", "IIIIIIIIII"
 
@@ -46,8 +271,8 @@ def test_merge_lanes_joins_a_nucleus_style_set_from_one_file(tmp_path):
     for lane in (1, 2):
         _lane_pair(tmp_path, "HABCDEFXX", lane, 3)
     before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
-    result = api.fastq.merge(
-        FastqMergeParams(
+    result = api.reads.merge(
+        ReadsMergeParams(
             input=tmp_path / "s_S16_L002_R2_001.fastq.gz",
             merge_lanes=True,
             outdir=tmp_path / "o",
@@ -75,8 +300,8 @@ def test_merge_keeps_runs_apart_unless_told(tmp_path):
         )
     _lane_pair(tmp_path, "HAAAAAAXX", 1, 2)
     _lane_pair(tmp_path, "HAAAAAAXX", 2, 1)
-    kept = api.fastq.merge(
-        FastqMergeParams(input=first, merge_lanes=True, outdir=tmp_path / "a")
+    kept = api.reads.merge(
+        ReadsMergeParams(input=first, merge_lanes=True, outdir=tmp_path / "a")
     )
     assert sorted(Path(o.path).name for o in kept.outputs) == [
         "s_S16_HAAAAAAXX_R1.fastq.gz",
@@ -84,8 +309,8 @@ def test_merge_keeps_runs_apart_unless_told(tmp_path):
         "s_S16_HBBBBBBXX_R1.fastq.gz",
         "s_S16_HBBBBBBXX_R2.fastq.gz",
     ]
-    joined = api.fastq.merge(
-        FastqMergeParams(input=first, merge_runs=True, outdir=tmp_path / "b")
+    joined = api.reads.merge(
+        ReadsMergeParams(input=first, merge_runs=True, outdir=tmp_path / "b")
     )
     # Lanes kept apart: lane 1 joins both runs, lane 2 is run A's alone.
     assert {Path(o.path).name: o.metrics["reads"] for o in joined.outputs} == {
@@ -98,8 +323,8 @@ def test_merge_keeps_runs_apart_unless_told(tmp_path):
 
 def test_merge_interleave_alternates_mates(tmp_path):
     _lane_pair(tmp_path, "HABCDEFXX", 1, 2)
-    result = api.fastq.merge(
-        FastqMergeParams(
+    result = api.reads.merge(
+        ReadsMergeParams(
             input=tmp_path / "s_S16_L001_R1_001.fastq.gz",
             interleave=True,
             outdir=tmp_path / "o",
@@ -116,8 +341,8 @@ def test_merge_refuses_read_files_that_do_not_pair_up(tmp_path):
         tmp_path / "s_S16_L002_R1_001.fastq.gz",
         [_read("HABCDEFXX", 2, 0, 1)],
     )  # its R2 is missing
-    result = api.fastq.merge(
-        FastqMergeParams(
+    result = api.reads.merge(
+        ReadsMergeParams(
             input=tmp_path / "s_S16_L001_R1_001.fastq.gz",
             merge_lanes=True,
             outdir=tmp_path / "o",
@@ -165,7 +390,7 @@ def test_split_with_nothing_to_split_is_refused(tmp_path):
 
 def test_merge_and_split_need_something_to_do(tmp_path):
     with pytest.raises(Exception, match="Choose what to merge"):
-        FastqMergeParams(input=tmp_path / "x.fastq.gz")
+        ReadsMergeParams(input=tmp_path / "x.fastq.gz")
     with pytest.raises(Exception, match="Choose how to split"):
         ReadsSplitParams(input=tmp_path / "x.fastq.gz")
 
@@ -173,7 +398,7 @@ def test_merge_and_split_need_something_to_do(tmp_path):
 def test_merge_declares_every_sibling_it_will_read(tmp_path):
     # PR #1740 review: a server checks only declared paths; merge reads all.
     _lane_pair(tmp_path, "HABCDEFXX", 1, 1)
-    params = FastqMergeParams(
+    params = ReadsMergeParams(
         input=tmp_path / "s_S16_L001_R1_001.fastq.gz", merge_lanes=True
     )
     declared = {path.name for _, path in params.implied_paths()}
@@ -202,8 +427,8 @@ def test_merge_lanes_of_a_single_end_casava_sample(tmp_path):
             tmp_path / f"s_L00{lane}.fastq.gz",
             [_read("HABCDEFXX", lane, n, 1) for n in range(2)],
         )
-    result = api.fastq.merge(
-        FastqMergeParams(
+    result = api.reads.merge(
+        ReadsMergeParams(
             input=tmp_path / "s_L001.fastq.gz", merge_lanes=True, outdir=tmp_path / "o"
         )
     )
@@ -217,8 +442,8 @@ def test_merge_names_the_missing_mate(tmp_path):
         _fastq(
             tmp_path / f"s_L00{lane}_R1_001.fastq.gz", [_read("HABCDEFXX", lane, 0, 1)]
         )
-    result = api.fastq.merge(
-        FastqMergeParams(
+    result = api.reads.merge(
+        ReadsMergeParams(
             input=tmp_path / "s_L001_R1_001.fastq.gz",
             merge_lanes=True,
             outdir=tmp_path / "o",
@@ -233,9 +458,167 @@ def test_interleave_keeps_records_apart_when_a_file_lacks_its_last_newline(tmp_p
     _lane_pair(tmp_path, "HABCDEFXX", 1, 2)
     r1 = tmp_path / "s_S16_L001_R1_001.fastq.gz"
     r1.write_bytes(gzip.compress(gzip.decompress(r1.read_bytes()).rstrip(b"\n")))
-    result = api.fastq.merge(
-        FastqMergeParams(input=r1, interleave=True, outdir=tmp_path / "o")
+    result = api.reads.merge(
+        ReadsMergeParams(input=r1, interleave=True, outdir=tmp_path / "o")
     )
     lines = gzip.decompress(Path(result.outputs[0].path).read_bytes()).splitlines()
     assert len(lines) == 16 and all(line.startswith(b"@") for line in lines[::4])
     assert result.outputs[0].metrics["reads"] == 4
+
+
+def test_reads_merge_accepts_positional_fastq_and_rejects_mixed_mode_options(tmp_path):
+    for lane in (1, 2):
+        _lane_pair(tmp_path, "HABCDEFXX", lane, 2)
+    seed = tmp_path / "s_S16_L001_R1_001.fastq.gz"
+    params = ReadsMergeParams(inputs=(seed,), merge_lanes=True, outdir=tmp_path / "o")
+    assert params.fastq_input == seed
+    assert {p.name for _, p in params.implied_paths()} == {
+        "s_S16_L001_R1_001.fastq.gz",
+        "s_S16_L001_R2_001.fastq.gz",
+        "s_S16_L002_R1_001.fastq.gz",
+        "s_S16_L002_R2_001.fastq.gz",
+    }
+    result = api.reads.merge(params)
+    assert [(o.role, o.metrics["reads"]) for o in result.outputs] == [
+        ("fastq_r1", 4),
+        ("fastq_r2", 4),
+    ]
+    with pytest.raises(api.UsageError, match="not both"):
+        ReadsMergeParams(input=seed, inputs=(seed,), merge_lanes=True)
+    with pytest.raises(api.UsageError, match="Cannot mix FASTQ and BAM/CRAM"):
+        ReadsMergeParams(inputs=(seed, tmp_path / "a.bam"), merge_lanes=True)
+    with pytest.raises(api.UsageError, match="BAM/CRAM merging"):
+        ReadsMergeParams(input=seed, merge_lanes=True, cram=True)
+    with pytest.raises(api.UsageError, match="FASTQ merging"):
+        ReadsMergeParams(
+            inputs=(tmp_path / "a.bam", tmp_path / "b.bam"), merge_lanes=True
+        )
+
+
+def test_reads_merge_fastq_ignores_configured_reference_and_input_path(tmp_path):
+    """P1: config.toml reference_fasta/input_path must not break FASTQ or BAM reads merge."""
+    from tests.cli_helpers import run_wgsextract
+    from wgsextract_cli.api._params import (
+        from_namespace,
+        output_directory_default,
+        with_config_defaults,
+    )
+    from wgsextract_cli.cli.parser import build_parser, parse_args
+    from wgsextract_cli.core import config
+
+    fastq_dir = tmp_path / "fastqs"
+    fastq_dir.mkdir()
+    for lane in (1, 2):
+        _lane_pair(fastq_dir, "HABCDEFXX", lane, 2)
+    seed = fastq_dir / "s_S16_L001_R1_001.fastq.gz"
+
+    bam_dir = tmp_path / "bams"
+    bam_dir.mkdir()
+    bam1, bam2 = bam_dir / "lane1.bam", bam_dir / "lane2.bam"
+    other_dir = tmp_path / "other"
+    other_dir.mkdir()
+    cfg_input = other_dir / "unrelated.bam"
+    cfg_ref = other_dir / "hs38.fa"
+    cfg_file = tmp_path / "config.toml"
+    cfg_file.write_text(
+        f'input_path = "{cfg_input.as_posix()}"\n'
+        f'reference_fasta = "{cfg_ref.as_posix()}"\n',
+        encoding="utf-8",
+    )
+
+    with config.scoped_config(cfg_file):
+        # 1. Python API FASTQ merge ignores configured reference_fasta (and input_path when positional).
+        api_out = tmp_path / "api_out"
+        res_input = api.reads.merge(
+            ReadsMergeParams(input=seed, merge_lanes=True, outdir=api_out)
+        )
+        assert [(o.role, o.metrics["reads"]) for o in res_input.outputs] == [
+            ("fastq_r1", 4),
+            ("fastq_r2", 4),
+        ]
+        api_pos_out = tmp_path / "api_pos_out"
+        res_pos = api.reads.merge(
+            ReadsMergeParams(inputs=(seed,), merge_lanes=True, outdir=api_pos_out)
+        )
+        assert [(o.role, o.metrics["reads"]) for o in res_pos.outputs] == [
+            ("fastq_r1", 4),
+            ("fastq_r2", 4),
+        ]
+        # Explicit --ref on FASTQ merge is STILL rejected.
+        with pytest.raises(api.UsageError, match="--ref applies only to BAM/CRAM"):
+            ReadsMergeParams(input=seed, merge_lanes=True, ref=cfg_ref)
+
+        # 2. CLI FASTQ merge ignores configured reference_fasta and input_path.
+        cli_out = tmp_path / "cli_out"
+        run_wgsextract(
+            "reads",
+            "merge",
+            "--input",
+            str(seed),
+            "--merge-lanes",
+            "--outdir",
+            str(cli_out),
+        )
+        assert (cli_out / "s_S16_R1.fastq.gz").is_file()
+
+        cli_pos_out = tmp_path / "cli_pos_out"
+        run_wgsextract(
+            "reads", "merge", str(seed), "--merge-lanes", "--outdir", str(cli_pos_out)
+        )
+        assert (cli_pos_out / "s_S16_R1.fastq.gz").is_file()
+
+        # Explicit --ref on CLI FASTQ merge is STILL rejected.
+        with pytest.raises(api.UsageError, match="--ref applies only to BAM/CRAM"):
+            run_wgsextract(
+                "reads",
+                "merge",
+                "--input",
+                str(seed),
+                "--merge-lanes",
+                "--ref",
+                str(cfg_ref),
+            )
+
+        # 3. Positional BAM merge clears inherited config input_path before outdir inference & validation.
+        root, base = build_parser()
+        args, _explicit = parse_args(
+            root, base, ["reads", "merge", str(bam1), str(bam2)]
+        )
+        assert args.input is None
+        parsed_bam = from_namespace(ReadsMergeParams, args)
+        assert parsed_bam.input is None and parsed_bam.inputs == (bam1, bam2)
+        filled_bam = with_config_defaults(ReadsMergeParams(inputs=(bam1, bam2)))
+        assert filled_bam.input is None and filled_bam.ref == cfg_ref
+        assert (
+            Path(
+                output_directory_default(ReadsMergeParams, {"inputs": (bam1, bam2)})
+                or ""
+            )
+            == bam_dir / "WGSEv6"
+        )
+
+        # Explicit --input with positional BAMs is STILL rejected.
+        args_bad, _ = parse_args(
+            root,
+            base,
+            ["reads", "merge", "--input", str(cfg_input), str(bam1), str(bam2)],
+        )
+        with pytest.raises(api.UsageError, match="not both"):
+            from_namespace(ReadsMergeParams, args_bad)
+
+
+def test_reads_merge_multiple_positional_fastqs_verifies_every_named_file(tmp_path):
+    """P1: multiple positional FASTQ inputs must never silently skip a missing named file."""
+    for lane in (1, 2):
+        _lane_pair(tmp_path, "HABCDEFXX", lane, 2)
+    l1 = tmp_path / "s_S16_L001_R1_001.fastq.gz"
+    missing_l3 = tmp_path / "s_S16_L003_R1_001.fastq.gz"
+    result = api.reads.merge(
+        ReadsMergeParams(
+            inputs=(l1, missing_l3), merge_lanes=True, outdir=tmp_path / "o"
+        ),
+        check=False,
+    )
+    assert result.error is not None
+    assert "s_S16_L003_R1_001.fastq.gz" in result.error.message
+    assert not (tmp_path / "o").exists() or not list((tmp_path / "o").glob("*.gz"))

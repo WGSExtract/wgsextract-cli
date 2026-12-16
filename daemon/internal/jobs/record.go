@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -42,7 +43,7 @@ const (
 	// RemoveSourceOp matches REMOVE in src/wgsextract_cli/api/_specs/_server_bam.py.
 	RemoveSourceOp = "bam/remove-source"
 	// ReferenceRemovalOp matches REFERENCE_REMOVAL in src/wgsextract_cli/server/operations.py.
-	ReferenceRemovalOp = "ref/library-delete"
+	ReferenceRemovalOp = "ref/remove"
 	// ServerStoppedMessage matches SERVER_STOPPED in src/wgsextract_cli/server/jobs.py.
 	ServerStoppedMessage = "Stopped because WGS Extract shut down or restarted before the job finished. Run it again."
 
@@ -180,10 +181,22 @@ type JobProgress struct {
 	FractionScope string            `json:"fraction_scope,omitempty"`
 	Step          string            `json:"step,omitempty"`
 	StepStatus    string            `json:"step_status,omitempty"`
-	BytesDone     *int64            `json:"bytes_done,omitempty"`
-	BytesTotal    *int64            `json:"bytes_total,omitempty"`
-	EtaS          *float64          `json:"eta_s,omitempty"`
-	WorkingCopy   *WorkingCopyUsage `json:"working_copy,omitempty"`
+	BytesDone      *int64            `json:"bytes_done,omitempty"`
+	BytesTotal     *int64            `json:"bytes_total,omitempty"`
+	BytesPerSecond *float64          `json:"bytes_per_second,omitempty"`
+	EtaS           *float64          `json:"eta_s,omitempty"`
+	WorkingCopy    *WorkingCopyUsage `json:"working_copy,omitempty"`
+}
+
+func validBytesPerSecond(v *float64) *float64 {
+	if v == nil {
+		return nil
+	}
+	f := *v
+	if math.IsNaN(f) || math.IsInf(f, 0) || f < 0 {
+		return nil
+	}
+	return &f
 }
 
 // Clone returns a deep copy of p.
@@ -204,6 +217,7 @@ func (p *JobProgress) Clone() *JobProgress {
 		v := *p.BytesTotal
 		cp.BytesTotal = &v
 	}
+	cp.BytesPerSecond = validBytesPerSecond(p.BytesPerSecond)
 	if p.EtaS != nil {
 		v := *p.EtaS
 		cp.EtaS = &v
@@ -230,6 +244,7 @@ func (p *JobProgress) Equal(other *JobProgress) bool {
 	if !floatPtrEqual(p.Fraction, other.Fraction) ||
 		!int64PtrEqual(p.BytesDone, other.BytesDone) ||
 		!int64PtrEqual(p.BytesTotal, other.BytesTotal) ||
+		!floatPtrEqual(validBytesPerSecond(p.BytesPerSecond), validBytesPerSecond(other.BytesPerSecond)) ||
 		!floatPtrEqual(p.EtaS, other.EtaS) {
 		return false
 	}
@@ -429,10 +444,11 @@ type JobEvent struct {
 	FractionScope string            `json:"fraction_scope,omitempty"`
 	Step          string            `json:"step,omitempty"`
 	StepStatus    string            `json:"step_status,omitempty"`
-	BytesDone     *int64            `json:"bytes_done,omitempty"`
-	BytesTotal    *int64            `json:"bytes_total,omitempty"`
-	EtaS          *float64          `json:"eta_s,omitempty"`
-	WorkingCopy   *WorkingCopyUsage `json:"working_copy,omitempty"`
+	BytesDone      *int64            `json:"bytes_done,omitempty"`
+	BytesTotal     *int64            `json:"bytes_total,omitempty"`
+	BytesPerSecond *float64          `json:"bytes_per_second,omitempty"`
+	EtaS           *float64          `json:"eta_s,omitempty"`
+	WorkingCopy    *WorkingCopyUsage `json:"working_copy,omitempty"`
 }
 
 // Clone returns a deep copy of ev.
@@ -450,6 +466,7 @@ func (ev JobEvent) Clone() JobEvent {
 		v := *ev.BytesTotal
 		cp.BytesTotal = &v
 	}
+	cp.BytesPerSecond = validBytesPerSecond(ev.BytesPerSecond)
 	if ev.EtaS != nil {
 		v := *ev.EtaS
 		cp.EtaS = &v
@@ -475,6 +492,7 @@ func ProgressEvent(seq int64, ts string, progress *JobProgress) JobEvent {
 		ev.StepStatus = p.StepStatus
 		ev.BytesDone = p.BytesDone
 		ev.BytesTotal = p.BytesTotal
+		ev.BytesPerSecond = p.BytesPerSecond
 		ev.EtaS = p.EtaS
 		ev.WorkingCopy = p.WorkingCopy
 	}
@@ -517,6 +535,7 @@ type JobDetail struct {
 	ReviewDownload     bool               `json:"review_download,omitempty"`
 	Destructive        bool               `json:"destructive,omitempty"`
 	AnalysisKey        string             `json:"analysis_key,omitempty"`
+	RecipeSelector     string             `json:"recipe_selector,omitempty"`
 }
 
 // JobView matches Job in src/wgsextract_cli/server/transport.py.
@@ -568,7 +587,9 @@ type JobRecord struct {
 	Status              Status            `json:"status"`
 	Created             string            `json:"created"`
 	Started             *string           `json:"started"`
+	StartedNs           int64             `json:"started_ns,omitempty"`
 	Finished            *string           `json:"finished"`
+	FinishedNs          int64             `json:"finished_ns,omitempty"`
 	ExitCode            *int              `json:"exit_code"`
 	Error               *JobError         `json:"error"`
 	Progress            *JobProgress      `json:"progress"`
@@ -579,6 +600,7 @@ type JobRecord struct {
 	ServerPID           int               `json:"server_pid"`
 	ConversionSignature *string           `json:"conversion_signature,omitempty"`
 	BatchMember         bool              `json:"batch_member,omitempty"`
+	IsolatedOutdir      bool              `json:"isolated_outdir,omitempty"`
 	Invocation          *JobInvocation    `json:"invocation,omitempty"`
 	Origin              *JobOrigin        `json:"origin,omitempty"`
 
@@ -674,6 +696,7 @@ func (rec *JobRecord) Detail(queue *JobQueue, includeInputs bool) JobDetail {
 		Queue:              queue.Clone(),
 		Destructive:        JobDeletesData(rec.Op, rec.Params),
 		Failure:            AdviceFor(rec.Status, rec.Error, rec.ExitCode, rec.Op),
+		RecipeSelector:     recipeSelector(rec.Op, rec.Params),
 	}
 	if rec.IsDownload() {
 		d.Lane = "download"
@@ -743,6 +766,7 @@ func (rec *JobRecord) RemoteDetail(queue *JobQueue) JobDetail {
 		Origin:             redactRemoteOrigin(rec.Origin),
 		Destructive:        JobDeletesData(rec.Op, rec.Params),
 		Failure:            AdviceFor(rec.Status, rec.Error, rec.ExitCode, rec.Op),
+		RecipeSelector:     recipeSelector(rec.Op, rec.Params),
 	}
 	if rec.IsDownload() {
 		d.Lane = "download"
@@ -799,6 +823,9 @@ func (s *JobSnapshot) Done() bool             { return s.rec.Done() }
 func (s *JobSnapshot) IsDownload() bool       { return s.rec.IsDownload() }
 func (s *JobSnapshot) Card() *bool            { return cloneBoolPtr(s.rec.Card) }
 func (s *JobSnapshot) Origin() *JobOrigin     { return s.rec.Origin.Clone() }
+func (s *JobSnapshot) IsolatedOutdir() bool   { return s.rec.IsolatedOutdir }
+func (s *JobSnapshot) StartedNs() int64       { return s.rec.StartedNs }
+func (s *JobSnapshot) FinishedNs() int64      { return s.rec.FinishedNs }
 func (s *JobSnapshot) Error() *JobError       { return s.rec.Error.Clone() }
 func (s *JobSnapshot) ExitCode() *int         { return cloneIntPtr(s.rec.ExitCode) }
 func (s *JobSnapshot) Params() map[string]any { return cloneMap(s.rec.Params) }
@@ -947,7 +974,6 @@ func SupportsStepResume(params map[string]any) bool {
 
 var (
 	downloadInstallers = map[string]struct{}{
-		"example-genome/download": {},
 		"ref/aadr":                {},
 		"ref/alphamissense":       {},
 		"ref/ancestry":            {},
@@ -957,9 +983,9 @@ var (
 		"ref/dbsnp":               {},
 		"ref/gene-map":            {},
 		"ref/gerp":                {},
+		"ref/get":                 {},
 		"ref/gnomad-sv":           {},
 		"ref/imputation":          {},
-		"ref/library":             {},
 		"ref/pharmgkb":            {},
 		"ref/phylop":              {},
 		"ref/revel":               {},
@@ -1001,8 +1027,11 @@ func IsDownload(op string, params map[string]any) bool {
 	if _, ok := downloadInstallers[op]; ok {
 		return true
 	}
-	if op == "ref/test-genome" {
-		return boolParam(params, "install")
+	if op == "library/examples" {
+		if boolParam(params, "test_genome") {
+			return boolParam(params, "install")
+		}
+		return boolParam(params, "download")
 	}
 	if op == "ref/ybrowse" {
 		return !truthy(params["snapshot"]) && !truthy(params["grch37"])
@@ -1060,13 +1089,17 @@ func CanReview(op string, params map[string]any) bool {
 }
 
 // DisplayInputs extracts local absolute input paths from job params, matching job_paths.py:display_inputs.
-func DisplayInputs(_ string, params map[string]any) *JobInputs {
+func DisplayInputs(op string, params map[string]any) *JobInputs {
 	if len(params) == 0 {
 		return nil
 	}
+	fastqOutputs := op == "reads/convert" && strParam(params, "to") == "fastq"
 	seen := make(map[string]struct{})
 	var paths []string
 	for _, field := range displayInputFieldNames {
+		if fastqOutputs && (field == "r1" || field == "r2") {
+			continue
+		}
 		raw, ok := params[field]
 		if !ok || raw == nil {
 			continue
@@ -1139,6 +1172,12 @@ func recipeSelector(op string, params map[string]any) string {
 		if _, ok := readsExtractPresets[region]; ok {
 			return region
 		}
+	case "reads/convert":
+		to := strParam(params, "to")
+		switch to {
+		case "cram", "bam", "fastq", "ubam":
+			return to
+		}
 	case "call/small":
 		caller := strParam(params, "caller")
 		switch caller {
@@ -1156,6 +1195,44 @@ func recipeSelector(op string, params map[string]any) string {
 		engine := strParam(params, "engine")
 		if engine == "variantqc" || engine == "granite" {
 			return engine
+		}
+	case "qc/multiqc":
+		if boolParam(params, "metrics_only") {
+			return "metrics"
+		}
+	case "reads/merge":
+		if boolParam(params, "merge_lanes") || boolParam(params, "merge_runs") || boolParam(params, "interleave") {
+			return "fastq"
+		}
+	case "reads/align":
+		species := strParam(params, "species")
+		if species == "dog" || species == "cat" {
+			return species
+		}
+	case "qc/coverage":
+		if boolParam(params, "quick") {
+			return "quick"
+		}
+	case "library/examples":
+		if boolParam(params, "test_genome") {
+			if boolParam(params, "delete") {
+				return "test-genome-delete"
+			}
+			if boolParam(params, "install") {
+				return "test-genome-install"
+			}
+			return "test-genome-status"
+		}
+		if boolParam(params, "download") {
+			return "download"
+		}
+	case "ref/index":
+		if boolParam(params, "dense_sa") {
+			return "dense-sa"
+		}
+	case "ref/check":
+		if boolParam(params, "count_ns") {
+			return "count-ns"
 		}
 	}
 	return ""
@@ -1205,13 +1282,14 @@ func redactRemoteProgress(p *JobProgress) *JobProgress {
 		v := *p.BytesTotal
 		cp.BytesTotal = &v
 	}
+	cp.BytesPerSecond = validBytesPerSecond(p.BytesPerSecond)
 	if p.EtaS != nil {
 		v := *p.EtaS
 		cp.EtaS = &v
 	}
 	if cp.Stage == "" && cp.Fraction == nil && cp.FractionScope == "" && cp.Step == "" &&
 		cp.StepStatus == "" && cp.BytesDone == nil && cp.BytesTotal == nil &&
-		cp.EtaS == nil && cp.WorkingCopy == nil {
+		cp.BytesPerSecond == nil && cp.EtaS == nil && cp.WorkingCopy == nil {
 		return nil
 	}
 	return cp
@@ -1260,6 +1338,12 @@ func redactRemoteResult(result map[string]any) map[string]any {
 	switch v := result["exit_code"].(type) {
 	case float64, int, int64:
 		out["exit_code"] = v
+	case json.Number:
+		if iv, err := v.Int64(); err == nil {
+			out["exit_code"] = iv
+		} else if fv, err := v.Float64(); err == nil {
+			out["exit_code"] = fv
+		}
 	}
 	if rawOutputs, ok := result["outputs"]; ok {
 		if outs := redactRemoteOutputs(rawOutputs); len(outs) > 0 {
@@ -1334,6 +1418,12 @@ func redactRemoteOutputs(raw any) []any {
 		switch sz := m["size_bytes"].(type) {
 		case float64, int, int64:
 			cp["size_bytes"] = sz
+		case json.Number:
+			if iv, err := sz.Int64(); err == nil {
+				cp["size_bytes"] = iv
+			} else if fv, err := sz.Float64(); err == nil {
+				cp["size_bytes"] = fv
+			}
 		}
 		if metrics, ok := m["metrics"].(map[string]any); ok {
 			safeMetrics := make(map[string]any)
@@ -1402,7 +1492,7 @@ func AnalysisKey(op string, params map[string]any) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// PrepareReferenceIdentity resolves and guards rec.ReferenceIdentity for ref/library downloads
+// PrepareReferenceIdentity resolves and guards rec.ReferenceIdentity for ref/get downloads
 // against allowed roots (nil means unrestricted; empty non-nil denies all), matching
 // Job.prepare_reference_identity() in src/wgsextract_cli/server/job_record.py.
 func (rec *JobRecord) PrepareReferenceIdentity(allowed []string) {
@@ -1410,10 +1500,10 @@ func (rec *JobRecord) PrepareReferenceIdentity(allowed []string) {
 		return
 	}
 	rec.ReferenceIdentity = nil
-	if rec.Op != "ref/library" || !rec.IsDownload() {
+	if rec.Op != "ref/get" || !rec.IsDownload() {
 		return
 	}
-	selector, okSel := rec.Params["install"].(string)
+	selector, okSel := rec.Params["genome"].(string)
 	ref, okRef := rec.Params["ref"].(string)
 	if !okSel || !okRef || strings.TrimSpace(selector) == "" || strings.TrimSpace(ref) == "" {
 		return
@@ -1806,7 +1896,16 @@ func readRecordInRoot(root *os.Root, filename string) (*JobRecord, error) {
 		return nil, err
 	}
 	var rec JobRecord
-	if err := json.Unmarshal(raw, &rec); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&rec); err != nil {
+		return nil, err
+	}
+	var trailing struct{}
+	if err := dec.Decode(&trailing); err != io.EOF {
+		if err == nil {
+			return nil, fmt.Errorf("job record %q contains trailing JSON data", filename)
+		}
 		return nil, err
 	}
 	if rec.ID == "" || rec.ID != stem {

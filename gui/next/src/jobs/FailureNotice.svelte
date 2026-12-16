@@ -45,6 +45,12 @@
       ? dependencyTarget({ ...diagnostic, code: diagnostic.code, message: diagnostic.message }, currentRoute())
       : undefined
   );
+  const datasetLabel = $derived(
+    (diagnostic?.code === "analysis_data_missing" || diagnostic?.code === "public_data_missing") &&
+      diagnostic?.download?.label
+      ? diagnostic.download.label
+      : undefined
+  );
   const link = $derived(
     repair ||
       dependency ||
@@ -57,13 +63,17 @@
   {kind}
   {title}
   {announce}
-  description={explanation?.help || (diagnostic?.message && diagnostic.message !== title) || diagnostic?.code
+  description={datasetLabel ||
+  explanation?.help ||
+  (diagnostic?.message && diagnostic.message !== title) ||
+  diagnostic?.code
     ? details
     : undefined}
   actions={link || allowFolder || actions ? fixes : undefined}
 />
 
 {#snippet details()}
+  {#if datasetLabel}<p class="failure-dataset"><strong>{datasetLabel}</strong></p>{/if}
   {#if explanation?.help}<p>{explanation.help}</p>{/if}
   {#if (diagnostic?.message && diagnostic.message !== title) || diagnostic?.code}
     <details>

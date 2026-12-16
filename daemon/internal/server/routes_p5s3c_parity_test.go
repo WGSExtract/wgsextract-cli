@@ -16,6 +16,7 @@ import (
 )
 
 func TestViewerReferenceResolver_NonExecutableShellAndPythonBinOnPath(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX non-executable .sh permission test")
 	}
@@ -87,6 +88,7 @@ func TestViewerReferenceResolver_NonExecutableShellAndPythonBinOnPath(t *testing
 }
 
 func TestNextSettingsParityAndWorkingCopiesRoutes(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	bundleRoot := filepath.Join(tmp, "bundle")
 	if err := os.MkdirAll(bundleRoot, 0o755); err != nil {
@@ -172,6 +174,7 @@ func TestNextSettingsParityAndWorkingCopiesRoutes(t *testing.T) {
 }
 
 func TestPathPickBrowserModeFallbackAndSelection(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	allowedDir := filepath.Join(tmp, "allowed")
 	if err := os.MkdirAll(allowedDir, 0o755); err != nil {

@@ -4,6 +4,7 @@ CombinedKit writing, sex checks and partial-output cleanup."""
 import gzip
 import json
 import logging
+import shutil
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -14,7 +15,7 @@ from unittest.mock import patch
 import pytest
 
 from tests.cli_helpers import run_wgsextract
-from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam
+from tests.htslib_helpers import needs_htslib, needs_tools
 from tests.microarray_helpers import microarray_params
 from wgsextract_cli.commands import lineage, microarray
 from wgsextract_cli.commands._lineage import ydna as _lineage_ydna
@@ -125,34 +126,62 @@ PLAIN_VCF = (
 )
 
 
+def _bgzip_vcf(plain: Path, gz: Path, text: str) -> None:
+    plain.write_bytes(text.encode("utf-8"))
+    try:
+        import pysam
+    except ImportError:
+        with open(gz, "wb") as handle:
+            run_command([get_tool_path("bgzip"), "-c", str(plain)], stdout=handle)
+        return
+    pysam.tabix_compress(str(plain), str(gz), force=True)
+
+
+def _vcf_chrom_pos(vcf_path: Path) -> list[list[str]]:
+    try:
+        import pysam
+    except ImportError:
+        records = run_command(
+            ["bcftools", "view", "-H", str(vcf_path)], capture_output=True
+        )
+        return [line.split("\t")[:2] for line in records.stdout.splitlines()]
+    with pysam.VariantFile(str(vcf_path)) as vf:
+        return [[rec.chrom, str(rec.pos)] for rec in vf]
+
+
+def _tabix_fetch(vcf_path: str, chrom: str, start: int, end: int) -> list[str]:
+    try:
+        import pysam
+    except ImportError:
+        return run_command(
+            ["tabix", vcf_path, f"{chrom}:{start}-{end}"], capture_output=True
+        ).stdout.splitlines()
+    with pysam.TabixFile(vcf_path) as tbx:
+        return list(tbx.fetch(chrom, start - 1, end))
+
+
 @needs_tools("bcftools")
 def test_extract_vcf_chromosome_plain_vcf_matches_any_contig_alias(tmp_path):
     vcf = tmp_path / "in.vcf"
-    vcf.write_text(PLAIN_VCF, encoding="utf-8")
+    vcf.write_bytes(PLAIN_VCF.encode("utf-8"))
     out = tmp_path / "mt.vcf.gz"
 
     _lineage_ydna.extract_vcf_chromosome(str(vcf), "MT", str(out))
 
-    records = run_command(["bcftools", "view", "-H", str(out)], capture_output=True)
-    assert [line.split("\t")[0] for line in records.stdout.splitlines()] == ["chrM"]
+    assert [chrom for chrom, _ in _vcf_chrom_pos(out)] == ["chrM"]
 
 
 @needs_tools("bcftools", "bgzip", "tabix")
 def test_extract_vcf_chromosome_indexes_a_bgzipped_vcf_for_its_region(tmp_path):
     plain = tmp_path / "in.vcf"
-    plain.write_text(PLAIN_VCF, encoding="utf-8")
     vcf = tmp_path / "in.vcf.gz"
-    with open(vcf, "wb") as f:
-        run_command([get_tool_path("bgzip"), "-c", str(plain)], stdout=f)
+    _bgzip_vcf(plain, vcf, PLAIN_VCF)
     out = tmp_path / "mt.vcf.gz"
 
     assert _lineage_ydna.extract_vcf_chromosome(str(vcf), "MT", str(out)) == "chrM"
 
     assert Path(f"{vcf}.tbi").exists() or Path(f"{vcf}.csi").exists()
-    records = run_command(["bcftools", "view", "-H", str(out)], capture_output=True)
-    assert [line.split("\t")[:2] for line in records.stdout.splitlines()] == [
-        ["chrM", "73"]
-    ]
+    assert _vcf_chrom_pos(out) == [["chrM", "73"]]
 
 
 @needs_tools("bcftools")
@@ -259,14 +288,13 @@ def test_ensure_vcf_prepared_requires_bgzip(tmp_path):
 @needs_tools("bgzip", "tabix")
 def test_1924_concurrent_vcf_preparation_produces_one_indexed_copy(tmp_path):
     vcf = tmp_path / "in.vcf"
-    with vcf.open("w", encoding="utf-8") as stream:
-        stream.write(
-            "##fileformat=VCFv4.2\n"
-            "##contig=<ID=chr1,length=50000>\n"
-            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-        )
-        for pos in range(1, 50_001):
-            stream.write(f"chr1\t{pos}\t.\tA\tG\t.\tPASS\t.\n")
+    header = (
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=50000>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    )
+    body = "".join(f"chr1\t{pos}\t.\tA\tG\t.\tPASS\t.\n" for pos in range(1, 50_001))
+    vcf.write_bytes((header + body).encode("utf-8"))
     # Make both calls prepare the same output even if scratch allocation races.
     input_scratch_directory(tmp_path)
     start = Barrier(2, timeout=30)
@@ -279,10 +307,9 @@ def test_1924_concurrent_vcf_preparation_produces_one_indexed_copy(tmp_path):
         first, second = pool.submit(prepare), pool.submit(prepare)
         path = first.result(timeout=60)
         assert path == second.result(timeout=60)
-    records = run_command(
-        ["tabix", path, "chr1:50000-50000"], capture_output=True
-    ).stdout
-    assert records.splitlines() == ["chr1\t50000\t.\tA\tG\t.\tPASS\t."]
+    assert _tabix_fetch(path, "chr1", 50000, 50000) == [
+        "chr1\t50000\t.\tA\tG\t.\tPASS\t."
+    ]
 
 
 def test_haplogrep_wrapper_is_bypassed_for_its_jar(tmp_path):
@@ -359,15 +386,53 @@ def test_infer_sex_from_x_and_y_reads(x_reads, y_reads, sex):
     assert infer_sex(_idx(x_reads, y_reads)) == sex
 
 
+def _write_sam_to_bam_lf(lines: list[str], bam_path: Path) -> str:
+    sam_path = bam_path.with_suffix(".sam")
+    sam_path.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
+    samtools = get_tool_path("samtools")
+    assert samtools is not None
+    run_command([samtools, "sort", "-o", str(bam_path), str(sam_path)])
+    run_command([samtools, "index", str(bam_path)])
+    return str(bam_path)
+
+
 def _xy_bam(path: Path, x_reads: int, y_reads: int) -> str:
     """A BAM with hg38's chrX/chrY lengths and this many reads on each."""
-    read = "\t60\t50M\t*\t0\t0\t" + "A" * 50 + "\t" + "I" * 50
-    return sam_to_bam(
-        ["@SQ\tSN:chrX\tLN:156040895", "@SQ\tSN:chrY\tLN:57227415"]
-        + [f"x{i}\t0\tchrX\t{100 + i}{read}" for i in range(x_reads)]
-        + [f"y{i}\t0\tchrY\t{100 + i}{read}" for i in range(y_reads)],
-        path,
-    )
+    try:
+        import pysam
+    except ImportError:
+        read = "\t60\t50M\t*\t0\t0\t" + "A" * 50 + "\t" + "I" * 50
+        return _write_sam_to_bam_lf(
+            ["@SQ\tSN:chrX\tLN:156040895", "@SQ\tSN:chrY\tLN:57227415"]
+            + [f"x{i}\t0\tchrX\t{100 + i}{read}" for i in range(x_reads)]
+            + [f"y{i}\t0\tchrY\t{100 + i}{read}" for i in range(y_reads)],
+            path,
+        )
+
+    header = {
+        "HD": {"VN": "1.6", "SO": "coordinate"},
+        "SQ": [
+            {"SN": "chrX", "LN": 156040895},
+            {"SN": "chrY", "LN": 57227415},
+        ],
+    }
+    quals = pysam.qualitystring_to_array("I" * 50)
+    seq = "A" * 50
+    with pysam.AlignmentFile(str(path), "wb", header=header) as bam_file:
+        for ref_id, prefix, count in ((0, "x", x_reads), (1, "y", y_reads)):
+            for i in range(count):
+                seg = pysam.AlignedSegment(bam_file.header)
+                seg.query_name = f"{prefix}{i}"
+                seg.flag = 0
+                seg.reference_id = ref_id
+                seg.reference_start = 99 + i
+                seg.mapping_quality = 60
+                seg.cigar = [(0, 50)]
+                seg.query_sequence = seq
+                seg.query_qualities = quals
+                bam_file.write(seg)
+    pysam.index(str(path))
+    return str(path)
 
 
 @needs_htslib
@@ -375,7 +440,7 @@ def test_y_haplogroup_refuses_a_female_sample_before_yleaf(tmp_path):
     """A female genome's mismapped chrY reads made Yleaf "predict" BT* with a full
     QC score; the command must say there is no Y instead."""
     bam = _xy_bam(tmp_path / "sample.bam", x_reads=30, y_reads=1)
-    run_wgsextract("sample", "set", "--input", bam, "--sex", "Female")
+    run_wgsextract("library", "facts", "set", "--input", bam, "--sex", "Female")
 
     with pytest.raises(WGSExtractError, match="female, declared"):
         run_wgsextract("lineage", "y", "--input", bam)
@@ -405,7 +470,10 @@ def test_sample_sex_trusts_only_this_files_info_cache(tmp_path):
     assert metrics.sample_sex(this_file) == "Female"
 
     # A cache for another file of the same name is ignored.
-    other_file = _xy_bam(tmp_path / "b.bam", x_reads=30, y_reads=10)
+    other_path = tmp_path / "b.bam"
+    shutil.copy2(this_file, other_path)
+    shutil.copy2(f"{this_file}.bai", f"{other_path}.bai")
+    other_file = str(other_path)
     _info_cache(other_file, "Female", size_delta=1)
     assert metrics.sample_sex(other_file) == "Unknown"
 

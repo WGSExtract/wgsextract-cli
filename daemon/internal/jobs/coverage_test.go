@@ -19,13 +19,14 @@ func decodeJobRecordFromJSON(t *testing.T, raw string) *JobRecord {
 }
 
 func TestExtractCoverageReceiptParity(t *testing.T) {
+	t.Parallel()
 	const fp = "wgse-fp1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 	// 1. Exact whole-file job with legacy rounded-zero Map ARD, ~% breadth, and metrics override.
 	rec := decodeJobRecordFromJSON(t, `{
 		"schema": "wgsextract.job/1",
 		"id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-		"op": "info/calculate-coverage",
+		"op": "qc/coverage",
 		"kind": "job",
 		"status": "succeeded",
 		"created": "2026-04-12T00:00:00+00:00",
@@ -93,7 +94,7 @@ func TestExtractCoverageReceiptParity(t *testing.T) {
 	statusRec := decodeJobRecordFromJSON(t, `{
 		"schema": "wgsextract.job/1",
 		"id": "11111111-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-		"op": "info/calculate-coverage",
+		"op": "qc/coverage",
 		"kind": "query",
 		"status": "succeeded",
 		"created": "2026-04-12T00:00:00+00:00",
@@ -116,7 +117,7 @@ func TestExtractCoverageReceiptParity(t *testing.T) {
 	mismatchRec := decodeJobRecordFromJSON(t, `{
 		"schema": "wgsextract.job/1",
 		"id": "22222222-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-		"op": "info/calculate-coverage",
+		"op": "qc/coverage",
 		"kind": "job",
 		"status": "succeeded",
 		"created": "2026-04-12T00:00:00+00:00",
@@ -137,6 +138,7 @@ func TestExtractCoverageReceiptParity(t *testing.T) {
 }
 
 func TestCoverageIndexBoundsCandidatesAndIgnoresUnrelatedReceipts(t *testing.T) {
+	t.Parallel()
 	jobsDir := filepath.Join(t.TempDir(), "jobs")
 	store, err := NewHistoryStore(jobsDir, HistoryPolicy{MinJobs: 500, MaxBytes: 64 << 20, Explicit: true}, nil)
 	if err != nil {
@@ -153,7 +155,7 @@ func TestCoverageIndexBoundsCandidatesAndIgnoresUnrelatedReceipts(t *testing.T) 
 		raw := fmt.Sprintf(`{
 			"schema": "wgsextract.job/1",
 			"id": %q,
-			"op": "info/calculate-coverage",
+			"op": "qc/coverage",
 			"kind": "job",
 			"status": "succeeded",
 			"created": %q,
@@ -244,6 +246,7 @@ func TestCoverageIndexBoundsCandidatesAndIgnoresUnrelatedReceipts(t *testing.T) 
 }
 
 func TestPendingToDurableCoverageHandoffDoesNotLoseReceiptOrCloneUnrelated(t *testing.T) {
+	t.Parallel()
 	mgr, err := NewManager(ManagerOptions{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
@@ -261,7 +264,7 @@ func TestPendingToDurableCoverageHandoffDoesNotLoseReceiptOrCloneUnrelated(t *te
 		raw := fmt.Sprintf(`{
 			"schema": "wgsextract.job/1",
 			"id": %q,
-			"op": "info/calculate-coverage",
+			"op": "qc/coverage",
 			"kind": "job",
 			"status": "succeeded",
 			"created": "2026-04-12T10:00:00+00:00",

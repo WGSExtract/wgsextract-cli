@@ -2,6 +2,7 @@ import io
 import json
 import os
 import zipfile
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,7 @@ import pytest
 from scripts.ci_impact_results import file_results
 from scripts.ci_shard_receipt import combine
 from scripts.ci_test_shards import Shard, artifact_durations, plan, suite_files
+from scripts.ci_test_tiers import shared_fake_data
 
 CI_POLICY = True
 
@@ -18,9 +20,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture
-def pytester(pytester: pytest.Pytester) -> pytest.Pytester:
+def pytester(pytester: pytest.Pytester) -> Iterator[pytest.Pytester]:
     pytester.makeini("[pytest]\naddopts = --disable-plugin-autoload")
-    return pytester
+    shared_fake_data.cache_clear()
+    try:
+        yield pytester
+    finally:
+        shared_fake_data.cache_clear()
 
 
 @pytest.fixture(autouse=True)
@@ -32,9 +38,16 @@ def _repo_on_subprocess_path(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join(paths))
 
 
+def _clear_outer_xdist_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep an outer xdist worker's env vars from confusing an inner xdist run."""
+    monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
+    monkeypatch.delenv("PYTEST_XDIST_WORKER_COUNT", raising=False)
+
+
 def test_shared_smoke_modules_run_on_one_xdist_worker(
-    pytester: pytest.Pytester,
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _clear_outer_xdist_env(monkeypatch)
     # #515: pytest 9.2 broke xdist's loadgroup, spreading these over workers.
     pytester.makeconftest("from tests.conftest import pytest_xdist_make_scheduler")
     # #1857: concurrent appends to one file can overwrite records on Windows.
@@ -55,7 +68,7 @@ def test_worker(request):
     # Without grouping, the first two modules should start on different workers.
     modules = ("test_first", "test_second", "test_other")
     (pytester.path / "out").mkdir()
-    result = pytester.runpytest_subprocess(
+    result = pytester.runpytest_inprocess(
         "-p",
         "xdist.plugin",
         "-n",
@@ -77,8 +90,9 @@ def test_worker(request):
 
 
 def test_1831_linux_arm64_powershell_tests_do_not_overlap(
-    pytester: pytest.Pytester,
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _clear_outer_xdist_env(monkeypatch)
     pytester.makeconftest("""
 from unittest.mock import patch
 from tests.conftest import pytest_xdist_make_scheduler as make_scheduler
@@ -100,7 +114,7 @@ def test_worker(request):
         test_other=test,
     )
     (pytester.path / "out").mkdir()
-    result = pytester.runpytest_subprocess(
+    result = pytester.runpytest_inprocess(
         "-p",
         "xdist.plugin",
         "-n",
@@ -147,7 +161,7 @@ def test_second():
 """
     )
     (pytester.path / "out").mkdir()
-    result = pytester.runpytest_subprocess(
+    result = pytester.runpytest_inprocess(
         "--basetemp", str(pytester.path / "out" / "pytest")
     )
     result.assert_outcomes(passed=2)
@@ -207,7 +221,7 @@ from tests.conftest import pytest_addoption, pytest_collection_modifyitems
         test_genotyping="def test_genotype(): pass",
         test_new_feature="def test_new_feature(): pass",
     )
-    result = pytester.runpytest_subprocess(
+    result = pytester.runpytest_inprocess(
         "--ci-tier",
         tier,
         "--basetemp",
@@ -245,7 +259,7 @@ def test_second():
     names = ("test_new_feature", "test_sample", "test_other_feature", "test_another")
     pytester.makepyfile(**dict.fromkeys(names, source))
     for shard in ("0/3", "1/3", "2/3"):
-        result = pytester.runpytest_subprocess(
+        result = pytester.runpytest_inprocess(
             "--ci-tier",
             "core",
             "--ci-shard",
@@ -482,10 +496,24 @@ def test_1492_sharded_linux_shadow_keeps_nonlead_failures(tmp_path: Path) -> Non
     assert (output / "outcome").read_text(encoding="utf-8").strip() == "success"
 
 
+@pytest.fixture(scope="module")
+def _smoke_module():
+    import tests.test_smoke_real_full as smoke
+
+    return smoke
+
+
 @pytest.mark.parametrize("required", [False, True])
 def test_761_benchmark_smoke_cannot_silently_skip_missing_real_inputs(
-    pytester: pytest.Pytester, required: bool
+    _smoke_module,
+    pytester: pytest.Pytester,
+    monkeypatch: pytest.MonkeyPatch,
+    required: bool,
 ) -> None:
+    import tests.real_smoke_data as real_smoke_data
+
+    monkeypatch.setattr(_smoke_module, "REPO_ROOT", pytester.path, raising=False)
+    monkeypatch.setattr(real_smoke_data, "REPO_ROOT", pytester.path)
     pytester.makeconftest(
         """
 from pathlib import Path
@@ -499,7 +527,7 @@ real_dataset = smoke.real_dataset
     )
     pytester.makepyfile("def test_real_input(real_dataset): pass")
     flags = ["--ci-require-real-data"] if required else []
-    result = pytester.runpytest_subprocess(
+    result = pytester.runpytest_inprocess(
         *flags, "--basetemp", str(pytester.path / "out" / "pytest")
     )
     result.assert_outcomes(errors=int(required), skipped=int(not required))
@@ -516,10 +544,13 @@ real_dataset = smoke.real_dataset
 )
 def test_2308_checkout_state_guard_catches_leaks_even_when_state_exists(
     pytester: pytest.Pytester,
+    monkeypatch: pytest.MonkeyPatch,
     scenario: str,
     expected_ret: pytest.ExitCode,
     expected_entry: str | None,
 ) -> None:
+    import tests.conftest as root_conftest
+
     state_dir = pytester.path / "state"
     existing = state_dir / "existing.json"
     if scenario != "created_from_missing":
@@ -528,6 +559,7 @@ def test_2308_checkout_state_guard_catches_leaks_even_when_state_exists(
         # Backdate so even a same-length overwrite changes mtime on coarse FSes.
         os.utime(existing, (1_700_000_000, 1_700_000_000))
 
+    monkeypatch.setattr(root_conftest, "_CHECKOUT_STATE", state_dir)
     pytester.makeconftest(
         f"""
 from pathlib import Path
@@ -559,7 +591,7 @@ root_conftest._CHECKOUT_STATE = Path({str(state_dir)!r})
     }
     pytester.makepyfile(test_guard=bodies[scenario])
     (pytester.path / "out").mkdir()
-    result = pytester.runpytest_subprocess(
+    result = pytester.runpytest_inprocess(
         "--basetemp", str(pytester.path / "out" / "pytest")
     )
     assert result.ret == expected_ret
@@ -575,14 +607,18 @@ root_conftest._CHECKOUT_STATE = Path({str(state_dir)!r})
 
 @pytest.mark.parametrize("leaks", [False, True])
 def test_2308_checkout_state_guard_works_under_xdist(
-    pytester: pytest.Pytester, leaks: bool
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, leaks: bool
 ) -> None:
+    import tests.conftest as root_conftest
+
+    _clear_outer_xdist_env(monkeypatch)
     state_dir = pytester.path / "state"
     state_dir.mkdir()
     existing = state_dir / "existing.json"
     existing.write_text('{"ok": true}\n', encoding="utf-8")
     os.utime(existing, (1_700_000_000, 1_700_000_000))
 
+    monkeypatch.setattr(root_conftest, "_CHECKOUT_STATE", state_dir)
     suite_dir = pytester.path / "test_suite"
     suite_dir.mkdir()
     (suite_dir / "conftest.py").write_text(
@@ -619,7 +655,7 @@ def test_leak(request):
         )
 
     (pytester.path / "out").mkdir()
-    result = pytester.runpytest_subprocess(
+    result = pytester.runpytest_inprocess(
         "-q",
         "-p",
         "xdist.plugin",

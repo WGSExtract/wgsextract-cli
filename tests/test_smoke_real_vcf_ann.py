@@ -284,7 +284,7 @@ class TestVcfChainAnnotateSmoke:
         self.input_vcf = os.path.join(self.outdir, "input.vcf.gz")
         fast_bgzip_index_text(
             self.input_vcf,
-            '##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000>\n##FORMAT=<ID=GT,Number=1,Type=String,Description="GT">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE\nchr1\t100\t.\tA\tG\t100\tPASS\t.\tGT\t0/1\n',
+            '##fileformat=VCFv4.2\n##reference=hg38\n##contig=<ID=chr1,length=1000>\n##FORMAT=<ID=GT,Number=1,Type=String,Description="GT">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE\nchr1\t100\t.\tA\tG\t100\tPASS\t.\tGT\t0/1\n',
         )
 
     @pytest.mark.skipif(not check_tool("bcftools"), reason="bcftools missing")

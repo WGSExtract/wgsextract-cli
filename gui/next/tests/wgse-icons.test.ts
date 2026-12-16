@@ -12,7 +12,7 @@ const svgDir = fileURLToPath(new URL("../src/icons/wgse/", import.meta.url));
 const allowedRoot =
   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">';
 
-test("wgse icon directory matches the finalized 14-icon set and grammar", () => {
+test("wgse icon directory matches the finalized 15-icon set and grammar", () => {
   const files = readdirSync(svgDir)
     .filter((entry) => entry.endsWith(".svg"))
     .sort();
@@ -40,7 +40,7 @@ test("wgse icon directory matches the finalized 14-icon set and grammar", () => 
   }
 });
 
-test("fileTagIcon maps genome, variant, and microarray tags and leaves FASTQ on Lucide", () => {
+test("fileTagIcon maps genome, variant, microarray, dFASTA, and FASTQ tags", () => {
   assert.equal(fileTagIcon("BAM"), "genome");
   assert.equal(fileTagIcon("cram"), "genome");
   assert.equal(fileTagIcon("VCF"), "vcf");
@@ -48,7 +48,9 @@ test("fileTagIcon maps genome, variant, and microarray tags and leaves FASTQ on 
   assert.equal(fileTagIcon("BCF"), "vcf");
   assert.equal(fileTagIcon("RAW"), "microarray");
   assert.equal(fileTagIcon("KIT"), "microarray");
-  assert.equal(fileTagIcon("FASTQ"), undefined);
+  assert.equal(fileTagIcon("dFASTA"), "dfasta");
+  assert.equal(fileTagIcon("FASTQ"), "fastq");
+  assert.equal(fileTagIcon("fastq"), "fastq");
   assert.equal(fileTagIcon("UNKNOWN"), undefined);
 });
 

@@ -114,7 +114,7 @@ test("WGSExtract variant calling: each matrix row runs its own caller, with gVCF
 });
 
 test("WGSExtract Header shows the BAM/CRAM header in a result card (v4's Header button)", () => {
-  assert.deepEqual(wgsCommand("info-bam", "show-header"), ["bam", "identify", "--input", "sample.bam", "--header"]);
+  assert.deepEqual(wgsCommand("info-bam", "show-header"), ["inspect", "build", "--input", "sample.bam", "--header"]);
   assert.equal(wgsAction("info-bam", "show-header").resultCard, true);
 });
 
@@ -183,7 +183,7 @@ test("WGSExtract opt-in policies render flags and preserve manifest paths with s
 test("Classic submits blank Settings and output choosers without an outdir", () => {
   const context = { ...wgsContext({ out_dir: "" }), configValues: { output_directory: "" } };
   const action = wgsPages.find(({ id }) => id === "info-bam").sections
-    .flatMap(({ actions }) => actions ?? []).find(({ serverOperation }) => serverOperation?.operation === "info/calculate-coverage");
+    .flatMap(({ actions }) => actions ?? []).find(({ serverOperation }) => serverOperation?.operation === "qc/coverage");
   assert.equal(renderedCommand(action.command, context).arguments.includes("--outdir"), false);
 });
 
@@ -220,7 +220,7 @@ test("WGSExtract BAM Subset takes the subset fraction, the WES regions or both",
 
 test("WGSExtract Detailed WES Coverage reports depth over the library's exome regions", () => {
   assert.deepEqual(wgsCommand("info-bam", "detailed-wes-coverage", { out_dir: "out" }), [
-    "info", "calculate-coverage", "--wes", "--input", "sample.bam", "--outdir", "out",
+    "qc", "coverage", "--wes", "--input", "sample.bam", "--outdir", "out",
   ]);
 });
 
@@ -314,6 +314,11 @@ test("WGSExtract targeted opt-ins are restricted to the relevant commands", () =
   }), [
     "qc", "multiqc", "--input", "directory with spaces", "--outdir", "new reports",
   ]);
+  assert.deepEqual(wgsCommand("fastq", "multiqc-metrics", {
+    multiqc_directory: "directory with spaces", out_dir: "new reports",
+  }), [
+    "qc", "multiqc", "--metrics-only", "--input", "directory with spaces", "--outdir", "new reports",
+  ]);
 });
 
 test("WGSExtract FastQC runs on R1, adds R2 when chosen and merges with MultiQC only when asked", () => {
@@ -345,7 +350,7 @@ test("WGSExtract Detailed Coverage adds the depth bins and, once run, only shows
   // Owner's reorganization: the coverage buttons and their status data source have their own Breadth of Coverage card.
   const section = page.sections.find((item) => item.id === "coverage");
   // No BAM chosen leaves --input out (Windows PowerShell 5.1 drops an empty argument): nothing is current.
-  assert.deepEqual(section.dataSource.arguments, ["--json", "info", "calculate-coverage", "--status"]);
+  assert.deepEqual(section.dataSource.arguments, ["--json", "qc", "coverage", "--status"]);
   assert.deepEqual(section.dataSource.optionalArguments, [["--input", "{{bam_path}}"], ["--outdir", "{{out_dir}}"]]);
   const { values } = await import("../../examples/WGSExtract/transforms/coverage-status.mjs");
   assert.deepEqual(values({ details: { current: true } }), { values: { coverage_done: "true" } });
@@ -355,7 +360,7 @@ test("WGSExtract Detailed Coverage adds the depth bins and, once run, only shows
   ]);
   const [run, shown] = ["calculate-coverage", "calculate-coverage-shown"].map((id) => section.actions.find((action) => action.id === id));
   for (const action of [run, shown]) {
-    assert.deepEqual(wgsCommand("info-bam", action.id), ["info", "calculate-coverage", "--with-bins", "--input", "sample.bam"]);
+    assert.deepEqual(wgsCommand("info-bam", action.id), ["qc", "coverage", "--with-bins", "--input", "sample.bam"]);
     assert.equal(action.serverOperation.parameters.with_bins, true);
   }
   assert.equal(run.estimatedDurationMinutes, 120);

@@ -16,6 +16,7 @@ import (
 )
 
 func TestManifestRejectsSymlinkAndOnlineOnly(t *testing.T) {
+	t.Parallel()
 	outside := t.TempDir()
 	secretPage := filepath.Join(outside, "p1.json")
 	if err := os.WriteFile(secretPage, []byte(`{"id":"p1","sections":[]}`), 0o600); err != nil {
@@ -76,6 +77,7 @@ func TestManifestRejectsSymlinkAndOnlineOnly(t *testing.T) {
 }
 
 func TestFileStateAndSniffRejectFIFOWithoutBlocking(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	fifos := []string{
 		filepath.Join(dir, "pipe.sam"),
@@ -122,6 +124,7 @@ func TestFileStateAndSniffRejectFIFOWithoutBlocking(t *testing.T) {
 }
 
 func TestLiveChildClosedOutputStaysTrackedUntilExit(t *testing.T) {
+	t.Parallel()
 	pm := NewProcessManager(ProcessManagerOptions{
 		TerminationGrace: 200 * time.Millisecond,
 	})
@@ -161,6 +164,7 @@ func TestLiveChildClosedOutputStaysTrackedUntilExit(t *testing.T) {
 }
 
 func TestDataSourceRejectsOnlineOnlyInput(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	scriptsDir := filepath.Join(dir, "scripts", "posix")
 	if err := os.MkdirAll(scriptsDir, 0o755); err != nil {

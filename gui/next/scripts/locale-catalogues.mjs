@@ -13,6 +13,7 @@ const sharedKeys = new Set([
   "app.next.switchHelp",
   "app.next.switchOnce",
   "app.next.switchSaveError",
+  "app.refreshing.title",
   "language.setting.label",
   "language.setting.systemDefault",
   "viewer.invalidLocus",

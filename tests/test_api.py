@@ -160,17 +160,21 @@ def fake_data() -> tuple[Path, Path]:
 
 
 def test_params_coerce_paths_and_validate():
-    params = api.InfoParams(input="a.bam", ref="")  # type: ignore[arg-type]
+    params = api.InspectParams(input="a.bam", ref="")  # type: ignore[arg-type]
     assert params.input == Path("a.bam")
     assert params.ref is None
     with pytest.raises(api.UsageError, match="--input required"):
-        api.InfoParams(input=None)  # type: ignore[arg-type]
+        api.InspectParams(input=None)  # type: ignore[arg-type]
     with pytest.raises(api.UsageError, match="panel"):
         api.YStrParams(input=Path("a.bam"), panel="nope")
     with pytest.raises(api.UsageError):
         api.CallSmallParams(input=Path("a.bam"), ploidy="1", ploidy_file=Path("p.txt"))
     with pytest.raises(api.UsageError, match="microarray raw-data file"):
         api.ChipParams()
+    with pytest.raises(api.UsageError, match="--input required with --detailed"):
+        api.ChipParams(detailed=True)
+    with pytest.raises(api.UsageError, match="--input required with --detailed"):
+        api.ChipParams(detailed=True, list_revisions=True)
     assert api.ChipParams(list_revisions=True).input is None
     with pytest.raises(AttributeError):
         params.detailed = True  # type: ignore[misc]
@@ -185,8 +189,8 @@ def test_from_namespace_reads_cli_values_and_defaults_the_rest():
     )
     # Attributes the namespace lacks take the field defaults.
     assert from_namespace(
-        api.InfoParams, argparse.Namespace(input="a.bam")
-    ) == api.InfoParams(input=Path("a.bam"))
+        api.InspectParams, argparse.Namespace(input="a.bam")
+    ) == api.InspectParams(input=Path("a.bam"))
 
 
 def test_config_fills_unset_fields_only(fake_data):
@@ -194,11 +198,11 @@ def test_config_fills_unset_fields_only(fake_data):
 
     bam, ref = fake_data
     settings["reference_fasta"] = str(ref)
-    seen: list[api.InfoParams] = []
-    _runtime.run_inline(api.InfoParams(input=bam), seen.append)
+    seen: list[api.InspectParams] = []
+    _runtime.run_inline(api.InspectParams(input=bam), seen.append)
     assert seen[0].ref == ref
     seen.clear()
-    _runtime.run_inline(api.InfoParams(input=bam, ref=Path("x.fa")), seen.append)
+    _runtime.run_inline(api.InspectParams(input=bam, ref=Path("x.fa")), seen.append)
     assert seen[0].ref == Path("x.fa")
 
 
@@ -244,6 +248,48 @@ def test_chip_list_saves_html_page(tmp_path, given):
     assert (page.parent / "manifests" / "known_chips.manifest.json").is_file()
 
 
+def test_chip_detailed_and_list_default_implied_paths_and_outputs(tmp_path):
+    raw = tmp_path / "sample.txt"
+    raw.write_text(
+        "# 23andMe raw data\n"
+        "# build 37\n"
+        "# rsid\tchromosome\tposition\tgenotype\n"
+        "rs1\t1\t1000\tAA\n"
+        "rs2\t1\t2000\tAG\n",
+        encoding="utf-8",
+    )
+    params = api.ChipParams(input=raw, detailed=True, list_revisions=True)
+    detailed_folder = params.detailed_page_folder()
+    list_folder = params.list_page_folder()
+    assert detailed_folder is not None and list_folder is not None
+    implied = list(params.implied_paths())
+    implied_folders = {
+        p.expanduser().absolute() for name, p in implied if name == "outdir"
+    }
+    assert detailed_folder.expanduser().absolute() in implied_folders
+    assert list_folder.expanduser().absolute() in implied_folders
+
+    result = api.info.chip(params)
+    assert result.status == "ok"
+    assert result.details["totals"]["num_probes"] == 2
+    assert result.details["revisions"]
+    assert result.metrics["probes"] == 2
+    assert result.metrics["revisions"] == len(result.details["revisions"])
+    expected_raw_page = (
+        (detailed_folder / "sample_raw_info.html").expanduser().absolute()
+    )
+    # with_config_defaults fills outdir from input (WGSEv6/ beside sample), so both
+    # HTML reports land together in detailed_folder.
+    expected_list_page = (detailed_folder / "known_chips.html").expanduser().absolute()
+    assert {o.role: Path(o.path) for o in result.outputs} == {
+        "raw_info_html": expected_raw_page,
+        "chip_list_html": expected_list_page,
+    }
+    assert expected_raw_page.is_file()
+    assert expected_list_page.is_file()
+    assert_valid(result)
+
+
 def test_cancelled_before_start():
     token = api.CancelToken()
     token.cancel()
@@ -274,7 +320,9 @@ def test_cancel_token_callbacks():
 
 def test_failure_raises_with_the_result(tmp_path):
     with pytest.raises(api.CommandFailed) as raised:
-        api.info.info(api.InfoParams(input=tmp_path / "missing.bam", outdir=tmp_path))
+        api.inspect.inspect(
+            api.InspectParams(input=tmp_path / "missing.bam", outdir=tmp_path)
+        )
     result = raised.value.result
     assert result.status == "failed" and result.exit_code == raised.value.exit_code
     assert result.error is not None and "missing.bam" in result.error.message
@@ -284,14 +332,14 @@ def test_failure_raises_with_the_result(tmp_path):
 def test_info_matches_the_cli(fake_data, tmp_path, capsys):
     bam, ref = fake_data
     events: list[api.ProgressEvent] = []
-    result = api.info.info(
-        api.InfoParams(input=bam, ref=ref, outdir=tmp_path / "api"),
+    result = api.inspect.inspect(
+        api.InspectParams(input=bam, ref=ref, outdir=tmp_path / "api"),
         progress=events.append,
     )
     assert capsys.readouterr().out == ""
     assert_valid(result)
     assert events[0].stage == "start" and events[-1] == api.ProgressEvent(
-        "finish", "info", 1.0
+        "finish", "inspect", 1.0
     )
     assert any(e.stage == "tool" and "samtools" in e.message for e in events)
     assert result.metrics["reference_model"]
@@ -299,7 +347,7 @@ def test_info_matches_the_cli(fake_data, tmp_path, capsys):
     (rc, stdout, stderr) = _run_cli_batch(
         [
             [
-                "info",
+                "inspect",
                 "--input",
                 str(bam),
                 "--ref",
@@ -486,8 +534,8 @@ def test_cancel_while_tools_run(fake_data, tmp_path):
         if event.stage == "tool":
             token.cancel()
 
-    result = api.info.info(
-        api.InfoParams(input=bam, ref=ref, outdir=tmp_path),
+    result = api.inspect.inspect(
+        api.InspectParams(input=bam, ref=ref, outdir=tmp_path),
         progress=cancel_at_first_tool,
         cancel=token,
         check=False,
@@ -501,8 +549,8 @@ def test_progress_output_reaches_stdout_but_tools_do_not(fake_data, tmp_path, ca
     """The caller's own writes during a call stay on stdout (a stdio JSON-RPC
     server's channel); only the human text and external tools' stdout do not."""
     bam, ref = fake_data
-    api.info.info(
-        api.InfoParams(input=bam, ref=ref, outdir=tmp_path),
+    api.inspect.inspect(
+        api.InspectParams(input=bam, ref=ref, outdir=tmp_path),
         progress=lambda event: print(f"progress:{event.stage}", flush=True),
     )
     out = capfd.readouterr().out
@@ -521,7 +569,7 @@ def test_runs_without_stdout_or_stderr(fake_data, tmp_path, monkeypatch):
     bam, ref = fake_data
     monkeypatch.setattr(sys, "stdout", None)
     monkeypatch.setattr(sys, "stderr", None)
-    result = api.info.info(api.InfoParams(input=bam, ref=ref, outdir=tmp_path))
+    result = api.inspect.inspect(api.InspectParams(input=bam, ref=ref, outdir=tmp_path))
     assert result.status == "ok"
     with results.stdout_reserved() as real:
         print("dropped")
@@ -603,11 +651,11 @@ def test_read_only_calls_run_at_once_on_threads_without_cross_talk(fake_data, tm
     bam, ref = fake_data
     configs = {name: _library_config(tmp_path, name) for name in ("a", "b", "c")}
     calls = {
-        "a": lambda **kw: api.info.info(
-            api.InfoParams(input=bam, ref=ref, outdir=tmp_path / "info"), **kw
+        "a": lambda **kw: api.inspect.inspect(
+            api.InspectParams(input=bam, ref=ref, outdir=tmp_path / "info"), **kw
         ),
         "b": lambda **kw: api.ref.status(api.RefStatusParams(), **kw),
-        "c": lambda **kw: api.deps.check(api.DepsCheckParams(tool="samtools"), **kw),
+        "c": lambda **kw: api.tools.check(api.ToolsCheckParams(tool="samtools"), **kw),
     }
     together = threading.Barrier(len(calls), timeout=60)
     met: set[str] = set()
@@ -713,7 +761,7 @@ def test_done_callbacks_run_in_the_context_they_were_added_in(tmp_path):
 def test_read_only_calls_asked_to_save_files_run_one_at_a_time(
     variant, overlaps, fake_data, tmp_path, monkeypatch
 ):
-    """#824 review: info --detailed/--format and ref library-list
+    """#824 review: inspect --detailed/--format and ref list
     --remote-sizes ran beside each other like plain reads, racing on their
     tables and the library's size cache."""
     import threading
@@ -730,12 +778,12 @@ def test_read_only_calls_asked_to_save_files_run_one_at_a_time(
 
     def call(progress, cancel):
         if variant == "sizes":
-            params = api.RefLibraryListParams(ref=tmp_path, remote_sizes=True)
-            return api.ref.library_list(
-                params, progress=progress, cancel=cancel, check=False
-            )
-        params = api.InfoParams(input=bam, ref=ref, outdir=tmp_path, **info[variant])
-        return api.info.info(params, progress=progress, cancel=cancel, check=False)
+            params = api.RefListParams(ref=tmp_path, remote_sizes=True)
+            return api.ref.list(params, progress=progress, cancel=cancel, check=False)
+        params = api.InspectParams(input=bam, ref=ref, outdir=tmp_path, **info[variant])
+        return api.inspect.inspect(
+            params, progress=progress, cancel=cancel, check=False
+        )
 
     second_calling = threading.Event()
     second_started = threading.Event()
@@ -887,7 +935,7 @@ def test_use_config_inside_a_scope_selects_the_process_config(tmp_path):
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell script tool")
 def test_entering_a_scoped_config_keeps_the_tool_versions_found(tmp_path, monkeypatch):
     """#824 review: entering scoped_config cleared the process's tool caches
-    while other calls read them (a KeyError in deps check). A scope with the
+    while other calls read them (a KeyError in tools check). A scope with the
     same tool command can reuse its version probe."""
     from wgsextract_cli.core.dependency_checks import get_tool_version
 
@@ -1007,15 +1055,17 @@ def test_bam_sort_region_and_to_ubam(fake_data, tmp_path):
     contigs = {line.split("\t")[2] for line in _samtools_view(str(sorted_bam))}
     assert contigs == {"chrM"}
 
-    ubam = api.bam.to_ubam(
-        api.BamToUbamParams(input=sorted_bam, outdir=tmp_path / "u", sample="S1")
+    ubam = api.reads.convert(
+        api.ReadsConvertParams(
+            to="ubam", input=sorted_bam, outdir=tmp_path / "u", sample="S1"
+        )
     )
     assert_valid(ubam)
     out = Path(next(o.path for o in ubam.outputs if o.role == "unaligned_bam"))
     records = _samtools_view(str(out))
     assert records and all(line.split("\t")[2] == "*" for line in records)
     with pytest.raises(api.UsageError, match="--input .* or --r1"):
-        api.BamToUbamParams()
+        api.ReadsConvertParams(to="ubam")
 
 
 def test_qc_vcf_reports_bcftools_stats(fake_data, tmp_path):
@@ -1149,14 +1199,12 @@ def test_analyze_batch_gen_then_a_quiet_dry_run_of_the_batch(
             shutil.copy(FAKE_DIR / f"{name}{suffix}", scan / f"{copy}{suffix}")
     batch = tmp_path / "batch.csv"
 
-    made = api.analyze.batch_gen(
-        api.AnalyzeBatchGenParams(directory=scan, output=batch)
-    )
+    made = api.workflow.batch(api.WorkflowBatchParams(directory=scan, output=batch))
     assert _output(made, "batch_file") == batch and made.metrics["samples"] == 1
-    params = api.AnalyzeComprehensiveParams(
+    params = api.WorkflowRunParams(
         batch=batch, ref=ref, outdir=tmp_path / "out", dry_run=True
     )
-    result = api.analyze.comprehensive(params)
+    result = api.workflow.run(params)
 
     assert_valid(result)
     assert (result.metrics["samples"], result.metrics["failed_samples"]) == (1, 0)
@@ -1165,7 +1213,7 @@ def test_analyze_batch_gen_then_a_quiet_dry_run_of_the_batch(
     assert capfd.readouterr().out == ""
     # PR #463 review: with no stdout at all (pythonw) it failed on the first.
     monkeypatch.setattr(sys, "stdout", None)
-    assert api.analyze.comprehensive(params).status == "ok"
+    assert api.workflow.run(params).status == "ok"
 
 
 def test_analyze_rejects_crossed_config_thresholds_before_any_work(
@@ -1174,13 +1222,13 @@ def test_analyze_rejects_crossed_config_thresholds_before_any_work(
     # PR #463 review: Params built before config.toml set crossed thresholds
     # were caught only after the workflow's expensive steps.
     _bam, ref = fake_data
-    params = api.AnalyzeComprehensiveParams(
+    params = api.WorkflowRunParams(
         vcf_inputs=(FAKE_DIR / "fake.vcf.gz",), ref=ref, outdir=tmp_path / "out"
     )
     monkeypatch.setitem(settings, "confidence_min_depth", 30)
     monkeypatch.setitem(settings, "confidence_high_depth", 20)
     with pytest.raises(api.CommandFailed, match="depth 30/20") as failed:
-        api.analyze.comprehensive(params)
+        api.workflow.run(params)
     assert failed.value.result.exit_code == 2  # a usage error
     assert not (tmp_path / "out" / "analyze.steps.json").exists()  # no step ran
 
@@ -1212,7 +1260,7 @@ def test_2606_api_lazy_exports_match_public_stub_and_stay_lazy() -> None:
         "import sys; "
         "from wgsextract_cli.api import Result; "
         "assert 'wgsextract_cli.api._public' not in sys.modules; "
-        "assert 'wgsextract_cli.api.bam' not in sys.modules; "
+        "assert 'wgsextract_cli.api.reads' not in sys.modules; "
         "assert Result is not None"
     )
     env = os.environ.copy()

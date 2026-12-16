@@ -22,8 +22,8 @@ from tests.server_helpers import Client, _serve, ensure_wgsextractd_binary
 from tests.test_chunked_realign import ont as ont
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api import call as call_api
-from wgsextract_cli.api import info, mygenomes, reads
-from wgsextract_cli.api import sample as sample_api
+from wgsextract_cli.api import library, qc, reads
+from wgsextract_cli.api import library as sample_api
 from wgsextract_cli.core import drive_speed as drives
 from wgsextract_cli.core import (
     execution_context,
@@ -708,9 +708,7 @@ def test_2082_cli_override_and_library_keep_original_cram_and_fasta(
     out = tmp_path / "calls"
     source_hash = fingerprint(sample.cram)
     with scoped_config(config):
-        created = mygenomes.add(
-            mygenomes.MyGenomesAddParams(paths=(Path(sample.cram),))
-        )
+        created = library.add(library.LibraryAddParams(paths=(Path(sample.cram),)))
         entry = created.details["changed"][0]["id"]
         capsys.readouterr()
         main(
@@ -763,7 +761,7 @@ def test_2082_cli_override_and_library_keep_original_cram_and_fasta(
     cache_files = {item.name for item in ssd.rglob("*") if item.is_file()}
     assert {"s.cram", "s.cram.crai", "ref.fa", "ref.fa.fai", "ref.dict"} <= cache_files
     with scoped_config(config):
-        shown = mygenomes.show(mygenomes.MyGenomesShowParams(entry=entry))
+        shown = library.show(library.LibraryShowParams(entry=entry))
     files = {item["path"]: item["origin"] for item in shown.details["file_list"]}
     assert files[sample.cram] == "lab"
     assert files[str(called)] == "generated"
@@ -883,8 +881,8 @@ def test_2082_bcftools_path_sample_keeps_original_name_and_ploidy(
     )
     with scoped_config(_config(tmp_path, ssd, "always")):
         if male:
-            sample_api.set_overrides(
-                sample_api.SampleSetParams(input=reads, sex="Male")
+            sample_api.facts_set(
+                sample_api.LibraryFactsSetParams(input=reads, sex="Male")
             )
         result = call_api.small(
             call_api.CallSmallParams(
@@ -947,14 +945,17 @@ def test_2082_single_read_plans_do_not_create_cold_copies(disks, tmp_path, opera
     sample = snp_bam_sample(archive)
     with scoped_config(_config(tmp_path, ssd)):
         if operation == "sampled":
-            results = info.coverage_sample(
-                info.CoverageSampleParams(
-                    input=Path(sample.bam), outdir=tmp_path / "coverage", region="chr1"
+            results = qc.coverage(
+                qc.QcCoverageParams(
+                    input=Path(sample.bam),
+                    outdir=tmp_path / "coverage",
+                    region="chr1",
+                    quick=True,
                 )
             )
         else:
-            results = info.calculate_coverage(
-                info.CalculateCoverageParams(
+            results = qc.coverage(
+                qc.QcCoverageParams(
                     input=Path(sample.bam),
                     outdir=tmp_path / "coverage",
                     region="chr1:700-1800" if operation == "regional" else None,
@@ -1144,7 +1145,7 @@ patch.setattr(working_copies, "drive_speed", lambda path: "fast" if path.is_rela
 
             status, job = client.request(
                 "POST",
-                "/ops/info/calculate-coverage?wait=30",
+                "/ops/qc/coverage?wait=30",
                 {"input": reads, "outdir": str(out), "region": "chr1:700-1800"},
                 **auth,
             )
@@ -1237,3 +1238,17 @@ def test_2082_cloud_sync_folder_is_not_a_confirmed_local_or_slow_volume(tmp_path
     folder = tmp_path / "OneDrive"
     folder.mkdir()
     assert drives.drive_speed(folder) == "unknown"
+
+
+def test_2606_config_args_honors_patched_working_copies_working_copy_args(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Patching working_copies.working_copy_args still intercepts config.config_args()."""
+    from wgsextract_cli.core import config as core_config
+
+    monkeypatch.setattr(
+        working_copies, "working_copy_args", lambda: ["--working-copies", "never"]
+    )
+    args = core_config.config_args()
+    assert "--working-copies" in args
+    assert args[args.index("--working-copies") + 1] == "never"

@@ -106,6 +106,7 @@ are generated from their sources.
 | [Resource licences](standards/resource-licences.md) | Use-type rules (`personal`, `academic`, `commercial`) and resource licence register |
 | [Releasing](releasing.md) | Release the CLI and desktop app together |
 | [Bootstrap compression results](bootstrap_compression_results.md) | Read historical compression measurements |
+| [Improvement audit, December 2026](improvement-audit-2026-12.md) | Pick up researched improvement suggestions with evidence |
 
 Release notes: [unreleased](release-notes/unreleased/README.md),
 [v0.12.0](release-notes/v0.12.0.md), [v0.9.0](release-notes/v0.9.0.md),

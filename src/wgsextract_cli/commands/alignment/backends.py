@@ -27,7 +27,10 @@ from wgsextract_cli.core.alignment.profiles import (
 from wgsextract_cli.core.alignment.publication import retired_alignment_indexes
 from wgsextract_cli.core.alignment.read_counts import fastq_input_statistics
 from wgsextract_cli.core.alignment.read_group_values import validate_read_group_value
-from wgsextract_cli.core.alignment.samtools_commands import regular_files_bytes
+from wgsextract_cli.core.alignment.samtools_commands import (
+    get_sam_sort_cmd,
+    regular_files_bytes,
+)
 from wgsextract_cli.core.atomic_output import (
     atomic_outputs_enabled,
     safe_output,
@@ -52,7 +55,6 @@ from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
-    get_sam_sort_cmd,
     run_command,
     run_pipeline,
 )
@@ -229,7 +231,7 @@ def _sort_and_mark_ultima(
         logging.warning(
             "GATK isn't installed, so duplicates are marked with samtools markdup, "
             "by where reads start only. Ultima's flow mode also needs their ends "
-            "to match; install GATK (see `wgsextract deps`) for it."
+            "to match; install GATK (see `wgsextract tools`) for it."
         )
         run_streamed_alignment(
             stages[-1],
@@ -595,7 +597,7 @@ def align_pbmm2(job: AlignJob) -> None:
         )
     if job.format == "CRAM":
         raise UsageError(
-            "pbmm2 writes sorted BAM. Convert to CRAM with 'bam to-cram' after alignment."
+            "pbmm2 writes sorted BAM. Convert to CRAM with 'reads convert --to cram' after alignment."
         )
     preset_arg = job.preset or ("subread" if job.platform == "clr" else "ccs")
     if preset_arg not in _PBMM2_PRESETS:

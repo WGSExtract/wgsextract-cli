@@ -52,7 +52,7 @@ def unsupported_windows_arm64_tool(tool: str) -> str | None:
             "Java GATK is not supported on native Windows ARM64 (win-arm64): "
             "the pinned GKL PairHMM and Smith-Waterman kernels are x86-only. "
             "Java fallback, Prism and ARM64EC are not supported. "
-            "Install native Rust rgatk (`wgsextract deps install rgatk`) or "
+            "Install native Rust rgatk (`wgsextract tools install rgatk`) or "
             "use `call small` with native bcftools."
         )
     return (

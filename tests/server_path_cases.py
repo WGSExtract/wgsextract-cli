@@ -4,7 +4,12 @@ import ntpath
 import typing
 from typing import Any
 
-from wgsextract_cli.server.operations import find, operations
+from wgsextract_cli.server.operation_specs import (
+    find_spec as find,
+)
+from wgsextract_cli.server.operation_specs import (
+    spec_operations as operations,
+)
 
 _DATA = r"C:\data"
 _FILE = _DATA + r"\in.vcf.gz"
@@ -17,21 +22,20 @@ _PANEL_CNV_PATHS = {
 _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "reads/align": {"r1": "C:/data/r1.fq"},
     "reads/realign": {"input": "C:/data/a.bam"},
-    "pet-align": {"r1": _FILE},
     "qc/fastp": {"r1": _FILE},
-    "analyze/batch-gen": {"output": _DATA + r"\batch.csv"},
+    "workflow/batch": {"output": _DATA + r"\batch.csv"},
     # The library defaults to one outside the allowed folders.
-    "example-genome/download": {"target_root": _DATA},
-    "bam/to-ubam": {"input": _FILE},
+    "library/examples": {"mygenomes_library": _DATA, "download": True},
+    "reads/convert": {"to": "cram", "input": _FILE},
     # Each needs one thing to do.
-    "fastq/merge": {"input": _FILE, "merge_lanes": True},
+    "reads/merge": {"inputs": [_DATA + r"\a.bam", _DATA + r"\b.bam"]},
     "reads/split": {"input": _FILE, "split_pairs": True},
     "reads/extract": {"region": "chrM"},
     "reads/subset": {"fraction": 0.5},
     "extract/region": {"formats": "bam"},
     "info/chip": {"input": _FILE},
-    "info/calculate-coverage": {"input": _FILE},
-    "lookup": {"locus": "GRCh38:chr1:1"},
+    "qc/coverage": {"input": _FILE},
+    "lookup/variant": {"locus": "GRCh38:chr1:1"},
     "raw/phase": {"mother": _FILE},
     "microarray/merge": {"inputs": [_FILE, _DATA + r"\in2.vcf.gz"]},
     "microarray/liftover": {"input": _DATA + r"\genome.txt", "target": "38"},
@@ -45,24 +49,26 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     # The My Genomes library defaults to one in the home folder; add and set
     # each need one thing to do.
     **{
-        f"mygenomes/{name}": {"mygenomes_library": _DATA}
+        f"library/{name}": {"mygenomes_library": _DATA}
         for name in ("list", "show", "scan", "remove", "import")
     },
-    "mygenomes/add": {"mygenomes_library": _DATA, "paths": [_FILE]},
-    "mygenomes/set": {"mygenomes_library": _DATA, "name": "Joe Bloggs"},
-    "ref/library": {"install": "hs38"},
-    "ref/library-delete": {"genome": "hs38", "ref": _DATA},
-    "ref/library-list": {"ref": _DATA},
+    "library/add": {"mygenomes_library": _DATA, "paths": [_FILE]},
+    "library/set": {"mygenomes_library": _DATA, "name": "Joe Bloggs"},
+    "ref/get": {"genome": "hs38"},
+    "ref/remove": {"genome": "hs38", "ref": _DATA},
+    "ref/list": {"ref": _DATA},
+    "ref/check": {"ref": _FILE, "count_ns": True},
     "ref/acmg-data": {"ref": _DATA},
     "ref/bootstrap": {"ref": _DATA},
     "ref/imputation": {"ref": _DATA},
     "ref/regulatory": {"ref": _DATA},
     "ref/gtex": {"ref": _DATA},
     "ref/ybrowse": {"ref": _DATA},
-    "report": {"input": _FILE},
-    "sample/show": {"input": _FILE},
-    "sample/set": {"input": _FILE, "sex": "female"},
-    "sample/unset": {"input": _FILE, "sex": True},
+    "report/make": {"input": _FILE},
+    "library/facts": {"input": _FILE},
+    "library/facts/set": {"input": _FILE, "sex": "female"},
+    "library/facts/unset": {"input": _FILE, "sex": True},
+    "library/facts/detect-sex": {"input": _FILE},
     # With no cache folder, the default one (~/.vep) is checked too.
     "vep/download": {"vep_cache": _DATA},
     "vep/verify": {"vep_cache": _DATA},
@@ -71,8 +77,13 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
 _COMPANIONS: dict[tuple[str, str], dict[str, Any]] = {
     ("reads/basecall", "regions_bed"): {"alignment": _FILE, "regions_bed": _FILE},
     ("reads/basecall", "alignment"): {"alignment": _FILE, "regions_bed": _FILE},
-    ("bam/to-ubam", "r1"): {"input": None, "r1": _FILE},
-    ("bam/to-ubam", "r2"): {"input": None, "r1": _FILE},
+    ("reads/convert", "r1"): {"to": "ubam", "input": None, "r1": _FILE},
+    ("reads/convert", "r2"): {"to": "ubam", "input": None, "r1": _FILE},
+    ("reads/merge", "input"): {
+        "inputs": [],
+        "input": _DATA + r"\s_L001_R1.fastq.gz",
+        "merge_lanes": True,
+    },
     ("methylation/regions", "phase_blocks"): {
         "input": _DATA + r"\haplotagged.bam",
         "partition_hp": True,
@@ -166,9 +177,8 @@ _REF_PATHS = [
 
 
 _PET_ANALYZE_REQUESTS = {
-    "pet-align": {"r1": r"C:\data\r1.fq", "species": "dog"},
-    "analyze/comprehensive": {"input": _IN},
-    "analyze/batch-gen": {
+    "workflow/run": {"input": _IN},
+    "workflow/batch": {
         "directory": r"C:\data",
         "output": r"C:\data\batch.csv",
     },
@@ -212,7 +222,7 @@ _SIGN_REQUESTS = {
 
 _EXAMPLE_PATHS = [
     (op, item)
-    for op in ("example-genome/list", "example-genome/download")
+    for op in ("library/examples",)
     for item in find(op).fields()
     if item.spec.path or item.spec.may_name_file
 ]

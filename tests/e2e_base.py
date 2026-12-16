@@ -305,14 +305,14 @@ class E2EBase:
         assert exc.value.code in (0, None)
         assert "usage" in capsys.readouterr().out.lower()
 
-    # --- INFO ---
+    # --- INSPECT ---
     def test_01_info(self) -> None:
-        self.run_real("01 info", ["info", "--input", "{input}"], "ButtonBAMStats")
+        self.run_real("01 inspect", ["inspect", "--input", "{input}"], "ButtonBAMStats")
 
     def test_02_info_detailed(self) -> None:
         self.run_real(
-            "02 info --detailed",
-            ["info", "--detailed", "--input", "{input}", "--ref", "{ref}"],
+            "02 inspect --detailed",
+            ["inspect", "--detailed", "--input", "{input}", "--ref", "{ref}"],
             "ButtonBAMStats2",
         )
 
@@ -336,10 +336,12 @@ class E2EBase:
 
     def test_07_bam_tocram_chrm(self) -> None:
         self.run_real(
-            "07 bam to-cram (chrM)",
+            "07 reads convert --to cram (chrM)",
             [
-                "bam",
-                "to-cram",
+                "reads",
+                "convert",
+                "--to",
+                "cram",
                 "--region",
                 "chrM",
                 "--input",

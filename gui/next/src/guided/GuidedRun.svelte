@@ -27,6 +27,8 @@
     runs,
     output,
     folderPrefix = "ancestry",
+    buttonKind = "primary",
+    buttonSize,
   }: {
     op: string;
     params?: Parameters;
@@ -34,6 +36,8 @@
     runs: Map<string, AncestryRun>;
     output?: string;
     folderPrefix?: string;
+    buttonKind?: "primary" | "secondary";
+    buttonSize?: "small";
   } = $props();
   let operation = $state<"checking" | "ready" | "missing" | "error">("checking");
   let schema = $state.raw<InputSchema>();
@@ -141,7 +145,12 @@
         requestKey,
         !(cause instanceof RequestError) || cause.status >= 500
           ? { state: "uncertain" }
-          : { state: "rejected", pathNotAllowed: cause.code === "path_not_allowed" }
+          : {
+              state: "rejected",
+              pathNotAllowed: cause.code === "path_not_allowed",
+              ...(cause.field ? { field: cause.field } : {}),
+              ...(cause.path ? { path: cause.path } : {}),
+            }
       );
     }
   }
@@ -150,7 +159,8 @@
 {#snippet runButton()}
   <button
     class="ui-button"
-    data-kind="primary"
+    data-kind={buttonKind === "primary" ? "primary" : undefined}
+    data-size={buttonSize}
     type="button"
     disabled={!params || locked || recovering || operation !== "ready" || !preflight.ready}
     onclick={submit}
@@ -200,12 +210,18 @@
   {:else if run?.state === "rejected"}
     <FailureNotice
       diagnostic={run.pathNotAllowed
-        ? { code: "path_not_allowed", message: message("next.ui.guided.guidedRun.the-input-or-output-is-outside") }
+        ? {
+            code: "path_not_allowed",
+            message: message("next.ui.guided.guidedRun.the-input-or-output-is-outside"),
+            ...(run.field ? { field: run.field } : {}),
+            ...(run.path ? { path: run.path } : {}),
+          }
         : undefined}
       fallback={message("next.ui.guided.guidedRun.the-server-rejected-these-settings-check")}
       {op}
       inline
       announce="alert"
+      onFolderAllowed={() => preflight.recheck()}
     />
   {/if}
 {/snippet}
@@ -243,11 +259,15 @@
 {#if output}
   <section class="guided-action sticky-actions" aria-label={label}>
     <div class="guided-action-copy">
-      <strong>{output}</strong>
-      {@render runStatus()}
-      {#if !locked && !recovering}
-        <Preflight check={preflight} {op} compact part="summary" />
-      {/if}
+      <div class="guided-action-header">
+        <strong>{output}</strong>
+      </div>
+      <div class="guided-action-meta">
+        {@render runStatus()}
+        {#if !locked && !recovering}
+          <Preflight check={preflight} {op} compact part="summary" />
+        {/if}
+      </div>
     </div>
     {@render runButton()}
   </section>

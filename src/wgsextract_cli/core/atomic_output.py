@@ -8,6 +8,7 @@ import logging
 import os
 import shutil
 import stat
+import sys
 import tempfile
 import unicodedata
 import uuid
@@ -15,6 +16,9 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from pathlib import Path
 
+from wgsextract_cli.core._atomic_write import _atomic_write_impl
+from wgsextract_cli.core.alignment._index_sidecars import retired_alignment_indexes
+from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.sidecar_permissions import apply_source_read_mode
 
@@ -98,14 +102,14 @@ def atomic_output(
     indexes = _indexes(final) if retire_indexes else []
     owned_indexes = set(indexes)
     if retire_indexes and final.suffix.lower() in (".bam", ".cram"):
-        from wgsextract_cli.core.alignment.publication import retired_alignment_indexes
-
-        owned_indexes = set(retired_alignment_indexes(final))
+        pub_mod = sys.modules.get(f"{__package__}.alignment.publication")
+        retired_fn = getattr(
+            pub_mod, "retired_alignment_indexes", retired_alignment_indexes
+        )
+        owned_indexes = set(retired_fn(final))
     try:
         yield str(staged)
         if not staged.is_file():
-            from wgsextract_cli.core.utils import WGSExtractError
-
             raise WGSExtractError(f"Output writer did not produce {final}")
         try:
             written = [
@@ -205,36 +209,7 @@ def recover_atomic_output(final: Path, attempt: Path) -> None:
                 os.replace(backup, index)
 
 
-def atomic_write(
-    path: PathInput,
-    data: bytes,
-    *,
-    new_mode: int = 0o600,
-    before_replace: Callable[[], None] | None = None,
-) -> None:
-    """Replace ``path`` with ``data`` atomically. An existing file keeps its
-    permissions; a new one gets ``new_mode`` (private by default; 0o666 gives
-    the umask's ordinary permissions). If ``before_replace`` is supplied, it
-    runs after staging and fsync immediately before ``os.replace``."""
-    final = Path(path)
-    try:
-        existing_mode = stat.S_IMODE(final.stat().st_mode)
-    except FileNotFoundError:
-        existing_mode = None
-    mode = new_mode if existing_mode is None else existing_mode
-    with atomic_output(
-        final, retire_indexes=False, before_replace=before_replace
-    ) as staged:
-        fd = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_WRONLY, mode)
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(data)
-            stream.flush()
-            if existing_mode is not None:
-                if hasattr(os, "fchmod"):
-                    os.fchmod(stream.fileno(), existing_mode)
-                else:
-                    os.chmod(staged, existing_mode)
-            os.fsync(stream.fileno())
+atomic_write = _atomic_write_impl
 
 
 def publication_lock(
@@ -290,13 +265,85 @@ def publish_output_set(
             )
 
 
+# link() errors meaning the volume can't hard-link at all (exFAT, FAT32, some
+# SMB and NFS shares), or the file has too many links. Windows reports FAT's
+# ERROR_INVALID_FUNCTION as EINVAL.
+_NO_HARD_LINK = frozenset(
+    {
+        errno.EPERM,
+        errno.ENOTSUP,
+        errno.EOPNOTSUPP,
+        errno.ENOSYS,
+        errno.EMLINK,
+        errno.EINVAL,
+    }
+)
+
+
+def _publishing_lock(
+    final: Path, locked: bool = True
+) -> contextlib.AbstractContextManager[None]:
+    return publication_lock(final) if locked else contextlib.nullcontext()
+
+
+def link_new_file(
+    source: PathInput, destination: PathInput, *, locked: bool = True
+) -> os.stat_result:
+    """Publish a finished file from the temporary work as ``destination``
+    only if no file has that name: FileExistsError otherwise. A hard link on
+    one volume; across volumes a copy beside ``destination``, then a link. On
+    a volume without hard links, the copy is renamed into place instead.
+    Returns the published identity before releasing its lock. With
+    ``locked=False`` the caller must already hold the publication lock."""
+    final = Path(destination)
+    # Every link or rename into ``final`` holds its publication lock (copies
+    # happen outside it), so another run's link or locked replacement can't
+    # land between a fallback's existence check and its rename.
+    with _publishing_lock(final, locked):
+        try:
+            os.link(source, final)
+        except OSError as error:
+            if error.errno != errno.EXDEV and error.errno not in _NO_HARD_LINK:
+                raise
+            linkable = error.errno == errno.EXDEV
+        else:
+            return final.lstat()
+    staged = final.with_name(f".{final.name}.{uuid.uuid4().hex}.partial")
+    try:
+        shutil.copy2(source, staged)
+        with _publishing_lock(final, locked):
+            if linkable:
+                try:
+                    os.link(staged, final)
+                except OSError as error:
+                    if error.errno not in _NO_HARD_LINK:
+                        raise
+                else:
+                    return final.lstat()
+            # Without hard links nothing both checks that a name is free and
+            # fills it with a complete file in one step (macOS's RENAME_EXCL
+            # is unsupported on exFAT too). Under the lock, WGS Extract runs
+            # can't race each other and readers only ever see a complete
+            # file, but a program that ignores the lock and creates ``final``
+            # between the check and the rename has its file replaced. On
+            # Windows os.rename itself refuses an existing name.
+            if os.path.lexists(final):
+                raise FileExistsError(
+                    errno.EEXIST, os.strerror(errno.EEXIST), str(final)
+                )
+            os.rename(staged, final)
+            return final.lstat()
+    finally:
+        staged.unlink(missing_ok=True)
+
+
 def publish_new_output_set(files: Mapping[Path, Path]) -> None:
     """Publish siblings in order without ever replacing an existing path."""
-    from .temp_directory import link_new_file
-
     ordered = list(files.items())
     if not ordered:
         return
+    temp_mod = sys.modules.get(f"{__package__}.temp_directory")
+    link_fn = getattr(temp_mod, "link_new_file", link_new_file)
     primary = ordered[-1][1]
     with contextlib.ExitStack() as local:
         scope = _publication_locks.get()
@@ -304,7 +351,7 @@ def publish_new_output_set(files: Mapping[Path, Path]) -> None:
         published: list[tuple[Path, os.stat_result]] = []
         try:
             for staged, final in ordered:
-                identity = link_new_file(staged, final, locked=final != primary)
+                identity = link_fn(staged, final, locked=final != primary)
                 published.append((final, identity))
         except BaseException:
             for final, identity in reversed(published):
@@ -364,8 +411,6 @@ def _publish_output_set(
     allow_empty: bool,
     retain_staged_on_error: bool,
 ) -> None:
-    from wgsextract_cli.core.utils import WGSExtractError
-
     sources = {final: staged for staged, final in files}
     existing: list[Path] = []
     for final in [

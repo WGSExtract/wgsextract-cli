@@ -22,6 +22,7 @@ import (
 )
 
 func TestP5S3_DocsCertificationAndGeneIobioRoutes(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	appSettingsFile := filepath.Join(tmp, "settings.json")
 	classicDist := filepath.Join(tmp, "dist")
@@ -30,7 +31,7 @@ func TestP5S3_DocsCertificationAndGeneIobioRoutes(t *testing.T) {
 	}
 	if err := os.WriteFile(
 		filepath.Join(classicDist, "shared", "generated", "command-certifications.js"),
-		[]byte("export const commandCertifications = {\n  \"bam to-cram\": \"Validated\",\n  \"info gene\": \"Tested\"\n};\n"),
+		[]byte("export const commandCertifications = {\n  \"reads convert\": \"Validated\",\n  \"lookup gene\": \"Tested\"\n};\n"),
 		0o644,
 	); err != nil {
 		t.Fatal(err)
@@ -106,7 +107,7 @@ func TestP5S3_DocsCertificationAndGeneIobioRoutes(t *testing.T) {
 	}
 	for _, staticURL := range []string{
 		"https://www.ncbi.nlm.nih.gov/clinvar/",
-		"https://wgse.bio/wgsextract-cli/installation.html",
+		"https://wgse.bio/wgsextract-cli/install.html",
 		"https://wgse.bio/wgsextract-cli/docs/error-codes.html#missing_reference",
 	} {
 		r, body := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/docs/link", docsURLReq{URL: staticURL}, desktopHdr)
@@ -177,7 +178,7 @@ func TestP5S3_DocsCertificationAndGeneIobioRoutes(t *testing.T) {
 		t.Fatalf("unknown certification command: got %d, want 404", r.StatusCode)
 	}
 	if r, _ := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/certification/open",
-		map[string]any{"command": "bam to-cram"}, desktopHdr); r.StatusCode != http.StatusOK {
+		map[string]any{"command": "reads convert"}, desktopHdr); r.StatusCode != http.StatusOK {
 		t.Fatalf("known certification command: got %d, want 200", r.StatusCode)
 	}
 
@@ -210,7 +211,7 @@ func TestP5S3_DocsCertificationAndGeneIobioRoutes(t *testing.T) {
 	if len(openedURLs) != 6 {
 		t.Fatalf("expected 6 opened URLs, got %v", openedURLs)
 	}
-	if openedURLs[4] != "https://wgse.bio/wgsextract-cli/certification.html#command-bam-to-cram" {
+	if openedURLs[4] != "https://wgse.bio/wgsextract-cli/certification.html#command-reads-convert" {
 		t.Fatalf("unexpected certification URL: %s", openedURLs[4])
 	}
 	if openedURLs[5] != "https://gene.iobio.io/?build=GRCh38&gene=BRCA1" {
@@ -219,6 +220,7 @@ func TestP5S3_DocsCertificationAndGeneIobioRoutes(t *testing.T) {
 }
 
 func TestP5S3_GenePagePrerequisitesProblemReportAndJobsResultCard(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell script fixture")
 	}
@@ -249,13 +251,13 @@ func TestP5S3_GenePagePrerequisitesProblemReportAndJobsResultCard(t *testing.T) 
 
 	wrapper := filepath.Join(scriptsDir, "run-wgsextract.sh")
 	wrapperBody := `#!/bin/sh
-if [ "$1" = "info" ] && [ "$2" = "gene" ]; then
+if [ "$1" = "lookup" ] && [ "$2" = "gene" ]; then
   cat <<'EOF'
-{"schema":"wgsextract.result/1","command":"info gene","status":"ok","exit_code":0,"outputs":[{"role":"variant_table","path":"` + exportPath + `","metrics":{"rows":7}}],"details":{"schema":"wgsextract.gene/1","build":"hg38","gene":{"symbol":"BRCA1","chrom":"chr17","start":43044295,"end":43170245,"locus":"chr17:43044295-43170245","source":"refseq"},"transcripts":{"source":"refseq","items":[{"accession":"NM_007294","strand":"-","start":43044295,"end":43170245,"cds_start":43045677,"cds_end":43124096,"exons":[[43044295,43045802]]}]},"variants":{"status":"ok","file":"` + vcfPath + `","annotations":["clinvar"],"provenance":[{"annotation":"clinvar","header":["##INFO"]}],"rare_af":0.01,"acmg_disclaimer":"Info only","rows":[{"chrom":"chr17","pos":43050000,"filters":["clinvar_plp"]}],"total":1,"truncated":false},"coverage":{"status":"missing"},"notices":[]}}
+{"schema":"wgsextract.result/1","command":"lookup gene","status":"ok","exit_code":0,"outputs":[{"role":"variant_table","path":"` + exportPath + `","metrics":{"rows":7}}],"details":{"schema":"wgsextract.gene/1","build":"hg38","gene":{"symbol":"BRCA1","chrom":"chr17","start":43044295,"end":43170245,"locus":"chr17:43044295-43170245","source":"refseq"},"transcripts":{"source":"refseq","items":[{"accession":"NM_007294","strand":"-","start":43044295,"end":43170245,"cds_start":43045677,"cds_end":43124096,"exons":[[43044295,43045802]]}]},"variants":{"status":"ok","file":"` + vcfPath + `","annotations":["clinvar"],"provenance":[{"annotation":"clinvar","header":["##INFO"]}],"rare_af":0.01,"acmg_disclaimer":"Info only","rows":[{"chrom":"chr17","pos":43050000,"filters":["clinvar_plp"]}],"total":1,"truncated":false},"coverage":{"status":"missing"},"notices":[]}}
 EOF
   exit 0
 fi
-if [ "$1" = "ref" ] && [ "$2" = "needs" ]; then
+if [ "$1" = "tools" ] && [ "$2" = "needs" ]; then
   echo '{"missing":[{"id":"clinvar","kind":"annotation","name":"ClinVar","installArguments":["install-clinvar"]}]}'
   exit 0
 fi
@@ -293,7 +295,7 @@ exit 2
 		"prerequisites": map[string]any{
 			"command": map[string]any{
 				"executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-				"arguments":  []any{"ref", "needs", "--report-json", "--"},
+				"arguments":  []any{"tools", "needs", "--report-json", "--"},
 			},
 			"executables": map[string]any{
 				"{{bundleRoot}}/scripts/run-wgsextract.sh": []any{},
@@ -461,6 +463,7 @@ exit 2
 }
 
 func TestP5S3_NextReferencesNativeParity(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	workspace := filepath.Join(tmp, "ws")
 	if err := os.MkdirAll(workspace, 0o755); err != nil {
@@ -503,13 +506,14 @@ func TestP5S3_NextReferencesNativeParity(t *testing.T) {
 						"vepCache":   map[string]any{"path": vepDir},
 					},
 				}
-			case "ref/library-list":
+			case "ref/list":
 				return map[string]any{"status": "ok", "details": map[string]any{"catalog": []any{"hs37d5"}}}
-			case "example-genome/list":
+			case "library/examples":
+				if reqParams, _ := req["params"].(map[string]any); reqParams["test_genome"] == true {
+					return map[string]any{"status": "ok", "details": map[string]any{"ok": true}}
+				}
 				return map[string]any{"status": "ok", "details": map[string]any{"examples": []any{"chrM"}}}
-			case "ref/test-genome":
-				return map[string]any{"status": "ok", "details": map[string]any{"ok": true}}
-			case "ref/library-delete":
+			case "ref/remove":
 				return map[string]any{"status": "ok", "details": map[string]any{"removed": "hs37d5"}}
 			default:
 				return map[string]any{"status": "ok", "details": map[string]any{"op": op}}
@@ -527,7 +531,7 @@ func TestP5S3_NextReferencesNativeParity(t *testing.T) {
 			"download_bytes": float64(1024),
 		},
 		downloadSub: &jobs.PreparedSubmission{
-			Op:     "ref/library-install",
+			Op:     "ref/get",
 			Kind:   jobs.KindJob,
 			Params: map[string]any{"genome": "hs37d5"},
 		},
@@ -703,6 +707,29 @@ func TestP5S3_NextReferencesNativeParity(t *testing.T) {
 			if _, werr := mgr.Wait(context.Background(), jid, 5*time.Second); werr != nil {
 				t.Fatalf("wait check job: %v", werr)
 			}
+		}
+	}
+	for _, tc := range []struct {
+		action       string
+		wantSelector string
+	}{
+		{action: "verify", wantSelector: ""},
+		{action: "count-ns", wantSelector: "count-ns"},
+	} {
+		r, chk := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/references/check",
+			map[string]any{"action": tc.action, "file": "hs37d5.fa.gz"}, hdr)
+		if r.StatusCode != http.StatusOK || chk["job"] == nil {
+			t.Fatalf("genome %s check: %d %v", tc.action, r.StatusCode, chk)
+		}
+		chkJob, _ := chk["job"].(map[string]any)
+		jid, _ := chkJob["id"].(string)
+		snap, werr := mgr.Wait(context.Background(), jid, 5*time.Second)
+		if werr != nil {
+			t.Fatalf("wait %s job: %v", tc.action, werr)
+		}
+		view := snap.View(jobs.ViewOptions{})
+		if view.Op != "ref/check" || view.RecipeSelector != tc.wantSelector {
+			t.Fatalf("genome %s op=%q selector=%q, want ref/check %q", tc.action, view.Op, view.RecipeSelector, tc.wantSelector)
 		}
 	}
 

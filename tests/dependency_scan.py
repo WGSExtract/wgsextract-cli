@@ -31,7 +31,7 @@ def tool_vocabulary() -> dict[str, str]:
     """Tool names a check can mention, mapped to the name users see.
 
     Pixi environment launchers such as ``pharmcat_python`` map to their
-    environment (``pharmcat``), which is what ``deps check`` reports.
+    environment (``pharmcat``), which is what ``tools check`` reports.
     """
     names = [
         *tool_catalog.MANDATORY_TOOLS,

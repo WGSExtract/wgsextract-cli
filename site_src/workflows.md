@@ -247,7 +247,7 @@ Creates `.bai` or `.crai` random-access indexes. Keep indexes beside the primary
 ::: card
 ### Compress to CRAM
 ```
-wgsextract --input sample_sorted.bam --ref /refs/hs38.fa bam to-cram
+wgsextract --input sample_sorted.bam --ref /refs/hs38.fa reads convert --to cram
 ```
 Smaller storage if the reference is preserved. Record the reference path, build, and checksum when possible.
 :::
@@ -271,10 +271,10 @@ Fake BAMs come from a fast streaming generator by default, for both scaled and `
 
 ::: code-panel title=fake-data.sh subtitle="test artifacts"
 ```
-wgsextract qc fake-data --type bam --coverage 1 --outdir out/fake-fast
-wgsextract qc fake-data --type bam,vcf,fastq --coverage 0.1 --outdir out/fake-all
-wgsextract qc fake-data --type bam --coverage 0.1 --full-size --outdir out/fake-full
-wgsextract qc fake-data --type bam --coverage 1 --legacy-bam --outdir out/fake-legacy
+wgsextract dev fake-data --type bam --coverage 1 --outdir out/fake-fast
+wgsextract dev fake-data --type bam,vcf,fastq --coverage 0.1 --outdir out/fake-all
+wgsextract dev fake-data --type bam --coverage 0.1 --full-size --outdir out/fake-full
+wgsextract dev fake-data --type bam --coverage 1 --legacy-bam --outdir out/fake-legacy
 ```
 :::
 :::
@@ -284,15 +284,15 @@ wgsextract qc fake-data --type bam --coverage 1 --legacy-bam --outdir out/fake-l
 ::: split
 ::: block
 ## Benchmark a reproducible workflow
-Start with the smoke profile, then choose a larger profile or release-backed dataset with `benchmark --help`. The default is synthetic; `--dataset real` uses the mini-genome, while `real-1x` and `real-30x` use public WGS data. Reports record tool versions, machine details, timings and per-step logs. Compare matched inputs, references and resources; a tiny smoke result is not a full-genome speed claim.
+Start with the smoke profile, then choose a larger profile or release-backed dataset with `dev benchmark --help`. The default is synthetic; `--dataset real` uses the mini-genome, while `real-1x` and `real-30x` use public WGS data. Reports record tool versions, machine details, timings and per-step logs. Compare matched inputs, references and resources; a tiny smoke result is not a full-genome speed claim.
 
 The [microarray benchmarks](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/microarray-benchmarks.md){.inline-link} document vendor concordance and parallel measurements.
 :::
 
 ::: code-panel title=benchmark.sh subtitle="small first"
 ```
-wgsextract benchmark --profile smoke --suite core --outdir out/benchmark-smoke
-wgsextract benchmark --help
+wgsextract dev benchmark --profile smoke --suite core --outdir out/benchmark-smoke
+wgsextract dev benchmark --help
 ```
 :::
 :::

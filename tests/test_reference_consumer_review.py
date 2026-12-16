@@ -24,9 +24,11 @@ from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import cached_lazy_parser, fast_bgzip_index_text
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index_text,
+    install_cached_build_parser,
+)
 from wgsextract_cli import api
-from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands.ancestry.admixture import vcf_genotypes
 from wgsextract_cli.core import process_registry, utils
 from wgsextract_cli.core.ancestry_reference import AncestryReference
@@ -43,8 +45,6 @@ except ImportError:  # pragma: no cover - Windows/minimal fallback
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
 _PYSAM_LOCK = threading.Lock()
-_PARSER_LOCK = threading.Lock()
-_REAL_BUILD_PARSER = cli_parser.build_parser
 
 FORMATS = (
     '##INFO=<ID=END,Number=1,Type=Integer,Description="End">\n'
@@ -203,21 +203,7 @@ def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
     bcftools_path = _pre_resolved_tool("bcftools")
     tabix_path = _pre_resolved_tool("tabix")
     install_spawn_hooks(monkeypatch, in_process_cli=True)
-
-    cached_lazy_parser()
-
-    def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-        if not lazy:
-            return _REAL_BUILD_PARSER(lazy=False)
-        with _PARSER_LOCK:
-            saved = cli_parser.build_parser
-            cli_parser.build_parser = _REAL_BUILD_PARSER
-            try:
-                return cached_lazy_parser()
-            finally:
-                cli_parser.build_parser = saved
-
-    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
+    install_cached_build_parser(monkeypatch)
 
     if _pysam is None or (bcftools_path is None and tabix_path is None):
         return
@@ -525,8 +511,8 @@ def test_1026_clinvar_evidence_uses_normalized_compatible_full_spans(
             [
                 "--config",
                 str(config),
-                "analyze",
-                "comprehensive",
+                "workflow",
+                "run",
                 "--vcf-inputs",
                 calls,
                 "--ref",

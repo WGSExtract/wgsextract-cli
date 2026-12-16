@@ -18,9 +18,8 @@ from tests.smoke_utils import (
     verify_vcf,
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import install_cached_build_parser
 from tests.vep_pgs_helpers import shared_basetemp_cache
-from wgsextract_cli.cli import parser as cli_parser
-from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
 
@@ -31,19 +30,6 @@ except ImportError:  # pragma: no cover - Windows/minimal fallback
     _pysam = None
 
 _PYSAM_LOCK = threading.Lock()
-_REAL_BUILD_PARSER = cli_parser.build_parser
-_LAZY_PARSER_CACHE: dict[tuple[tuple[str, str], ...], tuple[Any, Any]] = {}
-
-
-def _cached_lazy_parser() -> tuple[Any, Any]:
-    key = tuple(
-        sorted((k, repr(v)) for k, v in settings.items() if k != "state_directory")
-    )
-    cached = _LAZY_PARSER_CACHE.get(key)
-    if cached is None:
-        cached = _REAL_BUILD_PARSER(lazy=True)
-        _LAZY_PARSER_CACHE[key] = cached
-    return cached
 
 
 def _require_tools(*tool_names: str) -> None:
@@ -70,12 +56,7 @@ def run_cli(args: list[str], env: dict[str, str] | None = None) -> tuple[int, st
 
 @pytest.fixture(autouse=True)
 def _reuse_lazy_parser(monkeypatch: pytest.MonkeyPatch) -> None:
-    def _cached_build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-        if not lazy:
-            return _REAL_BUILD_PARSER(lazy=lazy)
-        return _cached_lazy_parser()
-
-    monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
+    install_cached_build_parser(monkeypatch)
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -208,7 +189,7 @@ class TestExpertScenariosSmoke:
 
     def test_quiet_mode(self):
         # Verify quiet mode suppresses informational logs
-        rc, stdout, stderr = run_cli(["info", "--input", self.bam, "--quiet"])
+        rc, stdout, stderr = run_cli(["inspect", "--input", self.bam, "--quiet"])
         assert rc == 0
         # Check that common info icons/tags are NOT present
         assert "ℹ️" not in stdout and "ℹ️" not in stderr
@@ -267,8 +248,10 @@ class TestExpertScenariosSmoke:
         # Convert BAM to CRAM
         rc_conv, out_conv, err_conv = run_cli(
             [
-                "bam",
-                "to-cram",
+                "reads",
+                "convert",
+                "--to",
+                "cram",
                 "--input",
                 str(bam),
                 "--ref",
@@ -283,9 +266,9 @@ class TestExpertScenariosSmoke:
             shutil.move(os.path.join(outdir, "fake.cram.crai"), cram + ".crai")
 
         # Run info and compare MD5
-        rc1, out1, err1 = run_cli(["info", "--input", str(bam), "--quiet"])
+        rc1, out1, err1 = run_cli(["inspect", "--input", str(bam), "--quiet"])
         rc2, out2, err2 = run_cli(
-            ["info", "--input", cram, "--ref", self.ref, "--quiet"]
+            ["inspect", "--input", cram, "--ref", self.ref, "--quiet"]
         )
         assert rc1 == 0, f"{out1}\n{err1}"
         assert rc2 == 0, f"{out2}\n{err2}"
@@ -317,7 +300,7 @@ class TestSpecialPathsSmoke:
         shutil.copyfile(sliced_bam, special_bam)
         shutil.copyfile(f"{sliced_bam}.bai", special_bam + ".bai")
 
-        rc, stdout, stderr = run_cli(["info", "--input", special_bam])
+        rc, stdout, stderr = run_cli(["inspect", "--input", special_bam])
         assert rc == 0
         assert "Avg Read Length" in stdout or "Avg Read Length" in stderr
 

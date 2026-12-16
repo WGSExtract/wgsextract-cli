@@ -401,13 +401,15 @@
     {/key}
   {/if}
   {#if session}
-    <section class="viewer-guide" aria-labelledby="viewer-guide-title">
+    <section class="sheet sheet-pad viewer-guide" aria-labelledby="viewer-guide-title">
       <h2 id="viewer-guide-title" tabindex="-1" bind:this={guide}>{t.readTitle}</h2>
-      <p>
-        {t.read}
-        {#if format === "VCF"}<a href={learnHref("variants", "missing")}>{text.variantSourceHelp}</a>{/if}
-      </p>
-      <p>{t.controls} <a href={learnHref("sequencing", "diagram-read-pileup")}>{t.readsLesson}</a></p>
+      <div class="viewer-guide-grid">
+        <p>
+          {t.read}
+          {#if format === "VCF"}<a href={learnHref("variants", "missing")}>{text.variantSourceHelp}</a>{/if}
+        </p>
+        <p>{t.controls} <a href={learnHref("sequencing", "diagram-read-pileup")}>{t.readsLesson}</a></p>
+      </div>
     </section>
   {/if}
 </section>
@@ -503,6 +505,12 @@
     gap: 2px 8px;
     min-width: 0;
   }
+  .viewer-context p,
+  .viewer-options p,
+  .viewer-problem p {
+    max-width: none;
+    max-inline-size: none;
+  }
   .viewer-context p {
     margin: 0;
     line-height: inherit;
@@ -541,14 +549,26 @@
     margin-block: var(--section-gap);
   }
   .viewer-guide h2 {
-    font-size: 17px;
-    margin: 0;
+    font-size: 16px;
+    margin: 0 0 10px;
+  }
+  .viewer-guide-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 24px;
+    align-items: start;
   }
   .viewer-guide p {
-    margin: 6px 0 0;
-    max-width: 65ch;
+    margin: 0;
+    max-width: none;
+    max-inline-size: none;
   }
   .viewer-guide a {
     color: var(--c-primary);
+  }
+  @media (max-width: 800px) {
+    .viewer-guide-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 </style>

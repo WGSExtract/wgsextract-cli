@@ -13,10 +13,9 @@ from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.layout import download_path, downloads_dir
 from wgsextract_cli.core.resource_mirrors import resources
 
-from .catalog_sizes import transfer_bytes
+from .catalog_sizes import MAX_SAFE_INT, transfer_bytes
 
 if TYPE_CHECKING:
-    from wgsextract_cli.api._ref_genomes import RefTestGenomeParams
     from wgsextract_cli.api._ref_resources import (
         RefAlphamissenseParams,
         RefCaddParams,
@@ -31,7 +30,7 @@ if TYPE_CHECKING:
         RefSpliceaiParams,
     )
     from wgsextract_cli.api._ref_ybrowse import RefYbrowseParams
-    from wgsextract_cli.api._specs.examples import ExampleGenomeDownloadParams
+    from wgsextract_cli.api._specs.library import LibraryExamplesParams
     from wgsextract_cli.api._specs.ref import (
         RefAadrParams,
         RefAncestryParams,
@@ -59,7 +58,11 @@ RESOURCE_INSTALLS = {
     "aadr": ("ref/aadr", {}, {"ref"}),
     "ancestry": ("ref/ancestry", {}, set()),
     "ybrowse": ("ref/ybrowse", {}, {"ref"}),
-    "test-genome": ("ref/test-genome", {"install": True}, set()),
+    "test-genome": (
+        "library/examples",
+        {"test_genome": True, "install": True},
+        set(),
+    ),
     "clinvar": ("ref/clinvar", {}, {"ref"}),
     "revel": ("ref/revel", {}, {"ref"}),
     "gnomad": ("ref/gnomad", {"download": True}, {"release", "ref"}),
@@ -81,12 +84,12 @@ RESOURCE_INSTALLS = {
 
 def resource_download_files(params: Params) -> list[tuple[str, Path]]:
     cmd = params.COMMAND
-    if cmd == "ref test-genome":
-        test_params = cast("RefTestGenomeParams", params)
-        if test_params.install:
+    if cmd == "library examples":
+        ex_params = cast("LibraryExamplesParams", params)
+        if ex_params.test_genome and ex_params.install:
             from wgsextract_cli.core import mini_genome
 
-            root = _mygenomes_library_for(test_params.mygenomes_library)
+            root = _mygenomes_library_for(ex_params.mygenomes_library)
             return [
                 (mini_genome.URL, mini_genome.archive(root)),
                 (mini_genome.URL, mini_genome.folder(root) / "genome-config.toml"),
@@ -419,9 +422,43 @@ def resource_extra_folders(params: Params) -> list[Path]:
 
 def resource_transfer_size(params: Params, files: list[tuple[str, Path]]) -> int | None:
     cmd = params.COMMAND
-    if cmd == "ref test-genome":
-        # Rounded archive size advertised by `ref test-genome --help`.
-        return 84_000_000
+    if cmd == "library examples":
+        ex_params = cast("LibraryExamplesParams", params)
+        if ex_params.test_genome:
+            from wgsextract_cli.core import mini_genome
+
+            return mini_genome.SIZE
+        if ex_params.download:
+            by_example: dict[str, dict[Path, set[str]]] = {}
+            for source, target in files:
+                by_example.setdefault(target.parent.name, {}).setdefault(
+                    target, set()
+                ).add(source)
+            selected = _select_examples(
+                ex_params.example_ids, ex_params.all, ex_params.tag
+            )
+            if not selected:
+                return None
+            total = 0
+            for example in selected:
+                targets = by_example.get(example.example_id, {})
+                pending = [
+                    urls
+                    for target, urls in targets.items()
+                    if ex_params.force or not target.is_file()
+                ]
+                if not pending:
+                    continue
+                per_file = [transfer_bytes(urls, {}) for urls in pending]
+                if all(size is not None for size in per_file):
+                    total += sum(size for size in per_file if size is not None)
+                    continue
+                match = re.search(r"~([\d.]+) GB", example.size)
+                if match is None:
+                    return None
+                total += round(float(match[1]) * 10**9)
+            return total if total <= MAX_SAFE_INT else None
+        return None
     if cmd == "ref bootstrap":
         from wgsextract_cli.core.constants import BOOTSTRAP_URL
 
@@ -458,17 +495,6 @@ def resource_transfer_size(params: Params, files: list[tuple[str, Path]]) -> int
                 return None
             total_mt += size
         return total_mt or None
-    if cmd == "example-genome download":
-        ex_params = cast("ExampleGenomeDownloadParams", params)
-        sizes = []
-        for example in _select_examples(
-            ex_params.example_ids, ex_params.all, ex_params.tag
-        ):
-            match = re.search(r"~([\d.]+) GB", example.size)
-            if match is None:
-                return None
-            sizes.append(round(float(match[1]) * 10**9))
-        return sum(sizes) or None
     # Count candidate mirrors for the same local download only once.
     candidates: dict[Path, set[str]] = {}
     for source, target in files:
@@ -479,4 +505,4 @@ def resource_transfer_size(params: Params, files: list[tuple[str, Path]]) -> int
         if size is None:
             return None
         total += size
-    return total or None
+    return total if 0 < total <= MAX_SAFE_INT else None

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import gzip
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
@@ -68,6 +68,11 @@ def _split_header(header: str) -> tuple[str, str, str]:
             name, comment = header.split(separator, 1)
             return name, separator, comment
     return header, "", ""
+
+
+def is_fastq_path(path: PathInput) -> bool:
+    """Whether ``path`` has a recognised FASTQ file suffix."""
+    return Path(path).name.lower().endswith(FASTQ_SUFFIXES)
 
 
 def fastq_stem(path: PathInput) -> str:
@@ -167,15 +172,20 @@ def sibling_paths(path: PathInput) -> list[Path]:
         if candidate.name.lower().endswith(FASTQ_SUFFIXES)
         and _parse_name(fastq_stem(candidate))[0] == family
     ]
-    return found or [path]
+    if not found:
+        return [path]
+    if not any(candidate == path for candidate in found):
+        found = sorted([*found, path])
+    return found
 
 
-def sample_fastqs(path: PathInput) -> list[FastqFile]:
+def sample_fastqs(
+    path: PathInput, *, paths: Sequence[Path] | None = None
+) -> list[FastqFile]:
     """All of one sample's FASTQs (``sibling_paths``), described."""
+    candidates = sibling_paths(path) if paths is None else paths
     return [
-        describe_fastq(candidate)
-        for candidate in sibling_paths(path)
-        if candidate.is_file()
+        describe_fastq(candidate) for candidate in candidates if candidate.is_file()
     ]
 
 

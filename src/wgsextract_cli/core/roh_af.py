@@ -55,18 +55,70 @@ def header_contig_ids(header: str) -> list[str]:
     return re.findall(r"^##contig=<(?:[^>]*,)?ID=([^,>]+)", header, re.MULTILINE)
 
 
+def _grouped_autosomes(lengths: dict[str, int]) -> dict[str, set[int]]:
+    grouped: dict[str, set[int]] = {}
+    for name, n in lengths.items():
+        chrom = bare(name)
+        if chrom in AUTOSOMES:
+            grouped.setdefault(chrom, set()).add(n)
+    return grouped
+
+
 def build_of_lengths(lengths: dict[str, int]) -> str | None:
     """The build whose autosome lengths all the given autosomes match."""
-    autosomes = {
-        bare(name): n for name, n in lengths.items() if bare(name) in AUTOSOMES
-    }
-    if not autosomes:
+    grouped = _grouped_autosomes(lengths)
+    if not grouped or any(len(vals) > 1 for vals in grouped.values()):
         return None
+    autosomes = {chrom: next(iter(vals)) for chrom, vals in grouped.items()}
     for build in BUILDS:
         known = {bare(k): v for k, v in load_annotations(build).contigs.items()}
         if all(known.get(name) == n for name, n in autosomes.items()):
             return build
     return None
+
+
+def autosome_build_conflict(lengths: dict[str, int]) -> tuple[str, str] | None:
+    """Return two conflicting builds when autosome lengths match different human
+    builds (including alias spellings like chr1 and 1), else None."""
+    grouped = _grouped_autosomes(lengths)
+    if not grouped:
+        return None
+    known_by_build = {
+        build: {bare(k): v for k, v in load_annotations(build).contigs.items()}
+        for build in BUILDS
+    }
+    matched: set[str] = set()
+    for name, vals in grouped.items():
+        for length in vals:
+            fits = [b for b in BUILDS if known_by_build[b].get(name) == length]
+            if len(fits) == 1:
+                matched.add(fits[0])
+    if len(matched) > 1:
+        first, second = sorted(matched)[:2]
+        return first, second
+    return None
+
+
+def has_inconsistent_autosomes(lengths: dict[str, int]) -> bool:
+    """Whether ``lengths`` contains conflicting autosome alias lengths or at
+    least one human-length autosome yet cannot match a single build across all
+    its autosomes."""
+    grouped = _grouped_autosomes(lengths)
+    if not grouped or build_of_lengths(lengths) is not None:
+        return False
+    if any(len(vals) > 1 for vals in grouped.values()):
+        return True
+    if len(grouped) < 2:
+        return False
+    known_by_build = {
+        build: {bare(k): v for k, v in load_annotations(build).contigs.items()}
+        for build in BUILDS
+    }
+    return any(
+        any(known_by_build[b].get(name) == length for b in BUILDS)
+        for name, vals in grouped.items()
+        for length in vals
+    )
 
 
 @dataclass(frozen=True)

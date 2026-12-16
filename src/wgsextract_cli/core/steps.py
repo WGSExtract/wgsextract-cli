@@ -1,6 +1,6 @@
 """Step-level resume for long multi-step workflows.
 
-A workflow (realign, DeepVariant, analyze comprehensive) runs as named steps.
+A workflow (realign, DeepVariant, workflow run) runs as named steps.
 Each step declares its inputs, outputs, params and tools. When a step
 finishes, the step journal (``<output>.steps.json``, beside the workflow's
 main output) records:
@@ -105,8 +105,8 @@ RESUME_GROUP = (
     "Completed steps are recorded in <output>.steps.json and skipped when "
     "a rerun's inputs, settings and tools are unchanged.",
 )
-RESTART_HELP = "Rerun every step, ignoring the steps an earlier run completed."
-DRY_RUN_HELP = "Print which steps would run or be skipped, and why, then exit."
+RESTART_HELP = "Rerun all steps, ignoring prior completions."
+DRY_RUN_HELP = "Print planned/skipped steps and exit."
 
 
 def force_step_help(steps: Sequence[str]) -> str:

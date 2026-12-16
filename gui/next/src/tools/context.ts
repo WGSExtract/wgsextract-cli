@@ -16,10 +16,8 @@ const alignmentOrVariants = [...alignment, ...variants];
 const alignmentInputs = new Set([
   "reads/align",
   "reads/realign",
-  "info",
-  "info/calculate-coverage",
-  "info/coverage-sample",
-  "info/gene",
+  "qc/coverage",
+  "lookup/gene",
   "call/all",
   "call/cnv",
   "call/small",
@@ -32,17 +30,14 @@ const alignmentInputs = new Set([
   "extract/region",
   "reads/extract",
   "call/y",
-  "bam/identify",
+  "inspect/build",
+  "reads/convert",
   "reads/index",
   "reads/merge",
   "reads/sort",
-  "bam/to-bam",
-  "bam/to-cram",
-  "bam/to-ubam",
-  "bam/unalign",
   "reads/unindex",
   "reads/unsort",
-  "analyze/comprehensive",
+  "workflow/run",
   "lineage/y-str",
   "methylation/pileup",
   "qc/contamination",
@@ -68,7 +63,6 @@ const variantInputs = new Set([
   "annotate/gnomad",
   "annotate/gtex",
   "vcf/index",
-  "vcf/info",
   "vcf/merge",
   "health/pgx",
   "annotate/pharmgkb",
@@ -82,7 +76,7 @@ const variantInputs = new Set([
   "consensus/apply",
   "vcf/trio",
   "vcf/unindex",
-  "lookup",
+  "lookup/variant",
   "qc/vcf",
   "vcf/repair",
   "health/pgs",
@@ -94,14 +88,14 @@ const mixedInputs = new Set([
   "microarray",
   "ancestry/relate",
   "consensus/dfasta",
-  "report",
+  "report/make",
   "annotate/vep",
 ]);
 
-export function sourceFormats(op: string, field: string): readonly string[] {
+export function sourceFormats(op: string, field: string, slug?: string): readonly string[] {
   if (field === "input" || field === "vcf_input") {
     if (op === "vcf/compress") return ["VCF", "GVCF"];
-    if (op === "vcf/gvcf-to-vcf") return ["GVCF"];
+    if (op === "vcf/convert") return ["GVCF"];
   }
   if (op === "microarray/compare" && field === "input2") return kit;
   if (op === "raw/compare" && field === "input2") return [...dfasta, ...kit];
@@ -112,62 +106,77 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   if (field === "gvcf") return ["GVCF"];
   if (field === "alignment") return alignment;
   if (op === "vcf/trio" && ["proband", "mother", "father"].includes(field)) return alignmentOrVariants;
-  if (op === "reads/align" && field === "r1") return [...reads, ...alignment];
+  if (op === "reads/align" && field === "r1") return slug === "pet-align" ? reads : [...reads, ...alignment];
   if (["r1", "r2"].includes(field)) return reads;
   if (op === "sign/create" && field === "paths") return [...alignmentOrVariants, ...kit, ...dfasta, ...reads];
   if (field !== "input" && field !== "inputs") return [];
   if (op === "lineage/mt") return [...alignment, "VCF", "GVCF", ...dfasta];
-  if (op === "lineage/y" || op === "lineage/y-private" || op === "ancestry/relate" || op === "report")
+  if (op === "lineage/y" || op === "lineage/y-private" || op === "ancestry/relate" || op === "report/make")
     return [...alignmentOrVariants, ...dfasta];
   if (["consensus/mt", "call/mt", "extract/region", "reads/extract"].includes(op)) return [...alignment, ...dfasta];
-  if (["ancestry/roh", "health/callability", "health/pgs", "health/pgx", "lookup"].includes(op))
+  if (["ancestry/roh", "health/callability", "health/pgs", "health/pgx", "lookup/variant"].includes(op))
     return [...variants, ...dfasta];
   if (op === "microarray") return [...alignmentOrVariants, ...dfasta];
   if (op === "methylation/regions") return [...alignment, "BEDMETHYL"];
+  if (op === "inspect") return [...alignmentOrVariants, ...reads, ...dfasta];
+  if (op === "reads/merge") return field === "input" ? reads : alignment;
   if (alignmentInputs.has(op)) return alignment;
   if (variantInputs.has(op)) return variants;
   if (mixedInputs.has(op)) return alignmentOrVariants;
-  if (["consensus/to-gvcf", "raw/info", "raw/phase"].includes(op)) return dfasta;
+  if (["consensus/to-gvcf", "raw/phase"].includes(op)) return dfasta;
   if (op === "raw/compare") return [...dfasta, ...kit];
-  if (["sample/set", "sample/show", "sample/unset"].includes(op)) return [...alignmentOrVariants, ...kit, ...dfasta];
+  if (["library/facts/set", "library/facts", "library/facts/unset", "library/facts/detect-sex"].includes(op))
+    return [...alignmentOrVariants, ...kit, ...dfasta];
   if (op === "ancestry/admixture" || op === hirisplexOp) return [...alignmentOrVariants, ...kit, ...dfasta];
   if (op === "qc/fastqc") return ["FASTQ", "BAM", "SAM"];
   if (["info/chip", "microarray/compare", "microarray/liftover", "microarray/merge"].includes(op)) return kit;
-  if (["fastq/info", "fastq/merge", "reads/split"].includes(op)) return reads;
+  if (op === "reads/split") return reads;
   return [];
 }
 
-export function primaryInputs(op: string, schema: InputSchema) {
+export function primaryInputs(op: string, schema: InputSchema, slug?: string) {
   const fields = groupedFields(schema)
     .flatMap(({ fields }) => fields)
-    .filter((field) => pathField(field) && sourceFormats(op, field.name).length);
+    .filter((field) => pathField(field) && sourceFormats(op, field.name, slug).length);
   const names =
     op === "reads/align"
       ? ["r1"]
-      : op === "reads/realign" || op === "call/phase"
-        ? ["input"]
-        : ["vcf_input", "input", "inputs", "vcf_inputs", "r1", "proband", "paths"];
+      : op === "reads/merge"
+        ? slug === "merge-fastq"
+          ? ["input"]
+          : ["inputs"]
+        : op === "reads/realign" || op === "call/phase"
+          ? ["input"]
+          : ["vcf_input", "input", "inputs", "vcf_inputs", "r1", "proband", "paths"];
   return names.flatMap((name) => fields.filter((field) => field.name === name));
 }
 
-export function compatibleFile(file: GenomeFile, op: string, field: string) {
+export function compatibleFile(file: GenomeFile, op: string, field: string, slug?: string) {
   const path = sourcePath(file);
   return (
     !!path &&
     localPath(path) &&
     file.status !== "being_made" &&
-    sourceFormats(op, field).includes(file.tag.toUpperCase())
+    sourceFormats(op, field, slug).includes(file.tag.toUpperCase())
   );
 }
 
 /** Match the first operation with a declared primary input compatible with any candidate file. */
-export async function opForFiles(ops: readonly string[], files: readonly GenomeFile[], signal: AbortSignal) {
+export async function opForFiles(
+  ops: readonly string[],
+  files: readonly GenomeFile[],
+  signal: AbortSignal,
+  slug?: string
+) {
   const descriptions = await Promise.allSettled(ops.map((op) => describe(op, signal)));
   if (signal.aborted) return;
   return ops.find((op, index) => {
     const result = descriptions[index];
     const params = result?.status === "fulfilled" && result.value.op === op && result.value.params;
-    return params && primaryInputs(op, params).some(({ name }) => files.some((file) => compatibleFile(file, op, name)));
+    return (
+      params &&
+      primaryInputs(op, params, slug).some(({ name }) => files.some((file) => compatibleFile(file, op, name, slug)))
+    );
   });
 }
 
@@ -196,7 +205,7 @@ export function libraryChoices(library: Library | undefined, person: string | nu
 }
 
 export function offlineRefHref(op: string) {
-  return ["reads/align", "reads/realign", "ref/index"].includes(op)
+  return ["reads/align", "reads/realign", "ref/index", "ref/check"].includes(op)
     ? "/next/references/genomes"
     : "/next/references/data";
 }
@@ -214,11 +223,10 @@ let recentRepair: { op: string; params: Record<string, Draft>; id: string } | un
 export function repairTarget(diagnostic: Pick<Diagnostic, "repair" | "repair_op" | "path">, from: string) {
   const { repair } = diagnostic;
   const op = repair?.op ?? diagnostic.repair_op;
-  if (op === "ref/library-list")
-    return { href: "/next/references/genomes", label: message("next.settings.reviewReferences") };
-  if (op === "ref/library" && typeof repair?.params.install === "string") {
+  if (op === "ref/list") return { href: "/next/references/genomes", label: message("next.settings.reviewReferences") };
+  if (op === "ref/get" && typeof repair?.params.genome === "string") {
     return {
-      href: `/next/references/genomes?genome=${encodeURIComponent(repair.params.install)}`,
+      href: `/next/references/genomes?genome=${encodeURIComponent(repair.params.genome)}`,
       label: message("next.jobs.failure.referenceDownload"),
     };
   }

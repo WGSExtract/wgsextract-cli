@@ -101,13 +101,14 @@ type inlineWorkerProc struct {
 	stdout io.ReadCloser
 }
 
-func (p *inlineWorkerProc) PID() int                                    { return 4242 }
-func (p *inlineWorkerProc) Stdin() io.WriteCloser                       { return p.stdin }
-func (p *inlineWorkerProc) Stdout() io.ReadCloser                       { return p.stdout }
-func (p *inlineWorkerProc) Wait() (int, string, error)                  { return 0, "", nil }
+func (p *inlineWorkerProc) PID() int                                       { return 4242 }
+func (p *inlineWorkerProc) Stdin() io.WriteCloser                          { return p.stdin }
+func (p *inlineWorkerProc) Stdout() io.ReadCloser                          { return p.stdout }
+func (p *inlineWorkerProc) Wait() (int, string, error)                     { return 0, "", nil }
 func (p *inlineWorkerProc) Terminate(context.Context, time.Duration) error { return nil }
 
 func TestNativeJobOutputsProvenanceFilesAndToolsParity(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	allowedDir := filepath.Join(tmp, "genomes")
 	jobsDir := filepath.Join(tmp, "jobs")
@@ -129,10 +130,10 @@ func TestNativeJobOutputsProvenanceFilesAndToolsParity(t *testing.T) {
 
 	spawner := &staticResultSpawner{
 		buildResult: func(spec jobs.WorkerLaunchSpec) map[string]any {
-			if spec.Request.Op == "deps/list" {
+			if spec.Request.Op == "tools/list" {
 				return map[string]any{
 					"schema":    "wgsextract.result/1",
-					"command":   "deps list",
+					"command":   "tools list",
 					"status":    "ok",
 					"exit_code": 0,
 					"details": map[string]any{
@@ -187,7 +188,7 @@ func TestNativeJobOutputsProvenanceFilesAndToolsParity(t *testing.T) {
 	pref := &stubServerQueryPreflight{
 		prepareFn: func(_ context.Context, req jobs.PrepareRequest) (*jobs.PreparedSubmission, error) {
 			kind := jobs.KindJob
-			if req.Op == "deps/list" {
+			if req.Op == "tools/list" {
 				kind = jobs.KindQuery
 			}
 			return &jobs.PreparedSubmission{
@@ -232,7 +233,7 @@ func TestNativeJobOutputsProvenanceFilesAndToolsParity(t *testing.T) {
 		t.Fatalf("DELETE /v1/working-copies/{id} failed: status=%d body=%v id=%q", resp.StatusCode, body, pref.removedID)
 	}
 
-	// 2. Native POST /api/next/tools runs deps/list via native job manager.
+	// 2. Native POST /api/next/tools runs tools/list via native job manager.
 	resp, body = doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/tools", map[string]any{}, headers)
 	if resp.StatusCode != http.StatusOK || body["status"] != "ok" || body["cliVersion"] != "0.16.1" {
 		t.Fatalf("POST /api/next/tools failed: status=%d body=%v", resp.StatusCode, body)

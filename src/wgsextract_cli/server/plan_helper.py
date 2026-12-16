@@ -22,6 +22,7 @@ from typing import Any, BinaryIO, TextIO, TypedDict, cast
 from wgsextract_cli.api._network import DownloadParams
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._runtime import use_config
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.config import scoped_config, settings
 from wgsextract_cli.core.dataless_io import without_dataless_materialization
 from wgsextract_cli.core.folder_scope import is_network_path
@@ -174,9 +175,7 @@ class PreflightContext:
     variant_verdicts_path: str | None = None
 
 
-_SINGLE_BATCH_ANALYSES = frozenset(
-    {"ancestry/admixture", "info/coverage-sample", "info"}
-)
+_SINGLE_BATCH_ANALYSES = frozenset({"ancestry/admixture", "qc/coverage", "inspect"})
 
 
 class _EstimateAdapter:
@@ -200,6 +199,7 @@ class _EstimateAdapter:
         origin: JobOrigin | None = None,
         batch_job_id: str | None = None,
     ) -> job_paths.Submission:
+        origin_surface = origin["surface"] if origin else None
         return job_paths.prepare_submission(
             op,
             raw,
@@ -210,12 +210,11 @@ class _EstimateAdapter:
             rerun=rerun,
             default_outdir=self._ctx.default_outdir,
             allow_online_only=allow_online_only,
-            guided_job_id=job_id if origin and origin["surface"] == "guided" else None,
+            guided_job_id=job_id if origin_surface in {"guided", "person"} else None,
             batch_job_id=batch_job_id
             or (
                 job_id
-                if origin
-                and origin["surface"] == "batch"
+                if origin_surface == "batch"
                 and (
                     op.name in _SINGLE_BATCH_ANALYSES
                     or op.name in job_paths.DURABLE_BATCH_ANALYSES
@@ -223,6 +222,7 @@ class _EstimateAdapter:
                 )
                 else None
             ),
+            isolated_job_id=job_id,
         )
 
 
@@ -471,11 +471,33 @@ def _serialize_submission(
     ctx: PreflightContext,
     *,
     approved_download_plan: str | None = None,
+    isolated_outdir: bool | None = None,
+    read_only: bool = False,
+    guard: PathGuard | None = None,
 ) -> dict[str, Any]:
-    write_folders = sorted(job_paths.write_folders(op, sub.values, ctx.default_outdir))
+    with (
+        read_scope.limited_to(guard.allows)
+        if guard is not None
+        else contextlib.nullcontext()
+    ):
+        write_folders = sorted(
+            job_paths.write_folders(
+                op, sub.values, ctx.default_outdir, read_only=read_only
+            )
+        )
+    kind = (
+        "job"
+        if op.name == "library/examples"
+        and (
+            sub.values.get("download")
+            or sub.values.get("install")
+            or sub.values.get("delete")
+        )
+        else op.kind
+    )
     payload: dict[str, Any] = {
         "op": op.name,
-        "kind": op.kind,
+        "kind": kind,
         "params": sub.values,
         "outdir": sub.outdir,
         "write_folders": write_folders,
@@ -496,6 +518,8 @@ def _serialize_submission(
         "online_only_digest": sub.online_only_digest or "",
         "deletes": bool(original.deletes_data() or sub.params.deletes_data()),
     }
+    if sub.isolated_outdir if isolated_outdir is None else isolated_outdir:
+        payload["isolated_outdir"] = True
     if approved_download_plan is not None:
         payload["approved_download_plan"] = approved_download_plan
     return payload
@@ -506,11 +530,8 @@ def _handle_prepare(
 ) -> dict[str, Any]:
     op = find(str(req.get("op") or ""))
     raw_params = _object_field(req, "params")
-    if req.get("read_only"):
-        typed = params_from_json(op, raw_params, read_only=True)
-        typed = replace(typed, **op.read_only_values())
-        raw_params = op.request_values(typed)
-    original = params_from_json(op, raw_params)
+    read_only = bool(req.get("read_only"))
+    original = params_from_json(op, raw_params, read_only=read_only)
     if guard is None:
         _check_destructive_independent(original, ctx)
     job_id = _optional_str(req, "job_id")
@@ -528,7 +549,8 @@ def _handle_prepare(
         rerun=bool(req.get("rerun")),
         default_outdir=ctx.default_outdir,
         allow_online_only=bool(req.get("allow_online_only")),
-        guided_job_id=job_id if origin_surface == "guided" else None,
+        read_only=read_only,
+        guided_job_id=job_id if origin_surface in {"guided", "person"} else None,
         batch_job_id=(
             job_id
             if origin_surface == "batch"
@@ -539,10 +561,13 @@ def _handle_prepare(
             )
             else None
         ),
+        isolated_job_id=job_id,
     )
     if guard is None:
         _check_destructive_independent(sub.params, ctx)
-    return _serialize_submission(op, original, sub, ctx)
+    return _serialize_submission(
+        op, original, sub, ctx, read_only=read_only, guard=guard
+    )
 
 
 def _stream_fingerprint(
@@ -671,7 +696,8 @@ def _handle_job_coverage(
         params = raw_job.get("params")
         params_map = params if isinstance(params, Mapping) else {}
         if (
-            op_name == coverage_results.EXACT
+            op_name == coverage_results.COVERAGE
+            and params_map.get("quick") is not True
             and (params_map.get("bins") is True or params_map.get("with_bins") is True)
             and not params_map.get("by")
         ):
@@ -807,6 +833,7 @@ def _handle_prepare_analysis_batch(
                 rerun=False,
                 default_outdir=ctx.default_outdir,
                 allow_online_only=allow_online_only,
+                batch_job_id=job_id,
             )
             if guard is None:
                 _check_destructive_independent(sub.params, ctx)
@@ -971,6 +998,22 @@ def _handle_prepare_rerun(
     if offline:
         values["network"] = "off"
 
+    raw_job = _object_field(req, "job")
+    was_isolated = bool(raw_job.get("isolated_outdir"))
+    rerun_job_id = _optional_str(req, "job_id")
+    rerun_isolated = was_isolated
+    if not resume and not snap.is_download and was_isolated and rerun_job_id:
+        saved_outdir = values.get("outdir")
+        if isinstance(saved_outdir, str) and (
+            isolated := job_paths.isolated_outdir_parent_and_prefix(
+                op.name, saved_outdir
+            )
+        ):
+            root, prefix = isolated
+            job_paths.require_uuid4(rerun_job_id)
+            values["outdir"] = str(root / f"{prefix}-{rerun_job_id}")
+            rerun_isolated = True
+
     original = params_from_json(op, values)
     if guard is None:
         _check_destructive_independent(original, ctx)
@@ -985,10 +1028,22 @@ def _handle_prepare_rerun(
         rerun=True,
         default_outdir=ctx.default_outdir,
         allow_online_only=allow_online_only,
+        isolated_job_id=(
+            rerun_job_id
+            if not resume and not snap.is_download and not values.get("outdir")
+            else None
+        ),
     )
     if guard is None:
         _check_destructive_independent(sub.params, ctx)
-    return _serialize_submission(op, original, sub, ctx, approved_download_plan=plan)
+    return _serialize_submission(
+        op,
+        original,
+        sub,
+        ctx,
+        approved_download_plan=plan,
+        isolated_outdir=bool(rerun_isolated or sub.isolated_outdir),
+    )
 
 
 def _handle_prepare_alternate_output(
@@ -1058,10 +1113,10 @@ def _handle_prepare_alternate_output(
 
 
 _PUBLIC_DOWNLOAD_SELECTORS = {
-    "reference": ("ref/library", "install"),
-    "example": ("example-genome/download", "example_ids"),
-    "example-tag": ("example-genome/download", "tag"),
-    "example-all": ("example-genome/download", "all"),
+    "reference": ("ref/get", "genome"),
+    "example": ("library/examples", "example_ids"),
+    "example-tag": ("library/examples", "tag"),
+    "example-all": ("library/examples", "all"),
 }
 _PUBLIC_DOWNLOAD_EXAMPLE_OPTIONS = {"method", "aspera_key", "force"}
 _PUBLIC_DOWNLOAD_ANALYSIS_NETWORK_KEYS = {
@@ -1123,12 +1178,14 @@ def _public_download_selection(
         raise _public_download_usage()
     if "aspera_key" in opts and opts.get("method") != "aspera":
         raise _public_download_usage()
+    extra = {"download": True} if kind != "reference" else {}
     if kind == "example-all":
         if identifier != "all":
             raise _public_download_usage()
-        return op_name, {**opts, field: True}
+        return op_name, {**opts, **extra, field: True}
     return op_name, {
         **opts,
+        **extra,
         field: identifier if kind == "reference" else [identifier],
     }
 
@@ -1281,6 +1338,7 @@ def _handle_prepare_public_download(
         if kind == "analysis":
             extra["download"] = not review
         raw_values = {**selection, **extra}
+        launch_job_id = _optional_str(req, "job_id")
         with local_reads_only():
             original = params_from_json(op, raw_values)
             if guard is None:
@@ -1295,6 +1353,9 @@ def _handle_prepare_public_download(
                 rerun=False,
                 default_outdir=ctx.default_outdir,
                 allow_online_only=False,
+                isolated_job_id=(
+                    launch_job_id if not review and kind == "analysis" else None
+                ),
             )
             if guard is None:
                 _check_destructive_independent(sub.params, ctx)

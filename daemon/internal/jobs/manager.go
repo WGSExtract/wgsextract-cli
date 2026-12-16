@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -85,6 +86,7 @@ type SubmitRequest struct {
 	Card                 *bool
 	RerunOf              string
 	BatchMember          bool
+	IsolatedOutdir       bool
 	ApprovedDownloadPlan *string
 	ApprovedOnlineOnly   []string
 	ConversionEvidence   map[string]any
@@ -177,6 +179,8 @@ type Manager struct {
 	unsaved              map[string]*JobRecord
 	unsavedCoverage      map[string]*CoverageReceipt
 	unsavedCoverageIndex map[coverageIndexKey]map[string]*CoverageReceipt
+	unsavedSex           map[string]*SexReceipt
+	unsavedSexIndex      map[coverageIndexKey]map[string]*SexReceipt
 	finished             []string
 
 	allowedMu      sync.RWMutex
@@ -281,6 +285,8 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 		unsaved:              make(map[string]*JobRecord),
 		unsavedCoverage:      make(map[string]*CoverageReceipt),
 		unsavedCoverageIndex: make(map[coverageIndexKey]map[string]*CoverageReceipt),
+		unsavedSex:           make(map[string]*SexReceipt),
+		unsavedSexIndex:      make(map[coverageIndexKey]map[string]*SexReceipt),
 	}
 	m.cond = sync.NewCond(&m.mu)
 	// Run an initial retention pass on startup just like jobs.py.
@@ -356,41 +362,61 @@ func (m *Manager) setUnsavedLocked(rec *JobRecord) {
 	}
 	m.deleteUnsavedLocked(rec.ID)
 	m.unsaved[rec.ID] = rec
-	if rec.Status != StatusSucceeded || (rec.Op != CoverageExactOp && rec.Op != CoverageSampleOp) {
+	if rec.Status != StatusSucceeded {
 		return
 	}
-	receipt := ExtractCoverageReceipt(rec, 0, true)
-	if receipt == nil || receipt.Summary.Scope != "whole_file" || receipt.Summary.MeanDepth == nil {
-		return
+	if rec.Op == CoverageOp {
+		receipt := ExtractCoverageReceipt(rec, 0, true)
+		if receipt != nil && receipt.Summary.Scope == "whole_file" && receipt.Summary.MeanDepth != nil {
+			if key, ok := coverageReceiptIndexKey(receipt); ok {
+				m.unsavedCoverage[rec.ID] = receipt
+				bucket := m.unsavedCoverageIndex[key]
+				if bucket == nil {
+					bucket = make(map[string]*CoverageReceipt)
+					m.unsavedCoverageIndex[key] = bucket
+				}
+				bucket[rec.ID] = receipt
+			}
+		}
 	}
-	key, ok := coverageReceiptIndexKey(receipt)
-	if !ok {
-		return
+	if rec.Op == DetectSexOp {
+		receipt := ExtractSexReceipt(rec, 0, true)
+		if receipt != nil {
+			if key, ok := sexReceiptIndexKey(receipt); ok {
+				m.unsavedSex[rec.ID] = receipt
+				bucket := m.unsavedSexIndex[key]
+				if bucket == nil {
+					bucket = make(map[string]*SexReceipt)
+					m.unsavedSexIndex[key] = bucket
+				}
+				bucket[rec.ID] = receipt
+			}
+		}
 	}
-	m.unsavedCoverage[rec.ID] = receipt
-	bucket := m.unsavedCoverageIndex[key]
-	if bucket == nil {
-		bucket = make(map[string]*CoverageReceipt)
-		m.unsavedCoverageIndex[key] = bucket
-	}
-	bucket[rec.ID] = receipt
 }
 
 func (m *Manager) deleteUnsavedLocked(id string) {
 	delete(m.unsaved, id)
-	receipt, ok := m.unsavedCoverage[id]
-	if !ok {
-		return
+	if receipt, ok := m.unsavedCoverage[id]; ok {
+		delete(m.unsavedCoverage, id)
+		if key, ok := coverageReceiptIndexKey(receipt); ok {
+			if bucket := m.unsavedCoverageIndex[key]; bucket != nil {
+				delete(bucket, id)
+				if len(bucket) == 0 {
+					delete(m.unsavedCoverageIndex, key)
+				}
+			}
+		}
 	}
-	delete(m.unsavedCoverage, id)
-	key, ok := coverageReceiptIndexKey(receipt)
-	if !ok {
-		return
-	}
-	if bucket := m.unsavedCoverageIndex[key]; bucket != nil {
-		delete(bucket, id)
-		if len(bucket) == 0 {
-			delete(m.unsavedCoverageIndex, key)
+	if receipt, ok := m.unsavedSex[id]; ok {
+		delete(m.unsavedSex, id)
+		if key, ok := sexReceiptIndexKey(receipt); ok {
+			if bucket := m.unsavedSexIndex[key]; bucket != nil {
+				delete(bucket, id)
+				if len(bucket) == 0 {
+					delete(m.unsavedSexIndex, key)
+				}
+			}
 		}
 	}
 }
@@ -492,6 +518,103 @@ func (m *Manager) WholeFileCoverageSummaries(jobIDs []string) map[string]Coverag
 	if len(missing) > 0 {
 		for id, summary := range m.history.WholeFileCoverageSummaries(missing) {
 			out[id] = summary
+		}
+	}
+	return out
+}
+
+// MatchSexCandidates queries indexed pending in-memory records FIRST, then durable
+// history, deduplicating candidates per target without losing receipts across the
+// pending-to-durable handoff.
+func (m *Manager) MatchSexCandidates(
+	targets []CoverageQueryTarget,
+	mtimeMatches func(fileMtimeNs, receiptMtimeNs int64) bool,
+	maxDigests int,
+) map[string][]SexCandidate {
+	if m == nil || len(targets) == 0 || maxDigests <= 0 {
+		return nil
+	}
+	authByTarget := make([]map[string]struct{}, len(targets))
+	for i, t := range targets {
+		authByTarget[i] = targetAuthorizedPaths(t)
+	}
+
+	var pendingOut map[string][]SexCandidate
+	m.mu.Lock()
+	if len(m.unsavedSexIndex) > 0 {
+		for i, t := range targets {
+			authPaths := authByTarget[i]
+			if len(authPaths) == 0 {
+				continue
+			}
+			sel := sexTopDigests{limit: maxDigests}
+			for p := range authPaths {
+				bucket := m.unsavedSexIndex[coverageIndexKey{path: p, sizeBytes: t.SizeBytes}]
+				for _, receipt := range bucket {
+					if sexReceiptMatchesTarget(receipt, t, authPaths, mtimeMatches) {
+						sel.consider(receipt.candidate())
+					}
+				}
+			}
+			if len(sel.items) > 0 {
+				if pendingOut == nil {
+					pendingOut = make(map[string][]SexCandidate)
+				}
+				pendingOut[t.Key] = sel.items
+			}
+		}
+	}
+	m.mu.Unlock()
+
+	durableOut := m.history.MatchSexCandidates(targets, mtimeMatches, maxDigests)
+	if len(pendingOut) == 0 {
+		return durableOut
+	}
+	if len(durableOut) == 0 {
+		return pendingOut
+	}
+
+	out := durableOut
+	for key, pItems := range pendingOut {
+		sel := sexTopDigests{limit: maxDigests}
+		for _, existing := range out[key] {
+			sel.consider(existing)
+		}
+		for _, cand := range pItems {
+			sel.consider(cand)
+		}
+		if len(sel.items) > 0 {
+			out[key] = sel.items
+		}
+	}
+	return out
+}
+
+// SexEvidences returns verified observed SexEvidence only for the requested winning job IDs.
+func (m *Manager) SexEvidences(jobIDs []string) map[string]SexEvidence {
+	if m == nil || len(jobIDs) == 0 {
+		return nil
+	}
+	out := make(map[string]SexEvidence, len(jobIDs))
+	var missing []string
+
+	m.mu.Lock()
+	for _, id := range jobIDs {
+		if _, dup := out[id]; dup {
+			continue
+		}
+		if receipt := m.unsavedSex[id]; receipt != nil &&
+			receipt.Evidence.Supported() && !receipt.Evidence.Declared {
+			out[id] = receipt.Evidence
+			continue
+		}
+		missing = append(missing, id)
+	}
+	m.mu.Unlock()
+
+	if len(missing) > 0 {
+		for id, ev := range m.history.SexEvidences(missing) {
+			out[id] = ev
 		}
 	}
 	return out
@@ -758,11 +881,12 @@ func (m *Manager) Submit(req SubmitRequest) (*JobSnapshot, error) {
 		Params:      params,
 		Status:      StatusQueued,
 		Created:     JobTimestamp(m.now()),
-		Card:        cloneBoolPtr(req.Card),
-		ServerPID:   os.Getpid(),
-		BatchMember: req.BatchMember,
-		Origin:      req.Origin.Clone(),
-		RerunOf:     rerunOf,
+		Card:           cloneBoolPtr(req.Card),
+		ServerPID:      os.Getpid(),
+		BatchMember:    req.BatchMember,
+		IsolatedOutdir: req.IsolatedOutdir,
+		Origin:         req.Origin.Clone(),
+		RerunOf:        rerunOf,
 	}
 
 	if err := m.history.SaveAdmitted(rec); err != nil {
@@ -960,10 +1084,11 @@ func (m *Manager) SubmitBatch(reqs []SubmitRequest) ([]string, error) {
 			Params:      params,
 			Status:      StatusQueued,
 			Created:     createdAt,
-			Card:        cloneBoolPtr(req.Card),
-			ServerPID:   os.Getpid(),
-			BatchMember: true,
-			Origin:      req.Origin.Clone(),
+			Card:           cloneBoolPtr(req.Card),
+			ServerPID:      os.Getpid(),
+			BatchMember:    true,
+			IsolatedOutdir: req.IsolatedOutdir,
+			Origin:         req.Origin.Clone(),
 		}
 		if err := m.history.SaveAdmitted(rec); err != nil {
 			return nil, err
@@ -1861,9 +1986,11 @@ func (m *Manager) pumpLocked() {
 }
 
 func (m *Manager) startLocked(mj *managedJob) {
-	ts := JobTimestamp(m.now())
+	now := m.now()
+	ts := JobTimestamp(now)
 	mj.rec.Status = StatusRunning
 	mj.rec.Started = &ts
+	mj.rec.StartedNs = now.UnixNano()
 	aw := newActiveWorker()
 	m.active[mj.rec.ID] = aw
 	m.publishLocked(mj.rec, JobEvent{
@@ -2207,6 +2334,11 @@ func (m *Manager) completeWorker(
 	result map[string]any,
 	launchErr error,
 ) {
+	var logSummary string
+	if result == nil && launchErr == nil {
+		logSummary = ExtractLogErrorSummaryInRoot(m.history.Root(), mj.rec.ID+".log")
+	}
+
 	var persistRec *JobRecord
 
 	m.mu.Lock()
@@ -2218,6 +2350,7 @@ func (m *Manager) completeWorker(
 
 	if !started {
 		mj.rec.Started = nil
+		mj.rec.StartedNs = 0
 	}
 
 	_, cancelled := m.cancelling[jobID]
@@ -2244,10 +2377,24 @@ func (m *Manager) completeWorker(
 			repair = parseRepairHint(rawRepair)
 		}
 		mj.rec.Result = cloneMap(result)
-		if rawCode, ok := result["exit_code"].(float64); ok {
+		switch rawCode := result["exit_code"].(type) {
+		case float64:
 			c := int(rawCode)
 			mj.rec.ExitCode = &c
-		} else {
+		case int:
+			c := rawCode
+			mj.rec.ExitCode = &c
+		case int64:
+			c := int(rawCode)
+			mj.rec.ExitCode = &c
+		case json.Number:
+			if iv, err := rawCode.Int64(); err == nil {
+				c := int(iv)
+				mj.rec.ExitCode = &c
+			} else {
+				mj.rec.ExitCode = cloneIntPtr(exitCode)
+			}
+		default:
 			mj.rec.ExitCode = cloneIntPtr(exitCode)
 		}
 
@@ -2292,6 +2439,9 @@ func (m *Manager) completeWorker(
 				code = *exitCode
 			}
 			signalled, msg := UnexpectedExitMessage(code, signalName)
+			if !signalled && logSummary != "" {
+				msg = fmt.Sprintf("%s Last log line: %s", msg, logSummary)
+			}
 			if signalled {
 				m.finishLocked(mj, StatusInterrupted, &JobError{
 					Kind:    "cancelled",
@@ -2322,6 +2472,7 @@ func (m *Manager) finishLocked(mj *managedJob, status Status, jobErr *JobError) 
 	ts := JobTimestamp(now)
 	mj.rec.Status = status
 	mj.rec.Finished = &ts
+	mj.rec.FinishedNs = now.UnixNano()
 	if status == StatusCancelled {
 		c := CancelledExitCode
 		mj.rec.ExitCode = &c

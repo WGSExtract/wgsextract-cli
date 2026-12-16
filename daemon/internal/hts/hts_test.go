@@ -173,7 +173,7 @@ func TestSniffRealRepoFixtures(t *testing.T) {
 		t.Fatalf("SniffFile truth_small.vcf: %v", err)
 	}
 	if vcfInfo.Format != FormatVCF || vcfInfo.Compressed || vcfInfo.Contigs["chr20"] != 12000 {
-		t.Fatalf("unexpected truth_small.vcf info: %+v", vcfInfo)
+		t.Fatalf("unexpected truth_small.vcf metadata: %+v", vcfInfo)
 	}
 	if len(vcfInfo.Samples) != 1 || vcfInfo.Samples[0] != "HG002" {
 		t.Fatalf("unexpected truth_small.vcf samples: %+v", vcfInfo.Samples)
@@ -192,8 +192,25 @@ func TestSniffRealRepoFixtures(t *testing.T) {
 
 func TestSniffGzipDecompressedBudgetEnforcedBeforeAllocation(t *testing.T) {
 	// Build a highly compressible 4 MiB single-line gzip stream with NO newline.
-	// The compressed size is tiny (~4 KiB), well under rawBudget, so only a limit
+	// The compressed size is tiny (~5 KiB), well under rawBudget, so only a limit
 	// on the decompressed reader stops bufio.Reader.ReadString before inflating all 4 MiB.
+	// RFC 1952 multistream concatenation avoids compressing 4 MiB twice at default level.
+	const chunkSize = 64 << 10
+	const totalChunks = (4 << 20) / chunkSize
+	chunkA := bytes.Repeat([]byte{'A'}, chunkSize)
+	var repeatedMember bytes.Buffer
+	gzA, err := gzip.NewWriterLevel(&repeatedMember, gzip.BestSpeed)
+	if err != nil {
+		t.Fatalf("gzip NewWriterLevel: %v", err)
+	}
+	if _, err := gzA.Write(chunkA); err != nil {
+		t.Fatalf("gzip write chunk: %v", err)
+	}
+	if err := gzA.Close(); err != nil {
+		t.Fatalf("gzip close chunk: %v", err)
+	}
+	repeatedBytes := repeatedMember.Bytes()
+
 	for _, tc := range []struct {
 		name   string
 		prefix byte
@@ -202,24 +219,28 @@ func TestSniffGzipDecompressedBudgetEnforcedBeforeAllocation(t *testing.T) {
 		{name: "fastq_gzip_bomb", prefix: '@'},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			raw := make([]byte, 4<<20)
-			raw[0] = tc.prefix
-			for i := 1; i < len(raw); i++ {
-				raw[i] = 'A'
-			}
+			firstChunk := make([]byte, chunkSize)
+			copy(firstChunk, chunkA)
+			firstChunk[0] = tc.prefix
 			var compressed bytes.Buffer
-			gz := gzip.NewWriter(&compressed)
-			if _, err := gz.Write(raw); err != nil {
+			gz, err := gzip.NewWriterLevel(&compressed, gzip.BestSpeed)
+			if err != nil {
+				t.Fatalf("gzip NewWriterLevel: %v", err)
+			}
+			if _, err := gz.Write(firstChunk); err != nil {
 				t.Fatalf("gzip write: %v", err)
 			}
 			if err := gz.Close(); err != nil {
 				t.Fatalf("gzip close: %v", err)
 			}
+			for i := 1; i < totalChunks; i++ {
+				compressed.Write(repeatedBytes)
+			}
 
 			// Track allocation / read stops at limit=4096 bytes.
 			var allocs float64
 			const limit = 4096
-			_, err := SniffReader(bytes.NewReader(compressed.Bytes()), limit)
+			_, err = SniffReader(bytes.NewReader(compressed.Bytes()), limit)
 			if !errors.Is(err, ErrHeaderLimit) {
 				t.Fatalf("expected ErrHeaderLimit, got %v", err)
 			}
@@ -319,7 +340,7 @@ func TestSniffFileRefusesOnlineOnlyWithoutOpeningBody(t *testing.T) {
 			t.Fatalf("expected 1 open call for local file, got %d", openCalls)
 		}
 		if info.Format != FormatVCF || info.Contigs["chr1"] != 1000 {
-			t.Fatalf("unexpected local vcf info: %+v", info)
+			t.Fatalf("unexpected local vcf metadata: %+v", info)
 		}
 	})
 }

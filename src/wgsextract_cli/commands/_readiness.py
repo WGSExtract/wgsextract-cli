@@ -1,12 +1,12 @@
-"""``wgsextract deps ready -- COMMAND ...``: whether a command line can run
+"""``wgsextract tools ready -- COMMAND ...``: whether a command line can run
 on this computer offline, before a long run or before disconnecting.
 
 The command line is parsed as the CLI parses it, under its own ``--config``,
 and each prerequisite is checked by the resolver the command itself uses:
 the platform refusals (``verify_platform_support``), the tools it runs
 (``COMMAND_NEEDS`` and the options that select tools, found and probed as
-``deps check`` does), its input, reference genome and annotation data as
-``ref needs`` resolves them, and for ``call small --caller clair3`` and ``call small --caller deepvariant``
+``tools check`` does), its input, reference genome and annotation data as
+``tools needs`` resolves them, and for ``call small --caller clair3`` and ``call small --caller deepvariant``
 the backend, images, GPUs and model weights their runs verify. Nothing is
 installed, pulled, downloaded or written, and no network request is made.
 """
@@ -19,23 +19,26 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
+from wgsextract_cli.api._specs.tools import ToolsReadyParams
 from wgsextract_cli.core.readiness.model import (
+    MISSING,
     RUNNABLE,
     UNSUPPORTED,
     UNVERIFIED,
     Item,
     Report,
 )
-from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.core.results import current_result, human_output
+from wgsextract_cli.core.utils import MissingDependencyError, UsageError
 
-# Commands whose run-time data deps ready checks in full: the input, its
+# Commands whose run-time data tools ready checks in full: the input, its
 # reference genome and, for annotation, the annotation file. Others also look
 # up library data (caches, panels, catalogs, N-count tables, trees) when they
 # run, which isn't checked yet: their readiness stays unverified.
 DATA_CHECKED = frozenset(
     {
-        "bam identify", "bam to-bam", "bam to-cram", "bam to-ubam", "bam unalign",
-        "reads extract",
+        "inspect build",
+        "reads convert", "reads extract",
         "qc fastp", "qc fastqc", "qc vcf",
         "reads index", "reads merge", "reads sort", "reads subset",
         "reads unindex", "reads unsort",
@@ -63,7 +66,7 @@ def inspect_command(argv: list[str]) -> Report:
     if not argv:
         raise UsageError(
             "Give the command to check after --, e.g. "
-            "deps ready -- call small --input sample.bam"
+            "tools ready -- call small --input sample.bam"
         )
     config = config_path_from_argv(argv)
     with command_config(config) as loaded:
@@ -92,6 +95,7 @@ def inspect_command(argv: list[str]) -> Report:
 
 
 def _check(report: Report, command: str, args: argparse.Namespace) -> None:
+    from wgsextract_cli.api._cli_args import command_params
     from wgsextract_cli.cli.platform_support import verify_platform_support
     from wgsextract_cli.commands._command_needs import COMMAND_NEEDS, DOWNLOAD
     from wgsextract_cli.commands._readiness_tools import command_tools
@@ -99,6 +103,11 @@ def _check(report: Report, command: str, args: argparse.Namespace) -> None:
     from wgsextract_cli.core.readiness.components import tool_item
     from wgsextract_cli.core.readiness.data import data_items
     from wgsextract_cli.core.utils import WGSExtractError
+
+    cls = command_params(command)
+    explicit = getattr(args, "_explicit_dests", None)
+    if cls is not None and explicit is not None:
+        cls.prepare_cli_args(args, explicit)
 
     needs = COMMAND_NEEDS.get(command)
     if needs is not None and needs.runtime == DOWNLOAD:
@@ -119,6 +128,13 @@ def _check(report: Report, command: str, args: argparse.Namespace) -> None:
     for tool in command_tools(args):
         if tool not in family:
             report.add(tool_item(tool, override=executable_override(tool, args)))
+    if (
+        command == "ref index"
+        and getattr(args, "dense_sa", False)
+        and not getattr(args, "list", False)
+        and not getattr(args, "delete", False)
+    ):
+        report.add(_dense_sa_build_item())
     data = data_items(command, args, _file_options(command, args))
     report.add(*data)
     data_checked = command in DATA_CHECKED or (
@@ -132,12 +148,29 @@ def _check(report: Report, command: str, args: argparse.Namespace) -> None:
                 UNVERIFIED,
                 required=False,
                 detail=f"{command} also looks up reference-library data when it "
-                "runs, which deps ready doesn't check yet; `wgsextract ref status` "
+                "runs, which tools ready doesn't check yet; `wgsextract ref status` "
                 "lists what is installed",
             )
         )
     if caller in _FAMILY_TOOLS:
         report.add(*_family_items(caller, args, data))
+
+
+def _dense_sa_build_item() -> Item:
+    from wgsextract_cli.core import dense_suffix_array
+    from wgsextract_cli.core.native_aligners import NativeAlignerUnusable
+
+    try:
+        native = dense_suffix_array.build()
+    except NativeAlignerUnusable as error:
+        return Item("tool", "wgse-bwa", MISSING, detail=str(error))
+    return Item(
+        "tool",
+        native.binary,
+        RUNNABLE,
+        path=native.path,
+        version=native.version,
+    )
 
 
 def _family_items(
@@ -172,10 +205,65 @@ def _file_options(
 ) -> Iterator[tuple[str, str, object]]:
     """Translate the registered parameter schema into named path options."""
     from wgsextract_cli.api._cli_args import command_params
-    from wgsextract_cli.api._params import param_fields
+    from wgsextract_cli.api._params import effective_path_kind, param_fields
 
     cls = command_params(command)
     if cls is not None:
         for field in param_fields(cls):
-            if field.spec.path in ("file", "file_or_directory"):
+            if effective_path_kind(command, field, args) in (
+                "file",
+                "file_or_directory",
+            ):
                 yield field.name, field.flags[0], getattr(args, field.dest, None)
+
+
+def run_ready(params: ToolsReadyParams) -> None:
+    """``tools ready``: each prerequisite of a command line and whether it
+    can run here offline; fails (exit 3) when it can't."""
+    import shlex
+
+    argv = list(params.command_line)
+    if argv[:1] == ["--"]:
+        argv = argv[1:]
+    report = inspect_command(argv)
+    details = report.as_dict()
+    current_result().set_details(details)
+    human_output(f"Readiness: wgsextract {shlex.join(details['command_line'])}")
+    host = details["host"]
+    human_output(f"Host: {host['os']} {host['machine']}\n")
+    for item in details["items"]:
+        version = f" [{item['version']}]" if item["version"] else ""
+        note = "" if item["required"] else " (advisory)"
+        human_output(
+            f"{item['status']:<12} {item['kind']:<10} {item['name']}{version}{note}"
+        )
+        if item["detail"]:
+            human_output(f"{'':<24}{item['detail']}")
+        licence = (item["evidence"].get("terms") or {}).get("licence")
+        if licence:
+            human_output(f"{'':<24}licence: {licence}")
+        if item["status"] in ("missing", "stale", "incompatible") and (
+            item["fix_arguments"] or item["fix_text"]
+        ):
+            fix = (
+                f"wgsextract {shlex.join(item['fix_arguments'])}"
+                if item["fix_arguments"]
+                else item["fix_text"]
+            )
+            human_output(f"{'':<24}fix: {fix}")
+    human_output("")
+    for notice in details["notices"]:
+        human_output(notice)
+    if details["ready"]:
+        human_output(
+            "Ready to run offline"
+            + (
+                " (some items are unverified)."
+                if details["status"] == "ready_unverified"
+                else "."
+            )
+        )
+        return
+    raise MissingDependencyError(
+        "Not ready to run offline; blocked by: " + ", ".join(details["blocking"])
+    )

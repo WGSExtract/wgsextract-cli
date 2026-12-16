@@ -9,7 +9,6 @@ import pytest
 
 from wgsextract_cli.api import ExtractRegionParams
 from wgsextract_cli.api._params import with_config_defaults
-from wgsextract_cli.api.analyze import AnalyzeComprehensiveParams
 from wgsextract_cli.api.ancestry import (
     AncestryAdmixtureParams,
     AncestryRelateParams,
@@ -17,6 +16,7 @@ from wgsextract_cli.api.ancestry import (
 from wgsextract_cli.api.call import CallPhaseParams
 from wgsextract_cli.api.health import HealthPanelBedParams
 from wgsextract_cli.api.vcf import VcfExportParams
+from wgsextract_cli.api.workflow import WorkflowRunParams
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.output_location import (
     default_output_directory,
@@ -107,9 +107,9 @@ def test_1087_vcf_override_places_outputs_beside_the_file_actually_read(tmp_path
 
 
 def test_comprehensive_defaults_to_the_primary_input_or_no_folder_for_a_batch(tmp_path):
-    alignment = AnalyzeComprehensiveParams(input=tmp_path / "lab" / "sample.bam")
+    alignment = WorkflowRunParams(input=tmp_path / "lab" / "sample.bam")
     assert with_config_defaults(alignment).outdir == tmp_path / "lab" / "WGSEv6"
-    batch = AnalyzeComprehensiveParams(batch=tmp_path / "batch.csv")
+    batch = WorkflowRunParams(batch=tmp_path / "batch.csv")
     assert with_config_defaults(batch).outdir is None
 
 
@@ -139,7 +139,7 @@ def test_bam_index_keeps_lab_folder_free_of_manifests_and_info_json(tmp_path):
 
     from tests.htslib_helpers import sam_to_bam
     from wgsextract_cli import api
-    from wgsextract_cli.api import InfoParams, ReadsIndexParams
+    from wgsextract_cli.api import InspectParams, ReadsIndexParams
 
     if not shutil.which("samtools"):
         pytest.skip("samtools not found in PATH")
@@ -165,7 +165,7 @@ def test_bam_index_keeps_lab_folder_free_of_manifests_and_info_json(tmp_path):
     ]
     assert (lab / "WGSEv6" / "manifests" / "sample.bam.bai.manifest.json").is_file()
 
-    api.info.info(InfoParams(input=bam))
+    api.inspect.inspect(InspectParams(input=bam))
     assert sorted(
         p.name for p in lab.iterdir() if not p.match(".wgse_publish-*.guard")
     ) == [
@@ -186,7 +186,7 @@ def test_1581_review_info_reuses_an_older_releases_cache(tmp_path, folder):
 
     from tests.htslib_helpers import sam_to_bam
     from wgsextract_cli import api
-    from wgsextract_cli.api import InfoParams
+    from wgsextract_cli.api import InspectParams
 
     if not shutil.which("samtools"):
         pytest.skip("samtools not found in PATH")
@@ -194,7 +194,7 @@ def test_1581_review_info_reuses_an_older_releases_cache(tmp_path, folder):
     lab.mkdir()
     read = f"r1\t0\tchr1\t10\t60\t50M\t*\t0\t0\t{'A' * 50}\t{'I' * 50}"
     bam = sam_to_bam(["@SQ\tSN:chr1\tLN:500", read], lab / "sample.bam")
-    api.info.info(InfoParams(input=bam))
+    api.inspect.inspect(InspectParams(input=bam))
     cache = lab / "WGSEv6" / "manifests" / "sample.bam.wgse_info.json"
     data = json.loads(cache.read_text(encoding="utf-8"))
     data["avg_read_len"] = 77  # only the old cache says so
@@ -202,4 +202,4 @@ def test_1581_review_info_reuses_an_older_releases_cache(tmp_path, folder):
     (lab / folder).mkdir(exist_ok=True)
     (lab / folder / cache.name).write_text(json.dumps(data), encoding="utf-8")
 
-    assert api.info.info(InfoParams(input=bam)).metrics["avg_read_len"] == 77
+    assert api.inspect.inspect(InspectParams(input=bam)).metrics["avg_read_len"] == 77

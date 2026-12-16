@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -34,21 +34,15 @@ SHARED_CLI_HELP = messages.CLI_HELP
 PLATFORMS = ("illumina", "dnbseq", "ultima", "pacbio", "hifi", "clr", "ont", "nanopore")
 ALIGNERS = ("auto", "bwa", "bwa-mem2", "bwa-mem3", "minimap2", "pbmm2", "bonefish")
 PRESETS = ("sr", "map-pb", "map-hifi", "map-ont", "ccs", "subread")
+SPECIES = ("human", "dog", "cat")
 REALIGN_STEPS = ("extract", "align", "index")
 
 
 def _native_aligners_param() -> Any:
     return param(
         None,
-        help="Use installed native aligners (auto) or upstream tools (off). "
-        "See native/README.md for platform support and setup.",
-        doc="auto (the default, or config native_aligners) uses WGS Extract's "
-        "aligner builds (Apple Silicon; wgse-bwa on Linux or Windows x86-64; "
-        "wgse-bwa-mem3 on Linux x86-64; wgse-minimap2 on Linux and Windows x86-64) "
-        "when installed on PATH "
-        "(or wgse_bwa_path on Windows), and on Linux without wgse-bwa-mem3 "
-        "Bioconda's bwa-mem3 in place of bwa or bwa-mem2; "
-        "off never does.",
+        help="Use installed native aligners (auto) or upstream tools (off); see native/README.md.",
+        doc="auto (default/config) uses installed WGS Extract native aligners; off uses upstream tools.",
         choices=NATIVE_ALIGNER_SETTINGS,
         config_key="native_aligners",
     )
@@ -57,18 +51,8 @@ def _native_aligners_param() -> Any:
 def _dense_suffix_array_param() -> Any:
     return param(
         None,
-        help="Have wgse-bwa (0.11.0 or later) read the reference's dense "
-        "suffix-array file, built by `ref dense-sa`: the same alignments, "
-        "faster, holding the file in RAM (0.8 GB for hs38). Used only when "
-        "wgse-bwa aligns: otherwise (another aligner, such as wgse-bwa-mem3 "
-        "standing in, no file, or no such wgse-bwa) the run warns "
-        "(dense_suffix_array_unused) and aligns without it. Default: config "
-        "dense_suffix_array, else off.",
-        doc="Opt in to wgse-bwa's dense suffix-array file (``ref dense-sa``): "
-        "the same alignments, faster, with the file held in RAM. None uses "
-        "config dense_suffix_array, else off. Used only when wgse-bwa aligns; "
-        "otherwise (another aligner, no file, or no wgse-bwa that reads it) "
-        "the run warns (dense_suffix_array_unused).",
+        help="Use wgse-bwa's dense suffix-array file (`ref index --dense-sa`) in RAM; warns if unused. Default: config dense_suffix_array or off.",
+        doc="Opt in to wgse-bwa's dense suffix-array file (``ref index --dense-sa``) in RAM; None uses config or off.",
         action="boolean_optional",
         config_key="dense_suffix_array",
     )
@@ -77,19 +61,16 @@ def _dense_suffix_array_param() -> Any:
 def _prefer_native_gpu_param() -> Any:
     return param(
         None,
-        help="Prefer native GPU alignment. Windows CUDA is automatic when it fits; "
-        "--no-prefer-native-gpu forces CPU there.",
-        doc="Windows CUDA is automatic within RAM and commit limits; false forces CPU. "
-        "Elsewhere, true can override RAM limits. See the configuration guide.",
+        help="Prefer native GPU alignment (Windows CUDA is automatic when it fits).",
+        doc="Windows CUDA is automatic within RAM/commit limits; false forces CPU.",
         action="boolean_optional",
         config_key="prefer_native_gpu",
     )
 
 
 GPU_HELP = (
-    "NVIDIA/Parabricks (Linux, Docker): BWA-MEM short reads, minimap2 HiFi; "
-    "docs/hardware.md#nvidia-gpus-parabricks. ONT requires CPU "
-    "alignment to retain MM/ML methylation tags."
+    "NVIDIA/Parabricks (Linux/Docker: BWA-MEM short reads, minimap2 HiFi; "
+    "docs/hardware.md). ONT needs CPU for MM/ML tags."
 )
 
 
@@ -108,10 +89,7 @@ def _output_profile_param() -> Any:
 def _fast_param() -> Any:
     return param(
         False,
-        help="Align short reads with bwa-mem3's --fast speed preset (implies "
-        "--aligner bwa-mem3), about twice as fast. Its alignments differ "
-        "from BWA's (docs/hardware.md has a measurement); the run warns "
-        "(bwa_mem3_fast). Without it bwa-mem3 writes BWA's exact records.",
+        help="Use bwa-mem3 --fast (~2x faster, implies --aligner bwa-mem3; warns bwa_mem3_fast as records differ from BWA).",
         action="store_true",
     )
 
@@ -136,6 +114,10 @@ _ENGINE_UI = {
 @dataclass(frozen=True, kw_only=True)
 class ReadsAlignParams(Params):
     """Align FASTQ reads (or a BAM/CRAM of long or Ultima reads) to ``ref`` as ``<reads stem>_aligned.bam`` (or ``.cram``) with its index.
+    With ``species`` set to ``dog`` or ``cat``, aligns FASTQ reads against the
+    species reference (a FASTA or a reference library whose ``genomes`` folder
+    holds the NCBI reference) as ``<reads stem>_<species>.bam`` (or ``.cram``)
+    and calls variants to ``<reads stem>_<species>.vcf.gz``.
     ``r1`` is required; the CLI's ``--genome`` may fill it in from a sample
     workspace."""
 
@@ -144,6 +126,7 @@ class ReadsAlignParams(Params):
         **_ENGINE_UI,
         "r1": ("essentials", "Read 1", -2, False),
         "r2": ("essentials", "Read 2", -1, False),
+        "species": ("essentials", "Species", 23, True),
         "input": ("essentials", "Aligned sample for reference detection", 25, True),
     }
 
@@ -163,6 +146,12 @@ class ReadsAlignParams(Params):
         doc="Read 2 FASTQ, for pairs.",
         path="file",
     )
+    species: str = param(
+        "human",
+        help="Species to align (default: human). dog or cat aligns reads "
+        "against the species reference and calls variants to a VCF.",
+        choices=SPECIES,
+    )
     preset: str | None = param(
         None,
         help="minimap2 preset for non-BWA alignment. Defaults to map-hifi for "
@@ -171,17 +160,12 @@ class ReadsAlignParams(Params):
     )
     platform: str | None = param(
         None,
-        help="Sequencing platform; selects platform-specific alignment tooling "
-        "(default: detected from read groups or read names, else illumina).",
+        help="Sequencing platform (default: auto-detected, else illumina).",
         choices=PLATFORMS,
     )
     aligner: str = param(
         "auto",
-        help="Aligner to use. Auto uses bwa-mem2 for short reads when the reference "
-        "has its index (see `ref index`), else bwa; for long reads pbmm2 for PacBio "
-        "when installed, otherwise minimap2. bwa-mem3 (wgse-bwa-mem3 on Apple "
-        "Silicon and Linux x86-64, else bwa-mem3 from PATH or its Pixi environment) writes bwa's exact records faster, "
-        "from bwa-mem2's index. Experimental bonefish 0.5.2+ maps ONT/HiFi DNA.",
+        help="Aligner: auto (bwa-mem2/bwa short, pbmm2/minimap2 long), bwa, bwa-mem2, bwa-mem3, minimap2, pbmm2, or bonefish.",
         choices=ALIGNERS,
     )
     fast: bool = _fast_param()
@@ -229,8 +213,44 @@ class ReadsAlignParams(Params):
         if self.r1 is None:
             # Optional on the command line, where --genome may find the reads.
             raise UsageError("--r1 is required unless --genome resolves read inputs.")
+        if self.species != "human":
+            for flag, is_set in (
+                ("--preset", self.preset is not None),
+                ("--platform", self.platform is not None),
+                ("--aligner", self.aligner != "auto"),
+                ("--fast", self.fast),
+                ("--gpu", self.gpu),
+                ("--no-gpu-memory-check", self.no_gpu_memory_check),
+                ("--sample", self.sample is not None),
+                ("--long-read", self.long_read),
+                ("--input", self.input is not None),
+                ("--input-ref", self.input_ref is not None),
+            ):
+                if is_set:
+                    raise UsageError(
+                        f"{flag} does not apply to --species {self.species}."
+                    )
         validate_read_group_value("--sample", self.sample)
         validate_read_group_value("--r1 file name", self.r1.name)
+
+    def ignored_config_defaults(self) -> Collection[str]:
+        if self.species != "human":
+            return ("input",)
+        return ()
+
+    def preflight(self) -> None:
+        super().preflight()
+        if self.species != "human":
+            for name, flag in (
+                ("native_aligners", "--native-aligners"),
+                ("prefer_native_gpu", "--prefer-native-gpu"),
+                ("dense_suffix_array", "--dense-suffix-array"),
+                ("output_profile", "--output-profile"),
+            ):
+                if self.explicitly_set(name):
+                    raise UsageError(
+                        f"{flag} does not apply to --species {self.species}."
+                    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -286,14 +306,12 @@ class ReadsRealignParams(Params):
     preset: str | None = param(None, help="minimap2/pbmm2 preset.", choices=PRESETS)
     input_ref: Path | None = param(
         None,
-        help="FASTA decoding the input CRAM, not the target --ref. Default: "
-        "--ref if sequence names, lengths and MD5s match, else the matching "
-        "reference-library FASTA.",
+        help="FASTA decoding input CRAM (default: --ref if matching, else library).",
         path="file",
     )
     sample: str | None = param(
         None,
-        help="Sample name to embed in read-group metadata.",
+        help="Sample name for read-group metadata.",
         sample_role="output_label",
     )
     long_read: bool = param(
@@ -308,22 +326,17 @@ class ReadsRealignParams(Params):
     output_profile: str | None = _output_profile_param()
     keep_fastq: bool = param(
         False,
-        help="Keep extracted FASTQs (normally deleted): pairs, or one tagged "
-        "<input stem>.fastq.gz for ONT/PacBio. Supplied or reused FASTQs are "
-        "never deleted.",
+        help="Keep extracted FASTQs instead of deleting them.",
         action="store_true",
     )
     force_extract: bool = param(
         False,
-        help="Re-extract FASTQs even if a matching pair already exists "
-        "next to the BAM.",
+        help="Re-extract FASTQs even if a matching pair exists.",
         action="store_true",
     )
     chunk_size: str = param(
         "4G",
-        help="ONT/PacBio input per chunk (K/M/G/T; 0: one pass). Resumes "
-        "unfinished chunks and bounds temporary files. Requires sorted, "
-        "indexed input and minimap2; ignored with --keep-fastq or bonefish.",
+        help="ONT/PacBio chunk size (K/M/G/T; 0: one pass; sorted indexed input + minimap2).",
     )
     no_preflight: bool = no_preflight_param()
     restart: bool = restart_param()

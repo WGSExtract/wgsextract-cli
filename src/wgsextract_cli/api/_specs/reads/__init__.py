@@ -15,6 +15,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "PRESETS": (".align", "PRESETS"),
     "REALIGN_STEPS": (".align", "REALIGN_STEPS"),
     "SHARED_CLI_HELP": (".align", "SHARED_CLI_HELP"),
+    "SPECIES": (".align", "SPECIES"),
     "ReadsAlignParams": (".align", "ReadsAlignParams"),
     "ReadsBasecallParams": (".align", "ReadsBasecallParams"),
     "ReadsRealignParams": (".align", "ReadsRealignParams"),
@@ -24,7 +25,9 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "_output_profile_param": (".align", "_output_profile_param"),
     "_prefer_native_gpu_param": (".align", "_prefer_native_gpu_param"),
     "models_directory": (".align", "models_directory"),
+    "READS_CONVERT_FORMATS": (".files", "READS_CONVERT_FORMATS"),
     "ReadsArchiveParams": (".files", "ReadsArchiveParams"),
+    "ReadsConvertParams": (".files", "ReadsConvertParams"),
     "ReadsIndexParams": (".files", "ReadsIndexParams"),
     "ReadsMergeParams": (".files", "ReadsMergeParams"),
     "ReadsRepairParams": (".files", "ReadsRepairParams"),
@@ -66,6 +69,9 @@ if TYPE_CHECKING:
         SHARED_CLI_HELP as SHARED_CLI_HELP,
     )
     from .align import (
+        SPECIES as SPECIES,
+    )
+    from .align import (
         ReadsAlignParams as ReadsAlignParams,
     )
     from .align import (
@@ -93,7 +99,13 @@ if TYPE_CHECKING:
         models_directory as models_directory,
     )
     from .files import (
+        READS_CONVERT_FORMATS as READS_CONVERT_FORMATS,
+    )
+    from .files import (
         ReadsArchiveParams as ReadsArchiveParams,
+    )
+    from .files import (
+        ReadsConvertParams as ReadsConvertParams,
     )
     from .files import (
         ReadsIndexParams as ReadsIndexParams,

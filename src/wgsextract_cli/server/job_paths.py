@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 from collections.abc import Collection, Iterable, Mapping
@@ -11,6 +12,7 @@ from typing import Any
 
 from wgsextract_cli.api._params import (
     Params,
+    effective_path_kind,
     output_directory_inputs,
     with_config_defaults,
 )
@@ -61,21 +63,64 @@ from .transport import Diagnostic, JobInputs
 
 DURABLE_BATCH_ANALYSES = ("lineage/mt", "lineage/y", "microarray")
 
-# Guided jobs use private run directories even when Settings chooses the root.
+# Guided and person-page jobs use private run directories even when Settings chooses the root.
 _GUIDED_RUN_PREFIXES = {
-    "bam/to-cram": "convert",
-    "bam/to-bam": "convert",
+    "reads/convert": "convert",
     "reads/sort": "convert",
-    "bam/unalign": "convert",
-    "bam/to-ubam": "convert",
     "reads/subset": "convert",
     "ancestry/admixture": "ancestry",
+    "ancestry/relate": "relate",
+    "extract/hirisplex-s": "hirisplex",
     "lineage/y": "ancestry",
     "lineage/mt": "ancestry",
     "lineage/y-str": "ancestry",
     "reads/extract": "yfull",
     "consensus/dfasta": "dfasta",
+    "info/chip": "chip",
 }
+
+# Operations that write fixed (non-sample-stemmed) report filenames inside outdir
+# (such as haplogrep_results.txt, yleaf/hg_prediction.hg, ystr/run.json, relate.html)
+# or produce per-person saved report artifacts whose disk fingerprints are verified by
+# /v1/jobs?source=... . Isolate each server run under <prefix>-<job_id> whenever the
+# caller omits an explicit outdir, regardless of submission surface.
+ALWAYS_ISOLATED_RUN_PREFIXES: dict[str, str] = {
+    "ancestry/admixture": "ancestry",
+    "ancestry/relate": "relate",
+    "extract/hirisplex-s": "hirisplex",
+    "info/chip": "chip",
+    "lineage/y": "ancestry",
+    "lineage/mt": "ancestry",
+    "lineage/y-str": "ancestry",
+}
+
+
+def isolated_outdir_parent_and_prefix(
+    op_name: str, outdir: str
+) -> tuple[Path, str] | None:
+    """Given an ``outdir`` already recorded as server-isolated (``isolated_outdir=True``),
+    return ``(root, prefix)`` so a fresh rerun can allocate ``root / f"{prefix}-{new_id}"``
+    even when the job being rerun was itself a step-resume of an earlier job ID."""
+    if not outdir:
+        return None
+    prefixes = {
+        "batch",
+        *(
+            p
+            for p in (
+                _GUIDED_RUN_PREFIXES.get(op_name),
+                ALWAYS_ISOLATED_RUN_PREFIXES.get(op_name),
+            )
+            if p
+        ),
+    }
+    path = Path(outdir)
+    name = path.name
+    for prefix in sorted(prefixes, key=len, reverse=True):
+        if name.startswith(f"{prefix}-") and path.parent != path:
+            return path.parent, prefix
+    return None
+
 
 # In precedence order: a trio's proband overrides its other inputs.
 INPUT_NAMES = ("proband", "vcf_input", "input", "inputs", "r1")
@@ -104,7 +149,9 @@ def display_inputs(op: str, params: Mapping[str, Any]) -> JobInputs | None:
         value = params.get(field.name)
         if field.spec.sample_role == "input_selector" and value:
             sample_selected = True
-        if field.name not in _DISPLAY_INPUTS or not field.spec.path:
+        if field.name not in _DISPLAY_INPUTS or not effective_path_kind(
+            op, field, params
+        ):
             continue
         for path in value if isinstance(value, list) else (value,):
             if (
@@ -131,6 +178,7 @@ class Submission:
     # disclosed by name: approving runs it anyway.
     unconfirmed_references: tuple[Path, ...] = ()
     unconfirmed_annotations: tuple[Path, ...] = ()
+    isolated_outdir: bool = False
 
     @property
     def online_only_digest(self) -> str | None:
@@ -207,8 +255,10 @@ def prepare_submission(
     rerun: bool,
     default_outdir: str | None,
     allow_online_only: bool = False,
+    read_only: bool = False,
     guided_job_id: str | None = None,
     batch_job_id: str | None = None,
+    isolated_job_id: str | None = None,
 ) -> Submission:
     """Resolve and check the same request for a job or an offline estimate."""
     from .repair_hints import safe_ref_index_destination
@@ -217,18 +267,54 @@ def prepare_submission(
     if guard is not None:
         guard.check_request(original)
     values = op.request_values(original)
-    if default_outdir and "outdir" in values and not values["outdir"]:
-        values["outdir"] = default_outdir
-    inferred_lab_default = (
-        "outdir" in values
-        and not values["outdir"]
-        and not settings.get("output_directory")
-    )
-    filled = with_config_defaults(params_from_json(op, values))
+
+    def _scope(
+        active_guard: PathGuard | None,
+    ) -> contextlib.AbstractContextManager[Any]:
+        return (
+            read_scope.limited_to(active_guard.allows)
+            if active_guard is not None
+            else contextlib.nullcontext()
+        )
+
+    with _scope(guard):
+        if read_only:
+            ro_overrides = op.read_only_values(original, allow_io=True)
+            if ro_overrides:
+                values.update(ro_overrides)
+                original = params_from_json(op, values)
+        ignored_defaults = set(original.ignored_config_defaults())
+        if (
+            default_outdir
+            and "outdir" in values
+            and not values["outdir"]
+            and not op.params.WRITES_BESIDE
+            and "outdir" not in ignored_defaults
+        ):
+            values["outdir"] = default_outdir
+        inferred_lab_default = (
+            "outdir" in values
+            and not values["outdir"]
+            and not op.params.WRITES_BESIDE
+            and "outdir" not in ignored_defaults
+            and not settings.get("output_directory")
+        )
+        filled = with_config_defaults(params_from_json(op, values))
     values = op.request_values(filled)
     resolved_root = Path(values["outdir"]) if values.get("outdir") else None
-    job_id = batch_job_id or guided_job_id
-    prefix = "batch" if batch_job_id else _GUIDED_RUN_PREFIXES.get(op.name)
+    job_id = batch_job_id or guided_job_id or isolated_job_id
+    prefix: str | None
+    if batch_job_id:
+        prefix = "batch"
+    elif guided_job_id:
+        prefix = _GUIDED_RUN_PREFIXES.get(op.name)
+    elif isolated_job_id:
+        prefix = ALWAYS_ISOLATED_RUN_PREFIXES.get(op.name)
+    else:
+        prefix = None
+    if op.name == "info/chip" and not values.get("detailed"):
+        prefix = None
+    isolated_outdir = False
     if (
         job_id
         and prefix
@@ -237,6 +323,7 @@ def prepare_submission(
     ):
         require_uuid4(job_id)
         values["outdir"] = str(Path(root) / f"{prefix}-{job_id}")
+        isolated_outdir = True
     output_issue: Diagnostic | None = None
     if (
         inferred_lab_default
@@ -291,8 +378,13 @@ def prepare_submission(
             }
     # Binding installers needs host defaults that request_values intentionally
     # left out of the transport, such as a configured FASTA's library.
-    filled = with_config_defaults(request_params)
-    bound = bind_destination(filled) if op.kind != "query" else {}
+    with _scope(guard):
+        filled = with_config_defaults(request_params)
+    bound = (
+        bind_destination(filled)
+        if op.kind != "query" or is_download(op.name, values) or filled.deletes_data()
+        else {}
+    )
     values.update(bound)
     ceiling = network or network_mode()
     values["network"] = max(
@@ -319,7 +411,8 @@ def prepare_submission(
     )
     if location_guard is not None:
         location_guard.check_explicit_locations(checked_for_guard)
-    effective = with_config_defaults(checked)
+    with _scope(location_guard):
+        effective = with_config_defaults(checked)
     pinned_outputs = []
     if location_guard is not None and not unallowed_outdir:
         output_targets: list[tuple[Path, bool]] = [
@@ -356,7 +449,7 @@ def prepare_submission(
     inputs = online_only_input_entries(op.name, effective, values, guard)
     online_only_entries = inputs.entries
     if location_guard is not None and (allow_online_only or not online_only_entries):
-        if op.name in {"raw/info", "consensus/to-gvcf"}:
+        if op.name in {"inspect", "consensus/to-gvcf"}:
             with read_scope.limited_to(location_guard.allows):
                 location_guard.check_implied_locations(checked_for_guard)
         else:
@@ -377,6 +470,7 @@ def prepare_submission(
         issue is None
         and guard is not None
         and isinstance(effective, RefIndexParams)
+        and not effective.dense_sa
         and effective.ref is not None
         and effective.ref.is_file()
         and not is_cloud_offline_path(effective.ref)
@@ -389,16 +483,19 @@ def prepare_submission(
             "severity": "error",
             "path": str(effective.ref),
         }
+    with _scope(location_guard):
+        out_dir = output_folder(op, values, default_outdir, read_only=read_only)
     return Submission(
         values,
         effective,
-        output_folder(op, values, default_outdir),
+        out_dir,
         issue,
         pinned_outputs=tuple(pinned_outputs),
         online_only=tuple(path for _, path in online_only_entries),
         online_only_fields=online_only_entries,
         unconfirmed_references=inputs.unconfirmed_references,
         unconfirmed_annotations=inputs.unconfirmed_annotations,
+        isolated_outdir=isolated_outdir,
     )
 
 
@@ -485,10 +582,41 @@ def first_input(params: Mapping[str, Any]) -> str:
     return ""
 
 
+def _inspect_writes_nothing(
+    op: Operation, params: Mapping[str, Any], *, read_only: bool = False
+) -> bool:
+    """Whether an ``inspect`` submission writes no files and needs no output/write folder."""
+    if op.name != "inspect":
+        return False
+    if read_only:
+        return True
+    raw_input = params.get("input")
+    kind = None
+    if isinstance(raw_input, str) and raw_input:
+        from wgsextract_cli.core.input_kinds import detect_input_kind
+
+        kind = detect_input_kind(raw_input)
+    if kind in ("fastq", "vcf"):
+        return True
+    if kind == "dfasta":
+        return (
+            not params.get("detailed") and not params.get("verify_md5")
+        ) or params.get("html") is False
+    if params.get("detailed") or params.get("table_format") or params.get("verify_md5"):
+        return False
+    return params.get("cache") is False
+
+
 def output_folder(
-    op: Operation, params: Mapping[str, Any], default_outdir: str | None
+    op: Operation,
+    params: Mapping[str, Any],
+    default_outdir: str | None,
+    *,
+    read_only: bool = False,
 ) -> str:
     """Where the operation writes with or without an explicit outdir."""
+    if _inspect_writes_nothing(op, params, read_only=read_only):
+        return ""
     folder = params.get("outdir")
     if not folder and op.params.WRITES_BESIDE:
         folder = beside_folder(op, params)
@@ -504,7 +632,7 @@ def require_output_folder(
 ) -> None:
     names = {f.name for f in op.fields()}
     # With no input to save beside, outputs would go to the working folder.
-    if op.params.SAVES_IN_WORKING_FOLDER or op.name == "analyze/comprehensive":
+    if op.params.SAVES_IN_WORKING_FOLDER or op.name == "workflow/run":
         in_working_folder = not (params.get("outdir") or default_outdir)
     else:
         in_working_folder = (
@@ -522,10 +650,17 @@ def require_output_folder(
 
 
 def write_folders(
-    op: Operation, params: Mapping[str, Any], default_outdir: str | None
+    op: Operation,
+    params: Mapping[str, Any],
+    default_outdir: str | None,
+    *,
+    read_only: bool = False,
 ) -> frozenset[str]:
     """All folders the operation may write to, including beside its inputs."""
-    folders = {os.path.normcase(output_folder(op, params, default_outdir))}
+    if _inspect_writes_nothing(op, params, read_only=read_only):
+        return frozenset()
+    out = output_folder(op, params, default_outdir, read_only=read_only)
+    folders = {os.path.normcase(out)} if out else set()
     try:
         typed_params = params_from_json(op, params)
     except RequestError:
@@ -541,7 +676,11 @@ def write_folders(
         value = params.get(item.name)
         if not isinstance(value, str) or not value:
             continue
-        if item.spec.may_name_file and os.path.dirname(value):
+        if (
+            item.spec.may_name_file
+            and not effective_path_kind(op.name, item, params)
+            and os.path.dirname(value)
+        ):
             folders.add(folder_key(os.path.dirname(value)))
         elif (
             item.name in INPUT_NAMES

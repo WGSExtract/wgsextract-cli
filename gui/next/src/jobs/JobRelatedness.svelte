@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
+  import Avatar from "../components/Avatar.svelte";
   import { formatNumber, message } from "../locale.ts";
   import type { Person } from "../library.ts";
   import { learnHref } from "../routes/learn/routes.ts";
@@ -38,7 +39,7 @@
         relatednessSex(declared?.value) ??
         sample.recordedSex ??
         relatednessSex(fileEvidence?.value ?? subject?.file.sex ?? evidence?.value);
-      return { ...sample, name: subject?.person.name, recorded };
+      return { ...sample, name: subject?.person.name, person: subject?.person, recorded };
     })
   );
   const labels = $derived({
@@ -75,9 +76,13 @@
 </script>
 
 {#snippet sample(id: string)}
-  {@const name = subjects.get(id)?.person.name}
-  <span>
-    <bdi>{name ?? id}</bdi>{#if name && name !== id}<small><bdi>{id}</bdi></small>{/if}
+  {@const matched = subjects.get(id)?.person}
+  {@const name = matched?.name}
+  <span class="sample-identity">
+    {#if matched}<Avatar person={matched} size={64} class="sample-avatar" />{/if}
+    <span>
+      <bdi>{name ?? id}</bdi>{#if name && name !== id}<small><bdi>{id}</bdi></small>{/if}
+    </span>
   </span>
 {/snippet}
 
@@ -129,8 +134,8 @@
               {#if showExpected}<th scope="col">{message("next.relatedness.expected")}</th>{/if}
               <th scope="col" class="num">IBS0</th>
               <th scope="col" class="num">IBS2</th>
-              <th scope="col">{message("next.relatedness.sites")}</th>
-              {#if showConcordance}<th scope="col">{message("next.relatedness.concordance")}</th>{/if}
+              <th scope="col" class="num">{message("next.relatedness.sites")}</th>
+              {#if showConcordance}<th scope="col" class="num">{message("next.relatedness.concordance")}</th>{/if}
             </tr>
           </thead>
           <tbody>
@@ -223,7 +228,8 @@
   }
   .intro,
   .help p {
-    max-inline-size: 75ch;
+    max-width: none;
+    max-inline-size: none;
     color: var(--c-text-2);
   }
   .review-note {
@@ -247,6 +253,17 @@
   .names > span,
   small {
     display: block;
+  }
+  .names > .sample-identity {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .sample-identity :global(.sample-avatar) {
+    width: 20px;
+    height: 20px;
+    font-size: 10px;
+    font-weight: 650;
   }
   .names > span + span {
     margin-block-start: 0.25rem;

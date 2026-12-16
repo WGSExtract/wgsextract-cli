@@ -1,7 +1,6 @@
 import contextlib
 import dataclasses
 import itertools
-import json
 import logging
 import re
 import shutil
@@ -15,13 +14,12 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.commands.lineage import alignment_mito_problem
-from wgsextract_cli.core import online_only, reference_evidence, variant_confidence
+from wgsextract_cli.core import online_only, reference_evidence
+from wgsextract_cli.core import variant_confidence as variant_confidence
 from wgsextract_cli.core.artifacts import (
     Producer,
     artifact_from_dict,
     ended_as,
-    finished_step,
     lineage_args,
     producer_from_dict,
     started_step,
@@ -34,8 +32,12 @@ from wgsextract_cli.core.ref_library.annotation_resolver import (
     require_annotation_fingerprint_access,
 )
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
-from wgsextract_cli.core.result_card import CARD_ROLE
-from wgsextract_cli.core.results import Scalar, current_result, human_output, warn
+from wgsextract_cli.core.results import (
+    Scalar,
+    current_result,
+    warn,
+)
+from wgsextract_cli.core.results import human_output as human_output
 from wgsextract_cli.core.steps import Decision, Step, StepJournal, StepRun
 from wgsextract_cli.core.temp_directory import (
     configured_temp_directory,
@@ -47,7 +49,9 @@ from wgsextract_cli.core.utils import (
 )
 from wgsextract_cli.core.variant_files import (
     calculate_bam_md5,
-    ensure_vcf_indexed,
+)
+from wgsextract_cli.core.variant_files import (
+    ensure_vcf_indexed as ensure_vcf_indexed,
 )
 from wgsextract_cli.core.vcf_input import (
     detect_vcf_type as detect_vcf_type,
@@ -57,32 +61,44 @@ from wgsextract_cli.core.vcf_input import (
 )
 from wgsextract_cli.core.workspace_activity import forward_workspace_admission
 
-from ._analyze_sample import filter_structural_discoveries, selected_annotation_input
+from ._analyze_results import (
+    _RUNNING as _RUNNING,
+)
+from ._analyze_results import (
+    CLINVAR_PATHOGENIC_EXPR as CLINVAR_PATHOGENIC_EXPR,
+)
+from ._analyze_results import (
+    DISCOVERY_COLUMNS as DISCOVERY_COLUMNS,
+)
+from ._analyze_results import (
+    SPLICEAI_HIGH_EXPR as SPLICEAI_HIGH_EXPR,
+)
+from ._analyze_results import (
+    _print as _print,
+)
+from ._analyze_results import (
+    _safe_console_text as _safe_console_text,
+)
+from ._analyze_results import (
+    _scalars,
+)
+from ._analyze_results import (
+    record_step_result as record_step_result,
+)
+from ._analyze_results import (
+    run_discovery_filter as run_discovery_filter,
+)
+from ._analyze_sample import (
+    filter_structural_discoveries as filter_structural_discoveries,
+)
+from ._analyze_sample import selected_annotation_input
 from ._analyze_types import AnalyzeJob as AnalyzeJob
 from ._analyze_types import AnalyzeResult as AnalyzeResult
-
-
-def _safe_console_text(value: object) -> str:
-    text = str(value)
-    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"  # None: pythonw
-    try:
-        text.encode(encoding)
-    except UnicodeEncodeError:
-        return text.encode(encoding, errors="replace").decode(encoding)
-    return text
-
-
-def _print(value: object = "") -> None:
-    human_output(_safe_console_text(value))
-
 
 # Step names for --force-step. annotate and discovery run once per VCF, as
 # "annotate:<type>_<name>"; forcing the family forces each of them.
 JOURNAL = "analyze.steps.json"
 
-# The step running now: its subcommands' result documents add the files they
-# read (annotation data, the reference) to its inputs.
-_RUNNING: ContextVar[StepRun | None] = ContextVar("analyze_step", default=None)
 _RESOLVED_REF: ContextVar[dict[str | None, str | None] | None] = ContextVar(
     "analyze_resolved_ref", default=None
 )
@@ -251,140 +267,6 @@ def _filename_key(name: str) -> str:
     return unicodedata.normalize("NFC", name.casefold())
 
 
-# bcftools `~` uses POSIX basic regex: "|" and "()" are literals, so match each
-# SpliceAI delta score >= 0.8 (fields are "|0.85|" or "|1.00|") separately.
-# INFO annotations copied into the discovery confidence table, when present.
-DISCOVERY_COLUMNS = (
-    "CLNSIG", "CLNDN", "GNOMAD_AF", "REVEL", "SpliceAI", "am_pathogenicity",
-)  # fmt: skip
-CLINVAR_PATHOGENIC_EXPR = (
-    'INFO/CLNSIG ~ "Pathogenic" || INFO/CLNSIG ~ "Likely_pathogenic"'
-)
-SPLICEAI_HIGH_EXPR = 'INFO/SpliceAI ~ "[|]0[.][89]" || INFO/SpliceAI ~ "[|]1[.]0"'
-
-
-def run_discovery_filter(
-    ann_vcf: str,
-    v_type: str,
-    out_vcf: str,
-    thresholds: variant_confidence.Thresholds | None = None,
-    samples: Sequence[str | None] = (),
-    called: str | None = None,
-    clinvar: str | None = None,
-    reference: str | None = None,
-    sample: str | None = None,
-) -> int:
-    """Dynamically builds filter based on type and headers."""
-    try:
-        res_h = run_command(
-            ["bcftools", "view", "-h", ann_vcf],
-            capture_output=True,
-        )
-        header = res_h.stdout
-    except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
-        logging.warning(
-            f"Annotation header inspection failed; using baseline filter: {e}"
-        )
-        header = ""
-
-    # Build Logic: Rare OR Pathogenic OR High Impact
-    filters = []
-
-    def has_info(tag: str) -> bool:
-        # INFO only: a FORMAT tag of the same name (FORMAT/AF) isn't filterable.
-        return f"##INFO=<ID={tag}," in header
-
-    # Rare, by gnomAD's population frequency. (A caller's own INFO/AF is the
-    # frequency within its call set, 0.5 or 1 for one person, so it isn't used.)
-    if has_info("GNOMAD_AF"):
-        filters.append('INFO/GNOMAD_AF < 0.01 || INFO/GNOMAD_AF == "."')
-
-    # Pathogenic
-    if has_info("CLNSIG"):
-        filters.append(CLINVAR_PATHOGENIC_EXPR)
-
-    if v_type == "snp-indel":
-        if has_info("REVEL"):
-            filters.append("INFO/REVEL > 0.7")
-        if has_info("SpliceAI"):
-            filters.append(SPLICEAI_HIGH_EXPR)
-        if has_info("am_pathogenicity"):
-            filters.append("INFO/am_pathogenicity > 0.7")
-
-    # Combine with OR
-    if filters:
-        filter_expr = " || ".join(filters)
-    else:
-        filter_expr = "QUAL > 30"
-
-    _print(f"Applying Discovery Filter: {filter_expr}")
-
-    if v_type != "snp-indel":
-        # Structural and copy-number calls carry no per-allele read evidence
-        # the confidence rules understand, so they are filtered unlabelled.
-        try:
-            filter_structural_discoveries(ann_vcf, out_vcf, header, filter_expr, sample)
-            ensure_vcf_indexed(out_vcf)
-            res = run_command(["bcftools", "view", "-H", out_vcf], capture_output=True)
-        except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
-            raise WGSExtractError(f"Discovery filter failed for {v_type}: {e}") from e
-        count = len(res.stdout.strip().split("\n")) if res.stdout.strip() else 0
-        _print(f"Found {count} significant variants.")
-        current_result().add_output(
-            out_vcf, "significant_variants", metrics={"variants": count}
-        )
-        return count
-
-    columns = tuple(tag for tag in DISCOVERY_COLUMNS if has_info(tag))
-    try:
-        summary = variant_confidence.label_vcf(
-            ann_vcf,
-            out_vcf,
-            thresholds or variant_confidence.thresholds_from(),
-            include=filter_expr,
-            summary_columns=columns,
-            samples=samples,
-            sample=sample,
-        )
-        if called is not None:
-            # The reference evidence of the caller's VCF: at the significant
-            # calls, and at the ClinVar pathogenic sites the filter looked for.
-            from wgsextract_cli.commands.annotate.clinvar_revel import pathogenic_sites
-
-            with tempfile.TemporaryDirectory(
-                prefix=".wgse_evidence_", dir=Path(out_vcf).parent
-            ) as work:
-                sites = (
-                    pathogenic_sites(clinvar, CLINVAR_PATHOGENIC_EXPR, reference, work)
-                    if clinvar and reference and has_info("CLNSIG")
-                    else None
-                )
-                variant_confidence.add_reference_evidence(
-                    summary, called, work, clinvar_sites=sites, reference=reference
-                )
-    except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
-        raise WGSExtractError(f"Discovery filter failed for {v_type}: {e}") from e
-    count = summary.records
-    _print(f"Found {count} significant variants.")
-    counts = ", ".join(
-        f"{summary.counts[label]} {label}" for label in variant_confidence.LABELS
-    )
-    _print(f"Confidence of the {summary.carried} carried calls: {counts}.")
-    table = re.sub(r"\.vcf\.gz$", ".confidence.tsv", out_vcf)
-    variant_confidence.write_table(
-        table, summary, columns, f"Significant {v_type} variants"
-    )
-    variant_confidence.record(
-        summary,
-        output=out_vcf,
-        role="significant_variants",
-        what=f"significant {v_type} calls",
-        table=table,
-        clinical=variant_confidence.clinical_count(summary),
-    )
-    return count
-
-
 def run_cli_subcommand(
     cmd_args: list[str], job: AnalyzeJob, *, transient_input: str | None = None
 ) -> dict[str, Scalar]:
@@ -473,81 +355,6 @@ def _stage_dir(outdir: Path | None) -> Iterator[str]:
         shutil.rmtree(stage, ignore_errors=True)
 
 
-def _scalars(values: object) -> dict[str, Scalar]:
-    if not isinstance(values, dict):
-        return {}
-    return {
-        str(key): value
-        for key, value in values.items()
-        if value is None or isinstance(value, str | int | float | bool)
-    }
-
-
-def record_step_result(
-    document: Path, *, transient_input: str | None = None
-) -> dict[str, Scalar]:
-    """Carry a step's result document into this run's: its manifest, its
-    outputs with their metrics and its warnings with their details. Return
-    the step's top-level metrics separately."""
-    try:
-        step = json.loads(document.read_text(encoding="utf-8"))
-        command = str(step["command"])
-        outputs = list(step.get("outputs") or [])
-        warnings = list(step.get("warnings") or [])
-        inputs = list(step.get("inputs") or [])
-        # Callers record their resolved FASTA as provenance, not as an input.
-        reference = (step.get("provenance") or {}).get("reference") or {}
-        if isinstance(reference, dict) and reference.get("path"):
-            inputs.append({"role": "reference", "path": reference["path"]})
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return {}
-    if running := _RUNNING.get():
-        temporary = Path(transient_input).resolve().parent if transient_input else None
-        declared = {
-            str(Path(p).absolute()) for p in running.decision.step.inputs.values() if p
-        }
-        for item in inputs:
-            path = item.get("path") if isinstance(item, dict) else None
-            if (
-                path
-                and str(Path(path).absolute()) not in declared
-                and (
-                    temporary is None
-                    or not Path(path).resolve().is_relative_to(temporary)
-                )
-            ):
-                running.add_input(f"{item.get('role') or 'input'}:{path}", path)
-    result = current_result()
-    child = step.get("run")
-    child = child if isinstance(child, dict) else {}
-    if running:
-        status = step.get("status") or "ok"
-        finished_step(running.metrics, child.get("id"), command, status)
-    if step.get("manifest"):
-        result.add_output(step["manifest"], "step_manifest", kind="json")
-    for output in outputs:
-        # A step's card describes that step; the analyze run gets its own.
-        if (
-            isinstance(output, dict)
-            and output.get("path")
-            and output.get("role")
-            and output.get("role") != CARD_ROLE
-        ):
-            result.add_output(
-                output["path"],
-                output["role"],
-                kind=output.get("kind"),
-                metrics=_scalars(output.get("metrics")),
-                artifact=artifact_from_dict(output.get("artifact")),
-            )
-    for item in warnings:
-        if isinstance(item, dict) and item.get("code"):
-            # The step already logged it; record it without logging it twice.
-            details = {**_scalars(item.get("details")), "step": command}
-            result.warn(str(item["code"]), str(item.get("message", "")), **details)
-    return _scalars(step.get("metrics"))
-
-
 def run_vcf_workflow(
     job: AnalyzeJob,
     vcf_path: str,
@@ -565,15 +372,29 @@ def run_vcf_workflow(
 
     annotations = vcf_workflow_annotations(v_type)
 
-    # Imported here: annotate.chain -> _vep_run imports detect_vcf_type from this module.
-    from wgsextract_cli.commands.annotate.chain import (
+    from wgsextract_cli.commands.annotate._chain_metadata import (
         dataset,
         skip_reason,
         vep_step_engine,
     )
 
+    chain_mod = sys.modules.get(f"{__package__}.annotate.chain")
+    skip_reason_fn = (
+        getattr(chain_mod, "skip_reason", skip_reason)
+        if chain_mod is not None
+        else skip_reason
+    )
+    dataset_fn = (
+        getattr(chain_mod, "dataset", dataset) if chain_mod is not None else dataset
+    )
+    vep_step_engine_fn = (
+        getattr(chain_mod, "vep_step_engine", vep_step_engine)
+        if chain_mod is not None
+        else vep_step_engine
+    )
+
     lib = ReferenceLibrary(job.ref, None, input_path=vcf_path)
-    available = [a for a in annotations if not skip_reason(a, lib)]
+    available = [a for a in annotations if not skip_reason_fn(a, lib)]
     if not available:
         anns = ",".join(annotations)
         # A discovery filter over unannotated variants would report a misleading 0.
@@ -613,7 +434,7 @@ def run_vcf_workflow(
     # cache directory) must redo the step.
     inputs = {"vcf": vcf_path}
     for ann in available:
-        if path := dataset(ann, lib):
+        if path := dataset_fn(ann, lib):
             if ann != "vep":
                 require_annotation_fingerprint_access(path)
             inputs[f"dataset:{ann}"] = path
@@ -629,7 +450,7 @@ def run_vcf_workflow(
         },
         tools=[
             "bcftools",
-            *([vep_step_engine(lib).tool] if "vep" in available else []),
+            *([vep_step_engine_fn(lib).tool] if "vep" in available else []),
         ],
     )
     annotated, _ = run_step(
@@ -734,8 +555,8 @@ def run_bam_chain(
                     params=_step_params(job, command) | (params or {}),
                     **extra)  # fmt: skip
 
-    # 1. Info (detailed: shows the table and detects the sex)
-    info = ["info", "--detailed", "--input", input_file, "--outdir", outdir]
+    # 1. Inspect (detailed: shows the table and detects the sex)
+    info = ["inspect", "--detailed", "--input", input_file, "--outdir", outdir]
 
     def run_info(handle: StepRun) -> None:
         # 2. The detected sex drives the lineage steps.
@@ -759,18 +580,19 @@ def run_bam_chain(
         if name == "y-haplogroup" and gender == "Female":
             logging.info("Skipping Y-lineage analysis for female genome.")
             continue
-        if name == "mt-haplogroup" and (
-            problem := alignment_mito_problem(input_file, job.ref)
-        ):
-            # A chrM mt-haplogroup can't use (hg19's Yoruba, another rotation
-            # of the rCRS) has no mt haplogroup, but its variants can still be
-            # called.
-            warn(
-                "mt_haplogroup_skipped",
-                f"No mtDNA haplogroup: {problem} Continuing without it.",
-                step=name,
-            )
-            continue
+        if name == "mt-haplogroup":
+            from wgsextract_cli.commands.lineage import alignment_mito_problem
+
+            if problem := alignment_mito_problem(input_file, job.ref):
+                # A chrM mt-haplogroup can't use (hg19's Yoruba, another rotation
+                # of the rCRS) has no mt haplogroup, but its variants can still be
+                # called.
+                warn(
+                    "mt_haplogroup_skipped",
+                    f"No mtDNA haplogroup: {problem} Continuing without it.",
+                    step=name,
+                )
+                continue
         command = [*command, "--input", input_file, "--outdir", outdir]
         tools = ["samtools", "bcftools"]
         params: dict[str, Any] = {}

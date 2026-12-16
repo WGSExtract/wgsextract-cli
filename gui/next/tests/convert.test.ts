@@ -21,45 +21,52 @@ import { followUpError } from "../src/guided/verification-copy.ts";
 
 test("guided Convert switches from CRAM to BAM without passing CRAM-only settings", () => {
   const input = "/samples/fixture.cram";
-  assert.ok(conversionChoices(input).some((item) => item.op === "bam/to-bam"));
-  assert.equal(convertRequest({ input, op: "bam/to-cram" }), undefined);
-  assert.deepEqual(convertRequest({ input, op: "bam/to-bam", version: "3.1" }), { input, network: "off" });
+  assert.ok(conversionChoices(input).some((item) => item.id === "bam"));
+  assert.equal(convertRequest({ input, choice: "cram" }), undefined);
+  assert.deepEqual(convertRequest({ input, choice: "bam", version: "3.1" }), {
+    input,
+    to: "bam",
+    network: "off",
+  });
 });
 
 test("guided Convert sends a fraction for read subsets and refuses invalid or nonlocal inputs", () => {
   const input = "/samples/fixture.bam";
-  const op = "reads/subset";
+  const choice = "subset" as const;
   for (const percent of [0, 100, NaN, undefined]) {
-    assert.equal(convertRequest({ input, op, percent }), undefined);
+    assert.equal(convertRequest({ input, choice, percent }), undefined);
   }
-  assert.equal(convertRequest({ input: "//files/fixture.bam", op, percent: 5 }), undefined);
-  assert.equal(convertRequest({ input: `${input} `, op, percent: 5 }), undefined);
-  assert.equal(convertRequest({ input, op, percent: 5, threads: 2.5 }), undefined);
-  assert.deepEqual(convertRequest({ input, op, percent: 12.5 }), { input, fraction: 0.125, network: "off" });
+  assert.equal(convertRequest({ input: "//files/fixture.bam", choice, percent: 5 }), undefined);
+  assert.equal(convertRequest({ input: `${input} `, choice, percent: 5 }), undefined);
+  assert.equal(convertRequest({ input, choice, percent: 5, threads: 2.5 }), undefined);
+  assert.deepEqual(convertRequest({ input, choice, percent: 12.5 }), { input, fraction: 0.125, network: "off" });
 });
 
 test("guided FASTQ export keeps unpaired reads in the run folder", () => {
   const input = "/samples/fixture.bam";
-  const op = "bam/unalign";
-  const defaults = conversionJobParams(op, { input }, "one");
+  const op = "reads/convert";
+  const defaults = conversionJobParams(op, { input, to: "fastq" }, "one");
   assert.equal(defaults.outdir, undefined);
   assert.equal(defaults.se, "unpaired.fastq.gz");
-  const chosen = conversionJobParams(op, { input, outdir: "D:\\" }, "two");
+  assert.equal(defaults.to, "fastq");
+  const chosen = conversionJobParams(op, { input, to: "fastq", outdir: "D:\\" }, "two");
   assert.equal(chosen.outdir, "D:\\convert-two");
   assert.equal(chosen.se, "unpaired.fastq.gz");
 });
 
 test("guided Convert sends the single From path as read 1 for FASTQ-to-uBAM", () => {
   const input = "/samples/reads_R1.fq.gz";
-  const op = "bam/to-ubam";
+  const op = "reads/convert";
   assert.deepEqual(
-    conversionChoices(input).map(({ op }) => op),
-    [op]
+    conversionChoices(input).map(({ id }) => id),
+    ["ubam"]
   );
-  const request = convertRequest({ input, op });
+  const request = convertRequest({ input, choice: "ubam", reference: "not-a-path" });
   assert.ok(request);
+  assert.equal(request.ref, undefined);
   const plan = conversionJobParams(op, { ...request, r2: "/samples/reads_R2.fq.gz" }, "one");
   assert.equal(plan.input, undefined);
+  assert.equal(plan.to, "ubam");
   assert.equal(plan.r1, input);
   assert.equal(plan.r2, "/samples/reads_R2.fq.gz");
   assert.equal(plan.outdir, undefined);
@@ -68,12 +75,12 @@ test("guided Convert sends the single From path as read 1 for FASTQ-to-uBAM", ()
 for (const suffix of [".fastq.bgz", ".fq.bgz"]) {
   test(`guided Convert accepts ${suffix} as read 1 for FASTQ-to-uBAM`, () => {
     const input = `/samples/reads_R1${suffix}`;
-    const op = "bam/to-ubam";
+    const op = "reads/convert";
     assert.deepEqual(
-      conversionChoices(input).map((choice) => choice.op),
-      [op]
+      conversionChoices(input).map((choice) => choice.id),
+      ["ubam"]
     );
-    const request = convertRequest({ input, op });
+    const request = convertRequest({ input, choice: "ubam" });
     assert.ok(request);
     assert.equal(conversionJobParams(op, request, "one").r1, input);
   });
@@ -81,9 +88,12 @@ for (const suffix of [".fastq.bgz", ".fq.bgz"]) {
 
 test("guided Convert does not treat a region or gene conversion as the whole alignment", () => {
   for (const scope of [{ region: "chr1:100-200" }, { gene: "BRCA1" }]) {
-    assert.equal(isWholeAlignmentConversion("bam/to-cram", isScopedConversion(scope)), false);
+    assert.equal(isWholeAlignmentConversion("reads/convert", isScopedConversion(scope), "cram"), false);
   }
-  assert.equal(isWholeAlignmentConversion("bam/to-cram", isScopedConversion({})), true);
+  assert.equal(isWholeAlignmentConversion("reads/convert", isScopedConversion({}), "cram"), true);
+  assert.equal(isWholeAlignmentConversion("reads/convert", isScopedConversion({}), "bam"), true);
+  assert.equal(isWholeAlignmentConversion("reads/convert", isScopedConversion({}), "fastq"), false);
+  assert.equal(isWholeAlignmentConversion("reads/convert", isScopedConversion({}), "ubam"), false);
 });
 
 test("guided Convert only treats matching, complete, successful verification as evidence", () => {

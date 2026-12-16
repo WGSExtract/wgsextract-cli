@@ -1,22 +1,79 @@
 """Semantic genotype and source-status regressions for report delta."""
 
+import os
+import shutil
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib
 from tests.test_release_recheck_delta import (
+    NOVEMBER,
+    _clinvar,
     _clinvar_section,
     _delta,
     _edited,
+    _run,
     _variant_finding,
 )
-from tests.test_release_recheck_delta import (
-    runs as runs,
-)
+from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_pipeline_helpers import cached_lazy_parser
+from tests.vep_pgs_helpers import shared_basetemp_cache
+from wgsextract_cli.cli import parser as cli_parser
+from wgsextract_cli.core.file_lock import build_lock
 
 pytestmark = needs_htslib
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _fast_run_delta_env() -> Iterator[None]:
+    mp = pytest.MonkeyPatch()
+    install_tool_version_cache(mp)
+    install_fast_htslib_queries(mp)
+    cached_lazy_parser()
+    orig_build_parser = cli_parser.build_parser
+
+    def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
+        if lazy:
+            return cached_lazy_parser()
+        return orig_build_parser(lazy=False)
+
+    mp.setattr(cli_parser, "build_parser", _build_parser)
+    try:
+        yield
+    finally:
+        mp.undo()
+
+
+@pytest.fixture(scope="module")
+def runs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    """Build only the read-only November baseline run, shared across xdist workers."""
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "run-delta-november")
+    manifest_ptr = cache_dir / "november.path"
+    if manifest_ptr.is_file():
+        manifest = Path(manifest_ptr.read_text(encoding="utf-8").strip())
+        if manifest.is_file():
+            return {"november": manifest}
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(cache_dir / "build.lock")):
+        if manifest_ptr.is_file():
+            manifest = Path(manifest_ptr.read_text(encoding="utf-8").strip())
+            if manifest.is_file():
+                return {"november": manifest}
+        root = cache_dir / f"bundle.{os.getpid()}"
+        if root.exists():
+            shutil.rmtree(root)
+        root.mkdir(parents=True)
+        november = _clinvar(root / "clinvar_nov.vcf", "2026-11-15", NOVEMBER)
+        manifest = _run(root, "november", november)
+        tmp_ptr = cache_dir / f"november.{os.getpid()}.path"
+        tmp_ptr.write_text(str(manifest), encoding="utf-8")
+        os.replace(tmp_ptr, manifest_ptr)
+        return {"november": manifest}
 
 
 @pytest.mark.parametrize(
@@ -166,3 +223,42 @@ def test_1923_empty_shared_section_reports_source_failure(
     section = _clinvar_section(delta)
     assert section["not_compared"] == ["annotate clinvar"]
     assert section["findings"] == []
+
+
+def test_2181_report_diff_rejects_unmigrated_legacy_report_manifests(
+    runs: dict[str, Path], tmp_path: Path
+) -> None:
+    """Two pre-upgrade manifests with ``command == 'report'`` differing by one
+    finding must be rejected with migration instructions rather than silently
+    compared as non-report manifests with zero finding changes."""
+    import json
+
+    from wgsextract_cli import api
+    from wgsextract_cli.core.command_migration import migrate_paths
+
+    before_path = _edited(
+        runs["november"],
+        tmp_path / "before_legacy.manifest.json",
+        lambda sections: sections["clinvar"]["findings"].pop(),
+    )
+    after_path = _edited(
+        runs["november"],
+        tmp_path / "after_legacy.manifest.json",
+        lambda _sections: None,
+    )
+    for manifest_path in (before_path, after_path):
+        doc = json.loads(manifest_path.read_text(encoding="utf-8"))
+        doc["command"] = "report"
+        manifest_path.write_text(json.dumps(doc), encoding="utf-8")
+
+    refused = api.report.diff(
+        api.ReportDiffParams(before=before_path, after=after_path), check=False
+    )
+    assert refused.status == "failed"
+    assert refused.error is not None
+    assert refused.error.code == "unsupported_schema"
+    assert f"wgsextract library migrate {before_path}" in refused.error.message
+
+    assert migrate_paths([before_path, after_path]).rewritten == 2
+    migrated = _delta(before_path, after_path)
+    assert migrated["summary"]["findings_added"] == 1

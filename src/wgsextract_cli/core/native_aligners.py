@@ -26,9 +26,9 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from wgsextract_cli.core.errors import UsageError
 from wgsextract_cli.core.process_registry import run_captured
 from wgsextract_cli.core.result_context import active_result, warn
-from wgsextract_cli.core.utils import UsageError
 
 SETTINGS = ("auto", "off")
 INSTALL_HINT = (

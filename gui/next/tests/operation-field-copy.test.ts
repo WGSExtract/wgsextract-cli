@@ -69,7 +69,7 @@ test("#2282: lineage force names the female-sample safeguard instead of the Mult
     assert.match(fieldHelp("force", op) ?? "", /declared or detected female/i);
   }
   assert.match(fieldLabel("force", "qc/multiqc"), /replace an existing report/i);
-  assert.match(fieldLabel("force", "example-genome/download"), /download again/i);
+  assert.match(fieldLabel("force", "library/examples"), /download again/i);
   withLocales(t, (locale) => {
     assert.notEqual(fieldLabel("force", "lineage/y"), fieldLabel("force", "qc/multiqc"), locale);
   });
@@ -89,8 +89,8 @@ test("#2282: mimalloc labels name the platform and tool each operation tunes", (
     assert.match(fieldLabel("mimalloc", op), /Apple Silicon bcftools/);
     assert.doesNotMatch(`${fieldLabel("mimalloc", op)} ${fieldHelp("mimalloc", op)}`, /Windows|CRAM/);
   }
-  assert.match(fieldLabel("mimalloc", "bam/to-cram"), /Windows CRAM/);
-  assert.match(fieldHelp("mimalloc", "bam/to-cram") ?? "", /CRAM 3\.1/);
+  assert.match(fieldLabel("mimalloc", "reads/convert"), /Windows CRAM/);
+  assert.match(fieldHelp("mimalloc", "reads/convert") ?? "", /CRAM 3\.1/);
 });
 
 test("#2282: lineage/y assume_reference keeps its bias warning in the Tools form", (t) => {

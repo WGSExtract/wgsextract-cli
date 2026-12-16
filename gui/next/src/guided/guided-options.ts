@@ -1,6 +1,6 @@
 import { nonLocalFields } from "../tools/offline-preflight.ts";
 import { recipeFor, resolveRows } from "../tools/recipes.ts";
-import { collectParams, type Draft, type InputSchema } from "../tools/schema.ts";
+import { collectParams, effectiveToolSchema, type Draft, type InputSchema } from "../tools/schema.ts";
 
 // These fields already have controls on the guided page. In particular, the
 // source paths must never acquire a second, independent draft in All options.
@@ -17,15 +17,16 @@ export const microarrayControls = [
   "aadr_sex",
 ] as const;
 
-export function conversionControls(op: string) {
+export function conversionControls(op: string, to?: string) {
   return [
     "input",
     "ref",
     "threads",
     "outdir",
-    ...(op === "bam/to-cram" ? ["cram_version"] : []),
+    ...(op === "reads/convert" ? ["to"] : []),
+    ...(op === "reads/convert" && to === "cram" ? ["cram_version"] : []),
     ...(op === "reads/subset" ? ["fraction"] : []),
-    ...(op === "bam/to-ubam" ? ["r1"] : []),
+    ...(op === "reads/convert" && to === "ubam" ? ["r1"] : []),
   ];
 }
 
@@ -37,8 +38,15 @@ export function genomeExportControls(op: string) {
   return op === "reads/extract" ? ["input", "t2t"] : ["input"];
 }
 
-export function remainingOptionFields(schema: InputSchema, op: string, slug: string, curated: readonly string[]) {
-  return resolveRows(schema, recipeFor(op, slug), op).filter(({ name }) => !curated.includes(name));
+export function remainingOptionFields(
+  schema: InputSchema,
+  op: string,
+  slug: string,
+  curated: readonly string[],
+  mode?: string
+) {
+  const effective = mode ? effectiveToolSchema(op, schema, { to: mode }) : schema;
+  return resolveRows(effective, recipeFor(op, slug, mode), op).filter(({ name }) => !curated.includes(name));
 }
 
 export function collectGuidedOptions(schema: InputSchema, op: string, drafts: Record<string, Draft>) {

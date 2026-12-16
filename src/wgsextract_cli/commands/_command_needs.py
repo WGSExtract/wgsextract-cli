@@ -4,7 +4,7 @@ Each command's ``--help``, ``wgsextract help <command> --json`` and
 the published command reference show this. ``tools`` are the external tools every
 documented run needs; ``optional`` are those only some options or inputs use
 (an alternative caller or aligner, a VCF instead of a BAM, a download, or a
-faster tool used when installed). Names are those ``wgsextract deps check``
+faster tool used when installed). Names are those ``wgsextract tools check``
 reports on (core/tool_catalog.py), plus docker and ssh-keygen.
 
 tests/test_command_needs.py keeps the two in step with the code by following
@@ -81,32 +81,30 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
     {
         "help": CommandNeeds(INSTANT),
         "config": CommandNeeds(INSTANT),
+        # inspect
+        "inspect": _n(SECONDS, optional="bcftools htsfile samtools tabix"),
+        "inspect build": _n(SECONDS, *_SAM, optional="bcftools", scale=""),
         # info
-        "info": _n(SECONDS, *_SAM, optional="bcftools"),
-        "info calculate-coverage": _n(MINUTES, *_SAM, optional="bcftools"),
-        "info coverage-sample": _n(MINUTES, *_SAM, optional="bcftools"),
-        "info gene": _n(SECONDS, *_SAM, optional="bcftools tabix", scale=" for a gene"),
         "info chip": _n(SECONDS, optional="samtools", scale=" for a raw-data file"),
-        # deps
-        "deps check": _n(SECONDS, scale=""),
-        "deps list": _n(SECONDS, scale=""),
-        "deps ready": _n(SECONDS, scale=""),
-        "deps install": _n(DOWNLOAD, optional="java java17"),
-        "deps uninstall": _n(SECONDS, scale=""),
-        # example-genome
-        "example-genome list": _n(INSTANT),
-        "example-genome download": _n(DOWNLOAD),
-        # bam
-        "bam to-cram": _n(MINUTES, *_SAM, optional="bcftools"),
-        "bam to-bam": _n(HOURS, *_SAM, optional="bcftools sambamba"),
-        "bam unalign": _n(HOURS, *_SAM, optional="bcftools"),
-        "bam identify": _n(SECONDS, *_SAM, optional="bcftools", scale=""),
-        "bam to-ubam": _n(HOURS, *_SAM, optional="bcftools"),
-        # fastq
-        "fastq info": _n(SECONDS, scale=" for a sample's FASTQs"),
-        "fastq merge": _n(HOURS, "bgzip"),
-        # benchmark
-        "benchmark": _n(
+        # tools
+        "tools check": _n(SECONDS, scale=""),
+        "tools list": _n(SECONDS, scale=""),
+        "tools ready": _n(SECONDS, scale=""),
+        "tools needs": _n(SECONDS, optional="bcftools tabix", scale=""),
+        "tools install": _n(DOWNLOAD, optional="java java17"),
+        "tools remove": _n(SECONDS, scale=""),
+        "tools model clair3-onnx": _n(MINUTES, scale=""),
+        # dev
+        "dev fake-data": _n(
+            SECONDS,
+            "bcftools",
+            "bgzip",
+            "samtools",
+            "tabix",
+            optional="sambamba",
+            scale=_SMALL,
+        ),
+        "dev benchmark": _n(
             HOURS,
             optional="bcftools bgzip samtools tabix",
             scale=" for the full suite",
@@ -120,7 +118,6 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "microarray merge": _n(SECONDS, scale=" for 2-10 raw-data files"),
         "microarray liftover": _n(SECONDS, scale=" for one raw-data file"),
         # raw
-        "raw info": _n(SECONDS, scale=" (minutes with --detailed on whole genomes)"),
         "raw compare": _n(SECONDS, scale=" (minutes for two whole-genome .dfna files)"),
         "raw phase": _n(MINUTES, "bgzip", "samtools"),
         # lineage
@@ -230,12 +227,11 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
             MINUTES, "bcftools", "tabix", "vep-rs", optional="samtools vep"
         ),
         # vcf
-        "vcf info": _n(SECONDS, "bcftools", optional="htsfile samtools tabix"),
         "vcf index": _n(SECONDS, "bcftools"),
         "vcf unindex": _n(SECONDS),
         "vcf compress": _n(MINUTES, "bcftools", "bgzip", optional="tabix"),
         "vcf sort": _n(MINUTES, "bcftools", "tabix"),
-        "vcf gvcf-to-vcf": _n(MINUTES, "bcftools", "tabix"),
+        "vcf convert": _n(MINUTES, "bcftools", "tabix"),
         "vcf merge": _n(MINUTES, "bcftools", "tabix", optional="bgzip"),
         "vcf filter": _n(MINUTES, *_VCF, optional="bgzip samtools"),
         "vcf export": _n(MINUTES, "bcftools", optional="bgzip tabix"),
@@ -248,10 +244,10 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "cohort export-burden": _n(MINUTES, "bcftools"),
         "cohort summarize": _n(MINUTES, "bcftools"),
         # qc
+        "qc coverage": _n(MINUTES, *_SAM, optional="bcftools"),
         "qc fastp": _n(MINUTES, "fastp"),
         "qc fastqc": _n(HOURS, "fastqc", optional="bcftools multiqc"),
-        "qc multiqc": _n(SECONDS, "multiqc", optional="bcftools fastqc", scale=""),
-        "qc multiqc-metrics": _n(SECONDS, scale=""),
+        "qc multiqc": _n(SECONDS, optional="bcftools fastqc multiqc", scale=""),
         "qc vcf": _n(
             MINUTES,
             "bcftools",
@@ -260,29 +256,14 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "qc contamination": _n(
             MINUTES, "samtools", "verifybamid2", optional="bcftools"
         ),
-        "qc fake-data": _n(
-            SECONDS,
-            "bcftools",
-            "bgzip",
-            "samtools",
-            "tabix",
-            optional="sambamba",
-            scale=_SMALL,
-        ),
         # ref
-        "ref download": _n(DOWNLOAD),
+        "ref list": _n(SECONDS, scale=""),
+        "ref get": _n(DOWNLOAD, "bcftools", "bgzip", "htsfile", "samtools", "tabix"),
+        "ref remove": _n(SECONDS, scale=""),
         "ref index": _n(HOURS, *_SAM, optional="bwa bwa-mem2", scale=REFERENCE),
-        "ref count-ns": _n(MINUTES, scale=REFERENCE),
-        "ref dense-sa": _n(MINUTES, scale=REFERENCE),
-        "ref clair3-onnx": _n(MINUTES, scale=""),
-        "ref verify": _n(MINUTES, *_SAM, scale=REFERENCE),
-        "ref library": _n(
-            DOWNLOAD, "bcftools", "bgzip", "htsfile", "samtools", "tabix"
-        ),
+        "ref check": _n(MINUTES, *_SAM, scale=REFERENCE),
         "ref status": _n(SECONDS, optional="tabix", scale=""),
-        "ref needs": _n(SECONDS, optional="bcftools tabix", scale=""),
         "ref recheck": _n(SECONDS, scale=""),
-        "ref test-genome": _n(DOWNLOAD),
         "ref bootstrap": _n(DOWNLOAD),
         "ref aadr": _n(DOWNLOAD),
         "ref acmg-data": _n(DOWNLOAD, "bcftools", "bgzip", "fastvep", "tabix"),
@@ -331,46 +312,42 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "reads basecall": _n(
             HOURS, "dorado", "samtools", scale=" for a MinION flow cell on a GPU"
         ),
+        "reads convert": _n(HOURS, *_SAM, optional="bcftools sambamba"),
         "reads sort": _n(HOURS, *_SAM, optional="bcftools sambamba"),
         "reads unsort": _n(HOURS, *_SAM, optional="bcftools"),
         "reads index": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
         "reads unindex": _n(INSTANT, *_SAM),
-        "reads merge": _n(HOURS, *_SAM, optional="bcftools"),
+        "reads merge": _n(HOURS, optional="bcftools bgzip samtools"),
         "reads split": _n(HOURS, "bgzip"),
         "reads subset": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
         "reads extract": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
         "reads repair": _n(MINUTES, *_SAM, optional="bcftools"),
         "reads archive": _n(MINUTES),
         "reads restore": _n(MINUTES),
-        # pet-align
-        "pet-align": _n(
-            HOURS,
-            "bcftools",
-            "bwa",
-            "samtools",
-            optional="bwa-mem2 sambamba samblaster",
-        ),
         # vep
         # Minutes with vep-rs, the default; hours with Ensembl VEP.
         "vep download": _n(DOWNLOAD, "samtools", "vep-cache-builder", optional="tar"),
         "vep verify": _n(SECONDS, scale=""),
         "vep delete": _n(SECONDS, scale=""),
-        # analyze
-        "analyze comprehensive": _n(HOURS, *_CALL, optional="bgzip"),
-        "analyze batch-gen": _n(INSTANT),
-        # sample
-        "sample show": _n(INSTANT),
-        "sample set": _n(INSTANT),
-        "sample unset": _n(INSTANT),
-        # mygenomes
-        "mygenomes list": _n(INSTANT),
-        "mygenomes show": _n(INSTANT),
-        "mygenomes scan": _n(INSTANT),
-        "mygenomes import": _n(INSTANT),
-        "mygenomes add": _n(INSTANT),
-        "mygenomes remove": _n(INSTANT),
-        "mygenomes set": _n(INSTANT),
-        "mygenomes migrate": _n(INSTANT),
+        # workflow
+        "workflow run": _n(HOURS, *_CALL, optional="bgzip"),
+        "workflow batch": _n(INSTANT),
+        # library
+        "library list": _n(INSTANT),
+        "library show": _n(INSTANT),
+        "library scan": _n(INSTANT),
+        "library import": _n(INSTANT),
+        "library add": _n(INSTANT),
+        "library remove": _n(INSTANT),
+        "library set": _n(INSTANT),
+        "library migrate": _n(INSTANT),
+        "library facts": _n(INSTANT),
+        "library facts set": _n(INSTANT),
+        "library facts unset": _n(INSTANT),
+        "library facts detect-sex": _n(
+            SECONDS, optional="samtools bcftools", scale=" on an indexed file"
+        ),
+        "library examples": _n(DOWNLOAD),
         # sign
         "sign create": _n(
             MINUTES, optional="ssh-keygen", scale=" for genome-sized files"
@@ -384,11 +361,15 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         ),
         "methylation regions": _n(MINUTES, "samtools", optional="modkit"),
         # report
-        "report": _n(SECONDS, scale=" from existing results"),
+        "report make": _n(SECONDS, scale=" from existing results"),
+        "report diff": _n(INSTANT),
         # lookup
-        "lookup": _n(SECONDS, optional="bcftools", scale=" from existing results"),
-        # report-delta
-        "report-delta": _n(INSTANT),
+        "lookup variant": _n(
+            SECONDS, optional="bcftools", scale=" from existing results"
+        ),
+        "lookup gene": _n(
+            SECONDS, *_SAM, optional="bcftools tabix", scale=" for a gene"
+        ),
         # report-issue
         "report-issue": _n(SECONDS, scale=""),
         # serve

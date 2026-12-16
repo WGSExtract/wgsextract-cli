@@ -1,4 +1,5 @@
 import { formatNumber, message } from "../locale.ts";
+import type { SexEvidence } from "../sample-sex.ts";
 
 export interface CoverageChromosome {
   name: string;
@@ -18,6 +19,7 @@ export interface CoverageSummary {
   mapped_pct?: number;
   read_length?: number;
   paired?: boolean;
+  sex_evidence?: SexEvidence;
   chromosomes: CoverageChromosome[];
 }
 
@@ -33,7 +35,7 @@ export interface CoverageOutcome {
 }
 
 export function isCoverageOp(op: string) {
-  return op === "info/calculate-coverage" || op === "info/coverage-sample";
+  return op === "qc/coverage";
 }
 
 export function validDepth(depth: number | null | undefined): depth is number {

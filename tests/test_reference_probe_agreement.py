@@ -18,8 +18,10 @@ import os
 import random
 import shutil
 import stat
+import subprocess
 import sys
-from collections.abc import Iterable, Iterator
+import threading
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,12 +30,17 @@ from typing import Any
 
 import pytest
 
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.htslib_helpers import needs_tools, sam_to_bam
+from tests.prepared_data import cacheable_tool
+from tests.session_probe_cache import install_session_probe_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api._params import with_config_defaults
 from wgsextract_cli.commands._extract_helpers import base_args
-from wgsextract_cli.core import config, runtime
+from wgsextract_cli.core import config, process_registry, runtime
 from wgsextract_cli.core import paths as core_paths
 from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.paths import is_cloud_offline_path
 from wgsextract_cli.core.ref_library.assets import (
@@ -50,12 +57,127 @@ from wgsextract_cli.core.variant_files import calculate_bam_md5, is_vcf_path
 from wgsextract_cli.core.vcf_repair import probe_vcf_header
 from wgsextract_cli.core.y_lineage_gate import resolve_y_lineage_reference
 from wgsextract_cli.server.job_paths import online_only_input_entries
-from wgsextract_cli.server.operations import operations
+from wgsextract_cli.server.operation_specs import spec_operations as operations
 from wgsextract_cli.server.path_guard import PathGuard, params_from_json
 from wgsextract_cli.server.reference_probe import (
     local_reference,
     y_mt_reference,
 )
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+_PYSAM_HEADER_LOCK = threading.Lock()
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+def _install_fast_samtools_header(monkeypatch: pytest.MonkeyPatch) -> Any | None:
+    """Serve exact ``samtools view -H <bam>`` queries in-process via pysam."""
+    if _pysam is None:
+        return None
+    configured = get_tool_path("samtools")
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        samtools_expected = Path(configured).resolve()
+    except OSError:
+        return None
+    prev_spawn = process_registry.ProcessRegistry.spawn
+
+    def _spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        if len(cmd) == 4 and isinstance(cmd[0], str):
+            exe = cmd[0]
+            sub, flag, target_arg = cmd[1], cmd[2], cmd[3]
+            cwd = kwargs.get("cwd")
+            stdin = kwargs.get("stdin")
+            env = kwargs.get("env")
+            same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+            compatible_stdin = stdin in (None, subprocess.DEVNULL)
+            if (
+                same_cwd
+                and compatible_stdin
+                and isinstance(env, Mapping)
+                and isinstance(env.get("PATH"), str)
+                and sub == "view"
+                and flag == "-H"
+                and isinstance(target_arg, (str, os.PathLike))
+            ):
+                path_env = env["PATH"]
+                target = str(target_arg)
+                if target and not target.startswith("-") and target.endswith(".bam"):
+                    try:
+                        candidate = (
+                            shutil.which(exe, path=path_env)
+                            if os.sep not in exe and "/" not in exe
+                            else exe
+                        )
+                        matches = bool(
+                            candidate and Path(candidate).resolve() == samtools_expected
+                        )
+                    except OSError:
+                        matches = False
+                    if matches:
+                        try:
+                            with _PYSAM_HEADER_LOCK:
+                                with _pysam.AlignmentFile(target, "rb") as af:
+                                    header_text = str(af.header)
+                        except Exception:
+                            header_text = None
+                        if header_text is not None:
+                            cmd_list = [str(part) for part in cmd]
+                            text = bool(kwargs.get("text") or kwargs.get("encoding"))
+                            stdout_target = kwargs.get("stdout")
+                            stderr_target = kwargs.get("stderr")
+                            if stderr_target == subprocess.STDOUT:
+                                stderr_target = None
+                            out_stream, out_data = _deliver_stream(
+                                stdout_target,
+                                header_text,
+                                text=text,
+                                fallback_stream=None,
+                            )
+                            err_stream, err_data = _deliver_stream(
+                                stderr_target,
+                                "",
+                                text=text,
+                                fallback_stream=None,
+                            )
+                            return _CompletedProcess(
+                                cmd_list,
+                                0,
+                                out_stream,
+                                err_stream,
+                                stdout_data=out_data,
+                                stderr_data=err_data,
+                            )
+        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+    return _spawn
+
+
+@pytest.fixture(autouse=True)
+def _fast_probe_queries(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    hook = _install_fast_samtools_header(monkeypatch)
+    install_session_probe_cache(
+        monkeypatch,
+        tmp_path_factory,
+        trusted_spawns=(hook,) if hook is not None else (),
+    )
+
 
 # A seed takes about 26 ms on a Linux workstation and 1.7x that on CI Linux.
 # CI's Windows and macOS runners take 2-5x CI Linux's time for samtools tests
@@ -356,7 +478,11 @@ def _admission_problems(
     if not touched:
         return []
     op = operations()[operation]
-    values = {"input": str(sample), **({"ref": str(ref)} if ref else {})}
+    values = {
+        "input": str(sample),
+        **({"to": "cram"} if operation == "reads/convert" else {}),
+        **({"ref": str(ref)} if ref else {}),
+    }
     params = with_config_defaults(params_from_json(op, values))
     with _preflight_bounds(layout.forbidden, listing=False):
         admission = online_only_input_entries(
@@ -406,7 +532,7 @@ def _seed_problems(
     guard = PathGuard([root])
     with _preflight_bounds(layout.forbidden):
         generic = local_reference(ref, bam, header, guard, operation="call/all")
-        base = local_reference(ref, bam, header, guard, operation="bam/to-cram")
+        base = local_reference(ref, bam, header, guard, operation="reads/convert")
         y_mt = y_mt_reference(ref, header, guard, cram=True)
         cram = y_mt.cram_source(header)
     # The worker: a command's ReferenceLibrary, and base_args()'s -T FASTA
@@ -441,7 +567,7 @@ def _seed_problems(
         y_mt_source, y_mt_error = None, str(error)
     problems = [
         *_shared_problems(layout, generic, worker),
-        *_admission_problems(layout, root, bam, ref, "bam/to-cram", (worker, source)),
+        *_admission_problems(layout, root, bam, ref, "reads/convert", (worker, source)),
     ]
     if layout.ref_mode == "unconfigured" and source:
         problems.append(f"base_args() used the default library: {source}")
@@ -495,7 +621,14 @@ def _samples(tmp_path: Path) -> dict[str, tuple[Path, str]]:
             *(f"@SQ\tSN:{n}\tLN:{ln}\tM5:{m5 * 32}" for n, ln in contigs.items()),
             *([override] if override else []),
         ]
-        bam = Path(sam_to_bam(lines, tmp_path / f"{name}.bam"))
+        bam_path = tmp_path / f"{name}.bam"
+        if _pysam is not None:
+            header = _pysam.AlignmentHeader.from_text("\n".join(lines) + "\n")
+            with _pysam.AlignmentFile(str(bam_path), "wb", header=header):
+                pass
+            bam = bam_path
+        else:
+            bam = Path(sam_to_bam(lines, bam_path))
         samples[name] = (bam, get_bam_header(bam))
     for name, (_, contigs, records) in _VCFS.items():
         vcf = tmp_path / f"{name}.vcf"

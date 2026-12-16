@@ -7,14 +7,10 @@ from os import fspath
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._specs.bam import (
-    BamIdentifyParams,
-    BamToBamParams,
-    BamToCramParams,
-    BamUnalignParams,
-    _InputParams,
-)
+from wgsextract_cli.api._specs.bam import _InputParams
+from wgsextract_cli.api._specs.inspect import InspectBuildParams
 from wgsextract_cli.api._specs.reads import (
+    ReadsConvertParams,
     ReadsIndexParams,
     ReadsMergeParams,
     ReadsSortParams,
@@ -36,6 +32,7 @@ from wgsextract_cli.core.alignment.samtools_commands import (
     SamtoolsSortLimitError,
     _use_sambamba,
     alignment_index,
+    get_sam_sort_cmd,
     indexed_output,
     regular_files_bytes,
     sort_memory,
@@ -70,7 +67,6 @@ from wgsextract_cli.core.temp_directory import (
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
-    get_sam_sort_cmd,
     popen,
     run_command,
     run_pipeline,
@@ -101,7 +97,7 @@ from ._extract_helpers import (
 )
 
 
-def _require_input(params: _InputParams) -> str:
+def _require_input(params: _InputParams | InspectBuildParams) -> str:
     input_path = fspath(params.input)
     verify_paths_exist({"--input": input_path})
     return input_path
@@ -168,12 +164,13 @@ def _preflight_sort_space(
 
 
 def _setup(
-    params: ReadsSortParams | BamToCramParams | BamToBamParams | BamUnalignParams,
+    params: ReadsSortParams | ReadsConvertParams,
     *,
     sort: bool = False,
 ) -> tuple[str, BaseArgs, str | None]:
     """The input, its resources and reference, and the region or gene's
     coordinates."""
+    assert params.input is not None
     verify_dependencies(["samtools"])
     log_dependency_info(["samtools"])
     base = base_args(
@@ -184,7 +181,8 @@ def _setup(
         memory=getattr(params, "memory", None),
         region=params.region,
         stage="sort" if sort else "compression",
-        budget_memory=sort or isinstance(params, BamUnalignParams),
+        budget_memory=sort
+        or (isinstance(params, ReadsConvertParams) and params.to == "fastq"),
     )
     region = region_or_gene(params.region, params.gene, params.input, base.ref)
     if region and not is_region_file(region):
@@ -198,7 +196,7 @@ def _setup(
     return fspath(params.input), base, region
 
 
-def run_identify(params: BamIdentifyParams) -> None:
+def run_identify(params: InspectBuildParams) -> None:
     verify_dependencies(["samtools"])
     log_dependency_info(["samtools"])
     input_path = _require_input(params)
@@ -469,7 +467,7 @@ def run_unsort(params: ReadsUnsortParams) -> None:
         ) as tempdir,
     ):
         # contract: -N is Picard/GATK queryname order (strcmp), the order of
-        # uBAMs (bam to-ubam) and what GATK's tools check for.
+        # uBAMs (reads convert --to ubam) and what GATK's tools check for.
         sort_cmd = [
             "samtools",
             "sort",
@@ -543,11 +541,12 @@ def validate_crai_order(crai_path: Path) -> None:
         raise WGSExtractError(f"Invalid CRAM index {crai_path}: {exc}") from exc
 
 
-def run_to_cram(params: BamToCramParams) -> None:
+def run_to_cram(params: ReadsConvertParams) -> None:
     from wgsextract_cli.core.execution_context import current
 
     input_path, base, region = _setup(params)
     threads, _, outdir, cram_opt, resolved_ref = base
+    cram_version = params.cram_version or "3.0"
 
     preflight_resources(
         lambda: estimate_resources(
@@ -571,7 +570,7 @@ def run_to_cram(params: BamToCramParams) -> None:
         LOG_MESSAGES["converting_file"].format(input=input_path, output=out_file)
     )
     encoder = samtools_cram_executable(
-        params.mimalloc, version=params.cram_version, reference=resolved_ref
+        params.mimalloc, version=cram_version, reference=resolved_ref
     )
     preserve_tags = (
         ["--output-fmt-option", "store_md=1", "--output-fmt-option", "store_nm=1"]
@@ -588,7 +587,7 @@ def run_to_cram(params: BamToCramParams) -> None:
                     "-Ch",
                     "--write-index",
                     "--output-fmt-option",
-                    f"version={params.cram_version}",
+                    f"version={cram_version}",
                     *preserve_tags,
                     *cram_opt,
                     "-@",
@@ -608,7 +607,7 @@ def run_to_cram(params: BamToCramParams) -> None:
     current_result().add_metrics(**record_alignment_output(out_file, "alignment"))
 
 
-def run_to_bam(params: BamToBamParams) -> None:
+def run_to_bam(params: ReadsConvertParams) -> None:
     input_path, base, region = _setup(params)
     threads, _, outdir, cram_opt, resolved_ref = base
 
@@ -662,7 +661,7 @@ def run_to_bam(params: BamToBamParams) -> None:
     current_result().add_metrics(**record_alignment_output(out_file, "alignment"))
 
 
-def run_unalign(params: BamUnalignParams) -> None:
+def run_unalign(params: ReadsConvertParams) -> None:
     input_path, base, region = _setup(params)
     threads, memory, outdir, cram_opt, resolved_ref = base
     assert memory is not None
@@ -678,15 +677,19 @@ def run_unalign(params: BamUnalignParams) -> None:
             "read_groups_mixed",
             f"{input_path} has {len(read_groups)} read groups "
             f"({', '.join(read_groups)}); the FASTQs mix them. Use "
-            "'wgsextract bam to-ubam' to keep each read's group.",
+            "'wgsextract reads convert --to ubam' to keep each read's group.",
             read_groups=len(read_groups),
         )
 
     logging.info(LOG_MESSAGES["unaligning_reads"])
     stem = input_stem(input_path)
     fastqs = {
-        "fastq_r1": named_output_path(params.r1 or f"{stem}_R1.fastq.gz", outdir),
-        "fastq_r2": named_output_path(params.r2 or f"{stem}_R2.fastq.gz", outdir),
+        "fastq_r1": named_output_path(
+            fspath(params.r1) if params.r1 else f"{stem}_R1.fastq.gz", outdir
+        ),
+        "fastq_r2": named_output_path(
+            fspath(params.r2) if params.r2 else f"{stem}_R2.fastq.gz", outdir
+        ),
     }
     if params.se:
         fastqs["fastq_single"] = named_output_path(params.se, outdir)
@@ -718,6 +721,19 @@ def run_unalign(params: BamUnalignParams) -> None:
     current_result().add_metrics(read_groups=len(read_groups))
 
 
+def run_convert(params: ReadsConvertParams) -> None:
+    if params.to == "cram":
+        run_to_cram(params)
+    elif params.to == "bam":
+        run_to_bam(params)
+    elif params.to == "fastq":
+        run_unalign(params)
+    else:
+        from ._bam_ubam import run_to_ubam
+
+        run_to_ubam(params)
+
+
 def _read_groups(header: str) -> dict[str, str]:
     """@RG lines keyed by ID."""
     return {
@@ -728,12 +744,10 @@ def _read_groups(header: str) -> dict[str, str]:
     }
 
 
+cmd_convert = cli_handler(ReadsConvertParams, run_convert)
 cmd_sort = cli_handler(ReadsSortParams, run_sort)
 cmd_index = cli_handler(ReadsIndexParams, run_index)
 cmd_unindex = cli_handler(ReadsUnindexParams, run_unindex)
 cmd_unsort = cli_handler(ReadsUnsortParams, run_unsort)
-cmd_tocram = cli_handler(BamToCramParams, run_to_cram)
-cmd_tobam = cli_handler(BamToBamParams, run_to_bam)
-cmd_unalign = cli_handler(BamUnalignParams, run_unalign)
-cmd_identify = cli_handler(BamIdentifyParams, run_identify)
+cmd_build = cli_handler(InspectBuildParams, run_identify)
 cmd_merge = cli_handler(ReadsMergeParams, run_merge)

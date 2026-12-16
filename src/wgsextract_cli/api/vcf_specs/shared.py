@@ -30,13 +30,10 @@ def reference_evidence_param(gvcf: str, cost: str) -> Any:
     """``--reference-evidence``: every caller's opt-in gVCF (#863)."""
     return param(
         None,
-        help=f"Also write reference evidence: a gVCF, {gvcf} (+ .tbi), beside "
-        f"the unchanged variant VCF (gvcf; costs {cost}), or not (none). "
-        "Default: config reference_evidence, else none.",
-        doc=f"gvcf also writes {gvcf} and its index (output roles "
-        "reference_evidence, reference_evidence_index); the variant VCF is "
-        "unchanged. None uses config reference_evidence, else none. See "
-        "docs/reference-evidence.md.",
+        help=f"Write gVCF reference evidence ({gvcf} + .tbi, costs {cost}) "
+        "or none (default: config reference_evidence).",
+        doc=f"gvcf writes {gvcf} + index alongside unchanged VCF "
+        "(default: config reference_evidence; docs/reference-evidence.md).",
         choices=REFERENCE_EVIDENCE_MODES,
         config_key="reference_evidence",
     )
@@ -51,7 +48,7 @@ def _vcf_input_param(help: str = _OVERRIDE_HELP) -> Any:
         None,
         help=help,
         path="file",
-        doc="Overrides input. CLI fallback: config default_input_vcf.",
+        doc="VCF input (overrides input; CLI default: default_input_vcf).",
     )
 
 

@@ -1,17 +1,24 @@
-"""reads merge and bam to-ubam on tiny synthetic BAMs."""
+"""reads merge and reads convert --to ubam on tiny synthetic BAMs."""
+
+from __future__ import annotations
 
 import argparse
+import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from tests._vcf_cli_helpers import install_cached_build_parser
 from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import needs_tools, write_fasta
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
-from wgsextract_cli.commands._bam_ubam import cmd_to_ubam, read_group_from_name
-from wgsextract_cli.commands.bam import cmd_merge
+from wgsextract_cli.commands._bam_ubam import read_group_from_name
+from wgsextract_cli.commands.bam import cmd_convert, cmd_merge
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 needs_samtools = needs_tools("samtools")
@@ -21,10 +28,25 @@ _RG = "@RG\tID:L1\tSM:S\tPL:ILLUMINA\n"
 _SEQ, _QUAL = "ACGTACGTAC", "IIIIIJJJJJ"
 
 
-def _samtools(*args: str, stdin: str | None = None) -> str:
+@pytest.fixture(autouse=True)
+def _fast_bam_merge_ubam(
+    monkeypatch: pytest.MonkeyPatch, reuse_tool_versions: None
+) -> None:
+    del reuse_tool_versions
+    install_cached_build_parser(monkeypatch)
+
+
+def _pysam() -> Any:
+    try:
+        import pysam
+    except ImportError:
+        return None
+    return pysam
+
+
+def _samtools(*args: str) -> str:
     return subprocess.run(
         [get_tool_path("samtools"), *args],
-        input=stdin,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -35,10 +57,120 @@ def _samtools(*args: str, stdin: str | None = None) -> str:
 def _bam(path: Path, records: list[str], sq: str = _SQ, rg: str = _RG) -> str:
     """Write a coordinate-sorted BAM from SAM records (``{rg}`` -> RG tag)."""
     tag = "\tRG:Z:L1" if rg else ""
-    body = "".join(r.format(rg=tag) + "\n" for r in records)
-    sam = "@HD\tVN:1.6\tSO:coordinate\n" + sq + rg + body
-    _samtools("view", "-b", "-o", str(path), "-", stdin=sam)
+    header_text = "@HD\tVN:1.6\tSO:coordinate\n" + sq + rg
+    formatted = [r.format(rg=tag) for r in records]
+    pysam = _pysam()
+    if pysam is not None:
+        hdr = pysam.AlignmentHeader.from_text(header_text)
+        with pysam.AlignmentFile(str(path), "wb", header=hdr) as out:
+            for line in formatted:
+                out.write(pysam.AlignedSegment.fromstring(line, hdr))
+        return str(path)
+    body = "".join(line + "\n" for line in formatted)
+    subprocess.run(
+        [get_tool_path("samtools"), "view", "-b", "-o", str(path), "-"],
+        input=(header_text + body).encode("utf-8"),
+        capture_output=True,
+        check=True,
+    )
     return str(path)
+
+
+def _bam_header(path: str | Path) -> str:
+    pysam = _pysam()
+    if pysam is not None:
+        with pysam.AlignmentFile(str(path), "rb", check_sq=False) as inp:
+            return str(inp.header)
+    return _samtools("view", "-H", str(path))
+
+
+def _bam_records(path: str | Path, region: str | None = None) -> list[list[str]]:
+    pysam = _pysam()
+    if pysam is not None:
+        with pysam.AlignmentFile(str(path), "rb", check_sq=region is not None) as inp:
+            iterator = (
+                inp.fetch(region=region)
+                if region is not None
+                else inp.fetch(until_eof=True)
+            )
+            return [rec.to_string().split("\t") for rec in iterator]
+    args = ["view", str(path)]
+    if region is not None:
+        args.append(region)
+    return [line.split("\t") for line in _samtools(*args).splitlines()]
+
+
+def _bam_count(path: str | Path, region: str | None = None) -> int:
+    pysam = _pysam()
+    if pysam is not None:
+        with pysam.AlignmentFile(str(path), "rb", check_sq=region is not None) as inp:
+            iterator = (
+                inp.fetch(region=region)
+                if region is not None
+                else inp.fetch(until_eof=True)
+            )
+            return sum(1 for _ in iterator)
+    args = ["view", "-c", str(path)]
+    if region is not None:
+        args.append(region)
+    return int(_samtools(*args).strip())
+
+
+def _bam_idxstats(path: str | Path) -> dict[str, str]:
+    pysam = _pysam()
+    if pysam is not None:
+        with pysam.AlignmentFile(str(path), "rb") as inp:
+            return {
+                stat.contig: str(stat.mapped) for stat in inp.get_index_statistics()
+            }
+    return {
+        chrom: mapped
+        for chrom, _, mapped, _ in (
+            line.split("\t") for line in _samtools("idxstats", str(path)).splitlines()
+        )
+    }
+
+
+def _bam_index(
+    path: str | Path, dest: str | Path | None = None, *, csi: bool = False
+) -> None:
+    args: list[str] = []
+    if csi:
+        args.append("-c")
+    elif dest is not None:
+        args.append("-b")
+    args.append(str(path))
+    if dest is not None:
+        args.append(str(dest))
+    pysam = _pysam()
+    if pysam is not None:
+        pysam.index(*args)
+        return
+    _samtools("index", *args)
+
+
+@pytest.fixture(scope="module")
+def _bam_templates(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
+    cache_root = shared_basetemp_cache(tmp_path_factory, "bam-merge-ubam")
+    cache_root.mkdir(parents=True, exist_ok=True)
+    ready = cache_root / ".ready"
+    if not ready.is_file():
+        with build_lock(str(cache_root / ".build.lock")):
+            if not ready.is_file():
+                a_bam = _bam(cache_root / "a.bam", _pair("r1", "chr1", 100))
+                _bam_index(a_bam)
+                _bam(cache_root / "b.bam", _pair("r2", "chr2", 100))
+                ubam_work = cache_root / "ubam_work"
+                ubam_work.mkdir(exist_ok=True)
+                cmd_convert(_ubam_args(ubam_work, input=a_bam))
+                shutil.copy2(
+                    ubam_work / "out" / "a_unaligned.bam",
+                    cache_root / "s_unaligned.bam",
+                )
+                ready.write_text("ok\n", encoding="utf-8")
+    return cache_root
 
 
 def _pair(name: str, chrom: str, pos: int) -> list[str]:
@@ -66,6 +198,7 @@ def test_read_group_from_name(qname, expected):
 
 def _ubam_args(tmp_path: Path, **kw) -> argparse.Namespace:
     args = argparse.Namespace(
+        to="ubam",
         input=None,
         r1=None,
         r2=None,
@@ -87,13 +220,13 @@ def test_to_ubam_strips_alignment_and_name_sorts(tmp_path):
     reads = _pair("r2", "chr1", 100) + _pair("r1", "chr2", 100)
     reads.insert(1, reads[0].replace("\t99\t", "\t2147\t"))  # supplementary
     bam = _bam(tmp_path / "s.bam", reads)
-    cmd_to_ubam(_ubam_args(tmp_path, input=bam))
+    cmd_convert(_ubam_args(tmp_path, input=bam))
 
     out = str(tmp_path / "out" / "s_unaligned.bam")
-    header = _samtools("view", "-H", out)
+    header = _bam_header(out)
     assert "SO:queryname" in header and "@SQ" not in header
     assert "@RG\tID:L1\tSM:S\tPL:ILLUMINA" in header
-    records = [line.split("\t") for line in _samtools("view", out).splitlines()]
+    records = _bam_records(out)
     assert [(r[0], r[1]) for r in records] == [
         ("r1", "77"),
         ("r1", "141"),
@@ -113,42 +246,43 @@ def test_to_ubam_adds_read_group_to_fastq(tmp_path):
     r2.write_text(f"@{name} 2:N:0:ACGT\n{_SEQ}\n+\n{_QUAL}\n", encoding="utf-8")
     # --r1 overrides a configured default input (not given on the command line).
     configured = str(tmp_path / "configured.bam")
-    cmd_to_ubam(
+    cmd_convert(
         _ubam_args(
             tmp_path, r1=str(r1), r2=str(r2), sample="NA1", input=configured,
-            _explicit_dests={"r1", "r2", "sample"},
+            _explicit_dests={"to", "r1", "r2", "sample"},
         )
     )  # fmt: skip
 
     out = str(tmp_path / "out" / "x_unaligned.bam")
     assert (
         "@RG\tID:HABCDEFXX.2\tSM:NA1\tLB:lib1\tPU:HABCDEFXX.2\tPL:ILLUMINA"
-        in _samtools("view", "-H", out)
+        in _bam_header(out)
     )
-    records = _samtools("view", out).splitlines()
-    assert [r.split("\t")[1] for r in records] == ["77", "141"]
-    assert all("BC:Z:ACGT" in r and "RG:Z:HABCDEFXX.2" in r for r in records)
+    records = _bam_records(out)
+    assert [r[1] for r in records] == ["77", "141"]
+    assert all("BC:Z:ACGT" in r[11:] and "RG:Z:HABCDEFXX.2" in r[11:] for r in records)
 
 
 @needs_samtools
 @pytest.mark.parametrize(
-    ("group", "command", "why"),
+    ("argv", "why"),
     [
-        ("reads", "sort", "no coordinates to sort by"),
-        ("reads", "index", "no coordinates to index"),
-        ("reads", "unsort", "read-name order already"),
-        ("bam", "to-ubam", "already"),
+        (("reads", "sort"), "no coordinates to sort by"),
+        (("reads", "index"), "no coordinates to index"),
+        (("reads", "unsort"), "read-name order already"),
+        (("reads", "convert", "--to", "ubam"), "already"),
     ],
 )
 def test_unaligned_bam_is_refused_where_only_an_aligned_one_makes_sense(
-    tmp_path, group, command, why
+    tmp_path, argv, why, _bam_templates
 ):
-    bam = _bam(tmp_path / "s.bam", _pair("r1", "chr1", 100))
-    cmd_to_ubam(_ubam_args(tmp_path, input=bam))
-    ubam = tmp_path / "out" / "s_unaligned.bam"
+    ubam_dir = tmp_path / "out"
+    ubam_dir.mkdir()
+    ubam = ubam_dir / "s_unaligned.bam"
+    shutil.copy2(_bam_templates / "s_unaligned.bam", ubam)
     out = tmp_path / "o"
     with pytest.raises(UsageError, match=rf"unaligned BAM \(uBAM\).*{why}"):
-        run_wgsextract(group, command, "--input", str(ubam), "--outdir", str(out))
+        run_wgsextract(*argv, "--input", str(ubam), "--outdir", str(out))
     assert not out.exists() or not any(out.iterdir())
     assert not Path(f"{ubam}.bai").exists()
 
@@ -180,8 +314,8 @@ def test_merge_combines_identical_read_groups(tmp_path):
 
     out = tmp_path / "out" / "merged.bam"
     assert (tmp_path / "out" / "merged.bam.bai").exists()
-    assert _samtools("view", "-H", str(out)).count("@RG") == 1
-    records = [line.split("\t") for line in _samtools("view", str(out)).splitlines()]
+    assert _bam_header(out).count("@RG") == 1
+    records = _bam_records(out)
     assert [(r[0], r[2], r[3]) for r in records] == [
         ("r1", "chr1", "100"),
         ("r2", "chr1", "120"),
@@ -204,13 +338,17 @@ def test_merge_combines_identical_read_groups(tmp_path):
     ],
 )
 def test_merge_1896_refuses_links_to_input_or_index(
-    tmp_path: Path, name: str, source: str, symlink: bool
+    tmp_path: Path, name: str, source: str, symlink: bool, _bam_templates: Path
 ) -> None:
-    a = _bam(
-        tmp_path / ("a" if source == "a.bai" else "a.bam"), _pair("r1", "chr1", 100)
+    a_path = tmp_path / ("a" if source == "a.bai" else "a.bam")
+    b_path = tmp_path / "b.bam"
+    shutil.copy2(_bam_templates / "a.bam", a_path)
+    shutil.copy2(
+        _bam_templates / "a.bam.bai",
+        tmp_path / ("a.bai" if source == "a.bai" else "a.bam.bai"),
     )
-    b = _bam(tmp_path / "b.bam", _pair("r2", "chr2", 100))
-    _samtools("index", a)
+    shutil.copy2(_bam_templates / "b.bam", b_path)
+    a, b = str(a_path), str(b_path)
     original = tmp_path / source
     before = original.read_bytes()
     out = tmp_path / "out"
@@ -241,23 +379,15 @@ def test_merge_1896_replaces_stale_index_generation(tmp_path: Path) -> None:
     out = tmp_path / "out" / "merged.bam"
     stale = (out.with_suffix(".csi"), Path(f"{out}.csi"), out.with_suffix(".bai"))
     for path in stale:
-        _samtools("index", "-c" if path.suffix == ".csi" else "-b", str(out), str(path))
+        _bam_index(out, path, csi=path.suffix == ".csi")
 
     _bam(Path(b), _pair("r3", "chr2", 100))
     cmd_merge(args)
 
     assert not any(path.exists() for path in stale)
-    counts = {
-        chrom: mapped
-        for chrom, _, mapped, _ in (
-            line.split("\t") for line in _samtools("idxstats", str(out)).splitlines()
-        )
-    }
+    counts = _bam_idxstats(out)
     assert counts["chr1"] == counts["chr2"] == "2"
-    assert [
-        line.split("\t")[0]
-        for line in _samtools("view", str(out), "chr2:90-160").splitlines()
-    ] == ["r3", "r3"]
+    assert [r[0] for r in _bam_records(out, "chr2:90-160")] == ["r3", "r3"]
 
 
 @needs_samtools
@@ -271,7 +401,7 @@ def test_merge_1896_failed_publication_preserves_previous_generation(
     out = tmp_path / "out" / "merged.bam"
     bai = Path(f"{out}.bai")
     csi = Path(f"{out}.csi")
-    _samtools("index", "-c", str(out), str(csi))
+    _bam_index(out, csi, csi=True)
     before = [path.read_bytes() for path in (out, bai, csi)]
     replace = Path.replace
     blocked = False
@@ -294,33 +424,37 @@ def test_merge_1896_failed_publication_preserves_previous_generation(
 
 @needs_samtools
 @pytest.mark.parametrize(
-    ("group", "command", "alias"),
+    ("argv", "alias"),
     [
-        ("reads", "sort", "s_sorted.csi"),
-        ("bam", "to-ubam", "s_unaligned.bam"),
-        ("reads", "index", "s.bam.bai"),
+        (("reads", "sort"), "s_sorted.csi"),
+        (("reads", "convert", "--to", "ubam"), "s_unaligned.bam"),
+        (("reads", "index"), "s.bam.bai"),
     ],
 )
 def test_alignment_writers_1896_refuse_input_aliases(
-    tmp_path: Path, group: str, command: str, alias: str
+    tmp_path: Path, argv: tuple[str, ...], alias: str, _bam_templates: Path
 ) -> None:
     bam = tmp_path / "s.bam"
-    _bam(bam, _pair("r1", "chr1", 100))
+    shutil.copy2(_bam_templates / "a.bam", bam)
     before = bam.read_bytes()
     out = tmp_path / alias
     out.hardlink_to(bam)
 
-    opts = ["--outdir", str(tmp_path)] if command != "index" else []
+    opts = ["--outdir", str(tmp_path)] if argv[1] != "index" else []
     with pytest.raises(WGSExtractError, match="overwrite.*input"):
-        run_wgsextract(group, command, "--input", str(bam), *opts)
+        run_wgsextract(*argv, "--input", str(bam), *opts)
 
     assert out.samefile(bam)
     assert bam.read_bytes() == before
 
 
 @needs_samtools
-def test_sort_1896_refuses_bed_aliased_to_output_index(tmp_path: Path) -> None:
-    bam = _bam(tmp_path / "s.bam", _pair("r1", "chr1", 100))
+def test_sort_1896_refuses_bed_aliased_to_output_index(
+    tmp_path: Path, _bam_templates: Path
+) -> None:
+    bam_path = tmp_path / "s.bam"
+    shutil.copy2(_bam_templates / "a.bam", bam_path)
+    bam = str(bam_path)
     bed = tmp_path / "selection.bed"
     bed.write_text("chr1\t90\t160\n", encoding="utf-8")
     index = tmp_path / "s_sorted.bam.bai"
@@ -345,24 +479,30 @@ def test_sort_1896_refuses_bed_aliased_to_output_index(tmp_path: Path) -> None:
 
 @needs_samtools
 @pytest.mark.parametrize("name", ["s.bam", "s"])
-def test_index_1896_replaces_stale_preferred_csi(tmp_path: Path, name: str) -> None:
+def test_index_1896_replaces_stale_preferred_csi(
+    tmp_path: Path, name: str, _bam_templates: Path
+) -> None:
     source = tmp_path / name
-    _bam(source, _pair("r1", "chr1", 100))
+    shutil.copy2(_bam_templates / "a.bam", source)
     stale = source.with_suffix(".csi")
-    _samtools("index", "-c", str(source), str(stale))
-    _bam(source, _pair("r2", "chr2", 100))
+    _bam_index(source, stale, csi=True)
+    shutil.copy2(_bam_templates / "b.bam", source)
 
     run_wgsextract("reads", "index", "--input", str(source))
 
     assert not stale.exists()
-    assert _samtools("view", "-c", str(source), "chr2:90-160").strip() == "2"
+    assert _bam_count(source, "chr2:90-160") == 2
 
 
 @needs_samtools
 @pytest.mark.parametrize("name", ["sample", "sample.alignment"])
-def test_index_1896_names_crai_from_cram_content(tmp_path: Path, name: str) -> None:
+def test_index_1896_names_crai_from_cram_content(
+    tmp_path: Path, name: str, _bam_templates: Path
+) -> None:
     ref = write_fasta(tmp_path / "ref.fa", {"chr1": "A" * 1000, "chr2": "A" * 1000})
-    bam = _bam(tmp_path / "reads.bam", _pair("r1", "chr1", 100))
+    bam_path = tmp_path / "reads.bam"
+    shutil.copy2(_bam_templates / "a.bam", bam_path)
+    bam = str(bam_path)
     cram = tmp_path / name
     _samtools("view", "-C", "-T", str(ref), "-o", str(cram), bam)
 
@@ -376,23 +516,27 @@ def test_index_1896_names_crai_from_cram_content(tmp_path: Path, name: str) -> N
 
 
 @needs_samtools
-def test_unindex_1896_removes_short_index_for_neutral_suffix(tmp_path: Path) -> None:
-    source = _bam(tmp_path / "s.alignment", _pair("r1", "chr1", 100))
+def test_unindex_1896_removes_short_index_for_neutral_suffix(
+    tmp_path: Path, _bam_templates: Path
+) -> None:
+    source_path = tmp_path / "s.alignment"
+    shutil.copy2(_bam_templates / "a.bam", source_path)
+    source = str(source_path)
     index = tmp_path / "s.bai"
-    _samtools("index", source, str(index))
+    shutil.copy2(_bam_templates / "a.bam.bai", index)
 
     run_wgsextract("reads", "unindex", "--input", source)
 
     assert not index.exists()
-    assert _samtools("view", "-c", source).strip() == "2"
+    assert _bam_count(source) == 2
 
 
 @needs_samtools
 def test_realign_1896_refuses_input_alias_before_creating_a_journal(
-    tmp_path: Path,
+    tmp_path: Path, _bam_templates: Path
 ) -> None:
     source = tmp_path / "s.bam"
-    _bam(source, _pair("r1", "chr1", 100))
+    shutil.copy2(_bam_templates / "a.bam", source)
     out = tmp_path / "out"
     out.mkdir()
     alias = out / "s_aligned.bam.bai"

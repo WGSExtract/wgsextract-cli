@@ -1,4 +1,4 @@
-"""``wgsextract ref needs -- COMMAND...``: the reference data and optional
+"""``wgsextract tools needs -- COMMAND...``: the reference data and optional
 tools a command line needs that aren't installed, and how to install them."""
 
 import argparse
@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 
+from wgsextract_cli.api._specs.tools import ToolsNeedsParams
 from wgsextract_cli.commands._readiness_tools import command_tools
 from wgsextract_cli.core import sample_workspace
 from wgsextract_cli.core.managed_binaries import license_required
@@ -68,7 +69,7 @@ def check_command(argv: list[str]) -> list[MissingReference]:
 
 
 def _missing_tool(tool: str, args: argparse.Namespace) -> MissingReference:
-    """A missing optional tool, installed by ``deps install`` when it can be;
+    """A missing optional tool, installed by ``tools install`` when it can be;
     otherwise the user installs it. A tool whose licence must be accepted is
     never installed for the user here (the Tools page asks first)."""
     automatic = installable(tool) and not license_required(tool)
@@ -77,7 +78,7 @@ def _missing_tool(tool: str, args: argparse.Namespace) -> MissingReference:
         kind="tool",
         name=tool,
         reason=str(getattr(args, "_command", "")),
-        install_arguments=["deps", "install", tool] if automatic else None,
+        install_arguments=["tools", "install", tool] if automatic else None,
     )
 
 
@@ -116,18 +117,19 @@ def parse_command_line(
     return args
 
 
-def cmd_ref_needs(args: argparse.Namespace) -> None:
-    argv = list(args.command_line or [])
+def run_needs(params: ToolsNeedsParams) -> None:
+    """``tools needs``: report missing reference data and optional tools."""
+    argv = list(params.command_line)
     if argv[:1] == ["--"]:
         argv = argv[1:]
     if not argv:
         raise UsageError(
-            "Give the command to check after --, e.g. ref needs -- info --input X.cram"
+            "Give the command to check after --, e.g. tools needs -- inspect --input X.cram"
         )
     missing = check_command(argv)
     report = {"missing": [m.as_dict() for m in missing]}
     current_result().set_details(report)
-    if args.report_json:
+    if params.report_json:
         human_output(json.dumps(report))
         return
     if not missing:

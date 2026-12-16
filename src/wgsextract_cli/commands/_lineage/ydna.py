@@ -7,13 +7,17 @@ from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.lineage import LineageYParams
-from wgsextract_cli.core.alignment.metadata import get_vcf_build
+from wgsextract_cli.core.alignment.metadata import (
+    get_bam_header,
+    get_vcf_build,
+    vcf_detection_header,
+)
 from wgsextract_cli.core.builds import (
-    build_from_chr1_length,
+    build_from_contig_lengths,
     build_from_path,
-    is_hg37_build,
-    is_hg38_build,
-    is_t2t_build,
+    contig_build_conflict,
+    detect_build,
+    resolve_build,
 )
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import (
@@ -24,9 +28,11 @@ from wgsextract_cli.core.genotype_qc import CHR_Y, warn_low_depth
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.raw.reader import DiploidFastaReader, is_dfasta_path
 from wgsextract_cli.core.ref_library.assets import input_stem, read_fai_lengths
-from wgsextract_cli.core.results import current_result, human_output, warn
+from wgsextract_cli.core.ref_library.models import sequence_lengths
+from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.utils import (
     MissingDependencyError,
+    UsageError,
     WGSExtractError,
     run_command,
 )
@@ -111,20 +117,7 @@ def extract_vcf_chromosome(
     return chrom
 
 
-def _yleaf_build(build: str | None) -> str:
-    if build and is_hg38_build(build):
-        return "hg38"
-    if build and is_hg37_build(build):
-        return "hg19"
-    if build and is_t2t_build(build):
-        return "t2t"
-    warn(
-        "build_unsupported",
-        f"Build {build} not supported by Yleaf, defaulting to hg38",
-        build=build,
-        used="hg38",
-    )
-    return "hg38"
+_YLEAF_BUILDS = ("hg19", "hg38", "t2t")
 
 
 def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> None:
@@ -196,15 +189,53 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
 
     if not is_dfasta:
         lib.verify_fasta()
-    dfasta_build: str | None = None
     if is_dfasta:
         with DiploidFastaReader(input_file) as reader:
             dfasta_build = reader.build
-    build = (
-        params.build or (get_vcf_build(input_file) if is_vcf else None) or dfasta_build
-    )
-    if not build:
-        build = lib.build
+            dfasta_lengths = reader.known_contig_lengths or None
+        yleaf_build = resolve_build(
+            params.build,
+            dfasta_lengths,
+            metadata_build=dfasta_build,
+            allowed=_YLEAF_BUILDS,
+            source=Path(input_file).name,
+            require=True,
+        )
+    elif is_vcf:
+        vcf_header = vcf_detection_header(input_file)
+        vcf_lengths = sequence_lengths(vcf_header)
+        vcf_meta = (
+            None
+            if detect_build(vcf_lengths, header=vcf_header) is not None
+            else get_vcf_build(
+                input_file,
+                header=vcf_header,
+                ref_lib_dir=lib.root,
+                require_ref_competitor=True,
+            )
+        )
+        yleaf_build = resolve_build(
+            params.build,
+            vcf_lengths,
+            header=vcf_header,
+            metadata_build=vcf_meta,
+            allowed=_YLEAF_BUILDS,
+            source=Path(input_file).name,
+            require=True,
+        )
+    else:
+        aln_header = get_bam_header(input_file, lib.fasta)
+        aln_lengths = sequence_lengths(aln_header)
+        yleaf_build = resolve_build(
+            params.build,
+            aln_lengths,
+            signature=getattr(lib, "md5", None),
+            header=aln_header,
+            allowed=_YLEAF_BUILDS,
+            source=Path(input_file).name,
+            require=True,
+        )
+    assert yleaf_build is not None
     if not is_vcf and not is_dfasta:
         warn_low_depth(
             input_file,
@@ -213,20 +244,27 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
             ref=lib.fasta,
             min_depth=params.qc_min_depth,
         )
-    yleaf_build = _yleaf_build(build)
     needs_reference = (is_vcf and not params.no_ref_inference) or input_lower.endswith(
         ".cram"
     )
-    if needs_reference and lib.fasta:
-        reference_build = build_from_chr1_length(
-            read_fai_lengths(lib.fasta)
-        ) or build_from_path(Path(lib.fasta).name)
-        if reference_build and reference_build != yleaf_build:
-            raise WGSExtractError(
-                f"The selected reference FASTA is {reference_build}, but the "
-                f"Yleaf marker build is {yleaf_build}. Pass a matching --ref "
-                "FASTA, or use --no-ref-inference for a targeted VCF panel."
+    if lib.fasta:
+        fai_lengths = read_fai_lengths(lib.fasta)
+        if conflict := contig_build_conflict(fai_lengths):
+            raise UsageError(
+                f"The selected reference FASTA {Path(lib.fasta).name} has "
+                f"inconsistent contig lengths (chr1 indicates {conflict[0]}, "
+                f"chrY indicates {conflict[1]}). Pass a consistent --ref FASTA."
             )
+        if needs_reference:
+            reference_build = build_from_contig_lengths(
+                fai_lengths, allowed=_YLEAF_BUILDS
+            ) or build_from_path(Path(lib.fasta).name)
+            if reference_build and reference_build != yleaf_build:
+                raise WGSExtractError(
+                    f"The selected reference FASTA is {reference_build}, but the "
+                    f"Yleaf marker build is {yleaf_build}. Pass a matching --ref "
+                    "FASTA, or use --no-ref-inference for a targeted VCF panel."
+                )
 
     tree: str | YleafTree = tree_ids[0]
     extra_trees: list[str] = [] if params.tree_file else tree_ids[1:]

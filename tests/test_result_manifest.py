@@ -19,7 +19,7 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from tests import fast_htslib_queries
-from tests.fakes.in_process_cli import _CompletedProcess
+from tests.fakes._subprocess_shim import _CompletedProcess
 from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
 from tests.lineage_test_helpers import run_cli_in_process
 from tests.prepared_data import cacheable_tool
@@ -449,7 +449,7 @@ def test_result_file_keeps_human_output_and_writes_the_document(tmp_path, capsys
 def test_cli_result_file_records_a_missing_tool(tmp_path):
     result_file = tmp_path / "result.json"
     rc, stdout, stderr = run_cli_in_process(
-        ["deps", "check", "--tool", "wgse-no-such-tool"]
+        ["tools", "check", "--tool", "wgse-no-such-tool"]
         + ["--result-file", str(result_file)]
     )
     assert rc == 3, stderr
@@ -464,15 +464,15 @@ def test_every_subcommand_gets_its_full_command_name():
     args = parser.parse_args(["call", "small", "--json"])
     assert args._command == "call small" and args.json is True
     assert parser.parse_args(["info", "chip", "--list"])._command == "info chip"
-    assert parser.parse_args(["info"])._command == "info"
+    assert parser.parse_args(["inspect"])._command == "inspect"
 
 
 def test_cli_usage_error_exits_2_with_a_manifest_on_stdout():
-    rc, stdout, stderr = run_cli_in_process(["info", "--json"])
+    rc, stdout, stderr = run_cli_in_process(["inspect", "--json"])
     assert rc == 2, stderr
     document = json.loads(stdout)
     assert_valid(document)
-    assert document["command"] == "info" and document["error"]["kind"] == "usage"
+    assert document["command"] == "inspect" and document["error"]["kind"] == "usage"
 
 
 def test_cli_extract_writes_a_valid_manifest(tmp_path, _manifest_sample):
@@ -524,7 +524,7 @@ def test_cli_region_output_pairs_keep_both_manifests(tmp_path, pair, _manifest_s
 
 def test_urls_and_secret_options_are_redacted_from_argv_and_params(tmp_path, capsys):
     url = "https://user:pass@example.org/ref.fa.gz?token=s3cret#frag"
-    argv = ["ref", "download", "--url", url, f"--mirror={url}", "--api-key", "k3y"]
+    argv = ["ref", "get", "--url", url, f"--mirror={url}", "--api-key", "k3y"]
 
     def command(args):
         results.warn("slow_mirror", f"Slow mirror {url}")
@@ -547,7 +547,7 @@ def test_urls_and_secret_options_are_redacted_from_argv_and_params(tmp_path, cap
     clean = "https://example.org/ref.fa.gz"
     assert provenance["argv"] == [
         "ref",
-        "download",
+        "get",
         "--url",
         clean,
         f"--mirror={clean}",
@@ -840,9 +840,9 @@ def test_cli_conflicting_align_options_exit_2(tmp_path, argv, _stub_inputs):
     [
         ["reads", "merge", "{bam}"],
         ["reads", "merge", "{bam}", "{bam}"],
-        ["bam", "to-ubam", "--r2", "{bam}"],
-        ["benchmark", "--coverage", "0"],
-        ["qc", "fake-data", "--legacy-bam", "--full-size"],
+        ["reads", "convert", "--to", "ubam", "--r2", "{bam}"],
+        ["dev", "benchmark", "--coverage", "0"],
+        ["dev", "fake-data", "--legacy-bam", "--full-size"],
     ],
     ids=["merge-one", "merge-duplicate", "ubam-r2-alone", "coverage-0", "legacy"],
 )
@@ -861,7 +861,7 @@ def test_cli_option_conflicts_in_other_commands_exit_2(tmp_path, argv):
 
 def test_cli_deps_check_for_a_missing_tool_exits_3():
     rc, stdout, _ = run_cli_in_process(
-        ["deps", "check", "--tool", "wgse-no-such-tool", "--json"]
+        ["tools", "check", "--tool", "wgse-no-such-tool", "--json"]
     )
     document = json.loads(stdout)
     assert_valid(document)
@@ -942,7 +942,7 @@ def _record_count(path: str, ref: Path) -> int:
     "argv",
     [
         ["reads", "sort", "--input", "{a}"],
-        ["bam", "to-cram", "--input", "{a}"],
+        ["reads", "convert", "--to", "cram", "--input", "{a}"],
         ["reads", "unsort", "--input", "{a}"],
         ["reads", "merge", "{a}", "{b}", "--output", "merged.bam"],
     ],
@@ -1138,7 +1138,7 @@ def test_analyze_carries_each_steps_manifest_outputs_and_warnings(
 
     step_dir = tmp_path / "qc"
     args = AnalyzeJob(ref=str(_manifest_sample.ref), threads=1)
-    result = results.CommandResult("analyze comprehensive")
+    result = results.CommandResult("workflow run")
     with results.collecting(result):
         run_cli_subcommand(
             ["qc", "vcf", "--vcf-input", str(_manifest_sample.vcf)]
@@ -1165,10 +1165,10 @@ def test_analyze_steps_show_their_output_and_keep_their_results(
     bam = _small_bams.a
     out = tmp_path / "out"
     args = AnalyzeJob(threads=1)
-    result = results.CommandResult("analyze comprehensive")
+    result = results.CommandResult("workflow run")
     with results.collecting(result):
         run_cli_subcommand(
-            ["info", "--detailed", "--input", str(bam), "--outdir", str(out)], args
+            ["inspect", "--detailed", "--input", str(bam), "--outdir", str(out)], args
         )
         run_cli_subcommand(
             ["qc", "vcf", "--vcf-input", str(_manifest_sample.vcf)]
@@ -1180,7 +1180,7 @@ def test_analyze_steps_show_their_output_and_keep_their_results(
     # info writes no manifest, yet its warnings, with their details, survive.
     assert not list(out.glob("info*.manifest.json"))
     (low,) = (w for w in result.warnings if w.code == "low_coverage")
-    assert low.details["step"] == "info"
+    assert low.details["step"] == "inspect"
     assert len(low.details) > 1  # depth and threshold survive, not just the step
     roles = {o.role: o for o in result.outputs}
     assert roles["vcf_stats"].path == str(out / "fake.vcf.gz.vcfstats.txt")

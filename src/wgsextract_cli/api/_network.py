@@ -9,9 +9,8 @@ from ._params import Params, param
 class DownloadParams(Params):
     download: bool | None = param(
         None,
-        help="Allow missing public reference/model downloads; no sample files or "
-        "genotypes are uploaded. Hosts and request data: docs/privacy.md. "
-        "Default: config allow_reference_downloads, else off.",
+        help="Allow public reference/model downloads (no sample data uploaded; "
+        "docs/privacy.md). Default: allow_reference_downloads or off.",
         action="boolean_optional",
         config_key="allow_reference_downloads",
         writes=True,

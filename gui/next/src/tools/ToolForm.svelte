@@ -1,8 +1,18 @@
 <script lang="ts">
   import { formText } from "./form-text.ts";
-  import { message as uiText } from "../locale.ts";
+  import type { LibrarySourceChoice } from "../components/library-source-picker.ts";
+  import UseTypeNotice from "../components/UseTypeNotice.svelte";
+  import { desktopLocation } from "../desktop-location.ts";
+  import { useTaskSourceNavigation } from "../library-catalog-context.ts";
+  import { activeLocale, message as uiText } from "../locale.ts";
+  import {
+    disallowedForDrafts,
+    disallowedForOperation,
+    effectiveToolDrafts,
+    restrictionHeadline,
+  } from "../use-type.ts";
   import { onMount, tick, untrack } from "svelte";
-  import { MediaQuery } from "svelte/reactivity";
+  import { MediaQuery, SvelteSet } from "svelte/reactivity";
   import { ChevronRight } from "@lucide/svelte";
   import ToolInstructions from "./ToolInstructions.svelte";
   import ToolActionSummary from "./ToolActionSummary.svelte";
@@ -23,10 +33,10 @@
     type Description,
   } from "./api.ts";
   import { yDnaEligibility } from "../sample-sex.ts";
-  import { libraryChoices, offlineRefHref, primaryInputs, repairDraft, sourcePath } from "./context.ts";
+  import { libraryChoices, offlineRefHref, primaryInputs, repairDraft, sourceFormats, sourcePath } from "./context.ts";
   import { estimateSummary } from "./estimates.ts";
-  import type { Library } from "../library.ts";
-  import { fieldType, type Draft, type Params } from "./schema.ts";
+  import type { GenomeFile, Library, Person } from "../library.ts";
+  import { effectiveToolSchema, fieldType, type Draft, type Params } from "./schema.ts";
   import {
     initialRecipeDrafts,
     readExtractPreset,
@@ -70,6 +80,7 @@
     type ToolValidationContext,
   } from "./form-validation.ts";
   import * as toolSubmission from "./form-submission.ts";
+  import { applyInferredProperties, inferredToolProperties } from "./source-properties.ts";
 
   let {
     op,
@@ -122,6 +133,9 @@
   let sourceToggle = $state<HTMLButtonElement>();
   let initialized = false;
   let multiInitialized = false;
+  const taskNav = useTaskSourceNavigation();
+  const manualFields = new SvelteSet<string>();
+  const autoFilledFields = new SvelteSet<string>();
   let multiSelected = $state<PickedSource[]>([]);
   let linkedMissing = $state(false);
   let linkedReviewReason = $state<LinkedReviewReason>();
@@ -142,20 +156,26 @@
     enabled: untrack(() => op === "microarray"),
     onResourceUpdate: handleResourceUpdate,
   });
-  const recipe = $derived(recipeFor(op, slug));
+  const recipe = $derived(recipeFor(op, slug, drafts));
   const moreOptions = $derived(moreLabel ?? recipe?.more ?? formText.moreOptions);
   const mode = $derived(operation && recipeMode(op, operation.params));
   const modeValue = $derived(selectedMode || (mode && activeMode(mode.options, drafts)));
   const multi = $derived(
-    (operation && (op !== "qc/vcf" || drafts.engine === "variantqc") && sourceRule(op, operation.params)) || undefined
+    (operation &&
+      (op !== "qc/vcf" || drafts.engine === "variantqc") &&
+      (op !== "reads/merge" || slug !== "merge-fastq") &&
+      sourceRule(op, operation.params)) ||
+      undefined
   );
   const familyOption = $derived(op === "ancestry/relate" && operation?.params.properties.pedigree_records);
   const requirePair = $derived(op === "ancestry/relate" && operation?.params.properties.require_pair);
   const family = $derived(libraryPedigree(library?.people ?? [], multiSelected));
-  const inactive = $derived(inactiveFields(op, drafts));
+  const inactive = $derived(inactiveFields(op, drafts, slug));
   const hiddenFields = $derived(
     new Set([
       ...(op === "reads/extract" && readExtractPreset(slug) ? ["region", "literal_region", "gene"] : []),
+      ...(op === "qc/coverage" && (slug === "coverage-sample" || slug === "coverage") ? ["quick"] : []),
+      ...(op === "ref/check" && slug === "reference-n-counts" ? ["count_ns"] : []),
       ...(multi ? [multi.field, ...(multi.primary ? [multi.primary, "input"] : [])] : []),
       ...(familyOption ? ["pedigree_records", ...(useLibraryPed ? ["ped"] : [])] : []),
       ...(requirePair ? ["require_pair"] : []),
@@ -167,9 +187,10 @@
       operation?.params.properties.dry_run &&
       fieldType(operation.params.properties.dry_run) === "boolean"
   );
+  const effectiveParams = $derived(operation ? effectiveToolSchema(op, operation.params, drafts) : undefined);
   const rows = $derived(
-    operation
-      ? resolveRows(operation.params, recipe, op).filter(
+    effectiveParams
+      ? resolveRows(effectiveParams, recipe, op).filter(
           ({ name }) => !hiddenFields.has(name) && (name !== "dry_run" || !dryRunAvailable)
         )
       : []
@@ -178,8 +199,8 @@
   const busy = $derived(phase !== "idle" || Boolean(pending) || pendingDownloads > 0);
   const inputsLocked = $derived(busy || Boolean(job));
   const primary = $derived(
-    operation
-      ? primaryInputs(op, operation.params).filter(
+    effectiveParams
+      ? primaryInputs(op, effectiveParams, slug).filter(
           ({ name }) => !hiddenFields.has(name) && (op !== "vcf/trio" || name === "proband")
         )
       : []
@@ -188,14 +209,24 @@
   const isSource = (name: string) => primary.some((f) => f.name === name) || (op === "reads/align" && name === "r2");
   const sourceRows = $derived(trio.length ? [] : rows.filter(({ name }) => isSource(name)));
   const sourceFields = $derived(new Set([...sourceRows, ...trio].map(({ name }) => name)));
+  const singlePrimaryField = $derived.by(() => {
+    const only = primary.length === 1 ? primary[0] : undefined;
+    return only && fieldType(only.schema) !== "array" ? only.name : undefined;
+  });
   const mate = $derived(op === "reads/align" ? sourceRows.find(({ name }) => name === "r2") : undefined);
-  const choices = $derived(toolLibraryChoices(library, person, primary, op));
+  const choices = $derived(toolLibraryChoices(library, person, primary, op, slug));
   const sources = $derived(selectedToolSources(choices, drafts));
   const [source] = $derived(sources);
   const multipleSources = $derived(sources.filter((entry) => entry.array));
   const selectedPerson = $derived(library?.people.find(({ id }) => id === person));
   const launch = $derived(toolStarter(op, person, file, library?.people, multiSelected));
-  const action = $derived(recipe?.action ?? formText.start);
+  const action = $derived(
+    op === "ref/index" && drafts.dense_sa === true
+      ? uiText("next.jobs.task.refDenseSa")
+      : op === "ref/check" && drafts.count_ns !== true && slug !== "reference-n-counts"
+        ? uiText("next.jobs.task.refVerify")
+        : (recipe?.action ?? formText.start)
+  );
   const region = $derived(toolRegionState(rows, recipe, drafts, selectedRegion, chromosomeDraft));
   const { regionChooser, regionGene, panelScope, allowWhole, regionMode, regionValue } = $derived(region);
   const sharedTrio = $derived(
@@ -240,6 +271,7 @@
   const extraMate = $derived(paired && typeof drafts.r2 === "string" ? drafts.r2.split(/[/\\]/).at(-1) : "");
   const checkContext = $derived(operation && toolCheckContext(operation));
   const validation = $derived(checkContext && prepareToolCheck(checkContext));
+  const isDestructive = $derived(needsDestructiveConfirmation(operation, false, validation?.params));
   const plan = $derived(toolSubmission.activeToolPlan(submission));
   const retainsCombinedKit = $derived(
     op === "microarray" && retentionRequestKey === JSON.stringify(pending ? pendingParams : validation?.params)
@@ -257,11 +289,24 @@
     })
   );
   const onlineOnly = $derived(toolSubmission.onlineOnlyState(submission, onlineOnlyFiles, confirmedOnline));
+  const { useType } = desktopLocation();
+  const currentUseType = $derived(useType());
+  const opRestrictions = $derived(disallowedForOperation(op, currentUseType, activeLocale()));
+  const draftRestrictions = $derived(
+    disallowedForDrafts(
+      op,
+      effectiveToolDrafts(operation?.params, checkContext ? activeToolDrafts(checkContext) : drafts),
+      currentUseType,
+      activeLocale()
+    )
+  );
+  const firstRestriction = $derived(opRestrictions[0] ?? Object.values(draftRestrictions)[0]);
+  const useTypeBlocked = $derived(firstRestriction ? restrictionHeadline(firstRestriction) : undefined);
   const ySource = $derived(
     libraryChoices(library, null).find(({ file }) => sourcePath(file) === validation?.params.input)
   );
   const eligibility = $derived(yDnaEligibility(op, ySource?.file, drafts.force === true));
-  const blocked = $derived(eligibility.blocked);
+  const blocked = $derived(useTypeBlocked ?? eligibility.blocked);
   const blockingDiagnostic = $derived(plan?.diagnostics.find(({ severity }) => severity === "error"));
   const pendingProblems = $derived(
     pending
@@ -292,6 +337,17 @@
         initialRecipeDrafts(op, slug, selector),
         repairDraft(op, repair, operation.params)
       );
+      const preserved = taskNav?.consumeManualDrafts(op, slug);
+      if (preserved) {
+        for (const [name, value] of Object.entries(preserved.drafts)) {
+          if (!Object.hasOwn(operation.params.properties, name)) continue;
+          drafts[name] = value;
+          manualFields.add(name);
+        }
+        if (preserved.mode && recipeMode(op, operation.params)?.options.some((opt) => opt.value === preserved.mode)) {
+          selectedMode = preserved.mode;
+        }
+      }
     } catch (error) {
       if (!controller.signal.aborted)
         loadError = error instanceof ApiError ? error.message : formText.couldNotLoadThisTool;
@@ -346,6 +402,100 @@
     invalidateCheck();
   });
 
+  $effect(() => {
+    if (!taskNav || !operation) return;
+    const formats = primaryInputs(op, effectiveParams ?? operation.params, slug).flatMap((field) =>
+      sourceFormats(op, field.name, slug)
+    );
+    taskNav.setPrimaryFormats(formats);
+    return () => taskNav.setPrimaryFormats(undefined);
+  });
+
+  $effect(() => {
+    if (!taskNav) return;
+    taskNav.registerManualDrafts(() => {
+      const saved: Record<string, Draft> = {};
+      for (const name of manualFields) {
+        if (sourceFields.has(name) || ["sample", "proband_sample", "mother_sample", "father_sample"].includes(name))
+          continue;
+        const draft = Object.hasOwn(drafts, name) ? drafts[name] : undefined;
+        if (draft !== undefined) saved[name] = draft;
+      }
+      const modeChoice = selectedMode || undefined;
+      return Object.keys(saved).length > 0 || modeChoice ? { op, slug, drafts: saved, mode: modeChoice } : undefined;
+    });
+    return () => taskNav.registerManualDrafts(undefined);
+  });
+
+  $effect(() => {
+    if (!taskNav) return;
+    taskNav.registerSameRoutePick((choice) => {
+      if (singlePrimaryField && drafts[singlePrimaryField] !== choice.path) update(singlePrimaryField, choice.path);
+    });
+    return () => taskNav.registerSameRoutePick(undefined);
+  });
+
+  $effect(() => {
+    if (!operation) return;
+    const currentLibrary = library;
+    if (multi) {
+      const first = multiSelected[0];
+      untrack(() => syncSourceProperties(first?.path, first?.file, first?.person, currentLibrary));
+      return;
+    }
+    const primaryPath = primary
+      .map(({ name }) => drafts[name])
+      .filter((value): value is string => typeof value === "string")
+      .flatMap((value) => value.split(/\r?\n/).map((line) => line.trim()))
+      .find(Boolean);
+    if (primaryPath) untrack(() => syncSourceProperties(primaryPath, undefined, undefined, currentLibrary));
+  });
+
+  function choosePrimaryLibrarySource(choice: LibrarySourceChoice) {
+    if (taskNav) {
+      taskNav.selectSource(choice);
+      return;
+    }
+    if (singlePrimaryField) update(singlePrimaryField, choice.path);
+  }
+
+  function firstPathFromDraft(value: Draft): string | undefined {
+    if (typeof value !== "string") return undefined;
+    return value
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean);
+  }
+
+  function syncSourceProperties(
+    path?: string,
+    file?: GenomeFile,
+    personObj?: Person,
+    activeLibrary: Library | undefined = library
+  ) {
+    if (!operation) return;
+    const inferred =
+      path || file
+        ? inferredToolProperties({
+            op,
+            schema: operation.params,
+            library: activeLibrary,
+            file,
+            person: personObj,
+            path,
+            rows,
+          })
+        : {};
+    const changed = applyInferredProperties({
+      inferred,
+      drafts,
+      errors,
+      autoFilled: autoFilledFields,
+      manualFields,
+    });
+    if (changed.length > 0) invalidateCheck(false);
+  }
+
   function chooseMulti(next: PickedSource[]) {
     multiInitialized = true;
     multiSelected = next;
@@ -353,6 +503,7 @@
     linkedMissing = false;
     syncSourcesUrl(next);
     if (multi) delete errors[multi.field];
+    syncSourceProperties(next[0]?.path, next[0]?.file, next[0]?.person);
     invalidateCheck(true);
   }
 
@@ -376,6 +527,10 @@
   }
 
   function update(name: string, value: Draft, edited = true) {
+    if (edited) {
+      manualFields.add(name);
+      autoFilledFields.delete(name);
+    }
     if (edited && sourceFields.has(name)) linkedReviewReason = undefined;
     const notice = applyToolDraftUpdate({
       op,
@@ -388,6 +543,9 @@
       modeOptions: mode?.options,
       rows,
     });
+    if (primary.some((field) => field.name === name)) {
+      syncSourceProperties(firstPathFromDraft(value));
+    }
     if (notice !== undefined) inputNotice = notice;
     invalidateCheck(edited);
   }
@@ -485,6 +643,17 @@
       sourcePerson: source?.person,
     };
   }
+
+  $effect(() => {
+    if (!useTypeBlocked) return;
+    untrack(() => {
+      if (checked || plan || checking) {
+        cancelCheck();
+        lastCheckedKey = undefined;
+        submission = toolSubmission.clearCheckedState(submission);
+      }
+    });
+  });
 
   $effect(() => {
     const candidate = validation;
@@ -634,7 +803,7 @@
       onlineNotices?.confirmOrRun(() => void run(dryRun, confirmed));
       return;
     }
-    if (!confirmed && needsDestructiveConfirmation(operation, dryRun)) {
+    if (!confirmed && needsDestructiveConfirmation(operation, dryRun, checked)) {
       confirmPending = { params: { ...checked }, removalTargets: submission.plan?.removal_targets };
       return;
     }
@@ -695,11 +864,14 @@
   <FieldControl
     {field}
     {op}
+    {slug}
     value={drafts[field.name]}
     {retainsCombinedKit}
+    restriction={draftRestrictions[field.name]}
     error={errors[field.name]}
     disabled={inputsLocked}
     update={(value: Draft) => update(field.name, value)}
+    onChooseLibrary={field.name === singlePrimaryField ? choosePrimaryLibrarySource : undefined}
   />
 {/snippet}
 
@@ -710,6 +882,9 @@
   <p role="status">{formText.loadingToolOptions}</p>
 {:else}
   <ToolInstructions {slug} {recipe} />
+  {#if opRestrictions.length}
+    <UseTypeNotice restrictions={opRestrictions} />
+  {/if}
   {#if dryRunJob}{#key dryRunJob}<JobReceipt id={dryRunJob} {op} api={jobsApi} dryRun />{/key}{/if}
   <form onsubmit={preflight} novalidate>
     {#if sourceRows.length}
@@ -837,7 +1012,7 @@
     {#if op === "microarray" && source?.file.coverage}
       <p class="source-note">{uiText("next.coverage.markerCaveat")}</p>
     {/if}
-    {#if operation.destructive}<p class="notice tool-caveat">
+    {#if isDestructive}<p class="notice tool-caveat">
         {formText.someOptionsCanRemoveExistingFiles}
       </p>{/if}
     {#if readiness}
@@ -845,6 +1020,7 @@
     {/if}
     <CompatibilityStrip
       {operation}
+      {slug}
       roles={trio.map(({ name }) => name)}
       file={source?.file}
       revision={job}
@@ -896,7 +1072,7 @@
     <div bind:this={preflightPanel} tabindex="-1">
       <ToolPreflightNotices
         bind:this={onlineNotices}
-        {blocked}
+        blocked={eligibility.blocked}
         warning={eligibility.warning}
         {plan}
         yPerson={ySource?.person}
@@ -982,7 +1158,7 @@
               class="ui-button"
               data-kind="primary"
               type="button"
-              aria-haspopup={operation.destructive ? "dialog" : undefined}
+              aria-haspopup={isDestructive ? "dialog" : undefined}
               disabled={!checked || busy || checking || !!blocked || Boolean(incomplete)}
               onclick={() => run()}
             >

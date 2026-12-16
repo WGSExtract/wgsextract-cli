@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import sys
 from contextlib import suppress
@@ -18,15 +19,24 @@ from uuid import uuid4
 import pytest
 
 from tests.cli_helpers import run_cli
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.home_isolation import state_directory_setting
 from tests.http_server import serving
+from tests.prepared_data import cacheable_tool
+from tests.session_probe_cache import install_session_probe_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.api.annotate import AnnotateRegulatoryParams
 from wgsextract_cli.api.ref import RefRegulatoryParams
 from wgsextract_cli.commands.annotate import regulatory
 from wgsextract_cli.core import regulatory_data, regulatory_overlap
-from wgsextract_cli.core.file_lock import exclusive_lock
+from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock, exclusive_lock
+from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.utils import popen, run_command
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 BED = (
     b"chr1\t9\t11\tEH38D2\tEH38E2\tPLS\n"
@@ -56,9 +66,73 @@ def _vcf(directory: Path, header: str = "##contig=<ID=1,length=248956422>\n") ->
     return path
 
 
+@pytest.fixture(autouse=True)
+def _fast_regulatory_probes(
+    reuse_tool_versions: None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    install_session_probe_cache(monkeypatch, tmp_path_factory)
+
+
+def _cached_imported_library(tmp_path_factory: pytest.TempPathFactory) -> Path | None:
+    tool_stamps: list[str] = []
+    for name in ("bgzip", "tabix"):
+        configured = get_tool_path(name)
+        if not configured or not cacheable_tool(configured):
+            return None
+        try:
+            resolved = Path(configured).resolve()
+        except OSError:
+            return None
+        tool_stamps.append(f"{name}={resolved}:{file_stamp(resolved)}")
+    key_material = "\n".join(
+        [
+            hashlib.sha256(BED).hexdigest(),
+            *tool_stamps,
+        ]
+    ).encode("utf-8")
+    digest = hashlib.sha256(key_material).hexdigest()[:16]
+    cache_root = shared_basetemp_cache(tmp_path_factory, "regulatory-imported")
+    entry = cache_root / digest
+    ready = entry / ".ready"
+    library = entry / "library"
+    if ready.is_file() and library.is_dir():
+        return library
+    cache_root.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(entry) + ".lock"):
+        if ready.is_file() and library.is_dir():
+            return library
+        if entry.exists():
+            shutil.rmtree(entry)
+        entry.mkdir(parents=True)
+        try:
+            bed = entry / "screen.bed.gz"
+            bed.write_bytes(gzip.compress(BED))
+            result = api.ref.regulatory(
+                RefRegulatoryParams(ref=library, bed=bed, network="off")
+            )
+            assert result.details
+            track = result.details["regulatory_source"]
+            assert isinstance(track, dict) and track["origin"] == "local-import"
+            ready.touch()
+        except BaseException:
+            shutil.rmtree(entry, ignore_errors=True)
+            raise
+    return library
+
+
 @pytest.fixture
-def imported(tmp_path: Path) -> Path:
+def imported(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
     library = tmp_path / "library"
+    cached = _cached_imported_library(tmp_path_factory)
+    if cached is not None:
+        shutil.copytree(cached, library, copy_function=shutil.copy2)
+        track = regulatory_data.provenance(
+            regulatory_data.path(str(library)), verify=True
+        )
+        assert isinstance(track, dict) and track["origin"] == "local-import"
+        return library
     bed = tmp_path / "screen.bed.gz"
     bed.write_bytes(gzip.compress(BED))
     result = api.ref.regulatory(
@@ -80,7 +154,7 @@ def test_1722_screen_bgzip_honours_cli_override_and_config(tmp_path: Path) -> No
     tables = []
     for expected, flags in [(2, []), (1, ["--threads", "1"])]:
         library = tmp_path / f"library-{expected}"
-        rc, stdout, err = run_cli(
+        rc, stdout, err = run_cli_in_process(
             [
                 "--config",
                 str(config),
@@ -204,7 +278,7 @@ def test_1624_screen_tracks_only_changed_allele_bases(
         if chain
         else ["regulatory"]
     )
-    rc, _, err = run_cli(
+    rc, _, err = run_cli_in_process(
         [
             "--network",
             "off",
@@ -313,10 +387,10 @@ def test_1624_missing_screen_requires_download_and_is_reused_offline(
         )
         with pytest.raises(api.CommandFailed, match=r"SCREEN.*--download"):
             api.annotate.regulatory(params)
-        rc, stdout, err = run_cli(
+        rc, stdout, err = run_cli_in_process(
             [
                 "--json",
-                "ref",
+                "tools",
                 "needs",
                 "--",
                 "annotate",
@@ -474,3 +548,18 @@ def test_1663_refuses_to_replace_input_through_symlinked_outdir(
             )
         )
     assert vcf.read_bytes() == original
+
+
+def test_2606_resolver_discovers_screen_installed_with_patched_pins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ReferenceLibrary.regulatory_file uses the same live regulatory_data pins."""
+    from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
+
+    library = tmp_path / "library"
+    with serving(BED) as source:
+        monkeypatch.setattr(regulatory_data, "URL", source.url)
+        monkeypatch.setattr(regulatory_data, "SHA256", hashlib.sha256(BED).hexdigest())
+        api.ref.regulatory(RefRegulatoryParams(ref=library, download=True))
+        discovered = ReferenceLibrary(str(library)).regulatory_file
+        assert discovered == str(regulatory_data.path(str(library)))

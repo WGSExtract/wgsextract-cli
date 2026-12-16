@@ -2,7 +2,7 @@
 """Mirror the reference-genome catalog onto this repository's GitHub releases.
 
 The catalog (seed_genomes.csv) lists each genome's sources in the order
-``ref library --install`` tries them. A mirrored genome's first row points at
+``ref get`` tries them. A mirrored genome's first row points at
 its copy here, pinned by SHA-256, and its original source follows as an -Alt
 row (#701). The mirror workflow (.github/workflows/mirror_reference_genomes.yml)
 runs this script:
@@ -154,7 +154,7 @@ def build(final: str, out: Path) -> dict[str, Any]:
 def notes(records: list[dict[str, Any]]) -> str:
     lines = [
         "(AI): Copies of the reference genomes in WGS Extract's catalog "
-        "(`seed_genomes.csv`), which `ref library --install` downloads first; the "
+        "(`seed_genomes.csv`), which `ref get` downloads first; the "
         "original source is the fallback (#701). Each file is the original FASTA "
         "recompressed to BGZF, with the same sequences: its sequence-dictionary "
         "signature matches the catalog's, which also pins its SHA-256. "

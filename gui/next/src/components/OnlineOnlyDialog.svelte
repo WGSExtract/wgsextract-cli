@@ -8,6 +8,7 @@
     changed = false,
     references = [],
     confirm,
+    onClose,
   }: {
     dialog?: HTMLDialogElement;
     name: string;
@@ -16,6 +17,7 @@
     /** The folders or manifests that left the job's reference FASTA unconfirmed: continuing approves it too. */
     references?: readonly string[];
     confirm: () => void;
+    onClose?: () => void;
   } = $props();
 
   function proceed() {
@@ -24,7 +26,7 @@
   }
 </script>
 
-<dialog class="job-dialog" aria-label={text.onlineOnlyDownloadTitle} bind:this={dialog}>
+<dialog class="job-dialog" aria-label={text.onlineOnlyDownloadTitle} bind:this={dialog} onclose={() => onClose?.()}>
   <h3>{text.onlineOnlyDownloadTitle}</h3>
   {#if changed}<p>{message("next.shell.onlineOnlyChanged")}</p>{/if}
   <p>{text.onlineOnlyDownloadBody(name)}</p>

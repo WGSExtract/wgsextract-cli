@@ -76,7 +76,7 @@ def vcf_header(path: str | Path) -> dict[str, str]:
 
 
 def _entry(catalog_id: str) -> dict[str, Any] | None:
-    from wgsextract_cli.core.resource_mirrors import resources
+    from wgsextract_cli.core._resource_mirror_catalog import resources
 
     return next((e for e in resources().values() if e["id"] == catalog_id), None)
 
@@ -84,7 +84,7 @@ def _entry(catalog_id: str) -> dict[str, Any] | None:
 def _catalog(resource_id: str, build: str | None) -> dict[str, Any] | None:
     """The audited catalog entry of this resource and build; for terms only,
     any of the resource's entries when the build is unknown."""
-    from wgsextract_cli.core.resource_mirrors import resources
+    from wgsextract_cli.core._resource_mirror_catalog import resources
 
     resource_id = _TERMS_OF.get(resource_id, resource_id)
     return _entry(f"{resource_id}-{build}") or next(

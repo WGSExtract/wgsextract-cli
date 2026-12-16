@@ -27,8 +27,12 @@
 </section>
 
 <style>
+  section {
+    display: grid;
+    gap: 8px;
+  }
   pre {
-    margin: 6px 0;
+    margin: 0;
     max-height: 5rem;
     white-space: pre-wrap;
     overflow-wrap: anywhere;

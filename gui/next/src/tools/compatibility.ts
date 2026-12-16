@@ -11,7 +11,7 @@ const mainRecipes = new Set([
   "call/small",
   "annotate/vep",
   "vcf/export",
-  "report",
+  "report/make",
   "vcf/trio",
   "health/pgs",
   "microarray",
@@ -94,18 +94,22 @@ export const compactRecipes = new Set(
   catalog.filter(({ slug }) => compactSlugs.has(slug)).flatMap(({ ops }) => [...ops])
 );
 
-export function recipeCompatibility(op: string, schema: InputSchema, roles: readonly string[] = []) {
+export function recipeCompatibility(op: string, schema: InputSchema, roles: readonly string[] = [], slug?: string) {
   if (!mainRecipes.has(op) && !compactRecipes.has(op)) return;
   const fields = [
-    ...primaryInputs(op, schema).map(({ name }) => name),
+    ...primaryInputs(op, schema, slug).map(({ name }) => name),
     ...roles.filter((name) => schema.properties[name]),
   ];
-  const multi = sourceRule(op, schema);
-  const formats = multi ? (multi.anyFile ? [] : multi.formats) : fields.flatMap((name) => sourceFormats(op, name));
+  const multi = op === "reads/merge" && slug === "merge-fastq" ? undefined : sourceRule(op, schema);
+  const formats = multi
+    ? multi.anyFile
+      ? []
+      : multi.formats
+    : fields.flatMap((name) => sourceFormats(op, name, slug));
   const buildField = schema.properties.vep_assembly ? "vep_assembly" : "build";
   return {
     formats: [...new Set(formats)],
     builds: humanisedChoices(rawChoices(schema, buildField), buildField, op),
-    platforms: platformChoices(schema, op),
+    platforms: slug === "pet-align" ? [] : platformChoices(schema, op),
   };
 }

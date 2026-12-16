@@ -15,8 +15,10 @@
   import { createJobsStore, provideJobsStore } from "./jobs/store.svelte.ts";
   import { provideProgressClaims } from "./jobs/progress-claims.svelte.ts";
   import FixReview from "./routes/library/FixReview.svelte";
+  import FileDetailPage from "./routes/library/FileDetailPage.svelte";
   import LibraryPage from "./routes/library/LibraryPage.svelte";
   import PersonPage from "./routes/library/PersonPage.svelte";
+  import { personHref } from "./routes/library/model.ts";
   import { repairKey, repairPlan, type QuickFix } from "./routes/library/repair-plan.ts";
   import Shell from "./components/Shell.svelte";
   import StateEmpty from "./components/StateEmpty.svelte";
@@ -54,9 +56,11 @@
     type Disk,
     type GenomeFile,
     type JobUpdate,
+    type LibraryReadResult,
     type Person,
   } from "./library.ts";
   import { text } from "./strings.ts";
+  import { message } from "./locale.ts";
   import type { OpenViewer, ViewerEntry } from "./routes/access/viewer.ts";
   import { learnLocation } from "./routes/learn/routes.ts";
   import { learnHistory } from "./routes/learn/history.ts";
@@ -70,6 +74,7 @@
   import { desktop, desktopToken, isAuthStatusError, type DesktopSettings, type Theme } from "./settings/api.ts";
   import type { RemoteSessionInfo, RemoteSignOutControl } from "./settings/remote-access-api.ts";
   import { setDesktopLocation, startDesktopReads } from "./desktop-location.ts";
+  import { provideLibraryCatalog } from "./library-catalog-context.ts";
   import { setSetupLabels } from "./settings/setup-labels.ts";
   import LazyView from "./LazyView.svelte";
   import {
@@ -127,9 +132,12 @@
   let disksStale = $state(false);
   let progress: Record<string, JobUpdate> = $state({});
   let loadState: "loading" | "error" | "unavailable" | "ready" = $state("loading");
+  let refreshing = $state(false);
+  let refreshError = $state(false);
   let desktopSettings = $state<DesktopSettings>();
   const remote = $derived(Boolean(remoteSession) || desktopSettings?.remote === true);
   let desktopError = $state(false);
+  let desktopSettingsStatus = $state<"loading" | "ready" | "error">("loading");
   useLanguage(hasDesktopToken, () => void loadDesktop());
   const updates = useUpdates(hasDesktopToken, () => desktopSettings?.network);
   let main: HTMLElement;
@@ -220,9 +228,17 @@
 
   setDesktopLocation({
     installed: hasDesktopToken || Boolean(untrack(() => remoteSession)),
+    remote: () => remote,
     settings: () => desktopSettings,
+    settingsStatus: () => desktopSettingsStatus,
+    settingsError: () => desktopError,
     patchSettings: patchDesktop,
     jobs,
+  });
+  provideLibraryCatalog({
+    people: () => orderedPeople,
+    unassigned: () => unassigned,
+    loading: () => loadState === "loading",
   });
   const batch = createBatchRun(
     () => jobs.jobs,
@@ -284,7 +300,7 @@
     sidebarLiveWork(rail, jobs, resolved, loadState, people, unassigned, batch.progress, progressClaims.ids)
   );
   const referenceRevision = $derived(referenceRevisionFromJobs(jobs.snapshot));
-  const referenceDownloadsActive = $derived(jobs.snapshot.some((job) => job.op === "ref/library" && active(job)));
+  const referenceDownloadsActive = $derived(jobs.snapshot.some((job) => job.op === "ref/get" && active(job)));
   const activeRealigns = $derived(
     jobs.disconnected
       ? ""
@@ -416,8 +432,10 @@
 
   async function loadDesktop(initial = false) {
     desktopError = false;
+    desktopSettingsStatus = "loading";
     try {
       desktopSettings = await desktop<DesktopSettings>("next/settings", {}, scope.signal);
+      desktopSettingsStatus = "ready";
       setSetupLabels(desktopSettings.setupLabels);
       healthTasks.connect(
         desktopSettings.healthTasksConsentVersion ?? desktopSettings.healthTasksAcknowledged,
@@ -436,7 +454,10 @@
       }
     } catch (reason) {
       if (remoteSession && isAuthStatusError(reason)) remoteSignOut?.signOut(true);
-      else if (!scope.signal.aborted) desktopError = true;
+      else if (!scope.signal.aborted) {
+        desktopError = true;
+        desktopSettingsStatus = "error";
+      }
     }
   }
 
@@ -451,33 +472,85 @@
 
   let sexRefresh: ReturnType<typeof setTimeout> | undefined;
 
-  async function load(showLoading = true) {
+  function applyLibrarySnapshot(library: LibraryReadResult, startedAt: number, retryStopped: boolean) {
+    const previousDisks = disks;
+    ({ people, unassigned, unlisted, version } = library);
+    disks = library.stale && previousDisks.length > 0 ? previousDisks : library.disks;
+    const sexWork = (file: GenomeFile) => file.sex_pending || file.sex_refreshing;
+    if (!library.stale && (people.some(({ files }) => files.some(sexWork)) || unassigned.some(sexWork))) {
+      sexRefresh = setTimeout(() => {
+        if (!scope.signal.aborted) void load(false);
+      }, 3_000);
+    }
+    libraryReadStartedAt = startedAt;
+    if (!library.stale) disksStale = false;
+    refreshError = false;
+    loadState = "ready";
+    beingMadeWatchers.sync(library, { remote, retryStopped });
+  }
+
+  function markRefreshFailed() {
+    refreshing = false;
+    refreshError = true;
+  }
+
+  async function revalidateLibrary(requestId: number, retryStopped: boolean) {
+    const startedAt = Date.now();
+    try {
+      const fresh = await readLibrary(scope.signal, libraryEdits && !remote, remote, { staleOk: false });
+      if (requestId !== loadId) return;
+      if (!fresh) {
+        markRefreshFailed();
+        return;
+      }
+      applyLibrarySnapshot(fresh, startedAt, retryStopped);
+      refreshing = false;
+    } catch (reason) {
+      if (remoteSession && isAuthStatusError(reason)) remoteSignOut?.signOut(true);
+      else if (requestId === loadId && !scope.signal.aborted) markRefreshFailed();
+    }
+  }
+
+  async function load(showLoading = true, options?: { staleOk?: boolean; retryStopped?: boolean }) {
     clearTimeout(sexRefresh);
     const requestId = ++loadId;
     const startedAt = Date.now();
-    if (showLoading) loadState = "loading";
+    const hadData = loadState === "ready";
+    const showFullLoading = showLoading && !hadData;
+    const retryStopped = options?.retryStopped ?? showLoading;
+    refreshError = false;
+    if (showFullLoading) loadState = "loading";
+    else if (hadData) refreshing = true;
     try {
-      const library = await readLibrary(scope.signal, libraryEdits && !remote, remote);
+      const library = await readLibrary(scope.signal, libraryEdits && !remote, remote, {
+        staleOk: options?.staleOk,
+      });
       if (requestId !== loadId) return;
       if (!library) {
-        loadState = "unavailable";
+        if (hadData) markRefreshFailed();
+        else {
+          refreshing = false;
+          loadState = "unavailable";
+        }
         return;
       }
-      ({ people, unassigned, unlisted, version, disks } = library);
-      const sexWork = (file: GenomeFile) => file.sex_pending || file.sex_refreshing;
-      if (people.some(({ files }) => files.some(sexWork)) || unassigned.some(sexWork)) {
-        sexRefresh = setTimeout(() => {
-          if (!scope.signal.aborted) void load(false);
-        }, 3_000);
+      applyLibrarySnapshot(library, startedAt, retryStopped);
+      if (library.stale) {
+        refreshing = true;
+        void revalidateLibrary(requestId, retryStopped);
+        return library;
       }
-      libraryReadStartedAt = startedAt;
-      disksStale = false;
-      loadState = "ready";
-      beingMadeWatchers.sync(library, { remote, retryStopped: showLoading });
+      refreshing = false;
       return library;
     } catch (reason) {
       if (remoteSession && isAuthStatusError(reason)) remoteSignOut?.signOut(true);
-      else if (requestId === loadId && !scope.signal.aborted) loadState = "error";
+      else if (requestId === loadId && !scope.signal.aborted) {
+        if (hadData) markRefreshFailed();
+        else {
+          refreshing = false;
+          loadState = "error";
+        }
+      }
     }
   }
 
@@ -491,7 +564,7 @@
   function refreshLibrary() {
     dismissEditor();
     if (adding) navigate("");
-    void load();
+    void load(false, { retryStopped: true });
   }
 
   async function edited(message: string, options?: { removed?: boolean; undo?: typeof undo }) {
@@ -538,6 +611,15 @@
     }
   }
 
+  function decodeHashId(hash: string): string | undefined {
+    if (hash.length <= 1) return undefined;
+    try {
+      return decodeURIComponent(hash.slice(1));
+    } catch {
+      return undefined;
+    }
+  }
+
   onMount(() => {
     theme = readThemePreference();
     const changeTheme = () => {
@@ -554,13 +636,21 @@
       fragment = next;
       if (!learnLocation(next))
         void tick().then(() => {
-          const requestedTarget =
-            document.activeElement instanceof HTMLElement &&
-            main.contains(document.activeElement) &&
-            document.activeElement.hasAttribute("data-requested");
-          if (!requestedTarget) {
-            main.focus({ preventScroll: true });
-            main.scrollTop = parseRoute(next).isLibrary ? libraryScroll : 0;
+          const hashId = decodeHashId(location.hash);
+          const hashTarget = hashId ? document.getElementById(hashId) : null;
+          if (hashTarget && main.contains(hashTarget)) {
+            hashTarget.scrollIntoView({ block: "start" });
+            const focusTarget = hashTarget.querySelector<HTMLElement>("[tabindex='-1']") ?? hashTarget;
+            focusTarget.focus({ preventScroll: true });
+          } else {
+            const requestedTarget =
+              document.activeElement instanceof HTMLElement &&
+              main.contains(document.activeElement) &&
+              document.activeElement.hasAttribute("data-requested");
+            if (!requestedTarget) {
+              main.focus({ preventScroll: true });
+              main.scrollTop = parseRoute(next).isLibrary ? libraryScroll : 0;
+            }
           }
           if (returning) window.dispatchEvent(new Event(toolSettingsRoutes.dependencyRecheck));
         });
@@ -570,7 +660,12 @@
     const aboutEvent = "wgsextract-gui-show-about";
     window.addEventListener(aboutEvent, showAbout);
     // The Library starts the CLI. Passive Jobs snapshots must not race that startup.
-    void startDesktopReads(demo ? undefined : () => loadDesktop(true), load, () => jobs.start(), scope.signal);
+    void startDesktopReads(
+      demo ? undefined : () => loadDesktop(true),
+      () => load(true, { staleOk: installed }),
+      () => jobs.start(),
+      scope.signal
+    );
     const diskTimer = setInterval(() => void refreshDisks(), 5_000);
     return () => {
       clearInterval(diskTimer);
@@ -619,10 +714,10 @@
         {saveTheme}
         {linkNames}
         {saveLinkNames}
-        {showAbout}
+        update={updates.visible}
+        checkUpdate={updates.checkManual}
         recovered={afterSetup}
         canAdd={canEdit}
-        hasAlignment={files.some((file) => ["BAM", "CRAM"].includes(file.tag.toUpperCase()))}
         {remoteSignOut}
       />
     {/snippet}
@@ -647,7 +742,7 @@
     <Sidebar
       people={orderedPeople}
       route={viewerEntry ? "viewer" : route}
-      selection={viewerEntry ? null : (resolved.selection?.id ?? null)}
+      selection={viewerEntry ? null : (resolved.selection?.id ?? resolved.filePerson?.id ?? null)}
       settings={parsed.settings && !toolSettings}
       referenceSection={toolSettings ? null : resolved.refSection}
       tasks={Boolean(parsed.tasks || parsed.task || parsed.gene) && !toolSettings}
@@ -666,6 +761,7 @@
       updateVersion={updates.visible?.availableVersion ?? undefined}
       {showAbout}
       {remote}
+      disconnected={loadState === "error" || loadState === "unavailable" || jobs.disconnected}
       {remoteSignOut}
     />
   {/snippet}
@@ -823,17 +919,17 @@
           </LazyView>
         {/key}
       {:else}
-        {#if !resolved.selection || loadState !== "ready"}
+        {#if (!resolved.selection && !resolved.file) || loadState !== "ready"}
           <div class="heading library-heading">
             <div>
               <h1>{text.library}</h1>
-              {#if loadState === "ready" && !parsed.personSlug}
+              {#if loadState === "ready" && !parsed.personSlug && !parsed.fileRoute}
                 <p>{text.counts(people.length, files.length)} {text.libraryHelp}</p>
               {/if}
             </div>
-            {#if canEdit && !parsed.personSlug}
+            {#if canEdit && !parsed.personSlug && !parsed.fileRoute}
               <a class="primary" href="/next/add"><Plus size={16} aria-hidden="true" />{text.add}</a>
-            {:else if demo && loadState === "ready" && !parsed.personSlug}
+            {:else if demo && loadState === "ready" && !parsed.personSlug && !parsed.fileRoute}
               <button class="primary" type="button" disabled title={text.addLater}>
                 <Plus size={16} aria-hidden="true" />{text.add}
               </button>
@@ -862,6 +958,20 @@
           </div>
         {/if}
         {#if undoError}<p class="library-edit-error" role="alert">{undoError}</p>{/if}
+        {#if loadState === "ready" && refreshError}
+          <div class="library-feedback" role="alert">
+            <span>{text.failed}</span>
+            <button type="button" class="quiet" onclick={() => void load(false, { retryStopped: true })}>
+              {text.retry}
+            </button>
+            <button type="button" class="quiet" onclick={() => (refreshError = false)}>
+              {text.dismiss}
+            </button>
+          </div>
+        {/if}
+        {#if loadState === "ready" && refreshing}
+          <p class="library-refreshing" role="status" aria-live="polite">{text.refreshing}</p>
+        {/if}
         {#if loadState === "loading"}
           <StateLoading label={text.loading} />
         {:else if serverFailed}
@@ -877,8 +987,33 @@
         {:else if parsed.personSlug && !resolved.selection}
           <p>{resolved.personAmbiguous ? text.linkAmbiguous : text.personUnavailable}</p>
           <a class="back" href="/next/">{text.allPeople}</a>
+        {:else if parsed.fileRoute && !resolved.file}
+          <p>{resolved.fileAmbiguous ? text.linkAmbiguous : message("next.fileDetail.unavailable")}</p>
+          <a class="back" href={resolved.filePerson ? personHref(resolved.filePerson) : "/next/"}>
+            {resolved.filePerson ? resolved.filePerson.name : text.library}
+          </a>
         {:else}
-          {#if resolved.selection}
+          {#if resolved.file}
+            {@const activeFile = resolved.file}
+            {#key activeFile.id}
+              <FileDetailPage
+                file={activeFile}
+                person={resolved.filePerson}
+                {unassigned}
+                inventory={files}
+                {jobs}
+                api={installed ? jobsApi : undefined}
+                {review}
+                libraryEdit={canEdit ? { version, open: openEditor, changed: edited } : undefined}
+                refreshLibrary={canEdit ? () => void load(false) : undefined}
+                onSubmitted={watchLibraryJob}
+                {installed}
+                {historyRevision}
+                libraryManage={canEdit && version ? { version, edited, reload: refreshLibrary } : undefined}
+                openViewer={installed && !remote ? openViewer : undefined}
+              />
+            {/key}
+          {:else if resolved.selection}
             {@const person = resolved.selection}
             {@const work = rail.byPerson.get(person.id)}
             <PersonPage
@@ -904,6 +1039,8 @@
               {unlisted}
               {files}
               jobs={jobs.jobs}
+              api={installed ? jobsApi : undefined}
+              onSubmitted={watchLibraryJob}
               {rail}
               jobProgress={jobs.progress}
               {progress}
@@ -920,6 +1057,7 @@
               unlist={canEdit ? unlist : undefined}
               restore={canEdit ? (file: GenomeFile) => openEditor({ kind: "file", file, listed: true }) : undefined}
               createPerson={canEdit ? () => openEditor({ kind: "new_person" }) : undefined}
+              disconnected={jobs.disconnected}
             />
           {/if}
           {#if editor}
@@ -947,6 +1085,7 @@
       />{/if}
     {#if batchReview.plan}<BatchSheet
         plan={batchReview.plan}
+        {people}
         close={batchReview.close}
         submit={batchReview.submit}
       />{/if}

@@ -6,18 +6,28 @@ import builtins
 import csv
 import os
 import random
+import shutil
+import subprocess
+import sys
+import threading
 from argparse import Namespace
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from tests.cli_helpers import run_wgsextract
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.htslib_helpers import T2T_CONTIGS, needs_tools, sam_to_bam, write_fasta
+from tests.prepared_data import cacheable_tool
+from tests.session_probe_cache import install_session_probe_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.commands import _extract_yfull
 from wgsextract_cli.commands.info.sequencing import screen_sequencing
-from wgsextract_cli.core import wes_regions, yfull_realign
+from wgsextract_cli.core import process_registry, wes_regions, yfull_realign
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.ref_library import assets
 from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.core.wes_regions import (
@@ -26,10 +36,265 @@ from wgsextract_cli.core.wes_regions import (
     renamed_regions,
 )
 
+_PYSAM_LOCK = threading.Lock()
+_PYSAM_SENTINEL: Any = object()
+_PYSAM_MOD: Any = _PYSAM_SENTINEL
+
+
+def _load_pysam() -> Any:
+    global _PYSAM_MOD
+    if _PYSAM_MOD is _PYSAM_SENTINEL:
+        with _PYSAM_LOCK:
+            if _PYSAM_MOD is _PYSAM_SENTINEL:
+                try:
+                    import pysam as mod
+                except ImportError:  # pragma: no cover - Windows/minimal fallback
+                    mod = None
+                _PYSAM_MOD = mod
+    return _PYSAM_MOD
+
+
+def _same_cwd(cwd: Any) -> bool:
+    if cwd is None:
+        return True
+    if not isinstance(cwd, (str, os.PathLike)):
+        return False
+    raw_cwd = os.fspath(cwd)
+    if not isinstance(raw_cwd, str) or not raw_cwd:
+        return False
+    candidate = Path(raw_cwd)
+    try:
+        return candidate.is_dir() and candidate.resolve() == Path.cwd().resolve()
+    except OSError:
+        return False
+
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
 HG38_CHR1 = 248_956_422
 ON_TARGET = 80
 # One exome target, chr1:1001-1200 (BED 1000-1200), and one on chrM.
 EXOME_BED = "chr1\t1000\t1200\tEX1\nchr1\t5000\t5100\tEX2\nchrM\t100\t200\tEXM\n"
+
+
+def _resolve_tool(tool: str) -> Path | None:
+    configured = get_tool_path(tool)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _matches_tool(exe: str, expected: Path | None, path_env: str) -> bool:
+    if expected is None:
+        return False
+    try:
+        candidate = (
+            shutil.which(exe, path=path_env)
+            if os.sep not in exe and "/" not in exe
+            else exe
+        )
+        return bool(candidate and Path(candidate).resolve() == expected)
+    except OSError:
+        return False
+
+
+def _run_wes_samtools_query(
+    cmd: Sequence[Any],
+    *,
+    pysam_mod: Any,
+    samtools_expected: Path | None,
+    path_env: str,
+) -> tuple[int, str, str] | None:
+    if pysam_mod is None or len(cmd) < 3 or not isinstance(cmd[0], str):
+        return None
+    exe = cmd[0]
+    if any(not isinstance(item, (str, os.PathLike)) for item in cmd[1:]):
+        return None
+    if not _matches_tool(exe, samtools_expected, path_env):
+        return None
+    args = [str(item) for item in cmd[1:]]
+    sub = args[0]
+
+    # samtools view -H <bam>
+    if sub == "view" and len(args) == 3 and args[1] == "-H":
+        target = args[2]
+        if (
+            not target
+            or target.startswith("-")
+            or not target.lower().endswith(".bam")
+            or not Path(target).is_file()
+        ):
+            return None
+        with _PYSAM_LOCK:
+            prev = pysam_mod.set_verbosity(0)
+            try:
+                with pysam_mod.AlignmentFile(target, "rb") as af:
+                    return (0, str(af.header), "")
+            except (OSError, ValueError):
+                return None
+            finally:
+                pysam_mod.set_verbosity(prev)
+
+    # samtools idxstats <bam>
+    if sub == "idxstats" and len(args) == 2:
+        target = args[1]
+        if (
+            not target
+            or target.startswith("-")
+            or not target.lower().endswith(".bam")
+            or not Path(target).is_file()
+            or not (
+                Path(f"{target}.bai").is_file()
+                or Path(target).with_suffix(".bai").is_file()
+            )
+        ):
+            return None
+        with _PYSAM_LOCK:
+            try:
+                return (0, str(pysam_mod.idxstats(target)), "")
+            except (pysam_mod.SamtoolsError, OSError, ValueError):
+                return None
+
+    # samtools quickcheck [-v] -u [--] <bam>
+    if sub == "quickcheck" and args[-1].lower().endswith(".bam"):
+        flags = args[1:-1]
+        target = args[-1]
+        if (
+            flags in (["-u"], ["-u", "--"], ["-v", "-u"], ["-v", "-u", "--"])
+            and target
+            and not target.startswith("-")
+            and Path(target).is_file()
+        ):
+            pysam_flags = [f for f in flags if f != "--"]
+            with _PYSAM_LOCK:
+                try:
+                    pysam_mod.quickcheck(*pysam_flags, target)
+                    return (0, "", "")
+                except (pysam_mod.SamtoolsError, OSError, ValueError):
+                    return None
+
+    # samtools faidx <fasta>
+    if sub == "faidx" and len(args) == 2:
+        target = args[1]
+        if not target or target.startswith("-") or not Path(target).is_file():
+            return None
+        with _PYSAM_LOCK:
+            try:
+                pysam_mod.faidx(target)
+                return (0, "", "")
+            except (pysam_mod.SamtoolsError, OSError, ValueError):
+                return None
+
+    # samtools dict <fasta> -o <out>
+    if sub == "dict" and len(args) == 4 and args[2] == "-o":
+        target, dest = args[1], args[3]
+        if (
+            not target
+            or target.startswith("-")
+            or not dest
+            or dest.startswith("-")
+            or not Path(target).is_file()
+        ):
+            return None
+        with _PYSAM_LOCK:
+            try:
+                pysam_mod.dict(target, "-o", dest)
+                return (0, "", "")
+            except (pysam_mod.SamtoolsError, OSError, ValueError):
+                return None
+
+    return None
+
+
+def _install_fast_wes_queries(monkeypatch: pytest.MonkeyPatch) -> Any | None:
+    pysam_mod = _load_pysam()
+    if pysam_mod is None:
+        return None
+    samtools_expected = _resolve_tool("samtools")
+    if samtools_expected is None:
+        return None
+    prev_spawn = process_registry.ProcessRegistry.spawn
+
+    def _spawn(
+        self: Any,
+        key: str,
+        command: Any,
+        *,
+        new_group: bool = True,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        if (
+            factory in (None, subprocess.Popen)
+            and isinstance(command, Sequence)
+            and not isinstance(command, (str, bytes))
+            and command
+            and isinstance(command[0], str)
+        ):
+            stdin = kwargs.get("stdin")
+            env = kwargs.get("env")
+            if (
+                _same_cwd(kwargs.get("cwd"))
+                and stdin in (None, subprocess.DEVNULL)
+                and isinstance(env, Mapping)
+                and isinstance(env.get("PATH"), str)
+            ):
+                handled = _run_wes_samtools_query(
+                    command,
+                    pysam_mod=pysam_mod,
+                    samtools_expected=samtools_expected,
+                    path_env=env["PATH"],
+                )
+                if handled is not None:
+                    rc, out_text, err_text = handled
+                    text_mode = bool(
+                        kwargs.get("text")
+                        or kwargs.get("universal_newlines")
+                        or kwargs.get("encoding") is not None
+                    )
+                    out_stream, out_data = _deliver_stream(
+                        kwargs.get("stdout"),
+                        out_text,
+                        text=text_mode,
+                        fallback_stream=sys.stdout,
+                    )
+                    err_stream, err_data = _deliver_stream(
+                        kwargs.get("stderr"),
+                        err_text,
+                        text=text_mode,
+                        fallback_stream=sys.stderr,
+                    )
+                    return _CompletedProcess(
+                        [str(item) for item in command],
+                        rc,
+                        stdout=out_stream,
+                        stderr=err_stream,
+                        stdout_data=out_data,
+                        stderr_data=err_data,
+                    )
+        return prev_spawn(
+            self, key, command, new_group=new_group, factory=factory, **kwargs
+        )
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+    return _spawn
+
+
+@pytest.fixture(autouse=True)
+def _fast_wes_yfull_tools(
+    reuse_tool_versions: None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    hook = _install_fast_wes_queries(monkeypatch)
+    install_session_probe_cache(
+        monkeypatch,
+        tmp_path_factory,
+        trusted_spawns=(hook,) if hook is not None else (),
+    )
 
 
 @pytest.fixture
@@ -43,6 +308,15 @@ def library(tmp_path, monkeypatch):
 
 
 def _names(bam) -> set[str]:
+    pysam_mod = _load_pysam()
+    if pysam_mod is not None and str(bam).lower().endswith(".bam"):
+        with _PYSAM_LOCK:
+            prev = pysam_mod.set_verbosity(0)
+            try:
+                with pysam_mod.AlignmentFile(str(bam), "rb") as af:
+                    return {seg.query_name or "*" for seg in af}
+            finally:
+                pysam_mod.set_verbosity(prev)
     out = run_command(["samtools", "view", str(bam)], capture_output=True).stdout
     return {line.split("\t")[0] for line in out.splitlines()}
 
@@ -181,8 +455,8 @@ def test_bam_subset_needs_a_fraction_or_the_exome(tmp_path, argv, message):
 @needs_tools("samtools")
 def test_wes_coverage_reports_depth_per_exome_target(tmp_path, library):
     sample = _exome_sample(tmp_path)
-    result = api.info.calculate_coverage(
-        api.CalculateCoverageParams(input=Path(sample), wes=True, outdir=tmp_path / "o")
+    result = api.qc.coverage(
+        api.QcCoverageParams(input=Path(sample), wes=True, outdir=tmp_path / "o")
     )
     table = tmp_path / "o" / "exome.bam_WES_target_coverage.tsv"
     rows = {
@@ -207,9 +481,9 @@ def test_wes_coverage_reports_depth_per_exome_target(tmp_path, library):
 
 def test_wes_coverage_excludes_by_and_bins(tmp_path):
     with pytest.raises(UsageError, match="--wes can't be combined with --by"):
-        api.CalculateCoverageParams(input=tmp_path, wes=True, by=tmp_path)
+        api.QcCoverageParams(input=tmp_path, wes=True, by=tmp_path)
     with pytest.raises(UsageError, match="--wes can't be combined with --bins"):
-        api.CalculateCoverageParams(input=tmp_path, wes=True, bins=True)
+        api.QcCoverageParams(input=tmp_path, wes=True, bins=True)
 
 
 @needs_tools("samtools")
@@ -250,7 +524,7 @@ def _no_bed(*_args):
 def test_t2t_reference_is_the_librarys_chm13(tmp_path, monkeypatch):
     lib = tmp_path / "lib"
     monkeypatch.setattr(yfull_realign, "resolve_reference_library", lambda *_: str(lib))
-    with pytest.raises(UsageError, match="ref library --install T2Tv20"):
+    with pytest.raises(UsageError, match="ref get T2Tv20"):
         _extract_yfull.t2t_reference(None)
     fasta = lib / "genomes" / "chm13v2.0.fa.gz"
     fasta.parent.mkdir(parents=True)
@@ -274,7 +548,7 @@ def test_t2t_input_has_its_y_and_mt_extracted_without_realigning(tmp_path):
         for c in T2T_CONTIGS
     ]
     sample = sam_to_bam(header + reads, tmp_path / "t2t.bam")
-    run_wgsextract("sample", "set", "--input", sample, "--sex", "Male")
+    run_wgsextract("library", "facts", "set", "--input", sample, "--sex", "Male")
     run_wgsextract(
         "reads",
         "extract",
@@ -312,7 +586,7 @@ def test_other_builds_y_and_mt_reads_are_realigned_to_t2t(tmp_path, monkeypatch)
             ]
     (tmp_path / "src").mkdir()
     sample = sam_to_bam(lines, tmp_path / "src" / "old.bam")
-    run_wgsextract("sample", "set", "--input", sample, "--sex", "Male")
+    run_wgsextract("library", "facts", "set", "--input", sample, "--sex", "Male")
     out = tmp_path / "out"
     run_wgsextract(
         "reads",
@@ -381,7 +655,7 @@ def test_an_exome_is_reported_as_wes_not_low_coverage():
 def test_2228_yfull_deps_ready_never_opens_oversized_candidate_fai(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``deps ready`` checks the 8 MiB .fai bound before opening candidate indexes."""
+    """``tools ready`` checks the 8 MiB .fai bound before opening candidate indexes."""
     from wgsextract_cli.commands._readiness_tools import command_tools
     from wgsextract_cli.core import yfull_realign
     from wgsextract_cli.core.ref_library.assets import reference_dict_path
@@ -450,7 +724,7 @@ def test_2228_yfull_deps_ready_never_opens_oversized_candidate_fai(
         )
         assert "minimap2" in tools and "bwa" not in tools
 
-    # Removing the oversized candidate lets deps ready resolve hs38.fa and decode paired reads -> bwa.
+    # Removing the oversized candidate lets tools ready resolve hs38.fa and decode paired reads -> bwa.
     for path in genomes.glob("a_huge.*"):
         path.unlink()
     assert yfull_realign.yfull_realign_mappers(cram, ref=lib) == ("bwa",)

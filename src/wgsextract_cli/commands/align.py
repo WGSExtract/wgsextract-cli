@@ -45,6 +45,9 @@ from wgsextract_cli.core.alignment.profiles import (
 from wgsextract_cli.core.alignment.read_counts import (
     fastq_input_statistics as fastq_input_statistics,
 )
+from wgsextract_cli.core.alignment.samtools_commands import (
+    get_sam_sort_cmd as get_sam_sort_cmd,
+)
 from wgsextract_cli.core.alignment.samtools_commands import parse_memory as parse_memory
 from wgsextract_cli.core.alignment.samtools_commands import (
     regular_files_bytes as regular_files_bytes,
@@ -108,7 +111,6 @@ from wgsextract_cli.core.temp_directory import (
 from wgsextract_cli.core.utils import UsageError as UsageError
 from wgsextract_cli.core.utils import WGSExtractError as WGSExtractError
 from wgsextract_cli.core.utils import get_resource_defaults as get_resource_defaults
-from wgsextract_cli.core.utils import get_sam_sort_cmd as get_sam_sort_cmd
 from wgsextract_cli.core.utils import run_command as run_command
 from wgsextract_cli.core.utils import run_pipeline as run_pipeline
 from wgsextract_cli.core.variant_files import calculate_bam_md5 as calculate_bam_md5
@@ -303,6 +305,11 @@ if TYPE_CHECKING:
 
 def run_align(params: ReadsAlignParams) -> None:
     """The ``reads align`` operation (``api.reads.align``)."""
+    if params.species != "human":
+        from .pet import run_pet
+
+        run_pet(params)
+        return
     add_read_inputs(params.r1, params.r2)
     job = AlignJob.of(params)
     for field in ("r1", "r2"):

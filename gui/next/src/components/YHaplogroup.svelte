@@ -7,41 +7,47 @@
     note,
     metrics,
     mode = "disclosure",
+    part = "all",
   }: {
     value: string;
     note?: string;
     metrics?: Record<string, unknown>;
     mode?: "compact" | "disclosure" | "inline";
+    part?: "all" | "call" | "evidence";
   } = $props();
   const call = $derived(yHaplogroupDisplay(value));
   const evidence = $derived(yMarkerEvidence(metrics));
   const quality = $derived(mode === "compact" ? [] : yQcDetails(metrics));
 </script>
 
-<strong><bdi>{call.label}</bdi></strong>
-{#if note}<small>{note}</small>{/if}
-{#if call.basal}<small>{text.yBasalCall}</small>{/if}
-{#if evidence.few}<small>{text.yFewMarkers}</small>{/if}
-{#if mode !== "compact" && evidence.conflict}<small>{text.yConflictingMarkers}</small>{/if}
-{#if mode === "inline" && evidence.summary}<p>{evidence.summary}</p>{/if}
-{#if mode !== "compact" && ((mode === "disclosure" && evidence.summary) || evidence.terminalAncestral || quality.length)}
-  <details>
-    <summary>{text.yMarkerEvidence}</summary>
-    {#if mode === "disclosure" && evidence.summary}<p>{evidence.summary}</p>{/if}
-    {#if evidence.terminalAncestral}<p>{evidence.terminalAncestral}</p>{/if}
-    {#if quality.length}
-      <ul>
-        {#each quality as check (check)}<li>{check}</li>{/each}
-      </ul>
-      <p>{text.yQcCaveat}</p>
-    {/if}
-  </details>
+{#if part !== "evidence"}
+  <strong><bdi>{call.label}</bdi></strong>
+  {#if note}<small>{note}</small>{/if}
+  {#if call.basal}<small>{text.yBasalCall}</small>{/if}
+  {#if evidence.few}<small>{text.yFewMarkers}</small>{/if}
+  {#if mode !== "compact" && evidence.conflict}<small>{text.yConflictingMarkers}</small>{/if}
+  {#if mode === "inline" && evidence.summary}<p>{evidence.summary}</p>{/if}
 {/if}
-{#if call.exclusions}
-  <details>
-    <summary>{text.yExcludedSubclades}</summary>
-    <p><bdi>{call.exclusions.join(", ")}</bdi></p>
-  </details>
+{#if part !== "call"}
+  {#if mode !== "compact" && ((mode === "disclosure" && evidence.summary) || evidence.terminalAncestral || quality.length)}
+    <details>
+      <summary>{text.yMarkerEvidence}</summary>
+      {#if mode === "disclosure" && evidence.summary}<p>{evidence.summary}</p>{/if}
+      {#if evidence.terminalAncestral}<p>{evidence.terminalAncestral}</p>{/if}
+      {#if quality.length}
+        <ul>
+          {#each quality as check (check)}<li>{check}</li>{/each}
+        </ul>
+        <p>{text.yQcCaveat}</p>
+      {/if}
+    </details>
+  {/if}
+  {#if call.exclusions}
+    <details>
+      <summary>{text.yExcludedSubclades}</summary>
+      <p><bdi>{call.exclusions.join(", ")}</bdi></p>
+    </details>
+  {/if}
 {/if}
 
 <style>

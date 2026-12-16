@@ -95,17 +95,20 @@ type jobResultSnapshot struct {
 	Outputs    []jobFileRecord `json:"outputs,omitempty"`
 	Manifest   string          `json:"manifest,omitempty"`
 	Metrics    map[string]any  `json:"metrics,omitempty"`
+	Details    map[string]any  `json:"details,omitempty"`
 	Provenance any             `json:"provenance,omitempty"`
 }
 
 type jobSnapshot struct {
-	ID       string             `json:"id"`
-	Op       string             `json:"op"`
-	Status   string             `json:"status"`
-	Started  string             `json:"started"`
-	Finished string             `json:"finished"`
-	Params   map[string]any     `json:"params,omitempty"`
-	Result   *jobResultSnapshot `json:"result,omitempty"`
+	ID         string             `json:"id"`
+	Op         string             `json:"op"`
+	Status     string             `json:"status"`
+	Started    string             `json:"started"`
+	StartedNs  int64              `json:"-"`
+	Finished   string             `json:"finished"`
+	FinishedNs int64              `json:"-"`
+	Params     map[string]any     `json:"params,omitempty"`
+	Result     *jobResultSnapshot `json:"result,omitempty"`
 }
 
 type checkedFileResult struct {
@@ -558,7 +561,7 @@ func (s *Server) handleJobCoverage(w http.ResponseWriter, r *http.Request, jobID
 		return
 	}
 	op := snap.Op()
-	if op != "info/calculate-coverage" && op != "info/coverage-sample" {
+	if op != "qc/coverage" {
 		writeHTTPError(w, &auth.HTTPError{
 			Status:  http.StatusNotFound,
 			Code:    "no_coverage_result",
@@ -645,7 +648,7 @@ func (s *Server) handleJobCoverage(w http.ResponseWriter, r *http.Request, jobID
 
 	// Optionally pin the coverage_bins TSV output when requested & retained & local.
 	var binsIdentity *jobs.ArtifactIdentity
-	if op == "info/calculate-coverage" && !isTruthyParam(jobSnap.Params["by"]) &&
+	if op == "qc/coverage" && !isTruthyParam(jobSnap.Params["quick"]) && !isTruthyParam(jobSnap.Params["by"]) &&
 		(jobSnap.Params["bins"] == true || jobSnap.Params["with_bins"] == true) {
 		var binsRec *jobFileRecord
 		binsCount := 0
@@ -732,7 +735,7 @@ func (s *Server) handleJobCoverage(w http.ResponseWriter, r *http.Request, jobID
 func (s *Server) handleSavedArtifactRoute(w http.ResponseWriter, r *http.Request, jobID, kind string, local, jobServerErrorShape bool) {
 	isVariants := kind == "variants"
 	allowedParams := allowedReportQueryParams
-	expectedOp := "report"
+	expectedOp := "report/make"
 	if isVariants {
 		allowedParams = allowedVariantQueryParams
 		expectedOp = "vcf/export"
@@ -1194,12 +1197,56 @@ func readRelatednessTable(ctx context.Context, outputs []jobFileRecord, role str
 	return &text
 }
 
+// parsedJobTimestamp records a parsed job timestamp together with whether it
+// carries sub-second precision (from internal exact nanoseconds on new job
+// records or explicit fractional digits in RFC3339, including ".000000000Z").
+type parsedJobTimestamp struct {
+	t           time.Time
+	hasFraction bool
+}
+
+func parseJobTimestamp(raw string, exactNs int64) (parsedJobTimestamp, error) {
+	if exactNs > 0 {
+		return parsedJobTimestamp{
+			t:           time.Unix(0, exactNs).UTC(),
+			hasFraction: true,
+		}, nil
+	}
+	trimmed := strings.TrimSpace(raw)
+	t, err := time.Parse(time.RFC3339Nano, trimmed)
+	if err != nil {
+		return parsedJobTimestamp{}, err
+	}
+	return parsedJobTimestamp{
+		t:           t.UTC(),
+		hasFraction: strings.Contains(trimmed, "."),
+	}, nil
+}
+
+// fileTimeAfterReceipt reports whether a filesystem timestamp (nanoseconds
+// since Unix epoch) is strictly newer than a job receipt timestamp.
+//
+// Zero timestamps fail closed (returning true). Timestamps carrying sub-second
+// precision use exact nanosecond comparison; legacy whole-second RFC3339
+// timestamps compare whole Unix seconds so same-second writes are accepted
+// without risking int64 nanosecond overflow near 2262-04-11.
+func fileTimeAfterReceipt(fileNs int64, ts parsedJobTimestamp) bool {
+	if ts.t.IsZero() {
+		return true
+	}
+	ft := time.Unix(0, fileNs).UTC()
+	if ts.hasFraction {
+		return ft.After(ts.t)
+	}
+	return ft.Unix() > ts.t.Unix()
+}
+
 func (s *Server) isCurrentJobResult(ctx context.Context, job *jobSnapshot, roots []string) bool {
 	if job.Status != "succeeded" || job.Result == nil {
 		return false
 	}
-	startedTime, errS := time.Parse(time.RFC3339Nano, job.Started)
-	finishedTime, errF := time.Parse(time.RFC3339Nano, job.Finished)
+	startedTS, errS := parseJobTimestamp(job.Started, job.StartedNs)
+	finishedTS, errF := parseJobTimestamp(job.Finished, job.FinishedNs)
 	if errS != nil || errF != nil {
 		return false
 	}
@@ -1219,7 +1266,7 @@ func (s *Server) isCurrentJobResult(ctx context.Context, job *jobSnapshot, roots
 		if id.CtimeNs > maxNs {
 			maxNs = id.CtimeNs
 		}
-		cfgUnchanged = maxNs <= startedTime.UnixNano()
+		cfgUnchanged = !fileTimeAfterReceipt(maxNs, startedTS)
 		return nil
 	})
 	if scopeErr != nil || !cfgUnchanged {
@@ -1261,12 +1308,12 @@ func (s *Server) isCurrentJobResult(ctx context.Context, job *jobSnapshot, roots
 		if refParam, ok := job.Params["ref"].(string); ok && refParam != "" {
 			return false
 		}
-	} else if !matchesWGSEFP1(ctx, *refRecord, roots, finishedTime, true) {
+	} else if !matchesWGSEFP1(ctx, *refRecord, roots, finishedTS, true) {
 		return false
 	}
 
 	for _, inp := range job.Result.Inputs {
-		if !matchesWGSEFP1(ctx, inp, roots, finishedTime, false) {
+		if !matchesWGSEFP1(ctx, inp, roots, finishedTS, false) {
 			return false
 		}
 	}
@@ -1274,18 +1321,18 @@ func (s *Server) isCurrentJobResult(ctx context.Context, job *jobSnapshot, roots
 		if out.Artifact != nil && out.Artifact.Retained != nil && !*out.Artifact.Retained {
 			continue
 		}
-		if !matchesWGSEFP1(ctx, out, roots, finishedTime, false) {
+		if !matchesWGSEFP1(ctx, out, roots, finishedTS, false) {
 			return false
 		}
 	}
 	return true
 }
 
-func matchesWGSEFP1(ctx context.Context, record jobFileRecord, roots []string, finished time.Time, isRef bool) bool {
+func matchesWGSEFP1(ctx context.Context, record jobFileRecord, roots []string, finished parsedJobTimestamp, isRef bool) bool {
 	return matchesWGSEFP1WithExact(ctx, record, roots, nil, finished, isRef)
 }
 
-func matchesWGSEFP1WithExact(ctx context.Context, record jobFileRecord, roots []string, exactAllowed map[string]struct{}, finished time.Time, isRef bool) bool {
+func matchesWGSEFP1WithExact(ctx context.Context, record jobFileRecord, roots []string, exactAllowed map[string]struct{}, finished parsedJobTimestamp, isRef bool) bool {
 	if !wgseFP1Re.MatchString(record.Fingerprint) {
 		return false
 	}
@@ -1295,7 +1342,7 @@ func matchesWGSEFP1WithExact(ctx context.Context, record jobFileRecord, roots []
 	}
 	if record.Index != "" {
 		idxChecked := checkJobFileRecordWithExact(jobFileRecord{Path: record.Index}, roots, exactAllowed, false)
-		if idxChecked.state != "available" || idxChecked.identity.MtimeNs > finished.UnixNano() {
+		if idxChecked.state != "available" || fileTimeAfterReceipt(idxChecked.identity.MtimeNs, finished) {
 			return false
 		}
 	}

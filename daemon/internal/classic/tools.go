@@ -480,16 +480,16 @@ func buildToolRow(tool map[string]any) map[string]any {
 	}
 }
 
-// ToolsItems maps `wgsextract --json deps list` to Tools table rows and host/storage facts,
+// ToolsItems maps `wgsextract --json tools list` to Tools table rows and host/storage facts,
 // matching items() in gui/examples/WGSExtract/transforms/tools.mjs.
 func ToolsItems(doc map[string]any) (map[string]any, error) {
 	if doc == nil {
-		return nil, errors.New("wgsextract deps list printed no tool list.")
+		return nil, errors.New("wgsextract tools list printed no tool list.")
 	}
 	details := asMap(doc["details"])
 	rawTools, ok := details["tools"].([]any)
 	if details == nil || !ok {
-		return nil, errors.New("wgsextract deps list printed no tool list.")
+		return nil, errors.New("wgsextract tools list printed no tool list.")
 	}
 	toolsList := make([]map[string]any, 0, len(rawTools))
 	for _, item := range rawTools {
@@ -517,16 +517,16 @@ func ToolsItems(doc map[string]any) (map[string]any, error) {
 	return map[string]any{"items": rows, "facts": facts}, nil
 }
 
-// ToolsToolStatus maps `wgsextract --json deps list` to `{ tools: { <name>: { status, canInstall, note } } }`,
+// ToolsToolStatus maps `wgsextract --json tools list` to `{ tools: { <name>: { status, canInstall, note } } }`,
 // matching toolStatus() in gui/examples/WGSExtract/transforms/tools.mjs.
 func ToolsToolStatus(doc map[string]any) (map[string]any, error) {
 	if doc == nil {
-		return nil, errors.New("wgsextract deps list printed no tool list.")
+		return nil, errors.New("wgsextract tools list printed no tool list.")
 	}
 	details := asMap(doc["details"])
 	rawTools, ok := details["tools"].([]any)
 	if details == nil || !ok {
-		return nil, errors.New("wgsextract deps list printed no tool list.")
+		return nil, errors.New("wgsextract tools list printed no tool list.")
 	}
 	status := make(map[string]any, len(rawTools))
 	for _, item := range rawTools {
@@ -547,7 +547,7 @@ func ToolsToolStatus(doc map[string]any) (map[string]any, error) {
 	return map[string]any{"tools": status}, nil
 }
 
-// ToolsHostFacts formats host OS/CPU/memory/disk facts from `deps list`,
+// ToolsHostFacts formats host OS/CPU/memory/disk facts from `tools list`,
 // matching hostFacts() in gui/examples/WGSExtract/transforms/tools.mjs.
 func ToolsHostFacts(host map[string]any) []map[string]any {
 	if host == nil {

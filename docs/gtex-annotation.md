@@ -93,7 +93,7 @@ to SHA-256 `294891d94fa04556963fb67434ca33bf5f92a236d4f05ea208c3d9b4b13f211f`.
 There is no transfer of sample data and no controlled-access GTEx data
 are used. Without `--download`, `ref gtex` verifies the installed database
 against its JSON checksum receipt. Annotation verifies that checksum too.
-`ref status` reports whether the SuSiE track is present, and `ref needs`
+`ref status` reports whether the SuSiE track is present, and `tools needs`
 shows how to install the selected GTEx track. Annotation never fetches
 a missing or damaged track.
 

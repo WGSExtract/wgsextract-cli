@@ -373,9 +373,6 @@ export const settingsText = {
   get library() {
     return message("next.settings.library");
   },
-  get continueAlignment() {
-    return message("next.settings.continueAlignment");
-  },
   get addFirst() {
     return message("next.settings.addFirst");
   },
@@ -579,6 +576,9 @@ export const settingsText = {
   get copyReport() {
     return message("next.settings.copyReport");
   },
+  get copyReportText() {
+    return message("next.settings.copyReportText");
+  },
   get closePreview() {
     return message("next.settings.closePreview");
   },
@@ -587,6 +587,30 @@ export const settingsText = {
   },
   get copyFailed() {
     return message("next.settings.copyFailed");
+  },
+  get reportOpenNetworkBlocked() {
+    return message("next.settings.reportOpenNetworkBlocked");
+  },
+  get reportOpenExpired() {
+    return message("next.settings.reportOpenExpired");
+  },
+  get reportOpenHostFailed() {
+    return message("next.settings.reportOpenHostFailed");
+  },
+  get reportOpenFallback() {
+    return message("next.settings.reportOpenFallback");
+  },
+  get reportOpenNewIssueLink() {
+    return message("next.settings.reportOpenNewIssueLink");
+  },
+  get reportOpenNewTabFallback() {
+    return message("next.settings.reportOpenNewTabFallback");
+  },
+  get reportOpenDraftLink() {
+    return message("next.settings.reportOpenDraftLink");
+  },
+  get reportOpenNetworkLink() {
+    return message("next.settings.reportOpenNetworkLink");
   },
   get about() {
     return message("next.settings.about");
@@ -599,5 +623,46 @@ export const settingsText = {
   },
   get computerName() {
     return message("next.settings.computerName");
+  },
+  get useType() {
+    return message("next.settings.useType");
+  },
+  get useTypeHelp() {
+    return message("next.settings.useTypeHelp");
+  },
+  get useTypeSettingsHelp() {
+    return message("next.settings.useTypeSettingsHelp");
+  },
+  get useTypeSaved() {
+    return message("next.settings.useTypeSaved");
+  },
+  get useTypeError() {
+    return message("next.settings.useTypeError");
+  },
+  useTypeOptions: {
+    personal: {
+      get label() {
+        return message("next.settings.useTypeOption.personal");
+      },
+      get help() {
+        return message("next.settings.useTypeOption.personalHelp");
+      },
+    },
+    academic: {
+      get label() {
+        return message("next.settings.useTypeOption.academic");
+      },
+      get help() {
+        return message("next.settings.useTypeOption.academicHelp");
+      },
+    },
+    commercial: {
+      get label() {
+        return message("next.settings.useTypeOption.commercial");
+      },
+      get help() {
+        return message("next.settings.useTypeOption.commercialHelp");
+      },
+    },
   },
 };

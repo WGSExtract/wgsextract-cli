@@ -68,9 +68,6 @@ export const referenceText = {
   get unmatchedTitle() {
     return message("next.references.unmatchedTitle");
   },
-  get basics() {
-    return message("next.references.basics");
-  },
   get coordinateMap() {
     return message("next.references.coordinateMap");
   },
@@ -100,6 +97,30 @@ export const referenceText = {
   },
   get locations() {
     return message("next.references.locations");
+  },
+  get showPaths() {
+    return message("next.references.showPaths");
+  },
+  get identifyReference() {
+    return message("next.references.identifyReference");
+  },
+  get realignAction() {
+    return message("next.references.realignAction");
+  },
+  get inspectFile() {
+    return message("next.references.inspectFile");
+  },
+  get unmatchedCramHint() {
+    return message("next.references.unmatchedCramHint");
+  },
+  get unmatchedReportedHint() {
+    return message("next.references.unmatchedReportedHint");
+  },
+  get unmatchedGenericHint() {
+    return message("next.references.unmatchedGenericHint");
+  },
+  get unmatchedVariantHint() {
+    return message("next.references.unmatchedVariantHint");
   },
   get activeTransfers() {
     return message("next.references.activeTransfers");
@@ -233,6 +254,15 @@ export const referenceText = {
     get T2Tv20u() {
       return message("next.references.referenceUses.T2Tv20u");
     },
+    get "GRCh37-"() {
+      return message("next.references.referenceUses.GRCh37-");
+    },
+    get "GRCh38-"() {
+      return message("next.references.referenceUses.GRCh38-");
+    },
+    get "hs37-"() {
+      return message("next.references.referenceUses.hs37-");
+    },
     get hs38() {
       return message("next.references.referenceUses.hs38");
     },
@@ -253,6 +283,9 @@ export const referenceText = {
     },
     get hg37() {
       return message("next.references.referenceUses.hg37");
+    },
+    get hg18() {
+      return message("next.references.referenceUses.hg18");
     },
     get hg19() {
       return message("next.references.referenceUses.hg19");
@@ -468,6 +501,9 @@ export const referenceText = {
     },
   } as Record<string, string>,
   buildLabel: {
+    get hg18() {
+      return message("next.references.buildLabel.hg18");
+    },
     get hg19() {
       return message("next.references.buildLabel.hg19");
     },

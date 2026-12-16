@@ -1,5 +1,6 @@
 """Generated response contracts must describe actual server responses (#929)."""
 
+import contextlib
 import gzip
 import importlib.util
 import json
@@ -9,7 +10,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
-from functools import cache
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Annotated, Any, TypedDict
 from urllib.parse import quote
@@ -34,6 +35,13 @@ from tests.htslib_helpers import (
     snp_sample,
     write_fasta,
 )
+from tests.server_contract_validation import (
+    _response_schema_doc as _response_schema_doc,
+)
+from tests.server_contract_validation import (
+    _response_validator as _response_validator,
+)
+from tests.server_contract_validation import validate as validate
 from tests.server_helpers import Client, Mcp, _serve
 from tests.tool_version_cache import install_tool_version_cache
 from tests.yleaf_helpers import make_data
@@ -49,6 +57,13 @@ from wgsextract_cli.server.operations import find, operations
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMAS = ROOT / "src/wgsextract_cli/assets/schemas"
+
+
+def _remove_tree_if_present(path: Path) -> None:
+    try:
+        shutil.rmtree(path)
+    except FileNotFoundError:
+        pass
 
 
 @pytest.fixture(autouse=True)
@@ -106,6 +121,135 @@ def _copy_indexed_sample(
     return bam, ref_dest
 
 
+@pytest.fixture(scope="module")
+def _yleaf_tables_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return make_data(tmp_path_factory.mktemp("contracts_yleaf_tables"))
+
+
+@pytest.fixture(scope="module")
+def _readonly_daemon(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[tuple[Client, Path]]:
+    """Module-scoped native ``wgsextractd`` for read-only discovery/schema/variant/estimate tests."""
+    shared_root = tmp_path_factory.mktemp("contracts_readonly_daemon")
+    cases_root = shared_root / "cases"
+    cases_root.mkdir()
+    shared_config = shared_root / "config.toml"
+    shared_config.write_text("", encoding="utf-8")
+    with contextlib.ExitStack() as stack:
+        stack.callback(_remove_tree_if_present, shared_root)
+        with scoped_config(shared_config):
+            client = stack.enter_context(_serve(shared_root, [cases_root]))
+        yield client, cases_root
+
+
+@pytest.fixture(scope="module")
+def _offline_estimate_daemon(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[tuple[Client, Path, dict[str, Path]]]:
+    """Module-scoped offline native ``wgsextractd`` for read-only microarray /estimate tests."""
+    shared_root = tmp_path_factory.mktemp("contracts_offline_estimate_daemon")
+    cases_root = shared_root / "cases"
+    cases_root.mkdir()
+    fasta_dir = shared_root / "fastas"
+    fasta_dir.mkdir()
+    fastas = {
+        assembly: write_fasta(
+            fasta_dir / f"{assembly}.fa", {"chr1": "A" * 1000}, assembly=assembly
+        )
+        for assembly in ("CHM13v2.0", "GRCh37", "GRCh38")
+    }
+    shared_config = shared_root / "config.toml"
+    shared_config.write_text("", encoding="utf-8")
+    with contextlib.ExitStack() as stack:
+        stack.callback(_remove_tree_if_present, shared_root)
+        with scoped_config(shared_config):
+            client = stack.enter_context(
+                _serve(shared_root, [cases_root], network="off")
+            )
+        yield client, cases_root, fastas
+
+
+def _copy_fasta(src: Path, dest: Path) -> Path:
+    shutil.copy2(src, dest)
+    shutil.copy2(Path(f"{src}.fai"), Path(f"{dest}.fai"))
+    src_dict = src.with_suffix(".dict")
+    if src_dict.is_file():
+        shutil.copy2(src_dict, dest.with_suffix(".dict"))
+    return dest
+
+
+@pytest.fixture(scope="module")
+def _configured_outside_ref_daemon(
+    tmp_path_factory: pytest.TempPathFactory,
+    _indexed_sample_template: tuple[Path, Path],
+) -> Iterator[tuple[Client, Path, Path]]:
+    """Module-scoped native ``wgsextractd`` whose configured reference lives outside ``allowed``."""
+    shared_root = tmp_path_factory.mktemp("contracts_outside_ref_daemon")
+    allowed = shared_root / "allowed"
+    allowed.mkdir()
+    _, src_ref = _indexed_sample_template
+    ref = _copy_fasta(src_ref, shared_root / "configured.fa")
+    shared_config = shared_root / "config.toml"
+    shared_config.write_text(
+        f"reference_fasta = {json.dumps(str(ref))}\n", encoding="utf-8"
+    )
+    with contextlib.ExitStack() as stack:
+        stack.callback(_remove_tree_if_present, shared_root)
+        with scoped_config(shared_config):
+            client = stack.enter_context(_serve(shared_root, [allowed]))
+        yield client, allowed, ref
+
+
+_SAVED_FAILURE_CASES = (
+    (
+        "ancestry/relate",
+        "missing_dependency",
+        "Missing required optional tool(s): somalier. Run: /fixture/pixi install",
+        "missing_tool",
+    ),
+    (
+        "lineage/y",
+        "failure",
+        "Yleaf could not predict: no Y-chromosome markers matched.",
+        "no_y_markers",
+    ),
+    (
+        "health/pgs",
+        "failure",
+        "The worker exited (-15) without a result.",
+        "interrupted",
+    ),
+)
+
+
+@pytest.fixture(scope="module")
+def _saved_failures_daemon(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[Client]:
+    """Module-scoped native ``wgsextractd`` preloaded with saved failed job records."""
+    shared_root = tmp_path_factory.mktemp("contracts_saved_failures_daemon")
+    directory = shared_root / "state" / "jobs"
+    directory.mkdir(parents=True)
+    for op, kind, message, reason in _SAVED_FAILURE_CASES:
+        job = Job(
+            id=f"saved-failure-{reason.replace('_', '-')}",
+            op=op,
+            kind="job",
+            params={},
+            status="failed",
+            error={"kind": kind, "message": message},
+        )
+        save_record(directory, job.record())
+    shared_config = shared_root / "config.toml"
+    shared_config.write_text("", encoding="utf-8")
+    with contextlib.ExitStack() as stack:
+        stack.callback(_remove_tree_if_present, shared_root)
+        with scoped_config(shared_config):
+            client = stack.enter_context(_serve(shared_root, [shared_root]))
+        yield client
+
+
 def test_2009_job_command_uses_worker_arguments_and_survives_restart(
     tmp_path: Path,
 ) -> None:
@@ -113,11 +257,11 @@ def test_2009_job_command_uses_worker_arguments_and_survives_restart(
     reads.write_text("@read1\nACTG\n+\nIIII\n", encoding="utf-8")
     opt_in = {"X-WGSE-Job-Invocation": "1", "X-WGSE-Job-Inputs": "1"}
     params = {"input": str(reads), "network": "off"}
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], max_jobs=2) as client:
         invalid = quote(json.dumps({"surface": "elsewhere"}))
         assert (
             client.request(
-                "POST", "/ops/fastq/info", params, headers={"X-WGSE-Origin": invalid}
+                "POST", "/ops/inspect", params, headers={"X-WGSE-Origin": invalid}
             )[0]
             == 400
         )
@@ -127,22 +271,31 @@ def test_2009_job_command_uses_worker_arguments_and_survives_restart(
             "surface": "person",
             "people": ["Header\ninjection", "Ana \U0001fae9"],
         }
-        status, labelled = client.request(
-            "POST",
-            "/ops/fastq/info?wait=10",
-            params,
-            headers={"X-WGSE-Origin": quote(json.dumps(labels, ensure_ascii=False))},
-        )
-        assert (status, labelled["status"]) == (200, "succeeded")
+        origin = {"surface": "person", "people": ["Élodie Example"]}
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            labelled_fut = pool.submit(
+                client.request,
+                "POST",
+                "/ops/inspect?wait=10",
+                params,
+                headers={
+                    "X-WGSE-Origin": quote(json.dumps(labels, ensure_ascii=False))
+                },
+            )
+            job_fut = pool.submit(
+                client.request,
+                "POST",
+                "/ops/inspect?wait=10",
+                params,
+                headers={
+                    "X-WGSE-Origin": quote(json.dumps(origin, ensure_ascii=False))
+                },
+            )
+            labelled_status, labelled = labelled_fut.result()
+            status, job = job_fut.result()
+        assert (labelled_status, labelled["status"]) == (200, "succeeded")
         _, labelled = client.request("GET", f"/jobs/{labelled['id']}", headers=opt_in)
         assert labelled["origin"] == {"surface": "person", "people": ["Ana \U0001fae9"]}
-        origin = {"surface": "person", "people": ["Élodie Example"]}
-        status, job = client.request(
-            "POST",
-            "/ops/fastq/info?wait=10",
-            params,
-            headers={"X-WGSE-Origin": quote(json.dumps(origin, ensure_ascii=False))},
-        )
         assert (status, job["status"]) == (200, "succeeded")
         path = f"/jobs/{job['id']}"
         assert "invocation" not in client.request("GET", f"{path}?full=1")[1]
@@ -166,67 +319,46 @@ def test_2009_job_command_uses_worker_arguments_and_survives_restart(
             assert "O''Brien $sample.fastq" in invocation["command"]
         else:
             assert shlex.split(invocation["command"]) == invocation["argv"]
-        replay = subprocess.run(
+
+    def _run_replay() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
             [*get_cli_command(), "--json", *invocation["argv"][1:]],
             capture_output=True,
             text=True,
             encoding="utf-8",
             check=False,
         )
-        assert replay.returncode == 0, replay.stderr
-        assert json.loads(replay.stdout)["metrics"] == job["result"]["metrics"]
-    with _serve(tmp_path, [tmp_path]) as client:
-        _, saved = client.request("GET", path, headers=opt_in)
-        assert saved["invocation"] == invocation
-        assert saved["origin"] == origin
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        replay_fut = pool.submit(_run_replay)
+        with _serve(tmp_path, [tmp_path]) as client:
+            _, saved = client.request("GET", path, headers=opt_in)
+            assert saved["invocation"] == invocation
+            assert saved["origin"] == origin
+        replay = replay_fut.result()
+    assert replay.returncode == 0, replay.stderr
+    assert json.loads(replay.stdout)["metrics"] == job["result"]["metrics"]
 
 
+@pytest.mark.xdist_group("contracts_saved_failures_daemon")
 @pytest.mark.parametrize(
     ("op", "kind", "message", "reason"),
-    [
-        (
-            "ancestry/relate",
-            "missing_dependency",
-            "Missing required optional tool(s): somalier. Run: /fixture/pixi install",
-            "missing_tool",
-        ),
-        (
-            "lineage/y",
-            "failure",
-            "Yleaf could not predict: no Y-chromosome markers matched.",
-            "no_y_markers",
-        ),
-        (
-            "health/pgs",
-            "failure",
-            "The worker exited (-15) without a result.",
-            "interrupted",
-        ),
-    ],
+    _SAVED_FAILURE_CASES,
 )
 def test_2009_saved_job_failures_have_guidance_and_preserve_details(
-    tmp_path: Path, op: str, kind: str, message: str, reason: str
+    _saved_failures_daemon: Client, op: str, kind: str, message: str, reason: str
 ) -> None:
-    directory = tmp_path / "state" / "jobs"
-    directory.mkdir(parents=True)
-    job = Job(
-        id="saved-failure",
-        op=op,
-        kind="job",
-        params={},
-        status="failed",
-        error={"kind": kind, "message": message},
-    )
-    save_record(directory, job.record())
-    with _serve(tmp_path, [tmp_path]) as client:
-        status, result = client.request("GET", "/jobs?detail=1")
-        assert status == 200
-        validate(result, "DetailedJobs")
-        (listed,) = result["jobs"]
-        assert listed["failure"]["reason"] == reason
-        if reason == "missing_tool":
-            assert listed["failure"]["tools"] == ["somalier"]
-        assert listed["error"]["message"] == message
+    del op, kind
+    status, result = _saved_failures_daemon.request("GET", "/jobs?detail=1")
+    assert status == 200
+    validate(result, "DetailedJobs")
+    assert len(result["jobs"]) == len(_SAVED_FAILURE_CASES)
+    expected_id = f"saved-failure-{reason.replace('_', '-')}"
+    listed = next(item for item in result["jobs"] if item["id"] == expected_id)
+    assert listed["failure"]["reason"] == reason
+    if reason == "missing_tool":
+        assert listed["failure"]["tools"] == ["somalier"]
+    assert listed["error"]["message"] == message
 
 
 def test_2444_server_fallback_messages_use_new_page_names() -> None:
@@ -246,7 +378,7 @@ def test_2444_server_fallback_messages_use_new_page_names() -> None:
     assert origin_label(tools_job) == "From Tasks → Y haplogroup"
     deps_job = Job(
         id="deps-check",
-        op="deps/list",
+        op="tools/list",
         kind="query",
         params={},
         origin={"surface": "automatic"},
@@ -301,9 +433,9 @@ def test_find_loads_only_the_requested_api_group() -> None:
 import sys
 from wgsextract_cli.server.operations import find
 
-op = find("/fastq/info/")
-assert op.name == "fastq/info"
-assert "wgsextract_cli.api.fastq" in sys.modules
+op = find("/inspect/build/")
+assert op.name == "inspect/build"
+assert "wgsextract_cli.api.inspect" in sys.modules
 assert "wgsextract_cli.api.vcf" not in sys.modules
 assert "wgsextract_cli.api._public" not in sys.modules
 """,
@@ -333,9 +465,11 @@ def test_operations_declare_whether_sample_selects_input_or_labels_output() -> N
 @pytest.mark.parametrize("configured", [False, True])
 def test_2608_guided_lineage_isolates_reports_under_the_effective_output_directory(
     tmp_path: Path,
+    _yleaf_tables_template: Path,
     configured: bool,
 ) -> None:
-    tables = make_data(tmp_path / "tables")
+    tables = tmp_path / "tables"
+    shutil.copytree(_yleaf_tables_template, tables)
     vcf = tmp_path / "kit.vcf"
     vcf.write_text(
         "##fileformat=VCFv4.2\n"
@@ -358,24 +492,33 @@ def test_2608_guided_lineage_isolates_reports_under_the_effective_output_directo
         encoding="utf-8",
     )
     reports = []
-    with scoped_config(config), _serve(tmp_path, [tmp_path]) as client:
-        for _ in range(2):
-            job_id = str(uuid4())
-            status, job = client.request(
-                "POST",
-                "/ops/lineage/y?wait=30&full=1",
-                {
-                    "input": input_file,
-                    "download": False,
-                    "tree_file": str(tables / "tree.json"),
-                    "pos_file": str(tables / "hg38/new_positions.txt"),
-                    "no_ref_inference": True,
-                },
-                headers={
-                    "X-WGSE-Origin": '{"surface":"guided"}',
-                    "X-WGSE-Job-ID": job_id,
-                },
-            )
+    with scoped_config(config), _serve(tmp_path, [tmp_path], max_jobs=2) as client:
+        job_ids = [str(uuid4()), str(uuid4())]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [
+                pool.submit(
+                    client.request,
+                    "POST",
+                    "/ops/lineage/y?wait=30&full=1",
+                    {
+                        "input": input_file,
+                        "download": False,
+                        "tree_file": str(tables / "tree.json"),
+                        "pos_file": str(tables / "hg38/new_positions.txt"),
+                        "no_ref_inference": True,
+                    },
+                    headers={
+                        "X-WGSE-Origin": '{"surface":"guided"}',
+                        "X-WGSE-Job-ID": job_id,
+                    },
+                )
+                for job_id in job_ids
+            ]
+            results = [
+                (job_id, fut.result())
+                for job_id, fut in zip(job_ids, futures, strict=True)
+            ]
+        for job_id, (status, job) in results:
             assert status == 200 and job["status"] == "succeeded", job
             assert job["result"]["metrics"]["haplogroup"] == "R1b1"
             report = next(
@@ -388,6 +531,369 @@ def test_2608_guided_lineage_isolates_reports_under_the_effective_output_directo
     first, second = reports
     assert first.name == second.name
     assert first.is_file() and second.is_file()
+
+
+@needs_htslib
+def test_person_page_lineage_y_for_two_people_preserves_both_saved_results(
+    tmp_path: Path,
+    _yleaf_tables_template: Path,
+) -> None:
+    tables = tmp_path / "tables"
+    shutil.copytree(_yleaf_tables_template, tables)
+    byron_vcf = tmp_path / "byron.vcf"
+    ken_vcf = tmp_path / "ken.vcf"
+    for path, sample_name, gts in (
+        (
+            byron_vcf,
+            "byron",
+            ((100, 1), (110, 1), (120, 1), (130, 1), (140, 0), (150, 0)),
+        ),
+        (ken_vcf, "ken", ((100, 1), (110, 1), (120, 0), (130, 0), (140, 0), (150, 0))),
+    ):
+        path.write_text(
+            "##fileformat=VCFv4.2\n"
+            "##reference=GRCh38.fa\n"
+            "##contig=<ID=chrY,length=57227415>\n"
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+            '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+            f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{sample_name}\n"
+            + "".join(
+                f"chrY\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT:DP\t{gt}:20\n"
+                for pos, gt in gts
+            ),
+            encoding="utf-8",
+        )
+    byron_input = bgzip_index(byron_vcf)
+    ken_input = bgzip_index(ken_vcf)
+    output = tmp_path / "output"
+    output.mkdir()
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f"output_directory = {json.dumps(str(output))}\n", encoding="utf-8"
+    )
+    common_params = {
+        "download": False,
+        "tree_file": str(tables / "tree.json"),
+        "pos_file": str(tables / "hg38/new_positions.txt"),
+        "no_ref_inference": True,
+    }
+
+    with scoped_config(config), _serve(tmp_path, [tmp_path], max_jobs=2) as client:
+        byron_id = str(uuid4())
+        status, byron_job = client.request(
+            "POST",
+            "/ops/lineage/y?wait=30&full=1",
+            {"input": byron_input, **common_params},
+            headers={
+                "X-WGSE-Origin": quote(
+                    json.dumps({"surface": "person", "people": ["Byron"]})
+                ),
+                "X-WGSE-Job-ID": byron_id,
+            },
+        )
+        assert status == 200 and byron_job["status"] == "succeeded", byron_job
+        byron_report = next(
+            Path(item["path"])
+            for item in byron_job["result"]["outputs"]
+            if item["role"] == "haplogroup_report"
+        )
+        assert byron_report.parent == output / f"ancestry-{byron_id}" / "yleaf"
+        byron_bytes = byron_report.read_bytes()
+
+        ken_id = str(uuid4())
+        explicit_out = tmp_path / "explicit-y"
+        explicit_out.mkdir()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            ken_fut = pool.submit(
+                client.request,
+                "POST",
+                "/ops/lineage/y?wait=30&full=1",
+                {"input": ken_input, **common_params},
+                headers={
+                    "X-WGSE-Origin": quote(
+                        json.dumps({"surface": "person", "people": ["Ken"]})
+                    ),
+                    "X-WGSE-Job-ID": ken_id,
+                },
+            )
+            api_fut = pool.submit(
+                client.request,
+                "POST",
+                "/ops/lineage/y?wait=30&full=1",
+                {"input": ken_input, **common_params},
+            )
+            status, ken_job = ken_fut.result()
+            api_status, api_job = api_fut.result()
+
+        assert status == 200 and ken_job["status"] == "succeeded", ken_job
+        ken_report = next(
+            Path(item["path"])
+            for item in ken_job["result"]["outputs"]
+            if item["role"] == "haplogroup_report"
+        )
+        assert ken_report.parent == output / f"ancestry-{ken_id}" / "yleaf"
+        assert byron_report != ken_report
+        assert byron_report.read_bytes() == byron_bytes
+
+        # Also verify API submission without X-WGSE-Job-ID or X-WGSE-Origin isolates outputs.
+        assert api_status == 200 and api_job["status"] == "succeeded", api_job
+        api_report = next(
+            Path(item["path"])
+            for item in api_job["result"]["outputs"]
+            if item["role"] == "haplogroup_report"
+        )
+        assert api_report.parent == output / f"ancestry-{api_job['id']}" / "yleaf"
+        assert byron_report.read_bytes() == byron_bytes
+
+        # Both people's saved paternal results must remain visible via /jobs?source=...
+        status, byron_saved = client.request(
+            "GET", f"/jobs?source={quote(str(byron_input))}"
+        )
+        assert status == 200, byron_saved
+        assert any(
+            row["id"] == byron_id and row["op"] == "lineage/y"
+            for row in byron_saved["jobs"]
+        ), byron_saved
+
+        status, ken_saved = client.request(
+            "GET", f"/jobs?source={quote(str(ken_input))}"
+        )
+        assert status == 200, ken_saved
+        assert any(
+            row["op"] == "lineage/y" and row["id"] in {ken_id, api_job["id"]}
+            for row in ken_saved["jobs"]
+        ), ken_saved
+
+        # Headerless /estimate for an always-isolated op previews an isolated child directory
+        # and preserves explicit outdir when given.
+        status, est = client.request(
+            "POST",
+            "/estimate",
+            {"op": "lineage/y", "params": {"input": byron_input, **common_params}},
+        )
+        assert status == 200 and est["ready"] is True, est
+        est_outdir = Path(est["params"]["outdir"])
+        assert est_outdir.parent == output and est_outdir.name.startswith("ancestry-")
+
+        status, est_explicit = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "lineage/y",
+                "params": {
+                    "input": byron_input,
+                    "outdir": str(explicit_out),
+                    **common_params,
+                },
+            },
+        )
+        assert status == 200 and est_explicit["ready"] is True, est_explicit
+        assert Path(est_explicit["params"]["outdir"]) == explicit_out
+
+        # Fresh rerun of Byron's job gets a new isolated folder and leaves Byron's original report untouched.
+        # Run alongside the explicit caller-chosen outdir job to save a full worker round-trip.
+        explicit_id = str(uuid4())
+        chosen_dir = tmp_path / "chosen" / f"ancestry-{explicit_id}"
+        chosen_dir.mkdir(parents=True)
+
+        def _rerun_and_wait(
+            job_id: str,
+        ) -> tuple[int, dict[str, Any], int, dict[str, Any]]:
+            st_start, started = client.request(
+                "POST", f"/jobs/{job_id}/rerun", {"resume": False}
+            )
+            if st_start != 202:
+                return st_start, started, st_start, started
+            st_done, done = client.request(
+                "GET", f"/jobs/{started['id']}?wait=30&full=1"
+            )
+            return st_start, started, st_done, done
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            rerun_fut = pool.submit(_rerun_and_wait, byron_id)
+            explicit_fut = pool.submit(
+                client.request,
+                "POST",
+                "/ops/lineage/y?wait=30&full=1",
+                {
+                    "input": byron_input,
+                    "outdir": str(chosen_dir),
+                    **common_params,
+                },
+                headers={"X-WGSE-Job-ID": explicit_id},
+            )
+            rerun_start_status, rerun_started, rerun_done_status, rerun_job = (
+                rerun_fut.result()
+            )
+            explicit_status, explicit_job = explicit_fut.result()
+
+        assert rerun_start_status == 202, rerun_started
+        rerun_id = rerun_started["id"]
+        assert rerun_id != byron_id
+        assert rerun_done_status == 200 and rerun_job["status"] == "succeeded", (
+            rerun_job
+        )
+        rerun_report = next(
+            Path(item["path"])
+            for item in rerun_job["result"]["outputs"]
+            if item["role"] == "haplogroup_report"
+        )
+        assert rerun_report.parent == output / f"ancestry-{rerun_id}" / "yleaf"
+        assert rerun_report != byron_report
+        assert byron_report.read_bytes() == byron_bytes
+
+        # Explicit caller-chosen outdir (even if named ancestry-<id>) is preserved verbatim on fresh rerun.
+        assert explicit_status == 200 and explicit_job["status"] == "succeeded", (
+            explicit_job
+        )
+        status, explicit_rerun_started = client.request(
+            "POST", f"/jobs/{explicit_id}/rerun", {"resume": False}
+        )
+        assert status == 202, explicit_rerun_started
+        status, explicit_rerun = client.request(
+            "GET", f"/jobs/{explicit_rerun_started['id']}?wait=30&full=1"
+        )
+        assert status == 200 and explicit_rerun["status"] == "succeeded", explicit_rerun
+        assert Path(explicit_rerun["params"]["outdir"]) == chosen_dir
+
+
+@needs_htslib
+def test_person_page_lineage_mt_for_two_people_preserves_both_saved_results(
+    tmp_path: Path,
+) -> None:
+    fake_hg = tmp_path / "fake_haplogrep.py"
+    fake_hg.write_text(
+        "import gzip, sys\n"
+        "from pathlib import Path\n"
+        "argv = sys.argv[1:]\n"
+        "if not argv:\n"
+        "    print('Haplogrep 3 3.2.2')\n"
+        "    sys.exit(0)\n"
+        "vcf_in = argv[argv.index('--in') + 1]\n"
+        "out_path = argv[argv.index('--out') + 1]\n"
+        "sample = 'unknown'\n"
+        "with gzip.open(vcf_in, 'rt', encoding='utf-8') as f:\n"
+        "    for line in f:\n"
+        "        if line.startswith('#CHROM'):\n"
+        "            sample = line.rstrip('\\n').split('\\t')[-1]\n"
+        "            break\n"
+        "hg = 'H1c' if sample == 'byron' else 'K1a1b1a'\n"
+        "Path(out_path).write_text(\n"
+        '    \'"SampleID"\\t"Range"\\t"Haplogroup"\\t"Rank"\\t"Quality"\\n\'\n'
+        '    f\'"{sample}"\\t"1-16569"\\t"{hg}"\\t"1"\\t"0.95"\\n\',\n'
+        "    encoding='utf-8',\n"
+        ")\n",
+        encoding="utf-8",
+    )
+    wrapper = tmp_path / ("fake_haplogrep.bat" if os.name == "nt" else "fake_haplogrep")
+    if os.name == "nt":
+        wrapper.write_text(
+            f'@echo off\n"{sys.executable}" "{fake_hg}" %*\n', encoding="utf-8"
+        )
+    else:
+        wrapper.write_text(
+            f'#!/bin/sh\nexec "{sys.executable}" "{fake_hg}" "$@"\n', encoding="utf-8"
+        )
+        wrapper.chmod(0o755)
+
+    byron_vcf = tmp_path / "byron_mt.vcf"
+    ladan_vcf = tmp_path / "ladan_mt.vcf"
+    for path, sample_name in ((byron_vcf, "byron"), (ladan_vcf, "ladan")):
+        path.write_text(
+            "##fileformat=VCFv4.2\n"
+            "##contig=<ID=chrM,length=16569>\n"
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+            f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{sample_name}\n"
+            "chrM\t73\t.\tA\tG\t50\tPASS\t.\tGT\t1\n"
+            "chrM\t263\t.\tA\tG\t50\tPASS\t.\tGT\t1\n",
+            encoding="utf-8",
+        )
+    byron_input = bgzip_index(byron_vcf)
+    ladan_input = bgzip_index(ladan_vcf)
+    output = tmp_path / "output"
+    output.mkdir()
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f"output_directory = {json.dumps(str(output))}\n"
+        f"haplogrep_executable = {json.dumps(str(wrapper))}\n",
+        encoding="utf-8",
+    )
+    worker_patch = (
+        "from wgsextract_cli.commands import lineage\n"
+        "from wgsextract_cli.core.haplogrep_trees import tree_location\n"
+        "from wgsextract_cli.server.worker import main\n"
+        "lineage.ensure_tree = tree_location\n"
+        "lineage.java_local_path = str\n"
+        "raise SystemExit(main())\n"
+    )
+    worker_cmd = [sys.executable, "-c", worker_patch]
+
+    with (
+        scoped_config(config),
+        _serve(tmp_path, [tmp_path], worker_command=worker_cmd) as client,
+    ):
+        byron_id = str(uuid4())
+        status, byron_job = client.request(
+            "POST",
+            "/ops/lineage/mt?wait=30&full=1",
+            {"input": byron_input, "download": False},
+            headers={
+                "X-WGSE-Origin": quote(
+                    json.dumps({"surface": "person", "people": ["Byron"]})
+                ),
+                "X-WGSE-Job-ID": byron_id,
+            },
+        )
+        assert status == 200 and byron_job["status"] == "succeeded", byron_job
+        assert byron_job["result"]["metrics"]["haplogroup"] == "H1c"
+        byron_report = next(
+            Path(item["path"])
+            for item in byron_job["result"]["outputs"]
+            if item["role"] == "haplogroup_report"
+        )
+        assert byron_report == output / f"ancestry-{byron_id}" / "haplogrep_results.txt"
+
+        ladan_id = str(uuid4())
+        status, ladan_job = client.request(
+            "POST",
+            "/ops/lineage/mt?wait=30&full=1",
+            {"input": ladan_input, "download": False},
+            headers={
+                "X-WGSE-Origin": quote(
+                    json.dumps({"surface": "person", "people": ["Ladan"]})
+                ),
+                "X-WGSE-Job-ID": ladan_id,
+            },
+        )
+        assert status == 200 and ladan_job["status"] == "succeeded", ladan_job
+        assert ladan_job["result"]["metrics"]["haplogroup"] == "K1a1b1a"
+        ladan_report = next(
+            Path(item["path"])
+            for item in ladan_job["result"]["outputs"]
+            if item["role"] == "haplogroup_report"
+        )
+        assert ladan_report == output / f"ancestry-{ladan_id}" / "haplogrep_results.txt"
+        assert byron_report != ladan_report
+        assert '"H1c"' in byron_report.read_text(encoding="utf-8")
+        assert '"K1a1b1a"' in ladan_report.read_text(encoding="utf-8")
+
+        status, byron_saved = client.request(
+            "GET", f"/jobs?source={quote(str(byron_input))}"
+        )
+        assert status == 200, byron_saved
+        assert any(
+            row["id"] == byron_id and row["op"] == "lineage/mt"
+            for row in byron_saved["jobs"]
+        ), byron_saved
+
+        status, ladan_saved = client.request(
+            "GET", f"/jobs?source={quote(str(ladan_input))}"
+        )
+        assert status == 200, ladan_saved
+        assert any(
+            row["id"] == ladan_id and row["op"] == "lineage/mt"
+            for row in ladan_saved["jobs"]
+        ), ladan_saved
 
 
 @pytest.mark.parametrize("nested", [False, True])
@@ -429,33 +935,12 @@ def test_929_empty_writer_enum_does_not_emit_invalid_typescript() -> None:
         typescript_records({Document: "Document"})
 
 
-@cache
-def _response_schema_doc() -> dict[str, Any]:
-    schema: dict[str, Any] = json.loads(
-        (SCHEMAS / "wgsextract.server.responses.1.schema.json").read_text(
-            encoding="utf-8"
-        )
-    )
-    Draft202012Validator.check_schema(schema)
-    return schema
-
-
-@cache
-def _response_validator(name: str) -> Draft202012Validator:
-    schema = {**_response_schema_doc(), "$ref": f"#/$defs/{name}"}
-    return Draft202012Validator(schema)
-
-
-def validate(value: object, name: str) -> None:
-    _response_validator(name).validate(value)
-
-
 @needs_htslib
 @pytest.mark.parametrize(
     ("problem", "code", "repair"),
     [
         ("index", "index_missing", "reads/index"),
-        ("reference", "reference_missing", "ref/library-list"),
+        ("reference", "reference_missing", "ref/list"),
     ],
 )
 def test_2003_failed_calls_report_allowlisted_repair_without_running_it(
@@ -524,7 +1009,7 @@ def test_2003_failed_analysis_repairs_the_variant_not_the_primary_alignment(
     with _serve(tmp_path, [tmp_path]) as client:
         status, job = client.request(
             "POST",
-            "/ops/analyze/comprehensive?wait=30",
+            "/ops/workflow/run?wait=30",
             {
                 "input": sample.bam,
                 "vcf_inputs": [variants],
@@ -609,11 +1094,12 @@ def test_1537_gui_transport_follows_openapi_response_fields(tmp_path: Path) -> N
     assert "reviewed?: boolean;" in render_typescript(document)
 
 
+@pytest.mark.xdist_group("contracts_readonly_daemon")
 def test_2006_served_realign_schema_groups_fields_without_changing_validation(
-    tmp_path: Path,
+    _readonly_daemon: tuple[Client, Path],
 ) -> None:
-    with _serve(tmp_path, [tmp_path]) as client:
-        status, payload = client.request("GET", "/ops/reads/realign")
+    client, _ = _readonly_daemon
+    status, payload = client.request("GET", "/ops/reads/realign")
     assert status == 200
     schema = payload["params"]
     assert [group["id"] for group in schema["x-ui-groups"]][:3] == [
@@ -629,66 +1115,69 @@ def test_2006_served_realign_schema_groups_fields_without_changing_validation(
     assert not validator.is_valid({"aligner": "auto"})
 
 
-def test_2062_served_schema_preserves_directory_inputs(tmp_path: Path) -> None:
-    with _serve(tmp_path, [tmp_path]) as client:
-        for op, field, kind in (
-            ("analyze/batch-gen", "directory", "directory"),
-            ("health/callability", "ref", "directory"),
-            ("reads/align", "r1", "file"),
-        ):
-            status, payload = client.request("GET", f"/ops/{op}")
-            assert status == 200
-            prop = payload["params"]["properties"][field]
-            assert prop["format"] == "path"
-            assert prop["x-ui-path-kind"] == kind
+@pytest.mark.xdist_group("contracts_readonly_daemon")
+def test_2062_served_schema_preserves_directory_inputs(
+    _readonly_daemon: tuple[Client, Path],
+) -> None:
+    client, _ = _readonly_daemon
+    for op, field, kind in (
+        ("workflow/batch", "directory", "directory"),
+        ("health/callability", "ref", "directory"),
+        ("reads/align", "r1", "file"),
+    ):
+        status, payload = client.request("GET", f"/ops/{op}")
+        assert status == 200
+        prop = payload["params"]["properties"][field]
+        assert prop["format"] == "path"
+        assert prop["x-ui-path-kind"] == kind
 
 
+@pytest.mark.xdist_group("contracts_readonly_daemon")
 def test_2062_served_schema_identifies_exclusive_inputs_not_companions(
-    tmp_path: Path,
+    _readonly_daemon: tuple[Client, Path],
 ) -> None:
-    with _serve(tmp_path, [tmp_path]) as client:
-        for op, choices in (
-            ("call/impute", [[["input"], ["vcf_input", "sample"]]]),
-            ("bam/to-ubam", [[["input"], ["r1", "r2"]]]),
-            ("info/calculate-coverage", [[["with_bins"], ["bins"], ["by"]]]),
-            ("call/phase", None),
-        ):
-            status, payload = client.request("GET", f"/ops/{op}")
-            assert status == 200
-            assert payload["params"].get("x-ui-input-alternatives") == choices
+    client, _ = _readonly_daemon
+    for op, choices in (
+        ("call/impute", [[["input"], ["vcf_input", "sample"]]]),
+        ("qc/coverage", [[["with_bins"], ["bins"], ["by"]]]),
+        ("call/phase", None),
+    ):
+        status, payload = client.request("GET", f"/ops/{op}")
+        assert status == 200
+        assert payload["params"].get("x-ui-input-alternatives") == choices
 
 
+@pytest.mark.xdist_group("contracts_readonly_daemon")
 def test_2074_served_schemas_advertise_every_declared_exclusive_group(
-    tmp_path: Path,
+    _readonly_daemon: tuple[Client, Path],
 ) -> None:
-    with _serve(tmp_path, [tmp_path]) as client:
-        for name, operation in operations().items():
-            fields = operation.fields()
-            keys = {field.spec.exclusive for field in fields if field.spec.exclusive}
-            groups = {
-                frozenset(
-                    (field.name,) for field in fields if field.spec.exclusive == key
-                )
-                for key in keys
-            }
-            expected = {group for group in groups if len(group) > 1}
-            if not expected:
-                continue
-            status, payload = client.request("GET", f"/ops/{name}")
-            assert status == 200
-            actual = {
-                frozenset(map(tuple, choices))
-                for choices in payload["params"].get("x-ui-input-alternatives", [])
-            }
-            assert expected <= actual, name
+    client, _ = _readonly_daemon
+    for name, operation in operations().items():
+        fields = operation.fields()
+        keys = {field.spec.exclusive for field in fields if field.spec.exclusive}
+        groups = {
+            frozenset((field.name,) for field in fields if field.spec.exclusive == key)
+            for key in keys
+        }
+        expected = {group for group in groups if len(group) > 1}
+        if not expected:
+            continue
+        status, payload = client.request("GET", f"/ops/{name}")
+        assert status == 200
+        actual = {
+            frozenset(map(tuple, choices))
+            for choices in payload["params"].get("x-ui-input-alternatives", [])
+        }
+        assert expected <= actual, name
 
 
+@pytest.mark.xdist_group("contracts_readonly_daemon")
 def test_1996_compute_capabilities_require_auth_and_only_expose_capabilities(
-    tmp_path: Path,
+    _readonly_daemon: tuple[Client, Path],
 ) -> None:
-    with _serve(tmp_path, [tmp_path]) as client:
-        assert client.request("GET", "/system", token=None)[0] == 401
-        status, body = client.request("GET", "/system")
+    client, _ = _readonly_daemon
+    assert client.request("GET", "/system", token=None)[0] == 401
+    status, body = client.request("GET", "/system")
     assert status == 200
     validate(body, "Capabilities")
     assert set(body) == {"architecture", "logical_cpus", "memory_bytes", "gpu"}
@@ -754,27 +1243,31 @@ def _microarray_estimate(
 
 
 @needs_tools("samtools")
+@pytest.mark.xdist_group("contracts_offline_estimate_daemon")
 @pytest.mark.parametrize(
     ("assembly", "expected"),
     [("CHM13v2.0", True), ("GRCh37", False), ("GRCh38", False)],
 )
 def test_2526_microarray_estimates_saved_combinedkit_with_aadr(
-    tmp_path: Path, assembly: str, expected: bool
+    _offline_estimate_daemon: tuple[Client, Path, dict[str, Path]],
+    assembly: str,
+    expected: bool,
 ) -> None:
     # The contents, not file names, identify the reference. A genotype table
     # creates a reusable combined unit without keeping the kit beside AADR.
-    ref = write_fasta(
-        tmp_path / "reference.fa", {"chr1": "A" * 1000}, assembly=assembly
-    )
-    vcf = tmp_path / "manual.vcf"
-    vcf.write_text(
-        f"##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000,assembly={assembly}>\n"
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-        "chr1\t2\t.\tA\tG\t.\tPASS\t.\n",
-        encoding="utf-8",
-    )
-    out = tmp_path / "not-created"
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    client, cases_root, fastas = _offline_estimate_daemon
+    case_dir = cases_root / f"case_{uuid4().hex}"
+    case_dir.mkdir()
+    try:
+        ref = _copy_fasta(fastas[assembly], case_dir / "reference.fa")
+        vcf = case_dir / "manual.vcf"
+        vcf.write_text(
+            f"##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000,assembly={assembly}>\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            "chr1\t2\t.\tA\tG\t.\tPASS\t.\n",
+            encoding="utf-8",
+        )
+        out = case_dir / "not-created"
         for formats, keep in (
             ("all,23andme_v5,AADR-HO", expected),
             ("23andme_v5", True),
@@ -795,6 +1288,8 @@ def test_2526_microarray_estimates_saved_combinedkit_with_aadr(
             assert "retains_combined_kit" not in estimate
         assert not out.exists()
         assert client.request("GET", "/jobs")[1]["jobs"] == []
+    finally:
+        _remove_tree_if_present(case_dir)
 
 
 @needs_tools("samtools")
@@ -859,55 +1354,70 @@ def test_2526_library_source_and_explicit_ref_use_the_workers_dispatch_build(
 
 
 @needs_tools("samtools")
+@pytest.mark.xdist_group("contracts_offline_estimate_daemon")
 def test_2526_buildless_vcf_does_not_predict_retention_from_the_explicit_fasta(
-    tmp_path: Path,
+    _offline_estimate_daemon: tuple[Client, Path, dict[str, Path]],
 ) -> None:
-    ref = write_fasta(
-        tmp_path / "reference.fa", {"chr1": "A" * 1000}, assembly="CHM13v2.0"
-    )
-    vcf = tmp_path / "unknown.vcf"
-    vcf.write_text(
-        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000>\n"
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-        "chr1\t2\t.\tA\tG\t.\tPASS\t.\n",
-        encoding="utf-8",
-    )
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    client, cases_root, fastas = _offline_estimate_daemon
+    case_dir = cases_root / f"case_{uuid4().hex}"
+    case_dir.mkdir()
+    try:
+        ref = _copy_fasta(fastas["CHM13v2.0"], case_dir / "reference.fa")
+        vcf = case_dir / "unknown.vcf"
+        vcf.write_text(
+            "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000>\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            "chr1\t2\t.\tA\tG\t.\tPASS\t.\n",
+            encoding="utf-8",
+        )
         estimate = _microarray_estimate(client, vcf, ref=str(ref), formats="aadr_ho")
         assert "retains_combined_kit" not in estimate
+    finally:
+        _remove_tree_if_present(case_dir)
 
 
 @needs_tools("samtools")
-def test_2526_dfasta_retention_follows_its_reference_header(tmp_path: Path) -> None:
-    write_fasta(tmp_path / "first.fa", {"chr1": "A" * 1000}, assembly="GRCh37")
-    write_fasta(tmp_path / "second.fa", {"chr1": "A" * 1000}, assembly="CHM13v2.0")
-    source = tmp_path / "sample.dfna"
-    source.write_text(
-        ">chr1 [format=wgse-diploid-fasta/1] [reference=second]\nAAAA\n",
-        encoding="utf-8",
-    )
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+@pytest.mark.xdist_group("contracts_offline_estimate_daemon")
+def test_2526_dfasta_retention_follows_its_reference_header(
+    _offline_estimate_daemon: tuple[Client, Path, dict[str, Path]],
+) -> None:
+    client, cases_root, fastas = _offline_estimate_daemon
+    case_dir = cases_root / f"case_{uuid4().hex}"
+    case_dir.mkdir()
+    try:
+        _copy_fasta(fastas["GRCh37"], case_dir / "first.fa")
+        _copy_fasta(fastas["CHM13v2.0"], case_dir / "second.fa")
+        source = case_dir / "sample.dfna"
+        source.write_text(
+            ">chr1 [format=wgse-diploid-fasta/1] [reference=second]\nAAAA\n",
+            encoding="utf-8",
+        )
         estimate = _microarray_estimate(
-            client, source, ref=str(tmp_path), formats="aadr_ho"
+            client, source, ref=str(case_dir), formats="aadr_ho"
         )
         assert estimate["retains_combined_kit"] is True
+    finally:
+        _remove_tree_if_present(case_dir)
 
 
 @needs_htslib
 @pytest.mark.parametrize(
     "op",
     [
-        "info/coverage-sample",
+        "qc/coverage",
         "call/small",
         "lineage/y",
-        "example-genome/download",
+        "library/examples",
         "microarray",
         "reads/extract",
         "consensus/dfasta",
     ],
 )
 def test_1998_estimate_and_job_admission_use_the_same_params(
-    tmp_path: Path, _indexed_sample_template: tuple[Path, Path], op: str
+    tmp_path: Path,
+    _indexed_sample_template: tuple[Path, Path],
+    _yleaf_tables_template: Path,
+    op: str,
 ) -> None:
     allowed = tmp_path / "allowed"
     allowed.mkdir()
@@ -929,7 +1439,8 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
     if op == "reads/extract":
         params["region"] = "ymt"
     if op == "lineage/y":
-        assets = make_data(allowed / "lineage")
+        assets = allowed / "lineage"
+        shutil.copytree(_yleaf_tables_template, assets)
         params.update(
             tree_file=str(assets / "tree.json"),
             pos_file=str(assets / "hg38/new_positions.txt"),
@@ -950,9 +1461,13 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
         (allowed / f".bootstrap-{BOOTSTRAP_VERSION}").write_text(
             "ok\n", encoding="utf-8"
         )
-    if op == "example-genome/download":
-        params = {"example_ids": ["phase3-chrmt-vcf"], "network": "full"}
-        destination_field, destination = "target_root", collection
+    if op == "library/examples":
+        params = {
+            "download": True,
+            "example_ids": ["phase3-chrmt-vcf"],
+            "network": "full",
+        }
+        destination_field, destination = "mygenomes_library", collection
 
     with _serve(
         tmp_path, [allowed], network="off", allow_large_download=True
@@ -970,7 +1485,13 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
         )
         assert status == 200 and estimate["ready"], estimate
         validate(estimate, "Estimate")
-        assert estimate["params"][destination_field] == str(destination)
+        if op == "lineage/y":
+            est_out = Path(estimate["params"][destination_field])
+            assert est_out.parent == destination and est_out.name.startswith(
+                "ancestry-"
+            )
+        else:
+            assert estimate["params"][destination_field] == str(destination)
         assert estimate["params"]["network"] == "off"
         assert estimate["params"]["allow_large_download"] is False
         assert estimate["working_copy_mode"] == "never"
@@ -979,7 +1500,17 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
 
         status, job = client.request("POST", f"/ops/{op}?wait=15&full=1", params)
         assert status == 200, job
-        assert estimate["params"] == job["params"]
+        if op == "lineage/y":
+            job_out = Path(job["params"][destination_field])
+            assert (
+                job_out.parent == destination
+                and job_out.name == f"ancestry-{job['id']}"
+            )
+            assert {k: v for k, v in estimate["params"].items() if k != "outdir"} == {
+                k: v for k, v in job["params"].items() if k != "outdir"
+            }
+        else:
+            assert estimate["params"] == job["params"]
         if op in {"reads/extract", "consensus/dfasta"}:
             assert job["status"] == "succeeded", job
             assert job["result"]["outputs"]
@@ -990,62 +1521,68 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
 
 
 @needs_htslib
-@pytest.mark.parametrize("op", ["info/coverage-sample", "bam/to-cram", "call/small"])
+@pytest.mark.xdist_group("contracts_outside_ref_daemon")
+@pytest.mark.parametrize(
+    ("op", "extra"),
+    [
+        ("qc/coverage", {}),
+        ("reads/convert", {"to": "cram"}),
+        ("call/small", {}),
+    ],
+)
 def test_2128_configured_reference_outside_allowed_roots_does_not_block_jobs(
-    tmp_path: Path, _indexed_sample_template: tuple[Path, Path], op: str
+    _configured_outside_ref_daemon: tuple[Client, Path, Path],
+    _indexed_sample_template: tuple[Path, Path],
+    op: str,
+    extra: dict[str, str],
 ) -> None:
-    allowed = tmp_path / "allowed"
-    allowed.mkdir()
-    bam, ref = _copy_indexed_sample(
-        _indexed_sample_template, allowed, tmp_path / "configured.fa"
-    )
-    with get_config_path().open("a", encoding="utf-8") as config:
-        config.write(f"\nreference_fasta = {json.dumps(str(ref))}\n")
-    reload_settings()
-    params = {"input": str(bam)}
-    with _serve(tmp_path, [allowed]) as client:
-        assert (
-            client.request("POST", "/estimate", {"op": op, "params": params})[0] == 200
-        )
-        outside = {**params, "ref": str(ref)}
-        for route, body in (
-            ("/estimate", {"op": op, "params": outside}),
-            (f"/ops/{op}", outside),
-        ):
-            status, refused = client.request("POST", route, body)
-            assert (status, refused["error"]["code"]) == (403, "path_not_allowed")
-        status, job = client.request("POST", f"/ops/{op}", params)
-        assert status == 202, job
+    client, allowed, ref = _configured_outside_ref_daemon
+    case_dir = allowed / f"case_{uuid4().hex}"
+    case_dir.mkdir()
+    src_bam, _ = _indexed_sample_template
+    bam = case_dir / "sample.bam"
+    shutil.copy2(src_bam, bam)
+    shutil.copy2(Path(f"{src_bam}.bai"), Path(f"{bam}.bai"))
+    params = {"input": str(bam), **extra}
+    assert client.request("POST", "/estimate", {"op": op, "params": params})[0] == 200
+    outside = {**params, "ref": str(ref)}
+    for route, body in (
+        ("/estimate", {"op": op, "params": outside}),
+        (f"/ops/{op}", outside),
+    ):
+        status, refused = client.request("POST", route, body)
+        assert (status, refused["error"]["code"]) == (403, "path_not_allowed")
+    status, job = client.request("POST", f"/ops/{op}", params)
+    assert status == 202, job
 
 
 @needs_htslib
+@pytest.mark.xdist_group("contracts_readonly_daemon")
 def test_1998_tool_estimates_cover_modeled_resources_without_jobs(
-    tmp_path: Path,
+    _readonly_daemon: tuple[Client, Path],
+    _indexed_sample_template: tuple[Path, Path],
 ) -> None:
-    ref = write_fasta(tmp_path / "reference.fa", {"chr1": "A" * 1000})
-    # Microarray needs the installed reference bootstrap (#2609).
-    (tmp_path / f".bootstrap-{BOOTSTRAP_VERSION}").write_text("ok\n", encoding="utf-8")
-    bam = tmp_path / "coordinate.bam"
-    sam_to_bam(
-        [
-            "@HD\tVN:1.6\tSO:coordinate",
-            "@SQ\tSN:chr1\tLN:1000",
-            "read\t0\tchr1\t1\t60\t4M\t*\t0\t0\tAAAA\tIIII",
-        ],
-        bam,
-    )
-    run_command(["samtools", "index", bam])
-    vcf = tmp_path / "variants.vcf"
-    vcf.write_text(
-        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000>\n"
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-        "chr1\t1\t.\tA\tG\t.\tPASS\t.\n",
-        encoding="utf-8",
-    )
-    bcf = tmp_path / "variants.bcf"
-    run_command(["bcftools", "view", "-Ob", "-o", bcf, vcf])
-    out = tmp_path / "not-created"
-    with _serve(tmp_path, [tmp_path]) as client:
+    client, cases_root = _readonly_daemon
+    case_dir = cases_root / f"case_{uuid4().hex}"
+    case_dir.mkdir()
+    try:
+        bam, ref = _copy_indexed_sample(
+            _indexed_sample_template, case_dir, case_dir / "reference.fa"
+        )
+        # Microarray needs the installed reference bootstrap (#2609).
+        (case_dir / f".bootstrap-{BOOTSTRAP_VERSION}").write_text(
+            "ok\n", encoding="utf-8"
+        )
+        vcf = case_dir / "variants.vcf"
+        vcf.write_text(
+            "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000>\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            "chr1\t1\t.\tA\tG\t.\tPASS\t.\n",
+            encoding="utf-8",
+        )
+        bcf = case_dir / "variants.bcf"
+        run_command(["bcftools", "view", "-Ob", "-o", bcf, vcf])
+        out = case_dir / "not-created"
 
         def estimate(name: str, **params: object) -> dict[str, Any]:
             status, body = client.request(
@@ -1057,7 +1594,7 @@ def test_1998_tool_estimates_cover_modeled_resources_without_jobs(
             return body
 
         reads = {"input": str(bam), "ref": str(ref), "outdir": str(out), "threads": 2}
-        conversion = estimate("bam/to-cram", **reads)
+        conversion = estimate("reads/convert", to="cram", **reads)
         assert (
             conversion["disk"][0]["estimated_bytes"] >= conversion["output_bytes"] > 0
         )
@@ -1117,7 +1654,7 @@ def test_1998_tool_estimates_cover_modeled_resources_without_jobs(
             "/estimate",
             {
                 "op": "call/impute",
-                "params": {"vcf_input": str(bcf), "ref": str(tmp_path)},
+                "params": {"vcf_input": str(bcf), "ref": str(case_dir)},
             },
         )
         assert status == 200 and not impute["ready"]
@@ -1129,11 +1666,13 @@ def test_1998_tool_estimates_cover_modeled_resources_without_jobs(
         assert chip["threads"] == 2 and "memory_bytes" in chip["unknown"]
         assert client.request("GET", "/jobs")[1]["jobs"] == []
         assert not out.exists() and not Path(str(bcf) + ".csi").exists()
+    finally:
+        _remove_tree_if_present(case_dir)
 
 
 @pytest.mark.parametrize("full", [False, True])
 def test_929_job_projections_preserve_omission_and_extension_data(full: bool) -> None:
-    job = Job("example", "info", "query", {"input": "sample.bam"})
+    job = Job("example", "inspect", "query", {"input": "sample.bam"})
     queued = job.view(full=full)
     validate(queued, "Job")
     assert "exit_code" not in queued
@@ -1184,17 +1723,21 @@ def test_989_job_error_known_fields_remain_strings(field: str) -> None:
     assert not validator.is_valid({field: 42})
 
 
+@pytest.mark.xdist_group("contracts_readonly_daemon")
 def test_929_http_response_schemas_match_live_discovery_and_errors(
-    tmp_path: Path,
+    _readonly_daemon: tuple[Client, Path],
 ) -> None:
-    table = tmp_path / "example_variants.tsv"
-    table.write_text("chrom\tpos\tgene\nchr1\t100\tBRCA1\n", encoding="utf-8")
-    with _serve(tmp_path, [tmp_path]) as client:
+    client, cases_root = _readonly_daemon
+    case_dir = cases_root / f"case_{uuid4().hex}"
+    case_dir.mkdir()
+    try:
+        table = case_dir / "example_variants.tsv"
+        table.write_text("chrom\tpos\tgene\nchr1\t100\tBRCA1\n", encoding="utf-8")
         for route, model in (
             ("/health", "Health"),
             ("/", "Index"),
             ("/ops", "Operations"),
-            ("/ops/info", "OperationDescription"),
+            ("/ops/inspect", "OperationDescription"),
             ("/jobs", "Jobs"),
             ("/jobs?detail=1", "DetailedJobs"),
         ):
@@ -1212,6 +1755,8 @@ def test_929_http_response_schemas_match_live_discovery_and_errors(
         assert status == 200
         validate(body, "VariantPage")
         assert body["rows"] == [{"chrom": "chr1", "pos": 100, "gene": "BRCA1"}]
+    finally:
+        _remove_tree_if_present(case_dir)
 
 
 def test_2000_bulk_details_keep_result_counts_without_copying_manifests(
@@ -1253,17 +1798,21 @@ def test_2000_bulk_details_keep_result_counts_without_copying_manifests(
         assert client.request("GET", "/jobs?detail=1&status=failed")[1]["jobs"] == []
 
 
+@pytest.mark.xdist_group("contracts_readonly_daemon")
 def test_1023_variant_pages_with_acmg_classes_carry_the_research_disclaimer(
-    tmp_path: Path,
+    _readonly_daemon: tuple[Client, Path],
 ) -> None:
     """PR #1023 review: query_variants returned automated P/LP classes without
     the research-only caveat the table's metadata carries."""
-    table = tmp_path / "acmg_annotated_variants.tsv"
-    table.write_text(
-        "chrom\tpos\tgene\tacmg_class\nchr1\t100\tMUTYH\tLP\nchr1\t200\tGENEX\t\n",
-        encoding="utf-8",
-    )
-    with _serve(tmp_path, [tmp_path]) as client:
+    client, cases_root = _readonly_daemon
+    case_dir = cases_root / f"case_{uuid4().hex}"
+    case_dir.mkdir()
+    try:
+        table = case_dir / "acmg_annotated_variants.tsv"
+        table.write_text(
+            "chrom\tpos\tgene\tacmg_class\nchr1\t100\tMUTYH\tLP\nchr1\t200\tGENEX\t\n",
+            encoding="utf-8",
+        )
         status, body = client.request("GET", f"/variants?path={table}")
         assert status == 200
         validate(body, "VariantPage")
@@ -1272,86 +1821,158 @@ def test_1023_variant_pages_with_acmg_classes_carry_the_research_disclaimer(
             status, body = client.request("GET", f"/variants?path={table}&{query}")
             assert status == 200
             assert "disclaimer" not in body
+    finally:
+        _remove_tree_if_present(case_dir)
 
 
-def test_1284_variant_pages_return_in_silico_score_columns(tmp_path: Path) -> None:
+@pytest.mark.xdist_group("contracts_readonly_daemon")
+def test_1284_variant_pages_return_in_silico_score_columns(
+    _readonly_daemon: tuple[Client, Path],
+) -> None:
     """Issue 1284: projected scores remain typed, and missing scores stay absent."""
-    table = tmp_path / "sample_variants.tsv"
-    table.write_text(
-        "chrom\tpos\trevel\talphamissense_class\tcadd_phred\tspliceai_max\tgerp\n"
-        "chr1\t100\t0.93\tlikely_pathogenic\t30.0\t0.95\t-1.0\n"
-        "chr1\t200\t\t\t\t\t\n",
-        encoding="utf-8",
-    )
-    columns = [
-        "pos",
-        "revel",
-        "alphamissense_class",
-        "cadd_phred",
-        "spliceai_max",
-        "gerp",
-    ]
-    with _serve(tmp_path, [tmp_path]) as client:
+    client, cases_root = _readonly_daemon
+    case_dir = cases_root / f"case_{uuid4().hex}"
+    case_dir.mkdir()
+    try:
+        table = case_dir / "sample_variants.tsv"
+        table.write_text(
+            "chrom\tpos\trevel\talphamissense_class\tcadd_phred\tspliceai_max\tgerp\n"
+            "chr1\t100\t0.93\tlikely_pathogenic\t30.0\t0.95\t-1.0\n"
+            "chr1\t200\t\t\t\t\t\n",
+            encoding="utf-8",
+        )
+        columns = [
+            "pos",
+            "revel",
+            "alphamissense_class",
+            "cadd_phred",
+            "spliceai_max",
+            "gerp",
+        ]
         status, body = client.request(
             "GET", f"/variants?path={table}&columns={','.join(columns)}"
         )
-    assert status == 200
-    validate(body, "VariantPage")
-    expected = [
-        {
-            "pos": 100,
-            "revel": 0.93,
-            "alphamissense_class": "likely_pathogenic",
-            "cadd_phred": 30.0,
-            "spliceai_max": 0.95,
-            "gerp": -1.0,
-        },
-        {"pos": 200},
-    ]
-    assert body["rows"] == expected
+        assert status == 200
+        validate(body, "VariantPage")
+        expected = [
+            {
+                "pos": 100,
+                "revel": 0.93,
+                "alphamissense_class": "likely_pathogenic",
+                "cadd_phred": 30.0,
+                "spliceai_max": 0.95,
+                "gerp": -1.0,
+            },
+            {"pos": 200},
+        ]
+        assert body["rows"] == expected
 
-    mcp = Mcp("--allow", str(tmp_path))
-    try:
-        result = mcp.call("query_variants", path=str(table), columns=columns)
-        assert result["structuredContent"]["rows"] == expected
+        mcp = Mcp("--allow", str(case_dir))
+        try:
+            result = mcp.call("query_variants", path=str(table), columns=columns)
+            assert result["structuredContent"]["rows"] == expected
+        finally:
+            assert mcp.close() == 0
     finally:
-        assert mcp.close() == 0
+        _remove_tree_if_present(case_dir)
 
 
+@pytest.mark.xdist_group("contracts_readonly_daemon")
 def test_1289_variant_pages_return_read_phase_and_gnomad_columns(
-    tmp_path: Path,
+    _readonly_daemon: tuple[Client, Path],
 ) -> None:
     """Issue 1289: /v1/variants (and MCP query_variants, which shares it) can
     select the new columns, typed, and leave out empty ones."""
-    table = tmp_path / "sample_variants.tsv"
-    table.write_text(
-        "chrom\tpos\talt_fraction\tad_ref\tad_alt\tphase_set\ttranscript_id\t"
-        "gnomad_popmax_af\tgnomad_nhomalt\n"
-        "chr1\t100\t0.4375\t16\t14\t100\tENST1.4\t0.08\t12\n"
-        "chr1\t200\t\t\t\t\t\t\t\n",
-        encoding="utf-8",
-    )
-    columns = (
-        "pos,alt_fraction,ad_ref,ad_alt,phase_set,transcript_id,"
-        "gnomad_popmax_af,gnomad_nhomalt"
-    )
-    with _serve(tmp_path, [tmp_path]) as client:
+    client, cases_root = _readonly_daemon
+    case_dir = cases_root / f"case_{uuid4().hex}"
+    case_dir.mkdir()
+    try:
+        table = case_dir / "sample_variants.tsv"
+        table.write_text(
+            "chrom\tpos\talt_fraction\tad_ref\tad_alt\tphase_set\ttranscript_id\t"
+            "gnomad_popmax_af\tgnomad_nhomalt\n"
+            "chr1\t100\t0.4375\t16\t14\t100\tENST1.4\t0.08\t12\n"
+            "chr1\t200\t\t\t\t\t\t\t\n",
+            encoding="utf-8",
+        )
+        columns = (
+            "pos,alt_fraction,ad_ref,ad_alt,phase_set,transcript_id,"
+            "gnomad_popmax_af,gnomad_nhomalt"
+        )
         status, body = client.request(
             "GET", f"/variants?path={table}&columns={columns}"
         )
-    assert status == 200
-    validate(body, "VariantPage")
-    assert body["rows"] == [
-        {
-            "pos": 100,
-            "alt_fraction": 0.4375,
-            "ad_ref": 16,
-            "ad_alt": 14,
-            "phase_set": "100",
-            "transcript_id": "ENST1.4",
-            "gnomad_popmax_af": 0.08,
-            "gnomad_nhomalt": 12,
-        },
-        {"pos": 200},
-    ]
-    assert isinstance(body["rows"][0]["ad_ref"], int)
+        assert status == 200
+        validate(body, "VariantPage")
+        assert body["rows"] == [
+            {
+                "pos": 100,
+                "alt_fraction": 0.4375,
+                "ad_ref": 16,
+                "ad_alt": 14,
+                "phase_set": "100",
+                "transcript_id": "ENST1.4",
+                "gnomad_popmax_af": 0.08,
+                "gnomad_nhomalt": 12,
+            },
+            {"pos": 200},
+        ]
+        assert isinstance(body["rows"][0]["ad_ref"], int)
+    finally:
+        _remove_tree_if_present(case_dir)
+
+
+@pytest.mark.parametrize(
+    ("params", "expected_selector"),
+    [
+        ({}, None),
+        ({"download": True}, "download"),
+        ({"test_genome": True}, "test-genome-status"),
+        ({"test_genome": True, "install": True}, "test-genome-install"),
+        ({"test_genome": True, "delete": True}, "test-genome-delete"),
+    ],
+)
+def test_library_examples_job_detail_list_row_includes_recipe_selector(
+    params: dict[str, Any],
+    expected_selector: str | None,
+) -> None:
+    """#2181: Job.detail() list rows emit recipe_selector without requiring params."""
+    from wgsextract_cli.server.job_record import Job
+
+    job = Job(
+        id="00000000-0000-4000-8000-000000000001",
+        op="library/examples",
+        kind="job"
+        if expected_selector not in (None, "test-genome-status")
+        else "query",
+        params=params,
+    )
+    row = job.detail()
+    validate(row, "JobDetail")
+    assert "params" not in row
+    if expected_selector is None:
+        assert "recipe_selector" not in row
+    else:
+        assert row["recipe_selector"] == expected_selector
+
+
+def test_2181_job_detail_emits_recipe_selector_for_consolidated_ref_modes() -> None:
+    from wgsextract_cli.server.job_record import Job
+
+    for op, params, expected in (
+        ("ref/index", {"ref": "/tmp/hs38.fa", "dense_sa": True}, "dense-sa"),
+        ("ref/index", {"ref": "/tmp/hs38.fa", "aligner": "bwa"}, None),
+        ("ref/check", {"ref": "/tmp/hs38.fa", "count_ns": True}, "count-ns"),
+        ("ref/check", {"ref": "/tmp/hs38.fa"}, None),
+    ):
+        job = Job(
+            id="j-selector",
+            op=op,
+            kind="job",
+            params=params,
+            status="succeeded",
+            created="2026-12-16T00:00:00+00:00",
+        )
+        detail = job.detail()
+        validate(detail, "JobDetail")
+        assert detail.get("recipe_selector") == expected

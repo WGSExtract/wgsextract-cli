@@ -6,27 +6,24 @@ from typing import Any
 from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._specs.qc import (
-    FakeDataParams,
     FastpParams,
     FastqcParams,
-    MultiqcMetricsParams,
     MultiqcParams,
     QcContaminationParams,
+    QcCoverageParams,
     QcVcfParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.commands._messages.qc import CLI_HELP
+from wgsextract_cli.core.command_messages.info import CLI_HELP as INFO_CLI_HELP
 
 cmd_contamination = command_handler(
     "wgsextract_cli.commands.qc.contamination", "cmd_contamination"
 )
-cmd_fake_data = command_handler("wgsextract_cli.commands.qc", "cmd_fake_data")
+cmd_coverage = command_handler("wgsextract_cli.commands.info.runner", "run_coverage")
 cmd_fastp = command_handler("wgsextract_cli.commands.qc.commands", "cmd_fastp")
 cmd_fastqc = command_handler("wgsextract_cli.commands.qc.commands", "cmd_fastqc")
 cmd_multiqc = command_handler("wgsextract_cli.commands.qc.commands", "cmd_multiqc")
-cmd_multiqc_metrics = command_handler(
-    "wgsextract_cli.commands.qc.commands", "cmd_multiqc_metrics"
-)
 cmd_vcf_qc = command_handler("wgsextract_cli.commands.qc.commands", "cmd_vcf_qc")
 
 
@@ -37,19 +34,14 @@ def register(
     parser = subparsers.add_parser("qc", help=CLI_HELP["cmd_qc"])
     qc_subs = parser.add_subparsers(dest="qc_cmd", required=True)
     commands: tuple[tuple[str, type[Params], Any, str], ...] = (
+        ("coverage", QcCoverageParams, cmd_coverage, CLI_HELP["cmd_qc-coverage"]),
         ("fastp", FastpParams, cmd_fastp, CLI_HELP["cmd_fastp"]),
         ("fastqc", FastqcParams, cmd_fastqc, CLI_HELP["cmd_fastqc"]),
         (
             "multiqc",
             MultiqcParams,
             cmd_multiqc,
-            "Combine existing FastQC reports, bcftools stats and WGS Extract result manifests into one local HTML report.",
-        ),
-        (
-            "multiqc-metrics",
-            MultiqcMetricsParams,
-            cmd_multiqc_metrics,
-            "Write MultiQC custom-content files (wgsextract_*_mqc.json) from result manifests; MultiQC isn't needed.",
+            "Combine existing FastQC reports, bcftools stats and WGS Extract result manifests into one local HTML report, or write only custom-content files with --metrics-only.",
         ),
         ("vcf", QcVcfParams, cmd_vcf_qc, CLI_HELP["cmd_vcf-qc"]),
         (
@@ -58,11 +50,14 @@ def register(
             cmd_contamination,
             CLI_HELP["cmd_qc-contamination"],
         ),
-        ("fake-data", FakeDataParams, cmd_fake_data, CLI_HELP["cmd_fake-data"]),
     )
     for name, cls, func, help_text in commands:
         sub = qc_subs.add_parser(name, parents=[base_parser], help=help_text)
         add_arguments(sub, cls)
         sub.set_defaults(func=func)
+        if cls is QcCoverageParams:
+            sub.add_argument(
+                "--csv", action="store_true", help=INFO_CLI_HELP["arg_csv"]
+            )
         if cls is QcVcfParams:
             sub.set_defaults(_one_vcf_input=True)  # see dispatch

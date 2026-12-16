@@ -1,7 +1,7 @@
 .app-shell {
   display: grid;
   grid-template-columns: var(--sidebar-width, 220px) 8px minmax(520px, 1fr);
-  min-height: 100vh;
+  min-height: calc(100vh - var(--dev-build-bar-height, 0px));
   background: var(--background);
 }
 
@@ -12,7 +12,7 @@
 .sidebar {
   position: sticky;
   top: 0;
-  height: 100vh;
+  height: calc(100vh - var(--dev-build-bar-height, 0px));
   display: flex;
   flex-direction: column;
   overflow: hidden;

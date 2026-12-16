@@ -8,7 +8,13 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, cast, overload
 
-from wgsextract_cli.core._context_state import ConfigState, execution
+from wgsextract_cli.core._context_state import (
+    PROCESS_CONFIG,
+    ConfigState,
+)
+from wgsextract_cli.core._context_state import (
+    active_config_state as _state,
+)
 from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.workspace_activity import relocated_config_path, workspace_use
 
@@ -191,22 +197,11 @@ def get_config_dir() -> Path:
 
 
 # The process's configuration: what the CLI's --config selects and library
-# calls use unless they run inside ``scoped_config``. Its path is set from
-# --config by a caller (such as the GUI) keeping its own settings file.
-_PROCESS_CONFIG = ConfigState()
+# calls use unless they run inside ``scoped_config``.
+_PROCESS_CONFIG = PROCESS_CONFIG
 # Held while a configuration's path is chosen or its settings are loaded, so a
 # load publishes the settings of the path it read, never another's.
 _load_lock = threading.RLock()
-
-
-def _state() -> ConfigState:
-    """The configuration of the running operation."""
-    context = execution.get()
-    return (
-        context.config
-        if context is not None and context.config is not None
-        else _PROCESS_CONFIG
-    )
 
 
 def _resolve(path: str | os.PathLike[str] | None) -> Path | None:
@@ -238,13 +233,30 @@ def config_args(*, keep_awake: bool | None = None) -> list[str]:
     # An internal step's card would describe the step; its caller writes its own.
     if settings.get("result_card", False):
         args.append("--no-card")
-    from wgsextract_cli.core.temp_directory import configured_temp_directory
-    from wgsextract_cli.core.working_copies import working_copy_args
+    wc_mod = sys.modules.get(f"{__package__}.working_copies")
+    patched_wc_args = getattr(wc_mod, "working_copy_args", None)
+    if callable(patched_wc_args):
+        wc_args: list[str] = list(patched_wc_args())
+    else:
+        from wgsextract_cli.core.working_copy_options import working_copy_args
 
-    temporary = configured_temp_directory()
+        wc_args = working_copy_args()
+
+    temp_mod = sys.modules.get(f"{__package__}.temp_directory")
+    configured_tmp_fn = getattr(temp_mod, "configured_temp_directory", None)
+    if callable(configured_tmp_fn):
+        raw_temporary = configured_tmp_fn()
+        temporary = str(raw_temporary) if raw_temporary else None
+    else:
+        from wgsextract_cli.core.paths import absolute_path, expand_path
+
+        configured = settings.get("temp_directory")
+        temporary = (
+            str(absolute_path(expand_path(str(configured)))) if configured else None
+        )
     if temporary:
         args += ["--tmp-dir", temporary]
-    return args + working_copy_args() + read_scope.child_args()
+    return args + wc_args + read_scope.child_args()
 
 
 def legacy_config_paths() -> list[Path]:
@@ -446,14 +458,22 @@ def reload_settings() -> None:
     """Re-load configuration from disk and drop results derived from it."""
     _load()
     # There is nothing to invalidate in a subsystem we haven't used yet.
-    if "wgsextract_cli.core.dependencies" in sys.modules:
-        from wgsextract_cli.core.dependencies import clear_tool_caches
-
-        clear_tool_caches()
-    elif "wgsextract_cli.core.remote_input" in sys.modules:
-        from wgsextract_cli.core.remote_input import clear_remote_input_cache
-
-        clear_remote_input_cache()
+    # Guard against partial import of core.dependencies (clear_tool_caches is
+    # defined above _cached_host_fallback) and still invalidate an already
+    # loaded core.remote_input whenever clear_tool_caches did not run.
+    cleared_via_dependencies = False
+    if (deps_mod := sys.modules.get(f"{__package__}.dependencies")) is not None:
+        clear_tool_caches = getattr(deps_mod, "clear_tool_caches", None)
+        if callable(clear_tool_caches) and hasattr(deps_mod, "_cached_host_fallback"):
+            clear_tool_caches()
+            cleared_via_dependencies = True
+    if (
+        not cleared_via_dependencies
+        and (remote_mod := sys.modules.get(f"{__package__}.remote_input")) is not None
+    ):
+        clear_remote_input = getattr(remote_mod, "clear_remote_input_cache", None)
+        if callable(clear_remote_input):
+            clear_remote_input()
 
 
 def _load() -> None:
@@ -702,7 +722,7 @@ def save_config(updates: dict[str, Any]) -> None:
     """Save configuration updates to the config.toml file."""
     import tomli_w
 
-    from wgsextract_cli.core.atomic_output import atomic_write
+    from wgsextract_cli.core._atomic_write import atomic_write
     from wgsextract_cli.core.file_lock import shared_file_lock_at
     from wgsextract_cli.core.users_workspace import (
         claim_users_workspace,

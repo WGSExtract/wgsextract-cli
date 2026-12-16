@@ -554,7 +554,7 @@ def _report(
     out = io.StringIO()
     code = 0
     # Later options win: ``select`` may give another --gene-list.
-    argv = ["wgsextract", "report", "--outdir", str(outdir), "--gene-list",
+    argv = ["wgsextract", "report", "make", "--outdir", str(outdir), "--gene-list",
             str(folder / "genes.tsv"), *(select or ("--workspace", str(folder)))]  # fmt: skip
     with redirect_stdout(out), patch.object(sys, "argv", argv):
         try:

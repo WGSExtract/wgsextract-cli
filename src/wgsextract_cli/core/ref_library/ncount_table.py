@@ -30,7 +30,7 @@ from wgsextract_cli.core.paths import PathInput
 TABLE_NAME = "reference_ncounts.tsv"
 _COLUMNS = ("reference", "signature", "sequence", "length", "n_bases")
 _HEADER = (
-    "# N bases per reference genome, measured from each FASTA (ref count-ns).\n"
+    "# N bases per reference genome, measured from each FASTA (ref check --count-ns).\n"
     "# One row per sequence with N bases; '*' gives the genome's length and N "
     "total.\n#" + "\t".join(_COLUMNS) + "\n"
 )

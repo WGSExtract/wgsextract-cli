@@ -29,11 +29,6 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract vcf compare --callset a=caller-a.vcf.gz --callset b=caller-b.vcf.gz --ref GRCh38.fa --atomize --emit-partition-vcfs --outdir comparison",
         "wgsextract vcf compare --mode unique --callset child=child.vcf.gz --callset parent=parent.g.vcf.gz --include child --exclude parent --reference-evidence gvcf --emit-vcf",
     ),
-    "vcf info": _h(
-        "Prints a VCF summary (reference model/build, samples, format, record counts); "
-        "writes no files unless --card is set.",
-        f"wgsextract vcf info {_VCF_IN}",
-    ),
     "vcf index": _h(
         "<input>.tbi (or .csi for a BCF or contigs over 512 Mb) beside the VCF.",
         f"wgsextract vcf index {_VCF_IN}",
@@ -51,11 +46,11 @@ ENTRIES: dict[str, CommandHelp] = {
         "<stem>_sorted.vcf.gz (+ .tbi, or .csi for contigs over 512 Mb).",
         f"wgsextract vcf sort {_VCF_IN}",
     ),
-    "vcf gvcf-to-vcf": _h(
-        "<stem>.vcf.gz (sample.g.vcf.gz gives sample.vcf.gz) + .tbi: the "
-        "gVCF's variant calls only. Drops reference blocks and no-calls and "
-        "trims symbolic <NON_REF> and <*> alleles.",
-        "wgsextract vcf gvcf-to-vcf --vcf-input sample.g.vcf.gz",
+    "vcf convert": _h(
+        "<stem>.vcf.gz (sample.g.vcf.gz gives sample.vcf.gz) + .tbi: with "
+        "--to vcf, writes the gVCF's variant calls only, dropping reference "
+        "blocks and no-calls and trimming symbolic <NON_REF> and <*> alleles.",
+        "wgsextract vcf convert --to vcf --vcf-input sample.g.vcf.gz",
     ),
     "vcf merge": _h(
         "<stem>_merged.vcf.gz + .tbi: every record of the VCFs, sorted by position.",

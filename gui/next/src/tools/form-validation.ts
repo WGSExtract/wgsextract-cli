@@ -15,7 +15,15 @@ import {
   type PresentedField,
   type RegionMode,
 } from "./recipes.ts";
-import { collectParams, fieldType, incompatibleInputs, type Draft, type Field, type Params } from "./schema.ts";
+import {
+  collectParams,
+  effectiveToolSchema,
+  fieldType,
+  incompatibleInputs,
+  type Draft,
+  type Field,
+  type Params,
+} from "./schema.ts";
 import { yfullOutputPreview } from "./yfull-recipe.ts";
 
 export interface DraftUpdateContext {
@@ -79,8 +87,24 @@ export function applyToolDraftUpdate(ctx: DraftUpdateContext): string | undefine
       }
     }
   }
+  const previousValue = drafts[name];
   drafts[name] = value;
   delete errors[name];
+  if (op === "reads/convert") {
+    if (name === "to" && previousValue !== value) {
+      // Never carry input FASTQ paths (to="ubam") into output FASTQ destinations (to="fastq") or vice versa.
+      drafts.r1 = "";
+      drafts.r2 = "";
+      delete errors.r1;
+      delete errors.r2;
+    } else if (drafts.to === "ubam" && typeof value === "string" && value.trim()) {
+      const clear = name === "input" ? ["r1", "r2"] : name === "r1" ? ["input", "ref"] : [];
+      for (const fieldName of clear) {
+        drafts[fieldName] = "";
+        delete errors[fieldName];
+      }
+    }
+  }
   if (op === "reads/extract") {
     if (name === "literal_region") {
       delete errors.region;
@@ -198,14 +222,15 @@ export function activeToolDrafts(ctx: ActiveDraftContext): Record<string, Draft>
 
 export function prepareToolCheck(ctx: ToolValidationContext): ToolValidation {
   const values = activeToolDrafts(ctx);
-  const validated = collectParams(ctx.details.params, values, ctx.op);
-  forceOffline(ctx.op, ctx.details.params, validated.params);
+  const effectiveSchema = effectiveToolSchema(ctx.op, ctx.details.params, values);
+  const validated = collectParams(effectiveSchema, values, ctx.op);
+  forceOffline(ctx.op, effectiveSchema, validated.params);
   normalizeRecipeParams(ctx.op, validated.params);
   if (ctx.requirePair) validated.params.require_pair = true;
   const problems = {
     ...validated.errors,
-    ...nonLocalFields(ctx.details.params, validated.params),
-    ...recipeErrors(ctx.op, ctx.slug, ctx.details.params, values, {
+    ...nonLocalFields(effectiveSchema, validated.params),
+    ...recipeErrors(ctx.op, ctx.slug, effectiveSchema, values, {
       aadr2mInstalled: ctx.aadr2mInstalled,
       checkFailed: ctx.aadrCheckFailed,
     }),
@@ -234,7 +259,7 @@ export function prepareToolCheck(ctx: ToolValidationContext): ToolValidation {
           : formText.selectAtLeastTwoFiles;
   }
   if (
-    ctx.op === "analyze/comprehensive" &&
+    ctx.op === "workflow/run" &&
     ctx.multi &&
     ctx.sourcePerson &&
     ctx.multiSelected.some((entry) => entry.person && entry.person.id !== ctx.sourcePerson)
@@ -267,10 +292,11 @@ export function toolLibraryChoices(
   library: Library | undefined,
   person: string | null,
   primary: readonly Field[],
-  op: string
+  op: string,
+  slug?: string
 ) {
   return libraryChoices(library, person).flatMap((entry) => {
-    const field = primary.find(({ name }) => compatibleFile(entry.file, op, name));
+    const field = primary.find(({ name }) => compatibleFile(entry.file, op, name, slug));
     const path = sourcePath(entry.file);
     if (!field || !path) return [];
     const array = fieldType(field.schema) === "array";

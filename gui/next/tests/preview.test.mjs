@@ -23,9 +23,9 @@ before(
 );
 
 async function stopsAnswering(url) {
-  for (let attempt = 0; attempt < 100; attempt++) {
+  for (let attempt = 0; attempt < 400; attempt++) {
     if (!(await fetch(`${url}/v1/library`).catch(() => null))) return true;
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise((resolve) => setTimeout(resolve, 25));
   }
   return false;
 }
@@ -107,7 +107,7 @@ test(
     };
     try {
       await assert.rejects(
-        startPreview(caller(), ["--mock-speed", "10"], { authorization: "Bearer deny" }),
+        startPreview(caller(), ["--mock-speed", "10"], { authorization: "Bearer deny" }, { attempts: 5 }),
         /Preview did not start:/
       );
     } finally {
@@ -154,43 +154,13 @@ test("exit hooks stop child previews before removing Vite cache run dirs (#2156)
 });
 
 test(
-  "concurrent previews isolate their Vite caches and serve optimized Svelte modules without 504s (#2156)",
-  { timeout: 60_000 },
-  async (t) => {
-    const [urlA, urlB] = await Promise.all([
-      startPreview(t, ["--mock-speed", "10"], {}, { dev: true }),
-      startPreview(t, ["--mock-speed", "10"], {}, { dev: true }),
-    ]);
-    const fetchOptimizedSvelte = async (baseUrl) => {
-      const mainRes = await fetch(`${baseUrl}/next/src/main.ts`);
-      assert.equal(mainRes.status, 200);
-      const mainCode = await mainRes.text();
-      const match = mainCode.match(/["'](\/next\/node_modules\/\.vite-test-run-[^"']+\/deps\/svelte\.js[^"']*)["']/);
-      assert.ok(match, `Expected isolated Vite cacheDir URL in main.ts:\n${mainCode.slice(0, 400)}`);
-      const depRes = await fetch(`${baseUrl}${match[1]}`);
-      assert.equal(depRes.status, 200, `Unexpected status ${depRes.status} for ${match[1]}`);
-      return match[1];
-    };
-    const [depUrlA, depUrlB] = await Promise.all([fetchOptimizedSvelte(urlA), fetchOptimizedSvelte(urlB)]);
-    const cacheDirA = depUrlA.match(/\/(\.vite-test-run-[^/]+)\//)?.[1];
-    const cacheDirB = depUrlB.match(/\/(\.vite-test-run-[^/]+)\//)?.[1];
-    assert.ok(cacheDirA && cacheDirB);
-    assert.notEqual(cacheDirA, cacheDirB, "Concurrent previews must not share a mutable Vite cacheDir");
-  }
-);
-
-test(
   "preview reuses the warmed Vite seed without re-optimizing dependencies (#2156)",
   { timeout: 60_000 },
   async (t) => {
-    const nodeModules = path.join(nextRoot, "node_modules");
-    const seedName = `.vite-test-reuse-seed-${process.pid}-${Date.now()}`;
-    const seedDir = path.join(nodeModules, seedName);
-    t.after(() => {
-      rmSync(seedDir, { recursive: true, force: true });
-    });
+    const { cacheSeedPath } = await import("./vite-cache.mjs");
+    const seedDir = cacheSeedPath(nextRoot);
 
-    const clone = await preparePreviewCache(nextRoot, t.signal, { seedDir });
+    const clone = await preparePreviewCache(nextRoot, t.signal);
     t.after(() => clone.cleanup());
 
     const seedMetaPath = path.join(seedDir, "deps", "_metadata.json");
@@ -237,6 +207,32 @@ test(
     assert.deepEqual(runSvelte, seedSvelte);
     assert.equal(logs.includes("Forced re-optimization"), false, `Unexpected forced re-optimization:\n${logs}`);
     assert.equal(logs.includes("Re-optimizing dependencies"), false, `Unexpected dependency re-optimization:\n${logs}`);
+  }
+);
+
+test(
+  "concurrent previews isolate their Vite caches and serve optimized Svelte modules without 504s (#2156)",
+  { timeout: 60_000 },
+  async (t) => {
+    const [urlA, urlB] = await Promise.all([
+      startPreview(t, ["--mock-speed", "10"], {}, { dev: true }),
+      startPreview(t, ["--mock-speed", "10"], {}, { dev: true }),
+    ]);
+    const fetchOptimizedSvelte = async (baseUrl) => {
+      const mainRes = await fetch(`${baseUrl}/next/src/main.ts`);
+      assert.equal(mainRes.status, 200);
+      const mainCode = await mainRes.text();
+      const match = mainCode.match(/["'](\/next\/node_modules\/\.vite-test-run-[^"']+\/deps\/svelte\.js[^"']*)["']/);
+      assert.ok(match, `Expected isolated Vite cacheDir URL in main.ts:\n${mainCode.slice(0, 400)}`);
+      const depRes = await fetch(`${baseUrl}${match[1]}`);
+      assert.equal(depRes.status, 200, `Unexpected status ${depRes.status} for ${match[1]}`);
+      return match[1];
+    };
+    const [depUrlA, depUrlB] = await Promise.all([fetchOptimizedSvelte(urlA), fetchOptimizedSvelte(urlB)]);
+    const cacheDirA = depUrlA.match(/\/(\.vite-test-run-[^/]+)\//)?.[1];
+    const cacheDirB = depUrlB.match(/\/(\.vite-test-run-[^/]+)\//)?.[1];
+    assert.ok(cacheDirA && cacheDirB);
+    assert.notEqual(cacheDirA, cacheDirB, "Concurrent previews must not share a mutable Vite cacheDir");
   }
 );
 
@@ -465,7 +461,7 @@ test(
 
       const beforeJobs = await (await fetch(`${firstUrl}/v1/jobs`)).json();
       initialJobCount = beforeJobs.jobs.length;
-      const submitRes = await fetch(`${firstUrl}/v1/ops/info/coverage-sample`, {
+      const submitRes = await fetch(`${firstUrl}/v1/ops/qc/coverage`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ input: "/demo/alex.cram" }),
@@ -632,7 +628,7 @@ test(
       previewUrl = await startPreview(sub, ["--mock-speed", "1", "--mock-tool-jobs"]);
       const beforeJobs = await (await fetch(`${previewUrl}/v1/jobs`)).json();
       initialJobCount = beforeJobs.jobs.length;
-      const submitRes = await fetch(`${previewUrl}/v1/ops/info/coverage-sample`, {
+      const submitRes = await fetch(`${previewUrl}/v1/ops/qc/coverage`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ input: "/demo/alex.cram" }),
@@ -973,4 +969,137 @@ test("scoped Browser handle closes racing contexts, detaches listeners, and isol
   assert.equal(ctxB.closed, true);
   assert.equal(shared.liveContexts.size, 0);
   assert.equal(t.signal.aborted, false);
+});
+
+test("safeKillProcessGroup and stopChildProcess reject invalid PIDs with RangeError without calling process.kill (#2711)", async (t) => {
+  const viewerMod = await import("../../app/scripts/viewer-process-groups.mjs");
+  const viteCacheMod = await import("./vite-cache.mjs");
+  const safeKillViewerGroup = viewerMod.safeKillProcessGroup;
+  const safeKillProcessGroup = viteCacheMod.safeKillProcessGroup;
+  const stopChildProcess = viteCacheMod.stopChildProcess;
+  assert.equal(typeof safeKillViewerGroup, "function", "viewer-process-groups.mjs must export safeKillProcessGroup");
+  assert.equal(typeof safeKillProcessGroup, "function", "vite-cache.mjs must export safeKillProcessGroup");
+  assert.equal(typeof stopChildProcess, "function", "vite-cache.mjs must export stopChildProcess");
+
+  const originalKill = process.kill;
+  const calls = [];
+  process.kill = (pid, sig) => {
+    calls.push([pid, sig]);
+    return true;
+  };
+  t.after(() => {
+    process.kill = originalKill;
+  });
+
+  const invalidPids = [
+    undefined,
+    null,
+    Number.NaN,
+    0,
+    1,
+    -1,
+    -5,
+    "1",
+    "42",
+    1.5,
+    true,
+    false,
+    Number.POSITIVE_INFINITY,
+    0x80000000,
+    0xffffffff,
+    0x100000001,
+    Number.MAX_SAFE_INTEGER,
+  ];
+  for (const badPid of invalidPids) {
+    assert.throws(() => safeKillProcessGroup(badPid, "SIGTERM"), RangeError);
+    assert.throws(() => safeKillViewerGroup(badPid, "SIGKILL"), RangeError);
+    assert.throws(() => stopChildProcess({ exitCode: null, signalCode: null, pid: badPid }, "SIGTERM"), RangeError);
+  }
+  assert.deepEqual(calls, [], "Invalid PIDs must never reach process.kill");
+
+  // Already-exited children skip signalling without throwing even if pid is missing.
+  stopChildProcess({ exitCode: 0, signalCode: null, pid: undefined }, "SIGKILL");
+  stopChildProcess({ exitCode: null, signalCode: "SIGTERM", pid: undefined }, "SIGKILL");
+  assert.deepEqual(calls, []);
+
+  // Valid integer PID in 2..0x7fffffff forwards -pid to process.kill.
+  safeKillProcessGroup(424242, "SIGTERM");
+  safeKillViewerGroup(0x7fffffff, "SIGKILL");
+  assert.deepEqual(calls, [
+    [-424242, "SIGTERM"],
+    [-0x7fffffff, "SIGKILL"],
+  ]);
+
+  if (process.platform !== "win32") {
+    // stopChildProcess suppresses only ESRCH and rethrows EPERM.
+    process.kill = () => {
+      const err = new Error("No such process");
+      err.code = "ESRCH";
+      throw err;
+    };
+    stopChildProcess({ exitCode: null, signalCode: null, pid: 424242 }, "SIGTERM");
+
+    process.kill = () => {
+      const err = new Error("Operation not permitted");
+      err.code = "EPERM";
+      throw err;
+    };
+    assert.throws(
+      () => stopChildProcess({ exitCode: null, signalCode: null, pid: 424242 }, "SIGTERM", { platform: "linux" }),
+      (err) => err?.code === "EPERM"
+    );
+
+    const darwinKills = [];
+    stopChildProcess(
+      {
+        exitCode: null,
+        signalCode: null,
+        pid: 424242,
+        kill: (sig) => {
+          darwinKills.push(sig);
+          return true;
+        },
+      },
+      "SIGTERM",
+      { platform: "darwin" }
+    );
+    assert.deepEqual(darwinKills, ["SIGTERM"]);
+  }
+
+  // Windows taskkill path passes a 5s timeout, ignores exit 128, and surfaces timeout/errors.
+  const winCalls = [];
+  stopChildProcess({ exitCode: null, signalCode: null, pid: 424242 }, "SIGTERM", {
+    platform: "win32",
+    runSpawnSync: (cmd, args, opts) => {
+      winCalls.push({ cmd, args, opts });
+      return { status: 128, stdout: "", stderr: "ERROR: The process was not found." };
+    },
+  });
+  assert.deepEqual(winCalls, [
+    {
+      cmd: "taskkill",
+      args: ["/PID", "424242", "/T", "/F"],
+      opts: { windowsHide: true, encoding: "utf8", timeout: 5_000 },
+    },
+  ]);
+
+  const timeoutErr = new Error("spawnSync taskkill ETIMEDOUT");
+  timeoutErr.code = "ETIMEDOUT";
+  assert.throws(
+    () =>
+      stopChildProcess({ exitCode: null, signalCode: null, pid: 424242 }, "SIGTERM", {
+        platform: "win32",
+        runSpawnSync: () => ({ status: null, error: timeoutErr, stdout: "", stderr: "" }),
+      }),
+    (err) => err === timeoutErr
+  );
+
+  assert.throws(
+    () =>
+      stopChildProcess({ exitCode: null, signalCode: null, pid: 424242 }, "SIGTERM", {
+        platform: "win32",
+        runSpawnSync: () => ({ status: 1, stdout: "", stderr: "ERROR: Access is denied." }),
+      }),
+    /taskkill \/PID 424242 \/T \/F failed \(status=1\)/
+  );
 });

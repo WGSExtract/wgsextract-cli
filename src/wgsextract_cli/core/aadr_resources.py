@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 from typing import TextIO
 
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.online_only import reference_sha256
@@ -40,6 +41,7 @@ AADR_README_FILENAME = "README.txt"
 # Compatibility aliases for callers expecting the previous constant names.
 AADR_2M_URL = AADR_ARCHIVE_URL
 AADR_2M_SHA256 = AADR_2M_GZ_SHA256
+AADR_2M_SIZE = AADR_ARCHIVE_SIZE
 AADR_2M_FILENAME = AADR_2M_GZ_FILENAME
 
 _EXPECTED_MEMBERS = frozenset(
@@ -109,6 +111,8 @@ def aadr_installed(reflib_dir: str | None = None) -> bool:
 
 def _require_verified(path: Path, expected_sha256: str, label: str) -> Path:
     hint = f"Run 'wgsextract ref aadr --install --ref {path.parent.parent}'."
+    if not read_scope.may_follow(path):
+        raise WGSExtractError(f"{label} is outside the allowed folders: {path}.")
     if not path.is_file():
         raise WGSExtractError(f"{label} is not installed: {path}. {hint}")
     try:

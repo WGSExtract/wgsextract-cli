@@ -14,12 +14,12 @@ from typing import IO, TYPE_CHECKING
 if TYPE_CHECKING:
     from _typeshed import WriteableBuffer
 
+from wgsextract_cli.core._bgzf_magic import _GZIP_MAGIC
+from wgsextract_cli.core._bgzf_magic import is_bgzf_stream as is_bgzf_stream
 from wgsextract_cli.core.download_progress import CancelEvent
 from wgsextract_cli.core.execution_context import context_thread
 from wgsextract_cli.core.resource_policy import configured_compression_threads
 from wgsextract_cli.core.utils import WGSExtractError, popen, wait_with_cancel
-
-_GZIP_MAGIC = b"\x1f\x8b"
 
 
 def bgzip_command(*args: str, threads: int | str | None = None) -> list[str]:
@@ -39,20 +39,6 @@ def is_bgzf(path: str) -> bool:
             return is_bgzf_stream(f)
     except OSError as e:
         raise WGSExtractError(f"Failed to inspect gzip header for {path}: {e}") from e
-
-
-def is_bgzf_stream(stream: IO[bytes]) -> bool:
-    """Check the gzip header of an already-open stream for a BGZF block."""
-    header = stream.read(12)
-    if len(header) < 12 or header[:4] != _GZIP_MAGIC + b"\x08\x04":
-        return False
-    extra = stream.read(int.from_bytes(header[10:12], "little"))
-    while len(extra) >= 4:
-        length = int.from_bytes(extra[2:4], "little")
-        if extra[:2] == b"BC" and length == 2:
-            return True
-        extra = extra[4 + length :]
-    return False
 
 
 class _GzipMembers(io.RawIOBase):

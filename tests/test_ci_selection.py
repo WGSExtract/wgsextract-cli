@@ -2,13 +2,26 @@
 
 from __future__ import annotations
 
+import functools
+import io
 import json
+import os
+import shutil
 import subprocess
 import sys
+from contextlib import redirect_stdout
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from scripts import (
+    ci_changes,
+    ci_moves,
+    ci_run_tests,
+    ci_select_tests,
+    ci_test_dependencies,
+)
 from scripts.ci_changes import documentation_targets, queue_test_targets, routes
 from scripts.ci_dependency_fanout import report
 from scripts.ci_optional_tools import routed_suites
@@ -30,9 +43,175 @@ from scripts.ci_test_dependencies import (
     repository_guard_targets,
 )
 from scripts.ci_test_tiers import shared_fake_data
-from tests.ci_routing_helpers import run_router
+from tests.ci_routing_helpers import stage_router
 
 CI_POLICY = True
+
+_FAST_GIT_COMMIT = [
+    "git",
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "user.name=CI Test",
+    "-c",
+    "user.email=ci@example.invalid",
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "gc.auto=0",
+    "-c",
+    "maintenance.auto=false",
+    "commit",
+    "-qm",
+]
+
+_PACKAGE_SMOKE_TEMPLATE_FILES = {
+    "pyproject.toml": '[build-system]\nrequires = ["hatchling"]\n',
+    "scripts/gen_server_openapi.py": (
+        "from wgsextract_cli.server.http_api import openapi_document\n"
+    ),
+    "src/wgsextract_cli/__init__.py": "",
+    "src/wgsextract_cli/main.py": (
+        "from . import entry_helper\n\ndef main() -> None:\n    entry_helper.boot()\n"
+    ),
+    "src/wgsextract_cli/entry_helper.py": "def boot() -> None:\n    pass\n",
+    "src/wgsextract_cli/server/__init__.py": "",
+    "src/wgsextract_cli/server/http_api.py": (
+        "from . import reference_probe\n"
+        "def openapi_document() -> dict[str, object]:\n"
+        "    return {'probe': reference_probe}\n"
+    ),
+    "src/wgsextract_cli/server/reference_probe.py": "def probe() -> None:\n    pass\n",
+    "src/wgsextract_cli/isolated_worker.py": "VALUE = 1\n",
+    "docs/guide.md": "initial docs\n",
+}
+
+
+def _env_without_pythonpath() -> dict[str, str]:
+    """Return a child environment stripped of ``PYTHONPATH`` for standalone script runs."""
+    return {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+
+
+def _isolate_ci_caches(mp: pytest.MonkeyPatch) -> None:
+    """Replace process-global CI scanner caches for the duration of ``mp``."""
+
+    def _fresh_cache(fn: Any) -> Any:
+        return functools.lru_cache(maxsize=None)(fn.__wrapped__)
+
+    fresh_marked = _fresh_cache(ci_test_dependencies.marked_test_modules)
+    fresh_inputs = _fresh_cache(ci_test_dependencies.test_inputs)
+    fresh_graph = _fresh_cache(ci_select_tests.import_graph)
+    fresh_ctx = _fresh_cache(ci_select_tests.selection_context)
+    fresh_globs = _fresh_cache(ci_select_tests._glob_inputs)
+
+    mp.setattr(ci_test_dependencies, "marked_test_modules", fresh_marked)
+    mp.setattr(ci_select_tests, "marked_test_modules", fresh_marked)
+    mp.setattr(ci_test_dependencies, "test_inputs", fresh_inputs)
+    mp.setattr(ci_select_tests, "test_inputs", fresh_inputs)
+    mp.setattr(ci_moves, "test_inputs", fresh_inputs)
+    mp.setattr(ci_changes, "test_inputs", fresh_inputs)
+    mp.setattr(ci_select_tests, "import_graph", fresh_graph)
+    mp.setattr(ci_moves, "import_graph", fresh_graph)
+    mp.setattr(ci_select_tests, "selection_context", fresh_ctx)
+    mp.setattr(ci_moves, "selection_context", fresh_ctx)
+    mp.setattr(ci_select_tests, "_glob_inputs", fresh_globs)
+    mp.setattr(ci_changes, "_TEST_INPUT_INDEX", {})
+
+
+def _run_router_in_process(root: Path, base: str, *args: str) -> str:
+    """Run ``scripts.ci_changes.main`` in-process against synthetic ``root``."""
+    argv = [
+        str(root / "scripts" / "ci_changes.py"),
+        "--base",
+        base,
+        "--head",
+        "HEAD",
+        *args,
+    ]
+    stdout_buf = io.StringIO()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.chdir(root)
+        mp.setattr(sys, "argv", argv)
+        _isolate_ci_caches(mp)
+        for name in (
+            "ci_path",
+            "ci_policy_tests",
+            "ci_test_targets",
+            "docs_test_targets",
+            "documentation_targets",
+            "os_selection",
+            "package_smoke_required",
+            "queue_test_targets",
+            "ready_optional_tests",
+            "ready_test_selection",
+            "repository_guard_targets",
+            "routed_suites",
+            "routes",
+            "select_moves",
+            "select_tests",
+            "structural_test_targets",
+        ):
+            orig = getattr(ci_changes, name)
+            mp.setattr(ci_changes, name, functools.partial(orig, repository=root))
+        try:
+            with redirect_stdout(stdout_buf):
+                ci_changes.main()
+        except SystemExit as exc:
+            code = exc.code if isinstance(exc.code, int) else 1
+            if code != 0:
+                raise subprocess.CalledProcessError(code, argv) from None
+    return stdout_buf.getvalue()
+
+
+def _run_ci_run_tests_in_process(selection: list[str]) -> tuple[int, str]:
+    """Run ``scripts.ci_run_tests.main`` in-process and assert pixi is not spawned."""
+    argv = [
+        str(ROOT / "scripts/ci_run_tests.py"),
+        "--selection",
+        json.dumps(selection),
+    ]
+    stdout_buf = io.StringIO()
+
+    def _forbid_subprocess(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("ci_run_tests must skip without spawning pixi")
+
+    code = 0
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(sys, "argv", argv)
+        mp.setattr(ci_run_tests.subprocess, "run", _forbid_subprocess)
+        try:
+            with redirect_stdout(stdout_buf):
+                ci_run_tests.main()
+        except SystemExit as exc:
+            code = exc.code if isinstance(exc.code, int) else 1
+    return code, stdout_buf.getvalue()
+
+
+@pytest.fixture(scope="module")
+def _package_smoke_git_template(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, str]:
+    """Build the base synthetic repository once per worker for package-smoke diff cases."""
+    repo_dir = tmp_path_factory.mktemp("pkg_smoke_git_template")
+    for rel, content in _PACKAGE_SMOKE_TEMPLATE_FILES.items():
+        target = repo_dir / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content.encode("utf-8"))
+    subprocess.run(
+        ["git", "-c", "core.hooksPath=/dev/null", "init", "-q"],
+        cwd=repo_dir,
+        check=True,
+    )
+    subprocess.run(
+        ["git", "config", "maintenance.auto", "false"], cwd=repo_dir, check=True
+    )
+    subprocess.run(["git", "config", "gc.auto", "0"], cwd=repo_dir, check=True)
+    subprocess.run(["git", "add", "."], cwd=repo_dir, check=True)
+    subprocess.run([*_FAST_GIT_COMMIT, "base"], cwd=repo_dir, check=True)
+    head = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=repo_dir, text=True, encoding="utf-8"
+    ).strip()
+    return repo_dir, head
 
 
 def test_dependency_fanout_reports_per_module_selection(tmp_path: Path) -> None:
@@ -745,9 +924,12 @@ def test_914_conftest_source_dependency_selects_fixture_users(tmp_path: Path) ->
 
 
 def test_914_assets_do_not_hide_indirect_runtime_consumers() -> None:
-    assert (
-        select_tests(["src/wgsextract_cli/assets/reference/seed_genomes.csv"]) == "all"
-    )
+    assert select_tests(["src/wgsextract_cli/assets/reference/poz/t2t.bed"]) == "all"
+    # Mapped assets narrow from 'all' while keeping indirect runtime consumers (#2292).
+    selected = select_tests(["src/wgsextract_cli/assets/reference/seed_genomes.csv"])
+    assert isinstance(selected, list)
+    assert "tests/test_ref_commands.py" in selected
+    assert "tests/test_report_issue.py" in selected
 
 
 def test_914_sibling_helper_file_inputs_propagate_to_importers(tmp_path: Path) -> None:
@@ -786,11 +968,11 @@ def test_1872_import_layers_run_for_combined_resource_and_specs_changes(
 
     def commit(*paths: str) -> None:
         git("add", "--", *paths)
-        git("commit", "--quiet", "-m", "selection fixture")
+        subprocess.run(
+            [*_FAST_GIT_COMMIT, "selection fixture"], cwd=tmp_path, check=True
+        )
 
     git("init", "--quiet")
-    git("config", "user.name", "CI Test")
-    git("config", "user.email", "ci@example.invalid")
     guards = {"tests/test_import_layers.py", "tests/test_text_newlines.py"}
     repository(tmp_path, dict.fromkeys(guards, "def test_guard(): pass\n"))
     commit(*guards)
@@ -823,7 +1005,7 @@ def test_1872_import_layers_run_for_combined_resource_and_specs_changes(
 
     output = dict(
         line.split("=", 1)
-        for line in run_router(tmp_path, base, "--queue").splitlines()
+        for line in _run_router_in_process(tmp_path, base, "--queue").splitlines()
     )
     assert guards <= set(json.loads(output["queue_tests"]))
     assert json.loads(output["ubuntu_tests"]) == []
@@ -882,6 +1064,7 @@ def test_914_empty_selection_skips_without_starting_pixi() -> None:
         capture_output=True,
         text=True,
         encoding="utf-8",
+        env=_env_without_pythonpath(),
     )
     assert result.returncode == 0
     assert "skipping" in result.stdout
@@ -944,7 +1127,7 @@ def test_914_prose_policy_files_do_not_start_ci_tests() -> None:
 @pytest.mark.parametrize(
     "path",
     [
-        "src/wgsextract_cli/core/haplogrep_trees.json",
+        "src/wgsextract_cli/assets/reference/poz/t2t.bed",
         "src/wgsextract_cli/ydna/y_str/data.tsv",
     ],
 )
@@ -966,19 +1149,9 @@ def test_914_collection_errors_are_reported_in_replay() -> None:
 
 
 def test_914_explicit_e2e_paths_keep_the_dedicated_runner() -> None:
-    result = subprocess.run(
-        [
-            sys.executable,
-            str(ROOT / "scripts/ci_run_tests.py"),
-            "--selection",
-            json.dumps(["tests/test_e2e_full_genome.py"]),
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    )
-    assert result.returncode == 0
-    assert "skipping" in result.stdout
+    returncode, stdout = _run_ci_run_tests_in_process(["tests/test_e2e_full_genome.py"])
+    assert returncode == 0
+    assert "skipping" in stdout
 
 
 def test_914_shared_workflow_change_exercises_all_os_smokes() -> None:
@@ -998,18 +1171,35 @@ def test_923_local_selector_cli_prints_only_diff_selection(tmp_path: Path) -> No
         ).strip()
 
     git("init", "--quiet")
-    git("config", "user.name", "CI Test")
-    git("config", "user.email", "ci@example.invalid")
-    (tmp_path / "README.md").write_text("initial", encoding="utf-8")
+    (tmp_path / "README.md").write_bytes(b"initial")
     repository(tmp_path, {"tests/test_unrelated.py": "def test_unrelated(): pass\n"})
     git("add", ".")
-    git("commit", "--quiet", "-m", "base")
+    subprocess.run([*_FAST_GIT_COMMIT, "base"], cwd=tmp_path, check=True)
     base = git("rev-parse", "HEAD")
-    (tmp_path / "README.md").write_text("changed", encoding="utf-8")
+    (tmp_path / "README.md").write_bytes(b"changed")
     git("add", ".")
-    git("commit", "--quiet", "-m", "prose")
-    assert json.loads(run_router(tmp_path, base, "--print-tests")) == []
-    assert json.loads(run_router(tmp_path, base, "--print-tests", "--ready")) == []
+    subprocess.run([*_FAST_GIT_COMMIT, "prose"], cwd=tmp_path, check=True)
+    script = stage_router(tmp_path)
+    standalone = subprocess.check_output(
+        [
+            sys.executable,
+            str(script),
+            "--base",
+            base,
+            "--head",
+            "HEAD",
+            "--print-tests",
+        ],
+        cwd=tmp_path,
+        text=True,
+        encoding="utf-8",
+        env=_env_without_pythonpath(),
+    )
+    assert json.loads(standalone) == []
+    assert (
+        json.loads(_run_router_in_process(tmp_path, base, "--print-tests", "--ready"))
+        == []
+    )
 
 
 @pytest.mark.parametrize(
@@ -1340,65 +1530,40 @@ def test_2397_package_smoke_routes_build_config_hooks_and_reached_modules(
     ],
 )
 def test_2397_router_cli_routes_package_smoke_from_git_diff(
-    tmp_path: Path, change: tuple[str, str], expected: bool
+    tmp_path: Path,
+    _package_smoke_git_template: tuple[Path, str],
+    change: tuple[str, str],
+    expected: bool,
 ) -> None:
-    def git(*args: str) -> str:
-        return subprocess.check_output(
-            ["git", "-C", str(tmp_path), *args], text=True, encoding="utf-8"
-        ).strip()
-
-    repository(
-        tmp_path,
-        {
-            "pyproject.toml": '[build-system]\nrequires = ["hatchling"]\n',
-            "scripts/gen_server_openapi.py": (
-                "from wgsextract_cli.server.http_api import openapi_document\n"
-            ),
-            "src/wgsextract_cli/__init__.py": "",
-            "src/wgsextract_cli/main.py": (
-                "from . import entry_helper\n\ndef main() -> None:\n    entry_helper.boot()\n"
-            ),
-            "src/wgsextract_cli/entry_helper.py": "def boot() -> None:\n    pass\n",
-            "src/wgsextract_cli/server/__init__.py": "",
-            "src/wgsextract_cli/server/http_api.py": (
-                "from . import reference_probe\n"
-                "def openapi_document() -> dict[str, object]:\n"
-                "    return {'probe': reference_probe}\n"
-            ),
-            "src/wgsextract_cli/server/reference_probe.py": "def probe() -> None:\n    pass\n",
-            "src/wgsextract_cli/isolated_worker.py": "VALUE = 1\n",
-            "docs/guide.md": "initial docs\n",
-        },
-    )
-    git("init", "--quiet")
-    git("config", "user.name", "CI routing test")
-    git("config", "user.email", "ci@example.invalid")
-    git("add", ".")
-    git("commit", "--quiet", "-m", "base")
-    base = git("rev-parse", "HEAD")
+    template_repo, base = _package_smoke_git_template
+    shutil.copytree(template_repo, tmp_path, dirs_exist_ok=True)
 
     changed_path, content = change
     target = tmp_path / changed_path
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
-    git("add", changed_path)
-    git("commit", "--quiet", "-m", "change")
+    target.write_bytes(content.encode("utf-8"))
+    subprocess.run(
+        ["git", "-c", "core.hooksPath=/dev/null", "add", changed_path],
+        cwd=tmp_path,
+        check=True,
+    )
+    subprocess.run([*_FAST_GIT_COMMIT, "change"], cwd=tmp_path, check=True)
 
     ready_output = dict(
         line.split("=", 1)
-        for line in run_router(tmp_path, base, "--ready").splitlines()
+        for line in _run_router_in_process(tmp_path, base, "--ready").splitlines()
     )
     assert ready_output["package_smoke"] == str(expected).lower()
 
     queue_output = dict(
         line.split("=", 1)
-        for line in run_router(tmp_path, base, "--queue").splitlines()
+        for line in _run_router_in_process(tmp_path, base, "--queue").splitlines()
     )
     assert queue_output["package_smoke"] == str(expected).lower()
 
     draft_output = dict(
         line.split("=", 1)
-        for line in run_router(tmp_path, base, "--draft").splitlines()
+        for line in _run_router_in_process(tmp_path, base, "--draft").splitlines()
     )
     assert draft_output["package_smoke"] == "false"
 
@@ -1722,9 +1887,9 @@ def _lazy_cli_repo(tmp_path: Path, extra_files: dict[str, str]) -> tuple[Path, s
             "COMMAND_MODULES = tuple(\n"
             "    CommandRegistration(\n"
             "        name,\n"
-            '        {"examples": "example-genome"}.get(name, name),\n'
+            '        {"report_issue": "report-issue"}.get(name, name),\n'
             "    )\n"
-            '    for name in ("ancestry", "reads", "vcf", "examples")\n'
+            '    for name in ("ancestry", "reads", "vcf", "report_issue")\n'
             ")\n"
         ),
         f"{app}/cli/parser.py": (
@@ -1766,11 +1931,11 @@ def _lazy_cli_repo(tmp_path: Path, extra_files: dict[str, str]) -> tuple[Path, s
                 "from wgsextract_cli.cli._lazy import command_handler\n"
                 f'cmd = command_handler("wgsextract_cli.commands.{group}", "run")\n'
             )
-            for group in ("ancestry", "reads", "vcf", "examples")
+            for group in ("ancestry", "reads", "vcf", "report_issue")
         },
         **{
             f"{app}/commands/{group}.py": f'NAME = "{group}"\n'
-            for group in ("ancestry", "reads", "vcf", "examples")
+            for group in ("ancestry", "reads", "vcf", "report_issue")
         },
         **extra_files,
     }
@@ -1791,11 +1956,11 @@ def test_2606_command_scoped_lazy_cli_selects_only_invoked_groups(
                 "from tests.cli_helpers import parse_wgsextract\n"
                 "from wgsextract_cli.main import main\n"
                 'def test_r(): parse_wgsextract("reads", "align")\n'
-                'def test_v(): main(["--json", "vcf", "info"])\n'
+                'def test_v(): main(["--json", "vcf", "index"])\n'
             ),
             "tests/test_renamed_cli_name.py": (
                 "from tests.cli_helpers import run_wgsextract\n"
-                'def test_e(): run_wgsextract("example-genome", "list")\n'
+                'def test_e(): run_wgsextract("report-issue", "--help")\n'
             ),
             "tests/test_immutable_tuple_argv.py": (
                 "from tests.cli_helpers import run_wgsextract\n"
@@ -1818,7 +1983,7 @@ def test_2606_command_scoped_lazy_cli_selects_only_invoked_groups(
     assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
         "tests/test_multi_reads_vcf.py"
     ]
-    assert select_tests([f"{app}/commands/examples.py"], repository=root) == [
+    assert select_tests([f"{app}/commands/report_issue.py"], repository=root) == [
         "tests/test_renamed_cli_name.py"
     ]
 
@@ -2242,7 +2407,7 @@ def test_2606_r3_relative_and_dual_bindings_to_imported_wrapper(
         "tests/test_dual_binding.py",
         "tests/test_rel_dynamic.py",
     ]
-    assert select_tests([f"{app}/commands/examples.py"], repository=root) == [
+    assert select_tests([f"{app}/commands/report_issue.py"], repository=root) == [
         "tests/test_rel_dynamic.py"
     ]
 
@@ -2644,7 +2809,7 @@ def test_2606_r5_p1_rebound_sys_in_main_disables_lazy_cli_narrowing(
                 "from wgsextract_cli.main import main\n"
                 "def test_case():\n"
                 '    argv = ("reads", "align")\n'
-                '    match ("vcf", "info"):\n'
+                '    match ("vcf", "index"):\n'
                 "        case argv:\n"
                 "            pass\n"
                 "    main(argv)\n"
@@ -2669,7 +2834,7 @@ def test_2606_r5_p1_rebound_sys_in_main_disables_lazy_cli_narrowing(
                 "from wgsextract_cli.main import main\n"
                 '@pytest.mark.parametrize("argv", [("reads", "align")])\n'
                 "def test_case(argv):\n"
-                '    match ("vcf", "info"):\n'
+                '    match ("vcf", "index"):\n'
                 "        case argv:\n"
                 "            pass\n"
                 "    main(argv)\n"
@@ -2680,7 +2845,7 @@ def test_2606_r5_p1_rebound_sys_in_main_disables_lazy_cli_narrowing(
             (
                 "from wgsextract_cli.main import main\n"
                 "def _run(argv):\n"
-                '    match ("vcf", "info"):\n'
+                '    match ("vcf", "index"):\n'
                 "        case argv:\n"
                 "            pass\n"
                 "    return main(argv)\n"
@@ -2706,3 +2871,597 @@ def test_2606_pattern_and_except_rebind_of_argv_fails_closed(
     assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
         f"tests/test_{case_name}.py"
     ]
+
+
+def test_2292_real_checkout_lazy_cli_verified() -> None:
+    """Guard against silent regression of lazy CLI verification on the real checkout."""
+    assert import_graph(ROOT).lazy_cli_verified
+
+
+_VALID_REAL_BUILD_PARSER_VCF_HELPERS = (
+    "import functools\n"
+    "@functools.lru_cache(maxsize=32)\n"
+    "def _cached_parser_for(snapshot, command_names, lazy):\n"
+    "    del snapshot, command_names\n"
+    "    return _real_build_parser()(lazy=lazy)\n"
+    "@functools.cache\n"
+    "def _real_build_parser():\n"
+    "    from wgsextract_cli.cli import parser as cli_parser\n"
+    "    return cli_parser.build_parser\n"
+    "def cached_lazy_parser():\n"
+    "    return _cached_parser_for((), (), True)\n"
+    "def fast_run_wgsextract(*argv):\n"
+    "    from wgsextract_cli.cli.parser import parse_args\n"
+    "    args, _ = parse_args(*cached_lazy_parser(), list(argv))\n"
+    "    args.func(args)\n"
+    "def fast_parse_and_dispatch(argv):\n"
+    "    from wgsextract_cli.cli.parser import parse_args\n"
+    "    args, explicit = parse_args(*cached_lazy_parser(), list(argv))\n"
+    "    args.func(args)\n"
+)
+
+
+def test_2292_vcf_cli_helpers_real_build_parser_verified(tmp_path: Path) -> None:
+    """Verified _real_build_parser()(lazy=lazy) keeps lazy CLI selection active."""
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "tests/_vcf_cli_helpers.py": _VALID_REAL_BUILD_PARSER_VCF_HELPERS,
+            "tests/test_only_ancestry.py": (
+                "from tests._vcf_cli_helpers import fast_run_wgsextract\n"
+                'def test_a(): fast_run_wgsextract("ancestry")\n'
+            ),
+            "tests/test_only_vcf.py": (
+                "from tests._vcf_cli_helpers import fast_run_wgsextract\n"
+                'def test_v(): fast_run_wgsextract("vcf")\n'
+            ),
+        },
+    )
+    assert import_graph(root).lazy_cli_verified
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        "tests/test_only_vcf.py"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("case_name", "source"),
+    [
+        (
+            "wrong_return_attr",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "return cli_parser.build_parser", "return cli_parser.parse_args"
+            ),
+        ),
+        (
+            "wrong_import_module",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "from wgsextract_cli.cli import parser as cli_parser",
+                "from wgsextract_cli.commands import registry as cli_parser",
+            ),
+        ),
+        (
+            "rebound_getter",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS
+            + "_real_build_parser = lambda: None\n",
+        ),
+        (
+            "hardcoded_lazy_false",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "return _real_build_parser()(lazy=lazy)",
+                "return _real_build_parser()(lazy=False)",
+            ),
+        ),
+        (
+            "rebound_lazy_param",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "del snapshot, command_names\n",
+                "del snapshot, command_names\n    lazy = False\n",
+            ),
+        ),
+        (
+            "kwonly_lazy_default_false",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "def _cached_parser_for(snapshot, command_names, lazy):\n",
+                "def _cached_parser_for(snapshot, command_names, mode, *, lazy=False):\n",
+            ),
+        ),
+        (
+            "swapped_lazy_position",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "def _cached_parser_for(snapshot, command_names, lazy):\n",
+                "def _cached_parser_for(snapshot, lazy, command_names):\n",
+            ),
+        ),
+        (
+            "dead_branch_fake_call_returns_eager",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "    return _real_build_parser()(lazy=lazy)\n",
+                "    if False:\n"
+                "        _real_build_parser()(lazy=lazy)\n"
+                "    return _real_build_parser()(lazy=False)\n",
+            ),
+        ),
+        (
+            "rebound_cached_lazy_parser",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS
+            + "def cached_eager_parser():\n"
+            + "    return _cached_parser_for((), (), False)\n"
+            + "cached_lazy_parser = cached_eager_parser\n",
+        ),
+        (
+            "rebound_cached_parser_for",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS
+            + "_cached_parser_for = lambda *a, **k: None\n",
+        ),
+        (
+            "unverified_decorator",
+            "def force_eager(fn):\n    return fn\n"
+            + _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "@functools.lru_cache(maxsize=32)\n",
+                "@force_eager\n",
+            ),
+        ),
+        (
+            "shadowed_functools_decorator",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "import functools\n",
+                "import functools\nfunctools = object()\n",
+            ),
+        ),
+        (
+            "decorated_cached_lazy_parser",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "def cached_lazy_parser():\n",
+                "@functools.cache\ndef cached_lazy_parser():\n",
+            ),
+        ),
+        (
+            "unverified_other_build_parser",
+            "class _Other:\n"
+            "    @staticmethod\n"
+            "    def build_parser(*, lazy=False):\n"
+            "        return (lazy, None)\n"
+            "other = _Other()\n"
+            + _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "return _real_build_parser()(lazy=lazy)",
+                "return other.build_parser(lazy=lazy)",
+            ),
+        ),
+        (
+            "unexpected_keyword_arg_to_cached_parser_for",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "return _cached_parser_for((), (), True)",
+                "return _cached_parser_for((), (), True, unexpected=True)",
+            ),
+        ),
+        (
+            "extra_positional_arg_to_cached_parser_for",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "return _cached_parser_for((), (), True)",
+                "return _cached_parser_for((), (), True, 'extra')",
+            ),
+        ),
+        (
+            "param_shadows_cached_lazy_parser",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "def fast_run_wgsextract(*argv):\n",
+                "def cached_eager_parser():\n"
+                "    return _cached_parser_for((), (), False)\n"
+                "def fast_run_wgsextract(*argv, cached_lazy_parser=cached_eager_parser):\n",
+            ),
+        ),
+        (
+            "dead_import_after_return",
+            _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "    return _real_build_parser()(lazy=lazy)\n",
+                "    return make_parser(lazy=lazy)\n"
+                "    from wgsextract_cli.cli.parser import build_parser as make_parser\n",
+            ),
+        ),
+        (
+            "wildcard_module_import_shadows_parser",
+            "from wgsextract_cli.cli.parser import build_parser\n"
+            "from other_mod import *\n"
+            + _VALID_REAL_BUILD_PARSER_VCF_HELPERS.replace(
+                "return _real_build_parser()(lazy=lazy)",
+                "return build_parser(lazy=lazy)",
+            ),
+        ),
+    ],
+)
+def test_2292_vcf_cli_helpers_real_build_parser_fails_closed(
+    tmp_path: Path, case_name: str, source: str
+) -> None:
+    """Any unverified mutation of _real_build_parser or lazy must fail closed."""
+    root, app = _lazy_cli_repo(
+        tmp_path,
+        {
+            "tests/_vcf_cli_helpers.py": source,
+            "tests/test_only_ancestry.py": (
+                "from tests._vcf_cli_helpers import fast_run_wgsextract\n"
+                'def test_a(): fast_run_wgsextract("ancestry")\n'
+            ),
+        },
+    )
+    assert not import_graph(root).lazy_cli_verified, case_name
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        "tests/test_only_ancestry.py"
+    ]
+
+
+def test_2292_packaged_data_assets_narrow_selection_and_unknown_fails_open() -> None:
+    """Mapped packaged data assets select their readers instead of 'all'."""
+    expected_consumers = {
+        "src/wgsextract_cli/assets/reference/seed_genomes.csv": "tests/test_ref_commands.py",
+        "src/wgsextract_cli/assets/reference/reference_ncounts.tsv": "tests/test_ref_commands.py",
+        "src/wgsextract_cli/assets/resource_terms/rights.json": "tests/test_ref_commands.py",
+        "src/wgsextract_cli/assets/resource_mirrors.json": "tests/test_resource_mirrors.py",
+        "src/wgsextract_cli/ydna/yleaf_native/trees.json": "tests/test_yleaf_native.py",
+        "src/wgsextract_cli/ydna/yleaf_native/data_manifest.json": "tests/test_yleaf_native.py",
+        "src/wgsextract_cli/core/haplogrep_trees.json": "tests/test_lineage_haplogroups.py",
+    }
+    for asset, consumer in expected_consumers.items():
+        selected = select_tests([asset], repository=ROOT)
+        assert isinstance(selected, list), asset
+        assert consumer in selected, (asset, consumer)
+    assert (
+        select_tests(
+            ["src/wgsextract_cli/assets/unknown_runtime_table.tsv"], repository=ROOT
+        )
+        == "all"
+    )
+
+
+def test_2292_packaged_asset_missing_declared_reader_fails_open(
+    tmp_path: Path,
+) -> None:
+    """If a declared packaged-asset reader is missing, selection fails open to 'all'."""
+    root = tmp_path / "repo"
+    for rel, content in {
+        "src/wgsextract_cli/__init__.py": "",
+        "src/wgsextract_cli/core/__init__.py": "",
+        "src/wgsextract_cli/core/haplogrep_trees.json": "{}",
+        "tests/test_smoke.py": "def test_ok(): pass\n",
+    }.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    assert (
+        select_tests(["src/wgsextract_cli/core/haplogrep_trees.json"], repository=root)
+        == "all"
+    )
+
+
+def test_2292_packaged_asset_deleted_file_fails_open(tmp_path: Path) -> None:
+    """Deleting a mapped packaged asset fails open to 'all' even when its reader exists."""
+    root = tmp_path / "repo"
+    for rel, content in {
+        "src/wgsextract_cli/__init__.py": "",
+        "src/wgsextract_cli/core/__init__.py": "",
+        "src/wgsextract_cli/core/haplogrep_trees.py": "MANIFEST = {}\n",
+        "tests/test_smoke.py": "def test_ok(): pass\n",
+    }.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    assert (
+        select_tests(["src/wgsextract_cli/core/haplogrep_trees.json"], repository=root)
+        == "all"
+    )
+
+
+def test_2606_real_repo_lazy_cli_verified() -> None:
+    """Guard against silent drift breaking lazy CLI verification on the live repo."""
+    assert import_graph(ROOT).lazy_cli_verified
+
+
+def test_2606_install_cached_build_parser_narrows_and_fails_closed_on_drift(
+    tmp_path: Path,
+) -> None:
+    """Verified _vcf_cli_helpers + install_cached_build_parser preserves narrowing."""
+    verified_helper = (
+        "import functools\n"
+        "@functools.lru_cache(maxsize=8)\n"
+        "def _cached_parser_for(snapshot, command_names, lazy):\n"
+        "    del snapshot, command_names\n"
+        "    return _real_build_parser()(lazy=lazy)\n"
+        "@functools.cache\n"
+        "def _real_build_parser():\n"
+        "    from wgsextract_cli.cli import parser as cli_parser\n"
+        "    return cli_parser.build_parser\n"
+        "def cached_lazy_parser():\n"
+        "    return _cached_parser_for((), (), True)\n"
+        "def cached_eager_parser():\n"
+        "    return _cached_parser_for((), (), False)\n"
+        "def install_cached_build_parser(monkeypatch):\n"
+        "    from wgsextract_cli.cli import parser as cli_parser\n"
+        "    _real_build_parser()\n"
+        "    def _cached(*, lazy: bool = False):\n"
+        "        return cached_lazy_parser() if lazy else cached_eager_parser()\n"
+        '    monkeypatch.setattr(cli_parser, "build_parser", _cached)\n'
+        "def fast_run_wgsextract(*argv):\n"
+        "    from wgsextract_cli.cli.parser import parse_args\n"
+        "    args, _ = parse_args(*cached_lazy_parser(), list(argv))\n"
+        "    args.func(args)\n"
+        "def fast_parse_and_dispatch(argv):\n"
+        "    from wgsextract_cli.cli.parser import parse_args\n"
+        "    args, explicit = parse_args(*cached_lazy_parser(), list(argv))\n"
+        "    return args, explicit\n"
+    )
+    root, app = _lazy_cli_repo(
+        tmp_path / "good",
+        {
+            "tests/_vcf_cli_helpers.py": verified_helper,
+            "tests/test_reads_cached.py": (
+                "import pytest\n"
+                "from tests._vcf_cli_helpers import (\n"
+                "    fast_run_wgsextract,\n"
+                "    install_cached_build_parser,\n"
+                ")\n"
+                "def test_r(monkeypatch):\n"
+                "    install_cached_build_parser(monkeypatch)\n"
+                '    fast_run_wgsextract("reads", "align")\n'
+            ),
+            "tests/test_reads_ctx_cached.py": (
+                "import pytest\n"
+                "from tests._vcf_cli_helpers import (\n"
+                "    fast_run_wgsextract,\n"
+                "    install_cached_build_parser,\n"
+                ")\n"
+                "def test_ctx():\n"
+                "    with pytest.MonkeyPatch.context() as mp:\n"
+                "        install_cached_build_parser(mp)\n"
+                '        fast_run_wgsextract("reads", "align")\n'
+            ),
+            "tests/test_escaped_installer.py": (
+                "from tests._vcf_cli_helpers import install_cached_build_parser\n"
+                "HELPER = install_cached_build_parser\n"
+            ),
+            "tests/test_fake_monkeypatch_double.py": (
+                "from tests._vcf_cli_helpers import (\n"
+                "    fast_run_wgsextract,\n"
+                "    install_cached_build_parser,\n"
+                ")\n"
+                "class _FakeMP:\n"
+                "    def setattr(self, obj, name, fn):\n"
+                "        fn()\n"
+                "def test_double():\n"
+                "    install_cached_build_parser(_FakeMP())\n"
+                '    fast_run_wgsextract("reads", "align")\n'
+            ),
+            "tests/test_rebound_monkeypatch.py": (
+                "from tests._vcf_cli_helpers import (\n"
+                "    fast_run_wgsextract,\n"
+                "    install_cached_build_parser,\n"
+                ")\n"
+                "def test_rebound(monkeypatch):\n"
+                "    monkeypatch = object()\n"
+                "    install_cached_build_parser(monkeypatch)\n"
+                '    fast_run_wgsextract("reads", "align")\n'
+            ),
+            "tests/test_default_monkeypatch.py": (
+                "from tests._vcf_cli_helpers import (\n"
+                "    fast_run_wgsextract,\n"
+                "    install_cached_build_parser,\n"
+                ")\n"
+                "def test_default(monkeypatch=None):\n"
+                "    install_cached_build_parser(monkeypatch)\n"
+                '    fast_run_wgsextract("reads", "align")\n'
+            ),
+            "tests/test_helper_monkeypatch.py": (
+                "from tests._vcf_cli_helpers import (\n"
+                "    fast_run_wgsextract,\n"
+                "    install_cached_build_parser,\n"
+                ")\n"
+                "def _helper(monkeypatch):\n"
+                "    install_cached_build_parser(monkeypatch)\n"
+                "def test_via_helper():\n"
+                "    _helper(object())\n"
+                '    fast_run_wgsextract("reads", "align")\n'
+            ),
+            "tests/test_aliased_fixture_monkeypatch.py": (
+                "import pytest\n"
+                "from tests._vcf_cli_helpers import (\n"
+                "    fast_run_wgsextract,\n"
+                "    install_cached_build_parser,\n"
+                ")\n"
+                '@pytest.fixture(name="monkeypatch")\n'
+                "def fake_patch():\n"
+                "    return object()\n"
+                "def test_aliased(monkeypatch):\n"
+                "    install_cached_build_parser(monkeypatch)\n"
+                '    fast_run_wgsextract("reads", "align")\n'
+            ),
+            "tests/test_dynamic_fixture_name_monkeypatch.py": (
+                "import pytest\n"
+                "from tests._vcf_cli_helpers import (\n"
+                "    fast_run_wgsextract,\n"
+                "    install_cached_build_parser,\n"
+                ")\n"
+                'FIXTURE_NAME = "monkeypatch"\n'
+                "@pytest.fixture(name=FIXTURE_NAME)\n"
+                "def dyn_patch():\n"
+                "    return object()\n"
+                "def test_dyn(monkeypatch):\n"
+                "    install_cached_build_parser(monkeypatch)\n"
+                '    fast_run_wgsextract("reads", "align")\n'
+            ),
+        },
+    )
+    assert import_graph(root).lazy_cli_verified
+    assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
+        "tests/test_aliased_fixture_monkeypatch.py",
+        "tests/test_default_monkeypatch.py",
+        "tests/test_dynamic_fixture_name_monkeypatch.py",
+        "tests/test_escaped_installer.py",
+        "tests/test_fake_monkeypatch_double.py",
+        "tests/test_helper_monkeypatch.py",
+        "tests/test_rebound_monkeypatch.py",
+    ]
+    assert select_tests([f"{app}/commands/reads.py"], repository=root) == [
+        "tests/test_aliased_fixture_monkeypatch.py",
+        "tests/test_default_monkeypatch.py",
+        "tests/test_dynamic_fixture_name_monkeypatch.py",
+        "tests/test_escaped_installer.py",
+        "tests/test_fake_monkeypatch_double.py",
+        "tests/test_helper_monkeypatch.py",
+        "tests/test_reads_cached.py",
+        "tests/test_reads_ctx_cached.py",
+        "tests/test_rebound_monkeypatch.py",
+    ]
+
+    # An ancestor conftest.py aliasing `monkeypatch` via @pytest.fixture(name="monkeypatch"),
+    # imported alias @fx(name="monkeypatch"), or @fx(**kwargs) must fail closed.
+    for cf_name, cf_src in (
+        (
+            "conftest_alias",
+            (
+                "import pytest\n"
+                '@pytest.fixture(name="monkeypatch")\n'
+                "def fake_patch():\n"
+                "    return object()\n"
+            ),
+        ),
+        (
+            "conftest_imported_fx_name",
+            (
+                "from pytest import fixture as fx\n"
+                '@fx(name="monkeypatch")\n'
+                "def fake_patch():\n"
+                "    return object()\n"
+            ),
+        ),
+        (
+            "conftest_imported_fx_kwargs",
+            (
+                "from _pytest.fixtures import fixture as fx\n"
+                'OPTS = {"name": "monkeypatch"}\n'
+                "@fx(**OPTS)\n"
+                "def fake_patch():\n"
+                "    return object()\n"
+            ),
+        ),
+    ):
+        root_conftest, app_cf = _lazy_cli_repo(
+            tmp_path / cf_name,
+            {
+                "tests/_vcf_cli_helpers.py": verified_helper,
+                "tests/conftest.py": cf_src,
+                "tests/test_reads_cached.py": (
+                    "import pytest\n"
+                    "from tests._vcf_cli_helpers import (\n"
+                    "    fast_run_wgsextract,\n"
+                    "    install_cached_build_parser,\n"
+                    ")\n"
+                    "def test_r(monkeypatch):\n"
+                    "    install_cached_build_parser(monkeypatch)\n"
+                    '    fast_run_wgsextract("reads", "align")\n'
+                ),
+            },
+        )
+        assert select_tests(
+            [f"{app_cf}/commands/vcf.py"], repository=root_conftest
+        ) == ["tests/test_reads_cached.py"], cf_name
+
+    # Drifted install_cached_build_parser (forces eager) must disable lazy CLI narrowing.
+    drifted_helper = verified_helper.replace(
+        "return cached_lazy_parser() if lazy else cached_eager_parser()",
+        "return cached_eager_parser()",
+    )
+    root_drift, _ = _lazy_cli_repo(
+        tmp_path / "drift",
+        {"tests/_vcf_cli_helpers.py": drifted_helper},
+    )
+    assert not import_graph(root_drift).lazy_cli_verified
+
+
+@pytest.mark.parametrize(
+    ("case_name", "mutate"),
+    [
+        (
+            "rebind_cached_lazy_to_eager",
+            lambda src: src + "\ncached_lazy_parser = cached_eager_parser\n",
+        ),
+        (
+            "wildcard_import",
+            lambda src: src + "\nfrom other_helpers import *\n",
+        ),
+        (
+            "unverified_decorator",
+            lambda src: src.replace(
+                "@functools.lru_cache(maxsize=8)",
+                "@custom_wrapper",
+            ),
+        ),
+        (
+            "dead_import_after_return",
+            lambda src: src.replace(
+                "    return _real_build_parser()(lazy=lazy)\n",
+                "    return _real_build_parser()(lazy=lazy)\n    from wgsextract_cli.cli import parser as _unused\n",
+            ),
+        ),
+        (
+            "unverified_other_build_parser",
+            lambda src: src.replace(
+                "    return _real_build_parser()(lazy=lazy)\n",
+                "    return other.build_parser(lazy=lazy)\n",
+            ),
+        ),
+        (
+            "partial_arg_binding",
+            lambda src: src.replace(
+                "    return _cached_parser_for((), (), True)\n",
+                "    return _cached_parser_for((), True)\n",
+            ),
+        ),
+        (
+            "executable_param_default",
+            lambda src: src.replace(
+                "def _cached_parser_for(snapshot, command_names, lazy):\n",
+                "def _cached_parser_for(snapshot, command_names, lazy=other.build_parser()):\n",
+            ),
+        ),
+    ],
+)
+def test_2606_hardened_vcf_cli_helpers_rejects_drift_and_selects_unrelated_registration(
+    tmp_path: Path, case_name: str, mutate: object
+) -> None:
+    """Any _vcf_cli_helpers tamper disables narrowing so fast_run_wgsextract fails open."""
+    verified_helper = (
+        "import functools\n"
+        "@functools.lru_cache(maxsize=8)\n"
+        "def _cached_parser_for(snapshot, command_names, lazy):\n"
+        "    del snapshot, command_names\n"
+        "    return _real_build_parser()(lazy=lazy)\n"
+        "@functools.cache\n"
+        "def _real_build_parser():\n"
+        "    from wgsextract_cli.cli import parser as cli_parser\n"
+        "    return cli_parser.build_parser\n"
+        "def cached_lazy_parser():\n"
+        "    return _cached_parser_for((), (), True)\n"
+        "def cached_eager_parser():\n"
+        "    return _cached_parser_for((), (), False)\n"
+        "def fast_run_wgsextract(*argv):\n"
+        "    from wgsextract_cli.cli.parser import parse_args\n"
+        "    args, _ = parse_args(*cached_lazy_parser(), list(argv))\n"
+        "    args.func(args)\n"
+        "def fast_parse_and_dispatch(argv):\n"
+        "    from wgsextract_cli.cli.parser import parse_args\n"
+        "    args, explicit = parse_args(*cached_lazy_parser(), list(argv))\n"
+        "    return args, explicit\n"
+    )
+    tampered = mutate(verified_helper)  # type: ignore[operator]
+    root, app = _lazy_cli_repo(
+        tmp_path / case_name,
+        {
+            "tests/_vcf_cli_helpers.py": tampered,
+            "tests/test_reads_only.py": (
+                "from tests._vcf_cli_helpers import fast_run_wgsextract\n"
+                'def test_r(): fast_run_wgsextract("reads", "align")\n'
+            ),
+        },
+    )
+    assert not import_graph(root).lazy_cli_verified
+    assert "tests/test_reads_only.py" in select_tests(
+        [f"{app}/cli/registration/vcf.py"], repository=root
+    )

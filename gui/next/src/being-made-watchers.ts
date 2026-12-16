@@ -25,7 +25,7 @@ export function createBeingMadeWatchers(options: BeingMadeWatchersOptions) {
   const watch = options.watch ?? watchJob;
   const now = options.now ?? Date.now;
   const cooldownMs = Math.max(0, options.cooldownMs ?? DEFAULT_STALE_WATCH_COOLDOWN_MS);
-  const watchers = new Map<string, { stop?: () => void }>();
+  const watchers = new Map<string, { stop?: () => void; stopped: boolean }>();
   const stoppedJobs = new Map<string, StoppedEntry>();
   let disposed = false;
 
@@ -47,6 +47,7 @@ export function createBeingMadeWatchers(options: BeingMadeWatchersOptions) {
 
     for (const [id, entry] of watchers) {
       if (remote || !jobs.has(id)) {
+        entry.stopped = true;
         entry.stop?.();
         watchers.delete(id);
         options.onClearProgress(id);
@@ -64,10 +65,9 @@ export function createBeingMadeWatchers(options: BeingMadeWatchersOptions) {
         stoppedJobs.delete(id);
       }
 
-      let stopped = false;
-      const entry: { stop?: () => void } = {};
+      const entry: { stop?: () => void; stopped: boolean } = { stopped: false };
       const remove = () => {
-        stopped = true;
+        entry.stopped = true;
         if (watchers.get(id) === entry) {
           watchers.delete(id);
           options.onClearProgress(id);
@@ -76,26 +76,31 @@ export function createBeingMadeWatchers(options: BeingMadeWatchersOptions) {
       entry.stop = watch(
         id,
         (update) => {
-          if (!disposed) options.onProgress(id, update);
+          if (!disposed && !entry.stopped) options.onProgress(id, update);
         },
         () => {
+          if (disposed || entry.stopped) return;
           remove();
           stoppedJobs.delete(id);
-          if (!disposed) options.onRefresh();
+          options.onRefresh();
         },
         () => {
+          if (disposed || entry.stopped) return;
           remove();
           stoppedJobs.set(id, { version: library.version, retryAt: now() + cooldownMs });
-          if (!disposed) options.onRefresh();
+          options.onRefresh();
         }
       );
-      if (!stopped && !disposed) watchers.set(id, entry);
+      if (!entry.stopped && !disposed) watchers.set(id, entry);
     }
   }
 
   function dispose() {
     disposed = true;
-    for (const entry of watchers.values()) entry.stop?.();
+    for (const entry of watchers.values()) {
+      entry.stopped = true;
+      entry.stop?.();
+    }
     watchers.clear();
     stoppedJobs.clear();
   }

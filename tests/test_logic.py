@@ -20,45 +20,60 @@ from wgsextract_cli.core.genome_library import (
 from wgsextract_cli.core.utils import WGSExtractError
 
 
-class TestRefDownloadValidation(unittest.TestCase):
+class TestRefGetUrlValidation(unittest.TestCase):
     def test_directory_output_short_circuits_before_curl(self):
         from wgsextract_cli.commands.ref import core_commands as ref
+        from wgsextract_cli.commands.ref import library_commands
 
-        args = Namespace(url="http://fake", out=tempfile.mkdtemp())
+        args = Namespace(
+            ref_genome=None, ref=None, url="http://fake", out=tempfile.mkdtemp()
+        )
         try:
             with (
                 patch.object(ref, "verify_dependencies"),
                 patch.object(ref, "run_command") as run_command,
             ):
                 with self.assertRaises(WGSExtractError):
-                    ref.cmd_download(args)
+                    library_commands.cmd_get(args)
 
             run_command.assert_not_called()
         finally:
             shutil.rmtree(args.out)
 
-    def test_ref_download_uses_fallback_downloader_without_curl_requirement(self):
+    def test_ref_get_url_uses_fallback_downloader_without_curl_requirement(self):
         from wgsextract_cli.commands.ref import core_commands as ref
+        from wgsextract_cli.commands.ref import library_commands
 
-        args = Namespace(url="http://fake/reference.fa.gz", out="reference.fa.gz")
+        args = Namespace(
+            ref_genome=None,
+            ref=None,
+            url="http://fake/reference.fa.gz",
+            out="reference.fa.gz",
+        )
         with (
             patch.object(ref, "verify_dependencies") as verify_dependencies,
             patch.object(ref, "download_file", return_value=True) as download_file,
         ):
-            ref.cmd_download(args)
+            library_commands.cmd_get(args)
 
         verify_dependencies.assert_not_called()
         download_file.assert_called_once_with(args.url, args.out)
 
-    def test_ref_download_failure_includes_url_and_output_path(self):
+    def test_ref_get_url_failure_includes_url_and_output_path(self):
         from wgsextract_cli.commands.ref import core_commands as ref
+        from wgsextract_cli.commands.ref import library_commands
 
-        args = Namespace(url="http://fake/reference.fa.gz", out="reference.fa.gz")
+        args = Namespace(
+            ref_genome=None,
+            ref=None,
+            url="http://fake/reference.fa.gz",
+            out="reference.fa.gz",
+        )
         with patch.object(ref, "download_file", return_value=False):
             with self.assertRaisesRegex(
                 WGSExtractError, r"http://fake/reference\.fa\.gz.*reference\.fa\.gz"
             ):
-                ref.cmd_download(args)
+                library_commands.cmd_get(args)
 
 
 class TestExamplesDownload(unittest.TestCase):
@@ -107,14 +122,15 @@ class TestExamplesDownload(unittest.TestCase):
         from wgsextract_cli import api
         from wgsextract_cli.commands import examples
 
-        params = api.ExampleGenomeDownloadParams(
+        params = api.LibraryExamplesParams(
+            download=True,
             example_ids=("phase3-chrmt-vcf",),
             method="https",
-            target_root=self.test_dir,
+            mygenomes_library=self.test_dir,
             dry_run=True,
         )
         with patch.object(examples, "run_command") as run_command:
-            result = api.examples.download(params)
+            result = api.library.examples(params)
 
         run_command.assert_not_called()
         self.assertFalse(
@@ -128,10 +144,11 @@ class TestExamplesDownload(unittest.TestCase):
         from wgsextract_cli import api
         from wgsextract_cli.commands import examples
 
-        params = api.ExampleGenomeDownloadParams(
+        params = api.LibraryExamplesParams(
+            download=True,
             example_ids=("phase3-chrmt-vcf",),
             method="https",
-            target_root=self.test_dir,
+            mygenomes_library=self.test_dir,
         )
 
         def fake_download(_source, destination, _method, _aspera_key, *, force=False):
@@ -139,7 +156,7 @@ class TestExamplesDownload(unittest.TestCase):
             destination.write_text("data", encoding="utf-8")
 
         with patch.object(examples, "_download_file", side_effect=fake_download):
-            api.examples.download(params)
+            api.library.examples(params)
 
         config_path = os.path.join(
             self.test_dir,
@@ -172,16 +189,17 @@ class TestExamplesDownload(unittest.TestCase):
             Path(dest).write_text("data", encoding="utf-8")
             return True
 
-        params = api.ExampleGenomeDownloadParams(
+        params = api.LibraryExamplesParams(
+            download=True,
             example_ids=("phase3-chrmt-vcf",),
             method="https",
-            target_root=self.test_dir,
+            mygenomes_library=self.test_dir,
         )
         with (
             patch.object(examples.shutil, "which", return_value="/usr/bin/curl"),
             patch.object(examples, "download_file", side_effect=fake_download),
         ):
-            result = api.examples.download(params, cancel=token, check=False)
+            result = api.library.examples(params, cancel=token, check=False)
 
         self.assertEqual(result.error.kind, "cancelled")
         [(_dest, cancel_event)] = transfers

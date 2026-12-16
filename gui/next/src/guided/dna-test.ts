@@ -43,11 +43,11 @@ export {
 
 /**
  * Stable revision string of succeeded reference-modifying jobs, matching
- * `References.svelte`'s filter (excluding read-only `ref/status` and `ref/library-list` probes).
+ * `References.svelte`'s filter (excluding read-only `ref/status` and `ref/list` probes).
  */
 export function referenceResourceRevision(jobs: readonly Pick<Job, "id" | "op" | "status">[]): string {
   return jobs
-    .filter((job) => job.status === "succeeded" && /^ref\/(?!status$|library-list$)/.test(job.op))
+    .filter((job) => job.status === "succeeded" && /^ref\/(?!status$|list$)/.test(job.op))
     .map(({ id }) => id)
     .sort()
     .join(",");
@@ -97,7 +97,7 @@ export type DnaAttempt = { id: string; params: Parameters; options: DnaExportOpt
 export type DnaSubmission = { options: DnaExportOptions } & (
   | ({ state: "pending" | "uncertain" | "checking" | "resend" } & DnaAttempt)
   | { state: "submitted"; id: string; terminal?: TerminalJobStatus }
-  | { state: "rejected"; pathNotAllowed: boolean }
+  | { state: "rejected"; pathNotAllowed: boolean; field?: string; path?: string }
 );
 
 export const isVcf = (path: string) => /\.(?:vcf(?:\.(?:gz|bgz))?|bcf)$/i.test(path.trim());

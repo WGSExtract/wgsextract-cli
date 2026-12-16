@@ -1,11 +1,21 @@
 <script lang="ts">
   import { message } from "../locale.ts";
   import { onMount } from "svelte";
+  import Avatar from "../components/Avatar.svelte";
+  import FailureNotice from "../jobs/FailureNotice.svelte";
+  import type { Person } from "../library.ts";
   import { text } from "../strings.ts";
+  import InlineRepairAction from "../tools/InlineRepairAction.svelte";
+  import { canInlineRepair } from "../tools/inline-repair.ts";
   import { batchText as t } from "./strings.ts";
   import { eligibleItems, groupItems, type BatchPlan } from "./plan.ts";
 
-  let { plan, close, submit }: { plan: BatchPlan; close: () => void; submit: (consent: boolean) => void } = $props();
+  let {
+    plan,
+    people = [],
+    close,
+    submit,
+  }: { plan: BatchPlan; people?: Person[]; close: () => void; submit: (consent: boolean) => void } = $props();
   let dialog: HTMLDialogElement;
   let cancel: HTMLButtonElement;
   let consent = $state(false);
@@ -36,13 +46,41 @@
     <p id="batch-explanation">{plan.explanation}</p>
     {#snippet groups(items: BatchPlan["items"])}
       {#each groupItems(items, plan.ungroupedLabel) as group (group.items[0].id)}
+        {@const livePerson = group.person
+          ? (people.find(({ id }) => id === group.person?.id) ?? group.person)
+          : undefined}
         <div class="batch-group">
-          <strong>{group.name}</strong>
+          <div class="batch-group-heading">
+            {#if livePerson}<Avatar person={livePerson} size={64} class="batch-avatar" />{/if}
+            <strong>{livePerson?.name ?? group.name}</strong>
+          </div>
           <ul>
             {#each group.items as item (item.id)}
+              {@const decisionDiag = item.eligibility.kind === "decision" ? item.eligibility.diagnostic : undefined}
+              {@const inlineRepair =
+                decisionDiag?.repair && canInlineRepair(decisionDiag.repair) ? decisionDiag.repair : undefined}
               <li>
                 <span class="filename">{item.label}</span>
-                <span>{item.eligibility.kind === "eligible" ? item.eligibility.creates : item.eligibility.reason}</span>
+                {#if decisionDiag && inlineRepair}
+                  <FailureNotice
+                    diagnostic={decisionDiag}
+                    fallback={item.eligibility.kind === "decision" ? item.eligibility.reason : undefined}
+                    inline
+                    actions={repairAction}
+                  />
+                  {#snippet repairAction()}
+                    <InlineRepairAction
+                      repair={inlineRepair}
+                      code={decisionDiag.code}
+                      origin={{ surface: "batch", people: item.person ? [item.person.name] : undefined }}
+                      primary
+                    />
+                  {/snippet}
+                {:else}
+                  <span>
+                    {item.eligibility.kind === "eligible" ? item.eligibility.creates : item.eligibility.reason}
+                  </span>
+                {/if}
                 {#if item.warning}<span>{item.warning}</span>{/if}
                 {#if item.savedHref}<a class="ui-button" data-size="small" href={item.savedHref} onclick={close}>
                     {t.viewResult}
@@ -116,6 +154,17 @@
   .batch-group {
     border-block-start: 1px solid var(--c-border);
     padding-block-start: 8px;
+  }
+  .batch-group-heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .batch-group-heading :global(.batch-avatar) {
+    width: 22px;
+    height: 22px;
+    font-size: 11px;
+    font-weight: 650;
   }
   details > .batch-group {
     margin-block-start: 8px;

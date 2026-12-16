@@ -1,11 +1,11 @@
-// Maps `wgsextract --json deps list` (every mandatory and optional tool, with
-// its status and what `deps install` / `deps uninstall` can do about it) to the
+// Maps `wgsextract --json tools list` (every mandatory and optional tool, with
+// its status and what `tools install` / `tools remove` can do about it) to the
 // Tools page's table. The CLI decides what is installed, installable or
 // unavailable on this computer; only how the app shows it is here.
 //
 // `values.action` picks the row's button in pages/tools.json: Install,
 // Uninstall, or a disabled "Install it yourself" / "Not available" in their
-// place, whose tooltip is the CLI's note. `deps list` probes every tool's
+// place, whose tooltip is the CLI's note. `tools list` probes every tool's
 // version, so the page gives its data source 300 seconds (half a minute on
 // Windows, more on a first start).
 
@@ -377,7 +377,7 @@ function toolTooltip(tool) {
 export async function items(document) {
     const tools = document?.details?.tools;
     if (!Array.isArray(tools)) {
-        throw new Error("wgsextract deps list printed no tool list.");
+        throw new Error("wgsextract tools list printed no tool list.");
     }
     const facts = hostFacts(document.details.host);
     const storage = await installedToolsStorage(tools);
@@ -490,7 +490,7 @@ async function installedToolsStorage(tools) {
 }
 
 // The last storage scan, kept while the server runs: walking the Pixi environments
-// takes seconds on Windows, and the Tools page loads deps list on every visit.
+// takes seconds on Windows, and the Tools page loads tools list on every visit.
 let storageCache = { key: "", value: { defaultBytes: 0, optionalBytes: 0 } };
 
 /**
@@ -528,7 +528,7 @@ async function modifiedMs(target) {
     }
 }
 
-/** The computer the CLI runs on, shown above the table: what deps list's `host` reports. */
+/** The computer the CLI runs on, shown above the table: what tools list's `host` reports. */
 export function hostFacts(host) {
     if (!host || typeof host !== "object") return [];
     const cores = [host.cpu_cores && `${host.cpu_cores} cores`, host.cpu_threads && `${host.cpu_threads} threads`].filter(Boolean).join(", ");
@@ -652,12 +652,12 @@ function source(tool) {
 
 /**
  * Each tool's status for a page that greys out what this computer can't run (the Variant Calling matrix):
- * `{ tools: { "<tool>": { status, canInstall, note } } }`, from the same `deps list` as the Tools page.
+ * `{ tools: { "<tool>": { status, canInstall, note } } }`, from the same `tools list` as the Tools page.
  */
 export function toolStatus(document) {
     const tools = document?.details?.tools;
     if (!Array.isArray(tools)) {
-        throw new Error("wgsextract deps list printed no tool list.");
+        throw new Error("wgsextract tools list printed no tool list.");
     }
     const status = Object.fromEntries(tools.map((tool) => [tool.name, {
         status: String(tool.status ?? "missing"),

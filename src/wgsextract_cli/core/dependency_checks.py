@@ -12,6 +12,7 @@ from concurrent.futures import as_completed
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core.errors import MissingDependencyError, WGSExtractError
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.native_support import (
     is_arm64_docker_host,
@@ -21,7 +22,6 @@ from wgsextract_cli.core.native_support import (
 from wgsextract_cli.core.operation_signals import report as report_progress
 from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.pixi_tools import pixi_install_command, pixi_run_install_stamp
-from wgsextract_cli.core.utils import MissingDependencyError, WGSExtractError
 from wgsextract_cli.core.windows_app_control import blocked_child, blocked_launch
 from wgsextract_cli.core.windows_arm64 import (
     assert_native_windows_command,
@@ -402,7 +402,7 @@ def verify_dependencies(
                 continue
             if version_str.startswith("Error:"):
                 # Found but unable to run (a crash, a missing library): as
-                # good as missing, as `deps check` reports it.
+                # good as missing, as `tools check` reports it.
                 problem = version_str.removeprefix("Error: ")
                 if SLOW_TO_START in problem:
                     logging.error(f"{tool} at {get_tool_path(tool)} {SLOW_TO_START}.")

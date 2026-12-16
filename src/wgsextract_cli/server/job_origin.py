@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import unicodedata
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, TextIO
 from urllib.parse import unquote
 
@@ -22,9 +23,9 @@ ORIGIN_HEADER = {
 }
 AUTOMATIC = {
     "ref/status": "Reference status check",
-    "ref/library-list": "Reference library refresh",
-    "example-genome/list": "Example list refresh",
-    "deps/list": "Installed programs check",
+    "ref/list": "Reference library refresh",
+    "library/examples": "Example list refresh",
+    "tools/list": "Installed programs check",
 }
 
 
@@ -48,10 +49,26 @@ def _displayable_name(person: object) -> bool:
     )
 
 
-def submitted_origin(header: str | None, *, local: bool, op: str) -> JobOrigin | None:
+def _is_automatic(op: str, params: Mapping[str, object] | None = None) -> bool:
+    if op == "library/examples":
+        if not params:
+            return True
+        return not (
+            params.get("download") or params.get("install") or params.get("delete")
+        )
+    return op in AUTOMATIC
+
+
+def submitted_origin(
+    header: str | None,
+    *,
+    local: bool,
+    op: str,
+    params: Mapping[str, object] | None = None,
+) -> JobOrigin | None:
     if not local:
         return None
-    if op in AUTOMATIC:
+    if _is_automatic(op, params):
         return {"surface": "automatic"}
     if not header:
         return {"surface": "api"}
@@ -86,8 +103,7 @@ def submitted_origin(header: str | None, *, local: bool, op: str) -> JobOrigin |
 
 def operation_label(op: str) -> str:
     labels = {
-        "info/coverage-sample": "Quick coverage estimate",
-        "info/calculate-coverage": "Full coverage",
+        "qc/coverage": "Coverage",
         "ancestry/relate": "Relatedness",
         "lineage/y": "Y haplogroup",
         "lineage/mt": "mtDNA haplogroup",

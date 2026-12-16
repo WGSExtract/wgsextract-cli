@@ -8,7 +8,6 @@ import time
 from pathlib import Path
 from typing import Any
 
-import jsonschema
 import pytest
 
 from tests.htslib_helpers import needs_tools, sam_to_bam
@@ -28,15 +27,197 @@ from tests.test_personal_report import (
     _two_people as _two_people,
 )
 from tests.test_personal_report import (
+    _validate_report as _validate_report,
+)
+from tests.test_personal_report import (
     sample as sample,
 )
 from tests.test_personal_report import (
     served_lists as served_lists,
 )
+from tests.vcf_pipeline_helpers import install_cached_build_parser
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.core import personal_report as pr
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.utils import UsageError
+
+
+@pytest.fixture(autouse=True)
+def _fast_cli_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_cached_build_parser(monkeypatch)
+
+
+@pytest.fixture(scope="module")
+def _evidence_cache_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return shared_basetemp_cache(tmp_path_factory, "personal-report-evidence")
+
+
+_PROVENANCE_STAGE1_FILES = (
+    "first/sample.bam",
+    "first/sample.bam.bai",
+    "first/sample_sorted.bam",
+    "first/sample_sorted.bam.bai",
+    "first/sample_sorted.bam_chromosomes.tsv",
+    "first/sample_sorted.bam_qc.tsv",
+    "first/manifests/sample_sorted.bam.manifest.json",
+    "first/manifests/sample_sorted.bam.wgse_info.json",
+    "first/manifests/sample_sorted.bam_chromosomes.tsv.manifest.json",
+    "second/sample.bam",
+    "second/sample.bam.bai",
+)
+_PROVENANCE_STAGE2_FILES = (
+    "second/sample.bam_chromosomes.tsv",
+    "second/sample.bam_qc.tsv",
+    "second/manifests/sample.bam.wgse_info.json",
+    "second/manifests/sample.bam_chromosomes.tsv.manifest.json",
+)
+
+
+def _rewrite_json_paths(
+    value: Any, old: str, new: str, old_posix: str, new_posix: str
+) -> Any:
+    if isinstance(value, str):
+        updated = value.replace(old, new)
+        if old_posix != old:
+            updated = updated.replace(old_posix, new_posix)
+        return updated
+    if isinstance(value, list):
+        return [
+            _rewrite_json_paths(item, old, new, old_posix, new_posix) for item in value
+        ]
+    if isinstance(value, dict):
+        return {
+            key: _rewrite_json_paths(item, old, new, old_posix, new_posix)
+            for key, item in value.items()
+        }
+    return value
+
+
+def _copy_provenance_stage(
+    cached: Path,
+    template_shared: str,
+    dest_folder: Path,
+    rel_paths: tuple[str, ...],
+) -> None:
+    old_posix = Path(template_shared).as_posix()
+    new_str = str(dest_folder)
+    new_posix = dest_folder.as_posix()
+    for rel in rel_paths:
+        src = cached / "shared" / rel
+        dst = dest_folder / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if rel.endswith(".manifest.json"):
+            doc = json.loads(src.read_text(encoding="utf-8"))
+            rewritten = _rewrite_json_paths(
+                doc, template_shared, new_str, old_posix, new_posix
+            )
+            dst.write_text(json.dumps(rewritten), encoding="utf-8")
+        else:
+            shutil.copy2(src, dst)
+
+
+def _cached_provenance_workspace(
+    cache_dir: Path,
+) -> tuple[Path, str, tuple[str, str]]:
+    samtools = get_tool_path("samtools")
+    assert samtools is not None
+    entries = (("first", "A"), ("second", "T"))
+
+    def _build(root: Path) -> None:
+        shared = (root / "shared").resolve()
+        first, second = shared / "first", shared / "second"
+        for label, base in entries:
+            directory = shared / label
+            directory.mkdir(parents=True, exist_ok=True)
+            sam_to_bam(
+                [
+                    "@HD\tVN:1.6\tSO:coordinate",
+                    "@SQ\tSN:chr1\tLN:1000",
+                    f"read\t0\tchr1\t1\t60\t1M\t*\t0\t0\t{base}\tI",
+                ],
+                directory / "sample.bam",
+            )
+        steps = (
+            (
+                (
+                    "reads",
+                    "sort",
+                    "--input",
+                    str(first / "sample.bam"),
+                    "--outdir",
+                    str(first),
+                    "--threads",
+                    "1",
+                    "--json",
+                ),
+                first / "manifests" / "sample_sorted.bam.manifest.json",
+            ),
+            (
+                (
+                    "inspect",
+                    "--input",
+                    str(first / "sample_sorted.bam"),
+                    "--outdir",
+                    str(first),
+                    "--format",
+                    "tsv",
+                    "--json",
+                ),
+                first / "manifests" / "sample_sorted.bam_chromosomes.tsv.manifest.json",
+            ),
+            (
+                (
+                    "inspect",
+                    "--input",
+                    str(second / "sample.bam"),
+                    "--outdir",
+                    str(second),
+                    "--format",
+                    "tsv",
+                    "--json",
+                ),
+                second / "manifests" / "sample.bam_chromosomes.tsv.manifest.json",
+            ),
+        )
+        reported_manifests: list[str] = []
+        for argv, expected_manifest in steps:
+            code, out = _cli(*argv)
+            assert code == 0, out
+            payload = json.loads(out)
+            manifest = Path(payload["manifest"]).resolve()
+            assert manifest == expected_manifest.resolve(), (
+                f"unexpected manifest path for {argv[:2]}: {manifest} != {expected_manifest}"
+            )
+            assert manifest.is_file()
+            reported_manifests.append(manifest.relative_to(shared).as_posix())
+        (root / "template_meta.json").write_text(
+            json.dumps(
+                {
+                    "shared": str(shared),
+                    "first_manifests": reported_manifests[:2],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    names = (
+        "template_meta.json",
+        *(f"shared/{rel}" for rel in _PROVENANCE_STAGE1_FILES),
+        *(f"shared/{rel}" for rel in _PROVENANCE_STAGE2_FILES),
+    )
+    cached = atomic_fixture_cache(
+        cache_dir,
+        json.dumps(("provenance-workspace-v2", entries)).encode("utf-8"),
+        source_files=(Path(__file__),),
+        tools=(samtools,),
+        names=names,
+        build=_build,
+    )
+    meta = json.loads((cached / "template_meta.json").read_text(encoding="utf-8"))
+    sorted_rel, descendant_rel = meta["first_manifests"]
+    return cached, meta["shared"], (sorted_rel, descendant_rel)
 
 
 def test_an_input_limits_the_report_to_that_samples_runs(tmp_path):
@@ -67,7 +248,7 @@ def test_an_input_limits_the_report_to_that_samples_runs(tmp_path):
 
     with pytest.raises(UsageError, match=r"Alice\.cram.*Bob\.cram"):
         pr.build_report(folder)
-    code, out = _cli("report", "--workspace", str(folder))
+    code, out = _cli("report", "make", "--workspace", str(folder))
     assert code == 2
 
 
@@ -75,19 +256,11 @@ def test_an_input_limits_the_report_to_that_samples_runs(tmp_path):
 @pytest.mark.parametrize(
     "evidence", ["separate", "relatedness", "aligned_from_reads", "file_override"]
 )
-def test_1221_report_distinguishes_same_named_bams_by_provenance(tmp_path, evidence):
+def test_1221_report_distinguishes_same_named_bams_by_provenance(
+    tmp_path, evidence, _evidence_cache_dir
+):
     folder = tmp_path / "shared"
     first, second = folder / "first", folder / "second"
-    for directory, base in ((first, "A"), (second, "T")):
-        directory.mkdir(parents=True)
-        sam_to_bam(
-            [
-                "@HD\tVN:1.6\tSO:coordinate",
-                "@SQ\tSN:chr1\tLN:1000",
-                f"read\t0\tchr1\t1\t60\t1M\t*\t0\t0\t{base}\tI",
-            ],
-            directory / "sample.bam",
-        )
 
     def run(*args: str) -> dict[str, Any]:
         code, output = _cli(*args, "--json")
@@ -95,26 +268,17 @@ def test_1221_report_distinguishes_same_named_bams_by_provenance(tmp_path, evide
         return json.loads(output)
 
     first_bam = str(first / "sample.bam")
-    sorted_run = run(
-        "reads",
-        "sort",
-        "--input",
-        first_bam,
-        "--outdir",
-        str(first),
-        "--threads",
-        "1",
+    # Build the shared reads sort + info workspace once via the real CLI and
+    # materialize independent per-test copies for all four evidence modes.
+    cached_root, template_shared, (sorted_rel, descendant_rel) = (
+        _cached_provenance_workspace(_evidence_cache_dir)
     )
-    descendant = run(
-        "info",
-        "--input",
-        str(first / "sample_sorted.bam"),
-        "--outdir",
-        str(first),
-        "--format",
-        "tsv",
+    _copy_provenance_stage(
+        cached_root, template_shared, folder, _PROVENANCE_STAGE1_FILES
     )
-    expected = {Path(result["manifest"]) for result in (sorted_run, descendant)}
+    expected = {folder / sorted_rel, folder / descendant_rel}
+    descendant_manifest_name = Path(descendant_rel).name
+
     if evidence == "aligned_from_reads":
         expected.add(
             _manifest(
@@ -125,18 +289,12 @@ def test_1221_report_distinguishes_same_named_bams_by_provenance(tmp_path, evide
                 outputs=((first / "sample.bam", "alignment"),),
             )
         )
-    report_args = ("report", "--workspace", str(folder))
+    report_args = ("report", "make", "--workspace", str(folder))
     connected = run(*report_args, "--outdir", str(tmp_path / "connected"))
     assert {Path(item["path"]) for item in connected["inputs"]} == expected
 
-    run(
-        "info",
-        "--input",
-        str(second / "sample.bam"),
-        "--outdir",
-        str(second),
-        "--format",
-        "tsv",
+    _copy_provenance_stage(
+        cached_root, template_shared, folder, _PROVENANCE_STAGE2_FILES
     )
     if evidence == "relatedness":
         _manifest(
@@ -181,7 +339,7 @@ def test_1221_report_distinguishes_same_named_bams_by_provenance(tmp_path, evide
     assert report["sample"]["alignment"] == "first/sample.bam"
     assert [
         source["manifest"] for source in report["sections"]["overview"]["sources"]
-    ] == [f"first/manifests/{Path(descendant['manifest']).name}"]
+    ] == [f"first/manifests/{descendant_manifest_name}"]
 
 
 @pytest.mark.parametrize("selection", [None, "sample.bam", "calls.vcf"])
@@ -204,7 +362,7 @@ def test_1221_report_keeps_explicit_pharmcat_outside_call_lineage(tmp_path, sele
         status="failed",
     )
     args = ("--input", str(tmp_path / selection)) if selection else ()
-    code, output = _cli("report", "--workspace", str(tmp_path), "--json", *args)
+    code, output = _cli("report", "make", "--workspace", str(tmp_path), "--json", *args)
     assert code == 0, output
     result = json.loads(output)
     assert {
@@ -282,14 +440,16 @@ def test_859_newer_failed_clinvar_attempt_is_shown_beside_the_older_evidence(
         error="another sample's failure",
         finished="2026-02-01T00:00:00+00:00",
     )
-    code, out = _cli("report", "--workspace", str(sample), "--results", str(results))
+    code, out = _cli(
+        "report", "make", "--workspace", str(sample), "--results", str(results)
+    )
     assert code == 0, out
     assert "newer attempt failed" in out
 
     document = json.loads(
         (sample / "HG002_personal_report.json").read_text(encoding="utf-8")
     )
-    jsonschema.validate(document, pr.load_schema())
+    _validate_report(document)
     clinvar = document["sections"]["clinvar"]
     assert clinvar["status"] == "ok"
     assert "BRCA2 Pathogenic" in {f["label"] for f in clinvar["findings"]}
@@ -525,7 +685,7 @@ def test_report_from_an_alignment_needs_no_samtools(sample, monkeypatch):
         "wgsextract_cli.core.alignment.input.validate_alignment_input", no_samtools
     )
     cram = sample / "HG002.cram"
-    code, out = _cli("report", "-i", str(cram), "--outdir", str(sample / "out"))
+    code, out = _cli("report", "make", "-i", str(cram), "--outdir", str(sample / "out"))
     assert code == 0, out
-    result = api.report.build(api.ReportParams(input=cram, outdir=sample / "out2"))
+    result = api.report.make(api.ReportMakeParams(input=cram, outdir=sample / "out2"))
     assert result.exit_code == 0

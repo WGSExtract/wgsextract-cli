@@ -6,7 +6,6 @@ non-regular manifest candidates."""
 from __future__ import annotations
 
 import contextlib
-import functools
 import gzip
 import json
 import os
@@ -38,39 +37,17 @@ from tests.test_artifact_lineage import (
     _output,
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import _command_names_snapshot
-from wgsextract_cli.cli import parser as cli_parser
-from wgsextract_cli.core.config import settings
+from tests.vcf_pipeline_helpers import install_cached_build_parser
 from wgsextract_cli.core.utils import run_command
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
-
-_REAL_BUILD_PARSER = cli_parser.build_parser
-
-
-@functools.lru_cache(maxsize=32)
-def _cached_lazy_parser(
-    settings_key: tuple[tuple[str, str], ...],
-    command_names: tuple[tuple[str, str], ...],
-) -> tuple[Any, Any]:
-    del settings_key, command_names
-    return _REAL_BUILD_PARSER(lazy=True)
 
 
 @pytest.fixture(autouse=True)
 def _fast_lineage_followups(monkeypatch: pytest.MonkeyPatch) -> None:
     install_in_process_cli_children(monkeypatch)
     install_fast_htslib_queries(monkeypatch)
-
-    def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-        if not lazy:
-            return _REAL_BUILD_PARSER(lazy=False)
-        key = tuple(
-            sorted((k, repr(v)) for k, v in settings.items() if k != "state_directory")
-        )
-        return _cached_lazy_parser(key, _command_names_snapshot())
-
-    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
+    install_cached_build_parser(monkeypatch)
 
 
 @pytest.fixture(scope="module")
@@ -116,7 +93,7 @@ def test_1379_filtered_calls_of_another_person_are_refused_like_the_calls(
     )
     other = _copy_other_bam(_other_bam_template, tmp_path / "other.bam")
     code, stdout, _ = run_cli_in_process([
-        "--json", "analyze", "comprehensive", "--dry-run", "--input", other,
+        "--json", "workflow", "run", "--dry-run", "--input", other,
         "--vcf-inputs", str(filtered), "--outdir", str(tmp_path / "a"),
     ])  # fmt: skip
     document = json.loads(stdout)
@@ -174,7 +151,7 @@ def test_1379_a_server_jobs_steps_never_read_a_manifest_outside_its_folders(
     with _serve(tmp_path, [allowed]) as client:
         status, job = client.request(
             "POST",
-            "/ops/analyze/comprehensive?wait=600",
+            "/ops/workflow/run?wait=600",
             {"vcf_inputs": [str(vcf)], "outdir": str(analysis), "threads": 1},
         )
     assert status == 200 and job["status"] == "succeeded", job
@@ -243,7 +220,7 @@ def test_1379_an_index_with_a_negative_count_is_refused(
     else:
         _sample, calls = prepared_called_snps(tmp_path)
         _negative_bin_count(calls / "s_snp.vcf.gz.tbi")
-        argv = ["analyze", "comprehensive", "--vcf-inputs",
+        argv = ["workflow", "run", "--vcf-inputs",
                 str(calls / "s_snp.vcf.gz")]  # fmt: skip
     code, stdout, _ = run_cli_in_process(
         ["--json", *argv, "--outdir", str(tmp_path / "out")]
@@ -305,7 +282,7 @@ def test_1379_a_cancelled_analysis_lists_its_interrupted_step_as_cancelled(
     # #1379: a step interrupted before its command left a result was listed
     # as failed, though the run itself was cancelled.
     from wgsextract_cli import api
-    from wgsextract_cli.api.analyze import AnalyzeComprehensiveParams
+    from wgsextract_cli.api.workflow import WorkflowRunParams
 
     sample, calls = prepared_called_snps(tmp_path)
     config = _clinvar_config(tmp_path, sample)
@@ -316,8 +293,8 @@ def test_1379_a_cancelled_analysis_lists_its_interrupted_step_as_cancelled(
             token.cancel()  # before the step's command starts
 
     with api.scoped_config(config):
-        result = api.analyze.comprehensive(
-            AnalyzeComprehensiveParams(
+        result = api.workflow.run(
+            WorkflowRunParams(
                 vcf_inputs=(calls / "s_snp.vcf.gz",), outdir=tmp_path / "a", threads=1
             ),
             progress=cancel_as_a_step_starts,
@@ -400,7 +377,7 @@ def test_1379_a_malformed_manifest_beside_calls_only_loses_their_producer(
     )
     other = _copy_other_bam(_other_bam_template, tmp_path / "other.bam")
     code, stdout, _ = run_cli_in_process([
-        "--json", "analyze", "comprehensive", "--dry-run", "--input", other,
+        "--json", "workflow", "run", "--dry-run", "--input", other,
         "--vcf-inputs", str(calls / "s_snp.vcf.gz"), "--outdir", str(tmp_path / "a"),
     ])  # fmt: skip
     assert code == 0, stdout
@@ -461,7 +438,7 @@ def test_1379_a_neighbouring_manifest_is_trusted_only_when_well_formed(
     path.write_text(json.dumps(document), encoding="utf-8")
     other = _copy_other_bam(_other_bam_template, tmp_path / "other.bam")
     code, stdout, _ = run_cli_in_process([
-        "--json", "analyze", "comprehensive", "--dry-run", "--input", other,
+        "--json", "workflow", "run", "--dry-run", "--input", other,
         "--vcf-inputs", str(calls / "s_snp.vcf.gz"), "--outdir", str(tmp_path / "a"),
     ])  # fmt: skip
     assert code == 0, stdout
@@ -481,7 +458,7 @@ def test_1379_a_workflows_filtered_calls_keep_their_steps_reads(
     from wgsextract_cli.core.artifacts import artifact_from_dict
     from wgsextract_cli.core.results import CommandResult
 
-    result = CommandResult(command="analyze comprehensive")
+    result = CommandResult(command="workflow run")
     sample = snp_bam_sample(tmp_path / "in")
     calls = tmp_path / "calls"
     lineage = ["--parent-run", result.run.id, "--root-run", result.run.id]

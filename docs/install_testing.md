@@ -91,9 +91,9 @@ of failed tests only (`tmp_path_retention_policy = "failed"`).
    `curl`, `ca-certificates`).
 2. Fetch the installer with bounded retries, then run `sh` with the script on stdin from the user's home directory, as a normal user. Only the download is retried; the installer runs once.
 3. The workload (`guest/workload.sh`) on the HG00096 mini genome: `--help`,
-   `deps check`, `ref bootstrap` (a real GitHub release download with digest
+   `tools check`, `ref bootstrap` (a real GitHub release download with digest
    verification), `info` on BAM and CRAM, `reads extract --region mt` / `mito-vcf`,
-   `lineage mt` / `lineage y`, `call small`, `sample set --sex Male`,
+   `lineage mt` / `lineage y`, `call small`, `library facts set --sex Male`,
    `microarray`, `reads align`
    (bwa, from FASTQs), `call small --caller gatk` (after explicitly installing the optional
    `gatk` Pixi environment), and a command that must fail.
@@ -122,7 +122,7 @@ containing libraries or other user data remain intact; the oracle does not
 ignore leftover workspace config files.
 
 The CLI workloads and app test plan explicitly declare HG00096's known male
-sex through `sample set` before running the analyses. This rebased mini genome
+sex through `library facts set` before running the analyses. This rebased mini genome
 has no informative chrX assay, so coverage-based inference correctly returns
 Unknown; the lab must not bypass the product's unknown-sex ploidy safeguard.
 

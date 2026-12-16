@@ -12,6 +12,7 @@ import {
   retainPersonPhoto,
   syncPersonPhotoCache,
 } from "../src/person-photo.ts";
+import { expectFulfilled, exploreSchedules } from "./schedule.ts";
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -627,53 +628,331 @@ test("#2218: a small original the browser can't shrink stays cached in one share
   assert.deepEqual(env.revokedUrls, [lease.url]);
 });
 
-test("#2218: invalidating a photo while another thumbnail size waits does not start a stale fetch", async (t) => {
+test("#2218: invalidating or syncing a photo across all 64px/256px sibling wait interleavings never starts a stale fetch", async (t) => {
   const personId = "cross-size-invalidated";
+  const updatedAvatar: PersonAvatar = { ...sampleAvatar, etag: "etag-2", mtime: sampleAvatar.mtime + 1_000 };
+  let fetchImpl: typeof globalThis.fetch = () => Promise.resolve(new Response(null, { status: 404 }));
+  const env = stubPhotoEnv(t, (...args) => fetchImpl(...args));
   t.after(() => invalidatePersonPhoto(personId));
 
-  const pendingResponses: { signal: AbortSignal | undefined; response: Deferred<Response> }[] = [];
-  const env = stubPhotoEnv(t, (_input, init) => {
-    const response = deferred<Response>();
-    pendingResponses.push({ signal: init?.signal ?? undefined, response });
-    return response.promise;
+  // Exhaustively interleave 64px primary fetch, 256px sibling waiter, and invalidation/sync across 200 and 404 replies.
+  for (const mode of ["invalidate-200", "sync-200", "sync-404"] as const) {
+    const schedules = await exploreSchedules(
+      ({ hold }) => {
+        invalidatePersonPhoto(personId);
+        env.createdUrls.length = 0;
+        env.revokedUrls.length = 0;
+        let invalidated = false;
+        const staleFetchesAfterInvalidate: string[] = [];
+        const c64 = new AbortController();
+        const c256 = new AbortController();
+
+        fetchImpl = async (input, init) => {
+          const url = requestUrl(input);
+          if (invalidated) staleFetchesAfterInvalidate.push(url);
+          const tag = url.includes("size=256") ? "fetch256" : "fetch64";
+          await hold(`${tag}:reply`);
+          if (init?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+          return mode === "sync-404"
+            ? new Response("", { status: 404 })
+            : new Response(new Uint8Array([1, 2, 3]), { status: 200 });
+        };
+
+        // Both thumbnail consumers mount together before invalidation races with the in-flight response.
+        const p64 = acquirePersonPhoto(personId, sampleAvatar, false, c64.signal, 64);
+        const p256 = acquirePersonPhoto(personId, sampleAvatar, false, c256.signal, 256);
+
+        return {
+          operations: {
+            invalidate: () => {
+              invalidated = true;
+              if (mode === "invalidate-200") invalidatePersonPhoto(personId);
+              else syncPersonPhotoCache([{ id: personId, avatar: updatedAvatar }]);
+            },
+          },
+          async check(outcomes) {
+            const [lease64, lease256] = await Promise.all([p64, p256]);
+            lease64?.release();
+            lease256?.release();
+            expectFulfilled(outcomes.invalidate);
+            assert.deepEqual(
+              staleFetchesAfterInvalidate,
+              [],
+              `sibling waiter must not start a stale fetch after ${mode}`
+            );
+            assert.equal(cachedPersonPhoto(personId, sampleAvatar, 64), undefined);
+            assert.equal(cachedPersonPhoto(personId, sampleAvatar, 256), undefined);
+            assert.deepEqual(
+              [...env.revokedUrls].sort(),
+              [...env.createdUrls].sort(),
+              "every created blob URL must be revoked once after invalidation and lease release"
+            );
+          },
+        };
+      },
+      { sameTick: mode === "sync-404" }
+    );
+    assert.ok(schedules > 1);
+  }
+
+  // Two-avatar-version schedule: syncing avatar B while avatar A's sibling waiter is still exiting
+  // must cancel A's waiter without canceling B's valid sibling waiter.
+  const twoVersionSchedules = await exploreSchedules(({ hold }) => {
+    invalidatePersonPhoto(personId);
+    env.createdUrls.length = 0;
+    env.revokedUrls.length = 0;
+    const scope = new AbortController();
+    const staleAFetchesAfterSync: string[] = [];
+    let syncedB = false;
+
+    fetchImpl = async (input, init) => {
+      const url = requestUrl(input);
+      const isA = url.includes("etag-1");
+      const size = url.includes("size=256") ? 256 : 64;
+      if (isA && syncedB) staleAFetchesAfterSync.push(url);
+      if (isA) {
+        await hold(`a${size}:reply`);
+        if (init?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+        return new Response(null, { status: 404 });
+      }
+      if (size === 64) {
+        await hold("b64:reply");
+        if (init?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+        return new Response(new Uint8Array([1, 2]), {
+          status: 200,
+          headers: { etag: `"${"b".repeat(32)}-t64"` },
+        });
+      }
+      return new Response(new Uint8Array([3, 4]), {
+        status: 200,
+        headers: { etag: `"${"b".repeat(32)}-t256"` },
+      });
+    };
+
+    const a64 = acquirePersonPhoto(personId, sampleAvatar, false, scope.signal, 64);
+    const a256 = acquirePersonPhoto(personId, sampleAvatar, false, scope.signal, 256);
+    const b64 = acquirePersonPhoto(personId, updatedAvatar, false, scope.signal, 64);
+    const b256 = acquirePersonPhoto(personId, updatedAvatar, false, scope.signal, 256);
+
+    return {
+      operations: {
+        syncB: () => {
+          syncedB = true;
+          syncPersonPhotoCache([{ id: personId, avatar: updatedAvatar }]);
+        },
+      },
+      async check() {
+        const [la64, la256, lb64, lb256] = await Promise.all([a64, a256, b64, b256]);
+        assert.ok(lb64, "syncing avatar B must keep B's 64px load alive");
+        assert.ok(lb256, "syncing avatar B while A's waiter exits must not cancel B's valid 256px sibling waiter");
+        assert.equal(cachedPersonPhoto(personId, updatedAvatar, 256), lb256.url);
+        assert.deepEqual(staleAFetchesAfterSync, [], "stale avatar A waiter must not start a fetch after sync B");
+        la64?.release();
+        la256?.release();
+        lb64.release();
+        lb256.release();
+        invalidatePersonPhoto(personId);
+        assert.deepEqual([...env.revokedUrls].sort(), [...env.createdUrls].sort());
+      },
+    };
   });
+  assert.ok(twoVersionSchedules > 1);
 
-  // Case 1: explicit invalidatePersonPhoto while 256 px waits on an in-flight 64 px load.
-  const c64 = new AbortController();
-  const c256 = new AbortController();
-  const load64 = loadPersonPhoto(personId, sampleAvatar, false, c64.signal, 64);
-  const load256 = loadPersonPhoto(personId, sampleAvatar, false, c256.signal, 256);
-  assert.equal(pendingResponses.length, 1);
+  // Focused microtask race: real readLibrary (remote) finishes on the same turn as a 404 64px fetch
+  // while 256px is waiting on the 64px sibling.
+  const remoteSyncSchedules = await exploreSchedules(
+    ({ hold }) => {
+      invalidatePersonPhoto(personId);
+      env.createdUrls.length = 0;
+      env.revokedUrls.length = 0;
+      let synced = false;
+      const staleFetchesAfterSync: string[] = [];
+      const scope = new AbortController();
 
-  invalidatePersonPhoto(personId);
-  assert.equal(pendingResponses[0]?.signal?.aborted, true);
-  assert.equal(c256.signal.aborted, false);
+      fetchImpl = async (input, init) => {
+        const url = requestUrl(input);
+        if (url.endsWith("/api/next/library")) {
+          await hold("lib:reply");
+          return {
+            ok: true,
+            status: 200,
+            json: () => {
+              synced = true;
+              return Promise.resolve({
+                version: "v2",
+                people: [{ id: personId, name: "Ada", avatar: updatedAvatar, files: [] }],
+                unassigned: [],
+                unlisted: [],
+              });
+            },
+          } as unknown as Response;
+        }
+        if (synced) staleFetchesAfterSync.push(url);
+        const tag = url.includes("size=256") ? "fetch256" : "fetch64";
+        await hold(`${tag}:reply`);
+        if (init?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+        return tag === "fetch64"
+          ? new Response(null, { status: 404 })
+          : new Response(new Uint8Array([1, 2, 3]), {
+              status: 200,
+              headers: { etag: `"${"a".repeat(32)}-t256"` },
+            });
+      };
 
-  pendingResponses[0]?.response.resolve(new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
-  assert.equal(await load64, null);
-  assert.equal(await load256, null);
-  assert.equal(pendingResponses.length, 1);
-  assert.deepEqual(env.createdUrls, []);
-  assert.equal(cachedPersonPhoto(personId, sampleAvatar, 64), undefined);
-  assert.equal(cachedPersonPhoto(personId, sampleAvatar, 256), undefined);
+      const p64 = acquirePersonPhoto(personId, sampleAvatar, true, scope.signal, 64);
+      const p256 = acquirePersonPhoto(personId, sampleAvatar, true, scope.signal, 256);
+      const lib = readLibrary(scope.signal, false, true);
 
-  // Case 2: syncPersonPhotoCache invalidating the avatar while 256 px waits on 64 px.
-  const updatedAvatar: PersonAvatar = { ...sampleAvatar, etag: "etag-2", mtime: sampleAvatar.mtime + 1_000 };
-  const c64Sync = new AbortController();
-  const c256Sync = new AbortController();
-  const syncLoad64 = loadPersonPhoto(personId, sampleAvatar, false, c64Sync.signal, 64);
-  const syncLoad256 = loadPersonPhoto(personId, sampleAvatar, false, c256Sync.signal, 256);
-  assert.equal(pendingResponses.length, 2);
+      return {
+        operations: {},
+        async check() {
+          const [lease64, lease256] = await Promise.all([p64, p256, lib]);
+          lease64?.release();
+          lease256?.release();
+          assert.equal(
+            cachedPersonPhoto(personId, sampleAvatar, 256),
+            undefined,
+            "stale 256px photo must never be cached after readLibrary synced a newer avatar"
+          );
+          assert.deepEqual(
+            staleFetchesAfterSync,
+            [],
+            "sibling 256px waiter must not start a stale fetch after readLibrary synced a newer avatar"
+          );
+        },
+      };
+    },
+    { sameTick: true }
+  );
+  assert.ok(remoteSyncSchedules > 1);
+});
 
-  syncPersonPhotoCache([{ id: personId, avatar: updatedAvatar }]);
-  assert.equal(pendingResponses[1]?.signal?.aborted, true);
-  assert.equal(c256Sync.signal.aborted, false);
+test("#2191: refcounted acquirePersonPhoto, subscriber abort, lease release and syncPersonPhotoCache never revoke live leases or leak URLs", async (t) => {
+  const personId = "interleave-refcount";
+  let fetchImpl: typeof globalThis.fetch = () => Promise.resolve(new Response(new Uint8Array([1, 2]), { status: 200 }));
+  const env = stubPhotoEnv(t, (...args) => fetchImpl(...args));
+  t.after(() => syncPersonPhotoCache([]));
 
-  pendingResponses[1]?.response.resolve(new Response(new Uint8Array([4, 5, 6]), { status: 200 }));
-  assert.equal(await syncLoad64, null);
-  assert.equal(await syncLoad256, null);
-  assert.equal(pendingResponses.length, 2);
-  assert.deepEqual(env.createdUrls, []);
-  assert.equal(cachedPersonPhoto(personId, sampleAvatar, 64), undefined);
-  assert.equal(cachedPersonPhoto(personId, sampleAvatar, 256), undefined);
+  const schedules = await exploreSchedules(({ hold }) => {
+    syncPersonPhotoCache([]);
+    env.createdUrls.length = 0;
+    env.revokedUrls.length = 0;
+    const c1 = new AbortController();
+    const c2 = new AbortController();
+    let revokedWhileLive = false;
+
+    fetchImpl = async (_input, init) => {
+      await hold("photo:reply");
+      if (init?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+      return new Response(new Uint8Array([9, 8, 7]), { status: 200 });
+    };
+
+    const p1 = acquirePersonPhoto(personId, sampleAvatar, false, c1.signal);
+    const p2 = acquirePersonPhoto(personId, sampleAvatar, false, c2.signal);
+    return {
+      operations: {
+        consumer1: async () => {
+          const lease = await p1;
+          if (!lease) return null;
+          if (env.revokedUrls.includes(lease.url)) revokedWhileLive = true;
+          await hold("lease1:hold");
+          if (env.revokedUrls.includes(lease.url)) revokedWhileLive = true;
+          lease.release();
+          return lease.url;
+        },
+        consumer2: async () => {
+          const lease = await p2;
+          if (!lease) return null;
+          if (env.revokedUrls.includes(lease.url)) revokedWhileLive = true;
+          await hold("lease2:hold");
+          if (env.revokedUrls.includes(lease.url)) revokedWhileLive = true;
+          lease.release();
+          return lease.url;
+        },
+        evictOrAbort: () => {
+          c1.abort();
+          syncPersonPhotoCache([]);
+        },
+      },
+      check(outcomes) {
+        expectFulfilled(outcomes.consumer1);
+        expectFulfilled(outcomes.consumer2);
+        assert.equal(revokedWhileLive, false, "URL must never be revoked while a lease is still live");
+        assert.equal(cachedPersonPhoto(personId, sampleAvatar), undefined);
+        assert.deepEqual(
+          [...env.revokedUrls].sort(),
+          [...env.createdUrls].sort(),
+          "every created URL must be revoked once after eviction and release"
+        );
+      },
+    };
+  });
+  assert.ok(schedules > 1);
+});
+
+test("#2191: racing readLibrary snapshots never let a slower stale snapshot overwrite a newer photo cache sync", async (t) => {
+  const adaId = "race-ada";
+  const graceId = "race-grace";
+  const graceAvatar: PersonAvatar = { ...sampleAvatar, path: "Grace.png", etag: "grace-1" };
+  let fetchImpl: typeof globalThis.fetch = () => Promise.resolve(new Response(null, { status: 404 }));
+  const env = stubPhotoEnv(t, (...args) => fetchImpl(...args));
+  t.after(() => syncPersonPhotoCache([]));
+
+  const schedules = await exploreSchedules(({ hold }) => {
+    syncPersonPhotoCache([]);
+    env.createdUrls.length = 0;
+    env.revokedUrls.length = 0;
+    let libReads = 0;
+    const scope = new AbortController();
+
+    fetchImpl = async (input) => {
+      const url = requestUrl(input);
+      if (url.endsWith("/v1/library")) {
+        const readNo = ++libReads;
+        await hold(`lib${readNo}:reply`);
+        // Stale read 1 omits Grace; fresh read 2 retains Grace (so a missing latestLibraryRead guard evicts Grace!).
+        const people =
+          readNo === 1
+            ? [{ id: adaId, name: "Ada", avatar: sampleAvatar, files: [] }]
+            : [
+                { id: adaId, name: "Ada", avatar: sampleAvatar, files: [] },
+                { id: graceId, name: "Grace", avatar: graceAvatar, files: [] },
+              ];
+        return new Response(JSON.stringify({ version: `v${readNo}`, people, unassigned: [], unlisted: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.endsWith("/v1/disks")) {
+        return new Response(JSON.stringify({ disks: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      await hold("grace-photo:reply");
+      return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
+    };
+
+    const readOld = readLibrary(scope.signal, false, false);
+    const readNew = readLibrary(scope.signal, false, false);
+    return {
+      operations: {
+        loadGrace: async () => {
+          const lease = await acquirePersonPhoto(graceId, graceAvatar, false, scope.signal);
+          lease?.release();
+        },
+      },
+      async check(outcomes) {
+        await Promise.all([readOld, readNew]);
+        expectFulfilled(outcomes.loadGrace);
+        assert.ok(
+          cachedPersonPhoto(graceId, graceAvatar),
+          "slower stale readOld (without Grace) must never evict Grace's photo retained by newer readNew"
+        );
+        scope.abort();
+        assert.deepEqual([...env.revokedUrls].sort(), [...env.createdUrls].sort());
+      },
+    };
+  });
+  assert.ok(schedules > 1);
 });

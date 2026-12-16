@@ -421,7 +421,7 @@ def test_1106_mps_sex_partitions_handle_haploid_and_excluded_intervals(
         ("chr20", "chrX", "chrY"),
         build,
     )
-    run_wgsextract("sample", "set", "--input", str(sample.bam), "--sex", sex)
+    run_wgsextract("library", "facts", "set", "--input", str(sample.bam), "--sex", sex)
     model = make_model(tmp_path, "custom")
     out = tmp_path / "mps-sex-calls"
     result = api.call.small(
@@ -459,7 +459,9 @@ def test_1106_mps_sex_partitions_handle_haploid_and_excluded_intervals(
 
 @needs_tools("samtools", "bcftools", "tabix")
 def test_1106_cuda_still_rejects_haploid_sex_partitions(sex_par, clair3_gpu):
-    run_wgsextract("sample", "set", "--input", str(sex_par.bam), "--sex", "Male")
+    run_wgsextract(
+        "library", "facts", "set", "--input", str(sex_par.bam), "--sex", "Male"
+    )
     result = api.call.small(
         api.CallSmallParams(
             caller="clair3",

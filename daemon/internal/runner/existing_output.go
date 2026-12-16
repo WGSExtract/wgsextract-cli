@@ -23,8 +23,8 @@ const (
 
 var (
 	excludedTopCommands = map[string]struct{}{
-		"help": {}, "config": {}, "deps": {}, "report-issue": {}, "sample": {},
-		"serve": {}, "ref": {}, "example-genome": {}, "benchmark": {},
+		"help": {}, "config": {}, "tools": {}, "report-issue": {}, "library": {},
+		"serve": {}, "ref": {}, "dev": {},
 	}
 	excludedFullCommands = map[string]struct{}{
 		"reads index": {}, "reads unindex": {}, "reads unsort": {}, "sign verify": {},
@@ -40,7 +40,7 @@ var (
 		"qc multiqc": {}, "annotate vep": {},
 	}
 	commandsSupportingRestart = map[string]struct{}{
-		"reads realign": {}, "analyze comprehensive": {}, "annotate chain": {},
+		"reads realign": {}, "workflow run": {}, "annotate chain": {},
 	}
 	ignoredOptionFlags = map[string]struct{}{
 		"config": {}, "result_file": {}, "card": {}, "no_card": {}, "json": {},
@@ -73,13 +73,13 @@ var (
 		"input": {}, "vcf_input": {}, "proband": {}, "fastq_r1": {}, "fastq_r2": {},
 	}
 	aggregatingCommands = map[string]struct{}{
-		"report": {}, "qc multiqc": {},
+		"report make": {}, "qc multiqc": {},
 	}
 	differentiatingServerParams = []string{
-		"detailed", "input2", "conflict", "output", "with_bins", "bins", "by", "region",
+		"detailed", "input2", "conflict", "output", "quick", "with_bins", "bins", "by", "region",
 		"gene", "genes", "preset", "formats", "poz", "ybrowse", "export", "filter", "expr",
 		"sample", "build", "table_format", "fraction", "mode", "caller", "variants", "engine",
-		"model", "panel",
+		"model", "panel", "metrics_only", "dense_sa", "count_ns", "verify_md5", "header",
 	}
 	compressedSuffixes = []string{".gz", ".bgz", ".zip", ".bz2", ".xz", ".zst"}
 	primaryKindGroups  = [][]string{
@@ -669,6 +669,9 @@ func semanticFlags(flags map[string]any, bundleRoot string) map[string]string {
 		}
 		switch x := v.(type) {
 		case bool:
+			if k == "html" && x {
+				continue
+			}
 			out[k] = strconv.FormatBool(x)
 		case []string:
 			if k == "y_scope" {
@@ -696,6 +699,9 @@ func paramsMatch(current parsedInvocation, params map[string]any, bundleRoot str
 		rec, exists := params[k]
 		if k == "y_scope" && !exists {
 			rec = "primary"
+		}
+		if k == "html" && (!exists || rec == nil) {
+			rec = true
 		}
 		switch x := v.(type) {
 		case bool:
@@ -730,6 +736,11 @@ func paramsMatch(current parsedInvocation, params map[string]any, bundleRoot str
 	}
 	if _, hasY := current.flags["y_scope"]; !hasY {
 		if yv, ok := params["y_scope"]; ok && yv != nil && yv != "primary" {
+			return false
+		}
+	}
+	if _, hasHTML := current.flags["html"]; !hasHTML {
+		if hv, ok := params["html"]; ok && hv != nil && !truthyParam(hv) {
 			return false
 		}
 	}

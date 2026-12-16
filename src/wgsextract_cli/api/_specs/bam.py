@@ -7,15 +7,11 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core import mimalloc
-from wgsextract_cli.core.alignment.read_group_values import validate_read_group_value
 from wgsextract_cli.core.messages import CLI_HELP
-from wgsextract_cli.core.utils import UsageError
 
 from .._params import Params, param
 from .._shared import (
     input_param,
-    memory_param,
-    optional_input_param,
     outdir_param,
     ref_param,
     threads_param,
@@ -45,8 +41,7 @@ _GENE_HELP = "Filter by Gene Name (e.g. BRCA1, KCNQ2)"
 
 
 _GENE_DOC = (
-    "A gene name (e.g. BRCA1) to limit the output to, looked up in the reference "
-    "library's gene map (hg19/hg38 only); the region wins when both are set."
+    "Gene name (e.g. BRCA1; hg19/hg38 library gene map; region wins if both set)."
 )
 
 
@@ -85,138 +80,3 @@ class _ConvertParams(_InputParams):
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param()
     threads: int | None = threads_param()
-
-
-@dataclass(frozen=True, kw_only=True)
-class BamToCramParams(_ConvertParams):
-    """Convert to an indexed ``<input>.cram``, optionally limited to a region
-    or gene."""
-
-    COMMAND = "bam to-cram"
-
-    region: str | None = _region_param()
-    gene: str | None = _gene_param()
-    cram_version: str = param(
-        "3.0",
-        help="CRAM version to output (default: 3.0 for better compatibility)",
-        choices=("2.1", "3.0", "3.1"),
-    )
-    mimalloc: str | None = param(
-        None,
-        help="Windows CRAM 3.1: use the installed native mimalloc encoder (auto) "
-        "or system allocator (off). Default: config mimalloc, else auto.",
-        doc="Only native Windows CRAM 3.1 encoding with a local reference uses "
-        "the validated samtools-mimalloc variant; unavailable variants fall back "
-        "to samtools. The compatibility default CRAM 3.0 is unchanged.",
-        choices=MIMALLOC_SETTINGS,
-        config_key="mimalloc",
-    )
-
-
-@dataclass(frozen=True, kw_only=True)
-class BamToBamParams(_ConvertParams):
-    """Convert to an indexed ``<input>.bam``, optionally limited to a region or
-    gene."""
-
-    COMMAND = "bam to-bam"
-
-    region: str | None = _region_param()
-    gene: str | None = _gene_param()
-
-
-@dataclass(frozen=True, kw_only=True)
-class BamUnalignParams(_ConvertParams):
-    """Write the reads back to paired FASTQs, name-sorted so mates line up:
-    ``<input>_R1.fastq.gz`` and ``_R2`` unless ``r1``/``r2`` name them.
-    Reads without a mate go to ``se`` when set. Warns when the input has more
-    than one read group, which FASTQ can't keep apart."""
-
-    COMMAND = "bam unalign"
-
-    memory: str | None = memory_param()
-    r1: str | None = _fastq_param(
-        "Read 1 FASTQ to write (a bare name goes in --outdir; default: "
-        "<input>_R1.fastq.gz)",
-        "Read 1 FASTQ (default ``<input>_R1.fastq.gz``)",
-        False,
-    )
-    r2: str | None = _fastq_param(
-        "Read 2 FASTQ to write (a bare name goes in --outdir; default: "
-        "<input>_R2.fastq.gz)",
-        "Read 2 FASTQ (default ``<input>_R2.fastq.gz``)",
-        False,
-    )
-    se: str | None = _fastq_param(
-        "FASTQ for reads without a mate (a bare name goes in --outdir)",
-        "FASTQ for reads without a mate",
-        False,
-    )
-    region: str | None = _region_param()
-    gene: str | None = _gene_param()
-
-
-@dataclass(frozen=True, kw_only=True)
-class BamIdentifyParams(_InputParams):
-    """Identify the reference the input was aligned to: the ``reference_md5_signature``
-    metric is the MD5 of its sequence names and lengths. With ``header`` the
-    full header is also printed."""
-
-    COMMAND = "bam identify"
-
-    ref: Path | None = ref_param()
-    header: bool = param(
-        False,
-        help="Also print the full header (samtools view -H): its @HD, @SQ, @RG, "
-        "@PG and @CO lines.",
-        action="store_true",
-    )
-
-
-@dataclass(frozen=True, kw_only=True)
-class BamToUbamParams(Params):
-    """A queryname-sorted unaligned BAM, as GATK's pipelines start from
-    (``<input>_unaligned.bam``), from an aligned ``input`` (read-describing
-    tags kept, alignments dropped) or FASTQ ``r1`` and optional ``r2``. Input
-    without read groups gets one from ``sample``, ``library`` and
-    ``platform``, with flowcell and lane parsed from the read names."""
-
-    COMMAND = "bam to-ubam"
-    UI_INPUT_ALTERNATIVES = (("input",), ("r1", "r2"))
-
-    input: Path | None = optional_input_param(
-        "Aligned BAM or CRAM file; set it or r1, not both."
-    )
-    r1: Path | None = param(
-        None,
-        help="Read 1 FASTQ (instead of an aligned --input BAM/CRAM).",
-        path="file",
-    )
-    r2: Path | None = param(None, help="Read 2 FASTQ for paired-end --r1.", path="file")
-    sample: str | None = param(
-        None,
-        help="Sample name (SM) for FASTQ input, or for a BAM/CRAM without @RG "
-        "lines (default: the input file name).",
-        sample_role="output_label",
-    )
-    library: str = param("lib1", help="Library name (LB) for a new read group.")
-    platform: str | None = param(
-        None,
-        help="Sequencing platform (PL) for a new read group (default: detected "
-        "from the read names).",
-        choices=UBAM_PLATFORMS,
-    )
-    ref: Path | None = ref_param()
-    outdir: Path | None = outdir_param()
-    threads: int | None = threads_param()
-    memory: str | None = memory_param()
-
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        validate_read_group_value("--sample", self.sample)
-        validate_read_group_value("--library", self.library)
-        if (self.input is None) == (self.r1 is None):
-            raise UsageError(
-                "Pass either --input (aligned BAM/CRAM) or --r1 [--r2] (FASTQ)."
-            )
-        if self.r2 is not None and self.r1 is None:
-            raise UsageError("--r2 needs --r1.")

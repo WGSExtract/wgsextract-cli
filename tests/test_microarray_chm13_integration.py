@@ -3,35 +3,223 @@ import hashlib
 import json
 import shutil
 import subprocess
+import sys
+import threading
+from collections.abc import Iterator, Sequence
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from scripts.build_microarray_chm13_map import write_site_map
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.microarray_helpers import microarray_params
 from tests.path_budget import utf16_len
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli.commands._microarray import chm13 as command
-from wgsextract_cli.core import aadr_resources, library_cache
+from wgsextract_cli.core import aadr_resources, library_cache, process_registry
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.microarray import aadr
 from wgsextract_cli.core.microarray.chm13 import CHM13Catalogue, ReferenceContig
 from wgsextract_cli.core.microarray.site_map import SiteProjection, load_site_map
 from wgsextract_cli.core.results import CommandResult, collecting
 
-pytestmark = pytest.mark.skipif(
-    not all(shutil.which(tool) for tool in ("bcftools", "samtools", "tabix", "bgzip")),
-    reason="native variant tools required",
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - fallback when pysam unavailable
+    _pysam = None
+
+_PYSAM_LOCK = threading.Lock()
+
+pytestmark = [
+    pytest.mark.skipif(
+        not all(
+            shutil.which(tool) for tool in ("bcftools", "samtools", "tabix", "bgzip")
+        ),
+        reason="native variant tools required",
+    ),
+    pytest.mark.usefixtures("reuse_tool_versions"),
+]
+
+
+def _install_guarded_fast_htslib(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Any, Any]:
+    """Route deterministic bcftools/tabix/bgzip metadata and target-indexing
+    calls through libhts (pysam), filtering pid <= 0 at terminate_trees first."""
+    from wgsextract_cli.core import utils as core_utils
+
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if isinstance(getattr(proc, "pid", None), int) and proc.pid > 0
+        ]
+        if real:
+            real_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
+    for mod in list(sys.modules.values()):
+        if getattr(mod, "terminate_trees", None) is real_terminate:
+            monkeypatch.setattr(mod, "terminate_trees", _safe_terminate)
+
+    resolved_tools: dict[str, Path] = {}
+    for tool_name in ("bcftools", "tabix", "bgzip"):
+        configured = get_tool_path(tool_name)
+        if configured and Path(configured).is_file():
+            with suppress(OSError):
+                resolved_tools[tool_name] = Path(configured).resolve()
+    if not resolved_tools:
+        return real_terminate, _safe_terminate
+
+    real_spawn = process_registry.ProcessRegistry.spawn
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+
+    def _completed(cmd_list: list[str], kwargs: dict[str, Any]) -> Any:
+        text = bool(kwargs.get("text") or kwargs.get("encoding"))
+        out_stream, out_data = _deliver_stream(
+            kwargs.get("stdout"), "", text=text, fallback_stream=None
+        )
+        stderr_target = kwargs.get("stderr")
+        if stderr_target == subprocess.STDOUT:
+            stderr_target = None
+        err_stream, err_data = _deliver_stream(
+            stderr_target, "", text=text, fallback_stream=None
+        )
+        return _CompletedProcess(
+            cmd_list,
+            0,
+            out_stream,
+            err_stream,
+            stdout_data=out_data,
+            stderr_data=err_data,
+        )
+
+    def _guarded_spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        if (
+            not isinstance(cmd, (list, tuple))
+            or len(cmd) < 2
+            or kwargs.get("shell")
+            or "--version" in cmd[1:]
+        ):
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        exe = str(cmd[0])
+        if not Path(exe).is_absolute() and kwargs.get("env") is not None:
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        resolved = shutil.which(exe) if "/" not in exe and "\\" not in exe else exe
+        if not resolved:
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        try:
+            exe_path = Path(resolved).resolve()
+        except OSError:
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+
+        cwd = kwargs.get("cwd")
+        same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+        compatible_stdin = kwargs.get("stdin") in (None, subprocess.DEVNULL)
+        cmd_list = [str(part) for part in cmd]
+        args = cmd_list[1:]
+
+        if _pysam is not None and same_cwd and compatible_stdin:
+            if (
+                exe_path == resolved_tools.get("bgzip")
+                and len(args) == 2
+                and args[0] == "-f"
+            ):
+                plain = Path(args[1])
+                if plain.is_file():
+                    with _PYSAM_LOCK:
+                        prev = _pysam.set_verbosity(0)
+                        try:
+                            _pysam.tabix_compress(str(plain), f"{plain}.gz", force=True)
+                            plain.unlink()
+                            return _completed(cmd_list, kwargs)
+                        except (OSError, ValueError):
+                            pass
+                        finally:
+                            _pysam.set_verbosity(prev)
+            if (
+                exe_path == resolved_tools.get("tabix")
+                and len(args) == 7
+                and args[:6] == ["-s", "1", "-b", "2", "-e", "2"]
+            ):
+                target = Path(args[6])
+                if target.is_file() and not Path(f"{target}.tbi").exists():
+                    with _PYSAM_LOCK:
+                        prev = _pysam.set_verbosity(0)
+                        try:
+                            _pysam.tabix_index(
+                                str(target),
+                                seq_col=0,
+                                start_col=1,
+                                end_col=1,
+                                force=False,
+                            )
+                            return _completed(cmd_list, kwargs)
+                        except (OSError, ValueError):
+                            pass
+                        finally:
+                            _pysam.set_verbosity(prev)
+
+        if exe_path not in (
+            resolved_tools.get("bcftools"),
+            resolved_tools.get("tabix"),
+        ):
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
+    return real_terminate, _safe_terminate
+
+
+@pytest.fixture(autouse=True)
+def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    real_terminate, safe_terminate = _install_guarded_fast_htslib(monkeypatch)
+    try:
+        yield
+    finally:
+        for mod_name, mod in list(sys.modules.items()):
+            if (
+                mod is not None
+                and (
+                    mod_name == "wgsextract_cli"
+                    or mod_name.startswith("wgsextract_cli.")
+                )
+                and getattr(mod, "terminate_trees", None) is safe_terminate
+            ):
+                mod.terminate_trees = real_terminate  # type: ignore[attr-defined]
+
+
+_NATIVE_TEMPLATE_NAMES = (
+    "input.fa",
+    "input.fa.fai",
+    "map",
+    "All_SNPs_GRCh37_chr.tab.gz",
 )
 
 
-def _native_library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """An all-A chr1 whose sites rs10..rs14 sit at native positions 20..24."""
-    fasta = tmp_path / "input.fa"
+def _populate_native_library(root: Path) -> None:
+    fasta = root / "input.fa"
     fasta.write_text(">chr1\n" + "A" * 100 + "\n", encoding="utf-8")
     subprocess.run(["samtools", "faidx", str(fasta)], check=True)
-    manifest = write_site_map(
+    write_site_map(
         [
             SiteProjection(
                 "chr1",
@@ -46,9 +234,41 @@ def _native_library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         ],
         {"chr1": 100},
         {"chr1": 100},
-        tmp_path / "map",
+        root / "map",
         {},
     )
+    all_sites = root / "All_SNPs_GRCh37_chr.tab.gz"
+    all_sites.write_bytes(gzip.compress(b"#CHROM\tPOS\tID\n"))
+
+
+def _native_library(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory | None = None,
+) -> Path:
+    """An all-A chr1 whose sites rs10..rs14 sit at native positions 20..24."""
+    if tmp_path_factory is None:
+        _populate_native_library(tmp_path)
+    else:
+        template = atomic_fixture_cache(
+            shared_basetemp_cache(tmp_path_factory, "microarray-chm13-integration"),
+            b"native-library-v1",
+            source_files=(Path(__file__),),
+            tools=("samtools",),
+            names=_NATIVE_TEMPLATE_NAMES,
+            build=_populate_native_library,
+        )
+        for name in _NATIVE_TEMPLATE_NAMES:
+            src = template / name
+            dst = tmp_path / name
+            if src.is_dir():
+                shutil.copytree(src, dst, copy_function=shutil.copy2)
+            else:
+                shutil.copy2(src, dst)
+
+    fasta = tmp_path / "input.fa"
+    manifest = tmp_path / "map" / "manifest.json"
+    all_sites = tmp_path / "All_SNPs_GRCh37_chr.tab.gz"
 
     def catalogue(*, cache_dir: Path | None) -> CHM13Catalogue:
         return CHM13Catalogue(
@@ -69,8 +289,6 @@ def _native_library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         command, "validate_chm13_reference", lambda *_args: {"chr1": "chr1"}
     )
     # Bootstrap v1's GRCh37 all-sites target names no toy site; AADR does.
-    all_sites = tmp_path / "All_SNPs_GRCh37_chr.tab.gz"
-    all_sites.write_bytes(gzip.compress(b"#CHROM\tPOS\tID\n"))
     monkeypatch.setattr(command, "all_sites_target", lambda *_args: str(all_sites))
 
     def markers(_panel, _reflib_dir=None):
@@ -92,14 +310,16 @@ def _native_library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def test_2609_chm13_marker_ids_come_from_the_bootstrap_not_chains(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """#2609: CHM13 runs read the site map's marker IDs from bootstrap v1's
     GRCh37 all-sites target; a library without bootstrap v1 is refused."""
     from wgsextract_cli.core.microarray import all_sites
     from wgsextract_cli.core.utils import UsageError
 
-    _native_library(tmp_path, monkeypatch)
+    _native_library(tmp_path, monkeypatch, tmp_path_factory)
     catalogue = command.load_chm13_catalogue(cache_dir=None)
     ids = command._marker_ids(catalogue, SimpleNamespace(root=str(tmp_path)))
     assert ids == {("chr1", p): f"rs{p}" for p in range(10, 15)}
@@ -110,9 +330,12 @@ def test_2609_chm13_marker_ids_come_from_the_bootstrap_not_chains(
 
 @pytest.mark.parametrize("chrom", ["chr1", "1"])
 def test_native_vcf_quality_and_unsupported_masks_survive_canonical_aadr_export(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chrom: str
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    chrom: str,
 ) -> None:
-    fasta = _native_library(tmp_path, monkeypatch)
+    fasta = _native_library(tmp_path, monkeypatch, tmp_path_factory)
     source = tmp_path / "sample.vcf"
     source.write_text(
         "##fileformat=VCFv4.2\n"
@@ -305,10 +528,47 @@ def _run_gvcf(
     return calls, result
 
 
+def _expected_gvcf_calls(
+    fasta: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[str, ...]:
+    """Compute the uncached baseline gVCF calls once per pytest run."""
+
+    def _build(staging: Path) -> None:
+        aadr_src = fasta.parent / "aadr"
+        if aadr_src.is_dir():
+            shutil.copytree(aadr_src, staging / "aadr", dirs_exist_ok=True)
+        prev_lib = settings.get("reference_library")
+        settings["reference_library"] = ""
+        try:
+            calls, _ = _run_gvcf(staging, fasta, staging / "uncached-check")
+        finally:
+            if prev_lib is None:
+                settings.pop("reference_library", None)
+            else:
+                settings["reference_library"] = prev_lib
+        (staging / "calls.json").write_text(
+            json.dumps(calls), encoding="utf-8", newline="\n"
+        )
+
+    entry = atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "microarray-chm13-integration"),
+        b"expected-gvcf-calls-v1",
+        source_files=(Path(__file__),),
+        tools=("bcftools", "samtools", "tabix", "bgzip"),
+        names=("calls.json",),
+        build=_build,
+    )
+    return tuple(json.loads((entry / "calls.json").read_text(encoding="utf-8")))
+
+
 def test_native_gvcf_reference_blocks_are_calls_and_gaps_are_no_calls(
-    tmp_path: Path, short_tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    short_tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    fasta = _native_library(tmp_path, monkeypatch)
+    fasta = _native_library(tmp_path, monkeypatch, tmp_path_factory)
     # Issue #419: the deepest library Windows' 260-character MAX_PATH allows
     # for its caches; htslib must open the cached native targets there.
     library = _deep_library(short_tmp_path, 175)
@@ -338,13 +598,14 @@ def test_native_gvcf_reference_blocks_are_calls_and_gaps_are_no_calls(
 
 
 def test_chm13_cache_is_reused_and_ignores_full_digest_caches(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    fasta = _native_library(tmp_path, monkeypatch)
+    fasta = _native_library(tmp_path, monkeypatch, tmp_path_factory)
+    expected = list(_expected_gvcf_calls(fasta, tmp_path_factory))
     library = tmp_path / "library"
     monkeypatch.setitem(settings, "reference_library", str(library))
-    expected, _result = _run_gvcf(tmp_path, fasta, tmp_path / "uncached-check")
-    shutil.rmtree(library)
     # Issue #419: caches named by whole SHA-256 digests (before the fix) are
     # never served, even when they look valid. An older release may still be
     # using them, so they are left alone.
@@ -370,13 +631,15 @@ def test_chm13_cache_is_reused_and_ignores_full_digest_caches(
 
 
 def test_windows_library_too_deep_for_caches_runs_uncached_with_a_warning(
-    tmp_path: Path, short_tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    short_tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    fasta = _native_library(tmp_path, monkeypatch)
+    fasta = _native_library(tmp_path, monkeypatch, tmp_path_factory)
+    calls = list(_expected_gvcf_calls(fasta, tmp_path_factory))
     library = _deep_library(short_tmp_path, 176)
     monkeypatch.setitem(settings, "reference_library", str(library))
-    calls, _result = _run_gvcf(tmp_path, fasta, tmp_path / "expected")
-    shutil.rmtree(library / "microarray", ignore_errors=True)
     # Only the cache layout believes it runs on Windows; the tools stay native.
     monkeypatch.setattr(library_cache, "sys", SimpleNamespace(platform="win32"))
     calls_on_windows, result = _run_gvcf(tmp_path, fasta, tmp_path / "outputs")
@@ -387,11 +650,13 @@ def test_windows_library_too_deep_for_caches_runs_uncached_with_a_warning(
 
 
 def test_map_sites_without_a_marker_id_are_skipped(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A pinned map site neither the bootstrap nor AADR names is left out,
     not a reason to stop (#2609; PR C rebuilds the map on Ensembl chains)."""
-    _native_library(tmp_path, monkeypatch)
+    _native_library(tmp_path, monkeypatch, tmp_path_factory)
     covered = list(aadr.aadr_markers("1240k"))[:-1]
     monkeypatch.setattr(command, "aadr_markers", lambda *_args: iter(covered))
     catalogue = command.load_chm13_catalogue(cache_dir=None)
@@ -400,11 +665,13 @@ def test_map_sites_without_a_marker_id_are_skipped(
 
 
 def test_2609_a_run_with_unnamed_map_sites_skips_them_end_to_end(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Calling, parsing and projection leave out a map site no bootstrap
     target names (rs14 here), where projection used to stop the run."""
-    fasta = _native_library(tmp_path, monkeypatch)
+    fasta = _native_library(tmp_path, monkeypatch, tmp_path_factory)
     covered = list(aadr.aadr_markers("1240k"))[:-1]
     monkeypatch.setattr(command, "aadr_markers", lambda *_args: iter(covered))
     source = tmp_path / "sample.vcf"

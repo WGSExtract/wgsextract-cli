@@ -1,4 +1,4 @@
-"""What ``deps ready`` reports: one item per prerequisite of a command line,
+"""What ``tools ready`` reports: one item per prerequisite of a command line,
 and whether the command can run on this computer without the network.
 
 An item's ``status`` says how far it was checked:

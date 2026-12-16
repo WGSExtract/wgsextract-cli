@@ -59,11 +59,11 @@ test("#2286: Library hides only claimed progress views and batch progress while 
   });
   const refDownload = makeJob({
     id: "j-ref",
-    op: "ref/library",
+    op: "ref/get",
     lane: "download",
     progress: { fraction: 0.45, fraction_scope: "job" },
   });
-  const unassignedJob = makeJob({ id: "j-unassigned", op: "bam/to-cram" });
+  const unassignedJob = makeJob({ id: "j-unassigned", op: "reads/convert" });
 
   const jobs = new Map<string, Job>([
     [realign.id, realign],
@@ -142,7 +142,7 @@ test("#2286: Person page hides its realign banner job and claimed file-row jobs 
   });
   const adaCoverage = makeJob({
     id: "j-ada-cov",
-    op: "info/coverage-sample",
+    op: "qc/coverage",
     inputs: { paths: ["/fixture/ada.cram"] },
   });
   const jobs = new Map<string, Job>([
@@ -193,7 +193,7 @@ test("#2286: Person page hides its realign banner job and claimed file-row jobs 
 
 test("#2286: Jobs hides all running jobs, claimed main bars hide their jobs, and overlays restore sidebar visibility", () => {
   const realign = makeJob({ id: "j-realign", op: "reads/realign", inputs: { paths: ["/fixture/gordon.bam"] } });
-  const refDownload = makeJob({ id: "j-ref", op: "ref/library", lane: "download" });
+  const refDownload = makeJob({ id: "j-ref", op: "ref/get", lane: "download" });
   const jobs = new Map<string, Job>([
     [realign.id, realign],
     [refDownload.id, refDownload],

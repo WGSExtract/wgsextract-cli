@@ -13,8 +13,10 @@ import pytest
 
 from tests.fake_tool_launchers import only_tools, python_tool, require_bare_name_fakes
 from tests.fakes.fast_collate import install_fast_samtools_collate
-from tests.fakes.in_process_cli import install_spawn_hooks
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
+from tests.fakes.spawn_hooks import (
+    install_tool_spawn_hooks as install_spawn_hooks,
+)
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import (
     needs_htslib,
@@ -256,7 +258,9 @@ def test_691_lossless_profiles_are_readable_by_calling_extract_and_info(
         )
         (extracted,) = (out / "extract").glob("*.bam")
         assert int(_samtools("view", "-c", str(extracted))) == len(records[-1])
-        info = api.info.info(api.InfoParams(input=output, ref=reads.ref, cache=False))
+        info = api.inspect.inspect(
+            api.InspectParams(input=output, ref=reads.ref, cache=False)
+        )
         assert info.status == "ok"
     assert all(decoded == records[0] for decoded in records[1:])
     assert all(called == calls[0] for called in calls[1:])

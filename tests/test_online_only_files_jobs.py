@@ -23,7 +23,8 @@ from tests.online_only_helpers import (
     _patch_cloud_stats,
     _write_minimal_bam,
 )
-from tests.server_helpers import _serve, estimate_adapter
+from tests.server_preflight_client import _serve
+from tests.server_preflight_helpers import estimate_adapter
 from wgsextract_cli.api._specs.extract import ReadsExtractParams
 from wgsextract_cli.core import quick_sex
 from wgsextract_cli.core.config import settings
@@ -244,7 +245,7 @@ def test_2223_server_refuses_online_only_submit_and_rerun_without_explicit_flag(
         )
         status, body = client.request(
             "POST",
-            "/ops/info",
+            "/ops/inspect",
             {"input": str(bam), "outdir": str(outdir)},
         )
         assert status == 409
@@ -259,7 +260,7 @@ def test_2223_server_refuses_online_only_submit_and_rerun_without_explicit_flag(
         )
         status, body = client.request(
             "POST",
-            "/ops/info",
+            "/ops/inspect",
             {"input": str(bam), "outdir": str(outdir)},
         )
         assert status == 409
@@ -269,7 +270,7 @@ def test_2223_server_refuses_online_only_submit_and_rerun_without_explicit_flag(
         # 3. Direct submission approving the listed files is admitted.
         status, submitted = client.request(
             "POST",
-            f"/ops/info?allow_online_only=1&wait=5"
+            f"/ops/inspect?allow_online_only=1&wait=5"
             f"&online_only_digest={body['online_only']['digest']}",
             {"input": str(bam), "outdir": str(outdir)},
         )

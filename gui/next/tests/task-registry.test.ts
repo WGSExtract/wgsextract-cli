@@ -59,10 +59,11 @@ test("#2301: every operation reachable from the old tool catalog maps to a task"
 
 test("#2301: nothing is command-line only; every API operation has a task or its own page", () => {
   // Reference, program and example data stay on their own pages; the caller matrix runs the bcftools callers.
-  const ownPage = /^(?:ref|deps|example-genome)\/|^vep\/(?:download|delete|verify)$/;
+  const ownPage =
+    /^(?:ref|tools)\/|^library\/(?:examples|list|show|scan|add|remove|set)$|^vep\/(?:download|delete|verify)$/;
   const callerMatrix = new Set(["call/small"]);
   // A generator of small fake genomes for tests, not a person's task.
-  const developerOnly = new Set(["qc/fake-data"]);
+  const developerOnly = new Set(["dev/fake-data"]);
   const reachable = new Set(tasks.flatMap((task) => task.parts.flatMap(partOps)));
   const missing = Object.keys(apiSchema()).filter(
     (op) => !reachable.has(op) && !ownPage.test(op) && !callerMatrix.has(op) && !developerOnly.has(op)
@@ -108,7 +109,7 @@ test("#2301: inline guided options cover the schema without duplicating a curate
     { op: "microarray", curated: microarrayControls },
     { op: "reads/extract", slug: "yfull", curated: genomeExportControls("reads/extract") },
     { op: "consensus/dfasta", slug: "diploid-consensus", curated: genomeExportControls("consensus/dfasta") },
-    ...conversions.map(({ op }) => ({ op, curated: conversionControls(op) })),
+    ...conversions.map(({ op, to }) => ({ op, curated: conversionControls(op, to) })),
     ...ancestry.parts.flatMap((part) => partOps(part).map((op) => ({ op, curated: ancestryControls(op, false) }))),
     { op: "ancestry/admixture", curated: ancestryControls("ancestry/admixture", true) },
   ];
@@ -135,22 +136,23 @@ test("#2301: inline guided options cover the schema without duplicating a curate
 
 test("guided Convert and Microarray payloads use only fields in the CLI catalog", () => {
   const api = apiSchema();
-  for (const { op, for: source } of conversions) {
+  for (const choice of conversions) {
+    const { id, op, for: source } = choice;
     const inputs = [];
     if (source !== "CRAM") inputs.push("/fixture/source.bam");
     if (source !== "BAM") inputs.push("/fixture/source.cram");
-    if (op === "bam/to-ubam") inputs.push("/fixture/source.fq.gz");
+    if (id === "ubam") inputs.push("/fixture/source.fq.gz");
     for (const input of inputs) {
       const request = convertRequest({
         input,
-        op,
+        choice,
         reference: "/fixture/ref.fa",
         outdir: "/fixture/results",
         version: "3.1",
         threads: 4,
         percent: 10,
       });
-      assert.ok(request, `${op}: ${input}`);
+      assert.ok(request, `${op} (${id}): ${input}`);
       const params = conversionJobParams(op, request, "one");
       const opSpec = api[op];
       assert.ok(opSpec, op);
@@ -203,7 +205,6 @@ test("#2301: expert actions and capabilities that were CLI-only have tasks", () 
     ["annotate/custom", "copy-annotations"],
     ["annotate/chain", "annotation-chain"],
     ["health/panel/audit", "panel-audit"],
-    ["qc/multiqc-metrics", "multiqc-metrics"],
   ]);
   for (const [op, id] of advanced) {
     const tool = toolForOperation(op);
@@ -213,11 +214,11 @@ test("#2301: expert actions and capabilities that were CLI-only have tasks", () 
     assert.equal(match?.task.group, "advanced", op);
   }
   const formerlyCliOnly = new Map([
-    ["lookup", "gene"],
+    ["lookup/variant", "gene"],
     ["reads/archive", "save-space"],
     ["lineage/y-private", "private-y"],
     ["ancestry/roh", "roh"],
-    ["report-delta", "report-changes"],
+    ["report/diff", "report-changes"],
   ]);
   for (const [op, id] of formerlyCliOnly) {
     const tool = toolForOperation(op);
@@ -336,13 +337,13 @@ test("#2301: task routes carry the person, file and wrapped tool", (t) => {
   assert.equal(toolTaskHref("sort-index", { op: "reads/index" }), "/next/task/check?tool=sort-index&op=reads%2Findex");
   assert.equal(toolTaskHref("sort-index", { op: "vcf/compress" }), "/next/task/indexes?op=vcf%2Fcompress");
   assert.equal(
-    toolTaskHref("convert-format", { op: "bam/to-cram" }),
-    "/next/task/convert?tool=convert-format&op=bam%2Fto-cram"
+    toolTaskHref("convert-format", { op: "reads/convert" }),
+    "/next/task/convert?tool=convert-format&op=reads%2Fconvert"
   );
   assert.equal(toolTaskHref("gene", { person }), `/next/gene/${p}`);
   assert.equal(
-    toolTaskHref("gene", { op: "info/gene", receipt: "job-1" }),
-    "/next/task/gene?op=info%2Fgene&receipt=job-1"
+    toolTaskHref("gene", { op: "lookup/gene", receipt: "job-1" }),
+    "/next/task/gene?op=lookup%2Fgene&receipt=job-1"
   );
   assert.equal(geneHref(), "/next/gene");
   assert.equal(taskHref("check", { fileSegment: "reads-def456" }), "/next/task/check/unassigned/reads-def456");
@@ -490,7 +491,7 @@ test("#2301: Phase 3 cleanup removes legacy CLI-catalog group metadata while kee
   for (const entry of catalog) {
     assert.equal("group" in entry, false, `${entry.slug} must not carry legacy CLI-catalog group metadata`);
   }
-  assert.equal(compactRecipes.size, 62);
+  assert.equal(compactRecipes.size, 54);
   assert.equal(compactRecipes.has("reads/sort"), true);
   assert.equal(compactRecipes.has("lineage/y"), true);
   assert.equal(compactRecipes.has("call/small"), false);

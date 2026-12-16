@@ -165,7 +165,7 @@ type Config struct {
 	PreflightAllowed []string
 	// AllowDestructive permits destructive operations in native ops and MCP modes.
 	AllowDestructive bool
-	// AllowReferenceRemoval permits authenticated catalog reference removal (ref/library-delete
+	// AllowReferenceRemoval permits authenticated catalog reference removal (ref/remove
 	// with confirmation token) on loopback HTTP even when AllowDestructive is false.
 	AllowReferenceRemoval bool
 	// MCPEnabled enables the native Go Streamable HTTP JSON-RPC 2.0 endpoint at /mcp.
@@ -360,6 +360,8 @@ type Server struct {
 	onBeforeStateWriteAdmit func()
 	onAfterStateWriteWait   func()
 	onBeforeStateWriteWait  func()
+	onBeforeNativeSubmit    func()
+	onResultReaderWait      func(gen uint64)
 
 	pickedBundlesMu sync.Mutex
 	pickedBundles   map[string]struct{}
@@ -730,6 +732,9 @@ func (s *Server) Close() error {
 	}
 	if s.libraryScans != nil {
 		s.libraryScans.Close()
+	}
+	if ws := s.snapshotWorkspace(); ws.nativeLibrary != nil {
+		_ = ws.nativeLibrary.Close()
 	}
 	if s.comparisonSlot != nil {
 		s.comparisonSlot.Close()
@@ -1217,9 +1222,14 @@ func (s *Server) waitForResultReaders(ctx context.Context, gen uint64, timeout t
 
 	s.resultReadersMu.Lock()
 	defer s.resultReadersMu.Unlock()
+	notified := false
 	for s.resultReaders[gen] > 0 {
 		if ctx.Err() != nil || !time.Now().Before(deadline) {
 			return false
+		}
+		if !notified && s.onResultReaderWait != nil {
+			notified = true
+			s.onResultReaderWait(gen)
 		}
 		s.resultReadersCond.Wait()
 	}
@@ -1232,6 +1242,7 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	w, r = wrapEarlyErrorBodyDrain(w, r)
 	auth.ApplySecurityHeaders(w)
 
 	pathname := r.URL.Path

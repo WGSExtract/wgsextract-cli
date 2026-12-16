@@ -74,8 +74,8 @@ ReadinessRepair = Literal[
     "vcf/compress",
     "vcf/sort",
     "ref/index",
-    "ref/library-list",
-    "ref/library",
+    "ref/list",
+    "ref/get",
 ]
 
 
@@ -214,6 +214,7 @@ class CoverageSummary(CoverageSummaryRequired, total=False):
     mapped_pct: float
     read_length: float
     paired: bool
+    sex_evidence: LibrarySex
 
 
 class CoverageBandRow(TypedDict):
@@ -578,6 +579,7 @@ class JobProgress(TypedDict, total=False):
     step_status: Literal["planned", "running", "skipped", "succeeded", "failed"]
     bytes_done: int
     bytes_total: int
+    bytes_per_second: Annotated[float, Constraints(minimum=0)]
     eta_s: float
     working_copy: WorkingCopyUsage
 
@@ -678,6 +680,7 @@ class JobDetail(JobDetailRequired, total=False):
     review_download: Literal[True]
     destructive: Literal[True]
     analysis_key: str
+    recipe_selector: str
 
 
 class DetailedJobs(TypedDict):

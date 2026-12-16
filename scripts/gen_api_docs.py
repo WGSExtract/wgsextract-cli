@@ -20,22 +20,20 @@ from wgsextract_cli.api._params import (
 from wgsextract_cli.commands._certification import command_certification
 
 GROUPS = (
+    api.inspect,
     api.info,
     api.extract,
-    api.bam,
-    api.fastq,
     api.qc,
     api.ancestry,
     api.health,
     api.reads,
-    api.pet,
     api.call,
     api.consensus,
     api.vcf,
     api.annotate,
     api.raw,
     api.cohort,
-    api.analyze,
+    api.workflow,
     api.lineage,
     api.methylation,
     api.microarray,
@@ -43,12 +41,11 @@ GROUPS = (
     api.sign,
     api.report,
     api.lookup,
-    api.sample,
+    api.library,
     api.support,
-    api.deps,
-    api.examples,
+    api.tools,
     api.vep,
-    api.benchmark,
+    api.dev,
 )
 RUNTIME = (api.ProgressEvent, api.ProgressCallback, api.CancelToken, api.CommandFailed)
 

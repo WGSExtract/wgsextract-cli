@@ -20,11 +20,11 @@ import pytest
 
 from tests import fast_htslib_queries
 from tests.fake_tool_launchers import expose_tool_fakes, python_tool
+from tests.fakes._subprocess_shim import _CompletedProcess
 from tests.fakes.in_process_callers import (
     _CompletedProcess as _CallerCompletedProcess,
 )
 from tests.fakes.in_process_callers import install_in_process_caller_fakes
-from tests.fakes.in_process_cli import _CompletedProcess
 from tests.htslib_helpers import (
     needs_htslib,
     sam_to_bam,
@@ -217,7 +217,7 @@ def sample(tmp_path: Path, _sample_template: SimpleNamespace) -> SimpleNamespace
 
 
 def call(sample, caller, request, sex, region=None, **extra):
-    run_wgsextract("sample", "set", "--input", str(sample.bam), "--sex", sex)
+    run_wgsextract("library", "facts", "set", "--input", str(sample.bam), "--sex", sex)
     common = {
         "input": sample.bam,
         "ref": sample.ref,
@@ -565,7 +565,9 @@ def _install_failing_bcftools(
 def test_1125_failed_partition_pipeline_preserves_previous_indexed_calls(
     sample, gatk, monkeypatch, _caller_1125_cache_dir, stage, evidence
 ):
-    run_wgsextract("sample", "set", "--input", str(sample.bam), "--sex", "Male")
+    run_wgsextract(
+        "library", "facts", "set", "--input", str(sample.bam), "--sex", "Male"
+    )
     out = sample.root / "calls"
     params = api.CallSmallParams(caller="gatk",
         input=sample.bam, ref=sample.ref, outdir=out, threads=1,
@@ -860,7 +862,7 @@ def test_parabricks_deepvariant_calls_sex_chromosomes_in_ploidy_partitions_1058(
     limited by an interval file, and the runs are gathered in reference
     order with a gVCF that claims each base once."""
     region = "chr20:500-1500,chrX:9000-11000,chrY:100-600" if bounded else None
-    run_wgsextract("sample", "set", "--input", str(sample.bam), "--sex", sex)
+    run_wgsextract("library", "facts", "set", "--input", str(sample.bam), "--sex", sex)
     result = api.call.small(
         api.CallSmallParams(caller="deepvariant",
             input=sample.bam, ref=sample.ref, outdir=sample.root / "calls",

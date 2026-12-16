@@ -15,6 +15,7 @@ import (
 )
 
 func TestUseTypeSettingsSaveAndEnforcementRoutes(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	cfgPath := filepath.Join(tmp, "config.toml")
 	if err := os.WriteFile(cfgPath, []byte(""), 0o600); err != nil {
@@ -154,6 +155,7 @@ func TestUseTypeSettingsSaveAndEnforcementRoutes(t *testing.T) {
 }
 
 func TestUseTypeFailClosedOnMalformedOrInvalidConfig(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	cfgPath := filepath.Join(tmp, "config.toml")
 	appSettingsFile := filepath.Join(tmp, "settings.json")
@@ -216,6 +218,7 @@ func TestUseTypeFailClosedOnMalformedOrInvalidConfig(t *testing.T) {
 }
 
 func TestUseTypeOverlaysMachineWideCommercialDefault(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	machineCfg := filepath.Join(tmp, "machine-config.toml")
 	userCfg := filepath.Join(tmp, "user-config.toml")
@@ -290,6 +293,7 @@ func TestUseTypeOverlaysMachineWideCommercialDefault(t *testing.T) {
 }
 
 func TestUseTypeDiscoversMachineInstallFromActiveCLIRoot(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	guiResources := filepath.Join(tmp, "gui-app", "gui", "resources")
 	if err := os.MkdirAll(guiResources, 0o755); err != nil {
@@ -358,6 +362,7 @@ func TestUseTypeDiscoversMachineInstallFromActiveCLIRoot(t *testing.T) {
 }
 
 func TestSettingsSavePreservesMachineDefaultsAndChecksMergedExpected(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	machineCfg := filepath.Join(tmp, "machine-config.toml")
 	userCfg := filepath.Join(tmp, "user-config.toml")
@@ -697,6 +702,7 @@ func TestUseTypeDefaultRuntimeDiscoveryAndPerUserCLIIsolation(t *testing.T) {
 }
 
 func TestConfigAliasNormalizationPerLayerBeforeMerging(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	machineCfg := filepath.Join(tmp, "machine-config.toml")
 	userCfg := filepath.Join(tmp, "user-config.toml")
@@ -762,5 +768,36 @@ func TestConfigAliasNormalizationPerLayerBeforeMerging(t *testing.T) {
 		if _, left := merged["genomes"]; left {
 			t.Fatalf("iter %d: stale alias 'genomes' not removed after normalization", iter)
 		}
+	}
+}
+
+func TestDocsOpenAllowsPolicyLicenseTermsURLs(t *testing.T) {
+	tmp := t.TempDir()
+	var opened []string
+	launcher := func(_ context.Context, cmd opener.Command, _ opener.Options) error {
+		opened = append(opened, strings.Join(cmd.Args, " "))
+		return nil
+	}
+	srv, err := New(Config{
+		APIToken:       testDesktopToken,
+		ConfigFilePath: filepath.Join(tmp, "config.toml"),
+		OpenerLauncher: launcher,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	desktopHdr := map[string]string{auth.APITokenHeader: testDesktopToken}
+
+	caddURL := defaultDesktopExtraPolicy.Licenses.ResourceLicenses["cadd"].LicenseURL
+	resp, _ := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/docs/open", map[string]any{"url": caddURL}, desktopHdr)
+	if resp.StatusCode != http.StatusOK || len(opened) != 1 {
+		t.Fatalf("POST /api/docs/open(cadd licence) = (%d, opened=%d), want (200, 1)", resp.StatusCode, len(opened))
+	}
+
+	resp, _ = doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/docs/open", map[string]any{"url": "https://evil.example/license"}, desktopHdr)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("POST /api/docs/open(unlisted URL) = %d, want 400", resp.StatusCode)
 	}
 }

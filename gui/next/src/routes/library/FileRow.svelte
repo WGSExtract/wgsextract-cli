@@ -1,15 +1,16 @@
 <script lang="ts">
-  import { inlineType, systemOpenable } from "../../../../app/shared/artifact-type.ts";
+  import { inlineType } from "../../../../app/shared/artifact-type.ts";
+  import { canNativeOpen } from "../../components/artifact-actions.ts";
   import ArtifactActions from "../../components/ArtifactActions.svelte";
   import { desktopLocation } from "../../desktop-location.ts";
   import Status from "../../components/Status.svelte";
   import WgseIcon from "../../icons/WgseIcon.svelte";
   import { fileTagIcon } from "../../icons/wgse-icons.ts";
   import { formatPercent } from "../../coverage/model.ts";
-  import { taskHref } from "../../tasks/routes.ts";
-  import { active, type Job } from "../../jobs/api.ts";
+  import { taskHref, toolTaskHref } from "../../tasks/routes.ts";
+  import { active, type Job, type OnlineOnlyApproval } from "../../jobs/api.ts";
   import { getProgressClaims } from "../../jobs/progress-claims.svelte.ts";
-  import { bytes, percent } from "../../jobs/format.ts";
+  import { bytes, jobHref, percent } from "../../jobs/format.ts";
   import { jobsText } from "../../jobs/text.ts";
   import type { GenomeFile, Person } from "../../library.ts";
   import { message } from "../../locale.ts";
@@ -21,11 +22,16 @@
   import FileMenuItems from "./FileMenuItems.svelte";
   import FileOriginBadges from "./FileOriginBadges.svelte";
   import type { LibraryManage } from "./metadata-text.ts";
+  import { extractMicroarrayStatsSummary, type MicroarrayStatsRowAction } from "./microarray-stats.ts";
+  import { canCalculateMicroarrayStats } from "./person-calc.ts";
+  import PersonCalcStatus from "./PersonCalcStatus.svelte";
   import type { ReadGroup } from "./read-pairs.ts";
+  import { classifyStorageCategory } from "./storage-breakdown.ts";
   import {
     assignHref,
     buildReference,
     coverageDepth,
+    fileHref,
     fileIssue,
     fileUnverified,
     isAlignment,
@@ -47,6 +53,7 @@
     showProgress = true,
     assign = false,
     showCoverage,
+    microarrayStats,
     openViewer,
     review,
     unlist,
@@ -66,6 +73,7 @@
     showProgress?: boolean;
     assign?: boolean;
     showCoverage?: (id: string) => void;
+    microarrayStats?: MicroarrayStatsRowAction;
     openViewer?: OpenViewer;
     review: (files: GenomeFile[]) => void;
     unlist?: (file: GenomeFile) => void;
@@ -77,6 +85,7 @@
 
   const file = $derived(group.files[0]);
   const kindIcon = $derived(fileTagIcon(file.tag));
+  const fileCategory = $derived(classifyStorageCategory(file));
   const related = $derived(copy ? [...group.files, copy] : group.files);
   const onlineOnlyMessage = $derived(onlineOnlyReason(related));
   const onlineOnly = $derived(onlineOnlyMessage !== undefined);
@@ -161,6 +170,53 @@
       .filter(Boolean)
       .join(" · ")
   );
+  const canCalcMicroarrayStats = $derived(
+    Boolean(microarrayStats && canCalculateMicroarrayStats(file, installed, remote()) && !pending && !onlineOnly)
+  );
+  const chipScopeKey = $derived(
+    canCalcMicroarrayStats && microarrayStats ? microarrayStats.scopeKey(file, person) : ""
+  );
+  const chipCalcState = $derived(
+    canCalcMicroarrayStats && microarrayStats && chipScopeKey
+      ? microarrayStats.calc.stateFor("info/chip", chipScopeKey, file.path)
+      : undefined
+  );
+  const chipLatestJob = $derived(canCalcMicroarrayStats ? microarrayStats?.latestJob?.(file) : undefined);
+  const chipSummary = $derived(chipLatestJob ? extractMicroarrayStatsSummary(chipLatestJob) : undefined);
+  const chipOptionsHref = $derived(toolTaskHref("chip-info", { person, file }));
+  const chipShowProgress = $derived(
+    !microarrayStats?.showProgressFor || microarrayStats.showProgressFor(file, chipCalcState?.job)
+  );
+
+  function launchMicroarrayStats() {
+    if (!microarrayStats || !chipScopeKey || !file.path) return;
+    microarrayStats.onSelect?.(file.id);
+    void microarrayStats.calc.launch("info/chip", chipScopeKey, file.path, {
+      expectedPersonId: microarrayStats.expectedPersonId?.(person),
+      origin: microarrayStats.origin(person),
+    });
+  }
+
+  function boundMicroarrayCallbacks(boundScopeKey: string, boundSource: string | undefined) {
+    const stats = microarrayStats;
+    const launchPerson = person;
+    const expectedPersonId = stats?.expectedPersonId?.(launchPerson);
+    const origin = stats?.origin(launchPerson);
+    return {
+      onStarted: (id: string) => {
+        if (!boundScopeKey) return;
+        stats?.calc.trackSubmitted("info/chip", boundScopeKey, id, boundSource);
+      },
+      onRetry: (onlineOnlyApproval?: OnlineOnlyApproval) => {
+        if (!boundScopeKey || !boundSource) return;
+        void stats?.calc.launch("info/chip", boundScopeKey, boundSource, {
+          onlineOnly: onlineOnlyApproval,
+          expectedPersonId,
+          origin,
+        });
+      },
+    };
+  }
 </script>
 
 {#snippet libraryMenu(close: () => void)}
@@ -187,7 +243,7 @@
   <div class="file-head">
     <div class="file-name-group">
       {#if kindIcon}<WgseIcon name={kindIcon} size={16} class="file-kind-icon" aria-hidden="true" />{/if}
-      <bdi class="filename">{group.name}</bdi>
+      <a class="file-title-link" href={fileHref(person, file)}><bdi class="filename">{group.name}</bdi></a>
     </div>
     <div class="file-status">
       <Status tone={status}>{statusLabel}</Status>
@@ -200,12 +256,16 @@
     <div class="file-meta-stack">
       <div class="file-facts-row">
         <div class="file-badges">
-          <span class="tag">
-            {#if file.tag === "CRAM"}<TermLink term="cram" />{:else}{file.tag === "RAW"
-                ? "MICROARRAY"
-                : file.tag === "unknown"
-                  ? text.unknown
-                  : file.tag}{/if}
+          <span class="tag" data-category={fileCategory}>
+            {#if file.tag === "CRAM"}<TermLink term="cram" />{:else if file.tag === "BAM"}<TermLink
+                term="bam"
+              />{:else if file.tag === "FASTQ"}<TermLink term="fastq" />{:else if file.tag === "VCF"}<TermLink
+                term="vcf"
+              />{:else if file.tag === "gVCF"}<TermLink term="gvcf" />{:else if file.tag === "BCF"}<TermLink
+                term="bcf"
+              />{:else if file.tag === "RAW"}<TermLink term="chip">MICROARRAY</TermLink>{:else}{file.tag === "unknown"
+                ? text.unknown
+                : file.tag}{/if}
           </span>
           <FileOriginBadges {file} primary={group.files.every((item) => item.primary)} />
         </div>
@@ -254,6 +314,28 @@
           <WgseIcon name="coverage" size={16} aria-hidden="true" />{message("next.coverage.sourceUnmeasured")}
         </button>
       {/if}
+      {#if canCalcMicroarrayStats && file.path}
+        {#if chipLatestJob}
+          <a class="ui-button" data-size="small" href={jobHref(chipLatestJob.id)}>
+            {chipSummary?.htmlOutput
+              ? message("next.microarrayStats.openReport")
+              : message("next.microarrayStats.openResult")}
+          </a>
+        {/if}
+        <button
+          type="button"
+          class="ui-button"
+          data-size="small"
+          disabled={chipCalcState?.busy}
+          onclick={launchMicroarrayStats}
+        >
+          {chipCalcState?.starting
+            ? message("next.ui.guided.guidedRun.starting")
+            : chipLatestJob
+              ? message("next.personCalc.recalculate")
+              : message("next.microarrayStats.calculate")}
+        </button>
+      {/if}
       {#if openViewer && file.status !== "being_made" && viewerFormat(file.name)}
         <ViewerButton entry={libraryViewerEntry(file, person?.name)} open={openViewer} small />
       {/if}
@@ -276,7 +358,7 @@
           name={item.name}
           target={item.target}
           viewable={!!inlineType(item.name, item.size)}
-          nativeOpen={systemOpenable(item.name)}
+          nativeOpen={canNativeOpen(item.name)}
           extra={transfers.slice(1)}
           buttonKind="default"
           menuLabel={text.fileActions(group.name)}
@@ -297,6 +379,26 @@
       {/if}
     </div>
   </div>
+  {#if canCalcMicroarrayStats && chipCalcState && (chipCalcState.starting || chipCalcState.jobId || chipCalcState.error)}
+    {@const handlers = boundMicroarrayCallbacks(chipScopeKey, file.path)}
+    {#key `${chipScopeKey}:info/chip:${file.id}:${file.path ?? ""}`}
+      <PersonCalcStatus
+        op="info/chip"
+        starting={chipCalcState.starting}
+        job={chipCalcState.job}
+        jobId={chipCalcState.jobId}
+        progress={chipCalcState.progress}
+        error={chipCalcState.error}
+        optionsHref={chipOptionsHref}
+        compact
+        showProgress={chipShowProgress}
+        api={microarrayStats?.api}
+        onStarted={handlers.onStarted}
+        onRetry={handlers.onRetry}
+        onRepairSubmitted={microarrayStats?.onSubmitted}
+      />
+    {/key}
+  {/if}
 </div>
 
 <style>
@@ -325,10 +427,23 @@
     flex: none;
     color: var(--c-text-2);
   }
-  .file-name-group .filename {
+  .file-name-group .file-title-link {
     flex: 1 1 auto;
     min-inline-size: 0;
+    display: block;
     color: var(--c-text);
+    text-decoration: none;
+  }
+  .file-name-group .file-title-link:hover,
+  .file-name-group .file-title-link:focus-visible {
+    color: var(--c-primary);
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+  }
+  .file-name-group .filename {
+    display: block;
+    min-inline-size: 0;
+    color: inherit;
     font-family: var(--font-mono);
     font-size: var(--fs-sm);
     font-weight: 600;

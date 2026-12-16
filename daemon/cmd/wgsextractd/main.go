@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -25,6 +27,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/hts"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/netcost"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/server"
 )
@@ -232,7 +235,7 @@ func runServe(args []string) error {
 	mcpAllowJobs := fs.Bool("mcp-allow-jobs", false, "allow mutating job tools and cancel_job over /mcp")
 	mcpDiscoveryFile := fs.String("mcp-discovery-file", "", "optional path to write per-launch MCP URL and bearer token JSON (mode 0600)")
 	allowDestructive := fs.Bool("allow-destructive", false, "allow destructive operations in native ops and MCP modes")
-	allowReferenceRemoval := fs.Bool("allow-reference-removal", false, "allow authenticated catalog reference removal (ref/library-delete with token) on loopback HTTP")
+	allowReferenceRemoval := fs.Bool("allow-reference-removal", false, "allow authenticated catalog reference removal (ref/remove with token) on loopback HTTP")
 	networkFlag := fs.String("network", "", "optional listener network policy cap ('off', 'low', or 'full')")
 	pythonBin := fs.String("python", "", "Python executable path for worker.py and preflight delegation (defaults to python3)")
 	cliOnly := fs.Bool("cli-only", false, "restrict listener to CLI /v1 and/or /mcp protocol with Bearer auth, disabling desktop /api/* and remote listener")
@@ -418,8 +421,12 @@ func runServe(args []string) error {
 			BrowseRoots:      browseAllowed,
 			MyGenomesRoot:    mgDir,
 			RegistryPath:     regPath,
+			CacheDir:         resolveLocalLibraryCacheDir(regPath),
 			AllowDestructive: *allowDestructive,
 		})
+		defer func() {
+			_ = nativeLibrarySvc.Close()
+		}()
 	}
 
 	jobAllowed := nativeAllowed
@@ -577,6 +584,8 @@ func runServe(args []string) error {
 	if normalizedNetwork != "" {
 		mode := normalizedNetwork
 		serverCfg.EffectiveNetworkMode = func() string { return mode }
+	} else if !*cliOnly {
+		serverCfg.DetectNetworkCost = netcost.Detect
 	}
 	if !*cliOnly {
 		serverCfg.NextDistDir = *nextDir
@@ -781,4 +790,25 @@ func writeMCPDiscoveryAtomic(dest, mcpURL, token string) error {
 		return err
 	}
 	return os.Rename(tmpName, dest)
+}
+
+// resolveLocalLibraryCacheDir returns a per-registry local OS cache directory under
+// os.UserCacheDir()/wgsextract/library-cache/<hash> so the SSD scan cache never derives
+// its storage location from a user-supplied --library-registry path (which may sit on NAS).
+// Returns "" (disabling disk persistence cleanly) if os.UserCacheDir() is unavailable.
+func resolveLocalLibraryCacheDir(registryPath string) string {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	base = strings.TrimSpace(base)
+	if base == "" {
+		return ""
+	}
+	key := strings.TrimSpace(registryPath)
+	if abs, aerr := filepath.Abs(key); aerr == nil {
+		key = filepath.Clean(abs)
+	}
+	sum := sha256.Sum256([]byte(key))
+	return filepath.Join(base, "wgsextract", "library-cache", hex.EncodeToString(sum[:8]))
 }

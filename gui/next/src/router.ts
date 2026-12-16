@@ -271,6 +271,22 @@ export function canonicalizeRoute(
   };
 
   const parsed = parseRoute(route);
+  if (parsed.fileRoute) {
+    if (parsed.fileRoute.personSlug) {
+      const person = findBySlug(people, parsed.fileRoute.personSlug, pKeys);
+      const nextPerson = person ? pSlug(person) : fallbackSegment(parsed.fileRoute.personSlug);
+      const file = person ? findBySlug(person.files, parsed.fileRoute.fileSlug, fKeys) : undefined;
+      const nextFile = file ? fSlug(file) : fallbackSegment(parsed.fileRoute.fileSlug);
+      if (!nextPerson && !nextFile) return undefined;
+      return appendQuery(
+        `people/${nextPerson ?? parsed.fileRoute.personSlug}/files/${nextFile ?? parsed.fileRoute.fileSlug}`,
+        parsed.query
+      );
+    }
+    const file = findBySlug(unassigned, parsed.fileRoute.fileSlug, fKeys);
+    const nextFile = file ? fSlug(file) : fallbackSegment(parsed.fileRoute.fileSlug);
+    return nextFile ? appendQuery(`files/${nextFile}`, parsed.query) : undefined;
+  }
   if (parsed.personSlug) {
     const person = findBySlug(people, parsed.personSlug, pKeys);
     const nextSlug = person ? pSlug(person) : fallbackSegment(parsed.personSlug);
@@ -310,6 +326,12 @@ export function canonicalizeRoute(
 /** Builds a canonical `/next/...` path URL from a route string or path and optional query parameters. */
 export function routeHref(target: string, query?: URLSearchParams | string): string {
   let clean = target.trim();
+  const hIndex = clean.indexOf("#");
+  let hash = "";
+  if (hIndex >= 0) {
+    hash = clean.slice(hIndex);
+    clean = clean.slice(0, hIndex);
+  }
   const qIndex = clean.indexOf("?");
   let existingQuery = "";
   if (qIndex >= 0) {
@@ -326,7 +348,8 @@ export function routeHref(target: string, query?: URLSearchParams | string): str
         ? query.replace(/^\?/, "")
         : existingQuery;
   const base = clean ? `${BASE_PATH}/${clean}` : `${BASE_PATH}/`;
-  return queryText ? `${base}?${queryText}` : base;
+  const withQuery = queryText ? `${base}?${queryText}` : base;
+  return hash ? `${withQuery}${hash}` : withQuery;
 }
 
 /** Converts a browser pathname + search under `/next` to the internal route string (e.g. `people/minoo-8dsaf2`). */
@@ -369,6 +392,8 @@ export interface ParsedRoute {
   query: URLSearchParams;
   isLibrary: boolean;
   personSlug?: string;
+  /** `people/<person>/files/<file>` or `files/<file>` (unassigned file). */
+  fileRoute?: { personSlug?: string; fileSlug: string };
   addPersonSlug?: string;
   assignFileSlug?: string;
   isAdding: boolean;
@@ -381,7 +406,7 @@ export interface ParsedRoute {
   jobSlug?: string;
   statesRoute: boolean;
   jobsRoute: boolean;
-  access: "viewer" | "phone" | null;
+  access: "viewer" | null;
   settings: boolean;
 }
 
@@ -395,6 +420,12 @@ export function parseRoute(route: string): ParsedRoute {
 
   const isLibrary = path === "";
   const personSlug = head === "people" && segments.length === 2 && second ? second : undefined;
+  const fileRoute =
+    head === "people" && segments.length === 4 && second && third === "files" && fourth
+      ? { personSlug: second, fileSlug: fourth }
+      : head === "files" && segments.length === 2 && second
+        ? { fileSlug: second }
+        : undefined;
   const isAdding =
     head === "add" && (segments.length === 1 || segments.length === 2 || (segments.length === 3 && second === "file"));
   const addPersonSlug = head === "add" && segments.length === 2 && second && second !== "file" ? second : undefined;
@@ -407,7 +438,7 @@ export function parseRoute(route: string): ParsedRoute {
     head === "jobs" && segments.length === 2 && second && /^[A-Za-z0-9-]+$/.test(second) ? second : undefined;
   const statesRoute = path === "states";
   const jobsRoute = path === "jobs" || jobSlug !== undefined || statesRoute;
-  const access = path === "viewer" || path === "phone" ? path : null;
+  const access = path === "viewer" ? path : null;
   const settings = path === "setup" || path === "settings" || path === "settings/network";
 
   return {
@@ -415,6 +446,7 @@ export function parseRoute(route: string): ParsedRoute {
     query,
     isLibrary,
     personSlug,
+    fileRoute,
     addPersonSlug,
     assignFileSlug,
     isAdding,
@@ -446,7 +478,7 @@ export function onRouteChange(listener: RouteListener): () => void {
 /** Navigates within `/next` via the History API without a full page reload. */
 export function navigate(target: string, options?: { replace?: boolean; state?: unknown }): void {
   const href = routeHref(target);
-  const same = href === currentPath();
+  const same = href === `${currentPath()}${location.hash}`;
   if (options?.replace) {
     history.replaceState(options.state ?? null, "", href);
   } else if (!same) {
@@ -460,7 +492,7 @@ export function navigate(target: string, options?: { replace?: boolean; state?: 
 /** Updates the browser address bar with replaceState without triggering a full route transition. */
 export function replaceUrl(target: string, state: unknown = history.state): void {
   const href = routeHref(target);
-  if (href === currentPath()) return;
+  if (href === `${currentPath()}${location.hash}`) return;
   history.replaceState(state, "", href);
   const next = routeFromLocation(location.pathname, location.search);
   if (next !== activeRoute) {
@@ -501,8 +533,9 @@ export function installRouter(listener: RouteListener): () => void {
     )
       return;
     event.preventDefault();
-    const dest = `${url.pathname}${url.search}`;
-    if (dest !== currentPath()) navigate(dest);
+    const dest = `${url.pathname}${url.search}${url.hash}`;
+    if (dest !== `${currentPath()}${location.hash}`) navigate(dest);
+    else if (url.hash) emitRouteChange(false, history.state);
   };
   window.addEventListener("popstate", handlePopState);
   document.addEventListener("click", handleClick);

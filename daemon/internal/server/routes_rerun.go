@@ -626,6 +626,17 @@ func (s *Server) dispatchNativeRerun(
 		}
 	}()
 
+	var rerunJobID string
+	if !req.Resume && (origSnap.IsolatedOutdir() || jobs.NeedsPreGeneratedJobID(origSnap.Op(), origSnap.Origin())) {
+		genID, gerr := jobs.GenerateUUIDv4()
+		if gerr != nil {
+			writeJobsError(w, gerr, jobServerErrorShape)
+			return
+		}
+		rerunJobID = genID
+		req.JobID = rerunJobID
+	}
+
 	sub, err := wf.PrepareRerun(ctx, req)
 	if !s.isCurrentWorkspace(ws.generation) {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The job server changed. Refresh and try again.", Code: "workspace_changed"}, jobServerErrorShape)
@@ -660,10 +671,12 @@ func (s *Server) dispatchNativeRerun(
 
 	leaseTransferred = true
 	snap, err := ws.nativeJobs.Submit(jobs.SubmitRequest{
+		ID:                   rerunJobID,
 		Op:                   sub.Op,
 		Kind:                 kind,
 		Params:               sub.Params,
 		WriteFolders:         sub.WriteFolders,
+		IsolatedOutdir:       sub.IsolatedOutdir,
 		Card:                 origSnap.Card(),
 		RerunOf:              origSnap.ID(),
 		ApprovedDownloadPlan: approvedPlan,
@@ -817,7 +830,7 @@ func nonEmptyStringList(v any) ([]string, bool) {
 	return out, true
 }
 
-func (s *Server) effectiveNetworkModeFromSettings(settings map[string]any) string {
+func (s *Server) effectiveNetworkModeFromSettings(settings map[string]any, detectedCost string) string {
 	if s.cfg.EffectiveNetworkMode != nil {
 		if mode, ok := defaultRerunPolicy.ParseNetworkMode(s.cfg.EffectiveNetworkMode()); ok {
 			return string(mode)
@@ -829,23 +842,28 @@ func (s *Server) effectiveNetworkModeFromSettings(settings map[string]any) strin
 		return string(defaultRerunPolicy.NetworkLinks.NetworkModes.PendingEffectiveMode)
 	}
 	pref, _ := settings["networkMode"].(string)
+	cost := policy.NetworkCost(detectedCost)
+	if cost != policy.NetworkCostUnconstrained && cost != policy.NetworkCostConstrained && cost != policy.NetworkCostUnknown {
+		cost = policy.NetworkCostUnknown
+	}
 	return string(defaultRerunPolicy.EffectiveNetworkMode(policy.NetworkSettings{
 		Consent:      policy.DesktopConsentAccepted,
 		Mode:         policy.NetworkPreference(pref),
-		DetectedCost: policy.NetworkCostUnknown,
+		DetectedCost: cost,
 	}))
 }
 
 // withCurrentNetworkMode holds the shared app-settings lock across the final mode
 // evaluation and dispatch of an approved download POST, matching network-settings.ts.
 func (s *Server) withCurrentNetworkMode(fn func(mode string) error) error {
+	detectedCost := s.detectNetworkCost()
 	if s.cfg.AppSettingsFilePath == "" {
 		s.appSettingsMu.RLock()
 		defer s.appSettingsMu.RUnlock()
-		return fn(s.effectiveNetworkModeFromSettings(s.inMemoryAppSettings))
+		return fn(s.effectiveNetworkModeFromSettings(s.inMemoryAppSettings, detectedCost))
 	}
 	return auth.WithSettingsFileLock(s.cfg.AppSettingsFilePath, func(target string) error {
 		settings, _, _ := readAppSettingsFile(target)
-		return fn(s.effectiveNetworkModeFromSettings(settings))
+		return fn(s.effectiveNetworkModeFromSettings(settings, detectedCost))
 	})
 }

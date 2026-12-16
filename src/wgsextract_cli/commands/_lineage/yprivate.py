@@ -10,6 +10,7 @@ errors pass such filters too.
 import csv
 import re
 import tempfile
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ from typing import Any
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.lineage import YPrivateParams
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_samples
+from wgsextract_cli.core.builds import resolve_build
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
@@ -32,6 +34,7 @@ from wgsextract_cli.core.ref_library.assets import (
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.ref_library.resolver import library_roots
 from wgsextract_cli.core.results import current_result, human_output, warn
+from wgsextract_cli.core.space_free_paths import restore_paths
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import (
     UsageError,
@@ -44,6 +47,10 @@ from wgsextract_cli.core.vcf_samples import (
     header_samples,
     sample_file_args,
     vcf_sample_index,
+)
+from wgsextract_cli.core.working_copies import (
+    min_max_regions,
+    working_alignment_slice,
 )
 from wgsextract_cli.core.y_contigs import primary_y
 from wgsextract_cli.core.y_lineage_gate import (
@@ -125,26 +132,33 @@ def _vcf_y_names(path: str) -> list[str]:
     ).stdout.splitlines()
 
 
-def _resolve_build(contigs: dict[str, int], chr_y: str, override: str | None) -> str:
+def _resolve_build(
+    contigs: dict[str, int],
+    chr_y: str,
+    override: str | None,
+    *,
+    header: str | None = None,
+    metadata_build: str | None = None,
+) -> str:
     known = y_build(contigs, chr_y) if chr_y in contigs else None
     if chr_y in contigs and known is None:
-        raise WGSExtractError(
+        raise UsageError(
             f"Unknown or inconsistent Y assembly ({chr_y} length "
             f"{contigs[chr_y]:,}); lineage y-private supports GRCh38 and "
             "T2T-CHM13v2.0."
         )
-    if known and override and known != override:
-        raise WGSExtractError(
-            f"--build {override} contradicts the input's {chr_y} length "
-            f"({contigs[chr_y]:,}, {known})."
-        )
-    build = known or override
-    if build is None:
-        raise WGSExtractError(
-            f"The VCF header gives no {chr_y} length; pass --build hg38 or t2t."
-        )
+    build = resolve_build(
+        override,
+        contigs if known is None else None,
+        header=header if known is None else None,
+        detected=known,
+        metadata_build=metadata_build if known is None else None,
+        source=f"the input ({chr_y})",
+        require=True,
+    )
+    assert build is not None
     if build not in BUILD_NAMES:
-        raise WGSExtractError(
+        raise UsageError(
             "lineage y-private supports GRCh38 (primary) and T2T-CHM13v2.0; "
             "GRCh37/hg19 has no installed marker set or callable mask here. "
             "Realign to GRCh38 or T2T first (wgsextract reads realign)."
@@ -478,8 +492,11 @@ def run_y_private(params: YPrivateParams) -> None:
     result = current_result()
     ref: str | None = None
     sample = None
+    input_header: str | None = None
+    dfasta_build: str | None = None
     if is_vcf:
         header_text = _vcf_header(input_file)
+        input_header = header_text
         samples = header_samples(header_text)
         sample = samples[vcf_sample_index(samples, params.sample, path=input_file)]
         if not re.search(r"^##FORMAT=<ID=AD,", header_text, re.MULTILINE):
@@ -491,13 +508,20 @@ def run_y_private(params: YPrivateParams) -> None:
         chr_y = _y_contig(list(contigs), vcf=input_file)
     elif is_dfasta:
         with DiploidFastaReader(input_file) as reader:
-            if reader.indexed:
+            dfasta_build = reader.build
+            if reader.contig_lengths:
                 contigs = dict(reader.contig_lengths)
             else:
-                contigs = {h.name: len(seq) for h, seq, _ins in reader.iter_contigs()}
+                contigs = {
+                    h.name: int(h.modifiers["LN"])
+                    if h.modifiers.get("LN", "").isdigit()
+                    else len(seq)
+                    for h, seq, _ins in reader.iter_contigs()
+                }
         chr_y = _y_contig(list(contigs))
     else:
         bam_header = get_bam_header(input_file)
+        input_header = bam_header
         read_groups = read_group_samples(bam_header)
         if len(read_groups) > 1:
             raise WGSExtractError(
@@ -506,7 +530,13 @@ def run_y_private(params: YPrivateParams) -> None:
             )
         contigs = sequence_lengths(bam_header)
         chr_y = _y_contig(list(contigs))
-    build = _resolve_build(contigs, chr_y, params.build)
+    build = _resolve_build(
+        contigs,
+        chr_y,
+        params.build,
+        header=input_header,
+        metadata_build=dfasta_build,
+    )
 
     library = _marker_library(params.ref, build)
     marker_sets: list[dict[str, Any]] = []
@@ -610,6 +640,7 @@ def run_y_private(params: YPrivateParams) -> None:
             newline="\n",
         )
         calls_path = work / "calls.vcf"
+        staged_reads = input_file
         if is_vcf:
             assert sample is not None
             _select_vcf(input_file, bed, calls_path, sample)
@@ -618,8 +649,49 @@ def run_y_private(params: YPrivateParams) -> None:
             select_dfasta_y_calls(input_file, ref, chr_y, intervals, calls_path)
         else:
             assert ref is not None
-            _call_alignment(params, input_file, ref, bed, calls_path, work)
+            slice_regions = (
+                min_max_regions(
+                    [
+                        *((chr_y, start + 1) for start, _ in intervals),
+                        *((chr_y, end) for _, end in intervals),
+                    ],
+                    padding=1000,
+                    lengths=contigs,
+                )
+                if intervals
+                else [chr_y]
+            )
+            with ExitStack() as copies:
+                staged_reads = working_alignment_slice(
+                    copies,
+                    input_file,
+                    slice_regions,
+                    reference=ref,
+                    access="sampled",
+                    lengths=contigs,
+                    disk=[
+                        (str(work), 32 * 1024 * 1024),
+                        (str(result_dir), 8 * 1024 * 1024),
+                    ],
+                    indexed=True,
+                )
+                _call_alignment(params, staged_reads, ref, bed, calls_path, work)
         header, calls = _read_calls(calls_path)
+        if staged_reads != input_file and header:
+            archive_path = str(absolute_path(input_file))
+            meta = restore_paths(
+                "".join(header[:-1]), {staged_reads: archive_path}, "##"
+            ).splitlines(keepends=True)
+            columns_line = header[-1]
+            if columns_line.startswith("#CHROM\t"):
+                cols = columns_line.rstrip("\r\n").split("\t")
+                if len(cols) == 10 and cols[9] in {
+                    staged_reads,
+                    str(absolute_path(staged_reads)),
+                }:
+                    cols[9] = input_file
+                    columns_line = "\t".join(cols) + "\n"
+            header = [*meta, columns_line]
 
         positions = {call.pos for call in calls}
         known = (

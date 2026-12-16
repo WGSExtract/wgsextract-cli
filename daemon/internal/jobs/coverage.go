@@ -15,10 +15,8 @@ import (
 )
 
 const (
-	// CoverageExactOp is the operation name for exact whole-file/regional coverage.
-	CoverageExactOp = "info/calculate-coverage"
-	// CoverageSampleOp is the operation name for sampled coverage breadth/depth.
-	CoverageSampleOp = "info/coverage-sample"
+	// CoverageOp is the operation name for exact and sampled (--quick) coverage.
+	CoverageOp = "qc/coverage"
 
 	coverageDepthSampledMethod = "depth of sampled 1 kb windows / effective genome length"
 	maxCoverageRows            = 2048
@@ -62,6 +60,7 @@ type CoverageSummary struct {
 	MappedPct     *float64             `json:"mapped_pct,omitempty"`
 	ReadLength    *float64             `json:"read_length,omitempty"`
 	Paired        *bool                `json:"paired,omitempty"`
+	SexEvidence   *SexEvidence         `json:"sex_evidence,omitempty"`
 	Chromosomes   []CoverageChromosome `json:"chromosomes"`
 }
 
@@ -88,6 +87,7 @@ func (s CoverageSummary) Clone() CoverageSummary {
 		v := *s.Paired
 		cp.Paired = &v
 	}
+	cp.SexEvidence = s.SexEvidence.Clone()
 	cp.Chromosomes = make([]CoverageChromosome, len(s.Chromosomes))
 	for i, row := range s.Chromosomes {
 		cp.Chromosomes[i] = row.Clone()
@@ -96,7 +96,7 @@ func (s CoverageSummary) Clone() CoverageSummary {
 }
 
 // CoverageReceipt is a validated, typed coverage receipt extracted from a succeeded
-// info/calculate-coverage or info/coverage-sample job record.
+// qc/coverage job record.
 type CoverageReceipt struct {
 	JobID          string
 	InputPath      string
@@ -119,13 +119,17 @@ func (r CoverageReceipt) Clone() CoverageReceipt {
 }
 
 // CoverageQueryTarget identifies a visible library file and its scanner-authorized
-// path aliases for bounded, indexed coverage receipt lookup.
+// path aliases for bounded, indexed coverage and sex receipt lookup.
 type CoverageQueryTarget struct {
-	Key       string
-	Path      string
-	Aliases   []string
-	SizeBytes int64
-	MtimeNs   int64
+	Key              string
+	Path             string
+	Aliases          []string
+	SizeBytes        int64
+	MtimeNs          int64
+	CtimeNs          int64
+	Device           uint64
+	Inode            uint64
+	HasStampIdentity bool
 }
 
 // CoverageCandidate holds lightweight receipt identity fields without cloning
@@ -278,6 +282,7 @@ func coverageReceiptMatchesTarget(
 
 type coverageJobParams struct {
 	Input  json.RawMessage `json:"input"`
+	Quick  json.RawMessage `json:"quick"`
 	Status json.RawMessage `json:"status"`
 	Region json.RawMessage `json:"region"`
 	By     json.RawMessage `json:"by"`
@@ -299,6 +304,9 @@ type coverageMetricsPayload struct {
 	ReadsMappedPct json.RawMessage `json:"reads_mapped_pct"`
 	AvgReadLen     json.RawMessage `json:"avg_read_len"`
 	IsPaired       json.RawMessage `json:"is_paired"`
+	Sex            json.RawMessage `json:"sex"`
+	SexMethod      json.RawMessage `json:"sex_method"`
+	SexConfidence  json.RawMessage `json:"sex_confidence"`
 }
 
 type coverageChromosomeRow struct {
@@ -309,15 +317,17 @@ type coverageChromosomeRow struct {
 }
 
 type coverageDetailsPayload struct {
-	Region           json.RawMessage            `json:"region"`
-	DepthMethod      string                     `json:"depth_method"`
-	RefinedNs        json.RawMessage            `json:"refined_ns"`
-	AvgReadLen       json.RawMessage            `json:"avg_read_len"`
-	IsPaired         json.RawMessage            `json:"is_paired"`
-	Chromosomes      []coverageChromosomeRow    `json:"chromosomes"`
-	ChromosomeDepths map[string]json.RawMessage `json:"chromosome_depths"`
-	Breadth          map[string]json.RawMessage `json:"breadth"`
-	Metrics          *coverageMetricsPayload    `json:"metrics"`
+	Region              json.RawMessage            `json:"region"`
+	DepthMethod         string                     `json:"depth_method"`
+	RefinedNs           json.RawMessage            `json:"refined_ns"`
+	AvgReadLen          json.RawMessage            `json:"avg_read_len"`
+	IsPaired            json.RawMessage            `json:"is_paired"`
+	SexCall             json.RawMessage            `json:"sex_call"`
+	SexInferenceVersion json.RawMessage            `json:"sex_inference_version"`
+	Chromosomes         []coverageChromosomeRow    `json:"chromosomes"`
+	ChromosomeDepths    map[string]json.RawMessage `json:"chromosome_depths"`
+	Breadth             map[string]json.RawMessage `json:"breadth"`
+	Metrics             *coverageMetricsPayload    `json:"metrics"`
 }
 
 type coverageJobResult struct {
@@ -333,7 +343,7 @@ func ExtractCoverageReceipt(rec *JobRecord, recordMtime int64, pending bool) *Co
 	if rec == nil || rec.Status != StatusSucceeded {
 		return nil
 	}
-	if rec.Op != CoverageExactOp && rec.Op != CoverageSampleOp {
+	if rec.Op != CoverageOp {
 		return nil
 	}
 	if rec.Result == nil || rec.Params == nil {
@@ -421,7 +431,7 @@ func ExtractCoverageReceipt(rec *JobRecord, recordMtime int64, pending bool) *Co
 		scope = "region"
 	}
 
-	sampledBreadth := rec.Op == CoverageSampleOp
+	sampledBreadth := isJSONTrue(params.Quick)
 	sampledDepth := details.DepthMethod == coverageDepthSampledMethod
 	scoped := hasBy || region != ""
 
@@ -476,6 +486,10 @@ func ExtractCoverageReceipt(rec *JobRecord, recordMtime int64, pending bool) *Co
 			if paired, ok := parseJSONBool(pairedRaw); ok {
 				summary.Paired = &paired
 			}
+		}
+
+		if sexEv := extractCoverageSexEvidence(result.Metrics, details); sexEv != nil {
+			summary.SexEvidence = sexEv
 		}
 	}
 

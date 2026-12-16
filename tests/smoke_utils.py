@@ -227,12 +227,12 @@ def _generate_fake_data(directory: Path, coverage: float) -> None:
         config.write_text(state_directory_setting(Path(scratch)), encoding="utf-8")
         fake_dir = str(directory)
         rc, stdout, stderr = run_cli(
-            ["--config", str(config), "qc", "fake-data", "--outdir", fake_dir]
+            ["--config", str(config), "dev", "fake-data", "--outdir", fake_dir]
             + ["--build", "hg38", "--seed", "42", "--coverage", str(coverage)]
             + ["--type", "all", "--ref", fake_dir]
         )
     if rc != 0:
-        raise RuntimeError(f"qc fake-data failed ({rc}):\n{stdout}\n{stderr}")
+        raise RuntimeError(f"dev fake-data failed ({rc}):\n{stdout}\n{stderr}")
 
 
 def _repair_fake_cram(cram: Path, bam: Path, ref: Path, staging: Path) -> None:

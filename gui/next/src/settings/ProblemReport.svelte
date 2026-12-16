@@ -1,13 +1,27 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { onMount, tick } from "svelte";
+  import { desktopLocation } from "../desktop-location.ts";
   import { message } from "../locale.ts";
+  import { onRouteChange } from "../router.ts";
   import { desktop, type DesktopSettings } from "./api.ts";
   import { parityText } from "./parity-text.ts";
+  import {
+    classifyProblemReportOpenError,
+    openProblemReportDraftInBrowserTab,
+    PROBLEM_REPORT_NEW_ISSUE_URL,
+    shouldOpenDraftInBrowserTab,
+    validatedProblemReportDraftUrl,
+    type ProblemReportOpenFailure,
+  } from "./problem-report-open.ts";
   import { settingsText as t } from "./strings.ts";
+
   let { settings }: { settings: DesktopSettings } = $props();
   type Draft = { id: string; title: string; description: string | null; diagnostics: string; shortened: boolean };
+
+  const { localDesktop, remote } = desktopLocation();
   const labels = $derived(parityText(settings.parityLabels));
   const consentId = $props.id();
+  let open = $state(false);
   let lastFailed = $state(false);
   let title = $state("");
   let description = $state("");
@@ -23,15 +37,44 @@
   let consent = $state(false);
   let opening = $state(false);
   let opened = $state(false);
-  let openError = $state(false);
+  let openedDraftUrl = $state<string>();
+  let openedUnconfirmed = $state(false);
+  let openFailure = $state<ProblemReportOpenFailure>();
+  let detailsEl: HTMLDetailsElement | undefined = $state();
+  let summaryEl: HTMLElement | undefined = $state();
   let openButton: HTMLButtonElement | undefined = $state();
   let previewButton: HTMLButtonElement | undefined = $state();
   let previewField: HTMLTextAreaElement | undefined = $state();
   let confirmBox: HTMLDivElement | undefined = $state();
 
+  async function revealIfTargeted() {
+    if (typeof window === "undefined" || window.location.hash !== "#report-issue") return;
+    open = true;
+    await tick();
+    detailsEl?.scrollIntoView({ block: "start" });
+    summaryEl?.focus();
+  }
+
+  onMount(() => {
+    void revealIfTargeted();
+    const stopRoute = onRouteChange(() => {
+      void revealIfTargeted();
+    });
+    const onHash = () => {
+      void revealIfTargeted();
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => {
+      stopRoute();
+      window.removeEventListener("hashchange", onHash);
+    };
+  });
+
   function clear() {
     draft = undefined;
-    consent = opened = openError = previewError = false;
+    consent = opened = openedUnconfirmed = previewError = false;
+    openedDraftUrl = undefined;
+    openFailure = undefined;
     copy = undefined;
   }
 
@@ -82,7 +125,7 @@
 
   async function ask() {
     consent = true;
-    openError = false;
+    openFailure = undefined;
     await tick();
     confirmBox?.focus();
   }
@@ -96,25 +139,45 @@
   async function openDraft() {
     if (!draft || !consent || opening) return;
     opening = true;
+    openFailure = undefined;
+    openedDraftUrl = undefined;
+    openedUnconfirmed = false;
+    const openInBrowserTab = shouldOpenDraftInBrowserTab({ localDesktop: localDesktop(), remote: remote() });
     try {
-      await desktop(
+      const result = await desktop<{ ok?: boolean; url?: string }>(
         "next/problem-report/open",
-        { id: draft.id, confirmed: true },
+        {
+          id: draft.id,
+          confirmed: true,
+          ...(openInBrowserTab ? { returnUrl: true } : {}),
+        },
         undefined,
         settings.workspaceRevision
       );
+      if (openInBrowserTab) {
+        const targetUrl = validatedProblemReportDraftUrl(result?.url);
+        if (!targetUrl) {
+          consent = false;
+          openFailure = { kind: "unknown", fallbackUrl: PROBLEM_REPORT_NEW_ISSUE_URL };
+          return;
+        }
+        const confirmed = openProblemReportDraftInBrowserTab(targetUrl);
+        openedDraftUrl = targetUrl;
+        openedUnconfirmed = !confirmed;
+      }
       consent = false;
       opened = true;
-    } catch {
-      openError = true;
+    } catch (err) {
+      consent = false;
+      openFailure = classifyProblemReportOpenError(err);
     } finally {
       opening = false;
     }
   }
 </script>
 
-<details class="utility-disclosure">
-  <summary>{t.report}</summary>
+<details id="report-issue" class="utility-disclosure" bind:this={detailsEl} bind:open>
+  <summary bind:this={summaryEl}>{t.report}</summary>
   {#if settings.remote}
     <p>{message("next.settings.problemReportOnDesktop")}</p>
   {:else}
@@ -160,7 +223,12 @@
       </button>
     </form>
     {#if busy}<p role="status">{labels.reportBusy}</p>{/if}
-    {#if previewError}<p role="alert">{labels.reportUnavailable}</p>{/if}
+    {#if previewError}
+      <p role="alert">
+        {labels.reportUnavailable}
+        <a class="v2-link" href="/next/setup">{t.setupLink}</a>
+      </p>
+    {/if}
     {#if draft}
       <div class="report-preview">
         <label for="report-preview">{t.reportPreview}</label>
@@ -195,9 +263,61 @@
             </div>
           </div>
         {/if}
-        {#if opened}<p role="status">{labels.reportOpened}</p>{/if}
-        {#if openError}<p role="alert">{labels.reportOpenError}</p>{/if}
+        {#if opened}
+          <p role="status">
+            {openedUnconfirmed ? t.reportOpenNewTabFallback : labels.reportOpened}
+            {#if openedDraftUrl}
+              <a class="v2-link" href={openedDraftUrl} target="_blank" rel="noopener noreferrer">
+                {t.reportOpenDraftLink}
+              </a>
+            {/if}
+          </p>
+        {/if}
+        {#if openFailure}
+          <div class="report-open-recovery" role="alert">
+            <p>
+              {#if openFailure.kind === "network"}
+                {t.reportOpenNetworkBlocked}
+              {:else if openFailure.kind === "expired"}
+                {t.reportOpenExpired}
+              {:else if openFailure.kind === "host"}
+                {t.reportOpenHostFailed}
+              {:else}
+                {openFailure.detail || t.reportOpenFallback}
+              {/if}
+            </p>
+            <div class="utility-actions">
+              <button class="utility-button" type="button" onclick={copyPreview}>{t.copyReportText}</button>
+              {#if openFailure.kind === "network"}
+                <a class="ui-button" data-size="small" href="/next/settings/network">{t.reportOpenNetworkLink}</a>
+              {:else}
+                <a
+                  class="ui-button"
+                  data-size="small"
+                  href={openFailure.fallbackUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {t.reportOpenNewIssueLink}
+                </a>
+              {/if}
+            </div>
+          </div>
+        {/if}
       </div>
     {/if}
   {/if}
 </details>
+
+<style>
+  .report-open-recovery {
+    display: grid;
+    gap: var(--sp-2);
+    padding: var(--sp-3);
+    border: 1px solid var(--c-border);
+    border-radius: var(--radius-sm, 6px);
+  }
+  .report-open-recovery p {
+    margin: 0;
+  }
+</style>

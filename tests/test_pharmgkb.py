@@ -2,18 +2,71 @@ import gzip
 import hashlib
 import io
 import json
+import shutil
 import zipfile
 from pathlib import Path
 
 import pytest
 
-from tests.cli_helpers import run_cli
-from tests.htslib_helpers import bgzip_index, needs_htslib, reference_for_vcf
+from tests.fakes.in_process_cli import run_cli_in_process
+from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.htslib_helpers import needs_htslib, reference_for_vcf
 from tests.http_server import serving
+from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_pipeline_helpers import install_cached_build_parser
+from tests.vep_pgs_helpers import (
+    atomic_fixture_cache,
+    bgzip_index_fast,
+    shared_basetemp_cache,
+)
 from wgsextract_cli import api
 from wgsextract_cli.core import pharmgkb
 from wgsextract_cli.core.pharmgkb import build_table, source_header, write_table
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
+
+_THIS_FILE = Path(__file__).resolve()
+_PHARMGKB_CACHE_DIR: Path | None = None
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _init_pharmgkb_cache(tmp_path_factory: pytest.TempPathFactory) -> None:
+    global _PHARMGKB_CACHE_DIR
+    _PHARMGKB_CACHE_DIR = shared_basetemp_cache(tmp_path_factory, "pharmgkb")
+
+
+@pytest.fixture(autouse=True)
+def _fast_pharmgkb_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_tool_version_cache(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+    install_cached_build_parser(monkeypatch)
+
+
+def _install_cached_table(downloads_dir: Path, header: tuple[str, ...] = ()) -> None:
+    downloads_dir.mkdir(parents=True, exist_ok=True)
+    dest = downloads_dir / "pharmgkb_hg38.tsv.gz"
+    if _PHARMGKB_CACHE_DIR is None:
+        write_table(build_table(CLINICAL, VARIANTS), str(dest), header)
+        return
+    key = json.dumps(list(header), separators=(",", ":")).encode("utf-8")
+
+    def build(staging: Path) -> None:
+        write_table(
+            build_table(CLINICAL, VARIANTS),
+            str(staging / "pharmgkb_hg38.tsv.gz"),
+            header,
+        )
+
+    cached = atomic_fixture_cache(
+        _PHARMGKB_CACHE_DIR,
+        b"pharmgkb-table-v1:" + key,
+        source_files=(_THIS_FILE,),
+        tools=("bgzip", "tabix"),
+        names=("pharmgkb_hg38.tsv.gz", "pharmgkb_hg38.tsv.gz.tbi"),
+        build=build,
+    )
+    shutil.copy2(cached / "pharmgkb_hg38.tsv.gz", dest)
+    shutil.copy2(cached / "pharmgkb_hg38.tsv.gz.tbi", Path(f"{dest}.tbi"))
+
 
 VARIANTS = (
     "Variant ID\tVariant Name\tGene IDs\tGene Symbols\tLocation\tSynonyms\n"
@@ -102,13 +155,9 @@ def test_1901_pharmgkb_reinstall_checks_archives_against_persistent_digests(
 
 def test_vcf_pharmgkb_annotates_matching_alleles_only(tmp_path):
     library = tmp_path / "reflib"
-    (library / "downloads").mkdir(parents=True)
     # A library resolves annotation data only alongside a genome.
-    (library / "genomes").mkdir()
-    write_table(
-        build_table(CLINICAL, VARIANTS),
-        str(library / "downloads" / "pharmgkb_hg38.tsv.gz"),
-    )
+    (library / "genomes").mkdir(parents=True)
+    _install_cached_table(library / "downloads")
     vcf = tmp_path / "sample.vcf"
     vcf.write_text(
         "##fileformat=VCFv4.2\n"
@@ -124,10 +173,10 @@ def test_vcf_pharmgkb_annotates_matching_alleles_only(tmp_path):
         "chr16\t31096368\t.\tC\tA\t50\tPASS\t.\tGT\t0/1\n",
         encoding="utf-8",
     )
-    vcf_gz = bgzip_index(vcf)
+    vcf_gz = bgzip_index_fast(vcf)
     reference_for_vcf(library / "genomes" / "hg38.fa.gz", vcf_gz)
 
-    rc, _, stderr = run_cli(
+    rc, _, stderr = run_cli_in_process(
         [
             "annotate",
             "pharmgkb",
@@ -155,23 +204,56 @@ def test_vcf_pharmgkb_annotates_matching_alleles_only(tmp_path):
 
 def _hg38_library(tmp_path, header=()):
     library = tmp_path / "reflib"
-    (library / "downloads").mkdir(parents=True)
-    (library / "genomes").mkdir()
-    write_table(
-        build_table(CLINICAL, VARIANTS),
-        str(library / "downloads" / "pharmgkb_hg38.tsv.gz"),
-        header,
-    )
+    (library / "genomes").mkdir(parents=True)
+    _install_cached_table(library / "downloads", tuple(header))
+    if _PHARMGKB_CACHE_DIR is not None:
+
+        def build(staging: Path) -> None:
+            vcf = staging / "sample.vcf"
+            vcf.write_text(
+                "##fileformat=VCFv4.2\n"
+                '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+                "##contig=<ID=chr1,length=248956422>\n"
+                "##contig=<ID=chr10,length=133797422>\n"
+                "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+                "chr10\t94761900\t.\tC\tT\t50\tPASS\t.\tGT\t1/1\n",
+                encoding="utf-8",
+            )
+            vcf_gz = bgzip_index_fast(vcf)
+            reference_for_vcf(staging / "hg38.fa.gz", vcf_gz)
+
+        cached = atomic_fixture_cache(
+            _PHARMGKB_CACHE_DIR,
+            b"hg38-chr10-sample-v2",
+            source_files=(_THIS_FILE,),
+            tools=("bgzip", "tabix"),
+            names=(
+                "sample.vcf.gz",
+                "sample.vcf.gz.tbi",
+                "hg38.fa.gz",
+                "hg38.fa.gz.fai",
+                "hg38.fa.gz.gzi",
+            ),
+            build=build,
+        )
+        vcf_gz = str(tmp_path / "sample.vcf.gz")
+        shutil.copy2(cached / "sample.vcf.gz", tmp_path / "sample.vcf.gz")
+        shutil.copy2(cached / "sample.vcf.gz.tbi", tmp_path / "sample.vcf.gz.tbi")
+        for name in ("hg38.fa.gz", "hg38.fa.gz.fai", "hg38.fa.gz.gzi"):
+            shutil.copy2(cached / name, library / "genomes" / name)
+        return library, vcf_gz
+
     vcf = tmp_path / "sample.vcf"
     vcf.write_text(
         "##fileformat=VCFv4.2\n"
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "##contig=<ID=chr1,length=248956422>\n"
         "##contig=<ID=chr10,length=133797422>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
         "chr10\t94761900\t.\tC\tT\t50\tPASS\t.\tGT\t1/1\n",
         encoding="utf-8",
     )
-    vcf_gz = bgzip_index(vcf)
+    vcf_gz = bgzip_index_fast(vcf)
     reference_for_vcf(library / "genomes" / "hg38.fa.gz", vcf_gz)
     return library, vcf_gz
 
@@ -187,7 +269,7 @@ def test_864_vcf_pharmgkb_carries_the_clinpgx_licence_into_its_outputs(tmp_path)
     )
     library, vcf_gz = _hg38_library(tmp_path, header)
 
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = run_cli_in_process(
         [
             "annotate",
             "pharmgkb",
@@ -219,7 +301,7 @@ def test_864_vcf_pharmgkb_carries_the_clinpgx_licence_into_its_outputs(tmp_path)
 def test_864_vcf_pharmgkb_warns_when_the_table_records_no_licence(tmp_path):
     library, vcf_gz = _hg38_library(tmp_path)
 
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = run_cli_in_process(
         [
             "annotate",
             "pharmgkb",
@@ -240,12 +322,8 @@ def test_864_vcf_pharmgkb_warns_when_the_table_records_no_licence(tmp_path):
 
 def test_vcf_pharmgkb_on_grch37_says_the_data_is_grch38(tmp_path):
     library = tmp_path / "reflib"
-    (library / "downloads").mkdir(parents=True)
-    (library / "genomes").mkdir()
-    write_table(
-        build_table(CLINICAL, VARIANTS),
-        str(library / "downloads" / "pharmgkb_hg38.tsv.gz"),
-    )
+    (library / "genomes").mkdir(parents=True)
+    _install_cached_table(library / "downloads")
     vcf = tmp_path / "sample.vcf"
     vcf.write_text(
         "##fileformat=VCFv4.2\n"
@@ -257,12 +335,12 @@ def test_vcf_pharmgkb_on_grch37_says_the_data_is_grch38(tmp_path):
         encoding="utf-8",
     )
 
-    rc, _, stderr = run_cli(
+    rc, _, stderr = run_cli_in_process(
         [
             "annotate",
             "pharmgkb",
             "--input",
-            bgzip_index(vcf),
+            bgzip_index_fast(vcf),
             "--ref",
             str(library),
             "--outdir",
@@ -286,12 +364,12 @@ def test_vcf_pharmgkb_on_grch37_without_a_library_says_the_data_is_grch38(tmp_pa
         encoding="utf-8",
     )
 
-    rc, _, stderr = run_cli(
+    rc, _, stderr = run_cli_in_process(
         [
             "annotate",
             "pharmgkb",
             "--input",
-            bgzip_index(vcf),
+            bgzip_index_fast(vcf),
             "--outdir",
             str(tmp_path / "out"),
         ]  # fmt: skip

@@ -9,9 +9,9 @@ from pathlib import Path
 from typing import TypedDict
 
 from wgsextract_cli.api._params import job_values
-from wgsextract_cli.api._specs.analyze import (
-    AnalyzeBatchGenParams,
-    AnalyzeComprehensiveParams,
+from wgsextract_cli.api._specs.workflow import (
+    WorkflowBatchParams,
+    WorkflowRunParams,
 )
 from wgsextract_cli.core.artifact_checks import require_consumable
 from wgsextract_cli.core.config import typed_settings
@@ -52,12 +52,12 @@ class BatchSample(TypedDict):
 
 
 def run_comprehensive(
-    params: AnalyzeComprehensiveParams,
+    params: WorkflowRunParams,
     debug: bool = False,
     keep_awake: bool | None = None,
     input_from_config: bool = False,
 ) -> None:
-    """The ``analyze comprehensive`` operation (``api.analyze.comprehensive``).
+    """The ``workflow run`` operation (``api.workflow.run``).
     ``debug`` and ``keep_awake`` are passed on to the steps' subcommands."""
     job = AnalyzeJob(
         **job_values(params, AnalyzeJob),
@@ -140,7 +140,7 @@ def cmd_comprehensive(job: AnalyzeJob) -> None:
 
     _print("-" * 60)
 
-    with StepJournal(Path(outdir, JOURNAL), "analyze comprehensive",
+    with StepJournal(Path(outdir, JOURNAL), "workflow run",
                      resume_policy(job)) as journal:  # fmt: skip
         results = _run_comprehensive(job, journal, input_file, vcf_plan, outdir)
     if journal.dry_run:
@@ -413,8 +413,8 @@ def run_batch_comprehensive(job: AnalyzeJob, batch_file: str) -> None:
             )
 
 
-def run_batch_gen(params: AnalyzeBatchGenParams) -> None:
-    """The ``analyze batch-gen`` operation (``api.analyze.batch_gen``):
+def run_batch_gen(params: WorkflowBatchParams) -> None:
+    """The ``workflow batch`` operation (``api.workflow.batch``):
     writes a batch file by scanning a directory."""
     scan_dir = str(params.directory)
     if not Path(scan_dir).exists():

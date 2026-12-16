@@ -10,11 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._specs.info import (
-    CalculateCoverageParams,
-    CoverageSampleParams,
-    InfoParams,
-)
+from wgsextract_cli.api._specs.inspect import InspectParams
+from wgsextract_cli.api._specs.qc import QcCoverageParams
 from wgsextract_cli.core.alignment.health import alignment_health
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
@@ -28,6 +25,7 @@ from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
 )
+from wgsextract_cli.core.file_origin import extract_alignment_origin
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import is_fasta_path
 from wgsextract_cli.core.ref_library.models import identify_reference, sequence_lengths
@@ -78,8 +76,6 @@ from .render import (
 )
 from .sequencing import is_wes, screen_sequencing
 from .unaligned import UNALIGNED_REFERENCE
-
-COVERAGE_COMMANDS = ("calculate-coverage", "coverage-sample")
 
 
 def _load_cache(path: str, signature: dict[str, int | str] | None) -> dict[str, Any]:
@@ -184,6 +180,18 @@ def _fast_metrics(
     # would have told us is unknown, not zero or single-end.
     unread = sample.reads == 0
     sequencer = determine_sequencer(first_qname, header)
+    resolved_sequencer = None if unread and sequencer == "Unknown" else sequencer
+    resolved_insert = None if unread or unaligned else sample.avg_tlen
+    file_origin = extract_alignment_origin(
+        header,
+        first_qname=first_qname,
+        sequencer=resolved_sequencer,
+        filename=input_p,
+        ref_model_str=ref_model_str,
+        avg_read_len=None if unread else avg_len,
+        is_paired=None if unread else sample.is_paired,
+        avg_insert_size=resolved_insert,
+    )
 
     return {
         "filename": Path(input_p).name,
@@ -202,12 +210,13 @@ def _fast_metrics(
         "std_read_len": None if unread else sample.std_len,
         "is_paired": None if unread else sample.is_paired,
         # Unaligned reads have no template length to measure.
-        "avg_insert_size": None if unread or unaligned else sample.avg_tlen,
+        "avg_insert_size": resolved_insert,
         "std_insert_size": None if unread or unaligned else sample.std_tlen,
         "read_lengths": long_read_lengths(sample)
         if not unread and is_long_read_library(avg_len, header, first_qname)
         else None,
-        "sequencer": None if unread and sequencer == "Unknown" else sequencer,
+        "sequencer": resolved_sequencer,
+        "file_origin": file_origin,
         "read_sample_error": sample.error if unread else None,
         "first_qname": first_qname,
         "alignment_health": {}
@@ -224,7 +233,7 @@ def _warn_depth_needs_index(input_file: str) -> None:
     )
 
 
-InfoLikeParams = InfoParams | CalculateCoverageParams | CoverageSampleParams
+InfoLikeParams = InspectParams | QcCoverageParams
 
 
 # Up to this many records, the mapped percentage is counted exactly: a
@@ -343,6 +352,19 @@ def _current_cached_metrics(
         if save_upgrades:
             _save_cache(json_cache, data)
 
+    # Derive file_origin after all cache migrations so insert_size matches top-level metrics.
+    if data.get("avg_read_len"):
+        data["file_origin"] = extract_alignment_origin(
+            header,
+            first_qname=data.get("first_qname"),
+            sequencer=data.get("sequencer"),
+            filename=input_file,
+            ref_model_str=model_description,
+            avg_read_len=data.get("avg_read_len"),
+            is_paired=data.get("is_paired"),
+            avg_insert_size=None if unaligned else data.get("avg_insert_size"),
+        )
+
     return data, sex_unavailable
 
 
@@ -372,6 +394,8 @@ def _unaligned_info(
     # The cache migrations above fill these for aligned reads (a single-end
     # insert size from the read length); unaligned reads have none.
     data.update(avg_insert_size=None, std_insert_size=None, alignment_health={})
+    if isinstance(data.get("file_origin"), dict):
+        data["file_origin"].pop("insert_size", None)
     if ignored_tables:
         logging.warning(
             f"{Path(input_file).name} is an unaligned BAM (uBAM), which has no "
@@ -399,11 +423,11 @@ def _unaligned_info(
 
 
 _KIND_COMMANDS = {
-    "fastq": "fastq info",
-    "vcf": "vcf info",
+    "fastq": "inspect",
+    "vcf": "inspect",
     "microarray": "info chip",
-    "fasta": "ref verify",
-    "dfasta": "raw info",
+    "fasta": "ref check",
+    "dfasta": "inspect",
 }
 
 
@@ -414,7 +438,7 @@ def _fasta(reference: str | None) -> str | None:
 
 
 def _require_alignment(params: InfoLikeParams) -> None:
-    """CLI `info` delegates other kinds (cli/info_routing.py); the API names the command."""
+    """Ensure alignment-only commands receive a BAM/CRAM."""
     from wgsextract_cli.core.input_kinds import input_kind
 
     if params.input is None or not Path(params.input).is_file():
@@ -428,12 +452,12 @@ def _require_alignment(params: InfoLikeParams) -> None:
 
 
 def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
-    """``info`` and its coverage subcommands; ``as_csv`` prints the detailed
-    table as CSV (CLI only)."""
+    """``inspect`` (BAM/CRAM) and ``info`` coverage subcommands; ``as_csv``
+    prints the detailed table as CSV (CLI only)."""
     from wgsextract_cli.core.variant_files import resolve_reference
     from wgsextract_cli.core.warnings import print_warning
 
-    if isinstance(params, CalculateCoverageParams) and params.status:
+    if isinstance(params, QcCoverageParams) and params.status:
         reports.coverage_status(params)
         return
     _require_alignment(params)
@@ -449,14 +473,23 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
 
     table_format = params.table_format
     check_format(table_format)
-    info_cmd = None if isinstance(params, InfoParams) else params.COMMAND.split()[-1]
-    region = None if isinstance(params, InfoParams) else params.region
-    detailed = (
-        not isinstance(params, InfoParams) or params.detailed or bool(table_format)
+    coverage_mode = (
+        None
+        if isinstance(params, InspectParams)
+        else ("quick" if params.quick else "exact")
     )
-    bins = isinstance(params, CalculateCoverageParams) and params.bins
-    # Only `info` can be told not to save its cache (as a read-only server does).
-    cache = not isinstance(params, InfoParams) or params.cache
+    region = None if isinstance(params, InspectParams) else params.region
+    detailed = (
+        not isinstance(params, InspectParams) or params.detailed or bool(table_format)
+    )
+    bins = isinstance(params, QcCoverageParams) and params.bins
+    from wgsextract_cli.core import execution_context
+
+    # Only `inspect` can be told not to save its cache, and read-only server
+    # executions suppress cache writes at runtime regardless of file extension.
+    cache = not execution_context.current().read_only and (
+        not isinstance(params, InspectParams) or params.cache is not False
+    )
 
     # If it's a CRAM and we have a ref, resolve it early so samtools can read the header
     initial_ref = None
@@ -479,7 +512,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     unaligned = is_unaligned(
         input_file, ["-T", initial_ref] if initial_ref else None, header
     )
-    if unaligned and info_cmd is not None:
+    if unaligned and coverage_mode is not None:
         raise UsageError(
             f"{Path(input_file).name} is an unaligned BAM (uBAM): its reads have no "
             "coordinates, so it has no coverage. Align it first ('wgsextract "
@@ -512,7 +545,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     # input says nothing the header's signature doesn't.
     reference_ns = reference_n_lengths(sequence_lengths(header), md5_sig, user_fasta)
     n_lengths = reference_ns.n_lengths
-    by_targets = isinstance(params, CalculateCoverageParams) and (
+    by_targets = isinstance(params, QcCoverageParams) and (
         params.by is not None or params.wes
     )
     # A partial span keeps every coordinate, so its N counts don't matter.
@@ -547,7 +580,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
         current_result().add_output(bins_tsv, "coverage_bins")
         return
 
-    if isinstance(params, CalculateCoverageParams) and by_targets:
+    if isinstance(params, QcCoverageParams) and by_targets:
         from .targets import run_target_coverage
 
         flag = "--wes" if params.wes else "--by"
@@ -606,10 +639,10 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
             region,
             n_lengths,
             metadata,
-            info_cmd=info_cmd,
+            coverage_mode=coverage_mode,
             table_format=table_format,
             as_csv=as_csv,
-            with_bins=isinstance(params, CalculateCoverageParams) and params.with_bins,
+            with_bins=isinstance(params, QcCoverageParams) and params.with_bins,
         )
         return
 
@@ -654,7 +687,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
         logging.debug(f"Total info time: {time.time() - start_time:.3f}s")
         return
 
-    if info_cmd is None:
+    if coverage_mode is None:
         if not detailed and data.get("avg_read_len"):
             logging.debug("Cache hit for fast metrics.")
             _print_fast(data, (input_file, header))
@@ -714,7 +747,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     logging.debug(f"Idxstats took {time.time() - t0:.3f}s")
 
     coverage_map = reports.coverage_map(
-        info_cmd,
+        coverage_mode,
         input_file,
         resolved_ref,
         idx_stats,
@@ -775,9 +808,9 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     if data["metrics"]["ard_mapped"] < 10 and not is_wes(data):
         print_warning("LowCoverageWarning")
 
-    with_bins = isinstance(params, CalculateCoverageParams) and params.with_bins
+    with_bins = isinstance(params, QcCoverageParams) and params.with_bins
     # With bins, their table is the report; the chromosome table, breadth and
-    # all, is cached for `info --detailed`.
+    # all, is cached for `inspect --detailed`.
     _print_detailed(data, as_csv, (input_file, header), show=not with_bins)
     if table_format:
         _export_tables(data, table_stem, table_format, metadata)
@@ -804,14 +837,6 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     logging.debug(f"Total info time: {time.time() - start_time:.3f}s")
 
 
-INFO_PARAMS: dict[str | None, type[InfoLikeParams]] = {
-    None: InfoParams,
-    "calculate-coverage": CalculateCoverageParams,
-    "coverage-sample": CoverageSampleParams,
-}
-
-
-def run(args: argparse.Namespace) -> None:
-    """CLI handler of `info` and its coverage subcommands."""
-    cls = INFO_PARAMS[getattr(args, "info_cmd", None)]
-    cli_handler(cls, run_info, as_csv="csv")(args)
+def run_coverage(args: argparse.Namespace) -> None:
+    """CLI handler of `qc coverage`."""
+    cli_handler(QcCoverageParams, run_info, as_csv="csv")(args)

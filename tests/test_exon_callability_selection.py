@@ -3,6 +3,7 @@
 import gzip
 import hashlib
 import json
+import shutil
 import threading
 from collections.abc import Iterator
 from dataclasses import replace
@@ -12,14 +13,24 @@ from typing import Any, cast
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib
+from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.htslib_helpers import needs_htslib
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import bgzip_index_fast
 from wgsextract_cli import api
 from wgsextract_cli.core import exon_callability as ec
 from wgsextract_cli.core import panel_reference, read_scope
 from wgsextract_cli.main import main
 
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
 CHR1_LENGTH = 248_956_422
 MANE_FILENAME = "mane-grch38-v1.tsv.gz"
+
+
+@pytest.fixture(autouse=True)
+def _fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_fast_htslib_queries(monkeypatch)
 
 
 def _gvcf(source: Path, chrom: str, length: int) -> Path:
@@ -35,16 +46,25 @@ def _gvcf(source: Path, chrom: str, length: int) -> Path:
         f"{chrom}\t1\t.\tA\t<NON_REF>\t.\tPASS\tEND=1000\tGT:MIN_DP:GQ\t0/0:40:99\n",
         encoding="utf-8",
     )
-    return Path(bgzip_index(source))
+    return Path(bgzip_index_fast(source))
+
+
+@pytest.fixture(scope="module")
+def _chr1_gvcf_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    root = tmp_path_factory.mktemp("exon-callability-chr1-gvcf")
+    return _gvcf(root / "sample.g.vcf", "chr1", CHR1_LENGTH)
 
 
 @pytest.fixture
-def gvcf(tmp_path: Path) -> Path:
-    return _gvcf(tmp_path / "sample.g.vcf", "chr1", CHR1_LENGTH)
+def gvcf(_chr1_gvcf_template: Path, tmp_path: Path) -> Path:
+    dest = tmp_path / _chr1_gvcf_template.name
+    shutil.copy2(_chr1_gvcf_template, dest)
+    shutil.copy2(f"{_chr1_gvcf_template}.tbi", f"{dest}.tbi")
+    return dest
 
 
-@pytest.fixture
-def mane_data(monkeypatch: pytest.MonkeyPatch) -> bytes:
+@pytest.fixture(scope="module")
+def _mane_bytes() -> tuple[bytes, str]:
     rows = [
         f"#contig\tchr1\t{CHR1_LENGTH}",
         "#contig\tchr4\t190214555",
@@ -56,9 +76,13 @@ def mane_data(monkeypatch: pytest.MonkeyPatch) -> bytes:
         "",
     ]
     data = gzip.compress("\n".join(rows).encode())
-    monkeypatch.setattr(
-        panel_reference, "MANE_SHA256", hashlib.sha256(data).hexdigest()
-    )
+    return data, hashlib.sha256(data).hexdigest()
+
+
+@pytest.fixture
+def mane_data(monkeypatch: pytest.MonkeyPatch, _mane_bytes: tuple[bytes, str]) -> bytes:
+    data, digest = _mane_bytes
+    monkeypatch.setattr(panel_reference, "MANE_SHA256", digest)
     return data
 
 
@@ -196,7 +220,9 @@ def mane_server(
             "PANEL_RELEASE",
             f"http://127.0.0.1:{server.server_port}/panel-reference-1/",
         )
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+        )
         thread.start()
         try:
             yield requests

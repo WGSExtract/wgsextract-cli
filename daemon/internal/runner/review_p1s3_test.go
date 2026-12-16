@@ -12,6 +12,7 @@ import (
 )
 
 func TestManifestRejectsClientExecutablePlaceholder(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	badManifest := `{
 		"id": "bad",
@@ -50,6 +51,7 @@ func TestManifestRejectsClientExecutablePlaceholder(t *testing.T) {
 }
 
 func TestOptionInjectionRejectedAndManifestOptionsAllowed(t *testing.T) {
+	t.Parallel()
 	manifest := &BundleManifest{
 		ID: "test",
 		Pages: []BundlePage{
@@ -136,6 +138,7 @@ func TestOptionInjectionRejectedAndManifestOptionsAllowed(t *testing.T) {
 }
 
 func TestOnlineOnlyChecksAllListPathsSelectedPathsAndFailsClosed(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	local1 := filepath.Join(dir, "local1.txt")
 	cloud2 := filepath.Join(dir, "cloud2.txt")
@@ -213,6 +216,7 @@ func TestOnlineOnlyChecksAllListPathsSelectedPathsAndFailsClosed(t *testing.T) {
 }
 
 func TestFindExistingOutputAndActionWithForce(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	inputFile := filepath.Join(dir, "sample.bam")
 	outDir := filepath.Join(dir, "out")
@@ -236,7 +240,7 @@ func TestFindExistingOutputAndActionWithForce(t *testing.T) {
 
 	manifestDoc := map[string]any{
 		"schema":    ResultDocumentFormatV1,
-		"command":   "info calculate-coverage",
+		"command":   "qc coverage",
 		"status":    "ok",
 		"exit_code": 0,
 		"inputs": []any{
@@ -247,7 +251,7 @@ func TestFindExistingOutputAndActionWithForce(t *testing.T) {
 			map[string]any{"path": tsvFile, "role": "table", "exists": true},
 		},
 		"provenance": map[string]any{
-			"argv":     []any{"info", "calculate-coverage", "--with-bins", "--input", inputFile, "--outdir", outDir},
+			"argv":     []any{"qc", "coverage", "--with-bins", "--input", inputFile, "--outdir", outDir},
 			"finished": "2026-04-01T00:00:00Z",
 		},
 	}
@@ -268,7 +272,7 @@ func TestFindExistingOutputAndActionWithForce(t *testing.T) {
 		ResultCard: true,
 		Command: &CommandSpec{
 			Executable: "{{bundleRoot}}/scripts/run-wgsextract.sh",
-			Arguments:  []string{"info", "calculate-coverage", "--with-bins", "--input", "{{bam_path}}", "--outdir", "{{out_dir}}"},
+			Arguments:  []string{"qc", "coverage", "--with-bins", "--input", "{{bam_path}}", "--outdir", "{{out_dir}}"},
 		},
 	}
 	cmdCtx := CommandContext{
@@ -325,5 +329,109 @@ func TestFindExistingOutputAndActionWithForce(t *testing.T) {
 	}
 	if params, _ := forced.ServerOperation["parameters"].(map[string]any); params["force"] != true {
 		t.Fatalf("expected serverOperation.parameters.force=true, got %+v", forced.ServerOperation)
+	}
+}
+
+func TestFindExistingOutputSeparatesQuickAndExactCoverage(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	outDir := filepath.Join(dir, "out")
+	if err := os.MkdirAll(filepath.Join(outDir, "manifests"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	inputFile := filepath.Join(dir, "sample.bam")
+	if err := os.WriteFile(inputFile, []byte("bam"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cardFile := filepath.Join(outDir, "sample.card.html")
+	if err := os.WriteFile(cardFile, []byte("<html>card</html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sampleJSON := filepath.Join(outDir, "sample.bam_samplecvg.json")
+	if err := os.WriteFile(sampleJSON, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Migrated/server-saved sampled coverage manifest (params.quick = true, no argv).
+	migratedSampled := map[string]any{
+		"schema":    ResultDocumentFormatV1,
+		"command":   "qc coverage",
+		"status":    "ok",
+		"exit_code": 0,
+		"inputs": []any{
+			map[string]any{"path": inputFile, "role": "input", "size_bytes": 3},
+		},
+		"outputs": []any{
+			map[string]any{"path": cardFile, "role": "result_card", "exists": true},
+			map[string]any{"path": sampleJSON, "role": "table", "exists": true},
+		},
+		"provenance": map[string]any{
+			"params":   map[string]any{"input": inputFile, "quick": true},
+			"finished": "2026-04-01T00:00:00Z",
+		},
+	}
+	rawMan, _ := json.Marshal(migratedSampled)
+	if err := os.WriteFile(filepath.Join(outDir, "manifests", "sample.manifest.json"), rawMan, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	bundleManifest := &BundleManifest{
+		ID: "wgs-extract",
+		ResultDocument: &ResultDocumentSpec{
+			Format:      ResultDocumentFormatV1,
+			Executables: []string{"{{bundleRoot}}/scripts/run-wgsextract.sh"},
+		},
+	}
+	cmdCtx := CommandContext{
+		BundleRootPath: dir,
+		FieldValues:    map[string]any{"bam_path": inputFile, "out_dir": outDir},
+	}
+
+	quickAction := ActionSpec{
+		ID:         "coverage-sample",
+		ResultCard: true,
+		Command: &CommandSpec{
+			Executable: "{{bundleRoot}}/scripts/run-wgsextract.sh",
+			Arguments:  []string{"qc", "coverage", "--quick", "--input", "{{bam_path}}", "--outdir", "{{out_dir}}"},
+		},
+	}
+	exactAction := ActionSpec{
+		ID:         "calculate-coverage",
+		ResultCard: true,
+		Command: &CommandSpec{
+			Executable: "{{bundleRoot}}/scripts/run-wgsextract.sh",
+			Arguments:  []string{"qc", "coverage", "--input", "{{bam_path}}", "--outdir", "{{out_dir}}"},
+		},
+	}
+
+	resQuick, _, err := FindExistingOutput(context.Background(), bundleManifest, quickAction, cmdCtx, dir, ExistingOutputOptions{})
+	if err != nil {
+		t.Fatalf("FindExistingOutput quick: %v", err)
+	}
+	if resQuick.Kind != "display" {
+		t.Fatalf("expected quick action to reuse migrated sampled manifest, got %+v", resQuick)
+	}
+
+	resExact, _, err := FindExistingOutput(context.Background(), bundleManifest, exactAction, cmdCtx, dir, ExistingOutputOptions{})
+	if err != nil {
+		t.Fatalf("FindExistingOutput exact: %v", err)
+	}
+	if resExact.Kind != "none" {
+		t.Fatalf("expected exact action NOT to reuse sampled quick manifest, got %+v", resExact)
+	}
+}
+
+func TestParamsMatchDistinguishesMultiqcMetricsOnly(t *testing.T) {
+	report := parseExistingArgs([]string{"qc", "multiqc", "--input", "/runs"}, 2, "")
+	metrics := parseExistingArgs([]string{"qc", "multiqc", "--metrics-only", "--input", "/runs"}, 2, "")
+
+	if paramsMatch(report, map[string]any{"input": "/runs", "metrics_only": true}, "") {
+		t.Fatal("qc multiqc report invocation must not match a saved metrics_only run")
+	}
+	if paramsMatch(metrics, map[string]any{"input": "/runs"}, "") {
+		t.Fatal("qc multiqc --metrics-only invocation must not match a saved report run")
+	}
+	if !paramsMatch(metrics, map[string]any{"input": "/runs", "metrics_only": true}, "") {
+		t.Fatal("qc multiqc --metrics-only invocation should match a saved metrics_only run")
 	}
 }

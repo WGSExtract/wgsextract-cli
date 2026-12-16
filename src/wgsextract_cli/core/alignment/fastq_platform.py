@@ -54,14 +54,17 @@ def fastq_sequencer(path: str, size: int, mtime: int, ctime: int) -> str | None:
     lines = data.splitlines()
     if lines and lines[0].startswith(b"@") and (fields := lines[0][1:].split()):
         qname = fields[0].decode("utf-8", errors="replace")
-        return next(
-            (
-                name
-                for name, pattern in SEQUENCERS.items()
-                if name != "Unknown" and re.search(pattern, qname)
-            ),
-            None,
-        )
+        candidates = (qname, qname[:-2]) if qname.endswith(("/1", "/2")) else (qname,)
+        for candidate in candidates:
+            if match := next(
+                (
+                    name
+                    for name, pattern in SEQUENCERS.items()
+                    if name != "Unknown" and re.search(pattern, candidate)
+                ),
+                None,
+            ):
+                return match
     return None
 
 

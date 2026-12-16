@@ -95,7 +95,7 @@ from wgsextract_cli.server.listener import (  # noqa: E402
     local_hosts,
     parse_listener,
 )
-from wgsextract_cli.server.operations import RequestError  # noqa: E402
+from wgsextract_cli.server.path_guard import RequestError  # noqa: E402
 
 TARGETS: tuple[str, ...] = ("dfasta", "microarray", "bgzf", "http", "mygenomes")
 

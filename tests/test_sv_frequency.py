@@ -10,15 +10,170 @@ import gzip
 import hashlib
 import json
 import logging
+import shutil
 import subprocess
+import sys
+import threading
+from collections.abc import Iterator, Sequence
+from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.disk_volumes import Volumes
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.http_server import serving
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_bgzip, fast_bgzip_index_text
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
-from wgsextract_cli.core import gnomad_sv
+from wgsextract_cli.core import gnomad_sv, process_registry
+from wgsextract_cli.core.dependencies import get_tool_path
+
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - fallback when pysam unavailable
+    _pysam = None
+
+_PYSAM_LOCK = threading.Lock()
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+def _install_guarded_fast_htslib(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Any, Any]:
+    """Install fast_htslib_queries for real bcftools/tabix metadata queries,
+    filtering pid <= 0 at terminate_trees first."""
+    from wgsextract_cli.core import utils as core_utils
+
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if isinstance(getattr(proc, "pid", None), int) and proc.pid > 0
+        ]
+        if real:
+            real_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
+    for mod in list(sys.modules.values()):
+        if getattr(mod, "terminate_trees", None) is real_terminate:
+            monkeypatch.setattr(mod, "terminate_trees", _safe_terminate)
+
+    allowed_exes: set[Path] = set()
+    for tool_name in ("bcftools", "tabix"):
+        configured = get_tool_path(tool_name)
+        if configured and Path(configured).is_file():
+            with suppress(OSError):
+                allowed_exes.add(Path(configured).resolve())
+    if not allowed_exes:
+        return real_terminate, _safe_terminate
+
+    real_spawn = process_registry.ProcessRegistry.spawn
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+
+    def _guarded_spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        if (
+            not isinstance(cmd, (list, tuple))
+            or len(cmd) < 2
+            or kwargs.get("shell")
+            or "--version" in cmd[1:]
+        ):
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        exe = str(cmd[0])
+        if not Path(exe).is_absolute() and kwargs.get("env") is not None:
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        resolved = shutil.which(exe) if "/" not in exe and "\\" not in exe else exe
+        if not resolved:
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        try:
+            exe_path = Path(resolved).resolve()
+        except OSError:
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        if exe_path not in allowed_exes:
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        # Read-only `tabix -H <path>` header query via libhts (pysam).
+        if (
+            _pysam is not None
+            and exe_path.stem.lower() == "tabix"
+            and len(cmd) == 3
+            and str(cmd[1]) == "-H"
+            and kwargs.get("stdin") in (None, subprocess.DEVNULL)
+            and (
+                kwargs.get("cwd") is None
+                or Path(kwargs["cwd"]).resolve() == Path.cwd().resolve()
+            )
+        ):
+            target = str(cmd[2])
+            if Path(target).is_file() and Path(f"{target}.tbi").is_file():
+                with _PYSAM_LOCK:
+                    prev = _pysam.set_verbosity(0)
+                    try:
+                        with _pysam.TabixFile(target) as tbx:
+                            header_text = "".join(f"{line}\n" for line in tbx.header)
+                    except (OSError, ValueError):
+                        header_text = None
+                    finally:
+                        _pysam.set_verbosity(prev)
+                if header_text is not None:
+                    text = bool(kwargs.get("text") or kwargs.get("encoding"))
+                    out_stream, out_data = _deliver_stream(
+                        kwargs.get("stdout"),
+                        header_text,
+                        text=text,
+                        fallback_stream=None,
+                    )
+                    stderr_target = kwargs.get("stderr")
+                    if stderr_target == subprocess.STDOUT:
+                        stderr_target = None
+                    err_stream, err_data = _deliver_stream(
+                        stderr_target, "", text=text, fallback_stream=None
+                    )
+                    return _CompletedProcess(
+                        [str(p) for p in cmd],
+                        0,
+                        out_stream,
+                        err_stream,
+                        stdout_data=out_data,
+                        stderr_data=err_data,
+                    )
+        return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
+    return real_terminate, _safe_terminate
+
+
+@pytest.fixture(autouse=True)
+def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    real_terminate, safe_terminate = _install_guarded_fast_htslib(monkeypatch)
+    try:
+        yield
+    finally:
+        for mod_name, mod in list(sys.modules.items()):
+            if (
+                mod is not None
+                and (
+                    mod_name == "wgsextract_cli"
+                    or mod_name.startswith("wgsextract_cli.")
+                )
+                and getattr(mod, "terminate_trees", None) is safe_terminate
+            ):
+                mod.terminate_trees = real_terminate  # type: ignore[attr-defined]
+
 
 CHR1 = 248956422  # GRCh38, so the VCFs are recognised as hg38
 
@@ -75,20 +230,41 @@ _CALLS = [
 ]
 
 
-def _bgzip_vcf(path, text):
-    path.with_suffix("").write_text(text, encoding="utf-8")
-    subprocess.run(["bgzip", "-f", str(path.with_suffix(""))], check=True)
-    subprocess.run(["tabix", "-f", "-p", "vcf", str(path)], check=True)
+def _bgzip_vcf(path: Path, text: str) -> Path:
+    return Path(fast_bgzip_index_text(path, text))
+
+
+def _bgzip_tabix_tsv(path: Path, text: str) -> Path:
+    if _pysam is not None:
+        fast_bgzip(path, text)
+        with _PYSAM_LOCK:
+            _pysam.tabix_index(str(path), seq_col=0, start_col=1, end_col=2, force=True)
+        return path
+    plain = path.with_suffix("")
+    plain.write_text(text, encoding="utf-8", newline="\n")
+    subprocess.run(["bgzip", "-f", str(plain)], check=True)
+    subprocess.run(["tabix", "-s1", "-b2", "-e3", str(path)], check=True)
     return path
 
 
-@pytest.fixture
-def gnomad_server(monkeypatch, tmp_path):
-    """Serve a stand-in gnomAD-SV v4.1 sites VCF, pinned to its digest."""
-    vcf = _bgzip_vcf(
-        tmp_path / "sv.sites.vcf.gz", _SR_HEADER + "\n".join(_SR_RECORDS) + "\n"
+def _sites_vcf_bytes(tmp_path_factory: pytest.TempPathFactory) -> bytes:
+    text = _SR_HEADER + "\n".join(_SR_RECORDS) + "\n"
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "sv-frequency")
+    template = atomic_fixture_cache(
+        cache_dir,
+        b"sites-vcf:" + text.encode("utf-8"),
+        source_files=(Path(__file__),),
+        tools=("bgzip", "tabix"),
+        names=("sv.sites.vcf.gz",),
+        build=lambda d: _bgzip_vcf(d / "sv.sites.vcf.gz", text),
     )
-    data = vcf.read_bytes()
+    return (template / "sv.sites.vcf.gz").read_bytes()
+
+
+@pytest.fixture
+def gnomad_server(monkeypatch, tmp_path_factory):
+    """Serve a stand-in gnomAD-SV v4.1 sites VCF, pinned to its digest."""
+    data = _sites_vcf_bytes(tmp_path_factory)
     with serving(files={"sv.sites.vcf.gz": data}) as server:
         cat = gnomad_sv.CATALOGUES["sr", "hg38"]
         source = gnomad_sv.SourceFile(
@@ -102,19 +278,86 @@ def gnomad_server(monkeypatch, tmp_path):
 
 
 @pytest.fixture
-def library(gnomad_server, tmp_path):
+def library(monkeypatch, tmp_path, tmp_path_factory):
+    data = _sites_vcf_bytes(tmp_path_factory)
+    digest = hashlib.sha256(data).hexdigest()
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "sv-frequency")
+
+    def _build_lib(staging: Path) -> None:
+        lib = staging / "lib"
+        lib.mkdir()
+        with serving(files={"sv.sites.vcf.gz": data}) as server:
+            cat = gnomad_sv.CATALOGUES["sr", "hg38"]
+            source = gnomad_sv.SourceFile(
+                server.url_for("sv.sites.vcf.gz"),
+                digest,
+                len(data),
+            )
+            pinned = dataclasses.replace(cat, files=(source,))
+            prev = gnomad_sv.CATALOGUES["sr", "hg38"]
+            gnomad_sv.CATALOGUES["sr", "hg38"] = pinned
+            try:
+                api.ref.gnomad_sv(api.RefGnomadSvParams(ref=lib, build="hg38"))
+            finally:
+                gnomad_sv.CATALOGUES["sr", "hg38"] = prev
+
+    template = atomic_fixture_cache(
+        cache_dir,
+        b"library:" + digest.encode("ascii"),
+        source_files=(Path(__file__),),
+        tools=("bcftools", "bgzip", "tabix"),
+        names=("lib",),
+        build=_build_lib,
+    )
+    cat = gnomad_sv.CATALOGUES["sr", "hg38"]
+    pinned = dataclasses.replace(
+        cat,
+        files=(
+            gnomad_sv.SourceFile("http://127.0.0.1/sv.sites.vcf.gz", digest, len(data)),
+        ),
+    )
+    monkeypatch.setitem(gnomad_sv.CATALOGUES, ("sr", "hg38"), pinned)
     lib = tmp_path / "lib"
-    lib.mkdir()
-    api.ref.gnomad_sv(api.RefGnomadSvParams(ref=lib, build="hg38"))
+    shutil.copytree(template / "lib", lib, copy_function=shutil.copy2)
     return lib
 
 
 @pytest.fixture
-def calls(tmp_path):
-    return _bgzip_vcf(tmp_path / "sv.vcf.gz", _CALLS_HEADER + "\n".join(_CALLS) + "\n")
+def calls(tmp_path, tmp_path_factory):
+    text = _CALLS_HEADER + "\n".join(_CALLS) + "\n"
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "sv-frequency")
+    template = atomic_fixture_cache(
+        cache_dir,
+        b"calls:" + text.encode("utf-8"),
+        source_files=(Path(__file__),),
+        tools=("bgzip", "tabix"),
+        names=("sv.vcf.gz", "sv.vcf.gz.tbi"),
+        build=lambda d: _bgzip_vcf(d / "sv.vcf.gz", text),
+    )
+    dst = tmp_path / "sv.vcf.gz"
+    shutil.copy2(template / "sv.vcf.gz", dst)
+    shutil.copy2(template / "sv.vcf.gz.tbi", tmp_path / "sv.vcf.gz.tbi")
+    return dst
 
 
 def _records(vcf):
+    records = {}
+    if _pysam is not None:
+        with _PYSAM_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                with _pysam.VariantFile(str(vcf)) as vf:
+                    for rec in vf:
+                        fields = str(rec).rstrip("\n").split("\t")
+                        ident, info = fields[2], fields[7]
+                        records[ident] = dict(
+                            item.partition("=")[::2]
+                            for item in info.split(";")
+                            if info != "."
+                        )
+                return records
+            finally:
+                _pysam.set_verbosity(prev)
     out = subprocess.run(
         ["bcftools", "query", "-f", "%ID\t%INFO\n", str(vcf)],
         check=True,
@@ -122,13 +365,30 @@ def _records(vcf):
         text=True,
         encoding="utf-8",
     ).stdout
-    records = {}
     for line in out.splitlines():
         ident, info = line.split("\t")
         records[ident] = dict(
             item.partition("=")[::2] for item in info.split(";") if info != "."
         )
     return records
+
+
+def _vcf_header(vcf) -> str:
+    if _pysam is not None:
+        with _PYSAM_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                with _pysam.VariantFile(str(vcf)) as vf:
+                    return str(vf.header)
+            finally:
+                _pysam.set_verbosity(prev)
+    return subprocess.run(
+        ["bcftools", "view", "-h", str(vcf)],
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    ).stdout
 
 
 def _output(result, role):
@@ -326,7 +586,7 @@ def test_issue_847_opposite_cnv_frequency_and_unproven_ins_dup_equivalence(
     )
     assert "no eligible same-type match" in caplog.text
     assert "CNVs are unassessed" in caplog.text
-    report = api.report.build(api.ReportParams(workspace=folder))
+    report = api.report.make(api.ReportMakeParams(workspace=folder))
     document = json.loads(
         Path(_output(report, "report_json")).read_text(encoding="utf-8")
     )
@@ -334,13 +594,7 @@ def test_issue_847_opposite_cnv_frequency_and_unproven_ins_dup_equivalence(
     assert "no eligible same-type match" in summary
     assert "CNVs are unassessed" in summary
     assert "not in gnomAD" not in summary
-    headers = subprocess.run(
-        ["bcftools", "view", "-h", str(_output(result, "annotated_vcf"))],
-        check=True,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    ).stdout
+    headers = _vcf_header(_output(result, "annotated_vcf"))
     freq_header = next(
         line for line in headers.splitlines() if line.startswith("##INFO=<ID=SV_FREQ,")
     )
@@ -351,18 +605,14 @@ def test_issue_847_opposite_cnv_frequency_and_unproven_ins_dup_equivalence(
 
 
 def _bare_table(path, source, build):
-    path.with_suffix("").write_text(
+    return _bgzip_tabix_tsv(
+        path,
         f"##source={source}\n##build={build}\n"
         "#CHROM\tPOS\tEND\tSVTYPE\tSVLEN\tAF\tPOPMAX_AF\tID\n"
         "1\t10000\t12000\tDEL\t2000\t0.2\t0.3\tbareDEL\n"
         # No one carries it (#618: gnomAD-LR lists such sites): not a match.
         "1\t20100\t20100\tINS\t300\t0\t0\tnobody\n",
-        encoding="utf-8",
-        newline="\n",
     )
-    subprocess.run(["bgzip", "-f", str(path.with_suffix(""))], check=True)
-    subprocess.run(["tabix", "-s1", "-b2", "-e3", str(path)], check=True)
-    return path
 
 
 def test_a_table_with_bare_contig_names_matches_chr_named_calls(calls, tmp_path):
@@ -383,17 +633,13 @@ def test_1925_frequency_keeps_chrmt_distinct_from_chrm(tmp_path, chrom):
         + _CALLS[0].replace("chr1\t", f"{chrom}\t", 1)
         + "\n",
     )
-    table = tmp_path / "mt.tsv"
-    table.write_text(
+    compressed = _bgzip_tabix_tsv(
+        tmp_path / "mt.tsv.gz",
         "##source=custom-SV\n##build=hg38\n"
         "#CHROM\tPOS\tEND\tSVTYPE\tSVLEN\tAF\tPOPMAX_AF\tID\n"
         "chrM\t10000\t12000\tDEL\t2000\t0.001\t0.001\tchrm\n"
         "chrMT\t10000\t12000\tDEL\t2000\t0.2\t0.3\tchrmt\n",
-        encoding="utf-8",
     )
-    subprocess.run(["bgzip", "-f", str(table)], check=True)
-    compressed = Path(f"{table}.gz")
-    subprocess.run(["tabix", "-s1", "-b2", "-e3", str(compressed)], check=True)
     result = _sv_freq(vcf, None, tmp_path / "out", gnomad_sv_file=compressed)
     records = _records(_output(result, "annotated_vcf"))
     assert records["del_common"]["SV_AF"] == "0.2"
@@ -443,7 +689,7 @@ def test_vcf_table_and_report_show_sv_frequencies(library, calls, tmp_path):
     assert rows["10100"]["sv_freq"] == "common" and rows["10100"]["sv_af"] == "0.3"
     assert rows["99000"]["sv_freq"] == ""
 
-    report = api.report.build(api.ReportParams(workspace=folder))
+    report = api.report.make(api.ReportMakeParams(workspace=folder))
     document = json.loads(
         Path(_output(report, "report_json")).read_text(encoding="utf-8")
     )

@@ -1445,7 +1445,7 @@
 "pages.tools.title" = "Outils"  # i18n-source-hash:4fa8cc86
 "pages.tools.summary" = "Les outils utilisés par WGS Extract. Les outils obligatoires et préinstallés sont mis à jour dans Paramètres : Configuration. Les outils optionnels peuvent être installés ou supprimés ici. Quelques outils peuvent ne pas encore être disponibles sur votre plateforme, et certains nécessitent une installation manuelle pour des raisons de licence."  # i18n-source-hash:0eb707bf
 "sections.tools.tool-management.title" = "Outils obligatoires et optionnels"  # i18n-source-hash:38f8f5ba
-"sections.tools.tool-management.summary" = "Rempli par la vérification des dépendances (wgsextract deps list). Les outils optionnels viennent dans leur propre environnement Pixi : Installer le télécharge, Désinstaller le supprime."  # i18n-source-hash:82cf38ae
+"sections.tools.tool-management.summary" = "Rempli par la vérification des dépendances (wgsextract tools list). Les outils optionnels viennent dans leur propre environnement Pixi : Installer le télécharge, Désinstaller le supprime."  # i18n-source-hash:3cc8dea6
 "controls.tools.tool-management.tools.hideRows.label" = "Masquer les outils obligatoires et préinstallés"  # i18n-source-hash:66398577
 "controls.tools.tool-management.tools.label" = "Outils"  # i18n-source-hash:4fa8cc86
 "controls.tools.tool-management.tools.tooltip" = "Utilisez des mots-clés tirés du nom de l’outil, de la note ou de l’état comme Obligatoire, Préinstallé, Optionnel, Installé, Manquant ou Non disponible. Plusieurs mots-clés sont combinés par ET. Cliquez sur un en-tête de colonne pour trier selon cette colonne (ordre croissant ou décroissant)."  # i18n-source-hash:2f9e1dcd
@@ -1457,11 +1457,11 @@
 "actions.tools.tool-management.tool-install-licensed.confirm.message" = "{{row.name}} est distribué sous la {{row.license}} : {{row.licenseTerms}}. Lisez-la sur {{row.licenseUrl}}. Ne l’installez que si vous acceptez ces conditions."  # i18n-source-hash:d089e2ea
 "actions.tools.tool-management.tool-install-licensed.confirm.title" = "Accepter la licence de {{row.name}} ?"  # i18n-source-hash:149ec63b
 "actions.tools.tool-management.tool-install-licensed.title" = "Installer"  # i18n-source-hash:fd6c3ebf
-"actions.tools.tool-management.tool-install-licensed.tooltip" = "Télécharge et installe cet outil une fois sa licence acceptée (wgsextract deps install --accept-license)."  # i18n-source-hash:bc531c87
+"actions.tools.tool-management.tool-install-licensed.tooltip" = "Télécharge et installe cet outil une fois sa licence acceptée (wgsextract tools install --accept-license)."  # i18n-source-hash:cf17ddd2
 "actions.tools.tool-management.tool-install.title" = "Installer"  # i18n-source-hash:fd6c3ebf
-"actions.tools.tool-management.tool-install.tooltip" = "Télécharge et installe cet outil optionnel (wgsextract deps install)."  # i18n-source-hash:3601154c
+"actions.tools.tool-management.tool-install.tooltip" = "Télécharge et installe cet outil optionnel (wgsextract tools install)."  # i18n-source-hash:71ad835a
 "actions.tools.tool-management.tool-uninstall.title" = "Désinstaller"  # i18n-source-hash:a735da1d
-"actions.tools.tool-management.tool-uninstall.tooltip" = "Supprime cet outil optionnel installé (wgsextract deps uninstall)."  # i18n-source-hash:3fc8e99c
+"actions.tools.tool-management.tool-uninstall.tooltip" = "Supprime cet outil optionnel installé (wgsextract tools remove)."  # i18n-source-hash:c4bbc141
 "actions.tools.tool-management.tool-uninstall.confirm.title" = "Désinstaller {{row.name}} ?"  # i18n-source-hash:3cd24944
 "actions.tools.tool-management.tool-uninstall.confirm.message" = "Cela supprime {{row.environment}} ({{row.environmentTools}}). Installer le rétablit."  # i18n-source-hash:ec9ce6ca
 "actions.tools.tool-management.tool-manual.title" = "À installer soi-même"  # i18n-source-hash:608842b2

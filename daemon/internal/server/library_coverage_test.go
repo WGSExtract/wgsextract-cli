@@ -62,6 +62,7 @@ type testLibraryResp struct {
 
 type testJobParamsDoc struct {
 	Input  string `json:"input"`
+	Quick  bool   `json:"quick,omitempty"`
 	Region string `json:"region,omitempty"`
 }
 
@@ -159,6 +160,7 @@ func findTestLibraryFile(lib testLibraryResp, name string) *testLibraryFileResp 
 }
 
 func TestNextLibraryAttachesSavedCoverageSummaries(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	allowedDir := filepath.Join(tmp, "genomes")
 	jobsDir := filepath.Join(tmp, "jobs")
@@ -193,9 +195,9 @@ func TestNextLibraryAttachesSavedCoverageSummaries(t *testing.T) {
 	writeTypedCoverageJobJSON(t, jobsDir, testJobRecordDoc{
 		Schema:   jobs.RecordSchema,
 		ID:       sampledJobID,
-		Op:       "info/coverage-sample",
+		Op:       "qc/coverage",
 		Kind:     "job",
-		Params:   testJobParamsDoc{Input: cramPath},
+		Params:   testJobParamsDoc{Input: cramPath, Quick: true},
 		Status:   "succeeded",
 		Created:  "2026-04-10T10:00:00+00:00",
 		Started:  "2026-04-10T10:00:01+00:00",
@@ -203,7 +205,7 @@ func TestNextLibraryAttachesSavedCoverageSummaries(t *testing.T) {
 		ExitCode: 0,
 		Result: testJobResultDoc{
 			Schema:   "wgsextract.result/1",
-			Command:  "info coverage-sample",
+			Command:  "qc coverage",
 			Status:   "ok",
 			ExitCode: 0,
 			Inputs: []testJobInputDoc{{
@@ -226,7 +228,7 @@ func TestNextLibraryAttachesSavedCoverageSummaries(t *testing.T) {
 	writeTypedCoverageJobJSON(t, jobsDir, testJobRecordDoc{
 		Schema:   jobs.RecordSchema,
 		ID:       exactJobID,
-		Op:       "info/calculate-coverage",
+		Op:       "qc/coverage",
 		Kind:     "job",
 		Params:   testJobParamsDoc{Input: cramPath},
 		Status:   "succeeded",
@@ -236,7 +238,7 @@ func TestNextLibraryAttachesSavedCoverageSummaries(t *testing.T) {
 		ExitCode: 0,
 		Result: testJobResultDoc{
 			Schema:   "wgsextract.result/1",
-			Command:  "info calculate-coverage",
+			Command:  "qc coverage",
 			Status:   "ok",
 			ExitCode: 0,
 			Inputs: []testJobInputDoc{{
@@ -269,7 +271,7 @@ func TestNextLibraryAttachesSavedCoverageSummaries(t *testing.T) {
 	writeTypedCoverageJobJSON(t, jobsDir, testJobRecordDoc{
 		Schema:   jobs.RecordSchema,
 		ID:       regionJobID,
-		Op:       "info/calculate-coverage",
+		Op:       "qc/coverage",
 		Kind:     "job",
 		Params:   testJobParamsDoc{Input: cramPath, Region: "chr1:1-1000000"},
 		Status:   "succeeded",
@@ -279,7 +281,7 @@ func TestNextLibraryAttachesSavedCoverageSummaries(t *testing.T) {
 		ExitCode: 0,
 		Result: testJobResultDoc{
 			Schema:   "wgsextract.result/1",
-			Command:  "info calculate-coverage",
+			Command:  "qc coverage",
 			Status:   "ok",
 			ExitCode: 0,
 			Inputs: []testJobInputDoc{{
@@ -429,12 +431,12 @@ type typedSubmitRequestDoc struct {
 	Params testJobParamsDoc `json:"params"`
 }
 
-func submitTypedCoverageJob(t *testing.T, mgr *jobs.Manager, op, inputPath string) *jobs.JobSnapshot {
+func submitTypedCoverageJob(t *testing.T, mgr *jobs.Manager, inputPath string, quick bool) *jobs.JobSnapshot {
 	t.Helper()
 	raw, err := json.Marshal(typedSubmitRequestDoc{
-		Op:     op,
+		Op:     jobs.CoverageOp,
 		Kind:   jobs.KindJob,
-		Params: testJobParamsDoc{Input: inputPath},
+		Params: testJobParamsDoc{Input: inputPath, Quick: quick},
 	})
 	if err != nil {
 		t.Fatalf("marshal submit request: %v", err)
@@ -445,15 +447,16 @@ func submitTypedCoverageJob(t *testing.T, mgr *jobs.Manager, op, inputPath strin
 	}
 	snap, err := mgr.Submit(req)
 	if err != nil {
-		t.Fatalf("submit %s: %v", op, err)
+		t.Fatalf("submit %s: %v", jobs.CoverageOp, err)
 	}
 	if _, err := mgr.Wait(context.Background(), snap.ID(), 5*time.Second); err != nil {
-		t.Fatalf("wait %s: %v", op, err)
+		t.Fatalf("wait %s: %v", jobs.CoverageOp, err)
 	}
 	return snap
 }
 
 func TestNextLibraryCoverageInvalidatesOnJobCompletionAndPreservesVersion(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	allowedDir := filepath.Join(tmp, "genomes")
 	jobsDir := filepath.Join(tmp, "jobs")
@@ -478,10 +481,10 @@ func TestNextLibraryCoverageInvalidatesOnJobCompletionAndPreservesVersion(t *tes
 
 	spawner := &typedCoverageSpawner{
 		buildResult: func(spec jobs.WorkerLaunchSpec) testJobResultDoc {
-			if spec.Request.Op == jobs.CoverageSampleOp {
+			if quick, _ := spec.Request.Params["quick"].(bool); quick {
 				return testJobResultDoc{
 					Schema:   "wgsextract.result/1",
-					Command:  "info coverage-sample",
+					Command:  "qc coverage",
 					Status:   "ok",
 					ExitCode: 0,
 					Inputs: []testJobInputDoc{{
@@ -503,7 +506,7 @@ func TestNextLibraryCoverageInvalidatesOnJobCompletionAndPreservesVersion(t *tes
 			}
 			return testJobResultDoc{
 				Schema:   "wgsextract.result/1",
-				Command:  "info calculate-coverage",
+				Command:  "qc coverage",
 				Status:   "ok",
 				ExitCode: 0,
 				Inputs: []testJobInputDoc{{
@@ -561,7 +564,7 @@ func TestNextLibraryCoverageInvalidatesOnJobCompletionAndPreservesVersion(t *tes
 	etag0 := r0.Header.Get("ETag")
 
 	// 2. Sampled coverage job completes -> cache invalidates -> sampled summary attached, mutation Version unchanged.
-	sampleJob := submitTypedCoverageJob(t, mgr, jobs.CoverageSampleOp, bamPath)
+	sampleJob := submitTypedCoverageJob(t, mgr, bamPath, true)
 	r1, body1 := doJSONString(t, client, http.MethodGet, desktopBase+"/api/next/library", nil, desktopHdr)
 	if r1.StatusCode != http.StatusOK {
 		t.Fatalf("after sample GET /api/next/library = %d %s", r1.StatusCode, body1)
@@ -582,7 +585,7 @@ func TestNextLibraryCoverageInvalidatesOnJobCompletionAndPreservesVersion(t *tes
 	}
 
 	// 3. Exact coverage job completes -> supersedes sampled, clears depth_estimated, also present on /v1/library.
-	exactJob := submitTypedCoverageJob(t, mgr, jobs.CoverageExactOp, bamPath)
+	exactJob := submitTypedCoverageJob(t, mgr, bamPath, false)
 	for _, endpoint := range []string{"/api/next/library", "/v1/library"} {
 		r2, body2 := doJSONString(t, client, http.MethodGet, desktopBase+endpoint, nil, desktopHdr)
 		if r2.StatusCode != http.StatusOK {
@@ -602,6 +605,7 @@ func TestNextLibraryCoverageInvalidatesOnJobCompletionAndPreservesVersion(t *tes
 }
 
 func TestLibraryCoverageNeverResolvesUnmatchedOutsideReceipts(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX symlink test")
 	}
@@ -640,7 +644,7 @@ func TestLibraryCoverageNeverResolvesUnmatchedOutsideReceipts(t *testing.T) {
 	writeTypedCoverageJobJSON(t, jobsDir, testJobRecordDoc{
 		Schema:   jobs.RecordSchema,
 		ID:       "99999999-1111-4222-8333-444444444444",
-		Op:       "info/calculate-coverage",
+		Op:       "qc/coverage",
 		Kind:     "job",
 		Params:   testJobParamsDoc{Input: outsideLink},
 		Status:   "succeeded",
@@ -650,7 +654,7 @@ func TestLibraryCoverageNeverResolvesUnmatchedOutsideReceipts(t *testing.T) {
 		ExitCode: 0,
 		Result: testJobResultDoc{
 			Schema:   "wgsextract.result/1",
-			Command:  "info calculate-coverage",
+			Command:  "qc coverage",
 			Status:   "ok",
 			ExitCode: 0,
 			Inputs: []testJobInputDoc{{
@@ -698,6 +702,7 @@ func TestLibraryCoverageNeverResolvesUnmatchedOutsideReceipts(t *testing.T) {
 }
 
 func TestLibraryCoverageCancellationDoesNotPoisonSnapshotCache(t *testing.T) {
+	t.Parallel()
 	allowedDir := t.TempDir()
 	if realAllowed, err := filepath.EvalSymlinks(allowedDir); err == nil {
 		allowedDir = realAllowed

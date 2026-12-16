@@ -183,6 +183,15 @@ export const jobsText = {
   get logFailed() {
     return message("next.jobs.logFailed");
   },
+  get logMissing() {
+    return message("next.jobs.logMissing");
+  },
+  get logSessionExpired() {
+    return message("next.jobs.logSessionExpired");
+  },
+  get logUnavailable() {
+    return message("next.jobs.logUnavailable");
+  },
   get jobOutput() {
     return message("next.jobs.jobOutput");
   },
@@ -197,6 +206,27 @@ export const jobsText = {
   },
   get copyLog() {
     return message("next.jobs.copyLog");
+  },
+  get copyErrorAndLog() {
+    return message("next.jobs.copyErrorAndLog");
+  },
+  get copySectionCommand() {
+    return message("next.jobs.copySectionCommand");
+  },
+  get copySectionError() {
+    return message("next.jobs.copySectionError");
+  },
+  get copySectionLog() {
+    return message("next.jobs.copySectionLog");
+  },
+  get errorAndLogCopied() {
+    return message("next.jobs.errorAndLogCopied");
+  },
+  get viewLog() {
+    return message("next.jobs.viewLog");
+  },
+  get hideLog() {
+    return message("next.jobs.hideLog");
   },
   get logCopied() {
     return message("next.jobs.logCopied");
@@ -289,6 +319,21 @@ export const jobsText = {
   },
   get actionError() {
     return message("next.jobs.actionError");
+  },
+  get actionAlreadyFinished() {
+    return message("next.jobs.actionAlreadyFinished");
+  },
+  get actionDismiss() {
+    return message("next.jobs.actionDismiss");
+  },
+  get actionJobMissing() {
+    return message("next.jobs.actionJobMissing");
+  },
+  get actionReload() {
+    return message("next.jobs.actionReload");
+  },
+  get actionSessionExpired() {
+    return message("next.jobs.actionSessionExpired");
   },
   get actionUnavailable() {
     return message("next.jobs.actionUnavailable");

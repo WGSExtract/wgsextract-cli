@@ -24,8 +24,8 @@
 }
 
 .v2-diagram figcaption {
-  max-width: 64ch;
-  margin: 12px auto 4px;
+  max-width: none;
+  margin: 12px 0 4px;
   color: var(--c-text-2);
   font-size: 14px;
   line-height: 1.55;

@@ -2,14 +2,18 @@
   import SortableHeader from "../components/SortableHeader.svelte";
   import Status from "../components/Status.svelte";
   import TableControls from "../components/TableControls.svelte";
+  import UseTypeNotice from "../components/UseTypeNotice.svelte";
   import { nextTableSort, type SortOption, type TableSort } from "../components/table-sort.ts";
+  import { desktopLocation } from "../desktop-location.ts";
   import type { Job } from "../jobs/api.ts";
   import type { JobsStore } from "../jobs/store.svelte.ts";
-  import { activeLocale } from "../locale.ts";
+  import { activeLocale, message } from "../locale.ts";
   import { text } from "../strings.ts";
+  import { disallowedUse } from "../use-type.ts";
   import { canRemoveReferenceResource, type DownloadSelection, type GnomadRelease, type Inventory } from "./api.ts";
   import {
     dataRowLicense,
+    dataRowPolicyId,
     filterDataRows,
     sortDataRows,
     type DataFilter,
@@ -41,9 +45,11 @@
     stopTransfer: (job: Job) => void;
   } = $props();
 
+  const { useType } = desktopLocation();
   let filter = $state<DataFilter>("all");
   let query = $state("");
   let sort = $state<TableSort<DataSortColumn> | null>(null);
+  let selectedBuilds = $state<Record<string, "hg38" | "hg19">>({});
   let selectedReleases = $state<Record<string, GnomadRelease>>({});
 
   const r = $derived(resourceText());
@@ -110,31 +116,87 @@
             <SortableHeader column="build" label={t.build} {sort} onSort={toggleSort} />
             <SortableHeader column="size" label={t.size} align="end" {sort} onSort={toggleSort} />
             <SortableHeader column="state" label={t.state} {sort} onSort={toggleSort} />
-            <th scope="col">{t.action}</th>
+            <th scope="col" class="actions-col">{t.action}</th>
           </tr>
         </thead>
         <tbody>
           {#each visible as row (row.id)}
             {@const actionEmpty = !row.activeJob && row.kind === "vep" && !row.manageable}
+            {@const activeBuild =
+              row.kind === "annotation" && row.mode === "build-select" ? (selectedBuilds[row.id] ?? "hg38") : undefined}
             {@const activeRelease =
               row.kind === "annotation" && row.mode === "release-select"
                 ? (selectedReleases[row.id] ?? (row.installedRelease === "4.1" ? "4.1" : "2.1.1"))
                 : undefined}
             {@const displayedLicense = dataRowLicense(row, activeRelease)}
+            {@const restriction = disallowedUse(
+              dataRowPolicyId(row, activeRelease, activeBuild),
+              useType(),
+              activeLocale()
+            )}
+            {@const hasDetails = Boolean(
+              row.source || displayedLicense || row.version || row.note || (row.kind === "managed" && row.scopeNote)
+            )}
             <tr>
               <th scope="row" aria-label={row.name}>
                 <div class="inventory-row-title">
-                  <span>{row.name}</span>
-                  {#if row.kind === "bootstrap" && row.required}
-                    <span class="tag">{r.requiredTag}</span>
+                  <span class="row-name">{row.name}</span>
+                  {#if (row.kind === "bootstrap" && row.required) || row.viewer || restriction?.status === "disallowed"}
+                    <span class="row-pills">
+                      {#if row.kind === "bootstrap" && row.required}
+                        <span class="tag">{r.requiredTag}</span>
+                      {/if}
+                      {#if row.viewer}<span class="tag" data-kind="plain">{t.viewerTag}</span>{/if}
+                      {#if restriction?.status === "disallowed"}
+                        <span class="tag" data-kind="plain">{message("next.policy.unavailableTag")}</span>
+                      {/if}
+                    </span>
                   {/if}
-                  {#if row.viewer}<span class="tag" data-kind="plain">{t.viewerTag}</span>{/if}
                 </div>
                 {#if row.kind === "bootstrap"}
                   <small class="row-meta">{row.detail}</small>
                 {/if}
-                {#if row.purpose}
-                  <small class="row-meta">{row.purpose}</small>
+                {#if row.purpose || hasDetails}
+                  <div class="row-subline">
+                    {#if row.purpose}<span class="row-meta-inline">{row.purpose}</span>{/if}
+                    {#if hasDetails}
+                      <details class="row-details">
+                        <summary>{t.details}</summary>
+                        <div class="row-details-body">
+                          {#if row.version}
+                            <small class="detail-line"><strong>{r.metaVersion}:</strong> {row.version}</small>
+                          {/if}
+                          {#if row.source}
+                            <small class="detail-line"><strong>{r.metaSource}:</strong> {row.source}</small>
+                          {/if}
+                          {#if displayedLicense}
+                            <small class="detail-line"><strong>{r.metaLicense}:</strong> {displayedLicense}</small>
+                          {/if}
+                          {#if row.diskBytes}
+                            <small class="detail-line">
+                              <strong>{r.metaInstalledSize}:</strong>
+                              {referenceSize(row.diskBytes)}
+                            </small>
+                          {/if}
+                          {#if row.estimatedSize}
+                            <small class="detail-line">
+                              <strong>{r.metaDownloadSize}:</strong>
+                              {row.estimatedSize}
+                            </small>
+                          {/if}
+                          {#if row.kind === "managed" && row.scopeNote}
+                            <small class="detail-line">{row.scopeNote}</small>
+                          {/if}
+                          {#if row.note}
+                            <small class="detail-line">{row.note}</small>
+                          {/if}
+                        </div>
+                      </details>
+                    {/if}
+                  </div>
+                {/if}
+                {#if restriction}
+                  <UseTypeNotice restrictions={[restriction]} compact />
                 {/if}
                 {#if row.kind === "vep" && row.cache.versions.length}
                   <small class="row-meta">
@@ -145,38 +207,6 @@
                       .join(", ")}
                   </small>
                 {/if}
-                {#if row.source || displayedLicense || row.version || row.note || (row.kind === "managed" && row.scopeNote)}
-                  <details class="row-details">
-                    <summary>{t.details}</summary>
-                    {#if row.version}
-                      <small class="detail-line"><strong>{r.metaVersion}:</strong> {row.version}</small>
-                    {/if}
-                    {#if row.source}
-                      <small class="detail-line"><strong>{r.metaSource}:</strong> {row.source}</small>
-                    {/if}
-                    {#if displayedLicense}
-                      <small class="detail-line"><strong>{r.metaLicense}:</strong> {displayedLicense}</small>
-                    {/if}
-                    {#if row.diskBytes}
-                      <small class="detail-line">
-                        <strong>{r.metaInstalledSize}:</strong>
-                        {referenceSize(row.diskBytes)}
-                      </small>
-                    {/if}
-                    {#if row.estimatedSize}
-                      <small class="detail-line">
-                        <strong>{r.metaDownloadSize}:</strong>
-                        {row.estimatedSize}
-                      </small>
-                    {/if}
-                    {#if row.kind === "managed" && row.scopeNote}
-                      <small class="detail-line">{row.scopeNote}</small>
-                    {/if}
-                    {#if row.note}
-                      <small class="detail-line">{row.note}</small>
-                    {/if}
-                  </details>
-                {/if}
               </th>
               <td class="build-cell" data-label={t.build}>
                 {#if row.build.includes(" / ")}
@@ -185,7 +215,7 @@
                       <span class="tag">{part}</span>
                     {/each}
                   </div>
-                {:else if row.build === t.buildLabel.hg38 || row.build === t.buildLabel.hg19}
+                {:else if row.build === t.buildLabel.hg38 || row.build === t.buildLabel.hg19 || row.build === t.buildLabel.t2t}
                   <span class="tag">{row.build}</span>
                 {:else}
                   <span class="build-label">{row.build}</span>
@@ -253,6 +283,11 @@
                   {stopping}
                   {store}
                   copy={r}
+                  {restriction}
+                  selectedBuild={activeBuild}
+                  onSelectBuild={(next: "hg38" | "hg19") => {
+                    selectedBuilds[row.id] = next;
+                  }}
                   selectedRelease={activeRelease}
                   onSelectRelease={(next: GnomadRelease) => {
                     selectedReleases[row.id] = next;
@@ -271,11 +306,13 @@
     <p role="status">{t.noMatches}</p>
   {/if}
 
-  <div class="table-footnotes">
-    <p class="utility-caption">{t.annotationNote}</p>
-    {#if (inventory.status.managedResources || Object.keys(inventory.status.annotations ?? {}).length > 0) && !canRemove}
-      <p class="utility-caption">{r.removalDisabled}</p>
-    {/if}
+  <div class="sheet table-footnotes">
+    <div class="footnote-notes">
+      <p class="utility-caption">{t.annotationNote}</p>
+      {#if (inventory.status.managedResources || Object.keys(inventory.status.annotations ?? {}).length > 0) && !canRemove}
+        <p class="utility-caption">{r.removalDisabled}</p>
+      {/if}
+    </div>
     <details class="utility-disclosure">
       <summary id="offline-viewer-data">{t.offlineViewerData}</summary>
       <div class="viewer-data" role="region" aria-labelledby="offline-viewer-data">
@@ -300,6 +337,21 @@
   .table-section {
     margin-block-start: var(--sp-2);
   }
+  .row-name {
+    color: var(--c-text);
+    font-weight: 600;
+  }
+  .row-pills {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+  .row-pills :global(.tag) {
+    min-height: 18px;
+    padding: 0 5px;
+    font-size: 11px;
+  }
   .row-meta {
     display: block;
     color: var(--c-text-2);
@@ -307,15 +359,36 @@
     font-weight: 400;
     margin-top: 2px;
   }
+  .row-subline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+    margin-top: 3px;
+    font-size: var(--fs-xs);
+    line-height: 1.35;
+  }
+  .row-meta-inline {
+    color: var(--c-text-2);
+    font-weight: 400;
+  }
   .row-details {
-    margin-top: 4px;
     font-size: var(--fs-xs);
     color: var(--c-text-2);
+  }
+  .row-details[open] {
+    flex: 1 0 100%;
+    margin-top: 2px;
   }
   .row-details summary {
     cursor: pointer;
     color: var(--c-primary);
     font-weight: 500;
+  }
+  .row-details-body {
+    margin-top: 4px;
+    padding-inline-start: 10px;
+    border-inline-start: 2px solid var(--c-border);
   }
   .detail-line {
     display: block;
@@ -327,8 +400,12 @@
     display: inline-flex;
     flex-wrap: nowrap;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
     white-space: nowrap;
+  }
+  .build-cell :global(.tag) {
+    border-color: var(--c-border);
+    background: var(--c-surface-2);
   }
   .build-label {
     white-space: nowrap;
@@ -366,14 +443,38 @@
     }
   }
   .table-footnotes {
+    display: grid;
+    gap: 8px;
     margin-block-start: var(--sp-3);
+    padding: 12px 16px;
+  }
+  .footnote-notes {
+    display: grid;
+    gap: 4px;
+  }
+  .table-footnotes > .footnote-notes p {
+    max-width: none;
+    max-inline-size: none;
+    margin: 0;
+    font-size: var(--fs-xs);
+    line-height: 1.45;
+  }
+  .table-footnotes .utility-disclosure {
+    padding-block: 8px 0;
+    font-size: var(--fs-xs);
   }
   .viewer-data {
     margin-top: 8px;
   }
   .viewer-data p {
-    margin: 0 0 8px;
-    font-size: var(--fs-sm);
+    max-width: none;
+    max-inline-size: none;
+    margin: 0 0 6px;
+    font-size: var(--fs-xs);
+    line-height: 1.45;
     overflow-wrap: anywhere;
+  }
+  .viewer-data p:last-child {
+    margin-bottom: 0;
   }
 </style>

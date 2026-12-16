@@ -21,7 +21,7 @@
   import { parentPath } from "./read-pairs.ts";
   import { lineageEvidence } from "./model.ts";
 
-  const { remote } = desktopLocation();
+  const { localDesktop } = desktopLocation();
   let {
     person,
     outputs,
@@ -37,8 +37,8 @@
     api?: JobsApi;
     openViewer?: OpenViewer;
   } = $props();
-  function title(job: Pick<Job, "op">) {
-    const format = conversions.find(({ op }) => job.op === op);
+  function title(job: Pick<Job, "op" | "recipe_selector">) {
+    const format = conversions.find(({ op, to }) => job.op === op && (!to || job.recipe_selector === to));
     return format ? `${format.label} conversion` : jobTitle(job);
   }
   function summary(job: SavedResult) {
@@ -195,7 +195,7 @@
 <section class="person-section">
   <div class="person-section-head">
     <h2>{text.madeFrom}</h2>
-    {#if !remote() && api && sharedFolder?.id}
+    {#if localDesktop() && api && sharedFolder?.id}
       <button
         type="button"
         class="ui-button"
@@ -306,6 +306,8 @@
     font-weight: 650;
   }
   .results :is(thead th, tbody td):last-child {
+    text-align: end;
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
     color: var(--c-text-2);
   }

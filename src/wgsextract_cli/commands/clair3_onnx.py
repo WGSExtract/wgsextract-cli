@@ -5,7 +5,10 @@ import platform
 import sys
 from pathlib import Path
 
-from wgsextract_cli.api._clair3_onnx import RefClair3OnnxParams, VcfClair3OnnxParams
+from wgsextract_cli.api._clair3_onnx import (
+    ToolsModelClair3OnnxParams,
+    VcfClair3OnnxParams,
+)
 from wgsextract_cli.commands.vcf.clair3_models import pinned_models
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.paths import expand_path
@@ -81,7 +84,7 @@ def _worker(argv: list[str], *args: str | Path) -> None:
         raise WGSExtractError(f"Clair3 ONNX failed: {error}")
 
 
-def run_export(params: RefClair3OnnxParams) -> None:
+def run_export(params: ToolsModelClair3OnnxParams) -> None:
     checkpoint = Path(expand_path(params.checkpoint)).absolute()
     output = Path(expand_path(params.output)).absolute()
     _validate(params.stage, output, (checkpoint,), export=True)

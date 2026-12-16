@@ -9,6 +9,7 @@ import {
   type AttemptOutcome,
   type TimerApi,
 } from "../src/guided/preflight-retry.ts";
+import { createControlledTimers, expectFulfilled, exploreSchedules } from "./schedule.ts";
 
 interface ScheduledTask {
   id: number;
@@ -232,4 +233,61 @@ test("#2285: createDebouncedRefresh refreshes on focus and coalesces visibilityc
   refresh.trigger();
   assert.equal(timers.pending().length, 0);
   assert.equal(refreshes, 2);
+});
+
+test("#2285/#2376: startPreflightRetry interleaves in-flight attempt, visibility change, retry timer, and cancel without leaks", async () => {
+  const schedules = await exploreSchedules(({ hold }) => {
+    const timers = createControlledTimers();
+    let visible = true;
+    let calls = 0;
+    let activeCalls = 0;
+    let maxActive = 0;
+    let cancelled = false;
+    let startedAfterCancel = false;
+    let startedWhileHidden = false;
+
+    const handle = startPreflightRetry({
+      timers: timers.api,
+      isVisible: () => visible,
+      async attempt(signal) {
+        if (cancelled) startedAfterCancel = true;
+        if (!visible && calls > 0) startedWhileHidden = true;
+        const n = ++calls;
+        activeCalls += 1;
+        maxActive = Math.max(maxActive, activeCalls);
+        try {
+          await hold(`attempt:${n}`);
+          if (signal.aborted) return "aborted";
+          return n === 1 ? "unavailable" : "checked";
+        } finally {
+          activeCalls -= 1;
+        }
+      },
+    });
+
+    return {
+      operations: {
+        waitFirst: () => handle.first,
+        hideAndTick: () => {
+          visible = false;
+          timers.fireAll();
+        },
+        cancel: () => {
+          cancelled = true;
+          handle.cancel();
+        },
+      },
+      check(outcomes, trace) {
+        const firstOutcome = expectFulfilled(outcomes.waitFirst);
+        assert.equal(maxActive, 1, "at most one preflight attempt may be in flight");
+        assert.equal(startedAfterCancel, false, "cancel must block any new preflight attempt");
+        assert.equal(startedWhileHidden, false, "hidden page must never launch a retry attempt");
+        assert.equal(timers.pending().length, 0, "cancel must leave no pending retry timer");
+        if (trace.indexOf("cancel:start") < trace.indexOf("attempt:1")) {
+          assert.equal(firstOutcome, "aborted");
+        }
+      },
+    };
+  });
+  assert.ok(schedules > 1);
 });

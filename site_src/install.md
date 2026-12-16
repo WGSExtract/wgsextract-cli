@@ -56,11 +56,11 @@ export PATH="$PWD/wgsextract-cli:$PATH"
 
 # Initialize reference library data
 wgsextract ref bootstrap
-wgsextract ref library --list
-wgsextract ref library --install hs38
+wgsextract ref list
+wgsextract ref get hs38
 
 # Verify the environment (exits 1 if a mandatory tool is missing)
-wgsextract deps check
+wgsextract tools check
 
 # Uninstall the app if needed. Interactive runs ask whether to remove Pixi too.
 ./wgsextract-cli/uninstall.sh
@@ -85,7 +85,7 @@ No Git needed: download `wgsextract-cli-source.zip` from the [latest release](ht
 
 ::: card
 ### What it does
-`install_windows.bat` installs Pixi if needed, then the default and GATK environments: Python, the CLI, and native Windows tools, including samtools, bcftools, BWA, bwa-mem2, minimap2, fastp, samblaster and GKL acceleration for GATK. It finishes with `wgsextract deps check`.
+`install_windows.bat` installs Pixi if needed, then the default and GATK environments: Python, the CLI, and native Windows tools, including samtools, bcftools, BWA, bwa-mem2, minimap2, fastp, samblaster and GKL acceleration for GATK. It finishes with `wgsextract tools check`.
 :::
 :::
 :::
@@ -102,7 +102,7 @@ No Git needed: download `wgsextract-cli-source.zip` from the [latest release](ht
 
 # If Pixi was just installed, reopen PowerShell first.
 # Verify the tools.
-pixi run wgsextract deps check
+pixi run wgsextract tools check
 
 # Uninstall the app-local environment and config defaults.
 .\uninstall_windows.bat
@@ -239,8 +239,8 @@ Most genome operations need a reference genome and companion files. The referenc
 
 ```
 wgsextract ref bootstrap
-wgsextract ref library --list
-wgsextract ref library --install hs38
+wgsextract ref list
+wgsextract ref get hs38
 ```
 
 Annotation data comes from `ref clinvar`, `ref gnomad`, `ref revel`, `ref phylop`, `ref gerp`, `ref spliceai`, `ref alphamissense`, `ref pharmgkb`, and `ref gene-map`. `ref phylop` and `ref gerp` download one build's per-base scores (about 10 GB each; `--build hg19` for hg19). `ref spliceai` downloads Ensembl's open hg38 scores (28.9 GB); hg19 scores need an Illumina BaseSpace login, so it explains where to put a manually downloaded file.
@@ -252,11 +252,11 @@ FASTA references need indexes and dictionaries before alignment and variant call
 
 ```
 wgsextract ref index --ref /path/to/hs38.fa
-wgsextract ref verify --ref /path/to/hs38.fa
+wgsextract ref check --ref /path/to/hs38.fa
 wgsextract ref status
 ```
 
-`ref verify` checks gzip integrity, the FASTA index, and, for catalog genomes, the sequence-dictionary signature; it fails on a mismatch.
+`ref check` checks gzip integrity, the FASTA index, and, for catalog genomes, the sequence-dictionary signature; it fails on a mismatch.
 
 Since v0.6.6, the catalog also recognizes and resolves hs38d1c (GRCh38 with additional viral decoys) and hs38d1t (hs38d1s plus the synthetic bacterial decoy Un_MT169739v1_decoy, NCBI MT169739.1). Install the exact model matching the alignment header, not just another hg38 FASTA.
 :::
@@ -275,7 +275,7 @@ Since v0.6.6, the catalog also recognizes and resolves hs38d1c (GRCh38 with addi
 Reference bundles are GitHub release assets, versioned separately from app releases so routine releases do not re-upload multi-gigabyte files.
 :::
 
-When `ref library --install` or `ref download` fetches a GitHub release asset, WGS Extract asks the GitHub Releases API for that asset's `sha256:<digest>` metadata and verifies the file before extracting or processing it. No neighboring `.sha256` files are needed. The native Windows tool packages are pinned by SHA-256 in `pixi.toml`, which Pixi checks.
+When `ref get` fetches a GitHub release asset, WGS Extract asks the GitHub Releases API for that asset's `sha256:<digest>` metadata and verifies the file before extracting or processing it. No neighboring `.sha256` files are needed. The native Windows tool packages are pinned by SHA-256 in `pixi.toml`, which Pixi checks.
 
 - If the digest lookup is unavailable (for example, the API is unreachable or rate-limited), WGS Extract logs a warning and continues. Set `GITHUB_TOKEN` to authenticate the lookup in automation.
 - If GitHub metadata is fetched but has no valid SHA-256 digest, or the downloaded file does not match it, the download fails.
@@ -330,8 +330,8 @@ Start with environment checks and tiny regions. It is much cheaper to catch miss
 
 ::: code-panel title=verification-recipes.sh subtitle="safe first commands"
 ```
-wgsextract deps check
-wgsextract --input /data/sample.cram info --detailed
+wgsextract tools check
+wgsextract --input /data/sample.cram inspect --detailed
 wgsextract --input /data/sample.cram call mt
 wgsextract --input /data/sample.cram call small --region chrM
 wgsextract --input /data/sample.cram microarray --formats 23andme_v5 --region chrM

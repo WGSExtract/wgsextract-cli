@@ -15,11 +15,15 @@ import { tasksHref } from "./tasks/routes.ts";
 // Guided pages laid out for reading rather than for wide option forms.
 const narrowTasks = new Set(["microarray", "convert", "hirisplex-s"]);
 
-export type ActiveAppScreen = "overlay" | "jobs" | "library" | "person" | "other";
+export type ActiveAppScreen = "overlay" | "jobs" | "library" | "person" | "file" | "other";
 
 export interface ResolvedAppRoute {
   activeScreen: ActiveAppScreen;
   selection?: Person;
+  /** The person a `people/<person>/files/<file>` route belongs to. */
+  filePerson?: Person;
+  /** The file resolved by `people/<person>/files/<file>` or `files/<file>`. */
+  file?: GenomeFile;
   /** The person a `task/<task>/<person>` or `gene/<person>` route names. */
   taskPerson?: Person;
   /** The file id, or the verbatim segment when it doesn't match one of the person's files. */
@@ -31,6 +35,7 @@ export interface ResolvedAppRoute {
   assignFile?: GenomeFile;
   initialFiles: ReturnType<typeof assignmentFiles>;
   personAmbiguous: boolean;
+  fileAmbiguous: boolean;
   taskAmbiguous: boolean;
   addAmbiguous: boolean;
   jobId?: string;
@@ -74,6 +79,17 @@ export function resolveAppRoute(input: {
 
   const selectionLookup = resolveBySlug(people, parsed.personSlug);
   const selection = selectionLookup.status === "matched" ? selectionLookup.item : undefined;
+  const filePersonLookup = resolveBySlug(people, parsed.fileRoute?.personSlug);
+  const filePerson = filePersonLookup.status === "matched" ? filePersonLookup.item : undefined;
+  const fileLookup = parsed.fileRoute
+    ? parsed.fileRoute.personSlug
+      ? filePerson
+        ? resolveBySlug(filePerson.files, parsed.fileRoute.fileSlug)
+        : ({ status: "not_found" } as const)
+      : resolveBySlug(unassigned, parsed.fileRoute.fileSlug)
+    : ({ status: "empty" } as const);
+  const file = fileLookup.status === "matched" ? fileLookup.item : undefined;
+  const fileAmbiguous = filePersonLookup.status === "ambiguous" || fileLookup.status === "ambiguous";
   const taskSection = parsed.task ?? parsed.gene;
   const taskPersonSlug = taskSection?.personSlug === "unassigned" ? undefined : taskSection?.personSlug;
   const taskPersonLookup = resolveBySlug(people, taskPersonSlug);
@@ -81,9 +97,13 @@ export function resolveAppRoute(input: {
   const taskFileLookup =
     taskPerson && taskSection?.fileSlug
       ? resolveBySlug(taskPerson.files, taskSection.fileSlug)
-      : ({ status: "empty" } as const);
+      : taskSection?.personSlug === "unassigned" && taskSection.fileSlug
+        ? resolveBySlug(unassigned, taskSection.fileSlug)
+        : ({ status: "empty" } as const);
   const taskFile =
-    taskPerson && taskSection?.fileSlug && taskFileLookup.status !== "ambiguous"
+    (taskPerson || taskSection?.personSlug === "unassigned") &&
+    taskSection?.fileSlug &&
+    taskFileLookup.status !== "ambiguous"
       ? taskFileLookup.status === "matched"
         ? taskFileLookup.item.id
         : taskSection.fileSlug
@@ -123,28 +143,27 @@ export function resolveAppRoute(input: {
             ? "other"
             : selection
               ? "person"
-              : !parsed.personSlug
-                ? "library"
-                : "other";
+              : file
+                ? "file"
+                : !parsed.personSlug && !parsed.fileRoute
+                  ? "library"
+                  : "other";
   const pageWidth =
     viewerEntry || parsed.access === "viewer"
       ? "wide"
       : refSection === "genomes" || refSection === "data" || toolSettings
         ? "inventory"
-        : parsed.settings ||
-            parsed.jobsRoute ||
-            adding ||
-            (parsed.task && narrowTasks.has(parsed.task.id)) ||
-            parsed.access === "phone"
+        : parsed.settings || parsed.jobsRoute || adding || (parsed.task && narrowTasks.has(parsed.task.id))
           ? "narrow"
           : "standard";
   let back: { label: string; href: string } | undefined;
   if (viewerEntry) {
     const t = accessText.viewer;
+    const ownerName = selection?.name ?? filePerson?.name;
     const label = viewerEntry.backLabel
       ? viewerEntry.backLabel
-      : selection?.name
-        ? t.backTo(selection.name)
+      : ownerName
+        ? t.backTo(ownerName)
         : viewerEntry.source === "result" || viewerEntry.source === "job-input"
           ? t.backToResult
           : t.back;
@@ -152,7 +171,11 @@ export function resolveAppRoute(input: {
   } else if (jobSlug) back = { label: text.jobs, href: "/next/jobs" };
   else if (parsed.statesRoute) back = { label: text.settings, href: "/next/settings" };
   else if (learn && learn.page !== "index") back = { label: text.learn, href: learnHref() };
-  else {
+  else if (parsed.fileRoute) {
+    back = filePerson
+      ? { label: filePerson.name, href: personHref(filePerson) }
+      : { label: text.library, href: "/next/" };
+  } else {
     const parent = adding ? people.find((person) => person.id === initialPerson) : (taskPerson ?? tasksPerson);
     if (parent) back = { label: parent.name, href: personHref(parent) };
     else if (parsed.task) back = { label: text.allTools, href: tasksHref() };
@@ -179,12 +202,15 @@ export function resolveAppRoute(input: {
     learn: Boolean(learn),
     access: parsed.access,
     adding,
+    fileName: file ? (useNamesInLinks() ? file.name : text.file) : parsed.fileRoute ? text.file : undefined,
     personName: selection ? (useNamesInLinks() ? selection.name : text.person) : undefined,
   });
 
   return {
     activeScreen,
     selection,
+    filePerson,
+    file,
     taskPerson,
     taskFile,
     tasksPerson,
@@ -193,6 +219,7 @@ export function resolveAppRoute(input: {
     assignFile,
     initialFiles,
     personAmbiguous,
+    fileAmbiguous,
     taskAmbiguous,
     addAmbiguous,
     jobId,

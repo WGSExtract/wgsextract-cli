@@ -10,20 +10,18 @@ from typing import Any
 
 import pytest
 
-from tests.fakes.in_process_cli import _CompletedProcess, _deliver_stream
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.lineage_test_helpers import run_cli_in_process
 from tests.microarray_helpers import kit_text
 from tests.prepared_data import cacheable_tool
 from tests.server_helpers import DAEMON_DIR, _serve
 from tests.smoke_utils import verify_vcf
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import fast_tabix_tsv
+from tests.vcf_pipeline_helpers import fast_tabix_tsv, install_cached_build_parser
 from tests.vep_pgs_helpers import shared_basetemp_cache
-from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands import serve as serve_cmd
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core import utils as core_utils
-from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import run_command
@@ -37,19 +35,6 @@ except ImportError:  # pragma: no cover - Windows/minimal fallback
     _pysam = None
 
 _PYSAM_LOCK = threading.Lock()
-_REAL_BUILD_PARSER = cli_parser.build_parser
-_LAZY_PARSER_CACHE: dict[tuple[tuple[str, str], ...], tuple[Any, Any]] = {}
-
-
-def _cached_lazy_parser() -> tuple[Any, Any]:
-    key = tuple(
-        sorted((k, repr(v)) for k, v in settings.items() if k != "state_directory")
-    )
-    cached = _LAZY_PARSER_CACHE.get(key)
-    if cached is None:
-        cached = _REAL_BUILD_PARSER(lazy=True)
-        _LAZY_PARSER_CACHE[key] = cached
-    return cached
 
 
 _GO_ENV_KEYS = (
@@ -417,14 +402,8 @@ def _fast_systematic_runtime(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Cache lazy CLI parser and accelerate read-only htslib/samtools queries."""
-
-    def _cached_build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-        if not lazy:
-            return _REAL_BUILD_PARSER(lazy=lazy)
-        return _cached_lazy_parser()
-
-    monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
-    # Preserve real samtools view -H execution for bam identify header tests.
+    install_cached_build_parser(monkeypatch)
+    # Preserve real samtools view -H execution for inspect build header tests.
     _install_pysam_spawn_hook(
         monkeypatch, allow_samtools_header="test_bam_identify" not in request.node.name
     )
@@ -505,7 +484,7 @@ def _ensure_fake_data_seed(tmp_path_factory: pytest.TempPathFactory) -> Path:
             _install_pysam_spawn_hook(mp, allow_samtools_header=True)
             rc, stdout, stderr = run_cli_in_process(
                 [
-                    "qc",
+                    "dev",
                     "fake-data",
                     "--outdir",
                     outdir,
@@ -577,7 +556,15 @@ def fake_data_dir(tmp_path_factory):
         shutil.copy2(seed / name, tmp_dir / name)
     outdir = str(tmp_dir)
     rc, stdout, stderr = run_cli_in_process(
-        ["sample", "set", "--input", os.path.join(outdir, "fake.bam"), "--sex", "Male"]
+        [
+            "library",
+            "facts",
+            "set",
+            "--input",
+            os.path.join(outdir, "fake.bam"),
+            "--sex",
+            "Male",
+        ]
     )
     assert rc == 0, f"Declaring fixture sex failed: {stdout}\n{stderr}"
     return outdir
@@ -590,9 +577,11 @@ def _shared_wgsextractd_bin(tmp_path_factory: pytest.TempPathFactory) -> Path | 
 
 
 def test_info_detailed(fake_data_dir):
-    """Test 'info --detailed' on generated BAM."""
+    """Test 'inspect --detailed' on generated BAM."""
     bam_path = os.path.join(fake_data_dir, "fake.bam")
-    rc, stdout, stderr = run_cli_in_process(["info", "--detailed", "--input", bam_path])
+    rc, stdout, stderr = run_cli_in_process(
+        ["inspect", "--detailed", "--input", bam_path]
+    )
     assert rc == 0, f"STDOUT: {stdout}\nSTDERR: {stderr}"
     assert "Reference Genome" in stdout
     # Heuristic check for BAM info
@@ -602,16 +591,16 @@ def test_info_detailed(fake_data_dir):
 
 
 def test_bam_identify(fake_data_dir):
-    """Test 'bam identify' on generated BAM and CRAM."""
+    """Test 'inspect build' on generated BAM and CRAM."""
     bam_path = os.path.join(fake_data_dir, "fake.bam")
-    rc, stdout, stderr = run_cli_in_process(["bam", "identify", "--input", bam_path])
+    rc, stdout, stderr = run_cli_in_process(["inspect", "build", "--input", bam_path])
     assert rc == 0, f"STDOUT: {stdout}\nSTDERR: {stderr}"
     assert "MD5 Signature" in stdout or "MD5 Signature" in stderr
 
     cram_path = os.path.join(fake_data_dir, "fake.cram")
     # Identify might need --ref for CRAM to get header if not in cache,
     # but fake-data puts it in RG or CO which is usually visible.
-    rc, stdout, stderr = run_cli_in_process(["bam", "identify", "--input", cram_path])
+    rc, stdout, stderr = run_cli_in_process(["inspect", "build", "--input", cram_path])
     assert rc == 0, f"STDOUT: {stdout}\nSTDERR: {stderr}"
     assert "MD5 Signature" in stdout or "MD5 Signature" in stderr
     assert "@SQ\t" not in stdout
@@ -622,7 +611,7 @@ def test_bam_identify_header(fake_data_dir, name):
     """--header prints the whole header, a CRAM's without its reference."""
     path = os.path.join(fake_data_dir, name)
     rc, stdout, stderr = run_cli_in_process(
-        ["bam", "identify", "--input", path, "--header"]
+        ["inspect", "build", "--input", path, "--header"]
     )
     assert rc == 0, f"STDOUT: {stdout}\nSTDERR: {stderr}"
     lines = stdout.splitlines()
@@ -822,7 +811,7 @@ def test_1992_guided_dna_export_receives_a_real_job_and_kit(
         if extension == "cram":
             status, declared = client.request(
                 "POST",
-                "/ops/sample/set?wait=30",
+                "/ops/library/facts/set?wait=30",
                 {"input": str(input_path), "sex": "Male"},
             )
             assert status == 200 and declared["status"] == "succeeded", declared

@@ -7,6 +7,7 @@ import (
 )
 
 func TestNetworkModeRankAndActivityPolicy(t *testing.T) {
+	t.Parallel()
 	resolved := Default()
 
 	if resolved.NetworkModeRank(NetworkModeOff) != 0 ||
@@ -102,16 +103,17 @@ func TestNetworkModeRankAndActivityPolicy(t *testing.T) {
 }
 
 func TestDocsLearnAndExternalToolAllowlists(t *testing.T) {
+	t.Parallel()
 	resolved := Default()
 
 	// Owner-approved call #6: wgse.bio accepted, stale wgsextract.github.io rejected.
-	if u, ok := resolved.LearnDocURL("https://wgse.bio/wgsextract-cli/installation.html"); !ok || u.String() != "https://wgse.bio/wgsextract-cli/installation.html" {
-		t.Fatalf("canonical installation.html must be accepted, got ok=%v u=%v", ok, u)
+	if u, ok := resolved.LearnDocURL("https://wgse.bio/wgsextract-cli/install.html"); !ok || u.String() != "https://wgse.bio/wgsextract-cli/install.html" {
+		t.Fatalf("canonical install.html must be accepted, got ok=%v u=%v", ok, u)
 	}
-	if _, ok := resolved.LearnDocURL("https://wgsextract.github.io/wgsextract-cli/installation.html"); ok {
-		t.Fatalf("stale wgsextract.github.io installation.html must be rejected")
+	if _, ok := resolved.LearnDocURL("https://wgsextract.github.io/wgsextract-cli/install.html"); ok {
+		t.Fatalf("stale wgsextract.github.io install.html must be rejected")
 	}
-	if _, ok := resolved.AllowedExternalURL("https://wgsextract.github.io/wgsextract-cli/installation.html"); ok {
+	if _, ok := resolved.AllowedExternalURL("https://wgsextract.github.io/wgsextract-cli/install.html"); ok {
 		t.Fatalf("AllowedExternalURL must reject stale wgsextract.github.io")
 	}
 
@@ -141,6 +143,7 @@ func TestDocsLearnAndExternalToolAllowlists(t *testing.T) {
 }
 
 func TestLineageLinksParityWithPythonAndGUI(t *testing.T) {
+	t.Parallel()
 	resolved := Default()
 
 	// RFC 3986 encoding parity.

@@ -65,7 +65,7 @@ batches. On references with ALT contigs (hs38DH/full GRCh38), BWA gets a
 (including HLA) get MAPQ 0 or land on ALT copies, losing variants.
 WGS Extract v4 aligned that way; callers, microarray and trios warn,
 and `reads realign` recovers the affected regions. See [input diagnostics](usage.md#inspecting-an-alignment).
-`pet-align` writes beside the R1 FASTQ unless `--outdir` is given.
+`reads align --species dog|cat` writes beside the R1 FASTQ unless `--outdir` is given.
 
 Short-read realign checks the first 10,000 primary reads and, when indexed,
 10,000 unplaced unmapped reads before extraction. It refuses single-end
@@ -73,7 +73,7 @@ primary reads (neither first nor second mate, e.g. flag 0 or 4) with exit 1,
 rather than silently discarding them. This costs ~0.1 s on a 30x CRAM versus
 ~3 min for an exact count. Sampling can miss rare single-end reads in paired
 input, so extraction also counts dropped reads and warns. Extract such inputs
-with `bam unalign --se`, then `reads align` the single-end FASTQ.
+with `reads convert --to fastq --se`, then `reads align` the single-end FASTQ.
 ONT, PacBio and Ultima `--platform` paths handle single ends themselves.
 
 Paired short-read realign streams newly extracted reads as interleaved pairs
@@ -104,7 +104,7 @@ Kinetics tags `fi`/`ri`/`fp`/`rp` do not carry through.
 
 Streaming long-read realign uses neither pbmm2 nor `--gpu`. For pbmm2 give PacBio BAM
 to `reads align --r1 BAM --aligner pbmm2`, which reads primary records itself;
-convert CRAM with `bam to-bam` first.
+convert CRAM with `reads convert --to bam` first.
 ONT read groups/UUID read names select minimap2 `map-ont`; CPU alignment
 and sorting retain MM/ML. See [ONT](ont.md) for methylation, Sniffles,
 Clair3 basecaller-matched models, phasing and qualification limits.
@@ -960,7 +960,7 @@ the check, or is older than the oldest supported release, raises the
   but only 1.3% with `--cuda` on a Ryzen 5 5600X with an RTX 3090. The file
   takes 0.80 GB on disk for hs38 and as much RAM while aligning. It is opt-in
   and never built or used automatically:
-  - `wgsextract ref dense-sa --ref <fasta>` builds it with `wgse-bwa
+  - `wgsextract ref index --dense-sa --ref <fasta>` builds it with `wgse-bwa
     densify-sa` (it shows the disk it will take first; `--interval 8`, `4` or
     `2` makes a larger file with shorter walks; on x86 Linux interval 8 wasn't
     clearly faster than 16), `--list` shows the FASTA's files and the
@@ -972,7 +972,7 @@ the check, or is older than the oldest supported release, raises the
     Production 0.11.0 and 0.12.0 cannot parse that switch: the CLI omits it
     when no side file exists, but refuses alignment if one is present.
     Upgrade to 0.12.1 or delete the side files with
-    `wgsextract ref dense-sa --ref <fasta> --delete`;
+    `wgsextract ref index --dense-sa --ref <fasta> --delete`;
     those older builds cannot safely honor the opt-in setting.
     The memory estimate counts the file as index memory (with the GPU it
     replaces the denser sample the GPU
@@ -1070,7 +1070,7 @@ patched package without installing it or falling back. See
 
 [The Windows allocator measurements, #1123](https://github.com/WGSExtract/wgsextract-cli/issues/1123)
 qualified only standalone samtools CRAM **3.1** encoding with a local reference.
-`bam to-cram --cram-version 3.1` selects the installed
+`reads convert --to cram --cram-version 3.1` selects the installed
 `samtools-mimalloc.exe` beside samtools when `mimalloc = "auto"` (default).
 `--mimalloc off` retains the system build. A startup probe requires matching
 samtools/HTS versions and actual allocator activation; absent or broken

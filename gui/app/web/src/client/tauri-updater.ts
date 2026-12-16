@@ -45,6 +45,7 @@ let initialized = false;
 let startupRequested = false;
 let startupScheduled = false;
 let checkPromise: Promise<void> | null = null;
+let activeNativeOp: "check" | "download" | "install" | null = null;
 
 export function initializeTauriUpdater(checkAtLaunch = true) {
     startupRequested ||= checkAtLaunch;
@@ -130,7 +131,8 @@ type UpdateMenuCheckEvent = { currentVersion?: string; availableVersion?: string
  */
 export function applyMenuCheckResult(payload: UpdateMenuCheckEvent) {
     if (payload.currentVersion) state.update.currentVersion = payload.currentVersion;
-    if (updateInProgressOrCached() || state.update.status === "available") return;
+    if (updateInProgressOrCached() || activeNativeOp !== null
+        || state.update.status === "checking" || state.update.status === "available") return;
     state.update.checked = true;
     state.update.availableVersion = payload.availableVersion ?? "";
     state.update.status = payload.availableVersion ? state.update.status : "none";
@@ -165,14 +167,17 @@ export async function checkForUpdates(options: UpdateCheckOptions = {}) {
 }
 
 async function runUpdateCheck(options: UpdateCheckOptions) {
+    if (activeNativeOp !== null || state.update.status === "downloading" || state.update.status === "installing") return;
     const freshSettings = await fetchNetworkSettings().catch(() => undefined);
     if (!freshSettings || (options.requireEnabled && !freshSettings.allowUpdateChecks)
         || !networkAllowed(freshSettings, options.activity ?? "external")) return;
+    if (activeNativeOp !== null || state.update.status === "downloading" || state.update.status === "installing") return;
     const tauri = tauriAPI();
     if (!tauri) {
         state.update.supported = false;
         return;
     }
+    activeNativeOp = "check";
     state.update.supported = true;
     state.update.checked = true;
     state.update.status = "checking";
@@ -185,6 +190,7 @@ async function runUpdateCheck(options: UpdateCheckOptions) {
             priorUpdateRid,
             priorBytesRid,
         });
+        activeNativeOp = null;
         state.update.currentVersion = result.currentVersion || state.applicationVersion || "";
         state.update.availableVersion = result.availableVersion || "";
         state.update.updateRid = result.updateRid ?? null;
@@ -231,18 +237,22 @@ async function runUpdateCheck(options: UpdateCheckOptions) {
         state.update.popoverVisible = Boolean(options.revealOnAvailable);
         console.error("Update check failed:", error);
     } finally {
+        if (activeNativeOp === "check") activeNativeOp = null;
         scheduleRender();
     }
 }
 
 export async function downloadUpdate(acceptedBy = "user") {
     const activity = acceptedBy === "auto" ? "startup-download" : "external";
-    if (state.update.updateRid == null || state.update.bytesRid != null || state.update.status === "downloading") return;
+    const requestedRid = state.update.updateRid;
+    if (requestedRid == null || state.update.bytesRid != null || activeNativeOp !== null
+        || ["checking", "downloading", "installing"].includes(state.update.status)) return;
     // The connection can change while the update check (or auto-install delay) runs.
     const freshSettings = await fetchNetworkSettings().catch(() => undefined);
     if (!freshSettings || !networkAllowed(freshSettings, activity)) return;
     const tauri = tauriAPI();
-    if (!tauri || state.update.updateRid == null || state.update.status === "downloading") {
+    if (!tauri || state.update.updateRid !== requestedRid || activeNativeOp !== null
+        || ["checking", "downloading", "installing"].includes(state.update.status)) {
         return;
     }
     // If a previous download already completed, skip re-downloading to avoid
@@ -250,6 +260,7 @@ export async function downloadUpdate(acceptedBy = "user") {
     if (state.update.bytesRid != null) {
         return;
     }
+    activeNativeOp = "download";
     state.update.status = "downloading";
     state.update.errorDetail = "";
     state.update.downloadedBytes = 0;
@@ -259,28 +270,38 @@ export async function downloadUpdate(acceptedBy = "user") {
     scheduleRender();
     try {
         const result = await tauri.core.invoke<UpdateDownloadResponse>("gfc_update_download", {
-            updateRid: state.update.updateRid,
+            updateRid: requestedRid,
             acceptedBy,
         });
+        if (state.update.updateRid !== requestedRid) {
+            return;
+        }
         state.update.bytesRid = result.bytesRid;
         state.update.status = "downloaded";
         state.update.percent = 100;
         return true;
     } catch (error) {
+        if (state.update.updateRid !== requestedRid) {
+            return;
+        }
         state.update.status = "error";
         state.update.failure = "download";
         state.update.errorDetail = updateErrorDetail(error);
         console.error("Update download failed:", error);
     } finally {
+        if (activeNativeOp === "download") activeNativeOp = null;
         scheduleRender();
     }
 }
 
 export async function installUpdate() {
     const tauri = tauriAPI();
-    if (!tauri || state.update.status === "installing" || state.update.updateRid == null || state.update.bytesRid == null) {
+    const { updateRid, bytesRid } = state.update;
+    if (!tauri || activeNativeOp !== null || ["checking", "downloading", "installing"].includes(state.update.status)
+        || updateRid == null || bytesRid == null) {
         return;
     }
+    activeNativeOp = "install";
     state.update.status = "installing";
     state.update.errorDetail = "";
     state.update.popoverVisible = true;
@@ -288,16 +309,24 @@ export async function installUpdate() {
     try {
         const stoppingSetup = stopRunningSetup();
         if (stoppingSetup) await stoppingSetup;
+        if (state.update.updateRid !== updateRid || state.update.bytesRid !== bytesRid) {
+            return;
+        }
         await tauri.core.invoke("gfc_update_install", {
-            updateRid: state.update.updateRid,
-            bytesRid: state.update.bytesRid,
+            updateRid,
+            bytesRid,
         });
     } catch (error) {
+        if (state.update.updateRid !== updateRid || state.update.bytesRid !== bytesRid) {
+            return;
+        }
         state.update.status = "error";
         state.update.failure = "install";
         state.update.errorDetail = updateErrorDetail(error);
         console.error("Update install failed:", error);
         scheduleRender();
+    } finally {
+        if (activeNativeOp === "install") activeNativeOp = null;
     }
 }
 

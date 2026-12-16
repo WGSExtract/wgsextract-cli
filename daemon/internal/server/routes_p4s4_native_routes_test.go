@@ -196,6 +196,7 @@ func setupP4S4ServerWithRemote(
 }
 
 func TestNativePersonPhotoRoutesDesktopAndRemotePrivacy(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	libRoot := filepath.Join(tmp, "genomes")
 	aliceDir := filepath.Join(libRoot, "Alice_Tester")
@@ -437,6 +438,7 @@ func wgseFP1ForBytes(data []byte) string {
 }
 
 func TestNativeJobCoveragePinnedIdentityOnlineOnlyAndRemoteDenial(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	allowedDir := filepath.Join(tmp, "genomes")
 	jobsDir := filepath.Join(tmp, "jobs")
@@ -465,7 +467,7 @@ func TestNativeJobCoveragePinnedIdentityOnlineOnlyAndRemoteDenial(t *testing.T) 
 			}
 			return map[string]any{
 				"schema":    "wgsextract.result/1",
-				"command":   "info calculate-coverage",
+				"command":   "qc coverage",
 				"status":    "ok",
 				"exit_code": 0,
 				"inputs": []any{
@@ -506,7 +508,7 @@ func TestNativeJobCoveragePinnedIdentityOnlineOnlyAndRemoteDenial(t *testing.T) 
 	defer mgr.Close(context.Background())
 
 	covSnap, err := mgr.Submit(jobs.SubmitRequest{
-		Op:     "info/calculate-coverage",
+		Op:     "qc/coverage",
 		Kind:   jobs.KindJob,
 		Params: map[string]any{"input": bamPath, "bins": true},
 	})
@@ -652,6 +654,7 @@ func TestNativeJobCoveragePinnedIdentityOnlineOnlyAndRemoteDenial(t *testing.T) 
 }
 
 func TestNativeAnalysisBatchConsentAtomicityAndDenial(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	allowedDir := filepath.Join(tmp, "genomes")
 	outDir := filepath.Join(allowedDir, "out")
@@ -821,6 +824,7 @@ func TestNativeAnalysisBatchConsentAtomicityAndDenial(t *testing.T) {
 }
 
 func TestNativeGuardedRerunAndAlternateOutputConsentAndDenial(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	allowedDir := filepath.Join(tmp, "genomes")
 	origOut := filepath.Join(allowedDir, "orig_out")
@@ -1119,6 +1123,7 @@ func TestNativeGuardedRerunAndAlternateOutputConsentAndDenial(t *testing.T) {
 }
 
 func TestHybridModePreservesUpstreamFallbackForP4S4Routes(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)

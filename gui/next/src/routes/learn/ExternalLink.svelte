@@ -3,8 +3,10 @@
   import { diagnosticDocUrl } from "../../../../app/shared/docs-links.ts";
   import { learnDocUrl } from "../../../../app/shared/learn-doc-links.ts";
   import { lineageLinkUrl } from "../../../../app/shared/lineage-links.ts";
+  import { licenseTermsUrl } from "../../../../app/shared/policy.ts";
   import { desktopLocation } from "../../desktop-location.ts";
   import { desktopToken } from "../../settings/api.ts";
+  import { resolveExternalLinkAction } from "./external-link-mode.ts";
   import { text } from "./text.ts";
 
   let {
@@ -26,13 +28,13 @@
     children: Snippet;
   } = $props();
   const descriptionId = $props.id();
-  const { remote } = desktopLocation();
+  const { remote, localDesktop } = desktopLocation();
   let failure = $state<"blocked" | "open" | "preview" | undefined>();
   let pending = $state(false);
 
   function validatedUrl(): URL | undefined {
     if (sampleDerived) return lineageLinkUrl(href);
-    return diagnosticDocUrl(href) ?? learnDocUrl(href);
+    return diagnosticDocUrl(href) ?? learnDocUrl(href) ?? licenseTermsUrl(href);
   }
 
   async function open(event: MouseEvent) {
@@ -43,20 +45,25 @@
       return;
     }
     const token = desktopToken();
-    const isRemote = remote();
+    const action = resolveExternalLinkAction({
+      sampleDerived,
+      hasToken: Boolean(token),
+      remote: remote(),
+      localDesktop: localDesktop(),
+    });
     failure = undefined;
-    // Static docs/repo links in browser preview or remote sessions open synchronously on trusted activation.
-    if (!sampleDerived && (!token || isRemote)) {
+    if (action === "window_open") {
       window.open(target.href, "_blank", "noopener,noreferrer");
       return;
     }
-    if (sampleDerived && !token && !isRemote) {
+    if (action === "preview_unavailable") {
       failure = "preview";
       return;
     }
+    const openInBrowserTab = action === "docs_link_tab";
     pending = true;
-    const tab = isRemote ? window.open("about:blank", "_blank") : null;
-    if (isRemote && !tab) {
+    const tab = openInBrowserTab ? window.open("about:blank", "_blank") : null;
+    if (openInBrowserTab && !tab) {
       pending = false;
       failure = "open";
       return;

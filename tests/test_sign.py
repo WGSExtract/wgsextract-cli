@@ -1,5 +1,6 @@
 import hashlib
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -7,8 +8,8 @@ from pathlib import Path, PureWindowsPath
 
 import pytest
 
-from tests.cli_helpers import run_cli
 from tests.fake_tool_launchers import expose_tool_fakes, python_tool
+from tests.fakes.in_process_cli import run_cli_in_process
 from wgsextract_cli import api
 from wgsextract_cli.commands.sign import _manifest_name, _read_manifest
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -117,7 +118,7 @@ def test_1247_verify_reports_truncated_public_key_as_usage_error(
     public_key = tmp_path / "truncated.pub"
     public_key.write_text(contents, encoding="utf-8")
 
-    rc, _, stderr = run_cli(
+    rc, _, stderr = run_cli_in_process(
         ["sign", "verify", str(outputs / "SHA256SUMS"), "--public-key", str(public_key)]
     )
 
@@ -130,7 +131,7 @@ def test_1711_verify_rejects_oversized_ssh_public_key(outputs, ssh_key):
     public_key = ssh_key.with_suffix(".pub")
     with public_key.open("ab") as stream:
         stream.write(b" " * (64 * 1024))
-    rc, _, stderr = run_cli(
+    rc, _, stderr = run_cli_in_process(
         ["sign", "verify", str(outputs / "SHA256SUMS"), "--public-key", str(public_key)]
     )
     assert rc == 2
@@ -145,18 +146,29 @@ def test_verify_fails_when_ssh_keygen_never_exits(
     from wgsextract_cli.commands import sign
 
     tools = tmp_path / "fake"
-    verifier = python_tool(
-        tools,
-        "ssh-keygen",
-        "import sys, time\n"
-        "print('incorrect signature', file=sys.stderr, flush=True)\n"
-        "time.sleep(60)\n",
-    )
     if sys.platform == "win32":
+        verifier = python_tool(
+            tools,
+            "ssh-keygen",
+            "import sys, time\n"
+            "print('incorrect signature', file=sys.stderr, flush=True)\n"
+            "time.sleep(60)\n",
+        )
         monkeypatch.setattr(sign, "windows_verifier", lambda: verifier)
+        timeout = 1.0
     else:
+        tools.mkdir(parents=True, exist_ok=True)
+        verifier = tools / "ssh-keygen"
+        sleep_bin = shlex.quote(shutil.which("sleep") or "/bin/sleep")
+        verifier.write_text(
+            f"#!/bin/sh\nprintf 'incorrect signature\\n' >&2\nexec {sleep_bin} 60\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        verifier.chmod(0o755)
         expose_tool_fakes(monkeypatch, tools, "ssh-keygen")
-    monkeypatch.setattr(sign, "VERIFY_TIMEOUT_SECONDS", 2)
+        timeout = 0.25
+    monkeypatch.setattr(sign, "VERIFY_TIMEOUT_SECONDS", timeout)
     with pytest.raises(api.CommandFailed, match="incorrect signature") as failed:
         _verify(manifest, public_key=ssh_key.with_suffix(".pub"))
     assert "ssh-keygen" in str(failed.value) and "did not finish" in str(failed.value)

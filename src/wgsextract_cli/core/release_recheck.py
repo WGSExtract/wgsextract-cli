@@ -164,7 +164,7 @@ def _rerun_commands(document: Mapping[str, Any], resource_id: str) -> list[str]:
     resting on it, then the report itself."""
     command = str(document.get("command") or "")
     details = document.get("details")
-    if command != "report" or not isinstance(details, Mapping):
+    if command != "report make" or not isinstance(details, Mapping):
         return [command] if command else []
     commands = [
         str(source.get("command"))

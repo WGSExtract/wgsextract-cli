@@ -4,12 +4,13 @@ import test from "node:test";
 import { isUseAllowed, resourceLicenseSummary, usePolicyDecision } from "../../app/shared/policy.ts";
 import type { Job } from "../src/jobs/api.ts";
 import { activeLocale, setLocale, type Locale } from "../src/locale.ts";
-import type { Inventory } from "../src/references/api.ts";
+import { cachedReferences, clearReferencesCache, readReferences, type Inventory } from "../src/references/api.ts";
 import { datasetMetadata, datasetPolicyLicenseId } from "../src/references/data-metadata.ts";
-import { buildDataRows, dataRowLicense, filterDataRows } from "../src/references/data-rows.ts";
+import { buildDataRows, compareBuildKey, dataRowLicense, filterDataRows } from "../src/references/data-rows.ts";
 import { buildGenomeRows, filterGenomeRows } from "../src/references/genome-rows.ts";
-import { referenceUsage } from "../src/references/model.ts";
+import { referenceUsage, unmatchedReferences } from "../src/references/model.ts";
 import { referenceSection } from "../src/references/routes.ts";
+import { expectFulfilled, exploreSchedules, installDesktopGlobals } from "./schedule.ts";
 
 test("#2180: referenceSection resolves only canonical reference routes", () => {
   assert.equal(referenceSection("references/genomes"), "genomes");
@@ -85,7 +86,7 @@ test("#2180: buildGenomeRows merges installed, catalog, needed and downloading g
   const jobs: Job[] = [
     {
       id: "dl-t2t",
-      op: "ref/library",
+      op: "ref/get",
       lane: "download",
       status: "running",
       created: "2026-01-01",
@@ -107,6 +108,65 @@ test("#2180: buildGenomeRows merges installed, catalog, needed and downloading g
   assert.equal(filterGenomeRows(rows, "installed", "").length, 3);
   assert.equal(filterGenomeRows(rows, "not-installed", "").length, 1);
   assert.equal(filterGenomeRows(rows, "all", "alex").length, 1);
+});
+
+test("#2733: buildGenomeRows marks ftp:// catalog references as supported while keeping sftp/file/rsync unsupported", () => {
+  const inventory: Inventory = {
+    status: {
+      referenceLibrary: { path: "/fixtures/ref", exists: true },
+      referenceGenomeLibrary: { path: "/fixtures/genomes", available: true },
+      genomes: [],
+      annotations: {},
+      vepCache: { versions: [] },
+    },
+    listing: {
+      genomes: [
+        {
+          code: "THG1243v3",
+          file: "hg01243_v3.fna.gz",
+          url: "ftp://ftp.ccb.jhu.edu/pub/data/Homo_sapiens/PR1/v3.0/Assembly/PR1.fa.gz",
+          build: "t2t",
+          status: "missing",
+          size_bytes: 0,
+          remote_bytes: 894_597_914,
+        },
+        {
+          code: "sftp-ref",
+          file: "sftp.fa.gz",
+          url: "sftp://public.example/sftp.fa.gz",
+          build: "hg38",
+          status: "missing",
+          size_bytes: 0,
+        },
+        {
+          code: "file-ref",
+          file: "local.fa.gz",
+          url: "file:///tmp/local.fa.gz",
+          build: "hg38",
+          status: "missing",
+          size_bytes: 0,
+        },
+        {
+          code: "rsync-ref",
+          file: "rsync.fa.gz",
+          url: "rsync://public.example/rsync.fa.gz",
+          build: "hg38",
+          status: "missing",
+          size_bytes: 0,
+        },
+      ],
+    },
+    removalAllowed: false,
+    downloadsAvailable: true,
+  };
+
+  const rows = buildGenomeRows(inventory, [], [], null);
+  const byCode = new Map(rows.map((row) => [row.code, row]));
+  assert.equal(byCode.get("THG1243v3")?.supportedDownload, true);
+  assert.equal(byCode.get("THG1243v3")?.downloadBytes, 894_597_914);
+  assert.equal(byCode.get("sftp-ref")?.supportedDownload, false);
+  assert.equal(byCode.get("file-ref")?.supportedDownload, false);
+  assert.equal(byCode.get("rsync-ref")?.supportedDownload, false);
 });
 
 test("#2180: buildDataRows builds unified reference data rows with viewer tags and active downloads", () => {
@@ -320,8 +380,8 @@ test("#2247: buildDataRows reports gnomAD state for each release and build", () 
   assert.equal(gnomad.installedRelease, "2.1.1");
   const states = (release: "2.1.1" | "4.1") => gnomad.releases?.[release].map((item) => [item.buildKey, item.state]);
   assert.deepEqual(states("2.1.1"), [
-    ["hg38", "installed"],
     ["hg19", "missing"],
+    ["hg38", "installed"],
   ]);
   assert.deepEqual(states("4.1"), [["hg38", "missing"]]);
 });
@@ -514,4 +574,584 @@ test("#2615: desktop datasetPolicyLicenseId resolves gnomAD v4.1 vs v2.1.1 witho
   } finally {
     setLocale(originalLocale);
   }
+});
+
+test("#2224: racing readReferences snapshots, clearReferencesCache, and token switches never cache stale or cross-token inventory", async (t) => {
+  let fetchImpl: typeof globalThis.fetch = () => Promise.resolve(new Response(null, { status: 404 }));
+  const globals = installDesktopGlobals(t, () => fetchImpl, "tok-1");
+  t.after(() => clearReferencesCache());
+
+  const makeInventory = (installed: boolean): Inventory => ({
+    status: {
+      referenceLibrary: { path: "/fixtures/ref", exists: true },
+      referenceGenomeLibrary: { available: true },
+      genomes: [],
+      annotations: { clinvar: { hg38: { installed } } },
+      vepCache: { versions: [] },
+    },
+    listing: { genomes: [] },
+    removalAllowed: false,
+    downloadsAvailable: true,
+  });
+
+  // Scenario 1: slower read1 (stale missing) racing with newer forced read2 (installed) and clearReferencesCache().
+  const schedules = await exploreSchedules(({ hold }) => {
+    globals.setToken("tok-1");
+    clearReferencesCache();
+    const controller = new AbortController();
+
+    fetchImpl = async (_input, init) => {
+      const parsed = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { force?: boolean };
+      if (parsed.force) {
+        await hold("fresh:reply");
+        return Response.json(makeInventory(true));
+      }
+      await hold("stale:reply");
+      return Response.json(makeInventory(false));
+    };
+
+    const stalePromise = readReferences(controller.signal);
+    return {
+      operations: {
+        freshRead: () => readReferences(controller.signal, { force: true }),
+        clear: () => {
+          clearReferencesCache();
+        },
+      },
+      async check(outcomes, trace) {
+        await stalePromise;
+        expectFulfilled(outcomes.freshRead);
+        const cached = cachedReferences();
+        const clearIndex = trace.indexOf("clear:start");
+        const freshStartIndex = trace.indexOf("freshRead:start");
+        if (clearIndex > freshStartIndex) {
+          assert.equal(cached, undefined, "reads started before clearReferencesCache must never repopulate the cache");
+        } else {
+          assert.equal(
+            cached?.status.annotations.clinvar?.hg38?.installed,
+            true,
+            "stale read finishing after newer forced read must never overwrite fresh inventory"
+          );
+        }
+      },
+    };
+  });
+  assert.ok(schedules > 1);
+
+  // Scenario 2: a newer read B that fails (503) or aborts must not block an earlier valid read A from caching.
+  for (const failureMode of ["http-503", "abort"] as const) {
+    const failedNewerSchedules = await exploreSchedules(({ hold }) => {
+      globals.setToken("tok-1");
+      clearReferencesCache();
+      const cA = new AbortController();
+      const cB = new AbortController();
+
+      fetchImpl = async (_input, init) => {
+        const parsed = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { force?: boolean };
+        if (parsed.force) {
+          await hold("b:reply");
+          if (init?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+          return new Response(JSON.stringify({ error: "busy" }), {
+            status: 503,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        await hold("a:reply");
+        return Response.json(makeInventory(true));
+      };
+
+      const readA = readReferences(cA.signal);
+      const readB = readReferences(cB.signal, { force: true });
+      const both = Promise.allSettled([readA, readB]);
+      const operations: Record<string, () => unknown> =
+        failureMode === "abort"
+          ? {
+              abortB: () => {
+                cB.abort();
+              },
+            }
+          : {};
+      return {
+        operations,
+        async check() {
+          const [outcomeA, outcomeB] = await both;
+          assert.equal(outcomeA.status, "fulfilled");
+          assert.equal(outcomeB.status, "rejected");
+          assert.equal(
+            cachedReferences()?.status.annotations.clinvar?.hg38?.installed,
+            true,
+            `failed/aborted newer read (${failureMode}) must not block valid in-flight read A from caching`
+          );
+        },
+      };
+    });
+    assert.ok(failedNewerSchedules > 1);
+  }
+
+  // Scenario 3: session token switches while readReferences is in flight -> never tag tok-1 data under tok-2.
+  const tokenSchedules = await exploreSchedules(({ hold }) => {
+    globals.setToken("tok-1");
+    clearReferencesCache();
+    const controller = new AbortController();
+
+    fetchImpl = async () => {
+      await hold("read:reply");
+      return Response.json(makeInventory(false));
+    };
+
+    const read = readReferences(controller.signal);
+    return {
+      operations: {
+        switchToken: () => {
+          globals.setToken("tok-2");
+        },
+      },
+      async check() {
+        await read;
+        assert.equal(cachedReferences(), undefined, "in-flight read from tok-1 must never be cached under tok-2");
+      },
+    };
+  });
+  assert.ok(tokenSchedules > 1);
+});
+
+test("#2739: buildDataRows orders multi-build pills canonically (GRCh37, GRCh38, CHM13v2.0 / T2T)", () => {
+  assert.deepEqual(["t2t", "hg38", "hg19"].sort(compareBuildKey), ["hg19", "hg38", "t2t"]);
+  assert.deepEqual(["CHM13v2.0", "GRCh38", "GRCh37"].sort(compareBuildKey), ["GRCh37", "GRCh38", "CHM13v2.0"]);
+
+  const inventory: Inventory = {
+    status: {
+      referenceLibrary: { path: "/fixtures/ref", exists: true },
+      referenceGenomeLibrary: { available: true },
+      genomes: [],
+      annotations: {
+        clinvar: { hg38: { installed: true }, hg19: { installed: false } },
+        custom: { t2t: { installed: false }, hg38: { installed: true }, hg19: { installed: true } },
+      },
+      managedResources: {
+        hg38: { "gene-map": "installed", "microarray-targets": "missing", ybrowse: "missing" },
+        hg19: { "gene-map": "missing", "microarray-targets": "missing", ybrowse: "missing" },
+      },
+      vepCache: { versions: [] },
+    },
+    listing: { genomes: [] },
+    removalAllowed: false,
+    downloadsAvailable: true,
+  };
+
+  const rows = buildDataRows(inventory, []);
+  const byId = (id: string) => rows.find((row) => row.id === id);
+
+  assert.equal(byId("gene-map")?.build, "GRCh37 / GRCh38");
+  assert.equal(byId("microarray-targets")?.build, "GRCh37 / GRCh38");
+  assert.equal(byId("ybrowse")?.build, "GRCh37 / GRCh38");
+  assert.equal(byId("vep")?.build, "GRCh37 / GRCh38");
+  assert.equal(byId("annotation-clinvar")?.build, "GRCh37 / GRCh38");
+  assert.equal(byId("annotation-custom")?.build, "GRCh37 / GRCh38 / T2T");
+});
+
+test("#2739: buildGenomeRows separates curated summaries from raw catalog descriptions while keeping both searchable", () => {
+  const inventory: Inventory = {
+    status: {
+      referenceLibrary: { path: "/fixtures/ref", exists: true },
+      referenceGenomeLibrary: { path: "/fixtures/genomes", available: true },
+      genomes: [],
+      annotations: {},
+      vepCache: { versions: [] },
+    },
+    listing: {
+      genomes: [
+        {
+          code: "GRCh37-",
+          file: "GRCh37.primary_assembly.genome.fa.gz",
+          build: "hg19",
+          tag: "EBI37h",
+          source: "GitHub",
+          description: "GRCh37- (EBI Gencode Base Build 37 Model; @EU EBI) (primary)",
+          status: "missing",
+          size_bytes: 0,
+        },
+        {
+          code: "hs38d1a",
+          file: "hs38d1a.fna.gz",
+          build: "hg38",
+          tag: "1K38h",
+          source: "GitHub",
+          description: "hs38d1a Full Anal + 2385 hs38d1 Decoys (1K; @GitHub)",
+          status: "missing",
+          size_bytes: 0,
+        },
+      ],
+    },
+    removalAllowed: false,
+    downloadsAvailable: true,
+  };
+
+  const rows = buildGenomeRows(inventory, [], [], null);
+  const grch37 = rows.find((row) => row.code === "GRCh37-");
+  const hs38d1a = rows.find((row) => row.code === "hs38d1a");
+  assert.equal(grch37?.summary, "GENCODE GRCh37 primary assembly.");
+  assert.equal(grch37?.catalogDescription, "GRCh37- (EBI Gencode Base Build 37 Model; @EU EBI) (primary)");
+  assert.equal(hs38d1a?.summary, "");
+  assert.equal(hs38d1a?.catalogDescription, "hs38d1a Full Anal + 2385 hs38d1 Decoys (1K; @GitHub)");
+  assert.equal(filterGenomeRows(rows, "all", "EBI Gencode").length, 1);
+  assert.equal(filterGenomeRows(rows, "all", "Decoys").length, 1);
+});
+
+test("#2739: referenceUsage and unmatchedReferences keep build-only CRAM aliases unmatched, avoid fabricating exact usage on non-CRAM build aliases, and split unmatched rows per file", () => {
+  const catalog: Inventory["listing"]["genomes"] = [
+    { code: "hs38", file: "hs38.fa.gz", build: "hg38", status: "installed", size_bytes: 3_100_000_000 },
+    {
+      code: "GRCh38",
+      file: "Homo_sapiens.GRCh38.dna.toplevel.fa.gz",
+      build: "hg38",
+      status: "missing",
+      size_bytes: 0,
+    },
+    { code: "hs37d5", file: "hs37d5.fa.gz", build: "hg19", status: "installed", size_bytes: 900_000_000 },
+    { code: "T2Tv20", file: "chm13v2.0_maskedY.fa.gz", build: "t2t", status: "missing", size_bytes: 0 },
+    { code: "T2Tv20u", file: "chm13v2.0.fa.gz", build: "t2t", status: "installed", size_bytes: 3_050_000_000 },
+  ];
+  const local = new Map([
+    [
+      "hs38.fa.gz",
+      {
+        name: "hs38.fa.gz",
+        faiIndex: true,
+        gziIndex: true,
+        bwaIndex: false,
+        bwaMem2Index: false,
+        bwaMem3Index: false,
+      },
+    ],
+    [
+      "hs37d5.fa.gz",
+      {
+        name: "hs37d5.fa.gz",
+        faiIndex: true,
+        gziIndex: true,
+        bwaIndex: false,
+        bwaMem2Index: false,
+        bwaMem3Index: false,
+      },
+    ],
+    [
+      "chm13v2.0.fa.gz",
+      {
+        name: "chm13v2.0.fa.gz",
+        faiIndex: true,
+        gziIndex: true,
+        bwaIndex: false,
+        bwaMem2Index: false,
+        bwaMem3Index: false,
+      },
+    ],
+  ]);
+  const people = [
+    {
+      id: "alex",
+      name: "Alex",
+      files: [
+        {
+          id: "f-stem",
+          name: "stem.bam",
+          tag: "BAM",
+          build: "GRCh38",
+          ref: "/refs/hs38.fa",
+          size_gb: 1,
+          status: "ready" as const,
+        },
+        {
+          id: "f-alias",
+          name: "alias.bam",
+          tag: "BAM",
+          build: "GRCh38",
+          ref: "GRCh38",
+          size_gb: 1,
+          status: "ready" as const,
+        },
+        {
+          id: "f-t2t-cram",
+          name: "t2t.cram",
+          tag: "CRAM",
+          build: "T2T",
+          ref: "T2T-CHM13v2.0",
+          size_gb: 1,
+          status: "ready" as const,
+        },
+        {
+          id: "f-chm13-bare-cram",
+          name: "chm13-bare.cram",
+          tag: "CRAM",
+          build: "T2T",
+          ref: "CHM13v2.0",
+          size_gb: 1,
+          status: "ready" as const,
+        },
+        {
+          id: "f-chm13-explicit-cram",
+          name: "chm13-explicit.cram",
+          tag: "CRAM",
+          build: "T2T",
+          ref: "chm13v2.0.fa.gz",
+          size_gb: 1,
+          status: "ready" as const,
+        },
+        {
+          id: "f-gvcf-covered",
+          name: "covered.g.vcf.gz",
+          tag: "gVCF",
+          build: "hg38",
+          size_gb: 1,
+          status: "ready" as const,
+        },
+        {
+          id: "f-cram-unmatched",
+          name: "unmatched.cram",
+          tag: "CRAM",
+          build: "hg38",
+          size_gb: 1,
+          status: "ready" as const,
+        },
+        {
+          id: "f-custom-bam",
+          name: "custom.bam",
+          tag: "BAM",
+          build: "hg38",
+          ref: "my_custom_model_v9",
+          size_gb: 1,
+          status: "ready" as const,
+        },
+        {
+          id: "f-custom-cram",
+          name: "custom.cram",
+          tag: "CRAM",
+          build: "hg38",
+          ref: "my_custom_model_v9",
+          size_gb: 1,
+          status: "ready" as const,
+        },
+      ],
+    },
+  ];
+
+  const needed = referenceUsage(people, [], catalog, local);
+  const matchedIds = new Set(needed.flatMap(({ uses }) => uses.map(({ file }) => file.id)));
+  assert.ok(matchedIds.has("f-stem"), "FASTA path/stem should match hs38.fa.gz");
+  assert.ok(matchedIds.has("f-chm13-explicit-cram"), "Explicit FASTA filename chm13v2.0.fa.gz should match T2Tv20u");
+  assert.equal(
+    matchedIds.has("f-alias"),
+    false,
+    "Bare GRCh38 BAM alias must not collide with Ensembl catalog code GRCh38 or fabricate Needed-by"
+  );
+  assert.equal(
+    matchedIds.has("f-t2t-cram"),
+    false,
+    "Build-only CRAM alias T2T-CHM13v2.0 must never resolve across masked vs unmasked Y PAR T2T models"
+  );
+  assert.equal(
+    matchedIds.has("f-chm13-bare-cram"),
+    false,
+    "Bare CHM13v2.0 CRAM alias must never match chm13v2.0.fa.gz by stem"
+  );
+
+  const unmatched = unmatchedReferences(people, [], needed, catalog, local);
+  const unmatchedIds = new Set(unmatched.flatMap(({ uses }) => uses.map(({ file }) => file.id)));
+  assert.equal(
+    unmatchedIds.has("f-alias"),
+    false,
+    "Non-CRAM build alias with an installed GRCh38 genome is exempted from unmatched"
+  );
+  assert.equal(
+    unmatchedIds.has("f-gvcf-covered"),
+    false,
+    "Non-CRAM with installed canonical build should not be flagged"
+  );
+  assert.ok(unmatchedIds.has("f-t2t-cram"), "CRAM with ambiguous T2T-CHM13v2.0 alias must stay unmatched");
+  assert.ok(unmatchedIds.has("f-chm13-bare-cram"), "CRAM with bare CHM13v2.0 alias must stay unmatched");
+  assert.ok(unmatchedIds.has("f-cram-unmatched"), "CRAM without exact ref must stay unmatched");
+  assert.ok(unmatchedIds.has("f-custom-bam"), "BAM with unrecognized custom ref must stay unmatched");
+  assert.ok(unmatchedIds.has("f-custom-cram"), "CRAM with unrecognized custom ref must stay unmatched");
+  assert.ok(
+    unmatched.every((entry) => entry.uses.length === 1),
+    "Unmatched entries stay split per file so BAM and CRAM never collide on one action target"
+  );
+  assert.deepEqual(unmatched[0]?.personRef, { id: "alex", name: "Alex" });
+
+  // When NO genome for GRCh38 is installed, a build-alias BAM stays unmatched rather than inventing a Needed-by row.
+  const missingOnlyCatalog: Inventory["listing"]["genomes"] = [
+    { code: "hs38", file: "hs38.fa.gz", build: "hg38", status: "missing", size_bytes: 0 },
+  ];
+  const noInstalledNeeded = referenceUsage(people, [], missingOnlyCatalog, new Map());
+  assert.equal(
+    noInstalledNeeded.some(({ uses }) => uses.some(({ file }) => file.id === "f-alias")),
+    false
+  );
+  const noInstalledUnmatched = unmatchedReferences(people, [], noInstalledNeeded, missingOnlyCatalog, new Map());
+  assert.ok(
+    noInstalledUnmatched.some(({ uses }) => uses.some(({ file }) => file.id === "f-alias")),
+    "Non-CRAM build alias stays unmatched when no compatible build genome is installed"
+  );
+});
+
+test("#2739: installed older T2T draft (T2Tv11) never satisfies an explicit T2T-CHM13v2.0 non-CRAM variant", () => {
+  const draftOnlyCatalog: Inventory["listing"]["genomes"] = [
+    {
+      code: "T2Tv11",
+      file: "chm13.draft_v1.1.fasta.gz",
+      build: "t2t",
+      description: "T2T CHM13 v1.1 (chm13 v1.1; no Y; @AWS)",
+      status: "installed",
+      size_bytes: 3_000_000_000,
+    },
+  ];
+  const draftLocal = new Map([
+    [
+      "chm13.draft_v1.1.fasta.gz",
+      {
+        name: "chm13.draft_v1.1.fasta.gz",
+        faiIndex: true,
+        gziIndex: true,
+        bwaIndex: false,
+        bwaMem2Index: false,
+        bwaMem3Index: false,
+      },
+    ],
+  ]);
+  const v2People = [
+    {
+      id: "alex",
+      name: "Alex",
+      files: [
+        {
+          id: "f-v2-vcf",
+          name: "alex-v2.vcf.gz",
+          tag: "VCF",
+          build: "T2T-CHM13v2.0",
+          size_gb: 0.5,
+          status: "ready" as const,
+        },
+        {
+          id: "f-v2-bam",
+          name: "alex-v2.bam",
+          tag: "BAM",
+          build: "t2t",
+          ref: "CHM13v2.0",
+          size_gb: 1,
+          status: "ready" as const,
+        },
+      ],
+    },
+  ];
+  const needed = referenceUsage(v2People, [], draftOnlyCatalog, draftLocal);
+  assert.equal(needed.length, 0);
+  const unmatched = unmatchedReferences(v2People, [], needed, draftOnlyCatalog, draftLocal);
+  assert.deepEqual(
+    unmatched.flatMap(({ uses }) => uses.map(({ file }) => file.id)),
+    ["f-v2-vcf", "f-v2-bam"]
+  );
+});
+
+test("#2739: filterDataRows searches collapsed note and scopeNote details", () => {
+  const inventory: Inventory = {
+    status: {
+      referenceLibrary: { path: "/fixtures/ref", exists: true },
+      referenceGenomeLibrary: { available: true },
+      genomes: [],
+      annotations: {
+        spliceai: { hg38: { installed: false }, hg19: { installed: false } },
+      },
+      managedResources: {
+        hg38: { "gene-map": "installed" },
+        hg19: { "gene-map": "missing" },
+      },
+      vepCache: { versions: [] },
+    },
+    listing: { genomes: [] },
+    removalAllowed: false,
+    downloadsAvailable: true,
+  };
+  const rows = buildDataRows(inventory, []);
+  const byNote = filterDataRows(rows, "all", "BaseSpace");
+  assert.deepEqual(
+    byNote.map((row) => row.id),
+    ["annotation-spliceai"]
+  );
+  const byScope = filterDataRows(rows, "all", "all builds shown");
+  assert.ok(byScope.some((row) => row.id === "gene-map"));
+});
+
+test("hg18 (NCBI36) legacy reference builds valid catalog row ordered after GRCh37/GRCh38/T2T", () => {
+  assert.deepEqual(["hg18", "t2t", "hg38", "hg19"].sort(compareBuildKey), ["hg19", "hg38", "t2t", "hg18"]);
+  assert.deepEqual(["NCBI36", "GRCh38", "GRCh37"].sort(compareBuildKey), ["GRCh37", "GRCh38", "NCBI36"]);
+
+  const inventory: Inventory = {
+    status: {
+      referenceLibrary: { path: "/fixtures/ref", exists: true },
+      referenceGenomeLibrary: { available: true },
+      genomes: [],
+      annotations: {},
+      managedResources: {},
+      vepCache: { versions: [] },
+    },
+    listing: {
+      genomes: [
+        {
+          code: "hg19",
+          tag: "hg19h",
+          source: "GitHub",
+          file: "hg19.fa.gz",
+          url: "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/hg19.fa.gz",
+          description: "hg19 Yoruba (@UCSC; used by Dante in 2018)",
+          build: "hg19",
+          sn_count: 93,
+          y_par_masked: false,
+          status: "missing",
+          size_bytes: 0,
+        },
+        {
+          code: "GRCh37-",
+          tag: "EBI37h",
+          source: "GitHub",
+          file: "GRCh37.primary_assembly.genome.fa.gz",
+          url: "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/GRCh37.primary_assembly.genome.fa.gz",
+          description: "GRCh37- (EBI Gencode Base Build 37 Model; @EU EBI) (primary)",
+          build: "hg19",
+          sn_count: 84,
+          y_par_masked: true,
+          status: "missing",
+          size_bytes: 0,
+        },
+        {
+          code: "hg18",
+          tag: "hg18h",
+          source: "UCSC",
+          file: "hg18.fa.gz",
+          url: "https://hgdownload.soe.ucsc.edu/goldenPath/hg18/bigZips/hg18.fa.gz",
+          description: "hg18 NCBI Build 36 / March 2006 (Yoruba chrM; @UCSC; legacy)",
+          build: "hg18",
+          sn_count: 49,
+          y_par_masked: false,
+          status: "missing",
+          size_bytes: 0,
+        },
+      ],
+    },
+    removalAllowed: false,
+    downloadsAvailable: true,
+  };
+
+  const rows = buildGenomeRows(inventory, [], [], null);
+  const hg18 = rows.find((row) => row.code === "hg18");
+  assert.ok(hg18, "hg18 row should be present");
+  assert.equal(hg18.build, "NCBI36");
+  assert.equal(hg18.supportedDownload, true);
+  assert.equal(hg18.catalog?.url, "https://hgdownload.soe.ucsc.edu/goldenPath/hg18/bigZips/hg18.fa.gz");
+  assert.equal(hg18.catalog?.sn_count, 49);
+  assert.equal(hg18.catalog?.y_par_masked, false);
+  assert.match(hg18.description, /Build 36/);
+  assert.deepEqual(
+    rows.map((row) => row.code),
+    ["hg19", "GRCh37-", "hg18"]
+  );
 });

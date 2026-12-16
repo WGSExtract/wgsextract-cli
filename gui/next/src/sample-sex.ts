@@ -31,13 +31,18 @@ export function sampleSex(person: Person): SexEvidence | undefined {
   return credited[0] ?? (facts.length === 1 ? facts[0] : undefined);
 }
 
+function cleanNestedParens(text: string): string {
+  // Avoid awkward double parentheses like "(from ... (screening))" when wrapped in "(...)".
+  return text.replace(/\s*\(([^()]+)\)\s*$/, " — $1");
+}
+
 export function sexSource(fact?: SexEvidence) {
   return fact?.declared
     ? message("next.library.sex.declared")
     : fact?.value === "Unknown"
-      ? fact.method
+      ? cleanNestedParens(fact.method)
       : fact
-        ? message("next.library.sex.method", { method: fact.method })
+        ? message("next.library.sex.method", { method: cleanNestedParens(fact.method) })
         : message("next.library.sex.noEvidence");
 }
 
@@ -48,7 +53,9 @@ export function yDnaUnavailable(fact?: SexEvidence) {
 
 function noYChromosome(fact?: SexEvidence) {
   if (fact?.value !== "Female" || !isYSexBlockingConfidence(fact.confidence, fact.declared)) return;
-  return message("next.library.sex.noY", { source: sexSource(fact) });
+  return fact.declared
+    ? message("next.library.sex.declaredFemale")
+    : message("next.library.sex.noY", { source: sexSource(fact) });
 }
 
 export function yDnaEligibility(

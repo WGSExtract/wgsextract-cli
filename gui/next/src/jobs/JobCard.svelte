@@ -2,10 +2,12 @@
   import { message } from "../locale.ts";
   import { tick } from "svelte";
   import Status from "../components/Status.svelte";
+  import { desktopLocation } from "../desktop-location.ts";
+  import { formatJobErrorSummary } from "./action-errors.ts";
   import { fraction, type Job, type JobsApi, type Progress } from "./api.ts";
   import AlternateOutput from "./AlternateOutput.svelte";
   import { numberReported, stageLabel, type Step } from "./details.ts";
-  import { bytes, duration, jobHref, percent, time } from "./format.ts";
+  import { bytes, duration, jobHref, percent, time, transferRate } from "./format.ts";
   import JobLog from "./JobLog.svelte";
   import JobFailure from "./JobFailure.svelte";
   import JobIdentity from "./JobIdentity.svelte";
@@ -28,6 +30,7 @@
     locked,
     rerunLocked,
     stale,
+    showTime = true,
     demo,
     stop,
     rerun,
@@ -45,17 +48,22 @@
     locked: boolean;
     rerunLocked: boolean;
     stale: boolean;
+    showTime?: boolean;
     demo: boolean;
     stop: () => void;
     rerun: (resume: boolean, review?: boolean) => void;
     dismiss?: () => void;
     refresh: () => void;
   } = $props();
+  const { remote } = desktopLocation();
   let alternate = $state(false);
+  let logOpen = $state(false);
+  let logSection = $state<HTMLDivElement>();
   const alternateAttempt = $derived(store.alternateAttempts.get(job.id));
   const alternateOpen = $derived(alternate || (!!alternateAttempt && !alternateAttempt.collapsed));
   const alternateStarted = $derived(alternateOpen || !!alternateAttempt);
   const rerunState = $derived(store.rerunState(job.id));
+  const errorSummary = $derived(formatJobErrorSummary(job));
   let choose = $state<HTMLButtonElement>();
   let rerunAction = $state<HTMLButtonElement>();
   let reviewAction = $state<HTMLButtonElement>();
@@ -87,6 +95,14 @@
       (reviewAction ?? rerunAction)?.focus();
     }
   }
+
+  async function toggleLog() {
+    logOpen = !logOpen;
+    if (logOpen) {
+      await tick();
+      logSection?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    }
+  }
 </script>
 
 <article class="job-card" aria-label={jobLabel(title, inputs)}>
@@ -102,7 +118,13 @@
         parent={job.rerun_of ? store.jobs.get(job.rerun_of) : undefined}
       />
     </div>
-    <span class="job-muted">
+    <span class="job-row job-muted">
+      {#if !running && showTime}
+        {@const cardTimestamp = [job.finished, job.started, job.created].find((entry) =>
+          Boolean(entry && Number.isFinite(Date.parse(entry)))
+        )}
+        {#if cardTimestamp}<time datetime={cardTimestamp}>{time(cardTimestamp, true)}</time>{/if}
+      {/if}
       <Status
         tone={stale && running ? "neutral" : running ? "being_made" : job.status === "failed" ? "failed" : "needs_fix"}
       >
@@ -147,6 +169,9 @@
         {:else if progressMessage}
           <span>{progressMessage}</span>
         {/if}
+        {#if running && !stale && numberReported(progress?.bytes_per_second) && progress.bytes_per_second > 0}
+          <span>{transferRate(progress.bytes_per_second)}</span>
+        {/if}
         {#if measuredStep === undefined && value !== undefined && progress?.fraction_scope !== "job"}
           <span>{text.stepPercent(percent(value))}</span>
         {/if}
@@ -167,8 +192,24 @@
       review={!demo && !download ? () => rerun(false, true) : undefined}
       reviewDisabled={rerunLocked || alternateStarted || !!rerunState}
       bind:reviewButton={reviewAction}
-    />
-    <JobLog id={job.id} {api} showCommand />
+    >
+      {#snippet actions()}
+        {#if !remote()}
+          <button
+            type="button"
+            class="ui-button"
+            data-size="small"
+            aria-expanded={logOpen}
+            onclick={() => void toggleLog()}
+          >
+            {logOpen ? text.hideLog : text.viewLog}
+          </button>
+        {/if}
+      {/snippet}
+    </JobFailure>
+    <div bind:this={logSection}>
+      <JobLog id={job.id} {api} showCommand bind:open={logOpen} {errorSummary} />
+    </div>
     <div class="job-row job-card-actions">
       <a class="job-button" href={jobHref(job.id)}>{message("next.context.viewJob")}</a>
       {#if dismiss}

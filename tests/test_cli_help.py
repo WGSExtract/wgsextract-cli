@@ -38,6 +38,7 @@ from wgsextract_cli.main import main
 ROOT = Path(__file__).resolve().parents[1]
 ANSI = re.compile(r"\x1b\[")
 JOURNEY = [
+    "inspect",
     "info",
     "microarray",
     "lineage",
@@ -213,14 +214,16 @@ def test_every_example_parses_to_its_own_command(entries, built_parser):
 def test_example_genome_examples_name_catalog_entries():
     ids = {example.example_id for example in EXAMPLES}
     tags = {tag for example in EXAMPLES for tag in example.tags}
-    assert COMMAND_HELP["example-genome download"].examples
-    for path in ("example-genome download", "example-genome list"):
-        for example in COMMAND_HELP[path].examples:
-            words = shlex.split(example)[3:]
-            if "--tag" in words:
-                assert words[words.index("--tag") + 1] in tags
-            elif words and not words[0].startswith("-"):
-                assert words[0] in ids
+    assert COMMAND_HELP["library examples"].examples
+    for example in COMMAND_HELP["library examples"].examples:
+        words = shlex.split(example)
+        idx = words.index("examples") + 1
+        rest = words[idx:]
+        if "--tag" in rest:
+            assert rest[rest.index("--tag") + 1] in tags
+        elif "--download" in rest:
+            pos = [w for w in rest if not w.startswith("-")]
+            assert pos and pos[0] in ids
 
 
 def test_top_level_help_starts_with_the_core_journey(capsys):
@@ -231,9 +234,11 @@ def test_top_level_help_starts_with_the_core_journey(capsys):
     out = capsys.readouterr().out
     core = out.split("Start here, in this order:", 1)[1].split("\n\n", 1)[0]
     assert [line.split()[0] for line in core.splitlines() if line] == JOURNEY
-    assert (
-        "Advanced: bam, ancestry, health, qc," in out and "wgsextract help --all" in out
-    )
+    assert "Advanced: ancestry, health, qc," in out and "wgsextract help --all" in out
+    setup = out.split("Setup:", 1)[1].split("\n\n", 1)[0]
+    assert "tools" in setup
+    advanced_line = out.split("Advanced:", 1)[1].split("More:", 1)[0]
+    assert "dev" not in re.findall(r"\b[a-z-]+\b", advanced_line)
     assert max(len(line) for line in cli_help.command_map(False).splitlines()) <= 80
     assert not ANSI.search(out)
 
@@ -600,10 +605,13 @@ def test_help_for_a_command_shows_its_examples_and_outputs(capsys):
         (["help", "call", "smal"], "Did you mean 'small'? See 'wgsextract help call'."),
         (["annotate", "vep", "--assembly", "grch38"], "Did you mean 'GRCh38'?"),
         (
-            ["info", "--inptu", "x.bam"],
+            ["inspect", "--inptu", "x.bam"],
             "unrecognized option '--inptu'. Did you mean '--input'?",
         ),
-        (["info", "--inptu"], "Did you mean '--input'? See 'wgsextract info --help'."),
+        (
+            ["inspect", "--inptu"],
+            "Did you mean '--input'? See 'wgsextract inspect --help'.",
+        ),
         (
             ["call", "small", "--inptu=x.bam"],
             "unrecognized option '--inptu'. Did you mean '--input'",
@@ -789,7 +797,7 @@ def test_a_deprecated_command_still_runs_warns_and_is_listed_apart(
     # #352: a deprecated command keeps working and says what to use instead, in
     # the result and on stderr; 'help --all' lists it apart.
     monkeypatch.setattr(parser, "build_parser", _REAL_BUILD_PARSER)
-    retired = Deprecation("ref status", "ref library --list", "9.9.0")
+    retired = Deprecation("ref status", "ref list", "9.9.0")
     monkeypatch.setitem(DEPRECATED, retired.path, retired)
 
     main(["--json", "ref", "status", "--ref", str(tmp_path)])
@@ -798,20 +806,20 @@ def test_a_deprecated_command_still_runs_warns_and_is_listed_apart(
     assert result["status"] == "ok"
     assert [w["code"] for w in result["warnings"]] == ["deprecated_command"]
     assert result["warnings"][0]["details"] == {
-        "replacement": "ref library --list",
+        "replacement": "ref list",
         "remove_in": "9.9.0",
     }
-    assert "ref library --list" in captured.err
+    assert "ref list" in captured.err
 
     main(["help", "--all"])
     deprecated = capsys.readouterr().out.split("Deprecated:", 1)[1]
-    assert "ref status" in deprecated and "Use 'ref library --list'" in deprecated
+    assert "ref status" in deprecated and "Use 'ref list'" in deprecated
     main(["help", "--all", "--json"])
     doc = json.loads(capsys.readouterr().out)
     marked = {c["path"]: c["deprecated"] for c in doc["commands"] if "deprecated" in c}
     assert marked == {
         "ref status": {
-            "replacement": "ref library --list",
+            "replacement": "ref list",
             "remove_in": "9.9.0",
             "without_subcommand": False,
         }
@@ -821,22 +829,20 @@ def test_a_deprecated_command_still_runs_warns_and_is_listed_apart(
 @pytest.mark.parametrize(
     ("argv", "error"),
     [
-        (["ref", "library-list"], "Did you mean 'library'?"),
+        (["ref", "catalog"], "unknown 'ref' subcommand 'catalog'"),
         (["vep", "--input", "x.vcf.gz"], "required: <command>"),
     ],
 )
 def test_removed_duplicate_commands_are_usage_errors(argv, error, capsys):
-    # #352: 'ref library-list' (use 'ref library --list') and bare 'vep' (use
-    # 'annotate vep') were removed; they fail like any unknown or incomplete command.
+    # Unknown or incomplete commands fail cleanly with exit code 2.
     with pytest.raises(SystemExit) as exit_info:
         main(argv)
     assert exit_info.value.code == 2
     assert error in capsys.readouterr().err
 
 
-def test_ref_library_list_option_lists_the_library(tmp_path, capsys):
-    # #352: 'ref library --list' replaces the removed 'ref library-list'.
-    main(["--json", "ref", "library", "--list", "--ref", str(tmp_path)])
+def test_ref_list_command_lists_the_library(tmp_path, capsys):
+    main(["--json", "ref", "list", "--ref", str(tmp_path)])
 
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "ok"
@@ -844,12 +850,12 @@ def test_ref_library_list_option_lists_the_library(tmp_path, capsys):
     assert {g["status"] for g in result["details"]["genomes"]} == {"missing"}
 
 
-def test_1247_ref_library_list_reports_downloaded_gnomad_table(tmp_path, capsys):
+def test_1247_ref_list_reports_downloaded_gnomad_table(tmp_path, capsys):
     downloads = tmp_path / "downloads"
     downloads.mkdir()
     (downloads / "gnomad_hg38.tsv.gz").touch()
 
-    main(["--json", "ref", "library", "--list", "--ref", str(tmp_path)])
+    main(["--json", "ref", "list", "--ref", str(tmp_path)])
 
     resources = json.loads(capsys.readouterr().out)["details"]["resources"]
     assert resources["hg38"]["gnomad"] is True
@@ -1078,7 +1084,7 @@ def test_next_step_hints_only_on_a_terminal_and_not_for_json_or_quiet(monkeypatc
 
     monkeypatch.setattr(os, "name", "nt")
     monkeypatch.setattr(stdio, "enable_windows_vt", lambda fd: False)
-    hints.print_next_steps(args, _finished("info"), tty := _Tty())
+    hints.print_next_steps(args, _finished("inspect"), tty := _Tty())
     assert (
         "--input 'my genome.cram'" in tty.getvalue()
         or '"my genome.cram"' in tty.getvalue()
@@ -1097,7 +1103,7 @@ def test_next_step_hints_keep_the_runs_input_reference_and_config():
         [
             "--config",
             "p.toml",
-            "info",
+            "inspect",
             "--genome",
             "joe",
             "--input",
@@ -1106,10 +1112,10 @@ def test_next_step_hints_keep_the_runs_input_reference_and_config():
             "r",
         ]
     )
-    (hint, *_) = hints.next_steps("info", args, [])
+    (hint, *_) = hints.next_steps("inspect", args, [])
     assert _parse(shlex.split(hint)[1:]).genome == "joe"
     for words in ("--genome joe --input b.cram", "--ref r", "--config p.toml"):
         assert words in hint
     # --genome alone fills in --input; the hint shouldn't repeat it.
     args = parser.argparse.Namespace(genome="joe", input="/lib/joe/a.cram")
-    assert "--input" not in hints.next_steps("info", args, [])[0]
+    assert "--input" not in hints.next_steps("inspect", args, [])[0]

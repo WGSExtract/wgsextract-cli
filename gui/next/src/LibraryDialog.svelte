@@ -1,5 +1,10 @@
 <script lang="ts">
+  import { FolderOpen } from "@lucide/svelte";
   import { onMount, tick } from "svelte";
+  import Avatar from "./components/Avatar.svelte";
+  import { extractFileActionError } from "./components/artifact-actions.ts";
+  import { desktopFetch } from "./desktop-api.ts";
+  import { desktopLocation } from "./desktop-location.ts";
   import {
     changeVisibility,
     createPerson,
@@ -33,6 +38,7 @@
       options?: { removed?: boolean; undo?: { fileId: string; version: string }; person?: { id: string; name: string } }
     ) => void;
   } = $props();
+  const { localDesktop, remote } = desktopLocation();
   const scope = new AbortController();
   let dialog: HTMLDialogElement;
   let confirmTitle = $state<HTMLHeadingElement>();
@@ -49,12 +55,29 @@
     loading: false,
   });
   let saving = $state(false);
+  let revealing = $state(false);
+  let revealError = $state("");
   let stale = $state(false);
   let error = $state("");
   const isPersonForm = $derived(action.kind === "person" || action.kind === "new_person");
   const removeBlocked = $derived(removing && removeOutputs.deleteOutputs && !removeOutputs.fileIds.length);
   const moveBlocked = $derived(action.kind === "move" && !targetPersonId && !newPersonName.trim());
   const moveTargets = $derived(action.kind === "move" ? people.filter(({ id }) => id !== action.currentPersonId) : []);
+  const localFilePath = $derived(
+    action.kind === "file" || action.kind === "move"
+      ? !remote() && localDesktop()
+        ? (action.file.location ?? action.file.path)
+        : undefined
+      : undefined
+  );
+  const canRevealFile = $derived(
+    action.kind === "file" &&
+      !action.listed &&
+      Boolean(localFilePath) &&
+      action.file.status !== "being_made" &&
+      action.file.status !== "online_only" &&
+      /^[a-f0-9]{64}$/.test(action.file.id)
+  );
   const title = $derived(
     action.kind === "new_person"
       ? message("next.library.personCreate.title")
@@ -85,6 +108,29 @@
   function dismiss() {
     dialog.close();
     cancel();
+  }
+
+  async function revealFile() {
+    if (action.kind !== "file" || !canRevealFile || revealing) return;
+    revealing = true;
+    revealError = "";
+    try {
+      const response = await desktopFetch(`/api/next/files/library/${action.file.id}/reveal`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        signal: scope.signal,
+      });
+      if (!response.ok) {
+        const body: unknown = await response.json().catch(() => undefined);
+        revealError = extractFileActionError(body) ?? message("next.shell.browseFailed");
+        return;
+      }
+      await response.body?.cancel();
+    } catch {
+      if (!scope.signal.aborted) revealError = message("next.shell.browseFailed");
+    } finally {
+      revealing = false;
+    }
   }
 
   async function confirmRemove() {
@@ -176,13 +222,14 @@
   }}
 >
   <form onsubmit={submit} aria-busy={saving}>
-    <header>
+    <header class="dialog-header">
+      {#if action.kind === "person"}<Avatar person={action.person} size={64} class="dialog-avatar" />{/if}
       <h2 tabindex="-1" bind:this={confirmTitle} id="library-dialog-title">{title}</h2>
     </header>
     <div class="library-dialog-body">
       {#if action.kind === "move"}
-        <p><strong>{action.file.name}</strong></p>
-        {#if action.file.location}<p class="library-path">{action.file.location}</p>{/if}
+        <p><strong><bdi>{action.file.name}</bdi></strong></p>
+        {#if localFilePath}<p class="library-path"><bdi>{localFilePath}</bdi></p>{/if}
         <label>
           {message("next.scan.addToExisting")}
           <select bind:value={targetPersonId} disabled={saving || stale}>
@@ -200,9 +247,29 @@
         {/if}
         <p>{message("next.files.movePersonHelp")}</p>
       {:else if action.kind === "file"}
-        <p><strong>{action.file.name}</strong></p>
-        {#if action.file.location}<p class="library-path">{action.file.location}</p>{/if}
-        <p>{action.listed ? text.restoreFileHelp : text.unlistFileHelp}</p>
+        <p><strong><bdi>{action.file.name}</bdi></strong></p>
+        {#if localFilePath}<p class="library-path"><bdi>{localFilePath}</bdi></p>{/if}
+        {#if action.listed}
+          <p>{text.restoreFileHelp}</p>
+        {:else}
+          <p>{text.unlistFileHelp}</p>
+          <p>{text.unlistFileDeleteInstructions}</p>
+          {#if canRevealFile}
+            <div class="unlist-reveal-row">
+              <button
+                type="button"
+                class="ui-button"
+                data-size="small"
+                disabled={saving || revealing}
+                onclick={revealFile}
+              >
+                <FolderOpen size={16} aria-hidden="true" />
+                {message("next.ui.jobs.resultFiles.show-in-folder")}
+              </button>
+            </div>
+          {/if}
+          {#if revealError}<p class="library-edit-error" role="alert">{revealError}</p>{/if}
+        {/if}
       {:else if removing && action.kind === "person"}
         <PersonRemoveConfirm
           person={action.person}
@@ -276,3 +343,23 @@
     </footer>
   </form>
 </dialog>
+
+<style>
+  .dialog-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .dialog-header :global(.dialog-avatar) {
+    width: 28px;
+    height: 28px;
+    font-size: 12px;
+    font-weight: 650;
+  }
+  .unlist-reveal-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sp-2);
+  }
+</style>

@@ -8,6 +8,7 @@ from wgsextract_cli.api._specs.reads import (
     ReadsAlignParams,
     ReadsArchiveParams,
     ReadsBasecallParams,
+    ReadsConvertParams,
     ReadsIndexParams,
     ReadsMergeParams,
     ReadsRealignParams,
@@ -36,6 +37,7 @@ cmd_realign = command_handler(
 cmd_basecall = command_handler(
     "wgsextract_cli.commands.basecall", "run_basecall", ReadsBasecallParams
 )
+cmd_convert = command_handler("wgsextract_cli.commands.bam", "cmd_convert")
 cmd_sort = command_handler("wgsextract_cli.commands.bam", "cmd_sort")
 cmd_unsort = command_handler("wgsextract_cli.commands.bam", "cmd_unsort")
 cmd_index = command_handler("wgsextract_cli.commands.bam", "cmd_index")
@@ -47,6 +49,38 @@ cmd_subset = command_handler("wgsextract_cli.commands.extract", "cmd_bam_subset"
 cmd_repair = command_handler("wgsextract_cli.commands.repair", "repair_bam")
 cmd_archive = command_handler("wgsextract_cli.commands.fastq", "cmd_archive")
 cmd_restore = command_handler("wgsextract_cli.commands.fastq", "cmd_restore")
+
+
+def _post_parse_align(
+    args: argparse.Namespace, _parser: argparse.ArgumentParser
+) -> None:
+    explicit: set[str] = getattr(args, "_explicit_dests", set())
+    if getattr(args, "species", "human") != "human" and "input" not in explicit:
+        args.input = None
+
+
+def _post_parse_merge(
+    args: argparse.Namespace, _parser: argparse.ArgumentParser
+) -> None:
+    explicit: set[str] = getattr(args, "_explicit_dests", set())
+    inputs = tuple(getattr(args, "inputs", ()) or ())
+    if inputs and "input" not in explicit:
+        args.input = None
+    if "ref" not in explicit:
+        from wgsextract_cli.api._specs.reads.files import is_fastq_merge_request
+
+        if is_fastq_merge_request(
+            inputs=inputs,
+            input_path=getattr(args, "input", None),
+            merge_lanes=bool(getattr(args, "merge_lanes", False)),
+            merge_runs=bool(getattr(args, "merge_runs", False)),
+            interleave=bool(getattr(args, "interleave", False)),
+            has_bam_flags=any(
+                getattr(args, attr, None) not in (None, False)
+                for attr in ("output", "cram", "attach_rg", "sample")
+            ),
+        ):
+            args.ref = None
 
 
 def register(
@@ -64,6 +98,13 @@ def register(
             cmd_basecall,
             READS_HELP["cmd_basecall"],
             READS_HELP["cmd_basecall"],
+        ),
+        (
+            "convert",
+            ReadsConvertParams,
+            cmd_convert,
+            READS_HELP["cmd_convert"],
+            None,
         ),
         ("sort", ReadsSortParams, cmd_sort, BAM_HELP["cmd_sort"], None),
         ("unsort", ReadsUnsortParams, cmd_unsort, BAM_HELP["cmd_unsort"], None),
@@ -94,4 +135,9 @@ def register(
             kwargs["description"] = description
         sub = reads_subs.add_parser(name, **kwargs)  # type: ignore[arg-type]
         add_arguments(sub, cls)
-        sub.set_defaults(func=func)
+        defaults: dict[str, object] = {"func": func}
+        if name == "align":
+            defaults["_post_parse"] = _post_parse_align
+        elif name == "merge":
+            defaults["_post_parse"] = _post_parse_merge
+        sub.set_defaults(**defaults)

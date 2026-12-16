@@ -188,7 +188,7 @@ CRAM 3.1 directly). Rerun without the flag to restore staging.
 
 GATK 4.7 and newer read CRAM 3.1 directly; whole-file
 calling with an identified older GATK is refused before making a .dict. Use
-calling output, convert to BAM (`bam to-bam`), or specify `call small --caller gatk
+calling output, convert to BAM (`reads convert --to bam`), or specify `call small --caller gatk
 --region` for the existing regional BAM conversion.
 
 ### Chunked realignment
@@ -313,14 +313,14 @@ Nanopore devices.
 
 WGS Extract installs Dorado 2.2.0 once you accept that licence: the Tools
 page's Install button asks first, or run
-`wgsextract deps install dorado --accept-license`. Without
+`wgsextract tools install dorado --accept-license`. Without
 `--accept-license` the command shows the licence and downloads nothing. It
 downloads ONT's official release for Linux x64 (about 3.5 GB) or ARM64
 (1.8 GB; ONT's default CUDA 12 build), Apple silicon Macs (52 MB) or
 Windows x64 (2.8 GB), checks its pinned SHA-256, and unpacks it into
 `dorado` under the managed tools folder (`jar_directory`). The Linux and
-Windows releases include CUDA libraries. `wgsextract deps uninstall dorado`
-removes that release folder only. `ref needs` never accepts the licence for
+Windows releases include CUDA libraries. `wgsextract tools remove dorado`
+removes that release folder only. `tools needs` never accepts the licence for
 you, so the app's Install and Continue leaves Dorado to the Tools page.
 
 A Dorado you install yourself works too: put its `bin` folder on PATH, set
@@ -580,10 +580,10 @@ On Linux x64, install the optional environment, then export the local files:
 
 ```sh
 pixi install --locked -e onnx
-wgsextract ref clair3-onnx --stage pileup \
+wgsextract tools model clair3-onnx --stage pileup \
   --checkpoint clair3-models/r1041_e82_400bps_sup_v400/pileup.pt \
   --output pileup.onnx
-wgsextract ref clair3-onnx --stage full_alignment \
+wgsextract tools model clair3-onnx --stage full_alignment \
   --checkpoint clair3-models/r1041_e82_400bps_sup_v400/full_alignment.pt \
   --output full_alignment.onnx
 ```
@@ -1049,14 +1049,14 @@ were flagged by their clipped reads, and STRkit sized most of them.
 ## Adaptive sampling targets
 
 `health panel bed` turns gene names and curated presets into a BED for MinKNOW's
-adaptive sampling (or any targeted analysis), and `info calculate-coverage --by`
+adaptive sampling (or any targeted analysis), and `qc coverage --by`
 reports how well a run covered it.
 
 ```bash
 wgsextract health panel bed --list-presets
 wgsextract health panel bed --preset pharmacogenes --preset hla --ref hg38.fa
 wgsextract health panel bed --genes BRCA1,BRCA2 --gene-file my_genes.txt --pad-kb 50
-wgsextract info calculate-coverage --input run.bam --by panel_pharmacogenes_hla_hg38_pad100kb.bed
+wgsextract qc coverage --input run.bam --by panel_pharmacogenes_hla_hg38_pad100kb.bed
 ```
 
 - **Genes.** Names are matched without regard to case against the bundled
@@ -1176,14 +1176,14 @@ about 51x, GRCh38 analysis set), without realigning it:
 
 | Command | Result on HG002 | Wall time | Peak RSS |
 | --- | --- | --- | --- |
-| `info --detailed` | Oxford Nanopore, male, hg38, 18,778 bp mean read length | 95 s | 0.5 GB |
+| `inspect --detailed` | Oxford Nanopore, male, hg38, 18,778 bp mean read length | 95 s | 0.5 GB |
 | `lineage y` | J-ZS2721, inside J1-M267 and two levels below YFull's J-ZS2729 for HG002 | 3.5 min | 0.8 GB |
 | `lineage mt` | H5a7 (Haplogrep quality 0.95) | 12 s | 0.2 GB |
 | `microarray --formats 23andme_v5`, 2 threads | 638,466 markers, 0.17% no-calls; 99.82% genotype concordance with v4.2.1 at 2.26 M benchmark sites (99.53% where the truth has a variant) | 31 min | 1.7 GB |
 | `call sv`, 4 threads | 25,672 SVs; recall 0.758, precision 0.939 against 28,123 v5.0q SVs (table above) | 24 min | 5.6 GB |
 | `methylation --region chr20` | 65.5% of 746,117 CpGs methylated (>= 5 calls) | 43 s | 1.7 GB |
 
-`info --detailed` estimates short-read depth as mapped records x mean read
+`inspect --detailed` estimates short-read depth as mapped records x mean read
 length. For long reads it instead samples 1 kb windows with `samtools depth`
 ([#427](https://github.com/WGSExtract/wgsextract-cli/issues/427)). Index
 record counts include secondary and supplementary alignments, and an ONT
@@ -1277,7 +1277,7 @@ needs a full pass over a large file:
 `<input>_qc` table gains `read_n50` and `mapped_read_pct` columns. The older
 `reads_mapped_pct` counts records, so it overstates long reads' mapping.
 
-| Input | Read N50 | Mapped reads (`info --detailed`) | Truth (full pass) |
+| Input | Read N50 | Mapped reads (`inspect --detailed`) | Truth (full pass) |
 |---|---|---|---|
 | ONT chr20 + chrY slice, 5.4 GB BAM, 500,591 records | 31,740 (estimate) | 100.0%, sampled (19 s) | N50 31,874; 100.0% |
 | The slice's chr20:10-12M and chrY:2.8-7M reads, mapped to chr20 only | 32,412 (estimate) | 90.77%, exact; warns (14 s) | N50 32,114; 90.77% (98.3% of records) |

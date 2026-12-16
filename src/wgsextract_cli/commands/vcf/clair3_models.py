@@ -1,6 +1,6 @@
 """Clair3's ONT models: choosing one for the reads' basecaller, finding it,
 and checking it against its pinned SHA-256 digests (``call small --caller clair3`` and
-``deps ready``)."""
+``tools ready``)."""
 
 import json
 import logging

@@ -2,7 +2,7 @@ import { matchesKeywordQuery, sortTableRows, type SortColumn, type TableSort } f
 import { active, type Job } from "../jobs/api.ts";
 import { jobsText as j, statusLabel } from "../jobs/text.ts";
 import type { AnnotationResourceID, GnomadRelease, Inventory, ResourceID, ResourceState, VepInventory } from "./api.ts";
-import { datasetMetadata } from "./data-metadata.ts";
+import { datasetMetadata, datasetPolicyLicenseId } from "./data-metadata.ts";
 import { resourceText } from "./resource-text.ts";
 import { referenceSize, referenceText as t } from "./strings.ts";
 
@@ -129,12 +129,39 @@ function vepCacheState(cache: VepInventory): ResourceState {
   return cache.versions.length > 0 ? "installed" : "missing";
 }
 
+const BUILD_ORDER: Record<string, number> = {
+  hg19: 0,
+  grch37: 0,
+  b37: 0,
+  hg38: 1,
+  grch38: 1,
+  b38: 1,
+  t2t: 2,
+  chm13: 2,
+  "chm13v2.0": 2,
+  "t2t-chm13v2.0": 2,
+  "t2t-chm13": 2,
+  hg18: 3,
+  ncbi36: 3,
+  b36: 3,
+  build36: 3,
+};
+
+export function compareBuildKey(a: string, b: string): number {
+  const rankA = BUILD_ORDER[a.toLowerCase()] ?? 99;
+  const rankB = BUILD_ORDER[b.toLowerCase()] ?? 99;
+  if (rankA !== rankB) return rankA - rankB;
+  return a.localeCompare(b, "en", { sensitivity: "base" });
+}
+
 function annotationBuilds(buildsMap: Record<string, { installed: boolean; file?: string }>): DataBuildState[] {
-  return Object.entries(buildsMap).map(([buildKey, item]) => ({
-    buildKey,
-    buildLabel: t.buildLabel[buildKey] ?? buildKey,
-    state: item.installed ? "installed" : item.file ? "unindexed" : "missing",
-  }));
+  return Object.entries(buildsMap)
+    .map(([buildKey, item]): DataBuildState => ({
+      buildKey,
+      buildLabel: t.buildLabel[buildKey] ?? buildKey,
+      state: item.installed ? "installed" : item.file ? "unindexed" : "missing",
+    }))
+    .sort((a, b) => compareBuildKey(a.buildKey, b.buildKey));
 }
 
 function gnomadReleases(inventory: Inventory): Record<GnomadRelease, DataBuildState[]> {
@@ -206,7 +233,7 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
 
   if (managed) {
     const pushMulti = (id: ResourceID, name: string, viewer: boolean, scopeNote?: string) => {
-      const builds: DataBuildState[] = (["hg38", "hg19"] as const).map((buildKey) => ({
+      const builds: DataBuildState[] = (["hg19", "hg38"] as const).map((buildKey) => ({
         buildKey,
         buildLabel: t.buildLabel[buildKey] ?? buildKey,
         state: resourceState(id, buildKey),
@@ -218,7 +245,7 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
         id,
         resourceId: id,
         name,
-        build: `${t.buildLabel.hg38} / ${t.buildLabel.hg19}`,
+        build: builds.map((item) => item.buildLabel).join(" / "),
         scope: "multi",
         builds,
         scopeNote,
@@ -301,7 +328,7 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
     kind: "vep",
     id: "vep",
     name: t.vep,
-    build: `${t.buildLabel.hg38} / ${t.buildLabel.hg19}`,
+    build: `${t.buildLabel.hg19} / ${t.buildLabel.hg38}`,
     cache: status.vepCache,
     manageable: Boolean(managed),
     viewer: false,
@@ -360,6 +387,26 @@ function compareDataRows(a: DataRow, b: DataRow): number {
   const rankDiff = dataRank(a) - dataRank(b);
   if (rankDiff !== 0) return rankDiff;
   return a.name.localeCompare(b.name, "en", { sensitivity: "base" });
+}
+
+export function dataRowPolicyId(row: DataRow, selectedRelease?: GnomadRelease, selectedBuild?: string): string {
+  const datasetId =
+    row.kind === "annotation"
+      ? (row.resourceId ?? row.id.replace(/^annotation-/, ""))
+      : row.kind === "managed"
+        ? row.resourceId
+        : row.id;
+  const release =
+    row.kind === "annotation" && row.resourceId === "gnomad"
+      ? (selectedRelease ?? (row.installedRelease === "4.1" ? "4.1" : "2.1.1"))
+      : undefined;
+  const build =
+    row.kind === "annotation" && row.mode === "build-select"
+      ? selectedBuild
+      : row.kind === "managed"
+        ? row.buildKey
+        : undefined;
+  return datasetPolicyLicenseId(datasetId, { release, build });
 }
 
 export function dataRowLicense(row: DataRow, selectedRelease?: GnomadRelease): string {
@@ -425,8 +472,21 @@ export function filterDataRows(rows: readonly DataRow[], filter: DataFilter, que
     if (filter === "viewer" && !row.viewer) return false;
     const versions = row.kind === "vep" ? row.cache.versions.join(" ") : "";
     const detail = row.kind === "bootstrap" ? row.detail : "";
+    const scopeNote = row.kind === "managed" ? (row.scopeNote ?? "") : "";
     return matchesKeywordQuery(
-      [row.name, row.purpose, row.source, row.license, row.version, row.build, dataStateLabel(row), versions, detail],
+      [
+        row.name,
+        row.purpose,
+        row.source,
+        row.license,
+        row.version,
+        row.build,
+        dataStateLabel(row),
+        versions,
+        detail,
+        scopeNote,
+        row.note ?? "",
+      ],
       query
     );
   });

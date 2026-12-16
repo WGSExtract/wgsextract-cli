@@ -26,10 +26,7 @@ export function referenceGenomeHref(code?: string): string {
 
 export function referenceRevisionFromJobs(jobs: readonly Job[]): string {
   return jobs
-    .filter(
-      (job) =>
-        job.status === "succeeded" && ["ref/library", "ref/index", "ref/verify", "ref/library-delete"].includes(job.op)
-    )
+    .filter((job) => job.status === "succeeded" && ["ref/get", "ref/index", "ref/check", "ref/remove"].includes(job.op))
     .map((job) => job.id)
     .sort()
     .join(",");
@@ -48,6 +45,7 @@ export function appDocumentTitle(flags: {
   learn: boolean;
   access: DesktopAccessPage | null;
   adding: boolean;
+  fileName?: string;
   personName?: string;
 }): string {
   const title =
@@ -77,6 +75,6 @@ export function appDocumentTitle(flags: {
                             ? accessText[flags.access].title
                             : flags.adding
                               ? text.add
-                              : (flags.personName ?? text.library);
+                              : (flags.fileName ?? flags.personName ?? text.library);
   return `${flags.viewerOpen ? accessText.viewer.title : title} · ${text.title}`;
 }

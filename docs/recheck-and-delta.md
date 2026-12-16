@@ -1,4 +1,4 @@
-# Recorded resource releases, `ref recheck` and `report-delta`
+# Recorded resource releases, `ref recheck` and `report diff`
 
 A finding rests on the public data it was annotated with. ClinVar
 reclassifies variants every week, so the same calls can give a different
@@ -93,11 +93,11 @@ a build-specific answer. Omit `latest` or use `null` when the latest release
 is unknown. A file of another schema is refused with error code
 `unsupported_schema`.
 
-## `report-delta`: what changed between two runs
+## `report diff`: what changed between two runs
 
 ```sh
-wgsextract report-delta --before old/HG002/HG002_personal_report.manifest.json \
-                        --after HG002/HG002_personal_report.manifest.json
+wgsextract report diff --before old/HG002/HG002_personal_report.manifest.json \
+                       --after HG002/HG002_personal_report.manifest.json
 ```
 
 It compares two result manifests of the same command and sample (a report's
@@ -157,5 +157,5 @@ report of another schema). Its `details` follow `wgsextract.delta/1`
 ([schema](../src/wgsextract_cli/assets/schemas/wgsextract.delta.1.schema.json)).
 
 Both commands are also typed API operations (`api.ref.recheck`,
-`api.report.delta`) and server operations; a read-only server session can't
+`api.report.diff`) and server operations; a read-only server session can't
 set `online`.

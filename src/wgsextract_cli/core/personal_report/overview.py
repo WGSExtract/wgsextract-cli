@@ -24,6 +24,7 @@ from wgsextract_cli.core.report_documents import (
 )
 
 from .context import (
+    Source,
     _command,
     _contamination_fact,
     _Context,
@@ -62,8 +63,43 @@ _QC_METRICS = (
 _MICROARRAY_ROLES = ("combined_kit", "vendor_kit", "aadr")
 
 
+def _recorded_inspect_kind(source: Source) -> str | None:
+    for mapping in (source.details, source.metrics):
+        if isinstance(mapping, dict) and isinstance(
+            recorded := mapping.get("inspect_kind"), str
+        ):
+            return recorded
+    return None
+
+
+def _is_alignment_inspect(source: Source) -> bool:
+    if source.command != "inspect":
+        return False
+    if (recorded := _recorded_inspect_kind(source)) is not None:
+        return recorded == "alignment"
+    return any(
+        str(r.get("kind") or "").lower() in {"bam", "cram", "sam"}
+        or str(r.get("path") or "").lower().endswith((".bam", ".cram", ".sam"))
+        for r in source.records("inputs")
+        if r.get("role") == "input"
+    )
+
+
+def _is_dfasta_inspect(source: Source) -> bool:
+    if source.command != "inspect":
+        return False
+    if (recorded := _recorded_inspect_kind(source)) is not None:
+        return recorded == "dfasta"
+    return any(
+        str(r.get("kind") or "").lower() == "dfasta"
+        or str(r.get("path") or "").lower().endswith((".dfna", ".dfna.gz", ".dfna.bgz"))
+        for r in source.records("inputs")
+        if r.get("role") == "input"
+    )
+
+
 def _overview(ctx: _Context) -> ReportOverviewDocument:
-    info = ctx.latest_vcf(_command("info")) or ctx.latest_vcf(_command("raw info"))
+    info = ctx.latest_vcf(_is_alignment_inspect) or ctx.latest_vcf(_is_dfasta_inspect)
     run = ctx.latest(_command("qc contamination"))
     run = run if run is not None and run.status == "ok" else None
     repeat_run = ctx.latest(_command("health repeats"))
@@ -97,7 +133,7 @@ def _overview(ctx: _Context) -> ReportOverviewDocument:
             )
         )
     if info is not None and info.status == "ok":
-        # Outside a sample workspace nothing is recorded; `info` still says.
+        # Outside a sample workspace nothing is recorded; `inspect` still says.
         known = {f["name"] for f in facts}
         for name, key in _INFO_FACTS:
             value = info.metrics.get(key)
@@ -109,8 +145,8 @@ def _overview(ctx: _Context) -> ReportOverviewDocument:
                     label=dict(_OVERVIEW_FACTS)[name],
                     value=value,
                     text=_fact_text(name, value),
-                    source="info",
-                    method="info --detailed metrics (no sample workspace)",
+                    source="inspect",
+                    method="inspect --detailed metrics (no sample workspace)",
                     confidence=None,
                     file=next(iter(map(ctx.rel, info.files("inputs"))), None),
                     at=info.finished or None,
@@ -155,8 +191,8 @@ def _overview(ctx: _Context) -> ReportOverviewDocument:
     if info is None or info.status != "ok":
         _missing(
             section,
-            "QC metrics and sex (info --detailed)",
-            ctx.command_for("info --detailed", ctx.alignment, "cram"),
+            "QC metrics and sex (inspect --detailed)",
+            ctx.command_for("inspect --detailed", ctx.alignment, "cram"),
         )
     if ctx.alignment and freemix is None:
         _missing(

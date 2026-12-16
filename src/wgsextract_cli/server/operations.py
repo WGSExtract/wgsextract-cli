@@ -50,36 +50,33 @@ from .transport import Kind
 # Explicit API group ownership lets single-operation requests load only their
 # own group. The public catalog separately enumerates all API modules.
 _OPERATION_GROUPS: dict[str, Callable[[], ModuleType]] = {
-    "analyze": lambda: import_module("wgsextract_cli.api.analyze"),
     "ancestry": lambda: import_module("wgsextract_cli.api.ancestry"),
     "annotate": lambda: import_module("wgsextract_cli.api.annotate"),
-    "bam": lambda: import_module("wgsextract_cli.api.bam"),
     "call": lambda: import_module("wgsextract_cli.api.call"),
     "consensus": lambda: import_module("wgsextract_cli.api.consensus"),
-    "deps": lambda: import_module("wgsextract_cli.api.deps"),
-    "example-genome": lambda: import_module("wgsextract_cli.api.examples"),
+    "dev": lambda: import_module("wgsextract_cli.api.dev"),
     "extract": lambda: import_module("wgsextract_cli.api.extract"),
-    "fastq": lambda: import_module("wgsextract_cli.api.fastq"),
     "health": lambda: import_module("wgsextract_cli.api.health"),
     "info": lambda: import_module("wgsextract_cli.api.info"),
+    "inspect": lambda: import_module("wgsextract_cli.api.inspect"),
+    "library": lambda: import_module("wgsextract_cli.api.library"),
     "lineage": lambda: import_module("wgsextract_cli.api.lineage"),
     "lookup": lambda: import_module("wgsextract_cli.api.lookup"),
     "methylation": lambda: import_module("wgsextract_cli.api.methylation"),
     "microarray": lambda: import_module("wgsextract_cli.api.microarray"),
-    "mygenomes": lambda: import_module("wgsextract_cli.api.mygenomes"),
-    "pet-align": lambda: import_module("wgsextract_cli.api.pet"),
     "qc": lambda: import_module("wgsextract_cli.api.qc"),
     "raw": lambda: import_module("wgsextract_cli.api.raw"),
     "reads": lambda: import_module("wgsextract_cli.api.reads"),
     "ref": lambda: import_module("wgsextract_cli.api.ref"),
     "report": lambda: import_module("wgsextract_cli.api.report"),
-    "sample": lambda: import_module("wgsextract_cli.api.sample"),
     "sign": lambda: import_module("wgsextract_cli.api.sign"),
+    "tools": lambda: import_module("wgsextract_cli.api.tools"),
     "vcf": lambda: import_module("wgsextract_cli.api.vcf"),
     "vep": lambda: import_module("wgsextract_cli.api.vep"),
+    "workflow": lambda: import_module("wgsextract_cli.api.workflow"),
     "_server_bam": lambda: import_module("wgsextract_cli.api._server_bam"),
 }
-_OPERATION_GROUP_ALIASES = {"report-delta": "report"}
+_OPERATION_GROUP_ALIASES: dict[str, str] = {}
 
 
 @functools.cache

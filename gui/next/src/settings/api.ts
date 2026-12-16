@@ -1,3 +1,4 @@
+import type { PolicyUseType } from "../../../app/shared/policy.ts";
 import type { PathPickResponse } from "../../../app/shared/types.js";
 import { openBrowserPathPicker } from "../../../app/web/src/client/browser-path-picker.ts";
 import { message } from "../locale.ts";
@@ -21,6 +22,7 @@ export type DesktopSettings = {
   target: string;
   displayPath?: string;
   values: Partial<Record<FolderSetting, string>> & {
+    use_type?: PolicyUseType;
     atomic_outputs?: boolean;
     keep_awake: boolean;
     server_max_jobs?: number;
@@ -89,9 +91,11 @@ export class HttpStatusError extends Error {
 
 export class DesktopResponseError extends Error {
   readonly status?: number;
-  constructor(message: string, status?: number) {
+  readonly code?: string;
+  constructor(message: string, status?: number, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -110,9 +114,10 @@ async function post(path: string, body: object, signal?: AbortSignal, revision?:
     signal,
   });
   if (!response.ok) {
-    const body = (await response.json().catch(() => undefined)) as { error?: unknown } | undefined;
+    const body = (await response.json().catch(() => undefined)) as { error?: unknown; code?: unknown } | undefined;
+    const code = typeof body?.code === "string" && body.code.trim() ? body.code.trim() : undefined;
     if (typeof body?.error === "string" && body.error.trim())
-      throw new DesktopResponseError(body.error, response.status);
+      throw new DesktopResponseError(body.error, response.status, code);
     throw new HttpStatusError(response.status);
   }
   return response;

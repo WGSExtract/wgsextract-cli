@@ -7,17 +7,25 @@ import json
 import logging
 from collections import Counter
 from collections.abc import Iterable, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from wgsextract_cli.core.builds import build_from_chr1_length
-from wgsextract_cli.core.chromosomes import chromosome_aliases, match_chromosome_name
+from wgsextract_cli.core.builds import (
+    CHRY_LENGTH_BUILDS,
+    build_from_contig_lengths,
+)
+from wgsextract_cli.core.chromosomes import match_chromosome_name
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
+from wgsextract_cli.core.working_copies import (
+    min_max_regions,
+    working_alignment_slice,
+)
 
 from .counter import TractReads, collect
 from .panel import Marker, Tract, markers, provenance, tracts
 
-Y_LENGTH_BUILDS = {59373566: "hg19", 57227415: "hg38", 62460029: "t2t"}
+Y_LENGTH_BUILDS = CHRY_LENGTH_BUILDS
 # Unmapped, secondary, QC-fail, duplicate and supplementary reads.
 EXCLUDE_FLAGS = "0xF04"
 # Reads of a multicopy marker map to any copy with low MAPQ; an allele one
@@ -271,11 +279,35 @@ def read_alignments(
         encoding="utf-8",
         newline="\n",
     )
-    command = ["samtools", "view", "-F", EXCLUDE_FLAGS, "-M", "-L", str(bed)]
-    if reference and path.suffix.lower() == ".cram":
-        command += ["-T", str(reference)]
-    command.append(str(path))
-    out = run_command(command, capture_output=True).stdout
+    slice_regions = (
+        min_max_regions(
+            [
+                *((contig, s + 1) for s, _ in rows),
+                *((contig, e) for _, e in rows),
+            ],
+            padding=1000,
+        )
+        if rows
+        else [contig]
+    )
+    with ExitStack() as copies:
+        reads_path = Path(
+            working_alignment_slice(
+                copies,
+                str(path),
+                slice_regions,
+                reference=str(reference) if reference else None,
+                access="sampled",
+                scope_fraction=0.02,
+                disk=[(str(work), 16 * 1024 * 1024)],
+                indexed=True,
+            )
+        )
+        command = ["samtools", "view", "-F", EXCLUDE_FLAGS, "-M", "-L", str(bed)]
+        if reference and reads_path.suffix.lower() == ".cram":
+            command += ["-T", str(reference)]
+        command.append(str(reads_path))
+        out = run_command(command, capture_output=True).stdout
     reads = []
     for line in out.splitlines():
         fields = line.split("\t", 10)
@@ -305,11 +337,8 @@ def y_contig(lengths: dict[str, int], path: Path) -> str:
 
 
 def header_build(lengths: dict[str, int]) -> str | None:
-    """The build from the chrY length, else chr1's (for Y-only extracts)."""
-    for name in chromosome_aliases("chrY"):
-        if name in lengths and lengths[name] in Y_LENGTH_BUILDS:
-            return Y_LENGTH_BUILDS[lengths[name]]
-    return build_from_chr1_length(lengths)
+    """The build from the header's contig lengths (chr1 and chrY must agree)."""
+    return build_from_contig_lengths(lengths, allowed=("hg19", "hg38", "t2t"))
 
 
 def call_markers(

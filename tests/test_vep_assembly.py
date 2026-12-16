@@ -5,8 +5,16 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.session_probe_cache import install_session_probe_cache
 from tests.test_vep_run import _value, ensembl_test_cache
 from wgsextract_cli.api import AnnotateVepParams
+
+
+@pytest.fixture(autouse=True)
+def _reuse_session_probes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    install_session_probe_cache(monkeypatch, tmp_path_factory)
 
 
 def _command(lib, **overrides):

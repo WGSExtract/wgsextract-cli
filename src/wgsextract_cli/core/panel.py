@@ -16,7 +16,7 @@ from functools import cache
 from importlib import resources
 from pathlib import Path
 
-from wgsextract_cli.core.builds import build_from_chr1_length
+from wgsextract_cli.core.builds import build_from_chr1_length, display_build
 from wgsextract_cli.core.chromosomes import match_chromosome_name
 from wgsextract_cli.core.panel_presets import PRESETS, preset_genes
 from wgsextract_cli.core.utils import UsageError
@@ -66,6 +66,13 @@ _BASIS_RANK = {"mane_select": 0, "refseq_select": 1, "longest": 2}
 
 @cache
 def load_annotations(build: str) -> Annotations:
+    if build not in BUILDS:
+        supported = ", ".join(display_build(b) or b for b in BUILDS)
+        shown = display_build(build) or build
+        raise UsageError(
+            f"Gene panel annotations are not available for build {shown!r}; "
+            f"supported builds: {supported}."
+        )
     resource = resources.files("wgsextract_cli").joinpath(
         f"assets/panel/genes_{build}.tsv.gz"
     )

@@ -14,7 +14,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any, Protocol
 
-from wgsextract_cli.api._params import param_fields
+from wgsextract_cli.api._params import effective_path_kind, param_fields
 from wgsextract_cli.commands._readiness_tools import command_tools
 from wgsextract_cli.core import execution_context, read_scope
 from wgsextract_cli.core.alignment.memory import total_memory
@@ -183,7 +183,8 @@ def inspect_submission(
                 _diagnostic("missing_input", "vcf_input", "Choose an input VCF.")
             )
     for field in param_fields(type(params)):
-        if field.name not in _INPUTS or not field.spec.path or field.name in skipped:
+        path_kind = effective_path_kind(name, field, params)
+        if field.name not in _INPUTS or not path_kind or field.name in skipped:
             continue
         value = getattr(params, field.name)
         paths = value if isinstance(value, tuple) else (value,)
@@ -206,7 +207,7 @@ def inspect_submission(
                         "Choose an existing, accessible path.",
                         severity="error",
                         path=path,
-                        repair=repair_hint("ref/library-list", path)
+                        repair=repair_hint("ref/list", path)
                         if code == "reference_missing"
                         else None,
                     )
@@ -223,8 +224,8 @@ def inspect_submission(
                     )
                 )
                 continue
-            if (stat.S_ISDIR(mode) and field.spec.path != "file") or (
-                stat.S_ISREG(mode) and field.spec.path != "directory"
+            if (stat.S_ISDIR(mode) and path_kind != "file") or (
+                stat.S_ISREG(mode) and path_kind != "directory"
             ):
                 checked.setdefault(field.name, []).append(path)
             else:

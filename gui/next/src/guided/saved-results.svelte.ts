@@ -1,3 +1,4 @@
+import { untrack } from "svelte";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { conversions } from "./convert.ts";
 import { hirisplexOp } from "./hirisplex-s.ts";
@@ -7,18 +8,66 @@ import { readSavedResults, type SavedResult, type SavedResultSummary } from "./s
 
 export type { SavedResult };
 
-const ops = new Set([
+export const guidedResultOps: ReadonlySet<string> = new SvelteSet([
   ...conversions.map(({ op }) => op),
   "ancestry/admixture",
   "lineage/y",
   "lineage/mt",
   "reads/extract",
   "consensus/dfasta",
+  "info/chip",
 ]);
+
+export const fileOriginOps: ReadonlySet<string> = new SvelteSet(["inspect", "qc/coverage"]);
+
+export const fileDetailOps: ReadonlySet<string> = new SvelteSet([
+  ...guidedResultOps,
+  ...fileOriginOps,
+  hirisplexOp,
+  "inspect/build",
+  "qc/fastqc",
+  "qc/fastp",
+  "qc/vcf",
+  "qc/contamination",
+  "lineage/y-str",
+  "lineage/y-private",
+  "ancestry/relate",
+  "ancestry/roh",
+  "report/make",
+  "report/diff",
+  "health/pgs",
+  "health/pharmacogenomics",
+  "health/paralogs",
+  "health/target-cnv",
+  "health/panel/check",
+  "call/all",
+  "call/small",
+  "call/mt",
+  "call/y",
+  "reads/align",
+  "reads/realign",
+  "vcf/export",
+  "vcf/compare",
+  "microarray",
+  "microarray/compare",
+  "microarray/liftover",
+  "microarray/merge",
+  "sign/create",
+  "sign/verify",
+]);
+
+const FASTQ_PATH_RE = /\.(?:fastq|fq)(?:\.(?:gz|bgz))?$/i;
+
+function isFastqPath(raw: string): boolean {
+  return FASTQ_PATH_RE.test(raw.trim());
+}
 
 export function resultRevision(jobs: readonly SavedResultSummary[]) {
   return jobs
-    .filter(({ op, status }) => (ops.has(op) || op === hirisplexOp) && status === "succeeded")
+    .filter(
+      ({ op, status }) =>
+        (guidedResultOps.has(op) || fileOriginOps.has(op) || op === hirisplexOp) && status === "succeeded"
+    )
     .map(({ id }) => id)
     .sort()
     .join(",");
@@ -26,6 +75,7 @@ export function resultRevision(jobs: readonly SavedResultSummary[]) {
 
 export type ResultLookup = { state: "checking" | "unavailable" } | { state: "ready"; jobs: SavedResult[] };
 type Query = { revision: string; lookup: ResultLookup };
+type CandidateJobEntry = readonly [id: string, op: string, paths: readonly string[]];
 
 /** Normalize a source path to match daemon `normalizedComparePath` equivalence.
  * Returns `null` when dot-segments make client-side equivalence uncertain so
@@ -55,7 +105,7 @@ export function useSavedResults(
   getSources: () => string[],
   getRevision: () => string,
   enabled: () => boolean,
-  operations: ReadonlySet<string> = ops
+  operations: ReadonlySet<string> = guidedResultOps
 ) {
   const store = sharedJobsStore();
   const queries = new SvelteMap<string, Query>();
@@ -63,15 +113,36 @@ export function useSavedResults(
   const revision = $derived(`${retry}:${getRevision()}`);
   const paths = $derived(JSON.stringify([...new SvelteSet(getSources())]));
   const storeLoading = $derived(Boolean(store?.loading));
-  const completeJobs = $derived(store?.complete ? store.snapshot : undefined);
+  // Primitive key derived only from relevant succeeded jobs so unrelated active
+  // job progress updates never change identity, clear cards, or re-fetch.
+  const candidateJobsKey = $derived.by(() => {
+    if (!store?.complete) return "incomplete";
+    const entries: CandidateJobEntry[] = [];
+    for (const job of store.snapshot) {
+      if (job.status !== "succeeded" || !operations.has(job.op)) continue;
+      entries.push([job.id, job.op, job.inputs?.paths ?? []]);
+    }
+    entries.sort((a, b) => a[0].localeCompare(b[0]));
+    return JSON.stringify(entries);
+  });
   $effect(() => {
     const parsed: unknown = JSON.parse(paths);
     const version = revision;
-    const knownJobs = completeJobs;
-    if (!isStringArray(parsed) || !parsed.length || !enabled() || storeLoading) return;
-    const sources = parsed;
+    const jobsKey = candidateJobsKey;
+    const sources = isStringArray(parsed) ? parsed : [];
+    const active = enabled();
+    const sourceSet = new SvelteSet(active ? sources : []);
+    // Prune removed sources BEFORE returning early (even when the source list
+    // becomes empty or disabled) so re-adding a path never exposes a stale ready
+    // receipt before revalidation. Untracked so reading queries.keys() never
+    // subscribes this effect to its own writes.
+    untrack(() => {
+      for (const existing of [...queries.keys()]) {
+        if (!sourceSet.has(existing)) queries.delete(existing);
+      }
+    });
+    if (!sources.length || !active || storeLoading) return;
     const controller = new AbortController();
-    queries.clear();
     const update = (source: string, lookup: ResultLookup) => {
       if (!controller.signal.aborted) {
         queries.set(source, { revision: version, lookup });
@@ -80,17 +151,20 @@ export function useSavedResults(
 
     // When /api/next/jobs returned the complete local job list (with inputs.paths),
     // sources with ZERO matching succeeded jobs cannot have a saved result and need
-    // no HTTP call. Any source with 1+ candidate jobs (or uncertain path equivalence)
-    // still uses the server-validated /v1/jobs?source=... lookup so allowed-folder,
-    // fingerprint, and sample-selection checks remain authoritative.
+    // no HTTP call. Any source with 1+ candidate jobs (or a FASTQ file when any
+    // FASTQ inspect receipt exists, since sibling R2 may not be listed in inputs.paths)
+    // uses the authoritative daemon /v1/jobs?source=... lookup.
     let candidateSources: Record<string, true> | undefined;
+    let hasFastqCandidate = false;
     let uncertainJobPath = false;
-    if (knownJobs) {
+    if (jobsKey !== "incomplete") {
+      const entries = JSON.parse(jobsKey) as CandidateJobEntry[];
       candidateSources = Object.create(null) as Record<string, true>;
-      for (const job of knownJobs) {
-        if (job.status !== "succeeded" || !operations.has(job.op)) continue;
-        const pathsForJob = job.inputs?.paths;
-        if (!pathsForJob?.length) continue;
+      for (const [, op, pathsForJob] of entries) {
+        if (op === "qc/fastqc" || (op === "inspect" && (!pathsForJob.length || pathsForJob.some(isFastqPath)))) {
+          hasFastqCandidate = true;
+        }
+        if (!pathsForJob.length) continue;
         for (const p of pathsForJob) {
           const key = normalizedSourceKey(p);
           if (key === null) {
@@ -107,7 +181,8 @@ export function useSavedResults(
     const toFetch: string[] = [];
     for (const source of sources) {
       const key = normalizedSourceKey(source);
-      if (candidateSources && key !== null && !candidateSources[key]) {
+      const allowFastqSibling = hasFastqCandidate && isFastqPath(source);
+      if (candidateSources && key !== null && !candidateSources[key] && !allowFastqSibling) {
         update(source, { state: "ready", jobs: [] });
         continue;
       }
@@ -140,7 +215,9 @@ export function useSavedResults(
     forSource(source: string): ResultLookup {
       if (!enabled()) return { state: "unavailable" };
       const query = queries.get(source);
-      return query?.revision === revision ? query.lookup : { state: "checking" };
+      if (!query) return { state: "checking" };
+      if (query.revision === revision || query.lookup.state === "ready") return query.lookup;
+      return { state: "checking" };
     },
     retry() {
       retry += 1;
@@ -150,7 +227,12 @@ export function useSavedResults(
 
 export function resultFor(lookup: ResultLookup, op: string, selector?: string) {
   return lookup.state === "ready"
-    ? lookup.jobs.find((job) => job.op === op && (!selector || job.recipe_selector === selector))
+    ? lookup.jobs.find((job) => {
+        if (job.op !== op) return false;
+        if (!selector) return true;
+        const actual = job.recipe_selector ?? (typeof job.params?.to === "string" ? job.params.to : undefined);
+        return actual === selector;
+      })
     : undefined;
 }
 

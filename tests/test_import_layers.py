@@ -1,6 +1,7 @@
 """Guard the lazy API-to-runner boundary and independent parameter specs."""
 
 import ast
+import functools
 import inspect
 import pickle
 import subprocess
@@ -22,19 +23,29 @@ FACADES = {
 EXPORTS = {f"{API_PACKAGE}._public", f"{API_PACKAGE}._exports"}
 
 
-def _imports(path: Path, *, eager_only: bool) -> Iterator[tuple[int, str, bool]]:
-    pending: list[ast.AST] = [
-        ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    ]
+@functools.cache
+def _parsed_imports(
+    path: Path,
+) -> tuple[tuple[tuple[int, str, bool], ...], tuple[tuple[int, str, bool], ...]]:
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     package = ".".join(path.parent.relative_to(SOURCE).parts)
+    eager: list[tuple[int, str, bool]] = []
+    all_imports: list[tuple[int, str, bool]] = []
+    pending: list[tuple[ast.AST, bool]] = [(tree, False)]
     while pending:
-        node = pending.pop()
-        if eager_only and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        node, in_function = pending.pop()
+        node_type = type(node)
+        if node_type is ast.FunctionDef or node_type is ast.AsyncFunctionDef:
+            for child in ast.iter_child_nodes(node):
+                pending.append((child, True))
             continue
-        if isinstance(node, ast.Import):
+        if node_type is ast.Import:
             for alias in node.names:
-                yield node.lineno, alias.name, alias.name == API_PACKAGE
-        elif isinstance(node, ast.ImportFrom):
+                entry = (node.lineno, alias.name, alias.name == API_PACKAGE)
+                all_imports.append(entry)
+                if not in_function:
+                    eager.append(entry)
+        elif node_type is ast.ImportFrom:
             module = resolve_name("." * node.level + (node.module or ""), package)
             for alias in node.names:
                 target = f"{module}.{alias.name}"
@@ -42,9 +53,19 @@ def _imports(path: Path, *, eager_only: bool) -> Iterator[tuple[int, str, bool]]
                     module == API_PACKAGE
                     and (not alias.name.startswith("_") or alias.name == "__all__")
                 )
-                yield node.lineno, target, flat_api
+                entry = (node.lineno, target, flat_api)
+                all_imports.append(entry)
+                if not in_function:
+                    eager.append(entry)
         else:
-            pending.extend(ast.iter_child_nodes(node))
+            for child in ast.iter_child_nodes(node):
+                pending.append((child, in_function))
+    return tuple(eager), tuple(all_imports)
+
+
+def _imports(path: Path, *, eager_only: bool) -> Iterator[tuple[int, str, bool]]:
+    eager, all_imports = _parsed_imports(path)
+    return iter(eager if eager_only else all_imports)
 
 
 def _forbidden(
@@ -371,3 +392,105 @@ def test_2606_vcf_specs_shared_preserves_public_module_name() -> None:
     from wgsextract_cli.api.vcf_specs.shared import reference_evidence_param
 
     assert reference_evidence_param.__module__ == "wgsextract_cli.api.vcf"
+
+
+def test_2606_phase6_help_catalog_and_core_leaf_boundaries() -> None:
+    core = PACKAGE / "core"
+    help_catalog = PACKAGE / "commands" / "_help_catalog"
+    help_groups = {
+        f"wgsextract_cli.commands._help_catalog.{path.stem}"
+        for path in help_catalog.glob("[a-z]*.py")
+    }
+    violations = _forbidden(
+        [help_catalog / "__init__.py"],
+        help_groups,
+    )
+    violations += _forbidden(
+        [core / "working_copy_options.py"],
+        {"wgsextract_cli.core.working_copies", "wgsextract_cli.core.config"},
+    )
+    violations += _forbidden(
+        [core / "config.py"],
+        {"wgsextract_cli.core.working_copies"},
+    )
+    violations += _forbidden(
+        [
+            core / "ref_library" / "assets.py",
+            core / "ref_library" / "mitochondrial.py",
+        ],
+        {"wgsextract_cli.core.variant_files"},
+    )
+    violations += _forbidden(
+        [core / "vcf_reference.py"],
+        {"wgsextract_cli.core.dbsnp", "wgsextract_cli.core.annotation_resources"},
+    )
+    violations += _forbidden(
+        [
+            core / "dbsnp_paths.py",
+            core / "_gtex_track.py",
+            core / "_regulatory_track.py",
+            core / "_resource_mirror_catalog.py",
+        ],
+        {
+            "wgsextract_cli.core.ref_library.downloads",
+            "wgsextract_cli.core.ref_library.download_resume",
+            "wgsextract_cli.core.ref_library.resolver",
+            "wgsextract_cli.core.resource_mirrors",
+        },
+    )
+    violations += _forbidden(
+        [core / "ref_library" / "resolver.py"],
+        {"wgsextract_cli.core.gtex_data", "wgsextract_cli.core.regulatory_data"},
+    )
+    violations += _forbidden(
+        [core / "resource_releases.py"],
+        {"wgsextract_cli.core.resource_mirrors"},
+    )
+    violations += _forbidden(
+        [API / "_platform_support.py"],
+        {"wgsextract_cli.core.imputation_panel"},
+    )
+    assert not violations, "\n".join(violations)
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+from wgsextract_cli.commands._help_catalog import CommandHelp, _h
+
+assert CommandHelp and _h
+loaded = [
+    name
+    for name in sys.modules
+    if name.startswith("wgsextract_cli.commands._help_catalog.")
+]
+assert not loaded, loaded
+""",
+        ],
+        cwd=SOURCE.parent,
+        check=True,
+    )
+
+    spawn_hooks = Path(__file__).resolve().parent / "fakes" / "spawn_hooks.py"
+    tree = ast.parse(spawn_hooks.read_text(encoding="utf-8"), filename=str(spawn_hooks))
+    forbidden_hooks = (
+        "tests.fakes.in_process_cli",
+        "wgsextract_cli.main",
+        "wgsextract_cli.cli",
+    )
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name in forbidden_hooks or alias.name.startswith(
+                    tuple(f"{p}." for p in forbidden_hooks)
+                ):
+                    found.append(f"spawn_hooks.py:{node.lineno}: {alias.name}")
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            if node.module in forbidden_hooks or node.module.startswith(
+                tuple(f"{p}." for p in forbidden_hooks)
+            ):
+                found.append(f"spawn_hooks.py:{node.lineno}: {node.module}")
+    assert not found, "\n".join(found)

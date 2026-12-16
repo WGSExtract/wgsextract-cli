@@ -22,13 +22,13 @@ install:
     pixi install
     pixi install -e dev
 
-# Run the CLI, e.g. `just run info --input sample.bam`
+# Run the CLI, e.g. `just run inspect --input sample.bam`
 [positional-arguments]
 [unix]
 run *args:
     pixi run wgsextract "$@"
 
-# Run the CLI, e.g. `just run info --input sample.bam`
+# Run the CLI, e.g. `just run inspect --input sample.bam`
 [extension(".ps1")]
 [positional-arguments]
 [script("powershell.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File")]

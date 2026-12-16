@@ -5,8 +5,7 @@ set -eu
 
 repo_root="$(CDPATH= cd "$(dirname "$0")/.." && pwd)"
 work_dir="${WGSEXTRACT_INSTALLER_TEST_DIR:-$repo_root/out/ci-installer}"
-source_parent="$work_dir/source"
-source_dir="$source_parent/wgsextract-cli-installer-test"
+archive_prefix="wgsextract-cli-installer-test"
 archive="$work_dir/wgsextract-cli-installer-test.tar.gz"
 install_dir="$work_dir/install"
 home_dir="$work_dir/home"
@@ -23,21 +22,46 @@ fake_pixi_archive="$work_dir/fake-pixi.tar.gz"
 test_installer="$work_dir/install-under-test.sh"
 
 rm -rf "$work_dir"
-mkdir -p "$source_dir" "$home_dir" "$fake_bin" "$fake_pixi_source"
+mkdir -p "$home_dir" "$fake_bin" "$fake_pixi_source"
 # The env dir is shared with another project; the installer creates the cache.
 other_project_envs="$pixi_env_dir/other-project-1/envs/default"
 mkdir -p "$other_project_envs"
 
 cd "$repo_root"
-git ls-files --cached --others --exclude-standard | while IFS= read -r path; do
-    # Mirror the working tree: skip tracked files deleted but not yet committed.
-    [ -e "$repo_root/$path" ] || [ -L "$repo_root/$path" ] || continue
-    target_dir="$source_dir/$(dirname "$path")"
-    mkdir -p "$target_dir"
-    cp -pP "$repo_root/$path" "$source_dir/$path"
-done
+# Stream the working tree straight into the test tarball instead of forking
+# dirname/mkdir/cp once per tracked file (4k+ files was ~100s on macOS CI).
+python_bin="$(command -v python3 || command -v python)"
+"$python_bin" - "$archive" "$archive_prefix" <<'PY'
+import os
+import subprocess
+import sys
+import tarfile
 
-tar -czf "$archive" -C "$source_parent" "$(basename "$source_dir")"
+archive_path, prefix = sys.argv[1], sys.argv[2]
+files = subprocess.check_output(
+    ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+).split(b"\0")
+with open(archive_path, "wb") as out_file:
+    gzip_proc = subprocess.Popen(
+        ["gzip", "-1"], stdin=subprocess.PIPE, stdout=out_file
+    )
+    assert gzip_proc.stdin is not None
+    try:
+        with tarfile.open(fileobj=gzip_proc.stdin, mode="w|") as tar:
+            for raw in files:
+                if not raw:
+                    continue
+                rel = os.fsdecode(raw)
+                # Mirror the working tree: skip tracked files deleted but not yet committed.
+                if not (os.path.exists(rel) or os.path.islink(rel)):
+                    continue
+                tar.add(rel, arcname=f"{prefix}/{rel}", recursive=False)
+    finally:
+        gzip_proc.stdin.close()
+    status = gzip_proc.wait()
+    if status != 0:
+        raise SystemExit(status)
+PY
 
 minimum_pixi="$(sed -n 's/^requires-pixi = ">=\([0-9][0-9.]*\)"$/\1/p' "$repo_root/pixi.toml")"
 sed "s/FAKE_PIXI_VERSION/$minimum_pixi/" > "$fake_pixi_source/pixi" <<'SH'
@@ -66,10 +90,13 @@ case "${1:-}" in
             test -f "${2:-}" || { printf 'missing manifest: %s\n' "${2:-}" >&2; exit 3; }
             shift 2
         fi
+        if [ "${1:-}" = "deps-check" ]; then
+            exit 0
+        fi
         if [ "${1:-}" = "wgsextract" ]; then
             shift
             case "${1:-}" in
-                ""|--help|help|deps)
+                ""|--help|help|tools)
                     exit 0
                     ;;
             esac

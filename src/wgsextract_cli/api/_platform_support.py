@@ -9,7 +9,10 @@ import sys
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.core.native_support import require_native_tool
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
-from wgsextract_cli.core.tool_catalog import clair3_host_supported
+from wgsextract_cli.core.tool_catalog import (
+    clair3_host_supported,
+    imputation_host_supported,
+)
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.core.windows_arm64 import (
     assert_native_windows_python,
@@ -195,8 +198,8 @@ def verify_platform_support(args: Params | argparse.Namespace) -> None:
         require_native_tool(
             "rgatk" if _rgatk_bypasses_java_gatk_block(args) else "gatk"
         )
-    if command == "deps" and (deps_tool := getattr(args, "tool", None)):
-        require_native_tool(str(deps_tool))
+    if command == "tools" and (tools_tool := getattr(args, "tool", None)):
+        require_native_tool(str(tools_tool))
     small_caller = _small_caller(args, command, subcommand)
     if small_caller:
         if small_caller in {"gatk", "deepvariant"}:
@@ -214,11 +217,11 @@ def verify_platform_support(args: Params | argparse.Namespace) -> None:
             require_clair3_platform()
     if command == "call":
         if subcommand == "impute":
-            from wgsextract_cli.core.imputation_panel import (
-                require_supported_platform as require_imputation_platform,
-            )
-
-            require_imputation_platform()
+            if not imputation_host_supported():
+                raise WGSExtractError(
+                    "Imputation supports Linux and macOS (x86-64 and ARM64), "
+                    "and Windows x64. Windows ARM64 is not supported."
+                )
         elif subcommand == "phase":
             require_phasing_platform()
     if command == "health" and subcommand == "acmg":

@@ -63,7 +63,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.prepare-a-sample-batch");
     },
-    ops: ["analyze/batch-gen"],
+    ops: ["workflow/batch"],
   },
   {
     slug: "call-variants",
@@ -125,7 +125,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.whole-sample-analysis");
     },
-    ops: ["analyze/comprehensive"],
+    ops: ["workflow/run"],
     keywords: "workflows workflow comprehensive pipeline significant haplogroups",
   },
   {
@@ -148,7 +148,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.convert-format");
     },
-    ops: ["bam/to-cram", "bam/to-bam", "bam/to-ubam", "bam/unalign"],
+    ops: ["reads/convert"],
     keywords: "extract & transform bam cram ubam fastq",
   },
   {
@@ -156,7 +156,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.quick-coverage-estimate");
     },
-    ops: ["info/coverage-sample"],
+    ops: ["qc/coverage"],
     keywords: "breadth depth sample windows",
   },
   {
@@ -164,7 +164,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.detailed-coverage");
     },
-    ops: ["info/calculate-coverage"],
+    ops: ["qc/coverage"],
     keywords: "depth breadth bins targets bed",
   },
   {
@@ -204,8 +204,8 @@ const entries = [
     get label() {
       return message("next.data.catalog.file-info-reference");
     },
-    ops: ["info", "bam/identify", "fastq/info", "vcf/info", "info/chip", "raw/info"],
-    keywords: "analyze & report identify integrity header md5 dfasta dfna",
+    ops: ["inspect", "inspect/build", "info/chip"],
+    keywords: "analyze & report identify integrity header md5 dfasta dfna fastq vcf bam cram",
   },
   {
     slug: "filter-vcf",
@@ -235,7 +235,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.gene-page");
     },
-    ops: ["info/gene"],
+    ops: ["lookup/gene"],
   },
   {
     slug: "impute",
@@ -296,7 +296,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.combined-quality-report");
     },
-    ops: ["qc/multiqc", "qc/multiqc-metrics"],
+    ops: ["qc/multiqc"],
   },
   {
     slug: "panel-audit",
@@ -317,7 +317,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.dog-or-cat-genome");
     },
-    ops: ["pet-align"],
+    ops: ["reads/align"],
     keywords: "pet fastq dog cat align",
   },
   {
@@ -395,7 +395,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.personal-report");
     },
-    ops: ["report"],
+    ops: ["report/make"],
     keywords: "analyze & report summary findings acmg secondary",
   },
   {
@@ -410,7 +410,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.sample-facts");
     },
-    ops: ["sample/show", "sample/set", "sample/unset"],
+    ops: ["library/facts", "library/facts/set", "library/facts/unset", "library/facts/detect-sex"],
     keywords: "overrides sex platform workspace",
   },
   {
@@ -566,23 +566,14 @@ export function recipeReceiptHref(op: string, receipt: string, slug?: string, se
 }
 
 export const operationLabels: Record<string, string> = {
-  get info() {
-    return message("next.data.catalog.alignment-file-facts");
+  get inspect() {
+    return message("next.data.catalog.inspect-file-facts");
   },
-  get "bam/identify"() {
+  get "inspect/build"() {
     return message("next.data.catalog.identify-an-alignment-s-reference");
-  },
-  get "fastq/info"() {
-    return message("next.data.catalog.fastq-file-facts");
-  },
-  get "vcf/info"() {
-    return message("next.data.catalog.variant-file-facts");
   },
   get "info/chip"() {
     return message("next.data.catalog.dna-test-chip-facts");
-  },
-  get "raw/info"() {
-    return message("next.data.catalog.dfasta-file-facts");
   },
   get "reads/sort"() {
     return message("next.data.catalog.coordinate-sort-and-index");

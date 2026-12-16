@@ -600,7 +600,7 @@ def _check_sample(sample: Sample, ped_sex: str | None) -> None:
             "sex_mismatch",
             "Somalier's inferred sex disagrees with a sample's recorded sex. "
             "See the warning details in the result. Check that the input belongs "
-            "to the right person, or correct it with 'wgsextract sample set --sex'.",
+            "to the right person, or correct it with 'wgsextract library facts set --sex'.",
             sample=sample.name,
             file=sample.input.path,
             inferred=sample.sex,

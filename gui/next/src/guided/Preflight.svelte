@@ -5,6 +5,8 @@
   import FailureNotice from "../jobs/FailureNotice.svelte";
   import type { SubmissionOrigin } from "../jobs/origin.ts";
   import { message } from "../locale.ts";
+  import InlineRepairAction from "../tools/InlineRepairAction.svelte";
+  import { canInlineRepair } from "../tools/inline-repair.ts";
   import PublicDataPrompt from "../tools/PublicDataPrompt.svelte";
   import { downloadTarget } from "../tools/public-data.ts";
   import type { Params } from "../tools/schema.ts";
@@ -74,16 +76,17 @@
       <ul aria-label={message("next.context.checkResults")}>
         {#each checked.diagnostics as item (item)}
           {@const target = allowDownloads ? downloadTarget(item) : undefined}
+          {@const inlineRepair = canInlineRepair(item.repair, op) ? item.repair : undefined}
           <li>
             <FailureNotice
               diagnostic={item}
               {op}
               inline
               kind={item.severity === "warning" ? "info" : "failed"}
-              actions={target ? downloadAction : undefined}
+              actions={target || inlineRepair ? diagnosticActions : undefined}
               onFolderAllowed={() => check.recheck()}
             />
-            {#snippet downloadAction()}
+            {#snippet diagnosticActions()}
               {#if target}
                 <PublicDataPrompt
                   {target}
@@ -97,6 +100,21 @@
                   {onStarted}
                   onInteractionChange={check.downloadInteractionChanged}
                   onDownloaded={() => {
+                    check.recheck();
+                    onDownloaded?.();
+                  }}
+                />
+              {/if}
+              {#if inlineRepair}
+                <InlineRepairAction
+                  repair={inlineRepair}
+                  code={item.code}
+                  {api}
+                  {origin}
+                  {disabled}
+                  primary={item.severity !== "warning" && !target}
+                  onInteractionChange={check.downloadInteractionChanged}
+                  onRepaired={() => {
                     check.recheck();
                     onDownloaded?.();
                   }}
@@ -119,6 +137,12 @@
     gap: 4px;
     min-width: 0;
     overflow-wrap: anywhere;
+  }
+  .preflight.compact {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 8px;
   }
   ul {
     list-style: none;

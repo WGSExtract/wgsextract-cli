@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+from functools import cache
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
@@ -13,15 +14,25 @@ ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_FILE = ROOT / "src/wgsextract_cli/assets/schemas/wgsextract.steps.1.schema.json"
 
 
-def validate(value: object, definition: str | None = None) -> None:
-    schema = json.loads(SCHEMA_FILE.read_text(encoding="utf-8"))
+@cache
+def _load_schema_doc() -> dict[str, object]:
+    return json.loads(SCHEMA_FILE.read_text(encoding="utf-8"))
+
+
+@cache
+def _validator(definition: str | None = None) -> Draft202012Validator:
+    schema = _load_schema_doc()
     if definition is not None:
         schema = {
             "$ref": f"#/$defs/{definition}",
             "$defs": schema["$defs"],
         }
     Draft202012Validator.check_schema(schema)
-    Draft202012Validator(schema).validate(value)
+    return Draft202012Validator(schema)
+
+
+def validate(value: object, definition: str | None = None) -> None:
+    _validator(definition).validate(value)
 
 
 def test_929_step_schema_tracks_writer_models() -> None:

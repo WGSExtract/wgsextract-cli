@@ -4,13 +4,16 @@ import logging
 import os
 import random
 import re
+import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -19,40 +22,45 @@ import psutil
 import pytest
 
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
-from tests.fakes.in_process_cli import _CompletedProcess, _deliver_stream
-from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib, sam_to_bam
-from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import cached_lazy_parser
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import contig_calling
-from wgsextract_cli.core import process_registry
-from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
+from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
 
-try:
-    import pysam as _pysam
-except ImportError:  # pragma: no cover - Windows/minimal fallback
-    _pysam = None
-
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
+_PYSAM_UNSET = object()
+_PYSAM: Any = _PYSAM_UNSET
 _SAMTOOLS_LOCK = threading.Lock()
-_REAL_SAMTOOLS = (
-    Path(p).resolve() if (p := shutil.which("samtools")) is not None else None
-)
-_REAL_BCFTOOLS = (
-    Path(p).resolve() if (p := shutil.which("bcftools")) is not None else None
-)
+_PARSER_LOCK = threading.Lock()
+
+
+def _get_pysam() -> Any:
+    global _PYSAM
+    if _PYSAM is _PYSAM_UNSET:
+        try:
+            import pysam as pysam_mod
+        except ImportError:  # pragma: no cover - Windows/minimal fallback
+            _PYSAM = None
+        else:
+            _PYSAM = pysam_mod
+    return _PYSAM
+
+
+def _rmtree_if_exists(path: Path) -> None:
+    try:
+        shutil.rmtree(path)
+    except FileNotFoundError:
+        pass
 
 
 def _session_cache_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    base = tmp_path_factory.getbasetemp()
-    if os.environ.get("PYTEST_XDIST_WORKER"):
-        base = base.parent
-    root = base / "contig-calling-session"
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
+    root = shared_basetemp_cache(tmp_path_factory, "contig-calling-session")
     root.mkdir(parents=True, exist_ok=True)
     return root
 
@@ -73,24 +81,26 @@ def _build_session_dir(
         if sentinel.is_file():
             return slot
         if atomic_dir:
-            staging = slot.with_name(f".{slot.name}.staging")
-            shutil.rmtree(staging, ignore_errors=True)
-            shutil.rmtree(slot, ignore_errors=True)
+            staging = slot.with_name(f".{slot.name}.{os.getpid()}.staging")
+            _rmtree_if_exists(staging)
+            _rmtree_if_exists(slot)
             staging.mkdir(parents=True)
             try:
                 build(staging)
-                (staging / marker).write_text("ok\n", encoding="utf-8")
+                marker_tmp = staging / f".{marker}.{os.getpid()}.tmp"
+                marker_tmp.write_bytes(b"ok\n")
+                marker_tmp.replace(staging / marker)
                 os.replace(staging, slot)
             except BaseException:
-                shutil.rmtree(staging, ignore_errors=True)
+                _rmtree_if_exists(staging)
                 raise
         else:
-            shutil.rmtree(slot, ignore_errors=True)
+            _rmtree_if_exists(slot)
             slot.mkdir(parents=True)
             build(slot)
-            tmp_marker = slot / f".{marker}.tmp"
-            tmp_marker.write_text("ok\n", encoding="utf-8")
-            os.replace(tmp_marker, sentinel)
+            tmp_marker = slot / f".{marker}.{os.getpid()}.tmp"
+            tmp_marker.write_bytes(b"ok\n")
+            tmp_marker.replace(sentinel)
     return slot
 
 
@@ -109,224 +119,55 @@ def _fast_write_fasta(path: Path, seqs: Mapping[str, str]) -> Path:
         parts.append(header)
         parts.append(body)
     path.write_bytes(b"".join(parts))
-    Path(f"{path}.fai").write_text("".join(fai_lines), encoding="utf-8")
+    Path(f"{path}.fai").write_bytes("".join(fai_lines).encode("utf-8"))
     return path
 
 
 def _sorted_sam_to_bam(lines: Iterable[str], bam_path: Path) -> str:
     """Convert already coordinate-sorted SAM lines into an indexed BAM in-process."""
-    if _pysam is None:
+    pysam_mod = _get_pysam()
+    if pysam_mod is None:
         return sam_to_bam(lines, bam_path)
     sam = bam_path.with_suffix(".sam")
-    sam.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    sam.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
     with _SAMTOOLS_LOCK:
-        prev = _pysam.set_verbosity(0)
+        prev = pysam_mod.set_verbosity(0)
         try:
             with (
-                _pysam.AlignmentFile(str(sam), "r") as src,
-                _pysam.AlignmentFile(str(bam_path), "wb", header=src.header) as dst,
+                pysam_mod.AlignmentFile(str(sam), "r") as src,
+                pysam_mod.AlignmentFile(str(bam_path), "wb", header=src.header) as dst,
             ):
                 for record in src:
                     dst.write(record)
-            _pysam.index(str(bam_path))
+            pysam_mod.index(str(bam_path))
         finally:
-            _pysam.set_verbosity(prev)
+            pysam_mod.set_verbosity(prev)
     sam.unlink(missing_ok=True)
     return str(bam_path)
 
 
-def _resolve_cacheable_tool(tool_name: str) -> Path | None:
-    configured = get_tool_path(tool_name)
-    if not configured or not cacheable_tool(configured):
-        return None
-    try:
-        return Path(configured).resolve()
-    except OSError:
-        return None
-
-
-def _matches_real_tool(exe: str, expected: Path | None, env: Any = None) -> bool:
-    if expected is None:
-        return False
-    if env is not None and not os.path.isabs(exe):
-        return False
-    try:
-        candidate = shutil.which(exe) if os.sep not in exe and "/" not in exe else exe
-        return bool(candidate and Path(candidate).resolve() == expected)
-    except OSError:
-        return False
-
-
-def _run_pysam_samtools_query(
-    cmd: list[str], expected_samtools: Path | None, env: Any = None
-) -> tuple[int, str, str] | None:
-    if (
-        _pysam is None
-        or len(cmd) < 3
-        or not _matches_real_tool(cmd[0], expected_samtools, env)
-    ):
-        return None
-    args = cmd[1:]
-    if args[0] == "view" and args[1] == "-H":
-        ref: str | None = None
-        if len(args) == 3:
-            target = args[2]
-        elif len(args) == 5 and args[2] == "-T":
-            ref, target = args[3], args[4]
-        else:
-            return None
-        if target == "-" or not Path(target).is_file():
-            return None
-        mode = "rc" if target.lower().endswith(".cram") else "rb"
-        with _SAMTOOLS_LOCK:
-            prev = _pysam.set_verbosity(0)
-            try:
-                kwargs: dict[str, Any] = {"check_sq": False}
-                if ref is not None and mode == "rc":
-                    kwargs["reference_filename"] = ref
-                with _pysam.AlignmentFile(target, mode, **kwargs) as af:
-                    return (0, str(af.header), "")
-            except (OSError, ValueError):
-                return None
-            finally:
-                _pysam.set_verbosity(prev)
-    if args[0] == "idxstats" and (
-        len(args) == 2 or (len(args) == 4 and args[1] == "-@")
-    ):
-        target = args[-1]
-        if (
-            target == "-"
-            or not target.lower().endswith(".bam")
-            or not Path(target).is_file()
-            or not (
-                Path(f"{target}.bai").is_file()
-                or Path(target).with_suffix(".bai").is_file()
-            )
-        ):
-            return None
-        with _SAMTOOLS_LOCK:
-            prev = _pysam.set_verbosity(0)
-            try:
-                with _pysam.AlignmentFile(target, "rb") as af:
-                    lines = [
-                        f"{s.contig}\t{af.get_reference_length(s.contig)}\t{s.mapped}\t{s.unmapped}\n"
-                        for s in af.get_index_statistics()
-                    ]
-                    lines.append(f"*\t0\t0\t{af.nocoordinate}\n")
-                return (0, "".join(lines), "")
-            except (OSError, ValueError):
-                return None
-            finally:
-                _pysam.set_verbosity(prev)
-    return None
-
-
-_READONLY_SUFFIXES = frozenset(
-    {".bam", ".bai", ".cram", ".crai", ".fa", ".fai", ".dict"}
-)
-
-
 def _materialize_sample_dir(src_dir: Path, dst_dir: Path) -> Path:
-    """Create a private writable sample workspace sharing read-only data via hardlinks."""
+    """Copy a cached sample workspace into a private writable directory."""
     dst_dir.mkdir(parents=True, exist_ok=True)
     for item in src_dir.iterdir():
-        if item.name == "complete" or item.name.endswith((".lock", ".guard")):
+        if item.name in {".ready", "complete"} or item.name.endswith(
+            (".lock", ".guard", ".tmp")
+        ):
             continue
         target = dst_dir / item.name
         if item.is_dir():
             _materialize_sample_dir(item, target)
             continue
-        if item.suffix.lower() in _READONLY_SUFFIXES:
-            try:
-                os.link(item, target)
-                continue
-            except OSError:
-                pass
         shutil.copy2(item, target)
     return dst_dir
 
 
-@pytest.fixture(autouse=True)
-def _fast_contig_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
-    if _pysam is None:
-        return
-    real_terminate = process_registry.terminate_trees
-
-    def _safe_terminate(processes: Sequence[Any]) -> None:
-        real = [
-            proc
-            for proc in processes
-            if not isinstance(proc, _CompletedProcess)
-            and isinstance(getattr(proc, "pid", None), int)
-            and proc.pid > 0
-        ]
-        if real:
-            real_terminate(real)
-
-    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
-    expected_samtools = _resolve_cacheable_tool("samtools")
-    expected_bcftools = _resolve_cacheable_tool("bcftools")
-    base_spawn = process_registry.ProcessRegistry.spawn
-    install_fast_htslib_queries(monkeypatch)
-    htslib_spawn = process_registry.ProcessRegistry.spawn
-
-    def _spawn(
-        self: process_registry.ProcessRegistry,
-        name: str,
-        cmd: Sequence[str],
-        *,
-        factory: Any = None,
-        **kwargs: Any,
-    ) -> Any:
-        cmd_list = [str(part) for part in cmd]
-        cwd = kwargs.get("cwd")
-        stdin = kwargs.get("stdin")
-        same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
-        if same_cwd and stdin in (None, subprocess.DEVNULL):
-            result = _run_pysam_samtools_query(
-                cmd_list, expected_samtools, kwargs.get("env")
-            )
-            if result is not None:
-                code, stdout_text, stderr_text = result
-                text = bool(kwargs.get("text") or kwargs.get("encoding"))
-                stdout_target = kwargs.get("stdout")
-                stderr_target = kwargs.get("stderr")
-                if stderr_target == subprocess.STDOUT:
-                    stdout_text += stderr_text
-                    stderr_text = ""
-                    stderr_target = None
-                out_stream, out_data = _deliver_stream(
-                    stdout_target, stdout_text, text=text, fallback_stream=None
-                )
-                err_stream, err_data = _deliver_stream(
-                    stderr_target, stderr_text, text=text, fallback_stream=None
-                )
-                return _CompletedProcess(
-                    cmd_list,
-                    code,
-                    out_stream,
-                    err_stream,
-                    stdout_data=out_data,
-                    stderr_data=err_data,
-                )
-        # Never intercept fake bcftools shims installed by _faulty_bcftools.
-        if (
-            cmd_list
-            and Path(cmd_list[0]).stem.lower() == "bcftools"
-            and not _matches_real_tool(
-                cmd_list[0], expected_bcftools, kwargs.get("env")
-            )
-        ):
-            return base_spawn(self, name, cmd, factory=factory, **kwargs)
-        return htslib_spawn(self, name, cmd, factory=factory, **kwargs)
-
-    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
-
-
 def run_wgsextract(*argv: str) -> None:
+    from tests.vcf_pipeline_helpers import cached_lazy_parser
     from wgsextract_cli.cli.parser import parse_args
 
-    args, _ = parse_args(*cached_lazy_parser(), list(argv))
+    with _PARSER_LOCK:
+        args, _ = parse_args(*cached_lazy_parser(), list(argv))
     args.func(args)
 
 
@@ -395,12 +236,12 @@ def _ensure_multicontig_template(tmp_path_factory: pytest.TempPathFactory) -> Pa
                         f"\t*\t0\t0\t{bases}\t{'I' * len(bases)}\tRG:Z:reads"
                     )
         bam = _sorted_sam_to_bam(lines, root / "sample.bam")
-        run_wgsextract("sample", "set", "--input", bam, "--sex", "Male")
+        run_wgsextract("library", "facts", "set", "--input", bam, "--sex", "Male")
 
     return _build_session_dir(
         _session_cache_root(tmp_path_factory),
         "contig calls",
-        "complete",
+        ".ready",
         _build,
     )
 
@@ -441,9 +282,15 @@ def test_968_auto_calling_budget_keeps_calls_identical_to_explicit_override(
 
     _m1_core_levels(monkeypatch)
     monkeypatch.setitem(settings, "cpu_threads", "auto")
-    bam, ref = multicontig_sample
-    calls = []
-    for threads, expected in ((None, 8), (2, 2)):
+    src_dir = Path(multicontig_sample[0]).parent
+    bam_name = Path(multicontig_sample[0]).name
+    ref_name = Path(multicontig_sample[1]).name
+
+    def _run_case(threads: int | None, expected: int) -> str:
+        # Private copy per thread so wgsextract.sample.toml is never contended.
+        private = _materialize_sample_dir(src_dir, tmp_path / f"in-{threads}")
+        bam = str(private / bam_name)
+        ref = str(private / ref_name)
         params = {
             "input": bam,
             "ref": ref,
@@ -457,7 +304,12 @@ def test_968_auto_calling_budget_keeps_calls_identical_to_explicit_override(
             result = api.call.small(api.CallSmallParams(variants="indel", **params))
         assert result.provenance.params["thread_plan"]["calling"] == expected
         output = tmp_path / str(threads) / f"{Path(bam).stem}_{kind}.vcf.gz"
-        calls.append(_read_vcf_body(output))
+        return _read_vcf_body(output)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_auto = pool.submit(_run_case, None, 8)
+        f_explicit = pool.submit(_run_case, 2, 2)
+        calls = [f_auto.result(), f_explicit.result()]
     assert calls[0] and calls[0] == calls[1]
 
 
@@ -520,6 +372,47 @@ def test_more_than_one_thread_calls_contigs_in_parallel_unless_turned_off(
     )
 
 
+def _ensure_two_sample_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    male_template = _ensure_multicontig_template(tmp_path_factory)
+
+    def _build(root: Path) -> None:
+        src_bam = str(male_template / "sample.bam")
+        out_bam = root / "two samples.bam"
+        pysam_mod = _get_pysam()
+        if pysam_mod is not None:
+            with _SAMTOOLS_LOCK:
+                prev = pysam_mod.set_verbosity(0)
+                try:
+                    with pysam_mod.AlignmentFile(src_bam, "rb") as src:
+                        hdr = src.header.to_dict()
+                        rgs = list(hdr.get("RG", []))
+                        rgs.insert(0, {"ID": "b", "SM": "b"})
+                        hdr["RG"] = rgs
+                        with pysam_mod.AlignmentFile(
+                            str(out_bam), "wb", header=hdr
+                        ) as dst:
+                            for rec in src:
+                                dst.write(rec)
+                    pysam_mod.index(str(out_bam))
+                finally:
+                    pysam_mod.set_verbosity(prev)
+        else:
+            sam = run_command(["samtools", "view", "-h", src_bam], capture_output=True)
+            lines = sam.stdout.splitlines()
+            lines.insert(lines.index("@RG\tID:reads\tSM:sample"), "@RG\tID:b\tSM:b")
+            sam_to_bam(lines, out_bam)
+        run_wgsextract(
+            "library", "facts", "set", "--input", str(out_bam), "--sex", "Male"
+        )
+
+    return _build_session_dir(
+        _session_cache_root(tmp_path_factory),
+        "two-samples",
+        ".ready",
+        _build,
+    )
+
+
 @needs_htslib
 @pytest.mark.parametrize(
     ("parallel", "samples", "wait"),
@@ -532,6 +425,7 @@ def test_more_than_one_thread_calls_contigs_in_parallel_unless_turned_off(
 def test_expected_wait_counts_threads_only_for_parallel_calling(
     multicontig_sample: tuple[str, str],
     tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
     caplog: pytest.LogCaptureFixture,
     parallel: bool | None,
     samples: int,
@@ -542,11 +436,9 @@ def test_expected_wait_counts_threads_only_for_parallel_calling(
     samples call in one stream, which more threads don't speed up."""
     bam, ref = multicontig_sample
     if samples > 1:
-        sam = run_command(["samtools", "view", "-h", bam], capture_output=True)
-        lines = sam.stdout.splitlines()
-        lines.insert(lines.index("@RG\tID:reads\tSM:sample"), "@RG\tID:b\tSM:b")
-        bam = str(sam_to_bam(lines, tmp_path / "two samples.bam"))
-        run_wgsextract("sample", "set", "--input", bam, "--sex", "Male")
+        two_tmpl = _ensure_two_sample_template(tmp_path_factory)
+        private = _materialize_sample_dir(two_tmpl, tmp_path / "_input" / "two-samples")
+        bam = str(private / "two samples.bam")
     params = api.CallSmallParams(
         input=Path(bam), ref=Path(ref), outdir=tmp_path, threads=3,
         parallel=parallel, ploidy="GRCh38",
@@ -577,7 +469,7 @@ def test_expected_wait_counts_workers_after_small_contigs_are_batched(
             for start in range(1, 400, 20)
         ]
     bam = _sorted_sam_to_bam(lines, tmp_path / "batched.bam")
-    run_wgsextract("sample", "set", "--input", bam, "--sex", "Male")
+    run_wgsextract("library", "facts", "set", "--input", bam, "--sex", "Male")
     params = api.CallSmallParams(
         input=Path(bam), ref=ref, outdir=tmp_path, threads=4, ploidy="GRCh38"
     )
@@ -591,14 +483,17 @@ def _female(sample: tuple[str, str], root: Path) -> tuple[str, str]:
     """The sample with all but two of its chrY reads dropped: a woman's few
     mismapped chrY reads (its 48 chrY reads to 48 chrX make it a man)."""
     bam, ref = sample
-    if _pysam is not None:
+    pysam_mod = _get_pysam()
+    if pysam_mod is not None:
         out_bam = root / "female.bam"
         with _SAMTOOLS_LOCK:
-            prev = _pysam.set_verbosity(0)
+            prev = pysam_mod.set_verbosity(0)
             try:
                 with (
-                    _pysam.AlignmentFile(bam, "rb") as src,
-                    _pysam.AlignmentFile(str(out_bam), "wb", header=src.header) as dst,
+                    pysam_mod.AlignmentFile(bam, "rb") as src,
+                    pysam_mod.AlignmentFile(
+                        str(out_bam), "wb", header=src.header
+                    ) as dst,
                 ):
                     chry_kept = 0
                     for record in src:
@@ -607,9 +502,9 @@ def _female(sample: tuple[str, str], root: Path) -> tuple[str, str]:
                                 continue
                             chry_kept += 1
                         dst.write(record)
-                _pysam.index(str(out_bam))
+                pysam_mod.index(str(out_bam))
             finally:
-                _pysam.set_verbosity(prev)
+                pysam_mod.set_verbosity(prev)
         return str(out_bam), ref
     sam = run_command(["samtools", "view", "-h", bam], capture_output=True).stdout
     lines = sam.splitlines()
@@ -630,19 +525,21 @@ def _parallel_match_templates(
         female_dir = root / "female"
         female_dir.mkdir()
         female_bam, _ = _female((male_bam, ref), female_dir)
-        run_wgsextract("sample", "set", "--input", female_bam, "--sex", "Female")
+        run_wgsextract(
+            "library", "facts", "set", "--input", female_bam, "--sex", "Female"
+        )
         for sex, bam in (("Male", male_bam), ("Female", female_bam)):
             cram_dir = root / f"{sex.lower()}-cram"
             cram_dir.mkdir()
             cram = str(cram_dir / "sample.cram")
             run_command(["samtools", "view", "-C", "-T", ref, "-o", cram, bam])
             run_command(["samtools", "index", cram])
-            run_wgsextract("sample", "set", "--input", cram, "--sex", sex)
+            run_wgsextract("library", "facts", "set", "--input", cram, "--sex", sex)
 
     root = _build_session_dir(
         _session_cache_root(tmp_path_factory),
         "parallel-match-inputs",
-        "complete",
+        ".ready",
         _build,
         atomic_dir=False,
     )
@@ -671,7 +568,14 @@ def _private_match_input(
 ) -> tuple[str, str]:
     src_dir, alignment_name, ref_path = entry
     private = _materialize_sample_dir(src_dir, dest_dir)
-    return str(private / alignment_name), str(ref_path)
+    private_ref = private / ref_path.name
+    if not private_ref.is_file():
+        shutil.copy2(ref_path, private_ref)
+    ref_fai = Path(f"{ref_path}.fai")
+    private_fai = Path(f"{private_ref}.fai")
+    if ref_fai.is_file() and not private_fai.is_file():
+        shutil.copy2(ref_fai, private_fai)
+    return str(private / alignment_name), str(private_ref)
 
 
 @pytest.fixture
@@ -709,30 +613,33 @@ def _serial_match_baselines(
             if not cache_file.is_file():
                 with build_lock(str(cache_file) + ".lock"):
                     if not cache_file.is_file():
-                        work_dir = root / f".{slug}.work"
-                        shutil.rmtree(work_dir, ignore_errors=True)
-                        sample = _private_match_input(
-                            _parallel_match_templates[(sex, "bam")],
-                            work_dir / "input",
-                        )
-                        serial = _call(
-                            sample,
-                            work_dir / "out",
-                            kind,
-                            1,
-                            baq_flag,
-                        )
-                        headers, body = _read_vcf_parts(serial)
-                        filtered = [
-                            line for line in headers if line.startswith(relevant)
-                        ]
-                        tmp_json = root / f".{slug}.json.tmp"
-                        tmp_json.write_text(
-                            json.dumps({"body": body, "headers": filtered}),
-                            encoding="utf-8",
-                        )
-                        os.replace(tmp_json, cache_file)
-                        shutil.rmtree(work_dir, ignore_errors=True)
+                        work_dir = root / f".{slug}.{os.getpid()}.work"
+                        _rmtree_if_exists(work_dir)
+                        try:
+                            sample = _private_match_input(
+                                _parallel_match_templates[(sex, "bam")],
+                                work_dir / "input",
+                            )
+                            serial = _call(
+                                sample,
+                                work_dir / "out",
+                                kind,
+                                1,
+                                baq_flag,
+                            )
+                            headers, body = _read_vcf_parts(serial)
+                            filtered = [
+                                line for line in headers if line.startswith(relevant)
+                            ]
+                            tmp_json = root / f".{slug}.{os.getpid()}.json.tmp"
+                            tmp_json.write_bytes(
+                                json.dumps({"body": body, "headers": filtered}).encode(
+                                    "utf-8"
+                                )
+                            )
+                            tmp_json.replace(cache_file)
+                        finally:
+                            _rmtree_if_exists(work_dir)
             payload = json.loads(cache_file.read_text(encoding="utf-8"))
             value = (payload["body"], payload["headers"])
             self[key] = value
@@ -758,8 +665,26 @@ def test_parallel_calls_match_serial_body_and_headers(
 ) -> None:
     caplog.set_level(logging.INFO)
     bam, ref = _parallel_match_inputs[(sex, fmt)]
-    serial_body, serial_headers = _serial_match_baselines[(sex, kind, baq_flag)]
-    parallel = _call((bam, ref), tmp_path / "parallel", kind, 3, "--parallel", baq_flag)
+    key = (sex, kind, baq_flag)
+    if key in _serial_match_baselines:
+        serial_body, serial_headers = _serial_match_baselines[key]
+        parallel = _call(
+            (bam, ref), tmp_path / "parallel", kind, 3, "--parallel", baq_flag
+        )
+    else:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_serial = pool.submit(_serial_match_baselines.__getitem__, key)
+            f_parallel = pool.submit(
+                _call,
+                (bam, ref),
+                tmp_path / "parallel",
+                kind,
+                3,
+                "--parallel",
+                baq_flag,
+            )
+            serial_body, serial_headers = f_serial.result()
+            parallel = f_parallel.result()
     parallel_headers_all, parallel_body = _read_vcf_parts(parallel)
     assert serial_body == parallel_body
     assert "chr20\t" in serial_body and "HLA-A*01:01:01:01\t" in serial_body
@@ -775,8 +700,10 @@ def test_parallel_calls_match_serial_body_and_headers(
 _QUAL_ALPHABET = "".join(chr(33 + q) for q in range(15, 41))
 
 
-@pytest.fixture(scope="module")
-def deep_sample(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
+@pytest.fixture
+def deep_sample(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> tuple[str, str]:
     """Two contigs covered by 300 reads, so bcftools subsamples their sites."""
 
     def _build(root: Path) -> None:
@@ -800,25 +727,31 @@ def deep_sample(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
                 )
         _sorted_sam_to_bam(lines, root / "sample.bam")
 
-    root = _build_session_dir(
-        _session_cache_root(tmp_path_factory), "deep calls", "complete", _build
+    template = _build_session_dir(
+        _session_cache_root(tmp_path_factory), "deep calls", ".ready", _build
     )
-    return str(root / "sample.bam"), str(root / "reference.fa")
+    private = _materialize_sample_dir(template, tmp_path / "_input" / "deep calls")
+    return str(private / "sample.bam"), str(private / "reference.fa")
 
 
 def _bodies(
     sample: tuple[str, str], tmp_path: Path, *, indels: bool = False
 ) -> list[str]:
     bam, ref = sample
-    bodies = []
-    for threads in ("1", "3"):
+
+    def _run_one(threads: str) -> str:
         output = str(tmp_path / f"calls-{threads}.vcf.gz")
         contig_calling.call_small_variants(
             bam, ref, output, threads=threads, region=None, profile=[],
             call_args=["--ploidy", "2", "-P", "0"], indels=indels,
             contigs=contig_calling.calling_contigs(bam, ref, threads, None, True),
         )  # fmt: skip
-        bodies.append(_read_vcf_body(output))
+        return _read_vcf_body(output)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_serial = pool.submit(_run_one, "1")
+        f_parallel = pool.submit(_run_one, "3")
+        bodies = [f_serial.result(), f_parallel.result()]
     assert not list(tmp_path.glob(".wgse_call_*"))
     return bodies
 
@@ -895,41 +828,48 @@ def _deep_patches(
     return _sorted_sam_to_bam(lines, root / "sample.bam"), str(ref)
 
 
-@pytest.fixture(scope="module")
-def deep_patches_sample(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
-    root = _build_session_dir(
+@pytest.fixture
+def deep_patches_sample(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> tuple[str, str]:
+    template = _build_session_dir(
         _session_cache_root(tmp_path_factory),
         "deep patches",
-        "complete",
+        ".ready",
         lambda d: _deep_patches(d),
     )
-    return str(root / "sample.bam"), str(root / "reference.fa")
+    private = _materialize_sample_dir(template, tmp_path / "_input" / "deep patches")
+    return str(private / "sample.bam"), str(private / "reference.fa")
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def two_sample_deep_patches(
+    tmp_path: Path,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[str, str]:
-    root = _build_session_dir(
+    template = _build_session_dir(
         _session_cache_root(tmp_path_factory),
         "two-sample deep",
-        "complete",
+        ".ready",
         lambda d: _deep_patches(d, samples=2),
     )
-    return str(root / "sample.bam"), str(root / "reference.fa")
+    private = _materialize_sample_dir(template, tmp_path / "_input" / "two-sample deep")
+    return str(private / "sample.bam"), str(private / "reference.fa")
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def _long_reads_deep_patches(
+    tmp_path: Path,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[str, str]:
-    root = _build_session_dir(
+    template = _build_session_dir(
         _session_cache_root(tmp_path_factory),
         "long-reads deep",
-        "complete",
+        ".ready",
         lambda d: _deep_patches(d, long_reads=True),
     )
-    return str(root / "sample.bam"), str(root / "reference.fa")
+    private = _materialize_sample_dir(template, tmp_path / "_input" / "long-reads deep")
+    return str(private / "sample.bam"), str(private / "reference.fa")
 
 
 @needs_htslib
@@ -985,8 +925,10 @@ def test_several_samples_are_called_in_one_stream(
     assert "contigs with" not in caplog.text
 
 
-@pytest.fixture(scope="module")
-def decoy_heavy(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
+@pytest.fixture
+def decoy_heavy(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> tuple[str, str]:
     """A large contig, 40 small read-bearing contigs (two with 300-read deep
     patches) and 3,000 empty 1 kb decoys, like hs38DH's header."""
 
@@ -1037,10 +979,11 @@ def decoy_heavy(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
                 )
         _sorted_sam_to_bam(lines, root / "sample.bam")
 
-    root = _build_session_dir(
-        _session_cache_root(tmp_path_factory), "decoy-calls", "complete", _build
+    template = _build_session_dir(
+        _session_cache_root(tmp_path_factory), "decoy-calls", ".ready", _build
     )
-    return str(root / "sample.bam"), str(root / "reference.fa")
+    private = _materialize_sample_dir(template, tmp_path / "_input" / "decoy-calls")
+    return str(private / "sample.bam"), str(private / "reference.fa")
 
 
 @needs_htslib
@@ -1093,17 +1036,36 @@ def test_iupac_indels_are_valid_without_changing_other_contigs(
     sequences["chr20"] = sequence[:699] + "YR" + sequence[701:]
     ref = str(_fast_write_fasta(tmp_path / "iupac.fa", sequences))
     call_args = ["--ploidy", "2", "-P", "0"]
-    bodies = []
-    for threads in ("1", "3"):
-        output = str(tmp_path / f"indels-{threads}.vcf.gz")
+
+    def _run_indel(threads: str) -> tuple[str, str]:
+        out = str(tmp_path / f"indels-{threads}.vcf.gz")
         contig_calling.call_small_variants(
-            bam, ref, output, threads=threads, region=None,
+            bam, ref, out, threads=threads, region=None,
             profile=[], call_args=call_args, indels=True,
             contigs=contig_calling.calling_contigs(bam, ref, threads, None, True),
         )  # fmt: skip
-        bodies.append(_read_vcf_body(output))
-    assert bodies[0] == bodies[1]
-    body = bodies[0]
+        return out, _read_vcf_body(out)
+
+    def _run_baseline() -> str:
+        baseline = str(tmp_path / "baseline.vcf.gz")
+        stages = contig_calling._pipeline(
+            bam, original_ref, baseline, threads="1", region_args=[],
+            profile=[], call_args=call_args, indels=True,
+        )  # fmt: skip
+        stages[-1] = ["bcftools", "norm", "-f", original_ref, "-Oz", "-o", baseline]
+        run_pipeline(stages)
+        return _read_vcf_body(baseline)
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f1 = pool.submit(_run_indel, "1")
+        f3 = pool.submit(_run_indel, "3")
+        f_base = pool.submit(_run_baseline)
+        _, body1 = f1.result()
+        output, body3 = f3.result()
+        original_body = f_base.result()
+
+    assert body1 == body3
+    body = body1
     records = [line.split("\t") for line in body.splitlines()]
     assert all(
         set(allele) <= set("ACGTN")
@@ -1127,15 +1089,6 @@ def test_iupac_indels_are_valid_without_changing_other_contigs(
     expected = sequences["chr20"][694:699] + "C" + sequences["chr20"][702:710]
     assert consensus == expected
     assert _read_vcf_body(output) == body
-
-    baseline = str(tmp_path / "baseline.vcf.gz")
-    stages = contig_calling._pipeline(
-        bam, original_ref, baseline, threads="1", region_args=[],
-        profile=[], call_args=call_args, indels=True,
-    )  # fmt: skip
-    stages[-1] = ["bcftools", "norm", "-f", original_ref, "-Oz", "-o", baseline]
-    run_pipeline(stages)
-    original_body = _read_vcf_body(baseline)
     assert [line for line in body.splitlines() if not line.startswith("chr20\t")] == [
         line for line in original_body.splitlines() if not line.startswith("chr20\t")
     ]
@@ -1166,6 +1119,54 @@ os.execv({real!r}, [{real!r}, *args])
 """
 
 
+def _write_posix_faulty_bcftools(
+    bin_dir: Path, pids: Path, real: str, rules: Mapping[str, str]
+) -> None:
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    has_hang = "hang" in rules.values()
+    rule_blocks: list[str] = []
+    for target, action in rules.items():
+        q_target = shlex.quote(target)
+        q_pids = shlex.quote(str(pids))
+        if action == "hang":
+            body = f"  printf '%s' \"$$\" > {q_pids}\n  exec sleep 60\n"
+        else:
+            wait_line = (
+                f"  while [ ! -f {q_pids} ]; do sleep 0.005; done\n" if has_hang else ""
+            )
+            body = (
+                wait_line
+                + '  if [ -n "$ofile" ]; then printf "partial output" > "$ofile"; fi\n'
+                + f'  printf "bcftools %s failed\\n" {q_target} >&2\n'
+                + "  exit 1\n"
+            )
+        rule_blocks.append(f"if matches_target {q_target}; then\n{body}fi\n")
+    script = (
+        "#!/bin/sh\n"
+        'subcmd="$1"\n'
+        'rfile=""\n'
+        'ofile=""\n'
+        'prev=""\n'
+        'for arg in "$@"; do\n'
+        '  if [ "$prev" = "-R" ]; then rfile="$arg"; prev=""; continue; fi\n'
+        '  if [ "$prev" = "-o" ]; then ofile="$arg"; prev=""; continue; fi\n'
+        '  if [ "$arg" = "-R" ] || [ "$arg" = "-o" ]; then prev="$arg"; else prev=""; fi\n'
+        "done\n"
+        "matches_target() {\n"
+        '  [ "$subcmd" = "$1" ] && return 0\n'
+        '  [ -n "$rfile" ] || return 1\n'
+        "  tab=$(printf '\\t')\n"
+        '  while IFS="$tab" read -r chrom _rest || [ -n "$chrom" ]; do\n'
+        '    [ "$chrom" = "$1" ] && return 0\n'
+        '  done < "$rfile"\n'
+        "  return 1\n"
+        "}\n" + "".join(rule_blocks) + f'exec {shlex.quote(real)} "$@"\n'
+    )
+    shim = bin_dir / "bcftools"
+    shim.write_bytes(script.encode("utf-8"))
+    shim.chmod(shim.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
 def _faulty_bcftools(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **rules: str
 ) -> Path:
@@ -1176,9 +1177,12 @@ def _faulty_bcftools(
     real = shutil.which("bcftools")
     assert real
     pids = tmp_path / "bin" / "hanging.pid"
-    python_tool(pids.parent, "bcftools", _FAULTY_BCFTOOLS.format(
-        rules=rules, pids=str(pids), real=real
-    ))  # fmt: skip
+    if sys.platform != "win32" and Path("/bin/sh").is_file():
+        _write_posix_faulty_bcftools(pids.parent, pids, real, rules)
+    else:
+        python_tool(pids.parent, "bcftools", _FAULTY_BCFTOOLS.format(
+            rules=rules, pids=str(pids), real=real
+        ))  # fmt: skip
     monkeypatch.setenv("PATH", f"{pids.parent}{os.pathsep}{os.environ['PATH']}")
     clear_tool_caches()
     return pids
@@ -1242,7 +1246,9 @@ with signal_handlers():
                     pid := int(path.read_text(encoding="utf-8"))
                 ):
                     with suppress(ProcessLookupError):
-                        os.kill(pid, signal.SIGKILL)
+                        from wgsextract_cli.core.process_registry import safe_kill_pid
+
+                        safe_kill_pid(pid, signal.SIGKILL)
 
 
 @needs_htslib
@@ -1311,30 +1317,41 @@ def test_unknown_cram_index_does_not_skip_any_contigs(
 
 @needs_htslib
 def test_2639_split_batches_streams_compressed_parts_without_buffering(
-    tmp_path: Path,
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
     """#2639: _split_batches must stream compressed .vcf.gz outputs per contig
     with bounded memory instead of loading the entire batch into RAM."""
     import tracemalloc
 
-    header = (
-        "##fileformat=VCFv4.2\n"
-        "##contig=<ID=chr20,length=1000000>\n"
-        "##contig=<ID=chr21,length=1000000>\n"
-        "##contig=<ID=chr22,length=1000000>\n"
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-    )
-    batch_gz = tmp_path / "batch.vcf.gz"
     # ~5 MiB decompressed across chr20 and chr22; chr21 intentionally empty.
     per_contig = 40_000
-    with gzip.open(batch_gz, "wb", compresslevel=1) as stream:
-        stream.write(header.encode())
-        for contig in ("chr20", "chr22"):
-            for pos in range(1, per_contig + 1):
-                stream.write(
+
+    def _build_batch(root: Path) -> None:
+        header = (
+            "##fileformat=VCFv4.2\n"
+            "##contig=<ID=chr20,length=1000000>\n"
+            "##contig=<ID=chr21,length=1000000>\n"
+            "##contig=<ID=chr22,length=1000000>\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        )
+        with gzip.open(root / "batch.vcf.gz", "wb", compresslevel=1) as stream:
+            stream.write(header.encode("ascii"))
+            for contig in ("chr20", "chr22"):
+                chunk = "".join(
                     f"{contig}\t{pos}\t.\tA\tG\t50\tPASS\t"
-                    "INFO=placeholder_payload_0123456789\n".encode()
+                    "INFO=placeholder_payload_0123456789\n"
+                    for pos in range(1, per_contig + 1)
                 )
+                stream.write(chunk.encode("ascii"))
+
+    cached = _build_session_dir(
+        _session_cache_root(tmp_path_factory),
+        "split-batch-2639",
+        ".ready",
+        _build_batch,
+    )
+    batch_gz = tmp_path / "batch.vcf.gz"
+    shutil.copy2(cached / "batch.vcf.gz", batch_gz)
 
     batches = [{"chr20": 1_000_000, "chr21": 1_000_000, "chr22": 1_000_000}]
     tracemalloc.start()
@@ -1350,12 +1367,14 @@ def test_2639_split_batches_streams_compressed_parts_without_buffering(
     assert all(p.endswith(".vcf.gz") for p in parts)
     # Streaming peak must stay far below the ~5 MiB decompressed batch payload.
     assert peak_bytes < 1_000_000
-    counts = [
-        len(
+
+    def _count(part: str) -> int:
+        return len(
             run_command(
                 ["bcftools", "view", "-H", part], capture_output=True
             ).stdout.splitlines()
         )
-        for part in parts
-    ]
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        counts = list(pool.map(_count, parts))
     assert counts == [per_contig, 0, per_contig]

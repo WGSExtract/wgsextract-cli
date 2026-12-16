@@ -21,7 +21,7 @@ from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
 from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.core.utils import run_command
-from wgsextract_cli.server.operations import find
+from wgsextract_cli.server.operation_specs import find_spec as find
 from wgsextract_cli.server.path_guard import RequestError, params_from_json
 
 
@@ -73,15 +73,15 @@ def test_1591_default_cli_commands_never_attempt_network(tmp_path: Path) -> None
     commands = [
         (["--version"], 0),
         (["help", "--all", "--json"], 0),
-        (["info", "--input", bam], 0),
+        (["inspect", "--input", bam], 0),
         (["reads", "extract", "--region", "mt", "--input", bam], 0),
         (["vcf", "repair", "--vcf-input", str(vcf), "--output", str(prepared)], 0),
-        (["vcf", "info", "--vcf-input", str(prepared)], 0),
+        (["inspect", "--input", str(prepared)], 0),
         (["ref", "status", "--ref", str(library)], 0),
         (["ref", "microarray-targets", "--ref", str(library)], 2),
         (["microarray", "--input", str(vcf), "--ref", str(fasta),
           "--ref-vcf-tab", str(targets)], 0),
-        (["report", "--input", bam, "--outdir", str(tmp_path)], 0),
+        (["report", "make", "--input", bam, "--outdir", str(tmp_path)], 0),
     ]  # fmt: skip
     # Start fresh and instrument Python sockets before importing the CLI.
     # The network-namespace extraction test below covers native subprocesses.
@@ -168,7 +168,7 @@ def test_1052_default_inspection_and_extraction_use_real_tools_offline(
     bam = sam_to_bam(
         sam.read_text(encoding="utf-8").splitlines(), tmp_path / "fake.bam"
     )
-    info = api.info.info(api.InfoParams(input=Path(bam), outdir=tmp_path))
+    info = api.inspect.inspect(api.InspectParams(input=Path(bam), outdir=tmp_path))
     assert info.exit_code == 0
     extracted = api.reads.extract(
         api.ReadsExtractParams(region="mt", input=Path(bam), outdir=tmp_path, threads=1)
@@ -184,7 +184,7 @@ def test_1052_default_inspection_and_extraction_use_real_tools_offline(
 
 def test_1052_empty_library_status_does_not_probe_servers(tmp_path, blocked_network):
     settings["reference_library"] = str(tmp_path / "library")
-    result = api.ref.library_list(api.RefLibraryListParams(ref=tmp_path / "library"))
+    result = api.ref.list(api.RefListParams(ref=tmp_path / "library"))
     assert result.exit_code == 0
     assert not blocked_network
 
@@ -207,7 +207,7 @@ def test_1052_reference_genomes_page_lists_offline_and_keeps_stale_cached_sizes(
     library = tmp_path / "library"
     library.mkdir()
     command = [*control["dataSource"]["arguments"], "--ref", str(library)]
-    empty = CommandResult(command="ref library")
+    empty = CommandResult(command="ref list")
     with collecting(empty):
         run_wgsextract(*command)
     assert empty.details is not None
@@ -218,7 +218,7 @@ def test_1052_reference_genomes_page_lists_offline_and_keeps_stale_cached_sizes(
         json.dumps({url: {"bytes": 123456, "fetched_at": 0}}),
         encoding="utf-8",
     )
-    cached = CommandResult(command="ref library")
+    cached = CommandResult(command="ref list")
     with collecting(cached):
         run_wgsextract(*command)
     assert cached.details is not None
@@ -557,8 +557,8 @@ def test_1052_explicit_real_benchmark_download_is_not_blocked(tmp_path):
         archive.writestr("README", "deliberately lacks benchmark inputs")
     cache = tmp_path / "datasets"
     with serving(body.getvalue()) as server:
-        result = api.benchmark.benchmark(
-            api.BenchmarkParams(
+        result = api.dev.benchmark(
+            api.DevBenchmarkParams(
                 dataset="real",
                 profile="smoke",
                 outdir=tmp_path / "benchmark",

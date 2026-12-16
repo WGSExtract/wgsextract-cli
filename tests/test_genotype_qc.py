@@ -4,15 +4,33 @@ container headers or a BAM index, and genotype rates from written kits."""
 import gzip
 import json
 import logging
+import os
 import random
+import shutil
+import subprocess
 import sys
+import tempfile
+import threading
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
 
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
-from wgsextract_cli.core import config, genotype_qc
+from tests.prepared_data import cacheable_tool
+from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_pipeline_helpers import cached_eager_parser, cached_lazy_parser
+from tests.vep_pgs_helpers import shared_basetemp_cache
+from wgsextract_cli.cli import parser as cli_parser
+from wgsextract_cli.commands.vcf import contig_calling
+from wgsextract_cli.core import config, genotype_qc, process_registry
+from wgsextract_cli.core import utils as core_utils
+from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.genotype_qc import (
     AUTOSOMES,
     CHR_X,
@@ -25,6 +43,295 @@ from wgsextract_cli.core.genotype_qc import (
 from wgsextract_cli.core.microarray.templates import GenotypeTally
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.main import main
+
+_pysam: Any
+try:
+    import pysam as _pysam
+    import pysam.bcftools as _pysam_bcftools
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+    _pysam_bcftools = None
+
+_PYSAM_LOCK = threading.Lock()
+_REAL_CONTIG_RUN_PIPELINE = contig_calling.run_pipeline
+
+
+def _resolved_cacheable_tool(tool_name: str) -> Path | None:
+    configured = get_tool_path(tool_name)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _matches_tool(exe: str, expected: Path | None, path_env: str | None) -> bool:
+    if expected is None:
+        return False
+    try:
+        candidate = (
+            shutil.which(exe, path=path_env)
+            if os.sep not in exe and "/" not in exe
+            else exe
+        )
+        return bool(candidate and Path(candidate).resolve() == expected)
+    except OSError:
+        return False
+
+
+def _install_safe_terminate_trees(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Filter synthetic in-process handles (pid <= 0) before OS signal calls."""
+    if getattr(process_registry.terminate_trees, "_filters_nonpositive_pid", False):
+        return
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        live = [proc for proc in processes if getattr(proc, "pid", 0) > 0]
+        if live:
+            real_terminate(live)
+
+    _safe_terminate._filters_nonpositive_pid = True  # type: ignore[attr-defined]
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
+
+
+def _run_pysam_qc_query(
+    cmd: list[str],
+    *,
+    samtools_expected: Path | None,
+    bcftools_expected: Path | None,
+    path_env: str | None,
+) -> tuple[int, str, str] | None:
+    if _pysam is None or len(cmd) < 2:
+        return None
+    exe = cmd[0]
+    stem = Path(exe).stem.lower()
+    args = cmd[1:]
+
+    if stem == "samtools" and _matches_tool(exe, samtools_expected, path_env):
+        # samtools view -H [-T <ref>] <path>
+        if args[:2] == ["view", "-H"]:
+            ref: str | None = None
+            target_str: str | None = None
+            if len(args) == 3:
+                target_str = args[2]
+            elif len(args) == 5 and args[2] == "-T":
+                ref, target_str = args[3], args[4]
+            if target_str and target_str != "-" and Path(target_str).is_file():
+                mode = "rc" if target_str.lower().endswith(".cram") else "rb"
+                with _PYSAM_LOCK:
+                    prev = _pysam.set_verbosity(0)
+                    try:
+                        kwargs: dict[str, Any] = {}
+                        if ref and Path(ref).is_file():
+                            kwargs["reference_filename"] = ref
+                        with _pysam.AlignmentFile(target_str, mode, **kwargs) as af:
+                            return (0, str(af.header), "")
+                    except (OSError, ValueError):
+                        return None
+                    finally:
+                        _pysam.set_verbosity(prev)
+        # samtools idxstats <path>
+        if len(args) == 2 and args[0] == "idxstats" and Path(args[1]).is_file():
+            with _PYSAM_LOCK:
+                prev = _pysam.set_verbosity(0)
+                try:
+                    return (0, str(_pysam.idxstats(args[1])), "")
+                except (OSError, ValueError, _pysam.SamtoolsError):
+                    return None
+                finally:
+                    _pysam.set_verbosity(prev)
+        # samtools bedcov -j -d 1 [--reference <ref>] <bed> <alignment>
+        if len(args) >= 5 and args[0] == "bedcov" and args[-1] != "-":
+            bed_path, aln_path = Path(args[-2]), Path(args[-1])
+            if bed_path.is_file() and aln_path.is_file():
+                with _PYSAM_LOCK:
+                    prev = _pysam.set_verbosity(0)
+                    try:
+                        return (0, str(_pysam.bedcov(*args[1:])), "")
+                    except (OSError, ValueError, _pysam.SamtoolsError):
+                        return None
+                    finally:
+                        _pysam.set_verbosity(prev)
+        # samtools quickcheck -v -u <path>
+        if len(args) >= 2 and args[0] == "quickcheck" and Path(args[-1]).is_file():
+            with _PYSAM_LOCK:
+                prev = _pysam.set_verbosity(0)
+                try:
+                    return (0, str(_pysam.quickcheck(*args[1:])), "")
+                except (OSError, ValueError, _pysam.SamtoolsError):
+                    return None
+                finally:
+                    _pysam.set_verbosity(prev)
+        return None
+
+    if (
+        stem == "bcftools"
+        and _pysam_bcftools is not None
+        and _matches_tool(exe, bcftools_expected, path_env)
+    ):
+        if len(args) == 3 and args[0] == "view" and args[1] == "-H":
+            target = Path(args[2])
+            if target.is_file():
+                with _PYSAM_LOCK:
+                    prev = _pysam.set_verbosity(0)
+                    try:
+                        return (0, str(_pysam_bcftools.view("-H", str(target))), "")
+                    except (OSError, ValueError, _pysam.SamtoolsError):
+                        return None
+                    finally:
+                        _pysam.set_verbosity(prev)
+    return None
+
+
+def _run_pysam_small_call_pipeline(
+    stages: Sequence[Sequence[object]],
+    bcftools_expected: Path | None,
+) -> bool:
+    """Run a 2-stage bcftools mpileup | bcftools call pipeline in-process."""
+    if _pysam is None or _pysam_bcftools is None or bcftools_expected is None:
+        return False
+    if len(stages) != 2:
+        return False
+    cmd_stages = [[str(part) for part in stage] for stage in stages]
+    mpileup, call = cmd_stages
+    if (
+        len(mpileup) < 3
+        or len(call) < 3
+        or not _matches_tool(mpileup[0], bcftools_expected, None)
+        or not _matches_tool(call[0], bcftools_expected, None)
+        or mpileup[1] != "mpileup"
+        or call[1] != "call"
+        or "-o" not in call
+        or "-Ou" not in mpileup[2:]
+    ):
+        return False
+    # Reject unexpected output-path or output-type overrides on the upstream stage
+    # so only the expected uncompressed-BCF pipe shape is accelerated.
+    for tok in mpileup[2:]:
+        if (
+            tok in ("-o", "--output", "-O", "--output-type")
+            or tok.startswith(("-o", "--output=", "--output-type="))
+            or (tok.startswith("-O") and tok != "-Ou")
+        ):
+            return False
+    mp_args = list(mpileup[2:])
+    bam_arg = mp_args.pop()
+    if not Path(bam_arg).is_file():
+        return False
+    call_args = list(call[2:])
+    with tempfile.TemporaryDirectory(prefix="wgse-qc-pysam-") as tmp_dir:
+        mp_bcf = Path(tmp_dir) / "mpileup.bcf"
+        with _PYSAM_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                _pysam_bcftools.mpileup(
+                    *mp_args, "-o", str(mp_bcf), bam_arg, catch_stdout=False
+                )
+                _pysam_bcftools.call(*call_args, str(mp_bcf), catch_stdout=False)
+                return True
+            except (OSError, ValueError, _pysam.SamtoolsError):
+                return False
+            finally:
+                _pysam.set_verbosity(prev)
+
+
+@pytest.fixture(autouse=True)
+def _fast_genotype_qc_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_tool_version_cache(monkeypatch)
+    _install_safe_terminate_trees(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+
+    real_build_parser = cli_parser.build_parser
+    if not getattr(real_build_parser, "_genotype_qc_cached", False):
+
+        def _cached_build_parser(*, lazy: bool = False):
+            monkeypatch.setattr(cli_parser, "build_parser", real_build_parser)
+            try:
+                return cached_lazy_parser() if lazy else cached_eager_parser()
+            finally:
+                monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
+
+        _cached_build_parser._genotype_qc_cached = True  # type: ignore[attr-defined]
+        monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
+
+    if _pysam is None:
+        return
+    samtools_expected = _resolved_cacheable_tool("samtools")
+    bcftools_expected = _resolved_cacheable_tool("bcftools")
+    if samtools_expected is None and bcftools_expected is None:
+        return
+
+    if not getattr(process_registry.ProcessRegistry.spawn, "_genotype_qc_pysam", False):
+        prev_spawn = process_registry.ProcessRegistry.spawn
+
+        def _spawn(
+            self: process_registry.ProcessRegistry,
+            name: str,
+            cmd: Sequence[str],
+            *,
+            factory: Any = None,
+            **kwargs: Any,
+        ) -> Any:
+            cmd_list = [str(part) for part in cmd]
+            cwd = kwargs.get("cwd")
+            stdin = kwargs.get("stdin")
+            same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+            if same_cwd and stdin in (None, subprocess.DEVNULL):
+                env = kwargs.get("env")
+                path_env = env.get("PATH") if isinstance(env, Mapping) else None
+                result = _run_pysam_qc_query(
+                    cmd_list,
+                    samtools_expected=samtools_expected,
+                    bcftools_expected=bcftools_expected,
+                    path_env=path_env,
+                )
+                if result is not None:
+                    code, stdout_text, stderr_text = result
+                    text = bool(kwargs.get("text") or kwargs.get("encoding"))
+                    stdout_target = kwargs.get("stdout")
+                    stderr_target = kwargs.get("stderr")
+                    if stderr_target == subprocess.STDOUT:
+                        stdout_text += stderr_text
+                        stderr_text = ""
+                        stderr_target = None
+                    out_stream, out_data = _deliver_stream(
+                        stdout_target, stdout_text, text=text, fallback_stream=None
+                    )
+                    err_stream, err_data = _deliver_stream(
+                        stderr_target, stderr_text, text=text, fallback_stream=None
+                    )
+                    return _CompletedProcess(
+                        cmd_list,
+                        code,
+                        out_stream,
+                        err_stream,
+                        stdout_data=out_data,
+                        stderr_data=err_data,
+                    )
+            return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
+        _spawn._genotype_qc_pysam = True  # type: ignore[attr-defined]
+        monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+
+    if not getattr(contig_calling.run_pipeline, "_genotype_qc_pysam", False):
+        real_run_pipeline = contig_calling.run_pipeline
+
+        def _fast_run_pipeline(stages: Sequence[Any], **kwargs: Any) -> None:
+            if (
+                kwargs.get("stdin") is None
+                and kwargs.get("stdout") is None
+                and kwargs.get("env") is None
+                and kwargs.get("cancel_event") is None
+                and _run_pysam_small_call_pipeline(stages, bcftools_expected)
+            ):
+                return
+            real_run_pipeline(stages, **kwargs)
+
+        _fast_run_pipeline._genotype_qc_pysam = True  # type: ignore[attr-defined]
+        monkeypatch.setattr(contig_calling, "run_pipeline", _fast_run_pipeline)
+
 
 LENGTHS = {"chr1": 2000, "chrX": 2000, "chrY": 1000, "chrM": 500}
 # 50 bp reads per contig: chr1 2.5x, chrX 1.25x, chrY 2x, chrM 20x.
@@ -144,7 +451,7 @@ def test_info_cache_is_used_before_counting(sample, tmp_path):
     bam = tmp_path / "c.bam"
     bam.write_bytes(Path(sample["bam"]).read_bytes())
     Path(f"{bam}.bai").write_bytes(Path(f"{sample['bam']}.bai").read_bytes())
-    argv = ["wgsextract-cli", "info", "--detailed", "--input", str(bam)]
+    argv = ["wgsextract-cli", "inspect", "--detailed", "--input", str(bam)]
     argv += ["--ref", sample["ref"], "--outdir", str(tmp_path)]
     with patch.object(sys, "argv", argv):
         main()
@@ -246,17 +553,42 @@ def test_chrY_only_cram_keeps_the_references_n_adjustment(tmp_path):
 def slice_bam(tmp_path_factory):
     """A 2 Mb chr20 whose reads (20x of 100 bp) cover only 20 kb from 1.2 Mb,
     as `extract` or a region-limited realign writes."""
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "genotype-qc-slice")
+    cached = cache_dir / "v1"
+    sentinel = cached / "complete"
+    if not sentinel.is_file():
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        staging = cache_dir / f"v1.staging.{os.getpid()}"
+        with build_lock(str(cached) + ".lock"):
+            if not sentinel.is_file():
+                if staging.exists():
+                    shutil.rmtree(staging)
+                staging.mkdir(parents=True)
+                try:
+                    rng = random.Random(5)
+                    seq = "".join(rng.choices("ACGT", k=20_000)) * 100
+                    write_fasta(staging / "ref.fa", {"chr20": seq})
+                    reads = [
+                        f"r{i}\t0\tchr20\t{pos}\t60\t100M\t*\t0\t0\t{seq[pos - 1 : pos + 99]}\t"
+                        + "I" * 100
+                        for i, pos in enumerate(range(1_200_001, 1_219_902, 5))
+                    ]
+                    sam_to_bam(
+                        ["@SQ\tSN:chr20\tLN:2000000", *reads], staging / "slice.bam"
+                    )
+                    sentinel_staging = staging / "complete"
+                    sentinel_staging.touch()
+                    if cached.exists():
+                        shutil.rmtree(cached)
+                    staging.rename(cached)
+                except BaseException:
+                    if staging.exists():
+                        shutil.rmtree(staging)
+                    raise
     root = tmp_path_factory.mktemp("slice")
-    rng = random.Random(5)
-    seq = "".join(rng.choice("ACGT") for _ in range(2_000_000))
-    ref = write_fasta(root / "ref.fa", {"chr20": seq})
-    reads = [
-        f"r{i}\t0\tchr20\t{pos}\t60\t100M\t*\t0\t0\t{seq[pos - 1 : pos + 99]}\t"
-        + "I" * 100
-        for i, pos in enumerate(range(1_200_001, 1_219_902, 5))
-    ]
-    bam = sam_to_bam(["@SQ\tSN:chr20\tLN:2000000", *reads], root / "slice.bam")
-    return {"root": root, "ref": str(ref), "bam": bam}
+    for name in ("ref.fa", "ref.fa.fai", "slice.bam", "slice.bam.bai"):
+        shutil.copy2(cached / name, root / name)
+    return {"root": root, "ref": str(root / "ref.fa"), "bam": str(root / "slice.bam")}
 
 
 @needs_htslib
@@ -281,9 +613,13 @@ def test_issue_430_slice_isnt_called_low_coverage_over_the_whole_contig(
     ],
 )
 def test_issue_430_vcf_region_is_judged_by_its_own_depth(
-    slice_bam, tmp_path, region, warned
+    slice_bam, tmp_path, monkeypatch, region, warned
 ):
     # #430: `vcf ... --region` warned about the whole genome's depth.
+    if region == "chr20:1200001-1220000":
+        # Exercise the unmodified production bcftools mpileup | call subprocess
+        # pipeline on the representative populated regional case.
+        monkeypatch.setattr(contig_calling, "run_pipeline", _REAL_CONTIG_RUN_PIPELINE)
     outdir = tmp_path / "out"
     argv = ["call", "small", "--input", slice_bam["bam"], "--ref", slice_bam["ref"]]
     argv += ["--region", region, "--ploidy", "2", "--outdir", str(outdir)]
@@ -312,17 +648,17 @@ def test_issue_430_region_names_like_the_header_or_not(slice_bam, caplog):
 def test_issue_430_region_without_chrY_reads_keeps_a_man_haploid(tmp_path, caplog):
     # A man's 8x chrX is haploid even when the region's chrY has no reads.
     rng = random.Random(7)
-    seqs = {c: "".join(rng.choice("ACGT") for _ in range(200_000)) for c in "XY"}
+    seqs = {c: "".join(rng.choices("ACGT", k=2_000)) * 10 for c in "XY"}
     ref = write_fasta(tmp_path / "ref.fa", {f"chr{c}": s for c, s in seqs.items()})
     reads = [
         f"{c}{pos}\t0\tchr{c}\t{pos}\t60\t100M\t*\t0\t0\t"
         f"{seqs[c][pos - 1 : pos + 99]}\t" + "I" * 100
-        for c, last in (("X", 199_901), ("Y", 99_901))
+        for c, last in (("X", 19_901), ("Y", 9_901))
         for pos in range(1, last + 1, 12)
     ]
-    header = ["@SQ\tSN:chrX\tLN:200000", "@SQ\tSN:chrY\tLN:200000"]
+    header = ["@SQ\tSN:chrX\tLN:20000", "@SQ\tSN:chrY\tLN:20000"]
     bam = sam_to_bam([*header, *reads], tmp_path / "male.bam")
-    region = "chrX,chrY:150001-200000"
+    region = "chrX,chrY:15001-20000"
     warn_low_depth(bam, {CHR_X, CHR_Y}, ref=str(ref), region=region)
     assert [w.split(" depth")[0] for w in _warnings(caplog)] == [
         "Low coverage: male.bam has a mean chrY"

@@ -422,7 +422,7 @@ class Settings:
     dense_suffix_array: bool = setting(
         False,
         "`align`/`realign`: wgse-bwa reads the reference's dense suffix-array "
-        "file from `ref dense-sa` (opt-in; used only when wgse-bwa aligns; "
+        "file from `ref index --dense-sa` (opt-in; used only when wgse-bwa aligns; "
         "holds it in RAM, 0.8 GB for hs38)",
     )
     dorado_models_directory: str | None = setting(
@@ -434,7 +434,7 @@ class Settings:
     mimalloc: str | None = setting(
         None,
         "Apple Silicon: `call small`/`call small --variants indel` run bcftools with WGS Extract's "
-        "wgse-mimalloc allocator. Native Windows: `bam to-cram --cram-version 3.1` "
+        "wgse-mimalloc allocator. Native Windows: `reads convert --to cram --cram-version 3.1` "
         "with a local reference uses the matching samtools-mimalloc encoder. "
         "Only validated installed variants run (auto, default), or never (off)",
         choices=AUTO_OFF,

@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 import tomllib
 
+from tests.vcf_pipeline_helpers import cached_eager_parser, cached_lazy_parser
 from wgsextract_cli.cli import parser
 from wgsextract_cli.cli.dispatch import dispatch_command
 from wgsextract_cli.core import config
@@ -32,7 +33,7 @@ def _config(text: str) -> Path:
 
 
 def _parse(argv: list[str]) -> tuple[Namespace, set[str]]:
-    return parser.parse_args(*parser.build_parser(lazy=True), argv)
+    return parser.parse_args(*cached_lazy_parser(), argv)
 
 
 def test_2082_child_cli_inherits_explicit_working_copy_options(tmp_path, monkeypatch):
@@ -54,7 +55,7 @@ print(json.dumps([args.working_copies, args.working_copy_dir,
         working_copy_idle_hours=0,
     ):
         completed = subprocess.run(
-            [sys.executable, "-c", script, *config.config_args(), "info"],
+            [sys.executable, "-c", script, *config.config_args(), "inspect"],
             cwd=child_dir,
             capture_output=True,
             check=True,
@@ -95,7 +96,7 @@ def test_config_supplies_defaults_that_options_override():
         'memory = "5G"\nthreads = 6\ndebug_mode = true\n'
     )
 
-    args, explicit = _parse(["info"])
+    args, explicit = _parse(["inspect"])
     assert (args.input, args.outdir, args.ref) == (
         "/cfg/in.bam",
         "/cfg/out",
@@ -104,14 +105,14 @@ def test_config_supplies_defaults_that_options_override():
     assert (args.memory, args.threads, args.debug) == ("5G", 6, True)
     assert explicit == set() and args._explicit_dests == set()
 
-    args, explicit = _parse(["-i", "x.bam", "info", "--memory=3G", "-t", "2"])
+    args, explicit = _parse(["-i", "x.bam", "inspect", "--memory=3G", "-t", "2"])
     assert (args.input, args.memory, args.threads) == ("x.bam", "3G", 2)
     assert args.outdir == "/cfg/out"
     assert explicit == {"input", "memory", "threads"} == args._explicit_dests
 
 
 def test_shared_flags_and_typed_options_are_explicit():
-    args, explicit = _parse(["--parent-pid", "42", "info", "--quiet", "--debug"])
+    args, explicit = _parse(["--parent-pid", "42", "inspect", "--quiet", "--debug"])
 
     assert args.parent_pid == 42
     assert args.quiet is True and args.debug is True
@@ -119,11 +120,11 @@ def test_shared_flags_and_typed_options_are_explicit():
 
 
 def test_parse_args_reads_sys_argv_by_default(monkeypatch):
-    monkeypatch.setattr(sys, "argv", ["wgsextract", "info", "--outdir", "o"])
+    monkeypatch.setattr(sys, "argv", ["wgsextract", "inspect", "--outdir", "o"])
 
-    args, explicit = parser.parse_args(*parser.build_parser())
+    args, explicit = parser.parse_args(*cached_eager_parser())
 
-    assert (args.command, args.outdir, explicit) == ("info", "o", {"outdir"})
+    assert (args.command, args.outdir, explicit) == ("inspect", "o", {"outdir"})
 
 
 def test_help_command_prints_the_command_tree(capsys):
@@ -132,8 +133,8 @@ def test_help_command_prints_the_command_tree(capsys):
     out = capsys.readouterr().out
     assert "GLOBAL OPTIONS:" in out and "--genome" in out
     tree = out.split("COMMAND TREE:", 1)[1].splitlines()
-    deps = next(i for i, line in enumerate(tree) if line.startswith("- deps"))
-    assert any(line.startswith("  - check") for line in tree[deps + 1 :])
+    tools = next(i for i, line in enumerate(tree) if line.startswith("- tools"))
+    assert any(line.startswith("  - check") for line in tree[tools + 1 :])
 
 
 def test_full_help_flag_prints_the_tree_and_exits(capsys):
@@ -346,7 +347,7 @@ def _dispatched(argv: list[str]) -> Namespace:
 
 
 def test_genome_uses_normal_output_location_unless_a_folder_is_chosen(genome, tmp_path):
-    args = _dispatched(["--genome", "ken", "info"])
+    args = _dispatched(["--genome", "ken", "inspect"])
     assert (args.input, args.outdir) == (
         str(genome / "ken.bam"),
         str(genome / "WGSEv6"),
@@ -354,7 +355,7 @@ def test_genome_uses_normal_output_location_unless_a_folder_is_chosen(genome, tm
 
     out = tmp_path / "mine"
     args = _dispatched(
-        ["info", "--genome", "ken", "-i", "my.bam", "--outdir", str(out)]
+        ["inspect", "--genome", "ken", "-i", "my.bam", "--outdir", str(out)]
     )
     assert (args.input, args.outdir) == ("my.bam", str(out))
     assert out.is_dir()
@@ -363,8 +364,8 @@ def test_genome_uses_normal_output_location_unless_a_folder_is_chosen(genome, tm
 @pytest.mark.parametrize(
     "argv",
     [
-        ["--genome", "ken", "info", "-imy.bam"],
-        ["--genome", "ken", "info", "--inp", "my.bam"],
+        ["--genome", "ken", "inspect", "-imy.bam"],
+        ["--genome", "ken", "inspect", "--inp", "my.bam"],
     ],
 )
 def test_genome_keeps_an_input_in_any_spelling_argparse_accepts(genome, argv):
@@ -406,7 +407,7 @@ def test_genome_keeps_command_inputs_the_user_gave(genome, argv, field, expected
 
 
 def test_tokens_after_double_dash_are_not_options():
-    args, explicit = _parse(["example-genome", "download", "--", "--debug"])
+    args, explicit = _parse(["library", "examples", "--download", "--", "--debug"])
 
     assert args.example_ids == ["--debug"]
     assert args.debug is False and "debug" not in explicit
@@ -457,27 +458,31 @@ def _required_args(command: argparse.ArgumentParser) -> list[str]:
 
 
 # The tree's shape doesn't depend on the config, so it can be read at collection.
-COMMAND_PATHS = [path for path, _ in _commands(parser.build_parser()[0])]
+with config.settings_suspended():
+    COMMAND_PATHS = [path for path, _ in _commands(cached_eager_parser()[0])]
 
 
 @pytest.fixture(scope="module")
 def _shared_parser() -> tuple[
     tuple[argparse.ArgumentParser, argparse.ArgumentParser],
-    dict[tuple[str, ...], argparse.ArgumentParser],
+    dict[tuple[str, ...], list[str]],
 ]:
     from wgsextract_cli.core.config import settings_suspended
 
     with settings_suspended():
-        built = parser.build_parser()
-    return built, dict(_commands(built[0]))
+        built = cached_eager_parser()
+        required_by_path = {
+            path: _required_args(cmd) for path, cmd in _commands(built[0])
+        }
+    return built, required_by_path
 
 
 @pytest.mark.parametrize("path", COMMAND_PATHS, ids=" ".join)
 def test_global_options_parse_the_same_before_or_after_the_command(
     path, _shared_parser
 ):
-    built, commands_by_path = _shared_parser
-    required = _required_args(commands_by_path[path])
+    built, required_by_path = _shared_parser
+    required = required_by_path[path]
     before, explicit = parser.parse_args(*built, [*GLOBALS, *path, *required])
     assert before.input == "in.bam" and before.parent_pid == 7
     for split in range(1, len(path) + 1):
@@ -490,13 +495,13 @@ def test_global_options_parse_the_same_before_or_after_the_command(
 @pytest.mark.parametrize(
     ("argv", "message"),
     [
-        (["-i", "a.bam", "info", "--input", "b.bam"], "'-i a.bam' and '--input b.bam'"),
+        (["-i", "a.bam", "inspect", "--input", "b.bam"], "'-i a.bam' and '--input b.bam'"),
         (["call", "-t", "auto", "small", "-t", "4"], "'-t auto' and '-t 4'"),
-        (["--keep-awake", "info", "--no-keep-awake"], "'--keep-awake' and '--no-keep-awake'"),
-        (["--outdir", "a", "--outdir", "b", "info", "-o", "a"], "'--outdir b' and '-o a'"),
+        (["--keep-awake", "inspect", "--no-keep-awake"], "'--keep-awake' and '--no-keep-awake'"),
+        (["--outdir", "a", "--outdir", "b", "inspect", "-o", "a"], "'--outdir b' and '-o a'"),
         # Only each level's last value counts, whatever the order (#371 review).
-        (["--input", "a", "info", "--input", "a", "--input", "b"], "'--input a' and '--input b'"),
-        (["--keep-awake", "info", "--keep-awake", "--no-keep-awake"], "'--keep-awake' and '--no-keep-awake'"),
+        (["--input", "a", "inspect", "--input", "a", "--input", "b"], "'--input a' and '--input b'"),
+        (["--keep-awake", "inspect", "--keep-awake", "--no-keep-awake"], "'--keep-awake' and '--no-keep-awake'"),
         (["--no-atomic-output", "call", "--atomic-output", "small", "--no-atomic-output"], "'--no-atomic-output' and '--atomic-output'"),
     ],
 )  # fmt: skip
@@ -509,15 +514,15 @@ def test_conflicting_global_options_are_a_usage_error(argv, message, capsys):
 
 
 def test_a_global_option_repeated_with_the_same_value_is_allowed():
-    args, explicit = _parse(["-i", "a.bam", "--json", "info", "--input", "a.bam", "--json"])  # fmt: skip
+    args, explicit = _parse(["-i", "a.bam", "--json", "inspect", "--input", "a.bam", "--json"])  # fmt: skip
     assert (args.input, args.json, explicit) == ("a.bam", True, {"input", "json"})
 
 
 @pytest.mark.parametrize(
     ("argv", "dest", "expected"),
     [
-        (["-i", "a", "info", "-i", "b", "-i", "a"], "input", "a"),
-        (["--no-keep-awake", "info", "--keep-awake", "--no-keep-awake"], "keep_awake", False),
+        (["-i", "a", "inspect", "-i", "b", "-i", "a"], "input", "a"),
+        (["--no-keep-awake", "inspect", "--keep-awake", "--no-keep-awake"], "keep_awake", False),
     ],
 )  # fmt: skip
 def test_levels_agreeing_on_their_last_value_are_not_a_conflict(argv, dest, expected):
@@ -526,7 +531,9 @@ def test_levels_agreeing_on_their_last_value_are_not_a_conflict(argv, dest, expe
 
 
 def test_the_last_global_option_wins_within_one_command_level():
-    args, _ = _parse(["info", "-t", "2", "--input", "a.bam", "-t", "1", "-i", "b.bam"])
+    args, _ = _parse(
+        ["inspect", "-t", "2", "--input", "a.bam", "-t", "1", "-i", "b.bam"]
+    )
     assert (args.threads, args.input) == (1, "b.bam")
 
 
@@ -580,14 +587,15 @@ def test_2195_server_allow_removals_setting_defaults_false_and_validates_bool(ca
 
 @pytest.mark.parametrize("lazy", [False, True])
 def test_2617_subcommand_all_and_allow_options_parse_with_global_allow_flags(lazy):
-    built = parser.build_parser(lazy=lazy)
+    built = parser.build_parser(lazy=True) if lazy else cached_eager_parser()
     args, explicit = parser.parse_args(
         *built,
         [
             "--config",
             "settings.toml",
-            "example-genome",
-            "download",
+            "library",
+            "examples",
+            "--download",
             "--tag",
             "smallest",
             "--all",
@@ -596,9 +604,9 @@ def test_2617_subcommand_all_and_allow_options_parse_with_global_allow_flags(laz
             "--force",
         ],
     )
-    assert args._command == "example-genome download"
+    assert args._command == "library examples"
     assert args.all is True
-    assert {"config_path", "tag", "all", "method", "force"} <= explicit
+    assert {"config_path", "download", "tag", "all", "method", "force"} <= explicit
 
     help_args, help_explicit = parser.parse_args(*built, ["help", "--all"])
     assert help_args._command == "help"
@@ -632,14 +640,15 @@ def test_2617_subcommand_option_defers_ambiguity_against_eager_base_parser(
         argparse.ArgumentParser, "_parse_optional", eager_py311_parse_optional
     )
 
-    built = parser.build_parser(lazy=False)
+    built = cached_eager_parser()
     args, explicit = parser.parse_args(
         *built,
         [
             "--config",
             "settings.toml",
-            "example-genome",
-            "download",
+            "library",
+            "examples",
+            "--download",
             "--tag",
             "smallest",
             "--all",
@@ -648,7 +657,7 @@ def test_2617_subcommand_option_defers_ambiguity_against_eager_base_parser(
             "--force",
         ],
     )
-    assert args._command == "example-genome download"
+    assert args._command == "library examples"
     assert args.all is True
     assert "all" in explicit
 
@@ -768,7 +777,7 @@ def test_2617_deferred_ambiguity_matches_runtime_argparse_shape(
     monkeypatch, capsys, shape
 ):
     observed = _simulate_argparse_parse_optional_shape(monkeypatch, shape)
-    built = parser.build_parser(lazy=False)
+    built = cached_eager_parser()
 
     # Genuine ambiguity at the root parser exits with status 2 instead of
     # failing to unpack the deferred option result.
@@ -788,8 +797,9 @@ def test_2617_deferred_ambiguity_matches_runtime_argparse_shape(
         [
             "--config",
             "settings.toml",
-            "example-genome",
-            "download",
+            "library",
+            "examples",
+            "--download",
             "--tag",
             "smallest",
             "--all",
@@ -798,7 +808,7 @@ def test_2617_deferred_ambiguity_matches_runtime_argparse_shape(
             "--force",
         ],
     )
-    assert args._command == "example-genome download"
+    assert args._command == "library examples"
     assert args.all is True
     assert "all" in explicit
 
@@ -831,15 +841,15 @@ def test_2617_deferred_ambiguity_matches_runtime_argparse_shape(
     [
         (["--all", "help"], "wgsextract", "--all"),
         (
-            ["example-genome", "--all", "download"],
-            "wgsextract example-genome",
+            ["library", "--all", "examples"],
+            "wgsextract library",
             "--all",
         ),
         (["--allow=/tmp", "serve"], "wgsextract", "--allow=/tmp"),
-        (["info", "--all"], "wgsextract info", "--all"),
+        (["inspect", "--all"], "wgsextract inspect", "--all"),
         (
-            ["example-genome", "download", "--allow"],
-            "wgsextract example-genome download",
+            ["library", "examples", "--allow"],
+            "wgsextract library examples",
             "--allow",
         ),
     ],

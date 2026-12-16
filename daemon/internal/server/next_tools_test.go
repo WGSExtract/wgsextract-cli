@@ -25,7 +25,7 @@ func TestParseToolProbeProgress(t *testing.T) {
 		t.Fatalf("unexpected fraction: %v", progress.Fraction)
 	}
 
-	if _, ok := parseToolProbeProgress([]byte(`{"type":"progress","stage":"start","message":"deps list"}`)); ok {
+	if _, ok := parseToolProbeProgress([]byte(`{"type":"progress","stage":"start","message":"tools list"}`)); ok {
 		t.Fatal("non-probe progress stage should be ignored")
 	}
 	if _, ok := parseToolProbeProgress([]byte(`{"type":"progress","stage":"probe","message":"Checking optional tools (60/55)"}`)); ok {
@@ -36,7 +36,7 @@ func TestParseToolProbeProgress(t *testing.T) {
 func TestHandleNextToolsStreamsNDJSONProgress(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/ops/deps/list":
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/ops/tools/list":
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"id":"deps-job-1"}`))

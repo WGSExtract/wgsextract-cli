@@ -336,24 +336,38 @@ def _run_detailed(params: ChipParams) -> None:
     human_output(render_raw_info_text(summary))
 
 
+def _run_list(params: ChipParams, *, combined: bool = False) -> None:
+    result = current_result()
+    revisions = load_catalogue()
+    revisions_json = [_revision_json(r) for r in revisions]
+    if combined:
+        result.set_details({**(result.details or {}), "revisions": revisions_json})
+    else:
+        result.set_details({"revisions": revisions_json})
+    result.add_metrics(revisions=len(revisions))
+    if (folder := params.list_page_folder()) is not None:
+        page = folder.expanduser().absolute() / "known_chips.html"
+        page.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(page, _html_catalogue(revisions).encode("utf-8"), new_mode=0o666)
+        if not combined:
+            result.set_manifest_stem(page.with_suffix(""))
+        result.add_output(page, "chip_list_html")
+    catalogue_text = _render_catalogue(revisions)
+    if combined:
+        human_output(f"\nKnown microarray chips ({len(revisions)}):\n{catalogue_text}")
+    else:
+        human_output(catalogue_text)
+
+
 def run_chip(params: ChipParams) -> None:
     result = current_result()
-    if params.list_revisions:
-        revisions = load_catalogue()
-        result.set_details({"revisions": [_revision_json(r) for r in revisions]})
-        result.add_metrics(revisions=len(revisions))
-        if (folder := params.list_page_folder()) is not None:
-            page = folder.expanduser().absolute() / "known_chips.html"
-            page.parent.mkdir(parents=True, exist_ok=True)
-            atomic_write(
-                page, _html_catalogue(revisions).encode("utf-8"), new_mode=0o666
-            )
-            result.set_manifest_stem(page.with_suffix(""))
-            result.add_output(page, "chip_list_html")
-        human_output(_render_catalogue(revisions))
-        return
     if params.detailed:
         _run_detailed(params)
+        if params.list_revisions:
+            _run_list(params, combined=True)
+        return
+    if params.list_revisions:
+        _run_list(params)
         return
     input_file = str(params.input)
     verify_paths_exist({"--input": input_file})

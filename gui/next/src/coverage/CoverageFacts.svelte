@@ -37,21 +37,21 @@
         )
   );
   const facts = $derived([
-    [message("next.coverage.meanDepth"), mean],
-    [message("next.coverage.mapped"), mapped],
-    [message("next.coverage.reads"), reads],
-    [message("next.coverage.reference"), reference, "reference"],
+    [message("next.coverage.meanDepth"), mean, "depth", "tooltip"],
+    [message("next.coverage.mapped"), mapped, "mapped", "tooltip"],
+    [message("next.coverage.reads"), reads, "reads", "tooltip"],
+    [message("next.coverage.reference"), reference, "reference", "link"],
     [message("next.coverage.size"), size],
   ] as const);
 </script>
 
 {#if alignment || mean || mapped || reads}
   <dl class="coverage-facts">
-    {#each facts as [label, value, term] (label)}
+    {#each facts as [label, value, term, mode] (label)}
       {#if value || alignment}
         <div>
           <dt>
-            {#if term}<TermLink {term}>{label}</TermLink>{:else}{label}{/if}
+            {#if term}<TermLink {term} {mode}>{label}</TermLink>{:else}{label}{/if}
           </dt>
           <dd>{value ?? message("next.coverage.notMeasured")}</dd>
         </div>

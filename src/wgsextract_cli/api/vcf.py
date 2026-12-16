@@ -50,11 +50,10 @@ from .vcf_specs.calling import _SmallVariantParams as _SmallVariantParams
 from .vcf_specs.compare import VcfCompareParams as VcfCompareParams
 from .vcf_specs.files import HAPLOTYPES as HAPLOTYPES
 from .vcf_specs.files import VcfCompressParams as VcfCompressParams
+from .vcf_specs.files import VcfConvertParams as VcfConvertParams
 from .vcf_specs.files import VcfExportParams as VcfExportParams
 from .vcf_specs.files import VcfFilterParams as VcfFilterParams
-from .vcf_specs.files import VcfGvcfToVcfParams as VcfGvcfToVcfParams
 from .vcf_specs.files import VcfIndexParams as VcfIndexParams
-from .vcf_specs.files import VcfInfoParams as VcfInfoParams
 from .vcf_specs.files import VcfMergeParams as VcfMergeParams
 from .vcf_specs.files import VcfRepairParams as VcfRepairParams
 from .vcf_specs.files import VcfSortParams as VcfSortParams
@@ -147,23 +146,21 @@ __all__ = [
     "HAPLOTYPES",
     "VcfFilterParams",
     "VcfRepairParams",
-    "VcfInfoParams",
     "VcfIndexParams",
     "VcfUnindexParams",
     "VcfCompressParams",
     "VcfSortParams",
-    "VcfGvcfToVcfParams",
+    "VcfConvertParams",
     "VcfMergeParams",
     "VcfExportParams",
     "VcfCompareParams",
     "VcfTrioParams",
     "filter",
-    "info",
     "index",
     "unindex",
     "compress",
     "sort",
-    "gvcf_to_vcf",
+    "convert",
     "merge",
     "repair",
     "export",
@@ -194,19 +191,6 @@ def clair3_onnx(
     from wgsextract_cli.commands.clair3_onnx import run_inference
 
     return execute(params, run_inference, progress=progress, cancel=cancel, check=check)
-
-
-def info(
-    params: VcfInfoParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Inspect a VCF/gVCF/BCF header, reference model/build, samples, and variant counts."""
-    from wgsextract_cli.commands.vcf.info import run_vcf_info
-
-    return execute(params, run_vcf_info, progress=progress, cancel=cancel, check=check)
 
 
 def index(
@@ -265,19 +249,19 @@ def sort(
     return execute(params, run_vcf_sort, progress=progress, cancel=cancel, check=check)
 
 
-def gvcf_to_vcf(
-    params: VcfGvcfToVcfParams,
+def convert(
+    params: VcfConvertParams,
     *,
     progress: ProgressCallback | None = None,
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Write the gVCF's variant calls as a VCF (role ``variant_vcf``, with its
-    ``records``) and its index (``variant_vcf_index``)."""
-    from wgsextract_cli.commands.vcf.index_files import run_gvcf_to_vcf
+    """Convert a gVCF's variant calls to a regular VCF (role ``variant_vcf``,
+    with its ``records``) and its index (``variant_vcf_index``)."""
+    from wgsextract_cli.commands.vcf.index_files import run_vcf_convert
 
     return execute(
-        params, run_gvcf_to_vcf, progress=progress, cancel=cancel, check=check
+        params, run_vcf_convert, progress=progress, cancel=cancel, check=check
     )
 
 

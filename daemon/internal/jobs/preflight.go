@@ -167,6 +167,7 @@ type PreparedSubmission struct {
 	Kind                     Kind                 `json:"kind"`
 	Params                   map[string]any       `json:"params"`
 	Outdir                   string               `json:"outdir"`
+	IsolatedOutdir           bool                 `json:"isolated_outdir,omitempty"`
 	WriteFolders             []string             `json:"write_folders"`
 	Diagnostic               *PreflightDiagnostic `json:"diagnostic,omitempty"`
 	OnlineOnlyFiles          []string             `json:"online_only_files,omitempty"`
@@ -246,6 +247,7 @@ type RerunPlanRequest struct {
 // PrepareRerunRequest carries inputs for prepare_rerun.
 type PrepareRerunRequest struct {
 	Job                map[string]any   `json:"job"`
+	JobID              string           `json:"job_id,omitempty"`
 	Resume             bool             `json:"resume,omitempty"`
 	Offline            bool             `json:"offline,omitempty"`
 	Download           bool             `json:"download,omitempty"`
@@ -284,7 +286,7 @@ type PublicDownloadResult struct {
 // PublicDownloadEvaluator is an optional interface implemented alongside PreflightEvaluator
 // for guarded public download review and consented launch (POST /v1/downloads).
 type PublicDownloadEvaluator interface {
-	PreparePublicDownload(ctx context.Context, body map[string]any, pctx PreflightContext) (*PublicDownloadResult, error)
+	PreparePublicDownload(ctx context.Context, body map[string]any, jobID string, pctx PreflightContext) (*PublicDownloadResult, error)
 }
 
 type preflightUnwrapper interface {
@@ -312,6 +314,7 @@ func PreparePublicDownload(
 	ctx context.Context,
 	eval PreflightEvaluator,
 	body map[string]any,
+	jobID string,
 	pctx PreflightContext,
 ) (*PublicDownloadResult, bool, error) {
 	if eval == nil {
@@ -328,14 +331,14 @@ func PreparePublicDownload(
 			return nil, true, err
 		}
 		defer release()
-		res, err := dl.PreparePublicDownload(ctx, body, pctx)
+		res, err := dl.PreparePublicDownload(ctx, body, jobID, pctx)
 		return res, true, err
 	}
 	dl, ok := eval.(PublicDownloadEvaluator)
 	if !ok {
 		return nil, false, nil
 	}
-	res, err := dl.PreparePublicDownload(ctx, body, pctx)
+	res, err := dl.PreparePublicDownload(ctx, body, jobID, pctx)
 	return res, true, err
 }
 
@@ -1086,6 +1089,47 @@ func resolvePathWithNearestAncestor(target string) (string, error) {
 	}
 }
 
+func isBareOutputName(raw string) bool {
+	if raw == "" || raw == "." || raw == ".." || strings.HasPrefix(raw, "~") {
+		return false
+	}
+	if strings.ContainsAny(raw, `/\`) || filepath.IsAbs(raw) {
+		return false
+	}
+	// Reject Windows drive-relative paths like "D:evil.fq".
+	if len(raw) >= 2 && raw[1] == ':' && ((raw[0] >= 'a' && raw[0] <= 'z') || (raw[0] >= 'A' && raw[0] <= 'Z')) {
+		return false
+	}
+	return true
+}
+
+func checkOutputNameAllowed(field, raw, outdir string, allowed []string) error {
+	if raw == "" {
+		return nil
+	}
+	if strings.HasPrefix(raw, "~") {
+		return &RequestError{
+			Status:  http.StatusBadRequest,
+			Code:    "usage",
+			Message: fmt.Sprintf("%q: name a file by its absolute path, not ~.", field),
+		}
+	}
+	if raw == "." || raw == ".." {
+		return &RequestError{
+			Status:  http.StatusBadRequest,
+			Code:    "usage",
+			Message: fmt.Sprintf("%q: name a file, not %q.", field, raw),
+		}
+	}
+	if isBareOutputName(raw) {
+		if outdir == "" {
+			return nil
+		}
+		return checkPathAllowed(field, filepath.Join(outdir, raw), allowed)
+	}
+	return checkPathAllowed(field, raw, allowed)
+}
+
 func validateSubmissionPathsAllowed(sub *PreparedSubmission, allowed []string, catalogRoot string) error {
 	if sub.Outdir != "" {
 		if err := checkPathAllowed("outdir", sub.Outdir, allowed); err != nil {
@@ -1145,17 +1189,25 @@ func validateSubmissionPathsAllowed(sub *PreparedSubmission, allowed []string, c
 		}
 		return nil
 	}
+	fastqConvert := sub.Op == "reads/convert" && strParam(sub.Params, "to") == "fastq"
 	for key, val := range sub.Params {
+		fastqOutputField := fastqConvert && (key == "r1" || key == "r2" || key == "se")
 		_, isPathField := knownPathParamFields[key]
 		_, isRefField := refLikeParamFields[key]
-		if !isPathField && !isRefField {
+		if !isPathField && !isRefField && !fastqOutputField {
 			continue
 		}
 		_, isReadInput := knownReadInputParamFields[key]
 		if key == "paths" && sub.Op == "sign/create" {
 			isReadInput = true
 		}
+		if fastqOutputField {
+			isReadInput = false
+		}
 		checkFn := func(field, raw string) error {
+			if fastqOutputField {
+				return checkOutputNameAllowed(field, raw, sub.Outdir, allowed)
+			}
 			return checkPathAllowed(field, raw, allowed)
 		}
 		if isReadInput {
@@ -1931,6 +1983,7 @@ func (e *PythonPreflightEvaluator) PrepareRerun(ctx context.Context, req Prepare
 	raw, err := e.invoke(ctx, preflightBridgeRequest{
 		Action:             "prepare_rerun",
 		Job:                req.Job,
+		JobID:              req.JobID,
 		Resume:             req.Resume,
 		Offline:            req.Offline,
 		Download:           req.Download,
@@ -1982,11 +2035,13 @@ func (e *PythonPreflightEvaluator) PrepareAlternateOutput(ctx context.Context, r
 func (e *PythonPreflightEvaluator) PreparePublicDownload(
 	ctx context.Context,
 	body map[string]any,
+	jobID string,
 	pctx PreflightContext,
 ) (*PublicDownloadResult, error) {
 	raw, err := e.invoke(ctx, preflightBridgeRequest{
 		Action:  "prepare_public_download",
 		Body:    body,
+		JobID:   jobID,
 		Context: pctx,
 	})
 	if err != nil {

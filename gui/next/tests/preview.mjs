@@ -1,8 +1,8 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { preparePreviewBundle } from "./preview-bundle.mjs";
-import { preparePreviewCache } from "./vite-cache.mjs";
+import { preparePreviewCache, stopChildProcess } from "./vite-cache.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const live = new Set();
@@ -13,14 +13,7 @@ let resetSeq = 0;
 
 // Stop the preview and everything it started, even if its test hangs or times out (#2011).
 function stop(child, signal = "SIGTERM") {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  try {
-    if (process.platform === "win32")
-      spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true });
-    else process.kill(-child.pid, signal);
-  } catch {
-    // Already gone.
-  }
+  stopChildProcess(child, signal);
 }
 
 function stopLivePreviewsOnExit() {
@@ -261,7 +254,7 @@ async function spawnPreview(
   signal,
   args,
   headers,
-  { attempts = 100, startRetries = DEFAULT_START_RETRIES, pickPort, dev = false } = {}
+  { attempts = 100, startRetries = DEFAULT_START_RETRIES, pickPort, dev = false, env = {} } = {}
 ) {
   if (signal.aborted) throw createStartupError("Preview aborted before start");
   const useBundle = !dev && !hasCacheDirArg(args) && !hasBundleDirArg(args);
@@ -299,12 +292,38 @@ async function spawnPreview(
     try {
       if (currentChild) {
         stop(currentChild);
-        const timer = setTimeout(() => stop(currentChild, "SIGKILL"), 5_000);
-        timer.unref();
+        let killTimer;
+        let exitTimer;
         try {
-          await currentExited;
+          await new Promise((resolve, reject) => {
+            let settled = false;
+            const done = (fn, value) => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(killTimer);
+              clearTimeout(exitTimer);
+              fn(value);
+            };
+            killTimer = setTimeout(() => {
+              try {
+                stop(currentChild, "SIGKILL");
+              } catch (error) {
+                done(reject, error);
+              }
+            }, 5_000);
+            killTimer.unref();
+            exitTimer = setTimeout(() => {
+              done(reject, new Error(`Preview child (pid=${String(currentChild.pid)}) did not exit after SIGKILL`));
+            }, 10_000);
+            exitTimer.unref();
+            Promise.resolve(currentExited).then(
+              () => done(resolve),
+              (error) => done(reject, error)
+            );
+          });
         } finally {
-          clearTimeout(timer);
+          clearTimeout(killTimer);
+          clearTimeout(exitTimer);
         }
       }
     } finally {
@@ -351,6 +370,7 @@ async function spawnPreview(
       // Its own process group, so it can be killed whole; the IPC channel lets it exit when this runner dies.
       child = spawn(process.execPath, devArgs, {
         cwd: root,
+        env: { ...process.env, WGSE_DEV_BUILD: "0", ...env },
         detached: process.platform !== "win32",
         stdio: ["ignore", "pipe", "pipe", "ipc"],
       });
@@ -420,10 +440,11 @@ export async function startPreview(
   t,
   args = ["--mock-speed", "10"],
   headers = {},
-  { attempts = 100, startRetries = DEFAULT_START_RETRIES, pickPort, dev = false, reuse = true } = {}
+  { attempts = 100, startRetries = DEFAULT_START_RETRIES, pickPort, dev = false, reuse = true, env } = {}
 ) {
   if (t.signal.aborted) throw createStartupError("Preview aborted before start");
   const useBundle = !dev && !hasCacheDirArg(args) && !hasBundleDirArg(args);
+  const hasCustomEnv = Boolean(env && Object.keys(env).length > 0);
   const canReuse =
     reuse &&
     useBundle &&
@@ -432,6 +453,7 @@ export async function startPreview(
     !hasFixedPortArg(args) &&
     !pickPort &&
     !isRealApiArgs(args) &&
+    !hasCustomEnv &&
     Object.keys(headers).length === 0;
 
   if (canReuse) {
@@ -495,6 +517,7 @@ export async function startPreview(
     startRetries,
     pickPort,
     dev,
+    env,
   });
   const onAbort = () => {
     instance.abort();

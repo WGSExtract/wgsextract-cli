@@ -52,7 +52,7 @@ EXCLUDED_OPERATIONS = "VEP, DeepVariant, Yleaf, Haplogrep"
 PROGRESS_STEP_WIDTH = 68
 
 
-# The test genome `ref test-genome` installs.
+# The test genome `library examples --test-genome` installs.
 DEFAULT_REAL_DATASET_URL = mini_genome.URL
 
 
@@ -124,7 +124,7 @@ class BenchmarkThreadPlan:
 class BenchmarkJob:
     """What every benchmark step needs: how to run its CLI child (threads,
     memory, log level, sleep override) and where the real dataset comes from.
-    ``run_benchmark`` builds one from ``BenchmarkParams``."""
+    ``run_benchmark`` builds one from ``DevBenchmarkParams``."""
 
     threads: int | None = None
     memory: str | None = None

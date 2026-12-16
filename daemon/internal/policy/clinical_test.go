@@ -159,7 +159,7 @@ func TestHealthGateTaskOpLookupAndConsentVersioning(t *testing.T) {
 			t.Fatalf("expected %q to be health-gated", taskID)
 		}
 	}
-	for _, op := range []string{"report", "report-delta", "health/pgx", "annotate/pharmgkb", "health/pgs"} {
+	for _, op := range []string{"report/make", "report/diff", "health/pgx", "annotate/pharmgkb", "health/pgs"} {
 		if !p.IsHealthGatedOp(op) {
 			t.Fatalf("expected op %q to be health-gated", op)
 		}
@@ -173,7 +173,7 @@ func TestHealthGateTaskOpLookupAndConsentVersioning(t *testing.T) {
 			t.Fatalf("task %q should be recorded as ungated_advanced_tasks", taskID)
 		}
 	}
-	for _, op := range []string{"health/panel/audit", "health/panel/check", "ancestry/roh", "info"} {
+	for _, op := range []string{"health/panel/audit", "health/panel/check", "ancestry/roh", "inspect"} {
 		if p.IsHealthGatedOp(op) {
 			t.Fatalf("op %q must not be health-gated", op)
 		}

@@ -3,6 +3,13 @@
 from . import _VCF_IN, CommandHelp, _h
 
 ENTRIES: dict[str, CommandHelp] = {
+    "qc coverage": _h(
+        "<input>_coverage.tsv (--quick: _samplecvg.json; --bins/--with-bins: "
+        "_coverage_bins.tsv; --by/--wes: target coverage and summary; --status: none).",
+        "wgsextract qc coverage --input sample.cram",
+        "wgsextract qc coverage --input sample.cram --quick",
+        "wgsextract qc coverage --input sample.bam --by panel.bed --min-depth 20",
+    ),
     "qc fastqc": _h(
         "FastQC's <input>_fastqc.html and .zip (and --r2's); with --r2 and "
         "--multiqc, multiqc_report.html too.",
@@ -14,14 +21,10 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract qc fastp --r1 sample_R1.fastq.gz --r2 sample_R2.fastq.gz",
     ),
     "qc multiqc": _h(
-        "multiqc_report.html, in --outdir, else in the --input directory (or "
-        "beside an --input file).",
+        "multiqc_report.html (or wgsextract_*_mqc.json with --metrics-only), "
+        "in --outdir, else in the --input directory (or beside an --input file).",
         "wgsextract qc multiqc --input fastqc_reports/",
-    ),
-    "qc multiqc-metrics": _h(
-        "wgsextract_*_mqc.json MultiQC custom-content files, in --outdir, else "
-        "in the --input directory (or beside an --input file).",
-        "wgsextract qc multiqc-metrics --input results/",
+        "wgsextract qc multiqc --input results/ --metrics-only",
     ),
     "qc vcf": _h(
         "<input file name>.vcfstats.txt by default, <stem>.variantqc.html "
@@ -34,10 +37,5 @@ ENTRIES: dict[str, CommandHelp] = {
         "<stem>.contamination.selfSM (FREEMIX) and <stem>.contamination.Ancestry.",
         "wgsextract qc contamination --input sample.cram",
         "wgsextract qc contamination --input sample.bam --sites 10k",
-    ),
-    "qc fake-data": _h(
-        "fake.cram, fake.bam, fake.vcf or fake_R1/_R2.fastq.gz, and the fake "
-        "reference.",
-        "wgsextract qc fake-data --outdir out/fake --type bam,vcf --seed 1",
     ),
 }

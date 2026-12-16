@@ -44,6 +44,7 @@ exactly:
 | `reference-genome.svg` | Reference genome (book and helix)                          |
 | `vcf.svg`              | Variants: VCF files and variant calling                    |
 | `dfasta.svg`           | Diploid consensus (dFASTA)                                 |
+| `fastq.svg`            | Unaligned raw sequencing reads (FASTQ)                     |
 | `yfull-upload.svg`     | Send to YFull                                              |
 | `microarray.svg`       | Microarray chip: DNA-test files                            |
 | `coverage.svg`         | Read depth and coverage                                    |
@@ -52,8 +53,7 @@ exactly:
 | `person-genome.svg`    | A person with their genome                                 |
 
 Concepts kept on Lucide: Reference data uses `Database`, Phone access uses
-`Smartphone`, Tools uses `Package`, Jobs uses `ListTodo`, and generic
-reads/FASTQ rows keep Lucide without custom read-pileup glyphs.
+`Smartphone`, Tools uses `Package`, and Jobs uses `ListTodo`.
 
 The classic app's icons in `gui/resources/BuiltinIcons/wgse` are a separate
 set with a 1.75 stroke; don't mix the two in one view.

@@ -9,31 +9,62 @@ from __future__ import annotations
 # without --allow-jobs.
 READ_ONLY_COMMANDS = frozenset(
     {
-        "info",
+        "inspect",
         "info chip",
-        "fastq info",
-        "lookup",
-        "sample show",
-        "mygenomes list",
-        "mygenomes show",
-        "mygenomes scan",
+        "lookup variant",
+        "library facts",
+        "library list",
+        "library show",
+        "library scan",
+        "library examples",
         "ref status",
         "ref recheck",
-        "ref library-list",
-        "report-delta",
-        "example-genome list",
-        "deps check",
-        "deps list",
+        "ref list",
+        "report diff",
+        "tools check",
+        "tools list",
     }
 )
 
 # Commands that only report: they mustn't create the configured output folder
 # (it may be on a drive that isn't mounted), check inputs or need a temp dir.
-# `sample` only reads and edits the small workspace file; `mygenomes` only
-# its library's catalogs.
-CLI_READ_ONLY_COMMANDS = frozenset(
-    {"help", "config", "deps", "report-issue", "sample", "mygenomes", "serve"}
+# `library facts` only reads and edits the small workspace file; the other
+# `library` subcommands (except `library examples`) only touch library catalogs.
+CLI_READ_ONLY_COMMANDS = frozenset({"help", "config", "report-issue", "serve"})
+
+CLI_READ_ONLY_SUBCOMMANDS = frozenset(
+    {
+        "library list",
+        "library show",
+        "library scan",
+        "library import",
+        "library add",
+        "library remove",
+        "library set",
+        "library migrate",
+        "library facts",
+        "library facts set",
+        "library facts unset",
+        "library facts detect-sex",
+        "tools check",
+        "tools list",
+        "tools ready",
+        "tools needs",
+        "tools install",
+        "tools remove",
+    }
 )
+
+
+def is_cli_read_only(command: str) -> bool:
+    """Whether ``command`` only reports or manages non-sample state: mustn't
+    create the configured output folder, write a result card, or touch a
+    sample workspace."""
+    words = command.split()
+    if not words:
+        return False
+    return words[0] in CLI_READ_ONLY_COMMANDS or command in CLI_READ_ONLY_SUBCOMMANDS
+
 
 CALL_TYPES = ("snp", "indel", "sv", "cnv")
 

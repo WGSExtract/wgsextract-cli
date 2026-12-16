@@ -468,7 +468,10 @@ func TestTabixContigs_RejectsNulFloodAndExcessNamesWithoutLargeAlloc(t *testing.
 	writeGZ := func(name string, raw []byte) string {
 		p := filepath.Join(dir, name)
 		var buf bytes.Buffer
-		zw := gzip.NewWriter(&buf)
+		zw, err := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if _, err := zw.Write(raw); err != nil {
 			t.Fatal(err)
 		}
@@ -481,7 +484,24 @@ func TestTabixContigs_RejectsNulFloodAndExcessNamesWithoutLargeAlloc(t *testing.
 		return p
 	}
 
-	buildTBI := func(declaredRefs uint32, namesBuf []byte, trailingBody int) []byte {
+	// Pre-compress a single 64 KiB NUL gzip member once so 4 MiB NUL-flood fixtures
+	// assemble in microseconds via RFC 1952 multistream concatenation.
+	const nulChunkSize = 64 << 10
+	const nulFloodChunks = (4 << 20) / nulChunkSize
+	var nulMemberBuf bytes.Buffer
+	zwNul, err := gzip.NewWriterLevel(&nulMemberBuf, gzip.BestSpeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := zwNul.Write(make([]byte, nulChunkSize)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zwNul.Close(); err != nil {
+		t.Fatal(err)
+	}
+	nulMember := nulMemberBuf.Bytes()
+
+	buildTBIHeader := func(declaredRefs uint32, namesLen uint32) []byte {
 		hdr := make([]byte, 36)
 		copy(hdr[0:4], "TBI\x01")
 		binary.LittleEndian.PutUint32(hdr[4:8], declaredRefs)
@@ -491,7 +511,46 @@ func TestTabixContigs_RejectsNulFloodAndExcessNamesWithoutLargeAlloc(t *testing.
 		binary.LittleEndian.PutUint32(hdr[20:24], 3)
 		binary.LittleEndian.PutUint32(hdr[24:28], uint32('#'))
 		binary.LittleEndian.PutUint32(hdr[28:32], 0)
-		binary.LittleEndian.PutUint32(hdr[32:36], uint32(len(namesBuf)))
+		binary.LittleEndian.PutUint32(hdr[32:36], namesLen)
+		return hdr
+	}
+
+	writeNulFloodTBI := func(name string, declaredRefs uint32, trailingBody int) string {
+		p := filepath.Join(dir, name)
+		var buf bytes.Buffer
+		zw, err := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := zw.Write(buildTBIHeader(declaredRefs, 4<<20)); err != nil {
+			t.Fatal(err)
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < nulFloodChunks; i++ {
+			buf.Write(nulMember)
+		}
+		if trailingBody > 0 {
+			zwTail, err := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := zwTail.Write(make([]byte, trailingBody)); err != nil {
+				t.Fatal(err)
+			}
+			if err := zwTail.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(p, buf.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	buildTBI := func(declaredRefs uint32, namesBuf []byte, trailingBody int) []byte {
+		hdr := buildTBIHeader(declaredRefs, uint32(len(namesBuf)))
 		raw := make([]byte, 0, len(hdr)+len(namesBuf)+trailingBody)
 		raw = append(raw, hdr...)
 		raw = append(raw, namesBuf...)
@@ -500,8 +559,7 @@ func TestTabixContigs_RejectsNulFloodAndExcessNamesWithoutLargeAlloc(t *testing.
 	}
 
 	// Case 1: 4 MiB of NUL bytes in names with declaredRefs = 2_000_000 (far larger than remaining bytes).
-	nulFlood := make([]byte, 4<<20)
-	pExceeds := writeGZ("exceeds.tbi", buildTBI(2_000_000, nulFlood, 8))
+	pExceeds := writeNulFloodTBI("exceeds.tbi", 2_000_000, 8)
 	runtime.GC()
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
@@ -515,7 +573,7 @@ func TestTabixContigs_RejectsNulFloodAndExcessNamesWithoutLargeAlloc(t *testing.
 	}
 
 	// Case 2: 4 MiB of NUL bytes with declaredRefs = 1 (first entry is empty).
-	pEmpty := writeGZ("empty.tbi", buildTBI(1, nulFlood, 8))
+	pEmpty := writeNulFloodTBI("empty.tbi", 1, 8)
 	runtime.GC()
 	runtime.ReadMemStats(&before)
 	if _, err := TabixContigs(pEmpty, 1024, TabixPresetBed); err == nil {

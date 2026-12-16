@@ -3,12 +3,11 @@ import platform
 import sys
 from typing import Any
 
-from wgsextract_cli.api._specs.deps import (
-    DepsCheckParams,
-    DepsInstallParams,
-    DepsListParams,
-    DepsReadyParams,
-    DepsUninstallParams,
+from wgsextract_cli.api._specs.tools import (
+    ToolsCheckParams,
+    ToolsInstallParams,
+    ToolsListParams,
+    ToolsRemoveParams,
 )
 from wgsextract_cli.commands._command_needs import tool_users
 from wgsextract_cli.core import optional_tools
@@ -64,8 +63,8 @@ def _row(tool: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def run(params: DepsCheckParams, *, debug: bool = False) -> None:
-    """``deps check``. ``debug`` (the CLI's --debug) logs one tool's path
+def run(params: ToolsCheckParams, *, debug: bool = False) -> None:
+    """``tools check``. ``debug`` (the CLI's --debug) logs one tool's path
     instead of printing it."""
     result = current_result()
     if params.tool:
@@ -103,68 +102,14 @@ def run(params: DepsCheckParams, *, debug: bool = False) -> None:
     logging.info("All mandatory tools verified successfully.")
 
 
-def run_list(params: DepsListParams) -> None:
-    """``deps list``: the report ``deps check`` prints, without failing when a
+def run_list(params: ToolsListParams) -> None:
+    """``tools list``: the report ``tools check`` prints, without failing when a
     mandatory tool is missing."""
     _report()
 
 
-def run_ready(params: DepsReadyParams) -> None:
-    """``deps ready``: each prerequisite of a command line and whether it
-    can run here offline; fails (exit 3) when it can't."""
-    import shlex
-
-    from wgsextract_cli.commands._readiness import inspect_command
-
-    argv = list(params.command_line)
-    if argv[:1] == ["--"]:
-        argv = argv[1:]
-    report = inspect_command(argv)
-    details = report.as_dict()
-    current_result().set_details(details)
-    human_output(f"Readiness: wgsextract {shlex.join(details['command_line'])}")
-    host = details["host"]
-    human_output(f"Host: {host['os']} {host['machine']}\n")
-    for item in details["items"]:
-        version = f" [{item['version']}]" if item["version"] else ""
-        note = "" if item["required"] else " (advisory)"
-        human_output(
-            f"{item['status']:<12} {item['kind']:<10} {item['name']}{version}{note}"
-        )
-        if item["detail"]:
-            human_output(f"{'':<24}{item['detail']}")
-        licence = (item["evidence"].get("terms") or {}).get("licence")
-        if licence:
-            human_output(f"{'':<24}licence: {licence}")
-        if item["status"] in ("missing", "stale", "incompatible") and (
-            item["fix_arguments"] or item["fix_text"]
-        ):
-            fix = (
-                f"wgsextract {shlex.join(item['fix_arguments'])}"
-                if item["fix_arguments"]
-                else item["fix_text"]
-            )
-            human_output(f"{'':<24}fix: {fix}")
-    human_output("")
-    for notice in details["notices"]:
-        human_output(notice)
-    if details["ready"]:
-        human_output(
-            "Ready to run offline"
-            + (
-                " (some items are unverified)."
-                if details["status"] == "ready_unverified"
-                else "."
-            )
-        )
-        return
-    raise MissingDependencyError(
-        "Not ready to run offline; blocked by: " + ", ".join(details["blocking"])
-    )
-
-
-def run_install(params: DepsInstallParams) -> None:
-    """``deps install``."""
+def run_install(params: ToolsInstallParams) -> None:
+    """``tools install``."""
     details = optional_tools.install(params.tool, accept_license=params.accept_license)
     current_result().set_details(details)
     human_output(f"Installed {params.tool} ({details['path']}).")
@@ -175,8 +120,8 @@ def run_install(params: DepsInstallParams) -> None:
         )
 
 
-def run_uninstall(params: DepsUninstallParams) -> None:
-    """``deps uninstall``."""
+def run_uninstall(params: ToolsRemoveParams) -> None:
+    """``tools remove``."""
     details = optional_tools.uninstall(params.tool)
     current_result().set_details(details)
     if details["environment"] == "jartools":

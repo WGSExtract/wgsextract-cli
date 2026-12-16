@@ -28,17 +28,26 @@ def quote(value: str) -> str:
 
 _TO_CHIP = "wgsextract microarray {source} --formats 23andme_v5"
 _MT = "wgsextract lineage mt {source}"
-_CHECK_BAM = "wgsextract info --input {bam}"
-_REPORT = "wgsextract report {source}"
+_CHECK_BAM = "wgsextract inspect --input {bam}"
+_REPORT = "wgsextract report make {source}"
 _ANNOTATE = (
     "wgsextract annotate clinvar --vcf-input {vcf}",
     "wgsextract annotate vep --input {vcf}",
 )
 
+INSPECT_NEXT_STEPS: dict[str, tuple[str, ...]] = {
+    "alignment": (_TO_CHIP, _MT),
+    "fastq": (
+        "wgsextract reads align --r1 {fastq_r1} --r2 {fastq_r2}",
+        "wgsextract reads align --r1 {fastq_single}",
+    ),
+    "vcf": ("wgsextract annotate clinvar --vcf-input {vcf_in}",),
+    "dfasta": (_TO_CHIP, _MT),
+}
+
 NEXT_STEPS: dict[str, tuple[str, ...]] = {
-    "info": (_TO_CHIP, _MT),
-    "info coverage-sample": (_TO_CHIP,),
-    "info calculate-coverage": (_TO_CHIP,),
+    "inspect": (_TO_CHIP, _MT),
+    "qc coverage": (_TO_CHIP,),
     "microarray": (_MT,),
     "lineage y": (_MT,),
     "lineage mt": (_TO_CHIP, _REPORT),

@@ -239,12 +239,12 @@ Troubleshooting is faster when you reduce the problem. Run a command on a tiny r
 ::: grid two
 ::: card
 ### Command not found
-Use the launcher that matches your install (see [Running the CLI](install.html#running){.inline-link}). Then run `wgsextract deps check`; it lists missing tools and exits 1 if a mandatory one is absent. If a wrapped external tool is missing, verify that the expected Pixi environment is installed.
+Use the launcher that matches your install (see [Running the CLI](install.html#running){.inline-link}). Then run `wgsextract tools check`; it lists missing tools and exits 1 if a mandatory one is absent. If a wrapped external tool is missing, verify that the expected Pixi environment is installed.
 :::
 
 ::: card
 ### Reference errors
-Verify the FASTA exists, is indexed, and matches the build used by the input BAM, CRAM, or VCF. `wgsextract ref verify --ref <fasta>` checks the index and sequence-dictionary signature. A CRAM may fail even when the path looks correct if the reference content does not match.
+Verify the FASTA exists, is indexed, and matches the build used by the input BAM, CRAM, or VCF. `wgsextract ref check --ref <fasta>` checks the index and sequence-dictionary signature. A CRAM may fail even when the path looks correct if the reference content does not match.
 :::
 
 ::: card
@@ -271,7 +271,7 @@ Microarray / SNP chip simulations only include requested target markers. Missing
 
 ::: card
 ### Windows tool issues
-On Windows, run `pixi run wgsextract deps check` from the checkout; reopen PowerShell first if Pixi was newly installed. For missing standard tools or the GATK sidecar, rerun `install_windows.bat`. VEP, DeepVariant, Delly, FreeBayes, bigWig-backed annotation and specialized typing are not supported natively; missing optional tools do not necessarily mean installation failed. Old WSL/MSYS2 settings are ignored. Windows may scan newly installed tools before first use.
+On Windows, run `pixi run wgsextract tools check` from the checkout; reopen PowerShell first if Pixi was newly installed. For missing standard tools or the GATK sidecar, rerun `install_windows.bat`. VEP, DeepVariant, Delly, FreeBayes, bigWig-backed annotation and specialized typing are not supported natively; missing optional tools do not necessarily mean installation failed. Old WSL/MSYS2 settings are ignored. Windows may scan newly installed tools before first use.
 :::
 
 ::: card

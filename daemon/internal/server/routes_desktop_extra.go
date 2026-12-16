@@ -222,6 +222,9 @@ func (s *Server) resolveExternalDocURL(href string) (string, *auth.HTTPError) {
 	if u, ok := defaultDesktopExtraPolicy.LearnDocURL(href); ok {
 		return u.String(), nil
 	}
+	if u, ok := defaultDesktopExtraPolicy.LicenseTermsURL(href); ok {
+		return u.String(), nil
+	}
 	return "", &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid documentation URL.", Code: "usage"}
 }
 
@@ -479,7 +482,7 @@ func (s *Server) prepareGeneRequest(body map[string]any, snap bundleSnapshot) (*
 	}
 
 	_, cfgFile := s.loadConfiguredOutputDir(snap.manifest, snap.bundleRoot)
-	baseArgs := []string{"info", "gene", "--gene", gene}
+	baseArgs := []string{"lookup", "gene", "--gene", gene}
 	if alignment != "" {
 		baseArgs = append(baseArgs, "--input", alignment)
 	}
@@ -1435,6 +1438,7 @@ func (s *Server) handleNextProblemReportOpen(w http.ResponseWriter, r *http.Requ
 	var body struct {
 		Confirmed any `json:"confirmed"`
 		ID        any `json:"id"`
+		ReturnURL any `json:"returnUrl"`
 	}
 	if herr := decodeJSONBody(r, s.cfg.MaxBodyBytes, &body); herr != nil {
 		writeHTTPError(w, herr, false)
@@ -1443,6 +1447,15 @@ func (s *Server) handleNextProblemReportOpen(w http.ResponseWriter, r *http.Requ
 	if body.Confirmed != true {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Report consent required.", Code: "consent_required"}, false)
 		return
+	}
+	var returnURL bool
+	if body.ReturnURL != nil {
+		b, ok := body.ReturnURL.(bool)
+		if !ok {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid returnUrl flag.", Code: "usage"}, false)
+			return
+		}
+		returnURL = b
 	}
 	id, ok := body.ID.(string)
 	if !ok || strings.TrimSpace(id) == "" {
@@ -1454,8 +1467,12 @@ func (s *Server) handleNextProblemReportOpen(w http.ResponseWriter, r *http.Requ
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "Report preview expired.", Code: "expired"}, false)
 		return
 	}
+	if returnURL {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "url": draftURL})
+		return
+	}
 	if err := opener.OpenURL(r.Context(), draftURL, s.openerOptions()); err != nil {
-		writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not open problem report in the system browser."}, false)
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not open problem report in the system browser.", Code: "open_failed"}, false)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})

@@ -307,7 +307,7 @@ def test_2223_mygenomes_summary_lists_online_only_and_skips_workspace_reads(
     assert row["files"] == 2
     assert row["sex"] == ""
 
-    # Exercise the real `mygenomes list` CLI path through entries() -> load_entry().
+    # Exercise the real `library list` CLI path through entries() -> load_entry().
     out = io.StringIO()
     with (
         redirect_stdout(out),
@@ -317,7 +317,7 @@ def test_2223_mygenomes_summary_lists_online_only_and_skips_workspace_reads(
             [
                 "wgsextract",
                 "--json",
-                "mygenomes",
+                "library",
                 "list",
                 "--mygenomes-library",
                 str(lib),
@@ -368,12 +368,12 @@ def test_2223_mygenomes_add_refuses_online_only_files(
     ):
         catalog_file(link, lib)
 
-    # CLI `mygenomes add` refuses both direct file add and `--entry` add.
+    # CLI `library add` refuses both direct file add and `--entry` add.
     for argv in (
-        ["--json", "mygenomes", "add", str(txt), "--mygenomes-library", str(lib)],
+        ["--json", "library", "add", str(txt), "--mygenomes-library", str(lib)],
         [
             "--json",
-            "mygenomes",
+            "library",
             "add",
             "--entry",
             entry.id,
@@ -659,9 +659,9 @@ def test_2223_preflight_skips_online_only_input_bytes(
     guard = PathGuard([tmp_path])
     manager = estimate_adapter(config_path=tmp_path / "config.toml")
     submission = manager.prepare_submission(
-        find("info"), {"input": str(bam), "outdir": str(tmp_path / "out")}, guard
+        find("inspect"), {"input": str(bam), "outdir": str(tmp_path / "out")}, guard
     )
-    inspection = inspect_submission("info", submission, guard)
+    inspection = inspect_submission("inspect", submission, guard)
     assert inspection.checked == {}
     assert any(
         d["code"] == "input_online_only"
@@ -766,7 +766,7 @@ def test_2223_preflight_skips_online_only_index_sidecar_for_local_bam(
     manager = estimate_adapter(config_path=tmp_path / "config.toml")
     result = estimate(
         {
-            "op": "info",
+            "op": "inspect",
             "params": {"input": str(bam), "outdir": str(tmp_path / "out")},
         },
         guard,

@@ -46,7 +46,7 @@ def test_opt_in_log_preserves_stdout_quiet_and_provenance(
     old_level = logging.getLogger().level
     try:
         configure_logging(quiet=True)
-        with run_logging(args, ["info", "--log-file", str(path)]):
+        with run_logging(args, ["inspect", "--log-file", str(path)]):
             assert (
                 json.loads(
                     (tmp_path / "run.log.provenance.json").read_text(encoding="utf-8")
@@ -66,7 +66,7 @@ def test_opt_in_log_preserves_stdout_quiet_and_provenance(
         assert metadata["status"] == "success"
         assert metadata["commands"][0][0] == sys.executable
         assert metadata["tool_versions"]
-        assert metadata["argv"][:1] == ["info"]
+        assert metadata["argv"][:1] == ["inspect"]
     finally:
         logging.getLogger().handlers = old_handlers
         logging.getLogger().setLevel(old_level)

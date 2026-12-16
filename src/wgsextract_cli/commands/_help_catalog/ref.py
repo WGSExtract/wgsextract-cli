@@ -7,10 +7,20 @@ ENTRIES: dict[str, CommandHelp] = {
         f"{_LIBRARY}: bootstrap liftover chains, chip templates and small files.",
         "wgsextract ref bootstrap",
     ),
-    "ref library": _h(
-        f"{_LIBRARY}: the chosen reference genome and its indexes.",
-        "wgsextract ref library --list",
-        "wgsextract ref library --install hs38",
+    "ref list": _h(
+        "Prints catalog genomes with their local status; writes no files unless "
+        "--remote-sizes refreshes the cached size table.",
+        "wgsextract ref list",
+    ),
+    "ref get": _h(
+        f"{_LIBRARY}: the chosen catalog reference genome and its indexes, or "
+        "the FASTA at --out when --url is given.",
+        "wgsextract ref get hs38",
+        "wgsextract ref get --url https://example.org/genome.fa.gz --out genome.fa.gz",
+    ),
+    "ref remove": _h(
+        f"Deletes the catalog reference genome and its indexes from {_LIBRARY}.",
+        "wgsextract ref remove hs38",
     ),
     "ref status": _h(
         "Prints library status; writes no files.",
@@ -25,50 +35,20 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract ref recheck HG002/HG002_personal_report.manifest.json "
         "--online --save-answers answers.json",
     ),
-    "ref test-genome": _h(
-        "In the dataset library: wgsextract-benchmark-hg19-mini/ with its "
-        "genome-config.toml, and the verified zip in .downloads (--delete "
-        "removes both). Without --install or --delete, prints its status.",
-        "wgsextract ref test-genome --install",
-        "wgsextract --json ref test-genome",
-    ),
-    "ref needs": _h(
-        "Prints the missing reference genome, annotation data or optional tool and the command "
-        "that installs each; writes no files. With --json, the result's "
-        "details.missing lists them.",
-        "wgsextract ref needs -- info --input sample.cram",
-        "wgsextract --json ref needs -- call small --input sample.bam",
-    ),
-    "ref download": _h(
-        "The FASTA at --out.",
-        "wgsextract ref download --url https://example.org/genome.fa.gz "
-        "--out genome.fa.gz",
-    ),
     "ref index": _h(
-        "Beside the FASTA: .fai, .dict and the aligner's index files.",
+        "Beside the FASTA: .fai, .dict and the aligner's index files; with "
+        "--dense-sa, builds, lists (--list) or deletes (--delete) wgse-bwa's "
+        "optional <FASTA>.wgse-sa<N> dense suffix-array file.",
         "wgsextract ref index --ref hs38.fa",
         "wgsextract ref index --ref hs38.fa --aligner bwa-mem2",
+        "wgsextract ref index --ref hs38.fa --dense-sa",
     ),
-    "ref dense-sa": _h(
-        "Beside the FASTA: <FASTA>.wgse-sa16, wgse-bwa's optional dense "
-        "suffix-array file (0.8 GB for hs38); --list prints the FASTA's files, "
-        "--delete removes them.",
-        "wgsextract ref dense-sa --ref hs38.fa",
-        "wgsextract ref dense-sa --ref hs38.fa --list",
-    ),
-    "ref clair3-onnx": _h(
-        "The verified ONNX graph at --output. Does not download weights.",
-        "wgsextract ref clair3-onnx --stage pileup "
-        "--checkpoint r1041_e82_400bps_sup_v400/pileup.pt --output pileup.onnx",
-    ),
-    "ref verify": _h(
-        "Prints what is missing or damaged; creates a missing .fai (and .gzi for "
-        "a compressed FASTA) beside the FASTA.",
-        "wgsextract ref verify --ref hs38.fa",
-    ),
-    "ref count-ns": _h(
-        "<reference stem>_ncnt.csv and <reference stem>_nbin.csv.",
-        "wgsextract ref count-ns --ref hs38.fa",
+    "ref check": _h(
+        "Prints what is missing or damaged and creates a missing .fai/.gzi "
+        "beside the FASTA; with --count-ns, writes <stem>_ncnt.csv and "
+        "<stem>_nbin.csv.",
+        "wgsextract ref check --ref hs38.fa",
+        "wgsextract ref check --ref hs38.fa --count-ns",
     ),
     "ref microarray-targets": _h(
         f"{_LIBRARY}: microarray/all_sites/All_SNPs_<build>_<chr|num>.tab.gz "
@@ -96,7 +76,7 @@ ENTRIES: dict[str, CommandHelp] = {
     "ref gene-map": _h(
         f"{_LIBRARY}: the hg19 and hg38 gene maps and their indexed RefSeq "
         "transcript and exon models, transcripts_<build>.bed.gz, for the genome "
-        "viewer and info gene (--delete removes them).",
+        "viewer and lookup gene (--delete removes them).",
         "wgsextract ref gene-map",
     ),
     "ref clinvar": _h(

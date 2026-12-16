@@ -71,8 +71,8 @@ try {
   await go("dna-test");
   await caveat.waitFor();
 
-  async function coverageJob(operation, options) {
-    const { id } = await request(`/v1/ops/info/${operation}`, { ...params, ...options });
+  async function coverageJob(label, options) {
+    const { id } = await request("/v1/ops/qc/coverage", { ...params, ...options });
     const deadline = Date.now() + 30_000;
     while (Date.now() < deadline) {
       const job = await request(`/api/next/jobs/${id}`);
@@ -83,17 +83,17 @@ try {
       assert.ok(["queued", "running"].includes(job.status), JSON.stringify(job.error));
       await new Promise((resolve) => setTimeout(resolve, 300));
     }
-    assert.fail(`Coverage job did not finish: ${operation}`);
+    assert.fail(`Coverage job did not finish: ${label}`);
   }
 
-  await coverageJob("coverage-sample", { region: "chr1:101-200", table_format: "tsv" });
+  await coverageJob("quick", { quick: true, region: "chr1:101-200", table_format: "tsv" });
   const result = page.getByRole("region", { name: "Coverage result" });
   await result.getByText("Region: chr1:101-200 · Sampled").waitFor(); // locator-guard: dynamic — composed fixture region and coverage status
   await result.getByRole("cell", { name: "≈ 100%" }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
   assert.equal(await result.getByText("Mean depth", { exact: true }).count(), 0);
   await shot("sampled-job-result");
 
-  await coverageJob("calculate-coverage", { with_bins: true, table_format: "tsv" });
+  await coverageJob("exact", { with_bins: true, table_format: "tsv" });
   await result.getByText("Whole file · Measured").waitFor(); // locator-guard: dynamic — assembled from fixture values and UI strings
   await result.getByText("Reference N gaps not excluded", { exact: true }).first().waitFor();
   await result.getByRole("table", { name: "Chromosome coverage" }).getByRole("cell", { name: "<0.1×" }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count

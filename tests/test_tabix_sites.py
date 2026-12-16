@@ -4,17 +4,24 @@ for gnomAD's bucket (the network is the boundary) or a local file. The VCF is
 made with the real bgzip and tabix: two contigs over many 16 kb windows and
 BGZF blocks, with records dense in places and sparse in others."""
 
+import bisect
+import contextlib
 import os
 import random
+import shutil
 from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib
+from tests import http_server
+from tests.htslib_helpers import needs_htslib
 from tests.http_server import serving
+from tests.vcf_pipeline_helpers import fast_bgzip_index
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli.core import read_scope
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.tabix_sites import ByteSource, TabixFile
-from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 pytestmark = needs_htslib
 
@@ -27,12 +34,19 @@ HEADER = (
 
 
 def _records(contig: str, count: int, rng: random.Random) -> list[tuple[str, int, str]]:
-    found, pos = [], 0
+    found: list[tuple[str, int, str]] = []
+    append = found.append
+    choice = rng.choice
+    randbytes = rng.randbytes
+    steps = (0, 1, 1, 2, 3, 40, 900)
+    prefix = f"{contig}\t"
+    mid = "\t.\tA\tG\t.\tPASS\tX="
+    pos = 0
     for _ in range(count):
-        pos += rng.choice((0, 1, 1, 2, 3, 40, 900))  # several alleles at a position too
-        pos = max(pos, 1)
-        line = f"{contig}\t{pos}\t.\tA\tG\t.\tPASS\tX={rng.randbytes(100).hex()}"
-        found.append((contig, pos, line))
+        pos += choice(steps)  # several alleles at a position too
+        if pos < 1:
+            pos = 1
+        append((contig, pos, f"{prefix}{pos}{mid}{randbytes(100).hex()}"))
     return found
 
 
@@ -41,14 +55,88 @@ def indexed(tmp_path_factory):
     """The bgzipped VCF and its index as bytes, and its records."""
     rng = random.Random(629)
     records = _records("chr1", 100000, rng) + _records("chr2", 300, rng)
-    plain = tmp_path_factory.mktemp("tabix") / "sites.vcf"
-    plain.write_text(
-        HEADER + "".join(line + "\n" for *_, line in records),
-        encoding="utf-8",
-        newline="\n",
+    bgzip = get_tool_path("bgzip")
+    tabix = get_tool_path("tabix")
+    assert bgzip is not None and tabix is not None
+
+    def _build(staging: Path) -> None:
+        plain = staging / "sites.vcf"
+        plain.write_bytes(
+            (HEADER + "".join(line + "\n" for *_, line in records)).encode("utf-8")
+        )
+        out = staging / "sites.vcf.gz"
+        threads = str(min(4, os.cpu_count() or 1))
+        with out.open("wb") as sink:
+            run_command([bgzip, "-@", threads, "-c", str(plain)], stdout=sink)
+        plain.unlink()
+        run_command([tabix, "-f", "-p", "vcf", str(out)])
+
+    cache_root = atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "tabix-sites"),
+        b"tabix-sites-v1",
+        source_files=(Path(__file__),),
+        tools=(bgzip, tabix),
+        names=("sites.vcf.gz", "sites.vcf.gz.tbi"),
+        build=_build,
     )
-    vcf = Path(bgzip_index(plain))
-    return vcf, records
+    workdir = tmp_path_factory.mktemp("tabix")
+    vcf = workdir / "sites.vcf.gz"
+    shutil.copy2(cache_root / "sites.vcf.gz", vcf)
+    shutil.copy2(cache_root / "sites.vcf.gz.tbi", Path(f"{vcf}.tbi"))
+    try:
+        yield vcf, records
+    finally:
+        global _CONTIG_INDEX_CACHE
+        if _CONTIG_INDEX_CACHE is not None and _CONTIG_INDEX_CACHE[0] is records:
+            _CONTIG_INDEX_CACHE = None
+
+
+@pytest.fixture(scope="module")
+def _indexed_bytes(indexed):
+    """Read the module VCF and TBI once and cache their real MD5 ETags for RangeServer."""
+    vcf, _ = indexed
+    vcf_bytes = vcf.read_bytes()
+    tbi_bytes = Path(f"{vcf}.tbi").read_bytes()
+    real_etag = http_server._etag
+    vcf_etag = real_etag(vcf_bytes)
+    tbi_etag = real_etag(tbi_bytes)
+
+    def _cached_etag(data: bytes) -> str:
+        if data is vcf_bytes:
+            return vcf_etag
+        if data is tbi_bytes:
+            return tbi_etag
+        return real_etag(data)
+
+    http_server._etag = _cached_etag
+    try:
+        yield vcf_bytes, tbi_bytes
+    finally:
+        http_server._etag = real_etag
+
+
+_CONTIG_INDEX_CACHE: (
+    tuple[object, dict[str, tuple[list[int], list[bytes], bool]]] | None
+) = None
+
+
+def _contig_index(records) -> dict[str, tuple[list[int], list[bytes], bool]]:
+    global _CONTIG_INDEX_CACHE
+    if _CONTIG_INDEX_CACHE is not None and _CONTIG_INDEX_CACHE[0] is records:
+        return _CONTIG_INDEX_CACHE[1]
+    grouped: dict[str, tuple[list[int], list[bytes], bool]] = {}
+    for contig, pos, line in records:
+        entry = grouped.get(contig)
+        if entry is None:
+            grouped[contig] = ([pos], [line.encode()], True)
+        else:
+            positions, encoded, is_sorted = entry
+            if is_sorted and pos < positions[-1]:
+                grouped[contig] = (positions, encoded, False)
+            positions.append(pos)
+            encoded.append(line.encode())
+    _CONTIG_INDEX_CACHE = (records, grouped)
+    return grouped
 
 
 def _sites(records, rng: random.Random, count: int) -> list[tuple[int, int]]:
@@ -67,25 +155,52 @@ def _sites(records, rng: random.Random, count: int) -> list[tuple[int, int]]:
 
 
 def _expected(records, sites, contig="chr1") -> list[bytes]:
-    return [
-        line.encode()
-        for c, pos, line in records
-        if c == contig and any(lo <= pos <= hi for lo, hi in sites)
-    ]
+    if not sites:
+        return []
+    entry = _contig_index(records).get(contig)
+    if entry is None:
+        return []
+    positions, encoded, is_sorted = entry
+    if not is_sorted:
+        return [
+            line
+            for pos, line in zip(positions, encoded, strict=True)
+            if any(lo <= pos <= hi for lo, hi in sites)
+        ]
+    merged: list[tuple[int, int]] = []
+    for lo, hi in sorted(sites):
+        if hi < lo:
+            continue
+        if merged and lo <= merged[-1][1] + 1:
+            merged[-1] = (merged[-1][0], max(hi, merged[-1][1]))
+        else:
+            merged.append((lo, hi))
+    result: list[bytes] = []
+    for lo, hi in merged:
+        start = bisect.bisect_left(positions, lo)
+        stop = bisect.bisect_right(positions, hi)
+        result.extend(encoded[start:stop])
+    return result
 
 
 @pytest.mark.parametrize("remote", [True, False], ids=["http", "local file"])
 def test_records_at_the_sites_are_those_of_the_whole_file_from_far_fewer_bytes(
-    indexed, remote
+    indexed, _indexed_bytes, remote
 ):
     vcf, records = indexed
+    vcf_bytes, tbi_bytes = _indexed_bytes
     sites = _sites(records, random.Random(1), 20)
-    with serving(
-        None,
-        {"s.vcf.gz": vcf.read_bytes(), "s.vcf.gz.tbi": Path(f"{vcf}.tbi").read_bytes()},
-    ) as server:
-        server.etags = True
-        location = server.url_for("s.vcf.gz") if remote else str(vcf)
+    server_ctx = (
+        serving(None, {"s.vcf.gz": vcf_bytes, "s.vcf.gz.tbi": tbi_bytes})
+        if remote
+        else contextlib.nullcontext()
+    )
+    with server_ctx as server:
+        if server is not None:
+            server.etags = True
+            location = server.url_for("s.vcf.gz")
+        else:
+            location = str(vcf)
         file = TabixFile(location)
 
         found = file.records_at("chr1", sites, workers=4)
@@ -134,7 +249,7 @@ def test_1507_dense_local_lookup_keeps_pos_order_and_duplicate_records(
         for i, (_, line) in enumerate(variants)
     ]
     plain.write_bytes(header.encode() + b"\n".join(lines) + b"\n")
-    vcf = bgzip_index(plain)
+    vcf = fast_bgzip_index(plain)
     sites = [(p, p) for p in range(200, 601, 2)]
     staged: list[bytes] = []
     TabixFile(vcf).records_at("chr1", sites, on_group=staged.extend, sweep_dir=tmp_path)
@@ -197,13 +312,16 @@ def test_629_windows_stat_and_fstat_difference_does_not_change_the_source(
     assert file.records_at("chr1", sites, workers=2) == _expected(records, sites)
 
 
-def test_a_server_that_answers_a_range_with_the_whole_file_is_an_error(indexed):
+def test_a_server_that_answers_a_range_with_the_whole_file_is_an_error(
+    indexed, _indexed_bytes
+):
     # A file replaced during a run is answered whole (If-Range); its records
     # must not be mixed with the old one's.
-    vcf, records = indexed
+    _, records = indexed
+    vcf_bytes, tbi_bytes = _indexed_bytes
     with serving(
         None,
-        {"s.vcf.gz": vcf.read_bytes(), "s.vcf.gz.tbi": Path(f"{vcf}.tbi").read_bytes()},
+        {"s.vcf.gz": vcf_bytes, "s.vcf.gz.tbi": tbi_bytes},
     ) as server:
         server.etags = True
         file = TabixFile(server.url_for("s.vcf.gz"))
@@ -213,14 +331,17 @@ def test_a_server_that_answers_a_range_with_the_whole_file_is_an_error(indexed):
             file.records_at("chr1", _sites(records, random.Random(2), 5))
 
 
-def test_a_damaged_block_holding_a_sites_records_is_an_error(indexed, tmp_path):
-    vcf, records = indexed
-    data = bytearray(vcf.read_bytes())
+def test_a_damaged_block_holding_a_sites_records_is_an_error(
+    indexed, _indexed_bytes, tmp_path
+):
+    _, records = indexed
+    vcf_bytes, tbi_bytes = _indexed_bytes
+    data = bytearray(vcf_bytes)
     middle = len(data) // 2
     data[middle] ^= 0xFF  # inside some block's compressed records
     damaged = tmp_path / "damaged.vcf.gz"
     damaged.write_bytes(bytes(data))
-    Path(f"{damaged}.tbi").write_bytes(Path(f"{vcf}.tbi").read_bytes())
+    Path(f"{damaged}.tbi").write_bytes(tbi_bytes)
     chr1 = [pos for contig, pos, _ in records if contig == "chr1"]
     with pytest.raises(WGSExtractError, match="no valid BGZF block"):
         # Every record's site: one of them is in the damaged block.
@@ -245,11 +366,13 @@ def test_629_unversioned_remote_file_is_refused_before_range_reads(headers):
 
 
 @pytest.mark.parametrize("replace", [True, False], ids=["replacement", "in-place"])
-def test_629_changed_local_source_cannot_mix_releases(indexed, tmp_path, replace):
-    vcf, _ = indexed
+def test_629_changed_local_source_cannot_mix_releases(
+    _indexed_bytes, tmp_path, replace
+):
+    vcf_bytes, tbi_bytes = _indexed_bytes
     local = tmp_path / "source.vcf.gz"
-    local.write_bytes(vcf.read_bytes())
-    Path(f"{local}.tbi").write_bytes(Path(f"{vcf}.tbi").read_bytes())
+    local.write_bytes(vcf_bytes)
+    Path(f"{local}.tbi").write_bytes(tbi_bytes)
     # A release file predates the run; on Windows an edit within the same
     # clock tick as its creation would leave its mtime unchanged.
     old = local.stat().st_mtime_ns - 10**9
@@ -258,7 +381,7 @@ def test_629_changed_local_source_cannot_mix_releases(indexed, tmp_path, replace
     file.header()
     if replace:
         other = tmp_path / "replacement"
-        other.write_bytes(vcf.read_bytes())
+        other.write_bytes(vcf_bytes)
         other.replace(local)
     else:
         with local.open("r+b") as output:
@@ -267,10 +390,13 @@ def test_629_changed_local_source_cannot_mix_releases(indexed, tmp_path, replace
         file.records_at("chr1", [(100, 100)])
 
 
-def test_629_local_index_symlink_cannot_escape_read_scope(indexed, tmp_path):
+def test_629_local_index_symlink_cannot_escape_read_scope(
+    indexed, _indexed_bytes, tmp_path
+):
     vcf, _ = indexed
+    vcf_bytes, _ = _indexed_bytes
     local = tmp_path / "source.vcf.gz"
-    local.write_bytes(vcf.read_bytes())
+    local.write_bytes(vcf_bytes)
     Path(f"{local}.tbi").symlink_to(Path(f"{vcf}.tbi"))
     with read_scope.limited_to(lambda p: Path(p).resolve().is_relative_to(tmp_path)):
         file = TabixFile(str(local))
@@ -278,9 +404,12 @@ def test_629_local_index_symlink_cannot_escape_read_scope(indexed, tmp_path):
             file.records_at("chr1", [(100, 100)])
 
 
-def test_629_range_reads_honor_proxy_configuration(indexed, monkeypatch):
-    vcf, records = indexed
-    files = {"source": vcf.read_bytes(), "source.tbi": Path(f"{vcf}.tbi").read_bytes()}
+def test_629_range_reads_honor_proxy_configuration(
+    indexed, _indexed_bytes, monkeypatch
+):
+    _, records = indexed
+    vcf_bytes, tbi_bytes = _indexed_bytes
+    files = {"source": vcf_bytes, "source.tbi": tbi_bytes}
     # A proxy receives an absolute URL. The fixture server accepts its path;
     # origin.invalid is deliberately unreachable without the proxy.
     with serving(None, files) as proxy:

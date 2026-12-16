@@ -16,11 +16,13 @@
     size = DEFAULT_PHOTO_THUMB_SIZE,
     class: className = "",
     onDecodeError,
+    onImageReady,
   }: {
     person: Pick<Person, "id" | "name" | "avatar">;
     size?: PhotoThumbSize;
     class?: string;
     onDecodeError?: (failed: boolean) => void;
+    onImageReady?: (ready: boolean) => void;
   } = $props();
 
   const location = desktopLocation();
@@ -77,6 +79,11 @@
   const showImage = $derived(Boolean(photoUrl) && failedKey !== avatarKey);
   const imageReady = $derived(showImage && decodedKey === avatarKey);
 
+  $effect(() => {
+    const ready = imageReady;
+    untrack(() => onImageReady?.(ready));
+  });
+
   function handleLoad() {
     decodedKey = avatarKey;
     if (failedKey === avatarKey) failedKey = "";
@@ -98,6 +105,10 @@
 </span>
 
 <style>
+  .avatar {
+    position: relative;
+    overflow: hidden;
+  }
   .avatar-img {
     position: absolute;
     inset: 0;

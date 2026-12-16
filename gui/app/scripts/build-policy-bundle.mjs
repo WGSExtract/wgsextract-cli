@@ -6,14 +6,26 @@ import { fileURLToPath } from "node:url";
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "..", "..", "..");
 const defaultPolicyRoot = path.join(repoRoot, "policy");
+const defaultClair3ModelsPath = path.join(repoRoot, "src/wgsextract_cli/assets/clair3/models.json");
 const defaultOutPath = path.join(scriptDir, "..", "shared", "generated", "policy-bundle.ts");
+const CLAIR3_RERIO_URL_MARKER = "/clair3_models_rerio_pytorch/";
 
 function readJson(policyRoot, relPath) {
   return JSON.parse(readFileSync(path.join(policyRoot, relPath), "utf8"));
 }
 
-export function renderPolicyBundle(policyRoot = defaultPolicyRoot) {
+function readClair3RerioModels(modelsPath = defaultClair3ModelsPath) {
+  const doc = JSON.parse(readFileSync(modelsPath, "utf8"));
+  const models = doc && typeof doc === "object" && doc.models && typeof doc.models === "object" ? doc.models : {};
+  return Object.entries(models)
+    .filter(([, meta]) => meta && typeof meta.url === "string" && meta.url.includes(CLAIR3_RERIO_URL_MARKER))
+    .map(([name]) => name)
+    .sort();
+}
+
+export function renderPolicyBundle(policyRoot = defaultPolicyRoot, clair3ModelsPath = defaultClair3ModelsPath) {
   const schema = readJson(policyRoot, "schemas/policy.1.schema.json");
+  const clair3RerioModels = readClair3RerioModels(clair3ModelsPath);
   const sources = {
     defaults: {
       clinical: readJson(policyRoot, "defaults/clinical.json"),
@@ -44,6 +56,8 @@ export function renderPolicyBundle(policyRoot = defaultPolicyRoot) {
     `export const BUNDLED_POLICY_V1_SCHEMA: Readonly<Record<string, unknown>> = ${JSON.stringify(schema)};`,
     "",
     `export const BUNDLED_POLICY_SOURCES: PolicySources = ${JSON.stringify(sources)} as unknown as PolicySources;`,
+    "",
+    `export const BUNDLED_CLAIR3_RERIO_MODELS: readonly string[] = ${JSON.stringify(clair3RerioModels)};`,
     "",
   ].join("\n");
 }

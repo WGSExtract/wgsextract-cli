@@ -1,9 +1,16 @@
 <script lang="ts">
   import { resolveWorkspaceDisplayPath } from "../../../app/shared/workspace-paths.ts";
   import { tick } from "svelte";
-  import { bytesPerMiB, desktop, saveUIPreference, type DesktopSettings, type Theme } from "./api.ts";
+  import {
+    bytesPerMiB,
+    desktop,
+    DesktopResponseError,
+    saveUIPreference,
+    type DesktopSettings,
+    type Theme,
+  } from "./api.ts";
+  import AboutContent from "../AboutContent.svelte";
   import ThemeControl from "../components/ThemeControl.svelte";
-  import { text } from "../strings.ts";
   import JobHistory from "./JobHistory.svelte";
   import LanguageControl from "./LanguageControl.svelte";
   import LinkNamesControl from "./LinkNamesControl.svelte";
@@ -14,6 +21,8 @@
   import StorageFolders from "./StorageFolders.svelte";
   import { settingsText as t } from "./strings.ts";
   import ToolCheck from "./ToolCheck.svelte";
+  import type { UpdateResult } from "./updates.ts";
+  import UseTypeControl from "./UseTypeControl.svelte";
   import WorkingCopies from "./WorkingCopies.svelte";
   let {
     settings,
@@ -22,7 +31,8 @@
     changeTheme,
     linkNames,
     changeLinkNames,
-    showAbout,
+    update,
+    checkUpdate,
     focusNetwork,
   }: {
     settings: DesktopSettings;
@@ -31,22 +41,26 @@
     changeTheme: (theme: Theme) => void;
     linkNames: boolean;
     changeLinkNames: (next: boolean) => void;
-    showAbout: () => void;
+    update?: UpdateResult;
+    checkUpdate?: () => void;
     focusNetwork?: boolean;
   } = $props();
   $effect(() => {
-    if (focusNetwork) {
+    const hashNetwork = typeof location !== "undefined" && location.hash === "#network";
+    if (focusNetwork || hashNetwork) {
       void tick().then(() => {
-        if (focusNetwork) document.getElementById("network-title")?.focus();
+        const section = document.getElementById("network");
+        section?.scrollIntoView({ block: "start" });
+        document.getElementById("network-title")?.focus({ preventScroll: true });
       });
     }
   });
   let saving = $state(false);
   let saved = $state(false);
   let restartAfterSave = $state(false);
-  let error = $state(false);
+  let error = $state<string>();
   let uiBusy = $state(false);
-  let uiError = $state(false);
+  let uiError = $state<string>();
   let movePending = $state(false);
   let removingCopies = $state(false);
   const labels = $derived(parityText(settings.parityLabels));
@@ -57,18 +71,19 @@
   const savedMaximum = $derived(settings.values.server_max_jobs);
   const savedHistoryJobs = $derived(settings.values.server_job_history_min_jobs);
   const savedHistoryBytes = $derived(settings.values.server_job_history_max_bytes);
+  const savedCopyPolicy = $derived(settings.values.working_copies);
   const savedCopyFolder = $derived(resolveWorkspaceDisplayPath(settings.values.working_copy_dir ?? "", roots));
-  let copyPolicy = $derived(settings.values.working_copies);
+  const savedCopyCap = $derived(settings.values.working_copy_max_size);
+  const savedCopyIdle = $derived(settings.values.working_copy_idle_hours);
+  let copyPolicy = $derived(savedCopyPolicy);
   let copyFolder = $derived(savedCopyFolder);
-  let copyCap = $derived(settings.values.working_copy_max_size);
-  let copyIdle = $derived(settings.values.working_copy_idle_hours);
+  let copyCap = $derived(savedCopyCap);
+  let copyIdle = $derived(savedCopyIdle);
   const storagePatch = $derived({
-    ...(copyPolicy !== undefined && copyPolicy !== settings.values.working_copies && { working_copies: copyPolicy }),
+    ...(copyPolicy !== undefined && copyPolicy !== savedCopyPolicy && { working_copies: copyPolicy }),
     ...(copyFolder !== savedCopyFolder && { working_copy_dir: copyFolder }),
-    ...(copyCap !== undefined &&
-      copyCap !== settings.values.working_copy_max_size && { working_copy_max_size: copyCap }),
-    ...(copyIdle !== undefined &&
-      copyIdle !== settings.values.working_copy_idle_hours && { working_copy_idle_hours: copyIdle }),
+    ...(copyCap !== undefined && copyCap !== savedCopyCap && { working_copy_max_size: copyCap }),
+    ...(copyIdle !== undefined && copyIdle !== savedCopyIdle && { working_copy_idle_hours: copyIdle }),
   });
   let atomic = $derived(savedAtomic);
   let awake = $derived(savedAwake);
@@ -91,7 +106,8 @@
     event.preventDefault();
     if (!dirty || saving || movePending || removingCopies) return;
     saving = true;
-    saved = error = false;
+    saved = false;
+    error = undefined;
     const requiresRestart = Object.keys(patch).some((key) => !Object.hasOwn(storagePatch, key));
     try {
       const { values: persisted } = await desktop<Pick<DesktopSettings, "values">>(
@@ -115,8 +131,8 @@
       copyIdle = persisted.working_copy_idle_hours;
       restartAfterSave = requiresRestart;
       saved = true;
-    } catch {
-      error = true;
+    } catch (err) {
+      error = err instanceof DesktopResponseError ? `${t.saveError} (${err.message})` : t.saveError;
     } finally {
       saving = false;
     }
@@ -124,12 +140,12 @@
 
   async function saveUI(ui: "classic" | "next") {
     uiBusy = true;
-    uiError = false;
+    uiError = undefined;
     try {
       await saveUIPreference(ui);
       changed({ ui });
-    } catch {
-      uiError = true;
+    } catch (err) {
+      uiError = err instanceof DesktopResponseError ? `${t.saveError} (${err.message})` : t.saveError;
     } finally {
       uiBusy = false;
     }
@@ -295,7 +311,7 @@
         {t.save}
       </button>
       {#if saved && !dirty}<span role="status">{t.saved}{restartAfterSave ? ` ${t.restartSettings}` : ""}</span>{/if}
-      {#if error}<span role="alert">{t.saveError}</span>{/if}
+      {#if error}<span role="alert">{error}</span>{/if}
     </div>
 
     <style>
@@ -326,9 +342,10 @@
           <option value="classic">{t.classic}</option><option value="next">{t.next}</option>
         </select>
       </label>
-      {#if uiError}<p role="alert">{t.saveError}</p>{/if}
+      {#if uiError}<p role="alert">{uiError}</p>{/if}
     </div>
   </section>
+  <UseTypeControl {settings} {changed} />
   <Network network={settings.network} changed={(network: DesktopSettings["network"]) => changed({ network })} />
   {#if !settings.remote}
     <RemoteAccess />
@@ -343,16 +360,7 @@
   <section class="utility-section" aria-labelledby="settings-about">
     <h2 id="settings-about">{t.about}</h2>
     <div class="settings-rows">
-      <div class="utility-spread">
-        <span>{settings.appVersion ? text.aboutVersion(settings.appVersion) : text.title}</span>
-        <button class="utility-button" type="button" onclick={showAbout}>{t.updateOpenAbout}</button>
-      </div>
-      {#if settings.hostName}
-        <details>
-          <summary>{t.computerName}</summary>
-          <p>{settings.hostName}</p>
-        </details>
-      {/if}
+      <AboutContent {settings} {update} {checkUpdate} inline showHostName />
     </div>
   </section>
 </div>

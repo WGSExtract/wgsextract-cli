@@ -1,4 +1,4 @@
-"""``info calculate-coverage --by`` (#336): per-target depth and enrichment."""
+"""``qc coverage --by`` (#336): per-target depth and enrichment."""
 
 import csv
 from pathlib import Path
@@ -6,10 +6,30 @@ from pathlib import Path
 import pytest
 
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
+from wgsextract_cli.core.ref_library import ncount_table
 from wgsextract_cli.core.utils import UsageError, run_command
 
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
 needs_samtools = needs_tools("samtools")
+
+_REAL_PACKAGED_TABLE = ncount_table.packaged_table
+_CACHED_PACKAGED_TABLE: list[ncount_table.ReferenceNCounts] | None = None
+
+
+@pytest.fixture(autouse=True)
+def _cache_packaged_ncount_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Parse the immutable packaged N-count TSV once per worker."""
+
+    def _fast_packaged_table() -> list[ncount_table.ReferenceNCounts]:
+        global _CACHED_PACKAGED_TABLE
+        if _CACHED_PACKAGED_TABLE is None:
+            _CACHED_PACKAGED_TABLE = _REAL_PACKAGED_TABLE()
+        return list(_CACHED_PACKAGED_TABLE)
+
+    monkeypatch.setattr(ncount_table, "packaged_table", _fast_packaged_table)
 
 
 def _sample(tmp_path: Path) -> str:
@@ -55,10 +75,8 @@ def _coverage(
             ["samtools", "view", "-C", "-T", ref, "-o", cram, "--write-index", sample]
         )
         sample, fields = cram, {**fields, "ref": ref}
-    result = api.info.calculate_coverage(
-        api.CalculateCoverageParams(
-            input=sample, by=path, outdir=tmp_path / "o", **fields
-        )
+    result = api.qc.coverage(
+        api.QcCoverageParams(input=sample, by=path, outdir=tmp_path / "o", **fields)
     )
     (table,) = [o for o in result.outputs if o.role == "target_coverage"]
     with open(table.path, encoding="utf-8", newline="") as stream:
@@ -133,9 +151,7 @@ def test_bad_bed_is_refused(tmp_path, bed, message):
 
 def test_by_excludes_bins(tmp_path):
     with pytest.raises(UsageError, match="--by can't be combined"):
-        api.CalculateCoverageParams(
-            input=tmp_path / "x.bam", by=tmp_path / "p.bed", bins=True
-        )
+        api.QcCoverageParams(input=tmp_path / "x.bam", by=tmp_path / "p.bed", bins=True)
 
 
 @needs_samtools
@@ -153,8 +169,8 @@ def test_bug_861_regional_bam_denominators_retain_full_header(tmp_path, region):
     )
     bed = tmp_path / "panel.bed"
     bed.write_text("chr20\t0\t5\tA\nchr20\t2\t5\tB\n", encoding="utf-8", newline="\n")
-    result = api.info.calculate_coverage(
-        api.CalculateCoverageParams(
+    result = api.qc.coverage(
+        api.QcCoverageParams(
             input=Path(sample),
             by=bed,
             region=region,

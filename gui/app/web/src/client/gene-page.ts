@@ -24,7 +24,7 @@ export function closeGenePage() {
     closeOpenGenePage?.(false);
 }
 
-/** The gene page covers #app like the viewer; its data comes from `wgsextract info gene` on this computer. */
+/** The gene page covers #app like the viewer; its data comes from `wgsextract lookup gene` on this computer. */
 export function openGenePage(opener: HTMLElement) {
     const bundle = captureBundleToken();
     if (pane || !isBundleTokenCurrent(bundle)) return;

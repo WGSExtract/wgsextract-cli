@@ -4,21 +4,16 @@ import argparse
 from collections.abc import Callable
 from functools import wraps
 
-from wgsextract_cli.api._clair3_onnx import RefClair3OnnxParams
 from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._ref_acmg import RefAcmgDataParams
 from wgsextract_cli.api._ref_genomes import (
-    RefCountNsParams,
-    RefDenseSaParams,
-    RefDownloadParams,
+    RefCheckParams,
+    RefGetParams,
     RefIndexParams,
-    RefLibraryDeleteParams,
-    RefLibraryListParams,
-    RefLibraryParams,
+    RefListParams,
+    RefRemoveParams,
     RefStatusParams,
-    RefTestGenomeParams,
-    RefVerifyParams,
 )
 from wgsextract_cli.api._ref_recheck import RefRecheckParams
 from wgsextract_cli.api._ref_resources import (
@@ -69,9 +64,7 @@ cmd_haplogrep_reference = command_handler(
 cmd_bootstrap = command_handler(
     "wgsextract_cli.commands.ref.library_commands", "cmd_bootstrap"
 )
-cmd_count_ns = command_handler(
-    "wgsextract_cli.commands.ref.core_commands", "cmd_count_ns"
-)
+cmd_check = command_handler("wgsextract_cli.commands.ref.core_commands", "cmd_check")
 cmd_cytobands = command_handler(
     "wgsextract_cli.commands.ref.cytobands", "cmd_cytobands"
 )
@@ -79,16 +72,10 @@ cmd_regulatory = command_handler(
     "wgsextract_cli.commands.ref.regulatory", "cmd_regulatory"
 )
 cmd_gtex = command_handler("wgsextract_cli.commands.ref.gtex", "cmd_gtex")
-cmd_dense_sa = command_handler("wgsextract_cli.commands.ref.dense_sa", "cmd_dense_sa")
-cmd_clair3_onnx = command_handler(
-    "wgsextract_cli.commands.clair3_onnx", "run_export", RefClair3OnnxParams
-)
-cmd_download = command_handler(
-    "wgsextract_cli.commands.ref.core_commands", "cmd_download"
-)
 cmd_gene_map = command_handler(
     "wgsextract_cli.commands.ref.library_commands", "cmd_gene_map"
 )
+cmd_get = command_handler("wgsextract_cli.commands.ref.library_commands", "cmd_get")
 cmd_gnomad_sv = command_handler(
     "wgsextract_cli.commands.ref.library_commands", "cmd_gnomad_sv"
 )
@@ -96,22 +83,16 @@ cmd_imputation = command_handler(
     "wgsextract_cli.commands.ref.library_commands", "cmd_imputation"
 )
 cmd_index = command_handler("wgsextract_cli.commands.ref.core_commands", "cmd_index")
-cmd_library = command_handler(
-    "wgsextract_cli.commands.ref.library_commands", "cmd_library"
-)
+cmd_list = command_handler("wgsextract_cli.commands.ref.core_commands", "cmd_list")
 cmd_microarray_targets = command_handler(
     "wgsextract_cli.commands.ref.library_commands", "cmd_microarray_targets"
 )
-cmd_ref_needs = command_handler("wgsextract_cli.commands.ref.needs", "cmd_ref_needs")
 cmd_ref_status = command_handler("wgsextract_cli.commands.ref.status", "cmd_ref_status")
 cmd_recheck = command_handler(
     "wgsextract_cli.commands.ref.recheck", "run_recheck", RefRecheckParams
 )
-cmd_test_genome = command_handler(
-    "wgsextract_cli.commands.ref.mini_genome", "cmd_test_genome"
-)
-cmd_ref_verify = command_handler(
-    "wgsextract_cli.commands.ref.core_commands", "cmd_ref_verify"
+cmd_remove = command_handler(
+    "wgsextract_cli.commands.ref.library_commands", "cmd_remove"
 )
 cmd_somalier = command_handler(
     "wgsextract_cli.commands.ref.library_commands", "cmd_somalier"
@@ -300,30 +281,11 @@ def register(
         cmd_imputation,
         "Explicitly install the hash-pinned GRCh38 imputation panel, per chromosome.",
     )
-    add("download", RefDownloadParams, cmd_download, CLI_HELP["cmd_ref-download"])
+    add("list", RefListParams, cmd_list, CLI_HELP["cmd_ref-list"])
+    add("get", RefGetParams, cmd_get, CLI_HELP["cmd_ref-get"])
+    add("remove", RefRemoveParams, cmd_remove, CLI_HELP["cmd_ref-remove"])
     add("index", RefIndexParams, cmd_index, CLI_HELP["cmd_ref-index"])
-    add(
-        "clair3-onnx",
-        RefClair3OnnxParams,
-        cmd_clair3_onnx,
-        "Export a pinned local Clair3 checkpoint to ONNX on Linux x64.",
-    )
-    add(
-        "dense-sa",
-        RefDenseSaParams,
-        cmd_dense_sa,
-        "Build wgse-bwa's optional dense suffix-array file for a FASTA (0.8 GB for hs38; align reads it with --dense-suffix-array), list or delete it.",
-    )
-    add("count-ns", RefCountNsParams, cmd_count_ns, CLI_HELP["cmd_ref-count-ns"])
-    add("verify", RefVerifyParams, cmd_ref_verify, CLI_HELP["cmd_ref-verify"])
-    library = add("library", RefLibraryParams, cmd_library, CLI_HELP["cmd_ref-library"])
-    library.add_argument(
-        "--list",
-        action="store_true",
-        help="List catalog genomes and their status.",
-    )
-    add_arguments(library, RefLibraryListParams)
-    add_arguments(library, RefLibraryDeleteParams)
+    add("check", RefCheckParams, cmd_check, CLI_HELP["cmd_ref-check"])
     status = add(
         "status",
         RefStatusParams,
@@ -340,29 +302,6 @@ def register(
         RefRecheckParams,
         cmd_recheck,
         "Compare the resource releases result manifests recorded with the newest: from --answers FILE, or ask NCBI with --online. Downloads and reruns nothing.",
-    )
-    add(
-        "test-genome",
-        RefTestGenomeParams,
-        cmd_test_genome,
-        "Report, install (--install) or delete (--delete) the small hg19 test genome in the dataset library.",
-    )
-    needs = add(
-        "needs",
-        None,
-        cmd_ref_needs,
-        "Report the reference genome, annotation data or optional tools a command line needs that aren't installed, and how to install them.",
-    )
-    needs.add_argument(
-        "--report-json",
-        action="store_true",
-        help='Print only {"missing": [...]} as JSON, for the desktop app.',
-    )
-    needs.add_argument(
-        "command_line",
-        nargs=argparse.REMAINDER,
-        metavar="-- COMMAND ...",
-        help="The wgsextract command line to check, after --.",
     )
     add("gene-map", RefGeneMapParams, cmd_gene_map, CLI_HELP["cmd_ref-gene-map"])
     add(

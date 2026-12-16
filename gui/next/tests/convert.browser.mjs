@@ -12,17 +12,41 @@ import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w5c/", import.meta.url));
 
+const guidedPreviewArgs = ["--mock-speed", "10", "--mock-guided"];
+
 async function openPage(t) {
   const browser = await launchBrowser(t);
   return browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+}
+
+async function advancePoll(page, getCount, expectedIntervalMs, urlPattern) {
+  const before = getCount();
+  const maxBudgetMs = expectedIntervalMs + Math.min(1_000, expectedIntervalMs);
+  const response = urlPattern ? page.waitForResponse(urlPattern, { timeout: 5_000 }) : null;
+  try {
+    let advanced = 0;
+    while (getCount() === before && advanced < maxBudgetMs) {
+      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+      if (getCount() > before) break;
+      const step = Math.min(500, maxBudgetMs - advanced);
+      await page.clock.fastForward(step);
+      advanced += step;
+    }
+    assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
+    if (response) await response;
+  } catch (error) {
+    void response?.catch(() => undefined);
+    throw error;
+  }
 }
 
 test(
   "conversion preflight rechecks the chosen format and destination before enabling the run",
   { timeout: 45_000 },
   async (t) => {
-    const url = await startPreview(t, ["--mock-guided"]);
+    const url = await startPreview(t, guidedPreviewArgs);
     const page = await openPage(t);
+    await page.clock.install();
     const checks = [];
     await page.route(`${url}/v1/estimate`, async (route) => {
       const body = route.request().postDataJSON();
@@ -48,15 +72,23 @@ test(
                 },
               ]
             : [],
-          output_bytes: { "bam/to-cram": 3500, "reads/sort": 5200, "bam/unalign": 7900 }[body.op] ?? null,
+          output_bytes:
+            body.op === "reads/convert" && body.params.to === "cram"
+              ? 3500
+              : body.op === "reads/sort"
+                ? 5200
+                : body.op === "reads/convert" && body.params.to === "fastq"
+                  ? 7900
+                  : null,
           temp_bytes: null,
-          wall_time_class: body.op === "bam/unalign" ? "under_hour" : null,
+          wall_time_class: body.op === "reads/convert" && body.params.to === "fastq" ? "under_hour" : null,
           disk: [{ paths: [], estimated_bytes: 2000, available_bytes: 9000 }],
         },
       });
     });
     await page.goto(`${url}/next/task/convert`);
     await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.bam");
+    await page.clock.fastForward(250);
     const action = page.getByRole("region", { name: "Conversion action" });
     const formats = page.getByRole("group", { name: "Convert to" });
     const defaultFormat = formats.getByRole("radio", { name: /^CRAM.*3\.5 kB/ });
@@ -77,25 +109,31 @@ test(
     );
     await versions.getByRole("radio", { name: "Default" }).press("ArrowRight");
     assert.equal(await versions.getByRole("radio", { name: "2.1" }).isChecked(), true);
+    await page.clock.fastForward(250);
     await estimate;
     await page.getByRole("radio", { name: /Subset reads/ }).check();
+    await page.clock.fastForward(250);
     await action.getByText("Disk 9 kB available · 2 kB needed", { exact: true }).waitFor();
     assert.equal(await action.locator(".estimate-summary").count(), 1);
     assert.equal(await action.getByText(/Output:|Temporary space:|Time:|Unknown|Recheck estimate/i).count(), 0);
     const convert = page.getByRole("button", { name: "Convert", exact: true });
     await page.getByLabel("Save under").fill("/blocked");
+    await page.clock.fastForward(250);
     await page.getByRole("list", { name: "Check results" }).getByRole("link", { name: "Open index repair" }).waitFor();
     assert.equal(await action.getByText("No usable index.").count(), 0); // locator-guard: dynamic — mocked diagnostic or log line
     await action.getByText("New folder under /blocked.").waitFor();
     assert.equal(await convert.isDisabled(), true);
     await page.getByLabel("Save under").fill("/elsewhere");
     assert.equal(await convert.isDisabled(), true);
+    await page.clock.fastForward(250);
     await page.getByText("Output is outside allowed folders").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
     assert.equal(await convert.isDisabled(), true);
     await page.getByLabel("Save under").fill("/invalid");
+    await page.clock.fastForward(250);
     await page.getByText("The selected settings are invalid").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
     assert.equal(await convert.isDisabled(), true);
     await page.getByLabel("Save under").fill("/unavailable");
+    await page.clock.fastForward(250);
     await page.getByText("Offline estimate unavailable.").waitFor();
     assert.equal(await page.getByText("Internal service detail").count(), 0); // locator-guard: dynamic — mocked diagnostic or log line
     assert.equal(
@@ -116,7 +154,7 @@ test(
   "guided Convert submits a subset in a separate folder and only shows the job beside the submitted task",
   { timeout: 45_000 },
   async (t) => {
-    const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
+    const url = await startPreview(t, guidedPreviewArgs);
     const page = await openPage(t);
     const source = page.getByRole("textbox", { name: "From", exact: true });
     const outbound = [];
@@ -255,8 +293,14 @@ test("a saved labelled uBAM conversion reopens from Convert and the person page"
   const url = await startPreview(t);
   const page = await openPage(t);
   const input = "/data/Alice/reads.bam";
-  const summary = { id: "labelled-ubam", op: "bam/to-ubam", status: "succeeded", created: "2026-01-01" };
-  const sorted = { ...summary, id: "saved-sort", op: "reads/sort" };
+  const summary = {
+    id: "labelled-ubam",
+    op: "reads/convert",
+    recipe_selector: "ubam",
+    status: "succeeded",
+    created: "2026-01-01",
+  };
+  const sorted = { id: "saved-sort", op: "reads/sort", status: "succeeded", created: "2026-01-01" };
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
   });
@@ -286,7 +330,7 @@ test("a saved labelled uBAM conversion reopens from Convert and the person page"
     route.fulfill({
       json: {
         ...summary,
-        params: { input, sample: "Alice" },
+        params: { to: "ubam", input, sample: "Alice" },
         result: { outputs: [{ path: "/data/Alice/WGSEv6/reads.unaligned.bam" }] },
       },
     })
@@ -325,7 +369,13 @@ test("a saved FASTQ-to-uBAM result reopens after reloading Convert", { timeout: 
   const url = await startPreview(t);
   const page = await openPage(t);
   const r1 = "/data/reads_R1.fq.gz";
-  const summary = { id: "fastq-ubam", op: "bam/to-ubam", status: "succeeded", created: "2026-01-01" };
+  const summary = {
+    id: "fastq-ubam",
+    op: "reads/convert",
+    recipe_selector: "ubam",
+    status: "succeeded",
+    created: "2026-01-01",
+  };
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
   });
@@ -338,7 +388,7 @@ test("a saved FASTQ-to-uBAM result reopens after reloading Convert", { timeout: 
     route.fulfill({
       json: {
         ...summary,
-        params: { r1, r2: "/data/reads_R2.fq.gz" },
+        params: { to: "ubam", r1, r2: "/data/reads_R2.fq.gz" },
         result: { outputs: [{ path: "/data/WGSEv6/reads.unaligned.bam" }] },
       },
     })
@@ -360,7 +410,7 @@ test("person-page Convert runs from assigned FASTQ and reopens the saved uBAM", 
   const r1 = `/data/Alice/${name}`;
   const r2 = "/data/Alice/reads_R2.fastq.bgz";
   const outName = "reads.unaligned.bam";
-  const op = "bam/to-ubam";
+  const op = "reads/convert";
   const outputDirectory = "/results";
   let job;
   let submitted;
@@ -397,6 +447,7 @@ test("person-page Convert runs from assigned FASTQ and reopens the saved uBAM", 
     job = {
       id,
       op,
+      recipe_selector: "ubam",
       status: "succeeded",
       created: "2026-01-01",
       params: { ...submitted, outdir },
@@ -419,12 +470,14 @@ test("person-page Convert runs from assigned FASTQ and reopens the saved uBAM", 
   await page.waitForURL(new RegExp(`/next/task/convert/[^/]*${slugFor("alice")}/[^/]*${slugFor("reads")}$`));
   await page.getByRole("region", { name: "Source file" }).getByText(name, { exact: true }).waitFor();
   await page.getByText("All options", { exact: true }).click();
+  assert.equal(await page.getByLabel("Reference").count(), 0);
+  assert.equal(await page.getByText("Full path to the exact reference FASTA or its library folder.").count(), 0);
   await page.getByRole("textbox", { name: "Read 2", exact: true }).fill(r2);
   const action = page.getByRole("region", { name: "Conversion action" });
   await action.getByRole("button", { name: "Convert", exact: true }).click();
   await action.getByRole("link", { name: "View job" }).waitFor();
   assert.equal(submitted.outdir, undefined, "blank Save under must defer to the configured output directory");
-  assert.deepEqual(submitted, { r1, r2, network: "off" });
+  assert.deepEqual(submitted, { to: "ubam", r1, r2, network: "off" });
 
   await page.reload();
   const saved = page.getByRole("link", { name: "View saved result" });
@@ -460,10 +513,12 @@ test(
 );
 
 test("Library refreshes when a conversion finishes after leaving the form", { timeout: 45_000 }, async (t) => {
-  const url = await startPreview(t, ["--mock-guided"]);
+  const url = await startPreview(t, guidedPreviewArgs);
   const page = await openPage(t);
+  await page.clock.install();
   const library = await (await fetch(`${url}/v1/library`)).json();
   let finished = false;
+  let jobReads = 0;
   await page.route(`${url}/v1/library`, (route) =>
     route.fulfill({
       json: {
@@ -483,21 +538,24 @@ test("Library refreshes when a conversion finishes after leaving the form", { ti
       },
     })
   );
-  await page.route(`${url}/v1/jobs/*`, (route) =>
-    route.fulfill({
+  await page.route(`${url}/v1/jobs/*`, (route) => {
+    jobReads += 1;
+    return route.fulfill({
       json: {
         id: route.request().url().split("/").at(-1),
         status: finished ? "succeeded" : "running",
       },
-    })
-  );
+    });
+  });
   await page.goto(`${url}/next/task/convert`);
   await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.cram");
+  await page.clock.fastForward(250);
   await page.getByRole("button", { name: "Convert", exact: true }).click();
   await page.getByRole("link", { name: "View job" }).waitFor();
   await page.getByRole("link", { name: "Library", exact: true }).click();
   assert.equal(await page.getByText("new-output.bam").count(), 0); // locator-guard: dynamic — fixture filename
   finished = true;
+  await advancePoll(page, () => jobReads, 2_000, /\/v1\/jobs\/[^/]+$/);
   await page.getByText("new-output.bam").waitFor(); // locator-guard: dynamic — fixture filename
 });
 
@@ -571,11 +629,13 @@ test(
 );
 
 async function conversionFollowUps(t, options = {}) {
-  const url = await startPreview(t, ["--mock-guided"]);
+  const url = options.url ?? (await startPreview(t, guidedPreviewArgs));
   const page = await openPage(t);
+  await page.clock.install();
   const source = "/data/fixture.bam";
   let converted = false;
   let verifyFinished = false;
+  let jobReads = 0;
   let conversionId;
   let verificationId;
   let removeId;
@@ -586,7 +646,7 @@ async function conversionFollowUps(t, options = {}) {
   const file = (path) => ({ path, sha256: "1".repeat(64) });
   const verify = "bam/verify-conversion";
   const remove = "bam/remove-source";
-  await page.route(`${url}/v1/ops/bam/to-cram`, (route) => {
+  await page.route(`${url}/v1/ops/reads/convert`, (route) => {
     if (route.request().method() === "POST") conversionId = route.request().headers()["x-wgse-job-id"];
     return route.continue();
   });
@@ -618,6 +678,7 @@ async function conversionFollowUps(t, options = {}) {
     return route.fulfill({ status: 202, json: { id: removeId } });
   });
   await page.route(`${url}/v1/jobs/*`, (route) => {
+    jobReads += 1;
     const id = route.request().url().split("/").at(-1);
     if (id === verificationId) {
       if (!verifyFinished)
@@ -672,11 +733,13 @@ async function conversionFollowUps(t, options = {}) {
   );
   await page.goto(`${url}/next/task/convert`);
   await page.getByRole("textbox", { name: "From", exact: true }).fill(source);
+  await page.clock.fastForward(250);
   await page.getByRole("button", { name: "Convert", exact: true }).click();
   await page.getByText(/^Running · /).waitFor();
   const verifyButton = page.getByRole("button", { name: "Verify conversion", exact: true });
   assert.equal(await verifyButton.count(), 0);
   converted = true;
+  await advancePoll(page, () => jobReads, 2_000, /\/v1\/jobs\/[^/]+$/);
   await verifyButton.click();
   await page.getByText("Comparing every alignment record…").waitFor();
   assert.equal(
@@ -686,6 +749,7 @@ async function conversionFollowUps(t, options = {}) {
   const moveButton = page.getByRole("button", { name: "Move original to the recoverable folder", exact: true });
   assert.equal(await moveButton.count(), 0);
   verifyFinished = true;
+  await advancePoll(page, () => jobReads, 1_000, /\/v1\/jobs\/[^/]+$/);
   await page.getByText("The files passed verification.").waitFor();
   const dialog = page.getByRole("dialog");
   return {
@@ -766,18 +830,33 @@ test(
   "guided Convert hides moves when opt-in is off and handles a server refusal at confirmation",
   { timeout: 45_000 },
   async (t) => {
-    const disabled = await conversionFollowUps(t, { allowed: false });
-    await disabled.page.getByText(/Moving the original is not available in this session\./).waitFor();
-    assert.equal(await disabled.moveButton.count(), 0);
-    const race = await conversionFollowUps(t);
-    race.setRefusal("busy");
-    await race.confirm();
-    await race.page.getByText(/so nothing was started/).waitFor();
-    assert.equal(await race.moveButton.count(), 1);
-    race.setRefusal("destructive");
-    await race.confirm();
-    await race.page.getByText(/Moving the original is not available in this session\./).waitFor();
-    assert.equal(await race.moveButton.count(), 0);
+    const url = await startPreview(t, guidedPreviewArgs);
+    await Promise.all([
+      (async () => {
+        const disabled = await conversionFollowUps(t, { url, allowed: false });
+        try {
+          await disabled.page.getByText(/Moving the original is not available in this session\./).waitFor();
+          assert.equal(await disabled.moveButton.count(), 0);
+        } finally {
+          await disabled.page.close();
+        }
+      })(),
+      (async () => {
+        const race = await conversionFollowUps(t, { url });
+        try {
+          race.setRefusal("busy");
+          await race.confirm();
+          await race.page.getByText(/so nothing was started/).waitFor();
+          assert.equal(await race.moveButton.count(), 1);
+          race.setRefusal("destructive");
+          await race.confirm();
+          await race.page.getByText(/Moving the original is not available in this session\./).waitFor();
+          assert.equal(await race.moveButton.count(), 0);
+        } finally {
+          await race.page.close();
+        }
+      })(),
+    ]);
   }
 );
 
@@ -796,13 +875,14 @@ test(
   "#2285: preflight recovers automatically after a transient 503 and shows Check again only on failure",
   { timeout: 45_000 },
   async (t) => {
-    const url = await startPreview(t, ["--mock-guided"]);
+    const url = await startPreview(t, guidedPreviewArgs);
     const page = await openPage(t);
+    await page.clock.install();
     let cramAttempts = 0;
     let rejectBam = true;
     await page.route(`${url}/v1/estimate`, async (route) => {
       const body = route.request().postDataJSON();
-      if (body.op === "bam/to-cram") {
+      if (body.op === "reads/convert" && body.params.to === "cram") {
         cramAttempts += 1;
         if (cramAttempts === 1) {
           return route.fulfill({ status: 503, json: { error: { message: "Temporary outage" } } });
@@ -825,6 +905,7 @@ test(
 
     await page.goto(`${url}/next/task/convert`);
     await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.bam");
+    await page.clock.fastForward(250);
     const action = page.getByRole("region", { name: "Conversion action" });
     const convert = page.getByRole("button", { name: "Convert", exact: true });
     const checkAgain = action.getByRole("button", { name: "Check again", exact: true });
@@ -834,6 +915,7 @@ test(
     assert.equal(await convert.isDisabled(), true);
 
     // Without touching any inputs, automatic backoff retries and enables Run once 200 returns.
+    await advancePoll(page, () => cramAttempts, 2_000, /\/v1\/estimate$/);
     await convert.and(page.locator(":enabled")).waitFor();
     assert.equal(cramAttempts, 2);
     assert.equal(await checkAgain.count(), 0);
@@ -841,6 +923,7 @@ test(
 
     // On a 4xx rejection (no auto-retry), Check again stays available and recovers when clicked.
     await page.getByRole("group", { name: "Convert to" }).getByRole("radio", { name: /^BAM/ }).check();
+    await page.clock.fastForward(250);
     await action.getByText("Output is outside allowed folders").waitFor(); // locator-guard: dynamic — mocked API error
     await checkAgain.waitFor();
     assert.equal(await convert.isDisabled(), true);
@@ -855,13 +938,14 @@ test(
   "#2285: preflight refreshes on window focus and debounces visibilitychange + focus",
   { timeout: 45_000 },
   async (t) => {
-    const url = await startPreview(t, ["--mock-guided"]);
+    const url = await startPreview(t, guidedPreviewArgs);
     const page = await openPage(t);
+    await page.clock.install();
     let ready = false;
     let cramCalls = 0;
     await page.route(`${url}/v1/estimate`, async (route) => {
       const body = route.request().postDataJSON();
-      if (body.op === "bam/to-cram") cramCalls += 1;
+      if (body.op === "reads/convert" && body.params.to === "cram") cramCalls += 1;
       await route.fulfill({
         json: {
           ready,
@@ -885,6 +969,7 @@ test(
 
     await page.goto(`${url}/next/task/convert`);
     await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.bam");
+    await page.clock.fastForward(250);
     const action = page.getByRole("region", { name: "Conversion action" });
     const convert = page.getByRole("button", { name: "Convert", exact: true });
 
@@ -901,6 +986,7 @@ test(
     await page.evaluate(() => {
       globalThis.dispatchEvent(new globalThis.Event("focus"));
     });
+    await page.clock.fastForward(150);
     await convert.and(page.locator(":enabled")).waitFor();
     assert.equal(cramCalls, callsBeforeFocus + 1);
 
@@ -911,9 +997,10 @@ test(
       document.dispatchEvent(new globalThis.Event("visibilitychange"));
       globalThis.dispatchEvent(new globalThis.Event("focus"));
     });
+    await page.clock.fastForward(150);
     await repairLink.waitFor();
     assert.equal(await convert.isDisabled(), true);
-    await page.waitForTimeout(500);
+    await page.clock.runFor(500);
     assert.equal(cramCalls, callsBeforeCoalesce + 1);
   }
 );
@@ -922,7 +1009,7 @@ test(
   "#2614: preflight refuses disallowed or read-only lab folders and offers the Allow Folder consent flow",
   { timeout: 45_000 },
   async (t) => {
-    const url = await startPreview(t, ["--mock-guided"]);
+    const url = await startPreview(t, guidedPreviewArgs);
     const page = await openPage(t);
     let state = "not_allowed";
     await page.addInitScript(() => {
@@ -939,9 +1026,9 @@ test(
         },
       })
     );
-    await page.route("**/v1/ops/bam/to-cram", (route) =>
+    await page.route("**/v1/ops/reads/convert", (route) =>
       route.fulfill({
-        json: { op: "bam/to-cram", params: { properties: { input: { type: "string", format: "path" } } } },
+        json: { op: "reads/convert", params: { properties: { input: { type: "string", format: "path" } } } },
       })
     );
     await page.route("**/v1/estimate", (route) => {

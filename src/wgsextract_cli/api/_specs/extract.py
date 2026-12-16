@@ -26,9 +26,7 @@ _GENE_DOC = (
 def _y_scope_param() -> Any:
     return param(
         "primary",
-        help="Y contigs to read: primary (chrY only) or associated (also the "
-        "reference's qualified Y-associated contigs, as WGS Extract v4 did; GRCh38 "
-        "chrY_KI270740v1_random). Written as <input>_..._associated.",
+        help="Y contigs: primary (chrY only) or associated (also Y-associated contigs).",
         choices=Y_SCOPES,
         metavar="SCOPE",
     )
@@ -69,7 +67,11 @@ class HirisPlexParams(Params):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        if self.build is not None and canonical_build(self.build, exact=True) is None:
+        if self.build is not None and canonical_build(self.build, exact=True) not in {
+            "hg19",
+            "hg38",
+            "t2t",
+        }:
             raise UsageError("--build must be GRCh37, GRCh38 or T2T CHM13 v2.0.")
         if self.min_dp < 0:
             raise UsageError("--min-dp must be non-negative.")

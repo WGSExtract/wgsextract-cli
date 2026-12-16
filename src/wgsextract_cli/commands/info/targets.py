@@ -1,5 +1,5 @@
 """Per-target depth of a BED panel and its on- versus off-target enrichment
-(``info calculate-coverage --by``), as after Nanopore adaptive sampling.
+(``qc coverage --by``), as after Nanopore adaptive sampling.
 
 Two ``samtools depth`` passes with the same read filters as ``--bins``
 (default flags, no base or mapping quality minimum, deletions not counted,

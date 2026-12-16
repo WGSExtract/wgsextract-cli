@@ -2,42 +2,18 @@
 and a non-zero exit code. Entry-point and stdin cases run as real subprocesses;
 argument and directory rejections run through the CLI entry point in-process."""
 
-import functools
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
 
 import pytest
 
 from tests.lineage_test_helpers import run_cli_in_process
 from tests.smoke_utils import run_cli
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from wgsextract_cli.cli import parser as cli_parser
+from tests.vcf_pipeline_helpers import install_cached_build_parser
 from wgsextract_cli.core import dependencies
-from wgsextract_cli.core.config import settings
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
-
-_REAL_BUILD_PARSER = cli_parser.build_parser
-
-
-@functools.lru_cache(maxsize=16)
-def _cached_parser(
-    snapshot: tuple[tuple[str, str], ...], lazy: bool
-) -> tuple[Any, Any]:
-    del snapshot
-    return _REAL_BUILD_PARSER(lazy=lazy)
-
-
-def _fast_build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-    snapshot = tuple(
-        sorted(
-            (key, repr(value))
-            for key, value in settings.items()
-            if key != "state_directory"
-        )
-    )
-    return _cached_parser(snapshot, lazy)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -56,7 +32,7 @@ def _keep_pixi_caches(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None
 
 @pytest.fixture(autouse=True)
 def _reuse_lazy_parser(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(cli_parser, "build_parser", _fast_build_parser)
+    install_cached_build_parser(monkeypatch)
 
 
 # Generous ceiling: the point is "exits instead of hanging", and a cold
@@ -65,19 +41,19 @@ TIMEOUT = 60
 
 # Subcommands invoked without their required inputs.
 BARE_COMMANDS = [
-    ["info"],
-    ["info", "--detailed"],
-    ["info", "calculate-coverage"],
-    ["info", "coverage-sample"],
+    ["inspect"],
+    ["inspect", "--detailed"],
+    ["qc", "coverage"],
+    ["qc", "coverage", "--quick"],
     ["info", "chip"],
     ["reads", "sort"],
     ["reads", "index"],
     ["reads", "unindex"],
     ["reads", "unsort"],
-    ["bam", "to-cram"],
-    ["bam", "to-bam"],
-    ["bam", "unalign"],
-    ["bam", "identify"],
+    ["reads", "convert", "--to", "cram"],
+    ["reads", "convert", "--to", "bam"],
+    ["reads", "convert", "--to", "fastq"],
+    ["inspect", "build"],
     ["reads", "subset"],
     ["extract", "mito"],
     ["extract", "ydna"],
@@ -95,27 +71,37 @@ BARE_COMMANDS = [
     ["lineage", "mt"],
     ["lineage", "y"],
     ["lineage", "y-str"],
-    ["pet-align"],
-    ["ref", "download"],
+    ["ref", "get"],
     ["ref", "index"],
     ["reads", "align"],
 ]
 
 # Commands given a directory where a file is expected ("{dir}").
 DIRECTORY_INPUTS = [
-    ["--input", "{dir}", "info"],
-    ["--input", "{dir}", "info", "--detailed"],
-    ["--input", "{dir}", "info", "calculate-coverage"],
-    ["--input", "{dir}", "info", "coverage-sample"],
+    ["--input", "{dir}", "inspect"],
+    ["--input", "{dir}", "inspect", "--detailed"],
+    ["--input", "{dir}", "qc", "coverage"],
+    ["--input", "{dir}", "qc", "coverage", "--quick"],
     ["--input", "{dir}", "info", "chip"],
     ["--input", "{dir}", "reads", "sort"],
     ["--input", "{dir}", "reads", "index"],
     ["--input", "{dir}", "reads", "unindex"],
     ["--input", "{dir}", "reads", "unsort"],
-    ["--input", "{dir}", "bam", "to-cram"],
-    ["--input", "{dir}", "bam", "to-bam"],
-    ["--input", "{dir}", "bam", "unalign", "--r1", "r1", "--r2", "r2"],
-    ["--input", "{dir}", "bam", "identify"],
+    ["--input", "{dir}", "reads", "convert", "--to", "cram"],
+    ["--input", "{dir}", "reads", "convert", "--to", "bam"],
+    [
+        "--input",
+        "{dir}",
+        "reads",
+        "convert",
+        "--to",
+        "fastq",
+        "--r1",
+        "r1",
+        "--r2",
+        "r2",
+    ],
+    ["--input", "{dir}", "inspect", "build"],
     ["--input", "{dir}", "reads", "subset", "-f", "0.1"],
     ["--input", "{dir}", "extract", "mito"],
     ["--input", "{dir}", "extract", "ydna"],
@@ -146,8 +132,8 @@ DIRECTORY_INPUTS = [
     ["--input", "{dir}", "vcf", "repair", "--source", "ftdna"],
     ["qc", "fastp", "--r1", "{dir}"],
     ["qc", "fastqc", "--fastq", "{dir}"],
-    ["pet-align", "--r1", "{dir}", "--species", "dog", "--ref", "{dir}"],
-    ["ref", "download", "--url", "http://fake", "--out", "{dir}"],
+    ["reads", "align", "--r1", "{dir}", "--species", "dog", "--ref", "{dir}"],
+    ["ref", "get", "--url", "http://fake", "--out", "{dir}"],
     ["--ref", "{dir}", "ref", "index"],
     ["reads", "align", "--r1", "{dir}"],
 ]
@@ -195,7 +181,7 @@ def test_directory_inputs_fail_cleanly(args: list[str], tmp_path: Path) -> None:
     [
         ["reads", "align", "--ref", "{dir}"],
         ["qc", "fastp"],
-        ["pet-align", "--species", "dog", "--ref", "{dir}"],
+        ["reads", "align", "--species", "dog", "--ref", "{dir}"],
     ],
     ids=" ".join,
 )

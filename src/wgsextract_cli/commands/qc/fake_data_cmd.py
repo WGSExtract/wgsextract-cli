@@ -4,7 +4,7 @@ from os import fspath
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._specs.qc import FakeDataParams
+from wgsextract_cli.api._specs.dev import DevFakeDataParams
 from wgsextract_cli.core.builds import fake_data_library_code
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependency_checks import (
@@ -19,7 +19,7 @@ from .fake_data import (
 )
 
 
-def run_fake_data(params: FakeDataParams) -> None:
+def run_fake_data(params: DevFakeDataParams) -> None:
     verify_dependencies(["samtools", "bcftools", "bgzip", "tabix"])
     log_dependency_info(["samtools", "bcftools"])
 
@@ -84,4 +84,4 @@ def run_fake_data(params: FakeDataParams) -> None:
     )
 
 
-cmd_fake_data = cli_handler(FakeDataParams, run_fake_data)
+cmd_fake_data = cli_handler(DevFakeDataParams, run_fake_data)

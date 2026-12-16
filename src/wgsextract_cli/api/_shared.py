@@ -51,7 +51,7 @@ def optional_input_param(doc: str) -> Any:
 def ref_param(*, local_only: bool = False) -> Any:
     return param(
         None,
-        doc="Reference FASTA or library. Default: reference_fasta, else infer from the input header.",
+        doc="Reference FASTA or library (default: reference_fasta, else header).",
         flags=("--ref",),
         path="file_or_directory",
         shared=True,
@@ -61,12 +61,12 @@ def ref_param(*, local_only: bool = False) -> Any:
 
 
 def outdir_param(default_text: str = "the input's folder") -> Any:
-    fallback = f"WGSEv6/ beside primary input; otherwise {default_text}"
+    fallback = f"WGSEv6/ beside input, or {default_text}"
     if default_text == "the inputs' common folder":
         fallback = default_text
     return param(
         None,
-        doc=f"Outputs (default: config output_directory, else {fallback}).",
+        doc=f"Output folder (default: output_directory, else {fallback}).",
         flags=("--outdir", "-o"),
         path="directory",
         shared=True,
@@ -86,7 +86,7 @@ def gtex_pairs_param() -> Any:
 def threads_param() -> Any:
     return param(
         None,
-        doc="CPU threads. Default: cpu_threads, else auto.",
+        doc="CPU threads (default: cpu_threads or auto).",
         flags=("--threads", "-t"),
         shared=True,
         cli_type=parse_thread_count,
@@ -97,8 +97,7 @@ def threads_param() -> Any:
 def memory_param() -> Any:
     return param(
         None,
-        doc="Memory per thread, e.g. '2G' (sorts: at most half the RAM in all); "
-        "None picks a share of RAM (default: config memory_limit, else auto).",
+        doc="Memory per thread, e.g. '2G' (default: memory_limit or auto).",
         flags=("--memory", "-m"),
         shared=True,
         config_key="memory_limit",
@@ -127,7 +126,7 @@ def table_format_param(help: str, *, hint: str = "", doc: str | None = None) -> 
     return param(
         None,
         help=help,
-        doc=doc or f"{help}. None saves no table.",
+        doc=doc or f"{help} (None: no table).",
         flags=("--format",),
         choices=FORMATS,
         cli_type=table_format_type(hint),
@@ -150,8 +149,7 @@ def force_steps_param(steps: tuple[str, ...], *, aliases: tuple[str, ...] = ()) 
     return param(
         None,
         help=force_step_help(steps),
-        doc="Steps to rerun with the steps that use their outputs; None reruns "
-        f"none. Steps: {', '.join(steps)}.",
+        doc=f"Steps to rerun with dependents (steps: {', '.join(steps)}).",
         flags=("--force-step", *aliases),
         metavar="STEP",
         choices=steps,
@@ -164,15 +162,15 @@ def dry_run_param() -> Any:
     return param(
         False,
         help=DRY_RUN_HELP,
-        doc="Log which steps would run or be skipped, and why, and run none.",
+        doc="Print planned/skipped steps and exit.",
         action="store_true",
         group=RESUME_GROUP,
     )
 
 
 _CONFIDENCE_DOC = (
-    "(LOW, HIGH): {what} below LOW labels a call low confidence, below HIGH "
-    "moderate (default: config confidence_min_* and confidence_high_*)."
+    "(LOW, HIGH): {what} thresholds for low/moderate confidence "
+    "(default: config confidence_*)."
 )
 
 

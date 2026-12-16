@@ -7,7 +7,7 @@ export const fileTools = [
     get label() {
       return message("next.data.file-catalog.merge-fastq-files");
     },
-    ops: ["fastq/merge"],
+    ops: ["reads/merge"],
   },
   {
     slug: "split-fastq",
@@ -53,16 +53,16 @@ export const fileTools = [
     get label() {
       return message("next.data.file-catalog.convert-gvcf-to-vcf");
     },
-    ops: ["vcf/gvcf-to-vcf"],
+    ops: ["vcf/convert"],
   },
   {
     slug: "reference-n-counts",
     get label() {
       return message("next.data.file-catalog.reference-n-counts");
     },
-    ops: ["ref/count-ns"],
+    ops: ["ref/check"],
     keywords: "fasta unknown bases sequence gaps count",
   },
 ] as const satisfies readonly ToolLink[];
 
-export type FileOperation = (typeof fileTools)[number]["ops"][number];
+export type FileOperation = Exclude<(typeof fileTools)[number]["ops"][number], "reads/merge">;

@@ -49,16 +49,14 @@ from .reference_resources import resource_download_files
 if TYPE_CHECKING:
     from wgsextract_cli.api._ref_acmg import RefAcmgDataParams
     from wgsextract_cli.api._ref_genomes import (
-        RefLibraryParams,
+        RefGetParams,
         RefStatusParams,
-        RefTestGenomeParams,
     )
     from wgsextract_cli.api._ref_resources import (
         RefGnomadParams,
         RefSpliceaiParams,
     )
     from wgsextract_cli.api._ref_ybrowse import RefYbrowseParams
-    from wgsextract_cli.api._specs.analyze import AnalyzeComprehensiveParams
     from wgsextract_cli.api._specs.ancestry import AncestryRelateParams
     from wgsextract_cli.api._specs.extract import CallYParams, ExtractRegionParams
     from wgsextract_cli.api._specs.health import (
@@ -67,14 +65,16 @@ if TYPE_CHECKING:
         HealthPgxParams,
         HealthTargetCnvParams,
     )
-    from wgsextract_cli.api._specs.info import InfoGeneParams
+    from wgsextract_cli.api._specs.library import LibraryExamplesParams
     from wgsextract_cli.api._specs.lineage import YPrivateParams
+    from wgsextract_cli.api._specs.lookup import LookupGeneParams
     from wgsextract_cli.api._specs.ref import (
         RefGeneMapParams,
         RefGnomadSvParams,
         RefSomalierParams,
     )
     from wgsextract_cli.api._specs.vep import VepDownloadParams, VepVerifyParams
+    from wgsextract_cli.api._specs.workflow import WorkflowRunParams
     from wgsextract_cli.api.vcf_specs.annotations import (
         AnnotateChainParams,
         AnnotateGnomadSvParams,
@@ -134,9 +134,7 @@ _INDEXED_ANNOTATION_COMMANDS = frozenset(cmd for cmd, _, _ in INDEXED_ANNOTATION
 
 _GENE_LOOKUP_COMMANDS = frozenset(
     {
-        "bam to-bam",
-        "bam to-cram",
-        "bam unalign",
+        "reads convert",
         "reads extract",
         "reads sort",
         "reads subset",
@@ -155,13 +153,13 @@ CHECKSUM_OPERATIONS = frozenset(
         "ref acmg-data",
         "ref gnomad",
         "ref gene-map",
+        "ref get",
         "ref gnomad-sv",
-        "ref library",
         "ref somalier",
         "ref status",
-        "ref test-genome",
+        "library examples",
         "ref ybrowse",
-        "analyze comprehensive",
+        "workflow run",
         "ancestry relate",
         "call y",
         "extract region",
@@ -169,7 +167,7 @@ CHECKSUM_OPERATIONS = frozenset(
         "health pgs",
         "health pgx",
         "health target-cnv",
-        "info gene",
+        "lookup gene",
         "methylation regions",
         "lineage y-private",
         "annotate chain",
@@ -291,7 +289,7 @@ def _inferred_annotation_tracks(
 
 
 def _analyze_annotation_paths(
-    params: AnalyzeComprehensiveParams,
+    params: WorkflowRunParams,
 ) -> Iterator[tuple[str, Path]]:
     from wgsextract_cli.core.vcf_input import (
         detect_vcf_type,
@@ -465,17 +463,17 @@ def _download_staging_paths(path: Path, url: str | None) -> Iterator[Path]:
         )
 
 
-def _genome_checksum_paths(params: RefLibraryParams) -> Iterator[Path]:
+def _genome_checksum_paths(params: RefGetParams) -> Iterator[Path]:
     from wgsextract_cli.core.ref_library.assets import (
         genome_restart_target,
         reference_genomes_dir,
     )
     from wgsextract_cli.core.ref_library.catalog import library_mirrors
 
-    if not params.install:
+    if not params.genome:
         return
     try:
-        mirrors = library_mirrors(params.install)
+        mirrors = library_mirrors(params.genome)
     except WGSExtractError:
         return  # An invalid catalog selection has no paths to disclose.
     library = params.library()
@@ -574,7 +572,7 @@ def _gene_lookup_paths(params: Params) -> Iterator[tuple[str, Path]]:
 
 
 def _info_gene_transcript_paths(
-    params: InfoGeneParams,
+    params: LookupGeneParams,
 ) -> Iterator[tuple[str, Path]]:
     from wgsextract_cli.core.gene_models import transcripts_path
     from wgsextract_cli.core.gene_summary import TRANSCRIPT_BUILDS
@@ -1255,8 +1253,8 @@ def reference_checksum_paths(
     if params.COMMAND == "call small" and hasattr(params, "backend_params"):
         params = cast(Any, params).backend_params()
     cmd = params.COMMAND
-    if cmd == "analyze comprehensive":
-        yield from _analyze_annotation_paths(cast("AnalyzeComprehensiveParams", params))
+    if cmd == "workflow run":
+        yield from _analyze_annotation_paths(cast("WorkflowRunParams", params))
     elif cmd == "annotate custom":
         yield from _custom_annotation_paths(
             cast("AnnotateCustomParams", params), report_unconfirmed_annotation
@@ -1272,10 +1270,10 @@ def reference_checksum_paths(
         yield from (
             entry for entry in params.implied_paths() if entry[0] == "annotation"
         )
-    elif cmd == "ref library":
+    elif cmd == "ref get":
         yield from (
             ("ref", path)
-            for path in _genome_checksum_paths(cast("RefLibraryParams", params))
+            for path in _genome_checksum_paths(cast("RefGetParams", params))
         )
     elif cmd == "ref gene-map" and not getattr(params, "delete", False):
         yield from (
@@ -1339,10 +1337,14 @@ def reference_checksum_paths(
             target = download_path(gn_params.library(), GNOMAD_AF_TABLE)
             if _candidate(target):
                 yield "ref", target
-    elif cmd == "ref test-genome" and not getattr(params, "delete", False):
+    elif (
+        cmd == "library examples"
+        and getattr(params, "test_genome", False)
+        and not getattr(params, "delete", False)
+    ):
         from wgsextract_cli.core import mini_genome
 
-        tg_params = cast("RefTestGenomeParams", params)
+        tg_params = cast("LibraryExamplesParams", params)
         datasets = _mygenomes_library_for(tg_params.mygenomes_library)
         yield "mygenomes_library", mini_genome.folder(datasets) / "manifest.json"
         if tg_params.install:
@@ -1518,5 +1520,5 @@ def reference_checksum_paths(
         )
     elif cmd in _GENE_LOOKUP_COMMANDS:
         yield from _gene_lookup_paths(params)
-    elif cmd == "info gene":
-        yield from _info_gene_transcript_paths(cast("InfoGeneParams", params))
+    elif cmd == "lookup gene":
+        yield from _info_gene_transcript_paths(cast("LookupGeneParams", params))

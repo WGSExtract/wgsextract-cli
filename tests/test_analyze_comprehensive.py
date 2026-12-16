@@ -1,8 +1,11 @@
-import functools
+from __future__ import annotations
+
+import hashlib
 import json
 import os
 import shutil
 import sys
+import tempfile
 import unittest
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -10,7 +13,6 @@ from typing import Any
 
 import pytest
 
-from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import (
     needs_htslib,
@@ -25,31 +27,66 @@ from tests.smoke_utils import (
     yleaf_tables_cached,
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import (
-    fast_bgzip_index_text,
-    read_vcf_calls,
-    read_vcf_ids,
-    run_cli_in_process,
-)
-from tests.vcf_pipeline_helpers import (
-    in_process_cli_children as in_process_cli_children,
-)
-from wgsextract_cli.api._specs.analyze import AnalyzeComprehensiveParams
-from wgsextract_cli.api.analyze import comprehensive
-from wgsextract_cli.cli import parser as cli_parser
+from wgsextract_cli.api._specs.workflow import WorkflowRunParams
+from wgsextract_cli.api.workflow import run as workflow_run
 from wgsextract_cli.core import dependencies, process_registry
 from wgsextract_cli.core import utils as core_utils
-from wgsextract_cli.core.config import scoped_config, settings
+from wgsextract_cli.core.config import scoped_config
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import run_command
 
 pytestmark = [
     pytest.mark.shared_fake_data,
-    pytest.mark.usefixtures("reuse_tool_versions", "in_process_cli_children"),
+    pytest.mark.usefixtures("reuse_tool_versions"),
 ]
 
-_REAL_BUILD_PARSER = cli_parser.build_parser
-_HTSLIB_NAMES = frozenset({"bcftools", "samtools", "tabix"})
+_HTSLIB_NAMES = frozenset({"bcftools", "tabix"})
+_FAKE_VCF_TEXT = (
+    "##fileformat=VCFv4.2\n"
+    '##FILTER=<ID=PASS,Description="All filters passed">\n'
+    "##contig=<ID=chr1,length=501000>\n"
+    "##contig=<ID=chr2,length=502000>\n"
+    "##contig=<ID=chrX,length=600000>\n"
+    "##contig=<ID=chrY,length=400000>\n"
+    "##contig=<ID=chrM,length=16569>\n"
+    '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n"
+    "chr1\t142\t.\tG\tC\t100\tPASS\t.\tGT\t1/1\n"
+    "chr1\t2142\t.\tG\tA\t100\tPASS\t.\tGT\t1/1\n"
+    "chr2\t142\t.\tA\tG\t100\tPASS\t.\tGT\t0/1\n"
+)
+
+
+def _run_cli_in_process(argv: Sequence[str]) -> tuple[int, str, str]:
+    from tests.fakes.in_process_cli import run_cli_in_process
+
+    return run_cli_in_process(argv)
+
+
+def _fast_bgzip_index_text(path: Path, text: str) -> str:
+    from tests.vcf_pipeline_helpers import fast_bgzip_index_text
+
+    return fast_bgzip_index_text(path, text)
+
+
+def _read_vcf_calls(path: str | Path) -> list[tuple[str, ...]]:
+    from tests.vcf_pipeline_helpers import read_vcf_calls
+
+    return read_vcf_calls(path)
+
+
+def _read_vcf_ids(path: str | Path) -> list[str]:
+    from tests.vcf_pipeline_helpers import read_vcf_ids
+
+    return read_vcf_ids(path)
+
+
+def _publish_ready(entry: Path) -> None:
+    ready = entry / ".ready"
+    tmp_ready = entry / f".ready.{os.getpid()}.tmp"
+    tmp_ready.write_bytes(b"ok\n")
+    tmp_ready.replace(ready)
 
 
 def _executable_stem(program: str) -> str:
@@ -60,12 +97,16 @@ def _executable_stem(program: str) -> str:
     return name
 
 
-def _install_guarded_fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+def _install_guarded_fast_htslib_queries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Any | None:
+    from tests.fast_htslib_queries import install_fast_htslib_queries
+
     orig_spawn = process_registry.ProcessRegistry.spawn
     install_fast_htslib_queries(monkeypatch)
     fast_spawn = process_registry.ProcessRegistry.spawn
     if fast_spawn is orig_spawn:
-        return
+        return None
 
     def _guarded_spawn(
         self: process_registry.ProcessRegistry,
@@ -85,6 +126,7 @@ def _install_guarded_fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> Non
         return fast_spawn(self, name, cmd, factory=factory, **kwargs)
 
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
+    return _guarded_spawn
 
 
 def _install_safe_terminate(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -104,25 +146,6 @@ def _install_safe_terminate(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate_trees)
     monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate_trees)
-
-
-@functools.lru_cache(maxsize=16)
-def _cached_parser(
-    snapshot: tuple[tuple[str, str], ...], lazy: bool
-) -> tuple[Any, Any]:
-    del snapshot
-    return _REAL_BUILD_PARSER(lazy=lazy)
-
-
-def _fast_build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
-    snapshot = tuple(
-        sorted(
-            (key, repr(value))
-            for key, value in settings.items()
-            if key != "state_directory"
-        )
-    )
-    return _cached_parser(snapshot, lazy)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -146,12 +169,25 @@ def _analyze_xdg_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(autouse=True)
 def _share_analyze_xdg_cache(
-    monkeypatch: pytest.MonkeyPatch, _analyze_xdg_cache: Path
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+    _analyze_xdg_cache: Path,
+    reuse_tool_versions: None,
 ) -> None:
+    from tests._vcf_cli_helpers import install_cached_build_parser
+    from tests.fakes.in_process_cli import install_in_process_cli_children
+    from tests.session_probe_cache import install_session_probe_cache
+
+    del reuse_tool_versions
     monkeypatch.setenv("XDG_CACHE_HOME", str(_analyze_xdg_cache))
+    install_in_process_cli_children(monkeypatch)
     _install_safe_terminate(monkeypatch)
-    _install_guarded_fast_htslib_queries(monkeypatch)
-    monkeypatch.setattr(cli_parser, "build_parser", _fast_build_parser)
+    trusted: list[Any] = [process_registry.ProcessRegistry.spawn]
+    guarded = _install_guarded_fast_htslib_queries(monkeypatch)
+    if guarded is not None:
+        trusted.append(guarded)
+    install_cached_build_parser(monkeypatch)
+    install_session_probe_cache(monkeypatch, tmp_path_factory, trusted_spawns=trusted)
 
 
 def _write_vcf(
@@ -176,7 +212,7 @@ def _write_vcf(
             for pos, vid, qual, info in rows
         )
     )
-    return fast_bgzip_index_text(path, text)
+    return _fast_bgzip_index_text(path, text)
 
 
 @needs_htslib
@@ -193,16 +229,15 @@ def test_1900_comprehensive_refuses_another_persons_vcf_column_for_cram(tmp_path
     cram = tmp_path / "reads.cram"
     run_command(["samtools", "view", "-C", "-T", ref, "-o", cram, bam])
     vcf = tmp_path / "family.vcf"
-    vcf.write_text(
-        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=50>\n"
-        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tCHILD\tMOTHER\n"
-        "chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/0\t1/1\n",
-        encoding="utf-8",
+    vcf.write_bytes(
+        b"##fileformat=VCFv4.2\n##contig=<ID=chr1,length=50>\n"
+        b'##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tCHILD\tMOTHER\n"
+        b"chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/0\t1/1\n"
     )
     out = tmp_path / "out"
-    code, _, stderr = run_cli_in_process([
-        "analyze", "comprehensive", "--input", str(cram), "--ref", str(ref),
+    code, _, stderr = _run_cli_in_process([
+        "workflow", "run", "--input", str(cram), "--ref", str(ref),
         "--vcf-inputs", str(vcf), "--sample", "MOTHER", "--outdir", str(out),
     ])  # fmt: skip
     assert code != 0
@@ -210,8 +245,56 @@ def test_1900_comprehensive_refuses_another_persons_vcf_column_for_cram(tmp_path
     assert not (out / "analyze.steps.json").exists()
 
 
+def _cached_hg38_ref_for_vcf(
+    tmp_path_factory: pytest.TempPathFactory, clinvar: str, dest: Path
+) -> None:
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
+    cache_root = shared_basetemp_cache(tmp_path_factory, "analyze-1223-ref")
+    entry = cache_root / "chr1-10000"
+    ready = entry / ".ready"
+    ref_cached = entry / "hg38.fa.gz"
+    fai_cached = entry / "hg38.fa.gz.fai"
+    gzi_cached = entry / "hg38.fa.gz.gzi"
+    if not (
+        ready.is_file()
+        and ref_cached.is_file()
+        and fai_cached.is_file()
+        and gzi_cached.is_file()
+    ):
+        cache_root.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(entry) + ".lock"):
+            if not (
+                ready.is_file()
+                and ref_cached.is_file()
+                and fai_cached.is_file()
+                and gzi_cached.is_file()
+            ):
+                staging = cache_root / f".chr1-10000.{os.getpid()}.staging"
+                if staging.exists():
+                    shutil.rmtree(staging)
+                staging.mkdir(parents=True)
+                try:
+                    staged = staging / "hg38.fa.gz"
+                    reference_for_vcf(staged, clinvar)
+                    entry.mkdir(parents=True, exist_ok=True)
+                    for suffix in ("", ".fai", ".gzi"):
+                        shutil.copy2(
+                            Path(f"{staged}{suffix}"), entry / f"hg38.fa.gz{suffix}"
+                        )
+                    _publish_ready(entry)
+                finally:
+                    if staging.exists():
+                        shutil.rmtree(staging, ignore_errors=True)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    for suffix in ("", ".fai", ".gzi"):
+        shutil.copy2(entry / f"hg38.fa.gz{suffix}", Path(f"{dest}{suffix}"))
+
+
 @needs_htslib
-def test_1223_same_named_vcfs_keep_their_own_results_on_resume(tmp_path: Path) -> None:
+def test_1223_same_named_vcfs_keep_their_own_results_on_resume(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
     out = tmp_path / "out"
     source_ids = {}
     for folder, name, positions in (
@@ -234,20 +317,21 @@ def test_1223_same_named_vcfs_keep_their_own_results_on_resume(tmp_path: Path) -
         header='##INFO=<ID=CLNDN,Number=.,Type=String,Description="d">',
     )
     lib = tmp_path / "lib"
-    reference_for_vcf(lib / "genomes" / "hg38.fa.gz", clinvar)
+    _cached_hg38_ref_for_vcf(tmp_path_factory, clinvar, lib / "genomes" / "hg38.fa.gz")
     cfg = tmp_path / "config.toml"
-    cfg.write_text(
-        f"reference_library = '{lib}'\nclinvar_vcf_path = '{clinvar}'\n"
-        + state_directory_setting(tmp_path),
-        encoding="utf-8",
+    cfg.write_bytes(
+        (
+            f"reference_library = '{lib}'\nclinvar_vcf_path = '{clinvar}'\n"
+            + state_directory_setting(tmp_path)
+        ).encode("utf-8")
     )
     linked_output = out / "significant_snp-indel_calls-4.vcf.gz"
     if os.name != "nt":
         linked_output.symlink_to(next(iter(source_ids)))
     results = []
     for vcfs in (list(source_ids), list(reversed(source_ids))):
-        code, stdout, stderr = run_cli_in_process([
-            "--config", str(cfg), "analyze", "comprehensive", "--outdir", str(out / ".." / "out"),
+        code, stdout, stderr = _run_cli_in_process([
+            "--config", str(cfg), "workflow", "run", "--outdir", str(out / ".." / "out"),
             "--threads", "1", "--vcf-inputs", *vcfs,
         ])  # fmt: skip
         assert code == 0, stderr
@@ -264,9 +348,9 @@ def test_1223_same_named_vcfs_keep_their_own_results_on_resume(tmp_path: Path) -
             record["metrics"]["source_vcf"]: record["path"] for record in significant
         }
         assert {
-            source: read_vcf_ids(path) for source, path in paths.items()
+            source: _read_vcf_ids(path) for source, path in paths.items()
         } == source_ids
-        assert {source: read_vcf_ids(source) for source in vcfs} == source_ids
+        assert {source: _read_vcf_ids(source) for source in vcfs} == source_ids
         if os.name != "nt":
             assert linked_output.is_symlink()
             assert str(linked_output) not in paths.values()
@@ -300,85 +384,132 @@ def test_1223_existing_annotation_folder_cannot_contain_an_input(
     inside = _write_vcf(folder / "nested.vcf.gz", [(100, "nested", "50", ".")])
     calls = _write_vcf(tmp_path / "calls.vcf.gz", [(200, "calls", "50", ".")])
 
-    code, _, stderr = run_cli_in_process([
-        "analyze", "comprehensive", "--outdir", str(out), "--vcf-inputs", calls, inside,
+    code, _, stderr = _run_cli_in_process([
+        "workflow", "run", "--outdir", str(out), "--vcf-inputs", calls, inside,
     ])  # fmt: skip
     assert code == 2
     assert str(folder) in stderr and "--outdir" in stderr
-    assert read_vcf_ids(inside) == ["nested"]
+    assert _read_vcf_ids(inside) == ["nested"]
     assert not (out / "analyze.steps.json").exists()
 
 
 @pytest.fixture(scope="module")
 def _test_1220_template(tmp_path_factory: pytest.TempPathFactory) -> dict[str, object]:
-    root = tmp_path_factory.mktemp("analyze-1220")
-    sample = snp_bam_sample(root, "@RG\tID:rg\tSM:sample_b", snps=(1550,))
-    b_call = sample.calls[0]
-    sequence = Path(sample.ref).read_text(encoding="utf-8").splitlines()[1]
-    a_ref = sequence[999]
-    a_alt = "C" if a_ref == "A" else "A"
-    a_call = ("chr1", "1000", a_ref, a_alt, "1/1")
+    from tests.vep_pgs_helpers import shared_basetemp_cache
 
-    header = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=3000>\n"
-    columns = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO"
+    cache_root = shared_basetemp_cache(tmp_path_factory, "analyze-1220-template")
+    digest = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:16]
+    entry = cache_root / digest
+    ready = entry / ".ready"
+    meta_path = entry / "meta.json"
+    if not (ready.is_file() and meta_path.is_file()):
+        cache_root.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(entry) + ".lock"):
+            if not (ready.is_file() and meta_path.is_file()):
+                staging = cache_root / f".{digest}.{os.getpid()}.staging"
+                if staging.exists():
+                    shutil.rmtree(staging)
+                staging.mkdir(parents=True)
+                try:
+                    sample = snp_bam_sample(
+                        staging, "@RG\tID:rg\tSM:sample_b", snps=(1550,)
+                    )
+                    b_call = sample.calls[0]
+                    sequence = (
+                        Path(sample.ref).read_text(encoding="utf-8").splitlines()[1]
+                    )
+                    a_ref = sequence[999]
+                    a_alt = "C" if a_ref == "A" else "A"
+                    a_call = ("chr1", "1000", a_ref, a_alt, "1/1")
 
-    def sample_vcf(name: str, call: tuple[str, ...]) -> Path:
-        chrom, pos, ref, alt, gt = call
-        text = (
-            header
-            + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
-            + f"{columns}\tFORMAT\t{name}\n"
-            + f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t99\tPASS\t.\tGT\t{gt}\n"
-        )
-        return Path(fast_bgzip_index_text(root / f"{name}.vcf.gz", text))
+                    header = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=3000>\n"
+                    columns = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO"
 
-    configured_vcf = sample_vcf("sample_a", a_call)
-    explicit_vcf = sample_vcf("sample_b", b_call)
-    clinvar_text = (
-        header
-        + '##INFO=<ID=CLNSIG,Number=.,Type=String,Description="Significance">\n'
-        + columns
-        + "\n"
-        + "".join(
-            f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t.\tPASS\tCLNSIG=Pathogenic\n"
-            for chrom, pos, ref, alt, _ in (a_call, b_call)
-        )
-    )
-    clinvar = Path(fast_bgzip_index_text(root / "clinvar.vcf.gz", clinvar_text))
-    hg38_ref = write_fasta(
-        root / "hg38.fa",
-        {"chr1": sequence, "chrM": "A" * 100},
-        assembly="GRCh38",
-    )
-    sam = run_command(
-        [get_tool_path("samtools"), "view", "-h", sample.bam],
-        capture_output=True,
-    ).stdout.splitlines()
-    sam.insert(2, "@SQ\tSN:chrM\tLN:100")
-    bam = Path(sam_to_bam(sam, root / "sample_b.bam"))
+                    def sample_vcf(name: str, call: tuple[str, ...]) -> Path:
+                        chrom, pos, ref, alt, gt = call
+                        text = (
+                            header
+                            + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+                            + f"{columns}\tFORMAT\t{name}\n"
+                            + f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t99\tPASS\t.\tGT\t{gt}\n"
+                        )
+                        return Path(
+                            _fast_bgzip_index_text(staging / f"{name}.vcf.gz", text)
+                        )
+
+                    configured_vcf = sample_vcf("sample_a", a_call)
+                    explicit_vcf = sample_vcf("sample_b", b_call)
+                    clinvar_text = (
+                        header
+                        + '##INFO=<ID=CLNSIG,Number=.,Type=String,Description="Significance">\n'
+                        + columns
+                        + "\n"
+                        + "".join(
+                            f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t.\tPASS\tCLNSIG=Pathogenic\n"
+                            for chrom, pos, ref, alt, _ in (a_call, b_call)
+                        )
+                    )
+                    clinvar = Path(
+                        _fast_bgzip_index_text(staging / "clinvar.vcf.gz", clinvar_text)
+                    )
+                    hg38_ref = write_fasta(
+                        staging / "hg38.fa",
+                        {"chr1": sequence, "chrM": "A" * 100},
+                        assembly="GRCh38",
+                    )
+                    sam = run_command(
+                        [get_tool_path("samtools"), "view", "-h", sample.bam],
+                        capture_output=True,
+                    ).stdout.splitlines()
+                    sam.insert(2, "@SQ\tSN:chrM\tLN:100")
+                    bam = Path(sam_to_bam(sam, staging / "sample_b.bam"))
+                    entry.mkdir(parents=True, exist_ok=True)
+                    for item in staging.iterdir():
+                        if item.is_file():
+                            shutil.copy2(item, entry / item.name)
+                    meta_path.write_bytes(
+                        json.dumps(
+                            {
+                                "a_call": list(a_call),
+                                "b_call": list(b_call),
+                                "ref": Path(sample.ref).name,
+                                "hg38_ref": Path(hg38_ref).name,
+                                "bam": bam.name,
+                                "configured_vcf": configured_vcf.name,
+                                "explicit_vcf": explicit_vcf.name,
+                                "clinvar": clinvar.name,
+                            }
+                        ).encode("utf-8")
+                    )
+                    _publish_ready(entry)
+                finally:
+                    if staging.exists():
+                        shutil.rmtree(staging, ignore_errors=True)
+
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
     return {
-        "a_call": a_call,
-        "b_call": b_call,
-        "ref": Path(sample.ref),
-        "hg38_ref": hg38_ref,
-        "bam": bam,
-        "configured_vcf": configured_vcf,
-        "explicit_vcf": explicit_vcf,
-        "clinvar": clinvar,
+        "a_call": tuple(meta["a_call"]),
+        "b_call": tuple(meta["b_call"]),
+        "ref": entry / meta["ref"],
+        "hg38_ref": entry / meta["hg38_ref"],
+        "bam": entry / meta["bam"],
+        "configured_vcf": entry / meta["configured_vcf"],
+        "explicit_vcf": entry / meta["explicit_vcf"],
+        "clinvar": entry / meta["clinvar"],
     }
 
 
 def _copy_with_sidecars(source: Path, dest_dir: Path, suffixes: tuple[str, ...]) -> str:
     dest = dest_dir / source.name
-    shutil.copyfile(source, dest)
+    shutil.copy2(source, dest)
     for suffix in suffixes:
         src_sidecar = Path(f"{source}{suffix}")
         if src_sidecar.is_file():
-            shutil.copyfile(src_sidecar, Path(f"{dest}{suffix}"))
+            shutil.copy2(src_sidecar, Path(f"{dest}{suffix}"))
     if source.suffix == ".fa":
         src_dict = source.with_suffix(".dict")
         if src_dict.is_file():
-            shutil.copyfile(src_dict, dest.with_suffix(".dict"))
+            shutil.copy2(src_dict, dest.with_suffix(".dict"))
     return str(dest)
 
 
@@ -398,12 +529,11 @@ def test_1220_comprehensive_keeps_configured_vcf_out_of_explicit_bam_run(
         Path(str(_test_1220_template["clinvar"])), tmp_path, (".tbi",)
     )
     config = tmp_path / "config.toml"
-    config.write_text(
+    config_text = (
         state_directory_setting(tmp_path)
         + f"reference_library = {json.dumps(str(tmp_path))}\n"
         + f"clinvar_vcf_path = {json.dumps(clinvar)}\n"
-        + f"vcf_input_paths = [{json.dumps(configured_vcf)}]\n",
-        encoding="utf-8",
+        + f"vcf_input_paths = [{json.dumps(configured_vcf)}]\n"
     )
     outdir = tmp_path / "out"
     args = []
@@ -417,14 +547,14 @@ def test_1220_comprehensive_keeps_configured_vcf_out_of_explicit_bam_run(
             Path(str(_test_1220_template["bam"])), tmp_path, (".bai",)
         )
         expected_inputs.add(("input", bam))
-        with config.open("a", encoding="utf-8") as stream:
-            stream.write(f"input_path = {json.dumps(bam)}\n")
+        config_text += f"input_path = {json.dumps(bam)}\n"
         if selection != "configured-pair":
             args += ["--input", bam]
     else:
         reference = _copy_with_sidecars(
             Path(str(_test_1220_template["ref"])), tmp_path, (".fai",)
         )
+    config.write_bytes(config_text.encode("utf-8"))
     if selection == "bam-and-vcf":
         explicit_vcf = _copy_with_sidecars(
             Path(str(_test_1220_template["explicit_vcf"])), tmp_path, (".tbi",)
@@ -434,8 +564,8 @@ def test_1220_comprehensive_keeps_configured_vcf_out_of_explicit_bam_run(
     elif selection in {"configured", "configured-pair"}:
         expected_inputs.add(("vcf_input", configured_vcf))
 
-    code, stdout, stderr = run_cli_in_process([
-        "--config", str(config), "analyze", "comprehensive", "--ref", reference,
+    code, stdout, stderr = _run_cli_in_process([
+        "--config", str(config), "workflow", "run", "--ref", reference,
         "--threads", "1", "--outdir", str(outdir), *args,
     ])  # fmt: skip
     assert code == 0, stdout + stderr
@@ -457,7 +587,7 @@ def test_1220_comprehensive_keeps_configured_vcf_out_of_explicit_bam_run(
         call
         for record in manifest["outputs"]
         if record["role"] == "significant_variants"
-        for call in read_vcf_calls(record["path"])
+        for call in _read_vcf_calls(record["path"])
     ]
     assert findings == [
         a_call if selection in {"configured", "configured-pair"} else b_call
@@ -465,7 +595,54 @@ def test_1220_comprehensive_keeps_configured_vcf_out_of_explicit_bam_run(
     assert (outdir / "sample_b_snp.vcf.gz").exists() == (selection == "bam")
 
 
+def _cached_fake_vcf(
+    tmp_path_factory: pytest.TempPathFactory | None, dest: Path
+) -> str:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if tmp_path_factory is None:
+        return _fast_bgzip_index_text(dest, _FAKE_VCF_TEXT)
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
+    cache_root = shared_basetemp_cache(tmp_path_factory, "analyze-comprehensive-vcf")
+    entry = cache_root / "fake-hg38-v1"
+    ready = entry / ".ready"
+    vcf_cached = entry / "fake.vcf.gz"
+    tbi_cached = entry / "fake.vcf.gz.tbi"
+    if not (ready.is_file() and vcf_cached.is_file() and tbi_cached.is_file()):
+        cache_root.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(entry) + ".lock"):
+            if not (ready.is_file() and vcf_cached.is_file() and tbi_cached.is_file()):
+                staging = cache_root / f".fake-hg38.{os.getpid()}.staging"
+                if staging.exists():
+                    shutil.rmtree(staging)
+                staging.mkdir(parents=True)
+                try:
+                    staged = Path(
+                        _fast_bgzip_index_text(staging / "fake.vcf.gz", _FAKE_VCF_TEXT)
+                    )
+                    entry.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(staged, vcf_cached)
+                    shutil.copy2(Path(f"{staged}.tbi"), tbi_cached)
+                    _publish_ready(entry)
+                finally:
+                    if staging.exists():
+                        shutil.rmtree(staging, ignore_errors=True)
+    shutil.copy2(vcf_cached, dest)
+    shutil.copy2(tbi_cached, Path(f"{dest}.tbi"))
+    return str(dest)
+
+
 class TestAnalyzeComprehensive(unittest.TestCase):
+    _tmp_path_factory: pytest.TempPathFactory | None = None
+    _private_inputs: Path | None = None
+
+    @pytest.fixture(autouse=True)
+    def _inject_pytest_paths(
+        self, tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+    ) -> None:
+        self._tmp_path_factory = tmp_path_factory
+        self._private_inputs = tmp_path / "inputs"
+
     def setUp(self):
         self.outdir = str(REPO_ROOT / "out" / "tests" / "analyze_comprehensive")
         if os.path.exists(self.outdir):
@@ -480,15 +657,15 @@ class TestAnalyzeComprehensive(unittest.TestCase):
         ensure_fake_data(self.fake_data_dir)
 
     def test_analyze_comprehensive_bam_only(self):
-        """Test analyze comprehensive with only a BAM file."""
+        """Test workflow run with only a BAM file."""
         if not yleaf_tables_cached("hg38"):
             self.skipTest("Native Yleaf reference tables are not cached")
         self._ensure_fake_data()
         # This will trigger variant calling (snp/indel)
 
         args = [
-            "analyze",
-            "comprehensive",
+            "workflow",
+            "run",
             "--input",
             self.bam,
             "--outdir",
@@ -505,7 +682,7 @@ class TestAnalyzeComprehensive(unittest.TestCase):
         # Let's try with --skip-calling just to check the other parts
         args.append("--skip-calling")
 
-        rc, stdout, stderr = run_cli_in_process(args)
+        rc, stdout, stderr = _run_cli_in_process(args)
 
         # Even if it fails due to missing tools in this environment,
         # we want to see it try.
@@ -517,39 +694,41 @@ class TestAnalyzeComprehensive(unittest.TestCase):
         self.assertIn("Starting Comprehensive Analysis", stdout)
 
     def test_analyze_comprehensive_vcf_inputs(self):
-        """Test analyze comprehensive with multiple VCF inputs."""
-        self._ensure_fake_data()
-        # Create a second dummy VCF
-        vcf2 = os.path.join(self.outdir, "fake2.vcf.gz")
-        shutil.copy(self.vcf, vcf2)
-        if os.path.exists(self.vcf + ".tbi"):
-            shutil.copy(self.vcf + ".tbi", vcf2 + ".tbi")
+        """Test workflow run with multiple VCF inputs."""
+        with tempfile.TemporaryDirectory() as fallback_dir:
+            input_dir = self._private_inputs or Path(fallback_dir)
+            vcf1 = _cached_fake_vcf(self._tmp_path_factory, input_dir / "fake.vcf.gz")
+            # Create a second dummy VCF
+            vcf2 = os.path.join(self.outdir, "fake2.vcf.gz")
+            shutil.copy2(vcf1, vcf2)
+            if os.path.exists(vcf1 + ".tbi"):
+                shutil.copy2(vcf1 + ".tbi", vcf2 + ".tbi")
 
-        args = [
-            "analyze",
-            "comprehensive",
-            "--vcf-inputs",
-            self.vcf,
-            vcf2,
-            "--outdir",
-            self.outdir,
-            "--debug",
-        ]
+            args = [
+                "workflow",
+                "run",
+                "--vcf-inputs",
+                vcf1,
+                vcf2,
+                "--outdir",
+                self.outdir,
+                "--debug",
+            ]
 
-        rc, stdout, stderr = run_cli_in_process(args)
-        print(stdout)
-        print(stderr)
+            rc, stdout, stderr = _run_cli_in_process(args)
+            print(stdout)
+            print(stderr)
 
-        self.assertEqual(rc, 0, stderr)
-        self.assertIn("Processing Input VCFs (2 files)", stdout)
-        # The test environment has no annotation databases, so discovery is
-        # skipped rather than reporting a misleading "0 significant variants".
-        self.assertIn("no annotation data is installed", stdout + stderr)
-        self.assertFalse(
-            os.path.exists(
-                os.path.join(self.outdir, "significant_snp-indel_fake.vcf.gz")
+            self.assertEqual(rc, 0, stderr)
+            self.assertIn("Processing Input VCFs (2 files)", stdout)
+            # The test environment has no annotation databases, so discovery is
+            # skipped rather than reporting a misleading "0 significant variants".
+            self.assertIn("no annotation data is installed", stdout + stderr)
+            self.assertFalse(
+                os.path.exists(
+                    os.path.join(self.outdir, "significant_snp-indel_fake.vcf.gz")
+                )
             )
-        )
 
 
 @needs_htslib
@@ -562,23 +741,23 @@ def test_config_only_vcf_on_readonly_storage_returns_output_not_writable(
     lab.mkdir()
     vcf = _write_vcf(lab / "calls.vcf.gz", [(100, "call100", "50", ".")])
     cfg = tmp_path / "config.toml"
-    cfg.write_text(
-        f"vcf_input_paths = [{json.dumps(vcf)}]\n" + state_directory_setting(tmp_path),
-        encoding="utf-8",
+    cfg.write_bytes(
+        (
+            f"vcf_input_paths = [{json.dumps(vcf)}]\n"
+            + state_directory_setting(tmp_path)
+        ).encode("utf-8")
     )
     lab.chmod(0o555)
     try:
         with scoped_config(cfg):
-            outcome = comprehensive(AnalyzeComprehensiveParams(), check=False)
+            outcome = workflow_run(WorkflowRunParams(), check=False)
         assert outcome.status == "failed"
         assert outcome.error is not None
         assert outcome.error.code == "output_not_writable"
         assert "isn't writable" in outcome.error.message
         assert not (lab / "WGSEv6").exists()
 
-        code, _, stderr = run_cli_in_process(
-            ["--config", str(cfg), "analyze", "comprehensive"]
-        )
+        code, _, stderr = _run_cli_in_process(["--config", str(cfg), "workflow", "run"])
         assert code != 0
         assert "isn't writable" in stderr
         assert not (lab / "WGSEv6").exists()

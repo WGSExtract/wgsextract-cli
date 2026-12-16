@@ -4,37 +4,31 @@ files."""
 
 from __future__ import annotations
 
-import io
 import json
 import os
-import sys
-from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
 
 import pytest
 
-from wgsextract_cli.main import main
+from tests.fakes.in_process_cli import run_cli_in_process
+
+
+@pytest.fixture(autouse=True)
+def _fast_cli_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests._vcf_cli_helpers import install_cached_build_parser
+
+    install_cached_build_parser(monkeypatch)
 
 
 def _cli(*argv: str) -> tuple[int, dict[str, Any]]:
-    out = io.StringIO()
-    code = 0
-    with redirect_stdout(out), patch.object(sys, "argv", ["wgsextract", *argv]):
-        try:
-            main()
-        except SystemExit as e:
-            code = int(e.code or 0)
-    text = out.getvalue()
+    code, text, _stderr = run_cli_in_process(list(argv))
     return code, (json.loads(text) if text.strip().startswith("{") else {})
 
 
 def _mg(library: Path, *argv: str) -> dict[str, Any]:
-    code, result = _cli(
-        "--json", "mygenomes", *argv, "--mygenomes-library", str(library)
-    )
+    code, result = _cli("--json", "library", *argv, "--mygenomes-library", str(library))
     assert code == 0, result
     return result["details"]
 
@@ -221,7 +215,7 @@ def test_add_and_remove_never_delete_lab_files(tmp_path, library):
 
     output = _data(folder / "EF24680_idxstats.txt")
     code, result = _cli(
-        "--json", "mygenomes", "remove", entry_id,
+        "--json", "library", "remove", entry_id,
         "--mygenomes-library", str(library),
     )  # fmt: skip
     assert code != 0, "outputs in the folder need --delete-outputs"
@@ -253,13 +247,13 @@ def test_set_marks_files_lab_or_generated(tmp_path, library):
     assert bam.exists() and note.exists(), "marking never moves or deletes a file"
 
     code, _ = _cli(
-        "--json", "mygenomes", "set", entry_id, "--lab", str(bam),
+        "--json", "library", "set", entry_id, "--lab", str(bam),
         "--generated", str(bam), "--mygenomes-library", str(library),
     )  # fmt: skip
     assert code != 0, "a file is lab or generated, not both"
     stranger = _data(tmp_path / "elsewhere" / "other.bam")
     code, _ = _cli(
-        "--json", "mygenomes", "set", entry_id, "--lab", str(stranger),
+        "--json", "library", "set", entry_id, "--lab", str(stranger),
         "--mygenomes-library", str(library),
     )  # fmt: skip
     assert code != 0, "only the entry's own files are marked"
@@ -285,14 +279,14 @@ def test_microarray_singlets_files_change_in_their_testers_entries(tmp_path, lib
     )
     assert rows() == {}
     code, _ = _cli(
-        "--json", "mygenomes", "remove", "Microarray Singlets", "--file",
+        "--json", "library", "remove", "Microarray Singlets", "--file",
         "--mygenomes-library", str(library),
     )  # fmt: skip
     assert code != 0, "a --file with no files never removes anything"
     assert ann.exists() and bob.exists(), "removing never deletes a lab's file"
 
     code, _ = _cli(
-        "--json", "mygenomes", "set", "Microarray Singlets", "--name", "X",
+        "--json", "library", "set", "Microarray Singlets", "--name", "X",
         "--mygenomes-library", str(library),
     )  # fmt: skip
     assert code != 0, "the singlets have no name to change"
@@ -366,7 +360,7 @@ def test_a_run_catalogues_its_outputs_and_what_info_measured(
         "extract", "ok", [str(bam)], [str(elsewhere), str(in_folder), str(record)], {}
     )
     record_run(
-        "info", "ok", [str(bam)], [],
+        "inspect", "ok", [str(bam)], [],
         {"ard_mapped": 31.46, "reads_mapped_m": 702.33, "sex": "Male", "sorted": True},
     )  # fmt: skip
     record_run("extract", "failed", [str(bam)], [str(_data(tmp_path / "x.bam"))], {})
@@ -389,7 +383,7 @@ def test_every_finished_run_reports_to_the_library(library, entry_with_lab_bam):
     from wgsextract_cli.core.results import CommandResult
 
     bam, folder = entry_with_lab_bam
-    result = CommandResult(command="info")
+    result = CommandResult(command="inspect")
     result.add_input(bam)
     result.add_metrics(ard_mapped=12.04, sequencer="Illumina")
     _record_in_library(result)
@@ -404,7 +398,7 @@ def test_an_exome_keeps_its_sequencing_type_and_exome_depth(
     from wgsextract_cli.core.results import CommandResult
 
     bam, folder = entry_with_lab_bam
-    result = CommandResult(command="info")
+    result = CommandResult(command="inspect")
     result.add_input(bam)
     result.add_metrics(ard_mapped=2.43, ard_wes=121.27, sequencing_type="WES")
     _record_in_library(result)
@@ -599,7 +593,7 @@ def test_online_only_catalog_refuses_remove_and_preserves_lab_file(
 
     code, result = _cli(
         "--json",
-        "mygenomes",
+        "library",
         "remove",
         "Alice",
         "--delete-outputs",

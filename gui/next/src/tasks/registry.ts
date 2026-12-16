@@ -82,7 +82,7 @@ export const taskOnlyTools: readonly TaskOnlyTool[] = [
     get label() {
       return message("next.jobs.task.lookup");
     },
-    ops: ["lookup"],
+    ops: ["lookup/variant"],
   },
   {
     slug: "fastq-archive",
@@ -106,11 +106,11 @@ export const taskOnlyTools: readonly TaskOnlyTool[] = [
     ops: ["ancestry/roh"],
   },
   {
-    slug: "report-delta",
+    slug: "report-diff",
     get label() {
       return message("next.jobs.task.reportDelta");
     },
-    ops: ["report-delta"],
+    ops: ["report/diff"],
   },
   {
     slug: "vcf-compare",
@@ -296,8 +296,8 @@ export const tasks: readonly TaskDefinition[] = [
       group: "health",
       kinds: [...alignments, ...vcfKinds],
       page: "tools",
-      parts: [{ tool: "report-delta" }],
-      aliases: "report delta compare reports",
+      parts: [{ tool: "report-diff" }],
+      aliases: "report diff delta compare reports",
     },
     "next.tasks.reportChanges.name",
     "next.tasks.reportChanges.about"
@@ -338,7 +338,7 @@ export const tasks: readonly TaskDefinition[] = [
         { tool: "coverage-sample" },
         { tool: "coverage" },
         { tool: "read-quality" },
-        { tool: "multiqc", ops: ["qc/multiqc"] },
+        { tool: "multiqc" },
         { tool: "contamination" },
         { tool: "vcf-quality" },
         { tool: "callability" },
@@ -370,7 +370,7 @@ export const tasks: readonly TaskDefinition[] = [
       group: "check",
       kinds: ["BAM", "FASTQ"],
       page: "tools",
-      parts: [{ tool: "convert-format", ops: ["bam/to-cram"] }, { tool: "fastq-archive" }],
+      parts: [{ tool: "convert-format", ops: ["reads/convert"] }, { tool: "fastq-archive" }],
       aliases: "compress cram archive smaller",
     },
     "next.tasks.saveSpace.name",
@@ -646,18 +646,6 @@ export const tasks: readonly TaskDefinition[] = [
     },
     "next.tasks.panelAudit.name",
     "next.tasks.panelAudit.about"
-  ),
-  task(
-    {
-      id: "multiqc-metrics",
-      group: "advanced",
-      kinds: [],
-      page: "tools",
-      parts: [{ tool: "multiqc", ops: ["qc/multiqc-metrics"] }],
-      aliases: "MultiQC metrics table",
-    },
-    "next.tasks.multiqcMetrics.name",
-    "next.tasks.multiqcMetrics.about"
   ),
   task(
     {
