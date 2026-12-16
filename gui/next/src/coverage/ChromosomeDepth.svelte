@@ -5,7 +5,17 @@
   import { chromosomeDepthScale, formatDepth, formatPercent, type CoverageSummary } from "./model.ts";
   import "./tables.css";
 
-  let { summary, compact = false }: { summary: CoverageSummary; compact?: boolean } = $props();
+  let {
+    summary,
+    compact = false,
+    sexDepthNote,
+    femaleYNote,
+  }: {
+    summary: CoverageSummary;
+    compact?: boolean;
+    sexDepthNote?: string;
+    femaleYNote?: { text: string; linkLabel: string; href: string };
+  } = $props();
   const instanceId = $props.id();
   const tooltipId = `${instanceId}-tooltip`;
   const { nuclear, mitochondrial, ceiling } = $derived(chromosomeDepthScale(summary.chromosomes));
@@ -23,18 +33,29 @@
 
   let plotScroll = $state<HTMLDivElement>();
   let plotEl = $state<HTMLDivElement>();
+  let tooltipShellEl = $state<HTMLDivElement>();
   let tooltipEl = $state<HTMLDivElement>();
   let activeBar = $state<string | null>(null);
   let activeMode = $state<ActiveMode | null>(null);
+  let tooltipPlacement = $state<"below" | "above" | "left" | "right">("below");
   let hoveredBar: string | null = null;
   let tooltipHovered = false;
   let dismissedHoverBar: string | null = null;
+  let suppressFocusBar: string | null = null;
   let leaveTimer: ReturnType<typeof setTimeout> | null = null;
   let pointerDownBar: string | null = null;
   let pointerDownType: string | null = null;
 
   const columnElements = new SvelteMap<string, HTMLButtonElement>();
   const activeRow = $derived(activeBar ? nuclear.find((row) => row.name === activeBar) : undefined);
+
+  function isSexChromosome(name: string) {
+    return /^(?:chr)?[xy]$/i.test(name);
+  }
+
+  function isYChromosome(name: string) {
+    return /^(?:chr)?y$/i.test(name);
+  }
 
   function barLabel(name: string, depth: number, clipped: boolean) {
     const values = { chromosome: name, depth: formatDepth(depth, sampledDepth) ?? "" };
@@ -87,7 +108,7 @@
   }
 
   function positionTooltip() {
-    if (!activeRow || !tooltipEl) return;
+    if (!activeRow || !tooltipEl || !tooltipShellEl) return;
     const anchor = columnElements.get(activeRow.name);
     if (!anchor) return;
     const rect = anchor.getBoundingClientRect();
@@ -150,10 +171,16 @@
     const belowTop = graphBottom + gap;
     const aboveTop = rect.top - offsetHeight - gap;
     let top: number;
+    let placement: "below" | "above" | "left" | "right";
+    let bridge: number;
     if (belowTop <= maxTop) {
       top = Math.max(minTop, belowTop);
+      placement = "below";
+      bridge = Math.max(gap, Math.ceil(top - rect.bottom)) + 2;
     } else if (aboveTop >= minTop) {
       top = Math.min(aboveTop, maxTop);
+      placement = "above";
+      bridge = Math.max(gap, Math.ceil(rect.top - (top + offsetHeight))) + 2;
     } else {
       const sideTop = Math.max(minTop, Math.min(rect.top + rect.height / 2 - offsetHeight / 2, maxTop));
       const leftSide = rect.left - offsetWidth - gap;
@@ -161,16 +188,24 @@
       if (leftSide >= viewportMinLeft) {
         left = Math.min(leftSide, viewportMaxLeft);
         top = sideTop;
+        placement = "left";
+        bridge = Math.max(gap, Math.ceil(rect.left - (left + offsetWidth))) + 2;
       } else if (rightSide <= viewportMaxLeft) {
         left = Math.max(viewportMinLeft, rightSide);
         top = sideTop;
+        placement = "right";
+        bridge = Math.max(gap, Math.ceil(left - rect.right)) + 2;
       } else {
         top = Math.max(minTop, Math.min(belowTop, maxTop));
+        placement = "below";
+        bridge = Math.max(gap, Math.ceil(top - rect.bottom)) + 2;
       }
     }
 
-    tooltipEl.style.left = `${left}px`;
-    tooltipEl.style.top = `${top}px`;
+    tooltipPlacement = placement;
+    tooltipShellEl.style.setProperty("--tooltip-bridge", `${bridge}px`);
+    tooltipShellEl.style.left = `${left}px`;
+    tooltipShellEl.style.top = `${top}px`;
   }
 
   function handlePointerEnter(name: string, event: PointerEvent) {
@@ -249,18 +284,46 @@
   }
 
   function handleFocus(name: string) {
+    if (suppressFocusBar === name) {
+      suppressFocusBar = null;
+      return;
+    }
     if (pointerDownBar === name) return;
     clearLeaveTimer();
     activeBar = name;
     activeMode = "focus";
   }
 
-  function handleBlur(name: string) {
+  function handleBlur(name: string, event: FocusEvent) {
     if (pointerDownBar === name) {
       pointerDownBar = null;
       pointerDownType = null;
     }
+    const next = event.relatedTarget;
+    if (next instanceof Node && tooltipEl?.contains(next)) {
+      return;
+    }
     if (activeBar === name && activeMode === "focus") {
+      hideTooltip();
+    }
+  }
+
+  function handleTooltipFocusIn() {
+    clearLeaveTimer();
+    if (activeBar && activeMode !== "pin") {
+      activeMode = "focus";
+    }
+  }
+
+  function handleTooltipFocusOut(event: FocusEvent) {
+    const next = event.relatedTarget;
+    if (next instanceof Node && tooltipEl?.contains(next)) {
+      return;
+    }
+    if (activeBar && next instanceof Node && columnElements.get(activeBar)?.contains(next)) {
+      return;
+    }
+    if (activeMode === "focus") {
       hideTooltip();
     }
   }
@@ -277,11 +340,19 @@
   });
 
   $effect(() => {
-    if (!activeRow || !tooltipEl) return;
+    if (!activeRow || !tooltipEl || !tooltipShellEl) return;
     positionTooltip();
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
+        const currentBar = activeBar;
+        const focusInTooltip = Boolean(
+          tooltipEl && document.activeElement && tooltipEl.contains(document.activeElement)
+        );
         hideTooltip(true);
+        if (focusInTooltip && currentBar) {
+          suppressFocusBar = currentBar;
+          columnElements.get(currentBar)?.focus();
+        }
       }
     }
     function onOutsidePointerDown(event: PointerEvent) {
@@ -289,7 +360,7 @@
       if (target instanceof Element && plotEl?.contains(target) && target.closest(".depth-column")) {
         return;
       }
-      if (target instanceof Node && tooltipEl?.contains(target)) {
+      if (target instanceof Node && tooltipShellEl?.contains(target)) {
         return;
       }
       pointerDownBar = null;
@@ -348,7 +419,7 @@
                     onpointercancel={() => handlePointerCancel(row.name)}
                     onclick={() => handleClick(row.name)}
                     onfocus={() => handleFocus(row.name)}
-                    onblur={() => handleBlur(row.name)}
+                    onblur={(event) => handleBlur(row.name, event)}
                     onkeydown={handleKeyDown}
                   >
                     <span class="track" aria-hidden="true">
@@ -357,39 +428,58 @@
                     </span>
                     <span class="chromosome" aria-hidden="true">{row.name.replace(/^chr/i, "")}</span>
                   </button>
+                  {#if active}
+                    <div
+                      class="bar-tooltip-shell"
+                      data-placement={tooltipPlacement}
+                      bind:this={tooltipShellEl}
+                      onpointerenter={handleTooltipPointerEnter}
+                      onpointerleave={handleTooltipPointerLeave}
+                    >
+                      <div
+                        class="bar-tooltip"
+                        role="tooltip"
+                        id={tooltipId}
+                        bind:this={tooltipEl}
+                        onfocusin={handleTooltipFocusIn}
+                        onfocusout={handleTooltipFocusOut}
+                      >
+                        <div class="bar-tooltip-title">{row.name}</div>
+                        <dl class="bar-tooltip-metrics">
+                          <div class="bar-tooltip-row">
+                            <dt>{message("next.coverage.meanDepth")}</dt>
+                            <dd>{formatDepth(row.depth, sampledDepth)}</dd>
+                          </div>
+                          {#if row.breadth_pct !== undefined}
+                            <div class="bar-tooltip-row">
+                              <dt>{message("next.coverage.breadth")}</dt>
+                              <dd>{formatPercent(row.breadth_pct, sampledBreadth)}</dd>
+                            </div>
+                          {/if}
+                        </dl>
+                        {#if row.clipped}
+                          <div class="bar-tooltip-note">
+                            <ChevronUp size={16} aria-hidden="true" />
+                            <span>{message("next.coverage.clippedKey")}</span>
+                          </div>
+                        {/if}
+                        {#if sexDepthNote && isSexChromosome(row.name)}
+                          <div class="bar-tooltip-note">
+                            <span>{sexDepthNote}</span>
+                          </div>
+                        {/if}
+                        {#if femaleYNote && isYChromosome(row.name) && row.depth > 0}
+                          <div class="bar-tooltip-note bar-tooltip-note-stack">
+                            <span>{femaleYNote.text}</span>
+                            <a class="bar-tooltip-link" href={femaleYNote.href}>{femaleYNote.linkLabel}</a>
+                          </div>
+                        {/if}
+                      </div>
+                    </div>
+                  {/if}
                 {/each}
               </div>
             </div>
-            {#if activeRow}
-              <div
-                class="bar-tooltip"
-                role="tooltip"
-                id={tooltipId}
-                bind:this={tooltipEl}
-                onpointerenter={handleTooltipPointerEnter}
-                onpointerleave={handleTooltipPointerLeave}
-              >
-                <div class="bar-tooltip-title">{activeRow.name}</div>
-                <dl class="bar-tooltip-metrics">
-                  <div class="bar-tooltip-row">
-                    <dt>{message("next.coverage.meanDepth")}</dt>
-                    <dd>{formatDepth(activeRow.depth, sampledDepth)}</dd>
-                  </div>
-                  {#if activeRow.breadth_pct !== undefined}
-                    <div class="bar-tooltip-row">
-                      <dt>{message("next.coverage.breadth")}</dt>
-                      <dd>{formatPercent(activeRow.breadth_pct, sampledBreadth)}</dd>
-                    </div>
-                  {/if}
-                </dl>
-                {#if activeRow.clipped}
-                  <div class="bar-tooltip-note">
-                    <ChevronUp size={16} aria-hidden="true" />
-                    <span>{message("next.coverage.clippedKey")}</span>
-                  </div>
-                {/if}
-              </div>
-            {/if}
             {#if meanLine || hasClipped}
               <div class="plot-legend">
                 {#if meanLine}<span>
@@ -420,6 +510,15 @@
     </figure>
   {/if}
   {#snippet table()}
+    {#if sexDepthNote}
+      <p class="coverage-table-note">{sexDepthNote}</p>
+    {/if}
+    {#if femaleYNote}
+      <p class="coverage-table-note">
+        {femaleYNote.text}
+        <a href={femaleYNote.href}>{femaleYNote.linkLabel}</a>
+      </p>
+    {/if}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (The chromosome table can overflow at larger text sizes.) -->
     <div
       class="coverage-table table-scroll"
@@ -567,9 +666,37 @@
     color: var(--c-text);
     font-weight: 600;
   }
-  .bar-tooltip {
+  .bar-tooltip-shell {
     position: fixed;
     z-index: 20;
+    pointer-events: auto;
+  }
+  .bar-tooltip-shell::before {
+    content: "";
+    position: absolute;
+    pointer-events: auto;
+  }
+  .bar-tooltip-shell[data-placement="below"]::before {
+    inset-inline: 0;
+    inset-block-end: 100%;
+    block-size: var(--tooltip-bridge, 12px);
+  }
+  .bar-tooltip-shell[data-placement="above"]::before {
+    inset-inline: 0;
+    inset-block-start: 100%;
+    block-size: var(--tooltip-bridge, 12px);
+  }
+  .bar-tooltip-shell[data-placement="right"]::before {
+    inset-block: 0;
+    inset-inline-end: 100%;
+    inline-size: var(--tooltip-bridge, 12px);
+  }
+  .bar-tooltip-shell[data-placement="left"]::before {
+    inset-block: 0;
+    inset-inline-start: 100%;
+    inline-size: var(--tooltip-bridge, 12px);
+  }
+  .bar-tooltip {
     inline-size: max-content;
     max-inline-size: min(32ch, calc(100vw - 16px));
     max-block-size: calc(100dvh - var(--dev-build-bar-height, 0px) - 16px);
@@ -628,6 +755,15 @@
   }
   .bar-tooltip-note :global(svg) {
     flex-shrink: 0;
+  }
+  .bar-tooltip-note-stack {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .bar-tooltip-link,
+  .coverage-table-note a {
+    color: var(--c-primary);
+    text-decoration: underline;
   }
   .plot-legend,
   .plot-legend span {
@@ -692,6 +828,11 @@
   }
   summary {
     cursor: pointer;
+  }
+  .coverage-table-note {
+    margin: 6px 0 0;
+    font-size: 13px;
+    color: var(--c-text-2);
   }
   .coverage-table {
     margin-block-start: 8px;

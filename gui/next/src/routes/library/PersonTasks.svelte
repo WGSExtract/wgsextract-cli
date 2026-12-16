@@ -65,6 +65,7 @@
     microarraySources.length > 0 && !alignments.length && !calls.length && !dfastaSources.length
   );
   const yBlocked = $derived(yDnaEligibility("lineage/y", alignmentInputs[0] ?? calls[0] ?? dfastaSources[0]).blocked);
+  const showYUnavailable = $derived(Boolean(yBlocked && (alignments.length || calls.length || dfastaSources.length)));
   const ready = (task: TaskDefinition) => {
     if (task.id === "microarray" || task.id === "dfasta" || task.id === "yfull") {
       return sources.some((file) => canStartTask(task, file));
@@ -196,8 +197,7 @@
     {/if}
     {#each shortList as task (task.id)}
       {@render item(href(task), label(task), note(task), icons[task.id] ?? ListChecks)}
-      {#if task.id === "haplogroups" && yBlocked && (alignments.length || calls.length || dfastaSources.length)}
-        {@render afterFix("Y-DNA unavailable", yBlocked, "y-chromosome")}
+      {#if task.id === "haplogroups" && showYUnavailable}
         {@render item(
           toolTaskHref("mt-haplogroup", {
             person,
@@ -234,6 +234,18 @@
       {@render afterFix("Convert", "Make a BAM, CRAM or FASTQ", ArrowRightLeft)}
     {/if}
   </div>
+  {#if showYUnavailable}
+    <details class="person-more-tasks">
+      <summary>{message("next.personTasks.moreTasks")}</summary>
+      <div class="sheet sheet-rows person-options">
+        {@render afterFix(
+          message("next.personTasks.yDnaUnavailable"),
+          message("next.personTasks.yDnaNotApplicable"),
+          "y-chromosome"
+        )}
+      </div>
+    </details>
+  {/if}
   <a class="person-more" href={tasksHref(person)}>{taskText.moreFor(person.name)}</a>
 </aside>
 
@@ -266,6 +278,21 @@
   }
   .waiting-task {
     color: var(--c-text-2);
+  }
+  .person-more-tasks {
+    margin-block-start: var(--sp-2);
+  }
+  .person-more-tasks > summary {
+    cursor: pointer;
+    color: var(--c-text-2);
+    font-size: var(--fs-sm);
+    inline-size: fit-content;
+  }
+  .person-more-tasks > summary:hover {
+    color: var(--c-text);
+  }
+  .person-more-tasks > .person-options {
+    margin-block-start: var(--sp-2);
   }
   .person-more {
     display: inline-block;

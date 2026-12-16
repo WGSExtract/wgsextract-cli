@@ -53,7 +53,9 @@ export function yDnaUnavailable(fact?: SexEvidence) {
 
 function noYChromosome(fact?: SexEvidence) {
   if (fact?.value !== "Female" || !isYSexBlockingConfidence(fact.confidence, fact.declared)) return;
-  return message("next.library.sex.noY", { source: sexSource(fact) });
+  return fact.declared
+    ? message("next.library.sex.declaredFemale")
+    : message("next.library.sex.noY", { source: sexSource(fact) });
 }
 
 export function yDnaEligibility(

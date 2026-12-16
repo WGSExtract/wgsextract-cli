@@ -38,7 +38,7 @@
   );
   const facts = $derived([
     [message("next.coverage.meanDepth"), mean, "depth", "tooltip"],
-    [message("next.coverage.mapped"), mapped],
+    [message("next.coverage.mapped"), mapped, "mapped", "tooltip"],
     [message("next.coverage.reads"), reads, "reads", "tooltip"],
     [message("next.coverage.reference"), reference, "reference", "link"],
     [message("next.coverage.size"), size],
