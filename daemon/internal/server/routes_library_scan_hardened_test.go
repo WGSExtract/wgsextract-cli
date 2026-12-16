@@ -86,6 +86,11 @@ sys.stdout.write(json.dumps({
 sys.stdout.flush()
 `
 	modRoot := setupMockScanModules(t, suggestScript, "")
+	// Place binDir AFTER another directory in PATH to prove the hardened launcher
+	// promotes binDir to index 0 without duplicating it.
+	sep := string(os.PathListSeparator)
+	otherDir := t.TempDir()
+	t.Setenv("PATH", otherDir+sep+binDir+sep+os.Getenv("PATH"))
 	t.Setenv("PYTHONPATH", modRoot)
 	t.Setenv("WGSE_TEST_ENV_OBS", obsPath)
 	t.Setenv("GFC_API_TOKEN", "secret-api-token-must-be-scrubbed")
@@ -118,7 +123,16 @@ sys.stdout.flush()
 	}
 	parts := filepath.SplitList(obs.Path)
 	if len(parts) == 0 || filepath.Clean(parts[0]) != filepath.Clean(binDir) {
-		t.Fatalf("comparisonSlot.Run did not prepend Python bin dir %q to PATH; got PATH=%q", binDir, obs.Path)
+		t.Fatalf("comparisonSlot.Run did not promote Python bin dir %q to front of PATH; got PATH=%q", binDir, obs.Path)
+	}
+	binCount := 0
+	for _, entry := range parts {
+		if filepath.Clean(entry) == filepath.Clean(binDir) {
+			binCount++
+		}
+	}
+	if binCount != 1 {
+		t.Fatalf("comparisonSlot.Run duplicated Python bin dir %q in PATH (%d times): %q", binDir, binCount, obs.Path)
 	}
 }
 
@@ -139,6 +153,9 @@ sys.stdout.write(json.dumps({
 sys.stdout.flush()
 `
 	modRoot := setupMockScanModules(t, "", planHelperScript)
+	sep := string(os.PathListSeparator)
+	otherDir := t.TempDir()
+	t.Setenv("PATH", otherDir+sep+binDir+sep+os.Getenv("PATH"))
 	t.Setenv("PYTHONPATH", modRoot)
 	t.Setenv("WGSE_TEST_ENV_OBS", obsPath)
 	t.Setenv("GFC_API_TOKEN", "secret-api-token-must-be-scrubbed")
@@ -171,7 +188,16 @@ sys.stdout.flush()
 	}
 	parts := filepath.SplitList(obs.Path)
 	if len(parts) == 0 || filepath.Clean(parts[0]) != filepath.Clean(binDir) {
-		t.Fatalf("runDeepScanSubprocess did not prepend Python bin dir %q to PATH; got PATH=%q", binDir, obs.Path)
+		t.Fatalf("runDeepScanSubprocess did not promote Python bin dir %q to front of PATH; got PATH=%q", binDir, obs.Path)
+	}
+	binCount := 0
+	for _, entry := range parts {
+		if filepath.Clean(entry) == filepath.Clean(binDir) {
+			binCount++
+		}
+	}
+	if binCount != 1 {
+		t.Fatalf("runDeepScanSubprocess duplicated Python bin dir %q in PATH (%d times): %q", binDir, binCount, obs.Path)
 	}
 	if !strings.Contains(strings.Join(obs.Argv, " "), "--stream-scan") {
 		t.Fatalf("expected --stream-scan arg, got %v", obs.Argv)

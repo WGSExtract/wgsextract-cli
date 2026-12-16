@@ -41,3 +41,18 @@ func listProcesses() ([]procEntry, bool) {
 	}
 	return out, true
 }
+
+func isDirectChildRunning(pid int) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "ps", "-o", "stat=", "-p", strconv.Itoa(pid))
+	raw, err := cmd.Output()
+	if err != nil {
+		return false
+	}
+	stat := strings.TrimSpace(string(raw))
+	if stat == "" {
+		return false
+	}
+	return !strings.HasPrefix(stat, "Z")
+}

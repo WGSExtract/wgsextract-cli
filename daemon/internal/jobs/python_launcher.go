@@ -3,6 +3,7 @@ package jobs
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -18,6 +19,7 @@ import (
 const (
 	defaultPythonTerminationGrace   = 500 * time.Millisecond
 	defaultPythonTerminationTimeout = 2 * time.Second
+	directChildPollInterval         = 10 * time.Millisecond
 	minSafeKillPID                  = 2
 	maxSafeKillPID                  = math.MaxInt32 // 0x7fffffff
 )
@@ -51,7 +53,8 @@ type PythonLaunchOptions struct {
 	// When false, stdout is routed to os.DevNull.
 	CaptureStdout bool
 	// CaptureStderr opens a readable stderr pipe on the returned HardenedPythonProcess.
-	// When false, stderr is routed to os.DevNull.
+	// When false, stderr is routed to os.DevNull (or an internal exit-sentinel pipe
+	// when CaptureStdout is also false).
 	CaptureStderr bool
 	// TerminationGrace is the SIGTERM-to-SIGKILL grace period on cancel/timeout.
 	// Defaults to 500ms when <= 0.
@@ -62,25 +65,47 @@ type PythonLaunchOptions struct {
 	TerminateTree func(ctx context.Context, pid int, grace time.Duration) error
 }
 
+type procLifecycleState int
+
+const (
+	procRunning procLifecycleState = iota
+	procTerminating
+	procTerminated
+	procReaping
+)
+
 // HardenedPythonProcess is a running Python subprocess isolated in its own OS
-// process group with automatic context-driven process-tree termination.
+// process group (and Windows Job Object when supported) with automatic
+// context-driven process-tree termination synchronized against reaping.
 type HardenedPythonProcess struct {
-	cmd           *exec.Cmd
-	pid           int
-	stdin         io.WriteCloser
-	stdout        io.ReadCloser
-	stderr        io.ReadCloser
-	grace         time.Duration
-	termTimeout   time.Duration
-	terminateTree func(ctx context.Context, pid int, grace time.Duration) error
+	cmd              *exec.Cmd
+	pid              int
+	ctxDone          <-chan struct{}
+	stdin            io.WriteCloser
+	internalStdin    io.WriteCloser
+	stdinDone        chan struct{}
+	stdout           io.ReadCloser
+	stderr           io.ReadCloser
+	exitSentinel     io.ReadCloser
+	exitSentinelDone chan struct{}
+	treeHandle       *runner.ProcessTreeHandle
+	grace            time.Duration
+	termTimeout      time.Duration
+	terminateTree    func(ctx context.Context, pid int, grace time.Duration) error
 
-	watchStopOnce sync.Once
-	watchStopCh   chan struct{}
-	watchDoneCh   chan struct{}
+	watchStopOnce  sync.Once
+	watchStopCh    chan struct{}
+	watchDoneCh    chan struct{}
+	closePipesOnce sync.Once
 
-	termMu sync.Mutex
-	reapMu sync.Mutex
-	reaped bool
+	// mu guards the process lifecycle state machine so Terminate() and cmd.Wait()
+	// NEVER overlap: p.pid stays pinned (unreaped) for the entire duration of
+	// Terminate(), and once Wait() transitions to procReaping, Terminate() can
+	// never signal the numeric PID again.
+	mu         sync.Mutex
+	state      procLifecycleState
+	termDoneCh chan struct{}
+	termErr    error
 
 	waitOnce sync.Once
 	waitErr  error
@@ -98,48 +123,194 @@ func (p *HardenedPythonProcess) Stdout() io.ReadCloser { return p.stdout }
 // Stderr returns the readable stderr pipe (nil unless PythonLaunchOptions.CaptureStderr was true).
 func (p *HardenedPythonProcess) Stderr() io.ReadCloser { return p.stderr }
 
-func (p *HardenedPythonProcess) isReaped() bool {
-	p.reapMu.Lock()
-	defer p.reapMu.Unlock()
-	return p.reaped
+// TerminateErr returns any error recorded by process-tree termination.
+func (p *HardenedPythonProcess) TerminateErr() error {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.termErr
+}
+
+func interruptAndCloseReadPipe(r io.ReadCloser) {
+	if r == nil {
+		return
+	}
+	if dl, ok := r.(interface{ SetReadDeadline(time.Time) error }); ok {
+		_ = dl.SetReadDeadline(time.Now())
+	}
+	_ = r.Close()
+}
+
+func interruptAndCloseWritePipe(w io.WriteCloser) {
+	if w == nil {
+		return
+	}
+	if dl, ok := w.(interface{ SetWriteDeadline(time.Time) error }); ok {
+		_ = dl.SetWriteDeadline(time.Now())
+	}
+	_ = w.Close()
+}
+
+func (p *HardenedPythonProcess) closePipesOnTermination() {
+	p.closePipesOnce.Do(func() {
+		interruptAndCloseReadPipe(p.stdout)
+		interruptAndCloseReadPipe(p.stderr)
+		interruptAndCloseReadPipe(p.exitSentinel)
+		interruptAndCloseWritePipe(p.internalStdin)
+	})
 }
 
 // Terminate cleanly terminates the Python process and its full process tree
-// (SIGTERM -> grace -> SIGKILL), enforcing 2 <= pid <= 0x7fffffff.
-func (p *HardenedPythonProcess) Terminate() {
-	if p == nil || !IsSafeKillPID(p.pid) {
-		return
+// (SIGTERM -> grace -> SIGKILL, plus Windows Job Object teardown when attached),
+// enforcing 2 <= pid <= 0x7fffffff and synchronizing with Wait so numeric PIDs
+// are never signaled after reaping begins. After tree teardown finishes, local
+// pipe endpoints are interrupted and closed so a stubborn surviving descendant
+// holding stdout/stderr open cannot hang callers past the deadline.
+func (p *HardenedPythonProcess) Terminate() error {
+	if p == nil {
+		return nil
 	}
-	p.termMu.Lock()
-	defer p.termMu.Unlock()
-	if p.isReaped() {
-		return
+	p.mu.Lock()
+	switch p.state {
+	case procReaping, procTerminated:
+		err := p.termErr
+		p.mu.Unlock()
+		return err
+	case procTerminating:
+		ch := p.termDoneCh
+		p.mu.Unlock()
+		<-ch
+		p.mu.Lock()
+		err := p.termErr
+		p.mu.Unlock()
+		return err
 	}
+	p.state = procTerminating
+	ch := make(chan struct{})
+	p.termDoneCh = ch
+	p.mu.Unlock()
+
+	var errs []error
 	termCtx, termCancel := context.WithTimeout(context.Background(), p.termTimeout)
-	_ = p.terminateTree(termCtx, p.pid, p.grace)
+	if p.treeHandle != nil {
+		if err := p.treeHandle.Terminate(termCtx); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if IsSafeKillPID(p.pid) && p.terminateTree != nil {
+		if err := p.terminateTree(termCtx, p.pid, p.grace); err != nil {
+			// When a Windows Job Object already terminated the tree cleanly,
+			// taskkill may report "not found"; surface errors when no Job Object
+			// succeeded or when Job Object termination itself failed.
+			if p.treeHandle == nil || len(errs) > 0 {
+				errs = append(errs, err)
+			}
+		}
+	}
 	termCancel()
+
+	termErr := errors.Join(errs...)
+	// If tree termination returned an error while the direct child is still alive,
+	// ensure the direct child is killed while p.pid is still pinned (before procReaping)
+	// so cmd.Wait() cannot hang indefinitely, while still surfacing termErr.
+	if termErr != nil && p.cmd != nil && p.cmd.Process != nil && IsSafeKillPID(p.pid) {
+		_ = p.cmd.Process.Kill()
+	}
+
+	// Bounded local pipe-close fallback so a stubborn descendant holding inherited
+	// stdout/stderr FDs can never block readers past termination.
+	p.closePipesOnTermination()
+
+	p.mu.Lock()
+	p.termErr = termErr
+	p.state = procTerminated
+	close(ch)
+	p.mu.Unlock()
+	return termErr
 }
 
 // Wait reaps the Python subprocess and joins the cancellation watcher goroutine.
 // Callers must finish reading from Stdout/Stderr pipes before calling Wait.
 func (p *HardenedPythonProcess) Wait() error {
 	p.waitOnce.Do(func() {
-		p.waitErr = p.cmd.Wait()
-		p.reapMu.Lock()
-		p.reaped = true
-		p.reapMu.Unlock()
+		// When neither stdout nor stderr was captured by the caller, wait for either
+		// the internal exit sentinel (child + descendants closed stderr) or context
+		// cancellation so p.pid stays pinned during any concurrent Terminate().
+		if p.exitSentinelDone != nil {
+			select {
+			case <-p.exitSentinelDone:
+			case <-p.ctxDone:
+				_ = p.Terminate()
+				<-p.exitSentinelDone
+			}
+		}
+
+		// If the child closed its pipes early and is still running without termination,
+		// wait for it to exit (or for ctx cancellation to trigger Terminate()) BEFORE
+		// entering procReaping so Terminate() can still kill it with p.pid pinned.
+		p.waitForExitWhilePinned()
+
+		// Synchronize with any in-flight Terminate() so cmd.Wait() NEVER reaps p.pid
+		// while Terminate() is still signalling the process tree.
+		p.mu.Lock()
+		for p.state == procTerminating {
+			ch := p.termDoneCh
+			p.mu.Unlock()
+			<-ch
+			p.mu.Lock()
+		}
+		p.state = procReaping
+		p.mu.Unlock()
+
+		// Stop the context watcher goroutine and wait for it to exit before reaping.
 		p.watchStopOnce.Do(func() {
 			close(p.watchStopCh)
 		})
 		<-p.watchDoneCh
+
+		p.waitErr = p.cmd.Wait()
+		if p.stdinDone != nil {
+			interruptAndCloseWritePipe(p.internalStdin)
+			<-p.stdinDone
+		}
+		if p.treeHandle != nil {
+			_ = p.treeHandle.Close()
+		}
 	})
 	return p.waitErr
 }
 
+func (p *HardenedPythonProcess) waitForExitWhilePinned() {
+	if !IsSafeKillPID(p.pid) {
+		return
+	}
+	for {
+		p.mu.Lock()
+		st := p.state
+		p.mu.Unlock()
+		if st != procRunning {
+			return
+		}
+		if !runner.IsDirectChildRunning(p.pid) {
+			return
+		}
+		timer := time.NewTimer(directChildPollInterval)
+		select {
+		case <-p.ctxDone:
+			timer.Stop()
+			_ = p.Terminate()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
 // StartHardenedPython starts a Python subprocess using the shared hardened launch
 // path: PlatformCommand translation, GFC_* environment scrubbing + Python bin PATH
-// prepending, OS process-group isolation, and bounded process-tree termination on
-// context cancellation or timeout.
+// prepending, OS process-group isolation (and Windows Job Object attachment when
+// supported), and bounded process-tree termination on context cancellation or timeout.
 func StartHardenedPython(ctx context.Context, opts PythonLaunchOptions) (*HardenedPythonProcess, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -176,19 +347,27 @@ func StartHardenedPython(ctx context.Context, opts PythonLaunchOptions) (*Harden
 	runner.ConfigureProcessGroup(cmd, false)
 
 	var (
-		stdinPipe  io.WriteCloser
-		stdoutPipe io.ReadCloser
-		stderrPipe io.ReadCloser
+		stdinPipe        io.WriteCloser
+		internalStdin    io.WriteCloser
+		stdoutPipe       io.ReadCloser
+		stderrPipe       io.ReadCloser
+		exitSentinelPipe io.ReadCloser
 	)
 	closePipes := func() {
 		if stdinPipe != nil {
 			_ = stdinPipe.Close()
+		}
+		if internalStdin != nil {
+			_ = internalStdin.Close()
 		}
 		if stdoutPipe != nil {
 			_ = stdoutPipe.Close()
 		}
 		if stderrPipe != nil {
 			_ = stderrPipe.Close()
+		}
+		if exitSentinelPipe != nil {
+			_ = exitSentinelPipe.Close()
 		}
 	}
 
@@ -198,7 +377,10 @@ func StartHardenedPython(ctx context.Context, opts PythonLaunchOptions) (*Harden
 			return nil, fmt.Errorf("create python stdin pipe: %w", err)
 		}
 	} else if len(opts.Stdin) > 0 {
-		cmd.Stdin = bytes.NewReader(opts.Stdin)
+		internalStdin, err = cmd.StdinPipe()
+		if err != nil {
+			return nil, fmt.Errorf("create python stdin pipe: %w", err)
+		}
 	}
 
 	if opts.CaptureStdout {
@@ -214,6 +396,14 @@ func StartHardenedPython(ctx context.Context, opts PythonLaunchOptions) (*Harden
 		if err != nil {
 			closePipes()
 			return nil, fmt.Errorf("create python stderr pipe: %w", err)
+		}
+	} else if !opts.CaptureStdout {
+		// Open an internal exit-sentinel pipe so Wait() can detect child exit
+		// without calling cmd.Wait() early and unpinning p.pid during Terminate().
+		exitSentinelPipe, err = cmd.StderrPipe()
+		if err != nil {
+			closePipes()
+			return nil, fmt.Errorf("create python exit sentinel pipe: %w", err)
 		}
 	}
 
@@ -231,6 +421,28 @@ func StartHardenedPython(ctx context.Context, opts PythonLaunchOptions) (*Harden
 	if cmd.Process != nil {
 		pid = cmd.Process.Pid
 	}
+	treeHandle := runner.AttachProcessTree(pid)
+
+	var stdinDone chan struct{}
+	if internalStdin != nil {
+		stdinBytes := append([]byte(nil), opts.Stdin...)
+		stdinDone = make(chan struct{})
+		go func(dst io.WriteCloser, data []byte, done chan struct{}) {
+			defer close(done)
+			_, _ = io.Copy(dst, bytes.NewReader(data))
+			_ = dst.Close()
+		}(internalStdin, stdinBytes, stdinDone)
+	}
+
+	var exitSentinelDone chan struct{}
+	if exitSentinelPipe != nil {
+		exitSentinelDone = make(chan struct{})
+		go func(src io.ReadCloser, done chan struct{}) {
+			defer close(done)
+			_, _ = io.Copy(io.Discard, src)
+		}(exitSentinelPipe, exitSentinelDone)
+	}
+
 	grace := opts.TerminationGrace
 	if grace <= 0 {
 		grace = defaultPythonTerminationGrace
@@ -245,16 +457,22 @@ func StartHardenedPython(ctx context.Context, opts PythonLaunchOptions) (*Harden
 	}
 
 	proc := &HardenedPythonProcess{
-		cmd:           cmd,
-		pid:           pid,
-		stdin:         stdinPipe,
-		stdout:        stdoutPipe,
-		stderr:        stderrPipe,
-		grace:         grace,
-		termTimeout:   termTimeout,
-		terminateTree: termFn,
-		watchStopCh:   make(chan struct{}),
-		watchDoneCh:   make(chan struct{}),
+		cmd:              cmd,
+		pid:              pid,
+		ctxDone:          ctx.Done(),
+		stdin:            stdinPipe,
+		internalStdin:    internalStdin,
+		stdinDone:        stdinDone,
+		stdout:           stdoutPipe,
+		stderr:           stderrPipe,
+		exitSentinel:     exitSentinelPipe,
+		exitSentinelDone: exitSentinelDone,
+		treeHandle:       treeHandle,
+		grace:            grace,
+		termTimeout:      termTimeout,
+		terminateTree:    termFn,
+		watchStopCh:      make(chan struct{}),
+		watchDoneCh:      make(chan struct{}),
 	}
 
 	go func() {
@@ -266,7 +484,7 @@ func StartHardenedPython(ctx context.Context, opts PythonLaunchOptions) (*Harden
 				return
 			default:
 			}
-			proc.Terminate()
+			_ = proc.Terminate()
 		case <-proc.watchStopCh:
 		}
 	}()
@@ -288,12 +506,14 @@ type PythonRunOptions struct {
 	TerminateTree      func(ctx context.Context, pid int, grace time.Duration) error
 }
 
-// PythonRunResult captures the bounded output and exit status of RunHardenedPython.
+// PythonRunResult captures the bounded output, termination errors, and exit status
+// of RunHardenedPython.
 type PythonRunResult struct {
 	Stdout          []byte
 	Stderr          []byte
 	StdoutTruncated bool
 	StdoutErr       error
+	TerminateErr    error
 	WaitErr         error
 }
 
@@ -316,7 +536,7 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 
 // RunHardenedPython runs a Python subprocess through StartHardenedPython, collects
 // bounded stdout/stderr, terminates the full process tree on cancel/timeout or
-// oversized stdout, and reaps the child before returning.
+// oversized stdout, surfaces termination failures, and reaps the child before returning.
 func RunHardenedPython(ctx context.Context, opts PythonRunOptions) (*PythonRunResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -364,7 +584,10 @@ func RunHardenedPython(ctx context.Context, opts PythonRunOptions) (*PythonRunRe
 			res.StdoutTruncated = true
 			res.Stdout = stdoutBuf[:opts.MaxStdoutBytes]
 			innerCancel()
-			_ = proc.Stdout().Close()
+			// Complete synchronous process-tree termination BEFORE Wait() can reap
+			// the direct child so an overflowing helper that exits immediately after
+			// spawning a descendant cannot orphan that descendant.
+			_ = proc.Terminate()
 		} else {
 			res.Stdout = stdoutBuf
 			res.StdoutErr = outErr
@@ -377,5 +600,6 @@ func RunHardenedPython(ctx context.Context, opts PythonRunOptions) (*PythonRunRe
 	}
 
 	res.WaitErr = proc.Wait()
+	res.TerminateErr = proc.TerminateErr()
 	return &res, nil
 }

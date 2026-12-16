@@ -29,12 +29,14 @@ func TestIsSafeKillPIDBounds(t *testing.T) {
 		{12345, true},
 		{0x7fffffff, true},
 	}
-	if int64(math.MaxInt) > int64(math.MaxInt32) {
+	if maxInt64 := int64(math.MaxInt); maxInt64 > int64(math.MaxInt32) {
+		overflowPID64 := int64(math.MaxInt32) + 1
+		overflowPID := int(overflowPID64)
 		cases = append(cases,
 			struct {
 				pid  int
 				want bool
-			}{int(int64(math.MaxInt32) + 1), false},
+			}{overflowPID, false},
 			struct {
 				pid  int
 				want bool
@@ -50,8 +52,9 @@ func TestIsSafeKillPIDBounds(t *testing.T) {
 	// Verify HardenedPythonProcess.Terminate enforces IsSafeKillPID before invoking terminateTree.
 	var called atomic.Int32
 	invalidPIDs := []int{-1, 0, 1}
-	if int64(math.MaxInt) > int64(math.MaxInt32) {
-		invalidPIDs = append(invalidPIDs, int(int64(math.MaxInt32)+1))
+	if maxInt64 := int64(math.MaxInt); maxInt64 > int64(math.MaxInt32) {
+		overflowPID64 := int64(math.MaxInt32) + 1
+		invalidPIDs = append(invalidPIDs, int(overflowPID64))
 	}
 	for _, badPID := range invalidPIDs {
 		p := &HardenedPythonProcess{
@@ -63,7 +66,7 @@ func TestIsSafeKillPIDBounds(t *testing.T) {
 				return nil
 			},
 		}
-		p.Terminate()
+		_ = p.Terminate()
 	}
 	if called.Load() != 0 {
 		t.Fatalf("Terminate invoked terminateTree %d times for invalid PIDs", called.Load())
@@ -124,8 +127,22 @@ sys.stdout.write(json.dumps({"leaked": leaked, "path": os.environ.get("PATH", ""
 		t.Fatalf("expected %q prepended to PATH, got %q", wantBinDir, obs.Path)
 	}
 
-	// 2. Explicit custom Env must still scrub GFC_*.
-	customEnv := append(os.Environ(), "GFC_EXTRA=must-strip", "WGSE_KEEP=ok")
+	// 2. Explicit custom Env must still scrub GFC_* and promote wantBinDir from
+	// later in PATH to index 0 without duplicating it.
+	sep := string(os.PathListSeparator)
+	otherDir := t.TempDir()
+	customEnv := make([]string, 0, len(os.Environ())+3)
+	for _, kv := range os.Environ() {
+		if k, _, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "PATH") {
+			continue
+		}
+		customEnv = append(customEnv, kv)
+	}
+	customEnv = append(customEnv,
+		"PATH="+otherDir+sep+wantBinDir+sep+"/usr/bin",
+		"GFC_EXTRA=must-strip",
+		"WGSE_KEEP=ok",
+	)
 	res2, err := RunHardenedPython(context.Background(), PythonRunOptions{
 		Executable:     pyExec,
 		Args:           []string{"-c", script},
@@ -144,6 +161,19 @@ sys.stdout.write(json.dumps({"leaked": leaked, "path": os.environ.get("PATH", ""
 	}
 	if obs.Keep != "ok" {
 		t.Fatalf("expected WGSE_KEEP=ok preserved, got %q", obs.Keep)
+	}
+	parts2 := filepath.SplitList(obs.Path)
+	if len(parts2) == 0 || filepath.Clean(parts2[0]) != filepath.Clean(wantBinDir) {
+		t.Fatalf("expected %q promoted to front of PATH, got %q", wantBinDir, obs.Path)
+	}
+	binCount := 0
+	for _, entry := range parts2 {
+		if filepath.Clean(entry) == filepath.Clean(wantBinDir) {
+			binCount++
+		}
+	}
+	if binCount != 1 {
+		t.Fatalf("expected %q exactly once in PATH after promotion, found %d in %q", wantBinDir, binCount, obs.Path)
 	}
 }
 

@@ -1,0 +1,271 @@
+//go:build !windows
+
+package jobs
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
+)
+
+func waitForDescendantPID(t *testing.T, path string, timeout time.Duration) int {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		raw, err := os.ReadFile(path)
+		if err == nil && len(raw) > 0 {
+			var info struct {
+				DescendantPID int `json:"descendant_pid"`
+			}
+			if json.Unmarshal(raw, &info) == nil && info.DescendantPID > 1 {
+				t.Cleanup(func() {
+					_ = runner.SafeKillPID(info.DescendantPID, syscall.SIGKILL)
+				})
+				return info.DescendantPID
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for descendant PID in %s", path)
+	return 0
+}
+
+func waitForUnixPIDDead(pid int, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		err := runner.SafeKillPID(pid, 0)
+		if err != nil && !errors.Is(err, syscall.EPERM) {
+			return true
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	err := runner.SafeKillPID(pid, 0)
+	return err != nil && !errors.Is(err, syscall.EPERM)
+}
+
+func TestRunHardenedPythonParentExitsEarlyDescendantHoldsPipes(t *testing.T) {
+	realPy, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not found")
+	}
+
+	infoPath := filepath.Join(t.TempDir(), "early-exit.json")
+	t.Setenv("WGSE_TEST_DESC_INFO", infoPath)
+
+	// Direct parent spawns a descendant that inherits stdout & stderr for 30s,
+	// writes the descendant PID, and EXITS IMMEDIATELY (well before the 350ms deadline).
+	script := `import json, os, subprocess, sys
+gc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+tmp = os.environ["WGSE_TEST_DESC_INFO"] + ".tmp"
+with open(tmp, "w", encoding="utf-8") as fh:
+    json.dump({"descendant_pid": gc.pid}, fh)
+os.replace(tmp, os.environ["WGSE_TEST_DESC_INFO"])
+os._exit(0)
+`
+	ctx, cancel := context.WithTimeout(context.Background(), 350*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	res, err := RunHardenedPython(ctx, PythonRunOptions{
+		Executable:     realPy,
+		Args:           []string{"-c", script},
+		MaxStdoutBytes: 4096,
+		MaxStderrBytes: 4096,
+	})
+	if err != nil {
+		t.Fatalf("RunHardenedPython start error: %v", err)
+	}
+	elapsed := time.Since(start)
+	if elapsed > 5*time.Second {
+		t.Fatalf("RunHardenedPython hung past deadline when parent exited early: %v", elapsed)
+	}
+	if res.TerminateErr != nil {
+		t.Fatalf("unexpected TerminateErr: %v", res.TerminateErr)
+	}
+
+	descPID := waitForDescendantPID(t, infoPath, 2*time.Second)
+	if !waitForUnixPIDDead(descPID, 2*time.Second) {
+		t.Fatalf("descendant pid %d survived deadline teardown after parent exited early", descPID)
+	}
+}
+
+func TestRunHardenedPythonPipeCloseFallbackSurfacesTerminateErr(t *testing.T) {
+	realPy, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not found")
+	}
+
+	infoPath := filepath.Join(t.TempDir(), "fallback-err.json")
+	t.Setenv("WGSE_TEST_DESC_INFO", infoPath)
+
+	// Direct parent exits immediately while a descendant keeps BOTH stdout and stderr open.
+	// Simulated TerminateTree returns an error without killing the descendant; the local
+	// pipe-close fallback MUST unblock RunHardenedPython promptly AND surface TerminateErr.
+	script := `import json, os, subprocess, sys
+gc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+tmp = os.environ["WGSE_TEST_DESC_INFO"] + ".tmp"
+with open(tmp, "w", encoding="utf-8") as fh:
+    json.dump({"descendant_pid": gc.pid}, fh)
+os.replace(tmp, os.environ["WGSE_TEST_DESC_INFO"])
+os._exit(0)
+`
+	wantErr := errors.New("simulated tree termination failure")
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	res, err := RunHardenedPython(ctx, PythonRunOptions{
+		Executable:     realPy,
+		Args:           []string{"-c", script},
+		MaxStdoutBytes: 4096,
+		MaxStderrBytes: 4096,
+		TerminateTree: func(_ context.Context, _ int, _ time.Duration) error {
+			return wantErr
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunHardenedPython start error: %v", err)
+	}
+	// Ensure t.Cleanup reaps the simulated survivor.
+	_ = waitForDescendantPID(t, infoPath, 2*time.Second)
+
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("bounded local pipe-close fallback failed to unblock RunHardenedPython promptly: %v", elapsed)
+	}
+	if !errors.Is(res.TerminateErr, wantErr) {
+		t.Fatalf("expected TerminateErr wrapping %v, got %v", wantErr, res.TerminateErr)
+	}
+}
+
+func TestRunHardenedPythonOversizedStdoutTerminatesDescendantOfImmediateExitParent(t *testing.T) {
+	realPy, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not found")
+	}
+
+	infoPath := filepath.Join(t.TempDir(), "oversized-desc.json")
+	t.Setenv("WGSE_TEST_DESC_INFO", infoPath)
+
+	// Overflowing helper spawns a descendant whose stdio is redirected to /dev/null
+	// (so stdout/stderr close immediately when parent exits), writes > MaxStdoutBytes,
+	// and exits IMMEDIATELY. Synchronous tree termination MUST run BEFORE Wait() reaps
+	// the parent so the descendant is never orphaned.
+	script := `import json, os, subprocess, sys
+gc = subprocess.Popen(
+    [sys.executable, "-c", "import time; time.sleep(30)"],
+    stdin=subprocess.DEVNULL,
+    stdout=subprocess.DEVNULL,
+    stderr=subprocess.DEVNULL,
+)
+tmp = os.environ["WGSE_TEST_DESC_INFO"] + ".tmp"
+with open(tmp, "w", encoding="utf-8") as fh:
+    json.dump({"descendant_pid": gc.pid}, fh)
+os.replace(tmp, os.environ["WGSE_TEST_DESC_INFO"])
+sys.stdout.write("X" * 8192)
+sys.stdout.flush()
+os._exit(0)
+`
+	res, err := RunHardenedPython(context.Background(), PythonRunOptions{
+		Executable:     realPy,
+		Args:           []string{"-c", script},
+		MaxStdoutBytes: 256,
+		MaxStderrBytes: 1024,
+	})
+	if err != nil {
+		t.Fatalf("RunHardenedPython start error: %v", err)
+	}
+	if !res.StdoutTruncated {
+		t.Fatalf("expected StdoutTruncated=true")
+	}
+	if res.TerminateErr != nil {
+		t.Fatalf("unexpected TerminateErr: %v", res.TerminateErr)
+	}
+
+	descPID := waitForDescendantPID(t, infoPath, 2*time.Second)
+	if !waitForUnixPIDDead(descPID, 2*time.Second) {
+		t.Fatalf("descendant pid %d survived oversized-stdout synchronous tree termination", descPID)
+	}
+}
+
+func TestHardenedPythonTerminateNeverSignalsAfterWait(t *testing.T) {
+	realPy, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not found")
+	}
+
+	// Stress-test concurrent Wait() vs ctx cancellation / Terminate() to verify
+	// TerminateTree is NEVER called once Wait() has finished reaping the PID.
+	for i := 0; i < 15; i++ {
+		var (
+			reaped         atomic.Bool
+			signaledAfter  atomic.Bool
+			termActiveMu   sync.Mutex
+			termInProgress bool
+		)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		proc, err := StartHardenedPython(ctx, PythonLaunchOptions{
+			Executable:    realPy,
+			Args:          []string{"-c", "import sys; sys.stdout.write('ok\\n'); sys.stdout.flush()"},
+			CaptureStdout: true,
+			TerminateTree: func(termCtx context.Context, pid int, grace time.Duration) error {
+				if reaped.Load() {
+					signaledAfter.Store(true)
+				}
+				termActiveMu.Lock()
+				termInProgress = true
+				termActiveMu.Unlock()
+				defer func() {
+					termActiveMu.Lock()
+					termInProgress = false
+					termActiveMu.Unlock()
+				}()
+				return runner.TerminateProcessTree(termCtx, pid, grace)
+			},
+		})
+		if err != nil {
+			cancel()
+			t.Fatalf("iter %d StartHardenedPython: %v", i, err)
+		}
+
+		// Read stdout, then race cancel() directly against Wait().
+		buf := make([]byte, 32)
+		_, _ = proc.Stdout().Read(buf)
+
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cancel()
+			_ = proc.Terminate()
+		}()
+		_ = proc.Wait()
+		reaped.Store(true)
+		termActiveMu.Lock()
+		stillTerminating := termInProgress
+		termActiveMu.Unlock()
+		if stillTerminating {
+			t.Fatalf("iter %d: Wait() returned while TerminateTree was still active", i)
+		}
+		wg.Wait()
+		// A late Terminate() call after Wait() must also be a complete no-op.
+		_ = proc.Terminate()
+		if signaledAfter.Load() {
+			t.Fatalf("iter %d: TerminateTree was invoked after Wait() reaped the process", i)
+		}
+		if !strings.HasPrefix(string(buf), "ok") && ctx.Err() == nil {
+			t.Fatalf("iter %d: unexpected stdout %q", i, string(buf))
+		}
+	}
+}

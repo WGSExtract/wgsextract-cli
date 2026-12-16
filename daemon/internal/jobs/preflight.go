@@ -2237,6 +2237,13 @@ func (e *PythonPreflightEvaluator) invokeAnyWithOptions(ctx context.Context, req
 	if res.StdoutErr != nil {
 		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Could not read preflight response."}
 	}
+	if res.TerminateErr != nil {
+		return nil, &RequestError{
+			Status:  http.StatusServiceUnavailable,
+			Code:    "preflight_unavailable",
+			Message: "Python preflight failed to terminate cleanly.",
+		}
+	}
 
 	stdoutBuf := res.Stdout
 	stderrBuf := res.Stderr
@@ -2335,8 +2342,6 @@ func pythonBridgeEnvWithDir(custom []string, executable, launchDir string) []str
 		}
 	}
 
-	existingEntries := filepath.SplitList(existingVal)
-	seen := make(map[string]struct{}, len(existingEntries)+len(dirs))
 	normKey := func(p string) string {
 		cleaned := filepath.Clean(p)
 		if runtime.GOOS == "windows" {
@@ -2344,30 +2349,30 @@ func pythonBridgeEnvWithDir(custom []string, executable, launchDir string) []str
 		}
 		return cleaned
 	}
-	for _, entry := range existingEntries {
-		if entry != "" {
-			seen[normKey(entry)] = struct{}{}
-		}
-	}
 
-	var prepend []string
+	existingEntries := filepath.SplitList(existingVal)
+	dirSet := make(map[string]struct{}, len(dirs))
+	rebuilt := make([]string, 0, len(dirs)+len(existingEntries))
 	for _, dir := range dirs {
 		k := normKey(dir)
-		if _, dup := seen[k]; dup {
+		if _, dup := dirSet[k]; dup {
 			continue
 		}
-		seen[k] = struct{}{}
-		prepend = append(prepend, dir)
+		dirSet[k] = struct{}{}
+		rebuilt = append(rebuilt, dir)
 	}
-	if len(prepend) == 0 {
-		return out
+	for _, entry := range existingEntries {
+		if entry == "" {
+			continue
+		}
+		if _, promoted := dirSet[normKey(entry)]; promoted {
+			continue
+		}
+		rebuilt = append(rebuilt, entry)
 	}
 
 	sep := string(os.PathListSeparator)
-	newVal := strings.Join(prepend, sep)
-	if existingVal != "" {
-		newVal = newVal + sep + existingVal
-	}
+	newVal := strings.Join(rebuilt, sep)
 	if pathIdx >= 0 {
 		out[pathIdx] = pathKey + "=" + newVal
 	} else {

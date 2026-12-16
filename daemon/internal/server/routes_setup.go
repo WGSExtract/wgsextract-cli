@@ -164,8 +164,21 @@ func (s *Server) probePythonImportsWgsextract(ctx context.Context, pyPath string
 	if startErr != nil {
 		runErr = startErr
 	} else if res != nil {
-		runErr = res.WaitErr
+		if res.WaitErr != nil {
+			runErr = res.WaitErr
+		} else if res.TerminateErr != nil {
+			runErr = res.TerminateErr
+		}
 	}
+
+	// Never cache client cancellation or probe timeout as either a positive or
+	// negative result (a timed-out probe that traps SIGTERM and exits 0 must not
+	// be cached as healthy).
+	if ctx.Err() != nil || probeCtx.Err() != nil ||
+		errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) {
+		return false
+	}
+
 	if runErr == nil {
 		s.cliRuntimeProbeMu.Lock()
 		s.cliRuntimeProbePath = pyPath
@@ -174,12 +187,6 @@ func (s *Server) probePythonImportsWgsextract(ctx context.Context, pyPath string
 		s.cliRuntimeProbeAt = time.Now()
 		s.cliRuntimeProbeMu.Unlock()
 		return true
-	}
-
-	// Never cache client cancellation or probe timeout as a permanent failure.
-	if ctx.Err() != nil || probeCtx.Err() != nil ||
-		errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) {
-		return false
 	}
 
 	s.cliRuntimeProbeMu.Lock()

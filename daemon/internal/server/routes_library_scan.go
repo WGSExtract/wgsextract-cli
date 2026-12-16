@@ -433,7 +433,7 @@ func (cs *comparisonSlot) RunWithRuntime(ctx context.Context, pyExec string, env
 	if errors.Is(runCtx.Err(), context.Canceled) {
 		return interruptedSuggestion("cancelled"), nil
 	}
-	if startErr != nil || res == nil || res.WaitErr != nil || res.StdoutTruncated {
+	if startErr != nil || res == nil || res.WaitErr != nil || res.TerminateErr != nil || res.StdoutTruncated {
 		return nil, &auth.HTTPError{Status: http.StatusServiceUnavailable, Code: "comparison_unavailable", Message: "The comparison did not finish."}
 	}
 	return validateSuggestReport(res.Stdout)
@@ -783,6 +783,12 @@ func runDeepScanSubprocessWithRuntime(
 	ctx, cancel := context.WithCancel(parentCtx)
 	defer cancel()
 
+	encoded, merr := json.Marshal(scanReq)
+	if merr != nil {
+		return nil, nil, false, map[string]string{"code": "internal", "message": "Could not encode scan request."}
+	}
+	encoded = append(encoded, '\n')
+
 	proc, err := jobs.StartHardenedPython(ctx, jobs.PythonLaunchOptions{
 		Executable:    pyExec,
 		Args:          []string{"-m", jobs.PlanHelperModule, "--stream-scan"},
@@ -800,49 +806,66 @@ func runDeepScanSubprocessWithRuntime(
 	stdin := proc.Stdin()
 	stdout := proc.Stdout()
 
-	var stdinMu sync.Mutex
-	stdinClosed := false
-	sendCancel := func() {
-		stdinMu.Lock()
-		if !stdinClosed {
-			_, _ = stdin.Write([]byte("cancel\n"))
+	var (
+		closeStdinOnce  sync.Once
+		cancelReqOnce   sync.Once
+		cancelReqCh     = make(chan struct{})
+		stopStdinCh     = make(chan struct{})
+		stdinWriterDone = make(chan struct{})
+		stopCancelWatch = make(chan struct{})
+		cancelWatchDone = make(chan struct{})
+	)
+	interruptAndCloseStdin := func() {
+		closeStdinOnce.Do(func() {
+			if dl, ok := stdin.(interface{ SetWriteDeadline(time.Time) error }); ok {
+				_ = dl.SetWriteDeadline(time.Now())
+			}
 			_ = stdin.Close()
-			stdinClosed = true
-		}
-		stdinMu.Unlock()
+		})
+	}
+	requestCancelStdin := func() {
+		cancelReqOnce.Do(func() {
+			close(cancelReqCh)
+		})
 	}
 
-	encoded, merr := json.Marshal(scanReq)
-	if merr != nil {
-		sendCancel()
-		cancel()
-		_ = proc.Wait()
-		return nil, nil, false, map[string]string{"code": "internal", "message": "Could not encode scan request."}
-	}
-	encoded = append(encoded, '\n')
-	stdinMu.Lock()
-	_, werr := stdin.Write(encoded)
-	stdinMu.Unlock()
-	if werr != nil {
-		sendCancel()
-		cancel()
-		_ = proc.Wait()
-		return nil, nil, false, map[string]string{"code": "internal", "message": "Could not start the scan."}
-	}
-
-	stopCancelWatch := make(chan struct{})
-	cancelWatchDone := make(chan struct{})
+	// Arm the cancelCh watcher and its 3-second fallback timer BEFORE writing the
+	// request to stdin so a helper that stops reading a full stdin pipe can never
+	// block cancellation or teardown.
 	go func() {
 		defer close(cancelWatchDone)
 		select {
 		case <-cancelCh:
-			sendCancel()
+			requestCancelStdin()
+			timer := time.NewTimer(3 * time.Second)
+			defer timer.Stop()
 			select {
 			case <-stopCancelWatch:
-			case <-time.After(3 * time.Second):
+			case <-ctx.Done():
+				interruptAndCloseStdin()
+			case <-timer.C:
 				cancel()
+				interruptAndCloseStdin()
 			}
+		case <-ctx.Done():
+			interruptAndCloseStdin()
 		case <-stopCancelWatch:
+		}
+	}()
+
+	// Write the scan request asynchronously so large requests (> OS pipe buffer)
+	// can never block cancelCh handling or stdout progress reading.
+	go func() {
+		defer close(stdinWriterDone)
+		defer interruptAndCloseStdin()
+		if _, werr := stdin.Write(encoded); werr != nil {
+			return
+		}
+		select {
+		case <-cancelReqCh:
+			_, _ = stdin.Write([]byte("cancel\n"))
+		case <-stopStdinCh:
+		case <-ctx.Done():
 		}
 	}()
 
@@ -947,19 +970,18 @@ func runDeepScanSubprocessWithRuntime(
 
 	scanErr := scanner.Err()
 	if scanErr != nil || !gotTerminal {
-		// Unblock and terminate child immediately on framing/oversized-line errors so
-		// cmd.Wait() can never hang with the child blocked writing to stdout.
-		sendCancel()
+		// Unblock and terminate child tree synchronously on framing/oversized-line
+		// errors so Wait() cannot reap early or hang with the child blocked on stdout.
+		requestCancelStdin()
 		cancel()
+		interruptAndCloseStdin()
+		_ = proc.Terminate()
 		_ = stdout.Close()
 	}
 
-	stdinMu.Lock()
-	if !stdinClosed {
-		_ = stdin.Close()
-		stdinClosed = true
-	}
-	stdinMu.Unlock()
+	close(stopStdinCh)
+	interruptAndCloseStdin()
+	<-stdinWriterDone
 	_ = proc.Wait()
 	close(stopCancelWatch)
 	<-cancelWatchDone

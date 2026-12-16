@@ -54,3 +54,19 @@ func listProcesses() ([]procEntry, bool) {
 	}
 	return out, true
 }
+
+func isDirectChildRunning(pid int) bool {
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return false
+	}
+	idx := bytes.LastIndexByte(raw, ')')
+	if idx < 0 || idx+2 >= len(raw) {
+		return false
+	}
+	fields := strings.Fields(string(raw[idx+2:]))
+	if len(fields) < 1 {
+		return false
+	}
+	return fields[0] != "Z" && fields[0] != "X"
+}

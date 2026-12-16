@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -279,5 +280,117 @@ time.sleep(30)
 	}
 	if !waitForPIDGoneUnix(info.GrandchildPID, 2*time.Second) {
 		t.Fatalf("probe grandchild pid %d still alive after timeout", info.GrandchildPID)
+	}
+}
+
+func TestDeepScanSubprocessCancelChWithFullStdinPipeDoesNotBlock(t *testing.T) {
+	pyExec, _ := isolatedPythonExecutable(t)
+	infoPath := filepath.Join(t.TempDir(), "full-stdin-tree.json")
+	t.Setenv("WGSE_TEST_TREE_INFO", infoPath)
+
+	// Helper intentionally NEVER reads stdin (leaving the >256 KiB request blocked
+	// on a full OS pipe buffer), spawns a grandchild holding stdout open, and sleeps.
+	planHelperScript := `import json, os, subprocess, sys, time
+gc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+info = {
+    "child_pid": os.getpid(),
+    "child_pgid": os.getpgrp(),
+    "grandchild_pid": gc.pid,
+}
+tmp = os.environ["WGSE_TEST_TREE_INFO"] + ".tmp"
+with open(tmp, "w", encoding="utf-8") as fh:
+    json.dump(info, fh)
+os.replace(tmp, os.environ["WGSE_TEST_TREE_INFO"])
+time.sleep(30)
+`
+	modRoot := setupMockScanModules(t, "", planHelperScript)
+	t.Setenv("PYTHONPATH", modRoot)
+
+	// Build a scan request larger than the OS pipe buffer (256 KiB > 64 KiB Linux / 16 KiB macOS).
+	oversizedReq := jobs.LibraryScanRequest{
+		Path: strings.Repeat("a", 256*1024),
+	}
+	cancelCh := make(chan struct{})
+
+	type scanRes struct {
+		cancelled bool
+		err       map[string]string
+	}
+	doneCh := make(chan scanRes, 1)
+	go func() {
+		_, _, cancelled, errPayload := runDeepScanSubprocess(
+			context.Background(), pyExec, oversizedReq, cancelCh, nil,
+		)
+		doneCh <- scanRes{cancelled: cancelled, err: errPayload}
+	}()
+
+	info := waitForSpawnedTreeInfo(t, infoPath, 5*time.Second)
+
+	// Close the real cancelCh while stdin.Write is blocked on the full pipe buffer.
+	// The pre-armed cancelCh watcher + 3s fallback timer must still tear down the
+	// entire process tree cleanly instead of deadlocking.
+	close(cancelCh)
+
+	select {
+	case res := <-doneCh:
+		if !res.cancelled {
+			t.Fatalf("expected cancelled=true after cancelCh teardown, got cancelled=%v err=%v", res.cancelled, res.err)
+		}
+	case <-time.After(7 * time.Second):
+		t.Fatalf("runDeepScanSubprocess deadlocked on full stdin pipe after cancelCh closed")
+	}
+
+	if !waitForPIDGoneUnix(info.ChildPID, 2*time.Second) {
+		t.Fatalf("child pid %d still alive after cancelCh teardown on full stdin pipe", info.ChildPID)
+	}
+	if !waitForPIDGoneUnix(info.GrandchildPID, 2*time.Second) {
+		t.Fatalf("grandchild pid %d still alive after cancelCh teardown on full stdin pipe", info.GrandchildPID)
+	}
+}
+
+func TestProbePythonImportsTimedOutSigtermExitZeroNotCachedPositive(t *testing.T) {
+	realPy, _ := isolatedPythonExecutable(t)
+	readyPath := filepath.Join(t.TempDir(), "sigterm-ready")
+	t.Setenv("WGSE_TEST_SIGTERM_READY", readyPath)
+
+	tmpDir := t.TempDir()
+	pyScriptPath := filepath.Join(tmpDir, "trap_sigterm_exit0.py")
+	pyScript := `import os, signal, sys, time
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+with open(os.environ["WGSE_TEST_SIGTERM_READY"], "w", encoding="utf-8") as fh:
+    fh.write("ready\n")
+time.sleep(30)
+`
+	if err := os.WriteFile(pyScriptPath, []byte(pyScript), 0o644); err != nil {
+		t.Fatalf("write trap_sigterm_exit0.py: %v", err)
+	}
+	fakePy := filepath.Join(tmpDir, "python")
+	wrapper := fmt.Sprintf("#!/bin/sh\nexec %q %q\n", realPy, pyScriptPath)
+	if err := os.WriteFile(fakePy, []byte(wrapper), 0o755); err != nil {
+		t.Fatalf("write fakePy: %v", err)
+	}
+
+	srv := newBundleAssetTestServer(t, Config{
+		BundleRoot:       t.TempDir(),
+		PythonExecutable: fakePy,
+		ListenPort:       48203,
+	})
+
+	probeCtx, cancel := context.WithTimeout(context.Background(), 350*time.Millisecond)
+	defer cancel()
+
+	// Helper traps SIGTERM and exits 0 after probeCtx expires; MUST return false
+	// and MUST NOT cache a positive probe result.
+	if srv.probePythonImportsWgsextract(probeCtx, fakePy) {
+		t.Fatalf("timed-out import probe that trapped SIGTERM and exited 0 unexpectedly returned true")
+	}
+
+	// Replace fakePy with an unconditional failure WITHOUT invalidating the cache.
+	// If the timed-out probe had been cached as positive, this call would wrongly return true.
+	if err := os.WriteFile(fakePy, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatalf("rewrite fakePy to fail: %v", err)
+	}
+	if srv.probePythonImportsWgsextract(context.Background(), fakePy) {
+		t.Fatalf("timed-out SIGTERM-exit-0 probe was wrongly cached as positive")
 	}
 }

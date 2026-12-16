@@ -48,6 +48,29 @@ const groupPollInterval = 50 * time.Millisecond
 
 const canConfirmTreeByLivenessPlatform = true
 
+// ProcessTreeHandle is a no-op handle on Unix where POSIX process groups
+// (Setpgid: true) and /proc/ps traversal provide tree ownership.
+type ProcessTreeHandle struct{}
+
+// AttachProcessTree returns nil on Unix; process-group ownership is configured
+// before start via ConfigureProcessGroup.
+func AttachProcessTree(_ int) *ProcessTreeHandle { return nil }
+
+// Terminate is a no-op on Unix.
+func (h *ProcessTreeHandle) Terminate(_ context.Context) error { return nil }
+
+// Close is a no-op on Unix.
+func (h *ProcessTreeHandle) Close() error { return nil }
+
+// IsDirectChildRunning reports whether pid is still running (neither exited nor zombie)
+// without reaping it.
+func IsDirectChildRunning(pid int) bool {
+	if pid <= 1 || pid > math.MaxInt32 {
+		return false
+	}
+	return isDirectChildRunning(pid)
+}
+
 // ConfigureProcessGroup puts cmd in its own OS process group so TerminateProcessTree
 // can cleanly signal and kill the worker and every descendant it spawns.
 func ConfigureProcessGroup(cmd *exec.Cmd, showWindow bool) {

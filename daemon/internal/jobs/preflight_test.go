@@ -440,11 +440,23 @@ func TestPythonBridgeEnvPrependsExplicitPythonBinAndScrubsGFC(t *testing.T) {
 	}
 
 	// Already present on PATH must not be duplicated.
-	envDup := pythonBridgeEnv([]string{"PATH=" + binDir + string(os.PathListSeparator) + "/usr/bin"}, pyExe)
+	sep := string(os.PathListSeparator)
+	envDup := pythonBridgeEnv([]string{"PATH=" + binDir + sep + "/usr/bin"}, pyExe)
 	for _, kv := range envDup {
 		if k, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "PATH") {
 			if len(filepath.SplitList(v)) != 2 {
 				t.Fatalf("expected no duplicate PATH entry, got %q", v)
+			}
+		}
+	}
+
+	// Already present later in PATH must be promoted to index 0 without duplication.
+	envLater := pythonBridgeEnv([]string{"PATH=/usr/bin" + sep + binDir + sep + "/bin"}, pyExe)
+	for _, kv := range envLater {
+		if k, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "PATH") {
+			laterParts := filepath.SplitList(v)
+			if len(laterParts) != 3 || filepath.Clean(laterParts[0]) != filepath.Clean(binDir) || laterParts[1] != "/usr/bin" || laterParts[2] != "/bin" {
+				t.Fatalf("expected %q promoted to front without duplication, got %q", binDir, v)
 			}
 		}
 	}
