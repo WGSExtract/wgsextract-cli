@@ -314,6 +314,8 @@ class Job:
             data["origin"] = deepcopy(self.origin)
         if job_deletes_data(self.op, self.params):
             data["destructive"] = True
+        if selector := _recipe_selector(self.op, self.params):
+            data["recipe_selector"] = selector
         if advice := advice_for(self.status, self.error, self.exit_code, self.op):
             data["failure"] = advice
         return data

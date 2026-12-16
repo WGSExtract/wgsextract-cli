@@ -424,8 +424,8 @@ def test_library_examples_aspera_key_allowed_as_read_only_input_outside_destinat
     key_file = key_dir / "aspera.openssh"
     key_file.write_text("PRIVATE KEY", encoding="utf-8")
 
-    # Allow destination folder and only the single key file outside dest.
-    guard = PathGuard([dest, key_file])
+    # Allow destination folder and only the exact key file as a read-only file grant outside dest.
+    guard = PathGuard([dest], files=[key_file])
     op = find("library/examples")
     # aspera_key must NOT be marked writes=True.
     aspera_field = next(f for f in op.fields() if f.name == "aspera_key")
@@ -441,7 +441,8 @@ def test_library_examples_aspera_key_allowed_as_read_only_input_outside_destinat
             "mygenomes_library": str(dest),
         },
         guard,
-        allowed=[dest, key_file],
+        allowed=[str(dest)],
+        allowed_files=[str(key_file)],
         network="full",
         allow_large_download=True,
         rerun=False,

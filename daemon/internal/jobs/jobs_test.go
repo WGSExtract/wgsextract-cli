@@ -1211,6 +1211,38 @@ func TestRecipeSelectorLibraryExamplesModes(t *testing.T) {
 			if got := recipeSelector("library/examples", tc.params); got != tc.want {
 				t.Fatalf("recipeSelector(library/examples, %v) = %q, want %q", tc.params, got, tc.want)
 			}
+			rec := &JobRecord{
+				ID:      "job-" + tc.name,
+				Op:      "library/examples",
+				Kind:    KindJob,
+				Status:  StatusSucceeded,
+				Created: "2026-12-16T00:00:00+00:00",
+				Params:  tc.params,
+			}
+			for _, pair := range []struct {
+				label  string
+				detail JobDetail
+			}{
+				{"desktop", rec.Detail(nil, true)},
+				{"remote", rec.RemoteDetail(nil)},
+			} {
+				raw, err := json.Marshal(pair.detail)
+				if err != nil {
+					t.Fatalf("marshal %s JobDetail: %v", pair.label, err)
+				}
+				var obj map[string]any
+				if err := json.Unmarshal(raw, &obj); err != nil {
+					t.Fatalf("unmarshal %s JobDetail: %v", pair.label, err)
+				}
+				got, exists := obj["recipe_selector"]
+				if tc.want == "" {
+					if exists {
+						t.Fatalf("%s JobDetail unexpectedly included recipe_selector=%v", pair.label, got)
+					}
+				} else if got != tc.want {
+					t.Fatalf("%s JobDetail recipe_selector = %v, want %q", pair.label, got, tc.want)
+				}
+			}
 		})
 	}
 }

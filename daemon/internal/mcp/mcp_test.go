@@ -1120,9 +1120,13 @@ func TestMCPBranchesWaitOnPreparedSubmissionKind(t *testing.T) {
 		if dlResp.Result.IsError {
 			t.Fatalf("expected download call isError=false, got %s", body)
 		}
+		jobID, _ := dlResp.Result.StructuredContent["id"].(string)
+		if jobID == "" {
+			t.Fatalf("expected nonempty job id for async download call, got %s", body)
+		}
 		status, _ := dlResp.Result.StructuredContent["status"].(string)
-		if status == "succeeded" {
-			t.Fatalf("expected download call to return asynchronously while worker is blocked, got %s", body)
+		if status != "queued" && status != "running" {
+			t.Fatalf("expected async download call status in (queued, running) while worker is blocked, got %q (%s)", status, body)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("MCP download call blocked waiting on sub.Kind=job because catalog Kind was query")

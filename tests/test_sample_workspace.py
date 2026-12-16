@@ -637,7 +637,7 @@ def test_library_facts_genome_vcf_only_and_external_bam(tmp_path: Path):
     ext_entry = library / "ExtBam"
     ext_entry.mkdir(parents=True)
     (ext_entry / "genome-config.toml").write_text(
-        f'bam = "{ext_bam.as_posix()}"\n', encoding="utf-8"
+        f'alignment = "{ext_bam.as_posix()}"\n', encoding="utf-8"
     )
 
     cfg = tmp_path / "config.toml"
@@ -653,7 +653,8 @@ def test_library_facts_genome_vcf_only_and_external_bam(tmp_path: Path):
     assert Path(details["path"]).parent.resolve() == vcf_entry.resolve()
 
     # External-BAM entry: `library facts set --genome ExtBam --sex Female` writes
-    # folder-wide override inside the genome folder, never beside the external BAM.
+    # folder-wide override inside the genome folder, never beside the external BAM,
+    # while resolving `alignment` as the entry's effective input file.
     code, out = _cli(
         "--config",
         str(cfg),
@@ -670,6 +671,7 @@ def test_library_facts_genome_vcf_only_and_external_bam(tmp_path: Path):
     details = json.loads(out)["details"]
     assert details["genome_folder"] is True
     assert Path(details["path"]).parent.resolve() == ext_entry.resolve()
+    assert Path(details["file"]).resolve() == ext_bam.resolve()
     assert details["overrides"]["sex"] == "Female"
     assert (ext_entry / WORKSPACE_FILE).is_file()
     assert not (ext_dir / WORKSPACE_FILE).exists()
