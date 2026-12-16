@@ -259,7 +259,7 @@ test("#2751: matchFileJobs rejects path-only and stale active_job succeeded jobs
     },
     {
       id: "job-stale-active-now-succeeded",
-      op: "report",
+      op: "report/make",
       status: "succeeded",
       created: "2026-12-11T08:00:00Z",
       finished: "2026-12-11T08:05:00Z",

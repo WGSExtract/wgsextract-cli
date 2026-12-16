@@ -1,4 +1,4 @@
-"""`info --detailed`: the chromosome table, depth, breadth and sex call made
+"""`inspect --detailed`: the chromosome table, depth, breadth and sex call made
 from an indexed alignment's counts."""
 
 import csv
@@ -17,7 +17,7 @@ from .metrics import (
 )
 from .ncounts import n_lengths_digest
 
-# The detailed chromosome table's CSV columns (`info --detailed --csv`).
+# The detailed chromosome table's CSV columns (`inspect --detailed --csv`).
 CHROMOSOME_CSV_COLUMNS = [
     "Seq Name",
     "Model Len",

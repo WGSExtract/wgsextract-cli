@@ -8,6 +8,7 @@
   import type { JobsStore } from "../jobs/store.svelte.ts";
   import { jobsText as j } from "../jobs/text.ts";
   import { activeLocale, message } from "../locale.ts";
+  import { scrollIntoScrollParent } from "../scroll-into-view.ts";
   import TermLink from "../routes/learn/TermLink.svelte";
   import { isAlignment, personHref } from "../routes/library/model.ts";
   import { text } from "../strings.ts";
@@ -102,7 +103,7 @@
     const target = requested && table?.querySelector<HTMLElement>("[data-requested]");
     if (target) {
       target.focus({ preventScroll: true });
-      target.scrollIntoView({ block: "center", inline: "nearest" });
+      scrollIntoScrollParent(target, { block: "center" });
     }
   });
 </script>

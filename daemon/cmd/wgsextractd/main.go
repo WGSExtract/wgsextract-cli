@@ -300,12 +300,18 @@ func runServe(args []string) error {
 		}
 	}
 
-	shutdownCh := make(chan struct{}, 1)
+	sigCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stopSignals()
+	serveCtx, cancelServe := context.WithCancel(sigCtx)
+	defer cancelServe()
 	triggerShutdown := func() {
-		select {
-		case shutdownCh <- struct{}{}:
-		default:
-		}
+		cancelServe()
+	}
+	if *watchParentStdin {
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			triggerShutdown()
+		}()
 	}
 
 	pm := runner.NewProcessManager(runner.ProcessManagerOptions{})
@@ -504,6 +510,36 @@ func runServe(args []string) error {
 		}
 
 		if *nativeJobs {
+			// Run one-time on-disk command/op migration before NewManager loads resolvedJobsDir.
+			// Skip in --cli-only mode because `wgsextract serve` already runs ensure_migrated()
+			// under the CLI state directory's lock before spawning wgsextractd.
+			// Use nativeAllowed (not jobAllowed) so reference libraries from
+			// ConfiguredDataRootsFromConfig are not passed as migration targets.
+			if !*cliOnly {
+				migOpts := buildStartupMigrationOptions(
+					resolvedJobsDir,
+					*workspaceDir,
+					*appSupportDir,
+					explicitConfig,
+					effectiveCfgPath,
+					effectiveDoc,
+					nativeAllowed,
+					*myGenomesDirFlag,
+					defaultOutdir,
+					*mcpEnabled && !*mcpAllowJobs,
+					pyExec,
+					resolvePy,
+				)
+				migOut, migErr := jobs.EnsureStartupMigration(serveCtx, migOpts)
+				if serveCtx.Err() != nil {
+					return nil
+				}
+				if migErr != nil {
+					fmt.Fprintf(os.Stderr, "wgsextractd: command-name migration failed; continuing startup (run 'wgsextract library migrate' to retry): %v\n", migErr)
+				} else if migOut.Stderr != "" {
+					fmt.Fprintf(os.Stderr, "wgsextractd: command-name migration warning: %s\n", migOut.Stderr)
+				}
+			}
 			mgr, merr := jobs.NewManager(jobs.ManagerOptions{
 				JobsDir:              resolvedJobsDir,
 				ConfigPath:           explicitCfgPath,
@@ -675,22 +711,10 @@ func runServe(args []string) error {
 		fmt.Printf("WGS Extract GUI Web UI: http://%s/\n", net.JoinHostPort(*host, strconv.Itoa(boundPort)))
 	}
 
-	if *watchParentStdin {
-		go func() {
-			_, _ = io.Copy(io.Discard, os.Stdin)
-			triggerShutdown()
-		}()
-	}
-
-	sigCh := make(chan os.Signal, 2)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	defer signal.Stop(sigCh)
-
 	select {
 	case err := <-errCh:
 		return err
-	case <-sigCh:
-	case <-shutdownCh:
+	case <-serveCtx.Done():
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -704,6 +728,49 @@ func resolveStartupWorkspaceDir(explicitConfig bool, workspaceFlag, appSupportDi
 		wsDir = server.DefaultUsersWorkspaceDir(appSupportDir)
 	}
 	return wsDir
+}
+
+func buildStartupMigrationOptions(
+	resolvedJobsDir, workspaceDir, appSupportDir string,
+	explicitConfig bool,
+	effectiveCfgPath string,
+	effectiveDoc map[string]any,
+	nativeAllowed []string,
+	myGenomesDir, defaultOutdir string,
+	readOnly bool,
+	pyExec string,
+	resolvePy func() (string, []string),
+) jobs.StartupMigrationOptions {
+	migrationExtraRoots := make([]string, 0, len(nativeAllowed)+2)
+	migrationExtraRoots = append(migrationExtraRoots, nativeAllowed...)
+	if myGenomesDir != "" {
+		migrationExtraRoots = append(migrationExtraRoots, myGenomesDir)
+	}
+	if defaultOutdir != "" {
+		migrationExtraRoots = append(migrationExtraRoots, defaultOutdir)
+	}
+	var migrationExcludeDirs []string
+	if !explicitConfig {
+		// In default merged config discovery, forward the merged effective roots and
+		// exclusions so settings inherited from lower config layers (e.g. legacy
+		// reference_library/temp_directory or external mygenomes_library/outdir)
+		// are honored by startup migration. Explicit --config-file remains strictly
+		// isolated to that single file via ConfigPath.
+		docRoots, docExcludes := jobs.ExtractMigrationPathsFromDoc(effectiveDoc)
+		migrationExtraRoots = append(migrationExtraRoots, docRoots...)
+		migrationExcludeDirs = append(migrationExcludeDirs, docExcludes...)
+	}
+	return jobs.StartupMigrationOptions{
+		JobsDir:       resolvedJobsDir,
+		WorkspaceDir:  workspaceDir,
+		AppSupportDir: appSupportDir,
+		ConfigPath:    effectiveCfgPath,
+		ExtraRoots:    migrationExtraRoots,
+		ExcludeDirs:   migrationExcludeDirs,
+		ReadOnly:      readOnly,
+		Executable:    pyExec,
+		ResolvePython: resolvePy,
+	}
 }
 
 func stringFromConfigDoc(doc map[string]any, key string) string {

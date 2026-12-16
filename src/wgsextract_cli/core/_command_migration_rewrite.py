@@ -12,9 +12,9 @@ import shlex
 import stat
 import sys
 import tempfile
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePath
 from types import MappingProxyType
 from typing import Any
 
@@ -779,17 +779,23 @@ def _is_remote_cohort_path(value: str) -> bool:
     )
 
 
-def _file_sha256(path: Path) -> str | None:
+def _file_sha256_checked(path: Path) -> tuple[str | None, bool]:
+    """Return ``(sha256, unreadable_or_error)`` for ``path``."""
     try:
         if not path.is_file():
-            return None
+            return None, True
         digest = hashlib.sha256()
         with path.open("rb") as stream:
             while chunk := stream.read(1 << 20):
                 digest.update(chunk)
-        return digest.hexdigest()
+        return digest.hexdigest(), False
     except OSError:
-        return None
+        return None, True
+
+
+def _file_sha256(path: Path) -> str | None:
+    digest, _ = _file_sha256_checked(path)
+    return digest
 
 
 def _cohort_result_bindings(document: dict[str, Any]) -> Iterator[dict[str, Any]]:
@@ -811,11 +817,17 @@ def _cohort_result_bindings(document: dict[str, Any]) -> Iterator[dict[str, Any]
 def _rewrite_cohort_bindings(
     cohort_path: Path,
     document: dict[str, Any],
-    rewritten_by_path: Mapping[Path, tuple[str, str]],
+    rewritten_by_path: Mapping[tuple[str, ...], tuple[str, str]],
     prior_digests: Mapping[str, str],
-) -> bool:
-    """Update ``wgsextract.cohort/1`` SHA-256 bindings only when original hash matched."""
+) -> tuple[bool, bool]:
+    """Update ``wgsextract.cohort/1`` SHA-256 bindings only when original hash matched.
+
+    Returns ``(changed, had_unreadable_target)`` where ``had_unreadable_target``
+    is ``True`` when a binding matching ``prior_digests`` could not resolve or
+    read its referenced result file.
+    """
     changed = False
+    had_unreadable_target = False
     base = cohort_path.parent
     for binding in _cohort_result_bindings(document):
         raw_path, raw_sha = binding.get("path"), binding.get("sha256")
@@ -832,21 +844,27 @@ def _rewrite_cohort_bindings(
         try:
             target = (base / Path(raw_path).expanduser()).resolve()
         except (OSError, ValueError, RuntimeError):
+            if recorded_sha in prior_digests:
+                had_unreadable_target = True
             continue
         if _is_remote_cohort_path(str(target)):
             continue
 
-        if target in rewritten_by_path:
-            old_sha, new_sha = rewritten_by_path[target]
+        target_key = _path_parts(target)
+        if target_key in rewritten_by_path:
+            old_sha, new_sha = rewritten_by_path[target_key]
             if recorded_sha == old_sha:
                 binding["sha256"] = new_sha
                 changed = True
         elif recorded_sha in prior_digests:
             expected_new = prior_digests[recorded_sha]
-            if _file_sha256(target) == expected_new:
+            actual_sha, unreadable = _file_sha256_checked(target)
+            if unreadable:
+                had_unreadable_target = True
+            elif actual_sha == expected_new:
                 binding["sha256"] = expected_new
                 changed = True
-    return changed
+    return changed, had_unreadable_target
 
 
 def _is_network_root(raw: str | os.PathLike[str]) -> bool:
@@ -889,14 +907,23 @@ def _atomic_rewrite_text(path: Path, text: str, *, mode: int | None = None) -> N
         raise
 
 
-def _is_excluded(path: Path, excluded: frozenset[Path]) -> bool:
-    return bool(excluded) and (
-        path in excluded or any(parent in excluded for parent in path.parents)
-    )
+def _path_parts(path: PurePath) -> tuple[str, ...]:
+    return tuple(str(part) for part in path.parts)
+
+
+def _is_excluded(path: PurePath, excluded: Collection[PurePath]) -> bool:
+    if not excluded:
+        return False
+    path_parts = _path_parts(path)
+    for ex in excluded:
+        ex_parts = _path_parts(ex)
+        if len(path_parts) >= len(ex_parts) and path_parts[: len(ex_parts)] == ex_parts:
+            return True
+    return False
 
 
 def _resolve_root(
-    root: Path, excluded: frozenset[Path], *, check_network: bool = True
+    root: Path, excluded: Collection[PurePath], *, check_network: bool = True
 ) -> Path | None:
     """Resolve an existing non-excluded root, following top-level directory symlinks only."""
     if check_network and _is_network_root(root):
@@ -910,15 +937,69 @@ def _resolve_root(
     return None if _is_excluded(resolved, excluded) else resolved
 
 
-def _resolved_excludes(exclude_dirs: Sequence[Path]) -> frozenset[Path]:
-    excluded: set[Path] = set()
-    for folder in exclude_dirs:
-        if _is_network_root(folder):
+def _resolve_exclude_path(folder: Path, *, keep_missing: bool = False) -> Path | None:
+    if _is_network_root(folder):
+        return None
+    expanded = Path(os.path.expanduser(os.fspath(folder)))
+    if _is_network_root(expanded):
+        return None
+    try:
+        if keep_missing:
+            return expanded.resolve(strict=False)
+        if expanded.exists():
+            return expanded.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    return None
+
+
+def _resolved_excludes(
+    exclude_dirs: Sequence[Path],
+    *,
+    reserved_exclude_dirs: Sequence[Path] = (),
+    keep_missing: bool = False,
+) -> tuple[Path, ...]:
+    excluded: list[Path] = []
+    seen: set[tuple[str, ...]] = set()
+    for folder, allow_missing in (
+        *((f, keep_missing) for f in exclude_dirs),
+        *((f, True) for f in reserved_exclude_dirs),
+    ):
+        resolved = _resolve_exclude_path(folder, keep_missing=allow_missing)
+        if resolved is None:
             continue
-        with contextlib.suppress(OSError):
-            if folder.exists():
-                excluded.add(folder.resolve())
-    return frozenset(excluded)
+        key = _path_parts(resolved)
+        if key not in seen:
+            seen.add(key)
+            excluded.append(resolved)
+    return tuple(excluded)
+
+
+def _has_owner_guard(directory: Path) -> bool:
+    try:
+        return os.path.lexists(directory / "owner.guard")
+    except OSError:
+        return True
+
+
+def _is_guarded_top_level_target(
+    resolved: Path, allowed_guarded: Collection[tuple[str, ...]]
+) -> bool:
+    """Return True if ``resolved`` is a guarded directory (or file inside one)
+    not explicitly exempted via ``allowed_guarded``."""
+    if _path_parts(resolved) in allowed_guarded:
+        return False
+    try:
+        if resolved.is_dir():
+            return _has_owner_guard(resolved)
+        if resolved.is_file():
+            parent = resolved.parent
+            if _path_parts(parent) in allowed_guarded:
+                return False
+            return _has_owner_guard(parent)
+    except OSError:
+        return True
+    return False
 
 
 def _read_checksum_manifest_targets(manifest: Path) -> set[Path]:
@@ -961,13 +1042,17 @@ def _read_checksum_manifest_targets(manifest: Path) -> set[Path]:
 def _collect_walk_targets(
     roots: Sequence[Path],
     *,
-    exclude_dirs: frozenset[Path] = frozenset(),
+    exclude_dirs: Collection[PurePath] = (),
     check_network: bool = True,
+    skip_guarded_subdirs: bool = False,
+    allow_guarded_roots: Collection[PurePath] = (),
+    on_walk_error: Callable[[OSError], None] | None = None,
 ) -> tuple[list[Path], dict[Path, Path]]:
     """Collect candidate records and any paths protected by ``SHA256SUMS`` manifests."""
-    seen_dirs: set[Path] = set()
-    seen_files: set[Path] = set()
-    seen_manifests: set[Path] = set()
+    seen_dirs: set[tuple[str, ...]] = set()
+    seen_files: set[tuple[str, ...]] = set()
+    seen_manifests: set[tuple[str, ...]] = set()
+    allowed_guarded = {_path_parts(p) for p in allow_guarded_roots}
     record_files: list[Path] = []
     manifest_files: list[Path] = []
 
@@ -978,20 +1063,26 @@ def _collect_walk_targets(
             resolved = candidate.resolve()
         except OSError:
             return
-        if resolved not in seen_manifests:
-            seen_manifests.add(resolved)
+        key = _path_parts(resolved)
+        if key not in seen_manifests:
+            seen_manifests.add(key)
             manifest_files.append(candidate)
 
     for root in roots:
         resolved_root = _resolve_root(root, exclude_dirs, check_network=check_network)
         if resolved_root is None:
             continue
+        if skip_guarded_subdirs and _is_guarded_top_level_target(
+            resolved_root, allowed_guarded
+        ):
+            continue
         for parent in resolved_root.parents:
             _record_manifest(parent / _CHECKSUM_MANIFEST_NAME)
+        resolved_root_key = _path_parts(resolved_root)
         try:
             if root.is_file():
-                if resolved_root not in seen_files:
-                    seen_files.add(resolved_root)
+                if resolved_root_key not in seen_files:
+                    seen_files.add(resolved_root_key)
                     record_files.append(root)
                 continue
             if not root.is_dir():
@@ -999,19 +1090,24 @@ def _collect_walk_targets(
         except OSError:
             continue
 
-        if resolved_root in seen_dirs:
+        if resolved_root_key in seen_dirs:
             continue
-        for dirpath, dirnames, filenames in os.walk(resolved_root, followlinks=False):
+        for dirpath, dirnames, filenames in os.walk(
+            resolved_root, followlinks=False, onerror=on_walk_error
+        ):
             current = Path(dirpath)
             try:
                 resolved_dir = current.resolve()
             except OSError:
                 dirnames[:] = []
                 continue
-            if resolved_dir in seen_dirs or resolved_dir in exclude_dirs:
+            resolved_dir_key = _path_parts(resolved_dir)
+            if resolved_dir_key in seen_dirs or _is_excluded(
+                resolved_dir, exclude_dirs
+            ):
                 dirnames[:] = []
                 continue
-            seen_dirs.add(resolved_dir)
+            seen_dirs.add(resolved_dir_key)
 
             kept: list[str] = []
             for name in sorted(dirnames):
@@ -1019,9 +1115,13 @@ def _collect_walk_targets(
                     continue
                 child = current / name
                 try:
-                    if child.is_symlink() or child.resolve() in exclude_dirs:
+                    if child.is_symlink() or _is_excluded(
+                        child.resolve(), exclude_dirs
+                    ):
                         continue
                 except OSError:
+                    continue
+                if skip_guarded_subdirs and _has_owner_guard(child):
                     continue
                 kept.append(name)
             dirnames[:] = kept
@@ -1041,8 +1141,9 @@ def _collect_walk_targets(
                     resolved_file = candidate.resolve()
                 except OSError:
                     continue
-                if resolved_file not in seen_files:
-                    seen_files.add(resolved_file)
+                resolved_file_key = _path_parts(resolved_file)
+                if resolved_file_key not in seen_files:
+                    seen_files.add(resolved_file_key)
                     record_files.append(candidate)
 
     protected: dict[Path, Path] = {}
@@ -1059,25 +1160,51 @@ def _migrate_paths_with_digests(
     renamed_commands: Mapping[str, str],
     renamed_ops: Mapping[str, str],
     exclude_dirs: Sequence[Path] = (),
+    reserved_exclude_dirs: Sequence[Path] = (),
+    skip_guarded_subdirs: bool = False,
+    allow_guarded_roots: Collection[PurePath] = (),
     prior_digests: Mapping[str, str] = MappingProxyType({}),
     missing_roots: tuple[str, ...] = (),
     on_before_rewrite: Callable[[str, str], None] | None = None,
-) -> tuple[MigrationSummary, dict[str, str], dict[Path, tuple[str, str]]]:
-    excluded = _resolved_excludes(exclude_dirs)
+) -> tuple[
+    MigrationSummary,
+    dict[str, str],
+    dict[tuple[str, ...], tuple[str, str]],
+    tuple[Path, ...],
+]:
+    excluded = _resolved_excludes(
+        exclude_dirs, reserved_exclude_dirs=reserved_exclude_dirs
+    )
+    allowed_guarded = {_path_parts(p) for p in allow_guarded_roots}
     scanned = rewritten = unchanged = skipped = 0
     skipped_files: list[str] = []
+    skipped_roots: list[str] = []
     existing_roots: list[str] = []
-    seen_roots: set[Path] = set()
+    seen_roots: set[tuple[str, ...]] = set()
     for root in roots:
         resolved = _resolve_root(root, excluded)
-        if resolved is not None and resolved not in seen_roots:
-            seen_roots.add(resolved)
-            existing_roots.append(str(resolved))
+        if resolved is not None:
+            key = _path_parts(resolved)
+            if skip_guarded_subdirs and _is_guarded_top_level_target(
+                resolved, allowed_guarded
+            ):
+                resolved_str = str(resolved)
+                if resolved_str not in skipped_roots:
+                    skipped_roots.append(resolved_str)
+                continue
+            if key not in seen_roots:
+                seen_roots.add(key)
+                existing_roots.append(str(resolved))
 
-    rewritten_by_path: dict[Path, tuple[str, str]] = {}
+    rewritten_by_path: dict[tuple[str, ...], tuple[str, str]] = {}
     rewritten_digests: dict[str, str] = {}
     cohort_docs: list[tuple[Path, dict[str, Any]]] = []
-    record_files, protected = _collect_walk_targets(roots, exclude_dirs=excluded)
+    record_files, protected = _collect_walk_targets(
+        roots,
+        exclude_dirs=excluded,
+        skip_guarded_subdirs=skip_guarded_subdirs,
+        allow_guarded_roots=allow_guarded_roots,
+    )
 
     for path in record_files:
         scanned += 1
@@ -1205,7 +1332,7 @@ def _migrate_paths_with_digests(
             skipped_files.append(str(path))
             continue
         if resolved_path is not None:
-            rewritten_by_path[resolved_path] = (old_sha, new_sha)
+            rewritten_by_path[_path_parts(resolved_path)] = (old_sha, new_sha)
         rewritten_digests[old_sha] = new_sha
         rewritten += 1
 
@@ -1232,9 +1359,11 @@ def _migrate_paths_with_digests(
             roots=tuple(existing_roots),
             skipped_files=tuple(skipped_files),
             missing_roots=missing_roots,
+            skipped_roots=tuple(skipped_roots),
         ),
         rewritten_digests,
         rewritten_by_path,
+        tuple(Path(p) for p in cohort_skipped_files),
     )
 
 
@@ -1242,7 +1371,7 @@ def _write_cohort_updates(
     cohort_docs: Sequence[tuple[Path, dict[str, Any]]],
     *,
     protected: Mapping[Path, Path],
-    rewritten_by_path: Mapping[Path, tuple[str, str]],
+    rewritten_by_path: Mapping[tuple[str, ...], tuple[str, str]],
     prior_digests: Mapping[str, str],
 ) -> tuple[int, int, int, list[str]]:
     """Rewrite cohort manifests whose referenced result SHA-256 digests changed."""
@@ -1250,10 +1379,23 @@ def _write_cohort_updates(
     skipped_files: list[str] = []
     has_digests = bool(rewritten_by_path or prior_digests)
     for cohort_path, document in cohort_docs:
-        if not has_digests or not _rewrite_cohort_bindings(
-            cohort_path, document, rewritten_by_path, prior_digests
-        ):
+        if not has_digests:
             unchanged += 1
+            continue
+        changed, had_unreadable_target = _rewrite_cohort_bindings(
+            cohort_path, document, rewritten_by_path, prior_digests
+        )
+        if not changed:
+            if had_unreadable_target:
+                logging.warning(
+                    "Could not verify referenced result file(s) for cohort manifest %s "
+                    "during migration; retaining pending cohort repair.",
+                    cohort_path,
+                )
+                skipped += 1
+                skipped_files.append(str(cohort_path))
+            else:
+                unchanged += 1
             continue
         resolved_cohort: Path | None = None
         with contextlib.suppress(OSError):
@@ -1282,6 +1424,14 @@ def _write_cohort_updates(
             skipped_files.append(str(cohort_path))
             continue
         rewritten += 1
+        if had_unreadable_target:
+            logging.warning(
+                "Could not verify all referenced result file(s) for cohort manifest %s "
+                "during migration; retaining pending cohort repair.",
+                cohort_path,
+            )
+            skipped += 1
+            skipped_files.append(str(cohort_path))
     return rewritten, unchanged, skipped, skipped_files
 
 
@@ -1290,48 +1440,124 @@ def _repair_cohorts_in_roots(
     *,
     version: int,
     exclude_dirs: Sequence[Path],
-    rewritten_by_path: Mapping[Path, tuple[str, str]],
+    reserved_exclude_dirs: Sequence[Path] = (),
+    skip_guarded_subdirs: bool = False,
+    rewritten_by_path: Mapping[tuple[str, ...], tuple[str, str]],
     prior_digests: Mapping[str, str],
-) -> MigrationSummary:
-    """Rescan cohort files in already-migrated roots when new digests were produced."""
-    excluded = _resolved_excludes(exclude_dirs)
-    json_files, protected = _collect_walk_targets(
-        roots, exclude_dirs=excluded, check_network=False
-    )
+) -> tuple[MigrationSummary, set[str]]:
+    """Rescan cohort files in already-migrated roots when new digests were produced.
 
-    cohort_docs: list[tuple[Path, dict[str, Any]]] = []
-    for path in json_files:
-        try:
-            info = path.lstat()
-            if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_JSON_BYTES:
+    Returns ``(summary, failed_roots)`` where ``failed_roots`` names every input
+    root whose cohort repair could not complete cleanly (inaccessible or guarded
+    root, directory walk error, unreadable JSON file, or skipped/failed cohort
+    rewrite).
+    """
+    excluded = _resolved_excludes(
+        exclude_dirs, reserved_exclude_dirs=reserved_exclude_dirs
+    )
+    total_scanned = 0
+    total_rewritten = 0
+    total_unchanged = 0
+    total_skipped = 0
+    all_skipped_files: list[str] = []
+    all_skipped_roots: list[str] = []
+    failed_roots: set[str] = set()
+
+    for root in roots:
+        root_str = str(root)
+        resolved_root = _resolve_root(root, excluded, check_network=False)
+        if resolved_root is None:
+            failed_roots.add(root_str)
+            continue
+        if skip_guarded_subdirs and _is_guarded_top_level_target(resolved_root, ()):
+            failed_roots.add(root_str)
+            resolved_str = str(resolved_root)
+            if resolved_str not in all_skipped_roots:
+                all_skipped_roots.append(resolved_str)
+            continue
+
+        walk_failed = False
+
+        def _on_walk_error(exc: OSError, *, _root: str = root_str) -> None:
+            nonlocal walk_failed
+            walk_failed = True
+            logging.warning(
+                "Could not scan directory during cohort repair under %s: %s",
+                _root,
+                exc,
+            )
+
+        json_files, protected = _collect_walk_targets(
+            [root],
+            exclude_dirs=excluded,
+            check_network=False,
+            skip_guarded_subdirs=skip_guarded_subdirs,
+            on_walk_error=_on_walk_error,
+        )
+
+        cohort_docs: list[tuple[Path, dict[str, Any]]] = []
+        read_skipped = 0
+        for path in json_files:
+            if not path.name.lower().endswith(".json"):
                 continue
-            raw_bytes = path.read_bytes()
-        except OSError:
-            continue
+            try:
+                info = path.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_JSON_BYTES:
+                    continue
+                raw_bytes = path.read_bytes()
+            except OSError as exc:
+                logging.warning(
+                    "Skipping unreadable file during cohort repair %s: %s",
+                    path,
+                    exc,
+                )
+                read_skipped += 1
+                all_skipped_files.append(str(path))
+                continue
 
-        if _COHORT_SCHEMA_BYTES not in raw_bytes:
-            continue
+            if _COHORT_SCHEMA_BYTES not in raw_bytes:
+                continue
 
-        try:
-            document = json.loads(raw_bytes.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError, RecursionError):
-            continue
+            try:
+                document = json.loads(raw_bytes.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+                logging.warning(
+                    "Skipping corrupt cohort manifest during cohort repair %s: %s",
+                    path,
+                    exc,
+                )
+                read_skipped += 1
+                all_skipped_files.append(str(path))
+                continue
 
-        if isinstance(document, dict) and document.get("schema") == _COHORT_SCHEMA:
-            cohort_docs.append((path, document))
+            if isinstance(document, dict) and document.get("schema") == _COHORT_SCHEMA:
+                cohort_docs.append((path, document))
 
-    rewritten, unchanged, skipped, skipped_files = _write_cohort_updates(
-        cohort_docs,
-        protected=protected,
-        rewritten_by_path=rewritten_by_path,
-        prior_digests=prior_digests,
-    )
-    return MigrationSummary(
-        version=version,
-        scanned=len(cohort_docs),
-        rewritten=rewritten,
-        unchanged=unchanged,
-        skipped=skipped,
-        roots=(),
-        skipped_files=tuple(skipped_files),
+        rewritten, unchanged, write_skipped, skipped_files = _write_cohort_updates(
+            cohort_docs,
+            protected=protected,
+            rewritten_by_path=rewritten_by_path,
+            prior_digests=prior_digests,
+        )
+        total_scanned += len(cohort_docs) + read_skipped
+        total_rewritten += rewritten
+        total_unchanged += unchanged
+        total_skipped += read_skipped + write_skipped
+        all_skipped_files.extend(skipped_files)
+
+        if walk_failed or read_skipped > 0 or write_skipped > 0:
+            failed_roots.add(root_str)
+
+    return (
+        MigrationSummary(
+            version=version,
+            scanned=total_scanned,
+            rewritten=total_rewritten,
+            unchanged=total_unchanged,
+            skipped=total_skipped,
+            roots=(),
+            skipped_files=tuple(dict.fromkeys(all_skipped_files)),
+            skipped_roots=tuple(all_skipped_roots),
+        ),
+        failed_roots,
     )
