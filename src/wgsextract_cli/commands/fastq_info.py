@@ -71,10 +71,13 @@ def _layout(files: list[FastqFile], interleaved_input: bool) -> str:
     if interleaved_input:
         return "interleaved pairs"
     mates = {f.name_mate or f.mate for f in files}
+    name_mates = {f.name_mate for f in files if f.name_mate is not None}
     if {1, 2} <= mates:
         return "paired (R1 and R2 files)"
     if mates == {2}:
         return "read 2 only (its R1 file is missing)"
+    if name_mates == {1}:
+        return "read 1 only (its R2 file is missing)"
     return "single-end"
 
 

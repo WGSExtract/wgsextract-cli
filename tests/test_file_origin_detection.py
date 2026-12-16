@@ -112,39 +112,51 @@ def test_alignment_origin_strict_provenance_no_sequencer_lab_promotion() -> None
             "@PG\tID:dragen\tPN:DRAGEN\tVN:4.2.4\tCL:dragen -f -r /ref",
         ]
     )
-    # Generic SN instrument serial or sequencer provider note must NEVER become a lab fact.
-    for qname in (
-        "SN123456:42:H7G2YDSX5:1:1101:1000:2000",
-        "A00910:42:H7G2YDSX5:1:1101:1000:2000",
-    ):
-        seq = determine_sequencer(qname, header)
-        origin = extract_alignment_origin(
-            header,
-            first_qname=qname,
-            sequencer=seq,
-            filename="/data/plain_genome.bam",
-        )
-        assert "lab" not in origin
-        assert origin["machine"] == seq
-        assert origin["machine_source"] == "read_name"
-        assert origin["platform"] == "Illumina"
-        assert origin["platform_source"] == "read_name"
-        assert origin["aligner"] == "DRAGEN 4.2.4"
-        assert origin["flowcell"] == "H7G2YDSX5"
-        assert origin["flowcell_source"] == "read_name"
-        assert "run_date" not in origin
-        assert "sample_id" not in origin
-
-    # Header-derived PL:ONT with unrecognized QNAME must tag machine/platform as "header".
-    ont_header = "@HD\tVN:1.6\n@RG\tID:rg1\tSM:S1\tPL:ONT\n"
-    ont_seq = determine_sequencer("unrecognized_read_001", ont_header)
-    ont_origin = extract_alignment_origin(
-        ont_header, first_qname="unrecognized_read_001", sequencer=ont_seq
+    # Generic SN instrument serial or sequencer provider note must NEVER become a lab
+    # fact or leak parenthetical provider names into file_origin.machine.
+    sn_qname = "SN123456:42:H7G2YDSX5:1:1101:1000:2000"
+    sn_origin = extract_alignment_origin(
+        header,
+        first_qname=sn_qname,
+        sequencer=determine_sequencer(sn_qname, header),
+        filename="/data/plain_genome.bam",
     )
-    assert ont_origin["machine"] == "Oxford Nanopore"
-    assert ont_origin["machine_source"] == "header"
-    assert ont_origin["platform"] == "ONT"
-    assert ont_origin["platform_source"] == "header"
+    assert "lab" not in sn_origin
+    assert sn_origin["machine"] == "Illumina / Solexa"
+    assert "FTDNA" not in str(sn_origin)
+    assert sn_origin["machine_source"] == "read_name"
+    assert sn_origin["platform"] == "Illumina"
+    assert sn_origin["platform_source"] == "read_name"
+    assert sn_origin["aligner"] == "DRAGEN 4.2.4"
+    assert sn_origin["flowcell"] == "H7G2YDSX5"
+    assert sn_origin["flowcell_source"] == "read_name"
+    assert "run_date" not in sn_origin
+    assert "sample_id" not in sn_origin
+
+    dante_qname = "A00910:42:H7G2YDSX5:1:1101:1000:2000"
+    dante_origin = extract_alignment_origin(
+        header,
+        first_qname=dante_qname,
+        sequencer=determine_sequencer(dante_qname, header),
+        filename="/data/plain_genome.bam",
+    )
+    assert "lab" not in dante_origin
+    assert dante_origin["machine"] == "Illumina NovaSeq 6000"
+    assert "Dante" not in str(dante_origin)
+    assert dante_origin["machine_source"] == "read_name"
+
+    # Header-derived PL:ONT must tag machine/platform as "header" EVEN WHEN
+    # the QNAME happens to match an Illumina pattern (or is unrecognized).
+    ont_header = "@HD\tVN:1.6\n@RG\tID:rg1\tSM:S1\tPL:ONT\n"
+    for qname in ("unrecognized_read_001", "A00123:42:H7G2YDSX5:1:1101:1000:2000"):
+        ont_seq = determine_sequencer(qname, ont_header)
+        ont_origin = extract_alignment_origin(
+            ont_header, first_qname=qname, sequencer=ont_seq
+        )
+        assert ont_origin["machine"] == "Oxford Nanopore"
+        assert ont_origin["machine_source"] == "header"
+        assert ont_origin["platform"] == "ONT"
+        assert ont_origin["platform_source"] == "header"
 
 
 @pytest.mark.parametrize(
@@ -181,7 +193,7 @@ def test_alignment_origin_aligner_skips_non_aligners_and_ambiguous_roles() -> No
             "@PG\tID:samtools\tPN:samtools\tVN:1.19\tCL:samtools view --reference bwa-mem2.fa -b",
             "@PG\tID:bwa_index\tPN:bwa\tVN:0.7.17\tCL:bwa index ref.fa",
             "@PG\tID:dorado_bc\tPN:dorado\tVN:0.7.0\tCL:dorado basecaller sup.model pod5/",
-            "@PG\tID:sentieon_dedup\tPN:sentieon\tVN:202308\tCL:sentieon driver --algo Dedup",
+            "@PG\tID:sentieon_dedup\tPN:sentieon\tVN:202308\tCL:sentieon driver -i bwa --algo Dedup",
             "@PG\tID:dragen_vc\tPN:dragen\tVN:4.2\tCL:dragen --enable-map-align=false --enable-variant-caller=true",
         ]
     )
@@ -272,6 +284,13 @@ def test_fastq_origin_extraction_and_platform_provenance() -> None:
                 "##bcftools_callVersion=1.19+htslib-1.19",
             ],
             "bcftools call 1.19",
+        ),
+        (
+            [
+                "##fileformat=VCFv4.2",
+                "##Clair3_version=1.0.8",
+            ],
+            "Clair3 1.0.8",
         ),
         (
             [
@@ -466,6 +485,7 @@ def test_end_to_end_fastq_info_lone_r1_vs_single_end(tmp_path: Path) -> None:
     )
     r1_result = api.fastq.info(FastqInfoParams(input=lone_r1))
     assert r1_result.details is not None
+    assert r1_result.details["layout"] == "read 1 only (its R2 file is missing)"
     r1_origin = r1_result.details["file_origin"]
     assert isinstance(r1_origin, dict)
     assert r1_origin["lab"] == "Nebula Genomics"
@@ -520,3 +540,25 @@ def test_end_to_end_vcf_info_populates_file_origin(tmp_path: Path) -> None:
     assert origin["sample_count"] == 1
     assert origin["sample_id"] == "ADA01"
     assert origin["build"] == "GRCh38"
+
+    # Incidental "Clair3" mention inside ##INFO must NOT be recorded in sources or file_origin.caller.
+    incidental = tmp_path / "incidental.vcf"
+    incidental.write_text(
+        "\n".join(
+            [
+                "##fileformat=VCFv4.2",
+                "##contig=<ID=chr1,length=248956422>",
+                '##INFO=<ID=NOTE,Number=1,Type=String,Description="Compared against Clair3 truthset">',
+                "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tADA01",
+                "chr1\t1000\t.\tA\tG\t50\tPASS\t.\tGT\t0/1",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    inc_result = api.vcf.info(VcfInfoParams(vcf_input=incidental))
+    assert inc_result.details is not None
+    assert "Clair3" not in inc_result.details["sources"]
+    inc_origin = inc_result.details["file_origin"]
+    assert isinstance(inc_origin, dict)
+    assert "caller" not in inc_origin

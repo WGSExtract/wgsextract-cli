@@ -130,6 +130,46 @@ test("extractFileOrigin parses structured file_origin metadata and filters legac
   assert.equal(structured?.paired, true);
   assert.equal(structured?.insertSize, 311.2);
 
+  // Structured file_origin is authoritative: never backfill paired from layout
+  // (e.g. lone R1 without R2) or caller from incidental details.sources!
+  const loneR1Receipt = extractFileOrigin(
+    makeSaved({
+      id: "job-lone-r1",
+      op: "fastq/info",
+      result: {
+        details: {
+          layout: "read 1 only (its R2 file is missing)",
+          file_origin: {
+            lab: "Nebula Genomics",
+            lab_source: "filename",
+            machine: "MGI DNB T7 v2x",
+            read_length: 150,
+          },
+        },
+      },
+    })
+  );
+  assert.equal(loneR1Receipt?.paired, undefined);
+  assert.equal(loneR1Receipt ? formatReadLayout(loneR1Receipt) : undefined, "150 bp");
+
+  const structuredIncidentalVcf = extractFileOrigin(
+    makeSaved({
+      id: "job-vcf-incidental",
+      op: "vcf/info",
+      result: {
+        details: {
+          sources: ["Clair3"],
+          file_origin: {
+            reference: "GRCh38",
+            sample_count: 1,
+          },
+        },
+      },
+    })
+  );
+  assert.equal(structuredIncidentalVcf?.caller, undefined);
+  assert.equal(structuredIncidentalVcf?.reference, "GRCh38");
+
   // Legacy VCF receipt with only filtering utilities must NOT surface them as variant callers.
   const utilityOnlyVcf = extractFileOrigin(
     makeSaved({

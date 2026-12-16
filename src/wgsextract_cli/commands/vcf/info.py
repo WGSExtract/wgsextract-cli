@@ -44,6 +44,9 @@ _VCF_FORMAT_RE = re.compile(r"^##fileformat=(.+)$")
 _SOURCE_RE = re.compile(r"^##source=(.+)$")
 _GATK_RE = re.compile(r"^##GATKCommandLine=<ID=([^,>]+)")
 _BCFTOOLS_RE = re.compile(r"^##bcftools_([a-zA-Z0-9_]+)Version=([^\s;+]+)")
+_CLAIR3_HEADER_RE = re.compile(
+    r"^##(?:clair3(?:[_-]?version)?=|(?:cl|commandline)=.*\bclair3\b)", re.I
+)
 
 
 def _index_kind(vcf_path: Path) -> str | None:
@@ -75,7 +78,7 @@ def _parse_header_metadata(header: str) -> dict[str, Any]:
             sources.append("DRAGEN")
         elif line.startswith("##DRAGEN_version="):
             sources.append(f"DRAGEN {line.split('=', 1)[1].strip()}")
-        elif "Clair3" in line and line.startswith("##"):
+        elif _CLAIR3_HEADER_RE.match(line):
             sources.append("Clair3")
         elif m := _BCFTOOLS_RE.match(line):
             sources.append(f"bcftools {m.group(1)} {m.group(2)}")

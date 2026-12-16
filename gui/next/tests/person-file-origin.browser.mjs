@@ -401,7 +401,20 @@ describe("person-file-origin", { concurrency: 2 }, () => {
           assert.equal(await section.getByRole("link", { name: "View report" }).isVisible(), true);
           assert.equal(started.length, 0);
 
-          // 2. Unrelated running job progress update causes ZERO extra /v1/jobs?source= requests and ZERO card blink.
+          // 2. Unrelated running job progress update causes ZERO extra /v1/jobs?source= requests and ZERO card blink
+          //    even well past the 250ms saved-results debounce window.
+          await page.clock.install();
+          await page.evaluate(() => {
+            const el = globalThis.document.querySelector("#person-file-origin");
+            globalThis.__originBlinked = false;
+            const observer = new globalThis.MutationObserver(() => {
+              if (!el || !el.textContent?.includes("BGI (from header)")) {
+                globalThis.__originBlinked = true;
+              }
+            });
+            if (el) observer.observe(el, { childList: true, subtree: true, characterData: true });
+            globalThis.__originObserver = observer;
+          });
           const lookupsBeforeProgress = sourceLookups.length;
           jobs = jobs.map((job) =>
             job.id === runningJobId
@@ -415,13 +428,17 @@ describe("person-file-origin", { concurrency: 2 }, () => {
           await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
           const refreshed = await jobsRefresh;
           await refreshed.finished();
+          // Advance past the 250ms debounce timer in saved-results.svelte.ts via fake clock.
+          await page.clock.fastForward(400);
           await page.evaluate(
-            () =>
-              new Promise((resolve) =>
-                globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve))
-              )
+            () => new Promise((resolve) => globalThis.queueMicrotask(() => globalThis.queueMicrotask(resolve)))
           );
+          const blinked = await page.evaluate(() => {
+            globalThis.__originObserver?.disconnect();
+            return Boolean(globalThis.__originBlinked);
+          });
           assert.equal(sourceLookups.length, lookupsBeforeProgress, "Unrelated job progress must not re-fetch source");
+          assert.equal(blinked, false, "File details & origin card must never blink during unrelated job progress");
           assert.equal(await section.getByText("BGI (from header)").isVisible(), true);
 
           // 3. Re-inspect on BAM sends cache: false (zero NAS writes).

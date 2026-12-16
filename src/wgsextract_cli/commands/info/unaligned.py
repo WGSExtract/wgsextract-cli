@@ -82,7 +82,11 @@ def render_unaligned(data: Mapping[str, Any], detailed: bool) -> str:
             f"{LOG_MESSAGES['info_avg_read_len']:<28}{LOG_MESSAGES['info_could_not_compute']}"
         )
     origin = data.get("file_origin") or {}
-    sequencer = origin.get("machine") or data.get("sequencer")
+    sequencer = (
+        origin.get("machine")
+        if origin.get("machine_source") == "header" and origin.get("machine")
+        else data.get("sequencer")
+    )
     if sequencer and sequencer != "Unknown":
         lines.append(f"{LOG_MESSAGES['info_sequencer']:<28}{sequencer}")
     elif detailed and data.get("first_qname"):

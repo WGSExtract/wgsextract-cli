@@ -204,7 +204,11 @@ def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
         )
         output_lines.append(f"{'Sequencing Type':<28}{shown}")
     origin = data.get("file_origin") or {}
-    sequencer = origin.get("machine") or data.get("sequencer")
+    sequencer = (
+        origin.get("machine")
+        if origin.get("machine_source") == "header" and origin.get("machine")
+        else data.get("sequencer")
+    )
     if sequencer:
         if sequencer != "Unknown":
             output_lines.append(f"{LOG_MESSAGES['info_sequencer']:<28}{sequencer}")

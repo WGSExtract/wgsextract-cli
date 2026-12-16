@@ -98,17 +98,19 @@ export function useSavedResults(
     const parsed: unknown = JSON.parse(paths);
     const version = revision;
     const jobsKey = candidateJobsKey;
-    if (!isStringArray(parsed) || !parsed.length || !enabled() || storeLoading) return;
-    const sources = parsed;
-    const sourceSet = new SvelteSet(sources);
-    // Keep already-verified rows visible during refresh (stale-while-revalidate),
-    // pruning only sources no longer in scope (untracked so reading queries.keys()
-    // never subscribes this effect to its own queries.set() writes).
+    const sources = isStringArray(parsed) ? parsed : [];
+    const active = enabled();
+    const sourceSet = new SvelteSet(active ? sources : []);
+    // Prune removed sources BEFORE returning early (even when the source list
+    // becomes empty or disabled) so re-adding a path never exposes a stale ready
+    // receipt before revalidation. Untracked so reading queries.keys() never
+    // subscribes this effect to its own writes.
     untrack(() => {
       for (const existing of [...queries.keys()]) {
         if (!sourceSet.has(existing)) queries.delete(existing);
       }
     });
+    if (!sources.length || !active || storeLoading) return;
     const controller = new AbortController();
     const update = (source: string, lookup: ResultLookup) => {
       if (!controller.signal.aborted) {

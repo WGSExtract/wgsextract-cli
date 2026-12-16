@@ -103,9 +103,9 @@ function formatPlatform(value: unknown): string | undefined {
 
 function pairedFromLayout(layout: unknown): boolean | undefined {
   if (typeof layout !== "string") return undefined;
-  const lower = layout.toLowerCase();
+  const lower = layout.trim().toLowerCase();
   if (lower.startsWith("paired") || lower.includes("interleaved")) return true;
-  if (lower.includes("single-end")) return false;
+  if (lower === "single-end") return false;
   return undefined;
 }
 
@@ -138,52 +138,56 @@ export function extractFileOrigin(
   const details = isRecord(job.result?.details) ? job.result.details : undefined;
   const metrics = isRecord(job.result?.metrics) ? job.result.metrics : undefined;
   const rawOrigin = isRecord(details?.file_origin) ? details.file_origin : undefined;
+  const hasStructuredOrigin = rawOrigin !== undefined;
 
+  // When structured `details.file_origin` is present on a receipt, treat it as
+  // authoritative and never backfill omitted facts from legacy heuristics.
   const lab = cleanText(rawOrigin?.lab);
   const labSource = lab ? cleanSource(rawOrigin?.lab_source) : undefined;
-  const machine = cleanText(rawOrigin?.machine) ?? cleanText(details?.sequencer) ?? cleanText(metrics?.sequencer);
+  const machine = hasStructuredOrigin
+    ? cleanText(rawOrigin?.machine)
+    : (cleanText(details?.sequencer) ?? cleanText(metrics?.sequencer));
   const machineSource = machine ? cleanSource(rawOrigin?.machine_source) : undefined;
-  const platform =
-    formatPlatform(rawOrigin?.platform) ?? formatPlatform(details?.platform) ?? formatPlatform(metrics?.platform);
+  const platform = hasStructuredOrigin
+    ? formatPlatform(rawOrigin?.platform)
+    : (formatPlatform(details?.platform) ?? formatPlatform(metrics?.platform));
   const platformSource = platform ? cleanSource(rawOrigin?.platform_source) : undefined;
   const aligner = cleanText(rawOrigin?.aligner);
   const legacyVcfSource =
-    job.op === "vcf/info" && Array.isArray(details?.sources)
+    !hasStructuredOrigin && job.op === "vcf/info" && Array.isArray(details?.sources)
       ? details.sources.map(cleanCaller).find((entry): entry is string => Boolean(entry))
       : undefined;
-  const caller = cleanCaller(rawOrigin?.caller) ?? legacyVcfSource;
-  const readLength =
-    cleanNumber(rawOrigin?.read_length) ??
-    cleanNumber(details?.avg_read_len) ??
-    cleanNumber(metrics?.avg_read_len) ??
-    cleanNumber(details?.median_read_length) ??
-    cleanNumber(metrics?.median_read_length);
-  const paired =
-    typeof rawOrigin?.paired === "boolean"
+  const caller = hasStructuredOrigin ? cleanCaller(rawOrigin?.caller) : legacyVcfSource;
+  const readLength = hasStructuredOrigin
+    ? cleanNumber(rawOrigin?.read_length)
+    : (cleanNumber(details?.avg_read_len) ??
+      cleanNumber(metrics?.avg_read_len) ??
+      cleanNumber(details?.median_read_length) ??
+      cleanNumber(metrics?.median_read_length));
+  const paired = hasStructuredOrigin
+    ? typeof rawOrigin?.paired === "boolean"
       ? rawOrigin.paired
-      : typeof details?.is_paired === "boolean"
-        ? details.is_paired
-        : typeof metrics?.is_paired === "boolean"
-          ? metrics.is_paired
-          : pairedFromLayout(details?.layout ?? metrics?.layout);
-  const insertSize =
-    cleanNumber(rawOrigin?.insert_size) ??
-    cleanNumber(details?.avg_insert_size) ??
-    cleanNumber(metrics?.avg_insert_size);
-  const reference =
-    cleanReference(rawOrigin?.reference) ??
-    cleanReference(details?.ref_model_str) ??
-    cleanReference(details?.reference_model) ??
-    cleanReference(metrics?.reference_model) ??
-    cleanReference(rawOrigin?.build) ??
-    cleanReference(details?.reference_build);
+      : undefined
+    : typeof details?.is_paired === "boolean"
+      ? details.is_paired
+      : typeof metrics?.is_paired === "boolean"
+        ? metrics.is_paired
+        : pairedFromLayout(details?.layout ?? metrics?.layout);
+  const insertSize = hasStructuredOrigin
+    ? cleanNumber(rawOrigin?.insert_size)
+    : (cleanNumber(details?.avg_insert_size) ?? cleanNumber(metrics?.avg_insert_size));
+  const reference = hasStructuredOrigin
+    ? (cleanReference(rawOrigin?.reference) ?? cleanReference(rawOrigin?.build))
+    : (cleanReference(details?.ref_model_str) ??
+      cleanReference(details?.reference_model) ??
+      cleanReference(metrics?.reference_model) ??
+      cleanReference(details?.reference_build));
   const flowcell = cleanText(rawOrigin?.flowcell);
   const runDate = cleanText(rawOrigin?.run_date);
   const sampleId = cleanText(rawOrigin?.sample_id);
-  const sampleCount =
-    cleanCount(rawOrigin?.sample_count) ??
-    cleanCount(details?.sample_count) ??
-    (job.op === "vcf/info" ? cleanCount(metrics?.samples) : undefined);
+  const sampleCount = hasStructuredOrigin
+    ? cleanCount(rawOrigin?.sample_count)
+    : (cleanCount(details?.sample_count) ?? (job.op === "vcf/info" ? cleanCount(metrics?.samples) : undefined));
 
   const hasFact = Boolean(
     lab ||

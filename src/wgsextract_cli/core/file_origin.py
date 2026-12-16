@@ -16,8 +16,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 from wgsextract_cli.core._header_parsing import read_group_samples, read_groups
+from wgsextract_cli.core.alignment.metrics import determine_sequencer_with_source
 from wgsextract_cli.core.alignment.sequencing import platform_from_metadata
-from wgsextract_cli.core.constants import SEQUENCERS
 from wgsextract_cli.core.vcf_header import attributes as vcf_attributes
 
 OriginSource = Literal["header", "read_name", "sequence", "filename"]
@@ -144,10 +144,15 @@ _VCF_DRAGEN_CMD_RE = re.compile(r"^##DRAGENCommandLine=<(.+)>$")
 _VCF_DRAGEN_VER_RE = re.compile(r"^##DRAGEN(?:_version|Version)=(.+)$", re.I)
 _VCF_GATK_CMD_RE = re.compile(r"^##GATKCommandLine=<(.+)>$")
 _VCF_DEEPVARIANT_RE = re.compile(r"^##DeepVariant_version=(.+)$", re.I)
-_VCF_CLAIR3_HEADER_RE = re.compile(
-    r"^##(?:clair3(?:[_-]?version)?|source)=(?:clair3)(?:[\s_=:v-]*([0-9]+(?:\.[0-9A-Za-z_-]+)*))?$",
+_VCF_CLAIR3_VER_RE = re.compile(
+    r"^##clair3(?:[_-]?version)?=(?:clair3[\s_=:v-]*)?v?([0-9]+(?:\.[0-9A-Za-z_-]+)*)?$",
     re.I,
 )
+_VCF_CLAIR3_SRC_RE = re.compile(
+    r"^##source=clair3(?:[\s_=:v-]*([0-9]+(?:\.[0-9A-Za-z_-]+)*))?$",
+    re.I,
+)
+_VCF_CLAIR3_CMD_RE = re.compile(r"^##(?:cl|commandline)=.*\bclair3\b", re.I)
 _VCF_BCFTOOLS_CALL_RE = re.compile(r"^##bcftools_callVersion=([^\s;+]+)")
 _VCF_SOURCE_RE = re.compile(r"^##source=(.+)$", re.I)
 
@@ -229,13 +234,23 @@ def lab_from_filename(filename: str | Path | None) -> str | None:
     return None
 
 
-def _qname_matches_sequencer(qname: str | None) -> bool:
-    if not qname:
-        return False
-    return any(
-        name != "Unknown" and re.search(pattern, qname)
-        for name, pattern in SEQUENCERS.items()
-    )
+# Strip parenthetical sequencing-provider attributions from legacy SEQUENCERS
+# labels before storing them as machine facts (e.g. generic SN serials must
+# never expose "FTDNA" as a machine/provider fact).
+_PROVIDER_LABEL_RE = re.compile(
+    r"\s*\((?:Dante[^)]*|FTDNA|GeneDX|Illum|ProPhase[^)]*|YSEQ|ML)\)\s*$",
+    re.I,
+)
+
+
+def _sanitize_machine_label(sequencer: str) -> str:
+    cleaned = sequencer.strip()
+    if cleaned.lower().startswith("solexa gaxx?"):
+        return "Illumina / Solexa"
+    stripped = _PROVIDER_LABEL_RE.sub("", cleaned).strip()
+    if stripped == "Illumina NS 6000":
+        return "Illumina NovaSeq 6000"
+    return stripped or cleaned
 
 
 def _platform_from_sequencer_name(sequencer: str | None) -> str | None:
@@ -283,7 +298,11 @@ def _executable_basename(token: str) -> str:
 def _aligner_role_matches(
     label: str, pn: str | None, pg_id: str | None, tokens: Sequence[str]
 ) -> bool:
-    """Verify multi-purpose tool suites actually ran an alignment step."""
+    """Verify multi-purpose tool suites actually ran an alignment step.
+
+    Inspects ONLY the executable and immediate subcommand token so arbitrary
+    argument values (e.g. ``sentieon driver -i bwa --algo Dedup``) never match.
+    """
     lower_tokens = [tok.lower() for tok in tokens]
     subcmd = lower_tokens[1] if len(lower_tokens) > 1 else ""
     if label == "bwa":
@@ -293,18 +312,18 @@ def _aligner_role_matches(
         return True
     if label == "Sentieon":
         if lower_tokens:
-            return any(tok in _SENTIEON_ALIGN_TOKENS for tok in lower_tokens[1:4])
+            return subcmd in _SENTIEON_ALIGN_TOKENS
         probe = f"{pn or ''} {pg_id or ''}".lower()
         return any(tok in probe for tok in _SENTIEON_ALIGN_TOKENS)
     if label == "Parabricks":
         if lower_tokens:
             exe = _executable_basename(lower_tokens[0]).lower()
-            return exe == "fq2bam" or "fq2bam" in lower_tokens[1:4]
+            return exe == "fq2bam" or subcmd == "fq2bam"
         probe = f"{pn or ''} {pg_id or ''}".lower()
         return "fq2bam" in probe
     if label == "Dorado":
         if lower_tokens:
-            return subcmd == "aligner" or "--reference" in lower_tokens
+            return subcmd == "aligner"
         probe = f"{pn or ''} {pg_id or ''}".lower()
         return "align" in probe
     if label == "DRAGEN":
@@ -418,16 +437,22 @@ def extract_alignment_origin(
         origin["lab"] = file_lab
         origin["lab_source"] = "filename"
 
-    # Machine / sequencer
+    # Machine / sequencer — determine actual evidence source directly so a header
+    # @RG PL:ONT/ULTIMA selection is always tagged "header" even when QNAME also
+    # resembles another pattern.
+    detected_seq, detected_source = determine_sequencer_with_source(first_qname, header)
     models = _distinct_values(group.get("PM") for group in groups)
     if models:
         origin["machine"] = _format_joined(models)
         origin["machine_source"] = "header"
     elif sequencer and sequencer != "Unknown":
-        origin["machine"] = sequencer
-        origin["machine_source"] = (
-            "read_name" if _qname_matches_sequencer(first_qname) else "header"
-        )
+        origin["machine"] = _sanitize_machine_label(sequencer)
+        if detected_seq == sequencer and detected_source is not None:
+            origin["machine_source"] = detected_source
+        else:
+            origin["machine_source"] = detected_source or (
+                "read_name" if first_qname else "header"
+            )
 
     # Platform
     raw_platforms = _distinct_values(
@@ -442,8 +467,8 @@ def extract_alignment_origin(
         )
         if inferred_pl:
             origin["platform"] = inferred_pl
-            origin["platform_source"] = (
-                "read_name" if _qname_matches_sequencer(first_qname) else "header"
+            origin["platform_source"] = detected_source or (
+                "read_name" if first_qname else "header"
             )
 
     # Aligner from @PG
@@ -502,7 +527,7 @@ def extract_fastq_origin(
         origin["lab_source"] = "filename"
 
     if sequencer and sequencer != "Unknown":
-        origin["machine"] = sequencer
+        origin["machine"] = _sanitize_machine_label(sequencer)
         origin["machine_source"] = "read_name"
 
     if direct_platform := format_platform_label(platform):
@@ -564,10 +589,17 @@ def _extract_vcf_caller(
             if cmd_id in _GATK_CALLING_IDS and gatk_calling is None:
                 ver = _clean_text(attrs.get("Version"))
                 gatk_calling = " ".join(part for part in ("GATK", cmd_id, ver) if part)
-        elif m := _VCF_CLAIR3_HEADER_RE.match(line):
+        elif m := _VCF_CLAIR3_VER_RE.match(line):
             if clair3 is None:
                 ver = _clean_text(m.group(1))
                 clair3 = f"Clair3 {ver}" if ver else "Clair3"
+        elif m := _VCF_CLAIR3_SRC_RE.match(line):
+            if clair3 is None:
+                ver = _clean_text(m.group(1))
+                clair3 = f"Clair3 {ver}" if ver else "Clair3"
+        elif _VCF_CLAIR3_CMD_RE.match(line):
+            if clair3 is None:
+                clair3 = "Clair3"
         elif m := _VCF_BCFTOOLS_CALL_RE.match(line):
             if bcftools_call is None:
                 bcftools_call = f"bcftools call {m.group(1)}"
