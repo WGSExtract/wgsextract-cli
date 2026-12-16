@@ -16,6 +16,7 @@ from wgsextract_cli.core.builds import (
     BUILD_PATH_TOKENS,
     T2T_HG002_ALIASES,
     T2T_PR1_ALIASES,
+    canonical_build,
     reference_header_name,
 )
 from wgsextract_cli.core.chromosomes import MITOCHONDRIAL_ALIASES, chromosome_name
@@ -48,7 +49,7 @@ _MAJOR_BUILD_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "T2T PR1",
         re.compile(
-            r"(?<![a-z0-9])(?:t2t[-_ ]?pr1|pr1|thg1243v3|hg01243v3)(?![a-z0-9])",
+            r"(?<![a-z0-9])(?:t2t[-_ ]?pr1|pr1|thg1243v3|hg01243[_-]?v3)(?![a-z0-9])",
             re.IGNORECASE,
         ),
     ),
@@ -350,6 +351,13 @@ def _exact_assembly_build(value: str, *, source_label: str) -> str | None:
         return "T2T HG002"
     if key == "t2t":
         return "T2T"
+    canon = canonical_build(cleaned, exact=True)
+    if canon == "hg19":
+        return "GRCh37"
+    if canon == "hg38":
+        return "GRCh38"
+    if canon == "t2t":
+        return "T2T CHM13"
     return _collapse_build_set(
         _extract_major_builds(cleaned), source_label=source_label
     )
@@ -454,6 +462,20 @@ def _table_build(source: str, *, resource_source: str | None = None) -> str | No
             with opener(source, "rt", encoding="utf-8", errors="replace") as stream:
                 for line in stream:
                     if line.startswith("##"):
+                        lower = line.lower()
+                        if lower.startswith(("##assembly=", "##genome=", "##build=")):
+                            declared = _exact_assembly_build(
+                                line.partition("=")[2], source_label=resource_name
+                            )
+                            if declared:
+                                header_builds.add(declared)
+                            continue
+                        if lower.startswith("##reference="):
+                            ref_name = reference_header_name(line.partition("=")[2])
+                            declared = _filename_major_build(ref_name)
+                            if declared:
+                                header_builds.add(declared)
+                            continue
                         line_builds = _extract_major_builds(line)
                         if not line_builds:
                             if _GNOMAD_V4_RE.search(line):
@@ -522,6 +544,7 @@ def _probe_indexed_out_of_bounds(
     is_vcf: bool,
     chrom_idx: int = 0,
     pos_idx: int = 1,
+    exclude_contigs: frozenset[str] | set[str] = frozenset(),
 ) -> bool:
     """Use an existing .tbi/.csi index to probe past every known contig end in
     one O(contigs) index lookup, refusing any out-of-bounds record without
@@ -543,6 +566,8 @@ def _probe_indexed_out_of_bounds(
         return True
     probes: list[tuple[str, str, int]] = []
     for res_contig in contigs:
+        if res_contig in exclude_contigs:
+            continue
         alias = match_chromosome_name(res_contig, lengths)
         if alias is None:
             continue
@@ -578,12 +603,15 @@ def _probe_indexed_out_of_bounds(
             else ["tabix", "-R", str(regions), resource]
         )
         first_line = ""
-        with popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-        ) as proc:
+        with (
+            tempfile.TemporaryFile() as err_file,
+            popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=err_file,
+                text=True,
+            ) as proc,
+        ):
             assert proc.stdout is not None
             try:
                 for line in proc.stdout:
@@ -591,12 +619,25 @@ def _probe_indexed_out_of_bounds(
                     if stripped and not stripped.startswith("#"):
                         first_line = stripped
                         break
-            finally:
+            except BaseException:
                 if proc.poll() is None:
                     proc.kill()
                 with suppress(OSError):
                     proc.stdout.close()
                 proc.wait()
+                raise
+            if first_line and proc.poll() is None:
+                proc.kill()
+            with suppress(OSError):
+                proc.stdout.close()
+            rc = proc.wait()
+            if not first_line and rc != 0:
+                err_file.seek(0)
+                detail = err_file.read().decode("utf-8", errors="replace").strip()
+                raise WGSExtractError(
+                    f"{label} coordinate bounds probe failed for {resource_name}: "
+                    f"{detail or f'exit code {rc}'}"
+                )
         if first_line:
             row = first_line.split("\t")
             c_idx, p_idx = (0, 1) if is_vcf else (chrom_idx, pos_idx)
@@ -650,15 +691,25 @@ def _warn_build_unverified(
     resource_name: str,
     query_build: str | None,
     resource_build: str | None,
+    *,
+    is_bigwig: bool = False,
 ) -> None:
+    advice = (
+        "Verify that the bigWig track matches the query VCF's genome assembly "
+        "(bigWig tracks store per-base scores without REF alleles)."
+        if is_bigwig
+        else (
+            "Pass --ref with the matching reference FASTA to validate coordinates "
+            "and REF alleles."
+        )
+    )
     warn(
         "annotation_build_unverified",
         f"Could not verify genome build concordance between the query VCF and "
         f"{label} resource {resource_name} "
         f"(query build: {query_build or 'unknown'}, "
         f"resource build: {resource_build or 'unknown'}). "
-        "Pass --ref with the matching reference FASTA to validate coordinates "
-        "and REF alleles.",
+        f"{advice}",
         label=label,
         resource=resource_name,
         query_build=query_build,
@@ -702,7 +753,7 @@ def check_bigwig_build_concordance(
             f"but {bw_name} is {bw_build}."
         )
     if not _builds_verified_match(query_build, bw_build):
-        _warn_build_unverified(label, bw_name, query_build, bw_build)
+        _warn_build_unverified(label, bw_name, query_build, bw_build, is_bigwig=True)
 
 
 def check_annotation_build_concordance(
@@ -760,6 +811,7 @@ def check_annotation_build_concordance(
     if is_vcf_path(resource, bcf=False):
         res_header = vcf_detection_header(resource)
         res_lengths = header_contig_lengths(res_header)
+        exempt_mito_contigs: set[str] = set()
         if expected_lengths and res_lengths:
             for contig, length in res_lengths.items():
                 alias = match_chromosome_name(contig, expected_lengths)
@@ -775,6 +827,7 @@ def check_annotation_build_concordance(
                         and alias in MITOCHONDRIAL_ALIASES
                         and {length, expected} == {16569, 16571}
                     ):
+                        exempt_mito_contigs.add(contig)
                         continue
                     raise UsageError(
                         f"{label} reference/build mismatch: {resource_name} contig "
@@ -792,7 +845,12 @@ def check_annotation_build_concordance(
             )
         if expected_lengths:
             _probe_indexed_out_of_bounds(
-                resource, expected_lengths, resource_name, label, is_vcf=True
+                resource,
+                expected_lengths,
+                resource_name,
+                label,
+                is_vcf=True,
+                exclude_contigs=exempt_mito_contigs,
             )
         if not reference and not _builds_verified_match(expected_build, res_build):
             _warn_build_unverified(label, resource_name, expected_build, res_build)

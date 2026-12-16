@@ -589,7 +589,12 @@ def test_2754_bigwig_warns_when_query_and_track_have_unverified_build(
     )
     assert result.status == "ok", result.error
     assert _query(outdir / "gerp_annotated.vcf.gz", "%ID:%GERP\n") == ["snv:2.5"]
-    assert any(w.code == "annotation_build_unverified" for w in result.warnings)
+    bigwig_warnings = [
+        w for w in result.warnings if w.code == "annotation_build_unverified"
+    ]
+    assert len(bigwig_warnings) == 1
+    assert "bigwig" in bigwig_warnings[0].message.lower()
+    assert "--ref" not in bigwig_warnings[0].message
 
 
 def test_2754_conflicting_declared_assembly_and_contig_length_is_refused(
@@ -871,3 +876,215 @@ def test_2754_no_ref_counts_mnv_and_symbolic_del_but_excludes_gvcf_non_ref(
     ]
     assert len(indel_warnings) == 1
     assert indel_warnings[0].details.get("count") == 2
+
+
+@needs_tools("samtools")
+def test_2754_fasta_backed_exempt_chrm_16570_does_not_abort_autosomal_annotation(
+    tmp_path: Path,
+) -> None:
+    """With a FASTA (rCRS MT=16,569), a Yoruba resource chrM=16,571 carrying a
+    record at chrM:16570 must not abort in the bounds probe; chrM is skipped by
+    matching.py while autosomal records still annotate cleanly."""
+    ref = write_fasta(
+        tmp_path / "ref.fa",
+        {"chr1": "A" * 99 + "C" + "A" * 100, "MT": "A" * 16569},
+    )
+    query = Path(
+        fast_bgzip_index_text(
+            tmp_path / "query.vcf.gz",
+            "##fileformat=VCFv4.2\n"
+            "##contig=<ID=chr1,length=200>\n"
+            "##contig=<ID=MT,length=16569>\n"
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="g">\n'
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+            "chr1\t100\tauto\tC\tT\t.\tPASS\t.\tGT\t0/1\n"
+            "MT\t100\tmito\tA\tG\t.\tPASS\t.\tGT\t1/1\n",
+        )
+    )
+    resource = Path(
+        fast_bgzip_index_text(
+            tmp_path / "gnomad.vcf.gz",
+            "##fileformat=VCFv4.2\n"
+            "##contig=<ID=1,length=200>\n"
+            "##contig=<ID=chrM,length=16571>\n"
+            '##INFO=<ID=AF,Number=A,Type=Float,Description="f">\n'
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            "1\t100\t.\tC\tT\t.\t.\tAF=0.05\n"
+            "chrM\t16570\t.\tA\tG\t.\t.\tAF=0.2\n",
+        )
+    )
+    outdir = tmp_path / "out"
+    result = api.annotate.gnomad(
+        api.AnnotateGnomadParams(
+            vcf_input=query, gnomad_file=resource, ref=ref, outdir=outdir
+        ),
+        check=False,
+    )
+    assert result.status == "ok", result.error
+    assert _query(outdir / "gnomad_annotated.vcf.gz", "%ID:%GNOMAD_AF\n") == [
+        "auto:0.05",
+        "mito:.",
+    ]
+    assert any(
+        w.code == "annotation_mito_reference_incompatible" for w in result.warnings
+    )
+
+
+def test_2754_tsv_numeric_build_alias_38_in_genome_column_is_refused(
+    tmp_path: Path,
+) -> None:
+    """Explicit numeric build aliases like '38' in a TSV genome column must be
+    recognized as GRCh38 and refused against a GRCh37 query VCF."""
+    query = Path(_grch37_snv_sample(tmp_path))
+    table = Path(
+        _tsv(
+            tmp_path / "am.tsv.gz",
+            AM_HEADER,
+            ["chr1 100 C T 38 P1 ENST1 A1V 0.95 likely_pathogenic"],
+        )
+    )
+    result = api.annotate.alphamissense(
+        api.AnnotateAlphamissenseParams(
+            vcf_input=query, am_file=table, outdir=tmp_path / "out"
+        ),
+        check=False,
+    )
+    assert result.status == "failed"
+    assert result.error is not None
+    assert result.error.kind == "usage"
+    assert "mismatch" in result.error.message.lower()
+
+
+def test_2754_tsv_assembly_hg002_and_reference_hg01243_v3_conflict_with_chm13(
+    tmp_path: Path,
+) -> None:
+    """TSV ##assembly=HG002 must parse as T2T HG002 and ##reference=hg01243_v3.fna.gz
+    must parse as T2T PR1, both conflicting with a T2T CHM13 query VCF."""
+    chm13_query = Path(
+        fast_bgzip_index_text(
+            tmp_path / "chm13.vcf.gz",
+            "##fileformat=VCFv4.2\n"
+            "##assembly=T2T-CHM13v2.0\n"
+            "##contig=<ID=chr1,length=248387328>\n"
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="g">\n'
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+            "chr1\t100\tsnv\tC\tT\t.\tPASS\t.\tGT\t0/1\n",
+        )
+    )
+    hg002_tsv = Path(
+        _tsv(
+            tmp_path / "scores_a.tsv.gz",
+            "##assembly=HG002\n#Chr\tStart\tEnd\tScore",
+            ["chr1 100 100 3.0"],
+        )
+    )
+    pr1_tsv = Path(
+        _tsv(
+            tmp_path / "scores_b.tsv.gz",
+            "##reference=hg01243_v3.fna.gz\n#Chr\tStart\tEnd\tScore",
+            ["chr1 100 100 3.0"],
+        )
+    )
+    for bad_table, out_name, expected_build in (
+        (hg002_tsv, "out_hg002", "T2T HG002"),
+        (pr1_tsv, "out_pr1", "T2T PR1"),
+    ):
+        result = api.annotate.phylop(
+            api.AnnotatePhylopParams(
+                vcf_input=chm13_query,
+                phylop_file=bad_table,
+                outdir=tmp_path / out_name,
+            ),
+            check=False,
+        )
+        assert result.status == "failed"
+        assert result.error is not None
+        assert result.error.kind == "usage"
+        assert expected_build in result.error.message
+
+    pr1_vcf = Path(
+        fast_bgzip_index_text(
+            tmp_path / "scores_pr1.vcf.gz",
+            "##fileformat=VCFv4.2\n"
+            "##reference=file:///refs/hg01243_v3.fna.gz\n"
+            "##contig=<ID=chr1>\n"
+            '##INFO=<ID=AF,Number=A,Type=Float,Description="f">\n'
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            "chr1\t100\t.\tC\tT\t.\t.\tAF=0.05\n",
+        )
+    )
+    vcf_result = api.annotate.gnomad(
+        api.AnnotateGnomadParams(
+            vcf_input=chm13_query,
+            gnomad_file=pr1_vcf,
+            outdir=tmp_path / "out_pr1_vcf",
+        ),
+        check=False,
+    )
+    assert vcf_result.status == "failed"
+    assert vcf_result.error is not None
+    assert vcf_result.error.kind == "usage"
+    assert "T2T PR1" in vcf_result.error.message
+
+
+def test_2754_nonzero_bounds_probe_without_stdout_fails_instead_of_passing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When the index bounds probe exits nonzero with empty stdout, it must
+    raise an error rather than silently passing the bounds check."""
+    import io
+
+    from wgsextract_cli.commands.vcf import resource_ref_check
+
+    query = Path(_grch38_snv_sample(tmp_path))
+    resource = Path(
+        fast_bgzip_index_text(
+            tmp_path / "gnomad_hg38.vcf.gz",
+            "##fileformat=VCFv4.2\n"
+            f"##contig=<ID=1,length={HG38_CHR1}>\n"
+            '##INFO=<ID=AF,Number=A,Type=Float,Description="f">\n'
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            "1\t100\t.\tC\tT\t.\t.\tAF=0.05\n",
+        )
+    )
+    real_popen = getattr(resource_ref_check, "popen", None)
+
+    class _FailingProbe:
+        def __init__(self, stderr: object) -> None:
+            self.stdout = io.StringIO("")
+            self._stderr = stderr
+
+        def __enter__(self) -> _FailingProbe:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+        def poll(self) -> int:
+            return 1
+
+        def kill(self) -> None:
+            return None
+
+        def wait(self) -> int:
+            if hasattr(self._stderr, "write"):
+                self._stderr.write(b"simulated index read error\n")
+            return 1
+
+    def failing_probe_popen(cmd: list[str], **kwargs: object) -> object:
+        if cmd[:2] == ["bcftools", "query"] and "-R" in cmd:
+            return _FailingProbe(kwargs.get("stderr"))
+        assert real_popen is not None
+        return real_popen(cmd, **kwargs)
+
+    monkeypatch.setattr(resource_ref_check, "popen", failing_probe_popen, raising=False)
+    result = api.annotate.gnomad(
+        api.AnnotateGnomadParams(
+            vcf_input=query, gnomad_file=resource, outdir=tmp_path / "out"
+        ),
+        check=False,
+    )
+    assert result.status == "failed"
+    assert result.error is not None
+    assert "bounds probe failed" in result.error.message.lower()
+    assert "simulated index read error" in result.error.message
