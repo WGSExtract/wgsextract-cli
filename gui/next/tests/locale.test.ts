@@ -89,7 +89,7 @@ test("#2287: navigation, workspace, setup and starter-reference names are user-f
   assert.equal(message("next.settings.next"), "New interface");
   assert.equal(message("next.references.bootstrap"), "Starter reference files");
   assert.equal(message("app.nextSetup.coreRuntime"), "Bundled programs");
-  assert.equal(message("next.access.phone.signInTitle"), "Sign in from other devices");
+  assert.equal(message("next.shell.reportIssue"), "Report issue");
 
   const sidebarKeys = [
     "next.shell.library",
@@ -101,7 +101,7 @@ test("#2287: navigation, workspace, setup and starter-reference names are user-f
     "next.shell.references",
     "next.shell.programTools",
     "next.shell.learn",
-    "next.access.phone.title",
+    "next.shell.reportIssue",
     "next.shell.settings",
     "next.shell.switchClassic",
   ];
@@ -119,9 +119,7 @@ test("#2287: navigation, workspace, setup and starter-reference names are user-f
     "next.settings.next",
     "next.references.bootstrap",
     "app.nextSetup.coreRuntime",
-    "next.access.phone.signInTitle",
-    "next.access.phone.signInBody",
-    "next.access.phone.openSettings",
+    "next.shell.reportIssue",
   ];
   const noStaleAnalysisTools = [
     "next.jobs.failure.analysisTools",
@@ -173,7 +171,7 @@ test("#2287: navigation, workspace, setup and starter-reference names are user-f
   }
   setLocale("fr");
   assert.equal(message("next.jobs.failure.analysisTools"), "Ouvrir les programmes installés");
-  assert.equal(message("next.access.phone.openSettings"), "Ouvrir l’accès à distance dans les paramètres");
+  assert.equal(message("next.shell.reportIssue"), "Signaler un problème");
   assert.equal(message("next.references.jobs"), "Ouvrir les travaux");
 });
 

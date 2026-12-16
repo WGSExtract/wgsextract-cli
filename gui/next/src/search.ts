@@ -27,7 +27,7 @@ export function searchDestinations(people: readonly Person[], canAdd: boolean): 
     [text.references, "/next/references/data", "reference data"],
     [text.programTools, "/next/programs", "tools programs optional dependencies install"],
     [text.learn, "/next/learn", "workflow guide"],
-    [accessText.phone.title, "/next/phone"],
+    [text.reportIssue, "/next/settings#report-issue", "bug problem report issue"],
     [text.settings, "/next/settings"],
     ...(canAdd ? [[text.add, "/next/add"] as const] : []),
   ];

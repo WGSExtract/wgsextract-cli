@@ -27,6 +27,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/hts"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/netcost"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/server"
 )
@@ -583,6 +584,8 @@ func runServe(args []string) error {
 	if normalizedNetwork != "" {
 		mode := normalizedNetwork
 		serverCfg.EffectiveNetworkMode = func() string { return mode }
+	} else if !*cliOnly {
+		serverCfg.DetectNetworkCost = netcost.Detect
 	}
 	if !*cliOnly {
 		serverCfg.NextDistDir = *nextDir

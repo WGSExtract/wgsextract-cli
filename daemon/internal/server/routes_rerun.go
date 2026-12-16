@@ -830,7 +830,7 @@ func nonEmptyStringList(v any) ([]string, bool) {
 	return out, true
 }
 
-func (s *Server) effectiveNetworkModeFromSettings(settings map[string]any) string {
+func (s *Server) effectiveNetworkModeFromSettings(settings map[string]any, detectedCost string) string {
 	if s.cfg.EffectiveNetworkMode != nil {
 		if mode, ok := defaultRerunPolicy.ParseNetworkMode(s.cfg.EffectiveNetworkMode()); ok {
 			return string(mode)
@@ -842,23 +842,28 @@ func (s *Server) effectiveNetworkModeFromSettings(settings map[string]any) strin
 		return string(defaultRerunPolicy.NetworkLinks.NetworkModes.PendingEffectiveMode)
 	}
 	pref, _ := settings["networkMode"].(string)
+	cost := policy.NetworkCost(detectedCost)
+	if cost != policy.NetworkCostUnconstrained && cost != policy.NetworkCostConstrained && cost != policy.NetworkCostUnknown {
+		cost = policy.NetworkCostUnknown
+	}
 	return string(defaultRerunPolicy.EffectiveNetworkMode(policy.NetworkSettings{
 		Consent:      policy.DesktopConsentAccepted,
 		Mode:         policy.NetworkPreference(pref),
-		DetectedCost: policy.NetworkCostUnknown,
+		DetectedCost: cost,
 	}))
 }
 
 // withCurrentNetworkMode holds the shared app-settings lock across the final mode
 // evaluation and dispatch of an approved download POST, matching network-settings.ts.
 func (s *Server) withCurrentNetworkMode(fn func(mode string) error) error {
+	detectedCost := s.detectNetworkCost()
 	if s.cfg.AppSettingsFilePath == "" {
 		s.appSettingsMu.RLock()
 		defer s.appSettingsMu.RUnlock()
-		return fn(s.effectiveNetworkModeFromSettings(s.inMemoryAppSettings))
+		return fn(s.effectiveNetworkModeFromSettings(s.inMemoryAppSettings, detectedCost))
 	}
 	return auth.WithSettingsFileLock(s.cfg.AppSettingsFilePath, func(target string) error {
 		settings, _, _ := readAppSettingsFile(target)
-		return fn(s.effectiveNetworkModeFromSettings(settings))
+		return fn(s.effectiveNetworkModeFromSettings(settings, detectedCost))
 	})
 }

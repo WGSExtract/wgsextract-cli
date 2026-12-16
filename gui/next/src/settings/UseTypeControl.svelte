@@ -2,7 +2,7 @@
   import { useTypesPolicy, type PolicyUseType } from "../../../app/shared/policy.ts";
   import { message } from "../locale.ts";
   import { parseSettingsUseType } from "../use-type.ts";
-  import { desktop, type DesktopSettings } from "./api.ts";
+  import { desktop, DesktopResponseError, type DesktopSettings } from "./api.ts";
   import { settingsText as t } from "./strings.ts";
 
   let {
@@ -23,14 +23,14 @@
   const invalidStored = $derived(current === undefined && !pending);
   let busy = $state(false);
   let saved = $state(false);
-  let error = $state(false);
+  let error = $state<string>();
 
   async function selectUseType(next: PolicyUseType) {
     if (busy || next === current) return;
     busy = true;
     pending = next;
     saved = false;
-    error = false;
+    error = undefined;
     try {
       const { values: persisted } = await desktop<Pick<DesktopSettings, "values">>(
         "next/settings/save",
@@ -40,8 +40,8 @@
       );
       changed({ values: { ...settings.values, use_type: persisted.use_type ?? next } });
       saved = true;
-    } catch {
-      error = true;
+    } catch (err) {
+      error = err instanceof DesktopResponseError ? `${t.useTypeError} (${err.message})` : t.useTypeError;
     } finally {
       pending = undefined;
       busy = false;
@@ -75,7 +75,7 @@
           {message("next.policy.useTypeLoadFailed")}
         </p>{/if}
       {#if saved}<p class="use-type-feedback" role="status">{t.useTypeSaved}</p>{/if}
-      {#if error}<p class="use-type-feedback" role="alert">{t.useTypeError}</p>{/if}
+      {#if error}<p class="use-type-feedback" role="alert">{error}</p>{/if}
     </div>
   </div>
 </section>

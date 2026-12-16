@@ -694,7 +694,8 @@
         {saveTheme}
         {linkNames}
         {saveLinkNames}
-        {showAbout}
+        update={updates.visible}
+        checkUpdate={updates.checkManual}
         recovered={afterSetup}
         canAdd={canEdit}
         hasAlignment={files.some((file) => ["BAM", "CRAM"].includes(file.tag.toUpperCase()))}

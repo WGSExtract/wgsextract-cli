@@ -72,6 +72,9 @@ export const text = {
   get settings() {
     return message("next.shell.settings");
   },
+  get reportIssue() {
+    return message("next.shell.reportIssue");
+  },
   get theme() {
     return message("next.shell.theme");
   },

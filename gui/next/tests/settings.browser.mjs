@@ -561,12 +561,11 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
     await about.getByRole("button", { name: "Done" }).click();
     await allow.click();
     await update.waitFor({ state: "detached" });
-    await page.getByRole("region", { name: "About" }).getByRole("button", { name: "Open About" }).click();
-    assert.equal(await about.getByText("Update available: 1.1.0").count(), 0);
+    assert.equal(await page.getByRole("region", { name: "About" }).getByText("Update available: 1.1.0").count(), 0);
     assert.deepEqual(await page.evaluate(() => globalThis.updateChecks), ["gfc_update_check"]);
   });
 
-  test("#2009: an up-to-date version is shown in About, not the rail", async (t) => {
+  test("#2009: an up-to-date version is shown inline in Settings About, not the rail", async (t) => {
     const network = { mode: "low", consent: "accepted", allowUpdateChecks: true };
     const { page, url } = await setupBrowser(t, network);
     await page.addInitScript(() => {
@@ -576,18 +575,15 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
     });
     await page.route("**/api/network-settings", (route) => route.fulfill({ json: network }));
     await page.goto(`${url}/next/settings`, { waitUntil: "domcontentloaded" });
-    const settings = page.getByRole("region", { name: "About" });
-    await settings.getByText("Version 1.0.0").waitFor();
-    await settings.getByRole("button", { name: "Open About" }).click();
-    const about = page.getByRole("dialog");
-    await about.getByText("You’re up to date.").waitFor();
-    await about.getByText("App version", { exact: true }).waitFor();
-    await about
+    const aboutSection = page.getByRole("region", { name: "About" });
+    await aboutSection.getByText("You’re up to date.").waitFor();
+    await aboutSection.getByText("App version", { exact: true }).waitFor();
+    await aboutSection
       .locator("dd")
       .first()
       .filter({ hasText: /^1\.0\.0$/ })
       .waitFor();
-    await about.getByRole("button", { name: "Done" }).click();
+    assert.equal(await aboutSection.getByRole("button", { name: "Open About" }).count(), 0);
     const rail = page.getByRole("navigation", { name: "WGS Extract" });
     assert.equal(await rail.getByRole("button", { name: /Open About|Update available/ }).count(), 0);
     assert.equal(await rail.getByText("1.0.0", { exact: true }).count(), 0); // locator-guard: dynamic — fixture metadata
@@ -1339,10 +1335,11 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
     assert.equal(await theme.getByRole("radio", { name: "Dark" }).isChecked(), true);
-    const systemName = page.getByRole("region", { name: "About" }).getByText("Example workstation"); // locator-guard: dynamic — fixture metadata
-    assert.equal(await systemName.isVisible(), false);
-    await page.getByText("Computer name", { exact: true }).click();
+    const aboutSection = page.getByRole("region", { name: "About" });
+    const systemName = aboutSection.getByText("Example workstation"); // locator-guard: dynamic — fixture metadata
     await systemName.waitFor();
+    assert.equal(await systemName.isVisible(), true);
+    await aboutSection.getByText("Computer name", { exact: true }).waitFor();
     await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("wgsextract-gui-show-about")));
     const about = page.getByRole("dialog", { name: "About WGS Extract" });
     await about.getByText("App version", { exact: true }).waitFor();
@@ -1426,6 +1423,74 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
       assert.equal(metrics.whiteSpace, "nowrap", `Expected nowrap on .tool-version, got ${metrics.whiteSpace}`);
       assert.equal(metrics.lineCount, 1, `Expected "Version not reported" on 1 line, got ${metrics.lineCount} lines`);
       await assertMainFits(page);
+    }
+  );
+
+  test(
+    "Sidebar Report issue navigates to #report-issue, expands Problem report, and open failures give actionable recovery",
+    { timeout: 60_000 },
+    async (t) => {
+      const { page, url } = await setupBrowser(t, {
+        mode: "full",
+        consent: "accepted",
+        detectedCost: "unconstrained",
+        allowUpdateChecks: false,
+      });
+      let openResponse = {
+        status: 500,
+        json: { error: "Could not open problem report in the system browser.", code: "open_failed" },
+      };
+      await page.route("**/api/next/problem-report/preview", (route) =>
+        route.fulfill({
+          json: {
+            id: "draft-1",
+            title: "Problem with wgsextract 0.16.1",
+            description: null,
+            diagnostics:
+              "### Environment\n\n- wgsextract: 0.16.1 (source checkout, git 75aa5c97b)\n- Folders:\n  - Folder 1 (current folder): <path>/<name> — 120.5 GiB free",
+            shortened: false,
+          },
+        })
+      );
+      await page.route("**/api/next/problem-report/open", (route) => route.fulfill(openResponse));
+
+      // Navigate from Library via Sidebar "Report issue" link.
+      await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+      const nav = page.getByRole("navigation", { name: "WGS Extract" });
+      await nav.getByRole("link", { name: "Report issue", exact: true }).click();
+      await page.waitForFunction(() => globalThis.location.hash === "#report-issue");
+
+      const reportDisclosure = page.locator("details#report-issue");
+      await reportDisclosure.waitFor();
+      assert.equal(await reportDisclosure.evaluate((el) => el.open), true);
+
+      // Prepare preview and trigger host-open failure (HTTP 500 open_failed).
+      await reportDisclosure.getByRole("button", { name: "Preview report" }).click();
+      await reportDisclosure.getByRole("button", { name: "Open a prefilled GitHub issue" }).click();
+      await reportDisclosure.getByRole("button", { name: "Open draft on GitHub" }).click();
+
+      const recovery = reportDisclosure.locator(".report-open-recovery");
+      await recovery.waitFor();
+      await recovery.getByText("Could not launch a browser on this computer.", { exact: false }).waitFor();
+      await recovery.getByRole("button", { name: "Copy report text" }).waitFor();
+      const newIssueLink = recovery.getByRole("link", { name: "Open new issue on GitHub" });
+      assert.equal(
+        await newIssueLink.getAttribute("href"),
+        "https://github.com/WGSExtract/wgsextract-cli/issues/new?template=bug_report.yml"
+      );
+
+      // Network-blocked failure (HTTP 403) explains why and links to Network settings.
+      openResponse = {
+        status: 403,
+        json: { error: "External links are blocked by Network mode.", code: "network_disallowed" },
+      };
+      await reportDisclosure.getByRole("button", { name: "Open a prefilled GitHub issue" }).click();
+      await reportDisclosure.getByRole("button", { name: "Open draft on GitHub" }).click();
+      await recovery.getByText("Network settings currently block opening GitHub.", { exact: false }).waitFor();
+      assert.equal(
+        await recovery.getByRole("link", { name: "Open Network settings" }).getAttribute("href"),
+        "/next/settings/network"
+      );
     }
   );
 });

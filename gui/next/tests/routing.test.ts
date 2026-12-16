@@ -568,6 +568,9 @@ test("#2190: routeHref, routeFromLocation and parseRoute handle all /next paths 
   assert.equal(parseRoute("jobs/550e8400").jobsRoute, true);
   assert.equal(parseRoute("states").statesRoute, true);
   assert.equal(parseRoute("settings/network").settings, true);
+  assert.equal(parseRoute("viewer").access, "viewer");
+  assert.equal(parseRoute("phone").access, null);
+  assert.equal(routeHref("/next/settings#report-issue"), "/next/settings#report-issue");
   assert.equal(parseRoute("programs").task, undefined);
 
   const task = parseRoute("task/variants/minoo-8dsaf2/cram-4k9p2a?tool=deepvariant&op=call%2Fsmall");

@@ -660,3 +660,121 @@ def test_report_on_a_manifest_or_run_log_and_reject_other_files(
     other.write_text("{}", encoding="utf-8")
     code, _, err = _cli(capfd, "report-issue", "--run", str(other), "--print")
     assert code == 2 and "not a result manifest" in err
+
+
+def test_environment_lines_includes_git_sha_and_git_file_fallback(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import subprocess
+
+    from wgsextract_cli.core import runtime
+    from wgsextract_cli.core.issue_report import environment as env_mod
+
+    # 1. Source checkout using git rev-parse.
+    monkeypatch.setattr(runtime, "source_checkout_root", lambda: tmp_path)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess(
+            a[0], 0, stdout="deadbeef1\n", stderr=""
+        ),
+    )
+    assert env_mod._install_type() == "source checkout, git deadbeef1"
+
+    # 2. Pure-Python .git fallback when git executable is unavailable (worktree .git file + commondir).
+    main_git = tmp_path / "main-git"
+    wt_git = main_git / "worktrees" / "wt1"
+    (main_git / "refs" / "heads").mkdir(parents=True)
+    wt_git.mkdir(parents=True)
+    (main_git / "refs" / "heads" / "feature").write_text(
+        "0123456789abcdef0123456789abcdef01234567\n", encoding="utf-8"
+    )
+    (wt_git / "HEAD").write_text("ref: refs/heads/feature\n", encoding="utf-8")
+    (wt_git / "commondir").write_text("../..\n", encoding="utf-8")
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    (checkout / ".git").write_text(f"gitdir: {wt_git}\n", encoding="utf-8")
+
+    def _no_git(*_a: object, **_kw: object) -> object:
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(runtime, "source_checkout_root", lambda: checkout)
+    monkeypatch.setattr(subprocess, "run", _no_git)
+    assert env_mod._install_type() == "source checkout, git 012345678"
+
+
+def test_environment_lines_lists_numbered_redacted_folders_with_distinct_free_space(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import shutil
+    from collections import namedtuple
+
+    from wgsextract_cli.core import config
+    from wgsextract_cli.core.issue_report import environment as env_mod
+
+    Usage = namedtuple("Usage", ["total", "used", "free"])
+
+    cwd_dir = tmp_path / "secret_user_cwd"
+    ssd_out = tmp_path / "ssd_drive" / "private_output"
+    ssd_tmp = tmp_path / "ssd_drive" / "private_tmp"
+    nas_genomes = tmp_path / "nas_mount" / "family_genomes"
+    nas_refs = tmp_path / "nas_mount" / "refs_folder"
+    nas_extra = tmp_path / "nas_mount" / "extra_allowed"
+    for d in (cwd_dir, ssd_out, ssd_tmp, nas_genomes, nas_refs, nas_extra):
+        d.mkdir(parents=True)
+
+    monkeypatch.chdir(cwd_dir)
+    fake_settings = {
+        "output_directory": str(ssd_out),
+        "temp_directory": str(ssd_tmp),
+        "mygenomes_library": str(nas_genomes),
+        "reference_genome_library": str(nas_refs),
+        "reference_library": str(
+            nas_refs
+        ),  # duplicate path with reference_genome_library
+        "log_dir": str(tmp_path / "missing_subdir" / "logs"),
+        "server_allowed_paths": [str(nas_genomes), str(nas_extra)],
+    }
+    monkeypatch.setattr(config, "settings", fake_settings)
+
+    def _fake_disk_usage(path: Path) -> object:
+        s = str(path)
+        if "nas_mount" in s:
+            return Usage(total=10 * 1024**4, used=6 * 1024**4, free=4096 * 1024**3)
+        if "ssd_drive" in s:
+            return Usage(total=1024**4, used=500 * 1024**3, free=250 * 1024**3)
+        return Usage(total=500 * 1024**3, used=400 * 1024**3, free=80 * 1024**3)
+
+    monkeypatch.setattr(shutil, "disk_usage", _fake_disk_usage)
+
+    lines = env_mod.environment_lines()
+    text = "\n".join(lines)
+
+    assert "- Folders:" in lines
+    assert "Folder 1 (current folder): <path>/<name> — 80.0 GiB free" in text
+    assert "Folder 2 (output_directory): <path>/<name> — 250.0 GiB free" in text
+    assert "Folder 3 (temp_directory): <path>/<name> — 250.0 GiB free" in text
+    assert (
+        "Folder 4 (mygenomes_library, server_allowed_paths): <path>/<name> — 4096.0 GiB free"
+        in text
+    )
+    assert (
+        "Folder 5 (reference_genome_library, reference_library): <path>/<name> — 4096.0 GiB free"
+        in text
+    )
+    assert "Folder 6 (log_dir): <path>/<name> — 80.0 GiB free" in text
+    assert "Folder 7 (server_allowed_paths): <path>/<name> — 4096.0 GiB free" in text
+
+    # Strict redaction: no raw private folder names or paths may leak.
+    for leaked in (
+        "secret_user_cwd",
+        "ssd_drive",
+        "private_output",
+        "private_tmp",
+        "nas_mount",
+        "family_genomes",
+        "refs_folder",
+        "extra_allowed",
+        str(tmp_path),
+    ):
+        assert leaked not in text, f"raw path detail leaked: {leaked}"
