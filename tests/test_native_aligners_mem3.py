@@ -10,6 +10,7 @@ from pathlib import Path
 import psutil
 import pytest
 
+from tests._vcf_cli_helpers import install_cached_build_parser
 from tests.alignment_test_helpers import _old_alignment
 from tests.fakes.fast_collate import install_fast_samtools_collate
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
@@ -53,7 +54,6 @@ from tests.test_native_aligners import (
     mem3_bin as mem3_bin,
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import cached_eager_parser, cached_lazy_parser
 from wgsextract_cli.core import native_aligners, progress, utils
 from wgsextract_cli.core.alignment.memory import (
     estimate_mapping_memory,
@@ -131,18 +131,7 @@ def _fast_collate(monkeypatch: pytest.MonkeyPatch) -> None:
     # /proc tree scans in these aligner-selection regressions.
     monkeypatch.setattr(progress, "process_cpu_seconds", lambda *_pids: None)
     monkeypatch.setattr(utils, "process_cpu_seconds", lambda *_pids: None)
-    from wgsextract_cli.cli import parser as cli_parser
-
-    real_build_parser = cli_parser.build_parser
-
-    def _cached_build_parser(*, lazy: bool = False):
-        monkeypatch.setattr(cli_parser, "build_parser", real_build_parser)
-        try:
-            return cached_lazy_parser() if lazy else cached_eager_parser()
-        finally:
-            monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
-
-    monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
+    install_cached_build_parser(monkeypatch)
 
 
 @pytest.fixture(scope="module")
