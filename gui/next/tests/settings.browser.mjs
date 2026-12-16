@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 import test, { after, before, describe } from "node:test";
@@ -1669,6 +1669,66 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
       assert.equal(await page.evaluate(() => globalThis.__revokedBlobUrls.length), 3);
       const attachButton = screenshotsRegion.getByRole("button", { name: "Attach image", exact: true });
       await attachButton.and(page.locator(":focus")).waitFor();
+
+      // Attach a real JPEG mislabeled as .png (image/png), activate Save PNG, and verify the downloaded
+      // file bytes carry a genuine PNG signature and IHDR dimensions matching the source image.
+      const jpegWidth = 24;
+      const jpegHeight = 16;
+      const jpegBytes = Buffer.from(
+        await page.evaluate(
+          async ({ width, height }) => {
+            const canvas = document.createElement("canvas");
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext("2d");
+            if (!ctx) throw new Error("2D canvas context unavailable");
+            ctx.fillStyle = "#2b6cb0";
+            ctx.fillRect(0, 0, width, height);
+            const blob = await new Promise((resolve, reject) => {
+              canvas.toBlob(
+                (result) => (result ? resolve(result) : reject(new Error("Could not encode JPEG"))),
+                "image/jpeg",
+                0.9
+              );
+            });
+            return Array.from(new Uint8Array(await blob.arrayBuffer()));
+          },
+          { width: jpegWidth, height: jpegHeight }
+        )
+      );
+      assert.deepEqual([...jpegBytes.subarray(0, 3)], [0xff, 0xd8, 0xff]);
+
+      await screenshotsRegion.locator('input[type="file"]').setInputFiles({
+        name: "mislabeled.png",
+        mimeType: "image/png",
+        buffer: jpegBytes,
+      });
+      const mislabeledCard = screenshotsRegion.locator(".screenshot-card").first();
+      await mislabeledCard.waitFor();
+      assert.equal(await mislabeledCard.locator(".screenshot-name").textContent(), "mislabeled.png");
+      const savePngButton = mislabeledCard.getByRole("button", { name: "Save PNG" });
+      await savePngButton.waitFor();
+
+      const downloadPromise = page.waitForEvent("download");
+      void downloadPromise.catch(() => undefined);
+      await savePngButton.click();
+      const download = await downloadPromise;
+      assert.equal(download.suggestedFilename(), "mislabeled.png");
+      const downloadPath = await download.path();
+      assert.ok(downloadPath, "Expected Playwright download path for converted PNG");
+      const downloadedPng = await readFile(downloadPath);
+      assert.ok(downloadedPng.length >= 24, "Expected PNG header and IHDR chunk");
+      assert.deepEqual(
+        [...downloadedPng.subarray(0, 8)],
+        [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+        "Downloaded Save PNG bytes must start with PNG magic signature"
+      );
+      assert.equal(downloadedPng.subarray(12, 16).toString("ascii"), "IHDR");
+      assert.equal(downloadedPng.readUInt32BE(16), jpegWidth);
+      assert.equal(downloadedPng.readUInt32BE(20), jpegHeight);
+
+      await mislabeledCard.getByRole("button", { name: "Remove", exact: false }).click();
+      await page.waitForFunction(() => document.querySelectorAll(".screenshot-card").length === 0);
 
       // Prepare preview and trigger host-open failure (HTTP 500 open_failed).
       await reportSection.getByRole("button", { name: "Preview report" }).click();

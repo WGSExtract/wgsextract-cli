@@ -242,6 +242,96 @@ test("prepareScreenshotEntry rejects bad.png plain text and corrupt images and r
   }
 });
 
+test("prepareScreenshotEntry rejects truncated images when onload reports dimensions but img.decode() rejects and revokes the temporary URL", async () => {
+  const origImage = Object.getOwnPropertyDescriptor(globalThis, "Image");
+
+  let seq = 0;
+  const active = new Set<string>();
+  const revoked: string[] = [];
+  const fakeUrls: ObjectUrlApi = {
+    createObjectURL() {
+      seq += 1;
+      const url = `blob:decode-${seq}`;
+      active.add(url);
+      return url;
+    },
+    revokeObjectURL(url) {
+      active.delete(url);
+      revoked.push(url);
+    },
+  };
+
+  let shouldRejectDecode = true;
+  let decodeCalls = 0;
+  class FakeDecodeImage {
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    naturalWidth = 0;
+    naturalHeight = 0;
+
+    set src(_value: string) {
+      queueMicrotask(() => {
+        this.naturalWidth = 16;
+        this.naturalHeight = 16;
+        this.onload?.();
+      });
+    }
+
+    decode(): Promise<void> {
+      decodeCalls += 1;
+      return shouldRejectDecode ? Promise.reject(new Error("The source image cannot be decoded.")) : Promise.resolve();
+    }
+  }
+
+  Object.defineProperty(globalThis, "Image", {
+    configurable: true,
+    writable: true,
+    value: FakeDecodeImage,
+  });
+
+  try {
+    // Valid PNG magic header with truncated/corrupt pixel data: onload reports 16x16, but img.decode() rejects.
+    const truncatedPng = new File(
+      [
+        new Uint8Array([
+          0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+        ]),
+      ],
+      "truncated.png",
+      { type: "image/png" }
+    );
+    const rejected = await prepareScreenshotEntry(
+      { blob: truncatedPng, name: truncatedPng.name, source: "file", index: 1 },
+      0,
+      { urls: fakeUrls }
+    );
+    assert.deepEqual(rejected, { ok: false, error: "unsupported_type" });
+    assert.equal(decodeCalls, 1);
+    assert.deepEqual(revoked, ["blob:decode-1"]);
+    assert.equal(active.size, 0);
+
+    // When img.decode() resolves with positive dimensions, the screenshot is accepted and keeps its object URL.
+    shouldRejectDecode = false;
+    const accepted = await prepareScreenshotEntry(
+      { blob: truncatedPng, name: "valid.png", source: "file", index: 2 },
+      0,
+      { urls: fakeUrls }
+    );
+    assert.equal(accepted.ok, true);
+    assert.equal(decodeCalls, 2);
+    if (accepted.ok) {
+      assert.equal(accepted.entry.width, 16);
+      assert.equal(accepted.entry.height, 16);
+      assert.equal(accepted.entry.objectUrl, "blob:decode-2");
+    }
+    assert.deepEqual(revoked, ["blob:decode-1"]);
+    assert.equal(active.size, 1);
+  } finally {
+    if (origImage) Object.defineProperty(globalThis, "Image", origImage);
+    else Reflect.deleteProperty(globalThis, "Image");
+  }
+});
+
 test("copyScreenshotToClipboard invokes navigator.clipboard.write synchronously before JPEG->PNG conversion settles", async () => {
   const origNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   const origClipboardItem = Object.getOwnPropertyDescriptor(globalThis, "ClipboardItem");

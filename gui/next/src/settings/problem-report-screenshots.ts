@@ -284,20 +284,25 @@ export function revokeAllScreenshotUrls(
   for (const shot of shots) revokeScreenshotUrl(shot, urls);
 }
 
-export function readImageDimensions(objectUrl: string): Promise<{ width: number; height: number } | undefined> {
-  if (typeof Image === "undefined") return Promise.resolve(undefined);
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      resolve(
-        img.naturalWidth > 0 && img.naturalHeight > 0
-          ? { width: img.naturalWidth, height: img.naturalHeight }
-          : undefined
-      );
-    };
-    img.onerror = () => resolve(undefined);
+export async function readImageDimensions(objectUrl: string): Promise<{ width: number; height: number } | undefined> {
+  if (typeof Image === "undefined") return undefined;
+  const img = new Image();
+  const loaded = await new Promise<boolean>((resolve) => {
+    img.onload = () => resolve(true);
+    img.onerror = () => resolve(false);
     img.src = objectUrl;
   });
+  if (!loaded) return undefined;
+  if (typeof img.decode === "function") {
+    try {
+      await img.decode();
+    } catch {
+      return undefined;
+    }
+  }
+  return img.naturalWidth > 0 && img.naturalHeight > 0
+    ? { width: img.naturalWidth, height: img.naturalHeight }
+    : undefined;
 }
 
 function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
