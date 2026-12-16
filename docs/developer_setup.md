@@ -779,6 +779,144 @@ and divide each by the all-repository merge count from `summarize` (leave the
 rates unavailable if no PRs merged). Review percentiles include merged PRs
 with no Copilot review.
 
+## Live dev server & browser annotations
+
+`scripts/dev_annotate_proxy.py` runs a local HTTP reverse proxy in front of the
+Web UI development server. It injects `scripts/dev_annotate_ui.js` into
+`200 OK` HTML pages so you can click any element in the browser (`Annotate` in
+the dev build bar, or `Alt+A`), write a note, and either deliver the structured
+prompt to a local coding agent or save it in `out/dev-annotations/queue.jsonl`.
+
+The proxy uses only the Python 3.13 standard library, binds loopback
+(`127.0.0.1:8781`) by default, validates incoming `Host`/`Origin` headers, and
+rejects non-loopback `--listen` addresses unless `--allow-non-loopback` is
+passed explicitly on the CLI.
+
+### Start the dev server and proxy
+
+1. Start the Web UI development server with `WGSE_DEV_BUILD=1` so the dev build
+   bar is rendered. `just gui-run` serves the Web UI on `http://127.0.0.1:8787`
+   by default (or set `PORT=8780` to use `8780`):
+
+   ```bash
+   WGSE_DEV_BUILD=1 just gui-run
+   ```
+
+   The Web UI server is the HTML upstream for the annotation proxy. If you also
+   run the CLI HTTP/JSON API server directly, it uses `--listen` (for example
+   `pixi run wgsextract serve --listen 127.0.0.1:8780` or
+   `wgsextractd --listen 127.0.0.1:8780`).
+
+2. Start the annotation proxy in a second terminal, pointing `--upstream` at
+   the Web UI server (`http://127.0.0.1:8787`, or `http://127.0.0.1:8780` if
+   you started it with `PORT=8780`):
+
+   ```bash
+   pixi run python scripts/dev_annotate_proxy.py serve \
+     --upstream http://127.0.0.1:8787 \
+     --listen 127.0.0.1:8781
+   ```
+
+3. Open `http://127.0.0.1:8781`, click **Annotate** (or press `Alt+A`), pick an
+   element, and choose **Send & execute** (`Cmd/Ctrl+Enter`) or **Save TODO**.
+   Click **Queue** to inspect, resend, mark done, or delete saved annotations.
+
+Persistent local overrides can live in an untracked TOML file passed via
+`--config` (for example `--config out/dev-annotations/proxy.toml`;
+`allow_non_loopback` is intentionally CLI-only):
+
+```toml
+[dev_annotate]
+listen = "127.0.0.1:8781"
+upstream = "http://127.0.0.1:8787"
+sink = "auto"
+```
+
+### Private remote access over Tailscale Serve
+
+To inspect and annotate the local dev server from another device on your
+private tailnet without binding the proxy to a public interface, keep the proxy
+on `127.0.0.1:8781`, pass the HTTPS Serve origin via `--allowed-origin` (or
+`allowed_origins` in TOML), and expose it through Tailscale Serve:
+
+```bash
+pixi run python scripts/dev_annotate_proxy.py serve \
+  --upstream http://127.0.0.1:8787 \
+  --listen 127.0.0.1:8781 \
+  --allowed-origin "https://<tailnet-host>:8443"
+
+tailscale serve --https=8443 http://127.0.0.1:8781
+```
+
+Stop the listener when finished with `tailscale serve --https=8443 off`.
+
+### Agent delivery recipes
+
+The default `--sink auto` checks `pi-intercom`, then `claude-tmux`, and falls
+back to `queue` if no live session matches `--repo`.
+
+**Pi (`pi-intercom`)**
+
+Discovers `pi-intercom` on `PATH` or under
+`~/.pi/agent/npm/node_modules/pi-intercom/cli.mjs` (override with
+`--pi-intercom-cli`) and sends to the live non-worker Pi session matching
+`--repo`:
+
+```bash
+pixi run python scripts/dev_annotate_proxy.py serve \
+  --upstream http://127.0.0.1:8787 \
+  --sink pi-intercom
+```
+
+**Claude Code (`claude-tmux`, `claude-print`, or `queue` CLI)**
+
+Deliver into an interactive Claude Code `tmux` pane whose working directory
+matches `--repo` (or specify `--tmux-target session:0.0`; the proxy verifies
+the pane's foreground command is `claude` immediately before pasting):
+
+```bash
+pixi run python scripts/dev_annotate_proxy.py serve \
+  --upstream http://127.0.0.1:8787 \
+  --sink claude-tmux
+```
+
+Launch supervised `claude -p <prompt>` children asynchronously in the
+background when no interactive pane is attached (bounded by
+`--claude-max-concurrent` and `--claude-timeout`):
+
+```bash
+pixi run python scripts/dev_annotate_proxy.py serve \
+  --upstream http://127.0.0.1:8787 \
+  --sink claude-print \
+  --claude-timeout 300 \
+  --claude-max-concurrent 2 \
+  --claude-flags "--permission-mode acceptEdits"
+```
+
+Or keep the proxy in queue mode (`--sink queue`) and let Claude Code, a shell
+loop, or a hook drain `queue.jsonl` with the `queue` subcommands:
+
+```bash
+pixi run python scripts/dev_annotate_proxy.py queue list --status queued
+pixi run python scripts/dev_annotate_proxy.py queue next --prompt
+pixi run python scripts/dev_annotate_proxy.py queue done ann-1234abcd
+```
+
+**Codex or custom agents (`command`)**
+
+`--sink command` splits `--sink-command` with `shlex.split` (without a shell)
+and writes a JSON object (`{"item": ..., "prompt": ..., "repo": ..., "queue": ...}`)
+to the command's standard input with a 30-second handoff timeout. For long-running
+coding agents such as Codex, spawn the job asynchronously and exit 0 to
+acknowledge handoff:
+
+```bash
+pixi run python scripts/dev_annotate_proxy.py serve \
+  --upstream http://127.0.0.1:8787 \
+  --sink command \
+  --sink-command "python3 -c 'import json, subprocess, sys; d = json.load(sys.stdin); subprocess.Popen([\"codex\", \"exec\", d[\"prompt\"]], cwd=d[\"repo\"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)'"
+```
+
 ## Retire stale agent worktrees
 
 The Linux `cleanup-worktrees` command, optional activity inspector and
