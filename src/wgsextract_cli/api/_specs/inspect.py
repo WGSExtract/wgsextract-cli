@@ -146,6 +146,10 @@ class InspectParams(Params):
             return ("ref", "outdir")
         if kind == "vcf":
             return ("outdir",)
+        if kind == "dfasta" and (
+            (not self.detailed and not self.verify_md5) or self.html is False
+        ):
+            return ("outdir",)
         if (
             self.cache is False
             and not self.detailed

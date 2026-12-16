@@ -583,17 +583,21 @@ def _inspect_writes_nothing(
         return False
     if read_only:
         return True
-    if params.get("detailed") or params.get("table_format") or params.get("verify_md5"):
-        return False
-    if params.get("cache") is False:
-        return True
     raw_input = params.get("input")
+    kind = None
     if isinstance(raw_input, str) and raw_input:
         from wgsextract_cli.core.input_kinds import detect_input_kind
 
-        if detect_input_kind(raw_input) in ("fastq", "vcf"):
-            return True
-    return False
+        kind = detect_input_kind(raw_input)
+    if kind in ("fastq", "vcf"):
+        return True
+    if kind == "dfasta":
+        return (
+            not params.get("detailed") and not params.get("verify_md5")
+        ) or params.get("html") is False
+    if params.get("detailed") or params.get("table_format") or params.get("verify_md5"):
+        return False
+    return params.get("cache") is False
 
 
 def output_folder(

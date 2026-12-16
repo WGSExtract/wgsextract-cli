@@ -481,6 +481,11 @@ def output_directory_default(
         kind = detect_input_kind(raw_input) if raw_input else None
         if kind in ("fastq", "vcf"):
             return None
+        if kind == "dfasta" and (
+            (not values.get("detailed", False) and not values.get("verify_md5", False))
+            or values.get("html") is False
+        ):
+            return None
         if execution_context.current().read_only or (
             values.get("cache") is False
             and not values.get("detailed", False)

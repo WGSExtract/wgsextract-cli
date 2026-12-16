@@ -576,5 +576,67 @@ def test_inspect_read_only_content_detected_bam_skips_outdir_creation(
         )
     assert (refused.value.status, refused.value.code) == (403, "path_not_allowed")
     assert opened == []
+
+
+@pytest.mark.parametrize(
+    ("extra_params", "read_only"),
+    [
+        ({}, False),
+        ({}, True),
+        ({"detailed": True, "html": False}, False),
+    ],
+)
+def test_inspect_non_writing_dfasta_emits_no_outdir_or_write_folders(
+    tmp_path: Path, extra_params: dict[str, object], read_only: bool
+) -> None:
+    """P1 (#2181 Round 4): plain (or html=False) dFASTA inspect writes no report,
+    so it skips default_outdir and emits empty Submission.outdir & write_folders."""
+    from wgsextract_cli.server.job_paths import prepare_submission, write_folders
+    from wgsextract_cli.server.plan_helper import PreflightContext, _handle_prepare
+
+    work = tmp_path / "work"
+    work.mkdir()
+    dfna = work / "sample.dfna"
+    dfna.write_text(
+        ">chr1 [LN=4] [format=wgse-diploid-fasta/1]\nACGT\n", encoding="utf-8"
+    )
+    missing_out = tmp_path / "never_created_dfasta_out"
+
+    guard = PathGuard([str(work)])
+    op = find("inspect")
+    raw_params = {"input": str(dfna), **extra_params}
+    sub = prepare_submission(
+        op,
+        raw_params,
+        guard,
+        allowed=[str(work)],
+        network="off",
+        allow_large_download=False,
+        rerun=False,
+        default_outdir=str(missing_out),
+        read_only=read_only,
+    )
+    assert sub.values.get("outdir") is None
+    assert sub.outdir == ""
+    assert (
+        write_folders(op, sub.values, str(missing_out), read_only=read_only)
+        == frozenset()
+    )
+
+    ctx = PreflightContext(
+        allowed=[str(work)],
+        default_outdir=str(missing_out),
+        network="off",
+        local=True,
+    )
+    prepared = _handle_prepare(
+        {"op": "inspect", "params": raw_params, "read_only": read_only},
+        ctx,
+        guard,
+    )
+    assert prepared["params"].get("outdir") is None
+    assert prepared["outdir"] == ""
+    assert prepared["write_folders"] == []
+    assert not missing_out.exists()
     schema = json_schema(find("call/small").params)
     assert schema["properties"]["qc_min_depth"]["minimum"] == 0
