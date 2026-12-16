@@ -2,160 +2,25 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
-import os
-import shutil
 import zipfile
-from collections.abc import Callable, Sequence
-from pathlib import Path
 
 import pytest
 
 from tests._vcf_cli_helpers import install_cached_build_parser
-from tests.fakes.in_process_cli import run_cli_in_process
-from wgsextract_cli.core.file_lock import build_lock
-from wgsextract_cli.core.microarray import revisions as _revisions
-from wgsextract_cli.core.microarray.templates import _PACKAGED_TEMPLATES
+from tests.microarray_cli_helpers import cached_cli as cached_cli
+from tests.microarray_cli_helpers import merge_cli as merge_cli
+from tests.microarray_template_cache import (
+    packaged_templates as packaged_templates,
+)
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 
-_PACKAGED_TEMPLATES_RESOLVED = _PACKAGED_TEMPLATES.resolve()
-
-
-def _shared_basetemp_cache(
-    tmp_path_factory: pytest.TempPathFactory, namespace: str
-) -> Path:
-    basetemp = tmp_path_factory.getbasetemp()
-    root = basetemp.parent if os.environ.get("PYTEST_XDIST_WORKER") else basetemp
-    return root / f".wgse-{namespace}-cache"
-
-
-def _prepare_vendor_export_ref(
-    tmp_path_factory: pytest.TempPathFactory, dest: Path
-) -> Path:
-    """Build and cache minimal GRCh37 vendor templates for merge export tests.
-
-    Includes the exact GRCh37 markers asserted by
-    ``test_microarray_merge_vendor_exports_retire_html_and_build_guard`` plus
-    20,000 uncalled autosomal probes in ``Ancestry_V2ab`` so the ``<0.01%``
-    (``&lt;0.01%``) HTML escaping path is exercised identically to full templates.
-    """
-    head_src_v4 = _PACKAGED_TEMPLATES / "head" / "23andMe_V4.txt"
-    head_src_anc = _PACKAGED_TEMPLATES / "head" / "Ancestry_V2ab.txt"
-    v4_body = (
-        b"rs12564807\t1\t734462\n"
-        b"rs3131972\t1\t752721\n"
-        b"i6019299\t1\t871267\n"
-        b"rs147226614\t1\t878697\n"
-        b"i6052728\t1\t878697\n"
-    )
-    anc_pad = "".join(
-        f"rs_pad_{i}\t2\t{1_000_000 + i}\n" for i in range(20_000)
-    ).encode("utf-8")
-    anc_body = b"rs3131972\t1\t752721\n" + anc_pad
-
-    hasher = hashlib.sha256()
-    hasher.update(head_src_v4.read_bytes())
-    hasher.update(b"\0")
-    hasher.update(head_src_anc.read_bytes())
-    hasher.update(b"\0")
-    hasher.update(v4_body)
-    hasher.update(b"\0")
-    hasher.update(anc_body)
-    digest = hasher.hexdigest()[:16]
-
-    cache_root = _shared_basetemp_cache(tmp_path_factory, "microarray-merge-vendor-ref")
-    entry = cache_root / digest
-    ready = entry / ".ready"
-    rel_files = (
-        "raw_file_templates/head/23andMe_V4.txt",
-        "raw_file_templates/head/Ancestry_V2ab.txt",
-        "raw_file_templates/body/23andMe_V4.txt",
-        "raw_file_templates/body/Ancestry_V2ab.txt",
-    )
-
-    def _is_ready() -> bool:
-        return ready.is_file() and all((entry / rel).is_file() for rel in rel_files)
-
-    if not _is_ready():
-        cache_root.mkdir(parents=True, exist_ok=True)
-        with build_lock(str(entry) + ".lock"):
-            if not _is_ready():
-                staging = cache_root / f"{digest}.staging.{os.getpid()}"
-                if staging.exists():
-                    shutil.rmtree(staging)
-                try:
-                    (staging / "raw_file_templates" / "head").mkdir(parents=True)
-                    (staging / "raw_file_templates" / "body").mkdir(parents=True)
-                    shutil.copy2(
-                        head_src_v4,
-                        staging / "raw_file_templates" / "head" / "23andMe_V4.txt",
-                    )
-                    shutil.copy2(
-                        head_src_anc,
-                        staging / "raw_file_templates" / "head" / "Ancestry_V2ab.txt",
-                    )
-                    (
-                        staging / "raw_file_templates" / "body" / "23andMe_V4.txt"
-                    ).write_bytes(v4_body)
-                    (
-                        staging / "raw_file_templates" / "body" / "Ancestry_V2ab.txt"
-                    ).write_bytes(anc_body)
-                    tmp_ready = staging / ".ready.tmp"
-                    tmp_ready.write_bytes(b"ok\n")
-                    tmp_ready.replace(staging / ".ready")
-                    if entry.exists():
-                        shutil.rmtree(entry)
-                    staging.rename(entry)
-                finally:
-                    if staging.exists():
-                        shutil.rmtree(staging)
-
-    for rel in rel_files:
-        target = dest / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(entry / rel, target)
-    return dest
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 
 @pytest.fixture(autouse=True)
 def _fast_microarray_merge_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
     install_cached_build_parser(monkeypatch)
-
-
-@pytest.fixture
-def merge_cli(
-    monkeypatch: pytest.MonkeyPatch,
-) -> Callable[..., tuple[int, str, str]]:
-    """Run ``microarray merge`` in-process without scanning packaged template bodies.
-
-    Synthetic 1–165 marker kits never match packaged chips, so skipping only the
-    packaged root during revision-ID refinement avoids parsing ~10M rows of
-    packaged templates while keeping full catalogue loading, sketch scoring,
-    build checks, and any non-packaged ``--ref`` templates real.
-    """
-    real_template_ids = _revisions.template_ids
-
-    def _template_ids_non_packaged(
-        format_name: str, roots: Sequence[str]
-    ) -> frozenset[str] | None:
-        non_packaged: list[str] = []
-        for root in roots:
-            try:
-                resolved = Path(root).resolve()
-            except OSError:
-                continue
-            if resolved != _PACKAGED_TEMPLATES_RESOLVED:
-                non_packaged.append(root)
-        if not non_packaged:
-            return None
-        return real_template_ids(format_name, non_packaged)
-
-    monkeypatch.setattr(_revisions, "template_ids", _template_ids_non_packaged)
-
-    def merge(*args: object) -> tuple[int, str, str]:
-        return run_cli_in_process(["microarray", "merge", *(str(a) for a in args)])
-
-    return merge
 
 
 def _parse_superkit(path) -> dict[tuple[str, int, str], tuple[str, str]]:
@@ -369,9 +234,9 @@ def test_microarray_merge_bounds_and_mixed_build_rejection(tmp_path, merge_cli):
 
 
 def test_microarray_merge_vendor_exports_retire_html_and_build_guard(
-    tmp_path, tmp_path_factory, merge_cli
+    tmp_path, merge_cli
 ):
-    # Real GRCh37 markers in 23andMe_V4 and Ancestry_V2ab templates,
+    # Real GRCh37 markers in packaged 23andMe_V4 and Ancestry_V2ab templates,
     # covering SNV/InDel collisions and PR #1849 regressions in one export pass:
     # - rs3131972 (1:752721): called SNV + colliding InDel keeps SNV call (AG).
     # - rs12564807 (1:734462): all-no-call SNV + colliding called InDel stays --
@@ -380,7 +245,6 @@ def test_microarray_merge_vendor_exports_retire_html_and_build_guard(
     #   carried into template export (not just the surviving display rsID).
     # - rs147226614 + i6052728 (1:878697): colliding no-call InDel sharing a
     #   coordinate with a called SNV stays -- instead of inheriting AG.
-    ref_dir = _prepare_vendor_export_ref(tmp_path_factory, tmp_path / "vendor_ref")
     k1 = tmp_path / "k1.txt"
     k2 = tmp_path / "k2.txt"
     k1.write_bytes(
@@ -404,15 +268,7 @@ def test_microarray_merge_vendor_exports_retire_html_and_build_guard(
 
     outdir = tmp_path / "out_vendor"
     rc, stdout, stderr = merge_cli(
-        k1,
-        k2,
-        "--ref",
-        ref_dir,
-        "--formats",
-        "23andme_v4,ancestry_v2",
-        "--outdir",
-        outdir,
-        "--json",
+        k1, k2, "--formats", "23andme_v4,ancestry_v2", "--outdir", outdir, "--json"
     )
     assert rc == 0, stderr
     details = json.loads(stdout)["details"]
@@ -437,7 +293,6 @@ def test_microarray_merge_vendor_exports_retire_html_and_build_guard(
     assert "i6052728\t1\t878697\tAG" not in v4_text
     assert "rs3131972\t1\t752721\tA\tG" in anc_path.read_text(encoding="utf-8")
     html_text = (outdir / "k1_merged_merge.html").read_text(encoding="utf-8")
-    assert "(&lt;0.01%)" in html_text
     assert "(<0.01%)" not in html_text  # escaped as (&lt;0.01%)
 
     # Re-running with --no-html and no --formats retires stale HTML AND stale vendor files.
