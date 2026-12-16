@@ -503,7 +503,9 @@ func (s *Service) RunExternalMutation(
 	if err := fn(mctx); err != nil {
 		return "", err
 	}
-	_ = s.invalidateCacheDurable()
+	if ierr := s.invalidateCacheDurable(); ierr != nil {
+		return "", ierr
+	}
 	fresh, _, _, _, _, _, _, ferr := s.loadFullSnapshotLocked(ctx, snapOpts)
 	if ferr != nil {
 		return "", ferr
@@ -2336,7 +2338,9 @@ func (s *Service) scanForMutationLocked(ctx context.Context) (*mutationInventory
 	regLoadedRev := reg.Revision
 
 	// Walk fresh without relying on potentially stale directory snapshots.
-	_ = s.invalidateCacheDurable()
+	if ierr := s.invalidateCacheDurable(); ierr != nil {
+		return nil, ierr
+	}
 	_, startGen = s.snapshotConfigWithGen()
 
 	scannedDirs, truncated, walkProvIncomplete, err := s.walkAllowedRoots(ctx, opts, startGen, scanRoots, normRefRoots, normMG, isOnlineOnly)

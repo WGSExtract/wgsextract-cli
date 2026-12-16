@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
 )
 
@@ -364,5 +365,79 @@ func TestFailedWorkspaceMoveLibraryOnlyReopensService(t *testing.T) {
 	rFresh, bFresh := doJSONString(t, client, http.MethodGet, ts.URL+"/v1/library?include_unlisted=1", nil, desktopHeaders)
 	if rFresh.StatusCode != http.StatusOK || !strings.Contains(bFresh, "Bob") {
 		t.Fatalf("expected reopened library fresh GET to include Bob, got %d %s", rFresh.StatusCode, bFresh)
+	}
+}
+
+func TestFailedWorkspaceMoveRestoresLibraryWhenJobsReopenFails(t *testing.T) {
+	oldWS := t.TempDir()
+	newWS := t.TempDir()
+	libRoot := t.TempDir()
+	cacheDir := t.TempDir()
+	jobsDir := filepath.Join(oldWS, "jobs")
+
+	aliceDir := filepath.Join(libRoot, "Alice")
+	if err := os.MkdirAll(aliceDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(aliceDir, "alice.bam"), buildServerTestBAM(t, "@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:248956422\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	jobMgr, err := jobs.NewManager(jobs.ManagerOptions{
+		JobsDir: jobsDir,
+		Allowed: []string{libRoot},
+	})
+	if err != nil {
+		t.Fatalf("jobs.NewManager: %v", err)
+	}
+	defer func() { _ = jobMgr.Close(context.Background()) }()
+
+	libSvc := library.NewService(library.Options{
+		AllowedRoots: []string{libRoot},
+		CacheDir:     cacheDir,
+	})
+
+	// During the failed workspace move, replace jobsDir with a regular file so jobs.NewManager
+	// fails on rollback while library rollback must still succeed and publish a live service!
+	srv, err := New(Config{
+		APIToken:         testDesktopToken,
+		WorkspaceDir:     oldWS,
+		ConfigFilePath:   filepath.Join(oldWS, "config.toml"),
+		NativeJobManager: jobMgr,
+		NativeLibrary:    libSvc,
+		WorkspaceMoveFunc: func(_ context.Context, _ WorkspaceMoveTarget, _ func(map[string]any)) (string, error) {
+			_ = os.RemoveAll(jobsDir)
+			_ = os.WriteFile(jobsDir, []byte("blocker-file"), 0o600)
+			return "", fmt.Errorf("simulated move failure")
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer srv.Close()
+
+	ts, _ := startDesktopTestServer(t, srv)
+	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	desktopHeaders := map[string]string{auth.APITokenHeader: testDesktopToken, "Origin": ts.URL}
+
+	// Trigger failed move where jobs.NewManager also fails during rollback.
+	moveResp, moveBody := doJSONString(t, client, http.MethodPost, ts.URL+"/api/workspace-location/move", map[string]any{
+		"folder": newWS,
+	}, desktopHeaders)
+	if moveResp.StatusCode != http.StatusOK ||
+		!strings.Contains(moveBody, `"type":"error"`) ||
+		!strings.Contains(moveBody, "could not restart job manager") {
+		t.Fatalf("expected error event reporting job manager restart failure, got %d %s", moveResp.StatusCode, moveBody)
+	}
+
+	// Library service MUST still be restored and live even though job manager restart failed!
+	rAfter, bAfter := doJSONString(t, client, http.MethodGet, ts.URL+"/v1/library?include_unlisted=1", nil, desktopHeaders)
+	if rAfter.StatusCode != http.StatusOK || !strings.Contains(bAfter, "Alice") {
+		t.Fatalf("expected restored library service after failed job-manager rollback, got %d %s", rAfter.StatusCode, bAfter)
+	}
+	rStale, bStale := doJSONString(t, client, http.MethodGet, ts.URL+"/v1/library?include_unlisted=1&stale_ok=1", nil, desktopHeaders)
+	if rStale.StatusCode != http.StatusOK || rStale.Header.Get("X-WGSE-Library-Stale") != "1" {
+		t.Fatalf("expected live stale_ok=1 on restored library service, got %d stale=%q body=%s",
+			rStale.StatusCode, rStale.Header.Get("X-WGSE-Library-Stale"), bStale)
 	}
 }

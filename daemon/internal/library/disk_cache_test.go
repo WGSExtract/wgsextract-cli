@@ -319,6 +319,44 @@ func TestDiskCacheFailsOpenOnCorruptOversizedVersionMismatchAndSymlink(t *testin
 		}
 	})
 
+	t.Run("MissingAliasedProtectedRootRefused", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symlink creation requires elevated privileges on Windows")
+		}
+		realBase := realTempDir(t)
+		aliasParent := realTempDir(t)
+		aliasBase := filepath.Join(aliasParent, "alias_base")
+		if err := os.Symlink(realBase, aliasBase); err != nil {
+			t.Fatalf("symlink aliasBase: %v", err)
+		}
+
+		// Protected root alias/future does NOT yet exist; cache path real/future/cache MUST be
+		// refused with ZERO directories created under real/future (tested directly and via Service).
+		missingProtectedRoot := filepath.Join(aliasBase, "future")
+		cacheInsideMissing := filepath.Join(realBase, "future", "cache")
+
+		if fd, err := openSafeCacheDir(cacheInsideMissing, []string{missingProtectedRoot}, true); err == nil {
+			_ = fd.Close()
+			t.Fatal("openSafeCacheDir must refuse creating cache inside missing aliased protected root")
+		}
+		if _, err := os.Stat(filepath.Join(realBase, "future")); !os.IsNotExist(err) {
+			t.Fatalf("openSafeCacheDir created directory inside missing aliased protected root: stat err=%v", err)
+		}
+
+		svc := NewService(Options{
+			AllowedRoots: []string{root, missingProtectedRoot},
+			CacheDir:     cacheInsideMissing,
+		})
+		if _, err := svc.Snapshot(context.Background(), SnapshotOptions{}); err != nil {
+			t.Fatalf("Snapshot: %v", err)
+		}
+		_ = svc.Close()
+
+		if _, err := os.Stat(filepath.Join(realBase, "future")); !os.IsNotExist(err) {
+			t.Fatalf("Service created directory inside missing aliased protected root: stat err=%v", err)
+		}
+	})
+
 	t.Run("NeverWritesInsideAllowedRoots", func(t *testing.T) {
 		nestedCacheDir := filepath.Join(root, "state_inside_root")
 		if err := os.MkdirAll(nestedCacheDir, 0o700); err != nil {
@@ -578,6 +616,70 @@ func TestDiskCacheDirtyRetainedOnFlushFailure(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(cacheDir, DiskCacheFilename)); err != nil {
 		t.Fatalf("expected cache file written after retry: %v", err)
+	}
+}
+
+func TestDiskCacheDurableInvalidationErrorOnReadOnlyDirWithWarmFile(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("POSIX directory chmod 0500 test requires non-root Unix")
+	}
+	root := realTempDir(t)
+	stateDir := realTempDir(t)
+	cacheDir := realTempDir(t)
+	writeFile(t, filepath.Join(root, "Alice", "alice.bam"), buildTestBAM(t, "@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:248956422\n"))
+	regPath := filepath.Join(stateDir, "library.json")
+
+	opts := Options{
+		AllowedRoots: []string{root},
+		RegistryPath: regPath,
+		CacheDir:     cacheDir,
+	}
+
+	// 1. Warm the SSD cache so library-scan-cache.v1.json exists on disk with a warm snapshot.
+	svc1 := NewService(opts)
+	if _, err := svc1.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true}); err != nil {
+		t.Fatalf("svc1 Snapshot: %v", err)
+	}
+	if err := svc1.Close(); err != nil {
+		t.Fatalf("svc1 Close: %v", err)
+	}
+
+	// 2. Make cacheDir read-only (0500) so neither atomic rewrite nor fallback unlink can succeed.
+	if err := os.Chmod(cacheDir, 0o500); err != nil {
+		t.Fatalf("chmod 0500: %v", err)
+	}
+	defer func() { _ = os.Chmod(cacheDir, 0o700) }()
+
+	// 3. invalidateCacheDurable and RunExternalMutation MUST return an error (never silently succeed!)
+	//    and retain dirty=true while the stale warm file remains on disk.
+	svc2 := NewService(opts)
+	defer func() {
+		_ = os.Chmod(cacheDir, 0o700)
+		_ = svc2.Close()
+	}()
+	if err := svc2.invalidateCacheDurable(); err == nil {
+		t.Fatal("expected error from invalidateCacheDurable when read-only cacheDir retains existing warm file")
+	}
+	if !svc2.cache.isDirty() {
+		t.Fatal("expected dirty=true after failed durable invalidation")
+	}
+	if _, err := svc2.RunExternalMutation(context.Background(), SnapshotOptions{IncludeUnlisted: true}, func(_ ExternalMutationContext) error {
+		return nil
+	}); err == nil {
+		t.Fatal("expected RunExternalMutation to propagate durable invalidation failure on read-only cacheDir")
+	}
+
+	// 4. Restore 0700 -> durable invalidation now succeeds and clears persisted last_snapshot cleanly.
+	if err := os.Chmod(cacheDir, 0o700); err != nil {
+		t.Fatalf("chmod 0700: %v", err)
+	}
+	if err := svc2.invalidateCacheDurable(); err != nil {
+		t.Fatalf("invalidateCacheDurable after restoring permissions: %v", err)
+	}
+	svc3 := NewService(opts)
+	defer func() { _ = svc3.Close() }()
+	if _, isStale, err := svc3.SnapshotWithStale(context.Background(), SnapshotOptions{IncludeUnlisted: true}, true); err != nil || isStale {
+		t.Fatalf("expected stale=false after successful durable invalidation, got err=%v stale=%v", err, isStale)
 	}
 }
 

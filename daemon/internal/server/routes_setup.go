@@ -1050,8 +1050,11 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 			}
 			newMgr, merr := jobs.NewManager(opts)
 			if merr != nil {
+				// Decouple library restoration from job-manager restart: still publish
+				// the reopened library service so it is never left closed/detached while
+				// reporting the job-manager error separately.
 				if newLib != nil {
-					_ = newLib.Close()
+					s.UpdateNativeLibrary(newLib)
 				}
 				return merr
 			}

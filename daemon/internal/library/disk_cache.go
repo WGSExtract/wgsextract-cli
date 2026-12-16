@@ -3,6 +3,7 @@ package library
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -145,32 +146,90 @@ func (s *Service) cacheDirConfig() (string, []string, bool) {
 	if stateDirInRoots(probePath, protected) {
 		return "", nil, false
 	}
+	// Also check canonicalized missing-root projections (deepest existing ancestor resolved
+	// via EvalSymlinks + remaining non-existent suffix) against the cache directory.
+	canonCache := mapDarwinSystemRootAlias(filepath.Clean(cacheDir))
+	if absCache, err := filepath.Abs(canonCache); err == nil {
+		canonCache = mapDarwinSystemRootAlias(filepath.Clean(absCache))
+	}
+	for _, spec := range resolveProtectedRootSpecs(protected) {
+		if spec.canonicalPath != "" && isPathWithinRoot(canonCache, spec.canonicalPath) {
+			return "", nil, false
+		}
+	}
 	return cacheDir, protected, true
 }
 
-func protectedRootInfos(protectedRoots []string) []os.FileInfo {
+// protectedRootSpec captures both existing protected roots (verified via os.SameFile) and
+// initially non-existent protected roots (deepest existing ancestor verified via os.SameFile
+// plus its cleaned non-existent suffix and canonical path projection).
+type protectedRootSpec struct {
+	existingInfo    os.FileInfo
+	ancestorInfo    os.FileInfo
+	pendingSegments []string
+	canonicalPath   string
+}
+
+func resolveProtectedRootSpecs(protectedRoots []string) []protectedRootSpec {
 	if len(protectedRoots) == 0 {
 		return nil
 	}
-	infos := make([]os.FileInfo, 0, len(protectedRoots))
-	for _, r := range protectedRoots {
-		if r == "" {
+	specs := make([]protectedRootSpec, 0, len(protectedRoots))
+	for _, raw := range protectedRoots {
+		if strings.TrimSpace(raw) == "" {
 			continue
 		}
-		if fi, err := os.Stat(r); err == nil {
-			infos = append(infos, fi)
+		absR, err := filepath.Abs(raw)
+		if err != nil {
+			continue
 		}
-		if resolved, err := filepath.EvalSymlinks(r); err == nil && resolved != r {
-			if fi, serr := os.Stat(resolved); serr == nil {
-				infos = append(infos, fi)
+		cleanR := mapDarwinSystemRootAlias(filepath.Clean(absR))
+		var revPending []string
+		cur := cleanR
+		var foundFI os.FileInfo
+		for {
+			if fi, serr := os.Stat(cur); serr == nil {
+				foundFI = fi
+				break
 			}
+			parent := filepath.Dir(cur)
+			if parent == cur {
+				break
+			}
+			revPending = append(revPending, filepath.Base(cur))
+			cur = parent
 		}
+		if foundFI == nil {
+			specs = append(specs, protectedRootSpec{canonicalPath: cleanR})
+			continue
+		}
+		canonCur := cur
+		if resolved, rerr := filepath.EvalSymlinks(cur); rerr == nil {
+			canonCur = mapDarwinSystemRootAlias(filepath.Clean(resolved))
+		}
+		if len(revPending) == 0 {
+			specs = append(specs, protectedRootSpec{
+				existingInfo:  foundFI,
+				canonicalPath: canonCur,
+			})
+			continue
+		}
+		pending := make([]string, len(revPending))
+		for i := range revPending {
+			pending[i] = revPending[len(revPending)-1-i]
+		}
+		canonParts := append([]string{canonCur}, pending...)
+		specs = append(specs, protectedRootSpec{
+			ancestorInfo:    foundFI,
+			pendingSegments: pending,
+			canonicalPath:   filepath.Clean(filepath.Join(canonParts...)),
+		})
 	}
-	return infos
+	return specs
 }
 
-func handleMatchesAnyRoot(dirFD *os.File, rootInfos []os.FileInfo) bool {
-	if len(rootInfos) == 0 {
+func handleMatchesAnySpec(dirFD *os.File, curPath string, specs []protectedRootSpec) bool {
+	if len(specs) == 0 {
 		return false
 	}
 	fi, err := dirFD.Stat()
@@ -178,8 +237,40 @@ func handleMatchesAnyRoot(dirFD *os.File, rootInfos []os.FileInfo) bool {
 		// Fail closed if handle identity cannot be verified.
 		return true
 	}
-	for _, rfi := range rootInfos {
-		if os.SameFile(fi, rfi) {
+	cleanCur := filepath.Clean(curPath)
+	for _, spec := range specs {
+		if spec.existingInfo != nil && os.SameFile(fi, spec.existingInfo) {
+			return true
+		}
+		if spec.canonicalPath != "" && isPathWithinRoot(cleanCur, spec.canonicalPath) {
+			return true
+		}
+	}
+	return false
+}
+
+// prospectiveChildBlocked reports whether opening or creating childSeg under parentFD
+// (at canonical path parentPath) would equal or enter any existing or not-yet-existing
+// protected root. Checked strictly BEFORE every MkdirChildNoFollow.
+func prospectiveChildBlocked(parentFD *os.File, parentPath, childSeg string, specs []protectedRootSpec) bool {
+	if len(specs) == 0 {
+		return false
+	}
+	parentFI, err := parentFD.Stat()
+	if err != nil {
+		return true
+	}
+	prospective := filepath.Clean(filepath.Join(parentPath, childSeg))
+	for _, spec := range specs {
+		if spec.existingInfo != nil && os.SameFile(parentFI, spec.existingInfo) {
+			return true
+		}
+		if spec.canonicalPath != "" && isPathWithinRoot(prospective, spec.canonicalPath) {
+			return true
+		}
+		if spec.ancestorInfo != nil && len(spec.pendingSegments) == 1 &&
+			os.SameFile(parentFI, spec.ancestorInfo) &&
+			PathKey(childSeg) == PathKey(spec.pendingSegments[0]) {
 			return true
 		}
 	}
@@ -211,8 +302,8 @@ func mapDarwinSystemRootAlias(cleanDir string) string {
 
 // openSafeCacheDir opens (and when create is true, creates) cacheDir strictly component-by-component
 // from the OS volume root using confined no-follow directory handles, refusing every symlink ancestor
-// or symlink leaf and verifying os.SameFile identity against all protected roots at EVERY directory
-// step BEFORE any MkdirChildNoFollow and on the final opened directory handle.
+// or symlink leaf and verifying protected-root identity (for both existing and initially missing
+// protected roots) at EVERY directory step BEFORE any MkdirChildNoFollow and on the final handle.
 func openSafeCacheDir(cacheDir string, protectedRoots []string, create bool) (*os.File, error) {
 	trimmed := strings.TrimSpace(cacheDir)
 	if trimmed == "" || strings.ContainsRune(trimmed, 0) {
@@ -231,13 +322,14 @@ func openSafeCacheDir(cacheDir string, protectedRoots []string, create bool) (*o
 		return nil, confined.ErrOutsideRoot
 	}
 
-	rootInfos := protectedRootInfos(protectedRoots)
+	specs := resolveProtectedRootSpecs(protectedRoots)
 
 	cur, err := confined.OpenDirNoFollow(volRoot)
 	if err != nil {
 		return nil, err
 	}
-	if handleMatchesAnyRoot(cur, rootInfos) {
+	curPath := volRoot
+	if handleMatchesAnySpec(cur, curPath, specs) {
 		_ = cur.Close()
 		return nil, confined.ErrOutsideRoot
 	}
@@ -251,8 +343,9 @@ func openSafeCacheDir(cacheDir string, protectedRoots []string, create bool) (*o
 				_ = cur.Close()
 				return nil, confined.ErrOutsideRoot
 			}
-			// Re-verify parent handle is not a protected root before opening or creating any child.
-			if handleMatchesAnyRoot(cur, rootInfos) {
+			// Re-verify parent handle and prospective child against existing AND missing
+			// protected roots strictly BEFORE opening or creating any child directory.
+			if handleMatchesAnySpec(cur, curPath, specs) || prospectiveChildBlocked(cur, curPath, seg, specs) {
 				_ = cur.Close()
 				return nil, confined.ErrOutsideRoot
 			}
@@ -269,7 +362,8 @@ func openSafeCacheDir(cacheDir string, protectedRoots []string, create bool) (*o
 				return nil, oerr
 			}
 			cur = next
-			if handleMatchesAnyRoot(cur, rootInfos) {
+			curPath = filepath.Join(curPath, seg)
+			if handleMatchesAnySpec(cur, curPath, specs) {
 				_ = cur.Close()
 				return nil, confined.ErrOutsideRoot
 			}
@@ -290,7 +384,7 @@ func openSafeCacheDir(cacheDir string, protectedRoots []string, create bool) (*o
 		}
 		return nil, os.ErrInvalid
 	}
-	if handleMatchesAnyRoot(cur, rootInfos) {
+	if handleMatchesAnySpec(cur, curPath, specs) {
 		_ = cur.Close()
 		return nil, confined.ErrOutsideRoot
 	}
@@ -690,8 +784,8 @@ func (s *Service) flushDiskCacheLocked(forceIfExists bool) error {
 	}
 
 	// Re-verify protected-root identity on the opened handle before writing.
-	_, latestProtected, stillOK := s.cacheDirConfig()
-	if !stillOK || handleMatchesAnyRoot(dirFD, protectedRootInfos(latestProtected)) {
+	latestCacheDir, latestProtected, stillOK := s.cacheDirConfig()
+	if !stillOK || handleMatchesAnySpec(dirFD, latestCacheDir, resolveProtectedRootSpecs(latestProtected)) {
 		s.cache.mu.Lock()
 		s.cache.dirty = false
 		s.cache.mu.Unlock()
@@ -748,17 +842,23 @@ func (s *Service) unlinkStaleDiskCacheLocked() error {
 // invalidateCacheDurable clears in-memory snapshots/directories and synchronously drops any
 // persisted last_snapshot on disk under diskWriteMu so an immediate process exit after a
 // mutation or root change can never serve a pre-mutation snapshot on restart. If atomic
-// rewrite fails, it falls back to unlinking the stale cache file and keeps dirty=true.
+// rewrite fails, it falls back to unlinking the stale cache file and keeps dirty=true; if
+// unlinking an existing cache file also fails with a non-ENOENT error, it returns that error
+// so mutators never claim durable invalidation while a stale warm record remains on disk.
 func (s *Service) invalidateCacheDurable() error {
 	s.diskWriteMu.Lock()
 	defer s.diskWriteMu.Unlock()
 	s.cache.invalidate()
-	if err := s.flushDiskCacheLocked(true); err != nil {
-		_ = s.unlinkStaleDiskCacheLocked()
-		s.cache.mu.Lock()
-		s.cache.markDirtyLocked()
-		s.cache.mu.Unlock()
-		return err
+	flushErr := s.flushDiskCacheLocked(true)
+	if flushErr == nil {
+		return nil
+	}
+	unlinkErr := s.unlinkStaleDiskCacheLocked()
+	s.cache.mu.Lock()
+	s.cache.markDirtyLocked()
+	s.cache.mu.Unlock()
+	if unlinkErr != nil && !errors.Is(unlinkErr, os.ErrNotExist) {
+		return fmt.Errorf("invalidate disk scan cache: flush failed (%w) and fallback unlink failed (%v)", flushErr, unlinkErr)
 	}
 	return nil
 }
