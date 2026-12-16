@@ -318,17 +318,18 @@ def _fast_phasing_runtime(
                             if ps is not None and str_args:
                                 if is_samtools:
                                     if (
-                                        len(str_args) == 3
-                                        and str_args[:2] == ["view", "-H"]
-                                        and not str_args[2].startswith("-")
-                                        and Path(str_args[2]).is_file()
-                                        and _is_bgzf_file(Path(str_args[2]))
+                                        len(str_args) == 4
+                                        and str_args[0] == "view"
+                                        and set(str_args[1:3]) == {"-H", "--no-PG"}
+                                        and not str_args[3].startswith("-")
+                                        and Path(str_args[3]).is_file()
+                                        and _is_bgzf_file(Path(str_args[3]))
                                     ):
                                         with _PYSAM_LOCK:
                                             prev = ps.set_verbosity(0)
                                             try:
                                                 with ps.AlignmentFile(
-                                                    str_args[2], "rb"
+                                                    str_args[3], "rb"
                                                 ) as aln:
                                                     out_text = str(aln.header)
                                             except (OSError, ValueError):
@@ -336,21 +337,23 @@ def _fast_phasing_runtime(
                                             finally:
                                                 ps.set_verbosity(prev)
                                     elif (
-                                        len(str_args) == 5
-                                        and str_args[:3] == ["view", "-H", "-T"]
-                                        and not str_args[3].startswith("-")
+                                        len(str_args) == 6
+                                        and str_args[0] == "view"
+                                        and set(str_args[1:3]) == {"-H", "--no-PG"}
+                                        and str_args[3] == "-T"
                                         and not str_args[4].startswith("-")
-                                        and Path(str_args[3]).is_file()
+                                        and not str_args[5].startswith("-")
                                         and Path(str_args[4]).is_file()
+                                        and Path(str_args[5]).is_file()
                                         and (
-                                            _is_bgzf_file(Path(str_args[4]))
-                                            or _is_cram_file(Path(str_args[4]))
+                                            _is_bgzf_file(Path(str_args[5]))
+                                            or _is_cram_file(Path(str_args[5]))
                                         )
                                     ):
-                                        target = Path(str_args[4])
+                                        target = Path(str_args[5])
                                         mode = "rc" if _is_cram_file(target) else "rb"
                                         open_kw: dict[str, Any] = (
-                                            {"reference_filename": str_args[3]}
+                                            {"reference_filename": str_args[4]}
                                             if mode == "rc"
                                             else {}
                                         )
@@ -358,7 +361,7 @@ def _fast_phasing_runtime(
                                             prev = ps.set_verbosity(0)
                                             try:
                                                 with ps.AlignmentFile(
-                                                    str_args[4], mode, **open_kw
+                                                    str_args[5], mode, **open_kw
                                                 ) as aln:
                                                     out_text = str(aln.header)
                                             except (OSError, ValueError):
@@ -464,16 +467,11 @@ def _fast_phasing_runtime(
                                             out_text = ""
                                 elif is_bcftools:
                                     if (
-                                        (
-                                            len(str_args) == 3
-                                            and str_args[:2] == ["view", "-h"]
-                                        )
-                                        or (
-                                            len(str_args) == 4
-                                            and str_args[:3]
-                                            == ["view", "--no-version", "-h"]
-                                        )
-                                    ) and not str_args[-1].startswith("-"):
+                                        len(str_args) == 4
+                                        and str_args[0] == "view"
+                                        and set(str_args[1:3]) == {"--no-version", "-h"}
+                                        and not str_args[3].startswith("-")
+                                    ):
                                         target_path = Path(str_args[-1])
                                         if target_path.is_file() and (
                                             _is_bgzf_file(target_path)
