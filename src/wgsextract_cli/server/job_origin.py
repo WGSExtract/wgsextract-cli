@@ -24,7 +24,7 @@ AUTOMATIC = {
     "ref/status": "Reference status check",
     "ref/library-list": "Reference library refresh",
     "example-genome/list": "Example list refresh",
-    "deps/list": "Installed programs check",
+    "tools/list": "Installed programs check",
 }
 
 

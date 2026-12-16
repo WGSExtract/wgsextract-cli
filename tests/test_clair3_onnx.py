@@ -86,12 +86,18 @@ def test_1120_inference_requires_an_explicit_optional_install(
 
 @pytest.mark.usefixtures("_cached_parser")
 @pytest.mark.parametrize(
-    ("group", "input_field"), [("ref", "checkpoint"), ("vcf", "model")]
+    ("command_path", "input_field"),
+    [
+        (["tools", "model", "clair3-onnx"], "checkpoint"),
+        (["vcf", "clair3-onnx"], "model"),
+    ],
 )
-def test_1120_onnx_help_exposes_typed_inputs(group: str, input_field: str) -> None:
+def test_1120_onnx_help_exposes_typed_inputs(
+    command_path: list[str], input_field: str
+) -> None:
     from tests.fakes.in_process_cli import run_cli_in_process
 
-    code, stdout, _stderr = run_cli_in_process(["help", group, "clair3-onnx", "--json"])
+    code, stdout, _stderr = run_cli_in_process(["help", *command_path, "--json"])
     assert code == 0
     (command,) = json.loads(stdout)["commands"]
     schema = command["input_schema"]
@@ -139,3 +145,36 @@ def test_1120_onnx_matches_clair3_cpu_on_both_tensor_shapes(tmp_path: Path) -> N
         pytest.skip("requires the optional onnx environment")
     smoke = Path(__file__).with_name("fixtures") / "clair3_onnx_smoke.py"
     subprocess.run([*argv, str(smoke), str(tmp_path), "--parity"], check=True)
+
+
+def test_2181_tools_model_clair3_onnx_preserves_card_output_behavior() -> None:
+    from wgsextract_cli.api._command_kinds import is_cli_read_only
+    from wgsextract_cli.api._runtime import card_wanted
+
+    assert not is_cli_read_only("tools model clair3-onnx")
+    assert card_wanted("tools model clair3-onnx", True) is True
+    for read_only_cmd in (
+        "tools list",
+        "tools check",
+        "tools ready",
+        "tools needs",
+    ):
+        assert is_cli_read_only(read_only_cmd)
+        assert card_wanted(read_only_cmd, True) is False
+
+
+def test_2181_tools_list_cli_card_flag_writes_no_card_or_manifest(
+    tmp_path: Path,
+) -> None:
+    from tests.vcf_pipeline_helpers import run_cli_in_process
+
+    bam = tmp_path / "existing.bam"
+    bam.write_bytes(b"")
+    out = tmp_path / "out"
+    out.mkdir()
+
+    code, _stdout, stderr = run_cli_in_process(
+        ["tools", "list", "--input", str(bam), "--outdir", str(out), "--card"]
+    )
+    assert code == 0, stderr
+    assert list(out.rglob("*")) == []

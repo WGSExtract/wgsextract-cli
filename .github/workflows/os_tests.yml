@@ -121,7 +121,7 @@ jobs:
         run: chmod +x scripts/verify_tools.sh && pixi run scripts/verify_tools.sh
       - name: Check tools
         if: inputs.os == 'windows' || inputs.os == 'linux-arm64'
-        run: pixi run wgsextract deps check
+        run: pixi run wgsextract tools check
       - name: Check native lineage and VEP entry points
         if: inputs.os == 'linux-arm64'
         run: |

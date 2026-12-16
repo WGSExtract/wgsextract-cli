@@ -443,7 +443,7 @@ def platform_commands(
         if host in {"linux-x64", "macos-arm64", "macos-x64"}:
             commands.append([*pixi, "bash", "scripts/verify_tools.sh"])
         else:
-            commands.append([*pixi, "wgsextract", "deps", "check"])
+            commands.append([*pixi, "wgsextract", "tools", "check"])
         if host == "linux-arm64":
             commands.extend(
                 [
@@ -750,6 +750,7 @@ def run_release_suite(
         [
             *pixi,
             "wgsextract",
+            "dev",
             "benchmark",
             "--dataset",
             "real",

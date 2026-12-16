@@ -18,11 +18,11 @@ maxima nor the aggregate speedup size an unpartitioned full genome.
 
 ## Pipeline benchmarks
 
-`wgsextract benchmark --help` lists datasets and profiles. Start with
+`wgsextract dev benchmark --help` lists datasets and profiles. Start with
 generated chrM and the lighter core operation suite:
 
 ```bash
-pixi run wgsextract benchmark --profile smoke --suite core --outdir out/benchmark-smoke
+pixi run wgsextract dev benchmark --profile smoke --suite core --outdir out/benchmark-smoke
 ```
 
 The default is synthetic; `--dataset real` is the release-backed mini-genome,

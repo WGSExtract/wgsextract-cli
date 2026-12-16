@@ -50,7 +50,7 @@ from tests.tool_version_cache import cached_tool_version
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_bgzip_index
 from wgsextract_cli.api import Result
-from wgsextract_cli.api.benchmark import BenchmarkParams, benchmark
+from wgsextract_cli.api.dev import DevBenchmarkParams, benchmark
 from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands import benchmark as benchmark_entry
 from wgsextract_cli.commands.benchmark import (
@@ -235,7 +235,7 @@ def _rebase_json_strings(value: Any, old_root: str, new_root: str) -> Any:
 def _parse_benchmark_fake_data_args(
     argv: Sequence[str],
 ) -> tuple[Path, tuple[str, ...], str, str, str, bool, str | None, str | None] | None:
-    """Strictly match benchmark's deterministic ``qc fake-data --type bam`` argv."""
+    """Strictly match benchmark's deterministic ``dev fake-data --type bam`` argv."""
     tokens = list(argv)
     i = 0
     prefix_flags: list[str] = []
@@ -283,7 +283,7 @@ def _parse_benchmark_fake_data_args(
         else:
             return None
 
-    if tokens[i : i + 2] != ["qc", "fake-data"]:
+    if tokens[i : i + 2] != ["dev", "fake-data"]:
         return None
     rest = tokens[i + 2 :]
     parsed: dict[str, str] = {}
@@ -384,7 +384,7 @@ def _install_cached_fake_data_hook(
                     def _build(dest: Path) -> None:
                         build_argv = [
                             *prefix_flags,
-                            "qc",
+                            "dev",
                             "fake-data",
                             "--outdir",
                             str(dest),
@@ -1238,7 +1238,7 @@ def _run(tmp_path: Path, **overrides) -> Result:
         "dataset_sha256": None,
     }
     values.update(overrides)
-    return benchmark(BenchmarkParams(**values), check=False)
+    return benchmark(DevBenchmarkParams(**values), check=False)
 
 
 def _steps(monkeypatch, tmp_path: Path, *fail: str, noop: bool = False) -> None:
@@ -1386,7 +1386,7 @@ def test_cli_run_ignores_the_configured_output_directory(tmp_path, monkeypatch, 
     isolate_home(monkeypatch, tmp_path / "home")
     monkeypatch.chdir(tmp_path)
     _steps(monkeypatch, tmp_path, noop=True)
-    argv = ["--config", str(own), "benchmark", "--profile", "smoke"]
+    argv = ["--config", str(own), "dev", "benchmark", "--profile", "smoke"]
     argv += ["--suite", "core", "-t", "2", "--dataset-sha256", ""]
     with pytest.raises(SystemExit):
         main([*argv, *(["-o", outdir] if outdir else [])])

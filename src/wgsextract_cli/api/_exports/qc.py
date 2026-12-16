@@ -2,9 +2,6 @@
 
 from .. import qc as qc
 from ..qc import (
-    FakeDataParams as FakeDataParams,
-)
-from ..qc import (
     FastpParams as FastpParams,
 )
 from ..qc import (

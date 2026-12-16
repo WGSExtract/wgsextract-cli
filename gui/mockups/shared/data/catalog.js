@@ -99,6 +99,6 @@
     ["Index / verify a reference", "ref/index", "reference", "References", "directions/c/references.html"],
     ["Download example genomes", "example-genome/download", "download", "References", "directions/c/setup.html"],
     ["Repair FTDNA BAM", "reads/repair", "pencil", "Utilities", "directions/c/advanced.html"],
-    ["Check installed tools", "deps/check", "terminal", "Utilities", "directions/c/settings.html"],
+    ["Check installed tools", "tools/check", "terminal", "Utilities", "directions/c/settings.html"],
   ];
 })();

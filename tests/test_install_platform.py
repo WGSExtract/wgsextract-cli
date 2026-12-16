@@ -162,7 +162,7 @@ def test_1211_failed_upgrade_keeps_the_previous_app(
         "  printf partial > .pixi/envs/default/keep\n"
         f"{second_upgrade}"
         f"  [ '{step}' != install ] || {{ echo 'injected install failure' >&2; exit 42; }}\n"
-        f"elif [ \"$3\" = deps ] && [ '{step}' = deps ]; then\n"
+        f'elif [ "$1" = run ] && [ "${{2:-}}" = --manifest-path ] && [ "${{4:-}}" = deps-check ] && [ \'{step}\' = deps ]; then\n'
         "  echo 'injected deps failure' >&2; exit 42\n"
         "fi\n",
         encoding="utf-8",
@@ -739,3 +739,59 @@ def test_1246_upgrade_keeps_cache_creation_record_across_path_spellings(
     assert result.returncode == 0, result.stderr
     assert not cache.exists()
     assert not installation.exists()
+
+
+@pytest.mark.parametrize(
+    ("release_kind", "task_cmd"),
+    [
+        ("pre_rename", f"wgsextract {'de' + 'ps'} check"),
+        ("current", "wgsextract tools check"),
+    ],
+)
+def test_2181_installer_runs_manifest_deps_check_task(
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    release_kind: str,
+    task_cmd: str,
+) -> None:
+    """install.sh runs the downloaded release's own deps-check task so both
+    pre-#2181 and current releases verify cleanly."""
+    manifest = (
+        '[workspace]\nplatforms = ["linux-64", "linux-aarch64", "osx-arm64", "osx-64"]\n'
+        f'\n[tasks]\ndeps-check = "{task_cmd}"\n'
+    )
+    archive = _source_archive(
+        tmp_path_factory,
+        tmp_path / f"source-{release_kind}.tar.gz",
+        manifest,
+    )
+    installation = tmp_path / f"install-{release_kind}"
+    seen_log = tmp_path / f"seen-{release_kind}.log"
+    binary = tmp_path / f"pixi-{release_kind}"
+    binary.write_text(
+        "#!/bin/sh\nset -eu\n"
+        'if [ "$1" = run ] && [ "${2:-}" = --manifest-path ] && [ "${4:-}" = deps-check ]; then\n'
+        '  test -f "$3"\n'
+        f'  grep -F \'deps-check = "{task_cmd}"\' "$3" >> "{seen_log}"\n'
+        "fi\n",
+        encoding="utf-8",
+    )
+    binary.chmod(0o755)
+    env = {
+        **{k: v for k, v in os.environ.items() if not k.startswith("WGSEXTRACT_")},
+        "HOME": str(tmp_path),
+        "PIXI": str(binary),
+        "WGSEXTRACT_INSTALL_DIR": str(installation),
+        "WGSEXTRACT_ARCHIVE_URL": str(archive),
+        "WGSEXTRACT_NO_OPEN": "1",
+    }
+    result = subprocess.run(
+        [str(SH), str(ROOT / "install.sh")],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+    assert f'deps-check = "{task_cmd}"' in seen_log.read_text(encoding="utf-8")

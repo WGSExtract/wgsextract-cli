@@ -26,7 +26,7 @@ The script needs only git (and the Xcode Command Line Tools on macOS). It:
 4. Installs the pre-commit checks (ruff, shellcheck, gitleaks, whitespace) and
    the commit-message hook. In an existing checkout, rerun
    `pixi run pre-commit install` to install both stages.
-5. Runs `wgsextract --version`, `wgsextract deps check` and the quick smoke tests.
+5. Runs `wgsextract --version`, `wgsextract tools check` and the quick smoke tests.
 6. Lists anything else worth having: a git identity, the GitHub CLI (`gh`), and an AI coding agent.
 
 Pixi **0.82.0 or newer** is required (declared in `pixi.toml`, kept in
@@ -34,7 +34,7 @@ agreement with CI). Setup checks existing installations before loading the
 manifest; it never updates them automatically. If yours is older, run
 `pixi self-update` and rerun setup.
 
-`deps check` marks tools in optional Pixi environments (GATK, VEP, DeepVariant, ...) as missing. That's expected: install one when you need it with the `pixi install` command `deps check` prints. When the script installs Pixi or `just`, open a new terminal before using them (or add `~/.pixi/bin`, `%USERPROFILE%\.pixi\bin` on Windows, to `PATH`). Rerun the script at any time; `just setup` does the same once `just` is installed. `--skip-tests` (`-SkipTests` on Windows) skips the smoke tests.
+`tools check` marks tools in optional Pixi environments (GATK, VEP, DeepVariant, ...) as missing. That's expected: install one when you need it with the `pixi install` command `tools check` prints. When the script installs Pixi or `just`, open a new terminal before using them (or add `~/.pixi/bin`, `%USERPROFILE%\.pixi\bin` on Windows, to `PATH`). Rerun the script at any time; `just setup` does the same once `just` is installed. `--skip-tests` (`-SkipTests` on Windows) skips the smoke tests.
 
 On agent hosts only, opt in to the main-checkout reminder from the primary
 checkout:
@@ -262,7 +262,7 @@ pruned after `download_cache_ttl_seconds` (default one week).
 Former top-level settings, including `dev_download_cache` and
 `dev_download_cache_ttl_seconds`, now fail with their `[dev]` replacement.
 
-`wgsextract qc fake-data` generates BAM/CRAM/VCF/FASTQ for tests and reports;
+`wgsextract dev fake-data` generates BAM/CRAM/VCF/FASTQ for tests and reports;
 see [testing workflows](https://wgsextract.github.io/wgsextract-cli/workflows.html#testing).
 
 ### Filesystem paths

@@ -6,7 +6,6 @@ from typing import Any
 from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._specs.qc import (
-    FakeDataParams,
     FastpParams,
     FastqcParams,
     MultiqcMetricsParams,
@@ -20,7 +19,6 @@ from wgsextract_cli.commands._messages.qc import CLI_HELP
 cmd_contamination = command_handler(
     "wgsextract_cli.commands.qc.contamination", "cmd_contamination"
 )
-cmd_fake_data = command_handler("wgsextract_cli.commands.qc", "cmd_fake_data")
 cmd_fastp = command_handler("wgsextract_cli.commands.qc.commands", "cmd_fastp")
 cmd_fastqc = command_handler("wgsextract_cli.commands.qc.commands", "cmd_fastqc")
 cmd_multiqc = command_handler("wgsextract_cli.commands.qc.commands", "cmd_multiqc")
@@ -58,7 +56,6 @@ def register(
             cmd_contamination,
             CLI_HELP["cmd_qc-contamination"],
         ),
-        ("fake-data", FakeDataParams, cmd_fake_data, CLI_HELP["cmd_fake-data"]),
     )
     for name, cls, func, help_text in commands:
         sub = qc_subs.add_parser(name, parents=[base_parser], help=help_text)

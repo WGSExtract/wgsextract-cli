@@ -1136,7 +1136,7 @@ func TestNativeLogDownloadSharesETagAndIfRangeParity(t *testing.T) {
 	base := evalTestDir(t)
 	spawner := &staticResultSpawner{
 		buildResult: func(jobs.WorkerLaunchSpec) map[string]any {
-			return map[string]any{"schema": "wgsextract.result/1", "command": "deps list", "status": "ok", "exit_code": 0}
+			return map[string]any{"schema": "wgsextract.result/1", "command": "tools list", "status": "ok", "exit_code": 0}
 		},
 	}
 	mgr, err := jobs.NewManager(jobs.ManagerOptions{
@@ -1149,7 +1149,7 @@ func TestNativeLogDownloadSharesETagAndIfRangeParity(t *testing.T) {
 	}
 	defer mgr.Close(context.Background())
 
-	snap, err := mgr.Submit(jobs.SubmitRequest{Op: "deps/list", Kind: jobs.KindQuery, Params: map[string]any{}})
+	snap, err := mgr.Submit(jobs.SubmitRequest{Op: "tools/list", Kind: jobs.KindQuery, Params: map[string]any{}})
 	if err != nil {
 		t.Fatal(err)
 	}

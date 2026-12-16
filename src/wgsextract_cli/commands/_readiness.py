@@ -1,12 +1,12 @@
-"""``wgsextract deps ready -- COMMAND ...``: whether a command line can run
+"""``wgsextract tools ready -- COMMAND ...``: whether a command line can run
 on this computer offline, before a long run or before disconnecting.
 
 The command line is parsed as the CLI parses it, under its own ``--config``,
 and each prerequisite is checked by the resolver the command itself uses:
 the platform refusals (``verify_platform_support``), the tools it runs
 (``COMMAND_NEEDS`` and the options that select tools, found and probed as
-``deps check`` does), its input, reference genome and annotation data as
-``ref needs`` resolves them, and for ``call small --caller clair3`` and ``call small --caller deepvariant``
+``tools check`` does), its input, reference genome and annotation data as
+``tools needs`` resolves them, and for ``call small --caller clair3`` and ``call small --caller deepvariant``
 the backend, images, GPUs and model weights their runs verify. Nothing is
 installed, pulled, downloaded or written, and no network request is made.
 """
@@ -19,7 +19,7 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
-from wgsextract_cli.api._specs.deps import DepsReadyParams
+from wgsextract_cli.api._specs.tools import ToolsReadyParams
 from wgsextract_cli.core.readiness.model import (
     RUNNABLE,
     UNSUPPORTED,
@@ -30,7 +30,7 @@ from wgsextract_cli.core.readiness.model import (
 from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.utils import MissingDependencyError, UsageError
 
-# Commands whose run-time data deps ready checks in full: the input, its
+# Commands whose run-time data tools ready checks in full: the input, its
 # reference genome and, for annotation, the annotation file. Others also look
 # up library data (caches, panels, catalogs, N-count tables, trees) when they
 # run, which isn't checked yet: their readiness stays unverified.
@@ -65,7 +65,7 @@ def inspect_command(argv: list[str]) -> Report:
     if not argv:
         raise UsageError(
             "Give the command to check after --, e.g. "
-            "deps ready -- call small --input sample.bam"
+            "tools ready -- call small --input sample.bam"
         )
     config = config_path_from_argv(argv)
     with command_config(config) as loaded:
@@ -134,7 +134,7 @@ def _check(report: Report, command: str, args: argparse.Namespace) -> None:
                 UNVERIFIED,
                 required=False,
                 detail=f"{command} also looks up reference-library data when it "
-                "runs, which deps ready doesn't check yet; `wgsextract ref status` "
+                "runs, which tools ready doesn't check yet; `wgsextract ref status` "
                 "lists what is installed",
             )
         )
@@ -183,8 +183,8 @@ def _file_options(
                 yield field.name, field.flags[0], getattr(args, field.dest, None)
 
 
-def run_ready(params: DepsReadyParams) -> None:
-    """``deps ready``: each prerequisite of a command line and whether it
+def run_ready(params: ToolsReadyParams) -> None:
+    """``tools ready``: each prerequisite of a command line and whether it
     can run here offline; fails (exit 3) when it can't."""
     import shlex
 

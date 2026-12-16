@@ -30,7 +30,7 @@ for (const mode of ["basic", "advanced"]) {
                         continue;
                     }
                     const description = actionCertification(action);
-                    if (action.command?.arguments?.[0] === "deps") {
+                    if (action.command?.arguments?.[0] === "tools") {
                         // Tool rows: the dependency manager's level isn't the tool's.
                         assert.equal(description, undefined);
                         assert.equal(badge, undefined);

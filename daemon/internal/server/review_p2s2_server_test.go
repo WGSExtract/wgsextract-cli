@@ -619,7 +619,7 @@ func TestSharedPreflightSemaphoreBoundsHTTPAndMCPTogether(t *testing.T) {
 	estEntered := make(chan struct{}, 1)
 	estRelease := make(chan struct{})
 	pf := &stubPreflightEvaluator{
-		ops: []jobs.OperationSpec{{Op: "deps/list", ToolName: "deps_list", Kind: jobs.KindQuery}},
+		ops: []jobs.OperationSpec{{Op: "tools/list", ToolName: "tools_list", Kind: jobs.KindQuery}},
 		estimate: func(context.Context, jobs.EstimateRequest) (map[string]any, error) {
 			select {
 			case estEntered <- struct{}{}:
@@ -664,7 +664,7 @@ func TestSharedPreflightSemaphoreBoundsHTTPAndMCPTogether(t *testing.T) {
 	estDone := make(chan int, 1)
 	go func() {
 		resp, _ := doJSONString(t, client, http.MethodPost, ts.URL+"/v1/estimate",
-			map[string]any{"op": "deps/list", "params": map[string]any{}},
+			map[string]any{"op": "tools/list", "params": map[string]any{}},
 			map[string]string{auth.APITokenHeader: testDesktopToken},
 		)
 		estDone <- resp.StatusCode
@@ -692,7 +692,7 @@ func TestSharedPreflightSemaphoreBoundsHTTPAndMCPTogether(t *testing.T) {
 
 	// And a second HTTP POST /v1/estimate MUST immediately return HTTP 429 busy!
 	busyResp, busyBody := doJSONString(t, client, http.MethodPost, ts.URL+"/v1/estimate",
-		map[string]any{"op": "deps/list", "params": map[string]any{}},
+		map[string]any{"op": "tools/list", "params": map[string]any{}},
 		map[string]string{auth.APITokenHeader: testDesktopToken},
 	)
 	if busyResp.StatusCode != http.StatusTooManyRequests || !strings.Contains(busyBody, `"busy"`) {

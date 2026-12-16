@@ -133,8 +133,8 @@ def test_help_command_prints_the_command_tree(capsys):
     out = capsys.readouterr().out
     assert "GLOBAL OPTIONS:" in out and "--genome" in out
     tree = out.split("COMMAND TREE:", 1)[1].splitlines()
-    deps = next(i for i, line in enumerate(tree) if line.startswith("- deps"))
-    assert any(line.startswith("  - check") for line in tree[deps + 1 :])
+    tools = next(i for i, line in enumerate(tree) if line.startswith("- tools"))
+    assert any(line.startswith("  - check") for line in tree[tools + 1 :])
 
 
 def test_full_help_flag_prints_the_tree_and_exits(capsys):

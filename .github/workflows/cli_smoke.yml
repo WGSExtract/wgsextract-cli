@@ -37,7 +37,7 @@ jobs:
       - name: Run Benchmark
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: pixi run wgsextract benchmark --dataset real --profile smoke
+        run: pixi run wgsextract dev benchmark --dataset real --profile smoke
       - name: Run real-data smoke tests on the benchmark's prepared inputs
         shell: bash
         run: |

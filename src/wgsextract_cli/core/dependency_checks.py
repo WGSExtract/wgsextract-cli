@@ -402,7 +402,7 @@ def verify_dependencies(
                 continue
             if version_str.startswith("Error:"):
                 # Found but unable to run (a crash, a missing library): as
-                # good as missing, as `deps check` reports it.
+                # good as missing, as `tools check` reports it.
                 problem = version_str.removeprefix("Error: ")
                 if SLOW_TO_START in problem:
                     logging.error(f"{tool} at {get_tool_path(tool)} {SLOW_TO_START}.")

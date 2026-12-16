@@ -134,7 +134,7 @@ checking consent, recipient permissions and disclosure risk.
 
 ## Checking a run before going offline
 
-`wgsextract deps ready -- COMMAND ...` reports whether a command line can run
+`wgsextract tools ready -- COMMAND ...` reports whether a command line can run
 here without the network, before a long run or before disconnecting. It checks
 each prerequisite with the check the command's own run makes: the platform,
 the tools it runs (with their versions, Conda packages and the licences their
@@ -143,7 +143,7 @@ labels), NVIDIA GPUs and driver, Clair3 models and wgse-deepvariant weights
 against their pinned SHA-256, and the input, reference genome, indexes and
 annotation data. Each item is `runnable`, `installed`, `unverified`,
 `unsupported`, `missing`, `stale` or `incompatible`; a missing one names the
-explicit setup or download step that provides it (`deps install`,
+explicit setup or download step that provides it (`tools install`,
 `ref library --install`, `docker pull`, `ref verify`, `reads index`). The check
 installs, pulls and downloads nothing and makes no network request; a command
 that downloads, or a remote input, is reported as needing the network. It
@@ -153,8 +153,8 @@ component doesn't grant a right to redistribute it. The server doesn't offer
 the check, since its command line names paths on the host.
 
 ```sh
-wgsextract deps ready -- call small --caller clair3 --input ont.bam --gpu
-wgsextract --json deps ready -- call small --caller deepvariant --input sample.cram
+wgsextract tools ready -- call small --caller clair3 --input ont.bam --gpu
+wgsextract --json tools ready -- call small --caller deepvariant --input sample.cram
 ```
 
 ## What goes where
@@ -188,7 +188,7 @@ queries. The separate `vep download` command fetches public data only.
 | `methylation regions --download` | `hgdownload.soe.ucsc.edu` | Pinned public hg38 `cpgIslandExt` filename; no sample positions or calls. The flag is local-only, and the server can read an allowed, preinstalled table. |
 | `ref library --remote-sizes` / desktop **Look up sizes** | Each catalog entry's host, including UCSC, NCBI and EBI | HTTP(S) HEAD or FTP SIZE requests for public reference filenames with missing or at least 30-day-old cached sizes; no sample data |
 | `reads realign --input https://…` | The URL's host and redirects | Explicitly selected remote alignment/index; HEAD, index download and sample-derived genomic byte ranges. Use a local file to avoid disclosing access patterns. Server clients cannot supply URLs. |
-| `benchmark --dataset real` / `--dataset-url` | Selected public benchmark host | Dataset/index URLs; this explicitly selected dataset mode downloads public test data |
+| `dev benchmark --dataset real` / `--dataset-url` | Selected public benchmark host | Dataset/index URLs; this explicitly selected dataset mode downloads public test data |
 | Desktop startup update check (opt-in on fresh installs; **Allow check for updates** and **Network mode** **Off** control it), **Check for Updates…** or **Rerun Setup**, then **Download** | Configured GitHub release/update endpoints/CDN | Application version, platform/architecture and asset requests, not sample information |
 | Desktop **Setup**, reference/dataset download actions | GitHub, Pixi/Conda/PyPI registries and each selected resource publisher | Selected package versions, platform and public dataset identifiers, not sample information |
 | User-clicked haplogroup links from lineage results (personal reports, `--tree-links`, desktop app) | `www.yfull.com` (YTree / MTree), `hras.yseq.net` (HRAS), `discover.familytreedna.com` (CLI/report) | User-initiated exception sending sample-derived genetic information: the sample's inferred haplogroup (terminal branch marker when available for Y-DNA) — and only that — URL-encoded in the URL; opened only when you click a link, nothing is fetched in the background |
@@ -247,7 +247,7 @@ behavior. Classification describes the baseline, before this change.
 | `serve` HTTP/MCP, desktop local backend/path picker | Loopback only | Explicit local transport, no automatic remote call; stdio MCP opens no listener |
 | Desktop launch | GitHub update check | **Off on a fresh install until you choose OK**; unchecking **Allow check for updates** or setting **Network mode** to **Off** stops it. The request for the public release feed sends no sample data. |
 | Desktop Reference Genomes page rendering | Automatically ran `ref library --list --remote-sizes`, querying catalog hosts when sizes were missing/stale | **Default-violation** found in independent review: the automatic data source now uses cached sizes only; a separate, confirmed **Look up sizes** action opts in |
-| `deps check` / shared optional-tool discovery and version probes | Pixi could resolve a changed manifest | **Default-violation**: frozen lockfile queries/probes, without environment installation |
+| `tools check` / shared optional-tool discovery and version probes | Pixi could resolve a changed manifest | **Default-violation**: frozen lockfile queries/probes, without environment installation |
 | Installed CLI/desktop analysis launchers | Pixi could complete/update environments or resolve a changed manifest | **Default-violation**: always `--no-install --frozen`; Setup remains explicit |
 | CLI/app telemetry | None found | No default telemetry endpoint |
 

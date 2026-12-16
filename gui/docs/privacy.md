@@ -205,6 +205,6 @@ traffic — including no IP-visible update checks:
    online (using **Setup**, **Tools**, **Reference Genomes**, and **Reference
    Data**).
 4. Optionally verify readiness before disconnecting by running
-   `wgsextract deps ready -- <command ...>` in a terminal — it checks every
+   `wgsextract tools ready -- <command ...>` in a terminal — it checks every
    tool, genome, index, and database completely offline. See
    [Checking a run before going offline](../../docs/privacy.md#checking-a-run-before-going-offline).

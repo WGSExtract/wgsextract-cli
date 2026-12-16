@@ -369,11 +369,11 @@ func TestPythonPreflightEvaluatorRealPlanHelperModule(t *testing.T) {
 		t.Fatal("expected non-empty operations list from plan_helper")
 	}
 
-	desc, err := eval.DescribeOperation(context.Background(), "deps/list", pctx)
+	desc, err := eval.DescribeOperation(context.Background(), "tools/list", pctx)
 	if err != nil {
 		t.Fatalf("DescribeOperation via plan_helper: %v", err)
 	}
-	if desc["op"] != "deps/list" {
+	if desc["op"] != "tools/list" {
 		t.Fatalf("unexpected DescribeOperation result: %+v", desc)
 	}
 

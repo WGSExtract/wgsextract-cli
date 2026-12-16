@@ -655,7 +655,7 @@ def test_an_exome_is_reported_as_wes_not_low_coverage():
 def test_2228_yfull_deps_ready_never_opens_oversized_candidate_fai(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``deps ready`` checks the 8 MiB .fai bound before opening candidate indexes."""
+    """``tools ready`` checks the 8 MiB .fai bound before opening candidate indexes."""
     from wgsextract_cli.commands._readiness_tools import command_tools
     from wgsextract_cli.core import yfull_realign
     from wgsextract_cli.core.ref_library.assets import reference_dict_path
@@ -724,7 +724,7 @@ def test_2228_yfull_deps_ready_never_opens_oversized_candidate_fai(
         )
         assert "minimap2" in tools and "bwa" not in tools
 
-    # Removing the oversized candidate lets deps ready resolve hs38.fa and decode paired reads -> bwa.
+    # Removing the oversized candidate lets tools ready resolve hs38.fa and decode paired reads -> bwa.
     for path in genomes.glob("a_huge.*"):
         path.unlink()
     assert yfull_realign.yfull_realign_mappers(cram, ref=lib) == ("bwa",)

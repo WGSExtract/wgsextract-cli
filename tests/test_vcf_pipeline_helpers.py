@@ -500,7 +500,7 @@ def test_cached_build_parser_reuses_across_state_dir_and_tracks_parser_settings(
     monkeypatch.setitem(settings, "cpu_threads", 6)
     third = cli_parser.build_parser(lazy=True)
     assert third is not first
-    threads_args, _ = cli_parser.parse_args(*third, ["deps", "list"])
+    threads_args, _ = cli_parser.parse_args(*third, ["tools", "list"])
     assert threads_args.threads == 6
 
     monkeypatch.setitem(settings, "vep_cache_directory", "/tmp/custom-vep-cache")

@@ -12,11 +12,10 @@ from wgsextract_cli.core.utils import WGSExtractError as WGSExtractError
 from ._exports.ancestry import *  # noqa: F403
 from ._exports.annotate import *  # noqa: F403
 from ._exports.bam import *  # noqa: F403
-from ._exports.benchmark import *  # noqa: F403
 from ._exports.call import *  # noqa: F403
 from ._exports.cohort import *  # noqa: F403
 from ._exports.consensus import *  # noqa: F403
-from ._exports.deps import *  # noqa: F403
+from ._exports.dev import *  # noqa: F403
 from ._exports.examples import *  # noqa: F403
 from ._exports.extract import *  # noqa: F403
 from ._exports.fastq import *  # noqa: F403
@@ -36,6 +35,7 @@ from ._exports.report import *  # noqa: F403
 from ._exports.sample import *  # noqa: F403
 from ._exports.sign import *  # noqa: F403
 from ._exports.support import *  # noqa: F403
+from ._exports.tools import *  # noqa: F403
 from ._exports.vcf import *  # noqa: F403
 from ._exports.vep import *  # noqa: F403
 from ._exports.workflow import *  # noqa: F403

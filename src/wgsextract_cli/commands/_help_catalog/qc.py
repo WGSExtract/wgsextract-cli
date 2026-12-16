@@ -35,9 +35,4 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract qc contamination --input sample.cram",
         "wgsextract qc contamination --input sample.bam --sites 10k",
     ),
-    "qc fake-data": _h(
-        "fake.cram, fake.bam, fake.vcf or fake_R1/_R2.fastq.gz, and the fake "
-        "reference.",
-        "wgsextract qc fake-data --outdir out/fake --type bam,vcf --seed 1",
-    ),
 }

@@ -165,7 +165,7 @@ def test_2188_yfull_t2t_preflight_does_not_decode_cram_without_confirmed_ref(
     hidden = _tool_hider(monkeypatch)
     hidden.add("pbmm2")
 
-    # deps ready / command_tools preserves header-PL decisions without decoding records.
+    # tools ready / command_tools preserves header-PL decisions without decoding records.
     assert yfull_realign.yfull_realign_mapper(ont_cram) == "minimap2"
     assert yfull_realign.yfull_realign_mapper(pb_cram) == "minimap2"
     assert yfull_realign.yfull_realign_mapper(no_pl_cram) == "bwa"
@@ -258,7 +258,7 @@ def test_2188_yfull_t2t_preflight_does_not_decode_cram_without_confirmed_ref(
 def test_2188_yfull_deps_ready_resolves_cram_source_ref_from_library(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``deps ready`` resolves a paired PacBio CRAM's source FASTA from --ref <library> or default library."""
+    """``tools ready`` resolves a paired PacBio CRAM's source FASTA from --ref <library> or default library."""
     ref_lib = _install_t2t_library(tmp_path, monkeypatch)
     genomes = ref_lib / "genomes"
     source_fasta = write_fasta(

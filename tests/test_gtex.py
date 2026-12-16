@@ -360,7 +360,7 @@ def test_1662_ref_gtex_needs_explicit_download(
     for operation in (["gtex"], ["chain", "--annotations", "gtex"]):
         rc, stdout, err = run_cli_in_process(
             [
-                "--json", "ref", "needs", "--", "annotate", *operation,
+                "--json", "tools", "needs", "--", "annotate", *operation,
                 "--input", str(sample), "--ref", str(library),
             ]
         )  # fmt: skip

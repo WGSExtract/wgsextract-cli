@@ -137,6 +137,16 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         "info gene": "lookup gene",
         "analyze comprehensive": "workflow run",
         "analyze batch-gen": "workflow batch",
+        # Phase 4: tools and dev
+        "deps list": "tools list",
+        "deps check": "tools check",
+        "deps ready": "tools ready",
+        "deps install": "tools install",
+        "deps uninstall": "tools remove",
+        "ref needs": "tools needs",
+        "ref clair3-onnx": "tools model clair3-onnx",
+        "qc fake-data": "dev fake-data",
+        "benchmark": "dev benchmark",
     }
 )
 

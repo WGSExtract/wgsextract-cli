@@ -284,7 +284,7 @@ func writeTestWGSExtractBundle(t *testing.T, bundleDir string, runScriptBody str
               "label": "Tools",
               "dataSource": {
                 "path": "scripts/run-wgsextract.sh",
-                "arguments": ["--json", "deps", "list"]
+                "arguments": ["--json", "tools", "list"]
               }
             }
           ]

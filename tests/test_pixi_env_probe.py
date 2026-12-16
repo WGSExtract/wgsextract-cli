@@ -412,7 +412,7 @@ def test_the_repair_command_installs_from_any_directory(tmp_path, monkeypatch):
 def test_the_repair_command_is_offered_from_a_large_working_directory(
     tmp_path, monkeypatch
 ):
-    """Issue #549: `deps check` took ~9 s per missing tool on an M1 when run
+    """Issue #549: `tools check` took ~9 s per missing tool on an M1 when run
     from the checkout, as `pixi list` walked its .pixi to size the app."""
     app = tmp_path / "app"
     (app / ".pixi").mkdir(parents=True)

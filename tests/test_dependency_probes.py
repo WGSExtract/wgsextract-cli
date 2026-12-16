@@ -1,4 +1,4 @@
-"""Version probes, dependency verification and the `deps check` report, run
+"""Version probes, dependency verification and the `tools check` report, run
 against small fake tools on the host's PATH and the fake pixi from
 tests/fakes/pixi.py."""
 
@@ -633,7 +633,7 @@ def test_a_slow_lockfile_query_still_gives_the_install_hint(
     host, tmp_path, monkeypatch
 ):
     """#518: a pixi query that stalled past its limit on a cold Windows start
-    dropped minimap2's install hint from `deps check`; it is retried."""
+    dropped minimap2's install hint from `tools check`; it is retried."""
     blocked = _sleep_tool(tmp_path, "blocked-pixi")
     first, retry = pixi_tools.PIXI_QUERY_TIMEOUTS
     run, attempts = _expire_captures(process_registry.run_captured, blocked, first)
@@ -679,18 +679,18 @@ def test_2644_log_dependency_info_skips_probes_when_debug_disabled(
     assert caplog.text == ""
 
 
-# `deps check`
+# `tools check`
 
 
 def test_deps_check_tool_prints_its_path(host, capsys):
     samtools = _echo_tool(host, "samtools")
 
-    found = api.deps.check(api.DepsCheckParams(tool="samtools"))
+    found = api.tools.check(api.ToolsCheckParams(tool="samtools"))
     assert _same_path(found.text.removesuffix("\n"), samtools)
     assert _same_path(found.details["path"], samtools)
 
     with pytest.raises(api.CommandFailed) as error:
-        api.deps.check(api.DepsCheckParams(tool="bwa"))
+        api.tools.check(api.ToolsCheckParams(tool="bwa"))
     assert error.value.exit_code == 3
     assert str(error.value).startswith("Tool not found: bwa. Run: ")
 
@@ -700,7 +700,7 @@ def test_deps_check_tool_with_debug_logs_its_path_instead(host, capsys):
 
     parser, _ = cached_lazy_parser()
     for argv, printed in (([], True), (["--debug"], False)):
-        args = parser.parse_args(["deps", "check", "--tool", "samtools", *argv])
+        args = parser.parse_args(["tools", "check", "--tool", "samtools", *argv])
         args.func(args)
         out = capsys.readouterr().out.removesuffix("\n")
         assert _same_path(out, samtools) if printed else out == ""
@@ -719,7 +719,7 @@ def test_1356_deps_check_and_launch_explain_smart_app_control(host, monkeypatch)
         return real_popen(argv, *args, **kwargs)
 
     monkeypatch.setattr(subprocess, "Popen", launch)
-    result = api.deps.check(api.DepsCheckParams(), check=False)
+    result = api.tools.check(api.ToolsCheckParams(), check=False)
     assert result.exit_code == 3
     assert "bwa" in result.error.message and "Smart App Control" in result.error.message
     assert "[blocked]" in next(
@@ -804,7 +804,7 @@ def _mandatory_tools(
 
 
 def _report(monkeypatch, encoding: str | None) -> tuple[dict[str, str], str | None]:
-    """Run `deps check` with stdout in this encoding (None: a StringIO, which
+    """Run `tools check` with stdout in this encoding (None: a StringIO, which
     has none). Returns its rows by tool name, and the error it ends with."""
     stdout = (
         io.StringIO()
@@ -812,7 +812,7 @@ def _report(monkeypatch, encoding: str | None) -> tuple[dict[str, str], str | No
         else io.TextIOWrapper(io.BytesIO(), encoding=encoding)
     )
     monkeypatch.setattr(sys, "stdout", stdout)
-    result = api.deps.check(api.DepsCheckParams(), check=False)
+    result = api.tools.check(api.ToolsCheckParams(), check=False)
     error = result.error.message if result.error else None
     rows = {line.split()[1]: line for line in result.text.splitlines() if " " in line}
     return rows, error
@@ -864,7 +864,7 @@ def test_deps_check_lists_clair3_only_where_it_runs(
     host, monkeypatch, _shared_mandatory_bin, reuse_tool_versions, machine, listed
 ):
     """#640: Bioconda has no Clair3 2.x for Intel macOS and `call small --caller clair3`
-    refuses it there, so `deps check` names it unavailable, not an old one on PATH."""
+    refuses it there, so `tools check` names it unavailable, not an old one on PATH."""
     _mandatory_tools(host, shared_bin=_shared_mandatory_bin)
     _echo_tool(host, "run_clair3.sh", out=("Clair3 v1.0.10",))
     monkeypatch.setattr(sys, "platform", "darwin")
@@ -896,7 +896,7 @@ def test_deps_check_lists_run_deepvariant_only_where_it_is_used(
     listed,
 ):
     """#665: ARM64 hosts, Apple Silicon too, run only the native image, never
-    Google's x86-64 run_deepvariant, so `deps check` names it unavailable."""
+    Google's x86-64 run_deepvariant, so `tools check` names it unavailable."""
     _mandatory_tools(host, shared_bin=_shared_mandatory_bin)
     _echo_tool(host, "run_deepvariant", out=("1.10.0",))
     monkeypatch.setattr(sys, "platform", system)
@@ -953,7 +953,7 @@ def test_is_pixi_tool_command(command, expected):
 
 def test_pixi_installed_in_a_folder_with_spaces_is_the_tools_runtime(monkeypatch):
     """A Windows install outside the default folders (here D:\\WGSE App) quotes
-    Pixi's path; deps check reported those tools as native, not from Pixi."""
+    Pixi's path; tools check reported those tools as native, not from Pixi."""
     from wgsextract_cli.core import runtime
     from wgsextract_cli.core.dependencies import get_tool_runtime
 

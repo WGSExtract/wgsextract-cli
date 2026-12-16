@@ -643,7 +643,7 @@ jobs:
       - run: |
           pixi run --no-install -e ci-policy -x wgsextract --help
           pixi run --no-install -e ci-policy -x wgsextract reads realign --help
-          pixi run --no-install -e ci-policy -x wgsextract deps check --help
+          pixi run --no-install -e ci-policy -x wgsextract tools check --help
 
   package-smoke:
     name: Package smoke

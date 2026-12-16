@@ -193,7 +193,7 @@ def test_2552_serve_resolves_configured_default_outdir(tmp_path: Path, work: Pat
         ),
         # PR #442 review: with no input or outdir it saved into the server's
         # working folder.
-        ("qc/fake-data", {}, 400, "usage"),
+        ("dev/fake-data", {}, 400, "usage"),
         # #346: without a primary input or chosen outdir, refuse the working folder.
         ("workflow/run", {}, 400, "usage"),
         (
@@ -324,8 +324,8 @@ def test_server_offers_no_ref_command_that_fetches_arbitrary_urls():
 
 
 def test_server_does_not_offer_benchmark():
-    # #478: benchmark downloads any --dataset-url, so it stays local only.
-    assert "benchmark" not in operations()
+    # #478: dev benchmark downloads any --dataset-url, so it stays local only.
+    assert "dev/benchmark" not in operations()
 
 
 @pytest.mark.parametrize("depth", [-1, float("nan")])

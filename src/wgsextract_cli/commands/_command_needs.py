@@ -4,7 +4,7 @@ Each command's ``--help``, ``wgsextract help <command> --json`` and
 the published command reference show this. ``tools`` are the external tools every
 documented run needs; ``optional`` are those only some options or inputs use
 (an alternative caller or aligner, a VCF instead of a BAM, a download, or a
-faster tool used when installed). Names are those ``wgsextract deps check``
+faster tool used when installed). Names are those ``wgsextract tools check``
 reports on (core/tool_catalog.py), plus docker and ssh-keygen.
 
 tests/test_command_needs.py keeps the two in step with the code by following
@@ -86,12 +86,14 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "info calculate-coverage": _n(MINUTES, *_SAM, optional="bcftools"),
         "info coverage-sample": _n(MINUTES, *_SAM, optional="bcftools"),
         "info chip": _n(SECONDS, optional="samtools", scale=" for a raw-data file"),
-        # deps
-        "deps check": _n(SECONDS, scale=""),
-        "deps list": _n(SECONDS, scale=""),
-        "deps ready": _n(SECONDS, scale=""),
-        "deps install": _n(DOWNLOAD, optional="java java17"),
-        "deps uninstall": _n(SECONDS, scale=""),
+        # tools
+        "tools check": _n(SECONDS, scale=""),
+        "tools list": _n(SECONDS, scale=""),
+        "tools ready": _n(SECONDS, scale=""),
+        "tools needs": _n(SECONDS, optional="bcftools tabix", scale=""),
+        "tools install": _n(DOWNLOAD, optional="java java17"),
+        "tools remove": _n(SECONDS, scale=""),
+        "tools model clair3-onnx": _n(MINUTES, scale=""),
         # example-genome
         "example-genome list": _n(INSTANT),
         "example-genome download": _n(DOWNLOAD),
@@ -104,8 +106,17 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         # fastq
         "fastq info": _n(SECONDS, scale=" for a sample's FASTQs"),
         "fastq merge": _n(HOURS, "bgzip"),
-        # benchmark
-        "benchmark": _n(
+        # dev
+        "dev fake-data": _n(
+            SECONDS,
+            "bcftools",
+            "bgzip",
+            "samtools",
+            "tabix",
+            optional="sambamba",
+            scale=_SMALL,
+        ),
+        "dev benchmark": _n(
             HOURS,
             optional="bcftools bgzip samtools tabix",
             scale=" for the full suite",
@@ -259,27 +270,16 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "qc contamination": _n(
             MINUTES, "samtools", "verifybamid2", optional="bcftools"
         ),
-        "qc fake-data": _n(
-            SECONDS,
-            "bcftools",
-            "bgzip",
-            "samtools",
-            "tabix",
-            optional="sambamba",
-            scale=_SMALL,
-        ),
         # ref
         "ref download": _n(DOWNLOAD),
         "ref index": _n(HOURS, *_SAM, optional="bwa bwa-mem2", scale=REFERENCE),
         "ref count-ns": _n(MINUTES, scale=REFERENCE),
         "ref dense-sa": _n(MINUTES, scale=REFERENCE),
-        "ref clair3-onnx": _n(MINUTES, scale=""),
         "ref verify": _n(MINUTES, *_SAM, scale=REFERENCE),
         "ref library": _n(
             DOWNLOAD, "bcftools", "bgzip", "htsfile", "samtools", "tabix"
         ),
         "ref status": _n(SECONDS, optional="tabix", scale=""),
-        "ref needs": _n(SECONDS, optional="bcftools tabix", scale=""),
         "ref recheck": _n(SECONDS, scale=""),
         "ref test-genome": _n(DOWNLOAD),
         "ref bootstrap": _n(DOWNLOAD),

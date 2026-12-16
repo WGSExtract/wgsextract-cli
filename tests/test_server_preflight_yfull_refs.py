@@ -707,7 +707,7 @@ def _subset_y_mt_cram(
 def test_2228_yfull_subset_cram_with_library_reference_passes_preflight_and_execution(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A Y/MT-only subset CRAM decoded by a full library FASTA passes preflight, deps ready, and execution."""
+    """A Y/MT-only subset CRAM decoded by a full library FASTA passes preflight, tools ready, and execution."""
     ref_lib = tmp_path / "ref_lib"
     genomes = ref_lib / "genomes"
     genomes.mkdir(parents=True)

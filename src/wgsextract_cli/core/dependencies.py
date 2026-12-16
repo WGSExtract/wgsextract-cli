@@ -135,7 +135,7 @@ managed_jar_dir = _managed_jar_dir_impl
 
 
 def managed_executable(tool: str) -> str | None:
-    """``tool`` as ``deps install`` unpacked it from its official release."""
+    """``tool`` as ``tools install`` unpacked it from its official release."""
     catalog_mod = sys.modules.get(f"{__package__}.managed_binary_catalog")
     if catalog_mod is not None:
         catalog_fn = getattr(catalog_mod, "managed_executable", None)

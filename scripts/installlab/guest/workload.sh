@@ -33,7 +33,7 @@ step() {
 }
 
 step help        "$WGSE" --help
-step deps        "$WGSE" deps check
+step deps        "$WGSE" tools check
 # The reference library bootstrap is a real download (GitHub release asset with a
 # verified digest); microarray needs its vendor templates.
 step bootstrap   "$WGSE" ref bootstrap --ref "$OUT/reference"

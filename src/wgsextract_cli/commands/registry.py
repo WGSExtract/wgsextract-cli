@@ -73,11 +73,11 @@ COMMAND_MODULES = tuple(
     )
     for name in (
         "info",
-        "deps",
+        "tools",
         "examples",
         "bam",
         "fastq",
-        "benchmark",
+        "dev",
         "extract",
         "microarray",
         "raw",

@@ -218,7 +218,7 @@ How to read it:
 Feature availability is qualified per tool and platform, not per operating
 system family. A command existing on every platform does not mean every tool
 behind it does: check [Windows](windows.md), [Linux ARM64](linux-arm64.md)
-and [Hardware](hardware.md), and run `wgsextract deps list` on your machine.
+and [Hardware](hardware.md), and run `wgsextract tools list` on your machine.
 For example, Ensembl VEP needs Linux or macOS while vep-rs runs on Windows
 ([VEP engines](vep-engines.md)), and GATK and some GPU paths are gated on
 ARM64. v4's documents described Windows, macOS and Linux support at the level

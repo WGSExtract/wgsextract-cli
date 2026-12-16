@@ -28,12 +28,12 @@ from wgsextract_cli.core._managed_jar_dir import managed_jar_dir
 from wgsextract_cli.core.errors import WGSExtractError as WGSExtractError
 from wgsextract_cli.policy import dorado_license_policy
 
-ENVIRONMENT = "jartools"  # deps list's label for CLI-managed downloads
+ENVIRONMENT = "jartools"  # tools list's label for CLI-managed downloads
 
 
 @dataclass(frozen=True)
 class License:
-    """A licence the user must accept before ``deps install`` fetches the tool."""
+    """A licence the user must accept before ``tools install`` fetches the tool."""
 
     name: str
     terms: str
@@ -202,7 +202,7 @@ host_platform = _host_platform_impl
 
 
 def managed_binary(tool: str) -> ManagedBinary | None:
-    """The release ``deps install`` unpacks for ``tool`` on this computer."""
+    """The release ``tools install`` unpacks for ``tool`` on this computer."""
     host = host_platform()
     return MANAGED_BINARIES.get(tool, {}).get(host) if host else None
 
@@ -214,7 +214,7 @@ def license_required(tool: str) -> License | None:
 
 
 def license_fields(spec: ManagedBinary) -> dict[str, Any]:
-    """What ``deps list`` and ``deps install`` report about a release's licence."""
+    """What ``tools list`` and ``tools install`` report about a release's licence."""
     if spec.license is None:
         return {}
     return {
@@ -227,7 +227,7 @@ def license_fields(spec: ManagedBinary) -> dict[str, Any]:
 
 
 def describe(tool: str, spec: ManagedBinary) -> str:
-    """The ``deps list`` note of an installable release."""
+    """The ``tools list`` note of an installable release."""
     note = f"Downloads the official {tool} {spec.version} release ({spec.size_label})."
     if spec.license:
         note += f" Licensed under the {spec.license.name}: {spec.license.terms}."
@@ -235,13 +235,13 @@ def describe(tool: str, spec: ManagedBinary) -> str:
 
 
 def managed_binary_dir(tool: str) -> Path:
-    """Folder ``deps install`` unpacks ``tool``'s release into:
+    """Folder ``tools install`` unpacks ``tool``'s release into:
     ``<managed_jar_dir()>/<tool>``."""
     return managed_jar_dir() / tool
 
 
 def managed_executable(tool: str) -> str | None:
-    """``tool``'s executable as ``deps install`` unpacked it, if it is there."""
+    """``tool``'s executable as ``tools install`` unpacked it, if it is there."""
     spec = managed_binary(tool)
     if spec is None:
         return None
@@ -257,6 +257,6 @@ def managed_executable(tool: str) -> str | None:
 
 
 def is_managed(tool: str) -> bool:
-    """Whether ``deps install`` has unpacked ``tool``, so uninstall can remove
+    """Whether ``tools install`` has unpacked ``tool``, so uninstall can remove
     it (whichever copy PATH finds first)."""
     return managed_executable(tool) is not None

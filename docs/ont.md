@@ -313,14 +313,14 @@ Nanopore devices.
 
 WGS Extract installs Dorado 2.2.0 once you accept that licence: the Tools
 page's Install button asks first, or run
-`wgsextract deps install dorado --accept-license`. Without
+`wgsextract tools install dorado --accept-license`. Without
 `--accept-license` the command shows the licence and downloads nothing. It
 downloads ONT's official release for Linux x64 (about 3.5 GB) or ARM64
 (1.8 GB; ONT's default CUDA 12 build), Apple silicon Macs (52 MB) or
 Windows x64 (2.8 GB), checks its pinned SHA-256, and unpacks it into
 `dorado` under the managed tools folder (`jar_directory`). The Linux and
-Windows releases include CUDA libraries. `wgsextract deps uninstall dorado`
-removes that release folder only. `ref needs` never accepts the licence for
+Windows releases include CUDA libraries. `wgsextract tools remove dorado`
+removes that release folder only. `tools needs` never accepts the licence for
 you, so the app's Install and Continue leaves Dorado to the Tools page.
 
 A Dorado you install yourself works too: put its `bin` folder on PATH, set
@@ -580,10 +580,10 @@ On Linux x64, install the optional environment, then export the local files:
 
 ```sh
 pixi install --locked -e onnx
-wgsextract ref clair3-onnx --stage pileup \
+wgsextract tools model clair3-onnx --stage pileup \
   --checkpoint clair3-models/r1041_e82_400bps_sup_v400/pileup.pt \
   --output pileup.onnx
-wgsextract ref clair3-onnx --stage full_alignment \
+wgsextract tools model clair3-onnx --stage full_alignment \
   --checkpoint clair3-models/r1041_e82_400bps_sup_v400/full_alignment.pt \
   --output full_alignment.onnx
 ```

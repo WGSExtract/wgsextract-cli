@@ -7,7 +7,7 @@ import type { ActionSpec, CommandContext } from "../../../shared/types.js";
  * Library lists (Tools, Reference Data, Reference Genomes), and checkbox matrices that read the same tool list, run a
  * slow command, so their results stay cached across
  * page visits for the life of the app. Only what can change a list drops it: an action run from its page, an action
- * of the same command family run from elsewhere (an "Install and Continue" `deps install` changes Tools), or a change
+ * of the same command family run from elsewhere (an "Install and Continue" `tools install` changes Tools), or a change
  * to a field its command uses. Other data sources are dropped as before.
  */
 interface CachedList {
@@ -35,7 +35,7 @@ function cachedLists(): Map<string, CachedList> {
     return lists;
 }
 
-/** A command's first word, its group: "deps" for `--json deps list`; "" when it has none. */
+/** A command's first word, its group: "tools" for `--json tools list`; "" when it has none. */
 export function commandFamily(args: readonly string[] = []): string {
     const word = args.find((arg) => !arg.startsWith("-"));
     return word && !word.includes("{{") ? word : "";

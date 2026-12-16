@@ -741,7 +741,7 @@ test(
         json: {
           jobs: [
             { id: "running", op: "reads/realign", status: "running", created },
-            { id: "background", op: "deps/list", status: "running", created },
+            { id: "background", op: "tools/list", status: "running", created },
             { id: "queued", op: "reads/sort", status: "queued", created },
             {
               id: "transfer",
@@ -2633,8 +2633,8 @@ test(
       { id: "probe-ref-status", op: "ref/status", kind: "query", status: "succeeded", created },
       { id: "probe-ref-lib", op: "ref/library-list", kind: "query", status: "succeeded", created },
       { id: "probe-examples", op: "example-genome/list", kind: "query", status: "succeeded", created },
-      { id: "probe-deps-list", op: "deps/list", kind: "query", status: "succeeded", created },
-      { id: "probe-deps-check", op: "deps/check", kind: "query", status: "succeeded", created },
+      { id: "probe-deps-list", op: "tools/list", kind: "query", status: "succeeded", created },
+      { id: "probe-deps-check", op: "tools/check", kind: "query", status: "succeeded", created },
       {
         id: "probe-auto-query",
         op: "mygenomes/scan",

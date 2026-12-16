@@ -24,7 +24,7 @@ var automaticOriginOps = map[string]struct{}{
 	"ref/status":          {},
 	"ref/library-list":    {},
 	"example-genome/list": {},
-	"deps/list":           {},
+	"tools/list":          {},
 }
 
 var allowedOriginSurfaces = map[string]struct{}{

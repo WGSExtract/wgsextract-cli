@@ -1,6 +1,8 @@
-"""``deps check`` and ``deps list``: which bioinformatics tools this
-installation finds, where, and in what version; ``deps install`` and
-``deps uninstall``: add or remove an optional tool.
+"""``tools check`` and ``tools list``: which bioinformatics tools this
+installation finds, where, and in what version; ``tools ready`` and
+``tools needs``: offline readiness and missing prerequisites for a command
+line; ``tools install`` and ``tools remove``: add or remove an optional tool;
+``tools model clair3-onnx``: export a verified Clair3 checkpoint to ONNX.
 
 ``check`` without ``tool`` lists every mandatory and optional tool. The
 result's ``details`` hold ``mandatory`` and ``optional``: one
@@ -41,14 +43,20 @@ kind ``missing_dependency``), with the details still set. It installs,
 pulls and downloads nothing. The server doesn't offer it: the command line
 names host paths its folder checks can't vet.
 
+``needs`` reports the reference genome, annotation data or optional tools a
+command line needs that aren't installed, and the command that installs each.
+
 ``install`` downloads and installs the Pixi environment that provides an
-optional tool (``pixi install --locked -e <env>``); ``uninstall`` removes it
+optional tool (``pixi install --locked -e <env>``); ``remove`` removes it
 (``pixi clean -e <env>``), and with it the other tools in that environment.
 DISCVRSeq installs as one verified JAR, and PLINK 2 on Windows and Dorado from
 their pinned, verified official releases, into the managed tools folder.
 Dorado's licence allows research use only: install refuses (usage error) until
 ``accept_license`` is given. Tools that come with the CLI itself, or that you
-install yourself, are refused with how to get them."""
+install yourself, are refused with how to get them.
+
+``model_clair3_onnx`` exports a verified local Clair3 ONT checkpoint to ONNX
+on Linux x64."""
 
 from __future__ import annotations
 
@@ -57,91 +65,125 @@ from typing import Any as Any
 
 from wgsextract_cli.core.results import CommandResult
 
+from ._clair3_onnx import (
+    ToolsModelClair3OnnxParams as ToolsModelClair3OnnxParams,
+)
 from ._params import Params as Params
 from ._params import param as param
 from ._runtime import CancelToken, ProgressCallback, execute
-from ._specs.deps import DepsCheckParams as DepsCheckParams
-from ._specs.deps import DepsInstallParams as DepsInstallParams
-from ._specs.deps import DepsListParams as DepsListParams
-from ._specs.deps import DepsReadyParams as DepsReadyParams
-from ._specs.deps import DepsUninstallParams as DepsUninstallParams
-from ._specs.deps import _tool_param as _tool_param
+from ._specs.tools import ToolsCheckParams as ToolsCheckParams
+from ._specs.tools import ToolsInstallParams as ToolsInstallParams
+from ._specs.tools import ToolsListParams as ToolsListParams
+from ._specs.tools import ToolsNeedsParams as ToolsNeedsParams
+from ._specs.tools import ToolsReadyParams as ToolsReadyParams
+from ._specs.tools import ToolsRemoveParams as ToolsRemoveParams
+from ._specs.tools import _tool_param as _tool_param
 
 
 def check(
-    params: DepsCheckParams,
+    params: ToolsCheckParams,
     *,
     progress: ProgressCallback | None = None,
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Check the installed tools (see ``DepsCheckParams``)."""
+    """Check the installed tools (see ``ToolsCheckParams``)."""
     from wgsextract_cli.commands._deps_status import run
 
     return execute(params, run, progress=progress, cancel=cancel, check=check)
 
 
-def list_tools(
-    params: DepsListParams,
+def list(
+    params: ToolsListParams,
     *,
     progress: ProgressCallback | None = None,
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """List every tool and its status (see ``DepsListParams``)."""
+    """List every tool and its status (see ``ToolsListParams``)."""
     from wgsextract_cli.commands._deps_status import run_list
 
     return execute(params, run_list, progress=progress, cancel=cancel, check=check)
 
 
 def ready(
-    params: DepsReadyParams,
+    params: ToolsReadyParams,
     *,
     progress: ProgressCallback | None = None,
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Report a command line's offline readiness (see ``DepsReadyParams``)."""
+    """Report a command line's offline readiness (see ``ToolsReadyParams``)."""
     from wgsextract_cli.commands._readiness import run_ready
 
     return execute(params, run_ready, progress=progress, cancel=cancel, check=check)
 
 
-def install(
-    params: DepsInstallParams,
+def needs(
+    params: ToolsNeedsParams,
     *,
     progress: ProgressCallback | None = None,
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Install an optional tool's Pixi environment (see ``DepsInstallParams``)."""
+    """Report missing reference data and optional tools for a command line (see ``ToolsNeedsParams``)."""
+    from wgsextract_cli.commands.ref.needs import run_needs
+
+    return execute(params, run_needs, progress=progress, cancel=cancel, check=check)
+
+
+def install(
+    params: ToolsInstallParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Install an optional tool's Pixi environment (see ``ToolsInstallParams``)."""
     from wgsextract_cli.commands._deps_status import run_install
 
     return execute(params, run_install, progress=progress, cancel=cancel, check=check)
 
 
-def uninstall(
-    params: DepsUninstallParams,
+def remove(
+    params: ToolsRemoveParams,
     *,
     progress: ProgressCallback | None = None,
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Remove an optional tool's Pixi environment (see ``DepsUninstallParams``)."""
+    """Remove an optional tool's Pixi environment (see ``ToolsRemoveParams``)."""
     from wgsextract_cli.commands._deps_status import run_uninstall
 
     return execute(params, run_uninstall, progress=progress, cancel=cancel, check=check)
 
 
+def model_clair3_onnx(
+    params: ToolsModelClair3OnnxParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Export a pinned local Clair3 checkpoint to ONNX on Linux x64 (see ``ToolsModelClair3OnnxParams``)."""
+    from wgsextract_cli.commands.clair3_onnx import run_export
+
+    return execute(params, run_export, progress=progress, cancel=cancel, check=check)
+
+
 __all__ = [
-    "DepsCheckParams",
-    "DepsInstallParams",
-    "DepsListParams",
-    "DepsReadyParams",
-    "DepsUninstallParams",
+    "ToolsCheckParams",
+    "ToolsInstallParams",
+    "ToolsListParams",
+    "ToolsModelClair3OnnxParams",
+    "ToolsNeedsParams",
+    "ToolsReadyParams",
+    "ToolsRemoveParams",
     "check",
     "install",
-    "list_tools",
+    "list",
+    "model_clair3_onnx",
+    "needs",
     "ready",
-    "uninstall",
+    "remove",
 ]

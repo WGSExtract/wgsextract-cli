@@ -25,7 +25,7 @@ def _write_manifest(path: Path) -> Path:
         json.dumps(
             {
                 "schema": RESULT_SCHEMA,
-                "command": "deps list",
+                "command": "tools list",
                 "status": "ok",
                 "metrics": {"tools": 1},
             }
@@ -42,22 +42,22 @@ def test_list_ops_and_describe_op_return_catalog_metadata() -> None:
     assert listed["ok"] is True
     ops = listed["data"]
     assert isinstance(ops, list) and len(ops) > 0
-    deps_list = next((item for item in ops if item["op"] == "deps/list"), None)
-    assert deps_list is not None
-    assert deps_list["tool_name"] == "deps_list"
-    assert deps_list["kind"] == "query"
-    assert isinstance(deps_list["input_schema"], dict)
-    assert isinstance(deps_list["read_only_schema"], dict)
+    tools_list = next((item for item in ops if item["op"] == "tools/list"), None)
+    assert tools_list is not None
+    assert tools_list["tool_name"] == "tools_list"
+    assert tools_list["kind"] == "query"
+    assert isinstance(tools_list["input_schema"], dict)
+    assert isinstance(tools_list["read_only_schema"], dict)
 
     described = plan_helper.handle_request(
         {
             "action": "describe_op",
-            "op": "deps/list",
+            "op": "tools/list",
             "context": {"allowed": []},
         }
     )
     assert described["ok"] is True
-    assert described["data"]["op"] == "deps/list"
+    assert described["data"]["op"] == "tools/list"
 
     missing = plan_helper.handle_request(
         {
@@ -78,7 +78,7 @@ def test_estimate_succeeds_and_fails_closed_for_unallowed_paths(tmp_path: Path) 
     ok = plan_helper.handle_request(
         {
             "action": "estimate",
-            "op": "deps/list",
+            "op": "tools/list",
             "params": {},
             "context": {"allowed": []},
         }
@@ -200,7 +200,7 @@ def test_prepare_enforces_path_scope_destructive_auth_and_no_owner_guard(
     denied_unc = plan_helper.handle_request(
         {
             "action": "prepare",
-            "op": "deps/list",
+            "op": "tools/list",
             "params": {},
             "context": {"allowed": [r"\\server\share"]},
         }
@@ -779,7 +779,7 @@ def test_prepare_analysis_batch_rerun_and_alternate_output(tmp_path: Path) -> No
     bad_batch = plan_helper.handle_request(
         {
             "action": "prepare_analysis_batch",
-            "body": {"op": "deps/list", "jobs": [{"id": id1, "params": {}}]},
+            "body": {"op": "tools/list", "jobs": [{"id": id1, "params": {}}]},
             "context": {"allowed": [str(root)]},
         }
     )

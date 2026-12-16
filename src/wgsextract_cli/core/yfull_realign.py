@@ -1,6 +1,6 @@
 """Bounded platform, read-pairing and mapper planning for T2T YFull realignment.
 
-Shared between ``core.optional_tools`` (``deps ready``) and
+Shared between ``core.optional_tools`` (``tools ready``) and
 ``server.preflight_yfull`` (``/estimate``) so both agree with ``run_realign()``
 without importing from ``wgsextract_cli.commands``.
 """

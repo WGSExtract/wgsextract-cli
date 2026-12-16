@@ -449,7 +449,7 @@ def test_result_file_keeps_human_output_and_writes_the_document(tmp_path, capsys
 def test_cli_result_file_records_a_missing_tool(tmp_path):
     result_file = tmp_path / "result.json"
     rc, stdout, stderr = run_cli_in_process(
-        ["deps", "check", "--tool", "wgse-no-such-tool"]
+        ["tools", "check", "--tool", "wgse-no-such-tool"]
         + ["--result-file", str(result_file)]
     )
     assert rc == 3, stderr
@@ -841,8 +841,8 @@ def test_cli_conflicting_align_options_exit_2(tmp_path, argv, _stub_inputs):
         ["reads", "merge", "{bam}"],
         ["reads", "merge", "{bam}", "{bam}"],
         ["bam", "to-ubam", "--r2", "{bam}"],
-        ["benchmark", "--coverage", "0"],
-        ["qc", "fake-data", "--legacy-bam", "--full-size"],
+        ["dev", "benchmark", "--coverage", "0"],
+        ["dev", "fake-data", "--legacy-bam", "--full-size"],
     ],
     ids=["merge-one", "merge-duplicate", "ubam-r2-alone", "coverage-0", "legacy"],
 )
@@ -861,7 +861,7 @@ def test_cli_option_conflicts_in_other_commands_exit_2(tmp_path, argv):
 
 def test_cli_deps_check_for_a_missing_tool_exits_3():
     rc, stdout, _ = run_cli_in_process(
-        ["deps", "check", "--tool", "wgse-no-such-tool", "--json"]
+        ["tools", "check", "--tool", "wgse-no-such-tool", "--json"]
     )
     document = json.loads(stdout)
     assert_valid(document)

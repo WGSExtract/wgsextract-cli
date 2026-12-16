@@ -310,9 +310,9 @@ def test_main_and_serve_survive_migration_exception_and_unreadable_workspace(
     monkeypatch.setattr(
         "wgsextract_cli.core.last_run.state_directory", lambda: tmp_path / "state"
     )
-    code, _, err = run_cli_in_process(["deps", "list"])
+    code, _, err = run_cli_in_process(["tools", "list"])
     assert code == 0
-    assert dispatched == ["deps"]
+    assert dispatched == ["tools"]
     assert "Command-name migration failed" in err
 
 

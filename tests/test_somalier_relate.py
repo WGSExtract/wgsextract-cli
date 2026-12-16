@@ -979,7 +979,7 @@ def test_a_changed_1kg_sketch_is_refused(tmp_path, fake_somalier_downloads):
 
 
 def test_deps_check_says_somalier_is_unavailable_on_windows(monkeypatch):
-    """#614: on Windows, deps check lists somalier as not built for it."""
+    """#614: on Windows, tools check lists somalier as not built for it."""
     from wgsextract_cli.core.tool_catalog import platform_unavailable_tools
 
     assert "somalier" not in platform_unavailable_tools()

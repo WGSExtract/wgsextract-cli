@@ -141,11 +141,11 @@ independent check of the matching policy. The JSON includes the PLINK sum,
 difference and text-rounding bound: PLINK's public score report uses six
 significant digits, so comparison allows that rounding plus `1e-6`.
 
-PLINK 2 is optional. `wgsextract deps install plink2` (the Tools page's
+PLINK 2 is optional. `wgsextract tools install plink2` (the Tools page's
 Install button) gets it: on Linux and macOS from Bioconda into its own Pixi
 environment, `plink2`; on Windows x64 by downloading the author's official
 build, pinned by version and SHA-256, into `plink2` under the managed tools
-folder (`jar_directory`). `wgsextract deps uninstall plink2` removes either.
+folder (`jar_directory`). `wgsextract tools remove plink2` removes either.
 A `plink2` already on PATH is used first.
 
 ## Outputs and percentiles

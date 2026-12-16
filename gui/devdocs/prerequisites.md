@@ -40,7 +40,7 @@ The app runs `command` with the command line appended, in the bundle workspace. 
 - `id` names the item when the app asks for it to be installed.
 - `installArguments` are run with `command.executable` to install the item. They are `null` when the app can't install it.
 
-WGSExtract also reports a missing optional tool (`"kind": "tool"`, installed with `wgsextract deps install <tool>`, or `null` for a tool the user installs).
+WGSExtract also reports a missing optional tool (`"kind": "tool"`, installed with `wgsextract tools install <tool>`, or `null` for a tool the user installs).
 
 An empty list means the action can run. So does a check that exits non-zero, prints no such report, or takes longer than a minute. The app logs why on its console and runs the action, which then reports the problem itself.
 
@@ -48,4 +48,4 @@ To install an item, the app runs the check again on the server and takes the arg
 
 If another bundle is loaded while a check or install is under way, the held-back action is dropped: it belongs to the old bundle.
 
-The WGSExtract bundle checks its `wgsextract` actions with [`wgsextract ref needs`](https://wgsextract.github.io/wgsextract-cli/commands.html). It reports the reference genome that a BAM or CRAM input was aligned to when the command decodes a CRAM's reads or calls variants, and the annotation data that the `vcf` annotation commands need.
+The WGSExtract bundle checks its `wgsextract` actions with [`wgsextract tools needs`](https://wgsextract.github.io/wgsextract-cli/commands.html). It reports the reference genome that a BAM or CRAM input was aligned to when the command decodes a CRAM's reads or calls variants, and the annotation data that the `vcf` annotation commands need.

@@ -99,7 +99,7 @@ def _small_align_fastq(tmp_path_factory: pytest.TempPathFactory) -> str:
         try:
             rc, _stdout, stderr = run_cli_in_process(
                 [
-                    "qc",
+                    "dev",
                     "fake-data",
                     "--outdir",
                     str(staging),
@@ -721,7 +721,7 @@ class TestQCFakeDataSmoke:
     def test_qc_fake_data_generation(self, tmp_path):
         outdir = str(tmp_path)
         args = [
-            "qc",
+            "dev",
             "fake-data",
             "--outdir",
             outdir,
@@ -796,6 +796,6 @@ class TestPixiFallbackSmoke:
 
     def test_pixi_help(self):
         # Just check if the pixi-related help or info is accessible
-        rc, stdout, stderr = run_cli(["deps", "check", "--tool", "samtools"])
+        rc, stdout, stderr = run_cli(["tools", "check", "--tool", "samtools"])
         assert rc == 0
         assert "samtools" in stdout

@@ -474,7 +474,7 @@ def test_deps_check_answers_with_the_tool_path(
 ) -> None:
     with _daemon_case(_queries_ro_daemon) as (client, _, _, _):
         status, body = client.request(
-            "POST", "/ops/deps/check?wait=60", {"tool": "samtools"}
+            "POST", "/ops/tools/check?wait=60", {"tool": "samtools"}
         )
         assert (status, body["status"]) == (200, "succeeded"), body
         assert body["kind"] == "query"

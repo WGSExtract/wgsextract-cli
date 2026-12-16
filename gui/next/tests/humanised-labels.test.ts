@@ -72,6 +72,15 @@ const RETIRED_OPS = new Set([
   "info/gene",
   "analyze/comprehensive",
   "analyze/batch-gen",
+  "deps/list",
+  "deps/check",
+  "deps/ready",
+  "deps/install",
+  "deps/uninstall",
+  "ref/needs",
+  "ref/clair3-onnx",
+  "qc/fake-data",
+  "benchmark",
 ]);
 
 function loadApiSpec(): MockSchema {

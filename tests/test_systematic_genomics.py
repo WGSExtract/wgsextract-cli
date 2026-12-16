@@ -484,7 +484,7 @@ def _ensure_fake_data_seed(tmp_path_factory: pytest.TempPathFactory) -> Path:
             _install_pysam_spawn_hook(mp, allow_samtools_header=True)
             rc, stdout, stderr = run_cli_in_process(
                 [
-                    "qc",
+                    "dev",
                     "fake-data",
                     "--outdir",
                     outdir,
