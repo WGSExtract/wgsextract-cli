@@ -23,7 +23,7 @@ import {
 export type { PersonCalcState };
 
 export function createPersonCalcRunner(options: {
-  person: () => Person;
+  person?: () => Person | undefined;
   jobs: () => JobsStore;
   onSubmitted?: (id: string) => void;
   onSucceeded?: (op: PersonCalcOp, id: string) => void;
@@ -71,7 +71,7 @@ export function createPersonCalcRunner(options: {
     const key = calcLaunchKey(op, scopeKey, filePath);
     return derivePersonCalcState(entries.get(key), op, store.jobs.values(), {
       filePath,
-      person: options.person(),
+      person: options.person?.(),
       progress: (job) => store.progress(job),
     });
   }
@@ -89,15 +89,17 @@ export function createPersonCalcRunner(options: {
     inputPath: string,
     launchOptions?: { onlineOnly?: OnlineOnlyApproval; expectedPersonId?: string; origin?: SubmissionOrigin }
   ): Promise<void> {
-    if (launchOptions?.expectedPersonId && options.person().id !== launchOptions.expectedPersonId) return;
+    if (launchOptions?.expectedPersonId && options.person?.()?.id !== launchOptions.expectedPersonId) return;
     const key = calcLaunchKey(op, scopeKey, inputPath);
     const current = stateFor(op, scopeKey, inputPath);
     if (current.busy) return;
 
     const existing = entries.get(key);
     const preservedRetryId = existing?.state === "error" ? existing.retryJobId : undefined;
-    const personName = options.person().name;
-    const origin = launchOptions?.origin ?? { surface: "person" as const, people: [personName] };
+    const personName = options.person?.()?.name;
+    const origin =
+      launchOptions?.origin ??
+      (personName ? { surface: "person" as const, people: [personName] } : { surface: "library" as const });
     const jobId = nextCalcJobId(existing, newJobId);
     const params = personCalcParams(op, inputPath);
     const inputName = inputPath.trim().split(/[/\\]/).at(-1) || inputPath.trim();

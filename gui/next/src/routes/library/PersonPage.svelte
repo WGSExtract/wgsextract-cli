@@ -53,6 +53,7 @@
   import StorageBreakdown from "./StorageBreakdown.svelte";
   import { isInspectableFile } from "./file-origin.ts";
   import { metaText, personSummaryLine, preferredAlignment, type LibraryManage } from "./metadata-text.ts";
+  import { latestMicroarrayStatsJob, type MicroarrayStatsRowAction } from "./microarray-stats.ts";
   import { createPersonCalcRunner } from "./person-calc.svelte.ts";
   import { decodePhotoForCrop, isLikelySvgFile, type DecodedCropPhoto } from "./photo-crop.ts";
   import { parentPath, readGroups } from "./read-pairs.ts";
@@ -269,6 +270,21 @@
   function selectMicroarray(file: string) {
     microarraySelection = { person: person.id, file };
   }
+  const microarrayRowAction = $derived.by((): MicroarrayStatsRowAction | undefined =>
+    installed && !remote()
+      ? {
+          calc,
+          api,
+          scopeKey: (file: GenomeFile, owner?: Person) => `${owner?.id ?? person.id}:${file.id}`,
+          origin: (owner?: Person) => ({ surface: "person", people: [owner?.name ?? person.name] }),
+          expectedPersonId: (owner?: Person) => owner?.id ?? person.id,
+          latestJob: (file: GenomeFile) => latestMicroarrayStatsJob(file, saved),
+          onSelect: (fileId: string) => selectMicroarray(fileId),
+          onSubmitted,
+          showProgressFor: (file: GenomeFile) => microarrayFile?.id !== file.id,
+        }
+      : undefined
+  );
   let originSelection = $state<{ person: string; file: string }>();
   const originFile = $derived(
     (originSelection?.person === person.id && originFiles.find(({ id }) => id === originSelection?.file)) ||
@@ -733,6 +749,7 @@
           {work}
           suppressProgressJobId={realign?.id}
           {showCoverage}
+          microarrayStats={microarrayRowAction}
           manage={libraryManage}
           preferred={alignment}
         />

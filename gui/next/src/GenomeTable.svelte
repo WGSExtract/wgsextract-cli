@@ -16,6 +16,7 @@
   import type { OpenViewer } from "./routes/access/viewer.ts";
   import FileRow from "./routes/library/FileRow.svelte";
   import JobProgress from "./routes/library/JobProgress.svelte";
+  import type { MicroarrayStatsRowAction } from "./routes/library/microarray-stats.ts";
   import PersonAction from "./routes/library/PersonAction.svelte";
   import { assignHref, fileIssue, listedFileGroups, personHref } from "./routes/library/model.ts";
   import { navigate } from "./router.ts";
@@ -50,6 +51,7 @@
     unlist,
     lineage,
     quickFix,
+    microarrayStats,
     openViewer,
     disconnected,
   }: {
@@ -66,6 +68,7 @@
     unlist?: (file: GenomeFile) => void;
     lineage?: (person: Person, line: "y" | "mt") => LineageSummary | undefined;
     quickFix?: QuickFix;
+    microarrayStats?: MicroarrayStatsRowAction;
     openViewer?: OpenViewer;
     disconnected?: boolean;
   } = $props();
@@ -177,6 +180,16 @@
     }
     return { people: peopleOwners, files: fileOwners };
   });
+  const fileMicroarrayStats = $derived.by((): MicroarrayStatsRowAction | undefined =>
+    microarrayStats
+      ? {
+          ...microarrayStats,
+          showProgressFor: (targetFile: GenomeFile, runningJob: Job) =>
+            !progressOwners.people.has(runningJob.id) &&
+            (!progressOwners.files.has(runningJob.id) || progressOwners.files.get(runningJob.id) === targetFile.id),
+        }
+      : undefined
+  );
   const firstAssignable = $derived(visibleUnassigned.find((file) => file.selection));
   const filtering = $derived(filter !== "all" || query.trim().length > 0);
   const hasVisibleResults = $derived(
@@ -289,6 +302,7 @@
           fraction={liveProgress?.fraction_scope === "step" ? undefined : fraction(liveProgress)}
           showProgress={!job || progressOwners.files.get(job.id) === group.files[0].id}
           assign={!person && !group.files.some(({ id }) => id === firstAssignable?.id)}
+          microarrayStats={fileMicroarrayStats}
           {openViewer}
           {review}
           {unlist}
@@ -576,6 +590,7 @@
                 fraction={liveProgress?.fraction_scope === "step" ? undefined : fraction(liveProgress)}
                 showProgress={!job || progressOwners.files.get(job.id) === group.files[0].id}
                 assign={!group.files.some(({ id }) => id === firstAssignable?.id)}
+                microarrayStats={fileMicroarrayStats}
                 {openViewer}
                 {review}
                 {unlist}

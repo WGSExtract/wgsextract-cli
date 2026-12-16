@@ -6020,9 +6020,7 @@
 "next.ui.routes.personSex.determining-sample-sex" = "Détermination du sexe de l’échantillon…"  # i18n-source-hash:34d546e5
 "next.ui.routes.personSex.sample-sex" = "Sexe de l'échantillon:"  # i18n-source-hash:b3a5cd67
 "next.ui.routes.personSex.sex-evidence-by-file" = "Preuves de sexe par dossier"  # i18n-source-hash:66b31bd2
-"next.ui.routes.personSources.a-kit-checks-a-fixed-set" = "Un microarray vérifie un ensemble fixe de marqueurs. Le séquençage lit des segments d’ADN sur l’ensemble du génome."  # i18n-source-hash:055d3dcf
 "next.ui.routes.personSources.a-missing-site-isn-t-the" = "Un site manquant n'est pas le même qu'un appel de référence. Utilisez les appels où présents; la conversion, le réalignement et l'appel de variantes de lectures nécessite un BAM ou CRAM."  # i18n-source-hash:b139d9ba
-"next.ui.routes.personSources.microarrays-versus-sequencing" = "Microarrays versus séquençage"  # i18n-source-hash:a4efbfc9
 "next.ui.routes.personSources.raw-reads-with-alignment" = "Les analyses utilisent %{file} ; gardez ces lectures au cas où vous voudriez les réaligner."  # i18n-source-hash:68a21e9b
 "next.ui.routes.personSources.raw-reads-without-alignment" = "La plupart des analyses nécessitent d’abord d’aligner ces lectures en BAM ou CRAM."  # i18n-source-hash:91683394
 "next.ui.routes.personTasks.after-the-fix" = "Après la correction"  # i18n-source-hash:2d21c560

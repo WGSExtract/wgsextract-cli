@@ -21,6 +21,7 @@
     error,
     optionsHref,
     compact = false,
+    showProgress = true,
     api,
     onStarted,
     onRetry,
@@ -34,6 +35,7 @@
     error?: PersonCalcLaunchError;
     optionsHref?: string;
     compact?: boolean;
+    showProgress?: boolean;
     api?: JobsApi;
     onStarted?: (id: string) => void;
     onRetry?: (onlineOnly?: OnlineOnlyApproval) => void;
@@ -44,7 +46,7 @@
   const progressClaims = getProgressClaims();
   const activeId = $derived(job?.id ?? jobId);
   const running = $derived(job ? job.status === "running" && !job.cancel_requested : false);
-  const claimedId = $derived(running && job ? job.id : undefined);
+  const claimedId = $derived(showProgress && running && job ? job.id : undefined);
   $effect(() => (claimedId ? progressClaims.claim(claimedId) : undefined));
 
   const pct = $derived(progress?.fraction_scope === "step" ? undefined : fraction(progress));
@@ -68,7 +70,7 @@
         <a href={jobHref(activeId)}>{message("next.context.viewJob")}</a>
       {/if}
     </span>
-    {#if running}
+    {#if running && showProgress}
       <progress aria-label={text.jobProgress} max="1" value={pct}></progress>
     {/if}
   </div>

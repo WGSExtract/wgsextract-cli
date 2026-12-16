@@ -11,6 +11,7 @@
   import FileRow from "./FileRow.svelte";
   import PersonFilesToolbar from "./PersonFilesToolbar.svelte";
   import { metaText, type LibraryManage } from "./metadata-text.ts";
+  import type { MicroarrayStatsRowAction } from "./microarray-stats.ts";
   import { fileIssue, isAlignment, isVariant, listedFileGroups } from "./model.ts";
 
   let {
@@ -26,6 +27,7 @@
     work,
     suppressProgressJobId,
     showCoverage,
+    microarrayStats,
     manage,
   }: {
     person: Person;
@@ -40,6 +42,7 @@
     work?: Job;
     suppressProgressJobId?: string;
     showCoverage: (id: string) => void;
+    microarrayStats?: MicroarrayStatsRowAction;
     manage?: LibraryManage;
   } = $props();
   const selectedIds = new SvelteSet<string>();
@@ -128,6 +131,7 @@
           fraction={fraction(work?.id === job?.id ? work?.progress : job?.progress)}
           showProgress={!job || progressOwnerByJob.get(job.id) === file.id}
           {showCoverage}
+          {microarrayStats}
           {openViewer}
           {review}
           {unlist}

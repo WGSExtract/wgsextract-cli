@@ -7,9 +7,59 @@ const toniId = "e".repeat(32);
 const zip23Id = "1".repeat(64);
 const zipMhId = "2".repeat(64);
 const derivedRawId = "3".repeat(64);
+const makingRawId = "4".repeat(64);
+const onlineRawId = "5".repeat(64);
+const unassignedRawId = "6".repeat(64);
 const zip23Path = "/fixture/toni/23andme_v5.zip";
 const zipMhPath = "/fixture/toni/myheritage_v2.zip";
 const derivedRawPath = "/fixture/toni/WGSEv6/toni_derived_v3.txt";
+const makingRawPath = "/fixture/toni/making_chip.txt";
+const onlineRawPath = "/fixture/toni/cloud_chip.txt";
+const unassignedRawPath = "/fixture/unassigned/unassigned_kit.zip";
+
+function myHeritageChipResult() {
+  return {
+    metrics: {
+      probes: 700000,
+      nocalls: 7000,
+      build: "hg19",
+      inferred_sex: "Female",
+      revision: "myheritage_v2",
+    },
+    details: {
+      vendor_version: "MyHeritage v2",
+      totals: { num_probes: 700000, nocalls: 7000 },
+    },
+    outputs: [{ path: "/fixture/toni/WGSEv6/myheritage_v2_raw_info.html", role: "raw_info_html" }],
+  };
+}
+
+async function refreshCompletedChipJob(page, url, sourcePath) {
+  await awaitClockedSequence(
+    page,
+    url,
+    () => page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus"))),
+    [
+      { pathname: "/api/next/jobs", expectedMs: 100, label: "focus jobs refresh" },
+      {
+        pathname: "/v1/jobs",
+        matchRequest: (request) => new URL(request.url()).searchParams.get("source") === sourcePath,
+        expectedMs: 250,
+        label: "saved results refresh",
+      },
+    ]
+  );
+}
+
+async function visibleProgressCount(page) {
+  return page.evaluate(
+    () =>
+      [...document.querySelectorAll("progress")].filter((el) => {
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0 && globalThis.getComputedStyle(el).visibility !== "hidden";
+      }).length
+  );
+}
 
 let sharedUrl;
 let sharedBrowser;
@@ -103,7 +153,10 @@ async function awaitClockedSequence(page, url, trigger, steps) {
   }
 }
 
-async function withPersonPage({ people, getJobs, getSaved, onEstimate, onStart, remote = false }, fn) {
+async function withPersonPage(
+  { people, unassigned = () => [], getJobs, getSaved, onEstimate, onStart, remote = false },
+  fn
+) {
   const context = await sharedBrowser.newContext({ viewport: { width: 1440, height: 900 } });
   let page;
   const teardownErrors = [];
@@ -126,8 +179,9 @@ async function withPersonPage({ people, getJobs, getSaved, onEstimate, onStart, 
       })
     );
     await page.route(remote ? "**/api/next/library" : "**/v1/library?include_unlisted=1", (route) =>
-      route.fulfill({ json: { version: "v1", people: people(), unassigned: [], unlisted: [] } })
+      route.fulfill({ json: { version: "v1", people: people(), unassigned: unassigned(), unlisted: [] } })
     );
+    await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
     await page.route("**/api/next/jobs?detail=1*", (route) => route.fulfill({ json: { jobs: getJobs() } }));
     await page.route("**/v1/jobs?source=*", (route) => {
       const source = new URL(route.request().url()).searchParams.get("source");
@@ -378,20 +432,7 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
           await page.setViewportSize({ width: 1440, height: 900 });
 
           // Complete job and verify inline summary + View report link appear automatically.
-          const chipResult = {
-            metrics: {
-              probes: 700000,
-              nocalls: 7000,
-              build: "hg19",
-              inferred_sex: "Female",
-              revision: "myheritage_v2",
-            },
-            details: {
-              vendor_version: "MyHeritage v2",
-              totals: { num_probes: 700000, nocalls: 7000 },
-            },
-            outputs: [{ path: "/fixture/toni/WGSEv6/myheritage_v2_raw_info.html", role: "raw_info_html" }],
-          };
+          const chipResult = myHeritageChipResult();
           saved = [
             {
               source: zipMhPath,
@@ -410,21 +451,7 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
             finished: "2026-12-13T10:00:10Z",
             result: chipResult,
           }));
-
-          await awaitClockedSequence(
-            page,
-            url,
-            () => page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus"))),
-            [
-              { pathname: "/api/next/jobs", expectedMs: 100, label: "focus jobs refresh" },
-              {
-                pathname: "/v1/jobs",
-                matchRequest: (request) => new URL(request.url()).searchParams.get("source") === zipMhPath,
-                expectedMs: 250,
-                label: "saved results refresh",
-              },
-            ]
-          );
+          await refreshCompletedChipJob(page, url, zipMhPath);
 
           await stats.getByRole("button", { name: "Recalculate", exact: true }).waitFor();
           assert.equal(
@@ -599,6 +626,13 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
           assert.equal(await stats.getByRole("link", { name: "Options…", exact: true }).count(), 0);
           assert.equal(await stats.getByRole("link", { name: "Microarray options", exact: true }).count(), 0);
           assert.equal(
+            await page
+              .locator(".source-files")
+              .getByRole("button", { name: "Calculate microarray stats", exact: true })
+              .count(),
+            0
+          );
+          assert.equal(
             await stats
               .getByText(
                 "Calculate microarray stats to see chip revision, call rate, zygosity, and inferred sex for this file.",
@@ -608,6 +642,401 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
             0
           );
           assert.equal(remoteSourceLookups, 0);
+
+          // Library All files view also stays strictly read-only in remote sessions.
+          await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+          await page.getByRole("heading", { level: 1, name: "Library", exact: true }).waitFor();
+          await page.getByText("All files", { exact: true }).click();
+          await page.locator(".file-row", { hasText: "23andme_v5.zip" }).waitFor();
+          assert.equal(await page.getByRole("button", { name: "Calculate microarray stats", exact: true }).count(), 0);
+          assert.equal(remoteSourceLookups, 0);
+        }
+      );
+    }
+  );
+
+  test(
+    "ann-a9b90d70: Person page file list exposes Calculate microarray stats quick action, syncs section, keeps single progress bar, and updates row on completion",
+    { timeout: 60_000 },
+    async () => {
+      let jobs = [];
+      let saved = [];
+      const started = [];
+
+      const people = () => [
+        {
+          id: toniId,
+          name: "Toni Li",
+          sex_evidence: { value: "Female", source: "declared", declared: true, confidence: "high" },
+          files: [
+            {
+              id: zip23Id,
+              name: "23andme_v5.zip",
+              location: zip23Path,
+              kind: "RAW",
+              size_bytes: 7_500_000,
+              status: "ready",
+              build: "GRCh37",
+            },
+            {
+              id: zipMhId,
+              name: "myheritage_v2.zip",
+              location: zipMhPath,
+              kind: "RAW",
+              size_bytes: 8_200_000,
+              status: "ready",
+              build: "GRCh37",
+            },
+            {
+              id: makingRawId,
+              name: "making_chip.txt",
+              location: makingRawPath,
+              kind: "RAW",
+              size_bytes: 4_000_000,
+              status: "being_made",
+            },
+            {
+              id: onlineRawId,
+              name: "cloud_chip.txt",
+              location: onlineRawPath,
+              kind: "RAW",
+              size_bytes: 5_000_000,
+              status: "online_only",
+            },
+          ],
+        },
+      ];
+
+      await withPersonPage(
+        {
+          people,
+          getJobs: () => jobs,
+          getSaved: () => saved,
+          onEstimate: () => ({
+            ready: true,
+            diagnostics: [],
+            steps: [],
+            output_bytes: null,
+            temp_bytes: null,
+            memory_bytes: null,
+            download_bytes: null,
+            uncertainty: [],
+          }),
+          onStart: (op, body, request) => {
+            const id = request.headers()["x-wgse-job-id"] || `chip-row-job-${started.length + 1}`;
+            started.push({ op, body, id, origin: decodeOrigin(request.headers()["x-wgse-origin"]) });
+            jobs = [
+              ...jobs,
+              {
+                id,
+                op,
+                status: "running",
+                created: "2026-12-13T10:00:00Z",
+                started: "2026-12-13T10:00:01Z",
+                inputs: { paths: [body.input] },
+                progress: { stage: "raw_info", fraction: 0.55, fraction_scope: "job" },
+              },
+            ];
+            return { status: 202, json: { id } };
+          },
+        },
+        async (page, url) => {
+          await page.clock.install();
+          await page.goto(`${url}/next/people/${slugFor(toniId)}`, { waitUntil: "domcontentloaded" });
+          await page.getByRole("heading", { level: 1, name: "Toni Li" }).waitFor(); // locator-guard: dynamic — fixture person name
+
+          const sourceList = page.locator(".source-files");
+          const row23 = sourceList.locator(".file-row", { hasText: "23andme_v5.zip" });
+          const rowMh = sourceList.locator(".file-row", { hasText: "myheritage_v2.zip" });
+          const rowMaking = sourceList.locator(".file-row", { hasText: "making_chip.txt" });
+          const rowOnline = sourceList.locator(".file-row", { hasText: "cloud_chip.txt" });
+
+          await row23.getByRole("button", { name: "Calculate microarray stats", exact: true }).waitFor();
+          const rowMhBtn = rowMh.getByRole("button", { name: "Calculate microarray stats", exact: true });
+          await rowMhBtn.waitFor();
+          assert.equal(await sourceList.locator("[data-kind='primary']").count(), 0);
+          assert.equal(
+            await rowMaking.getByRole("button", { name: "Calculate microarray stats", exact: true }).count(),
+            0
+          );
+          assert.equal(
+            await rowOnline.getByRole("button", { name: "Calculate microarray stats", exact: true }).count(),
+            0
+          );
+
+          // Launch from the second file row: selects it in PersonMicroarrayStats and runs info/chip inline.
+          await rowMhBtn.click();
+          await rowMh.getByText("Calculating… 55%", { exact: true }).waitFor();
+          assert.equal(await rowMhBtn.isDisabled(), true);
+
+          const stats = page.getByRole("region", { name: "Microarray stats", exact: true });
+          const select = stats.getByLabel("Microarray file", { exact: true });
+          assert.equal(await select.inputValue(), zipMhId);
+          await stats.getByText("Calculating… 55%", { exact: true }).waitFor();
+
+          const chipStart = started.find((entry) => entry.op === "info/chip");
+          assert.ok(chipStart, "Expected info/chip POST from file row");
+          assert.deepEqual(chipStart.body, { input: zipMhPath, detailed: true });
+          assert.deepEqual(chipStart.origin, { surface: "person", people: ["Toni Li"] });
+          assert.equal(
+            await rowMh.getByRole("link", { name: "View job", exact: true }).getAttribute("href"),
+            jobPath(chipStart.id)
+          );
+          assert.equal(await visibleProgressCount(page), 1, "Single progress bar while both section and row track job");
+
+          // Selecting the other file in PersonMicroarrayStats transfers the single progress bar to the running row.
+          await select.selectOption(zip23Id);
+          await rowMh.locator("progress").waitFor();
+          assert.equal(await visibleProgressCount(page), 1, "Still one progress bar after switching section file");
+
+          await assertMainFits(page);
+          await page.setViewportSize({ width: 390, height: 844 });
+          await assertMainFits(page);
+          await page.setViewportSize({ width: 1440, height: 900 });
+
+          // Complete job and verify both the file row and PersonMicroarrayStats update.
+          const chipResult = myHeritageChipResult();
+          saved = [
+            {
+              source: zipMhPath,
+              summary: {
+                id: chipStart.id,
+                op: "info/chip",
+                status: "succeeded",
+                finished: "2026-12-13T10:00:10Z",
+              },
+              result: chipResult,
+            },
+          ];
+          jobs = jobs.map((job) => ({
+            ...job,
+            status: "succeeded",
+            finished: "2026-12-13T10:00:10Z",
+            result: chipResult,
+          }));
+          await refreshCompletedChipJob(page, url, zipMhPath);
+
+          assert.equal(
+            await rowMh.getByRole("link", { name: "View report", exact: true }).getAttribute("href"),
+            jobPath(chipStart.id)
+          );
+          await rowMh.getByRole("button", { name: "Recalculate", exact: true }).waitFor();
+          assert.equal(await sourceList.locator("[data-kind='primary']").count(), 0);
+        }
+      );
+    }
+  );
+
+  test(
+    "ann-a9b90d70: Library All files and unassigned RAW rows launch Calculate microarray stats inline and handle OnlineOnlyDialog",
+    { timeout: 60_000 },
+    async () => {
+      const approvalDigest = "sha256:library-raw-online-only-1";
+      let jobs = [];
+      let saved = [];
+      const started = [];
+
+      const people = () => [
+        {
+          id: toniId,
+          name: "Toni Li",
+          files: [
+            {
+              id: zip23Id,
+              name: "23andme_v5.zip",
+              location: zip23Path,
+              kind: "RAW",
+              size_bytes: 7_500_000,
+              status: "ready",
+              build: "GRCh37",
+            },
+            {
+              id: makingRawId,
+              name: "making_chip.txt",
+              location: makingRawPath,
+              kind: "RAW",
+              size_bytes: 4_000_000,
+              status: "being_made",
+            },
+            {
+              id: onlineRawId,
+              name: "cloud_chip.txt",
+              location: onlineRawPath,
+              kind: "RAW",
+              size_bytes: 5_000_000,
+              status: "online_only",
+            },
+          ],
+        },
+      ];
+      const unassigned = () => [
+        {
+          id: unassignedRawId,
+          name: "unassigned_kit.zip",
+          location: unassignedRawPath,
+          kind: "RAW",
+          size_bytes: 6_500_000,
+          status: "ready",
+          build: "GRCh37",
+        },
+      ];
+
+      await withPersonPage(
+        {
+          people,
+          unassigned,
+          getJobs: () => jobs,
+          getSaved: () => saved,
+          onEstimate: (body) => {
+            if (body?.params?.input === unassignedRawPath) {
+              return {
+                ready: true,
+                diagnostics: [
+                  {
+                    code: "input_online_only",
+                    severity: "warning",
+                    path: unassignedRawPath,
+                    message: "unassigned_kit.zip is stored online only.",
+                  },
+                ],
+                online_only_digest: approvalDigest,
+                online_only_references: [],
+                steps: [],
+                output_bytes: null,
+                temp_bytes: null,
+                memory_bytes: null,
+                download_bytes: null,
+                uncertainty: [],
+              };
+            }
+            return {
+              ready: true,
+              diagnostics: [],
+              steps: [],
+              output_bytes: null,
+              temp_bytes: null,
+              memory_bytes: null,
+              download_bytes: null,
+              uncertainty: [],
+            };
+          },
+          onStart: (op, body, request) => {
+            const id = request.headers()["x-wgse-job-id"] || `lib-chip-job-${started.length + 1}`;
+            const params = new URL(request.url()).searchParams;
+            started.push({
+              op,
+              body,
+              id,
+              origin: decodeOrigin(request.headers()["x-wgse-origin"]),
+              allowOnlineOnly: params.get("allow_online_only"),
+              digest: params.get("online_only_digest"),
+            });
+            jobs = [
+              ...jobs,
+              {
+                id,
+                op,
+                status: "running",
+                created: "2026-12-13T10:00:00Z",
+                started: "2026-12-13T10:00:01Z",
+                inputs: { paths: [body.input] },
+                progress: { stage: "raw_info", fraction: 0.55, fraction_scope: "job" },
+              },
+            ];
+            return { status: 202, json: { id } };
+          },
+        },
+        async (page, url) => {
+          await page.clock.install();
+          await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+          await page.getByRole("heading", { level: 1, name: "Library", exact: true }).waitFor();
+          await page.getByText("All files", { exact: true }).click();
+
+          const row23 = page.locator(".file-row", { hasText: "23andme_v5.zip" });
+          const rowMaking = page.locator(".file-row", { hasText: "making_chip.txt" });
+          const rowOnline = page.locator(".file-row", { hasText: "cloud_chip.txt" });
+          const rowUnassigned = page.locator(".file-row", { hasText: "unassigned_kit.zip" });
+
+          const btn23 = row23.getByRole("button", { name: "Calculate microarray stats", exact: true });
+          const btnUnassigned = rowUnassigned.getByRole("button", { name: "Calculate microarray stats", exact: true });
+          await btn23.waitFor();
+          await btnUnassigned.waitFor();
+          assert.equal(
+            await rowMaking.getByRole("button", { name: "Calculate microarray stats", exact: true }).count(),
+            0
+          );
+          assert.equal(
+            await rowOnline.getByRole("button", { name: "Calculate microarray stats", exact: true }).count(),
+            0
+          );
+
+          // Launch from Library All files row for Toni Li.
+          await btn23.click();
+          await row23.getByText("Calculating… 55%", { exact: true }).waitFor();
+          const toniStart = started.find((entry) => entry.body.input === zip23Path);
+          assert.ok(toniStart, "Expected info/chip POST for Library All files row");
+          assert.deepEqual(toniStart.body, { input: zip23Path, detailed: true });
+          assert.deepEqual(toniStart.origin, { surface: "library", people: ["Toni Li"] });
+          assert.equal(
+            await row23.getByRole("link", { name: "View job", exact: true }).getAttribute("href"),
+            jobPath(toniStart.id)
+          );
+          assert.equal(await visibleProgressCount(page), 1, "Person header and file row do not duplicate progress bar");
+
+          // Cloud-evicted unassigned RAW file prompts OnlineOnlyDialog right in its file row.
+          await btnUnassigned.click();
+          const downloadBtn = rowUnassigned.getByRole("button", { name: "Download and continue", exact: true });
+          await downloadBtn.waitFor();
+          assert.equal(
+            started.filter((entry) => entry.body.input === unassignedRawPath).length,
+            0,
+            "Must not start unassigned online-only file before confirmation"
+          );
+
+          await downloadBtn.click();
+          const dialog = page.getByRole("dialog");
+          await dialog.waitFor();
+          await dialog.getByRole("button", { name: "Download and continue", exact: true }).click();
+          await rowUnassigned.getByRole("link", { name: "View job", exact: true }).waitFor();
+          const unassignedStart = started.find((entry) => entry.body.input === unassignedRawPath);
+          assert.ok(unassignedStart, "Expected info/chip POST for unassigned row after online-only approval");
+          assert.deepEqual(unassignedStart.body, { input: unassignedRawPath, detailed: true });
+          assert.deepEqual(unassignedStart.origin, { surface: "library", people: [] });
+          assert.equal(unassignedStart.allowOnlineOnly, "1");
+          assert.equal(unassignedStart.digest, approvalDigest);
+          assert.equal(await visibleProgressCount(page), 2, "Two distinct running jobs show two progress bars total");
+
+          // Complete Toni's job and verify Library All files row updates to View report + Recalculate.
+          const chipResult = {
+            metrics: { probes: 638463, nocalls: 6400, build: "hg19", inferred_sex: "Female", revision: "23andme_v5" },
+            details: { vendor_version: "23andMe v5", totals: { num_probes: 638463, nocalls: 6400 } },
+            outputs: [{ path: "/fixture/toni/WGSEv6/23andme_v5_raw_info.html", role: "raw_info_html" }],
+          };
+          saved = [
+            {
+              source: zip23Path,
+              summary: {
+                id: toniStart.id,
+                op: "info/chip",
+                status: "succeeded",
+                finished: "2026-12-13T10:00:10Z",
+              },
+              result: chipResult,
+            },
+          ];
+          jobs = jobs.map((job) =>
+            job.id === toniStart.id
+              ? { ...job, status: "succeeded", finished: "2026-12-13T10:00:10Z", result: chipResult }
+              : job
+          );
+          await refreshCompletedChipJob(page, url, zip23Path);
+
+          assert.equal(
+            await row23.getByRole("link", { name: "View report", exact: true }).getAttribute("href"),
+            jobPath(toniStart.id)
+          );
+          await row23.getByRole("button", { name: "Recalculate", exact: true }).waitFor();
+          await assertMainFits(page);
         }
       );
     }
