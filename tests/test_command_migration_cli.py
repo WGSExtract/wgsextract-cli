@@ -1104,6 +1104,86 @@ def test_isolated_cohort_repair_does_not_rescan_previous_config_roots(
         is None
     )
 
+    # Run 5 (A -> B temporarily excluding A via temp_directory -> A):
+    # A new legacy manifest in B2 rewrites under config B2 which also sets
+    # temp_directory = dir_a. dir_a must NOT be walked during B2's run, yet
+    # its pending_cohort_repairs entry MUST be kept so returning to A repairs it!
+    dir_b2 = tmp_path / "config_b2"
+    dir_b2.mkdir()
+    manifest_b2 = dir_b2 / "sample_b2.manifest.json"
+    manifest_b2.write_text(
+        json.dumps(_manifest("info calculate-coverage")), encoding="utf-8"
+    )
+    old_b2_sha = hashlib.sha256(manifest_b2.read_bytes()).hexdigest()
+    cohort_a2 = dir_a / "cohort_a2.json"
+    cohort_a2.write_text(
+        json.dumps(_cohort_doc(manifest_b2, old_b2_sha)), encoding="utf-8"
+    )
+    orig_cohort_a2 = cohort_a2.read_bytes()
+
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings",
+        {"output_directory": str(dir_b2), "temp_directory": str(dir_a)},
+    )
+    run5 = ensure_migrated(
+        state_dir=state_dir,
+        workspace_dir=ws,
+        include_ambient_roots=False,
+    )
+    assert run5 is not None
+    assert (
+        json.loads(manifest_b2.read_text(encoding="utf-8"))["command"] == "qc coverage"
+    )
+    new_b2_sha = hashlib.sha256(manifest_b2.read_bytes()).hexdigest()
+    assert new_b2_sha != old_b2_sha
+
+    # Excluded dir_a was NOT walked or modified during config B2's run.
+    assert cohort_a2.read_bytes() == orig_cohort_a2
+
+    # Pending cohort repair entry for dir_a MUST be retained despite B2's temp_directory exclusion!
+    marker_after_5 = json.loads((state_dir / MARKER_FILENAME).read_text("utf-8"))
+    pending_5 = marker_after_5.get("pending_cohort_repairs", {})
+    assert str(dir_a.resolve()) in pending_5
+    assert pending_5[str(dir_a.resolve())][old_b2_sha] == new_b2_sha
+
+    # Repeating config B2 still hits the lock-free fast path cleanly.
+    assert (
+        ensure_migrated(
+            state_dir=state_dir,
+            workspace_dir=ws,
+            include_ambient_roots=False,
+        )
+        is None
+    )
+
+    # Run 6: returning to config A (dir_a no longer excluded) repairs cohort_a2 and clears pending.
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings", {"output_directory": str(dir_a)}
+    )
+    run6 = ensure_migrated(
+        state_dir=state_dir,
+        workspace_dir=ws,
+        include_ambient_roots=False,
+    )
+    assert run6 is not None
+    assert run6.rewritten == 1
+    repaired_a2 = json.loads(cohort_a2.read_text(encoding="utf-8"))
+    assert repaired_a2["participants"][0]["ancestry"]["sha256"] == new_b2_sha
+    marker_after_6 = json.loads((state_dir / MARKER_FILENAME).read_text("utf-8"))
+    pending_6 = marker_after_6.get("pending_cohort_repairs", {})
+    assert str(dir_a.resolve()) not in pending_6
+    # dir_b (still out of scope) keeps its pending entry for manifest_b2.
+    assert str(dir_b.resolve()) in pending_6
+    # Repeating config A hits the lock-free fast path cleanly.
+    assert (
+        ensure_migrated(
+            state_dir=state_dir,
+            workspace_dir=ws,
+            include_ambient_roots=False,
+        )
+        is None
+    )
+
 
 def test_jobs_dir_ancestor_excludes_nested_locked_and_guarded_jobs_stores(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1364,4 +1444,122 @@ def test_is_excluded_preserves_case_for_sibling_directories(
         assert (
             json.loads(lower_manifest.read_text(encoding="utf-8"))["command"]
             == "qc coverage"
+        )
+
+
+def test_rewritten_by_path_preserves_case_for_cohort_bindings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P1 (#2767): rewritten_by_path must key by exact case-preserving path
+    components so a cohort referencing untouched Ref/manifest.json NEVER
+    receives rewritten ref/manifest.json's digest (even with WindowsPath folding)."""
+    from pathlib import PureWindowsPath
+
+    from wgsextract_cli.core import _command_migration_rewrite as rewrite_mod
+
+    class _CaseFoldingWindowsPath(PureWindowsPath):
+        def expanduser(self) -> _CaseFoldingWindowsPath:
+            return self
+
+        def resolve(self, strict: bool = False) -> _CaseFoldingWindowsPath:
+            return self
+
+    upper_win = _CaseFoldingWindowsPath(r"C:\data\Ref\manifest.json")
+    lower_win = _CaseFoldingWindowsPath(r"C:\data\ref\manifest.json")
+    # Confirm PureWindowsPath itself folds case (proving Path keys would collide!).
+    assert upper_win == lower_win
+    assert hash(upper_win) == hash(lower_win)
+
+    old_sha = "a" * 64
+    new_sha = "b" * 64
+    rewritten_by_path = {rewrite_mod._path_parts(lower_win): (old_sha, new_sha)}
+
+    monkeypatch.setattr(rewrite_mod, "Path", _CaseFoldingWindowsPath)
+    cohort_path = _CaseFoldingWindowsPath(r"C:\data\cohort.json")
+
+    untouched_doc: dict[str, Any] = {
+        "schema": "wgsextract.cohort/1",
+        "cohort": "case-test",
+        "participants": [
+            {
+                "id": "S_UPPER",
+                "ancestry": {"path": r"Ref\manifest.json", "sha256": old_sha},
+            }
+        ],
+    }
+    assert not rewrite_mod._rewrite_cohort_bindings(
+        cohort_path,  # type: ignore[arg-type]
+        untouched_doc,
+        rewritten_by_path,
+        prior_digests={},
+    )
+    assert untouched_doc["participants"][0]["ancestry"]["sha256"] == old_sha
+
+    rewritten_doc: dict[str, Any] = {
+        "schema": "wgsextract.cohort/1",
+        "cohort": "case-test",
+        "participants": [
+            {
+                "id": "S_LOWER",
+                "ancestry": {"path": r"ref\manifest.json", "sha256": old_sha},
+            }
+        ],
+    }
+    assert rewrite_mod._rewrite_cohort_bindings(
+        cohort_path,  # type: ignore[arg-type]
+        rewritten_doc,
+        rewritten_by_path,
+        prior_digests={},
+    )
+    assert rewritten_doc["participants"][0]["ancestry"]["sha256"] == new_sha
+
+    # End-to-end check on case-sensitive volumes: Ref excluded, ref rewritten,
+    # both starting with identical content/SHA.
+    monkeypatch.undo()
+    upper_dir = tmp_path / "Ref"
+    lower_dir = tmp_path / "ref"
+    upper_dir.mkdir()
+    lower_dir.mkdir(exist_ok=True)
+    if upper_dir.stat().st_ino != lower_dir.stat().st_ino:
+        raw_manifest = json.dumps(_manifest("info calculate-coverage"))
+        upper_manifest = upper_dir / "manifest.json"
+        lower_manifest = lower_dir / "manifest.json"
+        upper_manifest.write_text(raw_manifest, encoding="utf-8")
+        lower_manifest.write_text(raw_manifest, encoding="utf-8")
+        orig_sha = hashlib.sha256(upper_manifest.read_bytes()).hexdigest()
+
+        cohort_file = tmp_path / "cohort.json"
+        cohort_file.write_text(
+            json.dumps(
+                {
+                    "schema": "wgsextract.cohort/1",
+                    "cohort": "e2e-case",
+                    "participants": [
+                        {
+                            "id": "S_UPPER",
+                            "ancestry": {
+                                "path": str(upper_manifest),
+                                "sha256": orig_sha,
+                            },
+                        },
+                        {
+                            "id": "S_LOWER",
+                            "ancestry": {
+                                "path": str(lower_manifest),
+                                "sha256": orig_sha,
+                            },
+                        },
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        command_migration.migrate_paths([tmp_path], exclude_dirs=[upper_dir])
+        updated_lower_sha = hashlib.sha256(lower_manifest.read_bytes()).hexdigest()
+        assert updated_lower_sha != orig_sha
+        updated_cohort = json.loads(cohort_file.read_text(encoding="utf-8"))
+        assert updated_cohort["participants"][0]["ancestry"]["sha256"] == orig_sha
+        assert (
+            updated_cohort["participants"][1]["ancestry"]["sha256"] == updated_lower_sha
         )

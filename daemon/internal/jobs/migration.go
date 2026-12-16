@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -19,7 +18,6 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobserver"
-	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
 const (
@@ -47,10 +45,17 @@ const (
 	DefaultMigrationTimeout = 8 * time.Second
 
 	maxMigrationMarkerBytes  = 10 << 20 // 10 MiB
+	maxMigrationConfigBytes  = 10 << 20 // 10 MiB
 	maxMigrationOutputBytes  = 64 << 10 // 64 KiB
 	migrationPipeDrainGrace  = 2 * time.Second
 	migrationCancelWaitGrace = 2 * time.Second
 	migrationCloseDrainGrace = 500 * time.Millisecond
+)
+
+var (
+	errNotRegularMigrationFile = errors.New("not a regular file or exceeds size limit")
+	migrationReadRegularFile   = readRegularFileSync
+	migrationAfterDirEntry     func(ctx context.Context, path string)
 )
 
 var migrationSkipDirNames = map[string]struct{}{
@@ -187,13 +192,39 @@ func EnsureStartupMigration(ctx context.Context, opts StartupMigrationOptions) (
 	if err := runCtx.Err(); err != nil {
 		return out, fmt.Errorf("startup command migration %w", err)
 	}
-	rawConfigRoots, rawConfigExcludes := readMigrationConfig(configPath)
-	excludedRoots := resolveExcludedPaths(rawConfigExcludes)
+	rawConfigRoots, rawConfigExcludes, err := readMigrationConfig(runCtx, configPath)
+	if err != nil {
+		return out, fmt.Errorf("startup command migration discovery %w", err)
+	}
+	excludedRoots, err := resolveExcludedPaths(runCtx, rawConfigExcludes)
+	if err != nil {
+		return out, fmt.Errorf("startup command migration discovery %w", err)
+	}
 
-	extraRoots := filterExcludedRoots(collectExistingLocalRoots(opts.ExtraRoots), excludedRoots)
-	configRoots := filterExcludedRoots(collectExistingLocalRoots(rawConfigRoots), excludedRoots)
-	stateManifests := collectExistingStateManifests(stateDir, excludedRoots)
+	extraExisting, err := collectExistingLocalRoots(runCtx, opts.ExtraRoots)
+	if err != nil {
+		return out, fmt.Errorf("startup command migration discovery %w", err)
+	}
+	extraRoots, err := filterExcludedRoots(runCtx, extraExisting, excludedRoots)
+	if err != nil {
+		return out, fmt.Errorf("startup command migration discovery %w", err)
+	}
+	configExisting, err := collectExistingLocalRoots(runCtx, rawConfigRoots)
+	if err != nil {
+		return out, fmt.Errorf("startup command migration discovery %w", err)
+	}
+	configRoots, err := filterExcludedRoots(runCtx, configExisting, excludedRoots)
+	if err != nil {
+		return out, fmt.Errorf("startup command migration discovery %w", err)
+	}
+	stateManifests, err := collectExistingStateManifests(runCtx, stateDir, excludedRoots)
+	if err != nil {
+		return out, fmt.Errorf("startup command migration discovery %w", err)
+	}
 
+	if err := runCtx.Err(); err != nil {
+		return out, fmt.Errorf("startup command migration discovery %w", err)
+	}
 	jobsExists := isExistingDir(jobsDir) && !isPathExcluded(jobsDir, excludedRoots)
 	wsExists := workspaceDir != "" && isExistingDir(workspaceDir) && !isPathExcluded(workspaceDir, excludedRoots)
 	if !jobsExists && !wsExists && len(extraRoots) == 0 && len(configRoots) == 0 && len(stateManifests) == 0 {
@@ -201,11 +232,18 @@ func EnsureStartupMigration(ctx context.Context, opts StartupMigrationOptions) (
 		return out, nil
 	}
 
+	if err := runCtx.Err(); err != nil {
+		return out, fmt.Errorf("startup command migration discovery %w", err)
+	}
 	if jobsExists && !dirEffectiveWritable(jobsDir) {
 		out.Skipped = "not_writable"
 		return out, nil
 	}
-	if !dirOrNearestAncestorWritable(stateDir) {
+	stateWritable, err := dirOrNearestAncestorWritable(runCtx, stateDir)
+	if err != nil {
+		return out, fmt.Errorf("startup command migration discovery %w", err)
+	}
+	if !stateWritable {
 		out.Skipped = "not_writable"
 		return out, nil
 	}
@@ -223,7 +261,7 @@ func EnsureStartupMigration(ctx context.Context, opts StartupMigrationOptions) (
 	requiredRoots = dedupePaths(requiredRoots)
 
 	if err := runCtx.Err(); err != nil {
-		return out, fmt.Errorf("startup command migration %w", err)
+		return out, fmt.Errorf("startup command migration discovery %w", err)
 	}
 	inProgressPath := filepath.Join(stateDir, MigrationInProgressFilename)
 	digestJournalPath := filepath.Join(stateDir, MigrationDigestJournalFilename)
@@ -231,7 +269,11 @@ func EnsureStartupMigration(ctx context.Context, opts StartupMigrationOptions) (
 
 	if !hasPendingRecovery {
 		markerPath := filepath.Join(stateDir, MigrationMarkerFilename)
-		if isMigrationMarkerCurrent(markerPath, requiredRoots) {
+		markerCurrent, err := isMigrationMarkerCurrent(runCtx, markerPath, requiredRoots)
+		if err != nil {
+			return out, fmt.Errorf("startup command migration discovery %w", err)
+		}
+		if markerCurrent {
 			out.Skipped = "marker_current"
 			return out, nil
 		}
@@ -351,55 +393,32 @@ func runCommandMigrationPython(ctx context.Context, opts StartupMigrationOptions
 		}
 	}
 
-	resolved, err := runner.PlatformCommand(executable, args)
+	proc, err := StartHardenedPython(ctx, PythonLaunchOptions{
+		Executable:         executable,
+		Args:               args,
+		Env:                effectiveEnv,
+		CaptureStdout:      true,
+		CaptureStderr:      true,
+		TerminationGrace:   500 * time.Millisecond,
+		TerminationTimeout: migrationCancelWaitGrace,
+	})
 	if err != nil {
-		return "", fmt.Errorf("resolve python executable %q: %w", executable, err)
-	}
-
-	stdoutR, stdoutW, err := os.Pipe()
-	if err != nil {
-		return "", fmt.Errorf("create migration stdout pipe: %w", err)
-	}
-	stderrR, stderrW, err := os.Pipe()
-	if err != nil {
-		_ = stdoutR.Close()
-		_ = stdoutW.Close()
-		return "", fmt.Errorf("create migration stderr pipe: %w", err)
-	}
-
-	cmd := exec.Command(resolved.Executable, resolved.Args...)
-	cmd.Env = pythonBridgeEnvWithDir(effectiveEnv, resolved.Executable, "")
-	cmd.Stdout = stdoutW
-	cmd.Stderr = stderrW
-	runner.ConfigureProcessGroup(cmd, false)
-
-	if err := cmd.Start(); err != nil {
-		_ = stdoutR.Close()
-		_ = stdoutW.Close()
-		_ = stderrR.Close()
-		_ = stderrW.Close()
+		if ctx.Err() != nil {
+			return "", fmt.Errorf("python command migration %w", ctx.Err())
+		}
 		return "", fmt.Errorf("start python command migration: %w", err)
 	}
-	proc := cmd.Process
-	childPID := 0
-	if proc != nil {
-		childPID = proc.Pid
-	}
-	// Close parent copies of the write ends immediately so EOF is observed as soon
-	// as the child (and any descendants) close their streams.
-	_ = stdoutW.Close()
-	_ = stderrW.Close()
 
 	stderrWriter := &limitedDiscardWriter{limit: maxMigrationOutputBytes}
 	stdoutDone := make(chan struct{})
 	stderrDone := make(chan struct{})
 	go func() {
 		defer close(stdoutDone)
-		_, _ = io.Copy(io.Discard, stdoutR)
+		_, _ = io.Copy(io.Discard, proc.Stdout())
 	}()
 	go func() {
 		defer close(stderrDone)
-		_, _ = io.Copy(stderrWriter, stderrR)
+		_, _ = io.Copy(stderrWriter, proc.Stderr())
 	}()
 	drainDone := make(chan struct{})
 	go func() {
@@ -408,80 +427,51 @@ func runCommandMigrationPython(ctx context.Context, opts StartupMigrationOptions
 		close(drainDone)
 	}()
 
-	waitCh := make(chan error, 1)
+	// Track direct child exit WITHOUT reaping so p.pid stays pinned and the
+	// Windows Job Object handle stays open through pipe drain and any
+	// cancel/grace teardown of surviving grandchildren.
+	childExitDone := make(chan struct{})
 	go func() {
-		waitCh <- cmd.Wait()
+		defer close(childExitDone)
+		proc.waitForExitWhilePinned()
 	}()
 
-	var (
-		waitErr        error
-		termErr        error
-		terminatedTree bool
-	)
-	terminateTree := func() {
-		if terminatedTree || childPID <= 0 {
-			return
-		}
-		terminatedTree = true
-		termCtx, termCancel := context.WithTimeout(context.Background(), migrationCancelWaitGrace)
-		termErr = runner.TerminateProcessTree(termCtx, childPID, 500*time.Millisecond)
-		termCancel()
-	}
-
-	drainPipes := func(drainCtx context.Context, grace time.Duration) {
-		timer := time.NewTimer(grace)
-		defer timer.Stop()
-		var doneCh <-chan struct{}
-		if drainCtx != nil {
-			doneCh = drainCtx.Done()
-		}
-		select {
-		case <-drainDone:
-			return
-		case <-doneCh:
-			terminateTree()
-		case <-timer.C:
-			terminateTree()
-		}
-		_ = stdoutR.Close()
-		_ = stderrR.Close()
-		closeTimer := time.NewTimer(migrationCloseDrainGrace)
-		defer closeTimer.Stop()
-		select {
-		case <-drainDone:
-		case <-closeTimer.C:
-		}
-	}
-
 	select {
-	case waitErr = <-waitCh:
-		drainPipes(ctx, migrationPipeDrainGrace)
-		_ = stdoutR.Close()
-		_ = stderrR.Close()
-	case <-ctx.Done():
-		terminateTree()
-		waitTimer := time.NewTimer(migrationCancelWaitGrace)
+	case <-drainDone:
+		<-childExitDone
+	case <-childExitDone:
+		drainTimer := time.NewTimer(migrationPipeDrainGrace)
 		select {
-		case waitErr = <-waitCh:
-		case <-waitTimer.C:
-			if proc != nil {
-				_ = proc.Kill()
-			}
-			_ = stdoutR.Close()
-			_ = stderrR.Close()
-			reapTimer := time.NewTimer(migrationCloseDrainGrace)
-			select {
-			case waitErr = <-waitCh:
-			case <-reapTimer.C:
-			}
-			reapTimer.Stop()
+		case <-drainDone:
+			drainTimer.Stop()
+		case <-ctx.Done():
+			drainTimer.Stop()
+			_ = proc.Terminate()
+		case <-drainTimer.C:
+			_ = proc.Terminate()
 		}
-		waitTimer.Stop()
-		drainPipes(nil, migrationCloseDrainGrace)
-		_ = stdoutR.Close()
-		_ = stderrR.Close()
+	case <-ctx.Done():
+		_ = proc.Terminate()
+		<-childExitDone
 	}
 
+	// Ensure pipe readers finish before proc.Wait() closes pipe descriptors.
+	closeTimer := time.NewTimer(migrationCloseDrainGrace)
+	select {
+	case <-drainDone:
+		closeTimer.Stop()
+	case <-closeTimer.C:
+		_ = proc.Terminate()
+		reapDrain := time.NewTimer(migrationCloseDrainGrace)
+		select {
+		case <-drainDone:
+		case <-reapDrain.C:
+		}
+		reapDrain.Stop()
+	}
+
+	waitErr := proc.Wait()
+	termErr := proc.TerminateErr()
 	scrubbedStderr := strings.TrimSpace(jobserver.ScrubToken(stderrWriter.String()))
 
 	if ctx.Err() != nil {
@@ -503,37 +493,105 @@ func runCommandMigrationPython(ctx context.Context, opts StartupMigrationOptions
 	return scrubbedStderr, nil
 }
 
-func isMigrationMarkerCurrent(markerPath string, requiredRoots []string) bool {
+func readRegularFileSync(path string, allowSymlink bool, maxBytes int64) ([]byte, error) {
+	var (
+		info os.FileInfo
+		err  error
+	)
+	if allowSymlink {
+		info, err = os.Stat(path)
+	} else {
+		info, err = os.Lstat(path)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxBytes {
+		return nil, errNotRegularMigrationFile
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() || fi.Size() > maxBytes {
+		return nil, errNotRegularMigrationFile
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) > maxBytes {
+		return nil, errNotRegularMigrationFile
+	}
+	return raw, nil
+}
+
+func readRegularFileBounded(ctx context.Context, path string, allowSymlink bool, maxBytes int64) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	type readResult struct {
+		data []byte
+		err  error
+	}
+	readFn := migrationReadRegularFile
+	ch := make(chan readResult, 1)
+	go func() {
+		data, err := readFn(path, allowSymlink, maxBytes)
+		ch <- readResult{data: data, err: err}
+	}()
+	select {
+	case res := <-ch:
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return res.data, res.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func isMigrationMarkerCurrent(ctx context.Context, markerPath string, requiredRoots []string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	markerDir := filepath.Dir(markerPath)
 	if pathExists(filepath.Join(markerDir, MigrationInProgressFilename)) ||
 		pathExists(filepath.Join(markerDir, MigrationDigestJournalFilename)) {
-		return false
+		return false, nil
 	}
 
-	info, err := os.Lstat(markerPath)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxMigrationMarkerBytes {
-		return false
-	}
-	raw, err := os.ReadFile(markerPath)
+	raw, err := readRegularFileBounded(ctx, markerPath, false, maxMigrationMarkerBytes)
 	if err != nil {
-		return false
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return false, ctxErr
+		}
+		return false, nil
 	}
 	var doc migrationMarkerDoc
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return false
+		return false, nil
 	}
 	if doc.Schema != MigrationMarkerSchema || doc.Version < ExpectedMigrationVersion {
-		return false
+		return false, nil
 	}
 
 	for _, missing := range doc.MissingRoots {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
 		trimmed := strings.TrimSpace(missing)
 		if trimmed == "" || isNetworkRootPath(trimmed) {
 			continue
 		}
 		expanded := expandUserPath(trimmed)
 		if _, serr := os.Stat(expanded); !errors.Is(serr, os.ErrNotExist) {
-			return false
+			return false, nil
 		}
 	}
 
@@ -557,9 +615,12 @@ func isMigrationMarkerCurrent(markerPath string, requiredRoots []string) bool {
 	}
 
 	for _, root := range requiredRoots {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
 		anchored, err := anchorLocalRoot(root)
 		if err != nil {
-			return false
+			return false, nil
 		}
 		expected := anchored
 		if recorded, ok := checkedTargets[normMigrationPathKey(anchored)]; ok {
@@ -567,20 +628,20 @@ func isMigrationMarkerCurrent(markerPath string, requiredRoots []string) bool {
 		}
 		expectedKey := normMigrationPathKey(expected)
 		if _, ok := migratedSet[expectedKey]; !ok {
-			return false
+			return false, nil
 		}
 		if _, pending := pendingRepairRoots[expectedKey]; pending {
-			return false
+			return false, nil
 		}
 		actual, err := filepath.EvalSymlinks(anchored)
 		if err != nil {
-			return false
+			return false, nil
 		}
 		if normMigrationPathKey(actual) != expectedKey {
-			return false
+			return false, nil
 		}
 	}
-	return true
+	return true, nil
 }
 
 func forEachDirEntry(ctx context.Context, dir string, visit func(os.DirEntry) (bool, error)) (found bool, openErr error, ctxErr error) {
@@ -600,6 +661,12 @@ func forEachDirEntry(ctx context.Context, dir string, visit func(os.DirEntry) (b
 		for _, entry := range entries {
 			if err := ctx.Err(); err != nil {
 				return false, nil, err
+			}
+			if hook := migrationAfterDirEntry; hook != nil {
+				hook(ctx, filepath.Join(dir, entry.Name()))
+				if err := ctx.Err(); err != nil {
+					return false, nil, err
+				}
 			}
 			ok, err := visit(entry)
 			if err != nil {
@@ -785,17 +852,24 @@ func dirHasAnyEntry(ctx context.Context, dir string) (bool, error) {
 
 // readMigrationConfig extracts target roots and excluded directories from config.toml,
 // supporting all Python CONFIG_ALIASES from src/wgsextract_cli/core/config.py.
-func readMigrationConfig(configPath string) (roots []string, excludes []string) {
-	if configPath == "" {
-		return nil, nil
+// Non-regular files (such as FIFOs, sockets, or devices) are rejected before open.
+func readMigrationConfig(ctx context.Context, configPath string) (roots []string, excludes []string, err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
 	}
-	raw, err := os.ReadFile(configPath)
+	if configPath == "" {
+		return nil, nil, nil
+	}
+	raw, err := readRegularFileBounded(ctx, configPath, true, maxMigrationConfigBytes)
 	if err != nil {
-		return nil, nil
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, nil, ctxErr
+		}
+		return nil, nil, nil
 	}
 	var doc map[string]any
 	if err := toml.Unmarshal(raw, &doc); err != nil || doc == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	resolveAliasKey := func(canonical string, aliases ...string) string {
@@ -846,15 +920,21 @@ func readMigrationConfig(configPath string) (roots []string, excludes []string) 
 	if v := resolveAliasKey("temp_directory"); v != "" {
 		excludes = append(excludes, v)
 	}
-	return roots, excludes
+	return roots, excludes, nil
 }
 
-func resolveExcludedPaths(raw []string) []string {
+func resolveExcludedPaths(ctx context.Context, raw []string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if len(raw) == 0 {
-		return nil
+		return nil, nil
 	}
 	out := make([]string, 0, len(raw))
 	for _, item := range raw {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		trimmed := strings.TrimSpace(item)
 		if trimmed == "" || isNetworkRootPath(trimmed) {
 			continue
@@ -874,7 +954,7 @@ func resolveExcludedPaths(raw []string) []string {
 			out = append(out, cleaned)
 		}
 	}
-	return dedupePaths(out)
+	return dedupePaths(out), nil
 }
 
 func isPathExcluded(p string, excludedRoots []string) bool {
@@ -939,23 +1019,35 @@ func isSubpathOrEqual(base, target string) bool {
 	return true
 }
 
-func filterExcludedRoots(roots, excludedRoots []string) []string {
+func filterExcludedRoots(ctx context.Context, roots, excludedRoots []string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if len(roots) == 0 || len(excludedRoots) == 0 {
-		return roots
+		return roots, nil
 	}
 	out := make([]string, 0, len(roots))
 	for _, root := range roots {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if isPathExcluded(root, excludedRoots) {
 			continue
 		}
 		out = append(out, root)
 	}
-	return out
+	return out, nil
 }
 
-func collectExistingStateManifests(stateDir string, excludedRoots []string) []string {
+func collectExistingStateManifests(ctx context.Context, stateDir string, excludedRoots []string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	var out []string
 	for _, name := range []string{"last-run.json", "last-failed-run.json"} {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		candidate := filepath.Join(stateDir, name)
 		info, err := os.Lstat(candidate)
 		if err != nil || !info.Mode().IsRegular() {
@@ -966,15 +1058,21 @@ func collectExistingStateManifests(stateDir string, excludedRoots []string) []st
 		}
 		out = append(out, candidate)
 	}
-	return out
+	return out, nil
 }
 
-func collectExistingLocalRoots(raw []string) []string {
+func collectExistingLocalRoots(ctx context.Context, raw []string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if len(raw) == 0 {
-		return nil
+		return nil, nil
 	}
 	out := make([]string, 0, len(raw))
 	for _, item := range raw {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		trimmed := strings.TrimSpace(item)
 		if trimmed == "" || isNetworkRootPath(trimmed) {
 			continue
@@ -988,7 +1086,7 @@ func collectExistingLocalRoots(raw []string) []string {
 			out = append(out, cleaned)
 		}
 	}
-	return dedupePaths(out)
+	return dedupePaths(out), nil
 }
 
 func dedupePaths(paths []string) []string {
@@ -1086,22 +1184,25 @@ func pathExists(path string) bool {
 	return err == nil
 }
 
-func dirOrNearestAncestorWritable(dir string) bool {
+func dirOrNearestAncestorWritable(ctx context.Context, dir string) (bool, error) {
 	cur := filepath.Clean(dir)
 	for {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
 		info, err := os.Stat(cur)
 		if err == nil {
 			if !info.IsDir() {
-				return false
+				return false, nil
 			}
-			return dirEffectiveWritable(cur)
+			return dirEffectiveWritable(cur), nil
 		}
 		if !errors.Is(err, os.ErrNotExist) {
-			return false
+			return false, nil
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
-			return false
+			return false, nil
 		}
 		cur = parent
 	}

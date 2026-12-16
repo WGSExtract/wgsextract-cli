@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
 func findRepoPythonForMigrationTest(t *testing.T) string {
@@ -698,25 +700,19 @@ time.sleep(30)
 		t.Fatalf("cancellation teardown took too long: %v", elapsed)
 	}
 
-	// Verify both parent and grandchild were terminated (no orphan left behind).
-	if runtime.GOOS != "windows" {
-		checkDeadline := time.Now().Add(2 * time.Second)
-		for _, pid := range pids {
-			var alive bool
-			for time.Now().Before(checkDeadline) {
-				checkCmd := exec.Command(pyExec, "-c",
-					"import os, sys\ntry:\n os.kill(int(sys.argv[1]), 0)\n sys.exit(1)\nexcept ProcessLookupError:\n sys.exit(0)\n",
-					strconv.Itoa(pid))
-				if err := checkCmd.Run(); err == nil {
-					alive = false
-					break
-				}
-				alive = true
-				time.Sleep(20 * time.Millisecond)
+	// Verify both parent and grandchild were terminated on all platforms (including Windows).
+	checkDeadline := time.Now().Add(3 * time.Second)
+	for _, pid := range pids {
+		dead := false
+		for time.Now().Before(checkDeadline) {
+			if runner.ProbeDirectChildLiveness(pid) == runner.ChildLivenessExited {
+				dead = true
+				break
 			}
-			if alive {
-				t.Fatalf("expected PID %d to be dead after cancellation", pid)
-			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if !dead {
+			t.Fatalf("expected PID %d to be dead after cancellation (liveness=%v)", pid, runner.ProbeDirectChildLiveness(pid))
 		}
 	}
 }
@@ -807,7 +803,10 @@ func TestReadMigrationConfigAliasesAndExclusions(t *testing.T) {
 	if err := os.WriteFile(cfg1, []byte(toml1), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	roots, excludes := readMigrationConfig(cfg1)
+	roots, excludes, err := readMigrationConfig(context.Background(), cfg1)
+	if err != nil {
+		t.Fatalf("readMigrationConfig(cfg1): %v", err)
+	}
 	wantRoots := map[string]bool{outAlias: true, genomesAlias: true, allowedDir: true}
 	for _, r := range roots {
 		delete(wantRoots, r)
@@ -836,7 +835,10 @@ func TestReadMigrationConfigAliasesAndExclusions(t *testing.T) {
 	if err := os.WriteFile(cfg2, []byte(toml2), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	roots2, _ := readMigrationConfig(cfg2)
+	roots2, _, err := readMigrationConfig(context.Background(), cfg2)
+	if err != nil {
+		t.Fatalf("readMigrationConfig(cfg2): %v", err)
+	}
 	for _, r := range roots2 {
 		if r == outAlias || r == genomesAlias {
 			t.Fatalf("expected canonical keys to override aliases, got %v", roots2)
@@ -1056,8 +1058,8 @@ func TestMigrationPathComparisonIsCaseSensitive(t *testing.T) {
 		"migrated_roots": []string{wrongCase},
 		"missing_roots":  []string{},
 	})
-	if isMigrationMarkerCurrent(markerPath, []string{outDir}) {
-		t.Fatalf("differing-case marker entry %q must not falsely cover %q", wrongCase, outDir)
+	if ok, err := isMigrationMarkerCurrent(context.Background(), markerPath, []string{outDir}); err != nil || ok {
+		t.Fatalf("differing-case marker entry %q must not falsely cover %q (ok=%v err=%v)", wrongCase, outDir, ok, err)
 	}
 
 	// Exact matching spelling hits the fast-path.
@@ -1067,8 +1069,8 @@ func TestMigrationPathComparisonIsCaseSensitive(t *testing.T) {
 		"migrated_roots": []string{resolvedOut},
 		"missing_roots":  []string{},
 	})
-	if !isMigrationMarkerCurrent(markerPath, []string{outDir}) {
-		t.Fatalf("exact-case marker entry %q should cover %q", resolvedOut, outDir)
+	if ok, err := isMigrationMarkerCurrent(context.Background(), markerPath, []string{outDir}); err != nil || !ok {
+		t.Fatalf("exact-case marker entry %q should cover %q (ok=%v err=%v)", resolvedOut, outDir, ok, err)
 	}
 }
 
@@ -1108,7 +1110,10 @@ func TestMigrationExclusionComparisonIsCaseSensitive(t *testing.T) {
 	uInfo, err1 := os.Stat(upperDir)
 	lInfo, err2 := os.Stat(lowerDir)
 	if err1 == nil && err2 == nil && !os.SameFile(uInfo, lInfo) {
-		excluded := resolveExcludedPaths([]string{upperDir})
+		excluded, err := resolveExcludedPaths(context.Background(), []string{upperDir})
+		if err != nil {
+			t.Fatalf("resolveExcludedPaths: %v", err)
+		}
 		if !isPathExcluded(upperDir, excluded) {
 			t.Fatalf("expected %q to be excluded", upperDir)
 		}
@@ -1166,6 +1171,117 @@ func TestEnsureStartupMigrationContextCancellationInterruptsDiscovery(t *testing
 	if !errors.Is(err, context.Canceled) || found {
 		t.Fatalf("rootHasMigratableCandidates: expected (false, context.Canceled), got (%v, %v)", found, err)
 	}
+
+	// 4. Mid-discovery timeout during directory walk: runCtx is live at entry,
+	// then expires while iterating directory entries; EnsureStartupMigration must
+	// return DeadlineExceeded promptly without spawning Python.
+	t.Run("timeout_during_directory_walk", func(t *testing.T) {
+		walkWS := t.TempDir()
+		walkJobs := filepath.Join(walkWS, "server", "jobs")
+		if err := os.MkdirAll(walkJobs, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		// Populate non-candidate files so the walk iterates across entries instead of matching immediately.
+		for i := 0; i < 40; i++ {
+			p := filepath.Join(walkJobs, "note-"+strconv.Itoa(i)+".txt")
+			if err := os.WriteFile(p, []byte("noop\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		origHook := migrationAfterDirEntry
+		visited := 0
+		migrationAfterDirEntry = func(ctx context.Context, _ string) {
+			visited++
+			select {
+			case <-time.After(25 * time.Millisecond):
+			case <-ctx.Done():
+			}
+		}
+		t.Cleanup(func() { migrationAfterDirEntry = origHook })
+
+		start := time.Now()
+		out, err := EnsureStartupMigration(context.Background(), StartupMigrationOptions{
+			JobsDir:      walkJobs,
+			WorkspaceDir: walkWS,
+			Timeout:      75 * time.Millisecond,
+			RunPython: func(context.Context, []string) error {
+				t.Fatal("timed-out discovery must not invoke Python")
+				return nil
+			},
+		})
+		elapsed := time.Since(start)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected context.DeadlineExceeded during walk, got out=%+v err=%v", out, err)
+		}
+		if out.RanPython {
+			t.Fatalf("expected RanPython=false on mid-discovery timeout, got %+v", out)
+		}
+		if visited == 0 || visited >= 40 {
+			t.Fatalf("expected walk to enter discovery and abort mid-way, visited=%d/40", visited)
+		}
+		if elapsed > 1*time.Second {
+			t.Fatalf("mid-discovery walk timeout took too long: %v", elapsed)
+		}
+	})
+
+	// 5. Mid-discovery timeout during a stalled config read: EnsureStartupMigration
+	// must abort on runCtx deadline instead of blocking indefinitely.
+	t.Run("timeout_during_blocking_config_read", func(t *testing.T) {
+		cfgWS := t.TempDir()
+		cfgJobs := filepath.Join(cfgWS, "server", "jobs")
+		if err := os.MkdirAll(cfgJobs, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		cfgPath := filepath.Join(cfgWS, "config.toml")
+		if err := os.WriteFile(cfgPath, []byte("# stalled config\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		release := make(chan struct{})
+		entered := make(chan struct{}, 1)
+		origRead := migrationReadRegularFile
+		migrationReadRegularFile = func(path string, allowSymlink bool, maxBytes int64) ([]byte, error) {
+			if path == cfgPath {
+				select {
+				case entered <- struct{}{}:
+				default:
+				}
+				<-release
+			}
+			return origRead(path, allowSymlink, maxBytes)
+		}
+		t.Cleanup(func() {
+			close(release)
+			migrationReadRegularFile = origRead
+		})
+
+		start := time.Now()
+		out, err := EnsureStartupMigration(context.Background(), StartupMigrationOptions{
+			JobsDir:      cfgJobs,
+			WorkspaceDir: cfgWS,
+			ConfigPath:   cfgPath,
+			Timeout:      75 * time.Millisecond,
+			RunPython: func(context.Context, []string) error {
+				t.Fatal("timed-out config read must not invoke Python")
+				return nil
+			},
+		})
+		elapsed := time.Since(start)
+		select {
+		case <-entered:
+		default:
+			t.Fatal("expected config read hook to be entered during discovery")
+		}
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected context.DeadlineExceeded during config read, got out=%+v err=%v", out, err)
+		}
+		if out.RanPython {
+			t.Fatalf("expected RanPython=false on config read timeout, got %+v", out)
+		}
+		if elapsed > 1*time.Second {
+			t.Fatalf("stalled config read timeout took too long: %v", elapsed)
+		}
+	})
 }
 
 func TestEnsureStartupMigrationKillsGrandchildHoldingStderrOnCancelAndGrace(t *testing.T) {
@@ -1207,20 +1323,15 @@ with open(pid_file, "w", encoding="utf-8") as fh:
 	}
 
 	assertPIDDead := func(pid int) {
-		if runtime.GOOS == "windows" {
-			return
-		}
+		t.Helper()
 		deadline := time.Now().Add(3 * time.Second)
 		for time.Now().Before(deadline) {
-			checkCmd := exec.Command(pyExec, "-c",
-				"import os, sys\ntry:\n os.kill(int(sys.argv[1]), 0)\n sys.exit(1)\nexcept ProcessLookupError:\n sys.exit(0)\n",
-				strconv.Itoa(pid))
-			if err := checkCmd.Run(); err == nil {
+			if runner.ProbeDirectChildLiveness(pid) == runner.ChildLivenessExited {
 				return
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
-		t.Fatalf("expected grandchild PID %d to be terminated", pid)
+		t.Fatalf("expected grandchild PID %d to be terminated (liveness=%v)", pid, runner.ProbeDirectChildLiveness(pid))
 	}
 
 	t.Run("cancel_during_drain", func(t *testing.T) {
@@ -1318,14 +1429,14 @@ func TestMigrationMarkerNotCurrentWhenPendingCohortRepairsExistForRoot(t *testin
 	})
 
 	// Root B has no pending cohort repair -> fast-path IS current for B!
-	if !isMigrationMarkerCurrent(markerPath, []string{dirB}) {
-		t.Fatal("expected marker to remain current for root B without pending cohort repairs")
+	if ok, err := isMigrationMarkerCurrent(context.Background(), markerPath, []string{dirB}); err != nil || !ok {
+		t.Fatalf("expected marker to remain current for root B without pending cohort repairs (ok=%v err=%v)", ok, err)
 	}
 	// Root A HAS a pending cohort repair -> fast-path MUST NOT skip A!
-	if isMigrationMarkerCurrent(markerPath, []string{dirA}) {
-		t.Fatal("expected marker NOT to be current for root A while pending_cohort_repairs is non-empty")
+	if ok, err := isMigrationMarkerCurrent(context.Background(), markerPath, []string{dirA}); err != nil || ok {
+		t.Fatalf("expected marker NOT to be current for root A while pending_cohort_repairs is non-empty (ok=%v err=%v)", ok, err)
 	}
-	if isMigrationMarkerCurrent(markerPath, []string{dirA, dirB}) {
-		t.Fatal("expected marker NOT to be current when any requested root has pending_cohort_repairs")
+	if ok, err := isMigrationMarkerCurrent(context.Background(), markerPath, []string{dirA, dirB}); err != nil || ok {
+		t.Fatalf("expected marker NOT to be current when any requested root has pending_cohort_repairs (ok=%v err=%v)", ok, err)
 	}
 }

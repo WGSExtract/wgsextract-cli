@@ -811,7 +811,7 @@ def _cohort_result_bindings(document: dict[str, Any]) -> Iterator[dict[str, Any]
 def _rewrite_cohort_bindings(
     cohort_path: Path,
     document: dict[str, Any],
-    rewritten_by_path: Mapping[Path, tuple[str, str]],
+    rewritten_by_path: Mapping[tuple[str, ...], tuple[str, str]],
     prior_digests: Mapping[str, str],
 ) -> bool:
     """Update ``wgsextract.cohort/1`` SHA-256 bindings only when original hash matched."""
@@ -836,8 +836,9 @@ def _rewrite_cohort_bindings(
         if _is_remote_cohort_path(str(target)):
             continue
 
-        if target in rewritten_by_path:
-            old_sha, new_sha = rewritten_by_path[target]
+        target_key = _path_parts(target)
+        if target_key in rewritten_by_path:
+            old_sha, new_sha = rewritten_by_path[target_key]
             if recorded_sha == old_sha:
                 binding["sha256"] = new_sha
                 changed = True
@@ -1118,7 +1119,7 @@ def _migrate_paths_with_digests(
     prior_digests: Mapping[str, str] = MappingProxyType({}),
     missing_roots: tuple[str, ...] = (),
     on_before_rewrite: Callable[[str, str], None] | None = None,
-) -> tuple[MigrationSummary, dict[str, str], dict[Path, tuple[str, str]]]:
+) -> tuple[MigrationSummary, dict[str, str], dict[tuple[str, ...], tuple[str, str]]]:
     excluded = _resolved_excludes(
         exclude_dirs, reserved_exclude_dirs=reserved_exclude_dirs
     )
@@ -1134,7 +1135,7 @@ def _migrate_paths_with_digests(
                 seen_roots.add(key)
                 existing_roots.append(str(resolved))
 
-    rewritten_by_path: dict[Path, tuple[str, str]] = {}
+    rewritten_by_path: dict[tuple[str, ...], tuple[str, str]] = {}
     rewritten_digests: dict[str, str] = {}
     cohort_docs: list[tuple[Path, dict[str, Any]]] = []
     record_files, protected = _collect_walk_targets(
@@ -1269,7 +1270,7 @@ def _migrate_paths_with_digests(
             skipped_files.append(str(path))
             continue
         if resolved_path is not None:
-            rewritten_by_path[resolved_path] = (old_sha, new_sha)
+            rewritten_by_path[_path_parts(resolved_path)] = (old_sha, new_sha)
         rewritten_digests[old_sha] = new_sha
         rewritten += 1
 
@@ -1306,7 +1307,7 @@ def _write_cohort_updates(
     cohort_docs: Sequence[tuple[Path, dict[str, Any]]],
     *,
     protected: Mapping[Path, Path],
-    rewritten_by_path: Mapping[Path, tuple[str, str]],
+    rewritten_by_path: Mapping[tuple[str, ...], tuple[str, str]],
     prior_digests: Mapping[str, str],
 ) -> tuple[int, int, int, list[str]]:
     """Rewrite cohort manifests whose referenced result SHA-256 digests changed."""
@@ -1356,7 +1357,7 @@ def _repair_cohorts_in_roots(
     exclude_dirs: Sequence[Path],
     reserved_exclude_dirs: Sequence[Path] = (),
     skip_guarded_subdirs: bool = False,
-    rewritten_by_path: Mapping[Path, tuple[str, str]],
+    rewritten_by_path: Mapping[tuple[str, ...], tuple[str, str]],
     prior_digests: Mapping[str, str],
 ) -> MigrationSummary:
     """Rescan cohort files in already-migrated roots when new digests were produced."""

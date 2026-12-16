@@ -1262,6 +1262,9 @@ def _run_migration_locked(
     resolved_other_excludes = _resolved_excludes(
         excludes, reserved_exclude_dirs=other_reserved_excludes
     )
+    resolved_reserved_non_jobs = _resolved_excludes(
+        (), reserved_exclude_dirs=other_reserved_excludes
+    )
     requested_scope: set[str] | None = None
     if not include_ambient_roots:
         requested_scope = set()
@@ -1278,8 +1281,17 @@ def _run_migration_locked(
             r: d for r, d in prior_pending_repairs.items() if r not in requested_scope
         }
     else:
-        pending_in_scope = dict(prior_pending_repairs)
-        pending_out_of_scope = {}
+        pending_in_scope = {
+            r: d
+            for r, d in prior_pending_repairs.items()
+            if not _is_excluded(Path(r), resolved_other_excludes)
+        }
+        pending_out_of_scope = {
+            r: d
+            for r, d in prior_pending_repairs.items()
+            if _is_excluded(Path(r), resolved_other_excludes)
+            and not _is_excluded(Path(r), resolved_reserved_non_jobs)
+        }
 
     for pending_digests in pending_in_scope.values():
         prior_digests.update(pending_digests)
@@ -1346,7 +1358,7 @@ def _run_migration_locked(
         _append_digest_journal(journal, old_sha, new_sha)
 
     other_digests: dict[str, str] = {}
-    rewritten_by_path: dict[Path, tuple[str, str]] = {}
+    rewritten_by_path: dict[tuple[str, ...], tuple[str, str]] = {}
     if targets or (not passes and not journal_digests and not pending_in_scope):
         other_summary, other_digests, rewritten_by_path = _migrate_paths_with_digests(
             targets,
@@ -1385,11 +1397,13 @@ def _run_migration_locked(
     if pending_in_scope:
         rescan_set.update(pending_in_scope)
 
-    cohort_rescan_roots = [
-        Path(root_str)
+    cohort_rescan_root_strs = [
+        root_str
         for root_str in sorted(rescan_set)
         if root_str not in just_scanned
+        and not _is_excluded(Path(root_str), resolved_other_excludes)
     ]
+    cohort_rescan_roots = [Path(root_str) for root_str in cohort_rescan_root_strs]
     if cohort_rescan_roots:
         passes.append(
             _repair_cohorts_in_roots(
@@ -1403,12 +1417,17 @@ def _run_migration_locked(
             )
         )
 
-    if new_digests and requested_scope is not None and already_migrated:
+    rescanned_roots = set(cohort_rescan_root_strs)
+    if new_digests and already_migrated:
         for root_str in sorted(already_migrated):
-            if root_str in requested_scope or root_str in just_scanned:
+            if root_str in just_scanned or root_str in rescanned_roots:
                 continue
             root_path = Path(root_str)
-            if _is_excluded(root_path, resolved_other_excludes):
+            # Only omit reserved jobs stores and state manifest files; keep
+            # previously migrated roots even if the active config temporarily
+            # excludes them (e.g. via temp_directory or reference_library) so
+            # switching back repairs their cohort digests without walking them now.
+            if _is_excluded(root_path, resolved_reserved_non_jobs):
                 continue
             if root_path.name in {"last-run.json", "last-failed-run.json"}:
                 continue
