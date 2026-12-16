@@ -1447,6 +1447,7 @@
 "next.data.field.threads" = "Threads de CPU"  # i18n-source-hash:56bf097a
 "next.data.field.to" = "Formato de destino"  # i18n-source-hash:bf5837f7
 "next.data.field.tool" = "Nome da ferramenta"  # i18n-source-hash:76237a51
+"next.data.field.touch" = "Atualizar data do índice"  # i18n-source-hash:1aabb4d8
 "next.data.field.trait" = "Característica curada"  # i18n-source-hash:fe483d59
 "next.data.field.tree-file" = "Arquivo de árvore"  # i18n-source-hash:1c6f23d5
 "next.data.field.tree-file-help" = "Uma árvore no formato Yleaf a usar no lugar da árvore escolhida, com seus marcadores no arquivo de posições. As verificações do tronco (QC1) são ignoradas."  # i18n-source-hash:f1a44eb9
@@ -1463,6 +1464,7 @@
 "next.data.field.vep-ploidy-help" = "Usado ao chamar variantes de um BAM ou CRAM. Builds desconhecidos e o T2T precisam disto ou de um arquivo de ploidia."  # i18n-source-hash:68c741c9
 "next.data.field.vep-version" = "Versão do Ensembl"  # i18n-source-hash:40467842
 "next.data.field.verification-job-id" = "Tarefa de verificação"  # i18n-source-hash:05600e9f
+"next.data.field.verify" = "Verificar índice existente"  # i18n-source-hash:6166280e
 "next.data.field.verify-md5" = "Verificar somas MD5 dos contigs"  # i18n-source-hash:c813ce1c
 "next.data.field.verify-resource" = "Recurso a verificar"  # i18n-source-hash:0dbb0cdb
 "next.data.field.wes" = "Restringir ao exoma (WES)"  # i18n-source-hash:ef472232
@@ -3870,7 +3872,14 @@
 "next.library.repair.runUncertain" = "Não foi possível confirmar o início do trabalho de reparo."  # i18n-source-hash:9d16ee6c
 "next.library.repair.sortQueued" = "Ordenação e indexação colocadas na fila."  # i18n-source-hash:7529e15e
 "next.library.repair.sortVcf" = "%{name} e seu índice (.tbi ou .csi) ao lado do original"  # i18n-source-hash:bd683798
+"next.library.repair.staleIndexHint" = "Copiar ou mover arquivos pode alterar as datas mesmo quando o índice ainda corresponde. Verificar testa o índice existente em ~1 segundo antes de reconstruir."  # i18n-source-hash:b424999d
 "next.library.repair.variant" = "Índice de variação (.tbi ou.csi)"  # i18n-source-hash:3c5c4b4d
+"next.library.repair.verifyCancelled" = "A verificação do índice foi cancelada."  # i18n-source-hash:ac15329b
+"next.library.repair.verifyFailed" = "Não foi possível validar o índice existente. Reconstrua o índice para substituí-lo."  # i18n-source-hash:d62ab450
+"next.library.repair.verifyQueued" = "Verificando índice…"  # i18n-source-hash:429d517b
+"next.library.repair.verifyReadonly" = "O índice parece válido, mas sua data não pôde ser atualizada."  # i18n-source-hash:dab13435
+"next.library.repair.verifyRun" = "Verificar índice"  # i18n-source-hash:946ce936
+"next.library.repair.verifyValid" = "Índice verificado. Atualizando biblioteca…"  # i18n-source-hash:2efbb49f
 "next.library.sex.declared" = "declarado"  # i18n-source-hash:0baff051
 "next.library.sex.declaredFemale" = "O sexo da amostra está registrado como feminino (declarado)"  # i18n-source-hash:f2b92ed7
 "next.library.sex.disagreement" = "os arquivos discordam sobre o sexo amostra"  # i18n-source-hash:a93f1fd6

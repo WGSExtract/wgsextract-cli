@@ -4,7 +4,14 @@ import { analyses, analysisPeople } from "../src/batch/analyses.ts";
 import { JobRequestError } from "../src/jobs/api.ts";
 import type { GenomeFile, Person } from "../src/library.ts";
 import { calcLaunchKey, classifyCalcPreflight, onlineOnlyFromPlan } from "../src/routes/library/person-calc.ts";
-import { fixReviewRepairs, indexRepair, showReviewAddIndex } from "../src/routes/library/repair-plan.ts";
+import {
+  fixReviewRepairs,
+  indexRepair,
+  resolveLiveFixes,
+  showReviewAddIndex,
+  staleIndexRebuildRepair,
+  verifyIndexRepair,
+} from "../src/routes/library/repair-plan.ts";
 import { dependencyLocation, dependencyTarget } from "../src/settings/dependency-route.ts";
 import { ApiError, type Estimate } from "../src/tools/api.ts";
 import {
@@ -15,10 +22,13 @@ import {
   inlineRepairQueuedMessage,
   isInPlaceRepair,
   isOnlineOnlyRefusal,
+  isVerifyIndexRepair,
   rememberActiveRepair,
   repairKey,
   reserveActiveRepair,
   submitRepairOnce,
+  verifyRepairFor,
+  verifyRepairOutcome,
   waitForRepairJob,
 } from "../src/tools/inline-repair.ts";
 import { downloadTarget } from "../src/tools/public-data.ts";
@@ -615,4 +625,179 @@ test("waitForRepairJob reports queued and running statuses via onStatus before r
   });
   assert.equal(outcome, "succeeded");
   assert.deepEqual(statuses, ["queued", "running", "succeeded"]);
+});
+
+test("verifyIndexRepair offers fast verification only for stale indexes across BAM, CRAM, VCF, gVCF, and BCF", async () => {
+  const staleVcf = makeFile({
+    tag: "VCF",
+    location: "/fixture/sample.vcf.gz",
+    readiness: { index: "stale" },
+  });
+  const vcfVerify = verifyIndexRepair(staleVcf);
+  assert.deepEqual(vcfVerify, {
+    op: "vcf/index",
+    path: "/fixture/sample.vcf.gz",
+    params: { input: "/fixture/sample.vcf.gz", verify: true },
+  });
+  assert.deepEqual(staleIndexRebuildRepair(staleVcf), {
+    op: "vcf/index",
+    path: "/fixture/sample.vcf.gz",
+    params: { input: "/fixture/sample.vcf.gz" },
+  });
+  assert.equal(isVerifyIndexRepair(vcfVerify), true);
+  assert.equal(inlineRepairLabel(vcfVerify), "Verify index");
+  assert.equal(inlineRepairQueuedMessage(vcfVerify), "Verifying index…");
+  assert.equal(canInlineRepair(vcfVerify), true);
+  assert.equal(isInPlaceRepair(vcfVerify), true);
+
+  const staleCram = makeFile({
+    tag: "CRAM",
+    name: "sample.cram",
+    location: "/fixture/sample.cram",
+    readiness: { index: "stale", coordinate_sorted: true },
+  });
+  assert.deepEqual(verifyIndexRepair(staleCram), {
+    op: "reads/index",
+    path: "/fixture/sample.cram",
+    params: { input: "/fixture/sample.cram", verify: true },
+  });
+
+  // Never offer Verify index when index is missing, unsorted, blocked, or corrupt.
+  const missingVcf = makeFile({
+    tag: "VCF",
+    location: "/fixture/missing.vcf.gz",
+    readiness: { index: "missing" },
+  });
+  assert.equal(verifyIndexRepair(missingVcf), undefined);
+  assert.equal(staleIndexRebuildRepair(missingVcf), undefined);
+
+  const unsortedStaleBam = makeFile({
+    tag: "BAM",
+    name: "unsorted.bam",
+    location: "/fixture/unsorted.bam",
+    readiness: { index: "stale", coordinate_sorted: false },
+  });
+  assert.equal(verifyIndexRepair(unsortedStaleBam), undefined);
+
+  const blockedStaleVcf = makeFile({
+    tag: "VCF",
+    location: "/fixture/blocked.vcf.gz",
+    readiness: { index: "stale", index_blocker: "Folder is read-only." },
+  });
+  assert.equal(verifyIndexRepair(blockedStaleVcf), undefined);
+
+  // verifyRepairFor builds a verify variant only for index_stale diagnostics.
+  const rebuildHint = { op: "reads/index" as const, path: "/fixture/a.bam", params: { input: "/fixture/a.bam" } };
+  assert.deepEqual(verifyRepairFor(rebuildHint, "index_stale"), {
+    op: "reads/index",
+    path: "/fixture/a.bam",
+    params: { input: "/fixture/a.bam", verify: true },
+  });
+  assert.equal(verifyRepairFor(rebuildHint, "index_missing"), undefined);
+  assert.equal(verifyRepairFor(rebuildHint, "index_mismatch"), undefined);
+
+  // waitForRepairJob surfaces terminal job error through onTerminal.
+  let terminalError = "";
+  const controller = new AbortController();
+  const failApi = {
+    get: (id: string) =>
+      Promise.resolve({
+        id,
+        op: "vcf/index",
+        status: "failed",
+        error: { message: "Index verification failed for sample.vcf.gz: corrupt TBI." },
+        created: "2026-12-15T10:00:00Z",
+      }),
+  };
+  const failedOutcome = await waitForRepairJob("verify-fail-1", controller.signal, failApi as never, 5, {
+    onTerminal: (job) => {
+      terminalError = job.error?.message ?? "";
+    },
+  });
+  assert.equal(failedOutcome, "failed");
+  assert.equal(terminalError, "Index verification failed for sample.vcf.gz: corrupt TBI.");
+
+  // verifyRepairOutcome distinguishes refreshed vs valid-but-not-refreshed (read-only/clamped).
+  assert.deepEqual(
+    verifyRepairOutcome({
+      id: "verify-ok-1",
+      op: "reads/index",
+      status: "succeeded",
+      created: "2026-12-15T10:00:00Z",
+      result: { metrics: { index_valid: true, timestamp_refreshed: true } },
+    }),
+    { refreshed: true }
+  );
+  assert.deepEqual(
+    verifyRepairOutcome({
+      id: "verify-ro-1",
+      op: "reads/index",
+      status: "succeeded",
+      created: "2026-12-15T10:00:00Z",
+      result: {
+        metrics: {
+          index_valid: true,
+          timestamp_refreshed: false,
+          reason: "Index is valid, but its timestamp could not be updated (read-only filesystem or permission denied).",
+        },
+      },
+    }),
+    {
+      refreshed: false,
+      note: "Index is valid, but its timestamp could not be updated (read-only filesystem or permission denied).",
+    }
+  );
+  assert.deepEqual(
+    verifyRepairOutcome({
+      id: "verify-ro-2",
+      op: "reads/index",
+      status: "succeeded",
+      created: "2026-12-15T10:00:00Z",
+      result: { metrics: { index_valid: true, timestamp_refreshed: false } },
+    }),
+    {
+      refreshed: false,
+      note: "Index looks valid, but its timestamp could not be updated.",
+    }
+  );
+  // Absent timestamp_refreshed must be treated as unknown, never as confirmed refresh.
+  assert.deepEqual(
+    verifyRepairOutcome({
+      id: "verify-unknown-1",
+      op: "reads/index",
+      status: "succeeded",
+      created: "2026-12-15T10:00:00Z",
+    }),
+    { refreshed: "unknown" }
+  );
+
+  // resolveLiveFixes reflects missing -> ready even when main-file generation is unchanged,
+  // while preserving only explicitly tagged syntheticMissing viewer overrides.
+  const missingFile = makeFile({
+    id: "f-missing",
+    generation: "gen-1",
+    status: "needs_fix",
+    readiness: { index: "missing" },
+  });
+  const refreshedReady = makeFile({
+    id: "f-missing",
+    generation: "gen-1",
+    status: "ready",
+    readiness: { index: "present" },
+  });
+  const ordinary = resolveLiveFixes([{ file: missingFile }], [refreshedReady]);
+  assert.equal(ordinary?.[0]?.status, "ready");
+  assert.equal(ordinary?.[0]?.readiness?.index, "present");
+
+  const viewerSynthetic = resolveLiveFixes([{ file: missingFile, syntheticMissing: true }], [refreshedReady]);
+  assert.equal(viewerSynthetic?.[0]?.readiness?.index, "missing");
+
+  const refreshedNewGen = makeFile({
+    id: "f-missing",
+    generation: "gen-2",
+    status: "ready",
+    readiness: { index: "present" },
+  });
+  const viewerAfterGenChange = resolveLiveFixes([{ file: missingFile, syntheticMissing: true }], [refreshedNewGen]);
+  assert.equal(viewerAfterGenChange?.[0]?.readiness?.index, "present");
 });

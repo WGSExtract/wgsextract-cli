@@ -253,9 +253,32 @@ class ReadsSortParams(_ConvertParams):
 
 @dataclass(frozen=True, kw_only=True)
 class ReadsIndexParams(_InputParams):
-    """Index the input in place (``.bai`` or ``.crai``)."""
+    """Index the input in place (``.bai`` or ``.crai``), or verify an existing
+    companion index without rebuilding it."""
 
     COMMAND = "reads index"
+
+    verify: bool = param(
+        False,
+        help="Verify the existing companion index instead of rebuilding it.",
+        action="store_true",
+    )
+    touch: bool = param(
+        True,
+        help="With --verify, refresh a valid index's modification time when "
+        "older than the file (use --no-touch to check read-only).",
+        action="boolean_optional",
+    )
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not self.verify and not self.touch:
+            raise UsageError("--no-touch can only be used together with --verify.")
+
+    def write_folders(self) -> Iterator[Path]:
+        if self.verify and not self.touch:
+            return
+        yield self.input.expanduser().parent
 
 
 @dataclass(frozen=True, kw_only=True)

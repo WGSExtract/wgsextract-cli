@@ -635,7 +635,9 @@ class PathGuard(FolderScope):
                         f"{item.name!r}: a server request can't read a file "
                         "with an @FILE operand.",
                     )
-        if params.COMMAND in {"vcf index", "reads index"}:
+        if params.COMMAND in {"vcf index", "reads index"} and not (
+            getattr(params, "verify", False) and getattr(params, "touch", True) is False
+        ):
             field_name, chosen = (
                 ("vcf_input", getattr(params, "vcf_input", None))
                 if getattr(params, "vcf_input", None) is not None

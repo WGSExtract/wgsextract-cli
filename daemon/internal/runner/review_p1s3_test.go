@@ -332,6 +332,7 @@ func TestFindExistingOutputAndActionWithForce(t *testing.T) {
 	}
 }
 
+<<<<<<< HEAD
 func TestFindExistingOutputSeparatesQuickAndExactCoverage(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -418,5 +419,14 @@ func TestFindExistingOutputSeparatesQuickAndExactCoverage(t *testing.T) {
 	}
 	if resExact.Kind != "none" {
 		t.Fatalf("expected exact action NOT to reuse sampled quick manifest, got %+v", resExact)
+	}
+}
+
+func TestVcfIndexExcludedFromExistingOutputReuse(t *testing.T) {
+	if _, ok := excludedFullCommands["vcf index"]; !ok {
+		t.Fatal("expected vcf index to be excluded from Classic existing-output reuse")
+	}
+	if _, ok := excludedFullCommands["reads index"]; !ok {
+		t.Fatal("expected reads index to remain excluded from Classic existing-output reuse")
 	}
 }

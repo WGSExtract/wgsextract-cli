@@ -1,9 +1,9 @@
-import { JobRequestError, type JobsApi, type OnlineOnlyApproval } from "../jobs/api.ts";
+import { JobRequestError, type Job, type JobsApi, type OnlineOnlyApproval } from "../jobs/api.ts";
 import type { SubmissionOrigin } from "../jobs/origin.ts";
 import { formatList, message } from "../locale.ts";
 import type { RepairHint } from "../repair.ts";
 import { text } from "../strings.ts";
-import { ApiError, lookupJob, start, type Estimate } from "./api.ts";
+import { ApiError, lookupJob, start, type Estimate, type ToolJob } from "./api.ts";
 import { isTerminalDownloadStatus } from "./public-data.ts";
 
 const INLINE_REPAIR_OPS = new Set<RepairHint["op"]>([
@@ -152,7 +152,18 @@ export function submitRepairOnce(
   return promise;
 }
 
+export function isVerifyIndexRepair(repair: RepairHint): boolean {
+  return (repair.op === "reads/index" || repair.op === "vcf/index") && repair.params.verify === true;
+}
+
+export function verifyRepairFor(repair: RepairHint, code?: string): RepairHint | undefined {
+  if (code !== "index_stale" || isVerifyIndexRepair(repair)) return undefined;
+  if (repair.op !== "reads/index" && repair.op !== "vcf/index") return undefined;
+  return { ...repair, params: { ...repair.params, verify: true } };
+}
+
 export function inlineRepairQueuedMessage(repair: RepairHint): string {
+  if (isVerifyIndexRepair(repair)) return message("next.library.repair.verifyQueued");
   if (repair.op === "reads/index" || repair.op === "vcf/index") return text.indexSubmitted;
   if (repair.op === "vcf/sort") return message("next.library.repair.sortQueued");
   if (repair.op === "vcf/compress") return message("next.library.repair.copyQueued");
@@ -160,6 +171,7 @@ export function inlineRepairQueuedMessage(repair: RepairHint): string {
 }
 
 export function inlineRepairLabel(repair: RepairHint, code?: string): string {
+  if (isVerifyIndexRepair(repair)) return message("next.library.repair.verifyRun");
   if (repair.op === "reads/index" || repair.op === "vcf/index") {
     if (code === "index_stale" || code === "index_mismatch") return message("next.library.repair.rebuildRun");
     return repair.op === "vcf/index"
@@ -217,6 +229,35 @@ function pauseOrFocus(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+export interface VerifyRepairOutcome {
+  refreshed: true | false | "unknown";
+  note?: string;
+}
+
+export function verifyRepairOutcome(job: Job | ToolJob | undefined): VerifyRepairOutcome {
+  const metrics = job?.result && "metrics" in job.result ? job.result.metrics : undefined;
+  if (metrics && typeof metrics === "object" && "timestamp_refreshed" in metrics) {
+    if (metrics.timestamp_refreshed === true) return { refreshed: true };
+    if (metrics.timestamp_refreshed === false) {
+      const reason = "reason" in metrics && typeof metrics.reason === "string" ? metrics.reason.trim() : "";
+      return {
+        refreshed: false,
+        note: reason || message("next.library.repair.verifyReadonly"),
+      };
+    }
+  }
+  return { refreshed: "unknown" };
+}
+
+export function repairJobError(job: Job | ToolJob): string | undefined {
+  const err =
+    job.error ?? ("error" in (job.result ?? {}) ? (job.result as { error?: { message?: string } }).error : undefined);
+  if (typeof err?.message === "string" && err.message.trim()) return err.message.trim();
+  const metrics = job.result && "metrics" in job.result ? job.result.metrics : undefined;
+  const reason = metrics && typeof metrics === "object" && "reason" in metrics ? metrics.reason : undefined;
+  return typeof reason === "string" && reason.trim() ? reason.trim() : undefined;
+}
+
 export async function waitForRepairJob(
   id: string,
   signal: AbortSignal,
@@ -225,6 +266,7 @@ export async function waitForRepairJob(
   options?: {
     retryMs?: number;
     onStatus?: (status: string) => void;
+    onTerminal?: (job: Job | ToolJob) => void;
     onTransientError?: () => void;
     onRecovered?: () => void;
   }
@@ -241,6 +283,7 @@ export async function waitForRepairJob(
       }
       options?.onStatus?.(job.status);
       if (isTerminalDownloadStatus(job.status)) {
+        options?.onTerminal?.(job);
         return job.status === "succeeded" ? "succeeded" : job.status === "cancelled" ? "cancelled" : "failed";
       }
       await pause(pollMs, signal);

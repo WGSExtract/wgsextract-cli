@@ -19,7 +19,13 @@
   import LibraryPage from "./routes/library/LibraryPage.svelte";
   import PersonPage from "./routes/library/PersonPage.svelte";
   import { personHref } from "./routes/library/model.ts";
-  import { repairKey, repairPlan, type QuickFix } from "./routes/library/repair-plan.ts";
+  import {
+    repairKey,
+    repairPlan,
+    resolveLiveFixes,
+    type QuickFix,
+    type ReviewFixEntry,
+  } from "./routes/library/repair-plan.ts";
   import Shell from "./components/Shell.svelte";
   import StateEmpty from "./components/StateEmpty.svelte";
   import StateLoading from "./components/StateLoading.svelte";
@@ -123,7 +129,7 @@
   let loadId = 0;
   let libraryReadStartedAt: number | undefined;
   let editor = $state<{ action: LibraryAction; version: string }>();
-  let fixes = $state<GenomeFile[]>();
+  let fixes = $state<ReviewFixEntry[]>();
   let feedback = $state("");
   let undo = $state<{ fileId: string; version: string }>();
   let undoBusy = $state(false);
@@ -176,6 +182,7 @@
   const canEdit = $derived.by(() => !remote && libraryEdits && loadState === "ready" && Boolean(version));
   const adding = $derived(!remote && libraryEdits && parsed.isAdding);
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
+  const liveFixes = $derived(resolveLiveFixes(fixes, files));
   const jobsApi = createJobsApi(demo, desktopToken, () => {
     if (remoteSession) remoteSignOut?.signOut(true);
   });
@@ -343,8 +350,11 @@
     });
   });
 
-  function review(files: GenomeFile[]) {
-    fixes = files;
+  function review(selected: GenomeFile[], options?: { syntheticMissing?: true }) {
+    fixes = selected.map((file) => ({
+      file,
+      ...(options?.syntheticMissing ? { syntheticMissing: true } : {}),
+    }));
   }
 
   const openViewer: OpenViewer = (entry, opener) => {
@@ -369,7 +379,7 @@
 
   async function repairViewerIndex(file: GenomeFile) {
     await returnFromViewer();
-    review([{ ...file, readiness: { ...file.readiness, index: "missing" } }]);
+    review([{ ...file, readiness: { ...file.readiness, index: "missing" } }], { syntheticMissing: true });
   }
 
   function watchLibraryJob(id: string) {
@@ -1041,6 +1051,7 @@
               jobs={jobs.jobs}
               api={installed ? jobsApi : undefined}
               onSubmitted={watchLibraryJob}
+              refreshLibrary={canEdit ? () => void load(false) : undefined}
               {rail}
               jobProgress={jobs.progress}
               {progress}
@@ -1072,9 +1083,10 @@
         {/if}
       {/if}
     </div>
-    {#if fixes}<FixReview
-        files={fixes}
+    {#if liveFixes}<FixReview
+        files={liveFixes}
         canEdit={installed && canEdit}
+        api={installed ? jobsApi : undefined}
         close={() => (fixes = undefined)}
         submitted={watchLibraryJob}
         unlist={canEdit ? unlist : undefined}
