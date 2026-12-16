@@ -1,5 +1,15 @@
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  accessSync,
+  chmodSync,
+  constants as fsConstants,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -23,12 +33,225 @@ export function readRequiredGoVersion(goModPath = daemonGoModPath) {
   return match ? match[1] : null;
 }
 
-export function missingGoErrorMessage(goModPath = daemonGoModPath, reason = "Could not find 'go' on PATH") {
+export function parseGoVersionTuple(text) {
+  const match = /^(?:go)?(\d+)\.(\d+)(?:\.(\d+))?/.exec(String(text ?? "").trim());
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3] ?? 0)];
+}
+
+export function parseGoVersionOutput(output) {
+  const match = /\bgo((\d+)\.(\d+)(?:\.(\d+))?)/.exec(String(output ?? ""));
+  if (!match) return null;
+  return {
+    version: match[1],
+    tuple: [Number(match[2]), Number(match[3]), Number(match[4] ?? 0)],
+  };
+}
+
+function compareVersionTuples(left, right) {
+  for (let i = 0; i < 3; i += 1) {
+    if (left[i] !== right[i]) return left[i] - right[i];
+  }
+  return 0;
+}
+
+function findEnvKey(env, targetLower) {
+  return Object.keys(env).find((key) => key.toLowerCase() === targetLower);
+}
+
+function isUsableGoFile(filePath, platform = os.platform()) {
+  try {
+    if (!statSync(filePath).isFile()) return false;
+    if (platform !== "win32") {
+      accessSync(filePath, fsConstants.X_OK);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function findGoOnPath(env = process.env, platform = os.platform()) {
+  const pathKey = findEnvKey(env, "path");
+  const rawPath = pathKey ? env[pathKey] : "";
+  if (!rawPath) return null;
+  const delimiter = platform === "win32" ? ";" : ":";
+  const entries = rawPath
+    .split(delimiter)
+    .map((entry) => entry.trim().replace(/^"(.*)"$/, "$1"))
+    .filter(Boolean);
+  let names = ["go"];
+  if (platform === "win32") {
+    const pathExtKey = findEnvKey(env, "pathext");
+    const rawExt = (pathExtKey ? env[pathExtKey] : "") || ".EXE;.CMD;.BAT;.COM";
+    const exts = rawExt
+      .split(";")
+      .map((ext) => ext.trim().toLowerCase())
+      .filter(Boolean);
+    names = [...new Set(["go.exe", ...exts.map((ext) => `go${ext}`)])];
+  }
+  for (const dir of entries) {
+    for (const name of names) {
+      const candidate = path.join(dir, name);
+      if (isUsableGoFile(candidate, platform)) {
+        return candidate;
+      }
+    }
+  }
+  return null;
+}
+
+export function pixiDevGoCandidates(root = repoRoot, platform = os.platform()) {
+  const pixiEnv = path.join(root, ".pixi", "envs", "dev");
+  if (platform === "win32") {
+    return [
+      path.join(pixiEnv, "Library", "bin", "go.exe"),
+      path.join(pixiEnv, "bin", "go.exe"),
+      path.join(pixiEnv, "go", "bin", "go.exe"),
+    ];
+  }
+  return [path.join(pixiEnv, "bin", "go")];
+}
+
+function findPixiDevGo({ repoRoot: root = repoRoot, pixiGoPath = undefined, platform = os.platform() } = {}) {
+  if (pixiGoPath === null) return null;
+  let candidates;
+  if (typeof pixiGoPath === "string") {
+    candidates = [pixiGoPath];
+  } else if (Array.isArray(pixiGoPath)) {
+    candidates = pixiGoPath;
+  } else {
+    candidates = pixiDevGoCandidates(root, platform);
+  }
+  return candidates.find((candidate) => isUsableGoFile(candidate, platform)) ?? null;
+}
+
+function envWithoutGoroot(env) {
+  const copy = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toLowerCase() !== "goroot") {
+      copy[key] = value;
+    }
+  }
+  return copy;
+}
+
+function envForPixiGo(env, pixiGoBinary, platform = os.platform()) {
+  const nextEnv = envWithoutGoroot(env);
+  const binDir = path.dirname(pixiGoBinary);
+  const pathKey = findEnvKey(nextEnv, "path") ?? "PATH";
+  const delimiter = platform === "win32" ? ";" : ":";
+  const existing = nextEnv[pathKey];
+  nextEnv[pathKey] = existing ? `${binDir}${delimiter}${existing}` : binDir;
+  return nextEnv;
+}
+
+function probeGoVersion(goBinary, env, { clearGoroot = false } = {}) {
+  const probeEnv = clearGoroot ? envWithoutGoroot(env) : env;
+  const result = spawnSync(goBinary, ["version"], {
+    env: probeEnv,
+    encoding: "utf8",
+    timeout: 15_000,
+    windowsHide: true,
+  });
+  if (result.error || result.status !== 0) {
+    return null;
+  }
+  return parseGoVersionOutput(result.stdout);
+}
+
+function isSameFile(left, right) {
+  try {
+    return realpathSync(left) === realpathSync(right);
+  } catch {
+    return path.resolve(left) === path.resolve(right);
+  }
+}
+
+/**
+ * Resolve a usable `go` executable: checks `env.PATH` first and automatically
+ * falls back to `<repoRoot>/.pixi/envs/dev` when Go is missing from `PATH` or
+ * older than `daemon/go.mod`. When using Pixi's Go, removes any inherited
+ * `GOROOT` and prepends the Pixi dev bin directory to `PATH`.
+ */
+export function resolveGoExecutable(
+  env = process.env,
+  {
+    platform = os.platform(),
+    repoRoot: root = repoRoot,
+    pixiGoPath = undefined,
+    goModPath = daemonGoModPath,
+  } = {},
+) {
+  const requiredVersion = readRequiredGoVersion(goModPath);
+  const requiredTuple = requiredVersion ? parseGoVersionTuple(requiredVersion) : null;
+  const pathGo = findGoOnPath(env, platform);
+  const pixiGo = findPixiDevGo({ repoRoot: root, pixiGoPath, platform });
+
+  if (pathGo) {
+    const pathInfo = requiredTuple ? probeGoVersion(pathGo, env) : null;
+    const pathTooOld = Boolean(
+      requiredTuple && pathInfo && compareVersionTuples(pathInfo.tuple, requiredTuple) < 0,
+    );
+    if (!pathTooOld) {
+      return {
+        command: pathGo,
+        source: "path",
+        env,
+        version: pathInfo?.version ?? null,
+        tooOld: false,
+      };
+    }
+    if (pixiGo && !isSameFile(pathGo, pixiGo)) {
+      const pixiEnv = envForPixiGo(env, pixiGo, platform);
+      const pixiInfo = probeGoVersion(pixiGo, env, { clearGoroot: true });
+      if (pixiInfo && compareVersionTuples(pixiInfo.tuple, requiredTuple) >= 0) {
+        return {
+          command: pixiGo,
+          source: "pixi-dev",
+          env: pixiEnv,
+          version: pixiInfo.version,
+          tooOld: false,
+        };
+      }
+    }
+    return {
+      command: pathGo,
+      source: "path",
+      env,
+      version: pathInfo.version,
+      tooOld: true,
+    };
+  }
+
+  if (pixiGo) {
+    const pixiEnv = envForPixiGo(env, pixiGo, platform);
+    const pixiInfo = requiredTuple ? probeGoVersion(pixiGo, env, { clearGoroot: true }) : null;
+    const pixiTooOld = Boolean(
+      requiredTuple && pixiInfo && compareVersionTuples(pixiInfo.tuple, requiredTuple) < 0,
+    );
+    return {
+      command: pixiGo,
+      source: "pixi-dev",
+      env: pixiEnv,
+      version: pixiInfo?.version ?? null,
+      tooOld: pixiTooOld,
+    };
+  }
+
+  return null;
+}
+
+export function missingGoErrorMessage(
+  goModPath = daemonGoModPath,
+  reason = "Could not find 'go' on PATH or in .pixi/envs/dev",
+) {
   const version = readRequiredGoVersion(goModPath);
   const requirement = version ? `Go ${version} or newer` : "Go";
   return (
     `${reason} to build wgsextractd (${requirement} is required). `
-    + "Install the Pixi dev environment (`pixi install -e dev`) and run via `pixi run -e dev ...`, "
+    + "Install the Pixi dev environment (`pixi install -e dev`), which is detected automatically "
+    + "(or run via `pixi run -e dev ...`), "
     + "or install Go from https://go.dev/dl/ (or set WGSEXTRACTD_BIN to a prebuilt binary)."
   );
 }
@@ -53,22 +276,44 @@ export function buildWgsextractd(
     arch = os.arch(),
     release = false,
     env = process.env,
-    goCommand = "go",
+    goCommand = undefined,
     goModPath = daemonGoModPath,
+    repoRoot: root = repoRoot,
+    pixiGoPath = undefined,
+    hostPlatform = os.platform(),
   } = {},
 ) {
   const { goos, goarch } = goPlatformArch(platform, arch);
+  let command = goCommand;
+  let buildEnv = env;
+  if (!command) {
+    const resolved = resolveGoExecutable(env, {
+      platform: hostPlatform,
+      repoRoot: root,
+      pixiGoPath,
+      goModPath,
+    });
+    if (!resolved) {
+      throw new Error(missingGoErrorMessage(goModPath));
+    }
+    if (resolved.tooOld) {
+      const found = resolved.version ? `Go ${resolved.version}` : "The discovered Go";
+      throw new Error(missingGoErrorMessage(goModPath, `${found} (${resolved.command}) is too old`));
+    }
+    command = resolved.command;
+    buildEnv = resolved.env;
+  }
   mkdirSync(path.dirname(outputPath), { recursive: true });
   const args = ["build"];
   if (release) {
     args.push("-trimpath", "-ldflags=-s -w");
   }
   args.push("-o", outputPath, "./cmd/wgsextractd");
-  const result = spawnSync(goCommand, args, {
+  const result = spawnSync(command, args, {
     cwd: daemonSourceDir,
     stdio: "inherit",
     env: {
-      ...env,
+      ...buildEnv,
       CGO_ENABLED: "0",
       GOOS: goos,
       GOARCH: goarch,
@@ -76,7 +321,7 @@ export function buildWgsextractd(
   });
   if (result.error) {
     const reason = result.error.code === "ENOENT"
-      ? "Could not find 'go' on PATH"
+      ? "Could not find 'go' on PATH or in .pixi/envs/dev"
       : `Could not launch 'go' (${result.error.message})`;
     throw new Error(missingGoErrorMessage(goModPath, reason));
   }

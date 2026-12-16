@@ -595,6 +595,92 @@ def smoke(command: list[str] | None = None) -> None:
                     )
 
 
+DAEMON_GO_MOD = REPO_ROOT / "daemon" / "go.mod"
+
+
+def read_required_go_version(
+    go_mod_path: Path = DAEMON_GO_MOD,
+) -> tuple[str, tuple[int, int, int]] | None:
+    """Return (raw_version, (major, minor, patch)) declared in daemon/go.mod."""
+    try:
+        content = go_mod_path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    match = re.search(r"^go\s+((\d+)\.(\d+)(?:\.(\d+))?)", content, re.MULTILINE)
+    if not match:
+        return None
+    return (
+        match.group(1),
+        (int(match.group(2)), int(match.group(3)), int(match.group(4) or 0)),
+    )
+
+
+def parse_go_version(output: str) -> tuple[str, tuple[int, int, int]] | None:
+    """Parse `go version` output into (raw_version, (major, minor, patch))."""
+    match = re.search(r"\bgo((\d+)\.(\d+)(?:\.(\d+))?)", output)
+    if not match:
+        return None
+    return (
+        match.group(1),
+        (int(match.group(2)), int(match.group(3)), int(match.group(4) or 0)),
+    )
+
+
+def pixi_dev_go_path(
+    repo_root: Path = REPO_ROOT,
+    platform_name: str | None = None,
+) -> Path | None:
+    """Return the repo-local Pixi dev Go executable if installed."""
+    plat = sys.platform if platform_name is None else platform_name
+    pixi_env = repo_root / ".pixi" / "envs" / "dev"
+    candidates = (
+        (
+            pixi_env / "Library" / "bin" / "go.exe",
+            pixi_env / "bin" / "go.exe",
+            pixi_env / "go" / "bin" / "go.exe",
+        )
+        if plat == "win32"
+        else (pixi_env / "bin" / "go",)
+    )
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def probe_go_version(
+    executable: str,
+    *,
+    clear_goroot: bool = False,
+) -> tuple[str, tuple[int, int, int], str] | None:
+    """Run `<executable> version` and parse its Go version tuple."""
+    env: dict[str, str] | None = None
+    if clear_goroot:
+        env = {
+            key: value for key, value in os.environ.items() if key.lower() != "goroot"
+        }
+    try:
+        result = subprocess.run(
+            [executable, "version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=15,
+            env=env,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    output = result.stdout.strip()
+    parsed = parse_go_version(output)
+    if parsed is None:
+        return None
+    return parsed[0], parsed[1], output
+
+
 def prebuilt_daemon_path() -> Path | None:
     configured = os.environ.get("WGSEXTRACTD_BIN", "").strip()
     if configured:
@@ -610,17 +696,67 @@ def prebuilt_daemon_path() -> Path | None:
     return None
 
 
-def ensure_daemon_runtime() -> None:
-    """Verify either Go (to build wgsextractd) or a prebuilt wgsextractd binary is available."""
-    if shutil.which("go"):
-        run("go", "version")
-        return
+def ensure_daemon_runtime(
+    *,
+    repo_root: Path = REPO_ROOT,
+    go_mod_path: Path | None = None,
+) -> None:
+    """Verify either Go (matching daemon/go.mod) or a prebuilt wgsextractd binary is available."""
+    resolved_go_mod = (
+        go_mod_path if go_mod_path is not None else repo_root / "daemon" / "go.mod"
+    )
+    required = read_required_go_version(resolved_go_mod)
+
+    candidates: list[tuple[str, bool]] = []
+    path_go = shutil.which("go")
+    if path_go:
+        candidates.append((path_go, False))
+    pixi_go = pixi_dev_go_path(repo_root)
+    if pixi_go is not None:
+        pixi_str = str(pixi_go)
+        same_as_path = False
+        if path_go:
+            try:
+                same_as_path = Path(path_go).resolve() == pixi_go.resolve()
+            except OSError:
+                same_as_path = path_go == pixi_str
+        if not same_as_path:
+            candidates.append((pixi_str, True))
+
+    too_old: list[tuple[str, str]] = []
+    for executable, clear_goroot in candidates:
+        probed = probe_go_version(executable, clear_goroot=clear_goroot)
+        if probed is None:
+            continue
+        found_str, found_tuple, output = probed
+        if required is None or found_tuple >= required[1]:
+            print(f"+ {executable} version", flush=True)
+            print(output, flush=True)
+            return
+        too_old.append((executable, found_str))
+
     if prebuilt_daemon_path() is not None:
         return
-    raise RuntimeError(
-        "Go is required to build wgsextractd for the dev server and smoke test. "
-        "Install Go from https://go.dev/dl/ or set WGSEXTRACTD_BIN to a prebuilt "
+
+    requirement = (
+        f"Go {required[0]} or newer (per daemon/go.mod)"
+        if required is not None
+        else "Go"
+    )
+    remediation = (
+        "Run `pixi install -e dev` at the repository root (detected automatically), "
+        "install Go from https://go.dev/dl/, or set WGSEXTRACTD_BIN to a prebuilt "
         "wgsextractd binary, then rerun setup."
+    )
+    if too_old:
+        found_desc = ", ".join(f"Go {version} ({exe})" for exe, version in too_old)
+        raise RuntimeError(
+            f"{found_desc} is too old to build wgsextractd; "
+            f"{requirement} is required. {remediation}"
+        )
+    raise RuntimeError(
+        f"{requirement} is required to build wgsextractd for the dev server and "
+        f"smoke test. {remediation}"
     )
 
 

@@ -760,34 +760,187 @@ class NpmCiRetryTests(unittest.TestCase):
                     ],
                 )
 
+    def test_go_version_parsing_and_pixi_dev_candidates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            go_mod = root / "go.mod"
+            go_mod.write_text("module example.invalid/test\n\ngo 1.27.0\n", "utf-8")
+            self.assertEqual(
+                setup.read_required_go_version(go_mod), ("1.27.0", (1, 27, 0))
+            )
+
+            short_mod = root / "short.mod"
+            short_mod.write_text("module example.invalid/test\n\ngo 1.28\n", "utf-8")
+            self.assertEqual(
+                setup.read_required_go_version(short_mod), ("1.28", (1, 28, 0))
+            )
+            self.assertIsNone(setup.read_required_go_version(root / "missing.mod"))
+
+            self.assertEqual(
+                setup.parse_go_version("go version go1.26.4 linux/amd64"),
+                ("1.26.4", (1, 26, 4)),
+            )
+            self.assertEqual(
+                setup.parse_go_version("go version go1.27 darwin/arm64"),
+                ("1.27", (1, 27, 0)),
+            )
+            self.assertIsNone(setup.parse_go_version("not a go version"))
+
+            # POSIX Pixi dev Go layout.
+            self.assertIsNone(setup.pixi_dev_go_path(root, platform_name="linux"))
+            posix_go = root / ".pixi" / "envs" / "dev" / "bin" / "go"
+            posix_go.parent.mkdir(parents=True)
+            posix_go.write_bytes(b"")
+            self.assertEqual(
+                setup.pixi_dev_go_path(root, platform_name="linux"), posix_go
+            )
+
+            # Windows Pixi dev Go layout prefers Library/bin/go.exe over bin/go.exe.
+            win_bin_go = root / ".pixi" / "envs" / "dev" / "bin" / "go.exe"
+            win_bin_go.write_bytes(b"")
+            self.assertEqual(
+                setup.pixi_dev_go_path(root, platform_name="win32"), win_bin_go
+            )
+            win_lib_go = root / ".pixi" / "envs" / "dev" / "Library" / "bin" / "go.exe"
+            win_lib_go.parent.mkdir(parents=True)
+            win_lib_go.write_bytes(b"")
+            self.assertEqual(
+                setup.pixi_dev_go_path(root, platform_name="win32"), win_lib_go
+            )
+
     def test_ensure_daemon_runtime_requires_go_or_prebuilt_binary(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            fake_bin = Path(tmp) / "wgsextractd"
+            root = Path(tmp)
+            daemon_dir = root / "daemon"
+            daemon_dir.mkdir()
+            (daemon_dir / "go.mod").write_text(
+                "module example.invalid/daemon\n\ngo 1.27.0\n", "utf-8"
+            )
+            fake_bin = root / "wgsextractd"
             fake_bin.write_bytes(b"bin")
-            # Missing both go and prebuilt daemon fails fast with actionable message.
+
+            # 1. Missing Go on PATH + absent Pixi dev Go fails with daemon/go.mod version.
             with (
                 patch.object(setup.shutil, "which", return_value=None),
                 patch.object(setup, "prebuilt_daemon_path", return_value=None),
-                self.assertRaisesRegex(
-                    RuntimeError, "Go is required to build wgsextractd"
-                ),
+                self.assertRaises(RuntimeError) as missing_err,
             ):
-                setup.ensure_daemon_runtime()
+                setup.ensure_daemon_runtime(repo_root=root)
+            msg = str(missing_err.exception)
+            self.assertIn("Go 1.27.0 or newer", msg)
+            self.assertIn("daemon/go.mod", msg)
+            self.assertIn("pixi install -e dev", msg)
+            self.assertIn("https://go.dev/dl/", msg)
 
-            # Prebuilt WGSEXTRACTD_BIN satisfies preflight without Go.
+            # 2. Prebuilt WGSEXTRACTD_BIN satisfies preflight without Go.
             with (
                 patch.object(setup.shutil, "which", return_value=None),
                 patch.dict(os.environ, {"WGSEXTRACTD_BIN": str(fake_bin)}, clear=False),
             ):
-                setup.ensure_daemon_runtime()
+                setup.ensure_daemon_runtime(repo_root=root)
 
-            # Available Go runs `go version`.
+            # 3. Available Go on PATH satisfying daemon/go.mod succeeds directly.
             with (
                 patch.object(setup.shutil, "which", return_value="/usr/bin/go"),
-                patch.object(setup, "run") as mock_run,
+                patch.object(
+                    setup,
+                    "probe_go_version",
+                    return_value=(
+                        "1.27.5",
+                        (1, 27, 5),
+                        "go version go1.27.5 linux/amd64",
+                    ),
+                ) as mock_probe,
             ):
-                setup.ensure_daemon_runtime()
-                mock_run.assert_called_once_with("go", "version")
+                setup.ensure_daemon_runtime(repo_root=root)
+                mock_probe.assert_called_once_with("/usr/bin/go", clear_goroot=False)
+
+    def test_ensure_daemon_runtime_falls_back_to_pixi_dev_and_enforces_min_version(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            daemon_dir = root / "daemon"
+            daemon_dir.mkdir()
+            (daemon_dir / "go.mod").write_text(
+                "module example.invalid/daemon\n\ngo 1.27.0\n", "utf-8"
+            )
+            pixi_go = (
+                root / ".pixi" / "envs" / "dev" / "Library" / "bin" / "go.exe"
+                if sys.platform == "win32"
+                else root / ".pixi" / "envs" / "dev" / "bin" / "go"
+            )
+
+            # 1. Old Go (1.26.4) on PATH + absent Pixi dev Go -> rejected with actionable error.
+            with (
+                patch.object(setup.shutil, "which", return_value="/usr/bin/go"),
+                patch.object(setup, "prebuilt_daemon_path", return_value=None),
+                patch.object(
+                    setup,
+                    "probe_go_version",
+                    return_value=(
+                        "1.26.4",
+                        (1, 26, 4),
+                        "go version go1.26.4 linux/amd64",
+                    ),
+                ),
+                self.assertRaises(RuntimeError) as old_err,
+            ):
+                setup.ensure_daemon_runtime(repo_root=root)
+            old_msg = str(old_err.exception)
+            self.assertIn("Go 1.26.4", old_msg)
+            self.assertIn("Go 1.27.0 or newer", old_msg)
+            self.assertIn("daemon/go.mod", old_msg)
+            self.assertIn("pixi install -e dev", old_msg)
+            self.assertIn("https://go.dev/dl/", old_msg)
+
+            # Install fake Pixi dev Go binary.
+            pixi_go.parent.mkdir(parents=True)
+            pixi_go.write_bytes(b"")
+
+            # 2. Missing Go on PATH + present Pixi dev Go -> uses Pixi dev Go automatically.
+            with (
+                patch.object(setup.shutil, "which", return_value=None),
+                patch.object(
+                    setup,
+                    "probe_go_version",
+                    return_value=(
+                        "1.27.5",
+                        (1, 27, 5),
+                        "go version go1.27.5 linux/amd64",
+                    ),
+                ) as mock_probe,
+            ):
+                setup.ensure_daemon_runtime(repo_root=root)
+                mock_probe.assert_called_once_with(str(pixi_go), clear_goroot=True)
+
+            # 3. Old Go (1.26.4) on PATH + present Pixi dev Go (1.27.5) -> falls back to Pixi dev Go.
+            def probe_side_effect(
+                executable: str, *, clear_goroot: bool = False
+            ) -> tuple[str, tuple[int, int, int], str] | None:
+                if executable == "/usr/bin/go":
+                    return ("1.26.4", (1, 26, 4), "go version go1.26.4 linux/amd64")
+                if executable == str(pixi_go) and clear_goroot:
+                    return ("1.27.5", (1, 27, 5), "go version go1.27.5 linux/amd64")
+                return None
+
+            with (
+                patch.object(setup.shutil, "which", return_value="/usr/bin/go"),
+                patch.object(
+                    setup, "probe_go_version", side_effect=probe_side_effect
+                ) as mock_probe,
+            ):
+                setup.ensure_daemon_runtime(repo_root=root)
+                self.assertEqual(mock_probe.call_count, 2)
+                self.assertEqual(
+                    mock_probe.call_args_list[0].args,
+                    ("/usr/bin/go",),
+                )
+                self.assertEqual(
+                    mock_probe.call_args_list[1].args,
+                    (str(pixi_go),),
+                )
+                self.assertTrue(mock_probe.call_args_list[1].kwargs["clear_goroot"])
 
 
 if __name__ == "__main__":

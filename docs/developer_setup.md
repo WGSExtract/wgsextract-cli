@@ -278,7 +278,7 @@ arguments stay strings; do not convert native Windows paths to POSIX spelling.
 
 ### The desktop app
 
-The WGS Extract desktop app is in `gui/`. It has its own toolchain (uv, Node, Go and Rust) and setup; see [gui/devdocs/developer_setup.md](../gui/devdocs/developer_setup.md). Building the `wgsextractd` daemon (used by the desktop app, GUI dev servers and the `gui-lint` pre-commit hook) needs Go 1.27.0 or newer, which `pixi install -e dev` provides automatically via `go-nocgo` (so `pixi run -e dev ...` works without a separate system Go install; a standalone Go install from [go.dev/dl](https://go.dev/dl/) also works). From the repository root:
+The WGS Extract desktop app is in `gui/`. It has its own toolchain (uv, Node, Go and Rust) and setup; see [gui/devdocs/developer_setup.md](../gui/devdocs/developer_setup.md). Building the `wgsextractd` daemon (used by `just gui-setup`, the desktop app, GUI dev servers and the `gui-lint` pre-commit hook on `git commit`) requires the Go version declared in `daemon/go.mod` (`>= 1.27.0`). Running `pixi install -e dev` provides Go via `go-nocgo`, and `just gui-setup`, `wgsextractd-bin.mjs` and plain `git commit` automatically fall back to `.pixi/envs/dev` whenever `go` is absent from `PATH` or older than `daemon/go.mod` (no `pixi run -e dev` wrapper needed); a standalone Go install from [go.dev/dl](https://go.dev/dl/) or `WGSEXTRACTD_BIN` also works. From the repository root:
 
 ```bash
 just gui-setup        # install uv, Node and Rust if missing, and the app's locked dependencies
