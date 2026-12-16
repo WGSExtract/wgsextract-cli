@@ -47,6 +47,17 @@ const { watchdogMs, tests } = parseArgs(process.argv.slice(2));
 // developer's own installed app.
 const isolatedRoot = mkdtempSync(path.join(tmpdir(), "wgsextract-gui-tests-"));
 const eventsFile = path.join(isolatedRoot, "test-events.ndjson");
+function mergeEnvCaseInsensitive(baseEnv, overrides) {
+  const overrideLower = new Set(Object.keys(overrides).map((key) => key.toLowerCase()));
+  const merged = {};
+  for (const [key, value] of Object.entries(baseEnv)) {
+    if (!overrideLower.has(key.toLowerCase())) {
+      merged[key] = value;
+    }
+  }
+  return { ...merged, ...overrides };
+}
+
 const trackerPath = fileURLToPath(new URL("./node-test-tracker.mjs", import.meta.url));
 const trackerURL = `${pathToFileURL(trackerPath).href}?events=${encodeURIComponent(eventsFile)}`;
 const child = spawn(process.execPath, [
@@ -60,8 +71,7 @@ const child = spawn(process.execPath, [
 ], {
   stdio: ["ignore", "pipe", "pipe"],
   windowsHide: true,
-  env: {
-    ...process.env,
+  env: mergeEnvCaseInsensitive(process.env, {
     LOCALAPPDATA: path.join(isolatedRoot, "LocalAppData"),
     XDG_DATA_HOME: path.join(isolatedRoot, "data"),
     WGSE_TEST_HANDLE_DUMP: path.join(isolatedRoot, "handle-dump.log"),
@@ -72,7 +82,7 @@ const child = spawn(process.execPath, [
     DOTNET_CLI_TELEMETRY_OPTOUT: "1",
     DOTNET_EnableDiagnostics: "0",
     DOTNET_NOLOGO: "1",
-  },
+  }),
 });
 
 const stdout = [];
