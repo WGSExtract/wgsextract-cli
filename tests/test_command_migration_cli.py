@@ -739,3 +739,322 @@ def test_command_migration_module_cli_respects_explicit_config_and_custom_jobs_d
     # Second run is idempotent and exits 0 cleanly.
     second = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)
     assert second.returncode == 0, second.stderr
+
+
+def test_acquire_jobs_dir_lock_fails_closed_on_symlinks_and_oserror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P0 (#2767): Never rewrite a live/symlinked jobs store without genuinely
+    acquiring owner.guard via try_local_lock."""
+    monkeypatch.setattr("wgsextract_cli.core.config.settings", {})
+
+    # 1. Non-existent jobs_dir (not a symlink) yields True.
+    missing_dir = tmp_path / "does-not-exist"
+    with command_migration._acquire_jobs_dir_lock(missing_dir) as ok:
+        assert ok is True
+
+    # 2. Symlinked jobs_dir fails closed (yields False) and is never rewritten,
+    # even when its target lives inside workspace_dir or extra_roots!
+    ws = tmp_path / "ws_sym"
+    real_jobs = ws / "real_jobs"
+    real_jobs.mkdir(parents=True)
+    sym_jobs = ws / "server" / "jobs"
+    sym_jobs.parent.mkdir(parents=True)
+    try:
+        sym_jobs.symlink_to(real_jobs, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable on this platform")
+
+    real_job_file = real_jobs / "job-sym.json"
+    real_job_file.write_text(
+        json.dumps(_job_doc("job-sym", "info/coverage-sample", "info coverage-sample")),
+        encoding="utf-8",
+    )
+    orig_sym_bytes = real_job_file.read_bytes()
+
+    with command_migration._acquire_jobs_dir_lock(sym_jobs) as ok:
+        assert ok is False
+
+    summary_sym = ensure_migrated(
+        state_dir=ws,
+        jobs_dir=sym_jobs,
+        workspace_dir=ws,
+        extra_roots=[real_jobs],
+        include_ambient_roots=False,
+    )
+    assert summary_sym is not None
+    assert str(real_jobs.resolve()) in summary_sym.skipped_roots
+    assert real_job_file.read_bytes() == orig_sym_bytes
+
+    # 3. Symlinked owner.guard fails closed (yields False) and never rewrites files.
+    ws_guard = tmp_path / "ws_guard"
+    guard_jobs = ws_guard / "server" / "jobs"
+    guard_jobs.mkdir(parents=True)
+    guard_target = tmp_path / "decoy.guard"
+    guard_target.write_text("decoy", encoding="utf-8")
+    (guard_jobs / "owner.guard").symlink_to(guard_target)
+
+    guard_job_file = guard_jobs / "job-guard.json"
+    guard_job_file.write_text(
+        json.dumps(
+            _job_doc("job-guard", "info/coverage-sample", "info coverage-sample")
+        ),
+        encoding="utf-8",
+    )
+    orig_guard_bytes = guard_job_file.read_bytes()
+
+    with command_migration._acquire_jobs_dir_lock(guard_jobs) as ok:
+        assert ok is False
+
+    summary_guard = ensure_migrated(
+        state_dir=ws_guard,
+        jobs_dir=guard_jobs,
+        workspace_dir=ws_guard,
+        include_ambient_roots=False,
+    )
+    assert summary_guard is not None
+    assert str(guard_jobs.resolve()) in summary_guard.skipped_roots
+    assert guard_job_file.read_bytes() == orig_guard_bytes
+
+    # 4. OSError during try_local_lock fails closed (yields False) and never rewrites files.
+    ws_err = tmp_path / "ws_err"
+    err_jobs = ws_err / "server" / "jobs"
+    err_jobs.mkdir(parents=True)
+    err_job_file = err_jobs / "job-err.json"
+    err_job_file.write_text(
+        json.dumps(_job_doc("job-err", "info/coverage-sample", "info coverage-sample")),
+        encoding="utf-8",
+    )
+    orig_err_bytes = err_job_file.read_bytes()
+
+    def _boom(_path: Path) -> Any:
+        raise OSError("simulated lock error")
+
+    monkeypatch.setattr("wgsextract_cli.core.file_lock.try_local_lock", _boom)
+    with command_migration._acquire_jobs_dir_lock(err_jobs) as ok:
+        assert ok is False
+
+    summary_err = ensure_migrated(
+        state_dir=ws_err,
+        jobs_dir=err_jobs,
+        workspace_dir=ws_err,
+        include_ambient_roots=False,
+    )
+    assert summary_err is not None
+    assert str(err_jobs.resolve()) in summary_err.skipped_roots
+    assert err_job_file.read_bytes() == orig_err_bytes
+
+
+def test_custom_jobs_dir_excludes_workspace_and_state_jobs_stores(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P0 (#2767): Selecting a custom --jobs-dir must exclude <workspace>/server/jobs
+    and <state>/server/jobs from the unlocked Pass 2 walk."""
+    monkeypatch.setattr("wgsextract_cli.core.config.settings", {})
+
+    ws = tmp_path / "ws"
+    state_dir = tmp_path / "state"
+    custom_jobs = tmp_path / "custom_jobs"
+    ws_jobs = ws / "server" / "jobs"
+    state_jobs = state_dir / "server" / "jobs"
+    for d in (custom_jobs, ws_jobs, state_jobs):
+        d.mkdir(parents=True)
+
+    custom_job = custom_jobs / "custom.json"
+    ws_job = ws_jobs / "ws-job.json"
+    state_job = state_jobs / "state-job.json"
+    ws_manifest = ws / "ws.manifest.json"
+
+    for p, jid in (
+        (custom_job, "custom"),
+        (ws_job, "ws-job"),
+        (state_job, "state-job"),
+    ):
+        p.write_text(
+            json.dumps(_job_doc(jid, "info/coverage-sample", "info coverage-sample")),
+            encoding="utf-8",
+        )
+    ws_manifest.write_text(
+        json.dumps(_manifest("info calculate-coverage")), encoding="utf-8"
+    )
+    orig_ws_job = ws_job.read_bytes()
+    orig_state_job = state_job.read_bytes()
+
+    summary = ensure_migrated(
+        state_dir=state_dir,
+        jobs_dir=custom_jobs,
+        workspace_dir=ws,
+        include_ambient_roots=False,
+    )
+    assert summary is not None
+    # Custom jobs store and non-jobs workspace manifest ARE migrated.
+    assert json.loads(custom_job.read_text(encoding="utf-8"))["op"] == "qc/coverage"
+    assert (
+        json.loads(ws_manifest.read_text(encoding="utf-8"))["command"] == "qc coverage"
+    )
+    # Distinct <workspace>/server/jobs and <state>/server/jobs MUST remain untouched!
+    assert ws_job.read_bytes() == orig_ws_job
+    assert state_job.read_bytes() == orig_state_job
+
+
+def test_cli_isolated_requires_explicit_dir_and_derives_authoritative_state_dir(
+    tmp_path: Path,
+) -> None:
+    """P1 (#2767): --isolated must NEVER fall back to ambient state_directory();
+    it requires --state-dir, --jobs-dir, or --workspace-dir and derives the same
+    authoritative state dir as Go's ResolveMigrationStateDir."""
+    ambient_state = tmp_path / "ambient_state" / "wgsextract"
+    env = {
+        **os.environ,
+        "XDG_STATE_HOME": str(tmp_path / "ambient_state"),
+        "XDG_CONFIG_HOME": str(tmp_path / "ambient_config"),
+        "HOME": str(tmp_path / "fake_home"),
+    }
+
+    # 1. --isolated with none of --state-dir/--jobs-dir/--workspace-dir fails cleanly.
+    res_missing = subprocess.run(
+        [sys.executable, "-m", "wgsextract_cli.core.command_migration", "--isolated"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_missing.returncode != 0
+    assert "--isolated requires" in res_missing.stderr
+    assert not (ambient_state / MARKER_FILENAME).exists()
+
+    # 2. Invalid --lock-timeout fails cleanly.
+    res_bad_timeout = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "wgsextract_cli.core.command_migration",
+            "--isolated",
+            "--workspace-dir",
+            str(tmp_path),
+            "--lock-timeout",
+            "-1",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_bad_timeout.returncode != 0
+    assert "--lock-timeout" in res_bad_timeout.stderr
+
+    # 3. --isolated with --jobs-dir <state>/server/jobs derives <state> (matching Go).
+    ws = tmp_path / "derived_ws"
+    jobs_dir = ws / "server" / "jobs"
+    jobs_dir.mkdir(parents=True)
+    job_file = jobs_dir / "j1.json"
+    job_file.write_text(
+        json.dumps(_job_doc("j1", "info/coverage-sample", "info coverage-sample")),
+        encoding="utf-8",
+    )
+    res_derived = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "wgsextract_cli.core.command_migration",
+            "--isolated",
+            "--jobs-dir",
+            str(jobs_dir),
+            "--lock-timeout",
+            "5.0",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_derived.returncode == 0, res_derived.stderr
+    assert json.loads(job_file.read_text(encoding="utf-8"))["op"] == "qc/coverage"
+    assert (ws / MARKER_FILENAME).is_file()
+    assert not (ws / "server" / MARKER_FILENAME).exists()
+    assert not (ambient_state / MARKER_FILENAME).exists()
+
+
+def test_isolated_cohort_repair_does_not_rescan_previous_config_roots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P1 (#2767): In isolated mode, Pass 3 cohort repair must intersect prior
+    marker roots with the currently requested scope so switching config A -> B
+    never rescans or rewrites cohort documents belonging to A."""
+    state_dir = tmp_path / "state"
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    dir_a = tmp_path / "config_a"
+    dir_b = tmp_path / "config_b"
+    dir_a.mkdir()
+    dir_b.mkdir()
+
+    # Manifest in B with a retired command whose SHA-256 will change during Run 2.
+    manifest_b = dir_b / "sample_b.manifest.json"
+    manifest_b.write_text(
+        json.dumps(_manifest("info calculate-coverage")), encoding="utf-8"
+    )
+    old_b_sha = hashlib.sha256(manifest_b.read_bytes()).hexdigest()
+
+    # Cohort document in A referencing manifest_b's pre-migration digest, AND a
+    # cohort document in ws (shared scope) referencing manifest_b's pre-migration digest.
+    def _cohort_doc(ref_path: Path, ref_sha: str) -> dict[str, Any]:
+        return {
+            "schema": "wgsextract.cohort/1",
+            "cohort": "test",
+            "participants": [
+                {
+                    "id": "S1",
+                    "ancestry": {
+                        "path": str(ref_path),
+                        "sha256": ref_sha,
+                    },
+                }
+            ],
+        }
+
+    cohort_a = dir_a / "cohort_a.json"
+    cohort_ws = ws / "cohort_ws.json"
+    cohort_a.write_text(
+        json.dumps(_cohort_doc(manifest_b, old_b_sha)), encoding="utf-8"
+    )
+    cohort_ws.write_text(
+        json.dumps(_cohort_doc(manifest_b, old_b_sha)), encoding="utf-8"
+    )
+    orig_cohort_a = cohort_a.read_bytes()
+
+    # Run 1: isolated migration with config A (dir_a + ws). Marker records dir_a & ws.
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings", {"output_directory": str(dir_a)}
+    )
+    run1 = ensure_migrated(
+        state_dir=state_dir,
+        workspace_dir=ws,
+        include_ambient_roots=False,
+    )
+    assert run1 is not None
+    marker_after_1 = json.loads((state_dir / MARKER_FILENAME).read_text("utf-8"))
+    assert str(dir_a.resolve()) in marker_after_1["migrated_roots"]
+    assert str(ws.resolve()) in marker_after_1["migrated_roots"]
+
+    # Run 2: switch to config B (dir_b + ws, WITHOUT dir_a) in isolated mode.
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings", {"output_directory": str(dir_b)}
+    )
+    run2 = ensure_migrated(
+        state_dir=state_dir,
+        workspace_dir=ws,
+        include_ambient_roots=False,
+    )
+    assert run2 is not None
+    assert (
+        json.loads(manifest_b.read_text(encoding="utf-8"))["command"] == "qc coverage"
+    )
+    new_b_sha = hashlib.sha256(manifest_b.read_bytes()).hexdigest()
+    assert new_b_sha != old_b_sha
+
+    # Cohort in ws (inside current scope) IS repaired; cohort in dir_a (outside
+    # current scope) MUST NOT be rescanned or rewritten!
+    repaired_ws = json.loads(cohort_ws.read_text(encoding="utf-8"))
+    assert repaired_ws["participants"][0]["ancestry"]["sha256"] == new_b_sha
+    assert cohort_a.read_bytes() == orig_cohort_a

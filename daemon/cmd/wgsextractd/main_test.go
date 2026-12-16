@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -820,9 +821,12 @@ func TestRunServeNativeJobsMigratesLegacyRecordsOnStartup(t *testing.T) {
 		t.Fatalf("expected valid sampled coverage receipt from migrated on-disk record, got %+v", receipt)
 	}
 
-	// Marker must be isolated in <workspace>/server/command-migration.json.
-	if _, err := os.Stat(filepath.Join(ws, "server", jobs.MigrationMarkerFilename)); err != nil {
-		t.Fatalf("expected migration marker in workspace server dir: %v", err)
+	// Marker must live in the single authoritative <state> directory (<workspace>/command-migration.json).
+	if _, err := os.Stat(filepath.Join(ws, jobs.MigrationMarkerFilename)); err != nil {
+		t.Fatalf("expected migration marker in authoritative state dir %s: %v", ws, err)
+	}
+	if _, err := os.Stat(filepath.Join(ws, "server", jobs.MigrationMarkerFilename)); err == nil {
+		t.Fatal("marker must not be split into <workspace>/server/command-migration.json")
 	}
 
 	shutReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/shutdown", strings.NewReader("{}"))
@@ -911,7 +915,101 @@ func TestRunServeReadOnlyMCPSkipsStartupMigration(t *testing.T) {
 	if !strings.Contains(string(after), `"info/coverage-sample"`) {
 		t.Fatalf("read-only MCP must not migrate job record: %s", string(after))
 	}
+	if _, err := os.Stat(filepath.Join(ws, jobs.MigrationMarkerFilename)); err == nil {
+		t.Fatal("read-only MCP must not write command-migration.json")
+	}
 	if _, err := os.Stat(filepath.Join(ws, "server", jobs.MigrationMarkerFilename)); err == nil {
 		t.Fatal("read-only MCP must not write command-migration.json")
+	}
+}
+
+func TestRunServeRefLibraryExcludedDoesNotRelaunchPython(t *testing.T) {
+	pyExec := findMigrationPythonForMainTest(t)
+
+	ws := t.TempDir()
+	jobsDir := filepath.Join(ws, "server", "jobs")
+	refDir := filepath.Join(ws, "references")
+	if err := os.MkdirAll(jobsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(refDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(refDir, "hg38.fa"), []byte(">chr1\nACGT\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refJSON, _ := json.Marshal(refDir)
+	cfgFile := filepath.Join(ws, "config.toml")
+	if err := os.WriteFile(cfgFile, []byte("reference_library = "+string(refJSON)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	legacyJobID := "20260301-120002-cov003"
+	legacyRaw := fmt.Sprintf(`{"schema":%q,"id":%q,"op":"info/coverage-sample","kind":"job","params":{"input":%q},"status":"succeeded","created":"2026-03-01T12:00:00+00:00"}`+"\n",
+		jobs.RecordSchema, legacyJobID, filepath.Join(ws, "sample.bam"))
+	if err := os.WriteFile(filepath.Join(jobsDir, legacyJobID+".json"), []byte(legacyRaw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// First run migrates jobsDir and writes <ws>/command-migration.json.
+	runOnce := func(pythonBin string) {
+		t.Helper()
+		portFile := filepath.Join(t.TempDir(), "ref.port")
+		token := strings.Repeat("F", 36)
+		t.Setenv("GFC_PORT_FILE", portFile)
+		t.Setenv("GFC_API_TOKEN", token)
+		errCh := make(chan error, 1)
+		go func() {
+			errCh <- runServe([]string{
+				"--host", "127.0.0.1",
+				"--port", "0",
+				"--native-jobs",
+				"--workspace-dir", ws,
+				"--config-file", cfgFile,
+				"--python", pythonBin,
+			})
+		}()
+		port := waitForPortFile(t, portFile, errCh)
+		baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+		shutReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/shutdown", strings.NewReader("{}"))
+		shutReq.Header.Set(auth.APITokenHeader, token)
+		shutReq.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(shutReq)
+		if err != nil {
+			t.Fatalf("POST /api/shutdown: %v", err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		select {
+		case err := <-errCh:
+			if err != nil {
+				t.Fatalf("runServe error: %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out waiting for runServe exit")
+		}
+	}
+
+	runOnce(pyExec)
+
+	// Second startup with a sentinel --python MUST hit Go fast-path
+	// without spawning Python (verifying reference_library is NOT in requiredRoots).
+	markerSentinel := filepath.Join(t.TempDir(), "python-ran")
+	var sentinelScript string
+	if runtime.GOOS == "windows" {
+		sentinelScript = filepath.Join(t.TempDir(), "must-not-run-python.cmd")
+		if err := os.WriteFile(sentinelScript, []byte("@echo off\r\necho ran > \""+markerSentinel+"\"\r\nexit /b 1\r\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		sentinelScript = filepath.Join(t.TempDir(), "must-not-run-python.sh")
+		if err := os.WriteFile(sentinelScript, []byte("#!/bin/sh\necho ran > \""+markerSentinel+"\"\nexit 1\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runOnce(sentinelScript)
+	if _, err := os.Stat(markerSentinel); err == nil {
+		t.Fatal("second startup must not spawn Python when reference_library is populated")
 	}
 }

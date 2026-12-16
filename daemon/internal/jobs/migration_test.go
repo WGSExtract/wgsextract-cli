@@ -3,12 +3,15 @@ package jobs
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func findRepoPythonForMigrationTest(t *testing.T) string {
@@ -115,17 +118,23 @@ func writeJSONFixture(t *testing.T, path string, doc any) {
 }
 
 func TestResolveMigrationStateDir(t *testing.T) {
-	if got := ResolveMigrationStateDir("/ws/server/jobs", "/ws", "/sup"); got != filepath.FromSlash("/ws/server") {
-		t.Fatalf("expected /ws/server, got %q", got)
+	if got := ResolveMigrationStateDir("/ws/server/jobs", "/ws", "/sup"); got != filepath.FromSlash("/ws") {
+		t.Fatalf("expected /ws for canonical <state>/server/jobs, got %q", got)
+	}
+	if got := ResolveMigrationStateDir("/state/server/jobs", "", ""); got != filepath.FromSlash("/state") {
+		t.Fatalf("expected /state for <state>/server/jobs, got %q", got)
 	}
 	if got := ResolveMigrationStateDir("/custom/state/jobs", "", ""); got != filepath.FromSlash("/custom/state") {
-		t.Fatalf("expected /custom/state, got %q", got)
+		t.Fatalf("expected /custom/state for non-server/jobs layout, got %q", got)
 	}
-	if got := ResolveMigrationStateDir("/custom/my-jobs", "/ws", ""); got != filepath.FromSlash("/ws/server") {
-		t.Fatalf("expected /ws/server, got %q", got)
+	if got := ResolveMigrationStateDir("/custom/my-jobs", "/ws", ""); got != filepath.FromSlash("/custom") {
+		t.Fatalf("expected /custom for custom jobs dir, got %q", got)
 	}
-	if got := ResolveMigrationStateDir("/custom/my-jobs", "", ""); got != filepath.FromSlash("/custom") {
-		t.Fatalf("expected /custom, got %q", got)
+	if got := ResolveMigrationStateDir("", "/ws", "/sup"); got != filepath.FromSlash("/ws") {
+		t.Fatalf("expected /ws fallback when jobsDir empty, got %q", got)
+	}
+	if got := ResolveMigrationStateDir("", "", "/sup"); got != filepath.FromSlash("/sup") {
+		t.Fatalf("expected /sup fallback when jobsDir and workspaceDir empty, got %q", got)
 	}
 }
 
@@ -199,13 +208,16 @@ func TestEnsureStartupMigrationRewritesLegacyJobsBeforeNewManager(t *testing.T) 
 	if !out.RanPython {
 		t.Fatalf("expected first startup to invoke Python migration, got %+v", out)
 	}
-	expectedStateDir := filepath.Join(ws, "server")
+	expectedStateDir := ws
 	if out.StateDir != expectedStateDir {
-		t.Fatalf("expected state dir %q, got %q", expectedStateDir, out.StateDir)
+		t.Fatalf("expected single authoritative state dir %q, got %q", expectedStateDir, out.StateDir)
 	}
 	markerPath := filepath.Join(expectedStateDir, MigrationMarkerFilename)
 	if _, serr := os.Stat(markerPath); serr != nil {
 		t.Fatalf("expected migration marker at %s: %v", markerPath, serr)
+	}
+	if pathExists(filepath.Join(ws, "server", MigrationMarkerFilename)) {
+		t.Fatal("marker must live in <state>, not split under <state>/server")
 	}
 
 	// 2. jobs.NewManager immediately sees migrated qc/coverage, library/facts/detect-sex, and inspect records!
@@ -362,7 +374,8 @@ func TestEnsureStartupMigrationReadOnlyModeSkipsAndWritesNothing(t *testing.T) {
 	if !strings.Contains(string(raw), `"info/coverage-sample"`) {
 		t.Fatalf("read-only mode must not rewrite legacy job record: %s", string(raw))
 	}
-	if pathExists(filepath.Join(ws, "server", MigrationMarkerFilename)) {
+	if pathExists(filepath.Join(ws, MigrationMarkerFilename)) ||
+		pathExists(filepath.Join(ws, "server", MigrationMarkerFilename)) {
 		t.Fatal("read-only mode must not create command-migration.json")
 	}
 }
@@ -422,7 +435,7 @@ func TestEnsureStartupMigrationExplicitConfigIsolation(t *testing.T) {
 func TestEnsureStartupMigrationReRunsOnOlderMarkerOrInProgress(t *testing.T) {
 	ws := t.TempDir()
 	jobsDir := filepath.Join(ws, "server", "jobs")
-	stateDir := filepath.Join(ws, "server")
+	stateDir := ws
 	writeJSONFixture(t, filepath.Join(jobsDir, "20260301-100000-cov001.json"),
 		legacyCoverageJobRecord("20260301-100000-cov001", "info/coverage-sample", "info coverage-sample", filepath.Join(ws, "a.bam"), 25.0, 98.0))
 
@@ -522,4 +535,539 @@ func TestEnsureStartupMigrationMissingPythonReturnsError(t *testing.T) {
 func jsonString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+func TestEnsureStartupMigrationSingleAuthoritativeStateDirNoServerSplit(t *testing.T) {
+	ws := t.TempDir()
+	jobsDir := filepath.Join(ws, "server", "jobs")
+	writeJSONFixture(t, filepath.Join(jobsDir, "20260301-100000-cov001.json"),
+		legacyCoverageJobRecord("20260301-100000-cov001", "info/coverage-sample", "info coverage-sample", filepath.Join(ws, "a.bam"), 25.0, 98.0))
+
+	resolvedJobs, _ := filepath.EvalSymlinks(jobsDir)
+	resolvedWS, _ := filepath.EvalSymlinks(ws)
+
+	// A stale/orphan marker placed under <state>/server/ MUST NOT satisfy the
+	// authoritative <state>/command-migration.json fast-path.
+	writeJSONFixture(t, filepath.Join(ws, "server", MigrationMarkerFilename), map[string]any{
+		"schema":         MigrationMarkerSchema,
+		"version":        ExpectedMigrationVersion,
+		"migrated_roots": []string{resolvedJobs, resolvedWS},
+		"missing_roots":  []string{},
+	})
+
+	var capturedArgs []string
+	out, err := EnsureStartupMigration(context.Background(), StartupMigrationOptions{
+		JobsDir:      jobsDir,
+		WorkspaceDir: ws,
+		RunPython: func(_ context.Context, args []string) error {
+			capturedArgs = append([]string{}, args...)
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("EnsureStartupMigration: %v", err)
+	}
+	if !out.RanPython {
+		t.Fatalf("expected Python to run when <state>/command-migration.json is missing, got %+v", out)
+	}
+	if out.StateDir != ws {
+		t.Fatalf("expected StateDir=%q, got %q", ws, out.StateDir)
+	}
+	foundStateArg := ""
+	for i := 0; i+1 < len(capturedArgs); i++ {
+		if capturedArgs[i] == "--state-dir" {
+			foundStateArg = capturedArgs[i+1]
+			break
+		}
+	}
+	if foundStateArg != ws {
+		t.Fatalf("expected --state-dir %q, got %q (args=%v)", ws, foundStateArg, capturedArgs)
+	}
+}
+
+func TestEnsureStartupMigrationDefaultTimeoutAndLockTimeoutFlag(t *testing.T) {
+	if DefaultMigrationTimeout != 8*time.Second {
+		t.Fatalf("DefaultMigrationTimeout = %v, want 8s (inside Tauri 15s deadline)", DefaultMigrationTimeout)
+	}
+	ws := t.TempDir()
+	jobsDir := filepath.Join(ws, "server", "jobs")
+	writeJSONFixture(t, filepath.Join(jobsDir, "20260301-100000-cov001.json"),
+		legacyCoverageJobRecord("20260301-100000-cov001", "info/coverage-sample", "info coverage-sample", filepath.Join(ws, "a.bam"), 25.0, 98.0))
+
+	var capturedArgs []string
+	var deadlineRemaining time.Duration
+	_, err := EnsureStartupMigration(context.Background(), StartupMigrationOptions{
+		JobsDir:      jobsDir,
+		WorkspaceDir: ws,
+		RunPython: func(ctx context.Context, args []string) error {
+			capturedArgs = append([]string{}, args...)
+			dl, ok := ctx.Deadline()
+			if !ok {
+				t.Fatal("expected bounded context deadline")
+			}
+			deadlineRemaining = time.Until(dl)
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("EnsureStartupMigration: %v", err)
+	}
+	if deadlineRemaining <= 0 || deadlineRemaining > DefaultMigrationTimeout+time.Second {
+		t.Fatalf("unexpected deadline remaining: %v", deadlineRemaining)
+	}
+	lockTimeoutArg := ""
+	for i := 0; i+1 < len(capturedArgs); i++ {
+		if capturedArgs[i] == "--lock-timeout" {
+			lockTimeoutArg = capturedArgs[i+1]
+			break
+		}
+	}
+	if lockTimeoutArg == "" {
+		t.Fatalf("expected --lock-timeout flag in args: %v", capturedArgs)
+	}
+	parsed, err := strconv.ParseFloat(lockTimeoutArg, 64)
+	if err != nil || parsed <= 0 || parsed >= DefaultMigrationTimeout.Seconds() {
+		t.Fatalf("expected 0 < --lock-timeout < %v, got %q (err=%v)", DefaultMigrationTimeout.Seconds(), lockTimeoutArg, err)
+	}
+}
+
+func TestEnsureStartupMigrationCancelReapsProcessGroup(t *testing.T) {
+	pyExec := findRepoPythonForMigrationTest(t)
+
+	ws := t.TempDir()
+	pidFile := filepath.Join(ws, "pids.txt")
+	// Spawn a python process that spawns a grandchild sleeping 30s and records both PIDs.
+	helperScript := filepath.Join(ws, "sleeper.py")
+	scriptBody := `import os, subprocess, sys, time
+pid_file = sys.argv[1]
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+with open(pid_file, "w", encoding="utf-8") as fh:
+    fh.write(f"{os.getpid()}\n{child.pid}\n")
+    fh.flush()
+time.sleep(30)
+`
+	if err := os.WriteFile(helperScript, []byte(scriptBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	doneCh := make(chan error, 1)
+	go func() {
+		_, err := runCommandMigrationPython(ctx, StartupMigrationOptions{
+			Executable: pyExec,
+		}, []string{helperScript, pidFile})
+		doneCh <- err
+	}()
+
+	var pids []int
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		raw, err := os.ReadFile(pidFile)
+		if err == nil {
+			lines := strings.Fields(string(raw))
+			if len(lines) == 2 {
+				p1, e1 := strconv.Atoi(lines[0])
+				p2, e2 := strconv.Atoi(lines[1])
+				if e1 == nil && e2 == nil {
+					pids = []int{p1, p2}
+					break
+				}
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if len(pids) != 2 {
+		cancel()
+		t.Fatal("timed out waiting for helper script to record parent and grandchild PIDs")
+	}
+
+	cancelStart := time.Now()
+	cancel()
+
+	select {
+	case err := <-doneCh:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("runCommandMigrationPython did not return promptly after cancellation")
+	}
+	if elapsed := time.Since(cancelStart); elapsed > 4*time.Second {
+		t.Fatalf("cancellation teardown took too long: %v", elapsed)
+	}
+
+	// Verify both parent and grandchild were terminated (no orphan left behind).
+	if runtime.GOOS != "windows" {
+		checkDeadline := time.Now().Add(2 * time.Second)
+		for _, pid := range pids {
+			var alive bool
+			for time.Now().Before(checkDeadline) {
+				checkCmd := exec.Command(pyExec, "-c",
+					"import os, sys\ntry:\n os.kill(int(sys.argv[1]), 0)\n sys.exit(1)\nexcept ProcessLookupError:\n sys.exit(0)\n",
+					strconv.Itoa(pid))
+				if err := checkCmd.Run(); err == nil {
+					alive = false
+					break
+				}
+				alive = true
+				time.Sleep(20 * time.Millisecond)
+			}
+			if alive {
+				t.Fatalf("expected PID %d to be dead after cancellation", pid)
+			}
+		}
+	}
+}
+
+func TestEnsureStartupMigrationDrainsLargeOutputAndSurfacesStderrWarnings(t *testing.T) {
+	pyExec := findRepoPythonForMigrationTest(t)
+
+	ws := t.TempDir()
+	// Emit >256 KiB to BOTH stdout and stderr (far exceeding typical 64 KiB OS pipe buffers)
+	// and exit 0 so any un-drained pipe would deadlock.
+	noisyScript := filepath.Join(ws, "noisy.py")
+	scriptBody := `import sys
+sys.stderr.write("WARNING: migration skipped locked root\n")
+sys.stdout.write("O" * (256 * 1024))
+sys.stdout.flush()
+sys.stderr.write("E" * (256 * 1024))
+sys.stderr.flush()
+`
+	if err := os.WriteFile(noisyScript, []byte(scriptBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	stderrText, err := runCommandMigrationPython(ctx, StartupMigrationOptions{
+		Executable: pyExec,
+	}, []string{noisyScript})
+	if err != nil {
+		t.Fatalf("expected noisy exit-0 subprocess to succeed without pipe deadlock, got %v", err)
+	}
+	if !strings.HasPrefix(stderrText, "WARNING: migration skipped locked root") {
+		t.Fatalf("expected stderr warning prefix preserved, got %q", stderrText[:min(len(stderrText), 80)])
+	}
+	if len(stderrText) > maxMigrationOutputBytes {
+		t.Fatalf("expected retained stderr <= %d bytes, got %d", maxMigrationOutputBytes, len(stderrText))
+	}
+
+	// Also test real Python lock-busy skip warning surfaced via StartupMigrationOutcome.Stderr on exit 0.
+	jobsDir := filepath.Join(ws, "server", "jobs")
+	writeJSONFixture(t, filepath.Join(jobsDir, "20260301-100000-cov001.json"),
+		legacyCoverageJobRecord("20260301-100000-cov001", "info/coverage-sample", "info coverage-sample", filepath.Join(ws, "a.bam"), 25.0, 98.0))
+	ownerLock, err := acquireOwnerLock(jobsDir)
+	if err != nil {
+		t.Fatalf("acquireOwnerLock: %v", err)
+	}
+	defer ownerLock.Release()
+
+	cfgPath := filepath.Join(ws, "config.toml")
+	if err := os.WriteFile(cfgPath, []byte("# locked test\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := EnsureStartupMigration(context.Background(), StartupMigrationOptions{
+		JobsDir:      jobsDir,
+		WorkspaceDir: ws,
+		ConfigPath:   cfgPath,
+		Executable:   pyExec,
+	})
+	if err != nil {
+		t.Fatalf("EnsureStartupMigration under owner.guard lock: %v", err)
+	}
+	if !out.RanPython {
+		t.Fatalf("expected Python to run, got %+v", out)
+	}
+	if out.Stderr == "" || !strings.Contains(out.Stderr, "skipped") {
+		t.Fatalf("expected lock-busy warning surfaced in outcome.Stderr even on exit 0, got %q", out.Stderr)
+	}
+}
+
+func TestReadMigrationConfigAliasesAndExclusions(t *testing.T) {
+	dir := t.TempDir()
+	outAlias := filepath.Join(dir, "out_alias")
+	genomesAlias := filepath.Join(dir, "genomes_alias")
+	refAlias := filepath.Join(dir, "ref_alias")
+	refGenome := filepath.Join(dir, "ref_genome")
+	tmpDir := filepath.Join(dir, "tmp_dir")
+	allowedDir := filepath.Join(dir, "allowed_dir")
+
+	cfg1 := filepath.Join(dir, "aliases.toml")
+	toml1 := strings.Join([]string{
+		"outdir = " + jsonString(outAlias),
+		"genomes = " + jsonString(genomesAlias),
+		"reflib = " + jsonString(refAlias),
+		"reference_genome_library = " + jsonString(refGenome),
+		"temp_directory = " + jsonString(tmpDir),
+		"server_allowed_paths = [" + jsonString(allowedDir) + "]",
+	}, "\n") + "\n"
+	if err := os.WriteFile(cfg1, []byte(toml1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	roots, excludes := readMigrationConfig(cfg1)
+	wantRoots := map[string]bool{outAlias: true, genomesAlias: true, allowedDir: true}
+	for _, r := range roots {
+		delete(wantRoots, r)
+	}
+	if len(wantRoots) != 0 {
+		t.Fatalf("missing alias roots %v (got roots=%v)", wantRoots, roots)
+	}
+	wantExcludes := map[string]bool{refAlias: true, refGenome: true, tmpDir: true}
+	for _, e := range excludes {
+		delete(wantExcludes, e)
+	}
+	if len(wantExcludes) != 0 {
+		t.Fatalf("missing excluded dirs %v (got excludes=%v)", wantExcludes, excludes)
+	}
+
+	// Canonical keys must win over aliases (matching Python config.py precedence).
+	canonicalOut := filepath.Join(dir, "canonical_out")
+	canonicalLib := filepath.Join(dir, "canonical_lib")
+	cfg2 := filepath.Join(dir, "precedence.toml")
+	toml2 := strings.Join([]string{
+		"output_directory = " + jsonString(canonicalOut),
+		"outdir = " + jsonString(outAlias),
+		"mygenomes_library = " + jsonString(canonicalLib),
+		"dataset_library = " + jsonString(genomesAlias),
+	}, "\n") + "\n"
+	if err := os.WriteFile(cfg2, []byte(toml2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	roots2, _ := readMigrationConfig(cfg2)
+	for _, r := range roots2 {
+		if r == outAlias || r == genomesAlias {
+			t.Fatalf("expected canonical keys to override aliases, got %v", roots2)
+		}
+	}
+}
+
+func TestEnsureStartupMigrationExcludesReflibAndTempDirForFastPathParity(t *testing.T) {
+	pyExec := findRepoPythonForMigrationTest(t)
+
+	ws := t.TempDir()
+	jobsDir := filepath.Join(ws, "server", "jobs")
+	if err := os.MkdirAll(jobsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outAliasDir := filepath.Join(ws, "out_via_alias")
+	genomesAliasDir := filepath.Join(ws, "genomes_via_alias")
+	refLibDir := filepath.Join(ws, "references")
+	tempDir := filepath.Join(ws, "tmp")
+
+	outManifest := filepath.Join(outAliasDir, "out.manifest.json")
+	genomesManifest := filepath.Join(genomesAliasDir, "g.manifest.json")
+	refManifest := filepath.Join(refLibDir, "ref.manifest.json")
+	tmpManifest := filepath.Join(tempDir, "tmp.manifest.json")
+	for _, p := range []string{outManifest, genomesManifest, refManifest, tmpManifest} {
+		writeJSONFixture(t, p, map[string]any{
+			"schema":    "wgsextract.result/1",
+			"command":   "info calculate-coverage",
+			"status":    "ok",
+			"exit_code": 0,
+			"inputs":    []any{},
+			"outputs":   []any{},
+			"metrics":   map[string]any{},
+			"warnings":  []any{},
+			"resources": []any{},
+		})
+	}
+
+	cfgPath := filepath.Join(ws, "config.toml")
+	cfgTOML := strings.Join([]string{
+		"outdir = " + jsonString(outAliasDir),
+		"genomes = " + jsonString(genomesAliasDir),
+		"reference_library = " + jsonString(refLibDir),
+		"temp_directory = " + jsonString(tempDir),
+	}, "\n") + "\n"
+	if err := os.WriteFile(cfgPath, []byte(cfgTOML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Even if a caller passes reference_library or temp_directory inside ExtraRoots,
+	// Go filters them out so Go and Python target sets match 1:1.
+	first, err := EnsureStartupMigration(context.Background(), StartupMigrationOptions{
+		JobsDir:      jobsDir,
+		WorkspaceDir: ws,
+		ConfigPath:   cfgPath,
+		ExtraRoots:   []string{refLibDir, tempDir},
+		Executable:   pyExec,
+	})
+	if err != nil {
+		t.Fatalf("first EnsureStartupMigration: %v", err)
+	}
+	if !first.RanPython {
+		t.Fatalf("expected Python to run on first startup, got %+v", first)
+	}
+
+	rawOut, _ := os.ReadFile(outManifest)
+	rawGenomes, _ := os.ReadFile(genomesManifest)
+	rawRef, _ := os.ReadFile(refManifest)
+	rawTmp, _ := os.ReadFile(tmpManifest)
+	if !strings.Contains(string(rawOut), `"qc coverage"`) {
+		t.Fatalf("expected outdir alias manifest migrated, got: %s", string(rawOut))
+	}
+	if !strings.Contains(string(rawGenomes), `"qc coverage"`) {
+		t.Fatalf("expected genomes alias manifest migrated, got: %s", string(rawGenomes))
+	}
+	if !strings.Contains(string(rawRef), `"info calculate-coverage"`) {
+		t.Fatalf("reference_library must remain excluded, got: %s", string(rawRef))
+	}
+	if !strings.Contains(string(rawTmp), `"info calculate-coverage"`) {
+		t.Fatalf("temp_directory must remain excluded, got: %s", string(rawTmp))
+	}
+
+	// Second startup MUST hit marker_current without spawning Python!
+	second, err := EnsureStartupMigration(context.Background(), StartupMigrationOptions{
+		JobsDir:      jobsDir,
+		WorkspaceDir: ws,
+		ConfigPath:   cfgPath,
+		ExtraRoots:   []string{refLibDir, tempDir},
+		RunPython: func(context.Context, []string) error {
+			t.Fatal("expected marker_current fast-path when reference_library and temp_directory are populated")
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("second EnsureStartupMigration: %v", err)
+	}
+	if second.RanPython || second.Skipped != "marker_current" {
+		t.Fatalf("expected marker_current on second startup, got %+v", second)
+	}
+}
+
+func TestEnsureStartupMigrationDetectsNestedJobsAndStateManifests(t *testing.T) {
+	pyExec := findRepoPythonForMigrationTest(t)
+
+	// 1. Nested jobs/run/result.json inside jobsDir must NOT be skipped as no_candidates.
+	ws := t.TempDir()
+	jobsDir := filepath.Join(ws, "server", "jobs")
+	nestedResult := filepath.Join(jobsDir, "run", "result.json")
+	writeJSONFixture(t, nestedResult, map[string]any{
+		"schema":    "wgsextract.result/1",
+		"command":   "info calculate-coverage",
+		"status":    "ok",
+		"exit_code": 0,
+		"inputs":    []any{},
+		"outputs":   []any{},
+		"metrics":   map[string]any{},
+		"warnings":  []any{},
+		"resources": []any{},
+	})
+	cfgPath := filepath.Join(ws, "config.toml")
+	if err := os.WriteFile(cfgPath, []byte("# nested test\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	first, err := EnsureStartupMigration(context.Background(), StartupMigrationOptions{
+		JobsDir:      jobsDir,
+		WorkspaceDir: ws,
+		ConfigPath:   cfgPath,
+		Executable:   pyExec,
+	})
+	if err != nil {
+		t.Fatalf("first EnsureStartupMigration nested jobs: %v", err)
+	}
+	if !first.RanPython {
+		t.Fatalf("expected nested jobs/run/result.json to trigger Python migration, got %+v", first)
+	}
+	rawNested, _ := os.ReadFile(nestedResult)
+	if !strings.Contains(string(rawNested), `"qc coverage"`) {
+		t.Fatalf("expected nested jobs/run/result.json to be migrated, got: %s", string(rawNested))
+	}
+
+	// 2. Newly appearing <stateDir>/last-run.json must invalidate the existing marker.
+	lastRunPath := filepath.Join(ws, "last-run.json")
+	writeJSONFixture(t, lastRunPath, map[string]any{
+		"schema": "wgsextract.last-run/1",
+		"result": map[string]any{
+			"schema":    "wgsextract.result/1",
+			"command":   "info calculate-coverage",
+			"status":    "ok",
+			"exit_code": 0,
+			"inputs":    []any{},
+			"outputs":   []any{},
+			"metrics":   map[string]any{},
+			"warnings":  []any{},
+			"resources": []any{},
+		},
+	})
+	second, err := EnsureStartupMigration(context.Background(), StartupMigrationOptions{
+		JobsDir:      jobsDir,
+		WorkspaceDir: ws,
+		ConfigPath:   cfgPath,
+		Executable:   pyExec,
+	})
+	if err != nil {
+		t.Fatalf("second EnsureStartupMigration after last-run.json appeared: %v", err)
+	}
+	if !second.RanPython {
+		t.Fatalf("expected newly appearing last-run.json to trigger migration, got %+v", second)
+	}
+	rawLastRun, _ := os.ReadFile(lastRunPath)
+	if !strings.Contains(string(rawLastRun), `"qc coverage"`) {
+		t.Fatalf("expected last-run.json to be migrated, got: %s", string(rawLastRun))
+	}
+
+	// 3. Subsequent startup hits marker_current because last-run.json is now recorded.
+	third, err := EnsureStartupMigration(context.Background(), StartupMigrationOptions{
+		JobsDir:      jobsDir,
+		WorkspaceDir: ws,
+		ConfigPath:   cfgPath,
+		RunPython: func(context.Context, []string) error {
+			t.Fatal("expected marker_current once last-run.json is recorded")
+			return nil
+		},
+	})
+	if err != nil || third.RanPython || third.Skipped != "marker_current" {
+		t.Fatalf("expected marker_current after last-run.json migrated, got out=%+v err=%v", third, err)
+	}
+}
+
+func TestMigrationPathComparisonIsCaseSensitive(t *testing.T) {
+	pUpper := filepath.Join(string(filepath.Separator), "Data", "Out")
+	pLower := filepath.Join(string(filepath.Separator), "Data", "out")
+
+	if normMigrationPathKey(pUpper) == normMigrationPathKey(pLower) {
+		t.Fatalf("normMigrationPathKey must preserve case conservatively: %q == %q", pUpper, pLower)
+	}
+	deduped := dedupePaths([]string{pUpper, pLower})
+	if len(deduped) != 2 {
+		t.Fatalf("dedupePaths must not fold differing case spellings: got %v", deduped)
+	}
+
+	// Marker recording differing-case spelling MUST NOT falsely cover a root on fast-path.
+	root := t.TempDir()
+	outDir := filepath.Join(root, "Out")
+	if err := os.MkdirAll(outDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	resolvedOut, err := filepath.EvalSymlinks(outDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongCase := filepath.Join(filepath.Dir(resolvedOut), "out")
+	markerPath := filepath.Join(root, MigrationMarkerFilename)
+	writeJSONFixture(t, markerPath, map[string]any{
+		"schema":         MigrationMarkerSchema,
+		"version":        ExpectedMigrationVersion,
+		"migrated_roots": []string{wrongCase},
+		"missing_roots":  []string{},
+	})
+	if isMigrationMarkerCurrent(markerPath, []string{outDir}) {
+		t.Fatalf("differing-case marker entry %q must not falsely cover %q", wrongCase, outDir)
+	}
+
+	// Exact matching spelling hits the fast-path.
+	writeJSONFixture(t, markerPath, map[string]any{
+		"schema":         MigrationMarkerSchema,
+		"version":        ExpectedMigrationVersion,
+		"migrated_roots": []string{resolvedOut},
+		"missing_roots":  []string{},
+	})
+	if !isMigrationMarkerCurrent(markerPath, []string{outDir}) {
+		t.Fatalf("exact-case marker entry %q should cover %q", resolvedOut, outDir)
+	}
 }
