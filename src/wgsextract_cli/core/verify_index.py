@@ -123,14 +123,16 @@ class _FileIdentity:
     def same_path_version(self, path_now: _FileIdentity) -> bool:
         """Compare against a fresh ``path.lstat()`` identity.
 
-        On Windows, ``os.fstat(fd)`` uses the CRT and reports ``st_dev == 0``,
-        ``st_ino == 0``, and coarse timestamps, whereas ``path.lstat()`` uses
-        Win32 metadata with real NTFS volume/file IDs and 100ns timestamps.
-        When ``fstat`` lacks device/inode identity, compare against the
-        ``lstat()`` snapshot captured while holding the open FD; on POSIX,
+        On Windows, ``os.fstat(fd)`` and ``path.lstat()`` come from different
+        Win32/CRT stat domains (differing in ``st_dev``, ``st_ino``, and
+        timestamp fields), so cross-comparing ``fstat`` against ``lstat``
+        produces false mismatches. Compare ``lstat()`` against ``lstat()`` on
+        Windows (and whenever ``fstat`` reports zero device/inode); on POSIX,
         require both the FD and path snapshots to match.
         """
-        if self.dev == 0 and self.ino == 0 and self.lstat_id is not None:
+        if (
+            os.name == "nt" or (self.dev == 0 and self.ino == 0)
+        ) and self.lstat_id is not None:
             return self.lstat_id.same_version(path_now)
         if self.lstat_id is not None and not self.lstat_id.same_version(path_now):
             return False

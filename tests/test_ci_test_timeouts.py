@@ -160,6 +160,11 @@ def test_2762_pytest_cli_timeout_terminates_hung_test(tmp_path: Path) -> None:
     test_file = tmp_path / "test_hung_cli_timeout.py"
     test_file.write_text(
         "import time\n"
+        "import pytest\n"
+        "\n"
+        "@pytest.mark.timeout(30)\n"
+        "def test_warmup_session_fixtures() -> None:\n"
+        "    assert True\n"
         "\n"
         "def test_hangs() -> None:\n"
         "    while True:\n"
@@ -169,11 +174,11 @@ def test_2762_pytest_cli_timeout_terminates_hung_test(tmp_path: Path) -> None:
         "    assert True\n",
         encoding="utf-8",
     )
-    result = _run_pytest_with_conftest(test_file, "--test-timeout=0.4")
+    result = _run_pytest_with_conftest(test_file, "--test-timeout=0.5")
     combined = result.stdout + "\n" + result.stderr
     assert result.returncode == 1, combined
     assert "timed out" in combined.lower(), combined
-    assert "1 failed, 1 passed" in result.stdout, combined
+    assert "1 failed, 2 passed" in result.stdout, combined
     assert "Current thread" in result.stderr or "Thread 0x" in result.stderr, (
         f"expected faulthandler traceback on stderr, got:\n{result.stderr}"
     )
@@ -186,7 +191,11 @@ def test_2762_pytest_timeout_marker_and_disable(tmp_path: Path) -> None:
         "import pytest\n"
         "from tests.timeout_guard import active_timeout_count\n"
         "\n"
-        "@pytest.mark.timeout(0.3)\n"
+        "@pytest.mark.timeout(30)\n"
+        "def test_warmup_session_fixtures() -> None:\n"
+        "    assert True\n"
+        "\n"
+        "@pytest.mark.timeout(0.4)\n"
         "def test_marker_hangs() -> None:\n"
         "    while True:\n"
         "        time.sleep(0.05)\n"
@@ -197,11 +206,11 @@ def test_2762_pytest_timeout_marker_and_disable(tmp_path: Path) -> None:
         "    time.sleep(0.45)\n",
         encoding="utf-8",
     )
-    result = _run_pytest_with_conftest(marker_file, "--test-timeout=0.2")
+    result = _run_pytest_with_conftest(marker_file, "--test-timeout=0.3")
     combined = result.stdout + "\n" + result.stderr
     assert result.returncode == 1, combined
     assert "timed out" in combined.lower(), combined
-    assert "1 failed, 1 passed" in result.stdout, combined
+    assert "1 failed, 2 passed" in result.stdout, combined
 
     cli_disable_file = tmp_path / "test_disable_cli_timeout.py"
     cli_disable_file.write_text(
@@ -230,25 +239,29 @@ def test_2762_shared_monotonic_deadline_spans_setup_and_call(tmp_path: Path) -> 
         "import time\n"
         "import pytest\n"
         "\n"
+        "@pytest.mark.timeout(30)\n"
+        "def test_warmup_session_fixtures() -> None:\n"
+        "    assert True\n"
+        "\n"
         "@pytest.fixture\n"
         "def slow_setup():\n"
-        "    for _ in range(8):\n"
+        "    for _ in range(12):\n"
         "        time.sleep(0.05)\n"
         "    yield\n"
         f"    Path({str(teardown_marker)!r}).write_text('cleaned', encoding='utf-8')\n"
         "\n"
         "def test_sum_exceeds_single_deadline(slow_setup) -> None:\n"
-        "    for _ in range(8):\n"
+        "    for _ in range(12):\n"
         "        time.sleep(0.05)\n",
         encoding="utf-8",
     )
-    # Neither setup (0.4s) nor call (0.4s) exceeds 0.6s individually, but their
-    # combined duration (0.8s) exceeds the single shared monotonic deadline.
-    result = _run_pytest_with_conftest(test_file, "--test-timeout=0.6")
+    # Neither setup (0.6s) nor call (0.6s) exceeds 0.9s individually, but their
+    # combined duration (1.2s) exceeds the single shared monotonic deadline.
+    result = _run_pytest_with_conftest(test_file, "--test-timeout=0.9")
     combined = result.stdout + "\n" + result.stderr
     assert result.returncode == 1, combined
     assert "timed out" in combined.lower(), combined
-    assert "1 failed" in result.stdout, combined
+    assert "1 failed, 1 passed" in result.stdout, combined
     assert teardown_marker.read_text(encoding="utf-8") == "cleaned"
 
 
@@ -258,6 +271,11 @@ def test_2762_committed_timeout_fails_even_if_test_swallows_base_exception(
     test_file = tmp_path / "test_swallowed_timeout.py"
     test_file.write_text(
         "import time\n"
+        "import pytest\n"
+        "\n"
+        "@pytest.mark.timeout(30)\n"
+        "def test_warmup_session_fixtures() -> None:\n"
+        "    assert True\n"
         "\n"
         "def test_catches_base_exception_and_returns() -> None:\n"
         "    try:\n"
@@ -270,11 +288,11 @@ def test_2762_committed_timeout_fails_even_if_test_swallows_base_exception(
         "    assert True\n",
         encoding="utf-8",
     )
-    result = _run_pytest_with_conftest(test_file, "--test-timeout=0.2")
+    result = _run_pytest_with_conftest(test_file, "--test-timeout=0.4")
     combined = result.stdout + "\n" + result.stderr
     assert result.returncode == 1, combined
     assert "timed out" in combined.lower(), combined
-    assert "1 failed, 1 passed" in result.stdout, combined
+    assert "1 failed, 2 passed" in result.stdout, combined
 
 
 def test_2762_timer_callback_paused_during_dump_never_injects_into_next_phase() -> None:

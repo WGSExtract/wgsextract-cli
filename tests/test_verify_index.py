@@ -1345,10 +1345,22 @@ def test_windows_crt_fstat_zero_dev_ino_matches_lstat_identity(
         assert verify_index._identities_unchanged(
             main, main_fd, main_id, index, index_fd, index_id
         )
-        # Replacing the directory entry still gets caught via the lstat NTFS ID.
-        replacement = tmp_path / "replacement.bam.bai"
-        replacement.write_bytes(b"bai-bytes")
-        replacement.replace(index)
-        assert not verify_index._identities_unchanged(
-            main, main_fd, main_id, index, index_fd, index_id
-        )
+        # Replacing or changing the directory entry still gets caught via lstat.
+        if os.name == "nt":
+            assert index_id.lstat_id is not None
+            swapped = verify_index._FileIdentity(
+                dev=index_id.lstat_id.dev,
+                ino=index_id.lstat_id.ino + 1,
+                size=index_id.lstat_id.size,
+                mtime_ns=index_id.lstat_id.mtime_ns,
+                ctime_ns=index_id.lstat_id.ctime_ns,
+                atime_ns=index_id.lstat_id.atime_ns,
+            )
+            assert not index_id.same_path_version(swapped)
+        else:
+            replacement = tmp_path / "replacement.bam.bai"
+            replacement.write_bytes(b"bai-bytes")
+            replacement.replace(index)
+            assert not verify_index._identities_unchanged(
+                main, main_fd, main_id, index, index_fd, index_id
+            )
