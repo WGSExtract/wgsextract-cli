@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from wgsextract_cli.core.input_kinds import (
     InputKind,
@@ -113,6 +114,13 @@ class InspectParams(Params):
         help="Write a standalone HTML report in dFASTA --detailed mode (default: on for dFASTA).",
         action="boolean_optional",
     )
+
+    @classmethod
+    def read_only_allows(cls, field: str, values: Mapping[str, Any]) -> bool:
+        """dFASTA ``detailed``/``verify_md5`` with explicit ``html=False`` writes no
+        files; ``__post_init__``/``preflight`` still rejects ``html=False`` for
+        non-dFASTA inputs."""
+        return field in ("detailed", "verify_md5") and values.get("html") is False
 
     def read_only_overrides(self, *, allow_io: bool = False) -> dict[str, object]:
         """In read-only mode, disable BAM/CRAM cache for alignment inputs.

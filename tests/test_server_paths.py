@@ -584,13 +584,15 @@ def test_inspect_read_only_content_detected_bam_skips_outdir_creation(
         ({}, False),
         ({}, True),
         ({"detailed": True, "html": False}, False),
+        ({"detailed": True, "html": False}, True),
     ],
 )
 def test_inspect_non_writing_dfasta_emits_no_outdir_or_write_folders(
     tmp_path: Path, extra_params: dict[str, object], read_only: bool
 ) -> None:
-    """P1 (#2181 Round 4): plain (or html=False) dFASTA inspect writes no report,
-    so it skips default_outdir and emits empty Submission.outdir & write_folders."""
+    """P1 (#2181 Round 4/5): plain (or html=False) dFASTA inspect writes no report,
+    so it skips default_outdir, emits empty Submission.outdir & write_folders, and
+    remains allowed under read_only=True while report-writing detailed=True is refused."""
     from wgsextract_cli.server.job_paths import prepare_submission, write_folders
     from wgsextract_cli.server.plan_helper import PreflightContext, _handle_prepare
 
@@ -638,5 +640,19 @@ def test_inspect_non_writing_dfasta_emits_no_outdir_or_write_folders(
     assert prepared["outdir"] == ""
     assert prepared["write_folders"] == []
     assert not missing_out.exists()
+
+    # Report-writing detailed=True (default html=True) must still be refused under read_only=True.
+    if read_only:
+        with pytest.raises(RequestError) as refused:
+            _handle_prepare(
+                {
+                    "op": "inspect",
+                    "params": {"input": str(dfna), "detailed": True},
+                    "read_only": True,
+                },
+                ctx,
+                guard,
+            )
+        assert (refused.value.status, refused.value.code) == (403, "read_only")
     schema = json_schema(find("call/small").params)
     assert schema["properties"]["qc_min_depth"]["minimum"] == 0

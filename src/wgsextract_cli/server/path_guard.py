@@ -317,6 +317,7 @@ def params_from_json(op: Operation, data: object, *, read_only: bool = False) ->
             and item.spec.writes
             and value is not None
             and value != item.safe_value
+            and not op.params.read_only_allows(key, data)
         ):
             raise RequestError(
                 403,

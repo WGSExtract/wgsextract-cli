@@ -326,6 +326,12 @@ class Params:
         """Field names whose config.toml default does not apply to this mode."""
         return ()
 
+    @classmethod
+    def read_only_allows(cls, field: str, values: Mapping[str, Any]) -> bool:
+        """Whether a ``writes`` field is non-writing given the other request values."""
+        del field, values
+        return False
+
     def read_only_overrides(self, *, allow_io: bool = False) -> dict[str, Any] | None:
         """Override safe_value defaults for read-only server mode, or None to use all safe_values."""
         del allow_io
