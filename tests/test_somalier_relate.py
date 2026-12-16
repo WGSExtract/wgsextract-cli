@@ -262,14 +262,9 @@ def _fast_htslib() -> Iterator[None]:
                         if (
                             resolved == samtools_exe
                             and pysam_mod is not None
+                            and len(cmd_list) == 5
                             and cmd_list[1] == "view"
-                            and (
-                                (len(cmd_list) == 4 and cmd_list[2] == "-H")
-                                or (
-                                    len(cmd_list) == 5
-                                    and set(cmd_list[2:4]) == {"-H", "--no-PG"}
-                                )
-                            )
+                            and set(cmd_list[2:4]) == {"-H", "--no-PG"}
                         ):
                             cwd = kwargs.get("cwd")
                             stdin = kwargs.get("stdin")
@@ -277,7 +272,7 @@ def _fast_htslib() -> Iterator[None]:
                                 cwd is None
                                 or Path(cwd).resolve() == Path.cwd().resolve()
                             )
-                            target = cmd_list[-1]
+                            target = cmd_list[4]
                             if (
                                 same_cwd
                                 and stdin in (None, subprocess.DEVNULL)
@@ -530,6 +525,10 @@ def _family_sketches(family: Path, tmp_path_factory: pytest.TempPathFactory) -> 
             for output in result.outputs
             if output.role == "somalier_sketch"
         ]
+        expected_sketch_dir = (run_dir / "out" / "somalier").resolve()
+        assert all(
+            src.resolve().parent == expected_sketch_dir for src in sketch_outputs
+        )
         sketch_names = [src.name for src in sketch_outputs]
         assert len(sketch_names) == len(set(sketch_names))
         assert set(sketch_names) == set(_SKETCH_FILES)

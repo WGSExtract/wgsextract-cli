@@ -35,7 +35,6 @@ from tests.htslib_helpers import needs_htslib, sam_to_bam
 from tests.session_probe_cache import install_session_probe_cache
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
-from wgsextract_cli.commands.qc import contamination as contamination_cmd
 from wgsextract_cli.core import (
     contamination,
     process_registry,
@@ -207,16 +206,6 @@ def _fast_contamination_runtime(
     xdg_cache = shared_basetemp_cache(tmp_path_factory, "contamination-xdg")
     xdg_cache.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("XDG_CACHE_HOME", str(xdg_cache))
-    direct_vb, _ = _direct_verifybamid2_info()
-    if direct_vb is not None:
-        real_env_tool = contamination_cmd.env_tool
-
-        def _fast_env_tool(tool: str, env: str, note: str = "") -> list[str]:
-            if tool == "verifybamid2" and env == "verifybamid2":
-                return list(direct_vb)
-            return real_env_tool(tool, env, note)
-
-        monkeypatch.setattr(contamination_cmd, "env_tool", _fast_env_tool)
     guarded_spawn, real_terminate, safe_terminate = _install_guarded_fast_htslib(
         monkeypatch
     )
