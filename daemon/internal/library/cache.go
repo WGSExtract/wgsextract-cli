@@ -97,11 +97,11 @@ type scanCache struct {
 	lastExternalDeps         []externalDepCheck
 	lastScope                snapshotScopeFingerprint
 	lastJobEpoch             uint64
-	lastHasCoverage          bool
-	lastHasSex               bool
+	lastEnrichment           scanEnrichmentMask
 	warmSnapshot             *Library
 	warmScope                snapshotScopeFingerprint
 	warmHasDesktopSelections bool
+	warmEnrichment           scanEnrichmentMask
 	invalidationGen          uint64
 	lastBuiltGen             uint64
 	dirty                    bool
@@ -161,9 +161,11 @@ func (c *scanCache) invalidate() uint64 {
 	c.lastLocations = nil
 	c.lastStamps = nil
 	c.lastScope = snapshotScopeFingerprint{}
+	c.lastEnrichment = 0
 	c.warmSnapshot = nil
 	c.warmScope = snapshotScopeFingerprint{}
 	c.warmHasDesktopSelections = false
+	c.warmEnrichment = 0
 	// Drop directory listings so the next scan re-lists directories, while retaining
 	// per-(path, FileStamp) content caches so unchanged files never re-read headers/content.
 	clear(c.dirs)
