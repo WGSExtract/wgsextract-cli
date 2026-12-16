@@ -377,6 +377,8 @@ type Server struct {
 	jobRestartMu             sync.Mutex
 	restartStateMu           sync.RWMutex
 	rootsRestartRequired     bool
+	dynamicBaseAllowed       []string
+	hasDynamicBaseAllowed    bool
 	rootsRestartFailed       bool
 	activeDestructiveAllowed *bool
 
@@ -1106,6 +1108,12 @@ func (s *Server) publishNativeAllowedRootsIfGen(expectedGen uint64, roots []stri
 	if !current {
 		return false
 	}
+	baseCopy := make([]string, len(roots))
+	copy(baseCopy, roots)
+	s.restartStateMu.Lock()
+	s.dynamicBaseAllowed = baseCopy
+	s.hasDynamicBaseAllowed = true
+	s.restartStateMu.Unlock()
 	if lib != nil {
 		lib.SetAllowedRoots(roots)
 	}
@@ -1113,6 +1121,17 @@ func (s *Server) publishNativeAllowedRootsIfGen(expectedGen uint64, roots []stri
 		mgr.SetAllowed(s.mergeConfiguredDataRoots(roots))
 	}
 	return lib != nil || mgr != nil
+}
+
+// refreshNativeJobAllowedRoots recomputes the live job manager's effective
+// allowed roots from the current base permissions plus current effective config
+// data roots (for example after Settings overrides reference_library).
+func (s *Server) refreshNativeJobAllowedRoots() {
+	ws := s.snapshotWorkspace()
+	if ws.nativeJobs == nil {
+		return
+	}
+	ws.nativeJobs.SetAllowed(s.effectiveNativeAllowedRoots(ws))
 }
 
 // publishNativeDestructiveIfGen publishes the effective destructive-mode policy to nativeLibrary

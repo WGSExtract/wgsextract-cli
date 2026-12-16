@@ -590,7 +590,7 @@ func runServe(args []string) error {
 		NativeLibrary:              nativeLibrarySvc,
 		MCPJobManager:              mcpJobMgr,
 		PreflightEvaluator:         preflightEvaluator,
-		PreflightAllowed:           jobAllowed,
+		PreflightAllowed:           nativeAllowed,
 		AllowDestructive:           *allowDestructive,
 		AllowReferenceRemoval:      effectiveRefRemoval,
 		MCPEnabled:                 *mcpEnabled,

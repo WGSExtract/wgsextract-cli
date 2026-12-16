@@ -191,32 +191,38 @@ func (s *Server) mergeConfiguredDataRoots(roots []string) []string {
 	return MergeAllowedRoots(roots, extra)
 }
 
-func (s *Server) effectiveNativeAllowedRoots(ws workspaceSnapshot) []string {
-	var base []string
+func (s *Server) effectiveBaseAllowedRoots(ws workspaceSnapshot) []string {
+	s.restartStateMu.RLock()
+	hasDyn := s.hasDynamicBaseAllowed
+	var dynCopy []string
+	if hasDyn {
+		dynCopy = make([]string, len(s.dynamicBaseAllowed))
+		copy(dynCopy, s.dynamicBaseAllowed)
+	}
+	s.restartStateMu.RUnlock()
+	if hasDyn {
+		return dynCopy
+	}
 	switch {
 	case ws.nativeLibrary != nil:
 		roots := ws.nativeLibrary.AllowedRoots()
 		if roots == nil {
-			base = []string{}
-		} else {
-			base = roots
+			return []string{}
 		}
-	case ws.nativeJobs != nil && ws.nativeJobs.HasDynamicAllowed():
-		roots := ws.nativeJobs.Allowed()
-		if roots == nil {
-			base = []string{}
-		} else {
-			base = roots
-		}
+		return roots
 	case s.cfg.PreflightAllowed != nil:
-		base = make([]string, len(s.cfg.PreflightAllowed))
+		base := make([]string, len(s.cfg.PreflightAllowed))
 		copy(base, s.cfg.PreflightAllowed)
+		return base
 	case ws.nativeJobs != nil:
-		base = ws.nativeJobs.Allowed()
+		return ws.nativeJobs.Allowed()
 	default:
-		base = nil
+		return nil
 	}
-	return s.mergeConfiguredDataRoots(base)
+}
+
+func (s *Server) effectiveNativeAllowedRoots(ws workspaceSnapshot) []string {
+	return s.mergeConfiguredDataRoots(s.effectiveBaseAllowedRoots(ws))
 }
 
 func (s *Server) buildPreflightContext(mgr *jobs.Manager, local bool) jobs.PreflightContext {

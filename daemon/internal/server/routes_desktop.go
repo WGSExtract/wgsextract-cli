@@ -268,6 +268,79 @@ func (s *Server) ActiveWorkspaceDir() string {
 	return s.activeWorkspaceDir()
 }
 
+// DefaultUsersWorkspaceDir resolves the users workspace directory using the
+// desktop location record (settings.json) and home fallback, matching Python's
+// core/users_workspace.py:users_workspace().
+func DefaultUsersWorkspaceDir(appSupportDir string) string {
+	home, _ := os.UserHomeDir()
+	fallback := ""
+	if home != "" {
+		fallback = filepath.Join(home, "wgs-extract")
+	}
+
+	var dirs []string
+	seen := make(map[string]struct{}, 4)
+	addDir := func(d string) {
+		d = strings.TrimSpace(d)
+		if d == "" {
+			return
+		}
+		clean := filepath.Clean(d)
+		if _, dup := seen[clean]; dup {
+			return
+		}
+		seen[clean] = struct{}{}
+		dirs = append(dirs, clean)
+	}
+	if envDir := strings.TrimSpace(os.Getenv("WGSEXTRACT_GUI_APP_DATA")); envDir != "" && filepath.IsAbs(envDir) {
+		addDir(envDir)
+	}
+	if appSupportDir != "" {
+		addDir(appSupportDir)
+	}
+	if runtime.GOOS == "windows" {
+		if local := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); local != "" && filepath.IsAbs(local) {
+			addDir(filepath.Join(local, "WGSExtract-gui"))
+			addDir(filepath.Join(local, "dev.guiforcli.web.embed.wgsextract"))
+		}
+	}
+	if base := runner.AppSupportDirectory(); base != "" {
+		addDir(base)
+		addDir(filepath.Join(filepath.Dir(base), "dev.guiforcli.web.embed.wgsextract"))
+	}
+
+	for _, dir := range dirs {
+		raw, err := os.ReadFile(filepath.Join(dir, "settings.json"))
+		if err != nil {
+			continue
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
+			continue
+		}
+		for _, key := range []string{
+			"usersWorkspaces",
+			"bundleWorkspacesDirectory",
+			"defaultUsersWorkspaceRoots",
+			"defaultWorkspaceRoots",
+		} {
+			if key == "bundleWorkspacesDirectory" {
+				if legacy, ok := doc[key].(string); ok && filepath.IsAbs(legacy) {
+					return filepath.Join(legacy, "wgs-extract")
+				}
+				continue
+			}
+			if entries, ok := doc[key].(map[string]any); ok {
+				if chosen, ok := entries["wgs-extract"].(string); ok && filepath.IsAbs(chosen) {
+					return chosen
+				}
+			}
+		}
+		return fallback
+	}
+	return fallback
+}
+
 func (s *Server) activeConfigFilePath() string {
 	s.bundleMu.RLock()
 	cfgPath := s.configFilePath
@@ -275,6 +348,9 @@ func (s *Server) activeConfigFilePath() string {
 	s.bundleMu.RUnlock()
 	if cfgPath != "" {
 		return cfgPath
+	}
+	if wsDir == "" {
+		wsDir = DefaultUsersWorkspaceDir(s.cfg.AppSupportDir)
 	}
 	if wsDir != "" {
 		wsCfg := filepath.Join(wsDir, "config.toml")
@@ -296,8 +372,11 @@ func (s *Server) explicitConfigFilePath() string {
 	return s.activeConfigFilePath()
 }
 
-func (s *Server) effectiveConfigLayerPaths() []string {
-	primary := s.activeConfigFilePath()
+func (s *Server) effectiveConfigLayerPathsFor(primaryOverride string) []string {
+	primary := strings.TrimSpace(primaryOverride)
+	if primary == "" {
+		primary = s.activeConfigFilePath()
+	}
 	if s.cfg.ExplicitConfigFile {
 		if primary == "" {
 			return nil
@@ -339,6 +418,10 @@ func (s *Server) effectiveConfigLayerPaths() []string {
 	return layers
 }
 
+func (s *Server) effectiveConfigLayerPaths() []string {
+	return s.effectiveConfigLayerPathsFor("")
+}
+
 func (s *Server) activeWorkspaceDir() string {
 	s.bundleMu.RLock()
 	wsDir := s.workspaceDir
@@ -350,7 +433,7 @@ func (s *Server) activeWorkspaceDir() string {
 	if cfgPath != "" {
 		return filepath.Dir(cfgPath)
 	}
-	return ""
+	return DefaultUsersWorkspaceDir(s.cfg.AppSupportDir)
 }
 
 type resultOpenRequest struct {
@@ -507,6 +590,9 @@ func (s *Server) applyAllowedRoots(ctx context.Context, capturedGen uint64, targ
 			effectiveDestructive = &v
 		}
 		doc, rerr := s.readEffectiveConfigTOMLDoc(target)
+		if rerr != nil {
+			return markFailed()
+		}
 		s.restartStateMu.Lock()
 		s.rootsRestartRequired = false
 		s.rootsRestartFailed = false
@@ -515,9 +601,7 @@ func (s *Server) applyAllowedRoots(ctx context.Context, capturedGen uint64, targ
 			s.activeDestructiveAllowed = &v
 		}
 		s.restartStateMu.Unlock()
-		if rerr == nil {
-			s.publishNativeAllowedRootsIfGen(appliedGen, extractAllowedRoots(doc))
-		}
+		s.publishNativeAllowedRootsIfGen(appliedGen, extractAllowedRoots(doc))
 		if effectiveDestructive != nil {
 			s.publishNativeDestructiveIfGen(appliedGen, *effectiveDestructive)
 		}
@@ -918,6 +1002,7 @@ func (s *Server) handleNextSettingsSave(w http.ResponseWriter, r *http.Request, 
 	}
 
 	s.invalidateReferencesCache()
+	s.refreshNativeJobAllowedRoots()
 
 	type nextSettingsSaveResponse struct {
 		Values any `json:"values"`
@@ -1782,22 +1867,6 @@ func (s *Server) machineConfigFilePath() string {
 	return ""
 }
 
-func (s *Server) readMachineConfigTOMLDoc() (map[string]any, error) {
-	machinePath := s.machineConfigFilePath()
-	if machinePath == "" {
-		return nil, nil
-	}
-	resolved := machinePath
-	if r, err := auth.RealPathAllowingMissing(machinePath); err == nil {
-		resolved = r
-	}
-	defaults, err := readConfigTOMLDoc(resolved)
-	if err != nil {
-		return nil, fmt.Errorf("machine config %s: %w", machinePath, err)
-	}
-	return defaults, nil
-}
-
 // normalizeConfigAliases maps legacy config.toml aliases onto canonical keys on
 // a single TOML layer in deterministic Python CONFIG_ALIASES order (matching core/config.py:378-380).
 func normalizeConfigAliases(doc map[string]any) map[string]any {
@@ -1900,7 +1969,9 @@ func (s *Server) shouldLayerLegacyConfig(userTarget string) bool {
 	if s.cfg.ConfigFilePath == "" {
 		return true
 	}
-	wsDir := s.activeWorkspaceDir()
+	s.bundleMu.RLock()
+	wsDir := s.workspaceDir
+	s.bundleMu.RUnlock()
 	if wsDir == "" {
 		return false
 	}
@@ -1915,38 +1986,46 @@ func (s *Server) readBaseConfigTOMLDoc(userTarget string) (map[string]any, error
 	if s.cfg.ExplicitConfigFile {
 		return map[string]any{}, nil
 	}
-	defaults, err := s.readMachineConfigTOMLDoc()
-	if err != nil {
-		return nil, err
-	}
-	if s.shouldLayerLegacyConfig(userTarget) {
-		if legacyPath := ActiveLegacyConfigPath(); legacyPath != "" {
-			resolvedLegacy := legacyPath
-			if r, rerr := auth.RealPathAllowingMissing(legacyPath); rerr == nil {
-				resolvedLegacy = r
-			}
-			if userTarget == "" || filepath.Clean(resolvedLegacy) != filepath.Clean(userTarget) {
-				legacyDoc, lerr := readConfigTOMLDoc(resolvedLegacy)
-				if lerr != nil {
-					return nil, fmt.Errorf("legacy config %s: %w", legacyPath, lerr)
-				}
-				defaults = mergeConfigTOMLDocs(defaults, legacyDoc)
-			}
+	canonicalTarget := filepath.Clean(userTarget)
+	if userTarget != "" {
+		if r, err := auth.RealPathAllowingMissing(userTarget); err == nil {
+			canonicalTarget = filepath.Clean(r)
 		}
 	}
-	return defaults, nil
+	layers := s.effectiveConfigLayerPathsFor(userTarget)
+	merged := map[string]any{}
+	for _, layerPath := range layers {
+		resolved := layerPath
+		if r, err := auth.RealPathAllowingMissing(layerPath); err == nil {
+			resolved = r
+		}
+		if userTarget != "" && filepath.Clean(resolved) == canonicalTarget {
+			continue
+		}
+		layerDoc, err := readConfigTOMLDoc(resolved)
+		if err != nil {
+			return nil, fmt.Errorf("config layer %s: %w", layerPath, err)
+		}
+		merged = mergeConfigTOMLDocs(merged, layerDoc)
+	}
+	return merged, nil
 }
 
 func (s *Server) readEffectiveConfigTOMLDoc(userTarget string) (map[string]any, error) {
-	baseDoc, err := s.readBaseConfigTOMLDoc(userTarget)
-	if err != nil {
-		return nil, err
+	layers := s.effectiveConfigLayerPathsFor(userTarget)
+	merged := map[string]any{}
+	for _, layerPath := range layers {
+		resolved := layerPath
+		if r, err := auth.RealPathAllowingMissing(layerPath); err == nil {
+			resolved = r
+		}
+		layerDoc, err := readConfigTOMLDoc(resolved)
+		if err != nil {
+			return nil, fmt.Errorf("config %s: %w", layerPath, err)
+		}
+		merged = mergeConfigTOMLDocs(merged, layerDoc)
 	}
-	userDoc, err := readConfigTOMLDoc(userTarget)
-	if err != nil {
-		return nil, fmt.Errorf("user config %s: %w", userTarget, err)
-	}
-	return mergeConfigTOMLDocs(baseDoc, userDoc), nil
+	return merged, nil
 }
 
 // StartupConfigOptions configures daemon startup config layer loading.

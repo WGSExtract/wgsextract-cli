@@ -609,8 +609,7 @@ func Test2753DaemonToWorkerDistinctWorkspacesAndExplicitConfig(t *testing.T) {
 				if cur.Status() != jobs.StatusSucceeded {
 					t.Fatalf("job failed (%s): %+v", cur.Status(), rec.Error)
 				}
-				raw, _ := json.Marshal(rec.Result)
-				return string(raw)
+				return extractRefLibPathFromJobResult(t, rec.Result)
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
@@ -618,17 +617,320 @@ func Test2753DaemonToWorkerDistinctWorkspacesAndExplicitConfig(t *testing.T) {
 		return ""
 	}
 
-	outA := runStatus(wsA, "")
-	if !strings.Contains(outA, refA) {
-		t.Fatalf("workspace A worker result did not use workspace A ref %q: %s", refA, outA)
+	gotA := runStatus(wsA, "")
+	if filepath.Clean(gotA) != filepath.Clean(refA) {
+		t.Fatalf("workspace A worker referenceLibrary.path = %q, want %q", gotA, refA)
 	}
-	outB := runStatus(wsB, "")
-	if !strings.Contains(outB, legacyRef) {
-		t.Fatalf("workspace B worker result did not inherit legacy ref %q: %s", legacyRef, outB)
+	gotB := runStatus(wsB, "")
+	if filepath.Clean(gotB) != filepath.Clean(legacyRef) {
+		t.Fatalf("workspace B worker referenceLibrary.path = %q, want %q", gotB, legacyRef)
 	}
-	outExplicit := runStatus(wsA, explicitCfg)
-	if !strings.Contains(outExplicit, refExplicit) || strings.Contains(outExplicit, refA) {
-		t.Fatalf("explicit config worker result did not isolate to %q: %s", refExplicit, outExplicit)
+	gotExplicit := runStatus(wsA, explicitCfg)
+	if filepath.Clean(gotExplicit) != filepath.Clean(refExplicit) {
+		t.Fatalf("explicit config worker referenceLibrary.path = %q, want %q", gotExplicit, refExplicit)
+	}
+}
+
+func extractRefLibPathFromJobResult(t *testing.T, result any) string {
+	t.Helper()
+	raw, err := json.Marshal(result)
+	if err != nil {
+		t.Fatalf("marshal job result: %v", err)
+	}
+	var env struct {
+		ReferenceLibrary *struct {
+			Path string `json:"path"`
+		} `json:"referenceLibrary"`
+		Details *struct {
+			ReferenceLibrary *struct {
+				Path string `json:"path"`
+			} `json:"referenceLibrary"`
+		} `json:"details"`
+		Data *struct {
+			ReferenceLibrary *struct {
+				Path string `json:"path"`
+			} `json:"referenceLibrary"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		t.Fatalf("unmarshal job result %s: %v", string(raw), err)
+	}
+	switch {
+	case env.Details != nil && env.Details.ReferenceLibrary != nil && env.Details.ReferenceLibrary.Path != "":
+		return env.Details.ReferenceLibrary.Path
+	case env.ReferenceLibrary != nil && env.ReferenceLibrary.Path != "":
+		return env.ReferenceLibrary.Path
+	case env.Data != nil && env.Data.ReferenceLibrary != nil && env.Data.ReferenceLibrary.Path != "":
+		return env.Data.ReferenceLibrary.Path
+	default:
+		t.Fatalf("referenceLibrary.path missing in job result: %s", string(raw))
+		return ""
+	}
+}
+
+func Test2753StartupAndSettingsWithoutConfigOrWorkspaceFlags(t *testing.T) {
+	home := t.TempDir()
+	legacyCfg := setupIsolatedLegacyPath(t, home)
+	if err := os.MkdirAll(filepath.Dir(legacyCfg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Point WGSEXTRACT_GUI_APP_DATA at a custom moved workspace record.
+	appData := filepath.Join(home, "desktop-app-data")
+	movedWS := filepath.Join(home, "moved-workspace")
+	for _, dir := range []string{appData, movedWS} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("WGSEXTRACT_GUI_APP_DATA", appData)
+	settingsJSON := map[string]any{
+		"usersWorkspaces": map[string]any{
+			"wgs-extract": movedWS,
+		},
+	}
+	rawSettings, err := json.Marshal(settingsJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(appData, "settings.json"), rawSettings, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(legacyCfg, []byte("reference_library = \"/legacy/ref\"\ntemp_directory = \"/legacy/tmp\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	movedCfg := filepath.Join(movedWS, "config.toml")
+	if err := os.WriteFile(movedCfg, []byte("temp_directory = \"/moved/tmp\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. LoadEffectiveStartupConfig with neither ExplicitConfigFile nor WorkspaceDir.
+	doc, primary, err := LoadEffectiveStartupConfig(StartupConfigOptions{})
+	if err != nil {
+		t.Fatalf("LoadEffectiveStartupConfig failed: %v", err)
+	}
+	if primary != movedCfg {
+		t.Fatalf("startup primary = %q, want moved workspace config %q", primary, movedCfg)
+	}
+	if doc["temp_directory"] != "/moved/tmp" {
+		t.Fatalf("startup temp_directory = %v, want /moved/tmp", doc["temp_directory"])
+	}
+	if doc["reference_library"] != "/legacy/ref" {
+		t.Fatalf("startup reference_library = %v, want /legacy/ref", doc["reference_library"])
+	}
+
+	// 2. Server with neither ConfigFilePath nor WorkspaceDir matches startup and Python.
+	srv, err := New(Config{
+		APIToken:          testDesktopToken,
+		DetectNetworkCost: func() string { return "unconstrained" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	if got := srv.ActiveConfigFilePath(); got != movedCfg {
+		t.Fatalf("ActiveConfigFilePath() = %q, want %q", got, movedCfg)
+	}
+	layers := srv.effectiveConfigLayerPaths()
+	if len(layers) != 2 || layers[0] != legacyCfg || layers[1] != movedCfg {
+		t.Fatalf("effectiveConfigLayerPaths() = %v, want [%q %q]", layers, legacyCfg, movedCfg)
+	}
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	hdr := map[string]string{auth.APITokenHeader: testDesktopToken}
+	resp, body := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/settings", map[string]any{}, hdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/next/settings = %d, want 200 (%v)", resp.StatusCode, body)
+	}
+	values, _ := body["values"].(map[string]any)
+	if values["temp_directory"] != "/moved/tmp" {
+		t.Fatalf("Settings temp_directory = %v, want /moved/tmp", values["temp_directory"])
+	}
+	if values["reference_library"] != "/legacy/ref" {
+		t.Fatalf("Settings reference_library = %v, want /legacy/ref", values["reference_library"])
+	}
+}
+
+func Test2753SymlinkedWorkspaceToMachineConfigNeverAppliesMachineTwice(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX symlink test")
+	}
+	home := t.TempDir()
+	wsDir := filepath.Join(home, "wgs-extract")
+	if err := os.MkdirAll(wsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacyCfg := setupIsolatedLegacyPath(t, home)
+	if err := os.MkdirAll(filepath.Dir(legacyCfg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	machineCfg := filepath.Join(t.TempDir(), "machine-config.toml")
+	if err := os.WriteFile(machineCfg, []byte("use_type = \"commercial\"\ntemp_directory = \"/machine/tmp\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacyCfg, []byte("use_type = \"academic\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wsCfg := filepath.Join(wsDir, "config.toml")
+	if err := os.Symlink(machineCfg, wsCfg); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := New(Config{
+		APIToken:              testDesktopToken,
+		WorkspaceDir:          wsDir,
+		MachineConfigFilePath: machineCfg,
+		DetectNetworkCost:     func() string { return "unconstrained" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	layers := srv.effectiveConfigLayerPaths()
+	if len(layers) != 2 || layers[0] != machineCfg || layers[1] != legacyCfg {
+		t.Fatalf("effectiveConfigLayerPaths() = %v, want deduplicated [%q %q]", layers, machineCfg, legacyCfg)
+	}
+	doc, err := srv.readEffectiveConfigTOMLDoc(wsCfg)
+	if err != nil {
+		t.Fatalf("readEffectiveConfigTOMLDoc: %v", err)
+	}
+	// Legacy must win over machine rather than machine being applied twice on top.
+	if doc["use_type"] != "academic" {
+		t.Fatalf("use_type = %v, want academic (machine must not override legacy via symlink duplication)", doc["use_type"])
+	}
+	if doc["temp_directory"] != "/machine/tmp" {
+		t.Fatalf("temp_directory = %v, want /machine/tmp from machine layer", doc["temp_directory"])
+	}
+}
+
+func Test2753LiveServerReplacesShadowedLegacyRootWhenSettingsOverrides(t *testing.T) {
+	home := t.TempDir()
+	wsDir := filepath.Join(home, "wgs-extract")
+	baseDir := filepath.Join(home, "allowed-base")
+	legacyRef := filepath.Join(home, "legacy-ref")
+	wsRef := filepath.Join(home, "ws-ref")
+	for _, dir := range []string{wsDir, baseDir, legacyRef, wsRef} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	legacyCfg := setupIsolatedLegacyPath(t, home)
+	if err := os.MkdirAll(filepath.Dir(legacyCfg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacyCfg, []byte("reference_library = "+mustJSON(t, legacyRef)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wsCfg := filepath.Join(wsDir, "config.toml")
+	if err := os.WriteFile(wsCfg, []byte("keep_awake = false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+		JobsDir:      t.TempDir(),
+		WorkspaceDir: wsDir,
+		Allowed:      MergeAllowedRoots([]string{baseDir}, []string{legacyRef}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close(context.Background())
+
+	srv, err := New(Config{
+		APIToken:          testDesktopToken,
+		WorkspaceDir:      wsDir,
+		NativeJobManager:  mgr,
+		PreflightAllowed:  []string{baseDir},
+		DetectNetworkCost: func() string { return "unconstrained" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	// Before override: live server allows baseDir + inherited legacyRef.
+	before := srv.effectiveNativeAllowedRoots(srv.snapshotWorkspace())
+	if !slices.Contains(before, filepath.Clean(legacyRef)) {
+		t.Fatalf("before save, expected legacyRef %q in %v", legacyRef, before)
+	}
+
+	// Override reference_library through Desktop Settings on the SAME live server.
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	hdr := map[string]string{auth.APITokenHeader: testDesktopToken}
+	resp, settingsBody := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/settings", map[string]any{}, hdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/next/settings = %d, want 200", resp.StatusCode)
+	}
+	resp, saveBody := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/settings/save", map[string]any{
+		"path":   settingsBody["path"],
+		"target": settingsBody["target"],
+		"values": map[string]any{"reference_library": wsRef},
+	}, hdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/next/settings/save = %d, want 200 (%v)", resp.StatusCode, saveBody)
+	}
+
+	// After override: BOTH effective preflight roots and live NativeJobManager roots
+	// must include wsRef and must NOT retain the shadowed legacyRef.
+	after := srv.effectiveNativeAllowedRoots(srv.snapshotWorkspace())
+	if !slices.Contains(after, filepath.Clean(wsRef)) {
+		t.Fatalf("after save, expected wsRef %q in %v", wsRef, after)
+	}
+	if slices.Contains(after, filepath.Clean(legacyRef)) {
+		t.Fatalf("after save, shadowed legacyRef %q must be replaced, got %v", legacyRef, after)
+	}
+	mgrAllowed := mgr.Allowed()
+	if !slices.Contains(mgrAllowed, filepath.Clean(wsRef)) {
+		t.Fatalf("live manager Allowed() missing wsRef %q: %v", wsRef, mgrAllowed)
+	}
+	if slices.Contains(mgrAllowed, filepath.Clean(legacyRef)) {
+		t.Fatalf("live manager Allowed() retained shadowed legacyRef %q: %v", legacyRef, mgrAllowed)
+	}
+}
+
+func Test2753ApplyAllowedRootsFailsClosedOnEffectiveConfigReadError(t *testing.T) {
+	home := t.TempDir()
+	wsDir := filepath.Join(home, "wgs-extract")
+	if err := os.MkdirAll(wsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacyCfg := setupIsolatedLegacyPath(t, home)
+	if err := os.MkdirAll(filepath.Dir(legacyCfg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Malformed legacy layer makes effective config read fail.
+	if err := os.WriteFile(legacyCfg, []byte("server_allowed_paths = [\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wsCfg := filepath.Join(wsDir, "config.toml")
+	if err := os.WriteFile(wsCfg, []byte("server_allowed_paths = []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := New(Config{
+		APIToken:          testDesktopToken,
+		WorkspaceDir:      wsDir,
+		DetectNetworkCost: func() string { return "unconstrained" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	outcome := srv.applyAllowedRoots(context.Background(), srv.currentWorkspaceGen(), wsCfg)
+	if outcome != "failed" {
+		t.Fatalf("applyAllowedRoots outcome on malformed effective layer = %q, want \"failed\"", outcome)
+	}
+	srv.restartStateMu.RLock()
+	req := srv.rootsRestartRequired
+	failed := srv.rootsRestartFailed
+	srv.restartStateMu.RUnlock()
+	if !req || !failed {
+		t.Fatalf("expected rootsRestartRequired=true and rootsRestartFailed=true, got (%v, %v)", req, failed)
 	}
 }
 
