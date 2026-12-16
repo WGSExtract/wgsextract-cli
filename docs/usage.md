@@ -164,7 +164,7 @@ progress line and as a `contig` event.
 Persistent logging is off by default. Choose a **new, dedicated** path:
 
 ```sh
-pixi run wgsextract info --input sample.bam --log-file out/run.log
+pixi run wgsextract inspect --input sample.bam --log-file out/run.log
 ```
 
 Or set `log_dir = "~/wgse_logs"` in `config.toml` for unique per-run logs.

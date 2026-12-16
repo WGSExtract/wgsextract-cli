@@ -70,7 +70,7 @@ test("jobSubjects preserves person avatar via path, location, and verified Libra
 
   const byLocationJob: Job = {
     id: "job-loc",
-    op: "info",
+    op: "inspect",
     status: "succeeded",
     created: "2026-12-01T10:00:00Z",
     inputs: { paths: ["/archive/ada.cram"], sample_selected: false },
@@ -168,7 +168,7 @@ test("groupJobs sorts history chronologically by displayed timestamp (finished ?
   };
   const tuesdayJob: Job = {
     id: "job-tue",
-    op: "info",
+    op: "inspect",
     status: "succeeded",
     created: "2026-12-08T12:00:00Z",
     finished: "2026-12-08T12:05:00Z",
@@ -216,20 +216,20 @@ test("groupJobs history sorts valid dated rows by epoch time and places invalid 
   // pre-sort preserves every input permutation when reaching the history comparator.
   const tzLater: Job = {
     id: "j-tz-1500z",
-    op: "info",
+    op: "inspect",
     status: "succeeded",
     created: "2026-12-09T11:XX:00Z",
     finished: "2026-12-09T10:00:00-05:00",
   };
   const invalidTs: Job = {
     id: "j-invalid",
-    op: "info",
+    op: "inspect",
     status: "cancelled",
     created: "2026-12-09T11:XX:00Z",
   };
   const noonUtc: Job = {
     id: "j-1200z",
-    op: "info",
+    op: "inspect",
     status: "succeeded",
     created: "2026-12-09T11:XX:00Z",
     finished: "2026-12-09T12:00:00Z",

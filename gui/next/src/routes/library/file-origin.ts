@@ -5,18 +5,16 @@ import type { GenomeFile } from "../../library.ts";
 import { formatNumber, message } from "../../locale.ts";
 import { isAlignment, isVariant } from "./model.ts";
 
-export type FileOriginOp = "info" | "fastq/info" | "vcf/info";
+export type FileOriginOp = "inspect";
 export type OriginSource = "header" | "read_name" | "sequence" | "filename";
 
 export const fileOriginSavedOps: ReadonlySet<string> = new Set([
-  "info",
-  "fastq/info",
-  "vcf/info",
+  "inspect",
   "info/calculate-coverage",
   "info/coverage-sample",
 ]);
 
-const directInspectionOps: ReadonlySet<string> = new Set(["info", "fastq/info", "vcf/info"]);
+const directInspectionOps: ReadonlySet<string> = new Set(["inspect"]);
 
 export interface FileOriginFacts {
   jobId: string;
@@ -110,9 +108,7 @@ function pairedFromLayout(layout: unknown): boolean | undefined {
 }
 
 export function inspectOpForFile(file: Pick<GenomeFile, "tag">): FileOriginOp | undefined {
-  if (isAlignment(file as GenomeFile)) return "info";
-  if (file.tag === "FASTQ") return "fastq/info";
-  if (isVariant(file as GenomeFile)) return "vcf/info";
+  if (isAlignment(file as GenomeFile) || file.tag === "FASTQ" || isVariant(file as GenomeFile)) return "inspect";
   return undefined;
 }
 
@@ -154,7 +150,7 @@ export function extractFileOrigin(
   const platformSource = platform ? cleanSource(rawOrigin?.platform_source) : undefined;
   const aligner = cleanText(rawOrigin?.aligner);
   const legacyVcfSource =
-    !hasStructuredOrigin && job.op === "vcf/info" && Array.isArray(details?.sources)
+    !hasStructuredOrigin && job.op === "inspect" && Array.isArray(details?.sources)
       ? details.sources.map(cleanCaller).find((entry): entry is string => Boolean(entry))
       : undefined;
   const caller = hasStructuredOrigin ? cleanCaller(rawOrigin?.caller) : legacyVcfSource;
@@ -187,7 +183,7 @@ export function extractFileOrigin(
   const sampleId = cleanText(rawOrigin?.sample_id);
   const sampleCount = hasStructuredOrigin
     ? cleanCount(rawOrigin?.sample_count)
-    : (cleanCount(details?.sample_count) ?? (job.op === "vcf/info" ? cleanCount(metrics?.samples) : undefined));
+    : (cleanCount(details?.sample_count) ?? (job.op === "inspect" ? cleanCount(metrics?.samples) : undefined));
 
   const hasFact = Boolean(
     lab ||

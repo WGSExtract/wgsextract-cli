@@ -1,4 +1,4 @@
-"""Tests for layered VCF reference detection, `vcf info`, `qc vcf --engine variantqc`, and `qc vcf --engine granite`."""
+"""Tests for layered VCF reference detection, `inspect` on VCF/gVCF/BCF, `qc vcf --engine variantqc`, and `qc vcf --engine granite`."""
 
 from __future__ import annotations
 
@@ -31,11 +31,11 @@ from tests.vcf_pipeline_helpers import (
 )
 from wgsextract_cli import api
 from wgsextract_cli.api import (
+    InspectParams,
     QcVcfParams,
     VcfCompressParams,
     VcfGvcfToVcfParams,
     VcfIndexParams,
-    VcfInfoParams,
     VcfUnindexParams,
 )
 from wgsextract_cli.core import dependency_checks, process_registry
@@ -469,7 +469,7 @@ def test_vcf_info_reports_indexed_counts_samples_and_build(tmp_path):
     gz = _write_bgzf_vcf(plain, tmp_path / "sample.vcf.gz")
     _index_vcf_fast(gz)
 
-    result = api.vcf.info(VcfInfoParams(vcf_input=gz))
+    result = api.inspect.inspect(InspectParams(input=gz))
     assert result.details is not None
     assert result.details["reference_build"] == "GRCh38"
     assert result.details["samples"] == ["NA12878"]
@@ -824,7 +824,7 @@ def _gvcf(tmp_path: Path, ref_alt: str, extra_header: list[str]) -> Path:
 )
 def test_gvcf_to_vcf_keeps_only_the_variant_calls(tmp_path, ref_alt, extra_header):
     gvcf = _gvcf(tmp_path, ref_alt, extra_header)
-    info = api.vcf.info(VcfInfoParams(vcf_input=gvcf))
+    info = api.inspect.inspect(InspectParams(input=gvcf))
     assert info.details is not None and info.details["is_gvcf"] is True
     assert "gVCF: variant calls and reference" in info.text
 
@@ -843,7 +843,7 @@ def test_gvcf_to_vcf_keeps_only_the_variant_calls(tmp_path, ref_alt, extra_heade
     for gone in ("NON_REF", "GVCFBlock", "ID=*,", "ID=END,"):
         assert gone not in view
     assert Path(f"{out}.tbi").is_file()
-    converted = api.vcf.info(VcfInfoParams(vcf_input=out))
+    converted = api.inspect.inspect(InspectParams(input=out))
     assert converted.details is not None and converted.details["is_gvcf"] is False
     assert "VCF: variant calls only" in converted.text
 
@@ -864,7 +864,7 @@ def test_vcf_index_then_unindex(tmp_path):
     indexed = api.vcf.index(VcfIndexParams(vcf_input=gvcf))
     assert [o.role for o in indexed.outputs] == ["vcf_index"]
     assert Path(f"{gvcf}.tbi").is_file()
-    info = api.vcf.info(VcfInfoParams(vcf_input=gvcf))
+    info = api.inspect.inspect(InspectParams(input=gvcf))
     assert info.details is not None and info.details["indexed"] is True
 
     removed = api.vcf.unindex(VcfUnindexParams(vcf_input=gvcf))

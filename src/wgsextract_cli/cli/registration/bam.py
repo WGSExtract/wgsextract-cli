@@ -4,7 +4,6 @@ import argparse
 
 from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._specs.bam import (
-    BamIdentifyParams,
     BamToBamParams,
     BamToCramParams,
     BamToUbamParams,
@@ -13,7 +12,6 @@ from wgsextract_cli.api._specs.bam import (
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.commands._messages.bam import CLI_HELP
 
-cmd_identify = command_handler("wgsextract_cli.commands.bam", "cmd_identify")
 cmd_to_ubam = command_handler("wgsextract_cli.commands._bam_ubam", "cmd_to_ubam")
 cmd_tobam = command_handler("wgsextract_cli.commands.bam", "cmd_tobam")
 cmd_tocram = command_handler("wgsextract_cli.commands.bam", "cmd_tocram")
@@ -30,7 +28,6 @@ def register(
         ("to-cram", BamToCramParams, cmd_tocram, "cmd_to-cram"),
         ("to-bam", BamToBamParams, cmd_tobam, "cmd_to-bam"),
         ("unalign", BamUnalignParams, cmd_unalign, "cmd_unalign"),
-        ("identify", BamIdentifyParams, cmd_identify, "cmd_bam-identify"),
         ("to-ubam", BamToUbamParams, cmd_to_ubam, "cmd_bam-to-ubam"),
     ):
         sub = bam_subs.add_parser(name, parents=[base_parser], help=CLI_HELP[help_key])

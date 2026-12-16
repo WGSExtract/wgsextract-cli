@@ -107,7 +107,7 @@ FEMALE = {"chr1": 20, "chrX": 20}
 
 
 def _info_result(path, *args: str, outdir: Path | None = None) -> tuple[int, str, str]:
-    argv = ["info", *args, "--input", str(path)]
+    argv = ["inspect", *args, "--input", str(path)]
     argv += ["--outdir", str(outdir or Path(path).parent)]
     return run_cli_in_process(argv)
 
@@ -286,7 +286,7 @@ def test_unaligned_bam_that_kept_its_sequences_is_identified(genome, tmp_path):
         "@HD\tVN:1.6\tSO:unsorted\n" + header + reads, encoding="utf-8", newline="\n"
     )
     run_command(["samtools", "view", "-b", "-o", str(kept), str(sam)])
-    result = api.info.info(api.InfoParams(input=kept, outdir=tmp_path / "o"))
+    result = api.inspect.inspect(api.InspectParams(input=kept, outdir=tmp_path / "o"))
     assert result.metrics["unaligned"] is True
     assert result.metrics["sort_order"] == "unsorted"
     assert "Unaligned, Unsorted, Unindexed" in _info(kept)
@@ -333,7 +333,7 @@ def test_ubam_cache_never_reports_alignment_metrics(genome, tmp_path):
     )
     out = tmp_path / "o"
     for _ in range(2):
-        result = api.info.info(api.InfoParams(input=ubam, outdir=out))
+        result = api.inspect.inspect(api.InspectParams(input=ubam, outdir=out))
         assert result.metrics["unaligned"] is True
         assert result.metrics["avg_insert_size"] is None
     cache = out / "manifests" / "se.bam.wgse_info.json"
@@ -341,7 +341,7 @@ def test_ubam_cache_never_reports_alignment_metrics(genome, tmp_path):
     del stale["file_stats"]["unaligned"]
     stale.update(avg_insert_size=50.0, alignment_health={"duplicates_marked": False})
     cache.write_text(json.dumps(stale), encoding="utf-8")
-    result = api.info.info(api.InfoParams(input=ubam, outdir=out))
+    result = api.inspect.inspect(api.InspectParams(input=ubam, outdir=out))
     assert result.metrics["avg_insert_size"] is None
     assert result.metrics["duplicates_marked"] is None
 
@@ -650,11 +650,13 @@ def test_chrom_table_n_counts_from_the_reference_lower_effective_length():
 
 
 def test_info_requires_an_input(monkeypatch):
+    from wgsextract_cli.commands.inspect import cmd_inspect
+
     monkeypatch.setattr(runner, "verify_dependencies", lambda _t: None)
     monkeypatch.setattr(runner, "log_dependency_info", lambda _t: None)
     args = type("A", (), {"input": None})()
     with pytest.raises(WGSExtractError, match="--input required"):
-        runner.run(args)  # type: ignore[arg-type]
+        cmd_inspect(args)  # type: ignore[arg-type]
 
 
 @needs_htslib

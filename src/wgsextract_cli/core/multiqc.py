@@ -355,7 +355,9 @@ def _microarray(document: Mapping[str, Any]) -> dict[str, Scalar]:
 
 
 def _is_alignment(command: str) -> bool:
-    return command == "info" or (command.startswith("info ") and command != "info chip")
+    return command == "inspect" or (
+        command.startswith("info ") and command != "info chip"
+    )
 
 
 _Extractor = Callable[[Mapping[str, Any]], dict[str, Scalar]]
@@ -389,7 +391,7 @@ def build_sections(documents: Iterable[Mapping[str, Any]]) -> list[Section]:
             "alignment",
             "Alignment summary",
             "Read, depth and duplicate metrics, sex and reference build "
-            "from <code>wgsextract info</code>.",
+            "from <code>wgsextract inspect</code>.",
             ALIGNMENT_COLUMNS,
         ),
         "lineage": Section(

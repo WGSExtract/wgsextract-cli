@@ -1,7 +1,7 @@
 ancestry admixture	Experimental
 ancestry relate	Tested
 ancestry roh	Tested
-bam identify	Tested
+inspect build	Tested
 bam to-bam	Tested
 bam to-cram	Tested
 bam to-ubam	Tested
@@ -34,7 +34,7 @@ health repeats	Validated
 health smn	Experimental
 health target-cnv	Tested
 help	Tested
-info	Tested
+inspect	Tested
 info calculate-coverage	Tested
 info chip	Tested
 info coverage-sample	Tested
@@ -121,7 +121,6 @@ annotate gerp	Tested
 annotate gnomad	Tested
 annotate gtex	Tested
 call impute	Validated
-vcf info	Tested
 annotate pharmgkb	Tested
 call phase	Validated
 annotate phylop	Tested

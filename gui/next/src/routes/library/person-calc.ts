@@ -11,22 +11,11 @@ import type { Params } from "../../tools/schema.ts";
 import { fileIssue, isAlignment, isMicroarray } from "./model.ts";
 
 export type PersonCalcOp =
-  | "info/calculate-coverage"
-  | "info/chip"
-  | "lineage/y"
-  | "lineage/mt"
-  | "ancestry/admixture"
-  | "info"
-  | "fastq/info"
-  | "vcf/info";
+  "info/calculate-coverage" | "info/chip" | "lineage/y" | "lineage/mt" | "ancestry/admixture" | "inspect";
 
-const PER_FILE_OPS: ReadonlySet<PersonCalcOp> = new Set([
-  "info/calculate-coverage",
-  "info/chip",
-  "info",
-  "fastq/info",
-  "vcf/info",
-]);
+const PER_FILE_OPS: ReadonlySet<PersonCalcOp> = new Set(["info/calculate-coverage", "info/chip", "inspect"]);
+
+const ALIGNMENT_PATH_RE = /\.(?:bam|cram|sam)$/i;
 
 export type PersonCalcOnlineOnly = RepairOnlineOnly;
 
@@ -63,9 +52,7 @@ export function onlineOnlyFromPlan(
 
 export function personCalcParams(op: PersonCalcOp, inputPath: string): Params {
   const input = inputPath.trim();
-  if (op === "info") return { input, detailed: false, cache: false };
-  if (op === "fastq/info") return { input };
-  if (op === "vcf/info") return { vcf_input: input };
+  if (op === "inspect") return ALIGNMENT_PATH_RE.test(input) ? { input, detailed: false, cache: false } : { input };
   if (op === "info/calculate-coverage") return { input };
   if (op === "info/chip") return { input, detailed: true };
   return { input, download: false, network: "off" };

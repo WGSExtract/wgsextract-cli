@@ -553,7 +553,7 @@ def warn_low_depth(
     if found is None or not any(t in found[0] for t in targets):
         logging.info(
             f"Mean depth of {Path(alignment).name} isn't known without reading it; "
-            "`wgsextract info --detailed` caches it for the low-coverage check."
+            "`wgsextract inspect --detailed` caches it for the low-coverage check."
         )
         return None
     depths, source, male = found

@@ -583,7 +583,7 @@ def add_shared_arguments(
     """
     group = base_parser.add_argument_group(
         GLOBAL_OPTIONS_TITLE,
-        "Accepted before or after the command, e.g. 'wgsextract info --input "
+        "Accepted before or after the command, e.g. 'wgsextract inspect --input "
         "x.bam'. Different values before and after the command are an error.",
     )
     actions = {
@@ -822,8 +822,8 @@ def parse_args(
 
     # Parsed again with every default suppressed, the namespace holds only what
     # the user typed, in any spelling argparse accepts. Global options are
-    # accepted at every level (`wgsextract --input X info ...`, `wgsextract info
-    # --input X coverage-sample`), so a subparser's default must not hide a
+    # accepted at every level (`wgsextract --input X inspect ...`, `wgsextract info coverage-sample
+    # --input X`), so a subparser's default must not hide a
     # value given above it; occurrences that disagree are a usage error.
     with _defaults_suppressed(parser) as subcommand_dests:
         typed = vars(parser.parse_args(arg_list))

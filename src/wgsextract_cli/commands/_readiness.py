@@ -36,7 +36,7 @@ from wgsextract_cli.core.utils import MissingDependencyError, UsageError
 # run, which isn't checked yet: their readiness stays unverified.
 DATA_CHECKED = frozenset(
     {
-        "bam identify", "bam to-bam", "bam to-cram", "bam to-ubam", "bam unalign",
+        "inspect build", "bam to-bam", "bam to-cram", "bam to-ubam", "bam unalign",
         "reads extract",
         "qc fastp", "qc fastqc", "qc vcf",
         "reads index", "reads merge", "reads sort", "reads subset",

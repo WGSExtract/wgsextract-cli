@@ -60,7 +60,7 @@ function fakeServer(t, missing, onCheck = () => {}) {
 function holdBack(t, missing, onCheck) {
   Object.assign(state, createInitialState(), { manifest: manifest(), labels: englishLabels });
   const requests = fakeServer(t, missing, onCheck);
-  const action = { id: "info", title: "Info", command: { executable: "tool", arguments: ["info", "--input", "{{bam_path}}"] } };
+  const action = { id: "inspect", title: "Inspect", command: { executable: "tool", arguments: ["inspect", "--input", "{{bam_path}}"] } };
   const reference = { pageID: "main", sectionID: "info", actionID: "info" };
   return { action, reference, requests, urls: () => requests.map((request) => request.url) };
 }

@@ -326,6 +326,10 @@ class Params:
         """Field names whose config.toml default does not apply to this mode."""
         return ()
 
+    def read_only_overrides(self) -> dict[str, Any] | None:
+        """Override safe_value defaults for read-only server mode, or None to use all safe_values."""
+        return None
+
     def __post_init__(self) -> None:
         for item in param_fields(type(self)):
             value = getattr(self, item.name)
@@ -468,13 +472,20 @@ def output_directory_default(
     """
     from wgsextract_cli.core.config import output_directory
 
-    if (
-        cls.COMMAND == "info"
-        and not values.get("cache", True)
-        and not values.get("detailed", False)
-        and not values.get("table_format")
-    ):
-        return None
+    if cls.COMMAND == "inspect":
+        from wgsextract_cli.core.input_kinds import detect_input_kind
+
+        raw_input = values.get("input")
+        kind = detect_input_kind(raw_input) if raw_input else None
+        if kind in ("fastq", "vcf"):
+            return None
+        if (
+            not values.get("cache", True)
+            and not values.get("detailed", False)
+            and not values.get("table_format")
+            and not values.get("verify_md5", False)
+        ):
+            return None
     return output_directory(output_directory_inputs(cls, values))
 
 

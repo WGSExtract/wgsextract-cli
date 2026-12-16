@@ -90,8 +90,8 @@ def _run_heavy_reference_and_bam_steps(
             name="BAM reference identification",
             slug="12c-bam-identify",
             command_args=[
-                "bam",
-                "identify",
+                "inspect",
+                "build",
                 "--input",
                 str(analysis_bam),
                 "--ref",

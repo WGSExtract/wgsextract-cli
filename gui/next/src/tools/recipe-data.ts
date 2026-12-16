@@ -10,6 +10,7 @@ import { choice, field, segments, toggle, type Recipe } from "./recipe-types.ts"
 
 import {
   evidence,
+  html,
   alignmentFormat,
   tableFormat,
   region,
@@ -439,24 +440,20 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     summary: "next.data.recipe.measure-how-deeply-and-how-evenly",
   },
   ...rawRecipes,
-  info: recipe(
+  inspect: recipe(
     "next.data.run.info.action",
     "next.data.run.info.output",
     "next.data.run.info.lesson",
     "detailed",
-    "cache"
+    "cache",
+    "verify_md5",
+    html
   ),
-  "bam/identify": recipe(
+  "inspect/build": recipe(
     "next.data.run.bam-identify.action",
     "next.data.run.bam-identify.output",
     "next.data.run.bam-identify.lesson"
   ),
-  "fastq/info": recipe(
-    "next.data.run.fastq-info.action",
-    "next.data.run.fastq-info.output",
-    "next.data.run.fastq-info.lesson"
-  ),
-  "vcf/info": recipe("next.data.run.vcf-info.action", "next.data.run.vcf-info.output", "next.data.run.vcf-info.lesson"),
   "vcf/filter": recipe(
     "next.data.run.vcf-filter.action",
     "next.data.run.vcf-filter.output",

@@ -86,7 +86,7 @@ def _run_core_benchmark_setup_steps(
             name="BAM metadata and sequencing metrics",
             slug="00a-info-detailed",
             command_args=[
-                "info",
+                "inspect",
                 "--detailed",
                 "--input",
                 str(generated_bam),
@@ -98,7 +98,7 @@ def _run_core_benchmark_setup_steps(
             output_dir=steps_dir / "info",
             logs_dir=logs_dir,
             expected_outputs=[],
-            command_label="info --detailed",
+            command_label="inspect --detailed",
         )
     )
 

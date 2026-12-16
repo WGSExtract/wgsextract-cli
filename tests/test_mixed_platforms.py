@@ -453,8 +453,8 @@ def warning_codes(result):
 
 
 def test_info_reports_the_mixed_platforms(reads, tmp_path):
-    result = api.info.info(
-        api.InfoParams(input=Path(reads.mixed), ref=Path(reads.ref), outdir=tmp_path)
+    result = api.inspect.inspect(
+        api.InspectParams(input=Path(reads.mixed), ref=Path(reads.ref), outdir=tmp_path)
     )
     assert result.metrics["platforms"] == "illumina,ont"
     assert result.details["platforms"] == ["illumina", "ont"]
@@ -463,8 +463,8 @@ def test_info_reports_the_mixed_platforms(reads, tmp_path):
 
 
 def test_info_on_one_platform_is_unchanged(reads, tmp_path):
-    result = api.info.info(
-        api.InfoParams(input=Path(reads.bam), ref=Path(reads.ref), outdir=tmp_path)
+    result = api.inspect.inspect(
+        api.InspectParams(input=Path(reads.bam), ref=Path(reads.ref), outdir=tmp_path)
     )
     assert "platforms" not in result.metrics
     assert "platforms" not in result.details
@@ -533,7 +533,7 @@ def test_read_groups_differing_only_in_pl_case_are_one_platform(tmp_path):
         ["@RG\tID:rg\tSM:S\tPL:PacBio", "@RG\tID:b\tSM:S\tPL:PACBIO"],
         ["rg"],
     )
-    result = api.info.info(api.InfoParams(input=bam, ref=ref, outdir=tmp_path))
+    result = api.inspect.inspect(api.InspectParams(input=bam, ref=ref, outdir=tmp_path))
     assert "platforms" not in result.metrics
     assert "mixed_platforms" not in warning_codes(result)
 

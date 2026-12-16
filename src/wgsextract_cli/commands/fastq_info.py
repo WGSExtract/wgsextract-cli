@@ -1,9 +1,7 @@
-"""``fastq info``: what a sample's FASTQs hold, from the start of each file.
+"""FASTQ inspection for ``inspect``: what a sample's FASTQs hold, from the start of each file.
 
-The FASTQ counterpart of ``info`` (BAM/CRAM), ``vcf info`` and ``info chip``;
-``info --input <fastq>`` runs it. Read counts are exact for small files and
-estimated from a bounded prefix otherwise, so a run takes seconds however
-large the files are."""
+Read counts are exact for small files and estimated from a bounded prefix
+otherwise, so a run takes seconds however large the files are."""
 
 from __future__ import annotations
 
@@ -12,8 +10,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._specs.fastq import FastqInfoParams
+from wgsextract_cli.api._specs.inspect import InspectParams
 from wgsextract_cli.core.alignment.fastq_platform import (
     FastqSampleLimit,
     fastq_platform,
@@ -173,7 +170,7 @@ def _render(data: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def run_fastq_info(params: FastqInfoParams) -> None:
+def run_fastq_info(params: InspectParams) -> None:
     source = Path(params.input)
     verify_paths_exist({"--input": source})
     files = sample_fastqs(source)
@@ -253,6 +250,3 @@ def run_fastq_info(params: FastqInfoParams) -> None:
         size_bytes=size_bytes,
     )
     human_output(_render(data))
-
-
-cmd_info = cli_handler(FastqInfoParams, run_fastq_info)

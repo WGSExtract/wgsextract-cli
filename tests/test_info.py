@@ -398,7 +398,7 @@ def _run_info(sample: Path, *args: str) -> str:
 
 def test_info_fast_mode(info_env):
     sample, _calls = info_env
-    output = _run_info(sample, "info")
+    output = _run_info(sample, "inspect")
 
     assert "Reference Genome            hg38 [hg38h] (Num), , 1 SNs" in output
     assert "File Stats                  Sorted, Indexed, 50.0 GBs" in output
@@ -411,7 +411,7 @@ def test_info_fast_mode(info_env):
 
 def test_info_detailed_mode(info_env):
     sample, _calls = info_env
-    output = _run_info(sample, "info", "--detailed")
+    output = _run_info(sample, "inspect", "--detailed")
 
     assert "hg38 [hg38h] (Num), , 1 SNs" in output
     assert "150 bp" in output
@@ -422,7 +422,7 @@ def test_info_detailed_mode(info_env):
 
 def test_info_csv_mode_is_pure_csv_and_cached(info_env):
     sample, calls = info_env
-    output = _run_info(sample, "info", "--detailed", "--csv")
+    output = _run_info(sample, "inspect", "--detailed", "--csv")
 
     lines = output.splitlines()
     assert lines[0] == (
@@ -432,18 +432,18 @@ def test_info_csv_mode_is_pure_csv_and_cached(info_env):
     assert any(line.startswith("1,248956422") for line in lines)
 
     # The freshly computed table was cached, so a second run is a cache hit.
-    assert _run_info(sample, "info", "--detailed", "--csv") == output
+    assert _run_info(sample, "inspect", "--detailed", "--csv") == output
     assert calls["parse_idxstats"] == 1
 
 
 def test_info_cache_invalidated_when_input_changes(info_env):
     sample, calls = info_env
-    _run_info(sample, "info")
-    _run_info(sample, "info")
+    _run_info(sample, "inspect")
+    _run_info(sample, "inspect")
     assert calls["run_body_sample"] == 1
 
     sample.write_bytes(b"a different, replaced input file")
-    _run_info(sample, "info")
+    _run_info(sample, "inspect")
     assert calls["run_body_sample"] == 2
 
 
@@ -490,7 +490,7 @@ def test_1215_info_recomputes_metrics_for_same_size_and_mtime_bam(tmp_path):
     # Two extra bases occupy three bytes in uncompressed BAM. Shorten the
     # read name by three bytes so both valid BAMs have the same size.
     sample.write_bytes(bam_bytes(20, "read000"))
-    assert "20 bp" in _run_info(sample, "info")
+    assert "20 bp" in _run_info(sample, "inspect")
     workspace.record("sex", sample, "Female", method="screening", confidence="high")
     assert workspace.detected("sex", sample) is not None
     cache = tmp_path / "manifests" / "sample.bam.wgse_info.json"
@@ -505,7 +505,7 @@ def test_1215_info_recomputes_metrics_for_same_size_and_mtime_bam(tmp_path):
         before.st_size,
         before.st_mtime_ns,
     )
-    assert "22 bp" in _run_info(sample, "info")
+    assert "22 bp" in _run_info(sample, "inspect")
     assert json.loads(cache.read_text(encoding="utf-8"))["avg_read_len"] == 22
     assert workspace.detected("sex", sample) is None
     read_length = workspace.detected("read_length", sample)
@@ -523,7 +523,7 @@ def test_info_legacy_or_corrupt_cache_is_recomputed(info_env, payload):
         payload, encoding="utf-8"
     )  # where it used to be
 
-    output = _run_info(sample, "info")
+    output = _run_info(sample, "inspect")
 
     assert calls["run_body_sample"] == 1
     assert "Avg Read Length             150 bp" in output
@@ -533,13 +533,13 @@ def test_cached_reference_from_older_detection_is_recomputed(info_env):
     # #77: a cache whose read metrics are valid but whose reference
     # classification came from older, wrong detection.
     sample, calls = info_env
-    _run_info(sample, "info", "--detailed")
+    _run_info(sample, "inspect", "--detailed")
     cache_path = sample.parent / "manifests" / f"{sample.name}.wgse_info.json"
     cache = json.loads(cache_path.read_text(encoding="utf-8"))
     cache["ref_model_str"] = "hg19 (Chr), , 1 SNs"
     cache_path.write_text(json.dumps(cache), encoding="utf-8")
 
-    output = _run_info(sample, "info", "--detailed")
+    output = _run_info(sample, "inspect", "--detailed")
 
     assert "hg38 [hg38h] (Num), , 1 SNs" in output
     assert calls["run_body_sample"] == 2
@@ -560,11 +560,11 @@ def test_reference_name_counts_only_for_a_fasta_the_user_named(info_env, monkeyp
         "wgsextract_cli.core.variant_files.resolve_reference",
         lambda _ref, _md5, **_k: "/library/genomes/hg19.fa.gz",
     )
-    assert "Unknown, 1 SNs" in _run_info(sample, "info")
+    assert "Unknown, 1 SNs" in _run_info(sample, "inspect")
 
     fasta = sample.parent / "hg38.fa.gz"
     fasta.write_bytes(b"")
-    output = _run_info(sample, "info", "--ref", str(fasta))
+    output = _run_info(sample, "inspect", "--ref", str(fasta))
     assert "GRCh38, , 1 SNs" in output
 
 
@@ -577,7 +577,7 @@ def test_json_reports_the_library_resolved_reference(info_env, monkeypatch, caps
         "wgsextract_cli.core.variant_files.resolve_reference",
         lambda _ref, _md5, **_k: str(fasta),
     )
-    argv = ["wgsextract-cli", "info", "--json", "--input", str(sample)]
+    argv = ["wgsextract-cli", "inspect", "--json", "--input", str(sample)]
     with patch.object(sys, "argv", argv):
         main()
     reference = json.loads(capsys.readouterr().out)["provenance"]["reference"]
@@ -598,7 +598,7 @@ def test_region_coverage_does_not_poison_whole_genome_cache(info_env, monkeypatc
     assert seen == [("sample.bam_1_1_1000_coverage.tsv", None)]
     assert not (sample.parent / "manifests" / f"{sample.name}.wgse_info.json").exists()
 
-    detailed = _run_info(sample, "info", "--detailed")
+    detailed = _run_info(sample, "inspect", "--detailed")
     assert "42 %" not in detailed
 
 
@@ -606,17 +606,23 @@ def test_info_errors_exit_nonzero(tmp_path, info_env, monkeypatch):
     sample, _calls = info_env
     monkeypatch.setattr(runner, "get_bam_header", lambda *_a, **_k: "")
     with pytest.raises(SystemExit) as exc:
-        _run_info(sample, "info")
+        _run_info(sample, "inspect")
     assert exc.value.code != 0
 
 
 def test_global_options_before_subcommand_are_preserved(tmp_path):
     with (
-        patch("wgsextract_cli.commands.info.runner.run") as mock_run,
+        patch("wgsextract_cli.commands.inspect.cmd_inspect") as mock_run,
         patch("wgsextract_cli.core.alignment.input.validate_alignment_input"),
     ):
         _run_cli(
-            "--input", "sample.bam", "--outdir", str(tmp_path), "--ref", "ref", "info"
+            "--input",
+            "sample.bam",
+            "--outdir",
+            str(tmp_path),
+            "--ref",
+            "ref",
+            "inspect",
         )
 
     args = mock_run.call_args.args[0]
@@ -859,7 +865,7 @@ assert not (loaded := download_modules & sys.modules.keys()), sorted(loaded)
             "--config",
             str(config),
             "--json",
-            "info",
+            "inspect",
             "--input",
             str(tiny_bam),
             "--no-cache",
@@ -872,7 +878,7 @@ assert not (loaded := download_modules & sys.modules.keys()), sorted(loaded)
     assert json.loads(result.stdout)["status"] == "ok"
     assert not (tmp_path / "WGSEv6").exists()
     record = json.loads((tmp_path / "state" / "last-run.json").read_text("utf-8"))
-    assert record["result"]["command"] == "info"
+    assert record["result"]["command"] == "inspect"
 
 
 def _stat(name, length, mapped):
@@ -904,7 +910,7 @@ CRAM_REF_ERROR = (
 
 
 def _run_info_json(sample: Path, capsys) -> dict:
-    argv = ["wgsextract-cli", "info", "--json", "--input", str(sample)]
+    argv = ["wgsextract-cli", "inspect", "--json", "--input", str(sample)]
     with patch.object(sys, "argv", argv):
         main()
     return json.loads(capsys.readouterr().out)
@@ -1084,7 +1090,7 @@ def test_detailed_coverage_bins_leave_ns_out_and_feed_detailed_info(
     # Without the metrics cache, Detailed Info reuses the saved coverage result.
     (tmp_path / "manifests" / "s.bam.wgse_info.json").unlink()
     _run_info(
-        bam, "info", "--detailed", "--no-cache", "--ref", str(ref), "--format", "tsv"
+        bam, "inspect", "--detailed", "--no-cache", "--ref", str(ref), "--format", "tsv"
     )
     assert _table_breadth(tmp_path / "s.bam_chromosomes.tsv")["chr1"] == "100"
 

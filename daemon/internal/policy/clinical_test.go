@@ -173,7 +173,7 @@ func TestHealthGateTaskOpLookupAndConsentVersioning(t *testing.T) {
 			t.Fatalf("task %q should be recorded as ungated_advanced_tasks", taskID)
 		}
 	}
-	for _, op := range []string{"health/panel/audit", "health/panel/check", "ancestry/roh", "info"} {
+	for _, op := range []string{"health/panel/audit", "health/panel/check", "ancestry/roh", "inspect"} {
 		if p.IsHealthGatedOp(op) {
 			t.Fatalf("op %q must not be health-gated", op)
 		}

@@ -78,9 +78,9 @@ _ALIGNMENT_OPERATIONS = frozenset({"reads/align", "reads/realign"})
 
 # Inputs that can use dFASTA indexes even without a dFASTA suffix.
 _DFASTA_INPUT_FIELDS = {
+    "inspect": ("input",),
     "microarray": ("input",),
     "raw/compare": ("input", "input2"),
-    "raw/info": ("input",),
     "raw/phase": ("input", "mother", "father"),
 }
 
@@ -374,7 +374,7 @@ def online_only_input_entries(
         unconfirmed_annotations.setdefault(path)
 
     dfasta_fields = _DFASTA_INPUT_FIELDS.get(op_name, ())
-    verify_dfasta_md5 = op_name == "raw/info" and getattr(params, "verify_md5", False)
+    verify_dfasta_md5 = op_name == "inspect" and getattr(params, "verify_md5", False)
 
     def record_dfasta_indexes(field_name: str, path: Path) -> bool:
         indexes = (Path(f"{path}.fai"), Path(f"{path}.gzi"))
@@ -462,8 +462,26 @@ def online_only_input_entries(
                 from_dfasta = op_name == "consensus/to-gvcf" and field.name == "input"
                 # Microarray dispatches VCF/BCF inputs by suffix, before
                 # checking for a dFASTA header.
+                non_dfasta_suffix = (
+                    is_vcf_path(path)
+                    or path.suffix.casefold() in {".bam", ".cram", ".sam", ".bcf"}
+                    or path.name.casefold().endswith(
+                        (
+                            ".gvcf",
+                            ".gvcf.gz",
+                            ".gvcf.bgz",
+                            ".fastq",
+                            ".fq",
+                            ".fastq.gz",
+                            ".fq.gz",
+                            ".fastq.bgz",
+                            ".fq.bgz",
+                        )
+                    )
+                )
                 check_dfasta = field.name in dfasta_fields and not (
-                    op_name == "microarray" and is_vcf_path(path)
+                    (op_name == "microarray" and is_vcf_path(path))
+                    or (op_name == "inspect" and non_dfasta_suffix)
                 )
                 dfasta = from_dfasta or (
                     (check_dfasta or is_dfasta_path(path))
@@ -519,7 +537,7 @@ def online_only_input_entries(
                             record("ref", candidate)
                         for bound in unlisted:
                             unconfirmed_references.setdefault(bound)
-                if dfasta or (check_dfasta and op_name in {"raw/info", "raw/compare"}):
+                if dfasta or (check_dfasta and op_name in {"inspect", "raw/compare"}):
                     continue
                 suffix = path.suffix.casefold()
                 if suffix in {".bam", ".cram", ".bcf"}:
@@ -575,9 +593,9 @@ def online_only_input_entries(
                 if selection.unconfirmed is not None:
                     unconfirmed_references.setdefault(selection.unconfirmed)
 
-        # Plain info still checks its FASTA below, but it does not read
+        # Plain inspect still checks its FASTA below, but it does not read
         # analysis resources or the assets handled by checksum discovery.
-        if op_name != "info":
+        if op_name != "inspect":
             from .analysis_downloads import analysis_reference_files
             from .reference_checksum_paths import reference_checksum_paths
 

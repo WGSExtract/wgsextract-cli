@@ -29,7 +29,7 @@ function makeFile(overrides: Partial<GenomeFile> = {}): GenomeFile {
 function makeSaved(overrides: Partial<SavedResult> = {}): SavedResult {
   return {
     id: "job-1",
-    op: "info",
+    op: "inspect",
     status: "succeeded",
     finished: "2026-12-13T10:00:00Z",
     result: {},
@@ -37,13 +37,13 @@ function makeSaved(overrides: Partial<SavedResult> = {}): SavedResult {
   };
 }
 
-test("inspectOpForFile maps BAM/CRAM, FASTQ, and VCF/gVCF/BCF to fast inspection ops", () => {
-  assert.equal(inspectOpForFile({ tag: "BAM" }), "info");
-  assert.equal(inspectOpForFile({ tag: "CRAM" }), "info");
-  assert.equal(inspectOpForFile({ tag: "FASTQ" }), "fastq/info");
-  assert.equal(inspectOpForFile({ tag: "VCF" }), "vcf/info");
-  assert.equal(inspectOpForFile({ tag: "gVCF" }), "vcf/info");
-  assert.equal(inspectOpForFile({ tag: "BCF" }), "vcf/info");
+test("inspectOpForFile maps BAM/CRAM, FASTQ, and VCF/gVCF/BCF to inspect", () => {
+  assert.equal(inspectOpForFile({ tag: "BAM" }), "inspect");
+  assert.equal(inspectOpForFile({ tag: "CRAM" }), "inspect");
+  assert.equal(inspectOpForFile({ tag: "FASTQ" }), "inspect");
+  assert.equal(inspectOpForFile({ tag: "VCF" }), "inspect");
+  assert.equal(inspectOpForFile({ tag: "gVCF" }), "inspect");
+  assert.equal(inspectOpForFile({ tag: "BCF" }), "inspect");
   assert.equal(inspectOpForFile({ tag: "RAW" }), undefined);
 });
 
@@ -67,35 +67,35 @@ test("isInspectableFile and canInspectFile enforce remote read-only and online_o
   assert.equal(canInspectFile(makeFile({ path: "relative/sample.bam" }), true, false), false);
 });
 
-test("personCalcParams passes cache: false for read-only info and scopes per-file jobs", () => {
-  assert.deepEqual(personCalcParams("info", "/data/ada/sample.cram"), {
+test("personCalcParams passes cache: false for alignment inspect and scopes per-file jobs", () => {
+  assert.deepEqual(personCalcParams("inspect", "/data/ada/sample.cram"), {
     input: "/data/ada/sample.cram",
     detailed: false,
     cache: false,
   });
-  assert.deepEqual(personCalcParams("fastq/info", "/data/ada/sample_R1.fastq.gz"), {
+  assert.deepEqual(personCalcParams("inspect", "/data/ada/sample_R1.fastq.gz"), {
     input: "/data/ada/sample_R1.fastq.gz",
   });
-  assert.deepEqual(personCalcParams("vcf/info", "/data/ada/calls.vcf.gz"), {
-    vcf_input: "/data/ada/calls.vcf.gz",
+  assert.deepEqual(personCalcParams("inspect", "/data/ada/calls.vcf.gz"), {
+    input: "/data/ada/calls.vcf.gz",
   });
 
   const activeInfo: Job = {
     id: "job-info",
-    op: "info",
+    op: "inspect",
     status: "running",
     created: "2026-12-13T10:00:00Z",
     inputs: { paths: ["/data/ada/sample.cram"] },
   };
-  assert.equal(findActiveCalcJob([activeInfo], "info", { filePath: "/data/ada/sample.cram" })?.id, "job-info");
-  assert.equal(findActiveCalcJob([activeInfo], "info", { filePath: "/data/ada/other.cram" }), undefined);
+  assert.equal(findActiveCalcJob([activeInfo], "inspect", { filePath: "/data/ada/sample.cram" })?.id, "job-info");
+  assert.equal(findActiveCalcJob([activeInfo], "inspect", { filePath: "/data/ada/other.cram" }), undefined);
 });
 
 test("extractFileOrigin parses structured file_origin metadata and filters legacy non-callers", () => {
   const structured = extractFileOrigin(
     makeSaved({
       id: "job-structured",
-      op: "info",
+      op: "inspect",
       result: {
         details: {
           file_origin: {
@@ -135,7 +135,7 @@ test("extractFileOrigin parses structured file_origin metadata and filters legac
   const loneR1Receipt = extractFileOrigin(
     makeSaved({
       id: "job-lone-r1",
-      op: "fastq/info",
+      op: "inspect",
       result: {
         details: {
           layout: "read 1 only (its R2 file is missing)",
@@ -155,7 +155,7 @@ test("extractFileOrigin parses structured file_origin metadata and filters legac
   const structuredIncidentalVcf = extractFileOrigin(
     makeSaved({
       id: "job-vcf-incidental",
-      op: "vcf/info",
+      op: "inspect",
       result: {
         details: {
           sources: ["Clair3"],
@@ -174,7 +174,7 @@ test("extractFileOrigin parses structured file_origin metadata and filters legac
   const utilityOnlyVcf = extractFileOrigin(
     makeSaved({
       id: "job-vcf-util",
-      op: "vcf/info",
+      op: "inspect",
       result: {
         details: {
           sources: ["bcftools view 1.19", "GATK VariantFiltration"],
@@ -190,7 +190,7 @@ test("extractFileOrigin parses structured file_origin metadata and filters legac
   const mixedVcf = extractFileOrigin(
     makeSaved({
       id: "job-vcf-caller",
-      op: "vcf/info",
+      op: "inspect",
       result: {
         details: {
           sources: ["bcftools view 1.19", "GATK HaplotypeCaller 4.5.0.0"],
@@ -245,7 +245,7 @@ test("pickBestOriginResult prefers structured file_origin over older unstructure
   });
   const structuredInfo = makeSaved({
     id: "info-structured",
-    op: "info",
+    op: "inspect",
     finished: "2026-12-13T10:00:00Z",
     result: {
       details: {
@@ -253,7 +253,7 @@ test("pickBestOriginResult prefers structured file_origin over older unstructure
       },
     },
   });
-  assert.equal(pickBestOriginResult([legacyCov, structuredInfo], "info")?.jobId, "info-structured");
+  assert.equal(pickBestOriginResult([legacyCov, structuredInfo], "inspect")?.jobId, "info-structured");
 });
 
 test("formatLabValue and formatReadLayout format provenance labels and read metrics", () => {

@@ -111,7 +111,6 @@ export const caveatHelpDrops: Readonly<Record<string, string>> = {
       "qc/vcf",
       "vcf/gvcf-to-vcf",
       "vcf/index",
-      "vcf/info",
       "vcf/merge",
       "annotate/pharmgkb",
       "annotate/phylop",

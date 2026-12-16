@@ -674,9 +674,7 @@ var nativeGuidedCoverageOps = map[string]struct{}{
 }
 
 var nativeGuidedInspectionOps = map[string]struct{}{
-	"info":                    {},
-	"fastq/info":              {},
-	"vcf/info":                {},
+	"inspect":                 {},
 	"info/calculate-coverage": {},
 	"info/coverage-sample":    {},
 }
@@ -695,9 +693,7 @@ var nativeGuidedOperations = map[string]struct{}{
 	"reads/extract":           {},
 	"consensus/dfasta":        {},
 	"info/chip":               {},
-	"info":                    {},
-	"fastq/info":              {},
-	"vcf/info":                {},
+	"inspect":                 {},
 	"info/calculate-coverage": {},
 	"info/coverage-sample":    {},
 }
@@ -837,6 +833,31 @@ func isGuidedVCFPath(p string) bool {
 	return false
 }
 
+func isGuidedFastqPath(p string) bool {
+	lower := strings.ToLower(p)
+	for _, suf := range []string{".fastq.gz", ".fq.gz", ".fastq.bgz", ".fq.bgz", ".fastq", ".fq"} {
+		if strings.HasSuffix(lower, suf) {
+			return true
+		}
+	}
+	return false
+}
+
+func isGuidedFastqInspect(job *jobSnapshot) bool {
+	if job.Op != "inspect" {
+		return false
+	}
+	if p, _ := job.Params["input"].(string); isGuidedFastqPath(p) {
+		return true
+	}
+	for _, rec := range job.Result.Inputs {
+		if strings.EqualFold(rec.Role, "fastq") || strings.EqualFold(rec.Kind, "fastq") || isGuidedFastqPath(rec.Path) {
+			return true
+		}
+	}
+	return false
+}
+
 func isGuidedAlignmentPath(p string) bool {
 	lower := strings.ToLower(p)
 	return strings.HasSuffix(lower, ".bam") || strings.HasSuffix(lower, ".cram")
@@ -956,7 +977,7 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 	}
 	_, isInspectionOp := nativeGuidedInspectionOps[job.Op]
 	_, isCoverageOp := nativeGuidedCoverageOps[job.Op]
-	if guidedSelectsSample(job) || (job.Op != "vcf/info" && hasMultisample && multisample) {
+	if guidedSelectsSample(job) || (job.Op != "inspect" && hasMultisample && multisample) {
 		return false
 	}
 	if isCoverageOp {
@@ -992,7 +1013,7 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 	if err != nil {
 		finishedTS = parsedJobTimestamp{t: time.Now().UTC(), hasFraction: true}
 	}
-	if job.Op == "fastq/info" {
+	if isGuidedFastqInspect(job) {
 		p, _ := job.Params["input"].(string)
 		if p == "" || len(job.Result.Inputs) == 0 {
 			return false
@@ -1028,11 +1049,6 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 		return len(job.Result.Details) > 0 || len(job.Result.Metrics) > 0
 	}
 	inputFields := []string{"input"}
-	if job.Op == "vcf/info" {
-		if v, _ := job.Params["vcf_input"].(string); v != "" {
-			inputFields = []string{"vcf_input"}
-		}
-	}
 	if job.Op == "bam/to-ubam" {
 		if inp, _ := job.Params["input"].(string); inp == "" {
 			if r2, _ := job.Params["r2"].(string); r2 != "" {
@@ -1064,8 +1080,8 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 		return false
 	}
 	// Reject VCF/BCF inputs unless the job explicitly verified vcf_multisample == false,
-	// except for vcf/info which inspects any VCF/gVCF/BCF file directly.
-	if job.Op != "vcf/info" && !(hasMultisample && !multisample) {
+	// except for inspect which inspects any VCF/gVCF/BCF file directly.
+	if job.Op != "inspect" && !(hasMultisample && !multisample) {
 		for _, p := range rawInputs {
 			if isGuidedVCFPath(p) {
 				return false

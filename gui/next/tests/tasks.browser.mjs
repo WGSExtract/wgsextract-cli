@@ -15,7 +15,7 @@ const variantJob = (op, properties = {}) => ({
   params: { properties: { vcf_input: path, ...properties } },
 });
 const ops = [
-  job("info"),
+  job("inspect"),
   job("reads/repair"),
   job("vcf/repair"),
   job("reads/unsort"),
@@ -26,7 +26,6 @@ const ops = [
   job("reads/index"),
   variantJob("vcf/sort"),
   variantJob("vcf/index"),
-  variantJob("vcf/info"),
   job("info/coverage-sample"),
   job("info/calculate-coverage"),
   job("bam/to-cram", { ref: path }),

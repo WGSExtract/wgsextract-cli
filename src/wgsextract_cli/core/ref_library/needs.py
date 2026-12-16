@@ -64,7 +64,7 @@ ALIGNMENT_AND_VCF_COMMANDS = frozenset({"lookup gene"})
 # or not at all, so a CRAM's reference isn't needed.
 HEADER_ONLY_COMMANDS = frozenset(
     {
-        "bam identify",
+        "inspect build",
         "reads index",
         "reads unindex",
         "sample show",

@@ -3,7 +3,7 @@
   import { chromosomeRows, ystrRows } from "./compact-results.ts";
 
   let { op, details }: { op: string; details?: Record<string, unknown> } = $props();
-  const chromosomes = $derived(op === "info" ? chromosomeRows(details) : []);
+  const chromosomes = $derived(op === "inspect" ? chromosomeRows(details) : []);
   const markers = $derived(op === "lineage/y-str" ? ystrRows(details) : []);
   const caption = $derived(message(chromosomes.length ? "next.coverage.chromosomes" : "next.recipe.markerEvidence"));
   const unknown = $derived(message("next.coverage.notMeasured"));

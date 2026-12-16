@@ -175,7 +175,7 @@ class PreflightContext:
 
 
 _SINGLE_BATCH_ANALYSES = frozenset(
-    {"ancestry/admixture", "info/coverage-sample", "info"}
+    {"ancestry/admixture", "info/coverage-sample", "inspect"}
 )
 
 
@@ -512,7 +512,7 @@ def _handle_prepare(
     raw_params = _object_field(req, "params")
     if req.get("read_only"):
         typed = params_from_json(op, raw_params, read_only=True)
-        typed = replace(typed, **op.read_only_values())
+        typed = replace(typed, **op.read_only_values(typed))
         raw_params = op.request_values(typed)
     original = params_from_json(op, raw_params)
     if guard is None:

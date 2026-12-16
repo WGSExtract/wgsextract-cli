@@ -67,7 +67,7 @@ PGS Catalog ID lists preserve the chosen order.
 | `tool-coverage.html`             | `info/calculate-coverage`                                                                                                               | On server |
 | `tool-deepvariant.html`          | `call/small`                                                                                                                            | On server |
 | `tool-diploid-consensus.html`    | `consensus/dfasta`, `consensus/to-gvcf`                                                                                                 | On server |
-| `tool-file-info.html`            | `info`, `bam/identify`                                                                                                                  | On server |
+| `tool-file-info.html`            | `inspect`, `inspect/build`                                                                                                              | On server |
 | `tool-filter-vcf.html`           | `vcf/filter`                                                                                                                            | On server |
 | `tool-freebayes.html`            | `call/small`                                                                                                                            | On server |
 | `tool-gatk.html`                 | `call/small`                                                                                                                            | On server |

@@ -177,7 +177,7 @@ test("#1052 actions refuse missing environments instead of running host programs
   t.after(() => rm(root, { recursive: true, force: true }));
   const workspace = await setUpWorkspace(root);
 
-  const result = await runInEnvironment(workspace, ["wgsextract", "info"], { dataSource: false });
+  const result = await runInEnvironment(workspace, ["wgsextract", "inspect"], { dataSource: false });
 
   assert.equal(result.exitCode, 127);
   assert.match(result.stderr, /Run Setup again/);

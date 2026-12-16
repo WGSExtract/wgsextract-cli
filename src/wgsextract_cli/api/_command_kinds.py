@@ -9,9 +9,8 @@ from __future__ import annotations
 # without --allow-jobs.
 READ_ONLY_COMMANDS = frozenset(
     {
-        "info",
+        "inspect",
         "info chip",
-        "fastq info",
         "lookup variant",
         "sample show",
         "mygenomes list",

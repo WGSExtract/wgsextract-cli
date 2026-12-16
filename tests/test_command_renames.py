@@ -95,6 +95,8 @@ _ALLOWED_EXACT = frozenset(
         "docs/release-notes/unreleased/2181-phase-3-command-renames.md",
         "docs/release-notes/unreleased/2181-report-lookup-workflow.md",
         "docs/release-notes/unreleased/2181-tools-and-dev-groups.md",
+        "docs/release-notes/unreleased/2181-inspect-group.md",
+        "docs/improvement-audit-2026-12.md",
         "gui/docs/changelog/unreleased/2181-cli-reorganisation.md",
         # Guard test listing retired op names so humanised labels never show them.
         "gui/next/tests/humanised-labels.test.ts",
@@ -113,6 +115,7 @@ _SINGLE_WORD_COMMANDS = frozenset(
 _BARE_GROUP_COMMANDS: dict[str, tuple[str, ...]] = {
     "report": ("make", "diff"),
     "lookup": ("variant", "gene"),
+    "info": ("calculate-coverage", "coverage-sample", "chip"),
 }
 _HEALTH_PREFIX_RX = re.compile(r'["\']health["\']\s*,\s*$')
 
@@ -226,6 +229,11 @@ def test_rename_table_targets_exist_and_sources_are_retired(
         ["benchmark", "--help"],
         ["fastq", "merge", "--help"],
         ["pet-align", "--help"],
+        ["info", "--input", "/tmp/sample.bam"],
+        ["vcf", "info", "--help"],
+        ["fastq", "info", "--help"],
+        ["raw", "info", "--help"],
+        ["bam", "identify", "--help"],
     ],
 )
 def test_retired_cli_commands_are_rejected_without_aliases(
@@ -2061,3 +2069,91 @@ def test_v10_migrates_tools_and_dev_commands_and_jobs(
         job = json.loads((jobs_dir / f"job-{idx}.json").read_text(encoding="utf-8"))
         assert job["op"] == new_op
         assert job["result"]["command"] == new_cmd
+
+
+def test_v11_migrates_inspect_group_and_preserves_retained_info_subcommands(
+    tmp_path: Path,
+) -> None:
+    """Phase 5 migration rewrites info/vcf info/fastq info/raw info/bam identify
+    (including vcf_input -> input) while leaving info chip/calculate-coverage/coverage-sample untouched."""
+    cases = [
+        ("info", "inspect", "info", "inspect", {"input": "/tmp/s.bam"}),
+        ("vcf info", "inspect", "vcf/info", "inspect", {"vcf_input": "/tmp/s.vcf.gz"}),
+        (
+            "fastq info",
+            "inspect",
+            "fastq/info",
+            "inspect",
+            {"input": "/tmp/s_R1.fq.gz"},
+        ),
+        ("raw info", "inspect", "raw/info", "inspect", {"input": "/tmp/s.dfna.gz"}),
+        (
+            "bam identify",
+            "inspect build",
+            "bam/identify",
+            "inspect/build",
+            {"input": "/tmp/s.bam"},
+        ),
+    ]
+    for idx, (old_cmd, _new_cmd, old_op, _new_op, params) in enumerate(cases):
+        (tmp_path / f"case-{idx}.manifest.json").write_text(
+            json.dumps(_manifest(old_cmd, provenance={"params": dict(params)})),
+            encoding="utf-8",
+        )
+        job = _job_doc(f"job-{idx}", old_op, old_cmd)
+        job["params"] = dict(params)
+        (tmp_path / f"job-{idx}.json").write_text(json.dumps(job), encoding="utf-8")
+
+    # Retained `info` subcommands in report recommendations must NOT be rewritten.
+    report_path = tmp_path / "report.manifest.json"
+    report_path.write_text(
+        json.dumps(
+            {
+                "schema": REPORT_SCHEMA,
+                "sections": {
+                    "overview": {
+                        "missing": [
+                            {"command": "wgsextract info --input /tmp/s.bam"},
+                            {
+                                "command": "wgsextract vcf info --vcf-input /tmp/s.vcf.gz"
+                            },
+                            {"command": "wgsextract info chip --input /tmp/raw.txt"},
+                            {
+                                "command": "wgsextract info calculate-coverage --input /tmp/s.bam"
+                            },
+                            {
+                                "command": "wgsextract info coverage-sample --input /tmp/s.bam"
+                            },
+                        ]
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    summary = migrate_paths([tmp_path])
+    assert summary.rewritten == len(cases) * 2 + 1
+
+    for idx, (_old_cmd, new_cmd, _old_op, new_op, _params) in enumerate(cases):
+        manifest = json.loads(
+            (tmp_path / f"case-{idx}.manifest.json").read_text(encoding="utf-8")
+        )
+        assert manifest["command"] == new_cmd
+        job = json.loads((tmp_path / f"job-{idx}.json").read_text(encoding="utf-8"))
+        assert job["op"] == new_op
+        assert job["result"]["command"] == new_cmd
+        if idx == 1:
+            assert job["params"] == {"input": "/tmp/s.vcf.gz"}
+            assert manifest["provenance"]["params"] == {"input": "/tmp/s.vcf.gz"}
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    commands = [item["command"] for item in report["sections"]["overview"]["missing"]]
+    assert commands == [
+        "wgsextract inspect --input /tmp/s.bam",
+        "wgsextract inspect --input /tmp/s.vcf.gz",
+        "wgsextract info chip --input /tmp/raw.txt",
+        "wgsextract info calculate-coverage --input /tmp/s.bam",
+        "wgsextract info coverage-sample --input /tmp/s.bam",
+    ]
+    assert migrate_paths([tmp_path]).rewritten == 0

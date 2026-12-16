@@ -63,7 +63,7 @@ _MICROARRAY_ROLES = ("combined_kit", "vendor_kit", "aadr")
 
 
 def _overview(ctx: _Context) -> ReportOverviewDocument:
-    info = ctx.latest_vcf(_command("info")) or ctx.latest_vcf(_command("raw info"))
+    info = ctx.latest_vcf(_command("inspect"))
     run = ctx.latest(_command("qc contamination"))
     run = run if run is not None and run.status == "ok" else None
     repeat_run = ctx.latest(_command("health repeats"))
@@ -97,7 +97,7 @@ def _overview(ctx: _Context) -> ReportOverviewDocument:
             )
         )
     if info is not None and info.status == "ok":
-        # Outside a sample workspace nothing is recorded; `info` still says.
+        # Outside a sample workspace nothing is recorded; `inspect` still says.
         known = {f["name"] for f in facts}
         for name, key in _INFO_FACTS:
             value = info.metrics.get(key)
@@ -109,8 +109,8 @@ def _overview(ctx: _Context) -> ReportOverviewDocument:
                     label=dict(_OVERVIEW_FACTS)[name],
                     value=value,
                     text=_fact_text(name, value),
-                    source="info",
-                    method="info --detailed metrics (no sample workspace)",
+                    source="inspect",
+                    method="inspect --detailed metrics (no sample workspace)",
                     confidence=None,
                     file=next(iter(map(ctx.rel, info.files("inputs"))), None),
                     at=info.finished or None,

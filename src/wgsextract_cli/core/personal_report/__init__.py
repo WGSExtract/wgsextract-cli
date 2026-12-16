@@ -577,7 +577,7 @@ def build_report(
     ctx = _Context(
         folder, sources, described, alignment, vcf, gene_list, sample, shared
     )
-    info = ctx.latest_vcf(_command("info"))
+    info = ctx.latest_vcf(_command("inspect"))
     name = (
         input_stem(alignment or vcf or "")
         or (

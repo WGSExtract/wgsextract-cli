@@ -24,7 +24,7 @@ Oxford Nanopore. This page covers three things:
 | `wgsextract.sample.toml` | The [sample workspace](sample-workspace.md) of a genome folder: detected sex, platform, build and depth per input, and your overrides. |
 | `*.steps.json` | The [step journal](step-resume.md) of a resumable workflow: each completed step's settings key and input and output fingerprints. |
 
-Run `wgsextract info --detailed` on a BAM/CRAM before handing it off. It
+Run `wgsextract inspect --detailed` on a BAM/CRAM before handing it off. It
 reports the reference build and model, read length, insert size, duplicate
 rate and inferred sex, which are what the pipelines below ask for.
 
@@ -34,7 +34,7 @@ Sarek takes a CSV samplesheet. Our CRAM is already aligned and duplicate-marked,
 so start at the step after duplicate marking:
 
 ```bash
-wgsextract info --detailed --input sample.cram     # build, sex (XX/XY)
+wgsextract inspect --detailed --input sample.cram     # build, sex (XX/XY)
 printf 'patient,sex,status,sample,cram,crai\n' > samplesheet.csv
 printf 'P1,XY,0,P1_N,%s,%s\n' "$PWD/sample.cram" "$PWD/sample.cram.crai" >> samplesheet.csv
 
@@ -146,7 +146,7 @@ of the above) summarise a run. Our metrics can join that report in two ways.
 manifests and hand them to any MultiQC run, such as sarek's own:
 
 ```bash
-wgsextract info --detailed --json --input sample.cram > runs/sample.info.json
+wgsextract inspect --detailed --json --input sample.cram > runs/sample.info.json
 wgsextract lineage mt --input sample.cram --outdir runs
 wgsextract qc multiqc-metrics --input runs --outdir runs/multiqc
 multiqc sarek/ runs/multiqc            # our sections join sarek's report

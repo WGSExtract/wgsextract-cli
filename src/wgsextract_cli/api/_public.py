@@ -18,9 +18,9 @@ from ._exports.consensus import *  # noqa: F403
 from ._exports.dev import *  # noqa: F403
 from ._exports.examples import *  # noqa: F403
 from ._exports.extract import *  # noqa: F403
-from ._exports.fastq import *  # noqa: F403
 from ._exports.health import *  # noqa: F403
 from ._exports.info import *  # noqa: F403
+from ._exports.inspect import *  # noqa: F403
 from ._exports.lineage import *  # noqa: F403
 from ._exports.lookup import *  # noqa: F403
 from ._exports.methylation import *  # noqa: F403

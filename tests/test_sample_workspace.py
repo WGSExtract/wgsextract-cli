@@ -283,7 +283,7 @@ def test_a_report_on_another_thread_does_not_pause_info_recording(seqs, folder):
     other.start()
     try:
         assert paused.wait(60)
-        api.info.info(api.InfoParams(input=Path(bam), outdir=folder))
+        api.inspect.inspect(api.InspectParams(input=Path(bam), outdir=folder))
     finally:
         done.set()
         other.join()

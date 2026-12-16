@@ -475,7 +475,7 @@ def public_run(cache: Path, outdir: Path) -> int:
 
     info = json.loads(
         output(
-            [sys.executable, "-m", "wgsextract_cli", "--config", config, "info"]
+            [sys.executable, "-m", "wgsextract_cli", "--config", config, "inspect"]
             + [
                 "--input",
                 inputs["bam"],

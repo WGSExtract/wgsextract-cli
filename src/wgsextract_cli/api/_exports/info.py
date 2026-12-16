@@ -10,6 +10,3 @@ from ..info import (
 from ..info import (
     CoverageSampleParams as CoverageSampleParams,
 )
-from ..info import (
-    InfoParams as InfoParams,
-)

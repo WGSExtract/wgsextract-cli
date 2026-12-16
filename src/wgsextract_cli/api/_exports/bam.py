@@ -2,9 +2,6 @@
 
 from .. import bam as bam
 from ..bam import (
-    BamIdentifyParams as BamIdentifyParams,
-)
-from ..bam import (
     BamToBamParams as BamToBamParams,
 )
 from ..bam import (

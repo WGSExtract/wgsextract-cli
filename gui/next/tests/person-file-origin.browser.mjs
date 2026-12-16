@@ -210,7 +210,7 @@ describe("person-file-origin", { concurrency: 2 }, () => {
       let jobs = [
         {
           id: bamInfoJobId,
-          op: "info",
+          op: "inspect",
           status: "succeeded",
           created: "2026-12-13T09:00:00Z",
           finished: "2026-12-13T09:00:01Z",
@@ -230,7 +230,7 @@ describe("person-file-origin", { concurrency: 2 }, () => {
           source: bamPath,
           summary: {
             id: bamInfoJobId,
-            op: "info",
+            op: "inspect",
             status: "succeeded",
             finished: "2026-12-13T09:00:01Z",
           },
@@ -335,10 +335,10 @@ describe("person-file-origin", { concurrency: 2 }, () => {
           onStart: (op, body, request) => {
             const id = request.headers()["x-wgse-job-id"] || `job-${started.length + 1}`;
             started.push({ op, body, id });
-            if (op === "info") {
+            if (op === "inspect" && body.input === bamPath) {
               return { status: 202, json: { id, op, status: "succeeded" } };
             }
-            if (op === "fastq/info") {
+            if (op === "inspect" && body.input === fastqR1Path) {
               const finished = "2026-12-13T09:05:00Z";
               // Job list only records R1 in inputs.paths; daemon resolves sibling R2 too!
               jobs = [
@@ -365,7 +365,7 @@ describe("person-file-origin", { concurrency: 2 }, () => {
               ];
               return { status: 202, json: { id, op, status: "succeeded" } };
             }
-            if (op === "vcf/info") {
+            if (op === "inspect" && body.input === vcfPath) {
               const finished = "2026-12-13T09:06:00Z";
               jobs = [
                 ...jobs,
@@ -473,39 +473,39 @@ describe("person-file-origin", { concurrency: 2 }, () => {
           assert.equal(await section.getByText("BGI (from header)").isVisible(), true);
 
           // 3. Re-inspect on BAM sends cache: false (zero NAS writes).
-          await waitForPostResponse(page, url, "/v1/ops/info", () =>
+          await waitForPostResponse(page, url, "/v1/ops/inspect", () =>
             section.getByRole("button", { name: "Re-inspect" }).click()
           );
           assert.deepEqual(started[0].body, { input: bamPath, detailed: false, cache: false });
 
-          // 4. Paired R1/R2 FASTQ mates collapse into one option ("Nebula_ada_R1/R2.fastq.gz"); launch one-click fastq/info,
+          // 4. Paired R1/R2 FASTQ mates collapse into one option ("Nebula_ada_R1/R2.fastq.gz"); launch one-click inspect,
           //    then switch to standalone R2 (absent from inputs.paths) and verify R2 resolves saved origin from daemon!
           assert.equal(await section.locator("option", { hasText: "Nebula_ada_R1/R2.fastq.gz" }).count(), 1);
           assert.equal(await section.locator("option", { hasText: "Nebula_ada_R2.fastq.gz" }).count(), 0);
           await section.getByLabel("File").selectOption(fastqR1Id);
           await section.getByRole("button", { name: "Inspect file" }).waitFor();
-          await waitForPostResponse(page, url, "/v1/ops/fastq/info", () =>
+          await waitForPostResponse(page, url, "/v1/ops/inspect", () =>
             section.getByRole("button", { name: "Inspect file" }).click()
           );
           await section.getByText("Nebula Genomics (from filename)").waitFor();
           assert.equal(await section.getByText("150 bp · Paired-end").isVisible(), true);
-          assert.equal(started[1].op, "fastq/info");
+          assert.equal(started[1].op, "inspect");
           assert.deepEqual(started[1].body, { input: fastqR1Path });
 
           await section.getByLabel("File").selectOption(standaloneR2Id);
           await section.getByText("Nebula Genomics (from filename)").waitFor();
           assert.equal(await section.getByRole("button", { name: "Re-inspect" }).isVisible(), true);
 
-          // 5. Switch to VCF and launch one-click vcf/info.
+          // 5. Switch to VCF and launch one-click inspect.
           await section.getByLabel("File").selectOption(vcfId);
           await section.getByRole("button", { name: "Inspect file" }).waitFor();
-          await waitForPostResponse(page, url, "/v1/ops/vcf/info", () =>
+          await waitForPostResponse(page, url, "/v1/ops/inspect", () =>
             section.getByRole("button", { name: "Inspect file" }).click()
           );
           await section.getByText("DRAGEN 4.2.4").waitFor(); // locator-guard: dynamic — fixture caller
           assert.equal(await section.getByText("Sequencing.com (from filename)").isVisible(), true);
-          assert.equal(started[2].op, "vcf/info");
-          assert.deepEqual(started[2].body, { vcf_input: vcfPath });
+          assert.equal(started[2].op, "inspect");
+          assert.deepEqual(started[2].body, { input: vcfPath });
 
           // 6. Switch to online_only file: no launch button, safe status message.
           await section.getByLabel("File").selectOption(onlineId);

@@ -112,11 +112,42 @@ def _is_legacy_custom_extract(command: str) -> bool:
     return command == LEGACY_CUSTOM_EXTRACT
 
 
+_RETAINED_SUBCOMMANDS: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        "info": frozenset({"chip", "calculate-coverage", "coverage-sample"}),
+    }
+)
+
+
+def _vcf_info_argv(args: list[str]) -> list[str]:
+    rewritten: list[str] = []
+    for arg in args:
+        if arg == "--vcf-input":
+            rewritten.append("--input")
+        elif arg.startswith("--vcf-input="):
+            rewritten.append("--input=" + arg.partition("=")[2])
+        else:
+            rewritten.append(arg)
+    return rewritten
+
+
+def _is_legacy_vcf_info(command: str) -> bool:
+    from .command_migration import LEGACY_VCF_INFO
+
+    return command == LEGACY_VCF_INFO
+
+
 def _rewritten_params(old: str, current: object) -> dict[str, Any] | None:
     params = current if isinstance(current, dict) else {}
     if _is_legacy_custom_extract(old) and params.get("region") in READS_EXTRACT_PRESETS:
         params = dict(params)
         params["literal_region"] = params.pop("region")
+        return params
+    if _is_legacy_vcf_info(old) and "vcf_input" in params:
+        params = dict(params)
+        vcf_input = params.pop("vcf_input")
+        if vcf_input:
+            params["input"] = vcf_input
         return params
     if added := _renamed_arguments(old):
         return {**params, **added}
@@ -183,10 +214,17 @@ def _rewrite_command_prefix(
     ):
         if body == old or (body.startswith(old) and body[len(old)].isspace()):
             args = body[len(old) :]
+            if (retained := _RETAINED_SUBCOMMANDS.get(old)) is not None:
+                first_arg = args.lstrip().split(None, 1)
+                if first_arg and first_arg[0] in retained:
+                    return None
             if _is_legacy_custom_extract(old):
                 with contextlib.suppress(ValueError):
                     if (literal := _custom_region_argv(shlex.split(args))) is not None:
                         args = " " + shlex.join(literal)
+            elif _is_legacy_vcf_info(old) and "--vcf-input" in args:
+                with contextlib.suppress(ValueError):
+                    args = " " + shlex.join(_vcf_info_argv(shlex.split(args)))
             return f"{prefix}{shlex.join(_renamed_argv(old, new))}{args}"
     return None
 
@@ -274,8 +312,13 @@ def _rewrite_step_argv(
         words = old.split()
         if argv[: len(words)] == words:
             args = argv[len(words) :]
+            if (retained := _RETAINED_SUBCOMMANDS.get(old)) is not None:
+                if args and args[0] in retained:
+                    return None
             if _is_legacy_custom_extract(old):
                 args = _custom_region_argv(args) or args
+            elif _is_legacy_vcf_info(old):
+                args = _vcf_info_argv(args)
             return [*_renamed_argv(old, renamed_commands[old]), *args]
     return None
 

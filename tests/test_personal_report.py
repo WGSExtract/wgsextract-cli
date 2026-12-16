@@ -403,7 +403,7 @@ def test_sections_follow_the_runs_and_missing_ones_say_how_to_run(sample):
     }
     hints = {n: [m["command"] for m in s["missing"]] for n, s in sections.items()}
     assert hints["overview"] == [
-        "wgsextract info --detailed -i HG002.cram",
+        "wgsextract inspect --detailed -i HG002.cram",
         "wgsextract qc contamination -i HG002.cram",  # #616
     ]
     assert hints["lineage"] == ["wgsextract lineage y -i HG002.cram"]

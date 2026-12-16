@@ -1,4 +1,4 @@
-"""``bam``: convert, identify and unalign BAM/CRAM files.
+"""``bam``: convert and unalign BAM/CRAM files.
 
 Outputs are named after the input (``sample.bam`` gives ``sample.cram``)
 and written to ``outdir``, else beside the input. A CRAM is read with the
@@ -30,7 +30,6 @@ from ._specs.bam import _GENE_HELP as _GENE_HELP
 from ._specs.bam import _INPUT_DOC as _INPUT_DOC
 from ._specs.bam import MIMALLOC_SETTINGS as MIMALLOC_SETTINGS
 from ._specs.bam import UBAM_PLATFORMS as UBAM_PLATFORMS
-from ._specs.bam import BamIdentifyParams as BamIdentifyParams
 from ._specs.bam import BamToBamParams as BamToBamParams
 from ._specs.bam import BamToCramParams as BamToCramParams
 from ._specs.bam import BamToUbamParams as BamToUbamParams
@@ -82,19 +81,6 @@ def unalign(
     return execute(params, run_unalign, progress=progress, cancel=cancel, check=check)
 
 
-def identify(
-    params: BamIdentifyParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Identify the reference (the ``reference_md5_signature`` metric)."""
-    from wgsextract_cli.commands.bam import run_identify
-
-    return execute(params, run_identify, progress=progress, cancel=cancel, check=check)
-
-
 def to_ubam(
     params: BamToUbamParams,
     *,
@@ -110,12 +96,10 @@ def to_ubam(
 
 __all__ = [
     "UBAM_PLATFORMS",
-    "BamIdentifyParams",
     "BamToBamParams",
     "BamToCramParams",
     "BamToUbamParams",
     "BamUnalignParams",
-    "identify",
     "to_bam",
     "to_cram",
     "to_ubam",

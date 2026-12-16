@@ -204,8 +204,8 @@ const entries = [
     get label() {
       return message("next.data.catalog.file-info-reference");
     },
-    ops: ["info", "bam/identify", "fastq/info", "vcf/info", "info/chip", "raw/info"],
-    keywords: "analyze & report identify integrity header md5 dfasta dfna",
+    ops: ["inspect", "inspect/build", "info/chip"],
+    keywords: "analyze & report identify integrity header md5 dfasta dfna fastq vcf bam cram",
   },
   {
     slug: "filter-vcf",
@@ -566,23 +566,14 @@ export function recipeReceiptHref(op: string, receipt: string, slug?: string, se
 }
 
 export const operationLabels: Record<string, string> = {
-  get info() {
-    return message("next.data.catalog.alignment-file-facts");
+  get inspect() {
+    return message("next.data.catalog.inspect-file-facts");
   },
-  get "bam/identify"() {
+  get "inspect/build"() {
     return message("next.data.catalog.identify-an-alignment-s-reference");
-  },
-  get "fastq/info"() {
-    return message("next.data.catalog.fastq-file-facts");
-  },
-  get "vcf/info"() {
-    return message("next.data.catalog.variant-file-facts");
   },
   get "info/chip"() {
     return message("next.data.catalog.dna-test-chip-facts");
-  },
-  get "raw/info"() {
-    return message("next.data.catalog.dfasta-file-facts");
   },
   get "reads/sort"() {
     return message("next.data.catalog.coordinate-sort-and-index");

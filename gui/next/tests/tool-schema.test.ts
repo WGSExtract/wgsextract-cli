@@ -260,7 +260,8 @@ test("#1992: a variant table uses the compatible VCF field, not the inherited al
   const [field] = primaryInputs("vcf/export", params);
   assert.equal(field?.name, "vcf_input");
   assert.ok(compatibleFile(file, "vcf/export", "vcf_input"));
-  assert.equal(compatibleFile(file, "info", "input"), false);
+  assert.equal(compatibleFile(file, "inspect", "input"), true);
+  assert.equal(compatibleFile(file, "inspect/build", "input"), false);
   assert.equal(compatibleFile({ ...file, status: "being_made" }, "vcf/export", "vcf_input"), false);
 });
 

@@ -19,9 +19,7 @@ export const guidedResultOps: ReadonlySet<string> = new SvelteSet([
 ]);
 
 export const fileOriginOps: ReadonlySet<string> = new SvelteSet([
-  "info",
-  "fastq/info",
-  "vcf/info",
+  "inspect",
   "info/calculate-coverage",
   "info/coverage-sample",
 ]);
@@ -122,7 +120,7 @@ export function useSavedResults(
     // When /api/next/jobs returned the complete local job list (with inputs.paths),
     // sources with ZERO matching succeeded jobs cannot have a saved result and need
     // no HTTP call. Any source with 1+ candidate jobs (or a FASTQ file when any
-    // fastq/info receipt exists, since sibling R2 may not be listed in inputs.paths)
+    // FASTQ inspect receipt exists, since sibling R2 may not be listed in inputs.paths)
     // uses the authoritative daemon /v1/jobs?source=... lookup.
     let candidateSources: Record<string, true> | undefined;
     let hasFastqInfoCandidate = false;
@@ -131,7 +129,7 @@ export function useSavedResults(
       const entries = JSON.parse(jobsKey) as CandidateJobEntry[];
       candidateSources = Object.create(null) as Record<string, true>;
       for (const [, op, pathsForJob] of entries) {
-        if (op === "fastq/info") hasFastqInfoCandidate = true;
+        if (op === "inspect" && (!pathsForJob.length || pathsForJob.some(isFastqPath))) hasFastqInfoCandidate = true;
         if (!pathsForJob.length) continue;
         for (const p of pathsForJob) {
           const key = normalizedSourceKey(p);

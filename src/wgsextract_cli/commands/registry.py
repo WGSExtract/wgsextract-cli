@@ -71,11 +71,11 @@ COMMAND_MODULES = tuple(
         }.get(name, name),
     )
     for name in (
+        "inspect",
         "info",
         "tools",
         "examples",
         "bam",
-        "fastq",
         "dev",
         "extract",
         "microarray",

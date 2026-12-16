@@ -92,7 +92,7 @@ wgsextract ref library --install hs38
 wgsextract tools check
 
 # Inspect the alignment and its reference build
-wgsextract info --input sample.cram --detailed
+wgsextract inspect --input sample.cram --detailed
 
 # Simulate a 23andMe v5 raw-data file
 wgsextract microarray --input sample.cram --formats 23andme_v5

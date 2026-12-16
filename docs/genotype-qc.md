@@ -41,7 +41,7 @@ does not.
 
 The check reads nothing new when it can avoid it, using in order:
 
-1. the metrics cached by `wgsextract info --detailed` for this very file;
+1. the metrics cached by `wgsextract inspect --detailed` for this very file;
 2. a CRAM's container headers, which record the bases in each container (about
    10 seconds for a 30x CRAM on an SSD; no decoding is needed). Contigs that
    htslib packs together into multi-reference containers are attributed from
@@ -183,7 +183,7 @@ command above; `--qc-min-depth 0` turns the depth check off.
 
 ## What to do about a warning
 
-- Run `wgsextract info --detailed` for per-chromosome depth and breadth.
+- Run `wgsextract inspect --detailed` for per-chromosome depth and breadth.
 - For a low-pass file, use the provider's imputed VCF knowingly: imputed
   genotypes are population guesses, so rare variants and close-relative
   matching are unreliable, and uploads may be rejected.

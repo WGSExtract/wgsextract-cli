@@ -236,7 +236,7 @@ indexes it, changing nothing else (`bgzip` keeps every byte). It writes the
 input's name in the output folder, never over the input; `vcf repair` also
 repairs what else stops other tools.
 
-`vcf info` says whether a file is a gVCF, with reference (no-variant) blocks
+`inspect` says whether a file is a gVCF, with reference (no-variant) blocks
 beside its calls, or a VCF of calls only. It decides as the other gVCF-aware
 commands do: the header lines that declare reference evidence, else blocks
 among the first records (ALT `<NON_REF>` or `<*>`, or ALT `.` with an `END`).

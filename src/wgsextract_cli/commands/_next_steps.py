@@ -28,7 +28,7 @@ def quote(value: str) -> str:
 
 _TO_CHIP = "wgsextract microarray {source} --formats 23andme_v5"
 _MT = "wgsextract lineage mt {source}"
-_CHECK_BAM = "wgsextract info --input {bam}"
+_CHECK_BAM = "wgsextract inspect --input {bam}"
 _REPORT = "wgsextract report make {source}"
 _ANNOTATE = (
     "wgsextract annotate clinvar --vcf-input {vcf}",
@@ -36,7 +36,7 @@ _ANNOTATE = (
 )
 
 NEXT_STEPS: dict[str, tuple[str, ...]] = {
-    "info": (_TO_CHIP, _MT),
+    "inspect": (_TO_CHIP, _MT),
     "info coverage-sample": (_TO_CHIP,),
     "info calculate-coverage": (_TO_CHIP,),
     "microarray": (_MT,),

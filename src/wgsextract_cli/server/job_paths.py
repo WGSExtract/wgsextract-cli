@@ -416,7 +416,7 @@ def prepare_submission(
     inputs = online_only_input_entries(op.name, effective, values, guard)
     online_only_entries = inputs.entries
     if location_guard is not None and (allow_online_only or not online_only_entries):
-        if op.name in {"raw/info", "consensus/to-gvcf"}:
+        if op.name in {"inspect", "consensus/to-gvcf"}:
             with read_scope.limited_to(location_guard.allows):
                 location_guard.check_implied_locations(checked_for_guard)
         else:

@@ -49,8 +49,8 @@ def _reuse_cli_parser(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 COMMANDS: list[tuple[str, list[str]]] = [
-    ("info", ["info", "--input", "{bam}"]),
-    ("info --detailed", ["info", "--input", "{bam}", "--detailed"]),
+    ("inspect", ["inspect", "--input", "{bam}"]),
+    ("inspect --detailed", ["inspect", "--input", "{bam}", "--detailed"]),
     ("info calculate-coverage", ["info", "calculate-coverage", "--input", "{bam}"]),
     ("info coverage-sample", ["info", "coverage-sample", "--input", "{bam}"]),
     ("reads sort", ["reads", "sort", "--input", "{bam}"]),
@@ -63,7 +63,7 @@ COMMANDS: list[tuple[str, list[str]]] = [
         "bam unalign",
         ["bam", "unalign", "--input", "{bam}", "--r1", "out.r1", "--r2", "out.r2"],
     ),
-    ("bam identify", ["bam", "identify", "--input", "{bam}"]),
+    ("inspect build", ["inspect", "build", "--input", "{bam}"]),
     ("reads subset", ["reads", "subset", "--input", "{bam}", "-f", "0.1"]),
     (
         "consensus mt",

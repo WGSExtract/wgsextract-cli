@@ -554,7 +554,7 @@ test(
         },
       },
       chromosomes: {
-        op: "info",
+        op: "inspect",
         result: {
           details: {
             chromosomes: [

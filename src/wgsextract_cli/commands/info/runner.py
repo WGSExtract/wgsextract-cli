@@ -13,8 +13,8 @@ from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.info import (
     CalculateCoverageParams,
     CoverageSampleParams,
-    InfoParams,
 )
+from wgsextract_cli.api._specs.inspect import InspectParams
 from wgsextract_cli.core.alignment.health import alignment_health
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
@@ -238,7 +238,7 @@ def _warn_depth_needs_index(input_file: str) -> None:
     )
 
 
-InfoLikeParams = InfoParams | CalculateCoverageParams | CoverageSampleParams
+InfoLikeParams = InspectParams | CalculateCoverageParams | CoverageSampleParams
 
 
 # Up to this many records, the mapped percentage is counted exactly: a
@@ -428,11 +428,11 @@ def _unaligned_info(
 
 
 _KIND_COMMANDS = {
-    "fastq": "fastq info",
-    "vcf": "vcf info",
+    "fastq": "inspect",
+    "vcf": "inspect",
     "microarray": "info chip",
     "fasta": "ref verify",
-    "dfasta": "raw info",
+    "dfasta": "inspect",
 }
 
 
@@ -443,7 +443,7 @@ def _fasta(reference: str | None) -> str | None:
 
 
 def _require_alignment(params: InfoLikeParams) -> None:
-    """CLI `info` delegates other kinds (cli/info_routing.py); the API names the command."""
+    """Ensure alignment-only commands receive a BAM/CRAM."""
     from wgsextract_cli.core.input_kinds import input_kind
 
     if params.input is None or not Path(params.input).is_file():
@@ -457,8 +457,8 @@ def _require_alignment(params: InfoLikeParams) -> None:
 
 
 def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
-    """``info`` and its coverage subcommands; ``as_csv`` prints the detailed
-    table as CSV (CLI only)."""
+    """``inspect`` (BAM/CRAM) and ``info`` coverage subcommands; ``as_csv``
+    prints the detailed table as CSV (CLI only)."""
     from wgsextract_cli.core.variant_files import resolve_reference
     from wgsextract_cli.core.warnings import print_warning
 
@@ -478,14 +478,14 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
 
     table_format = params.table_format
     check_format(table_format)
-    info_cmd = None if isinstance(params, InfoParams) else params.COMMAND.split()[-1]
-    region = None if isinstance(params, InfoParams) else params.region
+    info_cmd = None if isinstance(params, InspectParams) else params.COMMAND.split()[-1]
+    region = None if isinstance(params, InspectParams) else params.region
     detailed = (
-        not isinstance(params, InfoParams) or params.detailed or bool(table_format)
+        not isinstance(params, InspectParams) or params.detailed or bool(table_format)
     )
     bins = isinstance(params, CalculateCoverageParams) and params.bins
-    # Only `info` can be told not to save its cache (as a read-only server does).
-    cache = not isinstance(params, InfoParams) or params.cache
+    # Only `inspect` can be told not to save its cache (as a read-only server does).
+    cache = not isinstance(params, InspectParams) or params.cache
 
     # If it's a CRAM and we have a ref, resolve it early so samtools can read the header
     initial_ref = None
@@ -833,14 +833,13 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     logging.debug(f"Total info time: {time.time() - start_time:.3f}s")
 
 
-INFO_PARAMS: dict[str | None, type[InfoLikeParams]] = {
-    None: InfoParams,
+INFO_PARAMS: dict[str, type[CalculateCoverageParams | CoverageSampleParams]] = {
     "calculate-coverage": CalculateCoverageParams,
     "coverage-sample": CoverageSampleParams,
 }
 
 
 def run(args: argparse.Namespace) -> None:
-    """CLI handler of `info` and its coverage subcommands."""
-    cls = INFO_PARAMS[getattr(args, "info_cmd", None)]
+    """CLI handler of ``info`` coverage subcommands."""
+    cls = INFO_PARAMS[args.info_cmd]
     cli_handler(cls, run_info, as_csv="csv")(args)

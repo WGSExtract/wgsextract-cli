@@ -3,10 +3,6 @@
 from . import CommandHelp, _h
 
 ENTRIES: dict[str, CommandHelp] = {
-    "bam identify": _h(
-        "Prints the reference the file was aligned to; writes no files.",
-        "wgsextract bam identify --input sample.bam",
-    ),
     "bam to-cram": _h(
         "<input stem>.cram (+ .crai).",
         "wgsextract bam to-cram --input sample.bam --ref hs38.fa",

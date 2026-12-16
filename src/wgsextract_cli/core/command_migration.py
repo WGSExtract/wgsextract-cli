@@ -38,7 +38,7 @@ from ._command_migration_rewrite import (
 # Increment whenever a reorganisation phase adds entries to RENAMED_COMMANDS or
 # extends the fields rewritten, so the automatic one-time migration runs once
 # after upgrade.
-MIGRATION_VERSION = 10
+MIGRATION_VERSION = 11
 
 MARKER_SCHEMA = "wgsextract.command-migration/1"
 MARKER_FILENAME = "command-migration.json"
@@ -48,6 +48,7 @@ _AUTO_LOCK_TIMEOUT = 10.0
 _EXPLICIT_LOCK_TIMEOUT = 120.0
 
 LEGACY_CUSTOM_EXTRACT = "extract custom"
+LEGACY_VCF_INFO = "vcf info"
 
 # Retired CLI command path -> current CLI command path.
 # Only include commands renamed in landed/current phases; later phases append here.
@@ -150,6 +151,12 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         # Phase 4: reads consolidations
         "fastq merge": "reads merge",
         "pet-align": "reads align",
+        # Phase 5: inspect group
+        "info": "inspect",
+        "vcf info": "inspect",
+        "fastq info": "inspect",
+        "raw info": "inspect",
+        "bam identify": "inspect build",
     }
 )
 

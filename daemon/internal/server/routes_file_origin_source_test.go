@@ -64,7 +64,7 @@ func TestGuidedSourceLookupInspectionOperationsFingerprintVerified(t *testing.T)
 	var mu sync.Mutex
 	resultsByTag := map[string]map[string]any{
 		"bam_info": {
-			"schema": "wgsextract.result/1", "command": "info", "status": "ok", "exit_code": 0,
+			"schema": "wgsextract.result/1", "command": "inspect", "status": "ok", "exit_code": 0,
 			"inputs": []any{bamRec},
 			"details": map[string]any{
 				"file_origin": map[string]any{
@@ -94,7 +94,7 @@ func TestGuidedSourceLookupInspectionOperationsFingerprintVerified(t *testing.T)
 			"metrics": map[string]any{"ard_mapped": 31.0},
 		},
 		"multi_bam_info": {
-			"schema": "wgsextract.result/1", "command": "info", "status": "ok", "exit_code": 0,
+			"schema": "wgsextract.result/1", "command": "inspect", "status": "ok", "exit_code": 0,
 			"inputs":  []any{multiBAMRec},
 			"details": map[string]any{"file_origin": map[string]any{"sample_id": "Ada, Bob"}},
 		},
@@ -104,14 +104,14 @@ func TestGuidedSourceLookupInspectionOperationsFingerprintVerified(t *testing.T)
 			"metrics": map[string]any{"ard_mapped": 25.0},
 		},
 		"fastq_info": {
-			"schema": "wgsextract.result/1", "command": "fastq info", "status": "ok", "exit_code": 0,
+			"schema": "wgsextract.result/1", "command": "inspect", "status": "ok", "exit_code": 0,
 			"inputs": []any{fq1Rec, fq2Rec},
 			"details": map[string]any{
 				"file_origin": map[string]any{"machine": "Illumina Novaseq 6000", "platform": "Illumina"},
 			},
 		},
 		"vcf_info": {
-			"schema": "wgsextract.result/1", "command": "vcf info", "status": "ok", "exit_code": 0,
+			"schema": "wgsextract.result/1", "command": "inspect", "status": "ok", "exit_code": 0,
 			"inputs": []any{vcfRec},
 			"details": map[string]any{
 				"file_origin": map[string]any{"caller": "DRAGEN 4.2.4", "sample_count": 2},
@@ -204,14 +204,14 @@ func TestGuidedSourceLookupInspectionOperationsFingerprintVerified(t *testing.T)
 	}
 
 	// 2. Whole-file coverage receipt is accepted, AND remains selected even after a NEWER region-scoped receipt finishes.
-	infoID := submitAndWait("info", map[string]any{"input": bamPath, "detailed": false, "cache": false, "_tag": "bam_info"})
+	infoID := submitAndWait("inspect", map[string]any{"input": bamPath, "detailed": false, "cache": false, "_tag": "bam_info"})
 	covID := submitAndWait("info/calculate-coverage", map[string]any{"input": bamPath, "_tag": "bam_cov_whole"})
 	_ = submitAndWait("info/calculate-coverage", map[string]any{"input": bamPath, "region": "chr1:1-1000", "_tag": "bam_cov_region"})
 	sampleID := submitAndWait("info/coverage-sample", map[string]any{"input": bamPath, "_tag": "bam_cov_sample"})
 
 	bamOps := queryOps(bamPath)
-	if bamOps["info"] != infoID {
-		t.Fatalf("expected info=%s, got %v", infoID, bamOps)
+	if bamOps["inspect"] != infoID {
+		t.Fatalf("expected inspect=%s, got %v", infoID, bamOps)
 	}
 	if bamOps["info/calculate-coverage"] != covID {
 		t.Fatalf("expected whole-file calculate-coverage=%s despite newer region run, got %v", covID, bamOps)
@@ -220,24 +220,24 @@ func TestGuidedSourceLookupInspectionOperationsFingerprintVerified(t *testing.T)
 		t.Fatalf("expected coverage-sample=%s, got %v", sampleID, bamOps)
 	}
 
-	// 3. Multi-sample BAM: coverage receipt is rejected by single-sample alignment guard, while info succeeds.
-	multiInfoID := submitAndWait("info", map[string]any{"input": multiBAMPath, "_tag": "multi_bam_info"})
+	// 3. Multi-sample BAM: coverage receipt is rejected by single-sample alignment guard, while inspect succeeds.
+	multiInfoID := submitAndWait("inspect", map[string]any{"input": multiBAMPath, "_tag": "multi_bam_info"})
 	_ = submitAndWait("info/calculate-coverage", map[string]any{"input": multiBAMPath, "_tag": "multi_bam_cov"})
 	multiOps := queryOps(multiBAMPath)
-	if multiOps["info"] != multiInfoID {
-		t.Fatalf("expected multi-sample BAM info=%s, got %v", multiInfoID, multiOps)
+	if multiOps["inspect"] != multiInfoID {
+		t.Fatalf("expected multi-sample BAM inspect=%s, got %v", multiInfoID, multiOps)
 	}
 	if multiOps["info/calculate-coverage"] != "" {
 		t.Fatalf("expected multi-sample BAM coverage receipt to be excluded, got %v", multiOps)
 	}
 
 	// 4. Paired FASTQ: matches both R1 and sibling R2 while both are intact; replacing or removing R2 invalidates R1 too.
-	fqID := submitAndWait("fastq/info", map[string]any{"input": fq1Path, "_tag": "fastq_info"})
-	if got := queryOps(fq1Path); got["fastq/info"] != fqID {
-		t.Fatalf("expected fastq/info=%s for R1, got %v", fqID, got)
+	fqID := submitAndWait("inspect", map[string]any{"input": fq1Path, "_tag": "fastq_info"})
+	if got := queryOps(fq1Path); got["inspect"] != fqID {
+		t.Fatalf("expected inspect=%s for R1, got %v", fqID, got)
 	}
-	if got := queryOps(fq2Path); got["fastq/info"] != fqID {
-		t.Fatalf("expected fastq/info=%s for sibling R2, got %v", fqID, got)
+	if got := queryOps(fq2Path); got["inspect"] != fqID {
+		t.Fatalf("expected inspect=%s for sibling R2, got %v", fqID, got)
 	}
 	if err := os.WriteFile(fq2Path, []byte("fastq-r2-replaced-bytes"), 0o644); err != nil {
 		t.Fatal(err)
@@ -252,10 +252,10 @@ func TestGuidedSourceLookupInspectionOperationsFingerprintVerified(t *testing.T)
 		t.Fatalf("expected removing R2 to invalidate lookup by unchanged R1, got %v", got)
 	}
 
-	// 5. Multi-sample VCF matches vcf/info without requiring vcf_multisample=false.
-	vcfID := submitAndWait("vcf/info", map[string]any{"vcf_input": vcfPath, "_tag": "vcf_info"})
-	if got := queryOps(vcfPath); got["vcf/info"] != vcfID {
-		t.Fatalf("expected vcf/info=%s, got %v", vcfID, got)
+	// 5. Multi-sample VCF matches inspect without requiring vcf_multisample=false.
+	vcfID := submitAndWait("inspect", map[string]any{"input": vcfPath, "_tag": "vcf_info"})
+	if got := queryOps(vcfPath); got["inspect"] != vcfID {
+		t.Fatalf("expected inspect=%s, got %v", vcfID, got)
 	}
 
 	// 6. Modifying the BAM invalidates the verified fingerprint so stale inspection receipts are omitted.

@@ -468,8 +468,8 @@ def _default_ont_expected_mapped_pct(
 
 
 def _info(bam, genome, tmp_path, detailed=True):
-    return api.info.info(
-        api.InfoParams(
+    return api.inspect.inspect(
+        api.InspectParams(
             input=bam, ref=genome[1], outdir=tmp_path / "out", detailed=detailed
         )
     )
