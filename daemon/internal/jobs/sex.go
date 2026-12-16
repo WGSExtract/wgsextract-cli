@@ -80,6 +80,8 @@ type SexReceipt struct {
 	Fingerprint    string
 	InputSignature *ReceiptFileIdentity
 	Finished       string
+	FinishedNs     int64
+	FinishedSeq    uint64
 	RecordMtime    int64
 	Pending        bool
 	Evidence       SexEvidence
@@ -98,6 +100,8 @@ type SexCandidate struct {
 	Fingerprint    string
 	InputSignature *ReceiptFileIdentity
 	Finished       string
+	FinishedNs     int64
+	FinishedSeq    uint64
 	RecordMtime    int64
 	Pending        bool
 	IsDetectOp     bool
@@ -109,6 +113,8 @@ func (r *SexReceipt) candidate() SexCandidate {
 		Fingerprint:    r.Fingerprint,
 		InputSignature: r.InputSignature.Clone(),
 		Finished:       r.Finished,
+		FinishedNs:     r.FinishedNs,
+		FinishedSeq:    r.FinishedSeq,
 		RecordMtime:    r.RecordMtime,
 		Pending:        r.Pending,
 		IsDetectOp:     r.Op == DetectSexOp,
@@ -116,8 +122,11 @@ func (r *SexReceipt) candidate() SexCandidate {
 }
 
 func sexCandidateNewer(a, b SexCandidate) bool {
-	if a.Finished != b.Finished {
-		return a.Finished > b.Finished
+	if cmp := compareOrderKey(
+		orderKey{seq: a.FinishedSeq, ns: a.FinishedNs, ts: a.Finished},
+		orderKey{seq: b.FinishedSeq, ns: b.FinishedNs, ts: b.Finished},
+	); cmp != 0 {
+		return cmp > 0
 	}
 	if a.IsDetectOp != b.IsDetectOp {
 		return a.IsDetectOp
@@ -510,6 +519,8 @@ func ExtractSexReceipt(rec *JobRecord, recordMtime int64, pending bool) *SexRece
 		Fingerprint:    source.Fingerprint,
 		InputSignature: inputSig,
 		Finished:       finished,
+		FinishedNs:     rec.FinishedNs,
+		FinishedSeq:    rec.FinishedSeq,
 		RecordMtime:    recordMtime,
 		Pending:        pending,
 		Evidence:       *ev,

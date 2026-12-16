@@ -507,7 +507,18 @@ type JobSummary struct {
 	Created  string `json:"created"`
 	Finished string `json:"finished,omitempty"`
 	Lane     string `json:"lane,omitempty"`
+
+	// Internal ordering metadata (unexported; never serialized to public HTTP JSON).
+	createdSeq  uint64
+	createdNs   int64
+	finishedSeq uint64
+	finishedNs  int64
 }
+
+func (s JobSummary) CreatedSeq() uint64  { return s.createdSeq }
+func (s JobSummary) CreatedNs() int64    { return s.createdNs }
+func (s JobSummary) FinishedSeq() uint64 { return s.finishedSeq }
+func (s JobSummary) FinishedNs() int64   { return s.finishedNs }
 
 // JobDetail matches JobDetail in src/wgsextract_cli/server/transport.py.
 type JobDetail struct {
@@ -535,7 +546,18 @@ type JobDetail struct {
 	ReviewDownload     bool               `json:"review_download,omitempty"`
 	Destructive        bool               `json:"destructive,omitempty"`
 	AnalysisKey        string             `json:"analysis_key,omitempty"`
+
+	// Internal ordering metadata (unexported; never serialized to public HTTP JSON).
+	createdSeq  uint64
+	createdNs   int64
+	finishedSeq uint64
+	finishedNs  int64
 }
+
+func (d JobDetail) CreatedSeq() uint64  { return d.createdSeq }
+func (d JobDetail) CreatedNs() int64    { return d.createdNs }
+func (d JobDetail) FinishedSeq() uint64 { return d.finishedSeq }
+func (d JobDetail) FinishedNs() int64   { return d.finishedNs }
 
 // JobView matches Job in src/wgsextract_cli/server/transport.py.
 type JobView struct {
@@ -585,10 +607,13 @@ type JobRecord struct {
 	Params              map[string]any    `json:"params"`
 	Status              Status            `json:"status"`
 	Created             string            `json:"created"`
+	CreatedNs           int64             `json:"created_ns,omitempty"`
+	CreatedSeq          uint64            `json:"created_seq,omitempty"`
 	Started             *string           `json:"started"`
 	StartedNs           int64             `json:"started_ns,omitempty"`
 	Finished            *string           `json:"finished"`
 	FinishedNs          int64             `json:"finished_ns,omitempty"`
+	FinishedSeq         uint64            `json:"finished_seq,omitempty"`
 	ExitCode            *int              `json:"exit_code"`
 	Error               *JobError         `json:"error"`
 	Progress            *JobProgress      `json:"progress"`
@@ -653,10 +678,14 @@ func (rec *JobRecord) IsDownload() bool {
 // Summary projects rec to JobSummary.
 func (rec *JobRecord) Summary() JobSummary {
 	s := JobSummary{
-		ID:      rec.ID,
-		Op:      rec.Op,
-		Status:  rec.Status,
-		Created: rec.Created,
+		ID:          rec.ID,
+		Op:          rec.Op,
+		Status:      rec.Status,
+		Created:     rec.Created,
+		createdSeq:  rec.CreatedSeq,
+		createdNs:   rec.CreatedNs,
+		finishedSeq: rec.FinishedSeq,
+		finishedNs:  rec.FinishedNs,
 	}
 	if rec.Finished != nil {
 		s.Finished = *rec.Finished
@@ -695,6 +724,10 @@ func (rec *JobRecord) Detail(queue *JobQueue, includeInputs bool) JobDetail {
 		Queue:              queue.Clone(),
 		Destructive:        JobDeletesData(rec.Op, rec.Params),
 		Failure:            AdviceFor(rec.Status, rec.Error, rec.ExitCode, rec.Op),
+		createdSeq:         rec.CreatedSeq,
+		createdNs:          rec.CreatedNs,
+		finishedSeq:        rec.FinishedSeq,
+		finishedNs:         rec.FinishedNs,
 	}
 	if rec.IsDownload() {
 		d.Lane = "download"
@@ -764,6 +797,10 @@ func (rec *JobRecord) RemoteDetail(queue *JobQueue) JobDetail {
 		Origin:             redactRemoteOrigin(rec.Origin),
 		Destructive:        JobDeletesData(rec.Op, rec.Params),
 		Failure:            AdviceFor(rec.Status, rec.Error, rec.ExitCode, rec.Op),
+		createdSeq:         rec.CreatedSeq,
+		createdNs:          rec.CreatedNs,
+		finishedSeq:        rec.FinishedSeq,
+		finishedNs:         rec.FinishedNs,
 	}
 	if rec.IsDownload() {
 		d.Lane = "download"
@@ -821,8 +858,11 @@ func (s *JobSnapshot) IsDownload() bool       { return s.rec.IsDownload() }
 func (s *JobSnapshot) Card() *bool            { return cloneBoolPtr(s.rec.Card) }
 func (s *JobSnapshot) Origin() *JobOrigin     { return s.rec.Origin.Clone() }
 func (s *JobSnapshot) IsolatedOutdir() bool   { return s.rec.IsolatedOutdir }
+func (s *JobSnapshot) CreatedNs() int64       { return s.rec.CreatedNs }
+func (s *JobSnapshot) CreatedSeq() uint64     { return s.rec.CreatedSeq }
 func (s *JobSnapshot) StartedNs() int64       { return s.rec.StartedNs }
 func (s *JobSnapshot) FinishedNs() int64      { return s.rec.FinishedNs }
+func (s *JobSnapshot) FinishedSeq() uint64    { return s.rec.FinishedSeq }
 func (s *JobSnapshot) Error() *JobError       { return s.rec.Error.Clone() }
 func (s *JobSnapshot) ExitCode() *int         { return cloneIntPtr(s.rec.ExitCode) }
 func (s *JobSnapshot) Params() map[string]any { return cloneMap(s.rec.Params) }
@@ -957,6 +997,104 @@ func (s *JobSnapshot) View(opts ViewOptions) JobView {
 // JobTimestamp formats t in UTC RFC3339 seconds matching job_timestamp() in job_record.py.
 func JobTimestamp(t time.Time) string {
 	return t.UTC().Format(timestampLayout)
+}
+
+type orderKey struct {
+	seq uint64
+	ns  int64
+	ts  string
+}
+
+func parseOrderTime(ns int64, ts string) (time.Time, bool) {
+	if ns != 0 {
+		return time.Unix(0, ns).UTC(), true
+	}
+	if ts == "" {
+		return time.Time{}, false
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, ts)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return parsed.UTC(), true
+}
+
+// compareOrderKey defines a strict total order on (hasSeq, seq, validTime, parsedTime, rawTS).
+// Sequenced records (seq > 0) always sort after legacy unsequenced records (seq == 0) and
+// compare strictly by monotonic sequence so wall-clock collisions and backward clock steps
+// never scramble ordering. Legacy records lacking sequence fall back to nanosecond/RFC3339 time.
+func compareOrderKey(a, b orderKey) int {
+	aHasSeq := a.seq > 0
+	bHasSeq := b.seq > 0
+	if aHasSeq != bHasSeq {
+		if !aHasSeq {
+			return -1
+		}
+		return 1
+	}
+	if aHasSeq && a.seq != b.seq {
+		if a.seq < b.seq {
+			return -1
+		}
+		return 1
+	}
+	at, aValid := parseOrderTime(a.ns, a.ts)
+	bt, bValid := parseOrderTime(b.ns, b.ts)
+	if aValid != bValid {
+		if !aValid {
+			return -1
+		}
+		return 1
+	}
+	if aValid {
+		if cmp := at.Compare(bt); cmp != 0 {
+			return cmp
+		}
+	}
+	return strings.Compare(a.ts, b.ts)
+}
+
+func compareSummaryCreatedAsc(a, b JobSummary) bool {
+	if cmp := compareOrderKey(
+		orderKey{seq: a.createdSeq, ns: a.createdNs, ts: a.Created},
+		orderKey{seq: b.createdSeq, ns: b.createdNs, ts: b.Created},
+	); cmp != 0 {
+		return cmp < 0
+	}
+	return a.ID < b.ID
+}
+
+func compareDetailCreatedAsc(a, b JobDetail) bool {
+	if cmp := compareOrderKey(
+		orderKey{seq: a.createdSeq, ns: a.createdNs, ts: a.Created},
+		orderKey{seq: b.createdSeq, ns: b.createdNs, ts: b.Created},
+	); cmp != 0 {
+		return cmp < 0
+	}
+	return a.ID < b.ID
+}
+
+func compareRecordCreatedAsc(a, b *JobRecord) bool {
+	if cmp := compareOrderKey(
+		orderKey{seq: a.CreatedSeq, ns: a.CreatedNs, ts: a.Created},
+		orderKey{seq: b.CreatedSeq, ns: b.CreatedNs, ts: b.Created},
+	); cmp != 0 {
+		return cmp < 0
+	}
+	return a.ID < b.ID
+}
+
+// CompareSummaryFinishedDesc reports whether a finished after b, preferring monotonic
+// completion sequence and nanosecond timestamps and falling back to RFC3339 timestamps
+// then descending ID only for legacy records lacking sequence/nanosecond precision.
+func CompareSummaryFinishedDesc(a, b JobSummary) bool {
+	if cmp := compareOrderKey(
+		orderKey{seq: a.finishedSeq, ns: a.finishedNs, ts: a.Finished},
+		orderKey{seq: b.finishedSeq, ns: b.finishedNs, ts: b.Finished},
+	); cmp != 0 {
+		return cmp > 0
+	}
+	return a.ID > b.ID
 }
 
 // SupportsStepResume matches supports_step_resume() in job_record.py.

@@ -83,6 +83,8 @@ type LineageResult struct {
 	JobID           string
 	Op              string
 	Finished        string
+	FinishedNs      int64
+	FinishedSeq     uint64
 	OutputPath      string
 	OutputSize      *int64
 	SourcePaths     []string
@@ -1341,6 +1343,45 @@ func (s *Service) applySexEnrichment(
 	return nil
 }
 
+func parseLineageOrderTime(ns int64, ts string) (time.Time, bool) {
+	if ns != 0 {
+		return time.Unix(0, ns).UTC(), true
+	}
+	if ts == "" {
+		return time.Time{}, false
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, ts)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return parsed.UTC(), true
+}
+
+func lineageResultNewer(a, b LineageResult) bool {
+	aHasSeq := a.FinishedSeq > 0
+	bHasSeq := b.FinishedSeq > 0
+	if aHasSeq != bHasSeq {
+		return aHasSeq
+	}
+	if aHasSeq && a.FinishedSeq != b.FinishedSeq {
+		return a.FinishedSeq > b.FinishedSeq
+	}
+	at, aValid := parseLineageOrderTime(a.FinishedNs, a.Finished)
+	bt, bValid := parseLineageOrderTime(b.FinishedNs, b.Finished)
+	if aValid != bValid {
+		return aValid
+	}
+	if aValid {
+		if cmp := at.Compare(bt); cmp != 0 {
+			return cmp > 0
+		}
+	}
+	if a.Finished != b.Finished {
+		return a.Finished > b.Finished
+	}
+	return a.JobID > b.JobID
+}
+
 func (s *Service) applyLineageEnrichment(
 	ctx context.Context,
 	full *Library,
@@ -1404,7 +1445,7 @@ func (s *Service) applyLineageEnrichment(
 			}
 		}
 		prev, hasPrev := latest[out.ID]
-		if !hasPrev || res.Finished > prev.Finished || (res.Finished == prev.Finished && res.JobID > prev.JobID) {
+		if !hasPrev || lineageResultNewer(res, prev) {
 			latest[out.ID] = res
 		}
 	}
