@@ -298,15 +298,23 @@ func DefaultUsersWorkspaceDir(appSupportDir string) string {
 	if appSupportDir != "" {
 		addDir(appSupportDir)
 	}
+	appBase := runner.ApplicationSupportDirectory()
+	localWindows := ""
 	if runtime.GOOS == "windows" {
 		if local := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); local != "" && filepath.IsAbs(local) {
-			addDir(filepath.Join(local, "WGSExtract-gui"))
-			addDir(filepath.Join(local, "dev.guiforcli.web.embed.wgsextract"))
+			localWindows = local
 		}
 	}
-	if base := runner.AppSupportDirectory(); base != "" {
-		addDir(base)
-		addDir(filepath.Join(filepath.Dir(base), "dev.guiforcli.web.embed.wgsextract"))
+	for _, app := range []string{"WGSExtract-gui", "dev.guiforcli.web.embed.wgsextract"} {
+		if localWindows != "" {
+			addDir(filepath.Join(localWindows, app))
+		}
+		if appBase != "" {
+			addDir(filepath.Join(appBase, app))
+		}
+	}
+	if customName := strings.TrimSpace(os.Getenv("WGSEXTRACT_GUI_APP_DATA_NAME")); customName != "" {
+		addDir(runner.AppSupportDirectory())
 	}
 
 	for _, dir := range dirs {
@@ -580,6 +588,14 @@ func (s *Server) applyAllowedRoots(ctx context.Context, capturedGen uint64, targ
 		s.restartStateMu.Lock()
 		s.rootsRestartRequired = true
 		s.rootsRestartFailed = true
+		s.rootsUpstreamRestartFailed = true
+		s.restartStateMu.Unlock()
+		return "failed"
+	}
+	markConfigReadFailed := func() string {
+		s.restartStateMu.Lock()
+		s.rootsRestartRequired = true
+		s.rootsRestartFailed = true
 		s.restartStateMu.Unlock()
 		return "failed"
 	}
@@ -591,11 +607,12 @@ func (s *Server) applyAllowedRoots(ctx context.Context, capturedGen uint64, targ
 		}
 		doc, rerr := s.readEffectiveConfigTOMLDoc(target)
 		if rerr != nil {
-			return markFailed()
+			return markConfigReadFailed()
 		}
 		s.restartStateMu.Lock()
 		s.rootsRestartRequired = false
 		s.rootsRestartFailed = false
+		s.rootsUpstreamRestartFailed = false
 		if effectiveDestructive != nil {
 			v := *effectiveDestructive
 			s.activeDestructiveAllowed = &v
@@ -633,9 +650,9 @@ func (s *Server) applyAllowedRoots(ctx context.Context, capturedGen uint64, targ
 			}
 		}
 		s.restartStateMu.RLock()
-		prevFailed := s.rootsRestartFailed
+		prevUpstreamFailed := s.rootsUpstreamRestartFailed
 		s.restartStateMu.RUnlock()
-		if prevFailed {
+		if prevUpstreamFailed {
 			if !isCurrent() {
 				return markDeferred()
 			}

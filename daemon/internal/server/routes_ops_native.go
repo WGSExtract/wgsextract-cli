@@ -210,6 +210,10 @@ func (s *Server) effectiveBaseAllowedRoots(ws workspaceSnapshot) []string {
 			return []string{}
 		}
 		return roots
+	case s.hasBasePreflightAllowed:
+		base := make([]string, len(s.basePreflightAllowed))
+		copy(base, s.basePreflightAllowed)
+		return base
 	case s.cfg.PreflightAllowed != nil:
 		base := make([]string, len(s.cfg.PreflightAllowed))
 		copy(base, s.cfg.PreflightAllowed)

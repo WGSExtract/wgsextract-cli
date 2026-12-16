@@ -753,6 +753,55 @@ func Test2753StartupAndSettingsWithoutConfigOrWorkspaceFlags(t *testing.T) {
 	}
 }
 
+func Test2753DefaultUsersWorkspacePrefersStandardGuiDirWithoutAppDataEnv(t *testing.T) {
+	home := t.TempDir()
+	setupIsolatedLegacyPath(t, home)
+	t.Setenv("WGSEXTRACT_GUI_APP_DATA", "")
+	t.Setenv("WGSEXTRACT_GUI_APP_DATA_NAME", "")
+
+	var appBase string
+	switch runtime.GOOS {
+	case "darwin":
+		appBase = filepath.Join(home, "Library", "Application Support")
+	case "windows":
+		appBase = filepath.Join(home, "AppData", "Local")
+		t.Setenv("LOCALAPPDATA", appBase)
+	default:
+		appBase = filepath.Join(home, ".local", "share")
+		t.Setenv("XDG_DATA_HOME", appBase)
+	}
+
+	stdDir := filepath.Join(appBase, "WGSExtract-gui")
+	devDir := filepath.Join(appBase, "WGSExtract-gui-dev")
+	legacyAppDir := filepath.Join(appBase, "dev.guiforcli.web.embed.wgsextract")
+	stdWS := filepath.Join(home, "std-workspace")
+	devWS := filepath.Join(home, "dev-workspace")
+	legacyWS := filepath.Join(home, "legacy-app-workspace")
+	for _, dir := range []string{stdDir, devDir, legacyAppDir, stdWS, devWS, legacyWS} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeSettings := func(dir, ws string) {
+		raw, err := json.Marshal(map[string]any{
+			"usersWorkspaces": map[string]any{"wgs-extract": ws},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "settings.json"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeSettings(devDir, devWS)
+	writeSettings(legacyAppDir, legacyWS)
+	writeSettings(stdDir, stdWS)
+
+	if got := DefaultUsersWorkspaceDir(""); got != stdWS {
+		t.Fatalf("DefaultUsersWorkspaceDir(\"\") = %q, want standard WGSExtract-gui workspace %q (not dev %q or legacy %q)", got, stdWS, devWS, legacyWS)
+	}
+}
+
 func Test2753SymlinkedWorkspaceToMachineConfigNeverAppliesMachineTwice(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX symlink test")
@@ -892,6 +941,111 @@ func Test2753LiveServerReplacesShadowedLegacyRootWhenSettingsOverrides(t *testin
 	}
 }
 
+func Test2753LiveServerNilPreflightAllowedAndMCPRefreshOnSettingsOverride(t *testing.T) {
+	home := t.TempDir()
+	wsDir := filepath.Join(home, "wgs-extract")
+	baseDir := filepath.Join(home, "allowed-base")
+	legacyRef := filepath.Join(home, "legacy-ref")
+	wsRef := filepath.Join(home, "ws-ref")
+	for _, dir := range []string{wsDir, baseDir, legacyRef, wsRef} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	legacyCfg := setupIsolatedLegacyPath(t, home)
+	if err := os.MkdirAll(filepath.Dir(legacyCfg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacyCfg, []byte("reference_library = "+mustJSON(t, legacyRef)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wsCfg := filepath.Join(wsDir, "config.toml")
+	if err := os.WriteFile(wsCfg, []byte("keep_awake = false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	nativeMgr, err := jobs.NewManager(jobs.ManagerOptions{
+		JobsDir:      t.TempDir(),
+		WorkspaceDir: wsDir,
+		Allowed:      []string{baseDir},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nativeMgr.Close(context.Background())
+
+	mcpMgr, err := jobs.NewManager(jobs.ManagerOptions{
+		JobsDir:      t.TempDir(),
+		WorkspaceDir: wsDir,
+		Allowed:      []string{baseDir},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mcpMgr.Close(context.Background())
+
+	// PreflightAllowed is intentionally nil: Server must snapshot nativeMgr's
+	// original base permissions at init and refresh BOTH nativeMgr and mcpMgr.
+	srv, err := New(Config{
+		APIToken:          testDesktopToken,
+		WorkspaceDir:      wsDir,
+		NativeJobManager:  nativeMgr,
+		MCPJobManager:     mcpMgr,
+		MCPEnabled:        true,
+		MCPToken:          "mcp-token-distinct-from-desktop-token-1234567890",
+		DetectNetworkCost: func() string { return "unconstrained" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	hdr := map[string]string{auth.APITokenHeader: testDesktopToken}
+
+	resp, settingsBody := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/settings", map[string]any{}, hdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/next/settings = %d, want 200", resp.StatusCode)
+	}
+	// 1. Unrelated Settings save updates both managers to baseDir + legacyRef without polluting base.
+	resp, save1 := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/settings/save", map[string]any{
+		"path":   settingsBody["path"],
+		"target": settingsBody["target"],
+		"values": map[string]any{"keep_awake": true},
+	}, hdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("unrelated POST /api/next/settings/save = %d, want 200 (%v)", resp.StatusCode, save1)
+	}
+	if !slices.Contains(nativeMgr.Allowed(), filepath.Clean(legacyRef)) || !slices.Contains(mcpMgr.Allowed(), filepath.Clean(legacyRef)) {
+		t.Fatalf("after unrelated save, expected legacyRef in both native (%v) and mcp (%v)", nativeMgr.Allowed(), mcpMgr.Allowed())
+	}
+
+	// 2. Override reference_library to wsRef: BOTH nativeMgr and mcpMgr must drop legacyRef and gain wsRef.
+	resp, save2 := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/settings/save", map[string]any{
+		"path":   settingsBody["path"],
+		"target": settingsBody["target"],
+		"values": map[string]any{"reference_library": wsRef},
+	}, hdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("override POST /api/next/settings/save = %d, want 200 (%v)", resp.StatusCode, save2)
+	}
+	for name, allowed := range map[string][]string{
+		"nativeMgr": nativeMgr.Allowed(),
+		"mcpMgr":    mcpMgr.Allowed(),
+	} {
+		if !slices.Contains(allowed, filepath.Clean(wsRef)) {
+			t.Fatalf("%s Allowed() missing wsRef %q: %v", name, wsRef, allowed)
+		}
+		if slices.Contains(allowed, filepath.Clean(legacyRef)) {
+			t.Fatalf("%s Allowed() retained shadowed legacyRef %q: %v", name, legacyRef, allowed)
+		}
+		if !slices.Contains(allowed, filepath.Clean(baseDir)) {
+			t.Fatalf("%s Allowed() lost baseDir %q: %v", name, baseDir, allowed)
+		}
+	}
+}
+
 func Test2753ApplyAllowedRootsFailsClosedOnEffectiveConfigReadError(t *testing.T) {
 	home := t.TempDir()
 	wsDir := filepath.Join(home, "wgs-extract")
@@ -931,6 +1085,23 @@ func Test2753ApplyAllowedRootsFailsClosedOnEffectiveConfigReadError(t *testing.T
 	srv.restartStateMu.RUnlock()
 	if !req || !failed {
 		t.Fatalf("expected rootsRestartRequired=true and rootsRestartFailed=true, got (%v, %v)", req, failed)
+	}
+
+	// Repair the malformed legacy config and retry on the SAME native-only server:
+	// must recover and return "applied" instead of getting stuck returning "failed".
+	if err := os.WriteFile(legacyCfg, []byte("keep_awake = false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	retryOutcome := srv.applyAllowedRoots(context.Background(), srv.currentWorkspaceGen(), wsCfg)
+	if retryOutcome != "applied" {
+		t.Fatalf("retry applyAllowedRoots after repairing config = %q, want \"applied\"", retryOutcome)
+	}
+	srv.restartStateMu.RLock()
+	reqAfter := srv.rootsRestartRequired
+	failedAfter := srv.rootsRestartFailed
+	srv.restartStateMu.RUnlock()
+	if reqAfter || failedAfter {
+		t.Fatalf("expected restart flags cleared after retry, got (%v, %v)", reqAfter, failedAfter)
 	}
 }
 

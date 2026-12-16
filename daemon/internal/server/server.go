@@ -374,11 +374,14 @@ type Server struct {
 	activeRuns      map[string]*activeActionRun
 	workspaceMoveMu sync.Mutex
 
-	jobRestartMu             sync.Mutex
-	restartStateMu           sync.RWMutex
-	rootsRestartRequired     bool
-	dynamicBaseAllowed       []string
-	hasDynamicBaseAllowed    bool
+	jobRestartMu               sync.Mutex
+	restartStateMu             sync.RWMutex
+	rootsRestartRequired       bool
+	rootsUpstreamRestartFailed bool
+	dynamicBaseAllowed         []string
+	hasDynamicBaseAllowed      bool
+	basePreflightAllowed       []string
+	hasBasePreflightAllowed    bool
 	rootsRestartFailed       bool
 	activeDestructiveAllowed *bool
 
@@ -604,6 +607,20 @@ func New(cfg Config) (*Server, error) {
 		},
 	}
 	s.resultReadersCond = sync.NewCond(&s.resultReadersMu)
+	if cfg.PreflightAllowed != nil {
+		s.basePreflightAllowed = append([]string{}, cfg.PreflightAllowed...)
+		s.hasBasePreflightAllowed = true
+	} else if cfg.NativeJobManager != nil {
+		if orig := cfg.NativeJobManager.Allowed(); orig != nil {
+			s.basePreflightAllowed = append([]string{}, orig...)
+			s.hasBasePreflightAllowed = true
+		}
+	} else if cfg.MCPJobManager != nil {
+		if orig := cfg.MCPJobManager.Allowed(); orig != nil {
+			s.basePreflightAllowed = append([]string{}, orig...)
+			s.hasBasePreflightAllowed = true
+		}
+	}
 	if cfg.JobServerManager != nil {
 		cfg.JobServerManager.SetOnExit(s.onManagedJobServerExit)
 	}
@@ -1117,21 +1134,32 @@ func (s *Server) publishNativeAllowedRootsIfGen(expectedGen uint64, roots []stri
 	if lib != nil {
 		lib.SetAllowedRoots(roots)
 	}
+	merged := s.mergeConfiguredDataRoots(roots)
 	if mgr != nil {
-		mgr.SetAllowed(s.mergeConfiguredDataRoots(roots))
+		mgr.SetAllowed(merged)
 	}
-	return lib != nil || mgr != nil
+	if s.mcpManager != nil && s.mcpManager != mgr {
+		s.mcpManager.SetAllowed(merged)
+	}
+	return lib != nil || mgr != nil || s.mcpManager != nil
 }
 
-// refreshNativeJobAllowedRoots recomputes the live job manager's effective
-// allowed roots from the current base permissions plus current effective config
-// data roots (for example after Settings overrides reference_library).
+// refreshNativeJobAllowedRoots recomputes the live job manager's and MCP
+// manager's effective allowed roots from the current base permissions plus
+// current effective config data roots (for example after Settings overrides
+// reference_library).
 func (s *Server) refreshNativeJobAllowedRoots() {
 	ws := s.snapshotWorkspace()
-	if ws.nativeJobs == nil {
+	if ws.nativeJobs == nil && s.mcpManager == nil {
 		return
 	}
-	ws.nativeJobs.SetAllowed(s.effectiveNativeAllowedRoots(ws))
+	effective := s.effectiveNativeAllowedRoots(ws)
+	if ws.nativeJobs != nil {
+		ws.nativeJobs.SetAllowed(effective)
+	}
+	if s.mcpManager != nil && s.mcpManager != ws.nativeJobs {
+		s.mcpManager.SetAllowed(effective)
+	}
 }
 
 // publishNativeDestructiveIfGen publishes the effective destructive-mode policy to nativeLibrary
