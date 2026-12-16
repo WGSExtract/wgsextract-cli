@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { mkdir } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -1504,7 +1505,7 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
   );
 
   test(
-    "Sidebar Report issue navigates to #report-issue, expands Problem report, and open failures give actionable recovery",
+    "Sidebar Report issue opens /next/report-issue with local screenshots, open-failure recovery, and legacy #report-issue redirect",
     { timeout: 60_000 },
     async (t) => {
       const { page, url } = await setupBrowser(t, {
@@ -1513,6 +1514,34 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
         detectedCost: "unconstrained",
         allowUpdateChecks: false,
       });
+      await page.addInitScript(() => {
+        globalThis.__copiedImages = [];
+        globalThis.__createdBlobUrls = [];
+        globalThis.__revokedBlobUrls = [];
+        const origCreate = URL.createObjectURL.bind(URL);
+        const origRevoke = URL.revokeObjectURL.bind(URL);
+        URL.createObjectURL = (blob) => {
+          const created = origCreate(blob);
+          globalThis.__createdBlobUrls.push(created);
+          return created;
+        };
+        URL.revokeObjectURL = (blobUrl) => {
+          globalThis.__revokedBlobUrls.push(blobUrl);
+          return origRevoke(blobUrl);
+        };
+        Object.defineProperty(globalThis.navigator, "clipboard", {
+          configurable: true,
+          value: {
+            writeText: async (text) => {
+              globalThis.__copiedText = text;
+            },
+            write: async (items) => {
+              globalThis.__copiedImages.push(items.length);
+            },
+          },
+        });
+      });
+
       let openResponse = {
         status: 500,
         json: { error: "Could not open problem report in the system browser.", code: "open_failed" },
@@ -1531,22 +1560,79 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
       );
       await page.route("**/api/next/problem-report/open", (route) => route.fulfill(openResponse));
 
-      // Navigate from Library via Sidebar "Report issue" link.
+      // Settings page no longer buries a <details id="report-issue"> accordion.
+      await page.goto(`${url}/next/settings`, { waitUntil: "domcontentloaded" });
+      await page.getByRole("heading", { name: "Settings" }).waitFor();
+      assert.equal(await page.locator("details#report-issue").count(), 0);
+
+      // Navigate from Library via Sidebar "Report issue" link to /next/report-issue.
       await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
       const nav = page.getByRole("navigation", { name: "WGS Extract" });
       await nav.getByRole("link", { name: "Report issue", exact: true }).click();
-      await page.waitForFunction(() => globalThis.location.hash === "#report-issue");
+      await page.waitForFunction(() => globalThis.location.pathname === "/next/report-issue");
+      await page.getByRole("heading", { name: "Report issue", exact: true }).waitFor();
+      assert.equal(
+        await nav.getByRole("link", { name: "Report issue", exact: true }).getAttribute("aria-current"),
+        "page"
+      );
+      assert.equal(await nav.getByRole("link", { name: "Settings", exact: true }).getAttribute("aria-current"), null);
 
-      const reportDisclosure = page.locator("details#report-issue");
-      await reportDisclosure.waitFor();
-      assert.equal(await reportDisclosure.evaluate((el) => el.open), true);
+      const reportSection = page.locator("#report-issue");
+      await reportSection.waitFor();
+
+      // Local Screenshots section: privacy notice, file attach, paste, Copy image, Save PNG, Remove + URL revocation.
+      const screenshotsRegion = page.getByRole("region", { name: "Screenshots (optional)" });
+      await screenshotsRegion
+        .getByText("Screenshots stay on this computer and are never uploaded automatically.", { exact: false })
+        .waitFor();
+      const pngBytes = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "base64"
+      );
+      await screenshotsRegion.locator('input[type="file"]').setInputFiles({
+        name: "attach-test.png",
+        mimeType: "image/png",
+        buffer: pngBytes,
+      });
+      const attachedCard = screenshotsRegion.locator(".screenshot-card").first();
+      await attachedCard.waitFor();
+      assert.equal(await attachedCard.locator(".screenshot-name").textContent(), "attach-test.png");
+      await attachedCard.locator("img.screenshot-thumb").waitFor();
+      const saveLink = attachedCard.getByRole("link", { name: "Save PNG" });
+      assert.equal(await saveLink.getAttribute("download"), "attach-test.png");
+
+      await attachedCard.getByRole("button", { name: "Copy image" }).click();
+      await attachedCard.getByRole("status").filter({ hasText: "Copied" }).waitFor();
+      assert.deepEqual(await page.evaluate(() => globalThis.__copiedImages), [1]);
+
+      // Paste a second screenshot via window paste event.
+      await page.evaluate((b64) => {
+        const raw = globalThis.atob(b64);
+        const bytes = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+        const file = new globalThis.File([bytes], "pasted-shot.png", { type: "image/png" });
+        const dt = new globalThis.DataTransfer();
+        dt.items.add(file);
+        const pasteEvent = new globalThis.ClipboardEvent("paste", {
+          clipboardData: dt,
+          bubbles: true,
+          cancelable: true,
+        });
+        globalThis.dispatchEvent(pasteEvent);
+      }, pngBytes.toString("base64"));
+      await page.waitForFunction(() => document.querySelectorAll(".screenshot-card").length === 2);
+
+      // Remove first screenshot and confirm its blob URL is revoked.
+      await attachedCard.getByRole("button", { name: "Remove", exact: false }).click();
+      await page.waitForFunction(() => document.querySelectorAll(".screenshot-card").length === 1);
+      assert.equal(await page.evaluate(() => globalThis.__revokedBlobUrls.length), 1);
 
       // Prepare preview and trigger host-open failure (HTTP 500 open_failed).
-      await reportDisclosure.getByRole("button", { name: "Preview report" }).click();
-      await reportDisclosure.getByRole("button", { name: "Open a prefilled GitHub issue" }).click();
-      await reportDisclosure.getByRole("button", { name: "Open draft on GitHub" }).click();
+      await reportSection.getByRole("button", { name: "Preview report" }).click();
+      await reportSection.getByRole("button", { name: "Open a prefilled GitHub issue" }).click();
+      await reportSection.getByRole("button", { name: "Open draft on GitHub" }).click();
 
-      const recovery = reportDisclosure.locator(".report-open-recovery");
+      const recovery = reportSection.locator(".report-open-recovery");
       await recovery.waitFor();
       await recovery.getByText("Could not launch a browser on this computer.", { exact: false }).waitFor();
       await recovery.getByRole("button", { name: "Copy report text" }).waitFor();
@@ -1561,8 +1647,8 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
         status: 403,
         json: { error: "External links are blocked by Network mode.", code: "network_disallowed" },
       };
-      await reportDisclosure.getByRole("button", { name: "Open a prefilled GitHub issue" }).click();
-      await reportDisclosure.getByRole("button", { name: "Open draft on GitHub" }).click();
+      await reportSection.getByRole("button", { name: "Open a prefilled GitHub issue" }).click();
+      await reportSection.getByRole("button", { name: "Open draft on GitHub" }).click();
       await recovery.getByText("Network settings currently block opening GitHub.", { exact: false }).waitFor();
       assert.equal(
         await recovery.getByRole("link", { name: "Open Network settings" }).getAttribute("href"),
@@ -1574,13 +1660,15 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
         status: 403,
         json: { error: "This action is only available on this computer.", code: "desktop_only" },
       };
-      await reportDisclosure.getByRole("button", { name: "Open a prefilled GitHub issue" }).click();
-      await reportDisclosure.getByRole("button", { name: "Open draft on GitHub" }).click();
+      await reportSection.getByRole("button", { name: "Open a prefilled GitHub issue" }).click();
+      await reportSection.getByRole("button", { name: "Open draft on GitHub" }).click();
       await recovery.getByText("This action is only available on this computer.").waitFor(); // locator-guard: dynamic — server error message
       assert.equal(await recovery.getByRole("link", { name: "Open Network settings" }).count(), 0);
       await recovery.getByRole("link", { name: "Open new issue on GitHub" }).waitFor();
 
-      // Demo mode (!installed) omits Report issue from the sidebar.
+      await assertMainFits(page);
+
+      // Demo mode (!installed) omits Report issue from the sidebar and redirects /next/report-issue safely.
       const demoPage = await openPage(t, { viewport: { width: 1280, height: 800 }, locale: "en-US" });
       await demoPage.goto(`${url}/next/settings`, { waitUntil: "domcontentloaded" });
       await demoPage.getByRole("heading", { name: "Settings" }).waitFor();
@@ -1591,10 +1679,12 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
           .count(),
         0
       );
+      await demoPage.goto(`${url}/next/report-issue`, { waitUntil: "domcontentloaded" });
+      await demoPage.waitForFunction(() => globalThis.location.pathname === "/next/");
 
-      // Non-local desktop bridge (!localDesktop && !remote): returnUrl=true opens via
-      // window.open(..., "noopener,noreferrer"); when window.open returns null, show
-      // neutral copy and keep the validated direct recovery link visible.
+      // Non-local desktop bridge (!localDesktop && !remote): legacy /next/settings#report-issue
+      // redirects cleanly to /next/report-issue, and returnUrl=true opens via window.open(..., "noopener,noreferrer");
+      // when window.open returns null, show neutral copy and keep the validated direct recovery link visible.
       const bridgeOrigin = "http://desktop-bridge.test";
       const bridgeDraftUrl =
         "https://github.com/WGSExtract/wgsextract-cli/issues/new?template=bug_report.yml&title=Bridge&diagnostics=ok";
@@ -1651,13 +1741,16 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
       });
 
       await bridgePage.goto(`${bridgeOrigin}/next/settings#report-issue`, { waitUntil: "domcontentloaded" });
-      const bridgeDisclosure = bridgePage.locator("details#report-issue");
-      await bridgeDisclosure.waitFor();
-      await bridgeDisclosure.getByRole("button", { name: "Preview report" }).click();
-      await bridgeDisclosure.getByRole("button", { name: "Open a prefilled GitHub issue" }).click();
-      await bridgeDisclosure.getByRole("button", { name: "Open draft on GitHub" }).click();
+      await bridgePage.waitForFunction(
+        () => globalThis.location.pathname === "/next/report-issue" && globalThis.location.hash === ""
+      );
+      const bridgeReport = bridgePage.locator("#report-issue");
+      await bridgeReport.waitFor();
+      await bridgeReport.getByRole("button", { name: "Preview report" }).click();
+      await bridgeReport.getByRole("button", { name: "Open a prefilled GitHub issue" }).click();
+      await bridgeReport.getByRole("button", { name: "Open draft on GitHub" }).click();
 
-      const status = bridgeDisclosure.getByRole("status");
+      const status = bridgeReport.getByRole("status");
       await status.getByText("If the draft didn’t open in a new tab, open it here.", { exact: false }).waitFor();
       assert.deepEqual(bridgeRequests, [{ id: "bridge-draft-1", confirmed: true, returnUrl: true }]);
       assert.deepEqual(await bridgePage.evaluate(() => globalThis.__openedTabs), [

@@ -139,7 +139,14 @@ export function resolveAppRoute(input: {
         ? "other"
         : parsed.jobsRoute
           ? "jobs"
-          : parsed.tasks || parsed.task || parsed.gene || parsed.access || learn || parsed.settings || adding
+          : parsed.tasks ||
+              parsed.task ||
+              parsed.gene ||
+              parsed.access ||
+              learn ||
+              parsed.settings ||
+              parsed.reportIssue ||
+              adding
             ? "other"
             : selection
               ? "person"
@@ -153,7 +160,11 @@ export function resolveAppRoute(input: {
       ? "wide"
       : refSection === "genomes" || refSection === "data" || toolSettings
         ? "inventory"
-        : parsed.settings || parsed.jobsRoute || adding || (parsed.task && narrowTasks.has(parsed.task.id))
+        : parsed.settings ||
+            parsed.reportIssue ||
+            parsed.jobsRoute ||
+            adding ||
+            (parsed.task && narrowTasks.has(parsed.task.id))
           ? "narrow"
           : "standard";
   let back: { label: string; href: string } | undefined;
@@ -194,6 +205,7 @@ export function resolveAppRoute(input: {
     viewerOpen: Boolean(viewerEntry),
     toolSettings,
     settings: parsed.settings,
+    reportIssue: parsed.reportIssue,
     refSection,
     statesRoute: parsed.statesRoute,
     jobsRoute: parsed.jobsRoute,
