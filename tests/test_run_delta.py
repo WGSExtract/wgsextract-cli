@@ -223,3 +223,42 @@ def test_1923_empty_shared_section_reports_source_failure(
     section = _clinvar_section(delta)
     assert section["not_compared"] == ["annotate clinvar"]
     assert section["findings"] == []
+
+
+def test_2181_report_diff_rejects_unmigrated_legacy_report_manifests(
+    runs: dict[str, Path], tmp_path: Path
+) -> None:
+    """Two pre-upgrade manifests with ``command == 'report'`` differing by one
+    finding must be rejected with migration instructions rather than silently
+    compared as non-report manifests with zero finding changes."""
+    import json
+
+    from wgsextract_cli import api
+    from wgsextract_cli.core.command_migration import migrate_paths
+
+    before_path = _edited(
+        runs["november"],
+        tmp_path / "before_legacy.manifest.json",
+        lambda sections: sections["clinvar"]["findings"].pop(),
+    )
+    after_path = _edited(
+        runs["november"],
+        tmp_path / "after_legacy.manifest.json",
+        lambda _sections: None,
+    )
+    for manifest_path in (before_path, after_path):
+        doc = json.loads(manifest_path.read_text(encoding="utf-8"))
+        doc["command"] = "report"
+        manifest_path.write_text(json.dumps(doc), encoding="utf-8")
+
+    refused = api.report.diff(
+        api.ReportDiffParams(before=before_path, after=after_path), check=False
+    )
+    assert refused.status == "failed"
+    assert refused.error is not None
+    assert refused.error.code == "unsupported_schema"
+    assert f"wgsextract mygenomes migrate {before_path}" in refused.error.message
+
+    assert migrate_paths([before_path, after_path]).rewritten == 2
+    migrated = _delta(before_path, after_path)
+    assert migrated["summary"]["findings_added"] == 1

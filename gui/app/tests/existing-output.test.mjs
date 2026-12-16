@@ -53,7 +53,7 @@ test("client opens cached HTML directly for display actions and prompts before f
   Object.assign(state, createInitialState(), { manifest: baseManifest, labels: englishLabels });
   const ctx = { fieldValues: { bam_path: "/data/s.bam" }, checkedOptions: {}, configValues: {}, rowValues: {} };
   const ref = { pageID: "workflows", sectionID: "reports", actionID: "report" };
-  const action = { id: "report", title: "Report", openOutput: ["report_html"], command: { executable: "tool", arguments: ["report", "--input", "{{bam_path}}"] } };
+  const action = { id: "report", title: "Report", openOutput: ["report_html"], command: { executable: "tool", arguments: ["report", "make", "--input", "{{bam_path}}"] } };
 
   // Display reuse opens the report without running /api/run/stream and keeps Force Run Again available.
   await runAction(action, ctx, ref);

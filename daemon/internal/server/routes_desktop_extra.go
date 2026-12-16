@@ -482,7 +482,7 @@ func (s *Server) prepareGeneRequest(body map[string]any, snap bundleSnapshot) (*
 	}
 
 	_, cfgFile := s.loadConfiguredOutputDir(snap.manifest, snap.bundleRoot)
-	baseArgs := []string{"info", "gene", "--gene", gene}
+	baseArgs := []string{"lookup", "gene", "--gene", gene}
 	if alignment != "" {
 		baseArgs = append(baseArgs, "--input", alignment)
 	}

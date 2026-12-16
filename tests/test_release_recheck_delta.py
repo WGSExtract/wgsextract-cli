@@ -93,7 +93,9 @@ def _run(
     )
     genes = root / "genes.tsv"
     genes.write_text("gene\tinheritance\nMUTYH\tAR\n", encoding="utf-8")
-    report = api.report.build(api.ReportParams(workspace=folder, gene_list=str(genes)))
+    report = api.report.make(
+        api.ReportMakeParams(workspace=folder, gene_list=str(genes))
+    )
     assert report.manifest
     return Path(report.manifest)
 
@@ -203,7 +205,7 @@ def runs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
 
 
 def _delta(before: Path, after: Path) -> dict[str, Any]:
-    result = api.report.delta(api.ReportDeltaParams(before=before, after=after))
+    result = api.report.diff(api.ReportDiffParams(before=before, after=after))
     assert result.details is not None
     return result.details
 
@@ -405,8 +407,8 @@ def test_1179_incompatible_or_unsupported_runs_are_refused(runs, tmp_path, edit,
     edit(document)
     other = tmp_path / "other.manifest.json"
     other.write_text(json.dumps(document), encoding="utf-8")
-    result = api.report.delta(
-        api.ReportDeltaParams(before=runs["november"], after=other), check=False
+    result = api.report.diff(
+        api.ReportDiffParams(before=runs["november"], after=other), check=False
     )
     assert result.exit_code == 1
     assert result.error and result.error.code == code
@@ -461,7 +463,7 @@ def test_1179_offline_answers_match_a_mocked_online_query(runs, tmp_path, monkey
     assert "'annotate clinvar --clinvar-file FILE'" in stale["next_step"]
     # ref clinvar may install an older pinned snapshot, and says so.
     assert "'wgsextract ref clinvar' installs the release" in stale["next_step"]
-    assert stale["next_step"].endswith("rerun annotate clinvar, report.")
+    assert stale["next_step"].endswith("rerun annotate clinvar, report make.")
     provenance = offline.details["answers"]
     assert provenance["mode"] == "answers_file" and provenance["path"] == str(saved)
     assert provenance["sha256"] and provenance["retrieved"]
@@ -851,8 +853,8 @@ def test_1363_runs_selecting_other_samples_of_one_vcf_are_refused(runs, tmp_path
         document["metrics"]["sample"] = name
         paths.append(tmp_path / f"{name}.manifest.json")
         paths[-1].write_text(json.dumps(document), encoding="utf-8")
-    result = api.report.delta(
-        api.ReportDeltaParams(before=paths[0], after=paths[1]), check=False
+    result = api.report.diff(
+        api.ReportDiffParams(before=paths[0], after=paths[1]), check=False
     )
     assert result.error and result.error.code == "delta_sample_mismatch"
 

@@ -1,20 +1,20 @@
 # Lookup: a genotype, its evidence and what your results say
 
-`wgsextract lookup` answers one question about one sample: what is its
+`wgsextract lookup variant` answers one question about one sample: what is its
 genotype at an rsID, a position or a gene, how sure can we be, and what do
 the analyses already run on it say there? It reads local files only and
 writes none; nothing is sent over the network.
 
 ```console
-$ wgsextract lookup --input HG002.vcf.gz --rsid rs429358
-$ wgsextract lookup --input HG002.vcf.gz --locus GRCh38:chr19:44908684:T>C
-$ wgsextract lookup --input HG002.vcf.gz --gene APOE --json
+$ wgsextract lookup variant --input HG002.vcf.gz --rsid rs429358
+$ wgsextract lookup variant --input HG002.vcf.gz --locus GRCh38:chr19:44908684:T>C
+$ wgsextract lookup variant --input HG002.vcf.gz --gene APOE --json
 ```
 
-The same lookup is `api.lookup.lookup(api.LookupParams(...))` in the
-[typed API](https://wgsextract.github.io/wgsextract-cli/api.html) and the read-only `lookup` operation of
-[`wgsextract serve`](server.md): `POST /v1/ops/lookup` over HTTP and the
-`lookup` tool over MCP, offered without `--allow-jobs`. All three return the
+The same lookup is `api.lookup.variant(api.LookupVariantParams(...))` in the
+[typed API](https://wgsextract.github.io/wgsextract-cli/api.html) and the read-only `lookup/variant` operation of
+[`wgsextract serve`](server.md): `POST /v1/ops/lookup/variant` over HTTP and the
+`lookup_variant` tool over MCP, offered without `--allow-jobs`. All three return the
 same `wgsextract.lookup/1` document as the result's `details`.
 
 ## Inputs
@@ -119,7 +119,7 @@ the gene's other variants.
 Each section is listed with its `status`. A section that was `not_run` lists
 the commands that would run it (`missing`), so "no finding" is never taken
 for "not looked at"; `limitations` says what an empty section doesn't mean.
-Without a report the answer says how to make one (`wgsextract report
+Without a report the answer says how to make one (`wgsextract report make
 --input ...`). A report older than the input warns
 `lookup_report_older_than_input`.
 

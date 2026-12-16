@@ -85,7 +85,6 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "info": _n(SECONDS, *_SAM, optional="bcftools"),
         "info calculate-coverage": _n(MINUTES, *_SAM, optional="bcftools"),
         "info coverage-sample": _n(MINUTES, *_SAM, optional="bcftools"),
-        "info gene": _n(SECONDS, *_SAM, optional="bcftools tabix", scale=" for a gene"),
         "info chip": _n(SECONDS, optional="samtools", scale=" for a raw-data file"),
         # deps
         "deps check": _n(SECONDS, scale=""),
@@ -355,9 +354,9 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "vep download": _n(DOWNLOAD, "samtools", "vep-cache-builder", optional="tar"),
         "vep verify": _n(SECONDS, scale=""),
         "vep delete": _n(SECONDS, scale=""),
-        # analyze
-        "analyze comprehensive": _n(HOURS, *_CALL, optional="bgzip"),
-        "analyze batch-gen": _n(INSTANT),
+        # workflow
+        "workflow run": _n(HOURS, *_CALL, optional="bgzip"),
+        "workflow batch": _n(INSTANT),
         # sample
         "sample show": _n(INSTANT),
         "sample set": _n(INSTANT),
@@ -387,11 +386,15 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         ),
         "methylation regions": _n(MINUTES, "samtools", optional="modkit"),
         # report
-        "report": _n(SECONDS, scale=" from existing results"),
+        "report make": _n(SECONDS, scale=" from existing results"),
+        "report diff": _n(INSTANT),
         # lookup
-        "lookup": _n(SECONDS, optional="bcftools", scale=" from existing results"),
-        # report-delta
-        "report-delta": _n(INSTANT),
+        "lookup variant": _n(
+            SECONDS, optional="bcftools", scale=" from existing results"
+        ),
+        "lookup gene": _n(
+            SECONDS, *_SAM, optional="bcftools tabix", scale=" for a gene"
+        ),
         # report-issue
         "report-issue": _n(SECONDS, scale=""),
         # serve

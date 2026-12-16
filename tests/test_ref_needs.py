@@ -456,34 +456,34 @@ def test_info_gene_reports_missing_gene_map_and_cram_reference_only(
     tmp_path, library, capsys
 ):
     # Default hg38 gene query needs the RefSeq gene map transcripts in reference data.
-    missing = _needs(capsys, library, "info", "gene", "--gene", "BRCA1")
+    missing = _needs(capsys, library, "lookup", "gene", "--gene", "BRCA1")
     assert [(m["kind"], m["id"]) for m in missing] == [("annotation", "gene-map")]
     assert missing[0]["installArguments"] == ["ref", "gene-map"]
 
     # T2T has no refGene transcript models, so gene-map is not required.
     assert (
-        _needs(capsys, library, "info", "gene", "--gene", "BRCA1", "--build", "t2t")
+        _needs(capsys, library, "lookup", "gene", "--gene", "BRCA1", "--build", "t2t")
         == []
     )
 
     # Unannotated VCF does not trigger VCF-annotation prerequisites (only gene-map).
     vcf = _vcf(tmp_path)
     vcf_missing = _needs(
-        capsys, library, "info", "gene", "--gene", "BRCA1", "--vcf-input", vcf
+        capsys, library, "lookup", "gene", "--gene", "BRCA1", "--vcf-input", vcf
     )
     assert [m["id"] for m in vcf_missing] == ["gene-map"]
 
-    # Once hg38 transcript models exist, info gene with the VCF needs nothing.
+    # Once hg38 transcript models exist, lookup gene with the VCF needs nothing.
     _install_transcripts(library, "hg38")
     assert (
-        _needs(capsys, library, "info", "gene", "--gene", "BRCA1", "--vcf-input", vcf)
+        _needs(capsys, library, "lookup", "gene", "--gene", "BRCA1", "--vcf-input", vcf)
         == []
     )
 
     # A CRAM input needs both its reference genome and its build's gene map.
     cram = _cram(tmp_path, HS37D5_LIKE)
     cram_missing = _needs(
-        capsys, library, "info", "gene", "--gene", "BRCA1", "--input", cram
+        capsys, library, "lookup", "gene", "--gene", "BRCA1", "--input", cram
     )
     assert [(m["kind"], m["id"]) for m in cram_missing] == [
         ("genome", "hs37d5"),
@@ -493,7 +493,7 @@ def test_info_gene_reports_missing_gene_map_and_cram_reference_only(
     _install_fasta(library, "hs37d5.fa.gz", HS37D5_LIKE, like=cram)
     _install_transcripts(library, "hg19")
     assert (
-        _needs(capsys, library, "info", "gene", "--gene", "BRCA1", "--input", cram)
+        _needs(capsys, library, "lookup", "gene", "--gene", "BRCA1", "--input", cram)
         == []
     )
 

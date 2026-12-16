@@ -58,7 +58,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "ref/regulatory": ["next.data.field.regulatory-bed", "next.data.field.regulatory-bed-help"],
   },
   build: {
-    ...forOps(["ancestry/admixture", "ancestry/roh", "extract/hirisplex-s", "lookup"], inputBuild),
+    ...forOps(["ancestry/admixture", "ancestry/roh", "extract/hirisplex-s", "lookup/variant"], inputBuild),
     ...forOps(
       ["health/panel/audit", "health/panel/check"],
       ["next.data.recipe.reference-build", "next.data.field.panel-build-help"]
@@ -68,7 +68,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     ...forOps(["ref/dbsnp", "ref/gnomad-sv", "ref/yleaf"], onlyThisBuild),
     "health/panel/bed": ["next.data.recipe.reference-build", "next.data.recipe.choose-the-build-used-by-your"],
     "health/pgs": ["next.data.recipe.reference-build", "next.data.recipe.the-build-of-the-variant-file"],
-    "info/gene": ["next.data.field.gene-annotation-build", "next.data.field.gene-annotation-build-help"],
+    "lookup/gene": ["next.data.field.gene-annotation-build", "next.data.field.gene-annotation-build-help"],
     "lineage/y-private": ["next.data.recipe.reference-build", "next.data.field.y-private-build-help"],
     "methylation/regions": ["next.data.recipe.reference-build", "next.data.field.methylation-build-help"],
     "qc/fake-data": ["next.data.field.naming-build"],
@@ -130,7 +130,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
       "next.data.field.low-coverage-threshold",
       "next.data.field.low-coverage-threshold-help",
     ],
-    "info/gene": ["next.data.recipe.minimum-depth", "next.data.field.callable-depth-help"],
+    "lookup/gene": ["next.data.recipe.minimum-depth", "next.data.field.callable-depth-help"],
     "vcf/trio": ["next.data.recipe.minimum-depth", "next.data.recipe.when-using-bam-or-cram-require"],
   },
   min_dp: {
@@ -195,7 +195,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   sample: {
     ...forOps(
       [
-        "analyze/comprehensive",
+        "workflow/run",
         "ancestry/admixture",
         "ancestry/roh",
         "extract/hirisplex-s",
@@ -203,14 +203,14 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
         "health/panel/audit",
         "health/pgs",
         "health/pgx",
-        "info/gene",
+        "lookup/gene",
         "lineage/mt",
         "lineage/y",
         "lineage/y-private",
-        "lookup",
+        "lookup/variant",
         "microarray",
         "consensus/dfasta",
-        "report",
+        "report/make",
         "annotate/chain",
         "annotate/clinvar",
         "vcf/compare",
@@ -298,7 +298,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
       variantFileOverride
     ),
     "health/panel/audit": ["next.data.recipe.variant-file", "next.data.field.panel-audit-vcf-help"],
-    "info/gene": ["next.data.recipe.variant-file", "next.data.field.gene-vcf-help"],
+    "lookup/gene": ["next.data.recipe.variant-file", "next.data.field.gene-vcf-help"],
     "call/impute": ["next.data.recipe.genotype-vcf", "next.data.recipe.use-a-genotype-only-vcf-such"],
     "call/phase": ["next.data.recipe.variant-file", "next.data.recipe.choose-calls-to-phase-together-with"],
   },
@@ -373,7 +373,7 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
   "lineage/y-str": {
     min_mapq: ["next.data.field.min-mapq", "next.data.field.ystr-min-mapq-help"],
   },
-  lookup: {
+  "lookup/variant": {
     input: ["next.data.recipe.input-file", "next.data.field.lookup-input-help"],
   },
   "methylation/pileup": {
@@ -426,7 +426,7 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
     output: ["next.data.field.restored-read-1", "next.data.field.restored-read-1-help"],
   },
   "ref/index": { ref: ["next.data.recipe.reference-fasta", "next.data.recipe.choose-the-fasta-file-to-index"] },
-  report: { input: ["next.data.recipe.input-file", "next.data.field.report-input-help"] },
+  "report/make": { input: ["next.data.recipe.input-file", "next.data.field.report-input-help"] },
   "annotate/chain": {
     table_format: ["next.data.recipe.table-format", "next.data.recipe.choose-the-format-used-when-you"],
   },

@@ -123,7 +123,7 @@ async function verifyResultRows() {
     const [contig, span] = values.locus.split(":");
     const position = Number(span.split("-")[0]) + 50;
     const raw = {
-        schema: "wgsextract.result/1", command: "report", status: "ok", exit_code: 0, error: null,
+        schema: "wgsextract.result/1", command: "report make", status: "ok", exit_code: 0, error: null,
         inputs: [{ path: bam, kind: "bam", role: "input", exists: true }],
         outputs: [], metrics: { findings: 2 }, warnings: [], manifest: null,
         details: {
@@ -143,8 +143,8 @@ async function verifyResultRows() {
     const { parseResultDocument } = await import("../dist/shared/result-document.js");
     await page.route("**/api/run/stream", (route) => route.fulfill({
         status: 200, contentType: "application/x-ndjson; charset=utf-8",
-        body: [{ type: "start", command: "wgsextract report" },
-            { type: "complete", result: { exitCode: 0, command: "wgsextract report", stderr: "", resultDocument: parseResultDocument(raw, "wgsextract.result/1") } }]
+        body: [{ type: "start", command: "wgsextract report make" },
+            { type: "complete", result: { exitCode: 0, command: "wgsextract report make", stderr: "", resultDocument: parseResultDocument(raw, "wgsextract.result/1") } }]
             .map((event) => JSON.stringify(event)).join("\n") + "\n",
     }));
     try {

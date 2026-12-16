@@ -556,7 +556,7 @@ pathlib.Path(prefix + ".vcf").write_text("##fileformat=VCFv4.2\\n")
     assert set(alleles) == {"HTT", "HTT_CCG", "FMR1", "DMPK", "RFC1"}
 
     report_dir = tmp_path / "report"
-    main(["report", "-i", sample[1], "--outdir", str(report_dir)])
+    main(["report", "make", "-i", sample[1], "--outdir", str(report_dir)])
     report = json.loads(
         (report_dir / "s_personal_report.json").read_text(encoding="utf-8")
     )
@@ -567,7 +567,7 @@ pathlib.Path(prefix + ".vcf").write_text("##fileformat=VCFv4.2\\n")
     assert "19/42 repeat units" in finding["value"]
 
     other = tmp_path / "other_report"
-    main(["report", "--workspace", str(catalog.parent), "--results", str(out),
+    main(["report", "make", "--workspace", str(catalog.parent), "--results", str(out),
           "--outdir", str(other)])  # fmt: skip
     [other_report] = other.glob("*_personal_report.json")
     assert (
@@ -767,7 +767,7 @@ pathlib.Path(opt("--vcf")).write_text("##fileformat=VCFv4.2\\n")
     assert fxn["status"].startswith("unresolved" if caller == "strkit" else "normal")
 
     report_dir = tmp_path / "report"
-    main(["report", "-i", sample[1], "--outdir", str(report_dir)])
+    main(["report", "make", "-i", sample[1], "--outdir", str(report_dir)])
     report = json.loads(
         (report_dir / "s_personal_report.json").read_text(encoding="utf-8")
     )

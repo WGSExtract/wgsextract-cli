@@ -66,6 +66,12 @@ const RETIRED_OPS = new Set([
   "repair/ftdna-bam",
   "fastq/archive",
   "fastq/restore",
+  "report",
+  "report-delta",
+  "lookup",
+  "info/gene",
+  "analyze/comprehensive",
+  "analyze/batch-gen",
 ]);
 
 function loadApiSpec(): MockSchema {

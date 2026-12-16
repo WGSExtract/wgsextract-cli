@@ -27,8 +27,8 @@ from tests.smoke_utils import (
     yleaf_tables_cached,
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from wgsextract_cli.api._specs.analyze import AnalyzeComprehensiveParams
-from wgsextract_cli.api.analyze import comprehensive
+from wgsextract_cli.api._specs.workflow import WorkflowRunParams
+from wgsextract_cli.api.workflow import run as workflow_run
 from wgsextract_cli.core import dependencies, process_registry
 from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.config import scoped_config
@@ -237,7 +237,7 @@ def test_1900_comprehensive_refuses_another_persons_vcf_column_for_cram(tmp_path
     )
     out = tmp_path / "out"
     code, _, stderr = _run_cli_in_process([
-        "analyze", "comprehensive", "--input", str(cram), "--ref", str(ref),
+        "workflow", "run", "--input", str(cram), "--ref", str(ref),
         "--vcf-inputs", str(vcf), "--sample", "MOTHER", "--outdir", str(out),
     ])  # fmt: skip
     assert code != 0
@@ -331,7 +331,7 @@ def test_1223_same_named_vcfs_keep_their_own_results_on_resume(
     results = []
     for vcfs in (list(source_ids), list(reversed(source_ids))):
         code, stdout, stderr = _run_cli_in_process([
-            "--config", str(cfg), "analyze", "comprehensive", "--outdir", str(out / ".." / "out"),
+            "--config", str(cfg), "workflow", "run", "--outdir", str(out / ".." / "out"),
             "--threads", "1", "--vcf-inputs", *vcfs,
         ])  # fmt: skip
         assert code == 0, stderr
@@ -385,7 +385,7 @@ def test_1223_existing_annotation_folder_cannot_contain_an_input(
     calls = _write_vcf(tmp_path / "calls.vcf.gz", [(200, "calls", "50", ".")])
 
     code, _, stderr = _run_cli_in_process([
-        "analyze", "comprehensive", "--outdir", str(out), "--vcf-inputs", calls, inside,
+        "workflow", "run", "--outdir", str(out), "--vcf-inputs", calls, inside,
     ])  # fmt: skip
     assert code == 2
     assert str(folder) in stderr and "--outdir" in stderr
@@ -565,7 +565,7 @@ def test_1220_comprehensive_keeps_configured_vcf_out_of_explicit_bam_run(
         expected_inputs.add(("vcf_input", configured_vcf))
 
     code, stdout, stderr = _run_cli_in_process([
-        "--config", str(config), "analyze", "comprehensive", "--ref", reference,
+        "--config", str(config), "workflow", "run", "--ref", reference,
         "--threads", "1", "--outdir", str(outdir), *args,
     ])  # fmt: skip
     assert code == 0, stdout + stderr
@@ -657,15 +657,15 @@ class TestAnalyzeComprehensive(unittest.TestCase):
         ensure_fake_data(self.fake_data_dir)
 
     def test_analyze_comprehensive_bam_only(self):
-        """Test analyze comprehensive with only a BAM file."""
+        """Test workflow run with only a BAM file."""
         if not yleaf_tables_cached("hg38"):
             self.skipTest("Native Yleaf reference tables are not cached")
         self._ensure_fake_data()
         # This will trigger variant calling (snp/indel)
 
         args = [
-            "analyze",
-            "comprehensive",
+            "workflow",
+            "run",
             "--input",
             self.bam,
             "--outdir",
@@ -694,7 +694,7 @@ class TestAnalyzeComprehensive(unittest.TestCase):
         self.assertIn("Starting Comprehensive Analysis", stdout)
 
     def test_analyze_comprehensive_vcf_inputs(self):
-        """Test analyze comprehensive with multiple VCF inputs."""
+        """Test workflow run with multiple VCF inputs."""
         with tempfile.TemporaryDirectory() as fallback_dir:
             input_dir = self._private_inputs or Path(fallback_dir)
             vcf1 = _cached_fake_vcf(self._tmp_path_factory, input_dir / "fake.vcf.gz")
@@ -705,8 +705,8 @@ class TestAnalyzeComprehensive(unittest.TestCase):
                 shutil.copy2(vcf1 + ".tbi", vcf2 + ".tbi")
 
             args = [
-                "analyze",
-                "comprehensive",
+                "workflow",
+                "run",
                 "--vcf-inputs",
                 vcf1,
                 vcf2,
@@ -750,16 +750,14 @@ def test_config_only_vcf_on_readonly_storage_returns_output_not_writable(
     lab.chmod(0o555)
     try:
         with scoped_config(cfg):
-            outcome = comprehensive(AnalyzeComprehensiveParams(), check=False)
+            outcome = workflow_run(WorkflowRunParams(), check=False)
         assert outcome.status == "failed"
         assert outcome.error is not None
         assert outcome.error.code == "output_not_writable"
         assert "isn't writable" in outcome.error.message
         assert not (lab / "WGSEv6").exists()
 
-        code, _, stderr = _run_cli_in_process(
-            ["--config", str(cfg), "analyze", "comprehensive"]
-        )
+        code, _, stderr = _run_cli_in_process(["--config", str(cfg), "workflow", "run"])
         assert code != 0
         assert "isn't writable" in stderr
         assert not (lab / "WGSEv6").exists()

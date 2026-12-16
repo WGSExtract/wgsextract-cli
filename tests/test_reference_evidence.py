@@ -932,7 +932,7 @@ def test_863_analyze_reports_the_gvcf_state_of_clinvar_pathogenic_sites(
     )  # fmt: skip
     out = tmp_path / "out"
     args = [
-        "--config", str(config), "analyze", "comprehensive", "--vcf-inputs",
+        "--config", str(config), "workflow", "run", "--vcf-inputs",
         str(tmp_path / "woman_snp.vcf.gz"), "--ref", ref, "--outdir", str(out),
         "--threads", "1",
     ]  # fmt: skip

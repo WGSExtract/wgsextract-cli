@@ -29,7 +29,7 @@ def quote(value: str) -> str:
 _TO_CHIP = "wgsextract microarray {source} --formats 23andme_v5"
 _MT = "wgsextract lineage mt {source}"
 _CHECK_BAM = "wgsextract info --input {bam}"
-_REPORT = "wgsextract report {source}"
+_REPORT = "wgsextract report make {source}"
 _ANNOTATE = (
     "wgsextract annotate clinvar --vcf-input {vcf}",
     "wgsextract annotate vep --input {vcf}",

@@ -57,7 +57,7 @@ variant positions would lose sample alleles at reference-difference sites.
 
 On a BAM or CRAM, `--contamination` calls chrM with mutserve (bundled with
 haplocheck; level 1%, mapping quality 30, base quality 20, deletions) and keeps
-its output for `wgsextract report`:
+its output for `wgsextract report make`:
 
 - `mutserve_heteroplasmies.vcf.gz` (role `heteroplasmy_calls`): each call with
   its heteroplasmy level (`FORMAT/AF`) and depth. A mixture is written as

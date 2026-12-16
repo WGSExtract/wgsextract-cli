@@ -156,7 +156,7 @@ def join(
     hold them. A report found beside the input but made from another VCF, a
     multi-sample input without a report binding and a section on another build
     join nothing."""
-    command = f"wgsextract report --input {input_path}"
+    command = f"wgsextract report make --input {input_path}"
     path, candidates = report_path(explicit, input_path)
     if path is None:
         if candidates:

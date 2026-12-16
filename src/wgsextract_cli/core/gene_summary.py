@@ -1,4 +1,4 @@
-"""``info gene``: one gene's span, transcripts, variants and read coverage.
+"""``lookup gene``: one gene's span, transcripts, variants and read coverage.
 
 Everything comes from this computer: the gene span from the bundled NCBI
 RefSeq annotations (core/panel.py), transcript and exon models from the

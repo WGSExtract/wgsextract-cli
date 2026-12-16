@@ -1,8 +1,8 @@
-"""``analyze``: whole-sample workflows that chain other commands.
+"""``workflow``: whole-sample workflows that chain other commands.
 
-``comprehensive`` runs a BAM/CRAM's info and lineage steps, calls or takes its
+``run`` runs a BAM/CRAM's info and lineage steps, calls or takes its
 VCFs, annotates them and keeps the significant variants; a batch file runs
-it for many samples. ``batch_gen`` writes such a
+it for many samples. ``batch`` writes such a
 batch file from a folder of genomes."""
 
 from __future__ import annotations
@@ -27,19 +27,21 @@ from ._shared import outdir_param as outdir_param
 from ._shared import ref_param as ref_param
 from ._shared import restart_param as restart_param
 from ._shared import threads_param as threads_param
-from ._specs.analyze import ANALYZE_STEPS as ANALYZE_STEPS
-from ._specs.analyze import AnalyzeBatchGenParams as AnalyzeBatchGenParams
-from ._specs.analyze import AnalyzeComprehensiveParams as AnalyzeComprehensiveParams
+from ._specs.workflow import ANALYZE_STEPS as ANALYZE_STEPS
+from ._specs.workflow import WorkflowBatchParams as WorkflowBatchParams
+from ._specs.workflow import WorkflowRunParams as WorkflowRunParams
+
+__all__ = ["WorkflowBatchParams", "WorkflowRunParams", "batch", "run"]
 
 
-def comprehensive(
-    params: AnalyzeComprehensiveParams,
+def run(
+    params: WorkflowRunParams,
     *,
     progress: ProgressCallback | None = None,
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Run the full-chain analysis (see ``AnalyzeComprehensiveParams``)."""
+    """Run the full-chain analysis (see ``WorkflowRunParams``)."""
     from wgsextract_cli.commands.analyze import run_comprehensive
 
     return execute(
@@ -47,14 +49,14 @@ def comprehensive(
     )
 
 
-def batch_gen(
-    params: AnalyzeBatchGenParams,
+def batch(
+    params: WorkflowBatchParams,
     *,
     progress: ProgressCallback | None = None,
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Write a batch file from a folder (see ``AnalyzeBatchGenParams``)."""
+    """Write a batch file from a folder (see ``WorkflowBatchParams``)."""
     from wgsextract_cli.commands.analyze import run_batch_gen
 
     return execute(params, run_batch_gen, progress=progress, cancel=cancel, check=check)

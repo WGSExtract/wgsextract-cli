@@ -86,11 +86,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_info.py",
             "Sampled chromosome breadth checked on fixture alignments with reference gaps.",
         ),
-        "info gene": tested(
-            "2026-11-25",
-            "test_exon_callability.py",
-            "Exon coverage and callability checked on fixture alignments.",
-        ),
         "info chip": tested(
             "2026-11-25",
             "test_microarray_revisions.py",
@@ -888,13 +883,13 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "Local cache deletion checked on fixtures.",
         ),
     },
-    "analyze": {
-        "analyze comprehensive": tested(
+    "workflow": {
+        "workflow run": tested(
             "2026-11-25",
             "test_analyze_comprehensive.py",
             "Fixture workflow checks; external backends are not all qualified.",
         ),
-        "analyze batch-gen": tested(
+        "workflow batch": tested(
             "2026-11-25",
             "test_analyze_batch.py",
             "Local batch generation with fixture inputs.",
@@ -977,24 +972,27 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
         ),
     },
     "report": {
-        "report": tested(
+        "report make": tested(
             "2026-11-25",
             "test_personal_report.py",
             "Report findings and limitations checked on fixture VCFs; not clinical validation.",
         ),
+        "report diff": tested(
+            "2026-11-25",
+            "test_release_recheck_delta.py",
+            "Differences checked on paired fixture reports.",
+        ),
     },
     "lookup": {
-        "lookup": tested(
+        "lookup variant": tested(
             "2026-11-25",
             "test_lookup.py",
             "Site evidence states checked on fixtures, including real bcftools gVCF output.",
         ),
-    },
-    "report-delta": {
-        "report-delta": tested(
+        "lookup gene": tested(
             "2026-11-25",
-            "test_release_recheck_delta.py",
-            "Differences checked on paired fixture reports.",
+            "test_exon_callability.py",
+            "Exon coverage and callability checked on fixture alignments.",
         ),
     },
     "report-issue": {

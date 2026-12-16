@@ -1,5 +1,3 @@
-analyze batch-gen	Tested
-analyze comprehensive	Tested
 ancestry admixture	Experimental
 ancestry relate	Tested
 ancestry roh	Tested
@@ -40,12 +38,12 @@ info	Tested
 info calculate-coverage	Tested
 info chip	Tested
 info coverage-sample	Tested
-info gene	Tested
 lineage mt	Tested
 lineage y	Tested
 lineage y-private	Experimental
 lineage y-str	Tested
-lookup	Tested
+lookup gene	Tested
+lookup variant	Tested
 methylation pileup	Tested
 methylation regions	Validated
 microarray	Validated
@@ -102,8 +100,8 @@ ref status	Tested
 ref test-genome	Tested
 ref verify	Tested
 ref ybrowse	Tested
-report	Tested
-report-delta	Tested
+report diff	Tested
+report make	Tested
 report-issue	Tested
 sample set	Tested
 sample show	Tested
@@ -141,3 +139,5 @@ vep delete	Tested
 vep download	Experimental
 annotate vep	Tested
 vep verify	Tested
+workflow batch	Tested
+workflow run	Tested

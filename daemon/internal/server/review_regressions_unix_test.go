@@ -35,7 +35,7 @@ func TestFIFONamedPipeDoesNotHangValidation(t *testing.T) {
 		case "/v1/jobs/job-fifo":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id":     "job-fifo",
-				"op":     "report",
+				"op":     "report/make",
 				"status": "succeeded",
 				"result": map[string]any{
 					"outputs": []map[string]any{{

@@ -490,7 +490,7 @@ test(
     const { page, url } = await setup(t, {
       "reads/align": { r1: path },
       "vcf/export": { vcf_input: path },
-      report: { input: path },
+      "report/make": { input: path },
     });
     const jobs = {
       alignment: { op: "reads/align", result: { metrics: { records: 12, mapped_records: "90" } } },
@@ -499,7 +499,7 @@ test(
         result: { metrics: { rows: 4 }, outputs: [{ path: "/fixture/file.tsv", role: "variant_table" }] },
       },
       report: {
-        op: "report",
+        op: "report/make",
         result: { metrics: { findings: 0 }, outputs: [{ path: "/fixture/report.json", role: "report_json" }] },
       },
     };

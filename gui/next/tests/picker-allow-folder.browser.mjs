@@ -249,13 +249,11 @@ test("#2197: PathPicker allows a new folder inline without leaving the tool form
   );
   await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
   await page.route("**/v1/system", (route) => route.fulfill({ json: {} }));
-  await page.route("**/v1/ops", (route) =>
-    route.fulfill({ json: { ops: [{ op: "analyze/batch-gen", kind: "job" }] } })
-  );
-  await page.route("**/v1/ops/analyze/batch-gen", (route) =>
+  await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [{ op: "workflow/batch", kind: "job" }] } }));
+  await page.route("**/v1/ops/workflow/batch", (route) =>
     route.fulfill({
       json: {
-        op: "analyze/batch-gen",
+        op: "workflow/batch",
         params: {
           properties: {
             directory: {

@@ -508,8 +508,8 @@ def test_comprehensive_with_genome_resolves_output_beside_catalogued_lab_input(
             str(receipt),
             "--genome",
             "sample",
-            "analyze",
-            "comprehensive",
+            "workflow",
+            "run",
             "--dry-run",
             "--skip-calling",
         ]

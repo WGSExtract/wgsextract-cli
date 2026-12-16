@@ -334,7 +334,7 @@ def test_1287_1617_report_shows_the_samples_matched_research_statistic(
         status="failed",
         finished="2099-01-02T00:00:00+00:00",
     )
-    result = api.report.build(api.ReportParams(input=vcf, outdir=tmp_path))
+    result = api.report.make(api.ReportMakeParams(input=vcf, outdir=tmp_path))
     outputs = {output.role: Path(output.path) for output in result.outputs}
     report = json.loads(outputs["report_json"].read_text(encoding="utf-8"))
     _validate_report(report)
@@ -677,7 +677,9 @@ def test_838_cli_proband_inconclusive_warning_survives_selected_input_report(tmp
     )
     assert code == 0, output
     reportdir = tmp_path / "report"
-    code, output = _cli("report", "--input", paths["child"], "--outdir", str(reportdir))
+    code, output = _cli(
+        "report", "make", "--input", paths["child"], "--outdir", str(reportdir)
+    )
     assert code == 0, output
     document = json.loads((reportdir / "child_personal_report.json").read_text(encoding="utf-8"))  # fmt: skip
     overview = document["sections"]["overview"]

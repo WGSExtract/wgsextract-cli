@@ -26,11 +26,11 @@ def _workspace_param() -> Any:
 
 
 @dataclass(frozen=True, kw_only=True)
-class ReportParams(DownloadParams):
+class ReportMakeParams(DownloadParams):
     """Summarise a sample's results as <sample>_personal_report.html, .md and .json
     plus a findings table, from the result manifests in its folder."""
 
-    COMMAND = "report"
+    COMMAND = "report make"
 
     input: Path | None = optional_input_param(
         "BAM, CRAM or VCF of the sample: only its runs (and runs on files made "
@@ -97,14 +97,14 @@ class ReportParams(DownloadParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class ReportDeltaParams(Params):
+class ReportDiffParams(Params):
     """Compare two runs' result manifests semantically: findings added,
     removed, reclassified or with changed review evidence, genotype,
     confidence or ambiguity; sections that failed or didn't run; changed
     resource releases and provenance. Timestamps and ordering are ignored.
     ``details`` is the ``wgsextract.delta/1`` document."""
 
-    COMMAND = "report-delta"
+    COMMAND = "report diff"
 
     before: Path = param(
         help="The earlier run's result manifest, e.g. <sample>_personal_report.manifest.json.",

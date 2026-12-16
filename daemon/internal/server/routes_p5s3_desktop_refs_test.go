@@ -31,7 +31,7 @@ func TestP5S3_DocsCertificationAndGeneIobioRoutes(t *testing.T) {
 	}
 	if err := os.WriteFile(
 		filepath.Join(classicDist, "shared", "generated", "command-certifications.js"),
-		[]byte("export const commandCertifications = {\n  \"bam to-cram\": \"Validated\",\n  \"info gene\": \"Tested\"\n};\n"),
+		[]byte("export const commandCertifications = {\n  \"bam to-cram\": \"Validated\",\n  \"lookup gene\": \"Tested\"\n};\n"),
 		0o644,
 	); err != nil {
 		t.Fatal(err)
@@ -251,9 +251,9 @@ func TestP5S3_GenePagePrerequisitesProblemReportAndJobsResultCard(t *testing.T) 
 
 	wrapper := filepath.Join(scriptsDir, "run-wgsextract.sh")
 	wrapperBody := `#!/bin/sh
-if [ "$1" = "info" ] && [ "$2" = "gene" ]; then
+if [ "$1" = "lookup" ] && [ "$2" = "gene" ]; then
   cat <<'EOF'
-{"schema":"wgsextract.result/1","command":"info gene","status":"ok","exit_code":0,"outputs":[{"role":"variant_table","path":"` + exportPath + `","metrics":{"rows":7}}],"details":{"schema":"wgsextract.gene/1","build":"hg38","gene":{"symbol":"BRCA1","chrom":"chr17","start":43044295,"end":43170245,"locus":"chr17:43044295-43170245","source":"refseq"},"transcripts":{"source":"refseq","items":[{"accession":"NM_007294","strand":"-","start":43044295,"end":43170245,"cds_start":43045677,"cds_end":43124096,"exons":[[43044295,43045802]]}]},"variants":{"status":"ok","file":"` + vcfPath + `","annotations":["clinvar"],"provenance":[{"annotation":"clinvar","header":["##INFO"]}],"rare_af":0.01,"acmg_disclaimer":"Info only","rows":[{"chrom":"chr17","pos":43050000,"filters":["clinvar_plp"]}],"total":1,"truncated":false},"coverage":{"status":"missing"},"notices":[]}}
+{"schema":"wgsextract.result/1","command":"lookup gene","status":"ok","exit_code":0,"outputs":[{"role":"variant_table","path":"` + exportPath + `","metrics":{"rows":7}}],"details":{"schema":"wgsextract.gene/1","build":"hg38","gene":{"symbol":"BRCA1","chrom":"chr17","start":43044295,"end":43170245,"locus":"chr17:43044295-43170245","source":"refseq"},"transcripts":{"source":"refseq","items":[{"accession":"NM_007294","strand":"-","start":43044295,"end":43170245,"cds_start":43045677,"cds_end":43124096,"exons":[[43044295,43045802]]}]},"variants":{"status":"ok","file":"` + vcfPath + `","annotations":["clinvar"],"provenance":[{"annotation":"clinvar","header":["##INFO"]}],"rare_af":0.01,"acmg_disclaimer":"Info only","rows":[{"chrom":"chr17","pos":43050000,"filters":["clinvar_plp"]}],"total":1,"truncated":false},"coverage":{"status":"missing"},"notices":[]}}
 EOF
   exit 0
 fi

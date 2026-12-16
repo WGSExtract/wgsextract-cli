@@ -34,7 +34,7 @@ const ops = [
   job("bam/to-ubam"),
   job("bam/unalign"),
   job("microarray", { formats: { type: "string" } }),
-  job("report"),
+  job("report/make"),
   job("annotate/clinvar"),
   job("methylation/pileup"),
   job("reads/basecall"),
@@ -79,7 +79,7 @@ const ops = [
     params: { required: ["input"], properties: { input: path, mother: path, father: path } },
   },
   {
-    op: "lookup",
+    op: "lookup/variant",
     kind: "job",
     params: {
       required: ["input"],

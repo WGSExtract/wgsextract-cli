@@ -213,11 +213,11 @@ test("#2301: expert actions and capabilities that were CLI-only have tasks", () 
     assert.equal(match?.task.group, "advanced", op);
   }
   const formerlyCliOnly = new Map([
-    ["lookup", "gene"],
+    ["lookup/variant", "gene"],
     ["reads/archive", "save-space"],
     ["lineage/y-private", "private-y"],
     ["ancestry/roh", "roh"],
-    ["report-delta", "report-changes"],
+    ["report/diff", "report-changes"],
   ]);
   for (const [op, id] of formerlyCliOnly) {
     const tool = toolForOperation(op);
@@ -341,8 +341,8 @@ test("#2301: task routes carry the person, file and wrapped tool", (t) => {
   );
   assert.equal(toolTaskHref("gene", { person }), `/next/gene/${p}`);
   assert.equal(
-    toolTaskHref("gene", { op: "info/gene", receipt: "job-1" }),
-    "/next/task/gene?op=info%2Fgene&receipt=job-1"
+    toolTaskHref("gene", { op: "lookup/gene", receipt: "job-1" }),
+    "/next/task/gene?op=lookup%2Fgene&receipt=job-1"
   );
   assert.equal(geneHref(), "/next/gene");
   assert.equal(taskHref("check", { fileSegment: "reads-def456" }), "/next/task/check/unassigned/reads-def456");

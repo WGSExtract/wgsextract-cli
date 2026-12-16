@@ -248,7 +248,7 @@ def test_an_input_limits_the_report_to_that_samples_runs(tmp_path):
 
     with pytest.raises(UsageError, match=r"Alice\.cram.*Bob\.cram"):
         pr.build_report(folder)
-    code, out = _cli("report", "--workspace", str(folder))
+    code, out = _cli("report", "make", "--workspace", str(folder))
     assert code == 2
 
 
@@ -289,7 +289,7 @@ def test_1221_report_distinguishes_same_named_bams_by_provenance(
                 outputs=((first / "sample.bam", "alignment"),),
             )
         )
-    report_args = ("report", "--workspace", str(folder))
+    report_args = ("report", "make", "--workspace", str(folder))
     connected = run(*report_args, "--outdir", str(tmp_path / "connected"))
     assert {Path(item["path"]) for item in connected["inputs"]} == expected
 
@@ -362,7 +362,7 @@ def test_1221_report_keeps_explicit_pharmcat_outside_call_lineage(tmp_path, sele
         status="failed",
     )
     args = ("--input", str(tmp_path / selection)) if selection else ()
-    code, output = _cli("report", "--workspace", str(tmp_path), "--json", *args)
+    code, output = _cli("report", "make", "--workspace", str(tmp_path), "--json", *args)
     assert code == 0, output
     result = json.loads(output)
     assert {
@@ -440,7 +440,9 @@ def test_859_newer_failed_clinvar_attempt_is_shown_beside_the_older_evidence(
         error="another sample's failure",
         finished="2026-02-01T00:00:00+00:00",
     )
-    code, out = _cli("report", "--workspace", str(sample), "--results", str(results))
+    code, out = _cli(
+        "report", "make", "--workspace", str(sample), "--results", str(results)
+    )
     assert code == 0, out
     assert "newer attempt failed" in out
 
@@ -683,7 +685,7 @@ def test_report_from_an_alignment_needs_no_samtools(sample, monkeypatch):
         "wgsextract_cli.core.alignment.input.validate_alignment_input", no_samtools
     )
     cram = sample / "HG002.cram"
-    code, out = _cli("report", "-i", str(cram), "--outdir", str(sample / "out"))
+    code, out = _cli("report", "make", "-i", str(cram), "--outdir", str(sample / "out"))
     assert code == 0, out
-    result = api.report.build(api.ReportParams(input=cram, outdir=sample / "out2"))
+    result = api.report.make(api.ReportMakeParams(input=cram, outdir=sample / "out2"))
     assert result.exit_code == 0

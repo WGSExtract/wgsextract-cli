@@ -289,7 +289,7 @@ use text regions: the small-variant stage does not accept a BED file.
 
 ## One gene
 
-`info gene --gene SYMBOL` puts one gene's local evidence together, offline: its
+`lookup gene --gene SYMBOL` puts one gene's local evidence together, offline: its
 span from the bundled NCBI RefSeq annotations (aliases resolve, as in
 `health panel bed`), its RefSeq transcripts and exons when `ref gene-map` installed
 them, the sample's carried variants in it from `--vcf-input` (the same columns
@@ -302,7 +302,7 @@ an annotated gnomAD, with HIGH or MODERATE impact), `clinvar_plp` and
 as `<vcf stem>_<GENE>_<filter>_variants.tsv` with the table's provenance header.
 
 ```sh
-wgsextract info gene --gene BRCA1 --input sample.cram --vcf-input sample_annotated.vcf.gz
+wgsextract lookup gene --gene BRCA1 --input sample.cram --vcf-input sample_annotated.vcf.gz
 ```
 
 `--json` puts the `wgsextract.gene/1` document in `details`: `gene`,
@@ -312,7 +312,7 @@ each came from), `coverage` (gene, 100 bins and each distinct exon, with
 what is missing and the command that makes it (`ref gene-map`, `annotate vep`,
 `annotate clinvar`, `annotate gnomad`, `health acmg`, `call all`); nothing is downloaded.
 
-`info gene` has no online mode. The desktop's optional
+`lookup gene` has no online mode. The desktop's optional
 [gene.iobio hand-off](../gui/docs/gene-page.md#open-in-geneiobio) requires
 separate confirmation and does not share files. gene.iobio is free for
 academic and personal use; any other use (including commercial) requires a

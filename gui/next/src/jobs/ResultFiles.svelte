@@ -151,7 +151,7 @@
             {@const receipt = file.receipt}
             {@const outputIndex = file.outputIndex}
             {@const reader =
-              job.op === "report" && file.role === "report_json"
+              job.op === "report/make" && file.role === "report_json"
                 ? "report"
                 : job.op === "vcf/export" && file.role === "variant_table" && /\.tsv$/i.test(file.name)
                   ? "variants"

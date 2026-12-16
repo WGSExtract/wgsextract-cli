@@ -51,8 +51,8 @@
   const { useType } = desktopLocation();
   const t = $derived(geneText(labels ?? {}));
   const personFiles = $derived(library?.people.find(({ id }) => id === draft.person)?.files ?? []);
-  const alignment = $derived(personFiles.filter((item) => compatibleFile(item, "info/gene", "input")));
-  const variants = $derived(personFiles.filter((item) => compatibleFile(item, "info/gene", "vcf_input")));
+  const alignment = $derived(personFiles.filter((item) => compatibleFile(item, "lookup/gene", "input")));
+  const variants = $derived(personFiles.filter((item) => compatibleFile(item, "lookup/gene", "vcf_input")));
   const iobioBuild = $derived(result && geneIobioBuild(result.document.build));
   const iobioRestriction = $derived(disallowedUse("gene_iobio", useType(), activeLocale()));
 

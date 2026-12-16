@@ -24,7 +24,7 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "reads/realign": {"input": "C:/data/a.bam"},
     "pet-align": {"r1": _FILE},
     "qc/fastp": {"r1": _FILE},
-    "analyze/batch-gen": {"output": _DATA + r"\batch.csv"},
+    "workflow/batch": {"output": _DATA + r"\batch.csv"},
     # The library defaults to one outside the allowed folders.
     "example-genome/download": {"target_root": _DATA},
     "bam/to-ubam": {"input": _FILE},
@@ -36,7 +36,7 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "extract/region": {"formats": "bam"},
     "info/chip": {"input": _FILE},
     "info/calculate-coverage": {"input": _FILE},
-    "lookup": {"locus": "GRCh38:chr1:1"},
+    "lookup/variant": {"locus": "GRCh38:chr1:1"},
     "raw/phase": {"mother": _FILE},
     "microarray/merge": {"inputs": [_FILE, _DATA + r"\in2.vcf.gz"]},
     "microarray/liftover": {"input": _DATA + r"\genome.txt", "target": "38"},
@@ -64,7 +64,7 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "ref/regulatory": {"ref": _DATA},
     "ref/gtex": {"ref": _DATA},
     "ref/ybrowse": {"ref": _DATA},
-    "report": {"input": _FILE},
+    "report/make": {"input": _FILE},
     "sample/show": {"input": _FILE},
     "sample/set": {"input": _FILE, "sex": "female"},
     "sample/unset": {"input": _FILE, "sex": True},
@@ -173,8 +173,8 @@ _REF_PATHS = [
 
 _PET_ANALYZE_REQUESTS = {
     "pet-align": {"r1": r"C:\data\r1.fq", "species": "dog"},
-    "analyze/comprehensive": {"input": _IN},
-    "analyze/batch-gen": {
+    "workflow/run": {"input": _IN},
+    "workflow/batch": {
         "directory": r"C:\data",
         "output": r"C:\data\batch.csv",
     },

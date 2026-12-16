@@ -2,8 +2,8 @@
 
 from .. import report as report
 from ..report import (
-    ReportDeltaParams as ReportDeltaParams,
+    ReportDiffParams as ReportDiffParams,
 )
 from ..report import (
-    ReportParams as ReportParams,
+    ReportMakeParams as ReportMakeParams,
 )

@@ -153,7 +153,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
       field("gene", "next.data.recipe.gene"),
     ],
   },
-  report: {
+  "report/make": {
     action: "next.data.recipe.make-the-report",
     output: "next.data.recipe.personal-report-and-evidence-tables",
     topic: "health",
@@ -267,7 +267,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "modified_bases",
     "device"
   ),
-  "analyze/batch-gen": recipe(
+  "workflow/batch": recipe(
     "next.data.run.analyze-batch-gen.action",
     "next.data.run.analyze-batch-gen.output",
     "next.data.run.analyze-batch-gen.lesson",
@@ -332,7 +332,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     region,
     field("ploidy", "next.data.recipe.baseline-copies")
   ),
-  "analyze/comprehensive": {
+  "workflow/run": {
     ...recipe(
       "next.data.run.analyze-comprehensive.action",
       "next.data.run.analyze-comprehensive.output",
@@ -466,7 +466,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     field("expr", "next.data.recipe.include-expression"),
     "exclude_near_gaps"
   ),
-  "info/gene": recipe(
+  "lookup/gene": recipe(
     "next.data.run.info-gene.action",
     "next.data.run.info-gene.output",
     "next.data.run.info-gene.lesson",

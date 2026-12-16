@@ -1,6 +1,6 @@
 # Resuming long workflows
 
-A whole-genome `reads realign`, `call small --caller deepvariant` or `analyze comprehensive` runs
+A whole-genome `reads realign`, `call small --caller deepvariant` or `workflow run` runs
 for hours as a series of steps. Each records its completion, so a run stopped
 by a crash, Ctrl-C, an out-of-memory kill or a reboot resumes when you rerun
 the same command. Steps that finished are skipped, and the run restarts at
@@ -10,7 +10,7 @@ the first step that didn't.
 |---|---|---|
 | `reads realign` | `extract` (BAM/CRAM to FASTQ), `align` (map, mark duplicates, sort), `index` | `<output>.steps.json`, e.g. `sample_aligned.bam.steps.json` |
 | `call small --caller deepvariant` | `stage_reads` (compatibility mode only), `make_examples`, `call_variants`, `postprocess_variants` | `deepvariant.vcf.gz.steps.json` |
-| `analyze comprehensive` | `info`, `mt-haplogroup`, `y-haplogroup`, `snp`, `indel`, then `annotate:<vcf>` and `discovery:<vcf>` for each VCF | `analyze.steps.json` in the output folder (each batch sample's own folder) |
+| `workflow run` | `info`, `mt-haplogroup`, `y-haplogroup`, `snp`, `indel`, then `annotate:<vcf>` and `discovery:<vcf>` for each VCF | `analyze.steps.json` in the output folder (each batch sample's own folder) |
 | `annotate chain` | Optional `select`, each annotation in order (e.g. `clinvar:1`), and `trim` if needed | `chain_annotate.steps.json` in the output folder |
 
 ## When a step is skipped
@@ -175,7 +175,7 @@ such as a cache, and adding or removing it reruns nothing. A step that
 declares a member it didn't write fails rather than being recorded complete.
 
 Today the only folders recorded as step outputs are those a command run by
-`analyze comprehensive` reports writing (an Ensembl VEP cache it installed),
+`workflow run` reports writing (an Ensembl VEP cache it installed),
 which use the default, every file required.
 
 ## Directory inputs
@@ -236,7 +236,7 @@ Each of the three commands takes these options:
 | Option | Effect |
 |---|---|
 | `--force` (alias `--no-resume`) | Rerun every step, ignoring the journal. |
-| `--force-step STEP` | Rerun `STEP` and the steps that use its outputs. Repeatable. For `analyze comprehensive`, `annotate` and `discovery` force the step for every VCF. |
+| `--force-step STEP` | Rerun `STEP` and the steps that use its outputs. Repeatable. For `workflow run`, `annotate` and `discovery` force the step for every VCF. |
 | `--dry-run` | Print each step, whether it would run or be skipped, and why. Realign also estimates disk space by stage and filesystem. |
 
 ```console
@@ -307,8 +307,8 @@ label). A rerun lists the killed run's tools and containers that are still
 alive, then stops before running anything:
 
 ```console
-$ wgsextract analyze comprehensive --input sample.bam --outdir out
-A killed analyze comprehensive run's tools are still writing out: bcftools (pid 4242), ...
+$ wgsextract workflow run --input sample.bam --outdir out
+A killed workflow run's tools are still writing out: bcftools (pid 4242), ...
 ```
 
 Wait for them to exit, or stop them (`kill PID`, `docker stop NAME`), then rerun.

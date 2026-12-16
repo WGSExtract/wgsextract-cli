@@ -522,7 +522,7 @@ def test_comprehensive_estimate_accepts_a_primary_lab_vcf_without_outdir(
         status, check = _default_server.client.request(
             "POST",
             "/estimate",
-            {"op": "analyze/comprehensive", "params": {"vcf_inputs": [str(source)]}},
+            {"op": "workflow/run", "params": {"vcf_inputs": [str(source)]}},
         )
         assert (
             status == 200 and Path(check["params"]["outdir"]) == case_dir / "WGSEv6"

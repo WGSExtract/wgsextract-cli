@@ -30,7 +30,6 @@ def _spec_only_run(*_args: Any, **_kwargs: Any) -> CommandResult:
 
 
 _SPEC_GROUPS: dict[str, tuple[Callable[[], ModuleType], ...]] = {
-    "analyze": (lambda: import_module("wgsextract_cli.api._specs.analyze"),),
     "ancestry": (lambda: import_module("wgsextract_cli.api._specs.ancestry"),),
     "annotate": (
         lambda: import_module("wgsextract_cli.api.vcf_specs.files"),
@@ -90,14 +89,13 @@ _SPEC_GROUPS: dict[str, tuple[Callable[[], ModuleType], ...]] = {
         lambda: import_module("wgsextract_cli.api.vcf_specs.compare"),
     ),
     "vep": (lambda: import_module("wgsextract_cli.api._specs.vep"),),
+    "workflow": (lambda: import_module("wgsextract_cli.api._specs.workflow"),),
 }
-_SPEC_GROUP_ALIASES = {"report-delta": "report"}
+_SPEC_GROUP_ALIASES: dict[str, str] = {}
 
 # Canonical catalog order, kept in lockstep with server.operations.operations()
 # (verified by tests/test_import_layers.py).
 _OPERATION_ORDER: tuple[str, ...] = (
-    "analyze/comprehensive",
-    "analyze/batch-gen",
     "ancestry/admixture",
     "ancestry/relate",
     "ancestry/roh",
@@ -155,7 +153,6 @@ _OPERATION_ORDER: tuple[str, ...] = (
     "health/panel/check",
     "health/panel/audit",
     "info",
-    "info/gene",
     "info/calculate-coverage",
     "info/coverage-sample",
     "info/chip",
@@ -163,7 +160,8 @@ _OPERATION_ORDER: tuple[str, ...] = (
     "lineage/y",
     "lineage/y-str",
     "lineage/y-private",
-    "lookup",
+    "lookup/variant",
+    "lookup/gene",
     "methylation/pileup",
     "methylation/regions",
     "microarray",
@@ -236,8 +234,8 @@ _OPERATION_ORDER: tuple[str, ...] = (
     "ref/acmg-data",
     "ref/bootstrap",
     "ref/microarray-targets",
-    "report",
-    "report-delta",
+    "report/make",
+    "report/diff",
     "sample/show",
     "sample/set",
     "sample/unset",
@@ -259,6 +257,8 @@ _OPERATION_ORDER: tuple[str, ...] = (
     "vep/download",
     "vep/verify",
     "vep/delete",
+    "workflow/run",
+    "workflow/batch",
     "bam/verify-conversion",
     "bam/remove-source",
 )

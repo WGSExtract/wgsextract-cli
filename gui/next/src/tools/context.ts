@@ -19,7 +19,7 @@ const alignmentInputs = new Set([
   "info",
   "info/calculate-coverage",
   "info/coverage-sample",
-  "info/gene",
+  "lookup/gene",
   "call/all",
   "call/cnv",
   "call/small",
@@ -42,7 +42,7 @@ const alignmentInputs = new Set([
   "bam/unalign",
   "reads/unindex",
   "reads/unsort",
-  "analyze/comprehensive",
+  "workflow/run",
   "lineage/y-str",
   "methylation/pileup",
   "qc/contamination",
@@ -82,7 +82,7 @@ const variantInputs = new Set([
   "consensus/apply",
   "vcf/trio",
   "vcf/unindex",
-  "lookup",
+  "lookup/variant",
   "qc/vcf",
   "vcf/repair",
   "health/pgs",
@@ -94,7 +94,7 @@ const mixedInputs = new Set([
   "microarray",
   "ancestry/relate",
   "consensus/dfasta",
-  "report",
+  "report/make",
   "annotate/vep",
 ]);
 
@@ -117,10 +117,10 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   if (op === "sign/create" && field === "paths") return [...alignmentOrVariants, ...kit, ...dfasta, ...reads];
   if (field !== "input" && field !== "inputs") return [];
   if (op === "lineage/mt") return [...alignment, "VCF", "GVCF", ...dfasta];
-  if (op === "lineage/y" || op === "lineage/y-private" || op === "ancestry/relate" || op === "report")
+  if (op === "lineage/y" || op === "lineage/y-private" || op === "ancestry/relate" || op === "report/make")
     return [...alignmentOrVariants, ...dfasta];
   if (["consensus/mt", "call/mt", "extract/region", "reads/extract"].includes(op)) return [...alignment, ...dfasta];
-  if (["ancestry/roh", "health/callability", "health/pgs", "health/pgx", "lookup"].includes(op))
+  if (["ancestry/roh", "health/callability", "health/pgs", "health/pgx", "lookup/variant"].includes(op))
     return [...variants, ...dfasta];
   if (op === "microarray") return [...alignmentOrVariants, ...dfasta];
   if (op === "methylation/regions") return [...alignment, "BEDMETHYL"];

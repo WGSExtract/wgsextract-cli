@@ -27,7 +27,7 @@ section.
 wgsextract call small --input sample.cram --reference-evidence gvcf
 wgsextract health callability --vcf-input snps.vcf.gz
 wgsextract annotate clinvar --vcf-input bcftools.g.vcf.gz --ref reference.fa
-wgsextract report --input sample.cram
+wgsextract report make --input sample.cram
 ```
 
 ## Inputs

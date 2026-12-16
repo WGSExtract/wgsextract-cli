@@ -9,7 +9,6 @@ from wgsextract_cli.core.utils import MissingDependencyError as MissingDependenc
 from wgsextract_cli.core.utils import UsageError as UsageError
 from wgsextract_cli.core.utils import WGSExtractError as WGSExtractError
 
-from ._exports.analyze import *  # noqa: F403
 from ._exports.ancestry import *  # noqa: F403
 from ._exports.annotate import *  # noqa: F403
 from ._exports.bam import *  # noqa: F403
@@ -39,6 +38,7 @@ from ._exports.sign import *  # noqa: F403
 from ._exports.support import *  # noqa: F403
 from ._exports.vcf import *  # noqa: F403
 from ._exports.vep import *  # noqa: F403
+from ._exports.workflow import *  # noqa: F403
 from ._params import Params as Params
 from ._params import json_schema as json_schema
 from ._runtime import Cancelled as Cancelled

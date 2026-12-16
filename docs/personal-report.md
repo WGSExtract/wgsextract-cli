@@ -1,6 +1,6 @@
-# Personal report (`wgsextract report`)
+# Personal report (`wgsextract report make`)
 
-`wgsextract report` summarises what earlier runs found for one sample in a
+`wgsextract report make` summarises what earlier runs found for one sample in a
 single local report. It has three parts:
 
 - an HTML page, `<sample>_personal_report.html`;
@@ -10,9 +10,9 @@ single local report. It has three parts:
   `--format parquet`).
 
 ```sh
-wgsextract report --genome HG002            # a dataset-library folder
-wgsextract report --input HG002/HG002.cram  # the input's folder
-wgsextract report --workspace HG002 --results ~/wgs-out/HG002
+wgsextract report make --genome HG002            # a dataset-library folder
+wgsextract report make --input HG002/HG002.cram  # the input's folder
+wgsextract report make --workspace HG002 --results ~/wgs-out/HG002
 ```
 
 The report is built from the result manifests (`*.manifest.json`, see
@@ -126,7 +126,7 @@ medications = ["codeine", "paroxetine", { name = "clopidogrel", population = "NV
 ```
 
 ```sh
-wgsextract report --genome HG002 --pgx-context medications.toml --download
+wgsextract report make --genome HG002 --pgx-context medications.toml --download
 ```
 
 The guidance comes from CPIC's database export, release v1.61.0 (CC0 1.0),
@@ -484,7 +484,7 @@ Y-DNA) in the URL.
 (`src/wgsextract_cli/assets/schemas/wgsextract.report.1.schema.json`). The
 same document is the `details` of the report's result manifest
 (`<sample>_personal_report.manifest.json`), of `--json` output and of
-`api.report.build()`.
+`api.report.make()`.
 
 The committed schema is regenerated with `scripts/gen_report_schema.py`
 (`--check` detects drift), also included in `just regen`. Source-run,
@@ -572,7 +572,7 @@ The report's result manifest records the source manifests as inputs (role
 `manifest`), the resource releases its sections rest on (`resources`: the
 source runs' ClinVar release and the gene list; see
 [recheck-and-delta.md](recheck-and-delta.md), which also covers `ref recheck`
-and comparing two reports with `report-delta`), the four documents as outputs (`report_html`, `report_markdown`,
+and comparing two reports with `report diff`), the four documents as outputs (`report_html`, `report_markdown`,
 `report_json`, `findings_table`), the metrics `findings`,
 `findings_<label>` and `section_<name>` (each section's status), and a
 `section_failed` warning for each failed section and a `newer_attempt_failed`

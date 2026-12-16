@@ -259,7 +259,7 @@ def test_2314_personal_report_falls_back_when_marker_has_lone_surrogate(
     assert y_urls["FTDNA"] == "https://discover.familytreedna.com/y-dna/J-ZS241/tree"
 
     outdir = tmp_path / "out"
-    result = api.report.build(api.ReportParams(workspace=folder, outdir=outdir))
+    result = api.report.make(api.ReportMakeParams(workspace=folder, outdir=outdir))
     assert result.status == "ok"
     html_text = (outdir / "sample_personal_report.html").read_text(encoding="utf-8")
     md_text = (outdir / "sample_personal_report.md").read_text(encoding="utf-8")
@@ -318,7 +318,7 @@ def test_2314_personal_report_drops_malformed_haplogroup_and_writes_outputs(
     assert report["sections"]["lineage"]["summary"] == "mtDNA haplogroup H1a+152"
 
     outdir = tmp_path / "out"
-    result = api.report.build(api.ReportParams(workspace=folder, outdir=outdir))
+    result = api.report.make(api.ReportMakeParams(workspace=folder, outdir=outdir))
     assert result.status == "ok"
     for filename in (
         "sample_personal_report.html",

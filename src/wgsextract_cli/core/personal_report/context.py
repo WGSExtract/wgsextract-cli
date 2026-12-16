@@ -45,7 +45,7 @@ from .subject import (
     source_vcf_matches,
 )
 
-COMMAND = "report"
+COMMAND = "report make"
 # Relatedness compares people; reading both inputs does not link their samples.
 _IGNORED_COMMANDS = (COMMAND, "ancestry relate")
 _ENDED = {"failed": "failed", "cancelled": "was cancelled"}

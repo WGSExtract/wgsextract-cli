@@ -1,4 +1,4 @@
-"""The wgsextract.delta/1 document: report-delta's details (#1179)."""
+"""The wgsextract.delta/1 document: report diff's details (#1179)."""
 
 from typing import Annotated, Literal, TypedDict
 

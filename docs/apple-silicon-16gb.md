@@ -75,7 +75,7 @@ Two passes ran every command family:
   The other two were faults:
   - `bam unalign` was run without its required `--r1`/`--r2` (a test-script
     error); given them it passes in 4 s;
-  - `analyze comprehensive` stopped at the Y haplogroup step instead of going
+  - `workflow run` stopped at the Y haplogroup step instead of going
     on to call variants. That is fixed in
     [#577](https://github.com/WGSExtract/wgsextract-cli/pull/577).
 - **5 million real HG002 read pairs** (about 0.5x) aligned to hs38. Everything

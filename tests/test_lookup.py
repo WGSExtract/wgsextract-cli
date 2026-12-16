@@ -78,7 +78,7 @@ def sample(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
 
 
 def _lookup(**values: Any) -> api.Result:
-    return api.lookup.lookup(api.LookupParams(**values))
+    return api.lookup.variant(api.LookupVariantParams(**values))
 
 
 @pytest.mark.parametrize(
@@ -248,7 +248,7 @@ def test_1178_missing_rsid_placements_is_an_actionable_offline_error(
     sample, tmp_path, blocked_network
 ):
     code, _ = _cli(
-        "lookup", "--input", str(sample["vcf"]), "--rsid", "rs429358",
+        "lookup", "variant", "--input", str(sample["vcf"]), "--rsid", "rs429358",
         "--ref", str(tmp_path), "--json",
     )  # fmt: skip
     assert code == 1
@@ -445,7 +445,7 @@ def test_1178_without_a_report_says_how_to_make_one(sample):
         "interpretation"
     ]
     assert found["status"] == "no_report"
-    assert found["command"].startswith("wgsextract report --input")
+    assert found["command"].startswith("wgsextract report make --input")
 
 
 def test_1178_cli_json_api_and_mcp_agree(reported, tmp_path):
@@ -453,15 +453,15 @@ def test_1178_cli_json_api_and_mcp_agree(reported, tmp_path):
     query = {"input": str(vcf), "report": str(report), "locus": "GRCh38:1:45329439"}
     from_api = _lookup(**{k: Path(v) if k != "locus" else v for k, v in query.items()})
     code, out = _cli(
-        "lookup", "--input", query["input"], "--report", query["report"],
+        "lookup", "variant", "--input", query["input"], "--report", query["report"],
         "--locus", query["locus"], "--json",
     )  # fmt: skip
     assert code == 0
     mcp = Mcp("--allow", str(tmp_path))
     try:
         tools = {t["name"]: t for t in mcp.request("tools/list", {})["result"]["tools"]}
-        assert tools["lookup"]["annotations"]["readOnlyHint"] is True
-        reply = mcp.call("lookup", **query)
+        assert tools["lookup_variant"]["annotations"]["readOnlyHint"] is True
+        reply = mcp.call("lookup_variant", **query)
     finally:
         assert mcp.close() == 0
     from_mcp = reply["structuredContent"]["result"]["details"]

@@ -11,7 +11,7 @@ const mainRecipes = new Set([
   "call/small",
   "annotate/vep",
   "vcf/export",
-  "report",
+  "report/make",
   "vcf/trio",
   "health/pgs",
   "microarray",

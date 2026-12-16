@@ -1,4 +1,4 @@
-"""Parameter declarations for the analyze API and command runners."""
+"""Parameter declarations for the workflow API and command runners."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ ANALYZE_STEPS = (
 
 
 @dataclass(frozen=True, kw_only=True)
-class AnalyzeComprehensiveParams(Params):
+class WorkflowRunParams(Params):
     """Analyze a sample from end to end into ``outdir``: the BAM/CRAM
     ``input``'s info, mtDNA and Y haplogroups, and its ``vcf_inputs`` (else
     SNPs and InDels called from ``input``), each annotated and filtered to
@@ -40,7 +40,7 @@ class AnalyzeComprehensiveParams(Params):
     With neither ``input`` nor ``vcf_inputs``, config ``batch_file_path``
     or ``vcf_input_paths`` supply them."""
 
-    COMMAND = "analyze comprehensive"
+    COMMAND = "workflow run"
 
     vcf_inputs: tuple[Path, ...] | None = param(
         None,
@@ -87,12 +87,12 @@ class AnalyzeComprehensiveParams(Params):
 
 
 @dataclass(frozen=True, kw_only=True)
-class AnalyzeBatchGenParams(Params):
-    """Write a batch file for ``comprehensive`` from the BAMs, CRAMs and
+class WorkflowBatchParams(Params):
+    """Write a batch file for ``workflow run`` from the BAMs, CRAMs and
     VCFs under ``directory``, grouping files into samples by name
     (``sample1.bam`` and ``sample1_sv.vcf.gz`` are sample ``sample1``)."""
 
-    COMMAND = "analyze batch-gen"
+    COMMAND = "workflow batch"
 
     directory: Path = param(
         help=CLI_HELP["arg_directory"],

@@ -1,6 +1,6 @@
-"""``report``: a sample's results as one local HTML, Markdown and JSON report.
+"""``report``: build or compare a sample's local HTML, Markdown and JSON report.
 
-The report summarises what earlier runs left in the sample folder (their
+``make`` summarises what earlier runs left in the sample folder (their
 result manifests and the sample workspace): overview and QC, lineage,
 pharmacogenomics, ClinVar pathogenic calls in the ACMG SF genes (or another
 gene list), the microarray export and, with ``pgx_context``, CPIC guidance
@@ -8,12 +8,13 @@ for the medications a person lists. It runs no analysis; its only network
 use, only with ``download`` permission, is fetching a missing built-in gene
 list or the pinned CPIC database release into the reference library::
 
-    res = api.report.build(api.ReportParams(workspace=Path("HG002")))
+    res = api.report.make(api.ReportMakeParams(workspace=Path("HG002")))
     report = res.details          # the wgsextract.report/1 document
 
 Every finding has a confidence label, its evidence (file relative to the
 sample folder, plus region) and the "technical result, not diagnosis"
-disclaimer. See docs/personal-report.md.
+disclaimer. See docs/personal-report.md. ``diff`` compares two runs' result
+manifests semantically.
 """
 
 from __future__ import annotations
@@ -34,15 +35,15 @@ from ._params import param as param
 from ._runtime import CancelToken, ProgressCallback, execute
 from ._shared import optional_input_param as optional_input_param
 from ._shared import outdir_param as outdir_param
-from ._specs.report import ReportDeltaParams as ReportDeltaParams
-from ._specs.report import ReportParams as ReportParams
+from ._specs.report import ReportDiffParams as ReportDiffParams
+from ._specs.report import ReportMakeParams as ReportMakeParams
 from ._specs.report import _workspace_param as _workspace_param
 
-__all__ = ["ReportDeltaParams", "ReportParams", "build", "delta"]
+__all__ = ["ReportDiffParams", "ReportMakeParams", "diff", "make"]
 
 
-def build(
-    params: ReportParams,
+def make(
+    params: ReportMakeParams,
     *,
     progress: ProgressCallback | None = None,
     cancel: CancelToken | None = None,
@@ -57,8 +58,8 @@ def build(
     return execute(params, run_report, progress=progress, cancel=cancel, check=check)
 
 
-def delta(
-    params: ReportDeltaParams,
+def diff(
+    params: ReportDiffParams,
     *,
     progress: ProgressCallback | None = None,
     cancel: CancelToken | None = None,

@@ -234,7 +234,7 @@ export function prepareToolCheck(ctx: ToolValidationContext): ToolValidation {
           : formText.selectAtLeastTwoFiles;
   }
   if (
-    ctx.op === "analyze/comprehensive" &&
+    ctx.op === "workflow/run" &&
     ctx.multi &&
     ctx.sourcePerson &&
     ctx.multiSelected.some((entry) => entry.person && entry.person.id !== ctx.sourcePerson)

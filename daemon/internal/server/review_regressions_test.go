@@ -72,7 +72,7 @@ func TestReplacedAllowedRootSymlinkRefused(t *testing.T) {
 		case "/v1/jobs/job-root":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id":     "job-root",
-				"op":     "report",
+				"op":     "report/make",
 				"status": "succeeded",
 				"result": map[string]any{
 					"outputs": []map[string]any{{
@@ -594,7 +594,7 @@ func TestOnlineOnlyJobOutputBlockedBeforeOpenOrLaunch(t *testing.T) {
 			// Receipt claims exists=true with NO online_only field (evicted after job ran).
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id":     "job-evict",
-				"op":     "report",
+				"op":     "report/make",
 				"status": "succeeded",
 				"result": map[string]any{
 					"outputs": []map[string]any{{
@@ -987,7 +987,7 @@ func TestDesktopSaveAsAndLogFileRoutes(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id":     "job-save",
-				"op":     "report",
+				"op":     "report/make",
 				"status": "succeeded",
 				"result": map[string]any{
 					"outputs": []map[string]any{{
@@ -1455,7 +1455,7 @@ func TestMultipleRangeHeadersRejected(t *testing.T) {
 		case "/v1/jobs/job-rng":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id":     "job-rng",
-				"op":     "report",
+				"op":     "report/make",
 				"status": "succeeded",
 				"result": map[string]any{
 					"outputs": []map[string]any{{

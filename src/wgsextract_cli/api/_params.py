@@ -431,7 +431,7 @@ def output_directory_inputs(cls: type[Params], values: Mapping[str, Any]) -> lis
     if (
         cls.COMMAND in BESIDE_INPUT_COMMANDS
         or cls.SAVES_IN_WORKING_FOLDER
-        or (cls.COMMAND == "analyze comprehensive" and values.get("batch"))
+        or (cls.COMMAND == "workflow run" and values.get("batch"))
     ):
         return []
     return [
