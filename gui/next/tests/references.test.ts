@@ -801,6 +801,13 @@ test("#2739: buildGenomeRows separates curated summaries from raw catalog descri
 test("#2739: referenceUsage and unmatchedReferences keep build-only CRAM aliases unmatched, avoid fabricating exact usage on non-CRAM build aliases, and split unmatched rows per file", () => {
   const catalog: Inventory["listing"]["genomes"] = [
     { code: "hs38", file: "hs38.fa.gz", build: "hg38", status: "installed", size_bytes: 3_100_000_000 },
+    {
+      code: "GRCh38",
+      file: "Homo_sapiens.GRCh38.dna.toplevel.fa.gz",
+      build: "hg38",
+      status: "missing",
+      size_bytes: 0,
+    },
     { code: "hs37d5", file: "hs37d5.fa.gz", build: "hg19", status: "installed", size_bytes: 900_000_000 },
     { code: "T2Tv20", file: "chm13v2.0_maskedY.fa.gz", build: "t2t", status: "missing", size_bytes: 0 },
     { code: "T2Tv20u", file: "chm13v2.0.fa.gz", build: "t2t", status: "installed", size_bytes: 3_050_000_000 },
@@ -873,6 +880,24 @@ test("#2739: referenceUsage and unmatchedReferences keep build-only CRAM aliases
           status: "ready" as const,
         },
         {
+          id: "f-chm13-bare-cram",
+          name: "chm13-bare.cram",
+          tag: "CRAM",
+          build: "T2T",
+          ref: "CHM13v2.0",
+          size_gb: 1,
+          status: "ready" as const,
+        },
+        {
+          id: "f-chm13-explicit-cram",
+          name: "chm13-explicit.cram",
+          tag: "CRAM",
+          build: "T2T",
+          ref: "chm13v2.0.fa.gz",
+          size_gb: 1,
+          status: "ready" as const,
+        },
+        {
           id: "f-gvcf-covered",
           name: "covered.g.vcf.gz",
           tag: "gVCF",
@@ -913,15 +938,21 @@ test("#2739: referenceUsage and unmatchedReferences keep build-only CRAM aliases
   const needed = referenceUsage(people, [], catalog, local);
   const matchedIds = new Set(needed.flatMap(({ uses }) => uses.map(({ file }) => file.id)));
   assert.ok(matchedIds.has("f-stem"), "FASTA path/stem should match hs38.fa.gz");
+  assert.ok(matchedIds.has("f-chm13-explicit-cram"), "Explicit FASTA filename chm13v2.0.fa.gz should match T2Tv20u");
   assert.equal(
     matchedIds.has("f-alias"),
     false,
-    "Non-CRAM build alias must not fabricate an exact catalog usage match"
+    "Bare GRCh38 BAM alias must not collide with Ensembl catalog code GRCh38 or fabricate Needed-by"
   );
   assert.equal(
     matchedIds.has("f-t2t-cram"),
     false,
     "Build-only CRAM alias T2T-CHM13v2.0 must never resolve across masked vs unmasked Y PAR T2T models"
+  );
+  assert.equal(
+    matchedIds.has("f-chm13-bare-cram"),
+    false,
+    "Bare CHM13v2.0 CRAM alias must never match chm13v2.0.fa.gz by stem"
   );
 
   const unmatched = unmatchedReferences(people, [], needed, catalog, local);
@@ -937,6 +968,7 @@ test("#2739: referenceUsage and unmatchedReferences keep build-only CRAM aliases
     "Non-CRAM with installed canonical build should not be flagged"
   );
   assert.ok(unmatchedIds.has("f-t2t-cram"), "CRAM with ambiguous T2T-CHM13v2.0 alias must stay unmatched");
+  assert.ok(unmatchedIds.has("f-chm13-bare-cram"), "CRAM with bare CHM13v2.0 alias must stay unmatched");
   assert.ok(unmatchedIds.has("f-cram-unmatched"), "CRAM without exact ref must stay unmatched");
   assert.ok(unmatchedIds.has("f-custom-bam"), "BAM with unrecognized custom ref must stay unmatched");
   assert.ok(unmatchedIds.has("f-custom-cram"), "CRAM with unrecognized custom ref must stay unmatched");
@@ -959,6 +991,64 @@ test("#2739: referenceUsage and unmatchedReferences keep build-only CRAM aliases
   assert.ok(
     noInstalledUnmatched.some(({ uses }) => uses.some(({ file }) => file.id === "f-alias")),
     "Non-CRAM build alias stays unmatched when no compatible build genome is installed"
+  );
+});
+
+test("#2739: installed older T2T draft (T2Tv11) never satisfies an explicit T2T-CHM13v2.0 non-CRAM variant", () => {
+  const draftOnlyCatalog: Inventory["listing"]["genomes"] = [
+    {
+      code: "T2Tv11",
+      file: "chm13.draft_v1.1.fasta.gz",
+      build: "t2t",
+      description: "T2T CHM13 v1.1 (chm13 v1.1; no Y; @AWS)",
+      status: "installed",
+      size_bytes: 3_000_000_000,
+    },
+  ];
+  const draftLocal = new Map([
+    [
+      "chm13.draft_v1.1.fasta.gz",
+      {
+        name: "chm13.draft_v1.1.fasta.gz",
+        faiIndex: true,
+        gziIndex: true,
+        bwaIndex: false,
+        bwaMem2Index: false,
+        bwaMem3Index: false,
+      },
+    ],
+  ]);
+  const v2People = [
+    {
+      id: "alex",
+      name: "Alex",
+      files: [
+        {
+          id: "f-v2-vcf",
+          name: "alex-v2.vcf.gz",
+          tag: "VCF",
+          build: "T2T-CHM13v2.0",
+          size_gb: 0.5,
+          status: "ready" as const,
+        },
+        {
+          id: "f-v2-bam",
+          name: "alex-v2.bam",
+          tag: "BAM",
+          build: "t2t",
+          ref: "CHM13v2.0",
+          size_gb: 1,
+          status: "ready" as const,
+        },
+      ],
+    },
+  ];
+  const needed = referenceUsage(v2People, [], draftOnlyCatalog, draftLocal);
+  assert.equal(needed.length, 0);
+  const unmatched = unmatchedReferences(v2People, [], needed, draftOnlyCatalog, draftLocal);
+  assert.deepEqual(
+    unmatched.flatMap(({ uses }) => uses.map(({ file }) => file.id)),
+    ["f-v2-vcf", "f-v2-bam"]
   );
 });
 

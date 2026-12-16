@@ -4356,7 +4356,7 @@
 "next.references.unmatchedGenericHint" = "Nenhum modelo de referência exato foi registrado para este arquivo. Inspecione-o ou realinhe para um genoma do catálogo."  # i18n-source-hash:94e31a58
 "next.references.unmatchedReportedHint" = "Esta referência informada não está no catálogo local. Identifique a assinatura de referência do arquivo ou realinhe para um genoma do catálogo."  # i18n-source-hash:ae0f0c46
 "next.references.unmatchedTitle" = "Arquivos sem correspondência exata no catálogo"  # i18n-source-hash:9c939163
-"next.references.unmatchedVariantHint" = "Nenhum genoma de referência instalado corresponde ao build deste arquivo de variantes. Inspecione o arquivo ou instale um genoma de referência compatível."  # i18n-source-hash:e6b803aa
+"next.references.unmatchedVariantHint" = "A referência informada para este arquivo de variantes não pôde ser associada a nenhum genoma do catálogo instalado. Inspecione o arquivo ou instale um genoma de referência compatível."  # i18n-source-hash:79eb07e4
 "next.references.update" = "Atualizar %{name}…"  # i18n-source-hash:44454227
 "next.references.updateAction" = "Atualizar…"  # i18n-source-hash:24997a12
 "next.references.updateAvailable" = "Atualização disponível"  # i18n-source-hash:21f1865b

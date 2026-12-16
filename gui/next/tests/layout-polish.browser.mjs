@@ -630,6 +630,26 @@ describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
       resourceRemovalAllowed: false,
       downloadsAvailable: true,
     };
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({
+        json: {
+          ui: "next",
+          appVersion: "1.0.0",
+          setupRevision: 1,
+          workspace: "/fixtures",
+          bundleWorkspace: "/fixtures/app",
+          path: "/fixtures/config.toml",
+          target: "/fixtures/config.toml",
+          remote: false,
+          network: { mode: "manual", consent: "approved", allowUpdateChecks: false },
+          values: {},
+        },
+      })
+    );
+    await page.route("**/v1/library*", (route) =>
+      route.fulfill({ json: { version: "1", people: [], unassigned: [] } })
+    );
+    await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
     await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [] } }));
     await page.route("**/api/next/references", async (route) => {
       if (holdRefresh) await holdRefresh.promise;

@@ -608,6 +608,15 @@
     }
   }
 
+  function decodeHashId(hash: string): string | undefined {
+    if (hash.length <= 1) return undefined;
+    try {
+      return decodeURIComponent(hash.slice(1));
+    } catch {
+      return undefined;
+    }
+  }
+
   onMount(() => {
     theme = readThemePreference();
     const changeTheme = () => {
@@ -624,7 +633,7 @@
       fragment = next;
       if (!learnLocation(next))
         void tick().then(() => {
-          const hashId = location.hash.length > 1 ? decodeURIComponent(location.hash.slice(1)) : "";
+          const hashId = decodeHashId(location.hash);
           const hashTarget = hashId ? document.getElementById(hashId) : null;
           if (hashTarget && main.contains(hashTarget)) {
             hashTarget.scrollIntoView({ block: "start" });

@@ -4356,7 +4356,7 @@
 "next.references.unmatchedGenericHint" = "No exact reference model was recorded for this file. Inspect it or realign to a catalog genome."
 "next.references.unmatchedReportedHint" = "This reported reference isn’t in the local catalog. Identify the file’s reference signature or realign to a catalog genome."
 "next.references.unmatchedTitle" = "Files without an exact catalog match"
-"next.references.unmatchedVariantHint" = "No installed reference genome matches this variant file’s build. Inspect the file or install a matching reference genome."
+"next.references.unmatchedVariantHint" = "This variant file’s reported reference couldn’t be matched to an installed catalog genome. Inspect the file or install a matching reference genome."
 "next.references.update" = "Update %{name}…"
 "next.references.updateAction" = "Update…"
 "next.references.updateAvailable" = "Update available"

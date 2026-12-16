@@ -4356,7 +4356,7 @@
 "next.references.unmatchedGenericHint" = "Für diese Datei wurde kein genaues Referenzmodell gespeichert. Prüfen Sie sie oder richten Sie auf ein Kataloggenom neu aus."  # i18n-source-hash:94e31a58
 "next.references.unmatchedReportedHint" = "Diese gemeldete Referenz ist nicht im lokalen Katalog enthalten. Erkennen Sie die Referenzsignatur der Datei oder richten Sie auf ein Kataloggenom neu aus."  # i18n-source-hash:ae0f0c46
 "next.references.unmatchedTitle" = "Dateien ohne exakte Katalog-Übereinstimmung"  # i18n-source-hash:9c939163
-"next.references.unmatchedVariantHint" = "Kein installiertes Referenzgenom passt zum Build dieser Variantendatei. Prüfen Sie die Datei oder installieren Sie ein passendes Referenzgenom."  # i18n-source-hash:e6b803aa
+"next.references.unmatchedVariantHint" = "Die gemeldete Referenz dieser Variantendatei konnte keinem installierten Kataloggenom zugeordnet werden. Prüfen Sie die Datei oder installieren Sie ein passendes Referenzgenom."  # i18n-source-hash:79eb07e4
 "next.references.update" = "%{name} aktualisieren…"  # i18n-source-hash:44454227
 "next.references.updateAction" = "Aktualisieren…"  # i18n-source-hash:24997a12
 "next.references.updateAvailable" = "Update verfügbar"  # i18n-source-hash:21f1865b

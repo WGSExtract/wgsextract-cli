@@ -1,6 +1,7 @@
 import { active, type Job } from "../jobs/api.ts";
 import type { GenomeFile, Person } from "../library.ts";
 import { formatList } from "../locale.ts";
+import { hasIncompatibleT2tVersion } from "../tools/source-properties.ts";
 import type { CatalogGenome, LocalGenome } from "./api.ts";
 import { referenceText as t } from "./strings.ts";
 
@@ -15,11 +16,12 @@ export type UnmatchedReference = {
   reference?: string;
 };
 
-type CanonicalBuild = "hg19" | "hg38" | "t2t";
+type CanonicalBuild = "hg19" | "hg38" | "t2t" | "t2t-v2";
 
 const FASTA_SUFFIX = /\.(?:fa|fna|fasta)(?:\.(?:gz|bgz))?$/i;
 const BUILD_PREFERRED_CODES: Record<CanonicalBuild, readonly string[]> = {
-  t2t: ["T2Tv20", "T2Tv20u"],
+  "t2t-v2": ["T2Tv20", "T2Tv20u", "T2Tv20a"],
+  t2t: ["T2Tv20", "T2Tv20u", "T2Tv20a"],
   hg38: ["hs38DH", "hs38", "hg38", "hs38d1", "GRCh38-"],
   hg19: ["hs37d5", "hg19", "hs37", "GRCh37-"],
 };
@@ -34,13 +36,35 @@ function normalizeReferenceKey(value: string): string {
   return referenceBasename(value).replace(FASTA_SUFFIX, "").toLowerCase();
 }
 
+function isExplicitFastaRef(value: string): boolean {
+  return /[\\/]/.test(value) || FASTA_SUFFIX.test(value);
+}
+
 export function canonicalBuildKey(value?: string): CanonicalBuild | "" {
   const norm = value?.trim().toLowerCase() ?? "";
   if (!norm || norm === "unknown" || norm === "none") return "";
   if (/^(?:hg19|grch37|b37|build\s*37|37)$/.test(norm)) return "hg19";
   if (/^(?:hg38|grch38|b38|build\s*38|38)$/.test(norm)) return "hg38";
-  if (/^(?:t2t|chm13|chm13v2(?:\.0)?|t2t[-_\s]?chm13(?:[-_\s]?v?2(?:\.0)?)?)$/.test(norm)) return "t2t";
+  if (/^(?:chm13v2(?:\.0)?|t2t[-_\s]?chm13[-_\s]?v?2(?:\.0)?|t2t[-_\s]?v?2(?:\.0)?|hs1)$/.test(norm)) return "t2t-v2";
+  if (/^(?:t2t|chm13|t2t[-_\s]?chm13)$/.test(norm)) return "t2t";
   return "";
+}
+
+function isT2tV2Genome(row: CatalogGenome): boolean {
+  if (
+    hasIncompatibleT2tVersion(row.code) ||
+    hasIncompatibleT2tVersion(row.file) ||
+    hasIncompatibleT2tVersion(row.description) ||
+    hasIncompatibleT2tVersion(row.build)
+  ) {
+    return false;
+  }
+  return (
+    /^t2tv20/i.test(row.code) ||
+    /chm13v2(?:\.0)?|gca_009914755\.4/i.test(row.file) ||
+    canonicalBuildKey(row.build) === "t2t-v2" ||
+    /chm13[\s_-]*v2(?:\.0)?/i.test(row.description ?? "")
+  );
 }
 
 function preferredBuildGenomes(catalog: CatalogGenome[], local: Map<string, LocalGenome>) {
@@ -52,12 +76,17 @@ function preferredBuildGenomes(catalog: CatalogGenome[], local: Map<string, Loca
   const isInstalled = (row: CatalogGenome) =>
     local.has(row.file) || row.status === "installed" || row.status === "unindexed";
 
-  for (const build of ["hg19", "hg38", "t2t"] as const) {
+  for (const build of ["hg19", "hg38", "t2t-v2", "t2t"] as const) {
     const preferred = BUILD_PREFERRED_CODES[build]
       .map((code) => byCode.get(code.toUpperCase()))
       .filter((row): row is CatalogGenome => Boolean(row));
-    const matching = catalog.filter((row) => canonicalBuildKey(row.build) === build);
-    const ordered = [...preferred, ...matching];
+    const matching = catalog.filter((row) => {
+      if (build === "t2t-v2") return isT2tV2Genome(row);
+      const rowBuild = canonicalBuildKey(row.build);
+      if (build === "t2t") return rowBuild === "t2t" || rowBuild === "t2t-v2";
+      return rowBuild === build;
+    });
+    const ordered = [...preferred, ...matching].filter((row) => (build === "t2t-v2" ? isT2tV2Genome(row) : true));
     const firstInstalled = ordered.find(isInstalled);
     if (firstInstalled) installed.set(build, firstInstalled.file);
   }
@@ -81,10 +110,15 @@ export function unmatchedReferences(
       if (matched.has(file.id) || !["bam", "cram", "vcf", "gvcf", "bcf"].includes(kind)) continue;
       const build = file.build && !/^(?:unknown|none)$/i.test(file.build) ? file.build : "";
       const reference = file.ref && !/^(?:unknown|none)$/i.test(file.ref) ? file.ref : undefined;
-      const refCanonicalBuild = reference ? canonicalBuildKey(reference) : "";
-      const effectiveCanonicalBuild = reference ? refCanonicalBuild : canonicalBuildKey(build);
+      const buildCanonical = canonicalBuildKey(build);
+      const refCanonicalBuild = reference && !isExplicitFastaRef(reference) ? canonicalBuildKey(reference) : "";
+      const effectiveCanonicalBuild = reference
+        ? refCanonicalBuild === "t2t" && buildCanonical === "t2t-v2"
+          ? "t2t-v2"
+          : refCanonicalBuild
+        : buildCanonical;
       // Non-CRAM files don't require an exact CRAM MD5 match: if they report only a build
-      // (or a canonical build alias) and a compatible reference for that build is already
+      // (or a canonical build alias) and a version-compatible reference for that build is already
       // installed, exempt them here without fabricating an exact catalog usage match.
       if (kind !== "cram" && effectiveCanonicalBuild && installed.has(effectiveCanonicalBuild)) continue;
       const key = JSON.stringify([owner.id, file.id]);
@@ -148,6 +182,10 @@ export function referenceUsage(
   function resolveRefKey(file: GenomeFile): string | undefined {
     const raw = file.ref?.trim();
     if (!raw || /^(?:unknown|none)$/i.test(raw)) return undefined;
+    // Bare canonical build aliases (e.g. "GRCh38", "CHM13v2.0", "hg38") are build labels, not
+    // exact model identifiers — exclude them before code/stem lookup while preserving explicit
+    // FASTA filenames/paths like "chm13v2.0.fa.gz" or "/refs/hg38.fa".
+    if (!isExplicitFastaRef(raw) && canonicalBuildKey(raw)) return undefined;
     const upper = raw.toUpperCase();
     const baseUpper = referenceBasename(raw).toUpperCase();
     return known.get(upper) ?? known.get(baseUpper) ?? byStem.get(normalizeReferenceKey(raw));

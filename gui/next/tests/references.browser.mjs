@@ -1498,8 +1498,8 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
             ...(isRemote
               ? {
                   folders: {
-                    state: "unavailable",
-                    canCreate: false,
+                    state: "setup",
+                    canCreate: true,
                     missing: ["/private/refs"],
                   },
                 }
@@ -1627,18 +1627,22 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       await page.getByRole("table", { name: "Reference genomes" }).waitFor();
       assert.equal(await page.locator(".folder-strip").count(), 0, "Remote mode must not show local folder strip");
       assert.equal(
+        await page.getByRole("button", { name: "Create reference folders" }).count(),
+        0,
+        "Remote mode must hide Create reference folders even when canCreate is true"
+      );
+      assert.equal(
         await page.locator(".unmatched-panel").getByRole("link", { name: "Identify reference" }).count(),
         0,
         "Remote mode must hide write/tool launch links on unmatched rows"
       );
       await page.locator(".unmatched-panel").getByRole("link", { name: "Ada Lovelace" }).first().waitFor(); // locator-guard: dynamic — fixture person name
-      const remoteText = await page.locator("main").innerText();
-      assert.doesNotMatch(remoteText, /\/private\/refs/, "Remote mode must never leak missing folder paths");
-      assert.doesNotMatch(
-        remoteText,
-        /\/private\/custom\.fa/,
-        "Remote mode must never leak raw reported reference paths"
-      );
+      const remoteInnerText = await page.locator("main").innerText();
+      const remoteTextContent = (await page.locator("main").textContent()) ?? "";
+      for (const text of [remoteInnerText, remoteTextContent]) {
+        assert.doesNotMatch(text, /\/private\/refs/, "Remote mode must never leak missing folder paths");
+        assert.doesNotMatch(text, /\/private\/custom\.fa/, "Remote mode must never leak raw reported reference paths");
+      }
       await assertMainFits(page);
     }
   );
