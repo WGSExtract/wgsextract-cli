@@ -606,6 +606,9 @@ export const settingsText = {
   get reportOpenNewIssueLink() {
     return message("next.settings.reportOpenNewIssueLink");
   },
+  get reportOpenNewTabFallback() {
+    return message("next.settings.reportOpenNewTabFallback");
+  },
   get reportOpenDraftLink() {
     return message("next.settings.reportOpenDraftLink");
   },

@@ -4614,6 +4614,7 @@
 "next.settings.reportOpenNetworkBlocked" = "Les paramètres réseau bloquent actuellement l’ouverture de GitHub. Modifiez les paramètres réseau pour autoriser les liens externes, ou copiez le texte du rapport ci-dessous."  # i18n-source-hash:0a101f34
 "next.settings.reportOpenNetworkLink" = "Ouvrir les paramètres réseau"  # i18n-source-hash:9d5b4f58
 "next.settings.reportOpenNewIssueLink" = "Ouvrir un nouveau ticket sur GitHub"  # i18n-source-hash:77fd5d03
+"next.settings.reportOpenNewTabFallback" = "Si le brouillon ne s’est pas ouvert dans un nouvel onglet, ouvrez-le ici."  # i18n-source-hash:925c4569
 "next.settings.reportPreview" = "Aperçu du rapport revu"  # i18n-source-hash:a329aa05
 "next.settings.restartRoots" = "Les modifications de dossier sont enregistrées. Une fois les tâches en cours terminées, choisissez « Appliquer maintenant » ou redémarrez WGS Extract."  # i18n-source-hash:058f8fca
 "next.settings.restartSettings" = "Redémarrer WGS Extract avant d'utiliser ces paramètres pour de nouveaux jobs."  # i18n-source-hash:cdf1b38c

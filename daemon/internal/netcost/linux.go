@@ -43,8 +43,8 @@ func DetectLinux(ctx context.Context, env LinuxEnv) string {
 		v6Routes = ParseProcNetIPv6Route(v6)
 	}
 
-	v4Uplinks := selectFamilyActivePhysicalUplinks(v4Routes, env)
-	v6Uplinks := selectFamilyActivePhysicalUplinks(v6Routes, env)
+	v4Uplinks := selectFamilyActiveUplinks(v4Routes, env)
+	v6Uplinks := selectFamilyActiveUplinks(v6Routes, env)
 	if len(v4Uplinks) == 0 && len(v6Uplinks) == 0 {
 		return Unknown
 	}
@@ -54,18 +54,22 @@ func DetectLinux(ctx context.Context, env LinuxEnv) string {
 		nmByDevice = probeNMCLIMeteredByDevice(ctx, env.RunCommand)
 	}
 
-	v4Cost := evaluateFamilyUplinks(v4Uplinks, nmByDevice, env)
-	v6Cost := evaluateFamilyUplinks(v6Uplinks, nmByDevice, env)
+	v4Active, v4Cost := evaluateFamilyUplinks(v4Uplinks, nmByDevice, env)
+	v6Active, v6Cost := evaluateFamilyUplinks(v6Uplinks, nmByDevice, env)
+	if !v4Active && !v6Active {
+		return Unknown
+	}
 
-	// Conservatively combine IPv4 and IPv6 verdicts: if either active address
-	// family routes over a constrained uplink, treat the connection as constrained.
-	if v4Cost == Constrained || v6Cost == Constrained {
+	// Conservatively combine IPv4 and IPv6 verdicts:
+	// - If either active family routes via a constrained uplink -> constrained.
+	// - Never let an unconstrained family mask an active family of unknown cost.
+	if (v4Active && v4Cost == Constrained) || (v6Active && v6Cost == Constrained) {
 		return Constrained
 	}
-	if v4Cost == Unconstrained || v6Cost == Unconstrained {
-		return Unconstrained
+	if (v4Active && v4Cost != Unconstrained) || (v6Active && v6Cost != Unconstrained) {
+		return Unknown
 	}
-	return Unknown
+	return Unconstrained
 }
 
 func probeNMCLIMeteredByDevice(ctx context.Context, run func(context.Context, string, ...string) (string, error)) map[string]string {
@@ -268,25 +272,33 @@ func isTunnelDefaultInterface(iface string) bool {
 	return false
 }
 
-// selectFamilyActivePhysicalUplinks returns the active physical interface(s) tied
-// for the lowest metric within a single address family (IPv4 or IPv6).
-func selectFamilyActivePhysicalUplinks(routes []routeEntry, env LinuxEnv) []string {
+// selectFamilyActiveUplinks returns the active interface(s) tied for the lowest
+// metric within a single address family (IPv4 or IPv6).
+// Metrics among active non-tunnel default routes are compared BEFORE filtering
+// out software bridges (such as br0) so a winning bridge never silently falls
+// back to a higher-metric backup NIC. Pure VPN/tunnel overlays (tailscale*,
+// wg*, tun*, tap*, utun*) are skipped only to inspect the underlying physical
+// uplink when no non-tunnel default route exists.
+func selectFamilyActiveUplinks(routes []routeEntry, env LinuxEnv) []string {
 	if len(routes) == 0 {
 		return nil
 	}
-	var physicalDefaults []routeEntry
+	var nonTunnelDefaults []routeEntry
 	hasTunnelDefault := false
 	for _, rt := range routes {
-		if !rt.isDefault {
+		if !rt.isDefault || rt.iface == "" || rt.iface == "lo" {
 			continue
 		}
-		if isActivePhysicalInterface(rt.iface, env) {
-			physicalDefaults = append(physicalDefaults, rt)
-		} else if isTunnelDefaultInterface(rt.iface) {
+		if isTunnelDefaultInterface(rt.iface) {
 			hasTunnelDefault = true
+			continue
 		}
+		if !isSysfsInterfaceActive(rt.iface, env) {
+			continue
+		}
+		nonTunnelDefaults = append(nonTunnelDefaults, rt)
 	}
-	if chosen := lowestMetricIfaces(physicalDefaults); len(chosen) > 0 {
+	if chosen := lowestMetricIfaces(nonTunnelDefaults); len(chosen) > 0 {
 		return chosen
 	}
 
@@ -306,6 +318,13 @@ func selectFamilyActivePhysicalUplinks(routes []routeEntry, env LinuxEnv) []stri
 	}
 
 	return nil
+}
+
+func isSysfsInterfaceActive(iface string, env LinuxEnv) bool {
+	base := "/sys/class/net/" + iface
+	oper := readTrimmed(env.ReadFile, base+"/operstate")
+	carrier := readTrimmed(env.ReadFile, base+"/carrier")
+	return isInterfaceActive(oper, carrier)
 }
 
 func lowestMetricIfaces(entries []routeEntry) []string {
@@ -329,30 +348,34 @@ func lowestMetricIfaces(entries []routeEntry) []string {
 	return out
 }
 
-func evaluateFamilyUplinks(ifaces []string, nmByDevice map[string]string, env LinuxEnv) string {
+func evaluateFamilyUplinks(ifaces []string, nmByDevice map[string]string, env LinuxEnv) (bool, string) {
 	if len(ifaces) == 0 {
-		return Unknown
+		return false, Unknown
 	}
-	hasUnconstrained := false
+	hasUnknown := false
 	for _, iface := range ifaces {
 		var cost string
-		if nmByDevice != nil {
-			cost = nmByDevice[iface]
-		}
-		if cost == "" {
-			cost = classifyLinuxInterface(iface, env)
+		if isActivePhysicalInterface(iface, env) {
+			if nmByDevice != nil {
+				cost = nmByDevice[iface]
+			}
+			if cost == "" {
+				cost = classifyLinuxInterface(iface, env)
+			}
+		} else {
+			cost = Unknown
 		}
 		if cost == Constrained {
-			return Constrained
+			return true, Constrained
 		}
-		if cost == Unconstrained {
-			hasUnconstrained = true
+		if cost != Unconstrained {
+			hasUnknown = true
 		}
 	}
-	if hasUnconstrained {
-		return Unconstrained
+	if hasUnknown {
+		return true, Unknown
 	}
-	return Unknown
+	return true, Unconstrained
 }
 
 // isActivePhysicalInterface reports whether iface is an active, physical (non-bridge,

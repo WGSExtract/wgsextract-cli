@@ -293,22 +293,22 @@ _OPAQUE_FOLDER_SETTING_KEYS: frozenset[str] = frozenset(
 
 
 def _normalize_folder_key(target: Path) -> str:
-    expanded = target.expanduser()
     try:
+        expanded = target.expanduser()
         if expanded.exists():
             return os.path.normcase(str(expanded.resolve()))
-    except OSError:
-        pass
-    return os.path.normcase(os.path.normpath(os.path.abspath(str(expanded))))
+        return os.path.normcase(os.path.normpath(os.path.abspath(str(expanded))))
+    except (RuntimeError, OSError):
+        return f"unresolved:{os.path.normcase(os.path.normpath(str(target)))}"
 
 
 def _folder_free_space(target: Path) -> str:
-    probe = target.expanduser()
-    while not probe.exists() and probe != probe.parent:
-        probe = probe.parent
     try:
+        probe = target.expanduser()
+        while not probe.exists() and probe != probe.parent:
+            probe = probe.parent
         return f"{_gib(shutil.disk_usage(probe).free)} free"
-    except OSError:
+    except (RuntimeError, OSError):
         return "free space unavailable"
 
 
@@ -320,7 +320,7 @@ def _configured_folder_lines() -> list[str]:
     for key in _FOLDER_SETTING_KEYS:
         val = settings.get(key)
         if isinstance(val, str) and val.strip():
-            raw_entries.append((key, Path(val.strip()).expanduser()))
+            raw_entries.append((key, Path(val.strip())))
 
     storage_tbl = settings.get("storage")
     working_copy_dir: object = None
@@ -329,9 +329,7 @@ def _configured_folder_lines() -> list[str]:
     if not (isinstance(working_copy_dir, str) and working_copy_dir.strip()):
         working_copy_dir = settings.get("working_copy_dir")
     if isinstance(working_copy_dir, str) and working_copy_dir.strip():
-        raw_entries.append(
-            ("storage.working_copy_dir", Path(working_copy_dir.strip()).expanduser())
-        )
+        raw_entries.append(("storage.working_copy_dir", Path(working_copy_dir.strip())))
 
     allowed = settings.get("server_allowed_paths")
     allowed_items: Sequence[object]
@@ -343,9 +341,7 @@ def _configured_folder_lines() -> list[str]:
         allowed_items = ()
     for item in allowed_items:
         if isinstance(item, str) and item.strip():
-            raw_entries.append(
-                ("server_allowed_paths", Path(item.strip()).expanduser())
-            )
+            raw_entries.append(("server_allowed_paths", Path(item.strip())))
 
     by_key: dict[str, tuple[list[str], Path]] = {}
     ordered_keys: list[str] = []

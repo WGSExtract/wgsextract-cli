@@ -283,26 +283,59 @@ func TestDetectLinuxCellularAndUSBTether(t *testing.T) {
 
 func TestDetectLinuxBridgeNotMistakenForWiredEthernet(t *testing.T) {
 	t.Parallel()
-	route := "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n" +
-		"br0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\n"
-	env := makeFakeEnv(
-		"",
-		errors.New("nmcli unavailable"),
-		map[string]string{
-			"/proc/net/route":              route,
-			"/sys/class/net/br0/type":      "1\n",
-			"/sys/class/net/br0/operstate": "up\n",
-			"/sys/class/net/br0/carrier":   "1\n",
-			"/sys/class/net/br0/uevent":    "INTERFACE=br0\n",
-		},
-		map[string]bool{
-			"/sys/class/net/br0/bridge": true,
-		},
-		nil,
-	)
-	if got := DetectLinux(context.Background(), env); got != Unknown {
-		t.Fatalf("software bridge br0 = %q, want %q", got, Unknown)
-	}
+	t.Run("bridge alone returns unknown", func(t *testing.T) {
+		t.Parallel()
+		route := "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n" +
+			"br0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\n"
+		env := makeFakeEnv(
+			"",
+			errors.New("nmcli unavailable"),
+			map[string]string{
+				"/proc/net/route":              route,
+				"/sys/class/net/br0/type":      "1\n",
+				"/sys/class/net/br0/operstate": "up\n",
+				"/sys/class/net/br0/carrier":   "1\n",
+				"/sys/class/net/br0/uevent":    "INTERFACE=br0\n",
+			},
+			map[string]bool{
+				"/sys/class/net/br0/bridge": true,
+			},
+			nil,
+		)
+		if got := DetectLinux(context.Background(), env); got != Unknown {
+			t.Fatalf("software bridge br0 = %q, want %q", got, Unknown)
+		}
+	})
+
+	t.Run("br0 metric 100 does not fall back to backup ethernet metric 700", func(t *testing.T) {
+		t.Parallel()
+		route := "" +
+			"Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n" +
+			"eth0\t00000000\t0101A8C0\t0003\t0\t0\t700\t00000000\t0\t0\t0\n" +
+			"br0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\n"
+		env := makeFakeEnv(
+			"",
+			errors.New("nmcli unavailable"),
+			map[string]string{
+				"/proc/net/route":               route,
+				"/sys/class/net/br0/type":       "1\n",
+				"/sys/class/net/br0/operstate":  "up\n",
+				"/sys/class/net/br0/carrier":    "1\n",
+				"/sys/class/net/br0/uevent":     "DEVTYPE=bridge\nINTERFACE=br0\n",
+				"/sys/class/net/eth0/type":      "1\n",
+				"/sys/class/net/eth0/operstate": "up\n",
+				"/sys/class/net/eth0/carrier":   "1\n",
+			},
+			map[string]bool{
+				"/sys/class/net/br0/bridge":  true,
+				"/sys/class/net/eth0/device": true,
+			},
+			nil,
+		)
+		if got := DetectLinux(context.Background(), env); got != Unknown {
+			t.Fatalf("br0(100) + backup eth0(700) = %q, want %q", got, Unknown)
+		}
+	})
 }
 
 func TestDetectLinuxTailscaleAlongsideWiredEthernet(t *testing.T) {
@@ -392,6 +425,64 @@ func TestDetectLinuxDualStackIndependentIPv4AndIPv6Selection(t *testing.T) {
 		)
 		if got := DetectLinux(context.Background(), env); got != Constrained {
 			t.Fatalf("IPv4 ethernet(100) + IPv6 wwan0(600) = %q, want %q", got, Constrained)
+		}
+	})
+
+	t.Run("IPv4 ethernet plus active IPv6 unknown-type interface returns unknown", func(t *testing.T) {
+		t.Parallel()
+		v4Route := "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n" +
+			"eth0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\n"
+		v6Route := "00000000000000000000000000000000 00 00000000000000000000000000000000 00 fe800000000000000000000000000001 00000064 00000001 00000000 00050003 mystery0\n"
+		env := makeFakeEnv(
+			"",
+			errors.New("nmcli unavailable"),
+			map[string]string{
+				"/proc/net/route":                   v4Route,
+				"/proc/net/ipv6_route":              v6Route,
+				"/sys/class/net/eth0/type":          "1\n",
+				"/sys/class/net/eth0/operstate":     "up\n",
+				"/sys/class/net/eth0/carrier":       "1\n",
+				"/sys/class/net/mystery0/type":      "65534\n",
+				"/sys/class/net/mystery0/operstate": "up\n",
+				"/sys/class/net/mystery0/carrier":   "1\n",
+			},
+			map[string]bool{
+				"/sys/class/net/eth0/device":     true,
+				"/sys/class/net/mystery0/device": true,
+			},
+			nil,
+		)
+		if got := DetectLinux(context.Background(), env); got != Unknown {
+			t.Fatalf("IPv4 ethernet + active IPv6 unknown-type = %q, want %q", got, Unknown)
+		}
+	})
+
+	t.Run("equal-metric ethernet and unknown-type uplink returns unknown", func(t *testing.T) {
+		t.Parallel()
+		v4Route := "" +
+			"Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n" +
+			"eth0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\n" +
+			"mystery0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\n"
+		env := makeFakeEnv(
+			"",
+			errors.New("nmcli unavailable"),
+			map[string]string{
+				"/proc/net/route":                   v4Route,
+				"/sys/class/net/eth0/type":          "1\n",
+				"/sys/class/net/eth0/operstate":     "up\n",
+				"/sys/class/net/eth0/carrier":       "1\n",
+				"/sys/class/net/mystery0/type":      "65534\n",
+				"/sys/class/net/mystery0/operstate": "up\n",
+				"/sys/class/net/mystery0/carrier":   "1\n",
+			},
+			map[string]bool{
+				"/sys/class/net/eth0/device":     true,
+				"/sys/class/net/mystery0/device": true,
+			},
+			nil,
+		)
+		if got := DetectLinux(context.Background(), env); got != Unknown {
+			t.Fatalf("equal-metric eth0 + mystery0 = %q, want %q", got, Unknown)
 		}
 	})
 }

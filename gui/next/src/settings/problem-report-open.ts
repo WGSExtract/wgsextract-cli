@@ -33,10 +33,11 @@ export function validatedProblemReportDraftUrl(raw: unknown): string | undefined
   return undefined;
 }
 
-export function openProblemReportDraftInBrowserTab(url: string): void {
+export function openProblemReportDraftInBrowserTab(url: string): boolean {
   // Genuine noopener,noreferrer navigation; per the HTML spec window.open returns
-  // null even on success when noopener is specified, so null is not an error.
-  window.open(url, "_blank", "noopener,noreferrer");
+  // null even on success when noopener is specified, so return whether a Window
+  // handle was confirmed so callers can display neutral fallback copy when null.
+  return window.open(url, "_blank", "noopener,noreferrer") !== null;
 }
 
 const NETWORK_BLOCKED_CODES = new Set(["network_disallowed", "network_off", "network_forbidden"]);

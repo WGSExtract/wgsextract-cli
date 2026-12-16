@@ -74,7 +74,7 @@ test("openProblemReportDraftInBrowserTab uses genuine noopener,noreferrer and ac
 
   const draftUrl =
     "https://github.com/WGSExtract/wgsextract-cli/issues/new?template=bug_report.yml&title=Bug&diagnostics=ok";
-  openProblemReportDraftInBrowserTab(draftUrl);
+  assert.equal(openProblemReportDraftInBrowserTab(draftUrl), false);
   assert.deepEqual(calls, [[draftUrl, "_blank", "noopener,noreferrer"]]);
 });
 

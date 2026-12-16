@@ -1514,6 +1514,83 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
           .count(),
         0
       );
+
+      // Non-local desktop bridge (!localDesktop && !remote): returnUrl=true opens via
+      // window.open(..., "noopener,noreferrer"); when window.open returns null, show
+      // neutral copy and keep the validated direct recovery link visible.
+      const bridgeOrigin = "http://desktop-bridge.test";
+      const bridgeDraftUrl =
+        "https://github.com/WGSExtract/wgsextract-cli/issues/new?template=bug_report.yml&title=Bridge&diagnostics=ok";
+      const bridgeRequests = [];
+      const bridgePage = await openPage(t, { viewport: { width: 1280, height: 800 }, locale: "en-US" });
+      await bridgePage.addInitScript(() => {
+        globalThis.__GFC_API_TOKEN__ = "test-shell";
+        globalThis.__openedTabs = [];
+        globalThis.open = (targetUrl, target, features) => {
+          globalThis.__openedTabs.push([targetUrl, target, features]);
+          return null;
+        };
+      });
+      await bridgePage.route(`${bridgeOrigin}/**`, async (route) => {
+        const reqUrl = route.request().url();
+        if (reqUrl.endsWith("/v1/library?include_unlisted=1")) {
+          return route.fulfill({ json: { people: [], unassigned: [] } });
+        }
+        if (reqUrl.includes("/api/next/jobs")) {
+          return route.fulfill({ json: { jobs: [] } });
+        }
+        if (reqUrl.endsWith("/api/next/settings")) {
+          return route.fulfill({
+            json: {
+              ui: "next",
+              remote: false,
+              workspace: "/fixtures/wgs-extract",
+              bundleWorkspace: "/fixtures/app",
+              path: "/fixtures/wgs-extract/config.toml",
+              target: "/fixtures/wgs-extract/config.toml",
+              values: { output_directory: "", temp_directory: "", keep_awake: false },
+              network: { mode: "full", consent: "accepted", detectedCost: "unconstrained", allowUpdateChecks: false },
+            },
+          });
+        }
+        if (reqUrl.endsWith("/api/next/problem-report/preview")) {
+          return route.fulfill({
+            json: {
+              id: "bridge-draft-1",
+              title: "Bridge",
+              description: null,
+              diagnostics: "### Environment\n\n- wgsextract: 0.16.1",
+              shortened: false,
+            },
+          });
+        }
+        if (reqUrl.endsWith("/api/next/problem-report/open")) {
+          bridgeRequests.push(route.request().postDataJSON());
+          return route.fulfill({ json: { ok: true, url: bridgeDraftUrl } });
+        }
+        const upstream = reqUrl.replace(bridgeOrigin, url);
+        const resp = await route.fetch({ url: upstream });
+        return route.fulfill({ response: resp });
+      });
+
+      await bridgePage.goto(`${bridgeOrigin}/next/settings#report-issue`, { waitUntil: "domcontentloaded" });
+      const bridgeDisclosure = bridgePage.locator("details#report-issue");
+      await bridgeDisclosure.waitFor();
+      await bridgeDisclosure.getByRole("button", { name: "Preview report" }).click();
+      await bridgeDisclosure.getByRole("button", { name: "Open a prefilled GitHub issue" }).click();
+      await bridgeDisclosure.getByRole("button", { name: "Open draft on GitHub" }).click();
+
+      const status = bridgeDisclosure.getByRole("status");
+      await status.getByText("If the draft didn’t open in a new tab, open it here.", { exact: false }).waitFor();
+      assert.deepEqual(bridgeRequests, [{ id: "bridge-draft-1", confirmed: true, returnUrl: true }]);
+      assert.deepEqual(await bridgePage.evaluate(() => globalThis.__openedTabs), [
+        [bridgeDraftUrl, "_blank", "noopener,noreferrer"],
+      ]);
+      assert.equal(await status.getByText("The draft opened in your browser.", { exact: false }).count(), 0);
+      const recoveryLink = status.getByRole("link", { name: "Open draft on GitHub" });
+      assert.equal(await recoveryLink.isVisible(), true);
+      assert.equal(await recoveryLink.getAttribute("href"), bridgeDraftUrl);
+      assert.equal(await recoveryLink.getAttribute("rel"), "noopener noreferrer");
     }
   );
 });

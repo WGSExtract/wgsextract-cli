@@ -38,6 +38,7 @@
   let opening = $state(false);
   let opened = $state(false);
   let openedDraftUrl = $state<string>();
+  let openedUnconfirmed = $state(false);
   let openFailure = $state<ProblemReportOpenFailure>();
   let detailsEl: HTMLDetailsElement | undefined = $state();
   let summaryEl: HTMLElement | undefined = $state();
@@ -71,7 +72,7 @@
 
   function clear() {
     draft = undefined;
-    consent = opened = previewError = false;
+    consent = opened = openedUnconfirmed = previewError = false;
     openedDraftUrl = undefined;
     openFailure = undefined;
     copy = undefined;
@@ -140,6 +141,7 @@
     opening = true;
     openFailure = undefined;
     openedDraftUrl = undefined;
+    openedUnconfirmed = false;
     const openInBrowserTab = shouldOpenDraftInBrowserTab({ localDesktop: localDesktop(), remote: remote() });
     try {
       const result = await desktop<{ ok?: boolean; url?: string }>(
@@ -159,8 +161,9 @@
           openFailure = { kind: "unknown", fallbackUrl: PROBLEM_REPORT_NEW_ISSUE_URL };
           return;
         }
-        openProblemReportDraftInBrowserTab(targetUrl);
+        const confirmed = openProblemReportDraftInBrowserTab(targetUrl);
         openedDraftUrl = targetUrl;
+        openedUnconfirmed = !confirmed;
       }
       consent = false;
       opened = true;
@@ -262,7 +265,7 @@
         {/if}
         {#if opened}
           <p role="status">
-            {labels.reportOpened}
+            {openedUnconfirmed ? t.reportOpenNewTabFallback : labels.reportOpened}
             {#if openedDraftUrl}
               <a class="v2-link" href={openedDraftUrl} target="_blank" rel="noopener noreferrer">
                 {t.reportOpenDraftLink}

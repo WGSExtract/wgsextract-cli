@@ -862,3 +862,26 @@ def test_configured_folders_from_real_config_never_leak_package_root_suffixes(
         "nas_vep",
     ):
         assert secret not in combined, f"private directory suffix leaked: {secret}"
+
+
+def test_unresolved_tilde_user_folder_emits_opaque_placeholder_without_crashing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from wgsextract_cli.core import config
+    from wgsextract_cli.core.issue_report import environment as env_mod
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        config,
+        "settings",
+        {"reference_library": "~nonexistentuser/refs"},
+    )
+    monkeypatch.setattr(issue_report, "environment_lines", env_mod.environment_lines)
+
+    report = issue_report.build_report(run=None, probe_tools=lambda used: {})
+    assert (
+        "Folder 2 (reference_library): <path>/folder-2 — free space unavailable"
+        in report.diagnostics
+    )
+    assert "nonexistentuser" not in report.diagnostics
+    assert "nonexistentuser" not in report.url
