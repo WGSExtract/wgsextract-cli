@@ -271,15 +271,18 @@
 {/if}
 {#if files.length}
   <p class="disk-note library-file-help">
-    <TermLink mode="tooltip" term="bam" /><span aria-hidden="true"> · </span><TermLink
+    <TermLink mode="tooltip" term="bam" /><span class="term-sep" aria-hidden="true">·</span><TermLink
       mode="tooltip"
       term="cram"
-    /><span aria-hidden="true"> · </span><TermLink mode="tooltip" term="fastq" /><span aria-hidden="true">
+    /><span class="term-sep" aria-hidden="true">·</span><TermLink mode="tooltip" term="fastq" /><span
+      class="term-sep"
+      aria-hidden="true"
+    >
       ·
-    </span><TermLink mode="tooltip" term="vcf" /><span aria-hidden="true"> · </span><TermLink
+    </span><TermLink mode="tooltip" term="vcf" /><span class="term-sep" aria-hidden="true">·</span><TermLink
       mode="tooltip"
       term="kit"
-    /><span aria-hidden="true"> · </span><a href="/next/learn/files">
+    /><span class="term-sep" aria-hidden="true">·</span><a href="/next/learn/files">
       {message("next.learn.lesson.files.title")}
     </a>
   </p>

@@ -202,11 +202,15 @@
       <div class="file-facts-row">
         <div class="file-badges">
           <span class="tag">
-            {#if file.tag === "CRAM"}<TermLink term="cram" />{:else}{file.tag === "RAW"
-                ? "MICROARRAY"
-                : file.tag === "unknown"
-                  ? text.unknown
-                  : file.tag}{/if}
+            {#if file.tag === "CRAM"}<TermLink term="cram" />{:else if file.tag === "BAM"}<TermLink
+                term="bam"
+              />{:else if file.tag === "FASTQ"}<TermLink term="fastq" />{:else if file.tag === "VCF"}<TermLink
+                term="vcf"
+              />{:else if file.tag === "gVCF"}<TermLink term="gvcf" />{:else if file.tag === "BCF"}<TermLink
+                term="bcf"
+              />{:else if file.tag === "RAW"}<TermLink term="chip">MICROARRAY</TermLink>{:else}{file.tag === "unknown"
+                ? text.unknown
+                : file.tag}{/if}
           </span>
           <FileOriginBadges {file} primary={group.files.every((item) => item.primary)} />
         </div>

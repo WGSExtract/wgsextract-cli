@@ -142,19 +142,6 @@
     </li>
   {/each}
 </ul>
-{#if mixed}
-  <p class="source-lesson">
-    <TermLink
-      mode="tooltip"
-      term="chip"
-      definition={message("next.ui.routes.personSources.a-kit-checks-a-fixed-set")}
-    /><span aria-hidden="true"> · </span><TermLink mode="tooltip" term="genome" /><span aria-hidden="true"> · </span><a
-      href={learnHref("sequencing", "sample")}
-    >
-      {message("next.ui.routes.personSources.microarrays-versus-sequencing")}
-    </a>
-  </p>
-{/if}
 {#if callsOnly}
   <aside class="notice calls-note">
     <Info size={18} aria-hidden="true" />
@@ -162,8 +149,11 @@
       <strong>{text.callsSource}</strong>
       <p>{message("next.ui.routes.personSources.a-missing-site-isn-t-the")}</p>
       <p class="source-lesson">
-        <TermLink mode="tooltip" term="vcf" /> ·
-        <a href={learnHref("variants", "missing")}>{text.variantSourceHelp}</a>
+        <TermLink mode="tooltip" term="vcf" /><span class="term-sep" aria-hidden="true">·</span><a
+          href={learnHref("variants", "missing")}
+        >
+          {text.variantSourceHelp}
+        </a>
       </p>
     </div>
   </aside>
@@ -236,15 +226,7 @@
     font-size: var(--fs-sm);
   }
   .calls-note .source-lesson {
-    border: 0;
-    padding: 0;
     margin-block-start: var(--sp-2);
-  }
-  .source-lesson {
-    border-block-start: 1px solid var(--c-border);
-    margin: var(--sp-2) 0 0;
-    padding-block-start: var(--sp-2);
     color: var(--c-text-2);
-    font-size: var(--fs-sm);
   }
 </style>

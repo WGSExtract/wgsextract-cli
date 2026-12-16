@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { launchBrowser } from "./browser.mjs";
+import { launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 async function withPage(browser, options, fn) {
@@ -266,6 +266,73 @@ test(
       const opened = await page.evaluate(() => globalThis.__openedExternalUrls);
       assert.deepEqual(opened, ["https://h600.org/wiki/Waves"]);
       assert.equal(await page.getByText("Couldn’t open this page in your browser.").count(), 0);
+    });
+
+    // Flow F: Person page removes the stray mixed-files .source-lesson footer and places
+    // glossary hover tooltips directly on file-type pills (CRAM, BAM, FASTQ, VCF, MICROARRAY).
+    await withPage(browser, { viewport: { width: 1280, height: 900 }, colorScheme: "dark" }, async (page) => {
+      const personId = "a".repeat(32);
+      await page.addInitScript(() => {
+        globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+      });
+      await page.route("**/v1/library?include_unlisted=1", (route) =>
+        route.fulfill({
+          json: {
+            people: [
+              {
+                id: personId,
+                name: "Mahyar",
+                files: [
+                  {
+                    id: "1".repeat(64),
+                    name: "sample.cram",
+                    location: "/fixture/sample.cram",
+                    kind: "CRAM",
+                    size_bytes: 20_000_000_000,
+                    status: "ready",
+                    build: "GRCh38",
+                  },
+                  {
+                    id: "2".repeat(64),
+                    name: "kit_23andme.txt",
+                    location: "/fixture/kit_23andme.txt",
+                    kind: "RAW",
+                    size_bytes: 16_000_000,
+                    status: "ready",
+                    build: "GRCh37",
+                  },
+                  {
+                    id: "3".repeat(64),
+                    name: "calls.vcf.gz",
+                    location: "/fixture/calls.vcf.gz",
+                    kind: "VCF",
+                    size_bytes: 500_000_000,
+                    status: "ready",
+                    build: "GRCh38",
+                  },
+                ],
+              },
+            ],
+            unassigned: [],
+          },
+        })
+      );
+      await page.route("**/api/next/jobs?detail=1*", (route) => route.fulfill({ json: { jobs: [] } }));
+      await page.goto(`${url}/next/people/mahyar-${slugFor(personId)}`);
+      await page.getByRole("heading", { name: "Mahyar", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
+      assert.equal(await page.locator("p.source-lesson").count(), 0, "No stray mixed-files footer strip under Files");
+
+      const microarrayTag = page.getByRole("link", { name: "MICROARRAY", exact: true });
+      await microarrayTag.hover();
+      const chipTooltip = page.getByRole("tooltip");
+      await chipTooltip.waitFor();
+      assert.ok((await chipTooltip.innerText()).trim().length > 10, "MICROARRAY tag shows glossary tooltip");
+      await page.keyboard.press("Escape");
+      await chipTooltip.waitFor({ state: "hidden" });
+
+      const vcfTag = page.getByRole("link", { name: "VCF", exact: true });
+      await vcfTag.hover();
+      await page.getByRole("tooltip").waitFor();
     });
   }
 );
