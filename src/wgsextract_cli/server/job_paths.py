@@ -602,7 +602,11 @@ def write_folders(
         value = params.get(item.name)
         if not isinstance(value, str) or not value:
             continue
-        if item.spec.may_name_file and os.path.dirname(value):
+        if (
+            item.spec.may_name_file
+            and not effective_path_kind(op.name, item, params)
+            and os.path.dirname(value)
+        ):
             folders.add(folder_key(os.path.dirname(value)))
         elif (
             item.name in INPUT_NAMES

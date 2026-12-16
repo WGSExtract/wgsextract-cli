@@ -15,7 +15,15 @@ import {
   type PresentedField,
   type RegionMode,
 } from "./recipes.ts";
-import { collectParams, fieldType, incompatibleInputs, type Draft, type Field, type Params } from "./schema.ts";
+import {
+  collectParams,
+  effectiveToolSchema,
+  fieldType,
+  incompatibleInputs,
+  type Draft,
+  type Field,
+  type Params,
+} from "./schema.ts";
 import { yfullOutputPreview } from "./yfull-recipe.ts";
 
 export interface DraftUpdateContext {
@@ -214,14 +222,15 @@ export function activeToolDrafts(ctx: ActiveDraftContext): Record<string, Draft>
 
 export function prepareToolCheck(ctx: ToolValidationContext): ToolValidation {
   const values = activeToolDrafts(ctx);
-  const validated = collectParams(ctx.details.params, values, ctx.op);
-  forceOffline(ctx.op, ctx.details.params, validated.params);
+  const effectiveSchema = effectiveToolSchema(ctx.op, ctx.details.params, values);
+  const validated = collectParams(effectiveSchema, values, ctx.op);
+  forceOffline(ctx.op, effectiveSchema, validated.params);
   normalizeRecipeParams(ctx.op, validated.params);
   if (ctx.requirePair) validated.params.require_pair = true;
   const problems = {
     ...validated.errors,
-    ...nonLocalFields(ctx.details.params, validated.params),
-    ...recipeErrors(ctx.op, ctx.slug, ctx.details.params, values, {
+    ...nonLocalFields(effectiveSchema, validated.params),
+    ...recipeErrors(ctx.op, ctx.slug, effectiveSchema, values, {
       aadr2mInstalled: ctx.aadr2mInstalled,
       checkFailed: ctx.aadrCheckFailed,
     }),

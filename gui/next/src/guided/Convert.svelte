@@ -346,22 +346,24 @@
         </label>
         <small id={`${fieldId}-percent-hint`}>{message("next.ui.guided.convert.enter-to-the-number-of-reads")}</small>
       {/if}
-      <label>
-        {message("next.ui.guided.convert.reference")}
-        <input
-          type="text"
-          value={reference}
-          placeholder={message("next.ui.guided.convert.use-the-server-s-reference")}
-          spellcheck="false"
-          aria-invalid={Boolean(reference && !validPath(reference))}
-          oninput={(event) => {
-            referenceOverride = { input, path: event.currentTarget.value };
-          }}
-        />
-      </label>
-      <p class="guided-note">
-        {message("next.ui.guided.convert.an-absolute-path-to-the-exact")}
-      </p>
+      {#if !(optionChoice.id === "ubam" && fastq)}
+        <label>
+          {message("next.ui.guided.convert.reference")}
+          <input
+            type="text"
+            value={reference}
+            placeholder={message("next.ui.guided.convert.use-the-server-s-reference")}
+            spellcheck="false"
+            aria-invalid={Boolean(reference && !validPath(reference))}
+            oninput={(event) => {
+              referenceOverride = { input, path: event.currentTarget.value };
+            }}
+          />
+        </label>
+        <p class="guided-note">
+          {message("next.ui.guided.convert.an-absolute-path-to-the-exact")}
+        </p>
+      {/if}
       {#if optionChoice.id === "cram"}
         <div class="guided-segment">
           <span>{message("next.ui.guided.convert.cram-version")}</span>

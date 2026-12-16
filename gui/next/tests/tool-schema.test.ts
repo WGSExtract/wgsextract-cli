@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { collectParams, groupedFields, pathPicker, type InputSchema } from "../src/tools/schema.ts";
+import {
+  collectParams,
+  effectiveToolSchema,
+  groupedFields,
+  pathField,
+  pathPicker,
+  type InputSchema,
+} from "../src/tools/schema.ts";
 import {
   compatibleFile,
   fileInferenceKey,
@@ -942,4 +949,41 @@ test("#2181: reads/convert clears r1/r2 when switching between uBAM input and FA
   const ubamRows = resolveRows(schema, recipeFor("reads/convert", "convert-format", "ubam"), "reads/convert");
   assert.equal(ubamRows.find(({ name }) => name === "r1")?.label, "Read 1");
   assert.equal(ubamRows.find(({ name }) => name === "r2")?.label, "Read 2");
+
+  // Live schema shape: r1/r2 lack static format:"path", so effectiveToolSchema promotes them
+  // to input file pickers & Library FASTQ choices ONLY when to === "ubam", keeping FASTQ mode plain text.
+  const ubamSchema = effectiveToolSchema("reads/convert", schema, { to: "ubam" });
+  const ubamEffectiveRows = resolveRows(
+    ubamSchema,
+    recipeFor("reads/convert", "convert-format", "ubam"),
+    "reads/convert"
+  );
+  const ubamR1 = ubamEffectiveRows.find(({ name }) => name === "r1");
+  const ubamR2 = ubamEffectiveRows.find(({ name }) => name === "r2");
+  assert.ok(ubamR1 && ubamR2);
+  assert.equal(pathField(ubamR1), true);
+  assert.equal(pathField(ubamR2), true);
+  assert.equal(pathPicker("reads/convert", ubamR1).mode, "file");
+  assert.equal(pathPicker("reads/convert", ubamR2).mode, "file");
+  assert.deepEqual(
+    primaryInputs("reads/convert", ubamSchema).map(({ name }) => name),
+    ["input", "r1"]
+  );
+  assert.deepEqual(sourceFormats("reads/convert", "r1"), ["FASTQ"]);
+
+  const fastqSchema = effectiveToolSchema("reads/convert", schema, { to: "fastq" });
+  const fastqEffectiveRows = resolveRows(
+    fastqSchema,
+    recipeFor("reads/convert", "convert-format", "fastq"),
+    "reads/convert"
+  );
+  const fastqR1 = fastqEffectiveRows.find(({ name }) => name === "r1");
+  const fastqR2 = fastqEffectiveRows.find(({ name }) => name === "r2");
+  assert.ok(fastqR1 && fastqR2);
+  assert.equal(pathField(fastqR1), false);
+  assert.equal(pathField(fastqR2), false);
+  assert.deepEqual(
+    primaryInputs("reads/convert", fastqSchema).map(({ name }) => name),
+    ["input"]
+  );
 });

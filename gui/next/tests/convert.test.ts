@@ -61,8 +61,9 @@ test("guided Convert sends the single From path as read 1 for FASTQ-to-uBAM", ()
     conversionChoices(input).map(({ id }) => id),
     ["ubam"]
   );
-  const request = convertRequest({ input, choice: "ubam" });
+  const request = convertRequest({ input, choice: "ubam", reference: "not-a-path" });
   assert.ok(request);
+  assert.equal(request.ref, undefined);
   const plan = conversionJobParams(op, { ...request, r2: "/samples/reads_R2.fq.gz" }, "one");
   assert.equal(plan.input, undefined);
   assert.equal(plan.to, "ubam");

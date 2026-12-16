@@ -36,7 +36,7 @@
   import { libraryChoices, offlineRefHref, primaryInputs, repairDraft, sourceFormats, sourcePath } from "./context.ts";
   import { estimateSummary } from "./estimates.ts";
   import type { GenomeFile, Library, Person } from "../library.ts";
-  import { fieldType, type Draft, type Params } from "./schema.ts";
+  import { effectiveToolSchema, fieldType, type Draft, type Params } from "./schema.ts";
   import {
     initialRecipeDrafts,
     readExtractPreset,
@@ -183,9 +183,10 @@
       operation?.params.properties.dry_run &&
       fieldType(operation.params.properties.dry_run) === "boolean"
   );
+  const effectiveParams = $derived(operation ? effectiveToolSchema(op, operation.params, drafts) : undefined);
   const rows = $derived(
-    operation
-      ? resolveRows(operation.params, recipe, op).filter(
+    effectiveParams
+      ? resolveRows(effectiveParams, recipe, op).filter(
           ({ name }) => !hiddenFields.has(name) && (name !== "dry_run" || !dryRunAvailable)
         )
       : []
@@ -194,8 +195,8 @@
   const busy = $derived(phase !== "idle" || Boolean(pending) || pendingDownloads > 0);
   const inputsLocked = $derived(busy || Boolean(job));
   const primary = $derived(
-    operation
-      ? primaryInputs(op, operation.params).filter(
+    effectiveParams
+      ? primaryInputs(op, effectiveParams).filter(
           ({ name }) => !hiddenFields.has(name) && (op !== "vcf/trio" || name === "proband")
         )
       : []
@@ -392,7 +393,9 @@
 
   $effect(() => {
     if (!taskNav || !operation) return;
-    const formats = primaryInputs(op, operation.params).flatMap((field) => sourceFormats(op, field.name));
+    const formats = primaryInputs(op, effectiveParams ?? operation.params).flatMap((field) =>
+      sourceFormats(op, field.name)
+    );
     taskNav.setPrimaryFormats(formats);
     return () => taskNav.setPrimaryFormats(undefined);
   });

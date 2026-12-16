@@ -300,3 +300,43 @@ def test_cram_to_ubam_local_reference_searches_beside_input_cram(
         operation="reads/convert",
     )
     assert base_args_probe.fasta is None
+
+
+def test_write_folders_excludes_ubam_fastq_inputs_but_includes_fastq_output_dirs(
+    tmp_path: Path,
+) -> None:
+    op = operation_specs.find_spec("reads/convert")
+    ro_fastqs = tmp_path / "readonly_fastqs"
+    out_dir = tmp_path / "writable_out"
+    custom_out = tmp_path / "custom_fastq_out"
+    ro_fastqs.mkdir()
+    out_dir.mkdir()
+    custom_out.mkdir()
+
+    ubam_folders = job_paths.write_folders(
+        op,
+        {
+            "to": "ubam",
+            "r1": str(ro_fastqs / "reads_R1.fastq.gz"),
+            "r2": str(ro_fastqs / "reads_R2.fastq.gz"),
+            "outdir": str(out_dir),
+        },
+        None,
+    )
+    assert ubam_folders == {job_paths.folder_key(str(out_dir))}
+    assert job_paths.folder_key(str(ro_fastqs)) not in ubam_folders
+
+    fastq_folders = job_paths.write_folders(
+        op,
+        {
+            "to": "fastq",
+            "input": str(ro_fastqs / "sample.bam"),
+            "r1": str(custom_out / "mate1.fq.gz"),
+            "r2": "mate2.fq.gz",
+            "outdir": str(out_dir),
+        },
+        None,
+    )
+    assert job_paths.folder_key(str(out_dir)) in fastq_folders
+    assert job_paths.folder_key(str(custom_out)) in fastq_folders
+    assert job_paths.folder_key(str(ro_fastqs)) not in fastq_folders

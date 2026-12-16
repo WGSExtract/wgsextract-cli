@@ -125,10 +125,11 @@ export function convertRequest(options: {
   const target =
     typeof options.choice === "string" ? conversions.find((item) => item.id === options.choice) : options.choice;
   if (!target || !validPath(input) || !conversionChoices(input).some((choice) => choice.id === target.id)) return;
-  if ([reference, outdir].some((value) => value && !validPath(value))) return;
+  const usesReference = !(target.id === "ubam" && acceptsFastq(input));
+  if ([usesReference ? reference : undefined, outdir].some((value) => value && !validPath(value))) return;
   const params: ConversionParameters = { input, network: "off" };
   if (target.to) params.to = target.to;
-  if (reference && !(target.id === "ubam" && acceptsFastq(input))) params.ref = reference;
+  if (usesReference && reference) params.ref = reference;
   if (outdir) params.outdir = outdir;
   if (target.id === "cram" && version) {
     if (!["2.1", "3.0", "3.1"].includes(version)) return;

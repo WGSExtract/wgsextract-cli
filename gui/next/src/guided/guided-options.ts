@@ -1,6 +1,6 @@
 import { nonLocalFields } from "../tools/offline-preflight.ts";
 import { recipeFor, resolveRows } from "../tools/recipes.ts";
-import { collectParams, type Draft, type InputSchema } from "../tools/schema.ts";
+import { collectParams, effectiveToolSchema, type Draft, type InputSchema } from "../tools/schema.ts";
 
 // These fields already have controls on the guided page. In particular, the
 // source paths must never acquire a second, independent draft in All options.
@@ -45,7 +45,8 @@ export function remainingOptionFields(
   curated: readonly string[],
   mode?: string
 ) {
-  return resolveRows(schema, recipeFor(op, slug, mode), op).filter(({ name }) => !curated.includes(name));
+  const effective = mode ? effectiveToolSchema(op, schema, { to: mode }) : schema;
+  return resolveRows(effective, recipeFor(op, slug, mode), op).filter(({ name }) => !curated.includes(name));
 }
 
 export function collectGuidedOptions(schema: InputSchema, op: string, drafts: Record<string, Draft>) {

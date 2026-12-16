@@ -470,6 +470,8 @@ test("person-page Convert runs from assigned FASTQ and reopens the saved uBAM", 
   await page.waitForURL(new RegExp(`/next/task/convert/[^/]*${slugFor("alice")}/[^/]*${slugFor("reads")}$`));
   await page.getByRole("region", { name: "Source file" }).getByText(name, { exact: true }).waitFor();
   await page.getByText("All options", { exact: true }).click();
+  assert.equal(await page.getByLabel("Reference").count(), 0);
+  assert.equal(await page.getByText("Full path to the exact reference FASTA or its library folder.").count(), 0);
   await page.getByRole("textbox", { name: "Read 2", exact: true }).fill(r2);
   const action = page.getByRole("region", { name: "Conversion action" });
   await action.getByRole("button", { name: "Convert", exact: true }).click();
