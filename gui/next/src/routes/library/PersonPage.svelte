@@ -7,7 +7,7 @@
   import Avatar from "../../components/Avatar.svelte";
   import { ancestrySource } from "../../guided/ancestry.ts";
   import { localPath } from "../../guided/operations.ts";
-  import { useSavedResults } from "../../guided/saved-results.svelte.ts";
+  import { fileOriginOps, guidedResultOps, useSavedResults } from "../../guided/saved-results.svelte.ts";
   import { active, type Job, type JobsApi } from "../../jobs/api.ts";
   import { jobHref } from "../../jobs/format.ts";
   import type { JobsStore } from "../../jobs/store.svelte.ts";
@@ -42,6 +42,7 @@
   } from "./model.ts";
   import PersonAncestry from "./PersonAncestry.svelte";
   import PersonCoverage from "./PersonCoverage.svelte";
+  import PersonFileOrigin from "./PersonFileOrigin.svelte";
   import PersonJobFailure from "./PersonJobFailure.svelte";
   import PersonMicroarrayStats from "./PersonMicroarrayStats.svelte";
   import PersonPhotoCropDialog from "./PersonPhotoCropDialog.svelte";
@@ -50,6 +51,7 @@
   import PersonSources from "./PersonSources.svelte";
   import PersonTasks from "./PersonTasks.svelte";
   import StorageBreakdown from "./StorageBreakdown.svelte";
+  import { isInspectableFile } from "./file-origin.ts";
   import { metaText, personSummaryLine, preferredAlignment, type LibraryManage } from "./metadata-text.ts";
   import { createPersonCalcRunner } from "./person-calc.svelte.ts";
   import { decodePhotoForCrop, isLikelySvgFile, type DecodedCropPhoto } from "./photo-crop.ts";
@@ -150,13 +152,22 @@
       (file) => file.status === "ready" && file.path && localPath(file.path) && ancestrySource(file.path)
     )
   );
+  const originFiles = $derived(files.filter(isInspectableFile));
+  const allSavedSources = $derived([
+    ...new Set([
+      ...savedSources,
+      ...originFiles.filter((file) => file.status === "ready" && file.path && localPath(file.path)),
+    ]),
+  ]);
+  const allSavedOps = new Set([...guidedResultOps, ...fileOriginOps]);
   const sources = $derived(
     files.filter((file) => !file.compressed_copy_id && savedSources.includes(file) && !fileIssue(file))
   );
   const history = useSavedResults(
-    () => savedSources.flatMap(({ path }) => (path ? [path] : [])),
+    () => (remote() ? [] : allSavedSources.flatMap(({ path }) => (path ? [path] : []))),
     () => historyRevision,
-    () => installed
+    () => installed && !remote(),
+    allSavedOps
   );
   const calc = createPersonCalcRunner({
     person: () => person,
@@ -172,7 +183,11 @@
   );
   const saved = $derived(
     lookups
-      .flatMap(({ file, lookup }) => (lookup.state === "ready" ? lookup.jobs.map((job) => ({ file, job })) : []))
+      .flatMap(({ file, lookup }) =>
+        lookup.state === "ready"
+          ? lookup.jobs.filter((job) => guidedResultOps.has(job.op)).map((job) => ({ file, job }))
+          : []
+      )
       .sort((a, b) => (b.job.finished ?? "").localeCompare(a.job.finished ?? ""))
   );
   const kinds = $derived(new Set(files.map((file) => file.tag)));
@@ -238,6 +253,24 @@
   );
   function selectMicroarray(file: string) {
     microarraySelection = { person: person.id, file };
+  }
+  let originSelection = $state<{ person: string; file: string }>();
+  const originFile = $derived(
+    (originSelection?.person === person.id && originFiles.find(({ id }) => id === originSelection?.file)) ||
+      (alignment && originFiles.includes(alignment) ? alignment : undefined) ||
+      originFiles.find((file) => file.status === "ready") ||
+      originFiles[0]
+  );
+  const originLookup = $derived(
+    !remote() && originFile?.status === "ready" && originFile.path && localPath(originFile.path)
+      ? history.forSource(originFile.path)
+      : undefined
+  );
+  const originResults = $derived(
+    originLookup?.state === "ready" ? originLookup.jobs.filter((job) => fileOriginOps.has(job.op)) : []
+  );
+  function selectOriginFile(file: string) {
+    originSelection = { person: person.id, file };
   }
   const olderAlignments = $derived(
     sources.filter((file) => (file.tag === "BAM" || file.tag === "CRAM") && buildName(file.build) === "GRCh37")
@@ -636,6 +669,20 @@
         file={microarrayFile}
         select={selectMicroarray}
         {saved}
+        {installed}
+        {calc}
+        {api}
+        {onSubmitted}
+      />
+    {/if}
+    {#if originFile}
+      <PersonFileOrigin
+        {person}
+        files={originFiles}
+        file={originFile}
+        select={selectOriginFile}
+        results={originResults}
+        loading={originLookup?.state === "checking"}
         {installed}
         {calc}
         {api}

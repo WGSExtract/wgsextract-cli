@@ -81,7 +81,12 @@ def render_unaligned(data: Mapping[str, Any], detailed: bool) -> str:
         lines.append(
             f"{LOG_MESSAGES['info_avg_read_len']:<28}{LOG_MESSAGES['info_could_not_compute']}"
         )
-    sequencer = data.get("sequencer")
+    origin = data.get("file_origin") or {}
+    sequencer = (
+        origin.get("machine")
+        if origin.get("machine_source") == "header" and origin.get("machine")
+        else data.get("sequencer")
+    )
     if sequencer and sequencer != "Unknown":
         lines.append(f"{LOG_MESSAGES['info_sequencer']:<28}{sequencer}")
     elif detailed and data.get("first_qname"):
@@ -92,6 +97,9 @@ def render_unaligned(data: Mapping[str, Any], detailed: bool) -> str:
         lines.append(
             f"{LOG_MESSAGES['info_platforms']:<28}Mixed: {', '.join(data['platforms'])}"
         )
+    if origin.get("lab"):
+        lab_note = " (from filename)" if origin.get("lab_source") == "filename" else ""
+        lines.append(f"{'Lab / Center':<28}{origin['lab']}{lab_note}")
     fstats = data.get("file_stats", {})
     lines.append(file_stats_line(fstats))
     if fstats.get("version"):

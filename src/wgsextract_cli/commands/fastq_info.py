@@ -28,6 +28,7 @@ from wgsextract_cli.core.fastq_reads import (
     read_origin,
     sample_fastqs,
 )
+from wgsextract_cli.core.file_origin import extract_fastq_origin
 from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import verify_paths_exist
@@ -70,10 +71,13 @@ def _layout(files: list[FastqFile], interleaved_input: bool) -> str:
     if interleaved_input:
         return "interleaved pairs"
     mates = {f.name_mate or f.mate for f in files}
+    name_mates = {f.name_mate for f in files if f.name_mate is not None}
     if {1, 2} <= mates:
         return "paired (R1 and R2 files)"
     if mates == {2}:
         return "read 2 only (its R1 file is missing)"
+    if name_mates == {1}:
+        return "read 1 only (its R2 file is missing)"
     return "single-end"
 
 
@@ -145,6 +149,10 @@ def _render(data: dict[str, Any]) -> str:
         lines.append(f"Sequencer:         {data['sequencer']}")
     if data.get("platform"):
         lines.append(f"Platform:          {data['platform']}")
+    origin = data.get("file_origin") or {}
+    if origin.get("lab"):
+        lab_note = " (from filename)" if origin.get("lab_source") == "filename" else ""
+        lines.append(f"Lab / Center:      {origin['lab']}{lab_note}")
     if data.get("median_read_length") is not None:
         lines.append(
             f"Read length:       {data['median_read_length']:,.0f} bp median "
@@ -187,9 +195,28 @@ def run_fastq_info(params: FastqInfoParams) -> None:
     for e in entries:
         del e["_bases"]
     size_bytes = sum(e["size_bytes"] for e in entries)
+    platform_info = _platform(source)
+    layout = _layout(files, interleaved_input)
+    mates = {f.name_mate or f.mate for f in files}
+    # A lone R1 or R2 file has a missing mate; leave paired unknown (None)
+    # rather than falsely reporting single-end.
+    paired: bool | None = (
+        True
+        if interleaved_input or {1, 2} <= mates
+        else False
+        if mates == {None}
+        else None
+    )
+    runs = sorted({e["run"] for e in entries if e["run"]})
+    mean_lengths = [
+        e["mean_read_length"] for e in entries if e.get("mean_read_length") is not None
+    ]
+    read_length = platform_info.get("median_read_length") or (
+        sum(mean_lengths) / len(mean_lengths) if mean_lengths else None
+    )
     data: dict[str, Any] = {
         "sample": files[0].family,
-        "layout": _layout(files, interleaved_input),
+        "layout": layout,
         "interleaved": interleaved_input,
         "files": entries,
         "size_bytes": size_bytes,
@@ -199,7 +226,16 @@ def run_fastq_info(params: FastqInfoParams) -> None:
         "estimated": any(e["estimated"] is not False for e in entries),
         "bases": round(bases) if bases else None,
         "human_depth": round(bases / _HUMAN_GENOME_BASES, 2) if bases else None,
-        **_platform(source),
+        **platform_info,
+        "file_origin": extract_fastq_origin(
+            source,
+            sequencer=platform_info.get("sequencer"),
+            platform=platform_info.get("platform"),
+            platform_evidence=platform_info.get("platform_evidence"),
+            read_length=read_length,
+            paired=paired,
+            runs=runs,
+        ),
     }
     result.set_details(data)
     result.add_metrics(

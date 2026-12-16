@@ -10,7 +10,23 @@ import { downloadTarget } from "../../tools/public-data.ts";
 import type { Params } from "../../tools/schema.ts";
 import { fileIssue, isAlignment, isMicroarray } from "./model.ts";
 
-export type PersonCalcOp = "info/calculate-coverage" | "info/chip" | "lineage/y" | "lineage/mt" | "ancestry/admixture";
+export type PersonCalcOp =
+  | "info/calculate-coverage"
+  | "info/chip"
+  | "lineage/y"
+  | "lineage/mt"
+  | "ancestry/admixture"
+  | "info"
+  | "fastq/info"
+  | "vcf/info";
+
+const PER_FILE_OPS: ReadonlySet<PersonCalcOp> = new Set([
+  "info/calculate-coverage",
+  "info/chip",
+  "info",
+  "fastq/info",
+  "vcf/info",
+]);
 
 export type PersonCalcOnlineOnly = RepairOnlineOnly;
 
@@ -47,6 +63,9 @@ export function onlineOnlyFromPlan(
 
 export function personCalcParams(op: PersonCalcOp, inputPath: string): Params {
   const input = inputPath.trim();
+  if (op === "info") return { input, detailed: false, cache: false };
+  if (op === "fastq/info") return { input };
+  if (op === "vcf/info") return { vcf_input: input };
   if (op === "info/calculate-coverage") return { input };
   if (op === "info/chip") return { input, detailed: true };
   return { input, download: false, network: "off" };
@@ -133,7 +152,7 @@ export function findActiveCalcJob(
   }
   if (!activeMatching.length) return undefined;
   const targetPath = options.filePath;
-  if (op === "info/calculate-coverage" || op === "info/chip") {
+  if (PER_FILE_OPS.has(op)) {
     if (!targetPath) return undefined;
     return activeMatching.find((job) => jobMatchesPath(job, targetPath));
   }
