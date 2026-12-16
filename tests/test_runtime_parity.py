@@ -314,7 +314,7 @@ def test_2650_worker_never_opens_out_of_scope_symlinked_catalog_or_workspace(
             write_manifest=False,
         )
 
-    real_info_op = operations.find("info")
+    real_info_op = operations.find("inspect")
     fake_op = operations.Operation(
         real_info_op.name, real_info_op.params, fake_info_run, real_info_op.kind
     )
@@ -364,7 +364,7 @@ def test_2650_worker_never_opens_out_of_scope_symlinked_catalog_or_workspace(
         try:
             exit_code = worker._run(
                 {
-                    "op": "info",
+                    "op": "inspect",
                     "params": {
                         "input": str(bam),
                         "outdir": str(outdir),
@@ -409,7 +409,7 @@ def test_2650_worker_never_opens_out_of_scope_symlinked_catalog_or_workspace(
         try:
             exit_code = worker._run(
                 {
-                    "op": "info",
+                    "op": "inspect",
                     "params": {
                         "input": str(bam),
                         "outdir": str(outdir),

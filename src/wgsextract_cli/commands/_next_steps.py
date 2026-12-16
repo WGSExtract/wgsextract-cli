@@ -37,7 +37,10 @@ _ANNOTATE = (
 
 INSPECT_NEXT_STEPS: dict[str, tuple[str, ...]] = {
     "alignment": (_TO_CHIP, _MT),
-    "fastq": ("wgsextract reads align --r1 {fastq}",),
+    "fastq": (
+        "wgsextract reads align --r1 {fastq_r1} --r2 {fastq_r2}",
+        "wgsextract reads align --r1 {fastq_single}",
+    ),
     "vcf": ("wgsextract annotate clinvar --vcf-input {vcf_in}",),
     "dfasta": (_TO_CHIP, _MT),
 }

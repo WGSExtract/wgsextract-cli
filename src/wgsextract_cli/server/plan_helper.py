@@ -532,6 +532,7 @@ def _handle_prepare(
         rerun=bool(req.get("rerun")),
         default_outdir=ctx.default_outdir,
         allow_online_only=bool(req.get("allow_online_only")),
+        read_only=bool(req.get("read_only")),
         guided_job_id=job_id if origin_surface in {"guided", "person"} else None,
         batch_job_id=(
             job_id

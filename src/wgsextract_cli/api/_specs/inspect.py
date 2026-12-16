@@ -114,10 +114,15 @@ class InspectParams(Params):
         action="boolean_optional",
     )
 
-    def read_only_overrides(self) -> dict[str, object]:
-        """In read-only mode, disable BAM/CRAM cache for alignment suffixes without I/O;
-        extensionless alignments are also suppressed at execution time via read_only context."""
-        if input_kind_by_suffix(self.input) == "alignment":
+    def read_only_overrides(self, *, allow_io: bool = False) -> dict[str, object]:
+        """In read-only mode, disable BAM/CRAM cache for alignment inputs.
+
+        Before path admission (``allow_io=False``) this checks only the suffix;
+        after ``guard.check_request`` inside ``read_scope`` (``allow_io=True``)
+        content-detected alignments (e.g. an extensionless BAM) also get
+        ``cache=False`` before output-folder inference."""
+        kind = self.input_format if allow_io else input_kind_by_suffix(self.input)
+        if kind == "alignment":
             return {"cache": False}
         return {}
 
@@ -140,6 +145,13 @@ class InspectParams(Params):
         if kind == "fastq":
             return ("ref", "outdir")
         if kind == "vcf":
+            return ("outdir",)
+        if (
+            self.cache is False
+            and not self.detailed
+            and not self.table_format
+            and not self.verify_md5
+        ):
             return ("outdir",)
         return ()
 

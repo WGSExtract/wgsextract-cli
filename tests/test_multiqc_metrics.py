@@ -222,6 +222,48 @@ def test_inspect_vcf_does_not_displace_alignment_metrics_in_multiqc_or_report(tm
     assert qc["ard_mapped"] == 31.4
     assert qc["reads_mapped_pct"] == 99.2
 
+    # Extensionless alignment and .fa.gz dFASTA carrying inspect_kind are classified accurately.
+    ext_dir = tmp_path / "ext"
+    ext_dir.mkdir()
+    ext_bam = _manifest(
+        ext_dir / "ext_bam.manifest.json",
+        "inspect",
+        "HG003_blob",
+        finished="2026-12-01T00:00:00+00:00",
+        inspect_kind="alignment",
+        ard_mapped=29.5,
+    )
+    ext_docs = [doc for _p, doc in multiqc.find_documents(ext_dir)]
+    ext_sections = {s.id: s for s in multiqc.build_sections(ext_docs)}
+    assert ext_sections["alignment"].rows["HG003_blob"]["ard_mapped"] == 29.5
+    ext_src = [
+        personal_report.Source(ext_bam, json.loads(ext_bam.read_text(encoding="utf-8")))
+    ]
+    ext_report = personal_report.build_report(ext_dir, sources=ext_src)
+    ext_qc = {
+        row["name"]: row["value"] for row in ext_report["sections"]["overview"]["qc"]
+    }
+    assert ext_qc["ard_mapped"] == 29.5
+
+    df_dir = tmp_path / "df"
+    df_dir.mkdir()
+    df_fa = _manifest(
+        df_dir / "df.manifest.json",
+        "inspect",
+        "HG004.fa.gz",
+        finished="2026-12-01T00:00:00+00:00",
+        inspect_kind="dfasta",
+        sex="Female",
+    )
+    df_src = [
+        personal_report.Source(df_fa, json.loads(df_fa.read_text(encoding="utf-8")))
+    ]
+    df_report = personal_report.build_report(df_dir, sources=df_src)
+    df_facts = {
+        f["name"]: f["value"] for f in df_report["sections"]["overview"]["facts"]
+    }
+    assert df_facts["sex"] == "Female"
+
 
 @needs_tools("multiqc")
 def test_multiqc_report_shows_wgsextract_sections(tmp_path):

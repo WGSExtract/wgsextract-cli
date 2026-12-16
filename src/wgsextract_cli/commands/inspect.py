@@ -16,6 +16,7 @@ from wgsextract_cli.commands.fastq_info import run_fastq_info
 from wgsextract_cli.commands.info.runner import run_info
 from wgsextract_cli.commands.vcf.info import run_vcf_info
 from wgsextract_cli.core.input_kinds import detect_input_kind, input_kind
+from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.variant_files import verify_paths_exist
 
@@ -41,6 +42,10 @@ def run_inspect(params: InspectParams, *, as_csv: bool = False) -> None:
         from wgsextract_cli.commands.raw_info import run_raw_info
 
         run_raw_info(params)
+    result = current_result()
+    result.add_metrics(inspect_kind=kind)
+    if isinstance(result.details, dict):
+        result.details.setdefault("inspect_kind", kind)
 
 
 _inspect_handler = cli_handler(InspectParams, run_inspect, as_csv="csv")

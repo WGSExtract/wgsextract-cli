@@ -83,11 +83,18 @@ def test_every_runnable_command_declares_its_needs(entries):
 
 
 def _preflight(path: str) -> set[str]:
-    """samtools, when the documented examples give the BAM/CRAM ``--input``
-    that the CLI checks with ``samtools quickcheck`` before the handler runs."""
-    examples = " ".join(COMMAND_HELP[path].examples)
-    alignment = re.search(r"(--input|-i) \S+\.(bam|cram)\b", examples)
-    return {"samtools"} if alignment and checks_alignment_input(path) else set()
+    """samtools, when the documented examples give only BAM/CRAM ``--input``
+    (not polymorphic non-alignment inputs) that the CLI checks with
+    ``samtools quickcheck`` before the handler runs."""
+    examples = COMMAND_HELP[path].examples
+    if not checks_alignment_input(path):
+        return set()
+    has_non_alignment = any(
+        re.search(r"(--input|-i) \S+\.(fastq|fq|vcf|gvcf|bcf|dfna)\b", ex)
+        for ex in examples
+    )
+    alignment = any(re.search(r"(--input|-i) \S+\.(bam|cram)\b", ex) for ex in examples)
+    return {"samtools"} if alignment and not has_non_alignment else set()
 
 
 def test_declared_tools_are_those_the_command_uses(scans):

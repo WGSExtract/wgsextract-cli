@@ -442,14 +442,13 @@ def online_only_input_entries(
                     and op_name == "inspect"
                     and field.name == "input"
                 ):
-                    from wgsextract_cli.core.fastq_reads import (
-                        is_fastq_path,
-                        sibling_paths,
-                    )
+                    from wgsextract_cli.core.fastq_reads import sibling_paths
+                    from wgsextract_cli.core.input_kinds import detect_input_kind
 
-                    if is_fastq_path(path):
+                    if detect_input_kind(path) == "fastq":
                         for sibling in sibling_paths(path.expanduser()):
                             record(field.name, sibling)
+                        continue
                 if (
                     references_only
                     and reference_argument

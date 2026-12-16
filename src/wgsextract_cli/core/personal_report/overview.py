@@ -63,9 +63,20 @@ _QC_METRICS = (
 _MICROARRAY_ROLES = ("combined_kit", "vendor_kit", "aadr")
 
 
+def _recorded_inspect_kind(source: Source) -> str | None:
+    for mapping in (source.details, source.metrics):
+        if isinstance(mapping, dict) and isinstance(
+            recorded := mapping.get("inspect_kind"), str
+        ):
+            return recorded
+    return None
+
+
 def _is_alignment_inspect(source: Source) -> bool:
     if source.command != "inspect":
         return False
+    if (recorded := _recorded_inspect_kind(source)) is not None:
+        return recorded == "alignment"
     return any(
         str(r.get("kind") or "").lower() in {"bam", "cram", "sam"}
         or str(r.get("path") or "").lower().endswith((".bam", ".cram", ".sam"))
@@ -77,6 +88,8 @@ def _is_alignment_inspect(source: Source) -> bool:
 def _is_dfasta_inspect(source: Source) -> bool:
     if source.command != "inspect":
         return False
+    if (recorded := _recorded_inspect_kind(source)) is not None:
+        return recorded == "dfasta"
     return any(
         str(r.get("kind") or "").lower() == "dfasta"
         or str(r.get("path") or "").lower().endswith((".dfna", ".dfna.gz", ".dfna.bgz"))

@@ -255,6 +255,7 @@ def prepare_submission(
     rerun: bool,
     default_outdir: str | None,
     allow_online_only: bool = False,
+    read_only: bool = False,
     guided_job_id: str | None = None,
     batch_job_id: str | None = None,
     isolated_job_id: str | None = None,
@@ -266,12 +267,22 @@ def prepare_submission(
     if guard is not None:
         guard.check_request(original)
     values = op.request_values(original)
-    scope = (
-        read_scope.limited_to(guard.allows)
-        if guard is not None
-        else contextlib.nullcontext()
-    )
-    with scope:
+
+    def _scope(
+        active_guard: PathGuard | None,
+    ) -> contextlib.AbstractContextManager[Any]:
+        return (
+            read_scope.limited_to(active_guard.allows)
+            if active_guard is not None
+            else contextlib.nullcontext()
+        )
+
+    with _scope(guard):
+        if read_only:
+            ro_overrides = op.read_only_values(original, allow_io=True)
+            if ro_overrides:
+                values.update(ro_overrides)
+                original = params_from_json(op, values)
         ignored_defaults = set(original.ignored_config_defaults())
         if (
             default_outdir
@@ -365,7 +376,8 @@ def prepare_submission(
             }
     # Binding installers needs host defaults that request_values intentionally
     # left out of the transport, such as a configured FASTA's library.
-    filled = with_config_defaults(request_params)
+    with _scope(guard):
+        filled = with_config_defaults(request_params)
     bound = bind_destination(filled) if op.kind != "query" else {}
     values.update(bound)
     ceiling = network or network_mode()
@@ -393,7 +405,8 @@ def prepare_submission(
     )
     if location_guard is not None:
         location_guard.check_explicit_locations(checked_for_guard)
-    effective = with_config_defaults(checked)
+    with _scope(location_guard):
+        effective = with_config_defaults(checked)
     pinned_outputs = []
     if location_guard is not None and not unallowed_outdir:
         output_targets: list[tuple[Path, bool]] = [

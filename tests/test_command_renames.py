@@ -1477,12 +1477,15 @@ def _find_retired_command_references(root: Path) -> list[str]:
                     if bare not in decoded:
                         continue
                     # Catch bare group invocations in Python/JS callers and help text:
-                    # `["info", "--input", ...]`, `("info", {"input": ...})`,
+                    # `["info", "--input", ...]`, `["wgsextract-cli", "info", "--..."]`,
+                    # `("info", {"input": ...})`, `"op": "info"`, `find("info")`,
                     # `"info --detailed"` (unless followed by a retained subcommand).
                     kept_alt = "|".join(re.escape(sub) for sub in kept)
                     bare_rx = re.compile(
-                        rf"""(?:(?:\[|\()\s*["']{re.escape(bare)}["']\s*,\s*(?:\{{|["']--(?!help\b)))"""
+                        rf"""(?:(?:\[|\()\s*(?:["']wgsextract(?:-cli)?["']\s*,\s*)?["']{re.escape(bare)}["']\s*,\s*(?:\{{|["']--(?!help\b)))"""
                         rf"""|(?:\b{re.escape(bare)}\s+--(?!help\b)(?:detailed|input|json|no-cache)\b)"""
+                        rf"""|(?:["']?op["']?\s*:\s*["']{re.escape(bare)}["'])"""
+                        rf"""|(?:\b(?:find|inspect_submission)\(\s*["']{re.escape(bare)}["']\s*[\),])"""
                     )
                     for m in bare_rx.finditer(decoded):
                         line_start = decoded.rfind("\n", 0, m.start()) + 1
@@ -2156,10 +2159,13 @@ def test_v11_migrates_inspect_group_and_preserves_retained_info_subcommands(
                                 "command": "wgsextract vcf info --vcf-input /tmp/s.vcf.gz"
                             },
                             {
-                                "command": "wgsextract vcf info --input /tmp/old.bam --vcf-input /tmp/s.vcf.gz"
+                                "command": "wgsextract vcf info --input /tmp/old.bam --vcf-input /tmp/s.vcf.gz --outdir /tmp/out"
                             },
                             {
-                                "command": "wgsextract vcf info --vcf-input=/tmp/s.vcf.gz -i /tmp/old.bam"
+                                "command": "wgsextract vcf info --vcf-input=/tmp/s.vcf.gz -i /tmp/old.bam -o /tmp/out"
+                            },
+                            {
+                                "command": "wgsextract vcf info --input /tmp/s.vcf.gz --outdir=/tmp/out"
                             },
                             {"command": "wgsextract info chip --input /tmp/raw.txt"},
                             {
@@ -2170,6 +2176,9 @@ def test_v11_migrates_inspect_group_and_preserves_retained_info_subcommands(
                             },
                             {
                                 "command": "wgsextract info --input /tmp/s.bam coverage-sample"
+                            },
+                            {
+                                "command": "wgsextract info --allow-online-only /data/ref.fa coverage-sample"
                             },
                             {
                                 "command": "wgsextract info --format parquet calculate-coverage --input /tmp/s.bam"
@@ -2236,6 +2245,8 @@ def test_v11_migrates_inspect_group_and_preserves_retained_info_subcommands(
                                 "/tmp/old.bam",
                                 "--vcf-input",
                                 "/tmp/s.vcf.gz",
+                                "--outdir",
+                                "/tmp/out",
                             ]
                         },
                     },
@@ -2293,10 +2304,12 @@ def test_v11_migrates_inspect_group_and_preserves_retained_info_subcommands(
         "wgsextract inspect --input /tmp/s.vcf.gz",
         "wgsextract inspect --input /tmp/s.vcf.gz",
         "wgsextract inspect --input=/tmp/s.vcf.gz",
+        "wgsextract inspect --input /tmp/s.vcf.gz",
         "wgsextract info chip --input /tmp/raw.txt",
         "wgsextract info calculate-coverage --input /tmp/s.bam",
         "wgsextract info coverage-sample --input /tmp/s.bam",
         "wgsextract info --input /tmp/s.bam coverage-sample",
+        "wgsextract info --allow-online-only /data/ref.fa coverage-sample",
         "wgsextract info --format parquet calculate-coverage --input /tmp/s.bam",
         "wgsextract info --csv calculate-coverage --with-bins --input /tmp/s.bam",
     ]

@@ -359,6 +359,11 @@ def _is_alignment_document(command: str, document: Mapping[str, Any]) -> bool:
         return True
     if command != "inspect":
         return False
+    for section in (document.get("details"), document.get("metrics")):
+        if isinstance(section, Mapping) and isinstance(
+            recorded := section.get("inspect_kind"), str
+        ):
+            return recorded == "alignment"
     inputs = document.get("inputs") or []
     return any(
         isinstance(item, Mapping)

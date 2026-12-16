@@ -82,7 +82,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "help": CommandNeeds(INSTANT),
         "config": CommandNeeds(INSTANT),
         # inspect
-        "inspect": _n(SECONDS, *_SAM, optional="bcftools htsfile tabix"),
+        "inspect": _n(SECONDS, optional="bcftools htsfile samtools tabix"),
         "inspect build": _n(SECONDS, *_SAM, optional="bcftools", scale=""),
         # info
         "info calculate-coverage": _n(MINUTES, *_SAM, optional="bcftools"),

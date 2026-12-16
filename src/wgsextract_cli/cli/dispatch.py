@@ -251,6 +251,7 @@ def _run(
             from wgsextract_cli.core.vcf_input import resolve_vcf_input
 
             resolve_vcf_input(args)
+        _clear_ignored_config_defaults(args, explicit_dests, result.command)
         with workspace_scope(args, private=private, command=result.command):
             _run_command(args, explicit_dests, result)
         if getattr(args, "command", None) != "serve" and stop.requested():
@@ -282,6 +283,27 @@ def command_reads_urls(args: argparse.Namespace) -> bool:
     )
 
 
+def _clear_ignored_config_defaults(
+    args: argparse.Namespace, explicit_dests: set[str], command_name: str
+) -> None:
+    """Drop inherited config.toml defaults that do not apply to the selected mode."""
+    from wgsextract_cli.api._cli import command_params
+    from wgsextract_cli.api._params import Params, from_namespace, param_fields
+    from wgsextract_cli.core.utils import UsageError
+
+    command = str(getattr(args, "_command", None) or command_name or "")
+    cls = command_params(command)
+    if cls is None or cls.ignored_config_defaults is Params.ignored_config_defaults:
+        return
+    try:
+        ignored = set(from_namespace(cls, args).ignored_config_defaults())
+    except UsageError:
+        return
+    for item in param_fields(cls):
+        if item.name in ignored and item.dest not in explicit_dests:
+            setattr(args, item.dest, None)
+
+
 def _run_command(
     args: argparse.Namespace, explicit_dests: set[str], result: CommandResult
 ) -> None:
@@ -296,19 +318,6 @@ def _run_command(
 
     command = str(getattr(args, "_command", None) or result.command or "")
     cls = command_params(command)
-    if (
-        cls is not None
-        and cls.ignored_config_defaults is not Params.ignored_config_defaults
-    ):
-        from wgsextract_cli.core.utils import UsageError
-
-        try:
-            ignored = set(from_namespace(cls, args).ignored_config_defaults())
-        except UsageError:
-            ignored = set()
-        for item in param_fields(cls):
-            if item.name in ignored and item.dest not in explicit_dests:
-                setattr(args, item.dest, None)
     # --genome fills in the input; preflight failures keep the snapshot.
     if (
         hasattr(args, "outdir")

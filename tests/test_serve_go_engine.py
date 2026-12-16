@@ -805,7 +805,7 @@ def test_serve_engine_go_honors_job_history_retention_flags(
         {
             "schema": "wgsextract.job/1",
             "id": "old-job-0001",
-            "op": "info",
+            "op": "inspect",
             "kind": "job",
             "status": "succeeded",
             "created": "2025-01-01T00:00:00Z",
@@ -909,7 +909,7 @@ def test_serve_engine_go_mcp_coexists_with_http_and_preserves_newer_discovery(
         {
             "schema": "wgsextract.job/1",
             "id": "persisted-job-1",
-            "op": "info",
+            "op": "inspect",
             "kind": "job",
             "status": "succeeded",
             "created": "2025-01-01T00:00:00Z",

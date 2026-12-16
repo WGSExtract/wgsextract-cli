@@ -437,5 +437,95 @@ def test_inspect_fastq_and_vcf_do_not_inherit_server_default_outdir(
         {"op": "inspect", "params": {"input": str(target)}}, ctx, guard
     )
     assert est["ready"] is True
+
+
+def test_inspect_admission_sniffs_only_inside_active_read_scope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P0 (#2181 Round 2): every admission-time sniff of an admitted input must run
+    with read_scope actively confined to guard.allows."""
+    from wgsextract_cli.core import input_kinds, read_scope
+    from wgsextract_cli.server.job_paths import prepare_submission
+
+    work = tmp_path / "work"
+    work.mkdir()
+    target = work / "extensionless_fq"
+    target.write_text("@r1\nACGT\n+\nIIII\n", encoding="utf-8")
+
+    real_detect = input_kinds.detect_input_kind
+    scope_states: list[bool] = []
+
+    def tracking_detect(path):
+        scope_states.append(not read_scope.may_follow(tmp_path / "outside"))
+        return real_detect(path)
+
+    monkeypatch.setattr(input_kinds, "detect_input_kind", tracking_detect)
+    monkeypatch.setattr(
+        "wgsextract_cli.api._specs.inspect.detect_input_kind", tracking_detect
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.server.online_only_inputs.detect_input_kind",
+        tracking_detect,
+        raising=False,
+    )
+
+    guard = PathGuard([str(work)])
+    op = find("inspect")
+    sub = prepare_submission(
+        op,
+        {"input": str(target)},
+        guard,
+        allowed=[str(work)],
+        network="off",
+        allow_large_download=False,
+        rerun=False,
+        default_outdir=str(work / "out"),
+    )
+    assert scope_states and all(scope_states), (
+        f"Sniff ran outside read_scope: {scope_states}"
+    )
+    assert sub.values.get("outdir") is None
+
+
+def test_inspect_read_only_content_detected_bam_skips_outdir_creation(
+    tmp_path: Path,
+) -> None:
+    """P1 (#2181 Round 2): read-only inspect on a content-detected BAM named sample.txt
+    disables cache before output-folder inference and never creates a nonexistent outdir."""
+    import shutil
+    import subprocess
+
+    from wgsextract_cli.server.job_paths import prepare_submission
+
+    if not shutil.which("samtools"):
+        pytest.skip("samtools not installed")
+
+    work = tmp_path / "work"
+    work.mkdir()
+    sam = work / "tiny.sam"
+    sam.write_text(
+        "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:100\n",
+        encoding="utf-8",
+    )
+    blob = work / "sample.txt"
+    subprocess.run(["samtools", "view", "-bS", "-o", str(blob), str(sam)], check=True)
+    missing_out = tmp_path / "never_created_out"
+
+    guard = PathGuard([str(work)])
+    op = find("inspect")
+    sub = prepare_submission(
+        op,
+        {"input": str(blob)},
+        guard,
+        allowed=[str(work)],
+        network="off",
+        allow_large_download=False,
+        rerun=False,
+        default_outdir=str(missing_out),
+        read_only=True,
+    )
+    assert sub.values.get("cache") is False
+    assert sub.values.get("outdir") is None
+    assert not missing_out.exists()
     schema = json_schema(find("call/small").params)
     assert schema["properties"]["qc_min_depth"]["minimum"] == 0

@@ -234,11 +234,13 @@ class Operation:
             if item.name not in params._config_default_fields or item.name == "outdir"
         }
 
-    def read_only_values(self, params: Params | None = None) -> dict[str, Any]:
+    def read_only_values(
+        self, params: Params | None = None, *, allow_io: bool = False
+    ) -> dict[str, Any]:
         """What a read-only server sets, so the operation saves nothing."""
         if (
             params is not None
-            and (overrides := params.read_only_overrides()) is not None
+            and (overrides := params.read_only_overrides(allow_io=allow_io)) is not None
         ):
             return overrides
         return {

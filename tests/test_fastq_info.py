@@ -316,6 +316,52 @@ def test_inspect_fastq_online_only_sibling_r2_is_disclosed_and_rechecked(
 
             run_fastq_info(InspectParams(input=r1))
 
+    # Extensionless content-detected FASTQ `ext_R1` must also disclose online-only
+    # sibling `ext_R2.fastq.gz` for approval!
+    ext_r1 = tmp_path / "ext_R1"
+    ext_r1.write_text(_read(1, 0, 1), encoding="utf-8")
+    ext_r2 = _fastq(tmp_path / "ext_R2.fastq.gz", [_read(1, 0, 2)])
+
+    def fake_offline_ext(path):
+        return Path(path).resolve() == ext_r2.resolve()
+
+    monkeypatch.setattr(
+        "wgsextract_cli.core.paths.is_cloud_offline_path", fake_offline_ext
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.server.online_only_inputs.is_cloud_offline_path",
+        fake_offline_ext,
+    )
+    ext_params = params_from_json(op, {"input": str(ext_r1)})
+    assert online_only_input_paths(
+        "inspect", ext_params, {"input": str(ext_r1)}, PathGuard([str(tmp_path)])
+    ) == (ext_r2,)
+
+
+def test_inspect_fastq_enumerates_siblings_once_and_passes_checked_list(
+    tmp_path, monkeypatch
+):
+    """P0 (#2181 Round 2): run_fastq_info enumerates sibling_paths once and hands
+    that exact verified list to sample_fastqs without re-listing the folder."""
+    from wgsextract_cli.core import fastq_reads
+
+    r1 = _fastq(tmp_path / "s_S1_L001_R1_001.fastq.gz", [_read(1, 0, 1)])
+    r2 = _fastq(tmp_path / "s_S1_L001_R2_001.fastq.gz", [_read(1, 0, 2)])
+    calls = 0
+    real_siblings = fastq_reads.sibling_paths
+
+    def counting_siblings(path):
+        nonlocal calls
+        calls += 1
+        return real_siblings(path)
+
+    monkeypatch.setattr(fastq_reads, "sibling_paths", counting_siblings)
+    res = api.inspect.inspect(InspectParams(input=r1))
+    assert res.status == "ok"
+    assert calls == 1
+    assert res.metrics["inspect_kind"] == "fastq"
+    assert {Path(f["path"]) for f in res.details["files"]} == {r1, r2}
+
 
 def test_inspect_recognizes_case_insensitive_diploid_assembly_type_in_fa_gz(tmp_path):
     """P1 (#2181 review): [assembly_type=Diploid] in .fa.gz is recognized as dfasta."""
@@ -334,19 +380,74 @@ def test_inspect_tool_needs_and_next_steps_are_format_aware(tmp_path):
     from wgsextract_cli.cli.hints import next_steps
     from wgsextract_cli.commands._readiness_tools import command_tools
 
-    fq = tmp_path / "reads_R1.fastq.gz"
+    r1 = tmp_path / "reads_R1.fastq.gz"
+    r2 = tmp_path / "reads_R2.fastq.gz"
     vcf = tmp_path / "calls.vcf.gz"
     bam = tmp_path / "sample.cram"
     dfna = tmp_path / "sample.dfna.gz"
 
-    assert command_tools(_parse("inspect", "--input", str(fq))) == []
+    assert command_tools(_parse("inspect", "--input", str(r1))) == []
     assert command_tools(_parse("inspect", "--input", str(dfna))) == []
     assert command_tools(_parse("inspect", "--input", str(vcf))) == ["bcftools"]
     assert command_tools(_parse("inspect", "--input", str(bam))) == ["samtools"]
 
-    fq_hints = next_steps("inspect", _parse("inspect", "--input", str(fq)), [])
-    assert any("reads align --r1" in h for h in fq_hints)
-    assert not any("microarray" in h or "lineage mt" in h for h in fq_hints)
+    # Paired R1+R2 inspected via R2 must still emit canonical --r1 <r1> --r2 <r2>.
+    paired_details = {
+        "inspect_kind": "fastq",
+        "layout": "paired (R1 and R2 files)",
+        "files": [
+            {"path": str(r1), "mate": 1},
+            {"path": str(r2), "mate": 2},
+        ],
+    }
+    paired_hints = next_steps(
+        "inspect", _parse("inspect", "--input", str(r2)), [], details=paired_details
+    )
+    assert len(paired_hints) == 1
+    assert f"--r1 {r1}" in paired_hints[0] and f"--r2 {r2}" in paired_hints[0]
+
+    # Single-end 1-file FASTQ emits --r1 <only>.
+    se_details = {
+        "inspect_kind": "fastq",
+        "layout": "single-end",
+        "files": [{"path": str(r1), "mate": 1}],
+    }
+    se_hints = next_steps(
+        "inspect", _parse("inspect", "--input", str(r1)), [], details=se_details
+    )
+    assert se_hints == [f"wgsextract reads align --r1 {r1}"]
+
+    # Multi-file (>2 files) and R2-only sets omit reads align rather than dropping mates.
+    multi_details = {
+        "inspect_kind": "fastq",
+        "layout": "paired (R1 and R2 files)",
+        "files": [
+            {"path": str(r1), "mate": 1},
+            {"path": str(r2), "mate": 2},
+            {"path": str(tmp_path / "reads_L002_R1.fastq.gz"), "mate": 1},
+            {"path": str(tmp_path / "reads_L002_R2.fastq.gz"), "mate": 2},
+        ],
+    }
+    assert (
+        next_steps(
+            "inspect", _parse("inspect", "--input", str(r1)), [], details=multi_details
+        )
+        == []
+    )
+    r2_only_details = {
+        "inspect_kind": "fastq",
+        "layout": "read 2 only (its R1 file is missing)",
+        "files": [{"path": str(r2), "mate": 2}],
+    }
+    assert (
+        next_steps(
+            "inspect",
+            _parse("inspect", "--input", str(r2)),
+            [],
+            details=r2_only_details,
+        )
+        == []
+    )
 
     vcf_hints = next_steps("inspect", _parse("inspect", "--input", str(vcf)), [])
     assert any("annotate clinvar --vcf-input" in h for h in vcf_hints)
@@ -378,11 +479,10 @@ def test_inspect_read_only_context_suppresses_cache_for_extensionless_alignment(
     )
     blob = tmp_path / "alignment_blob"
     subprocess.run(["samtools", "view", "-bS", "-o", str(blob), str(sam)], check=True)
-    outdir = tmp_path / "out"
-    outdir.mkdir()
+    outdir = tmp_path / "nonexistent_ro_out"
 
     with execution_context.bound(read_only=True):
         res = api.inspect.inspect(InspectParams(input=blob, outdir=outdir))
     assert res.status == "ok"
-    assert not (outdir / "manifests" / f"{blob.name}.wgse_info.json").exists()
-    assert not (outdir / f"{blob.name}.wgse_info.json").exists()
+    assert res.metrics["inspect_kind"] == "alignment"
+    assert not outdir.exists()

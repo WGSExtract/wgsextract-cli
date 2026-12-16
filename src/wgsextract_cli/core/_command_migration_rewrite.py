@@ -136,6 +136,11 @@ _VALUE_OPTIONS = frozenset(
         "--log-dir",
         "--result-file",
         "--parent-pid",
+        "--parent-run",
+        "--root-run",
+        "--run-step",
+        "--read-scope",
+        "--allow-online-only",
         "--network",
         "--working-copies",
         "--working-copy-dir",
@@ -176,6 +181,12 @@ def _vcf_info_argv(args: list[str]) -> list[str]:
         if arg == "--":
             rewritten.extend(args[index:])
             break
+        if arg in ("--outdir", "-o"):
+            index += 2
+            continue
+        if arg.startswith("--outdir=") or (arg.startswith("-o") and len(arg) > 2):
+            index += 1
+            continue
         if has_vcf_input:
             if arg in ("--input", "-i"):
                 index += 2
@@ -298,9 +309,10 @@ def _rewrite_command_prefix(
                 with contextlib.suppress(ValueError):
                     if (literal := _custom_region_argv(shlex.split(args))) is not None:
                         args = " " + shlex.join(literal)
-            elif _is_legacy_vcf_info(old) and "--vcf-input" in args:
+            elif _is_legacy_vcf_info(old) and args.strip():
                 with contextlib.suppress(ValueError):
-                    args = " " + shlex.join(_vcf_info_argv(shlex.split(args)))
+                    cleaned = _vcf_info_argv(shlex.split(args))
+                    args = (" " + shlex.join(cleaned)) if cleaned else ""
             return f"{prefix}{shlex.join(_renamed_argv(old, new))}{args}"
     return None
 
