@@ -63,6 +63,8 @@ LEGACY_LIBRARY_COMMANDS = frozenset(
         "mygenomes migrate",
     }
 )
+LEGACY_REF_LIBRARY = "ref library"
+LEGACY_REF_DENSE_SA = "ref dense-sa"
 
 # Retired CLI command path -> current CLI command path.
 # Only include commands renamed in landed/current phases; later phases append here.
@@ -192,6 +194,14 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         "example-genome list": "library examples",
         "example-genome download": "library examples",
         "ref test-genome": "library examples",
+        # Phase 4: ref reference-genome verbs
+        "ref dense-sa": "ref index",
+        "ref verify": "ref check",
+        "ref count-ns": "ref check",
+        "ref download": "ref get",
+        "ref library": "ref get",
+        "ref library-list": "ref list",
+        "ref library-delete": "ref remove",
     }
 )
 
@@ -220,6 +230,8 @@ RENAMED_COMMAND_ARGUMENTS: Mapping[str, Mapping[str, str | bool]] = MappingProxy
         "qc multiqc-metrics": {"metrics_only": True},
         "example-genome download": {"download": True},
         "ref test-genome": {"test_genome": True},
+        "ref dense-sa": {"dense_sa": True},
+        "ref count-ns": {"count_ns": True},
     }
 )
 

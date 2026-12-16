@@ -502,7 +502,7 @@ def test_count_ns_writes_sidecars_into_explicit_outdir(tmp_path):
     fasta.write_text(">chr1\nNNNNACGT\n", encoding="utf-8")
     outdir = tmp_path / "out"
 
-    result = api.ref.count_ns(api.RefCountNsParams(ref=fasta, outdir=outdir))
+    result = api.ref.check(api.RefCheckParams(ref=fasta, count_ns=True, outdir=outdir))
 
     assert {o.role: Path(o.path) for o in result.outputs} == {
         "n_counts": outdir / "ref_ncnt.csv",
@@ -514,7 +514,7 @@ def test_count_ns_writes_sidecars_into_explicit_outdir(tmp_path):
 
 def test_count_ns_requires_ref():
     with pytest.raises(api.CommandFailed, match="--ref is required"):
-        api.ref.count_ns(api.RefCountNsParams())
+        api.ref.check(api.RefCheckParams(count_ns=True))
 
 
 def test_ref_verify_raises_on_signature_mismatch(tmp_path, monkeypatch):
@@ -536,7 +536,7 @@ def test_ref_verify_raises_on_signature_mismatch(tmp_path, monkeypatch):
     monkeypatch.setattr(core_commands, "run_command", fake_run)
 
     with pytest.raises(api.CommandFailed, match="does not match the catalog"):
-        api.ref.verify(api.RefVerifyParams(ref=fasta))
+        api.ref.check(api.RefCheckParams(ref=fasta))
     # The existing index is compared with a fresh one, never rewritten.
     assert "--fai-idx" in commands[-1] and commands[-1][-1] == str(fasta)
     assert fai.read_text(encoding="utf-8") == original

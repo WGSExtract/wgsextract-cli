@@ -506,14 +506,14 @@ func TestP5S3_NextReferencesNativeParity(t *testing.T) {
 						"vepCache":   map[string]any{"path": vepDir},
 					},
 				}
-			case "ref/library-list":
+			case "ref/list":
 				return map[string]any{"status": "ok", "details": map[string]any{"catalog": []any{"hs37d5"}}}
 			case "library/examples":
 				if reqParams, _ := req["params"].(map[string]any); reqParams["test_genome"] == true {
 					return map[string]any{"status": "ok", "details": map[string]any{"ok": true}}
 				}
 				return map[string]any{"status": "ok", "details": map[string]any{"examples": []any{"chrM"}}}
-			case "ref/library-delete":
+			case "ref/remove":
 				return map[string]any{"status": "ok", "details": map[string]any{"removed": "hs37d5"}}
 			default:
 				return map[string]any{"status": "ok", "details": map[string]any{"op": op}}
@@ -531,7 +531,7 @@ func TestP5S3_NextReferencesNativeParity(t *testing.T) {
 			"download_bytes": float64(1024),
 		},
 		downloadSub: &jobs.PreparedSubmission{
-			Op:     "ref/library-install",
+			Op:     "ref/get",
 			Kind:   jobs.KindJob,
 			Params: map[string]any{"genome": "hs37d5"},
 		},
@@ -707,6 +707,29 @@ func TestP5S3_NextReferencesNativeParity(t *testing.T) {
 			if _, werr := mgr.Wait(context.Background(), jid, 5*time.Second); werr != nil {
 				t.Fatalf("wait check job: %v", werr)
 			}
+		}
+	}
+	for _, tc := range []struct {
+		action       string
+		wantSelector string
+	}{
+		{action: "verify", wantSelector: ""},
+		{action: "count-ns", wantSelector: "count-ns"},
+	} {
+		r, chk := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/references/check",
+			map[string]any{"action": tc.action, "file": "hs37d5.fa.gz"}, hdr)
+		if r.StatusCode != http.StatusOK || chk["job"] == nil {
+			t.Fatalf("genome %s check: %d %v", tc.action, r.StatusCode, chk)
+		}
+		chkJob, _ := chk["job"].(map[string]any)
+		jid, _ := chkJob["id"].(string)
+		snap, werr := mgr.Wait(context.Background(), jid, 5*time.Second)
+		if werr != nil {
+			t.Fatalf("wait %s job: %v", tc.action, werr)
+		}
+		view := snap.View(jobs.ViewOptions{})
+		if view.Op != "ref/check" || view.RecipeSelector != tc.wantSelector {
+			t.Fatalf("genome %s op=%q selector=%q, want ref/check %q", tc.action, view.Op, view.RecipeSelector, tc.wantSelector)
 		}
 	}
 

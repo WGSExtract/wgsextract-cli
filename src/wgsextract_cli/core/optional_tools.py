@@ -720,6 +720,12 @@ def command_tools(
         wanted = [tool for tool in wanted if tool not in _VEP_TOOLS]
     if command == "vcf repair" and getattr(args, "source", None) == "ftdna":
         return _ftdna_repair_tools(args)
+    if command == "ref get" and getattr(args, "url", None):
+        return []
+    if command == "ref check" and getattr(args, "count_ns", False) is True:
+        return []
+    if command == "ref index" and getattr(args, "dense_sa", False) is True:
+        return []
     if resolver := _COMMAND_TOOLS.get(command):
         wanted += resolver(args)
     return list(dict.fromkeys(TOOL_ALIASES.get(t, t) for t in wanted))

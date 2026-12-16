@@ -157,7 +157,7 @@ def _catalog() -> list[dict[str, str]]:
 
 
 # Ensembl's current GRCh38 download changes contigs between releases, so no one
-# signature describes it; `ref verify` would reject a valid older download.
+# signature describes it; `ref check` would reject a valid older download.
 UNVERSIONED = {"GRCh38"}
 
 
@@ -166,7 +166,7 @@ UNVERSIONED = {"GRCh38"}
 )
 def test_every_catalog_genome_is_identified_by_its_signature(row):
     """A genome without a signature falls back to weaker evidence in `info`,
-    and `ref verify` can't check it. Compute a new genome's signature with
+    and `ref check` can't check it. Compute a new genome's signature with
     scripts/reference_signatures.py."""
     signature = row["Signature"]
     if row["Pyth Code"] in UNVERSIONED:

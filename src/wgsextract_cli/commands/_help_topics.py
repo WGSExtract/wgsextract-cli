@@ -37,10 +37,10 @@ To let the cloud provider download it in one CLI run, pass --allow-online-only
 PATH for each exact file you approve. A FASTA and its indexes are separate.
 
 Set up the reference library once, then check a FASTA if a command complains:
-  wgsextract ref library --list
-  wgsextract ref library --install hs38
+  wgsextract ref list
+  wgsextract ref get hs38
   wgsextract ref bootstrap
-  wgsextract ref verify --ref hs38.fa
+  wgsextract ref check --ref hs38.fa
 """,
     ),
     "builds": HelpTopic(

@@ -463,10 +463,10 @@ def test_2003_preflight_reports_missing_and_stale_index_without_repairing(
         )
         assert status == 200 and not missing["ready"]
         assert missing["diagnostics"][0]["code"] == "reference_missing"
-        assert missing["diagnostics"][0]["repair_op"] == "ref/library-list"
+        assert missing["diagnostics"][0]["repair_op"] == "ref/list"
         missing_ref = str(tmp_path / "missing.fa")
         assert missing["diagnostics"][0]["repair"] == {
-            "op": "ref/library-list",
+            "op": "ref/list",
             "path": missing_ref,
             "params": {},
         }
@@ -600,7 +600,7 @@ def test_2003_preflight_checks_cram_reference_without_indexing_fasta(
         assert status == 200
         assert {d["code"]: d.get("repair") for d in wrong_body["diagnostics"]}[
             "reference_mismatch"
-        ] == {"op": "ref/library-list", "path": str(cram), "params": {}}
+        ] == {"op": "ref/list", "path": str(cram), "params": {}}
         unindexed_result = result(unindexed)
         assert unindexed_result["ready"]
         missing_sidecars = next(
@@ -638,7 +638,7 @@ def test_2003_preflight_checks_cram_reference_without_indexing_fasta(
         assert status == 200 and no_fasta["ready"]
         assert {d["code"]: d.get("repair") for d in no_fasta["diagnostics"]}[
             "reference_unconfirmed"
-        ] == {"op": "ref/library-list", "path": str(cram), "params": {}}
+        ] == {"op": "ref/list", "path": str(cram), "params": {}}
         index = Path(f"{cram}.crai")
         index.touch()
         status, bad_index = client.request(
@@ -726,7 +726,7 @@ def test_2003_preflight_offers_reference_lookup_for_a_different_build(
             row for row in result["diagnostics"] if row["code"] == "assembly_mismatch"
         )
         assert issue["repair"] == {
-            "op": "ref/library-list",
+            "op": "ref/list",
             "path": str(reads),
             "params": {},
         }
@@ -768,9 +768,9 @@ def test_2003_preflight_names_a_catalog_download_without_authorizing_it(
             if row["code"] == "reference_unconfirmed"
         )
         assert issue["repair"] == {
-            "op": "ref/library",
+            "op": "ref/get",
             "path": str(reads),
-            "params": {"install": "synthetic"},
+            "params": {"genome": "synthetic"},
             "requires_consent": True,
         }
         assert client.request("GET", "/jobs")[1]["jobs"] == []
@@ -806,7 +806,7 @@ def test_2003_preflight_names_a_catalog_download_without_authorizing_it(
             for row in rejected["diagnostics"]
             if row["code"] == "reference_mismatch"
         )
-        assert issue["repair"]["op"] == "ref/library-list"
+        assert issue["repair"]["op"] == "ref/list"
 
 
 @needs_htslib

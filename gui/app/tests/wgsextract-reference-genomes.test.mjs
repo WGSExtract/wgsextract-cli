@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 
-// The WGSExtract bundle's transform from `wgsextract --json ref library --list` to the
+// The WGSExtract bundle's transform from `wgsextract --json ref list` to the
 // Reference Genomes table and the reference genome dropdowns (#825).
 const { items, options } = await import("../../examples/WGSExtract/transforms/reference-genomes.mjs");
 

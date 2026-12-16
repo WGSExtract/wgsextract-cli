@@ -429,14 +429,14 @@ def test_worker_progress_frame_sanitizes_invalid_bytes_per_second_and_validates_
                 bytes_per_second=42_300_000.0,
                 eta_s=18.0,
             )
-        return CommandResult("ref download")
+        return CommandResult("ref get")
 
     fake_op = type(
         "_FakeOp",
         (),
         {
-            "name": "ref/download",
-            "command": "ref download",
+            "name": "ref/get",
+            "command": "ref get",
             "run": staticmethod(fake_run),
         },
     )()
@@ -457,7 +457,7 @@ def test_worker_progress_frame_sanitizes_invalid_bytes_per_second_and_validates_
     control_out = io.StringIO()
     exit_code = server_worker._run(
         {
-            "op": "ref/download",
+            "op": "ref/get",
             "params": {},
             "allowed": [str(tmp_path)],
             "card": False,

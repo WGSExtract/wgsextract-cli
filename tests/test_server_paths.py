@@ -350,11 +350,19 @@ def test_path_guard_refuses_disallowed_ubam_fastq_inputs(body, expected_codes):
 
 
 def test_server_offers_no_ref_command_that_fetches_arbitrary_urls():
-    # #346: ref download fetches any URL; #2194: ref bootstrap is allowed as a
-    # scoped public download and never saves config.toml in server_job mode.
+    # #346: ref get --url fetches any URL (local-only fields); #2194: ref
+    # bootstrap is allowed as a scoped public download and never saves
+    # config.toml in server_job mode.
     ref_ops = {name for name in operations() if name.startswith("ref/")}
-    assert {"ref/index", "ref/status", "ref/clinvar", "ref/bootstrap"} <= ref_ops
-    assert "ref/download" not in ref_ops
+    assert {
+        "ref/index",
+        "ref/status",
+        "ref/clinvar",
+        "ref/bootstrap",
+        "ref/get",
+    } <= ref_ops
+    props = find("ref/get").schema()["properties"]
+    assert "url" not in props and "out" not in props
 
 
 def test_server_does_not_offer_benchmark():
@@ -374,3 +382,95 @@ def test_a_negative_or_nan_depth_is_refused(depth):
             )
     schema = json_schema(find("call/small").params)
     assert schema["properties"]["qc_min_depth"]["minimum"] == 0
+
+
+def test_ref_check_submission_preserves_sidecar_outdir_with_default_outdir(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.server import job_paths
+
+    fasta = tmp_path / "genomes" / "hs38.fa"
+    fasta.parent.mkdir()
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+    default_out = tmp_path / "default-output"
+    explicit_out = tmp_path / "explicit-output"
+    guard = PathGuard([tmp_path])
+
+    verify_sub = job_paths.prepare_submission(
+        find("ref/check"),
+        {"ref": str(fasta)},
+        guard,
+        allowed=[str(tmp_path)],
+        network="off",
+        allow_large_download=False,
+        rerun=False,
+        default_outdir=str(default_out),
+    )
+    assert verify_sub.values["outdir"] is None
+    assert verify_sub.outdir == str(fasta.parent.resolve())
+
+    count_sidecar = job_paths.prepare_submission(
+        find("ref/check"),
+        {"ref": str(fasta), "count_ns": True},
+        guard,
+        allowed=[str(tmp_path)],
+        network="off",
+        allow_large_download=False,
+        rerun=False,
+        default_outdir=str(default_out),
+    )
+    assert count_sidecar.values["outdir"] is None
+    assert count_sidecar.outdir == str(fasta.parent.resolve())
+
+    count_explicit = job_paths.prepare_submission(
+        find("ref/check"),
+        {"ref": str(fasta), "count_ns": True, "outdir": str(explicit_out)},
+        guard,
+        allowed=[str(tmp_path)],
+        network="off",
+        allow_large_download=False,
+        rerun=False,
+        default_outdir=str(default_out),
+    )
+    assert count_explicit.values["outdir"] == str(explicit_out)
+    assert count_explicit.outdir == str(explicit_out.resolve())
+
+
+def test_ref_index_dense_sa_list_skips_safe_index_destination_check(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.server import job_paths
+
+    fasta = tmp_path / "hs38.fa"
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+    target = tmp_path / "other.fai"
+    target.write_text("chr1\t4\t6\t4\t5\n", encoding="utf-8")
+    Path(f"{fasta}.fai").symlink_to(target)
+    guard = PathGuard([tmp_path])
+
+    normal = job_paths.prepare_submission(
+        find("ref/index"),
+        {"ref": str(fasta)},
+        guard,
+        allowed=[str(tmp_path)],
+        network="off",
+        allow_large_download=False,
+        rerun=False,
+        default_outdir=None,
+    )
+    assert (
+        normal.diagnostic is not None
+        and normal.diagnostic["code"] == "index_destination_unavailable"
+    )
+
+    dense_list = job_paths.prepare_submission(
+        find("ref/index"),
+        {"ref": str(fasta), "dense_sa": True, "list_files": True},
+        guard,
+        allowed=[str(tmp_path)],
+        network="off",
+        allow_large_download=False,
+        rerun=False,
+        default_outdir=None,
+    )
+    assert dense_list.diagnostic is None

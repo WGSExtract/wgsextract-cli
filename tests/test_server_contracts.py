@@ -940,7 +940,7 @@ def test_929_empty_writer_enum_does_not_emit_invalid_typescript() -> None:
     ("problem", "code", "repair"),
     [
         ("index", "index_missing", "reads/index"),
-        ("reference", "reference_missing", "ref/library-list"),
+        ("reference", "reference_missing", "ref/list"),
     ],
 )
 def test_2003_failed_calls_report_allowlisted_repair_without_running_it(
@@ -1954,3 +1954,25 @@ def test_library_examples_job_detail_list_row_includes_recipe_selector(
         assert "recipe_selector" not in row
     else:
         assert row["recipe_selector"] == expected_selector
+
+
+def test_2181_job_detail_emits_recipe_selector_for_consolidated_ref_modes() -> None:
+    from wgsextract_cli.server.job_record import Job
+
+    for op, params, expected in (
+        ("ref/index", {"ref": "/tmp/hs38.fa", "dense_sa": True}, "dense-sa"),
+        ("ref/index", {"ref": "/tmp/hs38.fa", "aligner": "bwa"}, None),
+        ("ref/check", {"ref": "/tmp/hs38.fa", "count_ns": True}, "count-ns"),
+        ("ref/check", {"ref": "/tmp/hs38.fa"}, None),
+    ):
+        job = Job(
+            id="j-selector",
+            op=op,
+            kind="job",
+            params=params,
+            status="succeeded",
+            created="2026-12-16T00:00:00+00:00",
+        )
+        detail = job.detail()
+        validate(detail, "JobDetail")
+        assert detail.get("recipe_selector") == expected

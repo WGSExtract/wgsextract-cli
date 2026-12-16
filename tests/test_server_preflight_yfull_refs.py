@@ -317,9 +317,9 @@ def test_2188_yfull_t2t_preflight_requires_t2t_reference_and_offers_download(
         assert len(errors) == 1
         assert errors[0]["severity"] == "error"
         assert errors[0]["repair"] == {
-            "op": "ref/library",
+            "op": "ref/get",
             "path": str(grch38_bam),
-            "params": {"install": "T2Tv20"},
+            "params": {"genome": "T2Tv20"},
             "requires_consent": True,
         }
 

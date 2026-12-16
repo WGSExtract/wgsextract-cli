@@ -207,7 +207,7 @@ def test_info_on_a_cram_whose_reference_is_missing_names_its_install(
     missing = _needs(capsys, library, "info", "--input", cram)
 
     assert [(m["kind"], m["name"]) for m in missing] == [("genome", "hs37d5")]
-    assert missing[0]["installArguments"] == ["ref", "library", "--install", "hs37d5"]
+    assert missing[0]["installArguments"] == ["ref", "get", "hs37d5"]
 
 
 def test_the_installed_reference_satisfies_a_cram(tmp_path, library, capsys):
@@ -265,8 +265,7 @@ def test_a_new_library_folder_is_where_the_install_goes(tmp_path, library, capsy
 
     assert missing[0]["installArguments"] == [
         "ref",
-        "library",
-        "--install",
+        "get",
         "hs37d5",
         "--ref",
         str(new),
@@ -291,8 +290,7 @@ def test_the_commands_own_config_chooses_the_library(tmp_path, library, capsys):
         "--config",
         str(other_config.resolve()),
         "ref",
-        "library",
-        "--install",
+        "get",
         "hs37d5",
     ]
     # The outer settings are back once the check is done.

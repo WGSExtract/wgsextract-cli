@@ -329,8 +329,7 @@ def _allows_downloads(params: Params) -> bool:
             "ref haplogrep",
             "ref gnomad-sv",
             "ref ybrowse",
-            "ref download",
-            "ref library",
+            "ref get",
             "ref gene-map",
             "ref clinvar",
             "ref dbsnp",
@@ -519,6 +518,7 @@ def _run(
             result,
             params.certification_path(),
             species=getattr(params, "species", None),
+            dense_sa=bool(getattr(params, "dense_sa", False)),
         )
         default_outdir = getattr(params, "outdir", None) is None and not settings.get(
             "output_directory"

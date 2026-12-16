@@ -78,8 +78,8 @@ def test_online_only_catalog_size_is_unknown_in_estimate_and_download_review(
     )
     guard = PathGuard([tmp_path])
     estimate = {
-        "op": "ref/library",
-        "params": {"install": "test-ref", "ref": str(tmp_path)},
+        "op": "ref/get",
+        "params": {"genome": "test-ref", "ref": str(tmp_path)},
     }
     with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         assert (

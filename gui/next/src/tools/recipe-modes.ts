@@ -54,6 +54,16 @@ export function inactiveFields(op: string, drafts: Record<string, Draft>, slug?:
       ...(ubamFromFastq ? ["ref"] : []),
     ];
   }
+  if (op === "ref/check") {
+    const countNs = slug === "reference-n-counts" || drafts.count_ns === true;
+    return countNs ? [] : ["outdir"];
+  }
+  if (op === "ref/index") {
+    if (drafts.dense_sa === true) {
+      return ["aligner", "download", ...(drafts.list_files === true || drafts.delete === true ? ["interval"] : [])];
+    }
+    return ["interval", "list_files", "delete", "threads"];
+  }
   if (op === "reads/merge") {
     const fastqMode =
       slug === "merge-fastq" ||

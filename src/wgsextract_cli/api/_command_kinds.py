@@ -20,7 +20,7 @@ READ_ONLY_COMMANDS = frozenset(
         "library examples",
         "ref status",
         "ref recheck",
-        "ref library-list",
+        "ref list",
         "report diff",
         "tools check",
         "tools list",

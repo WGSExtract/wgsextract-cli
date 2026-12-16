@@ -54,7 +54,7 @@ _DESTRUCTIVE_POLICY = destructive_policy()
 # makes new files, takes longer or changes what is recorded about a sample, so
 # MCP offers it only with --allow-jobs.
 QUERIES = READ_ONLY_COMMANDS
-REFERENCE_REMOVAL = "ref/library-delete"
+REFERENCE_REMOVAL = "ref/remove"
 _BAM_UNALIGN_OUTPUT_FIELDS = ("r1", "r2", "se")
 
 

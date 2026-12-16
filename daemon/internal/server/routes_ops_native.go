@@ -21,9 +21,9 @@ import (
 )
 
 var automaticOriginOps = map[string]struct{}{
-	"ref/status":       {},
-	"ref/library-list": {},
-	"tools/list":       {},
+	"ref/status": {},
+	"ref/list":   {},
+	"tools/list": {},
 }
 
 func isAutomaticOriginOp(op string, params map[string]any) bool {

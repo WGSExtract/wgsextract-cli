@@ -388,7 +388,7 @@ def test_external_subfolder_generated_files_skip_fixes_and_top_level_allows_inde
         assert "isn't allowed for writes" not in blocker
         # Missing reference genome must never be offered as a repair fix.
         assert not any(
-            repair.get("op") == "ref/library" for repair in top.get("repairs", [])
+            repair.get("op") == "ref/get" for repair in top.get("repairs", [])
         )
 
 

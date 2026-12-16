@@ -95,7 +95,7 @@
     ["Personal report", "report", "scroll-text", "Annotate", "directions/c/file.html"],
     ["Pharmacogenomics (PharmCAT)", "health/pgx", "annotate", "Annotate", "directions/c/advanced.html"],
     ["HLA / CYP2D6 / SMN typing", "health/hla", "relate", "Annotate", "directions/c/advanced.html"],
-    ["Install a reference genome", "ref/library", "reference", "References", "directions/c/references.html"],
+    ["Install a reference genome", "ref/get", "reference", "References", "directions/c/references.html"],
     ["Index / verify a reference", "ref/index", "reference", "References", "directions/c/references.html"],
     ["Download example genomes", "library/examples", "download", "References", "directions/c/setup.html"],
     ["Repair FTDNA BAM", "reads/repair", "pencil", "Utilities", "directions/c/advanced.html"],

@@ -359,6 +359,45 @@ func TestRecordPersistencePermissionsAndProjection(t *testing.T) {
 	if got := recipeSelector("qc/multiqc", map[string]any{"metrics_only": false}); got != "" {
 		t.Fatalf("recipeSelector(qc/multiqc, metrics_only=false) = %q, want empty", got)
 	}
+	for _, tc := range []struct {
+		op     string
+		params map[string]any
+		want   string
+	}{
+		{op: "ref/index", params: map[string]any{"aligner": "bwa"}, want: ""},
+		{op: "ref/index", params: map[string]any{"dense_sa": true}, want: "dense-sa"},
+		{op: "ref/check", params: map[string]any{}, want: ""},
+		{op: "ref/check", params: map[string]any{"count_ns": true}, want: "count-ns"},
+	} {
+		if got := recipeSelector(tc.op, tc.params); got != tc.want {
+			t.Fatalf("recipeSelector(%q, %v) = %q, want %q", tc.op, tc.params, got, tc.want)
+		}
+		rec := &JobRecord{
+			ID:      "sel-job",
+			Op:      tc.op,
+			Kind:    KindJob,
+			Params:  tc.params,
+			Status:  StatusSucceeded,
+			Created: "2026-12-16T00:00:00Z",
+		}
+		for label, detail := range map[string]JobDetail{
+			"Detail":       rec.Detail(nil, false),
+			"RemoteDetail": rec.RemoteDetail(nil),
+		} {
+			raw, merr := json.Marshal(detail)
+			if merr != nil {
+				t.Fatalf("%s marshal: %v", label, merr)
+			}
+			var decoded map[string]any
+			if uerr := json.Unmarshal(raw, &decoded); uerr != nil {
+				t.Fatalf("%s unmarshal: %v", label, uerr)
+			}
+			gotSel, _ := decoded["recipe_selector"].(string)
+			if gotSel != tc.want {
+				t.Fatalf("%s(%q, %v) recipe_selector = %q, want %q", label, tc.op, tc.params, gotSel, tc.want)
+			}
+		}
+	}
 	if _, hasProv := compactView.Result["provenance"]; hasProv {
 		t.Fatalf("compact view must strip provenance")
 	}

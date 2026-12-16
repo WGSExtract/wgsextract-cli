@@ -143,7 +143,10 @@ def dispatch_command(args: argparse.Namespace, explicit_dests: set[str]) -> None
                 local_reference_lookup(),
             ):
                 record_certification(
-                    result, result.command, species=getattr(args, "species", None)
+                    result,
+                    result.command,
+                    species=getattr(args, "species", None),
+                    dense_sa=bool(getattr(args, "dense_sa", False)),
                 )
                 _run(args, explicit_dests, result)
         finally:

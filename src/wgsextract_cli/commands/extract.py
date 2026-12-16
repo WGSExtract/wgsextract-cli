@@ -165,9 +165,9 @@ def require_reference(
             signature = calculate_bam_md5(input_path, header=header)
             genome = catalog_genome_for(header, signature)
             if genome:
-                hint = f" Install the matching reference explicitly: wgsextract ref library --install {genome['code']}"
+                hint = f" Install the matching reference explicitly: wgsextract ref get {genome['code']}"
         if not hint:
-            hint = " Select the matching reference with wgsextract ref library, then pass its FASTA with --ref."
+            hint = " Select the matching reference with wgsextract ref list, then pass its FASTA with --ref."
         raise UsageError(
             SHARED_LOG_MESSAGES["ref_required_for"].format(task=task) + hint
         )

@@ -34,7 +34,7 @@ Some actions need data or tools that the user installs separately, such as a ref
 The app runs `command` with the command line appended, in the bundle workspace. Its last line on stdout must be a JSON object:
 
 ```json
-{"missing": [{"id": "hs37d5", "kind": "genome", "name": "hs37d5", "installArguments": ["ref", "library", "--install", "hs37d5"]}]}
+{"missing": [{"id": "hs37d5", "kind": "genome", "name": "hs37d5", "installArguments": ["ref", "get", "hs37d5"]}]}
 ```
 
 - `id` names the item when the app asks for it to be installed.

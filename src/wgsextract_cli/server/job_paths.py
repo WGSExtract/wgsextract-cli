@@ -265,11 +265,17 @@ def prepare_submission(
     if guard is not None:
         guard.check_request(original)
     values = op.request_values(original)
-    if default_outdir and "outdir" in values and not values["outdir"]:
+    if (
+        default_outdir
+        and "outdir" in values
+        and not values["outdir"]
+        and not op.params.WRITES_BESIDE
+    ):
         values["outdir"] = default_outdir
     inferred_lab_default = (
         "outdir" in values
         and not values["outdir"]
+        and not op.params.WRITES_BESIDE
         and not settings.get("output_directory")
     )
     filled = with_config_defaults(params_from_json(op, values))
@@ -441,6 +447,7 @@ def prepare_submission(
         issue is None
         and guard is not None
         and isinstance(effective, RefIndexParams)
+        and not effective.dense_sa
         and effective.ref is not None
         and effective.ref.is_file()
         and not is_cloud_offline_path(effective.ref)

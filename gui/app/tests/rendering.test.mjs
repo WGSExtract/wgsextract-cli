@@ -644,7 +644,7 @@ test("an action keeps other pages' library lists cached unless it is in their co
       manifest: {
         pages: [
           { id: "tools", sections: [{ id: "s", controls: [list("tools", ["--json", "tools", "list"])] }] },
-          { id: "genomes", sections: [{ id: "s", controls: [list("genomes", ["--json", "ref", "library", "--list", "{{ref_path}}"])] }] },
+          { id: "genomes", sections: [{ id: "s", controls: [list("genomes", ["--json", "ref", "list", "{{ref_path}}"])] }] },
           { id: "vcf", sections: [{ id: "s", controls: [{ id: "callers", kind: "dropdown", dataSource: { path: "x" } }] }] },
         ],
       },
@@ -680,7 +680,7 @@ test("an action keeps other pages' library lists cached unless it is in their co
   // Placeholders are read as interpolation reads them: spaces and a config. prefix still name the field.
   for (const placeholder of ["{{ ref_path }}", "{{config.ref_path}}", "{{ref_path.all}}"]) {
     reset();
-    state.manifest.pages[1].sections[0].controls[0].dataSource.arguments = ["--json", "ref", "library", "--list", placeholder];
+    state.manifest.pages[1].sections[0].controls[0].dataSource.arguments = ["--json", "ref", "list", placeholder];
     invalidateAfterFieldChange(["ref_path"]);
     assert.deepEqual(cached(), ["control:tools"], placeholder);
   }

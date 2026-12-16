@@ -106,6 +106,13 @@ const RETIRED_OPS = new Set([
   "example-genome/list",
   "example-genome/download",
   "ref/test-genome",
+  "ref/dense-sa",
+  "ref/verify",
+  "ref/count-ns",
+  "ref/download",
+  "ref/library",
+  "ref/library-list",
+  "ref/library-delete",
 ]);
 
 function loadApiSpec(): MockSchema {

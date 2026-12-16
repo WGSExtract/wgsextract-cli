@@ -338,7 +338,7 @@ def fasta_index_items(fasta: Path, *, required: bool = True) -> list[Item]:
             )
         ]
     suffixes = [".fai", *([".gzi"] if is_bgzf(str(fasta)) else [])]
-    fix = ["ref", "verify", "--ref", str(fasta)]
+    fix = ["ref", "check", "--ref", str(fasta)]
     items = []
     for suffix in suffixes:
         index = append_suffix(fasta, suffix)
@@ -409,6 +409,6 @@ def _annotation_reference(need: AnnotationNeed) -> list[Item]:
             + f" the reference FASTA of {build}",
             evidence={"build": need.build},
             fix_text=f"Give the FASTA of {build} with --ref, or install the "
-            "genome (`wgsextract ref library --list` names them).",
+            "genome (`wgsextract ref list` names them).",
         )
     ]

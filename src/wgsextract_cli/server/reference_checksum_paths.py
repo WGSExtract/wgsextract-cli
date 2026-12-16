@@ -49,7 +49,7 @@ from .reference_resources import resource_download_files
 if TYPE_CHECKING:
     from wgsextract_cli.api._ref_acmg import RefAcmgDataParams
     from wgsextract_cli.api._ref_genomes import (
-        RefLibraryParams,
+        RefGetParams,
         RefStatusParams,
     )
     from wgsextract_cli.api._ref_resources import (
@@ -153,8 +153,8 @@ CHECKSUM_OPERATIONS = frozenset(
         "ref acmg-data",
         "ref gnomad",
         "ref gene-map",
+        "ref get",
         "ref gnomad-sv",
-        "ref library",
         "ref somalier",
         "ref status",
         "library examples",
@@ -463,17 +463,17 @@ def _download_staging_paths(path: Path, url: str | None) -> Iterator[Path]:
         )
 
 
-def _genome_checksum_paths(params: RefLibraryParams) -> Iterator[Path]:
+def _genome_checksum_paths(params: RefGetParams) -> Iterator[Path]:
     from wgsextract_cli.core.ref_library.assets import (
         genome_restart_target,
         reference_genomes_dir,
     )
     from wgsextract_cli.core.ref_library.catalog import library_mirrors
 
-    if not params.install:
+    if not params.genome:
         return
     try:
-        mirrors = library_mirrors(params.install)
+        mirrors = library_mirrors(params.genome)
     except WGSExtractError:
         return  # An invalid catalog selection has no paths to disclose.
     library = params.library()
@@ -1252,10 +1252,10 @@ def reference_checksum_paths(
         yield from (
             entry for entry in params.implied_paths() if entry[0] == "annotation"
         )
-    elif cmd == "ref library":
+    elif cmd == "ref get":
         yield from (
             ("ref", path)
-            for path in _genome_checksum_paths(cast("RefLibraryParams", params))
+            for path in _genome_checksum_paths(cast("RefGetParams", params))
         )
     elif cmd == "ref gene-map" and not getattr(params, "delete", False):
         yield from (

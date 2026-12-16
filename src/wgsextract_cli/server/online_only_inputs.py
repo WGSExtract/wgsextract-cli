@@ -47,7 +47,9 @@ from wgsextract_cli.core.vcf_repair import probe_vcf_header
 
 from . import online_only_approval
 
-_OUTPUT_PATH_FIELDS = frozenset({"outdir", "output", "output_r2", "save_answers"})
+_OUTPUT_PATH_FIELDS = frozenset(
+    {"out", "outdir", "output", "output_r2", "save_answers"}
+)
 # Operations whose worker reads no reference FASTA for a VCF input. (annotate vep
 # passes its FASTA to VEP, --fasta.)
 _NO_VCF_REFERENCE_OPERATIONS = frozenset(
@@ -288,6 +290,7 @@ def skips_reference_input(
         (op_name == "annotate/custom" and bool(values.get("ann_vcf")))
         or (op_name == "vcf/repair" and getattr(params, "source", None) == "ftdna")
         or (op_name == "qc/vcf" and getattr(params, "engine", None) != "variantqc")
+        or (op_name == "ref/get" and bool(getattr(params, "url", None)))
     )
 
 
@@ -421,7 +424,11 @@ def online_only_input_entries(
                     continue
                 if references_only:
                     path = Path(expand_path(path))
-                if field.name == "ref" and params.COMMAND == "ref dense-sa":
+                if (
+                    field.name == "ref"
+                    and params.COMMAND == "ref index"
+                    and getattr(params, "dense_sa", False)
+                ):
                     from wgsextract_cli.core.dense_suffix_array import (
                         dense_sa_read_paths,
                     )
@@ -430,7 +437,7 @@ def online_only_input_entries(
                         path,
                         delete=bool(getattr(params, "delete", False)),
                         list_files=bool(getattr(params, "list_files", False)),
-                        interval=int(getattr(params, "interval", 16)),
+                        interval=int(getattr(params, "interval", None) or 16),
                     ):
                         record(field.name, candidate)
                     continue
@@ -564,9 +571,14 @@ def online_only_input_entries(
         ):
             record(*region_bed)
 
-        ref_verify_path = getattr(params, "ref", None)
-        if references_only and params.COMMAND == "ref verify" and ref_verify_path:
-            folder = Path(expand_path(ref_verify_path))
+        ref_check_path = getattr(params, "ref", None)
+        if (
+            references_only
+            and params.COMMAND == "ref check"
+            and not getattr(params, "count_ns", False)
+            and ref_check_path
+        ):
+            folder = Path(expand_path(ref_check_path))
             if read_scope.may_follow(folder) and folder.is_dir():
                 selection = _disclosed_reference(folder, "", "", None)
                 if selection.fasta is not None:

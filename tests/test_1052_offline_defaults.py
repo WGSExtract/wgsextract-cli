@@ -184,7 +184,7 @@ def test_1052_default_inspection_and_extraction_use_real_tools_offline(
 
 def test_1052_empty_library_status_does_not_probe_servers(tmp_path, blocked_network):
     settings["reference_library"] = str(tmp_path / "library")
-    result = api.ref.library_list(api.RefLibraryListParams(ref=tmp_path / "library"))
+    result = api.ref.list(api.RefListParams(ref=tmp_path / "library"))
     assert result.exit_code == 0
     assert not blocked_network
 
@@ -207,7 +207,7 @@ def test_1052_reference_genomes_page_lists_offline_and_keeps_stale_cached_sizes(
     library = tmp_path / "library"
     library.mkdir()
     command = [*control["dataSource"]["arguments"], "--ref", str(library)]
-    empty = CommandResult(command="ref library")
+    empty = CommandResult(command="ref list")
     with collecting(empty):
         run_wgsextract(*command)
     assert empty.details is not None
@@ -218,7 +218,7 @@ def test_1052_reference_genomes_page_lists_offline_and_keeps_stale_cached_sizes(
         json.dumps({url: {"bytes": 123456, "fetched_at": 0}}),
         encoding="utf-8",
     )
-    cached = CommandResult(command="ref library")
+    cached = CommandResult(command="ref list")
     with collecting(cached):
         run_wgsextract(*command)
     assert cached.details is not None

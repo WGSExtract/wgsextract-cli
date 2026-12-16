@@ -524,7 +524,7 @@ def test_cli_region_output_pairs_keep_both_manifests(tmp_path, pair, _manifest_s
 
 def test_urls_and_secret_options_are_redacted_from_argv_and_params(tmp_path, capsys):
     url = "https://user:pass@example.org/ref.fa.gz?token=s3cret#frag"
-    argv = ["ref", "download", "--url", url, f"--mirror={url}", "--api-key", "k3y"]
+    argv = ["ref", "get", "--url", url, f"--mirror={url}", "--api-key", "k3y"]
 
     def command(args):
         results.warn("slow_mirror", f"Slow mirror {url}")
@@ -547,7 +547,7 @@ def test_urls_and_secret_options_are_redacted_from_argv_and_params(tmp_path, cap
     clean = "https://example.org/ref.fa.gz"
     assert provenance["argv"] == [
         "ref",
-        "download",
+        "get",
         "--url",
         clean,
         f"--mirror={clean}",

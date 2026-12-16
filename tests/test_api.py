@@ -759,7 +759,7 @@ def test_done_callbacks_run_in_the_context_they_were_added_in(tmp_path):
 def test_read_only_calls_asked_to_save_files_run_one_at_a_time(
     variant, overlaps, fake_data, tmp_path, monkeypatch
 ):
-    """#824 review: info --detailed/--format and ref library-list
+    """#824 review: info --detailed/--format and ref list
     --remote-sizes ran beside each other like plain reads, racing on their
     tables and the library's size cache."""
     import threading
@@ -776,10 +776,8 @@ def test_read_only_calls_asked_to_save_files_run_one_at_a_time(
 
     def call(progress, cancel):
         if variant == "sizes":
-            params = api.RefLibraryListParams(ref=tmp_path, remote_sizes=True)
-            return api.ref.library_list(
-                params, progress=progress, cancel=cancel, check=False
-            )
+            params = api.RefListParams(ref=tmp_path, remote_sizes=True)
+            return api.ref.list(params, progress=progress, cancel=cancel, check=False)
         params = api.InfoParams(input=bam, ref=ref, outdir=tmp_path, **info[variant])
         return api.info.info(params, progress=progress, cancel=cancel, check=False)
 

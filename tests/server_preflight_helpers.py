@@ -129,8 +129,8 @@ def review_download_plan(
     """Compute a reviewed public download plan directly through kept domain modules."""
     opts = dict(options or {})
     if kind == "reference":
-        op_name = "ref/library"
-        raw: dict[str, Any] = {"install": identifier, **opts}
+        op_name = "ref/get"
+        raw: dict[str, Any] = {"genome": identifier, **opts}
     elif kind == "resource":
         if identifier not in reference_resources.RESOURCE_INSTALLS:
             raise path_guard.RequestError(

@@ -43,7 +43,7 @@ const (
 	// RemoveSourceOp matches REMOVE in src/wgsextract_cli/api/_specs/_server_bam.py.
 	RemoveSourceOp = "bam/remove-source"
 	// ReferenceRemovalOp matches REFERENCE_REMOVAL in src/wgsextract_cli/server/operations.py.
-	ReferenceRemovalOp = "ref/library-delete"
+	ReferenceRemovalOp = "ref/remove"
 	// ServerStoppedMessage matches SERVER_STOPPED in src/wgsextract_cli/server/jobs.py.
 	ServerStoppedMessage = "Stopped because WGS Extract shut down or restarted before the job finished. Run it again."
 
@@ -695,6 +695,7 @@ func (rec *JobRecord) Detail(queue *JobQueue, includeInputs bool) JobDetail {
 		BatchMember:        rec.BatchMember,
 		Queue:              queue.Clone(),
 		Destructive:        JobDeletesData(rec.Op, rec.Params),
+		RecipeSelector:     recipeSelector(rec.Op, rec.Params),
 		Failure:            AdviceFor(rec.Status, rec.Error, rec.ExitCode, rec.Op),
 		RecipeSelector:     recipeSelector(rec.Op, rec.Params),
 	}
@@ -765,6 +766,7 @@ func (rec *JobRecord) RemoteDetail(queue *JobQueue) JobDetail {
 		Queue:              queue.Clone(),
 		Origin:             redactRemoteOrigin(rec.Origin),
 		Destructive:        JobDeletesData(rec.Op, rec.Params),
+		RecipeSelector:     recipeSelector(rec.Op, rec.Params),
 		Failure:            AdviceFor(rec.Status, rec.Error, rec.ExitCode, rec.Op),
 		RecipeSelector:     recipeSelector(rec.Op, rec.Params),
 	}
@@ -983,9 +985,9 @@ var (
 		"ref/dbsnp":               {},
 		"ref/gene-map":            {},
 		"ref/gerp":                {},
+		"ref/get":                 {},
 		"ref/gnomad-sv":           {},
 		"ref/imputation":          {},
-		"ref/library":             {},
 		"ref/pharmgkb":            {},
 		"ref/phylop":              {},
 		"ref/revel":               {},
@@ -1225,6 +1227,14 @@ func recipeSelector(op string, params map[string]any) string {
 		}
 		if boolParam(params, "download") {
 			return "download"
+		}
+	case "ref/index":
+		if boolParam(params, "dense_sa") {
+			return "dense-sa"
+		}
+	case "ref/check":
+		if boolParam(params, "count_ns") {
+			return "count-ns"
 		}
 	}
 	return ""
@@ -1484,7 +1494,7 @@ func AnalysisKey(op string, params map[string]any) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// PrepareReferenceIdentity resolves and guards rec.ReferenceIdentity for ref/library downloads
+// PrepareReferenceIdentity resolves and guards rec.ReferenceIdentity for ref/get downloads
 // against allowed roots (nil means unrestricted; empty non-nil denies all), matching
 // Job.prepare_reference_identity() in src/wgsextract_cli/server/job_record.py.
 func (rec *JobRecord) PrepareReferenceIdentity(allowed []string) {
@@ -1492,10 +1502,10 @@ func (rec *JobRecord) PrepareReferenceIdentity(allowed []string) {
 		return
 	}
 	rec.ReferenceIdentity = nil
-	if rec.Op != "ref/library" || !rec.IsDownload() {
+	if rec.Op != "ref/get" || !rec.IsDownload() {
 		return
 	}
-	selector, okSel := rec.Params["install"].(string)
+	selector, okSel := rec.Params["genome"].(string)
 	ref, okRef := rec.Params["ref"].(string)
 	if !okSel || !okRef || strings.TrimSpace(selector) == "" || strings.TrimSpace(ref) == "" {
 		return

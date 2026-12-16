@@ -235,7 +235,7 @@ func runServe(args []string) error {
 	mcpAllowJobs := fs.Bool("mcp-allow-jobs", false, "allow mutating job tools and cancel_job over /mcp")
 	mcpDiscoveryFile := fs.String("mcp-discovery-file", "", "optional path to write per-launch MCP URL and bearer token JSON (mode 0600)")
 	allowDestructive := fs.Bool("allow-destructive", false, "allow destructive operations in native ops and MCP modes")
-	allowReferenceRemoval := fs.Bool("allow-reference-removal", false, "allow authenticated catalog reference removal (ref/library-delete with token) on loopback HTTP")
+	allowReferenceRemoval := fs.Bool("allow-reference-removal", false, "allow authenticated catalog reference removal (ref/remove with token) on loopback HTTP")
 	networkFlag := fs.String("network", "", "optional listener network policy cap ('off', 'low', or 'full')")
 	pythonBin := fs.String("python", "", "Python executable path for worker.py and preflight delegation (defaults to python3)")
 	cliOnly := fs.Bool("cli-only", false, "restrict listener to CLI /v1 and/or /mcp protocol with Bearer auth, disabling desktop /api/* and remote listener")

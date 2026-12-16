@@ -29,6 +29,7 @@ import {
 import { diagnosticAdvice } from "../src/jobs/failure-advice.ts";
 import { jobTitle } from "../src/jobs/details.ts";
 import { readLogSnapshot } from "../src/jobs/log.ts";
+import { jobTitle, savedRecipeSelector, savedRecipeSlug, toolHref } from "../src/jobs/details.ts";
 import { needsPublicData, publicDataHref } from "../src/jobs/recovery.ts";
 import { offlineRefHref } from "../src/tools/context.ts";
 import { relatednessPairs, relatednessPeople, relatednessSamples } from "../src/jobs/relatedness.ts";
@@ -207,8 +208,8 @@ test("A replayed measured step advances the bar, but a job boundary does not (#2
 test("Jobs separates active downloads while surfacing a failed download in Needs you", () => {
   const jobs: Job[] = [
     { id: "local", op: "ref/index", status: "running", created: "2026-01-01" },
-    { id: "paused", op: "ref/library", lane: "download", status: "cancelled", created: "2026-01-01" },
-    { id: "fetch", op: "ref/library", lane: "download", status: "running", created: "2026-01-02" },
+    { id: "paused", op: "ref/get", lane: "download", status: "cancelled", created: "2026-01-01" },
+    { id: "fetch", op: "ref/get", lane: "download", status: "running", created: "2026-01-02" },
     { id: "missing", op: "ref/clinvar", lane: "download", status: "failed", created: "2026-01-03" },
   ];
   const groups = groupJobs(jobs);
@@ -254,7 +255,7 @@ test("#2180: diagnosticAdvice routes vep_cache_missing to Reference data and mis
   assert.equal(mismatch?.href, "/next/references/genomes");
 });
 
-test("#2180: public-data fallback routes non-genome jobs to Reference data and ref/library to Reference genomes", () => {
+test("#2180: public-data fallback routes non-genome jobs to Reference data and ref/get to Reference genomes", () => {
   const cancelledMicroarray: Job = {
     id: "micro-1",
     op: "microarray",
@@ -266,16 +267,65 @@ test("#2180: public-data fallback routes non-genome jobs to Reference data and r
   assert.equal(publicDataHref(cancelledMicroarray), "/next/references/data");
   assert.equal(publicDataHref({ op: "health/pgs" }), "/next/references/data");
   assert.equal(publicDataHref({ op: "ref/clinvar" }), "/next/references/data");
-  assert.equal(publicDataHref({ op: "ref/library" }), "/next/references/genomes");
+  assert.equal(publicDataHref({ op: "ref/get" }), "/next/references/genomes");
   assert.equal(
-    publicDataHref({ op: "ref/library", reference_download: { code: "hs38", library: "/ref" } }),
+    publicDataHref({ op: "ref/get", reference_download: { code: "hs38", library: "/ref" } }),
     "/next/references/genomes"
   );
   assert.equal(offlineRefHref("reads/align"), "/next/references/genomes");
   assert.equal(offlineRefHref("reads/realign"), "/next/references/genomes");
   assert.equal(offlineRefHref("ref/index"), "/next/references/genomes");
+  assert.equal(offlineRefHref("ref/check"), "/next/references/genomes");
   assert.equal(offlineRefHref("annotate/vep"), "/next/references/data");
   assert.equal(offlineRefHref("microarray"), "/next/references/data");
+});
+
+test("#2181: jobTitle distinguishes ref/index dense-sa and ref/check count-ns modes", () => {
+  assert.notEqual(jobTitle({ op: "ref/index" }), jobTitle({ op: "ref/index", recipe_selector: "dense-sa" }));
+  assert.notEqual(jobTitle({ op: "ref/check" }), jobTitle({ op: "ref/check", recipe_selector: "count-ns" }));
+  assert.equal(
+    savedRecipeSlug({
+      id: "c1",
+      op: "ref/check",
+      recipe_selector: "count-ns",
+      status: "succeeded",
+      created: "2026-01-01",
+    }),
+    "reference-n-counts"
+  );
+  assert.equal(
+    savedRecipeSlug({
+      id: "i1",
+      op: "ref/index",
+      recipe_selector: "dense-sa",
+      status: "succeeded",
+      created: "2026-01-01",
+    }),
+    "sort-index"
+  );
+  assert.equal(
+    savedRecipeSelector({
+      id: "i1",
+      op: "ref/index",
+      recipe_selector: "dense-sa",
+      status: "succeeded",
+      created: "2026-01-01",
+    }),
+    "dense-sa"
+  );
+  const verifyJob: Job = { id: "v1", op: "ref/check", status: "succeeded", created: "2026-01-01" };
+  assert.equal(toolHref(verifyJob.op, savedRecipeSlug(verifyJob), savedRecipeSelector(verifyJob)), undefined);
+  const countNsJob: Job = {
+    id: "c2",
+    op: "ref/check",
+    recipe_selector: "count-ns",
+    status: "succeeded",
+    created: "2026-01-01",
+  };
+  assert.match(
+    toolHref(countNsJob.op, savedRecipeSlug(countNsJob), savedRecipeSelector(countNsJob)) ?? "",
+    /reference-n-counts/
+  );
 });
 
 test("#2223: onlineOnlyName extracts filename from server message and falls back cleanly", () => {
@@ -527,7 +577,7 @@ test("#2684: isBackgroundProbe separates internal query probes from user jobs an
       origin: { surface: "tools" },
     },
     { id: "probe-ref", op: "ref/status", kind: "query", status: "succeeded", created },
-    { id: "probe-lib", op: "ref/library-list", status: "succeeded", created },
+    { id: "probe-lib", op: "ref/list", status: "succeeded", created },
     { id: "probe-deps-list", op: "tools/list", status: "running", created },
     { id: "probe-deps-check", op: "tools/check", kind: "query", status: "succeeded", created },
     {

@@ -10,11 +10,9 @@ from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._ref_genomes import (
-    RefCountNsParams,
-    RefDownloadParams,
+    RefCheckParams,
     RefIndexParams,
-    RefLibraryListParams,
-    RefVerifyParams,
+    RefListParams,
 )
 from wgsextract_cli.commands._messages.ref import LOG_MESSAGES
 from wgsextract_cli.core import bwa_mem2, execution_context, online_only
@@ -72,14 +70,14 @@ from wgsextract_cli.core.utils import (
 from wgsextract_cli.core.variant_files import verify_paths_exist
 
 
-def run_download(params: RefDownloadParams) -> None:
-    out = fspath(params.out)
+def download_url_fasta(raw_url: str, out_path: Path) -> None:
+    out = fspath(out_path)
     if Path(out).is_dir():
         raise WGSExtractError(f"Output path is a directory: {out}")
 
-    url = redact_urls(params.url)
+    url = redact_urls(raw_url)
     logging.info(LOG_MESSAGES["ref_downloading"].format(url=url, path=out))
-    if not download_file(params.url, out):
+    if not download_file(raw_url, out):
         raise WGSExtractError(f"Download failed: {url} -> {out}")
     current_result().add_output(out, "download")
     manifest = manifest_path(Path(out))
@@ -88,6 +86,11 @@ def run_download(params: RefDownloadParams) -> None:
 
 
 def run_index(params: RefIndexParams) -> None:
+    if params.dense_sa:
+        from .dense_sa import run_dense_sa
+
+        run_dense_sa(params)
+        return
     aligner = params.aligner or "bwa"
     verify_dependencies(["samtools", aligner])
     log_dependency_info(["samtools", aligner])
@@ -139,7 +142,7 @@ def _index_reference(ref: str, aligner: str, download: bool) -> None:
     current_result().set_reference(ref)
 
 
-def run_count_ns(params: RefCountNsParams) -> None:
+def _run_count_ns(params: RefCheckParams) -> None:
     """Write <ref>_ncnt.csv / <ref>_nbin.csv next to the FASTA, or into --outdir."""
     if not params.ref:
         raise UsageError("--ref is required.")
@@ -238,13 +241,16 @@ def _check_dict_matches(ref: str, lengths: dict[str, int]) -> None:
         )
 
 
-def cmd_count_ns(args: argparse.Namespace) -> None:
+def cmd_check(args: argparse.Namespace) -> None:
     if "outdir" not in getattr(args, "_explicit_dests", set()):
         args.outdir = None  # configured output_directory must not relocate sidecars
-    _cli_count_ns(args)
+    _cli_check(args)
 
 
-def run_verify(params: RefVerifyParams) -> None:
+def run_check(params: RefCheckParams) -> None:
+    if params.count_ns:
+        _run_count_ns(params)
+        return
     verify_dependencies(["samtools"])
     log_dependency_info(["samtools"])
     if not params.ref:
@@ -368,7 +374,7 @@ def _annotation_resources(reflib_dir: str) -> dict[str, dict[str, bool]]:
     }
 
 
-def run_library_list(params: RefLibraryListParams) -> None:
+def run_list(params: RefListParams) -> None:
     """The catalog's genomes with their state in the library, and its
     annotation data, as ``details`` and the CLI's table."""
     reflib_dir = "" if params.catalog_only else str(params.library())
@@ -476,8 +482,6 @@ def run_library_list(params: RefLibraryListParams) -> None:
     human_output(rule)
 
 
-cmd_download = cli_handler(RefDownloadParams, run_download)
 cmd_index = cli_handler(RefIndexParams, run_index)
-_cli_count_ns = cli_handler(RefCountNsParams, run_count_ns)
-cmd_ref_verify = cli_handler(RefVerifyParams, run_verify)
-cmd_library_list = cli_handler(RefLibraryListParams, run_library_list)
+_cli_check = cli_handler(RefCheckParams, run_check)
+cmd_list = cli_handler(RefListParams, run_list)

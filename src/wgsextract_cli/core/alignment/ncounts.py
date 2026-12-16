@@ -30,7 +30,7 @@ def reference_n_lengths(
     contigs share (chr1 and 1).
 
     For a ``selected`` FASTA (the user's --ref): its N-count table entry under
-    the header's signature, else its own ``_ncnt.csv`` (ref count-ns), else its
+    the header's signature, else its own ``_ncnt.csv`` (ref check --count-ns), else its
     entry under its name alone (a subset header); never another genome's.
     Otherwise the table entry for the signature, unless genomes sharing it
     differ."""
@@ -86,7 +86,7 @@ def _unavailable() -> ReferenceNs:
             "n_counts_unavailable",
             "The reference's N counts are unknown, so depth and breadth include "
             "its N gaps; give its FASTA with --ref after running `wgsextract ref "
-            "count-ns --ref FASTA`.",
+            "check --count-ns --ref FASTA`.",
         ),
     )
 

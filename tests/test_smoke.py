@@ -171,9 +171,9 @@ COMMANDS: list[tuple[str, list[str]]] = [
         "reads align dog",
         ["reads", "align", "--r1", "{fastq}", "--species", "dog", "--ref", "{ref}"],
     ),
-    ("ref download", ["ref", "download", "--url", "http://fake", "--out", "out.fa"]),
+    ("ref get url", ["ref", "get", "--url", "http://fake", "--out", "out.fa"]),
     ("ref index", ["ref", "index", "--ref", "fake.fa"]),
-    ("ref library", ["ref", "library"]),
+    ("ref list", ["ref", "list"]),
     ("ref gene-map", ["ref", "gene-map"]),
     (
         "reads align",

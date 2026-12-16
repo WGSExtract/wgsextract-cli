@@ -203,7 +203,7 @@ def test_1901_ref_download_reports_first_use_manifest(tmp_path, server):
     from wgsextract_cli import api
 
     dest = tmp_path / "reference.fa"
-    result = api.ref.download(api.RefDownloadParams(url=server.url, out=dest))
+    result = api.ref.get(api.RefGetParams(url=server.url, out=dest))
     assert dest.read_bytes() == DATA
     assert any(w.code == "download_trust_on_first_use" for w in result.warnings)
     manifest = dest.with_name("reference.fa.download.json")

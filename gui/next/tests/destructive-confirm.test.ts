@@ -22,6 +22,16 @@ test("#2195: destructive confirmation is driven by the op-level schema flag, not
   assert.equal(needsDestructiveConfirmation(op("reads/index", {}, false)), false);
   assert.equal(needsDestructiveConfirmation(undefined), false);
   assert.equal(needsDestructiveConfirmation(op("reads/unindex", {}, true), true), false);
+  const refIndexOp = op("ref/index", { ref: { type: "string" }, delete: { type: "boolean" } }, true);
+  assert.equal(needsDestructiveConfirmation(refIndexOp, false, { ref: "/ref/hs38.fa" }), false);
+  assert.equal(
+    needsDestructiveConfirmation(refIndexOp, false, { ref: "/ref/hs38.fa", dense_sa: true, list_files: true }),
+    false
+  );
+  assert.equal(
+    needsDestructiveConfirmation(refIndexOp, false, { ref: "/ref/hs38.fa", dense_sa: true, delete: true }),
+    true
+  );
 });
 
 test("#2195: canRerun blocks destructive operations and server-flagged destructive jobs", () => {
@@ -30,7 +40,7 @@ test("#2195: canRerun blocks destructive operations and server-flagged destructi
     "vcf/unindex",
     "library/facts/unset",
     "bam/remove-source",
-    "ref/library-delete",
+    "ref/remove",
     "vep/delete",
     "library/remove",
   ]) {

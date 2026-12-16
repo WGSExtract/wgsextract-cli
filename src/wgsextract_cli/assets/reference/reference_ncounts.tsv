@@ -1,4 +1,4 @@
-# N bases per reference genome, measured from each FASTA (ref count-ns).
+# N bases per reference genome, measured from each FASTA (ref check --count-ns).
 # One row per sequence with N bases; '*' gives the genome's length and N total.
 #reference	signature	sequence	length	n_bases
 CHM13v11Y.fa.gz	0dfc6af84589531ba6c7c7a2bfda581f	chrY	57227415	33591060

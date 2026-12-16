@@ -126,6 +126,69 @@ def _is_legacy_library_command(command: str) -> bool:
     return command in LEGACY_LIBRARY_COMMANDS
 
 
+def _is_legacy_ref_library(command: str) -> bool:
+    from .command_migration import LEGACY_REF_LIBRARY
+
+    return command == LEGACY_REF_LIBRARY
+
+
+def _is_legacy_ref_dense_sa(command: str) -> bool:
+    from .command_migration import LEGACY_REF_DENSE_SA
+
+    return command == LEGACY_REF_DENSE_SA
+
+
+def _resolved_ref_library_command(document: Mapping[str, Any]) -> str:
+    """Choose ``ref list``, ``ref remove``, or ``ref get`` from saved CLI provenance."""
+    provenance = document.get("provenance")
+    if isinstance(provenance, Mapping):
+        params = provenance.get("params")
+        if isinstance(params, Mapping):
+            if params.get("list") is True:
+                return "ref list"
+            if params.get("delete"):
+                return "ref remove"
+            if params.get("install"):
+                return "ref get"
+        argv = provenance.get("argv")
+        if isinstance(argv, list) and all(isinstance(arg, str) for arg in argv):
+            if "--list" in argv:
+                return "ref list"
+            if any(arg == "--delete" or arg.startswith("--delete=") for arg in argv):
+                return "ref remove"
+            if any(arg == "--install" or arg.startswith("--install=") for arg in argv):
+                return "ref get"
+    details = document.get("details")
+    if isinstance(details, Mapping):
+        if "genomes" in details:
+            return "ref list"
+        if "deleted" in details and "bytes_freed" in details:
+            return "ref remove"
+    return "ref get"
+
+
+def _strip_interval_argv(args: list[str]) -> list[str]:
+    """Drop ``--interval N`` from dense-SA list/delete argv where it is invalid."""
+    if not any(arg in ("--list", "--delete") for arg in args):
+        return args
+    cleaned: list[str] = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--":
+            cleaned.extend(args[index:])
+            break
+        if arg == "--interval":
+            index += 2
+            continue
+        if arg.startswith("--interval="):
+            index += 1
+            continue
+        cleaned.append(arg)
+        index += 1
+    return cleaned
+
+
 def _rewritten_params(old: str, current: object) -> dict[str, Any] | None:
     params = current if isinstance(current, dict) else {}
     updated = dict(params)
@@ -142,6 +205,19 @@ def _rewritten_params(old: str, current: object) -> dict[str, Any] | None:
                 value = updated.pop(legacy_key)
                 if updated.get("mygenomes_library") is None:
                     updated["mygenomes_library"] = value
+                changed = True
+    if _is_legacy_ref_library(old):
+        if "install" in updated and "genome" not in updated:
+            updated["genome"] = updated.pop("install")
+            changed = True
+    if _is_legacy_ref_dense_sa(old):
+        if (
+            updated.get("list_files")
+            or updated.get("list")
+            or updated.get("delete")
+        ):
+            if "interval" in updated:
+                updated.pop("interval", None)
                 changed = True
     if added := _renamed_arguments(old):
         updated.update({k: _param_value(v) for k, v in added.items()})
@@ -166,6 +242,28 @@ def _canonicalize_library_argv(args: list[str]) -> list[str] | None:
                 changed = True
                 break
     return rewritten if changed else None
+
+
+def _rewrite_ref_library_argv(args: list[str]) -> list[str] | None:
+    """Rewrite legacy reference-library mode flags to ``ref list|get|remove``."""
+    rest: list[str] = []
+    verb: str | None = None
+    for arg in args:
+        if arg == "--list":
+            verb = "list"
+        elif arg == "--delete":
+            verb = "remove"
+        elif arg.startswith("--delete="):
+            verb = "remove"
+            rest.append(arg.partition("=")[2])
+        elif arg == "--install":
+            verb = "get"
+        elif arg.startswith("--install="):
+            verb = "get"
+            rest.append(arg.partition("=")[2])
+        else:
+            rest.append(arg)
+    return ["ref", verb, *rest] if verb else None
 
 
 def _custom_region_argv(args: list[str]) -> list[str] | None:
@@ -231,6 +329,16 @@ def _rewrite_command_prefix(
     ):
         if body == old or (body.startswith(old) and body[len(old)].isspace()):
             args = body[len(old) :]
+            if _is_legacy_ref_library(old):
+                with contextlib.suppress(ValueError):
+                    if (
+                        lib := _rewrite_ref_library_argv(shlex.split(args))
+                    ) is not None:
+                        return f"{prefix}{shlex.join(lib)}"
+            if _is_legacy_ref_dense_sa(old):
+                with contextlib.suppress(ValueError):
+                    stripped = _strip_interval_argv(shlex.split(args))
+                    args = (" " + shlex.join(stripped)) if stripped else ""
             if _is_legacy_custom_extract(old):
                 with contextlib.suppress(ValueError):
                     if (literal := _custom_region_argv(shlex.split(args))) is not None:
@@ -328,6 +436,10 @@ def _rewrite_step_argv(
         words = old.split()
         if argv[: len(words)] == words:
             args = argv[len(words) :]
+            if _is_legacy_ref_library(old) and (lib := _rewrite_ref_library_argv(args)):
+                return lib
+            if _is_legacy_ref_dense_sa(old):
+                args = _strip_interval_argv(args)
             if _is_legacy_custom_extract(old):
                 args = _custom_region_argv(args) or args
             elif _is_legacy_library_command(old):
@@ -392,13 +504,40 @@ def _rewrite_result_dict(
     document: dict[str, Any], renamed_commands: Mapping[str, str]
 ) -> bool:
     old = document.get("command")
-    changed = _rewrite_name_field(document, renamed_commands)
-    if changed and isinstance(old, str):
+    if isinstance(old, str) and _is_legacy_ref_library(old):
+        target = _resolved_ref_library_command(document)
+        document["command"] = target
+        changed = True
         provenance = document.get("provenance")
-        if isinstance(provenance, dict):
-            params = _rewritten_params(old, provenance.get("params"))
-            if params is not None:
-                provenance["params"] = params
+        if isinstance(provenance, dict) and isinstance(
+            prov_params := provenance.get("params"), dict
+        ):
+            updated = dict(prov_params)
+            if target == "ref list":
+                updated.pop("list", None)
+            elif target == "ref remove":
+                if "delete" in updated:
+                    value = updated.pop("delete")
+                    if bool(provenance.get("argv")) or "genome" in updated:
+                        updated.setdefault("ref_genome", value)
+                    else:
+                        updated["genome"] = value
+            elif target == "ref get":
+                if "install" in updated:
+                    value = updated.pop("install")
+                    if bool(provenance.get("argv")) or "genome" in updated:
+                        updated.setdefault("ref_genome", value)
+                    else:
+                        updated["genome"] = value
+            provenance["params"] = updated
+    else:
+        changed = _rewrite_name_field(document, renamed_commands)
+        if changed and isinstance(old, str):
+            provenance = document.get("provenance")
+            if isinstance(provenance, dict):
+                params = _rewritten_params(old, provenance.get("params"))
+                if params is not None:
+                    provenance["params"] = params
 
     run = document.get("run")
     children = run.get("children") if isinstance(run, dict) else None

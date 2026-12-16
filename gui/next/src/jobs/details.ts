@@ -16,7 +16,7 @@ const taskNames: Record<string, () => string> = {
   "reads/index": () => message("next.jobs.task.index"),
   "vcf/compress": () => message("next.data.catalog.compress-vcf-with-bgzf"),
   "vcf/sort": () => message("next.data.catalog.sort-vcf"),
-  "ref/library": () => message("next.jobs.task.downloadData"),
+  "ref/get": () => message("next.jobs.task.downloadData"),
 };
 const toolFor = (op: string) => catalog.find(({ ops }) => ops.includes(op));
 
@@ -33,6 +33,8 @@ export function operationLabel(op: string, selector?: string): string {
   if (op === "qc/multiqc" && selector === "metrics") {
     return message("next.jobs.task.multiqcMetrics");
   }
+  if (op === "ref/index" && selector === "dense-sa") return message("next.jobs.task.refDenseSa");
+  if (op === "ref/check" && selector === "count-ns") return message("next.data.file-catalog.reference-n-counts");
   const taskName = Object.hasOwn(taskNames, op) ? taskNames[op] : undefined;
   if (taskName) return taskName();
   const opLabel = Object.hasOwn(opLabels, op) ? opLabels[op] : undefined;
@@ -157,16 +159,24 @@ export function savedRecipeSlug({ op, recipe_selector: selector }: Job) {
   if (op === "reads/merge") return selector === "fastq" ? "merge-fastq" : "merge-reads";
   if (op === "reads/align" && (selector === "dog" || selector === "cat")) return "pet-align";
   if (op === "qc/coverage") return selector === "quick" ? "coverage-sample" : "coverage";
+  if (op === "ref/check" && selector === "count-ns") return "reference-n-counts";
+  if (op === "ref/index" && selector === "dense-sa") return "sort-index";
 }
 
 export function savedRecipeSelector(job: Job) {
   if (job.op === "reads/align" && (job.recipe_selector === "dog" || job.recipe_selector === "cat")) {
     return job.recipe_selector;
   }
+  if (job.op === "ref/index" && job.recipe_selector === "dense-sa") {
+    return job.recipe_selector;
+  }
   return savedRecipeSlug(job) ? undefined : job.recipe_selector;
 }
 
 export function toolHref(op: string, slug?: string, selector?: string) {
+  if (op === "ref/check" && slug !== "reference-n-counts" && selector !== "count-ns") {
+    return undefined;
+  }
   const tool = toolForOperation(op, slug);
   return tool ? toolTaskHref(tool.slug, { op, selector }) : undefined;
 }

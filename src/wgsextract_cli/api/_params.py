@@ -237,7 +237,7 @@ class Params:
     Subclasses are frozen, keyword-only dataclasses. ``COMMAND`` names the CLI
     command ("call small") and becomes the result's ``command`` and the server's
     operation name; ``CLI_COMMAND`` is how the CLI runs an operation whose
-    ``COMMAND`` is not a CLI command ("ref library --list"). Path fields accept
+    ``COMMAND`` differs from its CLI invocation. Path fields accept
     ``str`` or ``os.PathLike`` and are stored as ``Path`` (an empty string is
     ``None``); ``choices`` are checked on construction. A ``LOCAL_ONLY``
     operation is not offered by the server: it fetches any URL or changes

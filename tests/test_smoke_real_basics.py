@@ -643,13 +643,15 @@ class TestRefBasicsSmoke:
         assert rc == 0
         assert os.path.exists(downloaded + ".fai")
 
-        # 4. Test 'ref count-ns'
-        rc, stdout, stderr = run_cli(["ref", "count-ns", "--ref", downloaded])
+        # 4. Test 'ref check --count-ns'
+        rc, stdout, stderr = run_cli(
+            ["ref", "check", "--count-ns", "--ref", downloaded]
+        )
         assert rc == 0, stderr
         assert os.path.exists(os.path.join(self.outdir, "downloaded_nbin.csv"))
 
-        # 5. Test 'ref verify'
-        rc, stdout, stderr = run_cli(["ref", "verify", "--ref", downloaded])
+        # 5. Test 'ref check'
+        rc, stdout, stderr = run_cli(["ref", "check", "--ref", downloaded])
         assert rc == 0
         assert "appears to be valid" in stdout or "appears to be valid" in stderr
 

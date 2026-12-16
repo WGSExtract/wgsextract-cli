@@ -39,7 +39,7 @@ identically.
   layout, the all-diploid `microarray/ploidy.txt`, the chains and the chip
   templates differ from what the CLI expects. Set up the current library with
   `wgsextract ref bootstrap` (an explicit download) and the Reference Genomes
-  page, then check genomes with `wgsextract ref verify`. A reference genome
+  page, then check genomes with `wgsextract ref check`. A reference genome
   FASTA you already have can be reused; verify it first.
 - **Settings are not imported.** v4 kept a few values in `~/.wgsextract`
   (JSON). Copy the ones you want into `config.toml` (see

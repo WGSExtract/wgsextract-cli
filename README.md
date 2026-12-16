@@ -85,8 +85,8 @@ GRCh38 reference.
 ```bash
 # Explicit downloads: library metadata, then a matching reference genome
 wgsextract ref bootstrap
-wgsextract ref library --list
-wgsextract ref library --install hs38
+wgsextract ref list
+wgsextract ref get hs38
 
 # Validate installed tools (exit 3 if a mandatory tool is missing)
 wgsextract tools check

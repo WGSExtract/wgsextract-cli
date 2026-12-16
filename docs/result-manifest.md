@@ -30,8 +30,8 @@ parser still treats external/compact documents as unvalidated input.
   `manifests/<vcf>_<sample>_microarray.manifest.json`, with a `sample` metric, for a
   sample chosen from a multi-sample VCF). `vcf trio` always writes
   `manifests/trio.manifest.json`, whichever modes ran.
-  Report-only commands (`info`, `info chip`, `ref status`, `ref library --list`,
-  `report diff`, and `ref recheck` without `--save-answers`) and deletions (`ref library --delete`, `vep delete`, `--delete` options)
+  Report-only commands (`info`, `info chip`, `ref status`, `ref list`,
+  `report diff`, and `ref recheck` without `--save-answers`) and deletions (`ref remove`, `vep delete`, `--delete` options)
   write no file, except `info --format`, whose manifest is named after the first table
   (`manifests/<input>_chromosomes.parquet.manifest.json`).
   A failed run that registered outputs still writes its manifest, with
@@ -288,7 +288,7 @@ links the manifests of a BAM/VCF workflow, such as `call small` followed by
 | `liftover_ambiguous` | `microarray` on hg38 | Sites the hg38-to-hg19 chain places more than once (`ambiguous`), or distinct sites that land on one hg19 position (`collision`), are exported as no-calls rather than placed arbitrarily. The run's `liftover_*` metrics count every outcome. |
 | `alignment_memory` | `reads align`, `reads realign` | minimap2 is estimated to need more RAM than is available (`aligner`, `estimated_gib`, `available_gib`, and `suggested_threads`/`suggested_memory` that fit, or `null`). The run continues. |
 | `aligner_stalled` | `reads align`, `reads realign` | The aligner reported no progress, and no stage of its pipeline used CPU, for 15 minutes (`tool`, `minutes`): it is waiting on its input or output. A quiet aligner whose pipeline is busy (a slow batch of centromeric long reads, or samtools collate reading the whole input first) is not stalled. |
-| `dense_suffix_array_unused` | `reads align`, `reads realign` asked to use the dense suffix-array file; `ref dense-sa` | It wasn't used (`reason`: `other_aligner` with the `aligner` that ran, `missing`, `unusable`, `wgse_bwa_too_old` or `no_wgse_bwa`; `path`, `version`); the alignment ran without it, with the same records. |
+| `dense_suffix_array_unused` | `reads align`, `reads realign` asked to use the dense suffix-array file; `ref index --dense-sa` | It wasn't used (`reason`: `other_aligner` with the `aligner` that ran, `missing`, `unusable`, `wgse_bwa_too_old` or `no_wgse_bwa`; `path`, `version`); the alignment ran without it, with the same records. |
 | `native_aligner_unusable` | `reads align`, `reads realign` on Apple Silicon | A `wgse-bwa`, `wgse-bwa-mem2`, `wgse-bwa-mem3` or `wgse-minimap2` on `PATH` failed its `capabilities --json` check or is too old (`binary`, `path`, `aligner`); `aligner` ran instead. |
 | `bwa_mem3_fast` | `reads align`, `reads realign` with `--fast` | bwa-mem3's speed preset aligned the reads (`aligner`: the binary), so the alignments differ from BWA's (on 5M HG002 pairs, 3.5% of primary records were placed differently). |
 | `short_read_phasing`, `no_variants_phased` | `call phase` | The reads are not Nanopore or PacBio (`platform`), so read-backed phasing links few variants; or no heterozygous variant (`heterozygous_variants`) was phased. |
@@ -333,7 +333,7 @@ links the manifests of a BAM/VCF workflow, such as `call small` followed by
 | `primary_overwrite` | any | An output of a lab primary kind (BAM, CRAM, FASTQ, VCF, microarray file) was written into the folder of an input, outside the output folder, where it could replace a file from the lab (`path`). |
 | `output_exists`, `input_failed` | `vep` | An input was skipped because its output exists (`path`), or failed while the batch went on. |
 | `vep_info_missing`, `chromosomes_missing` | `vep verify` | The VEP cache lacks its `info.txt` or chromosome directories (`chromosomes`). |
-| `dict_missing` | `ref verify` | The reference has no sequence dictionary. |
+| `dict_missing` | `ref check` | The reference has no sequence dictionary. |
 | `step_failed` | `benchmark` | A benchmark step failed (`step`, `log`). |
 | `cache_path_too_long` | `microarray` on Windows | The reference library path (`path`, `length`) is too deep for its derived caches to fit the 260-character `MAX_PATH`, so the run is uncached; keep the library path at most `limit` characters. |
 | `unsigned` | `sign verify` | The checksum manifest has no signature; only hashes were checked. |
@@ -506,9 +506,9 @@ Other commands' metrics:
   them reports them too.
 - `vep` records `inputs`, `succeeded`, `skipped` and `failed`, and `variants`
   per annotated VCF; a directory of inputs writes `vep.manifest.json`.
-- Reference installers (`ref library --install`, `ref bootstrap`, the
+- Reference installers (`ref get`, `ref bootstrap`, the
   annotation downloads, `ref gene-map`) record every file they add or change in
-  the library; `ref index` its new index files; `ref count-ns` the N totals.
+  the library; `ref index` its new index files; `ref check --count-ns` the N totals.
 - `benchmark` records its report files and step counts in
   `benchmark.manifest.json` in the run directory.
 - `report` records its documents, the source manifests it read (role
@@ -520,8 +520,8 @@ Other commands' metrics:
   ([personal-report.md](personal-report.md)).
 
 `repair` in pipe mode (no `--input`) streams to stdout, so `--json` is a usage
-error there. Commands that only print (`deps`, `info` listings, `ref library
---list`, `config`) record no outputs.
+error there. Commands that only print (`tools`, `info` listings, `ref list`,
+`config`) record no outputs.
 
 ## Alignment implementation
 

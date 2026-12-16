@@ -38,7 +38,7 @@ def _source_reference_diagnostic(
 ) -> Diagnostic | None:
     fasta = source.reference.fasta
     if source.explicit and source.clash is not None and fasta is not None:
-        repair = repair_hint("ref/library-list", path)
+        repair = repair_hint("ref/list", path)
         return {
             "code": "reference_mismatch",
             "field": "ref",
