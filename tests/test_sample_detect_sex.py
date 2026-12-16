@@ -218,7 +218,7 @@ def test_python_sex_receipt_requires_full_signature_and_never_promotes_chip(
 ) -> None:
     raw = _write_microarray_raw(tmp_path / "toni.txt", male=False)
 
-    # Unsigned sample/detect-sex receipt must NOT be promoted.
+    # Unsigned library/facts/detect-sex receipt must NOT be promoted.
     unsigned = _job_for_input(
         raw,
         op=coverage_results.DETECT_SEX,
@@ -256,7 +256,7 @@ def test_python_sex_receipt_requires_full_signature_and_never_promotes_chip(
     )
     assert coverage_results.sex_receipt(chip, _resolve_exact) is None
 
-    # Signed sample/detect-sex receipt IS promoted.
+    # Signed library/facts/detect-sex receipt IS promoted.
     signed = _job_for_input(
         raw,
         op=coverage_results.DETECT_SEX,
@@ -341,7 +341,7 @@ def test_python_scan_library_uses_reusable_verified_sex_lookup_and_rejects_stale
     # Malformed job JSON alongside valid job must be cleanly skipped without
     # raising KeyError/TypeError or aborting lookup for valid receipts!
     (jobs_root / "malformed-missing-fields.json").write_text(
-        json.dumps({"op": "sample/detect-sex"}), encoding="utf-8"
+        json.dumps({"op": "library/facts/detect-sex"}), encoding="utf-8"
     )
     (jobs_root / "malformed-unhashable-op.json").write_text(
         json.dumps({"op": []}), encoding="utf-8"
@@ -542,7 +542,7 @@ def test_sample_detect_sex_plain_folder_writes_nothing_and_records_signature(
     before = sorted(p.name for p in folder.iterdir())
     st = os.stat(raw)
 
-    res = api.sample.detect_sex(api.SampleDetectSexParams(input=raw))
+    res = api.library.facts_detect_sex(api.LibraryFactsDetectSexParams(input=raw))
 
     assert res.status == "ok"
     assert res.metrics["sex"] == "Male"
@@ -570,7 +570,7 @@ def test_sample_detect_sex_plain_folder_writes_nothing_and_records_signature(
 def test_sample_detect_sex_bypasses_cached_workspace_detected_sex(
     tmp_path: Path,
 ) -> None:
-    """sample/detect-sex MUST always measure fresh bytes rather than reusing a
+    """library/facts/detect-sex MUST always measure fresh bytes rather than reusing a
     fingerprint-only cached workspace.detected sex fact."""
     folder = tmp_path / "byron"
     folder.mkdir()
@@ -588,7 +588,9 @@ def test_sample_detect_sex_bypasses_cached_workspace_detected_sex(
     assert ws.detected("sex", raw) is not None
     ws_before = (folder / WORKSPACE_FILE).read_bytes()
 
-    res = api.sample.detect_sex(api.SampleDetectSexParams(input=raw, raw=True))
+    res = api.library.facts_detect_sex(
+        api.LibraryFactsDetectSexParams(input=raw, raw=True)
+    )
 
     assert res.status == "ok"
     # Freshly measured Male from file bytes, NOT the cached Female!
@@ -614,7 +616,9 @@ def test_sample_detect_sex_writable_workspace_untouched_and_preserves_declaratio
     ws_mtime_before = ws_path.stat().st_mtime_ns
     cfg_bytes_before = genome_cfg.read_bytes()
 
-    res = api.sample.detect_sex(api.SampleDetectSexParams(input=raw, raw=True))
+    res = api.library.facts_detect_sex(
+        api.LibraryFactsDetectSexParams(input=raw, raw=True)
+    )
     assert res.status == "ok"
     assert res.metrics["sex"] == "Female"
     assert res.metrics["declared"] is False
@@ -627,7 +631,9 @@ def test_sample_detect_sex_writable_workspace_untouched_and_preserves_declaratio
     ws_bytes_declared = ws_path.read_bytes()
     ws_mtime_declared = ws_path.stat().st_mtime_ns
 
-    res2 = api.sample.detect_sex(api.SampleDetectSexParams(input=raw, raw=True))
+    res2 = api.library.facts_detect_sex(
+        api.LibraryFactsDetectSexParams(input=raw, raw=True)
+    )
     assert res2.status == "ok"
     assert res2.metrics["sex"] == "Male"
     assert res2.metrics["declared"] is True
@@ -676,7 +682,9 @@ def test_sample_detect_sex_registered_owning_workspace_beats_adjacent_workspace(
         lambda: lib_root,
     )
 
-    res = api.sample.detect_sex(api.SampleDetectSexParams(input=raw, raw=True))
+    res = api.library.facts_detect_sex(
+        api.LibraryFactsDetectSexParams(input=raw, raw=True)
+    )
     assert res.status == "ok"
     assert res.metrics["sex"] == "Female"
     assert res.metrics["declared"] is True
@@ -694,7 +702,7 @@ def test_sample_detect_sex_skips_online_only_file(
         lambda path, **_kw: Path(path) == raw.absolute(),
     )
 
-    res = api.sample.detect_sex(api.SampleDetectSexParams(input=raw))
+    res = api.library.facts_detect_sex(api.LibraryFactsDetectSexParams(input=raw))
     assert res.status == "ok"
     assert res.metrics["sex"] == "Unknown"
     assert "online-only" in str(res.metrics["sex_method"])
@@ -735,7 +743,7 @@ def test_sample_detect_sex_skips_online_only_sidecar_index(
         "wgsextract_cli.commands.sample.screen_file_sex", _forbid_screen
     )
 
-    res = api.sample.detect_sex(api.SampleDetectSexParams(input=data_file))
+    res = api.library.facts_detect_sex(api.LibraryFactsDetectSexParams(input=data_file))
     assert res.status == "ok"
     assert res.metrics["sex"] == "Unknown"
     assert "online-only" in str(res.metrics["sex_method"])
@@ -767,7 +775,9 @@ def test_sample_detect_sex_fails_closed_on_online_only_cram_ref_and_header_uri(
         "wgsextract_cli.commands.sample.is_cloud_offline_path",
         lambda path, **_kw: Path(path).absolute() == fai.absolute(),
     )
-    res1 = api.sample.detect_sex(api.SampleDetectSexParams(input=cram, ref=ref))
+    res1 = api.library.facts_detect_sex(
+        api.LibraryFactsDetectSexParams(input=cram, ref=ref)
+    )
     assert res1.status == "ok"
     assert res1.metrics["sex"] == "Unknown"
     assert "online-only" in str(res1.metrics["sex_method"])
@@ -783,7 +793,7 @@ def test_sample_detect_sex_fails_closed_on_online_only_cram_ref_and_header_uri(
         "wgsextract_cli.commands.sample.read_cram_header",
         lambda _p: f"@SQ\tUR:file://{ref.as_posix()}\tSN:chr1\tLN:1000\n",
     )
-    res2 = api.sample.detect_sex(api.SampleDetectSexParams(input=cram))
+    res2 = api.library.facts_detect_sex(api.LibraryFactsDetectSexParams(input=cram))
     assert res2.status == "ok"
     assert res2.metrics["sex"] == "Unknown"
     assert "online-only" in str(res2.metrics["sex_method"])
@@ -795,7 +805,7 @@ def test_sample_detect_sex_fails_closed_on_online_only_cram_ref_and_header_uri(
         "wgsextract_cli.commands.sample.read_cram_header",
         lambda _p: None,
     )
-    res3 = api.sample.detect_sex(api.SampleDetectSexParams(input=cram))
+    res3 = api.library.facts_detect_sex(api.LibraryFactsDetectSexParams(input=cram))
     assert res3.status == "ok"
     assert res3.metrics["sex"] == "Unknown"
     assert "online-only" in str(res3.metrics["sex_method"])
@@ -810,23 +820,23 @@ def test_sample_detect_sex_unindexed_bam_graceful_unknown_no_index_created(
     bam.write_bytes(b"not-a-real-indexed-bam")
     before = sorted(p.name for p in tmp_path.iterdir())
 
-    res = api.sample.detect_sex(api.SampleDetectSexParams(input=bam))
+    res = api.library.facts_detect_sex(api.LibraryFactsDetectSexParams(input=bam))
     assert res.status == "ok"
     assert res.metrics["sex"] == "Unknown"
     assert sorted(p.name for p in tmp_path.iterdir()) == before
 
 
 def test_sample_detect_sex_server_spec_and_online_only_wiring(tmp_path: Path) -> None:
-    spec = get_operation_spec("sample/detect-sex")
+    spec = get_operation_spec("library/facts/detect-sex")
     assert spec is not None
     assert spec.kind == "job"
-    assert spec.name == "sample/detect-sex"
+    assert spec.name == "library/facts/detect-sex"
 
     bam = tmp_path / "sample.bam"
     bam.write_bytes(b"placeholder")
-    params = api.SampleDetectSexParams(input=bam)
+    params = api.LibraryFactsDetectSexParams(input=bam)
     entries = online_only_input_entries(
-        "sample/detect-sex", params, {"input": str(bam)}, None
+        "library/facts/detect-sex", params, {"input": str(bam)}, None
     )
     assert entries.entries == ()
     assert entries.unconfirmed_references == ()

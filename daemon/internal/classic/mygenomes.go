@@ -126,7 +126,7 @@ func myGenomesDetails(doc map[string]any, command string) (map[string]any, error
 			}
 		}
 	}
-	return nil, fmt.Errorf("wgsextract mygenomes %s printed no details.", command)
+	return nil, fmt.Errorf("wgsextract library %s printed no details.", command)
 }
 
 func myGenomesFileName(p string) string {
@@ -179,7 +179,7 @@ func makeTag(id, title, style string) map[string]any {
 	return map[string]any{"id": id, "title": title, "style": style}
 }
 
-// MyGenomesEntries maps `wgsextract --json mygenomes list` to rows for the My Genomes table,
+// MyGenomesEntries maps `wgsextract --json library list` to rows for the My Genomes table,
 // matching entries() in gui/examples/WGSExtract/transforms/mygenomes.mjs.
 func MyGenomesEntries(doc map[string]any) (map[string]any, error) {
 	library, err := myGenomesDetails(doc, "list")
@@ -258,7 +258,7 @@ func MyGenomesEntries(doc map[string]any) (map[string]any, error) {
 	return map[string]any{"rows": rows}, nil
 }
 
-// MyGenomesFiles maps `wgsextract --json mygenomes show` to rows and facts,
+// MyGenomesFiles maps `wgsextract --json library show` to rows and facts,
 // matching files() in gui/examples/WGSExtract/transforms/mygenomes.mjs.
 func MyGenomesFiles(doc map[string]any) (map[string]any, error) {
 	shown, err := myGenomesDetails(doc, "show")
@@ -376,7 +376,7 @@ func myGenomesEntryFacts(shown map[string]any) []map[string]any {
 	return facts
 }
 
-// MyGenomesProposals maps `wgsextract --json mygenomes scan` to proposal rows,
+// MyGenomesProposals maps `wgsextract --json library scan` to proposal rows,
 // matching proposals() in gui/examples/WGSExtract/transforms/mygenomes.mjs.
 func MyGenomesProposals(doc map[string]any) (map[string]any, error) {
 	plan, err := myGenomesDetails(doc, "scan")

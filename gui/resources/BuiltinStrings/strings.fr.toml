@@ -1445,6 +1445,7 @@
 "next.data.field.target-intervals-bed" = "Intervalles cibles (BED)"  # i18n-source-hash:22db9410
 "next.data.field.target-intervals-bed-help" = "Choisissez un fichier BED local d’intervalles cibles (base 0, semi-ouverts, nom facultatif en colonne 4)."  # i18n-source-hash:2e002443
 "next.data.field.targets" = "Lister les builds cibles"  # i18n-source-hash:70121650
+"next.data.field.test-genome" = "Génome de test"  # i18n-source-hash:3a9c563e
 "next.data.field.tester-sex" = "Sexe de la personne testée"  # i18n-source-hash:f6fc73e6
 "next.data.field.threads" = "Fils CPU"  # i18n-source-hash:56bf097a
 "next.data.field.to" = "Format cible"  # i18n-source-hash:bf5837f7
@@ -2807,6 +2808,8 @@
 "next.jobs.task.ancestryRoh" = "Segments d’homozygotie"  # i18n-source-hash:545cd9d6
 "next.jobs.task.bamRemoveSource" = "Retirer l’original vérifié"  # i18n-source-hash:0c02cc5b
 "next.jobs.task.bamVerifyConversion" = "Vérifier la conversion"  # i18n-source-hash:fa1474f8
+"next.jobs.task.checkTestGenome" = "Vérifier le génome de test"  # i18n-source-hash:27f77c23
+"next.jobs.task.deleteTestGenome" = "Supprimer le génome de test"  # i18n-source-hash:5b49bb26
 "next.jobs.task.depsCheck" = "Vérifier les programmes installés"  # i18n-source-hash:87eb27df
 "next.jobs.task.depsList" = "Lister les programmes installés"  # i18n-source-hash:2bae0046
 "next.jobs.task.dnaPerson" = "Fichiers microarray pour %{person}"  # i18n-source-hash:fb3ffadb

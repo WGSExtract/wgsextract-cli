@@ -140,10 +140,10 @@ const recipes: Readonly<Record<string, Reader>> = {
       ["changed_files", "count"],
     ],
   },
-  "sample/show": { inspection: true },
-  "sample/set": { inspection: true },
-  "sample/unset": { inspection: true },
-  "sample/detect-sex": {
+  "library/facts": { inspection: true },
+  "library/facts/set": { inspection: true },
+  "library/facts/unset": { inspection: true },
+  "library/facts/detect-sex": {
     inspection: true,
     metrics: [
       ["sex", "text"],

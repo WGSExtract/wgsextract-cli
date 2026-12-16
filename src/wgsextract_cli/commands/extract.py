@@ -322,7 +322,7 @@ def _warn_if_female(input_path: str, outdir: str, reference: str | None = None) 
         warn(
             sex_gate.extract_skipped_warning_code,
             f"Could not complete the female-sample check for {input_path}. "
-            f"{hint} You can declare the sex with 'wgsextract sample set --sex'.",
+            f"{hint} You can declare the sex with 'wgsextract library facts set --sex'.",
         )
 
 

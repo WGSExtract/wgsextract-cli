@@ -738,7 +738,7 @@ func (s *Server) handleNextReferencesExamples(w http.ResponseWriter, r *http.Req
 	exCh := make(chan res, 1)
 	stCh := make(chan res, 1)
 	go func() {
-		d, e := s.runReferenceJob(r.Context(), ws, caps, "example-genome/list", nil)
+		d, e := s.runReferenceJob(r.Context(), ws, caps, "library/examples", nil)
 		exCh <- res{d, e}
 	}()
 	go func() {
@@ -1069,7 +1069,7 @@ func (s *Server) launchPublicDownload(ctx context.Context, ws workspaceSnapshot,
 		if kind, _ := launchBody["kind"].(string); kind == "analysis" {
 			id, _ := launchBody["id"].(string)
 			var oerr error
-			origin, oerr = parseSubmittedOrigin(originHeader, true, id)
+			origin, oerr = parseSubmittedOrigin(originHeader, true, id, nil)
 			if oerr != nil {
 				return "", jobsErrToHTTPError(oerr)
 			}
@@ -1324,6 +1324,8 @@ func (s *Server) handleNextReferencesResource(w http.ResponseWriter, r *http.Req
 			return
 		}
 		location = tgPath
+		operation = "library/examples"
+		params["test_genome"] = true
 		params["mygenomes_library"] = filepath.Dir(location)
 		if action == "verify" {
 			if !hasExpected || expected != location {

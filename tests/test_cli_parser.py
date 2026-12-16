@@ -407,7 +407,7 @@ def test_genome_keeps_command_inputs_the_user_gave(genome, argv, field, expected
 
 
 def test_tokens_after_double_dash_are_not_options():
-    args, explicit = _parse(["example-genome", "download", "--", "--debug"])
+    args, explicit = _parse(["library", "examples", "--download", "--", "--debug"])
 
     assert args.example_ids == ["--debug"]
     assert args.debug is False and "debug" not in explicit
@@ -591,8 +591,9 @@ def test_2617_subcommand_all_and_allow_options_parse_with_global_allow_flags(laz
         [
             "--config",
             "settings.toml",
-            "example-genome",
-            "download",
+            "library",
+            "examples",
+            "--download",
             "--tag",
             "smallest",
             "--all",
@@ -601,9 +602,9 @@ def test_2617_subcommand_all_and_allow_options_parse_with_global_allow_flags(laz
             "--force",
         ],
     )
-    assert args._command == "example-genome download"
+    assert args._command == "library examples"
     assert args.all is True
-    assert {"config_path", "tag", "all", "method", "force"} <= explicit
+    assert {"config_path", "download", "tag", "all", "method", "force"} <= explicit
 
     help_args, help_explicit = parser.parse_args(*built, ["help", "--all"])
     assert help_args._command == "help"
@@ -643,8 +644,9 @@ def test_2617_subcommand_option_defers_ambiguity_against_eager_base_parser(
         [
             "--config",
             "settings.toml",
-            "example-genome",
-            "download",
+            "library",
+            "examples",
+            "--download",
             "--tag",
             "smallest",
             "--all",
@@ -653,7 +655,7 @@ def test_2617_subcommand_option_defers_ambiguity_against_eager_base_parser(
             "--force",
         ],
     )
-    assert args._command == "example-genome download"
+    assert args._command == "library examples"
     assert args.all is True
     assert "all" in explicit
 
@@ -793,8 +795,9 @@ def test_2617_deferred_ambiguity_matches_runtime_argparse_shape(
         [
             "--config",
             "settings.toml",
-            "example-genome",
-            "download",
+            "library",
+            "examples",
+            "--download",
             "--tag",
             "smallest",
             "--all",
@@ -803,7 +806,7 @@ def test_2617_deferred_ambiguity_matches_runtime_argparse_shape(
             "--force",
         ],
     )
-    assert args._command == "example-genome download"
+    assert args._command == "library examples"
     assert args.all is True
     assert "all" in explicit
 
@@ -836,15 +839,15 @@ def test_2617_deferred_ambiguity_matches_runtime_argparse_shape(
     [
         (["--all", "help"], "wgsextract", "--all"),
         (
-            ["example-genome", "--all", "download"],
-            "wgsextract example-genome",
+            ["library", "--all", "examples"],
+            "wgsextract library",
             "--all",
         ),
         (["--allow=/tmp", "serve"], "wgsextract", "--allow=/tmp"),
         (["info", "--all"], "wgsextract info", "--all"),
         (
-            ["example-genome", "download", "--allow"],
-            "wgsextract example-genome download",
+            ["library", "examples", "--allow"],
+            "wgsextract library examples",
             "--allow",
         ),
     ],

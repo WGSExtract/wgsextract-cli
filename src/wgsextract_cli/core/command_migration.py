@@ -48,6 +48,21 @@ _AUTO_LOCK_TIMEOUT = 10.0
 _EXPLICIT_LOCK_TIMEOUT = 120.0
 
 LEGACY_CUSTOM_EXTRACT = "extract custom"
+LEGACY_LIBRARY_COMMANDS = frozenset(
+    {
+        "example-genome list",
+        "example-genome download",
+        "ref test-genome",
+        "mygenomes list",
+        "mygenomes show",
+        "mygenomes scan",
+        "mygenomes import",
+        "mygenomes add",
+        "mygenomes remove",
+        "mygenomes set",
+        "mygenomes migrate",
+    }
+)
 
 # Retired CLI command path -> current CLI command path.
 # Only include commands renamed in landed/current phases; later phases append here.
@@ -161,6 +176,22 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         "bam to-ubam": "reads convert",
         # Phase 4: qc consolidations
         "qc multiqc-metrics": "qc multiqc",
+        # Phase 5: library group
+        "mygenomes list": "library list",
+        "mygenomes show": "library show",
+        "mygenomes scan": "library scan",
+        "mygenomes import": "library import",
+        "mygenomes add": "library add",
+        "mygenomes remove": "library remove",
+        "mygenomes set": "library set",
+        "mygenomes migrate": "library migrate",
+        "sample show": "library facts",
+        "sample set": "library facts set",
+        "sample unset": "library facts unset",
+        "sample detect-sex": "library facts detect-sex",
+        "example-genome list": "library examples",
+        "example-genome download": "library examples",
+        "ref test-genome": "library examples",
     }
 )
 
@@ -187,6 +218,8 @@ RENAMED_COMMAND_ARGUMENTS: Mapping[str, Mapping[str, str | bool]] = MappingProxy
         "bam unalign": {"to": "fastq"},
         "bam to-ubam": {"to": "ubam"},
         "qc multiqc-metrics": {"metrics_only": True},
+        "example-genome download": {"download": True},
+        "ref test-genome": {"test_genome": True},
     }
 )
 
@@ -225,7 +258,7 @@ def migrate_step_journal(path: Path) -> None:
 
         raise WGSExtractError(
             f"Could not migrate step journal {path}. Check for another writer or "
-            "a read-only journal and run 'wgsextract mygenomes migrate' to retry."
+            "a read-only journal and run 'wgsextract library migrate' to retry."
         )
 
 
@@ -631,13 +664,13 @@ def _log_summary(summary: MigrationSummary) -> None:
     if summary.skipped_files:
         logging.warning(
             "Command-name migration skipped %d file(s) (read-only, unreadable or "
-            "checksum-protected); resolve them and run 'wgsextract mygenomes migrate'.",
+            "checksum-protected); resolve them and run 'wgsextract library migrate'.",
             len(summary.skipped_files),
         )
     if summary.missing_roots:
         logging.warning(
             "Command-name migration could not reach %d configured folder(s) (%s); "
-            "once available, run 'wgsextract mygenomes migrate'.",
+            "once available, run 'wgsextract library migrate'.",
             len(summary.missing_roots),
             ", ".join(summary.missing_roots),
         )
@@ -719,7 +752,7 @@ def _migration_lock(marker: Path, *, timeout: float) -> Iterator[None]:
             raise WGSExtractError(
                 f"Timed out after {timeout:g}s waiting for command-name migration "
                 f"lock ({guard}): another migration is still running. Wait for it "
-                "to finish and run 'wgsextract mygenomes migrate' if needed."
+                "to finish and run 'wgsextract library migrate' if needed."
             ) from None
         yield
 
@@ -746,7 +779,7 @@ def _migrate_jobs_pass(
     logging.info(
         "Skipping %s during command-name migration because a wgsextract "
         "server holds its lock; stop the server and run 'wgsextract "
-        "mygenomes migrate' if old job records remain.",
+        "library migrate' if old job records remain.",
         jobs_dir,
     )
     return None, {}, str(jobs_resolved)

@@ -2365,7 +2365,7 @@ def test_2293_health_pgs_discloses_and_guards_cached_catalog_files(
 def test_2293_ref_test_genome_discloses_and_guards_manifest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """#2293: ref/test-genome discloses an online-only manifest.json at
+    """#2293: library/examples (--test-genome) discloses an online-only manifest.json at
     admission, refuses unapproved worker reads, and succeeds once approved."""
     datasets = tmp_path / "mygenomes"
     folder = datasets / mini_genome.DATASET_ID
@@ -2379,7 +2379,7 @@ def test_2293_ref_test_genome_discloses_and_guards_manifest(
         with pytest.raises(OnlineOnlyError, match=r"manifest\.json"):
             mini_genome.missing_files(folder)
 
-    params = {"mygenomes_library": str(datasets)}
+    params = {"test_genome": True, "mygenomes_library": str(datasets)}
     trace = tmp_path / "consent-access.json"
     worker = recorded_worker(trace, online_only=[manifest])
     with (
@@ -2387,15 +2387,15 @@ def test_2293_ref_test_genome_discloses_and_guards_manifest(
         _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
     ):
         with record_consent_access() as admission_access:
-            op_status, refusal = client.request("POST", "/ops/ref/test-genome", params)
-        admission_access.assert_disclosed(urls=[client.url + "/ops/ref/test-genome"])
+            op_status, refusal = client.request("POST", "/ops/library/examples", params)
+        admission_access.assert_disclosed(urls=[client.url + "/ops/library/examples"])
         assert op_status == 409 and refusal["error"]["code"] == "file_online_only"
         assert refusal["online_only"]["files"] == ["manifest.json"]
         digest = refusal["online_only"]["digest"]
 
         ok_status, job = client.request(
             "POST",
-            f"/ops/ref/test-genome?wait=30&allow_online_only=1&online_only_digest={digest}",
+            f"/ops/library/examples?wait=30&allow_online_only=1&online_only_digest={digest}",
             params,
         )
 

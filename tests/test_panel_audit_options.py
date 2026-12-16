@@ -77,7 +77,9 @@ def test_1886_headerless_x_calibration_uses_workspace_or_sex_flag(
     spec["groups"] = [{"id": "x", "genes": ["G6PD"]}]
     panel = _write(tmp_path, spec, ".toml")
     if declared:
-        api.sample.set_overrides(api.sample.SampleSetParams(input=vcf, sex="female"))
+        api.library.facts_set(
+            api.library.LibraryFactsSetParams(input=vcf, sex="female")
+        )
     fallback = _read_report(
         api.health.panel_audit(
             api.HealthPanelAuditParams(

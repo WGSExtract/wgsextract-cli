@@ -607,11 +607,12 @@ def test_deps_check_exits_nonzero_when_mandatory_missing(monkeypatch, capsys):
 
 
 def _download(root: Path, force: bool) -> None:
-    api.examples.download(
-        api.ExampleGenomeDownloadParams(
+    api.library.examples(
+        api.LibraryExamplesParams(
+            download=True,
             example_ids=("phase3-chrmt-vcf",),
             method="https",
-            target_root=root,
+            mygenomes_library=root,
             force=force,
         )
     )

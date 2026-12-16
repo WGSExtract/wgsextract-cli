@@ -701,13 +701,13 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     ),
     "output"
   ),
-  "sample/show": recipe(
+  "library/facts": recipe(
     "next.data.run.sample-show.action",
     "next.data.run.sample-show.output",
     "next.data.run.sample-show.lesson",
     "workspace"
   ),
-  "sample/set": recipe(
+  "library/facts/set": recipe(
     "next.data.run.sample-set.action",
     "next.data.run.sample-set.output",
     "next.data.run.sample-set.lesson",
@@ -715,7 +715,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "sex",
     "platform"
   ),
-  "sample/unset": recipe(
+  "library/facts/unset": recipe(
     "next.data.run.sample-unset.action",
     "next.data.run.sample-unset.output",
     "next.data.run.sample-unset.lesson",
@@ -723,7 +723,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "sex",
     "platform"
   ),
-  "sample/detect-sex": recipe(
+  "library/facts/detect-sex": recipe(
     "next.data.run.sample-detect-sex.action",
     "next.data.run.sample-detect-sex.output",
     "next.data.run.sample-detect-sex.lesson",

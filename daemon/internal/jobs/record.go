@@ -535,6 +535,7 @@ type JobDetail struct {
 	ReviewDownload     bool               `json:"review_download,omitempty"`
 	Destructive        bool               `json:"destructive,omitempty"`
 	AnalysisKey        string             `json:"analysis_key,omitempty"`
+	RecipeSelector     string             `json:"recipe_selector,omitempty"`
 }
 
 // JobView matches Job in src/wgsextract_cli/server/transport.py.
@@ -695,6 +696,7 @@ func (rec *JobRecord) Detail(queue *JobQueue, includeInputs bool) JobDetail {
 		Queue:              queue.Clone(),
 		Destructive:        JobDeletesData(rec.Op, rec.Params),
 		Failure:            AdviceFor(rec.Status, rec.Error, rec.ExitCode, rec.Op),
+		RecipeSelector:     recipeSelector(rec.Op, rec.Params),
 	}
 	if rec.IsDownload() {
 		d.Lane = "download"
@@ -764,6 +766,7 @@ func (rec *JobRecord) RemoteDetail(queue *JobQueue) JobDetail {
 		Origin:             redactRemoteOrigin(rec.Origin),
 		Destructive:        JobDeletesData(rec.Op, rec.Params),
 		Failure:            AdviceFor(rec.Status, rec.Error, rec.ExitCode, rec.Op),
+		RecipeSelector:     recipeSelector(rec.Op, rec.Params),
 	}
 	if rec.IsDownload() {
 		d.Lane = "download"
@@ -971,7 +974,6 @@ func SupportsStepResume(params map[string]any) bool {
 
 var (
 	downloadInstallers = map[string]struct{}{
-		"example-genome/download": {},
 		"ref/aadr":                {},
 		"ref/alphamissense":       {},
 		"ref/ancestry":            {},
@@ -1025,8 +1027,11 @@ func IsDownload(op string, params map[string]any) bool {
 	if _, ok := downloadInstallers[op]; ok {
 		return true
 	}
-	if op == "ref/test-genome" {
-		return boolParam(params, "install")
+	if op == "library/examples" {
+		if boolParam(params, "test_genome") {
+			return boolParam(params, "install")
+		}
+		return boolParam(params, "download")
 	}
 	if op == "ref/ybrowse" {
 		return !truthy(params["snapshot"]) && !truthy(params["grch37"])
@@ -1207,6 +1212,19 @@ func recipeSelector(op string, params map[string]any) string {
 	case "qc/coverage":
 		if boolParam(params, "quick") {
 			return "quick"
+		}
+	case "library/examples":
+		if boolParam(params, "test_genome") {
+			if boolParam(params, "delete") {
+				return "test-genome-delete"
+			}
+			if boolParam(params, "install") {
+				return "test-genome-install"
+			}
+			return "test-genome-status"
+		}
+		if boolParam(params, "download") {
+			return "download"
 		}
 	}
 	return ""

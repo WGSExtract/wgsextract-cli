@@ -23,8 +23,8 @@ const (
 
 var (
 	excludedTopCommands = map[string]struct{}{
-		"help": {}, "config": {}, "tools": {}, "report-issue": {}, "sample": {},
-		"serve": {}, "ref": {}, "example-genome": {}, "dev": {},
+		"help": {}, "config": {}, "tools": {}, "report-issue": {}, "library": {},
+		"serve": {}, "ref": {}, "dev": {},
 	}
 	excludedFullCommands = map[string]struct{}{
 		"reads index": {}, "reads unindex": {}, "reads unsort": {}, "sign verify": {},

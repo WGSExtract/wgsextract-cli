@@ -137,18 +137,30 @@ const backgroundProbeOps = new Set([
   "ref/status",
   "ref/library-list",
   "ref/recheck",
-  "example-genome/list",
   "tools/list",
   "tools/check",
-  "mygenomes/list",
-  "mygenomes/show",
-  "mygenomes/scan",
+  "library/list",
+  "library/show",
+  "library/scan",
 ]);
 const userSurfaces = new Set(["tools", "person", "library", "guided", "references", "batch"]);
 
 export function isBackgroundProbe(job: Job) {
   if (job.origin?.surface === "automatic") return true;
   if (job.origin && userSurfaces.has(job.origin.surface)) return false;
+  if (job.op === "library/examples") {
+    if (
+      job.lane === "download" ||
+      job.destructive === true ||
+      job.kind === "job" ||
+      job.recipe_selector === "download" ||
+      job.recipe_selector === "test-genome-install" ||
+      job.recipe_selector === "test-genome-delete"
+    ) {
+      return false;
+    }
+    return true;
+  }
   if (backgroundProbeOps.has(job.op)) return true;
   return job.kind === "query" && !job.inputs?.paths?.length;
 }

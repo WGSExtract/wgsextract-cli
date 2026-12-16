@@ -233,7 +233,7 @@ behavior. Classification describes the baseline, before this change.
 | `ref download`, genome-library install, bootstrap, annotation resources, gene maps, microarray targets, ancestry/AADR/somalier/imputation/yBrowse/gnomAD-SV install, ACMG data preparation | Yes | Explicit network operations; retain downloads and mirrors |
 | Reference/dataset listing/status/verify/count/delete | No | Local metadata; remote sizes only with the opt-in above |
 | `ref index --aligner bwa-mem2` on hs38DH | Yes if published index absent | **Default-violation** found in independent review: fetching prebuilt indexes now requires `--download`; local index building stays available |
-| `vep download`, `example-genome download` | Yes | Explicit network operations; retain downloads |
+| `vep download`, `library examples --download` | Yes | Explicit network operations; retain downloads |
 | `ancestry admixture`, calibrated `health pgs` | Yes when reference absent | **Default-violation**: require `--download` |
 | `health pgs --trait/--pgs-id` | Yes, including repeated runs | **Default-violation**: require `--download` for absent Catalog files; reuse local copies |
 | `health hla` without local index | Yes | **Default-violation**: require `--download` for IPD-IMGT/HLA |

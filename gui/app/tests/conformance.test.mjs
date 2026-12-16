@@ -416,11 +416,11 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   const downloadAction = testDataset.actions.find((action) => action.id === "test-dataset-download");
   assert.ok(downloadAction, "test genome download action exists");
   const libraryArguments = [["--ref", "{{ref_path}}"], ["--mygenomes-library", "{{mygenomes_library}}"]];
-  assert.deepEqual(downloadAction.command.arguments, ["ref", "test-genome", "--install"]);
+  assert.deepEqual(downloadAction.command.arguments, ["library", "examples", "--test-genome", "--install"]);
   assert.deepEqual(downloadAction.command.optionalArguments, libraryArguments);
   const deleteAction = testDataset.actions.find((action) => action.id === "test-dataset-delete");
   assert.ok(deleteAction, "test genome delete action exists");
-  assert.deepEqual(deleteAction.command.arguments, ["ref", "test-genome", "--delete"]);
+  assert.deepEqual(deleteAction.command.arguments, ["library", "examples", "--test-genome", "--delete"]);
   assert.deepEqual(deleteAction.command.optionalArguments, libraryArguments);
   assert.ok(deleteAction.confirm);
 

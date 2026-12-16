@@ -1407,7 +1407,7 @@ def test_2526_dfasta_retention_follows_its_reference_header(
         "qc/coverage",
         "call/small",
         "lineage/y",
-        "example-genome/download",
+        "library/examples",
         "microarray",
         "reads/extract",
         "consensus/dfasta",
@@ -1461,9 +1461,13 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
         (allowed / f".bootstrap-{BOOTSTRAP_VERSION}").write_text(
             "ok\n", encoding="utf-8"
         )
-    if op == "example-genome/download":
-        params = {"example_ids": ["phase3-chrmt-vcf"], "network": "full"}
-        destination_field, destination = "target_root", collection
+    if op == "library/examples":
+        params = {
+            "download": True,
+            "example_ids": ["phase3-chrmt-vcf"],
+            "network": "full",
+        }
+        destination_field, destination = "mygenomes_library", collection
 
     with _serve(
         tmp_path, [allowed], network="off", allow_large_download=True
@@ -1916,3 +1920,37 @@ def test_1289_variant_pages_return_read_phase_and_gnomad_columns(
         assert isinstance(body["rows"][0]["ad_ref"], int)
     finally:
         _remove_tree_if_present(case_dir)
+
+
+@pytest.mark.parametrize(
+    ("params", "expected_selector"),
+    [
+        ({}, None),
+        ({"download": True}, "download"),
+        ({"test_genome": True}, "test-genome-status"),
+        ({"test_genome": True, "install": True}, "test-genome-install"),
+        ({"test_genome": True, "delete": True}, "test-genome-delete"),
+    ],
+)
+def test_library_examples_job_detail_list_row_includes_recipe_selector(
+    params: dict[str, Any],
+    expected_selector: str | None,
+) -> None:
+    """#2181: Job.detail() list rows emit recipe_selector without requiring params."""
+    from wgsextract_cli.server.job_record import Job
+
+    job = Job(
+        id="00000000-0000-4000-8000-000000000001",
+        op="library/examples",
+        kind="job"
+        if expected_selector not in (None, "test-genome-status")
+        else "query",
+        params=params,
+    )
+    row = job.detail()
+    validate(row, "JobDetail")
+    assert "params" not in row
+    if expected_selector is None:
+        assert "recipe_selector" not in row
+    else:
+        assert row["recipe_selector"] == expected_selector

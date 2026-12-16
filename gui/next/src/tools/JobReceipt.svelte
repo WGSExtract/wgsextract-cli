@@ -100,7 +100,13 @@
     {:else if outcome.coverage}
       <JobCoverage {id} {api} />
     {:else if outcome.inspection}
-      <h4>{message(op.startsWith("sample/") ? "next.recipe.sampleFacts" : "next.recipe.fileFacts")}</h4>
+      <h4>
+        {message(
+          op === "library/facts" || op.startsWith("library/facts/")
+            ? "next.recipe.sampleFacts"
+            : "next.recipe.fileFacts"
+        )}
+      </h4>
       {#if facts.length}
         <dl>
           {#each facts as [key, value] (key)}<div>

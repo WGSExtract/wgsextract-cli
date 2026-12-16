@@ -203,7 +203,7 @@ def calling_ploidy(
     if sex not in {"Male", "Female"}:
         raise UsageError(
             f"Unknown sex for {alignment}: refusing sex-dependent ploidy. "
-            "Declare sex with `sample set --input FILE --sex Male|Female`, "
+            "Declare sex with `library facts set --input FILE --sex Male|Female`, "
             "limit --region to sex-independent contigs, or use a sex-independent "
             "ploidy policy (for example, a sex-independent reference ploidy file "
             "or `call small --caller bcftools --ploidy 2`)."

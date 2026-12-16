@@ -128,7 +128,7 @@ export function buildDestructivePlan(
     };
   }
 
-  if (operation.op === "sample/unset") {
+  if (operation.op === "library/facts/unset") {
     const input = stringParam(params.input);
     const workspace = stringParam(params.workspace);
     const targets: DestructiveTarget[] = [];

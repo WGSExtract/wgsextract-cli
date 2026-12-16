@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from wgsextract_cli.api._params import Params, with_config_defaults
-from wgsextract_cli.api._specs.examples import ExampleGenomeDownloadParams
+from wgsextract_cli.api._specs.library import LibraryExamplesParams
 from wgsextract_cli.api._specs.ref import RefLibraryParams
 from wgsextract_cli.core.download_progress import parse_ftp_url
 from wgsextract_cli.core.online_only import local_reads_only
@@ -198,7 +198,7 @@ def public_download_plan(
         size = transfer_bytes(
             [source for source, _ in files], catalog_sizes(params.library(), guard)
         )
-    if isinstance(params, ExampleGenomeDownloadParams):
+    if isinstance(params, LibraryExamplesParams) and params.download:
         selection = (
             params.example_ids,
             params.tag,
@@ -268,7 +268,7 @@ def catalog_files(params: Params) -> list[tuple[str, Path]]:
             (mirror["url"], destination / mirror["final"])
             for mirror in library_mirrors(params.install)
         ]
-    if isinstance(params, ExampleGenomeDownloadParams):
+    if isinstance(params, LibraryExamplesParams) and params.download:
         from wgsextract_cli.commands.examples import catalog_download_plan
 
         return catalog_download_plan(params)

@@ -16,7 +16,6 @@ from wgsextract_cli.api._ref_genomes import (
     RefLibraryListParams,
     RefLibraryParams,
     RefStatusParams,
-    RefTestGenomeParams,
     RefVerifyParams,
 )
 from wgsextract_cli.api._ref_recheck import RefRecheckParams
@@ -101,9 +100,6 @@ cmd_microarray_targets = command_handler(
 cmd_ref_status = command_handler("wgsextract_cli.commands.ref.status", "cmd_ref_status")
 cmd_recheck = command_handler(
     "wgsextract_cli.commands.ref.recheck", "run_recheck", RefRecheckParams
-)
-cmd_test_genome = command_handler(
-    "wgsextract_cli.commands.ref.mini_genome", "cmd_test_genome"
 )
 cmd_ref_verify = command_handler(
     "wgsextract_cli.commands.ref.core_commands", "cmd_ref_verify"
@@ -329,12 +325,6 @@ def register(
         RefRecheckParams,
         cmd_recheck,
         "Compare the resource releases result manifests recorded with the newest: from --answers FILE, or ask NCBI with --online. Downloads and reruns nothing.",
-    )
-    add(
-        "test-genome",
-        RefTestGenomeParams,
-        cmd_test_genome,
-        "Report, install (--install) or delete (--delete) the small hg19 test genome in the dataset library.",
     )
     add("gene-map", RefGeneMapParams, cmd_gene_map, CLI_HELP["cmd_ref-gene-map"])
     add(

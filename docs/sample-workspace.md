@@ -57,16 +57,16 @@ from the genome folder, even when it has multiple VCFs. `call phase` and
 
 ## Example genomes
 
-`example-genome` downloads curated 1000 Genomes/HGSVC2 datasets into the
+`library examples` downloads curated 1000 Genomes/HGSVC2 datasets into the
 library. Check size with `--dry-run`: some are very large.
 Interrupted downloads resume; `--force` starts over and bypasses developer
 cache reads/writes. Switching an interrupted segmented HTTP download to
 Aspera discards sparse partial data before resuming.
 
 ```bash
-wgsextract example-genome list
-wgsextract example-genome download hgsvc2-hg00733-pacbio-hifi-bam --dry-run
-wgsextract example-genome download hgsvc2-hg00733-pacbio-hifi-bam
+wgsextract library examples
+wgsextract library examples --download hgsvc2-hg00733-pacbio-hifi-bam --dry-run
+wgsextract library examples --download hgsvc2-hg00733-pacbio-hifi-bam
 
 pixi run -e pacbio wgsextract --genome test-1000genomes/hgsvc2-hg00733-pacbio-hifi-bam reads align --platform hifi --ref /path/to/hs38.fa
 pixi run -e pacbio wgsextract --genome test-1000genomes/hgsvc2-hg00733-pacbio-hifi-bam call sv --pacbio --ref /path/to/hs38.fa
@@ -79,7 +79,7 @@ identity and checksum handling.
 
 The bundled `assets/schemas/wgsextract.sample.1.schema.json` is generated from
 the Python types in `core/sample_document.py` (`scripts/regen.py` regenerates it).
-It describes the TOML document below, not the JSON view returned by `sample show`.
+It describes the TOML document below, not the JSON view returned by `library facts`.
 Unknown document keys and detected facts remain compatible with schema version 1.
 Python writers use fact-name-specific value types, so a `sex` record accepts
 `"Male"` or `"Female"`, while an ancestry record accepts numeric mixture shares.
@@ -154,10 +154,10 @@ at = "2026-11-04T22:31:02+00:00"
 | `platform` | read-group `PL` tag, else the first read name or a bounded FASTQ header/length/quality sample (see [platform detection](ont.md)) | `call small`, `call small --caller deepvariant`, `call sv`, `methylation`, `reads align` |
 | `build` | header contig MD5s or lengths | reference resolution for every command |
 | `target_depths` | `info --detailed`, else a read count on first use | the low-depth warning of `call small`/`indel`, `microarray` and `lineage`; how `ancestry admixture --paint` reads a BAM/CRAM |
-| `read_length`, `mean_coverage` | `info` | `target_depths`; shown by `sample show` |
+| `read_length`, `mean_coverage` | `info` | `target_depths`; shown by `library facts` |
 | `somalier_sex` | `ancestry relate` (chrX heterozygosity, chrY depth) | checked against `sex`: a disagreement is a `sex_mismatch` warning |
-| `superpopulation` | `ancestry relate` with `ref somalier --install` | shown by `sample show` |
-| `ancestry` | `ancestry admixture` (K=7 reference mixture shares of at least 0.5%) | the personal report; shown by `sample show` |
+| `superpopulation` | `ancestry relate` with `ref somalier --install` | shown by `library facts` |
+| `ancestry` | `ancestry admixture` (K=7 reference mixture shares of at least 0.5%) | the personal report; shown by `library facts` |
 | `contamination` | `qc contamination` (VerifyBamID2 FREEMIX) | the contamination warning of `call small`/`indel`, `microarray` and `lineage`; confidence labels of rare and clinical findings in the genome folder; the personal report |
 
 ### Sex evidence and Unknown ploidy
@@ -209,7 +209,7 @@ does not undergo a whole-file `idxstats` scan just to discover it cannot be samp
 
 An `Unknown` call **refuses sex-dependent variant-caller ploidy** (bcftools,
 DeepVariant, Clair3 and GATK), rather than assuming female X/Y ploidy. Declare
-sex with `wgsextract sample set --input FILE --sex Male` (or `Female`), limit
+sex with `wgsextract library facts set --input FILE --sex Male` (or `Female`), limit
 `--region` to sex-independent regions, or explicitly choose numeric `--ploidy`
 or a sex-independent custom ploidy file. Autosomal-only regions, PAR-only
 regions, and sex-independent ploidy need no sex scan.
@@ -221,15 +221,15 @@ run-specific `--sex male|female` option is an explicit declaration.
 ## Commands
 
 ```sh
-wgsextract sample show --genome HG002            # overrides, facts, results
-wgsextract sample set --genome HG002 --sex Female
-wgsextract sample unset --genome HG002 --sex
-wgsextract sample set --input ~/Downloads/mom.bam --sex Female --platform ont
-wgsextract sample show --input ~/genomes/HG002/HG002.cram --json
+wgsextract library facts --genome HG002            # overrides, facts, results
+wgsextract library facts set --genome HG002 --sex Female
+wgsextract library facts unset --genome HG002 --sex
+wgsextract library facts set --input ~/Downloads/mom.bam --sex Female --platform ont
+wgsextract library facts --input ~/genomes/HG002/HG002.cram --json
 ```
 
 `--workspace DIR` names the folder directly. Without it, `--genome` or the
-`--input`'s folder is used. `sample show` lists the facts in effect for the
+`--input`'s folder is used. `library facts` lists the facts in effect for the
 input, the facts and overrides recorded for each file (and whether that file
 has changed since) and the results. `--json` prints the same data as the result's
 `details`. The [typed API](https://wgsextract.github.io/wgsextract-cli/api.html) has the same operations: `api.sample.show`,
@@ -243,7 +243,7 @@ right:
 
 - **Sex, in a genome folder: folder-wide.** A genome folder (the `--genome`
   folder, a dataset-library entry or a folder with `genome-config.toml`) holds
-  one person's files, so `sample set --sex` there applies to all of them
+  one person's files, so `library facts set --sex` there applies to all of them
   (`[override] sex = …`).
 - **Sex elsewhere, and the platform always: one file.** Any other folder, such
   as Downloads, may hold several people's files, and one person's folder may
@@ -255,7 +255,7 @@ right:
 - A folder-wide `platform`, or a folder-wide `sex` outside a genome folder (for
   example written by hand), is ignored with a warning.
 
-`sample unset` removes the folder-wide override and, with `--input`, that
+`library facts unset` removes the folder-wide override and, with `--input`, that
 file's own.
 
 Commands still check an override against the reads: the recorded fact, else a
@@ -271,7 +271,7 @@ override, in its [result manifest](result-manifest.md).
   facts just aren't recorded.
 - A file that isn't valid TOML, or that a newer release wrote
   (`wgsextract.sample/2`), is ignored with a warning and never overwritten.
-  `sample set` refuses to change it.
+  `library facts set` refuses to change it.
 - A file from before the schema existed keeps its overrides; its detected
   facts are dropped and detected again.
 - Writes take a lock (`.wgsextract.sample.toml.guard`) and replace the file

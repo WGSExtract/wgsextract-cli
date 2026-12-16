@@ -508,10 +508,11 @@ func TestP5S3_NextReferencesNativeParity(t *testing.T) {
 				}
 			case "ref/library-list":
 				return map[string]any{"status": "ok", "details": map[string]any{"catalog": []any{"hs37d5"}}}
-			case "example-genome/list":
+			case "library/examples":
+				if reqParams, _ := req["params"].(map[string]any); reqParams["test_genome"] == true {
+					return map[string]any{"status": "ok", "details": map[string]any{"ok": true}}
+				}
 				return map[string]any{"status": "ok", "details": map[string]any{"examples": []any{"chrM"}}}
-			case "ref/test-genome":
-				return map[string]any{"status": "ok", "details": map[string]any{"ok": true}}
 			case "ref/library-delete":
 				return map[string]any{"status": "ok", "details": map[string]any{"removed": "hs37d5"}}
 			default:

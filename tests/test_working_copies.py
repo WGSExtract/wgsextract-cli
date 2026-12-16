@@ -22,8 +22,8 @@ from tests.server_helpers import Client, _serve, ensure_wgsextractd_binary
 from tests.test_chunked_realign import ont as ont
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api import call as call_api
-from wgsextract_cli.api import mygenomes, qc, reads
-from wgsextract_cli.api import sample as sample_api
+from wgsextract_cli.api import library, qc, reads
+from wgsextract_cli.api import library as sample_api
 from wgsextract_cli.core import drive_speed as drives
 from wgsextract_cli.core import (
     execution_context,
@@ -708,9 +708,7 @@ def test_2082_cli_override_and_library_keep_original_cram_and_fasta(
     out = tmp_path / "calls"
     source_hash = fingerprint(sample.cram)
     with scoped_config(config):
-        created = mygenomes.add(
-            mygenomes.MyGenomesAddParams(paths=(Path(sample.cram),))
-        )
+        created = library.add(library.LibraryAddParams(paths=(Path(sample.cram),)))
         entry = created.details["changed"][0]["id"]
         capsys.readouterr()
         main(
@@ -763,7 +761,7 @@ def test_2082_cli_override_and_library_keep_original_cram_and_fasta(
     cache_files = {item.name for item in ssd.rglob("*") if item.is_file()}
     assert {"s.cram", "s.cram.crai", "ref.fa", "ref.fa.fai", "ref.dict"} <= cache_files
     with scoped_config(config):
-        shown = mygenomes.show(mygenomes.MyGenomesShowParams(entry=entry))
+        shown = library.show(library.LibraryShowParams(entry=entry))
     files = {item["path"]: item["origin"] for item in shown.details["file_list"]}
     assert files[sample.cram] == "lab"
     assert files[str(called)] == "generated"
@@ -884,7 +882,7 @@ def test_2082_bcftools_path_sample_keeps_original_name_and_ploidy(
     with scoped_config(_config(tmp_path, ssd, "always")):
         if male:
             sample_api.set_overrides(
-                sample_api.SampleSetParams(input=reads, sex="Male")
+                sample_api.LibraryFactsSetParams(input=reads, sex="Male")
             )
         result = call_api.small(
             call_api.CallSmallParams(

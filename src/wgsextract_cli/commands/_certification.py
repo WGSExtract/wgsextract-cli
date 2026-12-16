@@ -115,18 +115,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             f"{REPO}/issues/1120",
         ),
     },
-    "example-genome": {
-        "example-genome list": tested(
-            "2026-11-25",
-            "test_logic.py",
-            "Local example catalog entries and tag selection checked.",
-        ),
-        "example-genome download": experimental(
-            "2026-11-25",
-            "Resume and publication are exercised against a local HTTP server, but public sources and all transports are not qualified.",
-            f"{REPO}/blob/main/tests/test_download_file_http.py",
-        ),
-    },
     "bam": {
         "bam identify": tested(
             "2026-11-25",
@@ -657,11 +645,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "Release comparison fixtures do not establish real-data correctness.",
             f"{REPO}/blob/main/tests/test_release_recheck_delta.py",
         ),
-        "ref test-genome": tested(
-            "2026-11-25",
-            "test_ref_test_genome.py",
-            "Build identification checked on fixture references and alignments.",
-        ),
         "ref gene-map": tested(
             "2026-11-25",
             "test_gene_map.py",
@@ -862,54 +845,57 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "Local batch generation with fixture inputs.",
         ),
     },
-    "sample": {
-        "sample show": tested(
+    "library": {
+        "library list": tested(
+            "2026-12-03", "test_mygenomes.py", "Library listing checked."
+        ),
+        "library show": tested(
+            "2026-12-03", "test_mygenomes.py", "Entry file listing checked."
+        ),
+        "library scan": tested(
+            "2026-12-03", "test_mygenomes.py", "Grouping of lab folders checked."
+        ),
+        "library import": tested(
+            "2026-12-03", "test_mygenomes.py", "Applying edited plans checked."
+        ),
+        "library add": tested(
+            "2026-12-03", "test_mygenomes.py", "Adding files and entries checked."
+        ),
+        "library remove": tested(
+            "2026-12-03", "test_mygenomes.py", "Removing files and entries checked."
+        ),
+        "library set": tested(
+            "2026-12-03", "test_mygenomes.py", "Entry changes checked."
+        ),
+        "library migrate": tested(
+            "2026-12-03",
+            "test_mygenomes.py",
+            "One-time manifest and job-record migration checked.",
+        ),
+        "library facts": tested(
             "2026-11-25",
             "test_sample_workspace.py",
             "Local sample metadata lookup checked.",
         ),
-        "sample set": tested(
+        "library facts set": tested(
             "2026-11-25",
             "test_sample_workspace.py",
             "Local sample metadata updates checked.",
         ),
-        "sample unset": tested(
+        "library facts unset": tested(
             "2026-11-25",
             "test_sample_workspace.py",
             "Local sample metadata removal checked.",
         ),
-        "sample detect-sex": tested(
+        "library facts detect-sex": tested(
             "2026-12-16",
             "test_sample_detect_sex.py",
             "Fast local sex detection across BAM/CRAM, VCF, microarray raw and dFASTA checked.",
         ),
-    },
-    "mygenomes": {
-        "mygenomes list": tested(
-            "2026-12-03", "test_mygenomes.py", "Library listing checked."
-        ),
-        "mygenomes show": tested(
-            "2026-12-03", "test_mygenomes.py", "Entry file listing checked."
-        ),
-        "mygenomes scan": tested(
-            "2026-12-03", "test_mygenomes.py", "Grouping of lab folders checked."
-        ),
-        "mygenomes import": tested(
-            "2026-12-03", "test_mygenomes.py", "Applying edited plans checked."
-        ),
-        "mygenomes add": tested(
-            "2026-12-03", "test_mygenomes.py", "Adding files and entries checked."
-        ),
-        "mygenomes remove": tested(
-            "2026-12-03", "test_mygenomes.py", "Removing files and entries checked."
-        ),
-        "mygenomes set": tested(
-            "2026-12-03", "test_mygenomes.py", "Entry changes checked."
-        ),
-        "mygenomes migrate": tested(
-            "2026-12-03",
-            "test_mygenomes.py",
-            "One-time manifest and job-record migration checked.",
+        "library examples": experimental(
+            "2026-11-25",
+            "Catalog listing, test-genome install/removal and local HTTP download resume are exercised locally, but public example sources and all transports are not qualified.",
+            f"{REPO}/blob/main/tests/test_download_file_http.py",
         ),
     },
     "sign": {

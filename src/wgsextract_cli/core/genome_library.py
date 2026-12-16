@@ -86,7 +86,7 @@ def apply_genome_selection(
     args.genome_dir = str(genome_dir)
 
     command = getattr(args, "command", None)
-    if command == "sample" or (
+    if (command == "library" and getattr(args, "library_cmd", None) == "facts") or (
         command == "report" and getattr(args, "report_cmd", None) == "make"
     ):
         # The genome folder is the workspace (and the folder reported on);

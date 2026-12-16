@@ -13,7 +13,7 @@
     "call/small": ["job", "Call small variants", 40, "Call small variants from aligned reads"],
     info: ["query", "File info", 0.2, "Read a BAM, CRAM or FASTQ header and summarise it"],
     "qc/coverage": ["job", "Coverage", 25, "Coverage per chromosome"],
-    "sample/show": ["query", "Sample", 0.1, "Show a sample's settings"],
+    "library/facts": ["query", "Sample", 0.1, "Show a sample's settings"],
     "ref/status": ["query", "Reference status", 0.1, "Which reference data is installed"],
     "tools/check": ["query", "Check tools", 0.1, "Check the tools on this computer"],
     "tools/list": ["query", "List tools", 0, "List tools and their installation status"],
@@ -40,7 +40,7 @@
     "ref/clinvar": ["net", "Download ClinVar", 0.18, "Install ClinVar"],
     "ref/gnomad": ["net", "Download gnomAD", 34, "Install gnomAD frequencies"],
     "ref/gnomad-sv": ["net", "Download gnomAD-SV", 1.7, "Install gnomAD structural variants"],
-    "ref/test-genome": ["net", "Download an example genome", 9.6, "Install an example genome"],
+    "library/examples": ["net", "Download an example genome", 9.6, "List or download example genomes"],
     "call/sv": ["job", "Structural variants", 80, "Find structural variants"],
     "call/cnv": ["job", "Copy-number changes", 90, "Find copy-number changes"],
     "vcf/trio": ["job", "Family trio", 10, "Analyse a child with both parents"],
@@ -77,8 +77,8 @@
     "bam/identify": ["query", "Identify reference", 0.1, "Read the sequence dictionary"],
     "reads/repair": ["job", "Repair FTDNA read names", 20, "Write a repaired BAM copy"],
     "vcf/repair": ["job", "Repair a VCF", 1, "Write a repaired VCF copy"],
-    "sample/set": ["job", "Set sample overrides", 0.1, "Record sex and platform overrides"],
-    "sample/unset": ["job", "Remove sample overrides", 0.1, "Return selected facts to detection"],
+    "library/facts/set": ["job", "Set sample overrides", 0.1, "Record sex and platform overrides"],
+    "library/facts/unset": ["job", "Remove sample overrides", 0.1, "Return selected facts to detection"],
     "sign/create": ["job", "Create checksums", 5, "Hash files and optionally sign the manifest"],
     "sign/verify": ["job", "Verify checksums", 5, "Verify file hashes and signature trust"],
     "info/chip": ["query", "Identify chip", 0.1, "Identify microarray vendor and revision"],
@@ -225,8 +225,8 @@
       return [{ path: p.output || dir + "/" + name, gb: gb, kind: kind, role: "output" }];
     }
     var bamSize = size * (file && file.tag === "CRAM" ? 3 : 1);
-    if (op === "reads/unindex" || op === "sign/verify" || op === "sample/show" || op === "info/chip" || op === "bam/identify") return [];
-    if (/^sample\//.test(op)) return output("wgsextract.sample.toml", 0.000001, "toml");
+    if (op === "reads/unindex" || op === "sign/verify" || op === "library/facts" || op === "info/chip" || op === "bam/identify") return [];
+    if (op === "library/facts/set" || op === "library/facts/unset") return output("wgsextract.sample.toml", 0.000001, "toml");
     if (op === "reads/sort" || op === "reads/unsort") {
       var kind = file && file.tag === "CRAM" ? "cram" : "bam";
       return output(stem + (op === "reads/sort" ? "_sorted." : "_unsorted.") + kind, size, kind);

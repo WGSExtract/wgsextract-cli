@@ -116,15 +116,56 @@ def _param_value(value: str | bool) -> str | bool:
     return True if value == "true" else value
 
 
+_LEGACY_LIBRARY_PARAM_NAMES = ("target_root", "dataset_library", "genome_library")
+_LEGACY_LIBRARY_FLAGS = ("--target-root", "--dataset-library", "--genome-library")
+
+
+def _is_legacy_library_command(command: str) -> bool:
+    from .command_migration import LEGACY_LIBRARY_COMMANDS
+
+    return command in LEGACY_LIBRARY_COMMANDS
+
+
 def _rewritten_params(old: str, current: object) -> dict[str, Any] | None:
     params = current if isinstance(current, dict) else {}
-    if _is_legacy_custom_extract(old) and params.get("region") in READS_EXTRACT_PRESETS:
-        params = dict(params)
-        params["literal_region"] = params.pop("region")
-        return params
+    updated = dict(params)
+    changed = False
+    if (
+        _is_legacy_custom_extract(old)
+        and updated.get("region") in READS_EXTRACT_PRESETS
+    ):
+        updated["literal_region"] = updated.pop("region")
+        changed = True
+    if _is_legacy_library_command(old):
+        for legacy_key in _LEGACY_LIBRARY_PARAM_NAMES:
+            if legacy_key in updated:
+                value = updated.pop(legacy_key)
+                if updated.get("mygenomes_library") is None:
+                    updated["mygenomes_library"] = value
+                changed = True
     if added := _renamed_arguments(old):
-        return {**params, **{k: _param_value(v) for k, v in added.items()}}
-    return None
+        updated.update({k: _param_value(v) for k, v in added.items()})
+        changed = True
+    return updated if changed else None
+
+
+def _canonicalize_library_argv(args: list[str]) -> list[str] | None:
+    """Rewrite retired library-folder flags to ``--mygenomes-library``."""
+    rewritten = args.copy()
+    changed = False
+    for index, arg in enumerate(args):
+        if arg == "--":
+            break
+        if arg in _LEGACY_LIBRARY_FLAGS:
+            rewritten[index] = "--mygenomes-library"
+            changed = True
+            continue
+        for flag in _LEGACY_LIBRARY_FLAGS:
+            if arg.startswith(f"{flag}="):
+                rewritten[index] = "--mygenomes-library=" + arg.partition("=")[2]
+                changed = True
+                break
+    return rewritten if changed else None
 
 
 def _custom_region_argv(args: list[str]) -> list[str] | None:
@@ -194,6 +235,12 @@ def _rewrite_command_prefix(
                 with contextlib.suppress(ValueError):
                     if (literal := _custom_region_argv(shlex.split(args))) is not None:
                         args = " " + shlex.join(literal)
+            elif _is_legacy_library_command(old) and args:
+                with contextlib.suppress(ValueError):
+                    if (
+                        canonical := _canonicalize_library_argv(shlex.split(args))
+                    ) is not None:
+                        args = " " + shlex.join(canonical)
             return f"{prefix}{shlex.join(_renamed_argv(old, new))}{args}"
     return None
 
@@ -283,6 +330,8 @@ def _rewrite_step_argv(
             args = argv[len(words) :]
             if _is_legacy_custom_extract(old):
                 args = _custom_region_argv(args) or args
+            elif _is_legacy_library_command(old):
+                args = _canonicalize_library_argv(args) or args
             return [*_renamed_argv(old, renamed_commands[old]), *args]
     return None
 
@@ -855,7 +904,7 @@ def _migrate_paths_with_digests(
             logging.warning(
                 "Skipping checksum-protected file %s during migration (covered by %s); "
                 "copy it outside the signed bundle before running "
-                "'wgsextract mygenomes migrate'.",
+                "'wgsextract library migrate'.",
                 path,
                 protected[resolved_path],
             )
@@ -952,7 +1001,7 @@ def _write_cohort_updates(
             logging.warning(
                 "Skipping checksum-protected cohort manifest %s during migration "
                 "(covered by %s); copy it outside the signed bundle before running "
-                "'wgsextract mygenomes migrate'.",
+                "'wgsextract library migrate'.",
                 cohort_path,
                 protected[resolved_cohort],
             )

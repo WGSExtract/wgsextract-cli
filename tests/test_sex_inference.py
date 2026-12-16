@@ -1192,9 +1192,13 @@ def test_2105_trio_y_gate_only_honors_the_files_own_declaration(
     )
     vcf = Path(_bgzip_index_fast(plain))
     if file_declared:
-        run_wgsextract("sample", "set", "--input", str(vcf), "--sex", "Female")
+        run_wgsextract(
+            "library", "facts", "set", "--input", str(vcf), "--sex", "Female"
+        )
     (folder / "genome-config.toml").write_bytes(b"")
-    run_wgsextract("sample", "set", "--workspace", str(folder), "--sex", "Female")
+    run_wgsextract(
+        "library", "facts", "set", "--workspace", str(folder), "--sex", "Female"
+    )
     if not file_declared:
         mother_bam = Path(
             distributed_alignment(folder / "mother.bam", x_depth=4, y_depth=0)
@@ -1253,7 +1257,7 @@ def test_2102_y_haplogroup_unknown_warns_and_force_respects_explicit_opt_in(
     unknown = lineage_y(params)
     assert unknown.metrics["haplogroup"] == "R1b1"
     assert "y_sex_unknown" in {warning.code for warning in unknown.warnings}
-    run_wgsextract("sample", "set", "--input", str(vcf), "--sex", "Female")
+    run_wgsextract("library", "facts", "set", "--input", str(vcf), "--sex", "Female")
     refused = lineage_y(params, check=False)
     assert refused.error and refused.error.code == "no_y_chromosome"
     assert "female, declared" in refused.error.message
@@ -1352,7 +1356,7 @@ def test_issue_856_unknown_sex_ploidy_refuses_until_explicit_override(
         "1",
     )
     assert all(row[-1] == "1/1" for row in vcf_calls(custom_out / snp_name))
-    run_wgsextract("sample", "set", "--input", bam, "--sex", "Male")
+    run_wgsextract("library", "facts", "set", "--input", bam, "--sex", "Male")
     result = CommandResult(command="call small")
     with collecting(result):
         run_wgsextract(
@@ -1380,7 +1384,7 @@ def test_issue_856_unknown_sex_ploidy_refuses_until_explicit_override(
 
 def test_issue_856_info_preserves_observed_and_declared_sex(tmp_path: Path) -> None:
     bam = distributed_alignment(tmp_path / "S.bam")
-    run_wgsextract("sample", "set", "--input", bam, "--sex", "Female")
+    run_wgsextract("library", "facts", "set", "--input", bam, "--sex", "Female")
     result = api.info.info(
         api.InfoParams(input=Path(bam), detailed=True, outdir=tmp_path)
     )
@@ -1395,7 +1399,7 @@ def test_issue_856_unknown_measurement_recovers_after_index_restored(
     tmp_path: Path,
 ) -> None:
     bam = distributed_alignment(tmp_path / "S.bam")
-    run_wgsextract("sample", "set", "--input", bam, "--platform", "illumina")
+    run_wgsextract("library", "facts", "set", "--input", bam, "--platform", "illumina")
     Path(bam + ".bai").unlink()
     first = api.info.info(
         api.InfoParams(input=Path(bam), detailed=True, outdir=tmp_path)
@@ -1461,7 +1465,7 @@ def test_issue_856_header_only_policy_keeps_no_scan_unknown_unrecorded(
     tmp_path: Path,
 ) -> None:
     bam = distributed_alignment(tmp_path / "S.bam")
-    run_wgsextract("sample", "set", "--input", bam, "--platform", "illumina")
+    run_wgsextract("library", "facts", "set", "--input", bam, "--platform", "illumina")
     assert sample_sex(bam, allow_scan=False) == "Unknown"
     workspace = SampleWorkspace(tmp_path)
     assert workspace.detected("sex", bam) is None

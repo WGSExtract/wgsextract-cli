@@ -79,6 +79,7 @@ _LOCK = threading.RLock()
 
 _NO_ALIGNMENT_PREFLIGHT = {
     *CLI_READ_ONLY_COMMANDS,
+    "library",
     "tools",
     "ref",
     "dev",
@@ -330,7 +331,6 @@ def _allows_downloads(params: Params) -> bool:
             "ref ybrowse",
             "ref download",
             "ref library",
-            "ref test-genome",
             "ref gene-map",
             "ref clinvar",
             "ref dbsnp",
@@ -346,8 +346,11 @@ def _allows_downloads(params: Params) -> bool:
             "ref bootstrap",
             "tools install",
             "vep download",
-            "example-genome download",
         }
+        or (
+            params.COMMAND == "library examples"
+            and bool(getattr(params, "install", False))
+        )
         or (
             params.COMMAND == "dev benchmark"
             and getattr(params, "dataset", "fake") in {"real", "real-1x", "real-30x"}

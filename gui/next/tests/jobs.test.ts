@@ -27,6 +27,7 @@ import {
   type StreamBackoffEntry,
 } from "../src/jobs/polling.ts";
 import { diagnosticAdvice } from "../src/jobs/failure-advice.ts";
+import { jobTitle } from "../src/jobs/details.ts";
 import { readLogSnapshot } from "../src/jobs/log.ts";
 import { needsPublicData, publicDataHref } from "../src/jobs/recovery.ts";
 import { offlineRefHref } from "../src/tools/context.ts";
@@ -148,7 +149,7 @@ test("Jobs keeps unexplained failures separate from attempts already rerun (#200
     { id: "work", status: "running" },
     { id: "done", status: "succeeded" },
   ];
-  const jobs = examples.map((job) => ({ op: "example-genome/list", created: "2026-01-01", ...job }));
+  const jobs = examples.map((job) => ({ op: "library/examples", created: "2026-01-01", ...job }));
   const { running, queued, attention, history } = groupJobs(jobs);
   assert.deepEqual(
     running.map((job) => job.id),
@@ -531,7 +532,7 @@ test("#2684: isBackgroundProbe separates internal query probes from user jobs an
     { id: "probe-deps-check", op: "tools/check", kind: "query", status: "succeeded", created },
     {
       id: "probe-automatic",
-      op: "mygenomes/scan",
+      op: "library/scan",
       kind: "query",
       status: "succeeded",
       created,
@@ -685,4 +686,66 @@ test("#2644: createJobsApi().follow stops delivering events immediately upon cal
   assert.ok(schedules > 1);
   assert.equal(sawDeliveredTerminal, true, "must verify terminal event delivery when chunk wins");
   assert.equal(sawStallRejection, true, "must verify rejection when header/heartbeat stall timer wins");
+});
+
+test("#2181: compact library/examples list views title and classify every mode without params", () => {
+  const created = "2026-12-16T00:00:00Z";
+  // Exact compact /api/next/jobs list-response shapes (no `params` field).
+  const listJob: Job = { id: "ex-list", op: "library/examples", kind: "query", status: "succeeded", created };
+  const downloadJob: Job = {
+    id: "ex-dl",
+    op: "library/examples",
+    kind: "job",
+    lane: "download",
+    recipe_selector: "download",
+    status: "running",
+    created,
+  };
+  const statusJob: Job = {
+    id: "tg-status",
+    op: "library/examples",
+    kind: "query",
+    recipe_selector: "test-genome-status",
+    status: "succeeded",
+    created,
+  };
+  const installJob: Job = {
+    id: "tg-install",
+    op: "library/examples",
+    kind: "job",
+    lane: "download",
+    recipe_selector: "test-genome-install",
+    status: "running",
+    created,
+  };
+  const deleteJob: Job = {
+    id: "tg-delete",
+    op: "library/examples",
+    kind: "job",
+    destructive: true,
+    recipe_selector: "test-genome-delete",
+    status: "succeeded",
+    created,
+  };
+  const legacyDeleteJob: Job = {
+    id: "tg-delete-no-selector",
+    op: "library/examples",
+    kind: "job",
+    destructive: true,
+    status: "succeeded",
+    created,
+  };
+
+  assert.equal(jobTitle(listJob), "List example genomes");
+  assert.equal(jobTitle(downloadJob), "Download example genome");
+  assert.equal(jobTitle(statusJob), "Check test genome");
+  assert.equal(jobTitle(installJob), "Test genome download");
+  assert.equal(jobTitle(deleteJob), "Delete test genome");
+  assert.equal(jobTitle(legacyDeleteJob), "Delete test genome");
+
+  assert.equal(isBackgroundProbe(listJob), true);
+  assert.equal(isBackgroundProbe(statusJob), true);
+  assert.equal(isBackgroundProbe(downloadJob), false);
+  assert.equal(isBackgroundProbe(installJob), false);
+  assert.equal(isBackgroundProbe(deleteJob), false);
 });

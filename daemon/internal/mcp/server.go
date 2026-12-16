@@ -1201,7 +1201,7 @@ func (h *Handler) runTool(
 			if err != nil {
 				return nil, true, err
 			}
-			if matched.Kind != jobs.KindQuery {
+			if sub.Kind != jobs.KindQuery {
 				return snap.View(jobs.ViewOptions{}), false, nil
 			}
 			if onStarted != nil {

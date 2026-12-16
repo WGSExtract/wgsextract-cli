@@ -314,6 +314,8 @@ class Job:
             data["origin"] = deepcopy(self.origin)
         if job_deletes_data(self.op, self.params):
             data["destructive"] = True
+        if selector := _recipe_selector(self.op, self.params):
+            data["recipe_selector"] = selector
         if advice := advice_for(self.status, self.error, self.exit_code, self.op):
             data["failure"] = advice
         return data
@@ -497,6 +499,15 @@ def _recipe_selector(op: str, params: Mapping[str, object]) -> str | None:
             return species
     if op == "qc/coverage" and params.get("quick") is True:
         return "quick"
+    if op == "library/examples":
+        if params.get("test_genome") is True:
+            if params.get("delete") is True:
+                return "test-genome-delete"
+            if params.get("install") is True:
+                return "test-genome-install"
+            return "test-genome-status"
+        if params.get("download") is True:
+            return "download"
     return None
 
 

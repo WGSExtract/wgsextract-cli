@@ -98,6 +98,7 @@ _ALLOWED_EXACT = frozenset(
         "docs/release-notes/unreleased/2181-report-lookup-workflow.md",
         "docs/release-notes/unreleased/2181-tools-and-dev-groups.md",
         "docs/release-notes/unreleased/2181-qc-coverage-vcf-convert.md",
+        "docs/release-notes/unreleased/2181-library-group.md",
         "gui/docs/changelog/unreleased/2181-cli-reorganisation.md",
         "gui/docs/changelog/unreleased/2181-qc-multiqc-metrics-only.md",
         # Guard test listing retired op names so humanised labels never show them.
@@ -108,7 +109,7 @@ _ALLOWED_PREFIXES = ("docs/release-notes/v", "contracts/baselines/")
 
 # Command paths that are also ordinary English words or noun phrases; only match
 # them in command/code/op/identifier contexts rather than bare prose.
-_ENGLISH_PHRASE_COMMANDS = frozenset({"panel audit"})
+_ENGLISH_PHRASE_COMMANDS = frozenset({"panel audit", "sample set", "mygenomes import"})
 _SINGLE_WORD_COMMANDS = frozenset(
     {"align", "realign", "basecall", "benchmark", "pet-align"}
 )
@@ -237,6 +238,22 @@ def test_rename_table_targets_exist_and_sources_are_retired(
         ["bam", "to-bam", "--help"],
         ["bam", "unalign", "--help"],
         ["bam", "to-ubam", "--help"],
+        ["qc", "multiqc-metrics", "--help"],
+        ["mygenomes", "list", "--help"],
+        ["mygenomes", "show", "--help"],
+        ["mygenomes", "scan", "--help"],
+        ["mygenomes", "import", "--help"],
+        ["mygenomes", "add", "--help"],
+        ["mygenomes", "remove", "--help"],
+        ["mygenomes", "set", "--help"],
+        ["mygenomes", "migrate", "--help"],
+        ["sample", "show", "--help"],
+        ["sample", "set", "--help"],
+        ["sample", "unset", "--help"],
+        ["sample", "detect-sex", "--help"],
+        ["example-genome", "list", "--help"],
+        ["example-genome", "download", "--help"],
+        ["ref", "test-genome", "--help"],
     ],
 )
 def test_retired_cli_commands_are_rejected_without_aliases(
@@ -695,8 +712,8 @@ def test_mygenomes_migrate_command_rewrites_explicit_paths(
         lambda: tmp_path / "workspace",
     )
 
-    result = api.mygenomes.migrate(
-        api.mygenomes.MyGenomesMigrateParams(mygenomes_library=lib, paths=(extra,))
+    result = api.library.migrate(
+        api.library.LibraryMigrateParams(mygenomes_library=lib, paths=(extra,))
     )
     assert result.status == "ok"
     assert result.details is not None
@@ -2232,3 +2249,234 @@ def test_qc_multiqc_metrics_migration_sets_bool_param_and_flag(tmp_path: Path) -
         == "wgsextract qc multiqc --metrics-only --input runs/"
     )
     assert migrate_paths([tmp_path]).rewritten == 0
+
+
+def test_v11_migrates_library_group_commands_and_jobs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Phase 5 migration rewrites retired mygenomes, sample, example-genome and
+    ref test-genome manifests and jobs, preserving selector flags."""
+    cases: list[tuple[str, str, str, str, dict[str, object], dict[str, object]]] = [
+        ("mygenomes list", "library list", "mygenomes/list", "library/list", {}, {}),
+        ("mygenomes show", "library show", "mygenomes/show", "library/show", {}, {}),
+        ("mygenomes scan", "library scan", "mygenomes/scan", "library/scan", {}, {}),
+        (
+            "mygenomes import",
+            "library import",
+            "mygenomes/import",
+            "library/import",
+            {},
+            {},
+        ),
+        ("mygenomes add", "library add", "mygenomes/add", "library/add", {}, {}),
+        (
+            "mygenomes remove",
+            "library remove",
+            "mygenomes/remove",
+            "library/remove",
+            {},
+            {},
+        ),
+        ("mygenomes set", "library set", "mygenomes/set", "library/set", {}, {}),
+        (
+            "mygenomes migrate",
+            "library migrate",
+            "mygenomes/migrate",
+            "library/migrate",
+            {},
+            {},
+        ),
+        ("sample show", "library facts", "sample/show", "library/facts", {}, {}),
+        (
+            "sample set",
+            "library facts set",
+            "sample/set",
+            "library/facts/set",
+            {},
+            {},
+        ),
+        (
+            "sample unset",
+            "library facts unset",
+            "sample/unset",
+            "library/facts/unset",
+            {},
+            {},
+        ),
+        (
+            "sample detect-sex",
+            "library facts detect-sex",
+            "sample/detect-sex",
+            "library/facts/detect-sex",
+            {},
+            {},
+        ),
+        (
+            "example-genome list",
+            "library examples",
+            "example-genome/list",
+            "library/examples",
+            {},
+            {},
+        ),
+        (
+            "example-genome download",
+            "library examples",
+            "example-genome/download",
+            "library/examples",
+            {"example_ids": ["phase3-chrmt-vcf"]},
+            {"example_ids": ["phase3-chrmt-vcf"], "download": True},
+        ),
+        (
+            "ref test-genome",
+            "library examples",
+            "ref/test-genome",
+            "library/examples",
+            {"install": True},
+            {"install": True, "test_genome": True},
+        ),
+    ]
+    library = tmp_path / "mygenomes"
+    state_dir = tmp_path / "state"
+    jobs_dir = state_dir / "server" / "jobs"
+    library.mkdir()
+    jobs_dir.mkdir(parents=True)
+    for idx, (
+        old_cmd,
+        _new_cmd,
+        old_op,
+        _new_op,
+        params,
+        _expected_params,
+    ) in enumerate(cases):
+        (library / f"case-{idx}.manifest.json").write_text(
+            json.dumps(_manifest(old_cmd)), encoding="utf-8"
+        )
+        doc = _job_doc(f"job-{idx}", old_op, old_cmd)
+        if params:
+            doc["params"] = dict(params)
+        (jobs_dir / f"job-{idx}.json").write_text(json.dumps(doc), encoding="utf-8")
+
+    marker = state_dir / MARKER_FILENAME
+    marker.write_text(
+        json.dumps(
+            {
+                "schema": MARKER_SCHEMA,
+                "version": MIGRATION_VERSION - 1,
+                "migrated_roots": [str(library.resolve()), str(jobs_dir.resolve())],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace",
+        lambda: tmp_path / "workspace",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings", {"mygenomes_library": str(library)}
+    )
+
+    summary = ensure_migrated(state_dir=state_dir)
+    assert summary is not None
+    assert summary.rewritten == len(cases) * 2
+    assert (
+        json.loads(marker.read_text(encoding="utf-8"))["version"] == MIGRATION_VERSION
+    )
+
+    for idx, (
+        _old_cmd,
+        new_cmd,
+        _old_op,
+        new_op,
+        _params,
+        expected_params,
+    ) in enumerate(cases):
+        manifest = json.loads(
+            (library / f"case-{idx}.manifest.json").read_text(encoding="utf-8")
+        )
+        assert manifest["command"] == new_cmd
+        job = json.loads((jobs_dir / f"job-{idx}.json").read_text(encoding="utf-8"))
+        assert job["op"] == new_op
+        assert job["result"]["command"] == new_cmd
+        for key, value in expected_params.items():
+            assert job["params"][key] == value
+
+    # Second pass must be idempotent.
+    assert migrate_paths([library, jobs_dir]).rewritten == 0
+
+
+def test_library_examples_rejects_legacy_aliases_and_migrates_them_on_disk(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    _cli_parser_pair: tuple[argparse.ArgumentParser, argparse.ArgumentParser],
+) -> None:
+    """#2181: no live --target-root/target_root aliases; legacy names migrate on disk."""
+    root, base = _cli_parser_pair
+    for bad_argv in (
+        ["library", "examples", "--target-root", str(tmp_path)],
+        ["library", "list", "--dataset-library", str(tmp_path)],
+        ["library", "list", "--genome-library", str(tmp_path)],
+    ):
+        with pytest.raises(SystemExit) as exc:
+            cli_parser.parse_args(root, base, bad_argv)
+        assert exc.value.code == 2
+        assert capsys.readouterr().err
+
+    op_spec = operation_specs.find_spec("library/examples")
+    for bad_field in ("target_root", "dataset_library"):
+        with pytest.raises(path_guard.RequestError) as refused:
+            path_guard.params_from_json(op_spec, {bad_field: str(tmp_path)})
+        assert refused.value.status == 400
+
+    # On-disk migration rewrites legacy target_root / dataset_library params
+    # and --target-root argv flags to mygenomes_library / --mygenomes-library.
+    job_file = tmp_path / "legacy-example-job.json"
+    doc = _job_doc(
+        "legacy-ex",
+        "example-genome/download",
+        "example-genome download",
+    )
+    doc["params"] = {"example_ids": ["phase3-chrmt-vcf"], "target_root": str(tmp_path)}
+    job_file.write_text(json.dumps(doc), encoding="utf-8")
+
+    tg_job_file = tmp_path / "legacy-tg-job.json"
+    tg_doc = _job_doc("legacy-tg", "ref/test-genome", "ref test-genome")
+    tg_doc["params"] = {"install": True, "dataset_library": str(tmp_path)}
+    tg_job_file.write_text(json.dumps(tg_doc), encoding="utf-8")
+
+    assert migrate_paths([tmp_path]).rewritten == 2
+    migrated_ex = json.loads(job_file.read_text(encoding="utf-8"))
+    assert migrated_ex["op"] == "library/examples"
+    assert migrated_ex["params"]["download"] is True
+    assert migrated_ex["params"]["mygenomes_library"] == str(tmp_path)
+    assert "target_root" not in migrated_ex["params"]
+
+    migrated_tg = json.loads(tg_job_file.read_text(encoding="utf-8"))
+    assert migrated_tg["op"] == "library/examples"
+    assert migrated_tg["params"]["test_genome"] is True
+    assert migrated_tg["params"]["install"] is True
+    assert migrated_tg["params"]["mygenomes_library"] == str(tmp_path)
+    assert "dataset_library" not in migrated_tg["params"]
+
+    # Python compact view recipe_selector differentiates every library/examples mode.
+    assert job_record._recipe_selector("library/examples", {}) is None
+    assert (
+        job_record._recipe_selector("library/examples", {"download": True})
+        == "download"
+    )
+    assert (
+        job_record._recipe_selector("library/examples", {"test_genome": True})
+        == "test-genome-status"
+    )
+    assert (
+        job_record._recipe_selector(
+            "library/examples", {"test_genome": True, "install": True}
+        )
+        == "test-genome-install"
+    )
+    assert (
+        job_record._recipe_selector(
+            "library/examples", {"test_genome": True, "delete": True}
+        )
+        == "test-genome-delete"
+    )
