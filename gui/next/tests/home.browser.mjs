@@ -3489,7 +3489,7 @@ test(
       "/next/jobs/original-coverage"
     );
     const height = async (label) =>
-      (await coverage.getByRole("img", { name: label }).locator(".depth-bar").boundingBox())?.height ?? 0;
+      (await coverage.getByRole("button", { name: label }).locator(".depth-bar").boundingBox())?.height ?? 0;
     const autosome = await height("chr5: ≈ 37×");
     const x = await height("chrX: ≈ 17×");
     const y = await height("chrY: ≈ 16×");
@@ -3509,7 +3509,7 @@ test(
     assert.ok(await axis.evaluate((plot) => plot.scrollWidth <= plot.clientWidth));
     await file.selectOption("aligned");
     await coverage.getByText("Run Detailed coverage to see depth by chromosome for this file.").waitFor();
-    assert.equal(await coverage.getByRole("img", { name: "chrX: ≈ 17×" }).count(), 0); // locator-guard: dynamic — formatted fixture measurement or count
+    assert.equal(await coverage.getByRole("button", { name: "chrX: ≈ 17×" }).count(), 0); // locator-guard: dynamic — formatted fixture measurement or count
   }
 );
 
