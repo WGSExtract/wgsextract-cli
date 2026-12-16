@@ -27,9 +27,12 @@ def _fake_download(_url: str, destination: str, **_: Any) -> bool:
 
 
 def _download(root: Path) -> None:
-    api.examples.download(
-        api.ExampleGenomeDownloadParams(
-            example_ids=(_EXAMPLE,), method="https", target_root=root
+    api.library.examples(
+        api.LibraryExamplesParams(
+            download=True,
+            example_ids=(_EXAMPLE,),
+            method="https",
+            mygenomes_library=root,
         )
     )
 

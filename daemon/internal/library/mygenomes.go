@@ -2045,7 +2045,7 @@ func WriteRegistryFileConfined(
 
 const sampleWorkspaceHeader = "# WGS Extract sample workspace (wgsextract.sample/1); see docs/sample-workspace.md.\n" +
 	"# [override] holds your corrections and wins over detection: edit it here\n" +
-	"# or with 'wgsextract sample set'. wgsextract rewrites [detected] and\n" +
+	"# or with 'wgsextract library facts set'. wgsextract rewrites [detected] and\n" +
 	"# [outputs]; comments are not kept.\n\n"
 
 // WriteSampleWorkspaceOverrideConfined updates [override] entries in wgsextract.sample.toml

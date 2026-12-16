@@ -135,7 +135,8 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
               ? [
                   {
                     id: "bulk-fixture",
-                    op: "example-genome/download",
+                    op: "library/examples",
+                    params: { download: true },
                     status: "running",
                     lane: "download",
                     progress: { fraction: 0.5, bytes_done: 1_000_000, bytes_total: 2_000_000, eta_s: 42 },

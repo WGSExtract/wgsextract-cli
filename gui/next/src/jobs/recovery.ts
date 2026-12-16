@@ -49,10 +49,10 @@ const nonRerunnableOps = new Set([
   "bam/remove-source",
   "reads/unindex",
   "vcf/unindex",
-  "sample/unset",
+  "library/facts/unset",
   "ref/library-delete",
   "vep/delete",
-  "mygenomes/remove",
+  "library/remove",
 ]);
 
 export function canRerun(job: Pick<Job, "op" | "destructive">) {

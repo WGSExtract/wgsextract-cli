@@ -39,7 +39,7 @@ step deps        "$WGSE" tools check
 step bootstrap   "$WGSE" ref bootstrap --ref "$OUT/reference"
 # HG00096 is male, but the rebased mini genome has no informative chrX assay.
 # Declare the fixture metadata rather than weakening unknown-sex ploidy checks.
-step sample_sex  "$WGSE" sample set --input "$BAM" --sex Male
+step sample_sex  "$WGSE" library facts set --input "$BAM" --sex Male
 step info        "$WGSE" info --input "$BAM" --ref "$REF" --outdir "$OUT/info" --detailed
 step info_cram   "$WGSE" info --input "$CRAM" --ref "$REF" --outdir "$OUT/info_cram"
 step mt_bam      "$WGSE" reads extract --region mt --input "$BAM" --ref "$REF" --outdir "$OUT/mt_bam"
@@ -52,7 +52,7 @@ step snp         "$WGSE" call small --input "$BAM" --ref "$REF" --region 20 --pl
 # HG00096 is a male 1000 Genomes sample, but the mini genome has no chrX reads, so
 # its sex is Unknown and microarray refuses sex-dependent ploidy (#975). Declare
 # it as the refusal tells a user to.
-step sample_sex  "$WGSE" sample set --input "$BAM" --sex Male
+step sample_sex  "$WGSE" library facts set --input "$BAM" --sex Male
 # This 5x sample deliberately uses the product's confidence defaults. Weak
 # evidence is no-called; the reason table explains that to the user and oracle.
 step microarray  "$WGSE" microarray --input "$BAM" --ref "$REF" --ref-vcf-tab "$TARGETS" --ploidy-file "$(dirname "$0")/hg19-mini.ploidy.txt" --formats 23andme_v5 --call-reasons --outdir "$OUT/microarray"

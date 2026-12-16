@@ -67,9 +67,9 @@ HEADER_ONLY_COMMANDS = frozenset(
         "bam identify",
         "reads index",
         "reads unindex",
-        "sample show",
-        "sample set",
-        "sample unset",
+        "library facts",
+        "library facts set",
+        "library facts unset",
         "report make",
     }
 )

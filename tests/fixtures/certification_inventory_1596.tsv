@@ -14,8 +14,7 @@ tools install	Experimental
 tools list	Tested
 tools ready	Tested
 tools remove	Experimental
-example-genome download	Experimental
-example-genome list	Tested
+library examples	Tested
 consensus mt	Tested
 call mt	Tested
 extract region	Tested
@@ -96,15 +95,14 @@ ref revel	Tested
 ref somalier	Tested
 ref spliceai	Tested
 ref status	Tested
-ref test-genome	Tested
 ref verify	Tested
 ref ybrowse	Tested
 report diff	Tested
 report make	Tested
 report-issue	Tested
-sample set	Tested
-sample show	Tested
-sample unset	Tested
+library facts	Tested
+library facts set	Tested
+library facts unset	Tested
 serve	Tested
 sign create	Tested
 sign verify	Tested

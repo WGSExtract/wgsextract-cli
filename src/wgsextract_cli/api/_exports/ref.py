@@ -98,9 +98,6 @@ from ..ref import (
     RefStatusParams as RefStatusParams,
 )
 from ..ref import (
-    RefTestGenomeParams as RefTestGenomeParams,
-)
-from ..ref import (
     RefVerifyParams as RefVerifyParams,
 )
 from ..ref import (

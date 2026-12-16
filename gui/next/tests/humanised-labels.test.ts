@@ -83,6 +83,21 @@ const RETIRED_OPS = new Set([
   "benchmark",
   "fastq/merge",
   "pet-align",
+  "mygenomes/list",
+  "mygenomes/show",
+  "mygenomes/scan",
+  "mygenomes/import",
+  "mygenomes/add",
+  "mygenomes/remove",
+  "mygenomes/set",
+  "mygenomes/migrate",
+  "sample/show",
+  "sample/set",
+  "sample/unset",
+  "sample/detect-sex",
+  "example-genome/list",
+  "example-genome/download",
+  "ref/test-genome",
 ]);
 
 function loadApiSpec(): MockSchema {

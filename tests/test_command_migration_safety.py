@@ -637,8 +637,8 @@ def test_explicit_job_file_path_respects_server_owner_lock_and_excludes_descenda
         assert job_file.read_bytes() == job_orig_bytes
         assert nested_temp_manifest.read_bytes() == temp_orig_bytes
 
-        cli_result = api.mygenomes.migrate(
-            api.mygenomes.MyGenomesMigrateParams(paths=(job_file,))
+        cli_result = api.library.migrate(
+            api.library.LibraryMigrateParams(paths=(job_file,))
         )
         assert cli_result.status == "ok"
         assert cli_result.details is not None

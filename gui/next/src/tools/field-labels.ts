@@ -133,6 +133,7 @@ export const extraFieldLabels: Readonly<Record<string, string>> = {
   target_cnv_manifest: "next.data.field.target-cnv-manifest",
   target_root: "next.data.field.mygenomes-library",
   targets: "next.data.field.targets",
+  test_genome: "next.data.field.test-genome",
   threads: "next.data.field.threads",
   tool: "next.data.field.tool",
   trait: "next.data.field.trait",

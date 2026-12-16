@@ -270,14 +270,14 @@ def test_cli_scan_never_follows_links_and_flags_online_only_without_opening(
     attempts = _forbid_reads(monkeypatch, {cloud})
 
     code, result = _cli(
-        "--json", "mygenomes", "scan", str(root), "--mygenomes-library", str(library)
+        "--json", "library", "scan", str(root), "--mygenomes-library", str(library)
     )
     assert code == 0, result
     plan = result["details"]
     assert attempts == []
     assert "limited" not in plan
     assert plan["skipped_links"] == 2
-    human = _human("mygenomes", "scan", str(root), "--mygenomes-library", str(library))
+    human = _human("library", "scan", str(root), "--mygenomes-library", str(library))
     assert "Skipped 2 symbolic links" in human
     assert "SECRET" not in str(plan)
     files = {Path(f["path"]).name: f for e in plan["entries"] for f in e["files"]}
@@ -410,7 +410,7 @@ def test_cli_add_refuses_a_file_swapped_after_scanning(
 
     monkeypatch.setattr("wgsextract_cli.commands.mygenomes.scan", scan_then_swap)
     code, result = _cli(
-        "--json", "mygenomes", "add", str(root), "--mygenomes-library", str(library)
+        "--json", "library", "add", str(root), "--mygenomes-library", str(library)
     )
     assert code != 0, result
     assert "the file changed or is unsafe" in str(result)

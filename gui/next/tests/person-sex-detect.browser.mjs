@@ -46,8 +46,8 @@ async function withSexDetectApp(
       route.fulfill({
         json: {
           ops: [
-            { op: "sample/detect-sex", kind: "job", summary: "Detect sample sex" },
-            { op: "sample/set", kind: "job", summary: "Set sample facts" },
+            { op: "library/facts/detect-sex", kind: "job", summary: "Detect sample sex" },
+            { op: "library/facts/set", kind: "job", summary: "Set sample facts" },
           ],
         },
       })
@@ -95,7 +95,7 @@ async function withSexDetectApp(
       if (found) return route.fulfill({ json: found });
       return route.fulfill({ status: 404, json: { error: { code: "unknown_job", message: "Unknown job." } } });
     });
-    await page.route("**/v1/ops/sample/detect-sex*", async (route) => {
+    await page.route("**/v1/ops/library/facts/detect-sex*", async (route) => {
       if (route.request().method() !== "POST") return route.continue();
       const body = route.request().postDataJSON();
       const jobId = route.request().headers()["x-wgse-job-id"] || `detect-${detectRequests.length + 1}`;
@@ -142,7 +142,7 @@ async function withSexDetectApp(
       // List item intentionally omits `result` (matching real Go daemon JobDetail).
       const listItem = {
         id: jobId,
-        op: "sample/detect-sex",
+        op: "library/facts/detect-sex",
         kind: "job",
         status: pendingDetectMode ? "running" : "succeeded",
         created: "2026-04-12T00:00:00+00:00",
@@ -377,7 +377,7 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
       initialJobs: [
         {
           id: "existing-running-sex-job",
-          op: "sample/detect-sex",
+          op: "library/facts/detect-sex",
           kind: "job",
           status: "running",
           created: "2026-04-12T00:00:00+00:00",
@@ -455,7 +455,7 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
         // Run B completes immediately as Male!
         const item = {
           id: ctx.id,
-          op: "sample/detect-sex",
+          op: "library/facts/detect-sex",
           kind: "job",
           status: "succeeded",
           created: "2026-04-12T00:00:00+00:00",
@@ -507,7 +507,7 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
           await route.fulfill({
             json: {
               id,
-              op: "sample/detect-sex",
+              op: "library/facts/detect-sex",
               kind: "job",
               status: "succeeded",
               result: {
@@ -533,7 +533,7 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
       if (isA) manualAId = ctx.id;
       const item = {
         id: ctx.id,
-        op: "sample/detect-sex",
+        op: "library/facts/detect-sex",
         kind: "job",
         status: "succeeded",
         created: "2026-04-12T00:00:00+00:00",
@@ -618,7 +618,7 @@ test("#2730: auto-detect, manual click, inconclusive detail fetch, sessionStorag
     assert.ok(overflow <= 1, `Person header must not overflow horizontally at 360px (overflow=${overflow}px)`);
   });
 
-  // 10. Read-only remote mode hides "Determine sample sex" and NEVER auto-launches sample/detect-sex.
+  // 10. Read-only remote mode hides "Determine sample sex" and NEVER auto-launches library/facts/detect-sex.
   await withSexDetectApp(browser, { remote: true, initialPeople }, async (page, ctrl) => {
     await page.goto(`${url}/next/people/${slugFor(byronId)}`);
     await page.getByText(/Sample sex:\s*Unknown/i).waitFor({ state: "visible" });

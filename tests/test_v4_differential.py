@@ -289,7 +289,7 @@ def test_liftover_block_edges_strand_and_ambiguous_hits(tmp_path, monkeypatch):
         for line in _reads(seqs, chrom, pos, "AC", rsid)
     ]
     bam = sam_to_bam(header + reads, tmp_path / "sample.bam")
-    run_wgsextract("sample", "set", "--input", bam, "--sex", "Female")
+    run_wgsextract("library", "facts", "set", "--input", bam, "--sex", "Female")
     monkeypatch.setitem(settings, "reference_library", str(root))
     out = tmp_path / "out"
 
@@ -333,7 +333,7 @@ def test_calling_policy_depth_mapq_and_male_x(tmp_path, monkeypatch):
         *_reads(seqs, "chrY", 3000, "C", "y"),
     ]
     bam = sam_to_bam(header + reads, tmp_path / "male.bam")
-    run_wgsextract("sample", "set", "--input", bam, "--sex", "Male")
+    run_wgsextract("library", "facts", "set", "--input", bam, "--sex", "Male")
     monkeypatch.setitem(settings, "reference_library", str(root))
     out = tmp_path / "out"
 
@@ -371,7 +371,7 @@ def test_mt_vcf_homoplasmic_and_low_depth_variants(tmp_path):
         *_reads(seqs, "chrM", 3000, "G", "low", depth=2),
     ]
     bam = sam_to_bam(header + reads, tmp_path / "s.bam")
-    run_wgsextract("sample", "set", "--input", bam, "--sex", "Female")
+    run_wgsextract("library", "facts", "set", "--input", bam, "--sex", "Female")
 
     run_wgsextract(
         "call", "mt", "--input", bam, "--ref", fasta,
@@ -408,7 +408,7 @@ def test_indel_export_keeps_the_indels_v44_2_skipped(tmp_path):
             f"*\t0\t0\t{bases}\t{'I' * 100}\tRG:Z:s"
         )
     bam = sam_to_bam(lines, tmp_path / "s.bam")
-    run_wgsextract("sample", "set", "--input", bam, "--sex", "Female")
+    run_wgsextract("library", "facts", "set", "--input", bam, "--sex", "Female")
 
     # Both programs get the released all-diploid ploidy file, as in #994's run.
     ploidy = tmp_path / "v44.2-ploidy.txt"

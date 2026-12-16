@@ -109,7 +109,7 @@ def _run(argv: Sequence[str] | None, workspace: ExitStack, shutdown: ExitStack) 
 
                         logging.warning(
                             "Command-name migration failed; continuing "
-                            "(run 'wgsextract mygenomes migrate' to retry): %s",
+                            "(run 'wgsextract library migrate' to retry): %s",
                             exc,
                         )
                 from .cli.dispatch import dispatch_command

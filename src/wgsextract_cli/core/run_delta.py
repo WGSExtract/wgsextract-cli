@@ -64,7 +64,7 @@ def _report(
         raise CodedError(
             "unsupported_schema",
             "This personal-report manifest still records the retired command "
-            f"'report'; run 'wgsextract mygenomes migrate {target}' first so "
+            f"'report'; run 'wgsextract library migrate {target}' first so "
             "report diff can compare its findings.",
         )
     if command != "report make":

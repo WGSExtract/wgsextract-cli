@@ -1444,6 +1444,7 @@
 "next.data.field.target-intervals-bed" = "Target intervals (BED)"
 "next.data.field.target-intervals-bed-help" = "Choose a local BED file of 0-based, half-open target intervals (optional label in column 4)."
 "next.data.field.targets" = "List target builds"
+"next.data.field.test-genome" = "Test genome"
 "next.data.field.tester-sex" = "Tester’s sex"
 "next.data.field.threads" = "CPU threads"
 "next.data.field.tool" = "Tool name"

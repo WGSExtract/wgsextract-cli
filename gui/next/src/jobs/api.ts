@@ -89,6 +89,7 @@ export interface Job {
   y_sex_override?: boolean;
   kind?: "job" | "query";
   lane?: "download";
+  params?: Record<string, unknown>;
   created: string;
   started?: string;
   finished?: string;
@@ -137,18 +138,22 @@ const backgroundProbeOps = new Set([
   "ref/status",
   "ref/library-list",
   "ref/recheck",
-  "example-genome/list",
   "tools/list",
   "tools/check",
-  "mygenomes/list",
-  "mygenomes/show",
-  "mygenomes/scan",
+  "library/list",
+  "library/show",
+  "library/scan",
 ]);
 const userSurfaces = new Set(["tools", "person", "library", "guided", "references", "batch"]);
 
 export function isBackgroundProbe(job: Job) {
   if (job.origin?.surface === "automatic") return true;
   if (job.origin && userSurfaces.has(job.origin.surface)) return false;
+  if (job.op === "library/examples") {
+    if (job.lane === "download" || job.destructive === true || job.kind === "job") return false;
+    const params = job.params;
+    return !(params?.download === true || params?.install === true || params?.delete === true);
+  }
   if (backgroundProbeOps.has(job.op)) return true;
   return job.kind === "query" && !job.inputs?.paths?.length;
 }

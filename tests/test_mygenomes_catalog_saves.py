@@ -101,7 +101,7 @@ def test_2275_saving_a_malformed_catalog_is_refused(library: Path) -> None:
         ("remove", "Jane", "--file", str(lab_bam)),
     ):
         code, text = _code_and_text(
-            "--json", "mygenomes", *argv, "--mygenomes-library", str(library)
+            "--json", "library", *argv, "--mygenomes-library", str(library)
         )
         assert code != 0, (argv, text)
         assert "unreadable" in text, (argv, text)
@@ -129,7 +129,7 @@ def test_2275_a_job_keeps_a_malformed_lab_record_and_removal_still_refuses(
     assert "Could not update the My Genomes library" in caplog.text
     assert jane.config_path.read_bytes() == before
     code, text = _code_and_text(
-        "--json", "mygenomes", "remove", "Jane", "--delete-outputs",
+        "--json", "library", "remove", "Jane", "--delete-outputs",
         "--mygenomes-library", str(library),
     )  # fmt: skip
     assert code != 0
@@ -434,7 +434,7 @@ def test_2335_set_saves_an_entry_once_so_it_is_never_half_applied(
 
     # The origin and the name are saved together, before the app saves.
     code, text = _code_and_text(
-        "--json", "mygenomes", "set", "Jane", "--generated", str(bam),
+        "--json", "library", "set", "Jane", "--generated", str(bam),
         "--name", "Jane Doe", "--mygenomes-library", str(library),
     )  # fmt: skip
 
@@ -459,7 +459,7 @@ def test_2335_set_on_singlets_names_the_testers_already_saved(
     ann = _raw(micro / "23andMe_Ann_Smith.txt")
     bob = _raw(micro / "AncestryDNA_Bob_Jones.txt", "AncestryDNA")
     code, text = _code_and_text(
-        "--json", "mygenomes", "add", str(micro), "--mygenomes-library", str(library)
+        "--json", "library", "add", str(micro), "--mygenomes-library", str(library)
     )
     assert code == 0, text
     real_write = catalog.write_genome_config
@@ -483,7 +483,7 @@ def test_2335_set_on_singlets_names_the_testers_already_saved(
 
     monkeypatch.setattr(catalog, "write_genome_config", app_saves_the_other_tester)
     argv = (
-        "--json", "mygenomes", "set", SINGLETS_FOLDER, "--generated", str(ann),
+        "--json", "library", "set", SINGLETS_FOLDER, "--generated", str(ann),
         str(bob), "--mygenomes-library", str(library),
     )  # fmt: skip
 
@@ -513,7 +513,7 @@ def test_2335_add_never_overwrites_an_app_save_after_creating_the_entry(
 
     # Creates the entry, then saves the files the scan found into it.
     code, text = _code_and_text(
-        "--json", "mygenomes", "add", str(lab), "--mygenomes-library", str(library)
+        "--json", "library", "add", str(lab), "--mygenomes-library", str(library)
     )
 
     assert code != 0

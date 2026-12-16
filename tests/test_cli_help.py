@@ -213,14 +213,16 @@ def test_every_example_parses_to_its_own_command(entries, built_parser):
 def test_example_genome_examples_name_catalog_entries():
     ids = {example.example_id for example in EXAMPLES}
     tags = {tag for example in EXAMPLES for tag in example.tags}
-    assert COMMAND_HELP["example-genome download"].examples
-    for path in ("example-genome download", "example-genome list"):
-        for example in COMMAND_HELP[path].examples:
-            words = shlex.split(example)[3:]
-            if "--tag" in words:
-                assert words[words.index("--tag") + 1] in tags
-            elif words and not words[0].startswith("-"):
-                assert words[0] in ids
+    assert COMMAND_HELP["library examples"].examples
+    for example in COMMAND_HELP["library examples"].examples:
+        words = shlex.split(example)
+        idx = words.index("examples") + 1
+        rest = words[idx:]
+        if "--tag" in rest:
+            assert rest[rest.index("--tag") + 1] in tags
+        elif "--download" in rest:
+            pos = [w for w in rest if not w.startswith("-")]
+            assert pos and pos[0] in ids
 
 
 def test_top_level_help_starts_with_the_core_journey(capsys):

@@ -410,7 +410,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.sample-facts");
     },
-    ops: ["sample/show", "sample/set", "sample/unset", "sample/detect-sex"],
+    ops: ["library/facts", "library/facts/set", "library/facts/unset", "library/facts/detect-sex"],
     keywords: "overrides sex platform workspace",
   },
   {

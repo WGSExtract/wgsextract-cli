@@ -434,8 +434,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "sample",
-              "show",
+              "library",
+              "facts",
               "--input",
               "{{bam_path}}"
             ],
@@ -455,7 +455,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "sample",
+              "library",
+              "facts",
               "set",
               "--input",
               "{{bam_path}}"
@@ -484,7 +485,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "sample",
+              "library",
+              "facts",
               "unset",
               "--input",
               "{{bam_path}}",

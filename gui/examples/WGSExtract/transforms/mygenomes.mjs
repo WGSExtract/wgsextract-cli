@@ -1,4 +1,4 @@
-// Maps `wgsextract --json mygenomes list | show | scan` to the My Genomes page's
+// Maps `wgsextract --json library list | show | scan` to the My Genomes page's
 // tables. The CLI owns the library: which files belong to whom, what each is,
 // and what is proposed when folders are scanned. Only how the app shows it is
 // here.
@@ -69,7 +69,7 @@ function depth(value, sequencingType, wesDepth) {
 function details(document, command) {
     const found = document?.details;
     if (!found || typeof found !== "object") {
-        throw new Error(document?.error?.message ?? `wgsextract mygenomes ${command} printed no details.`);
+        throw new Error(document?.error?.message ?? `wgsextract library ${command} printed no details.`);
     }
     return found;
 }
@@ -102,7 +102,7 @@ function tag(id, title, style = "secondary") {
     return { id, title, style };
 }
 
-/** `mygenomes list`: a row per entry, then one for the Microarray Singlets. */
+/** `library list`: a row per entry, then one for the Microarray Singlets. */
 export function entries(document) {
     const library = details(document, "list");
     const rows = (library.entries ?? []).map((entry) => {
@@ -153,7 +153,7 @@ export function entries(document) {
 }
 
 /**
- * `mygenomes show`: a row per file, lab originals first. For the Microarray
+ * `library show`: a row per file, lab originals first. For the Microarray
  * Singlets, each row names its tester's entry, which Select picks.
  */
 export function files(document) {
@@ -206,7 +206,7 @@ function entryFacts(shown) {
     return facts.filter(([, value]) => value).map(([label, value]) => ({ label, value: String(value) }));
 }
 
-/** `mygenomes scan`: a row per proposed entry or Microarray Singlet; Add adds it by its key. */
+/** `library scan`: a row per proposed entry or Microarray Singlet; Add adds it by its key. */
 export function proposals(document) {
     const plan = details(document, "scan");
     const proposed = [...(plan.entries ?? []), ...(plan.singlets ?? [])];

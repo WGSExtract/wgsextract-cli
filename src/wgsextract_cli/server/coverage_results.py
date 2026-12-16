@@ -39,7 +39,7 @@ from .transport import (
 
 EXACT = "info/calculate-coverage"
 SAMPLE = "info/coverage-sample"
-DETECT_SEX = "sample/detect-sex"
+DETECT_SEX = "library/facts/detect-sex"
 OPERATIONS = {EXACT, SAMPLE}
 SEX_OPERATIONS = {DETECT_SEX}
 _DIGEST = re.compile(r"wgse-fp1:[0-9a-f]{64}")
@@ -180,7 +180,7 @@ def _valid_input_signature(
 
 
 def sex_receipt(job: Job, resolve: PathResolver) -> SexReceipt | None:
-    """Normalize a succeeded sample/detect-sex job with full input_signature."""
+    """Normalize a succeeded library/facts/detect-sex job with full input_signature."""
     job_id = job.get("id")
     if (
         not isinstance(job_id, str)
@@ -277,7 +277,7 @@ def match_sex_receipts(
     *,
     verify_fingerprint: Callable[[Path], str | None] = file_fingerprint,
 ) -> dict[str, LibrarySex]:
-    """Match visible library files against verified sample/detect-sex receipts
+    """Match visible library files against verified library/facts/detect-sex receipts
     requiring exact FileStamp identity (dev, ino, size, mtime_ns, ctime_ns)
     and live content fingerprint match."""
     by_path: dict[str, list[SexReceipt]] = {}

@@ -148,7 +148,7 @@ test("Jobs keeps unexplained failures separate from attempts already rerun (#200
     { id: "work", status: "running" },
     { id: "done", status: "succeeded" },
   ];
-  const jobs = examples.map((job) => ({ op: "example-genome/list", created: "2026-01-01", ...job }));
+  const jobs = examples.map((job) => ({ op: "library/examples", created: "2026-01-01", ...job }));
   const { running, queued, attention, history } = groupJobs(jobs);
   assert.deepEqual(
     running.map((job) => job.id),
@@ -531,7 +531,7 @@ test("#2684: isBackgroundProbe separates internal query probes from user jobs an
     { id: "probe-deps-check", op: "tools/check", kind: "query", status: "succeeded", created },
     {
       id: "probe-automatic",
-      op: "mygenomes/scan",
+      op: "library/scan",
       kind: "query",
       status: "succeeded",
       created,

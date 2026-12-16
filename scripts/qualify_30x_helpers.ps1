@@ -246,7 +246,7 @@ function Invoke-GenomeQualification([string]$Part, [string]$InputBam, [string]$R
     $Aligned = (Get-Item "$Work/realign/*_aligned.bam").FullName
     Invoke-Step "${Part}_aligned_records" @($Sam, 'idxstats', $Aligned) -CountKind bam
     # HG002 is known Male; chr22-only coverage cannot infer sex. Apply the same declaration to both phases.
-    Invoke-Wgse "${Part}_sex" @('sample', 'set', '--input', $Aligned, '--sex', 'Male')
+    Invoke-Wgse "${Part}_sex" @('library', 'facts', 'set', '--input', $Aligned, '--sex', 'Male')
     foreach ($Kind in @('snp', 'indel')) {
         Invoke-Wgse "${Part}_$Kind" @('call', 'small', '--variants', $Kind, '--input', $Aligned, '--ref', $Ref, '--ploidy', 'GRCh38',
             '--outdir', "$Work/$Kind", '--threads', "$Threads") -Outputs @("$Work/$Kind/*.vcf.gz")

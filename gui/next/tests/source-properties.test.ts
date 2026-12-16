@@ -206,9 +206,9 @@ test("auto-selects build and sex across varied tool schemas and skips metadata-s
     { build: "GRCh38" }
   );
 
-  // sample/set and ref/* are intentionally skipped
+  // library/facts/set and ref/* are intentionally skipped
   assert.deepEqual(
-    inferredToolProperties({ op: "sample/set", schema: repeatsSchema, library, path: byronVcf.path }),
+    inferredToolProperties({ op: "library/facts/set", schema: repeatsSchema, library, path: byronVcf.path }),
     {}
   );
   assert.deepEqual(inferredToolProperties({ op: "ref/cadd", schema: geneSchema, library, path: byronVcf.path }), {});

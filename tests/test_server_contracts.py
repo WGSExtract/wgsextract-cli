@@ -1408,7 +1408,7 @@ def test_2526_dfasta_retention_follows_its_reference_header(
         "info/coverage-sample",
         "call/small",
         "lineage/y",
-        "example-genome/download",
+        "library/examples",
         "microarray",
         "reads/extract",
         "consensus/dfasta",
@@ -1462,9 +1462,13 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
         (allowed / f".bootstrap-{BOOTSTRAP_VERSION}").write_text(
             "ok\n", encoding="utf-8"
         )
-    if op == "example-genome/download":
-        params = {"example_ids": ["phase3-chrmt-vcf"], "network": "full"}
-        destination_field, destination = "target_root", collection
+    if op == "library/examples":
+        params = {
+            "download": True,
+            "example_ids": ["phase3-chrmt-vcf"],
+            "network": "full",
+        }
+        destination_field, destination = "mygenomes_library", collection
 
     with _serve(
         tmp_path, [allowed], network="off", allow_large_download=True

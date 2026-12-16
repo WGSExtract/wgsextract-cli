@@ -1887,9 +1887,9 @@ def _lazy_cli_repo(tmp_path: Path, extra_files: dict[str, str]) -> tuple[Path, s
             "COMMAND_MODULES = tuple(\n"
             "    CommandRegistration(\n"
             "        name,\n"
-            '        {"examples": "example-genome"}.get(name, name),\n'
+            '        {"report_issue": "report-issue"}.get(name, name),\n'
             "    )\n"
-            '    for name in ("ancestry", "reads", "vcf", "examples")\n'
+            '    for name in ("ancestry", "reads", "vcf", "report_issue")\n'
             ")\n"
         ),
         f"{app}/cli/parser.py": (
@@ -1931,11 +1931,11 @@ def _lazy_cli_repo(tmp_path: Path, extra_files: dict[str, str]) -> tuple[Path, s
                 "from wgsextract_cli.cli._lazy import command_handler\n"
                 f'cmd = command_handler("wgsextract_cli.commands.{group}", "run")\n'
             )
-            for group in ("ancestry", "reads", "vcf", "examples")
+            for group in ("ancestry", "reads", "vcf", "report_issue")
         },
         **{
             f"{app}/commands/{group}.py": f'NAME = "{group}"\n'
-            for group in ("ancestry", "reads", "vcf", "examples")
+            for group in ("ancestry", "reads", "vcf", "report_issue")
         },
         **extra_files,
     }
@@ -1960,7 +1960,7 @@ def test_2606_command_scoped_lazy_cli_selects_only_invoked_groups(
             ),
             "tests/test_renamed_cli_name.py": (
                 "from tests.cli_helpers import run_wgsextract\n"
-                'def test_e(): run_wgsextract("example-genome", "list")\n'
+                'def test_e(): run_wgsextract("report-issue", "--help")\n'
             ),
             "tests/test_immutable_tuple_argv.py": (
                 "from tests.cli_helpers import run_wgsextract\n"
@@ -1983,7 +1983,7 @@ def test_2606_command_scoped_lazy_cli_selects_only_invoked_groups(
     assert select_tests([f"{app}/commands/vcf.py"], repository=root) == [
         "tests/test_multi_reads_vcf.py"
     ]
-    assert select_tests([f"{app}/commands/examples.py"], repository=root) == [
+    assert select_tests([f"{app}/commands/report_issue.py"], repository=root) == [
         "tests/test_renamed_cli_name.py"
     ]
 

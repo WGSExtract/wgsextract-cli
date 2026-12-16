@@ -38,7 +38,7 @@ from ._command_migration_rewrite import (
 # Increment whenever a reorganisation phase adds entries to RENAMED_COMMANDS or
 # extends the fields rewritten, so the automatic one-time migration runs once
 # after upgrade.
-MIGRATION_VERSION = 10
+MIGRATION_VERSION = 11
 
 MARKER_SCHEMA = "wgsextract.command-migration/1"
 MARKER_FILENAME = "command-migration.json"
@@ -150,11 +150,27 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         # Phase 4: reads consolidations
         "fastq merge": "reads merge",
         "pet-align": "reads align",
+        # Phase 5: library group
+        "mygenomes list": "library list",
+        "mygenomes show": "library show",
+        "mygenomes scan": "library scan",
+        "mygenomes import": "library import",
+        "mygenomes add": "library add",
+        "mygenomes remove": "library remove",
+        "mygenomes set": "library set",
+        "mygenomes migrate": "library migrate",
+        "sample show": "library facts",
+        "sample set": "library facts set",
+        "sample unset": "library facts unset",
+        "sample detect-sex": "library facts detect-sex",
+        "example-genome list": "library examples",
+        "example-genome download": "library examples",
+        "ref test-genome": "library examples",
     }
 )
 
 # Retired commands whose new entry point needs a selector to do the same work.
-RENAMED_COMMAND_ARGUMENTS: Mapping[str, Mapping[str, str]] = MappingProxyType(
+RENAMED_COMMAND_ARGUMENTS: Mapping[str, Mapping[str, str | bool]] = MappingProxyType(
     {
         "repair ftdna-vcf": {"source": "ftdna"},
         "vcf variantqc": {"engine": "variantqc"},
@@ -169,6 +185,8 @@ RENAMED_COMMAND_ARGUMENTS: Mapping[str, Mapping[str, str]] = MappingProxyType(
         "vcf gatk": {"caller": "gatk"},
         "vcf deepvariant": {"caller": "deepvariant"},
         "vcf clair3": {"caller": "clair3"},
+        "example-genome download": {"download": True},
+        "ref test-genome": {"test_genome": True},
     }
 )
 
@@ -207,7 +225,7 @@ def migrate_step_journal(path: Path) -> None:
 
         raise WGSExtractError(
             f"Could not migrate step journal {path}. Check for another writer or "
-            "a read-only journal and run 'wgsextract mygenomes migrate' to retry."
+            "a read-only journal and run 'wgsextract library migrate' to retry."
         )
 
 
@@ -613,13 +631,13 @@ def _log_summary(summary: MigrationSummary) -> None:
     if summary.skipped_files:
         logging.warning(
             "Command-name migration skipped %d file(s) (read-only, unreadable or "
-            "checksum-protected); resolve them and run 'wgsextract mygenomes migrate'.",
+            "checksum-protected); resolve them and run 'wgsextract library migrate'.",
             len(summary.skipped_files),
         )
     if summary.missing_roots:
         logging.warning(
             "Command-name migration could not reach %d configured folder(s) (%s); "
-            "once available, run 'wgsextract mygenomes migrate'.",
+            "once available, run 'wgsextract library migrate'.",
             len(summary.missing_roots),
             ", ".join(summary.missing_roots),
         )
@@ -701,7 +719,7 @@ def _migration_lock(marker: Path, *, timeout: float) -> Iterator[None]:
             raise WGSExtractError(
                 f"Timed out after {timeout:g}s waiting for command-name migration "
                 f"lock ({guard}): another migration is still running. Wait for it "
-                "to finish and run 'wgsextract mygenomes migrate' if needed."
+                "to finish and run 'wgsextract library migrate' if needed."
             ) from None
         yield
 
@@ -728,7 +746,7 @@ def _migrate_jobs_pass(
     logging.info(
         "Skipping %s during command-name migration because a wgsextract "
         "server holds its lock; stop the server and run 'wgsextract "
-        "mygenomes migrate' if old job records remain.",
+        "library migrate' if old job records remain.",
         jobs_dir,
     )
     return None, {}, str(jobs_resolved)

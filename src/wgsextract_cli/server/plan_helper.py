@@ -475,9 +475,19 @@ def _serialize_submission(
     isolated_outdir: bool | None = None,
 ) -> dict[str, Any]:
     write_folders = sorted(job_paths.write_folders(op, sub.values, ctx.default_outdir))
+    kind = (
+        "job"
+        if op.name == "library/examples"
+        and (
+            sub.values.get("download")
+            or sub.values.get("install")
+            or sub.values.get("delete")
+        )
+        else op.kind
+    )
     payload: dict[str, Any] = {
         "op": op.name,
-        "kind": op.kind,
+        "kind": kind,
         "params": sub.values,
         "outdir": sub.outdir,
         "write_folders": write_folders,
@@ -1093,9 +1103,9 @@ def _handle_prepare_alternate_output(
 
 _PUBLIC_DOWNLOAD_SELECTORS = {
     "reference": ("ref/library", "install"),
-    "example": ("example-genome/download", "example_ids"),
-    "example-tag": ("example-genome/download", "tag"),
-    "example-all": ("example-genome/download", "all"),
+    "example": ("library/examples", "example_ids"),
+    "example-tag": ("library/examples", "tag"),
+    "example-all": ("library/examples", "all"),
 }
 _PUBLIC_DOWNLOAD_EXAMPLE_OPTIONS = {"method", "aspera_key", "force"}
 _PUBLIC_DOWNLOAD_ANALYSIS_NETWORK_KEYS = {
@@ -1157,12 +1167,14 @@ def _public_download_selection(
         raise _public_download_usage()
     if "aspera_key" in opts and opts.get("method") != "aspera":
         raise _public_download_usage()
+    extra = {"download": True} if kind != "reference" else {}
     if kind == "example-all":
         if identifier != "all":
             raise _public_download_usage()
-        return op_name, {**opts, field: True}
+        return op_name, {**opts, **extra, field: True}
     return op_name, {
         **opts,
+        **extra,
         field: identifier if kind == "reference" else [identifier],
     }
 

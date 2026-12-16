@@ -7,7 +7,7 @@ For every command and its outputs, use the generated [command reference](https:/
 
 `wgsextract --help` orders core commands by workflow:
 `info` → `microarray` / `lineage` → `extract` → `reads realign` / `reads align` →
-`vcf` → `vep` → `report`. Setup (`ref`, `deps`, `example-genome`, `config`)
+`vcf` → `vep` → `report`. Setup (`ref`, `deps`, `library examples`, `config`)
 follows; advanced commands (optional or hard-to-install tools, format repair,
 benchmarks) are listed by name. The command reference starts from what you
 have: BAM/CRAM, FASTQ, VCF or a raw-data file.
@@ -83,7 +83,7 @@ Use `--outdir`, configured `outdir`, or the `--genome` folder; see
 [configuration](https://wgse.bio/wgsextract-cli/configuration.html) for the default `WGSEv6/` output folder.
 Detected sample sex, platform, build and depth are fingerprint-bound facts in
 [`wgsextract.sample.toml`](sample-workspace.md), reused rather than redetected.
-Correct them with, for example, `wgsextract sample set --genome ID --sex Female`.
+Correct them with, for example, `wgsextract library facts set --genome ID --sex Female`.
 
 Long workflows (`reads realign`, `call small --caller deepvariant`, `workflow run`) keep
 verified steps in `.steps.json` journals. Rerunning after a crash, Ctrl-C or

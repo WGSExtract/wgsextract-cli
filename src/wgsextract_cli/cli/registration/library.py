@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+import argparse
+
+from wgsextract_cli.api._cli_args import add_arguments
+from wgsextract_cli.api._specs.library import (
+    LibraryAddParams,
+    LibraryExamplesParams,
+    LibraryFactsDetectSexParams,
+    LibraryFactsParams,
+    LibraryFactsSetParams,
+    LibraryFactsUnsetParams,
+    LibraryImportParams,
+    LibraryListParams,
+    LibraryMigrateParams,
+    LibraryRemoveParams,
+    LibraryScanParams,
+    LibrarySetParams,
+    LibraryShowParams,
+)
+from wgsextract_cli.cli._lazy import command_handler
+from wgsextract_cli.commands._messages.library import CLI_HELP
+
+_LIBRARY_SUBCOMMANDS = (
+    ("list", LibraryListParams, "run_list"),
+    ("show", LibraryShowParams, "run_show"),
+    ("scan", LibraryScanParams, "run_scan"),
+    ("import", LibraryImportParams, "run_import"),
+    ("add", LibraryAddParams, "run_add"),
+    ("remove", LibraryRemoveParams, "run_remove"),
+    ("set", LibrarySetParams, "run_set"),
+    ("migrate", LibraryMigrateParams, "run_migrate"),
+)
+
+_FACTS_SUBCOMMANDS = (
+    ("set", LibraryFactsSetParams, "run_set"),
+    ("unset", LibraryFactsUnsetParams, "run_unset"),
+    ("detect-sex", LibraryFactsDetectSexParams, "run_detect_sex"),
+)
+
+
+def register(
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+    base_parser: argparse.ArgumentParser,
+) -> None:
+    parser = subparsers.add_parser(
+        "library", parents=[base_parser], help=CLI_HELP["cmd_library"]
+    )
+    subs = parser.add_subparsers(dest="library_cmd", required=True)
+    for name, cls, impl in _LIBRARY_SUBCOMMANDS:
+        sub = subs.add_parser(
+            name, parents=[base_parser], help=CLI_HELP[f"cmd_library-{name}"]
+        )
+        add_arguments(sub, cls)
+        sub.set_defaults(
+            func=command_handler("wgsextract_cli.commands.mygenomes", impl, cls)
+        )
+
+    facts = subs.add_parser(
+        "facts", parents=[base_parser], help=CLI_HELP["cmd_library-facts"]
+    )
+    add_arguments(facts, LibraryFactsParams)
+    facts.set_defaults(
+        func=command_handler(
+            "wgsextract_cli.commands.sample", "run_show", LibraryFactsParams
+        )
+    )
+    facts_subs = facts.add_subparsers(dest="facts_cmd", required=False)
+    for facts_name, facts_cls, facts_impl in _FACTS_SUBCOMMANDS:
+        sub = facts_subs.add_parser(
+            facts_name,
+            parents=[base_parser],
+            help=CLI_HELP[f"cmd_library-facts-{facts_name}"],
+        )
+        add_arguments(sub, facts_cls)
+        sub.set_defaults(
+            func=command_handler(
+                "wgsextract_cli.commands.sample", facts_impl, facts_cls
+            )
+        )
+
+    examples = subs.add_parser(
+        "examples", parents=[base_parser], help=CLI_HELP["cmd_library-examples"]
+    )
+    add_arguments(examples, LibraryExamplesParams)
+    examples.set_defaults(
+        func=command_handler("wgsextract_cli.commands.examples", "cmd_examples")
+    )

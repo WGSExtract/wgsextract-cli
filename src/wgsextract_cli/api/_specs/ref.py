@@ -18,7 +18,6 @@ from .._ref_genomes import RefLibraryDeleteParams as RefLibraryDeleteParams
 from .._ref_genomes import RefLibraryListParams as RefLibraryListParams
 from .._ref_genomes import RefLibraryParams as RefLibraryParams
 from .._ref_genomes import RefStatusParams as RefStatusParams
-from .._ref_genomes import RefTestGenomeParams as RefTestGenomeParams
 from .._ref_genomes import RefVerifyParams as RefVerifyParams
 from .._ref_library import _InLibrary, _library_named
 from .._ref_recheck import RefRecheckParams as RefRecheckParams

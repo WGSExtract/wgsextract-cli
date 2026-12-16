@@ -269,7 +269,7 @@
       "reason": "External GEDmatch UI label ('kit visibility choices' on gedmatch.com)."
     },
     {
-      "path": "src/wgsextract_cli/api/_specs/mygenomes.py",
+      "path": "src/wgsextract_cli/api/_specs/library.py",
       "rule": "generic-kit",
       "match": "kit",
       "contains": "sample or kit ID",

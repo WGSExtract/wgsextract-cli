@@ -75,9 +75,9 @@ you start yourself:
   samtools and tabix after `--`.
 - **Deleting needs an opt-in.** Requests that delete data a command didn't
   make are refused (403 `destructive`) unless the server was started with
-  `--allow-destructive`: `reads unindex`, `sample unset`,
+  `--allow-destructive`: `reads unindex`, `library facts unset`,
   `bam remove-source`, `ref library-delete` (`ref library --delete`), and `ref gene-map`,
-  `ref dense-sa` and `ref test-genome` with `delete`. Over MCP, `bam_unindex`, `sample_unset` and
+  `ref dense-sa` and `library examples --test-genome` with `delete`. Over MCP, `bam_unindex`, `sample_unset` and
   `bam_remove_source` and `ref_library_delete` are offered only then, and their tools carry
   `destructiveHint`.
   Regenerating a command's own outputs (`restart`, `force_*`) isn't
@@ -210,7 +210,7 @@ external locations or replace config values.
 | `GET` / `HEAD` `/v1/viewer-file?path=` | Read a guarded file or byte range, only with `server.viewer_files = true` |
 
 Review a download with `{"kind":"reference","id":"hs38"}` or with
-`kind: "example"` and an ID from `example-genome/list`. The review reports
+`kind: "example"` and an ID from `library/examples`. The review reports
 possible source origins, files, destination folders, and a cached byte estimate
 or `null`. It sends no requests to those sources. To start, send the same
 selection with the returned `plan`, `network: "low"` or `"full"`,
@@ -235,7 +235,7 @@ with `rerun_of`; a partial file with no matching job uses the standalone
 catalog consent flow.
 
 Operation names are the CLI command with `/` between words: `info`,
-`info/chip`, `call/small`, `lineage/mt`, `sample/show`. Parameters
+`info/chip`, `call/small`, `lineage/mt`, `library/facts`. Parameters
 are the API's Params fields, for example:
 
 ```sh
@@ -857,7 +857,7 @@ responses may reveal private names and metadata.
 
 On loopback only, `POST /v1/library/scan` scans one local folder in an
 allowed folder (`path`), grouped by `layout` and `origin_mode` as
-`mygenomes scan` groups it, and changes nothing. The plan it returns goes to
+`library scan` groups it, and changes nothing. The plan it returns goes to
 `POST /v1/library/import` once the user has reviewed it. A scan never follows
 a symbolic link or junction and counts the ones it skips in `skipped_links`.
 The scanned folder must still resolve into an allowed folder once the scan
@@ -1027,12 +1027,12 @@ curl -H "Authorization: ******" \
   the resend is refused, changing folders still uses the same ID, so a late
   original attempt cannot create two jobs.
 
-- **Queries and jobs.** Quick queries (`info`, `info/chip`, `sample/show`,
+- **Queries and jobs.** Quick queries (`info`, `info/chip`, `library/facts`,
   `ref/status`, `ref/library-list`) start at once. Analysis jobs and dedicated
   downloads have independent limits (`--max-jobs`, default 1, and
   `--max-downloads`, default 3). The job response and both job listings mark
   dedicated downloads with `"lane": "download"`. These include explicit catalog
-  installs (`ref/library`, `vep/download`, `example-genome/download`) and
+  installs (`ref/library`, `vep/download`, `library/examples`) and
   dedicated resource fetches (for example `ref/cytobands` with `download: true`).
   Local indexing, imports, deletion and analysis that may fetch prerequisites
   stay in the analysis lane. An install can still verify and prepare its own

@@ -32,7 +32,6 @@ from ._ref_genomes import RefLibraryDeleteParams as RefLibraryDeleteParams
 from ._ref_genomes import RefLibraryListParams as RefLibraryListParams
 from ._ref_genomes import RefLibraryParams as RefLibraryParams
 from ._ref_genomes import RefStatusParams as RefStatusParams
-from ._ref_genomes import RefTestGenomeParams as RefTestGenomeParams
 from ._ref_genomes import RefVerifyParams as RefVerifyParams
 from ._ref_library import _InLibrary as _InLibrary
 from ._ref_library import _library_named as _library_named
@@ -351,26 +350,6 @@ def status(
     from wgsextract_cli.commands.ref.status import run_status
 
     return execute(params, run_status, progress=progress, cancel=cancel, check=check)
-
-
-def test_genome(
-    params: RefTestGenomeParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Report, install or delete the test genome. ``details`` has the dataset
-    ``library``, ``installed``, ``status`` (``installed``, ``incomplete``
-    while a download is partial, else ``missing``) and ``path`` (its
-    folder), as afterwards; ``install`` adds ``changed`` (false when it was
-    already complete), ``delete`` adds ``deleted`` (the paths deleted) and
-    ``bytes_freed``."""
-    from wgsextract_cli.commands.ref.mini_genome import run_test_genome
-
-    return execute(
-        params, run_test_genome, progress=progress, cancel=cancel, check=check
-    )
 
 
 def recheck(

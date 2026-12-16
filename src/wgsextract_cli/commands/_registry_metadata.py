@@ -66,17 +66,9 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
     ),
     CommandTier("tools", SETUP, "Check, install and remove external tools and models."),
     CommandTier(
-        "example-genome", SETUP, "Download public example genomes to practise on."
-    ),
-    CommandTier(
-        "mygenomes",
+        "library",
         SETUP,
-        "Catalog each tester's lab results and outputs.",
-    ),
-    CommandTier(
-        "sample",
-        SETUP,
-        "Show recorded sample facts; correct sex or platform.",
+        "Manage tester genomes, sample facts and example datasets.",
     ),
     CommandTier("config", SETUP, "Show the settings in use and the config.toml path."),
     CommandTier(
@@ -209,7 +201,10 @@ JOURNEYS: tuple[Journey, ...] = (
             ("tools check", "check that the external tools are installed"),
             ("ref bootstrap", "download the small shared files, e.g. liftover chains"),
             ("ref library", "download a reference genome"),
-            ("example-genome download", "get a public example genome to practise on"),
+            (
+                "library examples",
+                "list or download a public example genome to practise on",
+            ),
         ),
     ),
     Journey(

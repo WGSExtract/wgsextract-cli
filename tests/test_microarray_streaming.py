@@ -211,7 +211,7 @@ def test_1125_streamed_deep_calls_keep_text_quality_and_outputs(
         run_command(["samtools", "view", "-C", "-T", fasta, "-o", cram, source])
         run_command(["samtools", "index", cram])
         source = str(cram)
-        run_wgsextract("sample", "set", "--input", source, "--sex", "Male")
+        run_wgsextract("library", "facts", "set", "--input", source, "--sex", "Male")
 
     serial, parallel = tmp_path / "serial", tmp_path / "parallel"
     params = api.MicroarrayParams(

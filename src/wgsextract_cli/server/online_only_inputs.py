@@ -617,7 +617,7 @@ def online_only_input_entries(
                     if (
                         (kind == "bam" and op_name == "bam/to-bam")
                         or (
-                            op_name in {"reads/realign", "sample/detect-sex"}
+                            op_name in {"reads/realign", "library/facts/detect-sex"}
                             and kind != "cram"
                         )
                         or (not alignment and op_name in _NO_VCF_REFERENCE_OPERATIONS)

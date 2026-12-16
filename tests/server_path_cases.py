@@ -25,7 +25,7 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "qc/fastp": {"r1": _FILE},
     "workflow/batch": {"output": _DATA + r"\batch.csv"},
     # The library defaults to one outside the allowed folders.
-    "example-genome/download": {"target_root": _DATA},
+    "library/examples": {"mygenomes_library": _DATA, "download": True},
     "bam/to-ubam": {"input": _FILE},
     # Each needs one thing to do.
     "reads/merge": {"inputs": [_DATA + r"\a.bam", _DATA + r"\b.bam"]},
@@ -49,11 +49,11 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     # The My Genomes library defaults to one in the home folder; add and set
     # each need one thing to do.
     **{
-        f"mygenomes/{name}": {"mygenomes_library": _DATA}
+        f"library/{name}": {"mygenomes_library": _DATA}
         for name in ("list", "show", "scan", "remove", "import")
     },
-    "mygenomes/add": {"mygenomes_library": _DATA, "paths": [_FILE]},
-    "mygenomes/set": {"mygenomes_library": _DATA, "name": "Joe Bloggs"},
+    "library/add": {"mygenomes_library": _DATA, "paths": [_FILE]},
+    "library/set": {"mygenomes_library": _DATA, "name": "Joe Bloggs"},
     "ref/library": {"install": "hs38"},
     "ref/library-delete": {"genome": "hs38", "ref": _DATA},
     "ref/library-list": {"ref": _DATA},
@@ -64,10 +64,10 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "ref/gtex": {"ref": _DATA},
     "ref/ybrowse": {"ref": _DATA},
     "report/make": {"input": _FILE},
-    "sample/show": {"input": _FILE},
-    "sample/set": {"input": _FILE, "sex": "female"},
-    "sample/unset": {"input": _FILE, "sex": True},
-    "sample/detect-sex": {"input": _FILE},
+    "library/facts": {"input": _FILE},
+    "library/facts/set": {"input": _FILE, "sex": "female"},
+    "library/facts/unset": {"input": _FILE, "sex": True},
+    "library/facts/detect-sex": {"input": _FILE},
     # With no cache folder, the default one (~/.vep) is checked too.
     "vep/download": {"vep_cache": _DATA},
     "vep/verify": {"vep_cache": _DATA},
@@ -221,7 +221,7 @@ _SIGN_REQUESTS = {
 
 _EXAMPLE_PATHS = [
     (op, item)
-    for op in ("example-genome/list", "example-genome/download")
+    for op in ("library/examples",)
     for item in find(op).fields()
     if item.spec.path or item.spec.may_name_file
 ]

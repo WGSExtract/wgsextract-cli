@@ -706,7 +706,7 @@ def test_1244_bam_of_a_build_without_a_ploidy_preset_is_refused(
         else _copy_bam_with_snps(tmp_path, _cached_snps_bam_dir)
     )
     # With the sex known, the other build's sex-dependent preset applied.
-    run_wgsextract("sample", "set", "--input", bam, "--sex", "Male")
+    run_wgsextract("library", "facts", "set", "--input", bam, "--sex", "Male")
     params = AnnotateVepParams(
         input=Path(bam), ref=Path(fasta), engine="vep-rs", vep_cache=tmp_path
     )
@@ -739,7 +739,7 @@ def test_1244_assembly_contradicting_the_alignment_is_refused(
     _vep_rs_caches(tmp_path, "GRCh38")
     bam_contigs = None if shown_by == "header" else ["chrX", "chrY", "chrM"]
     fasta, bam = _read_less_bam(tmp_path, _T2T, bam_contigs)
-    run_wgsextract("sample", "set", "--input", bam, "--sex", "Male")
+    run_wgsextract("library", "facts", "set", "--input", bam, "--sex", "Male")
     params = AnnotateVepParams(
         input=Path(bam),
         ref=Path(fasta),

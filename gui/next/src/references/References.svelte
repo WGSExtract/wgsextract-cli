@@ -119,7 +119,12 @@
       .filter(
         (job) =>
           job.status === "succeeded" &&
-          /^(?:ref\/(?!status$|library-list$)|vep\/|example-genome\/download$)/.test(job.op)
+          /^(?:ref\/(?!status$|library-list$)|vep\/|library\/examples$)/.test(job.op) &&
+          (job.op !== "library/examples" ||
+            job.lane === "download" ||
+            job.destructive === true ||
+            job.kind === "job" ||
+            Boolean(job.params?.download || job.params?.install || job.params?.delete))
       )
       .map(({ id }) => id)
       .sort()

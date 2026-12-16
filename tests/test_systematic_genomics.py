@@ -556,7 +556,15 @@ def fake_data_dir(tmp_path_factory):
         shutil.copy2(seed / name, tmp_dir / name)
     outdir = str(tmp_dir)
     rc, stdout, stderr = run_cli_in_process(
-        ["sample", "set", "--input", os.path.join(outdir, "fake.bam"), "--sex", "Male"]
+        [
+            "library",
+            "facts",
+            "set",
+            "--input",
+            os.path.join(outdir, "fake.bam"),
+            "--sex",
+            "Male",
+        ]
     )
     assert rc == 0, f"Declaring fixture sex failed: {stdout}\n{stderr}"
     return outdir
@@ -801,7 +809,7 @@ def test_1992_guided_dna_export_receives_a_real_job_and_kit(
         if extension == "cram":
             status, declared = client.request(
                 "POST",
-                "/ops/sample/set?wait=30",
+                "/ops/library/facts/set?wait=30",
                 {"input": str(input_path), "sex": "Male"},
             )
             assert status == 200 and declared["status"] == "succeeded", declared

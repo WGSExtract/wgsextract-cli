@@ -1444,6 +1444,7 @@
 "next.data.field.target-intervals-bed" = "Intervalles cibles (BED)"  # i18n-source-hash:22db9410
 "next.data.field.target-intervals-bed-help" = "Choisissez un fichier BED local d’intervalles cibles (base 0, semi-ouverts, nom facultatif en colonne 4)."  # i18n-source-hash:2e002443
 "next.data.field.targets" = "Lister les builds cibles"  # i18n-source-hash:70121650
+"next.data.field.test-genome" = "Génome de test"  # i18n-source-hash:3a9c563e
 "next.data.field.tester-sex" = "Sexe de la personne testée"  # i18n-source-hash:f6fc73e6
 "next.data.field.threads" = "Fils CPU"  # i18n-source-hash:56bf097a
 "next.data.field.tool" = "Nom de l’outil"  # i18n-source-hash:76237a51

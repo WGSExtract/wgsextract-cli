@@ -375,7 +375,7 @@ def test_marker_sets_come_from_the_ref_library(tmp_path, library, monkeypatch):
 
 def test_a_sample_recorded_as_female_is_refused(tmp_path, library):
     vcf = _vcf(tmp_path / "kit.vcf", T2T_Y, [])
-    run_wgsextract("sample", "set", "--input", vcf, "--sex", "Female")
+    run_wgsextract("library", "facts", "set", "--input", vcf, "--sex", "Female")
     with pytest.raises(CommandFailed, match="female"):
         _private(input=Path(vcf), outdir=tmp_path / "out")
 

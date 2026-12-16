@@ -17,7 +17,6 @@ const taskNames: Record<string, () => string> = {
   "vcf/compress": () => message("next.data.catalog.compress-vcf-with-bgzf"),
   "vcf/sort": () => message("next.data.catalog.sort-vcf"),
   "ref/library": () => message("next.jobs.task.downloadData"),
-  "example-genome/download": () => message("next.jobs.task.downloadExample"),
 };
 const toolFor = (op: string) => catalog.find(({ ops }) => ops.includes(op));
 
@@ -44,11 +43,20 @@ export function jobIcon(op?: string): WgseIconName | undefined {
   return undefined;
 }
 
-export function jobTitle(job: Pick<Job, "op" | "reference_download">, person?: string) {
+export function jobTitle(job: Pick<Job, "op" | "reference_download" | "lane" | "params">, person?: string) {
   if (job.op === "reads/realign" && person) return message("next.jobs.task.realignPerson", { person });
   if (job.op === "microarray" && person) return message("next.jobs.task.dnaPerson", { person });
   if (job.reference_download) {
     const task = message("next.jobs.task.downloadReference", { code: job.reference_download.code });
+    return person ? message("next.jobs.task.forPerson", { task, person }) : task;
+  }
+  if (job.op === "library/examples") {
+    const task =
+      job.params?.test_genome === true
+        ? message("next.jobs.task.refTestGenome")
+        : job.lane === "download" || job.params?.download === true
+          ? message("next.jobs.task.downloadExample")
+          : operationLabel(job.op);
     return person ? message("next.jobs.task.forPerson", { task, person }) : task;
   }
   const task = operationLabel(job.op);

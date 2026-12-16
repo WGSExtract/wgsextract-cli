@@ -352,7 +352,11 @@ def prepare_submission(
     # Binding installers needs host defaults that request_values intentionally
     # left out of the transport, such as a configured FASTA's library.
     filled = with_config_defaults(request_params)
-    bound = bind_destination(filled) if op.kind != "query" else {}
+    bound = (
+        bind_destination(filled)
+        if op.kind != "query" or is_download(op.name, values) or filled.deletes_data()
+        else {}
+    )
     values.update(bound)
     ceiling = network or network_mode()
     values["network"] = max(

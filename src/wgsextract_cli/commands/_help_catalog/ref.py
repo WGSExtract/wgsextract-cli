@@ -25,13 +25,6 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract ref recheck HG002/HG002_personal_report.manifest.json "
         "--online --save-answers answers.json",
     ),
-    "ref test-genome": _h(
-        "In the dataset library: wgsextract-benchmark-hg19-mini/ with its "
-        "genome-config.toml, and the verified zip in .downloads (--delete "
-        "removes both). Without --install or --delete, prints its status.",
-        "wgsextract ref test-genome --install",
-        "wgsextract --json ref test-genome",
-    ),
     "ref download": _h(
         "The FASTA at --out.",
         "wgsextract ref download --url https://example.org/genome.fa.gz "

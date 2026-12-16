@@ -2466,7 +2466,7 @@ test(
     };
     const finishedUnset = {
       id: "done-unset",
-      op: "sample/unset",
+      op: "library/facts/unset",
       kind: "job",
       status: "succeeded",
       destructive: true,
@@ -2632,12 +2632,12 @@ test(
       },
       { id: "probe-ref-status", op: "ref/status", kind: "query", status: "succeeded", created },
       { id: "probe-ref-lib", op: "ref/library-list", kind: "query", status: "succeeded", created },
-      { id: "probe-examples", op: "example-genome/list", kind: "query", status: "succeeded", created },
+      { id: "probe-examples", op: "library/examples", kind: "query", status: "succeeded", created },
       { id: "probe-deps-list", op: "tools/list", kind: "query", status: "succeeded", created },
       { id: "probe-deps-check", op: "tools/check", kind: "query", status: "succeeded", created },
       {
         id: "probe-auto-query",
-        op: "mygenomes/scan",
+        op: "library/scan",
         kind: "query",
         status: "succeeded",
         created,

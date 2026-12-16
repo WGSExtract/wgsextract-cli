@@ -124,7 +124,7 @@ class WgsArgumentParser(argparse.ArgumentParser):
 
         Python 3.10 and 3.11 call ``self.error`` inside ``_parse_optional``
         while scanning tokens ahead of a subcommand, rejecting subcommand
-        options like ``example-genome download --all`` against parent
+        options like ``library examples --download --all`` against parent
         ``--allow-*`` globals. Returning an action that raises only if
         consumed gives the same behaviour on Python 3.10 through 3.13+.
         """

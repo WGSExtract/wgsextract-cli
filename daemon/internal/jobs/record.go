@@ -971,7 +971,6 @@ func SupportsStepResume(params map[string]any) bool {
 
 var (
 	downloadInstallers = map[string]struct{}{
-		"example-genome/download": {},
 		"ref/aadr":                {},
 		"ref/alphamissense":       {},
 		"ref/ancestry":            {},
@@ -1025,8 +1024,11 @@ func IsDownload(op string, params map[string]any) bool {
 	if _, ok := downloadInstallers[op]; ok {
 		return true
 	}
-	if op == "ref/test-genome" {
-		return boolParam(params, "install")
+	if op == "library/examples" {
+		if boolParam(params, "test_genome") {
+			return boolParam(params, "install")
+		}
+		return boolParam(params, "download")
 	}
 	if op == "ref/ybrowse" {
 		return !truthy(params["snapshot"]) && !truthy(params["grch37"])

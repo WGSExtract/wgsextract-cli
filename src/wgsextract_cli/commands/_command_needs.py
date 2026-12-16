@@ -94,9 +94,6 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "tools install": _n(DOWNLOAD, optional="java java17"),
         "tools remove": _n(SECONDS, scale=""),
         "tools model clair3-onnx": _n(MINUTES, scale=""),
-        # example-genome
-        "example-genome list": _n(INSTANT),
-        "example-genome download": _n(DOWNLOAD),
         # bam
         "bam to-cram": _n(MINUTES, *_SAM, optional="bcftools"),
         "bam to-bam": _n(HOURS, *_SAM, optional="bcftools sambamba"),
@@ -280,7 +277,6 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         ),
         "ref status": _n(SECONDS, optional="tabix", scale=""),
         "ref recheck": _n(SECONDS, scale=""),
-        "ref test-genome": _n(DOWNLOAD),
         "ref bootstrap": _n(DOWNLOAD),
         "ref aadr": _n(DOWNLOAD),
         "ref acmg-data": _n(DOWNLOAD, "bcftools", "bgzip", "fastvep", "tabix"),
@@ -348,22 +344,22 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         # workflow
         "workflow run": _n(HOURS, *_CALL, optional="bgzip"),
         "workflow batch": _n(INSTANT),
-        # sample
-        "sample show": _n(INSTANT),
-        "sample set": _n(INSTANT),
-        "sample unset": _n(INSTANT),
-        "sample detect-sex": _n(
+        # library
+        "library list": _n(INSTANT),
+        "library show": _n(INSTANT),
+        "library scan": _n(INSTANT),
+        "library import": _n(INSTANT),
+        "library add": _n(INSTANT),
+        "library remove": _n(INSTANT),
+        "library set": _n(INSTANT),
+        "library migrate": _n(INSTANT),
+        "library facts": _n(INSTANT),
+        "library facts set": _n(INSTANT),
+        "library facts unset": _n(INSTANT),
+        "library facts detect-sex": _n(
             SECONDS, optional="samtools bcftools", scale=" on an indexed file"
         ),
-        # mygenomes
-        "mygenomes list": _n(INSTANT),
-        "mygenomes show": _n(INSTANT),
-        "mygenomes scan": _n(INSTANT),
-        "mygenomes import": _n(INSTANT),
-        "mygenomes add": _n(INSTANT),
-        "mygenomes remove": _n(INSTANT),
-        "mygenomes set": _n(INSTANT),
-        "mygenomes migrate": _n(INSTANT),
+        "library examples": _n(DOWNLOAD),
         # sign
         "sign create": _n(
             MINUTES, optional="ssh-keygen", scale=" for genome-sized files"

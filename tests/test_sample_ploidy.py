@@ -128,7 +128,7 @@ def _build_snp_bam_dir(
             rows.append(f"{contig}r{i}\t0\t{contig}\t{start}\t60\t150M\t*\t0\t0"
                         f"\t{read}\t{'I' * 150}\tRG:Z:r")  # fmt: skip
     bam = sam_to_bam(rows, folder / "man.bam")
-    set_args = ["sample", "set", "--input", bam, "--platform", "illumina"]
+    set_args = ["library", "facts", "set", "--input", bam, "--platform", "illumina"]
     if sex is not None:
         set_args += ["--sex", sex]
     run_wgsextract(*set_args)

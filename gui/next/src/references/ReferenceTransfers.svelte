@@ -33,11 +33,11 @@
         job.lane === "download" &&
         !excludeIds?.has(job.id) &&
         (section === "examples"
-          ? ["example-genome/download", "ref/test-genome"].includes(job.op)
+          ? job.op === "library/examples"
           : section === "genomes"
             ? job.reference_download?.library === library
             : !job.reference_download &&
-              job.op !== "ref/test-genome" &&
+              job.op !== "library/examples" &&
               (job.op.startsWith("ref/") || job.op.startsWith("vep/")))
     )
   );

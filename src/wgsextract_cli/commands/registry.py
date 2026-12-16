@@ -66,14 +66,13 @@ COMMAND_MODULES = tuple(
     CommandRegistration(
         name,
         {
-            "examples": "example-genome",
             "report_issue": "report-issue",
         }.get(name, name),
     )
     for name in (
         "info",
         "tools",
-        "examples",
+        "library",
         "bam",
         "fastq",
         "dev",
@@ -93,8 +92,6 @@ COMMAND_MODULES = tuple(
         "reads",
         "vep",
         "workflow",
-        "sample",
-        "mygenomes",
         "sign",
         "methylation",
         "report",

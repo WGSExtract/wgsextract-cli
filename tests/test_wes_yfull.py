@@ -548,7 +548,7 @@ def test_t2t_input_has_its_y_and_mt_extracted_without_realigning(tmp_path):
         for c in T2T_CONTIGS
     ]
     sample = sam_to_bam(header + reads, tmp_path / "t2t.bam")
-    run_wgsextract("sample", "set", "--input", sample, "--sex", "Male")
+    run_wgsextract("library", "facts", "set", "--input", sample, "--sex", "Male")
     run_wgsextract(
         "reads",
         "extract",
@@ -586,7 +586,7 @@ def test_other_builds_y_and_mt_reads_are_realigned_to_t2t(tmp_path, monkeypatch)
             ]
     (tmp_path / "src").mkdir()
     sample = sam_to_bam(lines, tmp_path / "src" / "old.bam")
-    run_wgsextract("sample", "set", "--input", sample, "--sex", "Male")
+    run_wgsextract("library", "facts", "set", "--input", sample, "--sex", "Male")
     out = tmp_path / "out"
     run_wgsextract(
         "reads",

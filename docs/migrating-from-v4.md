@@ -141,7 +141,7 @@ wgsextract call small --variants indel --input sample.cram --outdir new_outputs
   prior, ploidy and liftover also differ.
 - **Sex-aware ploidy.** v4's v8 `ploidy.txt` made every contig diploid for
   everyone. The CLI calls male non-PAR X and Y haploid and treats a female's
-  Y as no-call, from the sample's sex (`sample set --sex` overrides it).
+  Y as no-call, from the sample's sex (`library facts set --sex` overrides it).
 - **Haploid output formatting.** Haploid calls are written as one letter
   where the vendor does (23andMe MT), so files can differ from v4's doubled
   letters.

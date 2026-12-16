@@ -103,7 +103,7 @@ def test_ensure_migrated_records_skipped_missing_and_warns_on_marker_error(
         assert str(readonly) in marker_doc["skipped_files"]
         assert str(missing_out) in marker_doc["missing_roots"]
         warnings = "\n".join(r.message for r in caplog.records)
-        assert "wgsextract mygenomes migrate" in warnings
+        assert "wgsextract library migrate" in warnings
         assert str(missing_out) in warnings
 
         # Once the previously missing drive is mounted, automatic migration picks it up.
@@ -352,7 +352,7 @@ def test_ensure_migrated_skips_jobs_dir_while_server_lock_held(
         )
 
         # Explicit migrate reports the skipped jobs folder in both details and human output.
-        explicit = api.mygenomes.migrate(api.mygenomes.MyGenomesMigrateParams())
+        explicit = api.library.migrate(api.library.LibraryMigrateParams())
         assert explicit.status == "ok"
         assert explicit.details is not None
         assert explicit.details["skipped_roots"] == [str(jobs_dir.resolve())]

@@ -51,7 +51,6 @@ if TYPE_CHECKING:
     from wgsextract_cli.api._ref_genomes import (
         RefLibraryParams,
         RefStatusParams,
-        RefTestGenomeParams,
     )
     from wgsextract_cli.api._ref_resources import (
         RefGnomadParams,
@@ -66,6 +65,7 @@ if TYPE_CHECKING:
         HealthPgxParams,
         HealthTargetCnvParams,
     )
+    from wgsextract_cli.api._specs.library import LibraryExamplesParams
     from wgsextract_cli.api._specs.lineage import YPrivateParams
     from wgsextract_cli.api._specs.lookup import LookupGeneParams
     from wgsextract_cli.api._specs.ref import (
@@ -159,7 +159,7 @@ CHECKSUM_OPERATIONS = frozenset(
         "ref library",
         "ref somalier",
         "ref status",
-        "ref test-genome",
+        "library examples",
         "ref ybrowse",
         "workflow run",
         "ancestry relate",
@@ -1321,10 +1321,14 @@ def reference_checksum_paths(
             target = download_path(gn_params.library(), GNOMAD_AF_TABLE)
             if _candidate(target):
                 yield "ref", target
-    elif cmd == "ref test-genome" and not getattr(params, "delete", False):
+    elif (
+        cmd == "library examples"
+        and getattr(params, "test_genome", False)
+        and not getattr(params, "delete", False)
+    ):
         from wgsextract_cli.core import mini_genome
 
-        tg_params = cast("RefTestGenomeParams", params)
+        tg_params = cast("LibraryExamplesParams", params)
         datasets = _mygenomes_library_for(tg_params.mygenomes_library)
         yield "mygenomes_library", mini_genome.folder(datasets) / "manifest.json"
         if tg_params.install:

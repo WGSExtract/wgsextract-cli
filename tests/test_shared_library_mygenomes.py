@@ -24,9 +24,7 @@ def _cli(*argv: str) -> tuple[int, dict[str, Any]]:
 
 
 def _mg(library: Path, *argv: str) -> dict[str, Any]:
-    code, result = _cli(
-        "--json", "mygenomes", *argv, "--mygenomes-library", str(library)
-    )
+    code, result = _cli("--json", "library", *argv, "--mygenomes-library", str(library))
     assert code == 0, result
     details = result["details"]
     assert isinstance(details, dict)
