@@ -19,7 +19,7 @@ import pytest
 
 from tests.cli_helpers import run_wgsextract
 from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
-from tests.htslib_helpers import needs_htslib
+from tests.htslib_helpers import needs_htslib, reference_for_vcf
 from tests.prepared_data import cacheable_tool
 from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
@@ -608,9 +608,10 @@ def test_1289_new_columns_match_across_tsv_parquet_and_sqlite(tmp_path):
         CALLER_FORMATS.format(csq=TX_CSQ) + "".join(GATK_RECORDS),
     )
     gnomad_gz = fast_bgzip_index_text(tmp_path / "gnomad.v4.vcf.gz", GNOMAD_V4)
+    ref = reference_for_vcf(tmp_path / "ref.fa.gz", gatk_gz)
     run_wgsextract(
         "annotate", "gnomad", "--vcf-input", gatk_gz,
-        "--gnomad-file", gnomad_gz, "--outdir", str(tmp_path),
+        "--gnomad-file", gnomad_gz, "--ref", str(ref), "--outdir", str(tmp_path),
     )  # fmt: skip
     annotated = str(tmp_path / "gnomad_annotated.vcf.gz")
     for fmt in ("tsv", "parquet"):

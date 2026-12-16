@@ -19,7 +19,7 @@ import pytest
 
 from tests.cli_helpers import run_wgsextract
 from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
-from tests.htslib_helpers import needs_tools
+from tests.htslib_helpers import needs_tools, reference_for_vcf
 from tests.prepared_data import cacheable_tool
 from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
@@ -656,10 +656,19 @@ def _annotate(tmp_path: Path, sample: str) -> str:
     bw.addEntries("1", 199, values=[-1.0], span=1, step=1)
     bw.addEntries("1", 399, values=[1.0, 3.0], span=1, step=1)
     bw.close()
+    ref = reference_for_vcf(tmp_path / "ref.fa.gz", sample)
     steps = [
         ("revel", "--revel-file", revel),
         ("alphamissense", "--am-file", am),
-        ("cadd", "--cadd-file", cadd, "--cadd-indel-file", cadd_indel),
+        (
+            "cadd",
+            "--cadd-file",
+            cadd,
+            "--cadd-indel-file",
+            cadd_indel,
+            "--ref",
+            str(ref),
+        ),
         ("spliceai", "--spliceai-file", spliceai),
         ("phylop", "--phylop-file", phylop),
         ("gerp", "--gerp-file", gerp),
