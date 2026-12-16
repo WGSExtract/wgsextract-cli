@@ -47,7 +47,9 @@ from wgsextract_cli.core.vcf_repair import probe_vcf_header
 
 from . import online_only_approval
 
-_OUTPUT_PATH_FIELDS = frozenset({"outdir", "output", "output_r2", "save_answers"})
+_OUTPUT_PATH_FIELDS = frozenset(
+    {"out", "outdir", "output", "output_r2", "save_answers"}
+)
 # Operations whose worker reads no reference FASTA for a VCF input. (annotate vep
 # passes its FASTA to VEP, --fasta.)
 _NO_VCF_REFERENCE_OPERATIONS = frozenset(
@@ -288,6 +290,7 @@ def skips_reference_input(
         (op_name == "annotate/custom" and bool(values.get("ann_vcf")))
         or (op_name == "vcf/repair" and getattr(params, "source", None) == "ftdna")
         or (op_name == "qc/vcf" and getattr(params, "engine", None) != "variantqc")
+        or (op_name == "ref/get" and bool(getattr(params, "url", None)))
     )
 
 

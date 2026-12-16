@@ -179,6 +179,8 @@ class RefGetParams(_InLibrary, Params):
                 raise UsageError("Give either GENOME or --url, not both.")
             if not self.out:
                 raise UsageError("--out is required with --url.")
+            if self.ref is not None:
+                object.__setattr__(self, "ref", None)
             return
         if self.out:
             raise UsageError("--out requires --url.")

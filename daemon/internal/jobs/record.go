@@ -535,6 +535,7 @@ type JobDetail struct {
 	ReviewDownload     bool               `json:"review_download,omitempty"`
 	Destructive        bool               `json:"destructive,omitempty"`
 	AnalysisKey        string             `json:"analysis_key,omitempty"`
+	RecipeSelector     string             `json:"recipe_selector,omitempty"`
 }
 
 // JobView matches Job in src/wgsextract_cli/server/transport.py.
@@ -694,6 +695,7 @@ func (rec *JobRecord) Detail(queue *JobQueue, includeInputs bool) JobDetail {
 		BatchMember:        rec.BatchMember,
 		Queue:              queue.Clone(),
 		Destructive:        JobDeletesData(rec.Op, rec.Params),
+		RecipeSelector:     recipeSelector(rec.Op, rec.Params),
 		Failure:            AdviceFor(rec.Status, rec.Error, rec.ExitCode, rec.Op),
 	}
 	if rec.IsDownload() {
@@ -763,6 +765,7 @@ func (rec *JobRecord) RemoteDetail(queue *JobQueue) JobDetail {
 		Queue:              queue.Clone(),
 		Origin:             redactRemoteOrigin(rec.Origin),
 		Destructive:        JobDeletesData(rec.Op, rec.Params),
+		RecipeSelector:     recipeSelector(rec.Op, rec.Params),
 		Failure:            AdviceFor(rec.Status, rec.Error, rec.ExitCode, rec.Op),
 	}
 	if rec.IsDownload() {

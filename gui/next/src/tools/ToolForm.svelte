@@ -269,6 +269,7 @@
   const extraMate = $derived(paired && typeof drafts.r2 === "string" ? drafts.r2.split(/[/\\]/).at(-1) : "");
   const checkContext = $derived(operation && toolCheckContext(operation));
   const validation = $derived(checkContext && prepareToolCheck(checkContext));
+  const isDestructive = $derived(needsDestructiveConfirmation(operation, false, validation?.params));
   const plan = $derived(toolSubmission.activeToolPlan(submission));
   const retainsCombinedKit = $derived(
     op === "microarray" && retentionRequestKey === JSON.stringify(pending ? pendingParams : validation?.params)
@@ -798,7 +799,7 @@
       onlineNotices?.confirmOrRun(() => void run(dryRun, confirmed));
       return;
     }
-    if (!confirmed && needsDestructiveConfirmation(operation, dryRun)) {
+    if (!confirmed && needsDestructiveConfirmation(operation, dryRun, checked)) {
       confirmPending = { params: { ...checked }, removalTargets: submission.plan?.removal_targets };
       return;
     }
@@ -1007,7 +1008,7 @@
     {#if op === "microarray" && source?.file.coverage}
       <p class="source-note">{uiText("next.coverage.markerCaveat")}</p>
     {/if}
-    {#if operation.destructive}<p class="notice tool-caveat">
+    {#if isDestructive}<p class="notice tool-caveat">
         {formText.someOptionsCanRemoveExistingFiles}
       </p>{/if}
     {#if readiness}
@@ -1153,7 +1154,7 @@
               class="ui-button"
               data-kind="primary"
               type="button"
-              aria-haspopup={operation.destructive ? "dialog" : undefined}
+              aria-haspopup={isDestructive ? "dialog" : undefined}
               disabled={!checked || busy || checking || !!blocked || Boolean(incomplete)}
               onclick={() => run()}
             >

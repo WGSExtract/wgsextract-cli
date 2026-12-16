@@ -2356,6 +2356,9 @@
         },
         "analysis_key": {
           "type": "string"
+        },
+        "recipe_selector": {
+          "type": "string"
         }
       },
       "required": [

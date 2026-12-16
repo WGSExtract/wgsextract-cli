@@ -1019,7 +1019,11 @@ def certification_paths() -> Iterator[str]:
 
 
 def record_certification(
-    result: CommandResult, path: str, *, species: str | None = None
+    result: CommandResult,
+    path: str,
+    *,
+    species: str | None = None,
+    dense_sa: bool = False,
 ) -> None:
     from wgsextract_cli.core.config import settings
     from wgsextract_cli.core.settings_schema import SETTINGS
@@ -1029,7 +1033,8 @@ def record_certification(
         return
     level = (
         CertificationLevel.TESTED
-        if path == "reads align" and species in ("dog", "cat")
+        if (path == "reads align" and species in ("dog", "cat"))
+        or (path == "ref index" and dense_sa)
         else certification.level
     )
     result.certification = level.value

@@ -150,6 +150,9 @@ export function savedRecipeSelector(job: Job) {
 }
 
 export function toolHref(op: string, slug?: string, selector?: string) {
+  if (op === "ref/check" && slug !== "reference-n-counts" && selector !== "count-ns") {
+    return undefined;
+  }
   const tool = toolForOperation(op, slug);
   return tool ? toolTaskHref(tool.slug, { op, selector }) : undefined;
 }

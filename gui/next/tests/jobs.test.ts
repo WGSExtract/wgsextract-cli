@@ -28,7 +28,7 @@ import {
 } from "../src/jobs/polling.ts";
 import { diagnosticAdvice } from "../src/jobs/failure-advice.ts";
 import { readLogSnapshot } from "../src/jobs/log.ts";
-import { jobTitle, savedRecipeSelector, savedRecipeSlug } from "../src/jobs/details.ts";
+import { jobTitle, savedRecipeSelector, savedRecipeSlug, toolHref } from "../src/jobs/details.ts";
 import { needsPublicData, publicDataHref } from "../src/jobs/recovery.ts";
 import { offlineRefHref } from "../src/tools/context.ts";
 import { relatednessPairs, relatednessPeople, relatednessSamples } from "../src/jobs/relatedness.ts";
@@ -311,6 +311,19 @@ test("#2181: jobTitle distinguishes ref/index dense-sa and ref/check count-ns mo
       created: "2026-01-01",
     }),
     "dense-sa"
+  );
+  const verifyJob: Job = { id: "v1", op: "ref/check", status: "succeeded", created: "2026-01-01" };
+  assert.equal(toolHref(verifyJob.op, savedRecipeSlug(verifyJob), savedRecipeSelector(verifyJob)), undefined);
+  const countNsJob: Job = {
+    id: "c2",
+    op: "ref/check",
+    recipe_selector: "count-ns",
+    status: "succeeded",
+    created: "2026-01-01",
+  };
+  assert.match(
+    toolHref(countNsJob.op, savedRecipeSlug(countNsJob), savedRecipeSelector(countNsJob)) ?? "",
+    /reference-n-counts/
   );
 });
 

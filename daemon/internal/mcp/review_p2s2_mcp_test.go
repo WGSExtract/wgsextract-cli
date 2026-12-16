@@ -193,7 +193,7 @@ func TestMCPReadOnlyForcesCardFalseHidesGuardedOpsAndStreamsProgress(t *testing.
 			{Op: "info/coverage-sample", ToolName: "info_coverage_sample", Kind: jobs.KindQuery, Summary: "Quick coverage", Certification: "tested"},
 			{Op: jobs.VerifyConversionOp, ToolName: "bam_verify_conversion", Kind: jobs.KindJob, Summary: "Verify", Certification: "tested"},
 			{Op: jobs.RemoveSourceOp, ToolName: "bam_remove_source", Kind: jobs.KindJob, Summary: "Remove", Certification: "tested", Destructive: true, Deletes: true},
-			{Op: jobs.ReferenceRemovalOp, ToolName: "ref_library_delete", Kind: jobs.KindJob, Summary: "Ref delete", Certification: "tested", Destructive: true, Deletes: true},
+			{Op: jobs.ReferenceRemovalOp, ToolName: "ref_remove", Kind: jobs.KindJob, Summary: "Ref delete", Certification: "tested", Destructive: true, Deletes: true},
 		},
 		prepare: func(_ context.Context, req jobs.PrepareRequest) (*jobs.PreparedSubmission, error) {
 			return &jobs.PreparedSubmission{Op: req.Op, Kind: jobs.KindQuery, Params: req.Params}, nil
@@ -211,7 +211,7 @@ func TestMCPReadOnlyForcesCardFalseHidesGuardedOpsAndStreamsProgress(t *testing.
 	rwInit := postMCP(t, rwHandler, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`)
 	rwSID := rwInit.Header().Get(HeaderSessionID)
 	rwList := postMCP(t, rwHandler, rwSID, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
-	for _, forbidden := range []string{"bam_verify_conversion", "bam_remove_source", "ref_library_delete"} {
+	for _, forbidden := range []string{"bam_verify_conversion", "bam_remove_source", "ref_remove"} {
 		if strings.Contains(rwList.Body.String(), forbidden) {
 			t.Fatalf("guarded op %q must not be offered in tools/list: %s", forbidden, rwList.Body.String())
 		}

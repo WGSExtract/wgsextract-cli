@@ -2146,3 +2146,132 @@ def test_v11_migrates_ref_genome_verbs_and_selectors(tmp_path: Path) -> None:
 
     # Second pass is idempotent.
     assert migrate_paths([tmp_path]).rewritten == 0
+
+
+def test_v11_migrates_cli_ref_library_modes_and_dense_sa_list_delete(
+    tmp_path: Path,
+) -> None:
+    """CLI manifests/last-runs for ref library --list/--delete/--install and
+    ref dense-sa list/delete jobs with default interval migrate cleanly."""
+    from wgsextract_cli.core._command_migration_rewrite import _rewrite_step_argv
+
+    jobs_dir = tmp_path / "jobs"
+    jobs_dir.mkdir()
+
+    # 1. Real CLI-shaped manifests and last-run records for `ref library` modes.
+    list_manifest = _manifest(
+        "ref library",
+        details={"library": "/tmp/lib", "genomes": []},
+        provenance={
+            "version": "0.15.0",
+            "argv": ["ref", "library", "--list", "--ref", "/tmp/lib"],
+            "params": {"list": True, "ref": "/tmp/lib", "remote_sizes": False},
+            "finished": "2026-12-01T00:00:00+00:00",
+        },
+    )
+    del_manifest = _manifest(
+        "ref library",
+        details={"deleted": ["/tmp/lib/genomes/hs38.fa.gz"], "bytes_freed": 100},
+        provenance={
+            "version": "0.15.0",
+            "argv": ["ref", "library", "--delete", "hs38", "--ref", "/tmp/lib"],
+            "params": {"delete": "hs38", "ref": "/tmp/lib"},
+            "finished": "2026-12-01T00:00:00+00:00",
+        },
+    )
+    install_lastrun = {
+        "schema": LAST_RUN_SCHEMA,
+        "result": _manifest(
+            "ref library",
+            provenance={
+                "version": "0.15.0",
+                "argv": ["ref", "library", "--install", "hs38", "--ref", "/tmp/lib"],
+                "params": {"install": "hs38", "ref": "/tmp/lib"},
+                "finished": "2026-12-01T00:00:00+00:00",
+            },
+        ),
+    }
+    list_lastrun = {
+        "schema": LAST_RUN_SCHEMA,
+        "result": _manifest(
+            "ref library",
+            provenance={
+                "version": "0.15.0",
+                "argv": ["ref", "library", "--list"],
+                "finished": "2026-12-01T00:00:00+00:00",
+            },
+        ),
+    }
+    (tmp_path / "list.manifest.json").write_text(
+        json.dumps(list_manifest), encoding="utf-8"
+    )
+    (tmp_path / "del.manifest.json").write_text(
+        json.dumps(del_manifest), encoding="utf-8"
+    )
+    (tmp_path / "install.last-run.json").write_text(
+        json.dumps(install_lastrun), encoding="utf-8"
+    )
+    (tmp_path / "list.last-run.json").write_text(
+        json.dumps(list_lastrun), encoding="utf-8"
+    )
+
+    # 2. ref/dense-sa jobs with formerly-default interval=16 in list/delete modes.
+    dense_list = _job_doc("job-dense-list", "ref/dense-sa", "ref dense-sa")
+    dense_list["params"] = {"ref": "/tmp/hs38.fa", "list_files": True, "interval": 16}
+    dense_del = _job_doc("job-dense-del", "ref/dense-sa", "ref dense-sa")
+    dense_del["params"] = {"ref": "/tmp/hs38.fa", "delete": True, "interval": 16}
+    dense_build = _job_doc("job-dense-build", "ref/dense-sa", "ref dense-sa")
+    dense_build["params"] = {"ref": "/tmp/hs38.fa", "interval": 8}
+    (jobs_dir / "job-dense-list.json").write_text(
+        json.dumps(dense_list), encoding="utf-8"
+    )
+    (jobs_dir / "job-dense-del.json").write_text(
+        json.dumps(dense_del), encoding="utf-8"
+    )
+    (jobs_dir / "job-dense-build.json").write_text(
+        json.dumps(dense_build), encoding="utf-8"
+    )
+
+    summary = migrate_paths([tmp_path])
+    assert summary.rewritten == 7
+
+    got_list = json.loads((tmp_path / "list.manifest.json").read_text(encoding="utf-8"))
+    assert got_list["command"] == "ref list"
+    assert "list" not in got_list["provenance"]["params"]
+
+    got_del = json.loads((tmp_path / "del.manifest.json").read_text(encoding="utf-8"))
+    assert got_del["command"] == "ref remove"
+    assert got_del["provenance"]["params"]["genome"] == "hs38"
+
+    got_install_lr = json.loads(
+        (tmp_path / "install.last-run.json").read_text(encoding="utf-8")
+    )
+    assert got_install_lr["result"]["command"] == "ref get"
+    assert got_install_lr["result"]["provenance"]["params"]["genome"] == "hs38"
+
+    got_list_lr = json.loads(
+        (tmp_path / "list.last-run.json").read_text(encoding="utf-8")
+    )
+    assert got_list_lr["result"]["command"] == "ref list"
+
+    # Every migrated ref/index job must validate cleanly against RefIndexParams.
+    ref_index_op = operation_specs.find_spec("ref/index")
+    for name, expect_interval in (
+        ("job-dense-list.json", None),
+        ("job-dense-del.json", None),
+        ("job-dense-build.json", 8),
+    ):
+        job = json.loads((jobs_dir / name).read_text(encoding="utf-8"))
+        assert job["op"] == "ref/index"
+        parsed = path_guard.params_from_json(ref_index_op, job["params"])
+        assert isinstance(parsed, api.RefIndexParams)
+        assert parsed.dense_sa is True
+        assert parsed.interval == expect_interval
+
+    assert _rewrite_step_argv(
+        ["ref", "dense-sa", "--ref", "/tmp/hs38.fa", "--interval", "16", "--list"],
+        RENAMED_COMMANDS,
+    ) == ["ref", "index", "--dense-sa", "--ref", "/tmp/hs38.fa", "--list"]
+
+    # Idempotent second pass.
+    assert migrate_paths([tmp_path]).rewritten == 0

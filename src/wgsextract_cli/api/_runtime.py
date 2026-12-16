@@ -510,6 +510,7 @@ def _run(
             result,
             params.certification_path(),
             species=getattr(params, "species", None),
+            dense_sa=bool(getattr(params, "dense_sa", False)),
         )
         default_outdir = getattr(params, "outdir", None) is None and not settings.get(
             "output_directory"

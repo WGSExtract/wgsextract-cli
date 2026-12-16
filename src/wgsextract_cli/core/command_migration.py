@@ -49,6 +49,7 @@ _EXPLICIT_LOCK_TIMEOUT = 120.0
 
 LEGACY_CUSTOM_EXTRACT = "extract custom"
 LEGACY_REF_LIBRARY = "ref library"
+LEGACY_REF_DENSE_SA = "ref dense-sa"
 
 # Retired CLI command path -> current CLI command path.
 # Only include commands renamed in landed/current phases; later phases append here.

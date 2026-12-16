@@ -1082,3 +1082,34 @@ def test_ref_dense_sa_list_guards_native_probe_inputs(
             ) as denied:
                 check(params)
             assert set(str(denied.value).splitlines()[1:]) == {f"  {sa}", f"  {dense}"}
+
+
+def test_2181_ref_get_url_ignores_online_only_configured_reference_fasta(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.http_server import serving
+    from wgsextract_cli import api
+    from wgsextract_cli.api import RefGetParams
+    from wgsextract_cli.api._params import with_config_defaults
+
+    cloud_ref = tmp_path / "cloud_configured.fa"
+    cloud_ref.write_text(">chr1\nACGT\n", encoding="utf-8")
+    _offline(monkeypatch, cloud_ref)
+    attempts = _forbid_reads(monkeypatch, {cloud_ref})
+
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(
+        f'reference_fasta = "{cloud_ref.as_posix()}"\nnetwork_mode = "full"\n',
+        encoding="utf-8",
+    )
+    dest = tmp_path / "local_downloaded.fa"
+    with serving(data=None, files={"tiny.fa": b">chr1\nACGT\n"}) as http:
+        url = http.url_for("tiny.fa")
+        with api.scoped_config(cfg):
+            filled = with_config_defaults(RefGetParams(url=url, out=dest))
+            assert filled.ref is None
+            cli_online_only.check_reference_inputs(filled)
+            result = api.ref.get(RefGetParams(url=url, out=dest))
+            assert result.status == "ok"
+    assert dest.read_bytes() == b">chr1\nACGT\n"
+    assert not attempts
