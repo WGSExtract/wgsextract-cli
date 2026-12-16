@@ -58,14 +58,30 @@ def _load_pysam() -> Any:
     return pysam
 
 
-def _resolve_command_path(exe: str, path_env: str | None = None) -> Path | None:
+def _resolve_command_path(
+    exe: str,
+    path_env: str | None = None,
+    *,
+    cwd: str | os.PathLike[str] | None = None,
+) -> Path | None:
     try:
-        candidate = (
-            shutil.which(exe, path=path_env)
-            if os.sep not in exe and "/" not in exe
-            else exe
-        )
-        return Path(candidate).resolve() if candidate else None
+        has_sep = os.sep in exe or "/" in exe or (bool(os.altsep) and os.altsep in exe)
+        if not has_sep:
+            found = shutil.which(exe, path=path_env)
+            if not found:
+                return None
+            candidate = Path(found)
+        else:
+            raw = Path(exe)
+            if raw.is_absolute():
+                candidate = raw
+            else:
+                base_dir = Path(cwd) if cwd is not None else Path.cwd()
+                candidate = base_dir / raw
+        resolved = candidate.resolve(strict=True)
+        if not (resolved.is_file() and os.access(resolved, os.X_OK)):
+            return None
+        return resolved
     except OSError:
         return None
 
@@ -136,8 +152,10 @@ def _install_fast_samtools_queries(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path_factory: pytest.TempPathFactory | None = None,
 ) -> Any:
-    """Accelerate strictly matched read-only ``samtools dict`` and ``idxstats``."""
+    """Accelerate strictly matched read-only ``samtools dict`` calls."""
     global _DICT_CACHE_DIR
+    if os.name == "nt":
+        return None
     from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
     from tests.prepared_data import cacheable_tool
     from wgsextract_cli.core.dependencies import get_tool_path
@@ -152,9 +170,8 @@ def _install_fast_samtools_queries(
     configured = get_tool_path("samtools")
     if not configured or not cacheable_tool(configured):
         return None
-    try:
-        real_samtools = Path(configured).resolve()
-    except OSError:
+    real_samtools = _resolve_command_path(configured)
+    if real_samtools is None:
         return None
     samtools_stamp = file_stamp(real_samtools)
     if samtools_stamp is None:
@@ -171,69 +188,36 @@ def _install_fast_samtools_queries(
         **kwargs: Any,
     ) -> Any:
         if (
-            factory is not None
+            os.name == "nt"
+            or factory is not None
             or kwargs.get("shell")
             or kwargs.get("executable") is not None
+            or kwargs.get("stdout") != subprocess.PIPE
         ):
             return prev_spawn(self, name, cmd, factory=factory, **kwargs)
         stdin = kwargs.get("stdin")
         if stdin not in (None, subprocess.DEVNULL):
             return prev_spawn(self, name, cmd, factory=factory, **kwargs)
         cmd_list = [os.fspath(part) for part in cmd]
-        if len(cmd_list) < 3 or Path(cmd_list[0]).stem.lower() != "samtools":
+        if len(cmd_list) != 3 or cmd_list[1] != "dict" or cmd_list[2].startswith("-"):
             return prev_spawn(self, name, cmd, factory=factory, **kwargs)
-        env = kwargs.get("env")
-        path_env = env.get("PATH") if isinstance(env, Mapping) else None
-        if _resolve_command_path(cmd_list[0], path_env) != real_samtools:
-            return prev_spawn(self, name, cmd, factory=factory, **kwargs)
-
         cwd = kwargs.get("cwd")
+        env = kwargs.get("env")
+        path_env = env.get("PATH", "") if isinstance(env, Mapping) else None
+        if _resolve_command_path(cmd_list[0], path_env, cwd=cwd) != real_samtools:
+            return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
         base_dir = Path(cwd) if cwd is not None else Path.cwd()
-        args = cmd_list[1:]
-        stdout_text: str | None = None
-
-        if len(args) == 2 and args[0] == "dict" and not args[1].startswith("-"):
-            target = Path(args[1]) if os.path.isabs(args[1]) else (base_dir / args[1])
-            if target.is_file():
-                stdout_text = _cached_samtools_dict(
-                    real_samtools, samtools_stamp, target, dict_cache_dir
-                )
-        elif args[0] == "idxstats":
-            target_arg: str | None = None
-            if len(args) == 2 and not args[1].startswith("-"):
-                target_arg = args[1]
-            elif (
-                len(args) == 4
-                and args[1] == "-@"
-                and args[2].isascii()
-                and args[2].isdigit()
-                and not args[3].startswith("-")
-            ):
-                target_arg = args[3]
-            if target_arg is not None:
-                pysam = _load_pysam()
-                target = (
-                    Path(target_arg)
-                    if os.path.isabs(target_arg)
-                    else (base_dir / target_arg)
-                )
-                if (
-                    pysam is not None
-                    and target.is_file()
-                    and any(
-                        Path(f"{target}{ext}").is_file()
-                        for ext in (".bai", ".csi", ".crai")
-                    )
-                ):
-                    with _PYSAM_LOCK:
-                        prev = pysam.set_verbosity(0)
-                        try:
-                            stdout_text = pysam.idxstats(str(target))
-                        except (OSError, ValueError):
-                            stdout_text = None
-                        finally:
-                            pysam.set_verbosity(prev)
-
+        target = (
+            Path(cmd_list[2])
+            if os.path.isabs(cmd_list[2])
+            else (base_dir / cmd_list[2])
+        )
+        if not target.is_file():
+            return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+        stdout_text = _cached_samtools_dict(
+            real_samtools, samtools_stamp, target, dict_cache_dir
+        )
         if stdout_text is None:
             return prev_spawn(self, name, cmd, factory=factory, **kwargs)
 
@@ -262,9 +246,11 @@ def _install_fast_samtools_queries(
 
 @pytest.fixture(autouse=True)
 def _cache_minimap2_indexes(
+    reuse_tool_versions: None,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
+    del reuse_tool_versions
     from tests._vcf_cli_helpers import install_cached_build_parser
     from tests.session_probe_cache import install_session_probe_cache
 
@@ -764,25 +750,6 @@ def small_ont_cram(ont, tmp_path_factory):
     return entry / "x.cram"
 
 
-@pytest.fixture(scope="module")
-def ont_mmi(ont, tmp_path_factory):
-    """Cached minimap2 ``-x map-ont`` index for ``ont['ref']``."""
-
-    def _build(root: Path) -> None:
-        run_command(
-            ["minimap2", "-x", "map-ont", "-d", str(root / "ref.mmi"), ont["ref"]]
-        )
-
-    entry = _session_cache_entry(
-        tmp_path_factory,
-        "chunked-realign-ont-mmi",
-        json.dumps([ont["ref"]]),
-        ("ref.mmi",),
-        _build,
-    )
-    return entry / "ref.mmi"
-
-
 @needs_tools("samtools", "minimap2")
 @pytest.mark.parametrize("within_a_slice", [False, True], ids=["across", "within"])
 def test_a_cram_out_of_order_despite_its_header_loses_no_reads(
@@ -1095,6 +1062,7 @@ def clean_chunked_resume(ont, tmp_path_factory):
 
 _CHILD_FAST_BOOTSTRAP = """\
 import io, json, os, runpy, shutil, signal, subprocess, sys, threading, traceback
+from collections.abc import Mapping
 from contextlib import suppress
 from pathlib import Path
 from wgsextract_cli.core import process_registry
@@ -1109,10 +1077,29 @@ for item in spec.get("tool_versions", ()):
     if stamp is not None:
         tool_versions[tuple(item["cmd_key"])] = ((exe, stamp, None), item["version"])
 
-mmi_spec = spec.get("mmi")
 dict_spec = spec.get("dict")
-real_py = os.path.normcase(os.path.abspath(sys.executable))
+real_py = Path(sys.executable).resolve(strict=True)
+pinned_samtools = Path(dict_spec["exe"]) if dict_spec and "exe" in dict_spec else None
 prev_spawn = process_registry.ProcessRegistry.spawn
+
+
+def _resolve_exe(exe, path_env=None, cwd=None):
+    try:
+        has_sep = os.sep in exe or "/" in exe or (bool(os.altsep) and os.altsep in exe)
+        if not has_sep:
+            found = shutil.which(exe, path=path_env)
+            if not found:
+                return None
+            cand = Path(found)
+        else:
+            raw = Path(exe)
+            cand = raw if raw.is_absolute() else ((Path(cwd) if cwd is not None else Path.cwd()) / raw)
+        resolved = cand.resolve(strict=True)
+        if not (resolved.is_file() and os.access(resolved, os.X_OK)):
+            return None
+        return resolved
+    except OSError:
+        return None
 
 
 class _ChunkThread:
@@ -1201,19 +1188,28 @@ class _ChunkThread:
 
 
 def _hooked_spawn(self, key, command, *, factory=None, **kwargs):
-    if factory is not None or kwargs.get("shell") or kwargs.get("executable") is not None:
+    if (
+        os.name == "nt"
+        or factory is not None
+        or kwargs.get("shell")
+        or kwargs.get("executable") is not None
+    ):
         return prev_spawn(self, key, command, factory=factory, **kwargs)
     cmd = [os.fspath(p) for p in command]
+    if not cmd:
+        return prev_spawn(self, key, command, factory=factory, **kwargs)
     cwd = kwargs.get("cwd")
+    env = kwargs.get("env")
+    path_env = env.get("PATH", "") if isinstance(env, Mapping) else None
     stdin = kwargs.get("stdin")
     if (
         len(cmd) == 9
         and cmd[1:3] == ["-m", "wgsextract_cli.core.alignment._chunk_groups"]
-        and os.path.normcase(os.path.abspath(cmd[0])) == real_py
         and (cwd is None or Path(cwd).resolve() == Path.cwd().resolve())
         and stdin is not None
         and not isinstance(stdin, int)
         and callable(getattr(stdin, "fileno", None))
+        and _resolve_exe(cmd[0], path_env, cwd) == real_py
     ):
         try:
             opts = json.loads(cmd[6])
@@ -1228,41 +1224,26 @@ def _hooked_spawn(self, key, command, *, factory=None, **kwargs):
                 with suppress(OSError, ValueError, io.UnsupportedOperation):
                     err_fd = os.dup(int(se.fileno()))
             return _ChunkThread(cmd, duped, err_fd, Path(cmd[3]), number, cmd[4], cmd[5], opts, threads)
-    if stdin in (None, subprocess.DEVNULL) and len(cmd) >= 3:
+    if (
+        dict_spec
+        and pinned_samtools is not None
+        and stdin in (None, subprocess.DEVNULL)
+        and kwargs.get("stdout") == subprocess.PIPE
+        and len(cmd) == 3
+        and cmd[1] == "dict"
+        and not cmd[2].startswith("-")
+        and _resolve_exe(cmd[0], path_env, cwd) == pinned_samtools
+    ):
         base_dir = Path(cwd) if cwd is not None else Path.cwd()
-        stem = Path(cmd[0]).stem.lower()
-        text = bool(kwargs.get("text") or kwargs.get("encoding"))
-        if dict_spec and stem == "samtools" and len(cmd) == 3 and cmd[1] == "dict" and not cmd[2].startswith("-"):
-            fa = Path(cmd[2]) if os.path.isabs(cmd[2]) else (base_dir / cmd[2])
-            if fa.is_file() and str(fa.resolve()) == dict_spec["fasta"]:
-                st = file_stamp(fa.resolve())
-                if st is not None and list(st) == dict_spec["stamp"]:
-                    se = None if kwargs.get("stderr") == subprocess.STDOUT else kwargs.get("stderr")
-                    os_, od = _deliver_stream(kwargs.get("stdout"), dict_spec["stdout"], text=text, fallback_stream=None)
-                    es, ed = _deliver_stream(se, "", text=text, fallback_stream=None)
-                    return _CompletedProcess(cmd, 0, os_, es, stdout_data=od, stderr_data=ed)
-        if mmi_spec and stem == "minimap2" and "-d" in cmd[1:]:
-            args = cmd[1:]
-            di = args.index("-d")
-            if di + 2 == len(args) - 1:
-                out_arg, fa_arg = args[di + 1], args[di + 2]
-                flags, i = [], 0
-                while i < di:
-                    if args[i] == "-t" and i + 1 < di:
-                        i += 2
-                        continue
-                    flags.append(args[i])
-                    i += 1
-                fa = Path(fa_arg) if os.path.isabs(fa_arg) else (base_dir / fa_arg)
-                if flags == mmi_spec["flags"] and fa.is_file() and str(fa.resolve()) == mmi_spec["fasta"]:
-                    st = file_stamp(fa.resolve())
-                    if st is not None and list(st) == mmi_spec["stamp"]:
-                        out_p = Path(out_arg) if os.path.isabs(out_arg) else (base_dir / out_arg)
-                        shutil.copy2(mmi_spec["mmi"], out_p)
-                        se = None if kwargs.get("stderr") == subprocess.STDOUT else kwargs.get("stderr")
-                        os_, od = _deliver_stream(kwargs.get("stdout"), "", text=text, fallback_stream=None)
-                        es, ed = _deliver_stream(se, "", text=text, fallback_stream=None)
-                        return _CompletedProcess(cmd, 0, os_, es, stdout_data=od, stderr_data=ed)
+        fa = Path(cmd[2]) if os.path.isabs(cmd[2]) else (base_dir / cmd[2])
+        if fa.is_file() and str(fa.resolve()) == dict_spec["fasta"]:
+            st = file_stamp(fa.resolve())
+            if st is not None and list(st) == dict_spec["stamp"]:
+                text = bool(kwargs.get("text") or kwargs.get("encoding"))
+                se = None if kwargs.get("stderr") == subprocess.STDOUT else kwargs.get("stderr")
+                os_, od = _deliver_stream(kwargs.get("stdout"), dict_spec["stdout"], text=text, fallback_stream=None)
+                es, ed = _deliver_stream(se, "", text=text, fallback_stream=None)
+                return _CompletedProcess(cmd, 0, os_, es, stdout_data=od, stderr_data=ed)
     return prev_spawn(self, key, command, factory=factory, **kwargs)
 
 
@@ -1286,10 +1267,10 @@ def _kill_chunked_subprocess_fast(
     *,
     cwd: Path | None = None,
     ref_fasta: str | None = None,
-    cached_mmi: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run ``reads realign`` in a real subprocess with bash kill-9 shims,
     enabling in-process chunk-group splitting and cached tool versions."""
+    from tests.prepared_data import cacheable_tool
     from wgsextract_cli.core import dependency_checks
 
     shim_tools = _matching_shim_tools(die)
@@ -1321,7 +1302,7 @@ def _kill_chunked_subprocess_fast(
         ref_stamp = file_stamp(resolved_ref)
         if ref_stamp is not None:
             real_samtools = _resolve_command_path("samtools")
-            if real_samtools is not None:
+            if real_samtools is not None and cacheable_tool(str(real_samtools)):
                 st_stamp = file_stamp(real_samtools)
                 if st_stamp is not None:
                     dict_out = _cached_samtools_dict(
@@ -1329,17 +1310,11 @@ def _kill_chunked_subprocess_fast(
                     )
                     if dict_out is not None:
                         spec["dict"] = {
+                            "exe": str(real_samtools),
                             "fasta": str(resolved_ref),
                             "stamp": list(ref_stamp),
                             "stdout": dict_out,
                         }
-            if cached_mmi is not None and cached_mmi.is_file():
-                spec["mmi"] = {
-                    "fasta": str(resolved_ref),
-                    "stamp": list(ref_stamp),
-                    "flags": ["-x", "map-ont"],
-                    "mmi": str(cached_mmi),
-                }
 
     spec_file = tmp_path / "_child_cache.json"
     spec_file.write_bytes(json.dumps(spec).encode("utf-8"))
@@ -1372,7 +1347,7 @@ def _kill_chunked_subprocess_fast(
 
 
 @pytest.fixture(scope="module")
-def killed_chunked_states(ont, ont_mmi, tmp_path_factory):
+def killed_chunked_states(ont, tmp_path_factory):
     """Build reusable SIGKILL chunked-realign snapshots once per kill point."""
     if platform.system() == "Windows":
         return {}
@@ -1387,7 +1362,6 @@ def killed_chunked_states(ont, ont_mmi, tmp_path_factory):
             MAPPING,
             3,
             ref_fasta=ont["ref"],
-            cached_mmi=ont_mmi,
         )
         assert killed.returncode == -signal.SIGKILL, killed.stderr
 
@@ -1401,7 +1375,6 @@ def killed_chunked_states(ont, ont_mmi, tmp_path_factory):
             GROUP_SORT,
             2,
             ref_fasta=ont["ref"],
-            cached_mmi=ont_mmi,
         )
         assert killed.returncode == -signal.SIGKILL, killed.stderr
 
@@ -1415,7 +1388,6 @@ def killed_chunked_states(ont, ont_mmi, tmp_path_factory):
             INDEXING,
             1,
             ref_fasta=ont["ref"],
-            cached_mmi=ont_mmi,
         )
         assert killed.returncode == -signal.SIGKILL, killed.stderr
 
@@ -1625,7 +1597,7 @@ def _serving(ont, source, *, etags=True):
 @needs_url_samtools
 @pytest.mark.parametrize("source", ["bam", "cram"])
 def test_a_url_realigns_in_chunks_like_the_local_file(
-    tmp_path, ont, ont_mmi, whole_realign, source
+    tmp_path, ont, whole_realign, source
 ):
     """#431: the GIAB HG002 ONT CRAM is 104 GB, too big to keep beside its
     realignment on the Mac that runs it. realign now reads it over https by
@@ -1645,7 +1617,6 @@ def test_a_url_realigns_in_chunks_like_the_local_file(
             3,
             cwd=work,
             ref_fasta=ont["ref"],
-            cached_mmi=ont_mmi,
         )
         resumed, _ = _realign_in_process(argv, cwd=work)
     assert killed.returncode == -signal.SIGKILL, killed.stderr
@@ -1701,7 +1672,10 @@ def test_a_url_without_etag_or_date_is_never_assumed_unchanged(
     """#580 review: without a validator a URL was known by its size alone, so
     a file replaced by one of the same length was skipped as done."""
     out = tmp_path / "out"
-    small = {"cram": str(small_ont_cram)}
+    cram = tmp_path / "x.cram"
+    shutil.copy2(small_ont_cram, cram)
+    shutil.copy2(f"{small_ont_cram}.crai", f"{cram}.crai")
+    small = {"cram": str(cram)}
     with _serving(small, "cram", etags=False) as (_, local, url):
         _realign(url, ont["ref"], out, "--chunk-size", "0")
         journal = out / "x_aligned.bam.steps.json"

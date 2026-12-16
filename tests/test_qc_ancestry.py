@@ -242,7 +242,8 @@ def raw_kit(sample, tmp_path_factory: pytest.TempPathFactory) -> Path:
     def _build(root: Path) -> None:
         from tests.ancestry_helpers import raw_23andme
 
-        raw_23andme(sample, root / "kit.txt")
+        kit = raw_23andme(sample, root / "kit.txt")
+        kit.write_bytes(kit.read_bytes().replace(b"\r\n", b"\n"))
 
     cached = _session_cache_entry(
         tmp_path_factory,
