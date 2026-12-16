@@ -71,12 +71,17 @@ def _resolve_command_path(
             path_val = os.environ.get("PATH", "") if path_env is None else path_env
             if not path_val:
                 return None
-            resolved_path = os.pathsep.join(
-                str(base_dir / (entry or "."))
-                if not Path(entry).is_absolute()
-                else entry
-                for entry in path_val.split(os.pathsep)
-            )
+            rebased_entries: list[str] = []
+            for entry in path_val.split(os.pathsep):
+                rebased = (
+                    str(base_dir / (entry or "."))
+                    if not Path(entry).is_absolute()
+                    else entry
+                )
+                if os.pathsep in rebased:
+                    return None
+                rebased_entries.append(rebased)
+            resolved_path = os.pathsep.join(rebased_entries)
             found = shutil.which(exe, path=resolved_path)
             if not found:
                 return None
@@ -1097,12 +1102,17 @@ def _resolve_exe(exe, path_env=None, cwd=None):
             path_val = os.environ.get("PATH", "") if path_env is None else path_env
             if not path_val:
                 return None
-            resolved_path = os.pathsep.join(
-                str(base_dir / (entry or "."))
-                if not Path(entry).is_absolute()
-                else entry
-                for entry in path_val.split(os.pathsep)
-            )
+            rebased_entries = []
+            for entry in path_val.split(os.pathsep):
+                rebased = (
+                    str(base_dir / (entry or "."))
+                    if not Path(entry).is_absolute()
+                    else entry
+                )
+                if os.pathsep in rebased:
+                    return None
+                rebased_entries.append(rebased)
+            resolved_path = os.pathsep.join(rebased_entries)
             found = shutil.which(exe, path=resolved_path)
             if not found:
                 return None
