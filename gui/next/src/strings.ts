@@ -707,6 +707,9 @@ export const text = {
   get refreshLibrary() {
     return message("next.shell.refreshLibrary");
   },
+  get refreshing() {
+    return message("app.refreshing.title");
+  },
   get libraryEditFailed() {
     return message("next.shell.libraryEditFailed");
   },

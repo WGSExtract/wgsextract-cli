@@ -418,8 +418,12 @@ func runServe(args []string) error {
 			BrowseRoots:      browseAllowed,
 			MyGenomesRoot:    mgDir,
 			RegistryPath:     regPath,
+			CacheDir:         filepath.Dir(regPath),
 			AllowDestructive: *allowDestructive,
 		})
+		defer func() {
+			_ = nativeLibrarySvc.Close()
+		}()
 	}
 
 	jobAllowed := nativeAllowed

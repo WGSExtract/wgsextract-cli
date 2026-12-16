@@ -347,6 +347,12 @@ func (s *Server) handleV1Proxy(w http.ResponseWriter, r *http.Request, info requ
 		if r.URL.Query().Get("caller_checks") == "1" {
 			upstreamQuery += "&caller_checks=1"
 		}
+	} else if pathname == "/v1/library" && method == http.MethodGet && r.URL.Query().Has("stale_ok") {
+		q := r.URL.Query()
+		if vals := q["stale_ok"]; len(vals) == 1 && vals[0] == "1" {
+			q.Del("stale_ok")
+			upstreamQuery = q.Encode()
+		}
 	} else if photoRead {
 		q := url.Values{}
 		src := r.URL.Query()

@@ -123,23 +123,53 @@ async function json<T>(response: Response): Promise<T> {
 let latestLibraryRead = 0;
 const photoCleanupSignals = new WeakSet<AbortSignal>();
 
-export async function readLibrary(signal: AbortSignal, includeUnlisted = false, remote = false) {
+export interface ReadLibraryOptions {
+  staleOk?: boolean;
+}
+
+export type LibraryReadResult = Library & {
+  disks: Disk[];
+  stale: boolean;
+};
+
+export async function readLibrary(
+  signal: AbortSignal,
+  includeUnlisted = false,
+  remote = false,
+  options?: ReadLibraryOptions
+): Promise<LibraryReadResult | null> {
   if (!photoCleanupSignals.has(signal)) {
     photoCleanupSignals.add(signal);
     signal.addEventListener("abort", () => syncPersonPhotoCache([]), { once: true });
   }
   const readId = ++latestLibraryRead;
-  const endpoint = remote ? "/api/next/library" : includeUnlisted ? "/v1/library?include_unlisted=1" : "/v1/library";
-  const libraryResponse = await desktopFetch(endpoint, { signal });
+  const baseEndpoint: `/api/${string}` | `/v1/${string}` = remote
+    ? "/api/next/library"
+    : includeUnlisted
+      ? "/v1/library?include_unlisted=1"
+      : "/v1/library";
+  let libraryResponse: Response;
+  if (options?.staleOk) {
+    const staleEndpoint = (baseEndpoint.includes("?") ? `${baseEndpoint}&stale_ok=1` : `${baseEndpoint}?stale_ok=1`) as
+      `/api/${string}` | `/v1/${string}`;
+    libraryResponse = await desktopFetch(staleEndpoint, { signal });
+    if (libraryResponse.status === 400 || libraryResponse.status === 404) {
+      await libraryResponse.body?.cancel();
+      libraryResponse = await desktopFetch(baseEndpoint, { signal });
+    }
+  } else {
+    libraryResponse = await desktopFetch(baseEndpoint, { signal });
+  }
   if (libraryResponse.status === 404) {
     await libraryResponse.body?.cancel();
     return null;
   }
+  const stale = libraryResponse.headers?.get("x-wgse-library-stale") === "1";
   const library = await json<WireLibrary>(libraryResponse);
   const people = library.people
     .filter((person) => !person.removed)
     .map((person) => ({ ...person, files: person.files.map(displayFile) }));
-  const disks = remote ? [] : await readDisks(signal, true);
+  const disks = remote || stale ? [] : await readDisks(signal, true);
   if (readId === latestLibraryRead && !signal.aborted) {
     syncPersonPhotoCache(people);
   }
@@ -149,7 +179,8 @@ export async function readLibrary(signal: AbortSignal, includeUnlisted = false, 
     unlisted: (library.unlisted ?? []).map(displayFile),
     version: library.version,
     disks,
-  } satisfies Library & { disks: Disk[] };
+    stale,
+  } satisfies LibraryReadResult;
 }
 
 export async function readDisks(signal: AbortSignal, optional = false): Promise<Disk[]> {

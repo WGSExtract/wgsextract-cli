@@ -733,6 +733,9 @@ func (s *Server) Close() error {
 	if s.libraryScans != nil {
 		s.libraryScans.Close()
 	}
+	if ws := s.snapshotWorkspace(); ws.nativeLibrary != nil {
+		_ = ws.nativeLibrary.Close()
+	}
 	if s.comparisonSlot != nil {
 		s.comparisonSlot.Close()
 	}

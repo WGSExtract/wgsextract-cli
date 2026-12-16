@@ -1,0 +1,255 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
+)
+
+func TestNativeLibraryStaleWhileRevalidateAndRemoteRedaction(t *testing.T) {
+	base := t.TempDir()
+	libRoot := filepath.Join(base, "genomes")
+	stateDir := filepath.Join(base, "state")
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	aliceDir := filepath.Join(libRoot, "Alice")
+	if err := os.MkdirAll(aliceDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bamBytes := buildServerTestBAM(t, "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:248956422\n")
+	aliceBAM := filepath.Join(aliceDir, "alice.bam")
+	if err := os.WriteFile(aliceBAM, bamBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	unlistedVCF := filepath.Join(aliceDir, "secret_unlisted.vcf.gz")
+	if err := os.WriteFile(unlistedVCF, buildServerTestBGZF(t, []byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	aliceTOML := `
+alignment = "alice.bam"
+
+[entry]
+name = "Alice"
+note = "Private family note"
+relationship = "Sister"
+
+[[files]]
+path = "alice.bam"
+role = "alignment"
+origin = "lab"
+
+[[files]]
+path = "secret_unlisted.vcf.gz"
+role = "vcf"
+origin = "generated"
+hidden = true
+`
+	if err := os.WriteFile(filepath.Join(aliceDir, library.GenomeConfigFileName), []byte(aliceTOML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Person with unreadable genome-config.toml (must stay redacted/hidden on remote stale_ok=1!).
+	hiddenDir := filepath.Join(libRoot, "UnreadablePerson")
+	if err := os.MkdirAll(hiddenDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hiddenDir, "hidden.bam"), bamBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hiddenDir, library.GenomeConfigFileName), []byte("[[[ invalid toml"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	regPath := filepath.Join(stateDir, "library.json")
+	if err := os.WriteFile(regPath, []byte(`{"version":1,"people":{},"files":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Warm the SSD cache with svc1, then close svc1 (simulating daemon shutdown).
+	libOpts := library.Options{
+		AllowedRoots:  []string{libRoot},
+		MyGenomesRoot: libRoot,
+		RegistryPath:  regPath,
+		CacheDir:      stateDir,
+	}
+	svc1 := library.NewService(libOpts)
+	if _, err := svc1.Snapshot(context.Background(), library.SnapshotOptions{IncludeUnlisted: true}); err != nil {
+		t.Fatalf("warm Snapshot: %v", err)
+	}
+	if err := svc1.Close(); err != nil {
+		t.Fatalf("svc1 Close: %v", err)
+	}
+
+	// 2. While daemon is stopped, add a new person Bob on disk.
+	bobDir := filepath.Join(libRoot, "Bob")
+	if err := os.MkdirAll(bobDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bobDir, "bob.bam"), bamBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(3 * time.Second)
+	_ = os.Chtimes(libRoot, future, future)
+
+	// 3. Start a fresh daemon Server with svc2 (cold process, SSD-warmed cache).
+	svc2 := library.NewService(libOpts)
+	cfgPath := filepath.Join(stateDir, "config.toml")
+	sessionsPath := filepath.Join(stateDir, "remote-sessions.json")
+	fastCrypto := fastTestPasswordCrypto()
+	srv, err := New(Config{
+		APIToken:         testDesktopToken,
+		WorkspaceDir:     stateDir,
+		ConfigFilePath:   cfgPath,
+		SessionsFilePath: sessionsPath,
+		PasswordCrypto:   &fastCrypto,
+		RemoteBindHosts:  []string{"127.0.0.1"},
+		DiscoverAddresses: func(extra []string) (DiscoveredRemoteAddresses, error) {
+			return BuildRemoteAddresses(AddressDiscoveryInput{
+				IPs:               []netip.Addr{netip.MustParseAddr("192.0.2.10")},
+				HostName:          "example.test",
+				ExtraAllowedHosts: extra,
+			}), nil
+		},
+		NativeLibrary: svc2,
+	})
+	if err != nil {
+		t.Fatalf("New server: %v", err)
+	}
+	defer srv.Close()
+
+	ts, _ := startDesktopTestServer(t, srv)
+	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	desktopHeaders := map[string]string{auth.APITokenHeader: testDesktopToken}
+
+	// 4. Stage 1: GET /v1/library?include_unlisted=1&stale_ok=1 returns SSD-cached snapshot IMMEDIATELY
+	// with X-WGSE-Library-Stale: 1 (only Alice + UnreadablePerson, before Bob is revalidated).
+	respStale, rawStale := doJSONString(t, client, http.MethodGet, ts.URL+"/v1/library?include_unlisted=1&stale_ok=1", nil, desktopHeaders)
+	if respStale.StatusCode != http.StatusOK {
+		t.Fatalf("stale GET /v1/library = %d %s", respStale.StatusCode, rawStale)
+	}
+	if respStale.Header.Get("X-WGSE-Library-Stale") != "1" {
+		t.Fatalf("expected X-WGSE-Library-Stale: 1, got %q", respStale.Header.Get("X-WGSE-Library-Stale"))
+	}
+	var staleLib library.Library
+	if err := json.Unmarshal([]byte(rawStale), &staleLib); err != nil {
+		t.Fatalf("unmarshal staleLib: %v", err)
+	}
+	hasBobInStale := false
+	for _, p := range staleLib.People {
+		if p.Name == "Bob" {
+			hasBobInStale = true
+		}
+	}
+	if hasBobInStale {
+		t.Fatalf("expected stale Stage-1 snapshot not to contain Bob yet, got %+v", staleLib.People)
+	}
+	if len(staleLib.Unlisted) != 1 || staleLib.Unlisted[0].Name != "secret_unlisted.vcf.gz" {
+		t.Fatalf("expected unlisted file in stale desktop snapshot, got %+v", staleLib.Unlisted)
+	}
+
+	// 5. Stage 2: fresh GET /v1/library?include_unlisted=1 coalesces onto background revalidation
+	// and returns updated snapshot WITH Bob and WITHOUT X-WGSE-Library-Stale header!
+	respFresh, rawFresh := doJSONString(t, client, http.MethodGet, ts.URL+"/v1/library?include_unlisted=1", nil, desktopHeaders)
+	if respFresh.StatusCode != http.StatusOK {
+		t.Fatalf("fresh GET /v1/library = %d %s", respFresh.StatusCode, rawFresh)
+	}
+	if got := respFresh.Header.Get("X-WGSE-Library-Stale"); got != "" {
+		t.Fatalf("expected no X-WGSE-Library-Stale header on fresh GET, got %q", got)
+	}
+	var freshLib library.Library
+	if err := json.Unmarshal([]byte(rawFresh), &freshLib); err != nil {
+		t.Fatalf("unmarshal freshLib: %v", err)
+	}
+	hasBobInFresh := false
+	for _, p := range freshLib.People {
+		if p.Name == "Bob" {
+			hasBobInFresh = true
+		}
+	}
+	if !hasBobInFresh {
+		t.Fatalf("expected fresh Stage-2 snapshot to include Bob, got %+v", freshLib.People)
+	}
+
+	// 6. Query validation still rejects malformed stale_ok or unknown params.
+	for _, bad := range []string{
+		"/v1/library?stale_ok=2",
+		"/v1/library?stale_ok=1&foo=bar",
+		"/api/next/library?include_unlisted=1",
+		"/api/next/library?stale_ok=true",
+	} {
+		if r, _ := doJSONString(t, client, http.MethodGet, ts.URL+bad, nil, desktopHeaders); r.StatusCode != http.StatusBadRequest {
+			t.Fatalf("expected 400 for %s, got %d", bad, r.StatusCode)
+		}
+	}
+
+	// 7. Enable remote access and verify remote GET /api/next/library?stale_ok=1 enforces RedactForRemote()!
+	enableResp, enableData := doJSON(t, client, http.MethodPost, ts.URL+"/api/remote-access/config",
+		map[string]any{"action": "enable", "password": "remote-secret-123"},
+		map[string]string{auth.APITokenHeader: testDesktopToken, "Origin": ts.URL},
+	)
+	if enableResp.StatusCode != http.StatusOK {
+		t.Fatalf("enable remote: %d %+v", enableResp.StatusCode, enableData)
+	}
+	remoteBase := fmt.Sprintf("http://127.0.0.1:%d", int(enableData["remotePort"].(float64)))
+	loginResp, _ := doJSON(t, client, http.MethodPost, remoteBase+"/api/remote-access/login",
+		map[string]any{"password": "remote-secret-123"},
+		map[string]string{"Origin": remoteBase},
+	)
+	if loginResp.StatusCode != http.StatusOK {
+		t.Fatalf("remote login: %d", loginResp.StatusCode)
+	}
+	var sessionCookie string
+	for _, c := range loginResp.Cookies() {
+		if c.Name == auth.RemoteSessionCookie {
+			sessionCookie = c.Name + "=" + c.Value
+		}
+	}
+
+	remoteStaleResp, rawRemoteStale := doJSONString(t, client, http.MethodGet, remoteBase+"/api/next/library?stale_ok=1", nil, map[string]string{
+		"Cookie": sessionCookie,
+	})
+	if remoteStaleResp.StatusCode != http.StatusOK {
+		t.Fatalf("remote stale GET /api/next/library = %d %s", remoteStaleResp.StatusCode, rawRemoteStale)
+	}
+	if remoteStaleResp.Header.Get("X-WGSE-Library-Stale") != "1" {
+		t.Fatalf("expected X-WGSE-Library-Stale: 1 on remote stale GET, got %q", remoteStaleResp.Header.Get("X-WGSE-Library-Stale"))
+	}
+	for _, forbidden := range []string{
+		libRoot,
+		aliceDir,
+		"Private family note",
+		"secret_unlisted.vcf.gz",
+		"UnreadablePerson",
+		"hidden.bam",
+		`"location"`,
+		`"folder"`,
+		`"selection"`,
+	} {
+		if strings.Contains(rawRemoteStale, forbidden) {
+			t.Fatalf("remote stale /api/next/library?stale_ok=1 leaked %q:\n%s", forbidden, rawRemoteStale)
+		}
+	}
+
+	// 8. Remote stale_ok=1 MUST still fail closed (503) if library.json becomes unreadable.
+	if err := os.WriteFile(regPath, []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remoteFailResp, _ := doJSONString(t, client, http.MethodGet, remoteBase+"/api/next/library?stale_ok=1", nil, map[string]string{
+		"Cookie": sessionCookie,
+	})
+	if remoteFailResp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 fail-closed on remote stale_ok=1 with unreadable library.json, got %d", remoteFailResp.StatusCode)
+	}
+}

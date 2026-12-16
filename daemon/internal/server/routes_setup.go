@@ -1053,6 +1053,9 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 	if hadNativeJobs {
 		s.detachWorkspaceForMove()
 		s.detachNativeJobsForMove()
+		if prevWS.nativeLibrary != nil {
+			_ = prevWS.nativeLibrary.Close()
+		}
 		stopCtx, stopCancel := context.WithTimeout(r.Context(), 5*time.Second)
 		_ = prevWS.nativeJobs.Close(stopCtx)
 		stopCancel()
