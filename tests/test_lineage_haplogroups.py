@@ -126,6 +126,8 @@ class _ContextCompletedProcess(_CompletedProcess):
 
 
 def _resolve_pinned_tool(tool: str) -> Path | None:
+    if os.name == "nt":
+        return None
     configured = get_tool_path(tool)
     if not configured or not cacheable_tool(configured):
         return None
@@ -133,9 +135,7 @@ def _resolve_pinned_tool(tool: str) -> Path | None:
         resolved = Path(configured).resolve(strict=True)
     except OSError:
         return None
-    if not resolved.is_file():
-        return None
-    if os.name != "nt" and not os.access(resolved, os.X_OK):
+    if not resolved.is_file() or not os.access(resolved, os.X_OK):
         return None
     return resolved
 
@@ -150,7 +150,7 @@ def _path_entries_all_absolute(path_env: str) -> bool:
 def _matches_tool(
     exe: Any, expected: Path | None, path_env: str, *, same_cwd: bool
 ) -> bool:
-    if expected is None or not isinstance(exe, str) or not exe:
+    if os.name == "nt" or expected is None or not isinstance(exe, str) or not exe:
         return False
     try:
         has_sep = os.sep in exe or "/" in exe
@@ -166,9 +166,7 @@ def _matches_tool(
                 return False
             path = Path(candidate)
         resolved = path.resolve(strict=True)
-        if not resolved.is_file():
-            return False
-        if os.name != "nt" and not os.access(resolved, os.X_OK):
+        if not resolved.is_file() or not os.access(resolved, os.X_OK):
             return False
         return resolved == expected
     except OSError:
@@ -354,45 +352,8 @@ def _run_readonly_bcftools(
             finally:
                 pysam_mod.set_verbosity(prev)
 
-    # bcftools index -s <file> / bcftools index --nrecords <file>
-    if len(args) == 3 and args[0] == "index" and args[1] in ("-s", "--nrecords"):
-        target = _resolve_input_path(args[2], effective_cwd)
-        if target is None or not _is_bgzf_file(target):
-            return None
-        tbi = Path(f"{target}.tbi")
-        csi = Path(f"{target}.csi")
-        if not tbi.is_file() or csi.is_file():
-            return None
-        with _PYSAM_LOCK:
-            prev = pysam_mod.set_verbosity(0)
-            try:
-                if args[1] == "--nrecords":
-                    with pysam_mod.TabixFile(str(target)) as tbx:
-                        total = sum(
-                            sum(1 for _ in tbx.fetch(chrom)) for chrom in tbx.contigs
-                        )
-                    return (0, f"{total}\n", "")
-                with (
-                    pysam_mod.VariantFile(str(target)) as vf,
-                    pysam_mod.TabixFile(str(target)) as tbx,
-                ):
-                    lines: list[str] = []
-                    for chrom in tbx.contigs:
-                        count = sum(1 for _ in tbx.fetch(chrom))
-                        if count <= 0:
-                            continue
-                        contig = vf.header.contigs.get(chrom)
-                        length = (
-                            str(contig.length)
-                            if contig is not None and contig.length is not None
-                            else "."
-                        )
-                        lines.append(f"{chrom}\t{length}\t{count}\n")
-                    return (0, "".join(lines), "")
-            except exc_types:
-                return None
-            finally:
-                pysam_mod.set_verbosity(prev)
+    # All `bcftools index` calls (including `-s` and `--nrecords`) are delegated
+    # to the real binary so stale-index stderr warnings are preserved.
 
     # bcftools view -H <file>
     if len(args) == 3 and args[0] == "view" and args[1] == "-H":
@@ -761,7 +722,7 @@ def _run_in_process_haplogrep(
 @pytest.fixture(autouse=True)
 def _intercept_fake_haplogrep(monkeypatch: pytest.MonkeyPatch) -> None:
     real_spawn = process_registry.ProcessRegistry.spawn
-    pysam_mod = _get_pysam()
+    pysam_mod = _get_pysam() if os.name != "nt" else None
     bcftools_expected = (
         _resolve_pinned_tool("bcftools") if pysam_mod is not None else None
     )
@@ -794,6 +755,13 @@ def _intercept_fake_haplogrep(monkeypatch: pytest.MonkeyPatch) -> None:
                     in ("utf-8", "utf8")
                 )
             )
+            and (
+                kwargs.get("errors") is None
+                or (
+                    isinstance(kwargs.get("errors"), str)
+                    and kwargs["errors"] in ("strict", "replace", "ignore")
+                )
+            )
         ):
             # 1. Existing in-process fake Haplogrep Python script interception.
             if isinstance(command[0], str) and isinstance(command[1], str):
@@ -812,7 +780,11 @@ def _intercept_fake_haplogrep(monkeypatch: pytest.MonkeyPatch) -> None:
                             kwargs.get("cwd"),
                             spec,
                         )
-                        text_mode = bool(kwargs.get("text") or kwargs.get("encoding"))
+                        text_mode = bool(
+                            kwargs.get("text")
+                            or kwargs.get("encoding")
+                            or kwargs.get("errors")
+                        )
                         stdout_stream, stdout_data = _deliver_stream(
                             kwargs.get("stdout"),
                             out_text,
@@ -834,11 +806,15 @@ def _intercept_fake_haplogrep(monkeypatch: pytest.MonkeyPatch) -> None:
                             stderr_data=stderr_data,
                         )
 
-            # 2. Read-only libhts queries via pysam (with full real fallback).
+            # 2. Read-only libhts queries via pysam (POSIX only; full real fallback).
             if (
-                pysam_mod is not None
+                os.name != "nt"
+                and pysam_mod is not None
                 and len(command) >= 3
                 and kwargs.get("stdin") in (None, subprocess.DEVNULL)
+                and kwargs.get("stdout") == subprocess.PIPE
+                and kwargs.get("stderr")
+                in (subprocess.PIPE, subprocess.DEVNULL, subprocess.STDOUT)
             ):
                 env = kwargs.get("env")
                 if env is None:
@@ -871,7 +847,11 @@ def _intercept_fake_haplogrep(monkeypatch: pytest.MonkeyPatch) -> None:
                         )
                     if result is not None and cmd_list is not None:
                         code, out_text, err_text = result
-                        text_mode = bool(kwargs.get("text") or kwargs.get("encoding"))
+                        text_mode = bool(
+                            kwargs.get("text")
+                            or kwargs.get("encoding")
+                            or kwargs.get("errors")
+                        )
                         stdout_target = kwargs.get("stdout")
                         stderr_target = kwargs.get("stderr")
                         if stderr_target == subprocess.STDOUT:

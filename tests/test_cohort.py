@@ -85,6 +85,8 @@ class _ContextCompletedProcess(_CompletedProcess):
 
 
 def _resolve_pinned_tool(tool: str) -> Path | None:
+    if os.name == "nt":
+        return None
     configured = get_tool_path(tool)
     if not configured or not cacheable_tool(configured):
         return None
@@ -92,9 +94,7 @@ def _resolve_pinned_tool(tool: str) -> Path | None:
         resolved = Path(configured).resolve(strict=True)
     except OSError:
         return None
-    if not resolved.is_file():
-        return None
-    if os.name != "nt" and not os.access(resolved, os.X_OK):
+    if not resolved.is_file() or not os.access(resolved, os.X_OK):
         return None
     return resolved
 
@@ -109,7 +109,7 @@ def _path_entries_all_absolute(path_env: str) -> bool:
 def _matches_tool(
     exe: Any, expected: Path | None, path_env: str, *, same_cwd: bool
 ) -> bool:
-    if expected is None or not isinstance(exe, str) or not exe:
+    if os.name == "nt" or expected is None or not isinstance(exe, str) or not exe:
         return False
     try:
         has_sep = os.sep in exe or "/" in exe
@@ -125,9 +125,7 @@ def _matches_tool(
                 return False
             path = Path(candidate)
         resolved = path.resolve(strict=True)
-        if not resolved.is_file():
-            return False
-        if os.name != "nt" and not os.access(resolved, os.X_OK):
+        if not resolved.is_file() or not os.access(resolved, os.X_OK):
             return False
         return resolved == expected
     except OSError:
@@ -307,11 +305,11 @@ def _fast_cohort_env(
     from tests._vcf_cli_helpers import install_cached_build_parser
 
     install_cached_build_parser(monkeypatch)
-    pysam_mod = _get_pysam()
+    pysam_mod = _get_pysam() if os.name != "nt" else None
     bcftools_expected = (
         _resolve_pinned_tool("bcftools") if pysam_mod is not None else None
     )
-    if pysam_mod is not None and bcftools_expected is not None:
+    if os.name != "nt" and pysam_mod is not None and bcftools_expected is not None:
         real_spawn = process_registry.ProcessRegistry.spawn
 
         def _spawn(
@@ -324,7 +322,8 @@ def _fast_cohort_env(
             **kwargs: Any,
         ) -> Any:
             if (
-                factory is None
+                os.name != "nt"
+                and factory is None
                 and not kwargs.get("shell")
                 and kwargs.get("executable") is None
                 and set(kwargs).issubset(_SUPPORTED_SPAWN_KWARGS)
@@ -332,12 +331,22 @@ def _fast_cohort_env(
                 and isinstance(command, Sequence)
                 and len(command) >= 3
                 and kwargs.get("stdin") in (None, subprocess.DEVNULL)
+                and kwargs.get("stdout") == subprocess.PIPE
+                and kwargs.get("stderr")
+                in (subprocess.PIPE, subprocess.DEVNULL, subprocess.STDOUT)
                 and (
                     kwargs.get("encoding") is None
                     or (
                         isinstance(kwargs.get("encoding"), str)
                         and kwargs["encoding"].lower().replace("_", "-")
                         in ("utf-8", "utf8")
+                    )
+                )
+                and (
+                    kwargs.get("errors") is None
+                    or (
+                        isinstance(kwargs.get("errors"), str)
+                        and kwargs["errors"] in ("strict", "replace", "ignore")
                     )
                 )
             ):
@@ -369,7 +378,11 @@ def _fast_cohort_env(
                     )
                     if result is not None and cmd_list is not None:
                         code, out_text, err_text = result
-                        text_mode = bool(kwargs.get("text") or kwargs.get("encoding"))
+                        text_mode = bool(
+                            kwargs.get("text")
+                            or kwargs.get("encoding")
+                            or kwargs.get("errors")
+                        )
                         stdout_target = kwargs.get("stdout")
                         stderr_target = kwargs.get("stderr")
                         if stderr_target == subprocess.STDOUT:
