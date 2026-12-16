@@ -360,7 +360,7 @@ def test_a_run_catalogues_its_outputs_and_what_info_measured(
         "extract", "ok", [str(bam)], [str(elsewhere), str(in_folder), str(record)], {}
     )
     record_run(
-        "info", "ok", [str(bam)], [],
+        "inspect", "ok", [str(bam)], [],
         {"ard_mapped": 31.46, "reads_mapped_m": 702.33, "sex": "Male", "sorted": True},
     )  # fmt: skip
     record_run("extract", "failed", [str(bam)], [str(_data(tmp_path / "x.bam"))], {})
@@ -383,7 +383,7 @@ def test_every_finished_run_reports_to_the_library(library, entry_with_lab_bam):
     from wgsextract_cli.core.results import CommandResult
 
     bam, folder = entry_with_lab_bam
-    result = CommandResult(command="info")
+    result = CommandResult(command="inspect")
     result.add_input(bam)
     result.add_metrics(ard_mapped=12.04, sequencer="Illumina")
     _record_in_library(result)
@@ -398,7 +398,7 @@ def test_an_exome_keeps_its_sequencing_type_and_exome_depth(
     from wgsextract_cli.core.results import CommandResult
 
     bam, folder = entry_with_lab_bam
-    result = CommandResult(command="info")
+    result = CommandResult(command="inspect")
     result.add_input(bam)
     result.add_metrics(ard_mapped=2.43, ard_wes=121.27, sequencing_type="WES")
     _record_in_library(result)

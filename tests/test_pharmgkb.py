@@ -213,6 +213,7 @@ def _hg38_library(tmp_path, header=()):
             vcf.write_text(
                 "##fileformat=VCFv4.2\n"
                 '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+                "##contig=<ID=chr1,length=248956422>\n"
                 "##contig=<ID=chr10,length=133797422>\n"
                 "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
                 "chr10\t94761900\t.\tC\tT\t50\tPASS\t.\tGT\t1/1\n",
@@ -223,7 +224,7 @@ def _hg38_library(tmp_path, header=()):
 
         cached = atomic_fixture_cache(
             _PHARMGKB_CACHE_DIR,
-            b"hg38-chr10-sample-v1",
+            b"hg38-chr10-sample-v2",
             source_files=(_THIS_FILE,),
             tools=("bgzip", "tabix"),
             names=(
@@ -246,6 +247,7 @@ def _hg38_library(tmp_path, header=()):
     vcf.write_text(
         "##fileformat=VCFv4.2\n"
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "##contig=<ID=chr1,length=248956422>\n"
         "##contig=<ID=chr10,length=133797422>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
         "chr10\t94761900\t.\tC\tT\t50\tPASS\t.\tGT\t1/1\n",

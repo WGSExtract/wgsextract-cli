@@ -401,7 +401,7 @@ def test_inspect_recognizes_case_insensitive_diploid_assembly_type_in_fa_gz(tmp_
 
 def test_inspect_tool_needs_and_next_steps_are_format_aware(tmp_path):
     """P1/P2 (#2181 review): tools ready and Next: hints adapt to inspect's input format."""
-    from wgsextract_cli.cli.hints import next_steps
+    from wgsextract_cli.cli.hints import _display_path, next_steps, quote
     from wgsextract_cli.commands._readiness_tools import command_tools
 
     r1 = tmp_path / "reads_R1.fastq.gz"
@@ -409,6 +409,8 @@ def test_inspect_tool_needs_and_next_steps_are_format_aware(tmp_path):
     vcf = tmp_path / "calls.vcf.gz"
     bam = tmp_path / "sample.cram"
     dfna = tmp_path / "sample.dfna.gz"
+    r1_shown = quote(_display_path(str(r1)))
+    r2_shown = quote(_display_path(str(r2)))
 
     assert command_tools(_parse("inspect", "--input", str(r1))) == []
     assert command_tools(_parse("inspect", "--input", str(dfna))) == []
@@ -428,7 +430,9 @@ def test_inspect_tool_needs_and_next_steps_are_format_aware(tmp_path):
         "inspect", _parse("inspect", "--input", str(r2)), [], details=paired_details
     )
     assert len(paired_hints) == 1
-    assert f"--r1 {r1}" in paired_hints[0] and f"--r2 {r2}" in paired_hints[0]
+    assert (
+        f"--r1 {r1_shown}" in paired_hints[0] and f"--r2 {r2_shown}" in paired_hints[0]
+    )
 
     # Single-end 1-file FASTQ emits --r1 <only>.
     se_details = {
@@ -439,7 +443,7 @@ def test_inspect_tool_needs_and_next_steps_are_format_aware(tmp_path):
     se_hints = next_steps(
         "inspect", _parse("inspect", "--input", str(r1)), [], details=se_details
     )
-    assert se_hints == [f"wgsextract reads align --r1 {r1}"]
+    assert se_hints == [f"wgsextract reads align --r1 {r1_shown}"]
 
     # Multi-file (>2 files) and R2-only sets omit reads align rather than dropping mates.
     multi_details = {

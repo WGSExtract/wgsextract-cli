@@ -635,14 +635,14 @@ def test_outside_a_workspace_the_overview_falls_back_to_info(tmp_path):
     _manifest(
         folder,
         "s.cram_chromosomes.tsv",
-        "info",
+        "inspect",
         inputs=((cram, "input"),),
         metrics={"sex": "Male", "ard_mapped": 39.03, "sequencer": "NovaSeq"},
     )
     report = pr.build_report(folder)
     facts = {f["name"]: f for f in report["sections"]["overview"]["facts"]}
     assert facts["sex"]["value"] == "Male"
-    assert facts["sex"]["source"] == "info" and facts["sex"]["confidence"] is None
+    assert facts["sex"]["source"] == "inspect" and facts["sex"]["confidence"] is None
     assert facts["sex"]["file"] == "s.cram"
     assert facts["mean_coverage"]["text"] == "39x"
     assert "| Sex | Male |" in pr.render_markdown(report)

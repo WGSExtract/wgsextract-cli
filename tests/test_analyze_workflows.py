@@ -293,7 +293,7 @@ def test_confidence_thresholds_given_on_the_command_line_judge_discovery(
 
 @pytest.mark.parametrize(
     ("failing", "step"),
-    [("info", "info"), ("lineage mt", "mt-haplogroup"),
+    [("inspect", "info"), ("lineage mt", "mt-haplogroup"),
      ("call small", "snp")],
 )  # fmt: skip
 def test_failing_step_stops_the_pipeline_and_names_the_command(
@@ -742,7 +742,7 @@ def test_subcommand_forwards_ref_threads_debug_and_config(
     # contract: each step runs with the run's config, sleep override,
     # reference, threads and debug. --force reruns the steps; the steps
     # themselves have no --force, so it is not passed on.
-    assert info[: info.index("info")] == [
+    assert info[: info.index("inspect")] == [
         "--config",
         str(own),
         *([flag] if flag else []),
@@ -936,7 +936,7 @@ def test_configured_batch_file_runs_each_sample_once(
     out = tmp_path / "out"
     fake.run("--outdir", str(out), "--skip-calling")
     assert analysed(out) == {"A"}
-    assert [c[0] for c in fake.calls].count("info") == 1
+    assert [c[0] for c in fake.calls].count("inspect") == 1
 
 
 @needs_bcftools

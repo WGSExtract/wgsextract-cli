@@ -245,7 +245,7 @@ def _cadd_inputs_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
         :12
     ]
     cache_root = shared_basetemp_cache(
-        tmp_path_factory, f"child-online-only-cadd-{checkout_key}"
+        tmp_path_factory, f"child-online-only-cadd-v2-{checkout_key}"
     )
     cache_root.mkdir(parents=True, exist_ok=True)
     ready = cache_root / ".ready"
@@ -256,7 +256,12 @@ def _cadd_inputs_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
                 if data_dir.exists():
                     shutil.rmtree(data_dir)
                 (data_dir / "library").mkdir(parents=True)
-                sample = _sample(data_dir, ["100 snv C T . PASS . GT 0/1"], length=500)
+                sample = _sample(
+                    data_dir,
+                    ["100 snv C T . PASS . GT 0/1"],
+                    length=500,
+                    reference="hg38",
+                )
                 write_fasta(
                     Path(sample).with_name("hg38.fa"),
                     {"chr1": "A" * 99 + "C" + "A" * 400},

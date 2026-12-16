@@ -54,11 +54,13 @@ def _vcf(
     contig: str = "chr1",
     length: int = HG38_CHR1,
     info: tuple[str, ...] = (),
+    reference: str | None = None,
 ) -> str:
     """A bgzipped, indexed one-sample VCF; rows are tab-joined from spaces."""
     text = (
         "##fileformat=VCFv4.2\n"
-        f"##contig=<ID={contig},length={length}>\n"
+        + (f"##reference={reference}\n" if reference else "")
+        + f"##contig=<ID={contig},length={length}>\n"
         '##INFO=<ID=END,Number=1,Type=Integer,Description="e">\n'
         + "".join(INFO_HEADERS[tag] + "\n" for tag in info)
         + '##FORMAT=<ID=GT,Number=1,Type=String,Description="g">\n'

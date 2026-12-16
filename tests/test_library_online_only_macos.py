@@ -699,7 +699,7 @@ def test_dfasta_admission_marks_metadata_evicted_before_open_unconfirmed(
     mac_thread_io_policy: Any,
     metadata: str,
 ) -> None:
-    from wgsextract_cli.api import ExtractRegionParams
+    from wgsextract_cli.api import ConsensusToGvcfParams, ExtractRegionParams
     from wgsextract_cli.server.job_paths import online_only_input_entries
     from wgsextract_cli.server.path_guard import PathGuard
 
@@ -724,15 +724,20 @@ def test_dfasta_admission_marks_metadata_evicted_before_open_unconfirmed(
     attempts = _refuse_open_after_stat(
         monkeypatch, evicted, mac_thread_io_policy, include_string_opens=True
     )
-    params = ExtractRegionParams(
-        input=source, ref=library, target="autox", formats="vcf"
-    )
+    if metadata == "manifest.json":
+        op_name = "extract/region"
+        params: Any = ExtractRegionParams(
+            input=source, ref=library, target="autox", formats="vcf"
+        )
+    else:
+        op_name = "consensus/to-gvcf"
+        params = ConsensusToGvcfParams(input=source, ref=library)
     with execution_context.bound(
         server_job=True,
         approved_online_only=frozenset({execution_context.online_only_key(evicted)}),
     ):
         planned = online_only_input_entries(
-            "extract/region", params, params.to_dict(), PathGuard([str(tmp_path)])
+            op_name, params, params.to_dict(), PathGuard([str(tmp_path)])
         )
     assert planned.unconfirmed_references == (evicted,)
     assert evicted in attempts
