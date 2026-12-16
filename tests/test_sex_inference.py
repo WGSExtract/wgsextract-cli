@@ -123,9 +123,16 @@ def _matches_tool(exe: str, expected: Path | None, path_env: str) -> bool:
             if os.sep not in exe and "/" not in exe
             else exe
         )
-        return bool(candidate and Path(candidate).resolve() == expected)
+        if not candidate:
+            return False
+        resolved = Path(candidate).resolve(strict=True)
     except OSError:
         return False
+    if not resolved.is_file():
+        return False
+    if os.name != "nt" and not os.access(resolved, os.X_OK):
+        return False
+    return resolved == expected
 
 
 def _same_cwd(cwd: Any) -> bool:
@@ -144,7 +151,11 @@ def _is_bgzf_file(path: Path) -> bool:
     try:
         with path.open("rb") as fh:
             header = fh.read(12)
-            if len(header) < 12 or header[:2] != b"\x1f\x8b" or not (header[3] & 0x04):
+            if (
+                len(header) < 12
+                or header[:3] != b"\x1f\x8b\x08"
+                or not (header[3] & 0x04)
+            ):
                 return False
             xlen = struct.unpack("<H", header[10:12])[0]
             extra = fh.read(xlen)
@@ -204,9 +215,9 @@ def _bgzip_index_fast(plain: Path, dest: Path | None = None) -> str:
         prev = pysam.set_verbosity(0)
         try:
             pysam.tabix_compress(str(plain), str(target), force=True)
+            pysam.tabix_index(str(target), preset="vcf", force=True)
             if plain.resolve() != target.resolve():
                 plain.unlink(missing_ok=True)
-            pysam.tabix_index(str(target), preset="vcf", force=True)
             return str(target)
         except _pysam_errors(pysam):
             return bgzip_index(plain, dest)
@@ -479,8 +490,10 @@ def _fast_sex_inference_runtime(
     bcftools_expected = _resolve_pinned_tool("bcftools")
     trusted: list[Any] = []
 
-    if _get_pysam() is not None and (
-        samtools_expected is not None or bcftools_expected is not None
+    if (
+        os.name != "nt"
+        and _get_pysam() is not None
+        and (samtools_expected is not None or bcftools_expected is not None)
     ):
         prev_spawn = process_registry.ProcessRegistry.spawn
 
@@ -494,7 +507,8 @@ def _fast_sex_inference_runtime(
             **kwargs: Any,
         ) -> Any:
             if (
-                factory is None
+                os.name != "nt"
+                and factory is None
                 and not kwargs.get("shell")
                 and kwargs.get("executable") is None
                 and isinstance(command, Sequence)
@@ -502,6 +516,7 @@ def _fast_sex_inference_runtime(
                 and len(command) >= 3
                 and isinstance(command[0], str)
                 and kwargs.get("stdin") in (None, subprocess.DEVNULL)
+                and kwargs.get("stdout") == subprocess.PIPE
                 and kwargs.get("stderr") != subprocess.STDOUT
                 and _same_cwd(kwargs.get("cwd"))
             ):
@@ -644,10 +659,10 @@ def _fast_sex_inference_runtime(
                                         pysam.set_verbosity(prev)
                             elif (
                                 is_bcftools
-                                and len(str_args) == 3
-                                and str_args[:2] == ["view", "-h"]
+                                and len(str_args) == 4
+                                and str_args[:3] == ["view", "--no-version", "-h"]
                             ):
-                                data_path, _ = _split_idx_path(str_args[2])
+                                data_path, _ = _split_idx_path(str_args[3])
                                 if (
                                     not data_path.startswith("-")
                                     and Path(data_path).is_file()

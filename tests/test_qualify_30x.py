@@ -117,13 +117,12 @@ def _build_dry_run_and_relative(entry: Path, pwsh_env: dict[str, str]) -> None:
         b"Push-Location\n"
         b"try {\n"
         b"    Set-Location -LiteralPath $RelTarget\n"
-        b"    $RelLines = & $Script -Root './run' -InstallDir './install' -DryRun *>&1 | Out-String\n"
-        b"    [IO.File]::WriteAllText((Join-Path $OutRoot 'relative.out'), $RelLines)\n"
+        b"    & $Script -Root './run' -InstallDir './install' -DryRun\n"
         b"} finally {\n"
         b"    Pop-Location\n"
         b"}\n"
     )
-    subprocess.run(
+    proc = subprocess.run(
         [
             str(PWSH),
             "-NoProfile",
@@ -140,6 +139,7 @@ def _build_dry_run_and_relative(entry: Path, pwsh_env: dict[str, str]) -> None:
         cwd=ROOT,
         env=_job_pwsh_env(entry, pwsh_env),
     )
+    (entry / "relative.out").write_bytes(proc.stdout.encode("utf-8"))
 
 
 def _build_evidence_job(entry: Path, pwsh_env: dict[str, str]) -> None:
