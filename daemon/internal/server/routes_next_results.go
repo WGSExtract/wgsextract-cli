@@ -1195,6 +1195,22 @@ func readRelatednessTable(ctx context.Context, outputs []jobFileRecord, role str
 	return &text
 }
 
+// timestampUpperBoundNs returns the inclusive nanosecond upper bound represented
+// by a parsed job timestamp. JobTimestamp formats started and finished in whole
+// RFC3339 seconds (Nanosecond() == 0), so a file written earlier in the same
+// wall-clock second has MtimeNs/CtimeNs in [T, T+999_999_999] > T.UnixNano().
+// Whole-second timestamps extend to the end of that second so same-second writes
+// are accepted while modifications in any strictly later second (>= T+1s) are
+// still rejected. Timestamps with sub-second precision preserve exact nanosecond
+// comparison.
+func timestampUpperBoundNs(t time.Time) int64 {
+	ns := t.UnixNano()
+	if t.Nanosecond() == 0 {
+		return ns + int64(time.Second) - 1
+	}
+	return ns
+}
+
 func (s *Server) isCurrentJobResult(ctx context.Context, job *jobSnapshot, roots []string) bool {
 	if job.Status != "succeeded" || job.Result == nil {
 		return false
@@ -1220,7 +1236,7 @@ func (s *Server) isCurrentJobResult(ctx context.Context, job *jobSnapshot, roots
 		if id.CtimeNs > maxNs {
 			maxNs = id.CtimeNs
 		}
-		cfgUnchanged = maxNs <= startedTime.UnixNano()
+		cfgUnchanged = maxNs <= timestampUpperBoundNs(startedTime)
 		return nil
 	})
 	if scopeErr != nil || !cfgUnchanged {
@@ -1296,7 +1312,7 @@ func matchesWGSEFP1WithExact(ctx context.Context, record jobFileRecord, roots []
 	}
 	if record.Index != "" {
 		idxChecked := checkJobFileRecordWithExact(jobFileRecord{Path: record.Index}, roots, exactAllowed, false)
-		if idxChecked.state != "available" || idxChecked.identity.MtimeNs > finished.UnixNano() {
+		if idxChecked.state != "available" || idxChecked.identity.MtimeNs > timestampUpperBoundNs(finished) {
 			return false
 		}
 	}
