@@ -8,7 +8,7 @@ import { cachedReferences, clearReferencesCache, readReferences, type Inventory 
 import { datasetMetadata, datasetPolicyLicenseId } from "../src/references/data-metadata.ts";
 import { buildDataRows, compareBuildKey, dataRowLicense, filterDataRows } from "../src/references/data-rows.ts";
 import { buildGenomeRows, filterGenomeRows } from "../src/references/genome-rows.ts";
-import { referenceUsage } from "../src/references/model.ts";
+import { referenceUsage, unmatchedReferences } from "../src/references/model.ts";
 import { referenceSection } from "../src/references/routes.ts";
 import { expectFulfilled, exploreSchedules, installDesktopGlobals } from "./schedule.ts";
 
@@ -748,4 +748,335 @@ test("#2739: buildDataRows orders multi-build pills canonically (GRCh37, GRCh38,
   assert.equal(byId("vep")?.build, "GRCh37 / GRCh38");
   assert.equal(byId("annotation-clinvar")?.build, "GRCh37 / GRCh38");
   assert.equal(byId("annotation-custom")?.build, "GRCh37 / GRCh38 / T2T");
+});
+
+test("#2739: buildGenomeRows separates curated summaries from raw catalog descriptions while keeping both searchable", () => {
+  const inventory: Inventory = {
+    status: {
+      referenceLibrary: { path: "/fixtures/ref", exists: true },
+      referenceGenomeLibrary: { path: "/fixtures/genomes", available: true },
+      genomes: [],
+      annotations: {},
+      vepCache: { versions: [] },
+    },
+    listing: {
+      genomes: [
+        {
+          code: "GRCh37-",
+          file: "GRCh37.primary_assembly.genome.fa.gz",
+          build: "hg19",
+          tag: "EBI37h",
+          source: "GitHub",
+          description: "GRCh37- (EBI Gencode Base Build 37 Model; @EU EBI) (primary)",
+          status: "missing",
+          size_bytes: 0,
+        },
+        {
+          code: "hs38d1a",
+          file: "hs38d1a.fna.gz",
+          build: "hg38",
+          tag: "1K38h",
+          source: "GitHub",
+          description: "hs38d1a Full Anal + 2385 hs38d1 Decoys (1K; @GitHub)",
+          status: "missing",
+          size_bytes: 0,
+        },
+      ],
+    },
+    removalAllowed: false,
+    downloadsAvailable: true,
+  };
+
+  const rows = buildGenomeRows(inventory, [], [], null);
+  const grch37 = rows.find((row) => row.code === "GRCh37-");
+  const hs38d1a = rows.find((row) => row.code === "hs38d1a");
+  assert.equal(grch37?.summary, "GENCODE GRCh37 primary assembly.");
+  assert.equal(grch37?.catalogDescription, "GRCh37- (EBI Gencode Base Build 37 Model; @EU EBI) (primary)");
+  assert.equal(hs38d1a?.summary, "");
+  assert.equal(hs38d1a?.catalogDescription, "hs38d1a Full Anal + 2385 hs38d1 Decoys (1K; @GitHub)");
+  assert.equal(filterGenomeRows(rows, "all", "EBI Gencode").length, 1);
+  assert.equal(filterGenomeRows(rows, "all", "Decoys").length, 1);
+});
+
+test("#2739: referenceUsage and unmatchedReferences keep build-only CRAM aliases unmatched, avoid fabricating exact usage on non-CRAM build aliases, and split unmatched rows per file", () => {
+  const catalog: Inventory["listing"]["genomes"] = [
+    { code: "hs38", file: "hs38.fa.gz", build: "hg38", status: "installed", size_bytes: 3_100_000_000 },
+    {
+      code: "GRCh38",
+      file: "Homo_sapiens.GRCh38.dna.toplevel.fa.gz",
+      build: "hg38",
+      status: "missing",
+      size_bytes: 0,
+    },
+    { code: "hs37d5", file: "hs37d5.fa.gz", build: "hg19", status: "installed", size_bytes: 900_000_000 },
+    { code: "T2Tv20", file: "chm13v2.0_maskedY.fa.gz", build: "t2t", status: "missing", size_bytes: 0 },
+    { code: "T2Tv20u", file: "chm13v2.0.fa.gz", build: "t2t", status: "installed", size_bytes: 3_050_000_000 },
+  ];
+  const local = new Map([
+    [
+      "hs38.fa.gz",
+      {
+        name: "hs38.fa.gz",
+        faiIndex: true,
+        gziIndex: true,
+        bwaIndex: false,
+        bwaMem2Index: false,
+        bwaMem3Index: false,
+      },
+    ],
+    [
+      "hs37d5.fa.gz",
+      {
+        name: "hs37d5.fa.gz",
+        faiIndex: true,
+        gziIndex: true,
+        bwaIndex: false,
+        bwaMem2Index: false,
+        bwaMem3Index: false,
+      },
+    ],
+    [
+      "chm13v2.0.fa.gz",
+      {
+        name: "chm13v2.0.fa.gz",
+        faiIndex: true,
+        gziIndex: true,
+        bwaIndex: false,
+        bwaMem2Index: false,
+        bwaMem3Index: false,
+      },
+    ],
+  ]);
+  const people = [
+    {
+      id: "alex",
+      name: "Alex",
+      files: [
+        {
+          id: "f-stem",
+          name: "stem.bam",
+          tag: "BAM",
+          build: "GRCh38",
+          ref: "/refs/hs38.fa",
+          size_gb: 1,
+          status: "ready" as const,
+        },
+        {
+          id: "f-alias",
+          name: "alias.bam",
+          tag: "BAM",
+          build: "GRCh38",
+          ref: "GRCh38",
+          size_gb: 1,
+          status: "ready" as const,
+        },
+        {
+          id: "f-t2t-cram",
+          name: "t2t.cram",
+          tag: "CRAM",
+          build: "T2T",
+          ref: "T2T-CHM13v2.0",
+          size_gb: 1,
+          status: "ready" as const,
+        },
+        {
+          id: "f-chm13-bare-cram",
+          name: "chm13-bare.cram",
+          tag: "CRAM",
+          build: "T2T",
+          ref: "CHM13v2.0",
+          size_gb: 1,
+          status: "ready" as const,
+        },
+        {
+          id: "f-chm13-explicit-cram",
+          name: "chm13-explicit.cram",
+          tag: "CRAM",
+          build: "T2T",
+          ref: "chm13v2.0.fa.gz",
+          size_gb: 1,
+          status: "ready" as const,
+        },
+        {
+          id: "f-gvcf-covered",
+          name: "covered.g.vcf.gz",
+          tag: "gVCF",
+          build: "hg38",
+          size_gb: 1,
+          status: "ready" as const,
+        },
+        {
+          id: "f-cram-unmatched",
+          name: "unmatched.cram",
+          tag: "CRAM",
+          build: "hg38",
+          size_gb: 1,
+          status: "ready" as const,
+        },
+        {
+          id: "f-custom-bam",
+          name: "custom.bam",
+          tag: "BAM",
+          build: "hg38",
+          ref: "my_custom_model_v9",
+          size_gb: 1,
+          status: "ready" as const,
+        },
+        {
+          id: "f-custom-cram",
+          name: "custom.cram",
+          tag: "CRAM",
+          build: "hg38",
+          ref: "my_custom_model_v9",
+          size_gb: 1,
+          status: "ready" as const,
+        },
+      ],
+    },
+  ];
+
+  const needed = referenceUsage(people, [], catalog, local);
+  const matchedIds = new Set(needed.flatMap(({ uses }) => uses.map(({ file }) => file.id)));
+  assert.ok(matchedIds.has("f-stem"), "FASTA path/stem should match hs38.fa.gz");
+  assert.ok(matchedIds.has("f-chm13-explicit-cram"), "Explicit FASTA filename chm13v2.0.fa.gz should match T2Tv20u");
+  assert.equal(
+    matchedIds.has("f-alias"),
+    false,
+    "Bare GRCh38 BAM alias must not collide with Ensembl catalog code GRCh38 or fabricate Needed-by"
+  );
+  assert.equal(
+    matchedIds.has("f-t2t-cram"),
+    false,
+    "Build-only CRAM alias T2T-CHM13v2.0 must never resolve across masked vs unmasked Y PAR T2T models"
+  );
+  assert.equal(
+    matchedIds.has("f-chm13-bare-cram"),
+    false,
+    "Bare CHM13v2.0 CRAM alias must never match chm13v2.0.fa.gz by stem"
+  );
+
+  const unmatched = unmatchedReferences(people, [], needed, catalog, local);
+  const unmatchedIds = new Set(unmatched.flatMap(({ uses }) => uses.map(({ file }) => file.id)));
+  assert.equal(
+    unmatchedIds.has("f-alias"),
+    false,
+    "Non-CRAM build alias with an installed GRCh38 genome is exempted from unmatched"
+  );
+  assert.equal(
+    unmatchedIds.has("f-gvcf-covered"),
+    false,
+    "Non-CRAM with installed canonical build should not be flagged"
+  );
+  assert.ok(unmatchedIds.has("f-t2t-cram"), "CRAM with ambiguous T2T-CHM13v2.0 alias must stay unmatched");
+  assert.ok(unmatchedIds.has("f-chm13-bare-cram"), "CRAM with bare CHM13v2.0 alias must stay unmatched");
+  assert.ok(unmatchedIds.has("f-cram-unmatched"), "CRAM without exact ref must stay unmatched");
+  assert.ok(unmatchedIds.has("f-custom-bam"), "BAM with unrecognized custom ref must stay unmatched");
+  assert.ok(unmatchedIds.has("f-custom-cram"), "CRAM with unrecognized custom ref must stay unmatched");
+  assert.ok(
+    unmatched.every((entry) => entry.uses.length === 1),
+    "Unmatched entries stay split per file so BAM and CRAM never collide on one action target"
+  );
+  assert.deepEqual(unmatched[0]?.personRef, { id: "alex", name: "Alex" });
+
+  // When NO genome for GRCh38 is installed, a build-alias BAM stays unmatched rather than inventing a Needed-by row.
+  const missingOnlyCatalog: Inventory["listing"]["genomes"] = [
+    { code: "hs38", file: "hs38.fa.gz", build: "hg38", status: "missing", size_bytes: 0 },
+  ];
+  const noInstalledNeeded = referenceUsage(people, [], missingOnlyCatalog, new Map());
+  assert.equal(
+    noInstalledNeeded.some(({ uses }) => uses.some(({ file }) => file.id === "f-alias")),
+    false
+  );
+  const noInstalledUnmatched = unmatchedReferences(people, [], noInstalledNeeded, missingOnlyCatalog, new Map());
+  assert.ok(
+    noInstalledUnmatched.some(({ uses }) => uses.some(({ file }) => file.id === "f-alias")),
+    "Non-CRAM build alias stays unmatched when no compatible build genome is installed"
+  );
+});
+
+test("#2739: installed older T2T draft (T2Tv11) never satisfies an explicit T2T-CHM13v2.0 non-CRAM variant", () => {
+  const draftOnlyCatalog: Inventory["listing"]["genomes"] = [
+    {
+      code: "T2Tv11",
+      file: "chm13.draft_v1.1.fasta.gz",
+      build: "t2t",
+      description: "T2T CHM13 v1.1 (chm13 v1.1; no Y; @AWS)",
+      status: "installed",
+      size_bytes: 3_000_000_000,
+    },
+  ];
+  const draftLocal = new Map([
+    [
+      "chm13.draft_v1.1.fasta.gz",
+      {
+        name: "chm13.draft_v1.1.fasta.gz",
+        faiIndex: true,
+        gziIndex: true,
+        bwaIndex: false,
+        bwaMem2Index: false,
+        bwaMem3Index: false,
+      },
+    ],
+  ]);
+  const v2People = [
+    {
+      id: "alex",
+      name: "Alex",
+      files: [
+        {
+          id: "f-v2-vcf",
+          name: "alex-v2.vcf.gz",
+          tag: "VCF",
+          build: "T2T-CHM13v2.0",
+          size_gb: 0.5,
+          status: "ready" as const,
+        },
+        {
+          id: "f-v2-bam",
+          name: "alex-v2.bam",
+          tag: "BAM",
+          build: "t2t",
+          ref: "CHM13v2.0",
+          size_gb: 1,
+          status: "ready" as const,
+        },
+      ],
+    },
+  ];
+  const needed = referenceUsage(v2People, [], draftOnlyCatalog, draftLocal);
+  assert.equal(needed.length, 0);
+  const unmatched = unmatchedReferences(v2People, [], needed, draftOnlyCatalog, draftLocal);
+  assert.deepEqual(
+    unmatched.flatMap(({ uses }) => uses.map(({ file }) => file.id)),
+    ["f-v2-vcf", "f-v2-bam"]
+  );
+});
+
+test("#2739: filterDataRows searches collapsed note and scopeNote details", () => {
+  const inventory: Inventory = {
+    status: {
+      referenceLibrary: { path: "/fixtures/ref", exists: true },
+      referenceGenomeLibrary: { available: true },
+      genomes: [],
+      annotations: {
+        spliceai: { hg38: { installed: false }, hg19: { installed: false } },
+      },
+      managedResources: {
+        hg38: { "gene-map": "installed" },
+        hg19: { "gene-map": "missing" },
+      },
+      vepCache: { versions: [] },
+    },
+    listing: { genomes: [] },
+    removalAllowed: false,
+    downloadsAvailable: true,
+  };
+  const rows = buildDataRows(inventory, []);
+  const byNote = filterDataRows(rows, "all", "BaseSpace");
+  assert.deepEqual(
+    byNote.map((row) => row.id),
+    ["annotation-spliceai"]
+  );
+  const byScope = filterDataRows(rows, "all", "all builds shown");
+  assert.ok(byScope.some((row) => row.id === "gene-map"));
 });

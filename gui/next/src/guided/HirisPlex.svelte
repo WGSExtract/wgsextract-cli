@@ -391,28 +391,32 @@
     <Preflight check={checks} op={hirisplexOp} part="notices" allowDownloads={false} />
     <section class="guided-action sticky-actions" aria-label={message("next.guided.hirisplex.action")}>
       <div class="guided-action-copy">
-        <strong>{message("next.guided.hirisplex.localOutput")}</strong>
-        {#if availability === "checking"}
-          <small role="status">{message("next.ui.guided.guidedRun.checking-availability")}</small>
-        {:else if availability === "missing"}
-          <small role="status">{message("next.ui.guided.guidedRun.this-operation-isn-t-available-on")}</small>
-        {:else if availability === "error"}
-          <small role="alert">{message("next.ui.guided.guidedRun.couldn-t-check-whether-this-operation")}</small>
-          <button
-            class="ui-button"
-            data-size="small"
-            type="button"
-            onclick={() => {
-              check += 1;
-            }}
-          >
-            {message("next.ui.guided.guidedRun.try-again")}
-          </button>
-        {:else if !locked && !params && input}
-          <small>{message("next.ui.guided.dnaTest.check-the-source-and-settings-before")}</small>
-        {:else}
-          <Preflight check={checks} op={hirisplexOp} part="summary" compact />
-        {/if}
+        <div class="guided-action-header">
+          <strong>{message("next.guided.hirisplex.localOutput")}</strong>
+        </div>
+        <div class="guided-action-meta">
+          {#if availability === "checking"}
+            <small role="status">{message("next.ui.guided.guidedRun.checking-availability")}</small>
+          {:else if availability === "missing"}
+            <small role="status">{message("next.ui.guided.guidedRun.this-operation-isn-t-available-on")}</small>
+          {:else if availability === "error"}
+            <small role="alert">{message("next.ui.guided.guidedRun.couldn-t-check-whether-this-operation")}</small>
+            <button
+              class="ui-button"
+              data-size="small"
+              type="button"
+              onclick={() => {
+                check += 1;
+              }}
+            >
+              {message("next.ui.guided.guidedRun.try-again")}
+            </button>
+          {:else if !locked && !params && input}
+            <small>{message("next.ui.guided.dnaTest.check-the-source-and-settings-before")}</small>
+          {:else}
+            <Preflight check={checks} op={hirisplexOp} part="summary" compact />
+          {/if}
+        </div>
       </div>
       {#if jobId && saved?.id !== jobId}<a class="ui-button" data-size="small" href={jobLink(jobId)}>
           {message("next.ui.guided.guidedRun.view-job")}

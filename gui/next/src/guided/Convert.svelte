@@ -479,8 +479,10 @@
   {:else}
     <section class="guided-action sticky-actions" aria-label={message("next.ui.guided.convertRun.conversion-action")}>
       <div class="guided-action-copy">
-        <strong>{message("next.context.conversionFormat", { format: conversions[0].label })}</strong>
-        <small>{message("next.ui.guided.convert.absolute-path-to-a-bam-or")}</small>
+        <div class="guided-action-header">
+          <strong>{message("next.context.conversionFormat", { format: conversions[0].label })}</strong>
+          <small>{message("next.ui.guided.convert.absolute-path-to-a-bam-or")}</small>
+        </div>
       </div>
       <button class="ui-button" data-kind="primary" type="button" disabled>
         {message("next.data.run.bam-to-cram.action")}

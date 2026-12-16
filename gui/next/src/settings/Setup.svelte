@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { toolTaskHref } from "../tasks/routes.ts";
-  import { File } from "@lucide/svelte";
+  import { LibraryBig } from "@lucide/svelte";
   import { tick, untrack } from "svelte";
   import Logo from "../logo.svg";
   import type { DesktopSettings, Network as NetworkChoice } from "./api.ts";
@@ -14,13 +13,11 @@
     settings,
     changed,
     canAdd,
-    hasAlignment,
     recovered,
   }: {
     settings: DesktopSettings;
     changed: (patch: Partial<DesktopSettings>) => void;
     canAdd: boolean;
-    hasAlignment: boolean;
     recovered: (core: boolean) => void;
   } = $props();
   let coreSetup = $state<{ retryPlan: () => void }>();
@@ -87,21 +84,18 @@
       <h2>{t.references}</h2>
       <p>{t.reference}</p>
       <p>{t.referenceHelp}</p>
-      <a class="ui-button" data-size="small" href="/next/references/genomes">{t.reviewReferences}</a>
+      <div class="setup-step-actions">
+        <a class="ui-button" data-size="small" href="/next/references/genomes">{t.reviewReferences}</a>
+      </div>
     </li>
   </ol>
   {#if settings.network.consent !== "pending"}
     <div class="setup-next utility-actions">
-      <a
-        bind:this={continueLink}
-        class="ui-button"
-        data-kind="primary"
-        href={hasAlignment ? toolTaskHref("file-info") : "/next/"}
-      >
-        {#if hasAlignment}<File size={16} aria-hidden="true" />{t.continueAlignment}{:else}{t.library}{/if}
+      <a bind:this={continueLink} class="ui-button" data-kind="primary" href="/next/">
+        <LibraryBig size={16} aria-hidden="true" />{t.library}
       </a>
       {#if canAdd}<a class="ui-button" data-kind="quiet" href="/next/add">{t.addFirst}</a>{/if}
-      <a class="ui-button" data-kind="quiet" href="/next/settings">{t.networkSettings}</a>
+      <a class="ui-button" data-kind="quiet" href="/next/settings#network">{t.networkSettings}</a>
     </div>
   {/if}
 </div>

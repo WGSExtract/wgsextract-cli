@@ -854,7 +854,7 @@
     color: var(--c-text-2);
     line-height: 1.45;
     text-wrap: pretty;
-    max-width: 72ch;
+    max-width: none;
   }
   @container main (max-width: 560px) {
     .person-heading {

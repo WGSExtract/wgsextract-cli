@@ -307,6 +307,8 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       return route.fulfill({ json: { job: { id: action } } });
     });
     await page.goto(`${url}/next/references/genomes`, { waitUntil: "domcontentloaded" });
+    assert.equal(await page.getByText("/fixtures/genomes", { exact: true }).isVisible(), false); // locator-guard: dynamic — fixture path
+    await page.getByText("Show paths", { exact: true }).click();
     await page.getByText("/fixtures/genomes", { exact: true }).waitFor(); // locator-guard: dynamic — fixture path
     await page.getByRole("button", { name: "Verify custom.fa" }).click();
     const result = page.getByRole("link", { name: "View job result" });
@@ -536,7 +538,7 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
   );
 
   test(
-    "#1993: known references offer scoped downloads and build-only gVCFs stay visible",
+    "#1993: known references offer scoped downloads, covered build-only gVCFs stay out of unmatched, and build-only CRAMs stay visible",
     { timeout: 45_000 },
     async (t) => {
       const url = sharedUrl;
@@ -568,7 +570,11 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
               {
                 id: "a",
                 name: "Alex",
-                files: [genome("Nebula BAM", "hs38d1"), { ...genome("build-only.g.vcf.gz", undefined), kind: "gVCF" }],
+                files: [
+                  genome("Nebula BAM", "hs38d1"),
+                  { ...genome("build-only.g.vcf.gz", undefined), kind: "gVCF" },
+                  { ...genome("build-only.cram", undefined), kind: "CRAM" },
+                ],
               },
             ],
             unassigned: [],
@@ -637,10 +643,16 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       await table.getByText("first.bam · Reginald", { exact: true }).waitFor(); // locator-guard: dynamic — assembled from fixture values and UI strings
       await table.getByText("Used by Sam · single.bam", { exact: true }).waitFor();
       await table.getByText("Needed by Alex · Nebula BAM").waitFor();
-      const buildOnly = page.getByRole("listitem").filter({ hasText: "build-only.g.vcf.gz" });
+      // Non-CRAM build-only gVCF is covered by installed hs38 (GRCh38) and not falsely flagged,
+      // while build-only CRAM stays visible with actionable links and zero guessed download buttons.
+      assert.equal(await page.getByRole("listitem").filter({ hasText: "build-only.g.vcf.gz" }).count(), 0);
+      const buildOnly = page.getByRole("listitem").filter({ hasText: "build-only.cram" });
       await buildOnly.getByText("Exact reference not verified").waitFor();
       assert.match(await buildOnly.innerText(), /Alex.*GRCh38/s);
       assert.equal(await buildOnly.getByRole("button").count(), 0);
+      await buildOnly.getByRole("link", { name: "Alex" }).waitFor(); // locator-guard: dynamic — fixture person name
+      await buildOnly.getByRole("link", { name: "Identify reference" }).waitFor();
+      await buildOnly.getByRole("link", { name: "Realign" }).waitFor();
       await table.getByText("Partial download", { exact: true }).waitFor();
       await table.getByRole("button", { name: "Resume… for hs37d5" }).waitFor();
       await table.getByRole("button", { name: "Download 1 GB for hs38d1" }).waitFor(); // locator-guard: dynamic — reference action composed with fixture download size
@@ -1359,6 +1371,278 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       assert.doesNotMatch(hg19Text, /42,180 bytes/);
       assert.match(hg19Text, /Unknown/);
 
+      await assertMainFits(page);
+    }
+  );
+
+  test(
+    "#2739: References folder strip, compact genome rows, full-width footnotes, and actionable unmatched rows work on desktop, mobile, and remote",
+    { timeout: 45_000 },
+    async (t) => {
+      const url = sharedUrl;
+      const page = await openPage(t, { viewport: { width: 1920, height: 1080 } });
+      await page.addInitScript(() => {
+        globalThis.__GFC_API_TOKEN__ = "test-shell";
+      });
+      let isRemote = false;
+      await page.route("**/api/next/settings", (route) =>
+        route.fulfill({
+          json: {
+            ui: "next",
+            appVersion: "1.0.0",
+            setupRevision: 1,
+            workspace: "/fixtures/workspace",
+            bundleWorkspace: "/fixtures/app",
+            path: "/fixtures/config.toml",
+            target: "/fixtures/config.toml",
+            remote: isRemote,
+            network: { mode: "manual", consent: "approved", allowUpdateChecks: false },
+            values: {},
+          },
+        })
+      );
+      await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [] } }));
+      await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+      await page.route(/\/(?:v1|api\/next)\/library(?:\?|$)/, (route) =>
+        route.fulfill({
+          json: {
+            version: "1",
+            people: [
+              {
+                id: "p".repeat(32),
+                name: "Ada Lovelace",
+                files: [
+                  {
+                    id: "1".repeat(64),
+                    name: "ada-alias.bam",
+                    kind: "BAM",
+                    build: "GRCh38",
+                    ref: "GRCh38",
+                    size_bytes: 1_000_000,
+                    status: "ready",
+                  },
+                  {
+                    id: "2".repeat(64),
+                    name: "ada-covered.g.vcf.gz",
+                    kind: "gVCF",
+                    build: "hg38",
+                    size_bytes: 500_000,
+                    status: "ready",
+                  },
+                  {
+                    id: "3".repeat(64),
+                    name: "ada-needs-id.cram",
+                    kind: "CRAM",
+                    build: "hg38",
+                    ref: "/private/custom.fa",
+                    size_bytes: 2_000_000,
+                    status: "ready",
+                  },
+                  {
+                    id: "4".repeat(64),
+                    name: "ada-custom.bam",
+                    kind: "BAM",
+                    build: "hg38",
+                    ref: "/private/custom.fa",
+                    size_bytes: 1_500_000,
+                    status: "ready",
+                  },
+                  {
+                    id: "5".repeat(64),
+                    name: "ada-t2t.vcf.gz",
+                    kind: "VCF",
+                    build: "t2t",
+                    size_bytes: 300_000,
+                    status: "ready",
+                  },
+                ],
+              },
+            ],
+            unassigned: [],
+          },
+        })
+      );
+      await page.route("**/api/next/references", (route) =>
+        route.fulfill({
+          json: {
+            status: {
+              referenceLibrary: { path: "/fixtures/long/path/reference-data", exists: true },
+              referenceGenomeLibrary: { path: "/fixtures/long/path/reference-genomes", available: true },
+              genomes: [{ name: "hs38.fa.gz", sizeBytes: 3_100_000_000, faiIndex: true, gziIndex: true }],
+              annotations: { clinvar: { hg38: { installed: true }, hg19: { installed: false } } },
+              managedResources: { hg38: { "gene-map": "installed" }, hg19: { "gene-map": "missing" } },
+              bootstrap: { installed: true, installedVersion: "2.0", availableVersion: "2.0", updateAvailable: false },
+              vepCache: { versions: [] },
+            },
+            listing: {
+              genomes: [
+                { code: "hs38", file: "hs38.fa.gz", build: "hg38", status: "installed", size_bytes: 3_100_000_000 },
+                {
+                  code: "GRCh37-",
+                  file: "GRCh37.primary_assembly.genome.fa.gz",
+                  build: "hg19",
+                  tag: "EBI37h",
+                  source: "GitHub",
+                  sn_count: 84,
+                  y_par_masked: true,
+                  description: "GRCh37- (EBI Gencode Base Build 37 Model; @EU EBI) (primary)",
+                  status: "missing",
+                  size_bytes: 0,
+                  remote_bytes: 890_000_000,
+                },
+              ],
+            },
+            removalAllowed: false,
+            resourceRemovalAllowed: false,
+            downloadsAvailable: true,
+            ...(isRemote
+              ? {
+                  folders: {
+                    state: "setup",
+                    canCreate: true,
+                    missing: ["/private/refs"],
+                  },
+                }
+              : {}),
+          },
+        })
+      );
+
+      // 1. Reference genomes at 1920px: clean folder strip, compact rows, full-width footnotes, actionable unmatched row.
+      await page.goto(`${url}/next/references/genomes`, { waitUntil: "domcontentloaded" });
+      const genomesTable = page.getByRole("table", { name: "Reference genomes" });
+      await genomesTable.waitFor();
+
+      const settingsLink = page
+        .locator(".folder-strip")
+        .getByRole("link", { name: "Change library folders in Settings" });
+      await settingsLink.waitFor();
+      assert.equal(await settingsLink.getAttribute("href"), "/next/settings");
+      assert.equal(await page.getByText("/fixtures/long/path/reference-genomes").isVisible(), false); // locator-guard: dynamic — fixture folder path
+      await page.locator(".folder-strip").getByText("Show paths", { exact: true }).click();
+      await page.getByText("/fixtures/long/path/reference-genomes", { exact: true }).waitFor(); // locator-guard: dynamic — fixture folder path
+
+      // Compact row title cell: raw catalog description hidden at rest, revealed inside Details.
+      const grch37Row = genomesTable.getByRole("row", { name: /GRCh37 primary assembly/ });
+      assert.equal(
+        await grch37Row.getByText(/EBI Gencode Base Build 37 Model/).isVisible(),
+        false,
+        "Cryptic raw catalog description must stay inside Details at rest"
+      );
+      const grch37RowHeight = await grch37Row.evaluate((tr) => Math.round(tr.getBoundingClientRect().height));
+      assert.ok(grch37RowHeight <= 76, `Expected compact genome row height <= 76px at rest, got ${grch37RowHeight}px`);
+      await grch37Row.locator("details.row-details > summary").click();
+      await grch37Row.getByText(/EBI Gencode Base Build 37 Model/).waitFor();
+      await grch37Row.getByText("GRCh37.primary_assembly.genome.fa.gz", { exact: true }).waitFor(); // locator-guard: dynamic — fixture genome filename
+
+      // Full-width table footnotes (no narrow 76ch chop).
+      const footnoteMetrics = await page.locator(".table-footnotes").evaluate((el) => {
+        const style = globalThis.getComputedStyle(el);
+        const innerWidth =
+          el.getBoundingClientRect().width -
+          (Number.parseFloat(style.paddingLeft) || 0) -
+          (Number.parseFloat(style.paddingRight) || 0);
+        const ps = [...el.querySelectorAll("p.utility-caption")].map((p) => ({
+          width: Math.round(p.getBoundingClientRect().width),
+          maxWidth: globalThis.getComputedStyle(p).maxWidth,
+        }));
+        return { innerWidth: Math.round(innerWidth), ps };
+      });
+      assert.ok(
+        footnoteMetrics.innerWidth > 1100,
+        `Expected wide footnotes container > 1100px, got ${footnoteMetrics.innerWidth}`
+      );
+      for (const para of footnoteMetrics.ps) {
+        assert.equal(para.maxWidth, "none");
+        assert.ok(
+          Math.abs(footnoteMetrics.innerWidth - para.width) <= 20,
+          `Expected footnote paragraph (${para.width}px) to match footnotes inner width (${footnoteMetrics.innerWidth}px)`
+        );
+      }
+
+      // Actionable unmatched rows: covered BAM/gVCF excluded; CRAM, custom BAM, and uninstalled-build VCF get separate per-file rows.
+      const unmatchedPanel = page.locator(".unmatched-panel");
+      await unmatchedPanel.waitFor();
+      assert.equal(await unmatchedPanel.getByText("ada-alias.bam").count(), 0); // locator-guard: dynamic — fixture filename
+      assert.equal(await unmatchedPanel.getByText("ada-covered.g.vcf.gz").count(), 0); // locator-guard: dynamic — fixture filename
+
+      const cramRow = unmatchedPanel.getByRole("listitem").filter({ hasText: "ada-needs-id.cram" });
+      await cramRow.waitFor();
+      assert.match(await cramRow.innerText(), /CRAM files require the exact reference sequence/);
+      const cramPersonLink = cramRow.getByRole("link", { name: "Ada Lovelace" }); // locator-guard: dynamic — fixture person name
+      assert.match((await cramPersonLink.getAttribute("href")) ?? "", /^\/next\/people\//);
+      const cramIdentify = cramRow.getByRole("link", { name: "Identify reference" });
+      assert.match((await cramIdentify.getAttribute("href")) ?? "", /ada-needs-id-cram.*op=bam%2Fidentify/);
+      const cramRealign = cramRow.getByRole("link", { name: "Realign" });
+      assert.match(
+        (await cramRealign.getAttribute("href")) ?? "",
+        /^\/next\/task\/align\/.*ada-needs-id-cram.*tool=realign/
+      );
+
+      const bamRow = unmatchedPanel.getByRole("listitem").filter({ hasText: "ada-custom.bam" });
+      await bamRow.waitFor();
+      assert.match(
+        (await bamRow.getByRole("link", { name: "Identify reference" }).getAttribute("href")) ?? "",
+        /ada-custom-bam.*op=bam%2Fidentify/
+      );
+
+      const vcfRow = unmatchedPanel.getByRole("listitem").filter({ hasText: "ada-t2t.vcf.gz" });
+      await vcfRow.waitFor();
+      assert.doesNotMatch(
+        await vcfRow.innerText(),
+        /realign/i,
+        "Variant-only unmatched rows must not suggest realigning a VCF"
+      );
+      assert.equal(await vcfRow.getByRole("link", { name: "Realign" }).count(), 0);
+      assert.match(
+        (await vcfRow.getByRole("link", { name: "Inspect file" }).getAttribute("href")) ?? "",
+        /ada-t2t-vcf-gz.*op=vcf%2Finfo/
+      );
+      await assertMainFits(page);
+
+      // 2. Reference data page also hides raw paths at rest and spans full-width footnotes.
+      await page.goto(`${url}/next/references/data`, { waitUntil: "domcontentloaded" });
+      await page.getByRole("table", { name: "Reference data" }).waitFor();
+      assert.equal(await page.getByText("/fixtures/long/path/reference-data").isVisible(), false); // locator-guard: dynamic — fixture folder path
+      await page.locator(".folder-strip").getByRole("link", { name: "Change library folders in Settings" }).waitFor();
+      const dataFootnoteWidth = await page
+        .locator(".table-footnotes p.utility-caption")
+        .first()
+        .evaluate((p) => ({
+          width: Math.round(p.getBoundingClientRect().width),
+          maxWidth: globalThis.getComputedStyle(p).maxWidth,
+        }));
+      assert.equal(dataFootnoteWidth.maxWidth, "none");
+      assert.ok(dataFootnoteWidth.width > 1100);
+      await assertMainFits(page);
+
+      // 3. Mobile 390px viewport fits cleanly.
+      await page.setViewportSize({ width: 390, height: 844 });
+      await assertMainFits(page);
+
+      // 4. Remote mode hides folder strip, tool-launch links, and raw server paths from missing folders & reported references.
+      isRemote = true;
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(`${url}/next/references/genomes`, { waitUntil: "domcontentloaded" });
+      await page.getByRole("table", { name: "Reference genomes" }).waitFor();
+      assert.equal(await page.locator(".folder-strip").count(), 0, "Remote mode must not show local folder strip");
+      assert.equal(
+        await page.getByRole("button", { name: "Create reference folders" }).count(),
+        0,
+        "Remote mode must hide Create reference folders even when canCreate is true"
+      );
+      assert.equal(
+        await page.locator(".unmatched-panel").getByRole("link", { name: "Identify reference" }).count(),
+        0,
+        "Remote mode must hide write/tool launch links on unmatched rows"
+      );
+      await page.locator(".unmatched-panel").getByRole("link", { name: "Ada Lovelace" }).first().waitFor(); // locator-guard: dynamic — fixture person name
+      const remoteInnerText = await page.locator("main").innerText();
+      const remoteTextContent = (await page.locator("main").textContent()) ?? "";
+      for (const text of [remoteInnerText, remoteTextContent]) {
+        assert.doesNotMatch(text, /\/private\/refs/, "Remote mode must never leak missing folder paths");
+        assert.doesNotMatch(text, /\/private\/custom\.fa/, "Remote mode must never leak raw reported reference paths");
+      }
       await assertMainFits(page);
     }
   );

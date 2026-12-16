@@ -273,9 +273,11 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px 20px;
+  gap: 8px 16px;
+  min-inline-size: 0;
+  overflow-x: clip;
   margin-inline: calc(-1 * var(--page-outset));
-  padding: 12px var(--page-outset);
+  padding: 9px var(--page-outset);
   border-block-start: 1px solid var(--c-border);
   background: var(--c-surface);
   box-shadow: 0 -6px 20px rgb(17 26 46 / 0.07);

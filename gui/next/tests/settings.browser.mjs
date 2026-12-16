@@ -1428,4 +1428,81 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
       await assertMainFits(page);
     }
   );
+
+  test(
+    "#2739: Setup checklist gives Review reference data clean spacing, links Continue to Library even with alignments, and scrolls Network settings to #network",
+    { timeout: 45_000 },
+    async (t) => {
+      const { page, url } = await setupBrowser(
+        t,
+        { mode: "off", consent: "deferred", allowUpdateChecks: false },
+        { viewport: { width: 1280, height: 720 } }
+      );
+      await page.route("**/v1/library*", (route) =>
+        route.fulfill({
+          json: {
+            version: "1",
+            people: [
+              {
+                id: "p".repeat(32),
+                name: "Ada Lovelace",
+                files: [
+                  {
+                    id: "f".repeat(64),
+                    name: "ada.cram",
+                    kind: "CRAM",
+                    build: "GRCh38",
+                    size_bytes: 1_000_000,
+                    status: "ready",
+                  },
+                ],
+              },
+            ],
+            unassigned: [],
+          },
+        })
+      );
+      await page.goto(`${url}/next/setup`, { waitUntil: "domcontentloaded" });
+      await page.getByRole("heading", { name: "Welcome to WGS Extract" }).waitFor();
+
+      // 1. Primary CTA always reads "Continue to Library" -> /next/ even when alignments exist.
+      const continueLink = page.getByRole("link", { name: "Continue to Library" });
+      await continueLink.waitFor();
+      assert.equal(await continueLink.getAttribute("href"), "/next/");
+
+      // 2. "Review reference data" button in checklist step 3 has clean vertical breathing room below the help text.
+      const spacing = await page.evaluate(() => {
+        const step = document.querySelectorAll("ol.setup-steps > li")[2];
+        const paragraphs = step ? [...step.querySelectorAll("p")] : [];
+        const lastP = paragraphs.at(-1);
+        const button = step?.querySelector("a.ui-button");
+        return {
+          gap:
+            lastP && button ? Math.round(button.getBoundingClientRect().top - lastP.getBoundingClientRect().bottom) : 0,
+        };
+      });
+      assert.ok(
+        spacing.gap >= 8,
+        `Expected >= 8px vertical gap above Review reference data button, got ${spacing.gap}px`
+      );
+
+      // 3. "Network settings" links to /next/settings#network and scrolls the Network section into view.
+      const networkLink = page.getByRole("link", { name: "Network settings" });
+      assert.equal(await networkLink.getAttribute("href"), "/next/settings#network");
+      await networkLink.click();
+      await page.waitForURL(/\/next\/settings#network$/);
+      const networkSection = page.locator("section#network");
+      await networkSection.waitFor();
+      await page.waitForFunction(() => document.activeElement?.id === "network-title");
+      const inView = await networkSection.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        return { top: Math.round(rect.top), viewportHeight: globalThis.innerHeight };
+      });
+      assert.ok(
+        inView.top >= 0 && inView.top < inView.viewportHeight,
+        `Expected #network section scrolled into viewport: ${JSON.stringify(inView)}`
+      );
+      await assertMainFits(page);
+    }
+  );
 });

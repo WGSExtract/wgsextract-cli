@@ -468,8 +468,21 @@ export function filterDataRows(rows: readonly DataRow[], filter: DataFilter, que
     if (filter === "viewer" && !row.viewer) return false;
     const versions = row.kind === "vep" ? row.cache.versions.join(" ") : "";
     const detail = row.kind === "bootstrap" ? row.detail : "";
+    const scopeNote = row.kind === "managed" ? (row.scopeNote ?? "") : "";
     return matchesKeywordQuery(
-      [row.name, row.purpose, row.source, row.license, row.version, row.build, dataStateLabel(row), versions, detail],
+      [
+        row.name,
+        row.purpose,
+        row.source,
+        row.license,
+        row.version,
+        row.build,
+        dataStateLabel(row),
+        versions,
+        detail,
+        scopeNote,
+        row.note ?? "",
+      ],
       query
     );
   });

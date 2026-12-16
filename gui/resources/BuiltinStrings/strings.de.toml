@@ -4201,6 +4201,7 @@
 "next.references.gnomad41" = "v4.1 (GRCh38, streamt ca. 900 GB)"  # i18n-source-hash:2814b3fd
 "next.references.gnomad41Note" = "gnomAD v4.1 streamt etwa 900 GB öffentlicher Joint-VCFs in eine kompakte GRCh38-Allelfrequenztabelle und kann Stunden dauern."  # i18n-source-hash:27a8bed2
 "next.references.goodFor" = "Gut für"  # i18n-source-hash:cc14b8c8
+"next.references.identifyReference" = "Referenz erkennen"  # i18n-source-hash:639e3a65
 "next.references.impact" = "Die lokale Ressource wird aus %{folder} entfernt. Aufträge, die sie nutzen, können eine erneute Installation erfordern."  # i18n-source-hash:3c64ccfb
 "next.references.inUse" = "Diese Referenz konnte nicht entfernt werden. Prüfen Sie, ob sich die Bibliothek nicht geändert hat, keine Aufträge in der Warteschlange stehen oder laufen und dies nicht die aktive Referenz ist. Aktualisieren Sie danach."  # i18n-source-hash:6355a783
 "next.references.incomplete" = "Teilweise installiert oder heruntergeladen."  # i18n-source-hash:8502c76d
@@ -4208,6 +4209,7 @@
 "next.references.indexAction" = "Indizes erstellen"  # i18n-source-hash:1f0a8c6f
 "next.references.indexes" = "Indizes"  # i18n-source-hash:f642ee19
 "next.references.indexing" = "Indexaufbau in Arbeit"  # i18n-source-hash:66cd3e45
+"next.references.inspectFile" = "Datei prüfen"  # i18n-source-hash:57d4a65a
 "next.references.install" = "%{name} installieren …"  # i18n-source-hash:14ab738f
 "next.references.installAction" = "Installieren …"  # i18n-source-hash:752d82d2
 "next.references.installed" = "Installiert"  # i18n-source-hash:7bb4405c
@@ -4279,17 +4281,21 @@
 "next.references.or" = "oder"  # i18n-source-hash:1758356d
 "next.references.partialActive" = "Ein weiterer Referenz-Download ist in Jobs. Überprüfen Sie dort, bevor Sie wieder aufnehmen."  # i18n-source-hash:ce7375aa
 "next.references.publicExamples" = "Öffentliche Beispieldaten"  # i18n-source-hash:aacda030
+"next.references.realignAction" = "Neu ausrichten"  # i18n-source-hash:39f654b7
 "next.references.referenceNames.GRCh37-" = "GRCh37 Primärbaugruppe"  # i18n-source-hash:348dd2f4
 "next.references.referenceNames.GRCh38-" = "GRCh38 Primärbaugruppe"  # i18n-source-hash:7b95b6da
 "next.references.referenceNames.T2Tv20" = "T2T-CHM13 v2.0"  # i18n-ignore
 "next.references.referenceNames.T2Tv20u" = "T2T-CHM13 v2.0 (unmaskiertes Y)"  # i18n-source-hash:65242641
 "next.references.referenceNames.hs37-" = "human_g1k_v37"  # i18n-ignore
+"next.references.referenceUses.GRCh37-" = "GENCODE-GRCh37-Primärassemblierung."  # i18n-source-hash:c9e53fd1
+"next.references.referenceUses.GRCh38-" = "GENCODE-GRCh38-Primärassemblierung."  # i18n-source-hash:60af03e7
 "next.references.referenceUses.T2Tv20" = "Vollständige Referenz einschließlich Y, die für die Langleserausrichtung verwendet wird."  # i18n-source-hash:e4a8c3c3
 "next.references.referenceUses.T2Tv20u" = "Vollständige Referenz einschließlich Y ohne Y-PAR-Maskierung."  # i18n-source-hash:5e08a573
 "next.references.referenceUses.hg19" = "UCSC GRCh37 mit Yoruba Mitochondrien; verwendet von frühen Dante-Dateien."  # i18n-source-hash:e44c561e
 "next.references.referenceUses.hg37" = "GRCh37 mit rCRS Mitochondrien; verwendet von YSEQ."  # i18n-source-hash:b429ad4c
 "next.references.referenceUses.hg38" = "UCSC GRCh38, einschließlich Dateien von YSEQ."  # i18n-source-hash:a93e8f6c
 "next.references.referenceUses.hs37" = "Ältere 1000 Genome Ausrichtungen ohne Lockvogel."  # i18n-source-hash:51d6cf15
+"next.references.referenceUses.hs37-" = "1000-Genomes-GRCh37 ohne Decoys; von tellmeGen verwendet."  # i18n-source-hash:c7578c79
 "next.references.referenceUses.hs37d5" = "GRCh37 mit Ködern; von einigen Dante-Dateien verwendet."  # i18n-source-hash:79f5ef5b
 "next.references.referenceUses.hs38" = "GRCh38 ohne alternative Contigs; wird von einigen Nebula-Dateien verwendet."  # i18n-source-hash:5e376ec3
 "next.references.referenceUses.hs38DH" = "1000 Genome High-Coverage-Alignments und alte DNA-Workflows."  # i18n-source-hash:d9812e29
@@ -4319,6 +4325,7 @@
 "next.references.setupHelp" = "Erstellen Sie die Ordner unten und wählen Sie dann eine Referenz zum Herunterladen."  # i18n-source-hash:a181892b
 "next.references.shared" = "Gemeinsam"  # i18n-source-hash:50d0d8dd
 "next.references.showFiles" = "Dateien"  # i18n-source-hash:6ce6c512
+"next.references.showPaths" = "Pfade anzeigen"  # i18n-source-hash:6a3ad335
 "next.references.size" = "Größe"  # i18n-source-hash:b7152342
 "next.references.sizeUnknown" = "Unbekannt"  # i18n-source-hash:bc7819b3
 "next.references.species" = "Spezies"  # i18n-source-hash:83a72388
@@ -4347,7 +4354,11 @@
 "next.references.unindexed" = "Index erforderlich"  # i18n-source-hash:640d8259
 "next.references.unknownBuild" = "Bau nicht identifiziert"  # i18n-source-hash:552e396c
 "next.references.unknownTransferSize" = "Unbekannt. Es wurde keine Größenanfrage an die Quelle gesendet."  # i18n-source-hash:59b025a4
+"next.references.unmatchedCramHint" = "CRAM-Dateien benötigen die exakt bei der Ausrichtung verwendete Referenzsequenz. Erkennen Sie die Header-Signatur oder richten Sie auf ein Kataloggenom neu aus."  # i18n-source-hash:c6859f13
+"next.references.unmatchedGenericHint" = "Für diese Datei wurde kein genaues Referenzmodell gespeichert. Prüfen Sie sie oder richten Sie auf ein Kataloggenom neu aus."  # i18n-source-hash:94e31a58
+"next.references.unmatchedReportedHint" = "Diese gemeldete Referenz ist nicht im lokalen Katalog enthalten. Erkennen Sie die Referenzsignatur der Datei oder richten Sie auf ein Kataloggenom neu aus."  # i18n-source-hash:ae0f0c46
 "next.references.unmatchedTitle" = "Dateien ohne exakte Katalog-Übereinstimmung"  # i18n-source-hash:9c939163
+"next.references.unmatchedVariantHint" = "Die gemeldete Referenz dieser Variantendatei konnte keinem installierten Kataloggenom zugeordnet werden. Prüfen Sie die Datei oder installieren Sie ein passendes Referenzgenom."  # i18n-source-hash:79eb07e4
 "next.references.update" = "%{name} aktualisieren…"  # i18n-source-hash:44454227
 "next.references.updateAction" = "Aktualisieren…"  # i18n-source-hash:24997a12
 "next.references.updateAvailable" = "Update verfügbar"  # i18n-source-hash:21f1865b
@@ -4498,7 +4509,6 @@
 "next.settings.concurrency" = "Konkurrierende Analysejobs"  # i18n-source-hash:a1c1ceb5
 "next.settings.concurrencyHelp" = "Die Downloads verwenden eine separate Warteschlange. Speichern und starten Sie dann WGS Extract neu, um es anzuwenden."  # i18n-source-hash:ef494eff
 "next.settings.consent" = "Starten Sie offline oder erlauben Sie der App, GitHub Releases zu kontaktieren, um nach neuen Versionen zu suchen."  # i18n-source-hash:77ea5294
-"next.settings.continueAlignment" = "Weiter zu BAM / CRAM"  # i18n-source-hash:a4a3ee51
 "next.settings.copiedReport" = "Bericht kopiert."  # i18n-source-hash:fc55ea20
 "next.settings.copyFailed" = "Konnte nicht auf die Zwischenablage zugreifen, sondern stattdessen den Berichtstext auswählen und kopieren."  # i18n-source-hash:7a9320be
 "next.settings.copyReport" = "Kopierbericht"  # i18n-source-hash:4ed2589d

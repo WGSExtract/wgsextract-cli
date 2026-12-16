@@ -507,16 +507,16 @@
       table-layout: fixed;
     }
     thead :global(th:nth-child(1)) {
-      width: 30%;
+      width: 56%;
     }
     thead :global(th:nth-child(2)) {
-      width: 16%;
+      width: 13%;
     }
     thead :global(th:nth-child(3)) {
-      width: 22%;
+      width: 15%;
     }
     thead :global(th:nth-child(4)) {
-      width: 32%;
+      width: 16%;
     }
     .tool-version {
       white-space: nowrap;

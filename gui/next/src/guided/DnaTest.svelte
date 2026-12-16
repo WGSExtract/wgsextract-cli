@@ -519,40 +519,46 @@
     />
     <div class="guided-action sticky-actions">
       <section class="guided-action-copy" aria-label={message("next.ui.guided.dnaTest.output-preview")}>
-        <strong>{previewHeadline}</strong>
-        {#if hasOutputs}
-          <small>
-            {previewText}{options.reasons ? message("next.ui.guided.dnaTest.blank-call-table") : ""}
-          </small>
-          <small class="guided-destination">{message("next.context.exportDestination")}</small>
-        {/if}
-        {#if available === "checking"}<small role="status">
-            {message("next.ui.guided.dnaTest.checking-export-availability")}
-          </small>
-        {:else if available === "missing"}<small role="status">
-            {message("next.ui.guided.dnaTest.dna-test-export-isn-t-available")}
-          </small>
-        {:else if available === "error"}
-          <small role="alert">{message("next.ui.guided.dnaTest.couldn-t-check-whether-dna-test")}</small>
-          <button
-            class="ui-button"
-            data-size="small"
-            type="button"
-            onclick={() => {
-              checking += 1;
-            }}
-          >
-            {message("next.ui.guided.dnaTest.try-again")}
-          </button>
-        {:else if (!locked || submission?.state === "resend") && hasOutputs}
-          {#if !formatsError && (submission?.state === "resend" || params)}<Preflight
-              check={preflight}
-              op="microarray"
-              compact
-              part="summary"
-            />
-          {:else}<small>{message("next.ui.guided.dnaTest.check-the-source-and-settings-before")}</small>{/if}
-        {/if}
+        <div class="guided-action-header">
+          <strong>{previewHeadline}</strong>
+          {#if hasOutputs}
+            <small>
+              {previewText}{options.reasons ? message("next.ui.guided.dnaTest.blank-call-table") : ""}
+            </small>
+          {/if}
+        </div>
+        <div class="guided-action-meta">
+          {#if hasOutputs}
+            <small class="guided-destination">{message("next.context.exportDestination")}</small>
+          {/if}
+          {#if available === "checking"}<small role="status">
+              {message("next.ui.guided.dnaTest.checking-export-availability")}
+            </small>
+          {:else if available === "missing"}<small role="status">
+              {message("next.ui.guided.dnaTest.dna-test-export-isn-t-available")}
+            </small>
+          {:else if available === "error"}
+            <small role="alert">{message("next.ui.guided.dnaTest.couldn-t-check-whether-dna-test")}</small>
+            <button
+              class="ui-button"
+              data-size="small"
+              type="button"
+              onclick={() => {
+                checking += 1;
+              }}
+            >
+              {message("next.ui.guided.dnaTest.try-again")}
+            </button>
+          {:else if (!locked || submission?.state === "resend") && hasOutputs}
+            {#if !formatsError && (submission?.state === "resend" || params)}<Preflight
+                check={preflight}
+                op="microarray"
+                compact
+                part="summary"
+              />
+            {:else}<small>{message("next.ui.guided.dnaTest.check-the-source-and-settings-before")}</small>{/if}
+          {/if}
+        </div>
       </section>
       {#if submission?.state === "submitted"}
         <a class="ui-button" data-kind="primary" href={jobLink(submission.id)}>

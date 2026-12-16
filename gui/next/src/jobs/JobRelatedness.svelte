@@ -228,7 +228,8 @@
   }
   .intro,
   .help p {
-    max-inline-size: 76ch;
+    max-width: none;
+    max-inline-size: none;
     color: var(--c-text-2);
   }
   .review-note {
