@@ -1447,5 +1447,186 @@ func TestMigrationMarkerNotCurrentWhenPendingCohortRepairsExistForRoot(t *testin
 	}
 }
 
+func TestExtractMigrationPathsFromDocAndExcludeDirs(t *testing.T) {
+	roots, excludes := ExtractMigrationPathsFromDoc(map[string]any{
+		"dataset_library":          "/ext/mygenomes",
+		"outdir":                   "/ext/out",
+		"server_allowed_paths":     []string{"/ext/allowed1", "/ext/allowed2"},
+		"reflib":                   "/ws/refs",
+		"reference_genome_library": "/ws/refgenomes",
+		"temp_directory":           "/ws/tmp",
+	})
+	wantRoots := []string{"/ext/mygenomes", "/ext/out", "/ext/allowed1", "/ext/allowed2"}
+	if len(roots) != len(wantRoots) {
+		t.Fatalf("roots = %v, want %v", roots, wantRoots)
+	}
+	for i := range wantRoots {
+		if roots[i] != wantRoots[i] {
+			t.Fatalf("roots[%d] = %q, want %q", i, roots[i], wantRoots[i])
+		}
+	}
+	wantExcludes := []string{"/ws/refs", "/ws/refgenomes", "/ws/tmp"}
+	if len(excludes) != len(wantExcludes) {
+		t.Fatalf("excludes = %v, want %v", excludes, wantExcludes)
+	}
+	for i := range wantExcludes {
+		if excludes[i] != wantExcludes[i] {
+			t.Fatalf("excludes[%d] = %q, want %q", i, excludes[i], wantExcludes[i])
+		}
+	}
+
+	pyExec := findRepoPythonForMigrationTest(t)
+
+	root := t.TempDir()
+	ws := filepath.Join(root, "ws")
+	jobsDir := filepath.Join(ws, "server", "jobs")
+	wsRefs := filepath.Join(ws, "refs")
+	wsTmp := filepath.Join(ws, "tmp")
+	wsData := filepath.Join(ws, "data")
+	extMG := filepath.Join(root, "ext_mygenomes")
+	extOut := filepath.Join(root, "ext_out")
+	for _, d := range []string{jobsDir, wsRefs, wsTmp, wsData, extMG, extOut} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	legacyManifest := map[string]any{
+		"schema":     "wgsextract.result/1",
+		"command":    legacyCmd("info:calculate-coverage"),
+		"status":     "ok",
+		"exit_code":  0,
+		"inputs":     []any{},
+		"outputs":    []any{},
+		"metrics":    map[string]any{},
+		"warnings":   []any{},
+		"resources":  []any{},
+		"provenance": map[string]any{"version": "0.15.0"},
+	}
+	refFile := filepath.Join(wsRefs, "ref.manifest.json")
+	tmpFile := filepath.Join(wsTmp, "tmp.manifest.json")
+	wsFile := filepath.Join(wsData, "ws.manifest.json")
+	mgFile := filepath.Join(extMG, "mg.manifest.json")
+	outFile := filepath.Join(extOut, "out.manifest.json")
+	for _, p := range []string{refFile, tmpFile, wsFile, mgFile, outFile} {
+		writeJSONFixture(t, p, legacyManifest)
+	}
+	origRef, err := os.ReadFile(refFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origTmp, err := os.ReadFile(tmpFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	opts := StartupMigrationOptions{
+		JobsDir:      jobsDir,
+		WorkspaceDir: ws,
+		ExtraRoots:   []string{extMG, extOut},
+		ExcludeDirs:  []string{wsRefs, wsTmp},
+		Executable:   pyExec,
+	}
+	out1, err := EnsureStartupMigration(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("EnsureStartupMigration failed: %v", err)
+	}
+	if !out1.RanPython {
+		t.Fatalf("expected first startup migration to run Python, got %+v", out1)
+	}
+
+	// Excluded workspace subdirs MUST remain untouched.
+	gotRef, _ := os.ReadFile(refFile)
+	gotTmp, _ := os.ReadFile(tmpFile)
+	if string(gotRef) != string(origRef) {
+		t.Fatalf("excluded reference_library manifest was modified:\n%s", gotRef)
+	}
+	if string(gotTmp) != string(origTmp) {
+		t.Fatalf("excluded temp_directory manifest was modified:\n%s", gotTmp)
+	}
+
+	// Workspace data + external ExtraRoots MUST be migrated.
+	for _, p := range []string{wsFile, mgFile, outFile} {
+		raw, rerr := os.ReadFile(p)
+		if rerr != nil {
+			t.Fatalf("read %s: %v", p, rerr)
+		}
+		var doc map[string]any
+		if uerr := json.Unmarshal(raw, &doc); uerr != nil {
+			t.Fatalf("unmarshal %s: %v", p, uerr)
+		}
+		if doc["command"] != "qc coverage" {
+			t.Fatalf("%s command = %v, want 'qc coverage'", p, doc["command"])
+		}
+	}
+
+	// Second startup hits the fast path.
+	out2, err := EnsureStartupMigration(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("second EnsureStartupMigration failed: %v", err)
+	}
+	if out2.RanPython || out2.Skipped != "marker_current" {
+		t.Fatalf("expected marker_current fast path on second startup, got %+v", out2)
+	}
+}
+
+func TestEnsureStartupMigrationNestedJobsDirUnderCanonicalJobsStore(t *testing.T) {
+	pyExec := findRepoPythonForMigrationTest(t)
+
+	ws := t.TempDir()
+	canonicalJobs := filepath.Join(ws, "server", "jobs")
+	nestedProfileJobs := filepath.Join(canonicalJobs, "profile-a")
+	if err := os.MkdirAll(nestedProfileJobs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	bamPath := filepath.Join(ws, "sample.bam")
+	siblingJob := filepath.Join(canonicalJobs, "job-sibling.json")
+	profileJob := filepath.Join(nestedProfileJobs, "job-profile-a.json")
+	writeJSONFixture(t, siblingJob, legacyCoverageJobRecord(
+		"job-sibling", legacyOp("info:coverage-sample"), legacyCmd("info:coverage-sample"), bamPath, 30.0, 99.0,
+	))
+	writeJSONFixture(t, profileJob, legacyCoverageJobRecord(
+		"job-profile-a", legacyOp("info:coverage-sample"), legacyCmd("info:coverage-sample"), bamPath, 30.0, 99.0,
+	))
+	origSibling, err := os.ReadFile(siblingJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := EnsureStartupMigration(context.Background(), StartupMigrationOptions{
+		JobsDir:      nestedProfileJobs,
+		StateDir:     ws,
+		WorkspaceDir: ws,
+		Executable:   pyExec,
+	})
+	if err != nil {
+		t.Fatalf("EnsureStartupMigration failed: %v", err)
+	}
+	if !out.RanPython {
+		t.Fatalf("expected Python migration to run, got %+v", out)
+	}
+
+	gotProfileRaw, err := os.ReadFile(profileJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotProfile map[string]any
+	if err := json.Unmarshal(gotProfileRaw, &gotProfile); err != nil {
+		t.Fatal(err)
+	}
+	if gotProfile["op"] != "qc/coverage" {
+		t.Fatalf("nested profile-a job op = %v, want 'qc/coverage'", gotProfile["op"])
+	}
+
+	gotSibling, err := os.ReadFile(siblingJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotSibling) != string(origSibling) {
+		t.Fatalf("sibling job directly in <ws>/server/jobs was unexpectedly modified:\n%s", gotSibling)
+	}
+}
+
 func legacyCmd(spec string) string { return strings.ReplaceAll(spec, ":", " ") }
 func legacyOp(spec string) string  { return strings.ReplaceAll(spec, ":", "/") }

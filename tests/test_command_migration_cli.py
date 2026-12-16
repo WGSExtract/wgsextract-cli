@@ -1725,3 +1725,337 @@ def test_read_isolated_config_and_marker_reject_symlinks_and_fifos(
         elapsed = time.monotonic() - started
         assert rc == 0
         assert elapsed < 2.0, f"FIFO rejection took too long ({elapsed:.2f}s)"
+
+
+def test_guarded_top_level_extra_root_skipped_without_rewriting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#2767: Passing another daemon's custom jobs store (with top-level owner.guard)
+    as an extra_root must skip it cleanly without rewriting it unlocked."""
+    monkeypatch.setattr("wgsextract_cli.core.config.settings", {})
+
+    state_dir = tmp_path / "state"
+    own_jobs = state_dir / "server" / "jobs"
+    own_jobs.mkdir(parents=True)
+    own_job = own_jobs / "job-own.json"
+    own_job.write_text(
+        json.dumps(
+            _job_doc(
+                "job-own",
+                _legacy_op("info:coverage-sample"),
+                _legacy_cmd("info:coverage-sample"),
+            )
+        ),
+        encoding="utf-8",
+    )
+
+    other_jobs = tmp_path / "other_daemon_jobs"
+    other_jobs.mkdir()
+    (other_jobs / "owner.guard").write_text("", encoding="utf-8")
+    other_job = other_jobs / "job-other.json"
+    other_job.write_text(
+        json.dumps(
+            _job_doc(
+                "job-other",
+                _legacy_op("info:coverage-sample"),
+                _legacy_cmd("info:coverage-sample"),
+            )
+        ),
+        encoding="utf-8",
+    )
+    orig_other = other_job.read_bytes()
+
+    normal_extra = tmp_path / "normal_extra"
+    normal_extra.mkdir()
+    normal_manifest = normal_extra / "sample.manifest.json"
+    normal_manifest.write_text(
+        json.dumps(_manifest(_legacy_cmd("info:calculate-coverage"))), encoding="utf-8"
+    )
+
+    summary = ensure_migrated(
+        state_dir=state_dir,
+        jobs_dir=own_jobs,
+        extra_roots=(other_jobs, normal_extra),
+        include_ambient_roots=False,
+    )
+    assert summary is not None
+    # Active jobs store and normal extra root are migrated.
+    assert json.loads(own_job.read_text(encoding="utf-8"))["op"] == "qc/coverage"
+    assert (
+        json.loads(normal_manifest.read_text(encoding="utf-8"))["command"]
+        == "qc coverage"
+    )
+    # Other daemon's guarded store is untouched, recorded in skipped_roots, and NOT marked migrated.
+    assert other_job.read_bytes() == orig_other
+    assert str(other_jobs.resolve()) in summary.skipped_roots
+    marker_doc = json.loads((state_dir / MARKER_FILENAME).read_text(encoding="utf-8"))
+    assert str(other_jobs.resolve()) not in marker_doc["migrated_roots"]
+
+    # CLI --isolated --extra-root pointing to a guarded store also skips safely and warns.
+    cli_state = tmp_path / "cli_state"
+    cli_jobs = cli_state / "server" / "jobs"
+    cli_jobs.mkdir(parents=True)
+    rc = command_migration._cli_main(
+        [
+            "--isolated",
+            "--state-dir",
+            str(cli_state),
+            "--jobs-dir",
+            str(cli_jobs),
+            "--extra-root",
+            str(other_jobs),
+        ]
+    )
+    assert rc == 0
+    assert other_job.read_bytes() == orig_other
+    assert str(other_jobs.resolve()) in capsys.readouterr().err
+
+
+def test_pending_cohort_repairs_retained_on_write_failure_until_restored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2767: If cohort repair skips/fails for an in-scope root (e.g. read-only
+    cohort file/dir), pending_cohort_repairs must stay in the marker so the next
+    startup after permissions are restored completes the repair and clears it."""
+    monkeypatch.setattr("wgsextract_cli.core.config.settings", {})
+
+    state_dir = tmp_path / "state"
+    jobs_dir = state_dir / "server" / "jobs"
+    jobs_dir.mkdir(parents=True)
+
+    root_a = tmp_path / "root_a"
+    cohort_dir = root_a / "cohorts"
+    cohort_dir.mkdir(parents=True)
+
+    root_b = tmp_path / "root_b"
+    root_b.mkdir()
+    manifest_b = root_b / "ancestry.manifest.json"
+    manifest_b.write_text(
+        json.dumps(_manifest(_legacy_cmd("info:calculate-coverage"))), encoding="utf-8"
+    )
+    old_sha = hashlib.sha256(manifest_b.read_bytes()).hexdigest()
+
+    cohort_file = cohort_dir / "study.cohort.json"
+    cohort_file.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.cohort/1",
+                "cohort": "retry-test",
+                "participants": [
+                    {
+                        "id": "S1",
+                        "ancestry": {"path": str(manifest_b), "sha256": old_sha},
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # 1. Isolated run on A records A as migrated.
+    run1 = ensure_migrated(
+        state_dir=state_dir,
+        jobs_dir=jobs_dir,
+        extra_roots=(root_a,),
+        include_ambient_roots=False,
+    )
+    assert run1 is not None
+
+    # 2. Isolated run on B rewrites manifest_b and queues pending cohort repair for A.
+    run2 = ensure_migrated(
+        state_dir=state_dir,
+        jobs_dir=jobs_dir,
+        extra_roots=(root_b,),
+        include_ambient_roots=False,
+    )
+    assert run2 is not None
+    assert run2.rewritten == 1
+    new_sha = hashlib.sha256(manifest_b.read_bytes()).hexdigest()
+    assert new_sha != old_sha
+
+    resolved_a = str(root_a.resolve())
+    marker_after_b = json.loads(
+        (state_dir / MARKER_FILENAME).read_text(encoding="utf-8")
+    )
+    assert marker_after_b["pending_cohort_repairs"][resolved_a][old_sha] == new_sha
+
+    # 3. Make cohort read-only and return to A: repair skips and MUST retain pending entry.
+    os.chmod(cohort_file, 0o444)
+    made_dir_ro = False
+    if os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() != 0:
+        os.chmod(cohort_dir, 0o555)
+        made_dir_ro = True
+    try:
+        run3 = ensure_migrated(
+            state_dir=state_dir,
+            jobs_dir=jobs_dir,
+            extra_roots=(root_a,),
+            include_ambient_roots=False,
+        )
+        assert run3 is not None
+        assert run3.skipped >= 1
+        assert (
+            json.loads(cohort_file.read_text(encoding="utf-8"))["participants"][0][
+                "ancestry"
+            ]["sha256"]
+            == old_sha
+        )
+        marker_after_fail = json.loads(
+            (state_dir / MARKER_FILENAME).read_text(encoding="utf-8")
+        )
+        assert (
+            marker_after_fail["pending_cohort_repairs"][resolved_a][old_sha] == new_sha
+        )
+    finally:
+        if made_dir_ro:
+            os.chmod(cohort_dir, 0o755)
+        os.chmod(cohort_file, 0o644)
+
+    # 4. Once permissions are restored, next startup repairs cohort SHA and clears pending entry.
+    run4 = ensure_migrated(
+        state_dir=state_dir,
+        jobs_dir=jobs_dir,
+        extra_roots=(root_a,),
+        include_ambient_roots=False,
+    )
+    assert run4 is not None
+    assert run4.rewritten == 1
+    assert run4.skipped == 0
+    assert (
+        json.loads(cohort_file.read_text(encoding="utf-8"))["participants"][0][
+            "ancestry"
+        ]["sha256"]
+        == new_sha
+    )
+    marker_after_fix = json.loads(
+        (state_dir / MARKER_FILENAME).read_text(encoding="utf-8")
+    )
+    assert resolved_a not in marker_after_fix.get("pending_cohort_repairs", {})
+
+    # 5. Subsequent startup takes the lock-free fast path.
+    assert (
+        ensure_migrated(
+            state_dir=state_dir,
+            jobs_dir=jobs_dir,
+            extra_roots=(root_a,),
+            include_ambient_roots=False,
+        )
+        is None
+    )
+
+
+def test_cli_exclude_dir_flag_honored_in_isolated_mode(tmp_path: Path) -> None:
+    """#2767: --exclude-dir excludes inherited reference/temp dirs inside the
+    workspace while --extra-root migrates inherited external roots."""
+    ws = tmp_path / "ws"
+    jobs_dir = ws / "server" / "jobs"
+    ws_refs = ws / "refs"
+    ws_tmp = ws / "tmp"
+    ws_data = ws / "data"
+    ext_mg = tmp_path / "ext_mygenomes"
+    ext_out = tmp_path / "ext_out"
+    for d in (jobs_dir, ws_refs, ws_tmp, ws_data, ext_mg, ext_out):
+        d.mkdir(parents=True)
+
+    ref_manifest = ws_refs / "ref.manifest.json"
+    tmp_manifest = ws_tmp / "tmp.manifest.json"
+    ws_manifest = ws_data / "ok.manifest.json"
+    mg_manifest = ext_mg / "mg.manifest.json"
+    out_manifest = ext_out / "out.manifest.json"
+    payload = json.dumps(_manifest(_legacy_cmd("info:calculate-coverage")))
+    for path in (ref_manifest, tmp_manifest, ws_manifest, mg_manifest, out_manifest):
+        path.write_text(payload, encoding="utf-8")
+
+    orig_ref = ref_manifest.read_bytes()
+    orig_tmp = tmp_manifest.read_bytes()
+
+    rc = command_migration._cli_main(
+        [
+            "--isolated",
+            "--state-dir",
+            str(ws),
+            "--jobs-dir",
+            str(jobs_dir),
+            "--workspace-dir",
+            str(ws),
+            "--extra-root",
+            str(ext_mg),
+            "--extra-root",
+            str(ext_out),
+            "--exclude-dir",
+            str(ws_refs),
+            "--exclude-dir",
+            str(ws_tmp),
+        ]
+    )
+    assert rc == 0
+    assert ref_manifest.read_bytes() == orig_ref
+    assert tmp_manifest.read_bytes() == orig_tmp
+    for migrated in (ws_manifest, mg_manifest, out_manifest):
+        assert (
+            json.loads(migrated.read_text(encoding="utf-8"))["command"] == "qc coverage"
+        )
+
+
+def test_nested_custom_jobs_dir_inside_canonical_jobs_store_migrates_in_pass1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2767: --workspace-dir /ws --jobs-dir /ws/server/jobs/profile-a must migrate
+    profile-a in Pass 1 under its own owner.guard without letting the reserved
+    ancestor /ws/server/jobs exclude it, while keeping sibling jobs directly in
+    /ws/server/jobs untouched."""
+    monkeypatch.setattr("wgsextract_cli.core.config.settings", {})
+
+    ws = tmp_path / "ws"
+    canonical_jobs = ws / "server" / "jobs"
+    nested_profile_jobs = canonical_jobs / "profile-a"
+    nested_profile_jobs.mkdir(parents=True)
+
+    sibling_job = canonical_jobs / "job-sibling.json"
+    profile_job = nested_profile_jobs / "job-profile-a.json"
+    ws_manifest = ws / "sample.manifest.json"
+
+    sibling_job.write_text(
+        json.dumps(
+            _job_doc(
+                "job-sibling",
+                _legacy_op("info:coverage-sample"),
+                _legacy_cmd("info:coverage-sample"),
+            )
+        ),
+        encoding="utf-8",
+    )
+    profile_job.write_text(
+        json.dumps(
+            _job_doc(
+                "job-profile-a",
+                _legacy_op("info:coverage-sample"),
+                _legacy_cmd("info:coverage-sample"),
+            )
+        ),
+        encoding="utf-8",
+    )
+    ws_manifest.write_text(
+        json.dumps(_manifest(_legacy_cmd("info:calculate-coverage"))), encoding="utf-8"
+    )
+    orig_sibling = sibling_job.read_bytes()
+
+    # Hold owner.guard on the parent canonical /ws/server/jobs store to prove it
+    # is never touched in either Pass 1 or Pass 2.
+    with exclusive_lock(canonical_jobs / "owner", timeout=0):
+        summary = ensure_migrated(
+            state_dir=ws,
+            jobs_dir=nested_profile_jobs,
+            workspace_dir=ws,
+            include_ambient_roots=False,
+        )
+    assert summary is not None
+    migrated_profile = json.loads(profile_job.read_text(encoding="utf-8"))
+    assert migrated_profile["op"] == "qc/coverage"
+    assert migrated_profile["result"]["command"] == "qc coverage"
+    assert sibling_job.read_bytes() == orig_sibling
+    assert (
+        json.loads(ws_manifest.read_text(encoding="utf-8"))["command"] == "qc coverage"
+    )
+    marker_doc = json.loads((ws / MARKER_FILENAME).read_text(encoding="utf-8"))
+    assert str(nested_profile_jobs.resolve()) in marker_doc["migrated_roots"]

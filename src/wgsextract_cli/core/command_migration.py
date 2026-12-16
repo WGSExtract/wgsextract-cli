@@ -267,7 +267,7 @@ def migrate_paths(
     roots: Sequence[Path], *, exclude_dirs: Sequence[Path] = ()
 ) -> MigrationSummary:
     """Walk ``roots`` and atomically rewrite retired command/op names in place."""
-    summary, _, _ = _migrate_paths_with_digests(
+    summary, _, _, _ = _migrate_paths_with_digests(
         roots,
         version=MIGRATION_VERSION,
         renamed_commands=RENAMED_COMMANDS,
@@ -553,6 +553,7 @@ def _default_targets(
     *,
     library: Path | None = None,
     extra_roots: Sequence[Path] = (),
+    exclude_dirs: Sequence[Path] = (),
     state_dir: Path | None = None,
     jobs_dir: Path | None = None,
     workspace_dir: Path | None = None,
@@ -643,6 +644,8 @@ def _default_targets(
     for key in ("reference_library", "reference_genome_library", "temp_directory"):
         if value := settings.get(key):
             _append_local_root(excludes, str(value))
+    for excl in exclude_dirs:
+        _append_local_root(excludes, excl, warn_on_network=warn_network_explicit)
     return configured_roots, optional_roots, excludes, resolved_jobs_dir
 
 
@@ -1045,7 +1048,11 @@ def _merge_summaries(
             dict.fromkeys(f for item in summaries for f in item.skipped_files)
         ),
         missing_roots=missing_roots,
-        skipped_roots=skipped_roots,
+        skipped_roots=tuple(
+            dict.fromkeys(
+                (*skipped_roots, *(r for item in summaries for r in item.skipped_roots))
+            )
+        ),
     )
 
 
@@ -1088,16 +1095,34 @@ def _migrate_jobs_pass(
             jobs_dir,
         )
         return None, {}, str(jobs_resolved)
+    # Drop reserved stores that are ancestors of (or equal to) jobs_resolved so a
+    # nested custom --jobs-dir (e.g. <ws>/server/jobs/profile-a) is not excluded
+    # from its own Pass 1 migration after acquiring its own owner.guard, while
+    # sibling/child reserved stores remain excluded.
+    jobs_resolved_parts = _path_parts(jobs_resolved)
+    effective_reserved_excludes: list[Path] = []
+    for candidate in reserved_excludes:
+        resolved_candidate = _resolve_exclude_path(candidate, keep_missing=True)
+        if resolved_candidate is None:
+            continue
+        cand_parts = _path_parts(resolved_candidate)
+        if (
+            len(cand_parts) <= len(jobs_resolved_parts)
+            and jobs_resolved_parts[: len(cand_parts)] == cand_parts
+        ):
+            continue
+        effective_reserved_excludes.append(candidate)
     with _acquire_jobs_dir_lock(jobs_dir) as locked:
         if locked:
-            summary, digests, _ = _migrate_paths_with_digests(
+            summary, digests, _, _ = _migrate_paths_with_digests(
                 [jobs_dir],
                 version=MIGRATION_VERSION,
                 renamed_commands=RENAMED_COMMANDS,
                 renamed_ops=RENAMED_OPS,
                 exclude_dirs=excludes,
-                reserved_exclude_dirs=reserved_excludes,
+                reserved_exclude_dirs=effective_reserved_excludes,
                 skip_guarded_subdirs=True,
+                allow_guarded_roots=(jobs_resolved,),
                 prior_digests=prior_digests,
             )
             return summary, digests, None
@@ -1253,6 +1278,7 @@ def _run_migration_locked(
     marker: Path,
     library: Path | None,
     extra_roots: Sequence[Path],
+    exclude_dirs: Sequence[Path],
     state_dir: Path | None,
     jobs_dir: Path | None,
     workspace_dir: Path | None,
@@ -1282,6 +1308,7 @@ def _run_migration_locked(
     configured_roots, optional_roots, excludes, resolved_jobs_dir = _default_targets(
         library=library,
         extra_roots=extra_roots,
+        exclude_dirs=exclude_dirs,
         state_dir=resolved_state,
         jobs_dir=jobs_dir,
         workspace_dir=workspace_dir,
@@ -1416,8 +1443,14 @@ def _run_migration_locked(
 
     other_digests: dict[str, str] = {}
     rewritten_by_path: dict[tuple[str, ...], tuple[str, str]] = {}
+    other_skipped_cohorts: tuple[Path, ...] = ()
     if targets or (not passes and not journal_digests and not pending_in_scope):
-        other_summary, other_digests, rewritten_by_path = _migrate_paths_with_digests(
+        (
+            other_summary,
+            other_digests,
+            rewritten_by_path,
+            other_skipped_cohorts,
+        ) = _migrate_paths_with_digests(
             targets,
             version=MIGRATION_VERSION,
             renamed_commands=RENAMED_COMMANDS,
@@ -1461,20 +1494,40 @@ def _run_migration_locked(
         and not _is_excluded(Path(root_str), resolved_other_excludes)
     ]
     cohort_rescan_roots = [Path(root_str) for root_str in cohort_rescan_root_strs]
+    failed_cohort_roots: set[str] = set()
     if cohort_rescan_roots:
-        passes.append(
-            _repair_cohorts_in_roots(
-                cohort_rescan_roots,
-                version=MIGRATION_VERSION,
-                exclude_dirs=excludes,
-                reserved_exclude_dirs=other_reserved_excludes,
-                skip_guarded_subdirs=True,
-                rewritten_by_path=rewritten_by_path,
-                prior_digests=all_digests,
-            )
+        cohort_summary, failed_cohort_roots = _repair_cohorts_in_roots(
+            cohort_rescan_roots,
+            version=MIGRATION_VERSION,
+            exclude_dirs=excludes,
+            reserved_exclude_dirs=other_reserved_excludes,
+            skip_guarded_subdirs=True,
+            rewritten_by_path=rewritten_by_path,
+            prior_digests=all_digests,
         )
+        passes.append(cohort_summary)
 
-    rescanned_roots = set(cohort_rescan_root_strs)
+    for skipped_cohort in other_skipped_cohorts:
+        try:
+            resolved_skipped = skipped_cohort.resolve()
+        except OSError:
+            resolved_skipped = skipped_cohort
+        for root_str in just_scanned:
+            if _is_excluded(resolved_skipped, (Path(root_str),)) and (
+                root_str in pending_in_scope or new_digests
+            ):
+                failed_cohort_roots.add(root_str)
+
+    for root_str in sorted(failed_cohort_roots):
+        retained: dict[str, str] = {}
+        if root_str in pending_in_scope:
+            retained.update(pending_in_scope[root_str])
+        if new_digests:
+            retained.update(new_digests)
+        if retained:
+            next_pending_repairs.setdefault(root_str, {}).update(retained)
+
+    rescanned_roots = set(cohort_rescan_root_strs) - failed_cohort_roots
     if new_digests and already_migrated:
         for root_str in sorted(already_migrated):
             if root_str in just_scanned or root_str in rescanned_roots:
@@ -1527,6 +1580,7 @@ def _run_migration(
     *,
     library: Path | None,
     extra_roots: Sequence[Path],
+    exclude_dirs: Sequence[Path] = (),
     state_dir: Path | None,
     jobs_dir: Path | None = None,
     workspace_dir: Path | None = None,
@@ -1596,6 +1650,7 @@ def _run_migration(
             marker=marker,
             library=library,
             extra_roots=extra_roots,
+            exclude_dirs=exclude_dirs,
             state_dir=state_dir,
             jobs_dir=jobs_dir,
             workspace_dir=workspace_dir,
@@ -1607,6 +1662,7 @@ def _run_migration(
 def ensure_migrated(
     *,
     extra_roots: Sequence[Path] = (),
+    exclude_dirs: Sequence[Path] = (),
     state_dir: Path | None = None,
     jobs_dir: Path | None = None,
     workspace_dir: Path | None = None,
@@ -1617,6 +1673,7 @@ def ensure_migrated(
     return _run_migration(
         library=None,
         extra_roots=extra_roots,
+        exclude_dirs=exclude_dirs,
         state_dir=state_dir,
         jobs_dir=jobs_dir,
         workspace_dir=workspace_dir,
@@ -1630,6 +1687,7 @@ def migrate_workspace(
     extra_paths: Sequence[Path] = (),
     *,
     library: Path | None = None,
+    exclude_dirs: Sequence[Path] = (),
     state_dir: Path | None = None,
     jobs_dir: Path | None = None,
     workspace_dir: Path | None = None,
@@ -1640,6 +1698,7 @@ def migrate_workspace(
     summary = _run_migration(
         library=library,
         extra_roots=extra_paths,
+        exclude_dirs=exclude_dirs,
         state_dir=state_dir,
         jobs_dir=jobs_dir,
         workspace_dir=workspace_dir,
@@ -1687,6 +1746,14 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         type=Path,
         default=[],
         help="Additional root directory to scan and migrate (repeatable).",
+    )
+    parser.add_argument(
+        "--exclude-dir",
+        action="append",
+        dest="exclude_dirs",
+        type=Path,
+        default=[],
+        help="Additional directory to exclude from scanning and migration (repeatable).",
     )
     parser.add_argument(
         "--isolated",
@@ -1759,6 +1826,7 @@ def _cli_main(argv: Sequence[str] | None = None) -> int:
         with config_ctx:
             summary = ensure_migrated(
                 extra_roots=tuple(args.extra_roots),
+                exclude_dirs=tuple(args.exclude_dirs),
                 state_dir=effective_state_dir,
                 jobs_dir=args.jobs_dir,
                 workspace_dir=args.workspace_dir,

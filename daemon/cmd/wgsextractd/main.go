@@ -516,24 +516,21 @@ func runServe(args []string) error {
 			// Use nativeAllowed (not jobAllowed) so reference libraries from
 			// ConfiguredDataRootsFromConfig are not passed as migration targets.
 			if !*cliOnly {
-				migrationExtraRoots := make([]string, 0, len(nativeAllowed)+2)
-				migrationExtraRoots = append(migrationExtraRoots, nativeAllowed...)
-				if *myGenomesDirFlag != "" {
-					migrationExtraRoots = append(migrationExtraRoots, *myGenomesDirFlag)
-				}
-				if defaultOutdir != "" {
-					migrationExtraRoots = append(migrationExtraRoots, defaultOutdir)
-				}
-				migOut, migErr := jobs.EnsureStartupMigration(serveCtx, jobs.StartupMigrationOptions{
-					JobsDir:       resolvedJobsDir,
-					WorkspaceDir:  *workspaceDir,
-					AppSupportDir: *appSupportDir,
-					ConfigPath:    effectiveCfgPath,
-					ExtraRoots:    migrationExtraRoots,
-					ReadOnly:      *mcpEnabled && !*mcpAllowJobs,
-					Executable:    pyExec,
-					ResolvePython: resolvePy,
-				})
+				migOpts := buildStartupMigrationOptions(
+					resolvedJobsDir,
+					*workspaceDir,
+					*appSupportDir,
+					explicitConfig,
+					effectiveCfgPath,
+					effectiveDoc,
+					nativeAllowed,
+					*myGenomesDirFlag,
+					defaultOutdir,
+					*mcpEnabled && !*mcpAllowJobs,
+					pyExec,
+					resolvePy,
+				)
+				migOut, migErr := jobs.EnsureStartupMigration(serveCtx, migOpts)
 				if serveCtx.Err() != nil {
 					return nil
 				}
@@ -731,6 +728,49 @@ func resolveStartupWorkspaceDir(explicitConfig bool, workspaceFlag, appSupportDi
 		wsDir = server.DefaultUsersWorkspaceDir(appSupportDir)
 	}
 	return wsDir
+}
+
+func buildStartupMigrationOptions(
+	resolvedJobsDir, workspaceDir, appSupportDir string,
+	explicitConfig bool,
+	effectiveCfgPath string,
+	effectiveDoc map[string]any,
+	nativeAllowed []string,
+	myGenomesDir, defaultOutdir string,
+	readOnly bool,
+	pyExec string,
+	resolvePy func() (string, []string),
+) jobs.StartupMigrationOptions {
+	migrationExtraRoots := make([]string, 0, len(nativeAllowed)+2)
+	migrationExtraRoots = append(migrationExtraRoots, nativeAllowed...)
+	if myGenomesDir != "" {
+		migrationExtraRoots = append(migrationExtraRoots, myGenomesDir)
+	}
+	if defaultOutdir != "" {
+		migrationExtraRoots = append(migrationExtraRoots, defaultOutdir)
+	}
+	var migrationExcludeDirs []string
+	if !explicitConfig {
+		// In default merged config discovery, forward the merged effective roots and
+		// exclusions so settings inherited from lower config layers (e.g. legacy
+		// reference_library/temp_directory or external mygenomes_library/outdir)
+		// are honored by startup migration. Explicit --config-file remains strictly
+		// isolated to that single file via ConfigPath.
+		docRoots, docExcludes := jobs.ExtractMigrationPathsFromDoc(effectiveDoc)
+		migrationExtraRoots = append(migrationExtraRoots, docRoots...)
+		migrationExcludeDirs = append(migrationExcludeDirs, docExcludes...)
+	}
+	return jobs.StartupMigrationOptions{
+		JobsDir:       resolvedJobsDir,
+		WorkspaceDir:  workspaceDir,
+		AppSupportDir: appSupportDir,
+		ConfigPath:    effectiveCfgPath,
+		ExtraRoots:    migrationExtraRoots,
+		ExcludeDirs:   migrationExcludeDirs,
+		ReadOnly:      readOnly,
+		Executable:    pyExec,
+		ResolvePython: resolvePy,
+	}
 }
 
 func stringFromConfigDoc(doc map[string]any, key string) string {

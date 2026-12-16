@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -17,6 +18,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/mcp"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/server"
 )
 
 func TestRunServePortFileHandshakeAndShutdown(t *testing.T) {
@@ -1244,6 +1246,269 @@ exit 1
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for runServe exit")
 	}
+}
+
+func findRepoPythonForMainTest(t *testing.T) string {
+	t.Helper()
+	var candidates []string
+	if envPy := strings.TrimSpace(os.Getenv("WGSE_PYTHON")); envPy != "" {
+		candidates = append(candidates, envPy)
+	}
+	candidates = append(candidates,
+		filepath.Join("..", "..", "..", ".pixi", "envs", "dev", "bin", "python"),
+		filepath.Join("..", "..", "..", ".pixi", "envs", "default", "bin", "python"),
+		filepath.Join("..", "..", "..", ".pixi", "envs", "dev", "python.exe"),
+		filepath.Join("..", "..", "..", ".pixi", "envs", "default", "python.exe"),
+		"python3",
+		"python",
+	)
+	for _, cand := range candidates {
+		abs := cand
+		if strings.ContainsAny(cand, `/\`) {
+			var err error
+			abs, err = filepath.Abs(cand)
+			if err != nil {
+				continue
+			}
+			if _, err := os.Stat(abs); err != nil {
+				continue
+			}
+		}
+		cmd := exec.Command(abs, "-c", "import wgsextract_cli.core.command_migration")
+		if err := cmd.Run(); err == nil {
+			return abs
+		}
+	}
+	t.Skip("wgsextract_cli Python environment not available on PATH or .pixi")
+	return ""
+}
+
+func setupLegacyConfigPathForMainTest(t *testing.T, home string) string {
+	t.Helper()
+	t.Setenv("HOME", home)
+	switch runtime.GOOS {
+	case "darwin":
+		return filepath.Join(home, ".config", "wgsextract", "config.toml")
+	case "windows":
+		localAppData := filepath.Join(home, "AppData", "Local")
+		t.Setenv("LOCALAPPDATA", localAppData)
+		t.Setenv("WIN_PD_OVERRIDE_LOCAL_APPDATA", localAppData)
+		return filepath.Join(localAppData, "theontho", "wgsextract", "config.toml")
+	default:
+		xdg := filepath.Join(home, ".config")
+		t.Setenv("XDG_CONFIG_HOME", xdg)
+		return filepath.Join(xdg, "wgsextract", "config.toml")
+	}
+}
+
+func TestStartupMigrationMergedConfigVsExplicitConfigIsolation(t *testing.T) {
+	pyExec := findRepoPythonForMainTest(t)
+
+	writeLegacyManifest := func(t *testing.T, path string) []byte {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.MarshalIndent(map[string]any{
+			"schema":     "wgsextract.result/1",
+			"command":    legacyCmd("info:calculate-coverage"),
+			"status":     "ok",
+			"exit_code":  0,
+			"inputs":     []any{},
+			"outputs":    []any{},
+			"metrics":    map[string]any{},
+			"warnings":   []any{},
+			"resources":  []any{},
+			"provenance": map[string]any{"version": "0.15.0"},
+		}, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw = append(raw, '\n')
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+
+	readCommand := func(t *testing.T, path string) string {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		s, _ := doc["command"].(string)
+		return s
+	}
+
+	// 1. Default merged config discovery (explicitConfig == false):
+	//    Inherited reference_library & temp_directory inside workspace are excluded,
+	//    and inherited mygenomes_library & output_directory outside workspace are migrated.
+	t.Run("merged_discovery_honors_inherited_roots_and_exclusions", func(t *testing.T) {
+		home := t.TempDir()
+		ws := filepath.Join(home, "workspace")
+		jobsDir := filepath.Join(ws, "server", "jobs")
+		wsRefs := filepath.Join(ws, "inherited_refs")
+		wsTmp := filepath.Join(ws, "inherited_tmp")
+		wsData := filepath.Join(ws, "data")
+		extMG := filepath.Join(home, "ext_mygenomes")
+		extOut := filepath.Join(home, "ext_out")
+		for _, d := range []string{jobsDir, wsRefs, wsTmp, wsData, extMG, extOut} {
+			if err := os.MkdirAll(d, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		legacyCfg := setupLegacyConfigPathForMainTest(t, home)
+		if err := os.MkdirAll(filepath.Dir(legacyCfg), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		legacyTOML := fmt.Sprintf(
+			"reference_library = %q\ntemp_directory = %q\nmygenomes_library = %q\noutput_directory = %q\n",
+			wsRefs, wsTmp, extMG, extOut,
+		)
+		if err := os.WriteFile(legacyCfg, []byte(legacyTOML), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// Workspace config omits all four paths so they are inherited from legacy config.
+		if err := os.WriteFile(filepath.Join(ws, "config.toml"), []byte("use_type = \"personal\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		refManifest := filepath.Join(wsRefs, "ref.manifest.json")
+		tmpManifest := filepath.Join(wsTmp, "tmp.manifest.json")
+		wsManifest := filepath.Join(wsData, "ws.manifest.json")
+		mgManifest := filepath.Join(extMG, "mg.manifest.json")
+		outManifest := filepath.Join(extOut, "out.manifest.json")
+		origRef := writeLegacyManifest(t, refManifest)
+		origTmp := writeLegacyManifest(t, tmpManifest)
+		writeLegacyManifest(t, wsManifest)
+		writeLegacyManifest(t, mgManifest)
+		writeLegacyManifest(t, outManifest)
+
+		effectiveDoc, effectiveCfgPath, err := server.LoadEffectiveStartupConfig(server.StartupConfigOptions{
+			ExplicitConfigFile: "",
+			WorkspaceDir:       ws,
+		})
+		if err != nil {
+			t.Fatalf("LoadEffectiveStartupConfig: %v", err)
+		}
+		defaultOutdir := resolveConfiguredDefaultOutdirFromDoc(effectiveDoc)
+		opts := buildStartupMigrationOptions(
+			jobsDir, ws, "", false, effectiveCfgPath, effectiveDoc,
+			nil, "", defaultOutdir, false, pyExec, nil,
+		)
+		if len(opts.ExcludeDirs) < 2 {
+			t.Fatalf("expected inherited ExcludeDirs in merged discovery mode, got %v", opts.ExcludeDirs)
+		}
+
+		out, err := jobs.EnsureStartupMigration(context.Background(), opts)
+		if err != nil {
+			t.Fatalf("EnsureStartupMigration: %v", err)
+		}
+		if !out.RanPython {
+			t.Fatalf("expected migration to run Python, got %+v", out)
+		}
+
+		if gotRef, _ := os.ReadFile(refManifest); string(gotRef) != string(origRef) {
+			t.Fatalf("inherited reference_library inside workspace was modified:\n%s", gotRef)
+		}
+		if gotTmp, _ := os.ReadFile(tmpManifest); string(gotTmp) != string(origTmp) {
+			t.Fatalf("inherited temp_directory inside workspace was modified:\n%s", gotTmp)
+		}
+		for _, p := range []string{wsManifest, mgManifest, outManifest} {
+			if got := readCommand(t, p); got != "qc coverage" {
+				t.Fatalf("%s command = %q, want 'qc coverage'", p, got)
+			}
+		}
+	})
+
+	// 2. Explicit --config-file (explicitConfig == true):
+	//    Remains strictly isolated to that single file; legacy config paths are ignored.
+	t.Run("explicit_config_file_remains_strictly_isolated", func(t *testing.T) {
+		home := t.TempDir()
+		ws := filepath.Join(home, "workspace")
+		jobsDir := filepath.Join(ws, "server", "jobs")
+		wsRefs := filepath.Join(ws, "legacy_refs_inside_ws")
+		extMG := filepath.Join(home, "legacy_ext_mygenomes")
+		extOut := filepath.Join(home, "legacy_ext_out")
+		explicitOut := filepath.Join(home, "explicit_out")
+		for _, d := range []string{jobsDir, wsRefs, extMG, extOut, explicitOut} {
+			if err := os.MkdirAll(d, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		legacyCfg := setupLegacyConfigPathForMainTest(t, home)
+		if err := os.MkdirAll(filepath.Dir(legacyCfg), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		legacyTOML := fmt.Sprintf(
+			"reference_library = %q\nmygenomes_library = %q\noutput_directory = %q\n",
+			wsRefs, extMG, extOut,
+		)
+		if err := os.WriteFile(legacyCfg, []byte(legacyTOML), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		explicitCfg := filepath.Join(home, "isolated-config.toml")
+		explicitTOML := fmt.Sprintf("output_directory = %q\n", explicitOut)
+		if err := os.WriteFile(explicitCfg, []byte(explicitTOML), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		legacyMGManifest := filepath.Join(extMG, "mg.manifest.json")
+		legacyOutManifest := filepath.Join(extOut, "out.manifest.json")
+		wsRefManifest := filepath.Join(wsRefs, "in_ws.manifest.json")
+		explicitOutManifest := filepath.Join(explicitOut, "explicit.manifest.json")
+		origLegacyMG := writeLegacyManifest(t, legacyMGManifest)
+		origLegacyOut := writeLegacyManifest(t, legacyOutManifest)
+		writeLegacyManifest(t, wsRefManifest)
+		writeLegacyManifest(t, explicitOutManifest)
+
+		effectiveDoc, effectiveCfgPath, err := server.LoadEffectiveStartupConfig(server.StartupConfigOptions{
+			ExplicitConfigFile: explicitCfg,
+			WorkspaceDir:       ws,
+		})
+		if err != nil {
+			t.Fatalf("LoadEffectiveStartupConfig: %v", err)
+		}
+		defaultOutdir := resolveConfiguredDefaultOutdirFromDoc(effectiveDoc)
+		opts := buildStartupMigrationOptions(
+			jobsDir, ws, "", true, effectiveCfgPath, effectiveDoc,
+			nil, "", defaultOutdir, false, pyExec, nil,
+		)
+		if len(opts.ExcludeDirs) != 0 {
+			t.Fatalf("expected empty ExcludeDirs in explicit --config-file mode, got %v", opts.ExcludeDirs)
+		}
+
+		out, err := jobs.EnsureStartupMigration(context.Background(), opts)
+		if err != nil {
+			t.Fatalf("EnsureStartupMigration: %v", err)
+		}
+		if !out.RanPython {
+			t.Fatalf("expected migration to run Python, got %+v", out)
+		}
+
+		// Legacy external roots MUST remain untouched.
+		if got, _ := os.ReadFile(legacyMGManifest); string(got) != string(origLegacyMG) {
+			t.Fatalf("legacy mygenomes_library leaked into explicit --config-file run:\n%s", got)
+		}
+		if got, _ := os.ReadFile(legacyOutManifest); string(got) != string(origLegacyOut) {
+			t.Fatalf("legacy output_directory leaked into explicit --config-file run:\n%s", got)
+		}
+		// Explicit config's output_directory and workspace file (not excluded by explicitCfg) ARE migrated.
+		if got := readCommand(t, explicitOutManifest); got != "qc coverage" {
+			t.Fatalf("explicit output_directory manifest command = %q, want 'qc coverage'", got)
+		}
+		if got := readCommand(t, wsRefManifest); got != "qc coverage" {
+			t.Fatalf("workspace manifest (not excluded by explicitCfg) command = %q, want 'qc coverage'", got)
+		}
+	})
 }
 
 func legacyCmd(spec string) string { return strings.ReplaceAll(spec, ":", " ") }

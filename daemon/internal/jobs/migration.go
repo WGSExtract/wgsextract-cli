@@ -85,6 +85,9 @@ type StartupMigrationOptions struct {
 	ConfigPath string
 	// ExtraRoots lists additional local roots (allowed roots, mygenomes, outdir) to check/migrate.
 	ExtraRoots []string
+	// ExcludeDirs lists additional local directories to exclude from migration
+	// (e.g. inherited reference_library / temp_directory from merged startup config).
+	ExcludeDirs []string
 	// ReadOnly skips migration completely without touching the filesystem (e.g. read-only MCP).
 	ReadOnly bool
 	// Executable is the explicit Python interpreter path (optional; falls back to ResolvePython / python3).
@@ -196,7 +199,10 @@ func EnsureStartupMigration(ctx context.Context, opts StartupMigrationOptions) (
 	if err != nil {
 		return out, fmt.Errorf("startup command migration discovery %w", err)
 	}
-	excludedRoots, err := resolveExcludedPaths(runCtx, rawConfigExcludes)
+	combinedExcludes := make([]string, 0, len(rawConfigExcludes)+len(opts.ExcludeDirs))
+	combinedExcludes = append(combinedExcludes, rawConfigExcludes...)
+	combinedExcludes = append(combinedExcludes, opts.ExcludeDirs...)
+	excludedRoots, err := resolveExcludedPaths(runCtx, combinedExcludes)
 	if err != nil {
 		return out, fmt.Errorf("startup command migration discovery %w", err)
 	}
@@ -317,6 +323,9 @@ func EnsureStartupMigration(ctx context.Context, opts StartupMigrationOptions) (
 	}
 	for _, root := range extraRoots {
 		args = append(args, "--extra-root", root)
+	}
+	for _, excl := range collectLocalExcludeFlags(opts.ExcludeDirs) {
+		args = append(args, "--exclude-dir", excl)
 	}
 
 	out.RanPython = true
@@ -850,30 +859,12 @@ func dirHasAnyEntry(ctx context.Context, dir string) (bool, error) {
 	return len(names) > 0, nil
 }
 
-// readMigrationConfig extracts target roots and excluded directories from config.toml,
-// supporting all Python CONFIG_ALIASES from src/wgsextract_cli/core/config.py.
-// Symlinks and non-regular files (such as FIFOs, sockets, or devices) are rejected before open.
-// usable reports whether configPath was read as a regular file and may be forwarded via --config.
-func readMigrationConfig(ctx context.Context, configPath string) (roots []string, excludes []string, usable bool, err error) {
-	if err := ctx.Err(); err != nil {
-		return nil, nil, false, err
-	}
-	if configPath == "" {
-		return nil, nil, false, nil
-	}
-	raw, err := readRegularFileBounded(ctx, configPath, false, maxMigrationConfigBytes)
-	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, nil, false, ctxErr
-		}
-		return nil, nil, false, nil
-	}
-	var doc map[string]any
-	if err := toml.Unmarshal(raw, &doc); err != nil {
-		return nil, nil, false, nil
-	}
-	if doc == nil {
-		return nil, nil, true, nil
+// ExtractMigrationPathsFromDoc extracts migration target roots and excluded
+// directories from a parsed config document, supporting all Python CONFIG_ALIASES
+// from src/wgsextract_cli/core/config.py.
+func ExtractMigrationPathsFromDoc(doc map[string]any) (roots []string, excludes []string) {
+	if len(doc) == 0 {
+		return nil, nil
 	}
 
 	resolveAliasKey := func(canonical string, aliases ...string) string {
@@ -904,12 +895,18 @@ func readMigrationConfig(ctx context.Context, configPath string) (roots []string
 		switch typed := val.(type) {
 		case string:
 			if strings.TrimSpace(typed) != "" {
-				roots = append(roots, typed)
+				roots = append(roots, strings.TrimSpace(typed))
 			}
 		case []any:
 			for _, item := range typed {
 				if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
-					roots = append(roots, s)
+					roots = append(roots, strings.TrimSpace(s))
+				}
+			}
+		case []string:
+			for _, s := range typed {
+				if strings.TrimSpace(s) != "" {
+					roots = append(roots, strings.TrimSpace(s))
 				}
 			}
 		}
@@ -924,7 +921,55 @@ func readMigrationConfig(ctx context.Context, configPath string) (roots []string
 	if v := resolveAliasKey("temp_directory"); v != "" {
 		excludes = append(excludes, v)
 	}
+	return roots, excludes
+}
+
+// readMigrationConfig extracts target roots and excluded directories from config.toml,
+// supporting all Python CONFIG_ALIASES from src/wgsextract_cli/core/config.py.
+// Symlinks and non-regular files (such as FIFOs, sockets, or devices) are rejected before open.
+// usable reports whether configPath was read as a regular file and may be forwarded via --config.
+func readMigrationConfig(ctx context.Context, configPath string) (roots []string, excludes []string, usable bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, false, err
+	}
+	if configPath == "" {
+		return nil, nil, false, nil
+	}
+	raw, err := readRegularFileBounded(ctx, configPath, false, maxMigrationConfigBytes)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, nil, false, ctxErr
+		}
+		return nil, nil, false, nil
+	}
+	var doc map[string]any
+	if err := toml.Unmarshal(raw, &doc); err != nil {
+		return nil, nil, false, nil
+	}
+	if doc == nil {
+		return nil, nil, true, nil
+	}
+	roots, excludes = ExtractMigrationPathsFromDoc(doc)
 	return roots, excludes, true, nil
+}
+
+func collectLocalExcludeFlags(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		trimmed := strings.TrimSpace(item)
+		if trimmed == "" || isNetworkRootPath(trimmed) {
+			continue
+		}
+		expanded := expandUserPath(trimmed)
+		if isNetworkRootPath(expanded) {
+			continue
+		}
+		out = append(out, filepath.Clean(expanded))
+	}
+	return dedupePaths(out)
 }
 
 func resolveExcludedPaths(ctx context.Context, raw []string) ([]string, error) {
