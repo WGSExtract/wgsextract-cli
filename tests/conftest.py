@@ -20,9 +20,8 @@ from tests.timeout_guard import (
     DEFAULT_TEST_TIMEOUT_SECONDS,
     cancel_active_timeouts,
     configure_stderr_fd,
-    enforce_test_timeout,
+    enforce_item_phase_timeout,
     parse_test_timeout,
-    resolve_test_timeout,
     unconfigure_stderr_fd,
 )
 from wgsextract_cli.core import config as config_module
@@ -195,34 +194,19 @@ def pytest_enter_pdb() -> None:
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_setup(item: pytest.Item) -> Iterator[None]:
-    with enforce_test_timeout(
-        resolve_test_timeout(item),
-        phase="setup",
-        nodeid=item.nodeid,
-        config=item.config,
-    ):
+    with enforce_item_phase_timeout(item, phase="setup"):
         yield
 
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_call(item: pytest.Item) -> Iterator[None]:
-    with enforce_test_timeout(
-        resolve_test_timeout(item),
-        phase="call",
-        nodeid=item.nodeid,
-        config=item.config,
-    ):
+    with enforce_item_phase_timeout(item, phase="call"):
         yield
 
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_teardown(item: pytest.Item) -> Iterator[None]:
-    with enforce_test_timeout(
-        resolve_test_timeout(item),
-        phase="teardown",
-        nodeid=item.nodeid,
-        config=item.config,
-    ):
+    with enforce_item_phase_timeout(item, phase="teardown"):
         yield
 
 

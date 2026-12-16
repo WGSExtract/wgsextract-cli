@@ -175,6 +175,8 @@ EXPLICIT_TEST_INPUTS = {
     # Loaded indirectly via Node from tests/mockup_store_checks.cjs.
     "tests/mockup_xss_fixture.html": ("tests/test_mockup_hosted_storage.py",),
     "tests/mockup_xss_fixture.js": ("tests/test_mockup_hosted_storage.py",),
+    # CI policy check enforcing --test-timeout on gui/next test scripts (#2762).
+    "gui/next/package.json": ("tests/test_ci_test_timeouts.py",),
 }
 
 # Packaged JSON Schemas are generated data. Their committed copies are read by
