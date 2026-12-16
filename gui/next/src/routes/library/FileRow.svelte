@@ -182,7 +182,7 @@
   const chipSummary = $derived(chipLatestJob ? extractMicroarrayStatsSummary(chipLatestJob) : undefined);
   const chipOptionsHref = $derived(toolTaskHref("chip-info", { person, file }));
   const chipShowProgress = $derived(
-    !chipCalcState?.job || !microarrayStats?.showProgressFor || microarrayStats.showProgressFor(file, chipCalcState.job)
+    !microarrayStats?.showProgressFor || microarrayStats.showProgressFor(file, chipCalcState?.job)
   );
 
   function launchMicroarrayStats() {

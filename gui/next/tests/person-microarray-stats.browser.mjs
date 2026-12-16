@@ -61,6 +61,19 @@ async function visibleProgressCount(page) {
   );
 }
 
+async function visiblePercentCount(page, label) {
+  return page.evaluate((needle) => {
+    const text = document.body.innerText ?? "";
+    let count = 0;
+    let index = 0;
+    while ((index = text.indexOf(needle, index)) !== -1) {
+      count += 1;
+      index += needle.length;
+    }
+    return count;
+  }, label);
+}
+
 let sharedUrl;
 let sharedBrowser;
 
@@ -766,13 +779,11 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
 
           // Launch from the second file row: selects it in PersonMicroarrayStats and runs info/chip inline.
           await rowMhBtn.click();
-          await rowMh.getByText("Calculating… 55%", { exact: true }).waitFor();
-          assert.equal(await rowMhBtn.isDisabled(), true);
-
           const stats = page.getByRole("region", { name: "Microarray stats", exact: true });
           const select = stats.getByLabel("Microarray file", { exact: true });
-          assert.equal(await select.inputValue(), zipMhId);
           await stats.getByText("Calculating… 55%", { exact: true }).waitFor();
+          assert.equal(await select.inputValue(), zipMhId);
+          assert.equal(await rowMhBtn.isDisabled(), true);
 
           const chipStart = started.find((entry) => entry.op === "info/chip");
           assert.ok(chipStart, "Expected info/chip POST from file row");
@@ -782,11 +793,20 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
             await rowMh.getByRole("link", { name: "View job", exact: true }).getAttribute("href"),
             jobPath(chipStart.id)
           );
+          assert.equal(await rowMh.getByRole("status").count(), 0, "Non-owner row omits duplicate live status region");
+          assert.equal(await rowMh.getByText("55%").count(), 0, "Non-owner row omits duplicate percentage"); // locator-guard: dynamic — fixture progress percentage
+          assert.equal(await visiblePercentCount(page, "55%"), 1, "Only the progress owner announces live percentage");
           assert.equal(await visibleProgressCount(page), 1, "Single progress bar while both section and row track job");
 
-          // Selecting the other file in PersonMicroarrayStats transfers the single progress bar to the running row.
+          // Selecting the other file in PersonMicroarrayStats transfers ownership (progress bar + percentage) to the running row.
           await select.selectOption(zip23Id);
+          await rowMh.getByText("Calculating… 55%", { exact: true }).waitFor();
           await rowMh.locator("progress").waitFor();
+          assert.equal(
+            await visiblePercentCount(page, "55%"),
+            1,
+            "Still one live percentage after switching section file"
+          );
           assert.equal(await visibleProgressCount(page), 1, "Still one progress bar after switching section file");
 
           await assertMainFits(page);
@@ -972,7 +992,7 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
 
           // Launch from Library All files row for Toni Li.
           await btn23.click();
-          await row23.getByText("Calculating… 55%", { exact: true }).waitFor();
+          await row23.getByRole("link", { name: "View job", exact: true }).waitFor();
           const toniStart = started.find((entry) => entry.body.input === zip23Path);
           assert.ok(toniStart, "Expected info/chip POST for Library All files row");
           assert.deepEqual(toniStart.body, { input: zip23Path, detailed: true });
@@ -981,6 +1001,9 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
             await row23.getByRole("link", { name: "View job", exact: true }).getAttribute("href"),
             jobPath(toniStart.id)
           );
+          assert.equal(await row23.getByRole("status").count(), 0, "Non-owner Library row omits duplicate live status");
+          assert.equal(await row23.getByText("55%").count(), 0, "Non-owner Library row omits duplicate percentage"); // locator-guard: dynamic — fixture progress percentage
+          assert.equal(await visiblePercentCount(page, "55%"), 1, "Person header alone announces 55%");
           assert.equal(await visibleProgressCount(page), 1, "Person header and file row do not duplicate progress bar");
 
           // Cloud-evicted unassigned RAW file prompts OnlineOnlyDialog right in its file row.
@@ -997,6 +1020,7 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
           const dialog = page.getByRole("dialog");
           await dialog.waitFor();
           await dialog.getByRole("button", { name: "Download and continue", exact: true }).click();
+          await rowUnassigned.getByText("Calculating… 55%", { exact: true }).waitFor();
           await rowUnassigned.getByRole("link", { name: "View job", exact: true }).waitFor();
           const unassignedStart = started.find((entry) => entry.body.input === unassignedRawPath);
           assert.ok(unassignedStart, "Expected info/chip POST for unassigned row after online-only approval");
@@ -1037,6 +1061,154 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
           );
           await row23.getByRole("button", { name: "Recalculate", exact: true }).waitFor();
           await assertMainFits(page);
+        }
+      );
+    }
+  );
+
+  test(
+    "ann-a9b90d70: pending info/chip estimate from Library All files stays busy across navigation to Person page and submits once",
+    { timeout: 60_000 },
+    async () => {
+      let jobs = [];
+      let saved = [];
+      const started = [];
+      let releaseEstimate;
+      let estimateCount = 0;
+      const estimateEntered = new Promise((resolve) => {
+        releaseEstimate = { notifyEntered: resolve };
+      });
+      const estimateGate = new Promise((resolve) => {
+        releaseEstimate.allow = resolve;
+      });
+
+      const people = () => [
+        {
+          id: toniId,
+          name: "Toni Li",
+          sex_evidence: { value: "Female", source: "declared", declared: true, confidence: "high" },
+          files: [
+            {
+              id: zip23Id,
+              name: "23andme_v5.zip",
+              location: zip23Path,
+              kind: "RAW",
+              size_bytes: 7_500_000,
+              status: "ready",
+              build: "GRCh37",
+            },
+          ],
+        },
+      ];
+
+      await withPersonPage(
+        {
+          people,
+          getJobs: () => jobs,
+          getSaved: () => saved,
+          onEstimate: async () => {
+            estimateCount += 1;
+            releaseEstimate.notifyEntered();
+            await estimateGate;
+            return {
+              ready: true,
+              diagnostics: [],
+              steps: [],
+              output_bytes: null,
+              temp_bytes: null,
+              memory_bytes: null,
+              download_bytes: null,
+              uncertainty: [],
+            };
+          },
+          onStart: (op, body, request) => {
+            const id = request.headers()["x-wgse-job-id"] || `cross-route-chip-${started.length + 1}`;
+            started.push({ op, body, id, origin: decodeOrigin(request.headers()["x-wgse-origin"]) });
+            jobs = [
+              ...jobs,
+              {
+                id,
+                op,
+                status: "running",
+                created: "2026-12-13T10:00:00Z",
+                started: "2026-12-13T10:00:01Z",
+                inputs: { paths: [body.input] },
+                progress: { stage: "raw_info", fraction: 0.55, fraction_scope: "job" },
+              },
+            ];
+            return { status: 202, json: { id } };
+          },
+        },
+        async (page, url) => {
+          await page.clock.install();
+          await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+          await page.getByRole("heading", { level: 1, name: "Library", exact: true }).waitFor();
+          await page.getByText("All files", { exact: true }).click();
+
+          const libRow = page.locator(".file-row", { hasText: "23andme_v5.zip" });
+          const libBtn = libRow.getByRole("button", { name: "Calculate microarray stats", exact: true });
+          await libBtn.click();
+          await estimateEntered;
+          assert.equal(await libRow.getByRole("button", { name: "Starting…", exact: true }).isDisabled(), true);
+
+          // Navigate from Library -> Person page while /v1/estimate is still in flight.
+          await page.locator("main").getByRole("link", { name: "Toni Li", exact: true }).click(); // locator-guard: dynamic — fixture person name
+          await page.getByRole("heading", { level: 1, name: "Toni Li" }).waitFor(); // locator-guard: dynamic — fixture person name
+
+          const stats = page.getByRole("region", { name: "Microarray stats", exact: true });
+          const statsStartingBtn = stats.getByRole("button", { name: "Starting…", exact: true });
+          await statsStartingBtn.waitFor();
+          assert.equal(await statsStartingBtn.isDisabled(), true, "Person card stays busy during in-flight estimate");
+
+          const personRow = page.locator(".source-files .file-row", { hasText: "23andme_v5.zip" });
+          const rowStartingBtn = personRow.getByRole("button", { name: "Starting…", exact: true });
+          await rowStartingBtn.waitFor();
+          assert.equal(await rowStartingBtn.isDisabled(), true, "Person file row stays busy during in-flight estimate");
+          assert.equal(started.length, 0, "Job has not submitted yet while estimate is held open");
+
+          // Release /v1/estimate and verify only one info/chip submission occurs and reconciles on Person page.
+          releaseEstimate.allow();
+          await stats.getByText("Calculating… 55%", { exact: true }).waitFor();
+          await personRow.getByRole("link", { name: "View job", exact: true }).waitFor();
+          assert.equal(estimateCount, 1, "Only one /v1/estimate call occurred");
+          assert.equal(
+            started.filter((entry) => entry.op === "info/chip").length,
+            1,
+            "Only one info/chip job was submitted across route navigation"
+          );
+          assert.deepEqual(started[0].body, { input: zip23Path, detailed: true });
+          assert.deepEqual(started[0].origin, { surface: "library", people: ["Toni Li"] });
+          assert.equal(await visiblePercentCount(page, "55%"), 1);
+          assert.equal(await visibleProgressCount(page), 1);
+
+          // Complete job and verify shared entry cleans up and updates Person page cleanly.
+          const chipResult = myHeritageChipResult();
+          saved = [
+            {
+              source: zip23Path,
+              summary: {
+                id: started[0].id,
+                op: "info/chip",
+                status: "succeeded",
+                finished: "2026-12-13T10:00:10Z",
+              },
+              result: chipResult,
+            },
+          ];
+          jobs = jobs.map((job) => ({
+            ...job,
+            status: "succeeded",
+            finished: "2026-12-13T10:00:10Z",
+            result: chipResult,
+          }));
+          await refreshCompletedChipJob(page, url, zip23Path);
+
+          await stats.getByRole("button", { name: "Recalculate", exact: true }).waitFor();
+          await personRow.getByRole("button", { name: "Recalculate", exact: true }).waitFor();
+          assert.equal(
+            await personRow.getByRole("link", { name: "View report", exact: true }).getAttribute("href"),
+            jobPath(started[0].id)
+          );
         }
       );
     }

@@ -16,7 +16,7 @@ export interface MicroarrayStatsRowAction {
   readonly latestJob?: (file: GenomeFile) => ChipStatsJob | undefined;
   readonly onSelect?: (fileId: string) => void;
   readonly onSubmitted?: (id: string) => void;
-  readonly showProgressFor?: (file: GenomeFile, job: Job) => boolean;
+  readonly showProgressFor?: (file: GenomeFile, job?: Job) => boolean;
 }
 
 export type ChipStatsJob = {

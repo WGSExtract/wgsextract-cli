@@ -184,9 +184,10 @@
     microarrayStats
       ? {
           ...microarrayStats,
-          showProgressFor: (targetFile: GenomeFile, runningJob: Job) =>
-            !progressOwners.people.has(runningJob.id) &&
-            (!progressOwners.files.has(runningJob.id) || progressOwners.files.get(runningJob.id) === targetFile.id),
+          showProgressFor: (targetFile: GenomeFile, runningJob?: Job) =>
+            !runningJob ||
+            (!progressOwners.people.has(runningJob.id) &&
+              (!progressOwners.files.has(runningJob.id) || progressOwners.files.get(runningJob.id) === targetFile.id)),
         }
       : undefined
   );

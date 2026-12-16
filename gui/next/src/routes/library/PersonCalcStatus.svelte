@@ -63,17 +63,25 @@
 </script>
 
 {#if starting || activeId}
-  <div class="calc-status" class:compact role="status">
-    <span class="calc-status-line">
-      <span>{statusText}</span>
-      {#if activeId}
-        <a href={jobHref(activeId)}>{message("next.context.viewJob")}</a>
+  {#if showProgress}
+    <div class="calc-status" class:compact role="status">
+      <span class="calc-status-line">
+        <span>{statusText}</span>
+        {#if activeId}
+          <a href={jobHref(activeId)}>{message("next.context.viewJob")}</a>
+        {/if}
+      </span>
+      {#if running}
+        <progress aria-label={text.jobProgress} max="1" value={pct}></progress>
       {/if}
-    </span>
-    {#if running && showProgress}
-      <progress aria-label={text.jobProgress} max="1" value={pct}></progress>
-    {/if}
-  </div>
+    </div>
+  {:else if activeId}
+    <div class="calc-status" class:compact>
+      <span class="calc-status-line">
+        <a href={jobHref(activeId)}>{message("next.context.viewJob")}</a>
+      </span>
+    </div>
+  {/if}
 {:else if error}
   <div class="calc-error" class:compact>
     {#key `${op}:${String(error.params?.input ?? "")}:${error.diagnostic?.code ?? ""}`}

@@ -6,6 +6,7 @@ import { ApiError, type Estimate } from "../src/tools/api.ts";
 import {
   bestAdmixtureSource,
   bestLineageSource,
+  calcLaunchKey,
   canCalculateCoverage,
   canCalculateMicroarrayStats,
   classifyCalcPreflight,
@@ -370,5 +371,20 @@ test("empty connected refresh retains uncertain attempt ID for retry and late vi
   assert.equal(
     nextCalcJobId(lateErrored.next, () => "fresh-uuid-after-terminal-failure"),
     "fresh-uuid-after-terminal-failure"
+  );
+});
+
+test("calcLaunchKey shares per-file ops across routes by canonical path while scoping person ops by scopeKey", () => {
+  assert.equal(
+    calcLaunchKey("info/chip", "toni:file-1", "/data/toni/23andme_v5.zip"),
+    calcLaunchKey("info/chip", "unassigned:file-1", "/data/toni/23andme_v5.zip")
+  );
+  assert.equal(
+    calcLaunchKey("info/calculate-coverage", "person-a:f1", "/data/ada/sample.cram"),
+    calcLaunchKey("info/calculate-coverage", "person-b:f2", "/data/ada/sample.cram")
+  );
+  assert.notEqual(
+    calcLaunchKey("lineage/y", "person-a", "/data/ada/sample.cram"),
+    calcLaunchKey("lineage/y", "person-b", "/data/ada/sample.cram")
   );
 });
