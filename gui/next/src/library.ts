@@ -144,23 +144,17 @@ export async function readLibrary(
     signal.addEventListener("abort", () => syncPersonPhotoCache([]), { once: true });
   }
   const readId = ++latestLibraryRead;
-  const baseEndpoint: `/api/${string}` | `/v1/${string}` = remote
+  const endpoint: `/api/${string}` | `/v1/${string}` = remote
     ? "/api/next/library"
     : includeUnlisted
       ? "/v1/library?include_unlisted=1"
       : "/v1/library";
-  let libraryResponse: Response;
-  if (options?.staleOk) {
-    const staleEndpoint = (baseEndpoint.includes("?") ? `${baseEndpoint}&stale_ok=1` : `${baseEndpoint}?stale_ok=1`) as
-      `/api/${string}` | `/v1/${string}`;
-    libraryResponse = await desktopFetch(staleEndpoint, { signal });
-    if (libraryResponse.status === 400 || libraryResponse.status === 404) {
-      await libraryResponse.body?.cancel();
-      libraryResponse = await desktopFetch(baseEndpoint, { signal });
-    }
-  } else {
-    libraryResponse = await desktopFetch(baseEndpoint, { signal });
-  }
+  // Signal stale-while-revalidate via header so the canonical library URL stays
+  // unchanged and servers without stale-ok support simply ignore the header.
+  const libraryResponse = await desktopFetch(endpoint, {
+    signal,
+    ...(options?.staleOk ? { headers: { "X-WGSE-Library-Stale-OK": "1" } } : {}),
+  });
   if (libraryResponse.status === 404) {
     await libraryResponse.body?.cancel();
     return null;

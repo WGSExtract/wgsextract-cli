@@ -71,10 +71,11 @@ test(
         },
       })
     );
-    await page.route("**/v1/library*", async (route) => {
+    await page.route("**/v1/library?include_unlisted=1", async (route) => {
       const reqUrl = new URL(route.request().url());
-      libraryRequests.push(reqUrl.pathname + reqUrl.search);
-      if (reqUrl.searchParams.get("stale_ok") === "1") {
+      const staleHeader = route.request().headers()["x-wgse-library-stale-ok"] ?? null;
+      libraryRequests.push({ url: reqUrl.pathname + reqUrl.search, staleHeader });
+      if (staleHeader === "1") {
         await route.fulfill({
           status: 200,
           headers: {
@@ -124,7 +125,10 @@ test(
     await libraryTable.getByRole("link", { name: "Bob Babbage", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     await page.getByRole("status").filter({ hasText: "Refreshing..." }).waitFor({ state: "hidden" });
     assert.equal(await page.getByText("Loading library…").count(), 0);
-    assert.deepEqual(libraryRequests, ["/v1/library?include_unlisted=1&stale_ok=1", "/v1/library?include_unlisted=1"]);
+    assert.deepEqual(libraryRequests, [
+      { url: "/v1/library?include_unlisted=1", staleHeader: "1" },
+      { url: "/v1/library?include_unlisted=1", staleHeader: null },
+    ]);
   }
 );
 
@@ -230,9 +234,8 @@ test(
     );
     await page.route("**/api/next/jobs?detail=1*", (route) => route.fulfill({ json: { jobs: [] } }));
     await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
-    await page.route("**/v1/library*", async (route) => {
-      const reqUrl = new URL(route.request().url());
-      if (reqUrl.searchParams.get("stale_ok") === "1") {
+    await page.route("**/v1/library?include_unlisted=1", async (route) => {
+      if (route.request().headers()["x-wgse-library-stale-ok"] === "1") {
         await route.fulfill({
           status: 200,
           headers: {

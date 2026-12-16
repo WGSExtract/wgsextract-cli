@@ -2648,7 +2648,7 @@ test(
     await page.getByRole("button", { name: "Add file", exact: true }).click();
     await page.getByRole("link", { name: "Open Example Sample" }).click();
     await page.getByRole("heading", { name: "Example Sample" }).waitFor();
-    await page.locator("main").getByText("new.vcf", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
+    await page.getByRole("listitem").getByText("new.vcf", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
   }
 );
 
@@ -2728,10 +2728,10 @@ test(
     await page.getByRole("button", { name: "Add file", exact: true }).click();
     assert.deepEqual((await (await inventory).json()).unassigned, []);
     await page.getByRole("link", { name: "Open Bob", exact: true }).click();
-    await page.locator("main").getByText("new.vcf", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
+    await page.getByRole("listitem").getByText("new.vcf", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
     await page.reload();
     await page.getByRole("heading", { name: "Bob", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
-    await page.locator("main").getByText("new.vcf", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
+    await page.getByRole("listitem").getByText("new.vcf", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
   }
 );
 

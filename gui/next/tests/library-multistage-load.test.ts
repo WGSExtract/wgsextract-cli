@@ -35,15 +35,21 @@ function requestPath(input: string | URL | Request): string {
   return parsed.pathname + parsed.search;
 }
 
-test("#2738: readLibrary sends stale_ok=1, reports X-WGSE-Library-Stale, and skips /v1/disks on Stage 1", async () => {
-  const seen: string[] = [];
+function headerValue(init: RequestInit | undefined, name: string): string | null {
+  if (!init?.headers) return null;
+  return new Headers(init.headers).get(name);
+}
+
+test("#2738: readLibrary sends X-WGSE-Library-Stale-OK: 1 on canonical URL, reports X-WGSE-Library-Stale, and skips /v1/disks on Stage 1", async () => {
+  const seen: { url: string; staleHeader: string | null }[] = [];
   const controller = new AbortController();
 
   await withMockBrowser(
-    (input) => {
+    (input, init) => {
       const url = requestPath(input);
-      seen.push(url);
-      if (url === "/v1/library?include_unlisted=1&stale_ok=1") {
+      const staleHeader = headerValue(init, "X-WGSE-Library-Stale-OK");
+      seen.push({ url, staleHeader });
+      if (url === "/v1/library?include_unlisted=1" && staleHeader === "1") {
         return Promise.resolve(
           jsonResponse(
             {
@@ -85,7 +91,7 @@ test("#2738: readLibrary sends stale_ok=1, reports X-WGSE-Library-Stale, and ski
       assert.equal(stage1.version, "v1-stale");
       assert.equal(stage1.people.length, 1);
       assert.deepEqual(stage1.disks, []);
-      assert.deepEqual(seen, ["/v1/library?include_unlisted=1&stale_ok=1"]);
+      assert.deepEqual(seen, [{ url: "/v1/library?include_unlisted=1", staleHeader: "1" }]);
 
       const stage2 = await readLibrary(controller.signal, true, false, { staleOk: false });
       assert.ok(stage2);
@@ -94,38 +100,37 @@ test("#2738: readLibrary sends stale_ok=1, reports X-WGSE-Library-Stale, and ski
       assert.equal(stage2.people.length, 2);
       assert.equal(stage2.disks.length, 1);
       assert.deepEqual(seen, [
-        "/v1/library?include_unlisted=1&stale_ok=1",
-        "/v1/library?include_unlisted=1",
-        "/v1/disks",
+        { url: "/v1/library?include_unlisted=1", staleHeader: "1" },
+        { url: "/v1/library?include_unlisted=1", staleHeader: null },
+        { url: "/v1/disks", staleHeader: null },
       ]);
     }
   );
   controller.abort();
 });
 
-test("#2738: readLibrary falls back cleanly when stale_ok=1 is unsupported (400/404) and supports remote stale_ok=1", async () => {
-  const seen: string[] = [];
+test("#2738: readLibrary works seamlessly when a server ignores X-WGSE-Library-Stale-OK and keeps remote URL canonical", async () => {
+  const seen: { url: string; staleHeader: string | null }[] = [];
   const controller = new AbortController();
 
   await withMockBrowser(
-    (input) => {
+    (input, init) => {
       const url = requestPath(input);
-      seen.push(url);
-      if (url === "/v1/library?include_unlisted=1&stale_ok=1") {
-        return Promise.resolve(new Response(null, { status: 400 }));
-      }
+      const staleHeader = headerValue(init, "X-WGSE-Library-Stale-OK");
+      seen.push({ url, staleHeader });
       if (url === "/v1/library?include_unlisted=1") {
-        return Promise.resolve(jsonResponse({ version: "fallback", people: [], unassigned: [], unlisted: [] }));
+        return Promise.resolve(jsonResponse({ version: "fresh-only", people: [], unassigned: [], unlisted: [] }));
       }
       if (url === "/v1/disks") {
         return Promise.resolve(jsonResponse({ disks: [] }));
       }
-      if (url === "/api/next/library?stale_ok=1") {
+      if (url === "/api/next/library") {
         return Promise.resolve(
-          jsonResponse(
-            { version: "remote-stale", people: [{ id: "c".repeat(32), name: "Carol", files: [] }], unassigned: [] },
-            { headers: { "X-WGSE-Library-Stale": "1" } }
-          )
+          jsonResponse({
+            version: "remote-fresh",
+            people: [{ id: "c".repeat(32), name: "Carol", files: [] }],
+            unassigned: [],
+          })
         );
       }
       return Promise.resolve(new Response(null, { status: 404 }));
@@ -134,19 +139,18 @@ test("#2738: readLibrary falls back cleanly when stale_ok=1 is unsupported (400/
       const desktop = await readLibrary(controller.signal, true, false, { staleOk: true });
       assert.ok(desktop);
       assert.equal(desktop.stale, false);
-      assert.equal(desktop.version, "fallback");
+      assert.equal(desktop.version, "fresh-only");
 
       const remote = await readLibrary(controller.signal, false, true, { staleOk: true });
       assert.ok(remote);
-      assert.equal(remote.stale, true);
-      assert.equal(remote.version, "remote-stale");
+      assert.equal(remote.stale, false);
+      assert.equal(remote.version, "remote-fresh");
       assert.equal(remote.people[0]?.name, "Carol");
 
       assert.deepEqual(seen, [
-        "/v1/library?include_unlisted=1&stale_ok=1",
-        "/v1/library?include_unlisted=1",
-        "/v1/disks",
-        "/api/next/library?stale_ok=1",
+        { url: "/v1/library?include_unlisted=1", staleHeader: "1" },
+        { url: "/v1/disks", staleHeader: null },
+        { url: "/api/next/library", staleHeader: "1" },
       ]);
     }
   );

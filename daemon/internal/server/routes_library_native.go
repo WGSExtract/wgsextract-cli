@@ -983,8 +983,9 @@ func (s *Server) handleNativeNextLibrary(w http.ResponseWriter, r *http.Request,
 }
 
 func parseV1LibraryQuery(r *http.Request) (bool, bool, *auth.HTTPError) {
+	headerStaleOK := strings.TrimSpace(r.Header.Get("X-WGSE-Library-Stale-OK")) == "1"
 	if r.URL.RawQuery == "" {
-		return false, false, nil
+		return false, headerStaleOK, nil
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
@@ -995,6 +996,7 @@ func parseV1LibraryQuery(r *http.Request) (bool, bool, *auth.HTTPError) {
 		}
 	}
 	var includeUnlisted, staleOK bool
+	staleOK = headerStaleOK
 	for key, vals := range q {
 		switch key {
 		case "include_unlisted":
@@ -1027,8 +1029,9 @@ func parseV1LibraryQuery(r *http.Request) (bool, bool, *auth.HTTPError) {
 }
 
 func parseNextLibraryQuery(r *http.Request) (bool, *auth.HTTPError) {
+	headerStaleOK := strings.TrimSpace(r.Header.Get("X-WGSE-Library-Stale-OK")) == "1"
 	if r.URL.RawQuery == "" {
-		return false, nil
+		return headerStaleOK, nil
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
