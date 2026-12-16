@@ -1419,7 +1419,8 @@ func (s *Server) handleNativeLibrarySuggest(w http.ResponseWriter, r *http.Reque
 		"library_roots": lib.AllowedRoots(),
 		"browse_roots":  lib.BrowseRoots(),
 		"registry_path": lib.RegistryPath(),
-		"config_path":   s.activeConfigFilePath(),
+		"config_path":   s.explicitConfigFilePath(),
+		"workspace_dir": s.activeWorkspaceDir(),
 		"reference":     nil,
 	})
 	if err != nil {

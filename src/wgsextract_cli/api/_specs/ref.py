@@ -309,12 +309,19 @@ class RefGeneMapParams(_InLibrary, Params):
 @dataclass(frozen=True, kw_only=True)
 class RefBootstrapParams(_InLibrary, Params):
     """Download reference bootstrap (liftover chains, chip templates, N counts,
-    support files); AADR 2M panel is separate (``ref aadr --install``). Sets
-    config.toml ``reference_library`` if unset (CLI only, not server)."""
+    support files); AADR 2M panel is separate (``ref aadr --install``). Saves
+    ``reference_library`` to config.toml only when ``--save-config`` is passed
+    (CLI only, not server)."""
 
     COMMAND = "ref bootstrap"
 
     ref: Path | None = ref_param()
+    save_config: bool = param(
+        False,
+        help="Save the bootstrapped reference library path to config.toml.",
+        action="store_true",
+        local_only=True,
+    )
 
     def implied_paths(self) -> Iterator[tuple[str, Path]]:
         from wgsextract_cli.core.ref_library.bootstrap_scope import (

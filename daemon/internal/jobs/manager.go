@@ -38,8 +38,11 @@ type ManagerOptions struct {
 	StateDir string
 	// JobsDir directly specifies the jobs storage directory (takes precedence over StateDir).
 	JobsDir string
-	// ConfigPath is passed to worker.py as "config".
+	// ConfigPath is passed to worker.py as "config" (non-empty only for explicit --config overrides).
 	ConfigPath string
+	// WorkspaceDir is passed to worker.py as "workspace_dir" during default discovery
+	// (when ConfigPath is empty) so workers layer workspaceDir/config.toml over active legacy config.
+	WorkspaceDir string
 	// DefaultOutdir is used to derive write-conflict folders when params omit outdir.
 	DefaultOutdir string
 	// Allowed restricts paths visible to workers (nil means unrestricted).
@@ -328,6 +331,7 @@ func (m *Manager) RelocateOptions(oldRoot, newRoot string) ManagerOptions {
 	opts.JobsDir = relocatePrefixPath(m.jobsDir, oldRoot, newRoot)
 	opts.StateDir = relocatePrefixPath(opts.StateDir, oldRoot, newRoot)
 	opts.ConfigPath = relocatePrefixPath(opts.ConfigPath, oldRoot, newRoot)
+	opts.WorkspaceDir = relocatePrefixPath(opts.WorkspaceDir, oldRoot, newRoot)
 	opts.DefaultOutdir = relocatePrefixPath(opts.DefaultOutdir, oldRoot, newRoot)
 	if allowed := m.Allowed(); allowed != nil {
 		relocated := make([]string, len(allowed))
@@ -714,11 +718,16 @@ func (m *Manager) CloneEphemeralOptions(tempJobsDir string, cardOverride *bool) 
 // PreflightContext constructs a PreflightContext reflecting this manager's settings,
 // preserving nil vs non-nil empty Allowed semantics.
 func (m *Manager) PreflightContext(allowDestructive, allowRefRemoval bool) PreflightContext {
+	wsDir := ""
+	if m.opts.ConfigPath == "" {
+		wsDir = m.opts.WorkspaceDir
+	}
 	return PreflightContext{
 		Allowed:               m.Allowed(),
 		AllowDestructive:      allowDestructive,
 		AllowReferenceRemoval: allowRefRemoval,
 		ConfigPath:            m.opts.ConfigPath,
+		WorkspaceDir:          wsDir,
 		DefaultOutdir:         m.opts.DefaultOutdir,
 		JobsDir:               m.jobsDir,
 		WorkingCopyOverrides:  cloneMap(m.opts.WorkingCopyOverrides),
@@ -2011,9 +2020,13 @@ func (m *Manager) startLocked(mj *managedJob) {
 
 func (m *Manager) buildWorkerRequest(mj *managedJob) WorkerRequest {
 	var cfgPtr *string
+	var wsDirPtr *string
 	if m.opts.ConfigPath != "" {
 		c := m.opts.ConfigPath
 		cfgPtr = &c
+	} else if m.opts.WorkspaceDir != "" {
+		w := m.opts.WorkspaceDir
+		wsDirPtr = &w
 	}
 	// Preserve nil (unrestricted) versus non-nil empty []string{} (deny-all read scope in worker.py).
 	allowed := m.Allowed()
@@ -2048,6 +2061,7 @@ func (m *Manager) buildWorkerRequest(mj *managedJob) WorkerRequest {
 		ApprovedDownloadPlan: cloneStringPtr(mj.approvedDownloadPlan),
 		ApprovedOnlineOnly:   approvedOnline,
 		Config:               cfgPtr,
+		WorkspaceDir:         wsDirPtr,
 		WorkingCopyOverrides: overrides,
 		Debug:                m.opts.Debug,
 		Allowed:              allowed,

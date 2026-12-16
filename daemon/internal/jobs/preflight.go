@@ -58,6 +58,7 @@ type PreflightContext struct {
 	AllowDestructive      bool              `json:"allow_destructive"`
 	AllowReferenceRemoval bool              `json:"allow_reference_removal"`
 	ConfigPath            string            `json:"config_path,omitempty"`
+	WorkspaceDir          string            `json:"workspace_dir,omitempty"`
 	DefaultOutdir         string            `json:"default_outdir,omitempty"`
 	CatalogRoot           string            `json:"catalog_root,omitempty"`
 	JobsDir               string            `json:"jobs_dir,omitempty"`
