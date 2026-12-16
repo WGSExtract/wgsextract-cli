@@ -2,42 +2,109 @@
 `contamination` fact, and what that fact changes downstream: genotype QC
 warnings and confidence labels."""
 
+import hashlib
 import json
 import logging
 import os
+import random
 import shlex
 import shutil
+import subprocess
 import sys
 import threading
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import suppress
+from functools import cache
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.contamination_helpers import (
+    CONTIG,
+    DEPTH,
+    LENGTH,
+    SITES,
+    build_panel,
+    population,
+    reads_bam,
+)
 from tests.contamination_helpers import READ as READ_LEN
-from tests.contamination_helpers import build_panel, population, reads_bam
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib, sam_to_bam
 from tests.session_probe_cache import install_session_probe_cache
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
-from wgsextract_cli.core import contamination, process_registry, sample_workspace
+from wgsextract_cli.commands.qc import contamination as contamination_cmd
+from wgsextract_cli.core import (
+    contamination,
+    process_registry,
+    runtime,
+    sample_workspace,
+)
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.genotype_qc import AUTOSOMES, warn_low_depth
-from wgsextract_cli.core.pixi_tools import pixi_env_tool
+from wgsextract_cli.core.pixi_tools import pixi_env_prefix, pixi_env_tool
 from wgsextract_cli.core.results import CommandResult, collecting
 
 from .test_variant_confidence import CALLS, _labels, _run, _vcf
 
-try:
-    import pysam as _pysam
-except ImportError:  # pragma: no cover - Windows/minimal fallback
-    _pysam = None
-
 _PYSAM_LOCK = threading.Lock()
+_FAST_PANEL_SAMPLES = 100
+_FAST_READ_DEPTH = 10
+
+
+def _get_pysam() -> Any:
+    try:
+        import pysam
+    except ImportError:  # pragma: no cover - Windows/minimal fallback
+        return None
+    return pysam
+
+
+def _write_ready_atomic(ready: Path) -> None:
+    tmp = ready.with_name(f"{ready.name}.{os.getpid()}.tmp")
+    tmp.write_bytes(b"ok\n")
+    tmp.replace(ready)
+
+
+@cache
+def _direct_verifybamid2_info() -> tuple[tuple[str, ...] | None, bool]:
+    """Direct ``verifybamid2`` binary from its Pixi env and whether it supports
+    ``--SkipMinSampleCountCheck`` + ``--GramSVD``."""
+    prefix: Path | None = None
+    checkout = runtime.source_checkout_root()
+    if checkout is not None:
+        candidate = checkout / ".pixi" / "envs" / "verifybamid2"
+        if (candidate / "conda-meta" / "pixi").is_file():
+            prefix = candidate
+    if prefix is None:
+        prefix = pixi_env_prefix("verifybamid2")
+    if prefix is None or not (prefix / "conda-meta" / "pixi").is_file():
+        return None, False
+    exe = prefix / (
+        "Library/bin/verifybamid2.exe"
+        if sys.platform == "win32"
+        else "bin/verifybamid2"
+    )
+    if not exe.is_file():
+        return None, False
+    try:
+        probe = subprocess.run(
+            [str(exe), "--help"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None, False
+    help_text = probe.stdout + probe.stderr
+    if probe.returncode not in (0, 1) or "--SVDPrefix" not in help_text:
+        return None, False
+    fast_svd = "--SkipMinSampleCountCheck" in help_text and "--GramSVD" in help_text
+    return (str(exe),), fast_svd
 
 
 def _env_path(env: Mapping[str, str]) -> str | None:
@@ -140,6 +207,16 @@ def _fast_contamination_runtime(
     xdg_cache = shared_basetemp_cache(tmp_path_factory, "contamination-xdg")
     xdg_cache.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("XDG_CACHE_HOME", str(xdg_cache))
+    direct_vb, _ = _direct_verifybamid2_info()
+    if direct_vb is not None:
+        real_env_tool = contamination_cmd.env_tool
+
+        def _fast_env_tool(tool: str, env: str, note: str = "") -> list[str]:
+            if tool == "verifybamid2" and env == "verifybamid2":
+                return list(direct_vb)
+            return real_env_tool(tool, env, note)
+
+        monkeypatch.setattr(contamination_cmd, "env_tool", _fast_env_tool)
     guarded_spawn, real_terminate, safe_terminate = _install_guarded_fast_htslib(
         monkeypatch
     )
@@ -159,25 +236,26 @@ def _fast_contamination_runtime(
 
 def _fast_sam_to_bam(lines: list[str], bam_path: Path) -> str:
     """Write a sorted, indexed BAM (and companion .sam) using in-process pysam."""
-    if _pysam is None:
+    pysam_mod = _get_pysam()
+    if pysam_mod is None:
         return sam_to_bam(lines, bam_path)
     bam_path.parent.mkdir(parents=True, exist_ok=True)
     sam_path = bam_path.with_suffix(".sam")
-    sam_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    sam_path.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
     unsorted = bam_path.with_suffix(".unsorted.bam")
     with _PYSAM_LOCK:
-        prev = _pysam.set_verbosity(0)
+        prev = pysam_mod.set_verbosity(0)
         try:
             with (
-                _pysam.AlignmentFile(str(sam_path), "r") as src,
-                _pysam.AlignmentFile(str(unsorted), "wb", template=src) as dst,
+                pysam_mod.AlignmentFile(str(sam_path), "r") as src,
+                pysam_mod.AlignmentFile(str(unsorted), "wb", template=src) as dst,
             ):
                 for rec in src:
                     dst.write(rec)
-            _pysam.sort("-o", str(bam_path), str(unsorted))
-            _pysam.index(str(bam_path))
+            pysam_mod.sort("-o", str(bam_path), str(unsorted))
+            pysam_mod.index(str(bam_path))
         finally:
-            _pysam.set_verbosity(prev)
+            pysam_mod.set_verbosity(prev)
             unsorted.unlink(missing_ok=True)
     return str(bam_path)
 
@@ -188,7 +266,7 @@ def _copy_gnomad_inputs(
     """Copy session-cached sample and gnomAD VCFs (+ .tbi) into this test."""
     cache_dir = shared_basetemp_cache(tmp_path_factory, "contamination-inputs")
     cache_dir.mkdir(parents=True, exist_ok=True)
-    ready = cache_dir / ".complete"
+    ready = cache_dir / ".ready"
     if not ready.is_file():
         with build_lock(str(cache_dir / ".lock")):
             if not ready.is_file():
@@ -198,7 +276,7 @@ def _copy_gnomad_inputs(
                     ["100 . C T . . AF=0.0001 GT 0/1"],
                     header='##INFO=<ID=AF,Number=A,Type=Float,Description="AF">\n',
                 )
-                ready.write_text("ok", encoding="utf-8")
+                _write_ready_atomic(ready)
     sample = folder / "s.vcf.gz"
     gnomad = tmp_path / "gnomad.vcf.gz"
     for src, dst in (
@@ -208,6 +286,102 @@ def _copy_gnomad_inputs(
         shutil.copy2(src, dst)
         shutil.copy2(Path(f"{src}.tbi"), Path(f"{dst}.tbi"))
     return str(sample), str(gnomad)
+
+
+def _write_reads_bam_fast(
+    pop: dict[str, Any],
+    path: Path,
+    person: int,
+    other: int | None = None,
+    fraction: float = 0.0,
+    depth: int = _FAST_READ_DEPTH,
+    seed: int = 3,
+) -> Path:
+    """Write a coordinate-sorted, indexed synthetic mixture BAM."""
+    pysam_mod = _get_pysam()
+    if pysam_mod is None:
+        if depth == DEPTH:
+            return reads_bam(pop, path, person, other, fraction, seed=seed)
+        rng = random.Random(seed)
+        seq = pop["seq"]
+        qual = "I" * READ_LEN
+        records = [
+            "@HD\tVN:1.6\tSO:unsorted",
+            f"@SQ\tSN:{CONTIG}\tLN:{len(seq)}",
+            "@RG\tID:rg\tSM:S",
+        ]
+        n = 0
+        for i, (pos, _ref, alt, _afs) in enumerate(pop["sites"]):
+            for _ in range(depth):
+                who = other if other is not None and rng.random() < fraction else person
+                allele = pop["people"][who][i][rng.randrange(2)]
+                start = pos - rng.randrange(1, READ_LEN)
+                if allele:
+                    off = pos - start
+                    rseq = (
+                        seq[start - 1 : start - 1 + off]
+                        + alt
+                        + seq[start + off : start - 1 + READ_LEN]
+                    )
+                else:
+                    rseq = seq[start - 1 : start - 1 + READ_LEN]
+                n += 1
+                records.append(
+                    f"r{n}\t0\t{CONTIG}\t{start}\t60\t{READ_LEN}M\t*\t0\t0\t"
+                    f"{rseq}\t{qual}\tRG:Z:rg"
+                )
+        return Path(sam_to_bam(records, path))
+    rng = random.Random(seed)
+    seq = pop["seq"]
+    qual = "I" * READ_LEN
+    header_text = (
+        "@HD\tVN:1.6\tSO:coordinate\n"
+        f"@SQ\tSN:{CONTIG}\tLN:{len(seq)}\n"
+        "@RG\tID:rg\tSM:S\n"
+    )
+    entries: list[tuple[int, str, str]] = []
+    n = 0
+    for i, (pos, _ref, alt, _afs) in enumerate(pop["sites"]):
+        for _ in range(depth):
+            who = other if other is not None and rng.random() < fraction else person
+            allele = pop["people"][who][i][rng.randrange(2)]
+            start = pos - rng.randrange(1, READ_LEN)
+            if allele:
+                off = pos - start
+                rseq = (
+                    seq[start - 1 : start - 1 + off]
+                    + alt
+                    + seq[start + off : start - 1 + READ_LEN]
+                )
+            else:
+                rseq = seq[start - 1 : start - 1 + READ_LEN]
+            n += 1
+            entries.append((start - 1, f"r{n}", rseq))
+    entries.sort(key=lambda item: item[0])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _PYSAM_LOCK:
+        prev = pysam_mod.set_verbosity(0)
+        try:
+            header = pysam_mod.AlignmentHeader.from_text(header_text)
+            cigar = ((0, READ_LEN),)
+            qual_arr = pysam_mod.qualitystring_to_array(qual)
+            with pysam_mod.AlignmentFile(str(path), "wb", header=header) as dst:
+                for pos0, qname, rseq in entries:
+                    rec = pysam_mod.AlignedSegment(header)
+                    rec.query_name = qname
+                    rec.flag = 0
+                    rec.reference_id = 0
+                    rec.reference_start = pos0
+                    rec.mapping_quality = 60
+                    rec.cigar = cigar
+                    rec.query_sequence = rseq
+                    rec.query_qualities = qual_arr
+                    rec.set_tag("RG", "rg")
+                    dst.write(rec)
+            pysam_mod.index(str(path))
+        finally:
+            pysam_mod.set_verbosity(prev)
+    return path
 
 
 def _cached_reads_bam(
@@ -221,14 +395,15 @@ def _cached_reads_bam(
     """Copy a session-cached synthetic mixture BAM (+ .bai) into ``dest``."""
     cache_dir = shared_basetemp_cache(tmp_path_factory, "contamination-reads")
     cache_dir.mkdir(parents=True, exist_ok=True)
-    tag = f"p{person}_o{'none' if other is None else other}_f{fraction:.4f}"
+    panel_id = pop.get("cache_id", "default")
+    tag = f"{panel_id}_p{person}_o{'none' if other is None else other}_f{fraction:.4f}"
     cached = cache_dir / f"{tag}.bam"
-    ready = cache_dir / f".{tag}.complete"
+    ready = cache_dir / f".{tag}.ready"
     if not ready.is_file():
         with build_lock(str(cache_dir / f".{tag}.lock")):
             if not ready.is_file():
-                reads_bam(pop, cached, person, other, fraction)
-                ready.write_text("ok", encoding="utf-8")
+                _write_reads_bam_fast(pop, cached, person, other, fraction)
+                _write_ready_atomic(ready)
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(cached, dest)
     shutil.copy2(Path(f"{cached}.bai"), Path(f"{dest}.bai"))
@@ -314,20 +489,148 @@ def test_t2t_input_needs_its_own_panel(tmp_path, caplog, monkeypatch):
 # --- the real VerifyBamID2, on a synthetic population ---------------------------
 
 
-def _verifybamid2() -> list[str] | None:
+def _verifybamid2() -> tuple[list[str] | None, bool]:
+    direct, fast_svd = _direct_verifybamid2_info()
+    if direct is not None:
+        return list(direct), fast_svd
     command = pixi_env_tool("verifybamid2")
-    return shlex.split(command) if command else None
+    return (shlex.split(command), False) if command else (None, False)
+
+
+def _build_fast_panel_cache(entry: Path, command: list[str], *, fast_svd: bool) -> None:
+    """Build ref.fa (+ .fai), SVD panel files, and lightweight pop metadata."""
+    entry.mkdir(parents=True, exist_ok=True)
+    if not fast_svd:
+        pop = population(entry)
+        prefix = build_panel(pop, command)
+        for suffix in (".UD", ".mu", ".bed", ".V"):
+            src = Path(prefix + suffix)
+            if src.is_file():
+                shutil.copy2(src, entry / f"panel{suffix}")
+        meta = {
+            "sites": [list(site) for site in pop["sites"]],
+            "people": pop["people"][:2],
+        }
+        (entry / "pop_meta.json").write_bytes(json.dumps(meta).encode("utf-8"))
+        return
+
+    rng = random.Random(7)
+    seq = "".join(rng.choices("ACGT", k=LENGTH))
+    fasta = entry / "ref.fa"
+    fasta.write_bytes(
+        (
+            f">{CONTIG}\n"
+            + "\n".join(seq[i : i + 60] for i in range(0, LENGTH, 60))
+            + "\n"
+        ).encode("utf-8")
+    )
+    pysam_mod = _get_pysam()
+    if pysam_mod is not None:
+        with _PYSAM_LOCK:
+            pysam_mod.faidx(str(fasta))
+    else:
+        subprocess.run(
+            [get_tool_path("samtools") or "samtools", "faidx", str(fasta)], check=True
+        )
+
+    step = (LENGTH - 2 * READ_LEN) // SITES
+    sites: list[tuple[int, str, str, tuple[float, float]]] = []
+    for i in range(SITES):
+        pos = READ_LEN + i * step + rng.randrange(step // 2)
+        ref = seq[pos - 1]
+        alt = rng.choice([b for b in "ACGT" if b != ref])
+        base = rng.uniform(0.05, 0.95)
+        afs = (base, min(max(base + rng.uniform(-0.3, 0.3), 0.02), 0.98))
+        sites.append((pos, ref, alt, afs))
+    people = [
+        [[int(rng.random() < s[3][p % 2]) for _ in range(2)] for s in sites]
+        for p in range(_FAST_PANEL_SAMPLES)
+    ]
+    vcf = entry / "panel"
+    lines = [
+        "##fileformat=VCFv4.2\n",
+        f"##contig=<ID={CONTIG},length={LENGTH}>\n",
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n',
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t"
+        + "\t".join(f"P{p}" for p in range(_FAST_PANEL_SAMPLES))
+        + "\n",
+    ]
+    gt_lut = (("0|0", "0|1"), ("1|0", "1|1"))
+    for i, (pos, ref, alt, _afs) in enumerate(sites):
+        gts = "\t".join(gt_lut[h[i][0]][h[i][1]] for h in people)
+        lines.append(f"{CONTIG}\t{pos}\trs{i}\t{ref}\t{alt}\t.\tPASS\t.\tGT\t{gts}\n")
+    vcf.write_bytes("".join(lines).encode("utf-8"))
+    subprocess.run(
+        [
+            *command,
+            "--RefVCF",
+            str(vcf),
+            "--Reference",
+            str(fasta),
+            "--SkipMinSampleCountCheck",
+            "--GramSVD",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    vcf.unlink(missing_ok=True)
+    meta = {
+        "sites": [[pos, ref, alt, list(afs)] for pos, ref, alt, afs in sites],
+        "people": people[:2],
+    }
+    (entry / "pop_meta.json").write_bytes(json.dumps(meta).encode("utf-8"))
 
 
 @pytest.fixture(scope="module")
 def panel(tmp_path_factory):
     with pytest.MonkeyPatch.context() as mp:
         install_session_probe_cache(mp, tmp_path_factory)
-        command = _verifybamid2()
+        command, fast_svd = _verifybamid2()
     if command is None:
         pytest.skip("VerifyBamID2 isn't installed (pixi install -e verifybamid2)")
-    pop = population(tmp_path_factory.mktemp("population"))
-    return pop, build_panel(pop, command)
+
+    hasher = hashlib.sha256()
+    hasher.update(b"contamination-panel-v1")
+    hasher.update(Path(__file__).read_bytes())
+    hasher.update(f"{SITES}:{_FAST_PANEL_SAMPLES}:{int(fast_svd)}".encode())
+    exe = Path(command[0])
+    if exe.is_file():
+        hasher.update(exe.read_bytes())
+    else:
+        hasher.update(" ".join(command).encode())
+    digest = hasher.hexdigest()[:16]
+
+    cache_root = shared_basetemp_cache(tmp_path_factory, "contamination-panel")
+    entry = cache_root / digest
+    ready = entry / ".ready"
+    if not ready.is_file():
+        cache_root.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(entry) + ".lock"):
+            if not ready.is_file():
+                _build_fast_panel_cache(entry, command, fast_svd=fast_svd)
+                _write_ready_atomic(ready)
+
+    work = tmp_path_factory.mktemp("panel")
+    for fname in ("ref.fa", "ref.fa.fai", "panel.UD", "panel.mu", "panel.bed"):
+        shutil.copy2(entry / fname, work / fname)
+    if (entry / "panel.V").is_file():
+        shutil.copy2(entry / "panel.V", work / "panel.V")
+
+    meta = json.loads((entry / "pop_meta.json").read_bytes().decode("utf-8"))
+    fasta = work / "ref.fa"
+    seq = "".join(
+        line.strip()
+        for line in fasta.read_text(encoding="utf-8").splitlines()
+        if not line.startswith(">")
+    )
+    pop = {
+        "fasta": fasta,
+        "seq": seq,
+        "sites": [(pos, ref, alt, tuple(afs)) for pos, ref, alt, afs in meta["sites"]],
+        "people": meta["people"],
+        "cache_id": digest,
+    }
+    return pop, str(work / "panel")
 
 
 @needs_htslib
@@ -394,12 +697,11 @@ def _renamed_panel(prefix: str, folder: Path, rename) -> str:
         lines = (
             Path(prefix + suffix).read_text(encoding="utf-8").splitlines(keepends=True)
         )
-        Path(local + suffix).write_text(
+        Path(local + suffix).write_bytes(
             "".join(
                 rename(ln.partition(sep)[0]) + sep + ln.partition(sep)[2]
                 for ln in lines
-            ),
-            encoding="utf-8",
+            ).encode("utf-8")
         )
     for suffix in (".UD", ".V"):
         if Path(prefix + suffix).is_file():
