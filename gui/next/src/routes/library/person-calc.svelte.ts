@@ -39,6 +39,10 @@ export function createPersonCalcRunner(options: {
   onSubmitted?: (id: string) => void;
   onSucceeded?: (op: PersonCalcOp, id: string) => void;
 }) {
+  // Construct the shared SvelteMap eagerly during component init (never lazily
+  // inside a $derived) so Svelte 5 binds its reactive signals outside derived
+  // reaction ownership.
+  sharedEntriesFor(options.jobs());
   const succeededNotified = new SvelteSet<string>();
 
   function applyReconcile(
