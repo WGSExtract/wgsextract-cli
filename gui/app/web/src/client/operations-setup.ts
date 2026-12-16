@@ -49,9 +49,11 @@ export async function runSetup(automatic = false) {
     try {
         await run;
     } finally {
-        pendingSetup = null;
-        setupFinished = null;
-        stoppedForUpdate = false;
+        if (pendingSetup === request) {
+            pendingSetup = null;
+            setupFinished = null;
+            stoppedForUpdate = false;
+        }
     }
 }
 
@@ -73,7 +75,7 @@ async function executeSetup(automatic: boolean, controller: AbortController) {
     const bundleToken = captureBundleToken();
     if (!isBundleTokenCurrent(bundleToken)) return;
     const contextRevision = currentSetupContextRevision();
-    const settings = await fetchNetworkSettings().catch(() => undefined);
+    const settings = await fetchNetworkSettings(signal).catch(() => undefined);
     if (signal.aborted || !isBundleTokenCurrent(bundleToken) || !settings || !networkAllowed(settings, automatic ? "startup-setup" : "external")) return;
     const mode = effectiveNetworkMode(settings);
     const allowLargeDownload = mode === "low" && await confirmSetupDownload(signal);
@@ -145,7 +147,9 @@ async function executeSetup(automatic: boolean, controller: AbortController) {
     }
     finally {
         runningJobControls.delete(setupID);
-        runningSetup = null;
+        if (runningSetup === controller) {
+            runningSetup = null;
+        }
         // Results from before setup, errors included, may no longer hold now that its tools are installed.
         if (isBundleTokenCurrent(bundleToken) && state.setupRevision === setupRevision) {
             clearDataSourceCache();

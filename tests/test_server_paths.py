@@ -1,13 +1,15 @@
 """Focused server paths regressions."""
 
+import contextlib
 import json as json
 import os as os
 import typing as typing
+from collections.abc import Iterator
 from pathlib import Path as Path
 
 import pytest as pytest
 
-from tests.server_helpers import Mcp, _serve
+from tests.server_helpers import FAKE_DIR, Client, Mcp, _serve
 from tests.server_helpers import client as client
 from tests.server_helpers import work as work
 from tests.server_path_cases import _COMPANIONS as _COMPANIONS
@@ -17,6 +19,7 @@ from tests.server_path_cases import _IN, _RecordingFlavour
 from tests.server_path_cases import _base_request as _base_request
 from tests.server_path_cases import _path_value as _path_value
 from wgsextract_cli.api._params import json_schema as json_schema
+from wgsextract_cli.core import config
 from wgsextract_cli.core.config import get_config_path
 from wgsextract_cli.core.config import settings as settings
 from wgsextract_cli.core.utils import UsageError as UsageError
@@ -29,6 +32,33 @@ from wgsextract_cli.server.operation_specs import (
 from wgsextract_cli.server.path_guard import PathGuard as PathGuard
 from wgsextract_cli.server.path_guard import RequestError as RequestError
 from wgsextract_cli.server.path_guard import params_from_json as params_from_json
+
+
+@pytest.fixture(scope="module")
+def _rejection_daemon(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[tuple[Client, Path, Path]]:
+    """Module-scoped native ``wgsextractd`` daemon for read-only path-rejection tests."""
+    shared_root = tmp_path_factory.mktemp("server_paths_rejection_daemon")
+    shared_work = shared_root / "work"
+    shared_outside = shared_root / "outside"
+    shared_work.mkdir()
+    shared_outside.mkdir()
+    if hasattr(os, "symlink"):
+        try:
+            (shared_work / "escape").symlink_to(
+                shared_outside, target_is_directory=True
+            )
+        except OSError:
+            pass
+    shared_config = shared_root / "config.toml"
+    shared_config.write_text("", encoding="utf-8")
+    with contextlib.ExitStack() as stack:
+        with config.scoped_config(shared_config):
+            shared_client = stack.enter_context(
+                _serve(shared_root, [shared_work, FAKE_DIR])
+            )
+        yield shared_client, shared_work, shared_outside
 
 
 def test_1711_sign_create_rejects_walk_and_implied_output_symlink_escapes(
@@ -99,6 +129,7 @@ def test_2552_serve_resolves_configured_default_outdir(tmp_path: Path, work: Pat
         mcp.close()
 
 
+@pytest.mark.xdist_group("server_paths_rejection_daemon")
 @pytest.mark.parametrize(
     ("op", "params", "status", "code"),
     [
@@ -214,24 +245,20 @@ def test_2552_serve_resolves_configured_default_outdir(tmp_path: Path, work: Pat
     ],
 )
 def test_requests_are_validated_and_confined_to_allowed_folders(
-    client, tmp_path, work, op, params, status, code
+    _rejection_daemon, op, params, status, code
 ):
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    if hasattr(os, "symlink"):
-        try:
-            (work / "escape").symlink_to(outside, target_is_directory=True)
-        except OSError:
-            pass
-    if "escape" in str(params) and not (work / "escape").is_symlink():
+    shared_client, shared_work, shared_outside = _rejection_daemon
+    if "escape" in str(params) and not (shared_work / "escape").is_symlink():
         pytest.skip("can't create symlinks here")
     body = {
-        k: v.format(work=work, outside=outside) if isinstance(v, str) else v
+        k: v.format(work=shared_work, outside=shared_outside)
+        if isinstance(v, str)
+        else v
         for k, v in params.items()
     }
-    got, response = client.request("POST", f"/ops/{op}", body)
+    got, response = shared_client.request("POST", f"/ops/{op}", body)
     assert (got, response["error"]["code"]) == (status, code)
-    assert client.request("GET", "/jobs")[1]["jobs"] == []
+    assert shared_client.request("GET", "/jobs")[1]["jobs"] == []
 
 
 @pytest.mark.parametrize(

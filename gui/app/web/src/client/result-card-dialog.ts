@@ -57,6 +57,7 @@ async function openCard(source: Promise<ResultCard>, labels: Labels, bundle: Bun
 }
 
 export function closeResultCard() {
+    request += 1;
     open?.close();
 }
 
@@ -115,7 +116,7 @@ function showCard(card: ResultCard, labels: Labels, onRerun?: () => void) {
         if (document.querySelector("dialog[data-lineage-link-confirmation][open]")) return;
         if (event.key === "Escape") {
             event.preventDefault();
-            finish();
+            closeResultCard();
         }
         else if (event.key === "Tab") {
             const index = headerButtons.indexOf(document.activeElement as HTMLElement);
@@ -146,7 +147,7 @@ function showCard(card: ResultCard, labels: Labels, onRerun?: () => void) {
         if (document.querySelector("dialog[data-lineage-link-confirmation][open]")) return;
         if (event.key === "Escape") {
             event.preventDefault();
-            finish();
+            closeResultCard();
             return;
         }
         if (event.key !== "Tab") {
@@ -198,14 +199,14 @@ function showCard(card: ResultCard, labels: Labels, onRerun?: () => void) {
             restoreFocus(app, openerSnapshot);
         }
     };
-    close.addEventListener("click", finish);
+    close.addEventListener("click", closeResultCard);
     rerun?.addEventListener("click", () => {
-        finish();
+        closeResultCard();
         onRerun?.();
     });
     backdrop.addEventListener("click", (event) => {
         if (event.target === backdrop) {
-            finish();
+            closeResultCard();
         }
     });
     document.addEventListener("keydown", onKey, true);

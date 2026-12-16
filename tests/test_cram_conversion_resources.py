@@ -1,21 +1,35 @@
 """#1123: Windows CRAM RAM reflects reference residency, not just codecs."""
 
+from __future__ import annotations
+
 import gzip
 import platform
+from functools import cache
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.prepared_data import sparse_truncate
-from tests.test_resource_estimates import HS38DH
-from wgsextract_cli.core.resource_estimates import PreflightEstimate, estimate_resources
+if TYPE_CHECKING:
+    from wgsextract_cli.core.resource_estimates import PreflightEstimate
 
 GIB = 1024**3
+
+
+@cache
+def _hs38dh_fai_bytes() -> bytes:
+    from tests.test_resource_estimates import HS38DH
+
+    return "".join(
+        f"{name}\t{length}\t0\t60\t61\n" for name, length in HS38DH.items()
+    ).encode()
 
 
 def _estimate(
     reference: Path | None, directory: Path, region: str | None = None
 ) -> PreflightEstimate:
+    from wgsextract_cli.core.resource_estimates import estimate_resources
+
     source = directory / "input.cram"
     source.write_bytes(b"x" * 1200)
     return estimate_resources(
@@ -35,11 +49,8 @@ def test_1195_regional_cram_unknown_m5_budgets_whole_reference(
 ) -> None:
     monkeypatch.setattr(platform, "system", lambda: "Windows")
     reference = tmp_path / "ref.fa"
-    reference.write_text(">x\n", encoding="utf-8")
-    Path(f"{reference}.fai").write_text(
-        "".join(f"{name}\t{length}\t0\t60\t61\n" for name, length in HS38DH.items()),
-        encoding="utf-8",
-    )
+    reference.write_bytes(b">x\n")
+    Path(f"{reference}.fai").write_bytes(_hs38dh_fai_bytes())
     report = _estimate(reference, tmp_path)
     assert report.resources[0].status == "LOW"
     needed = report.resources[0].estimated_bytes
@@ -53,6 +64,8 @@ def test_1195_regional_cram_unknown_m5_budgets_whole_reference(
 def test_1123_unindexed_plain_reference_is_not_a_zero_memory_allowance(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from tests.prepared_data import sparse_truncate
+
     monkeypatch.setattr(platform, "system", lambda: "Windows")
     reference = tmp_path / "unindexed.fa"
     sparse_truncate(reference, 3 * GIB)
