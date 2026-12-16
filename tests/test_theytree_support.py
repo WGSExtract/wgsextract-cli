@@ -539,3 +539,45 @@ def test_2772_haplogrep3_smoke_classifies_converted_mt_tree(tmp_path: Path) -> N
     rows = out.read_text(encoding="utf-8").splitlines()
     assert len(rows) >= 2
     assert "\tB4a\t" in rows[1] or '"B4a"' in rows[1]
+
+
+def test_2772_native_yleaf_analyzes_converted_theytree_y_snapshot(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.ydna.yleaf_native.analysis import analyze
+
+    nodes, mutations = _synthetic_y_snapshot()
+    out_dir = tmp_path / "theytree_y"
+    build_y_tree(nodes, mutations, out_dir, exclude_mf=True, prune_archaic=True)
+    loaded = y_file_tree(
+        out_dir / "tree.json", out_dir / "positions" / "t2t.txt", "t2t"
+    )
+
+    # Synthetic VCF derived along O -> O-M122 -> O-F15365 (pos 10=T, 20=G, 30=C)
+    # and ancestral on R-M343 (40=C) and J-L255 (60=G).
+    vcf = tmp_path / "sample_y.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chrY,length=62460029>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Read Depth">\n'
+        '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype Quality">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
+        "chrY\t10\t.\tC\tT\t50\tPASS\t.\tGT:DP:GQ\t1:20:40\n"
+        "chrY\t20\t.\tA\tG\t50\tPASS\t.\tGT:DP:GQ\t1:20:40\n"
+        "chrY\t30\t.\tT\tC\t50\tPASS\t.\tGT:DP:GQ\t1:20:40\n"
+        "chrY\t40\t.\tC\tA\t50\tPASS\t.\tGT:DP:GQ\t0:20:40\n"
+        "chrY\t60\t.\tG\tT\t50\tPASS\t.\tGT:DP:GQ\t0:20:40\n",
+        encoding="utf-8",
+    )
+    run_out = tmp_path / "yleaf_run"
+    prediction = analyze(
+        vcf,
+        run_out,
+        build="t2t",
+        tree=loaded,
+        no_ref_inference=True,
+    )
+    lines = prediction.read_text(encoding="utf-8").splitlines()
+    assert len(lines) >= 2
+    assert "\tO-F15365\t" in lines[1]

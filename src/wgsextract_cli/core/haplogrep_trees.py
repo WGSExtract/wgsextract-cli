@@ -18,8 +18,6 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-import yaml
-
 from wgsextract_cli.core.dev_download_cache import process_umask
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.online_only import reference_sha256
@@ -140,6 +138,8 @@ def _load_tree_yaml(
     tree_yaml = (source / "tree.yaml") if source.is_dir() else source
     if not tree_yaml.is_file():
         raise WGSExtractError(f"{where}: Haplogrep tree file not found: {tree_yaml}")
+    import yaml
+
     try:
         data = yaml.safe_load(tree_yaml.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as error:
