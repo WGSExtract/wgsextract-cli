@@ -10,7 +10,6 @@
   import type { GenomeFile, Person } from "../library.ts";
   import { historicYResultNotice, yResultForceNote } from "../sample-sex.ts";
   import { preferredLineage, yHaplogroupDisplay, yMarkerEvidence, yQcDetails } from "../y-result.ts";
-  import { text } from "../strings.ts";
   import TermLink from "../routes/learn/TermLink.svelte";
 
   let {

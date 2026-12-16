@@ -569,7 +569,9 @@ def test_end_to_end_vcf_info_populates_file_origin(tmp_path: Path) -> None:
     )
     inc_result = api.vcf.info(VcfInfoParams(vcf_input=incidental))
     assert inc_result.details is not None
-    assert "Clair3" not in inc_result.details["sources"]
+    inc_sources = inc_result.details["sources"]
+    assert isinstance(inc_sources, list)
+    assert "Clair3" not in inc_sources
     inc_origin = inc_result.details["file_origin"]
     assert isinstance(inc_origin, dict)
     assert "caller" not in inc_origin
