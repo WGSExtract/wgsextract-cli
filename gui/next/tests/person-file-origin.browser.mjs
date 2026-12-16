@@ -7,12 +7,14 @@ const personId = "a".repeat(32);
 const bamId = "b".repeat(64);
 const fastqR1Id = "c".repeat(64);
 const fastqR2Id = "f".repeat(64);
+const standaloneR2Id = "0".repeat(64);
 const vcfId = "d".repeat(64);
 const onlineId = "e".repeat(64);
 
 const bamPath = "/fixture/ada/ada.cram";
 const fastqR1Path = "/fixture/ada/Nebula_ada_R1.fastq.gz";
 const fastqR2Path = "/fixture/ada/Nebula_ada_R2.fastq.gz";
+const standaloneR2Path = "/fixture/ada/lane2/Nebula_lane2_R2.fastq.gz";
 const vcfPath = "/fixture/ada/Sequencing_com_ada.vcf.gz";
 const onlinePath = "/fixture/ada/cloud_only.cram";
 
@@ -288,6 +290,14 @@ describe("person-file-origin", { concurrency: 2 }, () => {
               status: "ready",
             },
             {
+              id: standaloneR2Id,
+              name: "Nebula_lane2_R2.fastq.gz",
+              location: standaloneR2Path,
+              kind: "FASTQ",
+              size_bytes: 5_000_000_000,
+              status: "ready",
+            },
+            {
               id: vcfId,
               name: "Sequencing_com_ada.vcf.gz",
               location: vcfPath,
@@ -351,6 +361,7 @@ describe("person-file-origin", { concurrency: 2 }, () => {
                 ...saved,
                 { source: fastqR1Path, summary: { id, op, status: "succeeded", finished }, result: fqResult },
                 { source: fastqR2Path, summary: { id, op, status: "succeeded", finished }, result: fqResult },
+                { source: standaloneR2Path, summary: { id, op, status: "succeeded", finished }, result: fqResult },
               ];
               return { status: 202, json: { id, op, status: "succeeded" } };
             }
@@ -467,7 +478,10 @@ describe("person-file-origin", { concurrency: 2 }, () => {
           );
           assert.deepEqual(started[0].body, { input: bamPath, detailed: false, cache: false });
 
-          // 4. Switch to FASTQ R1 and launch one-click fastq/info; then switch to sibling R2 (not in inputs.paths) and verify R2 renders saved origin!
+          // 4. Paired R1/R2 FASTQ mates collapse into one option ("Nebula_ada_R1/R2.fastq.gz"); launch one-click fastq/info,
+          //    then switch to standalone R2 (absent from inputs.paths) and verify R2 resolves saved origin from daemon!
+          assert.equal(await section.locator("option", { hasText: "Nebula_ada_R1/R2.fastq.gz" }).count(), 1);
+          assert.equal(await section.locator("option", { hasText: "Nebula_ada_R2.fastq.gz" }).count(), 0);
           await section.getByLabel("File").selectOption(fastqR1Id);
           await section.getByRole("button", { name: "Inspect file" }).waitFor();
           await waitForPostResponse(page, url, "/v1/ops/fastq/info", () =>
@@ -478,7 +492,7 @@ describe("person-file-origin", { concurrency: 2 }, () => {
           assert.equal(started[1].op, "fastq/info");
           assert.deepEqual(started[1].body, { input: fastqR1Path });
 
-          await section.getByLabel("File").selectOption(fastqR2Id);
+          await section.getByLabel("File").selectOption(standaloneR2Id);
           await section.getByText("Nebula Genomics (from filename)").waitFor();
           assert.equal(await section.getByRole("button", { name: "Re-inspect" }).isVisible(), true);
 
