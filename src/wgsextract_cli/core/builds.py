@@ -271,11 +271,19 @@ def build_from_chr1_length(contig_lengths: Mapping[str, int]) -> str | None:
     return None
 
 
-def _chr1_build_all(contig_lengths: Mapping[str, int]) -> str | None:
+def _chr1_builds(contig_lengths: Mapping[str, int]) -> set[str]:
+    found: set[str] = set()
     for name in _CHR1_NAMES:
-        if name in contig_lengths:
-            return _CHR1_ALL_LENGTH_BUILDS.get(contig_lengths[name])
-    return None
+        if name in contig_lengths and (
+            build := _CHR1_ALL_LENGTH_BUILDS.get(contig_lengths[name])
+        ):
+            found.add(build)
+    return found
+
+
+def _chr1_build_all(contig_lengths: Mapping[str, int]) -> str | None:
+    found = _chr1_builds(contig_lengths)
+    return next(iter(found)) if len(found) == 1 else None
 
 
 def _chry_builds(
@@ -301,8 +309,12 @@ def _chry_builds(
 
 
 def contig_build_conflict(contig_lengths: Mapping[str, int]) -> tuple[str, str] | None:
-    """Return ``(chr1_build, chry_build)`` when chr1 and chrY disagree, else None."""
-    chr1_build = _chr1_build_all(contig_lengths)
+    """Return ``(first_build, second_build)`` when chr1/chrY (or alias spellings) disagree, else None."""
+    c1_builds = _chr1_builds(contig_lengths)
+    if len(c1_builds) > 1:
+        first, second = sorted(c1_builds)[:2]
+        return first, second
+    chr1_build = next(iter(c1_builds), None)
     y_builds = _chry_builds(contig_lengths)
     if len(y_builds) > 1:
         first, second = sorted(y_builds)[:2]
@@ -514,7 +526,7 @@ def resolve_build(
                 f"(chr1 indicates {conflict[0]}, chrY indicates {conflict[1]})."
             )
 
-    found = (
+    found = sig_build or (
         (normalize_build(detected) or detected)
         if detected
         else detect_build(

@@ -512,7 +512,12 @@ def run_y_private(params: YPrivateParams) -> None:
             if reader.contig_lengths:
                 contigs = dict(reader.contig_lengths)
             else:
-                contigs = {h.name: len(seq) for h, seq, _ins in reader.iter_contigs()}
+                contigs = {
+                    h.name: int(h.modifiers["LN"])
+                    if h.modifiers.get("LN", "").isdigit()
+                    else len(seq)
+                    for h, seq, _ins in reader.iter_contigs()
+                }
         chr_y = _y_contig(list(contigs))
     else:
         bam_header = get_bam_header(input_file)

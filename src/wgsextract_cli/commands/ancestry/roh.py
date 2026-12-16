@@ -446,7 +446,12 @@ def run_roh(params: AncestryRohParams) -> None:
             if reader.contig_lengths:
                 lengths = dict(reader.contig_lengths)
             else:
-                lengths = {h.name: len(seq) for h, seq, _ins in reader.iter_contigs()}
+                lengths = {
+                    h.name: int(h.modifiers["LN"])
+                    if h.modifiers.get("LN", "").isdigit()
+                    else len(seq)
+                    for h, seq, _ins in reader.iter_contigs()
+                }
             contigs = list(lengths)
             inferred_dfasta_build = reader.build
         build = _build(params, lengths, vcf, metadata_build=inferred_dfasta_build)

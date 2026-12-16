@@ -365,6 +365,7 @@ def _match_rsids(
     ref_lib_dir: str | None,
     *,
     allow_online_only: bool = False,
+    require_competitor: bool = False,
 ) -> tuple[str, str, int, int] | None:
     """Match sampled (rsID, chrom, pos) records against local dbSNP SQLite and bundled panel."""
     rsid_sites = [s for s in sites if s.rsid]
@@ -374,6 +375,7 @@ def _match_rsids(
     counts: dict[str, int] = {"hg19": 0, "hg38": 0}
     tested: dict[str, int] = {"hg19": 0, "hg38": 0}
     sqlite_tested: dict[str, set[str]] = {"hg19": set(), "hg38": set()}
+    tested_rsids: dict[str, set[str]] = {"hg19": set(), "hg38": set()}
 
     # 1. Check installed offline dbSNP SQLite indexes (fast indexed primary-key lookup).
     if ref_lib_dir:
@@ -407,6 +409,7 @@ def _match_rsids(
                         ).fetchone()
                         if row is not None:
                             sqlite_tested[build].add(site.rsid)
+                            tested_rsids[build].add(site.rsid)
                             tested[build] += 1
                             if (
                                 _canonical_chrom(str(row[0]))
@@ -429,6 +432,7 @@ def _match_rsids(
         for build, pos in positions.items():
             if site.rsid in sqlite_tested[build]:
                 continue
+            tested_rsids[build].add(site.rsid)
             tested[build] += 1
             if (
                 _canonical_chrom(site.chrom) == _canonical_chrom(diag_chrom)
@@ -447,6 +451,12 @@ def _match_rsids(
     rate, matched, total, build = ranked[0]
     if rate < 0.80:
         return None
+    if require_competitor:
+        other = "hg19" if build == "hg38" else "hg38"
+        if len(tested_rsids["hg38"] & tested_rsids["hg19"]) < 3 or tested[other] < 3:
+            return None
+        if rate - (counts[other] / tested[other]) < 0.25:
+            return None
     if len(ranked) > 1 and ranked[0][0] - ranked[1][0] < 0.25:
         return None
     return display_build(build) or build, build, matched, total
@@ -570,7 +580,12 @@ def identify_vcf_reference(
 
     # Layer 3b: rsID -> coordinate match (local dbSNP SQLite + bundled diagnostic panel).
     # Keep auto-discovered dbSNP SQLite placeholders omitted even after primary confirmation.
-    rsid_match = _match_rsids(sites, ref_lib_dir, allow_online_only=False)
+    rsid_match = _match_rsids(
+        sites,
+        ref_lib_dir,
+        allow_online_only=False,
+        require_competitor=require_ref_competitor,
+    )
     if rsid_match is not None:
         major, canon, matched, total = rsid_match
         return VcfReferenceDetection(

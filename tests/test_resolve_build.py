@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -436,6 +437,28 @@ def test_roh_checks_lengthless_vcf_reference_and_rejects_mixed_autosomes(
             "hg19",
         )
 
+    # Alias collision under the same normalized autosome (chr1=hg19 followed by 1=hg38).
+    alias_conflict = _write_vcf(
+        tmp_path / "alias_conflict.vcf.gz",
+        {"chr1": 249_250_621, "1": 248_956_422},
+        body="chr1\t1000\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n",
+    )
+    with pytest.raises(UsageError, match=r"(?s)(hg19.*hg38|hg38.*hg19)"):
+        run_wgsextract(
+            "ancestry", "roh", "--input", alias_conflict, "--af-file", str(af)
+        )
+    with pytest.raises(UsageError, match=r"(?s)(hg19.*hg38|hg38.*hg19)"):
+        run_wgsextract(
+            "ancestry",
+            "roh",
+            "--input",
+            alias_conflict,
+            "--af-file",
+            str(af),
+            "--build",
+            "hg38",
+        )
+
 
 @needs_htslib
 def test_yprivate_rejects_contradictory_build_from_chr1_when_y_length_absent(
@@ -529,7 +552,7 @@ def test_dfasta_uses_fai_without_gzi_and_header_ln_for_build_checks(
 
     monkeypatch.setattr(yleaf_analysis, "analyze", fail_if_called)
 
-    # 1. Compressed .dfna.gz with .fai (hg19 chrY) and no .gzi -> reader.indexed is False.
+    # 1. Compressed .dfna.gz with .fai (hg19 chrY / hg19 chr1) and no .gzi -> reader.indexed is False.
     dfna_gz = tmp_path / "y_hg19.dfna.gz"
     dfna_gz.write_bytes(
         gzip.compress(b">chrY [format=wgse-diploid-fasta/1]\n" + b"A" * 100 + b"\n")
@@ -537,10 +560,40 @@ def test_dfasta_uses_fai_without_gzi_and_header_ln_for_build_checks(
     Path(f"{dfna_gz}.fai").write_text(
         "chrY\t59373566\t35\t100\t101\n", encoding="utf-8"
     )
+    roh_dfna_gz = tmp_path / "chr1_hg19.dfna.gz"
+    roh_dfna_gz.write_bytes(
+        gzip.compress(b">chr1 [format=wgse-diploid-fasta/1]\n" + b"A" * 100 + b"\n")
+    )
+    Path(f"{roh_dfna_gz}.fai").write_text(
+        "chr1\t249250621\t35\t100\t101\n", encoding="utf-8"
+    )
+    af = tmp_path / "af.tsv"
+    af.write_text("chr1\t100\tA,G\t0.25\n", encoding="utf-8")
 
     with pytest.raises(UsageError, match=r"(?s)(hg38.*hg19|hg19.*hg38)"):
         run_wgsextract(
             "lineage", "y", "--input", str(dfna_gz), "--build", "hg38", "--force"
+        )
+    with pytest.raises(UsageError, match=r"(?s)(hg38.*hg19|hg19.*hg38)"):
+        run_wgsextract(
+            "lineage",
+            "y-private",
+            "--input",
+            str(dfna_gz),
+            "--build",
+            "hg38",
+            "--force",
+        )
+    with pytest.raises(UsageError, match=r"(?s)(hg38.*hg19|hg19.*hg38)"):
+        run_wgsextract(
+            "ancestry",
+            "roh",
+            "--input",
+            str(roh_dfna_gz),
+            "--af-file",
+            str(af),
+            "--build",
+            "hg38",
         )
     with pytest.raises(UsageError, match=r"(?s)(hg38.*hg19|hg19.*hg38)"):
         extract_dfasta_admixture_dosages(
@@ -549,16 +602,42 @@ def test_dfasta_uses_fai_without_gzi_and_header_ln_for_build_checks(
             build_override="hg38",
         )
 
-    # 2. Unindexed .dfna with no .fai, carrying hg19 chrY length in first-header LN tag.
+    # 2. Unindexed .dfna with no .fai, carrying hg19 length in first-header LN tag.
     dfna_ln = tmp_path / "y_hg19_ln.dfna"
     dfna_ln.write_text(
         ">chrY [format=wgse-diploid-fasta/1] [LN=59373566]\n" + "A" * 100 + "\n",
+        encoding="utf-8",
+    )
+    roh_dfna_ln = tmp_path / "chr1_hg19_ln.dfna"
+    roh_dfna_ln.write_text(
+        ">chr1 [format=wgse-diploid-fasta/1] [LN=249250621]\n" + "A" * 100 + "\n",
         encoding="utf-8",
     )
 
     with pytest.raises(UsageError, match=r"(?s)(hg38.*hg19|hg19.*hg38)"):
         run_wgsextract(
             "lineage", "y", "--input", str(dfna_ln), "--build", "hg38", "--force"
+        )
+    with pytest.raises(UsageError, match=r"(?s)(hg38.*hg19|hg19.*hg38)"):
+        run_wgsextract(
+            "lineage",
+            "y-private",
+            "--input",
+            str(dfna_ln),
+            "--build",
+            "hg38",
+            "--force",
+        )
+    with pytest.raises(UsageError, match=r"(?s)(hg38.*hg19|hg19.*hg38)"):
+        run_wgsextract(
+            "ancestry",
+            "roh",
+            "--input",
+            str(roh_dfna_ln),
+            "--af-file",
+            str(af),
+            "--build",
+            "hg38",
         )
     with pytest.raises(UsageError, match=r"(?s)(hg38.*hg19|hg19.*hg38)"):
         extract_dfasta_admixture_dosages(
@@ -568,6 +647,83 @@ def test_dfasta_uses_fai_without_gzi_and_header_ln_for_build_checks(
         )
 
 
+@needs_htslib
+def test_single_build_dbsnp_sqlite_does_not_guess_or_veto_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A single-build hg38 dbSNP SQLite index must not supply required build or veto --build hg19."""
+    from wgsextract_cli.core.vcf_reference import identify_vcf_reference
+
+    lib_dir = tmp_path / "lib"
+    downloads = lib_dir / "downloads"
+    downloads.mkdir(parents=True)
+    db = downloads / "dbsnp_common_hg38.rsid.sqlite"
+    conn = sqlite3.connect(db)
+    try:
+        conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+        conn.execute("CREATE TABLE chroms (cid INTEGER PRIMARY KEY, name TEXT)")
+        conn.execute(
+            "CREATE TABLE rsids (rsid INTEGER PRIMARY KEY, cid INTEGER, pos INTEGER)"
+        )
+        conn.execute("INSERT INTO chroms VALUES (1, 'Y')")
+        for offset in range(1, 5):
+            conn.execute(
+                "INSERT INTO rsids VALUES (?, 1, ?)", (9_990_000 + offset, 100 + offset)
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+    records = "\n".join(
+        f"chrY\t{100 + i}\trs{9_990_000 + i}\tA\tG\t50\tPASS\t.\tGT\t1"
+        for i in range(1, 5)
+    )
+    vcf = _write_vcf(tmp_path / "dbsnp_only.vcf.gz", {}, body=records)
+
+    # Permissive informational detection still works.
+    assert identify_vcf_reference(vcf, ref_lib_dir=str(lib_dir)).build == "hg38"
+
+    def fail_if_called(*_args: Any, build: str, **_kwargs: Any) -> Any:
+        pytest.fail(
+            f"Single-build dbSNP guess must not supply build={build!r} without --build"
+        )
+
+    monkeypatch.setattr(yleaf_analysis, "analyze", fail_if_called)
+    with pytest.raises(UsageError, match="--build"):
+        run_wgsextract(
+            "lineage",
+            "y",
+            "--input",
+            vcf,
+            "--ref",
+            str(lib_dir),
+            "--no-ref-inference",
+            "--force",
+        )
+
+    seen: list[str] = []
+
+    def capture(*_args: Any, build: str, **_kwargs: Any) -> Path:
+        seen.append(build)
+        raise _SentinelStop("captured")
+
+    monkeypatch.setattr(yleaf_analysis, "analyze", capture)
+    with pytest.raises(_SentinelStop):
+        run_wgsextract(
+            "lineage",
+            "y",
+            "--input",
+            vcf,
+            "--ref",
+            str(lib_dir),
+            "--build",
+            "hg19",
+            "--no-ref-inference",
+            "--force",
+        )
+    assert seen == ["hg19"]
+
+
 def test_unsupported_recognized_signature_is_preserved_not_treated_as_unknown() -> None:
     """Recognized-but-unsupported dictionary signatures (e.g. THGv27) must trigger contradiction/unsupported errors."""
     thgv27_sig = "8219a5fb530e4ec7963d240fc97876a5"
@@ -575,6 +731,20 @@ def test_unsupported_recognized_signature_is_preserved_not_treated_as_unknown() 
     assert builds.resolve_build(None, signature=thgv27_sig) == "THGv27"
     with pytest.raises(UsageError, match=r"(?s)(hg38.*THGv27|THGv27.*hg38)"):
         builds.resolve_build("hg38", signature=thgv27_sig)
+    with pytest.raises(UsageError, match=r"(?s)(hg38.*THGv27|THGv27.*hg38)"):
+        builds.resolve_build(
+            "hg38",
+            signature=thgv27_sig,
+            detected="hg38",
+            allowed=("hg38",),
+        )
+    with pytest.raises(UsageError, match=r"THGv27.*not supported"):
+        builds.resolve_build(
+            None,
+            signature=thgv27_sig,
+            detected="hg38",
+            allowed=("hg38",),
+        )
     with pytest.raises(UsageError, match=r"THGv27.*not supported"):
         builds.resolve_build(
             None,
