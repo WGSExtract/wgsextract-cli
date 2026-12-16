@@ -6,9 +6,12 @@ import gzip
 import http.client
 import http.server
 import json
+import shlex
+import socket
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -29,7 +32,9 @@ def _completed(
 
 class _UpstreamState:
     def __init__(self) -> None:
+        self.request_count = 0
         self.last_headers: dict[str, str] = {}
+        self.last_raw_headers: list[tuple[str, str]] = []
         self.last_body: bytes = b""
         self.sse_release = threading.Event()
 
@@ -44,9 +49,43 @@ def _make_upstream_handler(
             return
 
         def _record_request(self) -> None:
-            state.last_headers = {k.lower(): v for k, v in self.headers.items()}
-            length = int(self.headers.get("Content-Length") or "0")
-            state.last_body = self.rfile.read(length) if length > 0 else b""
+            state.request_count += 1
+            state.last_raw_headers = list(self.headers.items())
+            state.last_headers = {k.lower(): v for k, v in state.last_raw_headers}
+            te = (self.headers.get("Transfer-Encoding") or "").lower()
+            if "chunked" in te:
+                chunks: list[bytes] = []
+                while True:
+                    line = self.rfile.readline()
+                    size = int(line.split(b";", 1)[0].strip(), 16)
+                    if size == 0:
+                        self.rfile.readline()
+                        break
+                    chunks.append(self.rfile.read(size))
+                    self.rfile.readline()
+                state.last_body = b"".join(chunks)
+            else:
+                length = int(self.headers.get("Content-Length") or "0")
+                state.last_body = self.rfile.read(length) if length > 0 else b""
+
+        def do_POST(self) -> None:
+            self._record_request()
+            if self.path == "/echo":
+                body = json.dumps(
+                    {
+                        "body": state.last_body.decode("utf-8"),
+                        "headers": state.last_headers,
+                    }
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
 
         def do_GET(self) -> None:
             self._record_request()
@@ -54,6 +93,8 @@ def _make_upstream_handler(
                 body = b"<!doctype html><html><body><h1>Dev UI</h1></body></html>"
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("ETag", '"abc123"')
+                self.send_header("Last-Modified", "Wed, 21 Oct 2026 07:28:00 GMT")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -65,6 +106,31 @@ def _make_upstream_handler(
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Encoding", "gzip")
+                self.send_header("ETag", '"gz123"')
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            if self.path == "/gzip-truncated":
+                raw = b"<html><body><p>Truncated gzip payload</p></body></html>"
+                body = gzip.compress(raw)[:-8]
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("ETag", '"trunc1"')
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            if self.path == "/partial-html":
+                body = b"<html><body>Partial range</body></html>"
+                self.send_response(206)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header(
+                    "Content-Range", f"bytes 0-{len(body) - 1}/{len(body)}"
+                )
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -96,6 +162,21 @@ def _make_upstream_handler(
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html")
                 self.send_header("Content-Disposition", 'attachment; filename="r.html"')
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            if self.path == "/hop-headers":
+                body = json.dumps({"headers": state.last_headers}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Connection", "X-Resp-One")
+                self.send_header("Connection", "X-Resp-Two")
+                self.send_header("X-Resp-One", "secret-1")
+                self.send_header("X-Resp-Two", "secret-2")
+                self.send_header("Trailer", "X-Digest")
+                self.send_header("X-Keep", "kept")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -165,6 +246,7 @@ def _running_proxy(
     *,
     sink: proxy.DeliverySink | None = None,
     sink_name: str = "queue",
+    allowed_origins: tuple[str, ...] = (),
 ) -> Iterator[tuple[tuple[str, int], tuple[str, int], _UpstreamState, Path]]:
     state = _UpstreamState()
     upstream_server = http.server.ThreadingHTTPServer(
@@ -187,6 +269,7 @@ def _running_proxy(
         repo=tmp_path,
         queue=queue_path,
         sink=sink_name,
+        allowed_origins=allowed_origins,
     )
     proxy_server = proxy.create_proxy_server(config, sink=sink)
     p_host = str(proxy_server.server_address[0])
@@ -227,12 +310,38 @@ def _http_request(
         conn.close()
 
 
+def _raw_http_exchange(addr: tuple[str, int], raw_request: bytes) -> bytes:
+    with socket.create_connection(addr, timeout=5.0) as sock:
+        sock.sendall(raw_request)
+        chunks: list[bytes] = []
+        while True:
+            piece = sock.recv(4096)
+            if not piece:
+                break
+            chunks.append(piece)
+        return b"".join(chunks)
+
+
+def _trusted_json_headers(addr: tuple[str, int]) -> dict[str, str]:
+    return {
+        "Origin": f"http://{addr[0]}:{addr[1]}",
+        "Content-Type": "application/json",
+    }
+
+
 class _RecordingSink:
     name = "fake-agent"
 
-    def __init__(self, *, online: bool = True, fail_deliver: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        online: bool = True,
+        fail_deliver: bool = False,
+        on_deliver: Any = None,
+    ) -> None:
         self.online = online
         self.fail_deliver = fail_deliver
+        self.on_deliver = on_deliver
         self.delivered: list[tuple[dict[str, Any], str]] = []
 
     def discover(self) -> proxy.AgentTarget | None:
@@ -256,6 +365,8 @@ class _RecordingSink:
             return proxy.DeliveryResult(delivered=False, error="offline")
         if self.fail_deliver:
             return proxy.DeliveryResult(delivered=False, error="delivery boom")
+        if self.on_deliver is not None:
+            self.on_deliver(item)
         self.delivered.append((dict(item), prompt))
         return proxy.DeliveryResult(delivered=True, target=resolved)
 
@@ -280,11 +391,13 @@ def test_loopback_binding_enforcement() -> None:
     assert proxy.main(["serve", "--listen", "0.0.0.0:8781"]) == 2
 
 
-def test_toml_config_loading_and_validation(tmp_path: Path) -> None:
+def test_toml_config_loading_and_strict_validation(tmp_path: Path) -> None:
     cfg = tmp_path / "proxy.toml"
     cfg.write_text(
         '[dev_annotate]\nlisten = "127.0.0.1:9999"\n'
-        'upstream = "http://127.0.0.1:9000"\nsink = "queue"\n',
+        'upstream = "http://127.0.0.1:9000"\nsink = "queue"\n'
+        'allowed_origins = ["https://example.org:8443"]\n'
+        "claude_timeout = 120\nclaude_max_concurrent = 3\n",
         encoding="utf-8",
     )
     loaded = proxy.load_toml_config(cfg)
@@ -292,17 +405,41 @@ def test_toml_config_loading_and_validation(tmp_path: Path) -> None:
         "listen": "127.0.0.1:9999",
         "upstream": "http://127.0.0.1:9000",
         "sink": "queue",
+        "allowed_origins": ["https://example.org:8443"],
+        "claude_timeout": 120.0,
+        "claude_max_concurrent": 3,
     }
 
-    bad = tmp_path / "bad.toml"
-    bad.write_text('unknown_key = "nope"\n', encoding="utf-8")
+    # allow_non_loopback is CLI-only and must be rejected in TOML.
+    non_loopback_cfg = tmp_path / "non-loopback.toml"
+    non_loopback_cfg.write_text("allow_non_loopback = true\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="CLI"):
+        proxy.load_toml_config(non_loopback_cfg)
+
+    # Wrong types must fail loudly rather than coercing silently.
+    bad_type = tmp_path / "bad-type.toml"
+    bad_type.write_text("claude_timeout = true\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="claude_timeout"):
+        proxy.load_toml_config(bad_type)
+
+    bad_origins = tmp_path / "bad-origins.toml"
+    bad_origins.write_text(
+        'allowed_origins = "https://example.org"\n', encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="allowed_origins"):
+        proxy.load_toml_config(bad_origins)
+
+    unknown = tmp_path / "unknown.toml"
+    unknown.write_text('unknown_key = "nope"\n', encoding="utf-8")
     with pytest.raises(ValueError, match="unknown config key"):
-        proxy.load_toml_config(bad)
+        proxy.load_toml_config(unknown)
 
 
-def test_proxy_html_injection_gzip_and_passthrough(tmp_path: Path) -> None:
+def test_proxy_html_injection_gzip_validators_206_and_truncated_gzip(
+    tmp_path: Path,
+) -> None:
     with _running_proxy(tmp_path) as (proxy_addr, upstream_addr, _state, _queue):
-        # Plain 200 HTML gets script injected right before </body>.
+        # Plain 200 HTML gets script injected and stale validators dropped.
         status, headers, body = _http_request(proxy_addr, "GET", "/")
         assert status == 200
         assert body == (
@@ -310,13 +447,37 @@ def test_proxy_html_injection_gzip_and_passthrough(tmp_path: Path) -> None:
             b'<script defer src="/__dev/annotate.js"></script></body></html>'
         )
         assert headers["content-length"] == str(len(body))
+        assert "etag" not in headers
+        assert "last-modified" not in headers
 
-        # Gzipped 200 HTML is decompressed, injected, and Content-Encoding stripped.
+        # Gzipped 200 HTML is decompressed, injected, and validators/encoding stripped.
         status, headers, body = _http_request(proxy_addr, "GET", "/gzip")
         assert status == 200
         assert "content-encoding" not in headers
+        assert "etag" not in headers
         assert b'<script defer src="/__dev/annotate.js"></script></BODY>' in body
         assert headers["content-length"] == str(len(body))
+
+        # Truncated gzip falls back cleanly without corrupting body or stripping headers.
+        status, headers, body = _http_request(proxy_addr, "GET", "/gzip-truncated")
+        assert status == 200
+        assert headers["content-encoding"] == "gzip"
+        assert headers["etag"] == '"trunc1"'
+        assert b"/__dev/annotate.js" not in body
+
+        # Oversized gzip fails closed and returns original bytes unmodified.
+        oversized_gz = gzip.compress(b"<html><body>" + b"a" * 2048 + b"</body></html>")
+        out_body, stripped, modified = proxy.inject_script_into_html(
+            oversized_gz, content_encoding="gzip", max_bytes=1024
+        )
+        assert out_body == oversized_gz
+        assert stripped is False
+        assert modified is False
+
+        # 206 Partial Content HTML bypasses injection completely.
+        status, _headers, body = _http_request(proxy_addr, "GET", "/partial-html")
+        assert status == 206
+        assert b"/__dev/annotate.js" not in body
 
         # Already-injected HTML does not get a duplicate script tag.
         status, _headers, body = _http_request(proxy_addr, "GET", "/already-injected")
@@ -332,7 +493,7 @@ def test_proxy_html_injection_gzip_and_passthrough(tmp_path: Path) -> None:
         assert status == 200
         assert b"/__dev/annotate.js" not in body
 
-        # Binary and JSON responses pass through untouched, with rewritten Host/Origin/Referer.
+        # Binary and JSON pass through untouched; trusted local Origin/Referer rewritten.
         status, _headers, body = _http_request(proxy_addr, "GET", "/binary")
         assert status == 200
         assert body == bytes(range(256))
@@ -368,6 +529,203 @@ def test_proxy_html_injection_gzip_and_passthrough(tmp_path: Path) -> None:
         assert b"__WGSE_DEV_ANNOTATE_INIT__" in body
 
 
+def test_host_origin_csrf_and_content_type_enforcement(tmp_path: Path) -> None:
+    fake_sink = _RecordingSink(online=True)
+    with _running_proxy(
+        tmp_path,
+        sink=fake_sink,
+        allowed_origins=("https://example.org:8443",),
+    ) as (proxy_addr, _upstream_addr, state, _queue_path):
+        # Foreign Host (DNS rebinding) rejected with 403 before dispatch or upstream.
+        status, _h, _b = _http_request(
+            proxy_addr, "GET", "/api/data", headers={"Host": "evil.example:8781"}
+        )
+        assert status == 403
+        assert state.request_count == 0
+
+        status, _h, _b = _http_request(
+            proxy_addr,
+            "GET",
+            "/__dev/annotations",
+            headers={"Host": "evil.example:8781"},
+        )
+        assert status == 403
+
+        # Configured --allowed-origin authority is accepted for Host & Origin.
+        payload = json.dumps({"note": "From tailnet origin", "mode": "todo"}).encode(
+            "utf-8"
+        )
+        status, _h, body = _http_request(
+            proxy_addr,
+            "POST",
+            "/__dev/annotations",
+            body=payload,
+            headers={
+                "Host": "example.org:8443",
+                "Origin": "https://example.org:8443",
+                "Content-Type": "application/json",
+            },
+        )
+        assert status == 201
+        created_id = json.loads(body.decode("utf-8"))["item"]["id"]
+
+        # Missing or foreign Origin on POST/PATCH/DELETE rejected with 403; sink untouched.
+        for bad_headers in (
+            {"Content-Type": "application/json"},
+            {
+                "Origin": "https://attacker.example",
+                "Content-Type": "application/json",
+            },
+        ):
+            status, _h, _b = _http_request(
+                proxy_addr,
+                "POST",
+                "/__dev/annotations",
+                body=json.dumps({"note": "csrf", "mode": "execute"}).encode("utf-8"),
+                headers=bad_headers,
+            )
+            assert status == 403
+            status, _h, _b = _http_request(
+                proxy_addr,
+                "PATCH",
+                f"/__dev/annotations/{created_id}",
+                body=json.dumps({"action": "send"}).encode("utf-8"),
+                headers=bad_headers,
+            )
+            assert status == 403
+            status, _h, _b = _http_request(
+                proxy_addr,
+                "DELETE",
+                f"/__dev/annotations/{created_id}",
+                headers=bad_headers,
+            )
+            assert status == 403
+        assert fake_sink.delivered == []
+
+        # Wrong or missing Content-Type on POST/PATCH/DELETE rejected with 415.
+        local_origin = f"http://{proxy_addr[0]}:{proxy_addr[1]}"
+        status, _h, _b = _http_request(
+            proxy_addr,
+            "POST",
+            "/__dev/annotations",
+            body=b'{"note":"bad ct"}',
+            headers={"Origin": local_origin, "Content-Type": "text/plain"},
+        )
+        assert status == 415
+        status, _h, _b = _http_request(
+            proxy_addr,
+            "DELETE",
+            f"/__dev/annotations/{created_id}",
+            headers={"Origin": local_origin},
+        )
+        assert status == 415
+        assert fake_sink.delivered == []
+
+        # Proxied foreign Origin on POST is rejected with 403 and NEVER hits upstream.
+        status, _h, _b = _http_request(
+            proxy_addr,
+            "POST",
+            "/echo",
+            body=b"forbidden",
+            headers={"Origin": "https://attacker.example"},
+        )
+        assert status == 403
+        assert state.request_count == 0
+
+        # Proxied foreign Origin on GET is passed through unmodified (never rewritten!).
+        status, _h, body = _http_request(
+            proxy_addr,
+            "GET",
+            "/api/data",
+            headers={"Origin": "https://attacker.example"},
+        )
+        assert status == 200
+        assert json.loads(body.decode("utf-8"))["headers"]["origin"] == (
+            "https://attacker.example"
+        )
+
+
+def test_repeated_connection_headers_and_trailer_stripped(tmp_path: Path) -> None:
+    with _running_proxy(tmp_path) as (proxy_addr, _upstream_addr, _state, _queue_path):
+        raw_req = (
+            f"GET /hop-headers HTTP/1.1\r\n"
+            f"Host: {proxy_addr[0]}:{proxy_addr[1]}\r\n"
+            f"Connection: X-Req-One\r\n"
+            f"Connection: X-Req-Two, close\r\n"
+            f"X-Req-One: drop-me-1\r\n"
+            f"X-Req-Two: drop-me-2\r\n"
+            f"Trailer: X-Sum\r\n"
+            f"X-Client-Keep: keep-me\r\n"
+            f"\r\n"
+        ).encode("ascii")
+        raw_resp = _raw_http_exchange(proxy_addr, raw_req)
+        head_bytes, _, body_bytes = raw_resp.partition(b"\r\n\r\n")
+        resp_lines = head_bytes.decode("latin-1").split("\r\n")
+        assert resp_lines[0].startswith("HTTP/1.1 200")
+        resp_headers = {
+            line.split(":", 1)[0].strip().lower(): line.split(":", 1)[1].strip()
+            for line in resp_lines[1:]
+            if ":" in line
+        }
+        # Downstream response stripped all repeated Connection-nominated headers + Trailer.
+        assert "x-resp-one" not in resp_headers
+        assert "x-resp-two" not in resp_headers
+        assert "trailer" not in resp_headers
+        assert resp_headers["x-keep"] == "kept"
+
+        # Upstream request stripped all repeated Connection-nominated headers + Trailer.
+        seen = json.loads(body_bytes.decode("utf-8"))["headers"]
+        assert "x-req-one" not in seen
+        assert "x-req-two" not in seen
+        assert "trailer" not in seen
+        assert seen["x-client-keep"] == "keep-me"
+
+
+def test_framing_ambiguity_body_limits_and_streaming_upload(tmp_path: Path) -> None:
+    with _running_proxy(tmp_path) as (proxy_addr, _upstream_addr, _state, _queue_path):
+        # Ambiguous Transfer-Encoding + Content-Length rejected with 400.
+        ambiguous = (
+            f"POST /echo HTTP/1.1\r\n"
+            f"Host: {proxy_addr[0]}:{proxy_addr[1]}\r\n"
+            f"Origin: http://{proxy_addr[0]}:{proxy_addr[1]}\r\n"
+            f"Transfer-Encoding: chunked\r\n"
+            f"Content-Length: 5\r\n"
+            f"Connection: close\r\n"
+            f"\r\n"
+            f"5\r\nhello\r\n0\r\n\r\n"
+        ).encode("ascii")
+        resp = _raw_http_exchange(proxy_addr, ambiguous)
+        assert resp.startswith(b"HTTP/1.1 400")
+
+        # Oversized Content-Length on /__dev/annotations rejected with 413 without buffering.
+        oversized = (
+            f"POST /__dev/annotations HTTP/1.1\r\n"
+            f"Host: {proxy_addr[0]}:{proxy_addr[1]}\r\n"
+            f"Origin: http://{proxy_addr[0]}:{proxy_addr[1]}\r\n"
+            f"Content-Type: application/json\r\n"
+            f"Content-Length: {proxy.MAX_ANNOTATION_BODY_BYTES + 100}\r\n"
+            f"Connection: close\r\n"
+            f"\r\n"
+        ).encode("ascii")
+        resp = _raw_http_exchange(proxy_addr, oversized)
+        assert resp.startswith(b"HTTP/1.1 413")
+
+        # Proxied chunked POST upload streams through cleanly to upstream.
+        chunked_upload = (
+            f"POST /echo HTTP/1.1\r\n"
+            f"Host: {proxy_addr[0]}:{proxy_addr[1]}\r\n"
+            f"Origin: http://{proxy_addr[0]}:{proxy_addr[1]}\r\n"
+            f"Transfer-Encoding: chunked\r\n"
+            f"Connection: close\r\n"
+            f"\r\n"
+            f"6\r\nhello \r\n5\r\nworld\r\n0\r\n\r\n"
+        ).encode("ascii")
+        resp = _raw_http_exchange(proxy_addr, chunked_upload)
+        assert resp.startswith(b"HTTP/1.1 200")
+        body = resp.split(b"\r\n\r\n", 1)[1]
+        assert json.loads(body.decode("utf-8"))["body"] == "hello world"
+
+
 def test_proxy_sse_streams_without_buffering(tmp_path: Path) -> None:
     with _running_proxy(tmp_path) as (proxy_addr, _upstream_addr, state, _queue):
         conn = http.client.HTTPConnection(proxy_addr[0], proxy_addr[1], timeout=5.0)
@@ -387,14 +745,28 @@ def test_proxy_sse_streams_without_buffering(tmp_path: Path) -> None:
             conn.close()
 
 
-def test_annotations_rest_endpoints_and_offline_fallback(tmp_path: Path) -> None:
-    fake_sink = _RecordingSink(online=True)
+def test_annotations_rest_endpoints_offline_fallback_and_done_preservation(
+    tmp_path: Path,
+) -> None:
+    queue_path = tmp_path / "out" / "dev-annotations" / "queue.jsonl"
+    mark_done_during_deliver = False
+
+    def _on_deliver(item: dict[str, Any]) -> None:
+        if mark_done_during_deliver:
+            # Simulate an external agent marking the item done via queue CLI mid-delivery.
+            proxy.AnnotationStore(queue_path).update_item(
+                item["id"],
+                lambda rec: {**rec, "status": "done"},
+            )
+
+    fake_sink = _RecordingSink(online=True, on_deliver=_on_deliver)
     with _running_proxy(tmp_path, sink=fake_sink) as (
         proxy_addr,
         _upstream,
         _state,
-        queue_path,
+        _q,
     ):
+        headers = _trusted_json_headers(proxy_addr)
         status, _h, body = _http_request(proxy_addr, "GET", "/__dev/annotations")
         assert status == 200
         initial = json.loads(body.decode("utf-8"))
@@ -410,7 +782,7 @@ def test_annotations_rest_endpoints_and_offline_fallback(tmp_path: Path) -> None
         # POST in execute mode delivers immediately and persists status=sent.
         payload = json.dumps(
             {
-                "url": "http://127.0.0.1:8781/library",
+                "url": f"http://{proxy_addr[0]}:{proxy_addr[1]}/library",
                 "pathname": "/library",
                 "selector": "button#refresh",
                 "note": "Tighten spacing around the refresh button",
@@ -418,11 +790,7 @@ def test_annotations_rest_endpoints_and_offline_fallback(tmp_path: Path) -> None
             }
         ).encode("utf-8")
         status, _h, body = _http_request(
-            proxy_addr,
-            "POST",
-            "/__dev/annotations",
-            body=payload,
-            headers={"Content-Type": "application/json"},
+            proxy_addr, "POST", "/__dev/annotations", body=payload, headers=headers
         )
         assert status == 201
         created = json.loads(body.decode("utf-8"))
@@ -432,6 +800,18 @@ def test_annotations_rest_endpoints_and_offline_fallback(tmp_path: Path) -> None
         assert created["item"]["delivered_to_name"] == "agent-main"
         assert len(fake_sink.delivered) == 1
         assert queue_path.is_file()
+
+        # Conditional transition preserves "done" if agent completed item before deliver returned.
+        mark_done_during_deliver = True
+        status, _h, body = _http_request(
+            proxy_addr, "POST", "/__dev/annotations", body=payload, headers=headers
+        )
+        mark_done_during_deliver = False
+        assert status == 201
+        raced_item = json.loads(body.decode("utf-8"))["item"]
+        assert raced_item["status"] == "done"
+        persisted_raced = proxy.AnnotationStore(queue_path).get_item(raced_item["id"])
+        assert persisted_raced is not None and persisted_raced["status"] == "done"
 
         # POST in todo mode queues without delivering.
         todo_payload = json.dumps(
@@ -443,29 +823,19 @@ def test_annotations_rest_endpoints_and_offline_fallback(tmp_path: Path) -> None
             }
         ).encode("utf-8")
         status, _h, body = _http_request(
-            proxy_addr,
-            "POST",
-            "/__dev/annotations",
-            body=todo_payload,
-            headers={"Content-Type": "application/json"},
+            proxy_addr, "POST", "/__dev/annotations", body=todo_payload, headers=headers
         )
         assert status == 201
         todo_id = json.loads(body.decode("utf-8"))["item"]["id"]
         assert json.loads(body.decode("utf-8"))["item"]["status"] == "queued"
-        assert len(fake_sink.delivered) == 1
 
         # When sink goes offline, execute mode falls back cleanly to status=queued.
         fake_sink.online = False
         status, _h, body = _http_request(
-            proxy_addr,
-            "POST",
-            "/__dev/annotations",
-            body=payload,
-            headers={"Content-Type": "application/json"},
+            proxy_addr, "POST", "/__dev/annotations", body=payload, headers=headers
         )
         assert status == 201
-        offline_item = json.loads(body.decode("utf-8"))["item"]
-        assert offline_item["status"] == "queued"
+        assert json.loads(body.decode("utf-8"))["item"]["status"] == "queued"
 
         # PATCH send while offline returns 503.
         status, _h, _body = _http_request(
@@ -473,7 +843,7 @@ def test_annotations_rest_endpoints_and_offline_fallback(tmp_path: Path) -> None
             "PATCH",
             f"/__dev/annotations/{todo_id}",
             body=json.dumps({"action": "send"}).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers=headers,
         )
         assert status == 503
 
@@ -484,7 +854,7 @@ def test_annotations_rest_endpoints_and_offline_fallback(tmp_path: Path) -> None
             "PATCH",
             f"/__dev/annotations/{todo_id}",
             body=json.dumps({"action": "send"}).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers=headers,
         )
         assert status == 200
         assert json.loads(body.decode("utf-8"))["item"]["status"] == "sent"
@@ -495,18 +865,18 @@ def test_annotations_rest_endpoints_and_offline_fallback(tmp_path: Path) -> None
             "PATCH",
             f"/__dev/annotations/{item_id}",
             body=json.dumps({"action": "done"}).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers=headers,
         )
         assert status == 200
         assert json.loads(body.decode("utf-8"))["item"]["status"] == "done"
 
         # DELETE removes item, and repeating DELETE returns 404.
         status, _h, _body = _http_request(
-            proxy_addr, "DELETE", f"/__dev/annotations/{item_id}"
+            proxy_addr, "DELETE", f"/__dev/annotations/{item_id}", headers=headers
         )
         assert status == 200
         status, _h, _body = _http_request(
-            proxy_addr, "DELETE", f"/__dev/annotations/{item_id}"
+            proxy_addr, "DELETE", f"/__dev/annotations/{item_id}", headers=headers
         )
         assert status == 404
 
@@ -653,7 +1023,9 @@ def test_pi_intercom_sink_discovery_and_delivery(tmp_path: Path) -> None:
     assert "--text" in send_argv and "Fix button alignment" in send_argv
 
 
-def test_claude_tmux_sink_discovery_and_delivery(tmp_path: Path) -> None:
+def test_claude_tmux_sink_discovery_verification_and_control_char_safety(
+    tmp_path: Path,
+) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
     other = tmp_path / "other"
@@ -662,6 +1034,7 @@ def test_claude_tmux_sink_discovery_and_delivery(tmp_path: Path) -> None:
     calls: list[list[str]] = []
     loaded_text: list[str] = []
     temp_paths_seen: list[Path] = []
+    live_cmd = "claude"
 
     def fake_runner(
         argv: list[str], **_kwargs: Any
@@ -671,11 +1044,15 @@ def test_claude_tmux_sink_discovery_and_delivery(tmp_path: Path) -> None:
         if subcmd == "list-panes":
             return _completed(
                 stdout=(
-                    f"%1\twork:0.0\tbash\t{repo}\tbash\n"
-                    f"%2\twork:0.1\tclaude\t{other}\tClaude Code\n"
-                    f"%3\twork:0.2\tclaude\t{repo}\tClaude Code\n"
+                    f"%1\twork:0.0\tbash\t{repo}\n"
+                    f"%2\twork:0.1\tclaude\t{other}\n"
+                    f"%3\twork:0.2\tclaude\t{repo}\n"
                 )
             )
+        if subcmd == "display-message":
+            if "#{pane_current_command}" == argv[-1]:
+                return _completed(stdout=f"{live_cmd}\n")
+            return _completed(stdout=f"%9\tdev:1.0\t{live_cmd}\t{repo}\n")
         if subcmd == "load-buffer":
             buf_file = Path(argv[-1])
             temp_paths_seen.append(buf_file)
@@ -703,35 +1080,100 @@ def test_claude_tmux_sink_discovery_and_delivery(tmp_path: Path) -> None:
     assert loaded_text == ["Multi-line\nprompt $(echo safe)"]
     assert temp_paths_seen and not temp_paths_seen[0].exists()
     subcommands = [argv[1] for argv in calls]
-    assert subcommands == ["list-panes", "load-buffer", "paste-buffer", "send-keys"]
+    assert subcommands == [
+        "list-panes",
+        "display-message",
+        "load-buffer",
+        "paste-buffer",
+        "send-keys",
+    ]
     assert "%3" in calls[-2]
     assert calls[-1][-1] == "Enter"
 
+    # Control characters are stripped by format_annotation_prompt...
+    sanitized = proxy.format_annotation_prompt(
+        {
+            "id": "ann-esc",
+            "note": "Fix\x1b[201~title\x03\x7f\x9b\r\nnext\tline",
+            "pathname": "/",
+            "selector": "h1",
+        }
+    )
+    assert not proxy.has_terminal_control_chars(sanitized)
+    assert "\x1b" not in sanitized
+    assert "\x03" not in sanitized
+    assert "\x7f" not in sanitized
+    assert "\x9b" not in sanitized
+    assert "next\tline" in sanitized
 
-def test_claude_print_sink_spawns_background_process(tmp_path: Path) -> None:
+    # ...and ClaudeTmuxSink.deliver also rejects raw prompts containing control chars.
+    calls.clear()
+    rejected_ctrl = sink.deliver(
+        {"id": "ann-bad"}, "escape\x1b[201~rm -rf /", target=target
+    )
+    assert rejected_ctrl.delivered is False
+    assert "control" in rejected_ctrl.error.lower()
+    assert calls == []
+
+    # Unsafe shell pane rejected immediately before delivery even with explicit target.
+    live_cmd = "bash"
+    explicit_shell_sink = proxy.ClaudeTmuxSink(
+        repo,
+        tmux_target="dev:1.0",
+        which=lambda name: "/usr/bin/tmux" if name == "tmux" else None,
+        runner=fake_runner,
+    )
+    assert explicit_shell_sink.discover() is None
+    calls.clear()
+    rejected_pane = sink.deliver({"id": "ann-shell"}, "Safe prompt", target=target)
+    assert rejected_pane.delivered is False
+    assert "not claude" in rejected_pane.error.lower()
+    assert [argv[1] for argv in calls] == ["display-message"]
+
+
+def test_claude_print_sink_concurrency_limit_and_watchdog_timeout(
+    tmp_path: Path,
+) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
     spawned: list[tuple[list[str], dict[str, Any]]] = []
+    release = threading.Event()
+    killed = threading.Event()
 
-    class _FakeProc:
+    class _HangingProc:
         pid = 43210
 
-    def fake_spawner(argv: list[str], **kwargs: Any) -> _FakeProc:
+        def wait(self, timeout: float | None = None) -> int:
+            if not release.wait(timeout=timeout):
+                raise subprocess.TimeoutExpired(cmd=["claude"], timeout=timeout or 0)
+            return 0
+
+        def terminate(self) -> None:
+            killed.set()
+            release.set()
+
+        def kill(self) -> None:
+            killed.set()
+            release.set()
+
+    def fake_spawner(argv: list[str], **kwargs: Any) -> _HangingProc:
         spawned.append((list(argv), dict(kwargs)))
-        return _FakeProc()
+        return _HangingProc()
 
     sink = proxy.ClaudePrintSink(
         repo,
         claude_flags="--permission-mode acceptEdits",
+        timeout=0.15,
+        max_concurrent=1,
         which=lambda name: "/usr/local/bin/claude" if name == "claude" else None,
         spawner=fake_spawner,
     )
     target = sink.discover()
     assert target is not None and target.kind == "claude-print"
 
-    result = sink.deliver({"id": "ann-bg"}, "Inspect footer bar")
-    assert result.delivered is True
-    assert result.target is not None and result.target.id == "pid:43210"
+    first = sink.deliver({"id": "ann-bg-1"}, "Inspect footer bar")
+    assert first.delivered is True
+    assert first.target is not None and first.target.id == "pid:43210"
     argv, kwargs = spawned[0]
     assert argv[0] == "/usr/local/bin/claude"
     assert "--permission-mode" in argv and "acceptEdits" in argv
@@ -739,12 +1181,26 @@ def test_claude_print_sink_spawns_background_process(tmp_path: Path) -> None:
     assert kwargs["cwd"] == str(repo)
     assert kwargs["start_new_session"] is True
 
+    # Second concurrent request is rejected while the first holds the single slot.
+    second = sink.deliver({"id": "ann-bg-2"}, "Should wait")
+    assert second.delivered is False
+    assert "concurrency limit" in second.error.lower()
+
+    # Watchdog terminates timed-out child and frees the concurrency slot.
+    assert killed.wait(timeout=2.0)
+    deadline = time.monotonic() + 2.0
+    third = sink.deliver({"id": "ann-bg-3"}, "Slot freed")
+    while not third.delivered and time.monotonic() < deadline:
+        time.sleep(0.02)
+        third = sink.deliver({"id": "ann-bg-3"}, "Slot freed")
+    assert third.delivered is True
+
 
 def test_command_sink_delivers_json_and_prompt_on_stdin(tmp_path: Path) -> None:
-    repo = tmp_path / "repo"
+    repo = tmp_path / "repo with spaces"
     repo.mkdir()
     capture_file = tmp_path / "captured.json"
-    helper_script = tmp_path / "sink_echo.py"
+    helper_script = tmp_path / "sink echo.py"
     helper_script.write_text(
         "import pathlib, sys\n"
         f"pathlib.Path({str(capture_file)!r}).write_text(sys.stdin.read(), encoding='utf-8')\n",
@@ -753,7 +1209,7 @@ def test_command_sink_delivers_json_and_prompt_on_stdin(tmp_path: Path) -> None:
     sink = proxy.CommandSink(
         repo,
         tmp_path / "queue.jsonl",
-        sink_command=f"{sys.executable} {helper_script}",
+        sink_command=shlex.join([sys.executable, str(helper_script)]),
     )
     target = sink.discover()
     assert target is not None and target.kind == "command"
@@ -774,14 +1230,12 @@ def test_auto_sink_precedence_and_queue_fallback() -> None:
     tmux_sink.name = "claude-tmux"
 
     auto = proxy.AutoSink([pi_sink, tmux_sink])
-    # Falls through offline pi-intercom to live claude-tmux.
     target = auto.discover()
     assert target is not None and target.kind == "claude-tmux"
     res = auto.deliver({"id": "ann-auto-1"}, "Try tmux")
     assert res.delivered is True
     assert len(tmux_sink.delivered) == 1
 
-    # When both are offline, auto returns target=None and falls back to queue.
     tmux_sink.online = False
     assert auto.discover() is None
     res_offline = auto.deliver({"id": "ann-auto-2"}, "Queue me")
@@ -793,7 +1247,7 @@ def test_claude_tmux_explicit_target_and_pi_cli_override(tmp_path: Path) -> None
     def fake_tmux(argv: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
         assert argv[1] == "display-message"
         assert "dev:1.0" in argv
-        return _completed(stdout=f"%9\tdev:1.0\tclaude\t{tmp_path}\tClaude\n")
+        return _completed(stdout=f"%9\tdev:1.0\tclaude\t{tmp_path}\n")
 
     tmux_sink = proxy.ClaudeTmuxSink(
         tmp_path,

@@ -1,30 +1,37 @@
 #!/usr/bin/env python3
 """Local reverse proxy for browser element annotations and multi-agent delivery.
 
-Proxies a local dev server (for example ``wgsextractd`` on ``127.0.0.1:8780``),
-injects ``/__dev/annotate.js`` into HTML pages, stores annotations atomically
-in a JSONL queue, and delivers prompts to Pi, Claude Code, Codex, or custom
-commands. Uses only the Python 3.13 standard library.
+Proxies a local dev server (for example a Web UI dev server on ``127.0.0.1:8787``
+or ``127.0.0.1:8780``), injects ``/__dev/annotate.js`` into ``200 OK`` HTML
+pages, stores annotations atomically in a JSONL queue with interprocess file
+locking, and delivers prompts to Pi, Claude Code, Codex, or custom commands.
+Uses only the Python 3.13 standard library.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import errno
 import gzip
 import http.client
 import http.server
+import io
 import ipaddress
 import json
 import os
 import secrets
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
 import threading
-from collections.abc import Callable, Mapping, Sequence
+import time
+import zlib
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -33,15 +40,41 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 
 import tomllib
 
+if sys.platform == "win32":
+    import msvcrt
+
+    def _try_flock(fd: int) -> None:
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+
+    def _funlock(fd: int) -> None:
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+
+else:
+    import fcntl
+
+    def _try_flock(fd: int) -> None:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def _funlock(fd: int) -> None:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
 DEFAULT_LISTEN = "127.0.0.1:8781"
 DEFAULT_UPSTREAM = "http://127.0.0.1:8780"
 DEFAULT_SINK = "auto"
 DEFAULT_CLAUDE_BIN = "claude"
+DEFAULT_CLAUDE_TIMEOUT_SECONDS = 300.0
+DEFAULT_CLAUDE_MAX_CONCURRENT = 2
 INJECT_TAG = b'<script defer src="/__dev/annotate.js"></script>'
 INJECT_MARKER = b"/__dev/annotate.js"
 MAX_ANNOTATION_BODY_BYTES = 256 * 1024
 MAX_PATCH_BODY_BYTES = 16 * 1024
+MAX_HTML_INJECT_BYTES = 16 * 1024 * 1024
+MAX_CHUNK_LINE_BYTES = 4096
+MAX_TRAILER_HEADERS = 64
+STREAM_CHUNK_BYTES = 65536
 UPSTREAM_CONNECT_TIMEOUT_SECONDS = 30.0
+QUEUE_LOCK_TIMEOUT_SECONDS = 30.0
 
 SINK_CHOICES = (
     "auto",
@@ -59,7 +92,7 @@ HOP_BY_HOP_HEADERS = frozenset(
         "proxy-authenticate",
         "proxy-authorization",
         "te",
-        "trailers",
+        "trailer",
         "transfer-encoding",
         "upgrade",
     }
@@ -68,7 +101,25 @@ HOP_BY_HOP_HEADERS = frozenset(
 VALID_CONFIG_KEYS = frozenset(
     {
         "listen",
-        "allow_non_loopback",
+        "upstream",
+        "repo",
+        "queue",
+        "sink",
+        "pi_intercom_cli",
+        "tmux_target",
+        "claude_bin",
+        "claude_flags",
+        "claude_timeout",
+        "claude_max_concurrent",
+        "sink_command",
+        "ui_script",
+        "allowed_origins",
+    }
+)
+
+_STRING_CONFIG_KEYS = frozenset(
+    {
+        "listen",
         "upstream",
         "repo",
         "queue",
@@ -111,8 +162,11 @@ class ProxyConfig:
     tmux_target: str | None = None
     claude_bin: str = DEFAULT_CLAUDE_BIN
     claude_flags: str = ""
+    claude_timeout: float = DEFAULT_CLAUDE_TIMEOUT_SECONDS
+    claude_max_concurrent: int = DEFAULT_CLAUDE_MAX_CONCURRENT
     sink_command: str = ""
     ui_script: Path | None = None
+    allowed_origins: tuple[str, ...] = ()
 
     @property
     def resolved_repo(self) -> Path:
@@ -167,6 +221,13 @@ class DeliverySink(Protocol):
     ) -> DeliveryResult: ...
 
 
+class _BodyReadError(Exception):
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
 def is_loopback_host(host: str) -> bool:
     """Return True only for localhost or loopback IP addresses."""
     normalized = host.strip().lower()
@@ -178,6 +239,66 @@ def is_loopback_host(host: str) -> bool:
         return ipaddress.ip_address(normalized).is_loopback
     except ValueError:
         return False
+
+
+def _format_host_port(host: str, port: int) -> str:
+    bare = host.strip().lower()
+    if ":" in bare and not bare.startswith("["):
+        return f"[{bare}]:{port}"
+    return f"{bare}:{port}"
+
+
+def normalize_origin(value: str) -> str:
+    """Validate and canonicalize an HTTP(S) origin string ``scheme://host[:port]``."""
+    raw = value.strip()
+    parsed = urlsplit(raw)
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"}:
+        raise ValueError(f"origin must use http or https: {value!r}")
+    if (
+        not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        raise ValueError(f"invalid origin authority: {value!r}")
+    if parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
+        raise ValueError(f"origin must not include path, query, or fragment: {value!r}")
+    host = parsed.hostname.lower()
+    if ":" in host and not host.startswith("["):
+        host_repr = f"[{host}]"
+    else:
+        host_repr = host
+    port = parsed.port
+    default_port = 443 if scheme == "https" else 80
+    if port is None or port == default_port:
+        return f"{scheme}://{host_repr}"
+    return f"{scheme}://{host_repr}:{port}"
+
+
+def normalize_authority(value: str, *, default_port: int | None = None) -> str | None:
+    """Parse an HTTP Host authority into canonical lowercase ``host[:port]``."""
+    raw = value.strip()
+    if not raw or any(ch.isspace() or ord(ch) < 0x20 for ch in raw):
+        return None
+    if "/" in raw or "@" in raw or "?" in raw or "#" in raw:
+        return None
+    parsed = urlsplit(f"http://{raw}")
+    if (
+        not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    host = parsed.hostname.lower()
+    host_repr = f"[{host}]" if ":" in host else host
+    effective_port = port if port is not None else default_port
+    if effective_port is None:
+        return host_repr
+    return f"{host_repr}:{effective_port}"
 
 
 def parse_listen_address(
@@ -254,14 +375,82 @@ def paths_match(candidate: str, repo: Path) -> bool:
 
 
 def load_toml_config(path: Path) -> dict[str, Any]:
-    """Load optional proxy settings from a TOML file."""
+    """Load and strictly type-check optional proxy settings from a TOML file."""
     raw = tomllib.loads(path.read_text(encoding="utf-8"))
     section = raw.get("dev_annotate")
     table: Mapping[str, Any] = section if isinstance(section, Mapping) else raw
+    if "allow_non_loopback" in table:
+        raise ValueError(
+            "allow_non_loopback cannot be configured in TOML; "
+            "pass --allow-non-loopback explicitly on the CLI"
+        )
     unknown = sorted(set(table) - VALID_CONFIG_KEYS)
     if unknown:
         raise ValueError(f"unknown config key(s) in {path}: {', '.join(unknown)}")
-    return dict(table)
+    validated: dict[str, Any] = {}
+    for key, value in table.items():
+        if key in _STRING_CONFIG_KEYS:
+            if not isinstance(value, str):
+                raise ValueError(
+                    f"config key {key!r} in {path} must be a string, "
+                    f"got {type(value).__name__}"
+                )
+            validated[key] = value
+        elif key == "allowed_origins":
+            if not isinstance(value, list) or not all(
+                isinstance(entry, str) for entry in value
+            ):
+                raise ValueError(
+                    f"config key 'allowed_origins' in {path} must be a list of strings"
+                )
+            validated[key] = [normalize_origin(entry) for entry in value]
+        elif key == "claude_timeout":
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or value <= 0
+            ):
+                raise ValueError(
+                    f"config key 'claude_timeout' in {path} must be a positive number"
+                )
+            validated[key] = float(value)
+        elif key == "claude_max_concurrent":
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(
+                    f"config key 'claude_max_concurrent' in {path} must be an integer >= 1"
+                )
+            validated[key] = value
+    return validated
+
+
+def _is_forbidden_control_char(ch: str) -> bool:
+    code = ord(ch)
+    if code < 0x20:
+        return ch not in {"\n", "\t"}
+    return code == 0x7F or (0x80 <= code <= 0x9F)
+
+
+def has_terminal_control_chars(text: str) -> bool:
+    """Return True if ``text`` contains any disallowed terminal control character."""
+    return any(_is_forbidden_control_char(ch) for ch in text)
+
+
+def strip_terminal_control_chars(text: str) -> str:
+    """Normalize CRLF/CR to LF and remove disallowed terminal control characters."""
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    return "".join(ch for ch in normalized if not _is_forbidden_control_char(ch))
+
+
+def escape_log_text(text: str) -> str:
+    """Escape control characters before writing untrusted request text to logs."""
+    out: list[str] = []
+    for ch in text:
+        code = ord(ch)
+        if code < 0x20 or code == 0x7F or (0x80 <= code <= 0x9F):
+            out.append(f"\\x{code:02x}")
+        else:
+            out.append(ch)
+    return "".join(out)
 
 
 def _new_annotation_id() -> str:
@@ -273,7 +462,7 @@ def _utc_timestamp() -> str:
 
 
 def format_annotation_prompt(item: Mapping[str, Any]) -> str:
-    """Format a structured annotation record into a clear agent prompt."""
+    """Format a structured annotation record into a terminal-safe agent prompt."""
     item_id = str(item.get("id") or "")
     build = str(item.get("build") or "").strip()
     header = f"UI Annotation [{item_id}] from live dev server"
@@ -321,15 +510,51 @@ def format_annotation_prompt(item: Mapping[str, Any]) -> str:
             f"(for example: `python scripts/dev_annotate_proxy.py queue done {item_id}`).",
         ]
     )
-    return "\n".join(lines)
+    return strip_terminal_control_chars("\n".join(lines))
+
+
+@contextlib.contextmanager
+def _queue_file_lock(
+    queue_path: Path, timeout: float = QUEUE_LOCK_TIMEOUT_SECONDS
+) -> Iterator[None]:
+    """Hold an interprocess advisory lock on ``<queue_path>.lock``."""
+    queue_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = Path(f"{queue_path}.lock")
+    # Keep the lock inode in place so concurrent processes lock the same file.
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            try:
+                _try_flock(fd)
+                break
+            except OSError as exc:
+                if exc.errno not in {errno.EAGAIN, errno.EACCES}:
+                    raise
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(
+                        f"timed out waiting for queue lock: {lock_path}"
+                    ) from None
+                time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
+        try:
+            yield
+        finally:
+            _funlock(fd)
+    finally:
+        os.close(fd)
 
 
 class AnnotationStore:
-    """Thread-safe JSONL annotation store with atomic temp-file replacement."""
+    """Thread- and process-safe JSONL store with atomic temp-file replacement."""
 
     def __init__(self, queue_path: Path) -> None:
         self.queue_path = queue_path
         self._lock = threading.Lock()
+
+    @contextlib.contextmanager
+    def _locked(self) -> Iterator[None]:
+        with self._lock, _queue_file_lock(self.queue_path):
+            yield
 
     def _load_unlocked(self) -> list[dict[str, Any]]:
         if not self.queue_path.exists():
@@ -376,11 +601,11 @@ class AnnotationStore:
                     pass
 
     def list_items(self) -> list[dict[str, Any]]:
-        with self._lock:
+        with self._locked():
             return self._load_unlocked()
 
     def get_item(self, item_id: str) -> dict[str, Any] | None:
-        with self._lock:
+        with self._locked():
             for item in self._load_unlocked():
                 if item.get("id") == item_id:
                     return dict(item)
@@ -388,7 +613,7 @@ class AnnotationStore:
 
     def add_item(self, item: Mapping[str, Any]) -> dict[str, Any]:
         record = dict(item)
-        with self._lock:
+        with self._locked():
             items = self._load_unlocked()
             items.append(record)
             self._save_unlocked(items)
@@ -399,7 +624,7 @@ class AnnotationStore:
         item_id: str,
         updater: Callable[[dict[str, Any]], dict[str, Any]],
     ) -> dict[str, Any] | None:
-        with self._lock:
+        with self._locked():
             items = self._load_unlocked()
             for index, existing in enumerate(items):
                 if existing.get("id") == item_id:
@@ -410,7 +635,7 @@ class AnnotationStore:
         return None
 
     def delete_item(self, item_id: str) -> bool:
-        with self._lock:
+        with self._locked():
             items = self._load_unlocked()
             remaining = [item for item in items if item.get("id") != item_id]
             if len(remaining) == len(items):
@@ -580,8 +805,13 @@ class PiIntercomSink:
         return DeliveryResult(delivered=True, target=resolved)
 
 
+def _is_claude_foreground_command(command: str) -> bool:
+    name = Path(command.strip()).name.lower()
+    return name in {"claude", "claude.exe"}
+
+
 class ClaudeTmuxSink:
-    """Deliver annotations to a live Claude Code tmux pane via load/paste-buffer."""
+    """Deliver annotations to a verified Claude Code tmux pane via load/paste-buffer."""
 
     name = "claude-tmux"
 
@@ -598,13 +828,32 @@ class ClaudeTmuxSink:
         self._which = which
         self._runner = runner
 
+    def _verify_live_claude_pane(self, tmux_bin: str, pane_id: str) -> bool:
+        try:
+            proc = self._runner(
+                [
+                    tmux_bin,
+                    "display-message",
+                    "-p",
+                    "-t",
+                    pane_id,
+                    "#{pane_current_command}",
+                ],
+                timeout=5.0,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return False
+        if proc.returncode != 0:
+            return False
+        return _is_claude_foreground_command(proc.stdout.strip())
+
     def discover(self) -> AgentTarget | None:
         tmux_bin = self._which("tmux")
         if not tmux_bin:
             return None
         fmt = (
             "#{pane_id}\t#{session_name}:#{window_index}.#{pane_index}\t"
-            "#{pane_current_command}\t#{pane_current_path}\t#{pane_title}"
+            "#{pane_current_command}\t#{pane_current_path}"
         )
         if self.tmux_target:
             argv = [tmux_bin, "display-message", "-p", "-t", self.tmux_target, fmt]
@@ -616,7 +865,6 @@ class ClaudeTmuxSink:
             return None
         if proc.returncode != 0:
             return None
-        fallback: AgentTarget | None = None
         for raw_line in proc.stdout.splitlines():
             parts = raw_line.split("\t")
             if len(parts) < 4:
@@ -625,33 +873,18 @@ class ClaudeTmuxSink:
             pane_label = parts[1].strip() or pane_id
             pane_cmd = parts[2].strip()
             pane_path = parts[3].strip()
-            pane_title = parts[4].strip() if len(parts) >= 5 else ""
             if not pane_id:
                 continue
-            if self.tmux_target:
-                return AgentTarget(
-                    id=pane_id,
-                    name=pane_label,
-                    kind=self.name,
-                    detail=pane_cmd or self.tmux_target,
-                )
-            if not paths_match(pane_path, self.repo):
+            if not _is_claude_foreground_command(pane_cmd):
                 continue
-            if "claude" in pane_cmd.lower():
+            if self.tmux_target or paths_match(pane_path, self.repo):
                 return AgentTarget(
                     id=pane_id,
                     name=pane_label,
                     kind=self.name,
                     detail=pane_cmd,
                 )
-            if fallback is None and "claude" in pane_title.lower():
-                fallback = AgentTarget(
-                    id=pane_id,
-                    name=pane_label,
-                    kind=self.name,
-                    detail=f"{pane_cmd} ({pane_title})".strip(),
-                )
-        return fallback
+        return None
 
     def deliver(
         self,
@@ -662,11 +895,24 @@ class ClaudeTmuxSink:
         tmux_bin = self._which("tmux")
         if not tmux_bin:
             return DeliveryResult(delivered=False, error="tmux not found")
+        if has_terminal_control_chars(prompt):
+            return DeliveryResult(
+                delivered=False,
+                error="prompt contains forbidden terminal control characters",
+            )
         resolved = target or self.discover()
         if resolved is None:
             return DeliveryResult(
                 delivered=False,
                 error="No live Claude tmux pane matching repository",
+            )
+        if not self._verify_live_claude_pane(tmux_bin, resolved.id):
+            return DeliveryResult(
+                delivered=False,
+                error=(
+                    f"refusing to paste into tmux pane {resolved.id}: "
+                    "foreground command is not claude"
+                ),
             )
         buffer_name = f"wgse-ann-{item.get('id', secrets.token_hex(4))}"
         tmp_path: Path | None = None
@@ -714,8 +960,38 @@ class ClaudeTmuxSink:
                     pass
 
 
+def _terminate_child_process(proc: Any) -> None:
+    """Terminate a timed-out child process (and its process group on POSIX)."""
+    pid = proc.pid if isinstance(proc, subprocess.Popen) else None
+    if sys.platform != "win32" and isinstance(pid, int) and pid > 0:
+        try:
+            os.killpg(pid, signal.SIGTERM)
+        except OSError:
+            with contextlib.suppress(OSError):
+                proc.terminate()
+    else:
+        with contextlib.suppress(OSError):
+            proc.terminate()
+    try:
+        proc.wait(timeout=5.0)
+        return
+    except (subprocess.TimeoutExpired, OSError):
+        pass
+    if sys.platform != "win32" and isinstance(pid, int) and pid > 0:
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except OSError:
+            with contextlib.suppress(OSError):
+                proc.kill()
+    else:
+        with contextlib.suppress(OSError):
+            proc.kill()
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+        proc.wait(timeout=5.0)
+
+
 class ClaudePrintSink:
-    """Spawn ``claude -p <prompt>`` asynchronously in the background."""
+    """Spawn supervised ``claude -p <prompt>`` children with concurrency/timeout caps."""
 
     name = "claude-print"
 
@@ -725,14 +1001,23 @@ class ClaudePrintSink:
         *,
         claude_bin: str = DEFAULT_CLAUDE_BIN,
         claude_flags: str = "",
+        timeout: float = DEFAULT_CLAUDE_TIMEOUT_SECONDS,
+        max_concurrent: int = DEFAULT_CLAUDE_MAX_CONCURRENT,
         which: Callable[[str], str | None] = shutil.which,
         spawner: Callable[..., Any] = subprocess.Popen,
     ) -> None:
+        if timeout <= 0:
+            raise ValueError("claude_timeout must be > 0")
+        if max_concurrent < 1:
+            raise ValueError("claude_max_concurrent must be >= 1")
         self.repo = repo
         self.claude_bin = claude_bin
         self.claude_flags = claude_flags
+        self.timeout = timeout
+        self.max_concurrent = max_concurrent
         self._which = which
         self._spawner = spawner
+        self._semaphore = threading.BoundedSemaphore(max_concurrent)
 
     def _resolve_binary(self) -> str | None:
         candidate = Path(self.claude_bin).expanduser()
@@ -751,6 +1036,17 @@ class ClaudePrintSink:
             detail=f"background -p in {self.repo.name}",
         )
 
+    def _supervise_child(self, proc: Any) -> None:
+        try:
+            wait_fn = getattr(proc, "wait", None)
+            if callable(wait_fn):
+                try:
+                    wait_fn(timeout=self.timeout)
+                except subprocess.TimeoutExpired:
+                    _terminate_child_process(proc)
+        finally:
+            self._semaphore.release()
+
     def deliver(
         self,
         item: Mapping[str, Any],
@@ -762,6 +1058,14 @@ class ClaudePrintSink:
             return DeliveryResult(
                 delivered=False,
                 error=f"Claude binary not found: {self.claude_bin}",
+            )
+        if not self._semaphore.acquire(blocking=False):
+            return DeliveryResult(
+                delivered=False,
+                error=(
+                    f"claude-print concurrency limit ({self.max_concurrent}) reached; "
+                    "saved to queue"
+                ),
             )
         extra_flags = (
             shlex.split(self.claude_flags) if self.claude_flags.strip() else []
@@ -777,10 +1081,18 @@ class ClaudePrintSink:
                 start_new_session=True,
             )
         except OSError as exc:
+            self._semaphore.release()
             return DeliveryResult(
                 delivered=False,
                 error=f"failed to launch claude -p: {exc}",
             )
+        watcher = threading.Thread(
+            target=self._supervise_child,
+            args=(proc,),
+            name=f"claude-print-watch-{item.get('id', 'job')}",
+            daemon=True,
+        )
+        watcher.start()
         pid = getattr(proc, "pid", None)
         delivered_target = AgentTarget(
             id=f"pid:{pid}" if pid is not None else "claude-print",
@@ -938,6 +1250,8 @@ def build_sink(config: ProxyConfig) -> DeliverySink:
             repo,
             claude_bin=config.claude_bin,
             claude_flags=config.claude_flags,
+            timeout=config.claude_timeout,
+            max_concurrent=config.claude_max_concurrent,
         )
     if config.sink == "command":
         if not config.sink_command.strip():
@@ -959,32 +1273,57 @@ def build_sink(config: ProxyConfig) -> DeliverySink:
     raise ValueError(f"unsupported sink: {config.sink!r}")
 
 
+def _decompress_gzip_bounded(body: bytes, max_bytes: int) -> bytes | None:
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(body), mode="rb") as reader:
+            while True:
+                piece = reader.read(min(STREAM_CHUNK_BYTES, max_bytes - total + 1))
+                if not piece:
+                    break
+                total += len(piece)
+                if total > max_bytes:
+                    return None
+                chunks.append(piece)
+    except (OSError, EOFError, zlib.error):
+        return None
+    return b"".join(chunks)
+
+
 def inject_script_into_html(
-    body: bytes, *, content_encoding: str | None = None
-) -> tuple[bytes, bool]:
+    body: bytes,
+    *,
+    content_encoding: str | None = None,
+    max_bytes: int = MAX_HTML_INJECT_BYTES,
+) -> tuple[bytes, bool, bool]:
     """Inject the annotation UI script before ``</body>``.
 
-    Returns ``(new_body, encoding_stripped)``. If the body is gzip-compressed,
-    it is decompressed, modified, and returned uncompressed with
-    ``encoding_stripped=True``. Unrecognized encodings are returned untouched.
+    Returns ``(new_body, encoding_stripped, modified)``. Gzip bodies are
+    decompressed up to ``max_bytes``; truncated, corrupt, or oversized payloads
+    fall back to the original bytes untouched.
     """
     encoding = (content_encoding or "").strip().lower()
     stripped = False
     html_bytes = body
     if encoding == "gzip":
-        try:
-            html_bytes = gzip.decompress(body)
-            stripped = True
-        except OSError:
-            return body, False
+        decompressed = _decompress_gzip_bounded(body, max_bytes)
+        if decompressed is None:
+            return body, False, False
+        html_bytes = decompressed
+        stripped = True
     elif encoding not in {"", "identity"}:
-        return body, False
+        return body, False, False
+    elif len(html_bytes) > max_bytes:
+        return body, False, False
 
+    modified = stripped
     if INJECT_MARKER not in html_bytes:
         idx = html_bytes.lower().rfind(b"</body>")
         if idx >= 0:
             html_bytes = html_bytes[:idx] + INJECT_TAG + html_bytes[idx:]
-    return html_bytes, stripped
+            modified = True
+    return html_bytes, stripped, modified
 
 
 def rewrite_location_header(location: str, upstream: UpstreamTarget) -> str:
@@ -998,9 +1337,9 @@ def rewrite_location_header(location: str, upstream: UpstreamTarget) -> str:
     return location
 
 
-def _connection_header_tokens(headers: Mapping[str, str]) -> set[str]:
+def _connection_header_tokens(headers: Sequence[tuple[str, str]]) -> set[str]:
     tokens: set[str] = set()
-    for key, value in headers.items():
+    for key, value in headers:
         if key.lower() == "connection":
             for part in value.split(","):
                 cleaned = part.strip().lower()
@@ -1009,23 +1348,97 @@ def _connection_header_tokens(headers: Mapping[str, str]) -> set[str]:
     return tokens
 
 
-def _read_chunked_request_body(rfile: Any) -> bytes:
+def _read_bounded_line(rfile: Any, max_len: int) -> bytes:
+    line: bytes = rfile.readline(max_len + 1)
+    if len(line) > max_len:
+        raise _BodyReadError(400, "chunk header or trailer line exceeds limit")
+    return line
+
+
+def _read_chunked_body_bounded(rfile: Any, max_bytes: int) -> bytes:
     chunks: list[bytes] = []
+    total = 0
     while True:
-        size_line = rfile.readline()
+        size_line = _read_bounded_line(rfile, MAX_CHUNK_LINE_BYTES)
         if not size_line:
-            break
+            raise _BodyReadError(400, "unexpected EOF in chunked body")
         size_text = size_line.split(b";", 1)[0].strip()
-        chunk_size = int(size_text, 16)
+        try:
+            chunk_size = int(size_text, 16)
+        except ValueError as exc:
+            raise _BodyReadError(400, "invalid chunk size") from exc
+        if chunk_size < 0:
+            raise _BodyReadError(400, "negative chunk size")
         if chunk_size == 0:
+            trailers = 0
             while True:
-                trailer = rfile.readline()
+                trailer = _read_bounded_line(rfile, MAX_CHUNK_LINE_BYTES)
                 if not trailer or trailer in {b"\r\n", b"\n"}:
                     break
+                trailers += 1
+                if trailers > MAX_TRAILER_HEADERS:
+                    raise _BodyReadError(400, "too many chunked trailer headers")
             break
-        chunks.append(rfile.read(chunk_size))
-        rfile.readline()
+        if total + chunk_size > max_bytes:
+            raise _BodyReadError(413, "request body too large")
+        remaining = chunk_size
+        while remaining > 0:
+            piece: bytes = rfile.read(min(STREAM_CHUNK_BYTES, remaining))
+            if not piece:
+                raise _BodyReadError(400, "truncated chunk data")
+            chunks.append(piece)
+            remaining -= len(piece)
+            total += len(piece)
+        crlf = _read_bounded_line(rfile, 4)
+        if crlf not in {b"\r\n", b"\n"}:
+            raise _BodyReadError(400, "missing CRLF after chunk data")
     return b"".join(chunks)
+
+
+def _iter_chunked_stream(rfile: Any) -> Iterator[bytes]:
+    while True:
+        size_line = _read_bounded_line(rfile, MAX_CHUNK_LINE_BYTES)
+        if not size_line:
+            raise _BodyReadError(400, "unexpected EOF in chunked request")
+        size_text = size_line.split(b";", 1)[0].strip()
+        try:
+            chunk_size = int(size_text, 16)
+        except ValueError as exc:
+            raise _BodyReadError(400, "invalid chunk size") from exc
+        if chunk_size < 0:
+            raise _BodyReadError(400, "negative chunk size")
+        if chunk_size == 0:
+            trailers = 0
+            while True:
+                trailer = _read_bounded_line(rfile, MAX_CHUNK_LINE_BYTES)
+                if not trailer or trailer in {b"\r\n", b"\n"}:
+                    break
+                trailers += 1
+                if trailers > MAX_TRAILER_HEADERS:
+                    raise _BodyReadError(400, "too many chunked trailer headers")
+            return
+        remaining = chunk_size
+        while remaining > 0:
+            piece: bytes = rfile.read(min(STREAM_CHUNK_BYTES, remaining))
+            if not piece:
+                raise _BodyReadError(400, "truncated chunk data")
+            remaining -= len(piece)
+            yield piece
+        crlf = _read_bounded_line(rfile, 4)
+        if crlf not in {b"\r\n", b"\n"}:
+            raise _BodyReadError(400, "missing CRLF after chunk data")
+
+
+def _disable_response_socket_timeout(
+    conn: http.client.HTTPConnection, resp: http.client.HTTPResponse
+) -> None:
+    if conn.sock is not None:
+        conn.sock.settimeout(None)
+    fp = getattr(resp, "fp", None)
+    raw = getattr(fp, "raw", None)
+    sock = getattr(raw, "_sock", None)
+    if sock is not None and hasattr(sock, "settimeout"):
+        sock.settimeout(None)
 
 
 class DevAnnotateServer(http.server.ThreadingHTTPServer):
@@ -1050,6 +1463,52 @@ class DevAnnotateServer(http.server.ThreadingHTTPServer):
         self.sink = sink
         self.ui_script_path = config.resolved_ui_script
         super().__init__((listen.host, listen.port), DevAnnotateHandler)
+        self.allowed_origins, self.allowed_authorities = self._compute_trust_sets(
+            listen
+        )
+
+    def _compute_trust_sets(
+        self, listen: ListenAddress
+    ) -> tuple[frozenset[str], frozenset[str]]:
+        bound_port = int(self.server_address[1])
+        origins: set[str] = set()
+        authorities: set[str] = set()
+
+        def _add_local_host(host_name: str) -> None:
+            authority = _format_host_port(host_name, bound_port)
+            authorities.add(authority)
+            if bound_port == 80:
+                authorities.add(
+                    f"[{host_name}]"
+                    if ":" in host_name and not host_name.startswith("[")
+                    else host_name.lower()
+                )
+            origins.add(normalize_origin(f"http://{authority}"))
+
+        if is_loopback_host(listen.host) or listen.host in {"0.0.0.0", "::"}:
+            for loopback_host in ("127.0.0.1", "localhost", "::1"):
+                _add_local_host(loopback_host)
+        if listen.host not in {"0.0.0.0", "::"}:
+            _add_local_host(listen.host)
+
+        for configured in self.config.allowed_origins:
+            canonical = normalize_origin(configured)
+            origins.add(canonical)
+            parsed = urlsplit(canonical)
+            default_port = 443 if parsed.scheme == "https" else 80
+            netloc_lower = parsed.netloc.lower()
+            authorities.add(netloc_lower)
+            if parsed.port is None:
+                authorities.add(f"{netloc_lower}:{default_port}")
+            elif parsed.port == default_port and parsed.hostname:
+                host_repr = (
+                    f"[{parsed.hostname.lower()}]"
+                    if ":" in parsed.hostname
+                    else parsed.hostname.lower()
+                )
+                authorities.add(host_repr)
+
+        return frozenset(origins), frozenset(authorities)
 
 
 class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
@@ -1059,8 +1518,9 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
     server: DevAnnotateServer
 
     def log_message(self, format: str, *args: object) -> None:
-        # Keep proxy output concise and out of stdout (which CLI scripts parse).
-        sys.stderr.write(f"[dev-annotate-proxy] {format % args}\n")
+        # Escape control characters so untrusted paths/headers cannot spoof terminal output.
+        rendered = escape_log_text(format % args)
+        sys.stderr.write(f"[dev-annotate-proxy] {rendered}\n")
 
     def do_GET(self) -> None:
         self._dispatch("GET")
@@ -1083,7 +1543,94 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
     def do_OPTIONS(self) -> None:
         self._dispatch("OPTIONS")
 
+    def _validate_host_header(self) -> bool:
+        hosts = self.headers.get_all("Host") or []
+        if len(hosts) != 1:
+            self.close_connection = True
+            self._send_json(400, {"error": "single Host header is required"})
+            return False
+        raw_host = hosts[0].strip()
+        bound_port = int(self.server.server_address[1])
+        authority = normalize_authority(raw_host)
+        if authority is None:
+            self.close_connection = True
+            self._send_json(400, {"error": "invalid Host header"})
+            return False
+        candidates = {authority}
+        if ":" not in authority.rsplit("]", 1)[-1]:
+            candidates.add(f"{authority}:80")
+            candidates.add(f"{authority}:443")
+            if bound_port == 80:
+                candidates.add(f"{authority}:{bound_port}")
+        if not (candidates & self.server.allowed_authorities):
+            self._send_json(403, {"error": "forbidden Host header"})
+            return False
+        return True
+
+    def _validate_mutation_csrf(self) -> bool:
+        origins = self.headers.get_all("Origin") or []
+        if len(origins) != 1:
+            self._send_json(
+                403, {"error": "missing or ambiguous Origin header for state change"}
+            )
+            return False
+        try:
+            canonical_origin = normalize_origin(origins[0])
+        except ValueError:
+            self._send_json(403, {"error": "invalid Origin header"})
+            return False
+        if canonical_origin not in self.server.allowed_origins:
+            self._send_json(403, {"error": "forbidden Origin header"})
+            return False
+
+        content_types = self.headers.get_all("Content-Type") or []
+        if len(content_types) != 1:
+            self._send_json(415, {"error": "Content-Type: application/json required"})
+            return False
+        media_type = content_types[0].split(";", 1)[0].strip().lower()
+        if media_type != "application/json":
+            self._send_json(415, {"error": "Content-Type: application/json required"})
+            return False
+        return True
+
+    def _validate_framing_headers(self) -> tuple[bool, int | None]:
+        """Validate Content-Length and Transfer-Encoding.
+
+        Returns ``(is_chunked, content_length)``. Raises ``_BodyReadError`` on
+        ambiguous or malformed framing headers.
+        """
+        te_values = self.headers.get_all("Transfer-Encoding") or []
+        cl_values = self.headers.get_all("Content-Length") or []
+        has_te = bool(te_values)
+        has_cl = bool(cl_values)
+        if has_te and has_cl:
+            raise _BodyReadError(
+                400, "ambiguous Transfer-Encoding and Content-Length headers"
+            )
+        if has_te:
+            tokens = [
+                part.strip().lower()
+                for header in te_values
+                for part in header.split(",")
+                if part.strip()
+            ]
+            if tokens != ["chunked"]:
+                raise _BodyReadError(400, "unsupported Transfer-Encoding")
+            return True, None
+        if has_cl:
+            if len(cl_values) != 1:
+                raise _BodyReadError(400, "duplicate Content-Length header")
+            raw_cl = cl_values[0].strip()
+            if not raw_cl.isdigit():
+                raise _BodyReadError(400, "invalid Content-Length header")
+            return False, int(raw_cl)
+        return False, None
+
     def _dispatch(self, method: str) -> None:
+        if "close" in _connection_header_tokens(list(self.headers.items())):
+            self.close_connection = True
+        if not self._validate_host_header():
+            return
         path = urlsplit(self.path).path
         if path == "/__dev/annotate.js":
             self._handle_ui_script(method)
@@ -1128,27 +1675,31 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
             extra_headers=(("Cache-Control", "no-store"),),
         )
 
-    def _read_json_body(self, max_bytes: int) -> dict[str, Any] | None:
-        length_header = self.headers.get("Content-Length")
-        if length_header is not None:
-            try:
-                length = int(length_header)
-            except ValueError:
-                return None
-            if length < 0 or length > max_bytes:
-                return None
-            raw = self.rfile.read(length)
-        elif "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
-            raw = _read_chunked_request_body(self.rfile)
-            if len(raw) > max_bytes:
-                return None
+    def _read_json_body(self, max_bytes: int) -> dict[str, Any]:
+        is_chunked, content_length = self._validate_framing_headers()
+        if is_chunked:
+            raw = _read_chunked_body_bounded(self.rfile, max_bytes)
+        elif content_length is not None:
+            if content_length > max_bytes:
+                raise _BodyReadError(413, "request body too large")
+            chunks: list[bytes] = []
+            remaining = content_length
+            while remaining > 0:
+                piece = self.rfile.read(min(STREAM_CHUNK_BYTES, remaining))
+                if not piece:
+                    raise _BodyReadError(400, "truncated request body")
+                chunks.append(piece)
+                remaining -= len(piece)
+            raw = b"".join(chunks)
         else:
             raw = b""
         try:
             parsed = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            return None
-        return parsed if isinstance(parsed, dict) else None
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise _BodyReadError(400, "invalid JSON payload") from exc
+        if not isinstance(parsed, dict):
+            raise _BodyReadError(400, "JSON payload must be an object")
+        return parsed
 
     def _handle_ui_script(self, method: str) -> None:
         if method not in {"GET", "HEAD"}:
@@ -1181,15 +1732,24 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
             )
             return
         if method == "POST":
-            body = self._read_json_body(MAX_ANNOTATION_BODY_BYTES)
-            if body is None:
-                self._send_json(400, {"error": "invalid JSON payload"})
+            if not self._validate_mutation_csrf():
+                self.close_connection = True
+                return
+            try:
+                body = self._read_json_body(MAX_ANNOTATION_BODY_BYTES)
+            except _BodyReadError as exc:
+                self.close_connection = True
+                self._send_json(exc.status, {"error": exc.message})
                 return
             note = str(body.get("note") or "").strip()
             if not note:
                 self._send_json(400, {"error": "note is required"})
                 return
-            mode = "todo" if body.get("mode") == "todo" else "execute"
+            raw_mode = body.get("mode", "execute")
+            if raw_mode not in {"execute", "todo"}:
+                self._send_json(400, {"error": "mode must be 'execute' or 'todo'"})
+                return
+            mode = str(raw_mode)
             item: dict[str, Any] = {
                 "id": _new_annotation_id(),
                 "created_at": _utc_timestamp(),
@@ -1228,7 +1788,8 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
                     delivered_target = result.target
 
                     def _mark_sent(record: dict[str, Any]) -> dict[str, Any]:
-                        record["status"] = "sent"
+                        if record.get("status") == "queued":
+                            record["status"] = "sent"
                         record["delivered_to"] = delivered_target.id
                         record["delivered_to_name"] = delivered_target.name
                         record["delivered_sink"] = delivered_target.kind
@@ -1248,6 +1809,9 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
 
     def _handle_annotation_item(self, method: str, item_id: str) -> None:
         if method == "DELETE":
+            if not self._validate_mutation_csrf():
+                self.close_connection = True
+                return
             deleted = self.server.store.delete_item(item_id)
             if not deleted:
                 self._send_json(404, {"error": "annotation not found"})
@@ -1255,9 +1819,14 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True})
             return
         if method == "PATCH":
-            body = self._read_json_body(MAX_PATCH_BODY_BYTES)
-            if body is None:
-                self._send_json(400, {"error": "invalid JSON payload"})
+            if not self._validate_mutation_csrf():
+                self.close_connection = True
+                return
+            try:
+                body = self._read_json_body(MAX_PATCH_BODY_BYTES)
+            except _BodyReadError as exc:
+                self.close_connection = True
+                self._send_json(exc.status, {"error": exc.message})
                 return
             action = str(body.get("action") or "")
             existing = self.server.store.get_item(item_id)
@@ -1295,7 +1864,8 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
                 delivered_target = result.target
 
                 def _mark_sent(record: dict[str, Any]) -> dict[str, Any]:
-                    record["status"] = "sent"
+                    if record.get("status") != "done":
+                        record["status"] = "sent"
                     record["delivered_to"] = delivered_target.id
                     record["delivered_to_name"] = delivered_target.name
                     record["delivered_sink"] = delivered_target.kind
@@ -1308,63 +1878,95 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
             return
         self._send_json(405, {"error": "method not allowed"})
 
-    def _build_upstream_headers(self) -> dict[str, str]:
+    def _build_upstream_headers(
+        self, method: str
+    ) -> tuple[list[tuple[str, str]] | None, int | None, str | None]:
+        """Build forwarded headers and enforce Origin policy for proxied requests.
+
+        Returns ``(headers, error_status, error_message)``.
+        """
         upstream = self.server.upstream
-        hop_tokens = HOP_BY_HOP_HEADERS | _connection_header_tokens(
-            dict(self.headers.items())
-        )
-        forwarded: dict[str, str] = {}
-        seen_lower: set[str] = set()
-        for key, value in self.headers.items():
+        raw_pairs = list(self.headers.items())
+        hop_tokens = HOP_BY_HOP_HEADERS | _connection_header_tokens(raw_pairs)
+        forwarded: list[tuple[str, str]] = []
+
+        for key, value in raw_pairs:
             lower = key.lower()
             if lower in hop_tokens or lower in {
                 "host",
                 "origin",
                 "referer",
                 "x-forwarded-host",
+                "content-length",
             }:
                 continue
-            if lower in seen_lower:
-                continue
-            seen_lower.add(lower)
-            forwarded[key] = value
-        forwarded["Host"] = upstream.netloc
-        if self.headers.get("Origin"):
-            forwarded["Origin"] = upstream.origin
-        referer = self.headers.get("Referer")
-        if referer:
+            forwarded.append((key, value))
+
+        forwarded.append(("Host", upstream.netloc))
+
+        origins = self.headers.get_all("Origin") or []
+        if len(origins) > 1:
+            return None, 403, "multiple Origin headers are not allowed"
+        if len(origins) == 1:
+            raw_origin = origins[0]
+            try:
+                canonical = normalize_origin(raw_origin)
+            except ValueError:
+                canonical = ""
+            if canonical in self.server.allowed_origins:
+                forwarded.append(("Origin", upstream.origin))
+            elif method not in {"GET", "HEAD"}:
+                return None, 403, "forbidden cross-origin request"
+            else:
+                # Never rewrite a foreign Origin to the trusted upstream origin.
+                forwarded.append(("Origin", raw_origin))
+
+        referers = self.headers.get_all("Referer") or []
+        if len(referers) == 1:
+            referer = referers[0]
             parsed_ref = urlsplit(referer)
+            ref_origin = ""
             if parsed_ref.scheme and parsed_ref.netloc:
-                forwarded["Referer"] = urlunsplit(
+                try:
+                    ref_origin = normalize_origin(
+                        f"{parsed_ref.scheme}://{parsed_ref.netloc}"
+                    )
+                except ValueError:
+                    ref_origin = ""
+            if ref_origin in self.server.allowed_origins:
+                forwarded.append(
                     (
-                        upstream.scheme,
-                        upstream.netloc,
-                        parsed_ref.path,
-                        parsed_ref.query,
-                        parsed_ref.fragment,
+                        "Referer",
+                        urlunsplit(
+                            (
+                                upstream.scheme,
+                                upstream.netloc,
+                                parsed_ref.path,
+                                parsed_ref.query,
+                                parsed_ref.fragment,
+                            )
+                        ),
                     )
                 )
             else:
-                forwarded["Referer"] = referer
-        return forwarded
+                forwarded.append(("Referer", referer))
 
-    def _read_incoming_body(self) -> bytes | None:
-        if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
-            return _read_chunked_request_body(self.rfile)
-        length_header = self.headers.get("Content-Length")
-        if length_header is not None:
-            length = int(length_header)
-            if length > 0:
-                return self.rfile.read(length)
-            return b""
-        return None
+        return forwarded, None, None
 
     def _proxy_request(self, method: str) -> None:
         upstream = self.server.upstream
-        body = self._read_incoming_body()
-        headers = self._build_upstream_headers()
-        if body is not None:
-            headers["Content-Length"] = str(len(body))
+        headers, err_status, err_msg = self._build_upstream_headers(method)
+        if headers is None:
+            self.close_connection = True
+            self._send_json(err_status or 403, {"error": err_msg or "forbidden"})
+            return
+        try:
+            is_chunked, content_length = self._validate_framing_headers()
+        except _BodyReadError as exc:
+            self.close_connection = True
+            self._send_json(exc.status, {"error": exc.message})
+            return
+
         conn: http.client.HTTPConnection
         if upstream.scheme == "https":
             conn = http.client.HTTPSConnection(
@@ -1378,12 +1980,44 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
                 upstream.port,
                 timeout=UPSTREAM_CONNECT_TIMEOUT_SECONDS,
             )
+        headers_sent = False
         try:
-            conn.request(method, self.path, body=body, headers=headers)
+            conn.putrequest(
+                method, self.path, skip_host=True, skip_accept_encoding=True
+            )
+            for name, value in headers:
+                conn.putheader(name, value)
+            if is_chunked:
+                conn.putheader("Transfer-Encoding", "chunked")
+            elif content_length is not None:
+                conn.putheader("Content-Length", str(content_length))
+            conn.endheaders()
+
+            if is_chunked:
+                for piece in _iter_chunked_stream(self.rfile):
+                    conn.send(f"{len(piece):x}\r\n".encode("ascii"))
+                    conn.send(piece)
+                    conn.send(b"\r\n")
+                conn.send(b"0\r\n\r\n")
+            elif content_length is not None and content_length > 0:
+                remaining = content_length
+                while remaining > 0:
+                    piece = self.rfile.read(min(STREAM_CHUNK_BYTES, remaining))
+                    if not piece:
+                        raise _BodyReadError(400, "truncated request body")
+                    conn.send(piece)
+                    remaining -= len(piece)
+
             resp = conn.getresponse()
-            self._relay_upstream_response(method, conn, resp)
+            headers_sent = self._relay_upstream_response(method, conn, resp)
+        except _BodyReadError as exc:
+            self.close_connection = True
+            if not headers_sent:
+                self._send_json(exc.status, {"error": exc.message})
         except (OSError, http.client.HTTPException) as exc:
-            self._send_json(502, {"error": f"upstream proxy error: {exc}"})
+            self.close_connection = True
+            if not headers_sent:
+                self._send_json(502, {"error": f"upstream proxy error: {exc}"})
         finally:
             conn.close()
 
@@ -1392,17 +2026,17 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
         method: str,
         conn: http.client.HTTPConnection,
         resp: http.client.HTTPResponse,
-    ) -> None:
+    ) -> bool:
         upstream = self.server.upstream
-        raw_headers = resp.getheaders()
-        hop_tokens = HOP_BY_HOP_HEADERS | _connection_header_tokens(dict(raw_headers))
+        raw_headers = list(resp.getheaders())
+        hop_tokens = HOP_BY_HOP_HEADERS | _connection_header_tokens(raw_headers)
         content_type = (resp.getheader("Content-Type") or "").lower()
         content_disposition = (resp.getheader("Content-Disposition") or "").lower()
         content_encoding = resp.getheader("Content-Encoding")
         is_sse = "text/event-stream" in content_type
         is_download = "attachment" in content_disposition
         should_inject = (
-            200 <= resp.status < 300
+            resp.status == 200
             and method != "HEAD"
             and "text/html" in content_type
             and not is_download
@@ -1419,7 +2053,7 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
 
         if should_inject:
             raw_body = resp.read()
-            modified_body, encoding_stripped = inject_script_into_html(
+            modified_body, encoding_stripped, modified = inject_script_into_html(
                 raw_body, content_encoding=content_encoding
             )
             self.send_response(resp.status, resp.reason)
@@ -1429,12 +2063,14 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
                     continue
                 if encoding_stripped and lower == "content-encoding":
                     continue
+                if modified and lower in {"etag", "last-modified"}:
+                    continue
                 self.send_header(name, value)
             self.send_header("Content-Length", str(len(modified_body)))
             self.end_headers()
             self.wfile.write(modified_body)
             self.wfile.flush()
-            return
+            return True
 
         no_body = (
             method == "HEAD" or resp.status in {204, 304} or (100 <= resp.status < 200)
@@ -1448,10 +2084,10 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
             ):
                 self.send_header("Content-Length", "0")
             self.end_headers()
-            return
+            return True
 
-        if is_sse and conn.sock is not None:
-            conn.sock.settimeout(None)
+        if is_sse:
+            _disable_response_socket_timeout(conn, resp)
 
         upstream_length = resp.getheader("Content-Length")
         use_chunked = is_sse or upstream_length is None
@@ -1466,11 +2102,11 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.flush()
 
-        try:
-            while True:
-                chunk = resp.read1(8192 if is_sse else 65536)
-                if not chunk:
-                    break
+        while True:
+            chunk = resp.read1(8192 if is_sse else STREAM_CHUNK_BYTES)
+            if not chunk:
+                break
+            try:
                 if use_chunked:
                     self.wfile.write(f"{len(chunk):x}\r\n".encode("ascii"))
                     self.wfile.write(chunk)
@@ -1478,12 +2114,17 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
                 else:
                     self.wfile.write(chunk)
                 self.wfile.flush()
-            if use_chunked:
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                # Downstream client disconnected cleanly (common for EventSource tabs).
+                self.close_connection = True
+                return True
+        if use_chunked:
+            try:
                 self.wfile.write(b"0\r\n\r\n")
                 self.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError):
-            # Client disconnected cleanly (common for EventSource / SSE tabs).
-            return
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                self.close_connection = True
+        return True
 
 
 def create_proxy_server(
@@ -1503,11 +2144,29 @@ def create_proxy_server(
             "agent commands on this machine.\n"
         )
     upstream = parse_upstream_url(config.upstream)
-    store = AnnotationStore(config.resolved_queue)
-    resolved_sink = sink if sink is not None else build_sink(config)
+    normalized_origins = tuple(normalize_origin(o) for o in config.allowed_origins)
+    validated_config = ProxyConfig(
+        listen=config.listen,
+        allow_non_loopback=config.allow_non_loopback,
+        upstream=config.upstream,
+        repo=config.repo,
+        queue=config.queue,
+        sink=config.sink,
+        pi_intercom_cli=config.pi_intercom_cli,
+        tmux_target=config.tmux_target,
+        claude_bin=config.claude_bin,
+        claude_flags=config.claude_flags,
+        claude_timeout=config.claude_timeout,
+        claude_max_concurrent=config.claude_max_concurrent,
+        sink_command=config.sink_command,
+        ui_script=config.ui_script,
+        allowed_origins=normalized_origins,
+    )
+    store = AnnotationStore(validated_config.resolved_queue)
+    resolved_sink = sink if sink is not None else build_sink(validated_config)
     return DevAnnotateServer(
         listen,
-        config=config,
+        config=validated_config,
         upstream=upstream,
         store=store,
         sink=resolved_sink,
@@ -1531,9 +2190,26 @@ def _resolve_config(args: argparse.Namespace) -> ProxyConfig:
     repo_raw = _pick("repo", ".")
     queue_raw = _pick("queue", None)
     ui_script_raw = _pick("ui_script", None)
+    cli_origins = getattr(args, "allowed_origin", None)
+    if cli_origins is not None:
+        raw_origins = list(cli_origins)
+    else:
+        raw_origins = list(file_values.get("allowed_origins", []))
+    allowed_origins = tuple(normalize_origin(entry) for entry in raw_origins)
+
+    claude_timeout = float(_pick("claude_timeout", DEFAULT_CLAUDE_TIMEOUT_SECONDS))
+    if claude_timeout <= 0:
+        raise ValueError("--claude-timeout must be > 0")
+    claude_max_concurrent = int(
+        _pick("claude_max_concurrent", DEFAULT_CLAUDE_MAX_CONCURRENT)
+    )
+    if claude_max_concurrent < 1:
+        raise ValueError("--claude-max-concurrent must be >= 1")
+
     return ProxyConfig(
         listen=str(_pick("listen", DEFAULT_LISTEN)),
-        allow_non_loopback=bool(_pick("allow_non_loopback", False)),
+        # Never allow TOML config to widen bind scope; require explicit CLI flag.
+        allow_non_loopback=bool(getattr(args, "allow_non_loopback", False)),
         upstream=str(_pick("upstream", DEFAULT_UPSTREAM)),
         repo=Path(str(repo_raw)),
         queue=Path(str(queue_raw)) if queue_raw is not None else None,
@@ -1550,8 +2226,11 @@ def _resolve_config(args: argparse.Namespace) -> ProxyConfig:
         ),
         claude_bin=str(_pick("claude_bin", DEFAULT_CLAUDE_BIN)),
         claude_flags=str(_pick("claude_flags", "")),
+        claude_timeout=claude_timeout,
+        claude_max_concurrent=claude_max_concurrent,
         sink_command=str(_pick("sink_command", "")),
         ui_script=Path(str(ui_script_raw)) if ui_script_raw is not None else None,
+        allowed_origins=allowed_origins,
     )
 
 
@@ -1594,8 +2273,18 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument(
         "--allow-non-loopback",
         action="store_true",
+        default=False,
+        help="Allow binding a non-loopback address (CLI-only override; prints a warning)",
+    )
+    serve.add_argument(
+        "--allowed-origin",
+        action="append",
         default=None,
-        help="Allow binding a non-loopback address (prints a security warning)",
+        metavar="ORIGIN",
+        help=(
+            "Additional trusted Host/Origin (repeatable, e.g. Tailscale Serve HTTPS "
+            "origin)"
+        ),
     )
     serve.add_argument(
         "--upstream",
@@ -1616,7 +2305,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument(
         "--tmux-target",
         default=None,
-        help="Explicit tmux pane target for claude-tmux sink (e.g. session:0.0)",
+        help="Explicit tmux pane target for claude-tmux sink (must run claude)",
     )
     serve.add_argument(
         "--claude-bin",
@@ -1627,6 +2316,24 @@ def build_parser() -> argparse.ArgumentParser:
         "--claude-flags",
         default=None,
         help="Extra flags string passed to claude -p (split with shlex)",
+    )
+    serve.add_argument(
+        "--claude-timeout",
+        type=float,
+        default=None,
+        help=(
+            "Watchdog timeout in seconds for claude-print children "
+            f"(default: {int(DEFAULT_CLAUDE_TIMEOUT_SECONDS)})"
+        ),
+    )
+    serve.add_argument(
+        "--claude-max-concurrent",
+        type=int,
+        default=None,
+        help=(
+            "Maximum concurrent claude-print children "
+            f"(default: {DEFAULT_CLAUDE_MAX_CONCURRENT})"
+        ),
     )
     serve.add_argument(
         "--sink-command",

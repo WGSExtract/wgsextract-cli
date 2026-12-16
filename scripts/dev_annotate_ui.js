@@ -8,6 +8,8 @@
   let selectedEl = null;
   let composerOpen = false;
   let queueOpen = false;
+  let panelGeneration = 0;
+  let resizeBound = false;
   let cachedState = { sink: "auto", target: null, items: [] };
 
   const STYLE_ID = "wgse-dev-annotate-styles";
@@ -566,11 +568,37 @@
     panel.style.top = `${Math.round(top)}px`;
   }
 
+  function onWindowResize() {
+    if (composerOpen && composerEl && composerEl.style.display !== "none") {
+      if (selectedEl && selectedEl.isConnected) {
+        positionHighlight(selectedEl);
+        positionPanel(composerEl, selectedEl.getBoundingClientRect());
+      } else {
+        positionPanel(composerEl, null);
+      }
+    } else if (queueOpen && queueEl && queueEl.style.display !== "none") {
+      positionPanel(queueEl, null);
+    }
+  }
+
+  function syncResizeListener() {
+    const active = composerOpen || queueOpen;
+    if (active && !resizeBound) {
+      window.addEventListener("resize", onWindowResize);
+      resizeBound = true;
+    } else if (!active && resizeBound) {
+      window.removeEventListener("resize", onWindowResize);
+      resizeBound = false;
+    }
+  }
+
   function closeComposer() {
+    panelGeneration += 1;
     composerOpen = false;
     selectedEl = null;
     if (composerEl) composerEl.style.display = "none";
     hideHighlight();
+    syncResizeListener();
     updateBarButtons();
   }
 
@@ -589,10 +617,17 @@
   async function openComposer(el) {
     ensureOverlay();
     closeQueue();
+    const gen = ++panelGeneration;
     composerOpen = true;
+    selectedEl = el;
+    syncResizeListener();
     const info = captureElementInfo(el);
     positionHighlight(el);
     const state = await refreshState();
+    if (gen !== panelGeneration || !composerOpen) return;
+
+    const primaryMode = state.target ? "execute" : "todo";
+    let submitting = false;
 
     composerEl.replaceChildren();
     const heading = document.createElement("h3");
@@ -626,7 +661,10 @@
     }
 
     const textarea = document.createElement("textarea");
-    textarea.placeholder = "Describe what to change or fix on this element… (Cmd/Ctrl+Enter to send & execute)";
+    textarea.placeholder =
+      primaryMode === "execute"
+        ? "Describe what to change or fix on this element… (Cmd/Ctrl+Enter to send & execute)"
+        : "Describe what to change or fix on this element… (Cmd/Ctrl+Enter to queue prompt)";
 
     const actions = document.createElement("div");
     actions.className = "wgse-ann-actions";
@@ -649,14 +687,16 @@
     sendBtn.type = "button";
     sendBtn.className = "wgse-ann-btn";
     sendBtn.setAttribute("data-primary", "true");
-    sendBtn.textContent = state.target ? "Send & execute" : "Queue prompt";
+    sendBtn.textContent = primaryMode === "execute" ? "Send & execute" : "Queue prompt";
 
     async function submit(mode) {
+      if (submitting) return;
       const note = textarea.value.trim();
       if (!note) {
         textarea.focus();
         return;
       }
+      submitting = true;
       sendBtn.disabled = true;
       todoBtn.disabled = true;
       try {
@@ -676,6 +716,7 @@
           showToast(mode === "todo" ? "Saved to TODO queue" : "Queued (no live target found)");
         }
       } catch (err) {
+        submitting = false;
         sendBtn.disabled = false;
         todoBtn.disabled = false;
         showToast(`Failed to save annotation: ${err.message || err}`);
@@ -683,11 +724,11 @@
     }
 
     todoBtn.onclick = () => void submit("todo");
-    sendBtn.onclick = () => void submit("execute");
+    sendBtn.onclick = () => void submit(primaryMode);
     textarea.addEventListener("keydown", (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
         e.preventDefault();
-        void submit("execute");
+        void submit(primaryMode);
       }
     });
 
@@ -699,8 +740,10 @@
   }
 
   function closeQueue() {
+    panelGeneration += 1;
     queueOpen = false;
     if (queueEl) queueEl.style.display = "none";
+    syncResizeListener();
     updateBarButtons();
   }
 
@@ -708,8 +751,11 @@
     ensureOverlay();
     closeComposer();
     stopPicking();
+    const gen = ++panelGeneration;
     queueOpen = true;
+    syncResizeListener();
     const state = await refreshState();
+    if (gen !== panelGeneration || !queueOpen) return;
     const items = (state.items || []).slice().reverse().slice(0, 50);
 
     queueEl.replaceChildren();
@@ -802,7 +848,10 @@
         delBtn.className = "wgse-ann-btn";
         delBtn.textContent = "Delete";
         delBtn.onclick = async () => {
-          await fetch(`${API_BASE}/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+          await fetch(`${API_BASE}/${encodeURIComponent(item.id)}`, {
+            method: "DELETE",
+            headers: { "content-type": "application/json" },
+          });
           void openQueue();
         };
         btns.appendChild(delBtn);
