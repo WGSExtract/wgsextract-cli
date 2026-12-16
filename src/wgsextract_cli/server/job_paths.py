@@ -476,10 +476,12 @@ def prepare_submission(
             "severity": "error",
             "path": str(effective.ref),
         }
+    with _scope(location_guard):
+        out_dir = output_folder(op, values, default_outdir, read_only=read_only)
     return Submission(
         values,
         effective,
-        output_folder(op, values, default_outdir),
+        out_dir,
         issue,
         pinned_outputs=tuple(pinned_outputs),
         online_only=tuple(path for _, path in online_only_entries),
@@ -573,10 +575,37 @@ def first_input(params: Mapping[str, Any]) -> str:
     return ""
 
 
+def _inspect_writes_nothing(
+    op: Operation, params: Mapping[str, Any], *, read_only: bool = False
+) -> bool:
+    """Whether an ``inspect`` submission writes no files and needs no output/write folder."""
+    if op.name != "inspect":
+        return False
+    if read_only:
+        return True
+    if params.get("detailed") or params.get("table_format") or params.get("verify_md5"):
+        return False
+    if params.get("cache") is False:
+        return True
+    raw_input = params.get("input")
+    if isinstance(raw_input, str) and raw_input:
+        from wgsextract_cli.core.input_kinds import detect_input_kind
+
+        if detect_input_kind(raw_input) in ("fastq", "vcf"):
+            return True
+    return False
+
+
 def output_folder(
-    op: Operation, params: Mapping[str, Any], default_outdir: str | None
+    op: Operation,
+    params: Mapping[str, Any],
+    default_outdir: str | None,
+    *,
+    read_only: bool = False,
 ) -> str:
     """Where the operation writes with or without an explicit outdir."""
+    if _inspect_writes_nothing(op, params, read_only=read_only):
+        return ""
     folder = params.get("outdir")
     if not folder and op.params.WRITES_BESIDE:
         folder = beside_folder(op, params)
@@ -610,10 +639,17 @@ def require_output_folder(
 
 
 def write_folders(
-    op: Operation, params: Mapping[str, Any], default_outdir: str | None
+    op: Operation,
+    params: Mapping[str, Any],
+    default_outdir: str | None,
+    *,
+    read_only: bool = False,
 ) -> frozenset[str]:
     """All folders the operation may write to, including beside its inputs."""
-    folders = {os.path.normcase(output_folder(op, params, default_outdir))}
+    if _inspect_writes_nothing(op, params, read_only=read_only):
+        return frozenset()
+    out = output_folder(op, params, default_outdir, read_only=read_only)
+    folders = {os.path.normcase(out)} if out else set()
     try:
         typed_params = params_from_json(op, params)
     except RequestError:

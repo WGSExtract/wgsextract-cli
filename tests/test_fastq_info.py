@@ -363,6 +363,32 @@ def test_inspect_fastq_enumerates_siblings_once_and_passes_checked_list(
     assert {Path(f["path"]) for f in res.details["files"]} == {r1, r2}
 
 
+def test_inspect_fastq_refuses_sibling_r2_denied_by_read_scope_before_sampling(
+    tmp_path, monkeypatch
+):
+    """P1 (#2181 Round 3): when R1 is allowed by read_scope but sibling R2 is denied,
+    run_fastq_info refuses before sample_fastqs ever starts."""
+    from wgsextract_cli.commands import fastq_info
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    r1 = _fastq(tmp_path / "s_S1_L001_R1_001.fastq.gz", [_read(1, 0, 1)])
+    r2 = _fastq(tmp_path / "s_S1_L001_R2_001.fastq.gz", [_read(1, 0, 2)])
+
+    started = False
+
+    def fail_if_sampled(*_args, **_kwargs):
+        nonlocal started
+        started = True
+        raise AssertionError("sample_fastqs must not run when sibling R2 is denied")
+
+    monkeypatch.setattr(fastq_info, "sample_fastqs", fail_if_sampled)
+    with read_scope.limited_to(lambda p: Path(p).resolve() != r2.resolve()):
+        with pytest.raises(WGSExtractError, match="outside allowed folders"):
+            fastq_info.run_fastq_info(InspectParams(input=r1))
+    assert started is False
+
+
 def test_inspect_recognizes_case_insensitive_diploid_assembly_type_in_fa_gz(tmp_path):
     """P1 (#2181 review): [assembly_type=Diploid] in .fa.gz is recognized as dfasta."""
     from wgsextract_cli.core.input_kinds import detect_input_kind

@@ -488,20 +488,26 @@ def test_inspect_admission_sniffs_only_inside_active_read_scope(
 
 
 def test_inspect_read_only_content_detected_bam_skips_outdir_creation(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """P1 (#2181 Round 2): read-only inspect on a content-detected BAM named sample.txt
-    disables cache before output-folder inference and never creates a nonexistent outdir."""
+    """P0/P1 (#2181 Round 3): read-only inspect on a content-detected BAM named sample.txt
+    disables cache inside read_scope (via both prepare_submission and plan_helper._handle_prepare),
+    emits empty outdir & write_folders, never creates a nonexistent outdir, and never opens a
+    denied path before guard rejection."""
+    import builtins
     import shutil
     import subprocess
 
-    from wgsextract_cli.server.job_paths import prepare_submission
+    from wgsextract_cli.server.job_paths import prepare_submission, write_folders
+    from wgsextract_cli.server.plan_helper import PreflightContext, _handle_prepare
 
     if not shutil.which("samtools"):
         pytest.skip("samtools not installed")
 
     work = tmp_path / "work"
+    denied = tmp_path / "denied"
     work.mkdir()
+    denied.mkdir()
     sam = work / "tiny.sam"
     sam.write_text(
         "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:100\n",
@@ -509,6 +515,8 @@ def test_inspect_read_only_content_detected_bam_skips_outdir_creation(
     )
     blob = work / "sample.txt"
     subprocess.run(["samtools", "view", "-bS", "-o", str(blob), str(sam)], check=True)
+    secret = denied / "secret.txt"
+    secret.write_bytes(blob.read_bytes())
     missing_out = tmp_path / "never_created_out"
 
     guard = PathGuard([str(work)])
@@ -526,6 +534,47 @@ def test_inspect_read_only_content_detected_bam_skips_outdir_creation(
     )
     assert sub.values.get("cache") is False
     assert sub.values.get("outdir") is None
+    assert sub.outdir == ""
+    assert (
+        write_folders(op, sub.values, str(missing_out), read_only=True) == frozenset()
+    )
     assert not missing_out.exists()
+
+    # Exercise the read-only plan_helper._handle_prepare entry point directly.
+    ctx = PreflightContext(
+        allowed=[str(work)],
+        default_outdir=str(missing_out),
+        network="off",
+        local=True,
+    )
+    prepared = _handle_prepare(
+        {"op": "inspect", "params": {"input": str(blob)}, "read_only": True},
+        ctx,
+        guard,
+    )
+    assert prepared["params"].get("cache") is False
+    assert prepared["params"].get("outdir") is None
+    assert prepared["outdir"] == ""
+    assert prepared["write_folders"] == []
+    assert not missing_out.exists()
+
+    # Denied path through read-only _handle_prepare must fail 403 without opening.
+    real_open = builtins.open
+    opened: list[str] = []
+
+    def tracking_open(file, *args, **kwargs):
+        if str(secret) in str(file):
+            opened.append(str(file))
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", tracking_open)
+    with pytest.raises(RequestError) as refused:
+        _handle_prepare(
+            {"op": "inspect", "params": {"input": str(secret)}, "read_only": True},
+            ctx,
+            guard,
+        )
+    assert (refused.value.status, refused.value.code) == (403, "path_not_allowed")
+    assert opened == []
     schema = json_schema(find("call/small").params)
     assert schema["properties"]["qc_min_depth"]["minimum"] == 0
