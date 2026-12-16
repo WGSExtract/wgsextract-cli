@@ -76,6 +76,11 @@ jobs:
         with:
           name: pixi-update-candidate
           path: out/pixi-update
+      - name: Set up wgsextractd and Go
+        if: steps.refresh.outputs.changed == 'true'
+        uses: ./.github/actions/setup-wgsextractd
+        with:
+          require-go: "true"
       - name: Validate the candidate resolution
         id: validate
         if: steps.refresh.outputs.changed == 'true'
