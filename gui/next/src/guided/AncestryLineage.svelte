@@ -9,13 +9,9 @@
   import YHaplogroup from "../components/YHaplogroup.svelte";
   import type { GenomeFile, Person } from "../library.ts";
   import { historicYResultNotice, yResultForceNote } from "../sample-sex.ts";
-<<<<<<< HEAD
   import { preferredLineage, yHaplogroupDisplay, yMarkerEvidence, yQcDetails } from "../y-result.ts";
-=======
-  import { preferredLineage } from "../y-result.ts";
   import { text } from "../strings.ts";
   import TermLink from "../routes/learn/TermLink.svelte";
->>>>>>> topic/term-tooltip-audit
 
   let {
     input,
