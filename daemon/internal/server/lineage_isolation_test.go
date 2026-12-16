@@ -51,8 +51,8 @@ func TestNeedsPreGeneratedJobIDForIsolatedOpsAndSurfaces(t *testing.T) {
 	if jobs.NeedsPreGeneratedJobID("sign/create", &jobs.JobOrigin{Surface: "api"}) {
 		t.Fatal("expected sign/create on api surface not to force pre-generated job ID")
 	}
-	if jobs.NeedsPreGeneratedJobID("info/calculate-coverage", &jobs.JobOrigin{Surface: "tools"}) {
-		t.Fatal("expected info/calculate-coverage on tools surface not to force pre-generated job ID")
+	if jobs.NeedsPreGeneratedJobID("qc/coverage", &jobs.JobOrigin{Surface: "tools"}) {
+		t.Fatal("expected qc/coverage on tools surface not to force pre-generated job ID")
 	}
 }
 

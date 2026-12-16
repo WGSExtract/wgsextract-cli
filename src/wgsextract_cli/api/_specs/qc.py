@@ -15,11 +15,130 @@ from .._params import Params, param
 from .._shared import (
     input_param,
     memory_param,
+    optional_input_param,
     outdir_param,
     ref_param,
+    table_format_param,
     threads_param,
 )
 from ..vcf_specs.shared import _vcf_input_param, _VcfFileParams
+
+_ALIGNMENT = "BAM or CRAM to describe."
+_TABLES = (
+    "Also save the per-chromosome table and the QC stats as "
+    "<input>_chromosomes and <input>_qc .tsv or .parquet (needs pyarrow); "
+    "implies --detailed"
+)
+
+
+@dataclass(frozen=True, kw_only=True)
+class QcCoverageParams(Params):
+    """Exact per-chromosome breadth and depth of coverage (``samtools coverage``),
+    or with ``quick=True`` an estimate from ~1,000 sampled 1 kb windows.
+    ``status`` reads nothing: its ``details`` say whether the whole-file
+    reports ``with_bins`` writes are ``current`` (both newer than the input)."""
+
+    COMMAND = "qc coverage"
+    UI_INPUT_ALTERNATIVES = (("with_bins",), ("bins",), ("by",))
+
+    input: Path | None = optional_input_param(_ALIGNMENT + " Required unless status.")
+    ref: Path | None = ref_param()
+    outdir: Path | None = outdir_param()
+    region: str | None = param(
+        None,
+        help=CLI_HELP["arg_region"]
+        + "; with --by, declare the assessed scope (all targets must fit inside it); "
+        "otherwise the whole alignment header is the assessed scope",
+        flags=("-r", "--region"),
+    )
+    quick: bool = param(
+        False,
+        help="Estimate per-chromosome breadth by sampling ~1,000 evenly spaced, "
+        "length-weighted 1 kb windows instead of scanning the whole file.",
+        action="store_true",
+    )
+    bins: bool = param(
+        False,
+        help="Report exact per-contig depth 0, 1-3, 4-7 and 8+ breadth of the "
+        "non-N bases in one streaming pass.",
+        action="store_true",
+    )
+    with_bins: bool = param(
+        False,
+        help="Also measure the --bins depth breadth and show its table in place "
+        "of the coverage table, which info --detailed then shows; up-to-date "
+        "whole-file reports are shown again instead of rescanned.",
+        action="store_true",
+    )
+    by: Path | None = param(
+        None,
+        help="Report depth per target of this BED (e.g. from 'health panel bed'): mean, "
+        "median and the fraction at >=10x, 20x, 30x and --min-depth, plus the "
+        "on- versus off-target enrichment",
+        flags=("--by",),
+        path="file",
+        metavar="BED",
+    )
+    wes: bool = param(
+        False,
+        help="Report depth per target of the reference library's exome (WES) "
+        "regions for the input's build (GRCh37 or GRCh38), as --by does",
+        action="store_true",
+        doc="Like ``by`` with the reference library's exome (WES) BED for the "
+        "input's build, matched to its contig names.",
+    )
+    min_depth: int = param(
+        30,
+        help="With --by or --wes, list targets whose mean depth is below this "
+        "(default: 30)",
+        flags=("--min-depth",),
+        metavar="N",
+        minimum=0,
+    )
+    table_format: str | None = table_format_param(
+        f"{_TABLES}. With --bins, --by or --wes, that table's format instead",
+        doc=f"{_TABLES}; None saves none. With bins, by or wes, that table's "
+        "format instead (None: tsv).",
+    )
+    status: bool = param(
+        False,
+        help="Only report whether the --with-bins reports in --outdir are "
+        "newer than the input (current), so a run would show them again",
+        action="store_true",
+        doc="Only report whether the with_bins reports in outdir are newer "
+        "than the input; details ``current``, ``coverage``, ``coverage_bins``.",
+    )
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.input is None and not self.status:
+            raise UsageError("--input required.")
+        if self.quick and (
+            self.bins
+            or self.with_bins
+            or self.by is not None
+            or self.wes
+            or self.status
+        ):
+            raise UsageError(
+                "--quick can't be combined with --bins, --with-bins, --by, --wes or --status."
+            )
+        if self.status and (
+            self.region or self.bins or self.by is not None or self.wes
+        ):
+            raise UsageError(
+                "--status can't be combined with --region, --bins, --by or --wes."
+            )
+        if self.wes and self.by is not None:
+            raise UsageError("--wes can't be combined with --by.")
+        if self.by is not None and self.bins:
+            raise UsageError("--by can't be combined with --bins.")
+        if self.wes and self.bins:
+            raise UsageError("--wes can't be combined with --bins.")
+        if self.with_bins and (self.bins or self.by is not None or self.wes):
+            raise UsageError(
+                "--with-bins can't be combined with --bins, --by or --wes."
+            )
 
 
 @dataclass(frozen=True, kw_only=True)

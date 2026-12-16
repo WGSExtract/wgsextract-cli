@@ -1181,6 +1181,10 @@ func recipeSelector(op string, params map[string]any) string {
 		if engine == "variantqc" || engine == "granite" {
 			return engine
 		}
+	case "qc/coverage":
+		if boolParam(params, "quick") {
+			return "quick"
+		}
 	}
 	return ""
 }

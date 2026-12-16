@@ -289,7 +289,7 @@ test(
             uncertainty: [],
           };
         }
-        if (body.op === "info/calculate-coverage" && !indexRebuilt) {
+        if (body.op === "qc/coverage" && !indexRebuilt) {
           return {
             ready: false,
             diagnostics: [
@@ -339,7 +339,7 @@ test(
           ];
           return { status: 202, json: { id } };
         }
-        if (op === "info/calculate-coverage") {
+        if (op === "qc/coverage") {
           coverageStarts.push({ body });
           jobs = [
             ...jobs,
@@ -785,7 +785,7 @@ test(
             uncertainty: [],
           };
         }
-        if (body.op === "info/calculate-coverage" && !refInstalled) {
+        if (body.op === "qc/coverage" && !refInstalled) {
           return {
             ready: false,
             diagnostics: [
@@ -848,7 +848,7 @@ test(
           ];
           return { status: 202, json: { id } };
         }
-        if (op === "info/calculate-coverage") {
+        if (op === "qc/coverage") {
           coverageStarts.push(body);
           jobs = [
             ...jobs,
@@ -910,8 +910,7 @@ test(
     await refDialog.waitFor();
     await Promise.all([
       page.waitForResponse(
-        (response) =>
-          response.url().endsWith("/v1/ops/info/calculate-coverage") && response.request().method() === "POST"
+        (response) => response.url().endsWith("/v1/ops/qc/coverage") && response.request().method() === "POST"
       ),
       refDialog.getByRole("button", { name: "Allow and download", exact: true }).click(),
     ]);
@@ -978,7 +977,7 @@ test(
       getJobs: () => jobs,
       getSaved: () => [],
       onEstimate: (body) => {
-        if (body.op === "info/calculate-coverage" && body.params.input === fileAPath && !fileAIndexed) {
+        if (body.op === "qc/coverage" && body.params.input === fileAPath && !fileAIndexed) {
           return {
             ready: false,
             diagnostics: [
@@ -998,7 +997,7 @@ test(
             uncertainty: [],
           };
         }
-        if (body.op === "info/calculate-coverage" && body.params.input === fileBPath) {
+        if (body.op === "qc/coverage" && body.params.input === fileBPath) {
           return {
             ready: false,
             diagnostics: [
@@ -1050,7 +1049,7 @@ test(
           ];
           return { status: 202, json: { id } };
         }
-        if (op === "info/calculate-coverage") {
+        if (op === "qc/coverage") {
           coverageStarts.push(body);
           jobs = [
             ...jobs,

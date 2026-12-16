@@ -148,7 +148,7 @@ export const fileRecipes = {
     lesson: "next.data.recipe.you-can-build-the-index-again",
     caveat: "next.data.recipe.this-deletes-the-index-file-the",
   },
-  "vcf/gvcf-to-vcf": {
+  "vcf/convert": {
     rows: [
       "vcf_input",
       field("output", "next.data.recipe.variant-vcf-to-save", "next.data.recipe.choose-a-new-vcf-gz-file"),
@@ -199,6 +199,7 @@ export function fileRecipeErrors(op: string, drafts: Record<string, Draft>): Rec
 const hidden: Readonly<Record<string, readonly string[]>> = {
   "microarray/liftover": ["targets", "values"],
   "qc/vcf": ["discvrseq_jar", "granite_path"],
+  "vcf/convert": ["to"],
   "vcf/unindex": ["outdir"],
 };
 

@@ -190,7 +190,7 @@ func TestMCPReadOnlyForcesCardFalseHidesGuardedOpsAndStreamsProgress(t *testing.
 
 	pf := &fakePreflight{
 		ops: []jobs.OperationSpec{
-			{Op: "info/coverage-sample", ToolName: "info_coverage_sample", Kind: jobs.KindQuery, Summary: "Quick coverage", Certification: "tested"},
+			{Op: "qc/coverage", ToolName: "qc_coverage", Kind: jobs.KindQuery, Summary: "Quick coverage", Certification: "tested"},
 			{Op: jobs.VerifyConversionOp, ToolName: "bam_verify_conversion", Kind: jobs.KindJob, Summary: "Verify", Certification: "tested"},
 			{Op: jobs.RemoveSourceOp, ToolName: "bam_remove_source", Kind: jobs.KindJob, Summary: "Remove", Certification: "tested", Destructive: true, Deletes: true},
 			{Op: jobs.ReferenceRemovalOp, ToolName: "ref_library_delete", Kind: jobs.KindJob, Summary: "Ref delete", Certification: "tested", Destructive: true, Deletes: true},
@@ -229,7 +229,7 @@ func TestMCPReadOnlyForcesCardFalseHidesGuardedOpsAndStreamsProgress(t *testing.
 	sid := initRec.Header().Get(HeaderSessionID)
 
 	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(fmt.Sprintf(
-		`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"info_coverage_sample","arguments":{"input":%q},"_meta":{"progressToken":"tok-42"}}}`,
+		`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"qc_coverage","arguments":{"input":%q},"_meta":{"progressToken":"tok-42"}}}`,
 		inFile,
 	)))
 	req.Header.Set("Content-Type", "application/json")

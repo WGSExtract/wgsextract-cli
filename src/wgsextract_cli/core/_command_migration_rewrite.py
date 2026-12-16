@@ -112,6 +112,10 @@ def _is_legacy_custom_extract(command: str) -> bool:
     return command == LEGACY_CUSTOM_EXTRACT
 
 
+def _param_value(value: str) -> str | bool:
+    return True if value == "true" else value
+
+
 def _rewritten_params(old: str, current: object) -> dict[str, Any] | None:
     params = current if isinstance(current, dict) else {}
     if _is_legacy_custom_extract(old) and params.get("region") in READS_EXTRACT_PRESETS:
@@ -119,7 +123,7 @@ def _rewritten_params(old: str, current: object) -> dict[str, Any] | None:
         params["literal_region"] = params.pop("region")
         return params
     if added := _renamed_arguments(old):
-        return {**params, **added}
+        return {**params, **{k: _param_value(v) for k, v in added.items()}}
     return None
 
 
@@ -148,14 +152,14 @@ def _custom_region_argv(args: list[str]) -> list[str] | None:
 
 
 def _renamed_argv(old: str, new: str) -> list[str]:
-    return [
-        *new.split(),
-        *(
-            arg
-            for key, value in _renamed_arguments(old).items()
-            for arg in ("--" + key.replace("_", "-"), value)
-        ),
-    ]
+    argv = [*new.split()]
+    for key, value in _renamed_arguments(old).items():
+        flag = "--" + key.replace("_", "-")
+        if value == "true":
+            argv.append(flag)
+        else:
+            argv.extend((flag, value))
+    return argv
 
 
 def _rewrite_op(mapping: dict[str, Any], renamed_ops: Mapping[str, str]) -> bool:

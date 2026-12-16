@@ -248,7 +248,7 @@ jobs:
           $prefix = (Resolve-Path out/integration/prefix).Path
           $env:Path = "$prefix\Library\bin;$env:Path"
           & "$prefix\python.exe" -m pytest --fake-data tests/test_e2e_fast_chrM.py tests/test_smoke_real_basics.py `
-            -k "test_01_info or test_02_info_detailed or test_06_bam_sort_chrm or test_07_bam_tocram_chrm or test_13_vcf_snp_chrm or test_align_to_cram or test_bam_index or test_bam_to_cram or test_info_base or test_info_coverage_sample or test_microarray_basics" `
+            -k "test_01_info or test_02_info_detailed or test_06_bam_sort_chrm or test_07_bam_tocram_chrm or test_13_vcf_snp_chrm or test_align_to_cram or test_bam_index or test_bam_to_cram or test_info_base or test_qc_coverage_quick or test_microarray_basics" `
             --basetemp=out/integration/pytest-small --junitxml=out/integration/small-genome.xml
           if ($LASTEXITCODE) { throw "Native small-genome CLI qualification failed" }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

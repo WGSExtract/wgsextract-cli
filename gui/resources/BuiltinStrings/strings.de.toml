@@ -1377,6 +1377,7 @@
 "next.data.field.prefer-native-gpu" = "Native GPU bevorzugen"  # i18n-source-hash:3d03d73f
 "next.data.field.prefer-native-gpu-help" = "Unter Windows wird CUDA innerhalb der Speichergrenzen automatisch genutzt; Ausschalten erzwingt die CPU. Anderswo kann Einschalten die Speichergrenzen übergehen."  # i18n-source-hash:6d2d63b5
 "next.data.field.primary" = "Standard-Analysedateien"  # i18n-source-hash:bdb143f1
+"next.data.field.quick" = "Schnellschätzung"  # i18n-source-hash:38d246ee
 "next.data.field.quirks" = "Strangkonvention des Anbieters"  # i18n-source-hash:850fb5a9
 "next.data.field.quirks-help" = "Vorwärtsstrang schreibt korrigierte Aufrufe. Anbieter-Strang behält Aufrufe auf dem Rückwärtsstrang, wo der Chiphersteller sie so gemeldet hat."  # i18n-source-hash:ba2fd436
 "next.data.field.rare-af" = "Grenzwert für seltene Varianten"  # i18n-source-hash:c35ba1df
@@ -1445,6 +1446,7 @@
 "next.data.field.targets" = "Ziel-Builds auflisten"  # i18n-source-hash:70121650
 "next.data.field.tester-sex" = "Geschlecht der getesteten Person"  # i18n-source-hash:f6fc73e6
 "next.data.field.threads" = "CPU-Threads"  # i18n-source-hash:56bf097a
+"next.data.field.to" = "Zielformat"  # i18n-source-hash:bf5837f7
 "next.data.field.tool" = "Werkzeugname"  # i18n-source-hash:76237a51
 "next.data.field.trait" = "Kuratiertes Merkmal"  # i18n-source-hash:fe483d59
 "next.data.field.tree-file" = "Baumdatei"  # i18n-source-hash:1c6f23d5
@@ -1580,7 +1582,6 @@
 "next.data.recipe.choose-a-custom-verifybamid2-resource-prefix" = "Wählen Sie ein benutzerdefiniertes VerifyBamID2-Ressourcenpräfix oder verwenden Sie das installierte Markermodell für diesen Build."  # i18n-source-hash:5c821ce6
 "next.data.recipe.choose-a-dorado-model-or-local" = "Wählen Sie ein Dorado-Modell oder einen lokalen Modellordner für die Chemie des Laufs."  # i18n-source-hash:f6368b79
 "next.data.recipe.choose-a-file-containing-the-gene" = "Wählen Sie eine Datei mit den einzuschließenden Gensymbolen aus."  # i18n-source-hash:eb395b90
-"next.data.recipe.choose-a-format-to-also-save" = "Wählen Sie ein Format, um auch die Per-Chromosomen-Tabelle und Qualitätszusammenfassungen zu speichern."  # i18n-source-hash:9ec79a68
 "next.data.recipe.choose-a-format-to-also-save-2" = "Wählen Sie ein Format, um auch die Koordinaten und den Genotyp jedes Markers als Tabelle zu speichern."  # i18n-source-hash:64c1f903
 "next.data.recipe.choose-a-gerp-conservation-bigwig-for" = "Wählen Sie eine GERP++-Konservierung bigWig für diesen Build."  # i18n-source-hash:91cda1c2
 "next.data.recipe.choose-a-local-fasta-file-or" = "Wählen Sie eine lokale FASTA-Datei oder verwenden Sie die Referenz FASTA in Ihren Einstellungen."  # i18n-source-hash:6fb9c4d3

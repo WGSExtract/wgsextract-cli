@@ -97,7 +97,6 @@ _INDEX_IF_REGION = _CALLERS | {
 }
 _ALIGNMENT_INDEX = frozenset(
     {
-        "info/coverage-sample",
         "reads/extract",
         "call/impute",
     }
@@ -483,9 +482,10 @@ def _check_one(
                     repair=sort_hint(path),
                 )
             )
-        elif name in _COORDINATE and not (
-            name == "reads/extract" and values.get("region") == "unmapped"
-        ):
+        elif (
+            name in _COORDINATE
+            and not (name == "reads/extract" and values.get("region") == "unmapped")
+        ) or (name == "qc/coverage" and values.get("quick") is True):
             sort = alignment_sort_order(header)
             if not lengths or sort in {"unsorted", "queryname"}:
                 rows.append(
@@ -727,6 +727,7 @@ def _index_diagnostics(
         return []
     needed = alignment and (
         (name == "call/small" and values.get("caller") == "clair3")
+        or (name == "qc/coverage" and values.get("quick") is True)
         or name in _ALIGNMENT_INDEX
         and not (name == "reads/extract" and values.get("region") == "unmapped")
         or (

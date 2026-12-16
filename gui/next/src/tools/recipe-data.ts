@@ -414,14 +414,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     region,
     "gene"
   ),
-  "info/coverage-sample": recipe(
-    "next.data.run.info-coverage-sample.action",
-    "next.data.run.info-coverage-sample.output",
-    "next.data.run.info-coverage-sample.lesson",
-    region,
-    tableFormat
-  ),
-  "info/calculate-coverage": {
+  "qc/coverage": {
     ...recipe(
       "next.data.run.info-calculate-coverage.action",
       "next.data.run.info-calculate-coverage.output",
@@ -870,6 +863,14 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "min_score"
   ),
 };
+
+export const quickCoverageRecipe: Recipe = recipe(
+  "next.data.run.info-coverage-sample.action",
+  "next.data.run.info-coverage-sample.output",
+  "next.data.run.info-coverage-sample.lesson",
+  region,
+  tableFormat
+);
 
 export const readExtractRecipes: Readonly<Record<string, Recipe>> = {
   mtdna: recipe(

@@ -240,7 +240,7 @@ func TestFindExistingOutputAndActionWithForce(t *testing.T) {
 
 	manifestDoc := map[string]any{
 		"schema":    ResultDocumentFormatV1,
-		"command":   "info calculate-coverage",
+		"command":   "qc coverage",
 		"status":    "ok",
 		"exit_code": 0,
 		"inputs": []any{
@@ -251,7 +251,7 @@ func TestFindExistingOutputAndActionWithForce(t *testing.T) {
 			map[string]any{"path": tsvFile, "role": "table", "exists": true},
 		},
 		"provenance": map[string]any{
-			"argv":     []any{"info", "calculate-coverage", "--with-bins", "--input", inputFile, "--outdir", outDir},
+			"argv":     []any{"qc", "coverage", "--with-bins", "--input", inputFile, "--outdir", outDir},
 			"finished": "2026-04-01T00:00:00Z",
 		},
 	}
@@ -272,7 +272,7 @@ func TestFindExistingOutputAndActionWithForce(t *testing.T) {
 		ResultCard: true,
 		Command: &CommandSpec{
 			Executable: "{{bundleRoot}}/scripts/run-wgsextract.sh",
-			Arguments:  []string{"info", "calculate-coverage", "--with-bins", "--input", "{{bam_path}}", "--outdir", "{{out_dir}}"},
+			Arguments:  []string{"qc", "coverage", "--with-bins", "--input", "{{bam_path}}", "--outdir", "{{out_dir}}"},
 		},
 	}
 	cmdCtx := CommandContext{

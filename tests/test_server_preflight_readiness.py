@@ -470,7 +470,10 @@ def test_2003_preflight_reports_missing_and_stale_index_without_repairing(
             "path": missing_ref,
             "params": {},
         }
-        request = {"op": "info/coverage-sample", "params": {"input": str(reads)}}
+        request = {
+            "op": "qc/coverage",
+            "params": {"input": str(reads), "quick": True},
+        }
         status, unindexed = client.request("POST", "/estimate", request)
         assert status == 200 and not unindexed["ready"]
         validate(unindexed, "Estimate")
@@ -637,8 +640,8 @@ def test_2003_preflight_checks_cram_reference_without_indexing_fasta(
             "POST",
             "/estimate",
             {
-                "op": "info/coverage-sample",
-                "params": {"input": str(cram)},
+                "op": "qc/coverage",
+                "params": {"input": str(cram), "quick": True},
             },
         )
         assert status == 200 and not bad_index["ready"]

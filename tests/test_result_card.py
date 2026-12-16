@@ -664,13 +664,13 @@ def test_bam_and_cram_of_one_sample_get_cards_of_their_own(tmp_path):
 
 
 def test_cli_status_runs_write_no_card(tmp_path, sample_bam_dir):
-    """PR #1143 review: `info calculate-coverage --status` promises to write
+    """PR #1143 review: `qc coverage --status` promises to write
     nothing, but --card wrote a card and manifest."""
     outdir = tmp_path / "out"
     run_cli(
         [
-            "info",
-            "calculate-coverage",
+            "qc",
+            "coverage",
             "--status",
             "--input",
             str(sample_bam_dir / "fake.bam"),

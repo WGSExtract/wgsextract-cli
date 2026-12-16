@@ -51,8 +51,8 @@ def _reuse_cli_parser(monkeypatch: pytest.MonkeyPatch) -> None:
 COMMANDS: list[tuple[str, list[str]]] = [
     ("info", ["info", "--input", "{bam}"]),
     ("info --detailed", ["info", "--input", "{bam}", "--detailed"]),
-    ("info calculate-coverage", ["info", "calculate-coverage", "--input", "{bam}"]),
-    ("info coverage-sample", ["info", "coverage-sample", "--input", "{bam}"]),
+    ("qc coverage", ["qc", "coverage", "--input", "{bam}"]),
+    ("qc coverage --quick", ["qc", "coverage", "--quick", "--input", "{bam}"]),
     ("reads sort", ["reads", "sort", "--input", "{bam}"]),
     ("reads index", ["reads", "index", "--input", "{bam}"]),
     ("reads unindex", ["reads", "unindex", "--input", "{bam}"]),

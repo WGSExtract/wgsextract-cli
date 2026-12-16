@@ -467,7 +467,7 @@ func TestNativeJobCoveragePinnedIdentityOnlineOnlyAndRemoteDenial(t *testing.T) 
 			}
 			return map[string]any{
 				"schema":    "wgsextract.result/1",
-				"command":   "info calculate-coverage",
+				"command":   "qc coverage",
 				"status":    "ok",
 				"exit_code": 0,
 				"inputs": []any{
@@ -508,7 +508,7 @@ func TestNativeJobCoveragePinnedIdentityOnlineOnlyAndRemoteDenial(t *testing.T) 
 	defer mgr.Close(context.Background())
 
 	covSnap, err := mgr.Submit(jobs.SubmitRequest{
-		Op:     "info/calculate-coverage",
+		Op:     "qc/coverage",
 		Kind:   jobs.KindJob,
 		Params: map[string]any{"input": bamPath, "bins": true},
 	})

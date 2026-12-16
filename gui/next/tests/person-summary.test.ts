@@ -246,7 +246,7 @@ test("a person with both a running job and an unresolved failed job keeps attent
   };
   const runningJob = makeJob({
     id: "j-run",
-    op: "info/coverage-sample",
+    op: "qc/coverage",
     status: "running",
     created: "2026-01-01T02:00:00Z",
     inputs: { paths: ["/fixture/gordon.bam"] },
@@ -326,7 +326,7 @@ test("a person with both a running job and an unresolved failed job keeps attent
 test("fileIsRunning and filterLibraryFiles match active jobs on ready and unassigned inputs by path", () => {
   const coverageJob = makeJob({
     id: "j-cov",
-    op: "info/coverage-sample",
+    op: "qc/coverage",
     status: "running",
     inputs: { paths: ["/fixture/gordon.bam"] },
   });
@@ -338,7 +338,7 @@ test("fileIsRunning and filterLibraryFiles match active jobs on ready and unassi
   });
   const finishedJob = makeJob({
     id: "j-done",
-    op: "info/coverage-sample",
+    op: "qc/coverage",
     status: "succeeded",
     inputs: { paths: ["/fixture/idle.cram"] },
   });
@@ -431,7 +431,7 @@ test("filterLibraryFileGroups keeps attention and running job groups eligible in
   });
   const runningByPath = makeJob({
     id: "j-ada-cov",
-    op: "info/coverage-sample",
+    op: "qc/coverage",
     status: "running",
     inputs: { paths: ["/fixture/ada.bam"] },
   });

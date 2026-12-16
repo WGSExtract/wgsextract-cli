@@ -511,7 +511,7 @@ test("#2684: isBackgroundProbe separates internal query probes from user jobs an
     { id: "run-1", op: "lineage/y", kind: "job", status: "running", created },
     {
       id: "user-query-with-input",
-      op: "info/coverage-sample",
+      op: "qc/coverage",
       kind: "query",
       status: "succeeded",
       created,

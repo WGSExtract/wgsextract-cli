@@ -86,7 +86,7 @@ test(
     };
     const job = {
       id: "mobile-running",
-      op: "info/coverage-sample",
+      op: "qc/coverage",
       status: "running",
       created: "2026-12-05T15:00:00Z",
       started: "2026-12-05T15:02:00Z",
@@ -263,7 +263,7 @@ test(
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "test-shell";
     });
-    const op = "info/coverage-sample";
+    const op = "qc/coverage";
     const file = (id, kind, index = "present", sex) => ({
       id,
       name: `${id}.${kind.toLowerCase()}`,
@@ -544,7 +544,7 @@ test(
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "test-shell";
     });
-    const op = "info/coverage-sample";
+    const op = "qc/coverage";
     const jobs = [];
     const thirdCheck = Promise.withResolvers();
     const finishCheck = Promise.withResolvers();
@@ -1732,10 +1732,10 @@ test(
   async (t) => {
     const url = await startPreview(t);
     const page = await (await openBrowser(t)).newPage();
-    await page.route("**/v1/ops/info/calculate-coverage", (route) =>
+    await page.route("**/v1/ops/qc/coverage", (route) =>
       route.fulfill({
         json: {
-          op: "info/calculate-coverage",
+          op: "qc/coverage",
           params: {
             "x-ui-input-alternatives": [[["with_bins"], ["bins"], ["by"]]],
             required: ["input"],
@@ -2857,7 +2857,7 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   };
   await page.route("**/v1/library", (route) => route.fulfill({ json: inventory }));
   const ops = [
-    { op: "info/coverage-sample", kind: "query", summary: "Coverage" },
+    { op: "qc/coverage", kind: "query", summary: "Coverage" },
     { op: "reads/align", kind: "job", summary: "Align FASTQ" },
     { op: "lineage/y-str", kind: "job", summary: "Y-STR" },
     { op: "ancestry/relate", kind: "job", summary: "Relatedness" },
@@ -4344,7 +4344,7 @@ test(
             },
             {
               id: "job-ada-cov",
-              op: "info/coverage-sample",
+              op: "qc/coverage",
               status: "running",
               created: "2026-12-06T09:02:00Z",
               started: "2026-12-06T09:02:10Z",

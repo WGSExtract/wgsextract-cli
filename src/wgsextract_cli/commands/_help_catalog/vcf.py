@@ -51,11 +51,11 @@ ENTRIES: dict[str, CommandHelp] = {
         "<stem>_sorted.vcf.gz (+ .tbi, or .csi for contigs over 512 Mb).",
         f"wgsextract vcf sort {_VCF_IN}",
     ),
-    "vcf gvcf-to-vcf": _h(
-        "<stem>.vcf.gz (sample.g.vcf.gz gives sample.vcf.gz) + .tbi: the "
-        "gVCF's variant calls only. Drops reference blocks and no-calls and "
-        "trims symbolic <NON_REF> and <*> alleles.",
-        "wgsextract vcf gvcf-to-vcf --vcf-input sample.g.vcf.gz",
+    "vcf convert": _h(
+        "<stem>.vcf.gz (sample.g.vcf.gz gives sample.vcf.gz) + .tbi: with "
+        "--to vcf, writes the gVCF's variant calls only, dropping reference "
+        "blocks and no-calls and trimming symbolic <NON_REF> and <*> alleles.",
+        "wgsextract vcf convert --to vcf --vcf-input sample.g.vcf.gz",
     ),
     "vcf merge": _h(
         "<stem>_merged.vcf.gz + .tbi: every record of the VCFs, sorted by position.",

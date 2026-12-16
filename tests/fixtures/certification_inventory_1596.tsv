@@ -37,9 +37,7 @@ health smn	Experimental
 health target-cnv	Tested
 help	Tested
 info	Tested
-info calculate-coverage	Tested
 info chip	Tested
-info coverage-sample	Tested
 info gene	Tested
 lineage mt	Tested
 lineage y	Tested
@@ -51,6 +49,7 @@ methylation regions	Validated
 microarray	Validated
 pet-align	Tested
 qc contamination	Tested
+qc coverage	Tested
 qc fake-data	Tested
 qc fastp	Tested
 qc fastqc	Tested

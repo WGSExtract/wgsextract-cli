@@ -83,8 +83,6 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "config": CommandNeeds(INSTANT),
         # info
         "info": _n(SECONDS, *_SAM, optional="bcftools"),
-        "info calculate-coverage": _n(MINUTES, *_SAM, optional="bcftools"),
-        "info coverage-sample": _n(MINUTES, *_SAM, optional="bcftools"),
         "info gene": _n(SECONDS, *_SAM, optional="bcftools tabix", scale=" for a gene"),
         "info chip": _n(SECONDS, optional="samtools", scale=" for a raw-data file"),
         # deps
@@ -235,7 +233,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "vcf unindex": _n(SECONDS),
         "vcf compress": _n(MINUTES, "bcftools", "bgzip", optional="tabix"),
         "vcf sort": _n(MINUTES, "bcftools", "tabix"),
-        "vcf gvcf-to-vcf": _n(MINUTES, "bcftools", "tabix"),
+        "vcf convert": _n(MINUTES, "bcftools", "tabix"),
         "vcf merge": _n(MINUTES, "bcftools", "tabix", optional="bgzip"),
         "vcf filter": _n(MINUTES, *_VCF, optional="bgzip samtools"),
         "vcf export": _n(MINUTES, "bcftools", optional="bgzip tabix"),
@@ -248,6 +246,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "cohort export-burden": _n(MINUTES, "bcftools"),
         "cohort summarize": _n(MINUTES, "bcftools"),
         # qc
+        "qc coverage": _n(MINUTES, *_SAM, optional="bcftools"),
         "qc fastp": _n(MINUTES, "fastp"),
         "qc fastqc": _n(HOURS, "fastqc", optional="bcftools multiqc"),
         "qc multiqc": _n(SECONDS, "multiqc", optional="bcftools fastqc", scale=""),

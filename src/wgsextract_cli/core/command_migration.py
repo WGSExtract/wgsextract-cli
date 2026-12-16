@@ -38,7 +38,7 @@ from ._command_migration_rewrite import (
 # Increment whenever a reorganisation phase adds entries to RENAMED_COMMANDS or
 # extends the fields rewritten, so the automatic one-time migration runs once
 # after upgrade.
-MIGRATION_VERSION = 9
+MIGRATION_VERSION = 10
 
 MARKER_SCHEMA = "wgsextract.command-migration/1"
 MARKER_FILENAME = "command-migration.json"
@@ -130,6 +130,9 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         "vcf gatk": "call small",
         "vcf deepvariant": "call small",
         "vcf clair3": "call small",
+        "info calculate-coverage": "qc coverage",
+        "info coverage-sample": "qc coverage",
+        "vcf gvcf-to-vcf": "vcf convert",
     }
 )
 
@@ -149,6 +152,8 @@ RENAMED_COMMAND_ARGUMENTS: Mapping[str, Mapping[str, str]] = MappingProxyType(
         "vcf gatk": {"caller": "gatk"},
         "vcf deepvariant": {"caller": "deepvariant"},
         "vcf clair3": {"caller": "clair3"},
+        "info coverage-sample": {"quick": "true"},
+        "vcf gvcf-to-vcf": {"to": "vcf"},
     }
 )
 

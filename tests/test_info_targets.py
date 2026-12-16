@@ -1,4 +1,4 @@
-"""``info calculate-coverage --by`` (#336): per-target depth and enrichment."""
+"""``qc coverage --by`` (#336): per-target depth and enrichment."""
 
 import csv
 from pathlib import Path
@@ -75,10 +75,8 @@ def _coverage(
             ["samtools", "view", "-C", "-T", ref, "-o", cram, "--write-index", sample]
         )
         sample, fields = cram, {**fields, "ref": ref}
-    result = api.info.calculate_coverage(
-        api.CalculateCoverageParams(
-            input=sample, by=path, outdir=tmp_path / "o", **fields
-        )
+    result = api.qc.coverage(
+        api.QcCoverageParams(input=sample, by=path, outdir=tmp_path / "o", **fields)
     )
     (table,) = [o for o in result.outputs if o.role == "target_coverage"]
     with open(table.path, encoding="utf-8", newline="") as stream:
@@ -153,9 +151,7 @@ def test_bad_bed_is_refused(tmp_path, bed, message):
 
 def test_by_excludes_bins(tmp_path):
     with pytest.raises(UsageError, match="--by can't be combined"):
-        api.CalculateCoverageParams(
-            input=tmp_path / "x.bam", by=tmp_path / "p.bed", bins=True
-        )
+        api.QcCoverageParams(input=tmp_path / "x.bam", by=tmp_path / "p.bed", bins=True)
 
 
 @needs_samtools
@@ -173,8 +169,8 @@ def test_bug_861_regional_bam_denominators_retain_full_header(tmp_path, region):
     )
     bed = tmp_path / "panel.bed"
     bed.write_text("chr20\t0\t5\tA\nchr20\t2\t5\tB\n", encoding="utf-8", newline="\n")
-    result = api.info.calculate_coverage(
-        api.CalculateCoverageParams(
+    result = api.qc.coverage(
+        api.QcCoverageParams(
             input=Path(sample),
             by=bed,
             region=region,

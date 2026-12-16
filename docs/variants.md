@@ -240,7 +240,7 @@ repairs what else stops other tools.
 beside its calls, or a VCF of calls only. It decides as the other gVCF-aware
 commands do: the header lines that declare reference evidence, else blocks
 among the first records (ALT `<NON_REF>` or `<*>`, or ALT `.` with an `END`).
-`vcf gvcf-to-vcf` writes a gVCF's calls as a regular VCF with its index:
+`vcf convert --to vcf` writes a gVCF's calls as a regular VCF with its index:
 reference blocks and no-calls are dropped, the symbolic alleles and their
 likelihoods trimmed (`bcftools view -a`, which also adds `AC` and `AN`), and
 `END` and the gVCF header lines removed. `sample.g.vcf.gz` gives

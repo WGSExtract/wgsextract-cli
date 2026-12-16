@@ -69,8 +69,8 @@ export function fileTagIcon(tag: string): WgseIconName | undefined {
 const slugIcons: Readonly<Record<string, WgseIconName>> = {
   // Files
   "merge-reads": "genome",
-  "merge-vcf": "vcf",
   "gvcf-to-vcf": "vcf",
+  "merge-vcf": "vcf",
   "unindex-vcf": "vcf",
   "liftover-raw": "microarray",
   "merge-raw": "microarray",

@@ -12,14 +12,17 @@ from wgsextract_cli.api._specs.qc import (
     MultiqcMetricsParams,
     MultiqcParams,
     QcContaminationParams,
+    QcCoverageParams,
     QcVcfParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.commands._messages.qc import CLI_HELP
+from wgsextract_cli.core.command_messages.info import CLI_HELP as INFO_CLI_HELP
 
 cmd_contamination = command_handler(
     "wgsextract_cli.commands.qc.contamination", "cmd_contamination"
 )
+cmd_coverage = command_handler("wgsextract_cli.commands.info.runner", "run_coverage")
 cmd_fake_data = command_handler("wgsextract_cli.commands.qc", "cmd_fake_data")
 cmd_fastp = command_handler("wgsextract_cli.commands.qc.commands", "cmd_fastp")
 cmd_fastqc = command_handler("wgsextract_cli.commands.qc.commands", "cmd_fastqc")
@@ -37,6 +40,7 @@ def register(
     parser = subparsers.add_parser("qc", help=CLI_HELP["cmd_qc"])
     qc_subs = parser.add_subparsers(dest="qc_cmd", required=True)
     commands: tuple[tuple[str, type[Params], Any, str], ...] = (
+        ("coverage", QcCoverageParams, cmd_coverage, CLI_HELP["cmd_qc-coverage"]),
         ("fastp", FastpParams, cmd_fastp, CLI_HELP["cmd_fastp"]),
         ("fastqc", FastqcParams, cmd_fastqc, CLI_HELP["cmd_fastqc"]),
         (
@@ -64,5 +68,9 @@ def register(
         sub = qc_subs.add_parser(name, parents=[base_parser], help=help_text)
         add_arguments(sub, cls)
         sub.set_defaults(func=func)
+        if cls is QcCoverageParams:
+            sub.add_argument(
+                "--csv", action="store_true", help=INFO_CLI_HELP["arg_csv"]
+            )
         if cls is QcVcfParams:
             sub.set_defaults(_one_vcf_input=True)  # see dispatch

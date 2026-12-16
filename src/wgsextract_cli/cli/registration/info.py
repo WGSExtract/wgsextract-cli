@@ -4,9 +4,7 @@ import argparse
 
 from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._specs.info import (
-    CalculateCoverageParams,
     ChipParams,
-    CoverageSampleParams,
     InfoGeneParams,
     InfoParams,
 )
@@ -19,14 +17,6 @@ chip_handler = command_handler("wgsextract_cli.commands.info.chip", "run")
 gene_handler = command_handler("wgsextract_cli.commands.info.gene", "run")
 
 
-def _inherit_format(parser: argparse.ArgumentParser) -> None:
-    """Without its own --format, a coverage subcommand keeps the one given
-    before it (`info --format parquet calculate-coverage`)."""
-    for action in parser._actions:
-        if action.dest == "table_format":
-            action.default = argparse.SUPPRESS
-
-
 def register(
     subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
     base_parser: argparse.ArgumentParser,
@@ -37,20 +27,6 @@ def register(
     add_arguments(parser, InfoParams)
     parser.add_argument("--csv", action="store_true", help=CLI_HELP["arg_csv"])
     info_subs = parser.add_subparsers(dest="info_cmd", required=False)
-    calc_cov = info_subs.add_parser(
-        "calculate-coverage",
-        parents=[base_parser],
-        help=CLI_HELP["cmd_calculate-coverage"],
-    )
-    add_arguments(calc_cov, CalculateCoverageParams)
-    _inherit_format(calc_cov)
-    calc_cov.set_defaults(func=run)
-    samp_cov = info_subs.add_parser(
-        "coverage-sample", parents=[base_parser], help=CLI_HELP["cmd_coverage-sample"]
-    )
-    add_arguments(samp_cov, CoverageSampleParams)
-    _inherit_format(samp_cov)
-    samp_cov.set_defaults(func=run)
     gene_parser = info_subs.add_parser(
         "gene",
         parents=[base_parser],

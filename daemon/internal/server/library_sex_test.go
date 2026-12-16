@@ -103,7 +103,7 @@ func TestLibrarySexEnrichmentHTTPFromCoverageDetectSexAndChip(t *testing.T) {
 	writeRawJob(covJobID, map[string]any{
 		"schema":   jobs.RecordSchema,
 		"id":       covJobID,
-		"op":       "info/calculate-coverage",
+		"op":       "qc/coverage",
 		"kind":     "job",
 		"params":   map[string]any{"input": cramPath},
 		"status":   "succeeded",

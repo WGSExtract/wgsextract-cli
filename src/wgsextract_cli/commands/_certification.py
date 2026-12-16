@@ -76,16 +76,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_info.py",
             "Alignment statistics checked against fixture records.",
         ),
-        "info calculate-coverage": tested(
-            "2026-11-25",
-            "test_info_targets.py",
-            "Target depth and enrichment checked on fixture alignments.",
-        ),
-        "info coverage-sample": tested(
-            "2026-11-25",
-            "test_info.py",
-            "Sampled chromosome breadth checked on fixture alignments with reference gaps.",
-        ),
         "info gene": tested(
             "2026-11-25",
             "test_exon_callability.py",
@@ -535,7 +525,7 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_vcf_info.py",
             "Unsorted and sorted fixture VCFs coordinate-sorted into indexed BGZF VCFs.",
         ),
-        "vcf gvcf-to-vcf": tested(
+        "vcf convert": tested(
             "2026-11-25",
             "test_vcf_info.py",
             "Variant calls of fixture GATK and bcftools gVCFs checked with bcftools.",
@@ -569,6 +559,11 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
         ),
     },
     "qc": {
+        "qc coverage": tested(
+            "2026-11-25",
+            "test_info_targets.py",
+            "Exact, sampled (--quick), binned and target depth and enrichment checked on fixture alignments.",
+        ),
         "qc fastp": tested(
             "2026-11-25", "test_qc_commands.py", "FASTQ processing checked on fixtures."
         ),

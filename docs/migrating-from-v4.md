@@ -66,7 +66,7 @@ tasks, Advanced adds every CLI option. Pages are named as in the app.
 | v44.2 action | Desktop page | CLI command | Notes |
 | --- | --- | --- | --- |
 | Select BAM, Stats | BAM / CRAM: Analyze & Report: Detailed Info | `info --detailed` | Placed-unmapped reads are no longer counted as mapped |
-| Stats: WGS/WES/Poz coverage bins | BAM / CRAM: Analyze & Report: Detailed Coverage; Detailed WES Coverage | `info calculate-coverage`, `--wes`, `--by BED` | Bins and denominators differ; WES reports depth per exome target |
+| Stats: WGS/WES/Poz coverage bins | BAM / CRAM: Analyze & Report: Detailed Coverage; Detailed WES Coverage | `qc coverage`, `--wes`, `--by BED` | Bins and denominators differ; WES reports depth per exome target |
 | Header (view, save) | BAM / CRAM: Analyze & Report: Header | `bam identify --header` | Save the printed header from the CLI |
 | Index, Sort, To BAM/CRAM | BAM / CRAM: Extract & Transform: BAM / CRAM Management | `reads index`, `reads sort`, `bam to-cram`, `bam to-bam` | |
 | Realign | BAM / CRAM: Extract & Transform: Realign BAM/CRAM | `reads realign` | |
@@ -100,8 +100,8 @@ Each line is checked against the CLI's parser by
 ```sh
 # Stats and coverage
 wgsextract info --input sample.cram --detailed
-wgsextract info calculate-coverage --input sample.cram --by exome_targets.bed
-wgsextract info calculate-coverage --input sample.cram --wes
+wgsextract qc coverage --input sample.cram --by exome_targets.bed
+wgsextract qc coverage --input sample.cram --wes
 
 # v4's "Recommended" microarray set: CombinedKit plus 23andMe V3, V5 and V35
 wgsextract microarray --input sample.cram --formats 23andme_v3,23andme_v5,23andme_v35 --outdir new_outputs
@@ -165,7 +165,7 @@ wgsextract call small --variants indel --input sample.cram --outdir new_outputs
 | v44.2 capability | Current state |
 | --- | --- |
 | Y and Y+MT BAMs keep `chrY_KI270740v1_random` reads on GRCh38 | Not kept; #1184 (reference-aware Y-associated contigs) |
-| Poz coverage bins | Supply the BED to `info calculate-coverage --by`; `--poz` exists for Y extraction |
+| Poz coverage bins | Supply the BED to `qc coverage --by`; `--poz` exists for Y extraction |
 | Header text export from the app, Save Window image, Finnish translation | Not available; `bam identify --header > header.sam` saves the header |
 | Haplogrep 2.4.0 / v4's Yleaf payload | Haplogrep 3 and a Yleaf 4.1.6-derived engine: haplogroups can differ, especially on older trees |
 

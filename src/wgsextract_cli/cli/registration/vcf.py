@@ -6,9 +6,9 @@ from wgsextract_cli.api._clair3_onnx import VcfClair3OnnxParams
 from wgsextract_cli.api.vcf_specs.compare import VcfCompareParams
 from wgsextract_cli.api.vcf_specs.files import (
     VcfCompressParams,
+    VcfConvertParams,
     VcfExportParams,
     VcfFilterParams,
-    VcfGvcfToVcfParams,
     VcfIndexParams,
     VcfInfoParams,
     VcfMergeParams,
@@ -33,8 +33,8 @@ cmd_unindex = command_handler(
 )
 cmd_bgzf = command_handler("wgsextract_cli.commands.vcf.index_files", "cmd_vcf_bgzf")
 cmd_sort = command_handler("wgsextract_cli.commands.vcf.index_files", "cmd_vcf_sort")
-cmd_gvcf_to_vcf = command_handler(
-    "wgsextract_cli.commands.vcf.index_files", "cmd_gvcf_to_vcf"
+cmd_convert = command_handler(
+    "wgsextract_cli.commands.vcf.index_files", "cmd_vcf_convert"
 )
 cmd_merge = command_handler("wgsextract_cli.commands.vcf.merge", "cmd_vcf_merge")
 cmd_repair = command_handler("wgsextract_cli.commands.vcf.repair", "cmd_repair")
@@ -113,9 +113,9 @@ def register(
             cmd_sort,
         ),
         (
-            "Convert gVCF variant calls to VCF.",
-            VcfGvcfToVcfParams,
-            cmd_gvcf_to_vcf,
+            "Convert a gVCF's variant calls to VCF (--to vcf).",
+            VcfConvertParams,
+            cmd_convert,
         ),
         (
             "Merge one sample's VCFs into one.",

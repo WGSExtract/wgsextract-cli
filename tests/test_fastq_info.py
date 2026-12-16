@@ -156,9 +156,7 @@ def test_info_runs_the_command_for_its_input_kind(tmp_path, name, command):
 def test_info_keeps_its_own_subcommands_and_genome_runs(tmp_path):
     vcf = tmp_path / "calls.vcf.gz"
     vcf.write_bytes(b"")
-    assert _parse("info", "--input", str(vcf), "coverage-sample")._command == (
-        "info coverage-sample"
-    )
+    assert _parse("info", "--input", str(vcf), "chip")._command == "info chip"
     # No --input: --genome's BAM/CRAM, decided later, as before.
     assert _parse("info")._command == "info"
 

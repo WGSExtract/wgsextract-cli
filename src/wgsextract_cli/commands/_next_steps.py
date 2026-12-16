@@ -37,8 +37,7 @@ _ANNOTATE = (
 
 NEXT_STEPS: dict[str, tuple[str, ...]] = {
     "info": (_TO_CHIP, _MT),
-    "info coverage-sample": (_TO_CHIP,),
-    "info calculate-coverage": (_TO_CHIP,),
+    "qc coverage": (_TO_CHIP,),
     "microarray": (_MT,),
     "lineage y": (_MT,),
     "lineage mt": (_TO_CHIP, _REPORT),

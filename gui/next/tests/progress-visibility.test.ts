@@ -142,7 +142,7 @@ test("#2286: Person page hides its realign banner job and claimed file-row jobs 
   });
   const adaCoverage = makeJob({
     id: "j-ada-cov",
-    op: "info/coverage-sample",
+    op: "qc/coverage",
     inputs: { paths: ["/fixture/ada.cram"] },
   });
   const jobs = new Map<string, Job>([

@@ -236,8 +236,8 @@ def test_bins_real_samtools_default_filters_and_region(
             tmp_path_factory, "default_filters_v1", lines, tmp_path / "tiny.bam"
         )
     args = [
-        "info",
-        "calculate-coverage",
+        "qc",
+        "coverage",
         "--bins",
         "--input",
         bam,
@@ -283,8 +283,8 @@ def test_cram_bins_require_a_usable_explicit_reference(
     )
     monkeypatch.setattr(bins, "popen", launch)
     args = [
-        "info",
-        "calculate-coverage",
+        "qc",
+        "coverage",
         "--bins",
         "--input",
         str(cram),
@@ -318,8 +318,8 @@ def test_bins_honor_exact_name_before_mitochondrial_aliases(
         tmp_path / "dual.bam",
     )
     run_wgsextract(
-        "info",
-        "calculate-coverage",
+        "qc",
+        "coverage",
         "--bins",
         "--input",
         bam,
@@ -343,7 +343,7 @@ def test_bins_parquet_holds_the_printed_table(tmp_path: Path, capsys):
     bam = _write_alignment(lines, tmp_path / "tiny.bam")
     out = tmp_path / "o"
     run_wgsextract(
-        "info", "calculate-coverage", "--bins", "--format", "parquet",
+        "qc", "coverage", "--bins", "--format", "parquet",
         "--input", bam, "--outdir", str(out),
     )  # fmt: skip
     printed = capsys.readouterr().out
@@ -369,7 +369,7 @@ def test_with_bins_shows_the_bins_table_and_reuses_both_reports(
                 f"p{position}_{read}\t0\tchrY\t{position}\t60\t1M\t*\t0\t0\tA\tI"
             )
     bam = _write_alignment(lines, tmp_path / "tiny.bam", index=True)
-    args = ["info", "calculate-coverage", "--with-bins", "--input", bam]
+    args = ["qc", "coverage", "--with-bins", "--input", bam]
     args += ["--outdir", str(tmp_path / "o")]
 
     run_wgsextract(*args)
@@ -414,7 +414,7 @@ def test_status_says_whether_with_bins_would_show_its_reports_again(
 
     def status(*input_args: str) -> dict:
         code, stdout, stderr = run_cli_in_process(
-            ["--json", "info", "calculate-coverage", "--status", *input_args]
+            ["--json", "qc", "coverage", "--status", *input_args]
         )
         assert code == 0, stderr
         return json.loads(stdout)["details"]
@@ -422,8 +422,8 @@ def test_status_says_whether_with_bins_would_show_its_reports_again(
     assert status("--input", bam, "--outdir", str(out))["current"] is False
     assert not out.exists()  # a status run makes nothing
     run_wgsextract(
-        "info",
-        "calculate-coverage",
+        "qc",
+        "coverage",
         "--with-bins",
         "--input",
         bam,
@@ -449,9 +449,7 @@ def test_status_is_refused_with_bins_by_or_region(tmp_path, extra):
     from wgsextract_cli.core.utils import UsageError
 
     with pytest.raises(UsageError, match="--status"):
-        run_wgsextract(
-            "info", "calculate-coverage", "--status", *extra, "--input", "x.bam"
-        )
+        run_wgsextract("qc", "coverage", "--status", *extra, "--input", "x.bam")
 
 
 @pytest.mark.parametrize("extra", [["--bins"], ["--by", "targets.bed"]])
@@ -461,9 +459,7 @@ def test_with_bins_is_refused_with_bins_or_by(tmp_path, extra):
     bam = tmp_path / "sample.bam"
     bam.write_bytes(b"")
     with pytest.raises(UsageError, match="--with-bins"):
-        run_wgsextract(
-            "info", "calculate-coverage", "--with-bins", *extra, "--input", str(bam)
-        )
+        run_wgsextract("qc", "coverage", "--with-bins", *extra, "--input", str(bam))
 
 
 def test_cat_autosomes_are_rows_of_the_bins_table():
@@ -482,13 +478,13 @@ def test_cat_autosomes_are_rows_of_the_bins_table():
 def test_with_bins_csv_prints_the_bins_rows_as_csv(
     tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys
 ):
-    """Review: `info --csv calculate-coverage --with-bins` printed the table."""
+    """Review: `qc coverage --csv --with-bins` printed the table."""
     lines = ["@SQ\tSN:chrY\tLN:4", "r1\t0\tchrY\t1\t60\t1M\t*\t0\t0\tA\tI"]
     bam = _cached_indexed_bam(
         tmp_path_factory, "tiny_single_read_v1", lines, tmp_path / "tiny.bam"
     )
     run_wgsextract(
-        "info", "--csv", "calculate-coverage", "--with-bins",
+        "qc", "coverage", "--csv", "--with-bins",
         "--input", bam, "--outdir", str(tmp_path / "o"),
     )  # fmt: skip
     rows = list(csv.reader(capsys.readouterr().out.splitlines()))

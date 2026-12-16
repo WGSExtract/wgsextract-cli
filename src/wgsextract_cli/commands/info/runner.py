@@ -10,11 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._specs.info import (
-    CalculateCoverageParams,
-    CoverageSampleParams,
-    InfoParams,
-)
+from wgsextract_cli.api._specs.info import InfoParams
+from wgsextract_cli.api._specs.qc import QcCoverageParams
 from wgsextract_cli.core.alignment.health import alignment_health
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
@@ -79,8 +76,6 @@ from .render import (
 )
 from .sequencing import is_wes, screen_sequencing
 from .unaligned import UNALIGNED_REFERENCE
-
-COVERAGE_COMMANDS = ("calculate-coverage", "coverage-sample")
 
 
 def _load_cache(path: str, signature: dict[str, int | str] | None) -> dict[str, Any]:
@@ -238,7 +233,7 @@ def _warn_depth_needs_index(input_file: str) -> None:
     )
 
 
-InfoLikeParams = InfoParams | CalculateCoverageParams | CoverageSampleParams
+InfoLikeParams = InfoParams | QcCoverageParams
 
 
 # Up to this many records, the mapped percentage is counted exactly: a
@@ -462,7 +457,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     from wgsextract_cli.core.variant_files import resolve_reference
     from wgsextract_cli.core.warnings import print_warning
 
-    if isinstance(params, CalculateCoverageParams) and params.status:
+    if isinstance(params, QcCoverageParams) and params.status:
         reports.coverage_status(params)
         return
     _require_alignment(params)
@@ -478,12 +473,16 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
 
     table_format = params.table_format
     check_format(table_format)
-    info_cmd = None if isinstance(params, InfoParams) else params.COMMAND.split()[-1]
+    coverage_mode = (
+        None
+        if isinstance(params, InfoParams)
+        else ("quick" if params.quick else "exact")
+    )
     region = None if isinstance(params, InfoParams) else params.region
     detailed = (
         not isinstance(params, InfoParams) or params.detailed or bool(table_format)
     )
-    bins = isinstance(params, CalculateCoverageParams) and params.bins
+    bins = isinstance(params, QcCoverageParams) and params.bins
     # Only `info` can be told not to save its cache (as a read-only server does).
     cache = not isinstance(params, InfoParams) or params.cache
 
@@ -508,7 +507,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     unaligned = is_unaligned(
         input_file, ["-T", initial_ref] if initial_ref else None, header
     )
-    if unaligned and info_cmd is not None:
+    if unaligned and coverage_mode is not None:
         raise UsageError(
             f"{Path(input_file).name} is an unaligned BAM (uBAM): its reads have no "
             "coordinates, so it has no coverage. Align it first ('wgsextract "
@@ -541,7 +540,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     # input says nothing the header's signature doesn't.
     reference_ns = reference_n_lengths(sequence_lengths(header), md5_sig, user_fasta)
     n_lengths = reference_ns.n_lengths
-    by_targets = isinstance(params, CalculateCoverageParams) and (
+    by_targets = isinstance(params, QcCoverageParams) and (
         params.by is not None or params.wes
     )
     # A partial span keeps every coordinate, so its N counts don't matter.
@@ -576,7 +575,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
         current_result().add_output(bins_tsv, "coverage_bins")
         return
 
-    if isinstance(params, CalculateCoverageParams) and by_targets:
+    if isinstance(params, QcCoverageParams) and by_targets:
         from .targets import run_target_coverage
 
         flag = "--wes" if params.wes else "--by"
@@ -635,10 +634,10 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
             region,
             n_lengths,
             metadata,
-            info_cmd=info_cmd,
+            coverage_mode=coverage_mode,
             table_format=table_format,
             as_csv=as_csv,
-            with_bins=isinstance(params, CalculateCoverageParams) and params.with_bins,
+            with_bins=isinstance(params, QcCoverageParams) and params.with_bins,
         )
         return
 
@@ -683,7 +682,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
         logging.debug(f"Total info time: {time.time() - start_time:.3f}s")
         return
 
-    if info_cmd is None:
+    if coverage_mode is None:
         if not detailed and data.get("avg_read_len"):
             logging.debug("Cache hit for fast metrics.")
             _print_fast(data, (input_file, header))
@@ -743,7 +742,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     logging.debug(f"Idxstats took {time.time() - t0:.3f}s")
 
     coverage_map = reports.coverage_map(
-        info_cmd,
+        coverage_mode,
         input_file,
         resolved_ref,
         idx_stats,
@@ -804,7 +803,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     if data["metrics"]["ard_mapped"] < 10 and not is_wes(data):
         print_warning("LowCoverageWarning")
 
-    with_bins = isinstance(params, CalculateCoverageParams) and params.with_bins
+    with_bins = isinstance(params, QcCoverageParams) and params.with_bins
     # With bins, their table is the report; the chromosome table, breadth and
     # all, is cached for `info --detailed`.
     _print_detailed(data, as_csv, (input_file, header), show=not with_bins)
@@ -833,14 +832,11 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     logging.debug(f"Total info time: {time.time() - start_time:.3f}s")
 
 
-INFO_PARAMS: dict[str | None, type[InfoLikeParams]] = {
-    None: InfoParams,
-    "calculate-coverage": CalculateCoverageParams,
-    "coverage-sample": CoverageSampleParams,
-}
-
-
 def run(args: argparse.Namespace) -> None:
-    """CLI handler of `info` and its coverage subcommands."""
-    cls = INFO_PARAMS[getattr(args, "info_cmd", None)]
-    cli_handler(cls, run_info, as_csv="csv")(args)
+    """CLI handler of `info`."""
+    cli_handler(InfoParams, run_info, as_csv="csv")(args)
+
+
+def run_coverage(args: argparse.Namespace) -> None:
+    """CLI handler of `qc coverage`."""
+    cli_handler(QcCoverageParams, run_info, as_csv="csv")(args)

@@ -34,8 +34,23 @@ from ._specs.qc import FastqcParams as FastqcParams
 from ._specs.qc import MultiqcMetricsParams as MultiqcMetricsParams
 from ._specs.qc import MultiqcParams as MultiqcParams
 from ._specs.qc import QcContaminationParams as QcContaminationParams
+from ._specs.qc import QcCoverageParams as QcCoverageParams
 from ._specs.qc import QcVcfParams as QcVcfParams
 from ._specs.qc import _reports_input as _reports_input
+
+
+def coverage(
+    params: QcCoverageParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Exact coverage (or with ``quick=True``, a sampled estimate); outputs the
+    coverage table (or the depth-bins TSV)."""
+    from wgsextract_cli.commands.info.runner import run_info
+
+    return execute(params, run_info, progress=progress, cancel=cancel, check=check)
 
 
 def fastp(
@@ -143,8 +158,10 @@ __all__ = [
     "MultiqcMetricsParams",
     "MultiqcParams",
     "QcContaminationParams",
+    "QcCoverageParams",
     "QcVcfParams",
     "contamination",
+    "coverage",
     "fake_data",
     "fastp",
     "fastqc",

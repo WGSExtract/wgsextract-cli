@@ -320,7 +320,7 @@ test("#2009: Classic file and quality operations open usable Next recipes", { ti
     ],
     ["merge-raw", "microarray/merge", "Merge microarray files", "Microarray files to merge", { inputs: paths }],
     ["unindex-vcf", "vcf/unindex", "Remove variant index", "This deletes the index file.", { vcf_input: path }],
-    ["gvcf-to-vcf", "vcf/gvcf-to-vcf", "Convert gVCF to VCF", "Variant VCF to save", { vcf_input: path, output: path }],
+    ["gvcf-to-vcf", "vcf/convert", "Convert gVCF to VCF", "Variant VCF to save", { vcf_input: path, output: path }],
     ["reference-n-counts", "ref/count-ns", "Reference N counts", "Reference FASTA", { ref: path }],
   ];
   const describe = Object.fromEntries(
@@ -569,7 +569,7 @@ test(
   }
 );
 
-const coverage = "info/coverage-sample";
+const coverage = "qc/coverage";
 const coverageUrl = `/next/task/check/${slugFor("example")}/${slugFor("reads")}?tool=coverage-sample`;
 const ready = { ready: true, steps: [], diagnostics: [], uncertainty: [] };
 async function coverageFixture(page, { status = "ready" } = {}) {
@@ -890,7 +890,7 @@ test(
     }
     await page.setViewportSize({ width: 1440, height: 900 });
     const nav = page.getByRole("navigation", { name: "WGS Extract" });
-    const recorded = "wgsextract --network off info coverage-sample --input '/resolved/reads file.bam'";
+    const recorded = "wgsextract --network off qc coverage --quick --input '/resolved/reads file.bam'";
     jobs.get("sample-1").invocation = { shell: "posix", command: recorded };
     jobs.get("sample-1").progress = { fraction: 0.5, fraction_scope: "job" };
     await advanceJobPoll(page, url, "/v1/jobs/sample-1", 1_200);

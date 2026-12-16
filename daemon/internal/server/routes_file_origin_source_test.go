@@ -74,22 +74,22 @@ func TestGuidedSourceLookupInspectionOperationsFingerprintVerified(t *testing.T)
 			"metrics": map[string]any{"sequencer": "MGI DNB T7 v2x"},
 		},
 		"bam_cov_chrom": {
-			"schema": "wgsextract.result/1", "command": "info calculate-coverage", "status": "ok", "exit_code": 0,
+			"schema": "wgsextract.result/1", "command": "qc coverage", "status": "ok", "exit_code": 0,
 			"inputs":  []any{bamRec},
 			"metrics": map[string]any{"ard_mapped": 28.0},
 		},
 		"bam_cov_region": {
-			"schema": "wgsextract.result/1", "command": "info calculate-coverage", "status": "ok", "exit_code": 0,
+			"schema": "wgsextract.result/1", "command": "qc coverage", "status": "ok", "exit_code": 0,
 			"inputs":  []any{bamRec},
 			"metrics": map[string]any{"ard_mapped": 30.0},
 		},
 		"bam_cov_whole": {
-			"schema": "wgsextract.result/1", "command": "info calculate-coverage", "status": "ok", "exit_code": 0,
+			"schema": "wgsextract.result/1", "command": "qc coverage", "status": "ok", "exit_code": 0,
 			"inputs":  []any{bamRec},
 			"metrics": map[string]any{"ard_mapped": 32.5, "sequencer": "MGI DNB T7 v2x"},
 		},
 		"bam_cov_sample": {
-			"schema": "wgsextract.result/1", "command": "info coverage-sample", "status": "ok", "exit_code": 0,
+			"schema": "wgsextract.result/1", "command": "qc coverage", "status": "ok", "exit_code": 0,
 			"inputs":  []any{bamRec},
 			"metrics": map[string]any{"ard_mapped": 31.0},
 		},
@@ -99,7 +99,7 @@ func TestGuidedSourceLookupInspectionOperationsFingerprintVerified(t *testing.T)
 			"details": map[string]any{"file_origin": map[string]any{"sample_id": "Ada, Bob"}},
 		},
 		"multi_bam_cov": {
-			"schema": "wgsextract.result/1", "command": "info calculate-coverage", "status": "ok", "exit_code": 0,
+			"schema": "wgsextract.result/1", "command": "qc coverage", "status": "ok", "exit_code": 0,
 			"inputs":  []any{multiBAMRec},
 			"metrics": map[string]any{"ard_mapped": 25.0},
 		},
@@ -198,36 +198,39 @@ func TestGuidedSourceLookupInspectionOperationsFingerprintVerified(t *testing.T)
 	}
 
 	// 1. Chrom-scoped coverage receipt ALONE must be excluded.
-	_ = submitAndWait("info/calculate-coverage", map[string]any{"input": bamPath, "chrom": "chr1", "_tag": "bam_cov_chrom"})
-	if got := queryOps(bamPath); got["info/calculate-coverage"] != "" {
+	_ = submitAndWait("qc/coverage", map[string]any{"input": bamPath, "chrom": "chr1", "_tag": "bam_cov_chrom"})
+	if got := queryOps(bamPath); got["qc/coverage"] != "" {
 		t.Fatalf("expected chrom-scoped coverage receipt alone to be excluded, got %v", got)
 	}
 
 	// 2. Whole-file coverage receipt is accepted, AND remains selected even after a NEWER region-scoped receipt finishes.
 	infoID := submitAndWait("info", map[string]any{"input": bamPath, "detailed": false, "cache": false, "_tag": "bam_info"})
-	covID := submitAndWait("info/calculate-coverage", map[string]any{"input": bamPath, "_tag": "bam_cov_whole"})
-	_ = submitAndWait("info/calculate-coverage", map[string]any{"input": bamPath, "region": "chr1:1-1000", "_tag": "bam_cov_region"})
-	sampleID := submitAndWait("info/coverage-sample", map[string]any{"input": bamPath, "_tag": "bam_cov_sample"})
+	covID := submitAndWait("qc/coverage", map[string]any{"input": bamPath, "_tag": "bam_cov_whole"})
+	_ = submitAndWait("qc/coverage", map[string]any{"input": bamPath, "region": "chr1:1-1000", "_tag": "bam_cov_region"})
 
 	bamOps := queryOps(bamPath)
 	if bamOps["info"] != infoID {
 		t.Fatalf("expected info=%s, got %v", infoID, bamOps)
 	}
-	if bamOps["info/calculate-coverage"] != covID {
-		t.Fatalf("expected whole-file calculate-coverage=%s despite newer region run, got %v", covID, bamOps)
+	if bamOps["qc/coverage"] != covID {
+		t.Fatalf("expected whole-file qc/coverage=%s despite newer region run, got %v", covID, bamOps)
 	}
-	if bamOps["info/coverage-sample"] != sampleID {
-		t.Fatalf("expected coverage-sample=%s, got %v", sampleID, bamOps)
+
+	// 2b. Newer whole-file quick coverage receipt is also accepted.
+	sampleID := submitAndWait("qc/coverage", map[string]any{"input": bamPath, "quick": true, "_tag": "bam_cov_sample"})
+	bamOpsQuick := queryOps(bamPath)
+	if bamOpsQuick["qc/coverage"] != sampleID {
+		t.Fatalf("expected quick qc/coverage=%s, got %v", sampleID, bamOpsQuick)
 	}
 
 	// 3. Multi-sample BAM: coverage receipt is rejected by single-sample alignment guard, while info succeeds.
 	multiInfoID := submitAndWait("info", map[string]any{"input": multiBAMPath, "_tag": "multi_bam_info"})
-	_ = submitAndWait("info/calculate-coverage", map[string]any{"input": multiBAMPath, "_tag": "multi_bam_cov"})
+	_ = submitAndWait("qc/coverage", map[string]any{"input": multiBAMPath, "_tag": "multi_bam_cov"})
 	multiOps := queryOps(multiBAMPath)
 	if multiOps["info"] != multiInfoID {
 		t.Fatalf("expected multi-sample BAM info=%s, got %v", multiInfoID, multiOps)
 	}
-	if multiOps["info/calculate-coverage"] != "" {
+	if multiOps["qc/coverage"] != "" {
 		t.Fatalf("expected multi-sample BAM coverage receipt to be excluded, got %v", multiOps)
 	}
 

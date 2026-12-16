@@ -8,5 +8,5 @@
   ([#2686, contig-compatible reference selection and saved coverage in Go library snapshot](https://github.com/WGSExtract/wgsextract-cli/issues/2686)).
 - The Go daemon's `/v1/library` and `/api/next/library` snapshots now attach
   verified saved coverage summaries (`coverage`, `depth`, and `depth_estimated`)
-  from completed whole-file `info/calculate-coverage` and `info/coverage-sample`
+  from completed whole-file `qc/coverage` (exact and `--quick`)
   jobs and invalidate automatically when jobs finish or are removed.

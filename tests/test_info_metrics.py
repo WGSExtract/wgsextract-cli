@@ -296,7 +296,7 @@ def test_unaligned_bam_that_kept_its_sequences_is_identified(genome, tmp_path):
 def test_unaligned_bam_has_no_coverage_to_calculate(genome, tmp_path):
     ubam = _ubam(genome, tmp_path)
     with pytest.raises(UsageError, match=r"unaligned BAM \(uBAM\)"):
-        fast_run_wgsextract("info", "calculate-coverage", "--input", str(ubam))
+        fast_run_wgsextract("qc", "coverage", "--input", str(ubam))
 
 
 def _unsorted_bam(path: Path, records: list[str]) -> Path:

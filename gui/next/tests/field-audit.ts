@@ -109,7 +109,7 @@ export const caveatHelpDrops: Readonly<Record<string, string>> = {
       "annotate/gnomad",
       "annotate/gtex",
       "qc/vcf",
-      "vcf/gvcf-to-vcf",
+      "vcf/convert",
       "vcf/index",
       "vcf/info",
       "vcf/merge",
@@ -128,7 +128,7 @@ export const caveatHelpDrops: Readonly<Record<string, string>> = {
   ),
   "ancestry/relate.require_pair":
     "Hidden: the form always sends it and accepts one joint VCF for both samples (form-validation.ts).",
-  "info/calculate-coverage.input": "Mechanical: only checking saved reports runs without a file.",
+  "qc/coverage.input": "Mechanical: only checking saved reports runs without a file.",
   "info/chip.input": "Mechanical: only listing chip revisions runs without a file.",
   "reads/realign.input": "Streaming a URL is for the command line and Python only; the desktop picks local files.",
   "reads/repair.output": "The generic output help already asks for a separate file, so the input is never replaced.",

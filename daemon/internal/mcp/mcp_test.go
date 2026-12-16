@@ -171,7 +171,7 @@ func TestMCPLifecycleInitializeToolsListAndToolsCall(t *testing.T) {
 	spawner := &mcpFakeSpawner{
 		handler: func(spec jobs.WorkerLaunchSpec) jobs.WorkerProcess {
 			return newMCPFakeWorker(func(req jobs.WorkerRequest, stdin io.Reader, stdout io.Writer, termCh <-chan struct{}) int {
-				if req.Op == "info/coverage-sample" {
+				if req.Op == "qc/coverage" {
 					fmt.Fprintln(stdout, `{"event":"result","result":{"status":"ok","exit_code":0,"metrics":{"mean_depth":31.5}}}`)
 					return 0
 				}
@@ -207,8 +207,8 @@ func TestMCPLifecycleInitializeToolsListAndToolsCall(t *testing.T) {
 	pf := &fakePreflight{
 		ops: []jobs.OperationSpec{
 			{
-				Op:            "info/coverage-sample",
-				ToolName:      "info_coverage_sample",
+				Op:            "qc/coverage",
+				ToolName:      "qc_coverage",
 				Kind:          jobs.KindQuery,
 				Summary:       "Quick coverage",
 				Certification: "tested",
@@ -235,7 +235,7 @@ func TestMCPLifecycleInitializeToolsListAndToolsCall(t *testing.T) {
 		},
 		prepare: func(_ context.Context, req jobs.PrepareRequest) (*jobs.PreparedSubmission, error) {
 			kind := jobs.KindJob
-			if req.Op == "info/coverage-sample" {
+			if req.Op == "qc/coverage" {
 				kind = jobs.KindQuery
 			}
 			outdir, _ := req.Params["outdir"].(string)
@@ -297,7 +297,7 @@ func TestMCPLifecycleInitializeToolsListAndToolsCall(t *testing.T) {
 	for _, tl := range listEnv.Result.Tools {
 		toolNames[tl.Name] = true
 	}
-	if !toolNames["info_coverage_sample"] || !toolNames["read_manifest"] || !toolNames["list_jobs"] || !toolNames["job_status"] {
+	if !toolNames["qc_coverage"] || !toolNames["read_manifest"] || !toolNames["list_jobs"] || !toolNames["job_status"] {
 		t.Fatalf("read-only tools/list missing expected tools: %+v", toolNames)
 	}
 	if toolNames["call_small"] || toolNames["cancel_job"] || toolNames["bam_remove_source"] {
@@ -313,7 +313,7 @@ func TestMCPLifecycleInitializeToolsListAndToolsCall(t *testing.T) {
 	}
 
 	// Calling query tool runs to completion and returns structuredContent with isError=false.
-	qCall := postMCP(t, roHandler, sid, fmt.Sprintf(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"info_coverage_sample","arguments":{"input":%q}}}`, inFile))
+	qCall := postMCP(t, roHandler, sid, fmt.Sprintf(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"qc_coverage","arguments":{"input":%q}}}`, inFile))
 	var qResp struct {
 		Result CallToolResult `json:"result"`
 	}

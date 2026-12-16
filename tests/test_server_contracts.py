@@ -1140,7 +1140,7 @@ def test_2062_served_schema_identifies_exclusive_inputs_not_companions(
     for op, choices in (
         ("call/impute", [[["input"], ["vcf_input", "sample"]]]),
         ("bam/to-ubam", [[["input"], ["r1", "r2"]]]),
-        ("info/calculate-coverage", [[["with_bins"], ["bins"], ["by"]]]),
+        ("qc/coverage", [[["with_bins"], ["bins"], ["by"]]]),
         ("call/phase", None),
     ):
         status, payload = client.request("GET", f"/ops/{op}")
@@ -1405,7 +1405,7 @@ def test_2526_dfasta_retention_follows_its_reference_header(
 @pytest.mark.parametrize(
     "op",
     [
-        "info/coverage-sample",
+        "qc/coverage",
         "call/small",
         "lineage/y",
         "example-genome/download",
@@ -1519,7 +1519,7 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
 
 @needs_htslib
 @pytest.mark.xdist_group("contracts_outside_ref_daemon")
-@pytest.mark.parametrize("op", ["info/coverage-sample", "bam/to-cram", "call/small"])
+@pytest.mark.parametrize("op", ["qc/coverage", "bam/to-cram", "call/small"])
 def test_2128_configured_reference_outside_allowed_roots_does_not_block_jobs(
     _configured_outside_ref_daemon: tuple[Client, Path, Path],
     _indexed_sample_template: tuple[Path, Path],

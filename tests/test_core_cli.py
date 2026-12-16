@@ -696,10 +696,10 @@ def test_example_download_says_how_to_select_it_with_genome(
 @pytest.mark.parametrize(
     ("argv", "expected"),
     [
-        (["info", "--input", "a.cram", "coverage-sample"], "a.cram"),
-        (["--input", "a.cram", "info", "coverage-sample"], "a.cram"),
-        (["info", "coverage-sample", "--input", "a.cram"], "a.cram"),
-        (["--input", "a.cram", "info", "coverage-sample", "-i", "a.cram"], "a.cram"),
+        (["info", "--input", "a.cram", "chip"], "a.cram"),
+        (["--input", "a.cram", "qc", "coverage", "--quick"], "a.cram"),
+        (["qc", "coverage", "--quick", "--input", "a.cram"], "a.cram"),
+        (["--input", "a.cram", "qc", "coverage", "--quick", "-i", "a.cram"], "a.cram"),
     ],
 )
 def test_shared_options_apply_at_every_subcommand_level(argv, expected):

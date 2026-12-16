@@ -75,7 +75,7 @@ export const analyses: readonly Analysis[] = [
     resultHref: jobHref,
   },
   {
-    op: "info/coverage-sample",
+    op: "qc/coverage",
     get title() {
       return t.coverage;
     },
@@ -83,7 +83,7 @@ export const analyses: readonly Analysis[] = [
     needsIndex: true,
     preferKnownBuild: true,
     needsFasta: isCram,
-    params: info,
+    params: (input) => ({ input, quick: true }),
     resultHref: jobHref,
   },
   {

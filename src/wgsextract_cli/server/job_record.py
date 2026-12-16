@@ -478,6 +478,8 @@ def _recipe_selector(op: str, params: Mapping[str, object]) -> str | None:
         engine = params.get("engine")
         if isinstance(engine, str) and engine in ("variantqc", "granite"):
             return engine
+    if op == "qc/coverage" and params.get("quick") is True:
+        return "quick"
     return None
 
 

@@ -18,13 +18,7 @@ export const guidedResultOps: ReadonlySet<string> = new SvelteSet([
   "info/chip",
 ]);
 
-export const fileOriginOps: ReadonlySet<string> = new SvelteSet([
-  "info",
-  "fastq/info",
-  "vcf/info",
-  "info/calculate-coverage",
-  "info/coverage-sample",
-]);
+export const fileOriginOps: ReadonlySet<string> = new SvelteSet(["info", "fastq/info", "vcf/info", "qc/coverage"]);
 
 const FASTQ_PATH_RE = /\.(?:fastq|fq)(?:\.(?:gz|bgz))?$/i;
 

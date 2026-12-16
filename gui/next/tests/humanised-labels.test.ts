@@ -66,6 +66,9 @@ const RETIRED_OPS = new Set([
   "repair/ftdna-bam",
   "fastq/archive",
   "fastq/restore",
+  "info/calculate-coverage",
+  "info/coverage-sample",
+  "vcf/gvcf-to-vcf",
 ]);
 
 function loadApiSpec(): MockSchema {

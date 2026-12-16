@@ -128,7 +128,9 @@
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
               "vcf",
-              "gvcf-to-vcf",
+              "convert",
+              "--to",
+              "vcf",
               "--vcf-input",
               "{{vcf_path}}"
             ],

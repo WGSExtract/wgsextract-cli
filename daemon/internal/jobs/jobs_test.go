@@ -40,7 +40,7 @@ func TestHelperWorkerProcess(t *testing.T) {
 	case "roundtrip":
 		fmt.Fprintln(os.Stderr, "helper worker stderr diagnostic line")
 		fmt.Fprintln(os.Stdout, `{"event":"invocation","invocation":{"argv":["wgsextract","info","coverage"],"shell":"posix","command":"wgsextract info coverage"}}`)
-		fmt.Fprintln(os.Stdout, `{"event":"progress","stage":"start","step":"info/coverage-sample","message":"starting","fraction":0.0,"fraction_scope":"job"}`)
+		fmt.Fprintln(os.Stdout, `{"event":"progress","stage":"start","step":"qc/coverage","message":"starting","fraction":0.0,"fraction_scope":"job"}`)
 		fmt.Fprintln(os.Stdout, "plain non-json tool output routed to job log")
 		fmt.Fprintln(os.Stdout, `{"event":"progress","stage":"scan","step":"depth","step_status":"running","message":"scanning","fraction":0.5,"fraction_scope":"step","working_copy":{"bytes":4096,"idle_hours":24}}`)
 		res := map[string]any{
@@ -318,6 +318,16 @@ func TestRecordPersistencePermissionsAndProjection(t *testing.T) {
 	if compactView.RecipeSelector != "deepvariant" {
 		t.Fatalf("compact view recipe_selector = %q, want deepvariant", compactView.RecipeSelector)
 	}
+	quickCov := NewJobSnapshot(&JobRecord{
+		ID:     "20260101-000000-quick1",
+		Op:     "qc/coverage",
+		Kind:   KindJob,
+		Params: map[string]any{"input": "/data/sample.cram", "quick": true},
+		Status: StatusSucceeded,
+	}, nil)
+	if got := quickCov.View(ViewOptions{}).RecipeSelector; got != "quick" {
+		t.Fatalf("compact view qc/coverage quick recipe_selector = %q, want quick", got)
+	}
 	if _, hasProv := compactView.Result["provenance"]; hasProv {
 		t.Fatalf("compact view must strip provenance")
 	}
@@ -378,7 +388,7 @@ func TestStartupRecoveryMarksOrphanedRunningAndQueuedAsFailed(t *testing.T) {
 	orphanRunning := &JobRecord{
 		Schema:    RecordSchema,
 		ID:        "20260101-010000-aaaa01",
-		Op:        "info/coverage-sample",
+		Op:        "qc/coverage",
 		Kind:      KindJob,
 		Params:    map[string]any{},
 		Status:    StatusRunning,
@@ -399,7 +409,7 @@ func TestStartupRecoveryMarksOrphanedRunningAndQueuedAsFailed(t *testing.T) {
 	doneSucceeded := &JobRecord{
 		Schema:    RecordSchema,
 		ID:        "20260101-010200-aaaa03",
-		Op:        "info/coverage-sample",
+		Op:        "qc/coverage",
 		Kind:      KindJob,
 		Params:    map[string]any{},
 		Status:    StatusSucceeded,
@@ -554,7 +564,7 @@ func TestWorkerProtocolParserHandlesMalformedAndOversizedLines(t *testing.T) {
 	t.Parallel()
 	leaseStr := "lease-1"
 	req := WorkerRequest{
-		Op:             "info/coverage-sample",
+		Op:             "qc/coverage",
 		WorkspaceLease: &leaseStr,
 		Params:         map[string]any{"input": "/data/a.bam"},
 		Debug:          true,
@@ -641,7 +651,7 @@ func TestExecWorkerProtocolRoundTrip(t *testing.T) {
 	defer mgr.Close(context.Background())
 
 	snap, err := mgr.Submit(SubmitRequest{
-		Op:     "info/coverage-sample",
+		Op:     "qc/coverage",
 		Kind:   KindJob,
 		Params: map[string]any{"input": "/tmp/demo.bam"},
 		Origin: &JobOrigin{Surface: "tools"},
@@ -1028,7 +1038,7 @@ func TestHistoryPruningAndRemoval(t *testing.T) {
 		rec := &JobRecord{
 			Schema:   RecordSchema,
 			ID:       id,
-			Op:       "info/coverage-sample",
+			Op:       "qc/coverage",
 			Kind:     KindJob,
 			Params:   map[string]any{"note": strings.Repeat("p", 120)},
 			Status:   StatusSucceeded,

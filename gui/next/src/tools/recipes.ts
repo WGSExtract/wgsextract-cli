@@ -4,7 +4,7 @@ import {
   microarrayResourceError,
   recommendedMicroarrayFormats,
 } from "../guided/microarray-formats.ts";
-import { readExtractRecipes, recipes, smallCallerRecipes } from "./recipe-data.ts";
+import { quickCoverageRecipe, readExtractRecipes, recipes, smallCallerRecipes } from "./recipe-data.ts";
 import { combinedScores } from "./recipe-shared.ts";
 import type { Recipe, RecipeField } from "./recipe-types.ts";
 import { localizedCopy, message } from "../locale.ts";
@@ -26,15 +26,17 @@ export const recipeFor = (op: string, slug: string): Recipe | undefined =>
   localizedCopy(
     op === scoresOp && slug === "scores"
       ? combinedScores
-      : op === "reads/extract" && slug === "yfull"
-        ? yfullRecipe
-        : op === "reads/extract" && Object.hasOwn(readExtractRecipes, slug)
-          ? readExtractRecipes[slug]
-          : op === "call/small" && Object.hasOwn(smallCallerRecipes, slug)
-            ? smallCallerRecipes[slug]
-            : Object.hasOwn(registry, op)
-              ? registry[op]
-              : undefined
+      : op === "qc/coverage" && slug === "coverage-sample"
+        ? quickCoverageRecipe
+        : op === "reads/extract" && slug === "yfull"
+          ? yfullRecipe
+          : op === "reads/extract" && Object.hasOwn(readExtractRecipes, slug)
+            ? readExtractRecipes[slug]
+            : op === "call/small" && Object.hasOwn(smallCallerRecipes, slug)
+              ? smallCallerRecipes[slug]
+              : Object.hasOwn(registry, op)
+                ? registry[op]
+                : undefined
   );
 
 export const offlineFields = new Set(["network", "allow_large_download", "download"]);
@@ -195,6 +197,7 @@ export function initialRecipeDrafts(op: string, slug: string, selector?: string 
     if (selector === "indel") return { variants: selector };
   }
   if (op === "qc/vcf" && (selector === "variantqc" || selector === "granite")) return { engine: selector };
+  if (op === "qc/coverage" && (slug === "coverage-sample" || selector === "quick")) return { quick: true };
   if (op === "reads/extract") {
     const region = readExtractPreset(slug);
     if (region) return { region };

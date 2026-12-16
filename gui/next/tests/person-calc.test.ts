@@ -33,7 +33,7 @@ function makeFile(overrides: Partial<GenomeFile> = {}): GenomeFile {
 function makeJob(overrides: Partial<Job> = {}): Job {
   return {
     id: "job-1",
-    op: "info/calculate-coverage",
+    op: "qc/coverage",
     status: "running",
     created: "2026-12-13T10:00:00Z",
     inputs: { paths: ["/data/ada/sample.cram"] },
@@ -42,7 +42,7 @@ function makeJob(overrides: Partial<Job> = {}): Job {
 }
 
 test("personCalcParams builds exact default params for coverage, chip stats, lineage, and admixture", () => {
-  assert.deepEqual(personCalcParams("info/calculate-coverage", " /data/ada/sample.cram "), {
+  assert.deepEqual(personCalcParams("qc/coverage", " /data/ada/sample.cram "), {
     input: "/data/ada/sample.cram",
   });
   assert.deepEqual(personCalcParams("info/chip", " /data/toni/23andme.zip "), {
@@ -124,10 +124,10 @@ test("findActiveCalcJob scopes coverage by file path and lineage/admixture by pe
   const fileB = makeFile({ id: "b", path: "/data/ada/b.cram" });
   const person: Person = { id: "ada", name: "Ada", files: [fileA, fileB] };
 
-  const covA = makeJob({ id: "cov-a", op: "info/calculate-coverage", inputs: { paths: ["/data/ada/a.cram"] } });
+  const covA = makeJob({ id: "cov-a", op: "qc/coverage", inputs: { paths: ["/data/ada/a.cram"] } });
   const covDone = makeJob({
     id: "cov-done",
-    op: "info/calculate-coverage",
+    op: "qc/coverage",
     status: "succeeded",
     inputs: { paths: ["/data/ada/b.cram"] },
   });
@@ -139,14 +139,8 @@ test("findActiveCalcJob scopes coverage by file path and lineage/admixture by pe
   });
   const tracked = makeJob({ id: "tracked-y", op: "lineage/y", status: "running", inputs: undefined });
 
-  assert.equal(
-    findActiveCalcJob([covA, covDone], "info/calculate-coverage", { filePath: "/data/ada/a.cram" })?.id,
-    "cov-a"
-  );
-  assert.equal(
-    findActiveCalcJob([covA, covDone], "info/calculate-coverage", { filePath: "/data/ada/b.cram" }),
-    undefined
-  );
+  assert.equal(findActiveCalcJob([covA, covDone], "qc/coverage", { filePath: "/data/ada/a.cram" })?.id, "cov-a");
+  assert.equal(findActiveCalcJob([covA, covDone], "qc/coverage", { filePath: "/data/ada/b.cram" }), undefined);
   assert.equal(findActiveCalcJob([mixB], "ancestry/admixture", { filePath: "/data/ada/a.cram", person })?.id, "mix-b");
   assert.equal(
     findActiveCalcJob([tracked], "lineage/y", { filePath: "/data/ada/a.cram", person, trackedJobId: "tracked-y" })?.id,
@@ -220,13 +214,13 @@ test("uncertain start retains submitted jobId in locked state and reconciles tha
   const uncertainError = classifyCalcStartError(new Error("timeout"), "failed", "check jobs");
   const uncertainEntry: PersonCalcLaunchEntry = {
     state: "uncertain",
-    op: "info/calculate-coverage",
+    op: "qc/coverage",
     jobId: "attempt-uuid-1",
     error: uncertainError,
   };
 
   // 1. Before refresh finds the job, the runner stays locked (busy=true) and displays the uncertain notice.
-  const lockedState = derivePersonCalcState(uncertainEntry, "info/calculate-coverage", [], {
+  const lockedState = derivePersonCalcState(uncertainEntry, "qc/coverage", [], {
     filePath: file.path,
     person,
   });
@@ -251,7 +245,7 @@ test("uncertain start retains submitted jobId in locked state and reconciles tha
   });
   assert.deepEqual(promoted.next, {
     state: "submitted",
-    op: "info/calculate-coverage",
+    op: "qc/coverage",
     jobId: "attempt-uuid-1",
     seenInStore: true,
   });
@@ -266,11 +260,11 @@ test("uncertain start retains submitted jobId in locked state and reconciles tha
   });
   assert.deepEqual(unlocked.next, {
     state: "error",
-    op: "info/calculate-coverage",
+    op: "qc/coverage",
     error: uncertainError,
     retryJobId: "attempt-uuid-1",
   });
-  const retryState = derivePersonCalcState(unlocked.next, "info/calculate-coverage", [], {
+  const retryState = derivePersonCalcState(unlocked.next, "qc/coverage", [], {
     filePath: file.path,
     person,
   });
@@ -284,7 +278,7 @@ test("empty connected refresh retains uncertain attempt ID for retry and late vi
   const uncertainError = classifyCalcStartError(new Error("timeout"), "failed", "check jobs");
   const uncertainEntry: PersonCalcLaunchEntry = {
     state: "uncertain",
-    op: "info/calculate-coverage",
+    op: "qc/coverage",
     jobId: "attempt-uuid-42",
     error: uncertainError,
   };
@@ -297,7 +291,7 @@ test("empty connected refresh retains uncertain attempt ID for retry and late vi
   });
   assert.deepEqual(afterEmpty.next, {
     state: "error",
-    op: "info/calculate-coverage",
+    op: "qc/coverage",
     error: uncertainError,
     retryJobId: "attempt-uuid-42",
   });
@@ -323,7 +317,7 @@ test("empty connected refresh retains uncertain attempt ID for retry and late vi
 
   // 4. Late visibility of the original job (active) promotes back to submitted without duplicating.
   const lateRunning = makeJob({ id: "attempt-uuid-42", status: "running", inputs: undefined });
-  const derivedLate = derivePersonCalcState(afterEmptyEntry, "info/calculate-coverage", [lateRunning], {
+  const derivedLate = derivePersonCalcState(afterEmptyEntry, "qc/coverage", [lateRunning], {
     filePath: file.path,
     person,
   });
@@ -337,7 +331,7 @@ test("empty connected refresh retains uncertain attempt ID for retry and late vi
   });
   assert.deepEqual(latePromoted.next, {
     state: "submitted",
-    op: "info/calculate-coverage",
+    op: "qc/coverage",
     jobId: "attempt-uuid-42",
     seenInStore: true,
   });

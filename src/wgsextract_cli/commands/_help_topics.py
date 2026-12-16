@@ -89,10 +89,10 @@ Low depth means more missing and wrong genotypes, so commands warn below
 {_DIPLOID_DEPTH:g}x on autosomes and {_HAPLOID_DEPTH:g}x on chrY and mtDNA (the
 qc_min_diploid_depth and qc_min_haploid_depth settings; --qc-min-depth for one
 run).
-  wgsextract info coverage-sample --input sample.cram
-  wgsextract info calculate-coverage --input sample.cram
+  wgsextract qc coverage --quick --input sample.cram
+  wgsextract qc coverage --input sample.cram
 
-coverage-sample is a quick estimate; calculate-coverage reads the whole file.
+--quick is a sampled estimate; without it, qc coverage reads the whole file.
 """,
     ),
     "storage": HelpTopic(

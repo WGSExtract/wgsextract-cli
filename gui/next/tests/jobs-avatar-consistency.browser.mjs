@@ -62,7 +62,7 @@ test(
     const jobs = [
       {
         id: "job-byron-running",
-        op: "info/coverage-sample",
+        op: "qc/coverage",
         status: "running",
         created: "2026-12-10T09:00:00Z",
         started: "2026-12-10T09:01:00Z",
@@ -242,15 +242,15 @@ test(
       return job ? route.fulfill({ json: job }) : route.fulfill({ status: 404, json: { error: "not_found" } });
     });
 
-    await page.route("**/v1/ops/info/coverage-sample", (route) =>
+    await page.route("**/v1/ops/qc/coverage", (route) =>
       route.fulfill({
         json: {
-          op: "info/coverage-sample",
+          op: "qc/coverage",
           params: { properties: { input: { type: "string" }, outdir: { type: "string" } } },
         },
       })
     );
-    await page.route("**/v1/ops/info/coverage-sample/estimate", (route) =>
+    await page.route("**/v1/ops/qc/coverage/estimate", (route) =>
       route.fulfill({
         json: {
           ready: true,
@@ -388,7 +388,7 @@ test(
     // 4. Library Batch Analysis Picker (MultiSources) + Batch Review Sheet (BatchSheet) via in-app navigation.
     await page.locator("nav.sidebar").getByRole("link", { name: "Library" }).click();
     await page.getByRole("button", { name: "Run for several people" }).click();
-    await page.locator("#library-batch-operation").selectOption("info/coverage-sample");
+    await page.locator("#library-batch-operation").selectOption("qc/coverage");
     const multiByron = page.locator(".batch-analysis-panel ul.people li", { hasText: "Byron" });
     await assertContainedAvatar(multiByron.locator(".source-avatar"));
     await multiByron.locator('input[type="checkbox"]').check();

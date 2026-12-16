@@ -419,7 +419,7 @@ installed version is older than the available release. This lookup is offline.
 ## Coverage
 
 These commands record full manifests: `info` (including `--detailed`),
-`info chip`, `info calculate-coverage`, `info coverage-sample`, `ref status`,
+`info chip`, `qc coverage`, `ref status`,
 `reads align`, `reads realign`, every `vcf` subcommand, every `extract` subcommand,
 `lineage mt`, `lineage y`, `lineage y-str`,
 `lineage y-private`,
