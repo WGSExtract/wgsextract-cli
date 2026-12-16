@@ -17,7 +17,7 @@ from wgsextract_cli.core.dependency_checks import (
     verify_dependencies,
 )
 from wgsextract_cli.core.download_progress import format_bytes
-from wgsextract_cli.core.file_origin import extract_vcf_origin
+from wgsextract_cli.core.file_origin import extract_vcf_origin, is_clair3_header_line
 from wgsextract_cli.core.imputed_vcf import describe as describe_imputation
 from wgsextract_cli.core.imputed_vcf import imputation_info
 from wgsextract_cli.core.paths import absolute_path
@@ -44,9 +44,6 @@ _VCF_FORMAT_RE = re.compile(r"^##fileformat=(.+)$")
 _SOURCE_RE = re.compile(r"^##source=(.+)$")
 _GATK_RE = re.compile(r"^##GATKCommandLine=<ID=([^,>]+)")
 _BCFTOOLS_RE = re.compile(r"^##bcftools_([a-zA-Z0-9_]+)Version=([^\s;+]+)")
-_CLAIR3_HEADER_RE = re.compile(
-    r"^##(?:clair3(?:[_-]?version)?=|(?:cl|commandline)=.*\bclair3\b)", re.I
-)
 
 
 def _index_kind(vcf_path: Path) -> str | None:
@@ -78,7 +75,7 @@ def _parse_header_metadata(header: str) -> dict[str, Any]:
             sources.append("DRAGEN")
         elif line.startswith("##DRAGEN_version="):
             sources.append(f"DRAGEN {line.split('=', 1)[1].strip()}")
-        elif _CLAIR3_HEADER_RE.match(line):
+        elif is_clair3_header_line(line):
             sources.append("Clair3")
         elif m := _BCFTOOLS_RE.match(line):
             sources.append(f"bcftools {m.group(1)} {m.group(2)}")

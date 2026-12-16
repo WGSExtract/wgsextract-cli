@@ -152,7 +152,48 @@ _VCF_CLAIR3_SRC_RE = re.compile(
     r"^##source=clair3(?:[\s_=:v-]*([0-9]+(?:\.[0-9A-Za-z_-]+)*))?$",
     re.I,
 )
-_VCF_CLAIR3_CMD_RE = re.compile(r"^##(?:cl|commandline)=.*\bclair3\b", re.I)
+_VCF_CLAIR3_CMD_PREFIX_RE = re.compile(r"^##(?:cl|commandline)=(.+)$", re.I)
+_CLAIR3_EXE_BASENAMES = frozenset({"clair3", "run_clair3.sh", "clair3.py"})
+_SHELL_OR_PYTHON_WRAPPERS = frozenset({"env", "sh", "bash", "python", "python3"})
+
+
+def is_clair3_header_line(line: str) -> bool:
+    """Return True only for explicit Clair3 metadata or a Clair3 command invocation."""
+    if _VCF_CLAIR3_VER_RE.match(line) or _VCF_CLAIR3_SRC_RE.match(line):
+        return True
+    m = _VCF_CLAIR3_CMD_PREFIX_RE.match(line)
+    if not m:
+        return False
+    raw_cmd = m.group(1).strip().strip('"').strip("'")
+    if not raw_cmd:
+        return False
+    tokens = raw_cmd.split()
+    idx = 0
+    # Skip leading env/shell/python wrappers (e.g. `bash /opt/run_clair3.sh ...`,
+    # `python3 /opt/clair3.py ...`, `env VAR=1 run_clair3.sh ...`).
+    while idx < len(tokens):
+        tok = tokens[idx].strip('"').strip("'")
+        if "=" in tok and idx > 0 and _exe_basename(tokens[0]) == "env":
+            idx += 1
+            continue
+        base = _exe_basename(tok)
+        if base in _CLAIR3_EXE_BASENAMES:
+            return True
+        if base in _SHELL_OR_PYTHON_WRAPPERS:
+            idx += 1
+            continue
+        return False
+    return False
+
+
+def _exe_basename(token: str) -> str:
+    cleaned = token.strip().strip('"').strip("'")
+    if not cleaned:
+        return ""
+    slash = max(cleaned.rfind("/"), cleaned.rfind("\\"))
+    return (cleaned[slash + 1 :] if slash >= 0 else cleaned).lower()
+
+
 _VCF_BCFTOOLS_CALL_RE = re.compile(r"^##bcftools_callVersion=([^\s;+]+)")
 _VCF_SOURCE_RE = re.compile(r"^##source=(.+)$", re.I)
 
@@ -597,7 +638,7 @@ def _extract_vcf_caller(
             if clair3 is None:
                 ver = _clean_text(m.group(1))
                 clair3 = f"Clair3 {ver}" if ver else "Clair3"
-        elif _VCF_CLAIR3_CMD_RE.match(line):
+        elif is_clair3_header_line(line):
             if clair3 is None:
                 clair3 = "Clair3"
         elif m := _VCF_BCFTOOLS_CALL_RE.match(line):

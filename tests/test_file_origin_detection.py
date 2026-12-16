@@ -337,6 +337,7 @@ def test_vcf_origin_rejects_filtering_and_utility_headers_as_callers() -> None:
             "##bcftools_concatVersion=1.19+htslib-1.19",
             '##GATKCommandLine=<ID=VariantFiltration,Version="4.5.0.0">',
             '##INFO=<ID=NOTE,Number=1,Type=String,Description="Compared against Clair3 truthset">',
+            "##commandline=bcftools view /data/Clair3/input.vcf",
             "##source=bcftools view 1.19",
         ]
     )
@@ -345,6 +346,11 @@ def test_vcf_origin_rejects_filtering_and_utility_headers_as_callers() -> None:
         sources=["bcftools view 1.19", "GATK VariantFiltration", "Clair3"],
     )
     assert "caller" not in origin
+    # Direct Clair3 command invocation IS recognized.
+    clair_cmd_origin = extract_vcf_origin(
+        "##fileformat=VCFv4.2\n##commandline=bash /opt/bin/run_clair3.sh --bam_fn=a.bam\n"
+    )
+    assert clair_cmd_origin["caller"] == "Clair3"
 
 
 def test_cli_renderers_prefer_header_file_origin_machine() -> None:
@@ -549,6 +555,7 @@ def test_end_to_end_vcf_info_populates_file_origin(tmp_path: Path) -> None:
                 "##fileformat=VCFv4.2",
                 "##contig=<ID=chr1,length=248956422>",
                 '##INFO=<ID=NOTE,Number=1,Type=String,Description="Compared against Clair3 truthset">',
+                "##commandline=bcftools view /data/Clair3/input.vcf",
                 "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tADA01",
                 "chr1\t1000\t.\tA\tG\t50\tPASS\t.\tGT\t0/1",
             ]

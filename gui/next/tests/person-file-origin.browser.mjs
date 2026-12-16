@@ -402,17 +402,36 @@ describe("person-file-origin", { concurrency: 2 }, () => {
           assert.equal(started.length, 0);
 
           // 2. Unrelated running job progress update causes ZERO extra /v1/jobs?source= requests and ZERO card blink
-          //    even well past the 250ms saved-results debounce window.
+          //    even well past the 250ms saved-results debounce window, checking live element visibility on every step.
           await page.clock.install();
           await page.evaluate(() => {
-            const el = globalThis.document.querySelector("#person-file-origin");
-            globalThis.__originBlinked = false;
+            const isFactVisible = () => {
+              const sec = globalThis.document.querySelector("#person-file-origin");
+              if (!sec || !sec.isConnected) return false;
+              const secStyle = globalThis.getComputedStyle(sec);
+              if (secStyle.display === "none" || secStyle.visibility === "hidden") return false;
+              const rect = sec.getBoundingClientRect();
+              if (rect.width <= 0 || rect.height <= 0) return false;
+              const dds = Array.from(sec.querySelectorAll("dd"));
+              return dds.some((dd) => {
+                if (!dd.isConnected || !dd.textContent?.includes("BGI (from header)")) return false;
+                const st = globalThis.getComputedStyle(dd);
+                const r = dd.getBoundingClientRect();
+                return st.display !== "none" && st.visibility !== "hidden" && r.width > 0 && r.height > 0;
+              });
+            };
+            globalThis.__originIsFactVisible = isFactVisible;
+            globalThis.__originBlinked = !isFactVisible();
             const observer = new globalThis.MutationObserver(() => {
-              if (!el || !el.textContent?.includes("BGI (from header)")) {
-                globalThis.__originBlinked = true;
-              }
+              if (!isFactVisible()) globalThis.__originBlinked = true;
             });
-            if (el) observer.observe(el, { childList: true, subtree: true, characterData: true });
+            observer.observe(globalThis.document.body, {
+              childList: true,
+              subtree: true,
+              characterData: true,
+              attributes: true,
+              attributeFilter: ["hidden", "style", "class"],
+            });
             globalThis.__originObserver = observer;
           });
           const lookupsBeforeProgress = sourceLookups.length;
@@ -428,11 +447,12 @@ describe("person-file-origin", { concurrency: 2 }, () => {
           await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("focus")));
           const refreshed = await jobsRefresh;
           await refreshed.finished();
-          // Advance past the 250ms debounce timer in saved-results.svelte.ts via fake clock.
-          await page.clock.fastForward(400);
-          await page.evaluate(
-            () => new Promise((resolve) => globalThis.queueMicrotask(() => globalThis.queueMicrotask(resolve)))
-          );
+          // Step past the 250ms debounce timer in saved-results.svelte.ts, checking live visibility on every step.
+          for (let step = 0; step < 8; step += 1) {
+            await page.clock.fastForward(50);
+            const stillVisible = await page.evaluate(() => Boolean(globalThis.__originIsFactVisible?.()));
+            assert.equal(stillVisible, true, `File origin fact became invisible at step ${step}`);
+          }
           const blinked = await page.evaluate(() => {
             globalThis.__originObserver?.disconnect();
             return Boolean(globalThis.__originBlinked);
