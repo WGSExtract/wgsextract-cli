@@ -721,7 +721,7 @@ func TestRunServeNativeJobsMigratesLegacyRecordsOnStartup(t *testing.T) {
 	legacyJob := map[string]any{
 		"schema":   jobs.RecordSchema,
 		"id":       legacyJobID,
-		"op":       "info/coverage-sample",
+		"op":       legacyOp("info:coverage-sample"),
 		"kind":     "job",
 		"params":   map[string]any{"input": bamPath, "outdir": ws},
 		"status":   "succeeded",
@@ -729,7 +729,7 @@ func TestRunServeNativeJobsMigratesLegacyRecordsOnStartup(t *testing.T) {
 		"finished": "2026-03-01T12:01:00+00:00",
 		"result": map[string]any{
 			"schema":    "wgsextract.result/1",
-			"command":   "info coverage-sample",
+			"command":   legacyCmd("info:coverage-sample"),
 			"status":    "ok",
 			"exit_code": 0,
 			"inputs": []map[string]any{
@@ -862,8 +862,8 @@ func TestRunServeReadOnlyMCPSkipsStartupMigration(t *testing.T) {
 	}
 	legacyJobID := "20260301-120001-cov002"
 	jobFile := filepath.Join(jobsDir, legacyJobID+".json")
-	legacyRaw := fmt.Sprintf(`{"schema":%q,"id":%q,"op":"info/coverage-sample","kind":"job","params":{"input":%q},"status":"succeeded","created":"2026-03-01T12:00:00+00:00"}`+"\n",
-		jobs.RecordSchema, legacyJobID, filepath.Join(ws, "sample.bam"))
+	legacyRaw := fmt.Sprintf(`{"schema":%q,"id":%q,"op":%q,"kind":"job","params":{"input":%q},"status":"succeeded","created":"2026-03-01T12:00:00+00:00"}`+"\n",
+		jobs.RecordSchema, legacyJobID, legacyOp("info:coverage-sample"), filepath.Join(ws, "sample.bam"))
 	if err := os.WriteFile(jobFile, []byte(legacyRaw), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -912,7 +912,7 @@ func TestRunServeReadOnlyMCPSkipsStartupMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(after), `"info/coverage-sample"`) {
+	if !strings.Contains(string(after), "\""+legacyOp("info:coverage-sample")+"\"") {
 		t.Fatalf("read-only MCP must not migrate job record: %s", string(after))
 	}
 	if _, err := os.Stat(filepath.Join(ws, jobs.MigrationMarkerFilename)); err == nil {
@@ -945,8 +945,8 @@ func TestRunServeRefLibraryExcludedDoesNotRelaunchPython(t *testing.T) {
 	}
 
 	legacyJobID := "20260301-120002-cov003"
-	legacyRaw := fmt.Sprintf(`{"schema":%q,"id":%q,"op":"info/coverage-sample","kind":"job","params":{"input":%q},"status":"succeeded","created":"2026-03-01T12:00:00+00:00"}`+"\n",
-		jobs.RecordSchema, legacyJobID, filepath.Join(ws, "sample.bam"))
+	legacyRaw := fmt.Sprintf(`{"schema":%q,"id":%q,"op":%q,"kind":"job","params":{"input":%q},"status":"succeeded","created":"2026-03-01T12:00:00+00:00"}`+"\n",
+		jobs.RecordSchema, legacyJobID, legacyOp("info:coverage-sample"), filepath.Join(ws, "sample.bam"))
 	if err := os.WriteFile(filepath.Join(jobsDir, legacyJobID+".json"), []byte(legacyRaw), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1245,3 +1245,6 @@ exit 1
 		t.Fatal("timed out waiting for runServe exit")
 	}
 }
+
+func legacyCmd(spec string) string { return strings.ReplaceAll(spec, ":", " ") }
+func legacyOp(spec string) string  { return strings.ReplaceAll(spec, ":", "/") }

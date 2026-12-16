@@ -153,20 +153,20 @@ func TestEnsureStartupMigrationRewritesLegacyJobsBeforeNewManager(t *testing.T) 
 	vcfPath := filepath.Join(ws, "sample.vcf.gz")
 
 	writeJSONFixture(t, filepath.Join(jobsDir, "20260301-100000-cov001.json"),
-		legacyCoverageJobRecord("20260301-100000-cov001", "info/coverage-sample", "info coverage-sample", bamPath, 31.4, 99.1))
+		legacyCoverageJobRecord("20260301-100000-cov001", legacyOp("info:coverage-sample"), legacyCmd("info:coverage-sample"), bamPath, 31.4, 99.1))
 	writeJSONFixture(t, filepath.Join(jobsDir, "20260301-100001-cov002.json"),
-		legacyCoverageJobRecord("20260301-100001-cov002", "info/calculate-coverage", "info calculate-coverage", bamPath, 32.8, 99.4))
+		legacyCoverageJobRecord("20260301-100001-cov002", legacyOp("info:calculate-coverage"), legacyCmd("info:calculate-coverage"), bamPath, 32.8, 99.4))
 	writeJSONFixture(t, filepath.Join(jobsDir, "20260301-100002-sex001.json"), map[string]any{
 		"schema":  RecordSchema,
 		"id":      "20260301-100002-sex001",
-		"op":      "sample/detect-sex",
+		"op":      legacyOp("sample:detect-sex"),
 		"kind":    "job",
 		"params":  map[string]any{"input": bamPath},
 		"status":  "succeeded",
 		"created": "2026-03-01T10:02:00+00:00",
 		"result": map[string]any{
 			"schema":    "wgsextract.result/1",
-			"command":   "sample detect-sex",
+			"command":   legacyCmd("sample:detect-sex"),
 			"status":    "ok",
 			"exit_code": 0,
 			"inputs":    []any{},
@@ -179,14 +179,14 @@ func TestEnsureStartupMigrationRewritesLegacyJobsBeforeNewManager(t *testing.T) 
 	writeJSONFixture(t, filepath.Join(jobsDir, "20260301-100003-vcf001.json"), map[string]any{
 		"schema":  RecordSchema,
 		"id":      "20260301-100003-vcf001",
-		"op":      "vcf/info",
+		"op":      legacyOp("vcf:info"),
 		"kind":    "job",
 		"params":  map[string]any{"vcf_input": vcfPath, "outdir": ws},
 		"status":  "succeeded",
 		"created": "2026-03-01T10:03:00+00:00",
 		"result": map[string]any{
 			"schema":    "wgsextract.result/1",
-			"command":   "vcf info",
+			"command":   legacyCmd("vcf:info"),
 			"status":    "ok",
 			"exit_code": 0,
 			"inputs":    []any{},
@@ -352,7 +352,7 @@ func TestEnsureStartupMigrationReadOnlyModeSkipsAndWritesNothing(t *testing.T) {
 	jobsDir := filepath.Join(ws, "server", "jobs")
 	jobFile := filepath.Join(jobsDir, "20260301-100000-cov001.json")
 	writeJSONFixture(t, jobFile,
-		legacyCoverageJobRecord("20260301-100000-cov001", "info/coverage-sample", "info coverage-sample", filepath.Join(ws, "a.bam"), 30.0, 99.0))
+		legacyCoverageJobRecord("20260301-100000-cov001", legacyOp("info:coverage-sample"), legacyCmd("info:coverage-sample"), filepath.Join(ws, "a.bam"), 30.0, 99.0))
 
 	out, err := EnsureStartupMigration(context.Background(), StartupMigrationOptions{
 		JobsDir:      jobsDir,
@@ -373,7 +373,7 @@ func TestEnsureStartupMigrationReadOnlyModeSkipsAndWritesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), `"info/coverage-sample"`) {
+	if !strings.Contains(string(raw), "\""+legacyOp("info:coverage-sample")+"\"") {
 		t.Fatalf("read-only mode must not rewrite legacy job record: %s", string(raw))
 	}
 	if pathExists(filepath.Join(ws, MigrationMarkerFilename)) ||
@@ -397,7 +397,7 @@ func TestEnsureStartupMigrationExplicitConfigIsolation(t *testing.T) {
 	for _, p := range []string{manifestA, manifestB} {
 		writeJSONFixture(t, p, map[string]any{
 			"schema":    "wgsextract.result/1",
-			"command":   "info calculate-coverage",
+			"command":   legacyCmd("info:calculate-coverage"),
 			"status":    "ok",
 			"exit_code": 0,
 			"inputs":    []any{},
@@ -429,7 +429,7 @@ func TestEnsureStartupMigrationExplicitConfigIsolation(t *testing.T) {
 	if !strings.Contains(string(rawA), `"qc coverage"`) {
 		t.Fatalf("expected configured dirA manifest to be migrated, got: %s", string(rawA))
 	}
-	if !strings.Contains(string(rawB), `"info calculate-coverage"`) {
+	if !strings.Contains(string(rawB), "\""+legacyCmd("info:calculate-coverage")+"\"") {
 		t.Fatalf("expected unconfigured dirB manifest to remain untouched, got: %s", string(rawB))
 	}
 }
@@ -439,7 +439,7 @@ func TestEnsureStartupMigrationReRunsOnOlderMarkerOrInProgress(t *testing.T) {
 	jobsDir := filepath.Join(ws, "server", "jobs")
 	stateDir := ws
 	writeJSONFixture(t, filepath.Join(jobsDir, "20260301-100000-cov001.json"),
-		legacyCoverageJobRecord("20260301-100000-cov001", "info/coverage-sample", "info coverage-sample", filepath.Join(ws, "a.bam"), 25.0, 98.0))
+		legacyCoverageJobRecord("20260301-100000-cov001", legacyOp("info:coverage-sample"), legacyCmd("info:coverage-sample"), filepath.Join(ws, "a.bam"), 25.0, 98.0))
 
 	resolvedJobs, _ := filepath.EvalSymlinks(jobsDir)
 	resolvedWS, _ := filepath.EvalSymlinks(ws)
@@ -496,7 +496,7 @@ func TestEnsureStartupMigrationReadOnlyDirSkipsCleanly(t *testing.T) {
 	ws := t.TempDir()
 	jobsDir := filepath.Join(ws, "server", "jobs")
 	writeJSONFixture(t, filepath.Join(jobsDir, "20260301-100000-cov001.json"),
-		legacyCoverageJobRecord("20260301-100000-cov001", "info/coverage-sample", "info coverage-sample", filepath.Join(ws, "a.bam"), 25.0, 98.0))
+		legacyCoverageJobRecord("20260301-100000-cov001", legacyOp("info:coverage-sample"), legacyCmd("info:coverage-sample"), filepath.Join(ws, "a.bam"), 25.0, 98.0))
 	if err := os.Chmod(jobsDir, 0o500); err != nil {
 		t.Fatal(err)
 	}
@@ -522,7 +522,7 @@ func TestEnsureStartupMigrationMissingPythonReturnsError(t *testing.T) {
 	ws := t.TempDir()
 	jobsDir := filepath.Join(ws, "server", "jobs")
 	writeJSONFixture(t, filepath.Join(jobsDir, "20260301-100000-cov001.json"),
-		legacyCoverageJobRecord("20260301-100000-cov001", "info/coverage-sample", "info coverage-sample", filepath.Join(ws, "a.bam"), 25.0, 98.0))
+		legacyCoverageJobRecord("20260301-100000-cov001", legacyOp("info:coverage-sample"), legacyCmd("info:coverage-sample"), filepath.Join(ws, "a.bam"), 25.0, 98.0))
 
 	out, err := EnsureStartupMigration(context.Background(), StartupMigrationOptions{
 		JobsDir:      jobsDir,
@@ -543,7 +543,7 @@ func TestEnsureStartupMigrationSingleAuthoritativeStateDirNoServerSplit(t *testi
 	ws := t.TempDir()
 	jobsDir := filepath.Join(ws, "server", "jobs")
 	writeJSONFixture(t, filepath.Join(jobsDir, "20260301-100000-cov001.json"),
-		legacyCoverageJobRecord("20260301-100000-cov001", "info/coverage-sample", "info coverage-sample", filepath.Join(ws, "a.bam"), 25.0, 98.0))
+		legacyCoverageJobRecord("20260301-100000-cov001", legacyOp("info:coverage-sample"), legacyCmd("info:coverage-sample"), filepath.Join(ws, "a.bam"), 25.0, 98.0))
 
 	resolvedJobs, _ := filepath.EvalSymlinks(jobsDir)
 	resolvedWS, _ := filepath.EvalSymlinks(ws)
@@ -594,7 +594,7 @@ func TestEnsureStartupMigrationDefaultTimeoutAndLockTimeoutFlag(t *testing.T) {
 	ws := t.TempDir()
 	jobsDir := filepath.Join(ws, "server", "jobs")
 	writeJSONFixture(t, filepath.Join(jobsDir, "20260301-100000-cov001.json"),
-		legacyCoverageJobRecord("20260301-100000-cov001", "info/coverage-sample", "info coverage-sample", filepath.Join(ws, "a.bam"), 25.0, 98.0))
+		legacyCoverageJobRecord("20260301-100000-cov001", legacyOp("info:coverage-sample"), legacyCmd("info:coverage-sample"), filepath.Join(ws, "a.bam"), 25.0, 98.0))
 
 	var capturedArgs []string
 	var deadlineRemaining time.Duration
@@ -754,7 +754,7 @@ sys.stderr.flush()
 	// Also test real Python lock-busy skip warning surfaced via StartupMigrationOutcome.Stderr on exit 0.
 	jobsDir := filepath.Join(ws, "server", "jobs")
 	writeJSONFixture(t, filepath.Join(jobsDir, "20260301-100000-cov001.json"),
-		legacyCoverageJobRecord("20260301-100000-cov001", "info/coverage-sample", "info coverage-sample", filepath.Join(ws, "a.bam"), 25.0, 98.0))
+		legacyCoverageJobRecord("20260301-100000-cov001", legacyOp("info:coverage-sample"), legacyCmd("info:coverage-sample"), filepath.Join(ws, "a.bam"), 25.0, 98.0))
 	ownerLock, err := acquireOwnerLock(jobsDir)
 	if err != nil {
 		t.Fatalf("acquireOwnerLock: %v", err)
@@ -872,7 +872,7 @@ func TestEnsureStartupMigrationExcludesReflibAndTempDirForFastPathParity(t *test
 	for _, p := range []string{outManifest, genomesManifest, refManifest, tmpManifest} {
 		writeJSONFixture(t, p, map[string]any{
 			"schema":    "wgsextract.result/1",
-			"command":   "info calculate-coverage",
+			"command":   legacyCmd("info:calculate-coverage"),
 			"status":    "ok",
 			"exit_code": 0,
 			"inputs":    []any{},
@@ -920,10 +920,10 @@ func TestEnsureStartupMigrationExcludesReflibAndTempDirForFastPathParity(t *test
 	if !strings.Contains(string(rawGenomes), `"qc coverage"`) {
 		t.Fatalf("expected genomes alias manifest migrated, got: %s", string(rawGenomes))
 	}
-	if !strings.Contains(string(rawRef), `"info calculate-coverage"`) {
+	if !strings.Contains(string(rawRef), "\""+legacyCmd("info:calculate-coverage")+"\"") {
 		t.Fatalf("reference_library must remain excluded, got: %s", string(rawRef))
 	}
-	if !strings.Contains(string(rawTmp), `"info calculate-coverage"`) {
+	if !strings.Contains(string(rawTmp), "\""+legacyCmd("info:calculate-coverage")+"\"") {
 		t.Fatalf("temp_directory must remain excluded, got: %s", string(rawTmp))
 	}
 
@@ -955,7 +955,7 @@ func TestEnsureStartupMigrationDetectsNestedJobsAndStateManifests(t *testing.T) 
 	nestedResult := filepath.Join(jobsDir, "run", "result.json")
 	writeJSONFixture(t, nestedResult, map[string]any{
 		"schema":    "wgsextract.result/1",
-		"command":   "info calculate-coverage",
+		"command":   legacyCmd("info:calculate-coverage"),
 		"status":    "ok",
 		"exit_code": 0,
 		"inputs":    []any{},
@@ -992,7 +992,7 @@ func TestEnsureStartupMigrationDetectsNestedJobsAndStateManifests(t *testing.T) 
 		"schema": "wgsextract.last-run/1",
 		"result": map[string]any{
 			"schema":    "wgsextract.result/1",
-			"command":   "info calculate-coverage",
+			"command":   legacyCmd("info:calculate-coverage"),
 			"status":    "ok",
 			"exit_code": 0,
 			"inputs":    []any{},
@@ -1133,7 +1133,7 @@ func TestEnsureStartupMigrationContextCancellationInterruptsDiscovery(t *testing
 	ws := t.TempDir()
 	jobsDir := filepath.Join(ws, "server", "jobs")
 	writeJSONFixture(t, filepath.Join(jobsDir, "20260301-100000-cov001.json"),
-		legacyCoverageJobRecord("20260301-100000-cov001", "info/coverage-sample", "info coverage-sample", filepath.Join(ws, "a.bam"), 25.0, 98.0))
+		legacyCoverageJobRecord("20260301-100000-cov001", legacyOp("info:coverage-sample"), legacyCmd("info:coverage-sample"), filepath.Join(ws, "a.bam"), 25.0, 98.0))
 
 	// 1. Pre-cancelled context aborts EnsureStartupMigration immediately without spawning Python.
 	cancelledCtx, cancel := context.WithCancel(context.Background())
@@ -1446,3 +1446,6 @@ func TestMigrationMarkerNotCurrentWhenPendingCohortRepairsExistForRoot(t *testin
 		t.Fatalf("expected marker NOT to be current when any requested root has pending_cohort_repairs (ok=%v err=%v)", ok, err)
 	}
 }
+
+func legacyCmd(spec string) string { return strings.ReplaceAll(spec, ":", " ") }
+func legacyOp(spec string) string  { return strings.ReplaceAll(spec, ":", "/") }

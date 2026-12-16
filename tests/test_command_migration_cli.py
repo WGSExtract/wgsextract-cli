@@ -34,6 +34,14 @@ from wgsextract_cli.core.results import SCHEMA_ID as RESULT_SCHEMA
 from wgsextract_cli.server import job_record
 
 
+def _legacy_cmd(spec: str) -> str:
+    return spec.replace(":", " ")
+
+
+def _legacy_op(spec: str) -> str:
+    return spec.replace(":", "/")
+
+
 def _retired_for(current: str) -> str:
     return next(old for old, new in RENAMED_COMMANDS.items() if new == current)
 
@@ -537,7 +545,7 @@ def test_ensure_migrated_custom_jobs_dir_rewrites_v015_records_and_respects_lock
     unrelated_ws.mkdir()
     unrelated_manifest = unrelated_ws / "untouched.manifest.json"
     unrelated_manifest.write_text(
-        json.dumps(_manifest("info coverage-sample")), encoding="utf-8"
+        json.dumps(_manifest(_legacy_cmd("info:coverage-sample"))), encoding="utf-8"
     )
     monkeypatch.setattr(
         "wgsextract_cli.core.users_workspace.users_workspace", lambda: unrelated_ws
@@ -546,24 +554,36 @@ def test_ensure_migrated_custom_jobs_dir_rewrites_v015_records_and_respects_lock
 
     legacy_records = {
         "cov-sample.json": {
-            **_job_doc("cov-sample", "info/coverage-sample", "info coverage-sample"),
+            **_job_doc(
+                "cov-sample",
+                _legacy_op("info:coverage-sample"),
+                _legacy_cmd("info:coverage-sample"),
+            ),
             "params": {"input": "/tmp/sample.bam", "outdir": "/tmp/out"},
         },
         "cov-full.json": {
             **_job_doc(
-                "cov-full", "info/calculate-coverage", "info calculate-coverage"
+                "cov-full",
+                _legacy_op("info:calculate-coverage"),
+                _legacy_cmd("info:calculate-coverage"),
             ),
             "params": {"input": "/tmp/sample.bam", "outdir": "/tmp/out"},
         },
         "detect-sex.json": _job_doc(
-            "detect-sex", "sample/detect-sex", "sample detect-sex"
+            "detect-sex",
+            _legacy_op("sample:detect-sex"),
+            _legacy_cmd("sample:detect-sex"),
         ),
         "vcf-info.json": {
-            **_job_doc("vcf-info", "vcf/info", "vcf info"),
+            **_job_doc("vcf-info", _legacy_op("vcf:info"), _legacy_cmd("vcf:info")),
             "params": {"vcf_input": "/tmp/sample.vcf.gz", "outdir": "/tmp/out"},
         },
-        "fastq-info.json": _job_doc("fastq-info", "fastq/info", "fastq info"),
-        "raw-info.json": _job_doc("raw-info", "raw/info", "raw info"),
+        "fastq-info.json": _job_doc(
+            "fastq-info", _legacy_op("fastq:info"), _legacy_cmd("fastq:info")
+        ),
+        "raw-info.json": _job_doc(
+            "raw-info", _legacy_op("raw:info"), _legacy_cmd("raw:info")
+        ),
         "info-bam.json": _job_doc("info-bam", "info", "info"),
     }
     for name, doc in legacy_records.items():
@@ -579,10 +599,9 @@ def test_ensure_migrated_custom_jobs_dir_rewrites_v015_records_and_respects_lock
         )
         assert locked_summary is not None
         assert locked_summary.skipped_roots == (str(jobs_dir.resolve()),)
-        assert (
-            json.loads((jobs_dir / "cov-sample.json").read_text(encoding="utf-8"))["op"]
-            == "info/coverage-sample"
-        )
+        assert json.loads((jobs_dir / "cov-sample.json").read_text(encoding="utf-8"))[
+            "op"
+        ] == _legacy_op("info:coverage-sample")
 
     # Once unlocked, custom jobs_dir is rewritten and recorded in state_dir/command-migration.json.
     summary = ensure_migrated(
@@ -624,10 +643,9 @@ def test_ensure_migrated_custom_jobs_dir_rewrites_v015_records_and_respects_lock
     assert str(jobs_dir.resolve()) in marker_doc["migrated_roots"]
 
     # Ambient unrelated workspace was NOT touched because include_ambient_roots=False.
-    assert (
-        json.loads(unrelated_manifest.read_text(encoding="utf-8"))["command"]
-        == "info coverage-sample"
-    )
+    assert json.loads(unrelated_manifest.read_text(encoding="utf-8"))[
+        "command"
+    ] == _legacy_cmd("info:coverage-sample")
 
     # Subsequent call hits the lock-free fast path.
     assert (
@@ -663,8 +681,8 @@ def test_command_migration_module_cli_respects_explicit_config_and_custom_jobs_d
             {
                 **_job_doc(
                     "20260301-000001-cov001",
-                    "info/coverage-sample",
-                    "info coverage-sample",
+                    _legacy_op("info:coverage-sample"),
+                    _legacy_cmd("info:coverage-sample"),
                 ),
                 "params": {"input": "/tmp/sample.bam", "outdir": str(configured_out)},
             }
@@ -673,15 +691,15 @@ def test_command_migration_module_cli_respects_explicit_config_and_custom_jobs_d
     )
     cfg_manifest = configured_out / "cfg.manifest.json"
     cfg_manifest.write_text(
-        json.dumps(_manifest("info calculate-coverage")), encoding="utf-8"
+        json.dumps(_manifest(_legacy_cmd("info:calculate-coverage"))), encoding="utf-8"
     )
     extra_manifest = extra_dir / "extra.manifest.json"
     extra_manifest.write_text(
-        json.dumps(_manifest("sample detect-sex")), encoding="utf-8"
+        json.dumps(_manifest(_legacy_cmd("sample:detect-sex"))), encoding="utf-8"
     )
     unrelated_manifest = unrelated_out / "unrelated.manifest.json"
     unrelated_manifest.write_text(
-        json.dumps(_manifest("info coverage-sample")), encoding="utf-8"
+        json.dumps(_manifest(_legacy_cmd("info:coverage-sample"))), encoding="utf-8"
     )
 
     explicit_cfg = ws / "config.toml"
@@ -730,10 +748,9 @@ def test_command_migration_module_cli_respects_explicit_config_and_custom_jobs_d
         == "library facts detect-sex"
     )
     # Explicit --config must not fall back to or merge ambient user config.
-    assert (
-        json.loads(unrelated_manifest.read_text(encoding="utf-8"))["command"]
-        == "info coverage-sample"
-    )
+    assert json.loads(unrelated_manifest.read_text(encoding="utf-8"))[
+        "command"
+    ] == _legacy_cmd("info:coverage-sample")
     assert (state_dir / MARKER_FILENAME).is_file()
 
     # Second run is idempotent and exits 0 cleanly.
@@ -767,7 +784,13 @@ def test_acquire_jobs_dir_lock_fails_closed_on_symlinks_and_oserror(
 
     real_job_file = real_jobs / "job-sym.json"
     real_job_file.write_text(
-        json.dumps(_job_doc("job-sym", "info/coverage-sample", "info coverage-sample")),
+        json.dumps(
+            _job_doc(
+                "job-sym",
+                _legacy_op("info:coverage-sample"),
+                _legacy_cmd("info:coverage-sample"),
+            )
+        ),
         encoding="utf-8",
     )
     orig_sym_bytes = real_job_file.read_bytes()
@@ -797,7 +820,11 @@ def test_acquire_jobs_dir_lock_fails_closed_on_symlinks_and_oserror(
     guard_job_file = guard_jobs / "job-guard.json"
     guard_job_file.write_text(
         json.dumps(
-            _job_doc("job-guard", "info/coverage-sample", "info coverage-sample")
+            _job_doc(
+                "job-guard",
+                _legacy_op("info:coverage-sample"),
+                _legacy_cmd("info:coverage-sample"),
+            )
         ),
         encoding="utf-8",
     )
@@ -822,7 +849,13 @@ def test_acquire_jobs_dir_lock_fails_closed_on_symlinks_and_oserror(
     err_jobs.mkdir(parents=True)
     err_job_file = err_jobs / "job-err.json"
     err_job_file.write_text(
-        json.dumps(_job_doc("job-err", "info/coverage-sample", "info coverage-sample")),
+        json.dumps(
+            _job_doc(
+                "job-err",
+                _legacy_op("info:coverage-sample"),
+                _legacy_cmd("info:coverage-sample"),
+            )
+        ),
         encoding="utf-8",
     )
     orig_err_bytes = err_job_file.read_bytes()
@@ -871,11 +904,17 @@ def test_custom_jobs_dir_excludes_workspace_and_state_jobs_stores(
         (state_job, "state-job"),
     ):
         p.write_text(
-            json.dumps(_job_doc(jid, "info/coverage-sample", "info coverage-sample")),
+            json.dumps(
+                _job_doc(
+                    jid,
+                    _legacy_op("info:coverage-sample"),
+                    _legacy_cmd("info:coverage-sample"),
+                )
+            ),
             encoding="utf-8",
         )
     ws_manifest.write_text(
-        json.dumps(_manifest("info calculate-coverage")), encoding="utf-8"
+        json.dumps(_manifest(_legacy_cmd("info:calculate-coverage"))), encoding="utf-8"
     )
     orig_ws_job = ws_job.read_bytes()
     orig_state_job = state_job.read_bytes()
@@ -949,7 +988,13 @@ def test_cli_isolated_requires_explicit_dir_and_derives_authoritative_state_dir(
     jobs_dir.mkdir(parents=True)
     job_file = jobs_dir / "j1.json"
     job_file.write_text(
-        json.dumps(_job_doc("j1", "info/coverage-sample", "info coverage-sample")),
+        json.dumps(
+            _job_doc(
+                "j1",
+                _legacy_op("info:coverage-sample"),
+                _legacy_cmd("info:coverage-sample"),
+            )
+        ),
         encoding="utf-8",
     )
     res_derived = subprocess.run(
@@ -992,7 +1037,7 @@ def test_isolated_cohort_repair_does_not_rescan_previous_config_roots(
     # Manifest in B with a retired command whose SHA-256 will change during Run 2.
     manifest_b = dir_b / "sample_b.manifest.json"
     manifest_b.write_text(
-        json.dumps(_manifest("info calculate-coverage")), encoding="utf-8"
+        json.dumps(_manifest(_legacy_cmd("info:calculate-coverage"))), encoding="utf-8"
     )
     old_b_sha = hashlib.sha256(manifest_b.read_bytes()).hexdigest()
 
@@ -1112,7 +1157,7 @@ def test_isolated_cohort_repair_does_not_rescan_previous_config_roots(
     dir_b2.mkdir()
     manifest_b2 = dir_b2 / "sample_b2.manifest.json"
     manifest_b2.write_text(
-        json.dumps(_manifest("info calculate-coverage")), encoding="utf-8"
+        json.dumps(_manifest(_legacy_cmd("info:calculate-coverage"))), encoding="utf-8"
     )
     old_b2_sha = hashlib.sha256(manifest_b2.read_bytes()).hexdigest()
     cohort_a2 = dir_a / "cohort_a2.json"
@@ -1205,18 +1250,26 @@ def test_jobs_dir_ancestor_excludes_nested_locked_and_guarded_jobs_stores(
 
     canonical_job_file.write_text(
         json.dumps(
-            _job_doc("job-canonical", "info/coverage-sample", "info coverage-sample")
+            _job_doc(
+                "job-canonical",
+                _legacy_op("info:coverage-sample"),
+                _legacy_cmd("info:coverage-sample"),
+            )
         ),
         encoding="utf-8",
     )
     nested_job_file.write_text(
         json.dumps(
-            _job_doc("job-nested", "info/coverage-sample", "info coverage-sample")
+            _job_doc(
+                "job-nested",
+                _legacy_op("info:coverage-sample"),
+                _legacy_cmd("info:coverage-sample"),
+            )
         ),
         encoding="utf-8",
     )
     top_manifest.write_text(
-        json.dumps(_manifest("info calculate-coverage")), encoding="utf-8"
+        json.dumps(_manifest(_legacy_cmd("info:calculate-coverage"))), encoding="utf-8"
     )
     (nested_guarded / "owner.guard").write_text("", encoding="utf-8")
 
@@ -1273,7 +1326,7 @@ def test_absent_reserved_jobs_store_retained_in_excludes_if_created_during_walk(
     state_dir = tmp_path / "state"
     ws_manifest = ws / "ws.manifest.json"
     ws_manifest.write_text(
-        json.dumps(_manifest("info calculate-coverage")), encoding="utf-8"
+        json.dumps(_manifest(_legacy_cmd("info:calculate-coverage"))), encoding="utf-8"
     )
 
     late_job_file = absent_ws_jobs / "late-job.json"
@@ -1286,7 +1339,11 @@ def test_absent_reserved_jobs_store_retained_in_excludes_if_created_during_walk(
             absent_ws_jobs.mkdir(parents=True, exist_ok=True)
             late_job_file.write_text(
                 json.dumps(
-                    _job_doc("late-job", "info/coverage-sample", "info coverage-sample")
+                    _job_doc(
+                        "late-job",
+                        _legacy_op("info:coverage-sample"),
+                        _legacy_cmd("info:coverage-sample"),
+                    )
                 ),
                 encoding="utf-8",
             )
@@ -1326,10 +1383,10 @@ def test_isolated_config_ignores_ambient_user_and_machine_defaults(
     machine_manifest = ambient_machine_out / "machine.manifest.json"
     user_manifest = ambient_user_out / "user.manifest.json"
     machine_manifest.write_text(
-        json.dumps(_manifest("info calculate-coverage")), encoding="utf-8"
+        json.dumps(_manifest(_legacy_cmd("info:calculate-coverage"))), encoding="utf-8"
     )
     user_manifest.write_text(
-        json.dumps(_manifest("info calculate-coverage")), encoding="utf-8"
+        json.dumps(_manifest(_legacy_cmd("info:calculate-coverage"))), encoding="utf-8"
     )
     orig_machine = machine_manifest.read_bytes()
     orig_user = user_manifest.read_bytes()
@@ -1431,10 +1488,12 @@ def test_is_excluded_preserves_case_for_sibling_directories(
         upper_manifest = upper_dir / "upper.manifest.json"
         lower_manifest = lower_dir / "lower.manifest.json"
         upper_manifest.write_text(
-            json.dumps(_manifest("info calculate-coverage")), encoding="utf-8"
+            json.dumps(_manifest(_legacy_cmd("info:calculate-coverage"))),
+            encoding="utf-8",
         )
         lower_manifest.write_text(
-            json.dumps(_manifest("info calculate-coverage")), encoding="utf-8"
+            json.dumps(_manifest(_legacy_cmd("info:calculate-coverage"))),
+            encoding="utf-8",
         )
         orig_upper = upper_manifest.read_bytes()
 
@@ -1521,7 +1580,7 @@ def test_rewritten_by_path_preserves_case_for_cohort_bindings(
     upper_dir.mkdir()
     lower_dir.mkdir(exist_ok=True)
     if upper_dir.stat().st_ino != lower_dir.stat().st_ino:
-        raw_manifest = json.dumps(_manifest("info calculate-coverage"))
+        raw_manifest = json.dumps(_manifest(_legacy_cmd("info:calculate-coverage")))
         upper_manifest = upper_dir / "manifest.json"
         lower_manifest = lower_dir / "manifest.json"
         upper_manifest.write_text(raw_manifest, encoding="utf-8")
@@ -1574,7 +1633,7 @@ def test_read_isolated_config_and_marker_reject_symlinks_and_fifos(
     linked_outdir.mkdir()
     linked_manifest = linked_outdir / "legacy.manifest.json"
     linked_manifest.write_text(
-        json.dumps(_manifest("info calculate-coverage")), encoding="utf-8"
+        json.dumps(_manifest(_legacy_cmd("info:calculate-coverage"))), encoding="utf-8"
     )
 
     real_cfg = tmp_path / "real-config.toml"
@@ -1630,10 +1689,9 @@ def test_read_isolated_config_and_marker_reject_symlinks_and_fifos(
             ]
         )
         assert rc == 0
-        assert (
-            json.loads(linked_manifest.read_text(encoding="utf-8"))["command"]
-            == "info calculate-coverage"
-        )
+        assert json.loads(linked_manifest.read_text(encoding="utf-8"))[
+            "command"
+        ] == _legacy_cmd("info:calculate-coverage")
 
     # On Unix, FIFOs (named pipes with no writer) must be rejected without blocking.
     if hasattr(os, "mkfifo"):

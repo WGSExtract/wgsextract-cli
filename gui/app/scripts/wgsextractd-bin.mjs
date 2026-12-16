@@ -44,7 +44,7 @@ function isValidProbePid(pid) {
   return Number.isSafeInteger(pid) && pid >= MIN_PROBABLE_PID && pid <= MAX_PROBABLE_PID;
 }
 
-export function isConfirmedDeadPid(pid, { killImpl = (targetPid, signal) => process.kill(targetPid, signal) } = {}) {
+export function isConfirmedDeadPid(pid, { killImpl = (targetPid) => process.kill(targetPid, 0) } = {}) {
   if (!isValidProbePid(pid)) return false;
   try {
     killImpl(pid, 0);

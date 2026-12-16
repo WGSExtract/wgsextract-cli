@@ -97,7 +97,7 @@ func TestEnsureStartupMigrationFIFOConfigWithCandidateOmitsConfigAndMigrates(t *
 	writeJSONFixture(
 		t,
 		jobFile,
-		legacyCoverageJobRecord(jobID, "info/coverage-sample", "info coverage-sample", filepath.Join(ws, "sample.bam"), 30.0, 99.0),
+		legacyCoverageJobRecord(jobID, legacyOp("info:coverage-sample"), legacyCmd("info:coverage-sample"), filepath.Join(ws, "sample.bam"), 30.0, 99.0),
 	)
 
 	// 1. Verify Go omits --config from Python args and returns within milliseconds.
@@ -162,7 +162,7 @@ func TestEnsureStartupMigrationRejectsSymlinkConfigConsistently(t *testing.T) {
 	linkedManifest := filepath.Join(linkedOutDir, "legacy.manifest.json")
 	writeJSONFixture(t, linkedManifest, map[string]any{
 		"schema":    "wgsextract.result/1",
-		"command":   "info calculate-coverage",
+		"command":   legacyCmd("info:calculate-coverage"),
 		"status":    "ok",
 		"exit_code": 0,
 		"inputs":    []any{},
@@ -208,7 +208,7 @@ func TestEnsureStartupMigrationRejectsSymlinkConfigConsistently(t *testing.T) {
 	writeJSONFixture(
 		t,
 		jobFile,
-		legacyCoverageJobRecord(jobID, "info/coverage-sample", "info coverage-sample", filepath.Join(ws, "sample.bam"), 30.0, 99.0),
+		legacyCoverageJobRecord(jobID, legacyOp("info:coverage-sample"), legacyCmd("info:coverage-sample"), filepath.Join(ws, "sample.bam"), 30.0, 99.0),
 	)
 
 	var capturedArgs []string
@@ -250,7 +250,7 @@ func TestEnsureStartupMigrationRejectsSymlinkConfigConsistently(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read linkedManifest: %v", err)
 	}
-	if !strings.Contains(string(rawLinked), `"info calculate-coverage"`) {
+	if !strings.Contains(string(rawLinked), "\""+legacyCmd("info:calculate-coverage")+"\"") {
 		t.Fatalf("linkedOutDir referenced only via symlinked config must NOT be migrated, got: %s", string(rawLinked))
 	}
 }
