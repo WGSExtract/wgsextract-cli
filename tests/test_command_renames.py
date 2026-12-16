@@ -2202,6 +2202,15 @@ def test_v11_migrates_cli_ref_library_modes_and_dense_sa_list_delete(
             },
         ),
     }
+    api_install_manifest = _manifest(
+        "ref library",
+        provenance={
+            "version": "0.15.0",
+            "argv": [],
+            "params": {"install": "hs38"},
+            "finished": "2026-12-01T00:00:00+00:00",
+        },
+    )
     (tmp_path / "list.manifest.json").write_text(
         json.dumps(list_manifest), encoding="utf-8"
     )
@@ -2213,6 +2222,9 @@ def test_v11_migrates_cli_ref_library_modes_and_dense_sa_list_delete(
     )
     (tmp_path / "list.last-run.json").write_text(
         json.dumps(list_lastrun), encoding="utf-8"
+    )
+    (tmp_path / "api-install.manifest.json").write_text(
+        json.dumps(api_install_manifest), encoding="utf-8"
     )
 
     # 2. ref/dense-sa jobs with formerly-default interval=16 in list/delete modes.
@@ -2233,7 +2245,7 @@ def test_v11_migrates_cli_ref_library_modes_and_dense_sa_list_delete(
     )
 
     summary = migrate_paths([tmp_path])
-    assert summary.rewritten == 7
+    assert summary.rewritten == 8
 
     got_list = json.loads((tmp_path / "list.manifest.json").read_text(encoding="utf-8"))
     assert got_list["command"] == "ref list"
@@ -2257,6 +2269,12 @@ def test_v11_migrates_cli_ref_library_modes_and_dense_sa_list_delete(
         (tmp_path / "list.last-run.json").read_text(encoding="utf-8")
     )
     assert got_list_lr["result"]["command"] == "ref list"
+
+    got_api_install = json.loads(
+        (tmp_path / "api-install.manifest.json").read_text(encoding="utf-8")
+    )
+    assert got_api_install["command"] == "ref get"
+    assert got_api_install["provenance"]["params"] == {"genome": "hs38"}
 
     # Every migrated ref/index job must validate cleanly against RefIndexParams.
     ref_index_op = operation_specs.find_spec("ref/index")

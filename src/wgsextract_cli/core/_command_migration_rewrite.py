@@ -464,14 +464,14 @@ def _rewrite_result_dict(
             elif target == "ref remove":
                 if "delete" in updated:
                     value = updated.pop("delete")
-                    if "argv" in provenance or "genome" in updated:
+                    if bool(provenance.get("argv")) or "genome" in updated:
                         updated.setdefault("ref_genome", value)
                     else:
                         updated["genome"] = value
             elif target == "ref get":
                 if "install" in updated:
                     value = updated.pop("install")
-                    if "argv" in provenance or "genome" in updated:
+                    if bool(provenance.get("argv")) or "genome" in updated:
                         updated.setdefault("ref_genome", value)
                     else:
                         updated["genome"] = value
