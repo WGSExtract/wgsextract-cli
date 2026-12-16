@@ -1127,7 +1127,7 @@ def test_competing_companion_appearing_mid_verification_blocks_refresh(
 
 
 def test_cram_header_budget_cap_and_eof_distinction(tmp_path: Path) -> None:
-    """Round 3 #3: cap every CRAM header read by max_header_bytes and distinguish budget vs EOF."""
+    """Round 3 #3 & Round 4 #1: cap CRAM header reads by max_header_bytes and distinguish budget vs EOF."""
     cram, _crai = _make_cram(
         tmp_path, "hdr_budget", (("chr1", 1000, (10, 200)),), remove_ref=True
     )
@@ -1140,7 +1140,7 @@ def test_cram_header_budget_cap_and_eof_distinction(tmp_path: Path) -> None:
         )
         assert status_tiny == "inconclusive"
 
-        # 2. Budget just large enough for actual header (where needed + 64 > max_header_bytes) succeeds.
+        # 2. Budget just large enough for actual header succeeds.
         status_ok, containers, _ = verify_index_mod._walk_cram_containers(
             fd, cram_size, max_header_bytes=64
         )
@@ -1159,3 +1159,79 @@ def test_cram_header_budget_cap_and_eof_distinction(tmp_path: Path) -> None:
         assert status_eof == "invalid"
     finally:
         os.close(tfd)
+
+    # 4. Equal-budget / physical EOF truncated right inside the CRAM v3 header CRC -> invalid (not inconclusive)!
+    # Build a synthetic CRAM v3 container with 20 1-byte landmarks whose file ends 2 bytes into the 4-byte CRC.
+    # Remaining container bytes == 37 == max_header_bytes (worst-case needed = 15 + 20*5 + 4 = 119 > 37).
+    cram_def = cram.read_bytes()[:26]
+    header_prefix = (
+        struct.pack("<i", 100)  # container payload length
+        + bytes(
+            [0, 1, 10, 1, 0, 10, 1, 20]
+        )  # ref=0,start=1,span=10,nrec=1,cnt=0,bases=10,nblk=1,n_lm=20
+        + bytes(range(1, 21))  # 20 valid 1-byte ITF8 landmarks
+        + b"\x00\x00"  # truncated 2 bytes of 4-byte CRC32
+    )
+    trunc_crc = tmp_path / "trunc_crc.cram"
+    trunc_crc.write_bytes(cram_def + header_prefix)
+    cfd = os.open(trunc_crc, os.O_RDONLY)
+    try:
+        status_crc, _, _ = verify_index_mod._walk_cram_containers(
+            cfd,
+            trunc_crc.stat().st_size,
+            max_header_bytes=len(header_prefix),
+        )
+        assert status_crc == "invalid"
+    finally:
+        os.close(cfd)
+
+    # 5. Multi-landmark CRAM container (> 64-byte header) with max_header_bytes=80 exercises the
+    # second bounded pread (64 -> 80) and succeeds without reading past max_header_bytes!
+    fa = tmp_path / "many_slices_ref.fa"
+    fa.write_text(">chr1\n" + ("ACGT" * 20000) + "\n", encoding="utf-8")
+    subprocess.run(["samtools", "faidx", str(fa)], check=True)
+    sam = tmp_path / "many_slices.sam"
+    sam_lines = ["@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr1\tLN:80000"]
+    for i in range(24):
+        sam_lines.append(
+            f"r{i}\t0\tchr1\t{10 + i * 1000}\t60\t20M\t*\t0\t0\t"
+            + ("ACGT" * 5)
+            + "\t"
+            + ("I" * 20)
+        )
+    sam.write_text("\n".join(sam_lines) + "\n", encoding="utf-8")
+    many_cram = tmp_path / "many_slices.cram"
+    subprocess.run(
+        [
+            "samtools",
+            "view",
+            "-C",
+            "-T",
+            str(fa),
+            "--output-fmt-option",
+            "seqs_per_slice=1",
+            "--output-fmt-option",
+            "slices_per_container=24",
+            "-o",
+            str(many_cram),
+            str(sam),
+        ],
+        check=True,
+    )
+    mfd = os.open(many_cram, os.O_RDONLY)
+    try:
+        # 24 slices -> header is >64 bytes (~68-74 bytes):
+        # max_header_bytes=64 hits the budget (-> inconclusive); max_header_bytes=80 triggers
+        # the second bounded pread (64 -> 80) and succeeds!
+        status_tight, _, _ = verify_index_mod._walk_cram_containers(
+            mfd, many_cram.stat().st_size, max_header_bytes=64
+        )
+        assert status_tight == "inconclusive"
+
+        status_second, many_containers, _ = verify_index_mod._walk_cram_containers(
+            mfd, many_cram.stat().st_size, max_header_bytes=80
+        )
+        assert status_second == "ok" and many_containers and len(many_containers) >= 1
+        assert any(len(c.landmarks) == 24 for c in many_containers.values())
+    finally:
+        os.close(mfd)

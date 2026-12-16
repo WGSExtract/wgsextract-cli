@@ -347,7 +347,7 @@
     });
   });
 
-  function review(selected: GenomeFile[], options?: { syntheticMissing?: boolean }) {
+  function review(selected: GenomeFile[], options?: { syntheticMissing?: true }) {
     fixes = selected.map((file) => ({
       file,
       ...(options?.syntheticMissing ? { syntheticMissing: true } : {}),

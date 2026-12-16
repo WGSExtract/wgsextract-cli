@@ -1115,7 +1115,7 @@ def _walk_cram_containers(
             )
         remaining = cram_size - offset
         budget_limited = max_header_bytes < remaining
-        initial_size = min(4096, max_header_bytes, remaining)
+        initial_size = min(64, max_header_bytes, remaining)
         hdr = _pread_all(main_fd, offset, initial_size)
         if len(hdr) < 10:
             if budget_limited and len(hdr) == initial_size:
@@ -1156,17 +1156,9 @@ def _walk_cram_containers(
                     "rebuild the index instead.",
                 )
             needed = pos + num_landmarks * 5 + (4 if major >= 3 else 0)
-            if needed > len(hdr):
-                if needed > max_header_bytes:
-                    return (
-                        "inconclusive",
-                        None,
-                        "CRAM container header exceeds the bounded verification size limit; "
-                        "rebuild the index instead.",
-                    )
-                hdr = _pread_all(
-                    main_fd, offset, min(needed + 64, max_header_bytes, remaining)
-                )
+            target_read = min(needed + 64, max_header_bytes, remaining)
+            if target_read > len(hdr):
+                hdr = _pread_all(main_fd, offset, target_read)
             landmarks: list[int] = []
             for _ in range(num_landmarks):
                 lm, pos = _read_itf8(hdr, pos)

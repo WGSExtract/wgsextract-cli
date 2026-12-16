@@ -88,7 +88,7 @@ export function staleIndexRebuildRepair(file: GenomeFile): RepairHint | undefine
 
 export interface ReviewFixEntry {
   file: GenomeFile;
-  syntheticMissing?: boolean;
+  syntheticMissing?: true;
 }
 
 export function resolveLiveFixes(
