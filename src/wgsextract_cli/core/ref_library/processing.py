@@ -777,12 +777,12 @@ def _read_installed_ploidy(path: Path) -> str | None:
         return None
     if not stat.S_ISREG(info.st_mode):
         raise IsADirectoryError(errno.EISDIR, "Not a regular file", str(path))
-    if info.st_size <= 0:
-        return None
     if is_cloud_offline_path(path) and not execution_context.has_online_only_approval(
         path
     ):
         raise OnlineOnlyError(path)
+    if info.st_size <= 0:
+        return None
     try:
         with reference_read(path):
             text = path.read_text(encoding="utf-8")

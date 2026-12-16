@@ -766,6 +766,10 @@ def test_2758_unreadable_ploidy_file_is_not_overwritten_and_reports_error(
     use_chmod = os.name == "posix" and os.geteuid() != 0
     if use_chmod:
         hg19.chmod(0o000)
+        try:
+            assert not rp.install_ploidy_files(str(tmp_path))
+        finally:
+            hg19.chmod(0o644)
     else:
         real_read_text = Path.read_text
 
@@ -774,12 +778,9 @@ def test_2758_unreadable_ploidy_file_is_not_overwritten_and_reports_error(
                 raise PermissionError(errno.EACCES, "Permission denied", str(self))
             return real_read_text(self, *args, **kwargs)
 
-        monkeypatch.setattr(Path, "read_text", denied_read_text)
-    try:
-        assert not rp.install_ploidy_files(str(tmp_path))
-    finally:
-        if use_chmod:
-            hg19.chmod(0o644)
+        with monkeypatch.context() as scoped:
+            scoped.setattr(Path, "read_text", denied_read_text)
+            assert not rp.install_ploidy_files(str(tmp_path))
 
     assert hg19.read_text(encoding="utf-8") == "custom ploidy\n"
     assert hg19.stat().st_ino == original_inode
@@ -787,18 +788,30 @@ def test_2758_unreadable_ploidy_file_is_not_overwritten_and_reports_error(
         encoding="utf-8"
     ) == rp._PLOIDY_TEMPLATES["GRCh38"]
 
-    # Online-only placeholder is detected before opening and never overwritten.
-    monkeypatch.setattr(rp, "is_cloud_offline_path", lambda path: Path(path) == hg19)
-    if use_chmod:
-        hg19.chmod(0o000)
-    try:
+    # Online-only placeholder (even 0-byte) is detected before opening/size check and never overwritten.
+    with monkeypatch.context() as scoped:
+        scoped.setattr(rp, "is_cloud_offline_path", lambda path: Path(path) == hg19)
+        if use_chmod:
+            hg19.chmod(0o000)
+        try:
+            with pytest.raises(OnlineOnlyError):
+                rp.install_ploidy_files(str(tmp_path))
+        finally:
+            if use_chmod:
+                hg19.chmod(0o644)
+        assert hg19.read_text(encoding="utf-8") == "custom ploidy\n"
+        assert hg19.stat().st_ino == original_inode
+
+        hg19.write_bytes(b"")
+        zero_inode = hg19.stat().st_ino
         with pytest.raises(OnlineOnlyError):
             rp.install_ploidy_files(str(tmp_path))
-    finally:
-        if use_chmod:
-            hg19.chmod(0o644)
-    assert hg19.read_text(encoding="utf-8") == "custom ploidy\n"
-    assert hg19.stat().st_ino == original_inode
+        assert hg19.stat().st_ino == zero_inode
+        assert hg19.read_bytes() == b""
+
+    # An ordinary local 0-byte ploidy file still regenerates cleanly.
+    assert rp.install_ploidy_files(str(tmp_path))
+    assert hg19.read_text(encoding="utf-8") == rp._PLOIDY_TEMPLATES["GRCh37"]
 
 
 def test_2758_online_only_ploidy_placeholder_falls_back_to_valid_local_file(
