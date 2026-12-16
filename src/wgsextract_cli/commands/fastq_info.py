@@ -199,13 +199,16 @@ def run_fastq_info(params: FastqInfoParams) -> None:
     size_bytes = sum(e["size_bytes"] for e in entries)
     platform_info = _platform(source)
     layout = _layout(files, interleaved_input)
-    # Derive paired status from verified layout: multi-file sets with mixed
-    # interleaving stay unknown (None) rather than falling back to single-end.
+    mixed_interleaved = any_interleaved and not interleaved_input
+    # Derive paired status from verified layout: mixed-interleaved multi-file sets
+    # stay unknown (None) rather than falsely claiming paired or single-end.
     paired: bool | None = (
-        True
+        None
+        if mixed_interleaved
+        else True
         if layout in ("interleaved pairs", "paired (R1 and R2 files)")
         else False
-        if layout == "single-end" and not any_interleaved
+        if layout == "single-end"
         else None
     )
     runs = sorted({e["run"] for e in entries if e["run"]})

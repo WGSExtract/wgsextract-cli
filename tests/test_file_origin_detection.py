@@ -631,3 +631,24 @@ def test_single_end_casava_fastq_reports_paired_false_and_platform_fact_v5(
     lane_origin = lane_res.details["file_origin"]
     assert isinstance(lane_origin, dict)
     assert lane_origin["paired"] is True
+
+    # Mixed-interleaved multi-file set (one interleaved lane + one /2-only lane) must
+    # stay unknown (omit paired) rather than reporting paired=True or paired=False.
+    mixed_dir = tmp_path / "mixed_lanes"
+    mixed_dir.mkdir()
+    m1 = mixed_dir / "sample_L001.fastq"
+    m2 = mixed_dir / "sample_L002.fastq"
+    m1.write_text(interleaved_reads, encoding="utf-8")
+    m2.write_text(
+        "@A00123:45:H2K3LDSX2:1:1101:2000:2000/2\n"
+        + ("TGCA" * 25)
+        + "\n+\n"
+        + ("I" * 100)
+        + "\n",
+        encoding="utf-8",
+    )
+    mixed_res = api.fastq.info(FastqInfoParams(input=m1))
+    assert mixed_res.details is not None
+    mixed_origin = mixed_res.details["file_origin"]
+    assert isinstance(mixed_origin, dict)
+    assert "paired" not in mixed_origin
