@@ -28,7 +28,7 @@ def coverage_map(
     lengths = {s["name"]: s["length"] for s in idx_stats if s["name"] != "*"}
     if coverage_mode is None:
         # A whole-file `qc coverage` result newer than the input adds
-        # its breadth to `info --detailed`; nothing is computed for it.
+        # its breadth to `inspect --detailed`; nothing is computed for it.
         if region:
             return {}
         path = coverage_path("exact", input_p, outdir, None)

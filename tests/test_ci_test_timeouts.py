@@ -251,13 +251,13 @@ def test_2762_shared_monotonic_deadline_spans_setup_and_call(tmp_path: Path) -> 
         f"    Path({str(teardown_marker)!r}).write_text('cleaned', encoding='utf-8')\n"
         "\n"
         "def test_sum_exceeds_single_deadline(slow_setup) -> None:\n"
-        "    for _ in range(12):\n"
+        "    for _ in range(24):\n"
         "        time.sleep(0.05)\n",
         encoding="utf-8",
     )
-    # Neither setup (0.6s) nor call (0.6s) exceeds 0.9s individually, but their
-    # combined duration (1.2s) exceeds the single shared monotonic deadline.
-    result = _run_pytest_with_conftest(test_file, "--test-timeout=0.9")
+    # Neither setup (0.6s) nor call (1.2s) exceeds 1.5s individually, but their
+    # combined duration (1.8s) exceeds the single shared monotonic deadline.
+    result = _run_pytest_with_conftest(test_file, "--test-timeout=1.5")
     combined = result.stdout + "\n" + result.stderr
     assert result.returncode == 1, combined
     assert "timed out" in combined.lower(), combined
