@@ -3,6 +3,7 @@
   import { desktopLocation } from "../desktop-location.ts";
   import { message } from "../locale.ts";
   import { onRouteChange } from "../router.ts";
+  import { scrollIntoScrollParent } from "../scroll-into-view.ts";
   import { desktop, type DesktopSettings } from "./api.ts";
   import { parityText } from "./parity-text.ts";
   import {
@@ -51,8 +52,8 @@
     if (typeof window === "undefined" || window.location.hash !== "#report-issue") return;
     open = true;
     await tick();
-    detailsEl?.scrollIntoView({ block: "start" });
-    summaryEl?.focus();
+    scrollIntoScrollParent(detailsEl, { block: "start" });
+    summaryEl?.focus({ preventScroll: true });
   }
 
   onMount(() => {

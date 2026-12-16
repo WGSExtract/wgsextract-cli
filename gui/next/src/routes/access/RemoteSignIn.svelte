@@ -82,9 +82,10 @@
 
 <style>
   .remote-signin-shell {
-    min-height: calc(100dvh - var(--dev-build-bar-height, 0px));
-    display: grid;
-    place-items: center;
+    height: calc(100dvh - var(--dev-build-bar-height, 0px));
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
     padding: 20px 16px;
     background: var(--c-canvas);
     color: var(--c-text);
@@ -92,6 +93,8 @@
   .remote-signin-card {
     width: 100%;
     max-width: 400px;
+    margin: auto;
+    flex-shrink: 0;
     padding: 24px 20px;
     display: grid;
     gap: 16px;

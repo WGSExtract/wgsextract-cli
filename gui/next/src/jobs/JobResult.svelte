@@ -5,6 +5,7 @@
   import LineageExternalLinks from "../components/LineageExternalLinks.svelte";
   import YHaplogroup from "../components/YHaplogroup.svelte";
   import { historicYResultNotice, yResultForceNote } from "../sample-sex.ts";
+  import { scrollIntoScrollParent } from "../scroll-into-view.ts";
   import { tick } from "svelte";
   import StateEmpty from "../components/StateEmpty.svelte";
   import StateLoading from "../components/StateLoading.svelte";
@@ -223,7 +224,7 @@
     if (!openLogRequested || !job || scrolledToLogForId === job.id) return;
     scrolledToLogForId = job.id;
     void tick().then(() => {
-      logSection?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+      scrollIntoScrollParent(logSection, { behavior: "smooth", block: "nearest" });
     });
   });
 

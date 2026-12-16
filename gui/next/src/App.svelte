@@ -32,6 +32,7 @@
   import StateNotice from "./components/StateNotice.svelte";
   import { activeWork, sidebarLiveWork } from "./jobs/rail.ts";
   import { createStateSaver, readThemePreference, resolveAppRoute, writeThemePreference } from "./app-routing.ts";
+  import { scrollIntoScrollParent } from "./scroll-into-view.ts";
   import {
     currentPath,
     currentRoute,
@@ -649,7 +650,7 @@
           const hashId = decodeHashId(location.hash);
           const hashTarget = hashId ? document.getElementById(hashId) : null;
           if (hashTarget && main.contains(hashTarget)) {
-            hashTarget.scrollIntoView({ block: "start" });
+            scrollIntoScrollParent(hashTarget, { block: "start" });
             const focusTarget = hashTarget.querySelector<HTMLElement>("[tabindex='-1']") ?? hashTarget;
             focusTarget.focus({ preventScroll: true });
           } else {
