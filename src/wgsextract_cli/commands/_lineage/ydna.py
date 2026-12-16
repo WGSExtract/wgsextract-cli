@@ -11,6 +11,7 @@ from wgsextract_cli.core.alignment.metadata import get_vcf_build
 from wgsextract_cli.core.builds import (
     build_from_chr1_length,
     build_from_path,
+    is_hg18_build,
     is_hg37_build,
     is_hg38_build,
     is_t2t_build,
@@ -27,6 +28,7 @@ from wgsextract_cli.core.ref_library.assets import input_stem, read_fai_lengths
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.utils import (
     MissingDependencyError,
+    UsageError,
     WGSExtractError,
     run_command,
 )
@@ -118,6 +120,12 @@ def _yleaf_build(build: str | None) -> str:
         return "hg19"
     if build and is_t2t_build(build):
         return "t2t"
+    if build and is_hg18_build(build):
+        raise UsageError(
+            "Y-DNA and Y-STR calling require GRCh37, GRCh38, or CHM13v2.0 "
+            "(NCBI Build 36 / hg18 is not supported). Realign to a supported "
+            "reference genome first."
+        )
     warn(
         "build_unsupported",
         f"Build {build} not supported by Yleaf, defaulting to hg38",
@@ -205,6 +213,7 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
     )
     if not build:
         build = lib.build
+    yleaf_build = _yleaf_build(build)
     if not is_vcf and not is_dfasta:
         warn_low_depth(
             input_file,
@@ -213,7 +222,6 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
             ref=lib.fasta,
             min_depth=params.qc_min_depth,
         )
-    yleaf_build = _yleaf_build(build)
     needs_reference = (is_vcf and not params.no_ref_inference) or input_lower.endswith(
         ".cram"
     )

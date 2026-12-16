@@ -230,8 +230,30 @@ test(
   }
 );
 
+function parseCssRgb(colorStr) {
+  const srgb = colorStr.match(/^color\(srgb\s+([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)/i);
+  if (srgb) return [Number(srgb[1]) * 255, Number(srgb[2]) * 255, Number(srgb[3]) * 255];
+  const rgb = colorStr.match(/^rgba?\(\s*([0-9.]+)[,\s]+([0-9.]+)[,\s]+([0-9.]+)/i);
+  if (rgb) return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+  throw new Error(`Unsupported CSS color format: ${colorStr}`);
+}
+
+function relativeLuminance([r, g, b]) {
+  const lin = (channel) => {
+    const s = channel / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+function contrastRatio(fgStr, bgStr) {
+  const l1 = relativeLuminance(parseCssRgb(fgStr));
+  const l2 = relativeLuminance(parseCssRgb(bgStr));
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
 test(
-  "file-type tag pills in FileRow carry semantic data-category attributes and distinct tinted colors in light and dark themes",
+  "file-type tag pills in FileRow carry semantic data-category attributes and distinct WCAG AA tinted colors in light and dark themes",
   { timeout: 60_000 },
   async (t) => {
     const url = await startPreview(t);
@@ -256,6 +278,39 @@ test(
           await page.evaluate((activeTheme) => {
             document.documentElement.dataset.theme = activeTheme;
           }, theme);
+
+          // StorageBreakdown dFASTA swatch uses the shared neutral token (--c-text-2), not amber (--v2-s4).
+          const dfastaSwatchCheck = await page.evaluate(() => {
+            const rootStyle = globalThis.getComputedStyle(document.documentElement);
+            const items = [...document.querySelectorAll(".storage-legend .storage-item")];
+            const dfastaItem = items.find((item) => item.textContent?.includes("dFASTA"));
+            const swatch = dfastaItem?.querySelector(".storage-swatch");
+            const probe = document.createElement("span");
+            probe.style.color = "var(--c-text-2)";
+            probe.style.backgroundColor = "var(--v2-s4)";
+            document.body.append(probe);
+            const probeStyle = globalThis.getComputedStyle(probe);
+            const expectedNeutral = probeStyle.color;
+            const forbiddenAmber = probeStyle.backgroundColor;
+            probe.remove();
+            return {
+              swatchBg: swatch ? globalThis.getComputedStyle(swatch).backgroundColor : null,
+              expectedNeutral,
+              forbiddenAmber,
+              themeAttr: document.documentElement.dataset.theme,
+              rootSurface: rootStyle.getPropertyValue("--c-surface").trim(),
+            };
+          });
+          assert.equal(
+            dfastaSwatchCheck.swatchBg,
+            dfastaSwatchCheck.expectedNeutral,
+            `${theme}: dFASTA swatch must use neutral --c-text-2`
+          );
+          assert.notEqual(
+            dfastaSwatchCheck.swatchBg,
+            dfastaSwatchCheck.forbiddenAmber,
+            `${theme}: dFASTA swatch must not use amber --v2-s4`
+          );
 
           const expectedByFile = [
             ["ada.cram", "alignment"],
@@ -284,6 +339,11 @@ test(
             });
             assert.equal(styles.backgroundImage, "none", `${filename} tag must not use gradients`);
             assert.notEqual(styles.backgroundColor, "rgba(0, 0, 0, 0)", `${filename} tag must have tinted fill`);
+            const ratio = contrastRatio(styles.color, styles.backgroundColor);
+            assert.ok(
+              ratio >= 4.5,
+              `${theme} ${filename} (${category}) tag contrast ${ratio.toFixed(2)}:1 below WCAG AA 4.5:1 (fg=${styles.color}, bg=${styles.backgroundColor})`
+            );
             seenStyles.set(category, styles);
           }
 

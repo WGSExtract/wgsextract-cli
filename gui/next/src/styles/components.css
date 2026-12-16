@@ -161,7 +161,7 @@
   --tag-accent: var(--v2-s3);
 }
 .tag[data-category="dfasta"] {
-  --tag-accent: var(--v2-s4);
+  --tag-accent: var(--c-text-2);
 }
 .tag[data-category="microarray"] {
   --tag-accent: var(--v2-s7);

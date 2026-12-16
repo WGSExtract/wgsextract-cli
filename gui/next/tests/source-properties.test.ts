@@ -5,6 +5,7 @@ import type { Draft, InputSchema } from "../src/tools/schema.ts";
 import {
   applyInferredProperties,
   hasIncompatibleT2tVersion,
+  hasUnsupportedBuild,
   inferBuildFromFilename,
   inferFileBuild,
   inferredToolProperties,
@@ -308,5 +309,77 @@ test("rejects explicitly older T2T/CHM13 drafts so they never auto-select CHM13v
       },
     }),
     { build: "CHM13v2.0" }
+  );
+});
+
+test("explicit Build 36 (hg18 / NCBI36) metadata is treated as known-unsupported without falling through to filename guessing", () => {
+  for (const label of ["hg18", "hg18h", "NCBI36", "NCBI 36", "Build 36", "build 36", "b36", "36"]) {
+    assert.equal(hasUnsupportedBuild(label), true, `Expected hasUnsupportedBuild(${label}) to be true`);
+    assert.equal(normalizeBuild(label), undefined);
+  }
+  assert.equal(hasUnsupportedBuild("hg19"), false);
+  assert.equal(hasUnsupportedBuild("GRCh38"), false);
+
+  const misleadingHg18Bam: GenomeFile = {
+    id: "legacy-hg18-bam",
+    name: "sample.hg38.bam",
+    path: "/data/sample.hg38.bam",
+    tag: "BAM",
+    build: "hg18",
+    size_gb: 20,
+    status: "ready",
+  };
+  assert.equal(inferFileBuild(misleadingHg18Bam, misleadingHg18Bam.path), undefined);
+  assert.deepEqual(
+    inferredToolProperties({
+      op: "health/pgs",
+      schema: pgsSchema,
+      file: misleadingHg18Bam,
+      path: misleadingHg18Bam.path,
+    }),
+    {}
+  );
+
+  for (const build of ["NCBI36", "Build 36", "build 36"]) {
+    const file: GenomeFile = {
+      id: `legacy-${build}`,
+      name: "sample.GRCh38.vcf.gz",
+      path: "/data/sample.GRCh38.vcf.gz",
+      tag: "VCF",
+      build,
+      size_gb: 1,
+      status: "ready",
+    };
+    assert.equal(inferFileBuild(file, file.path), undefined, `build=${build} must not guess GRCh38 from filename`);
+    assert.deepEqual(
+      inferredToolProperties({
+        op: "health/pgs",
+        schema: pgsSchema,
+        file,
+        path: file.path,
+      }),
+      {},
+      `inferredToolProperties(build=${build}) must not auto-fill GRCh38`
+    );
+  }
+
+  const refHg18File: GenomeFile = {
+    id: "legacy-ref-hg18",
+    name: "sample.hg19.bam",
+    path: "/data/sample.hg19.bam",
+    tag: "BAM",
+    ref: "hg18.fa.gz",
+    size_gb: 15,
+    status: "ready",
+  };
+  assert.equal(inferFileBuild(refHg18File, refHg18File.path), undefined);
+  assert.deepEqual(
+    inferredToolProperties({
+      op: "health/pgs",
+      schema: pgsSchema,
+      file: refHg18File,
+      path: refHg18File.path,
+    }),
+    {}
   );
 });

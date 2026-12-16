@@ -4,6 +4,8 @@ import type { Job } from "../src/jobs/api.ts";
 import { activeWork } from "../src/jobs/rail.ts";
 import { readProgress, type GenomeFile, type Person } from "../src/library.ts";
 import {
+  buildName,
+  buildReference,
   fileIssue,
   fileUnverified,
   isGeneratedFile,
@@ -69,6 +71,16 @@ test("summarizeBuilds normalizes builds and orders alignments before variants an
   ];
   assert.deepEqual(summarizeBuilds(files), ["T2T CHM13", "GRCh38", "GRCh37"]);
   assert.deepEqual(summarizeBuilds([makeFile({ id: "fq", name: "r.fq.gz", tag: "FASTQ" })]), []);
+  for (const alias of ["hg18", "NCBI36", "NCBI 36", "Build 36", "build 36", "build_36", "b36"]) {
+    assert.equal(buildName(alias), "NCBI36", `buildName(${alias})`);
+  }
+  assert.equal(
+    buildReference(makeFile({ id: "b36", name: "legacy.bam", tag: "BAM", build: "Build 36", ref: "hg18" })),
+    "NCBI36 · hg18"
+  );
+  assert.deepEqual(summarizeBuilds([makeFile({ id: "b36", name: "legacy.bam", tag: "BAM", build: "Build 36" })]), [
+    "NCBI36",
+  ]);
 });
 
 test("summarizeCoverage prefers usable measured alignments and skips files being made", () => {

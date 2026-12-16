@@ -237,7 +237,6 @@ REFGEN_BY_SNCOUNT = {
         "MT",
         "",
     ],  # Cat (Fca126)
-    49: [False, "hg18.fa.gz", "chrM", "hg18"],
     84: [True, "human_g1k_v37.fasta.gz", "MT", "hg19"],
     85: [
         False,

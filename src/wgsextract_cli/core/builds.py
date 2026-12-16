@@ -62,7 +62,15 @@ BUILD_PATH_TOKENS = {
         "hs38d1v",
     ),
     "hg19": ("hg19", "hg37", "grch37", "hs37", "hs37d5"),
-    "hg18": ("hg18", "ncbi36"),
+    "hg18": (
+        "hg18",
+        "ncbi36",
+        "ncbi 36",
+        "build36",
+        "build 36",
+        "build_36",
+        "build-36",
+    ),
     "t2t": (
         "t2t",
         "chm13",
@@ -84,7 +92,7 @@ BUILD_PATH_TOKENS = {
 _BUILD_PATH_PATTERNS = {
     build: re.compile(
         r"(?<![a-z0-9])(?:"
-        + "|".join(map(re.escape, tokens))
+        + "|".join(re.escape(token).replace(r"\ ", r"\s+") for token in tokens)
         + r")(?:p[0-9]+)?(?![a-z0-9])",
         re.IGNORECASE,
     )

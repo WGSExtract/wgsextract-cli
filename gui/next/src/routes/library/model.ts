@@ -105,10 +105,11 @@ export function listedFileGroups(files: GenomeFile[]) {
 }
 
 export function buildName(build: string | null | undefined) {
-  const key = build?.toLowerCase();
+  const key = build?.trim().toLowerCase();
+  const compact = key?.replace(/[\s_-]+/g, "");
   if (key === "hg38" || key === "b38") return "GRCh38";
   if (key === "hg19" || key === "hg37" || key === "b37") return "GRCh37";
-  if (key === "hg18" || key === "b36" || key === "build36" || key === "ncbi36") return "NCBI36";
+  if (compact === "hg18" || compact === "b36" || compact === "build36" || compact === "ncbi36") return "NCBI36";
   if (key === "t2t") return "T2T CHM13";
   return build;
 }
