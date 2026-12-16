@@ -1001,14 +1001,13 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 		if paramChk.state != "available" || paramChk.onlineOnly {
 			return false
 		}
+		// Match paths first before reading multi-MiB fingerprints so unrelated
+		// FASTQ receipts never incur quadratic disk reads during library lookups.
 		matchedSource := false
 		matchedParam := false
 		for _, rec := range job.Result.Inputs {
 			chk := checkJobFileRecordWithExact(rec, roots, exactAllowed, true)
 			if chk.state != "available" || chk.onlineOnly {
-				return false
-			}
-			if !matchesWGSEFP1WithExact(ctx, rec, roots, exactAllowed, finishedTime, false) {
 				return false
 			}
 			if sameCanonicalPath(chk.resolved, resolvedSource) {
@@ -1020,6 +1019,11 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 		}
 		if !matchedSource || !matchedParam {
 			return false
+		}
+		for _, rec := range job.Result.Inputs {
+			if !matchesWGSEFP1WithExact(ctx, rec, roots, exactAllowed, finishedTime, false) {
+				return false
+			}
 		}
 		return len(job.Result.Details) > 0 || len(job.Result.Metrics) > 0
 	}

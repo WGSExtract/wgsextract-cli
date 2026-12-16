@@ -575,3 +575,32 @@ def test_end_to_end_vcf_info_populates_file_origin(tmp_path: Path) -> None:
     inc_origin = inc_result.details["file_origin"]
     assert isinstance(inc_origin, dict)
     assert "caller" not in inc_origin
+
+
+def test_single_end_casava_fastq_reports_paired_false_and_platform_fact_v5(
+    tmp_path: Path,
+) -> None:
+    """Single-end Illumina FASTQ with CASAVA 1:N:0 header (no R1 token) reports paired=False,
+    and platform FactSpec version is bumped to 5 so /1 /2 mate-suffixed read names refresh."""
+    from wgsextract_cli import api
+    from wgsextract_cli.api import FastqInfoParams
+    from wgsextract_cli.core.sample_facts import FACTS
+
+    assert FACTS["platform"].version >= 5
+
+    fq = tmp_path / "single_end_sample.fastq"
+    fq.write_text(
+        "@A00123:45:H2K3LDSX2:1:1101:1000:1000 1:N:0:ATCACG\n"
+        + ("ACGT" * 25)
+        + "\n+\n"
+        + ("I" * 100)
+        + "\n",
+        encoding="utf-8",
+    )
+    res = api.fastq.info(FastqInfoParams(input=fq))
+    assert res.details is not None
+    assert res.details["layout"] == "single-end"
+    origin = res.details["file_origin"]
+    assert isinstance(origin, dict)
+    assert origin["paired"] is False
+    assert origin["platform"] == "Illumina"

@@ -197,14 +197,14 @@ def run_fastq_info(params: FastqInfoParams) -> None:
     size_bytes = sum(e["size_bytes"] for e in entries)
     platform_info = _platform(source)
     layout = _layout(files, interleaved_input)
-    mates = {f.name_mate or f.mate for f in files}
-    # A lone R1 or R2 file has a missing mate; leave paired unknown (None)
-    # rather than falsely reporting single-end.
+    # Derive paired status from layout so single-end Illumina FASTQs with CASAVA
+    # `1:N:0:...` headers (and no R1 filename token) still report single-end,
+    # while explicit lone R1/R2 filenames keep paired unknown (None).
     paired: bool | None = (
         True
-        if interleaved_input or {1, 2} <= mates
+        if layout in ("interleaved pairs", "paired (R1 and R2 files)")
         else False
-        if mates == {None}
+        if layout == "single-end"
         else None
     )
     runs = sorted({e["run"] for e in entries if e["run"]})

@@ -75,6 +75,16 @@
   const singleFix = $derived(needsFix.length === 1 ? needsFix[0] : undefined);
   const storage = $derived(summarizeStorageBreakdown(files));
   const lineageOps = new Set(["lineage/y", "lineage/mt"]);
+  const lineageFilesRevision = $derived(
+    people
+      .flatMap(({ files }) =>
+        files
+          .filter((file) => file.path && ancestrySource(file.path) && supportsLineage(file.path, "y"))
+          .map((file) => `${file.id}:${file.generation ?? ""}:${file.status}:${file.size_gb}`)
+      )
+      .sort()
+      .join("|")
+  );
   const history = useSavedResults(
     () =>
       people.flatMap(({ files }) =>
@@ -84,7 +94,7 @@
             : []
         )
       ),
-    () => historyRevision,
+    () => `${historyRevision}|${lineageFilesRevision}`,
     () => installed,
     lineageOps
   );

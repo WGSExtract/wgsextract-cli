@@ -27,7 +27,7 @@
     children: Snippet;
   } = $props();
   const descriptionId = $props.id();
-  const { remote } = desktopLocation();
+  const { remote, localDesktop } = desktopLocation();
   let failure = $state<"blocked" | "open" | "preview" | undefined>();
   let pending = $state(false);
 
@@ -45,9 +45,12 @@
     }
     const token = desktopToken();
     const isRemote = remote();
+    const isLocalDesktop = localDesktop();
     failure = undefined;
-    // Static docs/repo links in browser preview or remote sessions open synchronously on trusted activation.
-    if (!sampleDerived && (!token || isRemote)) {
+    // Static docs/repo links in browser preview, remote sessions, or remote Tailscale/LAN
+    // browsers (where localDesktop() is false and host xdg-open cannot reach the viewer's
+    // browser) open synchronously in a new browser tab on trusted activation.
+    if (!sampleDerived && (!token || isRemote || !isLocalDesktop)) {
       window.open(target.href, "_blank", "noopener,noreferrer");
       return;
     }
@@ -55,9 +58,10 @@
       failure = "preview";
       return;
     }
+    const openInBrowserTab = isRemote || !isLocalDesktop;
     pending = true;
-    const tab = isRemote ? window.open("about:blank", "_blank") : null;
-    if (isRemote && !tab) {
+    const tab = openInBrowserTab ? window.open("about:blank", "_blank") : null;
+    if (openInBrowserTab && !tab) {
       pending = false;
       failure = "open";
       return;

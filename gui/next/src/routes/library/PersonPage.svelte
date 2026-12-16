@@ -171,9 +171,16 @@
   const sources = $derived(
     files.filter((file) => !file.compressed_copy_id && savedSources.includes(file) && !fileIssue(file))
   );
+  const savedSourceRevision = $derived(
+    person.files
+      .filter((file) => file.path && localPath(file.path))
+      .map((file) => `${file.id}:${file.generation ?? ""}:${file.status}:${file.size_gb}`)
+      .sort()
+      .join("|")
+  );
   const history = useSavedResults(
     () => (remote() ? [] : allSavedSources.flatMap(({ path }) => (path ? [path] : []))),
-    () => historyRevision,
+    () => `${historyRevision}|${savedSourceRevision}`,
     () => installed && !remote(),
     allSavedOps
   );

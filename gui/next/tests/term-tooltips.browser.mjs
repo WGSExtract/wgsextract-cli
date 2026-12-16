@@ -238,5 +238,34 @@ test(
       const overflowY = await tooltip.evaluate((node) => globalThis.getComputedStyle(node).overflowY);
       assert.equal(overflowY, "auto");
     });
+
+    // Flow E: Learn lesson glossary terms (/next/learn/sequencing/sample) show hover glossary tooltips,
+    // and Further reading external links open in a browser tab without "Couldn’t open this page in your browser."
+    await withPage(browser, { viewport: { width: 1280, height: 900 }, colorScheme: "light" }, async (page) => {
+      await page.addInitScript(() => {
+        globalThis.__openedExternalUrls = [];
+        globalThis.open = (href) => {
+          globalThis.__openedExternalUrls.push(String(href));
+          return null;
+        };
+      });
+      await page.goto(`${url}/next/learn/sequencing/sample`);
+      const sampleSection = page.locator("section#sample");
+      await sampleSection.waitFor();
+      const fastqTerm = sampleSection.getByRole("link", { name: "FASTQ", exact: true });
+      await fastqTerm.hover();
+      const fastqTooltip = sampleSection.getByRole("tooltip");
+      await fastqTooltip.waitFor();
+      assert.ok((await fastqTooltip.innerText()).trim().length > 10, "FASTQ hover tooltip shows glossary definition");
+      await page.keyboard.press("Escape");
+      await fastqTooltip.waitFor({ state: "hidden" });
+
+      const wavesButton = page.getByRole("button", { name: "waves of DNA testing", exact: true });
+      await wavesButton.scrollIntoViewIfNeeded();
+      await wavesButton.click();
+      const opened = await page.evaluate(() => globalThis.__openedExternalUrls);
+      assert.deepEqual(opened, ["https://h600.org/wiki/Waves"]);
+      assert.equal(await page.getByText("Couldn’t open this page in your browser.").count(), 0);
+    });
   }
 );

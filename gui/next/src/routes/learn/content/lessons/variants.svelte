@@ -4,51 +4,46 @@
   import ExternalLink from "../../ExternalLink.svelte";
   import ExamplePanel from "../../ExamplePanel.svelte";
   import SectionHeading from "../../SectionHeading.svelte";
+  import TermLink from "../../TermLink.svelte";
 </script>
 
 <section class="v2-section" id="types" tabindex="-1">
   <SectionHeading anchor="types" title={message("next.ui.routes.variants.from-single-letter-swaps-to-large")} />
   <ul>
     <li>
-      {message("next.ui.routes.variants.single-nucleotide-variants")}<a class="v2-term" href="/next/learn/glossary/snv">
+      {message("next.ui.routes.variants.single-nucleotide-variants")}<TermLink term="snv">
         {message("next.ui.routes.variants.snvs")}
-      </a>{message("next.ui.routes.variants.swap-one-dna-deoxyribonucleic-acid-base")}<a
-        class="v2-term"
-        href="/next/learn/glossary/snp"
-      >
+      </TermLink>{message("next.ui.routes.variants.swap-one-dna-deoxyribonucleic-acid-base")}<TermLink term="snp">
         {message("next.ui.routes.variants.snps")}
-      </a>).
+      </TermLink>).
     </li>
     <li>
-      {message("next.ui.routes.variants.insertions-and-deletions")}<a class="v2-term" href="/next/learn/glossary/indel">
+      {message("next.ui.routes.variants.insertions-and-deletions")}<TermLink term="indel">
         {message("next.ui.routes.variants.indels")}
-      </a>{message("next.ui.routes.variants.add-or-remove-short-stretches-under")}
+      </TermLink>{message("next.ui.routes.variants.add-or-remove-short-stretches-under")}
     </li>
     <li>
-      {message("next.ui.routes.variants.structural-variants")}<a class="v2-term" href="/next/learn/glossary/sv">
+      {message("next.ui.routes.variants.structural-variants")}<TermLink term="sv">
         {message("next.ui.routes.variants.svs")}
-      </a>{message("next.ui.routes.variants.rearrange-bases-via-deletions-duplications-inversions")}
+      </TermLink>{message("next.ui.routes.variants.rearrange-bases-via-deletions-duplications-inversions")}
     </li>
     <li>
-      {message("next.ui.routes.variants.copy-number-variants")}<a class="v2-term" href="/next/learn/glossary/cnv">
+      {message("next.ui.routes.variants.copy-number-variants")}<TermLink term="cnv">
         {message("next.ui.routes.variants.cnvs")}
-      </a>{message("next.ui.routes.variants.delete-or-duplicate-whole-segments-altering")}
+      </TermLink>{message("next.ui.routes.variants.delete-or-duplicate-whole-segments-altering")}
     </li>
     <li>
-      {message("next.ui.routes.variants.short-tandem-repeats")}<a class="v2-term" href="/next/learn/glossary/str">
+      {message("next.ui.routes.variants.short-tandem-repeats")}<TermLink term="str">
         {message("next.ui.routes.variants.strs")}
-      </a>{message("next.ui.routes.variants.repeat-motifs-like")} <code>CAG</code>{message(
+      </TermLink>{message("next.ui.routes.variants.repeat-motifs-like")} <code>CAG</code>{message(
         "next.ui.routes.variants.long-expansions-outgrow-short-reads-and"
       )}
     </li>
   </ul>
   <p>
-    {message("next.ui.routes.variants.catalogued-sites-have-a-reference-snp")}<a
-      class="v2-term"
-      href="/next/learn/glossary/rsid"
-    >
+    {message("next.ui.routes.variants.catalogued-sites-have-a-reference-snp")}<TermLink term="rsid">
       {message("next.ui.routes.variants.rsid")}
-    </a>{message("next.ui.routes.variants.such-as")} <code>rs429358</code>
+    </TermLink>{message("next.ui.routes.variants.such-as")} <code>rs429358</code>
     {message("next.ui.routes.variants.from-dbsnp-single-nucleotide-polymorphism-database")}
   </p>
 </section>
@@ -56,7 +51,7 @@
   <SectionHeading anchor="genotype" title={message("next.ui.routes.variants.reading-and-genotypes")} />
   <p>
     {message("next.ui.routes.variants.a")}
-    <a class="v2-term" href="/next/learn/glossary/genotype">{message("next.ui.routes.variants.genotype")}</a>
+    <TermLink term="genotype">{message("next.ui.routes.variants.genotype")}</TermLink>
     {message("next.ui.routes.variants.codes-the-reference-allele-as")} <code>0</code>
     {message("next.ui.routes.variants.and-alternate-alleles-as")} <code>1</code>, <code>2</code>
     {message("next.ui.routes.variants.and-so-on-with-reference-a")}
@@ -68,9 +63,9 @@
     <li><code>./.</code> {message("next.ui.routes.variants.uncalled-due-to-missing-or-weak")}</li>
   </ul>
   <p>
-    <a class="v2-term" href="/next/learn/glossary/zygosity">{message("next.ui.routes.variants.zygosity")}</a>
+    <TermLink term="zygosity">{message("next.ui.routes.variants.zygosity")}</TermLink>
     {message("next.ui.routes.variants.states-whether-two-copies-match-or")}
-    <a class="v2-term" href="/next/learn/glossary/ploidy">{message("next.ui.routes.variants.ploidy")}</a>
+    <TermLink term="ploidy">{message("next.ui.routes.variants.ploidy")}</TermLink>
     {message("next.ui.routes.variants.counts-chromosome-copies-at-that-locus")} <code>1</code>{message(
       "next.ui.routes.variants.not"
     )} <code>1/1</code>).
@@ -154,7 +149,7 @@
     {message("next.ui.routes.variants.if-position-is-absent-from-helen")}<code>0/0</code>{message(
       "next.ui.routes.variants.have-zero-read-coverage-at-that"
     )}
-    <a class="v2-term" href="/next/learn/glossary/gvcf">{message("next.ui.routes.variants.gvcf")}</a>
+    <TermLink term="gvcf">{message("next.ui.routes.variants.gvcf")}</TermLink>
     {message("next.ui.routes.variants.genomic-vcf-nothing-in-her-mb")}
   </p>
   <figure data-diagram="missing-not-reference" class="v2-diagram">
@@ -223,11 +218,11 @@
   </p>
   <p>
     {message("next.ui.routes.variants.reads-from-repetitive-dna-can-misalign")}
-    <a class="v2-term" href="/next/learn/glossary/clinvar">
+    <TermLink term="clinvar">
       {message("next.ui.routes.variants.clinvar")}
-    </a>
+    </TermLink>
     {message("next.ui.routes.variants.clinical-variation-database-entries-because-clinvar")}
-    <a class="v2-term" href="/next/learn/glossary/denovo">{message("next.ui.routes.variants.de-novo")}</a>
+    <TermLink term="denovo">{message("next.ui.routes.variants.de-novo")}</TermLink>
     {message("next.ui.routes.variants.variant-in-reginald-that-neither-gordon")}
   </p>
   <p>
@@ -271,12 +266,12 @@
 <section class="v2-section" id="phasing" tabindex="-1">
   <SectionHeading anchor="phasing" title={message("next.ui.routes.variants.phasing-and-imputation")} />
   <p>
-    <a class="v2-term" href="/next/learn/glossary/phasing">{message("next.ui.routes.variants.phasing")}</a>
+    <TermLink term="phasing">{message("next.ui.routes.variants.phasing")}</TermLink>
     {message("next.ui.routes.variants.links-variants-onto-individual-parental-chromosomes")} <code>0|1</code>
     {message("next.ui.routes.variants.inside-phase-blocks-built-from-long")}
   </p>
   <p>
-    <a class="v2-term" href="/next/learn/glossary/imputation">{message("next.ui.routes.variants.imputation")}</a>
+    <TermLink term="imputation">{message("next.ui.routes.variants.imputation")}</TermLink>
     {message("next.ui.routes.variants.estimates-untyped-common-markers-on-microarrays")}
   </p>
 </section>
@@ -291,15 +286,10 @@
   </p>
   <h2>{message("next.ui.routes.variants.key-terms")}</h2>
   <div class="v2-lesson__terms">
-    <a class="v2-link" href="/next/learn/glossary/genotype">{message("next.ui.routes.variants.genotype-2")}</a><a
-      class="v2-link"
-      href="/next/learn/glossary/ploidy"
-    >
+    <TermLink term="genotype">{message("next.ui.routes.variants.genotype-2")}</TermLink><TermLink term="ploidy">
       {message("next.ui.routes.variants.ploidy-2")}
-    </a><a class="v2-link" href="/next/learn/glossary/gq">GQ</a><a class="v2-link" href="/next/learn/glossary/sv">
-      SV
-    </a><a class="v2-link" href="/next/learn/glossary/imputation">
+    </TermLink><TermLink term="gq">GQ</TermLink><TermLink term="sv">SV</TermLink><TermLink term="imputation">
       {message("next.ui.routes.variants.imputation")}
-    </a>
+    </TermLink>
   </div>
 </aside>

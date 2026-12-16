@@ -3,6 +3,7 @@
   import { message } from "../../../../locale.ts";
   import ExternalLink from "../../ExternalLink.svelte";
   import SectionHeading from "../../SectionHeading.svelte";
+  import TermLink from "../../TermLink.svelte";
 </script>
 
 <section class="v2-section" id="local" tabindex="-1">
@@ -162,14 +163,11 @@
   </p>
   <h2>{message("next.ui.routes.privacy.key-terms")}</h2>
   <div class="v2-lesson__terms">
-    <a class="v2-link" href="/next/learn/glossary/genome">{message("next.ui.routes.privacy.genome")}</a><a
-      class="v2-link"
-      href="/next/learn/glossary/kit"
-    >
+    <TermLink term="genome">{message("next.ui.routes.privacy.genome")}</TermLink><TermLink term="kit">
       {message("next.ui.routes.privacy.dna-test-file")}
-    </a><a class="v2-link" href="/next/learn/glossary/reference">
+    </TermLink><TermLink term="reference">
       {message("next.ui.routes.privacy.reference-genome")}
-    </a>
+    </TermLink>
   </div>
   <h2>{message("next.ui.routes.privacy.further-reading")}</h2>
   <p>

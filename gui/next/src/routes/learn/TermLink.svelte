@@ -20,7 +20,7 @@
   const definitionText = $derived(definition ?? message(glossary[term].short));
   let wrapper: HTMLSpanElement;
   let trigger = $state<HTMLElement>();
-  let tooltip: HTMLSpanElement;
+  let tooltip = $state<HTMLSpanElement>();
   let hovered = $state(false);
   let focused = $state(false);
   let pinned = $state(false);
@@ -29,7 +29,7 @@
   const visible = $derived((pinned || hovered || focused) && !dismissed);
 
   function position() {
-    if (!trigger) return;
+    if (!trigger || !tooltip) return;
     const rect = trigger.getBoundingClientRect();
     const barHeight = __WGSE_DEV_BUILD__
       ? Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--dev-build-bar-height")) || 0
@@ -60,7 +60,7 @@
   }
 
   $effect(() => {
-    if (!visible) return;
+    if (!visible || !tooltip) return;
     position();
     function dismissKey(event: KeyboardEvent) {
       if (event.key === "Escape") {
@@ -137,7 +137,7 @@
     <a
       class="term-link"
       href={learnHref("glossary", term)}
-      aria-describedby={tooltipId}
+      aria-describedby={visible ? tooltipId : undefined}
       bind:this={trigger}
       onfocus={() => {
         focused = true;
@@ -150,9 +150,9 @@
     >
       {#if children}{@render children()}{:else}{message(glossary[term].term)}{/if}
     </a>
-  {/if}<span class="definition" role="tooltip" id={tooltipId} bind:this={tooltip} hidden={!visible}>
-    {definitionText}
-  </span>
+  {/if}{#if visible}<span class="definition" role="tooltip" id={tooltipId} bind:this={tooltip}>
+      {definitionText}
+    </span>{/if}
 </span>
 
 <style>
@@ -160,8 +160,10 @@
     display: inline;
   }
   .term-link {
+    color: var(--c-primary);
     text-decoration: underline dotted;
     text-underline-offset: 0.18em;
+    cursor: help;
   }
   button.term-link {
     display: inline;
