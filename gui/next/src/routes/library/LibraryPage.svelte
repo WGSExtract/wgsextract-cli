@@ -21,6 +21,7 @@
   import StorageBreakdown from "./StorageBreakdown.svelte";
   import { fileIssue } from "./model.ts";
   import { repairKey, type QuickFix } from "./repair-plan.ts";
+  import { summarizeStorageBreakdown } from "./storage-breakdown.ts";
 
   let {
     people,
@@ -71,6 +72,7 @@
   } = $props();
   const needsFix = $derived(files.filter(fileIssue));
   const singleFix = $derived(needsFix.length === 1 ? needsFix[0] : undefined);
+  const storage = $derived(summarizeStorageBreakdown(files));
   const lineageOps = new Set(["lineage/y", "lineage/mt"]);
   const history = useSavedResults(
     () =>
@@ -243,10 +245,10 @@
     {disconnected}
   />
 {/if}
-{#if disks.length || files.length}
+{#if disks.length || storage.totalBytes > 0}
   <ul class="disk-note library-storage" aria-label={text.diskSpace}>
-    {#if files.length}<li>
-        {bytes(files.reduce((sum, file) => sum + file.size_gb, 0) * 1e9)}
+    {#if storage.totalBytes > 0}<li>
+        {bytes(storage.totalBytes)}
         {message("next.ui.routes.libraryPage.of-genome-files")}
       </li>{/if}
     {#each disks as disk (disk.id)}

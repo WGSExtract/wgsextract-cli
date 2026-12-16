@@ -123,6 +123,56 @@ test("#2741: summarizeStorageBreakdown deduplicates ids, skips being_made, track
   assert.deepEqual(breakdown.categories, [{ id: "alignment", count: 1, bytes: 10_000_000_000, share: 1 }]);
 });
 
+test("#2741: summarizeStorageBreakdown resolves duplicate IDs deterministically regardless of input order", () => {
+  const beingMade = makeFile({ id: "same-id", tag: "CRAM", size_gb: 25, status: "being_made" });
+  const ready = makeFile({ id: "same-id", tag: "CRAM", size_gb: 10, status: "ready" });
+  const readyLarger = makeFile({ id: "same-id", tag: "CRAM", size_gb: 14, status: "ready" });
+  const zeroLocal = makeFile({ id: "same-id", tag: "CRAM", size_gb: 0, status: "ready" });
+  const onlineKnown = makeFile({ id: "same-id", tag: "CRAM", size_gb: 30, status: "online_only" });
+  const onlineUnknown = makeFile({ id: "same-id", tag: "CRAM", size_gb: 0, status: "online_only" });
+
+  // [being_made, ready] and [ready, being_made] both yield the ready row
+  const expectedReady = {
+    categories: [{ id: "alignment", count: 1, bytes: 10_000_000_000, share: 1 }],
+    totalCount: 1,
+    totalBytes: 10_000_000_000,
+    onlineOnlyCount: 0,
+    onlineOnlyBytes: 0,
+  };
+  assert.deepEqual(summarizeStorageBreakdown([beingMade, ready]), expectedReady);
+  assert.deepEqual(summarizeStorageBreakdown([ready, beingMade]), expectedReady);
+
+  // [zero-byte, measured] and [measured, zero-byte] both yield the measured row
+  assert.deepEqual(summarizeStorageBreakdown([zeroLocal, ready]), expectedReady);
+  assert.deepEqual(summarizeStorageBreakdown([ready, zeroLocal]), expectedReady);
+
+  // [online_only, measured] and [measured, online_only] both prefer measured local over online-only
+  assert.deepEqual(summarizeStorageBreakdown([onlineKnown, ready]), expectedReady);
+  assert.deepEqual(summarizeStorageBreakdown([ready, onlineKnown]), expectedReady);
+
+  // Two measured local entries sharing an ID prefer the larger measured size regardless of order
+  const expectedLarger = {
+    categories: [{ id: "alignment", count: 1, bytes: 14_000_000_000, share: 1 }],
+    totalCount: 1,
+    totalBytes: 14_000_000_000,
+    onlineOnlyCount: 0,
+    onlineOnlyBytes: 0,
+  };
+  assert.deepEqual(summarizeStorageBreakdown([ready, readyLarger]), expectedLarger);
+  assert.deepEqual(summarizeStorageBreakdown([readyLarger, ready]), expectedLarger);
+
+  // Online-only wins over zero-byte local, and larger online-only size wins regardless of order
+  const expectedOnline = {
+    categories: [],
+    totalCount: 0,
+    totalBytes: 0,
+    onlineOnlyCount: 1,
+    onlineOnlyBytes: 30_000_000_000,
+  };
+  assert.deepEqual(summarizeStorageBreakdown([zeroLocal, onlineUnknown, onlineKnown]), expectedOnline);
+  assert.deepEqual(summarizeStorageBreakdown([onlineKnown, onlineUnknown, zeroLocal]), expectedOnline);
+});
+
 test("#2741: summarizeStorageBreakdown returns empty breakdown for empty or zero-byte inputs", () => {
   assert.deepEqual(summarizeStorageBreakdown([]), {
     categories: [],

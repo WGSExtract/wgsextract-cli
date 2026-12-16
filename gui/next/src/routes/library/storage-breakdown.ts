@@ -35,6 +35,13 @@ export interface StorageBreakdown {
   onlineOnlyBytes: number;
 }
 
+interface StorageCandidate {
+  category: StorageCategoryId;
+  onlineOnly: boolean;
+  size: number;
+  tier: 1 | 2 | 3;
+}
+
 const categoryRank = new Map<StorageCategoryId, number>(STORAGE_CATEGORY_ORDER.map((id, index) => [id, index]));
 
 export function classifyStorageCategory(file: Pick<StorageFileInput, "tag" | "kind">): StorageCategoryId {
@@ -58,36 +65,65 @@ function fileBytes(file: Pick<StorageFileInput, "size_bytes" | "size_gb">): numb
   return 0;
 }
 
+function toCandidate(file: StorageFileInput): StorageCandidate | undefined {
+  if (file.status === "being_made") return undefined;
+  const size = fileBytes(file);
+  const onlineOnly = file.status === "online_only";
+  const tier: 1 | 2 | 3 = !onlineOnly && size > 0 ? 3 : onlineOnly ? 2 : 1;
+  return {
+    category: classifyStorageCategory(file),
+    onlineOnly,
+    size,
+    tier,
+  };
+}
+
+function isBetterCandidate(next: StorageCandidate, current: StorageCandidate): boolean {
+  if (next.tier !== current.tier) return next.tier > current.tier;
+  if (next.size !== current.size) return next.size > current.size;
+  return (
+    (categoryRank.get(next.category) ?? STORAGE_CATEGORY_ORDER.length) <
+    (categoryRank.get(current.category) ?? STORAGE_CATEGORY_ORDER.length)
+  );
+}
+
 export function summarizeStorageBreakdown(files: readonly StorageFileInput[]): StorageBreakdown {
-  const seen = new Set<string>();
+  const byId = new Map<string, StorageCandidate>();
+  const anonymous: StorageCandidate[] = [];
+
+  for (const file of files) {
+    const candidate = toCandidate(file);
+    if (!candidate) continue;
+    if (!file.id) {
+      anonymous.push(candidate);
+      continue;
+    }
+    const existing = byId.get(file.id);
+    if (!existing || isBetterCandidate(candidate, existing)) {
+      byId.set(file.id, candidate);
+    }
+  }
+
   const totals = new Map<StorageCategoryId, { count: number; bytes: number }>();
   let totalCount = 0;
   let totalBytes = 0;
   let onlineOnlyCount = 0;
   let onlineOnlyBytes = 0;
 
-  for (const file of files) {
-    if (file.id) {
-      if (seen.has(file.id)) continue;
-      seen.add(file.id);
-    }
-    if (file.status === "being_made") continue;
-
-    const size = fileBytes(file);
-    if (file.status === "online_only") {
+  for (const candidate of [...byId.values(), ...anonymous]) {
+    if (candidate.onlineOnly) {
       onlineOnlyCount += 1;
-      onlineOnlyBytes += size;
+      onlineOnlyBytes += candidate.size;
       continue;
     }
-    if (size <= 0) continue;
+    if (candidate.size <= 0) continue;
 
-    const category = classifyStorageCategory(file);
-    const entry = totals.get(category) ?? { count: 0, bytes: 0 };
+    const entry = totals.get(candidate.category) ?? { count: 0, bytes: 0 };
     entry.count += 1;
-    entry.bytes += size;
-    totals.set(category, entry);
+    entry.bytes += candidate.size;
+    totals.set(candidate.category, entry);
     totalCount += 1;
-    totalBytes += size;
+    totalBytes += candidate.size;
   }
 
   const categories: StorageCategory[] = [...totals.entries()]

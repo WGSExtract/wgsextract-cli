@@ -156,6 +156,13 @@ test(
           assert.match(libraryText ?? "", /Total 121 GB/);
           assert.match(libraryText ?? "", /1 online-only/);
 
+          // Bottom Disk space summary matches the breakdown total (excludes being_made/online_only)
+          const diskSummary = page.getByRole("list", { name: "Disk space" });
+          await diskSummary.waitFor();
+          const diskText = await diskSummary.textContent();
+          assert.match(diskText ?? "", /121 GB\s+of genome files/);
+          assert.doesNotMatch(diskText ?? "", /136 GB\s+of genome files/);
+
           // Segments use solid fills (never gradients)
           const segmentStyles = await libraryBreakdown.locator(".storage-segment").evaluateAll((elements) =>
             elements.map((el) => {
