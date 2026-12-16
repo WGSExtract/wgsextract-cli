@@ -489,8 +489,6 @@
   function markRefreshFailed() {
     refreshing = false;
     refreshError = true;
-    feedback = "";
-    undo = undefined;
   }
 
   async function revalidateLibrary(requestId: number, retryStopped: boolean) {

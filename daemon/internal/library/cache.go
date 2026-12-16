@@ -95,26 +95,16 @@ type scanCache struct {
 	lastLocations            map[string]string
 	lastStamps               map[string]FileStamp
 	lastExternalDeps         []externalDepCheck
-	lastRoots                []string
-	lastBrowseRoots          []string
-	lastRefRoots             []string
-	lastMyGenomesRoot        string
-	lastRegistryPath         string
-	lastRegistryStatus       RegistryReadStatus
-	lastRegistryStamp        *FileStamp
-	lastVerdictsStamp        *FileStamp
+	lastScope                snapshotScopeFingerprint
 	lastJobEpoch             uint64
 	lastHasCoverage          bool
 	warmSnapshot             *Library
-	warmRoots                []string
-	warmBrowseRoots          []string
-	warmRefRoots             []string
-	warmMyGenomesRoot        string
-	warmRegistryPath         string
+	warmScope                snapshotScopeFingerprint
 	warmHasDesktopSelections bool
 	invalidationGen          uint64
 	lastBuiltGen             uint64
 	dirty                    bool
+	dirtySeq                 uint64
 	onDirty                  func()
 	stats                    CacheStats
 }
@@ -142,10 +132,15 @@ func (c *scanCache) notifyDirty(cb func()) {
 	}
 }
 
+func (c *scanCache) markDirtyLocked() func() {
+	c.dirty = true
+	c.dirtySeq++
+	return c.onDirty
+}
+
 func (c *scanCache) markDirty() {
 	c.mu.Lock()
-	c.dirty = true
-	cb := c.onDirty
+	cb := c.markDirtyLocked()
 	c.mu.Unlock()
 	c.notifyDirty(cb)
 }
@@ -164,15 +159,9 @@ func (c *scanCache) invalidate() uint64 {
 	c.lastDesktopSnapshot = nil
 	c.lastLocations = nil
 	c.lastStamps = nil
-	c.lastRoots = nil
-	c.lastBrowseRoots = nil
-	c.lastRefRoots = nil
+	c.lastScope = snapshotScopeFingerprint{}
 	c.warmSnapshot = nil
-	c.warmRoots = nil
-	c.warmBrowseRoots = nil
-	c.warmRefRoots = nil
-	c.warmMyGenomesRoot = ""
-	c.warmRegistryPath = ""
+	c.warmScope = snapshotScopeFingerprint{}
 	c.warmHasDesktopSelections = false
 	// Drop directory listings so the next scan re-lists directories, while retaining
 	// per-(path, FileStamp) content caches so unchanged files never re-read headers/content.
@@ -180,8 +169,7 @@ func (c *scanCache) invalidate() uint64 {
 	gen := c.invalidationGen
 	var cb func()
 	if hadSnap {
-		c.dirty = true
-		cb = c.onDirty
+		cb = c.markDirtyLocked()
 	}
 	c.mu.Unlock()
 	c.notifyDirty(cb)
@@ -205,8 +193,7 @@ func (c *scanCache) putHeader(path string, stamp FileStamp, info inspectedFile) 
 		clear(c.headers)
 	}
 	c.headers[headerCacheKey{Path: path, Stamp: stamp}] = info
-	c.dirty = true
-	cb := c.onDirty
+	cb := c.markDirtyLocked()
 	c.mu.Unlock()
 	c.notifyDirty(cb)
 }
@@ -228,8 +215,7 @@ func (c *scanCache) putFingerprint(path string, stamp FileStamp, fp string) {
 		clear(c.fingerprints)
 	}
 	c.fingerprints[headerCacheKey{Path: path, Stamp: stamp}] = fp
-	c.dirty = true
-	cb := c.onDirty
+	cb := c.markDirtyLocked()
 	c.mu.Unlock()
 	c.notifyDirty(cb)
 }
@@ -247,8 +233,7 @@ func (c *scanCache) putBrowseFP(path string, stamp FileStamp, fp string) {
 		clear(c.browseFPs)
 	}
 	c.browseFPs[headerCacheKey{Path: path, Stamp: stamp}] = fp
-	c.dirty = true
-	cb := c.onDirty
+	cb := c.markDirtyLocked()
 	c.mu.Unlock()
 	c.notifyDirty(cb)
 }
@@ -266,8 +251,7 @@ func (c *scanCache) putVCFCopy(key vcfCopyCacheKey, same bool) {
 		clear(c.vcfCopies)
 	}
 	c.vcfCopies[key] = same
-	c.dirty = true
-	cb := c.onDirty
+	cb := c.markDirtyLocked()
 	c.mu.Unlock()
 	c.notifyDirty(cb)
 }
@@ -285,8 +269,7 @@ func (c *scanCache) putVCFOrder(path string, stamp FileStamp, problem string) {
 		clear(c.vcfOrders)
 	}
 	c.vcfOrders[headerCacheKey{Path: path, Stamp: stamp}] = problem
-	c.dirty = true
-	cb := c.onDirty
+	cb := c.markDirtyLocked()
 	c.mu.Unlock()
 	c.notifyDirty(cb)
 }

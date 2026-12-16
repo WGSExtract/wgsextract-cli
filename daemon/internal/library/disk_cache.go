@@ -18,6 +18,7 @@ const (
 	// local state directory (never inside library or NAS folders).
 	DiskCacheFilename      = "library-scan-cache.v1.json"
 	diskCacheSchemaVersion = 1
+	warmScopeVersion       = 1
 	maxDiskCacheBytes      = 16 << 20 // 16 MiB fail-open ceiling
 	diskCacheFlushDebounce = 500 * time.Millisecond
 )
@@ -48,15 +49,64 @@ type diskVCFCopyEntry struct {
 	Same        bool      `json:"same"`
 }
 
+// snapshotScopeFingerprint captures every configuration, scanner-limit, and registry/verdict
+// input that affects a Library snapshot. Any warm record lacking a valid ScopeVersion or
+// differing on any field is rejected as a warm cache miss.
+type snapshotScopeFingerprint struct {
+	ScopeVersion     int                `json:"scope_version"`
+	Roots            []string           `json:"roots"`
+	BrowseRoots      []string           `json:"browse_roots"`
+	ReferenceRoots   []string           `json:"reference_roots,omitempty"`
+	MyGenomesRoot    string             `json:"mygenomes_root,omitempty"`
+	RegistryPath     string             `json:"registry_path,omitempty"`
+	RegistryStatus   RegistryReadStatus `json:"registry_status"`
+	RegistryStamp    *FileStamp         `json:"registry_stamp,omitempty"`
+	RegistryRevision string             `json:"registry_revision,omitempty"`
+	VerdictsStamp    *FileStamp         `json:"verdicts_stamp,omitempty"`
+	MaxDepth         int                `json:"max_depth"`
+	MaxEntries       int                `json:"max_entries"`
+	MaxFiles         int                `json:"max_files"`
+}
+
+func (f snapshotScopeFingerprint) clone() snapshotScopeFingerprint {
+	cp := f
+	cp.Roots = append([]string(nil), f.Roots...)
+	cp.BrowseRoots = append([]string(nil), f.BrowseRoots...)
+	cp.ReferenceRoots = append([]string(nil), f.ReferenceRoots...)
+	if f.RegistryStamp != nil {
+		st := *f.RegistryStamp
+		cp.RegistryStamp = &st
+	}
+	if f.VerdictsStamp != nil {
+		st := *f.VerdictsStamp
+		cp.VerdictsStamp = &st
+	}
+	return cp
+}
+
+func sameSnapshotScope(a, b snapshotScopeFingerprint) bool {
+	if a.ScopeVersion != warmScopeVersion || b.ScopeVersion != warmScopeVersion {
+		return false
+	}
+	return sameStringSlice(a.Roots, b.Roots) &&
+		sameStringSlice(a.BrowseRoots, b.BrowseRoots) &&
+		sameStringSlice(a.ReferenceRoots, b.ReferenceRoots) &&
+		a.MyGenomesRoot == b.MyGenomesRoot &&
+		a.RegistryPath == b.RegistryPath &&
+		a.RegistryStatus == b.RegistryStatus &&
+		sameOptionalStamp(a.RegistryStamp, b.RegistryStamp) &&
+		a.RegistryRevision == b.RegistryRevision &&
+		sameOptionalStamp(a.VerdictsStamp, b.VerdictsStamp) &&
+		a.MaxDepth == b.MaxDepth &&
+		a.MaxEntries == b.MaxEntries &&
+		a.MaxFiles == b.MaxFiles
+}
+
 type diskSnapshot struct {
-	Library               *Library `json:"library"`
-	Roots                 []string `json:"roots"`
-	BrowseRoots           []string `json:"browse_roots"`
-	ReferenceRoots        []string `json:"reference_roots,omitempty"`
-	MyGenomesRoot         string   `json:"mygenomes_root,omitempty"`
-	RegistryPath          string   `json:"registry_path,omitempty"`
-	HasDesktopSelections  bool     `json:"has_desktop_selections,omitempty"`
-	WithheldRemoteFileIDs []string `json:"withheld_remote_file_ids,omitempty"`
+	Library               *Library                 `json:"library"`
+	Scope                 snapshotScopeFingerprint `json:"scope"`
+	HasDesktopSelections  bool                     `json:"has_desktop_selections,omitempty"`
+	WithheldRemoteFileIDs []string                 `json:"withheld_remote_file_ids,omitempty"`
 }
 
 type diskScanCachePayload struct {
@@ -69,7 +119,7 @@ type diskScanCachePayload struct {
 	LastSnapshot *diskSnapshot       `json:"last_snapshot,omitempty"`
 }
 
-func (s *Service) cacheDirConfig() (string, bool) {
+func (s *Service) cacheDirConfig() (string, []string, bool) {
 	s.cfgMu.RLock()
 	cacheDir := strings.TrimSpace(s.opts.CacheDir)
 	roots := append([]string(nil), s.opts.AllowedRoots...)
@@ -78,27 +128,92 @@ func (s *Service) cacheDirConfig() (string, bool) {
 	mgRoot := s.opts.MyGenomesRoot
 	s.cfgMu.RUnlock()
 	if cacheDir == "" {
-		return "", false
+		return "", nil, false
 	}
-	probePath := filepath.Join(cacheDir, DiskCacheFilename)
 	normRoots := normalizeConfiguredRoots(roots)
 	normMG := normalizeConfiguredPath(mgRoot)
-	if stateDirInRoots(probePath, effectiveScanRoots(normRoots, normMG)) {
-		return "", false
+	scanRoots := effectiveScanRoots(normRoots, normMG)
+	normBrowse := normalizeConfiguredRoots(browseRoots)
+	normRef := normalizeConfiguredRoots(refRoots)
+
+	protected := make([]string, 0, len(scanRoots)+len(normBrowse)+len(normRef))
+	protected = append(protected, scanRoots...)
+	protected = append(protected, normBrowse...)
+	protected = append(protected, normRef...)
+
+	probePath := filepath.Join(cacheDir, DiskCacheFilename)
+	if stateDirInRoots(probePath, protected) {
+		return "", nil, false
 	}
-	if len(browseRoots) > 0 && stateDirInRoots(probePath, normalizeConfiguredRoots(browseRoots)) {
-		return "", false
+	return cacheDir, protected, true
+}
+
+func protectedRootInfos(protectedRoots []string) []os.FileInfo {
+	if len(protectedRoots) == 0 {
+		return nil
 	}
-	if len(refRoots) > 0 && stateDirInRoots(probePath, normalizeConfiguredRoots(refRoots)) {
-		return "", false
+	infos := make([]os.FileInfo, 0, len(protectedRoots))
+	for _, r := range protectedRoots {
+		if r == "" {
+			continue
+		}
+		if fi, err := os.Stat(r); err == nil {
+			infos = append(infos, fi)
+		}
+		if resolved, err := filepath.EvalSymlinks(r); err == nil && resolved != r {
+			if fi, serr := os.Stat(resolved); serr == nil {
+				infos = append(infos, fi)
+			}
+		}
 	}
-	return cacheDir, true
+	return infos
+}
+
+func handleMatchesAnyRoot(dirFD *os.File, rootInfos []os.FileInfo) bool {
+	if len(rootInfos) == 0 {
+		return false
+	}
+	fi, err := dirFD.Stat()
+	if err != nil {
+		// Fail closed if handle identity cannot be verified.
+		return true
+	}
+	for _, rfi := range rootInfos {
+		if os.SameFile(fi, rfi) {
+			return true
+		}
+	}
+	return false
+}
+
+// mapDarwinSystemRootAlias rewrites ONLY Apple SIP root-level system symlinks
+// (/var -> private/var, /tmp -> private/tmp) when verified on darwin via os.Readlink
+// so macOS system temp dirs work while every user/non-SIP symlink anywhere in the path
+// is strictly refused by OpenChildDirNoFollow.
+func mapDarwinSystemRootAlias(cleanDir string) string {
+	if runtime.GOOS != "darwin" {
+		return cleanDir
+	}
+	for _, pair := range [][2]string{
+		{"/var", "private/var"},
+		{"/tmp", "private/tmp"},
+	} {
+		prefix, wantTarget := pair[0], pair[1]
+		if cleanDir != prefix && !strings.HasPrefix(cleanDir, prefix+"/") {
+			continue
+		}
+		if target, err := os.Readlink(prefix); err == nil && (target == wantTarget || target == "/"+wantTarget) {
+			return "/private" + cleanDir
+		}
+	}
+	return cleanDir
 }
 
 // openSafeCacheDir opens (and when create is true, creates) cacheDir strictly component-by-component
 // from the OS volume root using confined no-follow directory handles, refusing every symlink ancestor
-// or symlink leaf without ever calling os.MkdirAll or filepath.EvalSymlinks.
-func openSafeCacheDir(cacheDir string, create bool) (*os.File, error) {
+// or symlink leaf and verifying os.SameFile identity against all protected roots at EVERY directory
+// step BEFORE any MkdirChildNoFollow and on the final opened directory handle.
+func openSafeCacheDir(cacheDir string, protectedRoots []string, create bool) (*os.File, error) {
 	trimmed := strings.TrimSpace(cacheDir)
 	if trimmed == "" || strings.ContainsRune(trimmed, 0) {
 		return nil, os.ErrNotExist
@@ -107,16 +222,7 @@ func openSafeCacheDir(cacheDir string, create bool) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	cleanDir := filepath.Clean(absDir)
-	if runtime.GOOS == "darwin" {
-		// Map only Apple SIP root symlinks (/var, /tmp -> /private/...) so macOS temp dirs work
-		// while still refusing every non-SIP symlink ancestor via OpenChildDirNoFollow.
-		if cleanDir == "/var" || strings.HasPrefix(cleanDir, "/var/") {
-			cleanDir = "/private" + cleanDir
-		} else if cleanDir == "/tmp" || strings.HasPrefix(cleanDir, "/tmp/") {
-			cleanDir = "/private" + cleanDir
-		}
-	}
+	cleanDir := mapDarwinSystemRootAlias(filepath.Clean(absDir))
 
 	vol := filepath.VolumeName(cleanDir)
 	volRoot := vol + string(filepath.Separator)
@@ -125,16 +231,28 @@ func openSafeCacheDir(cacheDir string, create bool) (*os.File, error) {
 		return nil, confined.ErrOutsideRoot
 	}
 
+	rootInfos := protectedRootInfos(protectedRoots)
+
 	cur, err := confined.OpenDirNoFollow(volRoot)
 	if err != nil {
 		return nil, err
 	}
+	if handleMatchesAnyRoot(cur, rootInfos) {
+		_ = cur.Close()
+		return nil, confined.ErrOutsideRoot
+	}
+
 	if rest != "" {
 		for _, seg := range strings.Split(filepath.ToSlash(rest), "/") {
 			if seg == "" {
 				continue
 			}
 			if seg == "." || seg == ".." || strings.ContainsRune(seg, 0) {
+				_ = cur.Close()
+				return nil, confined.ErrOutsideRoot
+			}
+			// Re-verify parent handle is not a protected root before opening or creating any child.
+			if handleMatchesAnyRoot(cur, rootInfos) {
 				_ = cur.Close()
 				return nil, confined.ErrOutsideRoot
 			}
@@ -151,6 +269,10 @@ func openSafeCacheDir(cacheDir string, create bool) (*os.File, error) {
 				return nil, oerr
 			}
 			cur = next
+			if handleMatchesAnyRoot(cur, rootInfos) {
+				_ = cur.Close()
+				return nil, confined.ErrOutsideRoot
+			}
 		}
 	}
 
@@ -168,11 +290,15 @@ func openSafeCacheDir(cacheDir string, create bool) (*os.File, error) {
 		}
 		return nil, os.ErrInvalid
 	}
+	if handleMatchesAnyRoot(cur, rootInfos) {
+		_ = cur.Close()
+		return nil, confined.ErrOutsideRoot
+	}
 	return cur, nil
 }
 
-func loadDiskCache(cacheDir string) *diskScanCachePayload {
-	dirFD, err := openSafeCacheDir(cacheDir, false)
+func loadDiskCache(cacheDir string, protectedRoots []string) *diskScanCachePayload {
+	dirFD, err := openSafeCacheDir(cacheDir, protectedRoots, false)
 	if err != nil {
 		return nil
 	}
@@ -315,24 +441,21 @@ func (s *Service) applyDiskCachePayload(payload *diskScanCachePayload) {
 			CopyStamp:   e.CopyStamp,
 		}] = e.Same
 	}
-	if payload.LastSnapshot != nil && payload.LastSnapshot.Library != nil {
+	// Reject warm snapshots lacking a valid versioned scope fingerprint.
+	if payload.LastSnapshot != nil && payload.LastSnapshot.Library != nil && payload.LastSnapshot.Scope.ScopeVersion == warmScopeVersion {
 		snap := payload.LastSnapshot.Library.Clone()
 		restoreInternalFileFlags(snap, payload.LastSnapshot.WithheldRemoteFileIDs)
 		s.cache.warmSnapshot = snap
-		s.cache.warmRoots = append([]string(nil), payload.LastSnapshot.Roots...)
-		s.cache.warmBrowseRoots = append([]string(nil), payload.LastSnapshot.BrowseRoots...)
-		s.cache.warmRefRoots = append([]string(nil), payload.LastSnapshot.ReferenceRoots...)
-		s.cache.warmMyGenomesRoot = payload.LastSnapshot.MyGenomesRoot
-		s.cache.warmRegistryPath = payload.LastSnapshot.RegistryPath
+		s.cache.warmScope = payload.LastSnapshot.Scope.clone()
 		s.cache.warmHasDesktopSelections = payload.LastSnapshot.HasDesktopSelections
 	}
 }
 
-func (s *Service) buildDiskCachePayload() *diskScanCachePayload {
+func (s *Service) buildDiskCachePayload() (*diskScanCachePayload, uint64) {
 	s.cache.mu.Lock()
 	defer s.cache.mu.Unlock()
 
-	s.cache.dirty = false
+	seq := s.cache.dirtySeq
 
 	payload := &diskScanCachePayload{
 		Version: diskCacheSchemaVersion,
@@ -427,45 +550,33 @@ func (s *Service) buildDiskCachePayload() *diskScanCachePayload {
 	}
 
 	switch {
-	case s.cache.lastDesktopSnapshot != nil:
+	case s.cache.lastDesktopSnapshot != nil && s.cache.lastScope.ScopeVersion == warmScopeVersion:
 		snap := s.cache.lastDesktopSnapshot.Clone()
 		payload.LastSnapshot = &diskSnapshot{
 			Library:               snap,
-			Roots:                 append([]string(nil), s.cache.lastRoots...),
-			BrowseRoots:           append([]string(nil), s.cache.lastBrowseRoots...),
-			ReferenceRoots:        append([]string(nil), s.cache.lastRefRoots...),
-			MyGenomesRoot:         s.cache.lastMyGenomesRoot,
-			RegistryPath:          s.cache.lastRegistryPath,
+			Scope:                 s.cache.lastScope.clone(),
 			HasDesktopSelections:  true,
 			WithheldRemoteFileIDs: collectWithheldRemoteIDs(snap),
 		}
-	case s.cache.lastSnapshot != nil:
+	case s.cache.lastSnapshot != nil && s.cache.lastScope.ScopeVersion == warmScopeVersion:
 		snap := s.cache.lastSnapshot.Clone()
 		payload.LastSnapshot = &diskSnapshot{
 			Library:               snap,
-			Roots:                 append([]string(nil), s.cache.lastRoots...),
-			BrowseRoots:           append([]string(nil), s.cache.lastBrowseRoots...),
-			ReferenceRoots:        append([]string(nil), s.cache.lastRefRoots...),
-			MyGenomesRoot:         s.cache.lastMyGenomesRoot,
-			RegistryPath:          s.cache.lastRegistryPath,
+			Scope:                 s.cache.lastScope.clone(),
 			HasDesktopSelections:  false,
 			WithheldRemoteFileIDs: collectWithheldRemoteIDs(snap),
 		}
-	case s.cache.warmSnapshot != nil:
+	case s.cache.warmSnapshot != nil && s.cache.warmScope.ScopeVersion == warmScopeVersion:
 		snap := s.cache.warmSnapshot.Clone()
 		payload.LastSnapshot = &diskSnapshot{
 			Library:               snap,
-			Roots:                 append([]string(nil), s.cache.warmRoots...),
-			BrowseRoots:           append([]string(nil), s.cache.warmBrowseRoots...),
-			ReferenceRoots:        append([]string(nil), s.cache.warmRefRoots...),
-			MyGenomesRoot:         s.cache.warmMyGenomesRoot,
-			RegistryPath:          s.cache.warmRegistryPath,
+			Scope:                 s.cache.warmScope.clone(),
 			HasDesktopSelections:  s.cache.warmHasDesktopSelections,
 			WithheldRemoteFileIDs: collectWithheldRemoteIDs(snap),
 		}
 	}
 
-	return payload
+	return payload, seq
 }
 
 func marshalBoundedDiskCache(payload *diskScanCachePayload) ([]byte, bool) {
@@ -538,9 +649,10 @@ func (s *Service) flushDiskCacheSync() error {
 }
 
 // flushDiskCacheLocked writes the scan cache while s.diskWriteMu is held, serializing
-// admission, containment re-verification, and atomic rename against root/option changes.
+// admission, per-step protected-root identity checks, and atomic rename against root/option
+// changes. dirty is cleared ONLY AFTER atomic rename succeeds.
 func (s *Service) flushDiskCacheLocked(forceIfExists bool) error {
-	cacheDir, ok := s.cacheDirConfig()
+	cacheDir, protected, ok := s.cacheDirConfig()
 	if !ok {
 		s.cache.mu.Lock()
 		s.cache.dirty = false
@@ -552,7 +664,7 @@ func (s *Service) flushDiskCacheLocked(forceIfExists bool) error {
 		return nil
 	}
 
-	dirFD, err := openSafeCacheDir(cacheDir, dirty)
+	dirFD, err := openSafeCacheDir(cacheDir, protected, dirty)
 	if err != nil {
 		if !dirty && errors.Is(err, os.ErrNotExist) {
 			return nil
@@ -577,29 +689,76 @@ func (s *Service) flushDiskCacheLocked(forceIfExists bool) error {
 		return serr
 	}
 
-	// Re-verify containment before building and writing the payload.
-	if _, stillOK := s.cacheDirConfig(); !stillOK {
+	// Re-verify protected-root identity on the opened handle before writing.
+	_, latestProtected, stillOK := s.cacheDirConfig()
+	if !stillOK || handleMatchesAnyRoot(dirFD, protectedRootInfos(latestProtected)) {
 		s.cache.mu.Lock()
 		s.cache.dirty = false
 		s.cache.mu.Unlock()
 		return nil
 	}
 
-	payload := s.buildDiskCachePayload()
+	payload, seq := s.buildDiskCachePayload()
 	data, fits := marshalBoundedDiskCache(payload)
 	if !fits {
 		return nil
 	}
 
-	return confined.WriteFileAtomicInDir(dirFD, DiskCacheFilename, data, 0o600)
+	if err := confined.WriteFileAtomicInDir(dirFD, DiskCacheFilename, data, 0o600); err != nil {
+		// Keep dirty=true so a subsequent flush retries once the I/O issue resolves.
+		return err
+	}
+
+	s.cache.mu.Lock()
+	if s.cache.dirtySeq == seq {
+		s.cache.dirty = false
+	}
+	s.cache.mu.Unlock()
+	return nil
+}
+
+// unlinkStaleDiskCacheLocked removes an existing non-symlink cache file inside the verified
+// cache directory when atomic rewrite fails during invalidation so a stale last_snapshot
+// cannot be silently served after restart.
+func (s *Service) unlinkStaleDiskCacheLocked() error {
+	cacheDir, protected, ok := s.cacheDirConfig()
+	if !ok {
+		return nil
+	}
+	dirFD, err := openSafeCacheDir(cacheDir, protected, false)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	defer dirFD.Close()
+	if meta, serr := confined.StatChildNoFollow(dirFD, DiskCacheFilename); serr == nil {
+		if meta.IsSymlink || !meta.IsRegular {
+			return confined.ErrSymlink
+		}
+		return confined.UnlinkChildNoFollow(dirFD, DiskCacheFilename)
+	} else if errors.Is(serr, os.ErrNotExist) {
+		return nil
+	} else {
+		return serr
+	}
 }
 
 // invalidateCacheDurable clears in-memory snapshots/directories and synchronously drops any
 // persisted last_snapshot on disk under diskWriteMu so an immediate process exit after a
-// mutation or root change can never serve a pre-mutation snapshot on restart.
-func (s *Service) invalidateCacheDurable() {
+// mutation or root change can never serve a pre-mutation snapshot on restart. If atomic
+// rewrite fails, it falls back to unlinking the stale cache file and keeps dirty=true.
+func (s *Service) invalidateCacheDurable() error {
 	s.diskWriteMu.Lock()
 	defer s.diskWriteMu.Unlock()
 	s.cache.invalidate()
-	_ = s.flushDiskCacheLocked(true)
+	if err := s.flushDiskCacheLocked(true); err != nil {
+		_ = s.unlinkStaleDiskCacheLocked()
+		s.cache.mu.Lock()
+		s.cache.markDirtyLocked()
+		s.cache.mu.Unlock()
+		return err
+	}
+	return nil
 }

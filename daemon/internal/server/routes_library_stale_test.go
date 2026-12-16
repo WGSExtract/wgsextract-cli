@@ -285,3 +285,84 @@ hidden = true
 		t.Fatalf("expected 503 fail-closed on remote stale_ok=1 with unreadable library.json, got %d", remoteFailResp.StatusCode)
 	}
 }
+
+func TestFailedWorkspaceMoveLibraryOnlyReopensService(t *testing.T) {
+	oldWS := t.TempDir()
+	newWS := t.TempDir()
+	libRoot := t.TempDir()
+	cacheDir := t.TempDir()
+
+	aliceDir := filepath.Join(libRoot, "Alice")
+	if err := os.MkdirAll(aliceDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(aliceDir, "alice.bam"), buildServerTestBAM(t, "@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:248956422\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	libSvc := library.NewService(library.Options{
+		AllowedRoots: []string{libRoot},
+		CacheDir:     cacheDir,
+	})
+
+	// Library-only mode: NativeLibrary is configured while NativeJobManager is nil.
+	srv, err := New(Config{
+		APIToken:       testDesktopToken,
+		WorkspaceDir:   oldWS,
+		ConfigFilePath: filepath.Join(oldWS, "config.toml"),
+		NativeLibrary:  libSvc,
+		WorkspaceMoveFunc: func(_ context.Context, _ WorkspaceMoveTarget, _ func(map[string]any)) (string, error) {
+			return "", fmt.Errorf("simulated disk full during workspace move")
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer srv.Close()
+
+	ts, _ := startDesktopTestServer(t, srv)
+	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	desktopHeaders := map[string]string{auth.APITokenHeader: testDesktopToken, "Origin": ts.URL}
+
+	// Warm library cache before failed workspace move.
+	r0, b0 := doJSONString(t, client, http.MethodGet, ts.URL+"/v1/library?include_unlisted=1", nil, desktopHeaders)
+	if r0.StatusCode != http.StatusOK || !strings.Contains(b0, "Alice") {
+		t.Fatalf("initial GET /v1/library = %d %s", r0.StatusCode, b0)
+	}
+
+	// Trigger failed workspace move.
+	moveResp, moveBody := doJSONString(t, client, http.MethodPost, ts.URL+"/api/workspace-location/move", map[string]any{
+		"folder": newWS,
+	}, desktopHeaders)
+	if moveResp.StatusCode != http.StatusOK || !strings.Contains(moveBody, `"type":"error"`) {
+		t.Fatalf("expected error event on failed move, got %d %s", moveResp.StatusCode, moveBody)
+	}
+
+	// After failed move in library-only mode, nativeLibrary MUST be reopened (NOT left closed!).
+	// First GET repopulates the reopened service; then adding Bob + calling ?stale_ok=1 proves
+	// both background revalidation (bgClosed == false) and live cache flushing work cleanly.
+	rReopened, bReopened := doJSONString(t, client, http.MethodGet, ts.URL+"/v1/library?include_unlisted=1", nil, desktopHeaders)
+	if rReopened.StatusCode != http.StatusOK || !strings.Contains(bReopened, "Alice") {
+		t.Fatalf("expected reopened library GET to serve Alice, got %d %s", rReopened.StatusCode, bReopened)
+	}
+
+	bobDir := filepath.Join(libRoot, "Bob")
+	if err := os.MkdirAll(bobDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bobDir, "bob.bam"), buildServerTestBAM(t, "@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:248956422\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(3 * time.Second)
+	_ = os.Chtimes(libRoot, future, future)
+
+	rStale, bStale := doJSONString(t, client, http.MethodGet, ts.URL+"/v1/library?include_unlisted=1&stale_ok=1", nil, desktopHeaders)
+	if rStale.StatusCode != http.StatusOK || rStale.Header.Get("X-WGSE-Library-Stale") != "1" {
+		t.Fatalf("expected reopened library to serve warm stale snapshot after failed move, got %d stale=%q body=%s",
+			rStale.StatusCode, rStale.Header.Get("X-WGSE-Library-Stale"), bStale)
+	}
+	rFresh, bFresh := doJSONString(t, client, http.MethodGet, ts.URL+"/v1/library?include_unlisted=1", nil, desktopHeaders)
+	if rFresh.StatusCode != http.StatusOK || !strings.Contains(bFresh, "Bob") {
+		t.Fatalf("expected reopened library fresh GET to include Bob, got %d %s", rFresh.StatusCode, bFresh)
+	}
+}

@@ -152,6 +152,7 @@ type Service struct {
 	onBeforePolicyLock   func(op string)
 	onPolicyLockAcquired func(op string)
 	onScanAndBuildStart  func()
+	onSingleflightJoin   func()
 }
 
 // NewService constructs a native Go library scanning service.
@@ -191,8 +192,8 @@ func NewService(opts Options) *Service {
 	}
 	if strings.TrimSpace(opts.CacheDir) != "" {
 		svc.cache.onDirty = svc.scheduleDiskFlush
-		if cacheDir, ok := svc.cacheDirConfig(); ok {
-			if payload := loadDiskCache(cacheDir); payload != nil {
+		if cacheDir, protected, ok := svc.cacheDirConfig(); ok {
+			if payload := loadDiskCache(cacheDir, protected); payload != nil {
 				svc.applyDiskCachePayload(payload)
 			}
 		}
@@ -249,7 +250,12 @@ func (s *Service) SetAllowedRoots(roots []string) {
 	s.opts.AllowedRoots = append([]string(nil), roots...)
 	s.cfgMu.Unlock()
 	s.cache.invalidate()
-	_ = s.flushDiskCacheLocked(true)
+	if err := s.flushDiskCacheLocked(true); err != nil {
+		_ = s.unlinkStaleDiskCacheLocked()
+		s.cache.mu.Lock()
+		s.cache.markDirtyLocked()
+		s.cache.mu.Unlock()
+	}
 }
 
 // AllowedRoots returns a copy of the configured allowed roots.
@@ -420,7 +426,7 @@ func effectiveScanRoots(normRoots []string, normMG string) []string {
 // persisted warm snapshot on disk) so the next Snapshot re-walks disk while keeping per-file
 // content caches keyed by path+FileStamp valid for unchanged files.
 func (s *Service) Invalidate() {
-	s.invalidateCacheDurable()
+	_ = s.invalidateCacheDurable()
 }
 
 // Stats returns cache hit/miss counters for telemetry and tests.
@@ -497,7 +503,7 @@ func (s *Service) RunExternalMutation(
 	if err := fn(mctx); err != nil {
 		return "", err
 	}
-	s.invalidateCacheDurable()
+	_ = s.invalidateCacheDurable()
 	fresh, _, _, _, _, _, _, ferr := s.loadFullSnapshotLocked(ctx, snapOpts)
 	if ferr != nil {
 		return "", ferr
@@ -569,6 +575,9 @@ func (s *Service) Snapshot(ctx context.Context, snapOpts SnapshotOptions) (*Libr
 		}
 
 		if joined {
+			if s.onSingleflightJoin != nil {
+				s.onSingleflightJoin()
+			}
 			select {
 			case <-flight.done:
 			case <-ctx.Done():
@@ -639,8 +648,7 @@ func (s *Service) storeDesktopSnapshot(full, proj *Library, expectedGen uint64) 
 		s.cache.lastBuiltGen == expectedGen &&
 		s.cache.lastSnapshot == full {
 		s.cache.lastDesktopSnapshot = proj.Clone()
-		s.cache.dirty = true
-		cb = s.cache.onDirty
+		cb = s.cache.markDirtyLocked()
 	}
 	s.cache.mu.Unlock()
 	s.cache.notifyDirty(cb)
@@ -671,7 +679,7 @@ func (s *Service) executeInflightScan(ctx context.Context, flight *inflightScan,
 		desktopMatches bool
 	)
 	s.cache.mu.Lock()
-	regStatus = s.cache.lastRegistryStatus
+	regStatus = s.cache.lastScope.RegistryStatus
 	if s.cache.invalidationGen == startGen &&
 		s.cache.lastBuiltGen == startGen &&
 		s.cache.lastSnapshot == full &&
@@ -743,6 +751,44 @@ func (s *Service) triggerBackgroundRevalidation(snapOpts SnapshotOptions) {
 	}()
 }
 
+func buildSnapshotScopeFingerprint(
+	opts Options,
+	normRoots, normBrowseRoots, normRefRoots []string,
+	normMG string,
+	regRes RegistryReadResult,
+	verdictsStamp *FileStamp,
+) snapshotScopeFingerprint {
+	var regRev string
+	if regRes.File != nil {
+		regRev = regRes.File.Revision
+	}
+	var regStampCopy *FileStamp
+	if regRes.Stamp != nil {
+		st := *regRes.Stamp
+		regStampCopy = &st
+	}
+	var verdictsCopy *FileStamp
+	if verdictsStamp != nil {
+		st := *verdictsStamp
+		verdictsCopy = &st
+	}
+	return snapshotScopeFingerprint{
+		ScopeVersion:     warmScopeVersion,
+		Roots:            append([]string(nil), normRoots...),
+		BrowseRoots:      append([]string(nil), normBrowseRoots...),
+		ReferenceRoots:   append([]string(nil), normRefRoots...),
+		MyGenomesRoot:    normMG,
+		RegistryPath:     opts.RegistryPath,
+		RegistryStatus:   regRes.Status,
+		RegistryStamp:    regStampCopy,
+		RegistryRevision: regRev,
+		VerdictsStamp:    verdictsCopy,
+		MaxDepth:         opts.MaxDepth,
+		MaxEntries:       opts.MaxEntries,
+		MaxFiles:         opts.MaxFiles,
+	}
+}
+
 // SnapshotWithStale returns a Library inventory and whether it was served immediately from
 // a cached in-memory or SSD-warmed snapshot while a deduplicated background revalidation runs.
 // Remote requests (RedactRemote == true) NEVER receive a stale snapshot so newly hidden/removed
@@ -760,22 +806,24 @@ func (s *Service) SnapshotWithStale(ctx context.Context, snapOpts SnapshotOption
 	}
 
 	opts, startGen := s.snapshotConfigWithGen()
+	isOnlineOnly := opts.IsOnlineOnlyPath
+	if isOnlineOnly == nil {
+		isOnlineOnly = dataless.IsOnlineOnlyPath
+	}
 	normRoots := normalizeConfiguredRoots(opts.AllowedRoots)
 	normBrowseRoots := normalizeConfiguredRoots(effectiveBrowseRoots(opts))
 	normRefRoots := normalizeConfiguredRoots(opts.ReferenceRoots)
 	normMG := normalizeConfiguredPath(opts.MyGenomesRoot)
+	regRes := ReadRegistryFile(ctx, opts.RegistryPath, isOnlineOnly)
+	verdictsStamp := statOptionalRegularFile(variantVerdictsPathForRegistry(opts.RegistryPath))
+	curScope := buildSnapshotScopeFingerprint(opts, normRoots, normBrowseRoots, normRefRoots, normMG, regRes, verdictsStamp)
 	wantDesktop := snapOpts.IncludeUnlisted
 
 	var candidate *Library
 	s.cache.mu.Lock()
 	if s.cache.invalidationGen == startGen {
 		switch {
-		case s.cache.lastSnapshot != nil &&
-			sameStringSlice(s.cache.lastRoots, normRoots) &&
-			sameStringSlice(s.cache.lastBrowseRoots, normBrowseRoots) &&
-			sameStringSlice(s.cache.lastRefRoots, normRefRoots) &&
-			s.cache.lastMyGenomesRoot == normMG &&
-			s.cache.lastRegistryPath == opts.RegistryPath:
+		case s.cache.lastSnapshot != nil && sameSnapshotScope(s.cache.lastScope, curScope):
 			if wantDesktop {
 				if s.cache.lastDesktopSnapshot != nil {
 					candidate = s.cache.lastDesktopSnapshot
@@ -783,12 +831,7 @@ func (s *Service) SnapshotWithStale(ctx context.Context, snapOpts SnapshotOption
 			} else {
 				candidate = s.cache.lastSnapshot
 			}
-		case s.cache.warmSnapshot != nil &&
-			sameStringSlice(s.cache.warmRoots, normRoots) &&
-			sameStringSlice(s.cache.warmBrowseRoots, normBrowseRoots) &&
-			sameStringSlice(s.cache.warmRefRoots, normRefRoots) &&
-			s.cache.warmMyGenomesRoot == normMG &&
-			s.cache.warmRegistryPath == opts.RegistryPath:
+		case s.cache.warmSnapshot != nil && sameSnapshotScope(s.cache.warmScope, curScope):
 			if !wantDesktop || s.cache.warmHasDesktopSelections {
 				candidate = s.cache.warmSnapshot
 			}
@@ -924,6 +967,7 @@ func (s *Service) loadFullSnapshotLocked(
 			return nil, nil, nil, nil, Options{}, 0, nil, ErrVisibilityPolicyUnavailable
 		}
 		verdictsStamp := statOptionalRegularFile(variantVerdictsPathForRegistry(opts.RegistryPath))
+		curScope := buildSnapshotScopeFingerprint(opts, normRoots, normBrowseRoots, normRefRoots, normMG, regRes, verdictsStamp)
 
 		s.cache.mu.Lock()
 		canFastCheck := s.cache.lastSnapshot != nil &&
@@ -931,14 +975,7 @@ func (s *Service) loadFullSnapshotLocked(
 			s.cache.lastBuiltGen == startGen &&
 			s.cache.lastJobEpoch == snapOpts.JobEpoch &&
 			(snapOpts.CoverageLookup == nil || s.cache.lastHasCoverage) &&
-			sameStringSlice(s.cache.lastRoots, normRoots) &&
-			sameStringSlice(s.cache.lastBrowseRoots, normBrowseRoots) &&
-			sameStringSlice(s.cache.lastRefRoots, normRefRoots) &&
-			s.cache.lastMyGenomesRoot == normMG &&
-			s.cache.lastRegistryPath == opts.RegistryPath &&
-			s.cache.lastRegistryStatus == regRes.Status &&
-			sameOptionalStamp(s.cache.lastRegistryStamp, regRes.Stamp) &&
-			sameOptionalStamp(s.cache.lastVerdictsStamp, verdictsStamp)
+			sameSnapshotScope(s.cache.lastScope, curScope)
 		s.cache.mu.Unlock()
 
 		if canFastCheck {
@@ -1000,28 +1037,16 @@ func (s *Service) loadFullSnapshotLocked(
 		s.cache.lastSnapshot = full
 		s.cache.lastDesktopSnapshot = nil
 		s.cache.warmSnapshot = nil
-		s.cache.warmRoots = nil
-		s.cache.warmBrowseRoots = nil
-		s.cache.warmRefRoots = nil
-		s.cache.warmMyGenomesRoot = ""
-		s.cache.warmRegistryPath = ""
+		s.cache.warmScope = snapshotScopeFingerprint{}
 		s.cache.warmHasDesktopSelections = false
 		s.cache.lastLocations = locs
 		s.cache.lastStamps = stamps
 		s.cache.lastExternalDeps = extDeps
-		s.cache.lastRoots = normRoots
-		s.cache.lastBrowseRoots = normBrowseRoots
-		s.cache.lastRefRoots = normRefRoots
-		s.cache.lastMyGenomesRoot = normMG
-		s.cache.lastRegistryPath = opts.RegistryPath
-		s.cache.lastRegistryStatus = regRes.Status
-		s.cache.lastRegistryStamp = regRes.Stamp
-		s.cache.lastVerdictsStamp = verdictsStamp
+		s.cache.lastScope = curScope
 		s.cache.lastJobEpoch = snapOpts.JobEpoch
 		s.cache.lastHasCoverage = snapOpts.CoverageLookup != nil
 		s.cache.lastBuiltGen = startGen
-		s.cache.dirty = true
-		cb := s.cache.onDirty
+		cb := s.cache.markDirtyLocked()
 		s.cache.mu.Unlock()
 		s.cache.notifyDirty(cb)
 
@@ -2061,7 +2086,14 @@ func (s *Service) scanAndBuild(
 					continue
 				}
 
-				if totalEntries+res.entry.EntryCount <= opts.MaxEntries && totalFiles+len(res.entry.Files) <= opts.MaxFiles {
+				// Accept a parallel pre-scanned sibling ONLY when it completed without budget
+				// truncation and fits wholly within the exact ordered remaining allowance.
+				// Any sibling that hit truncation under concurrent budget depletion or would
+				// cross the ordered remaining allowance is rescanned sequentially below so
+				// inventory at MaxEntries/MaxFiles is 100% deterministic across schedules.
+				if !res.dirTruncated && !res.entry.HitEntryLimit &&
+					totalEntries+res.entry.EntryCount <= opts.MaxEntries &&
+					totalFiles+len(res.entry.Files) <= opts.MaxFiles {
 					seenDirs[PathID(res.childPath)] = struct{}{}
 					s.cache.mu.Lock()
 					if res.reused {
@@ -2304,7 +2336,7 @@ func (s *Service) scanForMutationLocked(ctx context.Context) (*mutationInventory
 	regLoadedRev := reg.Revision
 
 	// Walk fresh without relying on potentially stale directory snapshots.
-	s.invalidateCacheDurable()
+	_ = s.invalidateCacheDurable()
 	_, startGen = s.snapshotConfigWithGen()
 
 	scannedDirs, truncated, walkProvIncomplete, err := s.walkAllowedRoots(ctx, opts, startGen, scanRoots, normRefRoots, normMG, isOnlineOnly)

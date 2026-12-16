@@ -293,6 +293,32 @@ func TestDiskCacheFailsOpenOnCorruptOversizedVersionMismatchAndSymlink(t *testin
 		}
 	})
 
+	t.Run("AliasedProtectedRootRefused", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symlink creation requires elevated privileges on Windows")
+		}
+		realRoot := realTempDir(t)
+		aliasParent := realTempDir(t)
+		aliasRoot := filepath.Join(aliasParent, "alias_genomes")
+		if err := os.Symlink(realRoot, aliasRoot); err != nil {
+			t.Fatalf("symlink aliasRoot: %v", err)
+		}
+		writeFile(t, filepath.Join(realRoot, "Alice", "alice.bam"), buildTestBAM(t, "@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:248956422\n"))
+
+		// CacheDir points inside realRoot via its real path while AllowedRoots uses aliasRoot:
+		// per-step os.SameFile verification inside openSafeCacheDir MUST refuse BEFORE creating nested dirs!
+		nestedCache := filepath.Join(realRoot, "should_not_exist", "cache")
+		svc := NewService(Options{AllowedRoots: []string{aliasRoot}, CacheDir: nestedCache})
+		if _, err := svc.Snapshot(context.Background(), SnapshotOptions{}); err != nil {
+			t.Fatalf("Snapshot: %v", err)
+		}
+		_ = svc.Close()
+
+		if _, err := os.Stat(filepath.Join(realRoot, "should_not_exist")); !os.IsNotExist(err) {
+			t.Fatalf("cache directory was created inside aliased protected root: stat err=%v", err)
+		}
+	})
+
 	t.Run("NeverWritesInsideAllowedRoots", func(t *testing.T) {
 		nestedCacheDir := filepath.Join(root, "state_inside_root")
 		if err := os.MkdirAll(nestedCacheDir, 0o700); err != nil {
@@ -373,13 +399,15 @@ func TestDiskCacheScopeMismatchAndParallelWalkAndCoalescing(t *testing.T) {
 		t.Fatalf("expected 9 people across root1+root2, got %d", len(snap2.People))
 	}
 
-	// Verify concurrent Snapshot calls coalesce onto a SINGLE scan (scans == 1).
+	// Verify concurrent Snapshot calls coalesce onto a SINGLE scan (scans == 1)
+	// using an explicit follower admission barrier (no timer sleep).
 	svc2.Invalidate()
 	const callers = 6
 	var scanCountMu sync.Mutex
 	scanCount := 0
 	scanStarted := make(chan struct{}, 1)
 	releaseScan := make(chan struct{})
+	followerJoined := make(chan struct{}, callers-1)
 	svc2.onScanAndBuildStart = func() {
 		scanCountMu.Lock()
 		scanCount++
@@ -390,7 +418,13 @@ func TestDiskCacheScopeMismatchAndParallelWalkAndCoalescing(t *testing.T) {
 			<-releaseScan
 		}
 	}
-	defer func() { svc2.onScanAndBuildStart = nil }()
+	svc2.onSingleflightJoin = func() {
+		followerJoined <- struct{}{}
+	}
+	defer func() {
+		svc2.onScanAndBuildStart = nil
+		svc2.onSingleflightJoin = nil
+	}()
 
 	var wg sync.WaitGroup
 	errs := make([]error, callers)
@@ -417,8 +451,10 @@ func TestDiskCacheScopeMismatchAndParallelWalkAndCoalescing(t *testing.T) {
 			}
 		}(i)
 	}
-	// Give followers a brief moment to register on flight.done before releasing leader.
-	time.Sleep(30 * time.Millisecond)
+	// Deterministically wait until every single follower has joined the in-flight scan.
+	for i := 1; i < callers; i++ {
+		<-followerJoined
+	}
 	close(releaseScan)
 	wg.Wait()
 
@@ -433,8 +469,162 @@ func TestDiskCacheScopeMismatchAndParallelWalkAndCoalescing(t *testing.T) {
 	if gotScans != 1 {
 		t.Fatalf("expected singleflight scans == 1 across %d concurrent callers, got %d", callers, gotScans)
 	}
-	if st := svc2.Stats(); st.CoalescedScans == 0 {
-		t.Fatalf("expected CoalescedScans > 0, got %+v", st)
+	if st := svc2.Stats(); st.CoalescedScans != callers-1 {
+		t.Fatalf("expected exact CoalescedScans == %d, got %+v", callers-1, st)
+	}
+}
+
+func TestDiskCacheWarmScopeFingerprintMismatch(t *testing.T) {
+	root := realTempDir(t)
+	stateDir := realTempDir(t)
+	cacheDir := realTempDir(t)
+
+	aliceDir := filepath.Join(root, "Alice")
+	writeFile(t, filepath.Join(aliceDir, "alice.bam"), buildTestBAM(t, "@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:248956422\n"))
+	regPath := filepath.Join(stateDir, "library.json")
+	writeFile(t, regPath, []byte(`{"revision":"rev-1","people":{},"visibility":{}}`))
+
+	baseOpts := Options{
+		AllowedRoots: []string{root},
+		RegistryPath: regPath,
+		CacheDir:     cacheDir,
+		MaxFiles:     100,
+	}
+	svc1 := NewService(baseOpts)
+	if _, err := svc1.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true}); err != nil {
+		t.Fatalf("svc1 Snapshot: %v", err)
+	}
+	if err := svc1.Close(); err != nil {
+		t.Fatalf("svc1 Close: %v", err)
+	}
+
+	// 1. Restart with lower MaxFiles -> warm snapshot MUST NOT be served.
+	lowerOpts := baseOpts
+	lowerOpts.MaxFiles = 10
+	svcLower := NewService(lowerOpts)
+	defer func() { _ = svcLower.Close() }()
+	if _, isStale, err := svcLower.SnapshotWithStale(context.Background(), SnapshotOptions{IncludeUnlisted: true}, true); err != nil || isStale {
+		t.Fatalf("expected stale=false when MaxFiles decreased, got err=%v stale=%v", err, isStale)
+	}
+
+	// 2. Edit library.json at the SAME path -> warm snapshot MUST NOT be served.
+	svcWarm := NewService(baseOpts)
+	if _, err := svcWarm.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true}); err != nil {
+		t.Fatalf("svcWarm Snapshot: %v", err)
+	}
+	if err := svcWarm.Close(); err != nil {
+		t.Fatalf("svcWarm Close: %v", err)
+	}
+	writeFile(t, regPath, []byte(`{"revision":"rev-2","people":{},"visibility":{}}`))
+	future := time.Now().Add(4 * time.Second)
+	_ = os.Chtimes(regPath, future, future)
+
+	svcRegEdited := NewService(baseOpts)
+	defer func() { _ = svcRegEdited.Close() }()
+	if _, isStale, err := svcRegEdited.SnapshotWithStale(context.Background(), SnapshotOptions{IncludeUnlisted: true}, true); err != nil || isStale {
+		t.Fatalf("expected stale=false after same-path registry edit, got err=%v stale=%v", err, isStale)
+	}
+
+	// 3. Record lacking scope fingerprint (scope_version == 0) MUST be treated as warm miss.
+	legacyCacheDir := realTempDir(t)
+	legacyPayload, _ := json.Marshal(map[string]any{
+		"version": 1,
+		"last_snapshot": map[string]any{
+			"library": map[string]any{"people": []any{}, "unassigned": []any{}, "unlisted": []any{}, "version": "old"},
+		},
+	})
+	writeFile(t, filepath.Join(legacyCacheDir, DiskCacheFilename), legacyPayload)
+	legacyOpts := baseOpts
+	legacyOpts.CacheDir = legacyCacheDir
+	svcLegacy := NewService(legacyOpts)
+	defer func() { _ = svcLegacy.Close() }()
+	if _, isStale, err := svcLegacy.SnapshotWithStale(context.Background(), SnapshotOptions{IncludeUnlisted: true}, true); err != nil || isStale {
+		t.Fatalf("expected stale=false when warm record lacks scope fingerprint, got err=%v stale=%v", err, isStale)
+	}
+}
+
+func TestDiskCacheDirtyRetainedOnFlushFailure(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("POSIX directory chmod 0500 test requires non-root Unix")
+	}
+	root := realTempDir(t)
+	cacheDir := realTempDir(t)
+	writeFile(t, filepath.Join(root, "Alice", "alice.bam"), buildTestBAM(t, "@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:248956422\n"))
+
+	svc := NewService(Options{AllowedRoots: []string{root}, CacheDir: cacheDir})
+	if _, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true}); err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	if err := os.Chmod(cacheDir, 0o500); err != nil {
+		t.Fatalf("chmod 0500: %v", err)
+	}
+	defer func() { _ = os.Chmod(cacheDir, 0o700) }()
+
+	if err := svc.flushDiskCacheSync(); err == nil {
+		t.Fatal("expected flush error on read-only cacheDir")
+	}
+	if !svc.cache.isDirty() {
+		t.Fatal("dirty flag MUST remain true after failed atomic write")
+	}
+
+	if err := os.Chmod(cacheDir, 0o700); err != nil {
+		t.Fatalf("chmod 0700: %v", err)
+	}
+	if err := svc.Close(); err != nil {
+		t.Fatalf("Close after restoring permissions: %v", err)
+	}
+	if svc.cache.isDirty() {
+		t.Fatal("expected dirty=false after successful flush")
+	}
+	if _, err := os.Stat(filepath.Join(cacheDir, DiskCacheFilename)); err != nil {
+		t.Fatalf("expected cache file written after retry: %v", err)
+	}
+}
+
+func TestParallelSiblingWalkBudgetDeterministic(t *testing.T) {
+	root := realTempDir(t)
+	bam := buildTestBAM(t, "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:248956422\n")
+	// 10 sibling person folders × 10 BAM files = 100 files; MaxFiles = 75 triggers the
+	// parallel sibling walk (remFiles >= 64) AND crosses MaxFiles mid-batch!
+	for p := 0; p < 10; p++ {
+		pdir := filepath.Join(root, fmt.Sprintf("Person_%02d", p))
+		for f := 0; f < 10; f++ {
+			writeFile(t, filepath.Join(pdir, fmt.Sprintf("f_%02d.bam", f)), bam)
+		}
+	}
+
+	serialSvc := NewService(Options{
+		AllowedRoots: []string{root},
+		MaxFiles:     75,
+		Workers:      1,
+	})
+	serialLib, err := serialSvc.Snapshot(context.Background(), SnapshotOptions{})
+	if err != nil {
+		t.Fatalf("serial Snapshot: %v", err)
+	}
+	if !serialLib.Truncated {
+		t.Fatal("expected serialLib.Truncated=true at MaxFiles=75")
+	}
+
+	for run := 0; run < 5; run++ {
+		parSvc := NewService(Options{
+			AllowedRoots: []string{root},
+			MaxFiles:     75,
+			Workers:      8,
+		})
+		parLib, err := parSvc.Snapshot(context.Background(), SnapshotOptions{})
+		if err != nil {
+			t.Fatalf("parallel run %d Snapshot: %v", run, err)
+		}
+		if parLib.Truncated != serialLib.Truncated || parLib.Version != serialLib.Version || len(parLib.People) != len(serialLib.People) {
+			t.Fatalf("run %d: parallel walk diverged from serial: par=(truncated=%v people=%d version=%s) serial=(truncated=%v people=%d version=%s)",
+				run, parLib.Truncated, len(parLib.People), parLib.Version, serialLib.Truncated, len(serialLib.People), serialLib.Version)
+		}
+		for i := range serialLib.People {
+			if parLib.People[i].Name != serialLib.People[i].Name || len(parLib.People[i].Files) != len(serialLib.People[i].Files) {
+				t.Fatalf("run %d person %d mismatch: par=%+v serial=%+v", run, i, parLib.People[i], serialLib.People[i])
+			}
+		}
 	}
 }
 

@@ -1013,41 +1013,54 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 	// Snapshot native service options and stop idle nativeJobs BEFORE moving files
 	// so owner.guard and open handles never block directory relocation.
 	var (
-		hadNativeJobs bool
-		origJobsOpts  jobs.ManagerOptions
-		hadNativeLib  bool
-		origLibOpts   library.Options
+		hadNativeJobs   bool
+		origJobsOpts    jobs.ManagerOptions
+		hadNativeLib    bool
+		rebindLibOnMove bool
+		origLibOpts     library.Options
 	)
 	if prevWS.nativeJobs != nil {
 		hadNativeJobs = true
 		origJobsOpts = prevWS.nativeJobs.RelocateOptions("", "")
-		if prevWS.nativeLibrary != nil && s.cfg.WorkspaceMoveFunc == nil {
-			hadNativeLib = true
-			origLibOpts = prevWS.nativeLibrary.RelocateOptions("", "")
-		}
+	}
+	if prevWS.nativeLibrary != nil {
+		hadNativeLib = true
+		rebindLibOnMove = s.cfg.WorkspaceMoveFunc == nil
+		origLibOpts = prevWS.nativeLibrary.RelocateOptions("", "")
 	}
 	rebindNative := func(fromRoot, toRoot string) error {
-		if !hadNativeJobs {
+		relocating := fromRoot != "" && toRoot != ""
+		restoreLib := hadNativeLib && (!relocating || rebindLibOnMove)
+		if !hadNativeJobs && !restoreLib {
 			return nil
 		}
-		opts := origJobsOpts
-		if fromRoot != "" && toRoot != "" {
-			opts = prevWS.nativeJobs.RelocateOptions(fromRoot, toRoot)
-			opts.Allowed = s.mergeConfiguredDataRoots(opts.Allowed)
-		}
-		newMgr, merr := jobs.NewManager(opts)
-		if merr != nil {
-			return merr
-		}
 		var newLib *library.Service
-		if hadNativeLib {
+		if restoreLib {
 			lopts := origLibOpts
-			if fromRoot != "" && toRoot != "" {
+			if relocating {
 				lopts = prevWS.nativeLibrary.RelocateOptions(fromRoot, toRoot)
 			}
 			newLib = library.NewService(lopts)
 		}
-		s.rebindNativeServices(newMgr, newLib)
+		if hadNativeJobs {
+			opts := origJobsOpts
+			if relocating {
+				opts = prevWS.nativeJobs.RelocateOptions(fromRoot, toRoot)
+				opts.Allowed = s.mergeConfiguredDataRoots(opts.Allowed)
+			}
+			newMgr, merr := jobs.NewManager(opts)
+			if merr != nil {
+				if newLib != nil {
+					_ = newLib.Close()
+				}
+				return merr
+			}
+			s.rebindNativeServices(newMgr, newLib)
+			return nil
+		}
+		if newLib != nil {
+			s.UpdateNativeLibrary(newLib)
+		}
 		return nil
 	}
 	if prevWS.nativeLibrary != nil {

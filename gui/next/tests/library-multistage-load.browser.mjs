@@ -287,3 +287,82 @@ test(
     assert.equal(await page.getByText("Loading library…").count(), 0);
   }
 );
+
+test(
+  "#2738: failed post-edit refresh preserves edit feedback and Undo alongside the separate refresh error alert",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+
+    let getCount = 0;
+
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({ json: { remote: false, network: { consent: "deferred" }, values: {} } })
+    );
+    await page.route("**/api/next/jobs?detail=1*", (route) => route.fulfill({ json: { jobs: [] } }));
+    await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+    await page.route(`**/v1/library/files/${aliceFileId}/visibility`, (route) =>
+      route.fulfill({ status: 200, json: { version: "v2-unlisted" } })
+    );
+    await page.route("**/v1/library*", async (route) => {
+      getCount += 1;
+      if (getCount === 1) {
+        await route.fulfill({
+          status: 200,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            version: "v1-initial",
+            people: [makePerson(aliceId, "Alice Lovelace", aliceFileId, "alice.cram")],
+            unassigned: [],
+            unlisted: [],
+            truncated: false,
+          }),
+        });
+        return;
+      }
+      if (getCount === 2) {
+        // Post-edit refresh fails with 500 while edit itself succeeded!
+        await route.fulfill({ status: 500, body: JSON.stringify({ error: { code: "internal", message: "boom" } }) });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          version: "v2-unlisted",
+          people: [{ id: aliceId, name: "Alice Lovelace", files: [] }],
+          unassigned: [],
+          unlisted: [makePerson(aliceId, "Alice Lovelace", aliceFileId, "alice.cram").files[0]],
+          truncated: false,
+        }),
+      });
+    });
+
+    await page.goto(`${url}/next/people/${slugFor(aliceId)}`);
+    await page.getByRole("heading", { name: "Alice Lovelace", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
+
+    // Unlist alice.cram -> POST visibility succeeds, post-edit GET /v1/library returns 500.
+    await page.getByLabel("Actions for alice.cram").click(); // locator-guard: dynamic — fixture filename
+    await page.getByRole("button", { name: /^Unlist alice\.cram/ }).click(); // locator-guard: dynamic — fixture filename
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Unlist file", exact: true }).click();
+
+    // BOTH the edit receipt + Undo button AND the separate refresh-error alert MUST stay visible!
+    const editStatus = page.getByRole("status").filter({ hasText: "File unlisted. The file was not touched." });
+    await editStatus.waitFor();
+    await page.getByRole("button", { name: "Undo", exact: true }).waitFor();
+    const refreshAlert = page.getByRole("alert").filter({ hasText: "Couldn’t load the library." });
+    await refreshAlert.waitFor();
+
+    // Clicking Try again clears the refresh alert while keeping the Person page rendered.
+    await refreshAlert.getByRole("button", { name: "Try again", exact: true }).click();
+    await refreshAlert.waitFor({ state: "hidden" });
+    await page.getByRole("heading", { name: "Alice Lovelace", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
+  }
+);
