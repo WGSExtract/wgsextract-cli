@@ -305,7 +305,7 @@ func DefaultUsersWorkspaceDir(appSupportDir string) string {
 			localWindows = local
 		}
 	}
-	for _, app := range []string{"WGSExtract-gui", "dev.guiforcli.web.embed.wgsextract"} {
+	for _, app := range []string{"WGSExtract-gui", "WGSExtract-gui-dev", "dev.guiforcli.web.embed.wgsextract"} {
 		if localWindows != "" {
 			addDir(filepath.Join(localWindows, app))
 		}

@@ -800,6 +800,14 @@ func Test2753DefaultUsersWorkspacePrefersStandardGuiDirWithoutAppDataEnv(t *test
 	if got := DefaultUsersWorkspaceDir(""); got != stdWS {
 		t.Fatalf("DefaultUsersWorkspaceDir(\"\") = %q, want standard WGSExtract-gui workspace %q (not dev %q or legacy %q)", got, stdWS, devWS, legacyWS)
 	}
+
+	// Dev-only fallback: when WGSExtract-gui/settings.json is absent, WGSExtract-gui-dev/settings.json is used before legacy.
+	if err := os.Remove(filepath.Join(stdDir, "settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	if got := DefaultUsersWorkspaceDir(""); got != devWS {
+		t.Fatalf("dev-only DefaultUsersWorkspaceDir(\"\") = %q, want WGSExtract-gui-dev workspace %q", got, devWS)
+	}
 }
 
 func Test2753SymlinkedWorkspaceToMachineConfigNeverAppliesMachineTwice(t *testing.T) {
@@ -1102,6 +1110,140 @@ func Test2753ApplyAllowedRootsFailsClosedOnEffectiveConfigReadError(t *testing.T
 	srv.restartStateMu.RUnlock()
 	if reqAfter || failedAfter {
 		t.Fatalf("expected restart flags cleared after retry, got (%v, %v)", reqAfter, failedAfter)
+	}
+}
+
+func Test2753MCPNonNilEmptyAllowlistPreservedAcrossUnrelatedSettingsSave(t *testing.T) {
+	home := t.TempDir()
+	wsDir := filepath.Join(home, "wgs-extract")
+	if err := os.MkdirAll(wsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	setupIsolatedLegacyPath(t, home)
+	wsCfg := filepath.Join(wsDir, "config.toml")
+	if err := os.WriteFile(wsCfg, []byte("keep_awake = false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Server creates its own MCP manager with non-nil empty []string{} (deny-all).
+	srv, err := New(Config{
+		APIToken:          testDesktopToken,
+		WorkspaceDir:      wsDir,
+		MCPEnabled:        true,
+		MCPToken:          "mcp-token-distinct-from-desktop-token-9876543210",
+		DetectNetworkCost: func() string { return "unconstrained" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	before := srv.MCPJobManager().Allowed()
+	if before == nil || len(before) != 0 {
+		t.Fatalf("initial MCP Allowed() = %#v, want non-nil empty []string{} (deny-all)", before)
+	}
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	hdr := map[string]string{auth.APITokenHeader: testDesktopToken}
+	resp, settingsBody := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/settings", map[string]any{}, hdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/next/settings = %d, want 200", resp.StatusCode)
+	}
+	resp, saveBody := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/settings/save", map[string]any{
+		"path":   settingsBody["path"],
+		"target": settingsBody["target"],
+		"values": map[string]any{"keep_awake": true},
+	}, hdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/next/settings/save = %d, want 200 (%v)", resp.StatusCode, saveBody)
+	}
+
+	after := srv.MCPJobManager().Allowed()
+	if after == nil || len(after) != 0 {
+		t.Fatalf("after unrelated Settings save, MCP Allowed() = %#v, want non-nil empty []string{} (deny-all, never nil)", after)
+	}
+}
+
+func Test2753InitialNilAllowedBaseDoesNotPromoteDerivedRootIntoBase(t *testing.T) {
+	home := t.TempDir()
+	wsDir := filepath.Join(home, "wgs-extract")
+	legacyRef := filepath.Join(home, "legacy-ref")
+	wsRef := filepath.Join(home, "ws-ref")
+	for _, dir := range []string{wsDir, legacyRef, wsRef} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	legacyCfg := setupIsolatedLegacyPath(t, home)
+	if err := os.MkdirAll(filepath.Dir(legacyCfg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacyCfg, []byte("reference_library = "+mustJSON(t, legacyRef)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wsCfg := filepath.Join(wsDir, "config.toml")
+	if err := os.WriteFile(wsCfg, []byte("keep_awake = false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// NativeJobManager intentionally starts with nil Allowed() and PreflightAllowed is nil.
+	nativeMgr, err := jobs.NewManager(jobs.ManagerOptions{
+		JobsDir:      t.TempDir(),
+		WorkspaceDir: wsDir,
+		Allowed:      nil,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nativeMgr.Close(context.Background())
+
+	srv, err := New(Config{
+		APIToken:          testDesktopToken,
+		WorkspaceDir:      wsDir,
+		NativeJobManager:  nativeMgr,
+		DetectNetworkCost: func() string { return "unconstrained" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	hdr := map[string]string{auth.APITokenHeader: testDesktopToken}
+	resp, settingsBody := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/settings", map[string]any{}, hdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/next/settings = %d, want 200", resp.StatusCode)
+	}
+	// 1. Unrelated save derives legacyRef onto nativeMgr.
+	resp, save1 := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/settings/save", map[string]any{
+		"path":   settingsBody["path"],
+		"target": settingsBody["target"],
+		"values": map[string]any{"keep_awake": true},
+	}, hdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("first save = %d, want 200 (%v)", resp.StatusCode, save1)
+	}
+	if !slices.Contains(nativeMgr.Allowed(), filepath.Clean(legacyRef)) {
+		t.Fatalf("after first save, expected legacyRef in %v", nativeMgr.Allowed())
+	}
+
+	// 2. Override reference_library to wsRef: must NOT promote legacyRef into base.
+	resp, save2 := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/settings/save", map[string]any{
+		"path":   settingsBody["path"],
+		"target": settingsBody["target"],
+		"values": map[string]any{"reference_library": wsRef},
+	}, hdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("second save = %d, want 200 (%v)", resp.StatusCode, save2)
+	}
+	allowed := nativeMgr.Allowed()
+	if !slices.Contains(allowed, filepath.Clean(wsRef)) {
+		t.Fatalf("after override, expected wsRef in %v", allowed)
+	}
+	if slices.Contains(allowed, filepath.Clean(legacyRef)) {
+		t.Fatalf("after override, shadowed legacyRef was wrongly promoted into base: %v", allowed)
 	}
 }
 

@@ -380,8 +380,10 @@ type Server struct {
 	rootsUpstreamRestartFailed bool
 	dynamicBaseAllowed         []string
 	hasDynamicBaseAllowed      bool
-	basePreflightAllowed       []string
-	hasBasePreflightAllowed    bool
+	baseNativeAllowed          []string
+	hasBaseNativeAllowed       bool
+	baseMCPAllowed             []string
+	hasBaseMCPAllowed          bool
 	rootsRestartFailed       bool
 	activeDestructiveAllowed *bool
 
@@ -608,18 +610,11 @@ func New(cfg Config) (*Server, error) {
 	}
 	s.resultReadersCond = sync.NewCond(&s.resultReadersMu)
 	if cfg.PreflightAllowed != nil {
-		s.basePreflightAllowed = append([]string{}, cfg.PreflightAllowed...)
-		s.hasBasePreflightAllowed = true
+		s.baseNativeAllowed = cloneAllowedRoots(cfg.PreflightAllowed)
+		s.hasBaseNativeAllowed = true
 	} else if cfg.NativeJobManager != nil {
-		if orig := cfg.NativeJobManager.Allowed(); orig != nil {
-			s.basePreflightAllowed = append([]string{}, orig...)
-			s.hasBasePreflightAllowed = true
-		}
-	} else if cfg.MCPJobManager != nil {
-		if orig := cfg.MCPJobManager.Allowed(); orig != nil {
-			s.basePreflightAllowed = append([]string{}, orig...)
-			s.hasBasePreflightAllowed = true
-		}
+		s.baseNativeAllowed = cloneAllowedRoots(cfg.NativeJobManager.Allowed())
+		s.hasBaseNativeAllowed = true
 	}
 	if cfg.JobServerManager != nil {
 		cfg.JobServerManager.SetOnExit(s.onManagedJobServerExit)
@@ -725,6 +720,13 @@ func New(cfg Config) (*Server, error) {
 			s.mcpTempDir = tmpDir
 		}
 		s.mcpManager = mcpMgr
+		if cfg.PreflightAllowed != nil {
+			s.baseMCPAllowed = cloneAllowedRoots(cfg.PreflightAllowed)
+			s.hasBaseMCPAllowed = true
+		} else if mcpMgr != nil {
+			s.baseMCPAllowed = cloneAllowedRoots(mcpMgr.Allowed())
+			s.hasBaseMCPAllowed = true
+		}
 		s.mcpHandler = mcp.NewHandler(mcp.Config{
 			Manager:         mcpMgr,
 			Preflight:       s.preflight,
@@ -1125,8 +1127,7 @@ func (s *Server) publishNativeAllowedRootsIfGen(expectedGen uint64, roots []stri
 	if !current {
 		return false
 	}
-	baseCopy := make([]string, len(roots))
-	copy(baseCopy, roots)
+	baseCopy := cloneAllowedRoots(roots)
 	s.restartStateMu.Lock()
 	s.dynamicBaseAllowed = baseCopy
 	s.hasDynamicBaseAllowed = true
@@ -1145,20 +1146,15 @@ func (s *Server) publishNativeAllowedRootsIfGen(expectedGen uint64, roots []stri
 }
 
 // refreshNativeJobAllowedRoots recomputes the live job manager's and MCP
-// manager's effective allowed roots from the current base permissions plus
-// current effective config data roots (for example after Settings overrides
-// reference_library).
+// manager's effective allowed roots from each manager's own base permissions
+// plus current effective config data roots (preserving nil vs non-nil empty).
 func (s *Server) refreshNativeJobAllowedRoots() {
 	ws := s.snapshotWorkspace()
-	if ws.nativeJobs == nil && s.mcpManager == nil {
-		return
-	}
-	effective := s.effectiveNativeAllowedRoots(ws)
 	if ws.nativeJobs != nil {
-		ws.nativeJobs.SetAllowed(effective)
+		ws.nativeJobs.SetAllowed(s.effectiveNativeAllowedRoots(ws))
 	}
 	if s.mcpManager != nil && s.mcpManager != ws.nativeJobs {
-		s.mcpManager.SetAllowed(effective)
+		s.mcpManager.SetAllowed(s.effectiveMCPAllowedRoots(ws))
 	}
 }
 

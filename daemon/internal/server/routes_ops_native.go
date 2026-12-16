@@ -191,13 +191,21 @@ func (s *Server) mergeConfiguredDataRoots(roots []string) []string {
 	return MergeAllowedRoots(roots, extra)
 }
 
-func (s *Server) effectiveBaseAllowedRoots(ws workspaceSnapshot) []string {
+func cloneAllowedRoots(src []string) []string {
+	if src == nil {
+		return nil
+	}
+	out := make([]string, len(src))
+	copy(out, src)
+	return out
+}
+
+func (s *Server) effectiveBaseAllowedRootsFor(ws workspaceSnapshot, mgr *jobs.Manager) []string {
 	s.restartStateMu.RLock()
 	hasDyn := s.hasDynamicBaseAllowed
 	var dynCopy []string
 	if hasDyn {
-		dynCopy = make([]string, len(s.dynamicBaseAllowed))
-		copy(dynCopy, s.dynamicBaseAllowed)
+		dynCopy = cloneAllowedRoots(s.dynamicBaseAllowed)
 	}
 	s.restartStateMu.RUnlock()
 	if hasDyn {
@@ -209,24 +217,28 @@ func (s *Server) effectiveBaseAllowedRoots(ws workspaceSnapshot) []string {
 		if roots == nil {
 			return []string{}
 		}
-		return roots
-	case s.hasBasePreflightAllowed:
-		base := make([]string, len(s.basePreflightAllowed))
-		copy(base, s.basePreflightAllowed)
-		return base
+		return cloneAllowedRoots(roots)
+	case mgr != nil && mgr == s.mcpManager && s.hasBaseMCPAllowed:
+		return cloneAllowedRoots(s.baseMCPAllowed)
+	case s.hasBaseNativeAllowed:
+		return cloneAllowedRoots(s.baseNativeAllowed)
+	case s.hasBaseMCPAllowed:
+		return cloneAllowedRoots(s.baseMCPAllowed)
 	case s.cfg.PreflightAllowed != nil:
-		base := make([]string, len(s.cfg.PreflightAllowed))
-		copy(base, s.cfg.PreflightAllowed)
-		return base
-	case ws.nativeJobs != nil:
-		return ws.nativeJobs.Allowed()
+		return cloneAllowedRoots(s.cfg.PreflightAllowed)
+	case mgr != nil:
+		return cloneAllowedRoots(mgr.Allowed())
 	default:
 		return nil
 	}
 }
 
 func (s *Server) effectiveNativeAllowedRoots(ws workspaceSnapshot) []string {
-	return s.mergeConfiguredDataRoots(s.effectiveBaseAllowedRoots(ws))
+	return s.mergeConfiguredDataRoots(s.effectiveBaseAllowedRootsFor(ws, ws.nativeJobs))
+}
+
+func (s *Server) effectiveMCPAllowedRoots(ws workspaceSnapshot) []string {
+	return s.mergeConfiguredDataRoots(s.effectiveBaseAllowedRootsFor(ws, s.mcpManager))
 }
 
 func (s *Server) buildPreflightContext(mgr *jobs.Manager, local bool) jobs.PreflightContext {
