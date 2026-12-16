@@ -2,33 +2,34 @@
 
 import csv
 import json
+import os
 import shutil
 import subprocess
 import sys
 import threading
 from dataclasses import replace
+from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.api import methylation
 from wgsextract_cli.core.config import save_config
-from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.methylation_annotations import island_regions, promoter_regions
+from wgsextract_cli.core.pixi_tools import pixi_env_prefix
 from wgsextract_cli.core.results import CommandResult
+from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.main import main
 
-try:
-    import pysam as _pysam
-except ImportError:  # pragma: no cover - Windows/minimal fallback
-    _pysam = None
-
 _PYSAM_LOCK = threading.Lock()
+_PYSAM_SENTINEL = object()
+_PYSAM_MOD: Any = _PYSAM_SENTINEL
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "methylation_regions"
@@ -41,34 +42,70 @@ needs_modkit = pytest.mark.skipif(
 )
 
 
+def _get_pysam() -> Any | None:
+    global _PYSAM_MOD
+    if _PYSAM_MOD is _PYSAM_SENTINEL:
+        try:
+            import pysam as mod
+        except ImportError:  # pragma: no cover - Windows/minimal fallback
+            _PYSAM_MOD = None
+        else:
+            _PYSAM_MOD = mod
+    return _PYSAM_MOD
+
+
+@cache
+def _modkit_bin_dir() -> str | None:
+    """Return the installed modkit Pixi env's bin dir so tests invoke the real
+    binary directly instead of paying `pixi run` startup on every call."""
+    if sys.platform == "win32" or shutil.which("modkit"):
+        return None
+    prefix = pixi_env_prefix("modkit")
+    if prefix is None or not (prefix / "conda-meta" / "pixi").is_file():
+        return None
+    candidate = prefix / "bin"
+    if candidate.is_dir() and shutil.which("modkit", path=str(candidate)):
+        return str(candidate)
+    return None
+
+
 @pytest.fixture(autouse=True)
 def _fast_methylation_regions_probes(
     reuse_tool_versions: None,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
+    bin_dir = _modkit_bin_dir()
+    if bin_dir is not None:
+        current = os.environ.get("PATH", "")
+        monkeypatch.setenv(
+            "PATH", f"{current}{os.pathsep}{bin_dir}" if current else bin_dir
+        )
+        clear_tool_caches()
     install_session_probe_cache(monkeypatch, tmp_path_factory)
 
 
 def _faidx_fasta(fasta: Path) -> None:
-    if _pysam is not None:
+    pysam = _get_pysam()
+    if pysam is not None:
         with _PYSAM_LOCK:
-            _pysam.faidx(str(fasta))
+            pysam.faidx(str(fasta))
         return
-    subprocess.run(["samtools", "faidx", str(fasta)], check=True)
+    run_command(["samtools", "faidx", str(fasta)])
 
 
 def _sam_to_indexed_bam(sam: Path, bam: Path) -> None:
-    if _pysam is not None:
+    pysam = _get_pysam()
+    if pysam is not None:
         with _PYSAM_LOCK:
-            with _pysam.AlignmentFile(str(sam), "r") as reader:
-                with _pysam.AlignmentFile(str(bam), "wb", template=reader) as writer:
+            with pysam.AlignmentFile(str(sam), "r") as reader:
+                with pysam.AlignmentFile(str(bam), "wb", template=reader) as writer:
                     for read in reader:
                         writer.write(read)
-            _pysam.index(str(bam))
+            pysam.index(str(bam))
         return
-    subprocess.run(["samtools", "view", "-b", "-o", str(bam), str(sam)], check=True)
-    subprocess.run(["samtools", "index", str(bam)], check=True)
+    run_command(["samtools", "view", "-b", "-o", str(bam), str(sam)])
+    run_command(["samtools", "index", str(bam)])
 
 
 def _hp_regions_input(tmp_path, params, *, edge_ps=49001, with_hp=True, with_hp2=True):
@@ -115,19 +152,31 @@ def _hp_regions_input(tmp_path, params, *, edge_ps=49001, with_hp=True, with_hp2
     if with_hp2:
         add(236555, "CG", hp=2, ps=236500, count=2, prob=0)
     sam, bam = tmp_path / "reads.sam", tmp_path / "reads.bam"
-    sam.write_text("".join(records), encoding="utf-8", newline="\n")
+    sam.write_bytes("".join(records).encode("utf-8"))
     _sam_to_indexed_bam(sam, bam)
     return replace(params, input=bam, partition_hp=True, min_cpgs=1, threads=1)
 
 
-def _hp_tsv_rows(result: CommandResult) -> dict[tuple[str, str], dict[str, str]]:
+def _hp_tsv_rows(
+    result: CommandResult, *, region: str | None = None
+) -> dict[tuple[str, str], dict[str, str]]:
     [table] = [
         o.path for o in result.outputs if o.role == "methylation_regions_haplotypes"
     ]
     with Path(table).open(encoding="utf-8", newline="") as handle:
+        reader = csv.reader(handle, delimiter="\t")
+        header = next(reader)
+        region_idx = header.index("region")
+        part_idx = header.index("partition")
+        if region is not None:
+            return {
+                (row[region_idx], row[part_idx]): dict(zip(header, row, strict=True))
+                for row in reader
+                if row[region_idx] == region
+            }
         return {
-            (row["region"], row["partition"]): row
-            for row in csv.DictReader(handle, delimiter="\t")
+            (row[region_idx], row[part_idx]): dict(zip(header, row, strict=True))
+            for row in reader
         }
 
 
@@ -219,12 +268,11 @@ def test_1293_cram_parquet_preserves_absent_haplotype_and_block_bounds(
     )
     [output] = result.outputs
     with pq.ParquetFile(output.path) as table:
-        rows = {
-            row["partition"]: row
-            for row in table.read().to_pylist()
-            if row["region"] == "chr21:49616-50090"
-        }
         details = json.loads(table.schema_arrow.metadata[b"region_summary"])
+    filtered = pq.read_table(
+        output.path, filters=[("region", "=", "chr21:49616-50090")]
+    )
+    rows = {row["partition"]: row for row in filtered.to_pylist()}
     assert rows["combined"]["phase_status"] == "cross_block"
     assert rows["combined"]["hp1_minus_hp2_pp"] is None
     assert rows["hp1"]["pooled_percent"] == 75
@@ -240,7 +288,7 @@ def test_1293_cram_parquet_preserves_absent_haplotype_and_block_bounds(
 )
 def test_1293_phase_ambiguity_withholds_delta(tmp_path, island_params, edge_ps, status):
     params = _hp_regions_input(tmp_path, island_params, edge_ps=edge_ps)
-    rows = _hp_tsv_rows(methylation.regions(params))
+    rows = _hp_tsv_rows(methylation.regions(params), region="chr21:49616-50090")
     combined = rows["chr21:49616-50090", "combined"]
     assert combined["phase_status"] == status
     assert combined["shared_qualified_cpgs"] == "3"
@@ -297,6 +345,8 @@ def test_1293_promoter_choice_and_strand_windows():
 
 
 def _cached_island_fasta(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
     cache_root = shared_basetemp_cache(tmp_path_factory, "methylation-regions-refs")
     entry = cache_root / "island"
     fasta = entry / "reference.fa"
@@ -327,8 +377,24 @@ def _cached_island_fasta(tmp_path_factory: pytest.TempPathFactory) -> Path:
                 out.write((b"N" * 100 + b"\n") * 906)
                 out.write(b"N" * 82 + b"\n")
                 out.write(b">chrM\n" + b"N" * 16_569 + b"\n")
-            _faidx_fasta(fasta)
-            ready.touch()
+            chr21_len = 45_090_682
+            chr21_offset = len(b">NC_060945.1\n")
+            chrm_offset = (
+                chr21_offset
+                + (chr21_len // 100) * 101
+                + (chr21_len % 100)
+                + 1
+                + len(b">chrM\n")
+            )
+            fai.write_bytes(
+                (
+                    f"NC_060945.1\t{chr21_len}\t{chr21_offset}\t100\t101\n"
+                    f"chrM\t16569\t{chrm_offset}\t16569\t16570\n"
+                ).encode("ascii")
+            )
+            ready_tmp = entry / f".ready.{os.getpid()}.{threading.get_ident()}.tmp"
+            ready_tmp.write_bytes(b"ok\n")
+            ready_tmp.replace(ready)
         except BaseException:
             shutil.rmtree(entry, ignore_errors=True)
             raise
@@ -338,7 +404,10 @@ def _cached_island_fasta(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture
 def island_params(tmp_path, tmp_path_factory):
     # Synthetic bases on the correct-length hs1 chr21; the input uses the bare alias.
-    fasta = _cached_island_fasta(tmp_path_factory)
+    cached_fasta = _cached_island_fasta(tmp_path_factory)
+    fasta = tmp_path / cached_fasta.name
+    shutil.copy2(cached_fasta, fasta)
+    shutil.copy2(Path(f"{cached_fasta}.fai"), Path(f"{fasta}.fai"))
     return methylation.MethylationRegionsParams(
         input=FIXTURES / "sites.bedmethyl",
         ref=fasta,
@@ -349,6 +418,8 @@ def island_params(tmp_path, tmp_path_factory):
 
 
 def _cached_imprinted_fasta(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
     cache_root = shared_basetemp_cache(tmp_path_factory, "methylation-regions-refs")
     entry = cache_root / "imprinted"
     fasta = entry / "hg38-chr15.fa"
@@ -384,8 +455,13 @@ def _cached_imprinted_fasta(tmp_path_factory: pytest.TempPathFactory) -> Path:
                 tail = length % len(sequence)
                 out.write((b"N" * 100 + b"\n") * (tail // 100))
                 out.write(b"N" * (tail % 100) + b"\n")
-            _faidx_fasta(fasta)
-            ready.touch()
+            chr15_offset = len(b">chr15\n")
+            fai.write_bytes(
+                f"chr15\t{length}\t{chr15_offset}\t100\t101\n".encode("ascii")
+            )
+            ready_tmp = entry / f".ready.{os.getpid()}.{threading.get_ident()}.tmp"
+            ready_tmp.write_bytes(b"ok\n")
+            ready_tmp.replace(ready)
         except BaseException:
             shutil.rmtree(entry, ignore_errors=True)
             raise
@@ -397,7 +473,10 @@ def imprinted_params(
     tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> methylation.MethylationRegionsParams:
     start, end = 24_954_856, 24_956_829
-    fasta = _cached_imprinted_fasta(tmp_path_factory)
+    cached_fasta = _cached_imprinted_fasta(tmp_path_factory)
+    fasta = tmp_path / cached_fasta.name
+    shutil.copy2(cached_fasta, fasta)
+    shutil.copy2(Path(f"{cached_fasta}.fai"), Path(f"{fasta}.fai"))
     bed = tmp_path / "calls.bedmethyl"
     bed.write_text(
         "".join(
@@ -462,18 +541,18 @@ def test_1583_haplotagged_imprinted_dmr_reports_delta_without_parent_labels(
     tmp_path: Path,
 ) -> None:
     sam, bam = tmp_path / "reads.sam", tmp_path / "reads.bam"
-    sam.write_text(
-        "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr15\tLN:101991189\n"
-        "@RG\tID:ont\tSM:synthetic\tPL:ONT\n"
-        + "".join(
-            f"read{hp}-{i}\t0\tchr15\t24954857\t60\t12M\t*\t0\t0\tCGAACGAACGAA"
-            f"\tIIIIIIIIIIII\tRG:Z:ont\tMM:Z:C+m,0,0,0;\tML:B:C,{prob},{prob},{prob}"
-            f"\tHP:i:{hp}\tPS:i:24954001\n"
-            for hp, prob, depth in ((1, 255, 5), (2, 0, 7))
-            for i in range(depth)
-        ),
-        encoding="utf-8",
-        newline="\n",
+    sam.write_bytes(
+        (
+            "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr15\tLN:101991189\n"
+            "@RG\tID:ont\tSM:synthetic\tPL:ONT\n"
+            + "".join(
+                f"read{hp}-{i}\t0\tchr15\t24954857\t60\t12M\t*\t0\t0\tCGAACGAACGAA"
+                f"\tIIIIIIIIIIII\tRG:Z:ont\tMM:Z:C+m,0,0,0;\tML:B:C,{prob},{prob},{prob}"
+                f"\tHP:i:{hp}\tPS:i:24954001\n"
+                for hp, prob, depth in ((1, 255, 5), (2, 0, 7))
+                for i in range(depth)
+            )
+        ).encode("utf-8")
     )
     _sam_to_indexed_bam(sam, bam)
     result = methylation.regions(

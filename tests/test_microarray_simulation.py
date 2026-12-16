@@ -6,28 +6,70 @@ templates), so the genome-wide target is built from the templates. Every marker
 is an A in the reference.
 """
 
+from __future__ import annotations
+
 import gzip
+import hashlib
+import os
 import random
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from tests._vcf_cli_helpers import install_cached_build_parser
 from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam, write_fasta
 from tests.microarray_helpers import install_all_sites, kit_text
+from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
-try:
-    import pysam as _pysam
-except ImportError:
-    _pysam = None
+_PYSAM_LOCK = threading.Lock()
+_PYSAM_SENTINEL = object()
+_PYSAM_MOD: Any = _PYSAM_SENTINEL
+
+
+def _get_pysam() -> Any | None:
+    global _PYSAM_MOD
+    if "pysam" in sys.modules and sys.modules["pysam"] is None:
+        return None
+    if _PYSAM_MOD is _PYSAM_SENTINEL:
+        try:
+            import pysam as mod
+        except ImportError:  # pragma: no cover - Windows/minimal fallback
+            _PYSAM_MOD = None
+        else:
+            _PYSAM_MOD = mod
+    return _PYSAM_MOD
+
+
+def _shared_basetemp_cache(
+    tmp_path_factory: pytest.TempPathFactory, namespace: str
+) -> Path:
+    basetemp = tmp_path_factory.getbasetemp()
+    root = basetemp.parent if os.environ.get("PYTEST_XDIST_WORKER") else basetemp
+    return root / f".wgse-{namespace}-cache"
+
+
+@pytest.fixture(autouse=True)
+def _fast_microarray_simulation_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+    reuse_tool_versions: None,
+) -> None:
+    del reuse_tool_versions
+    install_cached_build_parser(monkeypatch)
+    install_session_probe_cache(monkeypatch, tmp_path_factory)
+
 
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
@@ -74,14 +116,18 @@ def _templates(root: Path) -> None:
     templates = root / "microarray" / "raw_file_templates"
     (templates / "head").mkdir(parents=True)
     (templates / "body").mkdir()
-    (templates / "head" / "23andMe_V3.txt").write_text("# rsid\tchromosome\n", encoding="utf-8")  # fmt: skip
-    (templates / "body" / "23andMe_V3.txt").write_text(
-        "".join(f"{r}\t{CHROM_23ANDME[c]}\t{p}\t\n" for r, c, p in MARKERS), encoding="utf-8"
-    )  # fmt: skip
-    (templates / "head" / "FTDNA_V2.csv").write_text("RSID,CHROMOSOME\n", encoding="utf-8")  # fmt: skip
-    (templates / "body" / "FTDNA_V2.csv").write_text(
-        "".join(f'"{r}","{CHROM_23ANDME[c]}","{p}",\n' for r, c, p in MARKERS), encoding="utf-8"
-    )  # fmt: skip
+    (templates / "head" / "23andMe_V3.txt").write_bytes(b"# rsid\tchromosome\n")
+    (templates / "body" / "23andMe_V3.txt").write_bytes(
+        "".join(f"{r}\t{CHROM_23ANDME[c]}\t{p}\t\n" for r, c, p in MARKERS).encode(
+            "utf-8"
+        )
+    )
+    (templates / "head" / "FTDNA_V2.csv").write_bytes(b"RSID,CHROMOSOME\n")
+    (templates / "body" / "FTDNA_V2.csv").write_bytes(
+        "".join(f'"{r}","{CHROM_23ANDME[c]}","{p}",\n' for r, c, p in MARKERS).encode(
+            "utf-8"
+        )
+    )
 
 
 def _library(
@@ -148,18 +194,43 @@ _BASE_LIBRARY_CACHE: dict[Path, tuple[Path, dict[str, str]]] = {}
 def _ensure_base_library(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[Path, dict[str, str]]:
-    """Build the hg19 reference, templates, and genome-wide target once per session."""
-    basetemp = tmp_path_factory.getbasetemp()
-    cached = _BASE_LIBRARY_CACHE.get(basetemp)
-    if cached is not None and cached[0].is_dir():
+    """Build the hg19 reference, templates, and genome-wide target once per run."""
+    cache_root = _shared_basetemp_cache(tmp_path_factory, "microarray-sim-library")
+    cached = _BASE_LIBRARY_CACHE.get(cache_root)
+    if cached is not None and (cached[0].parent / ".ready").is_file():
         return cached
 
-    base = tmp_path_factory.mktemp("sim_library_base")
-    ref_root = base / "reference"
-    _, seqs = _library(ref_root)
-    entry = (ref_root, seqs)
-    _BASE_LIBRARY_CACHE[basetemp] = entry
-    return entry
+    key = hashlib.sha256(repr((LENGTH, CONTIGS, MARKERS)).encode("utf-8")).hexdigest()[
+        :16
+    ]
+    entry = cache_root / key
+    ref_root = entry / "reference"
+    ready = entry / ".ready"
+    seqs = _genome()
+    if not (ready.is_file() and ref_root.is_dir()):
+        cache_root.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(entry) + ".lock"):
+            if not (ready.is_file() and ref_root.is_dir()):
+                staging = (
+                    cache_root / f"{key}.staging.{os.getpid()}.{threading.get_ident()}"
+                )
+                if staging.exists():
+                    shutil.rmtree(staging)
+                staging.mkdir(parents=True)
+                try:
+                    _library(staging / "reference")
+                    tmp_ready = staging / ".ready.tmp"
+                    tmp_ready.write_bytes(b"ok\n")
+                    tmp_ready.replace(staging / ".ready")
+                    if entry.exists():
+                        shutil.rmtree(entry)
+                    staging.rename(entry)
+                finally:
+                    if staging.exists():
+                        shutil.rmtree(staging)
+    result = (ref_root, seqs)
+    _BASE_LIBRARY_CACHE[cache_root] = result
+    return result
 
 
 @pytest.fixture(scope="module")
@@ -175,11 +246,41 @@ def _base_male_bam(
     tmp_path_factory: pytest.TempPathFactory,
     _base_library: tuple[Path, dict[str, str]],
 ) -> Path:
-    """Build the default Male BAM and its sample workspace once per module."""
+    """Build the default Male BAM and its sample workspace once per run."""
     _, seqs = _base_library
-    directory = tmp_path_factory.mktemp("sim_male_bam_base")
-    _bam(directory / "male.bam", seqs, MALE)
-    return directory
+    cache_root = _shared_basetemp_cache(tmp_path_factory, "microarray-sim-male-bam")
+    key = hashlib.sha256(
+        repr((LENGTH, CONTIGS, MARKERS, sorted(MALE.items()))).encode("utf-8")
+    ).hexdigest()[:16]
+    entry = cache_root / key
+    ready = entry / ".ready"
+    required = ("male.bam", "male.bam.bai", "wgsextract.sample.toml")
+
+    def _is_ready() -> bool:
+        return ready.is_file() and all((entry / name).is_file() for name in required)
+
+    if not _is_ready():
+        cache_root.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(entry) + ".lock"):
+            if not _is_ready():
+                staging = (
+                    cache_root / f"{key}.staging.{os.getpid()}.{threading.get_ident()}"
+                )
+                if staging.exists():
+                    shutil.rmtree(staging)
+                staging.mkdir(parents=True)
+                try:
+                    _bam(staging / "male.bam", seqs, MALE)
+                    tmp_ready = staging / ".ready.tmp"
+                    tmp_ready.write_bytes(b"ok\n")
+                    tmp_ready.replace(staging / ".ready")
+                    if entry.exists():
+                        shutil.rmtree(entry)
+                    staging.rename(entry)
+                finally:
+                    if staging.exists():
+                        shutil.rmtree(staging)
+    return entry
 
 
 @pytest.fixture(scope="module")
@@ -192,18 +293,64 @@ def _base_male_default_output(
     from wgsextract_cli.core.microarray import targets as microarray_targets
 
     ref_root, _ = _base_library
-    outdir = tmp_path_factory.mktemp("sim_male_default_out")
-    saved_formats = microarray_targets._FORMATS
-    microarray_targets._FORMATS = ["23andMe_V3", "FTDNA_V2"]
-    try:
-        _microarray(
-            str(_base_male_bam / "male.bam"),
-            str(ref_root / "genomes" / "hg19.fa"),
-            outdir,
-            "--no-parallel",
+    cache_root = _shared_basetemp_cache(
+        tmp_path_factory, "microarray-sim-male-default-out"
+    )
+    key = hashlib.sha256(
+        repr((LENGTH, CONTIGS, MARKERS, sorted(MALE.items()), "no-parallel")).encode(
+            "utf-8"
         )
-    finally:
-        microarray_targets._FORMATS = saved_formats
+    ).hexdigest()[:16]
+    entry = cache_root / key
+    outdir = entry / "out"
+    ready = entry / ".ready"
+    expected_outputs = (
+        "male_23andMe_V3.zip",
+        "male_FTDNA_V2.zip",
+        "male_CombinedKit.txt",
+    )
+
+    def _is_ready() -> bool:
+        return ready.is_file() and all(
+            (outdir / name).is_file() for name in expected_outputs
+        )
+
+    if not _is_ready():
+        cache_root.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(entry) + ".lock"):
+            if not _is_ready():
+                staging = (
+                    cache_root / f"{key}.staging.{os.getpid()}.{threading.get_ident()}"
+                )
+                if staging.exists():
+                    shutil.rmtree(staging)
+                work_input = staging / "input"
+                staged_out = staging / "out"
+                work_input.mkdir(parents=True)
+                staged_out.mkdir(parents=True)
+                saved_formats = microarray_targets._FORMATS
+                microarray_targets._FORMATS = ["23andMe_V3", "FTDNA_V2"]
+                try:
+                    # Copy the shared Male BAM into a worker-private directory so
+                    # workspace metadata writes never mutate the published BAM cache.
+                    bam = _copy_male_bam(_base_male_bam, work_input)
+                    _microarray(
+                        bam,
+                        str(ref_root / "genomes" / "hg19.fa"),
+                        staged_out,
+                        "--no-parallel",
+                    )
+                    shutil.rmtree(work_input)
+                    tmp_ready = staging / ".ready.tmp"
+                    tmp_ready.write_bytes(b"ok\n")
+                    tmp_ready.replace(staging / ".ready")
+                    if entry.exists():
+                        shutil.rmtree(entry)
+                    staging.rename(entry)
+                finally:
+                    microarray_targets._FORMATS = saved_formats
+                    if staging.exists():
+                        shutil.rmtree(staging)
     return outdir
 
 
@@ -312,7 +459,20 @@ def test_male_y_markers_are_called(_base_male_default_output):
 
 
 def _target_tab(path: Path) -> str:
-    path.write_text("".join(f"{c}\t{p}\t{r}\n" for r, c, p in MARKERS), encoding='utf-8')  # fmt: skip
+    payload = "".join(f"{c}\t{p}\t{r}\n" for r, c, p in MARKERS).encode("utf-8")
+    pysam = _get_pysam()
+    if pysam is not None:
+        out = f"{path}.gz"
+        with _PYSAM_LOCK:
+            prev = pysam.set_verbosity(0)
+            try:
+                with pysam.BGZFile(out, "wb") as sink:
+                    sink.write(payload)
+                pysam.tabix_index(out, seq_col=0, start_col=1, end_col=1, force=True)
+            finally:
+                pysam.set_verbosity(prev)
+        return out
+    path.write_bytes(payload)
     run_command([get_tool_path("bgzip"), "-f", str(path)])
     run_command([get_tool_path("tabix"), "-s1", "-b2", "-e2", f"{path}.gz"])
     return f"{path}.gz"
@@ -575,13 +735,19 @@ def _vcf(
         + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
         + "".join(r.replace(" ", "\t") + "\n" for r in records)
     )
-    if _pysam is not None:
+    pysam = _get_pysam()
+    if pysam is not None:
         out = f"{path}.gz"
-        with _pysam.BGZFile(out, "wb") as sink:
-            sink.write(text.encode("utf-8"))
-        _pysam.tabix_index(out, preset="vcf", force=True)
+        with _PYSAM_LOCK:
+            prev = pysam.set_verbosity(0)
+            try:
+                with pysam.BGZFile(out, "wb") as sink:
+                    sink.write(text.encode("utf-8"))
+                pysam.tabix_index(out, preset="vcf", force=True)
+            finally:
+                pysam.set_verbosity(prev)
         return out
-    path.write_text(text, encoding="utf-8")
+    path.write_bytes(text.encode("utf-8"))
     return bgzip_index(path)
 
 
