@@ -1311,11 +1311,12 @@ test(
     await instructions.getByRole("heading", { name: "GEDmatch" }).waitFor();
     await instructions.getByRole("heading", { name: "MyHeritage format" }).waitFor();
     await instructions.getByText(/plain-text file example_CombinedKit\.txt/).waitFor();
+    await outputs.getByText(/tables of genetic markers.*limited overlap can affect matches/i).waitFor();
     const kitTerm = outputs.getByRole("button", { name: "Microarray file", exact: true });
     await kitTerm.click();
     const kitTooltip = outputs.getByRole("tooltip");
     await kitTooltip.waitFor();
-    assert.match(await kitTooltip.innerText(), /tables of genetic markers/);
+    assert.match(await kitTooltip.innerText(), /selected marker genotypes/i);
     await page.keyboard.press("Escape");
     await kitTooltip.waitFor({ state: "hidden" });
     assert.equal(

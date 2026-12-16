@@ -367,14 +367,20 @@
     {#if inventory.status.referenceLibrary.exists}
       <p class="utility-caption">{inventory.removalAllowed ? t.removalEnabled : t.removalDisabled}</p>
     {/if}
-    <p class="utility-caption ref-basics">
-      <TermLink mode="tooltip" term="reference" definition={t.coordinateMap} /><span aria-hidden="true">
-        ·
-      </span><TermLink mode="tooltip" term="build" definition={t.builds} /><span aria-hidden="true"> · </span><TermLink
-        mode="tooltip"
-        term="liftover"
-      /><span aria-hidden="true"> · </span><a href="/next/learn/reference">{t.learnReference}</a>
-    </p>
+    <div class="ref-basics">
+      <p class="utility-caption">
+        {t.builds}
+        <a href="/next/learn/reference">{t.learnReference}</a>
+      </p>
+      <p class="utility-caption">
+        <TermLink mode="tooltip" term="reference" definition={t.coordinateMap} /><span aria-hidden="true">
+          ·
+        </span><TermLink mode="tooltip" term="build" /><span aria-hidden="true"> · </span><TermLink
+          mode="tooltip"
+          term="liftover"
+        />
+      </p>
+    </div>
   </div>
 </section>
 

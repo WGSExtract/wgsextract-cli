@@ -18,7 +18,8 @@ test(
   async (t) => {
     const [url, browser] = await Promise.all([startPreview(t), launchBrowser(t)]);
 
-    // Flow A: Desktop fine-pointer hover, click pin/toggle, outside click, and keyboard Escape/Enter.
+    // Flow A: Desktop fine-pointer hover (including pointer onto tooltip), click pin/toggle,
+    // outside click, aria-describedby toggling, Escape->Tab without reopening, and real Tab/Space/Enter.
     await withPage(browser, { viewport: { width: 1280, height: 800 }, colorScheme: "light" }, async (page) => {
       await page.goto(`${url}/next/task/haplogroups`);
       const lineage = page.getByRole("region", { name: "Lineage", exact: true });
@@ -26,22 +27,30 @@ test(
       assert.equal(await lineage.locator("details.guided-more").count(), 0);
 
       const trigger = lineage.getByRole("button", { name: "Haplogroup", exact: true });
-      const tooltipId = await trigger.getAttribute("aria-describedby");
-      assert.ok(tooltipId, "Trigger exposes aria-describedby");
       assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+      assert.equal(await trigger.getAttribute("aria-describedby"), null, "Collapsed button omits aria-describedby");
 
       const tooltip = lineage.getByRole("tooltip");
       await tooltip.waitFor({ state: "hidden" });
 
-      // Desktop hover opens tooltip and pointer leave closes it.
+      // Desktop hover opens tooltip, moving pointer onto the tooltip keeps it open, pointer leave closes it.
       await trigger.hover();
       await tooltip.waitFor();
+      const tooltipId = await trigger.getAttribute("aria-describedby");
+      assert.ok(tooltipId, "Visible trigger exposes aria-describedby");
       assert.equal(await tooltip.getAttribute("id"), tooltipId);
       assert.equal(await trigger.getAttribute("aria-expanded"), "true");
       assert.match(await tooltip.innerText(), /A haplogroup is a branch of the human lineage tree/);
+
+      const tipBox = await tooltip.boundingBox();
+      assert.ok(tipBox, "Tooltip has measurable bounding box");
+      await page.mouse.move(tipBox.x + tipBox.width / 2, tipBox.y + tipBox.height / 2);
+      assert.equal(await tooltip.isVisible(), true, "Moving pointer onto the tooltip keeps it open");
+
       await page.mouse.move(10, 10);
       await tooltip.waitFor({ state: "hidden" });
       assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+      assert.equal(await trigger.getAttribute("aria-describedby"), null);
 
       // Click pins it open even after moving the pointer away, and outside click closes it.
       await trigger.click();
@@ -59,10 +68,11 @@ test(
       await trigger.click();
       await tooltip.waitFor({ state: "hidden" });
 
-      // Keyboard focus opens, Escape dismisses while keeping focus, Enter re-opens.
+      // Escape while hovered+focused followed by real Tab away must NOT reopen the tooltip.
       await page.mouse.click(10, 10);
-      await trigger.focus();
+      await trigger.hover();
       await tooltip.waitFor();
+      await trigger.focus();
       await page.keyboard.press("Escape");
       await tooltip.waitFor({ state: "hidden" });
       assert.equal(
@@ -70,24 +80,61 @@ test(
         true,
         "Escape leaves focus on the term trigger"
       );
-      await page.keyboard.press("Enter");
+      await page.keyboard.press("Tab");
+      assert.equal(
+        await trigger.evaluate((node) => node === document.activeElement),
+        false,
+        "Tab moves focus away from the trigger"
+      );
+      assert.equal(
+        await tooltip.isVisible(),
+        false,
+        "Tabbing away from a hovered dismissed trigger does not reopen it"
+      );
+
+      // Real keyboard Tab back onto trigger (with pointer away) opens tooltip; Space and Enter toggle it.
+      await page.mouse.move(10, 10);
+      await page.keyboard.press("Shift+Tab");
+      assert.equal(
+        await trigger.evaluate((node) => node === document.activeElement),
+        true,
+        "Shift+Tab returns focus to the term trigger"
+      );
+      await tooltip.waitFor();
+      await page.keyboard.press("Space");
+      await tooltip.waitFor({ state: "hidden" });
+      await page.keyboard.press("Space");
       await tooltip.waitFor();
       await page.keyboard.press("Enter");
       await tooltip.waitFor({ state: "hidden" });
+      await page.keyboard.press("Enter");
+      await tooltip.waitFor();
+      await page.keyboard.press("Escape");
+      await tooltip.waitFor({ state: "hidden" });
 
-      // Library page converted file-format glossary blurb.
+      // Library page converted file-format glossary blurb (accurate BAM & FASTQ definitions).
       await page.goto(`${url}/next/library`);
       await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
       const bamTrigger = page.getByRole("button", { name: "BAM", exact: true });
       await bamTrigger.click();
       const bamTooltip = page.getByRole("tooltip");
       await bamTooltip.waitFor();
-      assert.match(await bamTooltip.innerText(), /Compressed binary file holding every sequencing read/);
+      const bamText = await bamTooltip.innerText();
+      assert.match(bamText, /Compressed binary file holding sequencing reads/);
+      assert.doesNotMatch(bamText, /\bevery sequencing read\b/i);
+      await page.keyboard.press("Escape");
+      await bamTooltip.waitFor({ state: "hidden" });
+
+      const fastqTrigger = page.getByRole("button", { name: "FASTQ", exact: true });
+      await fastqTrigger.click();
+      await bamTooltip.waitFor();
+      const fastqText = await bamTooltip.innerText();
+      assert.match(fastqText, /Text file \(often compressed\) direct from basecalling/);
       await page.keyboard.press("Escape");
       await bamTooltip.waitFor({ state: "hidden" });
     });
 
-    // Flow B: Reference genomes footnote tooltips (installed mode).
+    // Flow B: Reference genomes footnote keeps CRAM operational caveat visible outside tooltips.
     await withPage(browser, { viewport: { width: 1280, height: 800 }, colorScheme: "light" }, async (page) => {
       await page.addInitScript(() => {
         globalThis.__GFC_API_TOKEN__ = "test-shell";
@@ -111,6 +158,8 @@ test(
       await page.goto(`${url}/next/references/genomes`, { waitUntil: "domcontentloaded" });
       await page.getByRole("heading", { name: "Reference genomes", exact: true }).waitFor();
       assert.equal(await page.locator("details.ref-basics").count(), 0);
+      await page.getByText(/will not work for a CRAM/i).waitFor();
+
       const refTrigger = page.getByRole("button", { name: "Reference genome", exact: true });
       await refTrigger.hover();
       const refTooltip = page.getByRole("tooltip");
@@ -122,7 +171,7 @@ test(
       const buildTrigger = page.getByRole("button", { name: "Genome build", exact: true });
       await buildTrigger.click();
       await refTooltip.waitFor();
-      assert.match(await refTooltip.innerText(), /GRCh37/);
+      assert.match(await refTooltip.innerText(), /Numbered release of a reference genome assembly/);
       await page.keyboard.press("Escape");
       await refTooltip.waitFor({ state: "hidden" });
       assert.equal(
@@ -133,7 +182,7 @@ test(
       );
     });
 
-    // Flow C: Touch tap toggle, outside-tap dismissal, viewport clamping, and dark theme on a narrow screen.
+    // Flow C: Touch tap toggle, 44px touch targets, outside-tap dismissal, viewport clamping, and dark theme.
     await withPage(
       browser,
       { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: "dark" },
@@ -143,6 +192,9 @@ test(
         await lineage.waitFor();
         const trigger = lineage.getByRole("button", { name: "Haplogroup", exact: true });
         const tooltip = lineage.getByRole("tooltip");
+
+        const triggerBounds = await trigger.boundingBox();
+        assert.ok(triggerBounds && triggerBounds.height >= 44, "Touch tooltip trigger meets 44px minimum height");
 
         await trigger.tap();
         await tooltip.waitFor();
@@ -167,5 +219,24 @@ test(
         await tooltip.waitFor({ state: "hidden" });
       }
     );
+
+    // Flow D: Short viewport clamps tall definitions inside viewport height with scroll overflow.
+    await withPage(browser, { viewport: { width: 360, height: 150 }, colorScheme: "light" }, async (page) => {
+      await page.goto(`${url}/next/task/haplogroups`);
+      const lineage = page.getByRole("region", { name: "Lineage", exact: true });
+      await lineage.waitFor();
+      const trigger = lineage.getByRole("button", { name: "Haplogroup", exact: true });
+      await trigger.scrollIntoViewIfNeeded();
+      await trigger.click();
+      const tooltip = lineage.getByRole("tooltip");
+      await tooltip.waitFor();
+      const bounds = await tooltip.boundingBox();
+      assert.ok(
+        bounds && bounds.x >= 0 && bounds.x + bounds.width <= 360 && bounds.y >= 0 && bounds.y + bounds.height <= 150,
+        `Tall definition must fit inside short 150px viewport, got ${JSON.stringify(bounds)}`
+      );
+      const overflowY = await tooltip.evaluate((node) => globalThis.getComputedStyle(node).overflowY);
+      assert.equal(overflowY, "auto");
+    });
   }
 );

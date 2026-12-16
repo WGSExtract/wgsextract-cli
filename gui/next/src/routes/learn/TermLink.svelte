@@ -31,16 +31,19 @@
   function position() {
     if (!trigger) return;
     const rect = trigger.getBoundingClientRect();
-    const { offsetWidth, offsetHeight } = tooltip;
-    const viewportWidth = document.documentElement.clientWidth;
-    const left = Math.max(8, Math.min(rect.left, viewportWidth - offsetWidth - 8));
     const barHeight = __WGSE_DEV_BUILD__
       ? Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--dev-build-bar-height")) || 0
       : 0;
-    const availableBottom = window.innerHeight - barHeight - 8;
+    const margin = 8;
+    const availableBottom = window.innerHeight - barHeight - margin;
+    const maxHeight = Math.max(48, availableBottom - margin);
+    tooltip.style.maxBlockSize = `${maxHeight}px`;
+    const { offsetWidth, offsetHeight } = tooltip;
+    const viewportWidth = document.documentElement.clientWidth;
+    const left = Math.max(margin, Math.min(rect.left, viewportWidth - offsetWidth - margin));
     const top = rect.bottom + offsetHeight <= availableBottom ? rect.bottom : rect.top - offsetHeight;
     tooltip.style.left = `${left}px`;
-    tooltip.style.top = `${Math.max(8, Math.min(top, availableBottom - offsetHeight))}px`;
+    tooltip.style.top = `${Math.max(margin, Math.min(top, availableBottom - offsetHeight))}px`;
   }
 
   function toggleTooltip() {
@@ -108,7 +111,7 @@
       type="button"
       class="term-link"
       aria-expanded={visible}
-      aria-describedby={tooltipId}
+      aria-describedby={visible ? tooltipId : undefined}
       bind:this={trigger}
       onpointerdown={() => {
         pointerDown = true;
@@ -123,7 +126,7 @@
       onblur={() => {
         focused = false;
         pinned = false;
-        dismissed = false;
+        if (!hovered) dismissed = false;
         pointerDown = false;
       }}
       onclick={toggleTooltip}
@@ -142,6 +145,7 @@
       }}
       onblur={() => {
         focused = false;
+        if (!hovered) dismissed = false;
       }}
     >
       {#if children}{@render children()}{:else}{message(glossary[term].term)}{/if}
@@ -170,6 +174,15 @@
     text-align: inherit;
     cursor: help;
   }
+  @media (max-width: 800px), (pointer: coarse) {
+    button.term-link {
+      display: inline-flex;
+      align-items: center;
+      min-block-size: var(--touch-target);
+      padding-inline: 2px;
+      vertical-align: baseline;
+    }
+  }
   .term-link:is(:hover, :focus-visible),
   button.term-link[aria-expanded="true"] {
     color: var(--c-primary-hover);
@@ -180,6 +193,9 @@
     z-index: 20;
     width: max-content;
     max-width: min(38ch, calc(100vw - 16px));
+    max-block-size: calc(100vh - 16px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     box-sizing: border-box;
     padding: 8px 11px;
     border: 1px solid var(--c-border-strong);

@@ -228,15 +228,14 @@
     </StateNotice>
   {/if}
   {#if guides.length}
-    <p class="file-explainer job-muted">
-      <TermLink
-        mode="tooltip"
-        term="kit"
-        definition={message("next.ui.jobs.resultFiles.these-are-tables-of-genetic-markers")}
-      /><span aria-hidden="true"> · </span><a href="/next/learn/files/kits">
-        {message("next.ui.jobs.resultFiles.dna-test-exports-and-their-limits")}
-      </a>
-    </p>
+    <div class="file-explainer job-muted">
+      <p>{message("next.ui.jobs.resultFiles.these-are-tables-of-genetic-markers")}</p>
+      <p>
+        <TermLink mode="tooltip" term="kit" /><span aria-hidden="true"> · </span><a href="/next/learn/files/kits">
+          {message("next.ui.jobs.resultFiles.dna-test-exports-and-their-limits")}
+        </a>
+      </p>
+    </div>
   {/if}
 </section>
 

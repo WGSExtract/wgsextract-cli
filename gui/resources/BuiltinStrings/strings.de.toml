@@ -2888,7 +2888,7 @@
 "next.learn.glossary.bam.alias2" = "BAM-Datei"  # i18n-source-hash:528ccde7
 "next.learn.glossary.bam.full" = "Binäre Ausrichtung Karte"  # i18n-source-hash:2a34212d
 "next.learn.glossary.bam.more" = "Ein 30-faches menschliches Genom nimmt ungefähr 60-100 GB ein; Behalten Sie seinen Begleiter.bai oder.csi-Index daneben, damit Werkzeuge direkt zu einzelnen Genen springen können."  # i18n-source-hash:0e90f568
-"next.learn.glossary.bam.short" = "Komprimierte Binärdatei, die jede Sequenzierung enthält, deren Basisqualität bewertet wird und wo sie auf eine Referenz ausgerichtet ist."  # i18n-source-hash:317e04fe
+"next.learn.glossary.bam.short" = "Komprimierte Binärdatei mit Sequenzierungs-Reads, ihren Basisqualitätswerten und ihren Positionen auf einem Referenzgenom."  # i18n-source-hash:67a8fc9e
 "next.learn.glossary.bam.term" = "BAM"  # i18n-ignore
 "next.learn.glossary.basecalling.alias1" = "Basecaling"  # i18n-source-hash:e8c7c679
 "next.learn.glossary.basecalling.alias2" = "Basisanrufer"  # i18n-source-hash:50712766
@@ -3084,7 +3084,7 @@
 "next.learn.glossary.fastq.alias3" = "fastq.gz"  # i18n-ignore
 "next.learn.glossary.fastq.full" = "FASTA mit Qualitätsbewertungen"  # i18n-source-hash:665f8d21
 "next.learn.glossary.fastq.more" = "Paired-End-Short-Read-Läufe kommen als übereinstimmende R1- und R2-Dateien (etwa 35-45 GB jeweils bei 30x) und haben keine Chromosomenkoordinaten, bis sie ausgerichtet sind."  # i18n-source-hash:b0ee6dac
-"next.learn.glossary.fastq.short" = "Komprimierte Textdatei direkt aus dem Basecalling mit vier Zeilen pro Read: Bezeichner, DNA-Basen, Trennzeichen und Qualitätszeichenfolge."  # i18n-source-hash:eaa14786
+"next.learn.glossary.fastq.short" = "Textdatei (oft komprimiert) direkt aus dem Basecalling mit vier Zeilen pro Read: Bezeichner, DNA-Basen, Trennzeichen und Qualitätszeichenfolge."  # i18n-source-hash:1634af16
 "next.learn.glossary.fastq.term" = "FASTQ"  # i18n-ignore
 "next.learn.glossary.fastqc.alias1" = "MultiQC"  # i18n-ignore
 "next.learn.glossary.fastqc.alias2" = "Fasten"  # i18n-source-hash:102c75c5
@@ -3497,7 +3497,7 @@
 "next.learn.glossary.reference.alias3" = "Referenzsequenz"  # i18n-source-hash:33dee164
 "next.learn.glossary.reference.more" = "Es wird aus freiwilligen Spendern zusammengefügt, kein ideales menschliches Genom. CRAM-Dateien können nur mit der genauen Referenz FASTA gelesen werden, die verwendet wird, um sie zu komprimieren."  # i18n-source-hash:593ce448
 "next.learn.glossary.reference.short" = "Standardisierte Zusammenstellung von Chromosomensequenzen, die Labors und Werkzeugen ein gemeinsames Koordinatensystem geben."  # i18n-source-hash:62c32dc1
-"next.learn.glossary.reference.term" = "Referenzgenomom"  # i18n-source-hash:cb257f73
+"next.learn.glossary.reference.term" = "Referenzgenom"  # i18n-source-hash:cb257f73
 "next.learn.glossary.refpop.alias1" = "Referenzpopulationen"  # i18n-source-hash:b70af79b
 "next.learn.glossary.refpop.alias2" = "Referenzbevölkerung"  # i18n-source-hash:bd6af7d2
 "next.learn.glossary.refpop.more" = "Wenn eine Ahnengemeinschaft im Panel abwesend ist, teilen die Rechner ihre Segmente auf die nächstgelegenen Nachbarn auf."  # i18n-source-hash:b12ee212
