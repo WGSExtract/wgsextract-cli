@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, tick } from "svelte";
   import { Camera, Copy, Download, ImagePlus, Trash2 } from "@lucide/svelte";
   import FailureNotice from "../jobs/FailureNotice.svelte";
   import { bytes as formatBytes } from "../jobs/format.ts";
@@ -10,20 +10,18 @@
   import {
     captureScreenPng,
     copyScreenshotToClipboard,
-    createScreenshotEntry,
     extractClipboardImageFiles,
     isScreenCaptureDismissedError,
     MAX_SCREENSHOT_BYTES,
     MAX_SCREENSHOTS,
     pngDownloadFilename,
-    readImageDimensions,
+    prepareScreenshotEntry,
     revokeAllScreenshotUrls,
     revokeScreenshotUrl,
     SCREENSHOT_FILE_ACCEPT,
     supportsClipboardImageWrite,
     supportsScreenCapture,
     toPngBlob,
-    validateScreenshotBlob,
     type ReportScreenshot,
     type ScreenshotSource,
     type ScreenshotValidationError,
@@ -49,11 +47,15 @@
   let capturing = $state(false);
   let copyFeedback = $state<Record<string, "done" | "failed">>({});
   let fileInput: HTMLInputElement | undefined = $state();
+  let attachButton: HTMLButtonElement | undefined = $state();
+  let screenshotList: HTMLUListElement | undefined = $state();
   let nextIndex = 0;
   let destroyed = false;
+  const unmountController = new AbortController();
 
   onDestroy(() => {
     destroyed = true;
+    unmountController.abort();
     revokeAllScreenshotUrls(screenshots);
   });
 
@@ -70,42 +72,39 @@
     }
   }
 
-  function populateDimensions(shot: ReportScreenshot) {
-    if (shot.width && shot.height) return;
-    void readImageDimensions(shot.objectUrl).then((dims) => {
-      if (destroyed || !dims) return;
-      screenshots = screenshots.map((item) =>
-        item.id === shot.id ? { ...item, width: dims.width, height: dims.height } : item
-      );
-    });
-  }
-
-  function attachBlobs(
-    items: readonly { blob: Blob; name?: string; width?: number; height?: number }[],
-    source: ScreenshotSource
-  ) {
+  async function attachBlobs(items: readonly { blob: Blob; name?: string }[], source: ScreenshotSource) {
     screenshotError = undefined;
     let firstError: ScreenshotValidationError | undefined;
     for (const item of items) {
-      const error = validateScreenshotBlob(item.blob, screenshots.length);
-      if (error) {
-        firstError ??= error;
-        if (error === "limit_reached") break;
+      if (destroyed) return;
+      const candidateIndex = nextIndex + 1;
+      const result = await prepareScreenshotEntry(
+        {
+          blob: item.blob,
+          name: item.name,
+          source,
+          index: candidateIndex,
+        },
+        screenshots.length
+      );
+      if (destroyed) {
+        if (result.ok) revokeScreenshotUrl(result.entry);
+        return;
+      }
+      if (!result.ok) {
+        firstError ??= result.error;
+        if (result.error === "limit_reached") break;
         continue;
       }
-      nextIndex += 1;
-      const entry = createScreenshotEntry({
-        blob: item.blob,
-        name: item.name,
-        source,
-        index: nextIndex,
-        width: item.width,
-        height: item.height,
-      });
-      screenshots = [...screenshots, entry];
-      populateDimensions(entry);
+      if (screenshots.length >= MAX_SCREENSHOTS) {
+        revokeScreenshotUrl(result.entry);
+        firstError ??= "limit_reached";
+        break;
+      }
+      nextIndex = candidateIndex;
+      screenshots = [...screenshots, result.entry];
     }
-    if (firstError) {
+    if (!destroyed && firstError) {
       screenshotError = validationMessage(firstError);
     }
   }
@@ -114,7 +113,7 @@
     const selected = event.currentTarget.files ? [...event.currentTarget.files] : [];
     event.currentTarget.value = "";
     if (selected.length === 0) return;
-    attachBlobs(
+    void attachBlobs(
       selected.map((file) => ({ blob: file, name: file.name })),
       "file"
     );
@@ -125,7 +124,7 @@
     const files = extractClipboardImageFiles(event.clipboardData);
     if (files.length === 0) return;
     event.preventDefault();
-    attachBlobs(
+    void attachBlobs(
       files.map((file) => ({ blob: file, name: file.name || undefined })),
       "paste"
     );
@@ -136,9 +135,9 @@
     capturing = true;
     screenshotError = undefined;
     try {
-      const captured = await captureScreenPng();
+      const captured = await captureScreenPng({ signal: unmountController.signal });
       if (destroyed) return;
-      attachBlobs([{ blob: captured.blob, width: captured.width, height: captured.height }], "capture");
+      await attachBlobs([{ blob: captured.blob }], "capture");
     } catch (error) {
       if (!destroyed && !isScreenCaptureDismissedError(error)) {
         screenshotError = t.reportScreenshotCaptureError;
@@ -148,18 +147,18 @@
     }
   }
 
-  async function copyScreenshot(shot: ReportScreenshot) {
-    try {
-      await copyScreenshotToClipboard(shot.blob);
-      if (!destroyed) copyFeedback = { ...copyFeedback, [shot.id]: "done" };
-    } catch {
-      if (!destroyed) copyFeedback = { ...copyFeedback, [shot.id]: "failed" };
-    }
+  function copyScreenshot(shot: ReportScreenshot) {
+    void copyScreenshotToClipboard(shot.blob).then(
+      () => {
+        if (!destroyed) copyFeedback = { ...copyFeedback, [shot.id]: "done" };
+      },
+      () => {
+        if (!destroyed) copyFeedback = { ...copyFeedback, [shot.id]: "failed" };
+      }
+    );
   }
 
-  async function saveScreenshotAsPng(event: MouseEvent, shot: ReportScreenshot) {
-    if (shot.mimeType === "image/png") return;
-    event.preventDefault();
+  async function saveScreenshotAsPng(shot: ReportScreenshot) {
     try {
       const pngBlob = await toPngBlob(shot.blob);
       if (destroyed) return;
@@ -172,12 +171,13 @@
       link.remove();
       setTimeout(() => URL.revokeObjectURL(tempUrl), 0);
     } catch {
-      screenshotError = t.reportScreenshotErrorType;
+      if (!destroyed) screenshotError = t.reportScreenshotErrorType;
     }
   }
 
-  function removeScreenshot(id: string) {
-    const target = screenshots.find((item) => item.id === id);
+  async function removeScreenshot(id: string) {
+    const index = screenshots.findIndex((item) => item.id === id);
+    const target = index >= 0 ? screenshots[index] : undefined;
     if (!target) return;
     revokeScreenshotUrl(target);
     screenshots = screenshots.filter((item) => item.id !== id);
@@ -189,6 +189,15 @@
     if (screenshots.length < MAX_SCREENSHOTS && screenshotError === t.reportScreenshotErrorLimit(MAX_SCREENSHOTS)) {
       screenshotError = undefined;
     }
+    await tick();
+    if (destroyed) return;
+    if (screenshots.length === 0) {
+      attachButton?.focus();
+      return;
+    }
+    const nextIndexToFocus = Math.min(index, screenshots.length - 1);
+    const removeButtons = screenshotList?.querySelectorAll<HTMLButtonElement>("button[data-screenshot-remove]");
+    removeButtons?.[nextIndexToFocus]?.focus();
   }
 </script>
 
@@ -242,6 +251,7 @@
             </button>
           {/if}
           <button
+            bind:this={attachButton}
             class="utility-button"
             type="button"
             disabled={screenshots.length >= MAX_SCREENSHOTS}
@@ -267,7 +277,7 @@
         {/if}
 
         {#if screenshots.length > 0}
-          <ul class="screenshot-list">
+          <ul class="screenshot-list" bind:this={screenshotList}>
             {#each screenshots as shot (shot.id)}
               <li class="screenshot-card">
                 <div class="screenshot-thumb-wrap">
@@ -281,25 +291,28 @@
                   </span>
                   <div class="utility-actions screenshot-actions">
                     {#if canCopyImage}
-                      <button class="utility-button" type="button" onclick={() => void copyScreenshot(shot)}>
+                      <button class="utility-button" type="button" onclick={() => copyScreenshot(shot)}>
                         <Copy size={16} aria-hidden="true" />
                         {t.reportScreenshotCopy}
                       </button>
                     {/if}
-                    <a
-                      class="utility-button"
-                      href={shot.objectUrl}
-                      download={pngDownloadFilename(shot.name)}
-                      onclick={(event) => void saveScreenshotAsPng(event, shot)}
-                    >
-                      <Download size={16} aria-hidden="true" />
-                      {t.reportScreenshotSave}
-                    </a>
+                    {#if shot.mimeType === "image/png"}
+                      <a class="utility-button" href={shot.objectUrl} download={pngDownloadFilename(shot.name)}>
+                        <Download size={16} aria-hidden="true" />
+                        {t.reportScreenshotSave}
+                      </a>
+                    {:else}
+                      <button class="utility-button" type="button" onclick={() => void saveScreenshotAsPng(shot)}>
+                        <Download size={16} aria-hidden="true" />
+                        {t.reportScreenshotSave}
+                      </button>
+                    {/if}
                     <button
                       class="utility-button"
                       type="button"
+                      data-screenshot-remove
                       aria-label={t.reportScreenshotRemoveLabel(shot.name)}
-                      onclick={() => removeScreenshot(shot.id)}
+                      onclick={() => void removeScreenshot(shot.id)}
                     >
                       <Trash2 size={16} aria-hidden="true" />
                       {t.reportScreenshotRemove}

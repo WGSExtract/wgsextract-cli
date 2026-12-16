@@ -1580,11 +1580,42 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
       const reportSection = page.locator("#report-issue");
       await reportSection.waitFor();
 
-      // Local Screenshots section: privacy notice, file attach, paste, Copy image, Save PNG, Remove + URL revocation.
+      // Local Screenshots section: privacy notice, reject bad/corrupt files, file attach, paste, Copy image, Save PNG, Remove + URL revocation + focus restoration.
       const screenshotsRegion = page.getByRole("region", { name: "Screenshots (optional)" });
       await screenshotsRegion
         .getByText("Screenshots stay on this computer and are never uploaded automatically.", { exact: false })
         .waitFor();
+
+      // Plain text renamed bad.png is rejected with localized validation error and adds no card.
+      await screenshotsRegion.locator('input[type="file"]').setInputFiles({
+        name: "bad.png",
+        mimeType: "image/png",
+        buffer: Buffer.from("this is plain text, not a png"),
+      });
+      await screenshotsRegion
+        .getByRole("alert")
+        .filter({ hasText: "Only PNG, JPEG, and WebP images are supported." })
+        .waitFor();
+      assert.equal(await screenshotsRegion.locator(".screenshot-card").count(), 0);
+
+      // Corrupt PNG (valid PNG magic bytes but undecodable body) is rejected and revokes its temporary blob URL.
+      await screenshotsRegion.locator('input[type="file"]').setInputFiles({
+        name: "corrupt.png",
+        mimeType: "image/png",
+        buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xde, 0xad, 0xbe, 0xef]),
+      });
+      await screenshotsRegion
+        .getByRole("alert")
+        .filter({ hasText: "Only PNG, JPEG, and WebP images are supported." })
+        .waitFor();
+      assert.equal(await screenshotsRegion.locator(".screenshot-card").count(), 0);
+      const urlCountsAfterCorrupt = await page.evaluate(() => ({
+        created: globalThis.__createdBlobUrls.length,
+        revoked: globalThis.__revokedBlobUrls.length,
+      }));
+      assert.equal(urlCountsAfterCorrupt.created, 1);
+      assert.equal(urlCountsAfterCorrupt.revoked, 1);
+
       const pngBytes = Buffer.from(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
         "base64"
@@ -1622,10 +1653,22 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
       }, pngBytes.toString("base64"));
       await page.waitForFunction(() => document.querySelectorAll(".screenshot-card").length === 2);
 
-      // Remove first screenshot and confirm its blob URL is revoked.
+      // Remove first screenshot, confirm its blob URL is revoked, and focus moves to the next card's Remove button.
       await attachedCard.getByRole("button", { name: "Remove", exact: false }).click();
       await page.waitForFunction(() => document.querySelectorAll(".screenshot-card").length === 1);
-      assert.equal(await page.evaluate(() => globalThis.__revokedBlobUrls.length), 1);
+      assert.equal(await page.evaluate(() => globalThis.__revokedBlobUrls.length), 2);
+      const remainingRemove = screenshotsRegion.locator(".screenshot-card").first().getByRole("button", {
+        name: "Remove",
+        exact: false,
+      });
+      await remainingRemove.and(page.locator(":focus")).waitFor();
+
+      // Delete the last screenshot card via keyboard (Enter) and assert focus moves to the Attach image button.
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(() => document.querySelectorAll(".screenshot-card").length === 0);
+      assert.equal(await page.evaluate(() => globalThis.__revokedBlobUrls.length), 3);
+      const attachButton = screenshotsRegion.getByRole("button", { name: "Attach image", exact: true });
+      await attachButton.and(page.locator(":focus")).waitFor();
 
       // Prepare preview and trigger host-open failure (HTTP 500 open_failed).
       await reportSection.getByRole("button", { name: "Preview report" }).click();

@@ -1,11 +1,25 @@
 export const MAX_SCREENSHOTS = 4;
 export const MAX_SCREENSHOT_BYTES = 10 * 1024 * 1024;
+export const DEFAULT_CAPTURE_FRAME_TIMEOUT_MS = 10_000;
 export const ACCEPTED_SCREENSHOT_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
 export const SCREENSHOT_FILE_ACCEPT = ACCEPTED_SCREENSHOT_TYPES.join(",");
 
 export type AcceptedScreenshotType = (typeof ACCEPTED_SCREENSHOT_TYPES)[number];
 export type ScreenshotSource = "capture" | "file" | "paste";
 export type ScreenshotValidationError = "unsupported_type" | "too_large" | "empty_file" | "limit_reached";
+
+export interface CaptureScreenOptions {
+  signal?: AbortSignal;
+  frameTimeoutMs?: number;
+}
+
+export interface PrepareScreenshotDeps {
+  urls?: ObjectUrlApi;
+  readDimensions?: (objectUrl: string) => Promise<{ width: number; height: number } | undefined>;
+}
+
+export type PrepareScreenshotResult =
+  { ok: true; entry: ReportScreenshot } | { ok: false; error: ScreenshotValidationError };
 
 export interface ReportScreenshot {
   id: string;
@@ -42,6 +56,47 @@ function normalizeMimeType(raw: string): string {
 export function isAcceptedScreenshotType(mimeType: string): mimeType is AcceptedScreenshotType {
   const normalized = normalizeMimeType(mimeType);
   return (ACCEPTED_SCREENSHOT_TYPES as readonly string[]).includes(normalized);
+}
+
+export function detectImageMimeTypeFromBytes(bytes: Uint8Array): AcceptedScreenshotType | null {
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+  // JPEG: FF D8 FF
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  // WebP: RIFF....WEBP
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  return null;
+}
+
+export async function detectBlobImageMimeType(blob: Blob): Promise<AcceptedScreenshotType | null> {
+  const header = await blob.slice(0, 12).arrayBuffer();
+  return detectImageMimeTypeFromBytes(new Uint8Array(header));
 }
 
 export function validateScreenshotBlob(
@@ -157,6 +212,64 @@ export function createScreenshotEntry(
   };
 }
 
+export async function prepareScreenshotEntry(
+  input: {
+    blob: Blob;
+    name?: string;
+    source: ScreenshotSource;
+    index: number;
+    id?: string;
+  },
+  currentCount: number,
+  deps: PrepareScreenshotDeps = {}
+): Promise<PrepareScreenshotResult> {
+  if (currentCount >= MAX_SCREENSHOTS) return { ok: false, error: "limit_reached" };
+  const declaredType = normalizeMimeType(input.blob.type);
+  if (declaredType && !isAcceptedScreenshotType(declaredType)) {
+    return { ok: false, error: "unsupported_type" };
+  }
+  if (input.blob.size <= 0) return { ok: false, error: "empty_file" };
+  if (input.blob.size > MAX_SCREENSHOT_BYTES) return { ok: false, error: "too_large" };
+
+  const detectedMime = await detectBlobImageMimeType(input.blob);
+  if (!detectedMime) return { ok: false, error: "unsupported_type" };
+
+  const normalizedBlob =
+    declaredType === detectedMime ? input.blob : input.blob.slice(0, input.blob.size, detectedMime);
+
+  const urls = deps.urls ?? URL;
+  const readDims = deps.readDimensions ?? readImageDimensions;
+  const objectUrl = urls.createObjectURL(normalizedBlob);
+  let dims: { width: number; height: number } | undefined;
+  try {
+    dims = await readDims(objectUrl);
+  } catch {
+    urls.revokeObjectURL(objectUrl);
+    return { ok: false, error: "unsupported_type" };
+  }
+  if (!dims || dims.width <= 0 || dims.height <= 0) {
+    urls.revokeObjectURL(objectUrl);
+    return { ok: false, error: "unsupported_type" };
+  }
+
+  nextScreenshotCounter += 1;
+  const id = input.id ?? `screenshot-${Date.now()}-${nextScreenshotCounter}`;
+  return {
+    ok: true,
+    entry: {
+      id,
+      name: normalizeScreenshotFilename(input.name, detectedMime, input.index),
+      mimeType: detectedMime,
+      sizeBytes: normalizedBlob.size,
+      width: dims.width,
+      height: dims.height,
+      blob: normalizedBlob,
+      objectUrl,
+      source: input.source,
+    },
+  };
+}
+
 export function revokeScreenshotUrl(
   shot: Pick<ReportScreenshot, "objectUrl">,
   urls: Pick<ObjectUrlApi, "revokeObjectURL"> = URL
@@ -197,7 +310,9 @@ function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
 }
 
 export async function toPngBlob(blob: Blob): Promise<Blob> {
-  if (normalizeMimeType(blob.type) === "image/png") return blob;
+  if ((await detectBlobImageMimeType(blob)) === "image/png") {
+    return normalizeMimeType(blob.type) === "image/png" ? blob : blob.slice(0, blob.size, "image/png");
+  }
   if (typeof document === "undefined") throw new Error("Canvas conversion requires a browser document.");
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d");
@@ -232,51 +347,144 @@ export async function toPngBlob(blob: Blob): Promise<Blob> {
   }
 }
 
-export async function copyScreenshotToClipboard(blob: Blob): Promise<void> {
+export function copyScreenshotToClipboard(
+  blob: Blob,
+  convertToPng: (input: Blob) => Promise<Blob> = toPngBlob
+): Promise<void> {
   if (!supportsClipboardImageWrite()) {
-    throw new Error("Clipboard image write is not supported.");
+    return Promise.reject(new Error("Clipboard image write is not supported."));
   }
-  const pngBlob = await toPngBlob(blob);
-  await navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob })]);
+  if (normalizeMimeType(blob.type) === "image/png") {
+    return navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+  }
+  const pngPromise = convertToPng(blob);
+  let item: ClipboardItem;
+  try {
+    item = new ClipboardItem({ "image/png": pngPromise });
+  } catch {
+    return pngPromise.then((pngBlob) => navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob })]));
+  }
+  return navigator.clipboard.write([item]);
 }
 
-function waitForVideoFrame(video: HTMLVideoElement): Promise<void> {
+function createAbortError(message = "Screen capture was cancelled."): Error {
+  const error = new Error(message);
+  error.name = "AbortError";
+  return error;
+}
+
+function stopStreamTracks(stream: MediaStream): void {
+  for (const track of stream.getTracks()) {
+    track.stop();
+  }
+}
+
+function waitForVideoFrame(video: HTMLVideoElement, signal?: AbortSignal): Promise<void> {
+  if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+    return Promise.resolve();
+  }
   return new Promise((resolve, reject) => {
-    const finish = () => {
+    const cleanup = () => {
       video.removeEventListener("loadeddata", finish);
       video.removeEventListener("error", fail);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const finish = () => {
+      cleanup();
       resolve();
     };
     const fail = () => {
-      video.removeEventListener("loadeddata", finish);
-      video.removeEventListener("error", fail);
+      cleanup();
       reject(new Error("Could not read screen frame."));
     };
-    if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
-      resolve();
+    const onAbort = () => {
+      cleanup();
+      reject(signal?.reason instanceof Error ? signal.reason : createAbortError());
+    };
+    if (signal?.aborted) {
+      onAbort();
       return;
     }
     video.addEventListener("loadeddata", finish, { once: true });
     video.addEventListener("error", fail, { once: true });
+    signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
 
-export async function captureScreenPng(): Promise<{ blob: Blob; width: number; height: number }> {
+export async function captureScreenPng(
+  options: CaptureScreenOptions = {}
+): Promise<{ blob: Blob; width: number; height: number }> {
+  const { signal, frameTimeoutMs = DEFAULT_CAPTURE_FRAME_TIMEOUT_MS } = options;
+  if (signal?.aborted) {
+    throw createAbortError();
+  }
   if (!supportsScreenCapture()) {
     throw new Error("Screen capture is not supported.");
   }
   const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
-  const video = document.createElement("video");
+  if (signal?.aborted) {
+    stopStreamTracks(stream);
+    throw createAbortError();
+  }
+
+  let video: HTMLVideoElement | undefined;
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  let rafId: number | undefined;
+  const cancelState: { error?: Error } = {};
+  let cancelReject: ((reason: Error) => void) | undefined;
+  const frameAbort = new AbortController();
+  const cancelled = new Promise<never>((_resolve, reject) => {
+    cancelReject = reject;
+  });
+  cancelled.catch(() => {});
+
+  const cancelCapture = (error: Error) => {
+    if (cancelState.error) return;
+    cancelState.error = error;
+    stopStreamTracks(stream);
+    if (video) video.srcObject = null;
+    cancelReject?.(error);
+    frameAbort.abort(error);
+  };
+
+  const onAbort = () => cancelCapture(createAbortError());
+  signal?.addEventListener("abort", onAbort, { once: true });
+  if (frameTimeoutMs > 0) {
+    timeoutId = setTimeout(() => {
+      cancelCapture(new Error("Timed out waiting for screen capture frame."));
+    }, frameTimeoutMs);
+  }
+
+  const throwIfCancelled = () => {
+    if (cancelState.error) throw cancelState.error;
+  };
+
+  const raceCancel = <T>(promise: Promise<T>): Promise<T> => {
+    promise.catch(() => {});
+    if (cancelState.error) return Promise.reject(cancelState.error);
+    return Promise.race([promise, cancelled]);
+  };
+
   try {
+    video = document.createElement("video");
     video.muted = true;
     video.playsInline = true;
     video.srcObject = stream;
-    const frameReady = waitForVideoFrame(video);
-    await video.play();
-    await frameReady;
+    const frameReady = waitForVideoFrame(video, frameAbort.signal);
+    frameReady.catch(() => {});
+    await raceCancel(Promise.resolve(video.play()));
+    await raceCancel(frameReady);
     if (typeof requestAnimationFrame === "function") {
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      await raceCancel(
+        new Promise<void>((resolve) => {
+          rafId = requestAnimationFrame(() => {
+            rafId = undefined;
+            resolve();
+          });
+        })
+      );
     }
+    throwIfCancelled();
     const width = video.videoWidth;
     const height = video.videoHeight;
     if (width <= 0 || height <= 0) {
@@ -288,12 +496,17 @@ export async function captureScreenPng(): Promise<{ blob: Blob; width: number; h
     const context = canvas.getContext("2d");
     if (!context) throw new Error("2D canvas context unavailable.");
     context.drawImage(video, 0, 0, width, height);
-    const blob = await canvasToPngBlob(canvas);
+    const blob = await raceCancel(canvasToPngBlob(canvas));
+    throwIfCancelled();
     return { blob, width, height };
   } finally {
-    video.srcObject = null;
-    for (const track of stream.getTracks()) {
-      track.stop();
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
+    if (rafId !== undefined && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(rafId);
     }
+    signal?.removeEventListener("abort", onAbort);
+    frameAbort.abort();
+    if (video) video.srcObject = null;
+    stopStreamTracks(stream);
   }
 }
