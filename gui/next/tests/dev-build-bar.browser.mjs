@@ -290,18 +290,71 @@ test(
       "Expected dev build bar to paint full undimmed #facc15 yellow above open modal dialog backdrop"
     );
 
-    // Close modal -> dev bar restores to its original mount location and stays clickable.
+    // Close modal WITHOUT removing it first -> dev bar returns inside its home anchor and stays clickable
+    // while the closed <dialog> is still connected in the DOM; only then remove the dialog.
     await page.evaluate(() => {
       const dlg = document.querySelector('[data-testid="tall-test-modal"]');
       if (dlg instanceof globalThis.HTMLDialogElement && dlg.open) dlg.close();
-      dlg?.remove();
+    });
+    await page.waitForFunction(() => {
+      const anchor = document.querySelector(".dev-build-bar-anchor");
+      const barEl = document.querySelector('[data-testid="dev-build-bar"]');
+      const dlg = document.querySelector('[data-testid="tall-test-modal"]');
+      return Boolean(anchor && barEl && dlg?.isConnected && anchor.contains(barEl) && !dlg.contains(barEl));
     });
     await annotateBtn.click();
     assert.equal(
       await page.evaluate(() => globalThis.__devBarButtonClicks),
       2,
-      "Expected real click on button inside dev bar to succeed after closing modal <dialog>"
+      "Expected real click on button inside dev bar after closing modal while closed <dialog> remains connected"
     );
+    await page.evaluate(() => document.querySelector('[data-testid="tall-test-modal"]')?.remove());
+
+    // Reverse DOM-order sibling modals opened in the same synchronous task (B.showModal(); A.showModal();):
+    // A is topmost in browser Top Layer, so dev bar must teleport into A first, then move to B when A closes!
+    await page.evaluate(() => {
+      const dlgA = document.createElement("dialog");
+      dlgA.dataset.testid = "sibling-modal-a";
+      dlgA.textContent = "Modal A";
+      const dlgB = document.createElement("dialog");
+      dlgB.dataset.testid = "sibling-modal-b";
+      dlgB.textContent = "Modal B";
+      document.body.append(dlgA, dlgB);
+      dlgB.showModal();
+      dlgA.showModal();
+    });
+    await page.waitForFunction(() => {
+      const dlgA = document.querySelector('[data-testid="sibling-modal-a"]');
+      const barEl = document.querySelector('[data-testid="dev-build-bar"]');
+      return Boolean(dlgA && barEl && dlgA.contains(barEl));
+    });
+    await annotateBtn.click();
+    assert.equal(
+      await page.evaluate(() => globalThis.__devBarButtonClicks),
+      3,
+      "Expected dev bar button to be clickable inside topmost reverse-order modal A"
+    );
+    await page.evaluate(() => {
+      const dlgA = document.querySelector('[data-testid="sibling-modal-a"]');
+      if (dlgA instanceof globalThis.HTMLDialogElement && dlgA.open) dlgA.close();
+    });
+    await page.waitForFunction(() => {
+      const dlgB = document.querySelector('[data-testid="sibling-modal-b"]');
+      const barEl = document.querySelector('[data-testid="dev-build-bar"]');
+      return Boolean(dlgB && barEl && dlgB.contains(barEl));
+    });
+    await annotateBtn.click();
+    assert.equal(
+      await page.evaluate(() => globalThis.__devBarButtonClicks),
+      4,
+      "Expected dev bar button to move to modal B and remain clickable after closing modal A"
+    );
+    await page.evaluate(() => {
+      const dlgB = document.querySelector('[data-testid="sibling-modal-b"]');
+      if (dlgB instanceof globalThis.HTMLDialogElement && dlgB.open) dlgB.close();
+      document.querySelector('[data-testid="sibling-modal-a"]')?.remove();
+      dlgB?.remove();
+    });
 
     // Direct DOM removal of an open modal (without calling close()) must rescue dev bar cleanly.
     await page.evaluate(() => {
@@ -319,7 +372,7 @@ test(
     await annotateBtn.click();
     assert.equal(
       await page.evaluate(() => globalThis.__devBarButtonClicks),
-      3,
+      5,
       "Expected dev bar to be rescued and remain clickable after abrupt removal of open modal"
     );
     await page.evaluate(() => document.querySelector('[data-testid="dev-bar-annotate"]')?.remove());
@@ -451,6 +504,61 @@ test(
     assert.match(
       (await bar.locator(".dev-build-bar-right").textContent())?.trim() ?? "",
       /^.+ - \d{4}-\d{2}-\d{2} \d{2}:\d{2}(?: \S+)?$/
+    );
+
+    // Unmounting DevBuildBar while an external modal <dialog> is still open must leave zero stray bar nodes.
+    const unmountResult = await page.evaluate(async () => {
+      const mainSource = await fetch("/next/src/main.ts").then((r) => r.text());
+      const svelteMatch = mainSource.match(/from\s+"([^"]*svelte[^"]*)"/);
+      if (!svelteMatch) throw new Error("Could not resolve Vite svelte module URL");
+      const [{ mount, unmount }, { default: DevBuildBar }] = await Promise.all([
+        import(svelteMatch[1]),
+        import("/next/src/components/DevBuildBar.svelte"),
+      ]);
+      const host = document.createElement("div");
+      document.body.append(host);
+      const beforeCount = document.querySelectorAll('[data-testid="dev-build-bar"]').length;
+      const instance = mount(DevBuildBar, {
+        target: host,
+        props: {
+          info: {
+            branch: "topic/unmount-check",
+            sha: "abcdef1234567890abcdef1234567890abcdef12",
+            shortSha: "abcdef1",
+            builtAt: new Date().toISOString(),
+          },
+        },
+      });
+      await new Promise((resolve) => globalThis.queueMicrotask(resolve));
+      const externalModal = document.createElement("dialog");
+      externalModal.dataset.testid = "surviving-modal";
+      externalModal.textContent = "Surviving modal";
+      document.body.append(externalModal);
+      externalModal.showModal();
+      await new Promise((resolve) => globalThis.queueMicrotask(resolve));
+      const teleportedBeforeUnmount = [...externalModal.querySelectorAll('[data-testid="dev-build-bar"]')].some((el) =>
+        el.textContent?.includes("topic/unmount-check")
+      );
+      await unmount(instance);
+      const strayInModal = [...externalModal.querySelectorAll('[data-testid="dev-build-bar"]')].filter((el) =>
+        el.textContent?.includes("topic/unmount-check")
+      ).length;
+      const strayInDocument = [...document.querySelectorAll('[data-testid="dev-build-bar"]')].filter((el) =>
+        el.textContent?.includes("topic/unmount-check")
+      ).length;
+      const afterCount = document.querySelectorAll('[data-testid="dev-build-bar"]').length;
+      externalModal.close();
+      externalModal.remove();
+      host.remove();
+      return { beforeCount, afterCount, teleportedBeforeUnmount, strayInModal, strayInDocument };
+    });
+    assert.equal(unmountResult.teleportedBeforeUnmount, true, "Expected mounted DevBuildBar to teleport into modal");
+    assert.equal(unmountResult.strayInModal, 0, "Expected zero stray bar nodes inside surviving open modal on unmount");
+    assert.equal(unmountResult.strayInDocument, 0, "Expected zero stray bar nodes in document on unmount");
+    assert.equal(
+      unmountResult.afterCount,
+      unmountResult.beforeCount,
+      "Expected total dev-build-bar count to return to baseline after unmount"
     );
     await page.close();
   }
