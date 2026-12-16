@@ -1004,7 +1004,7 @@ def test_2105_y_screen_reuses_current_info_in_the_command_outdir(
 ) -> None:
     bam = Path(distributed_alignment(tmp_path / "female.bam", x_depth=4, y_depth=0))
     out = tmp_path / "existing-output"
-    api.info.info(api.InfoParams(input=bam, detailed=True, outdir=out))
+    api.inspect.inspect(api.InspectParams(input=bam, detailed=True, outdir=out))
     cache = info_cache_path(bam, out)
     record = json.loads(cache.read_text(encoding="utf-8"))
     record["sex_inference_version"] = SEX_INFERENCE_VERSION
@@ -1385,8 +1385,8 @@ def test_issue_856_unknown_sex_ploidy_refuses_until_explicit_override(
 def test_issue_856_info_preserves_observed_and_declared_sex(tmp_path: Path) -> None:
     bam = distributed_alignment(tmp_path / "S.bam")
     run_wgsextract("library", "facts", "set", "--input", bam, "--sex", "Female")
-    result = api.info.info(
-        api.InfoParams(input=Path(bam), detailed=True, outdir=tmp_path)
+    result = api.inspect.inspect(
+        api.InspectParams(input=Path(bam), detailed=True, outdir=tmp_path)
     )
     assert result.metrics["sex"] == "Male"
     assert result.metrics["sex_confidence"] == "medium"
@@ -1401,15 +1401,15 @@ def test_issue_856_unknown_measurement_recovers_after_index_restored(
     bam = distributed_alignment(tmp_path / "S.bam")
     run_wgsextract("library", "facts", "set", "--input", bam, "--platform", "illumina")
     Path(bam + ".bai").unlink()
-    first = api.info.info(
-        api.InfoParams(input=Path(bam), detailed=True, outdir=tmp_path)
+    first = api.inspect.inspect(
+        api.InspectParams(input=Path(bam), detailed=True, outdir=tmp_path)
     )
     assert first.metrics["sex"] == "Unknown"
     assert SampleWorkspace(tmp_path).detected("sex", bam) is None
     run_command(["samtools", "index", bam])
     assert sample_sex(bam) == "Male"
-    second = api.info.info(
-        api.InfoParams(input=Path(bam), detailed=True, outdir=tmp_path)
+    second = api.inspect.inspect(
+        api.InspectParams(input=Path(bam), detailed=True, outdir=tmp_path)
     )
     assert second.metrics["sex"] == "Male"
     observed = SampleWorkspace(tmp_path).detected("sex", bam)
@@ -1418,7 +1418,9 @@ def test_issue_856_unknown_measurement_recovers_after_index_restored(
 
 def test_issue_856_fast_info_discards_retired_sex_cache(tmp_path: Path) -> None:
     bam = distributed_alignment(tmp_path / "S.bam")
-    api.info.info(api.InfoParams(input=Path(bam), detailed=True, outdir=tmp_path))
+    api.inspect.inspect(
+        api.InspectParams(input=Path(bam), detailed=True, outdir=tmp_path)
+    )
     cache = Path(bam).parent / "manifests" / f"{Path(bam).name}.wgse_info.json"
     old = json.loads(cache.read_text(encoding="utf-8"))
     old.update(
@@ -1427,7 +1429,7 @@ def test_issue_856_fast_info_discards_retired_sex_cache(tmp_path: Path) -> None:
         sex_call=["Female", "raw X/Y reads", "high"],
     )
     cache.write_text(json.dumps(old), encoding="utf-8")
-    result = api.info.info(api.InfoParams(input=Path(bam), outdir=tmp_path))
+    result = api.inspect.inspect(api.InspectParams(input=Path(bam), outdir=tmp_path))
     assert "sex" not in result.metrics
     assert result.details is not None and "sex_call" not in result.details
 
@@ -1435,13 +1437,15 @@ def test_issue_856_fast_info_discards_retired_sex_cache(tmp_path: Path) -> None:
 def test_issue_856_unavailable_sex_keeps_other_cached_info(tmp_path: Path) -> None:
     bam = distributed_alignment(tmp_path / "S.bam")
     Path(bam + ".bai").unlink()
-    api.info.info(api.InfoParams(input=Path(bam), detailed=True, outdir=tmp_path))
+    api.inspect.inspect(
+        api.InspectParams(input=Path(bam), detailed=True, outdir=tmp_path)
+    )
     cache = Path(bam).parent / "manifests" / f"{Path(bam).name}.wgse_info.json"
     data = json.loads(cache.read_text(encoding="utf-8"))
     data["avg_read_len"] = 123
     cache.write_text(json.dumps(data), encoding="utf-8")
-    result = api.info.info(
-        api.InfoParams(input=Path(bam), detailed=True, outdir=tmp_path)
+    result = api.inspect.inspect(
+        api.InspectParams(input=Path(bam), detailed=True, outdir=tmp_path)
     )
     assert result.metrics["avg_read_len"] == 123
     assert result.metrics["sex"] == "Unknown"

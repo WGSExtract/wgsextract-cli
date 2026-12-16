@@ -70,12 +70,19 @@ BUILTIN_CERTIFICATIONS: Mapping[str, Certification] = {
 }
 
 GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
-    "info": {
-        "info": tested(
+    "inspect": {
+        "inspect": tested(
             "2026-11-25",
             "test_info.py",
-            "Alignment statistics checked against fixture records.",
+            "BAM/CRAM, FASTQ, VCF/gVCF/BCF and dFASTA inspection checked on fixtures.",
         ),
+        "inspect build": tested(
+            "2026-11-25",
+            "test_bam_commands.py",
+            "Build identification checked on fixture alignments.",
+        ),
+    },
+    "info": {
         "info chip": tested(
             "2026-11-25",
             "test_microarray_revisions.py",
@@ -113,20 +120,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "2026-12-01",
             "Linux x64 export for the pinned Clair3 SUP v400 checkpoints only.",
             f"{REPO}/issues/1120",
-        ),
-    },
-    "bam": {
-        "bam identify": tested(
-            "2026-11-25",
-            "test_bam_commands.py",
-            "Build identification checked on fixture alignments.",
-        ),
-    },
-    "fastq": {
-        "fastq info": tested(
-            "2026-12-01",
-            "test_fastq_info.py",
-            "Fixture FASTQ sets described: layout, mates, lanes, runs and read counts.",
         ),
     },
     "dev": {
@@ -179,11 +172,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
         ),
     },
     "raw": {
-        "raw info": tested(
-            "2026-12-07",
-            "test_raw_dfasta_info.py",
-            "Fast header/index summary and detailed per-contig composition, sex inference, integrity checks, and M5 verification checked on synthetic .dfna and .dfna.gz files.",
-        ),
         "raw compare": tested(
             "2026-12-07",
             "test_raw_dfasta_compare.py",
@@ -476,11 +464,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             ("Linux",),
             f"{REPO}/issues/1295#issuecomment-7160979567",
             f"{REPO}/blob/main/tests/test_vcf_compare.py",
-        ),
-        "vcf info": tested(
-            "2026-11-25",
-            "test_vcf_info.py",
-            "VCF statistics and build checks on fixtures.",
         ),
         "vcf index": tested(
             "2026-11-25", "test_vcf_info.py", "Tabix and CSI indexes of fixture VCFs."

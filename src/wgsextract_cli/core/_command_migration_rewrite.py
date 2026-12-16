@@ -189,7 +189,107 @@ def _strip_interval_argv(args: list[str]) -> list[str]:
     return cleaned
 
 
-def _rewritten_params(old: str, current: object) -> dict[str, Any] | None:
+_RETAINED_SUBCOMMANDS: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        "info": frozenset({"chip"}),
+    }
+)
+
+_VALUE_OPTIONS = frozenset(
+    {
+        "--input",
+        "-i",
+        "--outdir",
+        "-o",
+        "--ref",
+        "--genome",
+        "--threads",
+        "-t",
+        "--memory",
+        "-m",
+        "--tmp-dir",
+        "--config",
+        "--log-file",
+        "--log-dir",
+        "--result-file",
+        "--parent-pid",
+        "--parent-run",
+        "--root-run",
+        "--run-step",
+        "--read-scope",
+        "--allow-online-only",
+        "--network",
+        "--working-copies",
+        "--working-copy-dir",
+        "--working-copy-max-size",
+        "--working-copy-idle-hours",
+        "--format",
+    }
+)
+
+
+def _has_retained_subcommand(old: str, args: Sequence[str]) -> bool:
+    retained = _RETAINED_SUBCOMMANDS.get(old)
+    if not retained:
+        return False
+    index = 0
+    while index < len(args):
+        token = args[index]
+        if token == "--":
+            return False
+        if token in _VALUE_OPTIONS:
+            index += 2
+            continue
+        if token.startswith("-"):
+            index += 1
+            continue
+        return token in retained
+    return False
+
+
+def _vcf_info_argv(args: list[str]) -> list[str]:
+    has_vcf_input = any(
+        arg == "--vcf-input" or arg.startswith("--vcf-input=") for arg in args
+    )
+    rewritten: list[str] = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--":
+            rewritten.extend(args[index:])
+            break
+        if arg in ("--outdir", "-o"):
+            index += 2
+            continue
+        if arg.startswith("--outdir=") or (arg.startswith("-o") and len(arg) > 2):
+            index += 1
+            continue
+        if has_vcf_input:
+            if arg in ("--input", "-i"):
+                index += 2
+                continue
+            if arg.startswith("--input=") or (arg.startswith("-i") and len(arg) > 2):
+                index += 1
+                continue
+        if arg == "--vcf-input":
+            rewritten.append("--input")
+        elif arg.startswith("--vcf-input="):
+            rewritten.append("--input=" + arg.partition("=")[2])
+        else:
+            rewritten.append(arg)
+        index += 1
+    return rewritten
+
+
+def _is_legacy_vcf_info(command: str) -> bool:
+    from .command_migration import LEGACY_VCF_INFO
+
+    return command == LEGACY_VCF_INFO
+
+
+def _rewritten_params(
+    old: str, current: object, *, for_job: bool = False
+) -> dict[str, Any] | None:
     params = current if isinstance(current, dict) else {}
     updated = dict(params)
     changed = False
@@ -219,6 +319,15 @@ def _rewritten_params(old: str, current: object) -> dict[str, Any] | None:
             if "interval" in updated:
                 updated.pop("interval", None)
                 changed = True
+    if _is_legacy_vcf_info(old):
+        if "vcf_input" in updated:
+            vcf_input = updated.pop("vcf_input")
+            if vcf_input:
+                updated["input"] = vcf_input
+            changed = True
+        if for_job and "outdir" in updated:
+            updated.pop("outdir")
+            changed = True
     if added := _renamed_arguments(old):
         updated.update({k: _param_value(v) for k, v in added.items()})
         changed = True
@@ -308,7 +417,9 @@ def _rewrite_op(mapping: dict[str, Any], renamed_ops: Mapping[str, str]) -> bool
     old = mapping.get("op")
     if not isinstance(old, str) or not _rewrite_name_field(mapping, renamed_ops, "op"):
         return False
-    params = _rewritten_params(old.replace("/", " "), mapping.get("params"))
+    params = _rewritten_params(
+        old.replace("/", " "), mapping.get("params"), for_job=True
+    )
     if params is not None:
         mapping["params"] = params
     return True
@@ -329,6 +440,13 @@ def _rewrite_command_prefix(
     ):
         if body == old or (body.startswith(old) and body[len(old)].isspace()):
             args = body[len(old) :]
+            if old in _RETAINED_SUBCOMMANDS:
+                try:
+                    tokens = shlex.split(args)
+                except ValueError:
+                    tokens = args.split()
+                if _has_retained_subcommand(old, tokens):
+                    return None
             if _is_legacy_ref_library(old):
                 with contextlib.suppress(ValueError):
                     if (
@@ -349,6 +467,10 @@ def _rewrite_command_prefix(
                         canonical := _canonicalize_library_argv(shlex.split(args))
                     ) is not None:
                         args = " " + shlex.join(canonical)
+            elif _is_legacy_vcf_info(old) and args.strip():
+                with contextlib.suppress(ValueError):
+                    cleaned = _vcf_info_argv(shlex.split(args))
+                    args = (" " + shlex.join(cleaned)) if cleaned else ""
             return f"{prefix}{shlex.join(_renamed_argv(old, new))}{args}"
     return None
 
@@ -436,6 +558,8 @@ def _rewrite_step_argv(
         words = old.split()
         if argv[: len(words)] == words:
             args = argv[len(words) :]
+            if _has_retained_subcommand(old, args):
+                return None
             if _is_legacy_ref_library(old) and (lib := _rewrite_ref_library_argv(args)):
                 return lib
             if _is_legacy_ref_dense_sa(old):
@@ -444,6 +568,8 @@ def _rewrite_step_argv(
                 args = _custom_region_argv(args) or args
             elif _is_legacy_library_command(old):
                 args = _canonicalize_library_argv(args) or args
+            elif _is_legacy_vcf_info(old):
+                args = _vcf_info_argv(args)
             return [*_renamed_argv(old, renamed_commands[old]), *args]
     return None
 

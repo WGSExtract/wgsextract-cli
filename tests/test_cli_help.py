@@ -38,6 +38,7 @@ from wgsextract_cli.main import main
 ROOT = Path(__file__).resolve().parents[1]
 ANSI = re.compile(r"\x1b\[")
 JOURNEY = [
+    "inspect",
     "info",
     "microarray",
     "lineage",
@@ -606,10 +607,13 @@ def test_help_for_a_command_shows_its_examples_and_outputs(capsys):
         (["help", "call", "smal"], "Did you mean 'small'? See 'wgsextract help call'."),
         (["annotate", "vep", "--assembly", "grch38"], "Did you mean 'GRCh38'?"),
         (
-            ["info", "--inptu", "x.bam"],
+            ["inspect", "--inptu", "x.bam"],
             "unrecognized option '--inptu'. Did you mean '--input'?",
         ),
-        (["info", "--inptu"], "Did you mean '--input'? See 'wgsextract info --help'."),
+        (
+            ["inspect", "--inptu"],
+            "Did you mean '--input'? See 'wgsextract inspect --help'.",
+        ),
         (
             ["call", "small", "--inptu=x.bam"],
             "unrecognized option '--inptu'. Did you mean '--input'",
@@ -1082,7 +1086,7 @@ def test_next_step_hints_only_on_a_terminal_and_not_for_json_or_quiet(monkeypatc
 
     monkeypatch.setattr(os, "name", "nt")
     monkeypatch.setattr(stdio, "enable_windows_vt", lambda fd: False)
-    hints.print_next_steps(args, _finished("info"), tty := _Tty())
+    hints.print_next_steps(args, _finished("inspect"), tty := _Tty())
     assert (
         "--input 'my genome.cram'" in tty.getvalue()
         or '"my genome.cram"' in tty.getvalue()
@@ -1101,7 +1105,7 @@ def test_next_step_hints_keep_the_runs_input_reference_and_config():
         [
             "--config",
             "p.toml",
-            "info",
+            "inspect",
             "--genome",
             "joe",
             "--input",
@@ -1110,10 +1114,10 @@ def test_next_step_hints_keep_the_runs_input_reference_and_config():
             "r",
         ]
     )
-    (hint, *_) = hints.next_steps("info", args, [])
+    (hint, *_) = hints.next_steps("inspect", args, [])
     assert _parse(shlex.split(hint)[1:]).genome == "joe"
     for words in ("--genome joe --input b.cram", "--ref r", "--config p.toml"):
         assert words in hint
     # --genome alone fills in --input; the hint shouldn't repeat it.
     args = parser.argparse.Namespace(genome="joe", input="/lib/joe/a.cram")
-    assert "--input" not in hints.next_steps("info", args, [])[0]
+    assert "--input" not in hints.next_steps("inspect", args, [])[0]

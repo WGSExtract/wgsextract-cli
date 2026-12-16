@@ -171,7 +171,7 @@
     {#if dfastaSources.length}
       {@const singleDfasta = dfastaSources.length === 1 ? dfastaSources[0] : undefined}
       {@render item(
-        toolTaskHref("file-info", { person, file: singleDfasta, op: "raw/info" }),
+        toolTaskHref("file-info", { person, file: singleDfasta, op: "inspect" }),
         message("next.personTasks.dfastaInfo"),
         message("next.personTasks.dfastaInfoNote"),
         "dfasta"

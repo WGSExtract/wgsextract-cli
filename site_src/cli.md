@@ -29,7 +29,7 @@ wgsextract \
   --ref /refs/hs38.fa \
   --threads auto \
   --memory 2G \
-  info --detailed
+  inspect --detailed
 ```
 :::
 :::
@@ -47,7 +47,7 @@ These examples are intentionally small and explicit. Replace paths and reference
 ::: code-panel title=recipes.sh subtitle="copy, edit, run"
 ```
 # Identify a BAM/CRAM and inspect metadata
-wgsextract --input sample.cram info --detailed
+wgsextract --input sample.cram inspect --detailed
 
 # Sort and index an alignment (sample.bam -> out/sample/sample_sorted.bam)
 wgsextract --input sample.bam --outdir out/sample reads sort

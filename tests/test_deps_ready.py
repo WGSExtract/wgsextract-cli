@@ -547,7 +547,7 @@ def test_1183_a_cram_without_its_genome_names_the_explicit_download(
     )
     cram = _cram(tmp_path, HS37D5_LIKE)
 
-    code, details = ready(capsys, "--config", str(config), "info", "--input", cram)
+    code, details = ready(capsys, "--config", str(config), "inspect", "--input", cram)
 
     reference = item(details, "reference")
     assert (code, reference["status"], reference["blocking"]) == (3, "missing", True)
@@ -568,7 +568,7 @@ def test_1183_a_download_command_is_not_ready_offline(offline, capsys):
 def test_1183_remote_inputs_and_credentials_are_redacted(offline, capsys):
     url = "https://reader:hunter2@example.org/s.bam?X-Amz-Signature=abc123"
 
-    code, details = ready(capsys, "bam", "identify", "--input", url)
+    code, details = ready(capsys, "inspect", "build", "--input", url)
 
     text = json.dumps(details)
     assert "hunter2" not in text and "abc123" not in text
@@ -714,7 +714,7 @@ def test_1183_checking_a_genome_command_line_writes_nothing_in_its_folder(
     )
 
     code, details = ready(
-        capsys, "--config", str(config), "bam", "identify", "--genome", "A"
+        capsys, "--config", str(config), "inspect", "build", "--genome", "A"
     )
 
     assert code == 0

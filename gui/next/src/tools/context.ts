@@ -16,7 +16,6 @@ const alignmentOrVariants = [...alignment, ...variants];
 const alignmentInputs = new Set([
   "reads/align",
   "reads/realign",
-  "info",
   "qc/coverage",
   "lookup/gene",
   "call/all",
@@ -31,7 +30,7 @@ const alignmentInputs = new Set([
   "extract/region",
   "reads/extract",
   "call/y",
-  "bam/identify",
+  "inspect/build",
   "reads/convert",
   "reads/index",
   "reads/merge",
@@ -64,7 +63,6 @@ const variantInputs = new Set([
   "annotate/gnomad",
   "annotate/gtex",
   "vcf/index",
-  "vcf/info",
   "vcf/merge",
   "health/pgx",
   "annotate/pharmgkb",
@@ -120,18 +118,19 @@ export function sourceFormats(op: string, field: string, slug?: string): readonl
     return [...variants, ...dfasta];
   if (op === "microarray") return [...alignmentOrVariants, ...dfasta];
   if (op === "methylation/regions") return [...alignment, "BEDMETHYL"];
+  if (op === "inspect") return [...alignmentOrVariants, ...reads, ...dfasta];
   if (op === "reads/merge") return field === "input" ? reads : alignment;
   if (alignmentInputs.has(op)) return alignment;
   if (variantInputs.has(op)) return variants;
   if (mixedInputs.has(op)) return alignmentOrVariants;
-  if (["consensus/to-gvcf", "raw/info", "raw/phase"].includes(op)) return dfasta;
+  if (["consensus/to-gvcf", "raw/phase"].includes(op)) return dfasta;
   if (op === "raw/compare") return [...dfasta, ...kit];
   if (["library/facts/set", "library/facts", "library/facts/unset", "library/facts/detect-sex"].includes(op))
     return [...alignmentOrVariants, ...kit, ...dfasta];
   if (op === "ancestry/admixture" || op === hirisplexOp) return [...alignmentOrVariants, ...kit, ...dfasta];
   if (op === "qc/fastqc") return ["FASTQ", "BAM", "SAM"];
   if (["info/chip", "microarray/compare", "microarray/liftover", "microarray/merge"].includes(op)) return kit;
-  if (["fastq/info", "reads/split"].includes(op)) return reads;
+  if (op === "reads/split") return reads;
   return [];
 }
 

@@ -27,9 +27,14 @@ class CommandTier:
 # install on some platforms or need their own Pixi environment are advanced.
 COMMAND_TIERS: tuple[CommandTier, ...] = (
     CommandTier(
+        "inspect",
+        CORE,
+        "Inspect a BAM/CRAM, FASTQ, VCF/BCF or dFASTA (.dfna) file.",
+    ),
+    CommandTier(
         "info",
         CORE,
-        "Describe a BAM/CRAM, FASTQ, VCF or raw-data file.",
+        "Coverage reports and microarray chip identification.",
     ),
     CommandTier(
         "microarray",
@@ -54,7 +59,7 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
     CommandTier("call", CORE, "Call variants, phase calls or impute genotypes."),
     CommandTier("consensus", CORE, "Make consensus sequences or reconstruct a gVCF."),
     CommandTier("annotate", CORE, "Add evidence to variant calls."),
-    CommandTier("vcf", CORE, "Inspect, filter, repair and export variant files."),
+    CommandTier("vcf", CORE, "Filter, repair, compare and export variant files."),
     CommandTier("vep", SETUP, "Download, verify and delete VEP caches."),
     CommandTier(
         "report",
@@ -79,7 +84,6 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
     CommandTier(
         "help", SETUP, "List every command, or explain one: 'help call small'."
     ),
-    CommandTier("bam", ADVANCED, "Convert, unalign and identify BAM/CRAM files."),
     CommandTier(
         "ancestry", ADVANCED, "Admixture, relatedness and runs of homozygosity."
     ),
@@ -89,11 +93,10 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
         "Research-only clinical, PGx, gene and panel analyses.",
     ),
     CommandTier("qc", ADVANCED, "Read and VCF quality reports."),
-    CommandTier("fastq", ADVANCED, "Describe a sample's FASTQ files by lane and run."),
     CommandTier(
         "raw",
         ADVANCED,
-        "Inspect, compare and phase diploid FASTA (.dfna) files.",
+        "Compare and phase diploid FASTA (.dfna) files.",
     ),
     CommandTier("cohort", ADVANCED, "Summarize variants across a local cohort."),
     CommandTier(
@@ -211,7 +214,7 @@ JOURNEYS: tuple[Journey, ...] = (
         "A BAM or CRAM from a sequencing service (Nebula, Dante Labs, "
         "Sequencing.com, ...)",
         (
-            ("info", "check the reference build, file health and coverage"),
+            ("inspect", "check the reference build, file health and coverage"),
             ("microarray", "make 23andMe/AncestryDNA-style files to upload"),
             ("lineage y", "find the paternal haplogroup"),
             ("lineage mt", "find the maternal haplogroup"),
@@ -221,23 +224,23 @@ JOURNEYS: tuple[Journey, ...] = (
     Journey(
         "A BAM or CRAM on the wrong build (hg19 when you want hg38, or the reverse)",
         (
-            ("info", "see which build it is"),
+            ("inspect", "see which build it is"),
             ("reads realign", "re-map it to the other build"),
-            ("info", "check the new file, then continue as above"),
+            ("inspect", "check the new file, then continue as above"),
         ),
     ),
     Journey(
         "FASTQ files (raw reads)",
         (
-            ("info", "see the layout, read count, read length and platform"),
+            ("inspect", "see the layout, read count, read length and platform"),
             ("reads align", "map the reads to a reference, making a BAM/CRAM"),
-            ("info", "check the result, then continue as for a BAM/CRAM"),
+            ("inspect", "check the result, then continue as for a BAM/CRAM"),
         ),
     ),
     Journey(
         "A VCF (from a provider or another pipeline)",
         (
-            ("info", "see its build, samples and record counts"),
+            ("inspect", "see its build, samples and record counts"),
             ("vcf repair", "fix its compression, sorting, contig names and index"),
             ("annotate clinvar", "add ClinVar clinical significance"),
             ("vcf filter", "keep a gene, region or quality range"),
@@ -247,7 +250,7 @@ JOURNEYS: tuple[Journey, ...] = (
     ),
     Journey(
         "A consumer raw-data file (23andMe, AncestryDNA, ...)",
-        (("info", "identify the vendor, chip and revision"),),
+        (("info chip", "identify the vendor, chip and revision"),),
     ),
 )
 

@@ -11,7 +11,7 @@
    * are downloads: their time comes from the simulated network speed. */
   var OPS = {
     "call/small": ["job", "Call small variants", 40, "Call small variants from aligned reads"],
-    info: ["query", "File info", 0.2, "Read a BAM, CRAM or FASTQ header and summarise it"],
+    inspect: ["query", "Inspect file", 0.2, "Inspect a BAM/CRAM, FASTQ, VCF/gVCF/BCF or dFASTA file"],
     "qc/coverage": ["job", "Coverage", 25, "Coverage per chromosome"],
     "library/facts": ["query", "Sample", 0.1, "Show a sample's settings"],
     "ref/status": ["query", "Reference status", 0.1, "Which reference data is installed"],
@@ -74,7 +74,7 @@
     "reads/unsort": ["job", "Mark unsorted", 15, "Copy with an unsorted header"],
     "reads/unindex": ["job", "Remove indexes", 0.1, "Delete index files, keeping the reads"],
     "reads/merge": ["job", "Merge runs", 35, "Merge sorted files from one sample"],
-    "bam/identify": ["query", "Identify reference", 0.1, "Read the sequence dictionary"],
+    "inspect/build": ["query", "Identify reference", 0.1, "Read the sequence dictionary"],
     "reads/repair": ["job", "Repair FTDNA read names", 20, "Write a repaired BAM copy"],
     "vcf/repair": ["job", "Repair a VCF", 1, "Write a repaired VCF copy"],
     "library/facts/set": ["job", "Set sample overrides", 0.1, "Record sex and platform overrides"],
@@ -225,7 +225,7 @@
       return [{ path: p.output || dir + "/" + name, gb: gb, kind: kind, role: "output" }];
     }
     var bamSize = size * (file && file.tag === "CRAM" ? 3 : 1);
-    if (op === "reads/unindex" || op === "sign/verify" || op === "library/facts" || op === "info/chip" || op === "bam/identify") return [];
+    if (op === "reads/unindex" || op === "sign/verify" || op === "library/facts" || op === "info/chip" || op === "inspect/build") return [];
     if (op === "library/facts/set" || op === "library/facts/unset") return output("wgsextract.sample.toml", 0.000001, "toml");
     if (op === "reads/sort" || op === "reads/unsort") {
       var kind = file && file.tag === "CRAM" ? "cram" : "bam";

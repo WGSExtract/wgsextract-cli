@@ -40,8 +40,8 @@ step bootstrap   "$WGSE" ref bootstrap --ref "$OUT/reference"
 # HG00096 is male, but the rebased mini genome has no informative chrX assay.
 # Declare the fixture metadata rather than weakening unknown-sex ploidy checks.
 step sample_sex  "$WGSE" library facts set --input "$BAM" --sex Male
-step info        "$WGSE" info --input "$BAM" --ref "$REF" --outdir "$OUT/info" --detailed
-step info_cram   "$WGSE" info --input "$CRAM" --ref "$REF" --outdir "$OUT/info_cram"
+step info        "$WGSE" inspect --input "$BAM" --ref "$REF" --outdir "$OUT/info" --detailed
+step info_cram   "$WGSE" inspect --input "$CRAM" --ref "$REF" --outdir "$OUT/info_cram"
 step mt_bam      "$WGSE" reads extract --region mt --input "$BAM" --ref "$REF" --outdir "$OUT/mt_bam"
 step mito_vcf    "$WGSE" call mt --input "$BAM" --ref "$REF" --outdir "$OUT/mito_vcf"
 step mt_haplo    "$WGSE" lineage mt --download --input "$BAM" --ref "$REF" --outdir "$OUT/mt_haplo"
@@ -60,5 +60,5 @@ step align       "$WGSE" reads align --r1 "$R1" --r2 "$R2" --ref "$REF" --outdir
 # The scenario explicitly installed this optional environment before the workload.
 step gatk        "$WGSE" call small --caller gatk --input "$BAM" --ref "$REF" --region 20:1-200000 --outdir "$OUT/gatk"
 # A bad input must fail loudly, not "succeed" with no output.
-step must_fail   "$WGSE" info --input "$DATA/does-not-exist.bam" --outdir "$OUT/must_fail"
+step must_fail   "$WGSE" inspect --input "$DATA/does-not-exist.bam" --outdir "$OUT/must_fail"
 echo "workload finished"

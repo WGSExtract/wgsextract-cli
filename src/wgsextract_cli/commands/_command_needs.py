@@ -81,8 +81,10 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
     {
         "help": CommandNeeds(INSTANT),
         "config": CommandNeeds(INSTANT),
+        # inspect
+        "inspect": _n(SECONDS, optional="bcftools htsfile samtools tabix"),
+        "inspect build": _n(SECONDS, *_SAM, optional="bcftools", scale=""),
         # info
-        "info": _n(SECONDS, *_SAM, optional="bcftools"),
         "info chip": _n(SECONDS, optional="samtools", scale=" for a raw-data file"),
         # tools
         "tools check": _n(SECONDS, scale=""),
@@ -92,10 +94,6 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "tools install": _n(DOWNLOAD, optional="java java17"),
         "tools remove": _n(SECONDS, scale=""),
         "tools model clair3-onnx": _n(MINUTES, scale=""),
-        # bam
-        "bam identify": _n(SECONDS, *_SAM, optional="bcftools", scale=""),
-        # fastq
-        "fastq info": _n(SECONDS, scale=" for a sample's FASTQs"),
         # dev
         "dev fake-data": _n(
             SECONDS,
@@ -120,7 +118,6 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "microarray merge": _n(SECONDS, scale=" for 2-10 raw-data files"),
         "microarray liftover": _n(SECONDS, scale=" for one raw-data file"),
         # raw
-        "raw info": _n(SECONDS, scale=" (minutes with --detailed on whole genomes)"),
         "raw compare": _n(SECONDS, scale=" (minutes for two whole-genome .dfna files)"),
         "raw phase": _n(MINUTES, "bgzip", "samtools"),
         # lineage
@@ -230,7 +227,6 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
             MINUTES, "bcftools", "tabix", "vep-rs", optional="samtools vep"
         ),
         # vcf
-        "vcf info": _n(SECONDS, "bcftools", optional="htsfile samtools tabix"),
         "vcf index": _n(SECONDS, "bcftools"),
         "vcf unindex": _n(SECONDS),
         "vcf compress": _n(MINUTES, "bcftools", "bgzip", optional="tabix"),

@@ -145,7 +145,7 @@ def test_2606_p7_in_process_harness_requires_explicit_worker_command(
     try:
         with pytest.raises(RuntimeError, match="worker_command"):
             harness._admit_and_run(
-                "info",
+                "inspect",
                 {"params": {"input": str(tmp_path / "a.bam")}},
                 allow_online=False,
                 digest=None,

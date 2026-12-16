@@ -247,11 +247,11 @@ def test_platform_override(seqs, folder):
 @needs_htslib
 def test_info_records_what_later_commands_read(seqs, folder):
     bam = _bam(seqs, folder / "s.bam", MALE)
-    assert _cli("info", "--detailed", "--input", bam)[0] == 0
+    assert _cli("inspect", "--detailed", "--input", bam)[0] == 0
     workspace = SampleWorkspace(folder)
     facts = workspace.describe(bam)["files"]["s.bam"]["facts"]
     assert {"sex", "platform", "read_length", "mean_coverage"} <= set(facts)
-    assert facts["sex"]["by"].endswith(" info")
+    assert facts["sex"]["by"].endswith(" inspect")
 
     # Without info's own cache, the sex comes from the workspace alone.
     (folder / "WGSEv6" / "manifests" / "s.bam.wgse_info.json").unlink()
@@ -289,7 +289,7 @@ def test_a_report_on_another_thread_does_not_pause_info_recording(seqs, folder):
     other.start()
     try:
         assert paused.wait(60)
-        api.info.info(api.InfoParams(input=Path(bam), outdir=folder))
+        api.inspect.inspect(api.InspectParams(input=Path(bam), outdir=folder))
     finally:
         done.set()
         other.join()

@@ -189,7 +189,7 @@ class TestExpertScenariosSmoke:
 
     def test_quiet_mode(self):
         # Verify quiet mode suppresses informational logs
-        rc, stdout, stderr = run_cli(["info", "--input", self.bam, "--quiet"])
+        rc, stdout, stderr = run_cli(["inspect", "--input", self.bam, "--quiet"])
         assert rc == 0
         # Check that common info icons/tags are NOT present
         assert "ℹ️" not in stdout and "ℹ️" not in stderr
@@ -266,9 +266,9 @@ class TestExpertScenariosSmoke:
             shutil.move(os.path.join(outdir, "fake.cram.crai"), cram + ".crai")
 
         # Run info and compare MD5
-        rc1, out1, err1 = run_cli(["info", "--input", str(bam), "--quiet"])
+        rc1, out1, err1 = run_cli(["inspect", "--input", str(bam), "--quiet"])
         rc2, out2, err2 = run_cli(
-            ["info", "--input", cram, "--ref", self.ref, "--quiet"]
+            ["inspect", "--input", cram, "--ref", self.ref, "--quiet"]
         )
         assert rc1 == 0, f"{out1}\n{err1}"
         assert rc2 == 0, f"{out2}\n{err2}"
@@ -300,7 +300,7 @@ class TestSpecialPathsSmoke:
         shutil.copyfile(sliced_bam, special_bam)
         shutil.copyfile(f"{sliced_bam}.bai", special_bam + ".bai")
 
-        rc, stdout, stderr = run_cli(["info", "--input", special_bam])
+        rc, stdout, stderr = run_cli(["inspect", "--input", special_bam])
         assert rc == 0
         assert "Avg Read Length" in stdout or "Avg Read Length" in stderr
 

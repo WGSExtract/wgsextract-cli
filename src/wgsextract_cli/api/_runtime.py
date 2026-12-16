@@ -649,7 +649,11 @@ def _prepare(params: Params, result: CommandResult) -> Path | None:
         dry_run=bool(getattr(params, "dry_run", False)),
     )
     outdir = getattr(params, "outdir", None)
-    if not params.PRIVATE_PROVENANCE and isinstance(outdir, Path):
+    if (
+        not params.PRIVATE_PROVENANCE
+        and not execution_context.current().read_only
+        and isinstance(outdir, Path)
+    ):
         from wgsextract_cli.core.output_location import make_output_folder
 
         return make_output_folder(outdir)

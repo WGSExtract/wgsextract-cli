@@ -73,7 +73,9 @@ def _fail_info(capfd: pytest.CaptureFixture[str], tmp_path: Path) -> Path:
     folder.mkdir(parents=True)
     bam = folder / f"{SAMPLE}.hg38.bam"
     bam.write_bytes(b"not a BAM")
-    code, _, err = _cli(capfd, "info", "--input", str(bam), "--outdir", str(tmp_path))
+    code, _, err = _cli(
+        capfd, "inspect", "--input", str(bam), "--outdir", str(tmp_path)
+    )
     assert code == 1 and "Invalid alignment input" in err
     return bam
 
@@ -89,7 +91,7 @@ def test_failed_run_report_names_the_failure_but_nothing_personal(
     details = json.loads(out)["details"]
     fields = _issue_fields(details["url"])
     assert details["source"] == "last run"
-    assert fields["title"] == "info failed (exit code 1)"
+    assert fields["title"] == "inspect failed (exit code 1)"
     assert "Invalid alignment input <path>/<file>.bam" in fields["diagnostics"]
     assert "exit code 1" in fields["diagnostics"]
     assert "--input <path>/<file>.bam" in fields["diagnostics"]
@@ -151,7 +153,7 @@ def test_a_result_file_does_not_garble_the_report(
     result = tmp_path / "gui-result" / "result.json"
     result.parent.mkdir()
     code, _, _ = _cli(
-        capfd, "info", "--input", str(bam), "--outdir", str(tmp_path),
+        capfd, "inspect", "--input", str(bam), "--outdir", str(tmp_path),
         "--result-file", str(result),
     )  # fmt: skip
     assert code == 1
@@ -278,9 +280,9 @@ def test_redactor_keeps_what_diagnoses_a_problem() -> None:
 
 def test_command_line_paths_with_spaces_are_reduced_whole() -> None:
     redactor = Redactor(sensitive=["Jane Q Public"])
-    argv = ["info", "--input", r"C:\Data\Jane Q Public.bam", "--ref=/r/my ref.fa"]
+    argv = ["inspect", "--input", r"C:\Data\Jane Q Public.bam", "--ref=/r/my ref.fa"]
     assert redactor.argv(argv) == [
-        "info",
+        "inspect",
         "--input",
         "<path>/<file>.bam",
         "--ref=<path>/<file>.fa",

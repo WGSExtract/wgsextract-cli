@@ -29,11 +29,6 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract vcf compare --callset a=caller-a.vcf.gz --callset b=caller-b.vcf.gz --ref GRCh38.fa --atomize --emit-partition-vcfs --outdir comparison",
         "wgsextract vcf compare --mode unique --callset child=child.vcf.gz --callset parent=parent.g.vcf.gz --include child --exclude parent --reference-evidence gvcf --emit-vcf",
     ),
-    "vcf info": _h(
-        "Prints a VCF summary (reference model/build, samples, format, record counts); "
-        "writes no files unless --card is set.",
-        f"wgsextract vcf info {_VCF_IN}",
-    ),
     "vcf index": _h(
         "<input>.tbi (or .csi for a BCF or contigs over 512 Mb) beside the VCF.",
         f"wgsextract vcf index {_VCF_IN}",

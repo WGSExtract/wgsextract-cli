@@ -75,11 +75,8 @@ const recipes: Readonly<Record<string, Reader>> = {
   "annotate/gerp": variants,
   "annotate/phylop": variants,
   microarray: { metrics: [["vcf_sample", "text"]] },
-  info: { inspection: true },
-  "bam/identify": { inspection: true },
-  "fastq/info": { inspection: true },
-  "vcf/info": { inspection: true },
-  "raw/info": { inspection: true },
+  inspect: { inspection: true },
+  "inspect/build": { inspection: true },
   "info/chip": { inspection: true },
   "qc/fastqc": {
     metrics: [

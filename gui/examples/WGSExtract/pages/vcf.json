@@ -46,7 +46,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "info",
+              "inspect",
               "--input",
               "{{vcf_path}}"
             ],

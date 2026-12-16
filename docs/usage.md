@@ -164,7 +164,7 @@ progress line and as a `contig` event.
 Persistent logging is off by default. Choose a **new, dedicated** path:
 
 ```sh
-pixi run wgsextract info --input sample.bam --log-file out/run.log
+pixi run wgsextract inspect --input sample.bam --log-file out/run.log
 ```
 
 Or set `log_dir = "~/wgse_logs"` in `config.toml` for unique per-run logs.
@@ -213,7 +213,7 @@ measured length; without them an `n_counts_unavailable` warning says breadth
 and depth include the N gaps. The printed rows are TSV (CSV with `info --csv`).
 `--with-bins` also runs the normal coverage summary but shows the bin table
 (v4's "Bin Coverage by Sequence Name") in its place, and reuses up-to-date
-whole-file reports, applying the current N counts; `info --detailed` then
+whole-file reports, applying the current N counts; `inspect --detailed` then
 shows that run's breadth. Breadth everywhere is likewise a share of the non-N
 bases. Without `--bins`, summary and cache behaviour are unchanged.
 

@@ -903,7 +903,6 @@
 "next.coverage.unavailable" = "Das gespeicherte Abdeckungsergebnis ist nicht verfügbar."  # i18n-source-hash:e6300352
 "next.coverage.wholeFile" = "Gesamte Datei"  # i18n-source-hash:9d83ec13
 "next.data.catalog.align-fastq" = "Ausrichtung von FASTQ"  # i18n-source-hash:8ccaa8ac
-"next.data.catalog.alignment-file-facts" = "Angaben zur Anpassungsdatei"  # i18n-source-hash:022a2363
 "next.data.catalog.ancestry-proportions" = "Ancestral Roots (ein Admixture-Rechner)"  # i18n-source-hash:15012464
 "next.data.catalog.annotation-chain" = "Annotationskette"  # i18n-source-hash:39525747
 "next.data.catalog.basecall-nanopore-signal" = "Basecall Nanoporensignal"  # i18n-source-hash:dfe3e597
@@ -922,14 +921,12 @@
 "next.data.catalog.copy-number-changes" = "Änderungen der Kopiernummer"  # i18n-source-hash:7a5eb54b
 "next.data.catalog.deepvariant" = "DeepVariant"  # i18n-ignore
 "next.data.catalog.detailed-coverage" = "Detaillierte Abdeckung"  # i18n-source-hash:2d8de3a4
-"next.data.catalog.dfasta-file-facts" = "dFASTA-Dateifakten"  # i18n-source-hash:e5b9d516
 "next.data.catalog.diploid-consensus-fasta-dfna" = "dFASTA erzeugen (diploide Konsensus-FASTA, .dfna)"  # i18n-source-hash:d02ee802
 "next.data.catalog.dna-test-chip-facts" = "Microarray-Chip-Daten"  # i18n-source-hash:84be28f1
 "next.data.catalog.dna-test-files" = "Microarray-Dateien"  # i18n-source-hash:6eeac9bf
 "next.data.catalog.dog-or-cat-genome" = "Genom von Hunden oder Katzen"  # i18n-source-hash:1465f0b4
 "next.data.catalog.drug-response-annotations" = "Drug-Response-Annotationen"  # i18n-source-hash:13593765
 "next.data.catalog.family-trio" = "Familientrio"  # i18n-source-hash:d1abead9
-"next.data.catalog.fastq-file-facts" = "FASTQ Datei Fakten"  # i18n-source-hash:66f9bbc3
 "next.data.catalog.file-info-reference" = "Datei-Info & Referenz"  # i18n-source-hash:5e3697bf
 "next.data.catalog.filter-variants" = "Filtervarianten"  # i18n-source-hash:da054b09
 "next.data.catalog.freebayes" = "FreeBayes"  # i18n-ignore
@@ -944,6 +941,7 @@
 "next.data.catalog.index-bam-or-cram" = "Index BAM oder CRAM"  # i18n-source-hash:d8bd0372
 "next.data.catalog.index-reference-fasta" = "Indexreferenz FASTA"  # i18n-source-hash:957ff90f
 "next.data.catalog.index-vcf-or-bcf" = "Index VCF oder BCF"  # i18n-source-hash:8e1fdd30
+"next.data.catalog.inspect-file-facts" = "Dateifakten"  # i18n-source-hash:aae7d635
 "next.data.catalog.make-an-unsorted-copy" = "Machen Sie eine unsortierte Kopie"  # i18n-source-hash:16ae33eb
 "next.data.catalog.merge-read-files" = "Merge Read Files"  # i18n-source-hash:4b861f04
 "next.data.catalog.merge-variant-calls" = "Zusammenführung von Variantenaufrufen"  # i18n-source-hash:39b08ef8
@@ -973,7 +971,6 @@
 "next.data.catalog.trio-phase-dfasta" = "dFASTA im Trio phasen (.hfna)"  # i18n-source-hash:d1a38a26
 "next.data.catalog.unmapped-reads" = "Unmapped Reads"  # i18n-source-hash:846f82ca
 "next.data.catalog.variant-calling" = "Variantenaufruf"  # i18n-source-hash:4e84e735
-"next.data.catalog.variant-file-facts" = "Angaben zu den Variantendateien"  # i18n-source-hash:06e3613e
 "next.data.catalog.variant-table" = "Variantentabelle"  # i18n-source-hash:33d184cb
 "next.data.catalog.vcf-gene-callability" = "VCF Gen Callability"  # i18n-source-hash:e2ce45e3
 "next.data.catalog.vcf-quality" = "VCF Qualität"  # i18n-source-hash:e2501361
@@ -1913,7 +1910,6 @@
 "next.data.recipe.raw-compare-input-help" = "Wählen Sie eine diploide Konsensus-FASTA (.dfna/.dfna.gz) oder eine Mikroarray-RAW-Datei, wenn die zweite Datei eine dFASTA ist."  # i18n-source-hash:422dd991
 "next.data.recipe.raw-compare-input2" = "Zweite dFASTA- oder Mikroarray-Datei"  # i18n-source-hash:39a954a9
 "next.data.recipe.raw-compare-input2-help" = "Wählen Sie eine zweite dFASTA oder eine Mikroarray-RAW-Datei auf demselben Referenz-Build."  # i18n-source-hash:8a60fda3
-"next.data.recipe.raw-info-detailed-help" = "Alle Contigs auf Basenzusammensetzung, Heterozygotie, Indels, Geschlechtsbestimmung, Integritätsprüfungen und HTML-Bericht prüfen."  # i18n-source-hash:0b662dea
 "next.data.recipe.raw-info-verify-md5" = "Contig-MD5-Prüfsummen prüfen"  # i18n-source-hash:c813ce1c
 "next.data.recipe.raw-info-verify-md5-help" = "Das [M5=...]-Kopfzeilen-Tag jedes Contigs gegen die passende Referenz-FASTA prüfen (schließt Detailprüfung ein)."  # i18n-source-hash:4f7b9246
 "next.data.recipe.raw-phase-child-help" = "Wählen Sie die zu phasende diploide Konsensus-FASTA (.dfna oder .dfna.gz) des Kindes."  # i18n-source-hash:858dc33f
@@ -2188,9 +2184,6 @@
 "next.data.run.extract-ydna-vcf.action" = "Call Y Varianten"  # i18n-source-hash:e6e788da
 "next.data.run.extract-ydna-vcf.lesson" = "Dies nennt Varianten, die von den Y-Reads unterstützt werden, keine Haplogruppe an sich."  # i18n-source-hash:d81708ef
 "next.data.run.extract-ydna-vcf.output" = "Y-Chromosom VCF"  # i18n-source-hash:2d2631c2
-"next.data.run.fastq-info.action" = "FASTQ prüfen"  # i18n-source-hash:58898585
-"next.data.run.fastq-info.lesson" = "Read Counts und Längenzusammenfassungen beschreiben, was sich in der Datei befindet, nicht die Ausrichtungsqualität."  # i18n-source-hash:1aceb2fe
-"next.data.run.fastq-info.output" = "FASTQ Datei Fakten"  # i18n-source-hash:66f9bbc3
 "next.data.run.health-paralogs.action" = "Paraloge Gene typisieren"  # i18n-source-hash:cec9c635
 "next.data.run.health-paralogs.caveat" = "Validiert für PacBio-HiFi-Gesamtgenom-Alignments; Unterstützung für Oxford Nanopore ist experimentell und nicht validiert."  # i18n-source-hash:7d32549f
 "next.data.run.health-paralogs.lesson" = "Berichtet Kopienzahl je Locus, genspezifische Aufrufe und explizite Nicht-Aufrufe für komplexe Loci wie SMN1, PMS2 und STRC. Leer lassen für alle unterstützten Loci des Referenzbuilds."  # i18n-source-hash:7208af49
@@ -2216,7 +2209,7 @@
 "next.data.run.info-gene.output" = "Genzusammenfassung"  # i18n-source-hash:b6a0328a
 "next.data.run.info.action" = "Akte der Inspektion"  # i18n-source-hash:57d4a65a
 "next.data.run.info.lesson" = "Header-Fakten können eine Referenz identifizieren, aber nicht von selbst beweisen, dass die gesamte Datei intakt ist."  # i18n-source-hash:1da3ea2d
-"next.data.run.info.output" = "Angaben zur Anpassungsdatei"  # i18n-source-hash:022a2363
+"next.data.run.info.output" = "Dateifakten"  # i18n-source-hash:aae7d635
 "next.data.run.lineage-mt-haplogroup.action" = "mtDNA-Haplogruppe bestimmen"  # i18n-source-hash:203232b6
 "next.data.run.lineage-mt-haplogroup.lesson" = "Mitochondriale DNA zeichnet eine Mutterlinie nach. Geringe Abdeckung oder mehrdeutige Marker können das Ergebnis einschränken."  # i18n-source-hash:1b87fa0b
 "next.data.run.lineage-mt-haplogroup.output" = "Haplogruppennachweise der Mutter"  # i18n-source-hash:c266bfac
@@ -2284,9 +2277,6 @@
 "next.data.run.raw-from-fasta.action" = "Dekodiploid FASTA"  # i18n-source-hash:882557f9
 "next.data.run.raw-from-fasta.lesson" = "Dekodieren Sie ein kompatibles diploides FASTA mit seiner Referenz, wobei Sie bei Bedarf No-Call-Informationen beibehalten."  # i18n-source-hash:ff345d8f
 "next.data.run.raw-from-fasta.output" = "Variantenaufrufe (VCF)"  # i18n-source-hash:08222661
-"next.data.run.raw-info.action" = "dFASTA prüfen"  # i18n-source-hash:6746f00f
-"next.data.run.raw-info.lesson" = "Der Schnellmodus liest nur Kopfzeilen und Indizes; der Detailmodus prüft alle Contigs auf Abrufbarkeit, Heterozygotie, Indels und Geschlecht."  # i18n-source-hash:168bd471
-"next.data.run.raw-info.output" = "dFASTA-Herkunft, Abrufbarkeit und Zusammenfassung"  # i18n-source-hash:665791b4
 "next.data.run.raw-phase.action" = "In haploide FASTAs phasen"  # i18n-source-hash:d5d9bda3
 "next.data.run.raw-phase.lesson" = "Nutzt Mendelsche Vererbung aus einer oder beiden Eltern-dFASTAs, um die diploide Sequenz des Kindes in mütterliche und väterliche Haplotypen zu trennen."  # i18n-source-hash:d214b933
 "next.data.run.raw-phase.output" = "Mütterliche und väterliche haploide FASTAs (.hfna.gz) und Zusammenfassung"  # i18n-source-hash:20de2c07
@@ -2389,9 +2379,6 @@
 "next.data.run.vcf-index.action" = "Bauvariantenindex"  # i18n-source-hash:e3a1359e
 "next.data.run.vcf-index.lesson" = "Ein Regionsindex erfordert eine entsprechend komprimierte und sortierte Variante."  # i18n-source-hash:de12fe91
 "next.data.run.vcf-index.output" = "Variable Index"  # i18n-source-hash:c50fd30f
-"next.data.run.vcf-info.action" = "VCF prüfen"  # i18n-source-hash:fb75f3f1
-"next.data.run.vcf-info.lesson" = "Samples und Felder im Header beschreiben die Struktur des Callsets, nicht die Gültigkeit einzelner Calls."  # i18n-source-hash:ec90e8fb
-"next.data.run.vcf-info.output" = "Angaben zu den Variantendateien"  # i18n-source-hash:06e3613e
 "next.data.run.vcf-merge.action" = "Zusammenführung von Variantenaufrufen"  # i18n-source-hash:39b08ef8
 "next.data.run.vcf-merge.lesson" = "Fehlende Anrufe können auch dann fehlen, wenn beide Dateien die Region abdecken."  # i18n-source-hash:072bcbb0
 "next.data.run.vcf-merge.output" = "Zusammengeführtes VCF"  # i18n-source-hash:811a90c0

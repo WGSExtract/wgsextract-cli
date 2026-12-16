@@ -39,7 +39,7 @@ func TestHelperWorkerProcess(t *testing.T) {
 	switch mode {
 	case "roundtrip":
 		fmt.Fprintln(os.Stderr, "helper worker stderr diagnostic line")
-		fmt.Fprintln(os.Stdout, `{"event":"invocation","invocation":{"argv":["wgsextract","info","coverage"],"shell":"posix","command":"wgsextract info coverage"}}`)
+		fmt.Fprintln(os.Stdout, `{"event":"invocation","invocation":{"argv":["wgsextract","qc","coverage"],"shell":"posix","command":"wgsextract qc coverage"}}`)
 		fmt.Fprintln(os.Stdout, `{"event":"progress","stage":"start","step":"qc/coverage","message":"starting","fraction":0.0,"fraction_scope":"job"}`)
 		fmt.Fprintln(os.Stdout, "plain non-json tool output routed to job log")
 		fmt.Fprintln(os.Stdout, `{"event":"progress","stage":"scan","step":"depth","step_status":"running","message":"scanning","fraction":0.5,"fraction_scope":"step","working_copy":{"bytes":4096,"idle_hours":24}}`)
@@ -738,7 +738,7 @@ func TestExecWorkerProtocolRoundTrip(t *testing.T) {
 		t.Fatalf("status = %s (err=%+v), want succeeded", finalSnap.Status(), finalSnap.Error())
 	}
 	view := finalSnap.View(ViewOptions{Full: true, IncludeInvocation: true})
-	if view.Invocation == nil || view.Invocation.Command != "wgsextract info coverage" {
+	if view.Invocation == nil || view.Invocation.Command != "wgsextract info coverage-sample" {
 		t.Fatalf("missing invocation from subprocess: %+v", view.Invocation)
 	}
 	if view.WorkingCopy == nil || view.WorkingCopy.Bytes != 4096 {

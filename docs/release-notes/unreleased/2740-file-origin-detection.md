@@ -1,6 +1,6 @@
 ## New
 
-- `info` (fast and detailed), `fastq info`, and `vcf info` now record structured
+- `inspect` (fast and detailed, across BAM/CRAM, FASTQ, and VCF/gVCF/BCF) now records structured
   `file_origin` metadata in their result details—covering sequencing lab/center
   (`@RG CN:` or unambiguous provider tags, with explicit provenance), sequencer /
   machine (`@RG PM:` or read-name detection), platform (`@RG PL:`), aligner

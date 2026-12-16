@@ -343,7 +343,7 @@ export function savedResultSnippet(
     ].filter(Boolean);
     if (parts.length) return { value: parts.join(" · ") };
   }
-  if (job.op === "info" || job.op === "fastq/info" || job.op === "vcf/info") {
+  if (job.op === "inspect") {
     const origin = extractFileOrigin(job);
     if (origin) {
       const parts = [
@@ -353,8 +353,6 @@ export function savedResultSnippet(
       ].filter(Boolean);
       if (parts.length) return { value: parts.join(" · ") };
     }
-  }
-  if (job.op === "raw/info") {
     const summary = extractDfastaInfoSummary(job);
     const parts = [
       summary.build,

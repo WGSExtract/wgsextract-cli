@@ -160,11 +160,11 @@ def fake_data() -> tuple[Path, Path]:
 
 
 def test_params_coerce_paths_and_validate():
-    params = api.InfoParams(input="a.bam", ref="")  # type: ignore[arg-type]
+    params = api.InspectParams(input="a.bam", ref="")  # type: ignore[arg-type]
     assert params.input == Path("a.bam")
     assert params.ref is None
     with pytest.raises(api.UsageError, match="--input required"):
-        api.InfoParams(input=None)  # type: ignore[arg-type]
+        api.InspectParams(input=None)  # type: ignore[arg-type]
     with pytest.raises(api.UsageError, match="panel"):
         api.YStrParams(input=Path("a.bam"), panel="nope")
     with pytest.raises(api.UsageError):
@@ -189,8 +189,8 @@ def test_from_namespace_reads_cli_values_and_defaults_the_rest():
     )
     # Attributes the namespace lacks take the field defaults.
     assert from_namespace(
-        api.InfoParams, argparse.Namespace(input="a.bam")
-    ) == api.InfoParams(input=Path("a.bam"))
+        api.InspectParams, argparse.Namespace(input="a.bam")
+    ) == api.InspectParams(input=Path("a.bam"))
 
 
 def test_config_fills_unset_fields_only(fake_data):
@@ -198,11 +198,11 @@ def test_config_fills_unset_fields_only(fake_data):
 
     bam, ref = fake_data
     settings["reference_fasta"] = str(ref)
-    seen: list[api.InfoParams] = []
-    _runtime.run_inline(api.InfoParams(input=bam), seen.append)
+    seen: list[api.InspectParams] = []
+    _runtime.run_inline(api.InspectParams(input=bam), seen.append)
     assert seen[0].ref == ref
     seen.clear()
-    _runtime.run_inline(api.InfoParams(input=bam, ref=Path("x.fa")), seen.append)
+    _runtime.run_inline(api.InspectParams(input=bam, ref=Path("x.fa")), seen.append)
     assert seen[0].ref == Path("x.fa")
 
 
@@ -320,7 +320,9 @@ def test_cancel_token_callbacks():
 
 def test_failure_raises_with_the_result(tmp_path):
     with pytest.raises(api.CommandFailed) as raised:
-        api.info.info(api.InfoParams(input=tmp_path / "missing.bam", outdir=tmp_path))
+        api.inspect.inspect(
+            api.InspectParams(input=tmp_path / "missing.bam", outdir=tmp_path)
+        )
     result = raised.value.result
     assert result.status == "failed" and result.exit_code == raised.value.exit_code
     assert result.error is not None and "missing.bam" in result.error.message
@@ -330,14 +332,14 @@ def test_failure_raises_with_the_result(tmp_path):
 def test_info_matches_the_cli(fake_data, tmp_path, capsys):
     bam, ref = fake_data
     events: list[api.ProgressEvent] = []
-    result = api.info.info(
-        api.InfoParams(input=bam, ref=ref, outdir=tmp_path / "api"),
+    result = api.inspect.inspect(
+        api.InspectParams(input=bam, ref=ref, outdir=tmp_path / "api"),
         progress=events.append,
     )
     assert capsys.readouterr().out == ""
     assert_valid(result)
     assert events[0].stage == "start" and events[-1] == api.ProgressEvent(
-        "finish", "info", 1.0
+        "finish", "inspect", 1.0
     )
     assert any(e.stage == "tool" and "samtools" in e.message for e in events)
     assert result.metrics["reference_model"]
@@ -345,7 +347,7 @@ def test_info_matches_the_cli(fake_data, tmp_path, capsys):
     (rc, stdout, stderr) = _run_cli_batch(
         [
             [
-                "info",
+                "inspect",
                 "--input",
                 str(bam),
                 "--ref",
@@ -532,8 +534,8 @@ def test_cancel_while_tools_run(fake_data, tmp_path):
         if event.stage == "tool":
             token.cancel()
 
-    result = api.info.info(
-        api.InfoParams(input=bam, ref=ref, outdir=tmp_path),
+    result = api.inspect.inspect(
+        api.InspectParams(input=bam, ref=ref, outdir=tmp_path),
         progress=cancel_at_first_tool,
         cancel=token,
         check=False,
@@ -547,8 +549,8 @@ def test_progress_output_reaches_stdout_but_tools_do_not(fake_data, tmp_path, ca
     """The caller's own writes during a call stay on stdout (a stdio JSON-RPC
     server's channel); only the human text and external tools' stdout do not."""
     bam, ref = fake_data
-    api.info.info(
-        api.InfoParams(input=bam, ref=ref, outdir=tmp_path),
+    api.inspect.inspect(
+        api.InspectParams(input=bam, ref=ref, outdir=tmp_path),
         progress=lambda event: print(f"progress:{event.stage}", flush=True),
     )
     out = capfd.readouterr().out
@@ -567,7 +569,7 @@ def test_runs_without_stdout_or_stderr(fake_data, tmp_path, monkeypatch):
     bam, ref = fake_data
     monkeypatch.setattr(sys, "stdout", None)
     monkeypatch.setattr(sys, "stderr", None)
-    result = api.info.info(api.InfoParams(input=bam, ref=ref, outdir=tmp_path))
+    result = api.inspect.inspect(api.InspectParams(input=bam, ref=ref, outdir=tmp_path))
     assert result.status == "ok"
     with results.stdout_reserved() as real:
         print("dropped")
@@ -649,8 +651,8 @@ def test_read_only_calls_run_at_once_on_threads_without_cross_talk(fake_data, tm
     bam, ref = fake_data
     configs = {name: _library_config(tmp_path, name) for name in ("a", "b", "c")}
     calls = {
-        "a": lambda **kw: api.info.info(
-            api.InfoParams(input=bam, ref=ref, outdir=tmp_path / "info"), **kw
+        "a": lambda **kw: api.inspect.inspect(
+            api.InspectParams(input=bam, ref=ref, outdir=tmp_path / "info"), **kw
         ),
         "b": lambda **kw: api.ref.status(api.RefStatusParams(), **kw),
         "c": lambda **kw: api.tools.check(api.ToolsCheckParams(tool="samtools"), **kw),
@@ -759,7 +761,7 @@ def test_done_callbacks_run_in_the_context_they_were_added_in(tmp_path):
 def test_read_only_calls_asked_to_save_files_run_one_at_a_time(
     variant, overlaps, fake_data, tmp_path, monkeypatch
 ):
-    """#824 review: info --detailed/--format and ref list
+    """#824 review: inspect --detailed/--format and ref list
     --remote-sizes ran beside each other like plain reads, racing on their
     tables and the library's size cache."""
     import threading
@@ -778,8 +780,10 @@ def test_read_only_calls_asked_to_save_files_run_one_at_a_time(
         if variant == "sizes":
             params = api.RefListParams(ref=tmp_path, remote_sizes=True)
             return api.ref.list(params, progress=progress, cancel=cancel, check=False)
-        params = api.InfoParams(input=bam, ref=ref, outdir=tmp_path, **info[variant])
-        return api.info.info(params, progress=progress, cancel=cancel, check=False)
+        params = api.InspectParams(input=bam, ref=ref, outdir=tmp_path, **info[variant])
+        return api.inspect.inspect(
+            params, progress=progress, cancel=cancel, check=False
+        )
 
     second_calling = threading.Event()
     second_started = threading.Event()
@@ -1256,7 +1260,7 @@ def test_2606_api_lazy_exports_match_public_stub_and_stay_lazy() -> None:
         "import sys; "
         "from wgsextract_cli.api import Result; "
         "assert 'wgsextract_cli.api._public' not in sys.modules; "
-        "assert 'wgsextract_cli.api.bam' not in sys.modules; "
+        "assert 'wgsextract_cli.api.reads' not in sys.modules; "
         "assert Result is not None"
     )
     env = os.environ.copy()

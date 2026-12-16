@@ -274,15 +274,15 @@ links the manifests of a BAM/VCF workflow, such as `call small` followed by
 
 | Code | Raised by | Meaning |
 | --- | --- | --- |
-| `low_coverage` | `info --detailed`, variant calling, lineage, `microarray`, `methylation`, `health smn` | Depth is below a threshold (`depth`, `threshold`). |
+| `low_coverage` | `inspect --detailed`, variant calling, lineage, `microarray`, `methylation`, `health smn` | Depth is below a threshold (`depth`, `threshold`). |
 | `aligner_not_calibrated` | `health smn` | The @PG aligner isn't bwa-like (BWA, DRAGEN, Isaac), which SMNCopyNumberCaller is calibrated on (`aligner`). |
 | `possible_silent_carrier` | `health smn` | Two SMN1 copies with g.27134T>G, associated with a 2+0 silent carrier (`g27134tg_copy_number`). |
 | `uneven_coverage`, `status_uncertain` | `health smn` | Coverage MAD above 0.11 (`coverage_mad`); the caller couldn't settle carrier/affected status. |
-| `sex_unknown` | `info --detailed`, `health repeats` | The sex could not be inferred from X/Y coverage. |
-| `long_reads` | `info --detailed` | Long-read data; the short-read tools give poor results. |
+| `sex_unknown` | `inspect --detailed`, `health repeats` | The sex could not be inferred from X/Y coverage. |
+| `long_reads` | `inspect --detailed` | Long-read data; the short-read tools give poor results. |
 | `short_read_n50` | `info` | Long reads' N50 is under 3 kb, which suggests degraded DNA or a failed library (`read_n50`, `exact`, `threshold`). |
-| `low_mapped_read_fraction` | `info --detailed` | Under 95% of long reads map: contamination, a failed library or the wrong reference (`mapped_read_pct`, `threshold`). |
-| `mapped_read_fraction_unavailable` | `info --detailed` | Long reads' mapped percentage could not be estimated: no read starts in the sampled windows (a small targeted file). |
+| `low_mapped_read_fraction` | `inspect --detailed` | Under 95% of long reads map: contamination, a failed library or the wrong reference (`mapped_read_pct`, `threshold`). |
+| `mapped_read_fraction_unavailable` | `inspect --detailed` | Long reads' mapped percentage could not be estimated: no read starts in the sampled windows (a small targeted file). |
 | `alt_unaware`, `duplicates_unmarked` | `info`, `call small`/`indel`, `microarray` | The alignment has ALT contigs without ALT-aware mapping, or its duplicates are not marked. |
 | `high_homozygosity`, `low_homozygosity`, `high_no_call_rate` | `microarray` | Genotype statistics outside the expected range. |
 | `liftover_ambiguous` | `microarray` on hg38 | Sites the hg38-to-hg19 chain places more than once (`ambiguous`), or distinct sites that land on one hg19 position (`collision`), are exported as no-calls rather than placed arbitrarily. The run's `liftover_*` metrics count every outcome. |
@@ -484,7 +484,7 @@ Other commands' metrics:
   tables and results) and includes the step's manifest (role
   `step_manifest`), its outputs with their metrics and its warnings with their
   details (tagged with `step`), even for steps that write no manifest such as
-  `info --detailed`; plus `sex` and `significant_variants`.
+  `inspect --detailed`; plus `sex` and `significant_variants`.
 - `methylation` records sites, median coverage and weighted percent modified
   per modification (and, with `--format parquet`, the `rows` of the
   `bedmethyl_table`); `health` subcommands record called genotypes (`cyp2d6_genotype` with

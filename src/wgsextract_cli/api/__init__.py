@@ -12,12 +12,12 @@ Every operation takes a frozen ``*Params`` dataclass and returns a
 Operations raise ``CommandFailed`` (carrying the failed ``Result``) unless
 called with ``check=False``. They accept a ``progress`` callback and a
 ``CancelToken``. Operations that write files or run long run one at a time
-per process; quick read-only ones (``info``, ``info chip``, ``lookup variant``,
+per process; quick read-only ones (``inspect``, ``info chip``, ``lookup variant``,
 ``library facts``, ``library list``, ``library show``, ``library scan``,
 ``library examples``, ``ref status``, ``ref recheck``, ``ref list``,
 ``report diff``, ``tools check``, ``tools list``)
 may run on several threads at once, each call with its own result, progress,
-cancellation and settings, unless asked to save files (``info`` with
+cancellation and settings, unless asked to save files (``inspect`` with
 ``detailed`` or ``table_format``, ``library examples`` with ``download``,
 ``install`` or ``delete``, ``ref list`` with ``remote_sizes``,
 ``ref recheck`` with ``online``),
@@ -37,7 +37,7 @@ The CLI is built on this layer: each migrated command's options are generated
 from its Params fields, so the API and ``--help`` cannot drift.
 
 Stability: the names exported here and the group modules (``api.extract``,
-``api.info``, ``api.bam``, ``api.qc``, ``api.ancestry``, ``api.health``,
+``api.info``, ``api.inspect``, ``api.qc``, ``api.ancestry``, ``api.health``,
 ``api.reads``, ``api.call``, ``api.consensus``, ``api.annotate``,
 ``api.vcf``, ``api.lineage``, ``api.methylation``,
 ``api.microarray``, ``api.raw``, ``api.ref``, ``api.report``,
@@ -77,7 +77,6 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "AnnotateRevelParams": (".vcf_specs.annotations", "AnnotateRevelParams"),
     "AnnotateSpliceaiParams": (".vcf_specs.annotations", "AnnotateSpliceaiParams"),
     "AnnotateVepParams": ("._specs.vep", "AnnotateVepParams"),
-    "BamIdentifyParams": ("._specs.bam", "BamIdentifyParams"),
     "CallAllParams": (".vcf_specs.calling", "CallAllParams"),
     "CallCnvParams": (".vcf_specs.calling", "CallCnvParams"),
     "CallImputeParams": (".vcf_specs.files", "CallImputeParams"),
@@ -101,7 +100,6 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "DevFakeDataParams": ("._specs.dev", "DevFakeDataParams"),
     "ExtractRegionParams": ("._specs.extract", "ExtractRegionParams"),
     "FastpParams": ("._specs.qc", "FastpParams"),
-    "FastqInfoParams": ("._specs.fastq", "FastqInfoParams"),
     "FastqcParams": ("._specs.qc", "FastqcParams"),
     "FileRecord": ("wgsextract_cli.core.result_files", "FileRecord"),
     "HealthAcmgParams": ("._specs.health.clinical", "HealthAcmgParams"),
@@ -118,7 +116,8 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "HealthSmnParams": ("._specs.health._typing_specs", "HealthSmnParams"),
     "HealthTargetCnvParams": ("._specs.health._typing_specs", "HealthTargetCnvParams"),
     "HirisPlexParams": ("._specs.extract", "HirisPlexParams"),
-    "InfoParams": ("._specs.info", "InfoParams"),
+    "InspectBuildParams": ("._specs.inspect", "InspectBuildParams"),
+    "InspectParams": ("._specs.inspect", "InspectParams"),
     "IssueReport": ("wgsextract_cli.core.issue_report", "IssueReport"),
     "LibraryAddParams": ("._specs.library", "LibraryAddParams"),
     "LibraryExamplesParams": ("._specs.library", "LibraryExamplesParams"),
@@ -152,7 +151,6 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "QcCoverageParams": ("._specs.qc", "QcCoverageParams"),
     "QcVcfParams": ("._specs.qc", "QcVcfParams"),
     "RawCompareParams": ("._specs.raw", "RawCompareParams"),
-    "RawInfoParams": ("._specs.raw", "RawInfoParams"),
     "RawPhaseParams": ("._specs.raw", "RawPhaseParams"),
     "ReadsAlignParams": ("._specs.reads.align", "ReadsAlignParams"),
     "ReadsArchiveParams": ("._specs.reads.files", "ReadsArchiveParams"),
@@ -223,7 +221,6 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "VcfExportParams": (".vcf_specs.files", "VcfExportParams"),
     "VcfFilterParams": (".vcf_specs.files", "VcfFilterParams"),
     "VcfIndexParams": (".vcf_specs.files", "VcfIndexParams"),
-    "VcfInfoParams": (".vcf_specs.files", "VcfInfoParams"),
     "VcfMergeParams": (".vcf_specs.files", "VcfMergeParams"),
     "VcfRepairParams": (".vcf_specs.files", "VcfRepairParams"),
     "VcfSnpParams": (".vcf_specs.calling", "VcfSnpParams"),
@@ -240,15 +237,14 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "YStrParams": ("._specs.lineage", "YStrParams"),
     "ancestry": (".ancestry", None),
     "annotate": (".annotate", None),
-    "bam": (".bam", None),
     "call": (".call", None),
     "cohort": (".cohort", None),
     "consensus": (".consensus", None),
     "dev": (".dev", None),
     "extract": (".extract", None),
-    "fastq": (".fastq", None),
     "health": (".health", None),
     "info": (".info", None),
+    "inspect": (".inspect", None),
     "json_schema": ("._params", "json_schema"),
     "library": (".library", None),
     "lineage": (".lineage", None),

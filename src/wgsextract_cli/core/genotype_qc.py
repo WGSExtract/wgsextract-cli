@@ -320,7 +320,7 @@ def target_depths(
     try:
         found = _cached_depths(alignment, outdir, n_basis or "")
         if found is not None:
-            depths, source = found, "cached `info --detailed` metrics"
+            depths, source = found, "cached `inspect --detailed` metrics"
         else:
             counted = _counted_depths(alignment, outdir, ref, n_lengths or {})
             if counted is None:
@@ -553,7 +553,7 @@ def warn_low_depth(
     if found is None or not any(t in found[0] for t in targets):
         logging.info(
             f"Mean depth of {Path(alignment).name} isn't known without reading it; "
-            "`wgsextract info --detailed` caches it for the low-coverage check."
+            "`wgsextract inspect --detailed` caches it for the low-coverage check."
         )
         return None
     depths, source, male = found

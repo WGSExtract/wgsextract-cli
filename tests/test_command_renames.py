@@ -104,6 +104,7 @@ _ALLOWED_EXACT = frozenset(
         "docs/release-notes/unreleased/2720-offline-download-sizes.md",
         "docs/release-notes/unreleased/2721-download-network-speed.md",
         "docs/release-notes/unreleased/2733-ftp-genome-downloads.md",
+        "docs/release-notes/unreleased/2181-inspect-group.md",
         "gui/docs/changelog/unreleased/2181-cli-reorganisation.md",
         "gui/docs/changelog/unreleased/2181-qc-multiqc-metrics-only.md",
         # Guard test listing retired op names so humanised labels never show them.
@@ -123,6 +124,7 @@ _SINGLE_WORD_COMMANDS = frozenset(
 _BARE_GROUP_COMMANDS: dict[str, tuple[str, ...]] = {
     "report": ("make", "diff"),
     "lookup": ("variant", "gene"),
+    "info": ("calculate-coverage", "coverage-sample", "chip"),
 }
 _HEALTH_PREFIX_RX = re.compile(r'["\']health["\']\s*,\s*$')
 
@@ -266,6 +268,11 @@ def test_rename_table_targets_exist_and_sources_are_retired(
         ["example-genome", "list", "--help"],
         ["example-genome", "download", "--help"],
         ["ref", "test-genome", "--help"],
+        ["info", "--input", "/tmp/sample.bam"],
+        ["vcf", "info", "--help"],
+        ["fastq", "info", "--help"],
+        ["raw", "info", "--help"],
+        ["bam", "identify", "--help"],
     ],
 )
 def test_retired_cli_commands_are_rejected_without_aliases(
@@ -1531,6 +1538,45 @@ def _find_retired_command_references(root: Path) -> list[str]:
                 continue
             for m in ops_rx.finditer(decoded):
                 hits.add(m.group(1))
+        if _BARE_GROUP_COMMANDS and any(
+            bare.encode("utf-8") in raw for bare in _BARE_GROUP_COMMANDS
+        ):
+            decoded = _ensure_text()
+            if decoded is not None:
+                for bare, kept in _BARE_GROUP_COMMANDS.items():
+                    if bare not in decoded:
+                        continue
+                    # Catch bare group invocations in Python/JS callers and help text:
+                    # `["info", "--input", ...]`, `["wgsextract-cli", "info", "--..."]`,
+                    # `("info", {"input": ...})`, `"op": "info"`, `find("info")`,
+                    # `"info --detailed"` (unless followed by a retained subcommand).
+                    kept_alt = "|".join(re.escape(sub) for sub in kept)
+                    bare_rx = re.compile(
+                        rf"""(?:(?:\[|\()\s*(?:["']wgsextract(?:-cli)?["']\s*,\s*)?["']{re.escape(bare)}["']\s*,\s*(?:\{{|["']--(?!help\b)))"""
+                        rf"""|(?:\b{re.escape(bare)}\s+--(?!help\b)(?:detailed|input|json|no-cache)\b)"""
+                        rf"""|(?:["']?op["']?\s*:\s*["']{re.escape(bare)}["'])"""
+                        rf"""|(?:\b(?:find|inspect_submission)\(\s*["']{re.escape(bare)}["']\s*[\),])"""
+                    )
+                    for m in bare_rx.finditer(decoded):
+                        line_start = decoded.rfind("\n", 0, m.start()) + 1
+                        line_end = decoded.find("\n", m.end())
+                        line = decoded[
+                            line_start : line_end if line_end != -1 else len(decoded)
+                        ]
+                        before = decoded[line_start : m.start()]
+                        if bare == "info" and (
+                            before.endswith("pixi ")
+                            or "pixi" in line.lower()
+                            or "cmd[1:3]" in before
+                            or "command[1:3]" in before
+                        ):
+                            continue
+                        rest = decoded[
+                            m.end() : line_end if line_end != -1 else len(decoded)
+                        ]
+                        if not re.search(rf"""["'](?:{kept_alt})["']""", rest):
+                            hits.add(f"bare:{bare}")
+                            break
         for tok_b, tok, guard in english_entries:
             if tok_b in raw:
                 decoded = _ensure_text()
@@ -2714,4 +2760,203 @@ def test_v11_migrates_cli_ref_library_modes_and_dense_sa_list_delete(
     ) == ["ref", "index", "--dense-sa", "--ref", "/tmp/hs38.fa", "--list"]
 
     # Idempotent second pass.
+    assert migrate_paths([tmp_path]).rewritten == 0
+
+
+def test_v11_migrates_inspect_group_and_preserves_retained_info_subcommands(
+    tmp_path: Path,
+) -> None:
+    """Phase 5 migration rewrites info/vcf info/fastq info/raw info/bam identify
+    (including vcf_input -> input) while leaving info chip untouched and migrating
+    info calculate-coverage/coverage-sample to qc coverage."""
+    cases = [
+        ("info", "inspect", "info", "inspect", {"input": "/tmp/s.bam"}),
+        ("vcf info", "inspect", "vcf/info", "inspect", {"vcf_input": "/tmp/s.vcf.gz"}),
+        (
+            "fastq info",
+            "inspect",
+            "fastq/info",
+            "inspect",
+            {"input": "/tmp/s_R1.fq.gz"},
+        ),
+        ("raw info", "inspect", "raw/info", "inspect", {"input": "/tmp/s.dfna.gz"}),
+        (
+            "bam identify",
+            "inspect build",
+            "bam/identify",
+            "inspect/build",
+            {"input": "/tmp/s.bam"},
+        ),
+    ]
+    for idx, (old_cmd, _new_cmd, old_op, _new_op, params) in enumerate(cases):
+        (tmp_path / f"case-{idx}.manifest.json").write_text(
+            json.dumps(_manifest(old_cmd, provenance={"params": dict(params)})),
+            encoding="utf-8",
+        )
+        job = _job_doc(f"job-{idx}", old_op, old_cmd)
+        job["params"] = dict(params)
+        (tmp_path / f"job-{idx}.json").write_text(json.dumps(job), encoding="utf-8")
+
+    # Retained `info chip` in report recommendations (including after flags)
+    # must NOT be rewritten, and `vcf info` with both `--input` and `--vcf-input`
+    # must keep only the VCF override in either argument order.
+    report_path = tmp_path / "report.manifest.json"
+    report_path.write_text(
+        json.dumps(
+            {
+                "schema": REPORT_SCHEMA,
+                "sections": {
+                    "overview": {
+                        "missing": [
+                            {"command": "wgsextract info --input /tmp/s.bam"},
+                            {
+                                "command": "wgsextract vcf info --vcf-input /tmp/s.vcf.gz"
+                            },
+                            {
+                                "command": "wgsextract vcf info --input /tmp/old.bam --vcf-input /tmp/s.vcf.gz --outdir /tmp/out"
+                            },
+                            {
+                                "command": "wgsextract vcf info --vcf-input=/tmp/s.vcf.gz -i /tmp/old.bam -o /tmp/out"
+                            },
+                            {
+                                "command": "wgsextract vcf info --input /tmp/s.vcf.gz --outdir=/tmp/out"
+                            },
+                            {"command": "wgsextract info chip --input /tmp/raw.txt"},
+                            {
+                                "command": "wgsextract info --input /tmp/raw.txt chip"
+                            },
+                            {
+                                "command": "wgsextract info --allow-online-only /data/ref.fa chip"
+                            },
+                            {
+                                "command": "wgsextract info calculate-coverage --input /tmp/s.bam"
+                            },
+                            {
+                                "command": "wgsextract info coverage-sample --input /tmp/s.bam"
+                            },
+                        ]
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # Saved `vcf/info` job with both vcf_input and outdir strips obsolete outdir on
+    # the runnable job params while keeping historical provenance outdir intact.
+    vcf_job_path = tmp_path / "job-vcf-outdir.json"
+    vcf_job = _job_doc("job-vcf-outdir", "vcf/info", "vcf info")
+    vcf_job["params"] = {
+        "input": "/tmp/old.bam",
+        "vcf_input": "/tmp/s.vcf.gz",
+        "outdir": "/tmp/legacy_out",
+    }
+    vcf_job["result"] = _manifest(
+        "vcf info",
+        provenance={
+            "params": {
+                "input": "/tmp/old.bam",
+                "vcf_input": "/tmp/s.vcf.gz",
+                "outdir": "/tmp/legacy_out",
+            }
+        },
+    )
+    vcf_job_path.write_text(json.dumps(vcf_job), encoding="utf-8")
+
+    # Step journal with retained `info --input ... chip` vs `vcf info`
+    # with both --input and --vcf-input.
+    journal_path = tmp_path / "workflow.steps.json"
+    journal_path.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.steps/1",
+                "workflow": "workflow run",
+                "steps": {
+                    "s_chip": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "info",
+                                "--input",
+                                "/tmp/raw.txt",
+                                "chip",
+                            ]
+                        },
+                    },
+                    "s_vcf": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "vcf",
+                                "info",
+                                "--input",
+                                "/tmp/old.bam",
+                                "--vcf-input",
+                                "/tmp/s.vcf.gz",
+                                "--outdir",
+                                "/tmp/out",
+                            ]
+                        },
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    summary = migrate_paths([tmp_path])
+    assert summary.rewritten == len(cases) * 2 + 3
+
+    for idx, (_old_cmd, new_cmd, _old_op, new_op, _params) in enumerate(cases):
+        manifest = json.loads(
+            (tmp_path / f"case-{idx}.manifest.json").read_text(encoding="utf-8")
+        )
+        assert manifest["command"] == new_cmd
+        job = json.loads((tmp_path / f"job-{idx}.json").read_text(encoding="utf-8"))
+        assert job["op"] == new_op
+        assert job["result"]["command"] == new_cmd
+        if idx == 1:
+            assert job["params"] == {"input": "/tmp/s.vcf.gz"}
+            assert manifest["provenance"]["params"] == {"input": "/tmp/s.vcf.gz"}
+
+    migrated_vcf_job = json.loads(vcf_job_path.read_text(encoding="utf-8"))
+    assert migrated_vcf_job["op"] == "inspect"
+    assert migrated_vcf_job["params"] == {"input": "/tmp/s.vcf.gz"}
+    assert migrated_vcf_job["result"]["provenance"]["params"] == {
+        "input": "/tmp/s.vcf.gz",
+        "outdir": "/tmp/legacy_out",
+    }
+    from wgsextract_cli.server.operations import find as find_op
+
+    path_guard.params_from_json(
+        find_op("inspect"), migrated_vcf_job["params"]
+    ).preflight()
+
+    migrated_journal = json.loads(journal_path.read_text(encoding="utf-8"))
+    assert migrated_journal["steps"]["s_chip"]["params"]["command"] == [
+        "info",
+        "--input",
+        "/tmp/raw.txt",
+        "chip",
+    ]
+    assert migrated_journal["steps"]["s_vcf"]["params"]["command"] == [
+        "inspect",
+        "--input",
+        "/tmp/s.vcf.gz",
+    ]
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    commands = [item["command"] for item in report["sections"]["overview"]["missing"]]
+    assert commands == [
+        "wgsextract inspect --input /tmp/s.bam",
+        "wgsextract inspect --input /tmp/s.vcf.gz",
+        "wgsextract inspect --input /tmp/s.vcf.gz",
+        "wgsextract inspect --input=/tmp/s.vcf.gz",
+        "wgsextract inspect --input /tmp/s.vcf.gz",
+        "wgsextract info chip --input /tmp/raw.txt",
+        "wgsextract info --input /tmp/raw.txt chip",
+        "wgsextract info --allow-online-only /data/ref.fa chip",
+        "wgsextract qc coverage --input /tmp/s.bam",
+        "wgsextract qc coverage --quick --input /tmp/s.bam",
+    ]
     assert migrate_paths([tmp_path]).rewritten == 0

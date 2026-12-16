@@ -63,8 +63,8 @@
 
   /* Command palette / advanced workspace entries: [label, op, icon, group, page] */
   data.ops = [
-    ["Describe a file (build, coverage, integrity)", "info", "search", "Files", "directions/c/file.html"],
-    ["Identify sequencer and read layout", "bam/identify", "search", "Files", "directions/c/file.html"],
+    ["Describe a file (build, coverage, integrity)", "inspect", "search", "Files", "directions/c/file.html"],
+    ["Identify sequencer and read layout", "inspect/build", "search", "Files", "directions/c/file.html"],
     ["Make DNA-test files (microarray)", "microarray", "chip", "Genealogy", "directions/c/microarray.html"],
     ["Find Y haplogroup", "lineage/y", "y-lineage", "Genealogy", "directions/c/ancestry.html"],
     ["Find mtDNA haplogroup", "lineage/mt", "mt-ring", "Genealogy", "directions/c/ancestry.html"],

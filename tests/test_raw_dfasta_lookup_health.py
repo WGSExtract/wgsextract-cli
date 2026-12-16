@@ -415,7 +415,7 @@ def test_health_pgx_dfasta_region_gvcf_extraction(tmp_path: Path):
 
 
 def test_personal_report_discovers_dfasta_sample_and_runs(tmp_path: Path):
-    """report discovers a .dfna.gz sample's manifests (raw info + lineage y) cleanly."""
+    """report discovers a .dfna.gz sample's manifests (inspect + lineage y) cleanly."""
     folder = tmp_path / "sample_folder"
     folder.mkdir()
 
@@ -446,7 +446,7 @@ def test_personal_report_discovers_dfasta_sample_and_runs(tmp_path: Path):
         reference="GRCh38",
     )
 
-    api.raw.info(api.RawInfoParams(input=dfna, outdir=folder))
+    api.inspect.inspect(api.InspectParams(input=dfna, outdir=folder))
     api.lineage.y(
         api.LineageYParams(
             input=dfna,

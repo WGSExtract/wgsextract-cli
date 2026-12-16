@@ -755,7 +755,7 @@ def test_migrate_rewrites_report_missing_command_prefixes_in_all_locations(
                             },
                             {
                                 "what": "Non-renamed command",
-                                "command": "wgsextract info --detailed -i sample.cram",
+                                "command": "wgsextract inspect --detailed -i sample.cram",
                             },
                             {
                                 "what": "Non-boundary prefix",
@@ -842,7 +842,7 @@ def test_migrate_rewrites_report_missing_command_prefixes_in_all_locations(
         'wgsextract health callability --vcf-input "my sample.vcf.gz" --panel acmg',
         "wgsextract health acmg",
         "health cyp2d6 -i sample.cram",
-        "wgsextract info --detailed -i sample.cram",
+        "wgsextract inspect --detailed -i sample.cram",
         f"wgsextract {retired_acmg}-extra --vcf-input a.vcf.gz",
     ]
 

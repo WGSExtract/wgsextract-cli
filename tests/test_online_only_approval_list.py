@@ -133,39 +133,41 @@ def test_2375_submission_refuses_a_list_that_changed_after_the_refusal(
     with _serve(
         tmp_path, [tmp_path], worker_command=[sys.executable, "-c", _WORKER]
     ) as client:
-        shown = _refused(*client.request("POST", "/ops/info", params))
+        shown = _refused(*client.request("POST", "/ops/inspect", params))
         assert shown["files"] == ["sample.bam.bai"]
 
         # The BAM goes online-only before the person approves the list above.
         cloud.evict(bam)
         attempts = _forbid_reads(monkeypatch, {bam, bai})
         status, body = client.request(
-            "POST", f"/ops/info?{_approve(shown['digest'])}", params
+            "POST", f"/ops/inspect?{_approve(shown['digest'])}", params
         )
         current = _refused(status, body)
         assert sorted(current["files"]) == ["sample.bam", "sample.bam.bai"]
         assert current["digest"] != shown["digest"]
         assert "changed" in body["error"]["message"]
         # Allowing online-only files without a digest approves nothing.
-        assert _refused(*client.request("POST", f"/ops/info?{_approve(None)}", params))
+        assert _refused(
+            *client.request("POST", f"/ops/inspect?{_approve(None)}", params)
+        )
         assert client.request("GET", "/jobs")[1]["jobs"] == []
         assert attempts == []
 
         # The estimate names the same list; approving it admits the job.
         status, plan = client.request(
-            "POST", "/estimate", {"op": "info", "params": params}
+            "POST", "/estimate", {"op": "inspect", "params": params}
         )
         assert status == 200 and plan["online_only_digest"] == current["digest"]
         # A parent component is invalid even when it names the same file.
         (tmp_path / "x").mkdir()
         respelled = {**params, "input": str(tmp_path / "x" / ".." / "sample.bam")}
         status, body = client.request(
-            "POST", f"/ops/info?{_approve(current['digest'])}", respelled
+            "POST", f"/ops/inspect?{_approve(current['digest'])}", respelled
         )
         assert (status, body.get("error", {}).get("code")) == (400, "usage")
         assert body["error"]["message"] == "'input' must not contain a '..' component."
         status, job = client.request(
-            "POST", f"/ops/info?{_approve(plan['online_only_digest'])}", params
+            "POST", f"/ops/inspect?{_approve(plan['online_only_digest'])}", params
         )
         assert status in (200, 202), job
 
@@ -284,7 +286,7 @@ def test_2375_rerun_and_alternate_output_check_the_approved_list(
             assert status == 200 and done["status"] in {"succeeded", "failed"}
             return str(job["id"])
 
-        info = finished("/ops/info", params)
+        info = finished("/ops/inspect", params)
         microarray = finished("/ops/microarray", params)
         cloud.evict(bam)
         rerun = f"/jobs/{info}/rerun?offline=1"
@@ -420,7 +422,7 @@ def test_2411_a_prepared_submission_runs_only_on_what_its_request_approved(
     second, _ = _sample(tmp_path, "second")
     cloud.evict(first, second)
     manager = estimate_adapter(config_path=tmp_path / "config.toml")
-    op = find("info")
+    op = find("inspect")
     one, two = (
         manager.prepare_submission(
             op,

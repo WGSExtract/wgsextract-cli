@@ -117,7 +117,7 @@ def test_2650_api_records_outputs_and_stats_in_mygenomes_library(
     outdir = tmp_path / "out"
     artifact = outdir / "alice_summary.tsv"
 
-    def fake_info(params: api.InfoParams) -> None:
+    def fake_info(params: api.InspectParams) -> None:
         result = current_result()
         assert result is not None
         assert params.outdir is not None
@@ -127,7 +127,7 @@ def test_2650_api_records_outputs_and_stats_in_mygenomes_library(
 
     with scoped_config(cfg):
         result = execute(
-            api.InfoParams(input=bam, outdir=outdir),
+            api.InspectParams(input=bam, outdir=outdir),
             fake_info,
             write_manifest=False,
         )
@@ -163,7 +163,7 @@ def test_2650_api_activates_sample_workspace_for_genome_entry_inputs(
     seen_workspace: list[SampleWorkspace | None] = []
     seen_sex: list[str | None] = []
 
-    def fake_vcf_info(params: api.VcfInfoParams) -> None:
+    def fake_vcf_index(params: api.VcfIndexParams) -> None:
         from wgsextract_cli.core.sample_workspace import known
 
         seen_workspace.append(current_workspace())
@@ -172,8 +172,8 @@ def test_2650_api_activates_sample_workspace_for_genome_entry_inputs(
 
     with scoped_config(cfg):
         result = execute(
-            api.VcfInfoParams(vcf_input=vcf),
-            fake_vcf_info,
+            api.VcfIndexParams(vcf_input=vcf),
+            fake_vcf_index,
             write_manifest=False,
         )
     assert result.status == "ok"
@@ -289,13 +289,13 @@ def test_2650_worker_never_opens_out_of_scope_symlinked_catalog_or_workspace(
     ran = False
 
     def fake_info_run(
-        params: api.InfoParams,
+        params: api.InspectParams,
         *,
         progress: Any = None,
         cancel: Any = None,
         check: bool = True,
     ) -> Any:
-        def _impl(_filled: api.InfoParams) -> None:
+        def _impl(_filled: api.InspectParams) -> None:
             nonlocal ran
             from wgsextract_cli.core.sample_workspace import known
 
@@ -314,7 +314,7 @@ def test_2650_worker_never_opens_out_of_scope_symlinked_catalog_or_workspace(
             write_manifest=False,
         )
 
-    real_info_op = operations.find("info")
+    real_info_op = operations.find("inspect")
     fake_op = operations.Operation(
         real_info_op.name, real_info_op.params, fake_info_run, real_info_op.kind
     )
@@ -364,7 +364,7 @@ def test_2650_worker_never_opens_out_of_scope_symlinked_catalog_or_workspace(
         try:
             exit_code = worker._run(
                 {
-                    "op": "info",
+                    "op": "inspect",
                     "params": {
                         "input": str(bam),
                         "outdir": str(outdir),
@@ -409,7 +409,7 @@ def test_2650_worker_never_opens_out_of_scope_symlinked_catalog_or_workspace(
         try:
             exit_code = worker._run(
                 {
-                    "op": "info",
+                    "op": "inspect",
                     "params": {
                         "input": str(bam),
                         "outdir": str(outdir),
@@ -484,11 +484,11 @@ def test_2650_direct_api_execute_acquires_workspace_move_lease_and_reuses_outer_
     monkeypatch.setattr(result_card, "publish", _spy_publish)
     monkeypatch.setattr(_runtime, "record_in_library", _spy_record)
 
-    def _impl(_params: api.InfoParams) -> None:
+    def _impl(_params: api.InspectParams) -> None:
         leases_seen["impl"] = _current_use_markers()
 
     result = execute(
-        api.InfoParams(input=bam, outdir=outdir, cache=False),
+        api.InspectParams(input=bam, outdir=outdir, cache=False),
         _impl,
         write_manifest=True,
     )
@@ -501,7 +501,7 @@ def test_2650_direct_api_execute_acquires_workspace_move_lease_and_reuses_outer_
     # Active move marker must refuse standalone execute() before running impl.
     called = False
 
-    def _must_not_run(_params: api.InfoParams) -> None:
+    def _must_not_run(_params: api.InspectParams) -> None:
         nonlocal called
         called = True
 
@@ -510,7 +510,7 @@ def test_2650_direct_api_execute_acquires_workspace_move_lease_and_reuses_outer_
     try:
         with pytest.raises(WGSExtractError):
             execute(
-                api.InfoParams(input=bam, outdir=outdir, cache=False),
+                api.InspectParams(input=bam, outdir=outdir, cache=False),
                 _must_not_run,
                 write_manifest=False,
             )
@@ -524,11 +524,11 @@ def test_2650_direct_api_execute_acquires_workspace_move_lease_and_reuses_outer_
         outer_markers = _current_use_markers()
         assert len(outer_markers) == 1
 
-        def _inner_impl(_params: api.InfoParams) -> None:
+        def _inner_impl(_params: api.InspectParams) -> None:
             outer_seen.append(_current_use_markers())
 
         execute(
-            api.InfoParams(input=bam, outdir=outdir, cache=False),
+            api.InspectParams(input=bam, outdir=outdir, cache=False),
             _inner_impl,
             write_manifest=False,
         )

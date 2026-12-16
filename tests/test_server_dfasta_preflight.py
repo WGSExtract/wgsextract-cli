@@ -251,7 +251,7 @@ def test_dfasta_preflight_ready_and_missing_index_warns(
         status, report = client.request(
             "POST",
             "/estimate",
-            {"op": "raw/info", "params": {"input": str(indexed)}},
+            {"op": "inspect", "params": {"input": str(indexed)}},
         )
         assert status == 200 and report["ready"], report
         validate(report, "Estimate")
@@ -261,7 +261,7 @@ def test_dfasta_preflight_ready_and_missing_index_warns(
         status, report = client.request(
             "POST",
             "/estimate",
-            {"op": "raw/info", "params": {"input": str(unindexed)}},
+            {"op": "inspect", "params": {"input": str(unindexed)}},
         )
         assert status == 200 and report["ready"], report
         codes = {item["code"]: item["severity"] for item in report["diagnostics"]}
@@ -271,7 +271,7 @@ def test_dfasta_preflight_ready_and_missing_index_warns(
         status, report = client.request(
             "POST",
             "/estimate",
-            {"op": "raw/info", "params": {"input": str(broken)}},
+            {"op": "inspect", "params": {"input": str(broken)}},
         )
         assert status == 200 and not report["ready"], report
         codes = {item["code"]: item["severity"] for item in report["diagnostics"]}
@@ -296,7 +296,7 @@ def test_dfasta_preflight_stale_index_and_plain_gzip(
         status, report = client.request(
             "POST",
             "/estimate",
-            {"op": "raw/info", "params": {"input": str(stale)}},
+            {"op": "inspect", "params": {"input": str(stale)}},
         )
         assert status == 200 and report["ready"], report
         assert any(
@@ -307,7 +307,7 @@ def test_dfasta_preflight_stale_index_and_plain_gzip(
         status, report = client.request(
             "POST",
             "/estimate",
-            {"op": "raw/info", "params": {"input": str(plain_gz)}},
+            {"op": "inspect", "params": {"input": str(plain_gz)}},
         )
         assert status == 200 and report["ready"], report
         assert any(
@@ -432,7 +432,7 @@ def test_dfasta_preflight_microarray_no_ref_and_relate_pair(
         )
 
 
-@pytest.mark.parametrize("filename", ["consensus.txt", "consensus.vcf"])
+@pytest.mark.parametrize("filename", ["consensus.txt", "consensus.fa"])
 @pytest.mark.parametrize("source_online_only", [False, True], ids=["local", "cloud"])
 def test_dfasta_header_tag_discloses_index_without_dfna_suffix(
     tmp_path: Path,
@@ -457,7 +457,7 @@ def test_dfasta_header_tag_discloses_index_without_dfna_suffix(
                 for path in placeholders
             },
         )
-        route = "/ops/raw/info"
+        route = "/ops/inspect"
         with record_consent_access() as access:
             status, refused = client.request("POST", route, params)
         access.assert_disclosed(urls=[f"{client.url}{route}"])
@@ -482,7 +482,7 @@ def test_dfasta_header_tag_discloses_index_without_dfna_suffix(
 @pytest.mark.parametrize(
     ("op", "options", "offline_file", "input_name"),
     [
-        ("raw/info", {"verify_md5": True}, "hg38.fa", "sample.dfna"),
+        ("inspect", {"verify_md5": True}, "hg38.fa", "sample.dfna"),
         ("consensus/to-gvcf", {}, "hg38.fa", "sample.dfna"),
         ("microarray", {"formats": "combined_v5"}, "hg38.fa.fai", "sample.dfna"),
         ("microarray", {"formats": "combined_v5"}, "hg38.fa.fai", "sample.txt"),
@@ -531,7 +531,7 @@ def test_dfasta_discloses_header_selected_library_reference(
         assert refused["online_only"]["files"] == [offline_file]
         assert not trace.exists()
 
-        if op == "raw/info":
+        if op == "inspect":
             digest = refused["online_only"]["digest"]
             status, done = client.request(
                 "POST",
@@ -632,7 +632,7 @@ def test_cloud_dfasta_and_header_selected_reference_complete_after_approval(
     placeholders = (source, ref)
     trace = tmp_path / "consent-access.json"
     worker = recorded_worker_command(trace, online_only=placeholders)
-    route = "/ops/raw/info"
+    route = "/ops/inspect"
     params = {"input": str(source), "ref": str(library), "verify_md5": True}
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
         _patch_cloud_stats(
@@ -687,10 +687,10 @@ def test_microarray_discloses_reference_candidates_without_reading_cloud_header(
     assert refused["online_only"]["references"] == [source.name]
 
 
-@pytest.mark.parametrize("name", ["raw/info", "raw/compare"])
-def test_raw_info_and_compare_do_not_disclose_vcf_assets_for_cloud_dfasta(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+def test_raw_compare_does_not_disclose_vcf_assets_for_cloud_dfasta(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    name = "raw/compare"
     source = _write_plain_dfna(tmp_path / "consensus.vcf")
     other = _write_plain_dfna(tmp_path / "other.dfna")
     vcsi = Path(f"{source}.csi")
@@ -704,11 +704,7 @@ def test_raw_info_and_compare_do_not_disclose_vcf_assets_for_cloud_dfasta(
             for p in (source, ref, vcsi)
         },
     )
-    values = {"input": str(source)}
-    if name == "raw/info":
-        values["ref"] = str(tmp_path)
-    else:
-        values["input2"] = str(other)
+    values = {"input": str(source), "input2": str(other)}
     op = find(name)
     assert online_only_input_paths(
         name, params_from_json(op, values), values, PathGuard([str(tmp_path)])
@@ -763,7 +759,7 @@ def test_dfasta_online_only_header_is_not_opened_on_approval_retry(
         monkeypatch,
         {_cloud_stat_key(source.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
     )
-    route = "/ops/raw/info?allow_online_only=1&online_only_digest=stale"
+    route = "/ops/inspect?allow_online_only=1&online_only_digest=stale"
     params = {"input": str(source), "ref": str(tmp_path), "verify_md5": True}
     with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         with record_consent_access() as access:
@@ -808,7 +804,7 @@ def test_dfasta_reference_probe_limit_requires_approval(
     placeholders = (ref,) if ref_online_only else ()
     trace = tmp_path / "consent-access.json"
     worker = recorded_worker_command(trace, online_only=placeholders)
-    route = "/ops/raw/info"
+    route = "/ops/inspect"
     params = {"input": str(source), "ref": str(library), "verify_md5": True}
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
         _patch_cloud_stats(
@@ -939,7 +935,7 @@ def test_raw_info_ignores_online_only_gzi_for_plain_dfasta(
     )
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
         status, done = client.request(
-            "POST", "/ops/raw/info?wait=15", {"input": str(source)}
+            "POST", "/ops/inspect?wait=15", {"input": str(source)}
         )
     assert status == 200 and done["status"] == "succeeded", done
     read_worker_access(trace).assert_disclosed()
@@ -990,7 +986,7 @@ def test_dfasta_bgzf_indexes_are_disclosed_before_worker_reads(
 
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
         status, report = client.request(
-            "POST", "/estimate", {"op": "raw/info", "params": params}
+            "POST", "/estimate", {"op": "inspect", "params": params}
         )
         assert status == 200 and report["ready"], report
         assert report["diagnostics"] == []
@@ -1005,7 +1001,7 @@ def test_dfasta_bgzf_indexes_are_disclosed_before_worker_reads(
                 for path in indexes
             },
         )
-        route = "/ops/raw/info"
+        route = "/ops/inspect"
         with record_consent_access() as access:
             status, refused = client.request("POST", route, params)
         access.assert_disclosed(urls=[f"{client.url}{route}"])
@@ -1017,7 +1013,7 @@ def test_dfasta_bgzf_indexes_are_disclosed_before_worker_reads(
 
         status, done = client.request(
             "POST",
-            "/ops/raw/info?wait=15&allow_online_only=1"
+            "/ops/inspect?wait=15&allow_online_only=1"
             f"&online_only_digest={review['digest']}",
             params,
         )
@@ -1122,7 +1118,7 @@ def test_dfasta_preflight_corrupt_gz_reports_unreadable_header(
         status, report = client.request(
             "POST",
             "/estimate",
-            {"op": "raw/info", "params": {"input": str(corrupt)}},
+            {"op": "inspect", "params": {"input": str(corrupt)}},
         )
         assert status == 200 and not report["ready"], report
         assert any(
@@ -1151,7 +1147,7 @@ def test_dfasta_preflight_selects_matching_header_reference_from_library(
 
         for op, extra in (
             ("consensus/to-gvcf", {}),
-            ("raw/info", {"verify_md5": True}),
+            ("inspect", {"verify_md5": True}),
         ):
             status, report = client.request(
                 "POST",

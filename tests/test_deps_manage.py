@@ -127,7 +127,7 @@ def test_list_names_the_commands_that_use_each_tool(host, capsys):
     _, document = _json(capsys, "tools", "list")
 
     assert "qc vcf" in _row(document, "discvrseq")["used_by"]
-    assert "vcf info" in _row(document, "bcftools")["used_by"]
+    assert "vcf index" in _row(document, "bcftools")["used_by"]
     assert all(isinstance(row["used_by"], list) for row in document["details"]["tools"])
 
 

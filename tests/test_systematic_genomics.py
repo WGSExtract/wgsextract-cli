@@ -403,7 +403,7 @@ def _fast_systematic_runtime(
 ) -> None:
     """Cache lazy CLI parser and accelerate read-only htslib/samtools queries."""
     install_cached_build_parser(monkeypatch)
-    # Preserve real samtools view -H execution for bam identify header tests.
+    # Preserve real samtools view -H execution for inspect build header tests.
     _install_pysam_spawn_hook(
         monkeypatch, allow_samtools_header="test_bam_identify" not in request.node.name
     )
@@ -577,9 +577,11 @@ def _shared_wgsextractd_bin(tmp_path_factory: pytest.TempPathFactory) -> Path | 
 
 
 def test_info_detailed(fake_data_dir):
-    """Test 'info --detailed' on generated BAM."""
+    """Test 'inspect --detailed' on generated BAM."""
     bam_path = os.path.join(fake_data_dir, "fake.bam")
-    rc, stdout, stderr = run_cli_in_process(["info", "--detailed", "--input", bam_path])
+    rc, stdout, stderr = run_cli_in_process(
+        ["inspect", "--detailed", "--input", bam_path]
+    )
     assert rc == 0, f"STDOUT: {stdout}\nSTDERR: {stderr}"
     assert "Reference Genome" in stdout
     # Heuristic check for BAM info
@@ -589,16 +591,16 @@ def test_info_detailed(fake_data_dir):
 
 
 def test_bam_identify(fake_data_dir):
-    """Test 'bam identify' on generated BAM and CRAM."""
+    """Test 'inspect build' on generated BAM and CRAM."""
     bam_path = os.path.join(fake_data_dir, "fake.bam")
-    rc, stdout, stderr = run_cli_in_process(["bam", "identify", "--input", bam_path])
+    rc, stdout, stderr = run_cli_in_process(["inspect", "build", "--input", bam_path])
     assert rc == 0, f"STDOUT: {stdout}\nSTDERR: {stderr}"
     assert "MD5 Signature" in stdout or "MD5 Signature" in stderr
 
     cram_path = os.path.join(fake_data_dir, "fake.cram")
     # Identify might need --ref for CRAM to get header if not in cache,
     # but fake-data puts it in RG or CO which is usually visible.
-    rc, stdout, stderr = run_cli_in_process(["bam", "identify", "--input", cram_path])
+    rc, stdout, stderr = run_cli_in_process(["inspect", "build", "--input", cram_path])
     assert rc == 0, f"STDOUT: {stdout}\nSTDERR: {stderr}"
     assert "MD5 Signature" in stdout or "MD5 Signature" in stderr
     assert "@SQ\t" not in stdout
@@ -609,7 +611,7 @@ def test_bam_identify_header(fake_data_dir, name):
     """--header prints the whole header, a CRAM's without its reference."""
     path = os.path.join(fake_data_dir, name)
     rc, stdout, stderr = run_cli_in_process(
-        ["bam", "identify", "--input", path, "--header"]
+        ["inspect", "build", "--input", path, "--header"]
     )
     assert rc == 0, f"STDOUT: {stdout}\nSTDERR: {stderr}"
     lines = stdout.splitlines()

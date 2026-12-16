@@ -18,7 +18,7 @@ from tests.online_only_helpers import _forbid_reads, _offline
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api import (
     AncestryRelateParams,
-    RawInfoParams,
+    InspectParams,
     ReadsConvertParams,
     RefCheckParams,
     RefIndexParams,
@@ -433,7 +433,7 @@ def test_cli_discloses_both_dfasta_indexes_without_approving_the_sample(
         execution_context.bound(cli_run=True),
         pytest.raises(OnlineOnlyError, match="--allow-online-only PATH") as denied,
     ):
-        cli_online_only.check_reference_inputs(RawInfoParams(input=source))
+        cli_online_only.check_reference_inputs(InspectParams(input=source))
 
     assert set(str(denied.value).splitlines()[1:]) == {f"  {path}" for path in indexes}
     assert attempts == []
@@ -449,8 +449,7 @@ def test_raw_info_cli_can_read_the_explicit_online_only_dfasta_body(
 
     main(
         [
-            "raw",
-            "info",
+            "inspect",
             "--input",
             str(sample),
             "--detailed",

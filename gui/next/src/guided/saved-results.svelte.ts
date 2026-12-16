@@ -18,14 +18,13 @@ export const guidedResultOps: ReadonlySet<string> = new SvelteSet([
   "info/chip",
 ]);
 
-export const fileOriginOps: ReadonlySet<string> = new SvelteSet(["info", "fastq/info", "vcf/info", "qc/coverage"]);
+export const fileOriginOps: ReadonlySet<string> = new SvelteSet(["inspect", "qc/coverage"]);
 
 export const fileDetailOps: ReadonlySet<string> = new SvelteSet([
   ...guidedResultOps,
   ...fileOriginOps,
   hirisplexOp,
-  "raw/info",
-  "bam/identify",
+  "inspect/build",
   "qc/fastqc",
   "qc/fastp",
   "qc/vcf",
@@ -153,7 +152,7 @@ export function useSavedResults(
     // When /api/next/jobs returned the complete local job list (with inputs.paths),
     // sources with ZERO matching succeeded jobs cannot have a saved result and need
     // no HTTP call. Any source with 1+ candidate jobs (or a FASTQ file when any
-    // fastq/info receipt exists, since sibling R2 may not be listed in inputs.paths)
+    // FASTQ inspect receipt exists, since sibling R2 may not be listed in inputs.paths)
     // uses the authoritative daemon /v1/jobs?source=... lookup.
     let candidateSources: Record<string, true> | undefined;
     let hasFastqCandidate = false;
@@ -162,7 +161,9 @@ export function useSavedResults(
       const entries = JSON.parse(jobsKey) as CandidateJobEntry[];
       candidateSources = Object.create(null) as Record<string, true>;
       for (const [, op, pathsForJob] of entries) {
-        if (op === "fastq/info" || op === "qc/fastqc") hasFastqCandidate = true;
+        if (op === "qc/fastqc" || (op === "inspect" && (!pathsForJob.length || pathsForJob.some(isFastqPath)))) {
+          hasFastqCandidate = true;
+        }
         if (!pathsForJob.length) continue;
         for (const p of pathsForJob) {
           const key = normalizedSourceKey(p);

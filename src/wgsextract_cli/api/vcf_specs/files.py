@@ -34,16 +34,6 @@ HAPLOTYPES = ("iupac", "alt", "1", "2")
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfInfoParams(_VcfFileParams):
-    """Inspect a VCF, gVCF, or BCF file: reference build/model, samples, counts, and format."""
-
-    COMMAND = "vcf info"
-
-    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
-    ref: Path | None = ref_param()
-
-
-@dataclass(frozen=True, kw_only=True)
 class VcfIndexParams(_VcfFileParams):
     """Index a bgzipped VCF (``.tbi``, or ``.csi`` for contigs over 512 Mb)
     or a BCF (``.csi``) in place, replacing any index it has. A plain or

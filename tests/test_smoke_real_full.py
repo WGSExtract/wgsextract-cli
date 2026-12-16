@@ -637,7 +637,7 @@ def test_real_reference_library_robustness(
 
     stdout, stderr = _run_ok(
         [
-            "info",
+            "inspect",
             "--input",
             str(real_dataset.bam),
             "--ref",

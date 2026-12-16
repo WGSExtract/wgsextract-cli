@@ -659,9 +659,9 @@ def test_2223_preflight_skips_online_only_input_bytes(
     guard = PathGuard([tmp_path])
     manager = estimate_adapter(config_path=tmp_path / "config.toml")
     submission = manager.prepare_submission(
-        find("info"), {"input": str(bam), "outdir": str(tmp_path / "out")}, guard
+        find("inspect"), {"input": str(bam), "outdir": str(tmp_path / "out")}, guard
     )
-    inspection = inspect_submission("info", submission, guard)
+    inspection = inspect_submission("inspect", submission, guard)
     assert inspection.checked == {}
     assert any(
         d["code"] == "input_online_only"
@@ -766,7 +766,7 @@ def test_2223_preflight_skips_online_only_index_sidecar_for_local_bam(
     manager = estimate_adapter(config_path=tmp_path / "config.toml")
     result = estimate(
         {
-            "op": "info",
+            "op": "inspect",
             "params": {"input": str(bam), "outdir": str(tmp_path / "out")},
         },
         guard,

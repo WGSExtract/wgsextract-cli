@@ -114,7 +114,7 @@ test("WGSExtract variant calling: each matrix row runs its own caller, with gVCF
 });
 
 test("WGSExtract Header shows the BAM/CRAM header in a result card (v4's Header button)", () => {
-  assert.deepEqual(wgsCommand("info-bam", "show-header"), ["bam", "identify", "--input", "sample.bam", "--header"]);
+  assert.deepEqual(wgsCommand("info-bam", "show-header"), ["inspect", "build", "--input", "sample.bam", "--header"]);
   assert.equal(wgsAction("info-bam", "show-header").resultCard, true);
 });
 

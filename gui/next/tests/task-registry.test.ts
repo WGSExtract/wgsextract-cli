@@ -491,7 +491,7 @@ test("#2301: Phase 3 cleanup removes legacy CLI-catalog group metadata while kee
   for (const entry of catalog) {
     assert.equal("group" in entry, false, `${entry.slug} must not carry legacy CLI-catalog group metadata`);
   }
-  assert.equal(compactRecipes.size, 57);
+  assert.equal(compactRecipes.size, 54);
   assert.equal(compactRecipes.has("reads/sort"), true);
   assert.equal(compactRecipes.has("lineage/y"), true);
   assert.equal(compactRecipes.has("call/small"), false);

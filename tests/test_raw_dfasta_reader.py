@@ -12,7 +12,7 @@ from tests.htslib_helpers import bgzip_index, needs_htslib
 from tests.server_helpers import _inventory, _serve
 from tests.vep_pgs_helpers import bgzf_block
 from wgsextract_cli import api
-from wgsextract_cli.api._specs.info import InfoParams
+from wgsextract_cli.api._specs.inspect import InspectParams
 from wgsextract_cli.api._specs.raw import ConsensusDfastaParams
 from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.core.input_kinds import input_kind
@@ -105,30 +105,30 @@ def test_input_kind_recognizes_dfasta(
     assert is_dfasta_path(path) == name.endswith((".dfna", ".dfna.gz", ".dfna.bgz"))
 
 
-def test_info_routing_handles_dfasta_cleanly(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_inspect_handles_dfasta_cleanly(tmp_path: Path) -> None:
     dfna = tmp_path / "sample.dfna.gz"
     dfna.write_bytes(
         gzip.compress(b">chr1 [LN=4] [format=wgse-diploid-fasta/1]\nACGT\n")
     )
     parser, base_parser = build_parser()
-    args, _ = parse_args(parser, base_parser, ["info", "--input", str(dfna)])
-    assert args._command == "raw info"
+    args, _ = parse_args(parser, base_parser, ["inspect", "--input", str(dfna)])
+    assert args._command == "inspect"
     args_det, _ = parse_args(
-        parser, base_parser, ["info", "--input", str(dfna), "--detailed"]
+        parser, base_parser, ["inspect", "--input", str(dfna), "--detailed"]
     )
-    assert args_det._command == "raw info" and args_det.detailed
+    assert args_det._command == "inspect" and args_det.detailed
 
-    with pytest.raises(SystemExit) as exc:
-        parse_args(parser, base_parser, ["info", "--input", str(dfna), "--csv"])
-    assert exc.value.code == 2
-    assert "raw info" in capsys.readouterr().err
+    from wgsextract_cli.commands.inspect import cmd_inspect
 
-    result = api.info.info(InfoParams(input=dfna), check=False)
-    assert result.exit_code == 2
-    assert result.error is not None
-    assert "raw info" in result.error.message
+    args_csv, _ = parse_args(
+        parser, base_parser, ["inspect", "--input", str(dfna), "--csv"]
+    )
+    with pytest.raises(api.UsageError, match="--csv applies only to BAM/CRAM"):
+        cmd_inspect(args_csv)
+
+    result = api.inspect.inspect(InspectParams(input=dfna), check=False)
+    assert result.exit_code == 0
+    assert result.details["contig_count"] == 1
 
 
 def test_mygenomes_classify_and_facts_for_dfasta(tmp_path: Path) -> None:

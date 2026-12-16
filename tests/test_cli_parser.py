@@ -55,7 +55,7 @@ print(json.dumps([args.working_copies, args.working_copy_dir,
         working_copy_idle_hours=0,
     ):
         completed = subprocess.run(
-            [sys.executable, "-c", script, *config.config_args(), "info"],
+            [sys.executable, "-c", script, *config.config_args(), "inspect"],
             cwd=child_dir,
             capture_output=True,
             check=True,
@@ -96,7 +96,7 @@ def test_config_supplies_defaults_that_options_override():
         'memory = "5G"\nthreads = 6\ndebug_mode = true\n'
     )
 
-    args, explicit = _parse(["info"])
+    args, explicit = _parse(["inspect"])
     assert (args.input, args.outdir, args.ref) == (
         "/cfg/in.bam",
         "/cfg/out",
@@ -105,14 +105,14 @@ def test_config_supplies_defaults_that_options_override():
     assert (args.memory, args.threads, args.debug) == ("5G", 6, True)
     assert explicit == set() and args._explicit_dests == set()
 
-    args, explicit = _parse(["-i", "x.bam", "info", "--memory=3G", "-t", "2"])
+    args, explicit = _parse(["-i", "x.bam", "inspect", "--memory=3G", "-t", "2"])
     assert (args.input, args.memory, args.threads) == ("x.bam", "3G", 2)
     assert args.outdir == "/cfg/out"
     assert explicit == {"input", "memory", "threads"} == args._explicit_dests
 
 
 def test_shared_flags_and_typed_options_are_explicit():
-    args, explicit = _parse(["--parent-pid", "42", "info", "--quiet", "--debug"])
+    args, explicit = _parse(["--parent-pid", "42", "inspect", "--quiet", "--debug"])
 
     assert args.parent_pid == 42
     assert args.quiet is True and args.debug is True
@@ -120,11 +120,11 @@ def test_shared_flags_and_typed_options_are_explicit():
 
 
 def test_parse_args_reads_sys_argv_by_default(monkeypatch):
-    monkeypatch.setattr(sys, "argv", ["wgsextract", "info", "--outdir", "o"])
+    monkeypatch.setattr(sys, "argv", ["wgsextract", "inspect", "--outdir", "o"])
 
     args, explicit = parser.parse_args(*cached_eager_parser())
 
-    assert (args.command, args.outdir, explicit) == ("info", "o", {"outdir"})
+    assert (args.command, args.outdir, explicit) == ("inspect", "o", {"outdir"})
 
 
 def test_help_command_prints_the_command_tree(capsys):
@@ -347,7 +347,7 @@ def _dispatched(argv: list[str]) -> Namespace:
 
 
 def test_genome_uses_normal_output_location_unless_a_folder_is_chosen(genome, tmp_path):
-    args = _dispatched(["--genome", "ken", "info"])
+    args = _dispatched(["--genome", "ken", "inspect"])
     assert (args.input, args.outdir) == (
         str(genome / "ken.bam"),
         str(genome / "WGSEv6"),
@@ -355,7 +355,7 @@ def test_genome_uses_normal_output_location_unless_a_folder_is_chosen(genome, tm
 
     out = tmp_path / "mine"
     args = _dispatched(
-        ["info", "--genome", "ken", "-i", "my.bam", "--outdir", str(out)]
+        ["inspect", "--genome", "ken", "-i", "my.bam", "--outdir", str(out)]
     )
     assert (args.input, args.outdir) == ("my.bam", str(out))
     assert out.is_dir()
@@ -364,8 +364,8 @@ def test_genome_uses_normal_output_location_unless_a_folder_is_chosen(genome, tm
 @pytest.mark.parametrize(
     "argv",
     [
-        ["--genome", "ken", "info", "-imy.bam"],
-        ["--genome", "ken", "info", "--inp", "my.bam"],
+        ["--genome", "ken", "inspect", "-imy.bam"],
+        ["--genome", "ken", "inspect", "--inp", "my.bam"],
     ],
 )
 def test_genome_keeps_an_input_in_any_spelling_argparse_accepts(genome, argv):
@@ -495,13 +495,13 @@ def test_global_options_parse_the_same_before_or_after_the_command(
 @pytest.mark.parametrize(
     ("argv", "message"),
     [
-        (["-i", "a.bam", "info", "--input", "b.bam"], "'-i a.bam' and '--input b.bam'"),
+        (["-i", "a.bam", "inspect", "--input", "b.bam"], "'-i a.bam' and '--input b.bam'"),
         (["call", "-t", "auto", "small", "-t", "4"], "'-t auto' and '-t 4'"),
-        (["--keep-awake", "info", "--no-keep-awake"], "'--keep-awake' and '--no-keep-awake'"),
-        (["--outdir", "a", "--outdir", "b", "info", "-o", "a"], "'--outdir b' and '-o a'"),
+        (["--keep-awake", "inspect", "--no-keep-awake"], "'--keep-awake' and '--no-keep-awake'"),
+        (["--outdir", "a", "--outdir", "b", "inspect", "-o", "a"], "'--outdir b' and '-o a'"),
         # Only each level's last value counts, whatever the order (#371 review).
-        (["--input", "a", "info", "--input", "a", "--input", "b"], "'--input a' and '--input b'"),
-        (["--keep-awake", "info", "--keep-awake", "--no-keep-awake"], "'--keep-awake' and '--no-keep-awake'"),
+        (["--input", "a", "inspect", "--input", "a", "--input", "b"], "'--input a' and '--input b'"),
+        (["--keep-awake", "inspect", "--keep-awake", "--no-keep-awake"], "'--keep-awake' and '--no-keep-awake'"),
         (["--no-atomic-output", "call", "--atomic-output", "small", "--no-atomic-output"], "'--no-atomic-output' and '--atomic-output'"),
     ],
 )  # fmt: skip
@@ -514,15 +514,15 @@ def test_conflicting_global_options_are_a_usage_error(argv, message, capsys):
 
 
 def test_a_global_option_repeated_with_the_same_value_is_allowed():
-    args, explicit = _parse(["-i", "a.bam", "--json", "info", "--input", "a.bam", "--json"])  # fmt: skip
+    args, explicit = _parse(["-i", "a.bam", "--json", "inspect", "--input", "a.bam", "--json"])  # fmt: skip
     assert (args.input, args.json, explicit) == ("a.bam", True, {"input", "json"})
 
 
 @pytest.mark.parametrize(
     ("argv", "dest", "expected"),
     [
-        (["-i", "a", "info", "-i", "b", "-i", "a"], "input", "a"),
-        (["--no-keep-awake", "info", "--keep-awake", "--no-keep-awake"], "keep_awake", False),
+        (["-i", "a", "inspect", "-i", "b", "-i", "a"], "input", "a"),
+        (["--no-keep-awake", "inspect", "--keep-awake", "--no-keep-awake"], "keep_awake", False),
     ],
 )  # fmt: skip
 def test_levels_agreeing_on_their_last_value_are_not_a_conflict(argv, dest, expected):
@@ -531,7 +531,9 @@ def test_levels_agreeing_on_their_last_value_are_not_a_conflict(argv, dest, expe
 
 
 def test_the_last_global_option_wins_within_one_command_level():
-    args, _ = _parse(["info", "-t", "2", "--input", "a.bam", "-t", "1", "-i", "b.bam"])
+    args, _ = _parse(
+        ["inspect", "-t", "2", "--input", "a.bam", "-t", "1", "-i", "b.bam"]
+    )
     assert (args.threads, args.input) == (1, "b.bam")
 
 
@@ -844,7 +846,7 @@ def test_2617_deferred_ambiguity_matches_runtime_argparse_shape(
             "--all",
         ),
         (["--allow=/tmp", "serve"], "wgsextract", "--allow=/tmp"),
-        (["info", "--all"], "wgsextract info", "--all"),
+        (["inspect", "--all"], "wgsextract inspect", "--all"),
         (
             ["library", "examples", "--allow"],
             "wgsextract library examples",

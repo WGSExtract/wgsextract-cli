@@ -700,6 +700,18 @@ def executable_override(tool: str, args: argparse.Namespace) -> str | None:
     return str(named) if named else None
 
 
+def _inspect_tools(args: argparse.Namespace) -> list[str]:
+    from wgsextract_cli.core.input_kinds import detect_input_kind
+
+    source = getattr(args, "input", None)
+    kind = detect_input_kind(source) if source else None
+    if kind in ("fastq", "dfasta"):
+        return []
+    if kind == "vcf":
+        return ["bcftools"]
+    return ["samtools"]
+
+
 def command_tools(
     command: str,
     args: argparse.Namespace,
@@ -713,6 +725,8 @@ def command_tools(
     run``'s engine)."""
     if getattr(args, "delete", False) is True:
         return []  # `ref imputation --delete` removes files; it runs no tools.
+    if command == "inspect":
+        return _inspect_tools(args)
     wanted = [*tools, *_chosen(args, optional)]
     if command == "call small" and getattr(args, "caller", None) == "gatk":
         wanted = [tool for tool in wanted if tool != "gatk"]

@@ -567,12 +567,12 @@ test("a library list hides rows only Advanced uses in Basic, and tagged rows whi
     rowCommandsValue: "usedBy",
     hideRows: { label: "Hide built-in", tags: ["mandatory"] },
     rows: [
-      { id: "samtools", values: { usedBy: "vcf info" }, tags: [{ id: "mandatory" }] },
+      { id: "samtools", values: { usedBy: "inspect" }, tags: [{ id: "mandatory" }] },
       { id: "deepvariant", values: { usedBy: "call small --caller deepvariant" } },
       { id: "plain", values: { usedBy: "" } },
     ],
   };
-  const manifest = { pages: [{ id: "vcf", sections: [{ id: "s", actions: [{ id: "info", command: { executable: "x", arguments: ["vcf", "info"] } }] }] }] };
+  const manifest = { pages: [{ id: "vcf", sections: [{ id: "s", actions: [{ id: "inspect", command: { executable: "x", arguments: ["inspect"] } }] }] }] };
 
   assert.deepEqual(modeRows(control, manifest, "basic").map((row) => row.id), ["samtools", "plain"]);
   assert.deepEqual(modeRows(control, manifest, "advanced").map((row) => row.id), ["samtools", "deepvariant", "plain"]);

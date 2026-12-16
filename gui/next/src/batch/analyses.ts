@@ -87,7 +87,7 @@ export const analyses: readonly Analysis[] = [
     resultHref: jobHref,
   },
   {
-    op: "info",
+    op: "inspect",
     get title() {
       return t.fileInfo;
     },

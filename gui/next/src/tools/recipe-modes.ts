@@ -64,6 +64,22 @@ export function inactiveFields(op: string, drafts: Record<string, Draft>, slug?:
     }
     return ["interval", "list_files", "delete", "threads"];
   }
+  if (op === "inspect") {
+    const raw = typeof drafts.input === "string" ? drafts.input.trim().toLowerCase() : "";
+    if (/\.(?:fastq|fq)(?:\.(?:gz|bgz))?$/.test(raw)) {
+      return ["detailed", "table_format", "cache", "verify_md5", "html", "ref", "outdir"];
+    }
+    if (/\.(?:vcf(?:\.(?:gz|bgz))?|gvcf(?:\.gz)?|bcf)$/.test(raw)) {
+      return ["detailed", "table_format", "cache", "verify_md5", "html", "outdir"];
+    }
+    if (/\.dfna(?:\.(?:gz|bgz))?$/.test(raw)) {
+      return ["table_format", "cache"];
+    }
+    if (/\.(?:bam|cram|sam)$/.test(raw)) {
+      return ["verify_md5", "html"];
+    }
+    return [];
+  }
   if (op === "reads/merge") {
     const fastqMode =
       slug === "merge-fastq" ||

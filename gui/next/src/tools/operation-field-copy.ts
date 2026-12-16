@@ -271,7 +271,6 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
         "annotate/gtex",
         "vcf/convert",
         "vcf/index",
-        "vcf/info",
         "vcf/merge",
         "annotate/pharmgkb",
         "annotate/phylop",
@@ -380,8 +379,7 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
     input: ["next.data.recipe.raw-compare-input", "next.data.recipe.raw-compare-input-help"],
     input2: ["next.data.recipe.raw-compare-input2", "next.data.recipe.raw-compare-input2-help"],
   },
-  "raw/info": {
-    detailed: ["next.data.recipe.include-detailed-file-facts", "next.data.recipe.raw-info-detailed-help"],
+  inspect: {
     verify_md5: ["next.data.recipe.raw-info-verify-md5", "next.data.recipe.raw-info-verify-md5-help"],
   },
   "raw/phase": {

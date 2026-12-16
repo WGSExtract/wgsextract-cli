@@ -1956,7 +1956,7 @@ def test_2606_command_scoped_lazy_cli_selects_only_invoked_groups(
                 "from tests.cli_helpers import parse_wgsextract\n"
                 "from wgsextract_cli.main import main\n"
                 'def test_r(): parse_wgsextract("reads", "align")\n'
-                'def test_v(): main(["--json", "vcf", "info"])\n'
+                'def test_v(): main(["--json", "vcf", "index"])\n'
             ),
             "tests/test_renamed_cli_name.py": (
                 "from tests.cli_helpers import run_wgsextract\n"
@@ -2809,7 +2809,7 @@ def test_2606_r5_p1_rebound_sys_in_main_disables_lazy_cli_narrowing(
                 "from wgsextract_cli.main import main\n"
                 "def test_case():\n"
                 '    argv = ("reads", "align")\n'
-                '    match ("vcf", "info"):\n'
+                '    match ("vcf", "index"):\n'
                 "        case argv:\n"
                 "            pass\n"
                 "    main(argv)\n"
@@ -2834,7 +2834,7 @@ def test_2606_r5_p1_rebound_sys_in_main_disables_lazy_cli_narrowing(
                 "from wgsextract_cli.main import main\n"
                 '@pytest.mark.parametrize("argv", [("reads", "align")])\n'
                 "def test_case(argv):\n"
-                '    match ("vcf", "info"):\n'
+                '    match ("vcf", "index"):\n'
                 "        case argv:\n"
                 "            pass\n"
                 "    main(argv)\n"
@@ -2845,7 +2845,7 @@ def test_2606_r5_p1_rebound_sys_in_main_disables_lazy_cli_narrowing(
             (
                 "from wgsextract_cli.main import main\n"
                 "def _run(argv):\n"
-                '    match ("vcf", "info"):\n'
+                '    match ("vcf", "index"):\n'
                 "        case argv:\n"
                 "            pass\n"
                 "    return main(argv)\n"

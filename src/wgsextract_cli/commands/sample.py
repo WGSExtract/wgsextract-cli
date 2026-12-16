@@ -107,7 +107,7 @@ def _report(
                 f"{shown}  ({source})"
             )
         if not effective:
-            human_output("  nothing recorded; run 'wgsextract info' to detect it.")
+            human_output("  nothing recorded; run 'wgsextract inspect' to detect it.")
     if data["files"]:
         human_output("\nRecorded files:")
         for key, entry in data["files"].items():

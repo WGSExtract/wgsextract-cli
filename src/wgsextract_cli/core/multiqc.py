@@ -354,15 +354,35 @@ def _microarray(document: Mapping[str, Any]) -> dict[str, Scalar]:
     }
 
 
-def _is_alignment(command: str) -> bool:
-    return command == "info" or (command.startswith("info ") and command != "info chip")
+def _is_alignment_document(command: str, document: Mapping[str, Any]) -> bool:
+    if command.startswith("info ") and command != "info chip":
+        return True
+    if command != "inspect":
+        return False
+    for section in (document.get("details"), document.get("metrics")):
+        if isinstance(section, Mapping) and isinstance(
+            recorded := section.get("inspect_kind"), str
+        ):
+            return recorded == "alignment"
+    inputs = document.get("inputs") or []
+    return any(
+        isinstance(item, Mapping)
+        and item.get("role") == "input"
+        and (
+            str(item.get("kind") or "").lower() in {"bam", "cram", "sam"}
+            or str(item.get("path") or "").lower().endswith((".bam", ".cram", ".sam"))
+        )
+        for item in inputs
+    )
 
 
 _Extractor = Callable[[Mapping[str, Any]], dict[str, Scalar]]
 
 
-def _extractor(command: str) -> tuple[str, _Extractor] | None:
-    if _is_alignment(command):
+def _extractor(
+    command: str, document: Mapping[str, Any]
+) -> tuple[str, _Extractor] | None:
+    if _is_alignment_document(command, document):
         return "alignment", _alignment
     if command in {"lineage mt", "lineage y", "lineage y-str"}:
         return "lineage", _lineage
@@ -389,7 +409,7 @@ def build_sections(documents: Iterable[Mapping[str, Any]]) -> list[Section]:
             "alignment",
             "Alignment summary",
             "Read, depth and duplicate metrics, sex and reference build "
-            "from <code>wgsextract info</code>.",
+            "from <code>wgsextract inspect</code>.",
             ALIGNMENT_COLUMNS,
         ),
         "lineage": Section(
@@ -442,15 +462,23 @@ def build_sections(documents: Iterable[Mapping[str, Any]]) -> list[Section]:
         ]
         counts[sample] = counts.get(sample, 0) + len(warnings)
         codes.setdefault(sample, set()).update(warnings)
-        caller = _small_caller(document) if command == "call small" else ""
-        latest[sample, command, caller] = document
-    for (sample, command, caller), document in latest.items():
-        handled = _extractor(command)
+        if command == "call small":
+            discriminator = _small_caller(document)
+        elif command == "inspect":
+            discriminator = (
+                "alignment" if _is_alignment_document(command, document) else "other"
+            )
+        else:
+            discriminator = ""
+        latest[sample, command, discriminator] = document
+    for (sample, command, discriminator), document in latest.items():
+        handled = _extractor(command, document)
         if handled:
             section_id, extract = handled
             sections[section_id].add(sample, extract(document))
         variants = (document.get("metrics") or {}).get("variants")
         if _number(variants) is not None:
+            caller = discriminator if command == "call small" else ""
             column_id = f"vcf_{caller}" if caller else _variant_column_id(command)
             title, description = VARIANT_TITLES.get(
                 caller or command,

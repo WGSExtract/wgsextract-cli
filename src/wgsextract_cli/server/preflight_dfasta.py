@@ -118,7 +118,7 @@ def check_dfasta(
             lengths = {}
     build = infer_dfasta_build(meta, lengths or None)
     if name in _DFASTA_REFERENCE or (
-        name == "raw/info" and bool(values.get("verify_md5"))
+        name == "inspect" and bool(values.get("verify_md5"))
     ):
         reference_rows = reference_check(
             name,

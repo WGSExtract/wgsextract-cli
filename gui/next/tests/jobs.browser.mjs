@@ -1730,7 +1730,7 @@ test(
           jobs: [
             {
               id: "cloud-failed",
-              op: "info",
+              op: "inspect",
               status: "failed",
               created: "2026-01-01",
               output_count: 0,
@@ -1785,7 +1785,7 @@ test(
           jobs: [
             {
               id: "cloud-failed",
-              op: "info",
+              op: "inspect",
               status: "failed",
               created: "2026-01-01",
               output_count: 0,

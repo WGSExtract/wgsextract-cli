@@ -261,7 +261,7 @@ def test_2009_job_command_uses_worker_arguments_and_survives_restart(
         invalid = quote(json.dumps({"surface": "elsewhere"}))
         assert (
             client.request(
-                "POST", "/ops/fastq/info", params, headers={"X-WGSE-Origin": invalid}
+                "POST", "/ops/inspect", params, headers={"X-WGSE-Origin": invalid}
             )[0]
             == 400
         )
@@ -276,7 +276,7 @@ def test_2009_job_command_uses_worker_arguments_and_survives_restart(
             labelled_fut = pool.submit(
                 client.request,
                 "POST",
-                "/ops/fastq/info?wait=10",
+                "/ops/inspect?wait=10",
                 params,
                 headers={
                     "X-WGSE-Origin": quote(json.dumps(labels, ensure_ascii=False))
@@ -285,7 +285,7 @@ def test_2009_job_command_uses_worker_arguments_and_survives_restart(
             job_fut = pool.submit(
                 client.request,
                 "POST",
-                "/ops/fastq/info?wait=10",
+                "/ops/inspect?wait=10",
                 params,
                 headers={
                     "X-WGSE-Origin": quote(json.dumps(origin, ensure_ascii=False))
@@ -433,9 +433,9 @@ def test_find_loads_only_the_requested_api_group() -> None:
 import sys
 from wgsextract_cli.server.operations import find
 
-op = find("/fastq/info/")
-assert op.name == "fastq/info"
-assert "wgsextract_cli.api.fastq" in sys.modules
+op = find("/inspect/build/")
+assert op.name == "inspect/build"
+assert "wgsextract_cli.api.inspect" in sys.modules
 assert "wgsextract_cli.api.vcf" not in sys.modules
 assert "wgsextract_cli.api._public" not in sys.modules
 """,
@@ -1672,7 +1672,7 @@ def test_1998_tool_estimates_cover_modeled_resources_without_jobs(
 
 @pytest.mark.parametrize("full", [False, True])
 def test_929_job_projections_preserve_omission_and_extension_data(full: bool) -> None:
-    job = Job("example", "info", "query", {"input": "sample.bam"})
+    job = Job("example", "inspect", "query", {"input": "sample.bam"})
     queued = job.view(full=full)
     validate(queued, "Job")
     assert "exit_code" not in queued
@@ -1737,7 +1737,7 @@ def test_929_http_response_schemas_match_live_discovery_and_errors(
             ("/health", "Health"),
             ("/", "Index"),
             ("/ops", "Operations"),
-            ("/ops/info", "OperationDescription"),
+            ("/ops/inspect", "OperationDescription"),
             ("/jobs", "Jobs"),
             ("/jobs?detail=1", "DetailedJobs"),
         ):

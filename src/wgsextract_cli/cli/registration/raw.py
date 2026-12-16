@@ -5,13 +5,11 @@ import argparse
 from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._specs.raw import (
     RawCompareParams,
-    RawInfoParams,
     RawPhaseParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.core.command_messages.raw import CLI_HELP
 
-cmd_info = command_handler("wgsextract_cli.commands.raw_info", "cmd_info")
 cmd_compare = command_handler("wgsextract_cli.commands.raw_compare", "cmd_compare")
 cmd_phase = command_handler("wgsextract_cli.commands.raw_phase", "cmd_phase")
 
@@ -26,14 +24,6 @@ def register(
         help=CLI_HELP["cmd_raw"],
     )
     subs = parser.add_subparsers(dest="raw_cmd", required=True)
-
-    info_parser = subs.add_parser(
-        "info",
-        parents=[base_parser],
-        help=CLI_HELP["cmd_raw-info"],
-    )
-    add_arguments(info_parser, RawInfoParams)
-    info_parser.set_defaults(func=cmd_info)
 
     compare_parser = subs.add_parser(
         "compare",

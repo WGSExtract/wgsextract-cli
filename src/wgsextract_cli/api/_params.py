@@ -337,6 +337,17 @@ class Params:
         """Field names whose config.toml default does not apply to this mode."""
         return ()
 
+    @classmethod
+    def read_only_allows(cls, field: str, values: Mapping[str, Any]) -> bool:
+        """Whether a ``writes`` field is non-writing given the other request values."""
+        del field, values
+        return False
+
+    def read_only_overrides(self, *, allow_io: bool = False) -> dict[str, Any] | None:
+        """Override safe_value defaults for read-only server mode, or None to use all safe_values."""
+        del allow_io
+        return None
+
     def __post_init__(self) -> None:
         for item in param_fields(type(self)):
             value = getattr(self, item.name)
@@ -506,13 +517,26 @@ def output_directory_default(
     """
     from wgsextract_cli.core.config import output_directory
 
-    if (
-        cls.COMMAND == "info"
-        and not values.get("cache", True)
-        and not values.get("detailed", False)
-        and not values.get("table_format")
-    ):
-        return None
+    if cls.COMMAND == "inspect":
+        from wgsextract_cli.core import execution_context
+        from wgsextract_cli.core.input_kinds import detect_input_kind
+
+        raw_input = values.get("input")
+        kind = detect_input_kind(raw_input) if raw_input else None
+        if kind in ("fastq", "vcf"):
+            return None
+        if kind == "dfasta" and (
+            (not values.get("detailed", False) and not values.get("verify_md5", False))
+            or values.get("html") is False
+        ):
+            return None
+        if execution_context.current().read_only or (
+            values.get("cache") is False
+            and not values.get("detailed", False)
+            and not values.get("table_format")
+            and not values.get("verify_md5", False)
+        ):
+            return None
     return output_directory(output_directory_inputs(cls, values))
 
 

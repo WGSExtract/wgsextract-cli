@@ -319,7 +319,7 @@ test("#2751: savedResultTitle uses localized jobTitle without hardcoded English 
 });
 
 test("#2751: dedupeSavedResults deduplicates by id and sorts newest finished first", () => {
-  const older = { id: "j1", op: "info", status: "succeeded", finished: "2026-12-14T08:00:00Z" };
+  const older = { id: "j1", op: "inspect", status: "succeeded", finished: "2026-12-14T08:00:00Z" };
   const newer = { id: "j2", op: "qc/vcf", status: "succeeded", finished: "2026-12-14T09:00:00Z" };
   const result = dedupeSavedResults([
     { state: "ready", jobs: [older, newer] },

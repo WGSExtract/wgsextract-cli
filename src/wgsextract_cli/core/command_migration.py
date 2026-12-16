@@ -65,6 +65,7 @@ LEGACY_LIBRARY_COMMANDS = frozenset(
 )
 LEGACY_REF_LIBRARY = "ref library"
 LEGACY_REF_DENSE_SA = "ref dense-sa"
+LEGACY_VCF_INFO = "vcf info"
 
 # Retired CLI command path -> current CLI command path.
 # Only include commands renamed in landed/current phases; later phases append here.
@@ -202,6 +203,12 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         "ref library": "ref get",
         "ref library-list": "ref list",
         "ref library-delete": "ref remove",
+        # Phase 5: inspect group
+        "info": "inspect",
+        "vcf info": "inspect",
+        "fastq info": "inspect",
+        "raw info": "inspect",
+        "bam identify": "inspect build",
     }
 )
 

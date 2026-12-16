@@ -156,7 +156,7 @@ def _cached_provenance_workspace(
             ),
             (
                 (
-                    "info",
+                    "inspect",
                     "--input",
                     str(first / "sample_sorted.bam"),
                     "--outdir",
@@ -169,7 +169,7 @@ def _cached_provenance_workspace(
             ),
             (
                 (
-                    "info",
+                    "inspect",
                     "--input",
                     str(second / "sample.bam"),
                     "--outdir",

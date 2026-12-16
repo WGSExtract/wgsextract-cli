@@ -124,7 +124,7 @@ def run_needs(params: ToolsNeedsParams) -> None:
         argv = argv[1:]
     if not argv:
         raise UsageError(
-            "Give the command to check after --, e.g. tools needs -- info --input X.cram"
+            "Give the command to check after --, e.g. tools needs -- inspect --input X.cram"
         )
     missing = check_command(argv)
     report = {"missing": [m.as_dict() for m in missing]}

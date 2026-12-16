@@ -91,7 +91,7 @@ def test_classic_mygenomes_entries_appear_in_new_library_and_sync_edits(
             "POST",
             "/estimate",
             {
-                "op": "info",
+                "op": "inspect",
                 "params": {"input": str(bam), "outdir": str(mygenomes / "Joe Bloggs")},
             },
         )
@@ -100,7 +100,7 @@ def test_classic_mygenomes_entries_appear_in_new_library_and_sync_edits(
             "POST",
             "/estimate",
             {
-                "op": "info",
+                "op": "inspect",
                 "params": {
                     "input": str(sibling_secret),
                     "outdir": str(mygenomes / "Joe Bloggs"),
@@ -579,7 +579,7 @@ def test_security_and_data_safety_guards_for_catalog_and_import(
             "POST",
             "/estimate",
             {
-                "op": "info",
+                "op": "inspect",
                 "params": {"input": str(secret_file), "outdir": str(mygenomes)},
             },
         )
@@ -656,7 +656,7 @@ def test_security_and_data_safety_guards_for_catalog_and_import(
             "POST",
             "/estimate",
             {
-                "op": "info",
+                "op": "inspect",
                 "params": {"input": str(plain_txt), "outdir": str(mygenomes)},
             },
         )
