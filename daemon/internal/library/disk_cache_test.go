@@ -435,6 +435,17 @@ func TestDiskCacheFailsOpenOnCorruptOversizedVersionMismatchAndSymlink(t *testin
 		if _, err := os.Stat(realDotDotTarget); !os.IsNotExist(err) {
 			t.Fatalf("openSafeCacheDir created dir at real '..' symlink target: stat err=%v", err)
 		}
+
+		// Raw configured protected root containing ".." (before normalization) must make
+		// cacheDirConfig fail closed (ok=false).
+		svcDotDot := NewService(Options{
+			AllowedRoots: []string{root, subLink + "/../future"},
+			CacheDir:     cacheInsideDotDot,
+		})
+		if _, _, ok := svcDotDot.cacheDirConfig(); ok {
+			t.Fatal("cacheDirConfig must fail closed (ok=false) when raw configured protected root contains '..'")
+		}
+		_ = svcDotDot.Close()
 	})
 
 	t.Run("NeverWritesInsideAllowedRoots", func(t *testing.T) {

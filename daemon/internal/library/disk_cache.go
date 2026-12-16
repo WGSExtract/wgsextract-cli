@@ -120,6 +120,15 @@ type diskScanCachePayload struct {
 	LastSnapshot *diskSnapshot       `json:"last_snapshot,omitempty"`
 }
 
+func hasDotDotSegment(p string) bool {
+	for _, seg := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) cacheDirConfig() (string, []string, bool) {
 	s.cfgMu.RLock()
 	cacheDir := strings.TrimSpace(s.opts.CacheDir)
@@ -128,8 +137,15 @@ func (s *Service) cacheDirConfig() (string, []string, bool) {
 	refRoots := append([]string(nil), s.opts.ReferenceRoots...)
 	mgRoot := s.opts.MyGenomesRoot
 	s.cfgMu.RUnlock()
-	if cacheDir == "" {
+	if cacheDir == "" || hasDotDotSegment(cacheDir) || hasDotDotSegment(mgRoot) {
 		return "", nil, false
+	}
+	for _, list := range [][]string{roots, browseRoots, refRoots} {
+		for _, raw := range list {
+			if hasDotDotSegment(raw) {
+				return "", nil, false
+			}
+		}
 	}
 	normRoots := normalizeConfiguredRoots(roots)
 	normMG := normalizeConfiguredPath(mgRoot)
@@ -212,10 +228,8 @@ func expandSymlinksIncludingDangling(cleanAbs string) (string, bool) {
 				}
 				// Fail closed on any raw link target containing a ".." segment: lexical
 				// Join/Clean would collapse ".." before resolving preceding symlinks.
-				for _, tseg := range strings.FieldsFunc(target, func(r rune) bool { return r == '/' || r == '\\' }) {
-					if tseg == ".." {
-						return "", false
-					}
+				if hasDotDotSegment(target) {
+					return "", false
 				}
 				if !filepath.IsAbs(target) {
 					target = filepath.Join(prefix, target)
@@ -245,14 +259,7 @@ func resolveProtectedRootSpecs(protectedRoots []string) []protectedRootSpec {
 		if strings.TrimSpace(raw) == "" {
 			continue
 		}
-		hasDotDot := false
-		for _, rseg := range strings.FieldsFunc(raw, func(r rune) bool { return r == '/' || r == '\\' }) {
-			if rseg == ".." {
-				hasDotDot = true
-				break
-			}
-		}
-		if hasDotDot {
+		if hasDotDotSegment(raw) {
 			specs = append(specs, protectedRootSpec{uncertain: true})
 			continue
 		}
