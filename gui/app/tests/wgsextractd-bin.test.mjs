@@ -37,6 +37,10 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const args = process.argv.slice(2);
+if (args[0] === "version") {
+  process.stdout.write("go version go1.27.5 linux/amd64\\n");
+  process.exit(0);
+}
 const outIndex = args.indexOf("-o");
 const target = outIndex >= 0 ? path.resolve(args[outIndex + 1]) : "";
 const allowedRoot = path.resolve(${JSON.stringify(allowedRoot)});

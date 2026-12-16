@@ -87,3 +87,34 @@ describe("run-node-tests", () => {
         );
     });
 });
+
+test("#2774 disables PowerShell and .NET background startup hooks in the child test environment", async (t) => {
+    const root = await mkdtemp(path.join(tmpdir(), "gui-test-pwsh-env-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const fixture = path.join(root, "pwsh-env.test.mjs");
+    await writeFile(fixture, `
+        import assert from "node:assert/strict";
+        import test from "node:test";
+        test("child inherits PowerShell and .NET startup isolation", () => {
+            assert.equal(process.env.POWERSHELL_TELEMETRY_OPTOUT, "1");
+            assert.equal(process.env.POWERSHELL_UPDATECHECK, "Off");
+            assert.equal(process.env.DOTNET_CLI_TELEMETRY_OPTOUT, "1");
+            assert.equal(process.env.DOTNET_EnableDiagnostics, "0");
+            assert.equal(Object.keys(process.env).includes("DOTNET_ENABLEDIAGNOSTICS"), false);
+            assert.equal(process.env.DOTNET_NOLOGO, "1");
+        });
+    `);
+    const runner = fileURLToPath(new URL("../scripts/run-node-tests.mjs", import.meta.url));
+    const env = {
+        ...process.env,
+        POWERSHELL_TELEMETRY_OPTOUT: "0",
+        POWERSHELL_UPDATECHECK: "Default",
+        DOTNET_CLI_TELEMETRY_OPTOUT: "0",
+        DOTNET_EnableDiagnostics: "1",
+        DOTNET_ENABLEDIAGNOSTICS: "1",
+        DOTNET_NOLOGO: "0",
+    };
+    delete env.NODE_TEST_CONTEXT;
+    const { stdout } = await promisify(execFile)(process.execPath, [runner, fixture], { env, timeout: 10_000 });
+    assert.match(stdout, /Node tests passed/);
+});

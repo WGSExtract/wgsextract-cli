@@ -1910,6 +1910,8 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-64/fontconfig-2.18.4-h4db4eae_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/freetype-2.15.0-ha770c72_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/giflib-5.2.2-ha257d8a_1.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/go-1.27.5-nocgo_h5bca530_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/go-nocgo-1.27.5-h4c09acf_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/graphite2-1.3.15-h54a6638_1.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/gsl-2.6-he838d99_2.tar.bz2
       - conda: https://conda.anaconda.org/conda-forge/linux-64/gzip-1.15-h7cc23a3_0.conda
@@ -2152,6 +2154,8 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/fontconfig-2.18.4-ha4b22b4_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/freetype-2.15.0-h8af1aa0_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/giflib-5.2.2-h5dd31e5_1.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/go-1.27.5-nocgo_h0bdb25e_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/go-nocgo-1.27.5-h1ec9a23_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/graphite2-1.3.15-h7ac5ae9_1.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/gsl-2.6-h4b56f2c_0.tar.bz2
       - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/gzip-1.15-h5bc82ec_0.conda
@@ -2420,6 +2424,8 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-64/cryptography-51.0.1-py311hc814c69_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/curl-8.23.0-h133525a_1.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/fontconfig-2.18.3-h7f3b9c9_1.conda
+      - conda: https://conda.anaconda.org/conda-forge/osx-64/go-1.27.5-nocgo_h69f62ef_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/osx-64/go-nocgo-1.27.5-heab53ae_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/gsl-2.6-h71c5fe9_2.tar.bz2
       - conda: https://conda.anaconda.org/conda-forge/osx-64/gzip-1.15-hd115831_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/hypothesis-6.170.35-py311he52214c_0.conda
@@ -2611,6 +2617,8 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/cryptography-51.0.1-py311h3c7201c_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/curl-8.23.0-h48bb406_1.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/fontconfig-2.18.3-h81aa574_1.conda
+      - conda: https://conda.anaconda.org/conda-forge/osx-arm64/go-1.27.5-nocgo_h128d566_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/osx-arm64/go-nocgo-1.27.5-habb43ae_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/gsl-2.6-hc8a51ae_2.tar.bz2
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/gzip-1.15-hb001647_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/hypothesis-6.170.35-py311h10e65d4_0.conda
@@ -2798,6 +2806,8 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/win-64/cryptography-51.0.1-py311h22a2859_0.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/curl-8.23.0-hbbc124c_1.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/fontconfig-2.18.4-hbf4c354_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/win-64/go-1.27.5-nocgo_h68bbeb6_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/win-64/go-nocgo-1.27.5-hb92e21d_0.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/hypothesis-6.170.35-py311h5fa805c_0.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/icu-75.1-he0c23c2_0.conda
       - conda: https://conda.anaconda.org/conda-forge/win-64/krb5-1.22.3-h88049bf_1.conda
@@ -16748,7 +16758,7 @@ packages:
   license: MIT
   license_family: MIT
   purls:
-  - pkg:pypi/ast-serialize?source=compressed-mapping
+  - pkg:pypi/ast-serialize?source=hash-mapping
   run_exports: {}
   size: 1154166
   timestamp: 1792226506979
@@ -17837,6 +17847,26 @@ packages:
     - gnutls >=3.8.13,<3.9.0a0
   size: 2073426
   timestamp: 1794989036374
+- conda: https://conda.anaconda.org/conda-forge/linux-64/go-1.27.5-nocgo_h5bca530_0.conda
+  sha256: c6fb80c0726bdf08ab442697b72e4c4209bcbaac19bc1e91277fd1fcde5e64cd
+  md5: 5dec61f011b09469906e6df74797480f
+  license: BSD-3-Clause
+  license_family: BSD
+  purls: []
+  run_exports: {}
+  size: 60114017
+  timestamp: 1796811652492
+- conda: https://conda.anaconda.org/conda-forge/linux-64/go-nocgo-1.27.5-h4c09acf_0.conda
+  sha256: 5cdf14cf9f61ad0cf89f4c249ea0598a7821399b957896a4917a4d772b018bf0
+  md5: fa76d4447aeb6842aa28fc453b1ce432
+  depends:
+  - go ==1.27.5 nocgo_h5bca530_0
+  license: BSD-3-Clause
+  license_family: BSD
+  purls: []
+  run_exports: {}
+  size: 19374
+  timestamp: 1796811652492
 - conda: https://conda.anaconda.org/conda-forge/linux-64/graphite2-1.3.15-h54a6638_1.conda
   sha256: 7fa3b6a9c081fa3e545573152a788d061a0a0ba57df7251cc0f4f75225fc93e7
   md5: f9fe2984587fa8235a6af6004760cd18
@@ -18018,7 +18048,7 @@ packages:
   - __glibc >=2.17
   license: MPL-2.0
   purls:
-  - pkg:pypi/hypothesis?source=compressed-mapping
+  - pkg:pypi/hypothesis?source=hash-mapping
   run_exports: {}
   size: 648354
   timestamp: 1796813904417
@@ -20441,7 +20471,7 @@ packages:
   license: MIT
   license_family: MIT
   purls:
-  - pkg:pypi/mypy?source=hash-mapping
+  - pkg:pypi/mypy?source=compressed-mapping
   run_exports: {}
   size: 23681225
   timestamp: 1793240105430
@@ -22447,7 +22477,7 @@ packages:
   license: MIT
   license_family: MIT
   purls:
-  - pkg:pypi/ukkonen?source=hash-mapping
+  - pkg:pypi/ukkonen?source=compressed-mapping
   run_exports: {}
   size: 17357
   timestamp: 1793037114185
@@ -24124,6 +24154,26 @@ packages:
     - gnutls >=3.8.13,<3.9.0a0
   size: 2205118
   timestamp: 1794988835664
+- conda: https://conda.anaconda.org/conda-forge/linux-aarch64/go-1.27.5-nocgo_h0bdb25e_0.conda
+  sha256: b0639e7dc8bdd0500177400283b19f7b2f343b31bc8e478a1506bf1754c536fa
+  md5: ed156710da675e7860d0100c5bdb03bf
+  license: BSD-3-Clause
+  license_family: BSD
+  purls: []
+  run_exports: {}
+  size: 56618634
+  timestamp: 1796811638861
+- conda: https://conda.anaconda.org/conda-forge/linux-aarch64/go-nocgo-1.27.5-h1ec9a23_0.conda
+  sha256: a9de7603e242745355b85e66d3fb1b916b16393f3eec952096140ddcf2d5e16e
+  md5: 299292c244c2fc3d61f6ee28b291833c
+  depends:
+  - go ==1.27.5 nocgo_h0bdb25e_0
+  license: BSD-3-Clause
+  license_family: BSD
+  purls: []
+  run_exports: {}
+  size: 19363
+  timestamp: 1796811638861
 - conda: https://conda.anaconda.org/conda-forge/linux-aarch64/graphite2-1.3.15-h7ac5ae9_1.conda
   sha256: 5be01914b445dfbde85a4751b1d12b331740e7af68a86e4ef6313ab38a870fdd
   md5: c5835ff5788e0d772d67a97bd5fe001b
@@ -24319,7 +24369,7 @@ packages:
   - __glibc >=2.17
   license: MPL-2.0
   purls:
-  - pkg:pypi/hypothesis?source=compressed-mapping
+  - pkg:pypi/hypothesis?source=hash-mapping
   run_exports: {}
   size: 644848
   timestamp: 1796813910604
@@ -30390,6 +30440,28 @@ packages:
     - gmp >=6.3.0,<7.0a0
   size: 472039
   timestamp: 1786629284579
+- conda: https://conda.anaconda.org/conda-forge/osx-64/go-1.27.5-nocgo_h69f62ef_0.conda
+  sha256: 1702d61bdc828c35a0e5d52fe3dc637b6bb15ea3de0e140a20db61f42b6d120b
+  md5: fac0fa7a1d184536f2fee20ee8aec67f
+  license: BSD-3-Clause
+  license_family: BSD
+  purls: []
+  run_exports:
+    strong:
+    - __osx >=13.0
+  size: 60827749
+  timestamp: 1796811897983
+- conda: https://conda.anaconda.org/conda-forge/osx-64/go-nocgo-1.27.5-heab53ae_0.conda
+  sha256: c1d47be0a82b24fc9dc4abd4f68b6f2892ecdace4af1abad47182aeb28b5e263
+  md5: a10f74c3febb80440c7628c218b850f0
+  depends:
+  - go ==1.27.5 nocgo_h69f62ef_0
+  license: BSD-3-Clause
+  license_family: BSD
+  purls: []
+  run_exports: {}
+  size: 19362
+  timestamp: 1796811897983
 - conda: https://conda.anaconda.org/conda-forge/osx-64/graphite2-1.3.15-h2fb4741_1.conda
   sha256: 8cc44569368289870f3cfe4a56f543ec15468398133545eae8d8c3ca4ef87774
   md5: 540c672170d018be5d460cfa784c5326
@@ -33601,7 +33673,7 @@ packages:
   license: MIT
   license_family: MIT
   purls:
-  - pkg:pypi/ast-serialize?source=hash-mapping
+  - pkg:pypi/ast-serialize?source=compressed-mapping
   run_exports: {}
   size: 1114707
   timestamp: 1792226509259
@@ -34419,6 +34491,28 @@ packages:
     - gnutls >=3.8.13,<3.9.0a0
   size: 1920620
   timestamp: 1794988903496
+- conda: https://conda.anaconda.org/conda-forge/osx-arm64/go-1.27.5-nocgo_h128d566_0.conda
+  sha256: f2a9e3e8701f0583defb0d7337afea3d0d94606780e0f19c67acfe9777d1f451
+  md5: b6c94747776f2fcb13fd76bb84edb83f
+  license: BSD-3-Clause
+  license_family: BSD
+  purls: []
+  run_exports:
+    strong:
+    - __osx >=13.0
+  size: 58242773
+  timestamp: 1796811598038
+- conda: https://conda.anaconda.org/conda-forge/osx-arm64/go-nocgo-1.27.5-habb43ae_0.conda
+  sha256: 6a5b9bdc662382235ef0de6fe79f58d23ed94eed8d75960f1609765f79cfb165
+  md5: 365c143f9e45172037ad0ffdb8528dd6
+  depends:
+  - go ==1.27.5 nocgo_h128d566_0
+  license: BSD-3-Clause
+  license_family: BSD
+  purls: []
+  run_exports: {}
+  size: 19350
+  timestamp: 1796811598038
 - conda: https://conda.anaconda.org/conda-forge/osx-arm64/graphite2-1.3.15-h784d473_1.conda
   sha256: 471f34a187fdb4f2df33e26f2e471b16c239a5b277903f643d9c3a8c9a9f44ec
   md5: 0c7b78d9ffff4f5a6ca28d346f734d8f
@@ -34567,7 +34661,7 @@ packages:
   - __osx >=11.0
   license: MPL-2.0
   purls:
-  - pkg:pypi/hypothesis?source=compressed-mapping
+  - pkg:pypi/hypothesis?source=hash-mapping
   run_exports: {}
   size: 635925
   timestamp: 1796813981423
@@ -36166,7 +36260,7 @@ packages:
   license: MIT
   license_family: MIT
   purls:
-  - pkg:pypi/mypy?source=hash-mapping
+  - pkg:pypi/mypy?source=compressed-mapping
   run_exports: {}
   size: 13225637
   timestamp: 1793239960000
@@ -37929,7 +38023,7 @@ packages:
   license: MIT
   license_family: MIT
   purls:
-  - pkg:pypi/ast-serialize?source=hash-mapping
+  - pkg:pypi/ast-serialize?source=compressed-mapping
   run_exports: {}
   size: 1108635
   timestamp: 1792226491254
@@ -38040,6 +38134,26 @@ packages:
     - fonts-conda-ecosystem
   size: 219249
   timestamp: 1795088086921
+- conda: https://conda.anaconda.org/conda-forge/win-64/go-1.27.5-nocgo_h68bbeb6_0.conda
+  sha256: e541cbd9f168b192ebc5ee858e09b68217d784baeda17ec84542887d5a4b18fb
+  md5: 47a562f189511ef8977369a224675269
+  license: BSD-3-Clause
+  license_family: BSD
+  purls: []
+  run_exports: {}
+  size: 61008534
+  timestamp: 1796811686266
+- conda: https://conda.anaconda.org/conda-forge/win-64/go-nocgo-1.27.5-hb92e21d_0.conda
+  sha256: c4e9104b36629a9fb3c793babd6f0d4c47f129b94d3c3ce56ff122176f26e29e
+  md5: b46d3a54edfb621c6d112bc3ad742082
+  depends:
+  - go ==1.27.5 nocgo_h68bbeb6_0
+  license: BSD-3-Clause
+  license_family: BSD
+  purls: []
+  run_exports: {}
+  size: 19622
+  timestamp: 1796811686266
 - conda: https://conda.anaconda.org/conda-forge/win-64/hypothesis-6.170.35-py311h5fa805c_0.conda
   noarch: python
   sha256: 35ade9c460aef3e591cdeb00cf296426395d035d133957141835e2618d6e2291
@@ -38603,7 +38717,7 @@ packages:
   license: MIT
   license_family: MIT
   purls:
-  - pkg:pypi/mypy?source=hash-mapping
+  - pkg:pypi/mypy?source=compressed-mapping
   run_exports: {}
   size: 10925918
   timestamp: 1793240188302
@@ -39153,7 +39267,6 @@ packages:
   - __glibc >=2.17,<3.0.a0
   constrains:
   - __glibc >=2.17
-  channel: null
   license: Apache-2.0
   timestamp: 1795194329428
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/fastvep-1/fastvep-0.5.0-linuxaarch64_wgse_0.conda
@@ -39163,7 +39276,6 @@ packages:
   - libgcc >=16
   constrains:
   - __glibc >=2.17
-  channel: null
   license: Apache-2.0
   timestamp: 1795194326783
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/fastvep-1/fastvep-0.5.0-osx64_wgse_0.conda
@@ -39173,7 +39285,6 @@ packages:
   - __osx >=10.13
   constrains:
   - __osx >=10.13
-  channel: null
   license: Apache-2.0
   timestamp: 1795194338914
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/fastvep-1/fastvep-0.5.0-osxarm64_wgse_0.conda
@@ -39183,7 +39294,6 @@ packages:
   - __osx >=11.0
   constrains:
   - __osx >=11.0
-  channel: null
   license: Apache-2.0
   timestamp: 1795194330071
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/fastvep-1/fastvep-0.5.0-win64_wgse_0.conda
@@ -39193,13 +39303,11 @@ packages:
   - vc >=14.3,<15
   - vc14_runtime >=14.44.35208
   - ucrt >=10.0.20348.0
-  channel: null
   license: Apache-2.0
   timestamp: 1795194332511
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/glimpse2-1/glimpse-bio-2.0.1-win64_wgse_1.conda
   subdir: win-64
   sha256: a7a970ab79957d08a44e1eedbe3cee7f36a86078d9880a84e25bbb06d2906184
-  channel: null
   license: MIT
   timestamp: 1794544600560
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/glimpse2-arm64-1/glimpse-bio-2.0.1-linuxaarch64_wgse_1.conda
@@ -39210,7 +39318,6 @@ packages:
   - libgcc >=15
   - htslib >=1.24,<1.25.0a0
   - libboost >=1.85.0,<1.86.0a0
-  channel: null
   license: MIT
   timestamp: 1795412086749
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/glimpse2-arm64-1/glimpse-bio-2.0.1-osxarm64_wgse_1.conda
@@ -39221,7 +39328,6 @@ packages:
   - __osx >=11.0
   - libboost >=1.85.0,<1.86.0a0
   - htslib >=1.24,<1.25.0a0
-  channel: null
   license: MIT
   timestamp: 1795412141892
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/linux-deepvariant-4/wgse-deepvariant-0.4.0-linux64_cuda129_wgse_2.conda
@@ -39240,7 +39346,6 @@ packages:
   - libabseil >=20260817.0,<20260818.0a0
   - libabseil * cxx17*
   - htslib >=1.25,<1.26.0a0
-  channel: null
   license: BSD-3-Clause AND GPL-3.0-or-later
   timestamp: 1795083572634
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/macos-clair3-2/wgse-clair3-0.1.0-py311_osxarm64_wgse_2.conda
@@ -39250,7 +39355,6 @@ packages:
   - clair3 ==2.0.5 py311h9aa1f4a_0
   - python >=3.11,<3.12
   - pytorch >=2,<3
-  channel: null
   license: BSD-3-Clause AND GPL-3.0-or-later
   timestamp: 1795135781737
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/vep-rs-1/vep-rs-0.5.0-linux64_wgse_1.conda
@@ -39262,7 +39366,6 @@ packages:
   - openssl >=3.6.5,<4.0a0
   constrains:
   - __glibc >=2.17
-  channel: null
   license: Apache-2.0
   timestamp: 1794294296225
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/vep-rs-1/vep-rs-0.5.0-linuxaarch64_wgse_1.conda
@@ -39273,7 +39376,6 @@ packages:
   - openssl >=3.6.5,<4.0a0
   constrains:
   - __glibc >=2.17
-  channel: null
   license: Apache-2.0
   timestamp: 1794292634453
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/vep-rs-1/vep-rs-0.5.0-osx64_wgse_1.conda
@@ -39283,7 +39385,6 @@ packages:
   - __osx >=10.13
   constrains:
   - __osx >=10.13
-  channel: null
   license: Apache-2.0
   timestamp: 1794292659694
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/vep-rs-1/vep-rs-0.5.0-osxarm64_wgse_1.conda
@@ -39293,7 +39394,6 @@ packages:
   - __osx >=11.0
   constrains:
   - __osx >=11.0
-  channel: null
   license: Apache-2.0
   timestamp: 1794293755761
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/vep-rs-1/vep-rs-0.5.0-win64_wgse_1.conda
@@ -39303,7 +39403,6 @@ packages:
   - vc >=14.3,<15
   - vc14_runtime >=14.44.35208
   - ucrt >=10.0.20348.0
-  channel: null
   license: Apache-2.0
   timestamp: 1794293648454
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/wgse-mimalloc-1/wgse-mimalloc-3.6.1-osxarm64_wgse_1.conda
@@ -39311,73 +39410,61 @@ packages:
   sha256: 970706abfefea9610af0f4624e58dc8d816e5e1068f690ab07c06b27e6978429
   depends:
   - __osx >=11.0
-  channel: null
   license: MIT
   timestamp: 1794466105525
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bcftools-1.25-wgse_0.conda
   subdir: win-64
   sha256: a70b5c29d321ba882df490f6f72fb6c2b9a560942f0555788454eecdae880602
-  channel: null
   license: MIT
   timestamp: 1796004921427
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bwa-0.7.19-wgse_3.conda
   subdir: win-64
   sha256: 0eb2d6f9f782f9f0a96755f5cc9d3912ea5ac754958245a33b8914d308c4d6c8
-  channel: null
   license: GPL-3.0-only
   timestamp: 1796004921438
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/bwa-mem2-2.3-wgse_2.conda
   subdir: win-64
   sha256: 3cb40fe2d70384e95001fc98f2836ae76d3cc324ee0f3185f8fa91489780eddf
-  channel: null
   license: MIT
   timestamp: 1796004921440
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/fastp-1.4.0-wgse_1.conda
   subdir: win-64
   sha256: cfb6abb6a98905074213c61b33ebe4a9b5a3eaa769cdeff1cd97afe57b29f500
-  channel: null
   license: MIT
   timestamp: 1796004921443
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/gkl-0.8.11-wgse_1.conda
   subdir: win-64
   sha256: 74ae99a6e9762ff80a8696396b556da10d9a866b125fe813a0c4aab67e5e653b
-  channel: null
   license: MIT AND BSD-3-Clause AND (GPL-3.0-or-later WITH GCC-exception-3.1)
   timestamp: 1796004921445
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/htslib-1.25-wgse_0.conda
   subdir: win-64
   sha256: 279e3edda518516657111c70f1a142a073f9c767204cdc528d5a0005d035ac70
-  channel: null
   license: MIT
   timestamp: 1796004921447
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/minimap2-2.31-wgse_1.conda
   subdir: win-64
   sha256: d2e199e8564eb6b326b7f8cc930ac01600c149013d51c3cda566a84f92d31323
-  channel: null
   license: MIT
   timestamp: 1796004921449
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/samblaster-0.1.26-wgse_2.conda
   subdir: win-64
   sha256: bbb54b871425d816aab7aae9ee0d4e906c8fad88741a8d5dea05b6c8be41d581
-  channel: null
   license: MIT
   timestamp: 1796004921453
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/samtools-1.24-wgse_4.conda
   subdir: win-64
   sha256: 40e6965e866766eef7ca2d9d3accff98be35c62f58e96b973c9fe45fce1e5072
-  channel: null
   license: MIT
   timestamp: 1796004921455
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/wgse-bwa-0.14.1-win64_wgse_0.conda
   subdir: win-64
   sha256: 0b94dba5c15dc56cb51fa5c464e165ff1dc634cbf283f63483fcbfe9f00aadf7
-  channel: null
   license: GPL-3.0-or-later AND Zlib
   timestamp: 1796004877022
 - conda: https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/wgse-minimap2-0.4.1-win64_wgse_0.conda
   subdir: win-64
   sha256: ca0704334f357e56a8f02a72777b1957fd85418893a3a6399ebdecdd269168dd
-  channel: null
   license: GPL-3.0-or-later AND MIT AND Zlib
   timestamp: 1796004853743
 - pypi: ./
