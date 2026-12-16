@@ -38,7 +38,7 @@ from ._command_migration_rewrite import (
 # Increment whenever a reorganisation phase adds entries to RENAMED_COMMANDS or
 # extends the fields rewritten, so the automatic one-time migration runs once
 # after upgrade.
-MIGRATION_VERSION = 11
+MIGRATION_VERSION = 12
 
 MARKER_SCHEMA = "wgsextract.command-migration/1"
 MARKER_FILENAME = "command-migration.json"
@@ -159,11 +159,13 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         "bam to-bam": "reads convert",
         "bam unalign": "reads convert",
         "bam to-ubam": "reads convert",
+        # Phase 4: qc consolidations
+        "qc multiqc-metrics": "qc multiqc",
     }
 )
 
 # Retired commands whose new entry point needs a selector to do the same work.
-RENAMED_COMMAND_ARGUMENTS: Mapping[str, Mapping[str, str]] = MappingProxyType(
+RENAMED_COMMAND_ARGUMENTS: Mapping[str, Mapping[str, str | bool]] = MappingProxyType(
     {
         "repair ftdna-vcf": {"source": "ftdna"},
         "vcf variantqc": {"engine": "variantqc"},
@@ -184,6 +186,7 @@ RENAMED_COMMAND_ARGUMENTS: Mapping[str, Mapping[str, str]] = MappingProxyType(
         "bam to-bam": {"to": "bam"},
         "bam unalign": {"to": "fastq"},
         "bam to-ubam": {"to": "ubam"},
+        "qc multiqc-metrics": {"metrics_only": True},
     }
 )
 

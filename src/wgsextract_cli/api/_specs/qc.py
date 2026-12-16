@@ -194,8 +194,10 @@ def _reports_input(doc: str, required_message: str) -> Any:
 @dataclass(frozen=True, kw_only=True)
 class MultiqcParams(Params):
     """One MultiQC HTML report, ``multiqc_report.html``, from FastQC reports,
-    ``bcftools stats`` files and WGS Extract result manifests. Runs offline,
-    with MultiQC's AI summaries off."""
+    ``bcftools stats`` files and WGS Extract result manifests, or only the
+    MultiQC custom-content files (``wgsextract_*_mqc.json``) with
+    ``metrics_only`` (MultiQC isn't needed). Runs offline, with MultiQC's AI
+    summaries off."""
 
     COMMAND = "qc multiqc"
 
@@ -207,24 +209,21 @@ class MultiqcParams(Params):
     outdir: Path | None = outdir_param("the input folder, or the input's folder")
     force: bool = param(
         False,
-        help="Replace an existing MultiQC report.",
+        help="Replace an existing MultiQC HTML report (no-op with --metrics-only, "
+        "which always refreshes wgsextract_*_mqc.json files).",
         action="store_true",
-        doc="Replace an existing report instead of failing.",
+        doc="Replace an existing MultiQC HTML report instead of failing "
+        "(no-op with ``metrics_only``, which always refreshes "
+        "``wgsextract_*_mqc.json`` files).",
     )
-
-
-@dataclass(frozen=True, kw_only=True)
-class MultiqcMetricsParams(Params):
-    """MultiQC custom-content files (``wgsextract_*_mqc.json``) from the
-    metrics in WGS Extract result manifests; MultiQC isn't needed."""
-
-    COMMAND = "qc multiqc-metrics"
-
-    input: Path = _reports_input(
-        "A result manifest, or a folder searched for them.",
-        "--input is required: choose result manifests or a directory of them.",
+    metrics_only: bool = param(
+        False,
+        help="Write only MultiQC custom-content files (wgsextract_*_mqc.json) "
+        "from result manifests; MultiQC isn't needed.",
+        action="store_true",
+        doc="Write only MultiQC custom-content files (``wgsextract_*_mqc.json``) "
+        "from result manifests; MultiQC isn't needed.",
     )
-    outdir: Path | None = outdir_param("the input folder, or the input's folder")
 
 
 @dataclass(frozen=True, kw_only=True)

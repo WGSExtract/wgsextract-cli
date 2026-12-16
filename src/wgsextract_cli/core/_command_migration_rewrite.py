@@ -100,7 +100,7 @@ def _rewrite_name_field(
     return False
 
 
-def _renamed_arguments(command: str) -> Mapping[str, str]:
+def _renamed_arguments(command: str) -> Mapping[str, str | bool]:
     from .command_migration import RENAMED_COMMAND_ARGUMENTS
 
     return RENAMED_COMMAND_ARGUMENTS.get(command, {})
@@ -112,7 +112,7 @@ def _is_legacy_custom_extract(command: str) -> bool:
     return command == LEGACY_CUSTOM_EXTRACT
 
 
-def _param_value(value: str) -> str | bool:
+def _param_value(value: str | bool) -> str | bool:
     return True if value == "true" else value
 
 
@@ -152,10 +152,13 @@ def _custom_region_argv(args: list[str]) -> list[str] | None:
 
 
 def _renamed_argv(old: str, new: str) -> list[str]:
-    argv = [*new.split()]
+    argv = new.split()
     for key, value in _renamed_arguments(old).items():
         flag = "--" + key.replace("_", "-")
-        if value == "true":
+        if isinstance(value, bool):
+            if value:
+                argv.append(flag)
+        elif value == "true":
             argv.append(flag)
         else:
             argv.extend((flag, value))

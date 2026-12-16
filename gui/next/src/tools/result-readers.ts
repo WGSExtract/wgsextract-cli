@@ -119,11 +119,11 @@ const recipes: Readonly<Record<string, Reader>> = {
       ["indels", "count"],
     ],
   },
-  "qc/multiqc": { metrics: [["manifests", "count"]] },
-  "qc/multiqc-metrics": {
+  "qc/multiqc": {
     metrics: [
       ["manifests", "count"],
       ["samples", "count"],
+      ["files", "count"],
     ],
   },
   "reads/convert": alignment,

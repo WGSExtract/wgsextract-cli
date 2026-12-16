@@ -250,6 +250,7 @@ def test_needs_names_a_missing_tool_with_its_install(host, multiqc_env, capsys):
 
     assert item["kind"] == "tool" and item["name"] == "multiqc"
     assert item["installArguments"] == ["tools", "install", "multiqc"]
+    assert _needs(capsys, "qc", "multiqc", "--metrics-only", "-i", ".") == []
 
 
 def test_needs_names_a_tool_an_option_asks_for(host, multiqc_env, capsys):

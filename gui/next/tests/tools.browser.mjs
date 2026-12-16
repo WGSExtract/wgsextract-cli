@@ -2575,3 +2575,82 @@ test(
     await assertMainFits(page);
   }
 );
+
+test(
+  "#2181: qc/multiqc swaps action, output, and saved job labels between full report and metrics-only modes",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    await withPage(browser, { viewport: { width: 1280, height: 900 } }, async (page) => {
+      await page.addInitScript(() => {
+        globalThis.__GFC_API_TOKEN__ = "test-shell";
+      });
+      const mqcJobs = [
+        {
+          id: "mqc-report-1",
+          op: "qc/multiqc",
+          status: "succeeded",
+          created: "2026-12-01T00:00:00Z",
+          finished: "2026-12-01T00:00:05Z",
+          result: { outputs: [] },
+        },
+        {
+          id: "mqc-metrics-1",
+          op: "qc/multiqc",
+          recipe_selector: "metrics",
+          status: "succeeded",
+          created: "2026-12-01T00:01:00Z",
+          finished: "2026-12-01T00:01:02Z",
+          result: { outputs: [] },
+        },
+      ];
+      const multiqcDesc = {
+        op: "qc/multiqc",
+        kind: "job",
+        params: {
+          required: ["input"],
+          properties: {
+            input: { type: "string", format: "path" },
+            metrics_only: { type: "boolean", default: false },
+            force: { type: "boolean", default: false },
+            outdir: { type: "string", format: "path" },
+          },
+        },
+      };
+      await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [multiqcDesc] } }));
+      await page.route("**/v1/ops/qc/multiqc", (route) => route.fulfill({ json: multiqcDesc }));
+      await page.route("**/v1/jobs?*", (route) => route.fulfill({ json: { jobs: mqcJobs } }));
+      await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: mqcJobs } }));
+
+      // Full-report mode starts with report action/output and Replace an existing report visible.
+      await page.goto(`${url}/next/task/check?tool=multiqc`);
+      const metricsToggle = page.getByRole("checkbox", { name: "Metrics files only", exact: true });
+      const forceToggle = page.getByRole("checkbox", { name: "Replace an existing report", exact: true });
+      await metricsToggle.waitFor();
+      assert.equal(await metricsToggle.isChecked(), false);
+      assert.equal(await page.getByRole("button", { name: "Build quality report", exact: true }).count(), 1);
+      assert.equal(await page.getByText("MultiQC HTML report", { exact: true }).count(), 1);
+      assert.equal(await forceToggle.count(), 1);
+
+      // Toggling Metrics files only swaps action/output labels and hides force.
+      await metricsToggle.click();
+      await page.getByRole("button", { name: "Summarize quality metrics", exact: true }).waitFor();
+      assert.equal(await page.getByRole("button", { name: "Build quality report", exact: true }).count(), 0);
+      assert.equal(await page.getByText("Combined metrics", { exact: true }).count(), 1);
+      assert.equal(await page.getByText("MultiQC HTML report", { exact: true }).count(), 0);
+      assert.equal(await forceToggle.count(), 0);
+
+      // Opening with selector=metrics pre-selects metrics-only labels immediately.
+      await page.goto(`${url}/next/task/check?tool=multiqc&op=qc%2Fmultiqc&selector=metrics`);
+      await page.getByRole("button", { name: "Summarize quality metrics", exact: true }).waitFor();
+      assert.equal(await metricsToggle.isChecked(), true);
+      assert.equal(await page.getByText("Combined metrics", { exact: true }).count(), 1);
+
+      // Jobs list distinguishes saved full-report and metrics-only runs by title.
+      await page.goto(`${url}/next/jobs`);
+      await page.getByRole("link", { name: /Combined quality report/ }).waitFor();
+      await page.getByRole("link", { name: /MultiQC metrics/ }).waitFor();
+    });
+  }
+);

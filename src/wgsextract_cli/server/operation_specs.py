@@ -170,7 +170,6 @@ _OPERATION_ORDER: tuple[str, ...] = (
     "qc/fastp",
     "qc/fastqc",
     "qc/multiqc",
-    "qc/multiqc-metrics",
     "qc/vcf",
     "qc/contamination",
     "raw/info",

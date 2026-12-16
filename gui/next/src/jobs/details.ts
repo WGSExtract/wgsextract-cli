@@ -31,6 +31,9 @@ export function operationLabel(op: string, selector?: string): string {
       selector === "quick" ? "next.data.catalog.quick-coverage-estimate" : "next.data.catalog.detailed-coverage"
     );
   }
+  if (op === "qc/multiqc" && selector === "metrics") {
+    return message("next.jobs.task.multiqcMetrics");
+  }
   const taskName = Object.hasOwn(taskNames, op) ? taskNames[op] : undefined;
   if (taskName) return taskName();
   const opLabel = Object.hasOwn(opLabels, op) ? opLabels[op] : undefined;

@@ -196,7 +196,8 @@ def test_joint_vcf_needs_a_sample_and_exports_only_that_sample(tmp_path, library
         "--config",
         str(config),
         "qc",
-        "multiqc-metrics",
+        "multiqc",
+        "--metrics-only",
         "--input",
         str(outdir),
     )

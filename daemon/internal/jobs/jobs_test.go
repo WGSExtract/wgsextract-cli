@@ -353,6 +353,12 @@ func TestRecordPersistencePermissionsAndProjection(t *testing.T) {
 	if fastqIn == nil || len(fastqIn.Paths) != 1 || fastqIn.Paths[0] != "/data/sample.bam" {
 		t.Fatalf("DisplayInputs(reads/convert fastq) = %+v, want only input BAM", fastqIn)
 	}
+	if got := recipeSelector("qc/multiqc", map[string]any{"metrics_only": true}); got != "metrics" {
+		t.Fatalf("recipeSelector(qc/multiqc, metrics_only=true) = %q, want metrics", got)
+	}
+	if got := recipeSelector("qc/multiqc", map[string]any{"metrics_only": false}); got != "" {
+		t.Fatalf("recipeSelector(qc/multiqc, metrics_only=false) = %q, want empty", got)
+	}
 	if _, hasProv := compactView.Result["provenance"]; hasProv {
 		t.Fatalf("compact view must strip provenance")
 	}

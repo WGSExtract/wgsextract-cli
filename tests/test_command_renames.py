@@ -91,13 +91,15 @@ _ALLOWED_EXACT = frozenset(
         "src/wgsextract_cli/core/command_migration.py",
         "tests/test_command_renames.py",
         "gui/docs/CHANGELOG.md",
+        "docs/improvement-audit-2026-12.md",
         "docs/release-notes/unreleased/2181-cli-reorganisation.md",
         "docs/release-notes/unreleased/2181-phase-3-command-renames.md",
+        "docs/release-notes/unreleased/2181-qc-multiqc-metrics-only.md",
         "docs/release-notes/unreleased/2181-report-lookup-workflow.md",
         "docs/release-notes/unreleased/2181-tools-and-dev-groups.md",
         "docs/release-notes/unreleased/2181-qc-coverage-vcf-convert.md",
-        "docs/improvement-audit-2026-12.md",
         "gui/docs/changelog/unreleased/2181-cli-reorganisation.md",
+        "gui/docs/changelog/unreleased/2181-qc-multiqc-metrics-only.md",
         # Guard test listing retired op names so humanised labels never show them.
         "gui/next/tests/humanised-labels.test.ts",
     }
@@ -1866,6 +1868,7 @@ _MIGRATED_JOB_VIEW_CASES: tuple[tuple[str, str, dict[str, object], str | None], 
     ("calculate-coverage", "info", {}, None),
     ("coverage-sample", "info", {}, "quick"),
     ("gvcf-to-vcf", "vcf", {}, None),
+    ("multiqc-metrics", "qc", {}, "metrics"),
 )
 
 
@@ -2141,6 +2144,7 @@ def test_v10_migrates_tools_and_dev_commands_and_jobs(
         ),
         ("qc fake-data", "dev fake-data", "qc/fake-data", "dev/fake-data"),
         ("benchmark", "dev benchmark", "benchmark", "dev/benchmark"),
+        ("qc multiqc-metrics", "qc multiqc", "qc/multiqc-metrics", "qc/multiqc"),
     ]
     library = tmp_path / "mygenomes"
     state_dir = tmp_path / "state"
@@ -2189,3 +2193,42 @@ def test_v10_migrates_tools_and_dev_commands_and_jobs(
         job = json.loads((jobs_dir / f"job-{idx}.json").read_text(encoding="utf-8"))
         assert job["op"] == new_op
         assert job["result"]["command"] == new_cmd
+
+
+def test_qc_multiqc_metrics_migration_sets_bool_param_and_flag(tmp_path: Path) -> None:
+    """`qc multiqc-metrics` migrates to `qc multiqc --metrics-only` with bool param."""
+    job_path = tmp_path / "job-mqc.json"
+    doc = _job_doc("job-mqc", "qc/multiqc-metrics", "qc multiqc-metrics")
+    doc["params"] = {"input": "/tmp/runs"}
+    job_path.write_text(json.dumps(doc), encoding="utf-8")
+
+    report_path = tmp_path / "sample_personal_report.json"
+    report_doc = {
+        "schema": REPORT_SCHEMA,
+        "sections": {
+            "qc": {
+                "sources": [{"command": "qc multiqc-metrics"}],
+                "missing": [
+                    {
+                        "what": "MultiQC metrics",
+                        "command": "wgsextract qc multiqc-metrics --input runs/",
+                    }
+                ],
+            }
+        },
+    }
+    report_path.write_text(json.dumps(report_doc), encoding="utf-8")
+
+    assert migrate_paths([tmp_path]).rewritten == 2
+    saved_job = json.loads(job_path.read_text(encoding="utf-8"))
+    assert saved_job["op"] == "qc/multiqc"
+    assert saved_job["params"] == {"input": "/tmp/runs", "metrics_only": True}
+    assert saved_job["result"]["command"] == "qc multiqc"
+
+    saved_report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert saved_report["sections"]["qc"]["sources"][0]["command"] == "qc multiqc"
+    assert (
+        saved_report["sections"]["qc"]["missing"][0]["command"]
+        == "wgsextract qc multiqc --metrics-only --input runs/"
+    )
+    assert migrate_paths([tmp_path]).rewritten == 0

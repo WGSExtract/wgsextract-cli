@@ -589,13 +589,8 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "next.data.run.qc-multiqc.output",
     "next.data.run.qc-multiqc.lesson",
     field("input", "next.data.recipe.report-manifest-or-folder"),
+    "metrics_only",
     "force"
-  ),
-  "qc/multiqc-metrics": recipe(
-    "next.data.run.qc-multiqc-metrics.action",
-    "next.data.run.qc-multiqc-metrics.output",
-    "next.data.run.qc-multiqc-metrics.lesson",
-    field("input", "next.data.recipe.result-manifest-or-folder")
   ),
   "health/panel/audit": recipe(
     "next.data.run.panel-audit.action",
@@ -908,6 +903,19 @@ export const readExtractRecipes: Readonly<Record<string, Recipe>> = {
     "fastq"
   ),
 };
+
+export const multiqcMetricsRecipe: Recipe = recipe(
+  "next.data.run.qc-multiqc.metrics-action",
+  "next.data.run.qc-multiqc.metrics-output",
+  "next.data.run.qc-multiqc.metrics-lesson",
+  field(
+    "input",
+    "next.data.recipe.result-manifest-or-folder",
+    "next.data.recipe.choose-a-result-manifest-or-a"
+  ),
+  "metrics_only",
+  "force"
+);
 
 export const petAlignRecipe: Recipe = recipe(
   "next.data.run.pet-align.action",

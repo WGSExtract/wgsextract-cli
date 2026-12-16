@@ -8,7 +8,7 @@ import {
   pathPicker,
   type InputSchema,
 } from "../src/tools/schema.ts";
-import { savedRecipeSelector, savedRecipeSlug, toolHref } from "../src/jobs/details.ts";
+import { jobTitle, savedRecipeSelector, savedRecipeSlug, toolHref } from "../src/jobs/details.ts";
 import {
   compatibleFile,
   fileInferenceKey,
@@ -595,6 +595,37 @@ test("saved selectors seed modes without their own tool slug", () => {
   assert.deepEqual(initialRecipeDrafts("qc/vcf", "vcf-quality", "granite"), { engine: "granite" });
   assert.deepEqual(initialRecipeDrafts("qc/vcf", "vcf-quality", "variantqc"), { engine: "variantqc" });
   assert.deepEqual(initialRecipeDrafts("qc/vcf", "vcf-quality", "indel"), {});
+  assert.deepEqual(initialRecipeDrafts("qc/multiqc", "multiqc", "metrics"), { metrics_only: true });
+  assert.deepEqual(initialRecipeDrafts("qc/multiqc", "multiqc", "other"), {});
+  assert.deepEqual(inactiveFields("qc/multiqc", { metrics_only: true }), ["force"]);
+  assert.deepEqual(inactiveFields("qc/multiqc", { metrics_only: false }), []);
+  assert.equal(recipeFor("qc/multiqc", "multiqc")?.action, "Build quality report");
+  assert.equal(recipeFor("qc/multiqc", "multiqc")?.output, "MultiQC HTML report");
+  assert.equal(recipeFor("qc/multiqc", "multiqc", { metrics_only: true })?.action, "Summarize quality metrics");
+  assert.equal(recipeFor("qc/multiqc", "multiqc", { metrics_only: true })?.output, "Combined metrics");
+  const multiqcSchema: InputSchema = {
+    properties: {
+      input: { type: "string", format: "path" },
+      metrics_only: { type: "boolean", default: false },
+      force: { type: "boolean", default: false },
+    },
+    required: ["input"],
+  };
+  const reportInput = resolveRows(multiqcSchema, recipeFor("qc/multiqc", "multiqc"), "qc/multiqc").find(
+    ({ name }) => name === "input"
+  );
+  const metricsInput = resolveRows(
+    multiqcSchema,
+    recipeFor("qc/multiqc", "multiqc", { metrics_only: true }),
+    "qc/multiqc"
+  ).find(({ name }) => name === "input");
+  assert.equal(reportInput?.label, "Report, manifest or folder");
+  assert.equal(reportInput?.presentation?.help, "Choose a report or result manifest, or a folder to search for them.");
+  assert.equal(metricsInput?.label, "Result manifest or folder");
+  assert.equal(metricsInput?.presentation?.help, "Choose a result manifest, or a folder to search for manifests.");
+  assert.equal(jobTitle({ op: "qc/multiqc" }), "Combined quality report");
+  assert.equal(jobTitle({ op: "qc/multiqc", recipe_selector: "metrics" }), "MultiQC metrics");
+  assert.equal(jobTitle({ op: "qc/multiqc", recipe_selector: "metrics" }, "Alice"), "MultiQC metrics for Alice");
 });
 
 test("#2181: saved cat alignment preserves selector=cat for New run, and pet-align stays FASTQ-only", () => {

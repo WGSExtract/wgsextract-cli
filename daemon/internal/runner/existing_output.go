@@ -79,7 +79,7 @@ var (
 		"detailed", "input2", "conflict", "output", "quick", "with_bins", "bins", "by", "region",
 		"gene", "genes", "preset", "formats", "poz", "ybrowse", "export", "filter", "expr",
 		"sample", "build", "table_format", "fraction", "mode", "caller", "variants", "engine",
-		"model", "panel",
+		"model", "panel", "metrics_only",
 	}
 	compressedSuffixes = []string{".gz", ".bgz", ".zip", ".bz2", ".xz", ".zst"}
 	primaryKindGroups  = [][]string{

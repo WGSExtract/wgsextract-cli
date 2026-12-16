@@ -175,13 +175,15 @@ def test_multiqc_metrics_command(tmp_path):
     runs = tmp_path / "runs"
     runs.mkdir()
     with pytest.raises(WGSExtractError, match="No WGS Extract result manifests"):
-        run_wgsextract("qc", "multiqc-metrics", "--input", str(runs))
+        run_wgsextract("qc", "multiqc", "--metrics-only", "--input", str(runs))
     _manifest(runs / "x.manifest.json", "extract mito-bam", "s.bam")
     with pytest.raises(WGSExtractError, match="has metrics MultiQC can show"):
-        run_wgsextract("qc", "multiqc-metrics", "--input", str(runs))
+        run_wgsextract("qc", "multiqc", "--metrics-only", "--input", str(runs))
     _manifest(runs / "info.json", "info", "s.bam", ard_mapped=12.5)
     out = tmp_path / "mqc"
-    run_wgsextract("qc", "multiqc-metrics", "--input", str(runs), "--outdir", str(out))
+    run_wgsextract(
+        "qc", "multiqc", "--metrics-only", "--input", str(runs), "--outdir", str(out)
+    )
     alignment = json.loads(
         (out / "wgsextract_alignment_mqc.json").read_text(encoding="utf-8")
     )
