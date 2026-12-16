@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import base64
 import copy
 import csv
@@ -7,26 +9,436 @@ import json
 import os
 import shutil
 import stat
+import struct
+import subprocess
+import threading
+from collections.abc import Mapping, Sequence
 from functools import cache
 from pathlib import Path
+from typing import Any
 
 import pytest
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.home_isolation import state_directory_setting
-from tests.htslib_helpers import needs_htslib, write_fasta
+from tests.htslib_helpers import needs_htslib
+from tests.prepared_data import cacheable_tool
+from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vcf_pipeline_helpers import fast_bgzip_index, run_cli_in_process
 from wgsextract_cli.api.cohort import (
     CohortExportBeaconParams,
     CohortSummarizeParams,
     export_beacon,
     summarize,
 )
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.results import fingerprint
 
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
+
+_PYSAM_LOCK = threading.Lock()
+_PYSAM_SENTINEL = object()
+_PYSAM_MOD: Any = _PYSAM_SENTINEL
+_SUPPORTED_SPAWN_KWARGS = frozenset(
+    {
+        "stdin",
+        "stdout",
+        "stderr",
+        "cwd",
+        "env",
+        "text",
+        "encoding",
+        "errors",
+        "shell",
+        "executable",
+    }
+)
+
+
+def _get_pysam() -> Any | None:
+    global _PYSAM_MOD
+    if _PYSAM_MOD is _PYSAM_SENTINEL:
+        try:
+            import pysam as mod
+        except ImportError:  # pragma: no cover - Windows/minimal fallback
+            _PYSAM_MOD = None
+        else:
+            _PYSAM_MOD = mod
+    return _PYSAM_MOD
+
+
+class _ContextCompletedProcess(_CompletedProcess):
+    """Popen-compatible shim supporting ``with popen(...) as proc:``."""
+
+    def __enter__(self) -> _ContextCompletedProcess:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        if self.stdout is not None and hasattr(self.stdout, "close"):
+            self.stdout.close()
+        if self.stderr is not None and hasattr(self.stderr, "close"):
+            self.stderr.close()
+
+
+def _resolve_pinned_tool(tool: str) -> Path | None:
+    configured = get_tool_path(tool)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        resolved = Path(configured).resolve(strict=True)
+    except OSError:
+        return None
+    if not resolved.is_file():
+        return None
+    if os.name != "nt" and not os.access(resolved, os.X_OK):
+        return None
+    return resolved
+
+
+def _path_entries_all_absolute(path_env: str) -> bool:
+    entries = path_env.split(os.pathsep)
+    if not entries:
+        return False
+    return all(bool(entry) and Path(entry).is_absolute() for entry in entries)
+
+
+def _matches_tool(
+    exe: Any, expected: Path | None, path_env: str, *, same_cwd: bool
+) -> bool:
+    if expected is None or not isinstance(exe, str) or not exe:
+        return False
+    try:
+        has_sep = os.sep in exe or "/" in exe
+        if has_sep:
+            path = Path(exe)
+            if not same_cwd and not path.is_absolute():
+                return False
+        else:
+            if not same_cwd and not _path_entries_all_absolute(path_env):
+                return False
+            candidate = shutil.which(exe, path=path_env)
+            if not candidate:
+                return False
+            path = Path(candidate)
+        resolved = path.resolve(strict=True)
+        if not resolved.is_file():
+            return False
+        if os.name != "nt" and not os.access(resolved, os.X_OK):
+            return False
+        return resolved == expected
+    except OSError:
+        return False
+
+
+def _resolve_effective_cwd(cwd: Any) -> tuple[Path, bool] | None:
+    try:
+        current = Path.cwd().resolve()
+    except OSError:
+        return None
+    if cwd is None:
+        return current, True
+    if not isinstance(cwd, (str, os.PathLike)):
+        return None
+    raw = os.fspath(cwd)
+    if not isinstance(raw, str) or not raw:
+        return None
+    candidate = Path(raw)
+    try:
+        if not candidate.is_dir():
+            return None
+        resolved = candidate.resolve()
+    except OSError:
+        return None
+    return resolved, (resolved == current)
+
+
+def _is_bgzf_file(path: Path) -> bool:
+    try:
+        with path.open("rb") as stream:
+            fixed = stream.read(12)
+            if len(fixed) < 12 or fixed[:4] != b"\x1f\x8b\x08\x04":
+                return False
+            xlen = struct.unpack("<H", fixed[10:12])[0]
+            extra = stream.read(xlen)
+            if len(extra) < xlen:
+                return False
+    except OSError:
+        return False
+    pos = 0
+    while pos + 4 <= len(extra):
+        si1 = extra[pos]
+        si2 = extra[pos + 1]
+        slen = struct.unpack("<H", extra[pos + 2 : pos + 4])[0]
+        pos += 4
+        if pos + slen > len(extra):
+            return False
+        if si1 == ord("B") and si2 == ord("C") and slen == 2:
+            return True
+        pos += slen
+    return False
+
+
+def _valid_variant_magic(path: Path) -> bool:
+    try:
+        with path.open("rb") as stream:
+            head = stream.read(4)
+    except OSError:
+        return False
+    suffix = path.suffix.lower()
+    if head[:2] == b"\x1f\x8b" or suffix in (".gz", ".bgz"):
+        return _is_bgzf_file(path)
+    if suffix == ".bcf":
+        return head == b"BCF\x02"
+    return True
+
+
+def _coerce_cmd_strings(command: Sequence[Any]) -> list[str] | None:
+    parts: list[str] = []
+    for item in command:
+        if isinstance(item, str):
+            parts.append(item)
+        elif isinstance(item, os.PathLike):
+            raw = os.fspath(item)
+            if not isinstance(raw, str):
+                return None
+            parts.append(raw)
+        else:
+            return None
+    return parts
+
+
+def _resolve_input_path(raw: str, effective_cwd: Path) -> Path | None:
+    if not raw or raw.startswith("-"):
+        return None
+    candidate = Path(raw)
+    resolved = candidate if candidate.is_absolute() else (effective_cwd / candidate)
+    try:
+        if not resolved.is_file():
+            return None
+    except OSError:
+        return None
+    return resolved
+
+
+def _run_readonly_bcftools_query(
+    pysam_mod: Any, args: list[str], effective_cwd: Path
+) -> tuple[int, str, str] | None:
+    samtools_error = getattr(pysam_mod, "SamtoolsError", OSError)
+    exc_types = (OSError, ValueError, KeyError, samtools_error)
+
+    # bcftools view -h --no-version <file>  OR  bcftools view --no-version -h <file>
+    # Plain `bcftools view -h <file>` without `--no-version` is always delegated.
+    if (
+        len(args) == 4
+        and args[0] == "view"
+        and (
+            (args[1] == "-h" and args[2] == "--no-version")
+            or (args[1] == "--no-version" and args[2] == "-h")
+        )
+    ):
+        target = _resolve_input_path(args[3], effective_cwd)
+        if target is None or not _valid_variant_magic(target):
+            return None
+        with _PYSAM_LOCK:
+            prev = pysam_mod.set_verbosity(0)
+            try:
+                with pysam_mod.VariantFile(str(target)) as vf:
+                    return (0, str(vf.header), "")
+            except exc_types:
+                return None
+            finally:
+                pysam_mod.set_verbosity(prev)
+
+    # bcftools query -l <file>
+    if len(args) == 3 and args[0] == "query" and args[1] == "-l":
+        target = _resolve_input_path(args[2], effective_cwd)
+        if target is None or not _valid_variant_magic(target):
+            return None
+        with _PYSAM_LOCK:
+            prev = pysam_mod.set_verbosity(0)
+            try:
+                with pysam_mod.VariantFile(str(target)) as vf:
+                    samples = list(vf.header.samples)
+                out = "\n".join(samples) + "\n" if samples else ""
+                return (0, out, "")
+            except exc_types:
+                return None
+            finally:
+                pysam_mod.set_verbosity(prev)
+
+    # bcftools view -H -r <single_region> <file>
+    if len(args) == 5 and args[0] == "view" and args[1] == "-H" and args[2] == "-r":
+        region = args[3]
+        if not region or region.startswith("-") or "," in region:
+            return None
+        target = _resolve_input_path(args[4], effective_cwd)
+        if target is None or not _valid_variant_magic(target):
+            return None
+        if not (Path(f"{target}.csi").is_file() or Path(f"{target}.tbi").is_file()):
+            return None
+        contig = region.split(":", 1)[0]
+        with _PYSAM_LOCK:
+            prev = pysam_mod.set_verbosity(0)
+            try:
+                with pysam_mod.VariantFile(str(target)) as vf:
+                    if contig not in vf.header.contigs:
+                        return None
+                    out = "".join(str(rec) for rec in vf.fetch(region=region))
+                return (0, out, "")
+            except exc_types:
+                return None
+            finally:
+                pysam_mod.set_verbosity(prev)
+
+    return None
+
+
+@pytest.fixture(autouse=True)
+def _fast_cohort_env(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+    reuse_tool_versions: None,
+) -> None:
+    del reuse_tool_versions
+    from tests._vcf_cli_helpers import install_cached_build_parser
+
+    install_cached_build_parser(monkeypatch)
+    pysam_mod = _get_pysam()
+    bcftools_expected = (
+        _resolve_pinned_tool("bcftools") if pysam_mod is not None else None
+    )
+    if pysam_mod is not None and bcftools_expected is not None:
+        real_spawn = process_registry.ProcessRegistry.spawn
+
+        def _spawn(
+            self: process_registry.ProcessRegistry,
+            key: str,
+            command: Sequence[str] | str,
+            *,
+            new_group: bool = True,
+            factory: Any = None,
+            **kwargs: Any,
+        ) -> Any:
+            if (
+                factory is None
+                and not kwargs.get("shell")
+                and kwargs.get("executable") is None
+                and set(kwargs).issubset(_SUPPORTED_SPAWN_KWARGS)
+                and not isinstance(command, str)
+                and isinstance(command, Sequence)
+                and len(command) >= 3
+                and kwargs.get("stdin") in (None, subprocess.DEVNULL)
+                and (
+                    kwargs.get("encoding") is None
+                    or (
+                        isinstance(kwargs.get("encoding"), str)
+                        and kwargs["encoding"].lower().replace("_", "-")
+                        in ("utf-8", "utf8")
+                    )
+                )
+            ):
+                env = kwargs.get("env")
+                if env is None:
+                    path_env = os.environ.get("PATH")
+                elif isinstance(env, Mapping):
+                    path_env = env.get("PATH")
+                else:
+                    path_env = None
+                cwd_info = _resolve_effective_cwd(kwargs.get("cwd"))
+                if (
+                    isinstance(path_env, str)
+                    and cwd_info is not None
+                    and _matches_tool(
+                        command[0],
+                        bcftools_expected,
+                        path_env,
+                        same_cwd=cwd_info[1],
+                    )
+                ):
+                    cmd_list = _coerce_cmd_strings(command)
+                    result = (
+                        _run_readonly_bcftools_query(
+                            pysam_mod, cmd_list[1:], cwd_info[0]
+                        )
+                        if cmd_list is not None
+                        else None
+                    )
+                    if result is not None and cmd_list is not None:
+                        code, out_text, err_text = result
+                        text_mode = bool(kwargs.get("text") or kwargs.get("encoding"))
+                        stdout_target = kwargs.get("stdout")
+                        stderr_target = kwargs.get("stderr")
+                        if stderr_target == subprocess.STDOUT:
+                            out_text += err_text
+                            err_text = ""
+                            stderr_target = None
+                        out_stream, out_data = _deliver_stream(
+                            stdout_target,
+                            out_text,
+                            text=text_mode,
+                            fallback_stream=None,
+                        )
+                        err_stream, err_data = _deliver_stream(
+                            stderr_target,
+                            err_text,
+                            text=text_mode,
+                            fallback_stream=None,
+                        )
+                        return _ContextCompletedProcess(
+                            cmd_list,
+                            code,
+                            out_stream,
+                            err_stream,
+                            stdout_data=out_data,
+                            stderr_data=err_data,
+                        )
+            return real_spawn(
+                self,
+                key,
+                command,
+                new_group=new_group,
+                factory=factory,
+                **kwargs,
+            )
+
+        monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+
+    install_session_probe_cache(
+        monkeypatch,
+        tmp_path_factory,
+        trusted_spawns=(process_registry.ProcessRegistry.spawn,),
+    )
+
+
+def run_cli_in_process(argv: Sequence[str]) -> tuple[int, str, str]:
+    from tests.fakes.in_process_cli import run_cli_in_process as _run
+
+    return _run(argv)
+
+
+def _write_fasta_and_fai(path: Path, sequences: Mapping[str, str]) -> Path:
+    fasta_chunks: list[bytes] = []
+    fai_lines: list[bytes] = []
+    offset = 0
+    for name, seq in sequences.items():
+        header = f">{name}\n".encode("ascii")
+        body = f"{seq}\n".encode("ascii")
+        seq_offset = offset + len(header)
+        fasta_chunks.append(header)
+        fasta_chunks.append(body)
+        fai_lines.append(
+            f"{name}\t{len(seq)}\t{seq_offset}\t{len(seq)}\t{len(seq) + 1}\n".encode(
+                "ascii"
+            )
+        )
+        offset += len(header) + len(body)
+    path.write_bytes(b"".join(fasta_chunks))
+    Path(f"{path}.fai").write_bytes(b"".join(fai_lines))
+    return path
 
 
 def _binding(path: Path) -> dict[str, str]:
@@ -40,7 +452,7 @@ def _vcf(path: Path, name: str, records: str, *, scope: bool = False) -> Path:
         if scope
         else ""
     )
-    path.write_text(
+    content = (
         "##fileformat=VCFv4.2\n"
         "##reference=GRCh38\n"
         "##contig=<ID=chr1,length=50>\n"
@@ -55,84 +467,111 @@ def _vcf(path: Path, name: str, records: str, *, scope: bool = False) -> Path:
         '##INFO=<ID=END,Number=1,Type=Integer,Description="End">\n'
         + provenance
         + f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{name}\n"
-        + records,
-        encoding="utf-8",
-        newline="\n",
+        + records
     )
+    path.write_bytes(content.encode("utf-8"))
     return path
-
-
-_COHORT_TEMPLATE_CACHE: dict[Path, tuple[Path, dict[str, object]]] = {}
-_BEACON_COHORT_TEMPLATE_CACHE: dict[Path, Path] = {}
 
 
 def _ensure_cohort_template(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[Path, dict[str, object]]:
-    basetemp = tmp_path_factory.getbasetemp()
-    cached = _COHORT_TEMPLATE_CACHE.get(basetemp)
-    if cached is not None and cached[0].is_dir():
-        return cached
-    root = tmp_path_factory.mktemp("cohort-template")
-    ref = write_fasta(root / "secret-reference.fa", {"chr1": "A" * 50})
-    manifest = root / "secret-cohort.json"
-    specs = [
-        (
-            "chr1\t10\tsecret-id\tA\tC,G\t.\tPASS\t.\tGT:DP:GQ\t1|2:20:60\n"
-            "chr1\t20\t.\tAA\tCA,A\t.\tPASS\t.\tGT:DP:GQ\t0/1:20:60\n"
-            "chr1\t30\t.\tA\tG\t.\tLowQual\t.\tGT:DP:GQ\t0/1:20:50\n"
-            "chr1\t30\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t0/1:20:50\n"
-            "chr1\t40\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t1/.:20:60\n",
-            "chr1\t1\t.\tA\t<NON_REF>\t.\tPASS\tEND=9\tGT:MIN_DP:GQ\t0/0:15:50\n"
-            "chr1\t16\t.\tA\t<NON_REF>\t.\tPASS\tEND=19\tGT:MIN_DP:GQ\t0/0:15:50\n",
-        ),
-        (
-            "chr1\t10\t.\tA\tT\t.\tPASS\t.\tGT:DP:GQ\t1:15:50\n"
-            "chr1\t19\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t0/1:20:50\n"
-            "chr1\t20\t.\tA\tC\t.\tPASS\t.\tGT:DP:GQ:FT\t0/0:20:50:LowQual\n",
-            "chr1\t15\t.\tA\t<NON_REF>\t.\tPASS\tEND=25\tGT:MIN_DP:GQ\t0/0:12:60\n",
-        ),
-        (
-            "",
-            "chr1\t6\t.\tA\t<NON_REF>\t.\tPASS\tEND=15\tGT:MIN_DP:GQ\t0/0:20:60\n",
-        ),
-        (
-            "",
-            "chr1\t20\t.\tA\t<NON_REF>\t.\tPASS\tEND=25\tGT:MIN_DP:GQ\t0/0:20:5\n",
-        ),
-    ]
-    rows = []
-    for i, (variants, evidence) in enumerate(specs):
-        name = f"secret-sample-{i}"
-        vcf = _vcf(root / f"secret-variants-{i}.vcf", name, variants)
-        if i == 1:
-            vcf.write_text(
-                vcf.read_text(encoding="utf-8").replace("chr1", "1"),
-                encoding="utf-8",
-                newline="\n",
-            )
-        gvcf = _vcf(root / f"secret-evidence-{i}.g.vcf", name, evidence, scope=i == 3)
-        compressed = fast_bgzip_index(gvcf)
-        rows.append(
-            {
-                "id": f"secret-person-{i}",
-                "sample": name,
-                "variants": _binding(vcf),
-                "evidence": _binding(Path(compressed)),
-            }
+    from tests.vcf_pipeline_helpers import fast_bgzip_index
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "cohort-templates")
+    entry = cache_dir / "cohort-template"
+    ready = cache_dir / "cohort-template.ready"
+    manifest_path = entry / "secret-cohort.json"
+    if ready.is_file() and manifest_path.is_file():
+        return entry, json.loads(manifest_path.read_text(encoding="utf-8"))
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(entry) + ".lock"):
+        if ready.is_file() and manifest_path.is_file():
+            return entry, json.loads(manifest_path.read_text(encoding="utf-8"))
+        staging = (
+            cache_dir / f"cohort-template.staging.{os.getpid()}.{threading.get_ident()}"
         )
-    document = {
-        "schema": "wgsextract.cohort/1",
-        "assembly": "GRCh38",
-        "caller": "deepvariant",
-        "reference": _binding(ref),
-        "reference_index": _binding(ref.with_suffix(".fa.fai")),
-        "participants": rows,
-    }
-    manifest.write_text(json.dumps(document), encoding="utf-8", newline="\n")
-    entry = (root, document)
-    _COHORT_TEMPLATE_CACHE[basetemp] = entry
-    return entry
+        ready.unlink(missing_ok=True)
+        shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(entry, ignore_errors=True)
+        staging.mkdir(parents=True)
+        tmp_ready = (
+            cache_dir
+            / f".cohort-template.ready.{os.getpid()}.{threading.get_ident()}.tmp"
+        )
+        try:
+            ref = _write_fasta_and_fai(
+                staging / "secret-reference.fa", {"chr1": "A" * 50}
+            )
+            manifest = staging / "secret-cohort.json"
+            specs = [
+                (
+                    "chr1\t10\tsecret-id\tA\tC,G\t.\tPASS\t.\tGT:DP:GQ\t1|2:20:60\n"
+                    "chr1\t20\t.\tAA\tCA,A\t.\tPASS\t.\tGT:DP:GQ\t0/1:20:60\n"
+                    "chr1\t30\t.\tA\tG\t.\tLowQual\t.\tGT:DP:GQ\t0/1:20:50\n"
+                    "chr1\t30\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t0/1:20:50\n"
+                    "chr1\t40\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t1/.:20:60\n",
+                    "chr1\t1\t.\tA\t<NON_REF>\t.\tPASS\tEND=9\tGT:MIN_DP:GQ\t0/0:15:50\n"
+                    "chr1\t16\t.\tA\t<NON_REF>\t.\tPASS\tEND=19\tGT:MIN_DP:GQ\t0/0:15:50\n",
+                ),
+                (
+                    "chr1\t10\t.\tA\tT\t.\tPASS\t.\tGT:DP:GQ\t1:15:50\n"
+                    "chr1\t19\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t0/1:20:50\n"
+                    "chr1\t20\t.\tA\tC\t.\tPASS\t.\tGT:DP:GQ:FT\t0/0:20:50:LowQual\n",
+                    "chr1\t15\t.\tA\t<NON_REF>\t.\tPASS\tEND=25\tGT:MIN_DP:GQ\t0/0:12:60\n",
+                ),
+                (
+                    "",
+                    "chr1\t6\t.\tA\t<NON_REF>\t.\tPASS\tEND=15\tGT:MIN_DP:GQ\t0/0:20:60\n",
+                ),
+                (
+                    "",
+                    "chr1\t20\t.\tA\t<NON_REF>\t.\tPASS\tEND=25\tGT:MIN_DP:GQ\t0/0:20:5\n",
+                ),
+            ]
+            rows = []
+            for i, (variants, evidence) in enumerate(specs):
+                name = f"secret-sample-{i}"
+                vcf = _vcf(staging / f"secret-variants-{i}.vcf", name, variants)
+                if i == 1:
+                    vcf.write_bytes(
+                        vcf.read_text(encoding="utf-8")
+                        .replace("chr1", "1")
+                        .encode("utf-8")
+                    )
+                gvcf = _vcf(
+                    staging / f"secret-evidence-{i}.g.vcf",
+                    name,
+                    evidence,
+                    scope=i == 3,
+                )
+                compressed = fast_bgzip_index(gvcf)
+                rows.append(
+                    {
+                        "id": f"secret-person-{i}",
+                        "sample": name,
+                        "variants": _binding(vcf),
+                        "evidence": _binding(Path(compressed)),
+                    }
+                )
+            document: dict[str, object] = {
+                "schema": "wgsextract.cohort/1",
+                "assembly": "GRCh38",
+                "caller": "deepvariant",
+                "reference": _binding(ref),
+                "reference_index": _binding(ref.with_suffix(".fa.fai")),
+                "participants": rows,
+            }
+            manifest.write_bytes(json.dumps(document).encode("utf-8"))
+            staging.rename(entry)
+            tmp_ready.write_bytes(b"ready\n")
+            tmp_ready.replace(ready)
+            return entry, document
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            tmp_ready.unlink(missing_ok=True)
+            raise
 
 
 @pytest.fixture()
@@ -140,66 +579,93 @@ def cohort(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory):
     root, document = _ensure_cohort_template(tmp_path_factory)
     for item in root.iterdir():
         if item.is_file():
-            shutil.copyfile(item, tmp_path / item.name)
+            shutil.copy2(item, tmp_path / item.name)
     return tmp_path / "secret-cohort.json", copy.deepcopy(document)
 
 
 def _ensure_beacon_cohort_template(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> Path:
-    basetemp = tmp_path_factory.getbasetemp()
-    cached = _BEACON_COHORT_TEMPLATE_CACHE.get(basetemp)
-    if cached is not None and cached.is_dir():
-        return cached
-    root = tmp_path_factory.mktemp("beacon-cohort-template")
-    fasta = write_fasta(root / "secret-beacon.fa", {"chr1": "A" * 50})
-    samples = [f"secret-sample-{i}" for i in range(5)]
-    variants = _vcf(
-        root / "secret-joint.vcf",
-        "\t".join(samples),
-        "chr1\t10\tsecret-variant\tA\tC,G\t.\tPASS\t.\tGT:DP:GQ\t"
-        "1/2:20:60\t1/1:20:60\t0/0:20:60\t0/0:20:60\t./.:.:.\n"
-        "chr1\t11\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t"
-        "1/1:20:60\t1/1:20:60\t0/1:20:60\t0/0:20:60\t./.:.:.\n"
-        "chr1\t12\t.\tA\tT\t.\tPASS\t.\tGT:DP:GQ\t"
-        "1/1:20:60\t0/0:20:60\t0/0:20:60\t0/0:20:60\t./.:.:.\n"
-        "chr1\t13\t.\tA\tT\t.\tPASS\t.\tGT:DP:GQ\t"
-        "0/1:20:60\t0/1:20:60\t0/0:20:60\t./.:.:.\t./.:.:.\n"
-        "chr1\t15\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t"
-        "0/1:20:60\t0/1:20:60\t0/0:20:60\t0/0:20:60\t./.:.:.\n",
-    )
-    evidence = _vcf(
-        root / "secret-evidence.vcf",
-        "\t".join(samples),
-        "chr1\t1\t.\tA\t<NON_REF>\t.\tPASS\tEND=50\tGT:MIN_DP:GQ\t"
-        + "\t".join(["0/0:20:60"] * len(samples))
-        + "\n",
-    )
-    evidence = Path(fast_bgzip_index(evidence))
-    manifest = root / "secret-beacon.cohort.json"
-    manifest.write_text(
-        json.dumps(
-            {
-                "schema": "wgsextract.cohort/1",
-                "assembly": "GRCh38",
-                "caller": "deepvariant",
-                "reference": _binding(fasta),
-                "reference_index": _binding(fasta.with_suffix(".fa.fai")),
-                "participants": [
+    from tests.vcf_pipeline_helpers import fast_bgzip_index
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "cohort-templates")
+    entry = cache_dir / "beacon-cohort-template"
+    ready = cache_dir / "beacon-cohort-template.ready"
+    if ready.is_file() and entry.is_dir():
+        return entry
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(entry) + ".lock"):
+        if ready.is_file() and entry.is_dir():
+            return entry
+        staging = (
+            cache_dir
+            / f"beacon-cohort-template.staging.{os.getpid()}.{threading.get_ident()}"
+        )
+        ready.unlink(missing_ok=True)
+        shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(entry, ignore_errors=True)
+        staging.mkdir(parents=True)
+        tmp_ready = (
+            cache_dir
+            / f".beacon-cohort-template.ready.{os.getpid()}.{threading.get_ident()}.tmp"
+        )
+        try:
+            fasta = _write_fasta_and_fai(
+                staging / "secret-beacon.fa", {"chr1": "A" * 50}
+            )
+            samples = [f"secret-sample-{i}" for i in range(5)]
+            variants = _vcf(
+                staging / "secret-joint.vcf",
+                "\t".join(samples),
+                "chr1\t10\tsecret-variant\tA\tC,G\t.\tPASS\t.\tGT:DP:GQ\t"
+                "1/2:20:60\t1/1:20:60\t0/0:20:60\t0/0:20:60\t./.:.:.\n"
+                "chr1\t11\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t"
+                "1/1:20:60\t1/1:20:60\t0/1:20:60\t0/0:20:60\t./.:.:.\n"
+                "chr1\t12\t.\tA\tT\t.\tPASS\t.\tGT:DP:GQ\t"
+                "1/1:20:60\t0/0:20:60\t0/0:20:60\t0/0:20:60\t./.:.:.\n"
+                "chr1\t13\t.\tA\tT\t.\tPASS\t.\tGT:DP:GQ\t"
+                "0/1:20:60\t0/1:20:60\t0/0:20:60\t./.:.:.\t./.:.:.\n"
+                "chr1\t15\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t"
+                "0/1:20:60\t0/1:20:60\t0/0:20:60\t0/0:20:60\t./.:.:.\n",
+            )
+            evidence = _vcf(
+                staging / "secret-evidence.vcf",
+                "\t".join(samples),
+                "chr1\t1\t.\tA\t<NON_REF>\t.\tPASS\tEND=50\tGT:MIN_DP:GQ\t"
+                + "\t".join(["0/0:20:60"] * len(samples))
+                + "\n",
+            )
+            evidence = Path(fast_bgzip_index(evidence))
+            manifest = staging / "secret-beacon.cohort.json"
+            manifest.write_bytes(
+                json.dumps(
                     {
-                        "id": f"secret-participant-{i}",
-                        "sample": sample,
-                        "variants": _binding(variants),
-                        "evidence": _binding(evidence),
+                        "schema": "wgsextract.cohort/1",
+                        "assembly": "GRCh38",
+                        "caller": "deepvariant",
+                        "reference": _binding(fasta),
+                        "reference_index": _binding(fasta.with_suffix(".fa.fai")),
+                        "participants": [
+                            {
+                                "id": f"secret-participant-{i}",
+                                "sample": sample,
+                                "variants": _binding(variants),
+                                "evidence": _binding(evidence),
+                            }
+                            for i, sample in enumerate(samples)
+                        ],
                     }
-                    for i, sample in enumerate(samples)
-                ],
-            }
-        ),
-        encoding="utf-8",
-    )
-    _BEACON_COHORT_TEMPLATE_CACHE[basetemp] = root
-    return root
+                ).encode("utf-8")
+            )
+            staging.rename(entry)
+            tmp_ready.write_bytes(b"ready\n")
+            tmp_ready.replace(ready)
+            return entry
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            tmp_ready.unlink(missing_ok=True)
+            raise
 
 
 @pytest.fixture()
@@ -207,7 +673,7 @@ def beacon_cohort(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory):
     template_root = _ensure_beacon_cohort_template(tmp_path_factory)
     for item in template_root.iterdir():
         if item.is_file():
-            shutil.copyfile(item, tmp_path / item.name)
+            shutil.copy2(item, tmp_path / item.name)
     return tmp_path / "secret-beacon.cohort.json"
 
 

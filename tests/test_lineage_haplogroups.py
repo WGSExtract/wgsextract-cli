@@ -1,15 +1,23 @@
 """Native Yleaf and Haplogrep integration using real bcftools/samtools."""
 
+from __future__ import annotations
+
 import csv
 import gzip
+import hashlib
 import json
 import logging
+import math
 import os
 import random
+import shutil
+import struct
+import subprocess
 import sys
 import textwrap
+import threading
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -25,14 +33,17 @@ from tests.htslib_helpers import (
 )
 from tests.htslib_helpers import write_fasta as _build_fasta
 from tests.network_helpers import blocked_network as blocked_network
+from tests.prepared_data import cacheable_tool
+from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import (
     reuse_tool_versions as reuse_tool_versions,
 )
-from tests.vcf_pipeline_helpers import fast_bgzip_index_text
 from tests.yleaf_helpers import native_tables as native_tables
 from wgsextract_cli.api import CommandFailed
 from wgsextract_cli.commands._lineage.ydna import _yleaf_build
 from wgsextract_cli.core import process_registry
+from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.ref_library.mitochondrial import (
     CHM13_CHRM,
     CHM13_CHRM_MD5,
@@ -49,18 +60,663 @@ pytestmark = [needs_htslib, pytest.mark.usefixtures("mini_tree", "reuse_tool_ver
 _HAPLOGREP = '"SampleID"\t"Range"\t"Haplogroup"\t"Rank"\t"Quality"\n'
 _REAL_PYTHON = Path(sys.executable).resolve()
 _IN_PROCESS_HAPLOGREP: dict[Path, tuple[str, int]] = {}
-_MITO_BAM_CACHE: dict[tuple[int, tuple[str, ...]], dict[str, bytes]] = {}
 _FASTA_CACHE: dict[tuple[tuple[str, str], ...], tuple[bytes, bytes]] = {}
+_SESSION_CACHE_DIR: Path | None = None
+
+_PYSAM_LOCK = threading.Lock()
+_PYSAM_SENTINEL = object()
+_PYSAM_MOD: Any = _PYSAM_SENTINEL
+_SUPPORTED_SPAWN_KWARGS = frozenset(
+    {
+        "stdin",
+        "stdout",
+        "stderr",
+        "cwd",
+        "env",
+        "text",
+        "encoding",
+        "errors",
+        "shell",
+        "executable",
+    }
+)
+
+_FMT_CHROM_POS_REF = frozenset({r"%CHROM\t%POS\t%REF\n", "%CHROM\t%POS\t%REF\n"})
+_FMT_ALT = frozenset({r"%ALT\n", "%ALT\n"})
+_FMT_POS_END_GT_DOT = frozenset(
+    {r"%POS\t%END\t%REF\t%ALT[\t%GT]\t.\n", "%POS\t%END\t%REF\t%ALT[\t%GT]\t.\n"}
+)
+_FMT_POS_END_GT_AF = frozenset(
+    {
+        r"%POS\t%END\t%REF\t%ALT[\t%GT][\t%AF]\n",
+        "%POS\t%END\t%REF\t%ALT[\t%GT][\t%AF]\n",
+    }
+)
+_FMT_QUICK_SEX = frozenset(
+    {
+        r"%POS\t%END\t%REF\t%ALT\t%FILTER[\t%GT\t%FT]\n",
+        "%POS\t%END\t%REF\t%ALT\t%FILTER[\t%GT\t%FT]\n",
+    }
+)
+
+
+def _get_pysam() -> Any | None:
+    global _PYSAM_MOD
+    if _PYSAM_MOD is _PYSAM_SENTINEL:
+        try:
+            import pysam as mod
+        except ImportError:  # pragma: no cover - Windows/minimal fallback
+            _PYSAM_MOD = None
+        else:
+            _PYSAM_MOD = mod
+    return _PYSAM_MOD
+
+
+class _ContextCompletedProcess(_CompletedProcess):
+    """Popen-compatible shim supporting ``with popen(...) as proc:``."""
+
+    def __enter__(self) -> _ContextCompletedProcess:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        if self.stdout is not None and hasattr(self.stdout, "close"):
+            self.stdout.close()
+        if self.stderr is not None and hasattr(self.stderr, "close"):
+            self.stderr.close()
+
+
+def _resolve_pinned_tool(tool: str) -> Path | None:
+    configured = get_tool_path(tool)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        resolved = Path(configured).resolve(strict=True)
+    except OSError:
+        return None
+    if not resolved.is_file():
+        return None
+    if os.name != "nt" and not os.access(resolved, os.X_OK):
+        return None
+    return resolved
+
+
+def _path_entries_all_absolute(path_env: str) -> bool:
+    entries = path_env.split(os.pathsep)
+    if not entries:
+        return False
+    return all(bool(entry) and Path(entry).is_absolute() for entry in entries)
+
+
+def _matches_tool(
+    exe: Any, expected: Path | None, path_env: str, *, same_cwd: bool
+) -> bool:
+    if expected is None or not isinstance(exe, str) or not exe:
+        return False
+    try:
+        has_sep = os.sep in exe or "/" in exe
+        if has_sep:
+            path = Path(exe)
+            if not same_cwd and not path.is_absolute():
+                return False
+        else:
+            if not same_cwd and not _path_entries_all_absolute(path_env):
+                return False
+            candidate = shutil.which(exe, path=path_env)
+            if not candidate:
+                return False
+            path = Path(candidate)
+        resolved = path.resolve(strict=True)
+        if not resolved.is_file():
+            return False
+        if os.name != "nt" and not os.access(resolved, os.X_OK):
+            return False
+        return resolved == expected
+    except OSError:
+        return False
+
+
+def _resolve_effective_cwd(cwd: Any) -> tuple[Path, bool] | None:
+    try:
+        current = Path.cwd().resolve()
+    except OSError:
+        return None
+    if cwd is None:
+        return current, True
+    if not isinstance(cwd, (str, os.PathLike)):
+        return None
+    raw = os.fspath(cwd)
+    if not isinstance(raw, str) or not raw:
+        return None
+    candidate = Path(raw)
+    try:
+        if not candidate.is_dir():
+            return None
+        resolved = candidate.resolve()
+    except OSError:
+        return None
+    return resolved, (resolved == current)
+
+
+def _is_bgzf_file(path: Path) -> bool:
+    try:
+        with path.open("rb") as stream:
+            fixed = stream.read(12)
+            if len(fixed) < 12 or fixed[:4] != b"\x1f\x8b\x08\x04":
+                return False
+            xlen = struct.unpack("<H", fixed[10:12])[0]
+            extra = stream.read(xlen)
+            if len(extra) < xlen:
+                return False
+    except OSError:
+        return False
+    pos = 0
+    while pos + 4 <= len(extra):
+        si1 = extra[pos]
+        si2 = extra[pos + 1]
+        slen = struct.unpack("<H", extra[pos + 2 : pos + 4])[0]
+        pos += 4
+        if pos + slen > len(extra):
+            return False
+        if si1 == ord("B") and si2 == ord("C") and slen == 2:
+            return True
+        pos += slen
+    return False
+
+
+def _valid_variant_magic(path: Path) -> bool:
+    try:
+        with path.open("rb") as stream:
+            head = stream.read(4)
+    except OSError:
+        return False
+    suffix = path.suffix.lower()
+    if head[:2] == b"\x1f\x8b" or suffix in (".gz", ".bgz"):
+        return _is_bgzf_file(path)
+    if suffix == ".bcf":
+        return head == b"BCF\x02"
+    return True
+
+
+def _coerce_cmd_strings(command: Sequence[Any]) -> list[str] | None:
+    parts: list[str] = []
+    for item in command:
+        if isinstance(item, str):
+            parts.append(item)
+        elif isinstance(item, os.PathLike):
+            raw = os.fspath(item)
+            if not isinstance(raw, str):
+                return None
+            parts.append(raw)
+        else:
+            return None
+    return parts
+
+
+def _resolve_input_path(raw: str, effective_cwd: Path) -> Path | None:
+    if not raw or raw.startswith("-"):
+        return None
+    candidate = Path(raw)
+    resolved = candidate if candidate.is_absolute() else (effective_cwd / candidate)
+    try:
+        if not resolved.is_file():
+            return None
+    except OSError:
+        return None
+    return resolved
+
+
+def _is_positive_ascii_int(value: str) -> bool:
+    return value.isascii() and value.isdigit() and int(value) > 0
+
+
+def _format_gt(sample: Any) -> str | None:
+    if "GT" not in sample:
+        return "."
+    indices = sample.allele_indices
+    if not indices:
+        return "."
+    if len(indices) > 2:
+        return None
+    sep = "|" if sample.phased else "/"
+    return sep.join("." if allele is None else str(allele) for allele in indices)
+
+
+def _format_scalar_or_tuple(value: Any) -> str | None:
+    if value is None:
+        return "."
+    if isinstance(value, tuple):
+        parts: list[str] = []
+        for item in value:
+            if item is None:
+                parts.append(".")
+            elif isinstance(item, float):
+                if not math.isfinite(item):
+                    return None
+                parts.append(f"{item:g}")
+            else:
+                parts.append(str(item))
+        return ",".join(parts)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return None
+        return f"{value:g}"
+    return str(value)
+
+
+def _format_filter(rec: Any) -> str:
+    keys = list(rec.filter.keys())
+    return ";".join(keys) if keys else "."
+
+
+def _run_readonly_bcftools(
+    pysam_mod: Any, args: list[str], effective_cwd: Path
+) -> tuple[int, str, str] | None:
+    samtools_error = getattr(pysam_mod, "SamtoolsError", OSError)
+    exc_types = (OSError, ValueError, KeyError, samtools_error)
+
+    # bcftools view -h --no-version <file> OR bcftools view --no-version -h <file>
+    # Plain `bcftools view -h <file>` without `--no-version` is always delegated.
+    if (
+        len(args) == 4
+        and args[0] == "view"
+        and (
+            (args[1] == "-h" and args[2] == "--no-version")
+            or (args[1] == "--no-version" and args[2] == "-h")
+        )
+    ):
+        target = _resolve_input_path(args[3], effective_cwd)
+        if target is None or not _valid_variant_magic(target):
+            return None
+        with _PYSAM_LOCK:
+            prev = pysam_mod.set_verbosity(0)
+            try:
+                with pysam_mod.VariantFile(str(target)) as vf:
+                    return (0, str(vf.header), "")
+            except exc_types:
+                return None
+            finally:
+                pysam_mod.set_verbosity(prev)
+
+    # bcftools query -l <file>
+    if len(args) == 3 and args[0] == "query" and args[1] == "-l":
+        target = _resolve_input_path(args[2], effective_cwd)
+        if target is None or not _valid_variant_magic(target):
+            return None
+        with _PYSAM_LOCK:
+            prev = pysam_mod.set_verbosity(0)
+            try:
+                with pysam_mod.VariantFile(str(target)) as vf:
+                    samples = list(vf.header.samples)
+                out = "\n".join(samples) + "\n" if samples else ""
+                return (0, out, "")
+            except exc_types:
+                return None
+            finally:
+                pysam_mod.set_verbosity(prev)
+
+    # bcftools index -s <file> / bcftools index --nrecords <file>
+    if len(args) == 3 and args[0] == "index" and args[1] in ("-s", "--nrecords"):
+        target = _resolve_input_path(args[2], effective_cwd)
+        if target is None or not _is_bgzf_file(target):
+            return None
+        tbi = Path(f"{target}.tbi")
+        csi = Path(f"{target}.csi")
+        if not tbi.is_file() or csi.is_file():
+            return None
+        with _PYSAM_LOCK:
+            prev = pysam_mod.set_verbosity(0)
+            try:
+                if args[1] == "--nrecords":
+                    with pysam_mod.TabixFile(str(target)) as tbx:
+                        total = sum(
+                            sum(1 for _ in tbx.fetch(chrom)) for chrom in tbx.contigs
+                        )
+                    return (0, f"{total}\n", "")
+                with (
+                    pysam_mod.VariantFile(str(target)) as vf,
+                    pysam_mod.TabixFile(str(target)) as tbx,
+                ):
+                    lines: list[str] = []
+                    for chrom in tbx.contigs:
+                        count = sum(1 for _ in tbx.fetch(chrom))
+                        if count <= 0:
+                            continue
+                        contig = vf.header.contigs.get(chrom)
+                        length = (
+                            str(contig.length)
+                            if contig is not None and contig.length is not None
+                            else "."
+                        )
+                        lines.append(f"{chrom}\t{length}\t{count}\n")
+                    return (0, "".join(lines), "")
+            except exc_types:
+                return None
+            finally:
+                pysam_mod.set_verbosity(prev)
+
+    # bcftools view -H <file>
+    if len(args) == 3 and args[0] == "view" and args[1] == "-H":
+        target = _resolve_input_path(args[2], effective_cwd)
+        if target is None or not _valid_variant_magic(target):
+            return None
+        with _PYSAM_LOCK:
+            prev = pysam_mod.set_verbosity(0)
+            try:
+                with pysam_mod.VariantFile(str(target)) as vf:
+                    return (0, "".join(str(rec) for rec in vf), "")
+            except exc_types:
+                return None
+            finally:
+                pysam_mod.set_verbosity(prev)
+
+    # bcftools view -r <single_region> -i 'CHROM="Y" || CHROM="chrY"' -H <file>
+    if (
+        len(args) == 7
+        and args[0] == "view"
+        and args[1] == "-r"
+        and args[3] == "-i"
+        and args[4] == 'CHROM="Y" || CHROM="chrY"'
+        and args[5] == "-H"
+    ):
+        region = args[2]
+        if not region or region.startswith("-") or "," in region:
+            return None
+        target = _resolve_input_path(args[6], effective_cwd)
+        if target is None or not _valid_variant_magic(target):
+            return None
+        if not (Path(f"{target}.tbi").is_file() or Path(f"{target}.csi").is_file()):
+            return None
+        contig = region.split(":", 1)[0]
+        with _PYSAM_LOCK:
+            prev = pysam_mod.set_verbosity(0)
+            try:
+                with pysam_mod.VariantFile(str(target)) as vf:
+                    if contig not in vf.header.contigs:
+                        return None
+                    out = "".join(
+                        str(rec)
+                        for rec in vf.fetch(region=region)
+                        if rec.chrom in ("Y", "chrY")
+                    )
+                return (0, out, "")
+            except exc_types:
+                return None
+            finally:
+                pysam_mod.set_verbosity(prev)
+
+    # bcftools query -f <exact_fmt> <file>
+    if len(args) == 4 and args[0] == "query" and args[1] == "-f":
+        fmt = args[2]
+        target = _resolve_input_path(args[3], effective_cwd)
+        if target is None or not _valid_variant_magic(target):
+            return None
+        if fmt in _FMT_CHROM_POS_REF:
+            with _PYSAM_LOCK:
+                prev = pysam_mod.set_verbosity(0)
+                try:
+                    with pysam_mod.VariantFile(str(target)) as vf:
+                        out = "".join(
+                            f"{rec.chrom}\t{rec.pos}\t{rec.ref}\n" for rec in vf
+                        )
+                    return (0, out, "")
+                except exc_types:
+                    return None
+                finally:
+                    pysam_mod.set_verbosity(prev)
+        if fmt in _FMT_ALT:
+            with _PYSAM_LOCK:
+                prev = pysam_mod.set_verbosity(0)
+                try:
+                    with pysam_mod.VariantFile(str(target)) as vf:
+                        out = "".join(
+                            f"{','.join(rec.alts) if rec.alts else '.'}\n" for rec in vf
+                        )
+                    return (0, out, "")
+                except exc_types:
+                    return None
+                finally:
+                    pysam_mod.set_verbosity(prev)
+        if fmt in _FMT_POS_END_GT_DOT or fmt in _FMT_POS_END_GT_AF:
+            want_af = fmt in _FMT_POS_END_GT_AF
+            with _PYSAM_LOCK:
+                prev = pysam_mod.set_verbosity(0)
+                try:
+                    with pysam_mod.VariantFile(str(target)) as vf:
+                        if "GT" not in vf.header.formats:
+                            return None
+                        if want_af and "AF" not in vf.header.formats:
+                            return None
+                        rows: list[str] = []
+                        for rec in vf:
+                            alt = ",".join(rec.alts) if rec.alts else "."
+                            gts: list[str] = []
+                            afs: list[str] = []
+                            for sample in rec.samples.values():
+                                gt = _format_gt(sample)
+                                if gt is None:
+                                    return None
+                                gts.append(gt)
+                                if want_af:
+                                    af = _format_scalar_or_tuple(
+                                        sample.get("AF") if "AF" in sample else None
+                                    )
+                                    if af is None:
+                                        return None
+                                    afs.append(af)
+                            tail = (
+                                "".join(f"\t{af}" for af in afs) if want_af else "\t."
+                            )
+                            rows.append(
+                                f"{rec.pos}\t{rec.stop}\t{rec.ref}\t{alt}"
+                                + "".join(f"\t{gt}" for gt in gts)
+                                + tail
+                                + "\n"
+                            )
+                    return (0, "".join(rows), "")
+                except exc_types:
+                    return None
+                finally:
+                    pysam_mod.set_verbosity(prev)
+
+    # bcftools query --allow-undef-tags -r <contig>:<start>-<end>
+    #                -f '%POS\t%END\t%REF\t%ALT\t%FILTER[\t%GT\t%FT]\n' <file[##idx##idx]>
+    if (
+        len(args) == 7
+        and args[0] == "query"
+        and args[1] == "--allow-undef-tags"
+        and args[2] == "-r"
+        and args[4] == "-f"
+        and args[5] in _FMT_QUICK_SEX
+    ):
+        region = args[3]
+        if "," in region or ":" not in region:
+            return None
+        contig, _, span = region.partition(":")
+        start_s, sep, end_s = span.partition("-")
+        if (
+            not contig
+            or not sep
+            or not _is_positive_ascii_int(start_s)
+            or not _is_positive_ascii_int(end_s)
+        ):
+            return None
+        start, end = int(start_s), int(end_s)
+        if start > end:
+            return None
+        raw_target = args[6]
+        if "##idx##" in raw_target:
+            vcf_raw, _, idx_raw = raw_target.partition("##idx##")
+            vcf_path = _resolve_input_path(vcf_raw, effective_cwd)
+            idx_path = _resolve_input_path(idx_raw, effective_cwd)
+            if (
+                vcf_path is None
+                or idx_path is None
+                or idx_path.suffix.lower() not in (".tbi", ".csi")
+            ):
+                return None
+        else:
+            vcf_path = _resolve_input_path(raw_target, effective_cwd)
+            idx_path = None
+            if vcf_path is None or not (
+                Path(f"{vcf_path}.tbi").is_file() or Path(f"{vcf_path}.csi").is_file()
+            ):
+                return None
+        if not _is_bgzf_file(vcf_path):
+            return None
+        with _PYSAM_LOCK:
+            prev = pysam_mod.set_verbosity(0)
+            try:
+                open_kwargs: dict[str, Any] = {}
+                if idx_path is not None:
+                    open_kwargs["index_filename"] = str(idx_path)
+                with pysam_mod.VariantFile(str(vcf_path), **open_kwargs) as vf:
+                    if contig not in vf.header.contigs:
+                        return None
+                    rows = []
+                    for rec in vf.fetch(contig, start - 1, end):
+                        alt = ",".join(rec.alts) if rec.alts else "."
+                        flt = _format_filter(rec)
+                        sample_cells: list[str] = []
+                        for sample in rec.samples.values():
+                            gt = _format_gt(sample)
+                            if gt is None:
+                                return None
+                            ft = _format_scalar_or_tuple(
+                                sample.get("FT") if "FT" in sample else None
+                            )
+                            if ft is None:
+                                return None
+                            sample_cells.append(f"\t{gt}\t{ft}")
+                        rows.append(
+                            f"{rec.pos}\t{rec.stop}\t{rec.ref}\t{alt}\t{flt}"
+                            + "".join(sample_cells)
+                            + "\n"
+                        )
+                return (0, "".join(rows), "")
+            except exc_types:
+                return None
+            finally:
+                pysam_mod.set_verbosity(prev)
+
+    return None
+
+
+def _run_readonly_samtools(
+    pysam_mod: Any, args: list[str], effective_cwd: Path
+) -> tuple[int, str, str] | None:
+    samtools_error = getattr(pysam_mod, "SamtoolsError", OSError)
+    exc_types = (OSError, ValueError, KeyError, samtools_error)
+
+    # Plain `samtools view -H` (without `--no-PG`) is ALWAYS delegated.
+
+    # samtools faidx <ref.fa> <contig>
+    if len(args) == 3 and args[0] == "faidx":
+        ref_path = _resolve_input_path(args[1], effective_cwd)
+        contig = args[2]
+        if (
+            ref_path is None
+            or not contig
+            or contig.startswith("-")
+            or any(ch in contig for ch in (":", "-", " ", "\t", "\n"))
+        ):
+            return None
+        fai_path = Path(f"{ref_path}.fai")
+        if not fai_path.is_file():
+            return None
+        line_blen: int | None = None
+        try:
+            for line in fai_path.read_text(encoding="utf-8").splitlines():
+                parts = line.split("\t")
+                if len(parts) >= 5 and parts[0] == contig:
+                    line_blen = int(parts[3])
+                    break
+        except (OSError, ValueError):
+            return None
+        if line_blen is None or line_blen <= 0:
+            return None
+        with _PYSAM_LOCK:
+            prev = pysam_mod.set_verbosity(0)
+            try:
+                with pysam_mod.FastaFile(str(ref_path)) as fasta:
+                    if contig not in fasta.references:
+                        return None
+                    seq = fasta.fetch(contig)
+                body = "".join(
+                    seq[i : i + line_blen] + "\n" for i in range(0, len(seq), line_blen)
+                )
+                return (0, f">{contig}\n{body}", "")
+            except exc_types:
+                return None
+            finally:
+                pysam_mod.set_verbosity(prev)
+
+    # samtools idxstats <file.bam>
+    if len(args) == 2 and args[0] == "idxstats":
+        target = _resolve_input_path(args[1], effective_cwd)
+        if (
+            target is None
+            or target.suffix.lower() != ".bam"
+            or not _is_bgzf_file(target)
+            or not Path(f"{target}.bai").is_file()
+        ):
+            return None
+        with _PYSAM_LOCK:
+            prev = pysam_mod.set_verbosity(0)
+            try:
+                with pysam_mod.AlignmentFile(str(target), "rb") as af:
+                    lines = [
+                        f"{st.contig}\t{af.get_reference_length(st.contig)}"
+                        f"\t{st.mapped}\t{st.unmapped}\n"
+                        for st in af.get_index_statistics()
+                    ]
+                    lines.append(f"*\t0\t0\t{af.nocoordinate}\n")
+                return (0, "".join(lines), "")
+            except exc_types:
+                return None
+            finally:
+                pysam_mod.set_verbosity(prev)
+
+    return None
 
 
 def write_fasta(path: Path, sequences: dict[str, str]) -> Path:
-    key = tuple(sorted(sequences.items()))
+    key = tuple(sequences.items())
     cached = _FASTA_CACHE.get(key)
     if cached is None:
-        built = _build_fasta(path, sequences)
-        cached = (built.read_bytes(), Path(f"{built}.fai").read_bytes())
-        _FASTA_CACHE[key] = cached
-        return built
+        can_build_direct = bool(sequences) and all(
+            bool(name)
+            and bool(seq)
+            and name.isascii()
+            and seq.isascii()
+            and "\n" not in name
+            and "\r" not in name
+            and "\n" not in seq
+            and "\r" not in seq
+            for name, seq in sequences.items()
+        )
+        if can_build_direct:
+            fasta_chunks: list[bytes] = []
+            fai_lines: list[bytes] = []
+            offset = 0
+            for name, seq in sequences.items():
+                header = f">{name}\n".encode("ascii")
+                body = f"{seq}\n".encode("ascii")
+                seq_offset = offset + len(header)
+                fasta_chunks.append(header)
+                fasta_chunks.append(body)
+                fai_lines.append(
+                    f"{name}\t{len(seq)}\t{seq_offset}\t{len(seq)}\t{len(seq) + 1}\n".encode(
+                        "ascii"
+                    )
+                )
+                offset += len(header) + len(body)
+            cached = (b"".join(fasta_chunks), b"".join(fai_lines))
+            _FASTA_CACHE[key] = cached
+        else:
+            built = _build_fasta(path, sequences)
+            cached = (built.read_bytes(), Path(f"{built}.fai").read_bytes())
+            _FASTA_CACHE[key] = cached
+            return built
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(cached[0])
     Path(f"{path}.fai").write_bytes(cached[1])
@@ -98,67 +754,235 @@ def _run_in_process_haplogrep(
     }
     with (script.parent / "calls.jsonl").open("a", encoding="utf-8") as sink:
         sink.write(json.dumps(entry) + "\n")
-    Path(argv[argv.index("--out") + 1]).write_text(result_text, encoding="utf-8")
+    Path(argv[argv.index("--out") + 1]).write_bytes(result_text.encode("utf-8"))
     return code, "", ""
 
 
 @pytest.fixture(autouse=True)
 def _intercept_fake_haplogrep(monkeypatch: pytest.MonkeyPatch) -> None:
     real_spawn = process_registry.ProcessRegistry.spawn
+    pysam_mod = _get_pysam()
+    bcftools_expected = (
+        _resolve_pinned_tool("bcftools") if pysam_mod is not None else None
+    )
+    samtools_expected = (
+        _resolve_pinned_tool("samtools") if pysam_mod is not None else None
+    )
 
     def spawn(
         self: process_registry.ProcessRegistry,
         key: str,
-        command: Sequence[str],
+        command: Sequence[str] | str,
+        *,
+        new_group: bool = True,
+        factory: Any = None,
         **kwargs: Any,
     ) -> Any:
-        if len(command) >= 2:
-            try:
-                exe = Path(command[0]).resolve()
-                script = Path(command[1]).resolve()
-            except OSError:
-                exe = None
-                script = None
-            if exe == _REAL_PYTHON and script is not None:
-                spec = _IN_PROCESS_HAPLOGREP.get(script)
-                if spec is not None:
-                    rc, out_text, err_text = _run_in_process_haplogrep(
-                        script,
-                        [str(part) for part in command[2:]],
-                        kwargs.get("cwd"),
-                        spec,
-                    )
-                    text_mode = bool(kwargs.get("text") or kwargs.get("encoding"))
-                    stdout_stream, stdout_data = _deliver_stream(
-                        kwargs.get("stdout"),
-                        out_text,
-                        text=text_mode,
-                        fallback_stream=sys.stdout,
-                    )
-                    stderr_stream, stderr_data = _deliver_stream(
-                        kwargs.get("stderr"),
-                        err_text,
-                        text=text_mode,
-                        fallback_stream=sys.stderr,
-                    )
-                    return _CompletedProcess(
-                        [str(part) for part in command],
-                        rc,
-                        stdout=stdout_stream,
-                        stderr=stderr_stream,
-                        stdout_data=stdout_data,
-                        stderr_data=stderr_data,
-                    )
-        return real_spawn(self, key, command, **kwargs)
+        if (
+            factory is None
+            and not kwargs.get("shell")
+            and kwargs.get("executable") is None
+            and set(kwargs).issubset(_SUPPORTED_SPAWN_KWARGS)
+            and not isinstance(command, str)
+            and isinstance(command, Sequence)
+            and len(command) >= 2
+            and (
+                kwargs.get("encoding") is None
+                or (
+                    isinstance(kwargs.get("encoding"), str)
+                    and kwargs["encoding"].lower().replace("_", "-")
+                    in ("utf-8", "utf8")
+                )
+            )
+        ):
+            # 1. Existing in-process fake Haplogrep Python script interception.
+            if isinstance(command[0], str) and isinstance(command[1], str):
+                try:
+                    exe = Path(command[0]).resolve()
+                    script = Path(command[1]).resolve()
+                except OSError:
+                    exe = None
+                    script = None
+                if exe == _REAL_PYTHON and script is not None:
+                    spec = _IN_PROCESS_HAPLOGREP.get(script)
+                    if spec is not None:
+                        rc, out_text, err_text = _run_in_process_haplogrep(
+                            script,
+                            [str(part) for part in command[2:]],
+                            kwargs.get("cwd"),
+                            spec,
+                        )
+                        text_mode = bool(kwargs.get("text") or kwargs.get("encoding"))
+                        stdout_stream, stdout_data = _deliver_stream(
+                            kwargs.get("stdout"),
+                            out_text,
+                            text=text_mode,
+                            fallback_stream=sys.stdout,
+                        )
+                        stderr_stream, stderr_data = _deliver_stream(
+                            kwargs.get("stderr"),
+                            err_text,
+                            text=text_mode,
+                            fallback_stream=sys.stderr,
+                        )
+                        return _ContextCompletedProcess(
+                            [str(part) for part in command],
+                            rc,
+                            stdout=stdout_stream,
+                            stderr=stderr_stream,
+                            stdout_data=stdout_data,
+                            stderr_data=stderr_data,
+                        )
+
+            # 2. Read-only libhts queries via pysam (with full real fallback).
+            if (
+                pysam_mod is not None
+                and len(command) >= 3
+                and kwargs.get("stdin") in (None, subprocess.DEVNULL)
+            ):
+                env = kwargs.get("env")
+                if env is None:
+                    path_env = os.environ.get("PATH")
+                elif isinstance(env, Mapping):
+                    path_env = env.get("PATH")
+                else:
+                    path_env = None
+                cwd_info = _resolve_effective_cwd(kwargs.get("cwd"))
+                if isinstance(path_env, str) and cwd_info is not None:
+                    result: tuple[int, str, str] | None = None
+                    cmd_list = _coerce_cmd_strings(command)
+                    if cmd_list is not None and _matches_tool(
+                        command[0],
+                        bcftools_expected,
+                        path_env,
+                        same_cwd=cwd_info[1],
+                    ):
+                        result = _run_readonly_bcftools(
+                            pysam_mod, cmd_list[1:], cwd_info[0]
+                        )
+                    elif cmd_list is not None and _matches_tool(
+                        command[0],
+                        samtools_expected,
+                        path_env,
+                        same_cwd=cwd_info[1],
+                    ):
+                        result = _run_readonly_samtools(
+                            pysam_mod, cmd_list[1:], cwd_info[0]
+                        )
+                    if result is not None and cmd_list is not None:
+                        code, out_text, err_text = result
+                        text_mode = bool(kwargs.get("text") or kwargs.get("encoding"))
+                        stdout_target = kwargs.get("stdout")
+                        stderr_target = kwargs.get("stderr")
+                        if stderr_target == subprocess.STDOUT:
+                            out_text += err_text
+                            err_text = ""
+                            stderr_target = None
+                        out_stream, out_data = _deliver_stream(
+                            stdout_target,
+                            out_text,
+                            text=text_mode,
+                            fallback_stream=None,
+                        )
+                        err_stream, err_data = _deliver_stream(
+                            stderr_target,
+                            err_text,
+                            text=text_mode,
+                            fallback_stream=None,
+                        )
+                        return _ContextCompletedProcess(
+                            cmd_list,
+                            code,
+                            stdout=out_stream,
+                            stderr=err_stream,
+                            stdout_data=out_data,
+                            stderr_data=err_data,
+                        )
+        return real_spawn(
+            self,
+            key,
+            command,
+            new_group=new_group,
+            factory=factory,
+            **kwargs,
+        )
 
     monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", spawn)
 
 
+@pytest.fixture(autouse=True)
+def _fast_lineage_session(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+    _intercept_fake_haplogrep: None,
+    reuse_tool_versions: None,
+) -> None:
+    del _intercept_fake_haplogrep, reuse_tool_versions
+    global _SESSION_CACHE_DIR
+    from tests._vcf_cli_helpers import install_cached_build_parser
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
+    _SESSION_CACHE_DIR = shared_basetemp_cache(tmp_path_factory, "lineage-haplogroups")
+    install_cached_build_parser(monkeypatch)
+    install_session_probe_cache(
+        monkeypatch,
+        tmp_path_factory,
+        trusted_spawns=(process_registry.ProcessRegistry.spawn,),
+    )
+
+
+def _copy_cached_bundle(
+    cache_key: str,
+    names: tuple[str, ...],
+    dest: Path,
+    builder: Any,
+) -> None:
+    """Build or reuse an immutable fixture bundle in shared_basetemp_cache."""
+    cache_dir = _SESSION_CACHE_DIR
+    if cache_dir is None:
+        builder(dest)
+        return
+    digest = hashlib.sha256(cache_key.encode("utf-8")).hexdigest()[:24]
+    entry = cache_dir / digest
+    ready = cache_dir / f"{digest}.ready"
+    if not (ready.is_file() and entry.is_dir()):
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(entry) + ".lock"):
+            if not (ready.is_file() and entry.is_dir()):
+                staging = (
+                    cache_dir
+                    / f"{digest}.staging.{os.getpid()}.{threading.get_ident()}"
+                )
+                tmp_ready = (
+                    cache_dir
+                    / f".{digest}.ready.{os.getpid()}.{threading.get_ident()}.tmp"
+                )
+                ready.unlink(missing_ok=True)
+                shutil.rmtree(staging, ignore_errors=True)
+                shutil.rmtree(entry, ignore_errors=True)
+                staging.mkdir(parents=True)
+                try:
+                    builder(staging)
+                    missing = [name for name in names if not (staging / name).is_file()]
+                    if missing:
+                        raise FileNotFoundError(
+                            f"Cached fixture builder missing: {', '.join(missing)}"
+                        )
+                    staging.rename(entry)
+                    tmp_ready.write_bytes(b"ready\n")
+                    tmp_ready.replace(ready)
+                except BaseException:
+                    shutil.rmtree(staging, ignore_errors=True)
+                    tmp_ready.unlink(missing_ok=True)
+                    raise
+    for name in names:
+        shutil.copy2(entry / name, dest / name)
+
+
 def _fake_tool(path: Path, body: str) -> str:
     """A Python stand-in that logs its argv, env and input records to calls.jsonl."""
-    path.write_text(
-        textwrap.dedent(
-            """\
+    script = textwrap.dedent(
+        """\
             import gzip, json, os, sys
             from pathlib import Path
             argv = sys.argv[1:]
@@ -176,9 +1000,8 @@ def _fake_tool(path: Path, body: str) -> str:
                     f.write(json.dumps(entry) + "\\n")
 
             """
-        )
-        + textwrap.dedent(body), encoding="utf-8"
-    )  # fmt: skip
+    ) + textwrap.dedent(body)
+    path.write_bytes(script.encode("utf-8"))
     return str(path)
 
 
@@ -217,6 +1040,8 @@ def _calls(tmp_path: Path) -> list[dict]:
 
 
 def _vcf(path: Path, contigs: dict[str, int], body: str, meta: str = "") -> str:
+    from tests.vcf_pipeline_helpers import fast_bgzip_index_text
+
     text = (
         "##fileformat=VCFv4.2\n" + meta
         + "".join(f"##contig=<ID={c},length={n}>\n" for c, n in contigs.items())
@@ -702,9 +1527,6 @@ def _reads(
 
 
 def test_y_haplogroup_from_cram_decodes_with_the_reference(tmp_path, native_tables):
-    rng = random.Random(7)
-    genome = "".join(rng.choice("AG") for _ in range(400))
-    ref = write_fasta(tmp_path / "ref.fa", {"chrX": genome, "chrY": genome})
     header = ["@SQ\tSN:chrX\tLN:400", "@SQ\tSN:chrY\tLN:400"]
     # A derived marker at position 130 (A>G).
     genome = "".join(
@@ -867,24 +1689,24 @@ def _mito_bam(
     tmp_path: Path, mt_length: int, read_groups: tuple[str, ...] = ()
 ) -> tuple[str, Path]:
     """A BAM with 12 reads carrying ALT C at chrM:150 (and none elsewhere)."""
-    key = (mt_length, read_groups)
-    cached = _MITO_BAM_CACHE.get(key)
-    if cached is not None:
-        for name, data in cached.items():
-            (tmp_path / name).write_bytes(data)
-        return str(tmp_path / "kit.bam"), tmp_path / "ref.fa"
-    rng = random.Random(3)
-    mito = "".join(rng.choice("AGT") for _ in range(mt_length))
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": mito[:500], "chrM": mito})
-    header = ["@SQ\tSN:chr1\tLN:500", f"@SQ\tSN:chrM\tLN:{mt_length}"]
-    header += [f"@RG\tID:{sample}\tSM:{sample}" for sample in read_groups]
-    reads = _reads("chrM", mito, 12, start=120, snp=149) + _reads("chr1", mito, 5)
-    bam = sam_to_bam(header + reads, tmp_path / "kit.bam")
-    _MITO_BAM_CACHE[key] = {
-        name: (tmp_path / name).read_bytes()
-        for name in ("ref.fa", "ref.fa.fai", "kit.bam", "kit.bam.bai")
-    }
-    return bam, ref
+    names = ("ref.fa", "ref.fa.fai", "kit.bam", "kit.bam.bai")
+
+    def _build(root: Path) -> None:
+        rng = random.Random(3)
+        mito = "".join(rng.choice("AGT") for _ in range(mt_length))
+        write_fasta(root / "ref.fa", {"chr1": mito[:500], "chrM": mito})
+        header = ["@SQ\tSN:chr1\tLN:500", f"@SQ\tSN:chrM\tLN:{mt_length}"]
+        header += [f"@RG\tID:{sample}\tSM:{sample}" for sample in read_groups]
+        reads = _reads("chrM", mito, 12, start=120, snp=149) + _reads("chr1", mito, 5)
+        sam_to_bam(header + reads, root / "kit.bam")
+
+    _copy_cached_bundle(
+        f"mito-bam:{mt_length}:{','.join(read_groups)}",
+        names,
+        tmp_path,
+        _build,
+    )
+    return str(tmp_path / "kit.bam"), tmp_path / "ref.fa"
 
 
 def test_mt_haplogroup_from_bam_calls_haploid_mtdna_variants(tmp_path):
@@ -917,10 +1739,17 @@ def test_mt_haplogroup_refuses_or_warns_on_yoruba_mtdna(tmp_path, caplog):
 def _mito_on(tmp_path: Path, mito: str, m5: str = "") -> tuple[str, Path]:
     """A BAM on a chrM-only reference, its reads carrying ALT C at 1-based 2011."""
     assert mito[2010] != "C"
-    ref = write_fasta(tmp_path / "ref.fa", {"chrM": mito})
-    sq = f"@SQ\tSN:chrM\tLN:{len(mito)}" + (f"\tM5:{m5}" if m5 else "")
-    reads = _reads("chrM", mito, 12, start=1990, snp=2010)
-    return sam_to_bam([sq, *reads], tmp_path / "kit.bam"), ref
+    names = ("ref.fa", "ref.fa.fai", "kit.bam", "kit.bam.bai")
+
+    def _build(root: Path) -> None:
+        write_fasta(root / "ref.fa", {"chrM": mito})
+        sq = f"@SQ\tSN:chrM\tLN:{len(mito)}" + (f"\tM5:{m5}" if m5 else "")
+        reads = _reads("chrM", mito, 12, start=1990, snp=2010)
+        sam_to_bam([sq, *reads], root / "kit.bam")
+
+    mito_digest = hashlib.sha256(mito.encode("ascii")).hexdigest()
+    _copy_cached_bundle(f"mito-on:{mito_digest}:{m5}", names, tmp_path, _build)
+    return str(tmp_path / "kit.bam"), tmp_path / "ref.fa"
 
 
 @pytest.mark.parametrize("chrm", ["rotated", "origin split", "M5"])
@@ -1150,6 +1979,8 @@ def test_mt_haplogroup_keeps_the_anchor_of_a_chm13_gvcf_record_832(tmp_path, alt
 def _chm13_vcf(path: Path, samples: list[str], refcall: str) -> str:
     """A CHM13 chrM VCF of ``samples`` with 750G (at CHM13 174) and a 9631
     C>T row each sample calls ``refcall``; sites only without samples."""
+    from tests.vcf_pipeline_helpers import fast_bgzip_index_text
+
     chm13 = pinned_sequences()[1]
     rows = [(174, chm13[173], "G", "1"), (9631, "C", "T", refcall)]
     header = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO"
