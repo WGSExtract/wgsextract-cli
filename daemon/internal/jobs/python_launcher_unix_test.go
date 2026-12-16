@@ -456,3 +456,60 @@ func TestHardenedPythonTerminateNeverSignalsAfterWaitUnderUnknownLiveness(t *tes
 		}
 	}
 }
+
+func TestHardenedPythonWaitWithoutReapErrorFailsClosed(t *testing.T) {
+	realPy, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not found")
+	}
+
+	origProbe := probeDirectChildLiveness
+	origWait := waitDirectChildWithoutReap
+	probeDirectChildLiveness = func(int) runner.ChildLiveness {
+		return runner.ChildLivenessUnknown
+	}
+	waitDirectChildWithoutReap = func(int) error {
+		return errors.ErrUnsupported
+	}
+	t.Cleanup(func() {
+		probeDirectChildLiveness = origProbe
+		waitDirectChildWithoutReap = origWait
+	})
+
+	infoPath := filepath.Join(t.TempDir(), "wait-err-failclosed.json")
+	t.Setenv("WGSE_TEST_DESC_INFO", infoPath)
+
+	// Child closes stdout & stderr immediately and sleeps 30s. Because
+	// probeDirectChildLiveness returns Unknown AND waitDirectChildWithoutReap
+	// returns an error, Wait() MUST fail closed by terminating the process tree
+	// while p.pid is still pinned (NOT hanging for 30s on cmd.Wait()).
+	script := `import json, os, time
+tmp = os.environ["WGSE_TEST_DESC_INFO"] + ".tmp"
+with open(tmp, "w", encoding="utf-8") as fh:
+    json.dump({"descendant_pid": os.getpid()}, fh)
+os.replace(tmp, os.environ["WGSE_TEST_DESC_INFO"])
+os.close(1)
+os.close(2)
+time.sleep(30)
+`
+	start := time.Now()
+	res, err := RunHardenedPython(context.Background(), PythonRunOptions{
+		Executable:     realPy,
+		Args:           []string{"-c", script},
+		MaxStdoutBytes: 1024,
+		MaxStderrBytes: 1024,
+	})
+	if err != nil {
+		t.Fatalf("RunHardenedPython start error: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("Wait() hung instead of failing closed on WaitDirectChildWithoutReap error: %v", elapsed)
+	}
+	if res.TerminateErr != nil {
+		t.Fatalf("unexpected TerminateErr: %v", res.TerminateErr)
+	}
+	childPID := waitForDescendantPID(t, infoPath, 2*time.Second)
+	if !waitForUnixPIDDead(childPID, 2*time.Second) {
+		t.Fatalf("child pid %d survived WaitDirectChildWithoutReap error fail-closed teardown", childPID)
+	}
+}

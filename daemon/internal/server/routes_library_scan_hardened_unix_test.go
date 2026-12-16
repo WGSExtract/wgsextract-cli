@@ -415,32 +415,36 @@ time.sleep(30)
 	})
 
 	t.Run("done_without_reading_full_request", func(t *testing.T) {
-		// Helper closes stdin without reading the >256 KiB request, emits a
-		// terminal "done" event with a plan, and exits 0. runDeepScanSubprocess
-		// MUST reject the plan because stdinWriteErr != nil.
+		// Helper flushes a complete terminal "done" event (with distinct progress)
+		// and closes stdout FIRST without reading the >256 KiB request from stdin.
+		// Even though the scanner observes the terminal "done" event and its progress,
+		// runDeepScanSubprocess MUST reject the plan because stdinWriteErr != nil.
 		planHelperScript := `import json, os, sys
-os.close(0)
 sys.stdout.write(json.dumps({
     "event": "done",
     "plan": {"schema": "wgsextract.mygenomes-plan/1", "entries": [], "singlets": []},
-    "progress": {"folders": 1, "entries": 0, "files": 0},
+    "progress": {"folders": 7, "entries": 3, "files": 9},
 }) + "\n")
 sys.stdout.flush()
+os.close(1)
 `
 		modRoot := setupMockScanModules(t, "", planHelperScript)
 		t.Setenv("PYTHONPATH", modRoot)
 
-		plan, _, cancelled, errPayload := runDeepScanSubprocess(
+		plan, prog, cancelled, errPayload := runDeepScanSubprocess(
 			context.Background(), pyExec, oversizedReq, make(chan struct{}), nil,
 		)
 		if cancelled {
 			t.Fatalf("expected error (cancelled=false) when stdin write failed before done, got cancelled=true")
 		}
+		if prog == nil || prog["folders"] != float64(7) || prog["entries"] != float64(3) || prog["files"] != float64(9) {
+			t.Fatalf("expected returned progress from terminal done event, got prog=%+v", prog)
+		}
 		if plan != nil {
-			t.Fatalf("expected plan rejected when stdin write failed before done, got plan=%+v", plan)
+			t.Fatalf("expected plan rejected when stdin write failed despite done event, got plan=%+v", plan)
 		}
 		if errPayload == nil || errPayload["code"] != "internal" {
-			t.Fatalf("expected internal error payload when stdin write failed before done, got %+v", errPayload)
+			t.Fatalf("expected internal error payload when stdin write failed despite done event, got %+v", errPayload)
 		}
 	})
 }

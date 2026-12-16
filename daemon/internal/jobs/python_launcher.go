@@ -314,7 +314,13 @@ func (p *HardenedPythonProcess) waitForExitWhilePinned() {
 				waitCh <- waitDirectChildWithoutReap(p.pid)
 			}()
 			select {
-			case <-waitCh:
+			case err := <-waitCh:
+				if err != nil {
+					// Fail closed: never assume the child exited or disable
+					// cancellation when non-reaping wait fails; terminate the
+					// process tree while p.pid is still pinned before reaping.
+					_ = p.Terminate()
+				}
 				return
 			case <-p.ctxDone:
 				_ = p.Terminate()

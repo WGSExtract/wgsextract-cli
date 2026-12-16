@@ -2,18 +2,8 @@
 
 package runner
 
-import (
-	"errors"
-	"syscall"
-	"time"
-)
+import "errors"
 
-func waitDirectChildWithoutReap(pid int) error {
-	for {
-		err := SafeKillPID(pid, 0)
-		if errors.Is(err, syscall.ESRCH) {
-			return nil
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+func waitDirectChildWithoutReap(_ int) error {
+	return errors.ErrUnsupported
 }

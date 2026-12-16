@@ -33,6 +33,17 @@ func initDarwinWaitid() error {
 	return darwinWaitidErr
 }
 
+// darwinSyscallErrno decodes the 32-bit errno captured on the calling OS thread inside
+// purego's syscallX assembly trampoline (which loads 64 bits from int *errno, so only
+// the low 32 bits contain the errno value).
+func darwinSyscallErrno(raw uintptr) syscall.Errno {
+	e := int32(uint32(raw))
+	if e <= 0 {
+		return syscall.EIO
+	}
+	return syscall.Errno(e)
+}
+
 func waitDirectChildWithoutReap(pid int) error {
 	if err := initDarwinWaitid(); err != nil {
 		return err
@@ -54,7 +65,7 @@ func waitDirectChildWithoutReap(pid int) error {
 		if int32(r1) == 0 {
 			return nil
 		}
-		errno := syscall.Errno(rawErr)
+		errno := darwinSyscallErrno(rawErr)
 		if errno == syscall.EINTR {
 			continue
 		}
