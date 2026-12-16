@@ -144,6 +144,27 @@ func TestLegacyFallbackAndMixedOrderStrictTransitivity(t *testing.T) {
 		t.Fatalf("expected legacy FinishedNs record to win CompareSummaryFinishedDesc")
 	}
 
+	// Legacy records tied on Finished must fall straight through to descending ID
+	// (matching documented finished DESC, job_id DESC tie-breaking), ignoring Created.
+	legEarlierCreatedLargerID := (&JobRecord{
+		ID:       "ffffffff-0000-4000-8000-000000000001",
+		Op:       "lineage/y",
+		Status:   StatusSucceeded,
+		Created:  "2026-12-16T04:00:00+00:00",
+		Finished: ptrStr("2026-12-16T04:05:54+00:00"),
+	}).Summary()
+	legLaterCreatedSmallerID := (&JobRecord{
+		ID:       "00000000-0000-4000-8000-000000000002",
+		Op:       "lineage/y",
+		Status:   StatusSucceeded,
+		Created:  "2026-12-16T04:05:00+00:00",
+		Finished: ptrStr("2026-12-16T04:05:54+00:00"),
+	}).Summary()
+	if !CompareSummaryFinishedDesc(legEarlierCreatedLargerID, legLaterCreatedSmallerID) ||
+		CompareSummaryFinishedDesc(legLaterCreatedSmallerID, legEarlierCreatedLargerID) {
+		t.Fatalf("expected legacy finish-tie to break by descending job ID rather than Created")
+	}
+
 	// Verify strict transitivity across mixed legacy + backward-clock sequenced records:
 	// legMid (seq=0, T=12:00:00), seq1 (seq=1, T=13:00:00), seq2 (seq=2, T=11:00:00).
 	keys := []orderKey{
@@ -238,5 +259,123 @@ func TestOrphanRecoveryPreservesMonotonicSequenceAcrossRestart(t *testing.T) {
 	}
 	if newSnap.CreatedSeq() <= recovered.FinishedSeq {
 		t.Fatalf("post-recovery CreatedSeq = %d, want > %d", newSnap.CreatedSeq(), recovered.FinishedSeq)
+	}
+}
+
+func TestSequenceRestartAfterDeletingHistory(t *testing.T) {
+	t.Parallel()
+	stateDir := t.TempDir()
+	fixedNow := func() time.Time {
+		return time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	}
+	spawner := newClockedResultSpawner(nil)
+
+	mgr, err := NewManager(ManagerOptions{
+		StateDir: stateDir,
+		Now:      fixedNow,
+		Spawner:  spawner,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+
+	s1, err := mgr.Submit(SubmitRequest{ID: "ffffffff-0000-4000-8000-000000000001", Op: "info/coverage-sample", Kind: KindJob})
+	if err != nil {
+		t.Fatalf("Submit 1: %v", err)
+	}
+	done1, err := mgr.Wait(context.Background(), s1.ID(), 5*time.Second)
+	if err != nil {
+		t.Fatalf("Wait 1: %v", err)
+	}
+	s2, err := mgr.Submit(SubmitRequest{ID: "00000000-0000-4000-8000-000000000002", Op: "info/coverage-sample", Kind: KindJob})
+	if err != nil {
+		t.Fatalf("Submit 2: %v", err)
+	}
+	if _, err := mgr.Wait(context.Background(), s2.ID(), 5*time.Second); err != nil {
+		t.Fatalf("Wait 2: %v", err)
+	}
+
+	// Partial deletion (remove newest job 2, keep job 1) + restart:
+	// new job must get CreatedSeq > surviving job 1's FinishedSeq and order after job 1.
+	if _, err := mgr.RemoveHistory([]string{s2.ID()}, false, true); err != nil {
+		t.Fatalf("RemoveHistory partial: %v", err)
+	}
+	if err := mgr.Close(context.Background()); err != nil {
+		t.Fatalf("Close 1: %v", err)
+	}
+
+	reopenedPartial, err := NewManager(ManagerOptions{
+		StateDir: stateDir,
+		Now:      fixedNow,
+		Spawner:  spawner,
+	})
+	if err != nil {
+		t.Fatalf("NewManager partial reopen: %v", err)
+	}
+	s3, err := reopenedPartial.Submit(SubmitRequest{ID: "00000000-0000-4000-8000-000000000003", Op: "info/coverage-sample", Kind: KindJob})
+	if err != nil {
+		_ = reopenedPartial.Close(context.Background())
+		t.Fatalf("Submit 3: %v", err)
+	}
+	if _, err := reopenedPartial.Wait(context.Background(), s3.ID(), 5*time.Second); err != nil {
+		_ = reopenedPartial.Close(context.Background())
+		t.Fatalf("Wait 3: %v", err)
+	}
+	if s3.CreatedSeq() <= done1.FinishedSeq() {
+		_ = reopenedPartial.Close(context.Background())
+		t.Fatalf("post-partial-delete CreatedSeq = %d, want > surviving FinishedSeq %d", s3.CreatedSeq(), done1.FinishedSeq())
+	}
+	sums := reopenedPartial.Summaries("")
+	if len(sums) != 2 || sums[0].ID != s1.ID() || sums[1].ID != s3.ID() {
+		_ = reopenedPartial.Close(context.Background())
+		t.Fatalf("post-partial-delete Summaries = %v, want [%s %s]", sums, s1.ID(), s3.ID())
+	}
+
+	// Full history deletion + restart:
+	// with no surviving records on disk, MaxSeq resets to 0 and new jobs start cleanly from 1.
+	if _, err := reopenedPartial.RemoveHistory(nil, true, false); err != nil {
+		_ = reopenedPartial.Close(context.Background())
+		t.Fatalf("RemoveHistory all: %v", err)
+	}
+	if err := reopenedPartial.Close(context.Background()); err != nil {
+		t.Fatalf("Close 2: %v", err)
+	}
+
+	reopenedEmpty, err := NewManager(ManagerOptions{
+		StateDir: stateDir,
+		Now:      fixedNow,
+		Spawner:  spawner,
+	})
+	if err != nil {
+		t.Fatalf("NewManager empty reopen: %v", err)
+	}
+	defer func() { _ = reopenedEmpty.Close(context.Background()) }()
+
+	if got := reopenedEmpty.History().MaxSeq(); got != 0 {
+		t.Fatalf("empty reopened History.MaxSeq = %d, want 0", got)
+	}
+	s4, err := reopenedEmpty.Submit(SubmitRequest{ID: "ffffffff-0000-4000-8000-000000000004", Op: "info/coverage-sample", Kind: KindJob})
+	if err != nil {
+		t.Fatalf("Submit 4: %v", err)
+	}
+	done4, err := reopenedEmpty.Wait(context.Background(), s4.ID(), 5*time.Second)
+	if err != nil {
+		t.Fatalf("Wait 4: %v", err)
+	}
+	s5, err := reopenedEmpty.Submit(SubmitRequest{ID: "00000000-0000-4000-8000-000000000005", Op: "info/coverage-sample", Kind: KindJob})
+	if err != nil {
+		t.Fatalf("Submit 5: %v", err)
+	}
+	done5, err := reopenedEmpty.Wait(context.Background(), s5.ID(), 5*time.Second)
+	if err != nil {
+		t.Fatalf("Wait 5: %v", err)
+	}
+	if done4.CreatedSeq() != 1 || done4.FinishedSeq() != 2 || done5.CreatedSeq() != 3 || done5.FinishedSeq() != 4 {
+		t.Fatalf("post-empty-restart seqs = [(%d,%d), (%d,%d)], want [(1,2), (3,4)]",
+			done4.CreatedSeq(), done4.FinishedSeq(), done5.CreatedSeq(), done5.FinishedSeq())
+	}
+	sumsEmpty := reopenedEmpty.Summaries("")
+	if len(sumsEmpty) != 2 || sumsEmpty[0].ID != s4.ID() || sumsEmpty[1].ID != s5.ID() {
+		t.Fatalf("post-empty-restart Summaries = %v, want [%s %s]", sumsEmpty, s4.ID(), s5.ID())
 	}
 }

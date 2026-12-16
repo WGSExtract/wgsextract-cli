@@ -265,6 +265,14 @@ func TestGuidedSourceLookupAndJobEndpointsSameSecondAndBackwardClock(t *testing.
 		t.Fatal(err)
 	}
 	defer func() { _ = reopened.Close(context.Background()) }()
+	var releaseSlowOnce sync.Once
+	unblockSlow := func() {
+		releaseSlowOnce.Do(func() {
+			close(releaseSlow)
+		})
+	}
+	// Registered after reopened.Close so LIFO defer unblocks any waiting slow worker before Close drains it.
+	defer unblockSlow()
 	srv.UpdateNativeJobManager(reopened, false)
 
 	idThird := "00000000-0000-4000-8000-000000000001"
@@ -313,7 +321,11 @@ func TestGuidedSourceLookupAndJobEndpointsSameSecondAndBackwardClock(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	<-slowStarted
+	select {
+	case <-slowStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for slow worker %s to start", idSlow)
+	}
 
 	setClock(time.Date(2026, 12, 16, 12, 5, 0, 200_000_000, time.UTC))
 	jFast, err := reopened.Submit(jobs.SubmitRequest{
@@ -331,7 +343,7 @@ func TestGuidedSourceLookupAndJobEndpointsSameSecondAndBackwardClock(t *testing.
 	}
 
 	setClock(time.Date(2026, 12, 16, 12, 5, 0, 400_000_000, time.UTC))
-	close(releaseSlow)
+	unblockSlow()
 	if _, err := reopened.Wait(context.Background(), jSlow.ID(), 5*time.Second); err != nil {
 		t.Fatal(err)
 	}

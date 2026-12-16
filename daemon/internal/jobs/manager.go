@@ -182,7 +182,11 @@ type Manager struct {
 	unsavedSex           map[string]*SexReceipt
 	unsavedSexIndex      map[coverageIndexKey]map[string]*SexReceipt
 	finished             []string
-	seq                  uint64
+	// seq is a mutex-guarded monotonic counter seeded from HistoryStore.MaxSeq() on startup.
+	// Cross-restart monotonicity is relative to surviving persisted records on disk, which
+	// guarantees a strict total order across all surviving jobs (if all history records are
+	// deleted and the daemon restarts, sequences restart from 1 on the empty history).
+	seq uint64
 
 	allowedMu      sync.RWMutex
 	allowed        []string

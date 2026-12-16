@@ -1086,17 +1086,11 @@ func compareRecordCreatedAsc(a, b *JobRecord) bool {
 
 // CompareSummaryFinishedDesc reports whether a finished after b, preferring monotonic
 // completion sequence and nanosecond timestamps and falling back to RFC3339 timestamps
-// then ID only for legacy records lacking sequence/nanosecond precision.
+// then descending ID only for legacy records lacking sequence/nanosecond precision.
 func CompareSummaryFinishedDesc(a, b JobSummary) bool {
 	if cmp := compareOrderKey(
 		orderKey{seq: a.finishedSeq, ns: a.finishedNs, ts: a.Finished},
 		orderKey{seq: b.finishedSeq, ns: b.finishedNs, ts: b.Finished},
-	); cmp != 0 {
-		return cmp > 0
-	}
-	if cmp := compareOrderKey(
-		orderKey{seq: a.createdSeq, ns: a.createdNs, ts: a.Created},
-		orderKey{seq: b.createdSeq, ns: b.createdNs, ts: b.Created},
 	); cmp != 0 {
 		return cmp > 0
 	}

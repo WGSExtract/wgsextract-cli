@@ -235,7 +235,9 @@ func (h *HistoryStore) RecoveredIDs() []string {
 	return append([]string(nil), h.recoveredIDs...)
 }
 
-// MaxSeq returns the highest persisted monotonic job sequence observed across loaded and saved records.
+// MaxSeq returns the highest persisted monotonic job sequence observed across surviving
+// loaded, admitted, and saved records. Cross-restart monotonicity is relative to surviving
+// persisted records on disk, which suffices for a strict total order over all surviving jobs.
 func (h *HistoryStore) MaxSeq() uint64 {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -265,10 +267,10 @@ func (h *HistoryStore) recoverAndIndex() error {
 		}
 	}
 
-	// Phase 2a: load durable *.json records and compute the maximum persisted sequence
-	// across all records before recovering orphaned jobs so recovery sequences stay
-	// strictly monotonic regardless of directory entry order.
-	loaded := make([]*JobRecord, 0, len(dirEntries))
+	// Phase 2a: stream durable *.json records, indexing finished jobs immediately so full
+	// JobRecords are not retained in memory while still tracking the global maxSeq across
+	// all records before recovering orphaned active jobs.
+	var orphans []*JobRecord
 	for _, de := range dirEntries {
 		name := de.Name()
 		if !strings.HasSuffix(name, ".json") {
@@ -291,17 +293,23 @@ func (h *HistoryStore) recoverAndIndex() error {
 		if rec.RerunOf != nil && *rec.RerunOf != "" {
 			h.rerunOrigins[*rec.RerunOf] = struct{}{}
 		}
-		loaded = append(loaded, rec)
-	}
-	sort.Slice(loaded, func(i, j int) bool {
-		return compareRecordCreatedAsc(loaded[i], loaded[j])
-	})
-
-	// Phase 2b: recover orphaned active jobs as interrupted (preserving retention
-	// protection matching src/wgsextract_cli/server/job_history.py) and build index.
-	now := h.now().UTC()
-	for _, rec := range loaded {
 		if !rec.Done() {
+			orphans = append(orphans, rec)
+			continue
+		}
+		rec.PrepareReferenceIdentity(h.allowed)
+		h.indexLocked(rec)
+	}
+
+	// Phase 2b: recover orphaned active jobs as interrupted in deterministic creation order
+	// with strictly monotonic FinishedSeq > maxSeq (preserving retention protection matching
+	// src/wgsextract_cli/server/job_history.py).
+	if len(orphans) > 0 {
+		sort.Slice(orphans, func(i, j int) bool {
+			return compareRecordCreatedAsc(orphans[i], orphans[j])
+		})
+		now := h.now().UTC()
+		for _, rec := range orphans {
 			rec.Status = StatusInterrupted
 			if rec.Finished == nil || *rec.Finished == "" {
 				ts := JobTimestamp(now)
@@ -327,11 +335,11 @@ func (h *HistoryStore) recoverAndIndex() error {
 				return serr
 			}
 			h.recoveredIDs = append(h.recoveredIDs, rec.ID)
+			rec.PrepareReferenceIdentity(h.allowed)
+			h.indexLocked(rec)
 		}
-		rec.PrepareReferenceIdentity(h.allowed)
-		h.indexLocked(rec)
+		sort.Strings(h.recoveredIDs)
 	}
-	sort.Strings(h.recoveredIDs)
 
 	for originID := range h.rerunOrigins {
 		if entry, ok := h.entries[originID]; ok {

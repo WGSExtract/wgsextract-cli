@@ -659,11 +659,38 @@ func TestConcurrentSubmitMonotonicOrderUnderRace(t *testing.T) {
 	if len(afterRestart) != n {
 		t.Fatalf("expected %d summaries after restart, got %d", n, len(afterRestart))
 	}
+	seenSeqs := make(map[uint64]string, 2*n)
+	var prevCreatedSeq uint64
 	for i := 0; i < n; i++ {
 		if afterRestart[i].ID != beforeRestart[i].ID {
 			t.Fatalf("listing order drifted across restart at index %d: got %s, want %s",
 				i, afterRestart[i].ID, beforeRestart[i].ID)
 		}
+		rec, rerr := reopened.History().Get(afterRestart[i].ID)
+		if rerr != nil || rec == nil {
+			t.Fatalf("History.Get(%s): rec=%v err=%v", afterRestart[i].ID, rec, rerr)
+		}
+		if rec.CreatedSeq == 0 || rec.FinishedSeq == 0 {
+			t.Fatalf("job %s missing persisted sequences: created_seq=%d finished_seq=%d",
+				rec.ID, rec.CreatedSeq, rec.FinishedSeq)
+		}
+		if rec.CreatedSeq >= rec.FinishedSeq {
+			t.Fatalf("job %s expected CreatedSeq < FinishedSeq, got %d >= %d",
+				rec.ID, rec.CreatedSeq, rec.FinishedSeq)
+		}
+		if other, dup := seenSeqs[rec.CreatedSeq]; dup {
+			t.Fatalf("duplicate CreatedSeq %d shared by %s and %s", rec.CreatedSeq, other, rec.ID)
+		}
+		seenSeqs[rec.CreatedSeq] = rec.ID + ":created"
+		if other, dup := seenSeqs[rec.FinishedSeq]; dup {
+			t.Fatalf("duplicate FinishedSeq %d shared by %s and %s", rec.FinishedSeq, other, rec.ID)
+		}
+		seenSeqs[rec.FinishedSeq] = rec.ID + ":finished"
+		if rec.CreatedSeq <= prevCreatedSeq {
+			t.Fatalf("listing CreatedSeq not strictly increasing at index %d: got %d <= prev %d",
+				i, rec.CreatedSeq, prevCreatedSeq)
+		}
+		prevCreatedSeq = rec.CreatedSeq
 	}
 }
 
