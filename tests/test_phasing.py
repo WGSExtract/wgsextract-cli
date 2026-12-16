@@ -8,38 +8,566 @@ scripts/ont_hg002_data.py phasing-fixture). minimap2, samtools, bcftools,
 WhatsHap and LongPhase run for real.
 """
 
+import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import threading
+from collections.abc import Mapping, Sequence
+from functools import cache
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.cli_helpers import parse_wgsextract, run_wgsextract
 from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.htslib_helpers import needs_htslib, needs_tools
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.cli.platform_support import verify_platform_support
+from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.dependency_checks import MissingDependencyError
+from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.pixi_tools import pixi_env_prefix
 from wgsextract_cli.core.results import CommandResult
 from wgsextract_cli.core.temp_directory import run_temporary_directory
+from wgsextract_cli.core.tool_commands import _tool_command_parts
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 FIXTURE = Path(__file__).parent / "fixtures" / "ont_hg002_phasing"
 CORE_TOOLS = {tool: shutil.which(tool) for tool in ("samtools", "bcftools", "tabix")}
 
+_PYSAM_LOCK = threading.Lock()
+_PYSAM_SENTINEL = object()
+_PYSAM_MOD: Any = _PYSAM_SENTINEL
+
+
+def _get_pysam() -> Any | None:
+    global _PYSAM_MOD
+    if _PYSAM_MOD is _PYSAM_SENTINEL:
+        try:
+            import pysam as mod
+        except ImportError:  # pragma: no cover - Windows/minimal fallback
+            _PYSAM_MOD = None
+        else:
+            _PYSAM_MOD = mod
+    return _PYSAM_MOD
+
+
+@cache
+def _phasing_bin_dir() -> str | None:
+    """Return the installed phasing Pixi env's bin dir so tests invoke real
+    WhatsHap/LongPhase binaries directly instead of paying `pixi run` startup."""
+    if sys.platform == "win32":
+        return None
+    missing = tuple(
+        tool for tool in ("whatshap", "longphase") if not shutil.which(tool)
+    )
+    if not missing:
+        return None
+    prefix = pixi_env_prefix("phasing")
+    if prefix is None or not (prefix / "conda-meta" / "pixi").is_file():
+        return None
+    candidate = prefix / "bin"
+    if candidate.is_dir() and any(
+        shutil.which(tool, path=str(candidate)) for tool in missing
+    ):
+        return str(candidate)
+    return None
+
+
+def _resolve_pinned_tool(tool: str) -> Path | None:
+    from tests.prepared_data import cacheable_tool
+
+    configured = get_tool_path(tool)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        resolved = Path(configured).resolve(strict=True)
+    except OSError:
+        return None
+    if not resolved.is_file():
+        return None
+    if os.name != "nt" and not os.access(resolved, os.X_OK):
+        return None
+    return resolved
+
+
+def _matches_tool(exe: str, expected: Path | None, path_env: str) -> bool:
+    if expected is None or not exe:
+        return False
+    try:
+        if os.sep not in exe and "/" not in exe:
+            candidate = shutil.which(exe, path=path_env)
+            if not candidate:
+                return False
+            path = Path(candidate)
+        else:
+            path = Path(exe)
+        resolved = path.resolve(strict=True)
+        if not resolved.is_file():
+            return False
+        if os.name != "nt" and not os.access(resolved, os.X_OK):
+            return False
+        return resolved == expected
+    except OSError:
+        return False
+
+
+def _same_cwd(cwd: Any) -> bool:
+    if cwd is None:
+        return True
+    if not isinstance(cwd, (str, os.PathLike)):
+        return False
+    raw = os.fspath(cwd)
+    if not isinstance(raw, str) or not raw:
+        return False
+    candidate = Path(raw)
+    try:
+        if not candidate.is_dir():
+            return False
+        return candidate.resolve() == Path.cwd().resolve()
+    except OSError:
+        return False
+
+
+def _is_bgzf_file(path: Path) -> bool:
+    try:
+        with path.open("rb") as stream:
+            fixed = stream.read(12)
+            if len(fixed) < 12 or fixed[:4] != b"\x1f\x8b\x08\x04":
+                return False
+            xlen = struct.unpack("<H", fixed[10:12])[0]
+            extra = stream.read(xlen)
+            if len(extra) < xlen:
+                return False
+    except OSError:
+        return False
+    pos = 0
+    while pos + 4 <= len(extra):
+        si1, si2, slen = (
+            extra[pos],
+            extra[pos + 1],
+            struct.unpack("<H", extra[pos + 2 : pos + 4])[0],
+        )
+        pos += 4
+        if pos + slen > len(extra):
+            return False
+        if si1 == ord("B") and si2 == ord("C") and slen == 2:
+            return True
+        pos += slen
+    return False
+
+
+def _is_cram_file(path: Path) -> bool:
+    try:
+        with path.open("rb") as stream:
+            return stream.read(4) == b"CRAM"
+    except OSError:
+        return False
+
+
+def _is_positive_ascii_int(value: str) -> bool:
+    return value.isascii() and value.isdigit() and int(value) > 0
+
+
+def _index_bam_with_pysam(pysam: Any, target_path: Path) -> bool:
+    fd, tmp_name = tempfile.mkstemp(
+        dir=target_path.parent, prefix=".idx.", suffix=".bai"
+    )
+    staged_out = Path(tmp_name)
+    os.close(fd)
+    try:
+        with _PYSAM_LOCK:
+            prev = pysam.set_verbosity(0)
+            try:
+                pysam.index(str(target_path), str(staged_out))
+            finally:
+                pysam.set_verbosity(prev)
+        os.replace(staged_out, Path(f"{target_path}.bai"))
+        return True
+    except (OSError, ValueError, pysam.SamtoolsError):
+        staged_out.unlink(missing_ok=True)
+        return False
+    except BaseException:
+        staged_out.unlink(missing_ok=True)
+        raise
+
+
+def _query_het_ps_with_pysam(pysam: Any, vcf_path: Path) -> str | None:
+    with _PYSAM_LOCK:
+        prev = pysam.set_verbosity(0)
+        try:
+            with pysam.VariantFile(str(vcf_path)) as vf:
+                if len(vf.header.samples) != 1:
+                    return None
+                lines: list[str] = []
+                for rec in vf:
+                    sample = rec.samples[0]
+                    gt = sample.get("GT")
+                    if not gt:
+                        continue
+                    if len(gt) != 2:
+                        return None
+                    if gt[0] is None or gt[1] is None or gt[0] == gt[1]:
+                        continue
+                    sep = "|" if sample.phased else "/"
+                    gt_str = f"{gt[0]}{sep}{gt[1]}"
+                    ps_val = sample.get("PS") if "PS" in sample else None
+                    if isinstance(ps_val, tuple):
+                        return None
+                    ps_str = "." if ps_val is None else str(ps_val)
+                    lines.append(f"{rec.chrom}\t{rec.pos}\t{gt_str}\t{ps_str}\n")
+                return "".join(lines)
+        except (OSError, ValueError):
+            return None
+        finally:
+            pysam.set_verbosity(prev)
+
+
+@pytest.fixture(autouse=True)
+def _fast_phasing_runtime(
+    request: pytest.FixtureRequest,
+    reuse_tool_versions: None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    from tests.session_probe_cache import install_session_probe_cache
+
+    if request.node.originalname == "test_missing_phaser_names_its_pixi_environment":
+        install_session_probe_cache(monkeypatch, tmp_path_factory)
+        return
+
+    bin_dir = _phasing_bin_dir()
+    if bin_dir is not None:
+        current = os.environ.get("PATH", "")
+        monkeypatch.setenv(
+            "PATH", f"{current}{os.pathsep}{bin_dir}" if current else bin_dir
+        )
+        clear_tool_caches()
+
+    trusted: list[Any] = []
+    pysam = _get_pysam()
+    if pysam is not None:
+        from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+        from tests.fast_htslib_queries import install_fast_htslib_queries
+
+        install_fast_htslib_queries(monkeypatch)
+        samtools_expected = _resolve_pinned_tool("samtools")
+        bcftools_expected = _resolve_pinned_tool("bcftools")
+        if samtools_expected is not None or bcftools_expected is not None:
+            prev_spawn = process_registry.ProcessRegistry.spawn
+
+            def _spawn(
+                self: process_registry.ProcessRegistry,
+                key: str,
+                command: Sequence[Any],
+                *,
+                new_group: bool = True,
+                factory: Any = None,
+                **kwargs: Any,
+            ) -> Any:
+                if (
+                    factory is None
+                    and not kwargs.get("shell")
+                    and kwargs.get("executable") is None
+                    and isinstance(command, Sequence)
+                    and not isinstance(command, (str, bytes))
+                    and len(command) >= 3
+                    and isinstance(command[0], str)
+                    and kwargs.get("stdin") in (None, subprocess.DEVNULL)
+                    and kwargs.get("stderr") != subprocess.STDOUT
+                    and _same_cwd(kwargs.get("cwd"))
+                ):
+                    env = kwargs.get("env")
+                    path_env = (
+                        env.get("PATH")
+                        if isinstance(env, Mapping) and isinstance(env.get("PATH"), str)
+                        else None
+                    )
+                    if path_env is not None:
+                        is_samtools = _matches_tool(
+                            command[0], samtools_expected, path_env
+                        )
+                        is_bcftools = not is_samtools and _matches_tool(
+                            command[0], bcftools_expected, path_env
+                        )
+                        if is_samtools or is_bcftools:
+                            str_args: list[str] = []
+                            for part in command[1:]:
+                                raw = (
+                                    os.fspath(part)
+                                    if isinstance(part, os.PathLike)
+                                    else part
+                                )
+                                if not isinstance(raw, str):
+                                    str_args = []
+                                    break
+                                str_args.append(raw)
+                            out_text: str | None = None
+                            ps = _get_pysam()
+                            if ps is not None and str_args:
+                                if is_samtools:
+                                    if (
+                                        len(str_args) == 3
+                                        and str_args[:2] == ["view", "-H"]
+                                        and not str_args[2].startswith("-")
+                                        and Path(str_args[2]).is_file()
+                                        and _is_bgzf_file(Path(str_args[2]))
+                                    ):
+                                        with _PYSAM_LOCK:
+                                            prev = ps.set_verbosity(0)
+                                            try:
+                                                with ps.AlignmentFile(
+                                                    str_args[2], "rb"
+                                                ) as aln:
+                                                    out_text = str(aln.header)
+                                            except (OSError, ValueError):
+                                                out_text = None
+                                            finally:
+                                                ps.set_verbosity(prev)
+                                    elif (
+                                        len(str_args) == 5
+                                        and str_args[:3] == ["view", "-H", "-T"]
+                                        and not str_args[3].startswith("-")
+                                        and not str_args[4].startswith("-")
+                                        and Path(str_args[3]).is_file()
+                                        and Path(str_args[4]).is_file()
+                                        and (
+                                            _is_bgzf_file(Path(str_args[4]))
+                                            or _is_cram_file(Path(str_args[4]))
+                                        )
+                                    ):
+                                        target = Path(str_args[4])
+                                        mode = "rc" if _is_cram_file(target) else "rb"
+                                        open_kw: dict[str, Any] = (
+                                            {"reference_filename": str_args[3]}
+                                            if mode == "rc"
+                                            else {}
+                                        )
+                                        with _PYSAM_LOCK:
+                                            prev = ps.set_verbosity(0)
+                                            try:
+                                                with ps.AlignmentFile(
+                                                    str_args[4], mode, **open_kw
+                                                ) as aln:
+                                                    out_text = str(aln.header)
+                                            except (OSError, ValueError):
+                                                out_text = None
+                                            finally:
+                                                ps.set_verbosity(prev)
+                                    elif (
+                                        len(str_args) == 4
+                                        and str_args[:3] == ["quickcheck", "-v", "-u"]
+                                        and not str_args[3].startswith("-")
+                                        and Path(str_args[3]).is_file()
+                                        and _is_bgzf_file(Path(str_args[3]))
+                                    ):
+                                        with _PYSAM_LOCK:
+                                            prev = ps.set_verbosity(0)
+                                            try:
+                                                out_text = ps.quickcheck(
+                                                    "-v", "-u", str_args[3]
+                                                )
+                                            except (
+                                                OSError,
+                                                ValueError,
+                                                ps.SamtoolsError,
+                                            ):
+                                                out_text = None
+                                            finally:
+                                                ps.set_verbosity(prev)
+                                    elif (
+                                        str_args[0] == "idxstats"
+                                        and (
+                                            (
+                                                len(str_args) == 2
+                                                and not str_args[1].startswith("-")
+                                            )
+                                            or (
+                                                len(str_args) == 4
+                                                and str_args[1] == "-@"
+                                                and _is_positive_ascii_int(str_args[2])
+                                                and not str_args[3].startswith("-")
+                                            )
+                                        )
+                                        and Path(str_args[-1]).is_file()
+                                        and Path(f"{str_args[-1]}.bai").is_file()
+                                        and _is_bgzf_file(Path(str_args[-1]))
+                                    ):
+                                        with _PYSAM_LOCK:
+                                            prev = ps.set_verbosity(0)
+                                            try:
+                                                out_text = ps.idxstats(str_args[-1])
+                                            except (
+                                                OSError,
+                                                ValueError,
+                                                ps.SamtoolsError,
+                                            ):
+                                                out_text = None
+                                            finally:
+                                                ps.set_verbosity(prev)
+                                    elif (
+                                        len(str_args) == 8
+                                        and str_args[:5]
+                                        == ["bedcov", "-j", "-d", "1", "--reference"]
+                                        and all(
+                                            not p.startswith("-") for p in str_args[5:]
+                                        )
+                                        and Path(str_args[5]).is_file()
+                                        and Path(str_args[6]).is_file()
+                                        and Path(str_args[7]).is_file()
+                                        and Path(f"{str_args[7]}.bai").is_file()
+                                        and _is_bgzf_file(Path(str_args[7]))
+                                    ):
+                                        with _PYSAM_LOCK:
+                                            prev = ps.set_verbosity(0)
+                                            try:
+                                                out_text = ps.bedcov(*str_args[1:])
+                                            except (
+                                                OSError,
+                                                ValueError,
+                                                ps.SamtoolsError,
+                                            ):
+                                                out_text = None
+                                            finally:
+                                                ps.set_verbosity(prev)
+                                    elif (
+                                        str_args[0] == "index"
+                                        and (
+                                            (
+                                                len(str_args) == 2
+                                                and not str_args[1].startswith("-")
+                                            )
+                                            or (
+                                                len(str_args) == 4
+                                                and str_args[1] == "-@"
+                                                and _is_positive_ascii_int(str_args[2])
+                                                and not str_args[3].startswith("-")
+                                            )
+                                        )
+                                        and Path(str_args[-1]).is_file()
+                                        and _is_bgzf_file(Path(str_args[-1]))
+                                    ):
+                                        if _index_bam_with_pysam(
+                                            ps, Path(str_args[-1])
+                                        ):
+                                            out_text = ""
+                                elif is_bcftools:
+                                    if (
+                                        len(str_args) == 3
+                                        and str_args[:2] == ["index", "-n"]
+                                        and not str_args[2].startswith("-")
+                                        and Path(str_args[2]).is_file()
+                                        and Path(f"{str_args[2]}.tbi").is_file()
+                                        and not Path(f"{str_args[2]}.csi").is_file()
+                                        and _is_bgzf_file(Path(str_args[2]))
+                                    ):
+                                        with _PYSAM_LOCK:
+                                            prev = ps.set_verbosity(0)
+                                            try:
+                                                with ps.TabixFile(str_args[2]) as tbx:
+                                                    total = sum(
+                                                        sum(1 for _ in tbx.fetch(c))
+                                                        for c in tbx.contigs
+                                                    )
+                                                out_text = f"{total}\n"
+                                            except (OSError, ValueError):
+                                                out_text = None
+                                            finally:
+                                                ps.set_verbosity(prev)
+                                    elif (
+                                        len(str_args) == 6
+                                        and str_args[:5]
+                                        == [
+                                            "query",
+                                            "-i",
+                                            'GT="het"',
+                                            "-f",
+                                            "%CHROM\t%POS[\t%GT\t%PS]\n",
+                                        ]
+                                        and not str_args[5].startswith("-")
+                                        and Path(str_args[5]).is_file()
+                                        and _is_bgzf_file(Path(str_args[5]))
+                                    ):
+                                        out_text = _query_het_ps_with_pysam(
+                                            ps, Path(str_args[5])
+                                        )
+                            if out_text is not None:
+                                is_text = bool(
+                                    kwargs.get("text")
+                                    or kwargs.get("universal_newlines")
+                                    or kwargs.get("encoding")
+                                    or kwargs.get("errors")
+                                )
+                                stdout_stream, stdout_data = _deliver_stream(
+                                    kwargs.get("stdout"),
+                                    out_text,
+                                    text=is_text,
+                                    fallback_stream=sys.stdout,
+                                )
+                                stderr_stream, stderr_data = _deliver_stream(
+                                    kwargs.get("stderr"),
+                                    "",
+                                    text=is_text,
+                                    fallback_stream=sys.stderr,
+                                )
+                                return _CompletedProcess(
+                                    [str(part) for part in command],
+                                    0,
+                                    stdout=stdout_stream,
+                                    stderr=stderr_stream,
+                                    stdout_data=stdout_data,
+                                    stderr_data=stderr_data,
+                                )
+                return prev_spawn(
+                    self, key, command, new_group=new_group, factory=factory, **kwargs
+                )
+
+            monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+            trusted.append(_spawn)
+
+    install_session_probe_cache(
+        monkeypatch, tmp_path_factory, trusted_spawns=tuple(trusted)
+    )
+
 
 def _run(tool: str, *argv: str) -> str:
+    configured = get_tool_path(tool)
+    assert configured is not None
     return subprocess.run(
-        [get_tool_path(tool), *argv],
+        [*_tool_command_parts(configured), *argv],
         capture_output=True,
         text=True,
         encoding="utf-8",
         check=True,
     ).stdout
+
+
+def _ensure_fai(fasta: Path) -> None:
+    if Path(f"{fasta}.fai").is_file():
+        return
+    pysam = _get_pysam()
+    if pysam is not None:
+        with _PYSAM_LOCK:
+            pysam.faidx(str(fasta))
+        return
+    _run("samtools", "faidx", str(fasta))
+
+
+def _index_bam(bam: Path) -> None:
+    pysam = _get_pysam()
+    if pysam is not None and _is_bgzf_file(bam):
+        if _index_bam_with_pysam(pysam, bam):
+            return
+    _run("samtools", "index", str(bam))
 
 
 def _truth_haplotypes() -> dict[int, str]:
@@ -67,23 +595,57 @@ def _write_calls(path: Path, samples: tuple[str, ...] = ("HG002",)) -> Path:
             continue
         genotype = fields[9].replace("|", "/")
         lines.append("\t".join(fields[:9] + [genotype] * len(samples)))
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    path.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
     return path
 
 
 @pytest.fixture(scope="module")
 def aligned(tmp_path_factory) -> tuple[Path, Path]:
     """(BAM, reference): the fixture reads through `wgsextract reads align`."""
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
+    cache_root = shared_basetemp_cache(tmp_path_factory, "phasing-fixtures")
+    entry = cache_root / "aligned-hg002"
+    expected = ("ref.fa", "ref.fa.fai", "reads.bam", "reads.bam.bai")
+    ready = entry / ".ready"
+    if not (ready.is_file() and all((entry / name).is_file() for name in expected)):
+        cache_root.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(entry) + ".lock"):
+            if not (
+                ready.is_file() and all((entry / name).is_file() for name in expected)
+            ):
+                stage = cache_root / f".aligned.{os.getpid()}.{threading.get_ident()}"
+                shutil.rmtree(stage, ignore_errors=True)
+                stage.mkdir(parents=True)
+                try:
+                    ref = stage / "ref.fa"
+                    shutil.copy2(FIXTURE / "ref.fa", ref)
+                    out = stage / "aligned"
+                    run_wgsextract(
+                        "reads", "align", "--r1", str(FIXTURE / "reads.fastq.gz"),
+                        "--ref", str(ref), "--outdir", str(out),
+                        "--sample", "HG002", "--threads", "2",
+                    )  # fmt: skip
+                    (bam,) = out.glob("*.bam")
+                    _ensure_fai(ref)
+                    if not Path(f"{bam}.bai").is_file():
+                        _index_bam(bam)
+                    entry.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(ref, entry / "ref.fa")
+                    shutil.copy2(Path(f"{ref}.fai"), entry / "ref.fa.fai")
+                    shutil.copy2(bam, entry / "reads.bam")
+                    shutil.copy2(Path(f"{bam}.bai"), entry / "reads.bam.bai")
+                    ready_tmp = (
+                        entry / f".ready.{os.getpid()}.{threading.get_ident()}.tmp"
+                    )
+                    ready_tmp.write_bytes(b"ok\n")
+                    ready_tmp.replace(ready)
+                finally:
+                    shutil.rmtree(stage, ignore_errors=True)
     tmp = tmp_path_factory.mktemp("ont_phasing")
-    ref = tmp / "ref.fa"
-    shutil.copy(FIXTURE / "ref.fa", ref)
-    out = tmp / "aligned"
-    run_wgsextract(
-        "reads", "align", "--r1", str(FIXTURE / "reads.fastq.gz"), "--ref", str(ref),
-        "--outdir", str(out), "--sample", "HG002", "--threads", "2",
-    )  # fmt: skip
-    (bam,) = out.glob("*.bam")
-    return bam, ref
+    for name in expected:
+        shutil.copy2(entry / name, tmp / name)
+    return tmp / "reads.bam", tmp / "ref.fa"
 
 
 def _phase(aligned, tmp_path: Path, **params) -> CommandResult:
@@ -98,6 +660,33 @@ def _phase(aligned, tmp_path: Path, **params) -> CommandResult:
 
 
 def _phased(vcf: Path) -> dict[int, tuple[str, str]]:
+    pysam = _get_pysam()
+    if pysam is not None:
+        with _PYSAM_LOCK:
+            prev = pysam.set_verbosity(0)
+            try:
+                with pysam.VariantFile(str(vcf)) as vf:
+                    if len(vf.header.samples) == 1:
+                        out: dict[int, tuple[str, str]] = {}
+                        for rec in vf:
+                            sample = rec.samples[0]
+                            gt = sample.get("GT")
+                            if not gt:
+                                gt_str = "."
+                            else:
+                                sep = "|" if sample.phased else "/"
+                                gt_str = sep.join(
+                                    "." if allele is None else str(allele)
+                                    for allele in gt
+                                )
+                            ps_val = sample.get("PS") if "PS" in sample else None
+                            ps_str = "." if ps_val is None else str(ps_val)
+                            out[int(rec.pos)] = (gt_str, ps_str)
+                        return out
+            except (OSError, ValueError):
+                pass
+            finally:
+                pysam.set_verbosity(prev)
     rows = _run("bcftools", "query", "-f", "%POS[\t%GT\t%PS]\n", str(vcf))
     return {
         int(pos): (gt, ps)
@@ -345,16 +934,9 @@ def test_the_api_phases_the_configured_default_vcf(aligned, tmp_path, monkeypatc
 @needs_htslib
 def test_short_reads_get_a_warning_and_no_longphase(aligned, tmp_path):
     bam, ref = aligned
-    header = _run("samtools", "view", "-H", str(bam)).replace("PL:ONT", "PL:ILLUMINA")
-    (tmp_path / "header.sam").write_text(header, encoding="utf-8")
-    illumina = tmp_path / "illumina.bam"
-    with illumina.open("wb") as out:
-        subprocess.run(
-            [get_tool_path("samtools"), "reheader", str(tmp_path / "header.sam"),
-             str(bam)],
-            stdout=out, check=True,
-        )  # fmt: skip
-    _run("samtools", "index", str(illumina))
+    illumina = _reheadered(
+        bam, tmp_path / "illumina.bam", lambda h: h.replace("PL:ONT", "PL:ILLUMINA")
+    )
 
     if get_tool_path("longphase"):
         with pytest.raises(api.CommandFailed, match="LongPhase phases Nanopore or"):
@@ -409,11 +991,31 @@ def test_a_region_without_calls_is_refused_plainly(aligned, tmp_path):
 
 
 def _reheadered(bam: Path, out: Path, edit) -> Path:
+    pysam = _get_pysam()
+    if pysam is not None and _is_bgzf_file(bam):
+        with _PYSAM_LOCK:
+            prev = pysam.set_verbosity(0)
+            try:
+                with pysam.AlignmentFile(str(bam), "rb") as reader:
+                    new_header = pysam.AlignmentHeader.from_text(
+                        edit(str(reader.header))
+                    )
+                    with pysam.AlignmentFile(
+                        str(out), "wb", header=new_header
+                    ) as writer:
+                        for read in reader.fetch(until_eof=True):
+                            writer.write(read)
+            finally:
+                pysam.set_verbosity(prev)
+        _index_bam(out)
+        return out
     header = out.with_suffix(".header.sam")
-    header.write_text(edit(_run("samtools", "view", "-H", str(bam))), encoding="utf-8")
+    header.write_bytes(edit(_run("samtools", "view", "-H", str(bam))).encode("utf-8"))
+    samtools = get_tool_path("samtools")
+    assert samtools is not None
     with out.open("wb") as stream:
         subprocess.run(
-            [get_tool_path("samtools"), "reheader", str(header), str(bam)],
+            [*_tool_command_parts(samtools), "reheader", str(header), str(bam)],
             stdout=stream, check=True,
         )  # fmt: skip
     _run("samtools", "index", str(out))
@@ -440,26 +1042,108 @@ HLA = "HLA-A*01:01:01:01"
 def two_contigs(aligned, tmp_path_factory) -> tuple[Path, Path]:
     """(BAM, reference): the reads split between chr20 and an hs38DH-style
     HLA contig holding the same sequence, as a two-contig genome."""
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
     bam, ref = aligned
+    cache_root = shared_basetemp_cache(tmp_path_factory, "phasing-fixtures")
+    entry = cache_root / "two-contigs-hg002"
+    expected = ("ref.fa", "ref.fa.fai", "reads.bam", "reads.bam.bai")
+    ready = entry / ".ready"
+    if not (ready.is_file() and all((entry / name).is_file() for name in expected)):
+        cache_root.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(entry) + ".lock"):
+            if not (
+                ready.is_file() and all((entry / name).is_file() for name in expected)
+            ):
+                stage = cache_root / f".two.{os.getpid()}.{threading.get_ident()}"
+                shutil.rmtree(stage, ignore_errors=True)
+                stage.mkdir(parents=True)
+                try:
+                    sequence = "".join(ref.read_text(encoding="utf-8").splitlines()[1:])
+                    ref2 = stage / "ref.fa"
+                    ref2.write_bytes(
+                        f">chr20\n{sequence}\n>{HLA}\n{sequence}\n".encode("ascii")
+                    )
+                    _ensure_fai(ref2)
+                    out = stage / "reads.bam"
+                    pysam = _get_pysam()
+                    if pysam is not None and _is_bgzf_file(bam):
+                        with _PYSAM_LOCK:
+                            prev = pysam.set_verbosity(0)
+                            try:
+                                with pysam.AlignmentFile(str(bam), "rb") as reader:
+                                    hdr_lines = [
+                                        line
+                                        for line in str(reader.header).splitlines()
+                                        if not line.startswith("@PG")
+                                    ]
+                                    new_hdr_lines = []
+                                    for line in hdr_lines:
+                                        new_hdr_lines.append(line)
+                                        if line.startswith("@SQ"):
+                                            new_hdr_lines.append(
+                                                f"@SQ\tSN:{HLA}\tLN:{len(sequence)}"
+                                            )
+                                    header = pysam.AlignmentHeader.from_text(
+                                        "\n".join(new_hdr_lines) + "\n"
+                                    )
+                                    hla_tid = header.get_tid(HLA)
+                                    unsorted = stage / "unsorted.bam"
+                                    with pysam.AlignmentFile(
+                                        str(unsorted), "wb", header=header
+                                    ) as writer:
+                                        for i, read in enumerate(
+                                            reader.fetch(until_eof=True),
+                                            start=len(hdr_lines),
+                                        ):
+                                            seg = pysam.AlignedSegment.fromstring(
+                                                read.to_string(), header
+                                            )
+                                            if i % 2:
+                                                seg.reference_id = hla_tid
+                                                if seg.has_tag("SA"):
+                                                    seg.set_tag("SA", None)
+                                            writer.write(seg)
+                                pysam.sort("-o", str(out), str(unsorted))
+                                unsorted.unlink(missing_ok=True)
+                            finally:
+                                pysam.set_verbosity(prev)
+                        _index_bam(out)
+                    else:
+                        sam = _run(
+                            "samtools", "view", "-h", "--no-PG", str(bam)
+                        ).splitlines()
+                        lines = []
+                        for i, line in enumerate(sam):
+                            if line.startswith("@SQ"):
+                                line += f"\n@SQ\tSN:{HLA}\tLN:{len(sequence)}"
+                            elif not line.startswith("@") and i % 2:
+                                fields = line.split("\t")
+                                fields[2] = HLA
+                                line = "\t".join(
+                                    f for f in fields if not f.startswith("SA:Z:")
+                                )
+                            lines.append(line)
+                        sam_path = stage / "reads.sam"
+                        sam_path.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
+                        _run("samtools", "sort", "-o", str(out), str(sam_path))
+                        _run("samtools", "index", str(out))
+                    entry.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(ref2, entry / "ref.fa")
+                    shutil.copy2(Path(f"{ref2}.fai"), entry / "ref.fa.fai")
+                    shutil.copy2(out, entry / "reads.bam")
+                    shutil.copy2(Path(f"{out}.bai"), entry / "reads.bam.bai")
+                    ready_tmp = (
+                        entry / f".ready.{os.getpid()}.{threading.get_ident()}.tmp"
+                    )
+                    ready_tmp.write_bytes(b"ok\n")
+                    ready_tmp.replace(ready)
+                finally:
+                    shutil.rmtree(stage, ignore_errors=True)
     tmp = tmp_path_factory.mktemp("two_contigs")
-    sequence = "".join(ref.read_text(encoding="utf-8").splitlines()[1:])
-    ref2 = tmp / "ref.fa"
-    ref2.write_text(f">chr20\n{sequence}\n>{HLA}\n{sequence}\n", encoding="utf-8")
-    sam = _run("samtools", "view", "-h", "--no-PG", str(bam)).splitlines()
-    lines = []
-    for i, line in enumerate(sam):
-        if line.startswith("@SQ"):
-            line += f"\n@SQ\tSN:{HLA}\tLN:{len(sequence)}"
-        elif not line.startswith("@") and i % 2:
-            fields = line.split("\t")
-            fields[2] = HLA
-            line = "\t".join(f for f in fields if not f.startswith("SA:Z:"))
-        lines.append(line)
-    (tmp / "reads.sam").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    out = tmp / "reads.bam"
-    _run("samtools", "sort", "-o", str(out), str(tmp / "reads.sam"))
-    _run("samtools", "index", str(out))
-    return out, ref2
+    for name in expected:
+        shutil.copy2(entry / name, tmp / name)
+    return tmp / "reads.bam", tmp / "ref.fa"
 
 
 @needs_tools("whatshap", "minimap2")
