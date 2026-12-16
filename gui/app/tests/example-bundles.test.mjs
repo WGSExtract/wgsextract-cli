@@ -1,17 +1,15 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { execFile } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import test, { describe } from "node:test";
+import test, { before, describe } from "node:test";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { ensureWgsextractd } from "../scripts/wgsextractd-bin.mjs";
 import { loadLocalizedBundleFixture } from "./manifest-fixture.mjs";
 import { findExecutableOnPath } from "./support/path-lookup.mjs";
+import { runTestBundle } from "./support/test-bundle-runner.mjs";
 
-const execFileAsync = promisify(execFile);
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const examples = [
   {
@@ -43,6 +41,16 @@ const examples = [
 let cachedDaemon;
 
 describe("example bundles", { concurrency: true }, () => {
+  const hasRunnableSmokeTest = examples.some((example) =>
+    example.requiredTools.every((tool) => findExecutableOnPath(tool)),
+  );
+
+  before(() => {
+    if (hasRunnableSmokeTest) {
+      cachedDaemon = ensureWgsextractd();
+    }
+  });
+
   test("generic example bundles expose multiple pages", async () => {
     await Promise.all(examples.map(async (example) => {
       const { manifest } = await loadLocalizedBundleFixture("en", repoRoot, exampleRoot(example));
@@ -71,7 +79,7 @@ describe("example bundles", { concurrency: true }, () => {
       `${example.directory} smoke plan runs real CLI actions via wgsextractd test-bundle`,
       { skip: missingTools.length ? `Missing required tools: ${missingTools.join(", ")}` : false },
       async () => {
-        cachedDaemon ??= ensureWgsextractd();
+        const daemonPath = cachedDaemon ?? (cachedDaemon = ensureWgsextractd());
         const bundleRoot = exampleRoot(example);
         const planPath = path.join(bundleRoot, "test-plans", "smoke.json");
         const tempRoot = await mkdtemp(path.join(tmpdir(), `gfc-${example.id}-`));
@@ -80,9 +88,9 @@ describe("example bundles", { concurrency: true }, () => {
         const logPath = path.join(tempRoot, "test.log");
 
         try {
-          let status = 0;
-          try {
-            await execFileAsync(cachedDaemon, [
+          const { status, report } = await runTestBundle({
+            daemonPath,
+            args: [
               "test-bundle",
               "--plan", planPath,
               "--workspace", workspaceRoot,
@@ -90,11 +98,10 @@ describe("example bundles", { concurrency: true }, () => {
               "--log", logPath,
               "--quiet",
               bundleRoot,
-            ], { encoding: "utf8" });
-          } catch (error) {
-            status = typeof error?.code === "number" ? error.code : 1;
-          }
-          const report = JSON.parse(await readFile(reportPath, "utf8"));
+            ],
+            reportPath,
+            logPath,
+          });
           assert.equal(
             status,
             0,

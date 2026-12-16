@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import path from "node:path";
-import test, { describe } from "node:test";
+import test, { before, describe } from "node:test";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { parseJsonWithComments } from "../dist/shared/json-comments.js";
@@ -14,8 +12,8 @@ import { currentSetupPlatform } from "../dist/shared/setup-platforms.js";
 import { ensureWgsextractd } from "../scripts/wgsextractd-bin.mjs";
 import { loadLocalizedBundleFixture as loadLocalizedBundle } from "./manifest-fixture.mjs";
 import { exampleBundleCopy } from "./example-bundle.mjs";
+import { runTestBundle } from "./support/test-bundle-runner.mjs";
 
-const execFileAsync = promisify(execFile);
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const conformanceBundleRoot = path.join(repoRoot, "tests/conformance/basic-bundle");
 const wgsExtractBundleRoot = path.join(repoRoot, "examples/WGSExtract");
@@ -28,12 +26,16 @@ function loadReadOnlyWgsExtractBundle() {
 }
 
 describe("#1680 data source plans", { concurrency: true }, () => {
+  before(() => {
+    cachedDaemon = ensureWgsextractd();
+  });
+
   for (const planPath of [
     path.join(repoRoot, "../scripts/installlab/gui/wgsextract-plan.json"),
     path.join(wgsExtractBundleRoot, "test-plans/fresh-install-default-hg19-test-genome.json"),
   ]) {
     test(`#1680: ${path.basename(planPath)} data sources resolve against the current app`, async (t) => {
-      cachedDaemon ??= ensureWgsextractd();
+      const daemonPath = cachedDaemon ?? (cachedDaemon = ensureWgsextractd());
       const bundleRoot = await exampleBundleCopy(t);
       const dir = path.dirname(bundleRoot);
       const workspaceURL = path.join(dir, "workspace");
@@ -42,18 +44,17 @@ describe("#1680 data source plans", { concurrency: true }, () => {
       const reportPath = path.join(dir, "ds-report.json");
       const logPath = path.join(dir, "ds.log");
       await writeFile(dsPlanPath, JSON.stringify({ ...plan, steps: plan.steps.filter((step) => step.kind === "dataSource") }));
-      let status = 0;
-      try {
-        await execFileAsync(cachedDaemon, [
+      const { status, report } = await runTestBundle({
+        daemonPath,
+        args: [
           "test-bundle", "--dry-run", "--quiet",
           "--plan", dsPlanPath, "--workspace", workspaceURL,
           "--report", reportPath, "--log", logPath,
           bundleRoot,
-        ], { encoding: "utf8" });
-      } catch (error) {
-        status = typeof error?.code === "number" ? error.code : 1;
-      }
-      const report = JSON.parse(await readFile(reportPath, "utf8"));
+        ],
+        reportPath,
+        logPath,
+      });
       const failed = report.steps.find((step) => step.status === "failed");
       assert.equal(status, 0, failed && `${failed.id}: ${failed.error}`);
       assert.equal(report.status, "passed", failed && `${failed.id}: ${failed.error}`);
