@@ -1986,9 +1986,11 @@ func (m *Manager) pumpLocked() {
 }
 
 func (m *Manager) startLocked(mj *managedJob) {
-	ts := JobTimestamp(m.now())
+	now := m.now()
+	ts := JobTimestamp(now)
 	mj.rec.Status = StatusRunning
 	mj.rec.Started = &ts
+	mj.rec.StartedNs = now.UnixNano()
 	aw := newActiveWorker()
 	m.active[mj.rec.ID] = aw
 	m.publishLocked(mj.rec, JobEvent{
@@ -2348,6 +2350,7 @@ func (m *Manager) completeWorker(
 
 	if !started {
 		mj.rec.Started = nil
+		mj.rec.StartedNs = 0
 	}
 
 	_, cancelled := m.cancelling[jobID]
@@ -2469,6 +2472,7 @@ func (m *Manager) finishLocked(mj *managedJob, status Status, jobErr *JobError) 
 	ts := JobTimestamp(now)
 	mj.rec.Status = status
 	mj.rec.Finished = &ts
+	mj.rec.FinishedNs = now.UnixNano()
 	if status == StatusCancelled {
 		c := CancelledExitCode
 		mj.rec.ExitCode = &c
