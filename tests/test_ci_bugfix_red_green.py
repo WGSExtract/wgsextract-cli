@@ -34,7 +34,6 @@ from scripts.ci_bugfix_red_green import (
 from scripts.ci_bugfix_verdict import ReplayRunResult
 from scripts.ci_test_dependencies import ROOT
 from tests.test_ci_required import LINUX_BASH, workflow_shell
-from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.core.file_lock import build_lock
 
 CI_POLICY = True
@@ -378,6 +377,7 @@ def test_2290_run_pytest_parallel_selection_and_fallbacks(
 _FIXTURE_REPO_TEMPLATE: tuple[Path, str] | None = None
 _WARM_PYCACHE_LOCK = threading.Lock()
 _WARM_PYCACHE_RESOLVED: dict[Path, Path | None] = {}
+_ORIGINAL_SUBPROCESS_RUN = subprocess.run
 
 
 def _remove_tree_if_present(path: Path) -> None:
@@ -453,7 +453,7 @@ def _ensure_warm_pycache(cache_dir: Path) -> Path | None:
             else:
                 warm_cmd.append(dummy_files[0])
             try:
-                completed = subprocess.run(
+                completed = _ORIGINAL_SUBPROCESS_RUN(
                     warm_cmd,
                     cwd=work,
                     env=base_env,
@@ -464,7 +464,7 @@ def _ensure_warm_pycache(cache_dir: Path) -> Path | None:
                 )
             except (OSError, subprocess.TimeoutExpired):
                 return None
-            if completed.returncode != 0:
+            if completed.returncode != 0 or not any(staging.rglob("*.pyc")):
                 return None
             _remove_tree_if_present(warm_dir)
             staging.rename(warm_dir)
@@ -555,6 +555,8 @@ def _ensure_shared_fixture_template(cache_dir: Path) -> tuple[Path, str]:
 def _shared_bugfix_cache(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[Path, tuple[Path, ...], Path]:
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
     global _FIXTURE_REPO_TEMPLATE
     cache_dir = shared_basetemp_cache(tmp_path_factory, "bugfix-red-green")
     _FIXTURE_REPO_TEMPLATE = _ensure_shared_fixture_template(cache_dir)

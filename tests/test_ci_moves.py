@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import atexit
-import functools
-import io
 import json
 import multiprocessing
 import os
@@ -14,25 +12,16 @@ import sys
 import tempfile
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
-from contextlib import redirect_stdout
 from pathlib import Path
-from typing import Any
 
 import pytest
 
-from scripts import (
-    ci_changes,
-    ci_moves,
-    ci_scan_cache,
-    ci_select_tests,
-    ci_test_dependencies,
-)
+from scripts import ci_scan_cache, ci_test_dependencies
 from scripts.ci_changes import queue_windows_required, routes
 from scripts.ci_moves import select_moves
 from scripts.ci_select_tests import _SCANNER, ImportGraph, _scan_files, select_tests
 from scripts.ci_test_dependencies import ROOT
-from tests.test_ci_selection import repository
-from tests.vep_pgs_helpers import shared_basetemp_cache
+from tests.test_ci_selection import _run_router_in_process, repository
 from wgsextract_cli.core.file_lock import build_lock
 
 CI_POLICY = True
@@ -58,79 +47,10 @@ def _template_root() -> Path:
     return Path(_TEMPLATE_ROOT.name)
 
 
-def _isolate_ci_caches(mp: pytest.MonkeyPatch) -> None:
-    """Replace process-global CI scanner caches for the duration of ``mp``."""
-
-    def _fresh_cache(fn: Any) -> Any:
-        return functools.lru_cache(maxsize=None)(fn.__wrapped__)
-
-    fresh_marked = _fresh_cache(ci_test_dependencies.marked_test_modules)
-    fresh_inputs = _fresh_cache(ci_test_dependencies.test_inputs)
-    fresh_graph = _fresh_cache(ci_select_tests.import_graph)
-    fresh_ctx = _fresh_cache(ci_select_tests.selection_context)
-    fresh_globs = _fresh_cache(ci_select_tests._glob_inputs)
-
-    mp.setattr(ci_test_dependencies, "marked_test_modules", fresh_marked)
-    mp.setattr(ci_select_tests, "marked_test_modules", fresh_marked)
-    mp.setattr(ci_test_dependencies, "test_inputs", fresh_inputs)
-    mp.setattr(ci_select_tests, "test_inputs", fresh_inputs)
-    mp.setattr(ci_moves, "test_inputs", fresh_inputs)
-    mp.setattr(ci_changes, "test_inputs", fresh_inputs)
-    mp.setattr(ci_select_tests, "import_graph", fresh_graph)
-    mp.setattr(ci_moves, "import_graph", fresh_graph)
-    mp.setattr(ci_select_tests, "selection_context", fresh_ctx)
-    mp.setattr(ci_moves, "selection_context", fresh_ctx)
-    mp.setattr(ci_select_tests, "_glob_inputs", fresh_globs)
-    mp.setattr(ci_changes, "_TEST_INPUT_INDEX", {})
-
-
-def _run_router_in_process(root: Path, base: str, *args: str) -> str:
-    """Run ``scripts.ci_changes.main`` in-process against synthetic ``root``."""
-    argv = [
-        str(root / "scripts" / "ci_changes.py"),
-        "--base",
-        base,
-        "--head",
-        "HEAD",
-        *args,
-    ]
-    stdout_buf = io.StringIO()
-    with pytest.MonkeyPatch.context() as mp:
-        mp.chdir(root)
-        mp.setattr(sys, "argv", argv)
-        _isolate_ci_caches(mp)
-        for name in (
-            "ci_path",
-            "ci_policy_tests",
-            "ci_test_targets",
-            "docs_test_targets",
-            "documentation_targets",
-            "os_selection",
-            "package_smoke_required",
-            "queue_test_targets",
-            "ready_optional_tests",
-            "ready_test_selection",
-            "repository_guard_targets",
-            "routed_suites",
-            "routes",
-            "select_moves",
-            "select_tests",
-            "structural_test_targets",
-        ):
-            orig = getattr(ci_changes, name)
-            mp.setattr(ci_changes, name, functools.partial(orig, repository=root))
-        try:
-            with redirect_stdout(stdout_buf):
-                ci_changes.main()
-        except SystemExit as exc:
-            code = exc.code if isinstance(exc.code, int) else 1
-            if code != 0:
-                raise subprocess.CalledProcessError(code, argv) from None
-    return stdout_buf.getvalue()
-
-
 @pytest.fixture(scope="module", autouse=True)
 def _shared_move_templates(tmp_path_factory: pytest.TempPathFactory) -> None:
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
     global _SHARED_CACHE_DIR, _INIT_TEMPLATE, _DEFAULT_MOVED_TEMPLATE
     _SHARED_CACHE_DIR = shared_basetemp_cache(tmp_path_factory, "ci-moves")
     _INIT_TEMPLATE = None

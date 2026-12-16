@@ -127,17 +127,6 @@ def _yleaf_tables_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.fixture(scope="module")
-def _built_openapi_template(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> tuple[Path, Path]:
-    base = tmp_path_factory.mktemp("contracts_openapi")
-    asset = base / "wgsextract.server.openapi.json"
-    transport = base / "server-transport.ts"
-    build_openapi(asset, gui_types=transport)
-    return asset, transport
-
-
-@pytest.fixture(scope="module")
 def _readonly_daemon(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> Iterator[tuple[Client, Path]]:
@@ -1064,9 +1053,10 @@ def test_929_checked_in_response_and_writer_schemas_do_not_drift(
 
 
 def test_1537_generated_openapi_matches_runtime_and_resolves_refs(
-    _built_openapi_template: tuple[Path, Path],
+    tmp_path: Path,
 ) -> None:
-    asset, _ = _built_openapi_template
+    asset = tmp_path / "wgsextract.server.openapi.json"
+    build_openapi(asset)
     document = json.loads(asset.read_text(encoding="utf-8"))
     assert document == openapi_document()
     components = document["components"]["schemas"]
@@ -1088,10 +1078,10 @@ def test_1537_generated_openapi_matches_runtime_and_resolves_refs(
     check_refs(document)
 
 
-def test_1537_gui_transport_follows_openapi_response_fields(
-    _built_openapi_template: tuple[Path, Path],
-) -> None:
-    asset, transport = _built_openapi_template
+def test_1537_gui_transport_follows_openapi_response_fields(tmp_path: Path) -> None:
+    asset = tmp_path / "wgsextract.server.openapi.json"
+    transport = tmp_path / "server-transport.ts"
+    build_openapi(asset, gui_types=transport)
     baseline = transport.read_text(encoding="utf-8")
     assert "export interface Job {" in baseline
     assert "export interface MicroarrayParams" not in baseline
