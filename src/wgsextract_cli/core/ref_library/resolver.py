@@ -40,6 +40,7 @@ from wgsextract_cli.core.ref_library.assets import (
     find_fasta_by_signature,
     find_reference_fasta,
     find_reference_target_tab,
+    first_installed_ploidy_file,
     header_sequences,
     is_fasta_path,
     library_of_genomes_dir,
@@ -857,10 +858,13 @@ class ReferenceLibrary:
         """Find the confirmed build's ploidy file, or build-agnostic ploidy.txt."""
         build = self.confirmed_build
         names = [f"ploidy_{build}.txt"] if build else []
-        return self._first_existing_file(
-            self._resource_dirs("", *DOWNLOAD_DIRS, "microarray"),
-            [*names, "ploidy.txt"],
+        candidates = (
+            Path(search_dir, name)
+            for search_dir in self._resource_dirs("", *DOWNLOAD_DIRS, "microarray")
+            if read_scope.may_follow(search_dir) and Path(search_dir).is_dir()
+            for name in (*names, "ploidy.txt")
         )
+        return first_installed_ploidy_file(candidates) or None
 
     def _resolve_vep_cache(self, configured_vep_cache: object) -> None:
         if (

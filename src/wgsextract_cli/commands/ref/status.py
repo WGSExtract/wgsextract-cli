@@ -37,6 +37,7 @@ from wgsextract_cli.core.ref_library.assets import (
     find_annotation_resource,
     find_annotation_vcf,
     first_existing_file,
+    first_installed_ploidy_file,
     genome_asset_bytes,
     genome_index_locks,
     is_configured_reference,
@@ -713,14 +714,14 @@ def _index_build_active(lock: Path) -> bool:
 
 def _ploidy_status(reflib: str) -> dict[str, Any]:
     files = {
-        "hg19": first_existing_file(
+        "hg19": first_installed_ploidy_file(
             [
                 str(Path(reflib, "ploidy_hg19.txt")),
                 *(str(Path(d, "ploidy_hg19.txt")) for d in download_dirs(reflib)),
                 str(Path(reflib, "microarray", "ploidy_hg19.txt")),
             ]
         ),
-        "hg38": first_existing_file(
+        "hg38": first_installed_ploidy_file(
             [
                 str(Path(reflib, "ploidy_hg38.txt")),
                 *(str(Path(d, "ploidy_hg38.txt")) for d in download_dirs(reflib)),

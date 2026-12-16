@@ -10,7 +10,7 @@ from glob import escape
 from itertools import islice
 from os import fspath
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from wgsextract_cli.core import execution_context, online_only, read_scope
 from wgsextract_cli.core._header_parsing import (
@@ -31,6 +31,7 @@ from wgsextract_cli.core.paths import (
     PathInput,
     absolute_path,
     expand_path,
+    is_cloud_offline_path,
 )
 from wgsextract_cli.core.ref_library.layout import download_dirs
 from wgsextract_cli.core.ref_library.metadata_io import (
@@ -823,6 +824,51 @@ def input_stem(path: PathInput) -> str:
         if name.lower().endswith(extension):
             return name[: -len(extension)]
     return Path(name).stem
+
+
+def has_ploidy_content(text: str) -> bool:
+    """Whether ``text`` holds at least one non-comment ploidy line."""
+    return any(
+        line.strip() and not line.lstrip().startswith("#") for line in text.splitlines()
+    )
+
+
+def _ploidy_file_state(path: PathInput) -> Literal["local", "placeholder", "missing"]:
+    """Classify a ploidy candidate without hydrating online-only placeholders."""
+    if not read_scope.may_follow(path):
+        return "missing"
+    file = Path(path)
+    try:
+        info = file.stat()
+    except OSError:
+        return "missing"
+    if not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
+        return "missing"
+    if not online_only.may_read(file) or is_cloud_offline_path(file):
+        return "placeholder"
+    try:
+        text = file.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return "missing"
+    return "local" if has_ploidy_content(text) else "missing"
+
+
+def is_installed_ploidy_file(path: PathInput) -> bool:
+    """Whether ``path`` is a readable, non-empty ploidy file within read scope."""
+    return _ploidy_file_state(path) != "missing"
+
+
+def first_installed_ploidy_file(paths: Iterable[PathInput]) -> str:
+    """Return the first validated local ploidy file, or else the first non-empty
+    online-only placeholder without hydrating it."""
+    placeholder = ""
+    for path in paths:
+        state = _ploidy_file_state(path)
+        if state == "local":
+            return fspath(path)
+        if state == "placeholder" and not placeholder:
+            placeholder = fspath(path)
+    return placeholder
 
 
 def first_existing_file(paths: Iterable[PathInput]) -> str:
