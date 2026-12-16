@@ -110,6 +110,65 @@ test("#2180: buildGenomeRows merges installed, catalog, needed and downloading g
   assert.equal(filterGenomeRows(rows, "all", "alex").length, 1);
 });
 
+test("#2733: buildGenomeRows marks ftp:// catalog references as supported while keeping sftp/file/rsync unsupported", () => {
+  const inventory: Inventory = {
+    status: {
+      referenceLibrary: { path: "/fixtures/ref", exists: true },
+      referenceGenomeLibrary: { path: "/fixtures/genomes", available: true },
+      genomes: [],
+      annotations: {},
+      vepCache: { versions: [] },
+    },
+    listing: {
+      genomes: [
+        {
+          code: "THG1243v3",
+          file: "hg01243_v3.fna.gz",
+          url: "ftp://ftp.ccb.jhu.edu/pub/data/Homo_sapiens/PR1/v3.0/Assembly/PR1.fa.gz",
+          build: "t2t",
+          status: "missing",
+          size_bytes: 0,
+          remote_bytes: 894_597_914,
+        },
+        {
+          code: "sftp-ref",
+          file: "sftp.fa.gz",
+          url: "sftp://public.example/sftp.fa.gz",
+          build: "hg38",
+          status: "missing",
+          size_bytes: 0,
+        },
+        {
+          code: "file-ref",
+          file: "local.fa.gz",
+          url: "file:///tmp/local.fa.gz",
+          build: "hg38",
+          status: "missing",
+          size_bytes: 0,
+        },
+        {
+          code: "rsync-ref",
+          file: "rsync.fa.gz",
+          url: "rsync://public.example/rsync.fa.gz",
+          build: "hg38",
+          status: "missing",
+          size_bytes: 0,
+        },
+      ],
+    },
+    removalAllowed: false,
+    downloadsAvailable: true,
+  };
+
+  const rows = buildGenomeRows(inventory, [], [], null);
+  const byCode = new Map(rows.map((row) => [row.code, row]));
+  assert.equal(byCode.get("THG1243v3")?.supportedDownload, true);
+  assert.equal(byCode.get("THG1243v3")?.downloadBytes, 894_597_914);
+  assert.equal(byCode.get("sftp-ref")?.supportedDownload, false);
+  assert.equal(byCode.get("file-ref")?.supportedDownload, false);
+  assert.equal(byCode.get("rsync-ref")?.supportedDownload, false);
+});
+
 test("#2180: buildDataRows builds unified reference data rows with viewer tags and active downloads", () => {
   const inventory: Inventory = {
     status: {

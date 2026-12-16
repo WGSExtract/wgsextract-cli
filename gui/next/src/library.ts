@@ -40,6 +40,7 @@ export interface GenomeFile {
     index_blocker?: string;
     variant_problem?: string;
     variant_check_pending?: boolean;
+    plain_vcf?: boolean;
     fastq_uncompressed?: boolean;
     quick_compress?: boolean;
     quick_sort?: boolean;

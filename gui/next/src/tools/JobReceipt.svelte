@@ -11,7 +11,7 @@
   import ResultFiles from "../jobs/ResultFiles.svelte";
   import JobCoverage from "../coverage/JobCoverage.svelte";
   import RecipeOutcome from "./RecipeOutcome.svelte";
-  import { resultReader, verifiedReceipt } from "./result-readers.ts";
+  import { inspectionFacts, resultReader, verifiedReceipt } from "./result-readers.ts";
   import type { OpenViewer } from "../routes/access/viewer.ts";
 
   let {
@@ -27,11 +27,7 @@
   const scope = new AbortController();
   let timer: ReturnType<typeof setTimeout>;
   const outcome = $derived(resultReader(op));
-  const facts = $derived(
-    Object.entries({ ...job?.result?.metrics, ...job?.result?.details }).filter(
-      ([, value]) => value == null || ["string", "number", "boolean"].includes(typeof value)
-    )
-  );
+  const facts = $derived(inspectionFacts(job?.result?.metrics, job?.result?.details));
 
   async function load() {
     try {

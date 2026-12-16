@@ -11,6 +11,7 @@ const SEX_FIELD_NAMES = new Set(["sex", "proband_sex", "aadr_sex"]);
 const SKIP_OPERATIONS = new Set([
   "sample/set",
   "sample/unset",
+  "sample/detect-sex",
   "mygenomes/set",
   "qc/fake-data",
   "vep/download",

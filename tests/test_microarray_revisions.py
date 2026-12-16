@@ -3,6 +3,7 @@ import io
 import json
 import logging
 import zipfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import psutil
@@ -718,9 +719,102 @@ def test_info_chip_detailed_writes_card_and_html_with_reference_rates(
     assert "Microarray RAW File Summary" in card_text
     assert "50.000%" in card_text
 
-    # --detailed and --list cannot be combined.
-    bad_rc, _, _ = cached_cli(["info", "chip", "--detailed", "--list"])
+    # --detailed with --list still requires --input.
+    bad_rc, _, bad_err = cached_cli(["info", "chip", "--detailed", "--list"])
     assert bad_rc == 2
+    assert "--input required with --detailed" in bad_err
+
+
+def test_info_chip_detailed_combined_with_list(tmp_path, cached_cli):
+    raw = tmp_path / "combined_sample.txt"
+    raw.write_text(
+        "# 23andMe raw data\n"
+        "# build 37\n"
+        "# rsid\tchromosome\tposition\tgenotype\n"
+        "rs1\t1\t1000\tAA\n"
+        "rs2\t1\t2000\tAG\n"
+        "rs3\t1\t3000\t--\n",
+        encoding="utf-8",
+    )
+
+    # 1. Combined --detailed --list with --outdir writes both HTML pages and merges details/metrics.
+    outdir = tmp_path / "out_both"
+    rc, stdout, stderr = cached_cli(
+        [
+            "info",
+            "chip",
+            "--input",
+            str(raw),
+            "--detailed",
+            "--list",
+            "--outdir",
+            str(outdir),
+            "--json",
+        ]
+    )
+    assert rc == 0, stderr
+    payload = json.loads(stdout)
+    details = payload["details"]
+    metrics = payload["metrics"]
+    assert details["totals"]["num_probes"] == 3
+    assert details["totals"]["nocalls"] == 1
+    assert details["detection"]["file"]["markers"] == 3
+    assert isinstance(details["revisions"], list) and len(details["revisions"]) > 0
+    assert metrics["probes"] == 3
+    assert metrics["revisions"] == len(details["revisions"])
+
+    raw_html = outdir / "combined_sample_raw_info.html"
+    list_html = outdir / "known_chips.html"
+    assert raw_html.is_file()
+    assert list_html.is_file()
+    outputs_by_role = {o["role"]: Path(o["path"]) for o in payload["outputs"]}
+    assert outputs_by_role == {
+        "raw_info_html": raw_html,
+        "chip_list_html": list_html,
+    }
+    assert (outdir / "manifests" / "combined_sample_raw_info.manifest.json").is_file()
+
+    # 2. Human text mode emits both detailed summary and known-chip catalogue.
+    rc_txt, stdout_txt, stderr_txt = cached_cli(
+        [
+            "info",
+            "chip",
+            "--input",
+            str(raw),
+            "--detailed",
+            "--list",
+            "--no-html",
+        ]
+    )
+    assert rc_txt == 0, stderr_txt
+    assert "MICROARRAY RAW RESULT FILE SUMMARY" in stdout_txt
+    assert "File: combined_sample.txt" in stdout_txt
+    assert "Known microarray chips (" in stdout_txt
+    assert not (tmp_path / "WGSEv6").exists()
+
+    # 3. Combined --detailed --list with --no-html and --outdir writes no HTML files.
+    no_html_dir = tmp_path / "out_no_html"
+    rc_nh, stdout_nh, stderr_nh = cached_cli(
+        [
+            "info",
+            "chip",
+            "--input",
+            str(raw),
+            "--detailed",
+            "--list",
+            "--no-html",
+            "--outdir",
+            str(no_html_dir),
+            "--json",
+        ]
+    )
+    assert rc_nh == 0, stderr_nh
+    nh_payload = json.loads(stdout_nh)
+    assert nh_payload["outputs"] == []
+    assert nh_payload["details"]["totals"]["num_probes"] == 3
+    assert nh_payload["metrics"]["revisions"] == len(nh_payload["details"]["revisions"])
+    assert not (no_html_dir / "combined_sample_raw_info.html").exists()
+    assert not (no_html_dir / "known_chips.html").exists()
 
 
 def test_info_chip_detailed_fasta_fallback_and_ancestry_format(tmp_path, cached_cli):

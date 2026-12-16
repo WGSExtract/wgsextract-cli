@@ -916,6 +916,11 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_sample_workspace.py",
             "Local sample metadata removal checked.",
         ),
+        "sample detect-sex": tested(
+            "2026-12-16",
+            "test_sample_detect_sex.py",
+            "Fast local sex detection across BAM/CRAM, VCF, microarray raw and dFASTA checked.",
+        ),
     },
     "mygenomes": {
         "mygenomes list": tested(

@@ -68,6 +68,7 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "sample/show": {"input": _FILE},
     "sample/set": {"input": _FILE, "sex": "female"},
     "sample/unset": {"input": _FILE, "sex": True},
+    "sample/detect-sex": {"input": _FILE},
     # With no cache folder, the default one (~/.vep) is checked too.
     "vep/download": {"vep_cache": _DATA},
     "vep/verify": {"vep_cache": _DATA},

@@ -77,6 +77,7 @@ _GUIDED_RUN_PREFIXES = {
     "lineage/y-str": "ancestry",
     "reads/extract": "yfull",
     "consensus/dfasta": "dfasta",
+    "info/chip": "chip",
 }
 
 # Operations that write fixed (non-sample-stemmed) report filenames inside outdir
@@ -88,6 +89,7 @@ ALWAYS_ISOLATED_RUN_PREFIXES: dict[str, str] = {
     "ancestry/admixture": "ancestry",
     "ancestry/relate": "relate",
     "extract/hirisplex-s": "hirisplex",
+    "info/chip": "chip",
     "lineage/y": "ancestry",
     "lineage/mt": "ancestry",
     "lineage/y-str": "ancestry",
@@ -282,6 +284,8 @@ def prepare_submission(
     elif isolated_job_id:
         prefix = ALWAYS_ISOLATED_RUN_PREFIXES.get(op.name)
     else:
+        prefix = None
+    if op.name == "info/chip" and not values.get("detailed"):
         prefix = None
     isolated_outdir = False
     if (

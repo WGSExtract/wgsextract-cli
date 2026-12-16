@@ -77,15 +77,19 @@ from wgsextract_cli.server.preflight_downloads import estimate_downloads
 
 def test_all_github_release_genomes_have_pinned_byte_sizes() -> None:
     """Every GitHub release genome in seed_genomes.csv, FALLBACK_GENOMES and
-    PET_GENOMES carries an exact positive integer byte size."""
+    PET_GENOMES (plus JHU's upstream-only THG1243v3 FTP genome) carries an
+    exact positive integer byte size."""
     catalog = get_available_genomes()
     github_urls = {
         row["url"]
         for row in (*catalog, *FALLBACK_GENOMES, *PET_GENOMES)
         if row.get("source") == "GitHub" and row.get("url")
     }
-    assert github_urls == set(PINNED_GENOME_SIZES)
-    assert len(PINNED_GENOME_SIZES) == 30
+    pinned_ftp_urls = {
+        "ftp://ftp.ccb.jhu.edu/pub/data/Homo_sapiens/PR1/v3.0/Assembly/PR1.fa.gz"
+    }
+    assert github_urls | pinned_ftp_urls == set(PINNED_GENOME_SIZES)
+    assert len(PINNED_GENOME_SIZES) == 31
     for row in (*catalog, *FALLBACK_GENOMES, *PET_GENOMES):
         url = row.get("url") or ""
         if url in PINNED_GENOME_SIZES:
@@ -100,6 +104,7 @@ def test_all_github_release_genomes_have_pinned_byte_sizes() -> None:
         ("hg19", 951_822_138),
         ("T2Tv20", 980_387_317),
         ("T2Tv20u", 981_185_361),
+        ("THG1243v3", 894_597_914),
         ("hs37d5", 892_326_179),
         ("hs38", 791_434_568),
         ("hs38DH", 820_495_369),

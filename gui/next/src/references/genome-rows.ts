@@ -53,7 +53,7 @@ export function buildGenomeRows(
   const estimates = transferSizes(inventory.listing.genomes);
   const unsupported = new Set(
     inventory.listing.genomes
-      .filter((row) => row.url && !/^https?:\/\//i.test(row.url))
+      .filter((row) => row.url && !/^(?:https?|ftp):\/\//i.test(row.url))
       .map((row) => row.code.toUpperCase())
   );
   const activeByCode = activeGenomeDownloads(jobs, inventory.status.referenceLibrary.path);

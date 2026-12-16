@@ -495,6 +495,58 @@ export async function loadPersonPhoto(
   return entry.url;
 }
 
+/** Combine an optional caller `AbortSignal` with a timeout, preserving cancellation without `AbortSignal.any`. */
+export function createLinkedTimeoutSignal(
+  signal: AbortSignal | undefined,
+  timeoutMs: number
+): { readonly signal: AbortSignal; readonly cleanup: () => void } {
+  if (!signal) {
+    return { signal: AbortSignal.timeout(timeoutMs), cleanup: () => {} };
+  }
+  if (typeof AbortSignal.any === "function") {
+    return { signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]), cleanup: () => {} };
+  }
+  const controller = new AbortController();
+  const abortFromParent = () => controller.abort(signal.reason);
+  if (signal.aborted) {
+    abortFromParent();
+    return { signal: controller.signal, cleanup: () => {} };
+  }
+  const timer = setTimeout(() => {
+    controller.abort(new DOMException("The operation timed out.", "TimeoutError"));
+  }, timeoutMs);
+  signal.addEventListener("abort", abortFromParent, { once: true });
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", abortFromParent);
+    },
+  };
+}
+
+export async function fetchPersonPhotoBlob(
+  personId: string,
+  avatar: PersonAvatar,
+  remote: boolean,
+  signal: AbortSignal
+): Promise<Blob> {
+  const response = await desktopFetch(photoEndpoint(personId, avatar, remote), {
+    credentials: "same-origin",
+    signal,
+    cache: "no-cache",
+  });
+  if (!response.ok) {
+    const { code } = await desktopProblem(response);
+    throw new LibraryError(response.status, code);
+  }
+  const blob = await response.blob();
+  if (blob.size === 0) {
+    throw new LibraryError(404, "not_found");
+  }
+  return blob;
+}
+
 export async function uploadPersonPhoto(personId: string, file: File, signal: AbortSignal): Promise<PersonAvatar> {
   if (file.type === "image/svg+xml" || /\.svg$/i.test(file.name)) {
     throw new LibraryError(415, "unsupported_media_type");

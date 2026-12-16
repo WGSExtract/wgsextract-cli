@@ -116,7 +116,7 @@ version = 4
 value = "Female"
 method = "%s/scripts/sex_check.py"
 confidence = "high"
-version = 7
+version = 8
 `, aliceFP, unixHome)
 	if err := os.WriteFile(filepath.Join(aliceDir, library.WorkspaceFileName), []byte(wsTOML), 0o644); err != nil {
 		t.Fatal(err)

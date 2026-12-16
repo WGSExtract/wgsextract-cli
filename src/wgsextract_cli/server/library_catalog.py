@@ -247,7 +247,7 @@ def catalog_repair(
     if (
         status in {"missing", "incomplete"}
         and genomes == Path(reference_genomes_dir(resolve_reference_library()))
-        and any(urlsplit(url).scheme in {"http", "https"} for url in genome.urls)
+        and any(urlsplit(url).scheme in {"http", "https", "ftp"} for url in genome.urls)
     ):
         return reference_download_hint(path, genome.code)
     return None

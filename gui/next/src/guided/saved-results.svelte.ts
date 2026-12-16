@@ -1,3 +1,4 @@
+import { untrack } from "svelte";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { conversions } from "./convert.ts";
 import { hirisplexOp } from "./hirisplex-s.ts";
@@ -14,6 +15,7 @@ const ops = new Set([
   "lineage/mt",
   "reads/extract",
   "consensus/dfasta",
+  "info/chip",
 ]);
 
 export function resultRevision(jobs: readonly SavedResultSummary[]) {
@@ -63,15 +65,35 @@ export function useSavedResults(
   const revision = $derived(`${retry}:${getRevision()}`);
   const paths = $derived(JSON.stringify([...new SvelteSet(getSources())]));
   const storeLoading = $derived(Boolean(store?.loading));
-  const completeJobs = $derived(store?.complete ? store.snapshot : undefined);
+  // Derive a primitive string key from only the succeeded jobs relevant to `operations`
+  // so routine background polls (which allocate a fresh `store.snapshot` array with the
+  // same jobs) do NOT re-trigger `$effect` and blink the rendered results.
+  const candidateJobsKey = $derived.by(() => {
+    if (!store?.complete) return "";
+    const entries: string[] = [];
+    for (const job of store.snapshot) {
+      if (job.status !== "succeeded" || !operations.has(job.op)) continue;
+      const jobPaths = job.inputs?.paths ?? [];
+      entries.push(`${job.id}\0${jobPaths.join("\0")}`);
+    }
+    entries.sort();
+    return `complete:${entries.join("\n")}`;
+  });
   $effect(() => {
     const parsed: unknown = JSON.parse(paths);
     const version = revision;
-    const knownJobs = completeJobs;
+    const candidateSpec = candidateJobsKey;
     if (!isStringArray(parsed) || !parsed.length || !enabled() || storeLoading) return;
     const sources = parsed;
+    const sourceSet = new SvelteSet(sources);
     const controller = new AbortController();
-    queries.clear();
+    // Prune removed sources only (untracked so reading queries.keys() never
+    // makes this $effect re-run when queries.set() stores a completed lookup!).
+    untrack(() => {
+      for (const key of [...queries.keys()]) {
+        if (!sourceSet.has(key)) queries.delete(key);
+      }
+    });
     const update = (source: string, lookup: ResultLookup) => {
       if (!controller.signal.aborted) {
         queries.set(source, { revision: version, lookup });
@@ -85,21 +107,24 @@ export function useSavedResults(
     // fingerprint, and sample-selection checks remain authoritative.
     let candidateSources: Record<string, true> | undefined;
     let uncertainJobPath = false;
-    if (knownJobs) {
+    if (candidateSpec.startsWith("complete:")) {
       candidateSources = Object.create(null) as Record<string, true>;
-      for (const job of knownJobs) {
-        if (job.status !== "succeeded" || !operations.has(job.op)) continue;
-        const pathsForJob = job.inputs?.paths;
-        if (!pathsForJob?.length) continue;
-        for (const p of pathsForJob) {
-          const key = normalizedSourceKey(p);
-          if (key === null) {
-            uncertainJobPath = true;
-            break;
+      const body = candidateSpec.slice("complete:".length);
+      if (body) {
+        for (const line of body.split("\n")) {
+          const parts = line.split("\0");
+          for (let i = 1; i < parts.length; i += 1) {
+            const p = parts[i];
+            if (!p) continue;
+            const key = normalizedSourceKey(p);
+            if (key === null) {
+              uncertainJobPath = true;
+              break;
+            }
+            candidateSources[key] = true;
           }
-          candidateSources[key] = true;
+          if (uncertainJobPath) break;
         }
-        if (uncertainJobPath) break;
       }
       if (uncertainJobPath) candidateSources = undefined;
     }
@@ -140,7 +165,11 @@ export function useSavedResults(
     forSource(source: string): ResultLookup {
       if (!enabled()) return { state: "unavailable" };
       const query = queries.get(source);
-      return query?.revision === revision ? query.lookup : { state: "checking" };
+      if (!query) return { state: "checking" };
+      if (query.revision === revision) return query.lookup;
+      // Keep already-rendered ready results visible while revalidating in the
+      // background; explicit retry after an error returns to "checking" immediately.
+      return query.lookup.state === "ready" ? query.lookup : { state: "checking" };
     },
     retry() {
       retry += 1;

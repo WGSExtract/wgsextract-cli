@@ -98,6 +98,7 @@ type scanCache struct {
 	lastVerdictsStamp  *FileStamp
 	lastJobEpoch       uint64
 	lastHasCoverage    bool
+	lastHasSex         bool
 	invalidationGen    uint64
 	lastBuiltGen       uint64
 	stats              CacheStats

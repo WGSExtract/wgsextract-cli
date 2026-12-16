@@ -719,6 +719,12 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "sex",
     "platform"
   ),
+  "sample/detect-sex": recipe(
+    "next.data.run.sample-detect-sex.action",
+    "next.data.run.sample-detect-sex.output",
+    "next.data.run.sample-detect-sex.lesson",
+    field("raw", "next.data.field.microarray-raw", "next.data.field.microarray-raw-help")
+  ),
   "sign/create": recipe(
     "next.data.run.sign-create.action",
     "next.data.run.sign-create.output",

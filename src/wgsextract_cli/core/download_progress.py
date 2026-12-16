@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import dataclasses
+import ipaddress
 import logging
 import math
 import re
@@ -30,14 +32,100 @@ def retryable_http_status(code: int) -> bool:
 
 
 # Malformed URLs can contain spaces/quotes; do not expose their query tails.
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
+_SCHEME_TAIL_CHARS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+.-"
+)
 _URL_PATTERN = re.compile(
     r"\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\r\n<>]+?"
     r"(?=\b[a-zA-Z][a-zA-Z0-9+.-]*://|[\r\n<>]|$)"
 )
 
 
+def _is_control_char(ch: str) -> bool:
+    code = ord(ch)
+    return code <= 0x1F or code == 0x7F
+
+
+def _find_scheme_spans(text: str) -> list[tuple[int, int]]:
+    """Locate ``scheme://`` prefixes in strict O(N) time without regex backtracking."""
+    spans: list[tuple[int, int]] = []
+    pos = 0
+    prev_end = 0
+    while True:
+        sep = text.find("://", pos)
+        if sep == -1:
+            return spans
+        pos = sep + 3
+        run_start = sep
+        while run_start > prev_end and text[run_start - 1] in _SCHEME_TAIL_CHARS:
+            run_start -= 1
+        for start in range(run_start, sep):
+            ch = text[start]
+            if (
+                ch.isascii()
+                and ch.isalpha()
+                and (
+                    start == 0
+                    or not (text[start - 1].isalnum() or text[start - 1] == "_")
+                )
+            ):
+                spans.append((start, sep + 3))
+                break
+        prev_end = sep + 3
+
+
+def _redact_split_userinfo_urls(text: str) -> str:
+    """Single-pass O(N) scan removing URLs whose userinfo contains control chars."""
+    if not _CONTROL_CHAR_RE.search(text):
+        return text
+    spans = _find_scheme_spans(text)
+    if not spans:
+        return text
+    out: list[str] = []
+    pos = 0
+    n = len(text)
+    for i, (start, end_prefix) in enumerate(spans):
+        if start < pos:
+            continue
+        next_start = spans[i + 1][0] if i + 1 < len(spans) else n
+        idx = end_prefix
+        saw_control = False
+        at_idx = -1
+        while idx < next_start:
+            ch = text[idx]
+            if ch in "/<>":
+                break
+            if ch == "@":
+                if saw_control:
+                    at_idx = idx
+                    break
+            elif _is_control_char(ch):
+                saw_control = True
+            idx += 1
+        if at_idx == -1:
+            continue
+        # Bound the tail by both EOL/delimiters and the already-located next scheme
+        # so every character in ``text`` is inspected at most once.
+        end = at_idx + 1
+        while end < next_start and text[end] not in "\r\n<>":
+            end += 1
+        out.append(text[pos:start])
+        out.append("<redacted-url>")
+        pos = end
+    out.append(text[pos:])
+    return "".join(out)
+
+
+_SAFE_HOSTNAME_RE = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.?$"
+)
+
+
 def redact_url(url: str) -> str:
     """Display a known URL's location without credentials or signed queries."""
+    if _CONTROL_CHAR_RE.search(url):
+        return "<redacted-url>"
     try:
         parsed = urllib.parse.urlsplit(url)
         return urllib.parse.urlunsplit(
@@ -49,11 +137,20 @@ def redact_url(url: str) -> str:
 
 def redact_urls(text: str, *, sources: Iterable[str] = ()) -> str:
     """Keep URL locations in diagnostics without credentials or signed queries."""
-    text = _URL_PATTERN.sub(lambda match: redact_url(match.group()), text)
+    source_list = tuple(sources)
+    for source in source_list:
+        if _CONTROL_CHAR_RE.search(source):
+            for variant in (source, repr(source)[1:-1]):
+                if variant:
+                    text = text.replace(variant, "<redacted-url>")
+    if "://" in text:
+        text = _redact_split_userinfo_urls(text)
+        text = _URL_PATTERN.sub(lambda match: redact_url(match.group()), text)
     # Client errors may echo a relative request path or credentials without a URL.
-    for source in sources:
+    for source in source_list:
+        cleaned_source = _CONTROL_CHAR_RE.sub("", source)
         try:
-            parsed = urllib.parse.urlsplit(source)
+            parsed = urllib.parse.urlsplit(cleaned_source)
             if parsed.scheme not in {"http", "https", "ftp"}:
                 continue
             parts = [parsed.username, parsed.password, parsed.query, parsed.fragment]
@@ -224,12 +321,129 @@ class TransferRateTracker:
 
 
 def require_http_url(url: str, label: str = "download URL") -> None:
-    """Reject URL schemes that should not be opened by network download paths."""
+    """Reject URL schemes that should not be opened by HTTP download paths."""
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in {"http", "https"}:
         raise ValueError(
             f"Unsupported {label} scheme '{parsed.scheme}' for {redact_urls(url)!r}"
         )
+
+
+def require_download_url(url: str, label: str = "download URL") -> None:
+    """Allow only supported network download URL schemes (HTTP, HTTPS, FTP)."""
+    if _CONTROL_CHAR_RE.search(url):
+        raise ValueError(f"Invalid {label}: control characters are not allowed.")
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in {"http", "https", "ftp"}:
+        raise ValueError(
+            f"Unsupported {label} scheme '{parsed.scheme}' for {redact_urls(url)!r}"
+        )
+
+
+@dataclasses.dataclass(frozen=True)
+class FtpTarget:
+    """Validated passive FTP download target and canonical origin."""
+
+    host: str
+    port: int
+    remote_path: str
+    username: str | None
+    password: str | None
+    origin: str
+
+
+def parse_ftp_url(url: str, *, allow_credentials: bool = True) -> FtpTarget:
+    """Validate an FTP URL strictly to prevent command injection and origin drift.
+
+    Shared by both ``downloads.py`` and ``job_rerun_plan.py`` so authority,
+    port, and origin parsing match everywhere.
+    """
+    if _CONTROL_CHAR_RE.search(url):
+        raise ValueError(
+            "Invalid FTP download URL: control characters are not allowed."
+        )
+    if "?" in url or "#" in url:
+        raise ValueError(
+            "Invalid FTP download URL: query and fragment delimiters are not allowed."
+        )
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme != "ftp":
+        raise ValueError(
+            f"Unsupported download URL scheme '{parsed.scheme}' for {redact_urls(url)!r}"
+        )
+
+    raw_netloc = parsed.netloc
+    if "@" in raw_netloc:
+        if not allow_credentials:
+            raise ValueError("Invalid FTP download URL: credentials are not allowed.")
+        userinfo, _, host_port = raw_netloc.rpartition("@")
+        if "@" in userinfo:
+            raise ValueError("Invalid FTP download URL: invalid credentials.")
+    else:
+        host_port = raw_netloc
+
+    raw_user = parsed.username
+    raw_pass = parsed.password
+    if not allow_credentials and (raw_user is not None or raw_pass is not None):
+        raise ValueError("Invalid FTP download URL: credentials are not allowed.")
+    username = urllib.parse.unquote(raw_user) if raw_user is not None else None
+    password = urllib.parse.unquote(raw_pass) if raw_pass is not None else None
+    for piece in (raw_user, raw_pass, username, password):
+        if piece is not None and _CONTROL_CHAR_RE.search(piece):
+            raise ValueError("Invalid FTP download URL: invalid credentials.")
+
+    hostname = (parsed.hostname or "").lower()
+    if not hostname or "%" in hostname:
+        raise ValueError("Invalid FTP download URL: missing or invalid host.")
+    try:
+        addr = ipaddress.ip_address(hostname)
+    except ValueError:
+        if len(hostname) > 253 or not _SAFE_HOSTNAME_RE.fullmatch(hostname):
+            raise ValueError(
+                "Invalid FTP download URL: missing or invalid host."
+            ) from None
+        canonical_host = hostname
+        expected_raw_host = hostname
+        connect_host = hostname
+    else:
+        if getattr(addr, "scope_id", None):
+            raise ValueError(
+                "Invalid FTP download URL: IPv6 scope IDs are not allowed."
+            )
+        canonical_host = (
+            f"[{addr.compressed}]" if addr.version == 6 else addr.compressed
+        )
+        expected_raw_host = f"[{hostname}]" if addr.version == 6 else hostname
+        connect_host = addr.compressed
+
+    try:
+        explicit_port = parsed.port
+    except ValueError as exc:
+        raise ValueError("Invalid FTP download URL: invalid port.") from exc
+    if explicit_port is not None and not 1 <= explicit_port <= 65535:
+        raise ValueError("Invalid FTP download URL: port out of range.")
+    port_suffix = f":{explicit_port}" if explicit_port is not None else ""
+    if host_port.lower() != f"{expected_raw_host}{port_suffix}":
+        raise ValueError("Invalid FTP download URL: malformed authority or port.")
+
+    raw_path = parsed.path
+    remote_path = urllib.parse.unquote(raw_path)
+    if (
+        not remote_path
+        or remote_path == "/"
+        or _CONTROL_CHAR_RE.search(raw_path)
+        or _CONTROL_CHAR_RE.search(remote_path)
+    ):
+        raise ValueError("Invalid FTP download URL: missing or invalid path.")
+
+    return FtpTarget(
+        host=connect_host,
+        port=explicit_port if explicit_port is not None else 21,
+        remote_path=remote_path,
+        username=username,
+        password=password,
+        origin=f"ftp://{canonical_host}{port_suffix}",
+    )
 
 
 class PercentProgressLogger:

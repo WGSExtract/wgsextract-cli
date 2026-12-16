@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from wgsextract_cli.api._params import Params, with_config_defaults
 from wgsextract_cli.api._specs.examples import ExampleGenomeDownloadParams
 from wgsextract_cli.api._specs.ref import RefLibraryParams
+from wgsextract_cli.core.download_progress import parse_ftp_url
 from wgsextract_cli.core.online_only import local_reads_only
 from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
 from wgsextract_cli.core.resource_mirrors import (
@@ -281,6 +282,8 @@ def _mirror_sources(source: str) -> list[str]:
 
 def _origin(source: str) -> str:
     url = urlsplit(source)
+    if url.scheme == "ftp":
+        return parse_ftp_url(source, allow_credentials=False).origin
     if (
         url.scheme not in {"http", "https", "fasp"}
         or not url.netloc
@@ -289,7 +292,7 @@ def _origin(source: str) -> str:
         or url.query
         or url.fragment
     ):
-        raise ValueError("Not a public HTTP resource URL")
+        raise ValueError("Not a public download resource URL")
     return f"{url.scheme}://{url.netloc.lower()}"
 
 
