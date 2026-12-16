@@ -1947,5 +1947,19 @@ test(
       await roRow.getByRole("button", { name: "Rebuild index", exact: true }).getAttribute("data-kind"),
       null
     );
+
+    // 3. Review fix follows refreshed Library readiness dynamically (never hides still-stale files!).
+    await page.locator(".person-notice").getByRole("button", { name: "Review fix", exact: true }).click();
+    const fixDialog = page.getByRole("dialog", { name: "Review fix" });
+    await fixDialog.waitFor();
+    const fixRoRow = fixDialog.locator("li", { hasText: "readonly_stale.vcf.gz" });
+    await fixRoRow.getByText("Index is older than file", { exact: true }).waitFor();
+    await fixRoRow.getByRole("button", { name: "Verify index", exact: true }).click();
+    await fixRoRow
+      .getByText("Index is valid, but its timestamp could not be updated (read-only filesystem or permission denied).") // locator-guard: dynamic — fixture backend metric reason
+      .waitFor();
+    // Stale diagnostic and Rebuild index… remain visible because refreshed Library still reports stale.
+    await fixRoRow.getByText("Index is older than file", { exact: true }).waitFor();
+    await fixRoRow.getByRole("button", { name: "Rebuild index…", exact: true }).waitFor();
   }
 );

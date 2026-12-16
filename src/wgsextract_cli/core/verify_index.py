@@ -1,11 +1,14 @@
 """Fast verification for BAM/CRAM and VCF/gVCF/BCF companion indexes.
 
-Validates regular-file identity (pinned FDs with O_NOFOLLOW), file integrity,
-full binary index structure (including BAI/TBI linear offsets and CRAM container
-coverage), independent sequential sampling from the main data file, and bounded
-random-access seeks across up to three contigs (first, middle, last). When valid
-and older than the main file, optionally advances the pinned index FD's
-modification time without rebuilding it.
+Validates regular-file identity (pinned FDs with O_NOFOLLOW and st_ctime_ns
+generation tracking), file integrity, full binary index structure (bin IDs,
+ordered non-empty chunks, full 64-bit virtual offsets against BGZF ISIZE,
+linear offsets, and CRAM container/slice landmarks), independent sequential
+sampling from the main data file (distinguishing mapped vs placed-unmapped vs
+unplaced reads), explicit pinned-index probes, and bounded random-access seeks
+across up to three contigs (first, middle, last). When valid and older than the
+main file, optionally advances the pinned index FD's modification time without
+rebuilding it.
 """
 
 from __future__ import annotations
@@ -30,7 +33,10 @@ from pathlib import Path
 from typing import Literal
 
 from wgsextract_cli.core import execution_context
-from wgsextract_cli.core.alignment._index_sidecars import alignment_format
+from wgsextract_cli.core.alignment._index_sidecars import (
+    alignment_format,
+    alignment_sidecars,
+)
 from wgsextract_cli.core.artifact_facts import header_lengths
 from wgsextract_cli.core.artifact_records import index_paths
 from wgsextract_cli.core.bgzf import is_bgzf
@@ -40,12 +46,15 @@ from wgsextract_cli.core.process_registry import (
     terminate_trees,
 )
 from wgsextract_cli.core.utils import popen
+from wgsextract_cli.core.variant_index_paths import variant_index_candidates
 from wgsextract_cli.core.variant_integrity import variant_end_problem
 
 _MAX_INDEX_INSPECT_BYTES = 64 << 20
 _MAX_CRAI_DECOMPRESSED_BYTES = 64 << 20
 _MAX_CRAI_ROWS = 2_000_000
 _MAX_CRAM_CONTAINERS = 50_000
+_MAX_CRAM_HEADER_BYTES = 256 << 10
+_MAX_CRAM_LANDMARKS = 65_536
 _MAX_BGZF_OFFSET_CHECKS = 4096
 _PROBE_RECORD_LIMIT = 10
 _INDEPENDENT_SAMPLE_LIMIT = 10
@@ -81,6 +90,7 @@ class _FileIdentity:
     ino: int
     size: int
     mtime_ns: int
+    ctime_ns: int
     atime_ns: int
 
     @classmethod
@@ -90,6 +100,7 @@ class _FileIdentity:
             ino=st.st_ino,
             size=st.st_size,
             mtime_ns=st.st_mtime_ns,
+            ctime_ns=st.st_ctime_ns,
             atime_ns=st.st_atime_ns,
         )
 
@@ -99,6 +110,7 @@ class _FileIdentity:
             and self.ino == other.ino
             and self.size == other.size
             and self.mtime_ns == other.mtime_ns
+            and self.ctime_ns == other.ctime_ns
         )
 
 
@@ -134,6 +146,32 @@ def _format_sam_region(
     if start is not None and end is not None:
         return f"{escaped}:{start}-{end}"
     return escaped
+
+
+def _existing_sidecars(
+    path: Path, kind: Literal["bam", "cram", "vcf", "bcf"]
+) -> list[Path]:
+    """Return all existing companion sidecar paths on disk (including symlinks)."""
+    if kind in ("bam", "cram"):
+        candidates = alignment_sidecars(path, fmt=kind)
+    else:
+        candidates = variant_index_candidates(path)
+    present: list[Path] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        key = os.path.normcase(os.fspath(candidate))
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            candidate.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            present.append(candidate)
+            continue
+        present.append(candidate)
+    return present
 
 
 def _open_regular_nofollow(
@@ -259,6 +297,55 @@ def _pread_all(fd: int, offset: int, size: int) -> bytes:
     return os.read(fd, size)
 
 
+def _read_bgzf_isize(main_fd: int, offset: int, main_size: int) -> int | None:
+    """Validate BGZF block header at ``offset`` and return its uncompressed ISIZE."""
+    if offset < 0 or offset + 28 > main_size:
+        return None
+    try:
+        hdr = _pread_all(main_fd, offset, min(64, main_size - offset))
+    except OSError:
+        return None
+    if len(hdr) < 18 or hdr[:4] != b"\x1f\x8b\x08\x04":
+        return None
+    xlen = struct.unpack_from("<H", hdr, 10)[0]
+    if 12 + xlen + 8 > main_size - offset:
+        return None
+    if 12 + xlen > len(hdr):
+        try:
+            hdr = _pread_all(main_fd, offset, 12 + xlen)
+        except OSError:
+            return None
+        if len(hdr) < 12 + xlen:
+            return None
+    pos = 12
+    bsize: int | None = None
+    while pos + 4 <= 12 + xlen:
+        si1 = hdr[pos]
+        si2 = hdr[pos + 1]
+        slen = struct.unpack_from("<H", hdr, pos + 2)[0]
+        if pos + 4 + slen > 12 + xlen:
+            return None
+        if si1 == 66 and si2 == 67 and slen == 2:  # 'B', 'C'
+            bsize = struct.unpack_from("<H", hdr, pos + 4)[0]
+            break
+        pos += 4 + slen
+    if bsize is None:
+        return None
+    block_len = bsize + 1
+    if block_len < 12 + xlen + 8 or offset + block_len > main_size:
+        return None
+    try:
+        tail = _pread_all(main_fd, offset + block_len - 4, 4)
+    except OSError:
+        return None
+    if len(tail) != 4:
+        return None
+    isize = struct.unpack("<I", tail)[0]
+    if isize > 65536:
+        return None
+    return int(isize)
+
+
 def _read_bounded_fd(
     fd: int, max_bytes: int, *, compressed: bool
 ) -> tuple[bytes | None, bool, str | None]:
@@ -338,12 +425,14 @@ def _inspect_binary_index(
     header: str,
     *,
     max_bytes: int = _MAX_INDEX_INSPECT_BYTES,
+    max_bgzf_offsets: int = _MAX_BGZF_OFFSET_CHECKS,
 ) -> tuple[
     Literal["valid", "invalid", "inconclusive"],
     _BinaryIndexSummary | None,
     str | None,
 ]:
-    """Validate BAI/TBI/CSI binary structure, linear offsets, and BGZF block targets."""
+    """Validate BAI/TBI/CSI binary structure, bin IDs, ordered chunks, linear
+    offsets, and every referenced 64-bit virtual offset against BGZF ISIZE."""
     prefix = _pread_all(index_fd, 0, 4)
     if len(prefix) < 4:
         return "invalid", None, "Index file is truncated or empty."
@@ -368,8 +457,14 @@ def _inspect_binary_index(
     reader.at = 4
     names: tuple[str, ...] | None = None
     non_empty_indices: set[int] = set()
-    all_offsets: set[int] = set()
-    required_offsets: set[int] = set()
+    # Virtual offsets classified by validation rule:
+    # - start_voffs: chunk_beg (strictly inside block: uo < isize)
+    # - end_voffs: chunk_end (allow EOF sentinel (main_size, 0) or uo <= isize)
+    # - linear_voffs: BAI/TBI linear index & CSI loffset (bo < main_size, uo < isize or (uo == 0 and isize == 0))
+    start_voffs: list[int] = []
+    end_voffs: list[int] = []
+    linear_voffs: list[int] = []
+    all_bgzf_offsets: set[int] = set()
 
     try:
         if magic == b"BAI\x01":
@@ -377,6 +472,7 @@ def _inspect_binary_index(
                 return "invalid", None, "BAI index cannot be used for variant files."
             count = reader.count(8)
             csi = False
+            bin_limit = 37449
             pseudo = 37450
         elif magic == b"TBI\x01":
             if kind != "vcf":
@@ -392,6 +488,7 @@ def _inspect_binary_index(
                     "TBI contig name count does not match reference count.",
                 )
             csi = False
+            bin_limit = 37449
             pseudo = 37450
         else:
             _shift, depth = reader.take("<2i")
@@ -405,42 +502,107 @@ def _inspect_binary_index(
                 names = tuple(n.decode("utf-8") for n in raw_names.split(b"\0") if n)
             count = reader.count(4)
             csi = True
-            pseudo = ((1 << (3 * depth + 3)) - 1) // 7 + 1
+            bin_limit = ((1 << (3 * depth + 3)) - 1) // 7
+            pseudo = bin_limit + 1
 
         for ref_idx in range(count):
-            contig_offsets: list[int] = []
             n_bin = reader.count(16 if csi else 8)
             for _ in range(n_bin):
                 (bin_id,) = reader.take("<I")
+                if bin_id >= bin_limit and bin_id != pseudo:
+                    return (
+                        "invalid",
+                        None,
+                        f"Index contains out-of-range bin ID {bin_id}.",
+                    )
+                loffset = 0
                 if csi:
                     (loffset,) = reader.take("<Q")
-                    if bin_id != pseudo and loffset > 0:
-                        contig_offsets.append(loffset >> 16)
                 n_chunk = reader.count(16)
                 chunks = reader.take(f"<{2 * n_chunk}Q")
-                if bin_id != pseudo and n_chunk > 0:
+                if bin_id == pseudo:
+                    if n_chunk >= 1:
+                        ref_beg, ref_end = chunks[0], chunks[1]
+                        if ref_beg != 0 or ref_end != 0:
+                            if ref_beg > ref_end:
+                                return (
+                                    "invalid",
+                                    None,
+                                    "Index metadata chunk has reversed offsets.",
+                                )
+                            if ref_beg > 0:
+                                beg_bo = ref_beg >> 16
+                                if beg_bo > main_size:
+                                    return (
+                                        "invalid",
+                                        None,
+                                        "Index metadata offset points past end of file.",
+                                    )
+                                if beg_bo < main_size:
+                                    all_bgzf_offsets.add(beg_bo)
+                                start_voffs.append(ref_beg)
+                            if ref_end > 0:
+                                end_bo = ref_end >> 16
+                                if end_bo > main_size:
+                                    return (
+                                        "invalid",
+                                        None,
+                                        "Index metadata offset points past end of file.",
+                                    )
+                                if end_bo < main_size:
+                                    all_bgzf_offsets.add(end_bo)
+                                end_voffs.append(ref_end)
+                    continue
+
+                if csi and loffset > 0:
+                    l_bo = loffset >> 16
+                    if l_bo >= main_size:
+                        return (
+                            "invalid",
+                            None,
+                            "CSI bin loffset points past end of file.",
+                        )
+                    all_bgzf_offsets.add(l_bo)
+                    linear_voffs.append(loffset)
+
+                if n_chunk > 0:
                     non_empty_indices.add(ref_idx)
-                    for virtual in chunks:
-                        contig_offsets.append(virtual >> 16)
+                    for i in range(0, 2 * n_chunk, 2):
+                        c_beg, c_end = chunks[i], chunks[i + 1]
+                        if c_beg >= c_end:
+                            return (
+                                "invalid",
+                                None,
+                                "Index contains an empty or reversed chunk range.",
+                            )
+                        beg_bo = c_beg >> 16
+                        end_bo = c_end >> 16
+                        if beg_bo >= main_size or end_bo > main_size:
+                            return (
+                                "invalid",
+                                None,
+                                "Index contains BGZF offsets past the end of the file.",
+                            )
+                        all_bgzf_offsets.add(beg_bo)
+                        if end_bo < main_size:
+                            all_bgzf_offsets.add(end_bo)
+                        start_voffs.append(c_beg)
+                        end_voffs.append(c_end)
             if not csi:
                 n_intv = reader.count(8)
                 if n_intv > 0:
                     linear = reader.take(f"<{n_intv}Q")
                     for virtual in linear:
                         if virtual > 0:
-                            contig_offsets.append(virtual >> 16)
-            if contig_offsets:
-                min_off = min(contig_offsets)
-                max_off = max(contig_offsets)
-                if max_off > main_size:
-                    return (
-                        "invalid",
-                        None,
-                        "Index contains BGZF offsets past the end of the file.",
-                    )
-                required_offsets.add(min_off)
-                required_offsets.add(max_off)
-                all_offsets.update(contig_offsets)
+                            l_bo = virtual >> 16
+                            if l_bo >= main_size:
+                                return (
+                                    "invalid",
+                                    None,
+                                    "Linear index offset points past end of file.",
+                                )
+                            all_bgzf_offsets.add(l_bo)
+                            linear_voffs.append(virtual)
 
         remaining = len(data) - reader.at
         if remaining not in (0, 8):
@@ -463,26 +625,71 @@ def _inspect_binary_index(
             "Index lists contigs not declared in the file header.",
         )
 
-    # Check every contig's first & last offset plus a broad spread across all offsets.
-    sorted_offsets = sorted(off for off in all_offsets if off < main_size)
-    check_set = {off for off in required_offsets if off < main_size}
-    if len(sorted_offsets) <= _MAX_BGZF_OFFSET_CHECKS:
-        check_set.update(sorted_offsets)
-    elif sorted_offsets:
-        step = max(1, len(sorted_offsets) // _MAX_BGZF_OFFSET_CHECKS)
-        check_set.update(sorted_offsets[::step])
-        check_set.add(sorted_offsets[-1])
+    # Never silently sample when distinct BGZF offsets exceed the bounded budget!
+    if len(all_bgzf_offsets) > max_bgzf_offsets:
+        return (
+            "inconclusive",
+            None,
+            "Index references more BGZF blocks than the bounded verification budget; "
+            "rebuild the index instead.",
+        )
 
-    for offset in sorted(check_set):
-        try:
-            block_hdr = _pread_all(main_fd, offset, 4)
-        except OSError as exc:
-            return "invalid", None, f"Could not inspect BGZF block at {offset}: {exc}"
-        if block_hdr != b"\x1f\x8b\x08\x04":
+    # Validate EVERY referenced BGZF block header and cache its uncompressed ISIZE.
+    isize_by_offset: dict[int, int] = {}
+    for offset in sorted(all_bgzf_offsets):
+        isize = _read_bgzf_isize(main_fd, offset, main_size)
+        if isize is None:
             return (
                 "invalid",
                 None,
                 "Index offset does not point to a valid BGZF block in the file.",
+            )
+        isize_by_offset[offset] = isize
+
+    # Validate low 16-bit uncompressed offsets against each BGZF block's actual ISIZE.
+    for voff in start_voffs:
+        bo = voff >> 16
+        uo = voff & 0xFFFF
+        if bo >= main_size:
+            return (
+                "invalid",
+                None,
+                "Index start virtual offset points past end of file.",
+            )
+        isize = isize_by_offset[bo]
+        if isize == 0 or uo >= isize:
+            return (
+                "invalid",
+                None,
+                "Index start virtual offset exceeds its BGZF block uncompressed length.",
+            )
+    for voff in end_voffs:
+        bo = voff >> 16
+        uo = voff & 0xFFFF
+        if bo == main_size:
+            if uo != 0:
+                return (
+                    "invalid",
+                    None,
+                    "Index end virtual offset has non-zero intra-block offset at EOF.",
+                )
+            continue
+        isize = isize_by_offset[bo]
+        if uo > isize:
+            return (
+                "invalid",
+                None,
+                "Index end virtual offset exceeds its BGZF block uncompressed length.",
+            )
+    for voff in linear_voffs:
+        bo = voff >> 16
+        uo = voff & 0xFFFF
+        isize = isize_by_offset[bo]
+        if not (uo < isize or (uo == 0 and isize == 0)):
+            return (
+                "invalid",
+                None,
+                "Index linear virtual offset exceeds its BGZF block uncompressed length.",
             )
 
     return (
@@ -528,7 +735,7 @@ def _run_bounded_command(
             proc.wait(timeout=5)
         raise
     finally:
-        if proc.poll() is None:
+        if timed_out or proc.poll() is None:
             terminate_trees([proc])
             with contextlib.suppress(subprocess.TimeoutExpired):
                 proc.wait(timeout=5)
@@ -543,17 +750,20 @@ def _probe_records(
     contig_col: int,
     pos_col: int,
     expected_contig: str | None,
+    flag_col: int | None = None,
     max_records: int = _PROBE_RECORD_LIMIT,
     require_record: bool = True,
     strip_comments: bool = False,
     timeout_sec: float = _DEFAULT_PROBE_TIMEOUT_SEC,
-) -> tuple[bool, str | None, list[tuple[str, int]], bool]:
-    """Stream up to ``max_records`` records with a real deadline and full cleanup.
+) -> tuple[bool, str | None, list[tuple[str, int, int]], bool]:
+    """Stream up to ``max_records`` records with a real deadline and full
+    descendant-tree cleanup on every exit path.
 
-    Returns ``(ok, error_message, records, timed_out)``.
+    Returns ``(ok, error_message, records[(contig, pos, flag)], timed_out)``.
     """
-    records: list[tuple[str, int]] = []
+    records: list[tuple[str, int, int]] = []
     truncated_early = False
+    early_rejected = False
     timed_out = False
     returncode = -1
     line_queue: queue.Queue[str | None] = queue.Queue(maxsize=max_records + 8)
@@ -584,6 +794,7 @@ def _probe_records(
         )
         reader_thread.start()
         deadline = time.monotonic() + timeout_sec
+        min_cols = max(contig_col, pos_col, flag_col or 0)
         try:
             while True:
                 remaining = deadline - time.monotonic()
@@ -604,7 +815,8 @@ def _probe_records(
                 if strip_comments and line.startswith("#"):
                     continue
                 fields = line.rstrip("\r\n").split("\t")
-                if len(fields) <= max(contig_col, pos_col):
+                if len(fields) <= min_cols:
+                    early_rejected = True
                     return (
                         False,
                         "Unexpected malformed record during index probe.",
@@ -613,6 +825,7 @@ def _probe_records(
                     )
                 rec_contig = fields[contig_col]
                 if expected_contig is not None and rec_contig != expected_contig:
+                    early_rejected = True
                     return (
                         False,
                         f"Index seek for {expected_contig} returned a record on {rec_contig}.",
@@ -621,22 +834,24 @@ def _probe_records(
                     )
                 try:
                     rec_pos = int(fields[pos_col])
+                    rec_flag = int(fields[flag_col]) if flag_col is not None else 0
                 except ValueError:
+                    early_rejected = True
                     return (
                         False,
-                        "Unexpected non-numeric coordinate during index probe.",
+                        "Unexpected non-numeric coordinate or flag during index probe.",
                         records,
                         False,
                     )
-                records.append((rec_contig, rec_pos))
+                records.append((rec_contig, rec_pos, rec_flag))
                 if len(records) >= max_records:
                     truncated_early = True
                     break
 
             stop_reader.set()
             if timed_out or truncated_early:
-                if proc.poll() is None:
-                    terminate_trees([proc])
+                # Always terminate the owned process group even if launcher already exited.
+                terminate_trees([proc])
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     returncode = proc.wait(timeout=5)
             else:
@@ -656,7 +871,16 @@ def _probe_records(
             raise
         finally:
             stop_reader.set()
-            if proc.poll() is None:
+            # Unconditionally terminate the owned tree when timed out, truncated,
+            # early-rejected, launcher still alive, or reader still blocked on a
+            # descendant holding stdout open — BEFORE closing pipes or joining.
+            if (
+                timed_out
+                or truncated_early
+                or early_rejected
+                or proc.poll() is None
+                or reader_thread.is_alive()
+            ):
                 terminate_trees([proc])
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     proc.wait(timeout=5)
@@ -701,8 +925,9 @@ def _refresh_index_mtime(
     *,
     touch: bool,
 ) -> tuple[bool, bool, str | None]:
-    """Advance ``index_fd`` mtime past ``main_fd`` when stale, unchanged, and permitted.
+    """Advance ``index_fd`` mtime past ``main_fd`` using held-FD utime only.
 
+    Never falls back to pathname-based ``os.utime(path, ...)``.
     Returns ``(refreshed, changed_during_verify, note)``.
     """
     if not _identities_unchanged(
@@ -716,33 +941,24 @@ def _refresh_index_mtime(
     if index_id.mtime_ns >= main_id.mtime_ns or not touch:
         return False, False, None
 
+    if os.utime not in os.supports_fd:
+        return (
+            False,
+            False,
+            "Index is valid, but safe file-descriptor timestamp updates are not "
+            "supported on this platform.",
+        )
+
     now_ns = time.time_ns()
     target_ns = (
         now_ns if now_ns >= main_id.mtime_ns else main_id.mtime_ns + 1_000_000_000
     )
-    use_fd = os.utime in os.supports_fd
-
-    def _apply_utime(ns_target: int) -> None:
-        if use_fd:
-            os.utime(index_fd, ns=(index_id.atime_ns, ns_target))
-        else:
-            if not _identities_unchanged(
-                main_path, main_fd, main_id, index_path, index_fd, index_id
-            ):
-                raise RuntimeError("changed")
-            os.utime(index_path, ns=(index_id.atime_ns, ns_target))
 
     try:
-        _apply_utime(target_ns)
+        os.utime(index_fd, ns=(index_id.atime_ns, target_ns))
         if os.fstat(index_fd).st_mtime_ns < main_id.mtime_ns:
-            _apply_utime(main_id.mtime_ns + 1_000_000_000)
+            os.utime(index_fd, ns=(index_id.atime_ns, main_id.mtime_ns + 1_000_000_000))
         final_mtime_ns = os.fstat(index_fd).st_mtime_ns
-    except RuntimeError:
-        return (
-            False,
-            True,
-            "The file or index changed during verification; timestamp was not updated.",
-        )
     except PermissionError:
         return (
             False,
@@ -819,34 +1035,63 @@ def _read_ltf8(buf: bytes, pos: int) -> tuple[int, int]:
     return val, pos + n + 1
 
 
+@dataclass(frozen=True)
+class _CramContainer:
+    offset: int
+    ref_id: int
+    start: int
+    span: int
+    num_records: int
+    length: int
+    landmarks: tuple[int, ...]
+
+    def physical_slices(self) -> tuple[tuple[int, int], ...]:
+        slices: list[tuple[int, int]] = []
+        for idx, lm in enumerate(self.landmarks):
+            end = (
+                self.landmarks[idx + 1]
+                if idx + 1 < len(self.landmarks)
+                else self.length
+            )
+            slices.append((lm, end - lm))
+        return tuple(slices)
+
+
 def _walk_cram_containers(
-    main_fd: int, cram_size: int
+    main_fd: int,
+    cram_size: int,
+    *,
+    max_containers: int = _MAX_CRAM_CONTAINERS,
+    max_header_bytes: int = _MAX_CRAM_HEADER_BYTES,
+    max_landmarks: int = _MAX_CRAM_LANDMARKS,
 ) -> tuple[
     Literal["ok", "invalid", "inconclusive"],
-    dict[int, tuple[int, int, int, int]] | None,
+    dict[int, _CramContainer] | None,
     str | None,
 ]:
-    """Walk CRAM container headers on ``main_fd`` without decoding read payloads.
+    """Walk CRAM container headers on ``main_fd`` under bounded header budgets.
 
-    Returns mapping ``container_offset -> (ref_id, start, span, num_records)``
-    for all data containers (``num_records > 0``).
+    Returns mapping ``container_offset -> _CramContainer`` for all data
+    containers (``num_records > 0``).
     """
     file_def = _pread_all(main_fd, 0, 26)
     if len(file_def) < 26 or file_def[:4] != b"CRAM":
         return "invalid", None, "File does not have a valid CRAM header."
     major = file_def[4]
     offset = 26
-    containers: dict[int, tuple[int, int, int, int]] = {}
+    containers: dict[int, _CramContainer] = {}
     seen = 0
     while offset < cram_size:
         seen += 1
-        if seen > _MAX_CRAM_CONTAINERS:
+        if seen > max_containers:
             return (
                 "inconclusive",
                 None,
                 "CRAM file exceeds the bounded container inspection limit; rebuild the index instead.",
             )
-        hdr = _pread_all(main_fd, offset, 4096)
+        remaining = cram_size - offset
+        initial_size = min(4096, max_header_bytes, remaining)
+        hdr = _pread_all(main_fd, offset, initial_size)
         if len(hdr) < 10:
             return "invalid", None, "Truncated CRAM container header."
         try:
@@ -864,19 +1109,68 @@ def _walk_cram_containers(
             num_landmarks, pos = _read_itf8(hdr, pos)
             if num_landmarks < 0:
                 return "invalid", None, "CRAM container has negative landmark count."
-            # Re-read a larger header buffer if a container has many landmarks.
-            if pos + num_landmarks * 5 + 8 > len(hdr):
-                hdr = _pread_all(main_fd, offset, pos + num_landmarks * 5 + 64)
+            # Every landmark takes at least 1 byte; more landmarks than remaining bytes is corrupt.
+            if num_landmarks > remaining - pos:
+                return (
+                    "invalid",
+                    None,
+                    "CRAM container landmark count exceeds remaining file size.",
+                )
+            if num_landmarks > max_landmarks:
+                return (
+                    "inconclusive",
+                    None,
+                    "CRAM container landmark count exceeds the bounded verification budget; "
+                    "rebuild the index instead.",
+                )
+            needed = pos + num_landmarks * 5 + (4 if major >= 3 else 0)
+            if needed > len(hdr):
+                if needed > max_header_bytes:
+                    return (
+                        "inconclusive",
+                        None,
+                        "CRAM container header exceeds the bounded verification size limit; "
+                        "rebuild the index instead.",
+                    )
+                hdr = _pread_all(main_fd, offset, min(needed + 64, remaining))
+            landmarks: list[int] = []
             for _ in range(num_landmarks):
-                _, pos = _read_itf8(hdr, pos)
+                lm, pos = _read_itf8(hdr, pos)
+                landmarks.append(lm)
             if major >= 3:
+                if pos + 4 > len(hdr):
+                    return "invalid", None, "Truncated CRAM container header CRC."
                 pos += 4  # container header CRC32
         except (IndexError, struct.error):
             return "invalid", None, "Corrupt CRAM container header."
         if length < 0 or offset + pos + length > cram_size:
             return "invalid", None, "CRAM container extends past end of file."
         if num_records > 0:
-            containers[offset] = (ref_id, start, span, num_records)
+            if not landmarks:
+                return (
+                    "inconclusive",
+                    None,
+                    "CRAM data container lacks slice landmarks required to verify index coverage; "
+                    "rebuild the index instead.",
+                )
+            prev_lm = -1
+            for lm in landmarks:
+                if lm < 0 or lm >= length or lm <= prev_lm:
+                    return (
+                        "invalid",
+                        None,
+                        "CRAM container contains invalid or out-of-order slice landmarks.",
+                    )
+                prev_lm = lm
+            containers[offset] = _CramContainer(
+                offset=offset,
+                ref_id=ref_id,
+                start=start,
+                span=span,
+                num_records=num_records,
+                length=length,
+                landmarks=tuple(landmarks),
+            )
         next_offset = offset + pos + length
         if next_offset <= offset:
             return "invalid", None, "CRAM container offset did not advance."
@@ -888,6 +1182,7 @@ def _walk_cram_containers(
 class _CraiSummary:
     slices_by_ref: dict[int, tuple[tuple[int, int], tuple[int, int]]]
     containers_by_offset: dict[int, set[int]]
+    slices_by_container: dict[int, set[tuple[int, int]]]
     row_count: int
 
 
@@ -914,6 +1209,7 @@ def _stream_crai_index(
 
     slices_by_ref: dict[int, tuple[tuple[int, int], tuple[int, int]]] = {}
     containers_by_offset: dict[int, set[int]] = {}
+    slices_by_container: dict[int, set[tuple[int, int]]] = {}
     contig_count = len(header_contigs)
     total_bytes = 0
     row_count = 0
@@ -984,6 +1280,9 @@ def _stream_crai_index(
                             "CRAM index points past the end of the CRAM file.",
                         )
                     containers_by_offset.setdefault(container, set()).add(ref_id)
+                    slices_by_container.setdefault(container, set()).add(
+                        (offset, length)
+                    )
                     if ref_id >= 0:
                         interval_start = max(1, start)
                         interval_end = max(
@@ -1005,6 +1304,7 @@ def _stream_crai_index(
         _CraiSummary(
             slices_by_ref=slices_by_ref,
             containers_by_offset=containers_by_offset,
+            slices_by_container=slices_by_container,
             row_count=row_count,
         ),
         None,
@@ -1017,6 +1317,7 @@ def verify_alignment_index(
     touch: bool = True,
     timeout_sec: float = _DEFAULT_PROBE_TIMEOUT_SEC,
     max_index_bytes: int = _MAX_INDEX_INSPECT_BYTES,
+    max_bgzf_offsets: int = _MAX_BGZF_OFFSET_CHECKS,
     max_crai_bytes: int = _MAX_CRAI_DECOMPRESSED_BYTES,
     max_crai_rows: int = _MAX_CRAI_ROWS,
 ) -> IndexVerificationResult:
@@ -1026,6 +1327,7 @@ def verify_alignment_index(
         suffix = path.suffix.lower()
         fmt = "cram" if suffix == ".cram" else "bam"
 
+    existing_all = _existing_sidecars(path, fmt)
     candidates = index_paths(path, fmt)
     if not candidates:
         return IndexVerificationResult(
@@ -1034,6 +1336,16 @@ def verify_alignment_index(
             contigs_sampled=0,
             timestamp_refreshed=False,
             reason="Index file is missing.",
+        )
+    if len(existing_all) > 1 or len(candidates) > 1:
+        return IndexVerificationResult(
+            valid=None,
+            index_path=Path(candidates[0]),
+            contigs_sampled=0,
+            timestamp_refreshed=False,
+            inconclusive=True,
+            reason="Multiple companion index files exist alongside this alignment; "
+            "rebuild the index to replace ambiguous sidecars.",
         )
     index_path = Path(candidates[0])
 
@@ -1139,7 +1451,8 @@ def verify_alignment_index(
                     reason=crai_err or "CRAM index is invalid.",
                 )
 
-            # Walk CRAM container headers independently to verify every data container is indexed.
+            # Walk CRAM container headers independently to verify every data container
+            # AND every physical slice landmark is covered by the CRAI.
             walk_status, cram_containers, walk_err = _walk_cram_containers(
                 main_fd, main_id.size
             )
@@ -1169,12 +1482,7 @@ def verify_alignment_index(
                     timestamp_refreshed=False,
                     reason="CRAM contains aligned records, but its CRAI index is empty.",
                 )
-            for container_offset, (
-                ref_id,
-                _start,
-                _span,
-                _nrec,
-            ) in cram_containers.items():
+            for container_offset, container in cram_containers.items():
                 indexed_refs = crai.containers_by_offset.get(container_offset)
                 if indexed_refs is None:
                     return IndexVerificationResult(
@@ -1184,13 +1492,23 @@ def verify_alignment_index(
                         timestamp_refreshed=False,
                         reason="CRAM index is missing one or more data containers present in the CRAM file.",
                     )
-                if ref_id >= 0 and ref_id not in indexed_refs:
+                if container.ref_id >= 0 and container.ref_id not in indexed_refs:
                     return IndexVerificationResult(
                         valid=False,
                         index_path=index_path,
                         contigs_sampled=0,
                         timestamp_refreshed=False,
                         reason="CRAM index contig ID does not match the CRAM container header.",
+                    )
+                expected_slices = set(container.physical_slices())
+                indexed_slices = crai.slices_by_container.get(container_offset, set())
+                if indexed_slices != expected_slices:
+                    return IndexVerificationResult(
+                        valid=False,
+                        index_path=index_path,
+                        contigs_sampled=0,
+                        timestamp_refreshed=False,
+                        reason="CRAM index slice offsets do not match the CRAM container landmarks.",
                     )
             for crai_container_offset in crai.containers_by_offset:
                 if crai_container_offset not in cram_containers:
@@ -1213,6 +1531,7 @@ def verify_alignment_index(
                 ["samtools", "view", *cram_opts, "--", str(path)],
                 contig_col=2,
                 pos_col=3,
+                flag_col=1,
                 expected_contig=None,
                 max_records=_INDEPENDENT_SAMPLE_LIMIT,
                 require_record=False,
@@ -1237,7 +1556,9 @@ def verify_alignment_index(
                     reason=seq_err or "Could not stream records directly from CRAM.",
                 )
             mapped_seq = [
-                (rname, pos) for rname, pos in seq_records if rname != "*" and pos > 0
+                (rname, pos)
+                for rname, pos, flag in seq_records
+                if not (flag & 0x4) and rname != "*" and pos > 0
             ]
             if mapped_seq:
                 first_rname, first_pos = mapped_seq[0]
@@ -1252,9 +1573,19 @@ def verify_alignment_index(
                     )
                 point_region = _format_sam_region(first_rname, first_pos, first_pos)
                 pt_ok, pt_err, _, pt_timeout = _probe_records(
-                    ["samtools", "view", *cram_opts, "--", str(path), point_region],
+                    [
+                        "samtools",
+                        "view",
+                        "-X",
+                        *cram_opts,
+                        "--",
+                        str(path),
+                        str(index_path),
+                        point_region,
+                    ],
                     contig_col=2,
                     pos_col=3,
+                    flag_col=1,
                     expected_contig=first_rname,
                     require_record=True,
                     strip_comments=False,
@@ -1278,13 +1609,13 @@ def verify_alignment_index(
                         reason=pt_err
                         or f"CRAM index failed to locate read at {point_region}.",
                     )
-            elif crai.slices_by_ref:
+            elif not seq_records and crai.slices_by_ref:
                 return IndexVerificationResult(
                     valid=False,
                     index_path=index_path,
                     contigs_sampled=0,
                     timestamp_refreshed=False,
-                    reason="CRAM contains no mapped reads, but its CRAI index lists mapped slices.",
+                    reason="CRAM contains no records, but its CRAI index lists mapped slices.",
                 )
 
             non_empty_ids = list(crai.slices_by_ref.keys())
@@ -1302,9 +1633,19 @@ def verify_alignment_index(
                 for start, end in intervals:
                     region = _format_sam_region(contig, start, end)
                     ok, err, _, timed_out = _probe_records(
-                        ["samtools", "view", *cram_opts, "--", str(path), region],
+                        [
+                            "samtools",
+                            "view",
+                            "-X",
+                            *cram_opts,
+                            "--",
+                            str(path),
+                            str(index_path),
+                            region,
+                        ],
                         contig_col=2,
                         pos_col=3,
+                        flag_col=1,
                         expected_contig=contig,
                         require_record=True,
                         strip_comments=False,
@@ -1330,7 +1671,7 @@ def verify_alignment_index(
                         )
                 contigs_sampled += 1
         else:
-            # BAM: full binary structure & linear-offset inspection (never ignores size limits).
+            # BAM: full binary structure, bin/chunk/ISIZE validation (never ignores limits).
             bin_status, bin_summary, bin_err = _inspect_binary_index(
                 main_fd,
                 main_id.size,
@@ -1338,6 +1679,7 @@ def verify_alignment_index(
                 "bam",
                 header,
                 max_bytes=max_index_bytes,
+                max_bgzf_offsets=max_bgzf_offsets,
             )
             if bin_status == "inconclusive":
                 return IndexVerificationResult(
@@ -1359,7 +1701,7 @@ def verify_alignment_index(
                 )
 
             idx_rc, idx_out, idx_stderr, idx_timeout = _run_bounded_command(
-                ["samtools", "idxstats", "--", str(path)],
+                ["samtools", "idxstats", "-X", "--", str(path), str(index_path)],
                 timeout_sec=timeout_sec,
             )
             if idx_timeout:
@@ -1385,18 +1727,18 @@ def verify_alignment_index(
 
             idx_contigs: list[str] = []
             mapped_by_contig: dict[str, int] = {}
+            unmapped_by_contig: dict[str, int] = {}
+            unplaced_unmapped = 0
             non_empty: list[tuple[str, int]] = []
             for raw in idx_out.splitlines():
                 parts = raw.split("\t")
                 if len(parts) != 4:
                     continue
-                contig, length_s, mapped_s, _ = parts
-                if contig == "*":
-                    continue
-                idx_contigs.append(contig)
+                contig, length_s, mapped_s, unmapped_s = parts
                 try:
                     length = int(length_s)
                     mapped = int(mapped_s)
+                    unmapped = int(unmapped_s)
                 except ValueError:
                     return IndexVerificationResult(
                         valid=False,
@@ -1405,8 +1747,13 @@ def verify_alignment_index(
                         timestamp_refreshed=False,
                         reason="Malformed idxstats output.",
                     )
+                if contig == "*":
+                    unplaced_unmapped = unmapped
+                    continue
+                idx_contigs.append(contig)
                 mapped_by_contig[contig] = mapped
-                if mapped > 0:
+                unmapped_by_contig[contig] = unmapped
+                if mapped > 0 or unmapped > 0:
                     non_empty.append((contig, length))
             if header_contigs and idx_contigs != header_contigs:
                 return IndexVerificationResult(
@@ -1417,11 +1764,13 @@ def verify_alignment_index(
                     reason="Index contig list does not match the BAM header.",
                 )
 
-            # Independent sequential sample directly from the main BAM (no index used).
+            # Independent sequential sample directly from the main BAM (no index used),
+            # retaining SAM FLAG (bit 0x4) to distinguish mapped vs placed-unmapped vs *.
             seq_ok, seq_err, seq_records, seq_timeout = _probe_records(
                 ["samtools", "view", "--", str(path)],
                 contig_col=2,
                 pos_col=3,
+                flag_col=1,
                 expected_contig=None,
                 max_records=_INDEPENDENT_SAMPLE_LIMIT,
                 require_record=False,
@@ -1445,32 +1794,66 @@ def verify_alignment_index(
                     timestamp_refreshed=False,
                     reason=seq_err or "Could not stream records directly from BAM.",
                 )
-            mapped_seq = [
-                (rname, pos) for rname, pos in seq_records if rname != "*" and pos > 0
-            ]
-            if mapped_seq:
+            if seq_records:
                 checked_rnames: set[str] = set()
-                for rname, pos in mapped_seq:
+                for rname, pos, flag in seq_records:
+                    is_unmapped = bool(flag & 0x4)
+                    if rname == "*":
+                        if unplaced_unmapped <= 0:
+                            return IndexVerificationResult(
+                                valid=False,
+                                index_path=index_path,
+                                contigs_sampled=0,
+                                timestamp_refreshed=False,
+                                reason="Main BAM contains unplaced unmapped (*) records, "
+                                "but the index reports 0 unplaced records.",
+                            )
+                        continue
                     ref_idx = contig_to_idx.get(rname)
-                    if (
-                        mapped_by_contig.get(rname, 0) <= 0
-                        or ref_idx is None
-                        or ref_idx not in bin_summary.non_empty_contig_indices
-                    ):
-                        return IndexVerificationResult(
-                            valid=False,
-                            index_path=index_path,
-                            contigs_sampled=0,
-                            timestamp_refreshed=False,
-                            reason=f"Main BAM contains mapped reads on {rname}, but the index reports 0 mapped reads.",
-                        )
-                    if rname not in checked_rnames:
+                    if is_unmapped:
+                        if (
+                            unmapped_by_contig.get(rname, 0) <= 0
+                            or ref_idx is None
+                            or ref_idx not in bin_summary.non_empty_contig_indices
+                        ):
+                            return IndexVerificationResult(
+                                valid=False,
+                                index_path=index_path,
+                                contigs_sampled=0,
+                                timestamp_refreshed=False,
+                                reason=f"Main BAM contains placed unmapped reads on {rname}, "
+                                "but the index reports 0 unmapped reads there.",
+                            )
+                    else:
+                        if (
+                            mapped_by_contig.get(rname, 0) <= 0
+                            or ref_idx is None
+                            or ref_idx not in bin_summary.non_empty_contig_indices
+                        ):
+                            return IndexVerificationResult(
+                                valid=False,
+                                index_path=index_path,
+                                contigs_sampled=0,
+                                timestamp_refreshed=False,
+                                reason=f"Main BAM contains mapped reads on {rname}, "
+                                "but the index reports 0 mapped reads.",
+                            )
+                    if pos > 0 and rname not in checked_rnames:
                         checked_rnames.add(rname)
                         point_region = _format_sam_region(rname, pos, pos)
                         pt_ok, pt_err, _, pt_timeout = _probe_records(
-                            ["samtools", "view", "--", str(path), point_region],
+                            [
+                                "samtools",
+                                "view",
+                                "-X",
+                                "--",
+                                str(path),
+                                str(index_path),
+                                point_region,
+                            ],
                             contig_col=2,
                             pos_col=3,
+                            flag_col=1,
                             expected_contig=rname,
                             require_record=True,
                             strip_comments=False,
@@ -1494,13 +1877,13 @@ def verify_alignment_index(
                                 reason=pt_err
                                 or f"BAM index failed to locate read at {point_region}.",
                             )
-            elif non_empty:
+            elif non_empty or unplaced_unmapped > 0:
                 return IndexVerificationResult(
                     valid=False,
                     index_path=index_path,
                     contigs_sampled=0,
                     timestamp_refreshed=False,
-                    reason="Main BAM has no mapped reads, but the index reports mapped reads.",
+                    reason="Main BAM has no records, but the index reports indexed reads.",
                 )
 
             sampled = [non_empty[i] for i in _pick_sample_indices(len(non_empty))]
@@ -1509,12 +1892,15 @@ def verify_alignment_index(
                     [
                         "samtools",
                         "view",
+                        "-X",
                         "--",
                         str(path),
+                        str(index_path),
                         _format_sam_region(contig),
                     ],
                     contig_col=2,
                     pos_col=3,
+                    flag_col=1,
                     expected_contig=contig,
                     require_record=True,
                     strip_comments=False,
@@ -1545,9 +1931,18 @@ def verify_alignment_index(
                     tail_start = max(1, length - _NEAR_END_WINDOW)
                     tail_region = _format_sam_region(contig, tail_start, length)
                     tail_ok, tail_err, _, tail_timeout = _probe_records(
-                        ["samtools", "view", "--", str(path), tail_region],
+                        [
+                            "samtools",
+                            "view",
+                            "-X",
+                            "--",
+                            str(path),
+                            str(index_path),
+                            tail_region,
+                        ],
                         contig_col=2,
                         pos_col=3,
+                        flag_col=1,
                         expected_contig=contig,
                         require_record=False,
                         strip_comments=False,
@@ -1601,6 +1996,7 @@ def verify_variant_index(
     touch: bool = True,
     timeout_sec: float = _DEFAULT_PROBE_TIMEOUT_SEC,
     max_index_bytes: int = _MAX_INDEX_INSPECT_BYTES,
+    max_bgzf_offsets: int = _MAX_BGZF_OFFSET_CHECKS,
 ) -> IndexVerificationResult:
     """Verify an existing VCF/gVCF/BCF companion index without rebuilding it."""
     if compression in ("plain", "gzip"):
@@ -1614,6 +2010,7 @@ def verify_variant_index(
         )
 
     kind: Literal["bcf", "vcf"] = "bcf" if compression == "bcf" else "vcf"
+    existing_all = _existing_sidecars(path, kind)
     candidates = index_paths(path, kind)
     if not candidates:
         return IndexVerificationResult(
@@ -1623,7 +2020,27 @@ def verify_variant_index(
             timestamp_refreshed=False,
             reason="Index file is missing.",
         )
+    if len(existing_all) > 1 or len(candidates) > 1:
+        return IndexVerificationResult(
+            valid=None,
+            index_path=Path(candidates[0]),
+            contigs_sampled=0,
+            timestamp_refreshed=False,
+            inconclusive=True,
+            reason="Multiple companion index files exist alongside this variant file; "
+            "rebuild the index to replace ambiguous sidecars.",
+        )
     index_path = Path(candidates[0])
+    if "##idx##" in str(path) or "##idx##" in str(index_path):
+        return IndexVerificationResult(
+            valid=None,
+            index_path=index_path,
+            contigs_sampled=0,
+            timestamp_refreshed=False,
+            inconclusive=True,
+            reason="File path contains reserved '##idx##' delimiter; cannot bind explicit index safely.",
+        )
+    pinned_spec = f"{path}##idx##{index_path}"
 
     with _pinned_pair(path, index_path) as (
         main_fd,
@@ -1694,9 +2111,15 @@ def verify_variant_index(
         sq_lengths = header_lengths(header)
         declared_contigs = set(sq_lengths) | set(_CONTIG_ID_RE.findall(header))
 
-        # 3. Full binary index structure & linear-offset inspection.
+        # 3. Full binary index structure, bin/chunk/ISIZE validation.
         bin_status, bin_summary, bin_err = _inspect_binary_index(
-            main_fd, main_id.size, index_fd, kind, header, max_bytes=max_index_bytes
+            main_fd,
+            main_id.size,
+            index_fd,
+            kind,
+            header,
+            max_bytes=max_index_bytes,
+            max_bgzf_offsets=max_bgzf_offsets,
         )
         if bin_status == "inconclusive":
             return IndexVerificationResult(
@@ -1717,9 +2140,9 @@ def verify_variant_index(
                 or "Index offsets or contigs do not match the variant file.",
             )
 
-        # 4. List indexed contigs and record counts via bcftools index -s.
+        # 4. List indexed contigs and record counts via pinned bcftools index -s.
         stats_rc, stats_out, stats_stderr, stats_timeout = _run_bounded_command(
-            ["bcftools", "index", "-s", "--", str(path)],
+            ["bcftools", "index", "-s", "--", pinned_spec],
             timeout_sec=timeout_sec,
         )
         if stats_timeout:
@@ -1795,20 +2218,21 @@ def verify_variant_index(
             )
         if seq_records:
             checked_chroms: set[str] = set()
-            for chrom, pos in seq_records:
+            for chrom, pos, _flag in seq_records:
                 if chrom not in indexed_by_name or indexed_by_name[chrom] == 0:
                     return IndexVerificationResult(
                         valid=False,
                         index_path=index_path,
                         contigs_sampled=0,
                         timestamp_refreshed=False,
-                        reason=f"Main file contains variant records on {chrom}, but the index omits or reports 0 records for it.",
+                        reason=f"Main file contains variant records on {chrom}, "
+                        "but the index omits or reports 0 records for it.",
                     )
                 if chrom not in checked_chroms:
                     checked_chroms.add(chrom)
                     point_region = f"{chrom}:{pos}-{pos}"
                     pt_ok, pt_err, _, pt_timeout = _probe_records(
-                        ["bcftools", "view", "-H", "--", str(path), point_region],
+                        ["bcftools", "view", "-H", "--", pinned_spec, point_region],
                         contig_col=0,
                         pos_col=1,
                         expected_contig=chrom,
@@ -1843,14 +2267,14 @@ def verify_variant_index(
                 reason="Main variant file has no records, but the index lists indexed contigs.",
             )
 
-        # 6. Probe up to 3 indexed contigs (first, middle, last) via random access.
+        # 6. Probe up to 3 indexed contigs (first, middle, last) via pinned random access.
         sampled = [
             indexed_contigs[i] for i in _pick_sample_indices(len(indexed_contigs))
         ]
         contigs_sampled = 0
         for idx_in_sample, (contig, length, count) in enumerate(sampled):
             ok, err, recs, timed_out = _probe_records(
-                ["bcftools", "view", "-H", "--", str(path), contig],
+                ["bcftools", "view", "-H", "--", pinned_spec, contig],
                 contig_col=0,
                 pos_col=1,
                 expected_contig=contig,
@@ -1887,7 +2311,7 @@ def verify_variant_index(
                 tail_start = max(1, length - _NEAR_END_WINDOW)
                 tail_region = f"{contig}:{tail_start}-{length}"
                 tail_ok, tail_err, _, tail_timeout = _probe_records(
-                    ["bcftools", "view", "-H", "--", str(path), tail_region],
+                    ["bcftools", "view", "-H", "--", pinned_spec, tail_region],
                     contig_col=0,
                     pos_col=1,
                     expected_contig=contig,

@@ -230,25 +230,23 @@ function pauseOrFocus(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 export interface VerifyRepairOutcome {
-  refreshed: boolean;
+  refreshed: true | false | "unknown";
   note?: string;
 }
 
 export function verifyRepairOutcome(job: Job | ToolJob | undefined): VerifyRepairOutcome {
   const metrics = job?.result && "metrics" in job.result ? job.result.metrics : undefined;
-  if (
-    metrics &&
-    typeof metrics === "object" &&
-    "timestamp_refreshed" in metrics &&
-    metrics.timestamp_refreshed === false
-  ) {
-    const reason = "reason" in metrics && typeof metrics.reason === "string" ? metrics.reason.trim() : "";
-    return {
-      refreshed: false,
-      note: reason || message("next.library.repair.verifyReadonly"),
-    };
+  if (metrics && typeof metrics === "object" && "timestamp_refreshed" in metrics) {
+    if (metrics.timestamp_refreshed === true) return { refreshed: true };
+    if (metrics.timestamp_refreshed === false) {
+      const reason = "reason" in metrics && typeof metrics.reason === "string" ? metrics.reason.trim() : "";
+      return {
+        refreshed: false,
+        note: reason || message("next.library.repair.verifyReadonly"),
+      };
+    }
   }
-  return { refreshed: true };
+  return { refreshed: "unknown" };
 }
 
 export function repairJobError(job: Job | ToolJob): string | undefined {

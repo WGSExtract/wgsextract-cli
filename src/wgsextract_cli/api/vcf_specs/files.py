@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -68,6 +68,9 @@ class VcfIndexParams(_VcfFileParams):
         super().__post_init__()
         if not self.verify and not self.touch:
             raise UsageError("--no-touch can only be used together with --verify.")
+
+    def ignored_config_defaults(self) -> Collection[str]:
+        return ("outdir",) if self.verify and not self.touch else ()
 
     def write_folders(self) -> Iterator[Path]:
         if self.verify and not self.touch:

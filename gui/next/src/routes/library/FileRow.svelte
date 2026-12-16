@@ -202,7 +202,6 @@
   );
   let verifyFailure = $state("");
   let verifyNote = $state("");
-  let verifyPassed = $state(false);
   let verifyTrackedKey = "";
 
   $effect(() => {
@@ -211,18 +210,15 @@
       verifyTrackedKey = nextKey;
       verifyFailure = "";
       verifyNote = "";
-      verifyPassed = false;
     }
   });
 
   function handleStaleVerified(outcome: VerifyRepairOutcome) {
     verifyFailure = "";
-    if (outcome.refreshed) {
-      verifyNote = "";
-      verifyPassed = true;
-    } else {
-      verifyPassed = false;
+    if (outcome.refreshed === false) {
       verifyNote = outcome.note || message("next.library.repair.verifyReadonly");
+    } else {
+      verifyNote = "";
     }
     refreshLibrary?.();
   }
@@ -233,7 +229,6 @@
 
   function handleStaleVerifyFailed(detail?: string) {
     verifyNote = "";
-    verifyPassed = false;
     verifyFailure = detail || message("next.library.repair.verifyFailed");
   }
 
@@ -430,42 +425,38 @@
   </div>
   {#if canQuickVerify && staleVerifyRepair}
     <div class="file-stale-repair">
-      {#if verifyPassed}
-        <p class="file-stale-status" role="status">{message("next.library.repair.verifyValid")}</p>
+      {#if verifyFailure}
+        <FailureNotice inline announce="alert" diagnostic={{ message: verifyFailure }} />
+      {:else if verifyNote}
+        <p class="file-stale-status" role="status">{verifyNote}</p>
       {:else}
-        {#if verifyFailure}
-          <FailureNotice inline announce="alert" diagnostic={{ message: verifyFailure }} />
-        {:else if verifyNote}
-          <p class="file-stale-status" role="status">{verifyNote}</p>
-        {:else}
-          <p class="file-stale-hint">{message("next.library.repair.staleIndexHint")}</p>
-        {/if}
-        <div class="file-stale-actions">
-          {#if !verifyFailure}
-            <InlineRepairAction
-              repair={staleVerifyRepair}
-              {api}
-              origin={staleRepairOrigin}
-              primary
-              onSubmitted={onRepairSubmitted}
-              onVerified={handleStaleVerified}
-              onCancelled={handleStaleVerifyCancelled}
-              onFailed={handleStaleVerifyFailed}
-            />
-          {/if}
-          {#if staleRebuildRepair}
-            <InlineRepairAction
-              repair={staleRebuildRepair}
-              code="index_stale"
-              {api}
-              origin={staleRepairOrigin}
-              primary={Boolean(verifyFailure)}
-              onSubmitted={onRepairSubmitted}
-              onRepaired={refreshLibrary}
-            />
-          {/if}
-        </div>
+        <p class="file-stale-hint">{message("next.library.repair.staleIndexHint")}</p>
       {/if}
+      <div class="file-stale-actions">
+        {#if !verifyFailure}
+          <InlineRepairAction
+            repair={staleVerifyRepair}
+            {api}
+            origin={staleRepairOrigin}
+            primary
+            onSubmitted={onRepairSubmitted}
+            onVerified={handleStaleVerified}
+            onCancelled={handleStaleVerifyCancelled}
+            onFailed={handleStaleVerifyFailed}
+          />
+        {/if}
+        {#if staleRebuildRepair}
+          <InlineRepairAction
+            repair={staleRebuildRepair}
+            code="index_stale"
+            {api}
+            origin={staleRepairOrigin}
+            primary={Boolean(verifyFailure)}
+            onSubmitted={onRepairSubmitted}
+            onRepaired={refreshLibrary}
+          />
+        {/if}
+      </div>
     </div>
   {/if}
   {#if canCalcMicroarrayStats && chipCalcState && (chipCalcState.starting || chipCalcState.jobId || chipCalcState.error)}

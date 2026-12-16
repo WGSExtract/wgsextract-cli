@@ -44,16 +44,13 @@
   const diagnoses = new SvelteMap<string, Partial<Diagnostic>>();
   const verifyFailures = new SvelteMap<string, string>();
   const verifyNotes = new SvelteMap<string, string>();
-  const verifyPassed = new SvelteSet<string>();
 
   function handleVerified(fileId: string, outcome: VerifyRepairOutcome) {
     verifyFailures.delete(fileId);
-    if (outcome.refreshed) {
-      verifyNotes.delete(fileId);
-      verifyPassed.add(fileId);
-    } else {
-      verifyPassed.delete(fileId);
+    if (outcome.refreshed === false) {
       verifyNotes.set(fileId, outcome.note || message("next.library.repair.verifyReadonly"));
+    } else {
+      verifyNotes.delete(fileId);
     }
     checked();
   }
@@ -64,7 +61,6 @@
 
   function handleVerifyFailed(fileId: string, detail?: string) {
     verifyNotes.delete(fileId);
-    verifyPassed.delete(fileId);
     verifyFailures.set(fileId, detail || message("next.library.repair.verifyFailed"));
   }
 
@@ -119,7 +115,8 @@
         {@const verifyRepair = verifyIndexRepair(file)}
         {@const verifyFailure = verifyFailures.get(file.id)}
         {@const verifyNote = verifyNotes.get(file.id)}
-        {@const verifySucceeded = verifyPassed.has(file.id)}
+        {@const issueMessage = file.readiness?.variant_problem ?? file.readiness?.index_blocker ?? fileIssue(file)}
+        {@const resolved = !issueMessage && !diagnoses.has(file.id)}
         {@const directRepairs = fixReviewRepairs(file)}
         {@const repairOrigin = fileOwner
           ? { surface: "library" as const, people: [fileOwner] }
@@ -132,13 +129,13 @@
           (isAlignment(file) || isVariant(file))}
         <li>
           <strong class="filename">{file.name}</strong>
-          {#if verifySucceeded}
+          {#if resolved}
             <p class="verify-status" role="status">{message("next.library.repair.verifyValid")}</p>
           {:else}
             <FailureNotice
               inline
               diagnostic={diagnoses.get(file.id) ?? {
-                message: file.readiness?.variant_problem ?? file.readiness?.index_blocker ?? fileIssue(file),
+                message: issueMessage,
               }}
             />
             {#if verifyRepair && !verifyFailure && !verifyNote}
@@ -180,7 +177,7 @@
                   </a>
                 {/if}
               {/each}
-              {#if verifyRepair && !verifySucceeded && !verifyFailure}
+              {#if verifyRepair && !resolved && !verifyFailure}
                 <InlineRepairAction
                   repair={verifyRepair}
                   {api}
@@ -192,7 +189,7 @@
                   onFailed={(detail: string | undefined) => handleVerifyFailed(file.id, detail)}
                 />
               {/if}
-              {#if showAddIndex && !verifySucceeded}
+              {#if showAddIndex && !resolved}
                 <AddIndex {file} primary={Boolean(verifyFailure)} onSubmitted={submitted} />
               {/if}
               {#if file.readiness?.fastq_uncompressed}

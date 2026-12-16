@@ -173,6 +173,17 @@
   const canEdit = $derived.by(() => !remote && libraryEdits && loadState === "ready" && Boolean(version));
   const adding = $derived(!remote && libraryEdits && parsed.isAdding);
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
+  const liveFixes = $derived(
+    fixes?.map((entry) => {
+      const current = files.find((candidate) => candidate.id === entry.id);
+      if (!current) return entry;
+      const syntheticMissing =
+        entry.readiness?.index === "missing" &&
+        current.readiness?.index !== "missing" &&
+        current.generation === entry.generation;
+      return syntheticMissing ? entry : current;
+    })
+  );
   const jobsApi = createJobsApi(demo, desktopToken, () => {
     if (remoteSession) remoteSignOut?.signOut(true);
   });
@@ -1028,8 +1039,8 @@
         {/if}
       {/if}
     </div>
-    {#if fixes}<FixReview
-        files={fixes}
+    {#if liveFixes}<FixReview
+        files={liveFixes}
         canEdit={installed && canEdit}
         api={installed ? jobsApi : undefined}
         close={() => (fixes = undefined)}

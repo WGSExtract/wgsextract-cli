@@ -759,4 +759,14 @@ test("verifyIndexRepair offers fast verification only for stale indexes across B
       note: "Index looks valid, but its timestamp could not be updated.",
     }
   );
+  // Absent timestamp_refreshed must be treated as unknown, never as confirmed refresh.
+  assert.deepEqual(
+    verifyRepairOutcome({
+      id: "verify-unknown-1",
+      op: "reads/index",
+      status: "succeeded",
+      created: "2026-12-15T10:00:00Z",
+    }),
+    { refreshed: "unknown" }
+  );
 });

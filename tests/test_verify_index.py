@@ -345,6 +345,7 @@ def test_readonly_permission_error_on_utime_handled_gracefully(
         raise PermissionError(errno.EACCES, "Permission denied")
 
     monkeypatch.setattr(os, "utime", _deny_utime)
+    monkeypatch.setattr(os, "supports_fd", os.supports_fd | {_deny_utime})
 
     res = reads.index(ReadsIndexParams(input=bam, verify=True))
 
@@ -624,8 +625,9 @@ def test_readonly_verify_no_touch_submission_on_readonly_dir(tmp_path: Path) -> 
 
     ro_dir.chmod(0o555)
     try:
-        # Exact-file read-only grant (outside writable directory roots).
-        guard = PathGuard([out_dir], files=[bam, vcfgz])
+        # Exact-file read-only grant including sidecars (no parent directory write access).
+        allowed_files = [bam, bai, vcfgz, tbi]
+        guard = PathGuard([out_dir], files=allowed_files)
         for op_name, payload in (
             ("reads/index", {"input": str(bam), "verify": True, "touch": False}),
             ("vcf/index", {"vcf_input": str(vcfgz), "verify": True, "touch": False}),
@@ -637,7 +639,7 @@ def test_readonly_verify_no_touch_submission_on_readonly_dir(tmp_path: Path) -> 
                 payload,
                 guard,
                 allowed=[str(out_dir)],
-                allowed_files=[str(bam), str(vcfgz)],
+                allowed_files=[str(p) for p in allowed_files],
                 network="off",
                 allow_large_download=False,
                 rerun=False,
@@ -646,18 +648,34 @@ def test_readonly_verify_no_touch_submission_on_readonly_dir(tmp_path: Path) -> 
             assert sub.diagnostic is None
             folders = write_folders(op, sub.values, None)
             assert os.path.normcase(str(ro_dir)) not in folders
+
+        # Actually execute read-only --verify --no-touch under chmod 0o555 without parent write access.
+        bam_res = reads.index(ReadsIndexParams(input=bam, verify=True, touch=False))
+        assert bam_res.status == "ok"
+        assert bam_res.metrics["index_valid"] is True
+        assert bam_res.metrics["timestamp_refreshed"] is False
+
+        vcf_res = vcf.index(VcfIndexParams(vcf_input=vcfgz, verify=True, touch=False))
+        assert vcf_res.status == "ok"
+        assert vcf_res.metrics["index_valid"] is True
+        assert vcf_res.metrics["timestamp_refreshed"] is False
     finally:
         ro_dir.chmod(0o755)
 
 
 def test_no_touch_without_verify_rejected_before_any_write(tmp_path: Path) -> None:
-    """Finding #5: --no-touch without --verify raises UsageError before touching the index."""
+    """Finding #5 & #11: --no-touch without --verify raises UsageError in API and CLI before touching index."""
+    from wgsextract_cli.main import main
+
     bam, bai = _make_bam(tmp_path, "guard_bam", (("chr1", 1000, (10,)),))
     orig_bam_bytes = bai.read_bytes()
     orig_bam_mtime = _make_stale(bam, bai)
 
     with pytest.raises(UsageError, match="--no-touch"):
         ReadsIndexParams(input=bam, verify=False, touch=False)
+    with pytest.raises(SystemExit) as exc_bam:
+        main(["reads", "index", "--input", str(bam), "--no-touch"])
+    assert exc_bam.value.code != 0
     assert bai.read_bytes() == orig_bam_bytes
     assert bai.stat().st_mtime_ns == orig_bam_mtime
 
@@ -669,6 +687,9 @@ def test_no_touch_without_verify_rejected_before_any_write(tmp_path: Path) -> No
 
     with pytest.raises(UsageError, match="--no-touch"):
         VcfIndexParams(vcf_input=vcfgz, verify=False, touch=False)
+    with pytest.raises(SystemExit) as exc_vcf:
+        main(["vcf", "index", "--vcf-input", str(vcfgz), "--no-touch"])
+    assert exc_vcf.value.code != 0
     assert tbi.read_bytes() == orig_tbi_bytes
     assert tbi.stat().st_mtime_ns == orig_tbi_mtime
 
@@ -748,10 +769,259 @@ def test_clamped_mtime_reports_timestamp_refreshed_false(
     stale_ns = _make_stale(bam, bai)
 
     # Simulate a filesystem where os.utime succeeds silently without advancing mtime.
-    monkeypatch.setattr(os, "utime", lambda *_args, **_kwargs: None)
+    def _noop_utime(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr(os, "utime", _noop_utime)
+    monkeypatch.setattr(os, "supports_fd", os.supports_fd | {_noop_utime})
 
     outcome = verify_alignment_index(bam, touch=True)
     assert outcome.valid is True
     assert outcome.timestamp_refreshed is False
     assert outcome.reason and "filesystem" in outcome.reason.lower()
     assert bai.stat().st_mtime_ns == stale_ns
+
+
+def test_bgzf_offset_budget_exhaustion_returns_inconclusive(tmp_path: Path) -> None:
+    """Round 2 #1: exceeding max_bgzf_offsets returns inconclusive, never silently samples."""
+    bam, bai = _make_bam(
+        tmp_path,
+        "multi_block",
+        (("chr1", 1000, (10, 200)), ("chr2", 1000, (50, 400))),
+    )
+    stale_ns = _make_stale(bam, bai)
+
+    outcome = verify_alignment_index(bam, touch=True, max_bgzf_offsets=1)
+    assert outcome.inconclusive is True
+    assert outcome.valid is None
+    assert outcome.timestamp_refreshed is False
+    assert bai.stat().st_mtime_ns == stale_ns
+
+
+def test_binary_index_bin_id_chunk_order_and_isize_validation(tmp_path: Path) -> None:
+    """Round 2 #2: reject out-of-range bin IDs, reversed chunks, and low-16-bit offsets > ISIZE."""
+    bam, bai = _make_bam(tmp_path, "bin_check", (("chr1", 1000, (10, 50)),))
+    orig = bai.read_bytes()
+
+    # Locate the first data bin (non-pseudo) in BAI for ref 0.
+    pos = 8  # BAI\x01 + n_ref
+    (n_bin,) = struct.unpack_from("<i", orig, pos)
+    pos += 4
+    data_bin_pos: int | None = None
+    for _ in range(n_bin):
+        (bid,) = struct.unpack_from("<I", orig, pos)
+        (n_chunk,) = struct.unpack_from("<i", orig, pos + 4)
+        if bid != 37450 and n_chunk > 0 and data_bin_pos is None:
+            data_bin_pos = pos
+            break
+        pos += 8 + n_chunk * 16
+    assert data_bin_pos is not None
+
+    # 1. Invalid bin ID (37449 is invalid in BAI/TBI)
+    bad_bin = bytearray(orig)
+    struct.pack_into("<I", bad_bin, data_bin_pos, 37449)
+    bai.write_bytes(bytes(bad_bin))
+    stale_1 = _make_stale(bam, bai)
+    res_1 = verify_alignment_index(bam, touch=True)
+    assert res_1.valid is False
+    assert bai.stat().st_mtime_ns == stale_1
+
+    # 2. Reversed chunk range (chunk_beg >= chunk_end)
+    bad_chunk = bytearray(orig)
+    c_beg, c_end = struct.unpack_from("<2Q", orig, data_bin_pos + 8)
+    struct.pack_into("<2Q", bad_chunk, data_bin_pos + 8, c_end, c_beg)
+    bai.write_bytes(bytes(bad_chunk))
+    stale_2 = _make_stale(bam, bai)
+    res_2 = verify_alignment_index(bam, touch=True)
+    assert res_2.valid is False
+    assert bai.stat().st_mtime_ns == stale_2
+
+    # 3. Low 16-bit uncompressed offset exceeding the BGZF block's ISIZE
+    bad_isize = bytearray(orig)
+    bad_beg = ((c_beg >> 16) << 16) | 0xFFFE
+    bad_end = max(c_end, bad_beg + 1)
+    struct.pack_into("<2Q", bad_isize, data_bin_pos + 8, bad_beg, bad_end)
+    bai.write_bytes(bytes(bad_isize))
+    stale_3 = _make_stale(bam, bai)
+    res_3 = verify_alignment_index(bam, touch=True)
+    assert res_3.valid is False
+    assert bai.stat().st_mtime_ns == stale_3
+
+
+def test_cram_same_container_middle_slice_deletion_rejected(tmp_path: Path) -> None:
+    """Round 2 #3: deleting a middle slice row inside a multi-slice CRAM container is rejected."""
+    fa = tmp_path / "ref.fa"
+    fa.write_text(">chr1\n" + ("ACGT" * 5000) + "\n", encoding="utf-8")
+    subprocess.run(["samtools", "faidx", str(fa)], check=True)
+    sam = tmp_path / "multi_slice.sam"
+    lines = ["@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr1\tLN:20000"]
+    for i in range(6):
+        lines.append(
+            f"r{i}\t0\tchr1\t{10 + i * 200}\t60\t20M\t*\t0\t0\t"
+            + ("ACGT" * 5)
+            + "\t"
+            + ("I" * 20)
+        )
+    sam.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    cram = tmp_path / "multi_slice.cram"
+    subprocess.run(
+        [
+            "samtools",
+            "view",
+            "-C",
+            "-T",
+            str(fa),
+            "--output-fmt-option",
+            "seqs_per_slice=2",
+            "--output-fmt-option",
+            "slices_per_container=3",
+            "-o",
+            str(cram),
+            str(sam),
+        ],
+        check=True,
+    )
+    subprocess.run(["samtools", "index", str(cram)], check=True)
+    crai = Path(f"{cram}.crai")
+    fa.unlink()
+    Path(f"{fa}.fai").unlink()
+
+    crai_lines = gzip.decompress(crai.read_bytes()).decode("ascii").splitlines()
+    assert len(crai_lines) == 3
+    # Confirm all 3 slices share the exact same container offset.
+    container_offsets = {line.split("\t")[3] for line in crai_lines}
+    assert len(container_offsets) == 1
+
+    # Valid intact 3-slice container passes first.
+    _make_stale(cram, crai)
+    ok_res = verify_alignment_index(cram, touch=True)
+    assert ok_res.valid is True
+    assert ok_res.timestamp_refreshed is True
+
+    # Delete the middle slice row -> must be rejected without touching mtime!
+    deleted_mid = "\n".join([crai_lines[0], crai_lines[2]]) + "\n"
+    crai.write_bytes(gzip.compress(deleted_mid.encode("ascii")))
+    stale_ns = _make_stale(cram, crai)
+    bad_res = verify_alignment_index(cram, touch=True)
+    assert bad_res.valid is False
+    assert bad_res.timestamp_refreshed is False
+    assert crai.stat().st_mtime_ns == stale_ns
+
+
+def test_no_pathname_utime_fallback_when_fd_utime_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 2 #4: never fall back to pathname os.utime when os.supports_fd lacks os.utime."""
+    bam, bai = _make_bam(tmp_path, "no_fd_utime", (("chr1", 1000, (10,)),))
+    stale_ns = _make_stale(bam, bai)
+    monkeypatch.setattr(os, "supports_fd", set())
+
+    outcome = verify_alignment_index(bam, touch=True)
+    assert outcome.valid is True
+    assert outcome.timestamp_refreshed is False
+    assert outcome.reason and "file-descriptor" in outcome.reason.lower()
+    assert bai.stat().st_mtime_ns == stale_ns
+
+
+def test_ambiguous_competing_sidecars_return_inconclusive(tmp_path: Path) -> None:
+    """Round 2 #5: refuse refresh when competing companion indexes (.bai + .csi) coexist."""
+    bam, bai = _make_bam(tmp_path, "dual_idx", (("chr1", 1000, (10, 50)),))
+    subprocess.run(["samtools", "index", "-c", str(bam)], check=True)
+    csi = Path(f"{bam}.csi")
+    assert bai.is_file() and csi.is_file()
+    stale_bai = _make_stale(bam, bai)
+    stale_csi = _make_stale(bam, csi)
+
+    outcome = verify_alignment_index(bam, touch=True)
+    assert outcome.inconclusive is True
+    assert outcome.valid is None
+    assert outcome.timestamp_refreshed is False
+    assert bai.stat().st_mtime_ns == stale_bai
+    assert csi.stat().st_mtime_ns == stale_csi
+
+
+def test_placed_unmapped_and_unplaced_bam_reads_verified_against_idxstats(
+    tmp_path: Path,
+) -> None:
+    """Round 2 #6: retain SAM FLAG (0x4) to verify placed-unmapped and unplaced (*) records."""
+    sam = tmp_path / "unmapped_mix.sam"
+    sam.write_text(
+        "@HD\tVN:1.6\tSO:coordinate\n"
+        "@SQ\tSN:chr1\tLN:1000\n"
+        "u1\t4\tchr1\t10\t0\t*\t*\t0\t0\tACGTACGTAC\tIIIIIIIIII\n"
+        "m1\t0\tchr1\t50\t60\t10M\t*\t0\t0\tACGTACGTAC\tIIIIIIIIII\n"
+        "u2\t4\t*\t0\t0\t*\t*\t0\t0\tACGTACGTAC\tIIIIIIIIII\n",
+        encoding="utf-8",
+    )
+    bam = tmp_path / "unmapped_mix.bam"
+    subprocess.run(["samtools", "view", "-b", "-o", str(bam), str(sam)], check=True)
+    subprocess.run(["samtools", "index", str(bam)], check=True)
+    bai = Path(f"{bam}.bai")
+    _make_stale(bam, bai)
+
+    ok_res = verify_alignment_index(bam, touch=True)
+    assert ok_res.valid is True
+    assert ok_res.timestamp_refreshed is True
+
+    # Swap in a header-only BAI -> placed-unmapped read u1 must trigger rejection!
+    _empty, empty_bai = _make_bam(tmp_path, "empty_for_unmapped", (("chr1", 1000, ()),))
+    shutil.copyfile(empty_bai, bai)
+    stale_ns = _make_stale(bam, bai)
+    bad_res = verify_alignment_index(bam, touch=True)
+    assert bad_res.valid is False
+    assert bai.stat().st_mtime_ns == stale_ns
+
+
+def test_ctime_change_detected_between_verify_and_refresh(tmp_path: Path) -> None:
+    """Round 2 #8: st_ctime_ns change (same size & mtime) invalidates identity check before utime."""
+    bam, bai = _make_bam(tmp_path, "ctime_check", (("chr1", 1000, (10,)),))
+    stale_ns = _make_stale(bam, bai)
+
+    with verify_index_mod._pinned_pair(bam, bai) as (
+        main_fd,
+        main_id,
+        index_fd,
+        index_id,
+        err,
+    ):
+        assert err is None and main_fd is not None and main_id is not None
+        assert index_fd is not None and index_id is not None
+        assert verify_index_mod._identities_unchanged(
+            bam, main_fd, main_id, bai, index_fd, index_id
+        )
+        # In-place metadata change updates st_ctime_ns while keeping size & mtime_ns identical.
+        os.chmod(bam, 0o600)
+        assert bam.stat().st_size == main_id.size
+        assert bam.stat().st_mtime_ns == main_id.mtime_ns
+        refreshed, changed, _note = verify_index_mod._refresh_index_mtime(
+            bam, main_fd, main_id, bai, index_fd, index_id, touch=True
+        )
+        assert changed is True
+        assert refreshed is False
+        assert bai.stat().st_mtime_ns == stale_ns
+
+
+def test_descendant_holding_stdout_after_launcher_exit_is_killed_cleanly() -> None:
+    """Round 2 #9: terminate process group even when launcher exited while grandchild holds stdout."""
+    from wgsextract_cli.core.process_registry import proc_registry
+
+    before_count = sum(len(procs) for procs in proc_registry.processes.values())
+    script = (
+        "import subprocess, sys; "
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); "
+        "sys.exit(0)"
+    )
+    start = time.monotonic()
+    ok, err, _recs, timed_out = verify_index_mod._probe_records(
+        [sys.executable, "-c", script],
+        contig_col=0,
+        pos_col=1,
+        expected_contig="chr1",
+        timeout_sec=0.5,
+    )
+    elapsed = time.monotonic() - start
+    assert ok is False
+    assert timed_out is True
+    assert err and "timed out" in err.lower()
+    assert elapsed < 5.0
+    assert sum(len(procs) for procs in proc_registry.processes.values()) == before_count

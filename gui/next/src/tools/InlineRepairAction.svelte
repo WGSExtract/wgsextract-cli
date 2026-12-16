@@ -123,7 +123,7 @@
   async function watchRepair(id: string, forKey: string) {
     setWatching(true);
     let terminalError = "";
-    let verifiedOutcome: VerifyRepairOutcome = { refreshed: true };
+    let verifiedOutcome: VerifyRepairOutcome = { refreshed: "unknown" };
     try {
       const outcome = await waitForRepairJob(id, scope.signal, api, 600, {
         onStatus: (status) => {
