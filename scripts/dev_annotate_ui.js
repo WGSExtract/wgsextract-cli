@@ -545,11 +545,14 @@
       const res = await fetch(API_BASE, { cache: "no-store" });
       if (res.ok) {
         cachedState = await res.json();
-        updateBarButtons();
+      } else {
+        cachedState = { ...cachedState, target: null };
       }
     } catch {
-      // Ignore transient network errors while dev server reloads.
+      // Clear target on transient network errors so offline mode never uses a stale target.
+      cachedState = { ...cachedState, target: null };
     }
+    updateBarButtons();
     return cachedState;
   }
 
@@ -696,6 +699,7 @@
         textarea.focus();
         return;
       }
+      const submitGen = gen;
       submitting = true;
       sendBtn.disabled = true;
       todoBtn.disabled = true;
@@ -707,7 +711,9 @@
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-        closeComposer();
+        if (submitGen === panelGeneration) {
+          closeComposer();
+        }
         await refreshState();
         if (data.item?.status === "sent") {
           const targetName = data.item.delivered_to_name || data.item.delivered_to || "agent";
@@ -716,9 +722,11 @@
           showToast(mode === "todo" ? "Saved to TODO queue" : "Queued (no live target found)");
         }
       } catch (err) {
-        submitting = false;
-        sendBtn.disabled = false;
-        todoBtn.disabled = false;
+        if (submitGen === panelGeneration) {
+          submitting = false;
+          sendBtn.disabled = false;
+          todoBtn.disabled = false;
+        }
         showToast(`Failed to save annotation: ${err.message || err}`);
       }
     }

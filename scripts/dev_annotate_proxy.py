@@ -19,7 +19,9 @@ import http.server
 import io
 import ipaddress
 import json
+import math
 import os
+import re
 import secrets
 import shlex
 import shutil
@@ -282,18 +284,15 @@ def normalize_authority(value: str, *, default_port: int | None = None) -> str |
         return None
     if "/" in raw or "@" in raw or "?" in raw or "#" in raw:
         return None
-    parsed = urlsplit(f"http://{raw}")
-    if (
-        not parsed.hostname
-        or parsed.username is not None
-        or parsed.password is not None
-    ):
-        return None
     try:
+        parsed = urlsplit(f"http://{raw}")
+        hostname = parsed.hostname
         port = parsed.port
     except ValueError:
         return None
-    host = parsed.hostname.lower()
+    if not hostname or parsed.username is not None or parsed.password is not None:
+        return None
+    host = hostname.lower()
     host_repr = f"[{host}]" if ":" in host else host
     effective_port = port if port is not None else default_port
     if effective_port is None:
@@ -408,10 +407,11 @@ def load_toml_config(path: Path) -> dict[str, Any]:
             if (
                 isinstance(value, bool)
                 or not isinstance(value, (int, float))
+                or not math.isfinite(float(value))
                 or value <= 0
             ):
                 raise ValueError(
-                    f"config key 'claude_timeout' in {path} must be a positive number"
+                    f"config key 'claude_timeout' in {path} must be a finite positive number"
                 )
             validated[key] = float(value)
         elif key == "claude_max_concurrent":
@@ -828,25 +828,6 @@ class ClaudeTmuxSink:
         self._which = which
         self._runner = runner
 
-    def _verify_live_claude_pane(self, tmux_bin: str, pane_id: str) -> bool:
-        try:
-            proc = self._runner(
-                [
-                    tmux_bin,
-                    "display-message",
-                    "-p",
-                    "-t",
-                    pane_id,
-                    "#{pane_current_command}",
-                ],
-                timeout=5.0,
-            )
-        except (OSError, subprocess.SubprocessError):
-            return False
-        if proc.returncode != 0:
-            return False
-        return _is_claude_foreground_command(proc.stdout.strip())
-
     def discover(self) -> AgentTarget | None:
         tmux_bin = self._which("tmux")
         if not tmux_bin:
@@ -906,15 +887,12 @@ class ClaudeTmuxSink:
                 delivered=False,
                 error="No live Claude tmux pane matching repository",
             )
-        if not self._verify_live_claude_pane(tmux_bin, resolved.id):
+        if not re.fullmatch(r"%[0-9]+", resolved.id):
             return DeliveryResult(
                 delivered=False,
-                error=(
-                    f"refusing to paste into tmux pane {resolved.id}: "
-                    "foreground command is not claude"
-                ),
+                error=f"invalid tmux pane id: {resolved.id!r}",
             )
-        buffer_name = f"wgse-ann-{item.get('id', secrets.token_hex(4))}"
+        buffer_name = f"wgse-ann-{secrets.token_hex(6)}"
         tmp_path: Path | None = None
         try:
             with tempfile.NamedTemporaryFile(
@@ -927,28 +905,53 @@ class ClaudeTmuxSink:
                 tmp_path = Path(tmp_file.name)
                 tmp_file.write(prompt)
                 tmp_file.flush()
-            steps = [
+            load_proc = self._runner(
                 [tmux_bin, "load-buffer", "-b", buffer_name, str(tmp_path)],
+                timeout=10.0,
+            )
+            if load_proc.returncode != 0:
+                detail = (load_proc.stderr or load_proc.stdout or "").strip()
+                return DeliveryResult(
+                    delivered=False,
+                    error=f"tmux load-buffer failed: {detail}".strip(": "),
+                )
+            # Atomic check-and-deliver inside tmux's server loop: if Claude exited
+            # during load-buffer, neither paste-buffer nor send-keys runs.
+            deliver_cmd = (
+                f"paste-buffer -d -p -b {buffer_name} -t {resolved.id} ; "
+                f"send-keys -t {resolved.id} Enter ; "
+                "display-message -p DELIVERED"
+            )
+            reject_cmd = (
+                f"delete-buffer -b {buffer_name} ; display-message -p NOT_CLAUDE"
+            )
+            atomic_proc = self._runner(
                 [
                     tmux_bin,
-                    "paste-buffer",
-                    "-d",
-                    "-p",
-                    "-b",
-                    buffer_name,
+                    "if-shell",
+                    "-F",
                     "-t",
                     resolved.id,
+                    "#{==:#{pane_current_command},claude}",
+                    deliver_cmd,
+                    reject_cmd,
                 ],
-                [tmux_bin, "send-keys", "-t", resolved.id, "Enter"],
-            ]
-            for step in steps:
-                proc = self._runner(step, timeout=10.0)
-                if proc.returncode != 0:
-                    detail = (proc.stderr or proc.stdout or "").strip()
-                    return DeliveryResult(
-                        delivered=False,
-                        error=f"tmux {step[1]} failed: {detail}".strip(": "),
-                    )
+                timeout=10.0,
+            )
+            if atomic_proc.returncode != 0:
+                detail = (atomic_proc.stderr or atomic_proc.stdout or "").strip()
+                return DeliveryResult(
+                    delivered=False,
+                    error=f"tmux if-shell failed: {detail}".strip(": "),
+                )
+            if atomic_proc.stdout.strip() != "DELIVERED":
+                return DeliveryResult(
+                    delivered=False,
+                    error=(
+                        f"refusing to paste into tmux pane {resolved.id}: "
+                        "foreground command is not claude"
+                    ),
+                )
             return DeliveryResult(delivered=True, target=resolved)
         except (OSError, subprocess.SubprocessError) as exc:
             return DeliveryResult(delivered=False, error=f"tmux delivery failed: {exc}")
@@ -1006,8 +1009,8 @@ class ClaudePrintSink:
         which: Callable[[str], str | None] = shutil.which,
         spawner: Callable[..., Any] = subprocess.Popen,
     ) -> None:
-        if timeout <= 0:
-            raise ValueError("claude_timeout must be > 0")
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("claude_timeout must be a finite number > 0")
         if max_concurrent < 1:
             raise ValueError("claude_max_concurrent must be >= 1")
         self.repo = repo
@@ -1059,6 +1062,15 @@ class ClaudePrintSink:
                 delivered=False,
                 error=f"Claude binary not found: {self.claude_bin}",
             )
+        try:
+            extra_flags = (
+                shlex.split(self.claude_flags) if self.claude_flags.strip() else []
+            )
+        except ValueError as exc:
+            return DeliveryResult(
+                delivered=False,
+                error=f"invalid --claude-flags: {exc}",
+            )
         if not self._semaphore.acquire(blocking=False):
             return DeliveryResult(
                 delivered=False,
@@ -1067,9 +1079,6 @@ class ClaudePrintSink:
                     "saved to queue"
                 ),
             )
-        extra_flags = (
-            shlex.split(self.claude_flags) if self.claude_flags.strip() else []
-        )
         argv = [resolved_bin, *extra_flags, "-p", prompt]
         try:
             proc = self._spawner(
@@ -1080,19 +1089,19 @@ class ClaudePrintSink:
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
             )
-        except OSError as exc:
+            watcher = threading.Thread(
+                target=self._supervise_child,
+                args=(proc,),
+                name=f"claude-print-watch-{item.get('id', 'job')}",
+                daemon=True,
+            )
+            watcher.start()
+        except Exception as exc:
             self._semaphore.release()
             return DeliveryResult(
                 delivered=False,
                 error=f"failed to launch claude -p: {exc}",
             )
-        watcher = threading.Thread(
-            target=self._supervise_child,
-            args=(proc,),
-            name=f"claude-print-watch-{item.get('id', 'job')}",
-            daemon=True,
-        )
-        watcher.start()
         pid = getattr(proc, "pid", None)
         delivered_target = AgentTarget(
             id=f"pid:{pid}" if pid is not None else "claude-print",
@@ -1626,10 +1635,31 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
             return False, int(raw_cl)
         return False, None
 
+    def end_headers(self) -> None:
+        self._response_headers_sent = True
+        super().end_headers()
+
+    def _has_request_body(self) -> bool:
+        is_chunked, content_length = self._request_framing
+        return is_chunked or (content_length is not None and content_length > 0)
+
     def _dispatch(self, method: str) -> None:
+        self._response_headers_sent = False
+        self._request_framing: tuple[bool, int | None] = (False, None)
+        self._body_consumed = False
         if "close" in _connection_header_tokens(list(self.headers.items())):
             self.close_connection = True
         if not self._validate_host_header():
+            if self.headers.get("Transfer-Encoding") or self.headers.get(
+                "Content-Length"
+            ):
+                self.close_connection = True
+            return
+        try:
+            self._request_framing = self._validate_framing_headers()
+        except _BodyReadError as exc:
+            self.close_connection = True
+            self._send_json(exc.status, {"error": exc.message})
             return
         path = urlsplit(self.path).path
         if path == "/__dev/annotate.js":
@@ -1656,6 +1686,8 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
         extra_headers: Sequence[tuple[str, str]] = (),
         send_body: bool = True,
     ) -> None:
+        if status >= 400 and self._has_request_body() and not self._body_consumed:
+            self.close_connection = True
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
@@ -1676,7 +1708,7 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
         )
 
     def _read_json_body(self, max_bytes: int) -> dict[str, Any]:
-        is_chunked, content_length = self._validate_framing_headers()
+        is_chunked, content_length = self._request_framing
         if is_chunked:
             raw = _read_chunked_body_bounded(self.rfile, max_bytes)
         elif content_length is not None:
@@ -1693,6 +1725,7 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
             raw = b"".join(chunks)
         else:
             raw = b""
+        self._body_consumed = True
         try:
             parsed = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -1701,9 +1734,18 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
             raise _BodyReadError(400, "JSON payload must be an object")
         return parsed
 
+    def _reject_unexpected_body(self) -> bool:
+        if self._has_request_body():
+            self.close_connection = True
+            self._send_json(400, {"error": "request body not allowed for this route"})
+            return True
+        return False
+
     def _handle_ui_script(self, method: str) -> None:
         if method not in {"GET", "HEAD"}:
             self._send_json(405, {"error": "method not allowed"})
+            return
+        if self._reject_unexpected_body():
             return
         try:
             script_bytes = self.server.ui_script_path.read_bytes()
@@ -1720,6 +1762,8 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
 
     def _handle_annotations_collection(self, method: str) -> None:
         if method == "GET":
+            if self._reject_unexpected_body():
+                return
             items = self.server.store.list_items()
             target = self.server.sink.discover()
             self._send_json(
@@ -1746,10 +1790,10 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(400, {"error": "note is required"})
                 return
             raw_mode = body.get("mode", "execute")
-            if raw_mode not in {"execute", "todo"}:
+            if not isinstance(raw_mode, str) or raw_mode not in {"execute", "todo"}:
                 self._send_json(400, {"error": "mode must be 'execute' or 'todo'"})
                 return
-            mode = str(raw_mode)
+            mode = raw_mode
             item: dict[str, Any] = {
                 "id": _new_annotation_id(),
                 "created_at": _utc_timestamp(),
@@ -1809,6 +1853,8 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
 
     def _handle_annotation_item(self, method: str, item_id: str) -> None:
         if method == "DELETE":
+            if self._reject_unexpected_body():
+                return
             if not self._validate_mutation_csrf():
                 self.close_connection = True
                 return
@@ -1914,15 +1960,16 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
             except ValueError:
                 canonical = ""
             if canonical in self.server.allowed_origins:
-                forwarded.append(("Origin", upstream.origin))
+                if "origin" not in hop_tokens:
+                    forwarded.append(("Origin", upstream.origin))
             elif method not in {"GET", "HEAD"}:
                 return None, 403, "forbidden cross-origin request"
-            else:
+            elif "origin" not in hop_tokens:
                 # Never rewrite a foreign Origin to the trusted upstream origin.
                 forwarded.append(("Origin", raw_origin))
 
         referers = self.headers.get_all("Referer") or []
-        if len(referers) == 1:
+        if len(referers) == 1 and "referer" not in hop_tokens:
             referer = referers[0]
             parsed_ref = urlsplit(referer)
             ref_origin = ""
@@ -1960,12 +2007,7 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
             self._send_json(err_status or 403, {"error": err_msg or "forbidden"})
             return
-        try:
-            is_chunked, content_length = self._validate_framing_headers()
-        except _BodyReadError as exc:
-            self.close_connection = True
-            self._send_json(exc.status, {"error": exc.message})
-            return
+        is_chunked, content_length = self._request_framing
 
         conn: http.client.HTTPConnection
         if upstream.scheme == "https":
@@ -1980,7 +2022,6 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
                 upstream.port,
                 timeout=UPSTREAM_CONNECT_TIMEOUT_SECONDS,
             )
-        headers_sent = False
         try:
             conn.putrequest(
                 method, self.path, skip_host=True, skip_accept_encoding=True
@@ -1999,6 +2040,7 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
                     conn.send(piece)
                     conn.send(b"\r\n")
                 conn.send(b"0\r\n\r\n")
+                self._body_consumed = True
             elif content_length is not None and content_length > 0:
                 remaining = content_length
                 while remaining > 0:
@@ -2007,16 +2049,17 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
                         raise _BodyReadError(400, "truncated request body")
                     conn.send(piece)
                     remaining -= len(piece)
+                self._body_consumed = True
 
             resp = conn.getresponse()
-            headers_sent = self._relay_upstream_response(method, conn, resp)
+            self._relay_upstream_response(method, conn, resp)
         except _BodyReadError as exc:
             self.close_connection = True
-            if not headers_sent:
+            if not self._response_headers_sent:
                 self._send_json(exc.status, {"error": exc.message})
         except (OSError, http.client.HTTPException) as exc:
             self.close_connection = True
-            if not headers_sent:
+            if not self._response_headers_sent:
                 self._send_json(502, {"error": f"upstream proxy error: {exc}"})
         finally:
             conn.close()
@@ -2026,7 +2069,7 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
         method: str,
         conn: http.client.HTTPConnection,
         resp: http.client.HTTPResponse,
-    ) -> bool:
+    ) -> None:
         upstream = self.server.upstream
         raw_headers = list(resp.getheaders())
         hop_tokens = HOP_BY_HOP_HEADERS | _connection_header_tokens(raw_headers)
@@ -2070,7 +2113,7 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(modified_body)
             self.wfile.flush()
-            return True
+            return
 
         no_body = (
             method == "HEAD" or resp.status in {204, 304} or (100 <= resp.status < 200)
@@ -2084,7 +2127,7 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
             ):
                 self.send_header("Content-Length", "0")
             self.end_headers()
-            return True
+            return
 
         if is_sse:
             _disable_response_socket_timeout(conn, resp)
@@ -2117,14 +2160,14 @@ class DevAnnotateHandler(http.server.BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError, OSError):
                 # Downstream client disconnected cleanly (common for EventSource tabs).
                 self.close_connection = True
-                return True
+                return
         if use_chunked:
             try:
                 self.wfile.write(b"0\r\n\r\n")
                 self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError, OSError):
                 self.close_connection = True
-        return True
+        return
 
 
 def create_proxy_server(
@@ -2198,8 +2241,8 @@ def _resolve_config(args: argparse.Namespace) -> ProxyConfig:
     allowed_origins = tuple(normalize_origin(entry) for entry in raw_origins)
 
     claude_timeout = float(_pick("claude_timeout", DEFAULT_CLAUDE_TIMEOUT_SECONDS))
-    if claude_timeout <= 0:
-        raise ValueError("--claude-timeout must be > 0")
+    if not math.isfinite(claude_timeout) or claude_timeout <= 0:
+        raise ValueError("--claude-timeout must be a finite number > 0")
     claude_max_concurrent = int(
         _pick("claude_max_concurrent", DEFAULT_CLAUDE_MAX_CONCURRENT)
     )

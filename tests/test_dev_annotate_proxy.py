@@ -213,6 +213,20 @@ def _make_upstream_handler(
                 self.end_headers()
                 return
 
+            if self.path == "/midstream-drop":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                first = b"first-part"
+                self.wfile.write(
+                    f"{len(first):x}\r\n".encode("ascii") + first + b"\r\n"
+                )
+                self.wfile.flush()
+                # Abort before terminating chunk so proxy read1() fails mid-stream.
+                self.close_connection = True
+                return
+
             if self.path == "/events":
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
@@ -680,22 +694,111 @@ def test_repeated_connection_headers_and_trailer_stripped(tmp_path: Path) -> Non
         assert "trailer" not in seen
         assert seen["x-client-keep"] == "keep-me"
 
+        # Origin & Referer nominated via Connection are not forwarded to upstream...
+        hop_origin_req = (
+            f"GET /hop-headers HTTP/1.1\r\n"
+            f"Host: {proxy_addr[0]}:{proxy_addr[1]}\r\n"
+            f"Connection: Origin, Referer, close\r\n"
+            f"Origin: http://{proxy_addr[0]}:{proxy_addr[1]}\r\n"
+            f"Referer: http://{proxy_addr[0]}:{proxy_addr[1]}/page\r\n"
+            f"\r\n"
+        ).encode("ascii")
+        raw_resp = _raw_http_exchange(proxy_addr, hop_origin_req)
+        _, _, body_bytes = raw_resp.partition(b"\r\n\r\n")
+        seen = json.loads(body_bytes.decode("utf-8"))["headers"]
+        assert "origin" not in seen
+        assert "referer" not in seen
+
+        # ...while local cross-origin enforcement on POST still rejects foreign Origin.
+        foreign_hop_post = (
+            f"POST /echo HTTP/1.1\r\n"
+            f"Host: {proxy_addr[0]}:{proxy_addr[1]}\r\n"
+            f"Connection: Origin, close\r\n"
+            f"Origin: https://attacker.example\r\n"
+            f"Content-Length: 4\r\n"
+            f"\r\n"
+            f"test"
+        ).encode("ascii")
+        raw_resp = _raw_http_exchange(proxy_addr, foreign_hop_post)
+        assert raw_resp.startswith(b"HTTP/1.1 403")
+
 
 def test_framing_ambiguity_body_limits_and_streaming_upload(tmp_path: Path) -> None:
     with _running_proxy(tmp_path) as (proxy_addr, _upstream_addr, _state, _queue_path):
-        # Ambiguous Transfer-Encoding + Content-Length rejected with 400.
-        ambiguous = (
-            f"POST /echo HTTP/1.1\r\n"
+        # Ambiguous Transfer-Encoding + Content-Length rejected with 400 on POST and GET.
+        for line in ("POST /echo HTTP/1.1", "GET /__dev/annotations HTTP/1.1"):
+            ambiguous = (
+                f"{line}\r\n"
+                f"Host: {proxy_addr[0]}:{proxy_addr[1]}\r\n"
+                f"Origin: http://{proxy_addr[0]}:{proxy_addr[1]}\r\n"
+                f"Transfer-Encoding: chunked\r\n"
+                f"Content-Length: 5\r\n"
+                f"Connection: close\r\n"
+                f"\r\n"
+                f"5\r\nhello\r\n0\r\n\r\n"
+            ).encode("ascii")
+            resp = _raw_http_exchange(proxy_addr, ambiguous)
+            assert resp.startswith(b"HTTP/1.1 400")
+
+        # Invalid Content-Length and unexpected bodies on GET/DELETE rejected with 400.
+        bad_delete_cl = (
+            f"DELETE /__dev/annotations/ann-1 HTTP/1.1\r\n"
             f"Host: {proxy_addr[0]}:{proxy_addr[1]}\r\n"
             f"Origin: http://{proxy_addr[0]}:{proxy_addr[1]}\r\n"
-            f"Transfer-Encoding: chunked\r\n"
-            f"Content-Length: 5\r\n"
+            f"Content-Type: application/json\r\n"
+            f"Content-Length: nope\r\n"
             f"Connection: close\r\n"
             f"\r\n"
-            f"5\r\nhello\r\n0\r\n\r\n"
         ).encode("ascii")
-        resp = _raw_http_exchange(proxy_addr, ambiguous)
-        assert resp.startswith(b"HTTP/1.1 400")
+        assert _raw_http_exchange(proxy_addr, bad_delete_cl).startswith(b"HTTP/1.1 400")
+
+        delete_with_body = (
+            f"DELETE /__dev/annotations/ann-1 HTTP/1.1\r\n"
+            f"Host: {proxy_addr[0]}:{proxy_addr[1]}\r\n"
+            f"Origin: http://{proxy_addr[0]}:{proxy_addr[1]}\r\n"
+            f"Content-Type: application/json\r\n"
+            f"Content-Length: 4\r\n"
+            f"Connection: close\r\n"
+            f"\r\n"
+            f"body"
+        ).encode("ascii")
+        assert _raw_http_exchange(proxy_addr, delete_with_body).startswith(
+            b"HTTP/1.1 400"
+        )
+
+        # Malformed bracketed Host authority returns 400 cleanly (never crashes).
+        malformed_host = (
+            b"GET /__dev/annotations HTTP/1.1\r\n"
+            b"Host: [::1\r\n"
+            b"Connection: close\r\n"
+            b"\r\n"
+        )
+        assert _raw_http_exchange(proxy_addr, malformed_host).startswith(
+            b"HTTP/1.1 400"
+        )
+
+        # Non-string JSON mode (e.g. list or dict) returns 400 cleanly.
+        for bad_mode in (["execute"], {"mode": "execute"}):
+            status, _h, _b = _http_request(
+                proxy_addr,
+                "POST",
+                "/__dev/annotations",
+                body=json.dumps({"note": "bad mode", "mode": bad_mode}).encode("utf-8"),
+                headers=_trusted_json_headers(proxy_addr),
+            )
+            assert status == 400
+
+        # Mid-stream upstream failure after first chunk closes cleanly without injecting 502.
+        drop_req = (
+            f"GET /midstream-drop HTTP/1.1\r\n"
+            f"Host: {proxy_addr[0]}:{proxy_addr[1]}\r\n"
+            f"Connection: close\r\n"
+            f"\r\n"
+        ).encode("ascii")
+        drop_resp = _raw_http_exchange(proxy_addr, drop_req)
+        assert drop_resp.startswith(b"HTTP/1.1 200")
+        assert b"first-part" in drop_resp
+        assert b"HTTP/1.1 502" not in drop_resp
 
         # Oversized Content-Length on /__dev/annotations rejected with 413 without buffering.
         oversized = (
@@ -1034,11 +1137,14 @@ def test_claude_tmux_sink_discovery_verification_and_control_char_safety(
     calls: list[list[str]] = []
     loaded_text: list[str] = []
     temp_paths_seen: list[Path] = []
+    executed_branches: list[str] = []
     live_cmd = "claude"
+    exit_claude_during_load = False
 
     def fake_runner(
         argv: list[str], **_kwargs: Any
     ) -> subprocess.CompletedProcess[str]:
+        nonlocal live_cmd
         calls.append(list(argv))
         subcmd = argv[1]
         if subcmd == "list-panes":
@@ -1050,16 +1156,24 @@ def test_claude_tmux_sink_discovery_verification_and_control_char_safety(
                 )
             )
         if subcmd == "display-message":
-            if "#{pane_current_command}" == argv[-1]:
-                return _completed(stdout=f"{live_cmd}\n")
             return _completed(stdout=f"%9\tdev:1.0\t{live_cmd}\t{repo}\n")
         if subcmd == "load-buffer":
             buf_file = Path(argv[-1])
             temp_paths_seen.append(buf_file)
             loaded_text.append(buf_file.read_text(encoding="utf-8"))
+            if exit_claude_during_load:
+                # Simulate Claude exiting to bash while load-buffer runs.
+                live_cmd = "bash"
             return _completed()
-        if subcmd in {"paste-buffer", "send-keys"}:
-            return _completed()
+        if subcmd == "if-shell":
+            # Evaluate tmux if-shell -F "#{==:#{pane_current_command},claude}" atomically.
+            condition, true_cmd, false_cmd = argv[5], argv[6], argv[7]
+            assert condition == "#{==:#{pane_current_command},claude}"
+            if live_cmd == "claude":
+                executed_branches.append(true_cmd)
+                return _completed(stdout="DELIVERED\n")
+            executed_branches.append(false_cmd)
+            return _completed(stdout="NOT_CLAUDE\n")
         return _completed(returncode=1)
 
     sink = proxy.ClaudeTmuxSink(
@@ -1080,15 +1194,9 @@ def test_claude_tmux_sink_discovery_verification_and_control_char_safety(
     assert loaded_text == ["Multi-line\nprompt $(echo safe)"]
     assert temp_paths_seen and not temp_paths_seen[0].exists()
     subcommands = [argv[1] for argv in calls]
-    assert subcommands == [
-        "list-panes",
-        "display-message",
-        "load-buffer",
-        "paste-buffer",
-        "send-keys",
-    ]
-    assert "%3" in calls[-2]
-    assert calls[-1][-1] == "Enter"
+    assert subcommands == ["list-panes", "load-buffer", "if-shell"]
+    assert "paste-buffer" in executed_branches[-1]
+    assert "send-keys -t %3 Enter" in executed_branches[-1]
 
     # Control characters are stripped by format_annotation_prompt...
     sanitized = proxy.format_annotation_prompt(
@@ -1115,8 +1223,21 @@ def test_claude_tmux_sink_discovery_verification_and_control_char_safety(
     assert "control" in rejected_ctrl.error.lower()
     assert calls == []
 
-    # Unsafe shell pane rejected immediately before delivery even with explicit target.
-    live_cmd = "bash"
+    # Foreground change during load-buffer: if-shell takes reject branch; neither paste nor Enter runs.
+    calls.clear()
+    executed_branches.clear()
+    live_cmd = "claude"
+    exit_claude_during_load = True
+    raced = sink.deliver({"id": "ann-race"}, "Safe prompt", target=target)
+    exit_claude_during_load = False
+    assert raced.delivered is False
+    assert "not claude" in raced.error.lower()
+    assert [argv[1] for argv in calls] == ["load-buffer", "if-shell"]
+    assert "paste-buffer" not in executed_branches[-1]
+    assert "send-keys" not in executed_branches[-1]
+    assert "delete-buffer" in executed_branches[-1]
+
+    # Explicit target running bash is also rejected during discovery.
     explicit_shell_sink = proxy.ClaudeTmuxSink(
         repo,
         tmux_target="dev:1.0",
@@ -1124,11 +1245,6 @@ def test_claude_tmux_sink_discovery_verification_and_control_char_safety(
         runner=fake_runner,
     )
     assert explicit_shell_sink.discover() is None
-    calls.clear()
-    rejected_pane = sink.deliver({"id": "ann-shell"}, "Safe prompt", target=target)
-    assert rejected_pane.delivered is False
-    assert "not claude" in rejected_pane.error.lower()
-    assert [argv[1] for argv in calls] == ["display-message"]
 
 
 def test_claude_print_sink_concurrency_limit_and_watchdog_timeout(
@@ -1194,6 +1310,30 @@ def test_claude_print_sink_concurrency_limit_and_watchdog_timeout(
         time.sleep(0.02)
         third = sink.deliver({"id": "ann-bg-3"}, "Slot freed")
     assert third.delivered is True
+
+    # Non-finite timeouts (inf/nan) are rejected in both constructor and CLI.
+    with pytest.raises(ValueError, match="finite"):
+        proxy.ClaudePrintSink(repo, timeout=float("inf"))
+    with pytest.raises(ValueError, match="finite"):
+        proxy.ClaudePrintSink(repo, timeout=float("nan"))
+    assert proxy.main(["serve", "--claude-timeout", "inf"]) == 2
+    assert proxy.main(["serve", "--claude-timeout", "nan"]) == 2
+
+    # Malformed --claude-flags fail before acquiring the concurrency semaphore.
+    bad_flags_sink = proxy.ClaudePrintSink(
+        repo,
+        claude_flags='"unclosed',
+        max_concurrent=1,
+        which=lambda name: "/usr/local/bin/claude" if name == "claude" else None,
+        spawner=fake_spawner,
+    )
+    bad_res = bad_flags_sink.deliver({"id": "ann-bad-flags"}, "test")
+    assert bad_res.delivered is False
+    assert "flags" in bad_res.error.lower()
+    # Semaphore slot is still available because shlex.split ran before acquire().
+    bad_flags_sink.claude_flags = ""
+    ok_after_bad = bad_flags_sink.deliver({"id": "ann-ok-after"}, "test")
+    assert ok_after_bad.delivered is True
 
 
 def test_command_sink_delivers_json_and_prompt_on_stdin(tmp_path: Path) -> None:
