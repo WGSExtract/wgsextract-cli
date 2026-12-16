@@ -362,6 +362,8 @@ func (s *Server) libraryLineageLookup(ws workspaceSnapshot) library.LineageLooku
 					JobID:           job.ID,
 					Op:              job.Op,
 					Finished:        finished,
+					FinishedNs:      job.FinishedNs,
+					FinishedSeq:     job.FinishedSeq,
 					OutputPath:      artPath,
 					OutputSize:      artSize,
 					SourcePaths:     sourcePaths,

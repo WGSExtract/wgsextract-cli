@@ -703,15 +703,7 @@ var nativeGuidedOperations = map[string]struct{}{
 }
 
 func compareGuidedCandidatesDesc(a, b jobs.JobSummary) bool {
-	if a.Finished != b.Finished {
-		ta, erra := time.Parse(time.RFC3339Nano, a.Finished)
-		tb, errb := time.Parse(time.RFC3339Nano, b.Finished)
-		if erra == nil && errb == nil && !ta.Equal(tb) {
-			return ta.After(tb)
-		}
-		return a.Finished > b.Finished
-	}
-	return a.ID > b.ID
+	return jobs.CompareSummaryFinishedDesc(a, b)
 }
 
 func (s *Server) handleNativeV1SourceJobs(w http.ResponseWriter, r *http.Request, ws workspaceSnapshot, mgr *jobs.Manager) {

@@ -95,6 +95,8 @@ type historyEntry struct {
 	detailPlain  JobDetail
 	detailRemote JobDetail
 	finished     string
+	finishedNs   int64
+	finishedSeq  uint64
 	recordMtime  int64
 	recordBytes  int64
 	logBytes     int64
@@ -144,6 +146,7 @@ type HistoryStore struct {
 	coverageIndex  map[coverageIndexKey]map[string]*historyEntry
 	sexIndex       map[coverageIndexKey]map[string]*historyEntry
 	totalBytes     int64
+	maxSeq         uint64
 	rerunOrigins   map[string]struct{}
 	pendingCleanup map[string]struct{}
 	recoveredIDs   []string
@@ -232,6 +235,13 @@ func (h *HistoryStore) RecoveredIDs() []string {
 	return append([]string(nil), h.recoveredIDs...)
 }
 
+// MaxSeq returns the highest persisted monotonic job sequence observed across loaded and saved records.
+func (h *HistoryStore) MaxSeq() uint64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.maxSeq
+}
+
 func (h *HistoryStore) recoverAndIndex() error {
 	dirFile, err := h.root.Open(".")
 	if err != nil {
@@ -255,9 +265,10 @@ func (h *HistoryStore) recoverAndIndex() error {
 		}
 	}
 
-	// Phase 2: load durable *.json records, recovering orphaned active jobs as interrupted
-	// (preserving retention protection matching src/wgsextract_cli/server/job_history.py).
-	now := h.now().UTC()
+	// Phase 2a: load durable *.json records and compute the maximum persisted sequence
+	// across all records before recovering orphaned jobs so recovery sequences stay
+	// strictly monotonic regardless of directory entry order.
+	loaded := make([]*JobRecord, 0, len(dirEntries))
 	for _, de := range dirEntries {
 		name := de.Name()
 		if !strings.HasSuffix(name, ".json") {
@@ -271,15 +282,35 @@ func (h *HistoryStore) recoverAndIndex() error {
 		if rerr != nil || rec == nil || rec.ID != jobID {
 			continue
 		}
+		if rec.CreatedSeq > h.maxSeq {
+			h.maxSeq = rec.CreatedSeq
+		}
+		if rec.FinishedSeq > h.maxSeq {
+			h.maxSeq = rec.FinishedSeq
+		}
 		if rec.RerunOf != nil && *rec.RerunOf != "" {
 			h.rerunOrigins[*rec.RerunOf] = struct{}{}
 		}
+		loaded = append(loaded, rec)
+	}
+	sort.Slice(loaded, func(i, j int) bool {
+		return compareRecordCreatedAsc(loaded[i], loaded[j])
+	})
+
+	// Phase 2b: recover orphaned active jobs as interrupted (preserving retention
+	// protection matching src/wgsextract_cli/server/job_history.py) and build index.
+	now := h.now().UTC()
+	for _, rec := range loaded {
 		if !rec.Done() {
 			rec.Status = StatusInterrupted
 			if rec.Finished == nil || *rec.Finished == "" {
 				ts := JobTimestamp(now)
 				rec.Finished = &ts
 				rec.FinishedNs = now.UnixNano()
+			}
+			if rec.FinishedSeq == 0 {
+				h.maxSeq++
+				rec.FinishedSeq = h.maxSeq
 			}
 			code := "server_restarted"
 			msg := "The server stopped before the job finished; rerun it to resume from its completed steps."
@@ -331,9 +362,18 @@ func (h *HistoryStore) SaveAdmitted(rec *JobRecord) error {
 		if entry, ok := h.entries[origin]; ok {
 			entry.keepRecord = true
 		}
+		if rec.CreatedSeq > h.maxSeq {
+			h.maxSeq = rec.CreatedSeq
+		}
 		return nil
 	}
-	return saveRecordInRoot(h.root, rec)
+	if err := saveRecordInRoot(h.root, rec); err != nil {
+		return err
+	}
+	if rec.CreatedSeq > h.maxSeq {
+		h.maxSeq = rec.CreatedSeq
+	}
+	return nil
 }
 
 // RemoveUnadmittedRecord removes a newly admitted record if admission rolls back before publication.
@@ -427,10 +467,7 @@ func (h *HistoryStore) Summaries(status string) []JobSummary {
 		out = append(out, entry.summary)
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].Created != out[j].Created {
-			return out[i].Created < out[j].Created
-		}
-		return out[i].ID < out[j].ID
+		return compareSummaryCreatedAsc(out[i], out[j])
 	})
 	return out
 }
@@ -451,10 +488,7 @@ func (h *HistoryStore) Details(status string, includeInputs bool) []JobDetail {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].Created != out[j].Created {
-			return out[i].Created < out[j].Created
-		}
-		return out[i].ID < out[j].ID
+		return compareDetailCreatedAsc(out[i], out[j])
 	})
 	return out
 }
@@ -471,10 +505,7 @@ func (h *HistoryStore) RemoteDetails(status string) []JobDetail {
 		out = append(out, cloneJobDetail(entry.detailRemote))
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].Created != out[j].Created {
-			return out[i].Created < out[j].Created
-		}
-		return out[i].ID < out[j].ID
+		return compareDetailCreatedAsc(out[i], out[j])
 	})
 	return out
 }
@@ -785,8 +816,11 @@ func (h *HistoryStore) Prune(release func(jobID string, removeRecord bool) bool)
 }
 
 func entryBefore(a, b *historyEntry) bool {
-	if a.finished != b.finished {
-		return a.finished < b.finished
+	if cmp := compareOrderKey(
+		orderKey{seq: a.finishedSeq, ns: a.finishedNs, ts: a.finished},
+		orderKey{seq: b.finishedSeq, ns: b.finishedNs, ts: b.finished},
+	); cmp != 0 {
+		return cmp < 0
 	}
 	if a.recordMtime != b.recordMtime {
 		return a.recordMtime < b.recordMtime
@@ -814,14 +848,26 @@ func (h *HistoryStore) indexLocked(rec *JobRecord) {
 	_, pinned := h.rerunOrigins[rec.ID]
 	keep := rerunInfo != nil || pinned || rec.BatchMember || keepResultRecord(rec)
 
+	if rec.CreatedSeq > h.maxSeq {
+		h.maxSeq = rec.CreatedSeq
+	}
+	if rec.FinishedSeq > h.maxSeq {
+		h.maxSeq = rec.FinishedSeq
+	}
+
 	finished := rec.Created
+	finishedNs := rec.CreatedNs
+	finishedSeq := rec.CreatedSeq
 	if rec.Finished != nil && *rec.Finished != "" {
 		finished = *rec.Finished
+		finishedNs = rec.FinishedNs
+		finishedSeq = rec.FinishedSeq
 	}
 
 	if prev, ok := h.entries[rec.ID]; ok {
 		h.totalBytes -= prev.recordBytes + prev.logBytes
 		h.unindexCoverageLocked(prev)
+		h.unindexSexLocked(prev)
 	}
 	recMtime := recInfo.ModTime().UnixNano()
 	entry := &historyEntry{
@@ -832,6 +878,8 @@ func (h *HistoryStore) indexLocked(rec *JobRecord) {
 		detailPlain:  rec.Detail(nil, false),
 		detailRemote: rec.RemoteDetail(nil),
 		finished:     finished,
+		finishedNs:   finishedNs,
+		finishedSeq:  finishedSeq,
 		recordMtime:  recMtime,
 		recordBytes:  recBytes,
 		logBytes:     logBytes,
@@ -1035,10 +1083,7 @@ func MergeSummaries(live, saved []JobSummary, status string) []JobSummary {
 		out = append(out, s)
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].Created != out[j].Created {
-			return out[i].Created < out[j].Created
-		}
-		return out[i].ID < out[j].ID
+		return compareSummaryCreatedAsc(out[i], out[j])
 	})
 	return out
 }
@@ -1063,10 +1108,7 @@ func MergeDetails(live, saved []JobDetail, status string) []JobDetail {
 		out = append(out, d)
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].Created != out[j].Created {
-			return out[i].Created < out[j].Created
-		}
-		return out[i].ID < out[j].ID
+		return compareDetailCreatedAsc(out[i], out[j])
 	})
 	return out
 }

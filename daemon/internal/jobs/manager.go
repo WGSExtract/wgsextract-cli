@@ -182,6 +182,7 @@ type Manager struct {
 	unsavedSex           map[string]*SexReceipt
 	unsavedSexIndex      map[coverageIndexKey]map[string]*SexReceipt
 	finished             []string
+	seq                  uint64
 
 	allowedMu      sync.RWMutex
 	allowed        []string
@@ -287,6 +288,7 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 		unsavedCoverageIndex: make(map[coverageIndexKey]map[string]*CoverageReceipt),
 		unsavedSex:           make(map[string]*SexReceipt),
 		unsavedSexIndex:      make(map[coverageIndexKey]map[string]*SexReceipt),
+		seq:                  history.MaxSeq(),
 	}
 	m.cond = sync.NewCond(&m.mu)
 	// Run an initial retention pass on startup just like jobs.py.
@@ -873,14 +875,20 @@ func (m *Manager) Submit(req SubmitRequest) (*JobSnapshot, error) {
 		r := req.RerunOf
 		rerunOf = &r
 	}
+	m.mu.Lock()
+	createdAt := m.now()
+	createdSeq := m.nextSeqLocked()
+	m.mu.Unlock()
 	rec := &JobRecord{
-		Schema:      RecordSchema,
-		ID:          jobID,
-		Op:          req.Op,
-		Kind:        kind,
-		Params:      params,
-		Status:      StatusQueued,
-		Created:     JobTimestamp(m.now()),
+		Schema:         RecordSchema,
+		ID:             jobID,
+		Op:             req.Op,
+		Kind:           kind,
+		Params:         params,
+		Status:         StatusQueued,
+		Created:        JobTimestamp(createdAt),
+		CreatedNs:      createdAt.UnixNano(),
+		CreatedSeq:     createdSeq,
 		Card:           cloneBoolPtr(req.Card),
 		ServerPID:      os.Getpid(),
 		BatchMember:    req.BatchMember,
@@ -1066,7 +1074,13 @@ func (m *Manager) SubmitBatch(reqs []SubmitRequest) ([]string, error) {
 
 	// Persist all records before publishing any of them to the live queue.
 	managed := make([]*managedJob, len(reqs))
-	createdAt := JobTimestamp(m.now())
+	m.mu.Lock()
+	createdTime := m.now()
+	firstSeq := m.seq + 1
+	m.seq += uint64(len(reqs))
+	m.mu.Unlock()
+	createdAt := JobTimestamp(createdTime)
+	createdNs := createdTime.UnixNano()
 	for i, req := range reqs {
 		kind := req.Kind
 		if kind == "" {
@@ -1077,13 +1091,15 @@ func (m *Manager) SubmitBatch(reqs []SubmitRequest) ([]string, error) {
 			params = map[string]any{}
 		}
 		rec := &JobRecord{
-			Schema:      RecordSchema,
-			ID:          ids[i],
-			Op:          req.Op,
-			Kind:        kind,
-			Params:      params,
-			Status:      StatusQueued,
-			Created:     createdAt,
+			Schema:         RecordSchema,
+			ID:             ids[i],
+			Op:             req.Op,
+			Kind:           kind,
+			Params:         params,
+			Status:         StatusQueued,
+			Created:        createdAt,
+			CreatedNs:      createdNs,
+			CreatedSeq:     firstSeq + uint64(i),
 			Card:           cloneBoolPtr(req.Card),
 			ServerPID:      os.Getpid(),
 			BatchMember:    true,
@@ -2467,12 +2483,18 @@ func (m *Manager) completeWorker(
 	mj.markDone()
 }
 
+func (m *Manager) nextSeqLocked() uint64 {
+	m.seq++
+	return m.seq
+}
+
 func (m *Manager) finishLocked(mj *managedJob, status Status, jobErr *JobError) {
 	now := m.now()
 	ts := JobTimestamp(now)
 	mj.rec.Status = status
 	mj.rec.Finished = &ts
 	mj.rec.FinishedNs = now.UnixNano()
+	mj.rec.FinishedSeq = m.nextSeqLocked()
 	if status == StatusCancelled {
 		c := CancelledExitCode
 		mj.rec.ExitCode = &c
