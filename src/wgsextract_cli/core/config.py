@@ -267,12 +267,20 @@ def legacy_config_paths() -> list[Path]:
     return paths
 
 
-def default_config_path() -> Path:
-    """config.toml in the users workspace, unless an older install already
-    keeps one where the CLI used to (it stays there)."""
+def workspace_config_path() -> Path:
+    """config.toml in the users workspace."""
     from wgsextract_cli.core.users_workspace import users_workspace
 
-    workspace_config = users_workspace() / "config.toml"
+    return users_workspace() / "config.toml"
+
+
+def default_config_path() -> Path:
+    """Primary config.toml path (and where ``save_config`` writes by default):
+    the users workspace config when it exists or when no legacy config exists,
+    otherwise the existing legacy config for an older install."""
+    workspace_config = workspace_config_path()
+    if workspace_config.is_file():
+        return workspace_config
     for legacy in legacy_config_paths():
         if legacy.is_file():
             return legacy
@@ -283,6 +291,56 @@ def get_config_path() -> Path:
     """Get the path to the config.toml file."""
     selected = _state().path
     return selected if selected is not None else default_config_path()
+
+
+def _machine_config_path() -> Path | None:
+    """Path to a machine-wide install's config.toml, if one is installed."""
+    # Not core.runtime: this runs on every start, even --version (#1506).
+    from wgsextract_cli.core.install_record import machine_install
+
+    install = machine_install()
+    return install.config_path if install else None
+
+
+def config_layer_paths() -> list[Path]:
+    """Ordered config files from lowest to highest precedence.
+
+    When an explicit ``--config`` path is selected, only that file is read.
+    Otherwise, machine-wide defaults (when installed) sit beneath any existing
+    legacy per-user config files, which sit beneath the users-workspace config.
+    """
+    selected = _state().path
+    if selected is not None:
+        return [selected]
+
+    primary = get_config_path()
+    layers: list[Path] = []
+    seen: set[Path] = set()
+
+    def _add(path: Path) -> None:
+        resolved = path.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            layers.append(path)
+
+    machine_path = _machine_config_path()
+    if machine_path is not None and machine_path.is_file():
+        _add(machine_path)
+
+    workspace_config = workspace_config_path()
+    legacy_paths = legacy_config_paths()
+    standard_targets = {
+        workspace_config.resolve(),
+        *(path.resolve() for path in legacy_paths),
+    }
+    if primary.resolve() in standard_targets:
+        for legacy in reversed(legacy_paths):
+            if legacy.is_file() and legacy.resolve() != primary.resolve():
+                _add(legacy)
+
+    if primary.is_file() or not layers:
+        _add(primary)
+    return layers
 
 
 def read_toml(path: Path) -> dict[str, Any]:
@@ -311,40 +369,48 @@ def _read_toml(path: Path, *, settings_errors: bool) -> dict[str, Any]:
         raise WGSExtractError(f"Invalid UTF-8 in {path} at byte {e.start + 1}") from e
 
 
+def load_config_with_origins() -> tuple[dict[str, Any], dict[str, Path]]:
+    """Load effective settings along with the config file that supplied each key.
+
+    Table entries are keyed as ``"<table>.<key>"`` (matching ``configuration_rows``).
+    Later layers override earlier layers key-by-key.
+    """
+    merged: dict[str, Any] = {}
+    origins: dict[str, Path] = {}
+    for layer_path in config_layer_paths():
+        layer = _settings_file(layer_path)
+        if not layer:
+            continue
+        merged = _layered(merged, layer)
+        for key, value in layer.items():
+            if isinstance(value, Mapping):
+                for subkey in value:
+                    origins[f"{key}.{subkey}"] = layer_path
+            else:
+                origins[key] = layer_path
+    return merged, origins
+
+
 def load_config() -> dict[str, Any]:
-    """
-    Load configuration from the standard config file.
-    """
-    config_path = get_config_path()
-    if _state().path is None:
-        from wgsextract_cli.core.users_workspace import users_workspace
+    """Load effective configuration across active config layers."""
+    return load_config_with_origins()[0]
 
-        workspace_config = users_workspace() / "config.toml"
-        if (
-            config_path.is_file()
-            and workspace_config.is_file()
-            and config_path.resolve() != workspace_config.resolve()
-        ):
-            import logging
 
-            logging.warning(
-                "Multiple configuration files exist: using existing CLI config %s; "
-                "ignoring workspace config %s. Use --config PATH to choose explicitly.",
-                config_path,
-                workspace_config,
-            )
-    return _layered(_machine_defaults(), _settings_file(config_path))
+def setting_origins() -> dict[str, Path]:
+    """Return the config file that supplied each effective setting."""
+    with _load_lock:
+        state = _state()
+        if state.loaded:
+            return dict(state.origins)
+    return load_config_with_origins()[1]
 
 
 def _machine_defaults() -> dict[str, Any]:
     """A machine-wide install's config.toml (in its shared data folder): the
     defaults every user's own config.toml overrides. ``save_config`` never
     writes it; the install does."""
-    # Not core.runtime: this runs on every start, even --version (#1506).
-    from wgsextract_cli.core.install_record import machine_install
-
-    install = machine_install()
-    return _settings_file(install.config_path) if install else {}
+    machine_path = _machine_config_path()
+    return _settings_file(machine_path) if machine_path else {}
 
 
 def _layered(defaults: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
@@ -480,7 +546,9 @@ def _load() -> None:
     """Load the running operation's config.toml into its settings."""
     with _load_lock:
         state = _state()
-        state.values = load_config()
+        values, origins = load_config_with_origins()
+        state.values = values
+        state.origins = origins
         state.loaded = True
 
 
@@ -500,7 +568,12 @@ def snapshot_config() -> ConfigState:
     with _load_lock:
         ensure_settings_loaded()
         state = _state()
-        return ConfigState(path=state.path, values=dict(state.values), loaded=True)
+        return ConfigState(
+            path=state.path,
+            values=dict(state.values),
+            loaded=True,
+            origins=dict(state.origins),
+        )
 
 
 def select_process_config(path: str | os.PathLike[str] | None) -> None:

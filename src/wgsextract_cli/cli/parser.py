@@ -12,7 +12,12 @@ from wgsextract_cli.commands.registry import (
     COMMAND_TIERS,
     CommandRegistration,
 )
-from wgsextract_cli.core.config import get_config_path, settings
+from wgsextract_cli.core.config import (
+    config_layer_paths,
+    get_config_path,
+    setting_origins,
+    settings,
+)
 from wgsextract_cli.core.messages import CLI_HELP
 from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.paths import ONLINE_ONLY_APPROVAL_FLAG
@@ -502,6 +507,11 @@ def build_parser(
     config_parser = subparsers.add_parser(
         "config", help="Show configuration information."
     )
+    config_parser.add_argument(
+        "--show-origin",
+        action="store_true",
+        help="Show the config file that supplied each setting.",
+    )
     config_parser.set_defaults(func=run_config)
 
     if lazy:
@@ -747,13 +757,23 @@ def _thread_count_arg(value: str) -> int | None:
 
 
 def run_config(args: argparse.Namespace) -> None:
+    show_origin = bool(getattr(args, "show_origin", False))
     config_path = get_config_path()
     print(f"Config Directory: {config_path.parent}")
     print(f"Config File:      {config_path}")
+    existing_layers = [path for path in config_layer_paths() if path.is_file()]
+    if (show_origin or len(existing_layers) > 1) and existing_layers:
+        print("Config Layers:    " + " -> ".join(str(path) for path in existing_layers))
 
     print("\nConfiguration Settings:")
-    print(f"{'Variable':<20} {'Value':<30} {'Status'}")
-    print("-" * 65)
+    if show_origin:
+        origins = setting_origins()
+        print(f"{'Variable':<20} {'Value':<30} {'Status':<15} {'Origin'}")
+        print("-" * 85)
+    else:
+        origins = {}
+        print(f"{'Variable':<20} {'Value':<30} {'Status'}")
+        print("-" * 65)
 
     for key, default, current_val in configuration_rows(settings):
         if current_val is not None:
@@ -763,7 +783,16 @@ def run_config(args: argparse.Namespace) -> None:
             status = "[DEFAULT/UNSET]"
             val_str = _display_config_value(key, default)
 
-        print(f"{key:<20} {val_str:<30} {status}")
+        if show_origin:
+            if current_val is None:
+                origin = "default"
+            elif key in origins:
+                origin = str(origins[key])
+            else:
+                origin = "(in-memory)"
+            print(f"{key:<20} {val_str:<30} {status:<15} {origin}")
+        else:
+            print(f"{key:<20} {val_str:<30} {status}")
 
     if not config_path.exists():
         bootstrap_default_config(config_path)
