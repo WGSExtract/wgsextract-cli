@@ -45,64 +45,53 @@ class QcCoverageParams(Params):
     outdir: Path | None = outdir_param()
     region: str | None = param(
         None,
-        help=CLI_HELP["arg_region"]
-        + "; with --by, declare the assessed scope (all targets must fit inside it); "
-        "otherwise the whole alignment header is the assessed scope",
+        help=CLI_HELP["arg_region"] + "; sets assessed scope with --by",
         flags=("-r", "--region"),
     )
     quick: bool = param(
         False,
-        help="Estimate per-chromosome breadth by sampling ~1,000 evenly spaced, "
-        "length-weighted 1 kb windows instead of scanning the whole file.",
+        help="Fast breadth estimate from ~1,000 sampled 1 kb windows.",
         action="store_true",
     )
     bins: bool = param(
         False,
-        help="Report exact per-contig depth 0, 1-3, 4-7 and 8+ breadth of the "
-        "non-N bases in one streaming pass.",
+        help="Report exact per-contig depth 0, 1-3, 4-7 and 8+ breadth.",
         action="store_true",
     )
     with_bins: bool = param(
         False,
-        help="Also measure the --bins depth breadth and show its table in place "
-        "of the coverage table, which info --detailed then shows; up-to-date "
-        "whole-file reports are shown again instead of rescanned.",
+        help="Include --bins breadth table; reuses current whole-file reports.",
         action="store_true",
     )
     by: Path | None = param(
         None,
-        help="Report depth per target of this BED (e.g. from 'health panel bed'): mean, "
-        "median and the fraction at >=10x, 20x, 30x and --min-depth, plus the "
-        "on- versus off-target enrichment",
+        help="Per-target depth and enrichment for this BED (e.g. from 'health panel bed').",
         flags=("--by",),
         path="file",
         metavar="BED",
     )
     wes: bool = param(
         False,
-        help="Report depth per target of the reference library's exome (WES) "
-        "regions for the input's build (GRCh37 or GRCh38), as --by does",
+        help="Per-target depth for reference exome (WES) regions (GRCh37/GRCh38).",
         action="store_true",
         doc="Like ``by`` with the reference library's exome (WES) BED for the "
         "input's build, matched to its contig names.",
     )
     min_depth: int = param(
         30,
-        help="With --by or --wes, list targets whose mean depth is below this "
-        "(default: 30)",
+        help="Flag --by/--wes targets below this mean depth (default: 30).",
         flags=("--min-depth",),
         metavar="N",
         minimum=0,
     )
     table_format: str | None = table_format_param(
-        f"{_TABLES}. With --bins, --by or --wes, that table's format instead",
+        f"{_TABLES}. With --bins, --by or --wes, sets that table's format.",
         doc=f"{_TABLES}; None saves none. With bins, by or wes, that table's "
         "format instead (None: tsv).",
     )
     status: bool = param(
         False,
-        help="Only report whether the --with-bins reports in --outdir are "
-        "newer than the input (current), so a run would show them again",
+        help="Check whether --with-bins reports in --outdir are current.",
         action="store_true",
         doc="Only report whether the with_bins reports in outdir are newer "
         "than the input; details ``current``, ``coverage``, ``coverage_bins``.",

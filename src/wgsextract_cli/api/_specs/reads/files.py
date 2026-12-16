@@ -94,8 +94,7 @@ class ReadsConvertParams(Params):
     COMMAND = "reads convert"
 
     to: Literal["cram", "bam", "fastq", "ubam"] = param(
-        help="Target format: cram (indexed CRAM), bam (indexed BAM), "
-        "fastq (paired FASTQs) or ubam (queryname-sorted unaligned BAM).",
+        help="Target format: cram, bam, fastq (paired), or ubam (unaligned BAM).",
         choices=READS_CONVERT_FORMATS,
         required_message="--to is required.",
     )
@@ -110,15 +109,12 @@ class ReadsConvertParams(Params):
     gene: str | None = _gene_param()
     cram_version: str | None = param(
         None,
-        help="CRAM version to output (default: 3.0 for better compatibility; "
-        "only with --to cram).",
+        help="CRAM version (default: 3.0; --to cram only).",
         choices=("2.1", "3.0", "3.1"),
     )
     mimalloc: str | None = param(
         None,
-        help="Windows CRAM 3.1: use the installed native mimalloc encoder (auto) "
-        "or system allocator (off). Default: config mimalloc, else auto "
-        "(only with --to cram).",
+        help="Windows CRAM 3.1 allocator: auto or off (--to cram only).",
         doc="Only native Windows CRAM 3.1 encoding with a local reference uses "
         "the validated samtools-mimalloc variant; unavailable variants fall back "
         "to samtools. The compatibility default CRAM 3.0 is unchanged.",
@@ -127,9 +123,7 @@ class ReadsConvertParams(Params):
     )
     r1: str | Path | None = param(
         None,
-        help="With --to fastq: Read 1 output FASTQ (a bare name goes in "
-        "--outdir; default: <input>_R1.fastq.gz). With --to ubam: Read 1 "
-        "input FASTQ (instead of --input).",
+        help="Read 1 FASTQ: output with --to fastq, input with --to ubam.",
         doc="With to='fastq', Read 1 FASTQ to write (a bare name goes in "
         "outdir, a path is used as given; default <input>_R1.fastq.gz). "
         "With to='ubam', Read 1 input FASTQ file (instead of input).",
@@ -137,35 +131,29 @@ class ReadsConvertParams(Params):
     )
     r2: str | Path | None = param(
         None,
-        help="With --to fastq: Read 2 output FASTQ (a bare name goes in "
-        "--outdir; default: <input>_R2.fastq.gz). With --to ubam: Read 2 "
-        "input FASTQ for paired-end --r1.",
+        help="Read 2 FASTQ: output with --to fastq, input with --to ubam.",
         doc="With to='fastq', Read 2 FASTQ to write (a bare name goes in "
         "outdir, a path is used as given; default <input>_R2.fastq.gz). "
         "With to='ubam', Read 2 input FASTQ file for paired-end r1.",
         may_name_file=True,
     )
     se: str | None = _fastq_param(
-        "FASTQ for reads without a mate (a bare name goes in --outdir; "
-        "only with --to fastq)",
+        "Unpaired reads FASTQ (--to fastq only).",
         "FASTQ for reads without a mate (only with to='fastq')",
         False,
     )
     sample: str | None = param(
         None,
-        help="Sample name (SM) for --to ubam FASTQ input, or for a BAM/CRAM "
-        "without @RG lines (default: the input file name).",
+        help="Read-group SM for --to ubam (default: input filename).",
         sample_role="output_label",
     )
     library: str | None = param(
         None,
-        help="Library name (LB) for a new read group (default: lib1; "
-        "only with --to ubam).",
+        help="Read-group LB for --to ubam (default: lib1).",
     )
     platform: str | None = param(
         None,
-        help="Sequencing platform (PL) for a new read group (default: detected "
-        "from the read names; only with --to ubam).",
+        help="Read-group PL for --to ubam (default: detected from reads).",
         choices=UBAM_PLATFORMS,
     )
 
