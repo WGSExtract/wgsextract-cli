@@ -3804,6 +3804,16 @@
 "next.library.sex.noY" = "Kein Y-Chromosom nachgewiesen (weiblich, %{source})"  # i18n-source-hash:c5fd8f0f
 "next.library.sex.notMeaningful" = "Nicht sinnvoll: %{reason}"  # i18n-source-hash:05f0e58d
 "next.library.sex.yUnavailable" = "%{reason}. Für Y-DNA-Haplogruppen ist ein Y-Chromosom erforderlich. Verwenden Sie stattdessen mtDNA."  # i18n-source-hash:3453a57a
+"next.library.storage.alignment" = "CRAM / BAM"  # i18n-ignore
+"next.library.storage.dfasta" = "dFASTA"  # i18n-ignore
+"next.library.storage.fastq" = "FASTQ"  # i18n-ignore
+"next.library.storage.label" = "Speicher nach Dateityp"  # i18n-source-hash:03739874
+"next.library.storage.microarray" = "Mikroarray"  # i18n-source-hash:460d4369
+"next.library.storage.onlineOnly.one" = "%{count} nur online"  # i18n-source-hash:e86f5ce8
+"next.library.storage.onlineOnly.other" = "%{count} nur online"  # i18n-source-hash:e86f5ce8
+"next.library.storage.other" = "Sonstige"  # i18n-source-hash:6e6a6f20
+"next.library.storage.total" = "Gesamt %{size}"  # i18n-source-hash:f505ad21
+"next.library.storage.variant" = "VCF / gVCF"  # i18n-ignore
 "next.library.summary.allFiles" = "Alle Dateien"  # i18n-source-hash:f7857dcc
 "next.library.summary.coverage" = "Abdeckung"  # i18n-source-hash:80e13549
 "next.library.summary.filterAll" = "Alle"  # i18n-source-hash:6a720856
