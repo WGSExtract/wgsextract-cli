@@ -562,9 +562,10 @@ def test_public_download_plan_expands_known_redirect_origins(tmp_path: Path) -> 
         params_from_json(find_spec("ref/aadr"), {"ref": str(library)}), guard
     )
     assert set(aadr_plan["origins"]) == {
-        "https://dataverse.harvard.edu",
-        "https://dvn-cloud-iqss.s3.amazonaws.com",
-        "https://dvn-cloud.s3.amazonaws.com",
+        "https://api.github.com",
+        "https://github.com",
+        "https://objects.githubusercontent.com",
+        "https://release-assets.githubusercontent.com",
     }
 
     pharmgkb_plan = public_download_plan(

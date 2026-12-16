@@ -417,11 +417,11 @@ def test_aadr_public_download_follows_dataverse_303_to_s3_and_blocks_unrelated(
     library.mkdir()
     params = params_from_json(find_spec("ref/aadr"), {"ref": str(library)})
     plan = public_download_plan(params, PathGuard([library]))
-    assert "https://dataverse.harvard.edu" in plan["origins"]
-    assert "https://dvn-cloud-iqss.s3.amazonaws.com" in plan["origins"]
+    assert "https://github.com" in plan["origins"]
+    assert "https://release-assets.githubusercontent.com" in plan["origins"]
 
     s3_url = (
-        "https://dvn-cloud-iqss.s3.amazonaws.com/10.7910/DVN/FFIDCW/19ea"
+        "https://release-assets.githubusercontent.com/github-production-release-asset/aadr"
         "?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=signed123"
     )
     evil_url = "https://unapproved.example/leak/data?X-Amz-Signature=secret456"
