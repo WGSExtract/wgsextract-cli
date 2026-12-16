@@ -316,17 +316,17 @@ def test_full_size_fake_bam_has_human_contig_lengths_without_a_reference(
     ]
 
 
-def test_qc_fake_data_accepts_build_aliases() -> None:
-    from wgsextract_cli.cli.registration import qc as qc_registration
+def test_dev_fake_data_accepts_build_aliases() -> None:
+    from wgsextract_cli.cli.registration import dev as dev_registration
 
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="command")
-    qc_registration.register(subparsers, argparse.ArgumentParser(add_help=False))
+    dev_registration.register(subparsers, argparse.ArgumentParser(add_help=False))
 
-    args = parser.parse_args(["qc", "fake-data", "--build", "GRCh37"])
+    args = parser.parse_args(["dev", "fake-data", "--build", "GRCh37"])
     assert args.build == "GRCh37"
 
-    args = parser.parse_args(["qc", "fake-data", "--build", "hs38d1"])
+    args = parser.parse_args(["dev", "fake-data", "--build", "hs38d1"])
     assert args.build == "hs38d1"
 
 

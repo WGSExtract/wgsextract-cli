@@ -1069,7 +1069,7 @@ test("#2294: gene-page prerequisites controller drops stale responses across sup
           displayName: "WGS Extract",
           pages: [],
           prerequisites: {
-            command: { executable: "wgsextract", arguments: ["ref", "needs"] },
+            command: { executable: "wgsextract", arguments: ["tools", "needs"] },
             executables: { wgsextract: [] },
             kindLabels: {},
           },

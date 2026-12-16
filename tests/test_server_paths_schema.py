@@ -376,9 +376,9 @@ def test_path_guard_covers_the_deps_check_tool(tool):
     # PR #495 review: shutil.which() probes a path-shaped tool name, which
     # could reach outside the allowed folders or a network share.
     guard = PathGuard([r"C:\data"], pathmod=_RecordingFlavour())
-    guard.check(params_from_json(find("deps/check"), {"tool": "samtools"}))
+    guard.check(params_from_json(find("tools/check"), {"tool": "samtools"}))
     with pytest.raises(RequestError) as refused:
-        guard.check(params_from_json(find("deps/check"), {"tool": tool}))
+        guard.check(params_from_json(find("tools/check"), {"tool": tool}))
     assert refused.value.code in ("usage", "path_not_allowed")
 
 

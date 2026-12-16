@@ -22,7 +22,7 @@ from tests.fake_tool_launchers import python_tool
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 
 from wgsextract_cli.api import CancelToken
-from wgsextract_cli.api.benchmark import BenchmarkParams, benchmark
+from wgsextract_cli.api.dev import DevBenchmarkParams, benchmark
 from wgsextract_cli.core import execution_context, process_registry
 from wgsextract_cli.core._windows_job import WindowsJob
 from wgsextract_cli.core.dependencies import get_jar_dir
@@ -806,7 +806,7 @@ subprocess.Popen(
     )
     try:
         result = benchmark(
-            BenchmarkParams(
+            DevBenchmarkParams(
                 outdir=runs.parent, profile="smoke", suite="core", threads=2
             ),
             cancel=token,

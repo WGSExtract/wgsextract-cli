@@ -86,12 +86,18 @@ def test_1120_inference_requires_an_explicit_optional_install(
 
 @pytest.mark.usefixtures("_cached_parser")
 @pytest.mark.parametrize(
-    ("group", "input_field"), [("ref", "checkpoint"), ("vcf", "model")]
+    ("command_path", "input_field"),
+    [
+        (["tools", "model", "clair3-onnx"], "checkpoint"),
+        (["vcf", "clair3-onnx"], "model"),
+    ],
 )
-def test_1120_onnx_help_exposes_typed_inputs(group: str, input_field: str) -> None:
+def test_1120_onnx_help_exposes_typed_inputs(
+    command_path: list[str], input_field: str
+) -> None:
     from tests.fakes.in_process_cli import run_cli_in_process
 
-    code, stdout, _stderr = run_cli_in_process(["help", group, "clair3-onnx", "--json"])
+    code, stdout, _stderr = run_cli_in_process(["help", *command_path, "--json"])
     assert code == 0
     (command,) = json.loads(stdout)["commands"]
     schema = command["input_schema"]

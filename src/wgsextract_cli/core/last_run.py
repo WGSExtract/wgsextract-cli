@@ -24,10 +24,10 @@ LOG_TAIL_LINES = 200
 # Commands that never replace the record: reporting on the last run must not
 # report on itself, and a server shutting down must not hide the last job.
 UNRECORDED_COMMANDS = frozenset({"help", "config", "report-issue", "serve"})
-# Subcommands that never replace it either: the pre-run checks (`ref needs`,
-# which the app runs before every action, and `deps ready`) would hide the
+# Subcommands that never replace it either: the pre-run checks (`tools needs`,
+# which the app runs before every action, and `tools ready`) would hide the
 # real run.
-UNRECORDED_SUBCOMMANDS = frozenset({"ref needs", "deps ready"})
+UNRECORDED_SUBCOMMANDS = frozenset({"tools needs", "tools ready"})
 
 
 def state_directory() -> Path:

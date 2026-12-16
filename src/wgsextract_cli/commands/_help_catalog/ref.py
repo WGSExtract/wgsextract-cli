@@ -32,13 +32,6 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract ref test-genome --install",
         "wgsextract --json ref test-genome",
     ),
-    "ref needs": _h(
-        "Prints the missing reference genome, annotation data or optional tool and the command "
-        "that installs each; writes no files. With --json, the result's "
-        "details.missing lists them.",
-        "wgsextract ref needs -- info --input sample.cram",
-        "wgsextract --json ref needs -- call small --input sample.bam",
-    ),
     "ref download": _h(
         "The FASTA at --out.",
         "wgsextract ref download --url https://example.org/genome.fa.gz "
@@ -55,11 +48,6 @@ ENTRIES: dict[str, CommandHelp] = {
         "--delete removes them.",
         "wgsextract ref dense-sa --ref hs38.fa",
         "wgsextract ref dense-sa --ref hs38.fa --list",
-    ),
-    "ref clair3-onnx": _h(
-        "The verified ONNX graph at --output. Does not download weights.",
-        "wgsextract ref clair3-onnx --stage pileup "
-        "--checkpoint r1041_e82_400bps_sup_v400/pileup.pt --output pileup.onnx",
     ),
     "ref verify": _h(
         "Prints what is missing or damaged; creates a missing .fai (and .gzi for "

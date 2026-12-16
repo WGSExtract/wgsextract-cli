@@ -21,7 +21,7 @@ body:
       label: Steps to reproduce
       description: >-
         The commands you ran. If you can, reproduce the problem on public or fake
-        data (`wgsextract example-genome list`, `wgsextract qc fake-data`) so the
+        data (`wgsextract example-genome list`, `wgsextract dev fake-data`) so the
         steps can be shared.
       placeholder: |
         1. wgsextract ...

@@ -2,8 +2,8 @@
 
 Historical measurements used to choose the format of the reference bootstrap bundle. The benchmark script that produced them has since been removed from the repository.
 
-For current pipeline benchmarks, use [`wgsextract benchmark`](resource_estimates.md#pipeline-benchmarks)
-(`wgsextract benchmark --help` lists datasets and profiles). These historical
+For current pipeline benchmarks, use [`wgsextract dev benchmark`](resource_estimates.md#pipeline-benchmarks)
+(`wgsextract dev benchmark --help` lists datasets and profiles). These historical
 compression measurements are not extraction, alignment, or variant-calling benchmarks.
 
 **Source data:** `reference/microarray/raw_file_templates`

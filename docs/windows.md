@@ -11,7 +11,7 @@ directly.
 Run `install_windows.bat` from PowerShell or a command prompt, in the folder
 you downloaded the CLI to (or alone, in an empty folder: it then downloads the
 latest release there first). It installs Pixi for your user if it is missing,
-installs the Pixi environment and checks the tools with `wgsextract deps check`.
+installs the Pixi environment and checks the tools with `wgsextract tools check`.
 
 The installer retries if Pixi rejects a downloaded Conda package because of a
 ZIP or digest error. Each attempt uses the same lockfile and pinned digests.
@@ -104,10 +104,10 @@ described above, for your user only, and needs no administrator.
 ### When Windows blocks an installed tool
 
 Smart App Control or App Control for Business (WDAC) can block an executable
-even though Pixi installed it. The full `wgsextract deps check` starts each tool
-to check that it runs; `deps check --tool NAME` only locates it. If Windows
+even though Pixi installed it. The full `wgsextract tools check` starts each tool
+to check that it runs; `tools check --tool NAME` only locates it. If Windows
 blocks the `wgsextract.exe` launcher itself, run the check through Python
-with `pixi run python -m wgsextract_cli deps check`.
+with `pixi run python -m wgsextract_cli tools check`.
 
 Use a signed build that your policy allows or ask your administrator for an
 approved build. Paired alignment uses `samtools markdup` when Windows blocks
@@ -274,7 +274,7 @@ below.
 haplocheck 1.3.3 can't load its HTML report template on Windows, so
 `lineage mt --contamination` writes only its text reports there
 and warns `haplocheck_no_html`.
-`deps check` lists what isn't available on Windows (for example Ensembl VEP,
+`tools check` lists what isn't available on Windows (for example Ensembl VEP,
 DeepVariant, Delly and FreeBayes).
 
 Variant effect prediction runs on Windows with vep-rs, the default VEP
@@ -323,7 +323,7 @@ wrappers, so paths with spaces work. Install the runtime and check it with:
 
 ```bat
 pixi install --locked -e pharmcat
-pixi run wgsextract deps check --tool pharmcat_python
+pixi run wgsextract tools check --tool pharmcat_python
 ```
 
 `health cyp2d6` and `health hla` don't run on Windows, so without
@@ -428,7 +428,7 @@ The default Pixi environment on Windows x86-64 includes `wgse-bwa` from
 [`windows-tools-15`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-15).
 When BWA is selected, `reads align` and `reads realign` use the validated `wgse-bwa.exe`
 from the environment. No manual PATH or configuration changes are needed.
-Run `pixi run wgsextract deps check --tool wgse-bwa` to see the installed path.
+Run `pixi run wgsextract tools check --tool wgse-bwa` to see the installed path.
 To use a different build, set an explicit path in `config.toml`:
 
 ```toml
@@ -469,7 +469,7 @@ The default Pixi environment on Windows x86-64 includes `wgse-minimap2` from
 [`windows-tools-15`](https://github.com/WGSExtract/wgsextract-cli/releases/tag/windows-tools-15).
 With `native_aligners = "auto"`, `reads align` and `reads realign` use it instead of
 stock minimap2 for long reads. No manual PATH or configuration changes are
-needed. Run `pixi run wgsextract deps check --tool wgse-minimap2` to see the
+needed. Run `pixi run wgsextract tools check --tool wgse-minimap2` to see the
 installed path.
 
 The `map-ont`, `map-hifi` and `map-pb` presets can run their gap fills on

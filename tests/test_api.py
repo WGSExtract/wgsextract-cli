@@ -653,7 +653,7 @@ def test_read_only_calls_run_at_once_on_threads_without_cross_talk(fake_data, tm
             api.InfoParams(input=bam, ref=ref, outdir=tmp_path / "info"), **kw
         ),
         "b": lambda **kw: api.ref.status(api.RefStatusParams(), **kw),
-        "c": lambda **kw: api.deps.check(api.DepsCheckParams(tool="samtools"), **kw),
+        "c": lambda **kw: api.tools.check(api.ToolsCheckParams(tool="samtools"), **kw),
     }
     together = threading.Barrier(len(calls), timeout=60)
     met: set[str] = set()
@@ -933,7 +933,7 @@ def test_use_config_inside_a_scope_selects_the_process_config(tmp_path):
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell script tool")
 def test_entering_a_scoped_config_keeps_the_tool_versions_found(tmp_path, monkeypatch):
     """#824 review: entering scoped_config cleared the process's tool caches
-    while other calls read them (a KeyError in deps check). A scope with the
+    while other calls read them (a KeyError in tools check). A scope with the
     same tool command can reuse its version probe."""
     from wgsextract_cli.core.dependency_checks import get_tool_version
 

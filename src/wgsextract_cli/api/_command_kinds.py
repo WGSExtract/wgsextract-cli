@@ -22,8 +22,8 @@ READ_ONLY_COMMANDS = frozenset(
         "ref library-list",
         "report-delta",
         "example-genome list",
-        "deps check",
-        "deps list",
+        "tools check",
+        "tools list",
     }
 )
 
@@ -32,7 +32,7 @@ READ_ONLY_COMMANDS = frozenset(
 # `sample` only reads and edits the small workspace file; `mygenomes` only
 # its library's catalogs.
 CLI_READ_ONLY_COMMANDS = frozenset(
-    {"help", "config", "deps", "report-issue", "sample", "mygenomes", "serve"}
+    {"help", "config", "tools", "report-issue", "sample", "mygenomes", "serve"}
 )
 
 CALL_TYPES = ("snp", "indel", "sv", "cnv")

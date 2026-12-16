@@ -1,4 +1,4 @@
-"""Missing tools: what verification and `deps check` tell the user, and how
+"""Missing tools: what verification and `tools check` tell the user, and how
 resolved tool commands are split into arguments."""
 
 import logging
@@ -95,7 +95,7 @@ def test_the_install_command_deps_check_offers_makes_the_tool_available(
     python_tool(prefix / "bin", "vep", "")
 
     with pytest.raises(api.CommandFailed) as error:
-        api.deps.check(api.DepsCheckParams(tool="vep"))
+        api.tools.check(api.ToolsCheckParams(tool="vep"))
     message = str(error.value)
     assert message.startswith("Tool not found: vep. Run: ")
     elsewhere = host.parent / "elsewhere"
@@ -103,7 +103,7 @@ def test_the_install_command_deps_check_offers_makes_the_tool_available(
     subprocess.run(shlex.split(message.split("Run: ", 1)[1]), cwd=elsewhere, check=True)
     clear_tool_caches()  # as a new CLI process would start
 
-    assert api.deps.check(api.DepsCheckParams(tool="vep")).text.strip()
+    assert api.tools.check(api.ToolsCheckParams(tool="vep")).text.strip()
 
 
 @posix_pixi
@@ -113,7 +113,7 @@ def test_no_install_command_for_a_tool_this_platforms_lockfile_lacks(host, fake_
     fake_pixi.env("pacbio", locked=("sniffles",), installed=False)
 
     with pytest.raises(api.CommandFailed) as error:
-        api.deps.check(api.DepsCheckParams(tool="pbmm2"))
+        api.tools.check(api.ToolsCheckParams(tool="pbmm2"))
 
     assert str(error.value) == "Tool not found: pbmm2"
 

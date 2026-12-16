@@ -102,9 +102,9 @@ def os_name() -> str:
 
 
 def host_details() -> dict[str, object]:
-    """This computer for `deps list`: OS, CPU architecture, cores, memory, and
+    """This computer for `tools list`: OS, CPU architecture, cores, memory, and
     free space where WGS Extract writes (one entry per disk). Empty if the
-    system won't say: `deps list` must not fail over it."""
+    system won't say: `tools list` must not fail over it."""
     import psutil
 
     try:

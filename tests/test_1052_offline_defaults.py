@@ -557,8 +557,8 @@ def test_1052_explicit_real_benchmark_download_is_not_blocked(tmp_path):
         archive.writestr("README", "deliberately lacks benchmark inputs")
     cache = tmp_path / "datasets"
     with serving(body.getvalue()) as server:
-        result = api.benchmark.benchmark(
-            api.BenchmarkParams(
+        result = api.dev.benchmark(
+            api.DevBenchmarkParams(
                 dataset="real",
                 profile="smoke",
                 outdir=tmp_path / "benchmark",

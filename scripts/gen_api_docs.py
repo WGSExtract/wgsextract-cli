@@ -45,10 +45,10 @@ GROUPS = (
     api.lookup,
     api.sample,
     api.support,
-    api.deps,
+    api.tools,
     api.examples,
     api.vep,
-    api.benchmark,
+    api.dev,
 )
 RUNTIME = (api.ProgressEvent, api.ProgressCallback, api.CancelToken, api.CommandFailed)
 

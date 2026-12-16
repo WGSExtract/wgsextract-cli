@@ -271,10 +271,10 @@ Fake BAMs come from a fast streaming generator by default, for both scaled and `
 
 ::: code-panel title=fake-data.sh subtitle="test artifacts"
 ```
-wgsextract qc fake-data --type bam --coverage 1 --outdir out/fake-fast
-wgsextract qc fake-data --type bam,vcf,fastq --coverage 0.1 --outdir out/fake-all
-wgsextract qc fake-data --type bam --coverage 0.1 --full-size --outdir out/fake-full
-wgsextract qc fake-data --type bam --coverage 1 --legacy-bam --outdir out/fake-legacy
+wgsextract dev fake-data --type bam --coverage 1 --outdir out/fake-fast
+wgsextract dev fake-data --type bam,vcf,fastq --coverage 0.1 --outdir out/fake-all
+wgsextract dev fake-data --type bam --coverage 0.1 --full-size --outdir out/fake-full
+wgsextract dev fake-data --type bam --coverage 1 --legacy-bam --outdir out/fake-legacy
 ```
 :::
 :::
@@ -291,8 +291,8 @@ The [microarray benchmarks](https://github.com/WGSExtract/wgsextract-cli/blob/ma
 
 ::: code-panel title=benchmark.sh subtitle="small first"
 ```
-wgsextract benchmark --profile smoke --suite core --outdir out/benchmark-smoke
-wgsextract benchmark --help
+wgsextract dev benchmark --profile smoke --suite core --outdir out/benchmark-smoke
+wgsextract dev benchmark --help
 ```
 :::
 :::

@@ -370,7 +370,7 @@ How refusals are classified:
   contradicts `--cram`, `bam to-ubam` without exactly one of `--input` and
   `--r1`, `methylation --combine-strands` with a non-CpG context, `sign verify
   --allowed-signers` without `--identity`, a non-positive `benchmark
-  --coverage` or `--target-count`, `qc fake-data --legacy-bam --full-size`,
+  --coverage` or `--target-count`, `dev fake-data --legacy-bam --full-size`,
   `example-genome download --method aspera` without a key, a resource file
   option of a `vcf` annotator (`--clinvar-file`, `--gnomad-file`,
   `--cadd-indel-file`, `--gnomad-sv-file` and the rest, or its config.toml setting)
@@ -383,8 +383,8 @@ How refusals are classified:
   `call sv` on Windows), or an input that needs one (Ultima reads needing
   GATK, or `call small --caller deepvariant --gpu` on reads it detects as Ultima). No choice
   of options would help.
-- **A required tool is missing → 3.** This includes `deps check` when a
-  mandatory tool is missing, `deps check --tool NAME` when `NAME` is not
+- **A required tool is missing → 3.** This includes `tools check` when a
+  mandatory tool is missing, `tools check --tool NAME` when `NAME` is not
   found, and a missing container setup (Docker or its daemon, an image, or for
   `--gpu` the NVIDIA driver or container runtime, or `curl`/`ascp` for
   `example-genome download`). Missing optional tools are reported but keep exit 0.

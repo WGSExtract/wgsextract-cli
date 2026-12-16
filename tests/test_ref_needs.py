@@ -1,4 +1,4 @@
-"""`wgsextract ref needs -- COMMAND`: the reference data a command line needs
+"""`wgsextract tools needs -- COMMAND`: the reference data a command line needs
 and the library lacks, so the desktop app can offer to install it before the
 run (a CRAM whose hs37d5 wasn't installed ran `info` and reported "Could not
 compute" for every read-based field)."""
@@ -195,7 +195,7 @@ def _needs(capsys, library: Path, *command: str) -> list[dict]:
         f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
     )
     capsys.readouterr()
-    main(["--config", str(config), "--json", "ref", "needs", "--", *command])
+    main(["--config", str(config), "--json", "tools", "needs", "--", *command])
     return json.loads(capsys.readouterr().out)["details"]["missing"]
 
 
@@ -413,7 +413,7 @@ def test_the_check_is_not_recorded_as_the_last_run(tmp_path, library, capsys):
         f"log_dir = {json.dumps(str(logs))}\n",
         encoding="utf-8",
     )
-    main(["--config", str(config), "ref", "needs", "--", "info", "--input", "x.bam"])
+    main(["--config", str(config), "tools", "needs", "--", "info", "--input", "x.bam"])
 
     assert not last_run_path().exists()
     assert not logs.exists() or not any(logs.iterdir())
@@ -431,7 +431,7 @@ def test_report_json_prints_only_the_missing_list(tmp_path, library, capsys):
         [
             "--config",
             str(config),
-            "ref",
+            "tools",
             "needs",
             "--report-json",
             "--",

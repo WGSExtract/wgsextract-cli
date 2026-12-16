@@ -1,4 +1,4 @@
-"""Parameter declarations for the deps API and command runners."""
+"""Parameter declarations for the tools API and command runners."""
 
 from __future__ import annotations
 
@@ -9,10 +9,10 @@ from .._params import Params, param
 
 
 @dataclass(frozen=True, kw_only=True)
-class DepsCheckParams(Params):
+class ToolsCheckParams(Params):
     """Check the installed tools, or one ``tool``."""
 
-    COMMAND = "deps check"
+    COMMAND = "tools check"
 
     tool: str | None = param(
         None,
@@ -23,17 +23,17 @@ class DepsCheckParams(Params):
 
 
 @dataclass(frozen=True, kw_only=True)
-class DepsListParams(Params):
+class ToolsListParams(Params):
     """List every tool, its status and whether it can be installed or removed."""
 
-    COMMAND = "deps list"
+    COMMAND = "tools list"
 
 
 @dataclass(frozen=True, kw_only=True)
-class DepsReadyParams(Params):
+class ToolsReadyParams(Params):
     """Report whether a command line can run here without the network."""
 
-    COMMAND = "deps ready"
+    COMMAND = "tools ready"
     LOCAL_ONLY = True
     CLI_INPUT_SCHEMA = False
 
@@ -46,9 +46,31 @@ class DepsReadyParams(Params):
     )
 
 
+@dataclass(frozen=True, kw_only=True)
+class ToolsNeedsParams(Params):
+    """Report the reference data and optional tools a command line needs."""
+
+    COMMAND = "tools needs"
+    LOCAL_ONLY = True
+    CLI_INPUT_SCHEMA = False
+
+    report_json: bool = param(
+        False,
+        help='Print only {"missing": [...]} as JSON, for the desktop app.',
+        action="store_true",
+    )
+    command_line: tuple[str, ...] = param(
+        help="The wgsextract command line to check, after --.",
+        doc="The command line to check: its arguments after ``wgsextract``.",
+        remainder=True,
+        metavar="-- COMMAND ...",
+        may_name_file=True,
+    )
+
+
 def _tool_param() -> Any:
     return param(
-        help="The optional tool, as 'deps list' names it (e.g. gatk).",
+        help="The optional tool, as 'tools list' names it (e.g. gatk).",
         doc="The optional tool, as list names it (e.g. gatk).",
         positional=True,
         metavar="TOOL",
@@ -56,10 +78,10 @@ def _tool_param() -> Any:
 
 
 @dataclass(frozen=True, kw_only=True)
-class DepsInstallParams(Params):
+class ToolsInstallParams(Params):
     """Download and install an optional tool."""
 
-    COMMAND = "deps install"
+    COMMAND = "tools install"
     LOCAL_ONLY = True
 
     tool: str = _tool_param()
@@ -71,10 +93,10 @@ class DepsInstallParams(Params):
 
 
 @dataclass(frozen=True, kw_only=True)
-class DepsUninstallParams(Params):
+class ToolsRemoveParams(Params):
     """Remove the Pixi environment providing an optional tool."""
 
-    COMMAND = "deps uninstall"
+    COMMAND = "tools remove"
     LOCAL_ONLY = True
     DELETES = True
 

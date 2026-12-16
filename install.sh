@@ -938,7 +938,7 @@ export PIXI_CACHE_DIR
 log "Checking installation..."
 "$PIXI" run wgsextract --help >/dev/null
 "$PIXI" run wgsextract help --all --json >/dev/null
-"$PIXI" run wgsextract deps check >/dev/null
+"$PIXI" run wgsextract tools check >/dev/null
 
 if [ -n "$DETACHED_BACKUP" ]; then
     current_envs="$(CDPATH= cd -P "$APP_DIR/.pixi/envs" && pwd -P)"

@@ -52,10 +52,10 @@ from .reports import (
 )
 
 if TYPE_CHECKING:
-    from wgsextract_cli.api._specs.benchmark import BenchmarkParams
+    from wgsextract_cli.api._specs.dev import DevBenchmarkParams
 
 
-def _benchmark_root(params: BenchmarkParams) -> Path:
+def _benchmark_root(params: DevBenchmarkParams) -> Path:
     if params.outdir:
         return params.outdir.expanduser().resolve()
     return (Path.cwd() / "out" / "benchmark").resolve()
@@ -99,7 +99,7 @@ def _remove_cancelled_run(run_dir: Path, error: BaseException) -> None:
             time.sleep(0.05)
 
 
-def _benchmark_thread_plan(params: BenchmarkParams) -> BenchmarkThreadPlan:
+def _benchmark_thread_plan(params: DevBenchmarkParams) -> BenchmarkThreadPlan:
     if params.threads is not None:
         return BenchmarkThreadPlan(
             str(params.threads), int(params.threads), "explicit --threads override"
@@ -110,7 +110,7 @@ def _benchmark_thread_plan(params: BenchmarkParams) -> BenchmarkThreadPlan:
 
 
 def run_benchmark(
-    params: BenchmarkParams,
+    params: DevBenchmarkParams,
     *,
     debug: bool = False,
     quiet: bool = False,
@@ -172,7 +172,7 @@ def run_benchmark(
 
 
 def _run(
-    params: BenchmarkParams,
+    params: DevBenchmarkParams,
     job: BenchmarkJob,
     thread_plan: BenchmarkThreadPlan,
     outdir: Path,

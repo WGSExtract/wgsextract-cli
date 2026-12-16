@@ -18,6 +18,7 @@ class CommandTier:
     name: str
     tier: str
     summary: str
+    hidden: bool = False
 
 
 # Top-level commands by tier. The core tier is the consumer journey, in the
@@ -63,7 +64,7 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
     CommandTier(
         "ref", SETUP, "Download and check reference genomes and annotation data."
     ),
-    CommandTier("deps", SETUP, "Check, install and remove the external tools."),
+    CommandTier("tools", SETUP, "Check, install and remove external tools and models."),
     CommandTier(
         "example-genome", SETUP, "Download public example genomes to practise on."
     ),
@@ -95,7 +96,7 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
         ADVANCED,
         "Research-only clinical, PGx, gene and panel analyses.",
     ),
-    CommandTier("qc", ADVANCED, "Read and VCF quality reports; fake test data."),
+    CommandTier("qc", ADVANCED, "Read and VCF quality reports."),
     CommandTier("fastq", ADVANCED, "Describe and merge FASTQ files by lane and run."),
     CommandTier(
         "raw",
@@ -125,7 +126,12 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
         ADVANCED,
         "What changed between two reports: findings, releases.",
     ),
-    CommandTier("benchmark", ADVANCED, "Time the main workflows on test data."),
+    CommandTier(
+        "dev",
+        ADVANCED,
+        "Developer-only test data and benchmarking.",
+        hidden=True,
+    ),
     CommandTier(
         "serve", ADVANCED, "Local HTTP/JSON and MCP server for apps and AI agents."
     ),
@@ -207,7 +213,7 @@ JOURNEYS: tuple[Journey, ...] = (
     Journey(
         "Nothing yet (a first run)",
         (
-            ("deps check", "check that the external tools are installed"),
+            ("tools check", "check that the external tools are installed"),
             ("ref bootstrap", "download the small shared files, e.g. liftover chains"),
             ("ref library", "download a reference genome"),
             ("example-genome download", "get a public example genome to practise on"),

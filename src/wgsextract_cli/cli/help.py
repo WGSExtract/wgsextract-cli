@@ -228,11 +228,13 @@ def command_map(color: bool) -> str:
     for tier in (CORE, SETUP):
         lines.append(_heading(f"{TIER_TITLES[tier]}:", color))
         for command in COMMAND_TIERS:
-            if command.tier == tier and command.name != "help":
+            if command.tier == tier and command.name != "help" and not command.hidden:
                 pad = " " * max(1, _NAME_WIDTH - len(command.name))
                 lines.append(f"  {_name(command.name, color)}{pad}{command.summary}")
         lines.append("")
-    advanced = ", ".join(c.name for c in COMMAND_TIERS if c.tier == ADVANCED)
+    advanced = ", ".join(
+        c.name for c in COMMAND_TIERS if c.tier == ADVANCED and not c.hidden
+    )
     lines += _wrap(f"{TIER_TITLES[ADVANCED]}: {advanced}", color, TIER_TITLES[ADVANCED])
     lines += _wrap(
         "More: 'wgsextract help --all' lists every command; 'wgsextract help "
@@ -733,7 +735,7 @@ def render_markdown(parser: argparse.ArgumentParser) -> str:
         "for a compact index, then `wgsextract help <command> --json` for "
         "options and schemas; `wgsextract help --all --json --full` dumps everything. "
         "*Needs* lists the external tools a "
-        "command checks for (`wgsextract deps check` shows which are "
+        "command checks for (`wgsextract tools check` shows which are "
         "installed) and how long it typically takes.",
     ]
     out += ["", "## Start from what you have", ""]
@@ -810,7 +812,7 @@ def render_site_commands() -> str:
         out += [
             f"- `{command.name}`: {command.summary}"
             for command in COMMAND_TIERS
-            if command.tier == tier
+            if command.tier == tier and not command.hidden
         ]
         if tier == ADVANCED:
             names = ", ".join(f"`{path}`" for path in sorted(ADVANCED_SUBCOMMANDS))

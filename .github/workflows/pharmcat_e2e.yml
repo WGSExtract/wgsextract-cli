@@ -44,7 +44,7 @@ jobs:
       # Its infrequent 1 GB reference downloads must not evict the shared tool
       # environments (separate Linux/Windows entries would consume ~2 GB).
       - name: Check tools
-        run: pixi run wgsextract deps check --tool pharmcat_python
+        run: pixi run wgsextract tools check --tool pharmcat_python
       - name: health pgx on HG002 (paths with spaces)
         shell: bash
         run: |

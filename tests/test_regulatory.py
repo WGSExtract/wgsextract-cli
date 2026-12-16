@@ -390,7 +390,7 @@ def test_1624_missing_screen_requires_download_and_is_reused_offline(
         rc, stdout, err = run_cli_in_process(
             [
                 "--json",
-                "ref",
+                "tools",
                 "needs",
                 "--",
                 "annotate",

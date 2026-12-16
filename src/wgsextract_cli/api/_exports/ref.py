@@ -20,9 +20,6 @@ from ..ref import (
     RefCaddParams as RefCaddParams,
 )
 from ..ref import (
-    RefClair3OnnxParams as RefClair3OnnxParams,
-)
-from ..ref import (
     RefClinvarParams as RefClinvarParams,
 )
 from ..ref import (

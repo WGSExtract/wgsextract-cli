@@ -378,7 +378,7 @@ def test_2444_server_fallback_messages_use_new_page_names() -> None:
     assert origin_label(tools_job) == "From Tasks → Y haplogroup"
     deps_job = Job(
         id="deps-check",
-        op="deps/list",
+        op="tools/list",
         kind="query",
         params={},
         origin={"surface": "automatic"},

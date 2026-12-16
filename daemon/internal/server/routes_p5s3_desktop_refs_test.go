@@ -257,7 +257,7 @@ if [ "$1" = "info" ] && [ "$2" = "gene" ]; then
 EOF
   exit 0
 fi
-if [ "$1" = "ref" ] && [ "$2" = "needs" ]; then
+if [ "$1" = "tools" ] && [ "$2" = "needs" ]; then
   echo '{"missing":[{"id":"clinvar","kind":"annotation","name":"ClinVar","installArguments":["install-clinvar"]}]}'
   exit 0
 fi
@@ -295,7 +295,7 @@ exit 2
 		"prerequisites": map[string]any{
 			"command": map[string]any{
 				"executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-				"arguments":  []any{"ref", "needs", "--report-json", "--"},
+				"arguments":  []any{"tools", "needs", "--report-json", "--"},
 			},
 			"executables": map[string]any{
 				"{{bundleRoot}}/scripts/run-wgsextract.sh": []any{},

@@ -115,7 +115,7 @@ test("gene page prerequisites controller supports Cancel, Continue (after extern
         manifest: {
             id: "wgs-extract", displayName: "WGS Extract", pages: [],
             prerequisites: {
-                command: { executable: "wgsextract", arguments: ["ref", "needs", "--report-json", "--"] },
+                command: { executable: "wgsextract", arguments: ["tools", "needs", "--report-json", "--"] },
                 executables: { wgsextract: [] },
                 kindLabels: { annotation: "%{name} annotation data" },
             },

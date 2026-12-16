@@ -3812,7 +3812,7 @@ test(
         json: {
           jobs: [
             { id: "reference-probe", op: "ref/status", kind: "query", status: "running", created },
-            { id: "dependency-probe", op: "deps/list", kind: "query", status: "running", created },
+            { id: "dependency-probe", op: "tools/list", kind: "query", status: "running", created },
             { id: "other-job", op: "reads/align", kind: "job", status: "running", created },
             {
               id: "known-job",

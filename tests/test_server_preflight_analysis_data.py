@@ -740,7 +740,7 @@ def test_yleaf_missing_reports_only_mismatched_module_when_legacy_tree_matches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """When pre-#2676 yfull-tree/<version> matches SHA-256 while yfull-ybrowse-positions/<version>
-    has older mismatched sizes, preflight, ref status, and ref needs agree; bad bytes of equal
+    has older mismatched sizes, preflight, ref status, and tools needs agree; bad bytes of equal
     size in a legacy folder are still flagged as missing."""
     import argparse
 
@@ -797,7 +797,7 @@ def test_yleaf_missing_reports_only_mismatched_module_when_legacy_tree_matches(
     )
 
     # 1. Equal-size wrong bytes in legacy yfull-tree must still be flagged as missing
-    #    by preflight, ref status, and ref needs (even when yfull positions is present).
+    #    by preflight, ref status, and tools needs (even when yfull positions is present).
     corrupt_missing = _yleaf_missing(LineageYParams(input=sample, build="hg38"), "hg38")
     assert [asset.label for asset in corrupt_missing] == [
         "yfull tree",
@@ -818,7 +818,7 @@ def test_yleaf_missing_reports_only_mismatched_module_when_legacy_tree_matches(
 
     # 2. Once legacy yfull-tree content matches SHA-256:
     #    - with positions removed, only yfull positions is reported missing;
-    #    - with positions installed, preflight, ensure_module, ref status, and ref needs all agree.
+    #    - with positions installed, preflight, ensure_module, ref status, and tools needs all agree.
     expected_by_path = {
         (legacy_tree / name).resolve(): meta["sha256"]
         for name, meta in tree_files.items()

@@ -117,7 +117,9 @@ def test_2606_p10_managed_binary_paths_honors_live_catalog_patches_and_cold_impo
     spy_host = MagicMock(return_value="win-64")
     monkeypatch.setattr(managed_binary_catalog, "host_platform", spy_host)
     assert _managed_binary_paths.current_host_platform() == "win-64"
-    assert pixi_tools.pixi_install_command("plink2") == "wgsextract deps install plink2"
+    assert (
+        pixi_tools.pixi_install_command("plink2") == "wgsextract tools install plink2"
+    )
     assert spy_host.call_count >= 2
 
     # When managed_binary_catalog is loaded, pixi_install_command also honors live
@@ -152,7 +154,7 @@ def test_2606_p10_managed_binary_paths_honors_live_catalog_patches_and_cold_impo
     )
     assert (
         pixi_tools.pixi_install_command("samtools")
-        == "wgsextract deps install samtools"
+        == "wgsextract tools install samtools"
     )
 
     fake_exe = str(tmp_path / "patched-dorado")

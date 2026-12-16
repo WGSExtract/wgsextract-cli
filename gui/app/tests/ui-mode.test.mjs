@@ -46,7 +46,7 @@ const sample = {
 };
 
 test("an action's command words run from its first word to its first option, or stay open at a placeholder", () => {
-  assert.deepEqual(commandPrefix(["--json", "deps", "list"]), { words: ["deps", "list"], open: false });
+  assert.deepEqual(commandPrefix(["--json", "tools", "list"]), { words: ["tools", "list"], open: false });
   assert.deepEqual(commandPrefix(["qc", "vcf", "--engine", "variantqc", "--vcf", "{{input}}"]), { words: ["qc", "vcf"], open: false });
   assert.deepEqual(commandPrefix(["vcf", "{{caller}}", "--ref"]), { words: ["vcf"], open: true });
 
@@ -64,8 +64,8 @@ test("WGS Extract's Basic mode runs VariantQC but not DeepVariant, and the Tools
 
   assert.ok(commandRunBy("qc vcf", prefixes));
   assert.ok(!commandRunBy("call small", prefixes));
-  assert.ok(!commandRunBy("deps install", prefixes));
-  assert.ok(commandRunBy("deps install", basicCommandPrefixes(manifest)));
+  assert.ok(!commandRunBy("tools install", prefixes));
+  assert.ok(commandRunBy("tools install", basicCommandPrefixes(manifest)));
 });
 
 test("Basic hides advancedOnly pages, sections, controls and options, and pages or sections it leaves empty", () => {

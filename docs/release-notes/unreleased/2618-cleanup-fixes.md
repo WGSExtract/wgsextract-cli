@@ -20,7 +20,7 @@
 
 ## Fixes
 
-- `ref needs` now checks reference genome and painting reference prerequisites
+- `tools needs` now checks reference genome and painting reference prerequisites
   for `ancestry admixture` and `consensus dfasta` so missing references trigger
   the interactive install dialog
   ([#2618](https://github.com/WGSExtract/wgsextract-cli/pull/2618)).

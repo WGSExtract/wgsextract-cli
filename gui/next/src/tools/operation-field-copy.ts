@@ -71,7 +71,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "info/gene": ["next.data.field.gene-annotation-build", "next.data.field.gene-annotation-build-help"],
     "lineage/y-private": ["next.data.recipe.reference-build", "next.data.field.y-private-build-help"],
     "methylation/regions": ["next.data.recipe.reference-build", "next.data.field.methylation-build-help"],
-    "qc/fake-data": ["next.data.field.naming-build"],
+    "dev/fake-data": ["next.data.field.naming-build"],
     "ref/cadd": ["next.data.field.download-build", "next.data.field.cadd-build-help"],
     "ref/regulatory": ["next.data.field.bed-build"],
   },
@@ -258,7 +258,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "microarray/liftover": ["next.data.recipe.target-build", "next.data.recipe.choose-the-build-to-write-the"],
   },
   types: {
-    "qc/fake-data": ["next.data.field.fake-data-types"],
+    "dev/fake-data": ["next.data.field.fake-data-types"],
     "call/all": ["next.data.recipe.what-to-call"],
   },
   vcf_input: {

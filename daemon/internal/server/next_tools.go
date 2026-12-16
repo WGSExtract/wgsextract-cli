@@ -137,7 +137,7 @@ func (s *Server) cachedNextToolsWithProgress(
 	)
 }
 
-// checkNextTools runs the production `deps/list` job on the local upstream job server,
+// checkNextTools runs the production `tools/list` job on the local upstream job server,
 // matching gui/app/web/src/server/next-tool-check.ts.
 func (s *Server) checkNextTools(ctx context.Context, diagnostics bool) map[string]any {
 	return s.checkNextToolsWithProgress(ctx, diagnostics, nil)
@@ -157,7 +157,7 @@ func (s *Server) checkNextToolsWithProgress(ctx context.Context, diagnostics boo
 	stopWatch := context.AfterFunc(ws.ctx, cancel)
 	defer stopWatch()
 
-	// Submit `deps/list` under the workspace admission gate with offline mode.
+	// Submit `tools/list` under the workspace admission gate with offline mode.
 	jobID, submitStatus := s.submitDepsListJob(checkCtx, ws)
 	if submitStatus != "" {
 		return map[string]any{"status": submitStatus}
@@ -259,7 +259,7 @@ func (s *Server) checkNextToolsNative(ctx context.Context, ws workspaceSnapshot,
 	pctx := s.buildPreflightContextForWorkspace(ws, true)
 	pctx.Network = "off"
 	sub, err := preflight.PrepareSubmission(checkCtx, jobs.PrepareRequest{
-		Op:      "deps/list",
+		Op:      "tools/list",
 		Params:  map[string]any{"network": "off"},
 		Context: pctx,
 	})
@@ -270,7 +270,7 @@ func (s *Server) checkNextToolsNative(ctx context.Context, ws workspaceSnapshot,
 		return map[string]any{"status": "check_rejected"}
 	}
 	if sub.Op == "" {
-		sub.Op = "deps/list"
+		sub.Op = "tools/list"
 	}
 	if sub.Kind == "" {
 		sub.Kind = jobs.KindQuery
@@ -365,7 +365,7 @@ func (s *Server) submitDepsListJob(ctx context.Context, ws workspaceSnapshot) (s
 	targetURL := url.URL{
 		Scheme: ws.upstream.Scheme,
 		Host:   ws.upstream.Host,
-		Path:   "/v1/ops/deps/list",
+		Path:   "/v1/ops/tools/list",
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL.String(), bytes.NewReader([]byte(`{"network":"off"}`)))
 	if err != nil {

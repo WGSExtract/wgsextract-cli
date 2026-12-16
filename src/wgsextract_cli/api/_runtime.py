@@ -77,7 +77,7 @@ _LOCK = threading.RLock()
 _NO_ALIGNMENT_PREFLIGHT = {
     *CLI_READ_ONLY_COMMANDS,
     "ref",
-    "benchmark",
+    "dev",
     "sign",
     "report",
     "fastq",
@@ -85,7 +85,6 @@ _NO_ALIGNMENT_PREFLIGHT = {
 
 _NO_ALIGNMENT_PREFLIGHT_SUBCOMMANDS = frozenset(
     {
-        ("qc", "fake-data"),
         ("reads", "archive"),
         ("reads", "restore"),
         ("reads", "split"),
@@ -338,12 +337,12 @@ def _allows_downloads(params: Params) -> bool:
             "ref gerp",
             "ref acmg-data",
             "ref bootstrap",
-            "deps install",
+            "tools install",
             "vep download",
             "example-genome download",
         }
         or (
-            params.COMMAND == "benchmark"
+            params.COMMAND == "dev benchmark"
             and getattr(params, "dataset", "fake") in {"real", "real-1x", "real-30x"}
         )
         or bool(getattr(params, "download", False))

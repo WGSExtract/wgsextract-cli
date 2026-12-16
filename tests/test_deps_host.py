@@ -1,4 +1,4 @@
-"""`deps list`'s account of the computer it runs on, for the desktop app's
+"""`tools list`'s account of the computer it runs on, for the desktop app's
 Tools page: the OS and CPU named as people say them, why a tool can't be had
 here, and the computer's memory and disks."""
 
@@ -53,7 +53,7 @@ def _row(document: dict, tool: str) -> dict:
 
 def test_list_describes_the_computer(host, capsys):
     """The Tools page shows the computer the CLI runs on."""
-    _, document = _json(capsys, "deps", "list")
+    _, document = _json(capsys, "tools", "list")
 
     computer = document["details"]["host"]
     assert computer["architecture"] in {"x64", "ARM64"}
@@ -70,7 +70,7 @@ def test_list_reports_the_disks_holding_the_genome_libraries(host, capsys, tmp_p
     cfg = tmp_path / "config.toml"
     genomes = (tmp_path / "g").as_posix()
     cfg.write_text(f'reference_genome_library = "{genomes}"\n', encoding="utf-8")
-    _, document = _json(capsys, "--config", str(cfg), "deps", "list")
+    _, document = _json(capsys, "--config", str(cfg), "tools", "list")
 
     disks = document["details"]["host"]["disks"]
     places = [p for disk in disks for p in disk["used_for"]]
@@ -87,7 +87,7 @@ def test_list_still_lists_tools_when_the_computer_wont_describe_itself(
         raise psutil.AccessDenied()
 
     monkeypatch.setattr(psutil, "virtual_memory", refuse)
-    code, document = _json(capsys, "deps", "list")
+    code, document = _json(capsys, "tools", "list")
 
     assert code == 0
     assert document["details"]["host"] == {}
@@ -99,7 +99,7 @@ def test_list_marks_tools_this_platform_cannot_have(host, fake_pixi, capsys):
     here (PacBio ships pbmm2 for Linux only), is "unavailable", with why."""
     fake_pixi.env("pacbio", locked=("sniffles",), installed=False)
 
-    _, document = _json(capsys, "deps", "list")
+    _, document = _json(capsys, "tools", "list")
 
     pbmm2 = _row(document, "pbmm2")
     assert pbmm2["status"] == "unavailable" and not pbmm2["can_install"]
@@ -163,7 +163,7 @@ def test_list_includes_wgsextract_cli_first_as_mandatory(host, capsys):
     """WGSExtract-cli appears as the first mandatory tool with its version."""
     from wgsextract_cli import __version__
 
-    code, document = _json(capsys, "deps", "list")
+    code, document = _json(capsys, "tools", "list")
 
     assert code == 0
     first = document["details"]["tools"][0]

@@ -643,7 +643,7 @@ test("an action keeps other pages' library lists cached unless it is in their co
     Object.assign(state, createInitialState(), {
       manifest: {
         pages: [
-          { id: "tools", sections: [{ id: "s", controls: [list("tools", ["--json", "deps", "list"])] }] },
+          { id: "tools", sections: [{ id: "s", controls: [list("tools", ["--json", "tools", "list"])] }] },
           { id: "genomes", sections: [{ id: "s", controls: [list("genomes", ["--json", "ref", "library", "--list", "{{ref_path}}"])] }] },
           { id: "vcf", sections: [{ id: "s", controls: [{ id: "callers", kind: "dropdown", dataSource: { path: "x" } }] }] },
         ],
@@ -653,12 +653,12 @@ test("an action keeps other pages' library lists cached unless it is in their co
   };
   const cached = () => [...state.dataSourcePayloads.keys()].sort();
 
-  assert.equal(commandFamily(["--json", "deps", "list"]), "deps");
+  assert.equal(commandFamily(["--json", "tools", "list"]), "tools");
   reset();
   invalidateAfterAction({ id: "call", command: { executable: "x", arguments: ["call", "all"] } }, "vcf");
   assert.deepEqual(cached(), ["control:genomes", "control:tools"]);
   reset();
-  invalidateAfterAction({ id: "install", command: { executable: "x", arguments: ["deps", "install", "gatk"] } }, "vcf");
+  invalidateAfterAction({ id: "install", command: { executable: "x", arguments: ["tools", "install", "gatk"] } }, "vcf");
   assert.deepEqual(cached(), ["control:genomes"]);
   reset();
   invalidateAfterAction({ id: "index", command: { executable: "x", arguments: ["ref", "index"] } }, "tools");

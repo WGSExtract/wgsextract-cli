@@ -1,6 +1,6 @@
 """The reference data a command line needs and the library lacks.
 
-``wgsextract ref needs`` answers this before a command runs, so the desktop
+``wgsextract tools needs`` answers this before a command runs, so the desktop
 app can offer to install a missing reference genome or annotation file
 instead of starting a run that would fail (or, like ``info`` on a CRAM, finish
 without the read-based numbers).
@@ -129,7 +129,7 @@ class MissingReference:
     """Reference data the command needs that isn't installed."""
 
     id: str  # catalog code or annotation resource, e.g. "hs37d5", "clinvar"
-    kind: str  # "genome", "annotation" or "tool" (commands/ref/needs.py)
+    kind: str  # "genome", "annotation" or "tool" (`tools needs`)
     name: str  # e.g. "hs37d5", "ClinVar"
     reason: str
     # The `wgsextract` arguments that install it, or None when nothing can.

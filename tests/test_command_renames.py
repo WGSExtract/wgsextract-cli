@@ -93,6 +93,7 @@ _ALLOWED_EXACT = frozenset(
         "gui/docs/CHANGELOG.md",
         "docs/release-notes/unreleased/2181-cli-reorganisation.md",
         "docs/release-notes/unreleased/2181-phase-3-command-renames.md",
+        "docs/release-notes/unreleased/2181-tools-and-dev-groups.md",
         "gui/docs/changelog/unreleased/2181-cli-reorganisation.md",
         # Guard test listing retired op names so humanised labels never show them.
         "gui/next/tests/humanised-labels.test.ts",
@@ -103,7 +104,7 @@ _ALLOWED_PREFIXES = ("docs/release-notes/v", "contracts/baselines/")
 # Command paths that are also ordinary English words or noun phrases; only match
 # them in command/code/op/identifier contexts rather than bare prose.
 _ENGLISH_PHRASE_COMMANDS = frozenset({"panel audit"})
-_SINGLE_WORD_COMMANDS = frozenset({"align", "realign", "basecall"})
+_SINGLE_WORD_COMMANDS = frozenset({"align", "realign", "basecall", "benchmark"})
 _HEALTH_PREFIX_RX = re.compile(r'["\']health["\']\s*,\s*$')
 
 
@@ -199,6 +200,15 @@ def test_rename_table_targets_exist_and_sources_are_retired(
         ["repair", "ftdna-vcf", "--help"],
         ["fastq", "archive", "--help"],
         ["fastq", "restore", "--help"],
+        ["deps", "list", "--help"],
+        ["deps", "check", "--help"],
+        ["deps", "ready", "--help"],
+        ["deps", "install", "--help"],
+        ["deps", "uninstall", "--help"],
+        ["ref", "needs", "--help"],
+        ["ref", "clair3-onnx", "--help"],
+        ["qc", "fake-data", "--help"],
+        ["benchmark", "--help"],
     ],
 )
 def test_retired_cli_commands_are_rejected_without_aliases(
@@ -1775,3 +1785,72 @@ def test_migrated_job_http_view_discloses_only_known_recipe_selectors(
     assert status == 200
     assert saved.get("recipe_selector") == selector
     assert "params" not in saved
+
+
+def test_v10_migrates_tools_and_dev_commands_and_jobs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Phase 4 migration rewrites retired deps/ref/qc/benchmark manifests and jobs."""
+    cases = [
+        ("deps list", "tools list", "deps/list", "tools/list"),
+        ("deps check", "tools check", "deps/check", "tools/check"),
+        ("deps ready", "tools ready", "deps/ready", "tools/ready"),
+        ("deps install", "tools install", "deps/install", "tools/install"),
+        ("deps uninstall", "tools remove", "deps/uninstall", "tools/remove"),
+        ("ref needs", "tools needs", "ref/needs", "tools/needs"),
+        (
+            "ref clair3-onnx",
+            "tools model clair3-onnx",
+            "ref/clair3-onnx",
+            "tools/model/clair3-onnx",
+        ),
+        ("qc fake-data", "dev fake-data", "qc/fake-data", "dev/fake-data"),
+        ("benchmark", "dev benchmark", "benchmark", "dev/benchmark"),
+    ]
+    library = tmp_path / "mygenomes"
+    state_dir = tmp_path / "state"
+    jobs_dir = state_dir / "server" / "jobs"
+    library.mkdir()
+    jobs_dir.mkdir(parents=True)
+    for idx, (old_cmd, _new_cmd, old_op, _new_op) in enumerate(cases):
+        (library / f"case-{idx}.manifest.json").write_text(
+            json.dumps(_manifest(old_cmd)), encoding="utf-8"
+        )
+        (jobs_dir / f"job-{idx}.json").write_text(
+            json.dumps(_job_doc(f"job-{idx}", old_op, old_cmd)), encoding="utf-8"
+        )
+
+    marker = state_dir / MARKER_FILENAME
+    marker.write_text(
+        json.dumps(
+            {
+                "schema": MARKER_SCHEMA,
+                "version": MIGRATION_VERSION - 1,
+                "migrated_roots": [str(library.resolve()), str(jobs_dir.resolve())],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace",
+        lambda: tmp_path / "workspace",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings", {"mygenomes_library": str(library)}
+    )
+
+    summary = ensure_migrated(state_dir=state_dir)
+    assert summary is not None
+    assert summary.rewritten == len(cases) * 2
+    assert (
+        json.loads(marker.read_text(encoding="utf-8"))["version"] == MIGRATION_VERSION
+    )
+
+    for idx, (_old_cmd, new_cmd, _old_op, new_op) in enumerate(cases):
+        manifest = json.loads(
+            (library / f"case-{idx}.manifest.json").read_text(encoding="utf-8")
+        )
+        assert manifest["command"] == new_cmd
+        job = json.loads((jobs_dir / f"job-{idx}.json").read_text(encoding="utf-8"))
+        assert job["op"] == new_op
+        assert job["result"]["command"] == new_cmd

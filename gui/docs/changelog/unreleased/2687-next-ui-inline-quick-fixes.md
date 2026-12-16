@@ -7,4 +7,4 @@
 
 - Library **Review fix** and **AddIndex** now offer **Rebuild index…** for files with stale indexes (`index: "stale"`) and support BCF files, uncompressed FASTQs, and blocked index repairs without dead-end rows.
 - Batch **Ancestry proportions** and resource-backed batch analyses now resolve missing public data through the unified Batch Sheet consent flow instead of blocking every selected person.
-- Yleaf preflight, `ref status`, and `ref needs` now recognize verified pre-#2676 version-keyed Y-tree folders and report only genuinely missing or mismatched modules.
+- Yleaf preflight, `ref status`, and `tools needs` now recognize verified pre-#2676 version-keyed Y-tree folders and report only genuinely missing or mismatched modules.

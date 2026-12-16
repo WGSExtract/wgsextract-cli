@@ -93,7 +93,7 @@ case "${1:-}" in
         if [ "${1:-}" = "wgsextract" ]; then
             shift
             case "${1:-}" in
-                ""|--help|help|deps)
+                ""|--help|help|tools)
                     exit 0
                     ;;
             esac

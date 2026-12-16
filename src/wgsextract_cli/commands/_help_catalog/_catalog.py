@@ -11,12 +11,11 @@ def _build_catalog() -> dict[str, CommandHelp]:
         ancestry,
         annotate,
         bam,
-        benchmark,
         call,
         cohort,
         config,
         consensus,
-        deps,
+        dev,
         example_genome,
         extract,
         fastq,
@@ -39,6 +38,7 @@ def _build_catalog() -> dict[str, CommandHelp]:
         sample,
         serve,
         sign,
+        tools,
         vcf,
         vep,
     )
@@ -65,7 +65,7 @@ def _build_catalog() -> dict[str, CommandHelp]:
         cohort,
         vep,
         ref,
-        deps,
+        tools,
         report,
         lookup,
         report_delta,
@@ -79,7 +79,7 @@ def _build_catalog() -> dict[str, CommandHelp]:
         methylation,
         pet_align,
         sign,
-        benchmark,
+        dev,
     ):
         for key, entry in group.ENTRIES.items():
             if key in catalog:

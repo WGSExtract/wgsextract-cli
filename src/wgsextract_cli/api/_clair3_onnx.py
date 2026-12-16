@@ -15,10 +15,10 @@ def _stage() -> Any:
 
 
 @dataclass(frozen=True, kw_only=True)
-class RefClair3OnnxParams(Params):
+class ToolsModelClair3OnnxParams(Params):
     """Export a verified Clair3 ONT checkpoint to ONNX locally (Linux x64)."""
 
-    COMMAND = "ref clair3-onnx"
+    COMMAND = "tools model clair3-onnx"
     LOCAL_ONLY = True
 
     stage: str = _stage()

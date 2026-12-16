@@ -109,7 +109,7 @@ test("Force Run Again preserves skipExistingCheck and forceRerun across prerequi
   };
   t.after(() => { globalThis.fetch = originalFetch; });
 
-  const prereqManifest = { ...baseManifest, prerequisites: { command: { executable: "tool", arguments: ["ref", "needs"] } } };
+  const prereqManifest = { ...baseManifest, prerequisites: { command: { executable: "tool", arguments: ["tools", "needs"] } } };
   Object.assign(state, createInitialState(), { manifest: prereqManifest, labels: englishLabels });
   const ctx = { fieldValues: { bam_path: "/data/s.bam" }, checkedOptions: {}, configValues: {}, rowValues: {} };
   const ref = { pageID: "extract", sectionID: "regions", actionID: "region-mt" };

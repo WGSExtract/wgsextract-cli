@@ -3,11 +3,11 @@ import platform
 import sys
 from typing import Any
 
-from wgsextract_cli.api._specs.deps import (
-    DepsCheckParams,
-    DepsInstallParams,
-    DepsListParams,
-    DepsUninstallParams,
+from wgsextract_cli.api._specs.tools import (
+    ToolsCheckParams,
+    ToolsInstallParams,
+    ToolsListParams,
+    ToolsRemoveParams,
 )
 from wgsextract_cli.commands._command_needs import tool_users
 from wgsextract_cli.core import optional_tools
@@ -63,8 +63,8 @@ def _row(tool: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def run(params: DepsCheckParams, *, debug: bool = False) -> None:
-    """``deps check``. ``debug`` (the CLI's --debug) logs one tool's path
+def run(params: ToolsCheckParams, *, debug: bool = False) -> None:
+    """``tools check``. ``debug`` (the CLI's --debug) logs one tool's path
     instead of printing it."""
     result = current_result()
     if params.tool:
@@ -102,14 +102,14 @@ def run(params: DepsCheckParams, *, debug: bool = False) -> None:
     logging.info("All mandatory tools verified successfully.")
 
 
-def run_list(params: DepsListParams) -> None:
-    """``deps list``: the report ``deps check`` prints, without failing when a
+def run_list(params: ToolsListParams) -> None:
+    """``tools list``: the report ``tools check`` prints, without failing when a
     mandatory tool is missing."""
     _report()
 
 
-def run_install(params: DepsInstallParams) -> None:
-    """``deps install``."""
+def run_install(params: ToolsInstallParams) -> None:
+    """``tools install``."""
     details = optional_tools.install(params.tool, accept_license=params.accept_license)
     current_result().set_details(details)
     human_output(f"Installed {params.tool} ({details['path']}).")
@@ -120,8 +120,8 @@ def run_install(params: DepsInstallParams) -> None:
         )
 
 
-def run_uninstall(params: DepsUninstallParams) -> None:
-    """``deps uninstall``."""
+def run_uninstall(params: ToolsRemoveParams) -> None:
+    """``tools remove``."""
     details = optional_tools.uninstall(params.tool)
     current_result().set_details(details)
     if details["environment"] == "jartools":

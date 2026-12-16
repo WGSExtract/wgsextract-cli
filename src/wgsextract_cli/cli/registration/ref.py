@@ -4,7 +4,6 @@ import argparse
 from collections.abc import Callable
 from functools import wraps
 
-from wgsextract_cli.api._clair3_onnx import RefClair3OnnxParams
 from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._ref_acmg import RefAcmgDataParams
@@ -80,9 +79,6 @@ cmd_regulatory = command_handler(
 )
 cmd_gtex = command_handler("wgsextract_cli.commands.ref.gtex", "cmd_gtex")
 cmd_dense_sa = command_handler("wgsextract_cli.commands.ref.dense_sa", "cmd_dense_sa")
-cmd_clair3_onnx = command_handler(
-    "wgsextract_cli.commands.clair3_onnx", "run_export", RefClair3OnnxParams
-)
 cmd_download = command_handler(
     "wgsextract_cli.commands.ref.core_commands", "cmd_download"
 )
@@ -102,7 +98,6 @@ cmd_library = command_handler(
 cmd_microarray_targets = command_handler(
     "wgsextract_cli.commands.ref.library_commands", "cmd_microarray_targets"
 )
-cmd_ref_needs = command_handler("wgsextract_cli.commands.ref.needs", "cmd_ref_needs")
 cmd_ref_status = command_handler("wgsextract_cli.commands.ref.status", "cmd_ref_status")
 cmd_recheck = command_handler(
     "wgsextract_cli.commands.ref.recheck", "run_recheck", RefRecheckParams
@@ -303,12 +298,6 @@ def register(
     add("download", RefDownloadParams, cmd_download, CLI_HELP["cmd_ref-download"])
     add("index", RefIndexParams, cmd_index, CLI_HELP["cmd_ref-index"])
     add(
-        "clair3-onnx",
-        RefClair3OnnxParams,
-        cmd_clair3_onnx,
-        "Export a pinned local Clair3 checkpoint to ONNX on Linux x64.",
-    )
-    add(
         "dense-sa",
         RefDenseSaParams,
         cmd_dense_sa,
@@ -346,23 +335,6 @@ def register(
         RefTestGenomeParams,
         cmd_test_genome,
         "Report, install (--install) or delete (--delete) the small hg19 test genome in the dataset library.",
-    )
-    needs = add(
-        "needs",
-        None,
-        cmd_ref_needs,
-        "Report the reference genome, annotation data or optional tools a command line needs that aren't installed, and how to install them.",
-    )
-    needs.add_argument(
-        "--report-json",
-        action="store_true",
-        help='Print only {"missing": [...]} as JSON, for the desktop app.',
-    )
-    needs.add_argument(
-        "command_line",
-        nargs=argparse.REMAINDER,
-        metavar="-- COMMAND ...",
-        help="The wgsextract command line to check, after --.",
     )
     add("gene-map", RefGeneMapParams, cmd_gene_map, CLI_HELP["cmd_ref-gene-map"])
     add(

@@ -59,10 +59,10 @@ test("#2301: every operation reachable from the old tool catalog maps to a task"
 
 test("#2301: nothing is command-line only; every API operation has a task or its own page", () => {
   // Reference, program and example data stay on their own pages; the caller matrix runs the bcftools callers.
-  const ownPage = /^(?:ref|deps|example-genome)\/|^vep\/(?:download|delete|verify)$/;
+  const ownPage = /^(?:ref|tools|example-genome)\/|^vep\/(?:download|delete|verify)$/;
   const callerMatrix = new Set(["call/small"]);
   // A generator of small fake genomes for tests, not a person's task.
-  const developerOnly = new Set(["qc/fake-data"]);
+  const developerOnly = new Set(["dev/fake-data"]);
   const reachable = new Set(tasks.flatMap((task) => task.parts.flatMap(partOps)));
   const missing = Object.keys(apiSchema()).filter(
     (op) => !reachable.has(op) && !ownPage.test(op) && !callerMatrix.has(op) && !developerOnly.has(op)

@@ -1,4 +1,4 @@
-"""`wgsextract deps ready -- COMMAND` (#1183, offline readiness): what a
+"""`wgsextract tools ready -- COMMAND` (#1183, offline readiness): what a
 command line needs on this computer, checked the way its run checks it, with
 the evidence (versions, digests, image identity, terms) and the explicit
 step that provides anything missing. It must never install, pull or
@@ -29,7 +29,7 @@ from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import install_cached_build_parser
 from tests.vep_pgs_helpers import shared_basetemp_cache
-from wgsextract_cli.api import deps
+from wgsextract_cli.api import tools
 from wgsextract_cli.commands.vcf import deepvariant_readiness
 from wgsextract_cli.core import dependency_checks, pixi_lock
 from wgsextract_cli.core.dependencies import tool_versions
@@ -322,14 +322,14 @@ def offline(monkeypatch):
     monkeypatch.setattr(socket, "create_connection", refuse)
     monkeypatch.setattr(socket, "getaddrinfo", refuse)
     yield
-    assert attempts == [], "deps ready tried to reach the network"
+    assert attempts == [], "tools ready tried to reach the network"
 
 
 def ready(capsys, *command: str) -> tuple[int, dict]:
-    """`wgsextract --json deps ready -- COMMAND`: its exit code and details."""
+    """`wgsextract --json tools ready -- COMMAND`: its exit code and details."""
     capsys.readouterr()
     try:
-        main(["--json", "deps", "ready", "--", *command])
+        main(["--json", "tools", "ready", "--", *command])
         code = 0
     except SystemExit as exit_:
         code = int(exit_.code or 0)
@@ -521,7 +521,7 @@ def test_1183_api_and_cli_report_the_same_readiness(offline, sample, capsys):
     command = ("call", "small", "--input", sample.bam, "--ref", sample.ref)
 
     _, cli = ready(capsys, *command)
-    api = deps.ready(deps.DepsReadyParams(command_line=command)).details
+    api = tools.ready(tools.ToolsReadyParams(command_line=command)).details
 
     assert api == cli
 
@@ -530,8 +530,8 @@ def test_1183_the_server_does_not_offer_deps_ready():
     """The command line names host paths a server's folder checks can't vet."""
     from wgsextract_cli.server.operation_specs import spec_operations as operations
 
-    assert "deps/ready" not in operations()
-    assert "deps/check" in operations()
+    assert "tools/ready" not in operations()
+    assert "tools/check" in operations()
 
 
 @needs_tools("samtools")
@@ -593,7 +593,7 @@ def test_1183_absent_java_blocks_mt_haplogroups(
 def test_1183_unparseable_command_lines_are_usage_errors(capsys):
     capsys.readouterr()
     with pytest.raises(SystemExit) as exit_:
-        main(["deps", "ready", "--", "call", "small", "--no-such-option"])
+        main(["tools", "ready", "--", "call", "small", "--no-such-option"])
     assert exit_.value.code == 2
 
 

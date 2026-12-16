@@ -92,7 +92,7 @@ function resetState() {
       setup: {
         steps: [
           { id: "install", kind: "setupScript", label: "Install tool", value: "scripts/install.sh" },
-          { id: "check", kind: "pixiRun", label: "Check deps", value: "wgsextract", arguments: ["deps", "check"] },
+          { id: "check", kind: "pixiRun", label: "Check deps", value: "wgsextract", arguments: ["tools", "check"] },
         ],
       },
     },
@@ -1910,7 +1910,7 @@ test("streams setup output into a selectable setup terminal tab", async () => {
         id: "check",
         label: "Check deps",
         kind: "pixiRun",
-        command: "/usr/bin/env pixi run wgsextract deps check",
+        command: "/usr/bin/env pixi run wgsextract tools check",
       },
     });
     await waitUntil(() => /==> Check deps/.test(state.terminalEntries[1].body));
@@ -1924,7 +1924,7 @@ test("streams setup output into a selectable setup terminal tab", async () => {
         id: "check",
         label: "Check deps",
         kind: "pixiRun",
-        command: "/usr/bin/env pixi run wgsextract deps check",
+        command: "/usr/bin/env pixi run wgsextract tools check",
         exitCode: 0,
         stdout: "deps ok",
         stderr: "",

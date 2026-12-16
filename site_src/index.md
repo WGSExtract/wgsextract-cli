@@ -38,7 +38,7 @@ auto_hero: false
 
 <span class="comment"># Put the launcher on PATH, then check your setup</span>
 <span class="prompt">$</span> <span class="cmd">export PATH="$PWD/wgsextract-cli:$PATH"</span>
-<span class="prompt">$</span> <span class="cmd">wgsextract deps check</span>
+<span class="prompt">$</span> <span class="cmd">wgsextract tools check</span>
 
 <span class="comment"># See available commands</span>
 <span class="prompt">$</span> <span class="cmd">wgsextract help</span></code></pre>

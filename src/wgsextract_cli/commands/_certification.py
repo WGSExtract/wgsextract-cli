@@ -97,27 +97,37 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "Chip revision identification and listing checked on fixture microarray files.",
         ),
     },
-    "deps": {
-        "deps check": tested(
+    "tools": {
+        "tools check": tested(
             "2026-11-25",
             "test_dependency_probes.py",
             "Local dependency probes checked.",
         ),
-        "deps list": tested(
+        "tools list": tested(
             "2026-11-25", "test_deps_manage.py", "Local dependency inventory checked."
         ),
-        "deps ready": tested(
+        "tools ready": tested(
             "2026-11-25", "test_deps_ready.py", "Local dependency readiness checked."
         ),
-        "deps install": experimental(
+        "tools needs": tested(
+            "2026-11-25",
+            "test_ref_needs.py",
+            "Offline readiness checked against fixture resource states.",
+        ),
+        "tools install": experimental(
             "2026-11-25",
             "External installers are mocked in fixture tests.",
             f"{REPO}/blob/main/tests/test_deps_manage.py",
         ),
-        "deps uninstall": experimental(
+        "tools remove": experimental(
             "2026-11-25",
             "External uninstallers are mocked in fixture tests.",
             f"{REPO}/blob/main/tests/test_deps_manage.py",
+        ),
+        "tools model clair3-onnx": experimental(
+            "2026-12-01",
+            "Linux x64 export for the pinned Clair3 SUP v400 checkpoints only.",
+            f"{REPO}/issues/1120",
         ),
     },
     "example-genome": {
@@ -171,8 +181,13 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "Per-lane and per-run fixture FASTQs merged and interleaved; reads checked.",
         ),
     },
-    "benchmark": {
-        "benchmark": tested(
+    "dev": {
+        "dev fake-data": tested(
+            "2026-11-25",
+            "test_fake_data_generation.py",
+            "Generated fixture alignments and variants checked with real tools.",
+        ),
+        "dev benchmark": tested(
             "2026-11-25",
             "test_benchmark.py",
             "Benchmark orchestration and outputs checked on fixture inputs.",
@@ -597,11 +612,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_contamination.py",
             "Fixture contamination workflow and report checks.",
         ),
-        "qc fake-data": tested(
-            "2026-11-25",
-            "test_fake_data_generation.py",
-            "Generated fixture alignments and variants checked with real tools.",
-        ),
     },
     "ref": {
         "ref aadr": experimental(
@@ -661,11 +671,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_dense_suffix_array.py",
             "Dense suffix array artifacts checked on fixture FASTAs.",
         ),
-        "ref clair3-onnx": experimental(
-            "2026-12-01",
-            "Linux x64 export for the pinned Clair3 SUP v400 checkpoints only.",
-            f"{REPO}/issues/1120",
-        ),
         "ref count-ns": tested(
             "2026-11-25",
             "test_ref_commands.py",
@@ -695,11 +700,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "2026-11-25",
             "test_ref_test_genome.py",
             "Build identification checked on fixture references and alignments.",
-        ),
-        "ref needs": tested(
-            "2026-11-25",
-            "test_ref_needs.py",
-            "Offline readiness checked against fixture resource states.",
         ),
         "ref gene-map": tested(
             "2026-11-25",

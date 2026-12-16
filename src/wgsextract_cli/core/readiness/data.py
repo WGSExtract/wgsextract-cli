@@ -1,6 +1,6 @@
-"""The data a command line reads, for ``deps ready``: its BAM/CRAM or VCF
+"""The data a command line reads, for ``tools ready``: its BAM/CRAM or VCF
 input and their indexes, the reference genome and its indexes, and
-annotation data. What the command needs is decided as ``ref needs`` decides
+annotation data. What the command needs is decided as ``tools needs`` decides
 it (core/ref_library/needs.py); a missing genome or annotation names the
 explicit download that installs it, which only runs when asked for.
 

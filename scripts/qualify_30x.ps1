@@ -131,7 +131,7 @@ try {
         }
         $Machine | ConvertTo-Json | Set-Content (Join-Path $Evidence 'machine.json')
         . (Join-Path $PSScriptRoot 'qualify_30x_helpers.ps1')
-        Invoke-Step 'deps_check' @($Pixi, 'run', '--frozen', '--no-install', 'wgsextract', 'deps', 'check')
+        Invoke-Step 'deps_check' @($Pixi, 'run', '--frozen', '--no-install', 'wgsextract', 'tools', 'check')
         $Sam = Find-Tool 'samtools'
         $Bcf = Find-Tool 'bcftools'
         Invoke-Step 'samtools_version' @($Sam, '--version')
