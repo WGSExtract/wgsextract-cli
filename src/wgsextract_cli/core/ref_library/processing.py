@@ -28,6 +28,10 @@ from wgsextract_cli.core.download_progress import DownloadCancelled
 from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.online_only import reference_read
+from wgsextract_cli.core.par_regions import (
+    PAR_REGIONS,
+    bcftools_ploidy_x_haploid_bounds,
+)
 from wgsextract_cli.core.ref_library.assets import (
     GENOME_SIDECARS,
     genome_restart_dir,
@@ -103,8 +107,11 @@ def _ploidy_template(x_par: tuple[int, int, int], y_len: int) -> str:
 
 
 _PLOIDY_TEMPLATES = {
-    "GRCh37": _ploidy_template((60000, 2699521, 154931043), 59373566),
-    "GRCh38": _ploidy_template((9999, 2781480, 155701381), 57227415),
+    build: _ploidy_template(
+        bcftools_ploidy_x_haploid_bounds(build),
+        PAR_REGIONS[build].y_length,
+    )
+    for build in ("GRCh37", "GRCh38")
 }
 # What versions before 0.6 wrote when bcftools' definition wasn't read: no chr
 # lines, so male chrX/chrY were diploid on chr-named references.
