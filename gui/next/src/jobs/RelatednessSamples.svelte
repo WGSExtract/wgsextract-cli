@@ -49,8 +49,8 @@
         <th scope="col">{message("next.relatedness.sample")}</th>
         <th scope="col">{message("next.relatedness.inferredSex")}</th>
         <th scope="col">{message("next.ui.tools.libraryPedigree.recorded-sex")}</th>
-        <th scope="col">{message("next.relatedness.genotyped")}</th>
-        <th scope="col">{message("next.coverage.meanDepth")}</th>
+        <th scope="col" class="num">{message("next.relatedness.genotyped")}</th>
+        <th scope="col" class="num">{message("next.coverage.meanDepth")}</th>
         {#if hasAncestry}<th scope="col">{message("next.relatedness.ancestry")}</th>{/if}
       </tr>
     </thead>

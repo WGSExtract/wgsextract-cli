@@ -129,12 +129,35 @@ function vepCacheState(cache: VepInventory): ResourceState {
   return cache.versions.length > 0 ? "installed" : "missing";
 }
 
+const BUILD_ORDER: Record<string, number> = {
+  hg19: 0,
+  grch37: 0,
+  b37: 0,
+  hg38: 1,
+  grch38: 1,
+  b38: 1,
+  t2t: 2,
+  chm13: 2,
+  "chm13v2.0": 2,
+  "t2t-chm13v2.0": 2,
+  "t2t-chm13": 2,
+};
+
+export function compareBuildKey(a: string, b: string): number {
+  const rankA = BUILD_ORDER[a.toLowerCase()] ?? 99;
+  const rankB = BUILD_ORDER[b.toLowerCase()] ?? 99;
+  if (rankA !== rankB) return rankA - rankB;
+  return a.localeCompare(b, "en", { sensitivity: "base" });
+}
+
 function annotationBuilds(buildsMap: Record<string, { installed: boolean; file?: string }>): DataBuildState[] {
-  return Object.entries(buildsMap).map(([buildKey, item]) => ({
-    buildKey,
-    buildLabel: t.buildLabel[buildKey] ?? buildKey,
-    state: item.installed ? "installed" : item.file ? "unindexed" : "missing",
-  }));
+  return Object.entries(buildsMap)
+    .map(([buildKey, item]): DataBuildState => ({
+      buildKey,
+      buildLabel: t.buildLabel[buildKey] ?? buildKey,
+      state: item.installed ? "installed" : item.file ? "unindexed" : "missing",
+    }))
+    .sort((a, b) => compareBuildKey(a.buildKey, b.buildKey));
 }
 
 function gnomadReleases(inventory: Inventory): Record<GnomadRelease, DataBuildState[]> {
@@ -206,7 +229,7 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
 
   if (managed) {
     const pushMulti = (id: ResourceID, name: string, viewer: boolean, scopeNote?: string) => {
-      const builds: DataBuildState[] = (["hg38", "hg19"] as const).map((buildKey) => ({
+      const builds: DataBuildState[] = (["hg19", "hg38"] as const).map((buildKey) => ({
         buildKey,
         buildLabel: t.buildLabel[buildKey] ?? buildKey,
         state: resourceState(id, buildKey),
@@ -218,7 +241,7 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
         id,
         resourceId: id,
         name,
-        build: `${t.buildLabel.hg38} / ${t.buildLabel.hg19}`,
+        build: builds.map((item) => item.buildLabel).join(" / "),
         scope: "multi",
         builds,
         scopeNote,
@@ -301,7 +324,7 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
     kind: "vep",
     id: "vep",
     name: t.vep,
-    build: `${t.buildLabel.hg38} / ${t.buildLabel.hg19}`,
+    build: `${t.buildLabel.hg19} / ${t.buildLabel.hg38}`,
     cache: status.vepCache,
     manageable: Boolean(managed),
     viewer: false,

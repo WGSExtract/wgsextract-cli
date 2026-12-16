@@ -306,6 +306,8 @@
     font-weight: 650;
   }
   .results :is(thead th, tbody td):last-child {
+    text-align: end;
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
     color: var(--c-text-2);
   }

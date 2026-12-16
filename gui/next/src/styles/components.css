@@ -125,6 +125,12 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.data-table .actions-col {
+  text-align: end;
+}
+.data-table .actions-col dialog {
+  text-align: start;
+}
 
 .tag {
   display: inline-flex;

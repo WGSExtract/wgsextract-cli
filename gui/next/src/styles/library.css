@@ -1,6 +1,3 @@
-.library-heading p {
-  max-inline-size: 63ch;
-}
 .library-notice {
   flex-wrap: wrap;
   align-items: center;

@@ -134,8 +134,8 @@
               {#if showExpected}<th scope="col">{message("next.relatedness.expected")}</th>{/if}
               <th scope="col" class="num">IBS0</th>
               <th scope="col" class="num">IBS2</th>
-              <th scope="col">{message("next.relatedness.sites")}</th>
-              {#if showConcordance}<th scope="col">{message("next.relatedness.concordance")}</th>{/if}
+              <th scope="col" class="num">{message("next.relatedness.sites")}</th>
+              {#if showConcordance}<th scope="col" class="num">{message("next.relatedness.concordance")}</th>{/if}
             </tr>
           </thead>
           <tbody>
@@ -228,7 +228,7 @@
   }
   .intro,
   .help p {
-    max-inline-size: 75ch;
+    max-inline-size: 76ch;
     color: var(--c-text-2);
   }
   .review-note {

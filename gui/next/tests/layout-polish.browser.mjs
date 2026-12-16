@@ -1,0 +1,685 @@
+import assert from "node:assert/strict";
+import { availableParallelism } from "node:os";
+import test, { after, before, describe } from "node:test";
+import { assertMainFits, HEALTH_ACKNOWLEDGED_KEY, launchBrowser } from "./browser.mjs";
+import { startPreview } from "./preview.mjs";
+
+const SUITE_CONCURRENCY = Math.min(4, Math.max(2, availableParallelism()));
+
+let sharedUrl;
+let sharedBrowser;
+
+async function openPage(t, options = {}) {
+  const context = await sharedBrowser.newContext(options);
+  let page;
+  t.after(async () => {
+    const errors = [];
+    if (page && !page.isClosed()) {
+      try {
+        await page.close();
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    try {
+      await context.close();
+    } catch (error) {
+      errors.push(error);
+    }
+    if (errors.length === 1) throw errors[0];
+    if (errors.length > 1) throw new globalThis.AggregateError(errors, "Layout polish page teardown failed");
+  });
+  page = await context.newPage();
+  return page;
+}
+
+function isEndAligned(textAlign) {
+  return textAlign === "end" || textAlign === "right";
+}
+
+function isStartAligned(textAlign) {
+  return textAlign === "start" || textAlign === "left";
+}
+
+describe("layout polish (#2739)", { concurrency: SUITE_CONCURRENCY }, () => {
+  const previewCleanups = [];
+  const browserCleanups = [];
+  const suiteAbort = new AbortController();
+  const previewScope = {
+    signal: suiteAbort.signal,
+    after(cleanup) {
+      previewCleanups.push(cleanup);
+    },
+  };
+  const browserScope = {
+    signal: suiteAbort.signal,
+    after(cleanup) {
+      browserCleanups.push(cleanup);
+    },
+  };
+
+  before(async (t) => {
+    const onAbort = () => suiteAbort.abort();
+    t.signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      const previewPromise = startPreview(previewScope);
+      const browserPromise = launchBrowser(browserScope);
+      void previewPromise.catch(() => suiteAbort.abort());
+      void browserPromise.catch(() => suiteAbort.abort());
+      const [previewResult, browserResult] = await Promise.allSettled([previewPromise, browserPromise]);
+      if (previewResult.status === "rejected" || browserResult.status === "rejected") {
+        const errors = [previewResult, browserResult]
+          .filter((result) => result.status === "rejected")
+          .map((result) => result.reason);
+        throw errors.length === 1 ? errors[0] : new globalThis.AggregateError(errors, "Layout polish setup failed");
+      }
+      sharedUrl = previewResult.value;
+      sharedBrowser = browserResult.value;
+    } finally {
+      t.signal.removeEventListener("abort", onAbort);
+    }
+  });
+
+  after(async () => {
+    const errors = [];
+    for (const cleanup of [...previewCleanups.splice(0), ...browserCleanups.splice(0)].reverse()) {
+      try {
+        await cleanup();
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    sharedUrl = undefined;
+    sharedBrowser = undefined;
+    suiteAbort.abort();
+    if (errors.length === 1) throw errors[0];
+    if (errors.length > 1) throw new globalThis.AggregateError(errors, "Layout polish teardown failed");
+  });
+
+  test("Installed programs right-aligns Actions header and buttons and uses top vertical alignment", async (t) => {
+    const page = await openPage(t, { viewport: { width: 1440, height: 900 } });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({
+        json: {
+          ui: "next",
+          appVersion: "1.0.0",
+          setupRevision: 1,
+          workspace: "/fixture",
+          bundleWorkspace: "/fixture/app",
+          path: "/fixture/config.toml",
+          target: "/fixture/config.toml",
+          remote: false,
+          network: { mode: "manual", consent: "approved", allowUpdateChecks: false },
+          values: {},
+        },
+      })
+    );
+    await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [] } }));
+    await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+    await page.route("**/v1/library?include_unlisted=1", (route) =>
+      route.fulfill({ json: { version: "1", people: [], unassigned: [] } })
+    );
+    await page.route("**/api/next/tools", (route) =>
+      route.fulfill({
+        json: {
+          status: "ok",
+          cliVersion: "0.9.0",
+          tools: [
+            {
+              name: "samtools",
+              group: "mandatory",
+              status: "installed",
+              version: "1.21",
+              location: "/fixture/bin/samtools",
+              note: "Core alignment tool.",
+            },
+            {
+              name: "bwa-mem2",
+              group: "optional",
+              environment: "bwa-mem2",
+              status: "missing",
+              canInstall: true,
+              downloadSize: "48 MB",
+            },
+          ],
+        },
+      })
+    );
+
+    await page.goto(`${sharedUrl}/next/programs`, { waitUntil: "domcontentloaded" });
+    const table = page.getByRole("table", { name: "Required and optional programs" });
+    await table.waitFor();
+
+    const actionsHeader = table.locator("thead th").last();
+    const headerAlign = await actionsHeader.evaluate((el) => globalThis.getComputedStyle(el).textAlign);
+    assert.ok(isEndAligned(headerAlign), `Expected Actions header right-aligned, got ${headerAlign}`);
+
+    // Check right-alignment of both Check again and Install buttons inside their cells.
+    const actionCells = table.locator("tbody td[data-actions]");
+    const cellCount = await actionCells.count();
+    assert.equal(cellCount, 2);
+    for (let i = 0; i < cellCount; i += 1) {
+      const cell = actionCells.nth(i);
+      const metrics = await cell.evaluate((td) => {
+        const style = globalThis.getComputedStyle(td);
+        const padRight = Number.parseFloat(style.paddingRight) || 0;
+        const cellRect = td.getBoundingClientRect();
+        const control = td.querySelector("button, summary");
+        const ctrlRect = control?.getBoundingClientRect();
+        return {
+          verticalAlign: style.verticalAlign,
+          textAlign: style.textAlign,
+          padRight,
+          cellLeft: cellRect.left,
+          cellRight: cellRect.right,
+          cellMid: cellRect.left + cellRect.width / 2,
+          ctrlRight: ctrlRect?.right ?? 0,
+          ctrlMid: ctrlRect ? ctrlRect.left + ctrlRect.width / 2 : 0,
+        };
+      });
+      assert.equal(metrics.verticalAlign, "top", "Program table action cells must use vertical-align: top");
+      assert.ok(isEndAligned(metrics.textAlign), `Expected action cell text-align end/right, got ${metrics.textAlign}`);
+      assert.ok(
+        Math.abs(metrics.cellRight - metrics.padRight - metrics.ctrlRight) <= 4,
+        `Expected action button flush with cell right padding: cellRight=${metrics.cellRight} padRight=${metrics.padRight} ctrlRight=${metrics.ctrlRight}`
+      );
+      assert.ok(
+        metrics.ctrlMid > metrics.cellMid,
+        `Expected action button right of cell midpoint: ctrlMid=${metrics.ctrlMid} cellMid=${metrics.cellMid}`
+      );
+    }
+
+    // Expanding Details on samtools keeps the status/version/action cells aligned at the top of the row.
+    const samtoolsRow = table.getByRole("row", { name: /samtools/ });
+    await samtoolsRow.locator("details.tool-details summary").click();
+    const rowTops = await samtoolsRow.locator("th, td").evaluateAll((cells) =>
+      cells.map((el) => ({
+        verticalAlign: globalThis.getComputedStyle(el).verticalAlign,
+      }))
+    );
+    for (const cell of rowTops) {
+      assert.equal(cell.verticalAlign, "top");
+    }
+
+    // Opening the Install disclosure keeps its prose left-aligned even inside the right-aligned Actions cell.
+    const bwaRow = table.getByRole("row", { name: /bwa-mem2/ });
+    await bwaRow.locator("details.tool-action > summary").click();
+    const disclosureAlign = await bwaRow
+      .locator(".tool-disclosure")
+      .evaluate((el) => globalThis.getComputedStyle(el).textAlign);
+    assert.ok(
+      isStartAligned(disclosureAlign),
+      `Expected open tool disclosure text to remain start-aligned, got ${disclosureAlign}`
+    );
+
+    await assertMainFits(page);
+  });
+
+  test("Reference data and genomes right-align Size and Action columns and sort build pills canonically", async (t) => {
+    const page = await openPage(t, { viewport: { width: 1500, height: 920 } });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [] } }));
+    await page.route("**/api/next/references", (route) =>
+      route.fulfill({
+        json: {
+          status: {
+            referenceLibrary: { path: "/fixtures/ref", exists: true },
+            referenceGenomeLibrary: { path: "/fixtures/genomes", available: true },
+            genomes: [
+              {
+                name: "hs38DH.fa.gz",
+                sizeBytes: 3_200_000_000,
+                faiIndex: true,
+                gziIndex: true,
+                bwaIndex: true,
+              },
+            ],
+            managedResources: {
+              hg38: { "gene-map": "installed", "microarray-targets": "missing", dbsnp: "installed" },
+              hg19: { "gene-map": "missing", "microarray-targets": "missing", dbsnp: "missing" },
+            },
+            annotations: {
+              clinvar: {
+                hg38: { installed: true, file: "/fixtures/ref/clinvar_hg38.vcf.gz" },
+                hg19: { installed: true, file: "/fixtures/ref/clinvar_hg19.vcf.gz" },
+              },
+              gnomad: {
+                hg38: { installed: true, file: "/fixtures/ref/gnomad_hg38.vcf.bgz" },
+                hg19: { installed: false },
+              },
+            },
+            gnomadReleases: {
+              "2.1.1": {
+                hg38: { installed: true, file: "/fixtures/ref/gnomad_hg38.vcf.bgz" },
+                hg19: { installed: false },
+              },
+              4.1: { hg38: { installed: false } },
+            },
+            bootstrap: { installed: true, availableVersion: "2", updateAvailable: false },
+            vepCache: { versions: [] },
+          },
+          listing: {
+            genomes: [
+              {
+                code: "hs38DH",
+                file: "hs38DH.fa.gz",
+                build: "hg38",
+                status: "installed",
+                size_bytes: 3_200_000_000,
+              },
+              {
+                code: "hg19",
+                file: "hg19.fa.gz",
+                build: "hg19",
+                status: "missing",
+                size_bytes: 0,
+                remote_bytes: 950_000_000,
+              },
+            ],
+          },
+          removalAllowed: true,
+          resourceRemovalAllowed: true,
+          downloadsAvailable: true,
+        },
+      })
+    );
+
+    await page.goto(`${sharedUrl}/next/references/data`, { waitUntil: "domcontentloaded" });
+    const dataTable = page.getByRole("table", { name: "Reference data" });
+    await dataTable.waitFor();
+
+    // 1. Headers for Size and Action are right-aligned.
+    const headerAligns = await dataTable
+      .locator("thead th")
+      .evaluateAll((ths) =>
+        ths.map((th) => ({ text: th.textContent?.trim(), textAlign: globalThis.getComputedStyle(th).textAlign }))
+      );
+    const sizeHeader = headerAligns.find((item) => item.text?.startsWith("Size"));
+    const actionHeader = headerAligns.at(-1);
+    assert.ok(
+      sizeHeader && isEndAligned(sizeHeader.textAlign),
+      `Expected Size header end-aligned: ${JSON.stringify(sizeHeader)}`
+    );
+    assert.ok(
+      actionHeader && isEndAligned(actionHeader.textAlign),
+      `Expected Action header end-aligned: ${JSON.stringify(actionHeader)}`
+    );
+
+    // 2. Canonical build pill order (GRCh37 -> GRCh38) on Gene maps, Microarray targets, VEP cache, ClinVar, gnomAD.
+    for (const rowPattern of [/Gene maps/, /Microarray targets/, /VEP cache/, /ClinVar/, /gnomAD allele frequencies/]) {
+      const row = dataTable.getByRole("row", { name: rowPattern });
+      const pills = await row.locator("td.build-cell .tag").evaluateAll((tags) =>
+        tags.map((el) => ({
+          text: el.textContent?.trim(),
+          y: Math.round(el.getBoundingClientRect().y),
+        }))
+      );
+      assert.deepEqual(
+        pills.map((item) => item.text),
+        ["GRCh37", "GRCh38"],
+        `Expected canonical GRCh37 -> GRCh38 pills for ${rowPattern}`
+      );
+      assert.equal(pills[0].y, pills[1].y, `Build pills must remain single-line for ${rowPattern}`);
+    }
+
+    // 3. Size cells right-aligned + tabular-nums, vertical-align: top, and Action primary+secondary rows right-aligned.
+    const gnomadRow = dataTable.getByRole("row", { name: /gnomAD allele frequencies/ });
+    const gnomadMetrics = await gnomadRow.evaluate((tr) => {
+      const sizeCell = tr.querySelector("td.num");
+      const actionCell = tr.querySelector("td[data-actions]");
+      const primary = actionCell?.querySelector(".action-primary");
+      const secondary = actionCell?.querySelector(".action-secondary");
+      const actionStyle = actionCell ? globalThis.getComputedStyle(actionCell) : null;
+      const sizeStyle = sizeCell ? globalThis.getComputedStyle(sizeCell) : null;
+      const cellRect = actionCell?.getBoundingClientRect();
+      const padRight = actionStyle ? Number.parseFloat(actionStyle.paddingRight) || 0 : 0;
+      const primaryBtns = primary ? [...primary.querySelectorAll("button, select")] : [];
+      const primaryRight = primaryBtns.length
+        ? Math.max(...primaryBtns.map((el) => el.getBoundingClientRect().right))
+        : 0;
+      const secondaryBtns = secondary ? [...secondary.querySelectorAll("button")] : [];
+      const secondaryRight = secondaryBtns.length
+        ? Math.max(...secondaryBtns.map((el) => el.getBoundingClientRect().right))
+        : 0;
+      return {
+        sizeAlign: sizeStyle?.textAlign,
+        sizeTabular: sizeStyle?.fontVariantNumeric,
+        sizeVAlign: sizeStyle?.verticalAlign,
+        actionVAlign: actionStyle?.verticalAlign,
+        actionAlign: actionStyle?.textAlign,
+        cellRight: cellRect?.right ?? 0,
+        cellMid: cellRect ? cellRect.left + cellRect.width / 2 : 0,
+        padRight,
+        primaryRight,
+        secondaryRight,
+      };
+    });
+    assert.ok(isEndAligned(gnomadMetrics.sizeAlign), `Expected Size td end-aligned, got ${gnomadMetrics.sizeAlign}`);
+    assert.match(gnomadMetrics.sizeTabular ?? "", /tabular-nums/);
+    assert.equal(gnomadMetrics.sizeVAlign, "top");
+    assert.equal(gnomadMetrics.actionVAlign, "top");
+    assert.ok(isEndAligned(gnomadMetrics.actionAlign));
+    assert.ok(
+      Math.abs(gnomadMetrics.cellRight - gnomadMetrics.padRight - gnomadMetrics.primaryRight) <= 4,
+      `Expected gnomAD primary action row flush right: ${JSON.stringify(gnomadMetrics)}`
+    );
+    assert.ok(
+      Math.abs(gnomadMetrics.cellRight - gnomadMetrics.padRight - gnomadMetrics.secondaryRight) <= 4,
+      `Expected gnomAD secondary action row flush right: ${JSON.stringify(gnomadMetrics)}`
+    );
+
+    // 3b. Removal confirmation <dialog> inside a right-aligned action cell stays start-aligned (buttons end-aligned).
+    await gnomadRow.getByRole("button", { name: "Remove gnomAD allele frequencies · v2.1.1" }).click(); // locator-guard: dynamic — composed reference name and release
+    const removeDialog = page.getByRole("dialog", { name: "Remove gnomAD allele frequencies · v2.1.1?" }); // locator-guard: dynamic — composed reference name and release
+    await removeDialog.waitFor();
+    const dialogMetrics = await removeDialog.evaluate((dialog) => {
+      const heading = dialog.querySelector("h2");
+      const impact = dialog.querySelector("p");
+      const actions = dialog.querySelector(".job-dialog-actions");
+      const buttons = actions ? [...actions.querySelectorAll("button")] : [];
+      const actionsRect = actions?.getBoundingClientRect();
+      const firstBtnRect = buttons[0]?.getBoundingClientRect();
+      const lastBtnRect = buttons.at(-1)?.getBoundingClientRect();
+      return {
+        dialogAlign: globalThis.getComputedStyle(dialog).textAlign,
+        headingAlign: heading ? globalThis.getComputedStyle(heading).textAlign : "",
+        impactAlign: impact ? globalThis.getComputedStyle(impact).textAlign : "",
+        actionsLeft: actionsRect?.left ?? 0,
+        actionsRight: actionsRect?.right ?? 0,
+        firstBtnLeft: firstBtnRect?.left ?? 0,
+        lastBtnRight: lastBtnRect?.right ?? 0,
+      };
+    });
+    assert.ok(
+      isStartAligned(dialogMetrics.dialogAlign),
+      `Expected dialog text-align start, got ${dialogMetrics.dialogAlign}`
+    );
+    assert.ok(
+      isStartAligned(dialogMetrics.headingAlign),
+      `Expected dialog h2 start-aligned, got ${dialogMetrics.headingAlign}`
+    );
+    assert.ok(
+      isStartAligned(dialogMetrics.impactAlign),
+      `Expected dialog p start-aligned, got ${dialogMetrics.impactAlign}`
+    );
+    assert.ok(
+      Math.abs(dialogMetrics.actionsRight - dialogMetrics.lastBtnRight) <= 4 &&
+        dialogMetrics.firstBtnLeft > dialogMetrics.actionsLeft + 10,
+      `Expected dialog button row right-aligned: ${JSON.stringify(dialogMetrics)}`
+    );
+    await removeDialog.getByRole("button", { name: "Keep it" }).click();
+    await removeDialog.waitFor({ state: "hidden" });
+
+    // 4. Reference genomes table also right-aligns Action header and buttons with vertical-align: top.
+    await page.goto(`${sharedUrl}/next/references/genomes`, { waitUntil: "domcontentloaded" });
+    const genomesTable = page.getByRole("table", { name: "Reference genomes" });
+    await genomesTable.waitFor();
+    const genomesActionHeader = await genomesTable
+      .locator("thead th")
+      .last()
+      .evaluate((el) => globalThis.getComputedStyle(el).textAlign);
+    assert.ok(isEndAligned(genomesActionHeader), `Expected Reference genomes Action header right-aligned`);
+    const missingGenomeRow = genomesTable.getByRole("row", { name: /hg19/i });
+    const genomeActionMetrics = await missingGenomeRow.locator("td[data-actions]").evaluate((td) => {
+      const style = globalThis.getComputedStyle(td);
+      const padRight = Number.parseFloat(style.paddingRight) || 0;
+      const cellRect = td.getBoundingClientRect();
+      const btnRect = td.querySelector("button")?.getBoundingClientRect();
+      return {
+        verticalAlign: style.verticalAlign,
+        cellRight: cellRect.right,
+        cellMid: cellRect.left + cellRect.width / 2,
+        padRight,
+        btnRight: btnRect?.right ?? 0,
+        btnMid: btnRect ? btnRect.left + btnRect.width / 2 : 0,
+      };
+    });
+    assert.equal(genomeActionMetrics.verticalAlign, "top");
+    assert.ok(
+      Math.abs(genomeActionMetrics.cellRight - genomeActionMetrics.padRight - genomeActionMetrics.btnRight) <= 4
+    );
+    assert.ok(genomeActionMetrics.btnMid > genomeActionMetrics.cellMid);
+
+    await assertMainFits(page);
+  });
+
+  test("Learn lessons and Glossary paragraphs align with their container width (no narrow ch chop)", async (t) => {
+    const page = await openPage(t, { viewport: { width: 1440, height: 900 } });
+
+    // 1. /next/learn (Index + Glossary)
+    await page.goto(`${sharedUrl}/next/learn`, { waitUntil: "domcontentloaded" });
+    await page.getByRole("heading", { name: "Understand your genome" }).waitFor();
+
+    const indexMetrics = await page.evaluate(() => {
+      const learn = document.querySelector(".learn");
+      const search = document.querySelector(".learn-search");
+      const noteParagraphs = [...document.querySelectorAll(".learn-index-note p")].filter(
+        (p) => (p.textContent?.length ?? 0) > 80
+      );
+      const glossaryIntro = document.querySelector(".v2-glossary > p.v2-muted");
+      const glossaryDefs = [...document.querySelectorAll(".v2-glossary article p")].filter(
+        (p) => !p.classList.contains("v2-glossary__links") && (p.textContent?.length ?? 0) > 80
+      );
+      return {
+        learnWidth: learn?.getBoundingClientRect().width ?? 0,
+        searchWidth: search?.getBoundingClientRect().width ?? 0,
+        noteWidths: noteParagraphs.map((p) => p.getBoundingClientRect().width),
+        glossaryIntroWidth: glossaryIntro?.getBoundingClientRect().width ?? 0,
+        glossaryDefWidths: glossaryDefs.slice(0, 5).map((p) => p.getBoundingClientRect().width),
+      };
+    });
+
+    assert.ok(indexMetrics.learnWidth > 750, `Expected .learn container > 750px, got ${indexMetrics.learnWidth}`);
+    assert.ok(indexMetrics.noteWidths.length >= 2, "Expected at least 2 multi-line note paragraphs on /next/learn");
+    for (const width of indexMetrics.noteWidths) {
+      assert.ok(
+        Math.abs(indexMetrics.learnWidth - width) <= 20,
+        `Expected /next/learn note paragraph (${width}px) to match .learn container (${indexMetrics.learnWidth}px)`
+      );
+    }
+    assert.ok(
+      Math.abs(indexMetrics.searchWidth - indexMetrics.glossaryIntroWidth) <= 20,
+      `Expected Glossary intro (${indexMetrics.glossaryIntroWidth}px) to match search bar (${indexMetrics.searchWidth}px)`
+    );
+    assert.ok(indexMetrics.glossaryDefWidths.length >= 3);
+    for (const width of indexMetrics.glossaryDefWidths) {
+      assert.ok(
+        Math.abs(indexMetrics.searchWidth - width) <= 24,
+        `Expected Glossary definition paragraph (${width}px) to match search bar (${indexMetrics.searchWidth}px)`
+      );
+    }
+
+    // 2. /next/learn/dna (Lesson prose + diagram caption)
+    await page.goto(`${sharedUrl}/next/learn/dna`, { waitUntil: "domcontentloaded" });
+    await page.getByRole("heading", { name: "DNA & genomes", exact: true }).waitFor();
+
+    const lessonMetrics = await page.evaluate(() => {
+      const learn = document.querySelector(".learn");
+      const paragraphs = [...document.querySelectorAll(".learn-article .v2-section p")].filter(
+        (p) => (p.textContent?.length ?? 0) > 100
+      );
+      const figure = document.querySelector(".v2-diagram");
+      const caption = figure?.querySelector("figcaption");
+      const figureStyle = figure ? globalThis.getComputedStyle(figure) : null;
+      const figureInnerWidth =
+        figure && figureStyle
+          ? figure.getBoundingClientRect().width -
+            (Number.parseFloat(figureStyle.paddingLeft) || 0) -
+            (Number.parseFloat(figureStyle.paddingRight) || 0) -
+            (Number.parseFloat(figureStyle.borderLeftWidth) || 0) -
+            (Number.parseFloat(figureStyle.borderRightWidth) || 0)
+          : 0;
+      return {
+        learnWidth: learn?.getBoundingClientRect().width ?? 0,
+        paragraphWidths: paragraphs.slice(0, 6).map((p) => p.getBoundingClientRect().width),
+        hasFigure: Boolean(figure),
+        hasCaption: Boolean(caption),
+        figureInnerWidth,
+        captionWidth: caption?.getBoundingClientRect().width ?? 0,
+      };
+    });
+
+    assert.ok(lessonMetrics.learnWidth > 750);
+    assert.ok(lessonMetrics.paragraphWidths.length >= 3);
+    for (const width of lessonMetrics.paragraphWidths) {
+      assert.ok(
+        Math.abs(lessonMetrics.learnWidth - width) <= 20,
+        `Expected lesson paragraph (${width}px) to match .learn container (${lessonMetrics.learnWidth}px)`
+      );
+    }
+    assert.ok(lessonMetrics.hasFigure, "Expected a .v2-diagram figure on /next/learn/dna");
+    assert.ok(lessonMetrics.hasCaption, "Expected a figcaption inside .v2-diagram on /next/learn/dna");
+    assert.ok(
+      lessonMetrics.figureInnerWidth > 0 && lessonMetrics.captionWidth > 0,
+      `Expected positive figure (${lessonMetrics.figureInnerWidth}px) and caption (${lessonMetrics.captionWidth}px) widths`
+    );
+    assert.ok(
+      Math.abs(lessonMetrics.figureInnerWidth - lessonMetrics.captionWidth) <= 20,
+      `Expected diagram caption (${lessonMetrics.captionWidth}px) to match diagram inner width (${lessonMetrics.figureInnerWidth}px)`
+    );
+
+    await assertMainFits(page);
+  });
+
+  test("Narrow pages align heading paragraphs to container width without 51ch chop", async (t) => {
+    const page = await openPage(t, { viewport: { width: 1440, height: 900 } });
+    await page.goto(`${sharedUrl}/next/jobs`, { waitUntil: "domcontentloaded" });
+    await page.getByRole("heading", { name: "Jobs", exact: true }).waitFor();
+
+    const metrics = await page.evaluate(() => {
+      const pageEl = document.querySelector('.page[data-width="narrow"]');
+      const style = pageEl ? globalThis.getComputedStyle(pageEl) : null;
+      const innerWidth =
+        pageEl && style
+          ? pageEl.getBoundingClientRect().width -
+            (Number.parseFloat(style.paddingLeft) || 0) -
+            (Number.parseFloat(style.paddingRight) || 0)
+          : 0;
+      const intro = pageEl?.querySelector(".heading p");
+      return {
+        innerWidth,
+        introWidth: intro?.getBoundingClientRect().width ?? 0,
+        introMaxWidth: intro ? globalThis.getComputedStyle(intro).maxWidth : "",
+      };
+    });
+
+    assert.ok(metrics.innerWidth > 800, `Expected narrow page inner width > 800px, got ${metrics.innerWidth}`);
+    assert.equal(metrics.introMaxWidth, "none", "Expected narrow page heading paragraph to have max-width: none");
+    assert.ok(
+      Math.abs(metrics.innerWidth - metrics.introWidth) <= 20,
+      `Expected Jobs heading paragraph (${metrics.introWidth}px) to match narrow container (${metrics.innerWidth}px)`
+    );
+    await assertMainFits(page);
+  });
+
+  test("Narrow 480px viewport keeps zero vertical table shift during held Refresh on Reference pages", async (t) => {
+    const page = await openPage(t, { viewport: { width: 480, height: 860 } });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    let holdRefresh = null;
+    const payload = {
+      status: {
+        referenceLibrary: { path: "/fixtures/ref", exists: true },
+        referenceGenomeLibrary: { path: "/fixtures/genomes", available: true },
+        genomes: [{ name: "hs38DH.fa.gz", sizeBytes: 3_200_000_000, faiIndex: true, gziIndex: true }],
+        managedResources: {
+          hg38: { "gene-map": "installed" },
+          hg19: { "gene-map": "missing" },
+        },
+        annotations: {},
+        bootstrap: { installed: true, availableVersion: "2", updateAvailable: false },
+        vepCache: { versions: [] },
+      },
+      listing: {
+        genomes: [
+          {
+            code: "hs38DH",
+            file: "hs38DH.fa.gz",
+            build: "hg38",
+            status: "installed",
+            size_bytes: 3_200_000_000,
+          },
+        ],
+      },
+      removalAllowed: false,
+      resourceRemovalAllowed: false,
+      downloadsAvailable: true,
+    };
+    await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [] } }));
+    await page.route("**/api/next/references", async (route) => {
+      if (holdRefresh) await holdRefresh.promise;
+      return route.fulfill({ json: payload });
+    });
+
+    for (const [path, tableName] of [
+      ["/next/references/genomes", "Reference genomes"],
+      ["/next/references/data", "Reference data"],
+    ]) {
+      await page.goto(`${sharedUrl}${path}`, { waitUntil: "domcontentloaded" });
+      const table = page.getByRole("table", { name: tableName });
+      await table.waitFor();
+      const beforeY = await table.evaluate((el) => Math.round(el.getBoundingClientRect().y));
+      holdRefresh = Promise.withResolvers();
+      await page.getByRole("button", { name: "Refresh" }).click();
+      await page.locator(".refresh-status").getByText("Checking the local reference library…").waitFor();
+      const duringY = await table.evaluate((el) => Math.round(el.getBoundingClientRect().y));
+      assert.equal(
+        duringY,
+        beforeY,
+        `Table shifted vertically during Refresh at 480px on ${path}: before=${beforeY}, during=${duringY}`
+      );
+      holdRefresh.resolve();
+      holdRefresh = null;
+      await page.waitForFunction(() => !document.querySelector(".refresh-status span"));
+      const afterY = await table.evaluate((el) => Math.round(el.getBoundingClientRect().y));
+      assert.equal(
+        afterY,
+        beforeY,
+        `Table shifted vertically after Refresh at 480px on ${path}: before=${beforeY}, after=${afterY}`
+      );
+      await assertMainFits(page);
+    }
+  });
+
+  test("Standard-width notices stay full-width while capping paragraph prose at 76ch", async (t) => {
+    const page = await openPage(t, { viewport: { width: 1600, height: 900 } });
+    await page.addInitScript((key) => globalThis.localStorage.removeItem(key), HEALTH_ACKNOWLEDGED_KEY);
+    await page.goto(`${sharedUrl}/next/tasks`, { waitUntil: "domcontentloaded" });
+    const notice = page.locator(".notice.health-gate");
+    await notice.waitFor();
+    const metrics = await notice.evaluate((el) => {
+      const p = el.querySelector("p");
+      const pageEl = el.closest(".page");
+      const pageStyle = pageEl ? globalThis.getComputedStyle(pageEl) : null;
+      const pageInnerWidth =
+        pageEl && pageStyle
+          ? pageEl.getBoundingClientRect().width -
+            (Number.parseFloat(pageStyle.paddingLeft) || 0) -
+            (Number.parseFloat(pageStyle.paddingRight) || 0)
+          : 0;
+      return {
+        pageInnerWidth,
+        noticeWidth: el.getBoundingClientRect().width,
+        pWidth: p?.getBoundingClientRect().width ?? 0,
+        pMaxWidth: p ? globalThis.getComputedStyle(p).maxWidth : "",
+      };
+    });
+    assert.ok(metrics.pageInnerWidth > 1100, `Expected wide standard page > 1100px, got ${metrics.pageInnerWidth}`);
+    assert.ok(
+      Math.abs(metrics.pageInnerWidth - metrics.noticeWidth) <= 10,
+      `Expected .notice container (${metrics.noticeWidth}px) to remain full-width (${metrics.pageInnerWidth}px)`
+    );
+    assert.notEqual(metrics.pMaxWidth, "none", "Expected .notice p on standard page to retain 76ch prose cap");
+    assert.ok(
+      metrics.pWidth > 0 && metrics.pWidth < 760,
+      `Expected .notice p (${metrics.pWidth}px) to remain comfortably capped on 1600px viewport`
+    );
+    await assertMainFits(page);
+  });
+});
