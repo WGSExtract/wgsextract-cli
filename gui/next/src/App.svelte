@@ -624,13 +624,21 @@
       fragment = next;
       if (!learnLocation(next))
         void tick().then(() => {
-          const requestedTarget =
-            document.activeElement instanceof HTMLElement &&
-            main.contains(document.activeElement) &&
-            document.activeElement.hasAttribute("data-requested");
-          if (!requestedTarget) {
-            main.focus({ preventScroll: true });
-            main.scrollTop = parseRoute(next).isLibrary ? libraryScroll : 0;
+          const hashId = location.hash.length > 1 ? decodeURIComponent(location.hash.slice(1)) : "";
+          const hashTarget = hashId ? document.getElementById(hashId) : null;
+          if (hashTarget && main.contains(hashTarget)) {
+            hashTarget.scrollIntoView({ block: "start" });
+            const focusTarget = hashTarget.querySelector<HTMLElement>("[tabindex='-1']") ?? hashTarget;
+            focusTarget.focus({ preventScroll: true });
+          } else {
+            const requestedTarget =
+              document.activeElement instanceof HTMLElement &&
+              main.contains(document.activeElement) &&
+              document.activeElement.hasAttribute("data-requested");
+            if (!requestedTarget) {
+              main.focus({ preventScroll: true });
+              main.scrollTop = parseRoute(next).isLibrary ? libraryScroll : 0;
+            }
           }
           if (returning) window.dispatchEvent(new Event(toolSettingsRoutes.dependencyRecheck));
         });
@@ -697,7 +705,6 @@
         {showAbout}
         recovered={afterSetup}
         canAdd={canEdit}
-        hasAlignment={files.some((file) => ["BAM", "CRAM"].includes(file.tag.toUpperCase()))}
         {remoteSignOut}
       />
     {/snippet}

@@ -798,11 +798,12 @@ test("#2739: buildGenomeRows separates curated summaries from raw catalog descri
   assert.equal(filterGenomeRows(rows, "all", "Decoys").length, 1);
 });
 
-test("#2739: referenceUsage and unmatchedReferences match canonical aliases, FASTA stems, and covered non-CRAM builds while keeping unmatched CRAMs and custom refs", () => {
+test("#2739: referenceUsage and unmatchedReferences keep build-only CRAM aliases unmatched, avoid fabricating exact usage on non-CRAM build aliases, and split unmatched rows per file", () => {
   const catalog: Inventory["listing"]["genomes"] = [
     { code: "hs38", file: "hs38.fa.gz", build: "hg38", status: "installed", size_bytes: 3_100_000_000 },
     { code: "hs37d5", file: "hs37d5.fa.gz", build: "hg19", status: "installed", size_bytes: 900_000_000 },
     { code: "T2Tv20", file: "chm13v2.0_maskedY.fa.gz", build: "t2t", status: "missing", size_bytes: 0 },
+    { code: "T2Tv20u", file: "chm13v2.0.fa.gz", build: "t2t", status: "installed", size_bytes: 3_050_000_000 },
   ];
   const local = new Map([
     [
@@ -820,6 +821,17 @@ test("#2739: referenceUsage and unmatchedReferences match canonical aliases, FAS
       "hs37d5.fa.gz",
       {
         name: "hs37d5.fa.gz",
+        faiIndex: true,
+        gziIndex: true,
+        bwaIndex: false,
+        bwaMem2Index: false,
+        bwaMem3Index: false,
+      },
+    ],
+    [
+      "chm13v2.0.fa.gz",
+      {
+        name: "chm13v2.0.fa.gz",
         faiIndex: true,
         gziIndex: true,
         bwaIndex: false,
@@ -852,7 +864,7 @@ test("#2739: referenceUsage and unmatchedReferences match canonical aliases, FAS
           status: "ready" as const,
         },
         {
-          id: "f-t2t",
+          id: "f-t2t-cram",
           name: "t2t.cram",
           tag: "CRAM",
           build: "T2T",
@@ -886,10 +898,11 @@ test("#2739: referenceUsage and unmatchedReferences match canonical aliases, FAS
           status: "ready" as const,
         },
         {
-          id: "f-t2t-gvcf",
-          name: "uninstalled-t2t.g.vcf.gz",
-          tag: "gVCF",
-          build: "t2t",
+          id: "f-custom-cram",
+          name: "custom.cram",
+          tag: "CRAM",
+          build: "hg38",
+          ref: "my_custom_model_v9",
           size_gb: 1,
           status: "ready" as const,
         },
@@ -900,18 +913,80 @@ test("#2739: referenceUsage and unmatchedReferences match canonical aliases, FAS
   const needed = referenceUsage(people, [], catalog, local);
   const matchedIds = new Set(needed.flatMap(({ uses }) => uses.map(({ file }) => file.id)));
   assert.ok(matchedIds.has("f-stem"), "FASTA path/stem should match hs38.fa.gz");
-  assert.ok(matchedIds.has("f-alias"), "Canonical build alias GRCh38 on BAM should match installed GRCh38");
-  assert.ok(matchedIds.has("f-t2t"), "Canonical T2T-CHM13v2.0 alias should match T2Tv20");
+  assert.equal(
+    matchedIds.has("f-alias"),
+    false,
+    "Non-CRAM build alias must not fabricate an exact catalog usage match"
+  );
+  assert.equal(
+    matchedIds.has("f-t2t-cram"),
+    false,
+    "Build-only CRAM alias T2T-CHM13v2.0 must never resolve across masked vs unmasked Y PAR T2T models"
+  );
 
   const unmatched = unmatchedReferences(people, [], needed, catalog, local);
   const unmatchedIds = new Set(unmatched.flatMap(({ uses }) => uses.map(({ file }) => file.id)));
+  assert.equal(
+    unmatchedIds.has("f-alias"),
+    false,
+    "Non-CRAM build alias with an installed GRCh38 genome is exempted from unmatched"
+  );
   assert.equal(
     unmatchedIds.has("f-gvcf-covered"),
     false,
     "Non-CRAM with installed canonical build should not be flagged"
   );
+  assert.ok(unmatchedIds.has("f-t2t-cram"), "CRAM with ambiguous T2T-CHM13v2.0 alias must stay unmatched");
   assert.ok(unmatchedIds.has("f-cram-unmatched"), "CRAM without exact ref must stay unmatched");
   assert.ok(unmatchedIds.has("f-custom-bam"), "BAM with unrecognized custom ref must stay unmatched");
-  assert.ok(unmatchedIds.has("f-t2t-gvcf"), "gVCF whose build has no installed genome stays unmatched");
+  assert.ok(unmatchedIds.has("f-custom-cram"), "CRAM with unrecognized custom ref must stay unmatched");
+  assert.ok(
+    unmatched.every((entry) => entry.uses.length === 1),
+    "Unmatched entries stay split per file so BAM and CRAM never collide on one action target"
+  );
   assert.deepEqual(unmatched[0]?.personRef, { id: "alex", name: "Alex" });
+
+  // When NO genome for GRCh38 is installed, a build-alias BAM stays unmatched rather than inventing a Needed-by row.
+  const missingOnlyCatalog: Inventory["listing"]["genomes"] = [
+    { code: "hs38", file: "hs38.fa.gz", build: "hg38", status: "missing", size_bytes: 0 },
+  ];
+  const noInstalledNeeded = referenceUsage(people, [], missingOnlyCatalog, new Map());
+  assert.equal(
+    noInstalledNeeded.some(({ uses }) => uses.some(({ file }) => file.id === "f-alias")),
+    false
+  );
+  const noInstalledUnmatched = unmatchedReferences(people, [], noInstalledNeeded, missingOnlyCatalog, new Map());
+  assert.ok(
+    noInstalledUnmatched.some(({ uses }) => uses.some(({ file }) => file.id === "f-alias")),
+    "Non-CRAM build alias stays unmatched when no compatible build genome is installed"
+  );
+});
+
+test("#2739: filterDataRows searches collapsed note and scopeNote details", () => {
+  const inventory: Inventory = {
+    status: {
+      referenceLibrary: { path: "/fixtures/ref", exists: true },
+      referenceGenomeLibrary: { available: true },
+      genomes: [],
+      annotations: {
+        spliceai: { hg38: { installed: false }, hg19: { installed: false } },
+      },
+      managedResources: {
+        hg38: { "gene-map": "installed" },
+        hg19: { "gene-map": "missing" },
+      },
+      vepCache: { versions: [] },
+    },
+    listing: { genomes: [] },
+    removalAllowed: false,
+    downloadsAvailable: true,
+  };
+  const rows = buildDataRows(inventory, []);
+  const byNote = filterDataRows(rows, "all", "BaseSpace");
+  assert.deepEqual(
+    byNote.map((row) => row.id),
+    ["annotation-spliceai"]
+  );
+  const byScope = filterDataRows(rows, "all", "all builds shown");
+  assert.ok(byScope.some((row) => row.id === "gene-map"));
 });

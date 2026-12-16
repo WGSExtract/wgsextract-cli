@@ -4356,6 +4356,7 @@
 "next.references.unmatchedGenericHint" = "Aucun modèle de référence exact n’a été enregistré pour ce fichier. Inspectez-le ou réalignez-le sur un génome du catalogue."  # i18n-source-hash:94e31a58
 "next.references.unmatchedReportedHint" = "Cette référence signalée ne figure pas dans le catalogue local. Identifiez la signature de référence du fichier ou réalignez sur un génome du catalogue."  # i18n-source-hash:ae0f0c46
 "next.references.unmatchedTitle" = "Fichiers sans correspondance exacte dans le catalogue"  # i18n-source-hash:9c939163
+"next.references.unmatchedVariantHint" = "Aucun génome de référence installé ne correspond au build de ce fichier de variants. Inspectez le fichier ou installez un génome de référence correspondant."  # i18n-source-hash:e6b803aa
 "next.references.update" = "Mettre à jour %{name}…"  # i18n-source-hash:44454227
 "next.references.updateAction" = "Mettre à jour…"  # i18n-source-hash:24997a12
 "next.references.updateAvailable" = "Mise à jour disponible"  # i18n-source-hash:21f1865b
@@ -4506,7 +4507,6 @@
 "next.settings.concurrency" = "Emplois d'analyse simultanée"  # i18n-source-hash:a1c1ceb5
 "next.settings.concurrencyHelp" = "Un à la fois est recommandé. Les téléchargements utilisent une file d'attente séparée. Enregistrer, puis redémarrer WGS Extract pour appliquer."  # i18n-source-hash:ef494eff
 "next.settings.consent" = "Démarrer hors ligne, ou permettre à l'application de contacter GitHub Releases pour vérifier les nouvelles versions. Vous pouvez modifier ce choix plus tard."  # i18n-source-hash:77ea5294
-"next.settings.continueAlignment" = "Continuer vers BAM / CRAM"  # i18n-source-hash:a4a3ee51
 "next.settings.copiedReport" = "Le rapport a été copié."  # i18n-source-hash:fc55ea20
 "next.settings.copyFailed" = "Impossible d'accéder au presse-papiers. Sélectionnez et copiez le texte du rapport à la place."  # i18n-source-hash:7a9320be
 "next.settings.copyReport" = "Copier le rapport"  # i18n-source-hash:4ed2589d

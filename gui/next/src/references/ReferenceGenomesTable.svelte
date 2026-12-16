@@ -366,10 +366,17 @@
       <h2 id="unmatched-references">{t.unmatchedTitle}</h2>
       <ul class="sheet sheet-rows unmatched-list">
         {#each unmatched as { key, person, personRef, build, reference, uses } (key)}
-          {@const alignmentFile = uses.find(({ file }) => isAlignment(file))?.file}
-          {@const firstFile = uses[0]?.file}
-          {@const hasCram = uses.some(({ file }) => file.tag.toLowerCase() === "cram")}
-          {@const hint = hasCram ? t.unmatchedCramHint : reference ? t.unmatchedReportedHint : t.unmatchedGenericHint}
+          {@const file = uses[0]?.file}
+          {@const alignmentFile = file && isAlignment(file) ? file : undefined}
+          {@const isCram = file?.tag.toLowerCase() === "cram"}
+          {@const visibleReference = reference && !remote() ? reference : undefined}
+          {@const hint = isCram
+            ? t.unmatchedCramHint
+            : !alignmentFile
+              ? t.unmatchedVariantHint
+              : visibleReference
+                ? t.unmatchedReportedHint
+                : t.unmatchedGenericHint}
           <li class="sheet-row">
             <div class="sheet-row-main">
               <div class="unmatched-head">
@@ -381,7 +388,9 @@
                 <span class="tag">{t.buildLabel[build] ?? (build || t.unknownBuild)}</span>
               </div>
               <p class="unmatched-files">
-                {uses.map(({ file }) => file.name).join(" · ")}{reference ? ` · ${t.reportedReference(reference)}` : ""}
+                {uses.map(({ file: item }) => item.name).join(" · ")}{visibleReference
+                  ? ` · ${t.reportedReference(visibleReference)}`
+                  : ""}
               </p>
               <p class="unmatched-hint">{hint}</p>
             </div>
@@ -404,11 +413,11 @@
                     >
                       {t.realignAction}
                     </a>
-                  {:else if firstFile}
+                  {:else if file}
                     <a
                       class="ui-button"
                       data-size="small"
-                      href={toolTaskHref("file-info", { person: personRef, file: firstFile, op: "vcf/info" })}
+                      href={toolTaskHref("file-info", { person: personRef, file, op: "vcf/info" })}
                     >
                       {t.inspectFile}
                     </a>

@@ -25,7 +25,7 @@
   const modes: Mode[] = ["automatic", "full", "low", "off"];
 </script>
 
-<section class="utility-section" aria-labelledby="network-title">
+<section id="network" class="utility-section" aria-labelledby="network-title">
   <h2 id="network-title" tabindex="-1">{t.network}</h2>
   <div class="settings-rows">
     {#if network.consent === "pending"}
@@ -98,6 +98,9 @@
 </section>
 
 <style>
+  #network {
+    scroll-margin-block-start: var(--sp-4);
+  }
   .network-consent p {
     margin-block: 0 var(--sp-2);
   }

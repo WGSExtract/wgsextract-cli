@@ -36,9 +36,12 @@
     focusNetwork?: boolean;
   } = $props();
   $effect(() => {
-    if (focusNetwork) {
+    const hashNetwork = typeof location !== "undefined" && location.hash === "#network";
+    if (focusNetwork || hashNetwork) {
       void tick().then(() => {
-        if (focusNetwork) document.getElementById("network-title")?.focus();
+        const section = document.getElementById("network");
+        section?.scrollIntoView({ block: "start" });
+        document.getElementById("network-title")?.focus({ preventScroll: true });
       });
     }
   });

@@ -233,11 +233,11 @@
 .setup-steps > li {
   position: relative;
   counter-increment: step;
-  padding: 18px 20px 20px 62px;
+  padding: 20px 24px 22px 66px;
 }
 .setup-steps > li::before {
   position: absolute;
-  inset: 18px auto auto 20px;
+  inset: 20px auto auto 22px;
   display: grid;
   width: 28px;
   height: 28px;
@@ -250,16 +250,26 @@
   content: counter(step);
 }
 .setup-steps h2 {
-  margin: 0 0 4px;
+  margin: 0 0 6px;
 }
 .setup-steps p {
-  margin: 5px 0 0;
+  margin: 6px 0 0;
   max-width: none;
   font-size: var(--fs-sm);
 }
+.setup-step-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-block-start: var(--sp-3);
+}
 .setup-program-summary,
 .program-inventory-summary {
-  margin-block-start: var(--sp-2);
+  margin-block-start: var(--sp-3);
+}
+.setup-program-summary {
+  gap: 10px 16px;
 }
 .program-inventory-summary {
   padding: 10px 12px;
@@ -544,5 +554,11 @@
   .utility-field {
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;
+  }
+  .setup-steps > li {
+    padding: 16px 16px 18px 54px;
+  }
+  .setup-steps > li::before {
+    inset: 16px auto auto 14px;
   }
 }

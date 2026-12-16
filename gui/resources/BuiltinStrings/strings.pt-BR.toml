@@ -4356,6 +4356,7 @@
 "next.references.unmatchedGenericHint" = "Nenhum modelo de referência exato foi registrado para este arquivo. Inspecione-o ou realinhe para um genoma do catálogo."  # i18n-source-hash:94e31a58
 "next.references.unmatchedReportedHint" = "Esta referência informada não está no catálogo local. Identifique a assinatura de referência do arquivo ou realinhe para um genoma do catálogo."  # i18n-source-hash:ae0f0c46
 "next.references.unmatchedTitle" = "Arquivos sem correspondência exata no catálogo"  # i18n-source-hash:9c939163
+"next.references.unmatchedVariantHint" = "Nenhum genoma de referência instalado corresponde ao build deste arquivo de variantes. Inspecione o arquivo ou instale um genoma de referência compatível."  # i18n-source-hash:e6b803aa
 "next.references.update" = "Atualizar %{name}…"  # i18n-source-hash:44454227
 "next.references.updateAction" = "Atualizar…"  # i18n-source-hash:24997a12
 "next.references.updateAvailable" = "Atualização disponível"  # i18n-source-hash:21f1865b
@@ -4506,7 +4507,6 @@
 "next.settings.concurrency" = "Trabalhos de análise simultânea"  # i18n-source-hash:a1c1ceb5
 "next.settings.concurrencyHelp" = "Recomenda- se uma de cada vez. As transferências usam uma fila separada. Salve e reinicie o WGS Extract para aplicar."  # i18n-source-hash:ef494eff
 "next.settings.consent" = "Comece off-line ou permita que o aplicativo entre em contato com as Releases do GitHub para verificar novas versões. Você pode alterar esta escolha mais tarde."  # i18n-source-hash:77ea5294
-"next.settings.continueAlignment" = "Continuar para BAM / CRAM"  # i18n-source-hash:a4a3ee51
 "next.settings.copiedReport" = "Relatório copiado."  # i18n-source-hash:fc55ea20
 "next.settings.copyFailed" = "Não foi possível aceder à área de transferência. Seleccione e copie o texto do relatório."  # i18n-source-hash:7a9320be
 "next.settings.copyReport" = "Copiar relatório"  # i18n-source-hash:4ed2589d

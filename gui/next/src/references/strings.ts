@@ -119,6 +119,9 @@ export const referenceText = {
   get unmatchedGenericHint() {
     return message("next.references.unmatchedGenericHint");
   },
+  get unmatchedVariantHint() {
+    return message("next.references.unmatchedVariantHint");
+  },
   get activeTransfers() {
     return message("next.references.activeTransfers");
   },

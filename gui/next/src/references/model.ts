@@ -45,7 +45,6 @@ export function canonicalBuildKey(value?: string): CanonicalBuild | "" {
 
 function preferredBuildGenomes(catalog: CatalogGenome[], local: Map<string, LocalGenome>) {
   const installed = new Map<CanonicalBuild, string>();
-  const available = new Map<CanonicalBuild, string>();
   const byCode = new Map<string, CatalogGenome>();
   for (const row of catalog) {
     if (!byCode.has(row.code.toUpperCase())) byCode.set(row.code.toUpperCase(), row);
@@ -61,9 +60,8 @@ function preferredBuildGenomes(catalog: CatalogGenome[], local: Map<string, Loca
     const ordered = [...preferred, ...matching];
     const firstInstalled = ordered.find(isInstalled);
     if (firstInstalled) installed.set(build, firstInstalled.file);
-    if (ordered[0]) available.set(build, ordered[0].file);
   }
-  return { installed, available };
+  return { installed };
 }
 
 export function unmatchedReferences(
@@ -75,7 +73,7 @@ export function unmatchedReferences(
 ) {
   const matched = new Set(needed.flatMap(({ uses }) => uses.map(({ file }) => file.id)));
   const { installed } = preferredBuildGenomes(catalog, local);
-  const groups = new Map<string, UnmatchedReference>();
+  const groups: UnmatchedReference[] = [];
   const owners = people.map(({ id, name, files }) => ({ id, name, files }));
   for (const owner of [...owners, { id: null, name: null, files: unassigned }]) {
     for (const file of owner.files) {
@@ -83,18 +81,25 @@ export function unmatchedReferences(
       if (matched.has(file.id) || !["bam", "cram", "vcf", "gvcf", "bcf"].includes(kind)) continue;
       const build = file.build && !/^(?:unknown|none)$/i.test(file.build) ? file.build : "";
       const reference = file.ref && !/^(?:unknown|none)$/i.test(file.ref) ? file.ref : undefined;
-      const canonicalBuild = canonicalBuildKey(build);
-      // Non-CRAM files don't require an exact CRAM MD5 match: if their canonical build already has
-      // an installed reference genome and they don't name an unrecognized custom reference, don't flag them.
-      if (kind !== "cram" && !reference && canonicalBuild && installed.has(canonicalBuild)) continue;
-      const key = JSON.stringify([owner.id, owner.id ? null : file.id, build, reference]);
+      const refCanonicalBuild = reference ? canonicalBuildKey(reference) : "";
+      const effectiveCanonicalBuild = reference ? refCanonicalBuild : canonicalBuildKey(build);
+      // Non-CRAM files don't require an exact CRAM MD5 match: if they report only a build
+      // (or a canonical build alias) and a compatible reference for that build is already
+      // installed, exempt them here without fabricating an exact catalog usage match.
+      if (kind !== "cram" && effectiveCanonicalBuild && installed.has(effectiveCanonicalBuild)) continue;
+      const key = JSON.stringify([owner.id, file.id]);
       const personRef = owner.id && owner.name ? { id: owner.id, name: owner.name } : null;
-      const group = groups.get(key) ?? { key, person: owner.name, personRef, build, reference, uses: [] };
-      group.uses.push({ file, person: owner.name });
-      groups.set(key, group);
+      groups.push({
+        key,
+        person: owner.name,
+        personRef,
+        build,
+        reference,
+        uses: [{ file, person: owner.name }],
+      });
     }
   }
-  return [...groups.values()];
+  return groups;
 }
 
 export function referenceAttempt(jobs: readonly Job[], library: string, code: string) {
@@ -140,20 +145,12 @@ export function referenceUsage(
     if (fileStem && !byStem.has(fileStem)) byStem.set(fileStem, row.file);
     if (codeStem && !byStem.has(codeStem)) byStem.set(codeStem, row.file);
   }
-  const { installed, available } = preferredBuildGenomes(catalog, local);
-
   function resolveRefKey(file: GenomeFile): string | undefined {
     const raw = file.ref?.trim();
     if (!raw || /^(?:unknown|none)$/i.test(raw)) return undefined;
     const upper = raw.toUpperCase();
     const baseUpper = referenceBasename(raw).toUpperCase();
-    const direct = known.get(upper) ?? known.get(baseUpper) ?? byStem.get(normalizeReferenceKey(raw));
-    if (direct) return direct;
-    const aliasBuild = canonicalBuildKey(raw);
-    if (!aliasBuild) return undefined;
-    if (aliasBuild === "t2t") return installed.get("t2t") ?? available.get("t2t");
-    if (file.tag.toLowerCase() !== "cram") return installed.get(aliasBuild) ?? available.get(aliasBuild);
-    return undefined;
+    return known.get(upper) ?? known.get(baseUpper) ?? byStem.get(normalizeReferenceKey(raw));
   }
 
   const groups = new Map<string, NeededReference>();

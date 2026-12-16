@@ -104,13 +104,15 @@
   {#if inventory.folders && inventory.folders.state !== "ready"}
     <div class="sheet folder-notice">
       <strong>{inventory.folders.state === "setup" ? t.notSetUp : t.disconnected}</strong>
-      {#if inventory.folders.canCreate}<p>{t.setupHelp}</p>{/if}
-      <ul>
-        {#each inventory.folders.missingLabels ?? inventory.folders.missing as folder (folder)}
-          <li><code>{folder}</code></li>
-        {/each}
-      </ul>
-      {#if inventory.folders.canCreate}
+      {#if inventory.folders.canCreate && !remote()}<p>{t.setupHelp}</p>{/if}
+      {#if !remote()}
+        <ul>
+          {#each inventory.folders.missingLabels ?? inventory.folders.missing as folder (folder)}
+            <li><code>{folder}</code></li>
+          {/each}
+        </ul>
+      {/if}
+      {#if inventory.folders.canCreate && !remote()}
         <div class="ref-actions">
           <button class="utility-button" type="button" disabled={creating || loading} onclick={createFolders}>
             {t.createFolders}

@@ -25,7 +25,6 @@
     showAbout,
     recovered,
     canAdd = false,
-    hasAlignment = false,
     remoteSignOut,
   }: {
     route: string;
@@ -41,7 +40,6 @@
     showAbout: () => void;
     recovered: (core: boolean) => void;
     canAdd?: boolean;
-    hasAlignment?: boolean;
     remoteSignOut?: RemoteSignOutControl;
   } = $props();
 </script>
@@ -94,7 +92,7 @@
   </FailureNotice>
 {:else if state}
   {#if route === "setup"}
-    <Setup settings={state} changed={patch} {canAdd} {hasAlignment} {recovered} />
+    <Setup settings={state} changed={patch} {canAdd} {recovered} />
   {:else}
     {#key JSON.stringify([state.path, state.target])}
       <Desktop

@@ -373,9 +373,6 @@ export const settingsText = {
   get library() {
     return message("next.settings.library");
   },
-  get continueAlignment() {
-    return message("next.settings.continueAlignment");
-  },
   get addFirst() {
     return message("next.settings.addFirst");
   },
