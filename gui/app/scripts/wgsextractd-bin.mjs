@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -10,6 +10,28 @@ export const appRoot = path.resolve(scriptDir, "..");
 export const guiRoot = path.resolve(appRoot, "..");
 export const repoRoot = path.resolve(guiRoot, "..");
 export const daemonSourceDir = path.join(repoRoot, "daemon");
+export const daemonGoModPath = path.join(daemonSourceDir, "go.mod");
+
+export function readRequiredGoVersion(goModPath = daemonGoModPath) {
+  let content;
+  try {
+    content = readFileSync(goModPath, "utf8");
+  } catch {
+    return null;
+  }
+  const match = /^go\s+(\S+)/m.exec(content);
+  return match ? match[1] : null;
+}
+
+export function missingGoErrorMessage(goModPath = daemonGoModPath, reason = "Could not find 'go' on PATH") {
+  const version = readRequiredGoVersion(goModPath);
+  const requirement = version ? `Go ${version} or newer` : "Go";
+  return (
+    `${reason} to build wgsextractd (${requirement} is required). `
+    + "Install the Pixi dev environment (`pixi install -e dev`) and run via `pixi run -e dev ...`, "
+    + "or install Go from https://go.dev/dl/ (or set WGSEXTRACTD_BIN to a prebuilt binary)."
+  );
+}
 
 export function daemonBinaryName(platform = os.platform()) {
   return platform === "win32" ? "wgsextractd.exe" : "wgsextractd";
@@ -24,7 +46,17 @@ export function goPlatformArch(platform = os.platform(), arch = os.arch()) {
   return { goos, goarch };
 }
 
-export function buildWgsextractd(outputPath, { platform = os.platform(), arch = os.arch(), release = false } = {}) {
+export function buildWgsextractd(
+  outputPath,
+  {
+    platform = os.platform(),
+    arch = os.arch(),
+    release = false,
+    env = process.env,
+    goCommand = "go",
+    goModPath = daemonGoModPath,
+  } = {},
+) {
   const { goos, goarch } = goPlatformArch(platform, arch);
   mkdirSync(path.dirname(outputPath), { recursive: true });
   const args = ["build"];
@@ -32,18 +64,21 @@ export function buildWgsextractd(outputPath, { platform = os.platform(), arch = 
     args.push("-trimpath", "-ldflags=-s -w");
   }
   args.push("-o", outputPath, "./cmd/wgsextractd");
-  const result = spawnSync("go", args, {
+  const result = spawnSync(goCommand, args, {
     cwd: daemonSourceDir,
     stdio: "inherit",
     env: {
-      ...process.env,
+      ...env,
       CGO_ENABLED: "0",
       GOOS: goos,
       GOARCH: goarch,
     },
   });
   if (result.error) {
-    throw new Error(`Could not run 'go build ./cmd/wgsextractd': ${result.error.message}`);
+    const reason = result.error.code === "ENOENT"
+      ? "Could not find 'go' on PATH"
+      : `Could not launch 'go' (${result.error.message})`;
+    throw new Error(missingGoErrorMessage(goModPath, reason));
   }
   if (result.status !== 0) {
     throw new Error(`go build ./cmd/wgsextractd failed with exit code ${result.status}`);

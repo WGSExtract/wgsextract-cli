@@ -25,12 +25,14 @@ powershell -ExecutionPolicy Bypass -File .\make.ps1 setup
   Node archives are verified against the publisher's SHA-256 checksums.
 - Runs `uv sync --locked` and installs the locked npm dependencies in `app/`
   and `next/`; does not rewrite lockfiles.
-- Checks tool versions (including Go to build `wgsextractd`, unless a prebuilt
-  daemon is supplied via `WGSEXTRACTD_BIN`) and locked Cargo metadata, compiles
-  TypeScript, starts the real GitHelper server on an ephemeral loopback port,
-  verifies HTTP 200, and stops it. Smoke children use a private app-support
-  container under `tmp/dev-setup/`, removed afterward; existing GUI sessions are
-  untouched. The smoke log is in `tmp/dev-setup/smoke.log`.
+- Checks tool versions (including Go 1.27.0 or newer to build `wgsextractd`,
+  unless a prebuilt daemon is supplied via `WGSEXTRACTD_BIN`; `pixi install -e dev`
+  at the repository root provides Go automatically for `pixi run -e dev ...`, or
+  install standalone Go from [go.dev/dl](https://go.dev/dl/)) and locked Cargo
+  metadata, compiles TypeScript, starts the real GitHelper server on an ephemeral
+  loopback port, verifies HTTP 200, and stops it. Smoke children use a private
+  app-support container under `tmp/dev-setup/`, removed afterward; existing GUI
+  sessions are untouched. The smoke log is in `tmp/dev-setup/smoke.log`.
 - Advises about GitHub CLI authentication and an optional AI-agent CLI. It does
   **not** install or authenticate these, or change your Git identity.
 
