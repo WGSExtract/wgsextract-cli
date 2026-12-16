@@ -280,7 +280,7 @@ def _run(
 
         token = latch.bind(CancelToken())
         configure_logging(debug=bool(request.get("debug")))
-        use_config(request.get("config"))
+        use_config(request.get("config"), workspace_dir=request.get("workspace_dir"))
         if not isinstance(raw_op, str) or not raw_op.strip():
             raise RequestError(400, "usage", "Operation name is required.")
         op = find(raw_op)

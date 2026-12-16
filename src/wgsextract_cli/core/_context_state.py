@@ -14,17 +14,23 @@ if TYPE_CHECKING:
 
 
 class ConfigState:
-    """One configuration: its config.toml path (None: the user's) and values."""
+    """One configuration: its explicit config.toml path (None: default layered
+    discovery), optional workspace_dir override for discovery, values, and the
+    config file that supplied each loaded key."""
 
     def __init__(
         self,
         path: Path | None = None,
         values: dict[str, Any] | None = None,
         loaded: bool = False,
+        origins: dict[str, Path] | None = None,
+        workspace_dir: Path | None = None,
     ) -> None:
         self.path = path
         self.values = {} if values is None else values
         self.loaded = loaded
+        self.origins = {} if origins is None else origins
+        self.workspace_dir = workspace_dir
 
 
 execution: ContextVar[ExecutionContext | None] = ContextVar(

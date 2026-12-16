@@ -38,8 +38,11 @@ type ManagerOptions struct {
 	StateDir string
 	// JobsDir directly specifies the jobs storage directory (takes precedence over StateDir).
 	JobsDir string
-	// ConfigPath is passed to worker.py as "config".
+	// ConfigPath is passed to worker.py as "config" (non-empty only for explicit --config overrides).
 	ConfigPath string
+	// WorkspaceDir is passed to worker.py as "workspace_dir" during default discovery
+	// (when ConfigPath is empty) so workers layer workspaceDir/config.toml over active legacy config.
+	WorkspaceDir string
 	// DefaultOutdir is used to derive write-conflict folders when params omit outdir.
 	DefaultOutdir string
 	// Allowed restricts paths visible to workers (nil means unrestricted).
@@ -182,6 +185,11 @@ type Manager struct {
 	unsavedSex           map[string]*SexReceipt
 	unsavedSexIndex      map[coverageIndexKey]map[string]*SexReceipt
 	finished             []string
+	// seq is a mutex-guarded monotonic counter seeded from HistoryStore.MaxSeq() on startup.
+	// Cross-restart monotonicity is relative to surviving persisted records on disk, which
+	// guarantees a strict total order across all surviving jobs (if all history records are
+	// deleted and the daemon restarts, sequences restart from 1 on the empty history).
+	seq uint64
 
 	allowedMu      sync.RWMutex
 	allowed        []string
@@ -287,6 +295,7 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 		unsavedCoverageIndex: make(map[coverageIndexKey]map[string]*CoverageReceipt),
 		unsavedSex:           make(map[string]*SexReceipt),
 		unsavedSexIndex:      make(map[coverageIndexKey]map[string]*SexReceipt),
+		seq:                  history.MaxSeq(),
 	}
 	m.cond = sync.NewCond(&m.mu)
 	// Run an initial retention pass on startup just like jobs.py.
@@ -328,6 +337,7 @@ func (m *Manager) RelocateOptions(oldRoot, newRoot string) ManagerOptions {
 	opts.JobsDir = relocatePrefixPath(m.jobsDir, oldRoot, newRoot)
 	opts.StateDir = relocatePrefixPath(opts.StateDir, oldRoot, newRoot)
 	opts.ConfigPath = relocatePrefixPath(opts.ConfigPath, oldRoot, newRoot)
+	opts.WorkspaceDir = relocatePrefixPath(opts.WorkspaceDir, oldRoot, newRoot)
 	opts.DefaultOutdir = relocatePrefixPath(opts.DefaultOutdir, oldRoot, newRoot)
 	if allowed := m.Allowed(); allowed != nil {
 		relocated := make([]string, len(allowed))
@@ -714,11 +724,16 @@ func (m *Manager) CloneEphemeralOptions(tempJobsDir string, cardOverride *bool) 
 // PreflightContext constructs a PreflightContext reflecting this manager's settings,
 // preserving nil vs non-nil empty Allowed semantics.
 func (m *Manager) PreflightContext(allowDestructive, allowRefRemoval bool) PreflightContext {
+	wsDir := ""
+	if m.opts.ConfigPath == "" {
+		wsDir = m.opts.WorkspaceDir
+	}
 	return PreflightContext{
 		Allowed:               m.Allowed(),
 		AllowDestructive:      allowDestructive,
 		AllowReferenceRemoval: allowRefRemoval,
 		ConfigPath:            m.opts.ConfigPath,
+		WorkspaceDir:          wsDir,
 		DefaultOutdir:         m.opts.DefaultOutdir,
 		JobsDir:               m.jobsDir,
 		WorkingCopyOverrides:  cloneMap(m.opts.WorkingCopyOverrides),
@@ -873,14 +888,20 @@ func (m *Manager) Submit(req SubmitRequest) (*JobSnapshot, error) {
 		r := req.RerunOf
 		rerunOf = &r
 	}
+	m.mu.Lock()
+	createdAt := m.now()
+	createdSeq := m.nextSeqLocked()
+	m.mu.Unlock()
 	rec := &JobRecord{
-		Schema:      RecordSchema,
-		ID:          jobID,
-		Op:          req.Op,
-		Kind:        kind,
-		Params:      params,
-		Status:      StatusQueued,
-		Created:     JobTimestamp(m.now()),
+		Schema:         RecordSchema,
+		ID:             jobID,
+		Op:             req.Op,
+		Kind:           kind,
+		Params:         params,
+		Status:         StatusQueued,
+		Created:        JobTimestamp(createdAt),
+		CreatedNs:      createdAt.UnixNano(),
+		CreatedSeq:     createdSeq,
 		Card:           cloneBoolPtr(req.Card),
 		ServerPID:      os.Getpid(),
 		BatchMember:    req.BatchMember,
@@ -1066,7 +1087,13 @@ func (m *Manager) SubmitBatch(reqs []SubmitRequest) ([]string, error) {
 
 	// Persist all records before publishing any of them to the live queue.
 	managed := make([]*managedJob, len(reqs))
-	createdAt := JobTimestamp(m.now())
+	m.mu.Lock()
+	createdTime := m.now()
+	firstSeq := m.seq + 1
+	m.seq += uint64(len(reqs))
+	m.mu.Unlock()
+	createdAt := JobTimestamp(createdTime)
+	createdNs := createdTime.UnixNano()
 	for i, req := range reqs {
 		kind := req.Kind
 		if kind == "" {
@@ -1077,13 +1104,15 @@ func (m *Manager) SubmitBatch(reqs []SubmitRequest) ([]string, error) {
 			params = map[string]any{}
 		}
 		rec := &JobRecord{
-			Schema:      RecordSchema,
-			ID:          ids[i],
-			Op:          req.Op,
-			Kind:        kind,
-			Params:      params,
-			Status:      StatusQueued,
-			Created:     createdAt,
+			Schema:         RecordSchema,
+			ID:             ids[i],
+			Op:             req.Op,
+			Kind:           kind,
+			Params:         params,
+			Status:         StatusQueued,
+			Created:        createdAt,
+			CreatedNs:      createdNs,
+			CreatedSeq:     firstSeq + uint64(i),
 			Card:           cloneBoolPtr(req.Card),
 			ServerPID:      os.Getpid(),
 			BatchMember:    true,
@@ -2011,9 +2040,13 @@ func (m *Manager) startLocked(mj *managedJob) {
 
 func (m *Manager) buildWorkerRequest(mj *managedJob) WorkerRequest {
 	var cfgPtr *string
+	var wsDirPtr *string
 	if m.opts.ConfigPath != "" {
 		c := m.opts.ConfigPath
 		cfgPtr = &c
+	} else if m.opts.WorkspaceDir != "" {
+		w := m.opts.WorkspaceDir
+		wsDirPtr = &w
 	}
 	// Preserve nil (unrestricted) versus non-nil empty []string{} (deny-all read scope in worker.py).
 	allowed := m.Allowed()
@@ -2048,6 +2081,7 @@ func (m *Manager) buildWorkerRequest(mj *managedJob) WorkerRequest {
 		ApprovedDownloadPlan: cloneStringPtr(mj.approvedDownloadPlan),
 		ApprovedOnlineOnly:   approvedOnline,
 		Config:               cfgPtr,
+		WorkspaceDir:         wsDirPtr,
 		WorkingCopyOverrides: overrides,
 		Debug:                m.opts.Debug,
 		Allowed:              allowed,
@@ -2467,12 +2501,18 @@ func (m *Manager) completeWorker(
 	mj.markDone()
 }
 
+func (m *Manager) nextSeqLocked() uint64 {
+	m.seq++
+	return m.seq
+}
+
 func (m *Manager) finishLocked(mj *managedJob, status Status, jobErr *JobError) {
 	now := m.now()
 	ts := JobTimestamp(now)
 	mj.rec.Status = status
 	mj.rec.Finished = &ts
 	mj.rec.FinishedNs = now.UnixNano()
+	mj.rec.FinishedSeq = m.nextSeqLocked()
 	if status == StatusCancelled {
 		c := CancelledExitCode
 		mj.rec.ExitCode = &c

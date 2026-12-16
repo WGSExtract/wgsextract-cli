@@ -156,6 +156,15 @@ def plan_resources(
         or convert_kind is not None
     ):
         result["download_bytes"] = 0
+    if name in {"reads/index", "vcf/index"} and getattr(params, "verify", False):
+        result["steps"] = [
+            "Verify alignment index"
+            if name == "reads/index"
+            else "Verify variant index"
+        ]
+        result["threads"] = 1
+        result["output_bytes"] = 0
+        return
     result["steps"] = list(
         _SMALL_STEPS[small_kind]
         if small_kind

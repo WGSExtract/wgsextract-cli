@@ -107,6 +107,7 @@ type diskSnapshot struct {
 	Library               *Library                 `json:"library"`
 	Scope                 snapshotScopeFingerprint `json:"scope"`
 	HasDesktopSelections  bool                     `json:"has_desktop_selections,omitempty"`
+	Enrichment            scanEnrichmentMask       `json:"enrichment,omitempty"`
 	WithheldRemoteFileIDs []string                 `json:"withheld_remote_file_ids,omitempty"`
 }
 
@@ -638,6 +639,7 @@ func (s *Service) applyDiskCachePayload(payload *diskScanCachePayload) {
 		s.cache.warmSnapshot = snap
 		s.cache.warmScope = payload.LastSnapshot.Scope.clone()
 		s.cache.warmHasDesktopSelections = payload.LastSnapshot.HasDesktopSelections
+		s.cache.warmEnrichment = payload.LastSnapshot.Enrichment & enrichmentMaskAll
 	}
 }
 
@@ -746,6 +748,7 @@ func (s *Service) buildDiskCachePayload() (*diskScanCachePayload, uint64) {
 			Library:               snap,
 			Scope:                 s.cache.lastScope.clone(),
 			HasDesktopSelections:  true,
+			Enrichment:            s.cache.lastEnrichment,
 			WithheldRemoteFileIDs: collectWithheldRemoteIDs(snap),
 		}
 	case s.cache.lastSnapshot != nil && s.cache.lastScope.ScopeVersion == warmScopeVersion:
@@ -754,6 +757,7 @@ func (s *Service) buildDiskCachePayload() (*diskScanCachePayload, uint64) {
 			Library:               snap,
 			Scope:                 s.cache.lastScope.clone(),
 			HasDesktopSelections:  false,
+			Enrichment:            s.cache.lastEnrichment,
 			WithheldRemoteFileIDs: collectWithheldRemoteIDs(snap),
 		}
 	case s.cache.warmSnapshot != nil && s.cache.warmScope.ScopeVersion == warmScopeVersion:
@@ -762,6 +766,7 @@ func (s *Service) buildDiskCachePayload() (*diskScanCachePayload, uint64) {
 			Library:               snap,
 			Scope:                 s.cache.warmScope.clone(),
 			HasDesktopSelections:  s.cache.warmHasDesktopSelections,
+			Enrichment:            s.cache.warmEnrichment,
 			WithheldRemoteFileIDs: collectWithheldRemoteIDs(snap),
 		}
 	}

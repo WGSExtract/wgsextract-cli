@@ -27,7 +27,8 @@ var (
 		"serve": {}, "ref": {}, "dev": {},
 	}
 	excludedFullCommands = map[string]struct{}{
-		"reads index": {}, "reads unindex": {}, "reads unsort": {}, "sign verify": {},
+		"reads index": {}, "reads unindex": {}, "reads unsort": {},
+		"vcf index": {}, "sign verify": {},
 	}
 	excludedFlags = map[string]struct{}{
 		"--list": {}, "--list-presets": {}, "--status": {}, "--dry-run": {}, "--delete": {},

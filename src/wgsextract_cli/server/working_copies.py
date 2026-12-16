@@ -18,9 +18,16 @@ from .transport import WorkingCopies, WorkingCopyRemoved, WorkingCopyView
 
 
 def inventory(
-    config: Path | None, guard: PathGuard, overrides: WorkingCopyOverrides
+    config: Path | None,
+    guard: PathGuard,
+    overrides: WorkingCopyOverrides,
+    *,
+    workspace_dir: Path | None = None,
 ) -> WorkingCopies:
-    with scoped_config(config), working_copy_options(**overrides):
+    with (
+        scoped_config(config, workspace_dir=workspace_dir),
+        working_copy_options(**overrides),
+    ):
         policy = working_copy_policy()
         copies: list[WorkingCopyView] = []
         seen: set[str] = set()
@@ -47,9 +54,17 @@ def inventory(
 
 
 def remove(
-    config: Path | None, guard: PathGuard, key: str, overrides: WorkingCopyOverrides
+    config: Path | None,
+    guard: PathGuard,
+    key: str,
+    overrides: WorkingCopyOverrides,
+    *,
+    workspace_dir: Path | None = None,
 ) -> WorkingCopyRemoved:
-    with scoped_config(config), working_copy_options(**overrides):
+    with (
+        scoped_config(config, workspace_dir=workspace_dir),
+        working_copy_options(**overrides),
+    ):
         matched = []
         for cache in working_copy_caches():
             for entry in cache.inventory():

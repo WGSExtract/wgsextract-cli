@@ -20,6 +20,7 @@ from wgsextract_cli.core.microarray.raw_parse import (
     SNV_BASES,
     is_par_raw_chrom,
     is_x_par,
+    known_build_for_par,
     normalize_chrom,
     normalize_genotype,
     normalize_strand_for_ref,
@@ -39,6 +40,7 @@ from wgsextract_cli.core.microarray.revisions import (
     read_raw_bytes,
 )
 from wgsextract_cli.core.microarray.templates import chr_to_int
+from wgsextract_cli.core.par_regions import is_par_x
 
 
 @dataclass(frozen=True)
@@ -193,6 +195,7 @@ class _SeqAccum:
         "hom",
         "haploid_calls",
         "diploid_calls",
+        "par_called",
         "non_par_called",
         "non_par_het",
         "non_par_haploid",
@@ -210,6 +213,7 @@ class _SeqAccum:
         self.hom = 0
         self.haploid_calls = 0
         self.diploid_calls = 0
+        self.par_called = 0
         self.non_par_called = 0
         self.non_par_het = 0
         self.non_par_haploid = 0
@@ -251,7 +255,11 @@ def _infer_ploidy(
             return 0.0
         return 1.0
     if chrom == "X":
-        return 1.0 if _x_is_haploid(acc) else 2.0
+        if acc.non_par_called > 0:
+            return 1.0 if _x_is_haploid(acc) else 2.0
+        if acc.par_called > 0:
+            return 2.0
+        return None
     if acc.haploid_calls > acc.diploid_calls:
         return 1.0
     return 2.0
@@ -288,7 +296,7 @@ def quick_raw_sex(path: Path) -> str | None:
     for _, raw_chrom, chrom, pos, gt in rows:
         if chrom not in counts or pos < 1 or (chrom, pos) in seen:
             continue
-        if chrom == "X" and is_x_par(raw_chrom, pos, build):
+        if chrom == "X" and is_x_par(raw_chrom, pos, build) is not False:
             continue
         seen.add((chrom, pos))
         acc = counts[chrom]
@@ -341,6 +349,7 @@ def analyze_raw_file(
     """Analyze a consumer microarray raw-data file in detail."""
     parsed = parse_raw_file(path, template_roots=template_roots)
     build = parsed.build
+    par_build = known_build_for_par(parsed)
     ref_table = load_ref_bases(build)
     strand_quirks = parsed.strand_quirks
     per_seq: dict[str, _SeqAccum] = {}
@@ -401,14 +410,20 @@ def analyze_raw_file(
             acc.hom += 1
             acc.diploid_calls += 1
 
-        if norm_chrom == "X" and not is_x_par(raw_chrom, pos, build):
-            acc.non_par_called += 1
-            if is_hap:
-                acc.non_par_haploid += 1
-            else:
-                acc.non_par_diploid += 1
-                if is_het:
-                    acc.non_par_het += 1
+        if norm_chrom == "X":
+            par_status = (
+                True if is_par_raw_chrom(raw_chrom) else is_par_x(pos, par_build)
+            )
+            if par_status is False:
+                acc.non_par_called += 1
+                if is_hap:
+                    acc.non_par_haploid += 1
+                else:
+                    acc.non_par_diploid += 1
+                    if is_het:
+                        acc.non_par_het += 1
+            elif par_status is True:
+                acc.par_called += 1
 
         # Only single-base nucleotide alleles (A/C/G/T) can be compared to 1-bp REF.
         if pos >= 1 and all(ch in SNV_BASES for ch in allele):

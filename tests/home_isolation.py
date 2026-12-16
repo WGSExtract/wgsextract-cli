@@ -1,9 +1,260 @@
 """Home and config isolation for pytest fixtures and subprocesses."""
 
 import json
+import os
+import stat
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 import pytest
+
+StateEntry = tuple[int, int, int, str | None]
+StateSnapshot = dict[str, StateEntry]
+
+
+def _entry_for(path: Path, st: os.stat_result) -> StateEntry:
+    link_target: str | None = None
+    if stat.S_ISLNK(st.st_mode):
+        try:
+            link_target = os.readlink(path)
+        except OSError:
+            link_target = None
+    return (stat.S_IFMT(st.st_mode), st.st_mtime_ns, st.st_size, link_target)
+
+
+def snapshot_state(root: Path) -> StateSnapshot:
+    """Snapshot relative paths under ``root`` with (mode, mtime_ns, size, link)."""
+    try:
+        root_stat = root.lstat()
+    except FileNotFoundError:
+        return {}
+    entries: StateSnapshot = {".": _entry_for(root, root_stat)}
+    if not stat.S_ISDIR(root_stat.st_mode):
+        return entries
+
+    stack: list[tuple[Path, str]] = [(root, "")]
+    while stack:
+        current, prefix = stack.pop()
+        try:
+            with os.scandir(current) as children:
+                entries_list = list(children)
+        except (FileNotFoundError, PermissionError):
+            continue
+        for child in entries_list:
+            rel = f"{prefix}/{child.name}" if prefix else child.name
+            child_path = Path(child.path)
+            try:
+                child_stat = child.stat(follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            entries[rel] = _entry_for(child_path, child_stat)
+            if stat.S_ISDIR(child_stat.st_mode):
+                stack.append((child_path, rel))
+    return entries
+
+
+def state_changes(before: StateSnapshot, after: StateSnapshot) -> list[str]:
+    """Return relative paths that are added, modified, or deleted."""
+    all_keys = before.keys() | after.keys()
+    changed = sorted(rel for rel in all_keys if before.get(rel) != after.get(rel))
+    children = [rel for rel in changed if rel != "."]
+    return children or changed
+
+
+def _expand_monitored_paths(targets: Iterable[Path]) -> list[Path]:
+    """Expand ``targets`` to include resolved symlink targets recursively (for
+    example, a symlinked config directory containing a symlinked config.toml)."""
+    pending = list(dict.fromkeys(targets))
+    seen: set[Path] = set()
+    monitored: list[Path] = []
+    while pending:
+        current = pending.pop(0)
+        if current in seen:
+            continue
+        seen.add(current)
+        monitored.append(current)
+        try:
+            current_stat = current.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(current_stat.st_mode):
+            try:
+                resolved = current.resolve()
+            except OSError:
+                continue
+            if resolved not in seen:
+                pending.append(resolved)
+            continue
+        if not stat.S_ISDIR(current_stat.st_mode):
+            continue
+        dir_stack = [current]
+        while dir_stack:
+            folder = dir_stack.pop()
+            try:
+                with os.scandir(folder) as children:
+                    entries_list = list(children)
+            except (FileNotFoundError, PermissionError):
+                continue
+            for child in entries_list:
+                child_path = Path(child.path)
+                try:
+                    child_stat = child.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISLNK(child_stat.st_mode):
+                    try:
+                        resolved = child_path.resolve()
+                    except OSError:
+                        continue
+                    if resolved not in seen:
+                        pending.append(resolved)
+                elif stat.S_ISDIR(child_stat.st_mode):
+                    dir_stack.append(child_path)
+    return monitored
+
+
+def snapshot_targets(targets: Iterable[Path]) -> dict[Path, StateSnapshot]:
+    """Snapshot each path in ``targets`` plus any resolved symlink targets."""
+    return {path: snapshot_state(path) for path in _expand_monitored_paths(targets)}
+
+
+def target_write_violations(
+    baseline: Mapping[Path, StateSnapshot],
+) -> list[str]:
+    """Return paths created, modified, or deleted relative to ``baseline``."""
+    violations: list[str] = []
+    for target, before in baseline.items():
+        changes = state_changes(before, snapshot_state(target))
+        for rel in changes:
+            violations.append(str(target) if rel == "." else str(target / rel))
+    return violations
+
+
+def _expand_tilde_with_home(value: str, home: Path) -> str:
+    if value == "~":
+        return str(home)
+    if value.startswith("~/") or value.startswith("~\\"):
+        return str(home / value[2:])
+    return value
+
+
+def _resolve_layer_asset_path(value: str, layer_dir: Path, home: Path) -> str:
+    expanded = _expand_tilde_with_home(value, home)
+    candidate = Path(expanded)
+    return str(candidate if candidate.is_absolute() else layer_dir / candidate)
+
+
+def _resolve_y_tree_ref(ref: object, layer_dir: Path, home: Path) -> object:
+    if isinstance(ref, str):
+        return _resolve_layer_asset_path(ref, layer_dir, home)
+    if isinstance(ref, dict) and isinstance(ref.get("path"), str):
+        return {
+            **ref,
+            "path": _resolve_layer_asset_path(ref["path"], layer_dir, home),
+        }
+    return ref
+
+
+def _resolve_layer_paths(
+    raw: dict[str, object], layer_dir: Path, home: Path
+) -> dict[str, object]:
+    from wgsextract_cli.core.settings_schema import (
+        DEV_PATH_SETTINGS,
+        DEV_TABLE,
+        PATH_SETTINGS,
+        STORAGE_PATH_SETTINGS,
+    )
+
+    for key in PATH_SETTINGS:
+        val = raw.get(key)
+        if isinstance(val, str):
+            raw[key] = _expand_tilde_with_home(val, home)
+        elif isinstance(val, list):
+            raw[key] = [
+                _expand_tilde_with_home(item, home) if isinstance(item, str) else item
+                for item in val
+            ]
+    for key in ("vcf_input_paths", "server_allowed_paths"):
+        val = raw.get(key)
+        if isinstance(val, str):
+            raw[key] = _expand_tilde_with_home(val, home)
+        elif isinstance(val, list):
+            raw[key] = [
+                _expand_tilde_with_home(item, home) if isinstance(item, str) else item
+                for item in val
+            ]
+    for table, table_paths in (
+        (DEV_TABLE, DEV_PATH_SETTINGS),
+        ("storage", STORAGE_PATH_SETTINGS),
+    ):
+        tbl = raw.get(table)
+        if isinstance(tbl, dict):
+            for key in table_paths & tbl.keys():
+                if isinstance(tbl[key], str):
+                    tbl[key] = _expand_tilde_with_home(tbl[key], home)
+    y_trees = raw.get("y_trees")
+    if isinstance(y_trees, dict):
+        resolved_trees: dict[str, object] = {}
+        for tree_id, entry in y_trees.items():
+            if not isinstance(entry, dict):
+                resolved_trees[tree_id] = entry
+                continue
+            updated = dict(entry)
+            if "tree" in updated:
+                updated["tree"] = _resolve_y_tree_ref(updated["tree"], layer_dir, home)
+            for pos_key in ("positions", "positions_ancient"):
+                positions = updated.get(pos_key)
+                if isinstance(positions, dict):
+                    updated[pos_key] = {
+                        build: _resolve_y_tree_ref(ref, layer_dir, home)
+                        for build, ref in positions.items()
+                    }
+            resolved_trees[tree_id] = updated
+        raw["y_trees"] = resolved_trees
+    return raw
+
+
+def merged_real_config_text(
+    layers: Iterable[Path], *, real_home: Path | None = None
+) -> str:
+    """Merge existing real config layers into a single TOML body for
+    ``@pytest.mark.real_config``, resolving ``~/`` and origin-relative
+    ``[y_trees.*]`` paths against their original locations while omitting
+    ``state_directory`` so the test's isolated state directory always wins."""
+    import tomli_w
+
+    from wgsextract_cli.core.config import CONFIG_ALIASES, LEGACY_SETTINGS, read_toml
+
+    home = real_home if real_home is not None else Path.home()
+
+    def _merge(
+        base: dict[str, object], overlay: dict[str, object]
+    ) -> dict[str, object]:
+        merged = {**base, **overlay}
+        for key, value in base.items():
+            ov = overlay.get(key)
+            if isinstance(value, dict) and isinstance(ov, dict):
+                merged[key] = _merge(value, ov)
+        return merged
+
+    combined: dict[str, object] = {}
+    for layer_path in layers:
+        if not layer_path.is_file():
+            continue
+        raw: dict[str, object] = dict(read_toml(layer_path))
+        for legacy_key in LEGACY_SETTINGS:
+            raw.pop(legacy_key, None)
+        for alias, canonical in CONFIG_ALIASES.items():
+            if alias in raw:
+                if canonical not in raw:
+                    raw[canonical] = raw[alias]
+                raw.pop(alias, None)
+        raw = _resolve_layer_paths(raw, layer_path.parent, home)
+        combined = _merge(combined, raw)
+    combined.pop("state_directory", None)
+    if not combined:
+        return ""
+    return tomli_w.dumps(combined)
 
 
 def state_directory_setting(root: Path) -> str:

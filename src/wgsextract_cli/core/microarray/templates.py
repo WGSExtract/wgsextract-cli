@@ -48,6 +48,7 @@ from wgsextract_cli.core.microarray.formats import (
     get_template_format as get_template_format,
 )
 from wgsextract_cli.core.microarray.identity import MicroarrayIdentity, resolve_rsid
+from wgsextract_cli.core.par_regions import is_par_x
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -84,8 +85,6 @@ def chr_to_int(chrom: str | int) -> int:
         return 99  # Unknown
 
 
-# GRCh37's chrX pseudoautosomal regions, diploid in men too.
-_X_PARS_GRCH37 = ((60001, 2699520), (154931044, 155260560))
 _RCRS_LENGTH = 16569
 _PACKAGED_TEMPLATES = (
     Path(__file__).resolve().parents[2] / "assets" / "microarray" / "raw_file_templates"
@@ -699,8 +698,8 @@ def write_formatted_line(
         f.write(f"{snp_id}\t{chrom}\t{pos}\t{result}{eol}")
 
 
-def _in_x_par(pos: str) -> bool:
-    return pos.isdigit() and any(lo <= int(pos) <= hi for lo, hi in _X_PARS_GRCH37)
+def _in_x_par(pos: str, build: str | None = "GRCh37") -> bool:
+    return pos.isdigit() and is_par_x(int(pos), build) is True
 
 
 @dataclass
@@ -766,25 +765,33 @@ def _fill_head(head: str, rows: int, male: bool, today: date | None = None) -> s
     )
 
 
-def _kit_is_male(calls: dict[tuple[str, str], str]) -> bool:
+def _kit_is_male(
+    calls: dict[tuple[str, str], str], build: str | None = "GRCh37"
+) -> bool:
     """Whether the kit's chrX outside the PARs is (nearly) all homozygous, as a
     man's haploid X is; a woman's has thousands of heterozygous chip markers."""
     x = tally_genotypes(
         genotype
         for (chrom, pos), genotype in calls.items()
-        if chrom == "X" and not _in_x_par(pos)
+        if chrom == "X" and not _in_x_par(pos, build)
     )
     return x.called >= 100 and x.het < 0.05 * x.called
 
 
 def _haploid_letter(
-    genotype: str, chrom: str, pos: str, male: bool, x_pars: bool = False
+    genotype: str,
+    chrom: str,
+    pos: str,
+    male: bool,
+    x_pars: bool = False,
+    *,
+    build: str | None = "GRCh37",
 ) -> str:
     """23andMe writes a haploid call as one letter: MT, Y, and a man's X
     outside the PARs (male is False for vendors writing X with two); x_pars
     for vendors writing his whole X so, as SelfDecode does."""
     haploid = chrom in ("MT", "M", "Y") or (
-        chrom == "X" and male and (x_pars or not _in_x_par(pos))
+        chrom == "X" and male and (x_pars or not _in_x_par(pos, build))
     )
     if haploid and len(genotype) == 2 and genotype[0] == genotype[1] != "-":
         return genotype[0]
@@ -892,7 +899,10 @@ def convert_to_vendor_format(
     # A head naming the kit's marker count, sex or date is written after the body.
     head_fields = any(field in head for field in _HEAD_FIELDS)
     # A man's X counts as haploid only for the vendors writing it as one letter.
-    male = (haploid_style == "single" or head_fields) and _kit_is_male(x_calls)
+    male = (haploid_style == "single" or head_fields) and _kit_is_male(
+        x_calls, build=source_build or "GRCh37"
+    )
+    template_build = build or "GRCh37"
     # Write to a temp name so a failure never leaves a truncated vendor file.
     tmp_path = output_path + ".tmp"
     body_path = tmp_path + ".body" if head_fields else tmp_path
@@ -941,6 +951,7 @@ def convert_to_vendor_format(
                             t_pos,
                             male,
                             profile.haploid_x_pars,
+                            build=template_build,
                         )
                     write_formatted_line(
                         f_out, format_name, t_id, t_chrom, t_pos, result, eol

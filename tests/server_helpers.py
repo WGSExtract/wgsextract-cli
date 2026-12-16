@@ -40,7 +40,8 @@ from tests.server_preflight_helpers import (
     review_download_plan as review_download_plan,
 )
 from wgsextract_cli.commands import serve as serve_cmd
-from wgsextract_cli.core.config import get_config_path
+from wgsextract_cli.core.config import explicit_config_path
+from wgsextract_cli.core.users_workspace import users_workspace
 from wgsextract_cli.server import (
     job_origin as job_origin,
 )
@@ -168,11 +169,12 @@ def _serve(
         port=0,
         jobs_dir=state / "jobs",
         library_registry=state / "library.json",
-        config_path=get_config_path(),
+        config_path=explicit_config_path(),
         allowed_roots=list(roots),
         browse_roots=list(browse_roots or ()),
         python_executable=sys.executable,
         mygenomes_root=mygenomes_root,
+        workspace_dir=users_workspace(),
         max_jobs=max_jobs,
         max_downloads=max_downloads,
         history_min_jobs=history_min_jobs,
