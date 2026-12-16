@@ -139,6 +139,8 @@ def _annotate_from_phylop_table(
                 'Description="PhyloP conservation score">'
             ],
             threads=params.threads,
+            reference=reference,
+            annotation_source=phylop_file,
         )
 
 

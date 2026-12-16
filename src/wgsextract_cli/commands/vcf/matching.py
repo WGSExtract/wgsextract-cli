@@ -35,6 +35,7 @@ from wgsextract_cli.core.vcf_output import uppercase_vcf
 
 from .matching_tables import select_snv_rows, write_table
 from .resource_ref_check import (
+    check_annotation_build_concordance,
     check_contig_lengths,
     check_table_build,
     record_count,
@@ -726,6 +727,7 @@ def normalized_inputs(
     resource_source: str | None = None,
     *,
     prepare_table: bool = False,
+    build_checked: bool = False,
 ) -> tuple[str, str, str]:
     normalized_query = _normalize_query(query, reference, work)
     from .resource_cache import normalized_resource
@@ -734,6 +736,15 @@ def normalized_inputs(
     if not is_vcf and (
         "REF" not in columns.split(",") or "ALT" not in columns.split(",")
     ):
+        if not build_checked:
+            check_annotation_build_concordance(
+                query,
+                resource,
+                columns,
+                "Annotation",
+                reference=reference,
+                resource_source=resource_source,
+            )
         return normalized_query, resource, columns
     source = resource
     converted_columns = (

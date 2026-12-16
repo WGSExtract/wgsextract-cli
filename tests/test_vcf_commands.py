@@ -663,8 +663,9 @@ def test_cadd_scores_snvs_and_indels_per_allele(tmp_path):
         "cadd_indel_hg38.tsv.gz", "1\t100\tC\tCA\t0.9\t9\n1\t300\tTA\tT\t2.5\t25\n"
     )
     outdir = tmp_path / "out"
+    ref = reference_for_vcf(tmp_path / "ref.fa.gz", sample)
     args = argparse.Namespace(
-        input=sample, vcf_input=None, outdir=str(outdir), ref=None,
+        input=sample, vcf_input=None, outdir=str(outdir), ref=str(ref),
         cadd_file=snvs, cadd_indel_file=indels, min_score=20.0,
     )  # fmt: skip
     with (
@@ -674,16 +675,18 @@ def test_cadd_scores_snvs_and_indels_per_allele(tmp_path):
         deleteriousness.cmd_cadd(args)
 
     # Matched against CADD's "1", split per ALT, back on the sample's "chr1".
-    assert _query(
-        str(outdir / "cadd_annotated.vcf.gz"), "%CHROM:%ID:%CADD_PHRED\n"
-    ) == [
-        "chr1:m:21",
-        "chr1:m:9",
-        "chr1:block:.",
-        "chr1:s:5",
-        "chr1:i:25",
-        "chr1:n:.",
-    ]
+    assert sorted(
+        _query(str(outdir / "cadd_annotated.vcf.gz"), "%CHROM:%ID:%ALT:%CADD_PHRED\n")
+    ) == sorted(
+        [
+            "chr1:m:T:21",
+            "chr1:m:CA:9",
+            "chr1:block:<NON_REF>:.",
+            "chr1:s:A:5",
+            "chr1:i:T:25",
+            "chr1:n:C:.",
+        ]
+    )
     assert _query(str(outdir / "cadd_gt_20.0.vcf.gz")) == ["m", "i"]
     assert not [n for n in os.listdir(outdir) if n.startswith(".wgse")]
 

@@ -29,7 +29,7 @@ from wgsextract_cli.core.ref_library.annotation_resolver import (
     require_annotation_access,
 )
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
-from wgsextract_cli.core.results import current_result
+from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.temp_directory import (
     input_scratch_directory,
     move_file,
@@ -57,6 +57,7 @@ from wgsextract_cli.core.variant_table import parse_header
 from wgsextract_cli.core.vcf_output import uppercase_vcf
 
 from .basic import record_variants, require_vcf_input
+from .resource_ref_check import check_annotation_build_concordance
 
 
 def annotation_context(
@@ -310,6 +311,25 @@ def _with_original_ad(vcf: str, work: str) -> str:
     return path
 
 
+def _count_unnormalized_non_snvs(vcf: str) -> int:
+    """Count biallelic non-SNV variant records (indels, MNVs, padded alleles)
+    that cannot be left-aligned without a reference FASTA."""
+    count = 0
+    with gzip.open(vcf, "rb") as stream:
+        for line in stream:
+            if not line or line[0] == 35:  # '#'
+                continue
+            fields = line.split(b"\t", 5)
+            if len(fields) < 5:
+                continue
+            ref, alt = fields[3], fields[4]
+            if not alt or alt in (b".", b"*") or alt[0] == 60:  # '<'
+                continue
+            if len(ref) != 1 or len(alt) != 1:
+                count += 1
+    return count
+
+
 def annotate_vcf(
     input_vcf: str,
     annotation: str,
@@ -326,6 +346,8 @@ def annotate_vcf(
     annotation_source: str | None = None,
     keep_existing: bool = False,
     mark_matches: str | None = None,
+    *,
+    pre_validated_scores: bool = False,
 ) -> str:
     """Refresh imported INFO fields, except when merging passes of one annotator.
 
@@ -337,6 +359,21 @@ def annotate_vcf(
             f"The {label} output {ann_out} would overwrite its input {input_vcf}; "
             "pass --outdir to write it to another folder."
         )
+    if not pre_validated_scores:
+        check_annotation_build_concordance(
+            input_vcf,
+            annotation,
+            columns,
+            label,
+            reference=reference,
+            resource_source=annotation_source,
+        )
+    col_fields = columns.split(",")
+    is_allele_matching = not pre_validated_scores and (
+        is_vcf_path(annotation, bcf=False)
+        or ("REF" in col_fields and "ALT" in col_fields)
+    )
+    snv_only_no_ref = reference is None and is_allele_matching
     n_threads = int(get_resource_threads(threads))
     original_chromosomes = vcf_chromosomes(input_vcf)
     with tempfile.TemporaryDirectory(
@@ -348,8 +385,14 @@ def annotate_vcf(
             remove = (*remove, f"INFO/{mark_matches}")
         # No resource value can apply to gVCF reference blocks, and looking up
         # every resource line under their END spans makes whole genomes ~25x
-        # slower; pass those records through untouched.
-        cmd += ["-e", 'TYPE="ref"', "-k"]
+        # slower; pass those records through untouched. Without a reference
+        # FASTA, indels/MNVs cannot be left-aligned, so match only SNVs.
+        exclude_expr = (
+            'TYPE!="snp" || strlen(REF)!=1 || strlen(ALT)!=1'
+            if snv_only_no_ref
+            else 'TYPE="ref"'
+        )
+        cmd += ["-e", exclude_expr, "-k"]
         if header_lines:
             header_path = str(Path(work, "annotation.hdr"))
             with open(header_path, "w", encoding="utf-8", newline="\n") as f:
@@ -379,6 +422,7 @@ def annotate_vcf(
                     label in {"CADD", "REVEL", "AlphaMissense"},
                     annotation_source,
                     prepare_table=label == "gnomAD",
+                    build_checked=not pre_validated_scores,
                 )
                 cmd[cmd.index("-a") + 1] = annotation
                 cmd[cmd.index("-c") + 1] = columns
@@ -393,6 +437,22 @@ def annotate_vcf(
                 description="Split VCF for allele annotation",
             )  # fmt: skip
             ensure_vcf_indexed(split)
+            if snv_only_no_ref:
+                skipped_indels = _count_unnormalized_non_snvs(split)
+                if skipped_indels:
+                    current_result().add_metrics(
+                        unmatched_indels_no_reference=skipped_indels
+                    )
+                    warn(
+                        "annotation_indels_unmatched_no_reference",
+                        f"Skipped {label} allele matching for {skipped_indels} "
+                        "indel/non-SNV record(s) because no reference FASTA was "
+                        "provided; indels cannot be left-aligned without a FASTA. "
+                        "Pass --ref with the matching reference FASTA to normalize "
+                        "and match indels.",
+                        label=label,
+                        count=skipped_indels,
+                    )
             normalized = normalize_vcf_chromosomes(
                 split, annotation_chromosomes(annotation), work
             )

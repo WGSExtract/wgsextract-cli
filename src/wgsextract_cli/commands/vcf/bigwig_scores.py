@@ -166,6 +166,7 @@ def annotate_from_bigwig(
                     f'Description="{description} (maximum over the REF bases)">'
                 ],
                 threads=threads,
+                pre_validated_scores=True,
             )
     finally:
         bw.close()
