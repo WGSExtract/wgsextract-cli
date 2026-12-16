@@ -15,7 +15,7 @@ from wgsextract_cli.core.alignment.metadata import (
 from wgsextract_cli.core.builds import (
     build_from_contig_lengths,
     build_from_path,
-    canonical_build,
+    contig_build_conflict,
     detect_build,
     resolve_build,
 )
@@ -120,21 +120,6 @@ def extract_vcf_chromosome(
 _YLEAF_BUILDS = ("hg19", "hg38", "t2t")
 
 
-def _yleaf_build(build: str | None) -> str:
-    if not build:
-        raise UsageError(
-            "Could not determine the input's reference build; pass --build "
-            "(hg19, hg38, or t2t) or provide an input with a recognised header."
-        )
-    resolved = canonical_build(build)
-    if resolved in _YLEAF_BUILDS:
-        return resolved
-    raise UsageError(
-        f"Build {build} is not supported by Yleaf; supported builds are "
-        "GRCh37/hg19, GRCh38/hg38, and T2T-CHM13v2.0."
-    )
-
-
 def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> None:
     """``lineage y``; ``tree_links`` prints tree links (CLI only)."""
     from wgsextract_cli.ydna.yleaf_native.analysis import CREDIT, analyze
@@ -207,7 +192,7 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
     if is_dfasta:
         with DiploidFastaReader(input_file) as reader:
             dfasta_build = reader.build
-            dfasta_lengths = dict(reader.contig_lengths) if reader.indexed else None
+            dfasta_lengths = reader.known_contig_lengths or None
         yleaf_build = resolve_build(
             params.build,
             dfasta_lengths,
@@ -222,7 +207,12 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
         vcf_meta = (
             None
             if detect_build(vcf_lengths, header=vcf_header) is not None
-            else get_vcf_build(input_file, header=vcf_header)
+            else get_vcf_build(
+                input_file,
+                header=vcf_header,
+                ref_lib_dir=lib.root,
+                require_ref_competitor=True,
+            )
         )
         yleaf_build = resolve_build(
             params.build,
@@ -257,16 +247,24 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
     needs_reference = (is_vcf and not params.no_ref_inference) or input_lower.endswith(
         ".cram"
     )
-    if needs_reference and lib.fasta:
-        reference_build = build_from_contig_lengths(
-            read_fai_lengths(lib.fasta), allowed=_YLEAF_BUILDS
-        ) or build_from_path(Path(lib.fasta).name)
-        if reference_build and reference_build != yleaf_build:
-            raise WGSExtractError(
-                f"The selected reference FASTA is {reference_build}, but the "
-                f"Yleaf marker build is {yleaf_build}. Pass a matching --ref "
-                "FASTA, or use --no-ref-inference for a targeted VCF panel."
+    if lib.fasta:
+        fai_lengths = read_fai_lengths(lib.fasta)
+        if conflict := contig_build_conflict(fai_lengths):
+            raise UsageError(
+                f"The selected reference FASTA {Path(lib.fasta).name} has "
+                f"inconsistent contig lengths (chr1 indicates {conflict[0]}, "
+                f"chrY indicates {conflict[1]}). Pass a consistent --ref FASTA."
             )
+        if needs_reference:
+            reference_build = build_from_contig_lengths(
+                fai_lengths, allowed=_YLEAF_BUILDS
+            ) or build_from_path(Path(lib.fasta).name)
+            if reference_build and reference_build != yleaf_build:
+                raise WGSExtractError(
+                    f"The selected reference FASTA is {reference_build}, but the "
+                    f"Yleaf marker build is {yleaf_build}. Pass a matching --ref "
+                    "FASTA, or use --no-ref-inference for a targeted VCF panel."
+                )
 
     tree: str | YleafTree = tree_ids[0]
     extra_trees: list[str] = [] if params.tree_file else tree_ids[1:]

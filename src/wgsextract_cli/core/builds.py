@@ -381,7 +381,7 @@ def _build_from_signature(signature: str | None) -> str | None:
     model = REFERENCE_MODELS.get(signature)
     if not model:
         return None
-    return normalize_build(model[0])
+    return normalize_build(model[0]) or model[0]
 
 
 def build_from_header_metadata(header: str) -> str | None:
@@ -515,7 +515,7 @@ def resolve_build(
             )
 
     found = (
-        normalize_build(detected)
+        (normalize_build(detected) or detected)
         if detected
         else detect_build(
             effective_lengths,

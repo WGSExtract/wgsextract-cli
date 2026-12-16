@@ -16,9 +16,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
-from wgsextract_cli.core.artifact_facts import assembly_of
 from wgsextract_cli.core.bgzf import is_bgzf_stream
-from wgsextract_cli.core.builds import build_from_reference_header
+from wgsextract_cli.core.builds import (
+    build_from_contig_lengths,
+    build_from_reference_header,
+)
 from wgsextract_cli.core.online_only import fasta_body_read, reference_read
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.utils import WGSExtractError
@@ -80,7 +82,9 @@ def infer_dfasta_build(
 ) -> str | None:
     """Infer genome build (e.g. ``hg38``, ``hg19``, ``t2t``) from header + contigs."""
     if contig_lengths:
-        if build := assembly_of(contig_lengths):
+        if build := build_from_contig_lengths(
+            contig_lengths, allowed=("hg19", "hg38", "t2t")
+        ):
             return build
     ref_code = metadata.get("reference", "").strip()
     if ref_code:
@@ -405,15 +409,24 @@ class DiploidFastaReader:
         return {name: entry.length for name, entry in self.main_contigs.items()}
 
     @property
-    def build(self) -> str | None:
-        lengths: dict[str, int] | None = self.contig_lengths or None
-        if lengths is None and self.header is not None:
+    def known_contig_lengths(self) -> dict[str, int]:
+        """Contig lengths available without scanning the body: ``.fai`` entries
+        (even when a compressed dFASTA has no ``.gzi``), else the first FASTA
+        header's ``LN`` tag when present."""
+        if self.contig_lengths:
+            return dict(self.contig_lengths)
+        if self.header is not None:
             raw_ln = self.metadata.get("LN")
             if raw_ln:
                 try:
-                    lengths = {self.header.name: int(raw_ln)}
+                    return {self.header.name: int(raw_ln)}
                 except ValueError:
-                    lengths = None
+                    pass
+        return {}
+
+    @property
+    def build(self) -> str | None:
+        lengths = self.known_contig_lengths or None
         return infer_dfasta_build(self.metadata, lengths)
 
     def resolve_contig(self, chrom: str) -> str | None:

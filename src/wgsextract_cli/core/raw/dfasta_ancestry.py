@@ -57,7 +57,7 @@ def extract_dfasta_admixture_dosages(
     Returns ``(site_indices, dosages, build, sites_available)`` in genome order.
     """
     with DiploidFastaReader(path) as reader:
-        lengths = dict(reader.contig_lengths) if reader.indexed else None
+        lengths = reader.known_contig_lengths or None
         build = resolve_build(
             build_override,
             lengths,

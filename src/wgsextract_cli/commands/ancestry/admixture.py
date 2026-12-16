@@ -255,6 +255,7 @@ def _alignment_genotypes(
     build = resolve_build(
         params.build,
         aln.lengths,
+        header=aln.header or None,
         allowed=("hg19", "hg38", "t2t"),
         source=Path(aln.path).name,
         require=True,

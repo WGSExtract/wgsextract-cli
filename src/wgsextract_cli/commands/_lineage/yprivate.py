@@ -132,7 +132,14 @@ def _vcf_y_names(path: str) -> list[str]:
     ).stdout.splitlines()
 
 
-def _resolve_build(contigs: dict[str, int], chr_y: str, override: str | None) -> str:
+def _resolve_build(
+    contigs: dict[str, int],
+    chr_y: str,
+    override: str | None,
+    *,
+    header: str | None = None,
+    metadata_build: str | None = None,
+) -> str:
     known = y_build(contigs, chr_y) if chr_y in contigs else None
     if chr_y in contigs and known is None:
         raise UsageError(
@@ -142,7 +149,10 @@ def _resolve_build(contigs: dict[str, int], chr_y: str, override: str | None) ->
         )
     build = resolve_build(
         override,
+        contigs if known is None else None,
+        header=header if known is None else None,
         detected=known,
+        metadata_build=metadata_build if known is None else None,
         source=f"the input ({chr_y})",
         require=True,
     )
@@ -482,8 +492,11 @@ def run_y_private(params: YPrivateParams) -> None:
     result = current_result()
     ref: str | None = None
     sample = None
+    input_header: str | None = None
+    dfasta_build: str | None = None
     if is_vcf:
         header_text = _vcf_header(input_file)
+        input_header = header_text
         samples = header_samples(header_text)
         sample = samples[vcf_sample_index(samples, params.sample, path=input_file)]
         if not re.search(r"^##FORMAT=<ID=AD,", header_text, re.MULTILINE):
@@ -495,13 +508,15 @@ def run_y_private(params: YPrivateParams) -> None:
         chr_y = _y_contig(list(contigs), vcf=input_file)
     elif is_dfasta:
         with DiploidFastaReader(input_file) as reader:
-            if reader.indexed:
+            dfasta_build = reader.build
+            if reader.contig_lengths:
                 contigs = dict(reader.contig_lengths)
             else:
                 contigs = {h.name: len(seq) for h, seq, _ins in reader.iter_contigs()}
         chr_y = _y_contig(list(contigs))
     else:
         bam_header = get_bam_header(input_file)
+        input_header = bam_header
         read_groups = read_group_samples(bam_header)
         if len(read_groups) > 1:
             raise WGSExtractError(
@@ -510,7 +525,13 @@ def run_y_private(params: YPrivateParams) -> None:
             )
         contigs = sequence_lengths(bam_header)
         chr_y = _y_contig(list(contigs))
-    build = _resolve_build(contigs, chr_y, params.build)
+    build = _resolve_build(
+        contigs,
+        chr_y,
+        params.build,
+        header=input_header,
+        metadata_build=dfasta_build,
+    )
 
     library = _marker_library(params.ref, build)
     marker_sets: list[dict[str, Any]] = []

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,7 @@ from wgsextract_cli.commands import _extract_poz
 from wgsextract_cli.commands.ancestry import admixture
 from wgsextract_cli.core import builds
 from wgsextract_cli.core.mygenomes import facts as mygenomes_facts
+from wgsextract_cli.core.raw.dfasta_ancestry import extract_dfasta_admixture_dosages
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.core.variant_files import calculate_bam_md5
@@ -359,3 +361,280 @@ def test_centralized_chry_length_table_and_resolve_build_contracts(
     # Inconsistent chr1 vs chrY raises UsageError.
     with pytest.raises(UsageError, match=r"(?s)(hg38.*hg19|hg19.*hg38)"):
         builds.resolve_build(None, inconsistent)
+
+
+@needs_htslib
+def test_admixture_alignment_checks_header_assembly_tag(tmp_path: Path) -> None:
+    """A chr2-only BAM declaring AS:GRCh37 must reject contradictory --build hg38."""
+    seq = "A" * 50
+    qual = "I" * 50
+    bam = sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr2\tLN:243199373\tAS:GRCh37",
+            f"r1\t0\tchr2\t100\t60\t50M\t*\t0\t0\t{seq}\t{qual}",
+        ],
+        tmp_path / "chr2_only.bam",
+    )
+    fasta = write_fasta(tmp_path / "ref.fa", {"chr2": "A" * 200})
+    params = api.AncestryAdmixtureParams(
+        input=Path(bam),
+        ref=Path(fasta),
+        outdir=tmp_path / "out",
+        build="hg38",
+    )
+    with pytest.raises(UsageError, match=r"(?s)(hg38.*hg19|hg19.*hg38)"):
+        admixture._alignment_genotypes(
+            params,
+            _UnexpectedSiteReference(),  # type: ignore[arg-type]
+            tmp_path,
+        )
+
+
+@needs_htslib
+def test_roh_checks_lengthless_vcf_reference_and_rejects_mixed_autosomes(
+    tmp_path: Path,
+) -> None:
+    """ancestry roh rejects contradictory ##reference on lengthless VCFs and mixed-build autosomes."""
+    lengthless = _write_vcf(
+        tmp_path / "lengthless.vcf.gz",
+        {},
+        extra_header="##reference=file:///refs/GRCh37.fa",
+        body="chr1\t1000\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n",
+    )
+    af = tmp_path / "af.tsv"
+    af.write_text("chr1\t1000\tA,G\t0.25\n", encoding="utf-8")
+
+    with pytest.raises(UsageError, match=r"(?s)(hg38.*hg19|hg19.*hg38)"):
+        run_wgsextract(
+            "ancestry",
+            "roh",
+            "--input",
+            lengthless,
+            "--af-file",
+            str(af),
+            "--build",
+            "hg38",
+        )
+
+    mixed = _write_vcf(
+        tmp_path / "mixed.vcf.gz",
+        {"chr1": 249_250_621, "chr2": 242_193_529},
+        body="chr1\t1000\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n",
+    )
+    with pytest.raises(UsageError, match=r"(?s)(hg19.*hg38|hg38.*hg19)"):
+        run_wgsextract("ancestry", "roh", "--input", mixed, "--af-file", str(af))
+    with pytest.raises(UsageError, match=r"(?s)(hg19.*hg38|hg38.*hg19)"):
+        run_wgsextract(
+            "ancestry",
+            "roh",
+            "--input",
+            mixed,
+            "--af-file",
+            str(af),
+            "--build",
+            "hg19",
+        )
+
+
+@needs_htslib
+def test_yprivate_rejects_contradictory_build_from_chr1_when_y_length_absent(
+    tmp_path: Path,
+) -> None:
+    """A VCF with hg19 chr1 length and Y records (no declared chrY length) rejects --build hg38."""
+    vcf = _write_vcf(
+        tmp_path / "no_y_len.vcf.gz",
+        {"chr1": 249_250_621},
+        extra_header='##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allelic depths">',
+        body="chrY\t1000\t.\tG\tA\t50\tPASS\t.\tGT:AD\t1:0,20\n",
+    )
+    with pytest.raises(UsageError, match=r"(?s)(hg38.*hg19|hg19.*hg38)"):
+        run_wgsextract(
+            "lineage", "y-private", "--input", vcf, "--build", "hg38", "--force"
+        )
+
+
+@needs_htslib
+def test_single_fasta_library_body_match_does_not_guess_or_veto_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A headerless VCF matching shared sites in an hg38-only library must stay unknown and allow --build hg19."""
+    lib_dir = tmp_path / "lib"
+    genomes = lib_dir / "genomes"
+    genomes.mkdir(parents=True)
+    # Real indexed FASTA so samtools faidx succeeds for all shared SNV sites.
+    hg38_fa = write_fasta(genomes / "hs38.fa", {"chr1": "A" * 500, "chrY": "A" * 500})
+    Path(f"{hg38_fa}.fai").write_text(
+        "chr1\t248956422\t6\t500\t501\nchrY\t57227415\t513\t500\t501\n",
+        encoding="utf-8",
+    )
+    records = "\n".join(
+        f"chrY\t{100 + i}\t.\tA\tG\t50\tPASS\t.\tGT\t1" for i in range(12)
+    )
+    vcf = _write_vcf(tmp_path / "shared_sites.vcf.gz", {}, body=records)
+
+    lib = ReferenceLibrary(lib_dir, None, skip_full_search=True, input_path=vcf)
+    assert lib.confirmed_build is None
+    assert lib.build is None
+
+    def fail_if_called(*_args: Any, build: str, **_kwargs: Any) -> Any:
+        pytest.fail(
+            f"Single-FASTA body guess must not supply build={build!r} without --build"
+        )
+
+    monkeypatch.setattr(yleaf_analysis, "analyze", fail_if_called)
+    with pytest.raises(UsageError, match="--build"):
+        run_wgsextract(
+            "lineage",
+            "y",
+            "--input",
+            vcf,
+            "--ref",
+            str(lib_dir),
+            "--no-ref-inference",
+            "--force",
+        )
+
+    seen: list[str] = []
+
+    def capture(*_args: Any, build: str, **_kwargs: Any) -> Path:
+        seen.append(build)
+        raise _SentinelStop("captured")
+
+    monkeypatch.setattr(yleaf_analysis, "analyze", capture)
+    with pytest.raises(_SentinelStop):
+        run_wgsextract(
+            "lineage",
+            "y",
+            "--input",
+            vcf,
+            "--ref",
+            str(lib_dir),
+            "--build",
+            "hg19",
+            "--no-ref-inference",
+            "--force",
+        )
+    assert seen == ["hg19"]
+
+
+@needs_htslib
+def test_dfasta_uses_fai_without_gzi_and_header_ln_for_build_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Compressed dFASTA with .fai (no .gzi) and unindexed dFASTA with LN tag veto contradictory --build."""
+
+    def fail_if_called(*_args: Any, build: str, **_kwargs: Any) -> Any:
+        pytest.fail(f"Must reject contradictory --build instead of running {build!r}")
+
+    monkeypatch.setattr(yleaf_analysis, "analyze", fail_if_called)
+
+    # 1. Compressed .dfna.gz with .fai (hg19 chrY) and no .gzi -> reader.indexed is False.
+    dfna_gz = tmp_path / "y_hg19.dfna.gz"
+    dfna_gz.write_bytes(
+        gzip.compress(b">chrY [format=wgse-diploid-fasta/1]\n" + b"A" * 100 + b"\n")
+    )
+    Path(f"{dfna_gz}.fai").write_text(
+        "chrY\t59373566\t35\t100\t101\n", encoding="utf-8"
+    )
+
+    with pytest.raises(UsageError, match=r"(?s)(hg38.*hg19|hg19.*hg38)"):
+        run_wgsextract(
+            "lineage", "y", "--input", str(dfna_gz), "--build", "hg38", "--force"
+        )
+    with pytest.raises(UsageError, match=r"(?s)(hg38.*hg19|hg19.*hg38)"):
+        extract_dfasta_admixture_dosages(
+            dfna_gz,
+            _UnexpectedSiteReference(),  # type: ignore[arg-type]
+            build_override="hg38",
+        )
+
+    # 2. Unindexed .dfna with no .fai, carrying hg19 chrY length in first-header LN tag.
+    dfna_ln = tmp_path / "y_hg19_ln.dfna"
+    dfna_ln.write_text(
+        ">chrY [format=wgse-diploid-fasta/1] [LN=59373566]\n" + "A" * 100 + "\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(UsageError, match=r"(?s)(hg38.*hg19|hg19.*hg38)"):
+        run_wgsextract(
+            "lineage", "y", "--input", str(dfna_ln), "--build", "hg38", "--force"
+        )
+    with pytest.raises(UsageError, match=r"(?s)(hg38.*hg19|hg19.*hg38)"):
+        extract_dfasta_admixture_dosages(
+            dfna_ln,
+            _UnexpectedSiteReference(),  # type: ignore[arg-type]
+            build_override="hg38",
+        )
+
+
+def test_unsupported_recognized_signature_is_preserved_not_treated_as_unknown() -> None:
+    """Recognized-but-unsupported dictionary signatures (e.g. THGv27) must trigger contradiction/unsupported errors."""
+    thgv27_sig = "8219a5fb530e4ec7963d240fc97876a5"
+
+    assert builds.resolve_build(None, signature=thgv27_sig) == "THGv27"
+    with pytest.raises(UsageError, match=r"(?s)(hg38.*THGv27|THGv27.*hg38)"):
+        builds.resolve_build("hg38", signature=thgv27_sig)
+    with pytest.raises(UsageError, match=r"THGv27.*not supported"):
+        builds.resolve_build(
+            None,
+            signature=thgv27_sig,
+            allowed=("hg19", "hg38", "t2t"),
+            require=True,
+        )
+
+
+@needs_htslib
+def test_conflicting_reference_fasta_lengths_rejected_before_filename_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reference FASTA whose .fai mixes hg19 chr1 and T2T chrY is rejected cleanly."""
+    chimeric = tmp_path / "hg38.fa"
+    chimeric.write_text(">chr1\nACGT\n>chrY\nACGT\n", encoding="utf-8")
+    Path(f"{chimeric}.fai").write_text(
+        "chr1\t249250621\t6\t4\t5\nchrY\t62460029\t17\t4\t5\n",
+        encoding="utf-8",
+    )
+
+    def fail_if_called(*_args: Any, **_kwargs: Any) -> Any:
+        pytest.fail("Must reject chimeric reference FASTA before running analysis")
+
+    monkeypatch.setattr(yleaf_analysis, "analyze", fail_if_called)
+    monkeypatch.setattr(ystr_analysis, "analyze", fail_if_called)
+
+    hg38_vcf = _write_vcf(
+        tmp_path / "hg38.vcf.gz",
+        {"chrY": 57_227_415},
+        body="chrY\t7000000\t.\tG\tA\t50\tPASS\t.\tGT\t1\n",
+    )
+    with pytest.raises(UsageError, match=r"(?s)(hg19.*t2t|t2t.*hg19)"):
+        run_wgsextract(
+            "lineage",
+            "y",
+            "--input",
+            hg38_vcf,
+            "--ref",
+            str(chimeric),
+            "--force",
+        )
+
+    seq = "A" * 50
+    qual = "I" * 50
+    hg38_bam = sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chrY\tLN:57227415",
+            f"r1\t0\tchrY\t1000\t60\t50M\t*\t0\t0\t{seq}\t{qual}",
+        ],
+        tmp_path / "hg38.bam",
+    )
+    with pytest.raises(UsageError, match=r"(?s)(hg19.*t2t|t2t.*hg19)"):
+        run_wgsextract(
+            "lineage",
+            "y-str",
+            "--input",
+            hg38_bam,
+            "--ref",
+            str(chimeric),
+            "--force",
+        )

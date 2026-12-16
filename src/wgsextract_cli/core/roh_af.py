@@ -69,6 +69,47 @@ def build_of_lengths(lengths: dict[str, int]) -> str | None:
     return None
 
 
+def autosome_build_conflict(lengths: dict[str, int]) -> tuple[str, str] | None:
+    """Return two conflicting builds when autosome lengths match different human
+    builds (e.g. hg19 chr1 with hg38 chr2), else None."""
+    autosomes = {
+        bare(name): n for name, n in lengths.items() if bare(name) in AUTOSOMES
+    }
+    if len(autosomes) < 2:
+        return None
+    known_by_build = {
+        build: {bare(k): v for k, v in load_annotations(build).contigs.items()}
+        for build in BUILDS
+    }
+    matched: set[str] = set()
+    for name, length in autosomes.items():
+        fits = [b for b in BUILDS if known_by_build[b].get(name) == length]
+        if len(fits) == 1:
+            matched.add(fits[0])
+    if len(matched) > 1:
+        first, second = sorted(matched)[:2]
+        return first, second
+    return None
+
+
+def has_inconsistent_autosomes(lengths: dict[str, int]) -> bool:
+    """Whether ``lengths`` contains at least one human-length autosome yet
+    cannot match a single build across all its autosomes."""
+    autosomes = {
+        bare(name): n for name, n in lengths.items() if bare(name) in AUTOSOMES
+    }
+    if len(autosomes) < 2 or build_of_lengths(lengths) is not None:
+        return False
+    known_by_build = {
+        build: {bare(k): v for k, v in load_annotations(build).contigs.items()}
+        for build in BUILDS
+    }
+    return any(
+        any(known_by_build[b].get(name) == length for b in BUILDS)
+        for name, length in autosomes.items()
+    )
+
+
 @dataclass(frozen=True)
 class AfSource:
     path: Path

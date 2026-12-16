@@ -278,6 +278,7 @@ def _match_ref_bases(
     candidates: Sequence[tuple[str, str, Path]],
     *,
     may_read: OnlineOnlyPermission = _no_online_only,
+    require_competitor: bool = False,
 ) -> tuple[str, str, int, int, int | None] | None:
     """Match sampled SNV REF alleles against candidate FASTAs via samtools faidx.
 
@@ -343,6 +344,8 @@ def _match_ref_bases(
             scores.append((matched / compared, matched, compared, major, canon))
 
     if not scores:
+        return None
+    if require_competitor and len(scores) < 2:
         return None
     scores.sort(key=lambda item: (item[0], item[1]), reverse=True)
     best_rate, best_match, best_total, best_major, best_canon = scores[0]
@@ -459,6 +462,7 @@ def identify_vcf_reference(
     allow_online_only: bool = False,
     may_read_online_only: OnlineOnlyPermission = _no_online_only,
     max_snps: int = 250,
+    require_ref_competitor: bool = False,
 ) -> VcfReferenceDetection:
     """Identify a VCF's reference model (header first) or Major Build (body sampling fallback).
 
@@ -542,7 +546,12 @@ def identify_vcf_reference(
 
         ref_lib_dir = resolve_reference_library(None)
     candidates = _candidate_fastas(ref_lib_dir, reference_fasta, may_read=may_read)
-    ref_match = _match_ref_bases(sites, candidates, may_read=may_read)
+    ref_match = _match_ref_bases(
+        sites,
+        candidates,
+        may_read=may_read,
+        require_competitor=require_ref_competitor,
+    )
     if ref_match is not None:
         major, canon, matched, compared, runner_up = ref_match
         detail = (

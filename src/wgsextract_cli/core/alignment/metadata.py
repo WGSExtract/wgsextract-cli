@@ -133,7 +133,13 @@ def vcf_detection_header(vcf_path: str, header: str | None = None) -> str:
     return header if header is not None else _bcftools_vcf_header(vcf_path)
 
 
-def get_vcf_build(vcf_path: str, *, header: str | None = None) -> str | None:
+def get_vcf_build(
+    vcf_path: str,
+    *,
+    header: str | None = None,
+    ref_lib_dir: str | None = None,
+    require_ref_competitor: bool = True,
+) -> str | None:
     """Resolve the VCF build from its header, falling back to body evidence."""
     try:
         header = vcf_detection_header(vcf_path, header)
@@ -146,7 +152,12 @@ def get_vcf_build(vcf_path: str, *, header: str | None = None) -> str | None:
             return detected
         from wgsextract_cli.core.vcf_reference import identify_vcf_reference
 
-        return identify_vcf_reference(vcf_path, header=header).build
+        return identify_vcf_reference(
+            vcf_path,
+            header=header,
+            ref_lib_dir=ref_lib_dir,
+            require_ref_competitor=require_ref_competitor,
+        ).build
     except (OSError, subprocess.SubprocessError, RuntimeError, ValueError, TypeError):
         logging.debug("Unable to infer VCF build from header.", exc_info=True)
     return None

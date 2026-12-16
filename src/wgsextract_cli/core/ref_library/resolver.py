@@ -819,17 +819,18 @@ class ReferenceLibrary:
                 header,
             )
         if build := detect_build(lengths, header=header, include_hg18=False):
-            conf: sample_workspace.Confidence = (
-                "high"
-                if build_from_contig_lengths(lengths, include_hg18=False)
-                else "low"
-            )
-            method = (
-                "alignment contig lengths"
-                if conf == "high"
-                else "alignment header metadata"
-            )
-            return build, method, conf, header
+            if build in ("hg19", "hg38", "t2t"):
+                conf: sample_workspace.Confidence = (
+                    "high"
+                    if build_from_contig_lengths(lengths, include_hg18=False)
+                    else "low"
+                )
+                method = (
+                    "alignment contig lengths"
+                    if conf == "high"
+                    else "alignment header metadata"
+                )
+                return build, method, conf, header
         return None, "alignment header contigs", "low", header
 
     # --- Companion resources ----------------------------------------------

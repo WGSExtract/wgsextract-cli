@@ -135,12 +135,24 @@ def _build(
     lengths: dict[str, int],
     vcf: str,
     *,
+    header: str | None = None,
     metadata_build: str | None = None,
 ) -> str:
     found = roh_af.build_of_lengths(lengths)
+    if found is None and (conflict := roh_af.autosome_build_conflict(lengths)):
+        raise UsageError(
+            f"{Path(vcf).name} has inconsistent autosome contig lengths "
+            f"({conflict[0]} and {conflict[1]})."
+        )
+    if found is None and roh_af.has_inconsistent_autosomes(lengths):
+        raise UsageError(
+            f"{Path(vcf).name} has inconsistent autosome contig lengths; "
+            "autosomes do not match a single reference build."
+        )
     build = resolve_build(
         params.build,
         lengths,
+        header=header,
         detected=found,
         metadata_build=metadata_build,
         allowed=("hg19", "hg38", "t2t"),
@@ -431,7 +443,7 @@ def run_roh(params: AncestryRohParams) -> None:
             raise UsageError("--sample requires VCF input.")
         with DiploidFastaReader(vcf) as reader:
             sample = reader.sample
-            if reader.indexed:
+            if reader.contig_lengths:
                 lengths = dict(reader.contig_lengths)
             else:
                 lengths = {h.name: len(seq) for h, seq, _ins in reader.iter_contigs()}
@@ -458,7 +470,7 @@ def run_roh(params: AncestryRohParams) -> None:
         sample = samples[vcf_sample_index(samples, params.sample, path=vcf)]
         lengths = header_contig_lengths(header)
         contigs = roh_af.header_contig_ids(header)
-        build = _build(params, lengths, vcf)
+        build = _build(params, lengths, vcf, header=header)
         chr_prefix = _chr_prefix(vcf, contigs)
         has_gq = "##FORMAT=<ID=GQ," in header
     scope = parse_scope(params.regions, contigs, build)
