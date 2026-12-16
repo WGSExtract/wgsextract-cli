@@ -170,23 +170,34 @@ def configured_tree_step() -> tuple[dict[str, Any], dict[str, str]]:
     return {"trees": identities}, inputs
 
 
+def _origin_config(section: str) -> Path:
+    from wgsextract_cli.core.config import get_config_path, setting_origins
+
+    origins = setting_origins()
+    key = section
+    while key:
+        if key in origins:
+            return origins[key]
+        key, _, _ = key.rpartition(".")
+    return get_config_path()
+
+
 def _where(section: str, problem: str) -> str:
-    from wgsextract_cli.core.config import get_config_path
-
-    return f"{get_config_path()} [{section}]: {problem}"
+    return f"{_origin_config(section)} [{section}]: {problem}"
 
 
-def _resolve_path(value: str) -> str:
-    from wgsextract_cli.core.config import get_config_path
-
+def _resolve_path(section: str, value: str) -> str:
     path = Path(expand_path(value))
-    # A relative path in config.toml is relative to config.toml's folder.
-    return str(path if path.is_absolute() else get_config_path().parent / path)
+    # A relative path in config.toml is relative to the config.toml that supplied it.
+    return str(path if path.is_absolute() else _origin_config(section).parent / path)
 
 
 def _file_ref(section: str, value: Any) -> FileRef:
+    path_section = section
     if isinstance(value, str):
         value = {"path": value}
+    else:
+        path_section = f"{section}.path"
     if not isinstance(value, dict):
         raise WGSExtractError(
             _where(section, 'expected a path, or {url = "...", sha256 = "..."}.')
@@ -222,7 +233,9 @@ def _file_ref(section: str, value: Any) -> FileRef:
         return FileRef(url, sha256.lower())
     if not isinstance(value["path"], str):
         raise WGSExtractError(_where(section, "path must be a string."))
-    return FileRef(_resolve_path(value["path"]), sha256 and sha256.lower())
+    return FileRef(
+        _resolve_path(path_section, value["path"]), sha256 and sha256.lower()
+    )
 
 
 def _build_files(section: str, value: Any) -> dict[str, FileRef]:

@@ -60,8 +60,8 @@ def test_an_older_install_keeps_its_config_where_it_is(new_install):
 
 
 @pytest.mark.parametrize("moved", [False, True])
-def test_1087_gui_config_does_not_replace_existing_cli_settings(
-    new_install, tmp_path, monkeypatch, caplog, moved
+def test_2753_workspace_config_layers_over_existing_legacy_cli_config(
+    new_install, tmp_path, monkeypatch, moved
 ):
     workspace = Path.home() / "wgs-extract"
     if moved:
@@ -75,36 +75,32 @@ def test_1087_gui_config_does_not_replace_existing_cli_settings(
         )
     workspace.mkdir(parents=True, exist_ok=True)
     workspace_config = workspace / "config.toml"
-    gui_contents = 'cpu_threads = 2\noutput_directory = "/gui/outputs"\n'
-    workspace_config.write_text(gui_contents, encoding="utf-8")
+    workspace_config.write_text(
+        'cpu_threads = 2\noutput_directory = "/gui/outputs"\n', encoding="utf-8"
+    )
     legacy = legacy_config_paths()[-1]
     legacy.parent.mkdir(parents=True, exist_ok=True)
-    legacy.write_text(
-        'cpu_threads = 3\noutput_directory = "/cli/outputs"\n', encoding="utf-8"
+    legacy_contents = (
+        'cpu_threads = 3\noutput_directory = "/cli/outputs"\nmemory_limit = "4G"\n'
     )
+    legacy.write_text(legacy_contents, encoding="utf-8")
 
     config.reload_settings()
 
-    assert get_config_path() == legacy
+    assert get_config_path() == workspace_config
+    assert settings["cpu_threads"] == 2
+    assert settings["output_directory"] == "/gui/outputs"
+    assert settings["memory_limit"] == "4G"
+
+    save_config({"cpu_threads": 4})
+    assert config.read_toml(workspace_config)["cpu_threads"] == 4
+    assert legacy.read_text(encoding="utf-8") == legacy_contents
+
+    config.set_config_path(legacy)
+    config.reload_settings()
     assert settings["cpu_threads"] == 3
     assert settings["output_directory"] == "/cli/outputs"
-    assert any(
-        str(legacy) in message
-        and str(workspace_config) in message
-        and "--config" in message
-        for message in caplog.messages
-    )
-    save_config({"cpu_threads": 4})
-    assert workspace_config.read_text(encoding="utf-8") == gui_contents
-    assert config.read_toml(legacy)["cpu_threads"] == 4
-
-    caplog.clear()
-    config.set_config_path(workspace_config)
-    config.reload_settings()
-    assert settings["cpu_threads"] == 2
-    assert not any(
-        "Multiple configuration files" in message for message in caplog.messages
-    )
+    assert settings["memory_limit"] == "4G"
 
 
 def test_genomes_default_to_the_users_workspace(new_install):

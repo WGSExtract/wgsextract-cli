@@ -1,7 +1,7 @@
 import argparse
 import sys
 import textwrap
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -12,7 +12,12 @@ from wgsextract_cli.commands.registry import (
     COMMAND_TIERS,
     CommandRegistration,
 )
-from wgsextract_cli.core.config import get_config_path, settings
+from wgsextract_cli.core.config import (
+    config_layer_paths,
+    get_config_path,
+    setting_origins,
+    settings,
+)
 from wgsextract_cli.core.messages import CLI_HELP
 from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.paths import ONLINE_ONLY_APPROVAL_FLAG
@@ -502,6 +507,11 @@ def build_parser(
     config_parser = subparsers.add_parser(
         "config", help="Show configuration information."
     )
+    config_parser.add_argument(
+        "--show-origin",
+        action="store_true",
+        help="Show the config file that supplied each setting.",
+    )
     config_parser.set_defaults(func=run_config)
 
     if lazy:
@@ -746,14 +756,64 @@ def _thread_count_arg(value: str) -> int | None:
         raise argparse.ArgumentTypeError(str(e)) from e
 
 
+def _nested_leaf_rows(
+    prefix: str, value: Mapping[str, Any]
+) -> Iterator[tuple[str, object]]:
+    for subkey, subval in value.items():
+        dotted = f"{prefix}.{subkey}"
+        if isinstance(subval, Mapping):
+            yield from _nested_leaf_rows(dotted, subval)
+        else:
+            yield dotted, subval
+
+
+def _origin_for_key(
+    key: str,
+    current_val: object,
+    origins: Mapping[str, Path],
+    layer_order: Mapping[Path, int],
+) -> str:
+    if current_val is None:
+        return "default"
+    if isinstance(current_val, Mapping):
+        contributing: list[Path] = []
+        seen: set[Path] = set()
+        for leaf_key, _ in _nested_leaf_rows(key, current_val):
+            leaf_origin = origins.get(leaf_key)
+            if leaf_origin is not None and leaf_origin not in seen:
+                seen.add(leaf_origin)
+                contributing.append(leaf_origin)
+        if not contributing and key in origins:
+            contributing.append(origins[key])
+        if contributing:
+            contributing.sort(key=lambda path: layer_order.get(path, len(layer_order)))
+            return " -> ".join(str(path) for path in contributing)
+        return "(in-memory)"
+    if key in origins:
+        return str(origins[key])
+    return "(in-memory)"
+
+
 def run_config(args: argparse.Namespace) -> None:
+    show_origin = bool(getattr(args, "show_origin", False))
     config_path = get_config_path()
     print(f"Config Directory: {config_path.parent}")
     print(f"Config File:      {config_path}")
+    existing_layers = [path for path in config_layer_paths() if path.is_file()]
+    if (show_origin or len(existing_layers) > 1) and existing_layers:
+        print("Config Layers:    " + " -> ".join(str(path) for path in existing_layers))
 
     print("\nConfiguration Settings:")
-    print(f"{'Variable':<20} {'Value':<30} {'Status'}")
-    print("-" * 65)
+    if show_origin:
+        origins = setting_origins()
+        layer_order = {path: index for index, path in enumerate(existing_layers)}
+        print(f"{'Variable':<20} {'Value':<30} {'Status':<15} {'Origin'}")
+        print("-" * 85)
+    else:
+        origins = {}
+        layer_order = {}
+        print(f"{'Variable':<20} {'Value':<30} {'Status'}")
+        print("-" * 65)
 
     for key, default, current_val in configuration_rows(settings):
         if current_val is not None:
@@ -763,7 +823,20 @@ def run_config(args: argparse.Namespace) -> None:
             status = "[DEFAULT/UNSET]"
             val_str = _display_config_value(key, default)
 
-        print(f"{key:<20} {val_str:<30} {status}")
+        if show_origin:
+            origin = _origin_for_key(key, current_val, origins, layer_order)
+            print(f"{key:<20} {val_str:<30} {status:<15} {origin}")
+            if isinstance(current_val, Mapping):
+                for leaf_key, leaf_val in _nested_leaf_rows(key, current_val):
+                    leaf_val_str = _display_config_value(leaf_key, leaf_val)
+                    leaf_origin = _origin_for_key(
+                        leaf_key, leaf_val, origins, layer_order
+                    )
+                    print(
+                        f"{leaf_key:<20} {leaf_val_str:<30} {'[SET]':<15} {leaf_origin}"
+                    )
+        else:
+            print(f"{key:<20} {val_str:<30} {status}")
 
     if not config_path.exists():
         bootstrap_default_config(config_path)

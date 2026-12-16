@@ -122,6 +122,10 @@ dependencies = ["platformdirs", "pyliftover==0.4.1", "tomli-w"]
 [tool.pytest.ini_options]
 pythonpath = [".", "src", "tests"]
 testpaths = ["tests"]
+# Dump all thread stacks after 300s if a test hangs; tests/conftest.py enforces
+# the 420s per-test timeout ceiling so hung tests fail instead of running to the
+# CI job limit (#2762).
+faulthandler_timeout = 300
 # Keep the temporary directories of failed tests only (the last 3 sessions').
 tmp_path_retention_policy = "failed"
 # Live third-party data checks run weekly in CI (`pytest -m remote`).
@@ -130,4 +134,5 @@ markers = [
     "real_config: reads the developer's real config.toml instead of an isolated empty one",
     "remote: reads live third-party data over the network",
     "shared_fake_data: module uses the shared synthetic genome in out/fake_30x",
+    "timeout: override the per-test timeout in seconds (0 disables it)",
 ]

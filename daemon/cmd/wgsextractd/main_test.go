@@ -1013,3 +1013,235 @@ func TestRunServeRefLibraryExcludedDoesNotRelaunchPython(t *testing.T) {
 		t.Fatal("second startup must not spawn Python when reference_library is populated")
 	}
 }
+
+func Test2764DevOnlyWorkspacePropagatesToNativeAndMCPManagers(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("WGSEXTRACT_GUI_APP_DATA", "")
+	t.Setenv("WGSEXTRACT_GUI_APP_DATA_NAME", "")
+
+	var appBase string
+	switch runtime.GOOS {
+	case "darwin":
+		appBase = filepath.Join(home, "Library", "Application Support")
+	case "windows":
+		appBase = filepath.Join(home, "AppData", "Local")
+		t.Setenv("LOCALAPPDATA", appBase)
+	default:
+		appBase = filepath.Join(home, ".local", "share")
+		t.Setenv("XDG_DATA_HOME", appBase)
+	}
+
+	devAppDir := filepath.Join(appBase, "WGSExtract-gui-dev")
+	devWS := filepath.Join(home, "moved-dev-workspace")
+	if err := os.MkdirAll(devAppDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(devWS, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rawSettings, err := json.Marshal(map[string]any{
+		"usersWorkspaces": map[string]any{"wgs-extract": devWS},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(devAppDir, "settings.json"), rawSettings, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := resolveStartupWorkspaceDir(false, "", ""); got != devWS {
+		t.Fatalf("resolveStartupWorkspaceDir(discovery) = %q, want %q", got, devWS)
+	}
+	if got := resolveStartupWorkspaceDir(true, "", ""); got != "" {
+		t.Fatalf("resolveStartupWorkspaceDir(explicit) = %q, want empty", got)
+	}
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+
+	tmp := t.TempDir()
+	jobsDir := filepath.Join(tmp, "jobs")
+	allowedDir := filepath.Join(tmp, "allowed")
+	if err := os.MkdirAll(allowedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	workerLog := filepath.Join(tmp, "worker-requests.jsonl")
+	fakePy := filepath.Join(tmp, "fake-python.sh")
+	script := fmt.Sprintf(`#!/bin/sh
+if [ "$2" = "wgsextract_cli.server.plan_helper" ]; then
+  if [ "$3" = "--serve" ]; then
+    printf '%%s\n' '{"ready":true,"protocol":1}'
+  fi
+  while IFS= read -r body; do
+    case "$body" in
+      *'"list_ops"'*)
+        printf '%%s\n' '{"ok":true,"data":[{"op":"ref/status","tool_name":"ref_status","command":"ref status","kind":"query","summary":"status","certification":"tested","input_schema":{"type":"object","properties":{}}}]}'
+        ;;
+      *'"list_lookups"'*)
+        printf '%%s\n' '{"ok":true,"data":[]}'
+        ;;
+      *)
+        printf '%%s\n' '{"ok":true,"data":{"op":"ref/status","kind":"query","params":{},"outdir":"","canonical_op":"ref/status"}}'
+        ;;
+    esac
+  done
+  exit 0
+fi
+if [ "$2" = "wgsextract_cli.server.worker" ]; then
+  IFS= read -r line
+  printf '%%s\n' "$line" >> %q
+  printf '%%s\n' '{"event":"result","result":{"ok":true}}'
+  exit 0
+fi
+exit 1
+`, workerLog)
+	if err := os.WriteFile(fakePy, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	portFile := filepath.Join(tmp, "dev-ws.port")
+	mcpDiscFile := filepath.Join(tmp, "mcp.json")
+	token := strings.Repeat("D", 36)
+	t.Setenv("GFC_PORT_FILE", portFile)
+	t.Setenv("GFC_API_TOKEN", token)
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- runServe([]string{
+			"--host", "127.0.0.1",
+			"--port", "0",
+			"--native-jobs",
+			"--jobs-dir", jobsDir,
+			"--mcp",
+			"--mcp-allow-jobs",
+			"--mcp-discovery-file", mcpDiscFile,
+			"--python", fakePy,
+			"--allow", allowedDir,
+		})
+	}()
+
+	var port int
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if raw, rerr := os.ReadFile(portFile); rerr == nil {
+			if p, perr := strconv.Atoi(strings.TrimSpace(string(raw))); perr == nil && p > 0 {
+				port = p
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if port == 0 {
+		t.Fatal("timed out waiting for dev-ws.port")
+	}
+
+	discRaw, err := os.ReadFile(mcpDiscFile)
+	if err != nil {
+		t.Fatalf("read mcp discovery file: %v", err)
+	}
+	var discDoc struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(discRaw, &discDoc); err != nil || discDoc.Token == "" {
+		t.Fatalf("invalid mcp discovery doc: %s (%v)", discRaw, err)
+	}
+
+	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+
+	// 1. Trigger a native job via /v1/ops/ref/status.
+	nativeReq, _ := http.NewRequest(http.MethodPost, baseURL+"/v1/ops/ref/status", strings.NewReader(`{}`))
+	nativeReq.Header.Set(auth.APITokenHeader, token)
+	nativeReq.Header.Set("Content-Type", "application/json")
+	nativeResp, err := client.Do(nativeReq)
+	if err != nil {
+		t.Fatalf("POST /v1/ops/ref/status: %v", err)
+	}
+	nativeBody, _ := io.ReadAll(nativeResp.Body)
+	nativeResp.Body.Close()
+	if nativeResp.StatusCode != http.StatusAccepted && nativeResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/ops/ref/status = %d: %s", nativeResp.StatusCode, nativeBody)
+	}
+
+	// 2. Trigger an MCP job via /mcp initialize + tools/call.
+	initReq, _ := http.NewRequest(http.MethodPost, baseURL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}`))
+	initReq.Header.Set("Authorization", "Bearer "+discDoc.Token)
+	initReq.Header.Set("Content-Type", "application/json")
+	initResp, err := client.Do(initReq)
+	if err != nil {
+		t.Fatalf("POST /mcp initialize: %v", err)
+	}
+	initBody, _ := io.ReadAll(initResp.Body)
+	initResp.Body.Close()
+	sessionID := initResp.Header.Get("Mcp-Session-Id")
+	if initResp.StatusCode != http.StatusOK || sessionID == "" {
+		t.Fatalf("POST /mcp initialize = %d session=%q: %s", initResp.StatusCode, sessionID, initBody)
+	}
+
+	mcpPayload := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ref_status","arguments":{}}}`
+	mcpReq, _ := http.NewRequest(http.MethodPost, baseURL+"/mcp", strings.NewReader(mcpPayload))
+	mcpReq.Header.Set("Authorization", "Bearer "+discDoc.Token)
+	mcpReq.Header.Set("Mcp-Session-Id", sessionID)
+	mcpReq.Header.Set("Content-Type", "application/json")
+	mcpResp, err := client.Do(mcpReq)
+	if err != nil {
+		t.Fatalf("POST /mcp tools/call: %v", err)
+	}
+	mcpBody, _ := io.ReadAll(mcpResp.Body)
+	mcpResp.Body.Close()
+	if mcpResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /mcp tools/call = %d: %s", mcpResp.StatusCode, mcpBody)
+	}
+
+	// Wait for both worker requests to be recorded.
+	var loggedLines []string
+	waitDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(waitDeadline) {
+		if raw, rerr := os.ReadFile(workerLog); rerr == nil {
+			trimmed := strings.TrimSpace(string(raw))
+			if trimmed != "" {
+				loggedLines = strings.Split(trimmed, "\n")
+				if len(loggedLines) >= 2 {
+					break
+				}
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if len(loggedLines) < 2 {
+		t.Fatalf("expected 2 worker requests (native + MCP), got %d (%v)", len(loggedLines), loggedLines)
+	}
+	for i, line := range loggedLines[:2] {
+		var req map[string]any
+		if err := json.Unmarshal([]byte(line), &req); err != nil {
+			t.Fatalf("worker request %d malformed JSON: %v (%s)", i, err, line)
+		}
+		if got, _ := req["workspace_dir"].(string); got != devWS {
+			t.Fatalf("worker request %d workspace_dir = %q, want dev workspace %q (full: %s)", i, got, devWS, line)
+		}
+		if cfgVal, exists := req["config"]; exists && cfgVal != nil {
+			t.Fatalf("worker request %d config = %v, want omitted/nil in discovery mode", i, cfgVal)
+		}
+	}
+
+	shutReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/shutdown", strings.NewReader(`{}`))
+	shutReq.Header.Set(auth.APITokenHeader, token)
+	shutReq.Header.Set("Content-Type", "application/json")
+	shutResp, err := client.Do(shutReq)
+	if err != nil {
+		t.Fatalf("POST /api/shutdown: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, shutResp.Body)
+	shutResp.Body.Close()
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("runServe error: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for runServe exit")
+	}
+}

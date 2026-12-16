@@ -106,6 +106,8 @@ type CoverageReceipt struct {
 	MtimeNs        int64
 	Fingerprint    string
 	Finished       string
+	FinishedNs     int64
+	FinishedSeq    uint64
 	RecordMtime    int64
 	Pending        bool
 	Summary        CoverageSummary
@@ -138,6 +140,8 @@ type CoverageCandidate struct {
 	JobID       string
 	Fingerprint string
 	Finished    string
+	FinishedNs  int64
+	FinishedSeq uint64
 	RecordMtime int64
 	Pending     bool
 	Sampled     bool
@@ -148,6 +152,8 @@ func (r *CoverageReceipt) candidate() CoverageCandidate {
 		JobID:       r.JobID,
 		Fingerprint: r.Fingerprint,
 		Finished:    r.Finished,
+		FinishedNs:  r.FinishedNs,
+		FinishedSeq: r.FinishedSeq,
 		RecordMtime: r.RecordMtime,
 		Pending:     r.Pending,
 		Sampled:     r.Summary.Sampled,
@@ -183,8 +189,11 @@ func normCoveragePath(p string) string {
 }
 
 func coverageCandidateNewer(a, b CoverageCandidate) bool {
-	if a.Finished != b.Finished {
-		return a.Finished > b.Finished
+	if cmp := compareOrderKey(
+		orderKey{seq: a.FinishedSeq, ns: a.FinishedNs, ts: a.Finished},
+		orderKey{seq: b.FinishedSeq, ns: b.FinishedNs, ts: b.Finished},
+	); cmp != 0 {
+		return cmp > 0
 	}
 	if a.Sampled != b.Sampled {
 		return !a.Sampled
@@ -511,6 +520,8 @@ func ExtractCoverageReceipt(rec *JobRecord, recordMtime int64, pending bool) *Co
 		MtimeNs:        mtimeNs,
 		Fingerprint:    source.Fingerprint,
 		Finished:       finished,
+		FinishedNs:     rec.FinishedNs,
+		FinishedSeq:    rec.FinishedSeq,
 		RecordMtime:    recordMtime,
 		Pending:        pending,
 		Summary:        summary,

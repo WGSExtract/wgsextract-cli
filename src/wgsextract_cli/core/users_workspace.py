@@ -33,7 +33,11 @@ def _desktop_data_dirs() -> Iterator[Path]:
     if override is not None:
         yield override
     local = os.environ.get("LOCALAPPDATA") if os.name == "nt" else None
-    for app in ("WGSExtract-gui", "dev.guiforcli.web.embed.wgsextract"):
+    for app in (
+        "WGSExtract-gui",
+        "WGSExtract-gui-dev",
+        "dev.guiforcli.web.embed.wgsextract",
+    ):
         if local and Path(local).is_absolute():
             # The desktop uses LOCALAPPDATA; retain the Windows known-folder
             # lookup for installs whose inherited environment has changed.

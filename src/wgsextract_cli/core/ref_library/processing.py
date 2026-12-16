@@ -7,19 +7,20 @@ import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path, PurePosixPath
 
-from wgsextract_cli.core import read_scope
+from wgsextract_cli.core import execution_context, read_scope
 from wgsextract_cli.core.annotation_resources import (
     GNOMAD_URLS,
     CancelEvent,
     ProgressCallback,
 )
-from wgsextract_cli.core.atomic_output import publish_output_set
+from wgsextract_cli.core.atomic_output import atomic_write, publish_output_set
 from wgsextract_cli.core.bgzf import ensure_bgzf
 from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
@@ -28,10 +29,16 @@ from wgsextract_cli.core.download_progress import DownloadCancelled
 from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.online_only import reference_read
+from wgsextract_cli.core.par_regions import (
+    PAR_REGIONS,
+    bcftools_ploidy_x_haploid_bounds,
+)
+from wgsextract_cli.core.paths import is_cloud_offline_path
 from wgsextract_cli.core.ref_library.assets import (
     GENOME_SIDECARS,
     genome_restart_dir,
     genome_restart_target,
+    has_ploidy_content,
     n_count_paths,
     read_fai_lengths,
     reference_dict_path,
@@ -103,8 +110,11 @@ def _ploidy_template(x_par: tuple[int, int, int], y_len: int) -> str:
 
 
 _PLOIDY_TEMPLATES = {
-    "GRCh37": _ploidy_template((60000, 2699521, 154931043), 59373566),
-    "GRCh38": _ploidy_template((9999, 2781480, 155701381), 57227415),
+    build: _ploidy_template(
+        bcftools_ploidy_x_haploid_bounds(build),
+        PAR_REGIONS[build].y_length,
+    )
+    for build in ("GRCh37", "GRCh38")
 }
 # What versions before 0.6 wrote when bcftools' definition wasn't read: no chr
 # lines, so male chrX/chrY were diploid on chr-named references.
@@ -762,6 +772,32 @@ def install_bootstrap_support_files(reflib_dir: str) -> bool:
     return ok
 
 
+def _read_installed_ploidy(path: Path) -> str | None:
+    """Return existing valid ploidy text, or ``None`` if missing or proven invalid.
+
+    Raises ``OnlineOnlyError`` or ``OSError`` when an existing file cannot be
+    inspected or read, so callers never overwrite an unreadable custom file.
+    """
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        raise IsADirectoryError(errno.EISDIR, "Not a regular file", str(path))
+    if is_cloud_offline_path(path) and not execution_context.has_online_only_approval(
+        path
+    ):
+        raise OnlineOnlyError(path)
+    if info.st_size <= 0:
+        return None
+    try:
+        with reference_read(path):
+            text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return None
+    return text if has_ploidy_content(text) else None
+
+
 def install_ploidy_files(reflib_dir: str) -> bool:
     outputs = {
         "GRCh37": Path(reflib_dir, "ploidy_hg19.txt"),
@@ -774,16 +810,26 @@ def install_ploidy_files(reflib_dir: str) -> bool:
             )
     ok = True
     for alias, output in outputs.items():
-        existing = output.read_text(encoding="utf-8") if output.is_file() else None
+        try:
+            existing = _read_installed_ploidy(output)
+        except OnlineOnlyError:
+            raise
+        except OSError as e:
+            logging.error("Failed to read existing ploidy file %s: %s", output, e)
+            ok = False
+            continue
         if existing is not None and existing != _OLD_PLOIDY_TEMPLATES[alias]:
             logging.info("Ploidy file already installed: %s", output)
             continue
         logging.info("Installing ploidy file for %s: %s", alias, output)
         try:
-            content = _ploidy_content(alias)
-            with open(output, "w", encoding="utf-8", newline="\n") as ploidy_file:
-                ploidy_file.write(content)
-        except OSError as e:
+            content = _ploidy_content(alias).replace("\r\n", "\n")
+            if not has_ploidy_content(content):
+                raise WGSExtractError(
+                    f"Generated ploidy file for {alias} is empty or invalid."
+                )
+            atomic_write(output, content.encode("utf-8"), new_mode=0o666)
+        except (OSError, WGSExtractError) as e:
             logging.error("Failed to install ploidy file %s: %s", output, e)
             ok = False
     return ok

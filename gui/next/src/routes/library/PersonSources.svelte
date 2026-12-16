@@ -1,7 +1,7 @@
 <script lang="ts">
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { Info } from "@lucide/svelte";
-  import { active, fraction, type Job } from "../../jobs/api.ts";
+  import { active, fraction, type Job, type JobsApi } from "../../jobs/api.ts";
   import type { GenomeFile, Person } from "../../library.ts";
   import { message } from "../../locale.ts";
   import { text } from "../../strings.ts";
@@ -29,6 +29,9 @@
     showCoverage,
     microarrayStats,
     manage,
+    api,
+    onRepairSubmitted,
+    refreshLibrary,
   }: {
     person: Person;
     files: GenomeFile[];
@@ -44,6 +47,9 @@
     showCoverage: (id: string) => void;
     microarrayStats?: MicroarrayStatsRowAction;
     manage?: LibraryManage;
+    api?: JobsApi;
+    onRepairSubmitted?: (id: string) => void;
+    refreshLibrary?: () => void;
   } = $props();
   const selectedIds = new SvelteSet<string>();
   let actionError = $state("");
@@ -138,6 +144,9 @@
           {toggleOrigin}
           {moveFile}
           {manage}
+          {api}
+          {onRepairSubmitted}
+          {refreshLibrary}
           onManageError={(msg: string) => {
             actionError = msg;
           }}

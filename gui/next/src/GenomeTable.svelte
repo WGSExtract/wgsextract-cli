@@ -9,7 +9,7 @@
   import TableControls from "./components/TableControls.svelte";
   import { nextTableSort, type SortOption, type TableSort } from "./components/table-sort.ts";
   import YHaplogroup from "./components/YHaplogroup.svelte";
-  import { active, fraction, type Job, type Progress } from "./jobs/api.ts";
+  import { active, fraction, type Job, type JobsApi, type Progress } from "./jobs/api.ts";
   import { activeInputPaths } from "./jobs/rail.ts";
   import type { GenomeFile, JobUpdate, Person } from "./library.ts";
   import { activeLocale, message, plural } from "./locale.ts";
@@ -54,6 +54,9 @@
     microarrayStats,
     openViewer,
     disconnected,
+    api,
+    onRepairSubmitted,
+    refreshLibrary,
   }: {
     people: Person[];
     unassigned?: GenomeFile[];
@@ -71,6 +74,9 @@
     microarrayStats?: MicroarrayStatsRowAction;
     openViewer?: OpenViewer;
     disconnected?: boolean;
+    api?: JobsApi;
+    onRepairSubmitted?: (id: string) => void;
+    refreshLibrary?: () => void;
   } = $props();
 
   const filterId = $props.id();
@@ -307,6 +313,9 @@
           {openViewer}
           {review}
           {unlist}
+          {api}
+          {onRepairSubmitted}
+          {refreshLibrary}
         />
       </td>
     </tr>
@@ -595,6 +604,9 @@
                 {openViewer}
                 {review}
                 {unlist}
+                {api}
+                {onRepairSubmitted}
+                {refreshLibrary}
               />
             </li>
           {/each}

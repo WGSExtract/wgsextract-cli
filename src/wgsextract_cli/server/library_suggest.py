@@ -95,6 +95,7 @@ class ComparisonRequest(TypedDict, total=False):
     browse_roots: list[str]
     registry_path: str
     config_path: str | None
+    workspace_dir: str | None
     reference: str | None
     panels: list[PanelResource]
 
@@ -415,6 +416,26 @@ def _rank(evidence: LibrarySuggestionEvidence) -> tuple[float, int, str]:
     return -evidence["relatedness"], -evidence["shared_sites"], evidence["person_id"]
 
 
+def resolve_request_reference(request: ComparisonRequest) -> str | None:
+    """Resolve ``reference`` from the active config layers when omitted."""
+    existing = request.get("reference")
+    if existing is not None:
+        return existing
+    from wgsextract_cli.core.config import scoped_config, settings
+
+    raw_cfg = request.get("config_path")
+    cfg_path = (
+        Path(str(raw_cfg)) if isinstance(raw_cfg, str) and raw_cfg.strip() else None
+    )
+    raw_ws = request.get("workspace_dir")
+    ws_dir = Path(str(raw_ws)) if isinstance(raw_ws, str) and raw_ws.strip() else None
+    with scoped_config(cfg_path, workspace_dir=ws_dir):
+        ref_val = settings.get("reference_library")
+        resolved = str(ref_val) if ref_val else None
+    request["reference"] = resolved
+    return resolved
+
+
 def main(source: BinaryIO = sys.stdin.buffer) -> None:
     # Read the cached mount table before tightening RLIMIT_AS: on macOS
     # StorageInspector invokes /sbin/mount, which should not run under the
@@ -449,12 +470,7 @@ def main(source: BinaryIO = sys.stdin.buffer) -> None:
             for (build, prefixed), item in SITES.items()
             if prefixed
         ]
-    if request.get("reference") is None and request.get("config_path"):
-        from wgsextract_cli.core.config import scoped_config, settings
-
-        with scoped_config(Path(str(request["config_path"]))):
-            ref_val = settings.get("reference_library")
-            request["reference"] = str(ref_val) if ref_val else None
+    resolve_request_reference(request)
     result = empty_suggestion()
     try:
         cache = _compare(request, result, storage=storage)

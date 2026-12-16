@@ -164,6 +164,7 @@ class PreflightContext:
     allow_destructive: bool = False
     allow_reference_removal: bool = False
     config_path: str | None = None
+    workspace_dir: str | None = None
     default_outdir: str | None = None
     catalog_root: Path | None = None
     jobs_dir: str | None = None
@@ -319,6 +320,7 @@ def parse_context(raw: object) -> PreflightContext:
         allow_destructive=bool(raw.get("allow_destructive")),
         allow_reference_removal=bool(raw.get("allow_reference_removal")),
         config_path=_optional_str(raw, "config_path"),
+        workspace_dir=_optional_str(raw, "workspace_dir"),
         default_outdir=_optional_str(raw, "default_outdir"),
         catalog_root=Path(catalog_root_raw) if catalog_root_raw else None,
         jobs_dir=_optional_str(raw, "jobs_dir"),
@@ -1315,7 +1317,8 @@ def _handle_prepare_public_download(
 
     dl_guard = guard if guard is not None else _fail_closed_guard(ctx)
     config_path = Path(ctx.config_path) if ctx.config_path else None
-    with scoped_config(config_path):
+    workspace_dir = Path(ctx.workspace_dir) if ctx.workspace_dir else None
+    with scoped_config(config_path, workspace_dir=workspace_dir):
         if kind == "resource":
             from wgsextract_cli.core.utils import UsageError
             from wgsextract_cli.policy import require_allowed_use_if_listed
@@ -1484,8 +1487,11 @@ def _handle_capabilities() -> dict[str, Any]:
 def _handle_list_working_copies(ctx: PreflightContext) -> dict[str, Any]:
     guard = _fail_closed_guard(ctx)
     config = Path(ctx.config_path) if ctx.config_path else None
+    workspace_dir = Path(ctx.workspace_dir) if ctx.workspace_dir else None
     overrides = cast("WorkingCopyOverrides", ctx.working_copy_overrides or {})
-    return dict(working_copies.inventory(config, guard, overrides))
+    return dict(
+        working_copies.inventory(config, guard, overrides, workspace_dir=workspace_dir)
+    )
 
 
 def _handle_remove_working_copy(
@@ -1500,8 +1506,13 @@ def _handle_remove_working_copy(
         raise RequestError(400, "usage", "'id' must be a 64-character hex digest.")
     guard = _fail_closed_guard(ctx)
     config = Path(ctx.config_path) if ctx.config_path else None
+    workspace_dir = Path(ctx.workspace_dir) if ctx.workspace_dir else None
     overrides = cast("WorkingCopyOverrides", ctx.working_copy_overrides or {})
-    return dict(working_copies.remove(config, guard, key, overrides))
+    return dict(
+        working_copies.remove(
+            config, guard, key, overrides, workspace_dir=workspace_dir
+        )
+    )
 
 
 def _error_response(
@@ -1525,8 +1536,8 @@ def handle_request(req: Mapping[str, Any]) -> HelperResponse:
     """Dispatch one decoded JSON preflight request and return the response envelope."""
     try:
         ctx = parse_context(req.get("context"))
-        if ctx.config_path:
-            use_config(ctx.config_path)
+        if ctx.config_path or ctx.workspace_dir:
+            use_config(ctx.config_path, workspace_dir=ctx.workspace_dir)
         guard = _make_guard(ctx)
         action = req.get("action")
         if action == "list_ops":
@@ -1721,8 +1732,8 @@ def run_scan_stream(
         return 0
 
     ctx = parse_context(decoded.get("context"))
-    if ctx.config_path:
-        use_config(ctx.config_path)
+    if ctx.config_path or ctx.workspace_dir:
+        use_config(ctx.config_path, workspace_dir=ctx.workspace_dir)
     library_scan_helper.run_library_scan_stream(decoded, in_stream, out_stream)
     return 0
 
@@ -1791,12 +1802,19 @@ def run_serve_loop(
             and ctx_raw["config_path"].strip()
             else None
         )
+        ws_dir = (
+            str(ctx_raw["workspace_dir"])
+            if isinstance(ctx_raw, Mapping)
+            and isinstance(ctx_raw.get("workspace_dir"), str)
+            and ctx_raw["workspace_dir"].strip()
+            else None
+        )
         # Keep stdout exclusively for NDJSON responses, reload config fresh, and
         # invalidate the process-global catalog allowlist cache per turn.
         library_mygenomes.clear_allowed_cache()
         with contextlib.redirect_stdout(sys.stderr):
             try:
-                with scoped_config(cfg_path):
+                with scoped_config(cfg_path, workspace_dir=ws_dir):
                     response = handle_request(decoded)
             except Exception as exc:
                 response = _error_response(500, "internal", f"Preflight failed: {exc}")

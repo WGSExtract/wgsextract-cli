@@ -665,6 +665,9 @@
           {showCoverage}
           microarrayStats={microarrayRowAction}
           manage={libraryManage}
+          {api}
+          onRepairSubmitted={onSubmitted}
+          {refreshLibrary}
           preferred={alignment}
         />
       {:else}

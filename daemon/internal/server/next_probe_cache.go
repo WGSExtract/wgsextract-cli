@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -85,6 +86,7 @@ type nextReferencesResponse struct {
 
 type referenceWatchedPaths struct {
 	ConfigPath   string
+	ConfigLayers []string
 	RefLibDir    string
 	GenomesDir   string
 	AncestryDir  string
@@ -97,7 +99,7 @@ type referenceWatchedPaths struct {
 type referenceCacheKey struct {
 	WorkspaceGen uint64
 	Epoch        uint64
-	Config       pathStatStamp
+	ConfigLayers string
 	RefLib       pathStatStamp
 	Genomes      pathStatStamp
 	Ancestry     pathStatStamp
@@ -136,11 +138,54 @@ func newReferenceProbeCache() *referenceProbeCache {
 	return &referenceProbeCache{}
 }
 
+func normalizeWatchedConfigLayers(layers []string, fallbackSingle string) []string {
+	raw := layers
+	if len(raw) == 0 && strings.TrimSpace(fallbackSingle) != "" {
+		raw = []string{fallbackSingle}
+	}
+	var out []string
+	seen := make(map[string]struct{}, len(raw))
+	for _, item := range raw {
+		cleaned := strings.TrimSpace(item)
+		if cleaned == "" {
+			continue
+		}
+		if _, dup := seen[cleaned]; dup {
+			continue
+		}
+		seen[cleaned] = struct{}{}
+		out = append(out, cleaned)
+	}
+	return out
+}
+
+func configLayersStamp(layers []string) string {
+	var b strings.Builder
+	for _, layer := range layers {
+		st := statPathStamp(layer)
+		fmt.Fprintf(&b, "%s=%t:%d:%d:%d;", layer, st.Exists, st.Size, st.ModTimeNS, st.Mode)
+	}
+	return b.String()
+}
+
+func equalStringSlices(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 func computeReferenceCacheKey(wsGen, epoch uint64, paths referenceWatchedPaths) referenceCacheKey {
+	layers := normalizeWatchedConfigLayers(paths.ConfigLayers, paths.ConfigPath)
 	return referenceCacheKey{
 		WorkspaceGen: wsGen,
 		Epoch:        epoch,
-		Config:       statPathStamp(paths.ConfigPath),
+		ConfigLayers: configLayersStamp(layers),
 		RefLib:       statPathStamp(paths.RefLibDir),
 		Genomes:      statPathStamp(paths.GenomesDir),
 		Ancestry:     statPathStamp(paths.AncestryDir),
@@ -167,6 +212,15 @@ type referenceStatusPathsDoc struct {
 }
 
 func extractReferenceWatchedPaths(configPath string, statusJSON json.RawMessage) referenceWatchedPaths {
+	return extractReferenceWatchedPathsWithLayers([]string{configPath}, statusJSON)
+}
+
+func extractReferenceWatchedPathsWithLayers(configLayers []string, statusJSON json.RawMessage) referenceWatchedPaths {
+	normalizedLayers := normalizeWatchedConfigLayers(configLayers, "")
+	primaryCfg := ""
+	if len(normalizedLayers) > 0 {
+		primaryCfg = normalizedLayers[len(normalizedLayers)-1]
+	}
 	var doc referenceStatusPathsDoc
 	_ = json.Unmarshal(statusJSON, &doc)
 	refLib := strings.TrimSpace(doc.ReferenceLibrary.Path)
@@ -193,7 +247,8 @@ func extractReferenceWatchedPaths(configPath string, statusJSON json.RawMessage)
 		ybrowseDir = filepath.Join(refLib, "ybrowse")
 	}
 	return referenceWatchedPaths{
-		ConfigPath:   strings.TrimSpace(configPath),
+		ConfigPath:   primaryCfg,
+		ConfigLayers: normalizedLayers,
 		RefLibDir:    refLib,
 		GenomesDir:   genomesDir,
 		AncestryDir:  ancestryDir,
@@ -219,14 +274,25 @@ func (c *referenceProbeCache) getOrProbe(
 	force bool,
 	probe func(probeCtx context.Context) (referenceProbeSnapshot, *auth.HTTPError),
 ) (referenceProbeSnapshot, *auth.HTTPError) {
-	cleanedCfg := strings.TrimSpace(configPath)
+	return c.getOrProbeLayers(ctx, ws, []string{configPath}, force, probe)
+}
+
+func (c *referenceProbeCache) getOrProbeLayers(
+	ctx context.Context,
+	ws workspaceSnapshot,
+	configLayers []string,
+	force bool,
+	probe func(probeCtx context.Context) (referenceProbeSnapshot, *auth.HTTPError),
+) (referenceProbeSnapshot, *auth.HTTPError) {
+	cleanedLayers := normalizeWatchedConfigLayers(configLayers, "")
 
 	c.mu.Lock()
 	startEpoch := c.epoch
+	snapLayers := normalizeWatchedConfigLayers(c.snap.Paths.ConfigLayers, c.snap.Paths.ConfigPath)
 	if !force && c.hasSnap &&
 		c.key.WorkspaceGen == ws.generation &&
 		c.key.Epoch == startEpoch &&
-		c.snap.Paths.ConfigPath == cleanedCfg {
+		equalStringSlices(snapLayers, cleanedLayers) {
 		curKey := computeReferenceCacheKey(ws.generation, startEpoch, c.snap.Paths)
 		if curKey == c.key {
 			snap := c.snap

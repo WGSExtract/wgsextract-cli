@@ -151,6 +151,7 @@ export const extraFieldLabels: Readonly<Record<string, string>> = {
   vep_cache_version: "next.data.field.vep-cache-version",
   vep_version: "next.data.field.vep-version",
   verification_job_id: "next.data.field.verification-job-id",
+  verify: "next.data.field.verify",
   verify_md5: "next.data.field.verify-md5",
   verify_resource: "next.data.field.verify-resource",
   x_copies: "next.data.field.x-copies",
