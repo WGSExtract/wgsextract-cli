@@ -156,9 +156,16 @@ func (s *Server) probePythonImportsWgsextract(ctx context.Context, pyPath string
 	probeCtx, cancel := context.WithTimeout(ctx, cliRuntimeProbeTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(probeCtx, pyPath, "-c", "import wgsextract_cli")
-	cmd.Env = jobs.PythonBridgeEnv(os.Environ(), pyPath)
-	runErr := cmd.Run()
+	res, startErr := jobs.RunHardenedPython(probeCtx, jobs.PythonRunOptions{
+		Executable: pyPath,
+		Args:       []string{"-c", "import wgsextract_cli"},
+	})
+	var runErr error
+	if startErr != nil {
+		runErr = startErr
+	} else if res != nil {
+		runErr = res.WaitErr
+	}
 	if runErr == nil {
 		s.cliRuntimeProbeMu.Lock()
 		s.cliRuntimeProbePath = pyPath

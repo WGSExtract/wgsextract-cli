@@ -1,0 +1,264 @@
+package jobs
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestIsSafeKillPIDBounds(t *testing.T) {
+	cases := []struct {
+		pid  int
+		want bool
+	}{
+		{math.MinInt, false},
+		{-42, false},
+		{-1, false},
+		{0, false},
+		{1, false},
+		{2, true},
+		{12345, true},
+		{0x7fffffff, true},
+	}
+	if int64(math.MaxInt) > int64(math.MaxInt32) {
+		cases = append(cases,
+			struct {
+				pid  int
+				want bool
+			}{int(int64(math.MaxInt32) + 1), false},
+			struct {
+				pid  int
+				want bool
+			}{math.MaxInt, false},
+		)
+	}
+	for _, tc := range cases {
+		if got := IsSafeKillPID(tc.pid); got != tc.want {
+			t.Errorf("IsSafeKillPID(%d) = %v, want %v", tc.pid, got, tc.want)
+		}
+	}
+
+	// Verify HardenedPythonProcess.Terminate enforces IsSafeKillPID before invoking terminateTree.
+	var called atomic.Int32
+	invalidPIDs := []int{-1, 0, 1}
+	if int64(math.MaxInt) > int64(math.MaxInt32) {
+		invalidPIDs = append(invalidPIDs, int(int64(math.MaxInt32)+1))
+	}
+	for _, badPID := range invalidPIDs {
+		p := &HardenedPythonProcess{
+			pid:         badPID,
+			grace:       50 * time.Millisecond,
+			termTimeout: 200 * time.Millisecond,
+			terminateTree: func(_ context.Context, _ int, _ time.Duration) error {
+				called.Add(1)
+				return nil
+			},
+		}
+		p.Terminate()
+	}
+	if called.Load() != 0 {
+		t.Fatalf("Terminate invoked terminateTree %d times for invalid PIDs", called.Load())
+	}
+}
+
+func TestRunHardenedPythonScrubsEnvAndPrependsBin(t *testing.T) {
+	realPy, err := exec.LookPath("python3")
+	if err != nil {
+		realPy, err = exec.LookPath("python")
+	}
+	if err != nil {
+		t.Skip("python interpreter not found")
+	}
+	pyExec := realPy
+	wantBinDir := filepath.Dir(realPy)
+	if runtime.GOOS != "windows" {
+		wantBinDir = filepath.Join(t.TempDir(), "custom-venv", "bin")
+		if err := os.MkdirAll(wantBinDir, 0o755); err != nil {
+			t.Fatalf("mkdir custom venv: %v", err)
+		}
+		pyExec = filepath.Join(wantBinDir, "python3")
+		if err := os.Symlink(realPy, pyExec); err != nil {
+			t.Fatalf("symlink python: %v", err)
+		}
+	}
+
+	t.Setenv("GFC_API_TOKEN", "top-secret-token")
+	t.Setenv("gfc_custom_secret", "lower-secret")
+	script := `import json, os, sys
+leaked = sorted(k for k in os.environ if k.upper().startswith("GFC_"))
+sys.stdout.write(json.dumps({"leaked": leaked, "path": os.environ.get("PATH", ""), "keep": os.environ.get("WGSE_KEEP", "")}))
+`
+
+	// 1. Inherited environment (Env == nil).
+	res, err := RunHardenedPython(context.Background(), PythonRunOptions{
+		Executable:     pyExec,
+		Args:           []string{"-c", script},
+		MaxStdoutBytes: 64 << 10,
+		MaxStderrBytes: 16 << 10,
+	})
+	if err != nil || res.WaitErr != nil {
+		t.Fatalf("RunHardenedPython(inherited) failed: err=%v waitErr=%v stderr=%q", err, res.WaitErr, string(res.Stderr))
+	}
+	var obs struct {
+		Leaked []string `json:"leaked"`
+		Path   string   `json:"path"`
+		Keep   string   `json:"keep"`
+	}
+	if err := json.Unmarshal(res.Stdout, &obs); err != nil {
+		t.Fatalf("unmarshal stdout %q: %v", string(res.Stdout), err)
+	}
+	if len(obs.Leaked) != 0 {
+		t.Fatalf("inherited env leaked GFC_* variables: %v", obs.Leaked)
+	}
+	parts := filepath.SplitList(obs.Path)
+	if len(parts) == 0 || filepath.Clean(parts[0]) != filepath.Clean(wantBinDir) {
+		t.Fatalf("expected %q prepended to PATH, got %q", wantBinDir, obs.Path)
+	}
+
+	// 2. Explicit custom Env must still scrub GFC_*.
+	customEnv := append(os.Environ(), "GFC_EXTRA=must-strip", "WGSE_KEEP=ok")
+	res2, err := RunHardenedPython(context.Background(), PythonRunOptions{
+		Executable:     pyExec,
+		Args:           []string{"-c", script},
+		Env:            customEnv,
+		MaxStdoutBytes: 64 << 10,
+		MaxStderrBytes: 16 << 10,
+	})
+	if err != nil || res2.WaitErr != nil {
+		t.Fatalf("RunHardenedPython(custom) failed: err=%v waitErr=%v stderr=%q", err, res2.WaitErr, string(res2.Stderr))
+	}
+	if err := json.Unmarshal(res2.Stdout, &obs); err != nil {
+		t.Fatalf("unmarshal custom stdout %q: %v", string(res2.Stdout), err)
+	}
+	if len(obs.Leaked) != 0 {
+		t.Fatalf("custom env leaked GFC_* variables: %v", obs.Leaked)
+	}
+	if obs.Keep != "ok" {
+		t.Fatalf("expected WGSE_KEEP=ok preserved, got %q", obs.Keep)
+	}
+}
+
+func TestRunHardenedPythonCancelledContextFailsFast(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := RunHardenedPython(ctx, PythonRunOptions{
+		Executable: "nonexistent-python-should-never-run",
+		Args:       []string{"-c", "pass"},
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+}
+
+func TestRunHardenedPythonOversizedStdoutTruncatesAndTerminates(t *testing.T) {
+	realPy, err := exec.LookPath("python3")
+	if err != nil {
+		realPy, err = exec.LookPath("python")
+	}
+	if err != nil {
+		t.Skip("python interpreter not found")
+	}
+
+	callerCtx := context.Background()
+	script := `import sys, time
+sys.stdout.write("A" * 4096)
+sys.stdout.flush()
+time.sleep(30)
+`
+	start := time.Now()
+	res, err := RunHardenedPython(callerCtx, PythonRunOptions{
+		Executable:     realPy,
+		Args:           []string{"-c", script},
+		MaxStdoutBytes: 256,
+		MaxStderrBytes: 1024,
+	})
+	if err != nil {
+		t.Fatalf("RunHardenedPython start error: %v", err)
+	}
+	if !res.StdoutTruncated {
+		t.Fatalf("expected StdoutTruncated=true, got false (len=%d)", len(res.Stdout))
+	}
+	if len(res.Stdout) != 256 {
+		t.Fatalf("expected bounded stdout len 256, got %d", len(res.Stdout))
+	}
+	if callerCtx.Err() != nil {
+		t.Fatalf("caller context unexpectedly cancelled: %v", callerCtx.Err())
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("oversized stdout termination took too long: %v", elapsed)
+	}
+}
+
+func TestRunHardenedPythonDrainsLargeStderrWithoutDeadlock(t *testing.T) {
+	realPy, err := exec.LookPath("python3")
+	if err != nil {
+		realPy, err = exec.LookPath("python")
+	}
+	if err != nil {
+		t.Skip("python interpreter not found")
+	}
+
+	// Write 192 KiB to stderr (larger than Linux's 64 KiB pipe buffer) before writing stdout.
+	script := `import sys
+sys.stderr.write("E" * (192 * 1024))
+sys.stderr.flush()
+sys.stdout.write("ok")
+sys.stdout.flush()
+`
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	res, err := RunHardenedPython(ctx, PythonRunOptions{
+		Executable:     realPy,
+		Args:           []string{"-c", script},
+		MaxStdoutBytes: 1024,
+		MaxStderrBytes: 4096,
+	})
+	if err != nil || res.WaitErr != nil {
+		t.Fatalf("RunHardenedPython failed on large stderr: err=%v waitErr=%v", err, res.WaitErr)
+	}
+	if string(res.Stdout) != "ok" {
+		t.Fatalf("expected stdout 'ok', got %q", string(res.Stdout))
+	}
+	if len(res.Stderr) != 4096 || strings.Trim(string(res.Stderr), "E") != "" {
+		t.Fatalf("expected 4096 'E' bytes retained on stderr, got len=%d", len(res.Stderr))
+	}
+}
+
+func TestPythonPreflightEvaluatorResolvePythonRuntime(t *testing.T) {
+	eval := &PythonPreflightEvaluator{
+		Cwd: "/tmp/work",
+		ResolvePython: func() (string, []string) {
+			return "/opt/pixi/bin/python", []string{"PIXI_ENV=1"}
+		},
+	}
+	exe, env, cwd := eval.ResolvePythonRuntime()
+	if exe != "/opt/pixi/bin/python" {
+		t.Fatalf("got exe %q, want /opt/pixi/bin/python", exe)
+	}
+	if len(env) != 1 || env[0] != "PIXI_ENV=1" {
+		t.Fatalf("got env %v, want [PIXI_ENV=1]", env)
+	}
+	if cwd != "/tmp/work" {
+		t.Fatalf("got cwd %q, want /tmp/work", cwd)
+	}
+	if eval.PythonExecutable() != "/opt/pixi/bin/python" {
+		t.Fatalf("PythonExecutable() = %q, want /opt/pixi/bin/python", eval.PythonExecutable())
+	}
+
+	// Explicit Executable takes precedence over ResolvePython.
+	eval.Executable = "/usr/local/bin/python3"
+	eval.Env = []string{"CUSTOM=1"}
+	exe, env, _ = eval.ResolvePythonRuntime()
+	if exe != "/usr/local/bin/python3" || len(env) != 1 || env[0] != "CUSTOM=1" {
+		t.Fatalf("explicit Executable/Env not honored: exe=%q env=%v", exe, env)
+	}
+}

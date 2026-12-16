@@ -1,0 +1,283 @@
+//go:build !windows
+
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
+)
+
+type spawnedTreeInfo struct {
+	ChildPID      int `json:"child_pid"`
+	ChildPGID     int `json:"child_pgid"`
+	GrandchildPID int `json:"grandchild_pid"`
+}
+
+func waitForSpawnedTreeInfo(t *testing.T, infoPath string, timeout time.Duration) spawnedTreeInfo {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		raw, err := os.ReadFile(infoPath)
+		if err == nil && len(raw) > 0 {
+			var info spawnedTreeInfo
+			if json.Unmarshal(raw, &info) == nil && info.ChildPID > 1 && info.GrandchildPID > 1 {
+				t.Cleanup(func() {
+					// Safety net so RED-phase failures never leave sleeper grandchildren behind.
+					_ = runner.SafeKillPID(info.GrandchildPID, syscall.SIGKILL)
+					_ = runner.SafeKillPID(info.ChildPID, syscall.SIGKILL)
+				})
+				return info
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for spawned tree info at %s", infoPath)
+	return spawnedTreeInfo{}
+}
+
+func isPIDAliveUnix(pid int) bool {
+	err := runner.SafeKillPID(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+func waitForPIDGoneUnix(pid int, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if !isPIDAliveUnix(pid) {
+			return true
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	return !isPIDAliveUnix(pid)
+}
+
+func TestComparisonSlotRunCancelAndTimeoutTerminateGrandchildHoldingStdout(t *testing.T) {
+	pyExec, _ := isolatedPythonExecutable(t)
+	suggestScript := `import json, os, subprocess, sys, time
+_ = sys.stdin.read()
+# Spawn a grandchild that inherits stdout (holding the pipe open for 30s).
+gc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+info = {
+    "child_pid": os.getpid(),
+    "child_pgid": os.getpgrp(),
+    "grandchild_pid": gc.pid,
+}
+tmp = os.environ["WGSE_TEST_TREE_INFO"] + ".tmp"
+with open(tmp, "w", encoding="utf-8") as fh:
+    json.dump(info, fh)
+os.replace(tmp, os.environ["WGSE_TEST_TREE_INFO"])
+time.sleep(30)
+`
+	modRoot := setupMockScanModules(t, suggestScript, "")
+	t.Setenv("PYTHONPATH", modRoot)
+
+	for _, mode := range []string{"cancel", "timeout"} {
+		t.Run(mode, func(t *testing.T) {
+			infoPath := filepath.Join(t.TempDir(), "tree-info.json")
+			t.Setenv("WGSE_TEST_TREE_INFO", infoPath)
+
+			cs := newComparisonSlot()
+			if mode == "timeout" {
+				cs.timeLimit = 400 * time.Millisecond
+			}
+			const compID = "22222222-2222-4222-8222-222222222222"
+
+			type runRes struct {
+				report map[string]any
+				herr   *auth.HTTPError
+			}
+			doneCh := make(chan runRes, 1)
+			go func() {
+				rep, herr := cs.Run(context.Background(), pyExec, []byte(`{"root":"r","path":"a.vcf"}`), compID)
+				doneCh <- runRes{report: rep, herr: herr}
+			}()
+
+			info := waitForSpawnedTreeInfo(t, infoPath, 5*time.Second)
+			if info.ChildPGID != info.ChildPID {
+				t.Errorf("expected child isolated in its own process group (pgid==pid), got pid=%d pgid=%d", info.ChildPID, info.ChildPGID)
+			}
+
+			if mode == "cancel" {
+				cs.Cancel(compID)
+			}
+
+			select {
+			case res := <-doneCh:
+				if res.herr != nil {
+					t.Fatalf("unexpected HTTPError on %s: %+v", mode, res.herr)
+				}
+				wantReason := "cancelled"
+				if mode == "timeout" {
+					wantReason = "time_limit"
+				}
+				if res.report["reason"] != wantReason {
+					t.Fatalf("got reason=%v, want %q (report=%+v)", res.report["reason"], wantReason, res.report)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatalf("comparisonSlot.Run hung after %s (grandchild %d still holding stdout open)", mode, info.GrandchildPID)
+			}
+
+			if !waitForPIDGoneUnix(info.ChildPID, 2*time.Second) {
+				t.Fatalf("child pid %d still alive after %s", info.ChildPID, mode)
+			}
+			if !waitForPIDGoneUnix(info.GrandchildPID, 2*time.Second) {
+				t.Fatalf("grandchild pid %d still alive after %s", info.GrandchildPID, mode)
+			}
+		})
+	}
+}
+
+func TestDeepScanSubprocessCancelAndTimeoutTerminateGrandchildHoldingStdout(t *testing.T) {
+	pyExec, _ := isolatedPythonExecutable(t)
+	planHelperScript := `import json, os, subprocess, sys, time
+_ = sys.stdin.readline()
+# Spawn a grandchild that inherits stdout (holding the pipe open for 30s).
+gc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+info = {
+    "child_pid": os.getpid(),
+    "child_pgid": os.getpgrp(),
+    "grandchild_pid": gc.pid,
+}
+tmp = os.environ["WGSE_TEST_TREE_INFO"] + ".tmp"
+with open(tmp, "w", encoding="utf-8") as fh:
+    json.dump(info, fh)
+os.replace(tmp, os.environ["WGSE_TEST_TREE_INFO"])
+sys.stdout.write(json.dumps({"event": "progress", "progress": {"folders": 1, "entries": 0, "files": 0}}) + "\n")
+sys.stdout.flush()
+time.sleep(30)
+`
+	modRoot := setupMockScanModules(t, "", planHelperScript)
+	t.Setenv("PYTHONPATH", modRoot)
+
+	for _, mode := range []string{"cancel", "timeout"} {
+		t.Run(mode, func(t *testing.T) {
+			infoPath := filepath.Join(t.TempDir(), "tree-info.json")
+			t.Setenv("WGSE_TEST_TREE_INFO", infoPath)
+
+			var (
+				ctx    context.Context
+				cancel context.CancelFunc
+			)
+			if mode == "timeout" {
+				ctx, cancel = context.WithTimeout(context.Background(), 400*time.Millisecond)
+			} else {
+				ctx, cancel = context.WithCancel(context.Background())
+			}
+			defer cancel()
+
+			type scanRes struct {
+				cancelled bool
+				err       map[string]string
+			}
+			doneCh := make(chan scanRes, 1)
+			go func() {
+				_, _, cancelled, errPayload := runDeepScanSubprocess(
+					ctx, pyExec, jobs.LibraryScanRequest{Path: "hang"}, make(chan struct{}), nil,
+				)
+				doneCh <- scanRes{cancelled: cancelled, err: errPayload}
+			}()
+
+			info := waitForSpawnedTreeInfo(t, infoPath, 5*time.Second)
+			if info.ChildPGID != info.ChildPID {
+				t.Errorf("expected deep scan child isolated in its own process group (pgid==pid), got pid=%d pgid=%d", info.ChildPID, info.ChildPGID)
+			}
+
+			if mode == "cancel" {
+				cancel()
+			}
+
+			select {
+			case <-doneCh:
+			case <-time.After(5 * time.Second):
+				t.Fatalf("runDeepScanSubprocess hung after %s (grandchild %d still holding stdout open)", mode, info.GrandchildPID)
+			}
+
+			if !waitForPIDGoneUnix(info.ChildPID, 2*time.Second) {
+				t.Fatalf("deep scan child pid %d still alive after %s", info.ChildPID, mode)
+			}
+			if !waitForPIDGoneUnix(info.GrandchildPID, 2*time.Second) {
+				t.Fatalf("deep scan grandchild pid %d still alive after %s", info.GrandchildPID, mode)
+			}
+		})
+	}
+}
+
+func TestProbePythonImportsTerminatesGrandchildOnTimeout(t *testing.T) {
+	realPy, _ := isolatedPythonExecutable(t)
+	infoPath := filepath.Join(t.TempDir(), "probe-tree-info.json")
+	t.Setenv("WGSE_TEST_TREE_INFO", infoPath)
+
+	// Fake python executable that ignores "-c import wgsextract_cli", spawns a
+	// grandchild holding stdout open, records PIDs/PGID, and sleeps.
+	// Use a /bin/sh wrapper invoking realPy so long temp paths never hit Linux's
+	// 127-byte shebang limit.
+	tmpDir := t.TempDir()
+	pyScriptPath := filepath.Join(tmpDir, "probe_hang.py")
+	pyScript := `import json, os, subprocess, sys, time
+gc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+info = {
+    "child_pid": os.getpid(),
+    "child_pgid": os.getpgrp(),
+    "grandchild_pid": gc.pid,
+}
+tmp = os.environ["WGSE_TEST_TREE_INFO"] + ".tmp"
+with open(tmp, "w", encoding="utf-8") as fh:
+    json.dump(info, fh)
+os.replace(tmp, os.environ["WGSE_TEST_TREE_INFO"])
+time.sleep(30)
+`
+	if err := os.WriteFile(pyScriptPath, []byte(pyScript), 0o644); err != nil {
+		t.Fatalf("write probe_hang.py: %v", err)
+	}
+	fakePy := filepath.Join(tmpDir, "python")
+	wrapper := fmt.Sprintf("#!/bin/sh\nexec %q %q\n", realPy, pyScriptPath)
+	if err := os.WriteFile(fakePy, []byte(wrapper), 0o755); err != nil {
+		t.Fatalf("write fakePy: %v", err)
+	}
+
+	srv := newBundleAssetTestServer(t, Config{
+		BundleRoot:       t.TempDir(),
+		PythonExecutable: fakePy,
+		ListenPort:       48202,
+	})
+
+	probeCtx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+
+	doneCh := make(chan bool, 1)
+	go func() {
+		doneCh <- srv.probePythonImportsWgsextract(probeCtx, fakePy)
+	}()
+
+	info := waitForSpawnedTreeInfo(t, infoPath, 5*time.Second)
+	if info.ChildPGID != info.ChildPID {
+		t.Errorf("expected probe child isolated in its own process group (pgid==pid), got pid=%d pgid=%d", info.ChildPID, info.ChildPGID)
+	}
+
+	select {
+	case ok := <-doneCh:
+		if ok {
+			t.Fatalf("expected timed-out import probe to return false")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("probePythonImportsWgsextract hung after timeout (grandchild %d still alive)", info.GrandchildPID)
+	}
+
+	if !waitForPIDGoneUnix(info.ChildPID, 2*time.Second) {
+		t.Fatalf("probe child pid %d still alive after timeout", info.ChildPID)
+	}
+	if !waitForPIDGoneUnix(info.GrandchildPID, 2*time.Second) {
+		t.Fatalf("probe grandchild pid %d still alive after timeout", info.GrandchildPID)
+	}
+}
