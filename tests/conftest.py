@@ -240,6 +240,8 @@ def pytest_collection_modifyitems(
     config.hook.pytest_deselected(items=deselected)
 
 
+_snapshot_state = snapshot_state
+_state_changes = state_changes
 _CHECKOUT_STATE = repo_root() / "state"
 _CHECKOUT_STATE_SNAPSHOT = pytest.StashKey[StateSnapshot]()
 _REAL_CONFIG_TARGETS: tuple[Path, ...] = tuple(

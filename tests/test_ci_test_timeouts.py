@@ -83,11 +83,11 @@ def test_2762_gui_next_package_scripts_bound_node_test_timeout() -> None:
     for name, cmd in sorted(node_test_scripts.items()):
         timeout_ms = _extract_node_test_timeout_ms(cmd)
         assert timeout_ms is not None, (
-            f"gui/next/package.json script {name!r} runs `node --test` without "
+            f"New UI package.json script {name!r} runs `node --test` without "
             f"--test-timeout: {cmd!r}"
         )
         assert 0 < timeout_ms <= MAX_NODE_TEST_TIMEOUT_MS, (
-            f"gui/next/package.json script {name!r} timeout {timeout_ms}ms must be "
+            f"New UI package.json script {name!r} timeout {timeout_ms}ms must be "
             f"within (0, {MAX_NODE_TEST_TIMEOUT_MS}]"
         )
 
