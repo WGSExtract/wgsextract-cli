@@ -284,6 +284,14 @@
   padding-block-end: 0;
 }
 
+dialog:not(.navigation-drawer) {
+  inset-block-end: var(--dev-build-bar-height, 0px);
+  max-block-size: calc(100dvh - var(--dev-build-bar-height, 0px) - 32px);
+}
+dialog::backdrop {
+  inset-block-end: var(--dev-build-bar-height, 0px);
+}
+
 @media (max-width: 800px), (pointer: coarse) {
   :root[data-theme] {
     --v2-h: var(--touch-target);
@@ -312,7 +320,9 @@
   }
   dialog:not(.navigation-drawer) {
     max-inline-size: calc(100% - var(--sp-6) - env(safe-area-inset-left) - env(safe-area-inset-right));
-    max-block-size: calc(100% - var(--sp-6) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    max-block-size: calc(
+      100dvh - var(--dev-build-bar-height, 0px) - var(--sp-6) - env(safe-area-inset-top) - env(safe-area-inset-bottom)
+    );
     overscroll-behavior: contain;
   }
   .sticky-actions {

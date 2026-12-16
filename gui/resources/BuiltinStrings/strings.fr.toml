@@ -3869,7 +3869,8 @@
 "next.library.summary.search" = "Filtrer personnes ou fichiers"  # i18n-source-hash:42098b98
 "next.library.summary.view" = "Vue de la bibliothèque"  # i18n-source-hash:58c2a275
 "next.libraryMeta.batchUnlistConfirm" = "Masquer les fichiers"  # i18n-source-hash:bf4f0962
-"next.libraryMeta.batchUnlistHelp" = "Les fichiers sélectionnés seront masqués pour cette personne et dans la bibliothèque. Rien n’est supprimé du disque ; vous pourrez les restaurer plus tard depuis Fichiers masqués."  # i18n-source-hash:3c5b89d4
+"next.libraryMeta.batchUnlistDeleteInstructions" = "Pour supprimer ces fichiers vous-même et libérer de l’espace disque, supprimez-les manuellement dans votre gestionnaire de fichiers (Finder, Explorateur de fichiers ou votre gestionnaire de fichiers système)."  # i18n-source-hash:bf199299
+"next.libraryMeta.batchUnlistHelp" = "Par mesure de sécurité, afin que des fichiers génomiques et de séquençage irremplaçables ne soient jamais supprimés du disque par erreur, WGS Extract masque uniquement les fichiers sélectionnés pour cette personne et dans votre bibliothèque, et laisse les fichiers intacts sur le disque. Vous pourrez les restaurer plus tard depuis Fichiers masqués."  # i18n-source-hash:b6cb3b51
 "next.libraryMeta.batchUnlistTitle.one" = "Masquer %{count} fichier de la bibliothèque ?"  # i18n-source-hash:65e8c456
 "next.libraryMeta.batchUnlistTitle.other" = "Masquer %{count} fichiers de la bibliothèque ?"  # i18n-source-hash:44e3c7a2
 "next.libraryMeta.batchUnlisted.one" = "%{count} fichier masqué."  # i18n-source-hash:9eb7126f
@@ -4949,8 +4950,9 @@
 "next.shell.unassignedHelp" = "C'est à qui ces lectures ?"  # i18n-source-hash:510c159e
 "next.shell.undo" = "Annuler"  # i18n-source-hash:39fc7212
 "next.shell.unlistFile" = "Désélectionner le fichier"  # i18n-source-hash:97e1bbf2
+"next.shell.unlistFileDeleteInstructions" = "Pour supprimer ce fichier vous-même et libérer de l’espace disque, supprimez-le manuellement dans votre gestionnaire de fichiers (Finder, Explorateur de fichiers ou votre gestionnaire de fichiers système)."  # i18n-source-hash:c23ca83e
 "next.shell.unlistFileFlow" = "Dévoile..."  # i18n-source-hash:c1fa2776
-"next.shell.unlistFileHelp" = "Le fichier restera où il est. Vous pouvez le montrer à nouveau dans la bibliothèque à partir de fichiers non répertoriés."  # i18n-source-hash:81383f42
+"next.shell.unlistFileHelp" = "Par mesure de sécurité, afin que des fichiers génomiques et de séquençage irremplaçables ne soient jamais supprimés du disque par erreur, WGS Extract masque uniquement ce fichier dans votre bibliothèque et laisse le fichier intact sur le disque. Vous pourrez le réafficher depuis Fichiers masqués."  # i18n-source-hash:44206416
 "next.shell.unlistFileTitle" = "Dévoiler ce fichier ?"  # i18n-source-hash:02e45010
 "next.shell.unlistNamed.with" = "Désélectionner %{name} (%{location})"  # i18n-source-hash:2f12432b
 "next.shell.unlistNamed.without" = "Désélectionner %{name}"  # i18n-source-hash:8c730790

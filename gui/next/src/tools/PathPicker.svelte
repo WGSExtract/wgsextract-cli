@@ -349,7 +349,7 @@
   }
   dialog {
     width: min(490px, calc(100vw - 28px));
-    max-height: 85dvh;
+    max-block-size: min(85dvh, calc(100dvh - var(--dev-build-bar-height, 0px) - 32px));
     padding: 18px;
     color: var(--c-text);
     background: var(--c-surface);

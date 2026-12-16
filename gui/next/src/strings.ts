@@ -672,6 +672,9 @@ export const text = {
   get unlistFileHelp() {
     return message("next.shell.unlistFileHelp");
   },
+  get unlistFileDeleteInstructions() {
+    return message("next.shell.unlistFileDeleteInstructions");
+  },
   get fileUnlisted() {
     return message("next.shell.fileUnlisted");
   },

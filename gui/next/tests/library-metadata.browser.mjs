@@ -404,6 +404,18 @@ test(
     await page.getByRole("button", { name: "Unlist 2 files…" }).click();
     const batchDialog = page.getByRole("dialog");
     await batchDialog.getByRole("heading", { name: "Unlist 2 files from the library?" }).waitFor();
+    await batchDialog
+      .getByText(
+        "As a safety precaution so irreplaceable genome and sequencing files are never deleted from disk by mistake, WGS Extract only hides the selected files from this person and your Library and leaves the files on disk untouched. You can restore them later from Unlisted files.",
+        { exact: true }
+      )
+      .waitFor();
+    await batchDialog
+      .getByText(
+        "To delete these files yourself and free disk space, remove them manually in your file manager (Finder, File Explorer, or your system file manager).",
+        { exact: true }
+      )
+      .waitFor();
     await batchDialog.getByRole("button", { name: "Cancel" }).click();
     await page.getByRole("button", { name: "Unlist 2 files…" }).click();
     await batchDialog.getByRole("button", { name: "Unlist files" }).click();

@@ -3576,8 +3576,30 @@ test("Unlisting can be cancelled, undone, or reversed from Unlisted files (#1994
     await page.getByRole("button", { name: "Unlist fixture.cram (sample)", exact: true }).click();
   };
   const dialog = page.getByRole("dialog");
+  let revealed = false;
+  await page.route(`**/api/next/files/library/${fileId}/reveal`, (route) => {
+    revealed = route.request().method() === "POST";
+    return route.fulfill({ status: 200, json: { ok: true } });
+  });
   await openUnlist();
   await dialog.getByText(fixtureLocation, { exact: true }).waitFor();
+  await dialog
+    .getByText(
+      "As a safety precaution so irreplaceable genome and sequencing files are never deleted from disk by mistake, WGS Extract only hides this file from your Library and leaves the file on disk untouched. You can show it in the library again from Unlisted files.",
+      { exact: true }
+    )
+    .waitFor();
+  await dialog
+    .getByText(
+      "To delete this file yourself and free disk space, remove it manually in your file manager (Finder, File Explorer, or your system file manager).",
+      { exact: true }
+    )
+    .waitFor();
+  const showInFolder = dialog.getByRole("button", { name: "Show in folder", exact: true });
+  await showInFolder.waitFor();
+  await showInFolder.click();
+  await page.waitForFunction(() => true);
+  assert.equal(revealed, true, "Expected Show in folder inside Unlist dialog to POST reveal route");
   await assertMainFits(page);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await row.waitFor();

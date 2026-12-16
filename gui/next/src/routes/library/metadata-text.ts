@@ -145,6 +145,9 @@ export const metaText = {
   get batchUnlistHelp() {
     return message("next.libraryMeta.batchUnlistHelp");
   },
+  get batchUnlistDeleteInstructions() {
+    return message("next.libraryMeta.batchUnlistDeleteInstructions");
+  },
   get batchUnlistConfirm() {
     return message("next.libraryMeta.batchUnlistConfirm");
   },

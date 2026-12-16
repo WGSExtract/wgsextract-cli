@@ -87,11 +87,18 @@
   .job-mini {
     display: grid;
     gap: 3px;
-    min-inline-size: 0;
-    min-width: 168px;
+    flex: 1 1 11rem;
+    inline-size: 100%;
+    min-inline-size: min(100%, 168px);
+    max-inline-size: 100%;
     text-decoration: none;
     font-size: 12px;
     font-weight: 400;
+  }
+  .job-mini progress {
+    inline-size: 100%;
+    max-inline-size: none;
+    block-size: 6px;
   }
   .job-mini:hover strong {
     text-decoration: underline;

@@ -313,7 +313,7 @@
 <style>
   .library-source-dialog {
     width: min(620px, calc(100% - var(--sp-6)));
-    max-height: min(760px, calc(100% - var(--sp-6)));
+    max-block-size: min(760px, calc(100dvh - var(--dev-build-bar-height, 0px) - 32px));
     padding: 0;
     border: 1px solid var(--c-border);
     border-radius: var(--r-lg);
@@ -330,6 +330,7 @@
     background: var(--c-overlay);
   }
   .source-picker-header {
+    flex: none;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -344,6 +345,7 @@
     overflow-wrap: anywhere;
   }
   .source-picker-controls {
+    flex: none;
     display: grid;
     gap: var(--sp-2);
     padding: var(--sp-3) var(--sp-5);
@@ -393,16 +395,17 @@
     accent-color: var(--v2-act);
   }
   .source-picker-body {
-    flex: 1;
+    flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: var(--sp-3) var(--sp-5);
-    display: grid;
-    align-content: start;
+    display: flex;
+    flex-direction: column;
     gap: var(--sp-3);
   }
   .source-picker-empty {
+    flex: none;
     display: grid;
     justify-items: start;
     gap: var(--sp-3);
@@ -413,6 +416,7 @@
     margin: 0;
   }
   .source-picker-group {
+    flex: none;
     border: 1px solid var(--c-border);
     border-radius: var(--v2-r-lg);
     background: var(--c-surface);
@@ -528,6 +532,7 @@
     color: var(--v2-act);
   }
   .source-picker-footer {
+    flex: none;
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;

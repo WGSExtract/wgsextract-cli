@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -6,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { inflateSync } from "node:zlib";
 import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
@@ -170,6 +172,99 @@ test(
       `Expected .app bottom (${appBox.y + appBox.height}) not to overlap dev bar top (${barBox.y})`
     );
     await assertMainFits(page);
+
+    // 1. Over a full-viewport max-z-index overlay, the Top Layer popover dev bar stays on top and clickable.
+    await page.evaluate(() => {
+      const overlay = document.createElement("div");
+      overlay.dataset.testid = "full-screen-overlay";
+      overlay.style.cssText = "position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,0.6);";
+      document.body.append(overlay);
+      const barEl = document.querySelector('[data-testid="dev-build-bar"]');
+      globalThis.__devBarClicked = false;
+      barEl?.addEventListener(
+        "click",
+        () => {
+          globalThis.__devBarClicked = true;
+        },
+        { once: true }
+      );
+    });
+    const overlayHitInBar = await page.evaluate(() => {
+      const barEl = document.querySelector('[data-testid="dev-build-bar"]');
+      if (!barEl) return false;
+      const r = barEl.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return Boolean(hit && barEl.contains(hit));
+    });
+    assert.equal(overlayHitInBar, true, "Expected Top Layer dev bar to sit above max z-index overlays");
+    await bar.click();
+    assert.equal(
+      await page.evaluate(() => globalThis.__devBarClicked),
+      true,
+      "Expected Top Layer dev bar to receive real clicks over max z-index overlays"
+    );
+    await page.evaluate(() => document.querySelector('[data-testid="full-screen-overlay"]')?.remove());
+
+    // 2. When a tall modal <dialog> opens via showModal(), the yellow dev bar re-promotes in the Top Layer
+    // above both the dialog and its ::backdrop, stays full unoccluded yellow, and the dialog clears the bar.
+    await page.evaluate(() => {
+      const dlg = document.createElement("dialog");
+      dlg.className = "library-dialog";
+      dlg.dataset.testid = "tall-test-modal";
+      dlg.innerHTML = `<div style="height: 2000px; padding: 16px;">Tall modal content</div>`;
+      document.body.append(dlg);
+      dlg.showModal();
+    });
+    const tallModal = page.getByTestId("tall-test-modal");
+    await tallModal.waitFor();
+    const modalLayerCheck = await page.evaluate(() => {
+      const barEl = document.querySelector('[data-testid="dev-build-bar"]');
+      const dlgEl = document.querySelector('[data-testid="tall-test-modal"]');
+      if (!barEl || !dlgEl) return null;
+      const barRect = barEl.getBoundingClientRect();
+      const dlgRect = dlgEl.getBoundingClientRect();
+      return {
+        popoverOpen: barEl.matches(":popover-open"),
+        barRect: {
+          left: barRect.left,
+          top: barRect.top,
+          bottom: barRect.bottom,
+          width: barRect.width,
+          height: barRect.height,
+        },
+        dlgRect: { top: dlgRect.top, bottom: dlgRect.bottom, height: dlgRect.height },
+      };
+    });
+    assert.ok(modalLayerCheck, "Expected dev bar and tall test modal rects");
+    assert.equal(modalLayerCheck.popoverOpen, true, "Expected dev build bar to stay :popover-open above modal");
+    assert.ok(
+      modalLayerCheck.dlgRect.bottom <= modalLayerCheck.barRect.top + 0.5,
+      `Expected modal dialog bottom (${modalLayerCheck.dlgRect.bottom}) to clear dev bar top (${modalLayerCheck.barRect.top})`
+    );
+    // Sample a single pixel on the bar's center gap (between left/right text) to prove it paints full
+    // unoccluded #facc15 yellow on top of the open modal dialog's ::backdrop.
+    const sampleX = Math.floor(modalLayerCheck.barRect.left + modalLayerCheck.barRect.width / 2);
+    const sampleY = Math.floor(modalLayerCheck.barRect.top + modalLayerCheck.barRect.height / 2);
+    const pixelPng = await page.screenshot({ clip: { x: sampleX, y: sampleY, width: 1, height: 1 } });
+    let off = 8;
+    const idats = [];
+    while (off < pixelPng.length) {
+      const len = pixelPng.readUInt32BE(off);
+      const type = pixelPng.subarray(off + 4, off + 8).toString("ascii");
+      if (type === "IDAT") idats.push(pixelPng.subarray(off + 8, off + 8 + len));
+      off += 12 + len;
+    }
+    const rawPixel = inflateSync(Buffer.concat(idats));
+    assert.deepEqual(
+      [rawPixel[1], rawPixel[2], rawPixel[3]],
+      [250, 204, 21],
+      "Expected dev build bar to paint full undimmed #facc15 yellow above open modal dialog backdrop"
+    );
+    await page.evaluate(() => {
+      const dlg = document.querySelector('[data-testid="tall-test-modal"]');
+      if (dlg instanceof globalThis.HTMLDialogElement && dlg.open) dlg.close();
+      dlg?.remove();
+    });
     await page.close();
 
     // Serving the same prebuilt bundle from a fresh server instance keeps the original build-time timestamp.
