@@ -682,17 +682,38 @@ def _format_ref_allele(allele: str, limit: int = 20) -> str:
     return f"{allele[:limit]}... ({len(allele)} bp)"
 
 
+def _first_base_diff(observed: str, expected: str) -> int | None:
+    for offset, (obs, exp) in enumerate(zip(observed, expected, strict=False)):
+        if obs != exp:
+            return offset
+    return None
+
+
 def _describe_ref_expected(
-    mismatch: RefMismatch, ref_name: str, seq_len: int = 16569
+    mismatch: RefMismatch, ref_name: str, seq_len: int = 16569, limit: int = 20
 ) -> str:
+    if mismatch.pos < 1:
+        return f"before position 1 of {ref_name}"
     if not mismatch.expected:
-        return f"beyond the {seq_len} bp {ref_name}"
+        return f"past {seq_len} bp in {ref_name}"
+    diff = _first_base_diff(mismatch.observed, mismatch.expected)
     if len(mismatch.expected) < len(mismatch.observed):
+        if diff is not None and diff >= limit:
+            return (
+                f"first differs from {ref_name} at position {mismatch.pos + diff} "
+                f"(REF {mismatch.observed[diff]} vs {ref_name} {mismatch.expected[diff]}) "
+                f"and ends at {seq_len} bp"
+            )
         return (
             f"{ref_name} ends at {seq_len} bp with "
-            f"{_format_ref_allele(mismatch.expected)}"
+            f"{_format_ref_allele(mismatch.expected, limit)}"
         )
-    return f"{ref_name} has {_format_ref_allele(mismatch.expected)}"
+    if len(mismatch.observed) > limit and diff is not None and diff >= limit:
+        return (
+            f"first differs from {ref_name} at position {mismatch.pos + diff} "
+            f"(REF {mismatch.observed[diff]} vs {ref_name} {mismatch.expected[diff]})"
+        )
+    return f"{ref_name} has {_format_ref_allele(mismatch.expected, limit)}"
 
 
 def _ref_mismatch_message(
@@ -706,10 +727,14 @@ def _ref_mismatch_message(
         and rcrs_mismatch.observed == chm13_mismatch.observed
     ):
         observed = _format_ref_allele(rcrs_mismatch.observed)
-        if not rcrs_mismatch.expected and not chm13_mismatch.expected:
+        if rcrs_mismatch.pos < 1:
+            detail = (
+                f"position {rcrs_mismatch.pos} has REF {observed} (before position 1)"
+            )
+        elif not rcrs_mismatch.expected and not chm13_mismatch.expected:
             detail = (
                 f"position {rcrs_mismatch.pos} has REF {observed} "
-                f"(beyond the {seq_len} bp length of both references)"
+                f"(past {seq_len} bp in both references)"
             )
         else:
             rcrs_desc = _describe_ref_expected(rcrs_mismatch, "rCRS", seq_len)

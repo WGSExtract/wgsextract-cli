@@ -215,9 +215,15 @@ def ref_mismatches(
     rcrs_mismatch: RefMismatch | None = None
     chm13_mismatch: RefMismatch | None = None
     for pos, ref in records:
-        if pos < 1 or not ref:
+        if not ref:
             continue
         upper = ref.upper()
+        if pos < 1:
+            if rcrs_mismatch is None:
+                rcrs_mismatch = RefMismatch(pos, upper, "")
+            if chm13_mismatch is None:
+                chm13_mismatch = RefMismatch(pos, upper, "")
+            break
         i = pos - 1
         end = i + len(upper)
         if rcrs_mismatch is None:

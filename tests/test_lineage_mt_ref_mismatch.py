@@ -21,7 +21,9 @@ from wgsextract_cli.core.ref_library.mitochondrial import (
 )
 from wgsextract_cli.core.utils import WGSExtractError
 
-pytestmark = [needs_htslib, pytest.mark.usefixtures("mini_tree", "reuse_tool_versions")]
+_USE_LINEAGE_FIXTURES = pytest.mark.usefixtures("mini_tree", "reuse_tool_versions")
+_RCRS_PREFIX_20 = pinned_sequences()[0][:20]
+_RCRS_BASE_21 = pinned_sequences()[0][20]
 
 
 def _plain_vcf(path: Path, body: str, meta: str = "") -> str:
@@ -35,6 +37,8 @@ def _plain_vcf(path: Path, body: str, meta: str = "") -> str:
     return str(path)
 
 
+@needs_htslib
+@_USE_LINEAGE_FIXTURES
 @pytest.mark.parametrize(
     ("case", "md5", "records", "expected_tokens"),
     [
@@ -85,6 +89,17 @@ def _plain_vcf(path: Path, body: str, meta: str = "") -> str:
             "",
             [(10, "T" * 25, "T", "1")],
             ("10", f"REF {'T' * 20}... (25 bp)", "rCRS has ", f"{CHM13_CHRM} has "),
+        ),
+        (
+            "long-ref-allele-shared-prefix-diff-at-21",
+            "",
+            [(1, _RCRS_PREFIX_20 + "R", "G", "1")],
+            (
+                "position 1 has REF",
+                "position 21",
+                f"REF R vs rCRS {_RCRS_BASE_21}",
+                f"{CHM13_CHRM} has ",
+            ),
         ),
         (
             "deletion-extending-past-end",
@@ -156,6 +171,8 @@ def test_2757_lineage_mt_refuses_vcf_matching_neither_rcrs_nor_chm13(
     assert not (tmp_path / "calls.jsonl").exists()
 
 
+@needs_htslib
+@_USE_LINEAGE_FIXTURES
 def test_2757_lineage_mt_refuses_out_of_bounds_position_without_contig_length(
     tmp_path: Path,
 ) -> None:
@@ -178,10 +195,12 @@ def test_2757_lineage_mt_refuses_out_of_bounds_position_without_contig_length(
             haplogroup_tests._haplogrep(tmp_path, in_process=False),
         )
     message = str(exc_info.value)
-    assert "16570" in message and "REF A" in message and "16569" in message
+    assert "16570" in message and "REF A" in message and "past 16569" in message
     assert not (tmp_path / "calls.jsonl").exists()
 
 
+@needs_htslib
+@_USE_LINEAGE_FIXTURES
 def test_2757_lineage_mt_accepts_rcrs_matching_vcf_including_lowercase_deletions_and_3107n(
     tmp_path: Path,
 ) -> None:
@@ -216,6 +235,8 @@ def test_2757_lineage_mt_accepts_rcrs_matching_vcf_including_lowercase_deletions
     ]
 
 
+@needs_htslib
+@_USE_LINEAGE_FIXTURES
 def test_2757_lineage_mt_accepts_chm13_all_sites_vcf_by_ref_alleles(
     tmp_path: Path,
 ) -> None:
@@ -243,6 +264,8 @@ def test_2757_lineage_mt_accepts_chm13_all_sites_vcf_by_ref_alleles(
     ]
 
 
+@needs_htslib
+@_USE_LINEAGE_FIXTURES
 @pytest.mark.parametrize("md5", ["", RCRS_MD5])
 def test_2757_lineage_mt_accepts_shared_ref_sites_vcf(tmp_path: Path, md5: str) -> None:
     """Positive test: VCFs with variants only where rCRS and CHM13 share REF
@@ -269,6 +292,7 @@ def test_2757_lineage_mt_accepts_shared_ref_sites_vcf(tmp_path: Path, md5: str) 
     assert warned is (md5 != RCRS_MD5)
 
 
+@needs_htslib
 @pytest.mark.parametrize("md5", ["", RCRS_MD5])
 def test_2757_mito_check_allows_empty_mtdna_vcf(tmp_path: Path, md5: str) -> None:
     """Edge case: an empty mtDNA VCF (no records) must not trigger a REF
@@ -318,6 +342,23 @@ def test_2757_ref_mismatches_handles_edge_cases() -> None:
         RefMismatch(16570, "A", ""),
         RefMismatch(16570, "A", ""),
     )
+    assert ref_agreement([(16570, "A")]) == (False, False)
+
+    # Position before 1 (0 and negative) returns out-of-range mismatches, never skipped
+    assert ref_mismatches([(0, "A")]) == (
+        RefMismatch(0, "A", ""),
+        RefMismatch(0, "A", ""),
+    )
+    assert ref_agreement([(0, "A")]) == (False, False)
+    assert ref_mismatches([(-5, "g")]) == (
+        RefMismatch(-5, "G", ""),
+        RefMismatch(-5, "G", ""),
+    )
+    # Position 0 after an earlier CHM13-only mismatch still flags rCRS at position 0
+    assert ref_mismatches([(2706, "A"), (0, "T")]) == (
+        RefMismatch(0, "T", ""),
+        RefMismatch(2706, "A", "G"),
+    )
 
     # Split mismatch: pos 2706 agrees with rCRS only, pos 7028 agrees with CHM13 only
     assert ref_mismatches([(2706, "A"), (7028, "T")]) == (
@@ -332,3 +373,46 @@ def test_2757_ref_mismatches_handles_edge_cases() -> None:
         None,
         RefMismatch(290, del_rcrs, chm13[289:294]),
     )
+
+
+def test_2757_ref_mismatch_message_formats_bounds_and_long_shared_prefix() -> None:
+    """Pure-Python diagnostic tests (no HTS tools required): distinguish
+    before-1 vs past-16569 bounds and report the first differing base when a
+    long REF allele shares a 20+ base prefix."""
+    from wgsextract_cli.commands.lineage import _ref_mismatch_message
+    from wgsextract_cli.core.ref_library.mitochondrial import (
+        RefMismatch,
+        ref_mismatches,
+    )
+
+    rcrs, chm13 = pinned_sequences()
+
+    before_rcrs, before_chm13 = ref_mismatches([(0, "A")])
+    assert before_rcrs is not None and before_chm13 is not None
+    before_msg = _ref_mismatch_message("chrM", before_rcrs, before_chm13)
+    assert "position 0 has REF A (before position 1)" in before_msg
+    assert "past 16569" not in before_msg
+
+    past_rcrs, past_chm13 = ref_mismatches([(16570, "A")])
+    assert past_rcrs is not None and past_chm13 is not None
+    past_msg = _ref_mismatch_message("chrM", past_rcrs, past_chm13)
+    assert "position 16570 has REF A (past 16569" in past_msg
+    assert "before position 1" not in past_msg
+
+    # Split mismatch where rCRS fails at pos 0 and CHM13 already failed at pos 2706
+    split_rcrs, split_chm13 = ref_mismatches([(2706, "A"), (0, "T")])
+    assert split_rcrs is not None and split_chm13 is not None
+    split_msg = _ref_mismatch_message("chrM", split_rcrs, split_chm13)
+    assert "position 0 has REF T (before position 1 of rCRS)" in split_msg
+    assert f"position 2706 has REF A ({CHM13_CHRM} has G)" in split_msg
+
+    # Long REF (>20 bp) matching rCRS for the first 20 bases and disagreeing at pos 21
+    long_obs = rcrs[:20] + "R"
+    long_rcrs, long_chm13 = ref_mismatches([(1, long_obs)])
+    assert long_rcrs == RefMismatch(1, long_obs, rcrs[:21])
+    assert long_chm13 == RefMismatch(1, long_obs, chm13[:21])
+    long_msg = _ref_mismatch_message("chrM", long_rcrs, long_chm13)
+    assert (
+        f"first differs from rCRS at position 21 (REF R vs rCRS {rcrs[20]})" in long_msg
+    )
+    assert f"rCRS has {rcrs[:20]}... (21 bp)" not in long_msg
