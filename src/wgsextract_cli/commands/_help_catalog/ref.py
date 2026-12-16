@@ -125,7 +125,7 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract ref acmg-data --download --chromosomes chr22",
     ),
     "ref aadr": _h(
-        f"{_LIBRARY}: the AADR 2M SNP panel (--delete removes it).",
+        f"{_LIBRARY}: the AADR SNP panels (HO, 1240K, 2M; --delete removes them).",
         "wgsextract ref aadr --install",
         "wgsextract ref aadr --delete",
     ),
