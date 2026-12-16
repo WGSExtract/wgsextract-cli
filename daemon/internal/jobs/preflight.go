@@ -2362,11 +2362,10 @@ func pythonBridgeEnvWithDir(custom []string, executable, launchDir string) []str
 		rebuilt = append(rebuilt, dir)
 	}
 	for _, entry := range existingEntries {
-		if entry == "" {
-			continue
-		}
-		if _, promoted := dirSet[normKey(entry)]; promoted {
-			continue
+		if entry != "" {
+			if _, promoted := dirSet[normKey(entry)]; promoted {
+				continue
+			}
 		}
 		rebuilt = append(rebuilt, entry)
 	}

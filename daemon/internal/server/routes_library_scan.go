@@ -854,11 +854,21 @@ func runDeepScanSubprocessWithRuntime(
 	}()
 
 	// Write the scan request asynchronously so large requests (> OS pipe buffer)
-	// can never block cancelCh handling or stdout progress reading.
+	// can never block cancelCh handling or stdout progress reading. If writing
+	// the request fails (for example a helper closed stdin while holding stdout
+	// open), propagate the error and cancel the subprocess immediately.
+	var (
+		stdinWriteErrMu sync.Mutex
+		stdinWriteErr   error
+	)
 	go func() {
 		defer close(stdinWriterDone)
 		defer interruptAndCloseStdin()
 		if _, werr := stdin.Write(encoded); werr != nil {
+			stdinWriteErrMu.Lock()
+			stdinWriteErr = werr
+			stdinWriteErrMu.Unlock()
+			cancel()
 			return
 		}
 		select {
@@ -986,7 +996,11 @@ func runDeepScanSubprocessWithRuntime(
 	close(stopCancelWatch)
 	<-cancelWatchDone
 
-	if scanErr != nil || !gotTerminal {
+	stdinWriteErrMu.Lock()
+	writeFailed := stdinWriteErr != nil
+	stdinWriteErrMu.Unlock()
+
+	if scanErr != nil || !gotTerminal || writeFailed {
 		select {
 		case <-cancelCh:
 			return nil, finalProgress, true, nil
@@ -994,7 +1008,12 @@ func runDeepScanSubprocessWithRuntime(
 			if parentCtx.Err() != nil {
 				return nil, finalProgress, true, nil
 			}
-			return nil, finalProgress, false, map[string]string{"code": "internal", "message": "The scan failed."}
+			if writeFailed && !gotTerminal {
+				return nil, finalProgress, false, map[string]string{"code": "internal", "message": "Could not start the scan."}
+			}
+			if scanErr != nil || !gotTerminal {
+				return nil, finalProgress, false, map[string]string{"code": "internal", "message": "The scan failed."}
+			}
 		}
 	}
 	return finalPlan, finalProgress, wasCancelled, errPayload

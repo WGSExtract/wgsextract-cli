@@ -24,6 +24,8 @@ const (
 	maxSafeKillPID                  = math.MaxInt32 // 0x7fffffff
 )
 
+var probeDirectChildLiveness = runner.ProbeDirectChildLiveness
+
 // IsSafeKillPID reports whether pid is strictly within [2, 0x7fffffff].
 // Rejecting pid <= 1 prevents kill(0, sig), kill(-1, sig), and signalling PID 1;
 // rejecting pid > math.MaxInt32 prevents 64-bit -> int32 pid_t wraparound.
@@ -250,27 +252,55 @@ func (p *HardenedPythonProcess) Wait() error {
 		// If the child closed its pipes early and is still running without termination,
 		// wait for it to exit (or for ctx cancellation to trigger Terminate()) BEFORE
 		// entering procReaping so Terminate() can still kill it with p.pid pinned.
-		p.waitForExitWhilePinned()
-
-		// Synchronize with any in-flight Terminate() so cmd.Wait() NEVER reaps p.pid
-		// while Terminate() is still signalling the process tree.
-		p.mu.Lock()
-		for p.state == procTerminating {
-			ch := p.termDoneCh
-			p.mu.Unlock()
-			<-ch
+		// If liveness is ChildLivenessUnknown (e.g. ps missing from PATH or /proc
+		// unreadable), NEVER disable cancellation or enter procReaping prematurely:
+		// keep the watcher armed while reaping in a helper goroutine.
+		if p.waitForExitWhilePinned() == runner.ChildLivenessUnknown {
+			reapCh := make(chan error, 1)
+			go func() {
+				reapCh <- p.cmd.Wait()
+			}()
+			select {
+			case p.waitErr = <-reapCh:
+			case <-p.ctxDone:
+				_ = p.Terminate()
+				p.waitErr = <-reapCh
+			}
 			p.mu.Lock()
+			for p.state == procTerminating {
+				ch := p.termDoneCh
+				p.mu.Unlock()
+				<-ch
+				p.mu.Lock()
+			}
+			p.state = procReaping
+			p.mu.Unlock()
+
+			p.watchStopOnce.Do(func() {
+				close(p.watchStopCh)
+			})
+			<-p.watchDoneCh
+		} else {
+			// Synchronize with any in-flight Terminate() so cmd.Wait() NEVER reaps p.pid
+			// while Terminate() is still signalling the process tree.
+			p.mu.Lock()
+			for p.state == procTerminating {
+				ch := p.termDoneCh
+				p.mu.Unlock()
+				<-ch
+				p.mu.Lock()
+			}
+			p.state = procReaping
+			p.mu.Unlock()
+
+			// Stop the context watcher goroutine and wait for it to exit before reaping.
+			p.watchStopOnce.Do(func() {
+				close(p.watchStopCh)
+			})
+			<-p.watchDoneCh
+
+			p.waitErr = p.cmd.Wait()
 		}
-		p.state = procReaping
-		p.mu.Unlock()
-
-		// Stop the context watcher goroutine and wait for it to exit before reaping.
-		p.watchStopOnce.Do(func() {
-			close(p.watchStopCh)
-		})
-		<-p.watchDoneCh
-
-		p.waitErr = p.cmd.Wait()
 		if p.stdinDone != nil {
 			interruptAndCloseWritePipe(p.internalStdin)
 			<-p.stdinDone
@@ -282,26 +312,29 @@ func (p *HardenedPythonProcess) Wait() error {
 	return p.waitErr
 }
 
-func (p *HardenedPythonProcess) waitForExitWhilePinned() {
+func (p *HardenedPythonProcess) waitForExitWhilePinned() runner.ChildLiveness {
 	if !IsSafeKillPID(p.pid) {
-		return
+		return runner.ChildLivenessExited
 	}
 	for {
 		p.mu.Lock()
 		st := p.state
 		p.mu.Unlock()
 		if st != procRunning {
-			return
+			return runner.ChildLivenessExited
 		}
-		if !runner.IsDirectChildRunning(p.pid) {
-			return
+		switch probeDirectChildLiveness(p.pid) {
+		case runner.ChildLivenessExited:
+			return runner.ChildLivenessExited
+		case runner.ChildLivenessUnknown:
+			return runner.ChildLivenessUnknown
 		}
 		timer := time.NewTimer(directChildPollInterval)
 		select {
 		case <-p.ctxDone:
 			timer.Stop()
 			_ = p.Terminate()
-			return
+			return runner.ChildLivenessExited
 		case <-timer.C:
 		}
 	}
@@ -344,7 +377,6 @@ func StartHardenedPython(ctx context.Context, opts PythonLaunchOptions) (*Harden
 		cmd.Dir = opts.Cwd
 	}
 	cmd.Env = pythonBridgeEnvWithDir(opts.Env, resolved.Executable, cmd.Dir)
-	runner.ConfigureProcessGroup(cmd, false)
 
 	var (
 		stdinPipe        io.WriteCloser
@@ -412,7 +444,8 @@ func StartHardenedPython(ctx context.Context, opts PythonLaunchOptions) (*Harden
 		return nil, err
 	}
 
-	if err := cmd.Start(); err != nil {
+	treeHandle, err := runner.StartProcessInTree(cmd, false)
+	if err != nil {
 		closePipes()
 		return nil, err
 	}
@@ -421,7 +454,6 @@ func StartHardenedPython(ctx context.Context, opts PythonLaunchOptions) (*Harden
 	if cmd.Process != nil {
 		pid = cmd.Process.Pid
 	}
-	treeHandle := runner.AttachProcessTree(pid)
 
 	var stdinDone chan struct{}
 	if internalStdin != nil {

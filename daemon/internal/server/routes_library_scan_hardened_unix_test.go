@@ -348,15 +348,85 @@ time.sleep(30)
 	}
 }
 
+func TestDeepScanSubprocessStdinWriteErrorCancelsHelperHoldingStdout(t *testing.T) {
+	pyExec, _ := isolatedPythonExecutable(t)
+	infoPath := filepath.Join(t.TempDir(), "stdin-close-tree.json")
+	t.Setenv("WGSE_TEST_TREE_INFO", infoPath)
+
+	// Helper closes stdin (fd 0) immediately while keeping stdout open and
+	// spawning a grandchild holding stdout open for 30s. Because the scan request
+	// exceeds the OS pipe buffer, stdin.Write gets EPIPE and MUST cancel the
+	// subprocess immediately instead of hanging on scanner.Scan().
+	planHelperScript := `import json, os, subprocess, sys, time
+gc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], stdin=subprocess.DEVNULL)
+info = {
+    "child_pid": os.getpid(),
+    "child_pgid": os.getpgrp(),
+    "grandchild_pid": gc.pid,
+}
+tmp = os.environ["WGSE_TEST_TREE_INFO"] + ".tmp"
+with open(tmp, "w", encoding="utf-8") as fh:
+    json.dump(info, fh)
+os.replace(tmp, os.environ["WGSE_TEST_TREE_INFO"])
+os.close(0)
+time.sleep(30)
+`
+	modRoot := setupMockScanModules(t, "", planHelperScript)
+	t.Setenv("PYTHONPATH", modRoot)
+
+	oversizedReq := jobs.LibraryScanRequest{
+		Path: strings.Repeat("b", 256*1024),
+	}
+
+	type scanRes struct {
+		cancelled bool
+		err       map[string]string
+	}
+	doneCh := make(chan scanRes, 1)
+	go func() {
+		_, _, cancelled, errPayload := runDeepScanSubprocess(
+			context.Background(), pyExec, oversizedReq, make(chan struct{}), nil,
+		)
+		doneCh <- scanRes{cancelled: cancelled, err: errPayload}
+	}()
+
+	info := waitForSpawnedTreeInfo(t, infoPath, 5*time.Second)
+
+	select {
+	case res := <-doneCh:
+		if res.cancelled {
+			t.Fatalf("expected error (cancelled=false) on stdin write failure, got cancelled=true")
+		}
+		if res.err == nil || res.err["code"] != "internal" {
+			t.Fatalf("expected internal error payload on stdin write failure, got %+v", res.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("runDeepScanSubprocess hung after helper closed stdin while holding stdout open")
+	}
+
+	if !waitForPIDGoneUnix(info.ChildPID, 2*time.Second) {
+		t.Fatalf("child pid %d still alive after stdin write failure cancellation", info.ChildPID)
+	}
+	if !waitForPIDGoneUnix(info.GrandchildPID, 2*time.Second) {
+		t.Fatalf("grandchild pid %d still alive after stdin write failure cancellation", info.GrandchildPID)
+	}
+}
+
 func TestProbePythonImportsTimedOutSigtermExitZeroNotCachedPositive(t *testing.T) {
 	realPy, _ := isolatedPythonExecutable(t)
-	readyPath := filepath.Join(t.TempDir(), "sigterm-ready")
-	t.Setenv("WGSE_TEST_SIGTERM_READY", readyPath)
-
 	tmpDir := t.TempDir()
+	readyPath := filepath.Join(tmpDir, "sigterm-ready")
+	caughtPath := filepath.Join(tmpDir, "sigterm-caught")
+	t.Setenv("WGSE_TEST_SIGTERM_READY", readyPath)
+	t.Setenv("WGSE_TEST_SIGTERM_CAUGHT", caughtPath)
+
 	pyScriptPath := filepath.Join(tmpDir, "trap_sigterm_exit0.py")
 	pyScript := `import os, signal, sys, time
-signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+def handle_term(_signum, _frame):
+    with open(os.environ["WGSE_TEST_SIGTERM_CAUGHT"], "w", encoding="utf-8") as fh:
+        fh.write("caught\n")
+    sys.exit(0)
+signal.signal(signal.SIGTERM, handle_term)
 with open(os.environ["WGSE_TEST_SIGTERM_READY"], "w", encoding="utf-8") as fh:
     fh.write("ready\n")
 time.sleep(30)
@@ -376,13 +446,25 @@ time.sleep(30)
 		ListenPort:       48203,
 	})
 
-	probeCtx, cancel := context.WithTimeout(context.Background(), 350*time.Millisecond)
-	defer cancel()
+	// Shorten ONLY the internal probeCtx timeout while passing a LIVE caller
+	// context (context.Background()) so caller ctx.Err() remains nil.
+	origTimeout := cliRuntimeProbeTimeout
+	cliRuntimeProbeTimeout = 400 * time.Millisecond
+	t.Cleanup(func() {
+		cliRuntimeProbeTimeout = origTimeout
+	})
 
-	// Helper traps SIGTERM and exits 0 after probeCtx expires; MUST return false
-	// and MUST NOT cache a positive probe result.
-	if srv.probePythonImportsWgsextract(probeCtx, fakePy) {
+	// Helper arms its SIGTERM handler, catches SIGTERM on internal probeCtx expiry,
+	// and exits 0; probePythonImportsWgsextract MUST return false and MUST NOT cache
+	// a positive probe result.
+	if srv.probePythonImportsWgsextract(context.Background(), fakePy) {
 		t.Fatalf("timed-out import probe that trapped SIGTERM and exited 0 unexpectedly returned true")
+	}
+	if _, err := os.Stat(readyPath); err != nil {
+		t.Fatalf("helper never armed its SIGTERM handler before timeout: %v", err)
+	}
+	if _, err := os.Stat(caughtPath); err != nil {
+		t.Fatalf("helper did not catch SIGTERM and exit 0 (timeout fired too early?): %v", err)
 	}
 
 	// Replace fakePy with an unconditional failure WITHOUT invalidating the cache.

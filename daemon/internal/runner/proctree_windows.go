@@ -17,21 +17,39 @@ import (
 )
 
 const (
-	canConfirmTreeByLivenessPlatform  = false
-	winProcessQueryLimitedInfo        = 0x1000
-	winProcessSetQuota                = 0x0100
-	winProcessTerminate               = 0x0001
-	winStillActive                     = 259
+	canConfirmTreeByLivenessPlatform   = false
+	winProcessSetQuota                 = 0x0100
+	winProcessTerminate                = 0x0001
+	winSynchronize                     = 0x00100000
+	winCreateSuspended                 = 0x00000004
 	winJobObjectExtendedLimitInfoClass = 9
 	winJobObjectLimitKillOnJobClose    = 0x00002000
+	winTH32CSSnapThread                = 0x00000004
+	winThreadSuspendResume             = 0x0002
+	winErrorInvalidParameter           = syscall.Errno(87)
 )
 
 var (
-	modKernel32ProcTree         = syscall.NewLazyDLL("kernel32.dll")
-	procCreateJobObjectW        = modKernel32ProcTree.NewProc("CreateJobObjectW")
-	procSetInformationJobObject = modKernel32ProcTree.NewProc("SetInformationJobObject")
-	procAssignProcessToJobObj   = modKernel32ProcTree.NewProc("AssignProcessToJobObject")
-	procTerminateJobObject      = modKernel32ProcTree.NewProc("TerminateJobObject")
+	modKernel32ProcTree          = syscall.NewLazyDLL("kernel32.dll")
+	procCreateJobObjectW         = modKernel32ProcTree.NewProc("CreateJobObjectW")
+	procSetInformationJobObject  = modKernel32ProcTree.NewProc("SetInformationJobObject")
+	procAssignProcessToJobObj    = modKernel32ProcTree.NewProc("AssignProcessToJobObject")
+	procTerminateJobObject       = modKernel32ProcTree.NewProc("TerminateJobObject")
+	procCreateToolhelp32Snapshot = modKernel32ProcTree.NewProc("CreateToolhelp32Snapshot")
+	procThread32First            = modKernel32ProcTree.NewProc("Thread32First")
+	procThread32Next             = modKernel32ProcTree.NewProc("Thread32Next")
+	procOpenThread               = modKernel32ProcTree.NewProc("OpenThread")
+	procResumeThread             = modKernel32ProcTree.NewProc("ResumeThread")
+)
+
+// ChildLiveness reports whether a direct child process is running, exited,
+// or indeterminate.
+type ChildLiveness int
+
+const (
+	ChildLivenessUnknown ChildLiveness = iota
+	ChildLivenessRunning
+	ChildLivenessExited
 )
 
 type winIOCounters struct {
@@ -57,11 +75,22 @@ type winJobObjectBasicLimitInfo struct {
 
 type winJobObjectExtendedLimitInfo struct {
 	BasicLimitInformation winJobObjectBasicLimitInfo
+	_                     winJobObjectBasicLimitPad
 	IoInfo                winIOCounters
 	ProcessMemoryLimit    uintptr
 	JobMemoryLimit        uintptr
 	PeakProcessMemoryUsed uintptr
 	PeakJobMemoryUsed     uintptr
+}
+
+type winThreadEntry32 struct {
+	Size           uint32
+	Usage          uint32
+	ThreadID       uint32
+	OwnerProcessID uint32
+	BasePri        int32
+	DeltaPri       int32
+	Flags          uint32
 }
 
 // ProcessTreeHandle owns a Windows Job Object assigned to a spawned subprocess
@@ -73,20 +102,12 @@ type ProcessTreeHandle struct {
 	closed bool
 }
 
-// AttachProcessTree creates a Windows Job Object with KILL_ON_JOB_CLOSE and
-// assigns pid to it. Returns nil if the OS rejects assignment (for example if
-// pid already exited or nested jobs are unsupported), allowing callers to fall
-// back to TerminateProcessTree.
-func AttachProcessTree(pid int) *ProcessTreeHandle {
-	if pid <= 1 || pid > math.MaxInt32 {
-		return nil
-	}
+func createKillOnCloseJobObject() syscall.Handle {
 	r1, _, _ := procCreateJobObjectW.Call(0, 0)
 	if r1 == 0 {
-		return nil
+		return 0
 	}
 	job := syscall.Handle(r1)
-
 	var info winJobObjectExtendedLimitInfo
 	info.BasicLimitInformation.LimitFlags = winJobObjectLimitKillOnJobClose
 	okSet, _, _ := procSetInformationJobObject.Call(
@@ -97,17 +118,140 @@ func AttachProcessTree(pid int) *ProcessTreeHandle {
 	)
 	if okSet == 0 {
 		_ = syscall.CloseHandle(job)
-		return nil
+		return 0
 	}
+	return job
+}
 
+func assignPIDToJobObject(job syscall.Handle, pid int) bool {
+	if job == 0 || pid <= 1 || pid > math.MaxInt32 {
+		return false
+	}
 	procHandle, err := syscall.OpenProcess(winProcessSetQuota|winProcessTerminate, false, uint32(pid))
 	if err != nil {
-		_ = syscall.CloseHandle(job)
-		return nil
+		return false
 	}
 	okAssign, _, _ := procAssignProcessToJobObj.Call(uintptr(job), uintptr(procHandle))
 	_ = syscall.CloseHandle(procHandle)
-	if okAssign == 0 {
+	return okAssign != 0
+}
+
+func resumeProcessPrimaryThreads(pid uint32) error {
+	snapRaw, _, e1 := procCreateToolhelp32Snapshot.Call(winTH32CSSnapThread, 0)
+	snap := syscall.Handle(snapRaw)
+	if snap == syscall.InvalidHandle || snap == 0 {
+		if e1 != nil && e1 != syscall.Errno(0) {
+			return fmt.Errorf("CreateToolhelp32Snapshot failed: %w", e1)
+		}
+		return errors.New("CreateToolhelp32Snapshot failed")
+	}
+	defer syscall.CloseHandle(snap)
+
+	var te winThreadEntry32
+	te.Size = uint32(unsafe.Sizeof(te))
+	ok, _, e2 := procThread32First.Call(uintptr(snap), uintptr(unsafe.Pointer(&te)))
+	if ok == 0 {
+		if e2 != nil && e2 != syscall.Errno(0) {
+			return fmt.Errorf("Thread32First failed: %w", e2)
+		}
+		return errors.New("Thread32First failed")
+	}
+
+	resumed := 0
+	var lastErr error
+	for {
+		if te.OwnerProcessID == pid {
+			thRaw, _, oe := procOpenThread.Call(winThreadSuspendResume, 0, uintptr(te.ThreadID))
+			if thRaw != 0 {
+				th := syscall.Handle(thRaw)
+				prev, _, re := procResumeThread.Call(uintptr(th))
+				_ = syscall.CloseHandle(th)
+				if prev == ^uintptr(0) {
+					if re != nil && re != syscall.Errno(0) {
+						lastErr = fmt.Errorf("ResumeThread(%d) failed: %w", te.ThreadID, re)
+					} else {
+						lastErr = fmt.Errorf("ResumeThread(%d) failed", te.ThreadID)
+					}
+				} else {
+					resumed++
+				}
+			} else if oe != nil && oe != syscall.Errno(0) {
+				lastErr = fmt.Errorf("OpenThread(%d) failed: %w", te.ThreadID, oe)
+			}
+		}
+		te.Size = uint32(unsafe.Sizeof(te))
+		nextOK, _, _ := procThread32Next.Call(uintptr(snap), uintptr(unsafe.Pointer(&te)))
+		if nextOK == 0 {
+			break
+		}
+	}
+	if resumed > 0 {
+		return nil
+	}
+	if lastErr != nil {
+		return lastErr
+	}
+	return fmt.Errorf("no suspended thread found for pid %d", pid)
+}
+
+// StartProcessInTree starts cmd suspended (CREATE_SUSPENDED), assigns it to a
+// KILL_ON_JOB_CLOSE Windows Job Object before any instruction runs (zero race
+// window before assignment), and then resumes the primary thread.
+func StartProcessInTree(cmd *exec.Cmd, showWindow bool) (*ProcessTreeHandle, error) {
+	job := createKillOnCloseJobObject()
+	configureProcessGroup(cmd, showWindow)
+	if job != 0 {
+		cmd.SysProcAttr.CreationFlags |= winCreateSuspended
+	}
+	if err := cmd.Start(); err != nil {
+		if job != 0 {
+			_ = syscall.CloseHandle(job)
+		}
+		return nil, err
+	}
+	if job == 0 {
+		return nil, nil
+	}
+
+	pid := 0
+	if cmd.Process != nil {
+		pid = cmd.Process.Pid
+	}
+	assigned := assignPIDToJobObject(job, pid)
+	if !assigned {
+		_ = syscall.CloseHandle(job)
+		job = 0
+	}
+
+	if err := resumeProcessPrimaryThreads(uint32(pid)); err != nil {
+		if job != 0 {
+			_, _, _ = procTerminateJobObject.Call(uintptr(job), 1)
+			_ = syscall.CloseHandle(job)
+		}
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		_ = cmd.Wait()
+		return nil, err
+	}
+
+	if job == 0 {
+		return nil, nil
+	}
+	return &ProcessTreeHandle{job: job}, nil
+}
+
+// AttachProcessTree creates a Windows Job Object with KILL_ON_JOB_CLOSE and
+// assigns pid to it. Prefer StartProcessInTree to avoid any startup race window.
+func AttachProcessTree(pid int) *ProcessTreeHandle {
+	if pid <= 1 || pid > math.MaxInt32 {
+		return nil
+	}
+	job := createKillOnCloseJobObject()
+	if job == 0 {
+		return nil
+	}
+	if !assignPIDToJobObject(job, pid) {
 		_ = syscall.CloseHandle(job)
 		return nil
 	}
@@ -153,12 +297,38 @@ func (h *ProcessTreeHandle) Close() error {
 	return err
 }
 
+// ProbeDirectChildLiveness checks whether pid is running, exited, or unknown on
+// Windows using WaitForSingleObject(handle, 0) rather than GetExitCodeProcess
+// (which misclassifies a real exit code of 259 / STILL_ACTIVE as still running).
+func ProbeDirectChildLiveness(pid int) ChildLiveness {
+	if pid <= 1 || pid > math.MaxInt32 {
+		return ChildLivenessExited
+	}
+	h, err := syscall.OpenProcess(winSynchronize, false, uint32(pid))
+	if err != nil {
+		if errors.Is(err, winErrorInvalidParameter) {
+			return ChildLivenessExited
+		}
+		return ChildLivenessUnknown
+	}
+	defer syscall.CloseHandle(h)
+	event, werr := syscall.WaitForSingleObject(h, 0)
+	if werr != nil {
+		return ChildLivenessUnknown
+	}
+	switch event {
+	case syscall.WAIT_TIMEOUT:
+		return ChildLivenessRunning
+	case syscall.WAIT_OBJECT_0:
+		return ChildLivenessExited
+	default:
+		return ChildLivenessUnknown
+	}
+}
+
 // IsDirectChildRunning reports whether pid is still actively running on Windows.
 func IsDirectChildRunning(pid int) bool {
-	if pid <= 1 || pid > math.MaxInt32 {
-		return false
-	}
-	return isWindowsProcessAlive(pid)
+	return ProbeDirectChildLiveness(pid) == ChildLivenessRunning
 }
 
 // ConfigureProcessGroup configures Windows process-creation attributes for managed children.
@@ -186,17 +356,7 @@ func isWindowsProcessAlive(pid int) bool {
 	if pid <= 0 {
 		return false
 	}
-	h, err := syscall.OpenProcess(winProcessQueryLimitedInfo, false, uint32(pid))
-	if err != nil {
-		// ACCESS_DENIED indicates the process exists; ERROR_INVALID_PARAMETER indicates it does not.
-		return errors.Is(err, syscall.ERROR_ACCESS_DENIED)
-	}
-	defer syscall.CloseHandle(h)
-	var code uint32
-	if err := syscall.GetExitCodeProcess(h, &code); err != nil {
-		return true
-	}
-	return code == winStillActive
+	return ProbeDirectChildLiveness(pid) != ChildLivenessExited
 }
 
 // TerminateProcessTree walks and forcibly terminates the Windows process tree using taskkill.exe,

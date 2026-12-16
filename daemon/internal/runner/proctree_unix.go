@@ -48,12 +48,31 @@ const groupPollInterval = 50 * time.Millisecond
 
 const canConfirmTreeByLivenessPlatform = true
 
+// ChildLiveness reports whether a direct child process is running, exited (zombie/gone),
+// or indeterminate (for example when /proc or ps is unavailable).
+type ChildLiveness int
+
+const (
+	ChildLivenessUnknown ChildLiveness = iota
+	ChildLivenessRunning
+	ChildLivenessExited
+)
+
 // ProcessTreeHandle is a no-op handle on Unix where POSIX process groups
 // (Setpgid: true) and /proc/ps traversal provide tree ownership.
 type ProcessTreeHandle struct{}
 
+// StartProcessInTree configures cmd in its own POSIX process group and starts it.
+func StartProcessInTree(cmd *exec.Cmd, showWindow bool) (*ProcessTreeHandle, error) {
+	ConfigureProcessGroup(cmd, showWindow)
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return nil, nil
+}
+
 // AttachProcessTree returns nil on Unix; process-group ownership is configured
-// before start via ConfigureProcessGroup.
+// before start via ConfigureProcessGroup / StartProcessInTree.
 func AttachProcessTree(_ int) *ProcessTreeHandle { return nil }
 
 // Terminate is a no-op on Unix.
@@ -62,13 +81,19 @@ func (h *ProcessTreeHandle) Terminate(_ context.Context) error { return nil }
 // Close is a no-op on Unix.
 func (h *ProcessTreeHandle) Close() error { return nil }
 
-// IsDirectChildRunning reports whether pid is still running (neither exited nor zombie)
-// without reaping it.
-func IsDirectChildRunning(pid int) bool {
+// ProbeDirectChildLiveness reports whether pid is running, exited (zombie/gone),
+// or indeterminate without reaping it.
+func ProbeDirectChildLiveness(pid int) ChildLiveness {
 	if pid <= 1 || pid > math.MaxInt32 {
-		return false
+		return ChildLivenessExited
 	}
-	return isDirectChildRunning(pid)
+	return probeDirectChildLiveness(pid)
+}
+
+// IsDirectChildRunning reports whether pid is confirmed running (neither exited
+// nor zombie) without reaping it.
+func IsDirectChildRunning(pid int) bool {
+	return ProbeDirectChildLiveness(pid) == ChildLivenessRunning
 }
 
 // ConfigureProcessGroup puts cmd in its own OS process group so TerminateProcessTree

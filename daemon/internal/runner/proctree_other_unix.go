@@ -4,9 +4,11 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -42,17 +44,29 @@ func listProcesses() ([]procEntry, bool) {
 	return out, true
 }
 
-func isDirectChildRunning(pid int) bool {
+func probeDirectChildLiveness(pid int) ChildLiveness {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "ps", "-o", "stat=", "-p", strconv.Itoa(pid))
 	raw, err := cmd.Output()
 	if err != nil {
-		return false
+		var exitErr *exec.ExitError
+		if ctx.Err() == nil && errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			if kerr := SafeKillPID(pid, 0); errors.Is(kerr, syscall.ESRCH) {
+				return ChildLivenessExited
+			}
+		}
+		return ChildLivenessUnknown
 	}
 	stat := strings.TrimSpace(string(raw))
 	if stat == "" {
-		return false
+		if kerr := SafeKillPID(pid, 0); errors.Is(kerr, syscall.ESRCH) {
+			return ChildLivenessExited
+		}
+		return ChildLivenessUnknown
 	}
-	return !strings.HasPrefix(stat, "Z")
+	if strings.HasPrefix(stat, "Z") {
+		return ChildLivenessExited
+	}
+	return ChildLivenessRunning
 }

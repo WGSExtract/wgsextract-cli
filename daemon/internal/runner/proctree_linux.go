@@ -4,6 +4,7 @@ package runner
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"strconv"
 	"strings"
@@ -55,18 +56,26 @@ func listProcesses() ([]procEntry, bool) {
 	return out, true
 }
 
-func isDirectChildRunning(pid int) bool {
+func probeDirectChildLiveness(pid int) ChildLiveness {
 	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
-		return false
+		if errors.Is(err, os.ErrNotExist) {
+			if _, selfErr := os.Stat("/proc/self"); selfErr == nil {
+				return ChildLivenessExited
+			}
+		}
+		return ChildLivenessUnknown
 	}
 	idx := bytes.LastIndexByte(raw, ')')
 	if idx < 0 || idx+2 >= len(raw) {
-		return false
+		return ChildLivenessUnknown
 	}
 	fields := strings.Fields(string(raw[idx+2:]))
 	if len(fields) < 1 {
-		return false
+		return ChildLivenessUnknown
 	}
-	return fields[0] != "Z" && fields[0] != "X"
+	if fields[0] == "Z" || fields[0] == "X" {
+		return ChildLivenessExited
+	}
+	return ChildLivenessRunning
 }

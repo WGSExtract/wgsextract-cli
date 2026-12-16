@@ -269,3 +269,104 @@ func TestHardenedPythonTerminateNeverSignalsAfterWait(t *testing.T) {
 		}
 	}
 }
+
+func TestHardenedPythonCancelWorksWhenPSUnavailableAndLivenessUnknown(t *testing.T) {
+	realPy, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not found")
+	}
+
+	// Helper closes stdout & stderr immediately (so pipe readers hit EOF and caller
+	// enters Wait() while the child is still running), writes its PID, and sleeps 30s.
+	closePipesThenSleep := `import json, os, sys, time
+tmp = os.environ["WGSE_TEST_DESC_INFO"] + ".tmp"
+with open(tmp, "w", encoding="utf-8") as fh:
+    json.dump({"descendant_pid": os.getpid()}, fh)
+os.replace(tmp, os.environ["WGSE_TEST_DESC_INFO"])
+os.close(1)
+os.close(2)
+time.sleep(30)
+`
+
+	t.Run("ps_unavailable_on_path", func(t *testing.T) {
+		infoPath := filepath.Join(t.TempDir(), "no-ps.json")
+		t.Setenv("WGSE_TEST_DESC_INFO", infoPath)
+		// Empty directory on PATH so `ps` cannot be found on PATH while realPy runs by absolute path.
+		t.Setenv("PATH", t.TempDir())
+
+		ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+		defer cancel()
+
+		start := time.Now()
+		res, err := RunHardenedPython(ctx, PythonRunOptions{
+			Executable:     realPy,
+			Args:           []string{"-c", closePipesThenSleep},
+			MaxStdoutBytes: 1024,
+			MaxStderrBytes: 1024,
+		})
+		if err != nil {
+			t.Fatalf("RunHardenedPython start error: %v", err)
+		}
+		if elapsed := time.Since(start); elapsed > 5*time.Second {
+			t.Fatalf("RunHardenedPython hung with ps unavailable on PATH: %v", elapsed)
+		}
+		if res.TerminateErr != nil {
+			t.Fatalf("unexpected TerminateErr: %v", res.TerminateErr)
+		}
+		childPID := waitForDescendantPID(t, infoPath, 2*time.Second)
+		if !waitForUnixPIDDead(childPID, 2*time.Second) {
+			t.Fatalf("child pid %d survived timeout when ps unavailable on PATH", childPID)
+		}
+	})
+
+	t.Run("unknown_liveness_preserves_cancellation_and_normal_exit", func(t *testing.T) {
+		origProbe := probeDirectChildLiveness
+		probeDirectChildLiveness = func(int) runner.ChildLiveness {
+			return runner.ChildLivenessUnknown
+		}
+		t.Cleanup(func() {
+			probeDirectChildLiveness = origProbe
+		})
+
+		// 1. Child that closes stdout/stderr early and sleeps MUST still be killed on cancel.
+		infoPath := filepath.Join(t.TempDir(), "unknown-liveness.json")
+		t.Setenv("WGSE_TEST_DESC_INFO", infoPath)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+		defer cancel()
+
+		start := time.Now()
+		res, err := RunHardenedPython(ctx, PythonRunOptions{
+			Executable:     realPy,
+			Args:           []string{"-c", closePipesThenSleep},
+			MaxStdoutBytes: 1024,
+			MaxStderrBytes: 1024,
+		})
+		if err != nil {
+			t.Fatalf("RunHardenedPython start error: %v", err)
+		}
+		if elapsed := time.Since(start); elapsed > 5*time.Second {
+			t.Fatalf("Wait() disabled cancellation when liveness was unknown (took %v)", elapsed)
+		}
+		if res.TerminateErr != nil {
+			t.Fatalf("unexpected TerminateErr: %v", res.TerminateErr)
+		}
+		childPID := waitForDescendantPID(t, infoPath, 2*time.Second)
+		if !waitForUnixPIDDead(childPID, 2*time.Second) {
+			t.Fatalf("child pid %d survived timeout when liveness was unknown", childPID)
+		}
+
+		// 2. Normal fast-exiting child MUST still return promptly under ChildLivenessUnknown.
+		normalCtx, normalCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer normalCancel()
+		okRes, err := RunHardenedPython(normalCtx, PythonRunOptions{
+			Executable:     realPy,
+			Args:           []string{"-c", "import sys; sys.stdout.write('done')"},
+			MaxStdoutBytes: 1024,
+			MaxStderrBytes: 1024,
+		})
+		if err != nil || okRes.WaitErr != nil || string(okRes.Stdout) != "done" {
+			t.Fatalf("normal exit failed under ChildLivenessUnknown: err=%v waitErr=%v stdout=%q", err, okRes.WaitErr, string(okRes.Stdout))
+		}
+	})
+}

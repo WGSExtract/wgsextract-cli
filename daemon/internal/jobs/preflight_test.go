@@ -461,6 +461,17 @@ func TestPythonBridgeEnvPrependsExplicitPythonBinAndScrubsGFC(t *testing.T) {
 		}
 	}
 
+	// Non-promoted empty PATH components (POSIX current-dir entries) must be preserved.
+	envEmptySeg := pythonBridgeEnv([]string{"PATH=/a" + sep + sep + binDir}, pyExe)
+	wantEmptySeg := binDir + sep + "/a" + sep
+	for _, kv := range envEmptySeg {
+		if k, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "PATH") {
+			if v != wantEmptySeg {
+				t.Fatalf("expected empty PATH component preserved (%q), got %q", wantEmptySeg, v)
+			}
+		}
+	}
+
 	// Bare executable name ("python3") must NOT prepend "." to PATH.
 	envBare := pythonBridgeEnv([]string{"PATH=/usr/bin"}, "python3")
 	for _, kv := range envBare {

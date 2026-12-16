@@ -25,9 +25,10 @@ import (
 )
 
 const (
-	cliRuntimeProbeTimeout     = 5 * time.Second
 	cliRuntimeProbeNegativeTTL = 30 * time.Second
 )
+
+var cliRuntimeProbeTimeout = 5 * time.Second
 
 type cliRuntimeStatus struct {
 	Ready      bool

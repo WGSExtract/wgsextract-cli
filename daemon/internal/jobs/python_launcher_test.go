@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
 func TestIsSafeKillPIDBounds(t *testing.T) {
@@ -291,4 +293,75 @@ func TestPythonPreflightEvaluatorResolvePythonRuntime(t *testing.T) {
 	if exe != "/usr/local/bin/python3" || len(env) != 1 || env[0] != "CUSTOM=1" {
 		t.Fatalf("explicit Executable/Env not honored: exe=%q env=%v", exe, env)
 	}
+}
+
+func TestRunHardenedPythonParentExitsEarlyDescendantKilledCrossPlatform(t *testing.T) {
+	realPy, err := exec.LookPath("python3")
+	if err != nil {
+		realPy, err = exec.LookPath("python")
+	}
+	if err != nil {
+		t.Skip("python interpreter not found")
+	}
+
+	infoPath := filepath.Join(t.TempDir(), "early-exit-xplat.json")
+	t.Setenv("WGSE_TEST_DESC_INFO", infoPath)
+
+	// Direct parent spawns a descendant inheriting stdout & stderr for 30s, records
+	// its PID, and exits immediately (well before the 400ms deadline). On Windows
+	// this exercises the CREATE_SUSPENDED + Job Object assignment path; on Unix it
+	// exercises process-group teardown.
+	script := `import json, os, subprocess, sys
+gc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+tmp = os.environ["WGSE_TEST_DESC_INFO"] + ".tmp"
+with open(tmp, "w", encoding="utf-8") as fh:
+    json.dump({"descendant_pid": gc.pid}, fh)
+os.replace(tmp, os.environ["WGSE_TEST_DESC_INFO"])
+os._exit(0)
+`
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	res, err := RunHardenedPython(ctx, PythonRunOptions{
+		Executable:     realPy,
+		Args:           []string{"-c", script},
+		MaxStdoutBytes: 4096,
+		MaxStderrBytes: 4096,
+	})
+	if err != nil {
+		t.Fatalf("RunHardenedPython start error: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("RunHardenedPython hung past deadline when parent exited early: %v", elapsed)
+	}
+	if res.TerminateErr != nil {
+		t.Fatalf("unexpected TerminateErr: %v", res.TerminateErr)
+	}
+
+	var info struct {
+		DescendantPID int `json:"descendant_pid"`
+	}
+	raw, err := os.ReadFile(infoPath)
+	if err != nil {
+		t.Fatalf("read descendant info: %v", err)
+	}
+	if err := json.Unmarshal(raw, &info); err != nil || info.DescendantPID <= 1 {
+		t.Fatalf("invalid descendant info %q: %v", string(raw), err)
+	}
+	t.Cleanup(func() {
+		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = runner.TerminateProcessTree(cleanCtx, info.DescendantPID, 100*time.Millisecond)
+		cleanCancel()
+	})
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if runner.ProbeDirectChildLiveness(info.DescendantPID) == runner.ChildLivenessExited {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatalf("descendant pid %d still alive (liveness=%v) after early parent exit + deadline",
+		info.DescendantPID, runner.ProbeDirectChildLiveness(info.DescendantPID))
 }
