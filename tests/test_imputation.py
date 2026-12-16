@@ -49,7 +49,6 @@ from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.pixi_tools import pixi_env_prefix
-from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.tool_catalog import (
     imputation_host_supported,
     platform_unavailable_tools,
@@ -706,7 +705,6 @@ def test_ref_imputation_installs_a_chromosome_once(tmp_path, panel_downloads):
 def test_glimpse2_imputes_1x_reads_and_labels_them(
     reflib, tmp_path, tmp_path_factory, monkeypatch, caplog
 ):
-    _install_cached_glimpse_phase(monkeypatch, tmp_path_factory, allow_read=False)
     caplog.set_level("INFO")
     result = api.call.impute(
         api.CallImputeParams(
@@ -769,127 +767,12 @@ def test_1118_chunks_side_by_side_impute_what_one_at_a_time_does(reflib, tmp_pat
     assert many == one
 
 
-_GLIMPSE_PHASE_REQUIRED_FLAGS = frozenset(
-    {"--bam-file", "--ind-name", "--reference", "--output", "--threads", "--log"}
-)
-_GLIMPSE_PHASE_ALLOWED_FLAGS = _GLIMPSE_PHASE_REQUIRED_FLAGS | frozenset({"--fasta"})
-
-
-def _parse_glimpse_phase_argv(parts: list[str]) -> dict[str, str] | None:
-    """Parse the exact supported GLIMPSE2_phase argv shape; return None for any
-    extra, duplicate, or unknown flags so they delegate to the real binary."""
-    if not parts or Path(parts[0]).name != "GLIMPSE2_phase":
-        return None
-    rest = parts[1:]
-    if len(rest) % 2 != 0:
-        return None
-    parsed: dict[str, str] = {}
-    for flag, value in zip(rest[0::2], rest[1::2], strict=True):
-        if flag not in _GLIMPSE_PHASE_ALLOWED_FLAGS or flag in parsed:
-            return None
-        parsed[flag] = value
-    if not _GLIMPSE_PHASE_REQUIRED_FLAGS.issubset(parsed):
-        return None
-    return parsed
-
-
-def _install_cached_glimpse_phase(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path_factory: pytest.TempPathFactory,
-    *,
-    allow_read: bool = True,
-) -> None:
-    """Reuse real GLIMPSE2_phase chunk BCFs across orchestration tests on the
-    identical fixture BAM + binary reference chunks."""
-    cache_root = _shared_cache(tmp_path_factory, "imputation-glimpse-chunks")
-    real_glimpse_tool = imputation_cmd._glimpse_tool
-
-    def _cached_glimpse_tool(
-        cmd: list[object], log: Path, what: str, *, report_to_log: bool = False
-    ) -> None:
-        parts = [os.fspath(part) for part in cmd]
-        parsed = _parse_glimpse_phase_argv(parts)
-        if parsed is None or report_to_log:
-            real_glimpse_tool(cmd, log, what, report_to_log=report_to_log)
-            return
-        bam_path = Path(parsed["--bam-file"])
-        ref_bin = Path(parsed["--reference"])
-        out_bcf = Path(parsed["--output"])
-        log_path = Path(parsed["--log"])
-        fasta_raw = parsed.get("--fasta")
-        fasta_path = Path(fasta_raw) if fasta_raw is not None else None
-        if (
-            log_path.resolve() != log.resolve()
-            or not bam_path.is_file()
-            or not ref_bin.is_file()
-            or (fasta_path is not None and not fasta_path.is_file())
-        ):
-            real_glimpse_tool(cmd, log, what, report_to_log=report_to_log)
-            return
-        hasher = hashlib.sha256()
-        hasher.update(b"imputation-glimpse-chunk-v2")
-        hasher.update(_cached_glimpse_version().encode())
-        for flag in ("--ind-name", "--threads"):
-            hasher.update(flag.encode())
-            hasher.update(b"\0")
-            hasher.update(parsed[flag].encode())
-            hasher.update(b"\0")
-        hasher.update(bam_path.read_bytes())
-        hasher.update(b"\0")
-        hasher.update(ref_bin.read_bytes())
-        hasher.update(b"\0")
-        if fasta_path is not None:
-            hasher.update(b"fasta\0")
-            hasher.update(fasta_path.read_bytes())
-        entry = cache_root / hasher.hexdigest()[:16]
-        ready = entry / ".ready"
-        if not allow_read:
-            real_glimpse_tool(cmd, log, what, report_to_log=report_to_log)
-            if not ready.is_file():
-                cache_root.mkdir(parents=True, exist_ok=True)
-                with build_lock(str(entry) + ".lock"):
-                    if not ready.is_file():
-                        entry.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(out_bcf, entry / "chunk.bcf")
-                        csi = Path(f"{out_bcf}.csi")
-                        if csi.is_file():
-                            shutil.copy2(csi, entry / "chunk.bcf.csi")
-                        if log.is_file():
-                            shutil.copy2(log, entry / "chunk.log")
-                        _write_ready_atomic(ready)
-            return
-        if not ready.is_file():
-            cache_root.mkdir(parents=True, exist_ok=True)
-            with build_lock(str(entry) + ".lock"):
-                if not ready.is_file():
-                    real_glimpse_tool(cmd, log, what, report_to_log=report_to_log)
-                    entry.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(out_bcf, entry / "chunk.bcf")
-                    csi = Path(f"{out_bcf}.csi")
-                    if csi.is_file():
-                        shutil.copy2(csi, entry / "chunk.bcf.csi")
-                    if log.is_file():
-                        shutil.copy2(log, entry / "chunk.log")
-                    _write_ready_atomic(ready)
-                    return
-        shutil.copy2(entry / "chunk.bcf", out_bcf)
-        cached_csi = entry / "chunk.bcf.csi"
-        if cached_csi.is_file():
-            shutil.copy2(cached_csi, Path(f"{out_bcf}.csi"))
-        cached_log = entry / "chunk.log"
-        if cached_log.is_file():
-            shutil.copy2(cached_log, log)
-
-    monkeypatch.setattr(imputation_cmd, "_glimpse_tool", _cached_glimpse_tool)
-
-
 @needs_htslib
 @needs_glimpse
 @pytest.mark.parametrize("source", ["option", "config"])
 def test_1118_auto_memory_imputes_reads(
     reflib, tmp_path, tmp_path_factory, monkeypatch, source
 ):
-    _install_cached_glimpse_phase(monkeypatch, tmp_path_factory)
     if source == "config":
         monkeypatch.setitem(settings, "memory_limit", "auto")
 
@@ -929,7 +812,6 @@ def test_1125_imputation_retires_phased_chunks_before_gather(
     tmp_path_factory: pytest.TempPathFactory,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _install_cached_glimpse_phase(monkeypatch, tmp_path_factory)
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     files: list[str] = []
@@ -968,7 +850,6 @@ def test_1125_empty_ligation_does_not_publish_an_imputed_vcf(
     tmp_path_factory: pytest.TempPathFactory,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _install_cached_glimpse_phase(monkeypatch, tmp_path_factory)
     real_popen = subprocess.Popen
 
     def launch(argv: list[str], *args: Any, **kwargs: Any) -> subprocess.Popen[Any]:
@@ -1011,53 +892,6 @@ def _beagle_installed() -> bool:
 def test_beagle_preserves_hom_alt_pass_and_labels_filled_chip_no_calls(
     reflib, tmp_path, tmp_path_factory, monkeypatch, min_gp, min_info, threshold
 ):
-    # `_beagle` does not depend on min_gp/min_info (only `_label` does), so
-    # share the real Beagle per-chromosome VCF across the 3 threshold cases.
-    cache_root = _shared_cache(tmp_path_factory, "imputation-beagle-chip")
-    real_beagle = imputation_cmd._beagle
-
-    def _cached_beagle(
-        params: api.CallImputeParams,
-        sample: str,
-        panels: list[imputation_panel.ChromosomePanel],
-        threads: str,
-        memory: str,
-        work: Path,
-    ) -> tuple[list[Path], dict[str, Any]]:
-        vcf_path = Path(str(params.vcf_input))
-        hasher = hashlib.sha256()
-        hasher.update(b"imputation-beagle-chip-v1")
-        hasher.update(sample.encode())
-        hasher.update(vcf_path.read_bytes())
-        for panel in panels:
-            hasher.update(panel.chrom.encode())
-            hasher.update(panel.panel.read_bytes())
-            hasher.update(panel.plink_map.read_bytes())
-        hasher.update(imputation_cmd.BEAGLE_JAR_SHA256.encode())
-        entry = cache_root / hasher.hexdigest()[:16]
-        ready = entry / ".ready"
-        if not ready.is_file():
-            cache_root.mkdir(parents=True, exist_ok=True)
-            with build_lock(str(entry) + ".lock"):
-                if not ready.is_file():
-                    parts, metrics = real_beagle(
-                        params, sample, panels, threads, memory, work
-                    )
-                    entry.mkdir(parents=True, exist_ok=True)
-                    for part in parts:
-                        shutil.copy2(part, entry / part.name)
-                    _write_ready_atomic(ready)
-                    return parts, metrics
-        current_result().add_input(str(vcf_path), "vcf_input")
-        restored: list[Path] = []
-        for panel in panels:
-            dst = work / f"{panel.chrom}.vcf.gz"
-            shutil.copy2(entry / f"{panel.chrom}.vcf.gz", dst)
-            restored.append(dst)
-        return restored, {"sample": sample}
-
-    monkeypatch.setattr(imputation_cmd, "_beagle", _cached_beagle)
-
     result = api.call.impute(
         api.CallImputeParams(
             vcf_input=FIXTURE / "chip.vcf.gz",
