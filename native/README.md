@@ -79,7 +79,7 @@ executables, 0.11.0 and 0.12.0, advertise dense suffix-array support but reject
 when no dense side file is present. With a side file it refuses: those builds
 read it automatically and cannot honor the run's opt-in setting. Upgrade to
 0.12.1, or remove the side files with
-`wgsextract ref dense-sa --ref <fasta> --delete`.
+`wgsextract ref index --dense-sa --ref <fasta> --delete`.
 On Linux, `linux-aligners-4` has the 0.13.0 and 0.14.0 optimizations
 described below.
 
@@ -252,7 +252,7 @@ samples against the index). Mate rescue also steps the lazy-F loops of the
 windows it aligns together in turn, and `--metal`'s CPU threads seed the pairs
 they take from the GPU's queue 8 at a time with the CPU backend's interleaved
 walks. Each gives upstream's exact results. WGS Extract builds the file only
-with `wgsextract ref dense-sa`, and its `reads align` and `reads realign` read it only with
+with `wgsextract ref index --dense-sa`, and its `reads align` and `reads realign` read it only with
 `--dense-suffix-array` (or `dense_suffix_array = true` in `config.toml`);
 otherwise they pass `--dense-sa off` (docs/hardware.md).
 

@@ -10,6 +10,7 @@ import { choice, field, segments, toggle, type Recipe } from "./recipe-types.ts"
 
 import {
   evidence,
+  html,
   alignmentFormat,
   tableFormat,
   region,
@@ -457,24 +458,20 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     summary: "next.data.recipe.measure-how-deeply-and-how-evenly",
   },
   ...rawRecipes,
-  info: recipe(
+  inspect: recipe(
     "next.data.run.info.action",
     "next.data.run.info.output",
     "next.data.run.info.lesson",
     "detailed",
-    "cache"
+    "cache",
+    "verify_md5",
+    html
   ),
-  "bam/identify": recipe(
+  "inspect/build": recipe(
     "next.data.run.bam-identify.action",
     "next.data.run.bam-identify.output",
     "next.data.run.bam-identify.lesson"
   ),
-  "fastq/info": recipe(
-    "next.data.run.fastq-info.action",
-    "next.data.run.fastq-info.output",
-    "next.data.run.fastq-info.lesson"
-  ),
-  "vcf/info": recipe("next.data.run.vcf-info.action", "next.data.run.vcf-info.output", "next.data.run.vcf-info.lesson"),
   "vcf/filter": recipe(
     "next.data.run.vcf-filter.action",
     "next.data.run.vcf-filter.output",
@@ -589,13 +586,8 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "next.data.run.qc-multiqc.output",
     "next.data.run.qc-multiqc.lesson",
     field("input", "next.data.recipe.report-manifest-or-folder"),
+    "metrics_only",
     "force"
-  ),
-  "qc/multiqc-metrics": recipe(
-    "next.data.run.qc-multiqc-metrics.action",
-    "next.data.run.qc-multiqc-metrics.output",
-    "next.data.run.qc-multiqc-metrics.lesson",
-    field("input", "next.data.recipe.result-manifest-or-folder")
   ),
   "health/panel/audit": recipe(
     "next.data.run.panel-audit.action",
@@ -706,13 +698,13 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     ),
     "output"
   ),
-  "sample/show": recipe(
+  "library/facts": recipe(
     "next.data.run.sample-show.action",
     "next.data.run.sample-show.output",
     "next.data.run.sample-show.lesson",
     "workspace"
   ),
-  "sample/set": recipe(
+  "library/facts/set": recipe(
     "next.data.run.sample-set.action",
     "next.data.run.sample-set.output",
     "next.data.run.sample-set.lesson",
@@ -720,7 +712,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "sex",
     "platform"
   ),
-  "sample/unset": recipe(
+  "library/facts/unset": recipe(
     "next.data.run.sample-unset.action",
     "next.data.run.sample-unset.output",
     "next.data.run.sample-unset.lesson",
@@ -728,7 +720,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "sex",
     "platform"
   ),
-  "sample/detect-sex": recipe(
+  "library/facts/detect-sex": recipe(
     "next.data.run.sample-detect-sex.action",
     "next.data.run.sample-detect-sex.output",
     "next.data.run.sample-detect-sex.lesson",
@@ -908,6 +900,15 @@ export const readExtractRecipes: Readonly<Record<string, Recipe>> = {
     "fastq"
   ),
 };
+
+export const multiqcMetricsRecipe: Recipe = recipe(
+  "next.data.run.qc-multiqc.metrics-action",
+  "next.data.run.qc-multiqc.metrics-output",
+  "next.data.run.qc-multiqc.metrics-lesson",
+  field("input", "next.data.recipe.result-manifest-or-folder", "next.data.recipe.choose-a-result-manifest-or-a"),
+  "metrics_only",
+  "force"
+);
 
 export const petAlignRecipe: Recipe = recipe(
   "next.data.run.pet-align.action",

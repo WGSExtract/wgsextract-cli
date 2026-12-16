@@ -471,8 +471,7 @@ def test_1183_reports_the_vcf_reference_found_by_ref_needs(offline, tmp_path, ca
     assert missing["status"] == "missing"
     assert missing["fix_arguments"] == [
         "ref",
-        "library",
-        "--install",
+        "get",
         "hg38",
         "--ref",
         str(library),
@@ -548,13 +547,13 @@ def test_1183_a_cram_without_its_genome_names_the_explicit_download(
     )
     cram = _cram(tmp_path, HS37D5_LIKE)
 
-    code, details = ready(capsys, "--config", str(config), "info", "--input", cram)
+    code, details = ready(capsys, "--config", str(config), "inspect", "--input", cram)
 
     reference = item(details, "reference")
     assert (code, reference["status"], reference["blocking"]) == (3, "missing", True)
     # The install goes into the library of the config the command was checked with.
     assert reference["fix_arguments"] == [
-        "--config", str(config.resolve()), "ref", "library", "--install", "hs37d5",
+        "--config", str(config.resolve()), "ref", "get", "hs37d5",
     ]  # fmt: skip
     assert list((library / "genomes").iterdir()) == []
 
@@ -569,7 +568,7 @@ def test_1183_a_download_command_is_not_ready_offline(offline, capsys):
 def test_1183_remote_inputs_and_credentials_are_redacted(offline, capsys):
     url = "https://reader:hunter2@example.org/s.bam?X-Amz-Signature=abc123"
 
-    code, details = ready(capsys, "bam", "identify", "--input", url)
+    code, details = ready(capsys, "inspect", "build", "--input", url)
 
     text = json.dumps(details)
     assert "hunter2" not in text and "abc123" not in text
@@ -715,7 +714,7 @@ def test_1183_checking_a_genome_command_line_writes_nothing_in_its_folder(
     )
 
     code, details = ready(
-        capsys, "--config", str(config), "bam", "identify", "--genome", "A"
+        capsys, "--config", str(config), "inspect", "build", "--genome", "A"
     )
 
     assert code == 0
@@ -873,3 +872,39 @@ def test_2181_tools_check_gatk_reports_not_ready_on_linux_arm64(
     platform_item = item(details, "platform")
     assert (platform_item["status"], platform_item["blocking"]) == ("unsupported", True)
     assert "Linux ARM64" in platform_item["detail"]
+
+
+def test_2181_dense_sa_readiness_checks_wgse_bwa_only_for_build(
+    offline, tmp_path, monkeypatch, capsys
+):
+    from wgsextract_cli.core import dense_suffix_array
+    from wgsextract_cli.core.alignment.bwa_index import INDEX_SUFFIXES
+    from wgsextract_cli.core.native_aligners import NativeAlignerUnusable
+
+    fasta = write_fasta(tmp_path / "hs38.fa", {"chr1": "ACGT" * 20})
+    Path(f"{fasta}.fai").write_text("chr1\t80\t6\t80\t81\n", encoding="utf-8")
+    for suffix in INDEX_SUFFIXES:
+        Path(f"{fasta}{suffix}").write_bytes(b"idx")
+
+    def missing_wgse_bwa():
+        raise NativeAlignerUnusable("wgse-bwa isn't installed")
+
+    monkeypatch.setattr(dense_suffix_array, "build", missing_wgse_bwa)
+
+    # Build mode requires a usable wgse-bwa and reports not_ready when absent.
+    build_code, build_details = ready(
+        capsys, "ref", "index", "--dense-sa", "--ref", str(fasta)
+    )
+    assert build_code == 3
+    assert build_details["status"] == "not_ready"
+    bwa_item = item(build_details, "tool", "wgse-bwa")
+    assert (bwa_item["status"], bwa_item["blocking"]) == ("missing", True)
+    assert "isn't installed" in bwa_item["detail"]
+
+    # List and delete modes remain tool-free and ready offline without wgse-bwa.
+    for mode in ("--list", "--delete"):
+        mode_code, mode_details = ready(
+            capsys, "ref", "index", "--dense-sa", mode, "--ref", str(fasta)
+        )
+        assert mode_code == 0, mode_details
+        assert all(i["kind"] != "tool" for i in mode_details["items"])

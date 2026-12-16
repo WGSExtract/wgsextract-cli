@@ -304,7 +304,7 @@ func TestExplicitZeroHistoryPolicyPrunesPrunableRecords(t *testing.T) {
 	rec := map[string]any{
 		"schema":   "wgsextract.job/1",
 		"id":       "job-old-001",
-		"op":       "info",
+		"op":       "inspect",
 		"kind":     "job",
 		"status":   "succeeded",
 		"created":  "2025-01-01T00:00:00Z",

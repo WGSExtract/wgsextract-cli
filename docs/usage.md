@@ -7,7 +7,7 @@ For every command and its outputs, use the generated [command reference](https:/
 
 `wgsextract --help` orders core commands by workflow:
 `info` → `microarray` / `lineage` → `extract` → `reads realign` / `reads align` →
-`vcf` → `vep` → `report`. Setup (`ref`, `deps`, `example-genome`, `config`)
+`vcf` → `vep` → `report`. Setup (`ref`, `deps`, `library examples`, `config`)
 follows; advanced commands (optional or hard-to-install tools, format repair,
 benchmarks) are listed by name. The command reference starts from what you
 have: BAM/CRAM, FASTQ, VCF or a raw-data file.
@@ -83,7 +83,7 @@ Use `--outdir`, configured `outdir`, or the `--genome` folder; see
 [configuration](https://wgse.bio/wgsextract-cli/configuration.html) for the default `WGSEv6/` output folder.
 Detected sample sex, platform, build and depth are fingerprint-bound facts in
 [`wgsextract.sample.toml`](sample-workspace.md), reused rather than redetected.
-Correct them with, for example, `wgsextract sample set --genome ID --sex Female`.
+Correct them with, for example, `wgsextract library facts set --genome ID --sex Female`.
 
 Long workflows (`reads realign`, `call small --caller deepvariant`, `workflow run`) keep
 verified steps in `.steps.json` journals. Rerunning after a crash, Ctrl-C or
@@ -164,7 +164,7 @@ progress line and as a `contig` event.
 Persistent logging is off by default. Choose a **new, dedicated** path:
 
 ```sh
-pixi run wgsextract info --input sample.bam --log-file out/run.log
+pixi run wgsextract inspect --input sample.bam --log-file out/run.log
 ```
 
 Or set `log_dir = "~/wgse_logs"` in `config.toml` for unique per-run logs.
@@ -213,7 +213,7 @@ measured length; without them an `n_counts_unavailable` warning says breadth
 and depth include the N gaps. The printed rows are TSV (CSV with `info --csv`).
 `--with-bins` also runs the normal coverage summary but shows the bin table
 (v4's "Bin Coverage by Sequence Name") in its place, and reuses up-to-date
-whole-file reports, applying the current N counts; `info --detailed` then
+whole-file reports, applying the current N counts; `inspect --detailed` then
 shows that run's breadth. Breadth everywhere is likewise a share of the non-N
 bases. Without `--bins`, summary and cache behaviour are unchanged.
 

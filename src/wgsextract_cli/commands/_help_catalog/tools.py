@@ -24,7 +24,7 @@ ENTRIES: dict[str, CommandHelp] = {
         "Prints the missing reference genome, annotation data or optional tool and the command "
         "that installs each; writes no files. With --json, the result's "
         "details.missing lists them.",
-        "wgsextract tools needs -- info --input sample.cram",
+        "wgsextract tools needs -- inspect --input sample.cram",
         "wgsextract --json tools needs -- call small --input sample.bam",
     ),
     "tools install": _h(

@@ -255,7 +255,7 @@ def test_1346_clair3_uses_the_validated_build_of_unindexed_gzip(
         ],
         sex_par.root / "subset.bam",
     )
-    run_wgsextract("sample", "set", "--input", bam, "--sex", "Male")
+    run_wgsextract("library", "facts", "set", "--input", bam, "--sex", "Male")
     out = sex_par.root / "gzip-calls"
 
     api.call.small(
@@ -286,7 +286,7 @@ def test_sex_par_850_caller_genotypes_preserve_par_and_autosomes(
     sex_par, caller, sex, bounded, request
 ):
     require_bare_name_fakes()
-    run_wgsextract("sample", "set", "--input", str(sex_par.bam), "--sex", sex)
+    run_wgsextract("library", "facts", "set", "--input", str(sex_par.bam), "--sex", sex)
     common = {
         "input": sex_par.bam,
         "ref": sex_par.ref,
@@ -424,7 +424,7 @@ def test_2634_unknown_sex_refuses_sex_dependent_calling(
     assert result.error.kind == "usage"
     assert "Unknown sex" in result.error.message
     assert "refusing sex-dependent ploidy" in result.error.message
-    assert "sample set" in result.error.message
+    assert "library facts set" in result.error.message
     assert "--sex" in result.error.message
     assert "--ploidy" in result.error.message
     assert result.metrics.get("calling_sex") == "Unknown"
@@ -491,7 +491,9 @@ def test_sex_par_850_gpu_gatk_refuses_unsupported_haploid_policy(
     if architecture == "aarch64":
         monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(platform, "machine", lambda: architecture)
-    run_wgsextract("sample", "set", "--input", str(sex_par.bam), "--sex", "Male")
+    run_wgsextract(
+        "library", "facts", "set", "--input", str(sex_par.bam), "--sex", "Male"
+    )
     result = api.call.small(
         api.CallSmallParams(
             caller="gatk",
@@ -515,7 +517,9 @@ def test_1136_native_deepvariant_refusal_explains_upgrade(sex_par, request, vers
     require_bare_name_fakes()
     native = request.getfixturevalue("mac_native")
     native.deepvariant.set_native_version(version)
-    run_wgsextract("sample", "set", "--input", str(sex_par.bam), "--sex", "Male")
+    run_wgsextract(
+        "library", "facts", "set", "--input", str(sex_par.bam), "--sex", "Male"
+    )
     result = api.call.small(
         api.CallSmallParams(
             caller="deepvariant",
@@ -543,7 +547,9 @@ def test_1103_native_policy_reaches_reference_and_calling_stages(sex_par, reques
     require_bare_name_fakes()
     native = request.getfixturevalue("mac_native")
     native.deepvariant.set_native_version("0.4.0")
-    run_wgsextract("sample", "set", "--input", str(sex_par.bam), "--sex", "Male")
+    run_wgsextract(
+        "library", "facts", "set", "--input", str(sex_par.bam), "--sex", "Male"
+    )
     result = api.call.small(
         api.CallSmallParams(
             caller="deepvariant",
@@ -584,7 +590,9 @@ def test_sex_par_850_single_sex_custom_table_is_not_silently_diploid(
         (sex_par.root / f"ploidy_{build}.txt").write_text(
             "chr20 1 1000 F 1\n", encoding="utf-8"
         )
-    run_wgsextract("sample", "set", "--input", str(sex_par.bam), "--sex", "Male")
+    run_wgsextract(
+        "library", "facts", "set", "--input", str(sex_par.bam), "--sex", "Male"
+    )
     common = {
         "input": sex_par.bam,
         "ref": sex_par.ref,
@@ -624,7 +632,9 @@ def test_sex_par_850_dry_run_cannot_rewrite_an_interrupted_runs_policy(
 ):
     require_bare_name_fakes()
     fake = request.getfixturevalue("dv")
-    run_wgsextract("sample", "set", "--input", str(sex_par.bam), "--sex", "Male")
+    run_wgsextract(
+        "library", "facts", "set", "--input", str(sex_par.bam), "--sex", "Male"
+    )
     fake.deepvariant.fail("call_variants")
     params = api.CallSmallParams(
         caller="deepvariant",

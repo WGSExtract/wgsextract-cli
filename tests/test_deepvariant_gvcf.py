@@ -490,7 +490,7 @@ def _build_woman_sample_dir(root: Path, extra_contigs: tuple[str, ...]) -> None:
         for i, start in enumerate(range(500, 2400, 5))
     ]
     bam = _write_bam(lines, root / "woman.bam")
-    fast_run_wgsextract("sample", "set", "--input", bam, "--sex", "Female")
+    fast_run_wgsextract("library", "facts", "set", "--input", bam, "--sex", "Female")
 
 
 def _stage_woman_sample(
@@ -636,7 +636,9 @@ def test_1103_bounded_native_call_publishes_full_par_and_ploidy_policy(
     dv.deepvariant.set_native_version("0.4.0")
     dv.sample = sex_par
     dv.sample.ref = str(sex_par.ref)
-    fast_run_wgsextract("sample", "set", "--input", str(sex_par.bam), "--sex", "Male")
+    fast_run_wgsextract(
+        "library", "facts", "set", "--input", str(sex_par.bam), "--sex", "Male"
+    )
     boundary = sex_par.boundary
     call(
         dv,

@@ -32,6 +32,7 @@
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
               "info",
+              "chip",
               "--input",
               "{{chip_file}}"
             ]
@@ -46,6 +47,7 @@
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
               "info",
+              "chip",
               "--input",
               "{{chip_file}}",
               "--detailed"
@@ -135,8 +137,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "raw",
-              "info",
+              "inspect",
               "--input",
               "{{dfasta_info_file}}"
             ]
@@ -150,8 +151,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "raw",
-              "info",
+              "inspect",
               "--input",
               "{{dfasta_info_file}}",
               "--detailed"

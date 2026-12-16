@@ -653,7 +653,7 @@ def _tester_folder(path: Path, root: Path) -> Path:
 
 
 def _keys(proposals: list[Proposal]) -> None:
-    """A key per proposal, unique in the plan, that ``mygenomes add --only``
+    """A key per proposal, unique in the plan, that ``library add --only``
     picks it by: its sample ID, else its name."""
     used: set[str] = set()
     tried: dict[str, int] = {}

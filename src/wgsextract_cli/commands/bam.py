@@ -7,10 +7,8 @@ from os import fspath
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._specs.bam import (
-    BamIdentifyParams,
-    _InputParams,
-)
+from wgsextract_cli.api._specs.bam import _InputParams
+from wgsextract_cli.api._specs.inspect import InspectBuildParams
 from wgsextract_cli.api._specs.reads import (
     ReadsConvertParams,
     ReadsIndexParams,
@@ -99,7 +97,7 @@ from ._extract_helpers import (
 )
 
 
-def _require_input(params: _InputParams) -> str:
+def _require_input(params: _InputParams | InspectBuildParams) -> str:
     input_path = fspath(params.input)
     verify_paths_exist({"--input": input_path})
     return input_path
@@ -198,7 +196,7 @@ def _setup(
     return fspath(params.input), base, region
 
 
-def run_identify(params: BamIdentifyParams) -> None:
+def run_identify(params: InspectBuildParams) -> None:
     verify_dependencies(["samtools"])
     log_dependency_info(["samtools"])
     input_path = _require_input(params)
@@ -793,5 +791,5 @@ cmd_sort = cli_handler(ReadsSortParams, run_sort)
 cmd_index = cli_handler(ReadsIndexParams, run_index)
 cmd_unindex = cli_handler(ReadsUnindexParams, run_unindex)
 cmd_unsort = cli_handler(ReadsUnsortParams, run_unsort)
-cmd_identify = cli_handler(BamIdentifyParams, run_identify)
+cmd_build = cli_handler(InspectBuildParams, run_identify)
 cmd_merge = cli_handler(ReadsMergeParams, run_merge)

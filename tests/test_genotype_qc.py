@@ -451,7 +451,7 @@ def test_info_cache_is_used_before_counting(sample, tmp_path):
     bam = tmp_path / "c.bam"
     bam.write_bytes(Path(sample["bam"]).read_bytes())
     Path(f"{bam}.bai").write_bytes(Path(f"{sample['bam']}.bai").read_bytes())
-    argv = ["wgsextract-cli", "info", "--detailed", "--input", str(bam)]
+    argv = ["wgsextract-cli", "inspect", "--detailed", "--input", str(bam)]
     argv += ["--ref", sample["ref"], "--outdir", str(tmp_path)]
     with patch.object(sys, "argv", argv):
         main()

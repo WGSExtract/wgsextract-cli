@@ -298,7 +298,7 @@ def _programs(bam: Path) -> list[str]:
 def test_species_reference_comes_from_the_library(tmp_path):
     library = tmp_path / "lib"
     _, reads = _dog(tmp_path)
-    with pytest.raises(api.CommandFailed, match="cat not found.*ref library --install"):
+    with pytest.raises(api.CommandFailed, match="cat not found.*ref get"):
         _align(reads, library, species="cat")
 
     plain, _ = _dog(

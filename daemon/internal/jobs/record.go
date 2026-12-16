@@ -43,7 +43,7 @@ const (
 	// RemoveSourceOp matches REMOVE in src/wgsextract_cli/api/_specs/_server_bam.py.
 	RemoveSourceOp = "bam/remove-source"
 	// ReferenceRemovalOp matches REFERENCE_REMOVAL in src/wgsextract_cli/server/operations.py.
-	ReferenceRemovalOp = "ref/library-delete"
+	ReferenceRemovalOp = "ref/remove"
 	// ServerStoppedMessage matches SERVER_STOPPED in src/wgsextract_cli/server/jobs.py.
 	ServerStoppedMessage = "Stopped because WGS Extract shut down or restarted before the job finished. Run it again."
 
@@ -546,6 +546,7 @@ type JobDetail struct {
 	ReviewDownload     bool               `json:"review_download,omitempty"`
 	Destructive        bool               `json:"destructive,omitempty"`
 	AnalysisKey        string             `json:"analysis_key,omitempty"`
+	RecipeSelector     string             `json:"recipe_selector,omitempty"`
 
 	// Internal ordering metadata (unexported; never serialized to public HTTP JSON).
 	createdSeq  uint64
@@ -724,6 +725,7 @@ func (rec *JobRecord) Detail(queue *JobQueue, includeInputs bool) JobDetail {
 		Queue:              queue.Clone(),
 		Destructive:        JobDeletesData(rec.Op, rec.Params),
 		Failure:            AdviceFor(rec.Status, rec.Error, rec.ExitCode, rec.Op),
+		RecipeSelector:     recipeSelector(rec.Op, rec.Params),
 		createdSeq:         rec.CreatedSeq,
 		createdNs:          rec.CreatedNs,
 		finishedSeq:        rec.FinishedSeq,
@@ -797,6 +799,7 @@ func (rec *JobRecord) RemoteDetail(queue *JobQueue) JobDetail {
 		Origin:             redactRemoteOrigin(rec.Origin),
 		Destructive:        JobDeletesData(rec.Op, rec.Params),
 		Failure:            AdviceFor(rec.Status, rec.Error, rec.ExitCode, rec.Op),
+		RecipeSelector:     recipeSelector(rec.Op, rec.Params),
 		createdSeq:         rec.CreatedSeq,
 		createdNs:          rec.CreatedNs,
 		finishedSeq:        rec.FinishedSeq,
@@ -1109,7 +1112,6 @@ func SupportsStepResume(params map[string]any) bool {
 
 var (
 	downloadInstallers = map[string]struct{}{
-		"example-genome/download": {},
 		"ref/aadr":                {},
 		"ref/alphamissense":       {},
 		"ref/ancestry":            {},
@@ -1119,9 +1121,9 @@ var (
 		"ref/dbsnp":               {},
 		"ref/gene-map":            {},
 		"ref/gerp":                {},
+		"ref/get":                 {},
 		"ref/gnomad-sv":           {},
 		"ref/imputation":          {},
-		"ref/library":             {},
 		"ref/pharmgkb":            {},
 		"ref/phylop":              {},
 		"ref/revel":               {},
@@ -1163,8 +1165,11 @@ func IsDownload(op string, params map[string]any) bool {
 	if _, ok := downloadInstallers[op]; ok {
 		return true
 	}
-	if op == "ref/test-genome" {
-		return boolParam(params, "install")
+	if op == "library/examples" {
+		if boolParam(params, "test_genome") {
+			return boolParam(params, "install")
+		}
+		return boolParam(params, "download")
 	}
 	if op == "ref/ybrowse" {
 		return !truthy(params["snapshot"]) && !truthy(params["grch37"])
@@ -1329,6 +1334,10 @@ func recipeSelector(op string, params map[string]any) string {
 		if engine == "variantqc" || engine == "granite" {
 			return engine
 		}
+	case "qc/multiqc":
+		if boolParam(params, "metrics_only") {
+			return "metrics"
+		}
 	case "reads/merge":
 		if boolParam(params, "merge_lanes") || boolParam(params, "merge_runs") || boolParam(params, "interleave") {
 			return "fastq"
@@ -1341,6 +1350,27 @@ func recipeSelector(op string, params map[string]any) string {
 	case "qc/coverage":
 		if boolParam(params, "quick") {
 			return "quick"
+		}
+	case "library/examples":
+		if boolParam(params, "test_genome") {
+			if boolParam(params, "delete") {
+				return "test-genome-delete"
+			}
+			if boolParam(params, "install") {
+				return "test-genome-install"
+			}
+			return "test-genome-status"
+		}
+		if boolParam(params, "download") {
+			return "download"
+		}
+	case "ref/index":
+		if boolParam(params, "dense_sa") {
+			return "dense-sa"
+		}
+	case "ref/check":
+		if boolParam(params, "count_ns") {
+			return "count-ns"
 		}
 	}
 	return ""
@@ -1600,7 +1630,7 @@ func AnalysisKey(op string, params map[string]any) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// PrepareReferenceIdentity resolves and guards rec.ReferenceIdentity for ref/library downloads
+// PrepareReferenceIdentity resolves and guards rec.ReferenceIdentity for ref/get downloads
 // against allowed roots (nil means unrestricted; empty non-nil denies all), matching
 // Job.prepare_reference_identity() in src/wgsextract_cli/server/job_record.py.
 func (rec *JobRecord) PrepareReferenceIdentity(allowed []string) {
@@ -1608,10 +1638,10 @@ func (rec *JobRecord) PrepareReferenceIdentity(allowed []string) {
 		return
 	}
 	rec.ReferenceIdentity = nil
-	if rec.Op != "ref/library" || !rec.IsDownload() {
+	if rec.Op != "ref/get" || !rec.IsDownload() {
 		return
 	}
-	selector, okSel := rec.Params["install"].(string)
+	selector, okSel := rec.Params["genome"].(string)
 	ref, okRef := rec.Params["ref"].(string)
 	if !okSel || !okRef || strings.TrimSpace(selector) == "" || strings.TrimSpace(ref) == "" {
 		return

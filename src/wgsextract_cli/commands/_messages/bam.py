@@ -5,7 +5,6 @@ CLI_HELP = {
     "cmd_index": "Create a random-access index (.bai/.crai) for your file. This allows tools to jump to specific regions instantly without reading the whole file.",
     "cmd_unindex": "Remove the index file associated with your BAM/CRAM. Use this to force a re-indexing or to clean up workspace.",
     "cmd_unsort": "Mark the file as 'unsorted' in the header. Rarely needed, but useful if a tool requires a specific header state for processing.",
-    "cmd_bam-identify": "Analyze your BAM header to determine exactly which reference genome was used for the original alignment. It reads only the header; 'info' shows the same MD5 signature along with its other checks.",
     "cmd_bam-merge": "Merge coordinate-sorted BAM/CRAM files of one sample, or merge a sample's FASTQs across lanes, runs and mates.",
     "cmd_bam_mgmt": "BAM/CRAM management commands.",
 }

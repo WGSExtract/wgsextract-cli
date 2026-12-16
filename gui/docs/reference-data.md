@@ -82,4 +82,4 @@ Switching to [Advanced mode](modes.md) reveals extra controls below the table:
 - **gnomAD release** (`2.1.1` / `4.1`).
 - **yBrowse snapshot** file path, to install from a local snapshot instead of fetching online.
 - **VEP species**, **VEP version**, **VEP mirror** (`ebi` / `uk`), and **VEP assembly** (`GRCh37` / `GRCh38`).
-- **Custom download section:** Download an arbitrary public reference file from a URL to a chosen local path (`wgsextract ref download`).
+- **Custom download section:** Download an arbitrary public reference file from a URL to a chosen local path (`wgsextract ref get --url`).

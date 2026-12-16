@@ -429,3 +429,18 @@ func TestVcfIndexExcludedFromExistingOutputReuse(t *testing.T) {
 		t.Fatal("expected reads index to remain excluded from Classic existing-output reuse")
 	}
 }
+
+func TestParamsMatchDistinguishesMultiqcMetricsOnly(t *testing.T) {
+	report := parseExistingArgs([]string{"qc", "multiqc", "--input", "/runs"}, 2, "")
+	metrics := parseExistingArgs([]string{"qc", "multiqc", "--metrics-only", "--input", "/runs"}, 2, "")
+
+	if paramsMatch(report, map[string]any{"input": "/runs", "metrics_only": true}, "") {
+		t.Fatal("qc multiqc report invocation must not match a saved metrics_only run")
+	}
+	if paramsMatch(metrics, map[string]any{"input": "/runs"}, "") {
+		t.Fatal("qc multiqc --metrics-only invocation must not match a saved report run")
+	}
+	if !paramsMatch(metrics, map[string]any{"input": "/runs", "metrics_only": true}, "") {
+		t.Fatal("qc multiqc --metrics-only invocation should match a saved metrics_only run")
+	}
+}

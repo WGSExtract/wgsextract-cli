@@ -48,7 +48,7 @@
 
   const { remote } = desktopLocation();
   const inputFile = $derived(primaryFile ?? file);
-  const op = $derived(kind === "fastqc" ? "qc/fastqc" : kind === "vcf" ? "qc/vcf" : "raw/info");
+  const op = $derived(kind === "fastqc" ? "qc/fastqc" : kind === "vcf" ? "qc/vcf" : "inspect");
   const sectionId = $derived(kind === "fastqc" ? "file-fastq-qc" : kind === "vcf" ? "file-vcf-qc" : "file-dfasta-info");
   const headingId = $derived(`${sectionId}-heading`);
   const sectionTitle = $derived(
@@ -73,7 +73,7 @@
       ? toolTaskHref("read-quality", { person, file: inputFile, op: "qc/fastqc" })
       : kind === "vcf"
         ? toolTaskHref("vcf-quality", { person, file: inputFile, op: "qc/vcf" })
-        : toolTaskHref("file-info", { person, file: inputFile, op: "raw/info" })
+        : toolTaskHref("file-info", { person, file: inputFile, op: "inspect" })
   );
   const promptText = $derived(
     kind === "fastqc"

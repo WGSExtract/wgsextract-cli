@@ -806,8 +806,7 @@
             "arguments": [
               "--json",
               "ref",
-              "library",
-              "--list"
+              "list"
             ],
             "optionalArguments": [
               [

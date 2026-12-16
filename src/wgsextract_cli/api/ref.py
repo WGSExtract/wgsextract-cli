@@ -1,12 +1,12 @@
 """``ref``: the reference library: genomes, their indexes and N counts, and
 the annotation data and panels other commands read.
 
-``ref`` names a FASTA (``index``, ``count_ns``, ``verify``) or the reference
+``ref`` names a FASTA (``index``, ``check``) or the reference
 library folder, or a FASTA inside it; unset, it is config.toml's
 ``reference_fasta``, else the configured or default library. Installers write
 into the library and record what they wrote as the result's outputs::
 
-    api.ref.verify(api.RefVerifyParams(ref=Path("lib/genomes/hs38DH.fa.gz")))
+    api.ref.check(api.RefCheckParams(ref=Path("lib/genomes/hs38DH.fa.gz")))
     api.ref.status(api.RefStatusParams()).details["genomes"]
 """
 
@@ -24,16 +24,12 @@ from ._params import param as param
 from ._params import with_config_defaults as with_config_defaults
 from ._ref_acmg import RefAcmgDataParams as RefAcmgDataParams
 from ._ref_genomes import ALIGNER_INDEXES as ALIGNER_INDEXES
-from ._ref_genomes import RefCountNsParams as RefCountNsParams
-from ._ref_genomes import RefDenseSaParams as RefDenseSaParams
-from ._ref_genomes import RefDownloadParams as RefDownloadParams
+from ._ref_genomes import RefCheckParams as RefCheckParams
+from ._ref_genomes import RefGetParams as RefGetParams
 from ._ref_genomes import RefIndexParams as RefIndexParams
-from ._ref_genomes import RefLibraryDeleteParams as RefLibraryDeleteParams
-from ._ref_genomes import RefLibraryListParams as RefLibraryListParams
-from ._ref_genomes import RefLibraryParams as RefLibraryParams
+from ._ref_genomes import RefListParams as RefListParams
+from ._ref_genomes import RefRemoveParams as RefRemoveParams
 from ._ref_genomes import RefStatusParams as RefStatusParams
-from ._ref_genomes import RefTestGenomeParams as RefTestGenomeParams
-from ._ref_genomes import RefVerifyParams as RefVerifyParams
 from ._ref_library import _InLibrary as _InLibrary
 from ._ref_library import _library_named as _library_named
 from ._ref_recheck import RefRecheckParams as RefRecheckParams
@@ -211,19 +207,6 @@ def haplogrep(
     )
 
 
-def download(
-    params: RefDownloadParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Download the file; output role ``download``. Not offered by the server."""
-    from wgsextract_cli.commands.ref.core_commands import run_download
-
-    return execute(params, run_download, progress=progress, cancel=cancel, check=check)
-
-
 def index(
     params: RefIndexParams,
     *,
@@ -231,69 +214,45 @@ def index(
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Index the FASTA; output role ``reference_index`` for each file written."""
+    """Index the FASTA (output role ``reference_index`` for each file written),
+    or with ``dense_sa=True`` build, list or delete dense suffix-array files."""
     from wgsextract_cli.commands.ref.core_commands import run_index
 
     return execute(params, run_index, progress=progress, cancel=cancel, check=check)
 
 
-def dense_sa(
-    params: RefDenseSaParams,
+def check(
+    params: RefCheckParams,
     *,
     progress: ProgressCallback | None = None,
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Build (output role ``reference_index``), list or delete the FASTA's
-    dense suffix-array files."""
-    from wgsextract_cli.commands.ref.dense_sa import run_dense_sa
+    """Verify the FASTA (a mismatch fails, a missing ``.dict`` is a warning),
+    or with ``count_ns=True`` count N runs (output roles ``n_counts`` and
+    ``n_bins``)."""
+    from wgsextract_cli.commands.ref.core_commands import run_check
 
-    return execute(params, run_dense_sa, progress=progress, cancel=cancel, check=check)
+    return execute(params, run_check, progress=progress, cancel=cancel, check=check)
 
 
-def count_ns(
-    params: RefCountNsParams,
+def get(
+    params: RefGetParams,
     *,
     progress: ProgressCallback | None = None,
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Count the Ns; output roles ``n_counts`` and ``n_bins``."""
-    from wgsextract_cli.commands.ref.core_commands import run_count_ns
+    """Download ``params.genome`` into the library (output roles ``reference``
+    and ``reference_sidecar``), or fetch ``params.url`` to ``params.out``
+    (CLI/local only; output role ``download``)."""
+    from wgsextract_cli.commands.ref.library_commands import run_get
 
-    return execute(params, run_count_ns, progress=progress, cancel=cancel, check=check)
-
-
-def verify(
-    params: RefVerifyParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Verify the FASTA; a mismatch fails, a missing ``.dict`` is a warning."""
-    from wgsextract_cli.commands.ref.core_commands import run_verify
-
-    return execute(params, run_verify, progress=progress, cancel=cancel, check=check)
+    return execute(params, run_get, progress=progress, cancel=cancel, check=check)
 
 
-def library(
-    params: RefLibraryParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Install ``params.install``; output roles ``reference`` (the FASTA) and
-    ``reference_sidecar``. The CLI's menu isn't offered: ``library_list``
-    lists the catalog's genomes and ``status`` reports what is installed."""
-    from wgsextract_cli.commands.ref.library_commands import run_library
-
-    return execute(params, run_library, progress=progress, cancel=cancel, check=check)
-
-
-def library_list(
-    params: RefLibraryListParams,
+def list(
+    params: RefListParams,
     *,
     progress: ProgressCallback | None = None,
     cancel: CancelToken | None = None,
@@ -316,15 +275,13 @@ def library_list(
     library. ``resources`` has ``gene_maps``, then per build ``clinvar``,
     ``revel``, ``phylop`` and ``gnomad``, each true when installed. ``text``
     is the CLI's table."""
-    from wgsextract_cli.commands.ref.core_commands import run_library_list
+    from wgsextract_cli.commands.ref.core_commands import run_list
 
-    return execute(
-        params, run_library_list, progress=progress, cancel=cancel, check=check
-    )
+    return execute(params, run_list, progress=progress, cancel=cancel, check=check)
 
 
-def library_delete(
-    params: RefLibraryDeleteParams,
+def remove(
+    params: RefRemoveParams,
     *,
     progress: ProgressCallback | None = None,
     cancel: CancelToken | None = None,
@@ -333,11 +290,9 @@ def library_delete(
     """Delete ``params.genome``; nothing installed is no error. ``details``
     has ``library``, ``genomes_dir``, the genome's ``code`` and ``file``,
     ``deleted`` (the paths deleted, the FASTA first) and ``bytes_freed``."""
-    from wgsextract_cli.commands.ref.library_commands import run_library_delete
+    from wgsextract_cli.commands.ref.library_commands import run_remove
 
-    return execute(
-        params, run_library_delete, progress=progress, cancel=cancel, check=check
-    )
+    return execute(params, run_remove, progress=progress, cancel=cancel, check=check)
 
 
 def status(
@@ -351,26 +306,6 @@ def status(
     from wgsextract_cli.commands.ref.status import run_status
 
     return execute(params, run_status, progress=progress, cancel=cancel, check=check)
-
-
-def test_genome(
-    params: RefTestGenomeParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Report, install or delete the test genome. ``details`` has the dataset
-    ``library``, ``installed``, ``status`` (``installed``, ``incomplete``
-    while a download is partial, else ``missing``) and ``path`` (its
-    folder), as afterwards; ``install`` adds ``changed`` (false when it was
-    already complete), ``delete`` adds ``deleted`` (the paths deleted) and
-    ``bytes_freed``."""
-    from wgsextract_cli.commands.ref.mini_genome import run_test_genome
-
-    return execute(
-        params, run_test_genome, progress=progress, cancel=cancel, check=check
-    )
 
 
 def recheck(

@@ -510,7 +510,7 @@ def _male_cram(root: Path, name: str | None) -> Namespace:
     read_group = "@RG\tID:rg" if name is None else f"@RG\tID:rg\tSM:{name}"
     sample = snp_sample(root / "sample folder", read_group, contig="chrX")
     run_wgsextract(
-        "sample", "set", "--input", sample.cram, "--sex", "Male",
+        "library", "facts", "set", "--input", sample.cram, "--sex", "Male",
         "--platform", "illumina",
     )  # fmt: skip
     return sample

@@ -8,11 +8,12 @@ import argparse
 import os
 import re
 import sys
-from collections.abc import Iterable
-from typing import IO
+from collections.abc import Iterable, Mapping
+from typing import IO, Any
 
-from wgsextract_cli.commands._next_steps import NEXT_STEPS
+from wgsextract_cli.commands._next_steps import INSPECT_NEXT_STEPS, NEXT_STEPS
 from wgsextract_cli.commands._next_steps import quote as quote
+from wgsextract_cli.core.input_kinds import detect_input_kind
 from wgsextract_cli.core.results import CommandResult, FileRecord
 
 from ._style import _heading, use_color
@@ -20,8 +21,53 @@ from ._style import _heading, use_color
 _PLACEHOLDER = re.compile(r"\{(\w+)\}")
 
 
+def _fastq_align_values(details: Mapping[str, Any] | None) -> dict[str, str]:
+    """Extract canonical R1/R2 or single-end FASTQ paths for ``reads align`` hints.
+
+    Returns an empty mapping when the inspected set cannot be represented
+    faithfully (multi-lane/chunk sets, R2-only, interleaved, or missing layout)."""
+    if not isinstance(details, Mapping):
+        return {}
+    layout = details.get("layout")
+    files = details.get("files")
+    if not isinstance(files, list):
+        return {}
+    if layout == "single-end" and len(files) == 1:
+        path = files[0].get("path") if isinstance(files[0], Mapping) else None
+        if isinstance(path, str) and path:
+            return {"fastq_single": quote(_display_path(path))}
+        return {}
+    if layout == "paired (R1 and R2 files)" and len(files) == 2:
+        r1 = next(
+            (
+                f.get("path")
+                for f in files
+                if isinstance(f, Mapping) and f.get("mate") == 1 and f.get("path")
+            ),
+            None,
+        )
+        r2 = next(
+            (
+                f.get("path")
+                for f in files
+                if isinstance(f, Mapping) and f.get("mate") == 2 and f.get("path")
+            ),
+            None,
+        )
+        if isinstance(r1, str) and isinstance(r2, str):
+            return {
+                "fastq_r1": quote(_display_path(r1)),
+                "fastq_r2": quote(_display_path(r2)),
+            }
+    return {}
+
+
 def next_steps(
-    command: str, args: argparse.Namespace, outputs: Iterable[FileRecord]
+    command: str,
+    args: argparse.Namespace,
+    outputs: Iterable[FileRecord],
+    *,
+    details: Mapping[str, Any] | None = None,
 ) -> list[str]:
     """The filled-in hints for a finished command; a hint whose placeholder
     this run can't fill is left out. An --input given with --genome, and an
@@ -37,6 +83,9 @@ def next_steps(
         words.append(f"--input {quote(str(source))}")
     if words:
         values["source"] = " ".join(words)
+    if source:
+        values["vcf_in"] = quote(str(source))
+    values.update(_fastq_align_values(details))
     # Settings the user chose for this run must carry over to the next.
     context = "".join(
         f" {flag} {quote(str(getattr(args, dest)))}"
@@ -48,8 +97,20 @@ def next_steps(
         found = next((o.path for o in outputs if o.kind in kinds), None)
         if found:
             values[name] = quote(_display_path(found))
+    if command == "inspect":
+        recorded_kind = (
+            details.get("inspect_kind") if isinstance(details, Mapping) else None
+        )
+        kind = (
+            str(recorded_kind)
+            if isinstance(recorded_kind, str) and recorded_kind
+            else (detect_input_kind(source) if source else "alignment")
+        )
+        templates = INSPECT_NEXT_STEPS.get(kind or "alignment", ())
+    else:
+        templates = NEXT_STEPS.get(command, ())
     hints = []
-    for template in NEXT_STEPS.get(command, ()):
+    for template in templates:
         names = set(_PLACEHOLDER.findall(template))
         if names <= values.keys():
             hints.append(_PLACEHOLDER.sub(lambda m: values[m[1]], template) + context)
@@ -68,7 +129,7 @@ def print_next_steps(
         or not _isatty(stream)
     ):
         return
-    hints = next_steps(result.command, args, result.outputs)
+    hints = next_steps(result.command, args, result.outputs, details=result.details)
     if not hints:
         return
     lines = [_heading("Next:", use_color(stream))]

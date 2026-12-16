@@ -41,8 +41,8 @@ TIMEOUT = 60
 
 # Subcommands invoked without their required inputs.
 BARE_COMMANDS = [
-    ["info"],
-    ["info", "--detailed"],
+    ["inspect"],
+    ["inspect", "--detailed"],
     ["qc", "coverage"],
     ["qc", "coverage", "--quick"],
     ["info", "chip"],
@@ -53,7 +53,7 @@ BARE_COMMANDS = [
     ["reads", "convert", "--to", "cram"],
     ["reads", "convert", "--to", "bam"],
     ["reads", "convert", "--to", "fastq"],
-    ["bam", "identify"],
+    ["inspect", "build"],
     ["reads", "subset"],
     ["extract", "mito"],
     ["extract", "ydna"],
@@ -71,15 +71,15 @@ BARE_COMMANDS = [
     ["lineage", "mt"],
     ["lineage", "y"],
     ["lineage", "y-str"],
-    ["ref", "download"],
+    ["ref", "get"],
     ["ref", "index"],
     ["reads", "align"],
 ]
 
 # Commands given a directory where a file is expected ("{dir}").
 DIRECTORY_INPUTS = [
-    ["--input", "{dir}", "info"],
-    ["--input", "{dir}", "info", "--detailed"],
+    ["--input", "{dir}", "inspect"],
+    ["--input", "{dir}", "inspect", "--detailed"],
     ["--input", "{dir}", "qc", "coverage"],
     ["--input", "{dir}", "qc", "coverage", "--quick"],
     ["--input", "{dir}", "info", "chip"],
@@ -101,7 +101,7 @@ DIRECTORY_INPUTS = [
         "--r2",
         "r2",
     ],
-    ["--input", "{dir}", "bam", "identify"],
+    ["--input", "{dir}", "inspect", "build"],
     ["--input", "{dir}", "reads", "subset", "-f", "0.1"],
     ["--input", "{dir}", "extract", "mito"],
     ["--input", "{dir}", "extract", "ydna"],
@@ -133,7 +133,7 @@ DIRECTORY_INPUTS = [
     ["qc", "fastp", "--r1", "{dir}"],
     ["qc", "fastqc", "--fastq", "{dir}"],
     ["reads", "align", "--r1", "{dir}", "--species", "dog", "--ref", "{dir}"],
-    ["ref", "download", "--url", "http://fake", "--out", "{dir}"],
+    ["ref", "get", "--url", "http://fake", "--out", "{dir}"],
     ["--ref", "{dir}", "ref", "index"],
     ["reads", "align", "--r1", "{dir}"],
 ]

@@ -123,7 +123,7 @@ if name == state["die"]:
                                 stderr=subprocess.DEVNULL)
         (home / "writer.pid").write_text(str(tool.pid))
     os._exit(9)
-if name == "info":
+if name == "inspect":
     cache = outdir / (Path(opt["--input"]).name + ".wgse_info.json")
     if not state["leave_info_cache"]:
         cache.write_text(json.dumps({{"gender": state["gender"]}}))
@@ -292,7 +292,7 @@ class FakeSteps:
         document: dict[str, Any] = {"command": name}
         if name in self.fail:
             raise subprocess.CalledProcessError(1, command, stderr=f"{name} failed\n")
-        if name == "info":
+        if name == "inspect":
             cache = outdir / (Path(opt["--input"]).name + ".wgse_info.json")
             if not self.leave_info_cache:
                 cache.write_text(json.dumps({"gender": self.gender}), encoding="utf-8")

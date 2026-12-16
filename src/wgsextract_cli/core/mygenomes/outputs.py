@@ -35,7 +35,7 @@ _RECORD_SUFFIXES = (".manifest.json", ".wgse_info.json", ".result.json")
 # Commands whose metrics describe their input file, and the figures kept from
 # them: (metric, stats key, decimals; None keeps the value as it is).
 _STATS: dict[str, tuple[tuple[str, str, int | None], ...]] = {
-    "info": (
+    "inspect": (
         ("ard_mapped", "depth", 1),
         ("sequencing_type", "sequencing_type", None),
         ("ard_wes", "wes_depth", 1),

@@ -1,5 +1,5 @@
 """N counts: each reference's own, from the shipped or library table, or
-its FASTA's `ref count-ns` file."""
+its FASTA's `ref check --count-ns` file."""
 
 from pathlib import Path
 
@@ -76,7 +76,7 @@ def test_every_catalog_genome_has_measured_n_counts():
 
 
 def test_a_ref_fastas_own_n_counts_win_and_need_the_measured_length(tmp_path):
-    """Review of #1271: a --ref FASTA's own `ref count-ns` file lost to a table
+    """Review of #1271: a --ref FASTA's own `ref check --count-ns` file lost to a table
     entry sharing its signature, and applied to contigs of any length."""
     from wgsextract_cli.commands.info.ncounts import reference_n_lengths
     from wgsextract_cli.core.ref_library.assets import sequence_signature

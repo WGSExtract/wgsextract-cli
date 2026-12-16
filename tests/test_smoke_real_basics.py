@@ -339,7 +339,7 @@ class TestBamBasicsSmoke:
         self.fake_ref = os.path.join(FAKE_DIR, "fake_ref.fa")
 
     def test_bam_identify(self):
-        rc, stdout, stderr = run_cli(["bam", "identify", "--input", self.fake_bam])
+        rc, stdout, stderr = run_cli(["inspect", "build", "--input", self.fake_bam])
         assert rc == 0
 
     @pytest.mark.skipif(SAMTOOLS_MISSING, reason="samtools not found in PATH")
@@ -487,7 +487,7 @@ class TestInfoCoverageSmoke:
         self.fake_bam = os.path.join(FAKE_DIR, "fake.bam")
 
     def test_info_base(self):
-        rc, stdout, stderr = run_cli(["info", "--input", self.fake_bam])
+        rc, stdout, stderr = run_cli(["inspect", "--input", self.fake_bam])
         assert rc == 0
         assert "Avg Read Length" in stdout or "Avg Read Length" in stderr
 
@@ -643,13 +643,15 @@ class TestRefBasicsSmoke:
         assert rc == 0
         assert os.path.exists(downloaded + ".fai")
 
-        # 4. Test 'ref count-ns'
-        rc, stdout, stderr = run_cli(["ref", "count-ns", "--ref", downloaded])
+        # 4. Test 'ref check --count-ns'
+        rc, stdout, stderr = run_cli(
+            ["ref", "check", "--count-ns", "--ref", downloaded]
+        )
         assert rc == 0, stderr
         assert os.path.exists(os.path.join(self.outdir, "downloaded_nbin.csv"))
 
-        # 5. Test 'ref verify'
-        rc, stdout, stderr = run_cli(["ref", "verify", "--ref", downloaded])
+        # 5. Test 'ref check'
+        rc, stdout, stderr = run_cli(["ref", "check", "--ref", downloaded])
         assert rc == 0
         assert "appears to be valid" in stdout or "appears to be valid" in stderr
 
@@ -785,7 +787,7 @@ class TestRobustnessSmoke:
 
     def test_invalid_input_file(self, tmp_path):
         outdir = str(tmp_path)
-        args = ["info", "--input", "/non/existent/file.bam", "--outdir", outdir]
+        args = ["inspect", "--input", "/non/existent/file.bam", "--outdir", outdir]
         rc, stdout, stderr = run_cli(args)
         # Current CLI returns 0 but prints error to stderr/stdout.
         # Ideally it should return != 0, but we test current behavior.

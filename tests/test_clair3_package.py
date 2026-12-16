@@ -54,7 +54,7 @@ os.execve({str(LAUNCHER)!r}, [{str(LAUNCHER)!r}, *sys.argv[1:]],
     )
     clear_tool_caches()
     reads = work / "reads.bam"
-    run_wgsextract("sample", "set", "--input", str(reads), "--sex", sex)
+    run_wgsextract("library", "facts", "set", "--input", str(reads), "--sex", sex)
     output = tmp_path / "calls"
     result = api.call.small(
         api.CallSmallParams(

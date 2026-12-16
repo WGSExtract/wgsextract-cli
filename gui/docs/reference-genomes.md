@@ -20,7 +20,7 @@ used across the app, in both Basic and Advanced mode.
 
 ## Catalog columns and statuses
 
-Opening the page runs `wgsextract ref library --list` locally using bundled
+Opening the page runs `wgsextract ref list` locally using bundled
 catalog metadata and cached sizes — it does **not** contact remote servers on
 page load.
 
@@ -53,11 +53,11 @@ clears the column sort and restores the original order.
 
 The icon buttons on each row adapt to that genome's status:
 
-- **Download / Install** (missing rows): Downloads and installs the genome (`wgsextract ref library --install <code>`).
+- **Download / Install** (missing rows): Downloads and installs the genome (`wgsextract ref get <code>`).
 - **Resume** (incomplete rows): Resumes an interrupted download.
 - **Index** (unindexed rows): Builds FASTA/aligner indexes locally (`wgsextract ref index`).
-- **Verify** (installed or unindexed rows): Verifies sequence dictionary checksums and index integrity (`wgsextract ref verify`).
-- **Count Ns** (installed or unindexed rows): Counts unknown (`N`) bases per chromosome (`wgsextract ref count-ns`).
+- **Verify** (installed or unindexed rows): Verifies sequence dictionary checksums and index integrity (`wgsextract ref check`).
+- **Count Ns** (installed or unindexed rows): Counts unknown (`N`) bases per chromosome (`wgsextract ref check --count-ns`).
 - **Delete** (installed, unindexed, or incomplete rows): Asks for confirmation and removes the genome and its indexes to reclaim disk space.
 
 > **Interactive prompts:** When you run an action on a CRAM file or call variants

@@ -7,15 +7,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from wgsextract_cli.core import messages
-from wgsextract_cli.core.command_messages.info import CLI_HELP
 
 from .._params import Params, param
 from .._shared import (
-    input_param,
     optional_input_param,
     outdir_param,
     ref_param,
-    table_format_param,
 )
 
 SHARED_CLI_HELP = messages.CLI_HELP
@@ -25,41 +22,6 @@ _TABLES = (
     "<input>_chromosomes and <input>_qc .tsv or .parquet (needs pyarrow); "
     "implies --detailed"
 )
-
-
-@dataclass(frozen=True, kw_only=True)
-class InfoParams(Params):
-    """Identify the reference build, file integrity and sequencing metrics of a
-    BAM/CRAM. Metrics are cached in the output folder's ``manifests/`` as
-    ``<input>.wgse_info.json``. The CLI's ``info`` also takes a FASTQ, VCF or
-    microarray raw-data file and runs ``fastq info``, ``vcf info`` or ``info
-    chip`` for it; here, call that command's function."""
-
-    COMMAND = "info"
-    # Without detailed or table_format, outdir only places the metrics cache,
-    # which is written atomically.
-    ATOMIC_WRITES = frozenset({"cache", "outdir"})
-
-    input: Path = input_param(
-        "BAM or CRAM to describe (on the CLI, also a FASTQ, VCF or microarray "
-        "raw-data file).",
-        "--input required.",
-    )
-    ref: Path | None = ref_param()
-    outdir: Path | None = outdir_param()
-    # Detailed metrics save the samtools coverage table.
-    detailed: bool = param(
-        False, help=CLI_HELP["arg_detailed"], action="store_true", writes=True
-    )
-    table_format: str | None = table_format_param(_TABLES)
-    cache: bool = param(
-        True,
-        help="Save the metrics as manifests/<input>.wgse_info.json for later runs (default: on)",
-        doc="Save the metrics as ``manifests/<input>.wgse_info.json`` for later runs; an "
-        "existing cache is read either way.",
-        action="boolean_optional",
-        safe_value=False,
-    )
 
 
 @dataclass(frozen=True, kw_only=True)

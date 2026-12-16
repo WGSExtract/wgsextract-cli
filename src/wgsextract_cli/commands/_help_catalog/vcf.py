@@ -23,21 +23,13 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract vcf export --vcf-input clinvar_annotated.vcf.gz --format parquet",
     ),
     "vcf compare": _h(
-        "compare.summary.json and compare.summary.tsv (or .parquet); "
-        "optional per-allele table, indexed anchor VCF, and indexed two-callset VCF partitions.",
-        "wgsextract vcf compare --callset a=caller-a.vcf.gz --callset b=caller-b.vcf.gz --ref GRCh38.fa",
-        "wgsextract vcf compare --callset a=caller-a.vcf.gz --callset b=caller-b.vcf.gz --ref GRCh38.fa --atomize --emit-partition-vcfs --outdir comparison",
-        "wgsextract vcf compare --mode unique --callset child=child.vcf.gz --callset parent=parent.g.vcf.gz --include child --exclude parent --reference-evidence gvcf --emit-vcf",
-    ),
-    "vcf info": _h(
-        "Prints a VCF summary (reference model/build, samples, format, record counts); "
-        "writes no files unless --card is set.",
-        f"wgsextract vcf info {_VCF_IN}",
+        "compare.summary.json/.tsv (or .parquet) and optional per-allele/partition VCFs.",
+        "wgsextract vcf compare --callset a=a.vcf.gz --callset b=b.vcf.gz --ref GRCh38.fa",
+        "wgsextract vcf compare --mode unique --callset c=c.vcf.gz --callset p=p.g.vcf.gz --include c --exclude p --emit-vcf",
     ),
     "vcf index": _h(
-        "<input>.tbi/.csi beside VCF (or verifies existing index with --verify).",
+        "<input>.tbi/.csi beside VCF (or verifies with --verify).",
         f"wgsextract vcf index {_VCF_IN}",
-        f"wgsextract vcf index {_VCF_IN} --verify",
     ),
     "vcf unindex": _h(
         "Deletes the VCF's .tbi and .csi index files; writes nothing.",

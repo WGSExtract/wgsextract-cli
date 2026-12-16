@@ -249,7 +249,7 @@ test("#2201: referenceResourceRevision tracks succeeded reference jobs and ignor
   assert.equal(
     referenceResourceRevision([
       { id: "probe-1", op: "ref/status", status: "succeeded" },
-      { id: "probe-2", op: "ref/library-list", status: "succeeded" },
+      { id: "probe-2", op: "ref/list", status: "succeeded" },
       { id: "running-aadr", op: "ref/aadr", status: "running" },
       { id: "failed-targets", op: "ref/microarray-targets", status: "failed" },
       { id: "export-1", op: "microarray", status: "succeeded" },
@@ -259,14 +259,14 @@ test("#2201: referenceResourceRevision tracks succeeded reference jobs and ignor
   const rev = referenceResourceRevision([
     { id: "targets-1", op: "ref/microarray-targets", status: "succeeded" },
     { id: "aadr-2", op: "ref/aadr", status: "succeeded" },
-    { id: "lib-3", op: "ref/library", status: "succeeded" },
+    { id: "lib-3", op: "ref/get", status: "succeeded" },
     { id: "probe-3", op: "ref/status", status: "succeeded" },
   ]);
   assert.equal(rev, "aadr-2,lib-3,targets-1");
   // Order-independent.
   assert.equal(
     referenceResourceRevision([
-      { id: "lib-3", op: "ref/library", status: "succeeded" },
+      { id: "lib-3", op: "ref/get", status: "succeeded" },
       { id: "targets-1", op: "ref/microarray-targets", status: "succeeded" },
       { id: "aadr-2", op: "ref/aadr", status: "succeeded" },
     ]),

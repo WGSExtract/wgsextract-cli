@@ -160,7 +160,7 @@ test(
     };
     const refJob = {
       id: "job-ref-hs38",
-      op: "ref/library",
+      op: "ref/get",
       status: "running",
       lane: "download",
       created: "2026-12-06T09:02:00Z",

@@ -257,7 +257,7 @@ def test_2181_report_diff_rejects_unmigrated_legacy_report_manifests(
     assert refused.status == "failed"
     assert refused.error is not None
     assert refused.error.code == "unsupported_schema"
-    assert f"wgsextract mygenomes migrate {before_path}" in refused.error.message
+    assert f"wgsextract library migrate {before_path}" in refused.error.message
 
     assert migrate_paths([before_path, after_path]).rewritten == 2
     migrated = _delta(before_path, after_path)

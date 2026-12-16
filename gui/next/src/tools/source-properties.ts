@@ -9,10 +9,10 @@ export type CanonicalSex = "male" | "female";
 const BUILD_FIELD_NAMES = new Set(["build", "genome_build", "assembly", "vep_assembly"]);
 const SEX_FIELD_NAMES = new Set(["sex", "proband_sex", "aadr_sex"]);
 const SKIP_OPERATIONS = new Set([
-  "sample/set",
-  "sample/unset",
-  "sample/detect-sex",
-  "mygenomes/set",
+  "library/facts/set",
+  "library/facts/unset",
+  "library/facts/detect-sex",
+  "library/set",
   "dev/fake-data",
   "vep/download",
   "vep/delete",

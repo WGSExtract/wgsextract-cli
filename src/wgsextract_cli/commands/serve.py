@@ -462,7 +462,7 @@ def _run(args: argparse.Namespace) -> None:
         except Exception as exc:
             logging.warning(
                 "Command-name migration failed; continuing startup "
-                "(run 'wgsextract mygenomes migrate' to retry): %s",
+                "(run 'wgsextract library migrate' to retry): %s",
                 exc,
             )
 

@@ -27,8 +27,8 @@ def _h(outputs: str, *examples: str) -> CommandHelp:
     return CommandHelp(examples, outputs)
 
 
-# From the curated example-genome catalog (_examples_catalog.EXAMPLES); a test
-# checks the 'example-genome' examples name real IDs and tags.
+# From the curated examples catalog (_examples_catalog.EXAMPLES); a test
+# checks the 'library examples' examples name real IDs and tags.
 _STARTER_EXAMPLE = "na12878-lowcov-bam"
 _PACBIO_TAG = "pacbio"
 

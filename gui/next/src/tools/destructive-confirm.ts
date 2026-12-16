@@ -23,10 +23,15 @@ export interface DestructiveRemovalPlan {
 const IGNORED_GENERIC_PARAMS = new Set(["network", "allow_large_download", "dry_run", "threads"]);
 
 export function needsDestructiveConfirmation(
-  operation: Pick<Description, "destructive"> | undefined,
-  dryRun = false
+  operation: Pick<Description, "destructive" | "params"> | undefined,
+  dryRun = false,
+  params?: Params
 ): boolean {
-  return !dryRun && operation?.destructive === true;
+  if (dryRun || operation?.destructive !== true) return false;
+  if (params && operation.params?.properties && Object.hasOwn(operation.params.properties, "delete")) {
+    return params.delete === true;
+  }
+  return true;
 }
 
 function stringParam(value: Params[string] | undefined): string {
@@ -128,7 +133,7 @@ export function buildDestructivePlan(
     };
   }
 
-  if (operation.op === "sample/unset") {
+  if (operation.op === "library/facts/unset") {
     const input = stringParam(params.input);
     const workspace = stringParam(params.workspace);
     const targets: DestructiveTarget[] = [];

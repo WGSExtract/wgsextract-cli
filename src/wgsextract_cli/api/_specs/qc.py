@@ -85,16 +85,13 @@ class QcCoverageParams(Params):
         minimum=0,
     )
     table_format: str | None = table_format_param(
-        f"{_TABLES}. With --bins, --by or --wes, sets that table's format.",
-        doc=f"{_TABLES}; None saves none. With bins, by or wes, that table's "
-        "format instead (None: tsv).",
+        "Table format (tsv/parquet; applies to --bins/--by/--wes if set).",
+        doc="Table format (tsv/parquet; None: tsv for bins/by/wes, else none).",
     )
     status: bool = param(
         False,
         help="Check whether --with-bins reports in --outdir are current.",
         action="store_true",
-        doc="Only report whether the with_bins reports in outdir are newer "
-        "than the input; details ``current``, ``coverage``, ``coverage_bins``.",
     )
 
     def __post_init__(self) -> None:
@@ -194,8 +191,10 @@ def _reports_input(doc: str, required_message: str) -> Any:
 @dataclass(frozen=True, kw_only=True)
 class MultiqcParams(Params):
     """One MultiQC HTML report, ``multiqc_report.html``, from FastQC reports,
-    ``bcftools stats`` files and WGS Extract result manifests. Runs offline,
-    with MultiQC's AI summaries off."""
+    ``bcftools stats`` files and WGS Extract result manifests, or only the
+    MultiQC custom-content files (``wgsextract_*_mqc.json``) with
+    ``metrics_only`` (MultiQC isn't needed). Runs offline, with MultiQC's AI
+    summaries off."""
 
     COMMAND = "qc multiqc"
 
@@ -207,24 +206,21 @@ class MultiqcParams(Params):
     outdir: Path | None = outdir_param("the input folder, or the input's folder")
     force: bool = param(
         False,
-        help="Replace an existing MultiQC report.",
+        help="Replace an existing MultiQC HTML report (no-op with --metrics-only, "
+        "which always refreshes wgsextract_*_mqc.json files).",
         action="store_true",
-        doc="Replace an existing report instead of failing.",
+        doc="Replace an existing MultiQC HTML report instead of failing "
+        "(no-op with ``metrics_only``, which always refreshes "
+        "``wgsextract_*_mqc.json`` files).",
     )
-
-
-@dataclass(frozen=True, kw_only=True)
-class MultiqcMetricsParams(Params):
-    """MultiQC custom-content files (``wgsextract_*_mqc.json``) from the
-    metrics in WGS Extract result manifests; MultiQC isn't needed."""
-
-    COMMAND = "qc multiqc-metrics"
-
-    input: Path = _reports_input(
-        "A result manifest, or a folder searched for them.",
-        "--input is required: choose result manifests or a directory of them.",
+    metrics_only: bool = param(
+        False,
+        help="Write only MultiQC custom-content files (wgsextract_*_mqc.json) "
+        "from result manifests; MultiQC isn't needed.",
+        action="store_true",
+        doc="Write only MultiQC custom-content files (``wgsextract_*_mqc.json``) "
+        "from result manifests; MultiQC isn't needed.",
     )
-    outdir: Path | None = outdir_param("the input folder, or the input's folder")
 
 
 @dataclass(frozen=True, kw_only=True)

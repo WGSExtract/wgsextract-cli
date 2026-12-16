@@ -567,12 +567,12 @@ test("a library list hides rows only Advanced uses in Basic, and tagged rows whi
     rowCommandsValue: "usedBy",
     hideRows: { label: "Hide built-in", tags: ["mandatory"] },
     rows: [
-      { id: "samtools", values: { usedBy: "vcf info" }, tags: [{ id: "mandatory" }] },
+      { id: "samtools", values: { usedBy: "inspect" }, tags: [{ id: "mandatory" }] },
       { id: "deepvariant", values: { usedBy: "call small --caller deepvariant" } },
       { id: "plain", values: { usedBy: "" } },
     ],
   };
-  const manifest = { pages: [{ id: "vcf", sections: [{ id: "s", actions: [{ id: "info", command: { executable: "x", arguments: ["vcf", "info"] } }] }] }] };
+  const manifest = { pages: [{ id: "vcf", sections: [{ id: "s", actions: [{ id: "inspect", command: { executable: "x", arguments: ["inspect"] } }] }] }] };
 
   assert.deepEqual(modeRows(control, manifest, "basic").map((row) => row.id), ["samtools", "plain"]);
   assert.deepEqual(modeRows(control, manifest, "advanced").map((row) => row.id), ["samtools", "deepvariant", "plain"]);
@@ -644,7 +644,7 @@ test("an action keeps other pages' library lists cached unless it is in their co
       manifest: {
         pages: [
           { id: "tools", sections: [{ id: "s", controls: [list("tools", ["--json", "tools", "list"])] }] },
-          { id: "genomes", sections: [{ id: "s", controls: [list("genomes", ["--json", "ref", "library", "--list", "{{ref_path}}"])] }] },
+          { id: "genomes", sections: [{ id: "s", controls: [list("genomes", ["--json", "ref", "list", "{{ref_path}}"])] }] },
           { id: "vcf", sections: [{ id: "s", controls: [{ id: "callers", kind: "dropdown", dataSource: { path: "x" } }] }] },
         ],
       },
@@ -680,7 +680,7 @@ test("an action keeps other pages' library lists cached unless it is in their co
   // Placeholders are read as interpolation reads them: spaces and a config. prefix still name the field.
   for (const placeholder of ["{{ ref_path }}", "{{config.ref_path}}", "{{ref_path.all}}"]) {
     reset();
-    state.manifest.pages[1].sections[0].controls[0].dataSource.arguments = ["--json", "ref", "library", "--list", placeholder];
+    state.manifest.pages[1].sections[0].controls[0].dataSource.arguments = ["--json", "ref", "list", placeholder];
     invalidateAfterFieldChange(["ref_path"]);
     assert.deepEqual(cached(), ["control:tools"], placeholder);
   }

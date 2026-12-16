@@ -20,14 +20,6 @@ export const rawRecipes = {
     "sample",
     "emit_nocall_blocks"
   ),
-  "raw/info": recipe(
-    "next.data.run.raw-info.action",
-    "next.data.run.raw-info.output",
-    "next.data.run.raw-info.lesson",
-    "detailed",
-    "verify_md5",
-    html
-  ),
   "raw/compare": recipe(
     "next.data.run.raw-compare.action",
     "next.data.run.raw-compare.output",

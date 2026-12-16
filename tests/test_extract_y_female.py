@@ -428,7 +428,7 @@ def test_y_extraction_of_a_female_sample_warns(
     shutil.copy2(cached_bam, bam_path)
     shutil.copy2(cached_bai, tmp_path / "sample.bam.bai")
     bam = str(bam_path)
-    run_wgsextract("sample", "set", "--input", bam, "--sex", sex)
+    run_wgsextract("library", "facts", "set", "--input", bam, "--sex", sex)
     result = api.reads.extract(
         api.ReadsExtractParams(region="y", input=bam, outdir=tmp_path / "out")
     )

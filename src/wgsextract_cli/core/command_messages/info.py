@@ -3,7 +3,9 @@
 from wgsextract_cli.policy import gene_iobio_license_policy
 
 CLI_HELP = {
-    "cmd_info": "Describe a BAM/CRAM (reference build, file integrity, sequencing metrics); a FASTQ, VCF or raw-data --input runs fastq info, vcf info or info chip.",
+    "cmd_info": "Coverage reports and microarray chip identification.",
+    "cmd_inspect": "Inspect a BAM/CRAM, FASTQ, VCF/gVCF/BCF, or diploid consensus FASTA (.dfna) file.",
+    "cmd_inspect-build": "Identify the reference genome a BAM/CRAM was aligned to from its header (reads only the header; --header prints the full SAM header).",
     "arg_detailed": "Perform full index and body sample analysis (detailed mode)",
     "arg_csv": "Output the table as CSV instead of formatted text",
     "cmd_info-gene": (

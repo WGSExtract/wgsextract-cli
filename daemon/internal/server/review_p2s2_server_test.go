@@ -164,8 +164,8 @@ func TestMCPInheritsDesktopNetworkConsentCeilingWithoutInjectedCallback(t *testi
 	pf := &stubPreflightEvaluator{
 		ops: []jobs.OperationSpec{
 			{
-				Op:            "ref/library",
-				ToolName:      "ref_library",
+				Op:            "ref/get",
+				ToolName:      "ref_get",
 				Kind:          jobs.KindJob,
 				Summary:       "Download reference genome",
 				Certification: "tested",
@@ -234,7 +234,7 @@ func TestMCPInheritsDesktopNetworkConsentCeilingWithoutInjectedCallback(t *testi
 
 	// Client attempts to request network="full" on a download operation while desktop consent is pending.
 	callResp, callBody := doMCP(sid, fmt.Sprintf(
-		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ref_library","arguments":{"install":"hs38","network":"full","outdir":%q}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ref_get","arguments":{"genome":"hs38","network":"full","outdir":%q}}}`,
 		outDir,
 	))
 	if callResp.StatusCode != http.StatusOK || !strings.Contains(callBody, `"isError":true`) || !strings.Contains(callBody, `"network_off"`) {
@@ -270,8 +270,8 @@ func TestMCPInheritsDesktopNetworkConsentCeilingWithoutInjectedCallback(t *testi
 		t.Fatalf("expected buildPreflightContext Network=off, got %q", pctx.Network)
 	}
 	sub, pyErr := pyPF.PrepareSubmission(context.Background(), jobs.PrepareRequest{
-		Op:      "example-genome/download",
-		Params:  map[string]any{"name": "chrM", "outdir": outDir, "network": "full"},
+		Op:      "library/examples",
+		Params:  map[string]any{"download": true, "example_ids": []string{"phase3-chrmt-vcf"}, "network": "full"},
 		Context: pctx,
 	})
 	if pyErr == nil && sub != nil {

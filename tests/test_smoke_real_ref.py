@@ -58,7 +58,7 @@ class TestRefBasicsSmoke:
         assert os.path.exists(self.local_ref + ".fai")
 
         # 2. Verify
-        rc, stdout, stderr = run_cli(["ref", "verify", "--ref", self.local_ref])
+        rc, stdout, stderr = run_cli(["ref", "check", "--ref", self.local_ref])
         assert rc == 0
         assert "valid" in stdout or "valid" in stderr
 
@@ -92,10 +92,8 @@ class TestRefLibrarySmoke:
         assert "Downloading" in stdout or "Downloading" in stderr
 
     def test_ref_databases_list(self):
-        # The CLI 'ref' command doesn't have 'databases --list', it has individual dl commands or library --list
-        rc, stdout, _stderr = run_cli(
-            ["ref", "library", "--list", "--ref", self.reflib]
-        )
+        # List catalog and installed genomes with 'ref list'
+        rc, stdout, _stderr = run_cli(["ref", "list", "--ref", self.reflib])
         assert rc == 0
         assert "REFERENCE LIBRARY" in stdout
         assert "hg38" in stdout

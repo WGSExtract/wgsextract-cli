@@ -1004,11 +1004,10 @@ def test_2105_y_screen_reuses_current_info_in_the_command_outdir(
 ) -> None:
     bam = Path(distributed_alignment(tmp_path / "female.bam", x_depth=4, y_depth=0))
     out = tmp_path / "existing-output"
-    api.info.info(api.InfoParams(input=bam, detailed=True, outdir=out))
+    api.inspect.inspect(api.InspectParams(input=bam, detailed=True, outdir=out))
     cache = info_cache_path(bam, out)
     record = json.loads(cache.read_text(encoding="utf-8"))
-    record["sex_inference_version"] = SEX_INFERENCE_VERSION
-    cache.write_text(json.dumps(record), encoding="utf-8")
+    assert record["sex_inference_version"] == SEX_INFERENCE_VERSION
     Path(f"{bam}.bai").unlink()
     assert detect_sex(bam).value == "Unknown"
     result = lineage_y(LineageYParams(input=bam, outdir=out), check=False)
@@ -1192,9 +1191,13 @@ def test_2105_trio_y_gate_only_honors_the_files_own_declaration(
     )
     vcf = Path(_bgzip_index_fast(plain))
     if file_declared:
-        run_wgsextract("sample", "set", "--input", str(vcf), "--sex", "Female")
+        run_wgsextract(
+            "library", "facts", "set", "--input", str(vcf), "--sex", "Female"
+        )
     (folder / "genome-config.toml").write_bytes(b"")
-    run_wgsextract("sample", "set", "--workspace", str(folder), "--sex", "Female")
+    run_wgsextract(
+        "library", "facts", "set", "--workspace", str(folder), "--sex", "Female"
+    )
     if not file_declared:
         mother_bam = Path(
             distributed_alignment(folder / "mother.bam", x_depth=4, y_depth=0)
@@ -1253,7 +1256,7 @@ def test_2102_y_haplogroup_unknown_warns_and_force_respects_explicit_opt_in(
     unknown = lineage_y(params)
     assert unknown.metrics["haplogroup"] == "R1b1"
     assert "y_sex_unknown" in {warning.code for warning in unknown.warnings}
-    run_wgsextract("sample", "set", "--input", str(vcf), "--sex", "Female")
+    run_wgsextract("library", "facts", "set", "--input", str(vcf), "--sex", "Female")
     refused = lineage_y(params, check=False)
     assert refused.error and refused.error.code == "no_y_chromosome"
     assert "female, declared" in refused.error.message
@@ -1352,7 +1355,7 @@ def test_issue_856_unknown_sex_ploidy_refuses_until_explicit_override(
         "1",
     )
     assert all(row[-1] == "1/1" for row in vcf_calls(custom_out / snp_name))
-    run_wgsextract("sample", "set", "--input", bam, "--sex", "Male")
+    run_wgsextract("library", "facts", "set", "--input", bam, "--sex", "Male")
     result = CommandResult(command="call small")
     with collecting(result):
         run_wgsextract(
@@ -1380,9 +1383,9 @@ def test_issue_856_unknown_sex_ploidy_refuses_until_explicit_override(
 
 def test_issue_856_info_preserves_observed_and_declared_sex(tmp_path: Path) -> None:
     bam = distributed_alignment(tmp_path / "S.bam")
-    run_wgsextract("sample", "set", "--input", bam, "--sex", "Female")
-    result = api.info.info(
-        api.InfoParams(input=Path(bam), detailed=True, outdir=tmp_path)
+    run_wgsextract("library", "facts", "set", "--input", bam, "--sex", "Female")
+    result = api.inspect.inspect(
+        api.InspectParams(input=Path(bam), detailed=True, outdir=tmp_path)
     )
     assert result.metrics["sex"] == "Male"
     assert result.metrics["sex_confidence"] == "medium"
@@ -1395,17 +1398,17 @@ def test_issue_856_unknown_measurement_recovers_after_index_restored(
     tmp_path: Path,
 ) -> None:
     bam = distributed_alignment(tmp_path / "S.bam")
-    run_wgsextract("sample", "set", "--input", bam, "--platform", "illumina")
+    run_wgsextract("library", "facts", "set", "--input", bam, "--platform", "illumina")
     Path(bam + ".bai").unlink()
-    first = api.info.info(
-        api.InfoParams(input=Path(bam), detailed=True, outdir=tmp_path)
+    first = api.inspect.inspect(
+        api.InspectParams(input=Path(bam), detailed=True, outdir=tmp_path)
     )
     assert first.metrics["sex"] == "Unknown"
     assert SampleWorkspace(tmp_path).detected("sex", bam) is None
     run_command(["samtools", "index", bam])
     assert sample_sex(bam) == "Male"
-    second = api.info.info(
-        api.InfoParams(input=Path(bam), detailed=True, outdir=tmp_path)
+    second = api.inspect.inspect(
+        api.InspectParams(input=Path(bam), detailed=True, outdir=tmp_path)
     )
     assert second.metrics["sex"] == "Male"
     observed = SampleWorkspace(tmp_path).detected("sex", bam)
@@ -1414,7 +1417,9 @@ def test_issue_856_unknown_measurement_recovers_after_index_restored(
 
 def test_issue_856_fast_info_discards_retired_sex_cache(tmp_path: Path) -> None:
     bam = distributed_alignment(tmp_path / "S.bam")
-    api.info.info(api.InfoParams(input=Path(bam), detailed=True, outdir=tmp_path))
+    api.inspect.inspect(
+        api.InspectParams(input=Path(bam), detailed=True, outdir=tmp_path)
+    )
     cache = Path(bam).parent / "manifests" / f"{Path(bam).name}.wgse_info.json"
     old = json.loads(cache.read_text(encoding="utf-8"))
     old.update(
@@ -1423,7 +1428,7 @@ def test_issue_856_fast_info_discards_retired_sex_cache(tmp_path: Path) -> None:
         sex_call=["Female", "raw X/Y reads", "high"],
     )
     cache.write_text(json.dumps(old), encoding="utf-8")
-    result = api.info.info(api.InfoParams(input=Path(bam), outdir=tmp_path))
+    result = api.inspect.inspect(api.InspectParams(input=Path(bam), outdir=tmp_path))
     assert "sex" not in result.metrics
     assert result.details is not None and "sex_call" not in result.details
 
@@ -1431,13 +1436,15 @@ def test_issue_856_fast_info_discards_retired_sex_cache(tmp_path: Path) -> None:
 def test_issue_856_unavailable_sex_keeps_other_cached_info(tmp_path: Path) -> None:
     bam = distributed_alignment(tmp_path / "S.bam")
     Path(bam + ".bai").unlink()
-    api.info.info(api.InfoParams(input=Path(bam), detailed=True, outdir=tmp_path))
+    api.inspect.inspect(
+        api.InspectParams(input=Path(bam), detailed=True, outdir=tmp_path)
+    )
     cache = Path(bam).parent / "manifests" / f"{Path(bam).name}.wgse_info.json"
     data = json.loads(cache.read_text(encoding="utf-8"))
     data["avg_read_len"] = 123
     cache.write_text(json.dumps(data), encoding="utf-8")
-    result = api.info.info(
-        api.InfoParams(input=Path(bam), detailed=True, outdir=tmp_path)
+    result = api.inspect.inspect(
+        api.InspectParams(input=Path(bam), detailed=True, outdir=tmp_path)
     )
     assert result.metrics["avg_read_len"] == 123
     assert result.metrics["sex"] == "Unknown"
@@ -1461,7 +1468,7 @@ def test_issue_856_header_only_policy_keeps_no_scan_unknown_unrecorded(
     tmp_path: Path,
 ) -> None:
     bam = distributed_alignment(tmp_path / "S.bam")
-    run_wgsextract("sample", "set", "--input", bam, "--platform", "illumina")
+    run_wgsextract("library", "facts", "set", "--input", bam, "--platform", "illumina")
     assert sample_sex(bam, allow_scan=False) == "Unknown"
     workspace = SampleWorkspace(tmp_path)
     assert workspace.detected("sex", bam) is None

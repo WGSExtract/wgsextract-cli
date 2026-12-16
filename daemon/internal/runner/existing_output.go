@@ -23,8 +23,8 @@ const (
 
 var (
 	excludedTopCommands = map[string]struct{}{
-		"help": {}, "config": {}, "tools": {}, "report-issue": {}, "sample": {},
-		"serve": {}, "ref": {}, "example-genome": {}, "dev": {},
+		"help": {}, "config": {}, "tools": {}, "report-issue": {}, "library": {},
+		"serve": {}, "ref": {}, "dev": {},
 	}
 	excludedFullCommands = map[string]struct{}{
 		"reads index": {}, "reads unindex": {}, "reads unsort": {},
@@ -80,7 +80,7 @@ var (
 		"detailed", "input2", "conflict", "output", "quick", "with_bins", "bins", "by", "region",
 		"gene", "genes", "preset", "formats", "poz", "ybrowse", "export", "filter", "expr",
 		"sample", "build", "table_format", "fraction", "mode", "caller", "variants", "engine",
-		"model", "panel",
+		"model", "panel", "metrics_only", "dense_sa", "count_ns", "verify_md5", "header",
 	}
 	compressedSuffixes = []string{".gz", ".bgz", ".zip", ".bz2", ".xz", ".zst"}
 	primaryKindGroups  = [][]string{
@@ -670,6 +670,9 @@ func semanticFlags(flags map[string]any, bundleRoot string) map[string]string {
 		}
 		switch x := v.(type) {
 		case bool:
+			if k == "html" && x {
+				continue
+			}
 			out[k] = strconv.FormatBool(x)
 		case []string:
 			if k == "y_scope" {
@@ -697,6 +700,9 @@ func paramsMatch(current parsedInvocation, params map[string]any, bundleRoot str
 		rec, exists := params[k]
 		if k == "y_scope" && !exists {
 			rec = "primary"
+		}
+		if k == "html" && (!exists || rec == nil) {
+			rec = true
 		}
 		switch x := v.(type) {
 		case bool:
@@ -731,6 +737,11 @@ func paramsMatch(current parsedInvocation, params map[string]any, bundleRoot str
 	}
 	if _, hasY := current.flags["y_scope"]; !hasY {
 		if yv, ok := params["y_scope"]; ok && yv != nil && yv != "primary" {
+			return false
+		}
+	}
+	if _, hasHTML := current.flags["html"]; !hasHTML {
+		if hv, ok := params["html"]; ok && hv != nil && !truthyParam(hv) {
 			return false
 		}
 	}

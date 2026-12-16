@@ -182,7 +182,7 @@ def woman(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
         lines += ["@SQ\tSN:chrY\tLN:3000", "@RG\tID:r\tSM:s"]
         lines += [_read(f"r{n}", *read) for n, read in enumerate(reads)]
         bam = _write_bam(lines, sample_dir / "woman.bam")
-        run_wgsextract("sample", "set", "--input", bam, "--sex", "Female")
+        run_wgsextract("library", "facts", "set", "--input", bam, "--sex", "Female")
         assert ref.is_file()
 
     cached = atomic_fixture_cache(

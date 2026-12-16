@@ -189,7 +189,7 @@ with LongRun(root, name="bench-123", target="wgsextract-cli") as run:
 ```bash
 git switch -c my-change
 # edit code
-just run info --input sample.bam   # try the CLI from this checkout
+just run inspect --input sample.bam   # try the CLI from this checkout
 just check                         # format, lint, typecheck, test
 just ci                            # what CI runs; do this before opening a PR
 git commit -am "Describe the change"

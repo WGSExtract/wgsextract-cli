@@ -168,7 +168,7 @@ type Config struct {
 	PreflightAllowed []string
 	// AllowDestructive permits destructive operations in native ops and MCP modes.
 	AllowDestructive bool
-	// AllowReferenceRemoval permits authenticated catalog reference removal (ref/library-delete
+	// AllowReferenceRemoval permits authenticated catalog reference removal (ref/remove
 	// with confirmation token) on loopback HTTP even when AllowDestructive is false.
 	AllowReferenceRemoval bool
 	// MCPEnabled enables the native Go Streamable HTTP JSON-RPC 2.0 endpoint at /mcp.

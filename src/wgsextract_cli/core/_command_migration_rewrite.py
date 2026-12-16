@@ -100,7 +100,7 @@ def _rewrite_name_field(
     return False
 
 
-def _renamed_arguments(command: str) -> Mapping[str, str]:
+def _renamed_arguments(command: str) -> Mapping[str, str | bool]:
     from .command_migration import RENAMED_COMMAND_ARGUMENTS
 
     return RENAMED_COMMAND_ARGUMENTS.get(command, {})
@@ -112,19 +112,263 @@ def _is_legacy_custom_extract(command: str) -> bool:
     return command == LEGACY_CUSTOM_EXTRACT
 
 
-def _param_value(value: str) -> str | bool:
+def _param_value(value: str | bool) -> str | bool:
     return True if value == "true" else value
 
 
-def _rewritten_params(old: str, current: object) -> dict[str, Any] | None:
+_LEGACY_LIBRARY_PARAM_NAMES = ("target_root", "dataset_library", "genome_library")
+_LEGACY_LIBRARY_FLAGS = ("--target-root", "--dataset-library", "--genome-library")
+
+
+def _is_legacy_library_command(command: str) -> bool:
+    from .command_migration import LEGACY_LIBRARY_COMMANDS
+
+    return command in LEGACY_LIBRARY_COMMANDS
+
+
+def _is_legacy_ref_library(command: str) -> bool:
+    from .command_migration import LEGACY_REF_LIBRARY
+
+    return command == LEGACY_REF_LIBRARY
+
+
+def _is_legacy_ref_dense_sa(command: str) -> bool:
+    from .command_migration import LEGACY_REF_DENSE_SA
+
+    return command == LEGACY_REF_DENSE_SA
+
+
+def _resolved_ref_library_command(document: Mapping[str, Any]) -> str:
+    """Choose ``ref list``, ``ref remove``, or ``ref get`` from saved CLI provenance."""
+    provenance = document.get("provenance")
+    if isinstance(provenance, Mapping):
+        params = provenance.get("params")
+        if isinstance(params, Mapping):
+            if params.get("list") is True:
+                return "ref list"
+            if params.get("delete"):
+                return "ref remove"
+            if params.get("install"):
+                return "ref get"
+        argv = provenance.get("argv")
+        if isinstance(argv, list) and all(isinstance(arg, str) for arg in argv):
+            if "--list" in argv:
+                return "ref list"
+            if any(arg == "--delete" or arg.startswith("--delete=") for arg in argv):
+                return "ref remove"
+            if any(arg == "--install" or arg.startswith("--install=") for arg in argv):
+                return "ref get"
+    details = document.get("details")
+    if isinstance(details, Mapping):
+        if "genomes" in details:
+            return "ref list"
+        if "deleted" in details and "bytes_freed" in details:
+            return "ref remove"
+    return "ref get"
+
+
+def _strip_interval_argv(args: list[str]) -> list[str]:
+    """Drop ``--interval N`` from dense-SA list/delete argv where it is invalid."""
+    if not any(arg in ("--list", "--delete") for arg in args):
+        return args
+    cleaned: list[str] = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--":
+            cleaned.extend(args[index:])
+            break
+        if arg == "--interval":
+            index += 2
+            continue
+        if arg.startswith("--interval="):
+            index += 1
+            continue
+        cleaned.append(arg)
+        index += 1
+    return cleaned
+
+
+_RETAINED_SUBCOMMANDS: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        "info": frozenset({"chip"}),
+    }
+)
+
+_VALUE_OPTIONS = frozenset(
+    {
+        "--input",
+        "-i",
+        "--outdir",
+        "-o",
+        "--ref",
+        "--genome",
+        "--threads",
+        "-t",
+        "--memory",
+        "-m",
+        "--tmp-dir",
+        "--config",
+        "--log-file",
+        "--log-dir",
+        "--result-file",
+        "--parent-pid",
+        "--parent-run",
+        "--root-run",
+        "--run-step",
+        "--read-scope",
+        "--allow-online-only",
+        "--network",
+        "--working-copies",
+        "--working-copy-dir",
+        "--working-copy-max-size",
+        "--working-copy-idle-hours",
+        "--format",
+    }
+)
+
+
+def _has_retained_subcommand(old: str, args: Sequence[str]) -> bool:
+    retained = _RETAINED_SUBCOMMANDS.get(old)
+    if not retained:
+        return False
+    index = 0
+    while index < len(args):
+        token = args[index]
+        if token == "--":
+            return False
+        if token in _VALUE_OPTIONS:
+            index += 2
+            continue
+        if token.startswith("-"):
+            index += 1
+            continue
+        return token in retained
+    return False
+
+
+def _vcf_info_argv(args: list[str]) -> list[str]:
+    has_vcf_input = any(
+        arg == "--vcf-input" or arg.startswith("--vcf-input=") for arg in args
+    )
+    rewritten: list[str] = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--":
+            rewritten.extend(args[index:])
+            break
+        if arg in ("--outdir", "-o"):
+            index += 2
+            continue
+        if arg.startswith("--outdir=") or (arg.startswith("-o") and len(arg) > 2):
+            index += 1
+            continue
+        if has_vcf_input:
+            if arg in ("--input", "-i"):
+                index += 2
+                continue
+            if arg.startswith("--input=") or (arg.startswith("-i") and len(arg) > 2):
+                index += 1
+                continue
+        if arg == "--vcf-input":
+            rewritten.append("--input")
+        elif arg.startswith("--vcf-input="):
+            rewritten.append("--input=" + arg.partition("=")[2])
+        else:
+            rewritten.append(arg)
+        index += 1
+    return rewritten
+
+
+def _is_legacy_vcf_info(command: str) -> bool:
+    from .command_migration import LEGACY_VCF_INFO
+
+    return command == LEGACY_VCF_INFO
+
+
+def _rewritten_params(
+    old: str, current: object, *, for_job: bool = False
+) -> dict[str, Any] | None:
     params = current if isinstance(current, dict) else {}
-    if _is_legacy_custom_extract(old) and params.get("region") in READS_EXTRACT_PRESETS:
-        params = dict(params)
-        params["literal_region"] = params.pop("region")
-        return params
+    updated = dict(params)
+    changed = False
+    if (
+        _is_legacy_custom_extract(old)
+        and updated.get("region") in READS_EXTRACT_PRESETS
+    ):
+        updated["literal_region"] = updated.pop("region")
+        changed = True
+    if _is_legacy_library_command(old):
+        for legacy_key in _LEGACY_LIBRARY_PARAM_NAMES:
+            if legacy_key in updated:
+                value = updated.pop(legacy_key)
+                if updated.get("mygenomes_library") is None:
+                    updated["mygenomes_library"] = value
+                changed = True
+    if _is_legacy_ref_library(old):
+        if "install" in updated and "genome" not in updated:
+            updated["genome"] = updated.pop("install")
+            changed = True
+    if _is_legacy_ref_dense_sa(old):
+        if updated.get("list_files") or updated.get("list") or updated.get("delete"):
+            if "interval" in updated:
+                updated.pop("interval", None)
+                changed = True
+    if _is_legacy_vcf_info(old):
+        if "vcf_input" in updated:
+            vcf_input = updated.pop("vcf_input")
+            if vcf_input:
+                updated["input"] = vcf_input
+            changed = True
+        if for_job and "outdir" in updated:
+            updated.pop("outdir")
+            changed = True
     if added := _renamed_arguments(old):
-        return {**params, **{k: _param_value(v) for k, v in added.items()}}
-    return None
+        updated.update({k: _param_value(v) for k, v in added.items()})
+        changed = True
+    return updated if changed else None
+
+
+def _canonicalize_library_argv(args: list[str]) -> list[str] | None:
+    """Rewrite retired library-folder flags to ``--mygenomes-library``."""
+    rewritten = args.copy()
+    changed = False
+    for index, arg in enumerate(args):
+        if arg == "--":
+            break
+        if arg in _LEGACY_LIBRARY_FLAGS:
+            rewritten[index] = "--mygenomes-library"
+            changed = True
+            continue
+        for flag in _LEGACY_LIBRARY_FLAGS:
+            if arg.startswith(f"{flag}="):
+                rewritten[index] = "--mygenomes-library=" + arg.partition("=")[2]
+                changed = True
+                break
+    return rewritten if changed else None
+
+
+def _rewrite_ref_library_argv(args: list[str]) -> list[str] | None:
+    """Rewrite legacy reference-library mode flags to ``ref list|get|remove``."""
+    rest: list[str] = []
+    verb: str | None = None
+    for arg in args:
+        if arg == "--list":
+            verb = "list"
+        elif arg == "--delete":
+            verb = "remove"
+        elif arg.startswith("--delete="):
+            verb = "remove"
+            rest.append(arg.partition("=")[2])
+        elif arg == "--install":
+            verb = "get"
+        elif arg.startswith("--install="):
+            verb = "get"
+            rest.append(arg.partition("=")[2])
+        else:
+            rest.append(arg)
+    return ["ref", verb, *rest] if verb else None
 
 
 def _custom_region_argv(args: list[str]) -> list[str] | None:
@@ -152,10 +396,13 @@ def _custom_region_argv(args: list[str]) -> list[str] | None:
 
 
 def _renamed_argv(old: str, new: str) -> list[str]:
-    argv = [*new.split()]
+    argv = new.split()
     for key, value in _renamed_arguments(old).items():
         flag = "--" + key.replace("_", "-")
-        if value == "true":
+        if isinstance(value, bool):
+            if value:
+                argv.append(flag)
+        elif value == "true":
             argv.append(flag)
         else:
             argv.extend((flag, value))
@@ -166,7 +413,9 @@ def _rewrite_op(mapping: dict[str, Any], renamed_ops: Mapping[str, str]) -> bool
     old = mapping.get("op")
     if not isinstance(old, str) or not _rewrite_name_field(mapping, renamed_ops, "op"):
         return False
-    params = _rewritten_params(old.replace("/", " "), mapping.get("params"))
+    params = _rewritten_params(
+        old.replace("/", " "), mapping.get("params"), for_job=True
+    )
     if params is not None:
         mapping["params"] = params
     return True
@@ -187,10 +436,37 @@ def _rewrite_command_prefix(
     ):
         if body == old or (body.startswith(old) and body[len(old)].isspace()):
             args = body[len(old) :]
+            if old in _RETAINED_SUBCOMMANDS:
+                try:
+                    tokens = shlex.split(args)
+                except ValueError:
+                    tokens = args.split()
+                if _has_retained_subcommand(old, tokens):
+                    return None
+            if _is_legacy_ref_library(old):
+                with contextlib.suppress(ValueError):
+                    if (
+                        lib := _rewrite_ref_library_argv(shlex.split(args))
+                    ) is not None:
+                        return f"{prefix}{shlex.join(lib)}"
+            if _is_legacy_ref_dense_sa(old):
+                with contextlib.suppress(ValueError):
+                    stripped = _strip_interval_argv(shlex.split(args))
+                    args = (" " + shlex.join(stripped)) if stripped else ""
             if _is_legacy_custom_extract(old):
                 with contextlib.suppress(ValueError):
                     if (literal := _custom_region_argv(shlex.split(args))) is not None:
                         args = " " + shlex.join(literal)
+            elif _is_legacy_library_command(old) and args:
+                with contextlib.suppress(ValueError):
+                    if (
+                        canonical := _canonicalize_library_argv(shlex.split(args))
+                    ) is not None:
+                        args = " " + shlex.join(canonical)
+            elif _is_legacy_vcf_info(old) and args.strip():
+                with contextlib.suppress(ValueError):
+                    cleaned = _vcf_info_argv(shlex.split(args))
+                    args = (" " + shlex.join(cleaned)) if cleaned else ""
             return f"{prefix}{shlex.join(_renamed_argv(old, new))}{args}"
     return None
 
@@ -278,8 +554,18 @@ def _rewrite_step_argv(
         words = old.split()
         if argv[: len(words)] == words:
             args = argv[len(words) :]
+            if _has_retained_subcommand(old, args):
+                return None
+            if _is_legacy_ref_library(old) and (lib := _rewrite_ref_library_argv(args)):
+                return lib
+            if _is_legacy_ref_dense_sa(old):
+                args = _strip_interval_argv(args)
             if _is_legacy_custom_extract(old):
                 args = _custom_region_argv(args) or args
+            elif _is_legacy_library_command(old):
+                args = _canonicalize_library_argv(args) or args
+            elif _is_legacy_vcf_info(old):
+                args = _vcf_info_argv(args)
             return [*_renamed_argv(old, renamed_commands[old]), *args]
     return None
 
@@ -340,13 +626,40 @@ def _rewrite_result_dict(
     document: dict[str, Any], renamed_commands: Mapping[str, str]
 ) -> bool:
     old = document.get("command")
-    changed = _rewrite_name_field(document, renamed_commands)
-    if changed and isinstance(old, str):
+    if isinstance(old, str) and _is_legacy_ref_library(old):
+        target = _resolved_ref_library_command(document)
+        document["command"] = target
+        changed = True
         provenance = document.get("provenance")
-        if isinstance(provenance, dict):
-            params = _rewritten_params(old, provenance.get("params"))
-            if params is not None:
-                provenance["params"] = params
+        if isinstance(provenance, dict) and isinstance(
+            prov_params := provenance.get("params"), dict
+        ):
+            updated = dict(prov_params)
+            if target == "ref list":
+                updated.pop("list", None)
+            elif target == "ref remove":
+                if "delete" in updated:
+                    value = updated.pop("delete")
+                    if bool(provenance.get("argv")) or "genome" in updated:
+                        updated.setdefault("ref_genome", value)
+                    else:
+                        updated["genome"] = value
+            elif target == "ref get":
+                if "install" in updated:
+                    value = updated.pop("install")
+                    if bool(provenance.get("argv")) or "genome" in updated:
+                        updated.setdefault("ref_genome", value)
+                    else:
+                        updated["genome"] = value
+            provenance["params"] = updated
+    else:
+        changed = _rewrite_name_field(document, renamed_commands)
+        if changed and isinstance(old, str):
+            provenance = document.get("provenance")
+            if isinstance(provenance, dict):
+                params = _rewritten_params(old, provenance.get("params"))
+                if params is not None:
+                    provenance["params"] = params
 
     run = document.get("run")
     children = run.get("children") if isinstance(run, dict) else None
@@ -852,7 +1165,7 @@ def _migrate_paths_with_digests(
             logging.warning(
                 "Skipping checksum-protected file %s during migration (covered by %s); "
                 "copy it outside the signed bundle before running "
-                "'wgsextract mygenomes migrate'.",
+                "'wgsextract library migrate'.",
                 path,
                 protected[resolved_path],
             )
@@ -949,7 +1262,7 @@ def _write_cohort_updates(
             logging.warning(
                 "Skipping checksum-protected cohort manifest %s during migration "
                 "(covered by %s); copy it outside the signed bundle before running "
-                "'wgsextract mygenomes migrate'.",
+                "'wgsextract library migrate'.",
                 cohort_path,
                 protected[resolved_cohort],
             )

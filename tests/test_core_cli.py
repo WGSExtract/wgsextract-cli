@@ -63,16 +63,16 @@ def test_config_threads_auto_becomes_none_default(temp_config):
     config.reload_settings()
     cli_parser, base_parser = cached_lazy_parser()
 
-    args, _ = parser.parse_args(cli_parser, base_parser, ["info"])
+    args, _ = parser.parse_args(cli_parser, base_parser, ["inspect"])
     assert args.threads is None
 
     args, explicit = parser.parse_args(
-        cli_parser, base_parser, ["--threads", "auto", "info"]
+        cli_parser, base_parser, ["--threads", "auto", "inspect"]
     )
     assert args.threads is None
     assert "threads" in explicit
 
-    args, _ = parser.parse_args(cli_parser, base_parser, ["info", "-t", "3"])
+    args, _ = parser.parse_args(cli_parser, base_parser, ["inspect", "-t", "3"])
     assert args.threads == 3
 
 
@@ -80,7 +80,7 @@ def test_invalid_threads_flag_is_a_usage_error(temp_config):
     config.reload_settings()
     cli_parser, base_parser = cached_lazy_parser()
     with pytest.raises(SystemExit) as exc:
-        parser.parse_args(cli_parser, base_parser, ["info", "--threads", "0"])
+        parser.parse_args(cli_parser, base_parser, ["inspect", "--threads", "0"])
     assert exc.value.code == 2
 
 
@@ -94,10 +94,10 @@ def test_invalid_config_threads_warns_and_allows_cli_override(
     cli_parser, base_parser = parser.build_parser(lazy=True)
     assert "Ignoring invalid cpu_threads" in caplog.text
     assert str(temp_config) in caplog.text
-    args, _ = parser.parse_args(cli_parser, base_parser, ["info"])
+    args, _ = parser.parse_args(cli_parser, base_parser, ["inspect"])
     assert args.threads is None
     args, explicit = parser.parse_args(
-        cli_parser, base_parser, ["info", "--threads", "4"]
+        cli_parser, base_parser, ["inspect", "--threads", "4"]
     )
     assert args.threads == 4 and "threads" in explicit
 
@@ -282,7 +282,7 @@ def test_config_threads_retains_supported_numeric_string(temp_config):
     config.reload_settings()
     assert config.settings["cpu_threads"] == "4"
     cli_parser, base_parser = cached_lazy_parser()
-    args, _ = parser.parse_args(cli_parser, base_parser, ["info"])
+    args, _ = parser.parse_args(cli_parser, base_parser, ["inspect"])
     assert args.threads == 4
 
 
@@ -302,7 +302,7 @@ def test_save_config_rejects_invalid_threads_before_publication(temp_config):
     assert temp_config.read_text(encoding="utf-8") == "threads = 4\n"
 
 
-@pytest.mark.parametrize("command", [["--version"], ["help"], ["config"], ["info"]])
+@pytest.mark.parametrize("command", [["--version"], ["help"], ["config"], ["inspect"]])
 def test_config_load_errors_are_one_line_without_traceback(tmp_path, capsys, command):
     from wgsextract_cli.main import main
 
@@ -607,11 +607,12 @@ def test_deps_check_exits_nonzero_when_mandatory_missing(monkeypatch, capsys):
 
 
 def _download(root: Path, force: bool) -> None:
-    api.examples.download(
-        api.ExampleGenomeDownloadParams(
+    api.library.examples(
+        api.LibraryExamplesParams(
+            download=True,
             example_ids=("phase3-chrmt-vcf",),
             method="https",
-            target_root=root,
+            mygenomes_library=root,
             force=force,
         )
     )
@@ -712,11 +713,11 @@ def test_shared_options_apply_at_every_subcommand_level(argv, expected):
 @pytest.mark.parametrize(
     ("argv", "expected"),
     [
-        (["info", "--input", "x.bam"], None),
+        (["inspect", "--input", "x.bam"], None),
         (["--config", "a.toml", "info"], "a.toml"),
-        (["info", "--config=b.toml"], "b.toml"),
+        (["inspect", "--config=b.toml"], "b.toml"),
         (["--config", "a.toml", "info", "--config", "c.toml"], "c.toml"),
-        (["info", "--", "--config", "d.toml"], None),
+        (["inspect", "--", "--config", "d.toml"], None),
     ],
 )
 def test_config_path_from_argv(argv, expected):

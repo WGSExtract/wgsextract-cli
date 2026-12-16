@@ -47,9 +47,8 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract reads unsort --input sample.bam",
     ),
     "reads index": _h(
-        "<input>.bai/.crai beside input (or verifies existing index with --verify).",
+        "<input>.bai/.crai beside input (or verifies with --verify).",
         "wgsextract reads index --input sample.bam",
-        "wgsextract reads index --input sample.cram --verify",
     ),
     "reads unindex": _h(
         "Deletes the input's .bai/.crai index; writes no files.",

@@ -1,4 +1,4 @@
-// Maps `wgsextract --json ref library --list` (the catalog's genomes with their
+// Maps `wgsextract --json ref list` (the catalog's genomes with their
 // state in the library) to the reference-genome controls' payloads: `options`
 // for the dropdowns and `items` for the Reference Genomes page's table. The CLI
 // owns the catalog and the library's state; only how the app shows them is here.
@@ -263,7 +263,7 @@ export async function items(document) {
 function libraryList(document) {
     const details = document?.details;
     if (!Array.isArray(details?.genomes) || typeof details.genomes_dir !== "string") {
-        throw new Error("wgsextract ref library --list printed no genome list.");
+        throw new Error("wgsextract ref list printed no genome list.");
     }
     return { genomes: details.genomes, genomesDir: details.genomes_dir };
 }

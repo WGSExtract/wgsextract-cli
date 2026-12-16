@@ -907,7 +907,7 @@ def test_2188_yfull_t2t_female_sample_ready_in_preflight_and_extracts_mtdna(
             f"{mt[mate : mate + 100]}\t{'I' * 100}",
         ]
     female_bam = sam_to_bam(lines, tmp_path / "female.bam")
-    run_wgsextract("sample", "set", "--input", female_bam, "--sex", "Female")
+    run_wgsextract("library", "facts", "set", "--input", female_bam, "--sex", "Female")
 
     with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         status, report = client.request(
@@ -960,7 +960,7 @@ def test_2188_yfull_t2t_execution_respects_read_scope_for_symlinked_fasta(
     allowed.mkdir()
     outside.mkdir()
 
-    # Build a real T2T FASTA in ``outside`` and symlink it into ``allowed``'s ref library.
+    # Build a real T2T FASTA in ``outside`` and symlink it into ``allowed``'s reference library.
     plain = outside / "chm13v2.0.fa"
     plain.write_text(">chrY\n" + "C" * 200 + "\n", encoding="utf-8")
     outside_t2t = outside / "chm13v2.0.fa.gz"

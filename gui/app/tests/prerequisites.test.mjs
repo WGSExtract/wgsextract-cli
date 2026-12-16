@@ -18,7 +18,7 @@ const { localizationLabels, parseTomlStrings } = await import("../dist/shared/lo
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const englishLabels = localizationLabels(parseTomlStrings(await readFile(path.join(repoRoot, "resources/BuiltinStrings/strings.en.toml"), "utf8")));
 const cram = "/data/sample.cram";
-const hs37d5 = { id: "hs37d5", kind: "genome", name: "hs37d5", installArguments: ["ref", "library", "--install", "hs37d5"] };
+const hs37d5 = { id: "hs37d5", kind: "genome", name: "hs37d5", installArguments: ["ref", "get", "hs37d5"] };
 
 function manifest() {
   return {
@@ -60,7 +60,7 @@ function fakeServer(t, missing, onCheck = () => {}) {
 function holdBack(t, missing, onCheck) {
   Object.assign(state, createInitialState(), { manifest: manifest(), labels: englishLabels });
   const requests = fakeServer(t, missing, onCheck);
-  const action = { id: "info", title: "Info", command: { executable: "tool", arguments: ["info", "--input", "{{bam_path}}"] } };
+  const action = { id: "inspect", title: "Inspect", command: { executable: "tool", arguments: ["inspect", "--input", "{{bam_path}}"] } };
   const reference = { pageID: "main", sectionID: "info", actionID: "info" };
   return { action, reference, requests, urls: () => requests.map((request) => request.url) };
 }

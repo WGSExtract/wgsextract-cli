@@ -63,8 +63,8 @@
 
   /* Command palette / advanced workspace entries: [label, op, icon, group, page] */
   data.ops = [
-    ["Describe a file (build, coverage, integrity)", "info", "search", "Files", "directions/c/file.html"],
-    ["Identify sequencer and read layout", "bam/identify", "search", "Files", "directions/c/file.html"],
+    ["Describe a file (build, coverage, integrity)", "inspect", "search", "Files", "directions/c/file.html"],
+    ["Identify sequencer and read layout", "inspect/build", "search", "Files", "directions/c/file.html"],
     ["Make DNA-test files (microarray)", "microarray", "chip", "Genealogy", "directions/c/microarray.html"],
     ["Find Y haplogroup", "lineage/y", "y-lineage", "Genealogy", "directions/c/ancestry.html"],
     ["Find mtDNA haplogroup", "lineage/mt", "mt-ring", "Genealogy", "directions/c/ancestry.html"],
@@ -95,9 +95,9 @@
     ["Personal report", "report", "scroll-text", "Annotate", "directions/c/file.html"],
     ["Pharmacogenomics (PharmCAT)", "health/pgx", "annotate", "Annotate", "directions/c/advanced.html"],
     ["HLA / CYP2D6 / SMN typing", "health/hla", "relate", "Annotate", "directions/c/advanced.html"],
-    ["Install a reference genome", "ref/library", "reference", "References", "directions/c/references.html"],
+    ["Install a reference genome", "ref/get", "reference", "References", "directions/c/references.html"],
     ["Index / verify a reference", "ref/index", "reference", "References", "directions/c/references.html"],
-    ["Download example genomes", "example-genome/download", "download", "References", "directions/c/setup.html"],
+    ["Download example genomes", "library/examples", "download", "References", "directions/c/setup.html"],
     ["Repair FTDNA BAM", "reads/repair", "pencil", "Utilities", "directions/c/advanced.html"],
     ["Check installed tools", "tools/check", "terminal", "Utilities", "directions/c/settings.html"],
   ];

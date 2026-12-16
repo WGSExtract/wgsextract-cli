@@ -1,4 +1,4 @@
-"""`sample show|set|unset|detect-sex`: a sample's workspace, wgsextract.sample.toml."""
+"""`library facts [set|unset|detect-sex]`: a sample's workspace, wgsextract.sample.toml."""
 
 import os
 import re
@@ -6,11 +6,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
-from wgsextract_cli.api._specs.sample import (
-    SampleDetectSexParams,
-    SampleSetParams,
-    SampleShowParams,
-    SampleUnsetParams,
+from wgsextract_cli.api._specs.library import (
+    LibraryFactsDetectSexParams,
+    LibraryFactsParams,
+    LibraryFactsSetParams,
+    LibraryFactsUnsetParams,
 )
 from wgsextract_cli.core import online_only, read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
@@ -61,7 +61,9 @@ def _value(value: object) -> str:
     return str(value)
 
 
-def _report(params: SampleShowParams | SampleSetParams | SampleUnsetParams) -> None:
+def _report(
+    params: LibraryFactsParams | LibraryFactsSetParams | LibraryFactsUnsetParams,
+) -> None:
     workspace = SampleWorkspace(params.folder)
     data = workspace.describe(params.input)
     current_result().set_details(data)
@@ -77,7 +79,9 @@ def _report(params: SampleShowParams | SampleSetParams | SampleUnsetParams) -> N
             + ", ".join(f"{k} = {v}" for k, v in overrides.items())
         )
     elif not any("overrides" in entry for entry in data["files"].values()):
-        human_output("Overrides: none (set with 'wgsextract sample set --sex Female')")
+        human_output(
+            "Overrides: none (set with 'wgsextract library facts set --sex Female')"
+        )
     if "effective" in data:
         human_output(f"\nIn effect for {data['file']}:")
         effective = data["effective"]
@@ -103,7 +107,7 @@ def _report(params: SampleShowParams | SampleSetParams | SampleUnsetParams) -> N
                 f"{shown}  ({source})"
             )
         if not effective:
-            human_output("  nothing recorded; run 'wgsextract info' to detect it.")
+            human_output("  nothing recorded; run 'wgsextract inspect' to detect it.")
     if data["files"]:
         human_output("\nRecorded files:")
         for key, entry in data["files"].items():
@@ -132,11 +136,11 @@ def _report(params: SampleShowParams | SampleSetParams | SampleUnsetParams) -> N
             )
 
 
-def run_show(params: SampleShowParams) -> None:
+def run_show(params: LibraryFactsParams) -> None:
     _report(params)
 
 
-def run_set(params: SampleSetParams) -> None:
+def run_set(params: LibraryFactsSetParams) -> None:
     changes: OverrideChanges = {}
     if params.sex is not None:
         changes["sex"] = params.sex
@@ -146,7 +150,7 @@ def run_set(params: SampleSetParams) -> None:
     _report(params)
 
 
-def run_unset(params: SampleUnsetParams) -> None:
+def run_unset(params: LibraryFactsUnsetParams) -> None:
     changes: OverrideChanges = {}
     if params.sex:
         changes["sex"] = None
@@ -305,7 +309,7 @@ def _resolve_workspace_for_input(input_path: Path) -> SampleWorkspace | None:
     return workspace_for(input_path)
 
 
-def run_detect_sex(params: SampleDetectSexParams) -> None:
+def run_detect_sex(params: LibraryFactsDetectSexParams) -> None:
     result = current_result()
     input_path = params.input.expanduser().absolute()
     verify_paths_exist({"--input": str(input_path)})

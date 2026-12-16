@@ -26,10 +26,7 @@ export function referenceGenomeHref(code?: string): string {
 
 export function referenceRevisionFromJobs(jobs: readonly Job[]): string {
   return jobs
-    .filter(
-      (job) =>
-        job.status === "succeeded" && ["ref/library", "ref/index", "ref/verify", "ref/library-delete"].includes(job.op)
-    )
+    .filter((job) => job.status === "succeeded" && ["ref/get", "ref/index", "ref/check", "ref/remove"].includes(job.op))
     .map((job) => job.id)
     .sort()
     .join(",");

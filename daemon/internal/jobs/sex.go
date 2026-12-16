@@ -9,7 +9,7 @@ import (
 
 const (
 	// DetectSexOp is the fast, bounded sample sex screening operation.
-	DetectSexOp = "sample/detect-sex"
+	DetectSexOp = "library/facts/detect-sex"
 
 	minValidSexInferenceVersion = 7
 	alignmentSexDefaultMethod   = "chrX/chrY depth"
@@ -68,7 +68,7 @@ func (r *ReceiptFileIdentity) Clone() *ReceiptFileIdentity {
 }
 
 // SexReceipt is a validated, typed observed-sex receipt extracted from a succeeded
-// sample/detect-sex or Y-corroborated detailed info/chip job record.
+// library/facts/detect-sex or Y-corroborated detailed info/chip job record.
 type SexReceipt struct {
 	JobID          string
 	Op             string
@@ -403,7 +403,7 @@ func parseRequiredInputSignature(raw json.RawMessage, expectedSize int64, expect
 	}
 }
 
-// ExtractSexReceipt normalizes a succeeded sample/detect-sex job with a full
+// ExtractSexReceipt normalizes a succeeded library/facts/detect-sex job with a full
 // verified input_signature without touching the filesystem. Unsigned or legacy
 // receipts remain readable in job history but are not promoted to library sex.
 func ExtractSexReceipt(rec *JobRecord, recordMtime int64, pending bool) *SexReceipt {

@@ -13,12 +13,12 @@ from wgsextract_cli.core.output_checks import vcf_record_count
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
 from wgsextract_cli.core.variant_files import (
-    check_vcf_build,
     match_chromosome_name,
     vcf_index_chromosomes,
 )
 
 from .annotation_helpers import annotate_vcf
+from .resource_ref_check import check_bigwig_build_concordance
 
 _WINDOW_SIZE = 1_000_000
 
@@ -134,7 +134,7 @@ def annotate_from_bigwig(
     variant's REF bases."""
     bw = open_bigwig(bigwig)
     try:
-        check_vcf_build(vcf_in, bw.chroms(), f"the {label} scores")
+        check_bigwig_build_concordance(vcf_in, bw.chroms(), bigwig, label)
         with tempfile.TemporaryDirectory(
             dir=scratch_parent(outdir), prefix=f".wgse_{tag.lower()}_"
         ) as work:
@@ -166,6 +166,7 @@ def annotate_from_bigwig(
                     f'Description="{description} (maximum over the REF bases)">'
                 ],
                 threads=threads,
+                pre_validated_scores=True,
             )
     finally:
         bw.close()

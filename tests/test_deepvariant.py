@@ -236,7 +236,9 @@ def call(dv, *options, reads=None, out=None, threads="4"):
 def test_963_par_free_haploid_calls_do_not_pass_an_empty_par_bed(dv, contig, bounded):
     dv.sample = _LazyCramSample(dv.tmp / "hg38", contig=contig, assembly="GRCh38")
     if contig != "chrM":
-        fast_run_wgsextract("sample", "set", "--input", dv.sample.bam, "--sex", "Male")
+        fast_run_wgsextract(
+            "library", "facts", "set", "--input", dv.sample.bam, "--sex", "Male"
+        )
     call(dv, *(["--region", contig] if bounded else []))
     calls = [
         (*row[:-1], row[-1].replace("|", "/"))
@@ -778,5 +780,5 @@ def woman_sample(dv, extra_contigs: tuple[str, ...] = ()):
         for i, start in enumerate(range(500, 2400, 5))
     ]
     bam = sam_to_bam(lines, root / "woman.bam")
-    fast_run_wgsextract("sample", "set", "--input", bam, "--sex", "Female")
+    fast_run_wgsextract("library", "facts", "set", "--input", bam, "--sex", "Female")
     return SimpleNamespace(ref=str(ref), bam=bam)

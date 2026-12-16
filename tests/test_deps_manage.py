@@ -127,7 +127,7 @@ def test_list_names_the_commands_that_use_each_tool(host, capsys):
     _, document = _json(capsys, "tools", "list")
 
     assert "qc vcf" in _row(document, "discvrseq")["used_by"]
-    assert "vcf info" in _row(document, "bcftools")["used_by"]
+    assert "vcf index" in _row(document, "bcftools")["used_by"]
     assert all(isinstance(row["used_by"], list) for row in document["details"]["tools"])
 
 
@@ -250,6 +250,7 @@ def test_needs_names_a_missing_tool_with_its_install(host, multiqc_env, capsys):
 
     assert item["kind"] == "tool" and item["name"] == "multiqc"
     assert item["installArguments"] == ["tools", "install", "multiqc"]
+    assert _needs(capsys, "qc", "multiqc", "--metrics-only", "-i", ".") == []
 
 
 def test_needs_names_a_tool_an_option_asks_for(host, multiqc_env, capsys):

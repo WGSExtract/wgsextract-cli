@@ -34,31 +34,20 @@ HAPLOTYPES = ("iupac", "alt", "1", "2")
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfInfoParams(_VcfFileParams):
-    """Inspect a VCF, gVCF, or BCF file: reference build/model, samples, counts, and format."""
-
-    COMMAND = "vcf info"
-
-    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
-    ref: Path | None = ref_param()
-
-
-@dataclass(frozen=True, kw_only=True)
 class VcfIndexParams(_VcfFileParams):
-    """Index a bgzipped VCF (``.tbi``, or ``.csi`` >512 Mb) or BCF (``.csi``)
-    in place, or verify an existing index. Use ``vcf compress`` for plain/gzip VCFs."""
+    """Index a bgzipped VCF (``.tbi``/``.csi``) or BCF in place, or verify it."""
 
     COMMAND = "vcf index"
 
     vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
     verify: bool = param(
         False,
-        help="Verify existing companion index instead of rebuilding.",
+        help="Verify existing index instead of rebuilding.",
         action="store_true",
     )
     touch: bool = param(
         True,
-        help="With --verify, refresh valid index mtime (--no-touch for read-only).",
+        help="Refresh valid index mtime with --verify.",
         action="boolean_optional",
     )
 

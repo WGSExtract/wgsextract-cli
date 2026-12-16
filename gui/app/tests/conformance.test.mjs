@@ -346,10 +346,15 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
     ["VCF / gVCF", "Analyze & Report"], ["VCF / gVCF", "Extract & Transform"],
     ["RAW", "Analyze & Report"], ["RAW", "Extract & Transform"],
   ]);
-  // Each Analyze & Report page leads with the CLI's `info`, which describes every kind of sample file.
-  for (const [id, input] of [["fastq", "{{fastq_r1}}"], ["info-bam", "{{bam_path}}"], ["vcf", "{{vcf_path}}"], ["raw", "{{chip_file}}"]]) {
+  // Each Analyze & Report page leads with `inspect` (or `info chip` for microarray RAW).
+  for (const [id, expected] of [
+    ["fastq", ["inspect", "--input", "{{fastq_r1}}"]],
+    ["info-bam", ["inspect", "--input", "{{bam_path}}"]],
+    ["vcf", ["inspect", "--input", "{{vcf_path}}"]],
+    ["raw", ["info", "chip", "--input", "{{chip_file}}"]],
+  ]) {
     const first = bundle.manifest.pages.find((page) => page.id === id).sections.flatMap((section) => section.actions ?? [])[0];
-    assert.deepEqual(first.command.arguments.slice(0, 3), ["info", "--input", input], id);
+    assert.deepEqual(first.command.arguments.slice(0, expected.length), expected, id);
   }
   // Basecalling reads POD5 signal and writes reads: it is FASTQ work, not microarray RAW.
   const sectionIds = (id) => bundle.manifest.pages.find((page) => page.id === id).sections.map((section) => section.id);
@@ -416,11 +421,11 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   const downloadAction = testDataset.actions.find((action) => action.id === "test-dataset-download");
   assert.ok(downloadAction, "test genome download action exists");
   const libraryArguments = [["--ref", "{{ref_path}}"], ["--mygenomes-library", "{{mygenomes_library}}"]];
-  assert.deepEqual(downloadAction.command.arguments, ["ref", "test-genome", "--install"]);
+  assert.deepEqual(downloadAction.command.arguments, ["library", "examples", "--test-genome", "--install"]);
   assert.deepEqual(downloadAction.command.optionalArguments, libraryArguments);
   const deleteAction = testDataset.actions.find((action) => action.id === "test-dataset-delete");
   assert.ok(deleteAction, "test genome delete action exists");
-  assert.deepEqual(deleteAction.command.arguments, ["ref", "test-genome", "--delete"]);
+  assert.deepEqual(deleteAction.command.arguments, ["library", "examples", "--test-genome", "--delete"]);
   assert.deepEqual(deleteAction.command.optionalArguments, libraryArguments);
   assert.ok(deleteAction.confirm);
 
@@ -583,7 +588,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
     vcfInfo.actions.map((action) => action.id),
     ["vcf-basic-info", "vcf-qc", "view-vcf", "vcf-variantqc", "vcf-granite-qc"],
   );
-  assert.deepEqual(vcfInfo.actions[0].command.arguments, ["info", "--input", "{{vcf_path}}"]);
+  assert.deepEqual(vcfInfo.actions[0].command.arguments, ["inspect", "--input", "{{vcf_path}}"]);
   assert.deepEqual(vcfInfo.actions[1].command.arguments, ["qc", "vcf", "--vcf-input", "{{vcf_path}}"]);
   assert.equal(vcfInfo.actions[2].viewerInput, "vcf_path");
   assert.deepEqual(vcfInfo.actions[2].prerequisiteArguments, ["consensus", "apply", "--vcf-input", "{{vcf_path}}"]);
@@ -606,7 +611,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
     bundleRootPath: wgsExtractBundleRoot,
   });
   const basicCmd = displayCommand(vcfInfo.actions[0].command, multiVcfContext);
-  assert.match(basicCmd, / info --input \/data\/first\.vcf\.gz$/);
+  assert.match(basicCmd, / inspect --input \/data\/first\.vcf\.gz$/);
   const graniteCmd = displayCommand(vcfInfo.actions[4].command, multiVcfContext);
   assert.match(graniteCmd, /qc vcf --engine granite --vcf-input \/data\/first\.vcf\.gz$/);
   const variantqcCmd = displayCommand(vcfInfo.actions[3].command, multiVcfContext);

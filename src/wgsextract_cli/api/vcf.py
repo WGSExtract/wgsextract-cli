@@ -54,7 +54,6 @@ from .vcf_specs.files import VcfConvertParams as VcfConvertParams
 from .vcf_specs.files import VcfExportParams as VcfExportParams
 from .vcf_specs.files import VcfFilterParams as VcfFilterParams
 from .vcf_specs.files import VcfIndexParams as VcfIndexParams
-from .vcf_specs.files import VcfInfoParams as VcfInfoParams
 from .vcf_specs.files import VcfMergeParams as VcfMergeParams
 from .vcf_specs.files import VcfRepairParams as VcfRepairParams
 from .vcf_specs.files import VcfSortParams as VcfSortParams
@@ -147,7 +146,6 @@ __all__ = [
     "HAPLOTYPES",
     "VcfFilterParams",
     "VcfRepairParams",
-    "VcfInfoParams",
     "VcfIndexParams",
     "VcfUnindexParams",
     "VcfCompressParams",
@@ -158,7 +156,6 @@ __all__ = [
     "VcfCompareParams",
     "VcfTrioParams",
     "filter",
-    "info",
     "index",
     "unindex",
     "compress",
@@ -194,19 +191,6 @@ def clair3_onnx(
     from wgsextract_cli.commands.clair3_onnx import run_inference
 
     return execute(params, run_inference, progress=progress, cancel=cancel, check=check)
-
-
-def info(
-    params: VcfInfoParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Inspect a VCF/gVCF/BCF header, reference model/build, samples, and variant counts."""
-    from wgsextract_cli.commands.vcf.info import run_vcf_info
-
-    return execute(params, run_vcf_info, progress=progress, cancel=cancel, check=check)
 
 
 def index(

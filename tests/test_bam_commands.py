@@ -1,4 +1,4 @@
-"""`reads` sort/index/unindex/unsort/convert/merge and `bam identify` on a
+"""`reads` sort/index/unindex/unsort/convert/merge and `inspect build` on a
 tiny BAM: the exact reads, flags and headers each one writes, the reference a CRAM
 is made with, and what is left behind when a step fails."""
 
@@ -415,7 +415,12 @@ _READS_CMDS = frozenset({"convert", "sort", "unsort", "index", "unindex", "merge
 
 
 def _bam(*argv: str) -> None:
-    group = "reads" if argv and argv[0] in _READS_CMDS else "bam"
+    if argv and argv[0] in _READS_CMDS:
+        group = "reads"
+    elif argv and argv[0] == "build":
+        group = "inspect"
+    else:
+        group = "bam"
     extra = (
         []
         if argv[:3] in {("convert", "--to", "cram"), ("convert", "--to", "bam")}
@@ -711,7 +716,7 @@ def test_sort_refuses_when_outdir_lacks_space(genome, tmp_path, monkeypatch):
     assert list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.parametrize("cmd", ["index", "identify", "unindex"])
+@pytest.mark.parametrize("cmd", ["index", "build", "unindex"])
 def test_commands_need_an_input(cmd):
     with pytest.raises(WGSExtractError, match="input"):
         _bam(cmd)
@@ -1129,9 +1134,9 @@ def test_identify_logs_the_sequence_dictionary_signature(
 ):
     cram = _cram(genome, tmp_path)
     with caplog.at_level(logging.INFO):
-        _bam("identify", "--input", genome["bam"])
+        _bam("build", "--input", genome["bam"])
         # A CRAM's header is readable without its reference.
-        _bam("identify", "--input", str(cram))
+        _bam("build", "--input", str(cram))
     assert caplog.text.count(_signature(LENGTHS)) == 2
 
 

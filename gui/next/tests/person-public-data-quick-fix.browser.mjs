@@ -730,7 +730,7 @@ test(
 );
 
 test(
-  "Person page 409 file_online_only preserves server disclosure when follow-up estimate fails, and ref/library catalog hint offers inline Review download",
+  "Person page 409 file_online_only preserves server disclosure when follow-up estimate fails, and ref/get catalog hint offers inline Review download",
   { timeout: 60_000 },
   async (t) => {
     const url = await startPreview(t);
@@ -794,9 +794,9 @@ test(
                 severity: "error",
                 message: "Reference genome hs38 is not installed.",
                 repair: {
-                  op: "ref/library",
+                  op: "ref/get",
                   path: "/ref/hs38.fa",
-                  params: { install: "hs38" },
+                  params: { genome: "hs38" },
                   requires_consent: true,
                 },
               },
@@ -902,7 +902,7 @@ test(
     assert.equal(retryUrl.searchParams.get("allow_online_only"), "1");
     assert.equal(retryUrl.searchParams.get("online_only_digest"), serverDigest);
 
-    // 2. reference_unconfirmed with consent-required ref/library catalog hint offers inline Review download… -> installs -> relaunches coverage!
+    // 2. reference_unconfirmed with consent-required ref/get catalog hint offers inline Review download… -> installs -> relaunches coverage!
     const coverageRegion = page.getByRole("region", { name: "Coverage", exact: true });
     await coverageRegion.getByRole("button", { name: "Calculate coverage", exact: true }).click();
     await coverageRegion.getByRole("button", { name: "Review download…", exact: true }).click();

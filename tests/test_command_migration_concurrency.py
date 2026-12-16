@@ -701,7 +701,7 @@ def test_explicit_migrate_waits_for_lock_and_errors_clearly_on_timeout(
     monkeypatch: pytest.MonkeyPatch,
     _spawn_workers: tuple[_SpawnWorker, _SpawnWorker],
 ) -> None:
-    """Explicit ``mygenomes migrate`` waits for an active migration lock holder,
+    """Explicit ``library migrate`` waits for an active migration lock holder,
     and raises a clear WGSExtractError if the bounded wait expires."""
     import threading
 

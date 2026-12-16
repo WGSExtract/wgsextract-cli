@@ -236,7 +236,7 @@ def _ensure_multicontig_template(tmp_path_factory: pytest.TempPathFactory) -> Pa
                         f"\t*\t0\t0\t{bases}\t{'I' * len(bases)}\tRG:Z:reads"
                     )
         bam = _sorted_sam_to_bam(lines, root / "sample.bam")
-        run_wgsextract("sample", "set", "--input", bam, "--sex", "Male")
+        run_wgsextract("library", "facts", "set", "--input", bam, "--sex", "Male")
 
     return _build_session_dir(
         _session_cache_root(tmp_path_factory),
@@ -401,7 +401,9 @@ def _ensure_two_sample_template(tmp_path_factory: pytest.TempPathFactory) -> Pat
             lines = sam.stdout.splitlines()
             lines.insert(lines.index("@RG\tID:reads\tSM:sample"), "@RG\tID:b\tSM:b")
             sam_to_bam(lines, out_bam)
-        run_wgsextract("sample", "set", "--input", str(out_bam), "--sex", "Male")
+        run_wgsextract(
+            "library", "facts", "set", "--input", str(out_bam), "--sex", "Male"
+        )
 
     return _build_session_dir(
         _session_cache_root(tmp_path_factory),
@@ -467,7 +469,7 @@ def test_expected_wait_counts_workers_after_small_contigs_are_batched(
             for start in range(1, 400, 20)
         ]
     bam = _sorted_sam_to_bam(lines, tmp_path / "batched.bam")
-    run_wgsextract("sample", "set", "--input", bam, "--sex", "Male")
+    run_wgsextract("library", "facts", "set", "--input", bam, "--sex", "Male")
     params = api.CallSmallParams(
         input=Path(bam), ref=ref, outdir=tmp_path, threads=4, ploidy="GRCh38"
     )
@@ -523,14 +525,16 @@ def _parallel_match_templates(
         female_dir = root / "female"
         female_dir.mkdir()
         female_bam, _ = _female((male_bam, ref), female_dir)
-        run_wgsextract("sample", "set", "--input", female_bam, "--sex", "Female")
+        run_wgsextract(
+            "library", "facts", "set", "--input", female_bam, "--sex", "Female"
+        )
         for sex, bam in (("Male", male_bam), ("Female", female_bam)):
             cram_dir = root / f"{sex.lower()}-cram"
             cram_dir.mkdir()
             cram = str(cram_dir / "sample.cram")
             run_command(["samtools", "view", "-C", "-T", ref, "-o", cram, bam])
             run_command(["samtools", "index", cram])
-            run_wgsextract("sample", "set", "--input", cram, "--sex", sex)
+            run_wgsextract("library", "facts", "set", "--input", cram, "--sex", sex)
 
     root = _build_session_dir(
         _session_cache_root(tmp_path_factory),

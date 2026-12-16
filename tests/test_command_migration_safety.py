@@ -637,8 +637,8 @@ def test_explicit_job_file_path_respects_server_owner_lock_and_excludes_descenda
         assert job_file.read_bytes() == job_orig_bytes
         assert nested_temp_manifest.read_bytes() == temp_orig_bytes
 
-        cli_result = api.mygenomes.migrate(
-            api.mygenomes.MyGenomesMigrateParams(paths=(job_file,))
+        cli_result = api.library.migrate(
+            api.library.LibraryMigrateParams(paths=(job_file,))
         )
         assert cli_result.status == "ok"
         assert cli_result.details is not None
@@ -755,7 +755,7 @@ def test_migrate_rewrites_report_missing_command_prefixes_in_all_locations(
                             },
                             {
                                 "what": "Non-renamed command",
-                                "command": "wgsextract info --detailed -i sample.cram",
+                                "command": "wgsextract inspect --detailed -i sample.cram",
                             },
                             {
                                 "what": "Non-boundary prefix",
@@ -842,7 +842,7 @@ def test_migrate_rewrites_report_missing_command_prefixes_in_all_locations(
         'wgsextract health callability --vcf-input "my sample.vcf.gz" --panel acmg',
         "wgsextract health acmg",
         "health cyp2d6 -i sample.cram",
-        "wgsextract info --detailed -i sample.cram",
+        "wgsextract inspect --detailed -i sample.cram",
         f"wgsextract {retired_acmg}-extra --vcf-input a.vcf.gz",
     ]
 

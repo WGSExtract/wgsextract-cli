@@ -138,7 +138,7 @@
     }
   },
   // Before an action runs, `wgsextract tools needs` names the reference genome, annotation data or optional tool its command
-  // line needs that isn't installed; the app then offers to install it (`wgsextract ref library --install <code>`,
+  // line needs that isn't installed; the app then offers to install it (`wgsextract ref get <code>`,
   // `wgsextract tools install <tool>` and the like).
   "prerequisites": {
     "command": {

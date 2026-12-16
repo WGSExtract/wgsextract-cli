@@ -11,7 +11,7 @@ import pytest
 
 from tests.htslib_helpers import needs_tools
 from wgsextract_cli import api
-from wgsextract_cli.api import FastqInfoParams, InfoParams, VcfInfoParams
+from wgsextract_cli.api import InspectParams
 from wgsextract_cli.commands.info.cache import input_signature
 from wgsextract_cli.commands.info.render import render_info
 from wgsextract_cli.commands.info.runner import _current_cached_metrics
@@ -457,7 +457,7 @@ def test_end_to_end_bam_fast_info_populates_file_origin_with_zero_writes(
     sam.unlink()
     before_entries = sorted(p.name for p in tmp_path.iterdir())
 
-    result = api.info.info(InfoParams(input=bam, detailed=False, cache=False))
+    result = api.inspect.inspect(InspectParams(input=bam, detailed=False, cache=False))
     # P1: read-only inspect (cache=False) MUST leave source folder untouched (zero NAS writes).
     assert sorted(p.name for p in tmp_path.iterdir()) == before_entries
 
@@ -491,7 +491,7 @@ def test_end_to_end_fastq_info_lone_r1_vs_single_end(tmp_path: Path) -> None:
             compresslevel=1,
         )
     )
-    r1_result = api.fastq.info(FastqInfoParams(input=lone_r1))
+    r1_result = api.inspect.inspect(InspectParams(input=lone_r1))
     assert r1_result.details is not None
     assert r1_result.details["layout"] == "read 1 only (its R2 file is missing)"
     r1_origin = r1_result.details["file_origin"]
@@ -514,7 +514,7 @@ def test_end_to_end_fastq_info_lone_r1_vs_single_end(tmp_path: Path) -> None:
             compresslevel=1,
         )
     )
-    se_result = api.fastq.info(FastqInfoParams(input=single))
+    se_result = api.inspect.inspect(InspectParams(input=single))
     assert se_result.details is not None
     se_origin = se_result.details["file_origin"]
     assert isinstance(se_origin, dict)
@@ -537,7 +537,7 @@ def test_end_to_end_vcf_info_populates_file_origin(tmp_path: Path) -> None:
         + "\n",
         encoding="utf-8",
     )
-    result = api.vcf.info(VcfInfoParams(vcf_input=vcf))
+    result = api.inspect.inspect(InspectParams(input=vcf))
     assert result.details is not None
     origin = result.details["file_origin"]
     assert isinstance(origin, dict)
@@ -567,7 +567,7 @@ def test_end_to_end_vcf_info_populates_file_origin(tmp_path: Path) -> None:
         + "\n",
         encoding="utf-8",
     )
-    inc_result = api.vcf.info(VcfInfoParams(vcf_input=incidental))
+    inc_result = api.inspect.inspect(InspectParams(input=incidental))
     assert inc_result.details is not None
     inc_sources = inc_result.details["sources"]
     assert isinstance(inc_sources, list)
@@ -583,7 +583,7 @@ def test_single_end_casava_fastq_reports_paired_false_and_platform_fact_v5(
     """Single-end Illumina FASTQ with CASAVA 1:N:0 header (no R1 token) reports paired=False,
     and platform FactSpec version is bumped to 5 so /1 /2 mate-suffixed read names refresh."""
     from wgsextract_cli import api
-    from wgsextract_cli.api import FastqInfoParams
+    from wgsextract_cli.api import InspectParams
     from wgsextract_cli.core.sample_facts import FACTS
 
     assert FACTS["platform"].version >= 5
@@ -597,7 +597,7 @@ def test_single_end_casava_fastq_reports_paired_false_and_platform_fact_v5(
         + "\n",
         encoding="utf-8",
     )
-    res = api.fastq.info(FastqInfoParams(input=fq))
+    res = api.inspect.inspect(InspectParams(input=fq))
     assert res.details is not None
     assert res.details["layout"] == "single-end"
     origin = res.details["file_origin"]
@@ -625,7 +625,7 @@ def test_single_end_casava_fastq_reports_paired_false_and_platform_fact_v5(
     l2 = lane_dir / "sample_L002.fastq"
     l1.write_text(interleaved_reads, encoding="utf-8")
     l2.write_text(interleaved_reads, encoding="utf-8")
-    lane_res = api.fastq.info(FastqInfoParams(input=l1))
+    lane_res = api.inspect.inspect(InspectParams(input=l1))
     assert lane_res.details is not None
     assert lane_res.details["layout"] == "interleaved pairs"
     lane_origin = lane_res.details["file_origin"]
@@ -647,7 +647,7 @@ def test_single_end_casava_fastq_reports_paired_false_and_platform_fact_v5(
         + "\n",
         encoding="utf-8",
     )
-    mixed_res = api.fastq.info(FastqInfoParams(input=m1))
+    mixed_res = api.inspect.inspect(InspectParams(input=m1))
     assert mixed_res.details is not None
     mixed_origin = mixed_res.details["file_origin"]
     assert isinstance(mixed_origin, dict)

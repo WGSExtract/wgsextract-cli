@@ -1,4 +1,4 @@
-"""`vcf info`: fast summary of a VCF, gVCF, or BCF file (header, build/model, samples, counts)."""
+"""VCF/gVCF/BCF inspection for ``inspect``: header, build/model, samples, counts."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.api.vcf_specs.files import VcfInfoParams
+from wgsextract_cli.api._specs.inspect import InspectParams
 from wgsextract_cli.core import sample_workspace
 from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -34,8 +34,6 @@ from wgsextract_cli.core.variant_files import (
 )
 from wgsextract_cli.core.vcf_input import is_gvcf
 from wgsextract_cli.core.vcf_reference import identify_vcf_reference
-
-from .basic import require_vcf_input, vcf_input_handler
 
 _MAX_UNINDEXED_SCAN_BYTES = (
     16 * 1024 * 1024
@@ -227,14 +225,14 @@ def _render_vcf_info(data: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def run_vcf_info(params: VcfInfoParams) -> None:
-    input_file = require_vcf_input(params)
-    verify_paths_exist({"--vcf-input": input_file})
+def run_vcf_info(params: InspectParams) -> None:
+    input_file = os.fspath(params.input)
+    verify_paths_exist({"--input": input_file})
     verify_dependencies(["bcftools"])
     log_dependency_info(["bcftools"])
 
     path = Path(absolute_path(input_file))
-    current_result().add_input(str(path), "vcf_input" if params.vcf_input else "input")
+    current_result().add_input(str(path), "input")
 
     ref_arg = os.fspath(params.ref) if params.ref else None
     user_fasta = ref_arg if ref_arg and is_fasta_path(ref_arg) else None
@@ -336,6 +334,3 @@ def run_vcf_info(params: VcfInfoParams) -> None:
         size_bytes=size_bytes,
     )
     human_output(_render_vcf_info(data))
-
-
-cmd_vcf_info = vcf_input_handler(VcfInfoParams, run_vcf_info)

@@ -717,7 +717,7 @@ def test_a_sex_override_that_the_reads_contradict_is_flagged(
     for suffix in ("", ".bai"):
         shutil.copy2(family / f"dad.bam{suffix}", folder / f"dad.bam{suffix}")
     bam = folder / "dad.bam"
-    api.sample.set_overrides(api.SampleSetParams(input=bam, sex="Female"))
+    api.library.facts_set(api.LibraryFactsSetParams(input=bam, sex="Female"))
     mom = _copy_sketches(_family_sketches, tmp_path / "sk", "mom")["mom"]
 
     result = _relate(family, tmp_path / "out", bam, mom)
@@ -730,7 +730,7 @@ def test_a_sex_override_that_the_reads_contradict_is_flagged(
         "recorded": "Female",
     }
     assert all(value not in warning.message for value in ("dad", "Male", "Female"))
-    shown = api.sample.show(api.SampleShowParams(input=bam)).details
+    shown = api.library.facts(api.LibraryFactsParams(input=bam)).details
     assert "somalier_sex" in str(shown) and "Male" in str(shown)
 
 

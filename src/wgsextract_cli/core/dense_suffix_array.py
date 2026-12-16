@@ -4,7 +4,7 @@
 the suffix-array position of every ``interval``-th row (0.8 GB for hs38 at
 16). ``wgse-bwa mem`` then locates seeds with shorter walks, with identical
 alignments, and holds the file in RAM. WGS Extract never builds or uses it
-unless asked: ``ref dense-sa`` builds it, and ``align``/``realign`` read it
+unless asked: ``ref index --dense-sa`` builds it, and ``align``/``realign`` read it
 only with ``--dense-suffix-array`` or config ``dense_suffix_array = true``;
 otherwise they tell supported builds ``--dense-sa off``. Production 0.11.0
 and 0.12.0 cannot disable automatic reading, so alignment refuses those
@@ -198,12 +198,12 @@ def for_alignment(
             f"wgse-bwa {native.version} cannot disable automatic dense suffix-array "
             f"loading, but {present[0]} is present. Upgrade wgse-bwa to {minimum} "
             "or later, or remove the side files with "
-            f"`wgsextract ref dense-sa --ref {quote(ref)} --delete`; otherwise their "
+            f"`wgsextract ref index --dense-sa --ref {quote(ref)} --delete`; otherwise their "
             "memory use cannot follow this run's dense-suffix-array setting."
         )
     if not enabled:
         return None
-    command = f"wgsextract ref dense-sa --ref {ref}"
+    command = f"wgsextract ref index --dense-sa --ref {ref}"
     if native is None:
         _warn_once(
             "no_wgse_bwa",

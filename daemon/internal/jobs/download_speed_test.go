@@ -93,7 +93,7 @@ func TestEventHubPreservesBytesPerSecondOnJobAndGlobalEvents(t *testing.T) {
 	total := int64(50_000_000)
 	published := hub.Publish(
 		"dl-1",
-		"ref/download",
+		"ref/get",
 		ProgressEvent(0, "2026-12-15T00:00:00Z", &JobProgress{
 			Stage:          "download",
 			BytesDone:      &done,

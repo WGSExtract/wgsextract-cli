@@ -28,6 +28,7 @@ import {
 } from "../src/jobs/polling.ts";
 import { diagnosticAdvice } from "../src/jobs/failure-advice.ts";
 import { readLogSnapshot } from "../src/jobs/log.ts";
+import { jobTitle, savedRecipeSelector, savedRecipeSlug, toolHref } from "../src/jobs/details.ts";
 import { needsPublicData, publicDataHref } from "../src/jobs/recovery.ts";
 import { offlineRefHref } from "../src/tools/context.ts";
 import { relatednessPairs, relatednessPeople, relatednessSamples } from "../src/jobs/relatedness.ts";
@@ -148,7 +149,7 @@ test("Jobs keeps unexplained failures separate from attempts already rerun (#200
     { id: "work", status: "running" },
     { id: "done", status: "succeeded" },
   ];
-  const jobs = examples.map((job) => ({ op: "example-genome/list", created: "2026-01-01", ...job }));
+  const jobs = examples.map((job) => ({ op: "library/examples", created: "2026-01-01", ...job }));
   const { running, queued, attention, history } = groupJobs(jobs);
   assert.deepEqual(
     running.map((job) => job.id),
@@ -206,8 +207,8 @@ test("A replayed measured step advances the bar, but a job boundary does not (#2
 test("Jobs separates active downloads while surfacing a failed download in Needs you", () => {
   const jobs: Job[] = [
     { id: "local", op: "ref/index", status: "running", created: "2026-01-01" },
-    { id: "paused", op: "ref/library", lane: "download", status: "cancelled", created: "2026-01-01" },
-    { id: "fetch", op: "ref/library", lane: "download", status: "running", created: "2026-01-02" },
+    { id: "paused", op: "ref/get", lane: "download", status: "cancelled", created: "2026-01-01" },
+    { id: "fetch", op: "ref/get", lane: "download", status: "running", created: "2026-01-02" },
     { id: "missing", op: "ref/clinvar", lane: "download", status: "failed", created: "2026-01-03" },
   ];
   const groups = groupJobs(jobs);
@@ -253,7 +254,7 @@ test("#2180: diagnosticAdvice routes vep_cache_missing to Reference data and mis
   assert.equal(mismatch?.href, "/next/references/genomes");
 });
 
-test("#2180: public-data fallback routes non-genome jobs to Reference data and ref/library to Reference genomes", () => {
+test("#2180: public-data fallback routes non-genome jobs to Reference data and ref/get to Reference genomes", () => {
   const cancelledMicroarray: Job = {
     id: "micro-1",
     op: "microarray",
@@ -265,16 +266,65 @@ test("#2180: public-data fallback routes non-genome jobs to Reference data and r
   assert.equal(publicDataHref(cancelledMicroarray), "/next/references/data");
   assert.equal(publicDataHref({ op: "health/pgs" }), "/next/references/data");
   assert.equal(publicDataHref({ op: "ref/clinvar" }), "/next/references/data");
-  assert.equal(publicDataHref({ op: "ref/library" }), "/next/references/genomes");
+  assert.equal(publicDataHref({ op: "ref/get" }), "/next/references/genomes");
   assert.equal(
-    publicDataHref({ op: "ref/library", reference_download: { code: "hs38", library: "/ref" } }),
+    publicDataHref({ op: "ref/get", reference_download: { code: "hs38", library: "/ref" } }),
     "/next/references/genomes"
   );
   assert.equal(offlineRefHref("reads/align"), "/next/references/genomes");
   assert.equal(offlineRefHref("reads/realign"), "/next/references/genomes");
   assert.equal(offlineRefHref("ref/index"), "/next/references/genomes");
+  assert.equal(offlineRefHref("ref/check"), "/next/references/genomes");
   assert.equal(offlineRefHref("annotate/vep"), "/next/references/data");
   assert.equal(offlineRefHref("microarray"), "/next/references/data");
+});
+
+test("#2181: jobTitle distinguishes ref/index dense-sa and ref/check count-ns modes", () => {
+  assert.notEqual(jobTitle({ op: "ref/index" }), jobTitle({ op: "ref/index", recipe_selector: "dense-sa" }));
+  assert.notEqual(jobTitle({ op: "ref/check" }), jobTitle({ op: "ref/check", recipe_selector: "count-ns" }));
+  assert.equal(
+    savedRecipeSlug({
+      id: "c1",
+      op: "ref/check",
+      recipe_selector: "count-ns",
+      status: "succeeded",
+      created: "2026-01-01",
+    }),
+    "reference-n-counts"
+  );
+  assert.equal(
+    savedRecipeSlug({
+      id: "i1",
+      op: "ref/index",
+      recipe_selector: "dense-sa",
+      status: "succeeded",
+      created: "2026-01-01",
+    }),
+    "sort-index"
+  );
+  assert.equal(
+    savedRecipeSelector({
+      id: "i1",
+      op: "ref/index",
+      recipe_selector: "dense-sa",
+      status: "succeeded",
+      created: "2026-01-01",
+    }),
+    "dense-sa"
+  );
+  const verifyJob: Job = { id: "v1", op: "ref/check", status: "succeeded", created: "2026-01-01" };
+  assert.equal(toolHref(verifyJob.op, savedRecipeSlug(verifyJob), savedRecipeSelector(verifyJob)), undefined);
+  const countNsJob: Job = {
+    id: "c2",
+    op: "ref/check",
+    recipe_selector: "count-ns",
+    status: "succeeded",
+    created: "2026-01-01",
+  };
+  assert.match(
+    toolHref(countNsJob.op, savedRecipeSlug(countNsJob), savedRecipeSelector(countNsJob)) ?? "",
+    /reference-n-counts/
+  );
 });
 
 test("#2223: onlineOnlyName extracts filename from server message and falls back cleanly", () => {
@@ -526,12 +576,12 @@ test("#2684: isBackgroundProbe separates internal query probes from user jobs an
       origin: { surface: "tools" },
     },
     { id: "probe-ref", op: "ref/status", kind: "query", status: "succeeded", created },
-    { id: "probe-lib", op: "ref/library-list", status: "succeeded", created },
+    { id: "probe-lib", op: "ref/list", status: "succeeded", created },
     { id: "probe-deps-list", op: "tools/list", status: "running", created },
     { id: "probe-deps-check", op: "tools/check", kind: "query", status: "succeeded", created },
     {
       id: "probe-automatic",
-      op: "mygenomes/scan",
+      op: "library/scan",
       kind: "query",
       status: "succeeded",
       created,
@@ -685,4 +735,66 @@ test("#2644: createJobsApi().follow stops delivering events immediately upon cal
   assert.ok(schedules > 1);
   assert.equal(sawDeliveredTerminal, true, "must verify terminal event delivery when chunk wins");
   assert.equal(sawStallRejection, true, "must verify rejection when header/heartbeat stall timer wins");
+});
+
+test("#2181: compact library/examples list views title and classify every mode without params", () => {
+  const created = "2026-12-16T00:00:00Z";
+  // Exact compact /api/next/jobs list-response shapes (no `params` field).
+  const listJob: Job = { id: "ex-list", op: "library/examples", kind: "query", status: "succeeded", created };
+  const downloadJob: Job = {
+    id: "ex-dl",
+    op: "library/examples",
+    kind: "job",
+    lane: "download",
+    recipe_selector: "download",
+    status: "running",
+    created,
+  };
+  const statusJob: Job = {
+    id: "tg-status",
+    op: "library/examples",
+    kind: "query",
+    recipe_selector: "test-genome-status",
+    status: "succeeded",
+    created,
+  };
+  const installJob: Job = {
+    id: "tg-install",
+    op: "library/examples",
+    kind: "job",
+    lane: "download",
+    recipe_selector: "test-genome-install",
+    status: "running",
+    created,
+  };
+  const deleteJob: Job = {
+    id: "tg-delete",
+    op: "library/examples",
+    kind: "job",
+    destructive: true,
+    recipe_selector: "test-genome-delete",
+    status: "succeeded",
+    created,
+  };
+  const legacyDeleteJob: Job = {
+    id: "tg-delete-no-selector",
+    op: "library/examples",
+    kind: "job",
+    destructive: true,
+    status: "succeeded",
+    created,
+  };
+
+  assert.equal(jobTitle(listJob), "List example genomes");
+  assert.equal(jobTitle(downloadJob), "Download example genome");
+  assert.equal(jobTitle(statusJob), "Check test genome");
+  assert.equal(jobTitle(installJob), "Test genome download");
+  assert.equal(jobTitle(deleteJob), "Delete test genome");
+  assert.equal(jobTitle(legacyDeleteJob), "Delete test genome");
+
+  assert.equal(isBackgroundProbe(listJob), true);
+  assert.equal(isBackgroundProbe(statusJob), true);
+  assert.equal(isBackgroundProbe(downloadJob), false);
+  assert.equal(isBackgroundProbe(installJob), false);
+  assert.equal(isBackgroundProbe(deleteJob), false);
 });

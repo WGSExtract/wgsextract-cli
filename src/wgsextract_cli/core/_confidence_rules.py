@@ -303,18 +303,14 @@ def classify(
 
 
 GENOTYPE_DEPTH_HELP = (
-    "Warn below this mean depth for this run; 0 disables (default: config "
-    "qc_min_diploid_depth 15, or qc_min_haploid_depth 3 for chrY/mtDNA)"
+    "Warn below mean depth (0 disables; default: config qc_min_*_depth)."
 )
 DEPTH_HELP = (
-    "Read depth below LOW labels a call low confidence, below HIGH "
-    "moderate (default: config confidence_min_depth 10, "
-    "confidence_high_depth 20; halved for haploid calls)"
+    "LOW/HIGH depth thresholds for call confidence "
+    "(default: config confidence_*_depth; halved if haploid)."
 )
 GQ_HELP = (
-    "Genotype quality below LOW labels a call low confidence, below "
-    "HIGH moderate (default: config confidence_min_gq 20, "
-    "confidence_high_gq 30)"
+    "LOW/HIGH GQ thresholds for call confidence (default: config confidence_*_gq)."
 )
 
 

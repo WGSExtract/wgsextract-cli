@@ -363,7 +363,7 @@ def test_cli_report_only_info_gets_a_card_and_manifest(tmp_path, sample_bam_dir)
     after the input, so the card's full-path record sits beside it."""
     rc, stdout, stderr = run_cli(
         [
-            "info",
+            "inspect",
             "--input",
             str(sample_bam_dir / "fake.bam"),
             "--ref",
@@ -374,14 +374,14 @@ def test_cli_report_only_info_gets_a_card_and_manifest(tmp_path, sample_bam_dir)
         ]
     )
     assert rc == 0, stderr
-    html = (tmp_path / "fake.bam_info.card.html").read_text(encoding="utf-8")
+    html = (tmp_path / "fake.bam_inspect.card.html").read_text(encoding="utf-8")
     assert_self_contained(html)
     # The printed summary is on the card, and so is the tool that made it.
     first_line = stdout.strip().splitlines()[0]
     assert first_line.split()[0] in html
     assert "samtools" in html and str(sample_bam_dir) not in html
     manifest = json.loads(
-        (tmp_path / "manifests" / "fake.bam_info.manifest.json").read_text(
+        (tmp_path / "manifests" / "fake.bam_inspect.manifest.json").read_text(
             encoding="utf-8"
         )
     )
@@ -428,7 +428,7 @@ def test_serve_jobs_write_a_card_when_the_request_asks(
     work.mkdir()
     other.mkdir()
     other2.mkdir()
-    card = work / "fake.bam_info.card.html"
+    card = work / "fake.bam_inspect.card.html"
 
     def run_default_server():
         with _serve(tmp_path, [work, other, sample_bam_dir], max_jobs=2) as client:
@@ -442,10 +442,10 @@ def test_serve_jobs_write_a_card_when_the_request_asks(
             }
             with concurrent.futures.ThreadPoolExecutor(max_workers=2) as inner:
                 plain_fut = inner.submit(
-                    client.request, "POST", "/ops/info?wait=120", plain_params
+                    client.request, "POST", "/ops/inspect?wait=120", plain_params
                 )
                 card_fut = inner.submit(
-                    client.request, "POST", "/ops/info?wait=120&card=1", card_params
+                    client.request, "POST", "/ops/inspect?wait=120&card=1", card_params
                 )
                 status, plain = plain_fut.result()
                 assert (status, plain["status"]) == (200, "succeeded"), plain
@@ -463,7 +463,7 @@ def test_serve_jobs_write_a_card_when_the_request_asks(
                 "input": str(sample_bam_dir / "fake.bam"),
                 "outdir": str(other2),
             }
-            return client.request("POST", "/ops/info?wait=120&card=0", params)
+            return client.request("POST", "/ops/inspect?wait=120&card=0", params)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         default_fut = pool.submit(run_default_server)
@@ -491,13 +491,13 @@ def test_cli_info_without_outdir_puts_its_card_in_the_default_wgse_folder(
     lab.mkdir()
     for name in ("fake.bam", "fake.bam.bai"):
         shutil.copy2(sample_bam_dir / name, lab / name)
-    rc, _, stderr = run_cli(["info", "--input", str(lab / "fake.bam"), "--card"])
+    rc, _, stderr = run_cli(["inspect", "--input", str(lab / "fake.bam"), "--card"])
     assert rc == 0, stderr
     assert "No result card written" not in stderr
-    card = lab / "WGSEv6" / "fake.bam_info.card.html"
+    card = lab / "WGSEv6" / "fake.bam_inspect.card.html"
     assert "Avg Read Length" in card.read_text(encoding="utf-8")
     manifest = json.loads(
-        (lab / "WGSEv6" / "manifests" / "fake.bam_info.manifest.json").read_text(
+        (lab / "WGSEv6" / "manifests" / "fake.bam_inspect.manifest.json").read_text(
             encoding="utf-8"
         )
     )
@@ -573,14 +573,14 @@ def test_server_job_card_stays_inside_the_allowed_folders(tmp_path):
     allowed, outside = tmp_path / "data", tmp_path / "outside"
     allowed.mkdir()
     (allowed / "s.bam").write_bytes(b"x")
-    result = results.CommandResult(command="info")
+    result = results.CommandResult(command="inspect")
     result.add_input(allowed / "s.bam")
     with read_scope.limited_to(lambda p: Path(p).is_relative_to(allowed)):
         assert result_card.card_path(result, outside) is None
         assert result.manifest_path() is None
         assert (
             result_card.card_path(result, allowed / "WGSEv6")
-            == allowed / "WGSEv6" / "s.bam_info.card.html"
+            == allowed / "WGSEv6" / "s.bam_inspect.card.html"
         )
 
 
@@ -596,7 +596,7 @@ def test_read_only_mcp_with_card_still_saves_nothing(
     for name in ("fake.bam", "fake.bam.bai"):
         shutil.copy2(sample_bam_dir / name, data / name)
     mcp = Mcp("--card", "--allow", str(data))
-    assert mcp.call("info", input=str(data / "fake.bam"))["isError"] is False
+    assert mcp.call("inspect", input=str(data / "fake.bam"))["isError"] is False
     assert mcp.close() == 0
     assert sorted(p.name for p in data.rglob("*")) == ["fake.bam", "fake.bam.bai"]
 
@@ -604,10 +604,10 @@ def test_read_only_mcp_with_card_still_saves_nothing(
 def test_cli_card_never_replaces_the_run_log(tmp_path, sample_bam_dir):
     """PR #1143 review: a --log-file named like the card was replaced by the
     card while the run still wrote to it."""
-    log = tmp_path / "fake.bam_info.card.html"
+    log = tmp_path / "fake.bam_inspect.card.html"
     rc, _, stderr = run_cli(
         [
-            "info",
+            "inspect",
             "--input",
             str(sample_bam_dir / "fake.bam"),
             "--outdir",
@@ -655,12 +655,12 @@ def test_bam_and_cram_of_one_sample_get_cards_of_their_own(tmp_path):
     names = []
     for name in ("s.bam", "s.cram"):
         (tmp_path / name).write_bytes(b"x")
-        result = results.CommandResult(command="info")
+        result = results.CommandResult(command="inspect")
         result.add_input(tmp_path / name)
         card = result_card.card_path(result, tmp_path / "WGSEv6")
         assert card is not None
         names.append(card.name)
-    assert names == ["s.bam_info.card.html", "s.cram_info.card.html"]
+    assert names == ["s.bam_inspect.card.html", "s.cram_inspect.card.html"]
 
 
 def test_cli_status_runs_write_no_card(tmp_path, sample_bam_dir):
@@ -688,7 +688,7 @@ def test_cli_missing_input_still_gets_a_failed_card(tmp_path):
     outdir = tmp_path / "results"
     rc, _, _ = run_cli(
         [
-            "info",
+            "inspect",
             "--input",
             str(tmp_path / "missing.bam"),
             "--outdir",
@@ -697,7 +697,7 @@ def test_cli_missing_input_still_gets_a_failed_card(tmp_path):
         ]
     )
     assert rc != 0
-    html = (outdir / "missing.bam_info.card.html").read_text(encoding="utf-8")
+    html = (outdir / "missing.bam_inspect.card.html").read_text(encoding="utf-8")
     assert "Failed" in html and str(tmp_path) not in html
 
 
@@ -859,7 +859,7 @@ def test_card_shows_model_tag_or_major_build_for_reference(
 ):
     ref = tmp_path / fasta_name
     ref.write_text(">chr1\nA\n", encoding="utf-8")
-    result = results.CommandResult("info")
+    result = results.CommandResult("inspect")
     result.set_reference(ref, build)
     html = result_card.render_card(result)
     assert f"Reference</th><td>{fasta_name}" in html

@@ -217,16 +217,16 @@ func genomeProvenance(code, file, label, tag string) Provenance {
 
 func genomeLibraryList(doc map[string]any) ([]any, string, error) {
 	if doc == nil {
-		return nil, "", errors.New("wgsextract ref library --list printed no genome list.")
+		return nil, "", errors.New("wgsextract ref list printed no genome list.")
 	}
 	details := asMap(doc["details"])
 	if details == nil {
-		return nil, "", errors.New("wgsextract ref library --list printed no genome list.")
+		return nil, "", errors.New("wgsextract ref list printed no genome list.")
 	}
 	genomes, okG := details["genomes"].([]any)
 	genomesDir, okD := details["genomes_dir"].(string)
 	if !okG || !okD {
-		return nil, "", errors.New("wgsextract ref library --list printed no genome list.")
+		return nil, "", errors.New("wgsextract ref list printed no genome list.")
 	}
 	return genomes, genomesDir, nil
 }
@@ -267,7 +267,7 @@ func cleanGenomeLabel(label, source string) string {
 	return strings.TrimSpace(cleaned)
 }
 
-// ReferenceGenomesOptions maps `wgsextract --json ref library --list` to dropdown options
+// ReferenceGenomesOptions maps `wgsextract --json ref list` to dropdown options
 // (installed or unindexed genomes, deduplicated by filename, first selected), matching
 // options() in gui/examples/WGSExtract/transforms/reference-genomes.mjs.
 func ReferenceGenomesOptions(doc map[string]any) (map[string]any, error) {
@@ -301,7 +301,7 @@ func ReferenceGenomesOptions(doc map[string]any) (map[string]any, error) {
 	return map[string]any{"options": offered}, nil
 }
 
-// ReferenceGenomesItems maps `wgsextract --json ref library --list` to Reference Genomes table
+// ReferenceGenomesItems maps `wgsextract --json ref list` to Reference Genomes table
 // rows and storage facts, matching items() in gui/examples/WGSExtract/transforms/reference-genomes.mjs.
 func ReferenceGenomesItems(doc map[string]any) (map[string]any, error) {
 	genomes, genomesDir, err := genomeLibraryList(doc)

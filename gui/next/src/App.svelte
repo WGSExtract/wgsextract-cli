@@ -307,7 +307,7 @@
     sidebarLiveWork(rail, jobs, resolved, loadState, people, unassigned, batch.progress, progressClaims.ids)
   );
   const referenceRevision = $derived(referenceRevisionFromJobs(jobs.snapshot));
-  const referenceDownloadsActive = $derived(jobs.snapshot.some((job) => job.op === "ref/library" && active(job)));
+  const referenceDownloadsActive = $derived(jobs.snapshot.some((job) => job.op === "ref/get" && active(job)));
   const activeRealigns = $derived(
     jobs.disconnected
       ? ""

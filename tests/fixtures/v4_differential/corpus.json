@@ -298,7 +298,7 @@
       "relation": "correction",
       "v44_2": "idxstats mapped and unmapped columns are summed per contig, so unmapped reads placed beside their mates count as mapped.",
       "v44_2_source": "program/bamfiles.py:447-492,539-550",
-      "current": "info --detailed keeps placed-unmapped reads out of the mapped count.",
+      "current": "inspect --detailed keeps placed-unmapped reads out of the mapped count.",
       "evidence": "tests/test_info_metrics.py::test_unmapped_mates_are_not_counted_as_mapped",
       "tracking": null
     },

@@ -535,7 +535,7 @@ def test_a_nested_genome_id_resolves_to_its_own_folder(library):
 
     args, explicit = parse_args(
         *_cached_parser(),
-        ["--genome", "test-1000genomes/na12878-lowcov-bam/", "info"],
+        ["--genome", "test-1000genomes/na12878-lowcov-bam/", "inspect"],
     )
     apply_genome_selection(args, explicit)
 

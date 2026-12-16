@@ -673,9 +673,7 @@ var nativeGuidedCoverageOps = map[string]struct{}{
 }
 
 var nativeGuidedInspectionOps = map[string]struct{}{
-	"info":        {},
-	"fastq/info":  {},
-	"vcf/info":    {},
+	"inspect":     {},
 	"qc/coverage": {},
 }
 
@@ -690,10 +688,7 @@ var nativeGuidedOperations = map[string]struct{}{
 	"reads/extract":       {},
 	"consensus/dfasta":    {},
 	"info/chip":           {},
-	"info":                {},
-	"fastq/info":          {},
-	"vcf/info":            {},
-	"raw/info":            {},
+	"inspect":             {},
 	"qc/fastqc":           {},
 	"qc/vcf":              {},
 	"qc/coverage":         {},
@@ -841,6 +836,31 @@ func isGuidedVCFPath(p string) bool {
 	return false
 }
 
+func isGuidedFastqPath(p string) bool {
+	lower := strings.ToLower(p)
+	for _, suf := range []string{".fastq.gz", ".fq.gz", ".fastq.bgz", ".fq.bgz", ".fastq", ".fq"} {
+		if strings.HasSuffix(lower, suf) {
+			return true
+		}
+	}
+	return false
+}
+
+func isGuidedFastqInspect(job *jobSnapshot) bool {
+	if job.Op != "inspect" {
+		return false
+	}
+	if p, _ := job.Params["input"].(string); isGuidedFastqPath(p) {
+		return true
+	}
+	for _, rec := range job.Result.Inputs {
+		if strings.EqualFold(rec.Role, "fastq") || strings.EqualFold(rec.Kind, "fastq") || isGuidedFastqPath(rec.Path) {
+			return true
+		}
+	}
+	return false
+}
+
 func isGuidedAlignmentPath(p string) bool {
 	lower := strings.ToLower(p)
 	return strings.HasSuffix(lower, ".bam") || strings.HasSuffix(lower, ".cram")
@@ -960,7 +980,7 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 	}
 	_, isInspectionOp := nativeGuidedInspectionOps[job.Op]
 	_, isCoverageOp := nativeGuidedCoverageOps[job.Op]
-	isVcfDirectOp := job.Op == "vcf/info" || job.Op == "qc/vcf"
+	isVcfDirectOp := job.Op == "inspect" || job.Op == "qc/vcf"
 	if guidedSelectsSample(job) || (!isVcfDirectOp && hasMultisample && multisample) {
 		return false
 	}
@@ -1000,7 +1020,7 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 	if err != nil {
 		finishedTS = parsedJobTimestamp{t: time.Now().UTC(), hasFraction: true}
 	}
-	if job.Op == "fastq/info" {
+	if isGuidedFastqInspect(job) {
 		p, _ := job.Params["input"].(string)
 		if p == "" || len(job.Result.Inputs) == 0 {
 			return false
@@ -1036,7 +1056,7 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 		return len(job.Result.Details) > 0 || len(job.Result.Metrics) > 0
 	}
 	inputFields := []string{"input"}
-	if job.Op == "vcf/info" || job.Op == "qc/vcf" {
+	if job.Op == "qc/vcf" {
 		if v, _ := job.Params["vcf_input"].(string); v != "" {
 			inputFields = []string{"vcf_input"}
 		}
@@ -1087,7 +1107,7 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 		return false
 	}
 	// Reject VCF/BCF inputs unless the job explicitly verified vcf_multisample == false,
-	// except for direct VCF inspection/QC ops (vcf/info, qc/vcf) which inspect any VCF/gVCF/BCF file directly.
+	// except for direct VCF inspection/QC ops (inspect, qc/vcf) which inspect any VCF/gVCF/BCF file directly.
 	if !isVcfDirectOp && !(hasMultisample && !multisample) {
 		for _, p := range rawInputs {
 			if isGuidedVCFPath(p) {
@@ -1123,7 +1143,7 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 			return false
 		}
 	}
-	if isInspectionOp {
+	if isInspectionOp && len(job.Result.Outputs) == 0 {
 		return len(job.Result.Details) > 0 || len(job.Result.Metrics) > 0
 	}
 	foundOutput := false
@@ -1145,16 +1165,12 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 		}
 		foundOutput = true
 	}
-	// Detailed info/chip with --no-html and header-only raw/info (detailed: false)
-	// record structured metrics/details without writing output files; accept once
-	// input verification passed (while still verifying every output above whenever
-	// outputs were recorded).
+	// Detailed info/chip with --no-html records structured metrics/details without
+	// writing output files; accept once input verification passed (while still
+	// verifying every output above whenever outputs were recorded).
 	if !foundOutput && len(job.Result.Outputs) == 0 {
 		if job.Op == "info/chip" {
 			return true
-		}
-		if job.Op == "raw/info" {
-			return len(job.Result.Details) > 0 || len(job.Result.Metrics) > 0
 		}
 	}
 	return foundOutput

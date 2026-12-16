@@ -72,7 +72,7 @@ INDEX_WIDTH = 100
 _TOP_ORDER = {command.name: index for index, command in enumerate(COMMAND_TIERS)}
 _TOP_SUMMARY = {command.name: command.summary for command in COMMAND_TIERS}
 _FIRST_RUN = (
-    "wgsextract info --input sample.cram",
+    "wgsextract inspect --input sample.cram",
     "wgsextract microarray --input sample.cram --formats 23andme_v5",
 )
 _TOPICS_HINT = (

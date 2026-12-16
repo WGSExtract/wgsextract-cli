@@ -20,10 +20,9 @@ from wgsextract_cli.api._params import (
 from wgsextract_cli.commands._certification import command_certification
 
 GROUPS = (
+    api.inspect,
     api.info,
     api.extract,
-    api.bam,
-    api.fastq,
     api.qc,
     api.ancestry,
     api.health,
@@ -42,10 +41,9 @@ GROUPS = (
     api.sign,
     api.report,
     api.lookup,
-    api.sample,
+    api.library,
     api.support,
     api.tools,
-    api.examples,
     api.vep,
     api.dev,
 )

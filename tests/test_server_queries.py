@@ -143,13 +143,9 @@ def test_ref_library_list_is_a_query_with_the_listing_as_details(
         (case_work / "genomes").mkdir()
         (case_work / "genomes" / "hs38.fa.gz").write_bytes(b"x")
         _, ops = client.request("GET", "/ops")
-        assert {op["op"]: op["kind"] for op in ops["ops"]}["ref/library-list"] == (
-            "query"
-        )
+        assert {op["op"]: op["kind"] for op in ops["ops"]}["ref/list"] == ("query")
 
-        status, job = client.request(
-            "POST", "/ops/ref/library-list", {"ref": str(case_work)}
-        )
+        status, job = client.request("POST", "/ops/ref/list", {"ref": str(case_work)})
         assert status == 202, job
         client.events(job["id"])
         _, job = client.request("GET", f"/jobs/{job['id']}")
@@ -166,7 +162,7 @@ def test_ref_library_list_is_a_query_with_the_listing_as_details(
 def test_read_only_library_list_cannot_look_up_download_sizes():
     # #825: remote_sizes writes the library's size cache, so read-only MCP
     # refuses it.
-    op = find("ref/library-list")
+    op = find("ref/list")
     assert "remote_sizes" not in op.schema(read_only=True)["properties"]
     with pytest.raises(RequestError) as refused:
         params_from_json(op, {"remote_sizes": True}, read_only=True)
@@ -210,7 +206,7 @@ def test_1999_reference_inventory_distinguishes_local_indexes_and_partials(
         assert installed["indexing"] is True
         clinvar = details["annotations"]["clinvar"]["hg38"]
         assert clinvar["file"] and not clinvar["installed"]
-        status, job = client.request("POST", "/ops/ref/library-list?wait=30", params)
+        status, job = client.request("POST", "/ops/ref/list?wait=30", params)
         assert (status, job["status"]) == (200, "succeeded"), job
         rows = {
             row["code"]: row["status"] for row in job["result"]["details"]["genomes"]
@@ -226,7 +222,7 @@ def test_1999_reference_inventory_distinguishes_local_indexes_and_partials(
         files = [fasta, bwa_mem2_index, Path(f"{fasta}.fai"), Path(f"{fasta}.gzi")]
         assert row["size_bytes"] == sum(path.stat().st_size for path in files)
         files[-1].unlink()
-        _, job = client.request("POST", "/ops/ref/library-list?wait=30", params)
+        _, job = client.request("POST", "/ops/ref/list?wait=30", params)
         row = next(
             row for row in job["result"]["details"]["genomes"] if row["code"] == "hs38"
         )
@@ -256,15 +252,11 @@ def test_1999_reference_removal_protects_the_configured_dictionary(
     reload_settings()
 
     with pytest.raises(api.CommandFailed, match="reference_fasta"):
-        api.ref.library_delete(
-            api.ref.RefLibraryDeleteParams(ref=str(work), genome="hs38")
-        )
+        api.ref.remove(api.ref.RefRemoveParams(ref=str(work), genome="hs38"))
     assert fasta.is_file() and index.is_file() and dictionary.is_file()
     config.write_text(original, encoding="utf-8")
     reload_settings()
-    result = api.ref.library_delete(
-        api.ref.RefLibraryDeleteParams(ref=str(work), genome="hs38")
-    )
+    result = api.ref.remove(api.ref.RefRemoveParams(ref=str(work), genome="hs38"))
     assert result.status == "ok"
     assert not fasta.exists() and not index.exists() and not dictionary.exists()
     assert configured.is_file()
@@ -293,7 +285,7 @@ def test_1999_reference_confirmation_cannot_follow_a_changed_genomes_folder(
 
         select(old)
         status, listed = destructive.request(
-            "POST", "/ops/ref/library-list?wait=30", {"ref": str(case_work)}
+            "POST", "/ops/ref/list?wait=30", {"ref": str(case_work)}
         )
         assert (status, listed["status"]) == (200, "succeeded"), listed
         token = next(
@@ -305,8 +297,8 @@ def test_1999_reference_confirmation_cannot_follow_a_changed_genomes_folder(
         select(new)
         with config.scoped_config(shared_config):
             with pytest.raises(api.CommandFailed, match="has changed"):
-                api.ref.library_delete(
-                    api.ref.RefLibraryDeleteParams(
+                api.ref.remove(
+                    api.ref.RefRemoveParams(
                         ref=str(case_work), genome="hs38", expected=token
                     )
                 )
@@ -387,7 +379,7 @@ def test_1999_catalog_is_readable_without_an_allowed_local_library(
         assert details["referenceLibrary"]["exists"] is True
         assert details["referenceGenomeLibrary"]["available"] is False
         status, catalog = client.request(
-            "POST", "/ops/ref/library-list?wait=30", {"catalog_only": True}
+            "POST", "/ops/ref/list?wait=30", {"catalog_only": True}
         )
         assert (status, catalog["status"]) == (200, "succeeded"), catalog
         genomes = catalog["result"]["details"]["genomes"]
@@ -400,7 +392,7 @@ def test_1999_catalog_is_readable_without_an_allowed_local_library(
 def test_1999_reference_inventory_flags_take_no_values(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    main(["ref", "library", "--list", "--catalog-only", "--json"])
+    main(["ref", "list", "--catalog-only", "--json"])
     catalog = json.loads(capsys.readouterr().out)["details"]["genomes"]
     assert any(genome["code"] == "hs38" for genome in catalog)
     assert all(genome["status"] == "unknown" for genome in catalog)
@@ -451,20 +443,18 @@ def test_1999_guarded_reference_removal_requires_destructive_opt_in_and_deletes_
         fasta = folder / "hs38.fa.gz"
         fasta.write_bytes(b"catalog reference")
         params = {"ref": str(case_work), "genome": "hs38"}
-        status, body = server.request("POST", "/ops/ref/library-delete", params)
+        status, body = server.request("POST", "/ops/ref/remove", params)
         assert (status, body["error"]["code"]) == (403, "destructive"), body
         assert fasta.is_file()
-        status, body = destructive.request(
-            "POST", "/ops/ref/library-delete?wait=30", params
-        )
+        status, body = destructive.request("POST", "/ops/ref/remove?wait=30", params)
         assert (status, body["status"]) == (200, "succeeded"), body
         assert not fasta.exists()
 
 
-def test_ref_library_requests_must_name_a_genome():
-    # PR #458 review: a request without `install` was accepted as a job.
-    with pytest.raises(RequestError, match="ref library --list") as refused:
-        params_from_json(find("ref/library"), {})
+def test_ref_get_requests_must_name_a_genome():
+    # PR #458 review: a request without `genome` was accepted as a job.
+    with pytest.raises(RequestError, match="ref list") as refused:
+        params_from_json(find("ref/get"), {})
     assert refused.value.code == "usage"
 
 

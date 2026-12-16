@@ -7,13 +7,6 @@ ENTRIES: dict[str, CommandHelp] = {
         "Concordance report (.tsv + .html) for two .dfna files or .dfna vs microarray RAW.",
         "wgsextract raw compare --input a.dfna.gz --input2 b.dfna.gz",
     ),
-    "raw info": _h(
-        "Header provenance, build, and index summary (fast); with --detailed, "
-        "per-contig callability, heterozygosity, indels, sex inference, integrity "
-        "checks, and <stem>_dfasta_info.html.",
-        "wgsextract raw info --input sample.dfna.gz",
-        "wgsextract raw info --input sample.dfna.gz --detailed",
-    ),
     "raw phase": _h(
         "Maternal & paternal haploid FASTAs (.hfna.gz) from child + parent .dfna.",
         "wgsextract raw phase --input child.dfna.gz --mother mom.dfna.gz --father dad.dfna.gz",

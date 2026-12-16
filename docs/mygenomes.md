@@ -27,16 +27,16 @@ mygenomes/
 Preview, then add:
 
 ```sh
-wgsextract mygenomes scan /data/lab-results --json > plan.json
+wgsextract library scan /data/lab-results --json > plan.json
 # edit plan.json if needed, then
-wgsextract mygenomes import plan.json
+wgsextract library import plan.json
 ```
 
-`mygenomes add PATH...` scans and adds in one step. Add `--only KEY...` to
+`library add PATH...` scans and adds in one step. Add `--only KEY...` to
 add only some of the proposals: each has a `key` in the scan (its sample ID or
 name, in lower case), and `--only` takes several keys and may be repeated.
-`mygenomes add FILE... --entry ID` adds exactly those files to an entry.
-`mygenomes add --name NAME` makes an empty entry.
+`library add FILE... --entry ID` adds exactly those files to an entry.
+`library add --name NAME` makes an empty entry.
 
 A scan reads only file names and headers, so even a large tree takes
 seconds. It never follows a symbolic link inside the folders it scans: the
@@ -87,16 +87,16 @@ Results already in the library are proposed as additions to their entry
 
 ## Listing
 
-`mygenomes list` gives one row per entry: name, sample ID, sex, build, depth,
+`library list` gives one row per entry: name, sample ID, sex, build, depth,
 file count, disk use (indexes included), and which result kinds it holds (FASTQ,
 BAM/CRAM, VCF, microarray RAW, FASTA). Microarray Singlets are summarized in
 one row.
 
-`mygenomes show ID` lists an entry's files. Lab originals come first, then
+`library show ID` lists an entry's files. Lab originals come first, then
 outputs. FASTQs, alignments, VCFs and microarray raw data come before other
 files. Each row has its index files, the facts read from its header (build,
 sample names, chip vendor) and whether it still exists.
-`mygenomes show "Microarray Singlets"` lists every singlet file with its
+`library show "Microarray Singlets"` lists every singlet file with its
 tester.
 
 ## Outputs and measurements
@@ -111,26 +111,26 @@ Run records (`manifests/`) and index files are not listed.
 
 `info` keeps its top-level figures with the file it measured: mean depth,
 mapped reads (millions), gigabases, read length, paired, sequencer, reference
-model and sex (`info chip`: probes, no-calls, chip). `mygenomes show` lists
-them under each file's `stats`. `mygenomes list` gives each entry the depth
+model and sex (`info chip`: probes, no-calls, chip). `library show` lists
+them under each file's `stats`. `library list` gives each entry the depth
 and, when no sex is recorded, the sex `info` measured, both from its default
 alignment.
 
 ## Changing and removing
 
-- `mygenomes set ID --name ... --sample-id ... --first-tested 2021 --sex
+- `library set ID --name ... --sample-id ... --first-tested 2021 --sex
   female` changes an entry's facts.
-- `mygenomes set ID --primary FILE` picks the alignment, VCF or FASTQ that
+- `library set ID --primary FILE` picks the alignment, VCF or FASTQ that
   `--genome ID` uses. On import, the largest complete lab file of each kind
   is chosen; partial VCFs (chrY, CNV, SV) are not.
-- `mygenomes set ID --lab FILE ...` or `--generated FILE ...` marks files
+- `library set ID --lab FILE ...` or `--generated FILE ...` marks files
   as the lab's originals or as made from them, when the import guessed
   wrong. A file the entry's folder holds is catalogued as it is marked.
-- `mygenomes remove ID --file FILE ...` stops listing files. Nothing is
+- `library remove ID --file FILE ...` stops listing files. Nothing is
   deleted.
 - With `"Microarray Singlets"` as the ID, `--file`, `--lab` and
   `--generated` change each file in its own tester's entry.
-- `mygenomes remove ID` removes an entry's catalog. If its folder holds
+- `library remove ID` removes an entry's catalog. If its folder holds
   outputs, add `--delete-outputs` to delete them too. An entry folder that
   holds lab files (an older `--genome` folder) is never deleted.
 
@@ -138,7 +138,7 @@ Lab files are never deleted by any `mygenomes` command.
 
 ## Migrating saved manifests
 
-`wgsextract mygenomes migrate [PATH ...]` rewrites retired command and HTTP
+`wgsextract library migrate [PATH ...]` rewrites retired command and HTTP
 operation names in existing result manifests, personal reports, saved job
 records, last-run records and matching `wgsextract.cohort/1` SHA-256 bindings
 in place. Automatic startup migration covers configured library, output,
@@ -149,7 +149,7 @@ idempotent and skips the server jobs folder while a server holds its lock.
 ## In the app
 
 **My Genomes** is the first page in the sidebar. Its table lists the
-library as `mygenomes list` does, with the kinds of file each entry holds
+library as `library list` does, with the kinds of file each entry holds
 (FASTQ, BAM/CRAM, VCF, RAW, FASTA) in small text under its sample ID, and
 each row has these buttons:
 
@@ -165,7 +165,7 @@ each row has these buttons:
 Selecting an entry opens **Library Entry Content** below the table. There,
 **Update** changes the entry's name, sex and first test date, and **Add File**
 adds a file. Under **Current File Entries in Library Entry** the entry's files
-are listed as `mygenomes show` does, with the depth and reads `info`
+are listed as `library show` does, with the depth and reads `info`
 measured. In the list, **Use by default** makes a file the one `--genome` uses. Check files by the box at the left of each (the box in the
 heading checks all the files shown) and act on them with the buttons below
 the list: **Remove** stops listing them, nothing is deleted; **Mark
@@ -173,7 +173,7 @@ Generated** and **Mark Lab** say whether they are the lab's originals; and
 **Close** hides the entry's files.
 
 **Add Library Entry** scans a folder and lists what it proposes under
-**Proposed Entries**, as `mygenomes scan` does. **Add** on a row adds just
+**Proposed Entries**, as `library scan` does. **Add** on a row adds just
 that proposal (`add --only`). Check proposals by the box at the left of each
 (the box in the heading checks them all) and act on them with the buttons
 below the list: **Add Selected** adds them, and

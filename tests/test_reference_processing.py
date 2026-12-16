@@ -409,7 +409,7 @@ def _touch(*paths: Path) -> None:
 
 def test_remove_genome_removes_every_sidecar_and_nothing_else(tmp_path):
     g = tmp_path / "genomes"
-    # PR #1581 review: `ref dense-sa`'s manifest in manifests/ was left behind.
+    # PR #1581 review: `ref index --dense-sa`'s manifest in manifests/ was left behind.
     names = ["hs38.fa.gz", "hs38.fa.gz.partial", "hs38.fa.gz.fai", "hs38.fa.gz.gzi",
              "hs38.fa.gz.dict", "hs38.dict", "hs38.fa.manifest.json",
              "hs38.dict.manifest.json", "manifests/hs38.fa.manifest.json",

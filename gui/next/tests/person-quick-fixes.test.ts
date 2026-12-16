@@ -144,10 +144,10 @@ test("canInlineRepair, isInPlaceRepair, repairKey, and inlineRepairLabel gate ex
   assert.equal(canInlineRepair(indexHint, "lineage/y"), true);
   assert.equal(canInlineRepair(indexHint, "vcf/index"), false);
   assert.equal(
-    canInlineRepair({ op: "ref/library", path: "/ref", params: { install: "hs38" }, requires_consent: true }, ""),
+    canInlineRepair({ op: "ref/get", path: "/ref", params: { genome: "hs38" }, requires_consent: true }, ""),
     false
   );
-  assert.equal(canInlineRepair({ op: "ref/library-list", path: "/ref", params: {} }, ""), false);
+  assert.equal(canInlineRepair({ op: "ref/list", path: "/ref", params: {} }, ""), false);
   assert.equal(isInPlaceRepair(indexHint), true);
   assert.equal(isInPlaceRepair(refIndexHint), true);
   assert.equal(isInPlaceRepair(sortHint), false);
@@ -327,15 +327,15 @@ test("fixReviewRepairs restricts synthesized vcf/sort to compressed-sibling conf
   );
 });
 
-test("downloadTarget maps consent-required ref/library catalog hints to PublicDataPrompt without guessing unknown FASTAs", () => {
+test("downloadTarget maps consent-required ref/get catalog hints to PublicDataPrompt without guessing unknown FASTAs", () => {
   const catalogRef = {
     code: "reference_unconfirmed",
     severity: "error" as const,
     message: "Reference hs38 is not installed.",
     repair: {
-      op: "ref/library" as const,
+      op: "ref/get" as const,
       path: "/ref/hs38.fa",
-      params: { install: "hs38" },
+      params: { genome: "hs38" },
       requires_consent: true as const,
     },
   };
@@ -350,7 +350,7 @@ test("downloadTarget maps consent-required ref/library catalog hints to PublicDa
       code: "reference_unconfirmed",
       severity: "error",
       message: "No local FASTA matches.",
-      repair: { op: "ref/library-list", path: "/ref", params: {} },
+      repair: { op: "ref/list", path: "/ref", params: {} },
     }),
     undefined
   );
@@ -359,7 +359,7 @@ test("downloadTarget maps consent-required ref/library catalog hints to PublicDa
       code: "reference_unconfirmed",
       severity: "error",
       message: "Missing consent flag.",
-      repair: { op: "ref/library", path: "/ref/hs38.fa", params: { install: "hs38" } },
+      repair: { op: "ref/get", path: "/ref/hs38.fa", params: { genome: "hs38" } },
     }),
     undefined
   );

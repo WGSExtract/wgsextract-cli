@@ -11,9 +11,9 @@
    * are downloads: their time comes from the simulated network speed. */
   var OPS = {
     "call/small": ["job", "Call small variants", 40, "Call small variants from aligned reads"],
-    info: ["query", "File info", 0.2, "Read a BAM, CRAM or FASTQ header and summarise it"],
+    inspect: ["query", "Inspect file", 0.2, "Inspect a BAM/CRAM, FASTQ, VCF/gVCF/BCF or dFASTA file"],
     "qc/coverage": ["job", "Coverage", 25, "Coverage per chromosome"],
-    "sample/show": ["query", "Sample", 0.1, "Show a sample's settings"],
+    "library/facts": ["query", "Sample", 0.1, "Show a sample's settings"],
     "ref/status": ["query", "Reference status", 0.1, "Which reference data is installed"],
     "tools/check": ["query", "Check tools", 0.1, "Check the tools on this computer"],
     "tools/list": ["query", "List tools", 0, "List tools and their installation status"],
@@ -33,14 +33,14 @@
     "lineage/y-str": ["job", "Y-STR markers", 4, "Read Y-STR markers"],
     "ancestry/admixture": ["job", "Ancestry", 3, "Estimate ancestry proportions"],
     "report/make": ["job", "Personal report", 6, "Build the personal report"],
-    "ref/library": ["net", "Download reference", 0.9, "Install a reference genome"],
+    "ref/get": ["net", "Download reference", 0.9, "Install a reference genome"],
     "ref/index": ["net", "Download indexes", 17, "Download (or build) aligner indexes"],
     "ref/imputation": ["net", "Download the 1000 Genomes panel", 30, "Install the imputation panel"],
     "vep/download": ["net", "Download the VEP cache", 26, "Install the VEP cache"],
     "ref/clinvar": ["net", "Download ClinVar", 0.18, "Install ClinVar"],
     "ref/gnomad": ["net", "Download gnomAD", 34, "Install gnomAD frequencies"],
     "ref/gnomad-sv": ["net", "Download gnomAD-SV", 1.7, "Install gnomAD structural variants"],
-    "ref/test-genome": ["net", "Download an example genome", 9.6, "Install an example genome"],
+    "library/examples": ["net", "Download an example genome", 9.6, "List or download example genomes"],
     "call/sv": ["job", "Structural variants", 80, "Find structural variants"],
     "call/cnv": ["job", "Copy-number changes", 90, "Find copy-number changes"],
     "vcf/trio": ["job", "Family trio", 10, "Analyse a child with both parents"],
@@ -74,18 +74,17 @@
     "reads/unsort": ["job", "Mark unsorted", 15, "Copy with an unsorted header"],
     "reads/unindex": ["job", "Remove indexes", 0.1, "Delete index files, keeping the reads"],
     "reads/merge": ["job", "Merge runs", 35, "Merge sorted files from one sample"],
-    "bam/identify": ["query", "Identify reference", 0.1, "Read the sequence dictionary"],
+    "inspect/build": ["query", "Identify reference", 0.1, "Read the sequence dictionary"],
     "reads/repair": ["job", "Repair FTDNA read names", 20, "Write a repaired BAM copy"],
     "vcf/repair": ["job", "Repair a VCF", 1, "Write a repaired VCF copy"],
-    "sample/set": ["job", "Set sample overrides", 0.1, "Record sex and platform overrides"],
-    "sample/unset": ["job", "Remove sample overrides", 0.1, "Return selected facts to detection"],
+    "library/facts/set": ["job", "Set sample overrides", 0.1, "Record sex and platform overrides"],
+    "library/facts/unset": ["job", "Remove sample overrides", 0.1, "Return selected facts to detection"],
     "sign/create": ["job", "Create checksums", 5, "Hash files and optionally sign the manifest"],
     "sign/verify": ["job", "Verify checksums", 5, "Verify file hashes and signature trust"],
     "info/chip": ["query", "Identify chip", 0.1, "Identify microarray vendor and revision"],
     "workflow/run": ["job", "Whole-sample analysis", 120, "Inspect, call, annotate and filter"],
     "workflow/batch": ["job", "Prepare batch CSV", 0.1, "Group local files into samples"],
     "qc/multiqc": ["job", "MultiQC", 2, "Combine existing quality reports"],
-    "qc/multiqc-metrics": ["job", "Export MultiQC metrics", 0.2, "Export custom-content files"],
     "vcf/filter": ["job", "Filter variants", 2, "Keep matching variants in a new VCF"],
     "annotate/custom": ["job", "Copy annotations", 3, "Copy columns from a local source"],
     "annotate/chain": ["job", "Annotation chain", 20, "Apply installed annotation steps"],
@@ -108,10 +107,10 @@
 
   /* Every operation of the real API (shared/data/api-schema.js); OPS adds
    * how long a run takes. One without an entry is a 10-minute job. */
-  /* A reference's catalog code: ref/library's install, or the name of a
+  /* A reference's catalog code: ref/get's genome, or the name of a
    * FASTA path as other operations send it (…/genomes/hs38.fa.gz) */
   function refName(p) {
-    var ref = p.install || p.ref || p.code;
+    var ref = p.genome || p.ref || p.code;
     return ref ? String(ref).replace(/^.*[\\/]/, "").replace(/\.(fa|fasta|fna)(\.gz)?$/, "") : null;
   }
 
@@ -226,8 +225,8 @@
       return [{ path: p.output || dir + "/" + name, gb: gb, kind: kind, role: "output" }];
     }
     var bamSize = size * (file && file.tag === "CRAM" ? 3 : 1);
-    if (op === "reads/unindex" || op === "sign/verify" || op === "sample/show" || op === "info/chip" || op === "bam/identify") return [];
-    if (/^sample\//.test(op)) return output("wgsextract.sample.toml", 0.000001, "toml");
+    if (op === "reads/unindex" || op === "sign/verify" || op === "library/facts" || op === "info/chip" || op === "inspect/build") return [];
+    if (op === "library/facts/set" || op === "library/facts/unset") return output("wgsextract.sample.toml", 0.000001, "toml");
     if (op === "reads/sort" || op === "reads/unsort") {
       var kind = file && file.tag === "CRAM" ? "cram" : "bam";
       return output(stem + (op === "reads/sort" ? "_sorted." : "_unsorted.") + kind, size, kind);
@@ -246,8 +245,11 @@
     if (op === "sign/create") return output("SHA256SUMS", 0.000001, "text");
     if (op === "workflow/batch") return output("batch.csv", 0.00001, "csv");
     if (/^deps\//.test(op)) return [];
-    if (op === "qc/multiqc") return [{ path: (p.outdir || p.input) + "/multiqc_report.html", gb: 0.005, kind: "html", role: "report" }];
-    if (op === "qc/multiqc-metrics") return [{ path: (p.outdir || p.input) + "/wgsextract_metrics_mqc.json", gb: 0.0001, kind: "json", role: "report" }];
+    if (op === "qc/multiqc") {
+      return p.metrics_only
+        ? [{ path: (p.outdir || p.input) + "/wgsextract_metrics_mqc.json", gb: 0.0001, kind: "json", role: "report" }]
+        : [{ path: (p.outdir || p.input) + "/multiqc_report.html", gb: 0.005, kind: "html", role: "report" }];
+    }
     if (op === "health/panel/bed") return p.list_presets ? [] : output("panel.bed", 0.0001, "bed");
     if (op === "reads/subset") return output(stem + "_subset.bam", bamSize * (p.fraction || 0.1), "bam");
     var associated = p.y_scope === "associated" ? "_associated" : "";
@@ -313,13 +315,15 @@
     var ref = refName(p) || "hs38";
     var gb = OPS[op][2];
     var path;
-    if (op === "ref/library") {
-      gb = REF_GB[ref] || gb;
-      path = refDir(machine, ref) + "/" + ref + ".fa.gz";
+    if (op === "ref/get") {
+      if (p.url) {
+        path = p.out || machine.workspace + "/downloads/" + base(p.url || "file");
+      } else {
+        gb = REF_GB[ref] || gb;
+        path = refDir(machine, ref) + "/" + ref + ".fa.gz";
+      }
     } else if (op === "ref/index") {
       path = refDir(machine, ref) + "/" + ref + ".fa.gz." + (p.aligner || "bwa-mem2") + ".tar";
-    } else if (op === "ref/download") {
-      path = p.out || machine.workspace + "/downloads/" + base(p.url || "file");
     } else if (op === "vep/download") {
       if (p.assembly === "T2T-CHM13v2.0") gb = 1;
       path = machine.workspace + "/reference/vep/" + (p.engine || "vep-rs") + "/" + (p.assembly || "GRCh38") + ".tar";
@@ -331,7 +335,7 @@
 
   function flagsFor(op, p, file) {
     var ref = refName(p);
-    if (op === "ref/library" && ref) return ["ref-" + ref];
+    if (op === "ref/get" && ref) return ["ref-" + ref];
     if (op === "ref/index" && ref && (p.aligner || "bwa-mem2") === "bwa-mem2") return ["mem2-" + ref];
     if (op === "ref/imputation") return ["panel-1kg"];
     if (op === "vep/download") return ["vep-cache", "vepcache-" + (p.engine || "vep-rs") + (p.assembly && p.assembly !== "GRCh38" ? ":" + p.assembly : "")];
@@ -345,7 +349,7 @@
     var ref = refName(p);
     if (op === "reads/realign") return "Realign " + who + " to " + (ref || "hs38");
     if (op === "reads/align") return "Align " + who + "’s reads to " + (ref || "hs38");
-    if (op === "ref/library") return "Download reference " + (ref || "");
+    if (op === "ref/get") return "Download reference " + (ref || "");
     if (op === "ref/index") return "Download " + (p.aligner || "bwa-mem2") + "’s index for " + (ref || "hs38");
     if (op === "reads/index") return "Index " + who + "’s file";
     return who ? title + " for " + who : title;
