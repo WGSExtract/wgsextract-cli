@@ -295,7 +295,7 @@ def genome_need(command: str, args: argparse.Namespace) -> GenomeNeed | None:
         not input_path
         or not input_path.lower().endswith((".bam", ".cram"))
         or not Path(input_path).is_file()
-        or command.split()[0] in {"ref", "help", "deps", "serve"}
+        or command.split()[0] in {"ref", "help", "tools", "serve"}
         or reads_vcf(command, args)
     ):
         return None

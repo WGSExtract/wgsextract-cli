@@ -856,3 +856,20 @@ def test_1183_an_ordinary_gzip_reference_isnt_required_to_have_an_fai(
     index = item(details, "index", "plain.fa.gz.fai")
     assert (index["status"], index["blocking"]) == ("unverified", False)
     assert item(details, "reference")["status"] == "runnable"
+
+
+def test_2181_tools_check_gatk_reports_not_ready_on_linux_arm64(
+    offline, monkeypatch, capsys
+):
+    import platform
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(platform, "machine", lambda: "aarch64")
+
+    code, details = ready(capsys, "tools", "check", "--tool", "gatk")
+
+    assert code == 3
+    assert details["status"] == "not_ready"
+    platform_item = item(details, "platform")
+    assert (platform_item["status"], platform_item["blocking"]) == ("unsupported", True)
+    assert "Linux ARM64" in platform_item["detail"]

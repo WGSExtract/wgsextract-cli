@@ -253,7 +253,7 @@ if "%SKIP_CHECKS%"=="0" (
     if errorlevel 1 goto fail
     pixi run wgsextract help --all --json >nul
     if errorlevel 1 goto fail
-    pixi run wgsextract tools check
+    pixi run --manifest-path "%SCRIPT_DIR%pixi.toml" deps-check
     if errorlevel 1 goto fail
 ) else (
     echo Skipping final tool checks.

@@ -145,3 +145,19 @@ def test_1120_onnx_matches_clair3_cpu_on_both_tensor_shapes(tmp_path: Path) -> N
         pytest.skip("requires the optional onnx environment")
     smoke = Path(__file__).with_name("fixtures") / "clair3_onnx_smoke.py"
     subprocess.run([*argv, str(smoke), str(tmp_path), "--parity"], check=True)
+
+
+def test_2181_tools_model_clair3_onnx_preserves_card_output_behavior() -> None:
+    from wgsextract_cli.api._command_kinds import is_cli_read_only
+    from wgsextract_cli.api._runtime import card_wanted
+
+    assert not is_cli_read_only("tools model clair3-onnx")
+    assert card_wanted("tools model clair3-onnx", True) is True
+    for read_only_cmd in (
+        "tools list",
+        "tools check",
+        "tools ready",
+        "tools needs",
+    ):
+        assert is_cli_read_only(read_only_cmd)
+        assert card_wanted(read_only_cmd, True) is False

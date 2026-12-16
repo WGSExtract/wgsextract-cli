@@ -617,3 +617,10 @@ def test_ref_status_reports_all_tree_installs(tmp_path, library):
         for rel, meta in haplogrep_trees.MANIFEST["trees"][tree_id]["files"].items():
             _write_sized_placeholder(tree.path.parent / rel, meta["size"])
     assert _haplogrep_status(str(library))["installed"] is True
+
+
+def test_2181_tools_list_with_cram_input_reports_no_missing_reference(
+    tmp_path, library, capsys
+):
+    cram = _cram(tmp_path, HS37D5_LIKE)
+    assert _needs(capsys, library, "tools", "list", "--input", cram) == []
