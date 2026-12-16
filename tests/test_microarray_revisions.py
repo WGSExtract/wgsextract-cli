@@ -1,3 +1,4 @@
+import concurrent.futures
 import gzip
 import io
 import json
@@ -9,6 +10,7 @@ from types import SimpleNamespace
 import psutil
 import pytest
 
+from tests._vcf_cli_helpers import install_cached_build_parser
 from tests.cli_helpers import run_cli
 from tests.htslib_helpers import write_fasta
 from tests.microarray_cli_helpers import cached_cli as cached_cli
@@ -18,6 +20,7 @@ from tests.microarray_template_cache import (
 from tests.microarray_template_cache import (
     packaged_templates as packaged_templates,
 )
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core import config
 from wgsextract_cli.core.microarray import revisions as revisions
 from wgsextract_cli.core.microarray.templates import (
@@ -26,6 +29,14 @@ from wgsextract_cli.core.microarray.templates import (
     template_rows,
 )
 from wgsextract_cli.core.utils import WGSExtractError
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _fast_microarray_revisions_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_cached_build_parser(monkeypatch)
+
 
 BASE = [(f"rs{i}", str(1 + i % 22), str(1000 + i)) for i in range(3000)]
 # A silent same-version revision: 40 markers dropped and 25 added.
@@ -478,14 +489,24 @@ def test_packaged_catalogue_matches_packaged_templates():
     revisions.load_catalogue.cache_clear()
     catalogue = revisions.load_catalogue()
     linked = {r.template: r for r in catalogue if r.template_relation == "exact"}
+    bodies: list[tuple[str, Path]] = []
     for body in sorted((_PACKAGED_TEMPLATES / "body").glob("*.gz")):
         name = body.name.split(".")[0]
         if name in _INTERNAL_ONLY_FORMATS:
             continue
         assert name in linked, name
         assert body in template_resource_paths(str(_PACKAGED_TEMPLATES), name)
-        rows = sum(1 for _ in template_rows(name, str(body)))
-        assert rows == linked[name].markers, name
+        bodies.append((name, body))
+
+    def _count_rows(item: tuple[str, Path]) -> tuple[str, int]:
+        name, body = item
+        return name, sum(1 for _ in template_rows(name, str(body)))
+
+    with concurrent.futures.ThreadPoolExecutor(
+        max_workers=min(2, len(bodies) or 1)
+    ) as pool:
+        for name, rows in pool.map(_count_rows, bodies):
+            assert rows == linked[name].markers, name
 
 
 def test_info_chip_cli(cached_cli):
