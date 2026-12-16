@@ -29,3 +29,11 @@ func openRegularNoFollowInRoot(root *os.Root, name string, flag int, perm os.Fil
 	}
 	return f, info, nil
 }
+
+func openRegularFileReadOnly(path string, allowSymlink bool) (*os.File, error) {
+	flags := os.O_RDONLY | syscall.O_NONBLOCK
+	if !allowSymlink {
+		flags |= syscall.O_NOFOLLOW
+	}
+	return os.OpenFile(path, flags, 0)
+}

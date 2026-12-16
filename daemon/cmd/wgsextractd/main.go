@@ -300,12 +300,18 @@ func runServe(args []string) error {
 		}
 	}
 
-	shutdownCh := make(chan struct{}, 1)
+	sigCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stopSignals()
+	serveCtx, cancelServe := context.WithCancel(sigCtx)
+	defer cancelServe()
 	triggerShutdown := func() {
-		select {
-		case shutdownCh <- struct{}{}:
-		default:
-		}
+		cancelServe()
+	}
+	if *watchParentStdin {
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			triggerShutdown()
+		}()
 	}
 
 	pm := runner.NewProcessManager(runner.ProcessManagerOptions{})
@@ -504,6 +510,39 @@ func runServe(args []string) error {
 		}
 
 		if *nativeJobs {
+			// Run one-time on-disk command/op migration before NewManager loads resolvedJobsDir.
+			// Skip in --cli-only mode because `wgsextract serve` already runs ensure_migrated()
+			// under the CLI state directory's lock before spawning wgsextractd.
+			// Use nativeAllowed (not jobAllowed) so reference libraries from
+			// ConfiguredDataRootsFromConfig are not passed as migration targets.
+			if !*cliOnly {
+				migrationExtraRoots := make([]string, 0, len(nativeAllowed)+2)
+				migrationExtraRoots = append(migrationExtraRoots, nativeAllowed...)
+				if *myGenomesDirFlag != "" {
+					migrationExtraRoots = append(migrationExtraRoots, *myGenomesDirFlag)
+				}
+				if defaultOutdir != "" {
+					migrationExtraRoots = append(migrationExtraRoots, defaultOutdir)
+				}
+				migOut, migErr := jobs.EnsureStartupMigration(serveCtx, jobs.StartupMigrationOptions{
+					JobsDir:       resolvedJobsDir,
+					WorkspaceDir:  *workspaceDir,
+					AppSupportDir: *appSupportDir,
+					ConfigPath:    effectiveCfgPath,
+					ExtraRoots:    migrationExtraRoots,
+					ReadOnly:      *mcpEnabled && !*mcpAllowJobs,
+					Executable:    pyExec,
+					ResolvePython: resolvePy,
+				})
+				if serveCtx.Err() != nil {
+					return nil
+				}
+				if migErr != nil {
+					fmt.Fprintf(os.Stderr, "wgsextractd: command-name migration failed; continuing startup (run 'wgsextract library migrate' to retry): %v\n", migErr)
+				} else if migOut.Stderr != "" {
+					fmt.Fprintf(os.Stderr, "wgsextractd: command-name migration warning: %s\n", migOut.Stderr)
+				}
+			}
 			mgr, merr := jobs.NewManager(jobs.ManagerOptions{
 				JobsDir:              resolvedJobsDir,
 				ConfigPath:           explicitCfgPath,
@@ -675,22 +714,10 @@ func runServe(args []string) error {
 		fmt.Printf("WGS Extract GUI Web UI: http://%s/\n", net.JoinHostPort(*host, strconv.Itoa(boundPort)))
 	}
 
-	if *watchParentStdin {
-		go func() {
-			_, _ = io.Copy(io.Discard, os.Stdin)
-			triggerShutdown()
-		}()
-	}
-
-	sigCh := make(chan os.Signal, 2)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	defer signal.Stop(sigCh)
-
 	select {
 	case err := <-errCh:
 		return err
-	case <-sigCh:
-	case <-shutdownCh:
+	case <-serveCtx.Done():
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
