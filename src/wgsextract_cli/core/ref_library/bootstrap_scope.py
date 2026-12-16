@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import filecmp
+import hashlib
 import logging
 import os
 import shutil
@@ -36,13 +37,6 @@ BOOTSTRAP_SUPPORT_SENTINELS = (
 )
 PLOIDY_FILENAMES = ("ploidy_hg19.txt", "ploidy_hg38.txt")
 _ARCHIVE_LEFTOVERS = ("", ".partial", ".partial.segments", ".partial.source")
-
-_OBSOLETE_T2T_CHAINS = (
-    "hg19-chm13v2.chain",
-    "chm13v2-hg19.chain",
-    "grch38-chm13v2.chain",
-    "chm13v2-grch38.chain",
-)
 
 # Bootstrap files and subtrees whose content legitimately updates between
 # bootstrap releases (e.g. v0.4.0 -> v1.0.0) and should replace the older copy
@@ -82,8 +76,9 @@ def bootstrap_guarded_paths(library: Path) -> Iterator[Path]:
     yield manifest_path_for(library / "bootstrap")
     for name in (*LEGACY_BOOTSTRAP_SENTINELS, *BOOTSTRAP_SUPPORT_SENTINELS):
         yield library / name
-    for name in _OBSOLETE_T2T_CHAINS:
-        yield library / name
+    for chain in CHAINS.values():
+        if chain.legacy_name is not None:
+            yield library / chain.legacy_name
 
     if not library.is_dir():
         return
@@ -139,14 +134,16 @@ def normalize_bootstrap_layout(reflib_dir: str) -> None:
         if nested.is_dir() and not os.listdir(nested):
             nested.rmdir()
     _remove_macos_metadata(reflib_dir)
-    for name in _OBSOLETE_T2T_CHAINS:
-        obsolete = Path(reflib_dir, name)
-        replacement = Path(reflib_dir, f"{name}.gz")
+    for chain in CHAINS.values():
+        if chain.legacy_name is None:
+            continue
+        obsolete = Path(reflib_dir, chain.legacy_name)
+        replacement = Path(reflib_dir, chain.name)
         if (
-            replacement.is_file()
-            and read_scope.may_follow(obsolete)
+            read_scope.may_follow(obsolete)
             and obsolete.is_file()
             and not obsolete.is_symlink()
+            and _matches_pinned_sha256(replacement, chain.sha256)
         ):
             with contextlib.suppress(OSError):
                 obsolete.unlink()
@@ -160,6 +157,17 @@ def normalize_bootstrap_layout(reflib_dir: str) -> None:
     ):
         with contextlib.suppress(OSError):  # something was just written there
             legacy.rmdir()
+
+
+def _matches_pinned_sha256(path: Path, expected_sha256: str) -> bool:
+    if not read_scope.may_follow(path) or path.is_symlink() or not path.is_file():
+        return False
+    try:
+        with path.open("rb") as handle:
+            digest = hashlib.file_digest(handle, "sha256").hexdigest()
+    except OSError:
+        return False
+    return digest == expected_sha256
 
 
 def _merge_directory(

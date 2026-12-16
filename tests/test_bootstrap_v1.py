@@ -502,3 +502,40 @@ def test_2696_legacy_uncompressed_t2t_chains_remain_compatible(
     found = installed_chain_copy(patched_chains[("hg19", "t2t")], [lib])
     assert found == lib / "hg19-chm13v2.chain"
     _verify_bootstrap(str(lib))
+
+
+def test_2696_normalize_retains_legacy_t2t_chain_unless_gz_matches_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only remove legacy .chain files when the .chain.gz matches its pinned SHA-256."""
+    from wgsextract_cli.core import liftover_chains
+    from wgsextract_cli.core.ref_library import bootstrap_scope
+
+    lib = tmp_path / "reference"
+    lib.mkdir()
+    valid_gz = b"valid-compressed-chain-bytes"
+    valid_sha = hashlib.sha256(valid_gz).hexdigest()
+    patched = {
+        ("hg19", "t2t"): liftover_chains.ChainSource(
+            "hg19-chm13v2.chain.gz",
+            (),
+            valid_sha,
+            size=len(valid_gz),
+            legacy_name="hg19-chm13v2.chain",
+            legacy_sha256="0" * 64,
+        )
+    }
+    monkeypatch.setattr(bootstrap_scope, "CHAINS", patched)
+
+    legacy = lib / "hg19-chm13v2.chain"
+    replacement = lib / "hg19-chm13v2.chain.gz"
+    legacy.write_bytes(b"valid-legacy-chain")
+    replacement.write_bytes(b"")  # empty/truncated replacement
+
+    bootstrap_scope.normalize_bootstrap_layout(str(lib))
+    assert legacy.is_file()
+
+    replacement.write_bytes(valid_gz)
+    bootstrap_scope.normalize_bootstrap_layout(str(lib))
+    assert not legacy.exists()
+    assert replacement.is_file()
