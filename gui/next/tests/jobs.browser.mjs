@@ -825,6 +825,7 @@ test("#2009: jobs with the same operation are distinguishable by person and inpu
     id,
     status,
     op: "qc/coverage",
+    recipe_selector: "quick",
     created: "2026-12-04",
     inputs: { paths: [path] },
     ...extra,
@@ -2623,6 +2624,7 @@ test(
       {
         id: "user-query",
         op: "qc/coverage",
+        recipe_selector: "quick",
         kind: "query",
         status: "succeeded",
         created,

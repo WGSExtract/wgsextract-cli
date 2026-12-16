@@ -134,6 +134,7 @@ export function findActiveCalcJob(
   const activeMatching: Job[] = [];
   for (const job of jobs) {
     if (job.op !== op || !active(job)) continue;
+    if (op === "qc/coverage" && job.recipe_selector === "quick") continue;
     if (options.trackedJobId && job.id === options.trackedJobId) return job;
     activeMatching.push(job);
   }

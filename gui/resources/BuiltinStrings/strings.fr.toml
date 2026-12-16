@@ -5171,6 +5171,7 @@
 "next.tools.downloadUncertain" = "Impossible de confirmer le téléchargement. Vérifiez les travaux avant de réessayer."  # i18n-source-hash:16426339
 "next.tools.downloadingData" = "Téléchargement de %{label}…"  # i18n-source-hash:09d13763
 "next.tools.errors.bed" = "Choisissez un panneau BED."  # i18n-source-hash:0bb82308
+"next.tools.errors.chooseAlignment" = "Choisissez un fichier BAM ou CRAM."  # i18n-source-hash:7d482c4f
 "next.tools.errors.chooseBuild" = "Choisissez la construction de la cible."  # i18n-source-hash:52a06072
 "next.tools.errors.chooseDnaFile" = "Choisissez un fichier microarray."  # i18n-source-hash:54be3bcc
 "next.tools.errors.chooseOption" = "Choisissez au moins une option."  # i18n-source-hash:b8fdad2f

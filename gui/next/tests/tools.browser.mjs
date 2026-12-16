@@ -607,18 +607,42 @@ async function coverageFixture(page, { status = "ready" } = {}) {
       },
     })
   );
-  const describe = (op) => ({
-    op,
-    params: {
-      required: ["input"],
-      properties: {
-        input: { type: "string", format: "path" },
-        network: { type: "string" },
-        allow_large_download: { type: "boolean" },
-        download: { type: "boolean" },
-      },
-    },
-  });
+  const describe = (op) =>
+    op === coverage
+      ? {
+          op,
+          params: {
+            required: [],
+            properties: {
+              input: { type: ["string", "null"], format: "path" },
+              quick: { type: "boolean", default: false },
+              bins: { type: "boolean", default: false },
+              with_bins: { type: "boolean", default: false },
+              wes: { type: "boolean", default: false },
+              by: { type: ["string", "null"], format: "path" },
+              min_depth: { type: "integer", default: 30 },
+              region: { type: ["string", "null"] },
+              table_format: { type: ["string", "null"], enum: ["tsv", "parquet", null] },
+              status: { type: "boolean", default: false },
+              ref: { type: ["string", "null"], format: "path" },
+              outdir: { type: ["string", "null"], format: "path" },
+              network: { type: ["string", "null"] },
+              allow_large_download: { type: "boolean", default: false },
+            },
+          },
+        }
+      : {
+          op,
+          params: {
+            required: ["input"],
+            properties: {
+              input: { type: "string", format: "path" },
+              network: { type: "string" },
+              allow_large_download: { type: "boolean" },
+              download: { type: "boolean" },
+            },
+          },
+        };
   await page.route(`**/v1/ops/${coverage}`, (route) => route.fulfill({ json: describe(coverage) }));
   await page.route("**/v1/ops/lineage/y-str", (route) => route.fulfill({ json: describe("lineage/y-str") }));
 }
@@ -679,9 +703,9 @@ test(
       await page.clock.runFor(450);
       await strip.getByText("1 MiB peak RAM").waitFor();
       assert.deepEqual(estimateCalls, [
-        { input: "/allowed/reads.bam", network: "off", allow_large_download: false, download: false },
-        { input: "/allowed/stale.bam", network: "off", allow_large_download: false, download: false },
-        { input: "/allowed/final.bam", network: "off", allow_large_download: false, download: false },
+        { input: "/allowed/reads.bam", quick: true, network: "off", allow_large_download: false },
+        { input: "/allowed/stale.bam", quick: true, network: "off", allow_large_download: false },
+        { input: "/allowed/final.bam", quick: true, network: "off", allow_large_download: false },
       ]);
     } finally {
       release.resolve();
@@ -1881,7 +1905,9 @@ test(
     );
     const submissions = [];
     const jobs = new Map();
-    await page.route(/\/v1\/ops\/info\/coverage-sample\?.*$/, (route) => {
+    const coverageSubmitRoute = new RegExp(`/v1/ops/${coverage.replace("/", "\\/")}\\?.*$`);
+    await page.route(coverageSubmitRoute, (route) => {
+      assert.equal(route.request().postDataJSON()?.quick, true);
       const query = new URL(route.request().url()).searchParams;
       submissions.push(query.get("online_only_digest"));
       if (query.get("online_only_digest") !== current) {
@@ -2202,7 +2228,9 @@ test(
     );
     const submissions = [];
     const jobs = new Map();
-    await page.route(/\/v1\/ops\/info\/coverage-sample\?.*$/, (route) => {
+    const coverageSubmitRoute = new RegExp(`/v1/ops/${coverage.replace("/", "\\/")}\\?.*$`);
+    await page.route(coverageSubmitRoute, (route) => {
+      assert.equal(route.request().postDataJSON()?.quick, true);
       submissions.push(new URL(route.request().url()).searchParams.get("online_only_digest"));
       const created = new Date().toISOString();
       const job = { id: "sample-1", op: coverage, status: "running", started: created, created };
@@ -2264,7 +2292,9 @@ test(
     );
     const submissions = [];
     const jobs = new Map();
-    await page.route(/\/v1\/ops\/info\/coverage-sample\?.*$/, (route) => {
+    const coverageSubmitRoute = new RegExp(`/v1/ops/${coverage.replace("/", "\\/")}\\?.*$`);
+    await page.route(coverageSubmitRoute, (route) => {
+      assert.equal(route.request().postDataJSON()?.quick, true);
       submissions.push(new URL(route.request().url()).searchParams.get("online_only_digest"));
       const created = new Date().toISOString();
       const job = { id: "sample-1", op: coverage, status: "running", started: created, created };
@@ -2308,7 +2338,9 @@ test(
     await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ...ready, online_only_digest: digest } }));
     const submissions = [];
     const jobs = new Map();
-    await page.route(/\/v1\/ops\/info\/coverage-sample\?.*$/, (route) => {
+    const coverageSubmitRoute = new RegExp(`/v1/ops/${coverage.replace("/", "\\/")}\\?.*$`);
+    await page.route(coverageSubmitRoute, (route) => {
+      assert.equal(route.request().postDataJSON()?.quick, true);
       submissions.push(new URL(route.request().url()).searchParams.get("online_only_digest"));
       const created = new Date().toISOString();
       const job = { id: "sample-1", op: coverage, status: "running", started: created, created };

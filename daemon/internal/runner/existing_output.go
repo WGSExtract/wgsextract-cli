@@ -76,7 +76,7 @@ var (
 		"report": {}, "qc multiqc": {},
 	}
 	differentiatingServerParams = []string{
-		"detailed", "input2", "conflict", "output", "with_bins", "bins", "by", "region",
+		"detailed", "input2", "conflict", "output", "quick", "with_bins", "bins", "by", "region",
 		"gene", "genes", "preset", "formats", "poz", "ybrowse", "export", "filter", "expr",
 		"sample", "build", "table_format", "fraction", "mode", "caller", "variants", "engine",
 		"model", "panel",

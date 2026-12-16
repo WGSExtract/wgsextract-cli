@@ -102,7 +102,7 @@ test(
       [`people/${slugFor(personId)}`, "Ada Lovelace"],
       ["add", "Add files"],
       ["jobs", "Jobs"],
-      [`jobs/${coverageJob.id}`, /^Quick coverage estimate/],
+      [`jobs/${coverageJob.id}`, /^Detailed Coverage/],
       ["tasks", "Tasks"],
       [`task/check/${slugFor(personId)}/${slugFor(fileId)}?tool=coverage`, "Check a genome file"],
       [`task/haplogroups/${slugFor(personId)}`, /^Ancestry and lineage/],
@@ -178,7 +178,7 @@ test(
             await assertTapTarget(close);
             assert.equal(await menu.getAttribute("aria-expanded"), "true");
             await drawer.getByRole("link", { name: /^Jobs/ }).waitFor();
-            await drawer.getByRole("link", { name: /^Quick coverage estimate/ }).waitFor();
+            await drawer.getByRole("link", { name: /^Detailed Coverage/ }).waitFor();
             assert.equal(await close.evaluate((element) => element === document.activeElement), true);
             await page.keyboard.press("Shift+Tab");
             assert.equal(await drawer.evaluate((element) => element.contains(document.activeElement)), true);

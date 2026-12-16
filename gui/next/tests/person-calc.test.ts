@@ -125,6 +125,12 @@ test("findActiveCalcJob scopes coverage by file path and lineage/admixture by pe
   const person: Person = { id: "ada", name: "Ada", files: [fileA, fileB] };
 
   const covA = makeJob({ id: "cov-a", op: "qc/coverage", inputs: { paths: ["/data/ada/a.cram"] } });
+  const covQuickA = makeJob({
+    id: "cov-quick-a",
+    op: "qc/coverage",
+    recipe_selector: "quick",
+    inputs: { paths: ["/data/ada/a.cram"] },
+  });
   const covDone = makeJob({
     id: "cov-done",
     op: "qc/coverage",
@@ -139,7 +145,11 @@ test("findActiveCalcJob scopes coverage by file path and lineage/admixture by pe
   });
   const tracked = makeJob({ id: "tracked-y", op: "lineage/y", status: "running", inputs: undefined });
 
-  assert.equal(findActiveCalcJob([covA, covDone], "qc/coverage", { filePath: "/data/ada/a.cram" })?.id, "cov-a");
+  assert.equal(findActiveCalcJob([covQuickA], "qc/coverage", { filePath: "/data/ada/a.cram" }), undefined);
+  assert.equal(
+    findActiveCalcJob([covQuickA, covA, covDone], "qc/coverage", { filePath: "/data/ada/a.cram" })?.id,
+    "cov-a"
+  );
   assert.equal(findActiveCalcJob([covA, covDone], "qc/coverage", { filePath: "/data/ada/b.cram" }), undefined);
   assert.equal(findActiveCalcJob([mixB], "ancestry/admixture", { filePath: "/data/ada/a.cram", person })?.id, "mix-b");
   assert.equal(

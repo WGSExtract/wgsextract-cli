@@ -186,7 +186,7 @@
           preferred: operationLabel(preferred),
         })
       : message("next.ui.tools.toolsPage.the-connected-server-does-not-offer-2", {
-          value1: formatList(ops.map(operationLabel)),
+          value1: formatList(ops.map((op) => operationLabel(op))),
         })}
   </p>
   {#if offered.length}<a class="ui-button" data-size="small" href={href()}>

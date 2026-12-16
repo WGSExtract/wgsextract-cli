@@ -5171,6 +5171,7 @@
 "next.tools.downloadUncertain" = "Could not confirm the download. Check Jobs before trying again."
 "next.tools.downloadingData" = "Downloading %{label}…"
 "next.tools.errors.bed" = "Choose a BED panel."
+"next.tools.errors.chooseAlignment" = "Choose a BAM or CRAM file."
 "next.tools.errors.chooseBuild" = "Choose the target build."
 "next.tools.errors.chooseDnaFile" = "Choose a microarray file."
 "next.tools.errors.chooseOption" = "Choose at least one option."

@@ -279,5 +279,8 @@ export function recipeErrors(
   if (op === "info/chip" && !filled(drafts.input) && (drafts.detailed === true || drafts.list_revisions !== true)) {
     errors.input = message("next.tools.errors.chooseDnaFile");
   }
+  if (op === "qc/coverage" && !filled(drafts.input) && (drafts.quick === true || drafts.status !== true)) {
+    errors.input = message("next.tools.errors.chooseAlignment");
+  }
   return errors;
 }

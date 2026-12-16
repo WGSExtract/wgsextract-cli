@@ -876,4 +876,68 @@ test("#2301: newly curated task recipes validate inputs, hide inactive mode fiel
     }).mode,
     "output"
   );
+
+  // qc/coverage validates conditional input requirement when status is not set (including --quick)
+  const coverageSchema: InputSchema = {
+    required: [],
+    properties: {
+      input: { type: ["string", "null"], format: "path" },
+      quick: { type: "boolean", default: false },
+      status: { type: "boolean", default: false },
+    },
+  };
+  const coverageDetails = {
+    op: "qc/coverage",
+    kind: "job" as const,
+    summary: "Coverage",
+    certification: "tested",
+    command: "qc coverage",
+    params: coverageSchema,
+  };
+  const coverageCheckBase = {
+    op: "qc/coverage",
+    details: coverageDetails,
+    inactive: [],
+    hasMate: false,
+    paired: false,
+    multiSelected: [],
+    familyOption: false,
+    useLibraryPed: false,
+    familyRecords: [],
+    regionChooser: false,
+    regionGene: false,
+    hasPanelScope: false,
+    regionMode: "whole" as const,
+    regionValue: "",
+    requirePair: false,
+    aadr2mInstalled: true,
+    trioCount: 0,
+    repair: null,
+  };
+  const emptyQuick = prepareToolCheck({
+    ...coverageCheckBase,
+    slug: "coverage-sample",
+    drafts: { quick: true },
+  });
+  assert.ok(emptyQuick.problems.input);
+  assert.equal(emptyQuick.params.quick, true);
+  const emptyExact = prepareToolCheck({
+    ...coverageCheckBase,
+    slug: "coverage",
+    drafts: {},
+  });
+  assert.ok(emptyExact.problems.input);
+  const statusOnly = prepareToolCheck({
+    ...coverageCheckBase,
+    slug: "coverage",
+    drafts: { status: true },
+  });
+  assert.deepEqual(statusOnly.problems, {});
+  const readyQuick = prepareToolCheck({
+    ...coverageCheckBase,
+    slug: "coverage-sample",
+    drafts: { quick: true, input: "/data/a.cram" },
+  });
+  assert.deepEqual(readyQuick.problems, {});
+  assert.equal(readyQuick.params.quick, true);
 });

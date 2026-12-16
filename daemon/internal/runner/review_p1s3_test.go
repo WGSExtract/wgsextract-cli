@@ -331,3 +331,92 @@ func TestFindExistingOutputAndActionWithForce(t *testing.T) {
 		t.Fatalf("expected serverOperation.parameters.force=true, got %+v", forced.ServerOperation)
 	}
 }
+
+func TestFindExistingOutputSeparatesQuickAndExactCoverage(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	outDir := filepath.Join(dir, "out")
+	if err := os.MkdirAll(filepath.Join(outDir, "manifests"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	inputFile := filepath.Join(dir, "sample.bam")
+	if err := os.WriteFile(inputFile, []byte("bam"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cardFile := filepath.Join(outDir, "sample.card.html")
+	if err := os.WriteFile(cardFile, []byte("<html>card</html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sampleJSON := filepath.Join(outDir, "sample.bam_samplecvg.json")
+	if err := os.WriteFile(sampleJSON, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Migrated/server-saved sampled coverage manifest (params.quick = true, no argv).
+	migratedSampled := map[string]any{
+		"schema":    ResultDocumentFormatV1,
+		"command":   "qc coverage",
+		"status":    "ok",
+		"exit_code": 0,
+		"inputs": []any{
+			map[string]any{"path": inputFile, "role": "input", "size_bytes": 3},
+		},
+		"outputs": []any{
+			map[string]any{"path": cardFile, "role": "result_card", "exists": true},
+			map[string]any{"path": sampleJSON, "role": "table", "exists": true},
+		},
+		"provenance": map[string]any{
+			"params":   map[string]any{"input": inputFile, "quick": true},
+			"finished": "2026-04-01T00:00:00Z",
+		},
+	}
+	rawMan, _ := json.Marshal(migratedSampled)
+	if err := os.WriteFile(filepath.Join(outDir, "manifests", "sample.manifest.json"), rawMan, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	bundleManifest := &BundleManifest{
+		ID: "wgs-extract",
+		ResultDocument: &ResultDocumentSpec{
+			Format:      ResultDocumentFormatV1,
+			Executables: []string{"{{bundleRoot}}/scripts/run-wgsextract.sh"},
+		},
+	}
+	cmdCtx := CommandContext{
+		BundleRootPath: dir,
+		FieldValues:    map[string]any{"bam_path": inputFile, "out_dir": outDir},
+	}
+
+	quickAction := ActionSpec{
+		ID:         "coverage-sample",
+		ResultCard: true,
+		Command: &CommandSpec{
+			Executable: "{{bundleRoot}}/scripts/run-wgsextract.sh",
+			Arguments:  []string{"qc", "coverage", "--quick", "--input", "{{bam_path}}", "--outdir", "{{out_dir}}"},
+		},
+	}
+	exactAction := ActionSpec{
+		ID:         "calculate-coverage",
+		ResultCard: true,
+		Command: &CommandSpec{
+			Executable: "{{bundleRoot}}/scripts/run-wgsextract.sh",
+			Arguments:  []string{"qc", "coverage", "--input", "{{bam_path}}", "--outdir", "{{out_dir}}"},
+		},
+	}
+
+	resQuick, _, err := FindExistingOutput(context.Background(), bundleManifest, quickAction, cmdCtx, dir, ExistingOutputOptions{})
+	if err != nil {
+		t.Fatalf("FindExistingOutput quick: %v", err)
+	}
+	if resQuick.Kind != "display" {
+		t.Fatalf("expected quick action to reuse migrated sampled manifest, got %+v", resQuick)
+	}
+
+	resExact, _, err := FindExistingOutput(context.Background(), bundleManifest, exactAction, cmdCtx, dir, ExistingOutputOptions{})
+	if err != nil {
+		t.Fatalf("FindExistingOutput exact: %v", err)
+	}
+	if resExact.Kind != "none" {
+		t.Fatalf("expected exact action NOT to reuse sampled quick manifest, got %+v", resExact)
+	}
+}
