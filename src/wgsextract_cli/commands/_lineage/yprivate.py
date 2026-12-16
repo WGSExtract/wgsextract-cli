@@ -18,6 +18,7 @@ from typing import Any
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.lineage import YPrivateParams
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_samples
+from wgsextract_cli.core.builds import resolve_build
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
@@ -134,23 +135,20 @@ def _vcf_y_names(path: str) -> list[str]:
 def _resolve_build(contigs: dict[str, int], chr_y: str, override: str | None) -> str:
     known = y_build(contigs, chr_y) if chr_y in contigs else None
     if chr_y in contigs and known is None:
-        raise WGSExtractError(
+        raise UsageError(
             f"Unknown or inconsistent Y assembly ({chr_y} length "
             f"{contigs[chr_y]:,}); lineage y-private supports GRCh38 and "
             "T2T-CHM13v2.0."
         )
-    if known and override and known != override:
-        raise WGSExtractError(
-            f"--build {override} contradicts the input's {chr_y} length "
-            f"({contigs[chr_y]:,}, {known})."
-        )
-    build = known or override
-    if build is None:
-        raise WGSExtractError(
-            f"The VCF header gives no {chr_y} length; pass --build hg38 or t2t."
-        )
+    build = resolve_build(
+        override,
+        detected=known,
+        source=f"the input ({chr_y})",
+        require=True,
+    )
+    assert build is not None
     if build not in BUILD_NAMES:
-        raise WGSExtractError(
+        raise UsageError(
             "lineage y-private supports GRCh38 (primary) and T2T-CHM13v2.0; "
             "GRCh37/hg19 has no installed marker set or callable mask here. "
             "Realign to GRCh38 or T2T first (wgsextract reads realign)."

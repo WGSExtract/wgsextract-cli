@@ -4,13 +4,19 @@ from pathlib import Path
 
 from wgsextract_cli.api._cli import add_arguments, cli_handler
 from wgsextract_cli.api._specs.lineage import YStrParams
-from wgsextract_cli.core.builds import build_from_chr1_length, build_from_path
+from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.builds import (
+    build_from_contig_lengths,
+    build_from_path,
+    resolve_build,
+)
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
 )
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
+from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import verify_paths_exist
@@ -23,8 +29,6 @@ from wgsextract_cli.core.ystr_compare import (
     load_ftdna_csv,
     record_concordance,
 )
-
-from .ydna import _yleaf_build
 
 # A male sample at even 5x calls most markers.
 NO_Y_FRACTION = 0.1
@@ -73,7 +77,6 @@ def run_y_str(params: YStrParams) -> None:
     from wgsextract_cli.ydna.ystr.analysis import (
         STATUS_TEXT,
         analyze,
-        header_build,
         header_lengths,
     )
     from wgsextract_cli.ydna.ystr.panel import select
@@ -100,17 +103,25 @@ def run_y_str(params: YStrParams) -> None:
     log_dependency_info(["samtools"])
 
     lib.verify_fasta()
-    # The header's chrY length identifies the build without a reference library.
-    build = _yleaf_build(
-        params.build or lib.build or header_build(header_lengths(Path(input_file)))
+    header = get_bam_header(input_file, lib.fasta)
+    lengths = sequence_lengths(header) if header else header_lengths(Path(input_file))
+    build = resolve_build(
+        params.build,
+        lengths,
+        signature=lib.md5,
+        header=header,
+        allowed=("hg19", "hg38", "t2t"),
+        source=Path(input_file).name,
+        require=True,
     )
+    assert build is not None
     if is_cram and not lib.fasta:
         raise WGSExtractError(
             "A reference FASTA is needed to decode CRAM; pass it with --ref."
         )
     if lib.fasta:
-        reference_build = build_from_chr1_length(
-            read_fai_lengths(lib.fasta)
+        reference_build = build_from_contig_lengths(
+            read_fai_lengths(lib.fasta), allowed=("hg19", "hg38", "t2t")
         ) or build_from_path(Path(lib.fasta).name)
         if is_cram and reference_build and reference_build != build:
             raise WGSExtractError(

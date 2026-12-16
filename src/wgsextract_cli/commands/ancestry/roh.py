@@ -33,7 +33,7 @@ from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.ancestry import AncestryRohParams
 from wgsextract_cli.core import roh_af, roh_document, roh_regions
 from wgsextract_cli.core.atomic_output import atomic_output
-from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.builds import resolve_build
 from wgsextract_cli.core.chromosomes import has_chr_prefix
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.errors import CodedError
@@ -130,20 +130,24 @@ def _chr_prefix(vcf: str, header_contigs: list[str]) -> bool:
     return False
 
 
-def _build(params: AncestryRohParams, lengths: dict[str, int], vcf: str) -> str:
-    declared = canonical_build(params.build) if params.build else None
+def _build(
+    params: AncestryRohParams,
+    lengths: dict[str, int],
+    vcf: str,
+    *,
+    metadata_build: str | None = None,
+) -> str:
     found = roh_af.build_of_lengths(lengths)
-    if declared and found and declared != found:
-        raise UsageError(
-            f"--build says {params.build}, but {Path(vcf).name}'s contig lengths "
-            f"are {found}."
-        )
-    build = found or declared
-    if build is None:
-        raise UsageError(
-            f"Can't tell which build {Path(vcf).name} is on (its header has no "
-            "autosome lengths); pass --build."
-        )
+    build = resolve_build(
+        params.build,
+        lengths,
+        detected=found,
+        metadata_build=metadata_build,
+        allowed=("hg19", "hg38", "t2t"),
+        source=Path(vcf).name,
+        require=True,
+    )
+    assert build is not None
     return build
 
 
@@ -432,19 +436,8 @@ def run_roh(params: AncestryRohParams) -> None:
             else:
                 lengths = {h.name: len(seq) for h, seq, _ins in reader.iter_contigs()}
             contigs = list(lengths)
-            inferred_dfasta_build = (
-                canonical_build(reader.build) if reader.build else None
-            )
-        build = (
-            _build(params, lengths, vcf)
-            if roh_af.build_of_lengths(lengths) or params.build
-            else inferred_dfasta_build
-        )
-        if build is None:
-            raise UsageError(
-                f"Can't tell which build {Path(vcf).name} is on (no autosome lengths "
-                "or reference tag); pass --build."
-            )
+            inferred_dfasta_build = reader.build
+        build = _build(params, lengths, vcf, metadata_build=inferred_dfasta_build)
         chr_prefix = any(
             has_chr_prefix(c, ignore_case=True)
             for c in contigs

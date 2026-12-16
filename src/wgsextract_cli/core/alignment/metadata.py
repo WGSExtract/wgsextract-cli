@@ -17,7 +17,7 @@ from wgsextract_cli.core._header_parsing import (
     read_groups as read_groups,
 )
 from wgsextract_cli.core.builds import (
-    build_from_chr1_length,
+    build_from_contig_lengths,
     build_from_path,
     reference_header_name,
 )
@@ -139,9 +139,9 @@ def get_vcf_build(vcf_path: str, *, header: str | None = None) -> str | None:
         header = vcf_detection_header(vcf_path, header)
         # The ##contig lengths identify the assembly whatever the file names
         # it (chm13, human_g1k_v37, ...); the text search is the fallback.
-        detected = build_from_chr1_length(sequence_lengths(header)) or (
-            vcf_metadata_build_hint(header)
-        )
+        detected = build_from_contig_lengths(
+            sequence_lengths(header), allowed=("hg19", "hg38", "t2t")
+        ) or (vcf_metadata_build_hint(header))
         if detected:
             return detected
         from wgsextract_cli.core.vcf_reference import identify_vcf_reference

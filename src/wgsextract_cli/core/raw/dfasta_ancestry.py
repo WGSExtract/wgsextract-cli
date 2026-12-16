@@ -16,7 +16,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.builds import resolve_build
 from wgsextract_cli.core.chromosomes import chromosome_name, match_chromosome_name
 from wgsextract_cli.core.roh_regions import bare
 from wgsextract_cli.core.utils import WGSExtractError, popen
@@ -57,18 +57,16 @@ def extract_dfasta_admixture_dosages(
     Returns ``(site_indices, dosages, build, sites_available)`` in genome order.
     """
     with DiploidFastaReader(path) as reader:
-        inferred = canonical_build(reader.build) if reader.build else None
-        declared = canonical_build(build_override) if build_override else None
-        if declared and inferred and declared != inferred:
-            raise WGSExtractError(
-                f"--build says {build_override}, but {Path(path).name} is on {inferred}."
-            )
-        build = declared or inferred or ""
-        if not build:
-            raise WGSExtractError(
-                f"Can't tell which build {Path(path).name} is on (no chr1 length or "
-                "recognized reference tag); pass --build."
-            )
+        lengths = dict(reader.contig_lengths) if reader.indexed else None
+        build = resolve_build(
+            build_override,
+            lengths,
+            metadata_build=reader.build,
+            allowed=("hg19", "hg38", "t2t"),
+            source=Path(path).name,
+            require=True,
+        )
+        assert build is not None
         sites = reference.sites(build)
         contig_names = list(reader.contig_lengths) if reader.indexed else None
 

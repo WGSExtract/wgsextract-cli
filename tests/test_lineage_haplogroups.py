@@ -1456,10 +1456,13 @@ def test_yleaf_build_names(build, yleaf):
     assert _yleaf_build(build) == yleaf
 
 
-def test_yleaf_build_defaults_to_hg38_with_a_warning(caplog):
-    with caplog.at_level(logging.WARNING):
-        assert _yleaf_build(None) == "hg38"
-    assert "not supported by Yleaf" in caplog.text
+def test_yleaf_build_refuses_unknown_or_unsupported_builds():
+    from wgsextract_cli.core.utils import UsageError
+
+    with pytest.raises(UsageError, match="--build"):
+        _yleaf_build(None)
+    with pytest.raises(UsageError, match="not supported by Yleaf"):
+        _yleaf_build("hg18")
 
 
 def test_y_haplogroup_vcf_without_chry_fails(tmp_path, native_tables):
@@ -1517,7 +1520,7 @@ def test_y_haplogroup_from_cram_decodes_with_the_reference(tmp_path, native_tabl
         header + _reads("chrY", genome, 20, start=95), tmp_path / "kit.bam"
     )
     run_wgsextract(
-        "lineage", "y", "--input", bam, "--ref", str(ref),
+        "lineage", "y", "--input", bam, "--ref", str(ref), "--build", "hg38",
     )  # fmt: skip
     bam_prediction = (tmp_path / "WGSEv6" / "yleaf/hg_prediction.hg").read_text(encoding="utf-8")  # fmt: skip
     assert _y_rows(tmp_path / "WGSEv6", "fmf") == []
@@ -1528,7 +1531,7 @@ def test_y_haplogroup_from_cram_decodes_with_the_reference(tmp_path, native_tabl
     run_command(["samtools", "view", "-C", "-T", str(ref), "-o", cram, bam])
     run_command(["samtools", "index", cram])
     run_wgsextract(
-        "lineage", "y", "--input", cram, "--ref", str(ref),
+        "lineage", "y", "--input", cram, "--ref", str(ref), "--build", "hg38",
     )  # fmt: skip
     assert (tmp_path / "WGSEv6" / "yleaf/hg_prediction.hg").read_text(
         encoding="utf-8"
@@ -1559,7 +1562,7 @@ def test_y_haplogroup_from_cram_without_a_reference_fails(
     monkeypatch.delenv("REF_CACHE", raising=False)
 
     with pytest.raises(WGSExtractError, match="reference FASTA.*CRAM"):
-        run_wgsextract("lineage", "y", "--input", cram)
+        run_wgsextract("lineage", "y", "--input", cram, "--build", "hg38")
     assert not list(tmp_path.rglob("hg_prediction.hg"))
 
 
