@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import bdb
 import json
 import re
 import signal
@@ -9,6 +8,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 import tomllib
@@ -162,13 +162,14 @@ def test_2762_pytest_cli_timeout_terminates_hung_test(tmp_path: Path) -> None:
         "import time\n"
         "\n"
         "def test_hangs() -> None:\n"
-        "    time.sleep(30)\n"
+        "    while True:\n"
+        "        time.sleep(0.05)\n"
         "\n"
         "def test_after_hang_still_runs() -> None:\n"
         "    assert True\n",
         encoding="utf-8",
     )
-    result = _run_pytest_with_conftest(test_file, "--test-timeout=0.5")
+    result = _run_pytest_with_conftest(test_file, "--test-timeout=0.4")
     combined = result.stdout + "\n" + result.stderr
     assert result.returncode == 1, combined
     assert "timed out" in combined.lower(), combined
@@ -187,7 +188,8 @@ def test_2762_pytest_timeout_marker_and_disable(tmp_path: Path) -> None:
         "\n"
         "@pytest.mark.timeout(0.3)\n"
         "def test_marker_hangs() -> None:\n"
-        "    time.sleep(30)\n"
+        "    while True:\n"
+        "        time.sleep(0.05)\n"
         "\n"
         "@pytest.mark.timeout(0)\n"
         "def test_marker_disables_short_cli_timeout() -> None:\n"
@@ -230,12 +232,14 @@ def test_2762_shared_monotonic_deadline_spans_setup_and_call(tmp_path: Path) -> 
         "\n"
         "@pytest.fixture\n"
         "def slow_setup():\n"
-        "    time.sleep(0.4)\n"
+        "    for _ in range(8):\n"
+        "        time.sleep(0.05)\n"
         "    yield\n"
         f"    Path({str(teardown_marker)!r}).write_text('cleaned', encoding='utf-8')\n"
         "\n"
         "def test_sum_exceeds_single_deadline(slow_setup) -> None:\n"
-        "    time.sleep(0.4)\n",
+        "    for _ in range(8):\n"
+        "        time.sleep(0.05)\n",
         encoding="utf-8",
     )
     # Neither setup (0.4s) nor call (0.4s) exceeds 0.6s individually, but their
@@ -248,8 +252,37 @@ def test_2762_shared_monotonic_deadline_spans_setup_and_call(tmp_path: Path) -> 
     assert teardown_marker.read_text(encoding="utf-8") == "cleaned"
 
 
+def test_2762_committed_timeout_fails_even_if_test_swallows_base_exception(
+    tmp_path: Path,
+) -> None:
+    test_file = tmp_path / "test_swallowed_timeout.py"
+    test_file.write_text(
+        "import time\n"
+        "\n"
+        "def test_catches_base_exception_and_returns() -> None:\n"
+        "    try:\n"
+        "        while True:\n"
+        "            time.sleep(0.02)\n"
+        "    except BaseException:\n"
+        "        return\n"
+        "\n"
+        "def test_following_passes() -> None:\n"
+        "    assert True\n",
+        encoding="utf-8",
+    )
+    result = _run_pytest_with_conftest(test_file, "--test-timeout=0.2")
+    combined = result.stdout + "\n" + result.stderr
+    assert result.returncode == 1, combined
+    assert "timed out" in combined.lower(), combined
+    assert "1 failed, 1 passed" in result.stdout, combined
+
+
 def test_2762_timer_callback_paused_during_dump_never_injects_into_next_phase() -> None:
-    from tests.timeout_guard import active_timeout_count, enforce_test_timeout
+    from tests.timeout_guard import (
+        TestTimeoutError,
+        active_timeout_count,
+        enforce_test_timeout,
+    )
 
     baseline = active_timeout_count()
     dump_started = threading.Event()
@@ -261,22 +294,67 @@ def test_2762_timer_callback_paused_during_dump_never_injects_into_next_phase() 
         release_dump.wait(timeout=5.0)
         dump_finished.set()
 
-    with enforce_test_timeout(
-        0.05,
-        phase="call",
-        nodeid="tests/test_ci_test_timeouts.py::paused_dump",
-        hard_exit_grace=0.5,
-        dump_fn=paused_dump,
-    ):
-        assert active_timeout_count() == baseline + 1
-        assert dump_started.wait(timeout=5.0)
-        # Phase finishes cleanly while the timer callback is still paused in dump_fn.
+    with pytest.raises(TestTimeoutError, match="timed out"):
+        with enforce_test_timeout(
+            0.05,
+            phase="call",
+            nodeid="tests/test_ci_test_timeouts.py::paused_dump",
+            hard_exit_grace=0.5,
+            dump_fn=paused_dump,
+        ):
+            assert active_timeout_count() == baseline + 1
+            assert dump_started.wait(timeout=5.0)
+            # Phase finishes cleanly while the timer callback is paused in dump_fn:
+            # committed timeout fails THIS phase synchronously, and the callback
+            # must never inject into the next phase once released.
 
-    # Next phase begins, releases the paused callback, and must NEVER receive
-    # an injected exception, interrupt, or worker exit from the expired phase.
     release_dump.set()
     assert dump_finished.wait(timeout=5.0)
     time.sleep(0.2)
+    assert active_timeout_count() == baseline
+
+
+def test_2762_final_escalation_log_paused_while_phase_exits_never_kills_worker() -> (
+    None
+):
+    from tests.timeout_guard import (
+        TestTimeoutError,
+        active_timeout_count,
+        enforce_test_timeout,
+    )
+
+    baseline = active_timeout_count()
+    escalation_started = threading.Event()
+    release_escalation = threading.Event()
+    escalation_finished = threading.Event()
+
+    def paused_escalation_log(_message: str) -> None:
+        escalation_started.set()
+        release_escalation.wait(timeout=5.0)
+        escalation_finished.set()
+
+    with pytest.raises(TestTimeoutError, match="timed out"):
+        with enforce_test_timeout(
+            0.05,
+            phase="call",
+            nodeid="tests/test_ci_test_timeouts.py::paused_final_log",
+            hard_exit_grace=0.05,
+            dump_fn=lambda _msg: None,
+            escalation_log_fn=paused_escalation_log,
+        ):
+            while not escalation_started.is_set():
+                try:
+                    escalation_started.wait(timeout=0.02)
+                except TestTimeoutError:
+                    pass
+            # Phase exits while the timer thread is paused inside
+            # escalation_log_fn. Because escalation_log_fn runs outside the
+            # guard lock, guard.exit() completes immediately without blocking
+            # and os._exit(1) is never called after escalation_log_fn resumes.
+
+    release_escalation.set()
+    assert escalation_finished.wait(timeout=5.0)
+    time.sleep(0.1)
     assert active_timeout_count() == baseline
 
 
@@ -341,84 +419,168 @@ def test_2762_preserves_caller_sigalrm_and_fixture_sigalrm_handler(
     assert "1 passed" in result.stdout
 
 
-def test_2762_hung_unwind_escalates_and_terminates_cleanly(tmp_path: Path) -> None:
-    pool_file = tmp_path / "test_hung_executor_unwind.py"
-    pool_file.write_text(
-        "from concurrent.futures import ThreadPoolExecutor\n"
-        "import threading\n"
+@pytest.mark.skipif(
+    not hasattr(signal, "pthread_sigmask"),
+    reason="pthread_sigmask is POSIX-only",
+)
+def test_2762_blocked_sigint_unblocked_in_teardown_never_leaks_interrupt(
+    tmp_path: Path,
+) -> None:
+    teardown_marker = tmp_path / "sigint_teardown_ok.txt"
+    test_file = tmp_path / "test_blocked_sigint.py"
+    test_file.write_text(
+        "from pathlib import Path\n"
+        "import signal\n"
+        "import time\n"
         "import pytest\n"
         "\n"
         "@pytest.fixture\n"
-        "def release_worker():\n"
-        "    stop = threading.Event()\n"
-        "    yield stop\n"
-        "    stop.set()\n"
+        "def block_sigint():\n"
+        "    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})\n"
+        "    yield\n"
+        "    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGINT})\n"
+        "    time.sleep(0.05)\n"
+        f"    Path({str(teardown_marker)!r}).write_text('clean', encoding='utf-8')\n"
         "\n"
-        "def test_executor_unwind_hung(release_worker) -> None:\n"
+        "def test_times_out_while_sigint_blocked(block_sigint) -> None:\n"
+        "    while True:\n"
+        "        time.sleep(0.02)\n"
+        "\n"
+        "def test_next_still_passes() -> None:\n"
+        "    assert True\n",
+        encoding="utf-8",
+    )
+    result = _run_pytest_with_conftest(test_file, "--test-timeout=0.2")
+    combined = result.stdout + "\n" + result.stderr
+    assert result.returncode == 1, combined
+    assert "timed out" in combined.lower(), combined
+    assert "1 failed, 1 passed" in result.stdout, combined
+    assert teardown_marker.read_text(encoding="utf-8") == "clean"
+
+
+def test_2762_hung_unwind_escalates_and_terminates_cleanly(tmp_path: Path) -> None:
+    pool_file = tmp_path / "test_hung_executor_escalation.py"
+    pool_file.write_text(
+        "from concurrent.futures import ThreadPoolExecutor\n"
+        "import threading\n"
+        "\n"
+        "def test_executor_blocked_in_c_wait() -> None:\n"
+        "    stop = threading.Event()\n"
         "    with ThreadPoolExecutor(max_workers=1) as pool:\n"
-        "        future = pool.submit(release_worker.wait, 30.0)\n"
+        "        future = pool.submit(stop.wait, 30.0)\n"
         "        future.result()\n",
         encoding="utf-8",
     )
     pool_result = _run_pytest_with_conftest(pool_file, "--test-timeout=0.3")
     pool_combined = pool_result.stdout + "\n" + pool_result.stderr
     assert pool_result.returncode == 1, pool_combined
-    assert "timed out" in pool_combined.lower(), pool_combined
+    assert "; exiting worker)" in pool_result.stderr, pool_combined
+    assert (
+        "Current thread" in pool_result.stderr or "Thread 0x" in pool_result.stderr
+    ), pool_combined
 
-    uninterruptible_file = tmp_path / "test_uninterruptible_finally.py"
-    uninterruptible_file.write_text(
+    finally_file = tmp_path / "test_hung_finally_escalation.py"
+    finally_file.write_text(
         "import time\n"
         "\n"
         "def test_swallows_base_exception_in_finally() -> None:\n"
         "    try:\n"
-        "        time.sleep(30)\n"
+        "        while True:\n"
+        "            time.sleep(0.02)\n"
         "    finally:\n"
         "        while True:\n"
         "            try:\n"
-        "                time.sleep(10)\n"
+        "                time.sleep(0.05)\n"
         "            except BaseException:\n"
         "                pass\n",
         encoding="utf-8",
     )
-    escalated_result = _run_pytest_with_conftest(
-        uninterruptible_file, "--test-timeout=0.3"
-    )
+    escalated_result = _run_pytest_with_conftest(finally_file, "--test-timeout=0.3")
     escalated_combined = escalated_result.stdout + "\n" + escalated_result.stderr
     assert escalated_result.returncode == 1, escalated_combined
-    assert "uninterruptible" in escalated_result.stderr.lower(), escalated_combined
+    assert "; exiting worker)" in escalated_result.stderr, escalated_combined
+    assert "uninterruptible after " in escalated_result.stderr, escalated_combined
     assert (
         "Current thread" in escalated_result.stderr
         or "Thread 0x" in escalated_result.stderr
     ), escalated_combined
 
 
-def test_2762_late_debugger_attachment_cancels_guard() -> None:
+def test_2762_late_debugger_attach_and_detach_disables_item_teardown_timeout(
+    tmp_path: Path,
+) -> None:
+    teardown_marker = tmp_path / "debugger_teardown_ok.txt"
+    test_file = tmp_path / "test_debugger_attach_detach.py"
+    test_file.write_text(
+        "import bdb\n"
+        "from pathlib import Path\n"
+        "import sys\n"
+        "import time\n"
+        "import pytest\n"
+        "from tests.timeout_guard import active_timeout_count\n"
+        "\n"
+        "class _NoOpDebugger(bdb.Bdb):\n"
+        "    def user_line(self, frame) -> None:\n"
+        "        pass\n"
+        "\n"
+        "@pytest.fixture\n"
+        "def cleanup_after_debug():\n"
+        "    yield\n"
+        "    time.sleep(0.1)\n"
+        f"    Path({str(teardown_marker)!r}).write_text('ok', encoding='utf-8')\n"
+        "\n"
+        "def test_attach_sleep_detach_then_teardown(cleanup_after_debug) -> None:\n"
+        "    assert active_timeout_count() >= 1\n"
+        "    dbg = _NoOpDebugger()\n"
+        "    dbg.reset()\n"
+        "    sys.settrace(dbg.trace_dispatch)\n"
+        "    try:\n"
+        "        assert active_timeout_count() == 0\n"
+        "        time.sleep(0.45)\n"
+        "    finally:\n"
+        "        sys.settrace(None)\n",
+        encoding="utf-8",
+    )
+    result = _run_pytest_with_conftest(test_file, "--test-timeout=0.2")
+    combined = result.stdout + "\n" + result.stderr
+    assert result.returncode == 0, combined
+    assert "1 passed" in result.stdout, combined
+    assert teardown_marker.read_text(encoding="utf-8") == "ok"
+
+
+@pytest.mark.timeout(0)
+def test_2762_cached_settrace_reference_works_after_guard_exit() -> None:
     from tests.timeout_guard import active_timeout_count, enforce_test_timeout
 
-    class _NoOpDebugger(bdb.Bdb):
-        def user_line(self, frame: object) -> None:
-            pass
-
-    dbg = _NoOpDebugger()
-    dbg.reset()
-
-    with enforce_test_timeout(
-        0.15,
-        phase="call",
-        nodeid="tests/test_ci_test_timeouts.py::late_debugger",
-        hard_exit_grace=0.5,
-    ):
-        assert active_timeout_count() >= 1
-        sys.settrace(dbg.trace_dispatch)
-        try:
-            # Late debugger attachment on the guarded thread immediately cancels
-            # all guards for this thread through the synchronized lock path.
-            assert active_timeout_count() == 0
-            time.sleep(0.35)
-        finally:
-            sys.settrace(None)
+    def noop_trace(_frame: Any, _event: str, _arg: Any) -> Any:
+        return noop_trace
 
     assert active_timeout_count() == 0
+    original_settrace = sys.settrace
+
+    with enforce_test_timeout(
+        5.0,
+        phase="call",
+        nodeid="tests/test_ci_test_timeouts.py::cache_settrace",
+        hard_exit_grace=0.0,
+    ):
+        assert active_timeout_count() == 1
+        cached_settrace = sys.settrace
+        assert cached_settrace is not original_settrace
+
+    assert active_timeout_count() == 0
+    assert sys.settrace is original_settrace
+
+    # Even after the guard exits and restores sys.settrace, the cached wrapper
+    # keeps working because it closes over the wrapped setter.
+    previous = sys.gettrace()
+    try:
+        cached_settrace(noop_trace)
+        assert sys.gettrace() is noop_trace
+        cached_settrace(None)
+        assert sys.gettrace() is None
+    finally:
+        sys.settrace(previous)
 
 
 def test_2762_parse_test_timeout_validation_and_worker_thread_timeout() -> None:

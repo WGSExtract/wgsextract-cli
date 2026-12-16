@@ -1,20 +1,18 @@
 """Zero-dependency per-test timeout guard for pytest (Linux, macOS, Windows).
 
 Uses a single lock-synchronized ``threading.Timer`` mechanism across all
-platforms without touching ``SIGALRM`` / ``ITIMER_REAL``, enforces one shared
-monotonic deadline across ``setup`` + ``call`` + ``teardown``, detects late
-debugger attachment on the guarded thread, and dumps all thread tracebacks with
-``faulthandler`` before failing or escalating a hung test.
+platforms without sending OS signals (never touching ``SIGALRM`` or ``SIGINT``),
+enforces one shared monotonic deadline across ``setup`` + ``call`` + ``teardown``,
+detects late debugger attachment on the guarded thread, and dumps all thread
+tracebacks with ``faulthandler`` before failing or escalating a hung test.
 """
 
 from __future__ import annotations
 
-import _thread
 import ctypes
 import faulthandler
 import math
 import os
-import signal
 import sys
 import threading
 import time
@@ -27,7 +25,6 @@ import pytest
 
 DEFAULT_TEST_TIMEOUT_SECONDS: float = 420.0
 _HARD_EXIT_GRACE_SECONDS: float = 5.0
-_ASYNC_EXC_GRACE_SECONDS: float = 0.05
 _INTERRUPT_RETRY_INTERVAL_SECONDS: float = 0.25
 
 _DEBUGGER_MODULES = (
@@ -42,10 +39,11 @@ _DEBUGGER_MODULES = (
     "rpdb",
 )
 
+_CancelFn = Callable[..., None]
 _ACTIVE_LOCK = threading.Lock()
-_ACTIVE_GUARDS: dict[int, tuple[int | None, Callable[[], None]]] = {}
+_ACTIVE_GUARDS: dict[int, tuple[int | None, _CancelFn]] = {}
 _NEXT_TOKEN = 0
-_SAVED_SETTRACE: Callable[[Any], None] | None = None
+_INSTALLED_SETTRACE: tuple[Callable[[Any], None], Callable[[Any], None]] | None = None
 _STDERR_FD_KEY = pytest.StashKey[int]()
 _ITEM_BUDGET_KEY = pytest.StashKey["ItemTimeoutBudget"]()
 
@@ -66,9 +64,13 @@ class ItemTimeoutBudget:
     deadline: float
     cleanup_grace: float
     expired: bool = False
+    debugger_disabled: bool = False
 
     def mark_expired(self) -> None:
         self.expired = True
+
+    def mark_debugger_disabled(self) -> None:
+        self.debugger_disabled = True
 
 
 def parse_test_timeout(value: str) -> float:
@@ -222,7 +224,18 @@ def dump_tracebacks(message: str, config: pytest.Config | None = None) -> None:
         pass
 
 
-def _cancel_guards_for_thread(thread_id: int) -> None:
+def write_escalation_notice(message: str, config: pytest.Config | None = None) -> None:
+    """Write a single concise stderr notice before last-resort worker exit."""
+    fd = _stderr_fd(config)
+    if fd is None:
+        return
+    try:
+        os.write(fd, f"\n[test-timeout] {message}\n".encode("utf-8", errors="replace"))
+    except OSError:
+        pass
+
+
+def _cancel_guards_for_thread(thread_id: int, *, from_debugger: bool = False) -> None:
     """Cancel active timeout guards belonging to ``thread_id``."""
     with _ACTIVE_LOCK:
         cancellers = [
@@ -232,42 +245,47 @@ def _cancel_guards_for_thread(thread_id: int) -> None:
         ]
     for cancel in cancellers:
         try:
-            cancel()
+            cancel(from_debugger=from_debugger)
         except OSError:
             pass
 
 
-def _tracked_settrace(function: Any) -> None:
-    real_settrace = _SAVED_SETTRACE
-    if _is_debugger_trace(function):
-        _cancel_guards_for_thread(threading.get_ident())
-    if real_settrace is not None:
-        real_settrace(function)
+def _make_tracked_settrace(
+    wrapped: Callable[[Any], None],
+) -> Callable[[Any], None]:
+    """Wrap ``sys.settrace`` capturing ``wrapped`` in its closure."""
+
+    def _tracked_settrace(function: Any) -> None:
+        if _is_debugger_trace(function):
+            _cancel_guards_for_thread(threading.get_ident(), from_debugger=True)
+        wrapped(function)
+
+    return _tracked_settrace
 
 
-def _register_canceller(thread_id: int | None, cancel: Callable[[], None]) -> int:
-    global _NEXT_TOKEN, _SAVED_SETTRACE
+def _register_canceller(thread_id: int | None, cancel: _CancelFn) -> int:
+    global _NEXT_TOKEN, _INSTALLED_SETTRACE
     with _ACTIVE_LOCK:
         _NEXT_TOKEN += 1
         token = _NEXT_TOKEN
-        if not _ACTIVE_GUARDS and sys.settrace is not _tracked_settrace:
-            _SAVED_SETTRACE = sys.settrace
-            sys.settrace = _tracked_settrace
+        if not _ACTIVE_GUARDS and _INSTALLED_SETTRACE is None:
+            wrapped = sys.settrace
+            wrapper = _make_tracked_settrace(wrapped)
+            _INSTALLED_SETTRACE = (wrapper, wrapped)
+            sys.settrace = wrapper
         _ACTIVE_GUARDS[token] = (thread_id, cancel)
         return token
 
 
 def _unregister_canceller(token: int) -> None:
-    global _SAVED_SETTRACE
+    global _INSTALLED_SETTRACE
     with _ACTIVE_LOCK:
         _ACTIVE_GUARDS.pop(token, None)
-        if (
-            not _ACTIVE_GUARDS
-            and _SAVED_SETTRACE is not None
-            and sys.settrace is _tracked_settrace
-        ):
-            sys.settrace = _SAVED_SETTRACE
-            _SAVED_SETTRACE = None
+        if not _ACTIVE_GUARDS and _INSTALLED_SETTRACE is not None:
+            wrapper, wrapped = _INSTALLED_SETTRACE
+            _INSTALLED_SETTRACE = None
+            if sys.settrace is wrapper:
+                sys.settrace = wrapped
 
 
 def active_timeout_count() -> int:
@@ -282,7 +300,7 @@ def cancel_active_timeouts() -> None:
         cancellers = [cancel for _, cancel in _ACTIVE_GUARDS.values()]
     for cancel in cancellers:
         try:
-            cancel()
+            cancel(from_debugger=True)
         except OSError:
             pass
 
@@ -326,11 +344,12 @@ class _PhaseTimerGuard:
         timeout: float,
         message: str,
         target_ident: int | None,
-        is_main_thread: bool,
         config: pytest.Config | None,
         hard_exit_grace: float,
         dump_fn: Callable[[str], None],
+        escalation_log_fn: Callable[[str], None],
         on_timeout: Callable[[], None] | None,
+        on_debugger: Callable[[], None] | None,
     ) -> None:
         self._lock = threading.Lock()
         self._done = threading.Event()
@@ -341,18 +360,14 @@ class _PhaseTimerGuard:
         self._timeout = timeout
         self._message = message
         self._target_ident = target_ident
-        self._is_main_thread = is_main_thread
         self._config = config
         self._hard_exit_grace = hard_exit_grace
         self._dump_fn = dump_fn
+        self._escalation_log_fn = escalation_log_fn
         self._on_timeout_cb = on_timeout
+        self._on_debugger_cb = on_debugger
         self._timer: threading.Timer | None = None
         self._token: int | None = None
-
-    @property
-    def timed_out(self) -> bool:
-        with self._lock:
-            return self._timed_out
 
     def start(self) -> None:
         self._token = _register_canceller(self._target_ident, self.cancel)
@@ -368,7 +383,8 @@ class _PhaseTimerGuard:
             self._timer = timer
             timer.start()
 
-    def cancel(self) -> None:
+    def cancel(self, *, from_debugger: bool = False) -> None:
+        on_debugger_cb: Callable[[], None] | None = None
         with self._lock:
             self._cancelled = True
             self._done.set()
@@ -377,15 +393,21 @@ class _PhaseTimerGuard:
             if self._async_exc_injected and self._target_ident is not None:
                 _clear_async_exception(self._target_ident)
                 self._async_exc_injected = False
+            if from_debugger:
+                on_debugger_cb = self._on_debugger_cb
             token = self._token
             self._token = None
+        if on_debugger_cb is not None:
+            on_debugger_cb()
         if token is not None:
             _unregister_canceller(token)
 
-    def exit(self) -> None:
+    def exit(self) -> bool:
+        """Atomically disarm this guard and return whether a timeout committed."""
         with self._lock:
+            timed_out = self._timed_out
             if self._exited:
-                return
+                return timed_out
             self._exited = True
             self._done.set()
             if self._timer is not None:
@@ -397,6 +419,7 @@ class _PhaseTimerGuard:
             self._token = None
         if token is not None:
             _unregister_canceller(token)
+        return timed_out
 
     def _still_active_locked(self) -> bool:
         if self._exited or self._cancelled:
@@ -404,21 +427,10 @@ class _PhaseTimerGuard:
         if debugger_active(self._config, thread_id=self._target_ident):
             self._cancelled = True
             self._done.set()
+            if self._on_debugger_cb is not None:
+                self._on_debugger_cb()
             return False
         return True
-
-    def _interrupt_guarded_thread_locked(self) -> None:
-        if self._is_main_thread:
-            if hasattr(signal, "pthread_kill") and self._target_ident is not None:
-                try:
-                    signal.pthread_kill(self._target_ident, signal.SIGINT)
-                    return
-                except (OSError, ValueError):
-                    pass
-            _thread.interrupt_main()
-        elif self._target_ident is not None:
-            _inject_async_exception(self._target_ident, TestTimeoutError)
-            self._async_exc_injected = True
 
     def _fire(self) -> None:
         with self._lock:
@@ -429,9 +441,8 @@ class _PhaseTimerGuard:
         if on_timeout_cb is not None:
             on_timeout_cb()
 
-        # Run potentially slow traceback dumping outside self._lock so normal
-        # phase exit is never blocked, then re-verify under self._lock before
-        # injecting, interrupting, or escalating.
+        # Run traceback dumping outside self._lock so normal phase exit is never
+        # blocked, then re-verify under self._lock before injecting.
         self._dump_fn(self._message)
 
         with self._lock:
@@ -440,17 +451,6 @@ class _PhaseTimerGuard:
             if self._target_ident is not None:
                 _inject_async_exception(self._target_ident, TestTimeoutError)
                 self._async_exc_injected = True
-
-        if self._done.wait(_ASYNC_EXC_GRACE_SECONDS):
-            return
-
-        with self._lock:
-            if not self._still_active_locked():
-                return
-            if self._async_exc_injected and self._target_ident is not None:
-                _clear_async_exception(self._target_ident)
-                self._async_exc_injected = False
-            self._interrupt_guarded_thread_locked()
 
         if self._hard_exit_grace <= 0:
             return
@@ -465,15 +465,23 @@ class _PhaseTimerGuard:
             with self._lock:
                 if not self._still_active_locked():
                     return
-                self._interrupt_guarded_thread_locked()
+                if self._target_ident is not None:
+                    _inject_async_exception(self._target_ident, TestTimeoutError)
+                    self._async_exc_injected = True
 
+        # Emit the concise escalation notice outside self._lock so a slow or
+        # paused stderr write can never block phase exit, then acquire
+        # self._lock solely to verify still-active before os._exit(1).
         with self._lock:
             if not self._still_active_locked():
                 return
-            self._dump_fn(
-                f"{self._message} (uninterruptible after "
-                f"{self._hard_exit_grace:g}s; exiting worker)"
-            )
+        self._escalation_log_fn(
+            f"{self._message} (uninterruptible after "
+            f"{self._hard_exit_grace:g}s; exiting worker)"
+        )
+        with self._lock:
+            if not self._still_active_locked():
+                return
             os._exit(1)
 
 
@@ -487,11 +495,18 @@ def enforce_test_timeout(
     total_budget: float | None = None,
     hard_exit_grace: float | None = None,
     dump_fn: Callable[[str], None] | None = None,
+    escalation_log_fn: Callable[[str], None] | None = None,
     on_timeout: Callable[[], None] | None = None,
+    on_debugger: Callable[[], None] | None = None,
 ) -> Iterator[None]:
     """Fail cleanly with a faulthandler dump if a test phase exceeds ``timeout``."""
     target_ident = threading.current_thread().ident
-    if timeout <= 0 or debugger_active(config, thread_id=target_ident):
+    if timeout <= 0:
+        yield
+        return
+    if debugger_active(config, thread_id=target_ident):
+        if on_debugger is not None:
+            on_debugger()
         yield
         return
 
@@ -513,31 +528,37 @@ def enforce_test_timeout(
         if dump_fn is not None
         else (lambda msg: dump_tracebacks(msg, config=config))
     )
+    resolved_escalation_log_fn = (
+        escalation_log_fn
+        if escalation_log_fn is not None
+        else (lambda msg: write_escalation_notice(msg, config=config))
+    )
 
     guard = _PhaseTimerGuard(
         timeout=timeout,
         message=message,
         target_ident=target_ident,
-        is_main_thread=threading.current_thread() is threading.main_thread(),
         config=config,
         hard_exit_grace=effective_grace,
         dump_fn=resolved_dump_fn,
+        escalation_log_fn=resolved_escalation_log_fn,
         on_timeout=on_timeout,
+        on_debugger=on_debugger,
     )
     guard.start()
     try:
-        try:
-            yield
-        finally:
-            guard.exit()
+        yield
     except TestTimeoutError as exc:
+        guard.exit()
         if not exc.args:
             exc.args = (message,)
         raise
-    except KeyboardInterrupt as exc:
-        if guard.timed_out:
-            raise TestTimeoutError(message) from exc
+    except BaseException:
+        guard.exit()
         raise
+    else:
+        if guard.exit():
+            raise TestTimeoutError(message)
     finally:
         guard.exit()
 
@@ -566,9 +587,11 @@ def enforce_item_phase_timeout(item: pytest.Item, *, phase: str) -> Iterator[Non
     budget = _get_or_create_item_budget(item)
     try:
         target_ident = threading.current_thread().ident
-        if budget.total_timeout <= 0 or debugger_active(
-            item.config, thread_id=target_ident
-        ):
+        if budget.total_timeout <= 0 or budget.debugger_disabled:
+            yield
+            return
+        if debugger_active(item.config, thread_id=target_ident):
+            budget.mark_debugger_disabled()
             yield
             return
 
@@ -582,6 +605,7 @@ def enforce_item_phase_timeout(item: pytest.Item, *, phase: str) -> Iterator[Non
                     phase="teardown",
                     nodeid=item.nodeid,
                     config=item.config,
+                    on_debugger=budget.mark_debugger_disabled,
                 ):
                     yield
                 return
@@ -595,11 +619,14 @@ def enforce_item_phase_timeout(item: pytest.Item, *, phase: str) -> Iterator[Non
                     phase="teardown",
                     nodeid=item.nodeid,
                     config=item.config,
+                    on_debugger=budget.mark_debugger_disabled,
                 ):
                     yield
-                budget.mark_expired()
-                dump_tracebacks(message, config=item.config)
-                raise TestTimeoutError(message)
+                if not budget.debugger_disabled:
+                    budget.mark_expired()
+                    dump_tracebacks(message, config=item.config)
+                    raise TestTimeoutError(message)
+                return
             with enforce_test_timeout(
                 remaining,
                 phase="teardown",
@@ -607,6 +634,7 @@ def enforce_item_phase_timeout(item: pytest.Item, *, phase: str) -> Iterator[Non
                 config=item.config,
                 total_budget=budget.total_timeout,
                 on_timeout=budget.mark_expired,
+                on_debugger=budget.mark_debugger_disabled,
             ):
                 yield
             return
@@ -627,6 +655,7 @@ def enforce_item_phase_timeout(item: pytest.Item, *, phase: str) -> Iterator[Non
             config=item.config,
             total_budget=budget.total_timeout,
             on_timeout=budget.mark_expired,
+            on_debugger=budget.mark_debugger_disabled,
         ):
             yield
     finally:
