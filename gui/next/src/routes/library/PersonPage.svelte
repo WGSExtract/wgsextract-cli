@@ -55,6 +55,7 @@
   import { metaText, personSummaryLine, preferredAlignment, type LibraryManage } from "./metadata-text.ts";
   import { createPersonCalcRunner } from "./person-calc.svelte.ts";
   import { decodePhotoForCrop, isLikelySvgFile, type DecodedCropPhoto } from "./photo-crop.ts";
+  import { parentPath, readGroups } from "./read-pairs.ts";
   import type { QuickFix } from "./repair-plan.ts";
 
   let {
@@ -152,7 +153,14 @@
       (file) => file.status === "ready" && file.path && localPath(file.path) && ancestrySource(file.path)
     )
   );
-  const originFiles = $derived(files.filter(isInspectableFile));
+  const originGroups = $derived(
+    readGroups(
+      files.filter((file) => !copies.has(file.id) && isInspectableFile(file)),
+      (file) => (file.tag === "FASTQ" ? (file.path ? parentPath(file.path) : (file.folder ?? "")) : undefined)
+    )
+  );
+  const originFiles = $derived(originGroups.map((group) => group.files[0]));
+  const originLabels = $derived(new Map(originGroups.map((group) => [group.files[0].id, group.name])));
   const allSavedSources = $derived([
     ...new Set([
       ...savedSources,
@@ -680,6 +688,7 @@
         {person}
         files={originFiles}
         file={originFile}
+        labels={originLabels}
         select={selectOriginFile}
         results={originResults}
         loading={originLookup?.state === "checking"}

@@ -20,6 +20,7 @@
   let {
     files,
     file,
+    labels,
     person,
     select,
     results = [],
@@ -31,6 +32,7 @@
   }: {
     files: GenomeFile[];
     file: GenomeFile;
+    labels?: ReadonlyMap<string, string>;
     person: Person;
     select: (id: string) => void;
     results?: SavedResult[];
@@ -125,12 +127,12 @@
         <span>{message("next.fileOrigin.source")}</span>
         <select value={file.id} onchange={(event) => select(event.currentTarget.value)}>
           {#each files as source (source.id)}
-            <option value={source.id}>{source.name}</option>
+            <option value={source.id}>{labels?.get(source.id) ?? source.name}</option>
           {/each}
         </select>
       </label>
     {:else}
-      <p class="origin-file">{file.name}</p>
+      <p class="origin-file">{labels?.get(file.id) ?? file.name}</p>
     {/if}
     <div class="origin-actions">
       <span>{statusText}</span>
