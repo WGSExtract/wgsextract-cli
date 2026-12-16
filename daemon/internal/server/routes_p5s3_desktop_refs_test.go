@@ -107,7 +107,7 @@ func TestP5S3_DocsCertificationAndGeneIobioRoutes(t *testing.T) {
 	}
 	for _, staticURL := range []string{
 		"https://www.ncbi.nlm.nih.gov/clinvar/",
-		"https://wgse.bio/wgsextract-cli/installation.html",
+		"https://wgse.bio/wgsextract-cli/install.html",
 		"https://wgse.bio/wgsextract-cli/docs/error-codes.html#missing_reference",
 	} {
 		r, body := doJSON(t, ts.Client(), http.MethodPost, ts.URL+"/api/next/docs/link", docsURLReq{URL: staticURL}, desktopHdr)

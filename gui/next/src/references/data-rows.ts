@@ -141,6 +141,10 @@ const BUILD_ORDER: Record<string, number> = {
   "chm13v2.0": 2,
   "t2t-chm13v2.0": 2,
   "t2t-chm13": 2,
+  hg18: 3,
+  ncbi36: 3,
+  b36: 3,
+  build36: 3,
 };
 
 export function compareBuildKey(a: string, b: string): number {

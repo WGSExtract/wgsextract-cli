@@ -4132,6 +4132,7 @@
 "next.references.browseDatasets" = "Explorar conjuntos de dados"  # i18n-source-hash:dae107b5
 "next.references.build" = "Montagem"  # i18n-source-hash:bbd80cf7
 "next.references.buildFor" = "Build para %{name}"  # i18n-source-hash:d21c6068
+"next.references.buildLabel.hg18" = "NCBI36"  # i18n-ignore
 "next.references.buildLabel.hg19" = "GRCh37"  # i18n-ignore
 "next.references.buildLabel.hg38" = "GRCh38"  # i18n-ignore
 "next.references.buildLabel.t2t" = "T2T"  # i18n-ignore
@@ -4284,6 +4285,7 @@
 "next.references.referenceNames.hs37-" = "humano_ g1k_ v37"  # i18n-source-hash:72466a60
 "next.references.referenceUses.T2Tv20" = "Referência completa, incluindo Y, usada para alinhamento de longa leitura."  # i18n-source-hash:e4a8c3c3
 "next.references.referenceUses.T2Tv20u" = "Referência completa, incluindo Y, sem mascaramento de PAR no Y."  # i18n-source-hash:5e08a573
+"next.references.referenceUses.hg18" = "Montagem legada UCSC NCBI Build 36 (março de 2006) com mitocôndrias Yoruba."  # i18n-source-hash:dc471f64
 "next.references.referenceUses.hg19" = "UCSC GRCh37 com mitocôndrias Yoruba; usado por arquivos Dante adiantados."  # i18n-source-hash:e44c561e
 "next.references.referenceUses.hg37" = "GRCh37 com mitocôndrias rCRS; utilizado por YSEQ."  # i18n-source-hash:b429ad4c
 "next.references.referenceUses.hg38" = "UCSC GRCh38, incluindo arquivos do YSEQ."  # i18n-source-hash:a93e8f6c

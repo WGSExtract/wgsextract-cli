@@ -268,6 +268,7 @@ def test_issue_701_genomes_install_from_a_pinned_github_copy_first():
     from_host = sorted(f for f, g in first.items() if g["source"] != "GitHub")
     assert from_host == [
         "hg01243_v3.fna.gz",
+        "hg18.fa.gz",
         "hg19_yseq.fa.gz",
         "hg38_CP086569.fasta.gz",
     ]
@@ -367,7 +368,12 @@ def test_catalog_y_par_masked_matches_reference_ncounts():
     ncounts_by_file = {entry.reference: entry for entry in packaged_table()}
     no_y_codes = {"T2Tv11", "T2Tv10", "T2Tv09", "Dog_UU_GSD", "Cat_Fca126"}
     masked_y_ns = {57227415: 33591060, 59373566: 36389037, 62460029: 2795540}
-    unmasked_y_ns = {57227415: 30812372, 59373566: 33720000, 62460029: 0}
+    unmasked_y_ns = {
+        57227415: 30812372,
+        57772954: 32120000,
+        59373566: 33720000,
+        62460029: 0,
+    }
 
     seen: set[str] = set()
     for genome in get_available_genomes():
@@ -649,3 +655,90 @@ def test_2626_server_match_catalog_disambiguates_chm13_by_chry_m5_without_ur(tmp
     m5_wins = match_catalog(sig, conflicting_ur_hdr)
     assert m5_wins is not None and m5_wins.named is not None
     assert m5_wins.named.code == "T2Tv20"
+
+
+def test_hg18_ncbi36_legacy_catalog_entry_and_build_identification(tmp_path):
+    """UCSC hg18 (NCBI Build 36 / March 2006) sits cleanly in the catalog as a
+    legacy Build 36 reference and is never misclassified as Build 37 or 38."""
+    from wgsextract_cli import api
+    from wgsextract_cli.api._specs.extract import HirisPlexParams
+    from wgsextract_cli.api.ref import RefLibraryListParams
+    from wgsextract_cli.core.builds import (
+        compact_build,
+        display_build,
+        is_hg18_build,
+        is_hg37_build,
+        is_hg38_build,
+    )
+    from wgsextract_cli.core.ref_library.catalog import (
+        get_available_genomes,
+        is_y_par_masked,
+        library_mirrors,
+    )
+    from wgsextract_cli.core.utils import UsageError
+
+    mirrors = library_mirrors("hg18")
+    assert len(mirrors) == 1
+    assert library_mirrors("HG18")[0]["code"] == "hg18"
+    row = mirrors[0]
+    assert row["code"] == "hg18"
+    assert row["tag"] == "hg18h"
+    assert row["source"] == "UCSC"
+    assert row["final"] == "hg18.fa.gz"
+    assert (
+        row["url"]
+        == "https://hgdownload.soe.ucsc.edu/goldenPath/hg18/bigZips/hg18.fa.gz"
+    )
+    assert row["sn_count"] == 49
+    assert row["md5"] == "3ae7fae7b08a57cbc0583beac2906169"
+    assert row["y_par_masked"] is False
+    assert is_y_par_masked("hg18") is False
+    assert is_y_par_masked("hg18.fa.gz") is False
+
+    genomes = get_available_genomes()
+    grch37_last_idx = max(
+        i for i, g in enumerate(genomes) if g["code"] in {"GRCh37", "GRCh37-"}
+    )
+    hg18_idx = next(i for i, g in enumerate(genomes) if g["code"] == "hg18")
+    dog_idx = next(i for i, g in enumerate(genomes) if g["code"] == "Dog_UU_GSD")
+    assert grch37_last_idx < hg18_idx < dog_idx
+
+    for alias in ("hg18", "NCBI36", "Build 36", "b36", "36"):
+        assert is_hg18_build(alias) is True
+        assert is_hg37_build(alias) is False
+        assert is_hg38_build(alias) is False
+        assert canonical_build(alias) == "hg18"
+        assert display_build(alias) == "NCBI36"
+        assert compact_build(alias) == "36"
+
+    assert build_from_path("hg18.fa.gz") == "hg18"
+    assert build_from_path("sample_NCBI36.bam") == "hg18"
+
+    hg18_hdr = "@SQ\tSN:chr1\tLN:247249719\n@SQ\tSN:chrM\tLN:16571\n"
+    by_chr1 = identify_reference(hg18_hdr)
+    assert by_chr1 is not None
+    assert by_chr1.name == "NCBI36"
+    assert by_chr1.evidence == "chr1 length"
+
+    by_sig = identify_reference(hg18_hdr, signature="3ae7fae7b08a57cbc0583beac2906169")
+    assert by_sig is not None
+    assert by_sig.name == "hg18"
+    assert by_sig.fasta == "hg18.fa.gz"
+    assert by_sig.tag == "hg18h"
+    assert by_sig.evidence == "signature"
+
+    listing = api.ref.library_list(RefLibraryListParams(ref=tmp_path)).details[
+        "genomes"
+    ]
+    listed = next(g for g in listing if g["code"] == "hg18")
+    assert listed["build"] == "hg18"
+    assert listed["sn_count"] == 49
+    assert listed["y_par_masked"] is False
+    assert listed["terms"]["license"].startswith("UCSC Genome Browser Data terms")
+
+    sample = tmp_path / "sample.vcf"
+    sample.write_text(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    )
+    with pytest.raises(UsageError, match="GRCh37, GRCh38 or T2T CHM13 v2.0"):
+        HirisPlexParams(input=sample, build="hg18")

@@ -151,6 +151,34 @@
   font-family: var(--font-sans);
   letter-spacing: 0;
 }
+.tag[data-category="alignment"] {
+  --tag-accent: var(--v2-s1);
+}
+.tag[data-category="fastq"] {
+  --tag-accent: var(--v2-s2);
+}
+.tag[data-category="variant"] {
+  --tag-accent: var(--v2-s3);
+}
+.tag[data-category="dfasta"] {
+  --tag-accent: var(--v2-s4);
+}
+.tag[data-category="microarray"] {
+  --tag-accent: var(--v2-s7);
+}
+.tag[data-category]:not([data-category="other"]) {
+  border-color: color-mix(in srgb, var(--tag-accent) 34%, var(--c-surface));
+  background: color-mix(in srgb, var(--tag-accent) 12%, var(--c-surface));
+  color: color-mix(in srgb, var(--tag-accent) 52%, var(--c-text));
+}
+[data-theme="dark"] .tag[data-category]:not([data-category="other"]) {
+  border-color: color-mix(in srgb, var(--tag-accent) 42%, var(--c-surface));
+  background: color-mix(in srgb, var(--tag-accent) 18%, var(--c-surface));
+  color: color-mix(in srgb, var(--tag-accent) 45%, var(--c-text));
+}
+.tag[data-category]:not([data-category="other"]) .term-link {
+  color: inherit;
+}
 .status {
   display: inline-flex;
   align-items: center;

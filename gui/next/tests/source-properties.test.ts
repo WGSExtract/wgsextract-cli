@@ -82,6 +82,8 @@ test("normalizes build aliases and rejects ambiguous names", () => {
   assert.equal(normalizeBuild("T2T-CHM13v2.0"), "t2t");
   assert.equal(normalizeBuild("CHM13v2.0"), "t2t");
   assert.equal(normalizeBuild("T2Tv20"), "t2t");
+  assert.equal(normalizeBuild("hg18"), undefined);
+  assert.equal(normalizeBuild("NCBI36"), undefined);
   assert.equal(normalizeBuild("hg19_to_hg38"), undefined);
 });
 

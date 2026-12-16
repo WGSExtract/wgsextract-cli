@@ -110,6 +110,7 @@ const GENOME_PROVENANCE = {
     },
     hg38: UCSC_GRC,
     hg19: UCSC_GRC,
+    hg18: UCSC_GRC,
     hg37w: {
         source: "https://github.com/WGSExtract/wgsextract-cli (based on UCSC hg19 + NCBI rCRS)",
         organization: "WGS Extract / UCSC Genomics Institute / NCBI",
@@ -135,12 +136,13 @@ function genomeProvenance(genome, tag) {
     if (/CHM13|T2T/i.test(blob)) return T2T_CHM13;
     if (/Gencode/i.test(blob)) return GENCODE_GRC;
     if (/Ensembl/i.test(blob)) return ENSEMBL_GRC;
-    if (/UCSC|hg19|hg38/i.test(blob)) return UCSC_GRC;
+    if (/UCSC|hg18|hg19|hg38/i.test(blob)) return UCSC_GRC;
     return GRC_1000G;
 }
 
 // Fallback tag lookup when an older CLI or fixture omits `genome.tag`.
 const fallbackTagByCode = {
+    hg18: "hg18h",
     hg19: "hg19h",
     hg37: "hg37h",
     hg37w: "EBI37h",
@@ -186,6 +188,7 @@ const fallbackTagRules = [
     [["Cat", "Felis", "Fca"], "Cat"],
     [["GRCh37", "hg19", "hs37", "hg37"], "GRCh37"],
     [["GRCh38", "hg38", "hs38"], "GRCh38"],
+    [["NCBI36", "hg18", "Build 36"], "NCBI36"],
 ];
 
 /** The installed genomes (indexed or not), one per file, the first selected. */

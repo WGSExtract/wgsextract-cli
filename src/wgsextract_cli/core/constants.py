@@ -51,6 +51,7 @@ SEQUENCERS = {
 }
 
 REFERENCE_MODELS = {
+    "3ae7fae7b08a57cbc0583beac2906169": ["hg18", "Yoruba", "hg18.fa.gz"],
     "ee4efe40ebd6f9468dab89963dcc5b65": ["hg19", "Yoruba", "hg19.fa.gz"],
     "eed540239f34de0b80734add1779cb5b": ["hg19p13", "Yoruba", "hg19.p13.plusMT.fa.gz"],
     "8ed6919c076595f09e1028325dc86fbe": [
@@ -173,6 +174,7 @@ REFERENCE_MODELS = {
 # Reference model classification tags (MinorClass + Build + SN naming, e.g. 1K38h,
 # hg19h, EBI37g; and T2T CHM13 / T2T PR1 / T2T HG002 for post-scheme T2T models).
 MODEL_TAGS_BY_CODE: dict[str, str] = {
+    "hg18": "hg18h",
     "hg19": "hg19h",
     "hg19p13": "hg19ht",
     "hg19p13a": "1K37ht",
@@ -235,6 +237,7 @@ REFGEN_BY_SNCOUNT = {
         "MT",
         "",
     ],  # Cat (Fca126)
+    49: [False, "hg18.fa.gz", "chrM", "hg18"],
     84: [True, "human_g1k_v37.fasta.gz", "MT", "hg19"],
     85: [
         False,
@@ -279,6 +282,7 @@ REFGEN_BY_SNCOUNT = {
 }
 
 REF_GENOME_FILENAMES = {
+    "hg18": "hg18.fa.gz",
     "hg19": "hg19.fa.gz",
     "hg37": "hg19_yseq.fa.gz",
     "hg37w": "hg19_WGSE.fa.gz",

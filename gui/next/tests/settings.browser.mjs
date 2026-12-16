@@ -1074,7 +1074,7 @@ describe("settings", { concurrency: SUITE_CONCURRENCY }, () => {
     assert.deepEqual(opened, []);
     const openedDoc = await waitForApiResponse(page, url, "/api/docs/open", () => helpButton.click());
     assert.equal(openedDoc.ok(), true);
-    assert.deepEqual(opened, [{ url: "https://wgse.bio/wgsextract-cli/installation.html" }]);
+    assert.deepEqual(opened, [{ url: "https://wgse.bio/wgsextract-cli/install.html" }]);
   });
 
   test("first-run Next setup stays offline and job settings require Save", { timeout: 45_000 }, async (t) => {

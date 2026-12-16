@@ -23,6 +23,7 @@
   import FileOriginBadges from "./FileOriginBadges.svelte";
   import type { LibraryManage } from "./metadata-text.ts";
   import type { ReadGroup } from "./read-pairs.ts";
+  import { classifyStorageCategory } from "./storage-breakdown.ts";
   import {
     assignHref,
     buildReference,
@@ -78,6 +79,7 @@
 
   const file = $derived(group.files[0]);
   const kindIcon = $derived(fileTagIcon(file.tag));
+  const fileCategory = $derived(classifyStorageCategory(file));
   const related = $derived(copy ? [...group.files, copy] : group.files);
   const onlineOnlyMessage = $derived(onlineOnlyReason(related));
   const onlineOnly = $derived(onlineOnlyMessage !== undefined);
@@ -201,7 +203,7 @@
     <div class="file-meta-stack">
       <div class="file-facts-row">
         <div class="file-badges">
-          <span class="tag">
+          <span class="tag" data-category={fileCategory}>
             {#if file.tag === "CRAM"}<TermLink term="cram" />{:else}{file.tag === "RAW"
                 ? "MICROARRAY"
                 : file.tag === "unknown"

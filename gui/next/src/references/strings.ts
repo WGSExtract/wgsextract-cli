@@ -251,6 +251,9 @@ export const referenceText = {
     get hg37() {
       return message("next.references.referenceUses.hg37");
     },
+    get hg18() {
+      return message("next.references.referenceUses.hg18");
+    },
     get hg19() {
       return message("next.references.referenceUses.hg19");
     },
@@ -465,6 +468,9 @@ export const referenceText = {
     },
   } as Record<string, string>,
   buildLabel: {
+    get hg18() {
+      return message("next.references.buildLabel.hg18");
+    },
     get hg19() {
       return message("next.references.buildLabel.hg19");
     },

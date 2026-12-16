@@ -116,7 +116,7 @@ func TestSetupProblemReportStrictGitHubURLAllowlist(t *testing.T) {
 		"https://user@github.com/WGSExtract/wgsextract-cli/issues/new",
 		"https://github.com:8443/WGSExtract/wgsextract-cli/issues/new",
 		"https://github.com/WGSExtract/wgsextract-cli/issues/new#frag",
-		"https://wgsextract.github.io/wgsextract-cli/installation.html",
+		"https://wgsextract.github.io/wgsextract-cli/install.html",
 	}
 	for _, raw := range invalidURLs {
 		if _, ok := resolved.ValidateProblemReportBaseURL(raw); ok {

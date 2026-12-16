@@ -438,7 +438,7 @@
   {/if}
   {#if docsAllowed}
     <p class="tools-docs-link">
-      <ExternalLink href={`${SITE_BASE_URL}/installation.html`}>{t.installHelp}</ExternalLink>
+      <ExternalLink href={`${SITE_BASE_URL}/install.html`}>{t.installHelp}</ExternalLink>
     </p>
   {/if}
 </div>

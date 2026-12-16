@@ -749,3 +749,78 @@ test("#2739: buildDataRows orders multi-build pills canonically (GRCh37, GRCh38,
   assert.equal(byId("annotation-clinvar")?.build, "GRCh37 / GRCh38");
   assert.equal(byId("annotation-custom")?.build, "GRCh37 / GRCh38 / T2T");
 });
+
+test("hg18 (NCBI36) legacy reference builds valid catalog row ordered after GRCh37/GRCh38/T2T", () => {
+  assert.deepEqual(["hg18", "t2t", "hg38", "hg19"].sort(compareBuildKey), ["hg19", "hg38", "t2t", "hg18"]);
+  assert.deepEqual(["NCBI36", "GRCh38", "GRCh37"].sort(compareBuildKey), ["GRCh37", "GRCh38", "NCBI36"]);
+
+  const inventory: Inventory = {
+    status: {
+      referenceLibrary: { path: "/fixtures/ref", exists: true },
+      referenceGenomeLibrary: { available: true },
+      genomes: [],
+      annotations: {},
+      managedResources: {},
+      vepCache: { versions: [] },
+    },
+    listing: {
+      genomes: [
+        {
+          code: "hg19",
+          tag: "hg19h",
+          source: "GitHub",
+          file: "hg19.fa.gz",
+          url: "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/hg19.fa.gz",
+          description: "hg19 Yoruba (@UCSC; used by Dante in 2018)",
+          build: "hg19",
+          sn_count: 93,
+          y_par_masked: false,
+          status: "missing",
+          size_bytes: 0,
+        },
+        {
+          code: "GRCh37-",
+          tag: "EBI37h",
+          source: "GitHub",
+          file: "GRCh37.primary_assembly.genome.fa.gz",
+          url: "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/GRCh37.primary_assembly.genome.fa.gz",
+          description: "GRCh37- (EBI Gencode Base Build 37 Model; @EU EBI) (primary)",
+          build: "hg19",
+          sn_count: 84,
+          y_par_masked: true,
+          status: "missing",
+          size_bytes: 0,
+        },
+        {
+          code: "hg18",
+          tag: "hg18h",
+          source: "UCSC",
+          file: "hg18.fa.gz",
+          url: "https://hgdownload.soe.ucsc.edu/goldenPath/hg18/bigZips/hg18.fa.gz",
+          description: "hg18 NCBI Build 36 / March 2006 (Yoruba chrM; @UCSC; legacy)",
+          build: "hg18",
+          sn_count: 49,
+          y_par_masked: false,
+          status: "missing",
+          size_bytes: 0,
+        },
+      ],
+    },
+    removalAllowed: false,
+    downloadsAvailable: true,
+  };
+
+  const rows = buildGenomeRows(inventory, [], [], null);
+  const hg18 = rows.find((row) => row.code === "hg18");
+  assert.ok(hg18, "hg18 row should be present");
+  assert.equal(hg18.build, "NCBI36");
+  assert.equal(hg18.supportedDownload, true);
+  assert.equal(hg18.catalog?.url, "https://hgdownload.soe.ucsc.edu/goldenPath/hg18/bigZips/hg18.fa.gz");
+  assert.equal(hg18.catalog?.sn_count, 49);
+  assert.equal(hg18.catalog?.y_par_masked, false);
+  assert.match(hg18.description, /Build 36/);
+  assert.deepEqual(
+    rows.map((row) => row.code),
+    ["hg19", "GRCh37-", "hg18"]
+  );
+});

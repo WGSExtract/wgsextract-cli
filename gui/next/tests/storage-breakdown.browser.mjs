@@ -229,3 +229,93 @@ test(
     }
   }
 );
+
+test(
+  "file-type tag pills in FileRow carry semantic data-category attributes and distinct tinted colors in light and dark themes",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const libraryPayload = makeFixtureLibrary();
+
+    for (const theme of ["light", "dark"]) {
+      await t.test(`${theme} theme`, async () => {
+        const page = await browser.newPage({
+          viewport: { width: 1280, height: 800 },
+          colorScheme: theme,
+          locale: "en-US",
+        });
+        page.setDefaultTimeout(15_000);
+        try {
+          await setupRoutes(page, libraryPayload);
+          await page.addInitScript((activeTheme) => {
+            document.documentElement.dataset.theme = activeTheme;
+          }, theme);
+          await page.goto(`${url}/next/people/${slugFor(adaId)}`);
+          await page.getByRole("heading", { name: "Files", exact: true }).waitFor();
+          await page.evaluate((activeTheme) => {
+            document.documentElement.dataset.theme = activeTheme;
+          }, theme);
+
+          const expectedByFile = [
+            ["ada.cram", "alignment"],
+            ["ada_making.bam", "alignment"],
+            ["ada_R1/R2.fastq.gz", "fastq"],
+            ["ada.vcf.gz", "variant"],
+            ["ada_23andme.txt", "microarray"],
+            ["ada.dfasta.gz", "dfasta"],
+          ];
+          const seenStyles = new Map();
+          for (const [filename, category] of expectedByFile) {
+            const row = page.locator(".source-files > li").filter({
+              has: page.locator("bdi.filename", { hasText: filename }),
+            });
+            const tag = row.locator(".file-badges > .tag").first();
+            await tag.waitFor();
+            assert.equal(await tag.getAttribute("data-category"), category, `${filename} tag category`);
+            const styles = await tag.evaluate((el) => {
+              const s = globalThis.getComputedStyle(el);
+              return {
+                backgroundColor: s.backgroundColor,
+                backgroundImage: s.backgroundImage,
+                color: s.color,
+                borderColor: s.borderColor,
+              };
+            });
+            assert.equal(styles.backgroundImage, "none", `${filename} tag must not use gradients`);
+            assert.notEqual(styles.backgroundColor, "rgba(0, 0, 0, 0)", `${filename} tag must have tinted fill`);
+            seenStyles.set(category, styles);
+          }
+
+          // Distinct visual colors across the 5 categories (alignment, fastq, variant, microarray, dfasta).
+          const distinctBgs = new Set([...seenStyles.values()].map((s) => s.backgroundColor));
+          const distinctText = new Set([...seenStyles.values()].map((s) => s.color));
+          assert.equal(distinctBgs.size, 5, `${theme}: expected 5 distinct category tag backgrounds`);
+          assert.equal(distinctText.size, 5, `${theme}: expected 5 distinct category tag text colors`);
+
+          // CRAM uses a TermLink inside the tag and must inherit the alignment pill color.
+          const cramRow = page.locator(".source-files > li").filter({
+            has: page.locator("bdi.filename", { hasText: "ada.cram" }),
+          });
+          const cramColors = await cramRow
+            .locator(".file-badges > .tag")
+            .first()
+            .evaluate((tagEl) => {
+              const link = tagEl.querySelector(".term-link");
+              return {
+                tagColor: globalThis.getComputedStyle(tagEl).color,
+                linkColor: link ? globalThis.getComputedStyle(link).color : null,
+              };
+            });
+          assert.equal(
+            cramColors.linkColor,
+            cramColors.tagColor,
+            `${theme}: CRAM TermLink inherits alignment tag color`
+          );
+        } finally {
+          await page.close();
+        }
+      });
+    }
+  }
+);

@@ -57,6 +57,7 @@ var (
 	}
 
 	chr1LengthBuilds = map[int64]string{
+		247249719: "hg18",
 		249250621: "hg19",
 		248956422: "hg38",
 		248387328: "t2t",
@@ -69,6 +70,7 @@ var (
 	}{
 		{"hg38", regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:hg38|grch38|hs38dh|hs38d1v0|hs38d1[astcv]?|hs38a|hs38)(?:p[0-9]+)?(?:$|[^a-z0-9])`)},
 		{"hg19", regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:hg19|hg37|grch37|hs37d5|hs37)(?:p[0-9]+)?(?:$|[^a-z0-9])`)},
+		{"hg18", regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:hg18|ncbi36)(?:p[0-9]+)?(?:$|[^a-z0-9])`)},
 		{"t2t", regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:t2tv20[ua]?|t2tv2(?:\.0)?|t2tv1[01]|t2tv09|t2t|chm13v2(?:\.0)?|chm13v11?y|chm13)(?:p[0-9]+)?(?:$|[^a-z0-9])`)},
 	}
 
