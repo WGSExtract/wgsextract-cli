@@ -23,14 +23,12 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract vcf export --vcf-input clinvar_annotated.vcf.gz --format parquet",
     ),
     "vcf compare": _h(
-        "compare.summary.json and compare.summary.tsv (or .parquet); "
-        "optional per-allele table, indexed anchor VCF, and indexed two-callset VCF partitions.",
-        "wgsextract vcf compare --callset a=caller-a.vcf.gz --callset b=caller-b.vcf.gz --ref GRCh38.fa",
-        "wgsextract vcf compare --callset a=caller-a.vcf.gz --callset b=caller-b.vcf.gz --ref GRCh38.fa --atomize --emit-partition-vcfs --outdir comparison",
-        "wgsextract vcf compare --mode unique --callset child=child.vcf.gz --callset parent=parent.g.vcf.gz --include child --exclude parent --reference-evidence gvcf --emit-vcf",
+        "compare.summary.json/.tsv (or .parquet) and optional per-allele/partition VCFs.",
+        "wgsextract vcf compare --callset a=a.vcf.gz --callset b=b.vcf.gz --ref GRCh38.fa",
+        "wgsextract vcf compare --mode unique --callset c=c.vcf.gz --callset p=p.g.vcf.gz --include c --exclude p --emit-vcf",
     ),
     "vcf index": _h(
-        "<input>.tbi (or .csi for a BCF or contigs over 512 Mb) beside the VCF.",
+        "<input>.tbi/.csi beside VCF (or verifies with --verify).",
         f"wgsextract vcf index {_VCF_IN}",
     ),
     "vcf unindex": _h(

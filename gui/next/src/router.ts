@@ -408,6 +408,7 @@ export interface ParsedRoute {
   jobsRoute: boolean;
   access: "viewer" | null;
   settings: boolean;
+  reportIssue: boolean;
 }
 
 /** Parses an internal route string (without `/next/` prefix) into structured route matches. */
@@ -440,6 +441,7 @@ export function parseRoute(route: string): ParsedRoute {
   const jobsRoute = path === "jobs" || jobSlug !== undefined || statesRoute;
   const access = path === "viewer" ? path : null;
   const settings = path === "setup" || path === "settings" || path === "settings/network";
+  const reportIssue = path === "report-issue";
 
   return {
     path,
@@ -458,6 +460,7 @@ export function parseRoute(route: string): ParsedRoute {
     jobsRoute,
     access,
     settings,
+    reportIssue,
   };
 }
 

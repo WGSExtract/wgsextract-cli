@@ -37,6 +37,7 @@
     jobs,
     api,
     onSubmitted,
+    refreshLibrary,
     rail,
     jobProgress,
     progress,
@@ -62,6 +63,7 @@
     jobs: ReadonlyMap<string, Job>;
     api?: JobsApi;
     onSubmitted?: (id: string) => void;
+    refreshLibrary?: () => void;
     rail: ActiveWork;
     jobProgress: (job: Job) => Progress | undefined;
     progress: Record<string, JobUpdate>;
@@ -312,6 +314,9 @@
     {microarrayStats}
     {openViewer}
     {disconnected}
+    {api}
+    onRepairSubmitted={onSubmitted}
+    {refreshLibrary}
   />
 {/if}
 {#if disks.length || storage.totalBytes > 0}

@@ -94,27 +94,18 @@ func isUncreatedChildOf(root, parent string) bool {
 	return os.IsNotExist(statErr)
 }
 
-// ConfiguredDataRootsFromConfig returns validated non-browsable data roots from
-// config.toml (mygenomes_library, reference_library, reference_genome_library,
-// output_directory), matching commands/serve.py:_configured_roots().
-func ConfiguredDataRootsFromConfig(configPath, workspaceDir string) []string {
-	configPath = strings.TrimSpace(configPath)
-	if configPath == "" {
+// ConfiguredDataRootsFromDoc returns validated non-browsable data roots from
+// an effective merged config document (mygenomes_library, reference_library,
+// reference_genome_library, output_directory), matching commands/serve.py:_configured_roots().
+func ConfiguredDataRootsFromDoc(doc map[string]any, configDir, workspaceDir string) []string {
+	if len(doc) == 0 {
 		return nil
 	}
-	raw, err := os.ReadFile(configPath)
-	if err != nil {
-		return nil
-	}
-	var doc map[string]any
-	if err := toml.Unmarshal(raw, &doc); err != nil || doc == nil {
-		return nil
-	}
-	cfgDir := filepath.Dir(configPath)
+	norm := normalizeConfigAliases(doc)
 	var out []string
 	seen := make(map[string]struct{})
 	for _, spec := range configuredDataRootKeys {
-		v, ok := doc[spec.key].(string)
+		v, ok := norm[spec.key].(string)
 		if !ok {
 			continue
 		}
@@ -131,8 +122,8 @@ func ConfiguredDataRootsFromConfig(configPath, workspaceDir string) []string {
 		if !okDir && spec.underWorkspace && workspaceDir != "" {
 			okDir = isUncreatedChildOf(expanded, workspaceDir)
 		}
-		if !okDir && spec.underConfigDir && cfgDir != "" {
-			okDir = isUncreatedChildOf(expanded, cfgDir)
+		if !okDir && spec.underConfigDir && configDir != "" {
+			okDir = isUncreatedChildOf(expanded, configDir)
 		}
 		if !okDir {
 			continue
@@ -144,6 +135,24 @@ func ConfiguredDataRootsFromConfig(configPath, workspaceDir string) []string {
 		out = append(out, expanded)
 	}
 	return out
+}
+
+// ConfiguredDataRootsFromConfig returns validated non-browsable data roots from
+// a single config.toml file.
+func ConfiguredDataRootsFromConfig(configPath, workspaceDir string) []string {
+	configPath = strings.TrimSpace(configPath)
+	if configPath == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		return nil
+	}
+	var doc map[string]any
+	if err := toml.Unmarshal(raw, &doc); err != nil || doc == nil {
+		return nil
+	}
+	return ConfiguredDataRootsFromDoc(doc, filepath.Dir(configPath), workspaceDir)
 }
 
 // MergeAllowedRoots returns base plus any deduplicated extra roots while
@@ -181,39 +190,69 @@ func (s *Server) mergeConfiguredDataRoots(roots []string) []string {
 	if cfgPath == "" {
 		return roots
 	}
-	extra := ConfiguredDataRootsFromConfig(cfgPath, s.activeWorkspaceDir())
+	target := cfgPath
+	if resolved, err := auth.RealPathAllowingMissing(cfgPath); err == nil {
+		target = resolved
+	}
+	doc, err := s.readEffectiveConfigTOMLDoc(target)
+	if err != nil || len(doc) == 0 {
+		return roots
+	}
+	extra := ConfiguredDataRootsFromDoc(doc, filepath.Dir(target), s.activeWorkspaceDir())
 	if len(extra) == 0 {
 		return roots
 	}
 	return MergeAllowedRoots(roots, extra)
 }
 
-func (s *Server) effectiveNativeAllowedRoots(ws workspaceSnapshot) []string {
-	var base []string
+func cloneAllowedRoots(src []string) []string {
+	if src == nil {
+		return nil
+	}
+	out := make([]string, len(src))
+	copy(out, src)
+	return out
+}
+
+func (s *Server) effectiveBaseAllowedRootsFor(ws workspaceSnapshot, mgr *jobs.Manager) []string {
+	s.restartStateMu.RLock()
+	hasDyn := s.hasDynamicBaseAllowed
+	var dynCopy []string
+	if hasDyn {
+		dynCopy = cloneAllowedRoots(s.dynamicBaseAllowed)
+	}
+	s.restartStateMu.RUnlock()
+	if hasDyn {
+		return dynCopy
+	}
 	switch {
 	case ws.nativeLibrary != nil:
 		roots := ws.nativeLibrary.AllowedRoots()
 		if roots == nil {
-			base = []string{}
-		} else {
-			base = roots
+			return []string{}
 		}
-	case ws.nativeJobs != nil && ws.nativeJobs.HasDynamicAllowed():
-		roots := ws.nativeJobs.Allowed()
-		if roots == nil {
-			base = []string{}
-		} else {
-			base = roots
-		}
+		return cloneAllowedRoots(roots)
+	case mgr != nil && mgr == s.mcpManager && s.hasBaseMCPAllowed:
+		return cloneAllowedRoots(s.baseMCPAllowed)
+	case s.hasBaseNativeAllowed:
+		return cloneAllowedRoots(s.baseNativeAllowed)
+	case s.hasBaseMCPAllowed:
+		return cloneAllowedRoots(s.baseMCPAllowed)
 	case s.cfg.PreflightAllowed != nil:
-		base = make([]string, len(s.cfg.PreflightAllowed))
-		copy(base, s.cfg.PreflightAllowed)
-	case ws.nativeJobs != nil:
-		base = ws.nativeJobs.Allowed()
+		return cloneAllowedRoots(s.cfg.PreflightAllowed)
+	case mgr != nil:
+		return cloneAllowedRoots(mgr.Allowed())
 	default:
-		base = nil
+		return nil
 	}
-	return s.mergeConfiguredDataRoots(base)
+}
+
+func (s *Server) effectiveNativeAllowedRoots(ws workspaceSnapshot) []string {
+	return s.mergeConfiguredDataRoots(s.effectiveBaseAllowedRootsFor(ws, ws.nativeJobs))
+}
+
+func (s *Server) effectiveMCPAllowedRoots(ws workspaceSnapshot) []string {
+	return s.mergeConfiguredDataRoots(s.effectiveBaseAllowedRootsFor(ws, s.mcpManager))
 }
 
 func (s *Server) buildPreflightContext(mgr *jobs.Manager, local bool) jobs.PreflightContext {
@@ -228,8 +267,10 @@ func (s *Server) buildPreflightContextForWorkspace(ws workspaceSnapshot, local b
 		pctx = ws.nativeJobs.PreflightContext(s.cfg.AllowDestructive, s.cfg.AllowReferenceRemoval)
 	}
 	pctx.Allowed = s.effectiveNativeAllowedRoots(ws)
-	if pctx.ConfigPath == "" {
+	if pctx.ConfigPath == "" && s.cfg.ExplicitConfigFile {
 		pctx.ConfigPath = s.activeConfigFilePath()
+	} else if !s.cfg.ExplicitConfigFile && pctx.ConfigPath == "" && pctx.WorkspaceDir == "" {
+		pctx.WorkspaceDir = s.activeWorkspaceDir()
 	}
 	if ws.nativeLibrary != nil {
 		if ws.nativeLibrary.RegistryPath() != "" {

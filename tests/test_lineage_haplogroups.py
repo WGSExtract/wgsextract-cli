@@ -2049,14 +2049,12 @@ def test_mt_haplogroup_refuses_an_rcrs_header_on_a_chm13_reference_832(tmp_path)
     assert not (tmp_path / "calls.jsonl").exists()
 
 
-@pytest.mark.parametrize(
-    ("ref", "md5"), [("A", ""), ("A", "0" * 32), ("C", ""), ("A", RCRS_MD5)]
-)
+@pytest.mark.parametrize(("ref", "md5"), [("A", ""), ("A", "0" * 32), ("A", RCRS_MD5)])
 def test_mt_haplogroup_vcf_warns_unless_its_chrm_is_confirmed_rcrs_827(
     tmp_path, ref, md5
 ):
     """#827: rCRS and CHM13 share the A at 73, so only an rCRS md5 confirms
-    it; an unknown md5 or a REF neither has (C) proves nothing either."""
+    it; an unknown md5 proves nothing (a REF matching neither is refused, #2757)."""
     meta = f"##contig=<ID=chrM,length=16569,md5={md5}>\n" if md5 else ""
     body = f"chrM\t73\t.\t{ref}\tG\t50\tPASS\t.\tGT\t1\n"
     vcf = _vcf(tmp_path / "kit.vcf.gz", {} if md5 else {"chrM": 16_569}, body, meta)

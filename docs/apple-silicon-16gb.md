@@ -199,7 +199,7 @@ process list every 30 s
 | Step | Time | Peak memory |
 | :--- | ---: | ---: |
 | `reads realign` (extract 23 min, align and sort 5 h 39 min, index 67 s) | 6 h 2 min | 8.40 GiB |
-| `info --detailed` | 2 s | 0.23 GiB |
+| `inspect --detailed` | 2 s | 0.23 GiB |
 | `call small` | 31 min | 0.53 GiB |
 | `call small --variants indel` | 37 min | 0.30 GiB |
 | `microarray` | 196 s | 1.51 GiB |
@@ -211,7 +211,7 @@ process list every 30 s
 | `reads extract --region unmapped` | 70 s | 0.12 GiB |
 | `health hla` | 162 s | 3.60 GiB |
 | `health cyp2d6` | 25 s | 0.58 GiB |
-| `report` | under 1 s | 0.13 GiB |
+| `report make` | under 1 s | 0.13 GiB |
 
 Peak memory is the largest single process. During `reads realign` all the user's
 processes together peaked at 10.42 GiB, and swap grew from 1.5 to 4.8 GiB;
@@ -236,8 +236,8 @@ step.
   - HLA: A\*01:01/\*26:01, B\*35:08/\*38:01, C\*04:01/\*12:03,
     DRB1\*04:02/\*10:01, DQB1\*03:02/\*05:01.
   - CYP2D6 \*2/\*4.
-  - `report` gathered these into one HTML page. Its sample overview is
-    empty, because `info --detailed` records its metrics only inside a
+  - `report make` gathered these into one HTML page. Its sample overview is
+    empty, because `inspect --detailed` records its metrics only inside a
     [sample workspace](sample-workspace.md).
 
 ## Accuracy

@@ -128,12 +128,15 @@ fails and you want to report a bug:
 - In [Advanced mode](modes.md), you can also customize the issue title, number
   of log lines, and maximum URL length.
 
-In **Next → Settings → Diagnostics**, expand **Problem report** and choose the
-latest or last failed run. Use **Report options** to add a description or change
-the draft settings before selecting **Preview report**. **Copy report** copies the
-title and redacted text. **Open a prefilled GitHub issue** asks separately before
-sending that draft to GitHub in the browser. It respects the app’s Network mode
-and does not submit an issue.
+In the New UI, open **Report issue** in the sidebar (`/next/report-issue`) to
+prepare a problem report for the latest or last failed run. Use **Report options**
+to add a description or change the draft settings before selecting **Preview report**.
+**Copy report** copies the title and redacted text. **Open a prefilled GitHub issue**
+asks separately before opening that draft on GitHub in your browser; it respects
+the app’s Network mode and does not submit an issue. Under **Screenshots (optional)**,
+you can capture a screen frame, paste from the clipboard (`Cmd+V` / `Ctrl+V`), or
+attach PNG, JPEG, or WebP files locally, then copy or save them as PNG to add to
+the GitHub issue form yourself — nothing is uploaded automatically.
 
 ## Users Workspace vs. Bundle Workspace
 

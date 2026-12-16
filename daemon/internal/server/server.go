@@ -63,6 +63,9 @@ type Config struct {
 	NativePickerPort int
 	// ConfigFilePath is the optional path to config.toml storing [remote_access] and [server] settings.
 	ConfigFilePath string
+	// ExplicitConfigFile is true when the caller explicitly passed --config / --config-file,
+	// isolating config reads, workers, and preflight to ConfigFilePath alone (no legacy or machine layering).
+	ExplicitConfigFile bool
 	// MachineConfigFilePath is the optional path to a machine-wide install's default config.toml.
 	MachineConfigFilePath string
 	// SessionsFilePath is the optional path to remote-sessions.json for persistent sessions.
@@ -371,9 +374,16 @@ type Server struct {
 	activeRuns      map[string]*activeActionRun
 	workspaceMoveMu sync.Mutex
 
-	jobRestartMu             sync.Mutex
-	restartStateMu           sync.RWMutex
-	rootsRestartRequired     bool
+	jobRestartMu               sync.Mutex
+	restartStateMu             sync.RWMutex
+	rootsRestartRequired       bool
+	rootsUpstreamRestartFailed bool
+	dynamicBaseAllowed         []string
+	hasDynamicBaseAllowed      bool
+	baseNativeAllowed          []string
+	hasBaseNativeAllowed       bool
+	baseMCPAllowed             []string
+	hasBaseMCPAllowed          bool
 	rootsRestartFailed       bool
 	activeDestructiveAllowed *bool
 
@@ -599,6 +609,13 @@ func New(cfg Config) (*Server, error) {
 		},
 	}
 	s.resultReadersCond = sync.NewCond(&s.resultReadersMu)
+	if cfg.PreflightAllowed != nil {
+		s.baseNativeAllowed = cloneAllowedRoots(cfg.PreflightAllowed)
+		s.hasBaseNativeAllowed = true
+	} else if cfg.NativeJobManager != nil {
+		s.baseNativeAllowed = cloneAllowedRoots(cfg.NativeJobManager.Allowed())
+		s.hasBaseNativeAllowed = true
+	}
 	if cfg.JobServerManager != nil {
 		cfg.JobServerManager.SetOnExit(s.onManagedJobServerExit)
 	}
@@ -677,11 +694,22 @@ func New(cfg Config) (*Server, error) {
 				if cfg.PreflightAllowed != nil {
 					allowed = append([]string(nil), cfg.PreflightAllowed...)
 				}
+				var mcpConfigPath string
+				var mcpWorkspaceDir string
+				if cfg.ExplicitConfigFile {
+					mcpConfigPath = cfg.ConfigFilePath
+				} else {
+					mcpWorkspaceDir = cfg.WorkspaceDir
+					if mcpWorkspaceDir == "" {
+						mcpWorkspaceDir = s.activeWorkspaceDir()
+					}
+				}
 				mcpOpts = jobs.ManagerOptions{
-					JobsDir:    tmpDir,
-					ConfigPath: cfg.ConfigFilePath,
-					Allowed:    allowed,
-					Card:       cardOverride,
+					JobsDir:      tmpDir,
+					ConfigPath:   mcpConfigPath,
+					WorkspaceDir: mcpWorkspaceDir,
+					Allowed:      allowed,
+					Card:         cardOverride,
 				}
 			}
 			var merr error
@@ -695,6 +723,13 @@ func New(cfg Config) (*Server, error) {
 			s.mcpTempDir = tmpDir
 		}
 		s.mcpManager = mcpMgr
+		if cfg.PreflightAllowed != nil {
+			s.baseMCPAllowed = cloneAllowedRoots(cfg.PreflightAllowed)
+			s.hasBaseMCPAllowed = true
+		} else if mcpMgr != nil {
+			s.baseMCPAllowed = cloneAllowedRoots(mcpMgr.Allowed())
+			s.hasBaseMCPAllowed = true
+		}
 		s.mcpHandler = mcp.NewHandler(mcp.Config{
 			Manager:         mcpMgr,
 			Preflight:       s.preflight,
@@ -1095,13 +1130,35 @@ func (s *Server) publishNativeAllowedRootsIfGen(expectedGen uint64, roots []stri
 	if !current {
 		return false
 	}
+	baseCopy := cloneAllowedRoots(roots)
+	s.restartStateMu.Lock()
+	s.dynamicBaseAllowed = baseCopy
+	s.hasDynamicBaseAllowed = true
+	s.restartStateMu.Unlock()
 	if lib != nil {
 		lib.SetAllowedRoots(roots)
 	}
+	merged := s.mergeConfiguredDataRoots(roots)
 	if mgr != nil {
-		mgr.SetAllowed(s.mergeConfiguredDataRoots(roots))
+		mgr.SetAllowed(merged)
 	}
-	return lib != nil || mgr != nil
+	if s.mcpManager != nil && s.mcpManager != mgr {
+		s.mcpManager.SetAllowed(merged)
+	}
+	return lib != nil || mgr != nil || s.mcpManager != nil
+}
+
+// refreshNativeJobAllowedRoots recomputes the live job manager's and MCP
+// manager's effective allowed roots from each manager's own base permissions
+// plus current effective config data roots (preserving nil vs non-nil empty).
+func (s *Server) refreshNativeJobAllowedRoots() {
+	ws := s.snapshotWorkspace()
+	if ws.nativeJobs != nil {
+		ws.nativeJobs.SetAllowed(s.effectiveNativeAllowedRoots(ws))
+	}
+	if s.mcpManager != nil && s.mcpManager != ws.nativeJobs {
+		s.mcpManager.SetAllowed(s.effectiveMCPAllowedRoots(ws))
+	}
 }
 
 // publishNativeDestructiveIfGen publishes the effective destructive-mode policy to nativeLibrary

@@ -15,6 +15,7 @@ from typing import Protocol
 from wgsextract_cli.core.alignment.metadata import read_group_samples
 from wgsextract_cli.core.builds import ploidy_preset
 from wgsextract_cli.core.chromosomes import strip_chr_prefix
+from wgsextract_cli.core.par_regions import par_regions_for_x_length
 from wgsextract_cli.core.sample_types import is_sex
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 
@@ -292,12 +293,6 @@ _SEX_LABELS = {
     "xx": "Female",
 }
 
-# Explicit 1-based inclusive chrX PAR1 and PAR2 intervals, keyed by exact primary X length.
-_CHRX_PAR_INTERVALS: dict[int, tuple[tuple[int, int], tuple[int, int]]] = {
-    155_270_560: ((60_001, 2_699_520), (154_931_044, 155_260_560)),  # GRCh37
-    156_040_895: ((10_001, 2_781_479), (155_701_383, 156_030_895)),  # GRCh38
-    154_259_566: ((1, 2_394_410), (153_925_835, 154_259_566)),  # T2T-CHM13v2.0
-}
 _X_ACCESSION_RE = re.compile(r"(?:NC_000023|CM000685|NC_060947|CP086568)\.\d+$")
 _Y_ACCESSION_RE = re.compile(r"(?:NC_000024|CM000686|NC_060948|CP086569)\.\d+$")
 _MT_ACCESSION_RE = re.compile(r"NC_012920\.\d+$")
@@ -350,10 +345,10 @@ def expected_chrx_ploidy(
         return 2
     if norm_sex == "Female":
         return 2
-    pars = _CHRX_PAR_INTERVALS.get(x_length) if x_length is not None else None
-    if pars is None:
+    par_info = par_regions_for_x_length(x_length)
+    if par_info is None:
         return None
-    if any(lo <= pos <= hi for lo, hi in pars):
+    if any(lo <= pos <= hi for lo, hi in par_info.x_pars):
         return 2
     return 1 if norm_sex == "Male" else None
 
@@ -373,9 +368,10 @@ def split_chrx_interval_by_par(
     """
     if ploidy_contig_kind(chrom) != "X":
         return [(start1, end1, False)]
-    pars = _CHRX_PAR_INTERVALS.get(x_length) if x_length is not None else None
-    if pars is None:
+    par_info = par_regions_for_x_length(x_length)
+    if par_info is None:
         return [(start1, end1, None)]
+    pars = par_info.x_pars
     segments: list[tuple[int, int, bool | None]] = []
     cursor = start1
     for par_lo, par_hi in pars:

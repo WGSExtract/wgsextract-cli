@@ -6,10 +6,17 @@
   --dev-build-bar-height: 22px;
 }
 
+html {
+  height: 100%;
+  overflow: clip;
+}
+
 body {
+  position: relative;
+  height: 100%;
   margin: 0;
   padding-bottom: var(--dev-build-bar-height, 0px);
-  overflow: hidden;
+  overflow: clip;
   background: var(--c-bg);
   color: var(--c-text);
   font: 14px/1.45 var(--font-sans);
@@ -58,6 +65,7 @@ button:disabled {
 }
 
 .sidebar {
+  position: relative;
   grid-area: side;
   padding: 12px 10px;
   display: flex;
@@ -252,6 +260,7 @@ select {
   border-radius: var(--r-sm);
 }
 main {
+  position: relative;
   grid-area: content;
   container: main / inline-size;
   min-width: 0;

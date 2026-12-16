@@ -232,6 +232,14 @@ class Submission:
             raise RequestError(status, issue["code"], issue["message"])
 
 
+def _is_readonly_index_verify(op: Operation, params: Mapping[str, Any]) -> bool:
+    return (
+        op.name in {"reads/index", "vcf/index"}
+        and params.get("verify") is True
+        and params.get("touch") is False
+    )
+
+
 def _lab_folder_for(
     op: Operation, values: Mapping[str, Any], resolved_root: Path
 ) -> Path:
@@ -301,6 +309,8 @@ def prepare_submission(
         )
         filled = with_config_defaults(params_from_json(op, values))
     values = op.request_values(filled)
+    if _is_readonly_index_verify(op, values) and inferred_lab_default:
+        values["outdir"] = None
     resolved_root = Path(values["outdir"]) if values.get("outdir") else None
     job_id = batch_job_id or guided_job_id or isolated_job_id
     prefix: str | None
@@ -617,6 +627,9 @@ def output_folder(
     """Where the operation writes with or without an explicit outdir."""
     if _inspect_writes_nothing(op, params, read_only=read_only):
         return ""
+    if _is_readonly_index_verify(op, params):
+        folder = params.get("outdir") or default_outdir
+        return _canonical_folder(folder) if folder else ""
     folder = params.get("outdir")
     if not folder and op.params.WRITES_BESIDE:
         folder = beside_folder(op, params)
@@ -659,6 +672,9 @@ def write_folders(
     """All folders the operation may write to, including beside its inputs."""
     if _inspect_writes_nothing(op, params, read_only=read_only):
         return frozenset()
+    if _is_readonly_index_verify(op, params):
+        folder = output_folder(op, params, default_outdir, read_only=read_only)
+        return frozenset({os.path.normcase(folder)}) if folder else frozenset()
     out = output_folder(op, params, default_outdir, read_only=read_only)
     folders = {os.path.normcase(out)} if out else set()
     try:

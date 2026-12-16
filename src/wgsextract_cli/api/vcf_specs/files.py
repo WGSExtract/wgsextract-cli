@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -35,15 +35,33 @@ HAPLOTYPES = ("iupac", "alt", "1", "2")
 
 @dataclass(frozen=True, kw_only=True)
 class VcfIndexParams(_VcfFileParams):
-    """Index a bgzipped VCF (``.tbi``, or ``.csi`` for contigs over 512 Mb)
-    or a BCF (``.csi``) in place, replacing any index it has. A plain or
-    gzip (not BGZF) VCF can't be indexed: ``vcf compress`` recompresses it."""
+    """Index a bgzipped VCF (``.tbi``/``.csi``) or BCF in place, or verify it."""
 
     COMMAND = "vcf index"
 
     vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
+    verify: bool = param(
+        False,
+        help="Verify existing index instead of rebuilding.",
+        action="store_true",
+    )
+    touch: bool = param(
+        True,
+        help="Refresh valid index mtime with --verify.",
+        action="boolean_optional",
+    )
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not self.verify and not self.touch:
+            raise UsageError("--no-touch can only be used together with --verify.")
+
+    def ignored_config_defaults(self) -> Collection[str]:
+        return ("outdir",) if self.verify and not self.touch else ()
 
     def write_folders(self) -> Iterator[Path]:
+        if self.verify and not self.touch:
+            return
         # The index goes beside the VCF, whatever outdir says.
         chosen = self.vcf_input or self.input
         if chosen is not None:

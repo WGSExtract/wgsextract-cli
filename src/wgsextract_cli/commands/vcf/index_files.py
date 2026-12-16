@@ -102,6 +102,47 @@ def run_vcf_index(params: VcfIndexParams) -> None:
     verify_dependencies(["bcftools"])
     vcf = _input(params)
     compression = input_compression(str(vcf))
+    if params.verify:
+        from wgsextract_cli.core.verify_index import verify_variant_index
+
+        outcome = verify_variant_index(vcf, compression=compression, touch=params.touch)
+        metrics: dict[str, str | int | float | bool | None] = {
+            "index_valid": outcome.valid,
+            "inconclusive": outcome.inconclusive,
+            "contigs_sampled": outcome.contigs_sampled,
+            "timestamp_refreshed": outcome.timestamp_refreshed,
+        }
+        if outcome.index_path is not None:
+            metrics["index_path"] = str(outcome.index_path)
+        if outcome.reason:
+            metrics["reason"] = outcome.reason
+        current_result().add_metrics(**metrics)
+        if outcome.inconclusive or outcome.valid is None:
+            raise WGSExtractError(
+                f"Index verification was inconclusive for {vcf.name}: {outcome.reason}"
+            )
+        if not outcome.valid:
+            raise WGSExtractError(
+                f"Index verification failed for {vcf.name}: {outcome.reason}"
+            )
+        assert outcome.index_path is not None
+        if outcome.timestamp_refreshed:
+            human_output(
+                f"Verified {vcf.name} ({outcome.index_path.name}; "
+                f"{outcome.contigs_sampled} contigs sampled): index is valid and "
+                "timestamp refreshed."
+            )
+        elif outcome.reason:
+            human_output(
+                f"Verified {vcf.name} ({outcome.index_path.name}; "
+                f"{outcome.contigs_sampled} contigs sampled): {outcome.reason}"
+            )
+        else:
+            human_output(
+                f"Verified {vcf.name} ({outcome.index_path.name}; "
+                f"{outcome.contigs_sampled} contigs sampled): index is valid."
+            )
+        return
     if compression in ("plain", "gzip"):
         kind = "uncompressed" if compression == "plain" else "gzip, not BGZF"
         raise UsageError(

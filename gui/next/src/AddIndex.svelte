@@ -8,7 +8,11 @@
   import { indexRepair } from "./routes/library/repair-plan.ts";
   import { text } from "./strings.ts";
 
-  let { file, onSubmitted }: { file: GenomeFile; onSubmitted?: (id: string) => void } = $props();
+  let {
+    file,
+    primary = false,
+    onSubmitted,
+  }: { file: GenomeFile; primary?: boolean; onSubmitted?: (id: string) => void } = $props();
   let dialog = $state<HTMLDialogElement>();
   let busy = $state(false);
   let job = $state("");
@@ -89,7 +93,13 @@
   </p>
 {:else if file.readiness?.index === "missing" || file.readiness?.index === "stale" || copy}
   {#if repair.kind === "eligible"}
-    <button class="ui-button" data-size="small" type="button" onclick={confirm}>
+    <button
+      class="ui-button"
+      data-size="small"
+      data-kind={primary ? "primary" : undefined}
+      type="button"
+      onclick={confirm}
+    >
       {sortCopy
         ? message("next.library.repair.reviewSort")
         : copy

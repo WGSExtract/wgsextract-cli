@@ -24,6 +24,7 @@
     uploadPersonPhoto,
   } from "../../person-photo.ts";
   import { text } from "../../strings.ts";
+  import { scrollIntoScrollParent } from "../../scroll-into-view.ts";
   import type { OpenViewer } from "../access/viewer.ts";
   import { learnHref } from "../learn/routes.ts";
   import JobProgress from "./JobProgress.svelte";
@@ -229,7 +230,7 @@
   function showCoverage(file: string) {
     selectCoverage(file);
     coverageHeading?.focus({ preventScroll: true });
-    coverageHeading?.scrollIntoView({ block: "start" });
+    scrollIntoScrollParent(coverageHeading, { block: "start" });
   }
   const microarrayRowAction = $derived.by((): MicroarrayStatsRowAction | undefined =>
     installed && !remote()
@@ -665,6 +666,9 @@
           {showCoverage}
           microarrayStats={microarrayRowAction}
           manage={libraryManage}
+          {api}
+          onRepairSubmitted={onSubmitted}
+          {refreshLibrary}
           preferred={alignment}
         />
       {:else}

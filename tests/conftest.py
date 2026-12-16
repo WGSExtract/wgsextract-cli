@@ -3,7 +3,6 @@ import os
 import platform
 import shutil
 import signal
-import stat
 import subprocess
 import sys
 import tempfile
@@ -13,9 +12,26 @@ from typing import Any
 
 import pytest
 
-from tests.home_isolation import isolate_home, state_directory_setting
+from tests.home_isolation import (
+    StateSnapshot,
+    isolate_home,
+    merged_real_config_text,
+    snapshot_state,
+    snapshot_targets,
+    state_changes,
+    state_directory_setting,
+    target_write_violations,
+)
 from tests.macos_openmp import sweep_unwritten_openmp_registrations
 from tests.path_budget import utf16_len
+from tests.timeout_guard import (
+    DEFAULT_TEST_TIMEOUT_SECONDS,
+    cancel_active_timeouts,
+    configure_stderr_fd,
+    enforce_item_phase_timeout,
+    parse_test_timeout,
+    unconfigure_stderr_fd,
+)
 from wgsextract_cli.core import config as config_module
 from wgsextract_cli.core import download_progress
 from wgsextract_cli.core.config import get_config_path, reload_settings, settings
@@ -162,6 +178,44 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default="dog",
         help="Species for the real non-human reads align test.",
     )
+    group.addoption(
+        "--test-timeout",
+        type=parse_test_timeout,
+        default=DEFAULT_TEST_TIMEOUT_SECONDS,
+        help="Per-test timeout in seconds (0 disables it; default: 420).",
+    )
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    configure_stderr_fd(config)
+
+
+def pytest_unconfigure(config: pytest.Config) -> None:
+    unconfigure_stderr_fd(config)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_enter_pdb() -> None:
+    """Disarm per-test timeout guards before entering an interactive debugger."""
+    cancel_active_timeouts()
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_setup(item: pytest.Item) -> Iterator[None]:
+    with enforce_item_phase_timeout(item, phase="setup"):
+        yield
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item: pytest.Item) -> Iterator[None]:
+    with enforce_item_phase_timeout(item, phase="call"):
+        yield
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item: pytest.Item) -> Iterator[None]:
+    with enforce_item_phase_timeout(item, phase="teardown"):
+        yield
 
 
 def pytest_collection_modifyitems(
@@ -186,54 +240,19 @@ def pytest_collection_modifyitems(
     config.hook.pytest_deselected(items=deselected)
 
 
-_StateEntry = tuple[int, int, int]
-_StateSnapshot = dict[str, _StateEntry]
-
+_snapshot_state = snapshot_state
+_state_changes = state_changes
 _CHECKOUT_STATE = repo_root() / "state"
-_CHECKOUT_STATE_SNAPSHOT = pytest.StashKey[_StateSnapshot]()
-
-
-def _snapshot_state(root: Path) -> _StateSnapshot:
-    """Snapshot relative paths under ``root`` with (entry type, mtime_ns, size)."""
-    try:
-        root_stat = root.lstat()
-    except FileNotFoundError:
-        return {}
-    entries: _StateSnapshot = {
-        ".": (stat.S_IFMT(root_stat.st_mode), root_stat.st_mtime_ns, root_stat.st_size)
-    }
-    if not stat.S_ISDIR(root_stat.st_mode):
-        return entries
-
-    stack: list[tuple[Path, str]] = [(root, "")]
-    while stack:
-        current, prefix = stack.pop()
-        try:
-            with os.scandir(current) as children:
-                entries_list = list(children)
-        except (FileNotFoundError, PermissionError):
-            continue
-        for child in entries_list:
-            rel = f"{prefix}/{child.name}" if prefix else child.name
-            try:
-                child_stat = child.stat(follow_symlinks=False)
-            except FileNotFoundError:
-                continue
-            entries[rel] = (
-                stat.S_IFMT(child_stat.st_mode),
-                child_stat.st_mtime_ns,
-                child_stat.st_size,
-            )
-            if stat.S_ISDIR(child_stat.st_mode):
-                stack.append((Path(child.path), rel))
-    return entries
-
-
-def _state_changes(before: _StateSnapshot, after: _StateSnapshot) -> list[str]:
-    """Return relative paths that are new or modified in ``after``."""
-    changed = sorted(rel for rel, meta in after.items() if before.get(rel) != meta)
-    children = [rel for rel in changed if rel != "."]
-    return children or changed
+_CHECKOUT_STATE_SNAPSHOT = pytest.StashKey[StateSnapshot]()
+_REAL_CONFIG_TARGETS: tuple[Path, ...] = tuple(
+    dict.fromkeys(
+        [
+            *(path.parent for path in config_module.legacy_config_paths()),
+            config_module.workspace_config_path(),
+        ]
+    )
+)
+_REAL_CONFIG_INITIAL_SNAPSHOT = snapshot_targets(_REAL_CONFIG_TARGETS)
 
 
 # Repository scans (import graph, test inputs) shared by workers and sessions.
@@ -274,16 +293,14 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     if not hasattr(session.config, "workerinput"):
         if sys.platform == "darwin":
             sweep_unwritten_openmp_registrations(Path("/private/tmp"))
-        session.config.stash[_CHECKOUT_STATE_SNAPSHOT] = _snapshot_state(
-            _CHECKOUT_STATE
-        )
+        session.config.stash[_CHECKOUT_STATE_SNAPSHOT] = snapshot_state(_CHECKOUT_STATE)
         _start_repo_scan_warmup(session.config)
     reload_settings()
 
 
 @pytest.hookimpl(trylast=True)
 def pytest_sessionfinish(session: pytest.Session) -> None:
-    """Fail the run if a test recorded a run in the checkout's state/."""
+    """Fail the run if a test wrote the checkout's state/ or real user config."""
     warmup = session.config.stash.get(_REPO_SCAN_WARMUP, None)
     if warmup is not None and warmup.poll() is None:
         warmup.kill()
@@ -291,7 +308,7 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
     before = session.config.stash.get(_CHECKOUT_STATE_SNAPSHOT, None)
     if before is None:
         return
-    changes = _state_changes(before, _snapshot_state(_CHECKOUT_STATE))
+    changes = state_changes(before, snapshot_state(_CHECKOUT_STATE))
     if changes:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
         shown = ", ".join(changes[:10])
@@ -301,9 +318,22 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
             f"\nA test wrote {_CHECKOUT_STATE} ({shown}); "
             "point state_directory at tmp_path."
         )
+    config_violations = target_write_violations(_REAL_CONFIG_INITIAL_SNAPSHOT)
+    if config_violations:
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+        shown = ", ".join(config_violations[:10])
+        if len(config_violations) > 10:
+            shown += f" (+{len(config_violations) - 10} more)"
+        print(
+            f"\nA test wrote to the real user config directory ({shown}); "
+            "keep HOME/XDG_CONFIG_HOME isolated or pass --config."
+        )
 
 
-_REAL_CONFIG = get_config_path()
+_REAL_HOME = Path.home()
+_REAL_CONFIG_LAYERS: tuple[Path, ...] = tuple(
+    path for path in config_module.config_layer_paths() if path.is_file()
+)
 
 
 def _isolate(
@@ -373,16 +403,7 @@ def _isolate_user_config(
     saved = dict(settings)
     real = ""
     if request.node.get_closest_marker("real_config") is not None:
-        real = (
-            _REAL_CONFIG.read_text(encoding="utf-8-sig")
-            if _REAL_CONFIG.is_file()
-            else ""
-        )
-        real = "".join(
-            line + "\n"
-            for line in real.splitlines()
-            if not line.lstrip().startswith("state_directory")
-        )
+        real = merged_real_config_text(_REAL_CONFIG_LAYERS, real_home=_REAL_HOME)
     _isolate(monkeypatch, _new_home(request.config, tmp_path_factory), real)
     try:
         yield
