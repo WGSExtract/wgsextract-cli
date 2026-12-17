@@ -81,7 +81,7 @@ cores = request["workers"]
 if release and request["layer"] in {"macos_aligners.yml", "macos_deepvariant.yml"}:
     # One CMake job can spawn HTSlib's make -j4 while other jobs keep running.
     cores += 3
-resources = ["--cores", str(cores), "--mem", "8G",
+resources = ["--cores", str(cores), "--mem", "14G",
              "--lock", "wgsextract-certification", "--label", "remote certification"]
 if prepared_only:
     if not worktree.is_dir():

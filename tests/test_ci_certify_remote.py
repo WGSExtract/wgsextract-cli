@@ -966,3 +966,8 @@ def test_remote_layer_falls_back_when_timing_fields_absent_or_invalid(
     assert len(comments) == 1
     assert f"macos-arm64: {expected} (log `{log}`)" in comments[0]
     assert locks == ["lock", "unlock"]
+
+
+def test_2803_remote_bootstrap_leases_14g_memory() -> None:
+    assert '"--mem", "14G"' in BOOTSTRAP
+    assert '"--mem", "8G"' not in BOOTSTRAP
