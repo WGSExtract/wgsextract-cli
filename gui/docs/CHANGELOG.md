@@ -5,6 +5,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Unreleased changes are tracked in [fragments](changelog/unreleased/README.md).
 
+## [0.17.1] - 2026-12-17
+
+### Changed
+- Bump the bundled WGSExtract CLI installer target to `v0.17.1` ([release notes](https://github.com/WGSExtract/wgsextract-cli/releases/tag/v0.17.1)).
+
+### Fixed
+- Restored desktop installer lifecycle hooks in `wgsextractd` and the Next UI
+  (`WGSEXTRACT_GUI_AUTO_RUN_SETUP`, `WGSEXTRACT_GUI_SETUP_EVENTS_LOG`,
+  Windows scheduled-task admin elevation, and outdated-runtime detection on
+  upgrades) so automated Windows installer lifecycle checks and upgrades run
+  setup and uninstall cleanly.
+- Packaged `wgsextractd` as a Tauri v2 `externalBin` sidecar instead of an
+  unsigned bundle resource so macOS builds sign `wgsextractd` with the
+  hardened runtime and a secure timestamp for Apple notarization.
+
 ## [0.17.0] - 2026-12-17
 
 ### Added
