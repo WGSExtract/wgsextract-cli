@@ -458,17 +458,19 @@ test(
                   mode: "low",
                   approval: `ticket-${body.id}`,
                   origins:
-                    body.id === "microarray"
+                    body.id === "microarray/make"
                       ? ["https://ftp.ncbi.nlm.nih.gov"]
                       : ["https://github.com", "https://release-assets.githubusercontent.com"],
                   folders: ["/fixtures/references"],
                   files:
-                    body.id === "microarray"
+                    body.id === "microarray/make"
                       ? ["GCF_000001405.40_GRCh38.p14_genomic.fna.gz"]
                       : ["yfull-tree-14.06.0.tar.gz"],
                   downloadBytes: 25_000_000,
                   licences:
-                    body.id === "microarray" ? ["NCBI: public domain"] : ["CC-BY-4.0 tree; CC-BY-SA YBrowse positions"],
+                    body.id === "microarray/make"
+                      ? ["NCBI: public domain"]
+                      : ["CC-BY-4.0 tree; CC-BY-SA YBrowse positions"],
                 },
               },
             });

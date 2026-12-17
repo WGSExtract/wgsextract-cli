@@ -263,7 +263,7 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
       vep_assembly: enumField("GRCh38"),
     },
     "vcf/trio": { proband: path, mother: path, father: path, mode: enumField("denovo", "all"), region: text },
-    microarray: { input: path, formats: text, assume_hom_ref: toggle, aadr_sample_id: text },
+    "microarray/make": { input: path, formats: text, assume_hom_ref: toggle, aadr_sample_id: text },
   });
   await runConcurrent([
     withPage(async ({ page, go }) => {

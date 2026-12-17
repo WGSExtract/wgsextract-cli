@@ -12,6 +12,6 @@ for tool in chunk concordance inspect ligate phase split_reference; do
         HTSLIB_INC="$PREFIX/include" HTSLIB_LIB="-lhts" \
         BOOST_INC="$PREFIX/include" BOOST_LIB_IO="-lboost_iostreams" \
         BOOST_LIB_PO="-lboost_program_options" BOOST_LIB_SE="-lboost_serialization" \
-        DYN_LIBS="-pthread"
+        DYN_LIBS="-lz -pthread"
     install -m 755 "$tool/bin/GLIMPSE2_$tool" "$PREFIX/bin/"
 done

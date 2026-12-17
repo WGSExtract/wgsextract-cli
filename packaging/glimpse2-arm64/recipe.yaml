@@ -30,6 +30,7 @@ requirements:
     - htslib ${{ pins.hts_125.version }}.*
     - libboost-devel 1.86.*
     - simde ==0.8.2
+    - zlib
 
 tests:
   - script:
