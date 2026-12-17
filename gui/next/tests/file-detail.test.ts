@@ -4,9 +4,12 @@ import { setLocale } from "../src/locale.ts";
 import {
   canLaunchQualityCard,
   dedupeSavedResults,
+  extractDfastaInfoSummary,
   extractFastqcSummary,
   extractVcfQcSummary,
+  fileFormatBadge,
   matchFileJobs,
+  qualityCardExtraParams,
   resolveFastqcRole,
   savedResultTitle,
 } from "../src/routes/library/file-detail.ts";
@@ -329,5 +332,54 @@ test("#2751: dedupeSavedResults deduplicates by id and sorts newest finished fir
   assert.deepEqual(
     result.map(({ id }) => id),
     ["j2", "j1"]
+  );
+});
+
+test("#2779: fileFormatBadge and extractDfastaInfoSummary handle hFASTA metadata and N-count", () => {
+  assert.deepEqual(fileFormatBadge("hFASTA"), { label: "hFASTA", term: "fasta" });
+  assert.deepEqual(fileFormatBadge("HFASTA"), { label: "hFASTA", term: "fasta" });
+  assert.deepEqual(fileFormatBadge("HFNA"), { label: "hFASTA", term: "fasta" });
+
+  const summary = extractDfastaInfoSummary({
+    result: {
+      metrics: {
+        build: "hg38",
+        contig_count: 1,
+        total_bases: 16_569,
+        called_bases: 16_560,
+        unread_bases: 9,
+        hom_dels: 2,
+        insertions: 1,
+        index_state: "present",
+        integrity_issues: 0,
+      },
+      outputs: [{ path: "/data/sample_chrM_hfasta_info.html", role: "hfasta_info_html" }],
+    },
+  });
+  assert.deepEqual(summary, {
+    build: "GRCh38",
+    contigs: 1,
+    totalBases: 16_569,
+    calledBases: 16_560,
+    unreadBases: 9,
+    homDels: 2,
+    insertions: 1,
+    indexState: "present",
+    integrityIssues: 0,
+    hasReport: true,
+  });
+
+  assert.deepEqual(qualityCardExtraParams("hfasta"), { detailed: true });
+  assert.equal(qualityCardExtraParams("dfasta"), undefined);
+  assert.deepEqual(
+    qualityCardExtraParams("fastqc", {
+      id: "r2",
+      name: "sample_R2.fastq.gz",
+      tag: "FASTQ",
+      path: "/data/sample_R2.fastq.gz",
+      size_gb: 5,
+      status: "ready",
+    }),
+    { r2: "/data/sample_R2.fastq.gz" }
   );
 });

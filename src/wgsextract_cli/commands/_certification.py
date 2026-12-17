@@ -332,6 +332,11 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_raw_diploid_fasta.py",
             "gVCF-to-.dfna conversion covering IUPAC het SNVs, BDHV het deletions, homozygous deletions, insertion contigs, ref-N vs unread '.', and header M5/LN checked on synthetic and multi-contig fake genomes.",
         ),
+        "consensus hfasta": tested(
+            "2026-12-16",
+            "test_hfasta.py",
+            "Guaranteed-haploid single-contig .hfna/.hfna.gz generation for chrM and chrY from BAM, gVCF/VCF, and dFASTA covering SNVs, deletions, anchored insertions, female chrY safeguards, and inspect metadata.",
+        ),
         "consensus mt": tested(
             "2026-11-25",
             "test_extract_commands.py",

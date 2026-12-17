@@ -867,6 +867,7 @@ var nativeGuidedOperations = map[string]struct{}{
 	"reads/subset":        {},
 	"reads/extract":       {},
 	"consensus/dfasta":    {},
+	"consensus/hfasta":    {},
 	"microarray/identify": {},
 	"inspect":             {},
 	"qc/fastqc":           {},

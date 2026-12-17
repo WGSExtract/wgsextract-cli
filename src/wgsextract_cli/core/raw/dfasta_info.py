@@ -35,7 +35,7 @@ from .diploid_codes import (
     parse_fasta_header,
     parse_insertion_anchor,
 )
-from .reader import DiploidFastaReader, infer_dfasta_build
+from .reader import DiploidFastaReader, infer_dfasta_build, is_hfasta_path
 
 _HOM_UPPER = ("A", "C", "G", "T")
 _HOM_LOWER = ("a", "c", "g", "t")
@@ -310,10 +310,11 @@ def analyze_dfasta_file(
     ref: str | Path | None = None,
     verify_md5: bool = False,
 ) -> DfastaInfoSummary:
-    """Inspect a ``.dfna`` / ``.dfna.gz`` file in fast or detailed mode."""
+    """Inspect a ``.dfna`` / ``.dfna.gz`` or ``.hfna`` / ``.hfna.gz`` file in fast or detailed mode."""
     target = Path(path)
     if not target.is_file():
-        raise WGSExtractError(f"Diploid consensus FASTA not found: {target}")
+        label = "Haploid" if is_hfasta_path(target) else "Diploid"
+        raise WGSExtractError(f"{label} consensus FASTA not found: {target}")
 
     size_bytes = target.stat().st_size
     with DiploidFastaReader(target) as reader:
@@ -337,6 +338,15 @@ def analyze_dfasta_file(
 
     format_version = meta.get("format") or None
     assembly_type = meta.get("assembly_type") or None
+    is_haploid = (
+        is_hfasta_path(target)
+        or (assembly_type or "").lower() == "haploid"
+        or (format_version or "").startswith("wgse-haploid-fasta/")
+    )
+    if is_haploid and not assembly_type:
+        assembly_type = "haploid"
+    target_tag = meta.get("target") or None
+    haplotype_tag = meta.get("haplotype") or None
     assembly_date = meta.get("assembly_date") or None
     caller = meta.get("caller") or None
     uncalled = meta.get("uncalled") or None
@@ -427,6 +437,10 @@ def analyze_dfasta_file(
             totals=None,
             contigs=(),
             code_counts={},
+            is_haploid=is_haploid,
+            target=target_tag,
+            haplotype=haplotype_tag,
+            contig_names=tuple(contig_lengths),
         )
 
     # Detailed single-pass scan.
@@ -548,7 +562,7 @@ def analyze_dfasta_file(
 
     actual_lengths = {acc.header.name: acc.length for acc in accums}
     build = infer_dfasta_build(meta, actual_lengths or None)
-    inferred_sex = _infer_sex(accums)
+    inferred_sex = None if is_haploid else _infer_sex(accums)
 
     # Match each insertion contig to its owning main contig accumulator by chrom + coordinate.
     ins_per_acc: dict[int, int] = {}
@@ -611,6 +625,15 @@ def analyze_dfasta_file(
             issues.append(
                 f"Contig '{acc.header.name}' has {acc.invalid_chars:,} invalid character(s)."
             )
+        if (
+            is_haploid
+            and (format_version or "").startswith("wgse-haploid-fasta/")
+            and (acc.het_snv > 0 or acc.het_del > 0)
+        ):
+            issues.append(
+                f"Contig '{acc.header.name}' has {acc.het_snv + acc.het_del:,} "
+                "diploid ambiguity code(s) in a guaranteed-haploid .hfna file."
+            )
 
         md5_decl = acc.header.modifiers.get("M5")
         md5_ok: bool | None = None
@@ -648,7 +671,11 @@ def analyze_dfasta_file(
                 ln_ok=ln_ok,
                 md5_declared=md5_decl,
                 md5_ok=md5_ok,
-                ploidy=_contig_ploidy(acc.base_chrom, called, inferred_sex),
+                ploidy=(
+                    (1.0 if called > 0 else 0.0)
+                    if is_haploid
+                    else _contig_ploidy(acc.base_chrom, called, inferred_sex)
+                ),
             )
         )
 
@@ -719,4 +746,8 @@ def analyze_dfasta_file(
         totals=totals,
         contigs=tuple(contig_stats),
         code_counts=code_counts,
+        is_haploid=is_haploid,
+        target=target_tag,
+        haplotype=haplotype_tag,
+        contig_names=tuple(c.name for c in contig_stats),
     )

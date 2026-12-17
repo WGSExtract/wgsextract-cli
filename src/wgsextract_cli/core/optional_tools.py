@@ -705,7 +705,7 @@ def _inspect_tools(args: argparse.Namespace) -> list[str]:
 
     source = getattr(args, "input", None)
     kind = detect_input_kind(source) if source else None
-    if kind in ("fastq", "dfasta"):
+    if kind in ("fastq", "dfasta", "hfasta"):
         return []
     if kind == "vcf":
         return ["bcftools"]
