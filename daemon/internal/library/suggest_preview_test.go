@@ -467,8 +467,8 @@ func TestSuggestPreviewSnapshotSkipsMountedNetworkStorageBeforeTraversal(t *test
 		if !preview.Truncated {
 			t.Fatal("expected preview.Truncated=true when nested network mount is skipped")
 		}
-		if len(preview.People) != 1 || len(preview.People[0].Files) != 1 || filepath.Clean(preview.People[0].Files[0].Location) != filepath.Clean(localVCF) {
-			t.Fatalf("expected only local Alice VCF, got people=%+v unassigned=%+v", preview.People, preview.Unassigned)
+		if len(preview.People) != 0 || len(preview.Unassigned) != 0 {
+			t.Fatalf("skipped nested network mount under scan root could hide local files and must fail closed: people=%+v unassigned=%+v", preview.People, preview.Unassigned)
 		}
 		mu.Lock()
 		gotInspected := append([]string(nil), inspected...)
@@ -532,6 +532,379 @@ func TestSuggestPreviewSnapshotSkipsMountedNetworkStorageBeforeTraversal(t *test
 		}
 		if onlineChecks != 0 {
 			t.Fatalf("network registry must never be inspected/opened, got %d online checks", onlineChecks)
+		}
+	})
+}
+
+// Regression test for Astra Round-3 Finding 2 (P1): skipping ANY non-local root or nested
+// mounted directory under an effective scan root (such as MyGenomesRoot/Bob or a second
+// mounted AllowedRoot) could miss a genome-config.toml that hides Alice's local VCF, so
+// SuggestPreviewSnapshot MUST fail closed (Truncated=true, withhold all unverified candidates).
+func TestSuggestPreviewSnapshotMountedCatalogSubtreeFailsClosed(t *testing.T) {
+	t.Run("MountedChildUnderMyGenomesRootFailsClosed", func(t *testing.T) {
+		tmp := realTempDir(t)
+		libRoot := filepath.Join(tmp, "library")
+		mgRoot := filepath.Join(tmp, "mygenomes")
+		aliceDir := filepath.Join(libRoot, "Alice")
+		bobMGDir := filepath.Join(mgRoot, "Bob")
+		for _, d := range []string{aliceDir, bobMGDir} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		aliceVCF := filepath.Join(aliceDir, "alice.vcf")
+		if err := os.WriteFile(aliceVCF, []byte("##fileformat=VCFv4.2\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		bobTOML := fmt.Sprintf("name = \"Bob\"\n\n[[files]]\npath = %q\nrole = \"vcf\"\nhidden = true\n", aliceVCF)
+		if err := os.WriteFile(filepath.Join(bobMGDir, GenomeConfigFileName), []byte(bobTOML), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+			if err := os.Chmod(bobMGDir, 0o000); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(bobMGDir, 0o755) })
+		}
+
+		var mu sync.Mutex
+		var inspected []string
+		svc := NewService(Options{
+			AllowedRoots:  []string{libRoot},
+			MyGenomesRoot: mgRoot,
+			RegistryPath:  filepath.Join(tmp, "state", "library.json"),
+			ClassifyStoragePath: func(_ context.Context, p string) (string, error) {
+				if isPathWithinRoot(filepath.Clean(p), bobMGDir) {
+					return "network", nil
+				}
+				return "", nil
+			},
+			IsOnlineOnlyPath: func(_ context.Context, p string) (bool, error) {
+				mu.Lock()
+				inspected = append(inspected, p)
+				mu.Unlock()
+				return false, nil
+			},
+		})
+
+		preview, err := svc.SuggestPreviewSnapshot(context.Background())
+		if err != nil {
+			t.Fatalf("SuggestPreviewSnapshot: %v", err)
+		}
+		if !preview.Truncated {
+			t.Fatal("expected preview.Truncated=true when MyGenomesRoot/Bob is a network mount")
+		}
+		if len(preview.People) != 0 || len(preview.Unassigned) != 0 {
+			t.Fatalf("mounted MyGenomesRoot/Bob could hide Alice's VCF and must fail closed: people=%+v unassigned=%+v", preview.People, preview.Unassigned)
+		}
+		mu.Lock()
+		gotInspected := append([]string(nil), inspected...)
+		mu.Unlock()
+		for _, p := range gotInspected {
+			if isPathWithinRoot(filepath.Clean(p), bobMGDir) {
+				t.Fatalf("mounted MyGenomesRoot/Bob must never be inspected: inspected=%v", gotInspected)
+			}
+		}
+	})
+
+	t.Run("MountedSiblingAllowedRootFailsClosed", func(t *testing.T) {
+		tmp := realTempDir(t)
+		localRoot := filepath.Join(tmp, "local_lib")
+		remoteRoot := filepath.Join(tmp, "remote_lib")
+		aliceDir := filepath.Join(localRoot, "Alice")
+		bobDir := filepath.Join(remoteRoot, "Bob")
+		for _, d := range []string{aliceDir, bobDir} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		aliceVCF := filepath.Join(aliceDir, "alice.vcf")
+		if err := os.WriteFile(aliceVCF, []byte("##fileformat=VCFv4.2\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		bobTOML := fmt.Sprintf("name = \"Bob\"\n\n[[files]]\npath = %q\nrole = \"vcf\"\nhidden = true\n", aliceVCF)
+		if err := os.WriteFile(filepath.Join(bobDir, GenomeConfigFileName), []byte(bobTOML), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		onlineChecks := 0
+		svc := NewService(Options{
+			AllowedRoots: []string{localRoot, remoteRoot},
+			RegistryPath: filepath.Join(tmp, "state", "library.json"),
+			ClassifyStoragePath: func(_ context.Context, p string) (string, error) {
+				if isPathWithinRoot(filepath.Clean(p), remoteRoot) {
+					return "network", nil
+				}
+				return "", nil
+			},
+			IsOnlineOnlyPath: func(_ context.Context, _ string) (bool, error) {
+				onlineChecks++
+				return false, nil
+			},
+		})
+
+		preview, err := svc.SuggestPreviewSnapshot(context.Background())
+		if err != nil {
+			t.Fatalf("SuggestPreviewSnapshot: %v", err)
+		}
+		if !preview.Truncated {
+			t.Fatal("expected preview.Truncated=true when a configured AllowedRoot is on network storage")
+		}
+		if preview.EntriesExamined != 0 || len(preview.People) != 0 || len(preview.Unassigned) != 0 {
+			t.Fatalf("mounted sibling AllowedRoot must fail closed without emitting unverified candidates: %+v", preview)
+		}
+		if onlineChecks != 0 {
+			t.Fatalf("mounted sibling AllowedRoot fail-closed must not inspect files, got %d checks", onlineChecks)
+		}
+	})
+}
+
+// Regression test for Astra Round-3 Finding 3 (P1): SuggestPreviewSnapshot MUST classify
+// special child paths (reference/genomes, genome-config.toml, wgsextract.sample.toml)
+// BEFORE statting or reading them, failing closed when any is non-local or unclassifiable.
+func TestSuggestPreviewSnapshotClassifiesSpecialChildrenBeforeAccess(t *testing.T) {
+	t.Run("MountedReferenceGenomesClassifiedBeforeStat", func(t *testing.T) {
+		tmp := realTempDir(t)
+		libRoot := filepath.Join(tmp, "library")
+		aliceDir := filepath.Join(libRoot, "Alice")
+		refDir := filepath.Join(libRoot, "reference")
+		refGenomes := filepath.Join(refDir, "genomes")
+		refDownloads := filepath.Join(refDir, "downloads")
+		for _, d := range []string{aliceDir, refGenomes, refDownloads} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(aliceDir, "alice.vcf"), []byte("##fileformat=VCFv4.2\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+			if err := os.Chmod(refGenomes, 0o000); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(refGenomes, 0o755) })
+		}
+
+		var mu sync.Mutex
+		var classified []string
+		svc := NewService(Options{
+			AllowedRoots: []string{libRoot},
+			RegistryPath: filepath.Join(tmp, "state", "library.json"),
+			ClassifyStoragePath: func(_ context.Context, p string) (string, error) {
+				clean := filepath.Clean(p)
+				mu.Lock()
+				classified = append(classified, clean)
+				mu.Unlock()
+				if isPathWithinRoot(clean, refGenomes) {
+					return "network", nil
+				}
+				return "", nil
+			},
+		})
+
+		preview, err := svc.SuggestPreviewSnapshot(context.Background())
+		if err != nil {
+			t.Fatalf("SuggestPreviewSnapshot: %v", err)
+		}
+		if !preview.Truncated {
+			t.Fatal("expected preview.Truncated=true when reference/genomes is a network mount")
+		}
+		if len(preview.People) != 0 || len(preview.Unassigned) != 0 {
+			t.Fatalf("mounted reference/genomes must fail closed: people=%+v unassigned=%+v", preview.People, preview.Unassigned)
+		}
+		mu.Lock()
+		gotClassified := append([]string(nil), classified...)
+		mu.Unlock()
+		sawGenomes := false
+		sawDownloads := false
+		for _, p := range gotClassified {
+			if p == filepath.Clean(refGenomes) {
+				sawGenomes = true
+			}
+			if p == filepath.Clean(refDownloads) {
+				sawDownloads = true
+			}
+		}
+		if !sawGenomes {
+			t.Fatalf("expected ClassifyStoragePath to inspect %q before statting it, classified=%v", refGenomes, gotClassified)
+		}
+		if sawDownloads {
+			t.Fatalf("should stop before checking %q once %q is rejected as non-local, classified=%v", refDownloads, refGenomes, gotClassified)
+		}
+	})
+
+	t.Run("MountedGenomeConfigClassifiedBeforeRead", func(t *testing.T) {
+		tmp := realTempDir(t)
+		libRoot := filepath.Join(tmp, "library")
+		aliceDir := filepath.Join(libRoot, "Alice")
+		if err := os.MkdirAll(aliceDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(aliceDir, "alice.vcf"), []byte("##fileformat=VCFv4.2\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		catPath := filepath.Join(aliceDir, GenomeConfigFileName)
+		if err := os.WriteFile(catPath, []byte("name = \"Alice\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+			if err := os.Chmod(catPath, 0o000); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(catPath, 0o600) })
+		}
+
+		var mu sync.Mutex
+		var classified []string
+		var onlineChecked []string
+		svc := NewService(Options{
+			AllowedRoots: []string{libRoot},
+			RegistryPath: filepath.Join(tmp, "state", "library.json"),
+			ClassifyStoragePath: func(_ context.Context, p string) (string, error) {
+				clean := filepath.Clean(p)
+				mu.Lock()
+				classified = append(classified, clean)
+				mu.Unlock()
+				if clean == filepath.Clean(catPath) {
+					return "network", nil
+				}
+				return "", nil
+			},
+			IsOnlineOnlyPath: func(_ context.Context, p string) (bool, error) {
+				mu.Lock()
+				onlineChecked = append(onlineChecked, filepath.Clean(p))
+				mu.Unlock()
+				return false, nil
+			},
+		})
+
+		preview, err := svc.SuggestPreviewSnapshot(context.Background())
+		if err != nil {
+			t.Fatalf("SuggestPreviewSnapshot: %v", err)
+		}
+		if !preview.Truncated {
+			t.Fatal("expected preview.Truncated=true when genome-config.toml is on network storage")
+		}
+		if len(preview.People) != 0 || len(preview.Unassigned) != 0 {
+			t.Fatalf("mounted genome-config.toml must fail closed: people=%+v unassigned=%+v", preview.People, preview.Unassigned)
+		}
+		mu.Lock()
+		gotClassified := append([]string(nil), classified...)
+		gotOnline := append([]string(nil), onlineChecked...)
+		mu.Unlock()
+		sawCat := false
+		for _, p := range gotClassified {
+			if p == filepath.Clean(catPath) {
+				sawCat = true
+			}
+		}
+		if !sawCat {
+			t.Fatalf("expected ClassifyStoragePath to inspect %q before reading it, classified=%v", catPath, gotClassified)
+		}
+		for _, p := range gotOnline {
+			if p == filepath.Clean(catPath) {
+				t.Fatalf("mounted %q must never be opened/checked by ReadGenomeConfigConfined: onlineChecked=%v", catPath, gotOnline)
+			}
+		}
+	})
+
+	t.Run("MountedWorkspaceMarkerClassifiedBeforeStat", func(t *testing.T) {
+		tmp := realTempDir(t)
+		libRoot := filepath.Join(tmp, "library")
+		aliceDir := filepath.Join(libRoot, "Alice")
+		if err := os.MkdirAll(aliceDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(aliceDir, "alice.vcf"), []byte("##fileformat=VCFv4.2\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		wsPath := filepath.Join(aliceDir, WorkspaceFileName)
+		if err := os.WriteFile(wsPath, []byte("schema = \"wgsextract.sample/1\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		var mu sync.Mutex
+		var classified []string
+		svc := NewService(Options{
+			AllowedRoots: []string{libRoot},
+			RegistryPath: filepath.Join(tmp, "state", "library.json"),
+			ClassifyStoragePath: func(_ context.Context, p string) (string, error) {
+				clean := filepath.Clean(p)
+				mu.Lock()
+				classified = append(classified, clean)
+				mu.Unlock()
+				if clean == filepath.Clean(wsPath) {
+					return "cloud", nil
+				}
+				return "", nil
+			},
+		})
+
+		preview, err := svc.SuggestPreviewSnapshot(context.Background())
+		if err != nil {
+			t.Fatalf("SuggestPreviewSnapshot: %v", err)
+		}
+		if !preview.Truncated {
+			t.Fatal("expected preview.Truncated=true when wgsextract.sample.toml is non-local")
+		}
+		if len(preview.People) != 0 || len(preview.Unassigned) != 0 {
+			t.Fatalf("mounted workspace marker must fail closed: people=%+v unassigned=%+v", preview.People, preview.Unassigned)
+		}
+		mu.Lock()
+		gotClassified := append([]string(nil), classified...)
+		mu.Unlock()
+		sawWS := false
+		for _, p := range gotClassified {
+			if p == filepath.Clean(wsPath) {
+				sawWS = true
+			}
+		}
+		if !sawWS {
+			t.Fatalf("expected ClassifyStoragePath to inspect %q before statting it, classified=%v", wsPath, gotClassified)
+		}
+	})
+
+	t.Run("ClassifierErrorOnSpecialChildFailsClosed", func(t *testing.T) {
+		tmp := realTempDir(t)
+		libRoot := filepath.Join(tmp, "library")
+		aliceDir := filepath.Join(libRoot, "Alice")
+		if err := os.MkdirAll(aliceDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(aliceDir, "alice.vcf"), []byte("##fileformat=VCFv4.2\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		catPath := filepath.Join(aliceDir, GenomeConfigFileName)
+		if err := os.WriteFile(catPath, []byte("name = \"Alice\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		onlineChecks := 0
+		svc := NewService(Options{
+			AllowedRoots: []string{libRoot},
+			RegistryPath: filepath.Join(tmp, "state", "library.json"),
+			ClassifyStoragePath: func(_ context.Context, p string) (string, error) {
+				if filepath.Clean(p) == filepath.Clean(catPath) {
+					return "", errors.New("mount classification unavailable")
+				}
+				return "", nil
+			},
+			IsOnlineOnlyPath: func(_ context.Context, _ string) (bool, error) {
+				onlineChecks++
+				return false, nil
+			},
+		})
+
+		preview, err := svc.SuggestPreviewSnapshot(context.Background())
+		if err != nil {
+			t.Fatalf("SuggestPreviewSnapshot: %v", err)
+		}
+		if !preview.Truncated || len(preview.People) != 0 || len(preview.Unassigned) != 0 {
+			t.Fatalf("unclassifiable genome-config.toml must fail closed: %+v", preview)
+		}
+		if onlineChecks != 0 {
+			t.Fatalf("unclassifiable genome-config.toml must not be opened/checked, got %d checks", onlineChecks)
 		}
 	})
 }

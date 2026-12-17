@@ -28,7 +28,7 @@ func newStorageClassifierPlatform(_ context.Context) (*StorageClassifier, error)
 	return &StorageClassifier{}, nil
 }
 
-func (c *StorageClassifier) classifyPlatform(raw string) string {
+func (c *StorageClassifier) classifyPlatform(raw string) (string, error) {
 	expanded := ExpandHomePath(raw)
 	abs, err := filepath.Abs(expanded)
 	if err != nil {
@@ -52,13 +52,13 @@ func (c *StorageClassifier) classifyPlatform(raw string) string {
 		parts = append(parts, strings.Split(strings.ReplaceAll(rest, "/", `\`), `\`)...)
 	}
 	if isCloudPathParts(parts) {
-		return "cloud"
+		return "cloud", nil
 	}
 	if unc {
-		return "network"
+		return "network", nil
 	}
 	if len(vol) == 2 && vol[1] == ':' && isWindowsRemoteDrive(vol+`\`) {
-		return "network"
+		return "network", nil
 	}
-	return ""
+	return "", nil
 }

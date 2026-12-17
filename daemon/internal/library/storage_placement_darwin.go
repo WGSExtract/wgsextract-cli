@@ -4,6 +4,8 @@ package library
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path"
@@ -13,17 +15,21 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 )
 
-func readDarwinMountTypes(ctx context.Context) map[string]string {
-	mounts := make(map[string]string)
+var runDarwinMount = func(ctx context.Context) ([]byte, error) {
+	return exec.CommandContext(ctx, "/sbin/mount").Output()
+}
+
+func readDarwinMountTypes(ctx context.Context) (map[string]string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	runCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(runCtx, "/sbin/mount").Output()
+	out, err := runDarwinMount(runCtx)
 	if err != nil {
-		return mounts
+		return nil, fmt.Errorf("run /sbin/mount: %w", err)
 	}
+	mounts := make(map[string]string)
 	for _, line := range strings.Split(string(out), "\n") {
 		idx := strings.LastIndex(line, " (")
 		if idx < 0 {
@@ -41,7 +47,10 @@ func readDarwinMountTypes(ctx context.Context) map[string]string {
 			mounts[target] = strings.TrimSpace(fstype)
 		}
 	}
-	return mounts
+	if len(mounts) == 0 {
+		return nil, errors.New("parse /sbin/mount: no mount entries found")
+	}
+	return mounts, nil
 }
 
 func mountFSTypeForDarwinPath(cleanPath string, mounts map[string]string) string {
@@ -126,22 +135,29 @@ func isDarwinICloudHomeFolder(cleanPath string, mounts map[string]string) bool {
 }
 
 func newStorageClassifierPlatform(ctx context.Context) (*StorageClassifier, error) {
-	return &StorageClassifier{mounts: readDarwinMountTypes(ctx)}, nil
+	mounts, err := readDarwinMountTypes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &StorageClassifier{mounts: mounts}, nil
 }
 
-func (c *StorageClassifier) classifyPlatform(raw string) string {
+func (c *StorageClassifier) classifyPlatform(raw string) (string, error) {
 	expanded := ExpandHomePath(raw)
 	clean := path.Clean("/" + strings.TrimLeft(expanded, "/"))
 	parts := strings.Split(strings.TrimPrefix(clean, "/"), "/")
 	if isCloudPathParts(parts) {
-		return "cloud"
+		return "cloud", nil
 	}
 	fs := mountFSTypeForDarwinPath(clean, c.mounts)
+	if fs == "" {
+		return "", errors.New("storage mount table missing filesystem type for path")
+	}
 	if _, ok := storageNetworkFS[fs]; ok {
-		return "network"
+		return "network", nil
 	}
 	if _, ok := storageCloudFS[fs]; ok || isDarwinICloudHomeFolder(clean, c.mounts) {
-		return "cloud"
+		return "cloud", nil
 	}
-	return ""
+	return "", nil
 }

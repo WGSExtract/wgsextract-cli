@@ -695,7 +695,9 @@ func TestResolveFileLocationDoesNotMixSnapshotGenerationsDuringConcurrentScan(t 
 
 		// Even before cancellation clears snapshots, validateCachedTree MUST validate against
 		// stalePub.dirs (immutable), NOT live s.cache.dirs, so stalePub cannot validate as fresh.
-		if svc.validateCachedTree(context.Background(), stalePub, []string{libRoot}, 1, false, nil) {
+		if svc.validateCachedTree(context.Background(), stalePub, []string{libRoot}, 1, false, func(context.Context, string) (bool, error) {
+			return false, nil
+		}) {
 			cancelScan()
 			close(releaseScan)
 			<-scanDone

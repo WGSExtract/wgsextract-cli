@@ -90,7 +90,7 @@ func (c *StorageClassifier) Classify(ctx context.Context, p string) (string, err
 			return "", err
 		}
 	}
-	return c.classifyPlatform(p), nil
+	return c.classifyPlatform(p)
 }
 
 // ClassifyStoragePaths classifies each path as "", "cloud", or "network" using the

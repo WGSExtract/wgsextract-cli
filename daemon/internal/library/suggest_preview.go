@@ -127,6 +127,7 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 	for _, raw := range opts.AllowedRoots {
 		if IsNetworkPath(strings.TrimSpace(raw)) {
 			truncated = true
+			catalogVisibilityIncomplete = true
 		}
 	}
 	if IsNetworkPath(strings.TrimSpace(opts.MyGenomesRoot)) {
@@ -203,15 +204,16 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 
 	queue := make([]suggestPreviewQueueItem, 0, len(scanRoots))
 	for _, root := range scanRoots {
+		if isWithinRefRoot(root) {
+			continue
+		}
 		rootLocal, lerr := isLocalStoragePath(root)
 		if lerr != nil {
 			return nil, lerr
 		}
 		if !rootLocal {
 			truncated = true
-			if normMG != "" && (root == normMG || isPathWithinRoot(normMG, root)) {
-				catalogVisibilityIncomplete = true
-			}
+			catalogVisibilityIncomplete = true
 			continue
 		}
 		queue = append(queue, suggestPreviewQueueItem{
@@ -292,11 +294,8 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 			}
 			if !itemLocal {
 				truncated = true
-				if normMG != "" && isPathWithinRoot(normMG, item.path) {
-					catalogVisibilityIncomplete = true
-					break
-				}
-				continue
+				catalogVisibilityIncomplete = true
+				break
 			}
 
 			dirFD, err := openConfinedDir(item.root, item.relParts)
@@ -328,9 +327,42 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 			seenDirs[folderID] = struct{}{}
 			seenRealDirs[realKey] = struct{}{}
 
-			if IsReferenceFolder(dirFD, filepath.Base(item.path)) {
+			isRef, refBlocked, rerr := isReferenceFolderChecked(
+				dirFD,
+				filepath.Base(item.path),
+				func(child string) (bool, error) {
+					return isLocalStoragePath(filepath.Join(item.path, child))
+				},
+			)
+			if rerr != nil {
+				_ = dirFD.Close()
+				walkErr = rerr
+				return nil
+			}
+			if refBlocked {
+				_ = dirFD.Close()
+				truncated = true
+				catalogVisibilityIncomplete = true
+				break
+			}
+			if isRef {
 				_ = dirFD.Close()
 				continue
+			}
+
+			// Classify genome-config.toml BEFORE statting or reading it so a nested
+			// mounted catalog file is never touched and fails closed.
+			catLocal, clerr := isLocalStoragePath(filepath.Join(item.path, GenomeConfigFileName))
+			if clerr != nil {
+				_ = dirFD.Close()
+				walkErr = clerr
+				return nil
+			}
+			if !catLocal {
+				_ = dirFD.Close()
+				truncated = true
+				catalogVisibilityIncomplete = true
+				break
 			}
 
 			// Read optional small genome-config.toml catalog without hydrating cloud files so
@@ -366,10 +398,30 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 				}
 			}
 
+			// Classify sample workspace marker BEFORE statting it so a nested mounted
+			// workspace file is never touched and fails closed.
+			wsLocal, wlerr := isLocalStoragePath(filepath.Join(item.path, WorkspaceFileName))
+			if wlerr != nil {
+				_ = dirFD.Close()
+				walkErr = wlerr
+				return nil
+			}
+			if !wsLocal {
+				_ = dirFD.Close()
+				truncated = true
+				catalogVisibilityIncomplete = true
+				break
+			}
+
 			// Detect sample workspace presence via stat only (no file open / no fact reads).
 			wsFolder := item.inheritedWS
 			if wmeta, werr := confined.StatChildNoFollow(dirFD, WorkspaceFileName); werr == nil && !wmeta.IsSymlink && wmeta.IsRegular {
 				wsFolder = item.path
+			} else if werr != nil && !errors.Is(werr, os.ErrNotExist) {
+				_ = dirFD.Close()
+				truncated = true
+				catalogVisibilityIncomplete = true
+				break
 			}
 
 			// Enumerate directory entries in bounded batches capped to remaining + 1 so
@@ -439,6 +491,9 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 				}
 
 				fullPath := filepath.Join(item.path, name)
+				if isWithinRefRoot(fullPath) {
+					continue
+				}
 				// Check storage locality BEFORE statting or opening a child entry so nested
 				// network/cloud mounts are skipped without touching the mounted filesystem.
 				childLocal, clerr := isLocalStoragePath(fullPath)
@@ -449,11 +504,8 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 				}
 				if !childLocal {
 					truncated = true
-					if normMG != "" && isPathWithinRoot(normMG, fullPath) {
-						catalogVisibilityIncomplete = true
-						break
-					}
-					continue
+					catalogVisibilityIncomplete = true
+					break
 				}
 
 				meta, serr := confined.StatChildNoFollow(dirFD, name)

@@ -4,6 +4,8 @@ package library
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path"
 	"regexp"
@@ -11,7 +13,12 @@ import (
 	"strings"
 )
 
-var octalEscapeRe = regexp.MustCompile(`\\([0-7]{3})`)
+var (
+	octalEscapeRe      = regexp.MustCompile(`\\([0-7]{3})`)
+	readLinuxMountinfo = func() ([]byte, error) {
+		return os.ReadFile("/proc/self/mountinfo")
+	}
+)
 
 func unescapeMountPath(raw string) string {
 	return octalEscapeRe.ReplaceAllStringFunc(raw, func(m string) string {
@@ -23,12 +30,12 @@ func unescapeMountPath(raw string) string {
 	})
 }
 
-func readLinuxMountTypes() map[string]string {
-	mounts := make(map[string]string)
-	data, err := os.ReadFile("/proc/self/mountinfo")
+func readLinuxMountTypes() (map[string]string, error) {
+	data, err := readLinuxMountinfo()
 	if err != nil {
-		return mounts
+		return nil, fmt.Errorf("read /proc/self/mountinfo: %w", err)
 	}
+	mounts := make(map[string]string)
 	for _, line := range strings.Split(string(data), "\n") {
 		prefix, suffix, ok := strings.Cut(line, " - ")
 		if !ok {
@@ -46,7 +53,10 @@ func readLinuxMountTypes() map[string]string {
 			mounts[path.Clean(target)] = fstype
 		}
 	}
-	return mounts
+	if len(mounts) == 0 {
+		return nil, errors.New("parse /proc/self/mountinfo: no mount entries found")
+	}
+	return mounts, nil
 }
 
 func mountFSTypeForPosixPath(cleanPath string, mounts map[string]string) string {
@@ -65,22 +75,29 @@ func mountFSTypeForPosixPath(cleanPath string, mounts map[string]string) string 
 }
 
 func newStorageClassifierPlatform(_ context.Context) (*StorageClassifier, error) {
-	return &StorageClassifier{mounts: readLinuxMountTypes()}, nil
+	mounts, err := readLinuxMountTypes()
+	if err != nil {
+		return nil, err
+	}
+	return &StorageClassifier{mounts: mounts}, nil
 }
 
-func (c *StorageClassifier) classifyPlatform(raw string) string {
+func (c *StorageClassifier) classifyPlatform(raw string) (string, error) {
 	expanded := ExpandHomePath(raw)
 	clean := path.Clean("/" + strings.TrimLeft(expanded, "/"))
 	parts := strings.Split(strings.TrimPrefix(clean, "/"), "/")
 	if isCloudPathParts(parts) {
-		return "cloud"
+		return "cloud", nil
 	}
 	fs := mountFSTypeForPosixPath(clean, c.mounts)
+	if fs == "" {
+		return "", errors.New("storage mount table missing filesystem type for path")
+	}
 	if _, ok := storageNetworkFS[fs]; ok {
-		return "network"
+		return "network", nil
 	}
 	if _, ok := storageCloudFS[fs]; ok {
-		return "cloud"
+		return "cloud", nil
 	}
-	return ""
+	return "", nil
 }

@@ -219,26 +219,56 @@ func capitalizeWord(word string) string {
 // IsReferenceFolder reports whether dirFD (named folderName) is a reference library
 // or raw template folder using strictly confined child-stat lookups (no symlinks followed).
 func IsReferenceFolder(dirFD *os.File, folderName string) bool {
+	isRef, _, _ := isReferenceFolderChecked(dirFD, folderName, nil)
+	return isRef
+}
+
+// isReferenceFolderChecked is like IsReferenceFolder, except it calls allowChild(childName)
+// before statting any child marker ("genomes", "downloads", "ref", "microarray").
+// If allowChild returns (false, nil), that child is not statted and blocked=true is returned.
+func isReferenceFolderChecked(
+	dirFD *os.File,
+	folderName string,
+	allowChild func(childName string) (bool, error),
+) (isRef bool, blocked bool, err error) {
 	key := FolderKey(folderName)
 	if key == "raw_file_templates" {
-		return true
+		return true, false, nil
 	}
 	if _, ok := referenceFolderNames[key]; !ok {
-		return false
+		return false, false, nil
 	}
 	if dirFD == nil {
-		return false
+		return false, false, nil
 	}
-	genomesMeta, err := confined.StatChildNoFollow(dirFD, "genomes")
-	if err != nil || !genomesMeta.IsDir || genomesMeta.IsSymlink {
-		return false
-	}
-	for _, marker := range []string{"downloads", "ref", "microarray"} {
-		if m, err := confined.StatChildNoFollow(dirFD, marker); err == nil && m.IsDir && !m.IsSymlink {
-			return true
+	if allowChild != nil {
+		ok, aerr := allowChild("genomes")
+		if aerr != nil {
+			return false, false, aerr
+		}
+		if !ok {
+			return false, true, nil
 		}
 	}
-	return false
+	genomesMeta, serr := confined.StatChildNoFollow(dirFD, "genomes")
+	if serr != nil || !genomesMeta.IsDir || genomesMeta.IsSymlink {
+		return false, false, nil
+	}
+	for _, marker := range []string{"downloads", "ref", "microarray"} {
+		if allowChild != nil {
+			ok, aerr := allowChild(marker)
+			if aerr != nil {
+				return false, false, aerr
+			}
+			if !ok {
+				return false, true, nil
+			}
+		}
+		if m, merr := confined.StatChildNoFollow(dirFD, marker); merr == nil && m.IsDir && !m.IsSymlink {
+			return true, false, nil
+		}
+	}
+	return false, false, nil
 }
 
 // MayBeHeaderTemplate reports whether a file in parentName is named like a shipped
