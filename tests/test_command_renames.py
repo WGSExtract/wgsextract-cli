@@ -3118,3 +3118,121 @@ def test_v13_migrates_microarray_group_and_preserves_retained_subcommands(
     assert operation_specs.get_operation_spec("microarray/identify") is not None
 
     assert migrate_paths([tmp_path]).rewritten == 0
+
+
+def test_v13_microarray_migration_preserves_intervening_subcommands_and_value_options(
+    tmp_path: Path,
+) -> None:
+    """#2181 review: valid `microarray --input raw.txt identify` and `make` must
+    not be rewritten, while legacy `microarray --input s.bam --aadr-sample-id merge`
+    must still migrate to `microarray make`."""
+    journal = tmp_path / "edge.steps.json"
+    journal.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.steps/1",
+                "workflow": "workflow run",
+                "steps": {
+                    "already_identify": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "microarray",
+                                "--input",
+                                "/tmp/raw.txt",
+                                "identify",
+                            ]
+                        },
+                        "outputs": [],
+                    },
+                    "already_make": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "microarray",
+                                "--input",
+                                "/tmp/s.bam",
+                                "make",
+                            ]
+                        },
+                        "outputs": [],
+                    },
+                    "legacy_aadr_id_merge": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "microarray",
+                                "--input",
+                                "/tmp/s.bam",
+                                "--aadr-sample-id",
+                                "merge",
+                            ]
+                        },
+                        "outputs": [],
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    report = tmp_path / "edge.report.json"
+    report.write_text(
+        json.dumps(
+            {
+                "schema": REPORT_SCHEMA,
+                "sections": {
+                    "overview": {
+                        "missing": [
+                            {
+                                "command": "wgsextract microarray --input /tmp/raw.txt identify"
+                            },
+                            {
+                                "command": "wgsextract microarray --input /tmp/s.bam make"
+                            },
+                            {
+                                "command": "wgsextract microarray --input /tmp/s.bam --aadr-sample-id merge"
+                            },
+                        ]
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    summary = migrate_paths([tmp_path])
+    assert summary.rewritten == 2
+
+    migrated_journal = json.loads(journal.read_text(encoding="utf-8"))
+    assert migrated_journal["steps"]["already_identify"]["params"]["command"] == [
+        "microarray",
+        "--input",
+        "/tmp/raw.txt",
+        "identify",
+    ]
+    assert migrated_journal["steps"]["already_make"]["params"]["command"] == [
+        "microarray",
+        "--input",
+        "/tmp/s.bam",
+        "make",
+    ]
+    assert migrated_journal["steps"]["legacy_aadr_id_merge"]["params"]["command"] == [
+        "microarray",
+        "make",
+        "--input",
+        "/tmp/s.bam",
+        "--aadr-sample-id",
+        "merge",
+    ]
+
+    migrated_report = json.loads(report.read_text(encoding="utf-8"))
+    cmds = [
+        item["command"] for item in migrated_report["sections"]["overview"]["missing"]
+    ]
+    assert cmds == [
+        "wgsextract microarray --input /tmp/raw.txt identify",
+        "wgsextract microarray --input /tmp/s.bam make",
+        "wgsextract microarray make --input /tmp/s.bam --aadr-sample-id merge",
+    ]
+    assert migrate_paths([tmp_path]).rewritten == 0
