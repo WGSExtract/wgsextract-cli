@@ -18,7 +18,7 @@ const (
 	addressRefreshTTL   = 10 * time.Second
 )
 
-// RemoteListenerStatus mirrors RemoteListenerStatus in gui/app/web/src/server/remote-listener.ts.
+// RemoteListenerStatus reports the active remote listener state and URLs.
 type RemoteListenerStatus struct {
 	Listening bool              `json:"listening"`
 	Port      int               `json:"port,omitempty"`

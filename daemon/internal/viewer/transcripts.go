@@ -10,7 +10,6 @@ import (
 )
 
 // InstalledTranscripts discovers and validates the installed RefSeq BED12 transcript model track.
-// Matches installedViewerTranscripts in gui/app/web/src/server/viewer-transcripts.ts.
 func InstalledTranscripts(ctx context.Context, fasta, referenceRoot string, checkOnlineOnly OnlineOnlyFunc) (*Transcripts, error) {
 	metadata, err := ReferenceMetadata(fasta)
 	if err != nil {

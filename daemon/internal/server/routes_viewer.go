@@ -49,7 +49,7 @@ var (
 	viewerJobIDRe   = regexp.MustCompile(`^[A-Za-z0-9-]{1,128}$`)
 )
 
-// ParseByteRange parses a single HTTP Range header matching viewer_files.py / viewer-files.ts.
+// ParseByteRange parses a single HTTP Range header for viewer data responses.
 // When bodyless is true (HEAD) or maxFallback/maxClosed are <= 0, size caps are lifted.
 func ParseByteRange(header string, size int64, bodyless bool, maxFallback, maxClosed int64) (start, end int64, partial, ok bool) {
 	if size < 0 {

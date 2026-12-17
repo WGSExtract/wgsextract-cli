@@ -143,7 +143,6 @@ func validateRsidDB(db *sqliteDB, expectedBuild string, budget *sqliteBudget) bo
 }
 
 // InstalledRsidIndex auto-discovers and validates the installed offline dbSNP common rsID SQLite DB.
-// Matches installedViewerRsidIndex in gui/app/web/src/server/viewer-rsids.ts.
 func InstalledRsidIndex(
 	ctx context.Context,
 	fasta, referenceRoot string,
@@ -227,7 +226,6 @@ func installedRsidIndexWithMetadata(
 
 // LookupRsid looks up a single rsID in the session's verified local SQLite index
 // and returns a 100 bp locus window in the reference's contig naming.
-// Matches lookupViewerRsid in gui/app/web/src/server/viewer-rsids.ts.
 func LookupRsid(index *RsidIndex, query string, referenceRoots []string) RsidLookupResult {
 	m := rsidLookupRe.FindStringSubmatch(strings.TrimSpace(query))
 	if m == nil {

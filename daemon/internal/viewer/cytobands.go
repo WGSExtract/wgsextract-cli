@@ -76,7 +76,6 @@ func CytobandChromosomeLengths(build string) map[string]int64 {
 }
 
 // InstalledCytobands reads and validates the installed offline cytoband ideogram TSV.
-// Matches installedViewerCytobands in gui/app/web/src/server/viewer-cytobands.ts.
 func InstalledCytobands(ctx context.Context, fasta, referenceRoot string, checkOnlineOnly OnlineOnlyFunc) (*Cytobands, error) {
 	metadata, err := ReferenceMetadata(fasta)
 	if err != nil {

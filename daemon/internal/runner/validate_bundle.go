@@ -69,8 +69,8 @@ var (
 )
 
 // ResolveBundleSourceRoot resolves a bundle directory, manifest.json file, or bundle archive
-// (.zip, .tar, .tar.gz, .tgz) into a directory containing manifest.json, matching resolveBundleSourceRoot
-// in gui/app/web/src/server/bundle-loader.ts. Call cleanup() when done (no-op for non-archives).
+// (.zip, .tar, .tar.gz, .tgz) into a directory containing manifest.json.
+// Call cleanup() when done (no-op for non-archives).
 func ResolveBundleSourceRoot(source string) (root string, cleanup func(), err error) {
 	noop := func() {}
 	value := strings.TrimSpace(source)
@@ -316,8 +316,8 @@ func findExtractedBundleRoot(extractDir string) (string, error) {
 	return "", errors.New("bundle archive does not contain manifest.json")
 }
 
-// ValidateBundle loads and validates a bundle directory, manifest.json, or archive,
-// matching bundle-validate-cli.ts (manifest schema + toolVersionFile + platform script sets).
+// ValidateBundle loads and validates a bundle directory, manifest.json, or archive
+// (manifest schema + toolVersionFile + platform script sets).
 func ValidateBundle(ctx context.Context, source string) (*BundleManifest, error) {
 	root, cleanup, err := ResolveBundleSourceRoot(source)
 	if err != nil {
@@ -341,7 +341,7 @@ func ValidateBundle(ctx context.Context, source string) (*BundleManifest, error)
 	return manifest, nil
 }
 
-// ValidateManifestSchema checks a loaded manifest against the schema rules in manifest-validator.ts.
+// ValidateManifestSchema checks a loaded manifest against the Classic bundle schema rules.
 func ValidateManifestSchema(manifest *BundleManifest) error {
 	if manifest == nil || manifest.Raw == nil {
 		return errors.New("bundle manifest is empty")
@@ -1216,8 +1216,7 @@ func validateSetupToolVersionFiles(ctx context.Context, manifest *BundleManifest
 }
 
 // ValidatePlatformScriptSets verifies that every per-platform subfolder under bundleRoot/scripts/
-// supplies all scripts referenced by manifest for those platforms, matching validatePlatformScriptSets
-// in gui/app/web/src/server/platform-scripts.ts.
+// supplies all scripts referenced by manifest for those platforms.
 func ValidatePlatformScriptSets(bundleRoot string, manifest *BundleManifest) error {
 	allStems := referencedScriptStems(manifest, nil)
 	if len(allStems) == 0 {

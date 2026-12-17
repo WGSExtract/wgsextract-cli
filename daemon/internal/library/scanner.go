@@ -919,6 +919,11 @@ func (s *Service) SnapshotWithStale(ctx context.Context, snapOpts SnapshotOption
 // ErrVisibilityPolicyUnavailable if the registry is unreadable or online-only, and
 // withholds unlisted files, files belonging to people with unreadable catalogs, and
 // files marked withholdRemote.
+//
+// Fast path: when a matching cached snapshot already knows fileID, validate only the
+// registry stamp, the target file's ancestor/catalog chain, and the target file's own
+// stamp without acquiring s.scanMu or revalidating unrelated library files. Any miss,
+// stamp change, or invalidation falls back to the full locked scan path.
 func (s *Service) ResolveFileLocation(ctx context.Context, fileID string, snapOpts SnapshotOptions) (*ResolvedFile, error) {
 	if fileID == "" {
 		return nil, nil
@@ -930,6 +935,10 @@ func (s *Service) ResolveFileLocation(ctx context.Context, fileID string, snapOp
 		return nil, err
 	}
 
+	if resolved, ok := s.tryResolveCachedFileLocation(ctx, fileID, snapOpts); ok {
+		return resolved, nil
+	}
+
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
 
@@ -938,7 +947,7 @@ func (s *Service) ResolveFileLocation(ctx context.Context, fileID string, snapOp
 		if err != nil {
 			return nil, err
 		}
-		resolved := resolveVisibleFileFromFull(full, locs, fileID, snapOpts.RedactRemote)
+		resolved, _ := resolveVisibleFileFromFullWithFolder(full, locs, fileID, snapOpts.RedactRemote)
 		if s.cache.currentGen() != startGen {
 			continue
 		}
@@ -946,9 +955,302 @@ func (s *Service) ResolveFileLocation(ctx context.Context, fileID string, snapOp
 	}
 }
 
-func resolveVisibleFileFromFull(full *Library, locs map[string]string, fileID string, redactRemote bool) *ResolvedFile {
-	if full == nil || fileID == "" {
+func (s *Service) tryResolveCachedFileLocation(
+	ctx context.Context,
+	fileID string,
+	snapOpts SnapshotOptions,
+) (*ResolvedFile, bool) {
+	opts, startGen := s.snapshotConfigWithGen()
+	isOnlineOnly := opts.IsOnlineOnlyPath
+	customOnlineHook := isOnlineOnly != nil
+	if isOnlineOnly == nil {
+		isOnlineOnly = dataless.IsOnlineOnlyPath
+	}
+
+	normRoots := normalizeConfiguredRoots(opts.AllowedRoots)
+	normRefRoots := normalizeConfiguredRoots(opts.ReferenceRoots)
+	normMG := normalizeConfiguredPath(opts.MyGenomesRoot)
+	scanRoots := effectiveScanRoots(normRoots, normMG)
+
+	s.cache.mu.Lock()
+	if s.cache.lastSnapshot == nil ||
+		s.cache.invalidationGen != startGen ||
+		s.cache.lastBuiltGen != startGen ||
+		!sameStringSlice(s.cache.lastScope.Roots, normRoots) ||
+		!sameStringSlice(s.cache.lastScope.ReferenceRoots, normRefRoots) ||
+		s.cache.lastScope.MyGenomesRoot != normMG ||
+		s.cache.lastScope.RegistryPath != opts.RegistryPath {
+		s.cache.mu.Unlock()
+		return nil, false
+	}
+
+	resolved, personFolder := resolveVisibleFileFromFullWithFolder(
+		s.cache.lastSnapshot,
+		s.cache.lastLocations,
+		fileID,
+		snapOpts.RedactRemote,
+	)
+	if resolved == nil || resolved.Status == FileStatus("being_made") {
+		s.cache.mu.Unlock()
+		return nil, false
+	}
+	cachedStamp, hasStamp := s.cache.lastStamps[fileID]
+	if !hasStamp {
+		s.cache.mu.Unlock()
+		return nil, false
+	}
+
+	regStatus := s.cache.lastScope.RegistryStatus
+	var regStamp *FileStamp
+	if s.cache.lastScope.RegistryStamp != nil {
+		st := *s.cache.lastScope.RegistryStamp
+		regStamp = &st
+	}
+
+	matchedRoot, rel := matchLongestScanRoot(resolved.Location, scanRoots)
+	if matchedRoot == "" || rel == "" {
+		s.cache.mu.Unlock()
+		return nil, false
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if len(parts) == 0 {
+		s.cache.mu.Unlock()
+		return nil, false
+	}
+
+	// Copy only the cached catalog metadata along the target file's ancestor chain
+	// (plus the owning person's catalog folder when outside the file's ancestors).
+	type dirCatalogCheck struct {
+		hasCatalog   bool
+		catalogStamp FileStamp
+		onlineOnly   bool
+	}
+	ancestorChecks := make([]dirCatalogCheck, len(parts))
+	curDir := matchedRoot
+	for i := 0; i < len(parts); i++ {
+		if i > 0 {
+			curDir = filepath.Join(curDir, parts[i-1])
+		}
+		if entry := s.cache.dirs[curDir]; entry != nil && entry.HasCatalog {
+			ancestorChecks[i] = dirCatalogCheck{
+				hasCatalog:   true,
+				catalogStamp: entry.CatalogStamp,
+				onlineOnly:   entry.Catalog.OnlineOnly,
+			}
+		}
+	}
+	var extraPersonCatalog *dirCatalogCheck
+	personFolderClean := ""
+	if personFolder != "" {
+		personFolderClean = filepath.Clean(personFolder)
+		if !isPathWithinRoot(resolved.Location, personFolderClean) {
+			if entry := s.cache.dirs[personFolderClean]; entry != nil && entry.HasCatalog {
+				chk := dirCatalogCheck{
+					hasCatalog:   true,
+					catalogStamp: entry.CatalogStamp,
+					onlineOnly:   entry.Catalog.OnlineOnly,
+				}
+				extraPersonCatalog = &chk
+			} else {
+				chk := dirCatalogCheck{}
+				extraPersonCatalog = &chk
+			}
+		}
+	}
+	s.cache.mu.Unlock()
+
+	// 1. Validate registry file stamp without parsing JSON or taking scanMu.
+	if !validateRegistryStampUnchanged(ctx, opts.RegistryPath, regStatus, regStamp, customOnlineHook, isOnlineOnly) {
+		return nil, false
+	}
+
+	// 2. Validate only the target file's ancestor chain, its ancestor catalogs, and the target file itself.
+	validateCatalog := func(dirFD *os.File, dirPath string, chk dirCatalogCheck) bool {
+		meta, err := confined.StatChildNoFollow(dirFD, GenomeConfigFileName)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return !chk.hasCatalog
+			}
+			return false
+		}
+		if !chk.hasCatalog || meta.IsSymlink || !meta.IsRegular || stampFromMeta(meta) != chk.catalogStamp {
+			return false
+		}
+		online := meta.IsOnlineOnly
+		if !online && (customOnlineHook || runtime.GOOS == "windows") {
+			if o, oerr := isOnlineOnly(ctx, filepath.Join(dirPath, GenomeConfigFileName)); oerr != nil || o {
+				online = true
+			}
+		}
+		return online == chk.onlineOnly
+	}
+
+	ok := false
+	_ = dataless.WithoutMaterialization(func() error {
+		if ctx.Err() != nil {
+			return nil
+		}
+		rootFD, err := confined.OpenDirNoFollow(matchedRoot)
+		if err != nil {
+			return nil
+		}
+		cur := rootFD
+		defer func() {
+			if cur != nil {
+				_ = cur.Close()
+			}
+		}()
+
+		walkDir := matchedRoot
+		if !validateCatalog(cur, walkDir, ancestorChecks[0]) {
+			return nil
+		}
+		for i, seg := range parts[:len(parts)-1] {
+			if seg == "" || seg == "." || seg == ".." || ctx.Err() != nil {
+				return nil
+			}
+			next, oerr := confined.OpenChildDirNoFollow(cur, seg)
+			_ = cur.Close()
+			cur = next
+			if oerr != nil {
+				return nil
+			}
+			walkDir = filepath.Join(walkDir, seg)
+			if !validateCatalog(cur, walkDir, ancestorChecks[i+1]) {
+				return nil
+			}
+		}
+
+		base := parts[len(parts)-1]
+		if base == "" || base == "." || base == ".." {
+			return nil
+		}
+		meta, serr := confined.StatChildNoFollow(cur, base)
+		if serr != nil || meta.IsSymlink || !meta.IsRegular {
+			return nil
+		}
+		online := meta.IsOnlineOnly
+		if !online && (customOnlineHook || runtime.GOOS == "windows") {
+			if o, oerr := isOnlineOnly(ctx, resolved.Location); oerr != nil || o {
+				online = true
+			}
+		}
+		if stampFromMeta(meta) != cachedStamp || online != (resolved.Status == StatusOnlineOnly) {
+			return nil
+		}
+
+		if extraPersonCatalog != nil {
+			pFD, perr := confined.OpenDirNoFollow(personFolderClean)
+			if perr != nil {
+				return nil
+			}
+			catOK := validateCatalog(pFD, personFolderClean, *extraPersonCatalog)
+			_ = pFD.Close()
+			if !catOK {
+				return nil
+			}
+		}
+
+		ok = true
 		return nil
+	})
+	if !ok {
+		return nil, false
+	}
+
+	if s.cache.currentGen() != startGen {
+		return nil, false
+	}
+
+	s.cache.mu.Lock()
+	if s.cache.invalidationGen != startGen {
+		s.cache.mu.Unlock()
+		return nil, false
+	}
+	s.cache.stats.FileResolveHits++
+	s.cache.mu.Unlock()
+	return resolved, true
+}
+
+func matchLongestScanRoot(filePath string, scanRoots []string) (string, string) {
+	var matchedRoot, rel string
+	for _, root := range scanRoots {
+		if !isPathWithinRoot(filePath, root) {
+			continue
+		}
+		r, rerr := filepath.Rel(root, filePath)
+		if rerr != nil || r == "." || r == "" || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+			continue
+		}
+		if len(root) > len(matchedRoot) {
+			matchedRoot = root
+			rel = r
+		}
+	}
+	return matchedRoot, rel
+}
+
+func validateRegistryStampUnchanged(
+	ctx context.Context,
+	registryPath string,
+	cachedStatus RegistryReadStatus,
+	cachedStamp *FileStamp,
+	customOnlineHook bool,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) bool {
+	trimmed := strings.TrimSpace(registryPath)
+	if trimmed == "" {
+		return cachedStatus == RegistryAbsent
+	}
+	if IsNetworkPath(trimmed) {
+		return false
+	}
+	abs, err := filepath.Abs(trimmed)
+	if err != nil {
+		return false
+	}
+	abs = filepath.Clean(abs)
+	parentDir := filepath.Dir(abs)
+	baseName := filepath.Base(abs)
+
+	matched := false
+	_ = dataless.WithoutMaterialization(func() error {
+		dirFD, derr := confined.OpenDirNoFollow(parentDir)
+		if derr != nil {
+			if errors.Is(derr, os.ErrNotExist) {
+				matched = cachedStatus == RegistryAbsent
+			}
+			return nil
+		}
+		defer dirFD.Close()
+
+		meta, serr := confined.StatChildNoFollow(dirFD, baseName)
+		if serr != nil {
+			if errors.Is(serr, os.ErrNotExist) {
+				matched = cachedStatus == RegistryAbsent
+			}
+			return nil
+		}
+		if meta.IsSymlink || !meta.IsRegular || meta.IsOnlineOnly {
+			return nil
+		}
+		if customOnlineHook || runtime.GOOS == "windows" {
+			if o, oerr := isOnlineOnly(ctx, abs); oerr != nil || o {
+				return nil
+			}
+		}
+		if cachedStatus != RegistryOK || cachedStamp == nil {
+			return nil
+		}
+		matched = stampFromMeta(meta) == *cachedStamp
+		return nil
+	})
+	return matched
+}
+
+func resolveVisibleFileFromFullWithFolder(full *Library, locs map[string]string, fileID string, redactRemote bool) (*ResolvedFile, string) {
+	if full == nil || fileID == "" {
+		return nil, ""
 	}
 	makeResolved := func(f LibraryFile) *ResolvedFile {
 		if redactRemote && f.withholdRemote {
@@ -971,7 +1273,7 @@ func resolveVisibleFileFromFull(full *Library, locs map[string]string, fileID st
 	}
 	for _, f := range full.Unassigned {
 		if f.ID == fileID {
-			return makeResolved(f)
+			return makeResolved(f), ""
 		}
 	}
 	for _, p := range full.People {
@@ -980,11 +1282,11 @@ func resolveVisibleFileFromFull(full *Library, locs map[string]string, fileID st
 		}
 		for _, f := range p.Files {
 			if f.ID == fileID {
-				return makeResolved(f)
+				return makeResolved(f), p.Location
 			}
 		}
 	}
-	return nil
+	return nil, ""
 }
 
 func (s *Service) loadFullSnapshotLocked(
@@ -4013,7 +4315,7 @@ func (s *Service) assembleLibrary(
 			excludedHidden := false
 
 			if ra, ok := regAssignments[fileID]; ok {
-				// Persisted registry assignment overrides folder-detected owner (matching library_snapshot.py).
+				// Persisted registry assignment overrides folder-detected owner.
 				targetPersonID = ra.personID
 				targetOwnerName = ra.name
 				targetOwner = ""
@@ -4061,7 +4363,7 @@ func (s *Service) assembleLibrary(
 				status = StatusOnlineOnly
 			}
 
-			// Pre-enrichment LibraryFile (matching Python scan_library + combine_library).
+			// Build pre-enrichment LibraryFile before version hashing.
 			lf := LibraryFile{
 				ID:             fileID,
 				Name:           f.Name,
@@ -4079,7 +4381,7 @@ func (s *Service) assembleLibrary(
 				}
 			}
 
-			// Apply SampleWorkspace facts (overrides + detected) BEFORE version hash (matching scan_library).
+			// Apply SampleWorkspace facts (overrides + detected) BEFORE version hash.
 			if !f.OnlineOnly && ws != nil {
 				fpVal := f.Fingerprint
 				ws.ApplyFacts(&lf, f.Path, func() string { return fpVal })
@@ -4451,15 +4753,14 @@ func (s *Service) assembleLibrary(
 		Truncated:  truncated,
 	}
 
-	// Compute authoritative Python-compatible mutation version BEFORE enrichment
-	// (exact match with combine_library() in src/wgsextract_cli/server/library_snapshot.py:401-410).
+	// Compute authoritative mutation version BEFORE enrichment so mutations see a stable hash.
 	regRev := ""
 	if reg != nil {
 		regRev = reg.Revision
 	}
 	lib.Version = computePythonLibraryVersion(registryPath, regRev, lib, pythonStampsByID)
 
-	// Enrich snapshot AFTER computing lib.Version (matching enrich_snapshot() in library_snapshot.py).
+	// Enrich snapshot AFTER computing lib.Version.
 	verdicts := readVariantVerdictsFile(ctx, variantVerdictsPathForRegistry(registryPath), isOnlineOnly)
 	variantHeaders := make(map[string]*VariantHeader)
 	enrichFile := func(lf *LibraryFile, listed bool) {
@@ -4635,9 +4936,8 @@ func preEnrichPersonMap(p LibraryPerson) map[string]any {
 	return m
 }
 
-// computePythonLibraryVersion computes the exact SHA-256 mutation version produced by
-// combine_library() in src/wgsextract_cli/server/library_snapshot.py:401-410:
-// hashlib.sha256(encoded_json([_id(registry_path), registry.revision, library, scanned.stamps])).hexdigest()
+// computePythonLibraryVersion computes the canonical SHA-256 mutation version hash:
+// sha256(encoded_json([id(registry_path), registry.revision, library, stamps])).hexdigest()
 func computePythonLibraryVersion(registryPath, registryRevision string, lib *Library, stamps map[string][5]int64) string {
 	people := make([]any, len(lib.People))
 	for i, p := range lib.People {
@@ -4929,7 +5229,7 @@ func vcfCopyDestination(path string) string {
 }
 
 // relateVCFCopies pairs a plain VCF with a ready, indexable BGZF copy ONLY after a
-// bounded byte-for-byte equivalence verification, matching library_vcf_copies.py:67-95.
+// bounded byte-for-byte equivalence verification.
 func (s *Service) relateVCFCopies(
 	ctx context.Context,
 	files []LibraryFile,

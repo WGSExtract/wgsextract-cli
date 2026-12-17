@@ -1389,6 +1389,100 @@ def test_library_suggest_without_reference_or_config_path_does_not_keyerror(
     assert result["reason"] == "panel_unavailable"
 
 
+def test_library_suggest_consumes_go_library_snapshot_without_python_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.server import library as server_library
+    from wgsextract_cli.server import library_suggest
+
+    assert not hasattr(server_library, "scan_library")
+
+    base = tmp_path.resolve()
+    root = base / "genomes"
+    alice_dir = root / "Alice"
+    alice_dir.mkdir(parents=True)
+    source_vcf = root / "incoming.vcf"
+    source_vcf.write_text(_minimal_vcf_text("S1"), encoding="utf-8")
+    cand_vcf = alice_dir / "alice.vcf"
+    cand_vcf.write_text(_minimal_vcf_text("Alice"), encoding="utf-8")
+    offline_vcf = alice_dir / "offline.vcf"
+    offline_vcf.write_text(_minimal_vcf_text("Offline"), encoding="utf-8")
+    ref_dir = base / "refs"
+    ref_dir.mkdir()
+
+    # Provide a dummy panel and fingerprint/compare hooks so we verify snapshot filtering directly.
+    monkeypatch.setattr(
+        library_suggest, "load_panels", lambda *_args, **_kw: [object()]
+    )
+    monkeypatch.setattr(
+        library_suggest, "fingerprint", lambda *_args, **_kw: {"calls": 1}
+    )
+    compared_count = 0
+
+    def _fake_compare(_a: object, _b: object) -> library_suggest.Evidence:
+        nonlocal compared_count
+        compared_count += 1
+        return library_suggest.Evidence(
+            shared_sites=500,
+            chromosomes=22,
+            relatedness=0.99,
+            ibs0=0,
+        )
+
+    monkeypatch.setattr(library_suggest, "compare", _fake_compare)
+
+    result = library_suggest.empty_suggestion()
+    req: library_suggest.ComparisonRequest = {
+        "root": library_suggest._id(root),
+        "path": "incoming.vcf",
+        "library_roots": [str(root)],
+        "browse_roots": [str(root)],
+        "registry_path": str(base / "library.json"),
+        "reference": str(ref_dir),
+        "panels": [{"sha256": "0" * 64, "name": "p.vcf", "build": "hg38"}],
+        "library_snapshot": {
+            "truncated": True,
+            "people": [
+                {
+                    "id": "person-alice",
+                    "files": [
+                        {
+                            "id": library_suggest._id(cand_vcf),
+                            "kind": "VCF",
+                            "location": str(cand_vcf),
+                            "size_bytes": cand_vcf.stat().st_size,
+                            "status": "ready",
+                        },
+                        {
+                            "id": library_suggest._id(offline_vcf),
+                            "kind": "VCF",
+                            "location": str(offline_vcf),
+                            "size_bytes": offline_vcf.stat().st_size,
+                            "status": "online_only",
+                        },
+                    ],
+                }
+            ],
+            "unassigned": [],
+        },
+    }
+    library_suggest._compare(req, result)
+    assert compared_count == 1
+    assert result["compared"] == 1
+    assert result["incomplete"] is True
+    assert len(result["matches"]) == 1
+    assert result["matches"][0]["person_id"] == "person-alice"
+
+
+def test_preflight_actions_dispatch_table_and_idempotency_complete() -> None:
+    assert set(plan_helper.PREFLIGHT_ACTIONS) == set(plan_helper._ACTION_HANDLERS)
+    assert plan_helper.PREFLIGHT_ACTIONS[plan_helper.ACTION_LIST_OPS] is True
+    assert (
+        plan_helper.PREFLIGHT_ACTIONS[plan_helper.ACTION_REMOVE_WORKING_COPY] is False
+    )
+    assert plan_helper.PREFLIGHT_ACTIONS[plan_helper.ACTION_LIBRARY_IMPORT] is False
+
+
 def test_run_serve_loop_reuses_worker_isolates_stdout_and_reloads_config(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

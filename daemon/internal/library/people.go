@@ -104,7 +104,7 @@ func IsCacheOrDigest(name string) bool {
 }
 
 // IsCategory reports whether a directory name describes contents, provenance,
-// or processing rather than a person, matching library_people.py:is_category().
+// or processing rather than a person.
 func IsCategory(name string) bool {
 	key := FolderKey(name)
 	if key == "" {
@@ -116,7 +116,7 @@ func IsCategory(name string) bool {
 	return categoryPatternRe.MatchString(key) || cacheOrDigestRe.MatchString(key)
 }
 
-// UnownedProcessingFolder matches library_people.py:unowned_processing_folder().
+// UnownedProcessingFolder reports whether a directory name is an unowned processing folder.
 func UnownedProcessingFolder(name string) bool {
 	if IsCacheOrDigest(name) {
 		return true
@@ -125,15 +125,14 @@ func UnownedProcessingFolder(name string) bool {
 	return ok
 }
 
-// IsPeopleContainer matches library_people.py:is_people_container().
+// IsPeopleContainer reports whether folderPath is a container holding per-person folders.
 func IsPeopleContainer(folderPath string) bool {
 	_, ok := peopleContainers[FolderKey(filepath.Base(folderPath))]
 	return ok
 }
 
 // PersonFolder returns the nearest ancestor from folder up to root that names
-// a person, or ("", false) when every candidate is a category folder,
-// matching library_people.py:person_folder().
+// a person, or ("", false) when every candidate is a category folder.
 func PersonFolder(folder, root string) (string, bool) {
 	cleanFolder := filepath.Clean(folder)
 	cleanRoot := filepath.Clean(root)
@@ -178,7 +177,7 @@ func PersonFolder(folder, root string) (string, bool) {
 }
 
 // DisplayName formats a person folder name for display (e.g. "ken-mcdonald" -> "Ken McDonald"),
-// preserving names that already contain mixed case, matching library_people.py:display_name().
+// preserving names that already contain mixed case.
 func DisplayName(folder string) string {
 	words := strings.Fields(separatorsRe.ReplaceAllString(folder, " "))
 	if len(words) == 0 {
@@ -318,8 +317,8 @@ func sexEvidenceSupported(s LibrarySex) bool {
 	return (s.Value == "Male" || s.Value == "Female") && (s.Declared || s.Confidence != "low")
 }
 
-// SummarizePersonSex computes person-level sex evidence across a person's files,
-// matching combine_sex() in quick_sex.py and summarize_person_sex() in library_sex.py.
+// SummarizePersonSex computes person-level sex evidence across a person's files
+// (using the combine_sex rules from src/wgsextract_cli/core/quick_sex.py).
 func SummarizePersonSex(person *LibraryPerson) {
 	if person == nil {
 		return

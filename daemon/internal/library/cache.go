@@ -28,6 +28,7 @@ type CacheStats struct {
 	SnapshotHits           int64
 	SnapshotMisses         int64
 	StaleSnapshotHits      int64
+	FileResolveHits        int64
 	CoalescedScans         int64
 	DirCacheHits           int64
 	DirCacheMisses         int64

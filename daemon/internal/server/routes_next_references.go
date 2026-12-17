@@ -238,7 +238,7 @@ func (s *Server) startReferenceJob(
 }
 
 // runReferenceJob submits an offline reference operation, waits for completion (up to 45s),
-// and returns result.details, matching referenceJob in next-references.ts.
+// and returns result.details.
 func (s *Server) runReferenceJob(
 	ctx context.Context,
 	ws workspaceSnapshot,
@@ -334,7 +334,7 @@ func extractReferenceLibrary(status map[string]any) (string, bool, *auth.HTTPErr
 	return libPath, libExists && genomesAvail, nil
 }
 
-// --- Reference folders helpers (matching reference-folders.ts) ---
+// --- Reference folders helpers ---
 
 type refFolderInfo struct {
 	path    string
@@ -784,7 +784,7 @@ func (s *Server) handleNextReferencesDownload(w http.ResponseWriter, r *http.Req
 		}
 	}
 
-	// Validate shape matching reviewReferenceDownload in reference-download.ts.
+	// Validate reference download review request shape.
 	for k := range body {
 		switch k {
 		case "kind", "id", "approval", "options":

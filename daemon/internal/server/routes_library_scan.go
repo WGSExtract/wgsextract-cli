@@ -132,7 +132,7 @@ func newScanHexID() string {
 	return hex.EncodeToString(b[:])
 }
 
-// libraryScanStore ports src/wgsextract_cli/server/library_scan_jobs.py:LibraryScans.
+// libraryScanStore manages active and completed deep library folder scans.
 type libraryScanStore struct {
 	mu       sync.Mutex
 	quick    *retainedQuickScan
@@ -322,7 +322,7 @@ func (st *libraryScanStore) Close() {
 	st.activeWg.Wait()
 }
 
-// comparisonSlot ports src/wgsextract_cli/server/library_suggest_http.py:ComparisonSlot.
+// comparisonSlot serializes one active library genotype-suggestion comparison with cancellation.
 type comparisonSlot struct {
 	mu        sync.Mutex
 	activeID  string
@@ -1462,25 +1462,32 @@ func (s *Server) handleNativeLibrarySuggest(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	callCtx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stopWatch := context.AfterFunc(ws.ctx, cancel)
+	defer stopWatch()
+
+	snap, snapErr := lib.Snapshot(callCtx, library.SnapshotOptions{IncludeUnlisted: true})
+	if snapErr != nil {
+		s.writeNativeLibraryError(w, r, snapErr, true)
+		return
+	}
+
 	reqPayload, err := json.Marshal(map[string]any{
-		"root":          rootStr,
-		"path":          pathStr,
-		"library_roots": lib.AllowedRoots(),
-		"browse_roots":  lib.BrowseRoots(),
-		"registry_path": lib.RegistryPath(),
-		"config_path":   s.explicitConfigFilePath(),
-		"workspace_dir": s.activeWorkspaceDir(),
-		"reference":     nil,
+		"root":             rootStr,
+		"path":             pathStr,
+		"library_roots":    lib.AllowedRoots(),
+		"browse_roots":     lib.BrowseRoots(),
+		"registry_path":    lib.RegistryPath(),
+		"config_path":      s.explicitConfigFilePath(),
+		"workspace_dir":    s.activeWorkspaceDir(),
+		"reference":        nil,
+		"library_snapshot": buildSuggestLibrarySnapshot(snap),
 	})
 	if err != nil {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Code: "internal", Message: "Could not encode comparison request."}, true)
 		return
 	}
-
-	callCtx, cancel := context.WithCancel(r.Context())
-	defer cancel()
-	stopWatch := context.AfterFunc(ws.ctx, cancel)
-	defer stopWatch()
 
 	pyExec, pyEnv, pyCwd := pyEval.ResolvePythonRuntime()
 	report, rherr := s.comparisonSlot.RunWithRuntime(callCtx, pyExec, pyEnv, pyCwd, reqPayload, idStr)
@@ -1490,6 +1497,50 @@ func (s *Server) handleNativeLibrarySuggest(w http.ResponseWriter, r *http.Reque
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, report)
+}
+
+func buildSuggestLibrarySnapshot(snap *library.Library) map[string]any {
+	filterVCFs := func(files []library.LibraryFile) []map[string]any {
+		out := make([]map[string]any, 0)
+		for _, f := range files {
+			if f.Kind != library.KindVCF || f.Location == "" {
+				continue
+			}
+			out = append(out, map[string]any{
+				"id":         f.ID,
+				"kind":       string(f.Kind),
+				"location":   f.Location,
+				"size_bytes": f.SizeBytes,
+				"status":     string(f.Status),
+			})
+		}
+		return out
+	}
+	people := make([]map[string]any, 0)
+	var unassigned []map[string]any
+	truncated := false
+	if snap != nil {
+		truncated = snap.Truncated
+		for _, p := range snap.People {
+			vcfs := filterVCFs(p.Files)
+			if len(vcfs) == 0 {
+				continue
+			}
+			people = append(people, map[string]any{
+				"id":    p.ID,
+				"files": vcfs,
+			})
+		}
+		unassigned = filterVCFs(snap.Unassigned)
+	}
+	if unassigned == nil {
+		unassigned = []map[string]any{}
+	}
+	return map[string]any{
+		"truncated":  truncated,
+		"people":     people,
+		"unassigned": unassigned,
+	}
 }
 
 func (s *Server) handleNativeLibrarySuggestCancel(w http.ResponseWriter, r *http.Request) {

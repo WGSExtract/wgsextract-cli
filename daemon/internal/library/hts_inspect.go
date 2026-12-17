@@ -24,8 +24,8 @@ import (
 )
 
 const (
-	alignmentHeaderLimit int64 = 2 << 20   // 2 MiB (matches _ALIGNMENT_HEADER_LIMIT in library_readiness.py)
-	vcfHeaderLimit       int64 = 256 << 10 // 256 KiB (matches _HEADER_LIMIT in library_readiness.py)
+	alignmentHeaderLimit int64 = 2 << 20   // 2 MiB bound for BAM/CRAM header reads
+	vcfHeaderLimit       int64 = 256 << 10 // 256 KiB bound for VCF header reads
 	rawHeaderLimit       int64 = 4096      // 4 KiB head sniff for microarray files
 	dfastaHeaderLimit    int64 = 8192      // 8 KiB head peek for .dfna files
 )

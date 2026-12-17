@@ -77,9 +77,8 @@ from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.step_identity import file_fingerprint
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.main import main
-from wgsextract_cli.server import library as server_library
 from wgsextract_cli.server import library_catalog
-from wgsextract_cli.server.library import file_stamp, scan_library
+from wgsextract_cli.server.library import _kind, file_stamp
 from wgsextract_cli.server.library_browse import browse, opened_genome
 from wgsextract_cli.server.library_lineage import (
     AlignmentEvidence,
@@ -397,9 +396,8 @@ def test_2223_mygenomes_add_refuses_online_only_files(
 # --- Server library tests -----------------------------------------------------
 
 
-@pytest.mark.parametrize("offline_attr", _OFFLINE_ATTRS)
-def test_2223_scan_library_lists_online_only_files_without_reading_bytes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, offline_attr: int
+def test_2223_library_kind_without_read_never_opens_online_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     person = tmp_path / "Alice"
     person.mkdir()
@@ -410,83 +408,12 @@ def test_2223_scan_library_lists_online_only_files_without_reading_bytes(
     txt = _write_23andme(person / "23andme.txt")
     zipped = person / "genome_alice.zip"
     zipped.write_bytes(b"zipdata")
-    ws = person / "wgsextract.sample.toml"
-    ws.write_text(
-        'schema = "wgsextract.sample/1"\n[override]\nsex = "Female"\n', encoding="utf-8"
-    )
 
-    # Simulate a partly synced OneDrive folder carrying offline + cloud reparse tag.
-    reparse = stat.FILE_ATTRIBUTE_REPARSE_POINT
-    online = {bam, vcf, txt, zipped, ws}
-    inodes = {
-        _cloud_stat_key(person.stat()): (reparse | offline_attr, _CLOUD_REPARSE_TAG),
-        **{
-            _cloud_stat_key(p.stat()): (reparse | offline_attr, _CLOUD_REPARSE_TAG)
-            for p in online
-        },
-    }
-    _patch_cloud_stats(monkeypatch, inodes)
-    attempts = _forbid_reads(monkeypatch, online)
-
-    scanned = scan_library(PathGuard([tmp_path]))
-    assert len(scanned.people) == 1
-    files = {f["name"]: f for f in scanned.people[0]["files"]}
-    # Safe extensions keep their kind; online-only .txt/.zip are listed as unknown.
-    assert set(files) == {
-        "alice.bam",
-        "alice.vcf.gz",
-        "23andme.txt",
-        "genome_alice.zip",
-    }
-    assert files["alice.bam"]["kind"] == "BAM"
-    assert files["alice.bam"]["status"] == "online_only"
-    assert "sex" not in files["alice.bam"]
-    assert files["alice.vcf.gz"]["kind"] == "VCF"
-    assert files["alice.vcf.gz"]["status"] == "online_only"
-    assert files["23andme.txt"]["kind"] == "unknown"
-    assert files["23andme.txt"]["status"] == "online_only"
-    assert files["genome_alice.zip"]["kind"] == "unknown"
-    assert files["genome_alice.zip"]["status"] == "online_only"
-    assert attempts == []
-
-
-def test_2223_scan_library_handles_windows_lstat_zero_reparse_tag(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """When DirEntry.stat reports a cloud reparse tag but lstat zeroes it, keep listing."""
-    person = tmp_path / "Dana"
-    person.mkdir()
-    cram = person / "dana.cram"
-    cram.write_bytes(b"cramdata")
-    reparse = stat.FILE_ATTRIBUTE_REPARSE_POINT
-    attrs = reparse | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
-
-    _patch_cloud_stats(
-        monkeypatch,
-        {_cloud_stat_key(cram.stat()): (attrs, _CLOUD_REPARSE_TAG)},
-        windows_entry_ids=True,
-    )
-    # Force the Windows lstat path while mocking lstat leaving st_reparse_tag == 0.
-    real_lstat = os.lstat
-
-    def zero_tag_lstat(self: Path) -> Any:
-        info = real_lstat(self)
-        if self == cram:
-            return _fake_stat(info, attrs=attrs, tag=0)
-        return info
-
-    monkeypatch.setattr(
-        server_library,
-        "sys",
-        SimpleNamespace(platform="win32", float_info=sys.float_info),
-    )
-    monkeypatch.setattr(Path, "lstat", zero_tag_lstat)
-    attempts = _forbid_reads(monkeypatch, {cram})
-
-    scanned = scan_library(PathGuard([tmp_path]))
-    assert len(scanned.people) == 1
-    assert scanned.people[0]["files"][0]["name"] == "dana.cram"
-    assert scanned.people[0]["files"][0]["status"] == "online_only"
+    attempts = _forbid_reads(monkeypatch, {bam, vcf, txt, zipped})
+    assert _kind(bam, allow_read=False) == "BAM"
+    assert _kind(vcf, allow_read=False) == "VCF"
+    assert _kind(txt, allow_read=False) == "unknown"
+    assert _kind(zipped, allow_read=False) == "unknown"
     assert attempts == []
 
 

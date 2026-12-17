@@ -142,7 +142,7 @@ func replaceWholeWordFold(text, word, replacement string) string {
 }
 
 // RedactProblemReportText removes home-directory paths ("~") and whole-word usernames ("<user>")
-// according to privacy_redaction.problem_report, matching gui/app/web/src/server/setup-problem-report.ts.
+// according to privacy_redaction.problem_report.
 func (p *ResolvedPolicy) RedactProblemReportText(text string, env SetupProblemReportEnvironment) string {
 	pr := p.PrivacyRedaction.ProblemReport
 	result := text

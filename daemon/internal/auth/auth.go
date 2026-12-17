@@ -33,7 +33,7 @@ var (
 )
 
 var (
-	// Matches Node's remote-access-config.ts format:
+	// Stored scrypt password hash format:
 	// scrypt$ln=15,r=8,p=1$<base64url-salt>$<base64url-digest>
 	scryptHashPattern = regexp.MustCompile(`^scrypt\$ln=(\d{2}),r=(\d{1,2}),p=(\d)\$([A-Za-z0-9_-]{22,44})\$([A-Za-z0-9_-]{43,86})$`)
 
@@ -94,8 +94,7 @@ func (c PasswordCrypto) VerifyPassword(password, storedHash string) bool {
 	return VerifyRemotePassword(password, storedHash)
 }
 
-// utf16CodeUnitLen counts UTF-16 code units, matching JavaScript String.prototype.length
-// in gui/app/web/src/server/remote-access-config.ts.
+// utf16CodeUnitLen counts UTF-16 code units (matching JavaScript String.prototype.length).
 func utf16CodeUnitLen(s string) int {
 	n := 0
 	for _, r := range s {
@@ -108,7 +107,7 @@ func utf16CodeUnitLen(s string) int {
 	return n
 }
 
-// ValidateRemotePassword enforces the same bounds as Node's remote-access-config.ts.
+// ValidateRemotePassword enforces password length and control-character bounds.
 func ValidateRemotePassword(password string) error {
 	if strings.ContainsRune(password, 0) {
 		return &HTTPError{
@@ -226,8 +225,7 @@ func VerifyRemotePassword(password, storedHash string) bool {
 	return subtle.ConstantTimeCompare(derived, parsed.digest) == 1
 }
 
-// PasswordFingerprint returns the lowercase SHA-256 hex digest of passwordHash,
-// matching passwordFingerprint() in remote-access-config.ts.
+// PasswordFingerprint returns the lowercase SHA-256 hex digest of passwordHash.
 func PasswordFingerprint(passwordHash string) string {
 	sum := sha256.Sum256([]byte(passwordHash))
 	return hex.EncodeToString(sum[:])

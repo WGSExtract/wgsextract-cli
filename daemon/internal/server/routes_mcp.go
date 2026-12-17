@@ -18,7 +18,7 @@ var mcpSingletonHeaders = []string{
 	mcp.HeaderProtocolVersion,
 }
 
-// handleMCP enforces the exact mcp_http.py _Guard security boundary (loopback-only,
+// handleMCP enforces the strict MCP HTTP security boundary (loopback-only,
 // duplicate singleton header refusal, DNS-rebinding Host allowlist, strict Origin check,
 // and constant-time Authorization: Bearer token check with WWW-Authenticate) before
 // delegating to the native Go MCP Streamable HTTP JSON-RPC handler.

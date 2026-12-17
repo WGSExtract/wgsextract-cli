@@ -30,7 +30,7 @@ const (
 )
 
 // BundleTestStringMap decodes a JSON object whose scalar values (strings, numbers, booleans)
-// coerce to strings, matching bundle-test-runtime.ts's String(value) expansion.
+// coerce to strings.
 type BundleTestStringMap map[string]string
 
 // UnmarshalJSON decodes scalar JSON values into strings.
@@ -457,7 +457,7 @@ func WriteBundleTestReport(report BundleTestReport, reportPath string) (string, 
 	return absPath, nil
 }
 
-// ParseBundleTestArgs parses `wgsextractd test-bundle` CLI arguments matching bundle-test-cli.ts.
+// ParseBundleTestArgs parses `wgsextractd test-bundle` CLI arguments.
 func ParseBundleTestArgs(argv []string) (BundleTestCLIArgs, error) {
 	parsed := BundleTestCLIArgs{
 		Inputs: BundleTestInputs{

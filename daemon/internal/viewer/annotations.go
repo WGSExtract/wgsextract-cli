@@ -94,7 +94,6 @@ func openGuardedTabixIndex(ctx context.Context, file, referenceRoot string, chec
 
 // InstalledAnnotations auto-discovers installed, indexed, build-matched annotation tracks
 // in the reference library without opening online-only files.
-// Matches installedViewerAnnotations in gui/app/web/src/server/viewer-annotations.ts.
 func InstalledAnnotations(ctx context.Context, fasta, referenceRoot string, checkOnlineOnly OnlineOnlyFunc) ([]Track, error) {
 	metadata, err := ReferenceMetadata(fasta)
 	if err != nil || metadata == nil {

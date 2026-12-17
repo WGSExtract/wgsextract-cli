@@ -85,7 +85,7 @@ const (
 )
 
 // VariantHeader captures sample IDs and any explicit bcftools merge/concat input
-// filenames from a VCF header, matching library_variant_sources.py:VariantHeader.
+// filenames from a VCF header.
 type VariantHeader struct {
 	Samples      []string
 	Operation    string
@@ -599,7 +599,7 @@ func allASCIIDigits(b []byte) bool {
 	return true
 }
 
-// parseVariantHeader ports library_variant_sources.py:variant_header().
+// parseVariantHeader extracts sample names and bcftools source filenames from a VCF header.
 func parseVariantHeader(headerText string) *VariantHeader {
 	var columns []string
 	for _, line := range splitLinesCompat(headerText) {
@@ -730,7 +730,7 @@ func windowsOrPOSIXBase(raw string) string {
 	return trimmed[idx+1:]
 }
 
-// relateVariantSources ports library_variant_sources.py:relate_variant_sources().
+// relateVariantSources links multi-sample/merged VCFs to candidate source files.
 func relateVariantSources(people []LibraryPerson, headers map[string]*VariantHeader) {
 	if len(headers) == 0 {
 		return

@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	// DefaultSSEKeepalive matches SSE_KEEPALIVE_SECONDS in src/wgsextract_cli/server/http_api.py.
+	// DefaultSSEKeepalive is the interval between SSE keepalive comments.
 	DefaultSSEKeepalive = 15 * time.Second
 	// DefaultSSEWriteTimeout bounds individual SSE chunk writes so stalled clients cannot hang handlers.
 	DefaultSSEWriteTimeout = 5 * time.Second
@@ -491,7 +491,7 @@ func normalizeSSEOptions(opts SSEOptions) SSEOptions {
 	return opts
 }
 
-// WriteJobSSE streams a JobSubscription as HTTP text/event-stream matching http_api.py:_stream_events.
+// WriteJobSSE streams a JobSubscription as HTTP text/event-stream.
 // Never holds any workspace lock; exits immediately on terminal status, ctx cancel (client disconnect
 // or remote session revocation), slow-client overflow, or write error.
 func WriteJobSSE(ctx context.Context, w http.ResponseWriter, sub *JobSubscription, opts SSEOptions) error {

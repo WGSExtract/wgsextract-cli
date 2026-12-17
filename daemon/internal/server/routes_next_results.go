@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	wgseFP1BlockBytes = 1 << 20 // 1 MiB matching batch-result-current.ts
+	wgseFP1BlockBytes = 1 << 20 // 1 MiB block size for wgse-fp1 sampling
 )
 
 var (

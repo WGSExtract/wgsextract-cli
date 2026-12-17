@@ -202,7 +202,7 @@ func verifyBrowserFolderCanonical(folder string) *auth.HTTPError {
 }
 
 // saveArtifactStream copies src to a partial temp file in destination's directory and
-// atomically publishes it, matching gui/app/web/src/server/artifact-save.ts.
+// atomically publishes it.
 func saveArtifactStream(ctx context.Context, destination string, src io.Reader, browser bool) *auth.HTTPError {
 	folder := filepath.Dir(destination)
 	if browser {

@@ -83,7 +83,7 @@ func FormatRemoteAccessURLs(targets []AddressTarget, port int) []RemoteAccessURL
 }
 
 // BuildRemoteAddresses computes the remote listener's Host allow-list and prioritized
-// display URLs, matching buildRemoteAddresses() in remote-addresses.ts.
+// display URLs.
 func BuildRemoteAddresses(input AddressDiscoveryInput) DiscoveredRemoteAddresses {
 	allowSet := make(map[string]struct{})
 	var allowOrder []string

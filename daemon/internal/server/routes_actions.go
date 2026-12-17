@@ -23,7 +23,7 @@ import (
 
 const (
 	resultCardSuffix   = ".card.html"
-	maxResultCardBytes = 8 << 20 // 8 MiB (matches gui/app/web/src/server/result-card.ts)
+	maxResultCardBytes = 8 << 20 // 8 MiB bound for Classic result cards
 )
 
 type activeActionRun struct {
@@ -660,7 +660,7 @@ func (s *Server) handleFileState(w http.ResponseWriter, r *http.Request, info re
 	writeJSON(w, http.StatusOK, map[string]any{"values": vals})
 }
 
-// handleResultCard enforces Classic's result-card rules (gui/app/web/src/server/result-card.ts):
+// handleResultCard enforces Classic's result-card rules:
 // requires .card.html suffix + remembered output authorization, checks online-only metadata,
 // opens non-blocking and verifies regular file + size limit BEFORE reading, and caps the read.
 func (s *Server) handleResultCard(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {

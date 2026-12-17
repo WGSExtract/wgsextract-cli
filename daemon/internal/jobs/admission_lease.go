@@ -24,8 +24,7 @@ const (
 	processStartAccessDenied
 )
 
-// AdmissionLease represents a cross-server job-activity lease compatible with
-// src/wgsextract_cli/server/job_admission.py.
+// AdmissionLease represents a cross-server job-activity lease.
 type AdmissionLease struct {
 	name       string
 	markerPath string
@@ -97,8 +96,7 @@ func AcquireJobAdmission(exclusive bool) (*AdmissionLease, error) {
 	return AcquireJobAdmissionInDir(DefaultServerActivityDir(), exclusive)
 }
 
-// AcquireJobAdmissionInDir reserves a cross-server job-activity lease in dir, matching
-// job_admission() in src/wgsextract_cli/server/job_admission.py.
+// AcquireJobAdmissionInDir reserves a cross-server job-activity lease in dir.
 func AcquireJobAdmissionInDir(dir string, exclusive bool) (*AdmissionLease, error) {
 	if strings.TrimSpace(dir) == "" {
 		return nil, &RequestError{
@@ -152,7 +150,7 @@ func AcquireJobAdmissionInDir(dir string, exclusive bool) (*AdmissionLease, erro
 		markerPath: markerPath,
 	}
 
-	// Publish before checking, matching job_admission.py.
+	// Publish our lease file before scanning peers to avoid check-then-act races.
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		lease.Release()
