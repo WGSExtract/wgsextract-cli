@@ -26,8 +26,10 @@ def test_1213_cancelled_bootstrap_does_not_retry(tmp_path, monkeypatch):
 
     def download():
         result.append(
-            api.ref.bootstrap(
-                api.RefBootstrapParams(ref=reflib), cancel=cancel, check=False
+            api.data.get(
+                api.DataGetParams(dataset="bootstrap", ref=reflib),
+                cancel=cancel,
+                check=False,
             )
         )
 
@@ -61,13 +63,13 @@ def test_bootstrap_saves_reference_library_only_when_opted_in(
         "wgsextract_cli.core.reference_processing.download_bootstrap", _bootstrap
     )
 
-    api.ref.bootstrap(api.RefBootstrapParams(ref=reflib))
+    api.data.get(api.DataGetParams(dataset="bootstrap", ref=reflib))
 
     assert not config_path.exists()
     config.reload_settings()
     assert "reference_library" not in config.settings
 
-    api.ref.bootstrap(api.RefBootstrapParams(ref=reflib, save_config=True))
+    api.data.get(api.DataGetParams(dataset="bootstrap", ref=reflib, save_config=True))
 
     config.reload_settings()
     assert config.settings["reference_library"] == str(reflib)
@@ -87,7 +89,7 @@ def test_bootstrap_keeps_existing_reference_library(
         "wgsextract_cli.core.reference_processing.download_bootstrap", _bootstrap
     )
 
-    api.ref.bootstrap(api.RefBootstrapParams(ref=requested_reflib))
+    api.data.get(api.DataGetParams(dataset="bootstrap", ref=requested_reflib))
 
     config.reload_settings()
     assert config.settings["reference_library"] == str(existing_reflib)
@@ -108,7 +110,9 @@ def test_2194_bootstrap_under_server_job_never_saves_config(
     )
 
     with execution_context.bound(server_job=True):
-        api.ref.bootstrap(api.RefBootstrapParams(ref=reflib, save_config=True))
+        api.data.get(
+            api.DataGetParams(dataset="bootstrap", ref=reflib, save_config=True)
+        )
 
     assert not config_path.exists()
 
@@ -224,7 +228,7 @@ def test_2194_bootstrap_server_and_runtime_refuse_symlinked_ploidy_and_layout(
     (library / "ploidy_hg38.txt").symlink_to(external_ploidy)
 
     with pytest.raises(RequestError) as refused:
-        PathGuard([library]).check(api.RefBootstrapParams(ref=library))
+        PathGuard([library]).check(api.DataGetParams(dataset="bootstrap", ref=library))
     assert refused.value.code == "path_not_allowed"
 
     config_path = config.get_config_path()
@@ -239,7 +243,9 @@ def test_2194_bootstrap_server_and_runtime_refuse_symlinked_ploidy_and_layout(
         assert (status, error["error"]["code"]) == (403, "path_not_allowed")
 
         status, error = client.request(
-            "POST", "/ops/ref/bootstrap", {"ref": str(library)}
+            "POST",
+            "/ops/data/get",
+            {"dataset": "bootstrap", "ref": str(library)},
         )
         assert (status, error["error"]["code"]) == (403, "path_not_allowed")
 
@@ -254,7 +260,7 @@ def test_2194_bootstrap_server_and_runtime_refuse_symlinked_ploidy_and_layout(
     (library / "ploidy_hg38.txt").unlink()
     (library / "reference").symlink_to(outside, target_is_directory=True)
     with pytest.raises(RequestError) as refused:
-        PathGuard([library]).check(api.RefBootstrapParams(ref=library))
+        PathGuard([library]).check(api.DataGetParams(dataset="bootstrap", ref=library))
     assert refused.value.code == "path_not_allowed"
     with read_scope.limited_to_folders([library]):
         with pytest.raises(WGSExtractError, match="outside the allowed folders"):
@@ -268,7 +274,7 @@ def test_2194_bootstrap_server_and_runtime_refuse_symlinked_ploidy_and_layout(
     secret.write_text("keep\n", encoding="utf-8")
     (library / "nested.txt").symlink_to(secret)
     with pytest.raises(RequestError) as refused:
-        PathGuard([library]).check(api.RefBootstrapParams(ref=library))
+        PathGuard([library]).check(api.DataGetParams(dataset="bootstrap", ref=library))
     assert refused.value.code == "path_not_allowed"
     with read_scope.limited_to_folders([library]):
         with pytest.raises(WGSExtractError, match="outside the allowed folders"):

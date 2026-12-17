@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wgsextract:schema:recheck:1",
   "title": "wgsextract.recheck/1",
-  "description": "Recorded resource releases compared with the newest ones (ref recheck's details). See docs/recheck-and-delta.md.",
+  "description": "Recorded resource releases compared with the newest ones (data recheck's details). See docs/recheck-and-delta.md.",
   "type": "object",
   "properties": {
     "schema": {

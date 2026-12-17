@@ -13,7 +13,7 @@ category, inheritance, note: facts from the cited paper's table, notes paraphras
 (GRCh37) transcript on the primary chromosomes of the pinned annotation
 releases below, verified against NCBI's md5checksums.txt. Each span is
 cross-checked against UCSC refGene (all RefSeq transcripts of the symbol
-merged, as ``wgsextract ref gene-map`` reads them); build_info.json records
+merged, as ``wgsextract data get gene-map`` reads them); build_info.json records
 every difference. A gene missing from either release, found on two
 chromosomes, or more than MAX_REFGENE_DIFFERENCE from refGene at either end
 stops the build.

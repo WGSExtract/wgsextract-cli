@@ -337,40 +337,6 @@ class RefStatusParams(Params):
         action="store_true",
         help="Read local metadata; skip FASTAs.",
     )
-    verify_resource: str | None = param(
-        None,
-        help="Verify one resource offline.",
-        metavar="RESOURCE",
-        choices=(
-            "gene-map",
-            "dbsnp",
-            "microarray-targets",
-            "aadr",
-            "ybrowse",
-            "ancestry",
-            "bootstrap",
-            "clinvar",
-            "revel",
-            "gnomad",
-            "cadd",
-            "gerp",
-            "phylop",
-            "spliceai",
-            "alphamissense",
-            "pharmgkb",
-        ),
-    )
-    resource_build: str = param(
-        "hg38",
-        help="Build to verify (default: hg38).",
-        metavar="BUILD",
-        choices=("hg19", "hg38"),
-    )
-    resource_release: str | None = param(
-        None,
-        help="gnomAD release to verify.",
-        choices=("2.1.1", "4.1"),
-    )
 
     def implied_paths(self) -> Iterator[tuple[str, Path]]:
         if self.ref is None:

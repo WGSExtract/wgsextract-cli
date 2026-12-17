@@ -81,7 +81,7 @@ of the BED file as supplied.
 | `consequence`, `impact` | text | Sequence Ontology terms (`&`-separated) and HIGH/MODERATE/LOW/MODIFIER, from the chosen transcript. |
 | `hgvs_c`, `hgvs_p` | text | HGVS coding and protein change on the chosen transcript. |
 | `clinvar_significance`, `clinvar_condition` | text | ClinVar `CLNSIG` and `CLNDN` (from `annotate clinvar`; else VEP's `CLIN_SIG`). |
-| `gnomad_af` | real | gnomAD allele frequency of this ALT (from `annotate gnomad`; else VEP's `gnomADg_AF`, then `gnomADe_AF`, then `gnomAD_AF`). Empty when gnomAD lacks the ALT, or when the VCF has no gnomAD annotation: a vep-rs cache from `vep download` has none, so run `annotate gnomad` (see [Population frequencies](#population-frequencies)). |
+| `gnomad_af` | real | gnomAD allele frequency of this ALT (from `annotate gnomad`; else VEP's `gnomADg_AF`, then `gnomADe_AF`, then `gnomAD_AF`). Empty when gnomAD lacks the ALT, or when the VCF has no gnomAD annotation: a vep-rs cache from `data get vep` has none, so run `annotate gnomad` (see [Population frequencies](#population-frequencies)). |
 | `genotype`, `zygosity` | text | The sample's GT (`0/1`, `1\|1`, ...), and its copies of this ALT: `het`, `hom_alt`, `hemizygous`, `not_carried` or `no_call`. |
 | `depth`, `gq`, `qual`, `filter` | integer, integer, real, text | Read depth (FORMAT/DP, else the sum of AD, else INFO/DP), genotype quality, QUAL and FILTER. |
 | `confidence` | text | The depth-aware `high`/`moderate`/`low` label in `INFO/WGSE_CONF`, when the VCF has one ([variant-confidence.md](variant-confidence.md)). |
@@ -96,7 +96,7 @@ of the BED file as supplied.
 | `transcript_id` | text | The transcript associated with `consequence`: VEP `Feature` or SnpEff `Feature_ID`. Empty for non-transcript effects. |
 | `gnomad_popmax_af` | real | Maximum allele frequency across gnomAD genetic ancestry groups for this ALT (`GNOMAD_POPMAX_AF` from `annotate gnomad`, a native gnomAD `AF_grpmax_joint`/`AF_grpmax`/`AF_popmax` field, or a gnomAD-specific group-maximum field in VEP `CSQ`). VEP `MAX_AF` combines databases and is not a fallback. |
 | `gnomad_nhomalt` | integer | Count of homozygotes for this ALT in gnomAD (`GNOMAD_NHOMALT` from `annotate gnomad`, native `nhomalt_joint`/`nhomalt`, or a gnomAD homozygote count in VEP `CSQ`). A known count of zero is distinct from a missing count. |
-| `kg_af`, `max_af` | real | VEP's 1000 Genomes phase 3 frequency of this ALT over all populations (`AF`), and its `MAX_AF`: the highest frequency in any population VEP's cache has, gnomAD and 1000 Genomes with Ensembl VEP's cache but 1000 Genomes only with a vep-rs cache from `vep download`. Where VEP lists several co-located known variants, the highest value. |
+| `kg_af`, `max_af` | real | VEP's 1000 Genomes phase 3 frequency of this ALT over all populations (`AF`), and its `MAX_AF`: the highest frequency in any population VEP's cache has, gnomAD and 1000 Genomes with Ensembl VEP's cache but 1000 Genomes only with a vep-rs cache from `data get vep`. Where VEP lists several co-located known variants, the highest value. |
 | `ad_ref`, `ad_alt` | integer, integer | The sample's `FORMAT/AD` read counts for REF and this ALT. Empty when AD is missing or incomplete; an explicit count of zero stays `0`. A record split from a multi-allelic one keeps REF and its own ALT. |
 | `revel`, `alphamissense_score`, `alphamissense_class` | real, real, text | REVEL and AlphaMissense missense pathogenicity (0–1) and AlphaMissense's class (`likely_benign`, `ambiguous`, `likely_pathogenic`); see [In-silico scores](#in-silico-scores). |
 | `cadd_raw`, `cadd_phred` | real, real | CADD's raw and PHRED-scaled deleteriousness scores. |
@@ -144,7 +144,7 @@ fields or to another callset.
 
 Schema 3 tables still work offline, including index repair, but lack FAF95.
 Older five-column tables only supply `gnomad_af`. If you want FAF95, run
-`wgsextract ref gnomad --release 4.1 --download` (streams about 900 GB), then
+`wgsextract data get gnomad --release 4.1` (streams about 900 GB), then
 rerun `annotate gnomad` and `vcf export`. A small or missing FAF95 is not proof of
 rarity. This column does not change `annotate gnomad --max-af` or ACMG defaults.
 
@@ -215,7 +215,7 @@ exports and panel filters are unchanged.
 ## Population frequencies
 
 `gnomad_af` holds gnomAD frequencies only. VEP with a vep-rs cache built by
-`vep download` fills just the 1000 Genomes frequencies: Ensembl publishes no
+`data get vep` fills just the 1000 Genomes frequencies: Ensembl publishes no
 gnomAD frequencies to build the cache from, so VEP's `gnomADe_*` and
 `gnomADg_*` fields stay empty. Those 1000 Genomes values go to `kg_af` and
 `max_af`, never to `gnomad_af`. When no row has a gnomAD frequency and the VCF

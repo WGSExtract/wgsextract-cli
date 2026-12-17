@@ -101,6 +101,7 @@ _ALLOWED_EXACT = frozenset(
         "docs/release-notes/unreleased/2181-qc-coverage-vcf-convert.md",
         "docs/release-notes/unreleased/2181-library-group.md",
         "docs/release-notes/unreleased/2181-ref-genome-verbs.md",
+        "docs/release-notes/unreleased/2181-data-group.md",
         "docs/release-notes/unreleased/2626-t2t-maskedy-catalog.md",
         "docs/release-notes/unreleased/2720-offline-download-sizes.md",
         "docs/release-notes/unreleased/2721-download-network-speed.md",
@@ -3248,7 +3249,7 @@ def test_v14_migrates_microarray_group_and_preserves_retained_subcommands(
     """Phase 5 v14 migration rewrites bare `microarray` -> `microarray make`
     and `info chip` -> `microarray identify`, while leaving `microarray compare`,
     `microarray merge`, and `microarray liftover` untouched."""
-    assert MIGRATION_VERSION == 14
+    assert MIGRATION_VERSION >= 14
     cases = [
         ("microarray", "microarray make", "microarray", "microarray/make"),
         ("info chip", "microarray identify", "info/chip", "microarray/identify"),

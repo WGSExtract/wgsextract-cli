@@ -137,7 +137,7 @@ def test_gene_map_refuses_t2t_instead_of_using_hg19(tmp_path):
 
 
 def test_gene_coords_says_why_a_gene_cant_be_found(tmp_path):
-    with pytest.raises(WGSExtractError, match="ref gene-map"):
+    with pytest.raises(WGSExtractError, match="data get gene-map"):
         gene_coords(str(tmp_path), "BRCA1", "hg38")
     (tmp_path / "downloads").mkdir()
     (tmp_path / "downloads" / "genes_hg38.tsv").write_text(
@@ -150,7 +150,7 @@ def test_gene_coords_says_why_a_gene_cant_be_found(tmp_path):
 
 
 def test_gene_map_library_of_a_catalog_fasta_is_above_genomes(tmp_path):
-    # Catalog FASTAs live in <library>/genomes/; ref gene-map installs into <library>.
+    # Catalog FASTAs live in <library>/genomes/; data get gene-map installs into <library>.
     fasta = tmp_path / "genomes" / "hs38.fa.gz"
     assert resolve_gene_map_reflib(str(fasta), None) == str(tmp_path)
 
@@ -204,8 +204,8 @@ def _write_fasta_with_fai(path: Path, contigs):
 
 
 def test_annotation_data_resolves_in_a_library_without_a_genome(tmp_path):
-    # Annotating a VCF needs no FASTA: a library with only `ref spliceai` (or
-    # `ref clinvar`) data must still offer it for the VCF's build.
+    # Annotating a VCF needs no FASTA: a library with only `data get spliceai` (or
+    # `data get clinvar`) data must still offer it for the VCF's build.
     vcf = tmp_path / "sample.vcf"
     vcf.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n"

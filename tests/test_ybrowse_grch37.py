@@ -250,7 +250,7 @@ def library_with_grch37(
     chain = tmp_path / "test.chain"
     chain.write_text(CHAIN, encoding="utf-8")
     fast_run_wgsextract(
-        "ref", "ybrowse", "--install", "--grch37",
+        "data", "get", "ybrowse", "--grch37",
         "--snapshot", str(mini_snapshot(tmp_path / "mini.vcf", ROWS)),
         "--chain", str(chain), "--ref", str(fasta if name_fasta else library),
     )  # fmt: skip
@@ -311,7 +311,7 @@ def test_issue_1186_grch37_install_lifts_checks_and_counts_every_allele(tmp_path
     wrong.write_text(CHAIN.replace(f"Y {Y37}", f"Y {Y37 + 1}"), encoding="utf-8")
     with pytest.raises(WGSExtractError, match="not a chain between these builds"):
         fast_run_wgsextract(
-            "ref", "ybrowse", "--install", "--grch37", "--chain", str(wrong),
+            "data", "get", "ybrowse", "--grch37", "--chain", str(wrong),
             "--ref", str(library),
         )  # fmt: skip
     assert ybrowse_grch37.installed_grch37(library)[0] == directory
@@ -324,7 +324,7 @@ def test_issue_1186_grch37_install_lifts_checks_and_counts_every_allele(tmp_path
     with pytest.raises(WGSExtractError, match="Invalid GRCh37 yBrowse resource"):
         ybrowse_grch37.installed_grch37(library)
     fast_run_wgsextract(
-        "ref", "ybrowse", "--install", "--grch37",
+        "data", "get", "ybrowse", "--grch37",
         "--chain", str(tmp_path / "test.chain"), "--ref", str(library),
     )  # fmt: skip
     assert ybrowse_grch37.installed_grch37(library) == (directory, manifest)
@@ -399,11 +399,9 @@ def test_issue_1186_missing_chain_needs_download_and_installs_nothing(tmp_path):
     library = tmp_path / "library"
     ybrowse.install_snapshot(library, mini_snapshot(tmp_path / "mini.vcf", ROWS))
     with pytest.raises(
-        WGSExtractError, match="GRCh38_to_GRCh37.chain.gz.*ref bootstrap"
+        WGSExtractError, match="GRCh38_to_GRCh37.chain.gz.*data get bootstrap"
     ):
-        fast_run_wgsextract(
-            "ref", "ybrowse", "--install", "--grch37", "--ref", str(library)
-        )
+        fast_run_wgsextract("data", "get", "ybrowse", "--grch37", "--ref", str(library))
     assert (
         ybrowse_grch37.library_chain(library) == library / "GRCh38_to_GRCh37.chain.gz"
     )

@@ -1,8 +1,8 @@
 """Shared descriptions of the engines ``annotate vep`` can annotate with.
 
 Each engine names its executable, where its cache lives under the VEP cache
-folder, and the VEP options it can't honour. ``annotate vep``, ``vep download``,
-``vep verify`` and ``tools check`` look the engine up here, so another engine
+folder, and the VEP options it can't honour. ``annotate vep``, ``data get vep``,
+``data check vep`` and ``tools check`` look the engine up here, so another engine
 (fastVEP, say) is one more entry plus its command and cache builder.
 """
 
@@ -35,7 +35,7 @@ class VepEngine:
     label: str
     # The tool that annotates, as tool_catalog names it.
     tool: str
-    # The tools `vep download` runs to build this engine's cache.
+    # The tools `data get vep` runs to build this engine's cache.
     cache_tools: tuple[str, ...]
     # Folder under the VEP cache folder holding this engine's
     # <species>/<release>_<assembly> caches ("" for the folder itself).
@@ -140,7 +140,7 @@ def resolve_engine(
         return ensembl, (
             f"There's no vep-rs cache yet, so this run uses Ensembl VEP and its "
             f"cache in {old}. vep-rs is now the default and about 70 times "
-            "faster: build its cache with 'wgsextract vep download', or keep "
+            "faster: build its cache with 'wgsextract data get vep', or keep "
             'Ensembl VEP with --engine ensembl or vep_engine = "ensembl" in '
             "config.toml."
         )

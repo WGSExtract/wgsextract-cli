@@ -962,7 +962,8 @@ func (s *Server) handleNextReferencesDownload(w http.ResponseWriter, r *http.Req
 			approved.expires.After(s.refDownloadApprovals.now()) {
 			if kind == "ancestry" {
 				refDir := filepath.Dir(filepath.Dir(ancestryFile))
-				jid, serr := s.startReferenceJob(r.Context(), ws, caps, approvalStr, "ref/ancestry", map[string]any{
+				jid, serr := s.startReferenceJob(r.Context(), ws, caps, approvalStr, "data/get", map[string]any{
+					"dataset":              "ancestry",
 					"ref":                  refDir,
 					"network":              mode,
 					"allow_large_download": mode == "low",
@@ -1311,7 +1312,10 @@ func (s *Server) handleNextReferencesResource(w http.ResponseWriter, r *http.Req
 	}
 	refLibMap, _ := status["referenceLibrary"].(map[string]any)
 	rootPath, _ := refLibMap["path"].(string)
-	operation := "ref/" + resource
+	operation := "data/check"
+	if action == "remove" {
+		operation = "data/remove"
+	}
 	params := map[string]any{}
 	location := rootPath
 
@@ -1341,6 +1345,7 @@ func (s *Server) handleNextReferencesResource(w http.ResponseWriter, r *http.Req
 			writeJSON(w, http.StatusOK, map[string]any{"checked": checked})
 			return
 		}
+		params["delete"] = true
 	case "vep":
 		vepMap, _ := status["vepCache"].(map[string]any)
 		vepPath, okP := vepMap["path"].(string)
@@ -1349,11 +1354,7 @@ func (s *Server) handleNextReferencesResource(w http.ResponseWriter, r *http.Req
 			return
 		}
 		location = vepPath
-		if action == "verify" {
-			operation = "vep/verify"
-		} else {
-			operation = "vep/delete"
-		}
+		params["dataset"] = "vep"
 		for k, v := range choices {
 			params[k] = v
 		}
@@ -1363,17 +1364,14 @@ func (s *Server) handleNextReferencesResource(w http.ResponseWriter, r *http.Req
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The reference data library is unavailable.", Code: "conflict"}, false)
 			return
 		}
+		params["dataset"] = resource
 		params["ref"] = rootPath
-		if action == "verify" && resource != "cytobands" {
-			operation = "ref/status"
-			params["verify_resource"] = resource
+		if action == "verify" {
 			if b, ok := choices["build"]; ok {
-				params["resource_build"] = b
-			} else {
-				params["resource_build"] = "hg38"
+				params["build"] = b
 			}
 			if resource == "gnomad" {
-				params["resource_release"] = choices["release"]
+				params["release"] = choices["release"]
 			}
 		} else {
 			if _, perBuild := refPerBuildResources[resource]; perBuild {
@@ -1388,9 +1386,6 @@ func (s *Server) handleNextReferencesResource(w http.ResponseWriter, r *http.Req
 	if !hasExpected || expected != location {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The configured location changed. Refresh and try again.", Code: "conflict"}, false)
 		return
-	}
-	if action == "remove" && resource != "vep" {
-		params["delete"] = true
 	}
 	params["network"] = "off"
 	jid, serr := s.startReferenceJob(r.Context(), ws, caps, "", operation, params)

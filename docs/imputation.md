@@ -13,7 +13,7 @@ the 1000 Genomes 30x reference panel (3,202 people, NYGC, phased):
 
 ```sh
 pixi install -e imputation                                    # once: GLIMPSE2, Beagle, Java
-wgsextract ref imputation --install --chromosomes chr20      # once per chromosome
+wgsextract data get imputation --chromosomes chr20      # once per chromosome
 wgsextract call impute --input lowpass.cram --chromosomes chr20
 wgsextract call impute --vcf-input chip.vcf.gz
 ```
@@ -26,7 +26,7 @@ imputation adds little there and can only find variants the panel holds.
 
 Start with your GRCh38 BAM or CRAM. Try `chr20` using the commands above,
 then use `--chromosomes chr1-22` in both commands for all autosomes.
-`ref imputation --install` downloads public panel data; your reads stay local.
+`data get imputation` downloads public panel data; your reads stay local.
 
 For a [chip export](microarray.md), disable the read depth and genotype
 quality thresholds because GLIMPSE2 does not supply those fields:
@@ -47,7 +47,7 @@ the autosomal panel covers neither.
 
 ## The reference panel
 
-`ref imputation --install --chromosomes chr20` (or `chr1-22`, or `all`)
+`data get imputation --chromosomes chr20` (or `chr1-22`, or `all`)
 downloads each chromosome's panel VCF from IGSR and GLIMPSE's genetic map,
 checks both against pinned SHA-256 digests, keeps the panel's biallelic SNPs
 and writes GLIMPSE2's binary reference chunks. The download is deleted;
@@ -73,7 +73,7 @@ NEON without emulation). If an Intel binary on your Mac's `PATH` fails to
 start, move it off `PATH` to use the native Pixi build; Intel binaries need a
 compatible Rosetta runtime. Because the panel marker records the GLIMPSE2
 version, upgrading from GLIMPSE2 2.0.1 (or switching from an Intel build)
-prompts you to rerun `ref imputation --install` for the same chromosomes; that
+prompts you to rerun `data get imputation` for the same chromosomes; that
 rebuilds the binary chunks from your local `panel.vcf.gz` without downloading
 the panel again.
 
@@ -241,7 +241,7 @@ The Phase 0 scripts, per-bin JSON, time.tsv and logs are retained in
 
 ### Product-command validation
 
-The actual `ref imputation --install --chromosomes chr20` and `call impute`
+The actual `data get imputation --chromosomes chr20` and `call impute`
 commands were run on the same Linux host against the same 1x BAM, under an agent-coord
 four-core/8 GiB lease (nominal 1x input; product depth estimate 1.15x).
 The installer reused and SHA-256-verified the original

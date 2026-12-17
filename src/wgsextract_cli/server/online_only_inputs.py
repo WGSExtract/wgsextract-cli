@@ -329,7 +329,10 @@ def online_only_input_entries(
     skipped: set[str] = set(_OUTPUT_PATH_FIELDS)
     if skips_reference_input(op_name, params, values):
         skipped.add("ref")
-    if references_only and params.COMMAND == "ref gene-map":
+    if references_only and (
+        params.COMMAND in {"data get", "data remove"}
+        and getattr(params, "dataset", None) == "gene-map"
+    ):
         # --ref locates the library. Checksum discovery below handles installs.
         skipped.add("ref")
     if params.VCF_INPUT_OVERRIDES_INPUT:

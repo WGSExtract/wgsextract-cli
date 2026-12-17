@@ -1,5 +1,5 @@
 """The GRCh38 imputation reference panel, installed per chromosome on request
-(``ref imputation --install --chromosomes chr20``) into the reference library.
+(``data get imputation --chromosomes chr20``) into the reference library.
 
 - Panel: the 1000 Genomes 30x (NYGC) phased SNV/indel/SV panel of 3,202
   samples (Byrska-Bishop et al. 2022), from IGSR's FTP. Its data are free to
@@ -319,10 +319,39 @@ def _panel_ready(base: Path, chrom: str) -> bool:
     )
 
 
+def _chunks_ready(base: Path, chunks: object) -> bool:
+    if not isinstance(chunks, list) or not chunks:
+        return False
+    base_resolved = base.resolve()
+    for chunk in chunks:
+        if (
+            not isinstance(chunk, list)
+            or len(chunk) != 3
+            or not all(isinstance(part, str) and part for part in chunk)
+        ):
+            return False
+        rel = Path(chunk[2])
+        if rel.is_absolute() or ".." in rel.parts:
+            return False
+        binary = base / rel
+        if binary.is_symlink() or not binary.is_file():
+            return False
+        try:
+            if not binary.resolve().is_relative_to(base_resolved):
+                return False
+            if binary.stat().st_size <= 0:
+                return False
+        except OSError:
+            return False
+    return True
+
+
 def installed(chrom: str, reflib: str | None = None) -> bool:
     base = folder(reflib) / chrom
     marker = _marker(base)
-    return _panel_ready(base, chrom) and bool(marker and marker.get("chunks"))
+    return _panel_ready(base, chrom) and bool(
+        marker and _chunks_ready(base, marker.get("chunks"))
+    )
 
 
 def installed_chromosomes(reflib: str | None = None) -> list[str]:
@@ -334,7 +363,7 @@ def require(chrom: str, reflib: str | None, version: str | None) -> ChromosomePa
     must be from that GLIMPSE2."""
     base = folder(reflib) / chrom
     marker = _marker(base)
-    install = f"wgsextract ref imputation --install --chromosomes {chrom}"
+    install = f"wgsextract data get imputation --chromosomes {chrom}"
     if not installed(chrom, reflib) or marker is None:
         raise WGSExtractError(
             f"The {chrom} imputation panel is not installed. Install it with "

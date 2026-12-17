@@ -292,7 +292,7 @@ use text regions: the small-variant stage does not accept a BED file.
 
 `lookup gene --gene SYMBOL` puts one gene's local evidence together, offline: its
 span from the bundled NCBI RefSeq annotations (aliases resolve, as in
-`health panel bed`), its RefSeq transcripts and exons when `ref gene-map` installed
+`health panel bed`), its RefSeq transcripts and exons when `data get gene-map` installed
 them, the sample's carried variants in it from `--vcf-input` (the same columns
 as `vcf export`: consequence, ClinVar, gnomAD frequency, research-only ACMG
 class) and `samtools depth` over each exon of `--input` (BAM or CRAM) against
@@ -310,7 +310,7 @@ wgsextract lookup gene --gene BRCA1 --input sample.cram --vcf-input sample_annot
 `transcripts`, `variants` (rows, the annotations present and the header lines
 each came from), `coverage` (gene, 100 bins and each distinct exon, with
 `below` when any base is under the threshold) and `notices`. A notice names
-what is missing and the command that makes it (`ref gene-map`, `annotate vep`,
+what is missing and the command that makes it (`data get gene-map`, `annotate vep`,
 `annotate clinvar`, `annotate gnomad`, `health acmg`, `call all`); nothing is downloaded.
 
 `lookup gene` has no online mode. The desktop's optional
@@ -322,7 +322,7 @@ The desktop app's [gene page](../gui/docs/gene-page.md) shows this document.
 
 ## Annotation resources
 
-Gene filtering (`--gene`) requires rebuilt/current `ref gene-map` maps,
+Gene filtering (`--gene`) requires rebuilt/current `data get gene-map` maps,
 hg19/hg38 only, not T2T; see [reference verification](reference-genomes.md#verification-and-gene-maps).
 `annotate clinvar`, `annotate gnomad --max-af` and analyze's discovery report write
 technical `high`/`moderate`/`low` labels and reason codes to INFO/WGSE_CONF,
@@ -332,24 +332,24 @@ Configure `confidence_*`,
 or override `--confidence-depth LOW HIGH` / `--confidence-gq LOW HIGH`.
 See [rules, rationale and validation](variant-confidence.md).
 
-- `ref gnomad --release 4.1 --download` streams the native-GRCh38 joint
+- `data get gnomad --release 4.1` streams the native-GRCh38 joint
   exome/genome VCFs (~880 GB, hours). For each passing ALT with positive joint
   frequency, the table keeps the joint frequency, maximum ancestry-group
   frequency and alternate homozygote count. `annotate gnomad` transfers them to
   `GNOMAD_AF`, `GNOMAD_POPMAX_AF` and `GNOMAD_NHOMALT`, respectively.
   Older tables remain readable, but may omit fields or combine multiple ALTs
   in one row. The same `--download` command rebuilds them in the current
-  per-allele format. Without `--download`, `ref gnomad
+  per-allele format. Without `--download`, `data get gnomad
   --release 4.1` checks the local table and can recreate a missing index
-  without fetching data. `ref gnomad --download` installs the default release,
+  without fetching data. `data get gnomad` installs the default release,
   2.1.1, which is exome-only and lifted to hg38.
-- `ref cadd` gets CADD v1.7 (~85 GB/build); `ref gerp` gets GERP++ bigWig.
+- `data get cadd` gets CADD v1.7 (~85 GB/build); `data get gerp` gets GERP++ bigWig.
   Annotation adds `CADD_RAW`/`CADD_PHRED` and `GERP`.
 - GERP/PhyloP bigWig lookups reuse bounded per-contig windows (pyBigWig's
   NumPy reader if available, lists otherwise). Scores remain the exact
   maximum across REF bases; missing bases are ignored and wholly missing
   spans unscored. Long REF alleles use chunked exact interval statistics.
-- `ref spliceai` gets Ensembl's open GRCh38 scores (~29 GB plus published
+- `data get spliceai` gets Ensembl's open GRCh38 scores (~29 GB plus published
   index): every SNV in MANE Select transcripts, no indels. Illumina's full
   hg19/hg38 sets require BaseSpace login, so hg19 is a manual download;
   the command names the location. Scores are free only for academic/nonprofit use.
@@ -357,7 +357,7 @@ See [rules, rationale and validation](variant-confidence.md).
 
 ## Pharmacogenomics and repeat typing
 
-`ref pharmgkb` builds `downloads/pharmgkb_hg38.tsv.gz` from ClinPGx (formerly
+`data get pharmgkb` builds `downloads/pharmgkb_hg38.tsv.gz` from ClinPGx (formerly
 PharmGKB) clinical annotations and variant locations. `annotate pharmgkb` matches
 annotated SNV alleles only, not star alleles/haplotypes (CYP2D6*4) or indels;
 hg38 only. Data is CC BY-SA 4.0 under the

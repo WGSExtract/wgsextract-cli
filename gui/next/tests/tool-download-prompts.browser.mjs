@@ -219,7 +219,7 @@ test(
       });
     });
     await page.route("**/api/next/jobs/clinvar-dl-1*", (route) =>
-      route.fulfill({ json: { id: "clinvar-dl-1", op: "ref/clinvar", status: "succeeded", created: "2026-01-01" } })
+      route.fulfill({ json: { id: "clinvar-dl-1", op: "data/get", status: "succeeded", created: "2026-01-01" } })
     );
 
     await triggerDebouncedEstimate(page, async () => {
@@ -790,7 +790,7 @@ test(
       return route.fulfill({
         json: {
           id: "clinvar-slow-1",
-          op: "ref/clinvar",
+          op: "data/get",
           status: finished ? "succeeded" : "running",
           created: "2026-01-01",
         },

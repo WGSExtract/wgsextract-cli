@@ -128,7 +128,7 @@ def test_2609_a_missing_chain_points_to_the_bootstrap_and_fetches_nothing(
     tmp_path, monkeypatch
 ):
     _forbid_downloads(monkeypatch)
-    with pytest.raises(WGSExtractError, match="GRCh38_to_GRCh37.*ref bootstrap"):
+    with pytest.raises(WGSExtractError, match="GRCh38_to_GRCh37.*data get bootstrap"):
         mt.chain_to_grch37(str(tmp_path), "GRCh38")
     assert mt.lifted_chain(str(tmp_path), "NCBI36") is None
     assert not list(tmp_path.iterdir())

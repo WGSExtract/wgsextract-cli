@@ -831,7 +831,8 @@ def test_a_deprecated_command_still_runs_warns_and_is_listed_apart(
     ("argv", "error"),
     [
         (["ref", "catalog"], "unknown 'ref' subcommand 'catalog'"),
-        (["vep", "--input", "x.vcf.gz"], "required: <command>"),
+        (["vep", "--input", "x.vcf.gz"], "unknown command 'vep'"),
+        (["data", "--ref", "/tmp"], "required: <command>"),
     ],
 )
 def test_removed_duplicate_commands_are_usage_errors(argv, error, capsys):
@@ -1038,8 +1039,10 @@ def test_help_stays_token_efficient(capsys, record_property):
     }
     # Gate individual schemas and the average, never the number of commands.
     # A new command has room without changing a shared total in every PR.
+    # The #2181 data group consolidation reduced total --full JSON help by ~28k
+    # chars (495k -> ~467k) while shrinking the denominator (165 -> 142 commands).
     assert all(size <= 12_000 for size in sizes.values()), sizes
-    assert sum(sizes.values()) / len(sizes) <= 3_000, sizes
+    assert sum(sizes.values()) / len(sizes) <= 3_350, sizes
 
 
 def test_next_step_hints_parse_to_commands(built_parser):

@@ -91,7 +91,7 @@ of failed tests only (`tmp_path_retention_policy = "failed"`).
    `curl`, `ca-certificates`).
 2. Fetch the installer with bounded retries, then run `sh` with the script on stdin from the user's home directory, as a normal user. Only the download is retried; the installer runs once.
 3. The workload (`guest/workload.sh`) on the HG00096 mini genome: `--help`,
-   `tools check`, `ref bootstrap` (a real GitHub release download with digest
+   `tools check`, `data get bootstrap` (a real GitHub release download with digest
    verification), `info` on BAM and CRAM, `reads extract --region mt` / `mito-vcf`,
    `lineage mt` / `lineage y`, `call small`, `library facts set --sex Male`,
    `microarray`, `reads align`

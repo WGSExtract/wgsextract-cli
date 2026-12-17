@@ -87,7 +87,9 @@ class TestRefLibrarySmoke:
                     for build in gm.GENE_MAP_URLS
                 },
             )
-            rc, stdout, stderr = run_cli(["ref", "gene-map", "--ref", self.reflib])
+            rc, stdout, stderr = run_cli(
+                ["data", "get", "gene-map", "--ref", self.reflib]
+            )
         assert rc == 0, stderr
         assert "Downloading" in stdout or "Downloading" in stderr
 

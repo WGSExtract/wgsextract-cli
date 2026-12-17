@@ -214,7 +214,7 @@ def install(
         raise WGSExtractError(
             f"GTEx track is outside allowed reference folders: {table}"
         )
-    require_pyarrow(shlex.join(["ref", "gtex", *install_flags(pairs)]))
+    require_pyarrow(shlex.join(["data", "get", "gtex", *install_flags(pairs)]))
     from pyarrow import ArrowException
 
     source = _source(pairs)

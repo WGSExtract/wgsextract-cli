@@ -1,6 +1,6 @@
-"""Transcript and exon models that ``ref gene-map`` installs.
+"""Transcript and exon models that ``data get gene-map`` installs.
 
-``ref gene-map`` downloads UCSC's refGene table (NCBI RefSeq transcripts,
+``data get gene-map`` downloads UCSC's refGene table (NCBI RefSeq transcripts,
 public domain) and, beside the gene map, keeps every transcript on a primary
 contig as ``transcripts_<build>.bed.gz``: a BGZF BED12 with its tabix index,
 named ``SYMBOL|ACCESSION`` (igv splits BED columns on any white space), whose
@@ -167,7 +167,7 @@ def delete_transcripts(reflib: str, build: str) -> list[Path]:
 
 
 def source_note(path: Path) -> str:
-    """The provenance line ``ref gene-map`` wrote at the top of the models."""
+    """The provenance line ``data get gene-map`` wrote at the top of the models."""
     with reference_read(path), gzip.open(path, "rt", encoding="utf-8") as f:
         for line in f:
             if not line.startswith("#"):

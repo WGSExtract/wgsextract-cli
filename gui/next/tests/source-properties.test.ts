@@ -215,7 +215,7 @@ test("auto-selects build and sex across varied tool schemas and skips metadata-s
     inferredToolProperties({ op: "library/facts/set", schema: repeatsSchema, library, path: byronVcf.path }),
     {}
   );
-  assert.deepEqual(inferredToolProperties({ op: "ref/cadd", schema: geneSchema, library, path: byronVcf.path }), {});
+  assert.deepEqual(inferredToolProperties({ op: "data/get", schema: geneSchema, library, path: byronVcf.path }), {});
 });
 
 test("matchBuildChoice and matchSexChoice require unambiguous single matches", () => {

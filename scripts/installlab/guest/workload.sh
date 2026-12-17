@@ -36,7 +36,7 @@ step help        "$WGSE" --help
 step deps        "$WGSE" tools check
 # The reference library bootstrap is a real download (GitHub release asset with a
 # verified digest); microarray needs its vendor templates.
-step bootstrap   "$WGSE" ref bootstrap --ref "$OUT/reference"
+step bootstrap   "$WGSE" data get bootstrap --ref "$OUT/reference"
 # HG00096 is male, but the rebased mini genome has no informative chrX assay.
 # Declare the fixture metadata rather than weakening unknown-sex ploidy checks.
 step sample_sex  "$WGSE" library facts set --input "$BAM" --sex Male

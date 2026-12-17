@@ -2448,7 +2448,7 @@ test(
     };
     const failedRefDelete = {
       id: "failed-ref-delete",
-      op: "ref/gene-map",
+      op: "data/get",
       kind: "job",
       status: "failed",
       destructive: true,

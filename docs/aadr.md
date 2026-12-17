@@ -23,12 +23,12 @@ identify the exact public SNP-only sources.
 Install the unified CC0 AADR marker package **explicitly**, then select any AADR panel:
 
 ```sh
-wgsextract ref aadr --install --ref reference
+wgsextract data get aadr --ref reference
 wgsextract microarray make --input sample.bam --ref reference \
   --formats aadr_1240k,aadr_ho,aadr_2m --aadr-sample-id sample01 --outdir out/aadr
 ```
 
-`ref aadr --install` downloads and verifies the pinned `wgsextract-aadr-v66.p1.tar.gz`
+`data get aadr` downloads and verifies the pinned `wgsextract-aadr-v66.p1.tar.gz`
 archive (~38 MB) and installs both `reference/aadr/v66.p1.tsv.gz` (HO and 1240K)
 and `reference/aadr/v66.p1_2M.aadr.patch.PUB.snp.gz` (2M). The library can also be selected
 through the existing `reference_library` setting in `config.toml`. Pass the same
@@ -36,7 +36,7 @@ library to the extraction (a FASTA under its `genomes/` directory is also suppor
 None of the AADR marker panels are bundled in the CLI package. `microarray` checks that
 the required panel file is present and hash-correct before calling; it never automatically
 fetches or repairs it. For GRCh38 input, the library also needs `GRCh37_to_GRCh38.chain.gz`,
-which reference bootstrap v1 installs (`wgsextract ref bootstrap`). T2T remains
+which reference bootstrap v1 installs (`wgsextract data get bootstrap`). T2T remains
 unsupported for `aadr_2m` (HO and 1240K use the prebuilt CHM13 site map).
 
 The 2M panel contains **2,142,271** GRCh37 SNPs, including every current v66.p1

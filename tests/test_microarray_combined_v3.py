@@ -249,6 +249,6 @@ def test_combined_v3_rejects_incomplete_template_installation(tmp_path):
     )
     out_v3 = tmp_path / "sample_CombinedKit_v3.txt"
 
-    with pytest.raises(WGSExtractError, match=r"LDNA_V2.*ref bootstrap"):
+    with pytest.raises(WGSExtractError, match=r"LDNA_V2.*data get bootstrap"):
         convert_to_combined_v3(str(kit_v5), str(out_v3), str(tmp_path), chain)
     assert not out_v3.exists()

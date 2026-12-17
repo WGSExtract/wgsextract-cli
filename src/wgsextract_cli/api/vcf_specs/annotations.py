@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from wgsextract_cli.api._params import param, with_config_defaults
+from wgsextract_cli.api._params import Params, param, with_config_defaults
 from wgsextract_cli.api._shared import (
     check_confidence,
     confidence_depth_param,
@@ -14,11 +15,15 @@ from wgsextract_cli.api._shared import (
     dry_run_param,
     force_steps_param,
     gtex_pairs_param,
+    outdir_param,
     ref_param,
     restart_param,
     threads_param,
 )
+from wgsextract_cli.api._vep_shared import engine_param
+from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.core.vep_engines import ASSEMBLIES
 
 from .shared import (
     _AnnotatorParams,
@@ -129,7 +134,7 @@ class AnnotateGnomadParams(_AnnotatorParams):
 
     gnomad_file: Path | None = _resource_param(
         "Path to gnomAD data: a sites VCF, or the allele-frequency table "
-        "from 'ref gnomad --release 4.1 --download'.",
+        "from 'data get gnomad --release 4.1'.",
         "gnomad_vcf_path",
     )
     max_af: float | None = param(
@@ -169,7 +174,7 @@ class AnnotateGnomadSvParams(_AnnotatorParams):
         None, help="VCF sample for the genotype table.", sample_role="input_selector"
     )
     gnomad_sv_file: Path | None = _resource_param(
-        "gnomAD-SV table (default: the library's, from 'ref gnomad-sv').",
+        "gnomAD-SV table (default: the library's, from 'data get gnomad-sv').",
         "gnomad_sv_path",
     )
     gnomad_lr_file: Path | None = _resource_param(
@@ -364,3 +369,103 @@ class AnnotateChainParams(_VcfFileParams):
             ann.strip().lower() for ann in self.annotations.split(",")
         }:
             raise UsageError("--pairs requires gtex in --annotations.")
+
+
+@dataclass(frozen=True, kw_only=True)
+class AnnotateVepParams(Params):
+    """Annotate variants with VEP (see the module docstring)."""
+
+    COMMAND = "annotate vep"
+
+    input: Path = param(
+        doc="VCF, BCF, BAM or CRAM to annotate, or a folder: every such file "
+        "in it except earlier VEP outputs.",
+        flags=("--input", "-i"),
+        path="file_or_directory",
+        shared=True,
+        required_message=LOG_MESSAGES["input_required"],
+    )
+    ref: Path | None = ref_param()
+    outdir: Path | None = outdir_param()
+    threads: int | None = threads_param()
+    engine: str | None = engine_param()
+    vep_cache: Path | None = param(
+        None,
+        help="Path to VEP cache directory (e.g., $HOME/.vep)",
+        doc="VEP cache folder (default: vep_cache_directory, library vep/, or ~/.vep).",
+        path="directory",
+        config_key="vep_cache_directory",
+    )
+    vep_assembly: str | None = param(
+        None,
+        help="Reference assembly for VEP (GRCh37, GRCh38 or T2T-CHM13v2.0)",
+        doc="Assembly VEP annotates against. For BAM or CRAM input, the "
+        "alignment header, FASTA and explicit assembly must agree where known. "
+        "T2T-CHM13v2.0 needs vep-rs.",
+        flags=("--assembly",),
+        hidden_flags=("--vep-assembly",),
+        choices=ASSEMBLIES,
+    )
+    vep_cache_version: str = param("116", help="VEP cache version (default: 116)")
+    vcf_type: str = param(
+        "auto",
+        help="Type of variants (affects VEP args)",
+        doc="Variant type: 'sv' and 'cnv' add VEP's structural-variant options; "
+        "'auto' detects it from the input.",
+        choices=("auto", "snp-indel", "sv", "cnv"),
+    )
+    add_chr: bool = param(
+        False,
+        help="Add 'chr' prefix to chromosomes",
+        doc="Give VEP the input with a 'chr' prefix on chromosome names.",
+        action="store_true",
+    )
+    force: bool = param(
+        False, help="Force re-run even if output exists", action="store_true"
+    )
+    preset: str = param(
+        "everything",
+        help="What VEP annotates: 'everything' (default), or 'fast' (about twice as "
+        "fast: consequences, genes, MANE transcripts, SIFT and PolyPhen; no "
+        "population frequencies, for which use 'annotate gnomad', and no HGVS)",
+        choices=("everything", "fast"),
+    )
+    vep_args: str | None = param(
+        None,
+        help="Additional raw arguments to pass to VEP (e.g., '--everything --pick')",
+        doc="Additional raw arguments to pass to VEP. For BAM or CRAM, choose "
+        "the assembly and FASTA with --assembly and --ref instead.",
+        local_only=True,
+    )
+    format: str = param(
+        "vcf", help="Output format (default: vcf)", choices=("vcf", "tab", "json")
+    )
+    ploidy_file: Path | None = param(
+        None,
+        help="File defining ploidy per chromosome (auto-resolved if possible)",
+        doc="Ploidy file for calling a BAM or CRAM (default: the reference "
+        "library's); wins over ploidy.",
+        path="file",
+    )
+    ploidy: str | None = param(
+        None,
+        help="Predefined ploidy name or value (e.g., 'human')",
+        doc="bcftools ploidy name or value for calling a BAM or CRAM "
+        "(default: the preset for a confirmed GRCh37 or GRCh38 build). "
+        "Unknown builds and T2T need this or a ploidy file.",
+    )
+    region: str | None = param(
+        None,
+        help="Chromosomal region (e.g. chrM, chrY:10000-20000)",
+        flags=("-r", "--region"),
+    )
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not re.fullmatch(r"[0-9]+", self.vep_cache_version):
+            raise UsageError(f"Invalid --vep-cache-version {self.vep_cache_version!r}.")
+
+    def write_folders(self) -> Iterator[Path]:
+        # An unindexed .vcf.gz input is indexed beside itself.
+        path = self.input.expanduser()
+        yield path if path.is_dir() else path.parent

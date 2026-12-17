@@ -743,10 +743,10 @@ def require_bootstrap_major(reflib_dir: str | None, purpose: str) -> None:
     found = f"bootstrap v{installed}" if installed else "no reference bootstrap"
     raise UsageError(
         f"{purpose} needs reference bootstrap v{BOOTSTRAP_MAJOR}. The reference "
-        f"library {reflib_dir} has {found}. Run 'wgsextract ref bootstrap' (Reference page) to update it."
+        f"library {reflib_dir} has {found}. Run 'wgsextract data get bootstrap' (Reference page) to update it."
         if reflib_dir
         else f"{purpose} needs reference bootstrap v{BOOTSTRAP_MAJOR}. No reference "
-        "library is set; run 'wgsextract ref bootstrap' (Reference page)."
+        "library is set; run 'wgsextract data get bootstrap' (Reference page)."
     )
 
 

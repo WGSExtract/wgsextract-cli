@@ -1,7 +1,7 @@
 """`microarray` end to end on a tiny library: genotypes, no-calls, sex
 chromosomes, --parallel, --region, VCF input and hg38 liftover.
 
-The library has the `ref bootstrap` layout (genomes/<build>.fa and chip
+The library has the `data get bootstrap` layout (genomes/<build>.fa and chip
 templates), so the genome-wide target is built from the templates. Every marker
 is an A in the reference.
 """
@@ -506,7 +506,7 @@ def test_hg38_without_a_liftover_chain_fails_before_calling(tmp_path):
     bam = _bam(tmp_path / "male.bam", seqs, MALE)
     targets = _target_tab(tmp_path / "targets.tab")
 
-    with pytest.raises(WGSExtractError, match="GRCh38_to_GRCh37.*ref bootstrap"):
+    with pytest.raises(WGSExtractError, match="GRCh38_to_GRCh37.*data get bootstrap"):
         _microarray(bam, fasta, tmp_path / "out", "--ref-vcf-tab", targets)
     assert not list(tmp_path.glob("out/*.vcf.gz"))
 

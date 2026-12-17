@@ -450,8 +450,8 @@ def test_needs_follows_the_vep_engine_chosen(host, fake_pixi, capsys):
     """Ensembl VEP's cache is a download; vep-rs builds its own."""
     fake_pixi.env("vep-rs", locked=("vep-rs",), installed=False)
 
-    ensembl = _needs(capsys, "vep", "download", "--engine", "ensembl")
-    vep_rs = _needs(capsys, "vep", "download", "--engine", "vep-rs")
+    ensembl = _needs(capsys, "data", "get", "vep", "--engine", "ensembl")
+    vep_rs = _needs(capsys, "data", "get", "vep", "--engine", "vep-rs")
 
     assert "vep-cache-builder" not in [item["name"] for item in ensembl]
     assert "vep-cache-builder" in [item["name"] for item in vep_rs]
@@ -520,10 +520,8 @@ def test_deleting_imputation_panels_needs_no_glimpse2(host, fake_pixi, capsys):
         pytest.skip("no GLIMPSE2 build for this platform")
     fake_pixi.env("imputation", locked=("glimpse-bio",), installed=False)
 
-    deleting = _needs(capsys, "ref", "imputation", "--delete", "--chromosomes", "chr20")
-    installing = _needs(
-        capsys, "ref", "imputation", "--install", "--chromosomes", "chr20"
-    )
+    deleting = _needs(capsys, "data", "remove", "imputation", "--chromosomes", "chr20")
+    installing = _needs(capsys, "data", "get", "imputation", "--chromosomes", "chr20")
 
     assert deleting == []
     assert "GLIMPSE2_chunk" in [item["name"] for item in installing]

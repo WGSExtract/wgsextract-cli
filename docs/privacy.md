@@ -51,7 +51,7 @@ get it. Installed, verified data is reused offline. Where supported,
 allow_reference_downloads = false
 ```
 
-`ref cytobands` validates installed tables offline and requires its own
+`data get cytobands` validates installed tables offline and requires its own
 explicit `--download` to fetch missing UCSC `cytoBand` data, even if the
 persistent setting is enabled. The request contains only the hg19/hg38 public
 assembly path on `hgdownload.soe.ucsc.edu`; no sample-derived data is sent.
@@ -169,7 +169,7 @@ genotypes or variant coordinates.
 
 `annotate vep` uses a local cache and fails if the required Ensembl cache is
 missing. Choosing `--engine ensembl` does not authorize sending variant
-queries. The separate `vep download` command fetches public data only.
+queries. The separate `data get vep` command fetches public data only.
 
 | Opt-in | Destination | Request data |
 | --- | --- | --- |
@@ -182,7 +182,7 @@ queries. The separate `vep download` command fetches public data only.
 | `lineage y --download` | GitHub WGSExtract releases/CDN; configured custom-tree host | Tree ID/version and selected reference build/table; custom-tree URL, not sample markers/calls |
 | `report --download` | GitHub WGSExtract releases/CDN | Selected public gene-list filename/version, not findings |
 | `report --pgx-context FILE --download` | `files.cpicpgx.org` | The pinned CPIC database release filename (`cpic_db_dump-v1.61.0.sql.gz`), not the medication list, findings or genotypes; the medication file is read locally only |
-| `ref recheck --online` | `ftp.ncbi.nlm.nih.gov` (ClinVar's weekly release listing for the recorded build) | A plain GET of the public listing URL; no sample name, paths, positions, genotypes or findings. Without `--online` (or with `--answers FILE`) nothing is contacted; see [recheck-and-delta.md](recheck-and-delta.md) |
+| `data recheck --online` | `ftp.ncbi.nlm.nih.gov` (ClinVar's weekly release listing for the recorded build) | A plain GET of the public listing URL; no sample name, paths, positions, genotypes or findings. Without `--online` (or with `--answers FILE`) nothing is contacted; see [recheck-and-delta.md](recheck-and-delta.md) |
 | `health pgs --download` | `www.pgscatalog.org`, `ftp.ebi.ac.uk`, GitHub WGSExtract releases/CDN | PGS ID, coordinate build, public scoring weights and calibration/ancestry asset names, not sample scores or genotypes |
 | `reads basecall --download` | Oxford Nanopore's Dorado model distribution | Model/modification names and POD5 chemistry metadata used to select a model. No signal/read files are uploaded. For offline use pass a local `--model` directory without `--modified-bases`. |
 | `methylation regions --download` | `hgdownload.soe.ucsc.edu` | Pinned public hg38 `cpgIslandExt` filename; no sample positions or calls. The flag is local-only, and the server can read an allowed, preinstalled table. |
@@ -228,12 +228,12 @@ behavior. Classification describes the baseline, before this change.
 | `extract` and `bam` families, `repair`, `reads align`, local-input `reads realign`, `health panel`, `sign`, `workflow batch`, VCF conversion/calling/filtering/comparison/phasing/imputation, QC fake-data/fastp/FastQC/MultiQC/VCF/somalier/contamination, non-HLA typing, Y-STR, PET, methylation | No | Local; absent references, annotation data, panels and tools give guidance |
 | CRAM decoding by htslib/Java tools | No remote fallback intended | Local-only `REF_PATH` retained; no Java reference-download property; missing references fail |
 | Liftover/chip coordinates | Coordinate conversion is local; missing microarray chains were fetched | Resolved: chains ship with the reference bootstrap (v1) and are never downloaded at run time; pyliftover receives only local chain files |
-| VEP run/verify, chain-annotate, ClinVar/REVEL/gnomAD/SpliceAI/etc. annotation | Ensembl VEP could fall back to online annotation if its cache directory was missing | Local caches/indexes only; a missing cache now stops `annotate vep` and names `vep download` |
+| VEP run/verify, chain-annotate, ClinVar/REVEL/gnomAD/SpliceAI/etc. annotation | Ensembl VEP could fall back to online annotation if its cache directory was missing | Local caches/indexes only; a missing cache now stops `annotate vep` and names `data get vep` |
 | DeepVariant/Clair3/Parabricks containers and native callers | No registry pull | Installed images/models required. Local compute containers use `--network=none` and `--pull=never` in every mode; no runtime dependency installation. |
 | `ref get --url`, genome-library install, bootstrap, annotation resources, gene maps, microarray targets, ancestry/AADR/somalier/imputation/yBrowse/gnomAD-SV install, ACMG data preparation | Yes | Explicit network operations; retain downloads and mirrors |
 | Reference/dataset listing/status/verify/count/delete | No | Local metadata; remote sizes only with the opt-in above |
 | `ref index --aligner bwa-mem2` on hs38DH | Yes if published index absent | **Default-violation** found in independent review: fetching prebuilt indexes now requires `--download`; local index building stays available |
-| `vep download`, `library examples --download` | Yes | Explicit network operations; retain downloads |
+| `data get vep`, `library examples --download` | Yes | Explicit network operations; retain downloads |
 | `ancestry admixture`, calibrated `health pgs` | Yes when reference absent | **Default-violation**: require `--download` |
 | `health pgs --trait/--pgs-id` | Yes, including repeated runs | **Default-violation**: require `--download` for absent Catalog files; reuse local copies |
 | `health hla` without local index | Yes | **Default-violation**: require `--download` for IPD-IMGT/HLA |
@@ -257,7 +257,7 @@ Google Cloud Storage and Ensembl. That must never be an automatic fallback,
 including on a missing local database. Its explicit sample-position permission
 is distinct from permission to download a complete public reference. On the
 audited main revision, `health acmg` requires local prepared databases; the
-SpliceAI auto-fetch belongs to the explicit `ref acmg-data` preparation command.
+SpliceAI auto-fetch belongs to the explicit `data get acmg-data` preparation command.
 
 Regression coverage blocks Python DNS/socket connections while representative
 local commands process tiny synthetic data, checks first-use refusal and

@@ -321,7 +321,7 @@ def test_ensembl_only_setup_keeps_ensembl_vep_and_says_how_to_switch(
     assert result.metrics["engine"] == "ensembl"
     [notice] = [w for w in result.warnings if w.code == "vep_engine_fallback"]
     assert "--engine ensembl" in notice.message
-    assert "vep download" in notice.message
+    assert "data get vep" in notice.message
 
 
 def test_existing_output_is_skipped_unless_forced(tmp_path, fake_vep):
@@ -369,7 +369,7 @@ def test_1238_ensembl_missing_cache_fails_without_database(
     assert error is not None and error.code == "vep_cache_missing"
     assert str(missing / "homo_sapiens" / "115_GRCh38") in error.message
     assert (
-        "vep download --engine ensembl --vep-version 115 --assembly GRCh38"
+        "data get vep --engine ensembl --vep-version 115 --assembly GRCh38"
         in error.message
     )
 

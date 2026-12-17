@@ -802,7 +802,7 @@ def test_629_a_table_without_acmg_classes_says_nothing_of_them(annotated_vcf, tm
     assert "acmg_research_only" not in {w.code for w in result.warnings}
 
 
-# A vep-rs cache from `vep download` fills VEP's 1000 Genomes AF and MAX_AF and
+# A vep-rs cache from `data get vep` fills VEP's 1000 Genomes AF and MAX_AF and
 # declares, but never fills, the gnomAD fields.
 VEP_RS_CSQ = "Allele|Consequence|IMPACT|SYMBOL|AF|EUR_AF|gnomADe_AF|gnomADg_AF|MAX_AF"
 

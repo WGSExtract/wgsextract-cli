@@ -1329,8 +1329,8 @@ def _handle_prepare_public_download(
                 raise RequestError(403, "use_type_disallowed", str(error)) from None
         if kind == "reference" or (
             kind == "resource"
-            and op_name.startswith("ref/")
-            and identifier != "test-genome"
+            and (op_name.startswith("ref/") or op_name == "data/get")
+            and identifier not in ("test-genome", "vep")
         ):
             _set_public_download_library_ref(selection, kind, dl_guard)
         allow_large = False if review else bool(body["allow_large_download"])

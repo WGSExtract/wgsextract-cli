@@ -591,7 +591,7 @@ def test_deleting_a_genome_keeps_an_old_bootstrap_installed_review_514(tmp_path)
 
 
 def test_a_hand_downloaded_bootstrap_asset_is_not_a_leftover_review_514(tmp_path):
-    """Only the file ref bootstrap writes marks an unfinished run, not the
+    """Only the file data get bootstrap writes marks an unfinished run, not the
     release asset a user saved into the library."""
     _touch(tmp_path / ".bootstrap-0.2.0")
     _touch(tmp_path / "wgsextract-reference-bootstrap-0.2.0.tar.gz")
@@ -1040,13 +1040,15 @@ def test_an_interrupted_bootstrap_extraction_is_resumed_review_514(
     with serving(None, {"bootstrap.tgz": published}) as server:
         _serve_bootstrap(monkeypatch, server, published)
         monkeypatch.setattr(shutil, "copyfileobj", disk_fills_after_the_chains)
-        failed = api.ref.bootstrap(api.RefBootstrapParams(ref=lib), check=False)
+        failed = api.data.get(
+            api.DataGetParams(dataset="bootstrap", ref=lib), check=False
+        )
         assert failed.exit_code != 0
         assert (lib / "reference" / "chm13v2-grch38.chain.gz").is_file()
         assert not installed()
 
         monkeypatch.setattr(shutil, "copyfileobj", copy)
-        api.ref.bootstrap(api.RefBootstrapParams(ref=lib))
+        api.data.get(api.DataGetParams(dataset="bootstrap", ref=lib))
         assert len(server.gets()) == 1  # the verified leftover archive was reused
     assert installed()
     for name, data in _BOOTSTRAP.items():

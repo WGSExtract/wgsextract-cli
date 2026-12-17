@@ -28,7 +28,7 @@ from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.api.annotate import AnnotateRegulatoryParams
-from wgsextract_cli.api.ref import RefRegulatoryParams
+from wgsextract_cli.api.data import DataCheckParams, DataGetParams
 from wgsextract_cli.commands.annotate import regulatory
 from wgsextract_cli.core import regulatory_data, regulatory_overlap
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -109,8 +109,8 @@ def _cached_imported_library(tmp_path_factory: pytest.TempPathFactory) -> Path |
         try:
             bed = entry / "screen.bed.gz"
             bed.write_bytes(gzip.compress(BED))
-            result = api.ref.regulatory(
-                RefRegulatoryParams(ref=library, bed=bed, network="off")
+            result = api.data.get(
+                DataGetParams(dataset="regulatory", ref=library, bed=bed, network="off")
             )
             assert result.details
             track = result.details["regulatory_source"]
@@ -135,8 +135,8 @@ def imported(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
         return library
     bed = tmp_path / "screen.bed.gz"
     bed.write_bytes(gzip.compress(BED))
-    result = api.ref.regulatory(
-        RefRegulatoryParams(ref=library, bed=bed, network="off")
+    result = api.data.get(
+        DataGetParams(dataset="regulatory", ref=library, bed=bed, network="off")
     )
     assert result.details
     track = result.details["regulatory_source"]
@@ -160,7 +160,8 @@ def test_1722_screen_bgzip_honours_cli_override_and_config(tmp_path: Path) -> No
                 str(config),
                 "--json",
                 *flags,
-                "ref",
+                "data",
+                "get",
                 "regulatory",
                 "--ref",
                 str(library),
@@ -337,7 +338,7 @@ def test_2002_screen_install_reuses_a_partial_from_the_same_source(
         monkeypatch.setattr(regulatory_data, "SHA256", hashlib.sha256(BED).hexdigest())
         kept = BED[:40]
         source.leave_partial(source.url, table, kept)
-        result = api.ref.regulatory(RefRegulatoryParams(ref=tmp_path, download=True))
+        result = api.data.get(DataGetParams(dataset="regulatory", ref=tmp_path))
         assert result.status == "ok" and table.is_file()
         assert f"bytes={len(kept)}-" in source.gets()
 
@@ -366,7 +367,7 @@ def test_2424_screen_install_releases_download_locks_before_removing_its_stage(
         monkeypatch.setattr(regulatory_data, "SHA256", hashlib.sha256(BED).hexdigest())
         # The API call holds output locks until it returns; the download into
         # the temporary stage must not.
-        result = api.ref.regulatory(RefRegulatoryParams(ref=tmp_path, download=True))
+        result = api.data.get(DataGetParams(dataset="regulatory", ref=tmp_path))
     assert result.status == "ok" and table.is_file()
 
 
@@ -380,12 +381,12 @@ def test_1624_missing_screen_requires_download_and_is_reused_offline(
         server.files[path] = BED
         monkeypatch.setattr(regulatory_data, "URL", server.url_for(path))
         monkeypatch.setattr(regulatory_data, "SHA256", hashlib.sha256(BED).hexdigest())
-        with pytest.raises(api.CommandFailed, match=r"SCREEN.*--download"):
-            api.ref.regulatory(RefRegulatoryParams(ref=library))
+        with pytest.raises(api.CommandFailed, match=r"SCREEN.*data get regulatory"):
+            api.data.check(DataCheckParams(dataset="regulatory", ref=library))
         params = AnnotateRegulatoryParams(
             input=vcf, ref=library, outdir=tmp_path / "annotation"
         )
-        with pytest.raises(api.CommandFailed, match=r"SCREEN.*--download"):
+        with pytest.raises(api.CommandFailed, match=r"SCREEN.*data get regulatory"):
             api.annotate.regulatory(params)
         rc, stdout, err = run_cli_in_process(
             [
@@ -404,16 +405,18 @@ def test_1624_missing_screen_requires_download_and_is_reused_offline(
         assert rc == 0, err
         (item,) = json.loads(stdout)["details"]["missing"]
         assert item["id"] == "regulatory"
-        assert "--download" in item["installArguments"]
+        assert item["installArguments"][:3] == ["data", "get", "regulatory"]
         assert not server.requests
-        installed = api.ref.regulatory(RefRegulatoryParams(ref=library, download=True))
+        installed = api.data.get(DataGetParams(dataset="regulatory", ref=library))
         assert path in server.get_paths
         assert installed.details
         track = installed.details["regulatory_source"]
         assert isinstance(track, dict) and track["source_url"] == server.url_for(path)
 
         server.requests.clear()
-        api.ref.regulatory(RefRegulatoryParams(ref=library, network="off"))
+        api.data.check(
+            DataCheckParams(dataset="regulatory", ref=library, network="off")
+        )
         api.annotate.regulatory(params)
         assert not server.requests
 
@@ -427,7 +430,7 @@ def test_1624_bad_checksum_never_publishes_or_replaces_screen(
         monkeypatch.setattr(regulatory_data, "URL", server.url_for(path))
         monkeypatch.setattr(regulatory_data, "SHA256", hashlib.sha256(BED).hexdigest())
         with pytest.raises(api.CommandFailed, match="SHA-256"):
-            api.ref.regulatory(RefRegulatoryParams(ref=imported, download=True))
+            api.data.get(DataGetParams(dataset="regulatory", ref=imported))
     vcf = _vcf(tmp_path)
     result = api.annotate.regulatory(AnnotateRegulatoryParams(input=vcf, ref=imported))
     assert result.details
@@ -435,7 +438,7 @@ def test_1624_bad_checksum_never_publishes_or_replaces_screen(
     assert isinstance(track, dict) and track["origin"] == "local-import"
     index = imported / "downloads" / "screen-v4-hg38.bed.gz.tbi"
     index.write_bytes(b"damaged")
-    with pytest.raises(api.CommandFailed, match=r"SCREEN.*--download"):
+    with pytest.raises(api.CommandFailed, match=r"SCREEN.*data get regulatory"):
         api.annotate.regulatory(
             AnnotateRegulatoryParams(
                 input=vcf, ref=imported, outdir=tmp_path / "damaged"
@@ -560,6 +563,6 @@ def test_2606_resolver_discovers_screen_installed_with_patched_pins(
     with serving(BED) as source:
         monkeypatch.setattr(regulatory_data, "URL", source.url)
         monkeypatch.setattr(regulatory_data, "SHA256", hashlib.sha256(BED).hexdigest())
-        api.ref.regulatory(RefRegulatoryParams(ref=library, download=True))
+        api.data.get(DataGetParams(dataset="regulatory", ref=library))
         discovered = ReferenceLibrary(str(library)).regulatory_file
         assert discovered == str(regulatory_data.path(str(library)))

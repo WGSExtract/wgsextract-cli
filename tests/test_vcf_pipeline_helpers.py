@@ -506,5 +506,5 @@ def test_cached_build_parser_reuses_across_state_dir_and_tracks_parser_settings(
     monkeypatch.setitem(settings, "vep_cache_directory", "/tmp/custom-vep-cache")
     fourth = cli_parser.build_parser(lazy=True)
     assert fourth is not third
-    vep_args, _ = cli_parser.parse_args(*fourth, ["vep", "verify"])
+    vep_args, _ = cli_parser.parse_args(*fourth, ["data", "check", "vep"])
     assert str(vep_args.vep_cache) == "/tmp/custom-vep-cache"

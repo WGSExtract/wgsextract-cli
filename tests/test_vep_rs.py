@@ -36,7 +36,7 @@ from tests.vep_pgs_helpers import (
 )
 from wgsextract_cli import api
 from wgsextract_cli.api import AnnotateVepParams
-from wgsextract_cli.api.vep import VepDownloadParams, VepVerifyParams
+from wgsextract_cli.api.data import DataCheckParams, DataGetParams, DataRemoveParams
 from wgsextract_cli.commands import _vep_rs_cache
 from wgsextract_cli.commands._vep_rs_cache import (
     _CORE_TABLES,
@@ -80,7 +80,7 @@ _VARIATION_VCFS = {
 
 def _variation_inputs(folder: Path) -> list[str]:
     """vep-cache-builder's arguments for the fixture's known variants, read
-    from local files as `vep download` hands them over: no network."""
+    from local files as `data get vep` hands them over: no network."""
     from wgsextract_cli.core.utils import run_command
 
     vcfs, dumps = folder / "vcfs", folder / "dumps"
@@ -467,7 +467,7 @@ def test_vep_rs_without_its_cache_names_the_download(tmp_path, _shared_input_vcf
     )
 
     assert result.status != "ok"
-    assert any("vep download --engine vep-rs" in w.message for w in result.warnings)
+    assert any("data get vep --engine vep-rs" in w.message for w in result.warnings)
     assert not (tmp_path / "in_vep.vcf.gz").exists()
 
 
@@ -507,9 +507,11 @@ def test_ensembl_vep_is_refused_on_windows_with_the_alternative(tmp_path, monkey
 def test_verify_accepts_a_built_cache_and_catches_a_changed_file(
     tmp_path, vep_rs_cache
 ):
-    params = VepVerifyParams(engine="vep-rs", vep_cache=vep_rs_cache.parents[2])
+    params = DataCheckParams(
+        dataset="vep", engine="vep-rs", vep_cache=vep_rs_cache.parents[2]
+    )
 
-    result = api.vep.verify(params, check=False)
+    result = api.data.check(params, check=False)
     assert result.status == "ok"
     assert result.metrics["damaged_files"] == 0
     # Only contig 1 is in the fixture: the others are reported missing.
@@ -519,7 +521,7 @@ def test_verify_accepts_a_built_cache_and_catches_a_changed_file(
     shard.write_text(
         shard.read_text(encoding="utf-8").replace("TINY1", "TINY2"), encoding="utf-8"
     )
-    result = api.vep.verify(params, check=False)
+    result = api.data.check(params, check=False)
     assert result.status != "ok"
     assert result.metrics["damaged_files"] == 1
 
@@ -533,15 +535,17 @@ def test_verify_fails_on_an_empty_or_escaping_manifest(
     pass as a verified cache."""
     (vep_rs_cache / "CHECKSUMS.sha256").write_text(manifest, encoding="utf-8")
 
-    result = api.vep.verify(
-        VepVerifyParams(engine="vep-rs", vep_cache=vep_rs_cache.parents[2]),
+    result = api.data.check(
+        DataCheckParams(
+            dataset="vep", engine="vep-rs", vep_cache=vep_rs_cache.parents[2]
+        ),
         check=False,
     )
 
     assert result.status != "ok"
 
 
-# --- vep download --engine vep-rs ----------------------------------------------
+# --- data get vep --engine vep-rs ----------------------------------------------
 # The Ensembl files download for real (download_file) from a local HTTP
 # server; only the mirror table is pointed at it.
 
@@ -552,7 +556,7 @@ def _gz(data: bytes) -> bytes:
 
 @cache
 def _ensembl_files_cached() -> tuple[tuple[str, bytes], ...]:
-    """The files `vep download --engine vep-rs --no-variations` fetches, as
+    """The files `data get vep --engine vep-rs --no-variations` fetches, as
     Ensembl lays them out: the fixture gene and genome, and empty tables."""
     from wgsextract_cli.commands import _vep_rs_cache as rc
 
@@ -625,8 +629,9 @@ def test_download_builds_the_vep_rs_cache_from_ensembl_files(
     vep_server.files.update(files)
     for mirror in vr.VEP_MIRRORS:
         monkeypatch.setitem(vr.VEP_MIRRORS, mirror, vep_server.base)
-    result = api.vep.download(
-        VepDownloadParams(
+    result = api.data.get(
+        DataGetParams(
+            dataset="vep",
             engine="vep-rs",
             vep_cache=tmp_path / "c",
             variations=False,
@@ -643,8 +648,9 @@ def test_download_builds_the_vep_rs_cache_from_ensembl_files(
     assert sorted(p.name for p in (tmp_path / "c" / "vep-rs").iterdir()) == [
         "homo_sapiens"
     ]
-    verified = api.vep.verify(
-        VepVerifyParams(engine="vep-rs", vep_cache=tmp_path / "c"), check=False
+    verified = api.data.check(
+        DataCheckParams(dataset="vep", engine="vep-rs", vep_cache=tmp_path / "c"),
+        check=False,
     )
     assert verified.metrics["damaged_files"] == 0
 
@@ -662,8 +668,10 @@ def test_download_fails_when_ensembl_checksums_are_unreadable(
     )
     for mirror in vr.VEP_MIRRORS:
         monkeypatch.setitem(vr.VEP_MIRRORS, mirror, vep_server.base)
-    result = api.vep.download(
-        VepDownloadParams(engine="vep-rs", vep_cache=tmp_path / "c", variations=False),
+    result = api.data.get(
+        DataGetParams(
+            dataset="vep", engine="vep-rs", vep_cache=tmp_path / "c", variations=False
+        ),
         check=False,
     )
 
@@ -703,7 +711,9 @@ def test_delete_removes_an_unfinished_vep_rs_download(tmp_path):
     (work / "core_dumps").mkdir(parents=True)
     (work / "core_dumps" / "gene.txt.gz.partial").write_bytes(b"x")
 
-    api.vep.delete(api.VepDeleteParams(engine="vep-rs", vep_cache=tmp_path))
+    api.data.remove(
+        DataRemoveParams(dataset="vep", engine="vep-rs", vep_cache=tmp_path)
+    )
 
     assert not work.exists()
 
@@ -779,8 +789,8 @@ def test_download_refuses_a_cache_folder_without_room_for_the_build(
     vep_server.files.update(_ensembl_files())
     for mirror in vr.VEP_MIRRORS:
         monkeypatch.setitem(vr.VEP_MIRRORS, mirror, vep_server.base)
-    result = api.vep.download(
-        VepDownloadParams(engine="vep-rs", vep_cache=tmp_path / "c"),
+    result = api.data.get(
+        DataGetParams(dataset="vep", engine="vep-rs", vep_cache=tmp_path / "c"),
         check=False,
     )
 
@@ -820,9 +830,12 @@ def test_a_failed_download_is_reported_not_the_ones_it_stopped(
         monkeypatch.setitem(vr.VEP_MIRRORS, mirror, vep_server.base)
     gff3_was_active = False
     try:
-        result = api.vep.download(
-            VepDownloadParams(
-                engine="vep-rs", vep_cache=tmp_path / "c", variations=False
+        result = api.data.get(
+            DataGetParams(
+                dataset="vep",
+                engine="vep-rs",
+                vep_cache=tmp_path / "c",
+                variations=False,
             ),
             check=False,
         )
@@ -898,8 +911,9 @@ def _download_chm13(tmp_path, monkeypatch, vep_server, files):
     vep_server.files.update(files)
     for mirror in vr.VEP_MIRRORS:
         monkeypatch.setitem(vr.VEP_MIRRORS, mirror, vep_server.base)
-    return api.vep.download(
-        VepDownloadParams(assembly=_CHM13, vep_cache=tmp_path / "c"), check=False
+    return api.data.get(
+        DataGetParams(dataset="vep", assembly=_CHM13, vep_cache=tmp_path / "c"),
+        check=False,
     )
 
 
@@ -907,7 +921,7 @@ def _download_chm13(tmp_path, monkeypatch, vep_server, files):
 def test_download_builds_a_chm13_cache_that_vep_run_annotates_with(
     tmp_path, monkeypatch, vep_server
 ):
-    """#630: `vep download --assembly T2T-CHM13v2.0` builds vep-rs's cache from
+    """#630: `data get vep --assembly T2T-CHM13v2.0` builds vep-rs's cache from
     Ensembl's CHM13 gene set, and `annotate vep` on a CHM13 VCF uses it."""
     result = _download_chm13(tmp_path, monkeypatch, vep_server, _chm13_files())
 
@@ -916,8 +930,9 @@ def test_download_builds_a_chm13_cache_that_vep_run_annotates_with(
     assert [o.path for o in result.outputs] == [str(version_dir)]
     # Ensembl has no CHM13 known variants to build from.
     assert "vep_variations_unavailable" in {w.code for w in result.warnings}
-    verified = api.vep.verify(
-        VepVerifyParams(assembly=_CHM13, vep_cache=tmp_path / "c"), check=False
+    verified = api.data.check(
+        DataCheckParams(dataset="vep", assembly=_CHM13, vep_cache=tmp_path / "c"),
+        check=False,
     )
     assert verified.status == "ok"
 
@@ -964,9 +979,12 @@ def test_ensembl_vep_is_refused_for_chm13_naming_vep_rs(
             check=False,
         )
     else:
-        result = api.vep.download(
-            VepDownloadParams(
-                engine="ensembl", assembly=_CHM13, vep_cache=tmp_path / "c"
+        result = api.data.get(
+            DataGetParams(
+                dataset="vep",
+                engine="ensembl",
+                assembly=_CHM13,
+                vep_cache=tmp_path / "c",
             ),
             check=False,
         )

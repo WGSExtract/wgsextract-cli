@@ -8,7 +8,7 @@ wgsextract lineage y --input sample.cram --download
 wgsextract lineage y-str --input sample.cram --panel Y-37
 ```
 
-`ref bootstrap` does not install these haplogroup trees/tables. `--download`
+`data get bootstrap` does not install these haplogroup trees/tables. `--download`
 authorizes their public-data downloads; omit it once the needed resources
 are cached in the reference library to run offline. No sample data is uploaded.
 
@@ -23,7 +23,7 @@ tree. To make YFull the main result, use `--tree yfull-mtree-rcrs`.
 
 A library set up before the YFull tree was added lacks it. Run `lineage mt`
 once with `--download`, or install every tree with
-`wgsextract ref haplogrep --install`.
+`wgsextract data get haplogrep`.
 
 `lineage mt --tree-links` adds links to the YFull MTree
 branch, HRAS (`hras.yseq.net`), and FTDNA's public mtDNA tree (use its branch
@@ -208,7 +208,7 @@ private SNPs: sequencing and mapping errors pass the same filters.
 
 ```bash
 # GRCh38: needs the YBrowse snapshot (see below) and, once, the YFull positions.
-wgsextract ref ybrowse --install --ref /path/to/reference-library
+wgsextract data get ybrowse --ref /path/to/reference-library
 wgsextract lineage y-private --input sample.cram --download
 # T2T, or a single-sample VCF/BCF with FORMAT/AD (DeepVariant, GATK, bcftools).
 wgsextract lineage y-private --input sample.vcf.gz --build t2t
@@ -313,9 +313,9 @@ coordinates ignore the contig.
 
 ```bash
 # --ref here names the reference library, not the FASTA.
-wgsextract ref ybrowse --install --ref /path/to/reference-library
+wgsextract data get ybrowse --ref /path/to/reference-library
 # Or choose a local, header-verified GRCh38 snapshot.
-wgsextract ref ybrowse --install --snapshot /path/to/snps_hg38.vcf.gz --ref /path/to/reference-library
+wgsextract data get ybrowse --snapshot /path/to/snps_hg38.vcf.gz --ref /path/to/reference-library
 wgsextract call y --ybrowse --input sample.bam --ref /path/to/GRCh38.fa --outdir results
 ```
 
@@ -335,7 +335,7 @@ installed data. `--snapshot` selects a local VCF or VCF.gz instead of
 downloading. In both cases the snapshot's SHA-256 and prepared file checksums
 are recorded in `manifest.json`. Only SNP sites/annotations are installed, never
 sample columns. No dataset is bundled or redistributed by these commands.
-Since bootstrap v0.2.0, `ref bootstrap` includes no YBrowse files; old
+Since bootstrap v0.2.0, `data get bootstrap` includes no YBrowse files; old
 `snps_*.vcf.gz` bootstrap files are unused and safe to delete.
 
 Attribution: **CC-BY-SA Thomas Krahn YSEQ (2022)**. The exact statement/source
@@ -369,9 +369,9 @@ installed GRCh38 snapshot to GRCh37 on your computer:
 
 ```bash
 # Lifts with the reference bootstrap's copy of Ensembl's GRCh38->GRCh37 chain.
-wgsextract ref ybrowse --install --grch37 --ref /path/to/reference-library
+wgsextract data get ybrowse --grch37 --ref /path/to/reference-library
 # Or lift with a chain you already have.
-wgsextract ref ybrowse --install --grch37 --chain /path/to/GRCh38_to_GRCh37.chain.gz --ref /path/to/reference-library
+wgsextract data get ybrowse --grch37 --chain /path/to/GRCh38_to_GRCh37.chain.gz --ref /path/to/reference-library
 wgsextract call y --ybrowse --input sample.b37.bam --ref /path/to/hs37d5.fa.gz --outdir results
 ```
 
@@ -413,8 +413,8 @@ and fetched into the library when explicitly requested/authorized, not bundled.
 | `yfull-tree` | `lineage y --tree yfull` (default) | CC-BY-4.0, YFull |
 | `yfull-ybrowse-positions` | Same, unless `--pos-file` is given; `lineage y-private` | CC-BY-SA (version unspecified), Thomas Krahn YSEQ (2022) |
 | Yleaf data `v4.1.6` | Y-haplogroup QC tables and other trees | GPL-3.0-or-later, Yleaf |
-| YBrowse SNP VCF | `ref ybrowse --install`, `call y --ybrowse`, `lineage y-private` on GRCh38 | CC-BY-SA, Thomas Krahn YSEQ; downloaded on request, not redistributed or in bootstrap since v0.2.0 |
-| Ensembl GRCh38->GRCh37 chain | `ref ybrowse --install --grch37` | Ensembl data, no restrictions on access or use; ships in reference bootstrap v1 (contigs renamed chrN) |
+| YBrowse SNP VCF | `data get ybrowse`, `call y --ybrowse`, `lineage y-private` on GRCh38 | CC-BY-SA, Thomas Krahn YSEQ; downloaded on request, not redistributed or in bootstrap since v0.2.0 |
+| Ensembl GRCh38->GRCh37 chain | `data get ybrowse --grch37` | Ensembl data, no restrictions on access or use; ships in reference bootstrap v1 (contigs renamed chrN) |
 
 YFull modules print a licence notice on first download; see
 [tree data](../src/wgsextract_cli/ydna/yleaf_native/README.md#trees).

@@ -502,12 +502,16 @@ def _verify_annotation(
 
 
 def verify_resource(
-    library: str, kind: str, build: str, *, release: str | None = None
+    library: str,
+    kind: str,
+    build: str,
+    *,
+    release: str | None = None,
+    source: str | None = None,
+    chromosomes: str | None = None,
 ) -> dict[str, str]:
     if release is not None and kind != "gnomad":
-        raise UsageError(
-            f"--resource-release is only supported for gnomad, not {kind!r}."
-        )
+        raise UsageError(f"--release is only supported for gnomad, not {kind!r}.")
     if kind == "aadr":
         ho_path = aadr_ho_1240k_path(library)
         two_m_path = aadr_2m_path(library)
@@ -591,6 +595,74 @@ def verify_resource(
         if not _file(target) or not _file(Path(f"{target}.tbi")):
             raise WGSExtractError(f"{kind} ({build}) is missing or incomplete.")
         _verify_tabix(target, f"{kind} ({build})")
+    elif kind == "somalier":
+        from wgsextract_cli.core import somalier_resources
+
+        if not somalier_resources.installed(library):
+            raise WGSExtractError(
+                "Somalier sites and 1000 Genomes sketches are missing or incomplete."
+            )
+    elif kind == "yleaf":
+        from wgsextract_cli.ydna.yleaf_native import trees
+
+        builds = (build,) if build in trees.BUILDS else trees.BUILDS
+        for tree_id in trees.TREE_IDS:
+            for b in builds:
+                if not all(
+                    trees.asset_cached(asset)
+                    for asset in trees.tree_download_assets(tree_id, b, Path(library))
+                ):
+                    raise WGSExtractError(
+                        f"Yleaf tree {tree_id} ({b}) is missing or incomplete."
+                    )
+    elif kind == "haplogrep":
+        from wgsextract_cli.core import haplogrep_trees
+
+        for tree_id in haplogrep_trees.TREE_IDS:
+            loc = haplogrep_trees.tree_location(tree_id, Path(library))
+            root = loc.path.parent
+            files = haplogrep_trees.MANIFEST["trees"][tree_id]["files"]
+            for name, meta in files.items():
+                path = root / name
+                if (
+                    not _file(path)
+                    or path.is_symlink()
+                    or path.stat().st_size != meta["size"]
+                ):
+                    raise WGSExtractError(
+                        f"Haplogrep tree {tree_id} is missing or incomplete."
+                    )
+    elif kind == "gnomad-sv":
+        from wgsextract_cli.core import gnomad_sv
+
+        sv_source = source or "sr"
+        sv_builds = [build] if build in BUILDS else ["hg38", "hg19"]
+        catalogues = [
+            cat for b in sv_builds if (cat := gnomad_sv.catalogue(sv_source, b))
+        ]
+        if not catalogues:
+            raise UsageError(
+                f"gnomAD has no {sv_source} SV catalogue for {build}; "
+                "gnomAD-LR (--source lr) is GRCh38 only."
+            )
+        for cat in catalogues:
+            if not gnomad_sv.installed(library, cat.source, cat.build):
+                raise WGSExtractError(
+                    f"{cat.label} ({cat.build}) is missing or incomplete."
+                )
+    elif kind == "imputation":
+        from wgsextract_cli.core import imputation_panel
+
+        chroms = (
+            imputation_panel.chromosomes(chromosomes)
+            if chromosomes
+            else list(imputation_panel.AUTOSOMES)
+        )
+        missing = [c for c in chroms if not imputation_panel.installed(c, library)]
+        if missing:
+            raise WGSExtractError(
+                f"Imputation panel chromosomes missing or incomplete: {', '.join(missing)}."
+            )
     else:
         raise UsageError(f"Unsupported reference resource: {kind!r}.")
     result = {"resource": kind, "build": build, "status": "verified"}

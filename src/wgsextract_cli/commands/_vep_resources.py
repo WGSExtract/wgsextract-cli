@@ -39,10 +39,10 @@ from wgsextract_cli.core.vep_engines import (
 from ._vep_rs_cache import build_vep_rs_cache, verify_vep_rs_cache
 
 if TYPE_CHECKING:
-    from wgsextract_cli.api._specs.vep import (
-        VepDeleteParams,
-        VepDownloadParams,
-        VepVerifyParams,
+    from wgsextract_cli.api._specs.data import (
+        DataCheckParams,
+        DataGetParams,
+        DataRemoveParams,
     )
 
 
@@ -145,7 +145,7 @@ def _verify_vep_tarball(target_path: str, expected: tuple[int, int]) -> None:
     )
 
 
-def run_vep_download(params: VepDownloadParams) -> None:
+def run_vep_download(params: DataGetParams) -> None:
     engine = params.resolved_engine()
     require_assembly(engine, params.assembly)
     if engine.name == "vep-rs":
@@ -204,7 +204,7 @@ def run_vep_download(params: VepDownloadParams) -> None:
     current_result().set_manifest_stem(version_dir)
 
 
-def run_vep_delete(params: VepDeleteParams) -> None:
+def run_vep_delete(params: DataRemoveParams) -> None:
     from wgsextract_cli.core.ref_library import removal as library_removal
 
     cache_root = params.engine_cache_root()
@@ -324,7 +324,7 @@ def _prefix_contig_header_line(line: str) -> str:
     return line
 
 
-def run_vep_verify(params: VepVerifyParams) -> None:
+def run_vep_verify(params: DataCheckParams) -> None:
     if params.resolved_engine().name == "vep-rs":
         verify_vep_rs_cache(params)
         return
@@ -375,7 +375,7 @@ def run_vep_verify(params: VepVerifyParams) -> None:
     if not Path(info_file).exists() or len(missing_chrs) == 25:
         raise WGSExtractError(
             f"{version_dir} is incomplete; download it again with "
-            f"'wgsextract vep download --vep-version {vep_version} --assembly "
+            f"'wgsextract data get vep --vep-version {vep_version} --assembly "
             f"{assembly}'."
         )
     logging.info(LOG_MESSAGES["vep_verification_complete"])

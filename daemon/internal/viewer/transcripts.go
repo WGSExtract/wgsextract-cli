@@ -20,7 +20,7 @@ func InstalledTranscripts(ctx context.Context, fasta, referenceRoot string, chec
 }
 
 func installedTranscriptsWithMetadata(ctx context.Context, metadata *RefMetadata, referenceRoot string, checkOnlineOnly OnlineOnlyFunc) (*Transcripts, error) {
-	command := fmt.Sprintf("wgsextract ref gene-map --ref %s", ShellQuote(referenceRoot))
+	command := fmt.Sprintf("wgsextract data get gene-map --ref %s", ShellQuote(referenceRoot))
 	fileName := "transcripts"
 	notice := func(code string) *Transcripts {
 		return &Transcripts{

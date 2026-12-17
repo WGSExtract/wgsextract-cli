@@ -402,7 +402,7 @@ def run_vcf_workflow(
             "annotation_skipped",
             f"Skipping annotation and discovery for {Path(vcf_path).name}: "
             f"no annotation data is installed for {anns}. Download it with "
-            "'wgsextract ref clinvar' (and the other 'ref' annotation commands).",
+            "'wgsextract data get clinvar' (and the other 'ref' annotation commands).",
             annotation=anns,
             reason="no annotation data installed",
             path=str(vcf_path),

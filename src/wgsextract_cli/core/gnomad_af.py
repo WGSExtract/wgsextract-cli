@@ -53,7 +53,7 @@ from wgsextract_cli.core.utils import (
 )
 
 # gnomAD v4.1 joint (exomes + genomes) sites are GRCh38-only and ~900 GB of
-# per-chromosome VCFs with ~660 INFO fields, so `ref gnomad --release 4.1`
+# per-chromosome VCFs with ~660 INFO fields, so `data get gnomad --release 4.1`
 # streams them into a compact frequency and homozygote table instead of storing them.
 GNOMAD_V4_URL = (
     "https://storage.googleapis.com/gcp-public-data--gnomad/release/4.1/vcf/joint/"
@@ -61,7 +61,7 @@ GNOMAD_V4_URL = (
 )
 GNOMAD_V4_CONTIGS = [f"chr{c}" for c in (*range(1, 23), "X", "Y")]
 GNOMAD_AF_TABLE = "gnomad_hg38.tsv.gz"
-GNOMAD_V4_REBUILD = "wgsextract ref gnomad --release 4.1 --download"
+GNOMAD_V4_REBUILD = "wgsextract data get gnomad --release 4.1"
 _TABLE_SCHEMA = 4
 _PRE_FAF_SCHEMA = 3
 _JOINT_HEADER = "## gnomAD v4.1 joint exomes+genomes,"
