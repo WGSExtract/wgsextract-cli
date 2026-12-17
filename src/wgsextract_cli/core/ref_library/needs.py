@@ -222,7 +222,7 @@ def _needs_genome(command: str, args: argparse.Namespace, input_path: str) -> st
     """Why ``command`` needs the input's reference genome, or ''."""
     if command == "reads convert" and getattr(args, "to", None) == "cram":
         return command
-    if command == "extract region":
+    if command == "reads region":
         formats = str(getattr(args, "formats", "") or "").lower()
         if getattr(args, "ybrowse", False) or "fasta" in formats or "vcf" in formats:
             return "variant calling"

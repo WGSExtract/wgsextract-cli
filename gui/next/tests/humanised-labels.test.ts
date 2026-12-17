@@ -120,6 +120,11 @@ const RETIRED_OPS = new Set([
   "bam/identify",
   "microarray",
   "info/chip",
+  "extract/region",
+  "extract/hirisplex-s",
+  "vcf/clair3-onnx",
+  "raw/compare",
+  "raw/phase",
 ]);
 
 function loadApiSpec(): MockSchema {

@@ -138,11 +138,11 @@ const catalogOps = [
   dfastaOp,
   { op: "consensus/to-gvcf", kind: "job", params: { required: ["input"], properties: { input: path } } },
   {
-    op: "raw/compare",
+    op: "consensus/compare",
     kind: "job",
     params: { required: ["input", "input2"], properties: { input: path, input2: path } },
   },
-  { op: "raw/phase", kind: "job", params: { required: ["input"], properties: { input: path, mother: path } } },
+  { op: "consensus/phase", kind: "job", params: { required: ["input"], properties: { input: path, mother: path } } },
   { op: "microarray/make", kind: "job", params: { required: ["input"], properties: { input: path, formats: text } } },
   { op: "lineage/y", kind: "job", params: { required: ["input"], properties: { input: path } } },
   { op: "lineage/mt", kind: "job", params: { required: ["input"], properties: { input: path } } },

@@ -12,7 +12,7 @@ import (
 var alwaysIsolatedRunOps = map[string]struct{}{
 	"ancestry/admixture":  {},
 	"ancestry/relate":     {},
-	"extract/hirisplex-s": {},
+	"report/hirisplex-s":  {},
 	"microarray/identify": {},
 	"lineage/y":           {},
 	"lineage/mt":          {},

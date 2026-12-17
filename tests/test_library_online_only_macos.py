@@ -725,7 +725,7 @@ def test_dfasta_admission_marks_metadata_evicted_before_open_unconfirmed(
         monkeypatch, evicted, mac_thread_io_policy, include_string_opens=True
     )
     if metadata == "manifest.json":
-        op_name = "extract/region"
+        op_name = "reads/region"
         params: Any = ExtractRegionParams(
             input=source, ref=library, target="autox", formats="vcf"
         )

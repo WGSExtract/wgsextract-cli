@@ -41,7 +41,6 @@ JOURNEY = [
     "inspect",
     "microarray",
     "lineage",
-    "extract",
     "reads",
     "call",
     "consensus",
@@ -632,9 +631,12 @@ def test_an_unknown_subcommand_without_a_close_match_lists_the_choices(capsys):
 
 
 def test_vcf_help_marks_advanced_subcommands(root):
-    text = cli_help.resolve_command(root, ["vcf"]).format_help()
-    assert text.index("filter ") < text.index("clair3-onnx")
-    assert re.search(r"clair3-onnx\s+\(advanced\) ", text)
+    vcf_text = cli_help.resolve_command(root, ["vcf"]).format_help()
+    assert vcf_text.index("filter ") < vcf_text.index("trio")
+    assert re.search(r"trio\s+\(advanced\) ", vcf_text)
+    call_text = cli_help.resolve_command(root, ["call"]).format_help()
+    assert call_text.index("small ") < call_text.index("clair3-onnx")
+    assert re.search(r"clair3-onnx\s+\(advanced\) ", call_text)
 
 
 class _Tty(io.StringIO):

@@ -263,8 +263,8 @@ def lift_raw_file(
 
     ``strand_quirks`` (from ``raw_parse``) names markers the detected chip
     reported on the reverse strand. Their calls are put on the plus strand, as
-    ``raw merge`` and ``raw compare`` normalize them, before the chains' own
-    inversion is applied."""
+    ``microarray merge`` and ``microarray compare`` normalize them, before the
+    chains' own inversion is applied."""
     try:
         text = decode_text(read_raw_bytes(source_path))
     except (OSError, EOFError, UnicodeDecodeError) as error:

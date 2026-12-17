@@ -596,7 +596,7 @@ On native Windows x64 or Linux x64, install `onnx` explicitly and score an
 array saved by a Clair3 feature pipeline:
 
 ```text
-wgsextract vcf clair3-onnx --stage pileup --model pileup.onnx --tensors pileup.npy --output pileup.prediction
+wgsextract call clair3-onnx --stage pileup --model pileup.onnx --tensors pileup.npy --output pileup.prediction
 ```
 
 The input is an uncompressed NumPy `.npy` array from the model's inference

@@ -1,4 +1,4 @@
-"""``raw compare``: compare two ``.dfna`` files or a ``.dfna`` vs a microarray RAW file."""
+"""``consensus compare``: compare two ``.dfna`` files or a ``.dfna`` vs a microarray RAW file."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pathlib import Path
 
 from wgsextract_cli import __version__
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._specs.raw import RawCompareParams
+from wgsextract_cli.api._specs.consensus import ConsensusCompareParams
 from wgsextract_cli.commands.consensus.dfasta import _strip_raw_suffixes
 from wgsextract_cli.commands.microarray_compare import _template_roots
 from wgsextract_cli.core.atomic_output import publish_output_set
@@ -23,7 +23,7 @@ from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.variant_files import verify_paths_exist
 
 
-def run_raw_compare(params: RawCompareParams) -> None:
+def run_raw_compare(params: ConsensusCompareParams) -> None:
     """Compare two ``.dfna`` files, or a ``.dfna`` file and a microarray RAW file."""
     result = current_result()
     file1 = Path(params.input).expanduser().absolute()
@@ -91,4 +91,4 @@ def run_raw_compare(params: RawCompareParams) -> None:
     human_output(render_dfasta_compare_text(summary))
 
 
-cmd_compare = cli_handler(RawCompareParams, run_raw_compare)
+cmd_compare = cli_handler(ConsensusCompareParams, run_raw_compare)

@@ -15,7 +15,6 @@ from ._exports.call import *  # noqa: F403
 from ._exports.cohort import *  # noqa: F403
 from ._exports.consensus import *  # noqa: F403
 from ._exports.dev import *  # noqa: F403
-from ._exports.extract import *  # noqa: F403
 from ._exports.health import *  # noqa: F403
 from ._exports.inspect import *  # noqa: F403
 from ._exports.library import *  # noqa: F403
@@ -24,7 +23,6 @@ from ._exports.lookup import *  # noqa: F403
 from ._exports.methylation import *  # noqa: F403
 from ._exports.microarray import *  # noqa: F403
 from ._exports.qc import *  # noqa: F403
-from ._exports.raw import *  # noqa: F403
 from ._exports.reads import *  # noqa: F403
 from ._exports.ref import *  # noqa: F403
 from ._exports.report import *  # noqa: F403

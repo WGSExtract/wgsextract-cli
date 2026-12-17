@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._specs.extract import HirisPlexParams
+from wgsextract_cli.api._specs.report import HirisPlexParams
 from wgsextract_cli.core import ultima
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_samples
 from wgsextract_cli.core.atomic_output import atomic_write

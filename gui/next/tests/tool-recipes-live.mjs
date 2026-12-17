@@ -99,7 +99,7 @@ import json
 import sys
 sys.path.insert(0, "src")
 from pathlib import Path
-from wgsextract_cli.api._specs.extract import REGION_FORMATS
+from wgsextract_cli.api._specs.reads import REGION_FORMATS
 from wgsextract_cli.api._params import param_fields
 from wgsextract_cli.api._specs.microarray import MicroarrayLiftoverParams, MicroarrayMakeParams
 from wgsextract_cli.api.vcf_specs.calling import CALL_TYPES
@@ -163,8 +163,8 @@ build_choices = {
 }
 tokens = {
     **build_choices,
-    "extract/hirisplex-s.build": ["GRCh37", "GRCh38", "CHM13v2.0"],
-    "extract/region.formats": REGION_FORMATS,
+    "report/hirisplex-s.build": ["GRCh37", "GRCh38", "CHM13v2.0"],
+    "reads/region.formats": REGION_FORMATS,
     "microarray.formats": list(microarray_formats(set(FORMAT_ALIASES) | set(requested))),
     "report/make.gene_list": list(builtin_ids()),
     "health/pgs.trait": list(CURATED),

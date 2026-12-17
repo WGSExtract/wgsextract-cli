@@ -50,12 +50,12 @@ const exampleFile = (name: string, tag: string, readiness?: GenomeFile["readines
 });
 
 test("#2009: switching from a Y chromosome set cannot submit stale Y-only options", () => {
-  assert.deepEqual(inactiveFields("extract/region", { target: "mt", y_scope: "associated", formats: "bam,vcf" }), [
+  assert.deepEqual(inactiveFields("reads/region", { target: "mt", y_scope: "associated", formats: "bam,vcf" }), [
     "y_scope",
     "poz",
     "ybrowse",
   ]);
-  assert.deepEqual(inactiveFields("extract/region", { target: "y", formats: "bam" }), ["ybrowse"]);
+  assert.deepEqual(inactiveFields("reads/region", { target: "y", formats: "bam" }), ["ybrowse"]);
 });
 
 test("#1993: relatedness prefers an indexed alignment, skips unindexed reads and explains DNA-test-only people", () => {

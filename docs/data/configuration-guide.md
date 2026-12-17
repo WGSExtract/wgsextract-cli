@@ -130,7 +130,7 @@ Sampled, regional and target coverage, indexed or multi-pass bcftools
 SNP/indel calling, whole-genome ancestry admixture (`ancestry admixture`) and
 contamination estimation (`qc contamination`), targeted lineage/forensic
 callers (`lineage mt`, `lineage y`, `lineage y-private`, `lineage y-str`,
-`extract hirisplex`), and chunked long-read realignment can read a verified
+`report hirisplex-s`), and chunked long-read realignment can read a verified
 copy or bounded temporary slice on a local SSD. The cache keeps
 the original input and sidecar indexes untouched. Results, VCF headers,
 run provenance, and My Genomes still record the original archive paths.

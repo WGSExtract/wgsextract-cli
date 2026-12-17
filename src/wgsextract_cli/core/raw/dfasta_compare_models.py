@@ -1,4 +1,4 @@
-"""Shared data models and pair-classification helpers for ``raw compare``."""
+"""Shared data models and pair-classification helpers for ``consensus compare``."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import Any
 
 @dataclass(frozen=True)
 class CompareFileSummary:
-    """Metadata summary for one input file in a ``raw compare`` run."""
+    """Metadata summary for one input file in a ``consensus compare`` run."""
 
     filename: str
     kind: str  # "dfasta" or "microarray"

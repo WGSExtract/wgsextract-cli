@@ -274,13 +274,6 @@
       "match": "kit",
       "contains": "sample or kit ID",
       "reason": "Sequencing lab sample or kit identifier passed to --sample-id."
-    },
-    {
-      "path": "src/wgsextract_cli/api/raw.py",
-      "rule": "ai-marketing-verbs",
-      "match": "transforms",
-      "contains": "diploid consensus FASTA",
-      "reason": "Technical file-format transformation between .dfna and gVCF."
     }
   ]
 }

@@ -1316,7 +1316,7 @@ def test_2630_lineage_y_private_discloses_and_guards_online_only_ybrowse(
 def test_2630_call_y_and_extract_region_ybrowse_disclose_and_guard_online_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """call/y --ybrowse and extract/region --ybrowse disclose online-only
+    """call/y --ybrowse and reads/region --ybrowse disclose online-only
     yBrowse files with 409, guard worker reads, and succeed once approved (#2630)."""
     reflib = tmp_path / "reflib"
     installed = ybrowse.install_snapshot(
@@ -1378,9 +1378,9 @@ def test_2630_call_y_and_extract_region_ybrowse_disclose_and_guard_online_only(
 
         with record_consent_access() as region_access:
             r_status, r_refused = client.request(
-                "POST", "/ops/extract/region", region_params
+                "POST", "/ops/reads/region", region_params
             )
-        region_access.assert_disclosed(urls=[client.url + "/ops/extract/region"])
+        region_access.assert_disclosed(urls=[client.url + "/ops/reads/region"])
         _assert_online_only_409(r_status, r_refused, ybrowse_files)
 
         approved_path = (

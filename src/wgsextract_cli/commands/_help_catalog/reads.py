@@ -78,6 +78,13 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract reads extract --input sample.cram --region chr17:43044295-43125483",
         "wgsextract reads extract --input sample.cram --gene BRCA1",
     ),
+    "reads region": _h(
+        "Per chosen format: <input stem>_mtDNA|Y|Y_MT|autosomes_X.bam (+ .bai), "
+        "<input stem>_MT|Y|Y_MT|autosomes_X.vcf.gz (+ .tbi) and .fasta.",
+        "wgsextract reads region --input sample.cram --target ymt --formats bam,vcf",
+        "wgsextract reads region --input sample.cram --target mt --formats fasta",
+        "wgsextract reads region --input sample.cram --target autox --formats vcf,fasta",
+    ),
     "reads repair": _h(
         "<input stem>_repaired.bam (+ .bai), or the --output path.",
         "wgsextract reads repair --input ftdna.bam",

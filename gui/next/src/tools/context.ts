@@ -27,7 +27,7 @@ const alignmentInputs = new Set([
   "reads/subset",
   "consensus/mt",
   "call/mt",
-  "extract/region",
+  "reads/region",
   "reads/extract",
   "call/y",
   "inspect/build",
@@ -98,8 +98,8 @@ export function sourceFormats(op: string, field: string, slug?: string): readonl
     if (op === "vcf/convert") return ["GVCF"];
   }
   if (op === "microarray/compare" && field === "input2") return kit;
-  if (op === "raw/compare" && field === "input2") return [...dfasta, ...kit];
-  if (op === "raw/phase" && ["mother", "father"].includes(field)) return dfasta;
+  if (op === "consensus/compare" && field === "input2") return [...dfasta, ...kit];
+  if (op === "consensus/phase" && ["mother", "father"].includes(field)) return dfasta;
   if (["health/callability", "health/pgx"].includes(op) && ["input", "vcf_input"].includes(field))
     return [...variants, ...dfasta];
   if (["vcf_input", "vcf_inputs", "extra_vcf", "ann_vcf", "sites"].includes(field)) return variants;
@@ -113,7 +113,7 @@ export function sourceFormats(op: string, field: string, slug?: string): readonl
   if (op === "lineage/mt") return [...alignment, "VCF", "GVCF", ...dfasta];
   if (op === "lineage/y" || op === "lineage/y-private" || op === "ancestry/relate" || op === "report/make")
     return [...alignmentOrVariants, ...dfasta];
-  if (["consensus/mt", "call/mt", "extract/region", "reads/extract"].includes(op)) return [...alignment, ...dfasta];
+  if (["consensus/mt", "call/mt", "reads/region", "reads/extract"].includes(op)) return [...alignment, ...dfasta];
   if (["ancestry/roh", "health/callability", "health/pgs", "health/pgx", "lookup/variant"].includes(op))
     return [...variants, ...dfasta];
   if (op === "microarray/make") return [...alignmentOrVariants, ...dfasta];
@@ -123,8 +123,8 @@ export function sourceFormats(op: string, field: string, slug?: string): readonl
   if (alignmentInputs.has(op)) return alignment;
   if (variantInputs.has(op)) return variants;
   if (mixedInputs.has(op)) return alignmentOrVariants;
-  if (["consensus/to-gvcf", "raw/phase"].includes(op)) return dfasta;
-  if (op === "raw/compare") return [...dfasta, ...kit];
+  if (["consensus/to-gvcf", "consensus/phase"].includes(op)) return dfasta;
+  if (op === "consensus/compare") return [...dfasta, ...kit];
   if (["library/facts/set", "library/facts", "library/facts/unset", "library/facts/detect-sex"].includes(op))
     return [...alignmentOrVariants, ...kit, ...dfasta];
   if (op === "ancestry/admixture" || op === hirisplexOp) return [...alignmentOrVariants, ...kit, ...dfasta];

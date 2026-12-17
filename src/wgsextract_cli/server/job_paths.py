@@ -70,7 +70,7 @@ _GUIDED_RUN_PREFIXES = {
     "reads/subset": "convert",
     "ancestry/admixture": "ancestry",
     "ancestry/relate": "relate",
-    "extract/hirisplex-s": "hirisplex",
+    "report/hirisplex-s": "hirisplex",
     "lineage/y": "ancestry",
     "lineage/mt": "ancestry",
     "lineage/y-str": "ancestry",
@@ -87,7 +87,7 @@ _GUIDED_RUN_PREFIXES = {
 ALWAYS_ISOLATED_RUN_PREFIXES: dict[str, str] = {
     "ancestry/admixture": "ancestry",
     "ancestry/relate": "relate",
-    "extract/hirisplex-s": "hirisplex",
+    "report/hirisplex-s": "hirisplex",
     "microarray/identify": "chip",
     "lineage/y": "ancestry",
     "lineage/mt": "ancestry",

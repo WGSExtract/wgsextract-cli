@@ -126,13 +126,13 @@ _COMMANDS = {
         "Y_MT",
     ),
     "region-y": (
-        api.extract.region,
+        api.reads.region,
         api.ExtractRegionParams,
         {"target": "y", "formats": "bam"},
         "Y",
     ),
     "region-ymt": (
-        api.extract.region,
+        api.reads.region,
         api.ExtractRegionParams,
         {"target": "ymt", "formats": "bam"},
         "Y_MT",
@@ -336,7 +336,7 @@ def test_1184_associated_region_calls_on_the_y_random_contig(
 ):
     bam = _snp_bam(tmp_path)
     for scope in ("primary", "associated"):
-        api.extract.region(
+        api.reads.region(
             api.ExtractRegionParams(
                 input=bam,
                 outdir=tmp_path / scope,
@@ -467,7 +467,7 @@ def test_1721_failed_rerun_keeps_the_existing_y_vcf_and_index(
     ("extract", "params", "fields"),
     [
         (
-            api.extract.region,
+            api.reads.region,
             api.ExtractRegionParams,
             {"target": "y", "formats": "vcf"},
         ),
@@ -500,7 +500,7 @@ def test_1184_unindexed_reference_is_checked_not_silently_skipped(
     unindexed = tmp_path / "unindexed.fa"
     unindexed.symlink_to(chromosome_scale_ref["no_ki"])
     with pytest.raises(api.CommandFailed, match="no readable .fai or .dict"):
-        api.extract.region(
+        api.reads.region(
             api.ExtractRegionParams(
                 input=bam,
                 outdir=tmp_path / "o",

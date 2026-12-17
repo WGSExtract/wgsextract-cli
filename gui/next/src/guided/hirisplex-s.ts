@@ -6,7 +6,7 @@ import { acceptsDna, isVcf } from "./dna-test.ts";
 import { localPath, type Parameters } from "./operations.ts";
 
 export const hirisplexTask = "hirisplex-s";
-export const hirisplexOp = "extract/hirisplex-s";
+export const hirisplexOp = "report/hirisplex-s";
 export const hirisplexBuilds = ["GRCh37", "GRCh38", "CHM13v2.0"] as const;
 
 export const hirisplexVcf = (path: string) => isVcf(path) || /\.gvcf(?:\.(?:gz|bgz))?$/i.test(path.trim());

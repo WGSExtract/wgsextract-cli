@@ -329,7 +329,7 @@ def test_dfasta_preflight_build_mismatch_compare_and_phase(
             "POST",
             "/estimate",
             {
-                "op": "raw/compare",
+                "op": "consensus/compare",
                 "params": {"input": str(hg38_a), "input2": str(hg38_b)},
             },
         )
@@ -339,7 +339,7 @@ def test_dfasta_preflight_build_mismatch_compare_and_phase(
             "POST",
             "/estimate",
             {
-                "op": "raw/compare",
+                "op": "consensus/compare",
                 "params": {"input": str(hg38_a), "input2": str(hg19_b)},
             },
         )
@@ -353,7 +353,7 @@ def test_dfasta_preflight_build_mismatch_compare_and_phase(
             "POST",
             "/estimate",
             {
-                "op": "raw/phase",
+                "op": "consensus/phase",
                 "params": {"input": str(hg38_a), "mother": str(hg38_b)},
             },
         )
@@ -363,7 +363,7 @@ def test_dfasta_preflight_build_mismatch_compare_and_phase(
             "POST",
             "/estimate",
             {
-                "op": "raw/phase",
+                "op": "consensus/phase",
                 "params": {"input": str(hg38_a), "mother": str(hg19_b)},
             },
         )
@@ -687,10 +687,10 @@ def test_microarray_discloses_reference_candidates_without_reading_cloud_header(
     assert refused["online_only"]["references"] == [source.name]
 
 
-def test_raw_compare_does_not_disclose_vcf_assets_for_cloud_dfasta(
+def test_consensus_compare_does_not_disclose_vcf_assets_for_cloud_dfasta(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    name = "raw/compare"
+    name = "consensus/compare"
     source = _write_plain_dfna(tmp_path / "consensus.vcf")
     other = _write_plain_dfna(tmp_path / "other.dfna")
     vcsi = Path(f"{source}.csi")
@@ -729,7 +729,7 @@ def test_extract_region_discloses_library_reference_for_dfasta_vcf(
         "target": "autox",
         "formats": "vcf",
     }
-    op = find("extract/region")
+    op = find("reads/region")
     assert online_only_input_paths(
         op.name, params_from_json(op, values), values, PathGuard([str(tmp_path)])
     ) == (ref,)
@@ -873,7 +873,7 @@ def test_extract_region_discloses_indexed_reference_despite_oversized_manifest(
     )
     trace = tmp_path / "consent-access.json"
     worker = recorded_worker_command(trace, online_only=[fai, gzi])
-    route = "/ops/extract/region?wait=15"
+    route = "/ops/reads/region?wait=15"
     params = {
         "input": str(source),
         "ref": str(library),
