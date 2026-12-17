@@ -920,10 +920,12 @@ func (s *Service) SnapshotWithStale(ctx context.Context, snapOpts SnapshotOption
 // withholds unlisted files, files belonging to people with unreadable catalogs, and
 // files marked withholdRemote.
 //
-// Fast path: when a matching cached snapshot already knows fileID, validate only the
-// registry stamp, the target file's ancestor/catalog chain, and the target file's own
-// stamp without acquiring s.scanMu or revalidating unrelated library files. Any miss,
-// stamp change, or invalidation falls back to the full locked scan path.
+// Fast path: when a matching published snapshot already knows fileID, validate the
+// registry stamp, every published directory/catalog stamp across scanRoots, and the
+// target file's own path and stamp against immutable snapshot metadata without acquiring
+// s.scanMu, reading live mutable scanCache.dirs, or revalidating unrelated library files.
+// Any miss, stamp change, concurrent publish, or invalidation falls back to the full
+// locked scan path.
 func (s *Service) ResolveFileLocation(ctx context.Context, fileID string, snapOpts SnapshotOptions) (*ResolvedFile, error) {
 	if fileID == "" {
 		return nil, nil
@@ -972,108 +974,73 @@ func (s *Service) tryResolveCachedFileLocation(
 	normMG := normalizeConfiguredPath(opts.MyGenomesRoot)
 	scanRoots := effectiveScanRoots(normRoots, normMG)
 
+	// Capture a single immutable publishedSnapshot pointer so concurrent in-progress
+	// scans mutating s.cache.dirs can never mix directory/catalog stamps across generations.
 	s.cache.mu.Lock()
-	if s.cache.lastSnapshot == nil ||
+	pub := s.cache.published
+	if pub == nil ||
 		s.cache.invalidationGen != startGen ||
-		s.cache.lastBuiltGen != startGen ||
-		!sameStringSlice(s.cache.lastScope.Roots, normRoots) ||
-		!sameStringSlice(s.cache.lastScope.ReferenceRoots, normRefRoots) ||
-		s.cache.lastScope.MyGenomesRoot != normMG ||
-		s.cache.lastScope.RegistryPath != opts.RegistryPath {
+		pub.builtGen != startGen ||
+		pub.publishGen != s.cache.publishGen ||
+		pub.truncated ||
+		!sameStringSlice(pub.scope.Roots, normRoots) ||
+		!sameStringSlice(pub.scope.ReferenceRoots, normRefRoots) ||
+		pub.scope.MyGenomesRoot != normMG ||
+		pub.scope.RegistryPath != opts.RegistryPath {
 		s.cache.mu.Unlock()
 		return nil, false
 	}
+	s.cache.mu.Unlock()
 
-	resolved, personFolder := resolveVisibleFileFromFullWithFolder(
-		s.cache.lastSnapshot,
-		s.cache.lastLocations,
+	resolved, _ := resolveVisibleFileFromFullWithFolder(
+		pub.snapshot,
+		pub.locations,
 		fileID,
 		snapOpts.RedactRemote,
 	)
 	if resolved == nil || resolved.Status == FileStatus("being_made") {
-		s.cache.mu.Unlock()
 		return nil, false
 	}
-	cachedStamp, hasStamp := s.cache.lastStamps[fileID]
+	cachedStamp, hasStamp := pub.stamps[fileID]
 	if !hasStamp {
-		s.cache.mu.Unlock()
 		return nil, false
-	}
-
-	regStatus := s.cache.lastScope.RegistryStatus
-	var regStamp *FileStamp
-	if s.cache.lastScope.RegistryStamp != nil {
-		st := *s.cache.lastScope.RegistryStamp
-		regStamp = &st
 	}
 
 	matchedRoot, rel := matchLongestScanRoot(resolved.Location, scanRoots)
 	if matchedRoot == "" || rel == "" {
-		s.cache.mu.Unlock()
 		return nil, false
 	}
 	parts := strings.Split(filepath.ToSlash(rel), "/")
 	if len(parts) == 0 {
-		s.cache.mu.Unlock()
 		return nil, false
 	}
-
-	// Copy only the cached catalog metadata along the target file's ancestor chain
-	// (plus the owning person's catalog folder when outside the file's ancestors).
-	type dirCatalogCheck struct {
-		hasCatalog   bool
-		catalogStamp FileStamp
-		onlineOnly   bool
-	}
-	ancestorChecks := make([]dirCatalogCheck, len(parts))
-	curDir := matchedRoot
-	for i := 0; i < len(parts); i++ {
-		if i > 0 {
-			curDir = filepath.Join(curDir, parts[i-1])
-		}
-		if entry := s.cache.dirs[curDir]; entry != nil && entry.HasCatalog {
-			ancestorChecks[i] = dirCatalogCheck{
-				hasCatalog:   true,
-				catalogStamp: entry.CatalogStamp,
-				onlineOnly:   entry.Catalog.OnlineOnly,
-			}
-		}
-	}
-	var extraPersonCatalog *dirCatalogCheck
-	personFolderClean := ""
-	if personFolder != "" {
-		personFolderClean = filepath.Clean(personFolder)
-		if !isPathWithinRoot(resolved.Location, personFolderClean) {
-			if entry := s.cache.dirs[personFolderClean]; entry != nil && entry.HasCatalog {
-				chk := dirCatalogCheck{
-					hasCatalog:   true,
-					catalogStamp: entry.CatalogStamp,
-					onlineOnly:   entry.Catalog.OnlineOnly,
-				}
-				extraPersonCatalog = &chk
-			} else {
-				chk := dirCatalogCheck{}
-				extraPersonCatalog = &chk
-			}
-		}
-	}
-	s.cache.mu.Unlock()
 
 	// 1. Validate registry file stamp without parsing JSON or taking scanMu.
-	if !validateRegistryStampUnchanged(ctx, opts.RegistryPath, regStatus, regStamp, customOnlineHook, isOnlineOnly) {
+	if !validateRegistryStampUnchanged(ctx, opts.RegistryPath, pub.scope.RegistryStatus, pub.scope.RegistryStamp, customOnlineHook, isOnlineOnly) {
 		return nil, false
 	}
 
-	// 2. Validate only the target file's ancestor chain, its ancestor catalogs, and the target file itself.
-	validateCatalog := func(dirFD *os.File, dirPath string, chk dirCatalogCheck) bool {
+	// 2. Validate ALL published directories and catalog files across scanRoots (catching
+	// cross-folder hidden records in sibling catalogs, newly added catalogs, and newly added
+	// directories) plus the target file itself, without inspecting unrelated non-catalog files.
+	isWithinRefRoot := func(dirPath string) bool {
+		for _, refRoot := range normRefRoots {
+			if isPathWithinRoot(dirPath, refRoot) {
+				return true
+			}
+		}
+		return false
+	}
+
+	validateCatalog := func(dirFD *os.File, dirPath string, sd publishedDirStamp) bool {
 		meta, err := confined.StatChildNoFollow(dirFD, GenomeConfigFileName)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
-				return !chk.hasCatalog
+				return !sd.HasCatalog
 			}
 			return false
 		}
-		if !chk.hasCatalog || meta.IsSymlink || !meta.IsRegular || stampFromMeta(meta) != chk.catalogStamp {
+		if !sd.HasCatalog || meta.IsSymlink || !meta.IsRegular || stampFromMeta(meta) != sd.CatalogStamp {
 			return false
 		}
 		online := meta.IsOnlineOnly
@@ -1082,7 +1049,55 @@ func (s *Service) tryResolveCachedFileLocation(
 				online = true
 			}
 		}
-		return online == chk.onlineOnly
+		return online == sd.CatalogOnline
+	}
+
+	validatedDirs := make(map[string]struct{}, len(pub.dirs))
+	var validateDirTree func(dirFD *os.File, dirPath string) bool
+	validateDirTree = func(dirFD *os.File, dirPath string) bool {
+		if ctx.Err() != nil {
+			return false
+		}
+		if isWithinRefRoot(dirPath) {
+			return true
+		}
+		if _, done := validatedDirs[dirPath]; done {
+			return true
+		}
+		sd, exists := pub.dirs[dirPath]
+		if !exists || sd.HitEntryLimit {
+			return false
+		}
+		dirMeta, err := confined.FileHandleMeta(dirFD)
+		if err != nil || !dirMeta.IsDir {
+			return false
+		}
+		if !sameDirStamp(stampFromMeta(dirMeta), sd.Stamp) {
+			return false
+		}
+		validatedDirs[dirPath] = struct{}{}
+		if sd.IsRefFolder {
+			return true
+		}
+		if !validateCatalog(dirFD, dirPath, sd) {
+			return false
+		}
+		for _, sub := range sd.Subdirs {
+			childPath := filepath.Join(dirPath, sub)
+			if isWithinRefRoot(childPath) {
+				continue
+			}
+			childFD, oerr := confined.OpenChildDirNoFollow(dirFD, sub)
+			if oerr != nil {
+				return false
+			}
+			childOK := validateDirTree(childFD, childPath)
+			_ = childFD.Close()
+			if !childOK {
+				return false
+			}
+		}
+		return true
 	}
 
 	ok := false
@@ -1090,6 +1105,30 @@ func (s *Service) tryResolveCachedFileLocation(
 		if ctx.Err() != nil {
 			return nil
 		}
+		for _, root := range scanRoots {
+			if ctx.Err() != nil {
+				return nil
+			}
+			if isWithinRefRoot(root) {
+				continue
+			}
+			rootFD, err := confined.OpenDirNoFollow(root)
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					if _, wasPublished := pub.dirs[root]; !wasPublished {
+						continue
+					}
+				}
+				return nil
+			}
+			treeOK := validateDirTree(rootFD, root)
+			_ = rootFD.Close()
+			if !treeOK {
+				return nil
+			}
+		}
+
+		// Validate the target file itself along its symlink-confined path.
 		rootFD, err := confined.OpenDirNoFollow(matchedRoot)
 		if err != nil {
 			return nil
@@ -1101,11 +1140,7 @@ func (s *Service) tryResolveCachedFileLocation(
 			}
 		}()
 
-		walkDir := matchedRoot
-		if !validateCatalog(cur, walkDir, ancestorChecks[0]) {
-			return nil
-		}
-		for i, seg := range parts[:len(parts)-1] {
+		for _, seg := range parts[:len(parts)-1] {
 			if seg == "" || seg == "." || seg == ".." || ctx.Err() != nil {
 				return nil
 			}
@@ -1113,10 +1148,6 @@ func (s *Service) tryResolveCachedFileLocation(
 			_ = cur.Close()
 			cur = next
 			if oerr != nil {
-				return nil
-			}
-			walkDir = filepath.Join(walkDir, seg)
-			if !validateCatalog(cur, walkDir, ancestorChecks[i+1]) {
 				return nil
 			}
 		}
@@ -1139,18 +1170,6 @@ func (s *Service) tryResolveCachedFileLocation(
 			return nil
 		}
 
-		if extraPersonCatalog != nil {
-			pFD, perr := confined.OpenDirNoFollow(personFolderClean)
-			if perr != nil {
-				return nil
-			}
-			catOK := validateCatalog(pFD, personFolderClean, *extraPersonCatalog)
-			_ = pFD.Close()
-			if !catOK {
-				return nil
-			}
-		}
-
 		ok = true
 		return nil
 	})
@@ -1158,12 +1177,10 @@ func (s *Service) tryResolveCachedFileLocation(
 		return nil, false
 	}
 
-	if s.cache.currentGen() != startGen {
-		return nil, false
-	}
-
 	s.cache.mu.Lock()
-	if s.cache.invalidationGen != startGen {
+	if s.cache.invalidationGen != startGen ||
+		s.cache.publishGen != pub.publishGen ||
+		s.cache.published != pub {
 		s.cache.mu.Unlock()
 		return nil, false
 	}
@@ -1362,7 +1379,7 @@ func (s *Service) loadFullSnapshotLocked(
 		s.cache.stats.SnapshotMisses++
 		s.cache.mu.Unlock()
 
-		full, locs, stamps, extDeps, err := s.scanAndBuild(ctx, opts, startGen, normRoots, scanRoots, normRefRoots, normMG, regRes.File, isOnlineOnly)
+		full, locs, stamps, extDeps, pubDirs, err := s.scanAndBuild(ctx, opts, startGen, normRoots, scanRoots, normRefRoots, normMG, regRes.File, isOnlineOnly)
 		if err != nil {
 			return nil, nil, nil, nil, Options{}, 0, nil, err
 		}
@@ -1408,6 +1425,17 @@ func (s *Service) loadFullSnapshotLocked(
 			s.cache.mu.Unlock()
 			// Configuration or cache was invalidated while this scan ran: discard obsolete result and retry.
 			continue
+		}
+		s.cache.publishGen++
+		s.cache.published = &publishedSnapshot{
+			publishGen: s.cache.publishGen,
+			builtGen:   startGen,
+			snapshot:   full,
+			locations:  locs,
+			stamps:     stamps,
+			scope:      curScope,
+			dirs:       pubDirs,
+			truncated:  full.Truncated,
 		}
 		s.cache.lastSnapshot = full
 		s.cache.lastDesktopSnapshot = nil
@@ -2231,11 +2259,12 @@ func (s *Service) scanAndBuild(
 	normMG string,
 	reg *RegistryFile,
 	isOnlineOnly func(context.Context, string) (bool, error),
-) (*Library, map[string]string, map[string]FileStamp, []externalDepCheck, error) {
+) (*Library, map[string]string, map[string]FileStamp, []externalDepCheck, map[string]publishedDirStamp, error) {
 	if s.onScanAndBuildStart != nil {
 		s.onScanAndBuildStart()
 	}
 	seenDirs := make(map[string]struct{})
+	refDirs := make(map[string]FileStamp)
 	var scannedDirs []scannedDirResult
 	totalEntries := 0
 	totalFiles := 0
@@ -2287,6 +2316,7 @@ func (s *Service) scanAndBuild(
 		dirStamp := stampFromMeta(dirMeta)
 
 		if IsReferenceFolder(dirFD, filepath.Base(item.path)) {
+			refDirs[item.path] = dirStamp
 			s.cache.mu.Lock()
 			if s.cache.invalidationGen == startGen {
 				s.cache.dirs[item.path] = &cachedDirEntry{
@@ -2611,6 +2641,7 @@ func (s *Service) scanAndBuild(
 				}
 				if res.isRef {
 					seenDirs[PathID(res.childPath)] = struct{}{}
+					refDirs[res.childPath] = res.dirStamp
 					s.cache.mu.Lock()
 					if s.cache.invalidationGen == startGen {
 						s.cache.dirs[res.childPath] = &cachedDirEntry{
@@ -2783,15 +2814,36 @@ func (s *Service) scanAndBuild(
 	})
 
 	if walkErr != nil {
-		return nil, nil, nil, nil, walkErr
+		return nil, nil, nil, nil, nil, walkErr
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 
 	normBrowseRoots := normalizeConfiguredRoots(effectiveBrowseRoots(opts))
 	lib, locs, stamps, meta := s.assembleLibrary(ctx, scannedDirs, normRoots, normBrowseRoots, scanRoots, normMG, opts, totalEntries, totalFiles, opts.RegistryPath, reg, truncated, opts.IsOnlineOnlyPath != nil, isOnlineOnly)
-	return lib, locs, stamps, meta.externalDeps, nil
+	pubDirs := make(map[string]publishedDirStamp, len(scannedDirs)+len(refDirs))
+	for refPath, refStamp := range refDirs {
+		pubDirs[refPath] = publishedDirStamp{
+			Stamp:       refStamp,
+			IsRefFolder: true,
+		}
+	}
+	for _, sd := range scannedDirs {
+		if sd.entry == nil {
+			continue
+		}
+		pubDirs[sd.entry.Path] = publishedDirStamp{
+			Stamp:         sd.entry.Stamp,
+			Subdirs:       append([]string(nil), sd.entry.Subdirs...),
+			HasCatalog:    sd.entry.HasCatalog,
+			CatalogStamp:  sd.entry.CatalogStamp,
+			CatalogOnline: sd.entry.Catalog.OnlineOnly,
+			HitEntryLimit: sd.entry.HitEntryLimit,
+			IsRefFolder:   sd.entry.IsRefFolder,
+		}
+	}
+	return lib, locs, stamps, meta.externalDeps, pubDirs, nil
 }
 
 type assembledMeta struct {

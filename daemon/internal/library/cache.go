@@ -83,6 +83,32 @@ type externalDepCheck struct {
 	AliasTarget string
 }
 
+// publishedDirStamp is an immutable snapshot of one scanned directory's stamp and
+// catalog metadata recorded when a full snapshot is published. Fast-path file resolution
+// validates against publishedSnapshot.dirs rather than live mutable scanCache.dirs.
+type publishedDirStamp struct {
+	Stamp         FileStamp
+	Subdirs       []string
+	HasCatalog    bool
+	CatalogStamp  FileStamp
+	CatalogOnline bool
+	HitEntryLimit bool
+	IsRefFolder   bool
+}
+
+// publishedSnapshot bundles a published Library snapshot with its immutable lookup and
+// validation metadata so concurrent scans cannot mix generations.
+type publishedSnapshot struct {
+	publishGen uint64
+	builtGen   uint64
+	snapshot   *Library
+	locations  map[string]string
+	stamps     map[string]FileStamp
+	scope      snapshotScopeFingerprint
+	dirs       map[string]publishedDirStamp
+	truncated  bool
+}
+
 type scanCache struct {
 	mu                       sync.Mutex
 	dirs                     map[string]*cachedDirEntry
@@ -99,6 +125,8 @@ type scanCache struct {
 	lastScope                snapshotScopeFingerprint
 	lastJobEpoch             uint64
 	lastEnrichment           scanEnrichmentMask
+	published                *publishedSnapshot
+	publishGen               uint64
 	warmSnapshot             *Library
 	warmScope                snapshotScopeFingerprint
 	warmHasDesktopSelections bool
@@ -156,6 +184,7 @@ func (c *scanCache) isDirty() bool {
 func (c *scanCache) invalidate() uint64 {
 	c.mu.Lock()
 	c.invalidationGen++
+	c.publishGen++
 	hadSnap := c.lastSnapshot != nil || c.lastDesktopSnapshot != nil || c.warmSnapshot != nil
 	c.lastSnapshot = nil
 	c.lastDesktopSnapshot = nil
@@ -163,6 +192,7 @@ func (c *scanCache) invalidate() uint64 {
 	c.lastStamps = nil
 	c.lastScope = snapshotScopeFingerprint{}
 	c.lastEnrichment = 0
+	c.published = nil
 	c.warmSnapshot = nil
 	c.warmScope = snapshotScopeFingerprint{}
 	c.warmHasDesktopSelections = false

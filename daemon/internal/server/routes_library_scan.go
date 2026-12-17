@@ -383,6 +383,19 @@ func (cs *comparisonSlot) Run(ctx context.Context, pyExec string, payload []byte
 }
 
 func (cs *comparisonSlot) RunWithRuntime(ctx context.Context, pyExec string, env []string, cwd string, payload []byte, comparisonID string) (map[string]any, *auth.HTTPError) {
+	return cs.RunPreparedWithRuntime(ctx, pyExec, env, cwd, comparisonID, func(context.Context) ([]byte, *auth.HTTPError) {
+		return payload, nil
+	})
+}
+
+func (cs *comparisonSlot) RunPreparedWithRuntime(
+	ctx context.Context,
+	pyExec string,
+	env []string,
+	cwd string,
+	comparisonID string,
+	prepare func(context.Context) ([]byte, *auth.HTTPError),
+) (map[string]any, *auth.HTTPError) {
 	cs.mu.Lock()
 	if cs.closing {
 		cs.mu.Unlock()
@@ -411,6 +424,30 @@ func (cs *comparisonSlot) RunWithRuntime(ctx context.Context, pyExec string, env
 		cs.mu.Unlock()
 	}()
 
+	if err := runCtx.Err(); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return interruptedSuggestion("time_limit"), nil
+		}
+		return interruptedSuggestion("cancelled"), nil
+	}
+
+	payload, prepErr := prepare(runCtx)
+	cs.mu.Lock()
+	wasCancelled := cs.isCancelledLocked(comparisonID)
+	cs.mu.Unlock()
+	if wasCancelled {
+		return interruptedSuggestion("cancelled"), nil
+	}
+	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+		return interruptedSuggestion("time_limit"), nil
+	}
+	if errors.Is(runCtx.Err(), context.Canceled) {
+		return interruptedSuggestion("cancelled"), nil
+	}
+	if prepErr != nil {
+		return nil, prepErr
+	}
+
 	res, startErr := jobs.RunHardenedPython(runCtx, jobs.PythonRunOptions{
 		Executable:     pyExec,
 		Args:           []string{"-m", "wgsextract_cli.server.library_suggest"},
@@ -422,7 +459,7 @@ func (cs *comparisonSlot) RunWithRuntime(ctx context.Context, pyExec string, env
 	})
 
 	cs.mu.Lock()
-	wasCancelled := cs.isCancelledLocked(comparisonID)
+	wasCancelled = cs.isCancelledLocked(comparisonID)
 	cs.mu.Unlock()
 	if wasCancelled {
 		return interruptedSuggestion("cancelled"), nil
@@ -1467,30 +1504,46 @@ func (s *Server) handleNativeLibrarySuggest(w http.ResponseWriter, r *http.Reque
 	stopWatch := context.AfterFunc(ws.ctx, cancel)
 	defer stopWatch()
 
-	snap, snapErr := lib.Snapshot(callCtx, library.SnapshotOptions{IncludeUnlisted: true})
-	if snapErr != nil {
-		s.writeNativeLibraryError(w, r, snapErr, true)
-		return
-	}
-
-	reqPayload, err := json.Marshal(map[string]any{
-		"root":             rootStr,
-		"path":             pathStr,
-		"library_roots":    lib.AllowedRoots(),
-		"browse_roots":     lib.BrowseRoots(),
-		"registry_path":    lib.RegistryPath(),
-		"config_path":      s.explicitConfigFilePath(),
-		"workspace_dir":    s.activeWorkspaceDir(),
-		"reference":        nil,
-		"library_snapshot": buildSuggestLibrarySnapshot(snap),
-	})
-	if err != nil {
-		writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Code: "internal", Message: "Could not encode comparison request."}, true)
-		return
-	}
-
 	pyExec, pyEnv, pyCwd := pyEval.ResolvePythonRuntime()
-	report, rherr := s.comparisonSlot.RunWithRuntime(callCtx, pyExec, pyEnv, pyCwd, reqPayload, idStr)
+	report, rherr := s.comparisonSlot.RunPreparedWithRuntime(
+		callCtx,
+		pyExec,
+		pyEnv,
+		pyCwd,
+		idStr,
+		func(runCtx context.Context) ([]byte, *auth.HTTPError) {
+			preview, snapErr := lib.SuggestPreviewSnapshot(runCtx)
+			if snapErr != nil {
+				if runCtx.Err() != nil {
+					return nil, nil
+				}
+				return nil, &auth.HTTPError{
+					Status:  http.StatusServiceUnavailable,
+					Code:    "comparison_unavailable",
+					Message: "The comparison did not finish.",
+				}
+			}
+			reqPayload, err := json.Marshal(map[string]any{
+				"root":             rootStr,
+				"path":             pathStr,
+				"library_roots":    lib.AllowedRoots(),
+				"browse_roots":     lib.BrowseRoots(),
+				"registry_path":    lib.RegistryPath(),
+				"config_path":      s.explicitConfigFilePath(),
+				"workspace_dir":    s.activeWorkspaceDir(),
+				"reference":        nil,
+				"library_snapshot": buildSuggestPreviewPayload(preview),
+			})
+			if err != nil {
+				return nil, &auth.HTTPError{
+					Status:  http.StatusInternalServerError,
+					Code:    "internal",
+					Message: "Could not encode comparison request.",
+				}
+			}
+			return reqPayload, nil
+		},
+	)
 	if rherr != nil {
 		writeHTTPError(w, rherr, true)
 		return
@@ -1499,9 +1552,9 @@ func (s *Server) handleNativeLibrarySuggest(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, report)
 }
 
-func buildSuggestLibrarySnapshot(snap *library.Library) map[string]any {
-	filterVCFs := func(files []library.LibraryFile) []map[string]any {
-		out := make([]map[string]any, 0)
+func buildSuggestPreviewPayload(preview *library.SuggestPreview) map[string]any {
+	encodeFiles := func(files []library.SuggestPreviewFile) []map[string]any {
+		out := make([]map[string]any, 0, len(files))
 		for _, f := range files {
 			if f.Kind != library.KindVCF || f.Location == "" {
 				continue
@@ -1517,12 +1570,12 @@ func buildSuggestLibrarySnapshot(snap *library.Library) map[string]any {
 		return out
 	}
 	people := make([]map[string]any, 0)
-	var unassigned []map[string]any
+	unassigned := make([]map[string]any, 0)
 	truncated := false
-	if snap != nil {
-		truncated = snap.Truncated
-		for _, p := range snap.People {
-			vcfs := filterVCFs(p.Files)
+	if preview != nil {
+		truncated = preview.Truncated
+		for _, p := range preview.People {
+			vcfs := encodeFiles(p.Files)
 			if len(vcfs) == 0 {
 				continue
 			}
@@ -1531,10 +1584,7 @@ func buildSuggestLibrarySnapshot(snap *library.Library) map[string]any {
 				"files": vcfs,
 			})
 		}
-		unassigned = filterVCFs(snap.Unassigned)
-	}
-	if unassigned == nil {
-		unassigned = []map[string]any{}
+		unassigned = encodeFiles(preview.Unassigned)
 	}
 	return map[string]any{
 		"truncated":  truncated,

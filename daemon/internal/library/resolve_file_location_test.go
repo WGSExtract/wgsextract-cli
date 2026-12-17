@@ -193,3 +193,388 @@ func TestResolveFileLocationFastPathFallsBackOnFileOrRegistryChange(t *testing.T
 		t.Fatalf("expected nil after deleting target file, got %+v", rfDeleted)
 	}
 }
+
+// Regression test for Astra Finding 1 (P0): a sibling folder's genome.toml can hide
+// a file in another folder via a cross-folder [[files]] reference, so the ResolveFileLocation
+// fast path MUST validate all published catalogs and immediately observe visibility changes.
+func TestResolveFileLocationSiblingCatalogCrossFolderHideInvalidatesFastPath(t *testing.T) {
+	tmp := realTempDir(t)
+	libRoot := filepath.Join(tmp, "library")
+	stateDir := filepath.Join(tmp, "state")
+	aliceDir := filepath.Join(libRoot, "Alice")
+	bobDir := filepath.Join(libRoot, "Bob")
+	for _, d := range []string{aliceDir, bobDir, stateDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	vcfHeader := []byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
+	aliceFile := filepath.Join(aliceDir, "alice.vcf")
+	bobFile := filepath.Join(bobDir, "bob.vcf")
+	if err := os.WriteFile(aliceFile, vcfHeader, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bobFile, vcfHeader, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	bobCatalog := filepath.Join(bobDir, GenomeConfigFileName)
+	initialBobTOML := "name = \"Bob\"\n"
+	if err := os.WriteFile(bobCatalog, []byte(initialBobTOML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := NewService(Options{
+		AllowedRoots: []string{libRoot},
+		RegistryPath: filepath.Join(stateDir, "library.json"),
+	})
+
+	snap, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
+	if err != nil {
+		t.Fatalf("initial Snapshot: %v", err)
+	}
+	var aliceID string
+	for _, p := range snap.People {
+		for _, f := range p.Files {
+			if f.Name == "alice.vcf" {
+				aliceID = f.ID
+			}
+		}
+	}
+	if aliceID == "" {
+		t.Fatalf("alice.vcf not found in initial snapshot: %+v", snap.People)
+	}
+
+	// Confirm fast-path hit before sibling catalog changes.
+	hitsBefore := svc.Stats().FileResolveHits
+	rf, err := svc.ResolveFileLocation(context.Background(), aliceID, SnapshotOptions{RedactRemote: true})
+	if err != nil || rf == nil || rf.Location != aliceFile {
+		t.Fatalf("expected fast-path resolution of alice.vcf, got rf=%+v err=%v", rf, err)
+	}
+	if svc.Stats().FileResolveHits != hitsBefore+1 {
+		t.Fatalf("expected FileResolveHits=%d, got %d", hitsBefore+1, svc.Stats().FileResolveHits)
+	}
+
+	// Case A: Edit existing sibling catalog in place to hide ../Alice/alice.vcf via cross-folder reference.
+	hideAliceTOML := "name = \"Bob\"\n\n[[files]]\npath = \"../Alice/alice.vcf\"\nrole = \"vcf\"\nhidden = true\n"
+	if err := os.WriteFile(bobCatalog, []byte(hideAliceTOML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rfAfterEdit, err := svc.ResolveFileLocation(context.Background(), aliceID, SnapshotOptions{RedactRemote: true})
+	if err != nil {
+		t.Fatalf("ResolveFileLocation after sibling catalog edit: %v", err)
+	}
+	if rfAfterEdit != nil {
+		t.Fatalf("expected alice.vcf to be hidden after sibling catalog cross-folder hide, got %+v", rfAfterEdit)
+	}
+
+	// Case B: Remove sibling catalog, re-snapshot (Bob has HasCatalog=false, alice.vcf visible again),
+	// then create a brand-new sibling catalog hiding ../Alice/alice.vcf.
+	if err := os.Remove(bobCatalog); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true}); err != nil {
+		t.Fatalf("re-Snapshot without Bob catalog: %v", err)
+	}
+	rfVisible, err := svc.ResolveFileLocation(context.Background(), aliceID, SnapshotOptions{RedactRemote: true})
+	if err != nil || rfVisible == nil {
+		t.Fatalf("expected alice.vcf visible again after removing sibling catalog, got rf=%+v err=%v", rfVisible, err)
+	}
+
+	if err := os.WriteFile(bobCatalog, []byte(hideAliceTOML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rfAfterNewCatalog, err := svc.ResolveFileLocation(context.Background(), aliceID, SnapshotOptions{RedactRemote: true})
+	if err != nil {
+		t.Fatalf("ResolveFileLocation after creating sibling catalog: %v", err)
+	}
+	if rfAfterNewCatalog != nil {
+		t.Fatalf("expected alice.vcf to be hidden after newly created sibling catalog, got %+v", rfAfterNewCatalog)
+	}
+}
+
+// Regression test for Astra Finding 2 (P0): cached file resolution MUST NOT mix an older
+// published snapshot with mutable live scanCache.dirs updated mid-scan, and MUST reject
+// fast-path hits when a concurrent snapshot publication advances publishGen.
+func TestResolveFileLocationDoesNotMixSnapshotGenerationsDuringConcurrentScan(t *testing.T) {
+	t.Run("InProgressScanMutatingDirCache", func(t *testing.T) {
+		tmp := realTempDir(t)
+		libRoot := filepath.Join(tmp, "library")
+		stateDir := filepath.Join(tmp, "state")
+		aliceDir := filepath.Join(libRoot, "Alice")
+		bobDir := filepath.Join(libRoot, "Bob")
+		zedDir := filepath.Join(libRoot, "Zed")
+		for _, d := range []string{aliceDir, bobDir, zedDir, stateDir} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		vcfHeader := []byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
+		aliceFile := filepath.Join(aliceDir, "alice.vcf")
+		zedFile := filepath.Join(zedDir, "zed.vcf")
+		bobCatalog := filepath.Join(bobDir, GenomeConfigFileName)
+		if err := os.WriteFile(aliceFile, vcfHeader, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(zedFile, vcfHeader, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(bobCatalog, []byte("name = \"Bob\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		var hookMu sync.Mutex
+		pauseOnZed := false
+		pausedInScan := make(chan struct{})
+		releaseScan := make(chan struct{})
+		var pauseOnce sync.Once
+
+		svc := NewService(Options{
+			AllowedRoots: []string{libRoot},
+			RegistryPath: filepath.Join(stateDir, "library.json"),
+			Workers:      1, // deterministic alphabetical walk: Alice -> Bob -> Zed
+			IsOnlineOnlyPath: func(_ context.Context, p string) (bool, error) {
+				hookMu.Lock()
+				shouldPause := pauseOnZed && filepath.Clean(p) == filepath.Clean(zedFile)
+				hookMu.Unlock()
+				if shouldPause {
+					pauseOnce.Do(func() { close(pausedInScan) })
+					<-releaseScan
+				}
+				return false, nil
+			},
+		})
+
+		snap, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
+		if err != nil {
+			t.Fatalf("initial Snapshot: %v", err)
+		}
+		var aliceID string
+		for _, p := range snap.People {
+			for _, f := range p.Files {
+				if f.Name == "alice.vcf" {
+					aliceID = f.ID
+				}
+			}
+		}
+		if aliceID == "" {
+			t.Fatalf("alice.vcf not found in initial snapshot")
+		}
+
+		// Update Bob's catalog to hide ../Alice/alice.vcf, and also touch zed.vcf so
+		// scanAndBuild inspects zed.vcf AFTER Bob's new catalog stamp is written to s.cache.dirs.
+		hideAliceTOML := "name = \"Bob\"\n\n[[files]]\npath = \"../Alice/alice.vcf\"\nrole = \"vcf\"\nhidden = true\n"
+		if err := os.WriteFile(bobCatalog, []byte(hideAliceTOML), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		updatedZed := append(append([]byte(nil), vcfHeader...), []byte("chr1\t10\t.\tA\tG\t50\tPASS\t.\n")...)
+		if err := os.WriteFile(zedFile, updatedZed, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		hookMu.Lock()
+		pauseOnZed = true
+		hookMu.Unlock()
+
+		scanDone := make(chan error, 1)
+		go func() {
+			_, serr := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
+			scanDone <- serr
+		}()
+
+		select {
+		case <-pausedInScan:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for concurrent Snapshot to pause mid-scan on zed.vcf")
+		}
+
+		// Confirm we are in the exact mixed-generation window: live s.cache.dirs[bobDir]
+		// already has the new catalog stamp while s.cache.published still holds pub1!
+		svc.cache.mu.Lock()
+		liveBob := svc.cache.dirs[bobDir]
+		pubBob := svc.cache.published.dirs[bobDir]
+		svc.cache.mu.Unlock()
+		if liveBob == nil || liveBob.CatalogStamp == pubBob.CatalogStamp {
+			close(releaseScan)
+			<-scanDone
+			t.Fatalf("test setup failed to reach mixed-generation window: liveBob=%+v pubBob=%+v", liveBob, pubBob)
+		}
+
+		hitsBefore := svc.Stats().FileResolveHits
+		resolveCh := make(chan struct {
+			rf  *ResolvedFile
+			err error
+		}, 1)
+		go func() {
+			rf, rerr := svc.ResolveFileLocation(context.Background(), aliceID, SnapshotOptions{RedactRemote: true})
+			resolveCh <- struct {
+				rf  *ResolvedFile
+				err error
+			}{rf, rerr}
+		}()
+
+		// While scanAndBuild is still paused, ResolveFileLocation MUST NOT return stale
+		// alice.vcf from pub1; it must reject the fast path and wait for scanMu.
+		select {
+		case got := <-resolveCh:
+			close(releaseScan)
+			<-scanDone
+			t.Fatalf("ResolveFileLocation returned early with mixed snapshot/dir state: rf=%+v err=%v", got.rf, got.err)
+		case <-time.After(50 * time.Millisecond):
+		}
+
+		close(releaseScan)
+		if serr := <-scanDone; serr != nil {
+			t.Fatalf("concurrent Snapshot failed: %v", serr)
+		}
+
+		select {
+		case got := <-resolveCh:
+			if got.err != nil {
+				t.Fatalf("ResolveFileLocation failed: %v", got.err)
+			}
+			if got.rf != nil {
+				t.Fatalf("expected nil (hidden) after concurrent scan published, got %+v", got.rf)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for ResolveFileLocation after releasing scan")
+		}
+		if svc.Stats().FileResolveHits != hitsBefore {
+			t.Fatalf("stale fast path must not record a hit: before=%d after=%d", hitsBefore, svc.Stats().FileResolveHits)
+		}
+	})
+
+	t.Run("ConcurrentPublishAdvancesPublishGen", func(t *testing.T) {
+		tmp := realTempDir(t)
+		libRoot := filepath.Join(tmp, "library")
+		stateDir := filepath.Join(tmp, "state")
+		aliceDir := filepath.Join(libRoot, "Alice")
+		bobDir := filepath.Join(libRoot, "Bob")
+		for _, d := range []string{aliceDir, bobDir, stateDir} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		vcfHeader := []byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
+		aliceFile := filepath.Join(aliceDir, "alice.vcf")
+		bobFile := filepath.Join(bobDir, "bob.vcf")
+		if err := os.WriteFile(aliceFile, vcfHeader, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(bobFile, vcfHeader, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		var hookMu sync.Mutex
+		pauseAliceOnce := false
+		inFastPath := make(chan struct{})
+		releaseFastPath := make(chan struct{})
+		var once sync.Once
+
+		svc := NewService(Options{
+			AllowedRoots: []string{libRoot},
+			RegistryPath: filepath.Join(stateDir, "library.json"),
+			IsOnlineOnlyPath: func(_ context.Context, p string) (bool, error) {
+				hookMu.Lock()
+				shouldPause := pauseAliceOnce && filepath.Clean(p) == filepath.Clean(aliceFile)
+				if shouldPause {
+					pauseAliceOnce = false
+				}
+				hookMu.Unlock()
+				if shouldPause {
+					once.Do(func() { close(inFastPath) })
+					<-releaseFastPath
+				}
+				return false, nil
+			},
+		})
+
+		snap, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
+		if err != nil {
+			t.Fatalf("initial Snapshot: %v", err)
+		}
+		var aliceID string
+		for _, p := range snap.People {
+			for _, f := range p.Files {
+				if f.Name == "alice.vcf" {
+					aliceID = f.ID
+				}
+			}
+		}
+		if aliceID == "" {
+			t.Fatalf("alice.vcf not found in initial snapshot")
+		}
+
+		svc.cache.mu.Lock()
+		pubGenBefore := svc.cache.publishGen
+		invGenBefore := svc.cache.invalidationGen
+		svc.cache.mu.Unlock()
+
+		hookMu.Lock()
+		pauseAliceOnce = true
+		hookMu.Unlock()
+
+		hitsBefore := svc.Stats().FileResolveHits
+		resolveCh := make(chan struct {
+			rf  *ResolvedFile
+			err error
+		}, 1)
+		go func() {
+			rf, rerr := svc.ResolveFileLocation(context.Background(), aliceID, SnapshotOptions{IncludeUnlisted: true})
+			resolveCh <- struct {
+				rf  *ResolvedFile
+				err error
+			}{rf, rerr}
+		}()
+
+		select {
+		case <-inFastPath:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for ResolveFileLocation fast path to pause on alice.vcf")
+		}
+
+		// Modify unrelated bob.vcf and publish a replacement snapshot WITHOUT calling Invalidate().
+		updatedBob := append(append([]byte(nil), vcfHeader...), []byte("chr1\t20\t.\tC\tT\t50\tPASS\t.\n")...)
+		if err := os.WriteFile(bobFile, updatedBob, 0o600); err != nil {
+			close(releaseFastPath)
+			t.Fatal(err)
+		}
+		if _, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true}); err != nil {
+			close(releaseFastPath)
+			t.Fatalf("replacement Snapshot: %v", err)
+		}
+
+		svc.cache.mu.Lock()
+		pubGenAfter := svc.cache.publishGen
+		invGenAfter := svc.cache.invalidationGen
+		svc.cache.mu.Unlock()
+		if pubGenAfter <= pubGenBefore {
+			close(releaseFastPath)
+			t.Fatalf("expected publishGen to advance on snapshot publish: before=%d after=%d", pubGenBefore, pubGenAfter)
+		}
+		if invGenAfter != invGenBefore {
+			close(releaseFastPath)
+			t.Fatalf("unexpected invalidationGen change on publish: before=%d after=%d", invGenBefore, invGenAfter)
+		}
+
+		close(releaseFastPath)
+		select {
+		case got := <-resolveCh:
+			if got.err != nil {
+				t.Fatalf("ResolveFileLocation failed: %v", got.err)
+			}
+			if got.rf == nil || got.rf.Location != aliceFile {
+				t.Fatalf("expected fallback resolution of alice.vcf, got %+v", got.rf)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for ResolveFileLocation after concurrent publish")
+		}
+
+		if svc.Stats().FileResolveHits != hitsBefore {
+			t.Fatalf("fast path must reject stale generation when publishGen advances: before=%d after=%d", hitsBefore, svc.Stats().FileResolveHits)
+		}
+	})
+}
