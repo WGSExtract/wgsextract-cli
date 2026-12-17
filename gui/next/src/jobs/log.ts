@@ -6,6 +6,7 @@ export interface LogSnapshot {
   text: string;
   truncated: boolean;
   offset?: number;
+  generation?: string;
   unchanged?: boolean;
   fullUrl?: string;
 }
@@ -44,6 +45,11 @@ export function parseLogOffset(response: Response): number | undefined {
   return parseContentRangeTotal(response.headers.get("content-range"));
 }
 
+export function parseLogGeneration(response: Response): string | undefined {
+  const raw = response.headers.get("x-wgse-log-generation")?.trim();
+  return raw || undefined;
+}
+
 export function nextLogPollDelayMs(unchangedCount: number, baseMs = LOG_POLL_BASE_MS, maxMs = LOG_POLL_MAX_MS): number {
   if (unchangedCount <= 0) return baseMs;
   return Math.min(maxMs, baseMs * 2 ** Math.min(unchangedCount, 4));
@@ -51,7 +57,7 @@ export function nextLogPollDelayMs(unchangedCount: number, baseMs = LOG_POLL_BAS
 
 export async function readLogSnapshot(
   response: Response
-): Promise<{ text: string; truncated: boolean; offset?: number }> {
+): Promise<{ text: string; truncated: boolean; offset?: number; generation?: string }> {
   const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader();
   let text = "";
   let truncated = response.headers.get("x-wgse-log-truncated") === "1";
@@ -68,5 +74,11 @@ export async function readLogSnapshot(
     reader?.releaseLock();
   }
   const offset = parseLogOffset(response);
-  return offset !== undefined ? { text, truncated, offset } : { text, truncated };
+  const generation = parseLogGeneration(response);
+  return {
+    text,
+    truncated,
+    ...(offset !== undefined ? { offset } : {}),
+    ...(generation !== undefined ? { generation } : {}),
+  };
 }

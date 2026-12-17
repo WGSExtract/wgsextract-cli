@@ -2681,3 +2681,51 @@ test(
     assert.equal(await probes.count(), 0);
   }
 );
+
+test("#2785: opening a completed job's JobLog fetches once and does not loop", { timeout: 30_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  page.setDefaultTimeout(10_000);
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
+  const job = {
+    id: "completed-log-once",
+    op: "qc/coverage",
+    status: "succeeded",
+    kind: "job",
+    created: "2026-12-16T00:00:00Z",
+    finished: "2026-12-16T00:01:00Z",
+  };
+  let logFetches = 0;
+  await page.route(/\/api\/next\/jobs\?detail=1(?:&connect=1)?$/, (route) =>
+    route.fulfill({ json: { jobs: [job], complete: true } })
+  );
+  await page.route("**/api/next/jobs/events", (route) => route.fulfill({ status: 404, body: "not found" }));
+  await page.route("**/api/next/jobs/completed-log-once?connect=1", (route) => route.fulfill({ json: job }));
+  await page.route("**/api/next/jobs/completed-log-once/outputs", (route) => route.fulfill({ json: { files: [] } }));
+  await page.route("**/api/next/jobs/completed-log-once/provenance", (route) =>
+    route.fulfill({ json: { provenance: null } })
+  );
+  await page.route("**/api/next/jobs/completed-log-once/log", (route) => {
+    logFetches += 1;
+    return route.fulfill({
+      status: 200,
+      body: "Completed log output\n",
+      headers: {
+        "x-wgse-log-offset": "21",
+        "x-wgse-log-generation": "v1-21-0123456789abcdef0123456789abcdef",
+        "x-wgse-full-log": `/next-job-log/completed-log-once/${"B".repeat(43)}`,
+      },
+    });
+  });
+
+  await page.goto(`${url}/next/jobs/completed-log-once`, { waitUntil: "domcontentloaded" });
+  await page.getByText("Log", { exact: true }).click();
+  const output = page.getByRole("region", { name: "Job output" });
+  await output.waitFor();
+  assert.equal(await output.textContent(), "Completed log output\n");
+
+  // Wait several frames/timers to verify no reactive $effect loop re-fetches the completed job's log.
+  await page.waitForTimeout(500);
+  assert.equal(logFetches, 1, "completed job's JobLog must fetch once and not loop");
+});

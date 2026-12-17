@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import ArtifactActions from "../components/ArtifactActions.svelte";
   import { desktopLocation, desktopWebview } from "../desktop-location.ts";
   import { message } from "../locale.ts";
@@ -31,6 +31,8 @@
     open?: boolean;
   } = $props();
   let initializedDefault = false;
+  let latestJobId: string | undefined;
+  let lastRefresh = 0;
   let latest = $state.raw<Awaited<ReturnType<JobsApi["log"]>>>();
   let shown = $state.raw<typeof latest>();
   let logState = $state<"loading" | "error" | "ready">("loading");
@@ -62,6 +64,8 @@
     const live = running;
     const jobApi = api;
     const revision = refresh;
+    const forcedRefresh = revision !== lastRefresh;
+    lastRefresh = revision;
     const request = new AbortController();
     if (showCommand) {
       void jobApi
@@ -71,10 +75,13 @@
         })
         .catch(() => undefined);
     }
-    let currentSnapshot = revision ? undefined : latest;
+    const previousForJob = untrack(() => (latestJobId === jobId ? latest : undefined));
+    let currentSnapshot = forcedRefresh ? undefined : previousForJob;
     let unchangedPolls = 0;
-    if (revision) {
+    if (forcedRefresh || latestJobId !== jobId) {
+      latestJobId = jobId;
       latest = undefined;
+      shown = undefined;
       logState = "loading";
     }
     void tick().then(() => {
@@ -86,15 +93,22 @@
         try {
           const value = await jobApi.log(jobId, pollSignal, currentSnapshot);
           if (pollSignal.aborted) return null;
-          const changed =
+          const contentChanged =
+            currentSnapshot === undefined ||
             value.unchanged === false ||
             (value.unchanged === undefined &&
-              (currentSnapshot?.text !== value.text || currentSnapshot?.truncated !== value.truncated));
+              (currentSnapshot.text !== value.text ||
+                currentSnapshot.truncated !== value.truncated ||
+                currentSnapshot.generation !== value.generation));
+          const fullUrlChanged = currentSnapshot?.fullUrl !== value.fullUrl;
           currentSnapshot = value;
-          latest = value;
           logError = undefined;
           logState = "ready";
-          if (changed) {
+          if (contentChanged || fullUrlChanged) {
+            latestJobId = jobId;
+            latest = value;
+          }
+          if (contentChanged) {
             unchangedPolls = 0;
             if (!paused) follow();
           } else {

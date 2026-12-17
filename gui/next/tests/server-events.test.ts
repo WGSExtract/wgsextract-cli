@@ -935,3 +935,85 @@ test("#2785: streamServerEventsOnce forwards Last-Event-ID, decodes multi-line f
   assert.equal(unauth.status, 401);
   assert.equal(unauthorizedCalls, 1);
 });
+
+test("#2785: watchServerEvents preserves last accepted Last-Event-ID across read error and heartbeat timeout interrupts", async (t) => {
+  const encoder = new TextEncoder();
+  const seenLastIds: Array<string | null> = [];
+  const received: Array<{ id?: string; data: string }> = [];
+  let attempt = 0;
+
+  installMockEnvironment(t, (_path, init) => {
+    const headers = new Headers(init?.headers);
+    seenLastIds.push(headers.get("last-event-id"));
+    attempt += 1;
+
+    if (attempt === 1) {
+      // Stream 1 delivers accepted frames 41 and 42, starts an incomplete frame 43, then errors on read.
+      let pulled = 0;
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulled += 1;
+          if (pulled === 1) {
+            controller.enqueue(
+              encoder.encode("id: 41\ndata: first\n\nid: 42\ndata: second\n\nid: 43\ndata: partial-without-end")
+            );
+            return;
+          }
+          controller.error(new Error("connection reset by peer"));
+        },
+      });
+      return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+    }
+
+    if (attempt === 2) {
+      // Stream 2 delivers accepted frame 77, then stalls until heartbeatTimeoutMs interrupts it.
+      let pulled = 0;
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulled += 1;
+          if (pulled === 1) {
+            controller.enqueue(encoder.encode("id: 77\ndata: resumed\n\n"));
+            return;
+          }
+          // Leave reader.read() pending so heartbeat timeout fires.
+          return new Promise<void>(() => undefined);
+        },
+      });
+      return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+    }
+
+    // Stream 3 stops cleanly after recording its Last-Event-ID header.
+    return new Response("done", { status: 410 });
+  });
+
+  let stopReason: string | undefined;
+  const stop = watchServerEvents(
+    "/v1/jobs/j-resume/events",
+    (_event, data, id) => {
+      received.push({ id, data });
+    },
+    () => undefined,
+    {
+      baseDelayMs: 5,
+      maxDelayMs: 10,
+      heartbeatTimeoutMs: 25,
+      onStop: (reason) => {
+        stopReason = reason;
+      },
+    }
+  );
+  t.after(stop);
+
+  const deadline = Date.now() + 2_000;
+  while (stopReason === undefined && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+
+  assert.equal(stopReason, "client_error");
+  assert.deepEqual(received, [
+    { id: "41", data: "first" },
+    { id: "42", data: "second" },
+    { id: "77", data: "resumed" },
+  ]);
+  assert.deepEqual(seenLastIds, [null, "42", "77"]);
+});

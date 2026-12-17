@@ -19,6 +19,7 @@ import {
   setLocale,
   snapshotCatalogues,
 } from "../src/locale.ts";
+import { makeLazy } from "../src/route-loaders.ts";
 
 const SRC_ROOT = fileURLToPath(new URL("../src", import.meta.url));
 
@@ -133,4 +134,57 @@ test("#2785: ensureCatalogueSection lazily loads route sections and syncs them a
   await ensureCatalogueSection("tasks");
   assert.equal(message("next.data.recipe.test"), "Starten");
   assert.deepEqual(loads, ["en:learn", "de:core", "de:learn", "en:tasks", "de:tasks"]);
+});
+
+test("#2785: transient English section failure propagates without caching broken route and succeeds on retry", async (t) => {
+  const original = snapshotCatalogues();
+  t.after(() => {
+    setLocale("en");
+    if (original) installCatalogues(original);
+  });
+
+  installCatalogues({ en: { "next.core.hi": "Hello" } }, { section: "core" });
+  let enLearnAttempts = 0;
+  let deLearnAttempts = 0;
+  registerSectionLoaders({
+    en: {
+      learn: () => {
+        enLearnAttempts += 1;
+        if (enLearnAttempts === 1) {
+          return Promise.reject(new Error("transient chunk load failure"));
+        }
+        return Promise.resolve({ default: { "next.learn.glossary.dna": "DNA" } });
+      },
+    },
+    de: {
+      learn: () => {
+        deLearnAttempts += 1;
+        return Promise.reject(new Error("de chunk offline"));
+      },
+    },
+  });
+
+  const route = makeLazy(async () => {
+    await ensureCatalogueSection("learn");
+    return { default: "LearnComponent" };
+  });
+
+  setLocale("en");
+  await assert.rejects(route.load(), /transient chunk load failure/);
+  assert.equal(route.current, undefined, "failed English section load must not cache the lazy route");
+  assert.equal(enLearnAttempts, 1);
+  assert.equal(message("next.learn.glossary.dna"), "next.learn.glossary.dna");
+
+  // Retry succeeds cleanly and resolves the English catalogue instead of permanently exposing raw keys.
+  const loaded = await route.load();
+  assert.equal(loaded, "LearnComponent");
+  assert.equal(route.current, "LearnComponent");
+  assert.equal(enLearnAttempts, 2);
+  assert.equal(message("next.learn.glossary.dna"), "DNA");
+
+  // Non-English section failure still falls back gracefully to the loaded English section.
+  setLocale("de");
+  await ensureCatalogueSection("learn");
+  assert.equal(deLearnAttempts, 1);
+  assert.equal(message("next.learn.glossary.dna"), "DNA");
 });

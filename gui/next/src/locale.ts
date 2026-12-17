@@ -78,37 +78,40 @@ function loadLocaleSection(targetLocale: Locale, section: CatalogueSection): Pro
   if (existing) return existing;
   const loader = sectionLoaders?.[targetLocale]?.[section];
   if (!loader) return Promise.resolve();
-  const pending = loader()
-    .then(({ default: table }) => {
-      catalogues = {
-        ...catalogues,
-        [targetLocale]: { ...catalogues?.[targetLocale], ...table },
-      };
-      let loaded = loadedSections.get(targetLocale);
-      if (!loaded) {
-        loaded = new Set<CatalogueSection>();
-        loadedSections.set(targetLocale, loaded);
-      }
-      loaded.add(section);
-      notify?.();
-    })
-    .catch(() => {
-      // Fall back to the installed English catalogue if the chunk cannot be loaded.
-    })
-    .finally(() => {
-      loadingSections.delete(key);
-    });
+  const loadedPromise = loader().then(({ default: table }) => {
+    catalogues = {
+      ...catalogues,
+      [targetLocale]: { ...catalogues?.[targetLocale], ...table },
+    };
+    let loaded = loadedSections.get(targetLocale);
+    if (!loaded) {
+      loaded = new Set<CatalogueSection>();
+      loadedSections.set(targetLocale, loaded);
+    }
+    loaded.add(section);
+    notify?.();
+  });
+  const handled =
+    targetLocale === "en"
+      ? loadedPromise
+      : loadedPromise.catch(() => {
+          // Fall back to the installed English catalogue if a non-English chunk cannot be loaded.
+        });
+  const pending = handled.finally(() => {
+    loadingSections.delete(key);
+  });
   loadingSections.set(key, pending);
   return pending;
 }
 
 export function ensureCatalogueSection(section: Exclude<CatalogueSection, "core">): Promise<void> {
-  requestedSections.add(section);
   const tasks: Promise<void>[] = [loadLocaleSection("en", section)];
   if (locale !== "en") {
     tasks.push(loadLocaleSection(locale, section));
   }
-  return Promise.all(tasks).then(() => undefined);
+  return Promise.all(tasks).then(() => {
+    requestedSections.add(section);
+  });
 }
 
 export function ensureLocaleLoaded(value: Locale): Promise<void> {

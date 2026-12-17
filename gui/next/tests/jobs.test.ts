@@ -1031,3 +1031,170 @@ test("#2785: GUI Job, Estimate, Capabilities and OnlineOnlyDisclosure stay align
   assert.equal(typeof checkCapabilities, "function");
   assert.equal(typeof checkEstimate, "function");
 });
+
+test("#2785: createJobsApi().log preserves split partial lines, held-back UTF-8, and split CRLF without synthetic newlines", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const originalWindow = (globalThis as Record<string, unknown>).window;
+  const originalDocument = (globalThis as Record<string, unknown>).document;
+  const originalLocation = (globalThis as Record<string, unknown>).location;
+  (globalThis as Record<string, unknown>).window = { __GFC_API_TOKEN__: "tok" };
+  (globalThis as Record<string, unknown>).document = { querySelector: () => null };
+  (globalThis as Record<string, unknown>).location = { origin: "http://127.0.0.1:8787" };
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    if (originalWindow === undefined) delete (globalThis as Record<string, unknown>).window;
+    else (globalThis as Record<string, unknown>).window = originalWindow;
+    if (originalDocument === undefined) delete (globalThis as Record<string, unknown>).document;
+    else (globalThis as Record<string, unknown>).document = originalDocument;
+    if (originalLocation === undefined) delete (globalThis as Record<string, unknown>).location;
+    else (globalThis as Record<string, unknown>).location = originalLocation;
+  });
+
+  const seenRanges: Array<string | null> = [];
+  const seenGens: Array<string | null> = [];
+  let call = 0;
+  const gen = "v1-3-0123456789abcdef0123456789abcdef";
+
+  globalThis.fetch = (_input, init) => {
+    const headers = new Headers(init?.headers);
+    seenRanges.push(headers.get("range"));
+    seenGens.push(headers.get("x-wgse-log-generation"));
+    call += 1;
+    if (call === 1) {
+      // Partial line "hel" (NO synthetic trailing newline) with byte 3 held back for incomplete UTF-8.
+      return Promise.resolve(
+        new Response("hel", {
+          status: 200,
+          headers: { "x-wgse-log-offset": "3", "x-wgse-log-generation": gen },
+        })
+      );
+    }
+    if (call === 2) {
+      // Server still holds back trailing incomplete UTF-8 byte (size=4, offset=3) -> 416 must NOT skip byte 3!
+      return Promise.resolve(
+        new Response(null, {
+          status: 416,
+          headers: { "content-range": "bytes */4", "x-wgse-log-offset": "3", "x-wgse-log-generation": gen },
+        })
+      );
+    }
+    if (call === 3) {
+      // UTF-8 rune completed ("élo") while trailing '\r' at byte 7 is held back.
+      return Promise.resolve(
+        new Response("élo", {
+          status: 206,
+          headers: { "content-range": "bytes 3-6/8", "x-wgse-log-offset": "7", "x-wgse-log-generation": gen },
+        })
+      );
+    }
+    // Split "\r" + "\nnext\n" normalized into single "\nnext\n".
+    return Promise.resolve(
+      new Response("\nnext\n", {
+        status: 206,
+        headers: { "content-range": "bytes 7-13/14", "x-wgse-log-offset": "14", "x-wgse-log-generation": gen },
+      })
+    );
+  };
+
+  const api = createJobsApi(false, () => "tok");
+  const s1 = await api.log("j-split", new AbortController().signal);
+  assert.equal(s1.text, "hel");
+  assert.equal(s1.offset, 3);
+  assert.equal(s1.generation, gen);
+
+  const s2 = await api.log("j-split", new AbortController().signal, s1);
+  assert.equal(s2.unchanged, true);
+  assert.equal(s2.offset, 3, "416 with held-back trailing byte must not advance offset to Content-Range total");
+
+  const s3 = await api.log("j-split", new AbortController().signal, s2);
+  assert.equal(s3.text, "helélo");
+  assert.equal(s3.offset, 7);
+
+  const s4 = await api.log("j-split", new AbortController().signal, s3);
+  assert.equal(s4.text, "helélo\nnext\n");
+  assert.equal(s4.offset, 14);
+  assert.deepEqual(seenRanges, [null, "bytes=3-", "bytes=3-", "bytes=7-"]);
+  assert.deepEqual(seenGens, [null, gen, gen, gen]);
+});
+
+test("#2785: createJobsApi().log resets cleanly on equal-size and larger log rotation via X-WGSE-Log-Generation", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const originalWindow = (globalThis as Record<string, unknown>).window;
+  const originalDocument = (globalThis as Record<string, unknown>).document;
+  const originalLocation = (globalThis as Record<string, unknown>).location;
+  (globalThis as Record<string, unknown>).window = { __GFC_API_TOKEN__: "tok" };
+  (globalThis as Record<string, unknown>).document = { querySelector: () => null };
+  (globalThis as Record<string, unknown>).location = { origin: "http://127.0.0.1:8787" };
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    if (originalWindow === undefined) delete (globalThis as Record<string, unknown>).window;
+    else (globalThis as Record<string, unknown>).window = originalWindow;
+    if (originalDocument === undefined) delete (globalThis as Record<string, unknown>).document;
+    else (globalThis as Record<string, unknown>).document = originalDocument;
+    if (originalLocation === undefined) delete (globalThis as Record<string, unknown>).location;
+    else (globalThis as Record<string, unknown>).location = originalLocation;
+  });
+
+  const genA = "v1-10-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const genB = "v1-10-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const genC = "v1-25-cccccccccccccccccccccccccccccccc";
+  const sentGenerations: Array<string | null> = [];
+  let call = 0;
+
+  globalThis.fetch = (_input, init) => {
+    const headers = new Headers(init?.headers);
+    sentGenerations.push(headers.get("x-wgse-log-generation"));
+    call += 1;
+    if (call === 1) {
+      return Promise.resolve(
+        new Response("old-log-1\n", {
+          status: 200,
+          headers: { "x-wgse-log-offset": "10", "x-wgse-log-generation": genA },
+        })
+      );
+    }
+    if (call === 2) {
+      // Equal-size rotation: server detects generation mismatch and answers 200 OK with fresh file.
+      return Promise.resolve(
+        new Response("new-log-2\n", {
+          status: 200,
+          headers: { "x-wgse-log-offset": "10", "x-wgse-log-generation": genB },
+        })
+      );
+    }
+    if (call === 3) {
+      // Defense-in-depth: even if a server answers 206 for a larger rotated file with a new generation,
+      // client rejects the mismatched delta and falls back to a clean full snapshot GET.
+      return Promise.resolve(
+        new Response("stale-tail-only\n", {
+          status: 206,
+          headers: { "content-range": "bytes 10-24/25", "x-wgse-log-offset": "25", "x-wgse-log-generation": genC },
+        })
+      );
+    }
+    return Promise.resolve(
+      new Response("larger rotated log file!\n", {
+        status: 200,
+        headers: { "x-wgse-log-offset": "25", "x-wgse-log-generation": genC },
+      })
+    );
+  };
+
+  const api = createJobsApi(false, () => "tok");
+  const s1 = await api.log("j-rot", new AbortController().signal);
+  assert.equal(s1.text, "old-log-1\n");
+  assert.equal(s1.generation, genA);
+
+  const s2 = await api.log("j-rot", new AbortController().signal, s1);
+  assert.equal(s2.text, "new-log-2\n");
+  assert.equal(s2.offset, 10);
+  assert.equal(s2.generation, genB);
+  assert.equal(s2.unchanged, false);
+
+  const s3 = await api.log("j-rot", new AbortController().signal, s2);
+  assert.equal(s3.text, "larger rotated log file!\n");
+  assert.equal(s3.offset, 25);
+  assert.equal(s3.generation, genC);
+  assert.equal(s3.unchanged, false);
+  assert.deepEqual(sentGenerations, [null, genA, genB, null]);
+});

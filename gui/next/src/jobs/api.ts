@@ -20,7 +20,13 @@ import type { CoverageOutcome } from "../coverage/model.ts";
 import type { Estimate } from "../tools/api.ts";
 import type { DownloadConsent } from "./consent.ts";
 import { jobTimestamp } from "./format.ts";
-import { appendLogChunk, parseContentRangeTotal, readLogSnapshot, type LogSnapshot } from "./log.ts";
+import {
+  appendLogChunk,
+  parseContentRangeTotal,
+  parseLogGeneration,
+  readLogSnapshot,
+  type LogSnapshot,
+} from "./log.ts";
 import { streamServerEventsOnce } from "../server-events.ts";
 
 export { readOnlineOnlyDisclosure };
@@ -380,39 +386,58 @@ export function createJobsApi(
       return desktopJson<Job>(await alternate(id, outdir, AbortSignal.timeout(20_000), jobId));
     },
     async log(id: string, signal: AbortSignal, previous?: LogSnapshot): Promise<LogSnapshot> {
-      if (previous?.offset !== undefined) {
-        const rangeSuffix = `${path(id)}/log${demo ? "?raw=1" : ""}`;
-        const rangeResp = await desktopFetch(`${root}${rangeSuffix}`, {
+      if (previous?.offset !== undefined && !demo) {
+        const rangeResp = await desktopFetch(`${root}${path(id)}/log`, {
           method: "GET",
           signal,
-          token: demo ? false : getToken(),
+          token: getToken(),
           timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
-          headers: { range: `bytes=${previous.offset}-` },
+          headers: {
+            range: `bytes=${previous.offset}-`,
+            ...(previous.generation ? { "x-wgse-log-generation": previous.generation } : {}),
+          },
         });
         if (rangeResp.status === 416) {
           await rangeResp.body?.cancel();
+          const responseGen = parseLogGeneration(rangeResp);
+          const generationChanged =
+            previous.generation !== undefined && responseGen !== undefined && responseGen !== previous.generation;
           const total = parseContentRangeTotal(rangeResp.headers.get("content-range"));
-          if (total === undefined || total >= previous.offset) {
+          if (!generationChanged && (total === undefined || total >= previous.offset)) {
             return {
               ...previous,
-              offset: total ?? previous.offset,
+              offset: previous.offset,
+              generation: responseGen ?? previous.generation,
               unchanged: true,
               fullUrl: resolveFullLogUrl(id, rangeResp, previous.fullUrl),
             };
           }
-          // File was truncated/rotated below our previous offset; fall through to full snapshot.
+          // File was truncated or rotated to a different generation; fall through to full snapshot.
         } else if (rangeResp.status === 206) {
           const chunk = await readLogSnapshot(rangeResp);
-          const merged = appendLogChunk(previous.text, chunk.text, previous.truncated || chunk.truncated);
-          return {
-            ...merged,
-            offset: chunk.offset ?? previous.offset,
-            unchanged: chunk.text.length === 0,
-            fullUrl: resolveFullLogUrl(id, rangeResp, previous.fullUrl),
-          };
+          const generationChanged =
+            previous.generation !== undefined &&
+            chunk.generation !== undefined &&
+            chunk.generation !== previous.generation;
+          if (!generationChanged) {
+            const merged = chunk.truncated
+              ? { text: chunk.text, truncated: true }
+              : appendLogChunk(previous.text, chunk.text, previous.truncated);
+            return {
+              ...merged,
+              offset: chunk.offset ?? previous.offset,
+              generation: chunk.generation ?? previous.generation,
+              unchanged: chunk.text.length === 0 && !chunk.truncated,
+              fullUrl: resolveFullLogUrl(id, rangeResp, previous.fullUrl),
+            };
+          }
+          // File rotated to a new generation; fall through to full snapshot.
         } else if (rangeResp.ok) {
           const snapshot = await readLogSnapshot(rangeResp);
-          const unchanged = snapshot.text === previous.text && snapshot.truncated === previous.truncated;
+          const unchanged =
+            snapshot.text === previous.text &&
+            snapshot.truncated === previous.truncated &&
+            snapshot.generation === previous.generation;
           return {
             ...snapshot,
             unchanged,
@@ -425,7 +450,10 @@ export function createJobsApi(
       const response = await send(`${path(id)}/log${demo ? "?tail=200&max_bytes=262144" : ""}`, "GET", signal);
       const snapshot = await readLogSnapshot(response);
       const unchanged =
-        previous !== undefined && snapshot.text === previous.text && snapshot.truncated === previous.truncated;
+        previous !== undefined &&
+        snapshot.text === previous.text &&
+        snapshot.truncated === previous.truncated &&
+        snapshot.generation === previous.generation;
       return { ...snapshot, unchanged, fullUrl: resolveFullLogUrl(id, response, previous?.fullUrl) };
     },
     async cancel(id: string) {

@@ -662,21 +662,38 @@ func (s *Server) serveNativeNextLogPreview(w http.ResponseWriter, r *http.Reques
 			}, false)
 			return
 		}
+		sinceGeneration := strings.TrimSpace(r.Header.Get("X-WGSE-Log-Generation"))
+		if sinceGeneration == "" {
+			sinceGeneration = strings.TrimSpace(r.URL.Query().Get("since_generation"))
+		}
 		headerSent := false
-		err := mgr.StreamLogRange(jobID, from, nextLogPreviewMaxBytes, func(start, end, size int64, jumped bool) {
+		err := mgr.StreamLogRange(jobID, from, nextLogPreviewTail, nextLogPreviewMaxBytes, sinceGeneration, func(meta jobs.LogStreamMeta) {
 			headerSent = true
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Accept-Ranges", "bytes")
 			w.Header().Set("X-WGSE-Full-Log", fullLogHeader)
-			w.Header().Set("X-WGSE-Log-Offset", strconv.FormatInt(size, 10))
-			if from >= size {
-				w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
+			w.Header().Set("X-WGSE-Log-Offset", strconv.FormatInt(meta.End, 10))
+			if meta.Generation != "" {
+				w.Header().Set("X-WGSE-Log-Generation", meta.Generation)
+			}
+			if meta.Reset {
+				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				if meta.Truncated {
+					w.Header().Set("X-WGSE-Log-Truncated", "1")
+				} else {
+					w.Header().Set("X-WGSE-Log-Truncated", "0")
+				}
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			if from >= meta.End {
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", meta.Size))
 				w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
 				return
 			}
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end-1, size))
-			if jumped {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", meta.Start, meta.End-1, meta.Size))
+			if meta.Truncated {
 				w.Header().Set("X-WGSE-Log-Truncated", "1")
 			} else {
 				w.Header().Set("X-WGSE-Log-Truncated", "0")
@@ -689,14 +706,17 @@ func (s *Server) serveNativeNextLogPreview(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	headerSent := false
-	err := mgr.StreamLogWithSize(jobID, nextLogPreviewTail, nextLogPreviewMaxBytes, func(truncated bool, size int64) {
+	err := mgr.StreamLogPreview(jobID, nextLogPreviewTail, nextLogPreviewMaxBytes, func(meta jobs.LogStreamMeta) {
 		headerSent = true
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Accept-Ranges", "bytes")
 		w.Header().Set("X-WGSE-Full-Log", fullLogHeader)
-		w.Header().Set("X-WGSE-Log-Offset", strconv.FormatInt(size, 10))
-		if truncated {
+		w.Header().Set("X-WGSE-Log-Offset", strconv.FormatInt(meta.End, 10))
+		if meta.Generation != "" {
+			w.Header().Set("X-WGSE-Log-Generation", meta.Generation)
+		}
+		if meta.Truncated {
 			w.Header().Set("X-WGSE-Log-Truncated", "1")
 		} else {
 			w.Header().Set("X-WGSE-Log-Truncated", "0")

@@ -80,7 +80,7 @@ export async function loadLocaleCatalogue(locale, watch = () => {}) {
 }
 
 export function classifyCatalogueKey(key) {
-  if (key === "next.ui.routes.reference.genome-build") return "tasks";
+  if (key === "next.ui.routes.reference.genome-build") return "core";
   if (key.startsWith("next.learn.glossary.") || learnRoutePrefixes.some((prefix) => key.startsWith(prefix))) {
     return "learn";
   }

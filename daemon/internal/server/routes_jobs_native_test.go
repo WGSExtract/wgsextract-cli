@@ -634,9 +634,15 @@ func TestNativeNextLogIncrementalRange(t *testing.T) {
 	}
 	f.Close()
 
+	gen1 := resp1.Header.Get("X-WGSE-Log-Generation")
+	if gen1 == "" {
+		t.Fatalf("missing X-WGSE-Log-Generation on initial log")
+	}
+
 	req3, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/next/jobs/"+jobID+"/log", nil)
 	req3.Header.Set(auth.APITokenHeader, testDesktopToken)
 	req3.Header.Set("Range", "bytes=9-")
+	req3.Header.Set("X-WGSE-Log-Generation", gen1)
 	resp3, err := ts.Client().Do(req3)
 	if err != nil {
 		t.Fatalf("GET delta range: %v", err)
@@ -648,6 +654,170 @@ func TestNativeNextLogIncrementalRange(t *testing.T) {
 	}
 	if resp3.Header.Get("X-WGSE-Log-Offset") != "19" || resp3.Header.Get("Content-Range") != "bytes 9-18/19" {
 		t.Fatalf("delta headers offset=%q content-range=%q", resp3.Header.Get("X-WGSE-Log-Offset"), resp3.Header.Get("Content-Range"))
+	}
+
+	// Equal-size and larger log rotation MUST reset cleanly to 200 OK with new X-WGSE-Log-Generation.
+	if resp3.Header.Get("X-WGSE-Log-Generation") != gen1 {
+		t.Fatalf("expected stable generation across append: initial=%q delta=%q", gen1, resp3.Header.Get("X-WGSE-Log-Generation"))
+	}
+
+	// Equal-size replacement (19 bytes) via atomic rename.
+	equalTmp := filepath.Join(stateDir, "jobs", jobID+".equal.tmp")
+	if err := os.WriteFile(equalTmp, []byte("rotated-equal-size\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile equalTmp: %v", err)
+	}
+	if err := os.Rename(equalTmp, logPath); err != nil {
+		t.Fatalf("Rename equalTmp: %v", err)
+	}
+	req4, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/next/jobs/"+jobID+"/log", nil)
+	req4.Header.Set(auth.APITokenHeader, testDesktopToken)
+	req4.Header.Set("Range", "bytes=19-")
+	req4.Header.Set("X-WGSE-Log-Generation", gen1)
+	resp4, err := ts.Client().Do(req4)
+	if err != nil {
+		t.Fatalf("GET equal rotated range: %v", err)
+	}
+	body4, _ := io.ReadAll(resp4.Body)
+	resp4.Body.Close()
+	gen4 := resp4.Header.Get("X-WGSE-Log-Generation")
+	if resp4.StatusCode != http.StatusOK || string(body4) != "rotated-equal-size\n" || gen4 == "" || gen4 == gen1 {
+		t.Fatalf("equal rotation status=%d body=%q gen=%q (old=%q)", resp4.StatusCode, string(body4), gen4, gen1)
+	}
+
+	// Larger replacement (34 bytes > previous offset 19) via in-place overwrite, tested with ?since_generation=.
+	if err := os.WriteFile(logPath, []byte("much-larger-rotated-log-contents!\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile larger: %v", err)
+	}
+	req5, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/next/jobs/"+jobID+"/log?since_generation="+gen4, nil)
+	req5.Header.Set(auth.APITokenHeader, testDesktopToken)
+	req5.Header.Set("Range", "bytes=19-")
+	resp5, err := ts.Client().Do(req5)
+	if err != nil {
+		t.Fatalf("GET larger rotated range: %v", err)
+	}
+	body5, _ := io.ReadAll(resp5.Body)
+	resp5.Body.Close()
+	gen5 := resp5.Header.Get("X-WGSE-Log-Generation")
+	if resp5.StatusCode != http.StatusOK || string(body5) != "much-larger-rotated-log-contents!\n" || gen5 == "" || gen5 == gen4 {
+		t.Fatalf("larger rotation status=%d body=%q gen=%q (old=%q)", resp5.StatusCode, string(body5), gen5, gen4)
+	}
+}
+
+func TestNativeNextLogIncrementalActiveSplitWrites(t *testing.T) {
+	t.Parallel()
+	stateDir := t.TempDir()
+	startedCh := make(chan struct{}, 1)
+	releaseCh := make(chan struct{})
+	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+		StateDir:    stateDir,
+		MaxJobs:     1,
+		CancelGrace: time.Second,
+		Spawner: &serverFakeSpawner{
+			handler: func(spec jobs.WorkerLaunchSpec) jobs.WorkerProcess {
+				return newServerFakeWorker(func(_ jobs.WorkerRequest, _ io.Reader, stdout io.Writer, _ <-chan struct{}) int {
+					select {
+					case startedCh <- struct{}{}:
+					default:
+					}
+					<-releaseCh
+					fmt.Fprintln(stdout, `{"event":"result","result":{"status":"ok","exit_code":0}}`)
+					return 0
+				})
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() {
+		close(releaseCh)
+		_ = mgr.Close(context.Background())
+	}()
+
+	srv, err := New(Config{APIToken: testDesktopToken, NativeJobManager: mgr})
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	defer srv.Close()
+	ts, _ := startDesktopTestServer(t, srv)
+
+	snap, err := mgr.Submit(jobs.SubmitRequest{Op: "qc/coverage"})
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	jobID := snap.ID()
+	<-startedCh
+
+	logPath := filepath.Join(stateDir, "jobs", jobID+".log")
+	// Write partial line "hel" + first byte of 'é' (0xC3).
+	if err := os.WriteFile(logPath, []byte{'h', 'e', 'l', 0xC3}, 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	req1, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/next/jobs/"+jobID+"/log", nil)
+	req1.Header.Set(auth.APITokenHeader, testDesktopToken)
+	resp1, err := ts.Client().Do(req1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body1, _ := io.ReadAll(resp1.Body)
+	resp1.Body.Close()
+	gen := resp1.Header.Get("X-WGSE-Log-Generation")
+	if resp1.StatusCode != http.StatusOK || string(body1) != "hel" || resp1.Header.Get("X-WGSE-Log-Offset") != "3" || gen == "" {
+		t.Fatalf("split 1 status=%d body=%q offset=%q gen=%q", resp1.StatusCode, string(body1), resp1.Header.Get("X-WGSE-Log-Offset"), gen)
+	}
+
+	// Append second byte of 'é' (0xA9) + "lo\r" (trailing CR held back while active).
+	f, err := os.OpenFile(logPath, os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write([]byte{0xA9, 'l', 'o', '\r'}); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	f.Close()
+
+	req2, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/next/jobs/"+jobID+"/log", nil)
+	req2.Header.Set(auth.APITokenHeader, testDesktopToken)
+	req2.Header.Set("Range", "bytes=3-")
+	req2.Header.Set("X-WGSE-Log-Generation", gen)
+	resp2, err := ts.Client().Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body2, _ := io.ReadAll(resp2.Body)
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusPartialContent || string(body2) != "élo" || resp2.Header.Get("X-WGSE-Log-Offset") != "7" {
+		t.Fatalf("split 2 status=%d body=%q offset=%q", resp2.StatusCode, string(body2), resp2.Header.Get("X-WGSE-Log-Offset"))
+	}
+
+	// Append "\nnext\n" -> completes held-back CR as single LF.
+	f, err = os.OpenFile(logPath, os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("\nnext\n"); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	f.Close()
+
+	req3, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/next/jobs/"+jobID+"/log", nil)
+	req3.Header.Set(auth.APITokenHeader, testDesktopToken)
+	req3.Header.Set("Range", "bytes=7-")
+	req3.Header.Set("X-WGSE-Log-Generation", gen)
+	resp3, err := ts.Client().Do(req3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body3, _ := io.ReadAll(resp3.Body)
+	resp3.Body.Close()
+	if resp3.StatusCode != http.StatusPartialContent || string(body3) != "\nnext\n" || resp3.Header.Get("X-WGSE-Log-Offset") != "14" {
+		t.Fatalf("split 3 status=%d body=%q offset=%q", resp3.StatusCode, string(body3), resp3.Header.Get("X-WGSE-Log-Offset"))
+	}
+	if combined := string(body1) + string(body2) + string(body3); combined != "helélo\nnext\n" {
+		t.Fatalf("combined active split log = %q, want %q", combined, "helélo\nnext\n")
 	}
 }
 

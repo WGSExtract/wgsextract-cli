@@ -23,6 +23,7 @@ export interface StreamOnceOptions {
   heartbeatTimeoutMs?: number;
   token?: string | false;
   lastEventId?: string;
+  onEventId?: (id: string) => void;
   onOpen?: () => void;
   onHealthy?: () => void;
   onUnauthorized?: () => void;
@@ -93,6 +94,7 @@ export async function streamServerEventsOnce(
       onEvent,
       (id) => {
         lastId = id;
+        options.onEventId?.(id);
       },
       () => {
         onHealthy?.();
@@ -130,13 +132,16 @@ export function watchServerEvents(
         heartbeatTimeoutMs: options.heartbeatTimeoutMs,
         token: options.token,
         lastEventId: cursor || undefined,
+        onEventId: (id) => {
+          cursor = id;
+        },
         onOpen: options.onOpen,
         onHealthy: () => {
           failures = 0;
           options.onHealthy?.();
         },
       });
-      if (result.lastId) cursor = result.lastId;
+      if (result.lastId !== undefined) cursor = result.lastId;
       const isStream = result.contentType === "text/event-stream";
       if (!signal.aborted && (result.status < 200 || result.status >= 300 || !isStream)) {
         if (result.status > 0 && result.status < 500) {

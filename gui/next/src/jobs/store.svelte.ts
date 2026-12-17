@@ -53,6 +53,19 @@ interface JobSubscriber {
 }
 
 const FOCUS_DEBOUNCE_MS = 100;
+const WAIT_FOR_JOB_MAX_RETRIES = 3;
+const WAIT_FOR_JOB_RETRY_BASE_MS = 250;
+
+function abortError(signal: AbortSignal, fallbackMessage = "Aborted"): Error {
+  return signal.reason instanceof Error ? signal.reason : new DOMException(fallbackMessage, "AbortError");
+}
+
+function isNonRetryableFetchError(error: unknown): boolean {
+  if (!error || typeof error !== "object" || !("status" in error) || typeof error.status !== "number") {
+    return false;
+  }
+  return error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429;
+}
 
 interface ManagedStream {
   controller: AbortController;
@@ -82,7 +95,9 @@ export function createJobsStore(api: JobsApi) {
   let disconnected = $state(false);
   let updated = $state<number>();
   let snapshotRevision = $state(0);
-  let globalStream = $state<ManagedStream>();
+  let globalStream: ManagedStream | undefined;
+  let globalStreamId = 0;
+  let globalStreamHealthy = $state(false);
   let globalStreamUnsupported = false;
   let globalFailures = 0;
   let globalRetryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -100,7 +115,7 @@ export function createJobsStore(api: JobsApi) {
   }
 
   function isGlobalHealthy() {
-    return Boolean(globalStream?.healthy && !globalStream.controller.signal.aborted);
+    return globalStreamHealthy && Boolean(globalStream?.healthy && !globalStream.controller.signal.aborted);
   }
 
   function pollDelayMs() {
@@ -223,9 +238,12 @@ export function createJobsStore(api: JobsApi) {
   function stopGlobalStream() {
     clearTimeout(globalRetryTimer);
     globalRetryTimer = undefined;
+    globalStreamHealthy = false;
     if (globalStream) {
-      globalStream.controller.abort();
+      globalStreamId += 1;
+      const activeStream = globalStream;
       globalStream = undefined;
+      activeStream.controller.abort();
     }
   }
 
@@ -243,13 +261,16 @@ export function createJobsStore(api: JobsApi) {
     clearTimeout(globalRetryTimer);
     globalRetryTimer = undefined;
     const controller = new AbortController();
+    const streamId = ++globalStreamId;
     const managed: ManagedStream = { controller, healthy: false };
     globalStream = managed;
+    globalStreamHealthy = false;
 
     const markHealthy = () => {
-      if (controller.signal.aborted || globalStream !== managed) return;
+      if (controller.signal.aborted || globalStreamId !== streamId || globalStream !== managed) return;
       if (!managed.healthy) {
         managed.healthy = true;
+        globalStreamHealthy = true;
         globalFailures = 0;
         schedulePoll();
       }
@@ -274,8 +295,9 @@ export function createJobsStore(api: JobsApi) {
         /* Reconnect with exponential backoff and reconcile via list poll. */
       })
       .finally(() => {
-        if (globalStream === managed) {
+        if (globalStreamId === streamId && globalStream === managed) {
           globalStream = undefined;
+          globalStreamHealthy = false;
         }
         if (scope.signal.aborted || controller.signal.aborted) return;
         if (globalStreamUnsupported) {
@@ -610,52 +632,91 @@ export function createJobsStore(api: JobsApi) {
 
   function waitForJob(id: string, signal: AbortSignal): Promise<Job> {
     if (signal.aborted) {
-      return Promise.reject(signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError"));
+      return Promise.reject(abortError(signal));
+    }
+    if (scope.signal.aborted) {
+      return Promise.reject(abortError(scope.signal, "Jobs store disposed"));
     }
     return new Promise<Job>((resolve, reject) => {
+      const waitController = new AbortController();
       let settled = false;
+      let fetchInFlight = false;
+      let fetchFailures = 0;
+      let retryTimer: ReturnType<typeof setTimeout> | undefined;
       let unsub: () => void = () => {};
 
       const cleanup = () => {
+        clearTimeout(retryTimer);
+        retryTimer = undefined;
         unsub();
-        signal.removeEventListener("abort", onAbort);
+        signal.removeEventListener("abort", onCallerAbort);
+        scope.signal.removeEventListener("abort", onDisposeAbort);
+        if (!waitController.signal.aborted) waitController.abort();
       };
 
-      const fetchFinal = () => {
-        void api
-          .get(id, signal)
-          .then((full) => {
-            if (settled) return;
-            if (isTerminalStatus(full.status)) {
-              settled = true;
-              cleanup();
-              resolve(full);
-            }
-          })
-          .catch((error: unknown) => {
-            if (settled) return;
-            if (signal.aborted) {
-              settled = true;
-              cleanup();
-              reject(error instanceof Error ? error : new Error(String(error)));
-            }
-          });
-      };
-
-      const onAbort = () => {
+      const succeed = (job: Job) => {
         if (settled) return;
         settled = true;
         cleanup();
-        reject(signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError"));
+        resolve(job);
       };
 
-      signal.addEventListener("abort", onAbort, { once: true });
+      const fail = (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(error instanceof Error ? error : new Error(String(error)));
+      };
 
-      const existing = jobs.get(id);
-      if (existing && isTerminalStatus(existing.status)) {
-        fetchFinal();
-        return;
-      }
+      const onCallerAbort = () => {
+        fail(abortError(signal));
+      };
+
+      const onDisposeAbort = () => {
+        fail(abortError(scope.signal, "Jobs store disposed"));
+      };
+
+      const fetchFinal = () => {
+        if (settled || fetchInFlight) return;
+        clearTimeout(retryTimer);
+        retryTimer = undefined;
+        fetchInFlight = true;
+        void api
+          .get(id, waitController.signal)
+          .then((full) => {
+            fetchInFlight = false;
+            if (settled) return;
+            fetchFailures = 0;
+            if (isTerminalStatus(full.status)) {
+              succeed(full);
+            }
+          })
+          .catch((error: unknown) => {
+            fetchInFlight = false;
+            if (settled) return;
+            if (signal.aborted) {
+              fail(abortError(signal));
+              return;
+            }
+            if (scope.signal.aborted) {
+              fail(abortError(scope.signal, "Jobs store disposed"));
+              return;
+            }
+            fetchFailures += 1;
+            if (isNonRetryableFetchError(error) || fetchFailures > WAIT_FOR_JOB_MAX_RETRIES) {
+              fail(error);
+              return;
+            }
+            const delayMs = WAIT_FOR_JOB_RETRY_BASE_MS * 2 ** (fetchFailures - 1);
+            retryTimer = setTimeout(() => {
+              retryTimer = undefined;
+              if (!settled) fetchFinal();
+            }, delayMs);
+          });
+      };
+
+      signal.addEventListener("abort", onCallerAbort, { once: true });
+      scope.signal.addEventListener("abort", onDisposeAbort, { once: true });
 
       unsub = subscribeJob(id, {
         onStatus(status) {
@@ -665,6 +726,12 @@ export function createJobsStore(api: JobsApi) {
           if (!settled && job && isTerminalStatus(job.status)) fetchFinal();
         },
       });
+
+      const existing = jobs.get(id);
+      if (existing && isTerminalStatus(existing.status)) {
+        fetchFinal();
+        return;
+      }
 
       void reconcile(false);
     });

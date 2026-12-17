@@ -1517,16 +1517,40 @@ func (m *Manager) StreamLogWithSize(jobID string, tail int, maxBytes int64, onHe
 	return StreamJobLogInRootWithSize(m.history.Root(), validID+".log", tail, maxBytes, onHeader, dst)
 }
 
-// StreamLogRange streams incremental normalized UTF-8 log bytes starting at byte offset `from`.
-func (m *Manager) StreamLogRange(jobID string, from int64, maxBytes int64, onHeader func(start, end, size int64, jumped bool), dst io.Writer) error {
+// StreamLogPreview streams an incremental-safe bounded tail preview of jobID's log and passes
+// byte boundaries and file generation identity to onHeader.
+func (m *Manager) StreamLogPreview(jobID string, tail int, maxBytes int64, onHeader func(LogStreamMeta), dst io.Writer) error {
 	validID, err := ValidateJobID(jobID)
 	if err != nil {
 		return err
 	}
-	if _, err := m.Get(validID); err != nil {
+	rec, err := m.Get(validID)
+	if err != nil {
 		return err
 	}
-	return StreamJobLogRangeInRoot(m.history.Root(), validID+".log", from, maxBytes, onHeader, dst)
+	return StreamJobLogPreviewInRoot(m.history.Root(), validID+".log", tail, maxBytes, !rec.Done(), onHeader, dst)
+}
+
+// StreamLogRange streams incremental normalized UTF-8 log bytes starting at byte offset `from`,
+// resetting to a fresh bounded tail snapshot whenever sinceGeneration no longer matches the file.
+func (m *Manager) StreamLogRange(
+	jobID string,
+	from int64,
+	tail int,
+	maxBytes int64,
+	sinceGeneration string,
+	onHeader func(LogStreamMeta),
+	dst io.Writer,
+) error {
+	validID, err := ValidateJobID(jobID)
+	if err != nil {
+		return err
+	}
+	rec, err := m.Get(validID)
+	if err != nil {
+		return err
+	}
+	return StreamJobLogRangeInRoot(m.history.Root(), validID+".log", from, tail, maxBytes, !rec.Done(), sinceGeneration, onHeader, dst)
 }
 
 // ReadLog returns a bounded UTF-8 snapshot of jobID's log file.
