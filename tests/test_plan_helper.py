@@ -2017,3 +2017,122 @@ def test_prepare_info_chip_detailed_isolates_same_named_inputs(tmp_path: Path) -
     assert prep_quick["ok"] is True, prep_quick
     assert prep_quick["data"]["outdir"] == str(out_root.resolve())
     assert not prep_quick["data"].get("isolated_outdir")
+
+
+def test_2181_prepare_public_download_binds_reference_library_distinct_from_fasta(
+    tmp_path: Path,
+) -> None:
+    """#2181 P1: data/get public downloads bind reference_library, validate ref, and keep VEP/test-genome exceptions."""
+    ref_lib = tmp_path / "configured_library"
+    ref_lib.mkdir()
+    fasta_lib = tmp_path / "fasta_library"
+    (fasta_lib / "genomes").mkdir(parents=True)
+    fasta = fasta_lib / "genomes" / "hs38.fa"
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+    vep_cache = tmp_path / "vep_cache"
+    vep_cache.mkdir()
+    mygenomes = tmp_path / "mygenomes"
+    mygenomes.mkdir()
+    config_file = tmp_path / "config.toml"
+    config_file.write_text(
+        f"reference_library = {json.dumps(str(ref_lib))}\n"
+        f"reference_fasta = {json.dumps(str(fasta))}\n"
+        f"vep_cache_directory = {json.dumps(str(vep_cache))}\n"
+        f"mygenomes_library = {json.dumps(str(mygenomes))}\n",
+        encoding="utf-8",
+    )
+    ctx = {
+        "allowed": [str(tmp_path)],
+        "config_path": str(config_file),
+        "network": "full",
+    }
+
+    review = plan_helper.handle_request(
+        {
+            "action": "prepare_public_download",
+            "body": {"kind": "resource", "id": "clinvar"},
+            "context": ctx,
+        }
+    )
+    assert review["ok"] is True, review
+    folders = list(review["data"]["plan"]["folders"])
+    assert folders
+    assert all(
+        Path(folder).resolve().is_relative_to(ref_lib.resolve()) for folder in folders
+    ), folders
+    assert not any(
+        Path(folder).resolve().is_relative_to(fasta_lib.resolve()) for folder in folders
+    )
+
+    launch = plan_helper.handle_request(
+        {
+            "action": "prepare_public_download",
+            "body": {
+                "kind": "resource",
+                "id": "clinvar",
+                "plan": review["data"]["plan"]["plan"],
+                "network": "full",
+                "allow_large_download": True,
+            },
+            "context": ctx,
+        }
+    )
+    assert launch["ok"] is True, launch
+    assert Path(launch["data"]["submission"]["params"]["ref"]).resolve() == (
+        ref_lib.resolve()
+    )
+
+    # Explicit file passed as options.ref must be rejected by _set_public_download_library_ref.
+    bad_ref = plan_helper.handle_request(
+        {
+            "action": "prepare_public_download",
+            "body": {
+                "kind": "resource",
+                "id": "clinvar",
+                "options": {"ref": str(fasta)},
+            },
+            "context": ctx,
+        }
+    )
+    assert bad_ref["ok"] is False
+    assert bad_ref["error"]["status"] == 400
+
+    # VEP keeps its exception (destinations stay in vep_cache, ref is not forced to reference_library).
+    vep_review = plan_helper.handle_request(
+        {
+            "action": "prepare_public_download",
+            "body": {"kind": "resource", "id": "vep"},
+            "context": ctx,
+        }
+    )
+    assert vep_review["ok"] is True, vep_review
+    vep_launch = plan_helper.handle_request(
+        {
+            "action": "prepare_public_download",
+            "body": {
+                "kind": "resource",
+                "id": "vep",
+                "plan": vep_review["data"]["plan"]["plan"],
+                "network": "full",
+                "allow_large_download": True,
+            },
+            "context": ctx,
+        }
+    )
+    assert vep_launch["ok"] is True, vep_launch
+    assert vep_launch["data"]["submission"]["params"].get("ref") is None
+
+    # test-genome keeps its exception (targets mygenomes_library, no ref param).
+    tg_review = plan_helper.handle_request(
+        {
+            "action": "prepare_public_download",
+            "body": {"kind": "resource", "id": "test-genome"},
+            "context": ctx,
+        }
+    )
+    assert tg_review["ok"] is True, tg_review
+    tg_folders = list(tg_review["data"]["plan"]["folders"])
+    assert tg_folders and all(
+        Path(folder).resolve().is_relative_to(mygenomes.resolve())
+        for folder in tg_folders
+    )

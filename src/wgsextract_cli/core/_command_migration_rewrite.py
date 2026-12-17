@@ -320,6 +320,159 @@ def _resolve_data_verb(
     return "get"
 
 
+_DATA_COMMON_FIELDS = frozenset(
+    {
+        "allow_large_download",
+        "network",
+        "dataset",
+        "ref",
+        "build",
+        "release",
+        "source",
+        "chromosomes",
+        "pairs",
+        "sa_dir",
+        "engine",
+        "species",
+        "assembly",
+        "vep_version",
+        "vep_cache",
+    }
+)
+_DATA_VERB_FIELDS: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        "get": _DATA_COMMON_FIELDS
+        | {
+            "threads",
+            "bed",
+            "snapshot",
+            "grch37",
+            "chain",
+            "spliceai_file",
+            "ensembl_release",
+            "site_data",
+            "dry_run",
+            "save_config",
+            "mirror",
+            "variations",
+        },
+        "check": _DATA_COMMON_FIELDS
+        | {
+            "spliceai_file",
+            "ensembl_release",
+            "site_data",
+        },
+        "remove": _DATA_COMMON_FIELDS,
+    }
+)
+_DATA_JOB_LOCAL_ONLY_FIELDS = frozenset({"save_config"})
+_DATA_BUILD_DATASETS: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        "get": frozenset(
+            {
+                "cadd",
+                "cytobands",
+                "dbsnp",
+                "gerp",
+                "gnomad-sv",
+                "phylop",
+                "regulatory",
+                "yleaf",
+            }
+        ),
+        "check": frozenset(
+            {
+                "alphamissense",
+                "cadd",
+                "clinvar",
+                "cytobands",
+                "dbsnp",
+                "gene-map",
+                "gerp",
+                "gnomad",
+                "gnomad-sv",
+                "microarray-targets",
+                "pharmgkb",
+                "phylop",
+                "regulatory",
+                "revel",
+                "spliceai",
+                "ybrowse",
+                "yleaf",
+            }
+        ),
+        "remove": frozenset(
+            {"cadd", "cytobands", "dbsnp", "gerp", "gnomad-sv", "phylop"}
+        ),
+    }
+)
+_RETIRED_REF_STATUS_FIELDS = frozenset(
+    {"verify_resource", "resource_build", "resource_release"}
+)
+_REF_STATUS_ONLY_VALUE_FLAGS = frozenset(
+    {
+        "--input",
+        "-i",
+        "--annotation-vcf",
+        "--mygenomes-library",
+        *_LEGACY_LIBRARY_FLAGS,
+    }
+)
+_REF_STATUS_ONLY_BOOL_FLAGS = frozenset({"--inventory-only"})
+
+
+def _filter_data_params(
+    verb: str, params: Mapping[str, Any], *, for_job: bool = False
+) -> dict[str, Any]:
+    """Filter migrated ``data get|check|remove`` params to destination schema fields."""
+    allowed = _DATA_VERB_FIELDS[verb]
+    if for_job:
+        allowed = allowed - _DATA_JOB_LOCAL_ONLY_FIELDS
+    filtered = {k: v for k, v in params.items() if k in allowed}
+    dataset = filtered.get("dataset")
+    if "build" in filtered and dataset not in _DATA_BUILD_DATASETS[verb]:
+        filtered.pop("build", None)
+    if "release" in filtered and dataset != "gnomad":
+        filtered.pop("release", None)
+    if verb == "remove" and dataset == "acmg-data":
+        filtered.pop("chromosomes", None)
+    return filtered
+
+
+def _strip_retired_ref_status_params(current: object) -> dict[str, Any] | None:
+    if not isinstance(current, dict):
+        return None
+    if not any(key in current for key in _RETIRED_REF_STATUS_FIELDS):
+        return None
+    return {k: v for k, v in current.items() if k not in _RETIRED_REF_STATUS_FIELDS}
+
+
+def _strip_value_flag_argv(
+    args: list[str], value_flags: Collection[str], bool_flags: Collection[str] = ()
+) -> list[str]:
+    cleaned: list[str] = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--":
+            cleaned.extend(args[index:])
+            break
+        if arg in bool_flags:
+            index += 1
+            continue
+        if arg in value_flags:
+            index += 2
+            continue
+        if any(arg.startswith(f"{flag}=") for flag in value_flags) or (
+            "-t" in value_flags and arg.startswith("-t") and len(arg) > 2
+        ):
+            index += 1
+            continue
+        cleaned.append(arg)
+        index += 1
+    return cleaned
+
+
 def _rewrite_legacy_data_argv(old: str, args: list[str]) -> list[str] | None:
     entry = _legacy_data_entry(old)
     if entry is None:
@@ -356,11 +509,91 @@ def _rewrite_legacy_data_argv(old: str, args: list[str]) -> list[str] | None:
     verb = _resolve_data_verb(
         mode, delete=delete, download=download, bed=bed, dry_run=dry_run
     )
+    if verb in ("check", "remove"):
+        drop_value: set[str] = {"--threads", "-t"}
+        drop_bool: set[str] = {"--save-config", "--dry-run"}
+        if verb == "remove":
+            drop_value.update(
+                {
+                    "--bed",
+                    "--snapshot",
+                    "--chain",
+                    "--spliceai-file",
+                    "--ensembl-release",
+                    "--site-data",
+                }
+            )
+            drop_bool.add("--grch37")
+            if dataset not in _DATA_BUILD_DATASETS["remove"]:
+                drop_value.add("--build")
+            if dataset == "acmg-data":
+                drop_value.add("--chromosomes")
+        rest = _strip_value_flag_argv(rest, drop_value, drop_bool)
     return ["data", verb, dataset, *rest]
 
 
+def _rewrite_legacy_verify_resource_argv(args: list[str]) -> list[str] | None:
+    """Rewrite ``ref status --verify-resource ...`` argv to ``data check ...``."""
+    dataset: str | None = None
+    build: str | None = None
+    release: str | None = None
+    rest: list[str] = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--":
+            rest.extend(args[index:])
+            break
+        if arg == "--verify-resource" and index + 1 < len(args):
+            dataset = args[index + 1]
+            index += 2
+            continue
+        if arg.startswith("--verify-resource="):
+            dataset = arg.partition("=")[2]
+            index += 1
+            continue
+        if arg == "--resource-build" and index + 1 < len(args):
+            build = args[index + 1]
+            index += 2
+            continue
+        if arg.startswith("--resource-build="):
+            build = arg.partition("=")[2]
+            index += 1
+            continue
+        if arg == "--resource-release" and index + 1 < len(args):
+            release = args[index + 1]
+            index += 2
+            continue
+        if arg.startswith("--resource-release="):
+            release = arg.partition("=")[2]
+            index += 1
+            continue
+        if arg in _REF_STATUS_ONLY_BOOL_FLAGS:
+            index += 1
+            continue
+        if arg in _REF_STATUS_ONLY_VALUE_FLAGS:
+            index += 2
+            continue
+        if any(arg.startswith(f"{flag}=") for flag in _REF_STATUS_ONLY_VALUE_FLAGS) or (
+            arg.startswith("-i") and len(arg) > 2
+        ):
+            index += 1
+            continue
+        rest.append(arg)
+        index += 1
+    if not dataset:
+        return None
+    rewritten = ["data", "check", dataset]
+    if build is not None and dataset in _DATA_BUILD_DATASETS["check"]:
+        rewritten.extend(("--build", build))
+    if release is not None and dataset == "gnomad":
+        rewritten.extend(("--release", release))
+    rewritten.extend(rest)
+    return rewritten
+
+
 def _rewrite_legacy_data_params(
-    old: str, current: object
+    old: str, current: object, *, for_job: bool = False
 ) -> tuple[str, dict[str, Any]] | None:
     entry = _legacy_data_entry(old)
     if entry is None:
@@ -376,11 +609,11 @@ def _rewrite_legacy_data_params(
         mode, delete=delete, download=download, bed=bed, dry_run=dry_run
     )
     params["dataset"] = dataset
-    return f"data {verb}", params
+    return f"data {verb}", _filter_data_params(verb, params, for_job=for_job)
 
 
 def _rewrite_legacy_verify_resource_params(
-    current: object,
+    current: object, *, for_job: bool = False
 ) -> tuple[str, dict[str, Any]] | None:
     if not isinstance(current, dict) or not current.get("verify_resource"):
         return None
@@ -393,7 +626,7 @@ def _rewrite_legacy_verify_resource_params(
         params["build"] = build
     if release is not None:
         params["release"] = release
-    return "data check", params
+    return "data check", _filter_data_params("check", params, for_job=for_job)
 
 
 def _rewritten_params(
@@ -524,15 +757,23 @@ def _rewrite_op(mapping: dict[str, Any], renamed_ops: Mapping[str, str]) -> bool
         return False
     old_cmd = old.replace("/", " ")
     if old_cmd == "ref status":
-        rewritten = _rewrite_legacy_verify_resource_params(mapping.get("params"))
+        rewritten = _rewrite_legacy_verify_resource_params(
+            mapping.get("params"), for_job=True
+        )
         if rewritten is not None:
             new_cmd, new_params = rewritten
             mapping["op"] = new_cmd.replace(" ", "/")
             mapping["params"] = new_params
             return True
+        stripped = _strip_retired_ref_status_params(mapping.get("params"))
+        if stripped is not None:
+            mapping["params"] = stripped
+            return True
         return False
     if (
-        data_rewrite := _rewrite_legacy_data_params(old_cmd, mapping.get("params"))
+        data_rewrite := _rewrite_legacy_data_params(
+            old_cmd, mapping.get("params"), for_job=True
+        )
     ) is not None:
         new_cmd, new_params = data_rewrite
         mapping["op"] = new_cmd.replace(" ", "/")
@@ -551,6 +792,17 @@ def _rewrite_command_prefix(
 ) -> str | None:
     prefix = "wgsextract " if value.startswith("wgsextract ") else ""
     body = value[len(prefix) :]
+    if body == "ref status" or (
+        body.startswith("ref status") and body[len("ref status")].isspace()
+    ):
+        with contextlib.suppress(ValueError):
+            if (
+                vr_argv := _rewrite_legacy_verify_resource_argv(
+                    shlex.split(body[len("ref status") :])
+                )
+            ) is not None:
+                return f"{prefix}{shlex.join(vr_argv)}"
+        return None
     # Bare-root commands that became groups (e.g. ``report`` -> ``report make``,
     # ``lookup`` -> ``lookup variant``) must not re-match their own targets.
     for target in set(renamed_commands.values()):
@@ -677,6 +929,8 @@ def _rewrite_step_argv(
 ) -> list[str] | None:
     if not isinstance(argv, list) or not all(isinstance(arg, str) for arg in argv):
         return None
+    if argv[:2] == ["ref", "status"]:
+        return _rewrite_legacy_verify_resource_argv(argv[2:])
     for target in set(renamed_commands.values()):
         target_words = target.split()
         if argv[: len(target_words)] == target_words:
@@ -814,8 +1068,22 @@ def _rewrite_result_dict(
     elif isinstance(old, str) and old == "ref status":
         provenance = document.get("provenance")
         prov_params = provenance.get("params") if isinstance(provenance, dict) else None
+        prov_argv = provenance.get("argv") if isinstance(provenance, dict) else None
         if (vr := _rewrite_legacy_verify_resource_params(prov_params)) is not None:
             document["command"], provenance["params"] = vr  # type: ignore[index]
+            changed = True
+        elif (
+            isinstance(prov_argv, list)
+            and all(isinstance(arg, str) for arg in prov_argv)
+            and _rewrite_legacy_verify_resource_argv(
+                prov_argv[2:] if prov_argv[:2] == ["ref", "status"] else prov_argv
+            )
+            is not None
+        ):
+            document["command"] = "data check"
+            changed = True
+        elif (stripped := _strip_retired_ref_status_params(prov_params)) is not None:
+            provenance["params"] = stripped  # type: ignore[index]
             changed = True
         else:
             changed = False

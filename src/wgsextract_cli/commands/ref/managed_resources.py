@@ -618,11 +618,10 @@ def verify_resource(
             if chromosomes
             else list(imputation_panel.AUTOSOMES)
         )
-        base = imputation_panel.folder(library)
-        missing = [c for c in chroms if not (base / c).is_dir()]
+        missing = [c for c in chroms if not imputation_panel.installed(c, library)]
         if missing:
             raise WGSExtractError(
-                f"Imputation panel chromosomes missing: {', '.join(missing)}."
+                f"Imputation panel chromosomes missing or incomplete: {', '.join(missing)}."
             )
     else:
         raise UsageError(f"Unsupported reference resource: {kind!r}.")

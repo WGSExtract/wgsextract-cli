@@ -1,6 +1,7 @@
 """``data get|check|remove acmg-data``: the sources and fastVEP databases ``health acmg`` reads."""
 
 import logging
+import re
 from pathlib import Path
 
 from wgsextract_cli.api._runtime import cancel_event
@@ -10,6 +11,8 @@ from wgsextract_cli.api._specs.data import (
     DataRemoveParams,
 )
 from wgsextract_cli.core import acmg_data, read_scope
+from wgsextract_cli.core.acmg_regions import REGION_FLAGS, region_name
+from wgsextract_cli.core.acmg_sites import META as SITE_CACHE_META
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
@@ -17,10 +20,125 @@ from wgsextract_cli.core.dependency_checks import (
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.ref_library import removal as library_removal
 from wgsextract_cli.core.results import current_result, human_output, warn
-from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.policy import require_allowed_use_if_listed
 
 TOOLS = ["fastvep", "bcftools", "bgzip", "tabix"]
+_GFF3_ASSET_RX = re.compile(
+    r"^Homo_sapiens\.GRCh38\.\d+\.gff3\.gz(?:\.(?:partial|download\.json|sha256|tbi|csi))?$"
+)
+
+
+def _is_simple_filename(name: object) -> bool:
+    return (
+        isinstance(name, str)
+        and bool(name)
+        and name not in (".", "..")
+        and "/" not in name
+        and "\\" not in name
+        and Path(name).name == name
+    )
+
+
+def _known_sa_filenames() -> set[str]:
+    names: set[str] = set()
+    for source in acmg_data.SOURCES:
+        if source.key in REGION_FLAGS:
+            bed = region_name(source.key)
+            names.add(bed)
+            names.add(f"{bed}.tbi")
+        elif not source.per_chromosome:
+            for suffix in acmg_data.DB_SUFFIXES:
+                names.add(f"{source.key}{suffix}")
+        else:
+            for chrom in acmg_data.CHROMOSOMES:
+                for suffix in acmg_data.DB_SUFFIXES:
+                    names.add(f"{source.key}_{chrom}{suffix}")
+    return names
+
+
+def _owned_sa_targets(sa_dir: Path) -> tuple[list[Path], list[Path]]:
+    """Collect only ACMG-owned assets inside ``sa_dir`` so sibling files survive."""
+    if not sa_dir.is_dir() or sa_dir.is_symlink():
+        return [], []
+    targets: list[Path] = []
+    empty_folders: list[Path] = []
+    seen: set[Path] = set()
+
+    def add_target(path: Path) -> None:
+        if path not in seen and (path.exists() or path.is_symlink()):
+            seen.add(path)
+            targets.append(path)
+
+    manifest_file = sa_dir / acmg_data.MANIFEST
+    if manifest_file.is_file() and not manifest_file.is_symlink():
+        try:
+            manifest = acmg_data.load_manifest(sa_dir)
+        except WGSExtractError:
+            manifest = {}
+        databases = manifest.get("databases")
+        if isinstance(databases, dict):
+            for entry in databases.values():
+                if not isinstance(entry, dict):
+                    continue
+                candidates: list[object] = [entry.get("file")]
+                files = entry.get("files")
+                if isinstance(files, list):
+                    candidates.extend(files)
+                for name in candidates:
+                    if _is_simple_filename(name):
+                        assert isinstance(name, str)
+                        add_target(sa_dir / name)
+    add_target(manifest_file)
+
+    for name in sorted(_known_sa_filenames()):
+        add_target(sa_dir / name)
+
+    add_target(sa_dir / ".building")
+
+    sites_dir = sa_dir / acmg_data.SITES_CACHE
+    if sites_dir.is_dir() and not sites_dir.is_symlink():
+        site_entries = [
+            entry
+            for entry in sorted(sites_dir.iterdir())
+            if entry.is_dir()
+            and not entry.is_symlink()
+            and (entry / SITE_CACHE_META).is_file()
+        ]
+        for entry in site_entries:
+            add_target(entry)
+        if site_entries:
+            empty_folders.append(sites_dir)
+
+    if targets:
+        empty_folders.append(sa_dir)
+    return targets, empty_folders
+
+
+def _owned_acmg_folder_targets(reflib: Path) -> tuple[list[Path], list[Path]]:
+    """Collect ACMG-owned assets inside the library's ``downloads/acmg`` folder."""
+    acmg_dir = acmg_data.folder(reflib)
+    if not acmg_dir.is_dir() or acmg_dir.is_symlink():
+        return [], []
+    targets: list[Path] = []
+    empty_folders: list[Path] = []
+
+    for candidate in (acmg_dir / "sources", acmg_dir / "acmg_data.manifest.json"):
+        if candidate.exists() or candidate.is_symlink():
+            targets.append(candidate)
+
+    for entry in sorted(acmg_dir.iterdir()):
+        if _GFF3_ASSET_RX.fullmatch(entry.name):
+            targets.append(entry)
+
+    default_sa = acmg_data.default_sa_dir(reflib)
+    sa_targets, sa_empty = _owned_sa_targets(default_sa)
+    targets.extend(sa_targets)
+    empty_folders.extend(sa_empty)
+
+    if targets:
+        empty_folders.append(acmg_dir)
+    return targets, empty_folders
 
 
 def remove_acmg_data(params: DataRemoveParams) -> None:
@@ -30,10 +148,31 @@ def remove_acmg_data(params: DataRemoveParams) -> None:
     for path in (*folders, *files):
         if not read_scope.may_follow(path):
             raise UsageError(f"{path} is outside the folders this run may use.")
-    targets = [acmg_data.folder(reflib)]
+
+    targets: list[Path] = []
+    empty_folders: list[Path] = []
+    seen_targets: set[Path] = set()
+    seen_folders: set[Path] = set()
+
+    def extend_unique(new_targets: list[Path], new_folders: list[Path]) -> None:
+        for path in new_targets:
+            if path not in seen_targets:
+                seen_targets.add(path)
+                targets.append(path)
+        for folder_path in new_folders:
+            if folder_path not in seen_folders:
+                seen_folders.add(folder_path)
+                empty_folders.append(folder_path)
+
     if sa_dir != acmg_data.default_sa_dir(reflib):
-        targets.append(sa_dir)
-    if library_removal.remove(targets):
+        extend_unique(*_owned_sa_targets(sa_dir))
+    extend_unique(*_owned_acmg_folder_targets(reflib))
+
+    for path in (*targets, *empty_folders):
+        if not read_scope.may_follow(path):
+            raise UsageError(f"{path} is outside the folders this run may use.")
+
+    if library_removal.remove(targets, empty_folders):
         human_output("Deleted ACMG databases and downloads.")
     else:
         human_output("No ACMG databases installed; nothing to delete.")
@@ -125,9 +264,8 @@ def _plan_acmg_data(
 
 
 def check_acmg_data(params: DataCheckParams) -> None:
-    _, sa_dir, _, plan = _plan_acmg_data(params, download=False)
+    _, _, _, plan = _plan_acmg_data(params, download=False)
     if not plan.steps:
-        acmg_data.record_site_data(sa_dir, plan.site_data, plan.spliceai)
         human_output("Everything is built; nothing to do.")
         return
     missing = {step.source for step in plan.steps}

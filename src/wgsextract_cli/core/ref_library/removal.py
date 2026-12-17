@@ -543,7 +543,11 @@ def remove(paths: Iterable[Path], made_folders: Iterable[Path] = ()) -> list[Pat
             logging.info(f"Deleted {path}")
             removed.append(path)
         for folder in made_folders:
-            if folder.is_dir() and not any(folder.iterdir()):
+            if (
+                not folder.is_symlink()
+                and folder.is_dir()
+                and not any(folder.iterdir())
+            ):
                 folder.rmdir()
     except OSError as e:
         raise WGSExtractError(f"Could not delete {e.filename}: {e.strerror}") from e

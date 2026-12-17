@@ -168,13 +168,9 @@ def _dataset_status_entry(
     elif dataset == "imputation":
         from wgsextract_cli.core import imputation_panel
 
-        reflib = (status.get("referenceLibrary") or {}).get("path", "")
-        base = imputation_panel.folder(reflib) if reflib else None
-        installed = bool(
-            base
-            and base.is_dir()
-            and any((base / c).is_dir() for c in imputation_panel.AUTOSOMES)
-        )
+        ref_info = status.get("referenceLibrary") or {}
+        reflib = ref_info.get("path", "") if ref_info.get("exists") else ""
+        installed = bool(reflib and imputation_panel.installed_chromosomes(reflib))
         state = "installed" if installed else "missing"
     elif dataset == "ybrowse":
         installed = bool(

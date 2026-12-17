@@ -2188,3 +2188,347 @@ def test_pending_cohort_repair_retained_on_corrupt_cohort_and_unreadable_target(
         (state_dir / MARKER_FILENAME).read_text(encoding="utf-8")
     )
     assert resolved_a not in marker_after_ok.get("pending_cohort_repairs", {})
+
+
+def test_2181_migrated_data_and_ref_status_jobs_pass_server_path_guard(
+    tmp_path: Path,
+) -> None:
+    """#2181 P1: migrated job records with serialized default fields pass server validation."""
+    from wgsextract_cli.server.operation_specs import find_spec as find
+    from wgsextract_cli.server.path_guard import params_from_json
+
+    jobs_dir = tmp_path / "jobs"
+    jobs_dir.mkdir()
+    lib = tmp_path / "reflib"
+    lib.mkdir()
+
+    legacy_jobs = {
+        "gnomad_check.json": (
+            _legacy_op("ref:gnomad"),
+            {
+                "release": "4.1",
+                "threads": 4,
+                "download": False,
+                "delete": False,
+                "ref": str(lib),
+                "network": "off",
+                "allow_large_download": False,
+            },
+            "data/check",
+        ),
+        "acmg_check.json": (
+            _legacy_op("ref:acmg-data"),
+            {
+                "download": False,
+                "chromosomes": "chr22",
+                "sa_dir": None,
+                "spliceai_file": None,
+                "ensembl_release": "116",
+                "site_data": None,
+                "dry_run": False,
+                "threads": 4,
+                "ref": str(lib),
+            },
+            "data/check",
+        ),
+        "ybrowse_remove.json": (
+            _legacy_op("ref:ybrowse"),
+            {
+                "delete": True,
+                "snapshot": None,
+                "grch37": False,
+                "chain": None,
+                "ref": str(lib),
+            },
+            "data/remove",
+        ),
+        "regulatory_check.json": (
+            _legacy_op("ref:regulatory"),
+            {
+                "source": "screen",
+                "build": "hg38",
+                "download": False,
+                "bed": None,
+                "ref": str(lib),
+            },
+            "data/check",
+        ),
+        "imputation_remove.json": (
+            _legacy_op("ref:imputation"),
+            {
+                "delete": True,
+                "chromosomes": "chr20",
+                "threads": 4,
+                "ref": str(lib),
+            },
+            "data/remove",
+        ),
+        "bootstrap_get.json": (
+            _legacy_op("ref:bootstrap"),
+            {
+                "ref": str(lib),
+                "save_config": False,
+            },
+            "data/get",
+        ),
+        "status_verify_clinvar.json": (
+            "ref/status",
+            {
+                "ref": str(lib),
+                "input": None,
+                "mygenomes_library": None,
+                "annotation_vcf": None,
+                "inventory_only": False,
+                "verify_resource": "clinvar",
+                "resource_build": "hg38",
+                "resource_release": None,
+            },
+            "data/check",
+        ),
+        "status_verify_aadr.json": (
+            "ref/status",
+            {
+                "ref": str(lib),
+                "input": None,
+                "mygenomes_library": None,
+                "annotation_vcf": None,
+                "inventory_only": True,
+                "verify_resource": "aadr",
+                "resource_build": "hg38",
+                "resource_release": None,
+            },
+            "data/check",
+        ),
+        "status_ordinary.json": (
+            "ref/status",
+            {
+                "ref": str(lib),
+                "input": None,
+                "mygenomes_library": None,
+                "annotation_vcf": None,
+                "inventory_only": True,
+                "verify_resource": None,
+                "resource_build": "hg38",
+                "resource_release": None,
+            },
+            "ref/status",
+        ),
+    }
+
+    for filename, (old_op, params, _) in legacy_jobs.items():
+        (jobs_dir / filename).write_text(
+            json.dumps(
+                {
+                    "schema": "wgsextract.job/1",
+                    "id": filename.removesuffix(".json"),
+                    "op": old_op,
+                    "params": params,
+                    "status": "succeeded",
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    summary = command_migration.migrate_paths([jobs_dir])
+    assert summary.rewritten == len(legacy_jobs)
+
+    for filename, (_, _, expected_op) in legacy_jobs.items():
+        doc = json.loads((jobs_dir / filename).read_text(encoding="utf-8"))
+        assert doc["op"] == expected_op, (filename, doc)
+        # Every migrated job record must be accepted by server path_guard validation.
+        params_from_json(find(doc["op"]), doc["params"])
+
+    # Spot-check retired fields were stripped cleanly.
+    ordinary = json.loads(
+        (jobs_dir / "status_ordinary.json").read_text(encoding="utf-8")
+    )
+    assert not (
+        {"verify_resource", "resource_build", "resource_release"}
+        & set(ordinary["params"])
+    )
+    aadr = json.loads(
+        (jobs_dir / "status_verify_aadr.json").read_text(encoding="utf-8")
+    )
+    assert aadr["params"] == {"dataset": "aadr", "ref": str(lib)}
+
+
+def test_2181_migration_data_field_allowlists_match_api_specs() -> None:
+    """Keep core migration field allowlists in lockstep with api._specs.data."""
+    from wgsextract_cli.api._params import param_fields
+    from wgsextract_cli.api._specs.data import (
+        _BUILD_DATASETS_CHECK,
+        _BUILD_DATASETS_GET,
+        _BUILD_DATASETS_REMOVE,
+        DataCheckParams,
+        DataGetParams,
+        DataRemoveParams,
+    )
+    from wgsextract_cli.api._specs.ref import RefStatusParams
+    from wgsextract_cli.core import _command_migration_rewrite as rewrite
+
+    assert rewrite._DATA_VERB_FIELDS["get"] == {
+        f.name for f in param_fields(DataGetParams)
+    }
+    assert rewrite._DATA_VERB_FIELDS["check"] == {
+        f.name for f in param_fields(DataCheckParams)
+    }
+    assert rewrite._DATA_VERB_FIELDS["remove"] == {
+        f.name for f in param_fields(DataRemoveParams)
+    }
+    assert rewrite._DATA_JOB_LOCAL_ONLY_FIELDS == {
+        f.name for f in param_fields(DataGetParams) if f.spec.local_only
+    }
+    assert rewrite._DATA_BUILD_DATASETS == {
+        "get": _BUILD_DATASETS_GET,
+        "check": _BUILD_DATASETS_CHECK,
+        "remove": _BUILD_DATASETS_REMOVE,
+    }
+    assert not (
+        rewrite._RETIRED_REF_STATUS_FIELDS
+        & {f.name for f in param_fields(RefStatusParams)}
+    )
+
+
+def test_2181_workflow_step_journal_migrates_ref_status_verify_resource(
+    tmp_path: Path,
+) -> None:
+    """#2181 P1: workflow argv steps with ref status --verify-resource migrate to data check."""
+    from wgsextract_cli.core import _command_migration_rewrite as rewrite
+    from wgsextract_cli.core.step_documents import SCHEMA as STEPS_SCHEMA
+    from wgsextract_cli.core.step_documents import step_key
+
+    clinvar_params = {
+        "command": [
+            "ref",
+            "status",
+            "--verify-resource",
+            "clinvar",
+            "--resource-build",
+            "hg38",
+            "--ref",
+            "/lib",
+            "--inventory-only",
+        ]
+    }
+    gnomad_params = {
+        "command": [
+            "ref",
+            "status",
+            "--verify-resource=gnomad",
+            "--resource-release=4.1",
+            "--resource-build=hg38",
+        ]
+    }
+    aadr_params = {
+        "command": [
+            "ref",
+            "status",
+            "--verify-resource",
+            "aadr",
+            "--resource-build",
+            "hg38",
+        ]
+    }
+    ordinary_params = {
+        "command": ["ref", "status", "--ref", "/lib", "--inventory-only"]
+    }
+    tools: dict[str, str] = {}
+    journal = tmp_path / "workflow.steps.json"
+    journal.write_text(
+        json.dumps(
+            {
+                "schema": STEPS_SCHEMA,
+                "workflow": "workflow run",
+                "steps": {
+                    "verify_clinvar": {
+                        "status": "complete",
+                        "version": 1,
+                        "tools": tools,
+                        "params": clinvar_params,
+                        "key": step_key(
+                            "workflow run", "verify_clinvar", 1, clinvar_params, tools
+                        ),
+                    },
+                    "verify_gnomad": {
+                        "status": "complete",
+                        "version": 1,
+                        "tools": tools,
+                        "params": gnomad_params,
+                        "key": step_key(
+                            "workflow run", "verify_gnomad", 1, gnomad_params, tools
+                        ),
+                    },
+                    "verify_aadr": {
+                        "status": "complete",
+                        "version": 1,
+                        "tools": tools,
+                        "params": aadr_params,
+                        "key": step_key(
+                            "workflow run", "verify_aadr", 1, aadr_params, tools
+                        ),
+                    },
+                    "plain_status": {
+                        "status": "complete",
+                        "version": 1,
+                        "tools": tools,
+                        "params": ordinary_params,
+                        "key": step_key(
+                            "workflow run", "plain_status", 1, ordinary_params, tools
+                        ),
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    summary = command_migration.migrate_paths([tmp_path])
+    assert summary.rewritten == 1
+
+    migrated = json.loads(journal.read_text(encoding="utf-8"))
+    steps = migrated["steps"]
+    assert steps["verify_clinvar"]["params"]["command"] == [
+        "data",
+        "check",
+        "clinvar",
+        "--build",
+        "hg38",
+        "--ref",
+        "/lib",
+    ]
+    assert steps["verify_clinvar"]["key"] == step_key(
+        "workflow run", "verify_clinvar", 1, steps["verify_clinvar"]["params"], tools
+    )
+    assert steps["verify_gnomad"]["params"]["command"] == [
+        "data",
+        "check",
+        "gnomad",
+        "--build",
+        "hg38",
+        "--release",
+        "4.1",
+    ]
+    assert steps["verify_aadr"]["params"]["command"] == ["data", "check", "aadr"]
+    assert steps["plain_status"]["params"]["command"] == [
+        "ref",
+        "status",
+        "--ref",
+        "/lib",
+        "--inventory-only",
+    ]
+
+    # Command-string rewriting matches argv rewriting and preserves ordinary ref status.
+    assert (
+        rewrite._rewrite_command_prefix(
+            "wgsextract ref status --verify-resource clinvar --resource-build hg38",
+            command_migration.RENAMED_COMMANDS,
+        )
+        == "wgsextract data check clinvar --build hg38"
+    )
+    assert (
+        rewrite._rewrite_command_prefix(
+            "wgsextract ref status --inventory-only",
+            command_migration.RENAMED_COMMANDS,
+        )
+        is None
+    )

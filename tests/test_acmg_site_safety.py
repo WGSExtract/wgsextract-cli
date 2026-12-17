@@ -401,3 +401,176 @@ def test_629_spliceai_failure_promptly_cancels_the_other_source(
             tmp_path / "sites",
             1,
         )
+
+
+def test_2181_acmg_remove_preserves_unrelated_siblings_and_rejects_chromosomes(
+    tmp_path: Path,
+) -> None:
+    """#2181 P0: removing acmg-data deletes only ACMG-owned assets and rejects --chromosomes."""
+    from wgsextract_cli import api
+    from wgsextract_cli.api.data import DataRemoveParams
+    from wgsextract_cli.core.acmg_sites import META as SITE_CACHE_META
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    lib = tmp_path / "lib"
+    acmg_dir = acmg_data.folder(lib)
+    (acmg_dir / "sources").mkdir(parents=True)
+    (acmg_dir / "sources" / "clinvar.vcf.gz").write_bytes(b"src")
+    (acmg_dir / "Homo_sapiens.GRCh38.116.gff3.gz").write_bytes(b"gff3")
+    (acmg_dir / "acmg_data.manifest.json").write_text("{}", encoding="utf-8")
+
+    outside = tmp_path / "outside.txt"
+    outside.write_text("do-not-delete", encoding="utf-8")
+
+    shared_sa = tmp_path / "shared_sa"
+    shared_sa.mkdir()
+    (shared_sa / "clinvar.osa").write_bytes(b"owned-db")
+    (shared_sa / "custom_from_manifest.osa").write_bytes(b"manifest-db")
+    (shared_sa / "gnomad_lcr.bed.gz").write_bytes(b"lcr")
+    (shared_sa / "gnomad_lcr.bed.gz.tbi").write_bytes(b"tbi")
+    (shared_sa / ".building").mkdir()
+    (shared_sa / ".building" / "stage.tmp").write_bytes(b"stage")
+    site_entry = shared_sa / acmg_data.SITES_CACHE / "entry1"
+    site_entry.mkdir(parents=True)
+    (site_entry / SITE_CACHE_META).write_text("{}", encoding="utf-8")
+    (site_entry / "gnomad.osa").write_bytes(b"site-db")
+    unrelated_site = shared_sa / acmg_data.SITES_CACHE / "unrelated_dir"
+    unrelated_site.mkdir(parents=True)
+    (unrelated_site / "keep.txt").write_text("keep-site", encoding="utf-8")
+    (shared_sa / acmg_data.MANIFEST).write_text(
+        json.dumps(
+            {
+                "databases": {
+                    "custom": {"file": "custom_from_manifest.osa"},
+                    "escape": {"file": "../outside.txt"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    keep_file = shared_sa / "keep.txt"
+    keep_file.write_text("important", encoding="utf-8")
+    other_db = shared_sa / "other_tool.osa"
+    other_db.write_bytes(b"other")
+    unrelated_dir = shared_sa / "unrelated_dir"
+    unrelated_dir.mkdir()
+    (unrelated_dir / "note.txt").write_text("note", encoding="utf-8")
+
+    with pytest.raises(WGSExtractError, match="--chromosomes"):
+        DataRemoveParams(
+            dataset="acmg-data", ref=lib, sa_dir=shared_sa, chromosomes="chr22"
+        )
+
+    result = api.data.remove(
+        DataRemoveParams(dataset="acmg-data", ref=lib, sa_dir=shared_sa)
+    )
+    assert result.exit_code == 0, result.error
+
+    # All owned ACMG assets are deleted.
+    assert not acmg_dir.exists()
+    assert not (shared_sa / acmg_data.MANIFEST).exists()
+    assert not (shared_sa / "clinvar.osa").exists()
+    assert not (shared_sa / "custom_from_manifest.osa").exists()
+    assert not (shared_sa / "gnomad_lcr.bed.gz").exists()
+    assert not (shared_sa / "gnomad_lcr.bed.gz.tbi").exists()
+    assert not (shared_sa / ".building").exists()
+    assert not site_entry.exists()
+
+    # Unrelated siblings in shared_sa and outside paths survive intact.
+    assert shared_sa.is_dir()
+    assert keep_file.read_text(encoding="utf-8") == "important"
+    assert other_db.read_bytes() == b"other"
+    assert (unrelated_dir / "note.txt").read_text(encoding="utf-8") == "note"
+    assert (unrelated_site / "keep.txt").read_text(encoding="utf-8") == "keep-site"
+    assert outside.read_text(encoding="utf-8") == "do-not-delete"
+
+    # A dedicated sa_dir holding only ACMG assets is removed once empty.
+    dedicated_sa = tmp_path / "dedicated_sa"
+    dedicated_sa.mkdir()
+    (dedicated_sa / "clinvar.osa").write_bytes(b"owned")
+    (dedicated_sa / acmg_data.MANIFEST).write_text("{}", encoding="utf-8")
+    res_dedicated = api.data.remove(
+        DataRemoveParams(dataset="acmg-data", ref=lib, sa_dir=dedicated_sa)
+    )
+    assert res_dedicated.exit_code == 0, res_dedicated.error
+    assert not dedicated_sa.exists()
+
+
+def test_2181_acmg_check_is_strictly_non_mutating(tmp_path: Path) -> None:
+    """#2181 P1: data check acmg-data must never modify acmg_data.json."""
+    from wgsextract_cli import api
+    from wgsextract_cli.api.data import DataCheckParams
+    from wgsextract_cli.core.acmg_regions import REGION_FLAGS, region_name
+
+    lib = tmp_path / "lib"
+    acmg_dir = acmg_data.folder(lib)
+    acmg_dir.mkdir(parents=True)
+    gff3 = acmg_dir / "Homo_sapiens.GRCh38.116.gff3.gz"
+    gff3.write_bytes(b"gff3")
+    sa_dir = tmp_path / "sa"
+    sa_dir.mkdir()
+    spliceai = tmp_path / "custom_spliceai.vcf.gz"
+    spliceai.write_bytes(b"vcf")
+
+    databases: dict[str, dict[str, object]] = {}
+    for source in acmg_data.SOURCES:
+        if source.key in acmg_data.PER_RUN:
+            continue
+        if source.key in REGION_FLAGS:
+            bed = sa_dir / region_name(source.key)
+            tbi = sa_dir / f"{bed.name}.tbi"
+            bed.write_bytes(b"bed")
+            tbi.write_bytes(b"tbi")
+            databases[source.key] = {
+                "source": source.key,
+                "file": bed.name,
+                "bytes": bed.stat().st_size,
+                "index_bytes": tbi.stat().st_size,
+                "sha256": "0" * 64,
+            }
+        elif not source.per_chromosome:
+            db = sa_dir / f"{source.key}.osa"
+            db.write_bytes(b"db")
+            databases[source.key] = {
+                "source": source.key,
+                "file": db.name,
+                "bytes": db.stat().st_size,
+            }
+        else:
+            name = f"{source.key}_chr22"
+            db = sa_dir / f"{name}.osa"
+            db.write_bytes(b"db")
+            databases[name] = {
+                "source": source.key,
+                "chromosome": "chr22",
+                "file": db.name,
+                "bytes": db.stat().st_size,
+            }
+
+    manifest_path = sa_dir / acmg_data.MANIFEST
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "format": 1,
+                "site_data": "library",
+                "gff3": {"file": str(gff3), "bytes": gff3.stat().st_size},
+                "databases": databases,
+            }
+        ),
+        encoding="utf-8",
+    )
+    before = manifest_path.read_bytes()
+
+    result = api.data.check(
+        DataCheckParams(
+            dataset="acmg-data",
+            ref=lib,
+            sa_dir=sa_dir,
+            chromosomes="chr22",
+            site_data="per-run",
+            spliceai_file=spliceai,
+        )
+    )
+    assert result.exit_code == 0, result.error
+    assert manifest_path.read_bytes() == before

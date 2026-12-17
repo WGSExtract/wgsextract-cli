@@ -1464,3 +1464,77 @@ def test_2642_beagle_index_validation_and_pipeline_thread_budget(tmp_path, monke
         assert len(gt_records) == expected_sites
         # All 4 concurrent stages (view, norm, view, annotate) fit within budget 8.
         assert sum(effective_bcftools_threads(s) for s in prep_stages) <= 8
+
+
+def test_2181_imputation_check_and_list_reject_interrupted_install(
+    tmp_path: Path,
+) -> None:
+    """#2181 P1: empty or partially prepared imputation chromosome dirs fail check and list as missing."""
+    from wgsextract_cli.api.data import DataCheckParams, DataListParams
+
+    lib = tmp_path / "reflib"
+    lib.mkdir()
+    base = imputation_panel.folder(str(lib))
+
+    # Empty chromosome directory created before download failed.
+    (base / "chr20").mkdir(parents=True)
+
+    # Prepared panel files without GLIMPSE2 chunks (interrupted mid-install).
+    chr21 = base / "chr21"
+    chr21.mkdir(parents=True)
+    (chr21 / "panel.vcf.gz").write_bytes(b"vcf")
+    (chr21 / "map.gmap.gz").write_bytes(b"gmap")
+    marker_path = chr21 / imputation_panel._MARKER
+    marker_path.write_text(
+        json.dumps(
+            {
+                "layout": imputation_panel.LAYOUT_VERSION,
+                "panel_sha256": imputation_panel._PANEL["chr21"][1],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    for chrom in ("chr20", "chr21"):
+        res = api.data.check(
+            DataCheckParams(dataset="imputation", chromosomes=chrom, ref=lib),
+            check=False,
+        )
+        assert res.exit_code != 0
+        assert res.error is not None
+        assert chrom in res.error.message
+
+    listing = api.data.list(DataListParams(ref=lib))
+    imp_row = next(
+        row for row in listing.details["datasets"] if row["id"] == "imputation"
+    )
+    assert imp_row["installed"] is False
+    assert imp_row["status"] == "missing"
+
+    # Once chunks are recorded, chr21 passes check and data list reports installed.
+    marker_path.write_text(
+        json.dumps(
+            {
+                "layout": imputation_panel.LAYOUT_VERSION,
+                "panel_sha256": imputation_panel._PANEL["chr21"][1],
+                "chunks": [["chr21:1-100", "chr21:1-100", "bins/0_chr21.bin"]],
+            }
+        ),
+        encoding="utf-8",
+    )
+    ok = api.data.check(
+        DataCheckParams(dataset="imputation", chromosomes="chr21", ref=lib)
+    )
+    assert ok.exit_code == 0, ok.error
+    still_missing = api.data.check(
+        DataCheckParams(dataset="imputation", chromosomes="chr20", ref=lib),
+        check=False,
+    )
+    assert still_missing.exit_code != 0
+
+    listing_after = api.data.list(DataListParams(ref=lib))
+    imp_row_after = next(
+        row for row in listing_after.details["datasets"] if row["id"] == "imputation"
+    )
+    assert imp_row_after["installed"] is True
+    assert imp_row_after["status"] == "installed"

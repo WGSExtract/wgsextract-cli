@@ -791,3 +791,29 @@ def test_ref_index_dense_sa_list_skips_safe_index_destination_check(
         default_outdir=None,
     )
     assert dense_list.diagnostic is None
+
+
+def test_2181_data_check_write_folders_locks_gnomad_v4_only(tmp_path: Path) -> None:
+    """#2181 P1: data/check declares write locks for gnomAD v4.1 indexing and none for read-only checks."""
+    from wgsextract_cli.server import job_paths
+
+    lib = tmp_path / "reflib"
+    lib.mkdir()
+    op = find("data/check")
+
+    gnomad_v4_locks = job_paths.write_folders(
+        op,
+        {"dataset": "gnomad", "release": "4.1", "ref": str(lib)},
+        default_outdir=None,
+    )
+    assert job_paths.folder_key(str(lib / "downloads")) in gnomad_v4_locks
+    assert job_paths.folder_key(str(lib)) in gnomad_v4_locks
+
+    for params in (
+        {"dataset": "gnomad", "release": "2.1.1", "ref": str(lib)},
+        {"dataset": "acmg-data", "ref": str(lib)},
+        {"dataset": "clinvar", "ref": str(lib)},
+    ):
+        assert (
+            job_paths.write_folders(op, params, default_outdir=None) == frozenset()
+        ), params

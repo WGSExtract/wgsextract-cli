@@ -648,7 +648,10 @@ class DataCheckParams(_DatasetOperation):
         yield from super().implied_paths()
 
     def write_folders(self) -> Iterator[Path]:
-        return iter(())
+        if self.dataset == "gnomad" and self.build is None and self.release == "4.1":
+            # Offline gnomAD v4.1 check builds a missing .tbi index beside
+            # downloads/gnomad_hg38.tsv.gz (see core/gnomad_af.py).
+            yield from super().write_folders()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -668,6 +671,11 @@ class DataRemoveParams(_DatasetOperation):
     def __post_init__(self) -> None:
         super().__post_init__()
         self._validate_common(allowed_build_datasets=_BUILD_DATASETS_REMOVE)
+        if self.dataset == "acmg-data" and self.chromosomes is not None:
+            raise UsageError(
+                "--chromosomes is not supported when removing 'acmg-data'; "
+                "removal deletes the entire ACMG dataset."
+            )
 
     def implied_paths(self) -> Iterator[tuple[str, Path]]:
         ds = self.dataset
