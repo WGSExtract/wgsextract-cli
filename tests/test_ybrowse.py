@@ -249,7 +249,7 @@ def synthetic_y(_synthetic_y_by_name, request):
     [
         ["call", "y", "--ybrowse"],
         # With a FASTA too, its calls stay temporary: the yBrowse VCF is the VCF.
-        ["extract", "region", "--target", "y", "--formats", "vcf,fasta", "--ybrowse"],
+        ["reads", "region", "--target", "y", "--formats", "vcf,fasta", "--ybrowse"],
     ],
 )
 def test_actual_targeted_call_preserves_called_gt_and_allele_specific_names(

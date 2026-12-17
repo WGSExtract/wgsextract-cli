@@ -30,10 +30,10 @@ class ToolsModelClair3OnnxParams(Params):
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfClair3OnnxParams(Params):
+class CallClair3OnnxParams(Params):
     """Predict Clair3 probabilities from precomputed tensors, using ONNX Runtime CPU."""
 
-    COMMAND = "vcf clair3-onnx"
+    COMMAND = "call clair3-onnx"
     LOCAL_ONLY = True
 
     stage: str = _stage()

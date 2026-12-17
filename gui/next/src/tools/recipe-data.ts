@@ -355,7 +355,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "detailed",
     "list_revisions"
   ),
-  "extract/region": recipe(
+  "reads/region": recipe(
     "next.data.run.extract-region.action",
     "next.data.run.extract-region.output",
     "next.data.run.extract-region.lesson",

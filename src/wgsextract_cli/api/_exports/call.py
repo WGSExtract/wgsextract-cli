@@ -5,6 +5,9 @@ from ..call import (
     CallAllParams as CallAllParams,
 )
 from ..call import (
+    CallClair3OnnxParams as CallClair3OnnxParams,
+)
+from ..call import (
     CallCnvParams as CallCnvParams,
 )
 from ..call import (

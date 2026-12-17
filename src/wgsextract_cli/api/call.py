@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from wgsextract_cli.core.results import CommandResult
 
+from ._clair3_onnx import CallClair3OnnxParams as CallClair3OnnxParams
 from ._runtime import CancelToken, ProgressCallback, execute
 from ._specs.extract import CallMtParams as CallMtParams
 from ._specs.extract import CallYParams as CallYParams
@@ -122,3 +123,16 @@ def impute(
     from wgsextract_cli.commands.call.imputation import run_impute
 
     return execute(params, run_impute, progress=progress, cancel=cancel, check=check)
+
+
+def clair3_onnx(
+    params: CallClair3OnnxParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Score prepared tensors; output role ``clair3_probabilities``."""
+    from wgsextract_cli.commands.clair3_onnx import run_inference
+
+    return execute(params, run_inference, progress=progress, cancel=cancel, check=check)

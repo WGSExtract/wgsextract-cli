@@ -2,9 +2,6 @@
 
 from .. import vcf as vcf
 from ..vcf import (
-    VcfClair3OnnxParams as VcfClair3OnnxParams,
-)
-from ..vcf import (
     VcfCompareParams as VcfCompareParams,
 )
 from ..vcf import (

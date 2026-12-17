@@ -5,7 +5,7 @@ import { assertMainFits, launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const title = "Eye, hair and skin colour (HIrisPlex-S)";
-const op = "extract/hirisplex-s";
+const op = "report/hirisplex-s";
 
 async function runConcurrent(promises) {
   const results = await Promise.allSettled(promises);

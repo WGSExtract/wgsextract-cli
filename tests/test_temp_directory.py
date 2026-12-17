@@ -729,7 +729,7 @@ def _tree(folder: Path) -> dict[str, tuple[int, int]]:
 
 @needs_tools("samtools", "bcftools")
 def test_tmp_dir_keeps_command_scratch_out_of_the_output(capsys, tmp_path, folders):
-    """A command's own scratch (extract region's calls, made only to build a
+    """A command's own scratch (reads region's calls, made only to build a
     consensus FASTA) goes to --tmp-dir: the output holds only kept files."""
     rng = random.Random(3)
     chrm = "".join(rng.choices("ACGT", k=2_000))
@@ -742,7 +742,7 @@ def test_tmp_dir_keeps_command_scratch_out_of_the_output(capsys, tmp_path, folde
     )
     output, scratch = folders
     with _files_seen_under(scratch, output) as seen:
-        result = _wgsextract(capsys, "extract", "region", "--input", bam, "--ref", str(ref),
+        result = _wgsextract(capsys, "reads", "region", "--input", bam, "--ref", str(ref),
                              "--target", "mt", "--formats", "fasta",
                              "--outdir", str(output), "--tmp-dir", str(scratch))  # fmt: skip
     assert result["status"] == "ok", result["error"]

@@ -729,7 +729,7 @@ def test_extract_region_discloses_library_reference_for_dfasta_vcf(
         "target": "autox",
         "formats": "vcf",
     }
-    op = find("extract/region")
+    op = find("reads/region")
     assert online_only_input_paths(
         op.name, params_from_json(op, values), values, PathGuard([str(tmp_path)])
     ) == (ref,)
@@ -873,7 +873,7 @@ def test_extract_region_discloses_indexed_reference_despite_oversized_manifest(
     )
     trace = tmp_path / "consent-access.json"
     worker = recorded_worker_command(trace, online_only=[fai, gzi])
-    route = "/ops/extract/region?wait=15"
+    route = "/ops/reads/region?wait=15"
     params = {
         "input": str(source),
         "ref": str(library),

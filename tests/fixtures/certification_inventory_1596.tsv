@@ -14,7 +14,7 @@ tools remove	Experimental
 library examples	Experimental
 consensus mt	Tested
 call mt	Tested
-extract region	Tested
+reads region	Tested
 call y	Tested
 health acmg	Experimental
 health callability	Tested

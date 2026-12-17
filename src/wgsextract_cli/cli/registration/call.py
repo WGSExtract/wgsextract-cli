@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 
+from wgsextract_cli.api._clair3_onnx import CallClair3OnnxParams
 from wgsextract_cli.api._cli_args import add_typed_subcommand
 from wgsextract_cli.api._specs.extract import CallMtParams, CallYParams
 from wgsextract_cli.api.vcf_specs.calling import (
@@ -27,6 +28,9 @@ cmd_cnv = command_handler("wgsextract_cli.commands.call.structural", "cmd_cnv")
 cmd_sv = command_handler("wgsextract_cli.commands.call.structural", "cmd_sv")
 cmd_phase = command_handler("wgsextract_cli.commands.call.phasing", "cmd_phase")
 cmd_impute = command_handler("wgsextract_cli.commands.call.imputation", "cmd_impute")
+cmd_clair3_onnx = command_handler(
+    "wgsextract_cli.commands.clair3_onnx", "run_inference", CallClair3OnnxParams
+)
 
 
 def register(
@@ -48,6 +52,11 @@ def register(
         (CLI_HELP["cmd_sv"], CallSvParams, cmd_sv),
         (EXTRACT_HELP["cmd_call-mt"], CallMtParams, cmd_mito_vcf),
         (EXTRACT_HELP["cmd_call-y"], CallYParams, cmd_ydna_vcf),
+        (
+            "Predict Clair3 probabilities from precomputed tensors with ONNX Runtime CPU.",
+            CallClair3OnnxParams,
+            cmd_clair3_onnx,
+        ),
     ):
         add_typed_subcommand(subs, base_parser, cls, func, help_text=help_text)
     add_vcf_command(

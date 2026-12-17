@@ -662,10 +662,10 @@ func (s *Server) serveNativeRawLog(w http.ResponseWriter, r *http.Request, mgr *
 }
 
 var nativeGuidedReportOps = map[string]struct{}{
-	"ancestry/admixture":  {},
-	"extract/hirisplex-s": {},
-	"lineage/y":           {},
-	"lineage/mt":          {},
+	"ancestry/admixture": {},
+	"report/hirisplex-s": {},
+	"lineage/y":          {},
+	"lineage/mt":         {},
 }
 
 var nativeGuidedCoverageOps = map[string]struct{}{
@@ -678,9 +678,9 @@ var nativeGuidedInspectionOps = map[string]struct{}{
 }
 
 var nativeGuidedOperations = map[string]struct{}{
-	"ancestry/admixture":  {},
-	"extract/hirisplex-s": {},
-	"lineage/y":           {},
+	"ancestry/admixture": {},
+	"report/hirisplex-s": {},
+	"lineage/y":          {},
 	"lineage/mt":          {},
 	"reads/convert":       {},
 	"reads/sort":          {},

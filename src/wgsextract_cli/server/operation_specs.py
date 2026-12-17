@@ -48,7 +48,6 @@ _SPEC_GROUPS: dict[str, tuple[Callable[[], ModuleType], ...]] = {
         lambda: import_module("wgsextract_cli.api._specs.raw"),
     ),
     "dev": (lambda: import_module("wgsextract_cli.api._specs.dev"),),
-    "extract": (lambda: import_module("wgsextract_cli.api._specs.extract"),),
     "health": (
         lambda: import_module("wgsextract_cli.api._specs.health.clinical"),
         lambda: import_module("wgsextract_cli.api._specs.health._typing_specs"),
@@ -66,6 +65,7 @@ _SPEC_GROUPS: dict[str, tuple[Callable[[], ModuleType], ...]] = {
     "reads": (
         lambda: import_module("wgsextract_cli.api._specs.reads.align"),
         lambda: import_module("wgsextract_cli.api._specs.reads.files"),
+        lambda: import_module("wgsextract_cli.api._specs.reads.region"),
         lambda: import_module("wgsextract_cli.api._specs.extract"),
     ),
     "ref": (
@@ -122,8 +122,6 @@ _OPERATION_ORDER: tuple[str, ...] = (
     "consensus/dfasta",
     "consensus/to-gvcf",
     "dev/fake-data",
-    "extract/region",
-    "extract/hirisplex-s",
     "health/acmg",
     "health/pgx",
     "health/callability",
@@ -182,6 +180,7 @@ _OPERATION_ORDER: tuple[str, ...] = (
     "reads/merge",
     "reads/split",
     "reads/extract",
+    "reads/region",
     "reads/subset",
     "reads/repair",
     "reads/archive",
@@ -220,6 +219,7 @@ _OPERATION_ORDER: tuple[str, ...] = (
     "ref/microarray-targets",
     "report/make",
     "report/diff",
+    "report/hirisplex-s",
     "sign/create",
     "sign/verify",
     "tools/check",

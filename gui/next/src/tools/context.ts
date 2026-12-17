@@ -27,7 +27,7 @@ const alignmentInputs = new Set([
   "reads/subset",
   "consensus/mt",
   "call/mt",
-  "extract/region",
+  "reads/region",
   "reads/extract",
   "call/y",
   "inspect/build",
@@ -113,7 +113,7 @@ export function sourceFormats(op: string, field: string, slug?: string): readonl
   if (op === "lineage/mt") return [...alignment, "VCF", "GVCF", ...dfasta];
   if (op === "lineage/y" || op === "lineage/y-private" || op === "ancestry/relate" || op === "report/make")
     return [...alignmentOrVariants, ...dfasta];
-  if (["consensus/mt", "call/mt", "extract/region", "reads/extract"].includes(op)) return [...alignment, ...dfasta];
+  if (["consensus/mt", "call/mt", "reads/region", "reads/extract"].includes(op)) return [...alignment, ...dfasta];
   if (["ancestry/roh", "health/callability", "health/pgs", "health/pgx", "lookup/variant"].includes(op))
     return [...variants, ...dfasta];
   if (op === "microarray") return [...alignmentOrVariants, ...dfasta];

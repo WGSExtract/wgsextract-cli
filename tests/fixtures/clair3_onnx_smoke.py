@@ -65,7 +65,7 @@ def _make_stage(
 
 
 def _smoke_stage(output: Path, stage: str, labels: int) -> None:
-    from wgsextract_cli.api._clair3_onnx import VcfClair3OnnxParams
+    from wgsextract_cli.api._clair3_onnx import CallClair3OnnxParams
     from wgsextract_cli.commands.clair3_onnx import run_tensor_inference
 
     model_path = output / f"synthetic {stage}.onnx"
@@ -77,7 +77,7 @@ def _smoke_stage(output: Path, stage: str, labels: int) -> None:
             sys.executable,
             "-m",
             "wgsextract_cli",
-            "vcf",
+            "call",
             "clair3-onnx",
             "--stage",
             stage,
@@ -99,7 +99,7 @@ def _smoke_stage(output: Path, stage: str, labels: int) -> None:
         )
     assert prediction.read_bytes() == b"previous output"
     run_tensor_inference(
-        VcfClair3OnnxParams(
+        CallClair3OnnxParams(
             stage=stage, model=model_path, tensors=inputs_path, output=prediction
         ),
         graph_sha256=hashlib.sha256(model_path.read_bytes()).hexdigest(),

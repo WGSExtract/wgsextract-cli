@@ -105,8 +105,10 @@ _ALLOWED_EXACT = frozenset(
         "docs/release-notes/unreleased/2721-download-network-speed.md",
         "docs/release-notes/unreleased/2733-ftp-genome-downloads.md",
         "docs/release-notes/unreleased/2181-inspect-group.md",
+        "docs/release-notes/unreleased/2181-retire-extract-and-clair3-onnx.md",
         "gui/docs/changelog/unreleased/2181-cli-reorganisation.md",
         "gui/docs/changelog/unreleased/2181-qc-multiqc-metrics-only.md",
+        "gui/docs/changelog/unreleased/2181-retire-extract-and-clair3-onnx.md",
         # Guard test listing retired op names so humanised labels never show them.
         "gui/next/tests/humanised-labels.test.ts",
     }
@@ -122,7 +124,7 @@ _SINGLE_WORD_COMMANDS = frozenset(
 # Bare-root commands that became command groups (e.g. ``report`` -> ``report make``,
 # ``lookup`` -> ``lookup variant``); valid when followed by a subcommand or help.
 _BARE_GROUP_COMMANDS: dict[str, tuple[str, ...]] = {
-    "report": ("make", "diff"),
+    "report": ("make", "diff", "hirisplex-s"),
     "lookup": ("variant", "gene"),
     "info": ("calculate-coverage", "coverage-sample", "chip"),
 }
@@ -273,6 +275,10 @@ def test_rename_table_targets_exist_and_sources_are_retired(
         ["fastq", "info", "--help"],
         ["raw", "info", "--help"],
         ["bam", "identify", "--help"],
+        ["extract", "--help"],
+        ["extract", "region", "--help"],
+        ["extract", "hirisplex-s", "--help"],
+        ["vcf", "clair3-onnx", "--help"],
     ],
 )
 def test_retired_cli_commands_are_rejected_without_aliases(
@@ -2958,3 +2964,120 @@ def test_v11_migrates_inspect_group_and_preserves_retained_info_subcommands(
         "wgsextract qc coverage --quick --input /tmp/s.bam",
     ]
     assert migrate_paths([tmp_path]).rewritten == 0
+
+
+def test_v13_migrates_retired_extract_group_and_clair3_onnx(tmp_path: Path) -> None:
+    cases = [
+        (
+            "extract region",
+            "reads region",
+            "extract/region",
+            "reads/region",
+            {"input": "/tmp/sample.cram", "target": "ymt", "formats": "bam,vcf"},
+        ),
+        (
+            "extract hirisplex-s",
+            "report hirisplex-s",
+            "extract/hirisplex-s",
+            "report/hirisplex-s",
+            {"input": "/tmp/sample.vcf.gz"},
+        ),
+        (
+            "vcf clair3-onnx",
+            "call clair3-onnx",
+            "vcf/clair3-onnx",
+            "call/clair3-onnx",
+            {
+                "stage": "pileup",
+                "model": "/tmp/pileup.onnx",
+                "tensors": "/tmp/pileup.npy",
+                "output": "/tmp/pileup.prediction",
+            },
+        ),
+    ]
+    for idx, (old_cmd, _new_cmd, old_op, _new_op, params) in enumerate(cases):
+        (tmp_path / f"case-{idx}.manifest.json").write_text(
+            json.dumps(_manifest(old_cmd, provenance={"params": params})),
+            encoding="utf-8",
+        )
+        job_doc = _job_doc(f"job-{idx}", old_op, old_cmd)
+        job_doc["params"] = params
+        (tmp_path / f"job-{idx}.json").write_text(json.dumps(job_doc), encoding="utf-8")
+
+    journal_path = tmp_path / "run.steps.json"
+    journal_path.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.steps/1",
+                "workflow": "workflow run",
+                "steps": {
+                    "s_region": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "extract",
+                                "region",
+                                "--input",
+                                "/tmp/sample.cram",
+                                "--target",
+                                "mt",
+                                "--formats",
+                                "fasta",
+                            ]
+                        },
+                        "outputs": [],
+                    },
+                    "s_hirisplex": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "extract",
+                                "hirisplex-s",
+                                "--input",
+                                "/tmp/sample.vcf.gz",
+                            ]
+                        },
+                        "outputs": [],
+                    },
+                    "s_clair3": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "vcf",
+                                "clair3-onnx",
+                                "--stage",
+                                "pileup",
+                            ]
+                        },
+                        "outputs": [],
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    summary = migrate_paths([tmp_path])
+    assert summary.rewritten == len(cases) * 2 + 1
+
+    for idx, (_old_cmd, new_cmd, _old_op, new_op, _params) in enumerate(cases):
+        manifest = json.loads(
+            (tmp_path / f"case-{idx}.manifest.json").read_text(encoding="utf-8")
+        )
+        assert manifest["command"] == new_cmd
+        job = json.loads((tmp_path / f"job-{idx}.json").read_text(encoding="utf-8"))
+        assert job["op"] == new_op
+        assert job["result"]["command"] == new_cmd
+
+    journal = json.loads(journal_path.read_text(encoding="utf-8"))
+    assert journal["steps"]["s_region"]["params"]["command"][:2] == ["reads", "region"]
+    assert journal["steps"]["s_hirisplex"]["params"]["command"][:2] == [
+        "report",
+        "hirisplex-s",
+    ]
+    assert journal["steps"]["s_clair3"]["params"]["command"][:2] == [
+        "call",
+        "clair3-onnx",
+    ]
+    assert migrate_paths([tmp_path]).rewritten == 0
+    assert not hasattr(api, "extract")

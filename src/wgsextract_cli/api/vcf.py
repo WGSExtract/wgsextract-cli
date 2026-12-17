@@ -21,7 +21,6 @@ from wgsextract_cli.core.table_writer import FORMATS as FORMATS
 from wgsextract_cli.core.table_writer import table_format_type as table_format_type
 from wgsextract_cli.core.utils import UsageError as UsageError
 
-from ._clair3_onnx import VcfClair3OnnxParams as VcfClair3OnnxParams
 from ._network import DownloadParams as DownloadParams
 from ._params import Params as Params
 from ._params import param as param
@@ -178,19 +177,6 @@ from .vcf_specs.calling import SV_CALLERS as SV_CALLERS
 from .vcf_specs.calling import _call_types_arg as _call_types_arg
 from .vcf_specs.calling import _CallerParams as _CallerParams
 from .vcf_specs.calling import call_types as call_types
-
-
-def clair3_onnx(
-    params: VcfClair3OnnxParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Score prepared tensors; output role ``clair3_probabilities``."""
-    from wgsextract_cli.commands.clair3_onnx import run_inference
-
-    return execute(params, run_inference, progress=progress, cancel=cancel, check=check)
 
 
 def index(

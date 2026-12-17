@@ -93,7 +93,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.chromosome-sets");
     },
-    ops: ["extract/region"],
+    ops: ["reads/region"],
     keywords: "extract & transform y mt autosomes region",
   },
   {

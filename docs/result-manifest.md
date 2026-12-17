@@ -470,7 +470,7 @@ Other commands' metrics:
   the combined `autosomal_depth` (each run's in `details.runs`); `reads convert --to fastq`
   its `read_groups`.
 - Y extractions (`reads extract --region y`, `call y`, `reads extract --region ymt`,
-  `extract region --target y|ymt`) record each scope-based output's `y_scope`
+  `reads region --target y|ymt`) record each scope-based output's `y_scope`
   and its comma-separated `contigs`; `details` holds `y_scope` and `contigs`,
   one row per considered contig (`name`, `length`, `role`, `included`,
   `reason`, and for a BAM its

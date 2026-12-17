@@ -109,9 +109,6 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
             optional="bcftools bgzip samtools tabix",
             scale=" for the full suite",
         ),
-        # extract
-        "extract hirisplex-s": _n(SECONDS, optional="bcftools bgzip samtools tabix"),
-        "extract region": _n(HOURS, *_SAM, optional="bcftools bgzip tabix"),
         # microarray
         "microarray": _n(MINUTES, "bcftools", "bgzip", "samtools", "tabix"),
         "microarray compare": _n(SECONDS, scale=" for two raw-data files"),
@@ -191,6 +188,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
             MINUTES, "bcftools", "bgzip", "samtools", "tabix", optional="sambamba"
         ),
         "call mt": _n(MINUTES, *_CALL, optional="sambamba"),
+        "call clair3-onnx": _n(MINUTES, scale=" per tensor file"),
         # consensus
         "consensus apply": _n(MINUTES, "bcftools", "bgzip", "samtools", "tabix"),
         "consensus to-gvcf": _n(MINUTES, "bgzip", "samtools", "tabix"),
@@ -238,7 +236,6 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "vcf compare": _n(MINUTES, "bcftools", optional="samtools tabix"),
         "vcf repair": _n(MINUTES, *_VCF),
         "vcf trio": _n(MINUTES, *_CALL, optional="bgzip"),
-        "vcf clair3-onnx": _n(MINUTES, scale=" per tensor file"),
         # cohort
         "cohort export-beacon": _n(MINUTES, "bcftools"),
         "cohort export-burden": _n(MINUTES, "bcftools"),
@@ -321,6 +318,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "reads split": _n(HOURS, "bgzip"),
         "reads subset": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
         "reads extract": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
+        "reads region": _n(HOURS, *_SAM, optional="bcftools bgzip tabix"),
         "reads repair": _n(MINUTES, *_SAM, optional="bcftools"),
         "reads archive": _n(MINUTES),
         "reads restore": _n(MINUTES),
@@ -363,6 +361,7 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         # report
         "report make": _n(SECONDS, scale=" from existing results"),
         "report diff": _n(INSTANT),
+        "report hirisplex-s": _n(SECONDS, optional="bcftools bgzip samtools tabix"),
         # lookup
         "lookup variant": _n(
             SECONDS, optional="bcftools", scale=" from existing results"

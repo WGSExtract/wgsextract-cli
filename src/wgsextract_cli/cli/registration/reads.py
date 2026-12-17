@@ -5,6 +5,7 @@ import argparse
 from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._specs.extract import ReadsExtractParams
 from wgsextract_cli.api._specs.reads import (
+    ExtractRegionParams,
     ReadsAlignParams,
     ReadsArchiveParams,
     ReadsBasecallParams,
@@ -45,6 +46,7 @@ cmd_unindex = command_handler("wgsextract_cli.commands.bam", "cmd_unindex")
 cmd_merge = command_handler("wgsextract_cli.commands.bam", "cmd_merge")
 cmd_split = command_handler("wgsextract_cli.commands.fastq_sets", "cmd_split")
 cmd_extract = command_handler("wgsextract_cli.commands.extract", "cmd_reads_extract")
+cmd_region = command_handler("wgsextract_cli.commands.extract", "cmd_region")
 cmd_subset = command_handler("wgsextract_cli.commands.extract", "cmd_bam_subset")
 cmd_repair = command_handler("wgsextract_cli.commands.repair", "repair_bam")
 cmd_archive = command_handler("wgsextract_cli.commands.fastq", "cmd_archive")
@@ -119,6 +121,7 @@ def register(
             "Extract reads by preset, region, BED or gene.",
             None,
         ),
+        ("region", ExtractRegionParams, cmd_region, EXTRACT_HELP["cmd_region"], None),
         ("subset", ReadsSubsetParams, cmd_subset, EXTRACT_HELP["cmd_bam-subset"], None),
         (
             "repair",

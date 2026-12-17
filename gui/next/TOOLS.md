@@ -55,7 +55,7 @@ PGS Catalog ID lists preserve the chosen order.
 | `tool-call-variants.html`        | `call/all`                                                                                                                              | On server |
 | `tool-callability.html`          | `health/callability`                                                                                                                    | On server |
 | `tool-chip-info.html`            | `info/chip`                                                                                                                             | On server |
-| `tool-chromosome-set.html`       | `extract/region`                                                                                                                        | On server |
+| `tool-chromosome-set.html`       | `reads/region`                                                                                                                          | On server |
 | `tool-clair3.html`               | `call/small`                                                                                                                            | On server |
 | `tool-clinvar.html`              | `annotate/clinvar`                                                                                                                      | On server |
 | `tool-cnv.html`                  | `call/cnv`                                                                                                                              | On server |
