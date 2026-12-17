@@ -452,7 +452,7 @@ def evaluate(
                     recipes=pin.recipes,
                 )
             )
-            run_advisory_query("GHSA", ghsa_fn, pin.repository, pin.ref[:12])
+            run_advisory_query("GHSA", ghsa_fn, pin.repository, pin.ref)
             continue
         if pin.repository not in latest_cache:
             latest_cache[pin.repository] = tag_fetcher(pin.repository)
@@ -552,9 +552,12 @@ def render_report(
             ]
         )
         for adv in advisories:
+            version_display = (
+                adv.version[:12] if is_commit_sha(adv.version) else adv.version
+            )
             lines.append(
                 f"| {adv.source} | [{adv.id}]({adv.url}) | `{adv.target}` "
-                f"| `{adv.version}` | {adv.summary} |"
+                f"| `{version_display}` | {adv.summary} |"
             )
     elif advisory_errors:
         lines.append(

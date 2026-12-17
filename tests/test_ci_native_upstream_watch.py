@@ -345,3 +345,49 @@ def test_publish_tracking_issue_creates_labeled_issue_when_only_untrusted_exist(
     assert calls[1][:3] == ["gh", "issue", "create"]
     assert "--label" in calls[1]
     assert calls[1][calls[1].index("--label") + 1] == watch.ISSUE_LABEL
+
+
+def test_commit_pin_advisory_passes_full_sha_and_retains_version_ranged_ghsa(
+    tmp_path: Path,
+) -> None:
+    """A 40-char commit SHA starting with '0' must not be truncated before
+    version-range matching (which would misparse '0b7b9c57ad84' as version 0)."""
+    full_sha = "0b7b9c57ad841234567890abcdef1234567890ab"
+    manifest = tmp_path / watch.MANIFEST
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(
+        f'[[source]]\nbuild = "deepvariant"\nrepository = "google/deepvariant"\n'
+        f'ref = "{full_sha}"\nrecipes = ["packaging/deepvariant"]\n',
+        encoding="utf-8",
+    )
+    seen_versions: list[str] = []
+    payload = [
+        {
+            "ghsa_id": "GHSA-commit-pin-1",
+            "state": "published",
+            "html_url": "https://github.com/advisories/GHSA-commit-pin-1",
+            "summary": "DeepVariant advisory >= 1.0",
+            "vulnerabilities": [{"vulnerable_version_range": ">= 1.0"}],
+        }
+    ]
+
+    def fake_ghsa(repo: str, version: str) -> watch.AdvisoryQueryResult:
+        seen_versions.append(version)
+        return watch.query_github_advisories(
+            repo, version, get_json=lambda _url, _hdrs: payload
+        )
+
+    drift, locked, advisories, errors = watch.evaluate(
+        tmp_path,
+        tag_fetcher=lambda _repo: None,
+        osv_querier=lambda _pkg, _ver: watch.AdvisoryQueryResult(advisories=()),
+        ghsa_querier=fake_ghsa,
+    )
+    assert errors == []
+    assert seen_versions == [full_sha]
+    assert len(advisories) == 1
+    assert advisories[0].id == "GHSA-commit-pin-1"
+    assert advisories[0].version == full_sha
+    report = watch.render_report(drift, locked, advisories, errors)
+    assert "`0b7b9c57ad84`" in report
+    assert full_sha not in report
