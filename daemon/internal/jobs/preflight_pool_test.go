@@ -20,10 +20,11 @@ func TestWarmPreflightPoolReusesWorkerAndRecoversAfterDeath(t *testing.T) {
 	defer eval.Close()
 	pctx := PreflightContext{Allowed: []string{}}
 
-	// 1. Cold call spawns a persistent worker.
-	ops1, err := eval.ListOperations(context.Background(), pctx)
-	if err != nil || len(ops1) == 0 {
-		t.Fatalf("cold ListOperations failed: ops=%d err=%v", len(ops1), err)
+	// 1. Cold call spawns a persistent worker (use DescribeOperation so we
+	// exercise the warm worker pool rather than the static ListOperations cache).
+	desc1, err := eval.DescribeOperation(context.Background(), "tools/list", pctx)
+	if err != nil || len(desc1) == 0 {
+		t.Fatalf("cold DescribeOperation failed: len=%d err=%v", len(desc1), err)
 	}
 
 	eval.pool.mu.Lock()
@@ -36,10 +37,10 @@ func TestWarmPreflightPoolReusesWorkerAndRecoversAfterDeath(t *testing.T) {
 
 	// 2. Warm call reuses the exact same worker PID.
 	t0 := time.Now()
-	ops2, err := eval.ListOperations(context.Background(), pctx)
+	desc2, err := eval.DescribeOperation(context.Background(), "tools/list", pctx)
 	warmDur := time.Since(t0)
-	if err != nil || len(ops2) != len(ops1) {
-		t.Fatalf("warm ListOperations failed: ops=%d err=%v", len(ops2), err)
+	if err != nil || len(desc2) != len(desc1) {
+		t.Fatalf("warm DescribeOperation failed: len=%d err=%v", len(desc2), err)
 	}
 	eval.pool.mu.Lock()
 	if len(eval.pool.idle) != 1 || eval.pool.idle[0].cmd.Process.Pid != firstPID {
@@ -48,14 +49,14 @@ func TestWarmPreflightPoolReusesWorkerAndRecoversAfterDeath(t *testing.T) {
 	}
 	workerToKill := eval.pool.idle[0]
 	eval.pool.mu.Unlock()
-	t.Logf("warm ListOperations completed in %v (same PID %d)", warmDur, firstPID)
+	t.Logf("warm DescribeOperation completed in %v (same PID %d)", warmDur, firstPID)
 
 	// 3. Kill the idle worker externally; next call must recover transparently with a fresh PID.
 	_ = workerToKill.cmd.Process.Signal(os.Kill)
 	<-workerToKill.exited
-	ops3, err := eval.ListOperations(context.Background(), pctx)
-	if err != nil || len(ops3) != len(ops1) {
-		t.Fatalf("recovery ListOperations after idle worker death failed: ops=%d err=%v", len(ops3), err)
+	desc3, err := eval.DescribeOperation(context.Background(), "tools/list", pctx)
+	if err != nil || len(desc3) != len(desc1) {
+		t.Fatalf("recovery DescribeOperation after idle worker death failed: len=%d err=%v", len(desc3), err)
 	}
 	eval.pool.mu.Lock()
 	if len(eval.pool.idle) != 1 || eval.pool.idle[0].cmd.Process.Pid == firstPID {
@@ -75,6 +76,9 @@ func TestWarmPreflightPoolReusesWorkerAndRecoversAfterDeath(t *testing.T) {
 	}
 	if _, err := eval.ListOperations(context.Background(), pctx); err == nil {
 		t.Fatalf("expected ListOperations after Close() to fail")
+	}
+	if _, err := eval.DescribeOperation(context.Background(), "tools/list", pctx); err == nil {
+		t.Fatalf("expected DescribeOperation after Close() to fail")
 	}
 }
 

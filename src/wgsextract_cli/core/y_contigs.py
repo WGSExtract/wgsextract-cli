@@ -18,12 +18,13 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
 
+from wgsextract_cli.core.alignment.idxstats import run_idxstats
 from wgsextract_cli.core.ref_library.assets import (
     header_sequences,
     read_fai_lengths,
     reference_dict_path,
 )
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import match_chromosome_name
 
 Y_SCOPES = ("primary", "associated")
@@ -222,9 +223,8 @@ def _disqualified(
 
 def _index_counts(bam: str) -> dict[str, tuple[int, int]]:
     """Each contig's (mapped, placed unmapped) records from a BAM's index."""
-    stats = run_command(["samtools", "idxstats", bam], capture_output=True).stdout
     return {
-        row[0]: (int(row[2]), int(row[3]))
-        for row in (line.split("\t") for line in stats.splitlines())
-        if len(row) >= 4 and row[0] != "*"
+        row.name: (row.mapped, row.unmapped)
+        for row in run_idxstats(bam)
+        if row.name != "*"
     }
