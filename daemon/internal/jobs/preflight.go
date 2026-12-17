@@ -1601,13 +1601,13 @@ type PythonPreflightEvaluator struct {
 	Timeout       time.Duration
 	MaxConcurrent int
 
-	semOnce          sync.Once
-	sem              chan struct{}
-	handshakeTimeout time.Duration // optional override for tests; defaults to warmPreflightHandshakeTimeout
-	opsCache         staticPreflightCache[[]OperationSpec]
-	capsCache        staticPreflightCache[map[string]any]
-	openapiCache     staticPreflightCache[map[string]any]
-	pool             preflightWorkerPool
+	semOnce                sync.Once
+	sem                    chan struct{}
+	testAfterHandshakeRead func(abortHandshake func()) // optional test seam invoked after reading handshake banner before stopping watcher
+	opsCache               staticPreflightCache[[]OperationSpec]
+	capsCache              staticPreflightCache[map[string]any]
+	openapiCache           staticPreflightCache[map[string]any]
+	pool                   preflightWorkerPool
 }
 
 func (e *PythonPreflightEvaluator) acquireSlot() (func(), error) {
