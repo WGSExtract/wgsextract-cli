@@ -4,9 +4,9 @@ set -euo pipefail
 # Replace upstream's x86 switches and git autodetection with the pinned tag
 # metadata. SIMDe translates the explicit AVX2/FMA intrinsics to ARM NEON.
 flags="$CXXFLAGS -O3 -Wno-ignored-attributes -DSIMDE_ENABLE_NATIVE_ALIASES"
-flags="$flags -D__COMMIT_ID__=\\\"88915f7\\\" -D__COMMIT_DATE__=\\\"2023-04-24\\\""
+flags="$flags -D__COMMIT_ID__=\\\"698e2b0\\\" -D__COMMIT_DATE__=\\\"2026-11-30\\\""
 mkdir -p "$PREFIX/bin"
-for tool in chunk concordance ligate phase split_reference; do
+for tool in chunk concordance inspect ligate phase split_reference; do
     make -C "$tool" -j"$CPU_COUNT" "bin/GLIMPSE2_$tool" \
         CXX="$CXX -std=c++17" CXXFLAG="$flags" LDFLAG="$LDFLAGS" \
         HTSLIB_INC="$PREFIX/include" HTSLIB_LIB="-lhts" \

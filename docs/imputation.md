@@ -66,23 +66,27 @@ GRCh38; for a lengthless header, supply the matching GRCh38 FASTA index with
 `bcftools reheader --fai GRCh38.fa.fai` first.
 
 The optional environment supports **Linux and macOS (x86-64 and ARM64) and
-Windows x64**. `pixi install --locked -e imputation` installs native GLIMPSE2
-2.0.1 on Apple Silicon and Linux ARM64. The
-[ARM64 packages](https://github.com/WGSExtract/wgsextract-cli/releases/tag/glimpse2-arm64-1)
-use NEON without emulation; the HG002 fixture produces identical variant
-records to Bioconda's x86-64 build on the same OS. If an Intel binary on
-your Mac's `PATH` fails to start, move it off `PATH` to use the native Pixi
-build; Intel binaries need a compatible Rosetta runtime. If you already
-prepared a panel with the Intel build, rerun `ref imputation --install` for
-the same chromosomes to rebuild the binary chunks from the local panel.
+Windows x64**. On Linux and macOS, `pixi install --locked -e imputation`
+installs Bioconda's native GLIMPSE2 2.1.0 packages (`glimpse-bio >=2.1.0,<3`)
+directly on both x86-64 and ARM64 (Apple Silicon and Linux AArch64 use SIMDe
+NEON without emulation). If an Intel binary on your Mac's `PATH` fails to
+start, move it off `PATH` to use the native Pixi build; Intel binaries need a
+compatible Rosetta runtime. Because the panel marker records the GLIMPSE2
+version, upgrading from GLIMPSE2 2.0.1 (or switching from an Intel build)
+prompts you to rerun `ref imputation --install` for the same chromosomes; that
+rebuilds the binary chunks from your local `panel.vcf.gz` without downloading
+the panel again.
 
-On Windows, `pixi install -e imputation` installs our native GLIMPSE2 2.0.1
-package from the `glimpse2-1` release, pinned by URL and SHA-256 in `pixi.toml`,
-alongside conda-forge's native OpenJDK and the pinned noarch Beagle jar.
-No MSYS2 or WSL runtime is needed; GLIMPSE2 phase requires an AVX2/FMA-capable
-CPU. Windows CI tests a fresh install and both tools on the real HG002 fixture
-without skips. Missing tools fail dependency validation; neither feature command
-installs tools. **Windows ARM64 remains unsupported.**
+On Windows, `pixi install -e imputation` installs our native GLIMPSE2 package
+from GitHub Releases, pinned by URL and SHA-256 in `pixi.toml`, alongside
+conda-forge's native OpenJDK and the pinned noarch Beagle jar. The Windows
+recipe in `packaging/glimpse2/` builds GLIMPSE2 2.1.0 with HTSlib 1.25; `pixi.toml`
+retains the `glimpse2-1` (2.0.1) pin until the `glimpse2.yml` workflow publishes
+the `glimpse2-2` (2.1.0) release. No MSYS2 or WSL runtime is needed;
+GLIMPSE2 phase requires an AVX2/FMA-capable CPU. Windows CI tests a fresh
+install and both tools on the real HG002 fixture without skips. Missing tools
+fail dependency validation; neither feature command installs tools. **Windows
+ARM64 remains unsupported.**
 The server must allow the effective reference library and panel paths,
 not just the FASTA's `genomes/` subfolder; configured defaults and symlinks are
 checked too. Failed or version-mismatched binary-chunk builds also recheck
