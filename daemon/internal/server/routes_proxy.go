@@ -921,13 +921,24 @@ func (s *Server) handlePathPick(w http.ResponseWriter, r *http.Request, info req
 		return
 	}
 	if resp.StatusCode == http.StatusOK && (kind == "directory" || kind == "folder" || kind == "bundle") {
-		var picked struct {
-			Cancelled bool   `json:"cancelled"`
-			Path      string `json:"path"`
-		}
-		if json.Unmarshal(body, &picked) == nil && !picked.Cancelled && picked.Path != "" {
-			if kind == "directory" || kind == "folder" || isBundleFileOrDir(picked.Path) {
-				s.RememberPickedBundle(picked.Path)
+		var picked map[string]any
+		if json.Unmarshal(body, &picked) == nil && picked != nil {
+			cancelled, _ := picked["cancelled"].(bool)
+			pickedPath, _ := picked["path"].(string)
+			if !cancelled && pickedPath != "" {
+				if kind == "directory" || kind == "folder" || isBundleFileOrDir(pickedPath) {
+					s.RememberPickedBundle(pickedPath)
+				}
+				if reqBody.NewRoot && (kind == "directory" || kind == "folder") {
+					if canon, err := filepath.EvalSymlinks(pickedPath); err == nil && canon != "" {
+						picked["canonicalPath"] = canon
+					} else {
+						picked["canonicalPath"] = filepath.Clean(pickedPath)
+					}
+					if enriched, err := json.Marshal(picked); err == nil {
+						body = enriched
+					}
+				}
 			}
 		}
 	}

@@ -744,6 +744,101 @@ func TestNativePickerEndpointIntegration(t *testing.T) {
 	}
 }
 
+func Test2810NativePickerDirectoryNewRootIncludesCanonicalPath(t *testing.T) {
+	t.Parallel()
+	baseDir := t.TempDir()
+	realDir := filepath.Join(baseDir, "real-folder")
+	if err := os.MkdirAll(realDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wantCanon, err := filepath.EvalSymlinks(realDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pickedDir := realDir
+	linkDir := filepath.Join(baseDir, "link-folder")
+	if err := os.Symlink(realDir, linkDir); err == nil {
+		pickedDir = linkDir
+	}
+
+	var cancelled atomic.Bool
+	mockPicker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/pick" || r.Header.Get(auth.APITokenHeader) != testDesktopToken {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if cancelled.Load() {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"kind":      r.URL.Query().Get("kind"),
+				"cancelled": true,
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"path":      pickedDir,
+			"kind":      r.URL.Query().Get("kind"),
+			"cancelled": false,
+		})
+	}))
+	defer mockPicker.Close()
+
+	pickerPort := mockPicker.Listener.Addr().(*net.TCPAddr).Port
+	srv, err := New(Config{
+		APIToken:         testDesktopToken,
+		NativePickerPort: pickerPort,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer srv.Close()
+
+	ts, _ := startDesktopTestServer(t, srv)
+	client := &http.Client{}
+	headers := map[string]string{auth.APITokenHeader: testDesktopToken}
+
+	for _, kind := range []string{"directory", "folder"} {
+		resp, payload := doJSON(t, client, http.MethodPost, ts.URL+"/api/path/pick",
+			map[string]any{"kind": kind, "newRoot": true},
+			headers,
+		)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("kind=%s: expected 200, got %d %+v", kind, resp.StatusCode, payload)
+		}
+		if payload["path"] != pickedDir {
+			t.Fatalf("kind=%s: expected path=%q, got %+v", kind, pickedDir, payload)
+		}
+		if payload["canonicalPath"] != wantCanon {
+			t.Fatalf("kind=%s: expected canonicalPath=%q, got %+v", kind, wantCanon, payload)
+		}
+	}
+
+	// Without newRoot, canonicalPath is not added.
+	resp, payload := doJSON(t, client, http.MethodPost, ts.URL+"/api/path/pick",
+		map[string]any{"kind": "directory"},
+		headers,
+	)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200, got %d", resp.StatusCode)
+	}
+	if _, has := payload["canonicalPath"]; has {
+		t.Fatalf("did not expect canonicalPath without newRoot: %+v", payload)
+	}
+
+	// Cancelled native pick does not add canonicalPath.
+	cancelled.Store(true)
+	resp, payload = doJSON(t, client, http.MethodPost, ts.URL+"/api/path/pick",
+		map[string]any{"kind": "directory", "newRoot": true},
+		headers,
+	)
+	if resp.StatusCode != http.StatusOK || payload["cancelled"] != true {
+		t.Fatalf("expected cancelled 200, got %d %+v", resp.StatusCode, payload)
+	}
+	if _, has := payload["canonicalPath"]; has {
+		t.Fatalf("did not expect canonicalPath on cancelled pick: %+v", payload)
+	}
+}
+
 func TestV1ProxyKeepAliveLockFreeSSEAndClientDisconnectCleanup(t *testing.T) {
 	t.Parallel()
 	var upstreamConns atomic.Int64
