@@ -246,7 +246,7 @@ def test_grch38_needs_the_installed_ybrowse_snapshot(tmp_path, monkeypatch):
     monkeypatch.setitem(settings, "reference_library", str(library))
     _install_yfull(library, monkeypatch, "")
     vcf = _vcf(tmp_path / "kit.vcf", ybrowse.Y_LENGTH, [])
-    with pytest.raises(CommandFailed, match="ref ybrowse --install"):
+    with pytest.raises(CommandFailed, match="wgsextract ref ybrowse"):
         _private(input=Path(vcf), outdir=tmp_path / "out")
 
 
@@ -345,7 +345,7 @@ def test_missing_yfull_markers_need_download_consent(tmp_path, monkeypatch):
     vcf = _vcf(tmp_path / "kit.vcf", T2T_Y, [])
     with pytest.raises(CommandFailed, match="--download") as refused:
         _private(input=Path(vcf), outdir=tmp_path / "out")
-    assert refused.value.exit_code == 2
+    assert refused.value.exit_code == 3
 
 
 def test_incomplete_or_shared_allele_depths_fail_the_af_filter(tmp_path, library):

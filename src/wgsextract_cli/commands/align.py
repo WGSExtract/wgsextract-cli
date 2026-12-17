@@ -2,6 +2,14 @@
 
 from __future__ import annotations
 
+# PEP 810 (Python 3.15+): defer heavy alignment-backend and psutil imports until used.
+__lazy_modules__ = [
+    "psutil",
+    "wgsextract_cli.core.bwa_mem2",
+    "wgsextract_cli.core.dense_suffix_array",
+    "wgsextract_cli.core.ultima",
+]
+
 import logging as logging
 import os as os
 import shutil as shutil
@@ -14,6 +22,7 @@ from dataclasses import dataclass as dataclass
 from dataclasses import replace as replace
 from pathlib import Path as Path
 from typing import TYPE_CHECKING as TYPE_CHECKING
+from typing import Any as Any
 from typing import NamedTuple as NamedTuple
 
 import psutil as psutil
@@ -303,6 +312,63 @@ if TYPE_CHECKING:
     pass
 
 
+def _align_step_for_job(
+    job: AlignJob,
+    aligner: str,
+    target: str | None,
+    out_path: str,
+) -> Any:
+    from wgsextract_cli.core.steps import Step
+
+    from .realignment.mapping import _align_tools
+
+    reference = target if target and Path(target).is_file() else None
+    inputs: dict[str, str | None] = {
+        "fastq_r1": job.r1,
+        "fastq_r2": job.r2,
+        "reference": reference,
+        "input_reference": job.input_ref,
+    }
+    return Step(
+        "align",
+        inputs=inputs,
+        outputs=[out_path],
+        params={
+            "aligner": aligner,
+            "platform": job.platform,
+            "preset": job.preset,
+            "long_read": bool(job.long_read),
+            "format": job.format,
+            **(
+                {"output_profile": job.output_profile}
+                if job.output_profile not in (None, "default")
+                else {}
+            ),
+            "sample": job.sample,
+            "gpu": bool(job.gpu),
+            "ref": None if reference else job.ref,
+            **({"fast": True} if job.fast else {}),
+        },
+        tools=_align_tools(aligner, job.platform, bool(job.gpu)),
+    )
+
+
+def _resolve_align_target_ref(job: AlignJob) -> str | None:
+    input_path = job.input or job.r1
+    md5_sig = (
+        calculate_bam_md5(input_path, None)
+        if input_path and job.input and Path(input_path).is_file()
+        else None
+    )
+    try:
+        resolved = resolve_reference(
+            job.ref, md5_sig, input_path if job.input else None
+        )
+    except Exception:
+        return None
+    return resolved if resolved and Path(resolved).is_file() else None
+
+
 def run_align(params: ReadsAlignParams) -> None:
     """The ``reads align`` operation (``api.reads.align``)."""
     if params.species != "human":
@@ -318,11 +384,111 @@ def run_align(params: ReadsAlignParams) -> None:
             setattr(job, field, str(Path(path).expanduser()))
     # Detecting the first read name would consume a one-shot stream.
     # Long-read streams need an explicit platform before choosing their tools.
-    if job.r1 and not Path(job.r1).is_file() and not job.platform:
+    r1_is_file = bool(job.r1 and Path(job.r1).is_file())
+    if job.r1 and not r1_is_file and not job.platform:
         job.platform = "illumina"
-    with ExitStack() as cleanup, atomic_output_mode(True):
-        job.read_cleanup = cleanup
-        run(job)
+
+    if not r1_is_file:
+        if params.dry_run:
+            raise UsageError(
+                "reads align --dry-run requires --r1 to be an existing file."
+            )
+        with ExitStack() as cleanup, atomic_output_mode(True):
+            job.read_cleanup = cleanup
+            run(job)
+        return
+
+    from wgsextract_cli.core.results import human_output
+    from wgsextract_cli.core.steps import StepJournal, StepRun, resume_policy
+
+    from .realignment.mapping import (
+        _finish_alignment,
+        _index_path,
+        _index_step,
+        _resume_alignment,
+    )
+
+    assert job.r1 is not None
+    validate_output_profile(job.output_profile or "default")
+    _cram_reference(job)
+    job.platform = _alignment_file_platform(job) or resolve_platform(
+        job.platform, job.r1, job.input_ref, job.r2
+    )
+    selected_aligner = select_aligner(job)
+    if job.platform != "ultima":
+        _refuse_unreadable_reads(job, selected_aligner)
+        if not is_long_read(job) and selected_aligner != "pbmm2":
+            _refuse_short_read_alignment_file(job)
+    input_path = job.input or job.r1
+    outdir = job.outdir or str(absolute_path(input_path).parent)
+    out_path = aligned_output_path(outdir, job.r1, job.r2, job.format, selected_aligner)
+    target = _resolve_align_target_ref(job)
+    threads, _ = get_resource_defaults(job.threads, job.memory)
+    policy = resume_policy(params)
+
+    if params.dry_run:
+        paths_to_check: dict[str, str] = {"--r1": job.r1}
+        if job.r2:
+            paths_to_check["--r2"] = job.r2
+        verify_paths_exist(paths_to_check)
+        if not target:
+            from wgsextract_cli.core.ref_library.needs import missing_reference_error
+
+            raise missing_reference_error(
+                "alignment",
+                input_path=input_path,
+                ref=job.ref,
+            )
+
+    if not params.dry_run:
+        Path(outdir).mkdir(parents=True, exist_ok=True)
+
+    with StepJournal.for_output(out_path, "align", policy) as journal:
+        align_step = _align_step_for_job(job, selected_aligner, target, out_path)
+        align_decision = journal.decide(align_step)
+        if not align_decision.run:
+            _resume_alignment(journal, align_decision, out_path, target, threads)
+            return
+        if journal.dry_run:
+            index_step = _index_step(out_path)
+            journal.decide(index_step, after=[align_decision])
+            plan: dict[str, object] = {
+                "dry_run": True,
+                "aligner": selected_aligner,
+                "platform": job.platform,
+                "r1": str(absolute_path(job.r1)),
+                "r2": str(absolute_path(job.r2)) if job.r2 else None,
+                "reference": target,
+                "format": job.format,
+                "output_profile": job.output_profile or "default",
+                "threads": int(threads),
+                "outputs": [out_path, _index_path(out_path)],
+            }
+            current_result().set_details(plan)
+            human_output(f"Dry run: reads align ({selected_aligner}, {job.platform})")
+            human_output(f"  Read 1:    {plan['r1']}")
+            if plan["r2"]:
+                human_output(f"  Read 2:    {plan['r2']}")
+            human_output(f"  Reference: {target}")
+            human_output(f"  Output:    {out_path}")
+            human_output(f"  Index:     {_index_path(out_path)}")
+            return
+
+        aligning: StepRun | None = None
+
+        def before_write() -> None:
+            nonlocal aligning
+            aligning = journal.start(align_decision)
+
+        with ExitStack() as cleanup, atomic_output_mode(True):
+            job.read_cleanup = cleanup
+            run(job, before_write=before_write)
+
+        if aligning is not None and Path(out_path).is_file():
+            if Path(_index_path(out_path)).is_file():
+                _finish_alignment(journal, aligning)
+            else:
+                journal.finish(aligning)
 
 
 def add_read_inputs(r1: Path | None, r2: Path | None) -> None:

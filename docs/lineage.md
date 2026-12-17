@@ -23,7 +23,7 @@ tree. To make YFull the main result, use `--tree yfull-mtree-rcrs`.
 
 A library set up before the YFull tree was added lacks it. Run `lineage mt`
 once with `--download`, or install every tree with
-`wgsextract ref haplogrep --install`.
+`wgsextract ref haplogrep`.
 
 `lineage mt --tree-links` adds links to the YFull MTree
 branch, HRAS (`hras.yseq.net`), and FTDNA's public mtDNA tree (use its branch
@@ -84,13 +84,30 @@ against (CHM13v2.0 positions for a CHM13 alignment). `details.heteroplasmy`
 records mutserve's version and settings and that reference (`origin` `rCRS`,
 `CHM13v2.0's chrM`, or null when unconfirmed, with its contig and MD5); the
 metrics add `mt_median_depth`, `mt_min_depth_fraction` (positions with 100 or
-more reads), `mt_homoplasmies` and `mt_heteroplasmies`. If mutserve's read
+more reads), `mt_junction_median_depth`, `mt_homoplasmies` and
+`mt_heteroplasmies`. If mutserve's read
 table is missing or unreadable, lineage keeps the calls and their counts and
 warns (`mt_evidence_missing`); the report does not assess the reviewed sites
 without read evidence. A VCF input keeps nothing: its levels come from
 another caller. See
 [personal-report.md](personal-report.md#mitochondrial-dna-heteroplasmy-at-reviewed-variants)
 for how the report reads them.
+
+#### Heteroplasmy limits: NUMT floor and the circular junction
+
+- **NUMT floor (10%):** mutserve records evidence down to 1% (`--level 0.01`),
+  but calls below **10%** are treated as weak evidence rather than confirmed
+  heteroplasmies. In gnomAD's mtDNA analysis (Laricchia et al., *Genome Res*
+  2022;32:569–582), nuclear copies of mitochondrial DNA (NUMTs) accounted for
+  at least 43% of 1–5% calls and about 1% of 5–10% calls.
+- **Positions near 1 and 16,569:** mitochondrial DNA is circular, while
+  standard alignments map reads onto a linear `chrM` reference without a
+  shifted-reference pass. Reads spanning the 16,569→1 junction can fail to
+  align or drop in mapping quality, lowering depth and heteroplasmy
+  sensitivity within ~300 bp of positions 1 and 16,569. When median depth in
+  those flanks falls below half the interior median depth (with interior
+  depth ≥100×), `lineage mt` emits an `mt_circular_junction_low_depth`
+  warning.
 
 ## Low-pass WGS
 
@@ -132,7 +149,7 @@ incomplete and suggest gVCF/all-sites input. `--assume-reference` explicitly
 opts into upstream Yleaf's unsafe missing-site reference assumption for parity
 checks; it may bias predictions toward the reference genome's Y lineage.
 
-Choose `--tree yfull|ftdna|isogg` (comma-separate several to call them in one run). Default `yfull` pins YFull YTree
+Choose `--tree yfull|ftdna|isogg` (comma-separate several to call them in one run; note that the ISOGG tree has not been updated since 2020). Default `yfull` pins YFull YTree
 14.06.0 by SHA-256 and records the version. Register custom trees in
 `[y_trees.<id>]` in config.toml (local files or SHA-256-pinned URLs), or pass
 `--tree-file` and `--pos-file` for one run. `y_tree` selects the default.
@@ -208,7 +225,7 @@ private SNPs: sequencing and mapping errors pass the same filters.
 
 ```bash
 # GRCh38: needs the YBrowse snapshot (see below) and, once, the YFull positions.
-wgsextract ref ybrowse --install --ref /path/to/reference-library
+wgsextract ref ybrowse --ref /path/to/reference-library
 wgsextract lineage y-private --input sample.cram --download
 # T2T, or a single-sample VCF/BCF with FORMAT/AD (DeepVariant, GATK, bcftools).
 wgsextract lineage y-private --input sample.vcf.gz --build t2t
@@ -313,9 +330,9 @@ coordinates ignore the contig.
 
 ```bash
 # --ref here names the reference library, not the FASTA.
-wgsextract ref ybrowse --install --ref /path/to/reference-library
+wgsextract ref ybrowse --ref /path/to/reference-library
 # Or choose a local, header-verified GRCh38 snapshot.
-wgsextract ref ybrowse --install --snapshot /path/to/snps_hg38.vcf.gz --ref /path/to/reference-library
+wgsextract ref ybrowse --snapshot /path/to/snps_hg38.vcf.gz --ref /path/to/reference-library
 wgsextract call y --ybrowse --input sample.bam --ref /path/to/GRCh38.fa --outdir results
 ```
 
@@ -369,9 +386,9 @@ installed GRCh38 snapshot to GRCh37 on your computer:
 
 ```bash
 # Lifts with the reference bootstrap's copy of Ensembl's GRCh38->GRCh37 chain.
-wgsextract ref ybrowse --install --grch37 --ref /path/to/reference-library
+wgsextract ref ybrowse --grch37 --ref /path/to/reference-library
 # Or lift with a chain you already have.
-wgsextract ref ybrowse --install --grch37 --chain /path/to/GRCh38_to_GRCh37.chain.gz --ref /path/to/reference-library
+wgsextract ref ybrowse --grch37 --chain /path/to/GRCh38_to_GRCh37.chain.gz --ref /path/to/reference-library
 wgsextract call y --ybrowse --input sample.b37.bam --ref /path/to/hs37d5.fa.gz --outdir results
 ```
 
@@ -413,8 +430,8 @@ and fetched into the library when explicitly requested/authorized, not bundled.
 | `yfull-tree` | `lineage y --tree yfull` (default) | CC-BY-4.0, YFull |
 | `yfull-ybrowse-positions` | Same, unless `--pos-file` is given; `lineage y-private` | CC-BY-SA (version unspecified), Thomas Krahn YSEQ (2022) |
 | Yleaf data `v4.1.6` | Y-haplogroup QC tables and other trees | GPL-3.0-or-later, Yleaf |
-| YBrowse SNP VCF | `ref ybrowse --install`, `call y --ybrowse`, `lineage y-private` on GRCh38 | CC-BY-SA, Thomas Krahn YSEQ; downloaded on request, not redistributed or in bootstrap since v0.2.0 |
-| Ensembl GRCh38->GRCh37 chain | `ref ybrowse --install --grch37` | Ensembl data, no restrictions on access or use; ships in reference bootstrap v1 (contigs renamed chrN) |
+| YBrowse SNP VCF | `ref ybrowse`, `call y --ybrowse`, `lineage y-private` on GRCh38 | CC-BY-SA, Thomas Krahn YSEQ; downloaded on request, not redistributed or in bootstrap since v0.2.0 |
+| Ensembl GRCh38->GRCh37 chain | `ref ybrowse --grch37` | Ensembl data, no restrictions on access or use; ships in reference bootstrap v1 (contigs renamed chrN) |
 
 YFull modules print a licence notice on first download; see
 [tree data](../src/wgsextract_cli/ydna/yleaf_native/README.md#trees).

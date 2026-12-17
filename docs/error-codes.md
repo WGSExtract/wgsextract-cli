@@ -21,12 +21,13 @@ format and any extra options under [Advanced mode](../gui/docs/modes.md).
 
 ### `missing_dependency`
 
-A required program isn't available to WGS Extract. Use the program name in
-the message to find the right [installation instructions](installation.md).
-In the app, open [Tools](../gui/docs/tools.md) and check whether it is
-installed and available to the app. A missing reference file is different:
-check [Reference Genomes](reference-genomes.md) or
-[Reference Data](../gui/docs/reference-data.md).
+A required prerequisite isn't available to WGS Extract (exit code 3): an
+external program, a matching reference genome (`reference_missing`), or a
+required public data asset (`public_data_missing`). Use the resource named
+in the message to install it, or run `wgsextract tools needs --check -- ...`
+to list every missing prerequisite and its install command. In the app, open
+[Tools](../gui/docs/tools.md) for programs or
+[Reference Data](../gui/docs/reference-data.md) for references and public data.
 
 ### `output_not_writable`
 
@@ -67,8 +68,11 @@ See [calling reference](calling-reference.md).
 
 ### `reference_missing`
 
-Variant calling could not find a local reference FASTA. Select the FASTA
-that matches the input or check the installed references with `ref list`.
+The command could not find a local reference FASTA (exit code 3). When the
+input header identifies a catalogued genome, the error prints its exact
+`wgsextract ref get <CODE>` install command. Otherwise list available
+references with `wgsextract ref list`, install the matching one, or pass its
+FASTA with `--ref`.
 
 ### `public_data_missing`
 

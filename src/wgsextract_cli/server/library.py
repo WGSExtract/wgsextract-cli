@@ -78,6 +78,23 @@ MAX_ENTRIES = _LIBRARY_LIMITS.max_entries
 MAX_FILES = _LIBRARY_LIMITS.max_files
 MAX_WORKSPACE_BYTES = _LIBRARY_LIMITS.max_workspace_bytes
 _RACY_MTIME_NS = 50_000_000 if os.name == "nt" else 10_000_000
+# Coarse filesystems (ext3, HFS+, NFS, SMB: 1 s; FAT32: 2 s) store whole-second
+# timestamps, so any mtime within 2 s of scan start may share its tick with a
+# concurrent write (git's racily-clean rule).
+_COARSE_RACY_MTIME_NS = 2_000_000_000
+
+
+def _is_racy_mtime(scan_start_ns: int, mtime_ns: int) -> bool:
+    """Return True if ``mtime_ns`` may share its filesystem timestamp tick with
+    a concurrent modification during a scan starting at ``scan_start_ns``."""
+    delta = scan_start_ns - mtime_ns
+    if delta <= 0:
+        return True
+    if mtime_ns % 1_000_000_000 == 0:
+        return delta < _COARSE_RACY_MTIME_NS
+    return delta < _RACY_MTIME_NS
+
+
 _MAX_WATCHED_NON_GENOME = 256
 _SNIFFED_SUFFIXES = (".txt", ".csv", ".tsv", ".txt.gz", ".csv.gz", ".tsv.gz", ".zip")
 _SUFFIXES: tuple[tuple[FileKind, tuple[str, ...]], ...] = (
@@ -748,7 +765,7 @@ def scan_library(
                         and (ws_doc.problem or "").startswith("unreadable:")
                     ):
                         cacheable = False
-                    if scan_start_ns - ws_info.st_mtime_ns < _RACY_MTIME_NS:
+                    if _is_racy_mtime(scan_start_ns, ws_info.st_mtime_ns):
                         racy_content_files.add(ws_obj.path)
                 workspace = (
                     (local_workspace[0], local_workspace[1])
@@ -776,7 +793,7 @@ def scan_library(
                 folder_racy = (
                     track_cache
                     and folder_info is not None
-                    and scan_start_ns - folder_info.st_mtime_ns < _RACY_MTIME_NS
+                    and _is_racy_mtime(scan_start_ns, folder_info.st_mtime_ns)
                 )
                 dir_names = [] if folder_racy else None
                 with os.scandir(dir_handle) as listing:
@@ -930,9 +947,8 @@ def scan_library(
                                     if watched_non_genome < _MAX_WATCHED_NON_GENOME:
                                         watched_files[path] = file_cache_stamp(info)
                                         watched_non_genome += 1
-                                        if (
-                                            scan_start_ns - info.st_mtime_ns
-                                            < _RACY_MTIME_NS
+                                        if _is_racy_mtime(
+                                            scan_start_ns, info.st_mtime_ns
                                         ):
                                             racy_content_files.add(path)
                                     else:
@@ -969,8 +985,8 @@ def scan_library(
                         locations[file["id"]] = path
                         if track_cache:
                             watched_files[path] = file_cache_stamp(info)
-                            if (content_sniffed or header_checked) and (
-                                scan_start_ns - info.st_mtime_ns < _RACY_MTIME_NS
+                            if (content_sniffed or header_checked) and _is_racy_mtime(
+                                scan_start_ns, info.st_mtime_ns
                             ):
                                 racy_content_files.add(path)
                         files += 1

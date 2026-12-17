@@ -277,14 +277,16 @@ def get_sam_sort_cmd(
     sam_input: bool = False,
     write_index: bool = False,
     *,
-    prefer_sambamba: bool = True,
+    prefer_sambamba: bool = False,
     input_bytes: int | None = None,
     decoded_bytes: int | None = None,
     total_threads: bool = False,
 ) -> list[str]:
     """
     Return a command list for sorting BAM/CRAM read from stdin.
-    Uses sambamba for BAM output when available, unless prefer_sambamba is False.
+    Uses samtools sort by default (current samtools matches or beats sambamba
+    1.0.1 and supports single-pass --write-index and SAM/CRAM input); callers
+    may still opt in with prefer_sambamba=True.
     sambamba sort cannot read SAM, so pass sam_input=True for aligner output streams.
     write_index has samtools index the BAM/CRAM as it writes it (written_index).
     """

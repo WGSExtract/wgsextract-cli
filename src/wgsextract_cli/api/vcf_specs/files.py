@@ -591,24 +591,18 @@ class VcfTrioParams(_VcfFileParams):
 
 @dataclass(frozen=True, kw_only=True)
 class CallImputeParams(Params):
-    """Impute one GRCh38 sample's genotypes from the 1000 Genomes 30x panel
-    into ``imputed.vcf.gz``: low-coverage reads (``input``) with GLIMPSE2, or
-    a genotype-only VCF such as microarray calls (``vcf_input``) with Beagle 5.
-
-    Every imputed record carries INFO/IMP, the header a
-    ``##wgsextract_imputation`` line, and records whose most likely genotype
-    has GP below ``min_gp`` (GLIMPSE2: 0.9, Beagle: 0.95) are FILTERed
-    ``ImpLowConf``. Site INFO/DR2 is not a single-sample confidence measure:
-    ``min_info`` is an explicit opt-in site filter, meaningful only for
-    multi-sample cohorts. Install panel chromosomes with ``ref imputation``.
-
-    GLIMPSE2 runs ``threads`` chunks at once, one thread each, largest
-    first, as many as fit the memory available (or ``memory`` per chunk);
-    the output doesn't depend on how many.
-    """
+    """Impute a GRCh38 sample from the 1000 Genomes 30x panel into
+    ``imputed.vcf.gz``: low-coverage reads (``input``, GLIMPSE2), genotype-only
+    VCF (``vcf_input``, Beagle 5), or microarray raw-data file (``raw_input``,
+    lifted to GRCh38, Beagle 5). Imputed sites carry INFO/IMP and low-GP sites
+    are FILTERed ``ImpLowConf``."""
 
     COMMAND = "call impute"
-    UI_INPUT_ALTERNATIVES = (("input",), ("vcf_input", "sample"))
+    UI_INPUT_ALTERNATIVES = (
+        ("input",),
+        ("vcf_input", "sample"),
+        ("raw_input", "build"),
+    )
 
     input: Path | None = optional_input_param(
         "Low-coverage BAM or CRAM to impute with GLIMPSE2 (about 0.5-8x)."
@@ -617,6 +611,16 @@ class CallImputeParams(Params):
         None,
         help="Genotype-only VCF (e.g. chip calls) to impute with Beagle instead.",
         path="file",
+    )
+    raw_input: Path | None = param(
+        None,
+        help="Microarray raw-data file (23andMe, AncestryDNA, FTDNA) to lift to GRCh38 and impute.",
+        path="file",
+    )
+    build: str | None = param(
+        None,
+        help="Build of --raw-input (default: auto-detected).",
+        choices=("hg18", "hg19", "hg38", "t2t"),
     )
     sample: str | None = param(
         None, help="VCF sample name.", sample_role="input_selector"
@@ -649,17 +653,22 @@ class CallImputeParams(Params):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        if (self.input is None) == (self.vcf_input is None):
+        provided = sum(
+            item is not None for item in (self.input, self.vcf_input, self.raw_input)
+        )
+        if provided != 1:
             raise UsageError(
-                "Give either --input (low-coverage reads) or --vcf-input "
-                "(genotype-only VCF) to impute."
+                "Give exactly one of --input (low-coverage reads), --vcf-input "
+                "(genotype-only VCF), or --raw-input (microarray raw-data file) to impute."
             )
         if self.sample is not None and self.vcf_input is None:
             raise UsageError("--sample requires --vcf-input.")
+        if self.build is not None and self.raw_input is None:
+            raise UsageError("--build requires --raw-input.")
 
     def write_folders(self) -> Iterator[Path]:
         if self.outdir is None:
-            source = self.input or self.vcf_input
+            source = self.input or self.vcf_input or self.raw_input
             assert source is not None
             yield Path(source).expanduser().absolute().parent
 

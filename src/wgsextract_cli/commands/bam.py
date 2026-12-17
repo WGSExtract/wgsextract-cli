@@ -27,7 +27,7 @@ from wgsextract_cli.core.alignment.publication import (
     staged_alignment_index,
     staged_alignment_output,
 )
-from wgsextract_cli.core.alignment.sambamba import run_sam_index, sambamba_crash_signal
+from wgsextract_cli.core.alignment.sambamba import run_sam_index
 from wgsextract_cli.core.alignment.samtools_commands import (
     SamtoolsSortLimitError,
     _use_sambamba,
@@ -43,10 +43,8 @@ from wgsextract_cli.core.dependency_checks import (
     verify_dependencies,
 )
 from wgsextract_cli.core.mimalloc import samtools_cram_executable
-from wgsextract_cli.core.operation_signals import checkpoint
 from wgsextract_cli.core.output_checks import record_alignment_output
 from wgsextract_cli.core.paths import absolute_path
-from wgsextract_cli.core.pipeline_status import PipelineError
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.region_selection import is_region_file, normalized_regions
@@ -264,7 +262,7 @@ def run_sort(params: ReadsSortParams) -> None:
     view_cmd = ["samtools", "view", "-uh", "--no-PG", *cram_opt, *region_options,
                 "--", input_path, *regions]  # fmt: skip
 
-    def sort_and_index(*, fallback: bool = False) -> None:
+    def sort_and_index() -> None:
         with (
             staged_alignment_output(out_file) as staged,
             tempfile.TemporaryDirectory(
@@ -280,8 +278,8 @@ def run_sort(params: ReadsSortParams) -> None:
                     fmt=fmt,
                     reference=resolved_ref,
                     temp_dir=tempdir,
-                    write_index=fallback,
-                    prefer_sambamba=not fallback,
+                    write_index=True,
+                    prefer_sambamba=False,
                     input_bytes=input_bytes,
                     decoded_bytes=decoded_bytes,
                 )
@@ -312,24 +310,7 @@ def run_sort(params: ReadsSortParams) -> None:
                 run_sam_index(staged, threads=threads)
 
     logging.info(LOG_MESSAGES["sorting_file"].format(input=input_path, output=out_file))
-    try:
-        sort_and_index()
-    except PipelineError as error:
-        checkpoint()
-        if len(error.failed_stages) != 1:
-            raise
-        ((name, code),) = error.failed_stages
-        if name != "sambamba sort" or not (crash_signal := sambamba_crash_signal(code)):
-            raise
-        warn(
-            "sort_fallback",
-            f"sambamba sort crashed ({crash_signal}); retrying once with samtools sort.",
-            sorter="samtools",
-            failed_tool="sambamba",
-            signal=crash_signal,
-        )
-        # Replay the view in a fresh staging directory, including a new index.
-        sort_and_index(fallback=True)
+    sort_and_index()
     current_result().set_reference(resolved_ref)
     current_result().add_metrics(
         **record_alignment_output(out_file, "sorted_alignment")

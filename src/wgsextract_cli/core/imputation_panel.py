@@ -30,6 +30,7 @@ from typing import Any
 from wgsextract_cli.core import runtime
 from wgsextract_cli.core.chromosomes import chromosome_name, strip_chr_prefix
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
+from wgsextract_cli.core.errors import DownloadRequired
 from wgsextract_cli.core.online_only import reference_sha256
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.downloads import download_file
@@ -334,9 +335,9 @@ def require(chrom: str, reflib: str | None, version: str | None) -> ChromosomePa
     must be from that GLIMPSE2."""
     base = folder(reflib) / chrom
     marker = _marker(base)
-    install = f"wgsextract ref imputation --install --chromosomes {chrom}"
+    install = f"wgsextract ref imputation --chromosomes {chrom}"
     if not installed(chrom, reflib) or marker is None:
-        raise WGSExtractError(
+        raise DownloadRequired(
             f"The {chrom} imputation panel is not installed. Install it with "
             f"'{install}' (about {_PANEL[chrom][0] / 1e9:.1f} GB to download)."
         )

@@ -495,8 +495,12 @@ def run_acmg(params: HealthAcmgParams) -> None:
             f"{lib.build or 'of an unknown build'}."
         )
     if not lib.fasta:
-        raise WGSExtractError(
-            "health acmg needs the GRCh38 reference FASTA; pass --ref."
+        from wgsextract_cli.core.ref_library.needs import missing_reference_error
+
+        raise missing_reference_error(
+            "health acmg (GRCh38)",
+            input_path=input_file,
+            ref=params.ref,
         )
     sa_path = acmg_data.acmg_sa_dir(lib.root, params.sa_dir)
     if not sa_path or not sa_path.is_dir():

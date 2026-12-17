@@ -126,45 +126,45 @@ ENTRIES: dict[str, CommandHelp] = {
     ),
     "ref aadr": _h(
         f"{_LIBRARY}: the AADR SNP panels (HO, 1240K, 2M; --delete removes them).",
-        "wgsextract ref aadr --install",
+        "wgsextract ref aadr",
         "wgsextract ref aadr --delete",
     ),
     "ref somalier": _h(
         f"{_LIBRARY}: somalier's sites files and the 1000 Genomes sketches "
         "(--delete removes them).",
-        "wgsextract ref somalier --install",
+        "wgsextract ref somalier",
         "wgsextract ref somalier --delete",
     ),
     "ref ancestry": _h(
         f"{_LIBRARY}: the HGDP+1KG ancestry reference (--delete removes it).",
-        "wgsextract ref ancestry --install",
+        "wgsextract ref ancestry",
     ),
     "ref yleaf": _h(
         f"{_LIBRARY}: every Yleaf Y-DNA tree (YFull, FamilyTreeDNA, ISOGG) with "
         "its prediction and marker tables in yleaf/ (--delete removes them).",
-        "wgsextract ref yleaf --install",
-        "wgsextract ref yleaf --install --build hg38",
+        "wgsextract ref yleaf",
+        "wgsextract ref yleaf --build hg38",
     ),
     "ref haplogrep": _h(
         f"{_LIBRARY}: every Haplogrep 3 mtDNA tree (PhyloTree 17 and its "
         "Forensic Update, FamilyTreeDNA Mitotree, YFull MTree) in haplogrep3/ "
         "(--delete removes them).",
-        "wgsextract ref haplogrep --install",
+        "wgsextract ref haplogrep",
         "wgsextract ref haplogrep --delete",
     ),
     "ref gnomad-sv": _h(
         f"{_LIBRARY}: gnomAD SV tables in gnomad-sv/ (--delete removes them).",
-        "wgsextract ref gnomad-sv --install --source lr",
+        "wgsextract ref gnomad-sv --source lr",
     ),
     "ref imputation": _h(
         f"{_LIBRARY}: the imputation panel's chromosomes, prepared for GLIMPSE2 "
         "(--delete removes them).",
-        "wgsextract ref imputation --install --chromosomes chr20",
+        "wgsextract ref imputation --chromosomes chr20",
         "wgsextract ref imputation --delete --chromosomes all",
     ),
     "ref ybrowse": _h(
         f"{_LIBRARY}: the yBrowse GRCh38 SNP sites (--delete removes them).",
-        "wgsextract ref ybrowse --install",
+        "wgsextract ref ybrowse",
         "wgsextract ref ybrowse --delete",
     ),
 }

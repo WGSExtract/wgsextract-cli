@@ -73,7 +73,9 @@ def keep(
     outputs = [(calls_out, mt.CALLS_ROLE)]
     raw_source, compressed = tmp / raw_name(calls), tmp / SITE_EVIDENCE
     try:
-        summary = mt.depth_summary(mt.read_reads(raw_source), LENGTH)
+        parsed_reads = mt.read_reads(raw_source)
+        summary = mt.depth_summary(parsed_reads, LENGTH)
+        junction = mt.junction_depth_summary(parsed_reads, LENGTH)
         # mtime 0: the same table compresses to the same bytes.
         with (
             raw_source.open("rb") as source,
@@ -92,7 +94,21 @@ def keep(
         metrics.update(
             mt_median_depth=summary["median_depth"],
             mt_min_depth_fraction=round(summary["min_depth_fraction"], 4),
+            mt_junction_median_depth=junction["junction_median_depth"],
         )
+        if (
+            junction["interior_median_depth"] >= mt.MIN_DEPTH
+            and junction["junction_depth_ratio"] < mt.JUNCTION_DEPTH_RATIO_WARN
+        ):
+            current_result().warn(
+                "mt_circular_junction_low_depth",
+                f"Mitochondrial read depth drops near positions 1 and {LENGTH} "
+                f"(median {junction['junction_median_depth']:.0f}x vs "
+                f"{junction['interior_median_depth']:.0f}x interior): linear "
+                "reference alignments lose reads spanning the circular mtDNA "
+                "junction without a shifted-reference realignment, so heteroplasmy "
+                "sensitivity near positions 1 and 16,569 is reduced.",
+            )
     current_result().add_metrics(**metrics)
     sequence = fasta_mito(fasta, contig)
     details: dict[str, object] = {

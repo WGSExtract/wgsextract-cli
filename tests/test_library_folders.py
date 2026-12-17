@@ -81,3 +81,19 @@ def test_config_file_older_names_load_as_mygenomes_library(tmp_path, monkeypatch
     monkeypatch.setattr(config, "get_config_path", lambda: path)
     loaded = config.load_config()
     assert Path(loaded["mygenomes_library"]) == tmp_path / "people"
+
+
+def test_2787_library_racy_mtime_covers_coarse_whole_second_timestamps():
+    from wgsextract_cli.server.library import _is_racy_mtime
+
+    scan_ns = 1_700_000_005_500_000_000
+    # Whole-second coarse mtime within 2 seconds of scan start is racy.
+    assert _is_racy_mtime(scan_ns, 1_700_000_004_000_000_000) is True
+    # Whole-second coarse mtime >= 2 seconds older is safe.
+    assert _is_racy_mtime(scan_ns, 1_700_000_003_000_000_000) is False
+    # Sub-second fine mtime 200 ms old is safe, 1 ms old is racy.
+    assert _is_racy_mtime(scan_ns, scan_ns - 200_000_000) is False
+    assert _is_racy_mtime(scan_ns, scan_ns - 1_000_000) is True
+    # Equal or future mtime is always racy.
+    assert _is_racy_mtime(scan_ns, scan_ns) is True
+    assert _is_racy_mtime(scan_ns, scan_ns + 500_000_000) is True

@@ -23,12 +23,12 @@ identify the exact public SNP-only sources.
 Install the unified CC0 AADR marker package **explicitly**, then select any AADR panel:
 
 ```sh
-wgsextract ref aadr --install --ref reference
+wgsextract ref aadr --ref reference
 wgsextract microarray make --input sample.bam --ref reference \
   --formats aadr_1240k,aadr_ho,aadr_2m --aadr-sample-id sample01 --outdir out/aadr
 ```
 
-`ref aadr --install` downloads and verifies the pinned `wgsextract-aadr-v66.p1.tar.gz`
+`ref aadr` downloads and verifies the pinned `wgsextract-aadr-v66.p1.tar.gz`
 archive (~38 MB) and installs both `reference/aadr/v66.p1.tsv.gz` (HO and 1240K)
 and `reference/aadr/v66.p1_2M.aadr.patch.PUB.snp.gz` (2M). The library can also be selected
 through the existing `reference_library` setting in `config.toml`. Pass the same

@@ -304,7 +304,7 @@ class RefGeneMapParams(_InLibrary, Params):
 @dataclass(frozen=True, kw_only=True)
 class RefBootstrapParams(_InLibrary, Params):
     """Download reference bootstrap (chains, templates, N counts, support);
-    AADR 2M is separate (``ref aadr --install``). Saves ``reference_library``
+    AADR 2M is separate (``ref aadr``). Saves ``reference_library``
     only with ``--save-config`` (CLI only)."""
 
     COMMAND = "ref bootstrap"

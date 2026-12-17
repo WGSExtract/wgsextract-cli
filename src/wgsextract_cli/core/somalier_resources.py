@@ -96,7 +96,7 @@ def folder(reflib: str | None = None) -> Path:
 
 
 def _hint(reflib: Path) -> str:
-    return f"Run 'wgsextract ref somalier --install --ref {reflib}'."
+    return f"Run 'wgsextract ref somalier --ref {reflib}'."
 
 
 def _verified(path: Path, resource: Resource, what: str) -> Path:
