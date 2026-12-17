@@ -32,7 +32,7 @@ from wgsextract_cli.core.raw.reader import (
     is_hfasta_path,
 )
 from wgsextract_cli.core.result_files import file_kind as manifest_file_kind
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
 from wgsextract_cli.server.library import _kind as library_kind
 
 
@@ -715,3 +715,194 @@ def test_hfasta_publication_outputs_orders_sidecars_before_primary(
     assert published_orders == [
         [Path(f"{expected_out}.fai"), Path(f"{expected_out}.gzi"), expected_out]
     ]
+
+
+@needs_htslib
+def test_consensus_hfasta_refuses_replacement_suffix_index_overwrite_without_mkdir(
+    tmp_path: Path,
+) -> None:
+    chry_ref = (
+        "GATCACAGGTCTATCACCCTATTAACCACTCACGGGAGCTCTCCATGCATTTGGTATTTTCGTCTGGGGG"
+        "GTGTGCACGCGATAGCATTGCGAGACGCTGGAGCCGGAGCACCCTATGTCGCAGTATCTGTCTTTGATTC"
+    )
+    ref = _write_ref(tmp_path / "hs38_y.fa", {"chrY": chry_ref})
+    bam = _write_bam(
+        tmp_path / "sample.bam", "chrY", chry_ref, chry_ref, f"{len(chry_ref)}M"
+    )
+    # Move appended .bam.bai to replacement-suffix sample.bai.
+    sample_bai = tmp_path / "sample.bai"
+    Path(f"{bam}.bai").rename(sample_bai)
+    orig_bai_bytes = sample_bai.read_bytes()
+
+    # Build a CRAM with replacement-suffix sample.crai.
+    cram = tmp_path / "sample.cram"
+    run_command(
+        ["samtools", "view", "-C", "-T", str(ref), "-o", str(cram), str(bam)],
+        capture_output=True,
+    )
+    sample_crai = tmp_path / "sample.crai"
+    run_command(
+        ["samtools", "index", str(cram), str(sample_crai)],
+        capture_output=True,
+    )
+    orig_crai_bytes = sample_crai.read_bytes()
+
+    # Direct run_hfasta with a nonexistent outdir must reject before mkdir.
+    never_created_dir = tmp_path / "never_created_outdir"
+    with pytest.raises(WGSExtractError, match="overwrite"):
+        hfasta_cmd.run_hfasta(
+            ConsensusHfastaParams(
+                input=bam,
+                target="y",
+                ref=ref,
+                outdir=never_created_dir,
+                output=sample_bai,
+            )
+        )
+    assert sample_bai.read_bytes() == orig_bai_bytes
+    assert not never_created_dir.exists()
+
+    res_bam = api.consensus.hfasta(
+        ConsensusHfastaParams(
+            input=bam,
+            target="y",
+            ref=ref,
+            output=sample_bai,
+        ),
+        check=False,
+    )
+    assert res_bam.exit_code != 0
+    assert res_bam.error is not None
+    assert "overwrite" in res_bam.error.message.lower()
+    assert sample_bai.read_bytes() == orig_bai_bytes
+
+    res_cram = api.consensus.hfasta(
+        ConsensusHfastaParams(
+            input=cram,
+            target="y",
+            ref=ref,
+            output=sample_crai,
+        ),
+        check=False,
+    )
+    assert res_cram.exit_code != 0
+    assert res_cram.error is not None
+    assert "overwrite" in res_cram.error.message.lower()
+    assert sample_crai.read_bytes() == orig_crai_bytes
+
+
+@needs_htslib
+def test_consensus_hfasta_multisample_alignment_isolates_mpileup_from_high_depth_cohort(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chry_ref = (
+        "GATCACAGGTCTATCACCCTATTAACCACTCACGGGAGCTCTCCATGCATTTGGTATTTTCGTCTGGGGG"
+        "GTGTGCACGCGATAGCATTGCGAGACGCTGGAGCCGGAGCACCCTATGTCGCAGTATCTGTCTTTGATTC"
+    )  # 140 bp
+    ref = _write_ref(tmp_path / "hs38_y.fa", {"chrY": chry_ref})
+    # SampleA: pos 11 C->A and 3bp deletion at pos 31..33 (30M3D107M).
+    seq_a = chry_ref[:10] + "A" + chry_ref[11:30] + chry_ref[33:]
+    qual_a = "I" * len(seq_a)
+    cigar_a = "30M3D107M"
+    qual_b = "I" * len(chry_ref)
+    cigar_b = f"{len(chry_ref)}M"
+
+    # Solo BAM with only SampleA.
+    solo_sam = tmp_path / "solo.sam"
+    solo_lines = [
+        "@HD\tVN:1.6\tSO:coordinate",
+        f"@SQ\tSN:chrY\tLN:{len(chry_ref)}",
+        "@RG\tID:rgA\tSM:SampleA",
+    ]
+    for idx in range(12):
+        flag = 0 if idx % 2 == 0 else 16
+        solo_lines.append(
+            f"ra{idx}\t{flag}\tchrY\t1\t60\t{cigar_a}\t*\t0\t0\t{seq_a}\t{qual_a}\tRG:Z:rgA"
+        )
+    solo_sam.write_text("\n".join(solo_lines) + "\n", encoding="ascii", newline="\n")
+    solo_bam = tmp_path / "solo.bam"
+    run_command(
+        ["samtools", "view", "-b", "-o", str(solo_bam), str(solo_sam)],
+        capture_output=True,
+    )
+    run_command(["samtools", "index", str(solo_bam)], capture_output=True)
+
+    # Cohort BAM: 300 reads of SampleB (exceeds bcftools mpileup default -d 250 cap)
+    # placed before SampleA's 12 reads at the same coordinate.
+    cohort_sam = tmp_path / "high_depth_cohort.sam"
+    cohort_lines = [
+        "@HD\tVN:1.6\tSO:coordinate",
+        f"@SQ\tSN:chrY\tLN:{len(chry_ref)}",
+        "@RG\tID:rgB\tSM:SampleB",
+        "@RG\tID:rgA\tSM:SampleA",
+    ]
+    for idx in range(300):
+        flag = 0 if idx % 2 == 0 else 16
+        cohort_lines.append(
+            f"rb{idx:03d}\t{flag}\tchrY\t1\t60\t{cigar_b}\t*\t0\t0\t{chry_ref}\t{qual_b}\tRG:Z:rgB"
+        )
+    for idx in range(12):
+        flag = 0 if idx % 2 == 0 else 16
+        cohort_lines.append(
+            f"ra{idx:02d}\t{flag}\tchrY\t1\t60\t{cigar_a}\t*\t0\t0\t{seq_a}\t{qual_a}\tRG:Z:rgA"
+        )
+    cohort_sam.write_text(
+        "\n".join(cohort_lines) + "\n", encoding="ascii", newline="\n"
+    )
+    cohort_bam = tmp_path / "high_depth_cohort.bam"
+    run_command(
+        ["samtools", "view", "-b", "-o", str(cohort_bam), str(cohort_sam)],
+        capture_output=True,
+    )
+    run_command(["samtools", "index", str(cohort_bam)], capture_output=True)
+
+    solo_dir = tmp_path / "solo_out"
+    res_solo = api.consensus.hfasta(
+        ConsensusHfastaParams(
+            input=solo_bam, target="y", ref=ref, sample="SampleA", outdir=solo_dir
+        )
+    )
+    assert res_solo.exit_code == 0
+
+    mpileup_sample_filters: list[list[str]] = []
+    real_run_pipeline = run_pipeline
+
+    def spy_pipeline(commands: list[list[str]], **kwargs: object) -> object:
+        mpileup_cmd = commands[0]
+        if "--samples-file" in mpileup_cmd:
+            idx = mpileup_cmd.index("--samples-file")
+            sample_file = Path(mpileup_cmd[idx + 1])
+            mpileup_sample_filters.append(
+                sample_file.read_text(encoding="utf-8").splitlines()
+            )
+        else:
+            mpileup_sample_filters.append([])
+        return real_run_pipeline(commands, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(hfasta_cmd, "run_pipeline", spy_pipeline)
+    cohort_dir = tmp_path / "cohort_out"
+    res_cohort = api.consensus.hfasta(
+        ConsensusHfastaParams(
+            input=cohort_bam, target="y", ref=ref, sample="SampleA", outdir=cohort_dir
+        )
+    )
+    assert res_cohort.exit_code == 0
+    assert mpileup_sample_filters == [["SampleA"]]
+
+    with (
+        DiploidFastaReader(solo_dir / "solo_chrY.hfna.gz") as r_solo,
+        DiploidFastaReader(cohort_dir / "high_depth_cohort_chrY.hfna.gz") as r_cohort,
+    ):
+        s_solo = r_solo.fetch_region("chrY", 1, len(chry_ref), include_insertions=True)
+        s_cohort = r_cohort.fetch_region(
+            "chrY", 1, len(chry_ref), include_insertions=True
+        )
+        assert s_cohort.sequence == s_solo.sequence
+        assert s_cohort.insertions == s_solo.insertions
+        assert s_cohort.sequence[10] == "A"
+        assert s_cohort.sequence[30:33] == "---"
+        assert res_cohort.metrics["called_bases"] == res_solo.metrics["called_bases"]
+        assert (
+            res_cohort.metrics["called_del_bases"]
+            == res_solo.metrics["called_del_bases"]
+        )

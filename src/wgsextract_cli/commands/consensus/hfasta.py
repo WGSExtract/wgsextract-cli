@@ -20,6 +20,7 @@ from wgsextract_cli.commands.consensus.dfasta import (
     _strip_raw_suffixes,
 )
 from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.samtools_commands import alignment_index_candidates
 from wgsextract_cli.core.artifact_facts import header_samples
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.command_messages.consensus import (
@@ -116,8 +117,10 @@ def _protected_input_assets(
 ) -> list[tuple[str, Path]]:
     """Collect input, mask, and reference FASTA/sidecar paths that outputs must never overwrite."""
     assets: list[tuple[str, Path]] = [("input", Path(input_path))]
-    for suffix in (".fai", ".gzi", ".tbi", ".csi", ".bai", ".crai"):
+    for suffix in (".fai", ".gzi", ".tbi"):
         assets.append((f"input {suffix} index", Path(f"{input_path}{suffix}")))
+    for index_path in alignment_index_candidates(input_path):
+        assets.append((f"input {index_path.suffix} index", index_path))
     if mask:
         assets.append(("mask BED", Path(mask)))
     if ref:
@@ -207,6 +210,7 @@ def _call_single_contig_haploid_gvcf(
                 "mpileup",
                 "-Ou",
                 *bcftools_thread_args(mp_t),
+                *sample_args,
                 "-a",
                 "FORMAT/DP,FORMAT/AD",
                 "-f",
@@ -279,7 +283,6 @@ def run_hfasta(params: ConsensusHfastaParams) -> None:
 
     threads = get_resource_threads(params.threads)
     outdir = os.fspath(params.outdir or absolute_path(input_path).parent)
-    Path(outdir).mkdir(parents=True, exist_ok=True)
 
     ref: str | None = None
     input_header: str | None = None
@@ -305,9 +308,6 @@ def run_hfasta(params: ConsensusHfastaParams) -> None:
             )
         verify_paths_exist({"--ref": ref})
 
-    if canon_target == "y" and kind != "vcf":
-        _warn_female_chry(input_path, kind, outdir, ref)
-
     stem = _strip_raw_suffixes(input_path)
     compress = params.compress
     if params.output is not None:
@@ -326,6 +326,9 @@ def run_hfasta(params: ConsensusHfastaParams) -> None:
         protected=_protected_input_assets(input_path, ref, mask),
     )
     out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    if canon_target == "y" and kind != "vcf":
+        _warn_female_chry(input_path, kind, outdir, ref)
 
     used_sample = ""
     ref_code: str | None = None
