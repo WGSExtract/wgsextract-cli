@@ -10,10 +10,10 @@ HTS=$(realpath htslib-*)
 # The compat header gives 64-bit file offsets (Win64's long is 32-bit).
 # Keep Boost's C++ COMDAT exception thunks out of MinGW LTO; HTSlib still
 # uses the shared helper's C LTO, with the plugin enabled at link time.
-CXXFLAGS="$OPT -fno-lto -std=c++17 -Wno-ignored-attributes -Wa,-muse-unaligned-vector-move $COMPAT_CPPFLAGS"
-CXXFLAGS="$CXXFLAGS -D__COMMIT_ID__=\\\"88915f7\\\" -D__COMMIT_DATE__=\\\"2023-04-24\\\""
+CXXFLAGS="$OPT -fno-lto -std=c++17 -Wno-ignored-attributes -I../third_party/simde -Wa,-muse-unaligned-vector-move $COMPAT_CPPFLAGS"
+CXXFLAGS="$CXXFLAGS -D__COMMIT_ID__=\\\"698e2b0\\\" -D__COMMIT_DATE__=\\\"2026-11-30\\\""
 LIBS="-lzstd $(sed -n 's/^HTSLIB_static_LIBS = //p' "$HTS/htslib_static.mk") $HTS_LIBS"
-for tool in chunk concordance ligate phase split_reference; do
+for tool in chunk concordance inspect ligate phase split_reference; do
     # The source tarball shares headers and .cpp files through Unix symlinks.
     # Materialize them: native Windows GCC cannot read MSYS2 emulated links.
     while IFS= read -r -d '' link; do
