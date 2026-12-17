@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"os/exec"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -51,6 +52,10 @@ type RunOptions struct {
 	MaxOutputBytes int
 	MaxErrorBytes  int
 	ShowWindow     bool
+	// RequiresAdmin elevates the command on Windows via UAC or the scheduled-task admin broker.
+	RequiresAdmin bool
+	// ElevatedEnv specifies environment variables to export inside an elevated Windows launcher.
+	ElevatedEnv map[string]string
 	// Stdin optionally delivers bytes to the child's stdin pipe (then closes stdin),
 	// useful for secret/bearer-token handoff without exposing tokens on argv/env.
 	Stdin        []byte
@@ -184,7 +189,22 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 	if err != nil {
 		return nil, err
 	}
+	var elevatedCleanup func()
+	if opts.RequiresAdmin && runtime.GOOS == "windows" {
+		resolved, elevatedCleanup, err = PrepareWindowsAdminCommand(resolved, opts)
+		if err != nil {
+			return nil, err
+		}
+	}
+	cleanupElevatedOnce := func() {
+		if elevatedCleanup != nil {
+			fn := elevatedCleanup
+			elevatedCleanup = nil
+			fn()
+		}
+	}
 	if err := ctx.Err(); err != nil {
+		cleanupElevatedOnce()
 		return nil, ErrProcessCancelled
 	}
 
@@ -203,6 +223,7 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 	if len(opts.Stdin) > 0 {
 		stdinPipe, err = cmd.StdinPipe()
 		if err != nil {
+			cleanupElevatedOnce()
 			return nil, fmt.Errorf("create stdin pipe: %w", err)
 		}
 	} else {
@@ -214,6 +235,7 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 		if stdinPipe != nil {
 			_ = stdinPipe.Close()
 		}
+		cleanupElevatedOnce()
 		return nil, fmt.Errorf("create stdout pipe: %w", err)
 	}
 	stderrPipe, err := cmd.StderrPipe()
@@ -222,6 +244,7 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 			_ = stdinPipe.Close()
 		}
 		_ = stdoutPipe.Close()
+		cleanupElevatedOnce()
 		return nil, fmt.Errorf("create stderr pipe: %w", err)
 	}
 
@@ -229,6 +252,7 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 		if stdinPipe != nil {
 			_ = stdinPipe.Close()
 		}
+		cleanupElevatedOnce()
 		return nil, err
 	}
 
@@ -261,6 +285,7 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 	var confirmExitedOnce sync.Once
 	confirmExited := func() {
 		confirmExitedOnce.Do(func() {
+			cleanupElevatedOnce()
 			close(exitedCh)
 		})
 	}

@@ -67,8 +67,11 @@ def build_gui_artifacts(
         ]
     )
     try:
+        macos_dir = mount / "WGSExtract.app" / "Contents" / "MacOS"
         resources = mount / "WGSExtract.app" / "Contents" / "Resources"
-        has_daemon = (resources / "daemon" / "wgsextractd").is_file()
+        has_daemon = (macos_dir / "wgsextractd").is_file() or (
+            resources / "daemon" / "wgsextractd"
+        ).is_file()
         has_legacy_node = (resources / "node" / "bin" / "node").is_file()
         tauri = has_daemon or has_legacy_node
         if has_daemon:

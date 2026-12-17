@@ -1,11 +1,28 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import { desktop, type DesktopSettings } from "./api.ts";
-  import { appendLog, installAllowed, streamSetup, type SetupRun } from "./setup-run.ts";
+  import {
+    appendLog,
+    installAllowed,
+    shouldAutoRunSetup,
+    startupSetupAllowed,
+    streamSetup,
+    type SetupRun,
+  } from "./setup-run.ts";
   import SetupLog from "./SetupLog.svelte";
   import { settingsText as t } from "./strings.ts";
 
-  let { settings, finished }: { settings: DesktopSettings; finished: () => void } = $props();
+  let {
+    settings,
+    finished,
+    autoRunSetup = false,
+    consumeAutoRunSetup,
+  }: {
+    settings: DesktopSettings;
+    finished: () => void;
+    autoRunSetup?: boolean;
+    consumeAutoRunSetup?: () => void;
+  } = $props();
   let setup = $state<SetupRun>();
   let checking = $state(true);
   let active = $state<AbortController>();
@@ -21,6 +38,11 @@
     error = "";
     try {
       setup = await desktop<SetupRun>("next/setup", {}, scope.signal, settings.workspaceRevision);
+      if (autoRunSetup) {
+        const shouldStart = shouldAutoRunSetup(autoRunSetup, setup, settings.network);
+        consumeAutoRunSetup?.();
+        if (shouldStart) void run(true);
+      }
     } catch {
       if (!scope.signal.aborted) error = t.setupPlanError;
     } finally {
@@ -28,8 +50,9 @@
     }
   }
 
-  async function run() {
-    if (active || !setup?.steps.length || !installAllowed(settings.network)) return;
+  async function run(automatic = false) {
+    if (active || !setup?.steps.length) return;
+    if (automatic ? !startupSetupAllowed(settings.network) : !installAllowed(settings.network)) return;
     const controller = (active = new AbortController());
     const { revision } = setup;
     step = status = error = log = "";
@@ -37,7 +60,7 @@
     try {
       const outcome = await streamSetup(
         "setup/stream",
-        { setupRevision: revision, automatic: false, allowLargeDownload: true, persistResult: true },
+        { setupRevision: revision, automatic, allowLargeDownload: !automatic, persistResult: true },
         controller.signal,
         settings.workspaceRevision,
         (event) => {
@@ -111,7 +134,12 @@
       {#if active}
         <button class="utility-button" type="button" onclick={() => active?.abort()}>{t.cancelSetup}</button>
       {:else}
-        <button class="utility-button" type="button" disabled={!installAllowed(settings.network)} onclick={run}>
+        <button
+          class="utility-button"
+          type="button"
+          disabled={!installAllowed(settings.network)}
+          onclick={() => void run(false)}
+        >
           {setup.lastRun || Object.keys(steps).length ? t.rerunSetup : t.runSetup}
         </button>
       {/if}

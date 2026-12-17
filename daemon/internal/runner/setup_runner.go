@@ -5,10 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
+
+	toml "github.com/pelletier/go-toml/v2"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 )
 
 // ErrSetupAlreadyRunning indicates another setup or uninstall is already active for the bundle workspace.
@@ -27,6 +33,7 @@ type SetupStep struct {
 	Optional              bool              `json:"optional,omitempty"`
 	RequiresAdmin         bool              `json:"requiresAdmin,omitempty"`
 	ToolName              string            `json:"toolName,omitempty"`
+	ToolVersion           string            `json:"toolVersion,omitempty"`
 	ToolVersionFile       string            `json:"toolVersionFile,omitempty"`
 	InstalledVersionFile  string            `json:"installedVersionFile,omitempty"`
 	LegacyPixiVersionFile string            `json:"legacyPixiVersionFile,omitempty"`
@@ -364,16 +371,22 @@ func runStepSet(
 		}
 
 		started := time.Now()
-		res, err := pm.Run(ctx, cmd.Executable, args, RunOptions{
+		stepEnv := MergeEnvironment(nil, cmd.Environment, BundleEnvironment(bundleRoot, opts.UsersWorkspace, opts.AppDataDir))
+		runOpts := RunOptions{
 			Cwd: cmd.WorkingDirectory,
-			Env: MergeEnvironment(nil, cmd.Environment, BundleEnvironment(bundleRoot, opts.UsersWorkspace, opts.AppDataDir)),
+			Env: stepEnv,
 			OnStdout: func(text string) {
 				safeEmit(SetupEvent{Type: "output", ID: cmd.ID, Stream: "stdout", Text: text})
 			},
 			OnStderr: func(text string) {
 				safeEmit(SetupEvent{Type: "output", ID: cmd.ID, Stream: "stderr", Text: text})
 			},
-		})
+		}
+		if cmd.RequiresAdmin && runtime.GOOS == "windows" {
+			runOpts.RequiresAdmin = true
+			runOpts.ElevatedEnv = envSliceToMap(stepEnv)
+		}
+		res, err := pm.Run(ctx, cmd.Executable, args, runOpts)
 		if err != nil {
 			return SetupSummary{}, err
 		}
@@ -418,4 +431,88 @@ func runStepSet(
 	summary := SetupSummary{Status: overall, Results: results}
 	safeEmit(SetupEvent{Type: "complete", Summary: &summary})
 	return summary, nil
+}
+
+func envSliceToMap(env []string) map[string]string {
+	out := make(map[string]string, len(env))
+	for _, entry := range env {
+		if k, v, ok := strings.Cut(entry, "="); ok && k != "" {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// ExpectedToolVersion resolves the bundle's pinned version for a setup step from
+// step.ToolVersion or step.ToolVersionFile inside bundleRoot.
+func ExpectedToolVersion(step SetupStep, bundleRoot string) string {
+	if v := strings.TrimSpace(step.ToolVersion); v != "" {
+		return v
+	}
+	if step.ToolVersionFile == "" || bundleRoot == "" {
+		return ""
+	}
+	data, err := confined.ReadRegularInRootNoFollow(context.Background(), bundleRoot, step.ToolVersionFile, 64*1024, nil)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+// InstalledToolVersion reads the installed version marker for a setup step, falling back to
+// LegacyPixiVersionFile (pixi.toml workspace/project version) for pre-0.8.11 installs.
+func InstalledToolVersion(step SetupStep, bundleRoot, usersWorkspace, appDataDir string) string {
+	if step.InstalledVersionFile == "" {
+		return ""
+	}
+	markerPath := ExpandPathTokens(step.InstalledVersionFile, bundleRoot, usersWorkspace, appDataDir, "")
+	data, err := os.ReadFile(markerPath)
+	if err == nil {
+		return strings.TrimSpace(string(data))
+	}
+	if !errors.Is(err, os.ErrNotExist) || step.LegacyPixiVersionFile == "" {
+		return ""
+	}
+	pixiPath := ExpandPathTokens(step.LegacyPixiVersionFile, bundleRoot, usersWorkspace, appDataDir, "")
+	raw, perr := os.ReadFile(pixiPath)
+	if perr != nil {
+		return ""
+	}
+	var doc map[string]any
+	if uerr := toml.Unmarshal(raw, &doc); uerr != nil || doc == nil {
+		return ""
+	}
+	for _, section := range []string{"workspace", "project"} {
+		if tbl, ok := doc[section].(map[string]any); ok {
+			if ver, ok := tbl["version"].(string); ok && strings.TrimSpace(ver) != "" {
+				return "v" + strings.TrimSpace(ver)
+			}
+		}
+	}
+	return ""
+}
+
+// HasStaleSetupTools reports whether any platform setup step's managed tool is missing
+// or no longer matches the bundle's pinned version (matching forgetSetupWithStaleTools in setup-runner.ts).
+func HasStaleSetupTools(manifest *BundleManifest, bundleRoot, usersWorkspace, appDataDir string) bool {
+	if manifest == nil || manifest.Setup == nil {
+		return false
+	}
+	for _, step := range SetupStepsForPlatform(manifest.Setup.Steps, "") {
+		if step.Kind == "pathTool" {
+			tool := ExpandPathTokens(step.Value, bundleRoot, usersWorkspace, appDataDir, "")
+			if filepath.IsAbs(tool) {
+				if _, err := os.Stat(tool); err != nil {
+					return true
+				}
+			}
+		}
+		if step.InstalledVersionFile != "" {
+			expected := ExpectedToolVersion(step, bundleRoot)
+			if expected != "" && InstalledToolVersion(step, bundleRoot, usersWorkspace, appDataDir) != expected {
+				return true
+			}
+		}
+	}
+	return false
 }

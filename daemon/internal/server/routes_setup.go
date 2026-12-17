@@ -230,14 +230,44 @@ func (s *Server) detectWorkingCLIRuntime(ctx context.Context) cliRuntimeStatus {
 	return cliRuntimeStatus{}
 }
 
-func (s *Server) cliRuntimeReadyForManifest(ctx context.Context, manifest *runner.BundleManifest) bool {
+func (s *Server) cliRuntimeReadyForManifest(ctx context.Context, manifest *runner.BundleManifest, bundleRoot string) bool {
 	if manifest == nil {
 		return false
 	}
 	if manifest.ID != "" && manifest.ID != "wgs-extract" {
 		return false
 	}
-	return s.detectWorkingCLIRuntime(ctx).Ready
+	if !s.detectWorkingCLIRuntime(ctx).Ready {
+		return false
+	}
+	if strings.TrimSpace(s.cfg.PythonExecutable) == "" &&
+		runner.HasStaleSetupTools(manifest, bundleRoot, s.activeWorkspaceDir(), s.cfg.AppSupportDir) {
+		return false
+	}
+	return true
+}
+
+// forgetStaleSetupRun clears a previously completed setupRun when an installed
+// desktop runtime tool is missing or no longer matches the bundle's pinned version.
+func (s *Server) forgetStaleSetupRun(manifest *runner.BundleManifest, bundleRoot string, bundleState map[string]any) {
+	if bundleState == nil || strings.TrimSpace(s.cfg.PythonExecutable) != "" {
+		return
+	}
+	sr, ok := bundleState["setupRun"].(map[string]any)
+	if !ok || sr == nil {
+		return
+	}
+	status, _ := sr["status"].(string)
+	if status != "ok" && status != "warning" {
+		return
+	}
+	if !runner.HasStaleSetupTools(manifest, bundleRoot, s.activeWorkspaceDir(), s.cfg.AppSupportDir) {
+		return
+	}
+	bundleState["setupRun"] = nil
+	if bundleRoot != "" {
+		_, _ = s.saveBundleStatePatch(bundleRoot, map[string]any{"setupRun": nil}, nil)
+	}
 }
 
 func (s *Server) classicCLIExtraEnv(ctx context.Context, base map[string]string) map[string]string {
@@ -569,33 +599,31 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 		s.invalidateToolsCache()
 		s.invalidateReferencesCache()
 	}()
+	emitStepEvent := func(ev runner.SetupEvent) {
+		s.setupEventLog.append(ev)
+		if ev.Type == "complete" {
+			_ = sw.EmitTerminal(ev)
+			return
+		}
+		_ = sw.Emit(ev)
+	}
 	if isSetup {
-		summary, err = runner.RunSetup(runCtx, snap.manifest, snap.bundleRoot, s.pm, func(ev runner.SetupEvent) {
-			if ev.Type == "complete" {
-				_ = sw.EmitTerminal(ev)
-				return
-			}
-			_ = sw.Emit(ev)
-		}, runOpts)
+		summary, err = runner.RunSetup(runCtx, snap.manifest, snap.bundleRoot, s.pm, emitStepEvent, runOpts)
 	} else {
-		summary, err = runner.RunUninstall(runCtx, snap.manifest, snap.bundleRoot, s.pm, func(ev runner.SetupEvent) {
-			if ev.Type == "complete" {
-				_ = sw.EmitTerminal(ev)
-				return
-			}
-			_ = sw.Emit(ev)
-		}, runOpts)
+		summary, err = runner.RunUninstall(runCtx, snap.manifest, snap.bundleRoot, s.pm, emitStepEvent, runOpts)
 	}
 
 	if err != nil {
-		_ = sw.EmitTerminal(map[string]any{
+		errEvent := map[string]any{
 			"type": "complete",
 			"result": map[string]any{
 				"status":  "failed",
 				"results": []any{},
 				"error":   err.Error(),
 			},
-		})
+		}
+		s.setupEventLog.append(errEvent)
+		_ = sw.EmitTerminal(errEvent)
 		return
 	}
 
@@ -736,6 +764,7 @@ func (s *Server) handleNextSetup(w http.ResponseWriter, r *http.Request, info re
 		})
 	}
 	state := s.readBundleState(snap.bundleRoot)
+	s.forgetStaleSetupRun(snap.manifest, snap.bundleRoot, state)
 	var lastRun any
 	if sr, ok := state["setupRun"].(map[string]any); ok && sr != nil {
 		lastRun = sr["status"]
@@ -743,7 +772,7 @@ func (s *Server) handleNextSetup(w http.ResponseWriter, r *http.Request, info re
 	resp := map[string]any{
 		"revision":        snap.setupRevision,
 		"steps":           steps,
-		"cliRuntimeReady": s.detectWorkingCLIRuntime(r.Context()).Ready,
+		"cliRuntimeReady": s.cliRuntimeReadyForManifest(r.Context(), snap.manifest, snap.bundleRoot),
 	}
 	if lastRun != nil {
 		resp["lastRun"] = lastRun

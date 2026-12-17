@@ -5,6 +5,8 @@ import type { Network } from "./api.ts";
 import { setupLabel } from "./setup-labels.ts";
 
 export const installAllowed = (network: Network | undefined) => !!network && networkAllowed(network, "external");
+export const startupSetupAllowed = (network: Network | undefined) =>
+  !!network && networkAllowed(network, "startup-setup");
 export type SetupStep = { id: string; label?: string };
 export type SetupRun = {
   revision: number;
@@ -12,6 +14,16 @@ export type SetupRun = {
   lastRun?: "ok" | "warning" | "failed";
   cliRuntimeReady?: boolean;
 };
+
+export function shouldAutoRunSetup(
+  autoRun: boolean | undefined,
+  setup: SetupRun | undefined,
+  network: Network | undefined
+) {
+  return Boolean(
+    autoRun && setup?.steps.length && !setup.lastRun && !setup.cliRuntimeReady && startupSetupAllowed(network)
+  );
+}
 export type SetupEvent =
   | { type: "output"; text: string }
   | { type: "step-start"; step: SetupStep }

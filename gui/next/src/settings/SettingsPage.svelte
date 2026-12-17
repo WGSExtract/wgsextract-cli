@@ -26,6 +26,8 @@
     update,
     checkUpdate,
     recovered,
+    autoRunSetup = false,
+    consumeAutoRunSetup,
     canAdd = false,
     remoteSignOut,
   }: {
@@ -42,6 +44,8 @@
     update?: UpdateResult;
     checkUpdate?: () => void;
     recovered: (core: boolean) => void;
+    autoRunSetup?: boolean;
+    consumeAutoRunSetup?: () => void;
     canAdd?: boolean;
     remoteSignOut?: RemoteSignOutControl;
   } = $props();
@@ -95,7 +99,7 @@
   </FailureNotice>
 {:else if state}
   {#if route === "setup"}
-    <Setup settings={state} changed={patch} {canAdd} {recovered} />
+    <Setup settings={state} changed={patch} {canAdd} {recovered} {autoRunSetup} {consumeAutoRunSetup} />
   {:else}
     {#key JSON.stringify([state.path, state.target])}
       <Desktop

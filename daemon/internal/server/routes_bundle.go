@@ -295,7 +295,8 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request, info req
 		writeHTTPError(w, stateErr, false)
 		return
 	}
-	cliRuntimeReady := s.cliRuntimeReadyForManifest(r.Context(), snap.manifest)
+	s.forgetStaleSetupRun(snap.manifest, snap.bundleRoot, bundleState)
+	cliRuntimeReady := s.cliRuntimeReadyForManifest(r.Context(), snap.manifest, snap.bundleRoot)
 	stateWarning := s.takeBundleStateWarning(snap.bundleRoot)
 
 	defaultCode, rawOptions := s.collectLocaleOptions(r.Context(), snap.manifest, snap.bundleRoot)
@@ -422,6 +423,9 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request, info req
 	}
 	if s.cfg.AppVersion != "" {
 		payload["appVersion"] = s.cfg.AppVersion
+	}
+	if autoRunSetupEnabled() {
+		payload["autoRunSetup"] = true
 	}
 	if s.nextRoot != nil {
 		appSettings := s.readAppSettingsMap()
