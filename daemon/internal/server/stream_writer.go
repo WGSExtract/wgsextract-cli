@@ -195,14 +195,12 @@ func (sw *eventStreamWriter) Close() {
 	if sw == nil {
 		return
 	}
-	interruptedByClose := false
 	if !sw.mu.TryLock() {
-		interruptedByClose = true
 		sw.Interrupt()
 		sw.mu.Lock()
 	}
 	sw.closed = true
-	broken := interruptedByClose || sw.broken.Load()
+	broken := sw.broken.Load()
 	rc := sw.rc
 	sw.mu.Unlock()
 	if !broken && rc != nil {
