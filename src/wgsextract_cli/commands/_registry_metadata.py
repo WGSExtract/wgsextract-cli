@@ -29,7 +29,7 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
     CommandTier(
         "inspect",
         CORE,
-        "Inspect a BAM/CRAM, FASTQ, VCF/BCF or dFASTA (.dfna) file.",
+        "Inspect BAM/CRAM, FASTQ, VCF/BCF, dFASTA or hFASTA files.",
     ),
     CommandTier(
         "info",
@@ -139,6 +139,7 @@ ADVANCED_SUBCOMMANDS = frozenset(
         "vcf trio",
         "consensus apply",
         "consensus dfasta",
+        "consensus hfasta",
         "consensus to-gvcf",
         "consensus compare",
         "consensus phase",

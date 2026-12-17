@@ -20,6 +20,9 @@ def index_access_problem(path: Path, kind: str, guard: PathGuard) -> str | None:
         "dfasta": (".fai", ".gzi")
         if path.name.lower().endswith((".gz", ".bgz"))
         else (".fai",),
+        "hfasta": (".fai", ".gzi")
+        if path.name.lower().endswith((".gz", ".bgz"))
+        else (".fai",),
     }
     if not guard.allows_adjacent_index_write(path):
         return "The file's folder isn't allowed for writes by this app."
@@ -29,7 +32,7 @@ def index_access_problem(path: Path, kind: str, guard: PathGuard) -> str | None:
     for suffix in suffixes[kind]:
         sidecars = (
             (Path(f"{path}{suffix}"),)
-            if kind == "dfasta"
+            if kind in ("dfasta", "hfasta")
             else (Path(f"{path}{suffix}"), path.with_suffix(suffix))
         )
         for sidecar in sidecars:
@@ -51,7 +54,7 @@ def index_access_problem(path: Path, kind: str, guard: PathGuard) -> str | None:
     try:
         if kind in {"bam", "cram"}:
             retired_alignment_indexes(path)
-        elif kind == "dfasta":
+        elif kind in ("dfasta", "hfasta"):
             return None
         elif any(
             (short := path.with_suffix(extension)).is_file()

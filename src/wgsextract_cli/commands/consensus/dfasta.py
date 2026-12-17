@@ -75,6 +75,9 @@ def _strip_raw_suffixes(path: str | Path) -> str:
         ".dfna.gz",
         ".dfna.bgz",
         ".dfna",
+        ".hfna.gz",
+        ".hfna.bgz",
+        ".hfna",
     ):
         if name.lower().endswith(ext):
             return name[: -len(ext)]

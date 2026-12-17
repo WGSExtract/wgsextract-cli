@@ -45,6 +45,7 @@ from .diploid_codes import (
 )
 
 DFASTA_SUFFIXES: tuple[str, ...] = (".dfna", ".dfna.gz", ".dfna.bgz")
+HFASTA_SUFFIXES: tuple[str, ...] = (".hfna", ".hfna.gz", ".hfna.bgz")
 _GZI_READ_CHUNK = 65_536
 _HEADER_LOOKBACK = 4096
 _DEFAULT_MERGE_GAP = 65_536
@@ -56,11 +57,34 @@ def is_dfasta_path(path: str | Path) -> bool:
     return str(path).lower().endswith(DFASTA_SUFFIXES)
 
 
+def is_hfasta_path(path: str | Path) -> bool:
+    """Whether ``path`` carries a haploid consensus FASTA suffix."""
+    return str(path).lower().endswith(HFASTA_SUFFIXES)
+
+
+def is_consensus_fasta_path(path: str | Path) -> bool:
+    """Whether ``path`` carries a ``.dfna`` or ``.hfna`` consensus FASTA suffix."""
+    return is_dfasta_path(path) or is_hfasta_path(path)
+
+
+def is_hfasta_header(header: FastaHeader | str | None) -> bool:
+    """Whether a parsed header (or raw ``>`` line) declares the ``.hfna`` format."""
+    if header is None:
+        return False
+    parsed = parse_fasta_header(header) if isinstance(header, str) else header
+    fmt = parsed.modifiers.get("format", "")
+    if fmt.startswith("wgse-haploid-fasta/"):
+        return True
+    return parsed.modifiers.get("assembly_type", "").lower() == "haploid"
+
+
 def is_dfasta_header(header: FastaHeader | str | None) -> bool:
     """Whether a parsed header (or raw ``>`` line) declares the ``.dfna`` format."""
     if header is None:
         return False
     parsed = parse_fasta_header(header) if isinstance(header, str) else header
+    if is_hfasta_header(parsed):
+        return False
     fmt = parsed.modifiers.get("format", "")
     if fmt.startswith("wgse-diploid-fasta/"):
         return True
@@ -71,10 +95,24 @@ def is_dfasta_file(path: str | Path) -> bool:
     """Recognize a ``.dfna`` file by suffix or first-line diploid header tags."""
     if is_dfasta_path(path):
         return True
+    if is_hfasta_path(path):
+        return False
     target = Path(path)
     if not target.is_file():
         return False
     return is_dfasta_header(peek_dfna_header(target))
+
+
+def is_hfasta_file(path: str | Path) -> bool:
+    """Recognize a ``.hfna`` file by suffix or first-line haploid header tags."""
+    if is_hfasta_path(path):
+        return True
+    if is_dfasta_path(path):
+        return False
+    target = Path(path)
+    if not target.is_file():
+        return False
+    return is_hfasta_header(peek_dfna_header(target))
 
 
 def infer_dfasta_build(

@@ -804,3 +804,80 @@ func TestHG18Build36HeaderAndPathDetection(t *testing.T) {
 		t.Fatalf("Build 36 VCF build = %q, want hg18", vcf.Build)
 	}
 }
+
+func TestScanHFASTARecognitionAndReadiness(t *testing.T) {
+	root := t.TempDir()
+	personDir := filepath.Join(root, "ada")
+	writeFile(t, filepath.Join(personDir, GenomeConfigFileName), []byte("[entry]\nname = \"Ada Lovelace\"\n"))
+
+	now := time.Now().Truncate(time.Second)
+	past := now.Add(-2 * time.Hour)
+	future := now.Add(2 * time.Second)
+
+	// 1. BGZF chrM .hfna.gz inside WGSEv6/ with up-to-date .fai and .gzi -> present, OriginGenerated.
+	genDir := filepath.Join(personDir, "WGSEv6")
+	mtPath := filepath.Join(genDir, "ada_chrM.hfna.gz")
+	mtHeader := ">chrM [LN=16569] [format=wgse-haploid-fasta/1] [assembly_type=haploid] [target=chrM] [reference=hs38] [caller=bcftools]\nGATCACAG\n"
+	writeFile(t, mtPath, buildTestBGZF(t, []byte(mtHeader)))
+	mtFai := mtPath + ".fai"
+	mtGzi := mtPath + ".gzi"
+	writeFile(t, mtFai, []byte("chrM\t16569\t120\t80\t81\n"))
+	writeFile(t, mtGzi, []byte{0, 0, 0, 0, 0, 0, 0, 0})
+	_ = os.Chtimes(mtFai, future, future)
+	_ = os.Chtimes(mtGzi, future, future)
+
+	// 2. BGZF chrY .hfna.bgz with hg38 chrY LN (no [reference=...]) and missing .gzi -> missing index, build inferred from LN.
+	yPath := filepath.Join(personDir, "ada_chrY.hfna.bgz")
+	yHeader := ">chrY [LN=57227415] [format=wgse-haploid-fasta/1] [assembly_type=haploid] [target=chrY]\nACGTACGT\n"
+	writeFile(t, yPath, buildTestBGZF(t, []byte(yHeader)))
+	writeFile(t, yPath+".fai", []byte("chrY\t57227415\t95\t80\t81\n"))
+
+	// 3. Plain .hfna with stale .fai -> stale index, T2T build from chrY LN.
+	plainPath := filepath.Join(personDir, "maternal.hfna")
+	writeFile(t, plainPath, []byte(">chrY [LN=62460029] [assembly_type=haploid] [haplotype=paternal]\nACGT\n"))
+	plainFai := plainPath + ".fai"
+	writeFile(t, plainFai, []byte("chrY\t62460029\t70\t80\t81\n"))
+	_ = os.Chtimes(plainFai, past, past)
+
+	svc := NewService(Options{AllowedRoots: []string{root}})
+	lib, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	ada := findPersonByName(t, lib, "Ada Lovelace")
+
+	mtFile := findFileByName(t, ada.Files, "ada_chrM.hfna.gz")
+	if mtFile.Kind != KindHFASTA || mtFile.Build != "hg38" || mtFile.Ref != "hs38" || mtFile.Caller != "bcftools" {
+		t.Fatalf("unexpected chrM hFASTA: %+v", mtFile)
+	}
+	if mtFile.Origin != OriginGenerated {
+		t.Fatalf("expected OriginGenerated for WGSEv6/ada_chrM.hfna.gz, got %q", mtFile.Origin)
+	}
+	if mtFile.Readiness == nil || mtFile.Readiness.Index != "present" {
+		t.Fatalf("expected present index on ada_chrM.hfna.gz, got %+v", mtFile.Readiness)
+	}
+
+	yFile := findFileByName(t, ada.Files, "ada_chrY.hfna.bgz")
+	if yFile.Kind != KindHFASTA || yFile.Build != "hg38" {
+		t.Fatalf("unexpected chrY .hfna.bgz: %+v", yFile)
+	}
+	if yFile.Readiness == nil || yFile.Readiness.Index != "missing" {
+		t.Fatalf("expected missing index when .gzi is absent, got %+v", yFile.Readiness)
+	}
+
+	plainFile := findFileByName(t, ada.Files, "maternal.hfna")
+	if plainFile.Kind != KindHFASTA || plainFile.Build != "t2t" {
+		t.Fatalf("unexpected plain .hfna: %+v", plainFile)
+	}
+	if plainFile.Readiness == nil || plainFile.Readiness.Index != "stale" {
+		t.Fatalf("expected stale index on maternal.hfna, got %+v", plainFile.Readiness)
+	}
+
+	// Verify companion index helpers recognize .hfna sidecars.
+	if got := companionIndexNamesForFile("ada_chrM.hfna.gz", KindHFASTA); len(got) != 2 || got[0] != "ada_chrM.hfna.gz.fai" || got[1] != "ada_chrM.hfna.gz.gzi" {
+		t.Fatalf("unexpected companion indexes for .hfna.gz: %v", got)
+	}
+	if got := kindToCatalogRole(KindHFASTA); got != "fasta" {
+		t.Fatalf("kindToCatalogRole(KindHFASTA) = %q, want fasta", got)
+	}
+}

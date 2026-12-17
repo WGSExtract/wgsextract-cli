@@ -16,7 +16,12 @@ from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.folder_scope import FolderScope, is_network_path
 from wgsextract_cli.core.paths import expand_path, is_cloud_offline_path
 from wgsextract_cli.core.raw._io import resolve_ref_for_dfna
-from wgsextract_cli.core.raw.reader import is_dfasta_file, is_dfasta_path
+from wgsextract_cli.core.raw.reader import (
+    is_consensus_fasta_path,
+    is_dfasta_file,
+    is_dfasta_path,
+    is_hfasta_file,
+)
 from wgsextract_cli.core.ref_library.assets import (
     DISCLOSURE_PROBE,
     ReferenceProbe,
@@ -258,7 +263,9 @@ def _has_local_dfasta_header(path: Path) -> bool:
         online_only.local_reads_only(),
         online_only.reference_read(path),
     ):
-        return is_dfasta_file(path)  # Only the bounded first-header probe.
+        return is_dfasta_file(path) or is_hfasta_file(
+            path
+        )  # Only the bounded first-header probe.
     return False
 
 
@@ -387,7 +394,7 @@ def online_only_input_entries(
         )
         # A header can identify a microarray reference dependency even when
         # there are no new online-only indexes to disclose.
-        identified = is_dfasta_path(path) or (
+        identified = is_consensus_fasta_path(path) or (
             not source_online_only
             and (
                 op_name == "microarray"
@@ -503,7 +510,7 @@ def online_only_input_entries(
                     or (op_name == "inspect" and non_dfasta_suffix)
                 )
                 dfasta = from_dfasta or (
-                    (check_dfasta or is_dfasta_path(path))
+                    (check_dfasta or is_consensus_fasta_path(path))
                     and record_dfasta_indexes(field.name, path)
                 )
                 needs_dfasta_ref = (

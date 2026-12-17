@@ -2431,6 +2431,10 @@
 "next.fileDetail.fastqQcRemotePrompt" = "Les contrôles de qualité des lectures sont uniquement disponibles sur l’ordinateur qui héberge votre bibliothèque."  # i18n-source-hash:f859241d
 "next.fileDetail.fastqQcSection" = "Qualité des lectures (FastQC)"  # i18n-source-hash:32da1be0
 "next.fileDetail.folder" = "Dossier"  # i18n-source-hash:30baa249
+"next.fileDetail.hfastaPrompt" = "Inspectez ce fichier FASTA haploïde pour vérifier sa version de référence, ses contigs, le nombre de N, son index et son intégrité."  # i18n-source-hash:876b55c0
+"next.fileDetail.hfastaRemotePrompt" = "L’inspection des fichiers FASTA haploïdes est uniquement disponible sur l’ordinateur qui héberge votre bibliothèque."  # i18n-source-hash:9b1890f2
+"next.fileDetail.hfastaSection" = "Détails du FASTA haploïde"  # i18n-source-hash:5cd7b2c1
+"next.fileDetail.hfastaUnreadBases" = "Bases non lues (N)"  # i18n-source-hash:a1a66d11
 "next.fileDetail.jobsHeading" = "Tâches actives et récentes"  # i18n-source-hash:77e78909
 "next.fileDetail.noResults" = "Aucun résultat enregistré ni tâche récente pour ce fichier pour le moment."  # i18n-source-hash:c6642443
 "next.fileDetail.openFile" = "Détails du fichier"  # i18n-source-hash:79ef39fd
@@ -3890,6 +3894,7 @@
 "next.library.storage.alignment" = "CRAM / BAM"  # i18n-ignore
 "next.library.storage.dfasta" = "dFASTA"  # i18n-ignore
 "next.library.storage.fastq" = "FASTQ"  # i18n-ignore
+"next.library.storage.hfasta" = "hFASTA"  # i18n-ignore
 "next.library.storage.label" = "Stockage par type de fichier"  # i18n-source-hash:03739874
 "next.library.storage.microarray" = "Puce ADN"  # i18n-source-hash:460d4369
 "next.library.storage.onlineOnly.one" = "%{count} en ligne uniquement"  # i18n-source-hash:e86f5ce8

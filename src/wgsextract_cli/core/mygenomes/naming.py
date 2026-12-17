@@ -21,7 +21,7 @@ _NOT_ID = re.compile(
 )
 _TOKEN_SPLIT = re.compile(r"[._\s]+")
 _EXTENSIONS = frozenset(
-    """gz bgz bz2 zip ora zst bam cram sam fastq fq vcf gvcf bcf fa fasta fna dfna
+    """gz bgz bz2 zip ora zst bam cram sam fastq fq vcf gvcf bcf fa fasta fna dfna hfna
     txt csv tsv json html pdf xls xlsx jpg jpeg png""".split()
 )
 # Words in microarray file names that are not part of a tester's name.

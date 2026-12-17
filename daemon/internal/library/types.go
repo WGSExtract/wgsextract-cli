@@ -39,6 +39,7 @@ const (
 	KindFASTQ   FileKind = "FASTQ"
 	KindRAW     FileKind = "RAW"
 	KindDFASTA  FileKind = "dFASTA"
+	KindHFASTA  FileKind = "hFASTA"
 	KindUnknown FileKind = "unknown"
 )
 
@@ -788,6 +789,7 @@ var kindOrder = map[FileKind]int{
 	KindGVCF:    2,
 	KindVCF:     2,
 	KindDFASTA:  3,
+	KindHFASTA:  3,
 	KindRAW:     3,
 	KindUnknown: 4,
 }

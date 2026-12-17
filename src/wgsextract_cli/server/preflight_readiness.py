@@ -34,7 +34,7 @@ from wgsextract_cli.core.paths import (
     online_only_message,
 )
 from wgsextract_cli.core.raw._io import peek_dfna_header
-from wgsextract_cli.core.raw.reader import is_dfasta_path
+from wgsextract_cli.core.raw.reader import is_dfasta_path, is_hfasta_path
 from wgsextract_cli.core.readiness.data import SUBSET_REFERENCE_COMMANDS
 from wgsextract_cli.core.ref_library.assets import (
     ReferenceProbe,
@@ -267,6 +267,8 @@ def _dfasta_combined_kit(params: MicroarrayParams, path: Path) -> bool | None:
 def _kind(path: Path) -> str | None:
     if is_dfasta_path(path):
         return "dfasta"
+    if is_hfasta_path(path):
+        return "hfasta"
     suffix = path.suffix.casefold()
     if suffix in {".bam", ".cram", ".bcf"}:
         return suffix[1:]
@@ -325,7 +327,7 @@ def _check_one(
     variant_verdicts: VariantVerdicts | None,
     readiness: InputReadiness,
 ) -> tuple[list[Diagnostic], str | None, dict[str, int]]:
-    if kind == "dfasta":
+    if kind in ("dfasta", "hfasta"):
         return check_dfasta(
             name,
             field,
@@ -865,7 +867,7 @@ def _reference_diagnostics(
             guard,
             operation=name,
             alignment=alignment,
-            dfasta=kind == "dfasta",
+            dfasta=kind in ("dfasta", "hfasta"),
             search_beside_input=(
                 True if (name == "reads/convert" and convert_to == "ubam") else None
             ),

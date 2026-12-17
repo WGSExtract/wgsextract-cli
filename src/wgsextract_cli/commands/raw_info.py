@@ -37,10 +37,9 @@ def run_raw_info(params: InspectParams) -> None:
         folder = params.detailed_html_folder()
         folder.mkdir(parents=True, exist_ok=True)
         stem = _strip_raw_suffixes(input_path)
-        html_path = folder / f"{stem}_dfasta_info.html"
-        with tempfile.TemporaryDirectory(
-            dir=folder, prefix=".wgse_dfasta_info_"
-        ) as work:
+        tag = "hfasta_info" if summary.is_haploid else "dfasta_info"
+        html_path = folder / f"{stem}_{tag}.html"
+        with tempfile.TemporaryDirectory(dir=folder, prefix=f".wgse_{tag}_") as work:
             staged_html = Path(work, html_path.name)
             staged_html.write_text(
                 render_dfasta_info_html(summary, version=__version__),
@@ -48,11 +47,14 @@ def run_raw_info(params: InspectParams) -> None:
                 newline="\n",
             )
             publish_output_set({staged_html: html_path})
-        result.set_manifest_stem(folder / f"{stem}_dfasta_info")
-        result.add_output(html_path, "dfasta_info_html", kind="html")
+        result.set_manifest_stem(folder / f"{stem}_{tag}")
+        result.add_output(html_path, f"{tag}_html", kind="html")
 
+    warn_code = (
+        "hfasta_integrity_issue" if summary.is_haploid else "dfasta_integrity_issue"
+    )
     for issue in summary.integrity_issues:
-        result.warn("dfasta_integrity_issue", issue)
+        result.warn(warn_code, issue)
 
     result.set_details(summary.to_dict())
     metrics: dict[str, str | int | float | bool | None] = {
@@ -62,9 +64,15 @@ def run_raw_info(params: InspectParams) -> None:
         "index_state": summary.index_state,
         "detailed": summary.detailed,
         "build": summary.build,
+        "assembly_type": summary.assembly_type,
+        "haploid": summary.is_haploid,
         "inferred_sex": summary.inferred_sex,
         "integrity_issues": len(summary.integrity_issues),
     }
+    if summary.target:
+        metrics["target"] = summary.target
+    if summary.haplotype:
+        metrics["haplotype"] = summary.haplotype
     if summary.totals is not None:
         metrics.update(
             called_bases=summary.totals.called,

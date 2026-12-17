@@ -17,6 +17,9 @@ _COMPOUND_SUFFIXES = (
     ".dfna.gz",
     ".dfna.bgz",
     ".dfna",
+    ".hfna.gz",
+    ".hfna.bgz",
+    ".hfna",
 )
 
 
