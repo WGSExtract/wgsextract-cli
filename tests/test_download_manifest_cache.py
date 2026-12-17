@@ -242,10 +242,20 @@ def test_file_digest_and_verify_detect_file_replacement_mid_hash(
     real_stream_digest = download_manifest.stream_digest
     read_attempts = 0
 
-    # 1. Transient replacement mid-hash: first read sees old handle's valid bytes
-    #    while the path is atomically replaced with corrupted bytes. Hashing
-    #    must detect the unstable read, retry, and report the mismatch rather
-    #    than returning the stale digest of the replaced handle.
+    def _mutate_mid_hash(payload: bytes, suffix: str) -> None:
+        if os.name == "nt":
+            # Windows refuses os.replace over an open handle; mutate in place with
+            # a distinct length so st_size changes reliably during hashing.
+            fasta.write_bytes(payload)
+        else:
+            staged = fasta.with_name(f"hg38.fa.{suffix}")
+            staged.write_bytes(payload)
+            os.replace(staged, fasta)
+
+    # 1. Transient replacement/mutation mid-hash: first read sees old handle's
+    #    valid bytes while the path changes to corrupted bytes. Hashing must
+    #    detect the unstable read, retry, and report the mismatch rather than
+    #    returning the stale digest of the replaced handle.
     def replace_once_mid_hash(
         stream: Any, cancel: Any = None, *, name: str
     ) -> tuple[str, int]:
@@ -253,9 +263,7 @@ def test_file_digest_and_verify_detect_file_replacement_mid_hash(
         read_attempts += 1
         result = real_stream_digest(stream, cancel, name=name)
         if read_attempts == 1:
-            staged = fasta.with_name("hg38.fa.corrupt")
-            staged.write_bytes(b">chr1\nGGGGGGGG\n")
-            os.replace(staged, fasta)
+            _mutate_mid_hash(b">chr1\nGGGGGGGGGG\n", "corrupt")
         return result
 
     with monkeypatch.context() as patch:
@@ -264,7 +272,7 @@ def test_file_digest_and_verify_detect_file_replacement_mid_hash(
             download_manifest.verify_if_recorded(fasta)
     assert read_attempts >= 2
 
-    # 2. Persistent replacement on every attempt fails closed with OSError after
+    # 2. Persistent mutation on every attempt fails closed with OSError after
     #    bounded retries instead of returning a stale digest.
     download_manifest.clear_digest_cache()
     fasta.write_bytes(b">chr1\nACGTACGT\n")
@@ -276,9 +284,10 @@ def test_file_digest_and_verify_detect_file_replacement_mid_hash(
         nonlocal always_attempts
         always_attempts += 1
         result = real_stream_digest(stream, cancel, name=name)
-        staged = fasta.with_name(f"hg38.fa.race.{always_attempts}")
-        staged.write_bytes(f">chr1\nACGT{always_attempts:04d}\n".encode())
-        os.replace(staged, fasta)
+        _mutate_mid_hash(
+            f">chr1\nACGT{'A' * always_attempts}{always_attempts:04d}\n".encode(),
+            f"race.{always_attempts}",
+        )
         return result
 
     with monkeypatch.context() as patch:

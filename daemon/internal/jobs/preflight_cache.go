@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sync"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
@@ -161,7 +162,7 @@ func (e *PythonPreflightEvaluator) resolvePreflightRuntime(extraArgs []string) (
 		}
 	}
 	if effectiveEnv != nil {
-		effectiveEnv = append([]string(nil), effectiveEnv...)
+		effectiveEnv = slices.Clone(effectiveEnv)
 	}
 	args := append([]string(nil), e.Args...)
 	if executable == "" {

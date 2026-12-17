@@ -546,3 +546,21 @@ print(json.dumps({"ok": True, "data": data}))
 		t.Fatalf("expected exactly 2 coalesced Python calls (1 list_ops + 1 capabilities), got %d", got)
 	}
 }
+
+func TestResolvePreflightRuntimePreservesNonNilEmptyEnv(t *testing.T) {
+	t.Parallel()
+	eval := &PythonPreflightEvaluator{
+		Executable: "python3",
+		Env:        []string{},
+	}
+	rt, err := eval.resolvePreflightRuntime(nil)
+	if err != nil {
+		t.Fatalf("resolvePreflightRuntime: %v", err)
+	}
+	if rt.effectiveEnv == nil {
+		t.Fatal("expected non-nil empty env slice to be preserved (not converted to nil)")
+	}
+	if len(rt.effectiveEnv) != 0 {
+		t.Fatalf("expected empty env slice, got %v", rt.effectiveEnv)
+	}
+}
