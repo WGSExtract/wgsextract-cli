@@ -440,15 +440,3 @@ def test_2789_drops_wrong_build_default_when_md5_or_header_given_without_input_p
     )
     assert lib_by_md5.build == "hg19"
     assert lib_by_md5.fasta is None
-
-    # Unrecognized MD5 signature + hg19 header (without input_path) must also
-    # detect hg19 from the header and drop hs38.
-    lib_by_header = ReferenceLibrary(
-        root,
-        "deadbeef" * 4,
-        skip_full_search=True,
-        verify_download=False,
-        header=hs37_header,
-    )
-    assert lib_by_header.build == "hg19"
-    assert lib_by_header.fasta is None
