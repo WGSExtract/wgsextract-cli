@@ -534,6 +534,207 @@ def test_cli6_identity_change_between_verification_and_processing_redownloads(
     assert installed.read_bytes() == good
 
 
+@needs_htslib
+def test_cli6_plain_fasta_swapped_for_bgzf_before_ensure_bgzf_fails_closed(
+    tmp_path, monkeypatch
+):
+    """Swapping a verified plain FASTA for a different BGZF immediately before
+    ensure_bgzf() must fail closed instead of adopting the replacement BGZF."""
+    swapped_bgzf = _bgzip(b">swapped\nTTTTAAAA\n")
+    genome = _genome()
+    genome["sha256"] = hashlib.sha256(FASTA).hexdigest()
+    genomes_dir = tmp_path / "genomes"
+    genomes_dir.mkdir()
+    fasta = genomes_dir / genome["final"]
+    fasta.write_bytes(FASTA)
+
+    real_ensure_bgzf = rp.ensure_bgzf
+    swapped_once = False
+
+    def swap_before_ensure_bgzf(path: str, *args: Any, **kwargs: Any) -> str | None:
+        nonlocal swapped_once
+        if not swapped_once and Path(path) == fasta:
+            swapped_once = True
+            replacement = genomes_dir / "replacement.fa.gz"
+            replacement.write_bytes(swapped_bgzf)
+            replacement.replace(fasta)
+        return real_ensure_bgzf(path, *args, **kwargs)
+
+    monkeypatch.setattr(rp, "ensure_bgzf", swap_before_ensure_bgzf)
+
+    calls: list[tuple[str, bool]] = []
+    _fake_download(monkeypatch, {genome["url"]: FASTA}, calls)
+
+    assert rp.download_and_process_genome(genome, str(tmp_path))
+    assert swapped_once
+    assert len(calls) == 1
+    _assert_installed(tmp_path, genome["final"])
+
+
+@needs_htslib
+def test_cli6_ensure_bgzf_and_process_require_actual_recompression_for_plain_input(
+    tmp_path, monkeypatch
+):
+    """Both ensure_bgzf(require_recompress=True) and process_reference_file must
+    fail closed when an expected non-BGZF input is already BGZF or before_replace
+    never runs."""
+    from wgsextract_cli.core.bgzf import (
+        VerifiedInputChangedError,
+        regular_file_identity,
+    )
+
+    bgzf_file = tmp_path / "already.fa.gz"
+    bgzf_file.write_bytes(_bgzip(FASTA))
+    bgzf_ident = regular_file_identity(bgzf_file)
+    assert bgzf_ident is not None
+    with pytest.raises(VerifiedInputChangedError):
+        ensure_bgzf(
+            str(bgzf_file),
+            expected_identity=bgzf_ident,
+            require_recompress=True,
+        )
+
+    plain = tmp_path / "plain.fa.gz"
+    plain.write_bytes(FASTA)
+    plain_ident = regular_file_identity(plain)
+    assert plain_ident is not None
+    # Simulate an early return from ensure_bgzf that skipped before_replace.
+    monkeypatch.setattr(rp, "ensure_bgzf", lambda path, *args, **kwargs: path)
+    with pytest.raises(VerifiedInputChangedError):
+        rp.process_reference_file(str(plain), expected_identity=plain_ident)
+
+
+@pytest.mark.parametrize("mode", ["pinned", "recorded_manifest", "unpinned_bgzf"])
+def test_cli6_reuse_validation_refuses_online_only_fasta_without_reading(
+    tmp_path, monkeypatch, mode
+):
+    """Reuse validation must guard the FASTA with reference_read(path) so an
+    unapproved online-only cloud placeholder raises OnlineOnlyError without
+    opening or reading the file."""
+    import json
+
+    from tests.online_only_helpers import (
+        _CLOUD_REPARSE_TAG,
+        _cloud_stat_key,
+        _forbid_reads,
+        _patch_cloud_stats,
+    )
+    from wgsextract_cli.core import execution_context
+    from wgsextract_cli.core.dataless_io import OnlineOnlyError
+    from wgsextract_cli.core.paths import FILE_ATTRIBUTE_OFFLINE
+    from wgsextract_cli.core.ref_library.download_manifest import (
+        genome_source_manifest_key,
+        manifest_path,
+    )
+
+    payload = b">chrA\nACGTACGT\n"
+    genome = _genome()
+    genomes_dir = tmp_path / "genomes"
+    genomes_dir.mkdir()
+    fasta = genomes_dir / genome["final"]
+    fasta.write_bytes(payload)
+
+    if mode == "pinned":
+        genome["sha256"] = hashlib.sha256(payload).hexdigest()
+    elif mode == "recorded_manifest":
+        manifest_key = genome_source_manifest_key(
+            tmp_path, genome["final"], genome["url"]
+        )
+        receipt = manifest_path(manifest_key)
+        receipt.parent.mkdir(parents=True, exist_ok=True)
+        receipt.write_text(
+            json.dumps(
+                {
+                    "verification": "trust-on-first-use",
+                    "url_sha256": hashlib.sha256(genome["url"].encode()).hexdigest(),
+                    "sha256": hashlib.sha256(payload).hexdigest(),
+                    "size": len(payload),
+                    "etag": None,
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    calls: list[tuple[str, bool]] = []
+    _fake_download(monkeypatch, {genome["url"]: payload}, calls)
+
+    with monkeypatch.context() as scoped:
+        _patch_cloud_stats(
+            scoped,
+            {
+                _cloud_stat_key(fasta.stat()): (
+                    FILE_ATTRIBUTE_OFFLINE,
+                    _CLOUD_REPARSE_TAG,
+                )
+            },
+        )
+        attempts = _forbid_reads(scoped, {fasta})
+
+        with execution_context.bound(cli_run=True):
+            with pytest.raises(OnlineOnlyError, match="--allow-online-only PATH"):
+                rp.download_and_process_genome(genome, str(tmp_path))
+        with execution_context.bound(server_job=True):
+            with pytest.raises(
+                OnlineOnlyError, match="Make .* available on this device"
+            ):
+                rp.download_and_process_genome(genome, str(tmp_path))
+
+    assert attempts == []
+    assert calls == []
+
+
+def test_cli6_reuse_validation_propagates_darwin_dataless_refusal(
+    tmp_path, monkeypatch
+):
+    """Darwin EDEADLK dataless read refusals during open or stream digest must
+    propagate as OnlineOnlyError rather than being swallowed by except OSError."""
+    import os
+    from types import SimpleNamespace
+
+    from wgsextract_cli.core import execution_context
+    from wgsextract_cli.core import paths as core_paths
+    from wgsextract_cli.core.dataless_io import OnlineOnlyError
+    from wgsextract_cli.core.ref_library import download_sha256
+
+    payload = b">chrA\nACGTACGT\n"
+    genome = _genome()
+    genome["sha256"] = hashlib.sha256(payload).hexdigest()
+    genomes_dir = tmp_path / "genomes"
+    genomes_dir.mkdir()
+    fasta = genomes_dir / genome["final"]
+    fasta.write_bytes(payload)
+
+    monkeypatch.setattr(core_paths, "sys", SimpleNamespace(platform="darwin"))
+
+    # 1. Refusal during os.open inside open_regular_nofollow.
+    real_os_open = os.open
+
+    def refuse_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        if Path(path) == fasta:
+            raise OSError(errno.EDEADLK, "Resource deadlock avoided", str(path))
+        return real_os_open(path, flags, *args, **kwargs)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(os, "open", refuse_open)
+        with execution_context.bound(cli_run=True):
+            with pytest.raises(OnlineOnlyError, match="--allow-online-only PATH"):
+                rp._can_reuse_unindexed_fasta(
+                    str(fasta), genome["sha256"], None, genome["url"], None
+                )
+
+    # 2. Refusal during stream_digest inside verify_sha256(..., opened=stream).
+    def refuse_digest(*args: Any, **kwargs: Any) -> tuple[str, int]:
+        raise OSError(errno.EDEADLK, "Resource deadlock avoided", str(fasta))
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(download_sha256, "stream_digest", refuse_digest)
+        with execution_context.bound(cli_run=True):
+            with pytest.raises(OnlineOnlyError, match="--allow-online-only PATH"):
+                rp._can_reuse_unindexed_fasta(
+                    str(fasta), genome["sha256"], None, genome["url"], None
+                )
+
+
 # --- is_bgzf ------------------------------------------------------------------
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import logging
 import os
@@ -20,9 +21,12 @@ if TYPE_CHECKING:
 from wgsextract_cli.core._bgzf_magic import _GZIP_MAGIC
 from wgsextract_cli.core._bgzf_magic import is_bgzf_stream as is_bgzf_stream
 from wgsextract_cli.core.conversion_evidence import fd_change_time
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.download_progress import CancelEvent
 from wgsextract_cli.core.execution_context import context_thread
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.paths import (
+    dataless_read_refused,
     is_reparse_link,
     same_stat_file,
     stat_identity_time_ns,
@@ -31,6 +35,11 @@ from wgsextract_cli.core.resource_policy import configured_compression_threads
 from wgsextract_cli.core.utils import WGSExtractError, popen, wait_with_cancel
 
 RegularFileIdentity = tuple[int, int, int, int, int, int | None]
+
+
+class VerifiedInputChangedError(Exception):
+    """Raised when a verified input file changes identity before or during BGZF processing."""
+
 
 _BGZF_EOF_MARKER = bytes.fromhex(
     "1f8b08040000000000ff0600424302001b0003000000000000000000"
@@ -85,7 +94,9 @@ def open_regular_nofollow(
     """Open a regular non-symlink file and capture its stable identity."""
     try:
         lstat_info = os.lstat(path)
-    except OSError:
+    except OSError as error:
+        if dataless_read_refused(error):
+            raise
         return None
     if (
         is_reparse_link(lstat_info)
@@ -101,7 +112,9 @@ def open_regular_nofollow(
     )
     try:
         fd = os.open(path, flags)
-    except OSError:
+    except OSError as error:
+        if dataless_read_refused(error):
+            raise
         return None
     try:
         opened_info = os.fstat(fd)
@@ -115,8 +128,10 @@ def open_regular_nofollow(
             os.close(fd)
             return None
         stream = os.fdopen(fd, "rb")
-    except OSError:
+    except OSError as error:
         os.close(fd)
+        if dataless_read_refused(error):
+            raise
         return None
     return stream, ident
 
@@ -153,7 +168,9 @@ def _check_bgzf_stream_intact(
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-    except (OSError, WGSExtractError):
+    except (OSError, WGSExtractError) as error:
+        if dataless_read_refused(error):
+            raise
         return False
     return wait_with_cancel(proc, cancel_event)
 
@@ -167,16 +184,18 @@ def is_intact_bgzf(
     """Whether ``path`` is a complete, uncorrupted regular BGZF file with an EOF block."""
     if opened is not None:
         return _check_bgzf_stream_intact(opened, cancel_event)
-    result = open_regular_nofollow(Path(path))
-    if result is None:
-        return False
-    stream, ident = result
-    with stream:
-        if not _check_bgzf_stream_intact(stream, cancel_event):
+    file_path = Path(path)
+    with reference_read(file_path):
+        result = open_regular_nofollow(file_path)
+        if result is None:
             return False
-        if fd_regular_file_identity(stream.fileno()) != ident:
-            return False
-    return regular_file_identity(Path(path)) == ident
+        stream, ident = result
+        with stream:
+            if not _check_bgzf_stream_intact(stream, cancel_event):
+                return False
+            if fd_regular_file_identity(stream.fileno()) != ident:
+                return False
+        return regular_file_identity(file_path) == ident
 
 
 class _GzipMembers(io.RawIOBase):
@@ -185,9 +204,14 @@ class _GzipMembers(io.RawIOBase):
     RAZF appends its block index after the gzip data, where gzip.open fails.
     """
 
-    def __init__(self, path: str) -> None:
+    def __init__(self, path: str, *, opened: BinaryIO | None = None) -> None:
         self._path = path
-        self._file = open(path, "rb")
+        self._owns_file = opened is None
+        if opened is None:
+            self._file: BinaryIO = open(path, "rb")
+        else:
+            opened.seek(0)
+            self._file = opened
         self._inflater = zlib.decompressobj(zlib.MAX_WBITS | 16)
         self._pending = b""
         self._done = False
@@ -224,16 +248,22 @@ class _GzipMembers(io.RawIOBase):
         return self._inflater.decompress(chunk)
 
     def close(self) -> None:
-        self._file.close()
+        if self._owns_file:
+            self._file.close()
         super().close()
 
 
-def open_decompressed(path: str) -> IO[bytes]:
+def open_decompressed(path: str, *, opened: BinaryIO | None = None) -> IO[bytes]:
     """A gzip file's content (every member), or a single-file zip's."""
-    with open(path, "rb") as f:
-        magic = f.read(2)
+    if opened is None:
+        with open(path, "rb") as f:
+            magic = f.read(2)
+    else:
+        opened.seek(0)
+        magic = opened.read(2)
+        opened.seek(0)
     if magic == b"PK":
-        archive = zipfile.ZipFile(path)
+        archive = zipfile.ZipFile(opened if opened is not None else path)
         members = [m for m in archive.infolist() if not m.is_dir()]
         if len(members) != 1:
             archive.close()
@@ -241,18 +271,25 @@ def open_decompressed(path: str) -> IO[bytes]:
                 f"{path} is a zip of {len(members)} files; expected one FASTA."
             )
         return archive.open(members[0])
-    return io.BufferedReader(_GzipMembers(path), 1 << 20)
+    return io.BufferedReader(_GzipMembers(path, opened=opened), 1 << 20)
 
 
 def _feed_decompressed(
     path: str,
     proc: subprocess.Popen[bytes],
     errors: list[BaseException],
+    *,
+    opened: BinaryIO | None = None,
 ) -> None:
     """Write path's decompressed content to proc's stdin (run in a thread)."""
     assert proc.stdin is not None
     try:
-        with open_decompressed(path) as source:
+        guard = (
+            reference_read(Path(path))
+            if opened is not None
+            else contextlib.nullcontext()
+        )
+        with guard, open_decompressed(path, opened=opened) as source:
             while chunk := source.read(1 << 20):
                 proc.stdin.write(chunk)
     except BrokenPipeError:
@@ -280,74 +317,175 @@ def ensure_bgzf(
     *,
     threads: int | str | None = None,
     before_replace: Callable[[], None] | None = None,
+    expected_identity: RegularFileIdentity | None = None,
+    require_recompress: bool = False,
 ) -> str | None:
     """
     Recompress path to BGZF in place (a non-.gz file becomes path + ".gz").
 
-    Returns the BGZF path, or None if cancelled; raises WGSExtractError on failure.
+    Returns the BGZF path, or None if cancelled; raises WGSExtractError on failure
+    or VerifiedInputChangedError if ``expected_identity`` or ``require_recompress``
+    is violated.
     By default, compression uses the running command's thread budget.
     """
-    if is_bgzf(path):
-        logging.info(f"{path} is already in BGZF format.")
-        return path
-    if cancel_event and cancel_event.is_set():
-        return None
-
-    logging.info(f"Recompressing {path} to BGZF format (required for fast access)...")
-    if status_callback:
-        status_callback("Processing: Recompressing (BGZF)...")
-
-    # By content, not name: some mirrors serve plain FASTA as .fa.gz, and YSEQ
-    # serves hg19 as a single-file zip.
-    with open(path, "rb") as f:
-        magic = f.read(2)
-    compressed = magic in (b"\x1f\x8b", b"PK")
-    new_path = path if path.endswith(".gz") else path + ".gz"
-    tmp_path = path + ".tmp.gz"
-    proc: subprocess.Popen[bytes] | None = None
-    feed_errors: list[BaseException] = []
-    command = bgzip_command("-c", threads=threads)
-    try:
-        with open(tmp_path, "wb") as f_out:
-            if compressed:
-                # Decompress here, not with gzip(1): Windows has no native gzip.
-                proc = popen(command, stdin=subprocess.PIPE, stdout=f_out)
-                feeder = context_thread(
-                    target=_feed_decompressed,
-                    args=(path, proc, feed_errors),
-                    daemon=True,
+    file_path = Path(path)
+    with contextlib.ExitStack() as stack:
+        source_stream: BinaryIO | None = None
+        if expected_identity is not None:
+            stack.enter_context(reference_read(file_path))
+            opened = open_regular_nofollow(file_path)
+            if opened is None:
+                raise VerifiedInputChangedError(f"Reference unavailable: {path}")
+            source_stream, ident = opened
+            stack.enter_context(source_stream)
+            if ident != expected_identity:
+                raise VerifiedInputChangedError(
+                    f"Reference file identity changed: {path}"
                 )
-                feeder.start()
-            else:
-                proc = popen([*command, path], stdout=f_out)
-            wait_with_cancel(proc, cancel_event)
-            if compressed:
-                feeder.join()
-            if cancel_event and cancel_event.is_set():
-                return None
-            if feed_errors:
+            try:
+                already_bgzf = is_bgzf_stream(source_stream)
+            except OSError as e:
+                if dataless_read_refused(e):
+                    raise
                 raise WGSExtractError(
-                    f"Could not decompress {path}: {feed_errors[0]}"
-                ) from feed_errors[0]
-            if proc.wait() != 0:
-                raise WGSExtractError(
-                    f"BGZF recompression of {path} failed (bgzip exit {proc.wait()})."
-                )
-        from .sidecar_permissions import apply_source_read_mode
+                    f"Failed to inspect gzip header for {path}: {e}"
+                ) from e
+        else:
+            already_bgzf = is_bgzf(path)
 
-        apply_source_read_mode(tmp_path, path)
-        if before_replace is not None:
-            before_replace()
-        Path(tmp_path).replace(new_path)
-        if new_path != path:
-            Path(path).unlink()
-    except OSError as e:
-        raise WGSExtractError(f"BGZF recompression of {path} failed: {e}") from e
-    finally:
-        if proc is not None and proc.poll() is None:
-            proc.kill()
-            proc.wait()
-        if Path(tmp_path).exists():
-            Path(tmp_path).unlink()
-    logging.info(f"Recompression to {new_path} complete.")
-    return new_path
+        if already_bgzf:
+            if require_recompress:
+                raise VerifiedInputChangedError(
+                    f"Expected non-BGZF input for recompression, but found BGZF: {path}"
+                )
+            if expected_identity is not None:
+                assert source_stream is not None
+                if (
+                    fd_regular_file_identity(source_stream.fileno())
+                    != expected_identity
+                ):
+                    raise VerifiedInputChangedError(
+                        f"Reference file identity changed: {path}"
+                    )
+                source_stream.close()
+                if regular_file_identity(file_path) != expected_identity:
+                    raise VerifiedInputChangedError(
+                        f"Reference file identity changed: {path}"
+                    )
+            logging.info(f"{path} is already in BGZF format.")
+            return path
+        if cancel_event and cancel_event.is_set():
+            return None
+
+        logging.info(
+            f"Recompressing {path} to BGZF format (required for fast access)..."
+        )
+        if status_callback:
+            status_callback("Processing: Recompressing (BGZF)...")
+
+        # By content, not name: some mirrors serve plain FASTA as .fa.gz, and YSEQ
+        # serves hg19 as a single-file zip.
+        if source_stream is not None:
+            source_stream.seek(0)
+            magic = source_stream.read(2)
+            source_stream.seek(0)
+        else:
+            with open(path, "rb") as f:
+                magic = f.read(2)
+        compressed = magic in (b"\x1f\x8b", b"PK")
+        new_path = path if path.endswith(".gz") else path + ".gz"
+        tmp_path = path + ".tmp.gz"
+        proc: subprocess.Popen[bytes] | None = None
+        feed_errors: list[BaseException] = []
+        command = bgzip_command("-c", threads=threads)
+        try:
+            with open(tmp_path, "wb") as f_out:
+                if compressed:
+                    # Decompress here, not with gzip(1): Windows has no native gzip.
+                    proc = popen(command, stdin=subprocess.PIPE, stdout=f_out)
+                    feeder = context_thread(
+                        target=_feed_decompressed,
+                        args=(path, proc, feed_errors),
+                        kwargs={"opened": source_stream},
+                        daemon=True,
+                    )
+                    feeder.start()
+                elif source_stream is not None:
+                    source_stream.seek(0)
+                    proc = popen(command, stdin=source_stream, stdout=f_out)
+                else:
+                    proc = popen([*command, path], stdout=f_out)
+                wait_with_cancel(proc, cancel_event)
+                if compressed:
+                    feeder.join()
+                if cancel_event and cancel_event.is_set():
+                    return None
+                if feed_errors:
+                    first_error = feed_errors[0]
+                    if isinstance(
+                        first_error, OnlineOnlyError
+                    ) or dataless_read_refused(first_error):
+                        raise first_error
+                    raise WGSExtractError(
+                        f"Could not decompress {path}: {first_error}"
+                    ) from first_error
+                if proc.wait() != 0:
+                    raise WGSExtractError(
+                        f"BGZF recompression of {path} failed (bgzip exit {proc.wait()})."
+                    )
+            if expected_identity is not None:
+                assert source_stream is not None
+                if (
+                    fd_regular_file_identity(source_stream.fileno())
+                    != expected_identity
+                ):
+                    raise VerifiedInputChangedError(
+                        f"Reference file identity changed during recompression: {path}"
+                    )
+                source_stream.close()
+                if regular_file_identity(file_path) != expected_identity:
+                    raise VerifiedInputChangedError(
+                        f"Reference file identity changed before replace: {path}"
+                    )
+            from .sidecar_permissions import apply_source_read_mode
+
+            apply_source_read_mode(tmp_path, path)
+            if (
+                expected_identity is not None
+                and regular_file_identity(file_path) != expected_identity
+            ):
+                raise VerifiedInputChangedError(
+                    f"Reference file identity changed before replace: {path}"
+                )
+            if before_replace is not None:
+                before_replace()
+            tmp_identity = (
+                regular_file_identity(Path(tmp_path))
+                if expected_identity is not None
+                else None
+            )
+            Path(tmp_path).replace(new_path)
+            if new_path != path:
+                Path(path).unlink()
+            if expected_identity is not None:
+                published_identity = regular_file_identity(Path(new_path))
+                if (
+                    tmp_identity is None
+                    or published_identity is None
+                    or published_identity[:4] != tmp_identity[:4]
+                ):
+                    raise VerifiedInputChangedError(
+                        f"Recompressed reference changed after publish: {new_path}"
+                    )
+        except OSError as e:
+            if dataless_read_refused(e):
+                raise
+            raise WGSExtractError(f"BGZF recompression of {path} failed: {e}") from e
+        finally:
+            if proc is not None and proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            if Path(tmp_path).exists():
+                Path(tmp_path).unlink()
+        logging.info(f"Recompression to {new_path} complete.")
+        return new_path

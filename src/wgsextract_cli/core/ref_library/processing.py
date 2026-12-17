@@ -23,6 +23,7 @@ from wgsextract_cli.core.annotation_resources import (
 from wgsextract_cli.core.atomic_output import atomic_write, publish_output_set
 from wgsextract_cli.core.bgzf import (
     RegularFileIdentity,
+    VerifiedInputChangedError,
     ensure_bgzf,
     fd_regular_file_identity,
     is_bgzf_stream,
@@ -41,7 +42,7 @@ from wgsextract_cli.core.par_regions import (
     PAR_REGIONS,
     bcftools_ploidy_x_haploid_bounds,
 )
-from wgsextract_cli.core.paths import is_cloud_offline_path
+from wgsextract_cli.core.paths import dataless_read_refused, is_cloud_offline_path
 from wgsextract_cli.core.ref_library.assets import (
     GENOME_SIDECARS,
     genome_restart_dir,
@@ -252,13 +253,13 @@ def _run_reference_tool(cmd: list[str], cancel_event: CancelEvent | None) -> boo
     )
 
 
-class _ReuseIdentityMismatch(Exception):
-    """Raised when a reused unindexed reference changes identity before/during indexing."""
-
-
 def _require_reuse_identity(path: str, expected: RegularFileIdentity | None) -> None:
-    if expected is not None and regular_file_identity(Path(path)) != expected:
-        raise _ReuseIdentityMismatch(f"Reference file identity changed: {path}")
+    if expected is None:
+        return
+    file_path = Path(path)
+    with reference_read(file_path):
+        if regular_file_identity(file_path) != expected:
+            raise VerifiedInputChangedError(f"Reference file identity changed: {path}")
 
 
 def _remove_genome_indexes(base_path: str) -> None:
@@ -285,39 +286,66 @@ def process_reference_file(
     active_identity: RegularFileIdentity | None = None
     try:
         if expected_identity is not None:
-            opened = open_regular_nofollow(Path(fasta_path))
-            if opened is None:
-                raise _ReuseIdentityMismatch(f"Reference unavailable: {fasta_path}")
-            stream, ident = opened
-            with stream:
-                if ident != expected_identity:
-                    raise _ReuseIdentityMismatch(
-                        f"Reference file identity changed: {fasta_path}"
+            with reference_read(fasta_path):
+                opened = open_regular_nofollow(Path(fasta_path))
+                if opened is None:
+                    raise VerifiedInputChangedError(
+                        f"Reference unavailable: {fasta_path}"
                     )
-                already_bgzf = is_bgzf_stream(stream)
+                stream, ident = opened
+                with stream:
+                    if ident != expected_identity:
+                        raise VerifiedInputChangedError(
+                            f"Reference file identity changed: {fasta_path}"
+                        )
+                    try:
+                        already_bgzf = is_bgzf_stream(stream)
+                    except OSError as e:
+                        if dataless_read_refused(e):
+                            raise
+                        raise WGSExtractError(
+                            f"Failed to inspect gzip header for {fasta_path}: {e}"
+                        ) from e
             if already_bgzf:
-                bgzf_path = ensure_bgzf(fasta_path, status_callback, cancel_event)
-                if bgzf_path:
-                    _require_reuse_identity(bgzf_path, expected_identity)
-                    active_identity = expected_identity
-            else:
                 bgzf_path = ensure_bgzf(
                     fasta_path,
                     status_callback,
                     cancel_event,
-                    before_replace=lambda: _require_reuse_identity(
-                        fasta_path, expected_identity
-                    ),
+                    expected_identity=expected_identity,
                 )
                 if bgzf_path:
-                    active_identity = regular_file_identity(Path(bgzf_path))
+                    _require_reuse_identity(bgzf_path, expected_identity)
+                    active_identity = expected_identity
+            else:
+                replaced = False
+
+                def _confirm_replace() -> None:
+                    nonlocal replaced
+                    _require_reuse_identity(fasta_path, expected_identity)
+                    replaced = True
+
+                bgzf_path = ensure_bgzf(
+                    fasta_path,
+                    status_callback,
+                    cancel_event,
+                    before_replace=_confirm_replace,
+                    expected_identity=expected_identity,
+                    require_recompress=True,
+                )
+                if bgzf_path:
+                    if not replaced:
+                        raise VerifiedInputChangedError(
+                            f"Reference was not recompressed as expected: {fasta_path}"
+                        )
+                    with reference_read(bgzf_path):
+                        active_identity = regular_file_identity(Path(bgzf_path))
                     if active_identity is None:
-                        raise _ReuseIdentityMismatch(
+                        raise VerifiedInputChangedError(
                             f"Recompressed reference unavailable: {bgzf_path}"
                         )
         else:
             bgzf_path = ensure_bgzf(fasta_path, status_callback, cancel_event)
-    except (OnlineOnlyError, _ReuseIdentityMismatch):
+    except (OnlineOnlyError, VerifiedInputChangedError):
         raise
     except WGSExtractError as e:
         # A corrupt download: False lets the caller try the next mirror.
@@ -351,7 +379,7 @@ def process_reference_file(
             return False
         _require_reuse_identity(bgzf_path, active_identity)
 
-    except _ReuseIdentityMismatch:
+    except (OnlineOnlyError, VerifiedInputChangedError):
         raise
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
         logging.error(f"Indexing failed: {e}")
@@ -419,27 +447,28 @@ def _can_reuse_unindexed_fasta(
     when a pinned or recorded SHA-256 exists and mismatches.
     """
     path = Path(final_path)
-    opened = open_regular_nofollow(path)
-    if opened is None:
-        return None
-    stream, ident = opened
-    with stream:
-        if expected_sha256 is not None:
-            if not verify_sha256(final_path, expected_sha256, opened=stream):
-                return None
-        elif (
-            manifest_for is not None
-            and (recorded := recorded_sha256(manifest_for, url=url)) is not None
-        ):
-            if not verify_sha256(final_path, recorded, opened=stream):
-                return None
-        elif not is_intact_bgzf(final_path, cancel_event, opened=stream):
+    with reference_read(path):
+        opened = open_regular_nofollow(path)
+        if opened is None:
             return None
-        if fd_regular_file_identity(stream.fileno()) != ident:
+        stream, ident = opened
+        with stream:
+            if expected_sha256 is not None:
+                if not verify_sha256(final_path, expected_sha256, opened=stream):
+                    return None
+            elif (
+                manifest_for is not None
+                and (recorded := recorded_sha256(manifest_for, url=url)) is not None
+            ):
+                if not verify_sha256(final_path, recorded, opened=stream):
+                    return None
+            elif not is_intact_bgzf(final_path, cancel_event, opened=stream):
+                return None
+            if fd_regular_file_identity(stream.fileno()) != ident:
+                return None
+        if regular_file_identity(path) != ident:
             return None
-    if regular_file_identity(path) != ident:
-        return None
-    return ident
+        return ident
 
 
 def _prepare_genome_checked(
@@ -490,7 +519,7 @@ def _prepare_genome_checked(
                 ):
                     return False
                 processed = True
-            except _ReuseIdentityMismatch:
+            except VerifiedInputChangedError:
                 logging.warning(
                     "Unindexed reference %s changed after verification; re-downloading.",
                     genome_data["final"],
