@@ -1511,7 +1511,8 @@ def test_2181_imputation_check_and_list_reject_interrupted_install(
     assert imp_row["installed"] is False
     assert imp_row["status"] == "missing"
 
-    # Once chunks are recorded, chr21 passes check and data list reports installed.
+    # A marker listing chunks whose referenced binary files are missing (e.g. an
+    # interrupted GLIMPSE2 rebuild after bins/ was cleared) must fail verification.
     marker_path.write_text(
         json.dumps(
             {
@@ -1522,6 +1523,39 @@ def test_2181_imputation_check_and_list_reject_interrupted_install(
         ),
         encoding="utf-8",
     )
+    assert imputation_panel.installed("chr21", str(lib)) is False
+    assert imputation_panel.installed_chromosomes(str(lib)) == []
+    missing_bin = api.data.check(
+        DataCheckParams(dataset="imputation", chromosomes="chr21", ref=lib),
+        check=False,
+    )
+    assert missing_bin.exit_code != 0
+    assert missing_bin.error is not None
+    assert "chr21" in missing_bin.error.message
+    listing_missing_bin = api.data.list(DataListParams(ref=lib))
+    imp_row_missing_bin = next(
+        row
+        for row in listing_missing_bin.details["datasets"]
+        if row["id"] == "imputation"
+    )
+    assert imp_row_missing_bin["installed"] is False
+    assert imp_row_missing_bin["status"] == "missing"
+
+    # An empty 0-byte chunk binary file also fails verification.
+    chunk_bin = chr21 / "bins" / "0_chr21.bin"
+    chunk_bin.parent.mkdir(parents=True)
+    chunk_bin.write_bytes(b"")
+    assert imputation_panel.installed("chr21", str(lib)) is False
+    empty_bin = api.data.check(
+        DataCheckParams(dataset="imputation", chromosomes="chr21", ref=lib),
+        check=False,
+    )
+    assert empty_bin.exit_code != 0
+
+    # Once the referenced chunk binary exists and is non-empty, chr21 passes check and list.
+    chunk_bin.write_bytes(b"glimpse2-chunk-binary")
+    assert imputation_panel.installed("chr21", str(lib)) is True
+    assert imputation_panel.installed_chromosomes(str(lib)) == ["chr21"]
     ok = api.data.check(
         DataCheckParams(dataset="imputation", chromosomes="chr21", ref=lib)
     )

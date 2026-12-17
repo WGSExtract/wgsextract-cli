@@ -2532,3 +2532,102 @@ def test_2181_workflow_step_journal_migrates_ref_status_verify_resource(
         )
         is None
     )
+
+
+def test_2181_acmg_delete_migration_preserves_chromosomes_for_rejection(
+    tmp_path: Path,
+) -> None:
+    """#2181 P0 round-2: migrating chromosome-scoped ACMG delete must NOT drop chromosomes."""
+    from wgsextract_cli.core import _command_migration_rewrite as rewrite
+    from wgsextract_cli.core.step_documents import SCHEMA as STEPS_SCHEMA
+    from wgsextract_cli.core.step_documents import step_key
+    from wgsextract_cli.core.utils import UsageError
+    from wgsextract_cli.server.operation_specs import find_spec as find
+    from wgsextract_cli.server.path_guard import RequestError, params_from_json
+
+    lib = tmp_path / "reflib"
+    lib.mkdir()
+    job_file = tmp_path / "acmg_delete_chr22.json"
+    job_file.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.job/1",
+                "id": "acmg_delete_chr22",
+                "op": _legacy_op("ref:acmg-data"),
+                "params": {
+                    "delete": True,
+                    "chromosomes": "chr22",
+                    "ref": str(lib),
+                },
+                "status": "succeeded",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    legacy_acmg = _legacy_cmd("ref:acmg-data")
+    step_params = {
+        "command": [
+            *legacy_acmg.split(),
+            "--delete",
+            "--chromosomes",
+            "chr22",
+            "--ref",
+            str(lib),
+        ]
+    }
+    tools: dict[str, str] = {}
+    journal = tmp_path / "acmg_delete.steps.json"
+    journal.write_text(
+        json.dumps(
+            {
+                "schema": STEPS_SCHEMA,
+                "workflow": "workflow run",
+                "steps": {
+                    "remove_chr22": {
+                        "status": "complete",
+                        "version": 1,
+                        "tools": tools,
+                        "params": step_params,
+                        "key": step_key(
+                            "workflow run", "remove_chr22", 1, step_params, tools
+                        ),
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    summary = command_migration.migrate_paths([tmp_path])
+    assert summary.rewritten == 2
+
+    migrated_job = json.loads(job_file.read_text(encoding="utf-8"))
+    assert migrated_job["op"] == "data/remove"
+    assert migrated_job["params"] == {
+        "dataset": "acmg-data",
+        "chromosomes": "chr22",
+        "ref": str(lib),
+    }
+    with pytest.raises(RequestError, match="--chromosomes"):
+        params_from_json(find("data/remove"), migrated_job["params"])
+    with pytest.raises(UsageError, match="--chromosomes"):
+        api.DataRemoveParams(dataset="acmg-data", chromosomes="chr22", ref=lib)
+
+    migrated_journal = json.loads(journal.read_text(encoding="utf-8"))
+    assert migrated_journal["steps"]["remove_chr22"]["params"]["command"] == [
+        "data",
+        "remove",
+        "acmg-data",
+        "--chromosomes",
+        "chr22",
+        "--ref",
+        str(lib),
+    ]
+    assert (
+        rewrite._rewrite_command_prefix(
+            f"wgsextract {legacy_acmg} --delete --chromosomes chr22",
+            command_migration.RENAMED_COMMANDS,
+        )
+        == "wgsextract data remove acmg-data --chromosomes chr22"
+    )

@@ -425,11 +425,13 @@ def test_2181_acmg_remove_preserves_unrelated_siblings_and_rejects_chromosomes(
     shared_sa = tmp_path / "shared_sa"
     shared_sa.mkdir()
     (shared_sa / "clinvar.osa").write_bytes(b"owned-db")
-    (shared_sa / "custom_from_manifest.osa").write_bytes(b"manifest-db")
+    (shared_sa / "clinvar.osa.idx").write_bytes(b"owned-idx")
     (shared_sa / "gnomad_lcr.bed.gz").write_bytes(b"lcr")
     (shared_sa / "gnomad_lcr.bed.gz.tbi").write_bytes(b"tbi")
     (shared_sa / ".building").mkdir()
-    (shared_sa / ".building" / "stage.tmp").write_bytes(b"stage")
+    (shared_sa / ".building" / "chr22.phyloP100way.wigFix.gz.partial").write_bytes(
+        b"stage"
+    )
     site_entry = shared_sa / acmg_data.SITES_CACHE / "entry1"
     site_entry.mkdir(parents=True)
     (site_entry / SITE_CACHE_META).write_text("{}", encoding="utf-8")
@@ -442,6 +444,7 @@ def test_2181_acmg_remove_preserves_unrelated_siblings_and_rejects_chromosomes(
             {
                 "databases": {
                     "custom": {"file": "custom_from_manifest.osa"},
+                    "dir_entry": {"file": "unrelated_dir"},
                     "escape": {"file": "../outside.txt"},
                 }
             }
@@ -453,6 +456,8 @@ def test_2181_acmg_remove_preserves_unrelated_siblings_and_rejects_chromosomes(
     keep_file.write_text("important", encoding="utf-8")
     other_db = shared_sa / "other_tool.osa"
     other_db.write_bytes(b"other")
+    unrecognized_manifest_db = shared_sa / "custom_from_manifest.osa"
+    unrecognized_manifest_db.write_bytes(b"manifest-unrecognized")
     unrelated_dir = shared_sa / "unrelated_dir"
     unrelated_dir.mkdir()
     (unrelated_dir / "note.txt").write_text("note", encoding="utf-8")
@@ -471,16 +476,17 @@ def test_2181_acmg_remove_preserves_unrelated_siblings_and_rejects_chromosomes(
     assert not acmg_dir.exists()
     assert not (shared_sa / acmg_data.MANIFEST).exists()
     assert not (shared_sa / "clinvar.osa").exists()
-    assert not (shared_sa / "custom_from_manifest.osa").exists()
+    assert not (shared_sa / "clinvar.osa.idx").exists()
     assert not (shared_sa / "gnomad_lcr.bed.gz").exists()
     assert not (shared_sa / "gnomad_lcr.bed.gz.tbi").exists()
     assert not (shared_sa / ".building").exists()
     assert not site_entry.exists()
 
-    # Unrelated siblings in shared_sa and outside paths survive intact.
+    # Unrelated siblings (including manifest-named dirs/unrecognized files) and outside paths survive intact.
     assert shared_sa.is_dir()
     assert keep_file.read_text(encoding="utf-8") == "important"
     assert other_db.read_bytes() == b"other"
+    assert unrecognized_manifest_db.read_bytes() == b"manifest-unrecognized"
     assert (unrelated_dir / "note.txt").read_text(encoding="utf-8") == "note"
     assert (unrelated_site / "keep.txt").read_text(encoding="utf-8") == "keep-site"
     assert outside.read_text(encoding="utf-8") == "do-not-delete"
@@ -495,6 +501,84 @@ def test_2181_acmg_remove_preserves_unrelated_siblings_and_rejects_chromosomes(
     )
     assert res_dedicated.exit_code == 0, res_dedicated.error
     assert not dedicated_sa.exists()
+
+
+def test_2181_acmg_remove_never_deletes_manifest_dirs_symlinks_or_shared_subfolders(
+    tmp_path: Path,
+) -> None:
+    """#2181 P0 round-2: ACMG removal ignores manifest dirs, symlinks, and unrelated files in sources/sites."""
+    from wgsextract_cli import api
+    from wgsextract_cli.api.data import DataRemoveParams
+    from wgsextract_cli.core.acmg_sites import META as SITE_CACHE_META
+
+    lib = tmp_path / "lib"
+    acmg_dir = acmg_data.folder(lib)
+    sources_dir = acmg_dir / "sources"
+    sources_dir.mkdir(parents=True)
+    (sources_dir / "clinvar_20261108.vcf.gz").write_bytes(b"owned-src")
+    sources_keep = sources_dir / "user_notes.txt"
+    sources_keep.write_text("keep-source-sibling", encoding="utf-8")
+    (acmg_dir / "Homo_sapiens.GRCh38.116.gff3.gz").write_bytes(b"gff3")
+
+    sa_dir = tmp_path / "sa"
+    sa_dir.mkdir()
+    unrelated_dir = sa_dir / "unrelated_dir"
+    unrelated_dir.mkdir()
+    unrelated_file = unrelated_dir / "important.txt"
+    unrelated_file.write_text("must-survive", encoding="utf-8")
+
+    symlink_target = tmp_path / "external_clinvar.osa"
+    symlink_target.write_bytes(b"external-target")
+    clinvar_link = sa_dir / "clinvar.osa"
+    try:
+        clinvar_link.symlink_to(symlink_target)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+
+    site_entry = sa_dir / acmg_data.SITES_CACHE / "gnomad_chr22_abc123"
+    site_entry.mkdir(parents=True)
+    (site_entry / SITE_CACHE_META).write_text("{}", encoding="utf-8")
+    (site_entry / "gnomad_chr22.osa").write_bytes(b"site-db")
+    site_keep = site_entry / "custom_keep.txt"
+    site_keep.write_text("keep-in-site-entry", encoding="utf-8")
+
+    (sa_dir / acmg_data.MANIFEST).write_text(
+        json.dumps(
+            {
+                "databases": {
+                    "dir_attack": {"file": "unrelated_dir"},
+                    "symlink_db": {"file": "clinvar.osa"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = api.data.remove(
+        DataRemoveParams(dataset="acmg-data", ref=lib, sa_dir=sa_dir)
+    )
+    assert result.exit_code == 0, result.error
+
+    # Recognized regular owned files are deleted.
+    assert not (sources_dir / "clinvar_20261108.vcf.gz").exists()
+    assert not (acmg_dir / "Homo_sapiens.GRCh38.116.gff3.gz").exists()
+    assert not (sa_dir / acmg_data.MANIFEST).exists()
+    assert not (site_entry / SITE_CACHE_META).exists()
+    assert not (site_entry / "gnomad_chr22.osa").exists()
+
+    # Manifest-referenced directory, symlink named clinvar.osa, and unrelated
+    # files inside sources/ and sites/ all survive and prevent rmdir.
+    assert unrelated_dir.is_dir()
+    assert unrelated_file.read_text(encoding="utf-8") == "must-survive"
+    assert clinvar_link.is_symlink()
+    assert symlink_target.read_bytes() == b"external-target"
+    assert sources_dir.is_dir()
+    assert sources_keep.read_text(encoding="utf-8") == "keep-source-sibling"
+    assert acmg_dir.is_dir()
+    assert site_entry.is_dir()
+    assert site_keep.read_text(encoding="utf-8") == "keep-in-site-entry"
+    assert (sa_dir / acmg_data.SITES_CACHE).is_dir()
+    assert sa_dir.is_dir()
 
 
 def test_2181_acmg_check_is_strictly_non_mutating(tmp_path: Path) -> None:

@@ -434,8 +434,6 @@ def _filter_data_params(
         filtered.pop("build", None)
     if "release" in filtered and dataset != "gnomad":
         filtered.pop("release", None)
-    if verb == "remove" and dataset == "acmg-data":
-        filtered.pop("chromosomes", None)
     return filtered
 
 
@@ -526,8 +524,6 @@ def _rewrite_legacy_data_argv(old: str, args: list[str]) -> list[str] | None:
             drop_bool.add("--grch37")
             if dataset not in _DATA_BUILD_DATASETS["remove"]:
                 drop_value.add("--build")
-            if dataset == "acmg-data":
-                drop_value.add("--chromosomes")
         rest = _strip_value_flag_argv(rest, drop_value, drop_bool)
     return ["data", verb, dataset, *rest]
 
