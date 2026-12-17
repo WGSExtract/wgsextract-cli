@@ -25,11 +25,22 @@ const (
 	warmPreflightMaxIdle          = 2
 	warmPreflightIdleTTL          = 60 * time.Second
 	warmPreflightMaxRequests      = 200
-	warmPreflightHandshakeTimeout = 5 * time.Second
+	warmPreflightHandshakeTimeout = 15 * time.Second
 	warmPreflightShutdownWait     = 3 * time.Second
 )
 
-var errServeUnsupported = errors.New("plan_helper --serve protocol unsupported")
+var (
+	errServeUnsupported      = errors.New("plan_helper --serve protocol unsupported")
+	errWarmWorkerExitedEarly = errors.New("warm preflight worker exited during handshake")
+	errWarmFallbackOneShot   = errors.New("warm preflight worker unavailable; fall back to one-shot")
+)
+
+func (e *PythonPreflightEvaluator) effectiveHandshakeTimeout() time.Duration {
+	if e != nil && e.handshakeTimeout > 0 {
+		return e.handshakeTimeout
+	}
+	return warmPreflightHandshakeTimeout
+}
 
 type serveReadyBanner struct {
 	Ready    bool `json:"ready"`
@@ -62,10 +73,10 @@ func isIdempotentPreflightAction(action string) bool {
 }
 
 type warmPreflightWorker struct {
-	key      string
-	cmd      *exec.Cmd
-	stdin    io.WriteCloser
-	stdout   *bufio.Reader
+	key    string
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	stdout *bufio.Reader
 	// exited closes as soon as the child's stderr pipe hits EOF (indicating
 	// process exit) WITHOUT calling cmd.Wait(), keeping the OS PID pinned
 	// (unrecyclable) until terminate() finishes signalling and reaps via cmd.Wait().
@@ -79,6 +90,12 @@ type warmPreflightWorker struct {
 }
 
 func (w *warmPreflightWorker) alive() bool {
+	w.termMu.Lock()
+	terminated := w.terminated
+	w.termMu.Unlock()
+	if terminated {
+		return false
+	}
 	select {
 	case <-w.exited:
 		return false
@@ -436,13 +453,15 @@ func (e *PythonPreflightEvaluator) spawnWarmPreflightWorker(
 	// Negotiate the --serve handshake before dispatching any real request so an
 	// older CLI that ignores --serve and blocks on stdin EOF triggers one-shot
 	// fallback instead of stalling ordinary preflights.
-	hsCtx, hsCancel := context.WithTimeout(ctx, warmPreflightHandshakeTimeout)
+	hsCtx, hsCancel := context.WithTimeout(ctx, e.effectiveHandshakeTimeout())
 	watchStop := make(chan struct{})
 	watchExited := make(chan struct{})
+	handshakeAborted := false
 	go func() {
 		defer close(watchExited)
 		select {
 		case <-hsCtx.Done():
+			handshakeAborted = true
 			w.terminate()
 		case <-watchStop:
 		}
@@ -452,7 +471,15 @@ func (e *PythonPreflightEvaluator) spawnWarmPreflightWorker(
 	<-watchExited
 	hsCancel()
 
-	if oversized || readErr != nil || len(bannerLine) == 0 {
+	validBanner := false
+	if !oversized && readErr == nil && len(bannerLine) > 0 {
+		var banner serveReadyBanner
+		if err := json.Unmarshal(bannerLine, &banner); err == nil && banner.Ready && banner.Protocol == 1 {
+			validBanner = true
+		}
+	}
+
+	if handshakeAborted || !w.alive() || e.pool.isClosed() {
 		e.pool.releaseDiscard(w)
 		if e.pool.isClosed() {
 			return nil, context.Canceled
@@ -460,11 +487,19 @@ func (e *PythonPreflightEvaluator) spawnWarmPreflightWorker(
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		if validBanner {
+			return nil, errWarmWorkerExitedEarly
+		}
 		return nil, errServeUnsupported
 	}
-	var banner serveReadyBanner
-	if err := json.Unmarshal(bannerLine, &banner); err != nil || !banner.Ready || banner.Protocol != 1 {
+	if !validBanner {
 		e.pool.releaseDiscard(w)
+		if e.pool.isClosed() {
+			return nil, context.Canceled
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, errServeUnsupported
 	}
 	return w, nil
@@ -535,11 +570,19 @@ func (e *PythonPreflightEvaluator) invokeWarmWithIdentity(
 
 	canRetryRead := isIdempotentPreflightAction(action)
 	for attempt := 0; attempt < 2; attempt++ {
-		w, closed := e.pool.checkout(key)
-		if closed {
-			return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
+		var (
+			w      *warmPreflightWorker
+			closed bool
+		)
+		// Only reuse an idle worker on the initial attempt; a bounded retry
+		// always spawns a fresh worker so a second stale idle worker cannot
+		// defeat recovery.
+		if attempt == 0 {
+			w, closed = e.pool.checkout(key)
+			if closed {
+				return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
+			}
 		}
-		reused := w != nil
 		if w == nil {
 			if e.pool.isClosed() {
 				return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
@@ -549,6 +592,12 @@ func (e *PythonPreflightEvaluator) invokeWarmWithIdentity(
 			if serr != nil {
 				if e.pool.isClosed() {
 					return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
+				}
+				if errors.Is(serr, errWarmWorkerExitedEarly) {
+					if attempt == 0 && runCtx.Err() == nil {
+						continue
+					}
+					return nil, errWarmFallbackOneShot
 				}
 				if errors.Is(serr, errServeUnsupported) {
 					e.pool.markUnsupported(key)
@@ -602,11 +651,15 @@ func (e *PythonPreflightEvaluator) invokeWarmWithIdentity(
 			}
 			return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight was cancelled."}
 		}
+		if e.pool.isClosed() {
+			e.pool.releaseDiscard(w)
+			return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
+		}
 		if writeErr != nil || readErr != nil || len(line) == 0 {
 			e.pool.releaseDiscard(w)
 			// Only retry when zero bytes were written (not delivered) or the
 			// action is explicitly allowlisted as idempotent/read-only.
-			if reused && attempt == 0 && ((writeErr != nil && nWritten == 0) || canRetryRead) {
+			if attempt == 0 && ((writeErr != nil && nWritten == 0) || canRetryRead) {
 				continue
 			}
 			return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_unavailable", Message: "Python preflight exited without a response."}

@@ -1601,12 +1601,13 @@ type PythonPreflightEvaluator struct {
 	Timeout       time.Duration
 	MaxConcurrent int
 
-	semOnce      sync.Once
-	sem          chan struct{}
-	opsCache     staticPreflightCache[[]OperationSpec]
-	capsCache    staticPreflightCache[map[string]any]
-	openapiCache staticPreflightCache[map[string]any]
-	pool         preflightWorkerPool
+	semOnce          sync.Once
+	sem              chan struct{}
+	handshakeTimeout time.Duration // optional override for tests; defaults to warmPreflightHandshakeTimeout
+	opsCache         staticPreflightCache[[]OperationSpec]
+	capsCache        staticPreflightCache[map[string]any]
+	openapiCache     staticPreflightCache[map[string]any]
+	pool             preflightWorkerPool
 }
 
 func (e *PythonPreflightEvaluator) acquireSlot() (func(), error) {
@@ -2259,7 +2260,7 @@ func (e *PythonPreflightEvaluator) invokeWithRuntime(
 			}
 		}
 		data, werr := e.invokeWarmWithIdentity(runCtx, rt.executable, rt.args, rt.cwd, rt.bridgeEnv, rt.exeIdentity, action, payload, maxStdout)
-		if !errors.Is(werr, errServeUnsupported) {
+		if !errors.Is(werr, errServeUnsupported) && !errors.Is(werr, errWarmFallbackOneShot) {
 			return data, werr
 		}
 		if e.pool.isClosed() {
