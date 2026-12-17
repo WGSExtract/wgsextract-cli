@@ -20,10 +20,12 @@ from __future__ import annotations
 import argparse
 import csv
 import gzip
+import io
 import json
 import re
 import shutil
 import xml.etree.ElementTree as ET
+import zipfile
 from collections import Counter, defaultdict, deque
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -39,9 +41,22 @@ DEAMINATION_PAIRS = frozenset({("C", "T"), ("G", "A")})
 MAX_DEPTH = 500
 
 _Y_BUILD_COORD_KEYS: dict[str, tuple[str, ...]] = {
-    "hg19": ("hg19", "grch37", "pos_hg19"),
-    "hg38": ("location", "hg38", "grch38", "pos_hg38"),
-    "t2t": ("CP0865692", "CP086569.2", "cp0865692", "t2t", "chm13", "pos_t2t"),
+    "hg19": ("location_hg19", "hg19", "grch37", "pos_hg19"),
+    "hg38": ("location_hg38", "location", "hg38", "grch38", "pos_hg38"),
+    "t2t": (
+        "location_t2t2",
+        "CP0865692",
+        "CP086569.2",
+        "cp0865692",
+        "t2t",
+        "chm13",
+        "pos_t2t",
+    ),
+}
+_Y_BUILD_ALLELE_KEYS: dict[str, tuple[str, str]] = {
+    "hg19": ("ref_hg19", "alt_hg19"),
+    "hg38": ("ref_hg38", "alt_hg38"),
+    "t2t": ("ref_t2t2", "alt_t2t2"),
 }
 _DEFAULT_REF_CLADES: dict[str, tuple[str, ...]] = {
     "hg19": ("R-M343", "R1b"),
@@ -57,18 +72,26 @@ _MT_INS_RE = re.compile(r"^(\d+)\.([0-9X]+)([ACGT]+)(!?)$", re.IGNORECASE)
 
 def _open_text(path: Path) -> TextIO:
     if path.suffix.lower() == ".gz":
-        return gzip.open(path, "rt", encoding="utf-8")
-    return path.open("r", encoding="utf-8")
+        return gzip.open(path, "rt", encoding="utf-8-sig")
+    return path.open("r", encoding="utf-8-sig")
+
+
+def _read_delimited(handle: Iterable[str], delimiter: str) -> list[dict[str, Any]]:
+    """Read CSV/TSV rows while skipping blank and leading `#` comment lines."""
+    lines = (
+        line for line in handle if line.strip() and not line.lstrip('"').startswith("#")
+    )
+    return [dict(row) for row in csv.DictReader(lines, delimiter=delimiter)]
 
 
 def _read_records(path: Path) -> list[dict[str, Any]]:
-    """Read records from JSON (list or dict), JSONL, or TSV (plain or .gz)."""
+    """Read records from JSON (list or dict), JSONL, or CSV/TSV (plain or .gz)."""
     suffixes = [s.lower() for s in path.suffixes]
     fmt = suffixes[-2] if len(suffixes) >= 2 and suffixes[-1] == ".gz" else suffixes[-1]
     with _open_text(path) as handle:
         if fmt in {".tsv", ".txt", ".csv"}:
             delimiter = "," if fmt == ".csv" else "\t"
-            return [dict(row) for row in csv.DictReader(handle, delimiter=delimiter)]
+            return _read_delimited(handle, delimiter)
         if fmt in {".jsonl", ".ndjson"}:
             return [json.loads(line) for line in handle if line.strip()]
         data = json.load(handle)
@@ -208,7 +231,15 @@ def _extract_primary_marker(record: Mapping[str, Any]) -> str:
     return ""
 
 
-def _extract_alleles(record: Mapping[str, Any]) -> tuple[str, str]:
+def _extract_alleles(
+    record: Mapping[str, Any], build: str | None = None
+) -> tuple[str, str]:
+    if build is not None:
+        ref_key, alt_key = _Y_BUILD_ALLELE_KEYS[build]
+        anc = str(record.get(ref_key) or "").strip().upper()
+        der = str(record.get(alt_key) or "").strip().upper()
+        if anc and der:
+            return anc, der
     anc = str(record.get("ancestral") or record.get("ref") or "").strip().upper()
     der = str(record.get("derived") or record.get("alt") or "").strip().upper()
     return anc, der
@@ -302,6 +333,7 @@ def build_y_tree(
     *,
     exclude_mf: bool = False,
     prune_archaic: bool = False,
+    drop_orphans: bool = False,
     include_under_observation: bool = False,
     include_badregion: bool = False,
     fastas: Mapping[str, Path] | None = None,
@@ -328,6 +360,23 @@ def build_y_tree(
 
     if not node_records:
         raise ValueError("No Y-DNA nodes found in input.")
+
+    dropped_orphans: list[str] = []
+    if drop_orphans:
+        orphan_roots = [n for n, p in raw_parent.items() if p and p not in node_records]
+        if orphan_roots:
+            orig_kids: dict[str, list[str]] = defaultdict(list)
+            for node, parent in raw_parent.items():
+                if parent and parent in node_records:
+                    orig_kids[parent].append(node)
+            to_drop: set[str] = set()
+            for orphan in orphan_roots:
+                to_drop.add(orphan)
+                to_drop |= _descendants_of(orig_kids, orphan)
+            dropped_orphans = sorted(to_drop)
+            for orphan in dropped_orphans:
+                raw_parent.pop(orphan, None)
+                node_records.pop(orphan, None)
 
     source_root = _validate_single_tree(raw_parent, "Y-DNA")
 
@@ -416,7 +465,9 @@ def build_y_tree(
         if not include_under_observation and _parse_bool(rec.get("under_observation")):
             mut_stats["skipped_under_observation"] += 1
             continue
-        if not include_badregion and _parse_bool(rec.get("badregion")):
+        if not include_badregion and (
+            _parse_bool(rec.get("badregion")) or _parse_bool(rec.get("is_bad_region"))
+        ):
             mut_stats["skipped_badregion"] += 1
             continue
         mtype = str(rec.get("mutation_type") or "").strip().upper()
@@ -431,22 +482,23 @@ def build_y_tree(
             mut_stats["skipped_unknown_clade"] += 1
             continue
 
-        anc, der = _extract_alleles(rec)
-        if anc not in VALID_BASES or der not in VALID_BASES or anc == der:
-            mut_stats["skipped_invalid_alleles"] += 1
-            continue
-
         marker = _extract_primary_marker(rec)
         if not marker:
             mut_stats["skipped_missing_marker"] += 1
             continue
 
         any_coord = False
+        any_valid_allele = False
         for build in BUILDS:
             pos = _extract_coord(rec, build)
             if pos <= 0:
                 continue
             any_coord = True
+            anc, der = _extract_alleles(rec, build)
+            if anc not in VALID_BASES or der not in VALID_BASES or anc == der:
+                mut_stats[f"skipped_invalid_alleles_{build}"] += 1
+                continue
+            any_valid_allele = True
             pos_key = (hg, pos)
             if pos_key not in per_build_raw[build]:
                 per_build_raw[build][pos_key] = (marker, hg, pos, anc, der)
@@ -454,6 +506,8 @@ def build_y_tree(
                 mut_stats[f"deduped_{build}"] += 1
         if not any_coord:
             mut_stats["skipped_no_coordinates"] += 1
+        elif not any_valid_allele:
+            mut_stats["skipped_invalid_alleles"] += 1
 
     output_dir.mkdir(parents=True, exist_ok=True)
     pos_dir = output_dir / "positions"
@@ -501,6 +555,7 @@ def build_y_tree(
         "nodes": len(yleaf_tree),
         "max_depth": max(reachable.values(), default=0),
         "dropped_paragroups": dropped_paragroups,
+        "dropped_orphans": dropped_orphans,
         "excluded_nodes": len(excluded),
         "options": {
             "exclude_mf": exclude_mf,
@@ -915,6 +970,32 @@ def _load_y_inputs(
     mutations_path: Path | None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     if snapshot is not None:
+        if snapshot.suffix.lower() == ".zip":
+            with zipfile.ZipFile(snapshot) as zf:
+                names = zf.namelist()
+                struct_candidates = sorted(
+                    n
+                    for n in names
+                    if "tree_structure" in n.lower() and n.lower().endswith(".csv")
+                )
+                snp_candidates = sorted(
+                    n
+                    for n in names
+                    if "tree_snp_relations" in n.lower() and n.lower().endswith(".csv")
+                )
+                if not struct_candidates or not snp_candidates:
+                    raise ValueError(
+                        f"Zip snapshot {snapshot} must contain tree_structure*.csv and tree_snp_relations*.csv."
+                    )
+                with zf.open(struct_candidates[0]) as sf:
+                    nodes = _read_delimited(
+                        io.TextIOWrapper(sf, encoding="utf-8-sig"), ","
+                    )
+                with zf.open(snp_candidates[0]) as mf:
+                    mutations = _read_delimited(
+                        io.TextIOWrapper(mf, encoding="utf-8-sig"), ","
+                    )
+                return nodes, mutations
         if snapshot.is_dir():
             n_candidates = sorted(snapshot.glob("nodes.*"))
             m_candidates = sorted(snapshot.glob("mutations.*"))
@@ -965,6 +1046,11 @@ def main(argv: Iterable[str] | None = None) -> int:
         "--prune-archaic",
         action="store_true",
         help="Prune Denisovans/Neanderthal outgroups",
+    )
+    y_cmd.add_argument(
+        "--drop-orphans",
+        action="store_true",
+        help="Drop orphan nodes whose parent is missing from the tree table",
     )
     y_cmd.add_argument(
         "--include-under-observation",
@@ -1036,6 +1122,7 @@ def main(argv: Iterable[str] | None = None) -> int:
             args.output,
             exclude_mf=args.exclude_mf,
             prune_archaic=args.prune_archaic,
+            drop_orphans=args.drop_orphans,
             include_under_observation=args.include_under_observation,
             include_badregion=args.include_badregion,
             fastas=fastas or None,

@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -730,3 +731,56 @@ def test_2772_review_regressions_converter_and_custom_mt_trees(tmp_path: Path) -
                 tree_file=mt_out / "tree.yaml",
             )
         )
+
+
+def test_2772_zenodo_zip_csv_format_with_bom_comments_and_per_build_alleles(
+    tmp_path: Path,
+) -> None:
+    zip_path = tmp_path / "theytree_com_ysnp_data_v0.0.26_20261201.zip"
+    struct_csv = (
+        '\ufeff"# Copyright (c) TheYtree Project"\n'
+        "# License: CC BY 4.0\n"
+        "parentname,name,ages,is_t2t,addtime,updatetime\n"
+        ",ROOT,700000,0,2020-01-01,2026-12-01\n"
+        "ROOT,A0-T,150980,0,2020-01-01,2026-12-01\n"
+        "A0-T,O-M122,29680,0,2020-01-01,2026-12-01\n"
+        "MISSING_PARENT,R-ORPHAN,1000,0,2020-01-01,2026-12-01\n"
+    )
+    snp_csv = (
+        '\ufeff"# Copyright (c) TheYtree Project"\n'
+        "# License: CC BY 4.0\n"
+        "haplogroup,snpname,location_hg19,ref_hg19,alt_hg19,"
+        "location_hg38,ref_hg38,alt_hg38,location_t2t2,ref_t2t2,alt_t2t2,"
+        "is_combbed_area,is_bad_region,is_ancestor\n"
+        "A0-T,A4737,6100000,T,G,6252470,T,G,10221004,A,C,1,0,1\n"
+        "O-M122,M122,21764674,A,G,19602788,A,G,20509352,A,G,1,0,0\n"
+        "O-M122,BAD_SNP,100,A,G,100,A,G,100,A,G,0,1,0\n"
+    )
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("tree/theytree_com_tree_structure_v0.0.26.csv", struct_csv)
+        zf.writestr("tree/theytree_com_tree_snp_relations_v0.0.26.csv", snp_csv)
+
+    out_dir = tmp_path / "zenodo_out"
+    assert (
+        build_theytree_main(
+            [
+                "y",
+                "--snapshot",
+                str(zip_path),
+                "--drop-orphans",
+                "--output",
+                str(out_dir),
+            ]
+        )
+        == 0
+    )
+    audit = json.loads((out_dir / "audit.json").read_text(encoding="utf-8"))
+    assert audit["dropped_orphans"] == ["R-ORPHAN"]
+    assert audit["mutation_stats"]["skipped_badregion"] == 1
+
+    # Per-build alleles preserve inversion complementation (T->G on hg38, A->C on t2t).
+    hg38_txt = (out_dir / "positions" / "hg38.txt").read_text(encoding="utf-8")
+    t2t_txt = (out_dir / "positions" / "t2t.txt").read_text(encoding="utf-8")
+    assert "chrY\tA4737\tA0-T\t6252470\tT->G\tT\tG" in hg38_txt
+    assert "chrY\tA4737\tA0-T\t10221004\tA->C\tA\tC" in t2t_txt
+    assert "BAD_SNP" not in hg38_txt
