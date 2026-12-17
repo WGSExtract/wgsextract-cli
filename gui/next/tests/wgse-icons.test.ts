@@ -96,7 +96,7 @@ test("#2289: jobIcon maps job ops to finalized WGSE icons and leaves unknown ops
   assert.equal(jobIcon("ancestry/admixture"), "ancestry");
   assert.equal(jobIcon("lineage/y"), "haplogroup");
   assert.equal(jobIcon("lineage/ystr"), "y-chromosome");
-  assert.equal(jobIcon("microarray"), "microarray");
+  assert.equal(jobIcon("microarray/make"), "microarray");
   assert.equal(jobIcon("unknown/op"), undefined);
   assert.equal(jobIcon(undefined), undefined);
 });

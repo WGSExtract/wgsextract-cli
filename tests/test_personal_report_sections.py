@@ -617,7 +617,7 @@ def test_a_failed_run_marks_its_section_failed(sample):
     _manifest(
         sample,
         "HG002_microarray",
-        "microarray",
+        "microarray make",
         inputs=((sample / "HG002.cram", "input"),),
         outputs=((sample / "HG002_CombinedKit.txt", "combined_kit"),),
         status="failed",
@@ -625,7 +625,7 @@ def test_a_failed_run_marks_its_section_failed(sample):
     microarray = pr.build_report(sample)["sections"]["microarray"]
     assert microarray["status"] == "failed"
     assert "tool crashed" in microarray["error"]
-    assert microarray["missing"][0]["command"].startswith("wgsextract microarray")
+    assert microarray["missing"][0]["command"].startswith("wgsextract microarray make")
 
 
 def test_outside_a_workspace_the_overview_falls_back_to_info(tmp_path):

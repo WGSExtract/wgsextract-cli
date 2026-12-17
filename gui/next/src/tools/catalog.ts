@@ -85,7 +85,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.identify-a-dna-test-chip");
     },
-    ops: ["info/chip"],
+    ops: ["microarray/identify"],
     keywords: "microarray vendor revision raw data",
   },
   {
@@ -204,7 +204,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.file-info-reference");
     },
-    ops: ["inspect", "inspect/build", "info/chip"],
+    ops: ["inspect", "inspect/build", "microarray/identify"],
     keywords: "analyze & report identify integrity header md5 dfasta dfna fastq vcf bam cram",
   },
   {
@@ -272,7 +272,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.dna-test-files");
     },
-    ops: ["microarray"],
+    ops: ["microarray/make"],
     keywords: "generate microarray files dna test raw kit 23andme ancestrydna ftdna gedmatch",
   },
   {
@@ -572,7 +572,7 @@ export const operationLabels: Record<string, string> = {
   get "inspect/build"() {
     return message("next.data.catalog.identify-an-alignment-s-reference");
   },
-  get "info/chip"() {
+  get "microarray/identify"() {
     return message("next.data.catalog.dna-test-chip-facts");
   },
   get "reads/sort"() {

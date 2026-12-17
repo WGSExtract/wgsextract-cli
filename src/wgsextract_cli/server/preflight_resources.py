@@ -77,7 +77,7 @@ _STEPS = {
     "annotate/chain": ["Annotate variants"],
     "call/sv": ["Call structural variants", "Index variants"],
     "call/cnv": ["Call copy-number variants", "Index variants"],
-    "microarray": ["Extract genotypes at target sites", "Export microarray files"],
+    "microarray/make": ["Extract genotypes at target sites", "Export microarray files"],
     "annotate/vep": ["Annotate variants with VEP"],
     "call/impute": ["Impute genotypes", "Write and index variants"],
 }
@@ -106,7 +106,7 @@ _DURATIONS = {
     "reads/align": "ButtonAlignBAM",
     "reads/sort": "GenSortedBAM",
     "reads/index": "GenBAMIndex",
-    "microarray": "ButtonMicroarrayDNA",
+    "microarray/make": "ButtonMicroarrayDNA",
 }
 _MAX_FAI_BYTES = 8 << 20
 _NO_DOWNLOADS = frozenset(
@@ -236,7 +236,7 @@ def plan_resources(
             if convert_kind is not None
             else _DURATIONS.get(name)
         )
-    ) and (name != "microarray" or _is_alignment(path)):
+    ) and (name != "microarray/make" or _is_alignment(path)):
         _duration(result, _legacy_hours(action, threads), legacy=True)
 
     if not outdir or is_network_path(outdir):
@@ -284,7 +284,7 @@ def plan_resources(
                 and path.suffix.casefold() == ".cram"
             ):
                 _partial_disk(result)
-    elif name == "microarray" and _is_alignment(path):
+    elif name == "microarray/make" and _is_alignment(path):
         result["uncertainty"].append(
             "Targeted microarray calling does not have a disk or peak RAM model."
         )

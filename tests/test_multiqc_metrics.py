@@ -65,7 +65,7 @@ def test_sections_rows_and_general_stats(tmp_path):
     )
     _manifest(
         tmp_path / "k.manifest.json",
-        "microarray",
+        "microarray make",
         "/data/joint.vcf.gz",
         outputs=[
             ("k1.txt", "vendor_kit", {"no_call_rate": 0.01}),

@@ -69,7 +69,7 @@ def _guarded(guard: PathGuard | None) -> AbstractContextManager[None]:
 
 # Operations whose worker passes a VCF input's signature to ReferenceLibrary
 # (commands/microarray.py); every worker passes a BAM or CRAM's.
-_VCF_SIGNATURE_OPERATIONS = frozenset({"microarray"})
+_VCF_SIGNATURE_OPERATIONS = frozenset({"microarray/make"})
 # Operations whose worker selects its FASTA with base_args(), whose
 # resolve_reference() passes no input path: nothing beside the input, no build
 # from its header or name.

@@ -400,15 +400,15 @@ test(
         kind: "job",
         params: { properties: { input: { type: "string", format: "path" }, tree: { type: "string" } } },
       },
-      microarray: {
-        op: "microarray",
+      "microarray/make": {
+        op: "microarray/make",
         kind: "job",
         params: { properties: { input: { type: "string", format: "path" }, formats: { type: "string" } } },
       },
     };
     const cases = [
       ["y-haplogroup", "lineage/y", "https://github.com", "CC-BY-4.0 tree; CC-BY-SA YBrowse positions"],
-      ["microarray", "microarray", "https://ftp.ncbi.nlm.nih.gov", "NCBI: public domain"],
+      ["microarray", "microarray/make", "https://ftp.ncbi.nlm.nih.gov", "NCBI: public domain"],
     ];
     const launches = await runConcurrent(
       cases.map(async ([slug, opId, host, licence]) => {
@@ -475,7 +475,7 @@ test(
           });
           await page.route("**/api/next/jobs/job-*", (route) => {
             const id = route.request().url().split("/api/next/jobs/")[1].split("?")[0];
-            const op = id.includes("microarray") ? "microarray" : "lineage/y";
+            const op = id.includes("microarray") ? "microarray/make" : "lineage/y";
             return route.fulfill({
               json: { id, op, status: "succeeded", created: "2026-01-01", finished: "2026-01-01" },
             });

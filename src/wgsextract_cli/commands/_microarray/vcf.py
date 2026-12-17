@@ -55,7 +55,7 @@ from wgsextract_cli.core.variant_sample import (
 from .combined import _command_lines, _fasta_chromosomes, _open_text
 
 if TYPE_CHECKING:
-    from wgsextract_cli.api._specs.microarray import MicroarrayParams
+    from wgsextract_cli.api._specs.microarray import MicroarrayMakeParams
 
 # Reads with MAPQ under 10 could belong elsewhere in the genome. With them, a
 # marker where every read has MAPQ 0 (a duplicated region, or ALT-unaware
@@ -149,7 +149,7 @@ def _report_contig(progress: ContigProgress, chrom: str, future: Future[Any]) ->
 
 
 def _parallel_contigs(
-    params: MicroarrayParams,
+    params: MicroarrayMakeParams,
     threads: str,
     ref_vcf_tab: str,
     input_chroms: list[str] | None,
@@ -777,7 +777,7 @@ def _no_call_low_confidence_imputed(
 
 def _prepare_microarray_vcf(
     *,
-    params: MicroarrayParams,
+    params: MicroarrayMakeParams,
     outdir: str,
     base_name: str,
     is_vcf: bool,

@@ -47,7 +47,7 @@ _ALLOWED_UPLOAD_CONTENT_TYPES = frozenset(
 )
 
 _BATCH_PATH = "/v1/jobs/analysis-batch"
-_BATCH_OPERATIONS = ("lineage/mt", "lineage/y", "microarray")
+_BATCH_OPERATIONS = ("lineage/mt", "lineage/y", "microarray/make")
 _BATCH_MAX_JOBS = 128
 
 _PUBLIC_DOWNLOADS_PATH = "/v1/downloads"

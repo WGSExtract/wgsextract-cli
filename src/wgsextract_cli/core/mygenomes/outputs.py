@@ -47,7 +47,7 @@ _STATS: dict[str, tuple[tuple[str, str, int | None], ...]] = {
         ("reference_model", "reference", None),
         ("sex", "sex", None),
     ),
-    "info chip": (
+    "microarray identify": (
         ("probes", "probes", None),
         ("nocalls", "nocalls", None),
         ("revision", "chip", None),

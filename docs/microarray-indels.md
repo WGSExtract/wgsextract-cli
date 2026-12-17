@@ -11,7 +11,7 @@ to each selected chip/export layout, rather than inferring DNA alleles from a
 person's `II`, `DD` or `DI` call:
 
 ```sh
-wgsextract microarray --input sample.bam --ref reference \
+wgsextract microarray make --input sample.bam --ref reference \
   --formats 23andme_v5,ancestry_v2cd \
   --indel-manifest 23andme_v5=exact-chip-build37.csv \
   --indel-manifest ancestry_v2cd=another-exact-chip-build37.csv.zip \

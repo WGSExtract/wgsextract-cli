@@ -687,7 +687,7 @@ var nativeGuidedOperations = map[string]struct{}{
 	"reads/subset":        {},
 	"reads/extract":       {},
 	"consensus/dfasta":    {},
-	"info/chip":           {},
+	"microarray/identify": {},
 	"inspect":             {},
 	"qc/fastqc":           {},
 	"qc/vcf":              {},
@@ -1011,7 +1011,7 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 			return false
 		}
 	}
-	if job.Op == "info/chip" {
+	if job.Op == "microarray/identify" {
 		if !isTruthyParam(job.Params["detailed"]) {
 			return false
 		}
@@ -1165,11 +1165,11 @@ func isGuidedSourceMatch(ctx context.Context, job *jobSnapshot, resolvedSource s
 		}
 		foundOutput = true
 	}
-	// Detailed info/chip with --no-html records structured metrics/details without
+	// Detailed microarray/identify with --no-html records structured metrics/details without
 	// writing output files; accept once input verification passed (while still
 	// verifying every output above whenever outputs were recorded).
 	if !foundOutput && len(job.Result.Outputs) == 0 {
-		if job.Op == "info/chip" {
+		if job.Op == "microarray/identify" {
 			return true
 		}
 	}

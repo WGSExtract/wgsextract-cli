@@ -33,7 +33,7 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "reads/extract": {"region": "chrM"},
     "reads/subset": {"fraction": 0.5},
     "extract/region": {"formats": "bam"},
-    "info/chip": {"input": _FILE},
+    "microarray/identify": {"input": _FILE},
     "qc/coverage": {"input": _FILE},
     "lookup/variant": {"locus": "GRCh38:chr1:1"},
     "raw/phase": {"mother": _FILE},

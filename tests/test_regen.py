@@ -164,7 +164,7 @@ def test_regen_resolve_rebuilds_and_stages_all_generated_outputs(
             encoding="utf-8"
         )
     )
-    assert "/v1/ops/microarray" in document["paths"]
+    assert "/v1/ops/microarray/make" in document["paths"]
     assert "export interface Job {" in (
         regen_repo / "gui/app/shared/generated/server-transport.ts"
     ).read_text(encoding="utf-8")

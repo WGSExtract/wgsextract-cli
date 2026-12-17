@@ -35,7 +35,7 @@
   let folderReceipt = $state<string>();
   const files = $derived(checked ?? recorded);
   const guides = $derived(
-    job.op === "microarray" && job.status === "succeeded" && (demo || checked)
+    job.op === "microarray/make" && job.status === "succeeded" && (demo || checked)
       ? files.flatMap((file) => {
           const guide = exportDestination(file);
           return guide && (!file.state || file.state === "available") ? [{ file, guide }] : [];
@@ -60,7 +60,7 @@
 
   $effect(() => {
     const target = job.id;
-    if (revision < 0 || demo || (recorded.length === 0 && job.op !== "microarray")) {
+    if (revision < 0 || demo || (recorded.length === 0 && job.op !== "microarray/make")) {
       checking = false;
       return;
     }
@@ -132,7 +132,7 @@
   {#if files.length}
     <ul class="sheet sheet-rows job-list">
       {#each files as file, index (file)}
-        {@const guide = job.op === "microarray" && exportDestination(file)}
+        {@const guide = job.op === "microarray/make" && exportDestination(file)}
         {@const path = !remote() ? outputs[file.outputIndex ?? index]?.path : undefined}
         <li class="sheet-row result-file">
           <div class="sheet-row-main">

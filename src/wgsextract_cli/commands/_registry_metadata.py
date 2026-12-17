@@ -32,14 +32,9 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
         "Inspect a BAM/CRAM, FASTQ, VCF/BCF or dFASTA (.dfna) file.",
     ),
     CommandTier(
-        "info",
-        CORE,
-        "Coverage reports and microarray chip identification.",
-    ),
-    CommandTier(
         "microarray",
         CORE,
-        "Make 23andMe/AncestryDNA-style raw-data files to upload.",
+        "Make, identify, compare, merge and lift microarray files.",
     ),
     CommandTier(
         "lineage",
@@ -215,7 +210,7 @@ JOURNEYS: tuple[Journey, ...] = (
         "Sequencing.com, ...)",
         (
             ("inspect", "check the reference build, file health and coverage"),
-            ("microarray", "make 23andMe/AncestryDNA-style files to upload"),
+            ("microarray make", "make 23andMe/AncestryDNA-style files to upload"),
             ("lineage y", "find the paternal haplogroup"),
             ("lineage mt", "find the maternal haplogroup"),
             *_THEN_VARIANTS,
@@ -250,7 +245,7 @@ JOURNEYS: tuple[Journey, ...] = (
     ),
     Journey(
         "A consumer raw-data file (23andMe, AncestryDNA, ...)",
-        (("info chip", "identify the vendor, chip and revision"),),
+        (("microarray identify", "identify the vendor, chip and revision"),),
     ),
 )
 

@@ -28,7 +28,7 @@ const ops = [
   variantJob("vcf/index"),
   job("qc/coverage", { quick: { type: "boolean" } }),
   job("reads/convert", { to: { type: "string", enum: ["cram", "bam", "fastq", "ubam"] }, ref: path }),
-  job("microarray", { formats: { type: "string" } }),
+  job("microarray/make", { formats: { type: "string" } }),
   job("report/make"),
   job("annotate/clinvar"),
   job("methylation/pileup"),
@@ -517,7 +517,7 @@ test(
       },
       {
         task: "microarray",
-        op: "microarray",
+        op: "microarray/make",
         label: "Made from",
         field: "CPU threads",
         role: "spinbutton",

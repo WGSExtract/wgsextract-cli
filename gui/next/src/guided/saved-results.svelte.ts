@@ -15,7 +15,7 @@ export const guidedResultOps: ReadonlySet<string> = new SvelteSet([
   "lineage/mt",
   "reads/extract",
   "consensus/dfasta",
-  "info/chip",
+  "microarray/identify",
 ]);
 
 export const fileOriginOps: ReadonlySet<string> = new SvelteSet(["inspect", "qc/coverage"]);
@@ -48,7 +48,7 @@ export const fileDetailOps: ReadonlySet<string> = new SvelteSet([
   "reads/realign",
   "vcf/export",
   "vcf/compare",
-  "microarray",
+  "microarray/make",
   "microarray/compare",
   "microarray/liftover",
   "microarray/merge",

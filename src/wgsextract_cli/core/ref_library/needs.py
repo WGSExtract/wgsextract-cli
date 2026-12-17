@@ -35,7 +35,7 @@ GENOME_COMMANDS = frozenset(
         "call y",
         "lineage mt",
         "methylation pileup",
-        "microarray",
+        "microarray make",
         "qc contamination",
         "consensus dfasta",
         "health cyp2d6",

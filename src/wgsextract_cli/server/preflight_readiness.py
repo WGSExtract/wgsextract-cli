@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from wgsextract_cli.api._params import Params
-from wgsextract_cli.api._specs.microarray import MicroarrayParams
+from wgsextract_cli.api._specs.microarray import MicroarrayMakeParams
 from wgsextract_cli.api.vcf_specs.calling import CallAllParams, call_types
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
@@ -101,10 +101,10 @@ _ALIGNMENT_INDEX = frozenset(
 )
 _VARIANT_INDEX = frozenset({"annotate/custom", "vcf/merge", "annotate/vep"})
 _COORDINATE = (
-    _ALIGNMENT_INDEX | _CALLERS | {"reads/index", "microarray", "annotate/vep"}
+    _ALIGNMENT_INDEX | _CALLERS | {"reads/index", "microarray/make", "annotate/vep"}
 )
 _REFERENCE = _CALLERS | {
-    "microarray",
+    "microarray/make",
     "annotate/custom",
     "call/impute",
     "annotate/vep",
@@ -172,7 +172,7 @@ def check_inputs(
                     continue
                 if (
                     kind == "dfasta"
-                    and isinstance(params, MicroarrayParams)
+                    and isinstance(params, MicroarrayMakeParams)
                     and field == "input"
                 ):
                     readiness.retains_combined_kit = _dfasta_combined_kit(params, path)
@@ -240,7 +240,7 @@ def check_inputs(
     return readiness
 
 
-def _dfasta_combined_kit(params: MicroarrayParams, path: Path) -> bool | None:
+def _dfasta_combined_kit(params: MicroarrayMakeParams, path: Path) -> bool | None:
     from wgsextract_cli.commands.microarray import retains_combined_kit
     from wgsextract_cli.core.raw.dfasta_targets import resolve_dfasta_library_args
     from wgsextract_cli.core.raw.reader import is_dfasta_file
@@ -541,7 +541,7 @@ def _check_one(
         alignment or name in {"annotate/custom", "call/impute", "annotate/vep"}
     )
     analysis_reference = (
-        name == "microarray"
+        name == "microarray/make"
         or (name in {"ancestry/admixture", "lineage/mt"} and alignment)
         or (
             name == "lineage/y"
@@ -883,7 +883,7 @@ def _reference_diagnostics(
         if (
             required
             or kind == "cram"
-            or name in _CALLERS | {"microarray"}
+            or name in _CALLERS | {"microarray/make"}
             or convert_to == "cram"
             or (alignment and name == "annotate/vep")
         ):
@@ -994,7 +994,7 @@ def _reference_diagnostics(
         if not reference_lengths:
             return rows
     if (
-        isinstance(params, MicroarrayParams)
+        isinstance(params, MicroarrayMakeParams)
         and not offline_sidecars
         and reference.is_file()
     ):

@@ -198,11 +198,11 @@ func TestExtractSexReceiptRequiresFullSignatureAndRejectsChip(t *testing.T) {
 		t.Fatalf("expected nil receipt when input_signature size mismatches source")
 	}
 
-	// 4. info/chip --detailed is NEVER promoted to library sex evidence.
+	// 4. microarray/identify --detailed is NEVER promoted to library sex evidence.
 	chipRec := decodeJobRecordFromJSON(t, `{
 		"schema": "wgsextract.job/1",
 		"id": "bbbbbbbb-1111-4222-8333-444444444444",
-		"op": "info/chip",
+		"op": "microarray/identify",
 		"kind": "job",
 		"status": "succeeded",
 		"created": "2026-04-12T00:00:00+00:00",
@@ -223,7 +223,7 @@ func TestExtractSexReceiptRequiresFullSignatureAndRejectsChip(t *testing.T) {
 		}
 	}`)
 	if ExtractSexReceipt(chipRec, 0, false) != nil {
-		t.Fatalf("expected nil receipt for info/chip --detailed (never promoted)")
+		t.Fatalf("expected nil receipt for microarray/identify --detailed (never promoted)")
 	}
 }
 

@@ -18,7 +18,7 @@ same columns, types and provenance in both formats.
 | `microarray` | Every target's genotype, before liftover and vendor formatting (CHM13 inputs: projected to GRCh37) | Written only with `--format` | `<stem>_genotypes.parquet` |
 
 The vendor microarray files, VCF, BAM/CRAM and bedMethyl files keep their own formats,
-because downstream tools need them exactly. `microarray --formats` still picks
+because downstream tools need them exactly. `microarray make --formats` still picks
 the vendor formats; `--format` only adds the genotype table.
 
 `methylation regions` streams either sorted BGZF bedMethyl or typed

@@ -595,6 +595,7 @@ class TestMicroarraySmoke:
         # 2. Run microarray command
         args = [
             "microarray",
+            "make",
             "--input",
             input_vcf_gz,
             "--ref",

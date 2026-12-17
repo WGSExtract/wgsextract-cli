@@ -92,7 +92,9 @@ def test_1087_inferred_output_symlink_cannot_escape_allowed_input_folder(tmp_pat
 
 def test_1087_zip_request_is_refused_before_any_file_open(tmp_path, monkeypatch):
     guard = PathGuard([tmp_path])
-    params = params_from_json(find("info/chip"), {"input": "//host/share/sample.zip"})
+    params = params_from_json(
+        find("microarray/identify"), {"input": "//host/share/sample.zip"}
+    )
 
     def forbidden_open(*args, **kwargs):
         raise AssertionError("an unvalidated request path was opened")

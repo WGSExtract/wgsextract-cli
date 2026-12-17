@@ -86,7 +86,7 @@ from .combined import (
 from .vcf import _expand_gvcf_targets, _prepare_microarray_vcf
 
 if TYPE_CHECKING:
-    from wgsextract_cli.api._specs.microarray import MicroarrayParams
+    from wgsextract_cli.api._specs.microarray import MicroarrayMakeParams
 
 
 def _regions(region: str | None) -> list[tuple[str, int, int]]:
@@ -299,7 +299,7 @@ def _unmasked_chrx_par_sites(
 
 
 def run_chm13(
-    params: MicroarrayParams,
+    params: MicroarrayMakeParams,
     lib: ReferenceLibrary,
     ref_fasta: str,
     outdir: str,

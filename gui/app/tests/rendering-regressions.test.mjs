@@ -44,7 +44,7 @@ function wgsCommand(pageID, actionID, fieldValues = {}, checkedOptions = {}) {
 test("WGSExtract new options do not change default argv or selected formats", () => {
   // contract: moving microarray export (#1984) preserves the default BAM invocation.
   assert.deepEqual(wgsCommand("dna-test-files", "microarray-generate"), [
-    "microarray", "--input", "sample.bam", "--formats", "23andme_v35,23andme_v5,all",
+    "microarray", "make", "--input", "sample.bam", "--formats", "23andme_v35,23andme_v5,all",
   ]);
   for (const [page, action, flag] of [
     ["extract", "region-y", "--poz"], ["extract", "region-y", "--ybrowse"],
@@ -66,12 +66,12 @@ test("#1984 DNA-test files uses the selected shared input without falling back t
   assert.equal(disabledReason(action, context), undefined, "an unused BAM/CRAM index does not block VCF export");
   // contract: the CLI takes exactly one input, with spaces preserved.
   assert.deepEqual(renderedCommand(action.command, context).arguments, [
-    "microarray", "--input", "my sample.vcf.gz", "--formats", "23andme_v35,23andme_v5,all", "--sample", "Person1",
+    "microarray", "make", "--input", "my sample.vcf.gz", "--formats", "23andme_v35,23andme_v5,all", "--sample", "Person1",
   ]);
   // contract: BAM paths are literal and the CLI rejects the VCF-only --sample flag for BAM/CRAM.
   assert.deepEqual(renderedCommand(action.command, wgsContext({
     ...fromVCF, microarray_input_source: "bam_path", bam_path: "sample.bam ",
-  })).arguments, ["microarray", "--input", "sample.bam ", "--formats", "23andme_v35,23andme_v5,all"]);
+  })).arguments, ["microarray", "make", "--input", "sample.bam ", "--formats", "23andme_v35,23andme_v5,all"]);
   assert.deepEqual(missingPlaceholders(action.command, wgsContext({
     ...fromVCF, bam_path: "previous.bam", vcf_path: "",
   })), ["vcf_path"]);
@@ -156,7 +156,7 @@ test("WGSExtract opt-in policies render flags and preserve manifest paths with s
     assert.deepEqual(wgsCommand("dna-test-files", "microarray-generate", {}, {
       microarray_formats: ["aadr_2m"],
     }), [
-      "microarray", "--input", "sample.bam", "--formats", "aadr_2m",
+      "microarray", "make", "--input", "sample.bam", "--formats", "aadr_2m",
     ]);
     const library = wgsPages.find((item) => item.id === "library");
     const libraryActions = library.sections.flatMap((section) => [
@@ -169,7 +169,7 @@ test("WGSExtract opt-in policies render flags and preserve manifest paths with s
     assert.deepEqual(aadrArgs, [["ref", "aadr", "--install"], ["ref", "aadr", "--delete"]]);
     assert.ok(!wgsCommand("dna-test-files", "microarray-generate").includes("aadr_2m"));
   });
-  assert.deepEqual(args.slice(3), [
+  assert.deepEqual(args.slice(4), [
     "--formats", "aadr_1240k,aadr_ho,myheritage_v3",
     "--min-gq", "20", "--min-dp", "5", "--strand-ambiguous", "no-call",
     "--resolve-rsids", "--no-assume-hom-ref", "--exclude-filtered", "--call-reasons",
