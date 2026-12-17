@@ -170,12 +170,12 @@ def test_params_coerce_paths_and_validate():
     with pytest.raises(api.UsageError):
         api.CallSmallParams(input=Path("a.bam"), ploidy="1", ploidy_file=Path("p.txt"))
     with pytest.raises(api.UsageError, match="microarray raw-data file"):
-        api.ChipParams()
+        api.MicroarrayIdentifyParams()
     with pytest.raises(api.UsageError, match="--input required with --detailed"):
-        api.ChipParams(detailed=True)
+        api.MicroarrayIdentifyParams(detailed=True)
     with pytest.raises(api.UsageError, match="--input required with --detailed"):
-        api.ChipParams(detailed=True, list_revisions=True)
-    assert api.ChipParams(list_revisions=True).input is None
+        api.MicroarrayIdentifyParams(detailed=True, list_revisions=True)
+    assert api.MicroarrayIdentifyParams(list_revisions=True).input is None
     with pytest.raises(AttributeError):
         params.detailed = True  # type: ignore[misc]
 
@@ -184,7 +184,9 @@ def test_from_namespace_reads_cli_values_and_defaults_the_rest():
     namespace = argparse.Namespace(
         input="a.cram", formats="23andme_v5", indel_manifest=["m1.tsv", "m2.tsv"]
     )
-    assert from_namespace(api.MicroarrayParams, namespace) == api.MicroarrayParams(
+    assert from_namespace(
+        api.MicroarrayMakeParams, namespace
+    ) == api.MicroarrayMakeParams(
         input=Path("a.cram"), formats="23andme_v5", indel_manifest=("m1.tsv", "m2.tsv")
     )
     # Attributes the namespace lacks take the field defaults.
@@ -229,9 +231,9 @@ def test_json_schema_has_choices_and_required():
 
 
 def test_chip_list_is_quiet_and_structured(capsys):
-    result = api.info.chip(api.ChipParams(list_revisions=True))
+    result = api.microarray.identify(api.MicroarrayIdentifyParams(list_revisions=True))
     assert result.status == "ok" and result.exit_code == 0
-    assert result.command == "info chip"
+    assert result.command == "microarray identify"
     assert result.details["revisions"]
     assert result.provenance.params["list_revisions"] is True
     assert capsys.readouterr().out == ""
@@ -241,7 +243,9 @@ def test_chip_list_is_quiet_and_structured(capsys):
 @pytest.mark.parametrize("given", [True, False], ids=["outdir", "config-folder"])
 def test_chip_list_saves_html_page(tmp_path, given):
     outdir = tmp_path if given else None
-    result = api.info.chip(api.ChipParams(list_revisions=True, outdir=outdir))
+    result = api.microarray.identify(
+        api.MicroarrayIdentifyParams(list_revisions=True, outdir=outdir)
+    )
     page = ((outdir or get_config_path().parent) / "known_chips.html").absolute()
     assert {o.role: Path(o.path) for o in result.outputs} == {"chip_list_html": page}
     assert all(r["id"] in page.read_text("utf-8") for r in result.details["revisions"])
@@ -258,7 +262,7 @@ def test_chip_detailed_and_list_default_implied_paths_and_outputs(tmp_path):
         "rs2\t1\t2000\tAG\n",
         encoding="utf-8",
     )
-    params = api.ChipParams(input=raw, detailed=True, list_revisions=True)
+    params = api.MicroarrayIdentifyParams(input=raw, detailed=True, list_revisions=True)
     detailed_folder = params.detailed_page_folder()
     list_folder = params.list_page_folder()
     assert detailed_folder is not None and list_folder is not None
@@ -269,7 +273,7 @@ def test_chip_detailed_and_list_default_implied_paths_and_outputs(tmp_path):
     assert detailed_folder.expanduser().absolute() in implied_folders
     assert list_folder.expanduser().absolute() in implied_folders
 
-    result = api.info.chip(params)
+    result = api.microarray.identify(params)
     assert result.status == "ok"
     assert result.details["totals"]["num_probes"] == 2
     assert result.details["revisions"]
@@ -293,12 +297,14 @@ def test_chip_detailed_and_list_default_implied_paths_and_outputs(tmp_path):
 def test_cancelled_before_start():
     token = api.CancelToken()
     token.cancel()
-    result = api.info.chip(
-        api.ChipParams(list_revisions=True), cancel=token, check=False
+    result = api.microarray.identify(
+        api.MicroarrayIdentifyParams(list_revisions=True), cancel=token, check=False
     )
     assert (result.status, result.exit_code) == ("cancelled", 130)
     with pytest.raises(api.CommandFailed) as raised:
-        api.info.chip(api.ChipParams(list_revisions=True), cancel=token)
+        api.microarray.identify(
+            api.MicroarrayIdentifyParams(list_revisions=True), cancel=token
+        )
     assert raised.value.exit_code == 130
     assert raised.value.result.error is not None
 
@@ -599,7 +605,7 @@ def test_config_is_loaded_on_first_call(monkeypatch, tmp_path):
     saved = dict(settings)
     settings.clear()
     try:
-        api.info.chip(api.ChipParams(list_revisions=True))
+        api.microarray.identify(api.MicroarrayIdentifyParams(list_revisions=True))
         assert settings["cpu_threads"] == 3
     finally:
         settings.clear()
@@ -623,8 +629,8 @@ def test_cancelling_a_call_leaves_other_calls_tools_running():
     try:
         token = api.CancelToken()
         token.cancel()
-        result = api.info.chip(
-            api.ChipParams(list_revisions=True), cancel=token, check=False
+        result = api.microarray.identify(
+            api.MicroarrayIdentifyParams(list_revisions=True), cancel=token, check=False
         )
         assert result.status == "cancelled"
         assert other.poll() is None
@@ -863,7 +869,7 @@ class HoldFirstLoad(logging.Handler):
 
 logging.getLogger().addHandler(HoldFirstLoad())
 reader = threading.Thread(
-    target=api.info.chip, args=(api.ChipParams(list_revisions=True),)
+    target=api.microarray.identify, args=(api.MicroarrayIdentifyParams(list_revisions=True),)
 )
 reader.start()
 assert loading.wait(timeout=60)
@@ -926,7 +932,9 @@ def test_use_config_inside_a_scope_selects_the_process_config(tmp_path):
         api.use_config(chosen)
         seen.append(settings.get("reference_library"))
     seen.append(settings.get("reference_library"))
-    api.info.chip(api.ChipParams(list_revisions=True), progress=progress)
+    api.microarray.identify(
+        api.MicroarrayIdentifyParams(list_revisions=True), progress=progress
+    )
     # The running call keeps the settings it started with.
     assert seen == [str(scoped_library), str(chosen_library), str(chosen_library)]
     assert settings.get("reference_library") == str(later_library)

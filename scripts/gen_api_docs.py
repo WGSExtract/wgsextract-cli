@@ -21,7 +21,6 @@ from wgsextract_cli.commands._certification import command_certification
 
 GROUPS = (
     api.inspect,
-    api.info,
     api.extract,
     api.qc,
     api.ancestry,

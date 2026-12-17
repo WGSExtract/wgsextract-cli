@@ -118,6 +118,8 @@ const RETIRED_OPS = new Set([
   "vcf/info",
   "raw/info",
   "bam/identify",
+  "microarray",
+  "info/chip",
 ]);
 
 function loadApiSpec(): MockSchema {

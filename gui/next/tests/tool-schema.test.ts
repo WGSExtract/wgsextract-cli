@@ -371,10 +371,10 @@ test("#1992: an empty score checklist cannot silently start the server’s defau
 });
 
 test("#2201: microarray tool recipe defaults to Classic recommended formats and exposes the full matrix", () => {
-  assert.deepEqual(initialRecipeDrafts("microarray", "microarray"), { formats: "all,23andme_v5,23andme_v35" });
+  assert.deepEqual(initialRecipeDrafts("microarray/make", "microarray"), { formats: "all,23andme_v5,23andme_v35" });
   assert.deepEqual(initialRecipeDrafts(scoresOp, "scores"), { annotations: "" });
   assert.deepEqual(initialRecipeDrafts("call/all", "call-variants"), {});
-  const formats = recipeFor("microarray", "microarray")?.rows.find(
+  const formats = recipeFor("microarray/make", "microarray")?.rows.find(
     (row) => typeof row !== "string" && row.name === "formats"
   );
   assert.ok(formats && typeof formats !== "string");
@@ -382,14 +382,19 @@ test("#2201: microarray tool recipe defaults to Classic recommended formats and 
   assert.equal(formats.choices?.length, 34);
 
   const schema: InputSchema = { properties: { formats: { type: "string" } } };
-  assert.match(recipeErrors("microarray", "microarray", schema, { formats: "aadr_2m" }).formats ?? "", /AADR 2M/);
+  assert.match(recipeErrors("microarray/make", "microarray", schema, { formats: "aadr_2m" }).formats ?? "", /AADR 2M/);
   assert.match(
-    recipeErrors("microarray", "microarray", schema, { formats: "23andme_v5, AADR-2M" }, { aadr2mInstalled: false })
-      .formats ?? "",
+    recipeErrors(
+      "microarray/make",
+      "microarray",
+      schema,
+      { formats: "23andme_v5, AADR-2M" },
+      { aadr2mInstalled: false }
+    ).formats ?? "",
     /AADR 2M/
   );
   assert.deepEqual(
-    recipeErrors("microarray", "microarray", schema, { formats: "23andme_v5,aadr_2m" }, { aadr2mInstalled: true }),
+    recipeErrors("microarray/make", "microarray", schema, { formats: "23andme_v5,aadr_2m" }, { aadr2mInstalled: true }),
     {}
   );
 
@@ -397,38 +402,41 @@ test("#2201: microarray tool recipe defaults to Classic recommended formats and 
     properties: { formats: { type: "string" }, aadr_sample_id: { type: "string" } },
   };
   assert.match(
-    recipeErrors("microarray", "microarray", aadrSchema, { formats: "aadr_1240k", aadr_sample_id: "research 01" })
+    recipeErrors("microarray/make", "microarray", aadrSchema, { formats: "aadr_1240k", aadr_sample_id: "research 01" })
       .aadr_sample_id ?? "",
     /1–39 ASCII letters/
   );
   assert.deepEqual(
-    recipeErrors("microarray", "microarray", aadrSchema, { formats: "aadr_1240k", aadr_sample_id: " research_01 " }),
+    recipeErrors("microarray/make", "microarray", aadrSchema, {
+      formats: "aadr_1240k",
+      aadr_sample_id: " research_01 ",
+    }),
     {}
   );
   assert.deepEqual(
-    recipeErrors("microarray", "microarray", aadrSchema, { formats: "23andme_v5", aadr_sample_id: "research 01" }),
+    recipeErrors("microarray/make", "microarray", aadrSchema, { formats: "23andme_v5", aadr_sample_id: "research 01" }),
     {}
   );
 
   const trimmedParams: Record<string, string> = { aadr_sample_id: " research_01 " };
-  normalizeRecipeParams("microarray", trimmedParams);
+  normalizeRecipeParams("microarray/make", trimmedParams);
   assert.deepEqual(trimmedParams, { aadr_sample_id: "research_01" });
 
   const blankParams: Record<string, string> = { aadr_sample_id: "   " };
-  normalizeRecipeParams("microarray", blankParams);
+  normalizeRecipeParams("microarray/make", blankParams);
   assert.deepEqual(blankParams, {});
 
   assert.match(
-    savedToolProblems("microarray", undefined, { formats: "23andme_v5,aadr_2m" }, false).formats ?? "",
+    savedToolProblems("microarray/make", undefined, { formats: "23andme_v5,aadr_2m" }, false).formats ?? "",
     /AADR 2M/
   );
   assert.match(
-    savedToolProblems("microarray", undefined, { formats: "23andme_v5,aadr_2m" }, true, true).formats ?? "",
+    savedToolProblems("microarray/make", undefined, { formats: "23andme_v5,aadr_2m" }, true, true).formats ?? "",
     /Couldn’t check installed data/
   );
-  assert.deepEqual(savedToolProblems("microarray", undefined, { formats: "23andme_v5" }, true, true), {});
-  assert.deepEqual(savedToolProblems("microarray", undefined, { formats: "23andme_v5,aadr_2m" }, true), {});
-  assert.deepEqual(savedToolProblems("microarray", undefined, { formats: "23andme_v5" }, false), {});
+  assert.deepEqual(savedToolProblems("microarray/make", undefined, { formats: "23andme_v5" }, true, true), {});
+  assert.deepEqual(savedToolProblems("microarray/make", undefined, { formats: "23andme_v5,aadr_2m" }, true), {});
+  assert.deepEqual(savedToolProblems("microarray/make", undefined, { formats: "23andme_v5" }, false), {});
   assert.deepEqual(savedToolProblems("call/all", undefined, { formats: "aadr_2m" }, false), {});
 });
 

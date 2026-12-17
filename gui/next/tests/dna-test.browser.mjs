@@ -79,7 +79,7 @@ test(
     await page.route(`${url}/v1/library`, (route) => route.fulfill({ json: library }));
     await page.route("**/v1/estimate", async (route) => {
       const { op, params } = route.request().postDataJSON();
-      if (op !== "microarray" || params.input !== path) return route.fallback();
+      if (op !== "microarray/make" || params.input !== path) return route.fallback();
       const response = await route.fetch();
       const estimate = await response.json();
       if (params.ref !== "/data/unknown.fa") estimate.retains_combined_kit = !params.ref;
@@ -138,7 +138,7 @@ test(
 
     const [response] = await Promise.all([
       page.waitForResponse(
-        (response) => response.url() === `${url}/v1/ops/microarray` && response.request().method() === "POST",
+        (response) => response.url() === `${url}/v1/ops/microarray/make` && response.request().method() === "POST",
         { timeout: 10_000 }
       ),
       run.and(page.locator(":enabled")).press("Enter"),
@@ -312,7 +312,7 @@ test(
 
     const [response] = await Promise.all([
       page.waitForResponse(
-        (response) => response.url() === `${url}/v1/ops/microarray` && response.request().method() === "POST",
+        (response) => response.url() === `${url}/v1/ops/microarray/make` && response.request().method() === "POST",
         { timeout: 10_000 }
       ),
       run.and(page.locator(":enabled")).click(),
@@ -401,9 +401,9 @@ test(
     );
     await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
     const submittedBodies = [];
-    await page.route("**/v1/ops/microarray", async (route) => {
+    await page.route("**/v1/ops/microarray/make", async (route) => {
       if (route.request().method() === "GET")
-        return route.fulfill({ json: { op: "microarray", params: { properties: {} } } });
+        return route.fulfill({ json: { op: "microarray/make", params: { properties: {} } } });
       submittedBodies.push(route.request().postDataJSON());
       await route.fulfill({ status: 202, json: { id: route.request().headers()["x-wgse-job-id"] } });
     });
@@ -623,8 +623,8 @@ test(
       await releaseEventStream.promise;
       await route.abort();
     });
-    await page.route("**/v1/ops/microarray", (route) =>
-      route.fulfill({ json: { op: "microarray", params: { properties: {} } } })
+    await page.route("**/v1/ops/microarray/make", (route) =>
+      route.fulfill({ json: { op: "microarray/make", params: { properties: {} } } })
     );
     await page.route("**/v1/estimate", (route) =>
       route.fulfill({
@@ -729,8 +729,8 @@ test(
       jobsPolls += 1;
       return route.fulfill({ json: { jobs: jobList } });
     });
-    await page.route("**/v1/ops/microarray", (route) =>
-      route.fulfill({ json: { op: "microarray", params: { properties: {} } } })
+    await page.route("**/v1/ops/microarray/make", (route) =>
+      route.fulfill({ json: { op: "microarray/make", params: { properties: {} } } })
     );
     await page.route("**/v1/estimate", (route) => {
       const body = route.request().postDataJSON();
@@ -873,9 +873,9 @@ test("#1992: an unconfirmed export only resends the same job ID and settings", {
     globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
   });
   const attempts = [];
-  await page.route("**/v1/ops/microarray", async (route) => {
+  await page.route("**/v1/ops/microarray/make", async (route) => {
     if (route.request().method() === "GET")
-      return route.fulfill({ json: { op: "microarray", params: { properties: {} } } });
+      return route.fulfill({ json: { op: "microarray/make", params: { properties: {} } } });
     const id = route.request().headers()["x-wgse-job-id"];
     attempts.push({ id, body: route.request().postDataJSON() });
     if (attempts.length === 1) return route.abort();
@@ -924,9 +924,9 @@ test(
     await page.route("**/api/next/jobs/*?connect=1", (route) =>
       route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
     );
-    await page.route("**/v1/ops/microarray", async (route) => {
+    await page.route("**/v1/ops/microarray/make", async (route) => {
       if (route.request().method() === "GET")
-        return route.fulfill({ json: { op: "microarray", params: { properties: {} } } });
+        return route.fulfill({ json: { op: "microarray/make", params: { properties: {} } } });
       const id = route.request().headers()["x-wgse-job-id"];
       attempts.push({ id, body: route.request().postDataJSON() });
       if (attempts.length === 1) return route.abort();
@@ -1057,9 +1057,9 @@ test(
     await page.route("**/api/next/jobs/*?connect=1", (route) =>
       route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
     );
-    await page.route("**/v1/ops/microarray", async (route) => {
+    await page.route("**/v1/ops/microarray/make", async (route) => {
       if (route.request().method() === "GET")
-        return route.fulfill({ json: { op: "microarray", params: { properties: {} } } });
+        return route.fulfill({ json: { op: "microarray/make", params: { properties: {} } } });
       const id = route.request().headers()["x-wgse-job-id"];
       attempts.push({ id, body: route.request().postDataJSON() });
       if (attempts.length === 1) return route.abort();
@@ -1161,9 +1161,9 @@ test(
     await page.route("**/api/next/jobs/*?connect=1", (route) =>
       route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
     );
-    await page.route("**/v1/ops/microarray", async (route) => {
+    await page.route("**/v1/ops/microarray/make", async (route) => {
       if (route.request().method() === "GET")
-        return route.fulfill({ json: { op: "microarray", params: { properties: {} } } });
+        return route.fulfill({ json: { op: "microarray/make", params: { properties: {} } } });
       const id = route.request().headers()["x-wgse-job-id"];
       attempts.push({ id, body: route.request().postDataJSON() });
       if (attempts.length === 1) return route.abort();
@@ -1244,9 +1244,9 @@ test(
     await page.route("**/api/next/jobs/*?connect=1", (route) =>
       route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
     );
-    await page.route("**/v1/ops/microarray", async (route) => {
+    await page.route("**/v1/ops/microarray/make", async (route) => {
       if (route.request().method() === "GET")
-        return route.fulfill({ json: { op: "microarray", params: { properties: {} } } });
+        return route.fulfill({ json: { op: "microarray/make", params: { properties: {} } } });
       const id = route.request().headers()["x-wgse-job-id"];
       attempts.push({ id, body: route.request().postDataJSON() });
       if (attempts.length === 1) return route.abort();

@@ -378,6 +378,7 @@
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
               "microarray",
+              "make",
               "--input",
               "{{selectedPath.microarray_input_source}}",
               "--formats",

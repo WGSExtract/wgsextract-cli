@@ -164,6 +164,7 @@ def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
 def _microarray(bam: str, fasta: str, outdir: Path, *extra: str) -> None:
     fast_run_wgsextract(
         "microarray",
+        "make",
         *("--input", bam, "--ref", fasta, "--outdir", str(outdir)),
         *("--formats", "23andme_v3,ftdna_v2", "--threads", "2"),
         *extra,
@@ -433,13 +434,13 @@ def test_issue_1242_kits_made_before_the_fix_are_regenerated(tmp_path, library):
     """Kits made from a plain VCF before #1242 was fixed were all no-calls;
     a rerun must not reuse them."""
     fasta, _ = library
-    params = api.MicroarrayParams(
+    params = api.MicroarrayMakeParams(
         input=Path(_plain_vcf(tmp_path / "female.vcf", sim.FEMALE_VCF)),
         ref=Path(fasta),
         outdir=tmp_path / "out",
         formats="23andme_v3",
     )
-    api.microarray.generate(params)
+    api.microarray.make(params)
     sidecars = list((tmp_path / "out").glob("*.inputs.json"))
     assert sidecars
     for sidecar in sidecars:
@@ -447,7 +448,7 @@ def test_issue_1242_kits_made_before_the_fix_are_regenerated(tmp_path, library):
         del saved["inputs"]["vcf_preparation_policy"]
         sidecar.write_text(json.dumps(saved), encoding="utf-8")
 
-    rerun = api.microarray.generate(params)
+    rerun = api.microarray.make(params)
 
     reused = {Path(o.path).name: o.metrics.get("reused") for o in rerun.outputs}
     assert not reused["female_23andMe_V3.zip"]

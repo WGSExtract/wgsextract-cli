@@ -32,7 +32,7 @@ For a [chip export](microarray.md), disable the read depth and genotype
 quality thresholds because GLIMPSE2 does not supply those fields:
 
 ```sh
-wgsextract microarray --input imputed.vcf.gz --min-dp 0 --min-gq 0
+wgsextract microarray make --input imputed.vcf.gz --min-dp 0 --min-gq 0
 ```
 
 The imputation-confidence filter still applies. Run [`report`](personal-report.md)

@@ -43,8 +43,8 @@ for argument in "$@"; do
   previous="$argument"
 done
 
-# Without --ref, microarray uses the library genome matching the input.
-if [ "${1:-}" = "microarray" ] && [ -n "$microarray_ref_path" ]; then
+# Without --ref, microarray make uses the library genome matching the input.
+if [ "${1:-}" = "microarray" ] && [ "${2:-}" = "make" ] && [ -n "$microarray_ref_path" ]; then
   if [ -d "$microarray_ref_path" ]; then
     printf 'Reference genome must be a FASTA file, not the reference library directory: %s\n' "$microarray_ref_path" >&2
     printf '%s\n' "Choose an installed reference FASTA from the Reference genome dropdown on the Microarray page." >&2

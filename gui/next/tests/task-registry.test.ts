@@ -106,7 +106,7 @@ test("#2301: inline guided options cover the schema without duplicating a curate
   const ancestry = taskById("haplogroups");
   assert.ok(ancestry);
   const cases: readonly { op: string; slug?: string; curated: readonly string[] }[] = [
-    { op: "microarray", curated: microarrayControls },
+    { op: "microarray/make", curated: microarrayControls },
     { op: "reads/extract", slug: "yfull", curated: genomeExportControls("reads/extract") },
     { op: "consensus/dfasta", slug: "diploid-consensus", curated: genomeExportControls("consensus/dfasta") },
     ...conversions.map(({ op, to }) => ({ op, curated: conversionControls(op, to) })),
@@ -177,7 +177,7 @@ test("guided Convert and Microarray payloads use only fields in the CLI catalog"
     aadrSex: "M",
   });
   assert.ok(params);
-  const microarraySpec = api.microarray;
+  const microarraySpec = api["microarray/make"];
   assert.ok(microarraySpec);
   assert.deepEqual(
     Object.keys(params).filter((key) => !Object.hasOwn(microarraySpec.fields, key)),
@@ -189,11 +189,11 @@ test("guided option drafts use schema types and do not accept a nonlocal path", 
   const schema = {
     properties: { threads: { type: "integer", minimum: 1 }, outdir: { type: "string", format: "path" } },
   };
-  const valid = collectGuidedOptions(schema, "microarray", { threads: "4", outdir: "/fixture/results" });
+  const valid = collectGuidedOptions(schema, "microarray/make", { threads: "4", outdir: "/fixture/results" });
   assert.equal(valid.params.threads, 4);
   assert.equal(valid.params.outdir, "/fixture/results");
   assert.deepEqual(valid.errors, {});
-  const invalid = collectGuidedOptions(schema, "microarray", { threads: "0", outdir: "https://example.invalid/" });
+  const invalid = collectGuidedOptions(schema, "microarray/make", { threads: "0", outdir: "https://example.invalid/" });
   assert.deepEqual(Object.keys(invalid.errors).sort(), ["outdir", "threads"]);
 });
 

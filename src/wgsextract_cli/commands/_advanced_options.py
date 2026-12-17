@@ -35,7 +35,7 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
         for name in ("cadd", "clinvar", "gerp", "gnomad", "phylop", "revel")
     },
     "ref status": ("--resource-release",),
-    "microarray": (
+    "microarray make": (
         "--indel-manifest",
         "--strand-ambiguous",
         "--resolve-rsids",

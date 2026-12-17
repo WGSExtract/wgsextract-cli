@@ -85,7 +85,7 @@ const mixedInputs = new Set([
   "lineage/mt",
   "lineage/y",
   "lineage/y-private",
-  "microarray",
+  "microarray/make",
   "ancestry/relate",
   "consensus/dfasta",
   "report/make",
@@ -116,7 +116,7 @@ export function sourceFormats(op: string, field: string, slug?: string): readonl
   if (["consensus/mt", "call/mt", "extract/region", "reads/extract"].includes(op)) return [...alignment, ...dfasta];
   if (["ancestry/roh", "health/callability", "health/pgs", "health/pgx", "lookup/variant"].includes(op))
     return [...variants, ...dfasta];
-  if (op === "microarray") return [...alignmentOrVariants, ...dfasta];
+  if (op === "microarray/make") return [...alignmentOrVariants, ...dfasta];
   if (op === "methylation/regions") return [...alignment, "BEDMETHYL"];
   if (op === "inspect") return [...alignmentOrVariants, ...reads, ...dfasta];
   if (op === "reads/merge") return field === "input" ? reads : alignment;
@@ -129,7 +129,7 @@ export function sourceFormats(op: string, field: string, slug?: string): readonl
     return [...alignmentOrVariants, ...kit, ...dfasta];
   if (op === "ancestry/admixture" || op === hirisplexOp) return [...alignmentOrVariants, ...kit, ...dfasta];
   if (op === "qc/fastqc") return ["FASTQ", "BAM", "SAM"];
-  if (["info/chip", "microarray/compare", "microarray/liftover", "microarray/merge"].includes(op)) return kit;
+  if (["microarray/identify", "microarray/compare", "microarray/liftover", "microarray/merge"].includes(op)) return kit;
   if (op === "reads/split") return reads;
   return [];
 }

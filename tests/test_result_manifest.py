@@ -463,7 +463,10 @@ def test_every_subcommand_gets_its_full_command_name():
     parser, _ = cached_eager_parser()
     args = parser.parse_args(["call", "small", "--json"])
     assert args._command == "call small" and args.json is True
-    assert parser.parse_args(["info", "chip", "--list"])._command == "info chip"
+    assert (
+        parser.parse_args(["microarray", "identify", "--list"])._command
+        == "microarray identify"
+    )
     assert parser.parse_args(["inspect"])._command == "inspect"
 
 

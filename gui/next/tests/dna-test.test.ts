@@ -252,7 +252,7 @@ test("#2201: referenceResourceRevision tracks succeeded reference jobs and ignor
       { id: "probe-2", op: "ref/list", status: "succeeded" },
       { id: "running-aadr", op: "ref/aadr", status: "running" },
       { id: "failed-targets", op: "ref/microarray-targets", status: "failed" },
-      { id: "export-1", op: "microarray", status: "succeeded" },
+      { id: "export-1", op: "microarray/make", status: "succeeded" },
     ]),
     ""
   );
@@ -346,7 +346,7 @@ test("#2201: AADR 2M install outcomes handle every terminal job state", () => {
 });
 
 test("#2201: batch microarray analysis uses the shared Classic recommended preset", () => {
-  const microarray = analyses.find((recipe) => recipe.op === "microarray");
+  const microarray = analyses.find((recipe) => recipe.op === "microarray/make");
   assert.ok(microarray);
   assert.deepEqual(microarray.params("/samples/person.bam"), {
     input: "/samples/person.bam",

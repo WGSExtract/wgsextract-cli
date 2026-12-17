@@ -55,7 +55,7 @@ step snp         "$WGSE" call small --input "$BAM" --ref "$REF" --region 20 --pl
 step sample_sex  "$WGSE" library facts set --input "$BAM" --sex Male
 # This 5x sample deliberately uses the product's confidence defaults. Weak
 # evidence is no-called; the reason table explains that to the user and oracle.
-step microarray  "$WGSE" microarray --input "$BAM" --ref "$REF" --ref-vcf-tab "$TARGETS" --ploidy-file "$(dirname "$0")/hg19-mini.ploidy.txt" --formats 23andme_v5 --call-reasons --outdir "$OUT/microarray"
+step microarray  "$WGSE" microarray make --input "$BAM" --ref "$REF" --ref-vcf-tab "$TARGETS" --ploidy-file "$(dirname "$0")/hg19-mini.ploidy.txt" --formats 23andme_v5 --call-reasons --outdir "$OUT/microarray"
 step align       "$WGSE" reads align --r1 "$R1" --r2 "$R2" --ref "$REF" --outdir "$OUT/align"
 # The scenario explicitly installed this optional environment before the workload.
 step gatk        "$WGSE" call small --caller gatk --input "$BAM" --ref "$REF" --region 20:1-200000 --outdir "$OUT/gatk"

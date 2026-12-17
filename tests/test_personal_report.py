@@ -413,7 +413,7 @@ def test_sections_follow_the_runs_and_missing_ones_say_how_to_run(sample):
     ]
     assert hints["carrier_screening"] == ["wgsextract health smn -i HG002.cram"]
     assert hints["repeat_expansions"] == ["wgsextract health repeats -i HG002.cram"]
-    assert hints["microarray"] == ["wgsextract microarray -i HG002.cram"]
+    assert hints["microarray"] == ["wgsextract microarray make -i HG002.cram"]
     assert hints["clinvar"] == []
     assert hints["exon_callability"] == [  # #1177
         "wgsextract call small -i HG002.cram --reference-evidence gvcf",

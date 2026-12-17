@@ -71,7 +71,7 @@ type CoverageLookupFunc func(
 ) map[string]*CoverageSummary
 
 // SexLookupFunc resolves saved verified observed-sex evidence (from library/facts/detect-sex
-// or detailed info/chip jobs) for visible local files lacking observed sex.
+// or detailed microarray/identify jobs) for visible local files lacking observed sex.
 type SexLookupFunc func(
 	ctx context.Context,
 	targets []CoverageFileTarget,

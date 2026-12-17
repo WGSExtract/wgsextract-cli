@@ -295,6 +295,7 @@ def test_liftover_block_edges_strand_and_ambiguous_hits(tmp_path, monkeypatch):
 
     run_wgsextract(
         "microarray",
+        "make",
         *("--input", bam, "--ref", fasta, "--outdir", str(out)),
         *("--formats", "23andme_v3", "--threads", "1", "--ref-vcf-tab", targets),
     )
@@ -339,6 +340,7 @@ def test_calling_policy_depth_mapq_and_male_x(tmp_path, monkeypatch):
 
     run_wgsextract(
         "microarray",
+        "make",
         *("--input", bam, "--ref", fasta, "--outdir", str(out)),
         *("--formats", "23andme_v3", "--threads", "1", "--ref-vcf-tab", targets),
         "--call-reasons",

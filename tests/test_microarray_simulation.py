@@ -396,6 +396,7 @@ def quality_library(library):
 def _microarray(bam: str, fasta: str, outdir: Path, *extra: str) -> None:
     run_wgsextract(
         "microarray",
+        "make",
         *("--input", bam, "--ref", fasta, "--outdir", str(outdir)),
         *("--formats", "23andme_v3,ftdna_v2", "--threads", "2"),
         *extra,
@@ -408,11 +409,11 @@ def test_parallel_genotyping_reports_each_finished_chromosome(
     fasta, _ = library
     bam = _copy_male_bam(_base_male_bam, tmp_path)
     events: list[api.ProgressEvent] = []
-    params = api.MicroarrayParams(
+    params = api.MicroarrayMakeParams(
         input=Path(bam), ref=Path(fasta), outdir=tmp_path / "out", threads=2,
         formats="23andme_v3,ftdna_v2",
     )  # fmt: skip
-    api.microarray.generate(params, progress=events.append)
+    api.microarray.make(params, progress=events.append)
     contig = [event for event in events if event.stage == "contig"]
     assert sorted(event.message.split(" (")[0] for event in contig) == sorted(CONTIGS)
     assert [event.fraction for event in contig] == [0.25, 0.5, 0.75, 1.0]
@@ -883,8 +884,8 @@ def test_absent_sites_and_weak_exports_are_no_calls_by_default(tmp_path, library
             "1 4000 . A C 50 PASS . GT:DP:GQ 0/0:30:60",
         ], headers,
     )  # fmt: skip
-    result = api.microarray.generate(
-        api.MicroarrayParams(
+    result = api.microarray.make(
+        api.MicroarrayMakeParams(
             input=Path(vcf), ref=Path(fasta), outdir=tmp_path / "out",
             formats="23andme_v3,ftdna_v2", threads=1, call_reasons=True,
         )
@@ -1244,7 +1245,7 @@ def test_library_default_runs_from_an_unguarded_spawn_script(
         "logging.getLogger().setLevel(logging.INFO)\n"
         "multiprocessing.set_start_method('spawn', force=True)\n"
         "microarray_targets._FORMATS = ['23andMe_V3', 'FTDNA_V2']\n"
-        "api.microarray.generate(api.MicroarrayParams(\n"
+        "api.microarray.make(api.MicroarrayMakeParams(\n"
         f"    input={bam!r}, ref={fasta!r}, outdir={str(tmp_path / 'api')!r},\n"
         "    formats='23andme_v3,ftdna_v2', threads=2))\n", encoding="utf-8"
     )  # fmt: skip

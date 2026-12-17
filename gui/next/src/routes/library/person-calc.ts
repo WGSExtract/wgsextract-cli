@@ -11,9 +11,22 @@ import type { Params } from "../../tools/schema.ts";
 import { fileIssue, isAlignment, isMicroarray } from "./model.ts";
 
 export type PersonCalcOp =
-  "qc/coverage" | "info/chip" | "lineage/y" | "lineage/mt" | "ancestry/admixture" | "inspect" | "qc/fastqc" | "qc/vcf";
+  | "qc/coverage"
+  | "microarray/identify"
+  | "lineage/y"
+  | "lineage/mt"
+  | "ancestry/admixture"
+  | "inspect"
+  | "qc/fastqc"
+  | "qc/vcf";
 
-const PER_FILE_OPS: ReadonlySet<PersonCalcOp> = new Set(["qc/coverage", "info/chip", "inspect", "qc/fastqc", "qc/vcf"]);
+const PER_FILE_OPS: ReadonlySet<PersonCalcOp> = new Set([
+  "qc/coverage",
+  "microarray/identify",
+  "inspect",
+  "qc/fastqc",
+  "qc/vcf",
+]);
 
 const ALIGNMENT_PATH_RE = /\.(?:bam|cram|sam)$/i;
 const DFASTA_PATH_RE = /\.(?:fa|fasta|fna|dfna)(?:\.(?:gz|bgz))?$/i;
@@ -61,7 +74,7 @@ export function personCalcParams(op: PersonCalcOp, inputPath: string, extraParam
   if (op === "qc/coverage") return { input };
   if (op === "qc/fastqc") return { input, ...(extraParams ?? {}) };
   if (op === "qc/vcf") return { vcf_input: input, engine: "bcftools" };
-  if (op === "info/chip") return { input, detailed: true };
+  if (op === "microarray/identify") return { input, detailed: true };
   return { input, download: false, network: "off" };
 }
 

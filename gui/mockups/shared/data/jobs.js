@@ -25,7 +25,7 @@
     },
     {
       id: "20261111-082040-77b0de",
-      op: "microarray",
+      op: "microarray/make",
       title: "DNA-test files: GEDmatch, MyHeritage",
       icon: "chip",
       genome: "hg002",

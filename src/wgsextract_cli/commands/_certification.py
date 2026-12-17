@@ -82,13 +82,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "Build identification checked on fixture alignments.",
         ),
     },
-    "info": {
-        "info chip": tested(
-            "2026-11-25",
-            "test_microarray_revisions.py",
-            "Chip revision identification and listing checked on fixture microarray files.",
-        ),
-    },
     "tools": {
         "tools check": tested(
             "2026-11-25",
@@ -147,13 +140,18 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
         ),
     },
     "microarray": {
-        "microarray": validated(
+        "microarray make": validated(
             "2026-11-25",
             "HG00096 GRCh38 and CHM13 vendor exports compared with independent chip truth in sampled windows, not at every chip site.",
             ("Linux",),
             f"{REPO}/blob/main/docs/microarray-benchmarks.md",
             f"{REPO}/blob/main/docs/install_testing.md#what-one-run-covers",
             f"{REPO}/blob/main/tests/test_microarray_chm13_integration.py",
+        ),
+        "microarray identify": tested(
+            "2026-11-25",
+            "test_microarray_revisions.py",
+            "Chip revision identification and listing checked on fixture microarray files.",
         ),
         "microarray compare": tested(
             "2026-11-30",

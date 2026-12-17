@@ -163,16 +163,16 @@ def test_issue_1043_aadr_forward_chain_edit_recomputes_genotypes(
         "chr1\t200\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t1/1:30:60\n",
     )
     out = tmp_path / "out"
-    params = api.MicroarrayParams(
+    params = api.MicroarrayMakeParams(
         input=Path(source), ref=ref, outdir=out, formats="aadr_ho", threads=1
     )
-    api.microarray.generate(params)
+    api.microarray.make(params)
     genotype = out / "sample_AADR_ho.geno"
     assert genotype.read_text(encoding="utf-8").splitlines()[0] == "2"
     chain.write_bytes(
         gzip.compress(b"chain 1 chr1 1000 + 0 900 chr1 1000 + 100 1000 1\n900\n\n")
     )
-    result = api.microarray.generate(params)
+    result = api.microarray.make(params)
     assert genotype.read_text(encoding="utf-8").splitlines()[0] == "0"
     assert all(not output.metrics.get("reused") for output in result.outputs)
 
@@ -382,7 +382,7 @@ def test_mixed_2m_vendor_preflights_chain_before_consumer_target_build(
     output = tmp_path / "not_created"
     with pytest.raises(WGSExtractError, match="GRCh37_to_GRCh38.*ref bootstrap"):
         fast_run_wgsextract(
-            "microarray", "--input", str(vcf), "--ref", str(fasta),
+            "microarray", "make", "--input", str(vcf), "--ref", str(fasta),
             "--formats", "aadr_2m,23andme_v5", "--outdir", str(output),
         )  # fmt: skip
     assert not output.exists()
@@ -497,7 +497,7 @@ def test_unsupported_2m_build_fails_before_data_fetch_or_calling(
     # 2M isn't installed either: the build must be rejected first.
     with pytest.raises(WGSExtractError, match="2M requires GRCh37 or GRCh38"):
         fast_run_wgsextract(
-            "microarray", "--input", str(vcf), "--ref", str(fasta),
+            "microarray", "make", "--input", str(vcf), "--ref", str(fasta),
             "--formats", "aadr_2m", "--outdir", str(output),
         )  # fmt: skip
     assert not output.exists()
@@ -831,7 +831,7 @@ def test_issue_853_changing_aadr_panels_regenerates_vendor_kits(
         result = CommandResult(command="microarray")
         with collecting(result):
             fast_run_wgsextract(
-                "microarray", "--input", str(vcf), "--ref", str(fasta),
+                "microarray", "make", "--input", str(vcf), "--ref", str(fasta),
                 "--formats", formats, "--outdir", str(outdir),
                 "--ref-vcf-tab", target, "--threads", "1",
             )  # fmt: skip

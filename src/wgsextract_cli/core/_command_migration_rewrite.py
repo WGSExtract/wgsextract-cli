@@ -191,7 +191,13 @@ def _strip_interval_argv(args: list[str]) -> list[str]:
 
 _RETAINED_SUBCOMMANDS: Mapping[str, frozenset[str]] = MappingProxyType(
     {
-        "info": frozenset({"chip"}),
+        "microarray": frozenset({"compare", "merge", "liftover"}),
+    }
+)
+
+_REWRITTEN_SUBCOMMANDS: Mapping[tuple[str, str], str] = MappingProxyType(
+    {
+        ("info", "chip"): "microarray identify",
     }
 )
 
@@ -224,27 +230,51 @@ _VALUE_OPTIONS = frozenset(
         "--working-copy-max-size",
         "--working-copy-idle-hours",
         "--format",
+        "--formats",
+        "--region",
+        "-r",
+        "--sample",
     }
 )
 
 
-def _has_retained_subcommand(old: str, args: Sequence[str]) -> bool:
-    retained = _RETAINED_SUBCOMMANDS.get(old)
-    if not retained:
-        return False
+def _find_subcommand_index(
+    args: Sequence[str], subcommands: Collection[str]
+) -> int | None:
     index = 0
     while index < len(args):
         token = args[index]
         if token == "--":
-            return False
+            return None
         if token in _VALUE_OPTIONS:
             index += 2
             continue
         if token.startswith("-"):
             index += 1
             continue
-        return token in retained
-    return False
+        return index if token in subcommands else None
+    return None
+
+
+def _has_retained_subcommand(old: str, args: Sequence[str]) -> bool:
+    retained = _RETAINED_SUBCOMMANDS.get(old)
+    if not retained:
+        return False
+    return _find_subcommand_index(args, retained) is not None
+
+
+def _rewrite_trailing_subcommand(
+    old: str, args: Sequence[str]
+) -> tuple[str, list[str]] | None:
+    subs = [sub for parent, sub in _REWRITTEN_SUBCOMMANDS if parent == old]
+    if not subs:
+        return None
+    idx = _find_subcommand_index(args, subs)
+    if idx is None:
+        return None
+    target = _REWRITTEN_SUBCOMMANDS[(old, args[idx])]
+    remaining = [*args[:idx], *args[idx + 1 :]]
+    return target, remaining
 
 
 def _vcf_info_argv(args: list[str]) -> list[str]:
@@ -436,13 +466,19 @@ def _rewrite_command_prefix(
     ):
         if body == old or (body.startswith(old) and body[len(old)].isspace()):
             args = body[len(old) :]
-            if old in _RETAINED_SUBCOMMANDS:
+            if old in _RETAINED_SUBCOMMANDS or any(
+                parent == old for parent, _ in _REWRITTEN_SUBCOMMANDS
+            ):
                 try:
                     tokens = shlex.split(args)
                 except ValueError:
                     tokens = args.split()
                 if _has_retained_subcommand(old, tokens):
                     return None
+                if (trailing := _rewrite_trailing_subcommand(old, tokens)) is not None:
+                    target, remaining = trailing
+                    tail = (" " + shlex.join(remaining)) if remaining else ""
+                    return f"{prefix}{target}{tail}"
             if _is_legacy_ref_library(old):
                 with contextlib.suppress(ValueError):
                     if (
@@ -556,6 +592,9 @@ def _rewrite_step_argv(
             args = argv[len(words) :]
             if _has_retained_subcommand(old, args):
                 return None
+            if (trailing := _rewrite_trailing_subcommand(old, args)) is not None:
+                target, remaining = trailing
+                return [*target.split(), *remaining]
             if _is_legacy_ref_library(old) and (lib := _rewrite_ref_library_argv(args)):
                 return lib
             if _is_legacy_ref_dense_sa(old):

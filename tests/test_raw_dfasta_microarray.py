@@ -1,4 +1,4 @@
-"""Tests for Stage 3 of #2324: direct ``wgsextract microarray`` export from ``.dfna``."""
+"""Tests for Stage 3 of #2324: direct ``wgsextract microarray make`` export from ``.dfna``."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from tests.microarray_helpers import kit_text
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_bgzip_index_text, fast_tabix_tsv
 from wgsextract_cli import api
-from wgsextract_cli.api._specs.microarray import MicroarrayParams
+from wgsextract_cli.api._specs.microarray import MicroarrayMakeParams
 from wgsextract_cli.api._specs.raw import ConsensusDfastaParams
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core import utils as core_utils
@@ -167,8 +167,8 @@ def test_dfasta_combined_kit_and_vendor_match_gvcf_exactly(tmp_path: Path) -> No
 
     # 1. Baseline: gVCF -> microarray (CombinedKit + 23andMe_V4)
     gvcf_out = tmp_path / "from_gvcf"
-    api.microarray.generate(
-        MicroarrayParams(
+    api.microarray.make(
+        MicroarrayMakeParams(
             input=gvcf,
             ref=ref,
             ref_vcf_tab=target_tab,
@@ -187,8 +187,8 @@ def test_dfasta_combined_kit_and_vendor_match_gvcf_exactly(tmp_path: Path) -> No
     dfna_gz = dfna_dir / "sample.dfna.gz"
 
     dfna_out = tmp_path / "from_dfna_gz"
-    res = api.microarray.generate(
-        MicroarrayParams(
+    res = api.microarray.make(
+        MicroarrayMakeParams(
             input=dfna_gz,
             ref=ref,
             ref_vcf_tab=target_tab,
@@ -213,8 +213,8 @@ def test_dfasta_combined_kit_and_vendor_match_gvcf_exactly(tmp_path: Path) -> No
     assert calls["rsM5"] == "GG"
 
     # 3. Reuse check: running again with unchanged .dfna.gz reuses outputs.
-    res_reuse = api.microarray.generate(
-        MicroarrayParams(
+    res_reuse = api.microarray.make(
+        MicroarrayMakeParams(
             input=dfna_gz,
             ref=ref,
             ref_vcf_tab=target_tab,
@@ -230,8 +230,8 @@ def test_dfasta_combined_kit_and_vendor_match_gvcf_exactly(tmp_path: Path) -> No
     plain_dfna.parent.mkdir()
     plain_dfna.write_bytes(gzip.decompress(dfna_gz.read_bytes()))
     plain_out = tmp_path / "from_plain_dfna"
-    api.microarray.generate(
-        MicroarrayParams(
+    api.microarray.make(
+        MicroarrayMakeParams(
             input=plain_dfna,
             ref=ref,
             ref_vcf_tab=target_tab,
@@ -274,8 +274,8 @@ def test_dfasta_aadr_export_matches_gvcf(
     gvcf = _write_gvcf(tmp_path / "sample.vcf.gz", gvcf_body, {"chr1": 100})
 
     gvcf_out = tmp_path / "aadr_gvcf"
-    api.microarray.generate(
-        MicroarrayParams(
+    api.microarray.make(
+        MicroarrayMakeParams(
             input=gvcf,
             ref=ref,
             outdir=gvcf_out,
@@ -290,8 +290,8 @@ def test_dfasta_aadr_export_matches_gvcf(
     dfna = dfna_dir / "sample.dfna.gz"
 
     dfna_out = tmp_path / "aadr_dfna"
-    res = api.microarray.generate(
-        MicroarrayParams(input=dfna, ref=ref, outdir=dfna_out, formats="aadr_ho")
+    res = api.microarray.make(
+        MicroarrayMakeParams(input=dfna, ref=ref, outdir=dfna_out, formats="aadr_ho")
     )
     assert res.exit_code == 0
 
@@ -316,15 +316,15 @@ def test_dfasta_microarray_rejects_sample_and_dp_gq_flags(tmp_path: Path) -> Non
     dfna.write_text(
         ">chr1 [LN=4] [format=wgse-diploid-fasta/1]\nACGT\n", encoding="utf-8"
     )
-    r_sample = api.microarray.generate(
-        MicroarrayParams(input=dfna, sample="S1", formats="all"), check=False
+    r_sample = api.microarray.make(
+        MicroarrayMakeParams(input=dfna, sample="S1", formats="all"), check=False
     )
     assert r_sample.exit_code == 2
     assert r_sample.error is not None
     assert "single sample" in r_sample.error.message
 
-    r_dp = api.microarray.generate(
-        MicroarrayParams(input=dfna, min_dp=10, formats="all"), check=False
+    r_dp = api.microarray.make(
+        MicroarrayMakeParams(input=dfna, min_dp=10, formats="all"), check=False
     )
     assert r_dp.exit_code == 2
     assert r_dp.error is not None
@@ -376,8 +376,8 @@ def test_dfasta_microarray_review_regressions(tmp_path: Path) -> None:
     )
 
     out1 = tmp_path / "out1"
-    res1 = api.microarray.generate(
-        MicroarrayParams(
+    res1 = api.microarray.make(
+        MicroarrayMakeParams(
             input=dfna,
             ref=ref,
             ref_vcf_tab=tab,
@@ -400,8 +400,8 @@ def test_dfasta_microarray_review_regressions(tmp_path: Path) -> None:
     assert "absent_contig" in reasons_files[0].read_text(encoding="utf-8")
 
     # Re-run into the exact same outdir with comma-separated --region (exercises tabix -f + multi-region).
-    res2 = api.microarray.generate(
-        MicroarrayParams(
+    res2 = api.microarray.make(
+        MicroarrayMakeParams(
             input=dfna,
             ref=ref,
             ref_vcf_tab=tab,
@@ -422,8 +422,8 @@ def test_dfasta_microarray_review_regressions(tmp_path: Path) -> None:
     wrong_ref = _fast_write_fasta(
         tmp_path / "wrong_ref.fa", {"chr1": "ACGT" * 25, "chrY": chry_seq}
     )
-    bad = api.microarray.generate(
-        MicroarrayParams(
+    bad = api.microarray.make(
+        MicroarrayMakeParams(
             input=dfna, ref=wrong_ref, ref_vcf_tab=tab, outdir=tmp_path / "bad"
         ),
         check=False,
@@ -440,8 +440,8 @@ def test_dfasta_microarray_review_regressions(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     out_slice = tmp_path / "out_slice"
-    res_slice = api.microarray.generate(
-        MicroarrayParams(
+    res_slice = api.microarray.make(
+        MicroarrayMakeParams(
             input=sliced, ref=ref, ref_vcf_tab=tab, outdir=out_slice, formats="all"
         )
     )

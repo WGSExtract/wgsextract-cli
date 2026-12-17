@@ -223,7 +223,7 @@ export const readExtractSlug = (region?: string) =>
 
 export function initialRecipeDrafts(op: string, slug: string, selector?: string | null): Record<string, Draft> {
   if (op === scoresOp && slug === "scores") return { annotations: "" };
-  if (op === "microarray") return { formats: recommendedMicroarrayFormats.join(",") };
+  if (op === "microarray/make") return { formats: recommendedMicroarrayFormats.join(",") };
   if (op === "call/small") {
     if (Object.hasOwn(smallCallerRecipes, slug)) return { caller: slug };
     if (selector === "indel") return { variants: selector };
@@ -246,7 +246,7 @@ export function initialRecipeDrafts(op: string, slug: string, selector?: string 
 }
 
 export function normalizeRecipeParams(op: string, params: Params) {
-  if (op === "microarray" && typeof params.aadr_sample_id === "string") {
+  if (op === "microarray/make" && typeof params.aadr_sample_id === "string") {
     const trimmed = params.aadr_sample_id.trim();
     if (trimmed) params.aadr_sample_id = trimmed;
     else delete params.aadr_sample_id;
@@ -266,7 +266,7 @@ function checklistFieldError(
   if ((field.required || field.name === "annotations" || Object.hasOwn(drafts, field.name)) && !list.values.length) {
     return "Choose at least one.";
   }
-  if (op === "microarray" && field.name === "formats") {
+  if (op === "microarray/make" && field.name === "formats") {
     return microarrayResourceError(list.values, {
       aadr2mInstalled: options?.aadr2mInstalled === true,
       checkFailed: options?.checkFailed === true,
@@ -289,7 +289,7 @@ export function recipeErrors(
     const problem = checklistFieldError(op, slug, field, drafts, options);
     if (problem) errors[field.name] = problem;
   }
-  if (op === "microarray" && typeof drafts.aadr_sample_id === "string") {
+  if (op === "microarray/make" && typeof drafts.aadr_sample_id === "string") {
     const formatsField = rows.find((field) => field.name === "formats");
     const selectedFormats = formatsField
       ? listValue(formatsField, drafts.formats).values
@@ -315,7 +315,11 @@ export function recipeErrors(
     )
   )
     errors.pgs_ids = message("next.recipe.invalidPgsIds");
-  if (op === "info/chip" && !filled(drafts.input) && (drafts.detailed === true || drafts.list_revisions !== true)) {
+  if (
+    op === "microarray/identify" &&
+    !filled(drafts.input) &&
+    (drafts.detailed === true || drafts.list_revisions !== true)
+  ) {
     errors.input = message("next.tools.errors.chooseDnaFile");
   }
   if (op === "qc/coverage" && !filled(drafts.input) && (drafts.quick === true || drafts.status !== true)) {

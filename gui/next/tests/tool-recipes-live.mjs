@@ -101,7 +101,7 @@ sys.path.insert(0, "src")
 from pathlib import Path
 from wgsextract_cli.api._specs.extract import REGION_FORMATS
 from wgsextract_cli.api._params import param_fields
-from wgsextract_cli.api._specs.microarray import MicroarrayLiftoverParams, MicroarrayParams
+from wgsextract_cli.api._specs.microarray import MicroarrayLiftoverParams, MicroarrayMakeParams
 from wgsextract_cli.api.vcf_specs.calling import CALL_TYPES
 from wgsextract_cli.commands.microarray import _output_units
 from wgsextract_cli.commands._microarray import reuse
@@ -128,7 +128,7 @@ def preview_contract(cases):
         items = formats_csv.split(",")
         aadr = any(aadr_panel(item) for item in items)
         units, _ = _output_units(
-            MicroarrayParams(input=Path("/tmp/sample.vcf.gz"), formats=formats_csv),
+            MicroarrayMakeParams(input=Path("/tmp/sample.vcf.gz"), formats=formats_csv),
             "/tmp",
             "sample",
             {},
@@ -195,7 +195,7 @@ async function desktopSchemas(url) {
 }
 
 test("every Tools recipe uses the CLI’s schema, field types and accepted choices", async () => {
-  const formats = recipeFor("microarray", "microarray")?.rows.find(
+  const formats = recipeFor("microarray/make", "microarray")?.rows.find(
     (row) => typeof row !== "string" && row.name === "formats"
   );
   const previewCases = [

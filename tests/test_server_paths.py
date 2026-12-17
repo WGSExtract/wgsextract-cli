@@ -214,7 +214,7 @@ def test_2552_serve_resolves_configured_default_outdir(tmp_path: Path, work: Pat
         # #351 security review: an unknown format name became part of the
         # template and output paths, so "../" read and wrote outside them.
         (
-            "microarray",
+            "microarray/make",
             {"input": "{work}/a.bam", "outdir": "{work}", "formats": "../../x"},
             400,
             "usage",

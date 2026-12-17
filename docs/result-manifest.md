@@ -30,7 +30,7 @@ parser still treats external/compact documents as unvalidated input.
   `manifests/<vcf>_<sample>_microarray.manifest.json`, with a `sample` metric, for a
   sample chosen from a multi-sample VCF). `vcf trio` always writes
   `manifests/trio.manifest.json`, whichever modes ran.
-  Report-only commands (`info`, `info chip`, `ref status`, `ref list`,
+  Report-only commands (`inspect`, `microarray identify`, `ref status`, `ref list`,
   `report diff`, and `ref recheck` without `--save-answers`) and deletions (`ref remove`, `vep delete`, `--delete` options)
   write no file, except `info --format`, whose manifest is named after the first table
   (`manifests/<input>_chromosomes.parquet.manifest.json`).
@@ -307,7 +307,7 @@ links the manifests of a BAM/VCF workflow, such as `call small` followed by
 | `ybrowse_reference_n_sites_excluded` | `call y --ybrowse` | The reference chrY is N at some yBrowse sites (the PARs in hs38 and the GRCh38 no-alt analysis set), so they were not called (`sites`, `contig`). The `ybrowse_excluded_reference_n_sites` metric and the VCF header's `##ybrowse_excluded_reference_N_sites` give the count. |
 | `sex_check_skipped` | Y extraction | The female-sample check couldn't run to completion (for example, the alignment lacks supported GRCh37/38 contigs or the CRAM reference couldn't be read). Declare the sex with `library facts set --sex`, or pass `--ref` if a CRAM reference is missing. |
 | `build_unknown`, `build_unsupported` | personal report, Y haplogroup | The reference build is unknown or unsupported by the tool. |
-| `chip_ambiguous` | `info chip` | Two catalogued revisions match equally well. |
+| `chip_ambiguous` | `microarray identify` | Two catalogued revisions match equally well. |
 | `gaps_not_excluded` | `vcf filter --exclude-near-gaps` | The reference or its gap table was not found, so variants near gaps were kept. |
 | `panel_contigs_not_in_vcf` | `vcf filter` and `vcf export` panel selection | Panel intervals on contigs absent from the VCF were omitted. |
 | `bed_contigs_not_in_vcf` | `annotate chain --bed` | BED intervals on contigs absent from the VCF were omitted (`contigs`, `path`). |
@@ -404,8 +404,8 @@ release's pinned baseline.
 
 ## Compatibility
 
-`info chip --json` and `ref status --json` existed before the manifest. Their
-previous payloads are now the manifest's `details`: the `info chip` detection
+`microarray identify --json` and `ref status --json` existed before the manifest. Their
+previous payloads are now the manifest's `details`: the `microarray identify` detection
 (or `{"revisions": [...]}` with `--list`), and the `ref status` object. Read
 `.details` where you used to read the top-level document. `ref status --values`
 is unchanged.
@@ -419,7 +419,7 @@ installed version is older than the available release. This lookup is offline.
 ## Coverage
 
 These commands record full manifests: `info` (including `--detailed`),
-`info chip`, `qc coverage`, `ref status`,
+`microarray identify`, `qc coverage`, `ref status`,
 `reads align`, `reads realign`, every `vcf` subcommand, every `extract` subcommand,
 `lineage mt`, `lineage y`, `lineage y-str`,
 `lineage y-private`,

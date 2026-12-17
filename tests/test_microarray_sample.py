@@ -345,6 +345,7 @@ def _reference_fasta(tmp_path: Path, _shared_reference_template: Path) -> str:
 def _run_microarray(vcf: str, fasta: str, outdir: Path, *extra: str) -> None:
     fast_run_wgsextract(
         "microarray",
+        "make",
         *("--input", vcf, "--ref", fasta, "--outdir", str(outdir)),
         *("--formats", "23andme_v3,ftdna_v2", "--threads", "2"),
         *extra,
