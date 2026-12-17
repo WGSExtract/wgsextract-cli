@@ -9,7 +9,17 @@ from typing import Any
 
 from scripts.ci_github import Evidence
 
-TEST_ID = re.compile(r"(?:FAILED|ERROR)\s+([^\s]+\.py::.+?)(?:\s+-\s|$)", re.M)
+_ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
+_NON_REPO_TEST_PREFIXES = ("out/", "tmp/")
+_WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+TEST_ID = re.compile(
+    r"^(?:\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z )?"
+    r"(?:\x1b\[[0-9;]*m)*(?:FAILED|ERROR)(?:\x1b\[[0-9;]*m)*"
+    r"[ \t]+(?:\x1b\[[0-9;]*m)*([^\s]+\.py::[^\r\n]+?)"
+    r"(?:\x1b\[[0-9;]*m)*(?:[ \t]+-[ \t]|[ \t]*\r?$)",
+    re.M,
+)
 BAD = {"failure", "cancelled", "timed_out", "startup_failure"}
 ROUTED_MAIN = {
     "ubuntu": "ubuntu_ci.yml",
@@ -63,11 +73,30 @@ def runner_unavailable(job: dict[str, Any]) -> bool:
     )
 
 
+def is_repository_test_id(test_id: str) -> bool:
+    """Return True only for repository-relative test paths, never temporary paths."""
+    file_path = test_id.split("::", 1)[0]
+    if file_path.startswith(("/", "\\")) or _WINDOWS_DRIVE_RE.match(file_path):
+        return False
+    normalized = file_path.replace("\\", "/")
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    if not normalized or normalized.startswith("../") or "/../" in normalized:
+        return False
+    return not normalized.lower().startswith(_NON_REPO_TEST_PREFIXES)
+
+
 def classify(job: dict[str, Any], evidence: Evidence) -> Failure:
     steps = job.get("steps", [])
     failed_steps = [step["name"] for step in steps if step.get("conclusion") in BAD]
     combined = evidence.failures + "\n" + evidence.log
-    tests = sorted(set(TEST_ID.findall(combined)))
+    tests = sorted(
+        {
+            clean_id
+            for raw_id in TEST_ID.findall(combined)
+            if is_repository_test_id(clean_id := _ANSI_ESCAPE.sub("", raw_id))
+        }
+    )
     kind = "test failure"
     if (
         job.get("conclusion") == "cancelled"
