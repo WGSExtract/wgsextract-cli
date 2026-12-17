@@ -125,14 +125,24 @@ def available_tree_ids() -> tuple[str, ...]:
     return (*TREE_IDS, *configured_mt_trees())
 
 
-def _resolve_config_path(raw: str) -> Path:
+def _origin_config(section: str) -> Path:
+    """The config file that set ``section`` (walking up dotted keys)."""
+    from wgsextract_cli.core.config import get_config_path, setting_origins
+
+    origins = setting_origins()
+    key = section
+    while key:
+        if key in origins:
+            return origins[key]
+        key, _, _ = key.rpartition(".")
+    return get_config_path()
+
+
+def _resolve_config_path(raw: str, *, setting_key: str) -> Path:
     path = Path(raw).expanduser()
     if path.is_absolute():
         return path
-    from wgsextract_cli.core.config import get_config_path
-
-    cfg = get_config_path()
-    return (cfg.parent / path) if cfg is not None else path
+    return _origin_config(setting_key).parent / path
 
 
 def _load_tree_yaml(
@@ -252,7 +262,7 @@ def custom_tree_spec(tree_id: str) -> HaplogrepTree:
         str(ver_raw).strip() if isinstance(ver_raw, str) and ver_raw.strip() else None
     )
     return _load_tree_yaml(
-        _resolve_config_path(raw_tree.strip()),
+        _resolve_config_path(raw_tree.strip(), setting_key=f"mt_trees.{tree_id}.tree"),
         where=where,
         config_id=tree_id,
         name_override=name_override,

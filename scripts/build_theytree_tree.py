@@ -626,18 +626,28 @@ def normalize_mt_mutation(raw: str | Mapping[str, Any]) -> list[MtMutation]:
         back = _parse_bool(raw.get("back_mutation"))
         if notation:
             parsed = normalize_mt_mutation(notation)
-            if len(parsed) == 1 and ref and not parsed[0].ref:
+            if len(parsed) == 1:
                 m = parsed[0]
-                return [
-                    MtMutation(
-                        notation=m.notation,
-                        pos=m.pos,
-                        ref=ref,
-                        alt=m.alt or alt,
-                        kind=m.kind,
-                        back=m.back or back,
-                    )
-                ]
+                is_back = m.back or back
+                norm_notation = m.notation
+                if is_back and not norm_notation.endswith("!"):
+                    norm_notation = f"{norm_notation}!"
+                if (
+                    (ref and not m.ref)
+                    or (alt and not m.alt)
+                    or is_back != m.back
+                    or norm_notation != m.notation
+                ):
+                    return [
+                        MtMutation(
+                            notation=norm_notation,
+                            pos=m.pos,
+                            ref=m.ref or ref,
+                            alt=m.alt or alt,
+                            kind=m.kind,
+                            back=is_back,
+                        )
+                    ]
             return parsed
         if pos <= 0:
             raise ValueError(f"mtDNA mutation missing positive position: {raw!r}")
@@ -1031,39 +1041,10 @@ def _load_y_inputs(
     return _read_records(nodes_path), _read_records(mutations_path)
 
 
-def write_y_pack(
-    output_dir: Path,
-    *,
-    version: str,
-    release_date: str = "",
-    doi: str = "10.5281/zenodo.23127326",
-    release_tag: str = "theytree-data",
-) -> dict[str, Any]:
-    """Package converted Yleaf files into a deterministic CC-BY-4.0 ``.tar.gz`` archive."""
-    notice = (
-        "# TheYtree Y-DNA Data Attribution\n\n"
-        f"Derived from TheYtree paternal Y-DNA data package `{version}`"
-        + (f" ({release_date})" if release_date else "")
-        + ".\n"
-        "- Source: TheYtree (https://www.theytree.com)\n"
-        f"- DOI: https://zenodo.org/records/{doi.rsplit('.', 1)[-1]} ({doi})\n"
-        "- License: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)\n"
-        "- Changes: converted to native Yleaf tree.json and per-build 7-column SNP\n"
-        "  tables (hg19, hg38, t2t/CP086569.2) plus ancient transition-filtered tables,\n"
-        "  filtering paragroup '*' entries and bad-region markers.\n"
-    ).encode("utf-8")
-
-    payload_files: dict[str, bytes] = {
-        "NOTICE-TheYtree.md": notice,
-        "tree.json": (output_dir / "tree.json").read_bytes(),
-        "audit.json": (output_dir / "audit.json").read_bytes(),
-    }
-    for build in BUILDS:
-        for suffix in ("", "_ancient"):
-            rel = f"positions/{build}{suffix}.txt"
-            payload_files[rel] = (output_dir / rel).read_bytes()
-
-    archive = output_dir / f"theytree-tree-{version}.tar.gz"
+def _write_deterministic_tar_gz(
+    archive: Path, payload_files: Mapping[str, bytes]
+) -> tuple[str, int, dict[str, dict[str, Any]]]:
+    """Write a deterministic ``.tar.gz`` and return ``(sha256, size, file_manifest)``."""
     listing: dict[str, dict[str, Any]] = {}
     with (
         archive.open("wb") as raw,
@@ -1085,11 +1066,66 @@ def write_y_pack(
                 "size": len(data),
                 "sha256": hashlib.sha256(data).hexdigest(),
             }
+    raw_bytes = archive.read_bytes()
+    return hashlib.sha256(raw_bytes).hexdigest(), len(raw_bytes), listing
 
-    archive_sha256 = hashlib.sha256(archive.read_bytes()).hexdigest()
+
+def write_y_pack(
+    output_dir: Path,
+    *,
+    version: str,
+    release_date: str = "",
+    doi: str = "10.5281/zenodo.23127326",
+    release_tag: str | None = None,
+) -> dict[str, Any]:
+    """Package converted Yleaf files into deterministic CC-BY-4.0 tree + positions modules."""
+    tag = release_tag or f"yleaf-theytree-{version}-1"
+    notice = (
+        "# TheYtree Y-DNA Data Attribution\n\n"
+        f"Derived from TheYtree paternal Y-DNA data package `{version}`"
+        + (f" ({release_date})" if release_date else "")
+        + ".\n"
+        "- Source: TheYtree (https://www.theytree.com)\n"
+        f"- DOI: https://zenodo.org/records/{doi.rsplit('.', 1)[-1]} ({doi})\n"
+        "- License: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)\n"
+        "- Changes: converted to native Yleaf tree.json and per-build 7-column SNP\n"
+        "  tables (hg19, hg38, t2t/CP086569.2) plus ancient transition-filtered tables,\n"
+        "  filtering paragroup '*' entries and bad-region markers.\n"
+    ).encode("utf-8")
+
+    tree_payload: dict[str, bytes] = {
+        "NOTICE-TheYtree.md": notice,
+        "tree.json": (output_dir / "tree.json").read_bytes(),
+        "audit.json": (output_dir / "audit.json").read_bytes(),
+    }
+    positions_payload: dict[str, bytes] = {
+        "NOTICE-TheYtree.md": notice,
+    }
+    for build in BUILDS:
+        for suffix in ("", "_ancient"):
+            rel = f"positions/{build}{suffix}.txt"
+            positions_payload[rel] = (output_dir / rel).read_bytes()
+
+    tree_archive = output_dir / f"theytree-tree-{version}.tar.gz"
+    pos_archive = output_dir / f"theytree-positions-{version}.tar.gz"
+    tree_sha, tree_size, tree_listing = _write_deterministic_tar_gz(
+        tree_archive, tree_payload
+    )
+    pos_sha, pos_size, pos_listing = _write_deterministic_tar_gz(
+        pos_archive, positions_payload
+    )
+
     (output_dir / "NOTICE-TheYtree.md").write_bytes(notice)
     (output_dir / "SHA256SUMS").write_text(
-        f"{archive_sha256}  {archive.name}\n", encoding="utf-8", newline="\n"
+        f"{pos_sha}  {pos_archive.name}\n{tree_sha}  {tree_archive.name}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    notice_line = (
+        f"TheYtree (https://www.theytree.com), {version}, DOI {doi}, CC BY 4.0."
+    )
+    release_base = (
+        f"https://github.com/WGSExtract/wgsextract-cli/releases/download/{tag}"
     )
     entry = {
         "name": "TheYtree",
@@ -1098,25 +1134,34 @@ def write_y_pack(
         "license": "CC-BY-4.0",
         "source": f"https://zenodo.org/records/{doi.rsplit('.', 1)[-1]}",
         "doi": doi,
-        "qc": "none",
+        "terms": f"TheYtree {version} ({doi}) is licensed under CC BY 4.0.",
+        "builds": list(BUILDS),
         "data": "modules",
+        "tree": "tree.json",
+        "positions": "positions/{build}.txt",
+        "positions_ancient": "positions/{build}_ancient.txt",
+        "qc": "none",
         "modules": {
             "tree": {
                 "folder": "theytree-tree",
                 "license": "CC-BY-4.0",
                 "source": f"TheYtree {version} ({doi})",
-                "notice": (
-                    f"TheYtree (https://www.theytree.com), {version}, "
-                    f"DOI {doi}, CC BY 4.0."
-                ),
-                "url": (
-                    "https://github.com/WGSExtract/wgsextract-cli/releases/"
-                    f"download/{release_tag}/{archive.name}"
-                ),
-                "sha256": archive_sha256,
-                "size": archive.stat().st_size,
-                "files": listing,
-            }
+                "notice": notice_line,
+                "url": f"{release_base}/{tree_archive.name}",
+                "sha256": tree_sha,
+                "size": tree_size,
+                "files": tree_listing,
+            },
+            "positions": {
+                "folder": "theytree-positions",
+                "license": "CC-BY-4.0",
+                "source": f"TheYtree {version} ({doi})",
+                "notice": notice_line,
+                "url": f"{release_base}/{pos_archive.name}",
+                "sha256": pos_sha,
+                "size": pos_size,
+                "files": pos_listing,
+            },
         },
     }
     (output_dir / "trees_entry.json").write_text(
@@ -1192,6 +1237,11 @@ def main(argv: Iterable[str] | None = None) -> int:
         default="10.5281/zenodo.23127326",
         help="Zenodo DOI recorded in NOTICE-TheYtree.md and trees_entry.json",
     )
+    y_cmd.add_argument(
+        "--pack-tag",
+        default=None,
+        help="GitHub release tag for pack URLs (defaults to yleaf-theytree-<version>-1)",
+    )
 
     mt_cmd = sub.add_parser(
         "mt", help="Convert a TheYtree mtDNA snapshot for Haplogrep 3."
@@ -1252,11 +1302,15 @@ def main(argv: Iterable[str] | None = None) -> int:
                 version=args.pack_version,
                 release_date=args.pack_date,
                 doi=args.pack_doi,
+                release_tag=args.pack_tag,
             )
             audit["pack"] = {
-                "archive": f"theytree-tree-{args.pack_version}.tar.gz",
-                "sha256": entry["modules"]["tree"]["sha256"],
-                "size": entry["modules"]["tree"]["size"],
+                "tree_archive": f"theytree-tree-{args.pack_version}.tar.gz",
+                "tree_sha256": entry["modules"]["tree"]["sha256"],
+                "tree_size": entry["modules"]["tree"]["size"],
+                "positions_archive": f"theytree-positions-{args.pack_version}.tar.gz",
+                "positions_sha256": entry["modules"]["positions"]["sha256"],
+                "positions_size": entry["modules"]["positions"]["size"],
             }
         print(json.dumps(audit, indent=2))
         return 0

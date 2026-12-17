@@ -778,7 +778,16 @@ def test_2772_zenodo_zip_csv_format_with_bom_comments_and_per_build_alleles(
     trees_entry = json.loads((out_dir / "trees_entry.json").read_text(encoding="utf-8"))
     assert trees_entry["license"] == "CC-BY-4.0"
     assert trees_entry["version"] == "v0.0.26"
+    assert trees_entry["builds"] == ["hg19", "hg38", "t2t"]
+    assert trees_entry["tree"] == "tree.json"
+    assert trees_entry["positions"] == "positions/{build}.txt"
+    assert trees_entry["positions_ancient"] == "positions/{build}_ancient.txt"
+    assert trees_entry["qc"] == "none"
     assert "tree.json" in trees_entry["modules"]["tree"]["files"]
+    assert "positions/hg38.txt" in trees_entry["modules"]["positions"]["files"]
+    assert "positions/hg38_ancient.txt" in trees_entry["modules"]["positions"]["files"]
+    assert (out_dir / "theytree-tree-v0.0.26.tar.gz").is_file()
+    assert (out_dir / "theytree-positions-v0.0.26.tar.gz").is_file()
 
     # Per-build alleles preserve inversion complementation (T->G on hg38, A->C on t2t).
     hg38_txt = (out_dir / "positions" / "hg38.txt").read_text(encoding="utf-8")
@@ -786,6 +795,94 @@ def test_2772_zenodo_zip_csv_format_with_bom_comments_and_per_build_alleles(
     assert "chrY\tA4737\tA0-T\t6252470\tT->G\tT\tG" in hg38_txt
     assert "chrY\tA4737\tA0-T\t10221004\tA->C\tA\tC" in t2t_txt
     assert "BAD_SNP" not in hg38_txt
+
+
+def test_2772_trees_entry_loads_via_yleaf_ensure_tree_with_qc_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tarfile
+
+    from scripts.build_theytree_tree import write_y_pack
+    from wgsextract_cli.ydna.yleaf_native import custom_trees as ycustom
+    from wgsextract_cli.ydna.yleaf_native import trees as ytrees
+
+    nodes, mutations = _synthetic_y_snapshot()
+    pack_dir = tmp_path / "pack"
+    build_y_tree(nodes, mutations, pack_dir, exclude_mf=True, prune_archaic=True)
+    entry = write_y_pack(pack_dir, version="v0.0.26", release_date="2026-12-01")
+
+    # Pre-populate extracted modules in a clean reference library (offline).
+    lib = tmp_path / "ref_lib"
+    monkeypatch.setitem(ytrees.MANIFEST["trees"], "theytree_test", entry)
+    monkeypatch.setattr(ycustom, "TREE_IDS", (*ycustom.TREE_IDS, "theytree_test"))
+    for mod, archive_name in (
+        ("tree", "theytree-tree-v0.0.26.tar.gz"),
+        ("positions", "theytree-positions-v0.0.26.tar.gz"),
+    ):
+        dest = ytrees.module_root("theytree_test", mod, lib)
+        dest.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(pack_dir / archive_name, "r:gz") as tar:
+            tar.extractall(dest, filter="data")
+
+    loaded = ytrees.ensure_tree("theytree_test", "t2t", library=lib)
+    assert loaded.tree_file.is_file()
+    assert loaded.positions_files["t2t"].is_file()
+    assert loaded.ancient_files["t2t"].is_file()
+    assert loaded.qc.backbone is None
+    assert loaded.qc.tables is None
+    assets = ytrees.tree_download_assets("theytree_test", "t2t", library=lib)
+    assert [a.label for a in assets] == [
+        "theytree_test tree",
+        "theytree_test positions",
+    ]
+
+
+def test_2772_mt_back_mutation_notation_and_config_origin_resolution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 1. Structured notation + back_mutation=True preserves '!' in notation.
+    bm = normalize_mt_mutation({"notation": "T152C", "back_mutation": True})
+    assert len(bm) == 1
+    assert bm[0].notation == "152C!"
+    assert bm[0].back is True
+
+    # 2. Relative [mt_trees.<id>].tree resolves against the originating config file,
+    #    not an unrelated active get_config_path().
+    from wgsextract_cli.core import config as core_config
+
+    origin_dir = tmp_path / "origin_cfg"
+    other_dir = tmp_path / "other_cfg"
+    bundle_dir = origin_dir / "rel_mt"
+    bundle_dir.mkdir(parents=True)
+    other_dir.mkdir(parents=True)
+    (bundle_dir / "tree.xml").write_text("<phylotree/>", encoding="utf-8")
+    (bundle_dir / "weights.txt").write_text("", encoding="utf-8")
+    (bundle_dir / "rcrs.fasta").write_text(
+        ">chrM\n" + ("A" * 16569) + "\n", encoding="utf-8"
+    )
+    (bundle_dir / "tree.yaml").write_text(
+        "id: rel-mt\nversion: '1.0'\ntree: tree.xml\nweights: weights.txt\nfasta: rcrs.fasta\n",
+        encoding="utf-8",
+    )
+    origin_cfg = origin_dir / "config.toml"
+    origin_cfg.write_text("", encoding="utf-8")
+    other_cfg = other_dir / "config.toml"
+    other_cfg.write_text("", encoding="utf-8")
+
+    monkeypatch.setitem(
+        core_config.settings,
+        "mt_trees",
+        {"rel": {"tree": "rel_mt/tree.yaml"}},
+    )
+    monkeypatch.setattr(
+        core_config,
+        "setting_origins",
+        lambda: {"mt_trees.rel.tree": origin_cfg},
+    )
+    monkeypatch.setattr(core_config, "get_config_path", lambda: other_cfg)
+
+    spec = haplogrep_trees.custom_tree_spec("rel")
+    assert spec.path == (bundle_dir / "tree.yaml").resolve()
 
 
 def test_2772_tree_file_read_scope_and_missing_mt_fasta_rejected(
