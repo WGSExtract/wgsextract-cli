@@ -38,6 +38,7 @@ from tests.fakes.in_process_callers import (
     _ThreadedBgzipProcess,
     _ThreadedVcfAllelesProcess,
     _try_cached_samtools_header,
+    use_real_stand_ins,
 )
 from tests.fakes.in_process_dv_tools import (
     can_run_dv_command,
@@ -60,6 +61,8 @@ def real_dv_subprocess(func: _F) -> _F:
 
 def uses_in_process_dv(node: Any) -> bool:
     """Return whether ``dv`` should intercept subprocesses for ``node``."""
+    if use_real_stand_ins():
+        return False
     obj = getattr(node, "obj", None)
     if obj is not None and hasattr(obj, "IN_PROCESS_DV"):
         return bool(obj.IN_PROCESS_DV)

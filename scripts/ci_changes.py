@@ -8,11 +8,13 @@ import fnmatch
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts import ci_scan_cache  # noqa: E402
 from scripts.ci_certifications import PLATFORMS, required_layers  # noqa: E402
 from scripts.ci_moves import select_moves  # noqa: E402
 from scripts.ci_optional_tools import routed_suites  # noqa: E402
@@ -221,13 +223,10 @@ def _test_input_readers(path: str, repository: Path) -> set[str]:
 def routes(
     paths: list[str],
     *,
-    draft: bool = False,
     repository: Path = ROOT,
     removed_ci_tests: frozenset[str] = frozenset(),
 ) -> dict[str, bool]:
-    result = dict.fromkeys(
-        ("cli", "docs", "native", "site", "fast", "draft_cli"), False
-    )
+    result = dict.fromkeys(("cli", "docs", "native", "site"), False)
     policy_tests = set(
         ci_test_targets(paths, repository=repository, removed_ci_tests=removed_ci_tests)
     )
@@ -239,7 +238,10 @@ def routes(
             continue
         docs_python = (
             path in DOCS_ONLY_SCRIPTS
-            or (path.startswith("scripts/ci_") and path.endswith(".py"))
+            or (
+                path.startswith(("scripts/ci_", "scripts/_ci_select_"))
+                and path.endswith(".py")
+            )
             or path in DOCS_TEST_MODULES
         )
         readers = _test_input_readers(path, repository)
@@ -277,13 +279,6 @@ def routes(
     result["cli"] = (
         tests == "all" or bool(product) and (result["cli"] or bool(product - covered))
     )
-    if draft:
-        result["fast"] = bool(paths) and any(
-            result[area] for area in ("cli", "native", "site")
-        )
-        result["draft_cli"] = result["cli"]
-        for area in ("cli", "native", "site"):
-            result[area] = False
     result["docs"] = bool(
         documentation_targets(paths, tests, repository=repository)
         if not result["cli"]
@@ -498,10 +493,10 @@ def removed_ci_policy_tests(
 
 
 def main() -> None:
+    started = time.perf_counter()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", required=True)
     parser.add_argument("--head", required=True)
-    parser.add_argument("--draft", action="store_true")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--ready", action="store_true")
     mode.add_argument("--queue", action="store_true")
@@ -515,8 +510,20 @@ def main() -> None:
         action="store_true",
         help="Print only JSON test files or all for the diff.",
     )
+    parser.add_argument(
+        "--scan-cache",
+        type=Path,
+        help="Directory for content-keyed AST/test-input scan cache.",
+    )
+    parser.add_argument(
+        "--summary",
+        type=Path,
+        help="Append routing duration summary to this file (e.g. GITHUB_STEP_SUMMARY).",
+    )
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if args.scan_cache is not None:
+        ci_scan_cache.DIRECTORY = args.scan_cache.resolve()
     if args.gui or args.windows_arm64:
         entries = changed_entries(args.base, args.head, two_dot=True)
         paths = [path for _, path in entries]
@@ -542,7 +549,7 @@ def main() -> None:
     if problems := violations(live_paths, registry):
         parser.exit(1, "\n".join(problems) + "\n")
     removed_ci_tests = removed_ci_policy_tests(args.base, args.head, entries)
-    selected = routes(paths, draft=args.draft, removed_ci_tests=removed_ci_tests)
+    selected = routes(paths, removed_ci_tests=removed_ci_tests)
     affected_tests = select_tests(paths, removed_ci_tests=removed_ci_tests)
     tests = affected_tests
     moves = None if args.queue else select_moves(args.base, args.head)
@@ -558,11 +565,11 @@ def main() -> None:
     ci_tests = ci_test_targets(paths, removed_ci_tests=removed_ci_tests)
     output = "".join(f"{key}={str(value).lower()}\n" for key, value in selected.items())
     output += f"setup_checks={str(setup_checks(paths)).lower()}\n"
-    package_smoke = False if args.draft else package_smoke_required(paths)
+    package_smoke = package_smoke_required(paths)
     output += f"package_smoke={str(package_smoke).lower()}\n"
     output += "move_modules=" + json.dumps(moves.modules if moves else []) + "\n"
     optional = []
-    if not args.draft and not args.queue:
+    if not args.queue:
         optional = (
             ready_optional_tests(
                 paths, affected_tests, removed_ci_tests=removed_ci_tests
@@ -633,6 +640,12 @@ def main() -> None:
     if args.output:
         with args.output.open("a", encoding="utf-8") as stream:
             stream.write(output)
+    if args.summary:
+        elapsed = time.perf_counter() - started
+        with args.summary.open("a", encoding="utf-8") as stream:
+            stream.write(
+                f"\nRoute time: {elapsed:.2f}s (paths={len(paths)}, scan_cache={'on' if args.scan_cache else 'off'})\n"
+            )
 
 
 if __name__ == "__main__":

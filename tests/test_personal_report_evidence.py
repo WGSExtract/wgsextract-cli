@@ -586,24 +586,40 @@ def test_2311_path_scrubber_preserves_windows_and_posix_matching(raw, expected):
 
 
 @pytest.mark.parametrize(
-    ("raw", "expected"),
+    ("prefix", "unit", "expected_prefix"),
     [
-        pytest.param("A:/" + "\x7f" * 100_000, "\x7f" * 100_000, id="windows-del-100k"),
-        pytest.param(
-            "A:/" + "!x7f" * 25_000, "!x7f" * 25_000, id="windows-codeql-witness-100k"
-        ),
-        pytest.param(
-            "/" + "\x7f" * 100_000, "/" + "\x7f" * 100_000, id="posix-single-100k"
-        ),
-        pytest.param("/a/" + "\x7f" * 100_000, "\x7f" * 100_000, id="posix-dir-100k"),
+        pytest.param("A:/", "\x7f", "", id="windows-del-100k"),
+        pytest.param("A:/", "!x7f", "", id="windows-codeql-witness-100k"),
+        pytest.param("/", "\x7f", "/", id="posix-single-100k"),
+        pytest.param("/a/", "\x7f", "", id="posix-dir-100k"),
     ],
 )
-def test_2311_path_scrubber_handles_hostile_100k_inputs_linearly(raw, expected):
-    start = time.perf_counter()
-    actual = pr._scrub_absolute_paths(raw)
-    elapsed = time.perf_counter() - start
-    assert actual == expected
-    assert elapsed < 0.5, f"path scrubbing took {elapsed:.3f}s on {len(raw)} chars"
+def test_2311_path_scrubber_handles_hostile_100k_inputs_linearly(
+    prefix: str, unit: str, expected_prefix: str
+) -> None:
+    count_n = 25_000 // len(unit)
+    count_4n = 100_000 // len(unit)
+    raw_n = prefix + unit * count_n
+    raw_4n = prefix + unit * count_4n
+    expected_n = expected_prefix + unit * count_n
+    expected_4n = expected_prefix + unit * count_4n
+
+    t0 = time.process_time()
+    for _ in range(5):
+        actual_n = pr._scrub_absolute_paths(raw_n)
+    cpu_n = time.process_time() - t0
+
+    t1 = time.process_time()
+    for _ in range(5):
+        actual_4n = pr._scrub_absolute_paths(raw_4n)
+    cpu_4n = time.process_time() - t1
+
+    assert actual_n == expected_n
+    assert actual_4n == expected_4n
+    # O(N) scales ~4x from N to 4N; O(N^2) backtracking scales ~16x.
+    assert cpu_4n <= max(cpu_n * 10, 0.05), (
+        f"path scrubbing scaled super-linearly: N={cpu_n:.4f}s, 4N={cpu_4n:.4f}s"
+    )
 
 
 def test_a_build_comes_from_the_evidence_vcf_not_stale_facts(sample):

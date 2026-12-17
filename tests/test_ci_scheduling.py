@@ -706,3 +706,132 @@ def test_2308_state_snapshot_detects_size_mtime_and_directory_changes(
     before = _snapshot_state(state_dir)
     (state_dir / "card-locks").mkdir()
     assert _state_changes(before, _snapshot_state(state_dir)) == ["card-locks"]
+
+
+def test_ci8_checkout_state_guard_does_not_blame_tests_when_external_owner_holds_lock(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+    import sys
+
+    import tests.conftest as root_conftest
+
+    state_dir = pytester.path / "state"
+    jobs_dir = state_dir / "server" / "jobs"
+    jobs_dir.mkdir(parents=True)
+    guard = jobs_dir / "owner.guard"
+    guard.write_bytes(b"")
+
+    # Spawn a separate OS process holding an exclusive lock on owner.guard
+    # before pytest_sessionstart runs, simulating a live dev daemon.
+    holder_code = (
+        "import sys, time\n"
+        "from pathlib import Path\n"
+        "p = Path(sys.argv[1])\n"
+        "f = p.open('r+b')\n"
+        "if sys.platform == 'win32':\n"
+        "    import msvcrt\n"
+        "    msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)\n"
+        "else:\n"
+        "    import fcntl\n"
+        "    fcntl.flock(f.fileno(), fcntl.LOCK_EX)\n"
+        "print('LOCKED', flush=True)\n"
+        "sys.stdin.readline()\n"
+    )
+    holder = subprocess.Popen(
+        [sys.executable, "-c", holder_code, str(guard)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+    )
+    try:
+        assert holder.stdout is not None
+        assert holder.stdout.readline().strip() == "LOCKED"
+        monkeypatch.setattr(root_conftest, "_CHECKOUT_STATE", state_dir)
+        pytester.makeconftest(
+            f"""
+from pathlib import Path
+import tests.conftest as root_conftest
+from tests.conftest import pytest_sessionfinish, pytest_sessionstart
+
+root_conftest._CHECKOUT_STATE = Path({str(state_dir)!r})
+"""
+        )
+        # Simulate the external daemon writing to state/ during the test run.
+        pytester.makepyfile(
+            test_guard=(
+                f"from pathlib import Path\n"
+                f"def test_clean():\n"
+                f"    (Path({str(jobs_dir)!r}) / 'heartbeat.json').write_text('{{}}', encoding='utf-8')\n"
+            )
+        )
+        (pytester.path / "out").mkdir()
+        result = pytester.runpytest_inprocess(
+            "--basetemp", str(pytester.path / "out" / "pytest")
+        )
+        assert result.ret == pytest.ExitCode.OK
+        stdout = result.stdout.str()
+        assert "point state_directory at tmp_path" not in stdout
+        assert "skipping checkout-state failure" in stdout
+    finally:
+        if holder.stdin is not None:
+            holder.stdin.write("stop\n")
+            holder.stdin.flush()
+            holder.stdin.close()
+        holder.wait(timeout=10)
+
+
+def test_ci9_needs_tools_is_lazy_at_import_and_cached_per_session(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CI-9: ``needs_tools`` must not probe PATH/Pixi at import/collection time
+    and must probe each tool at most once per pytest session during setup."""
+    from tests.htslib_helpers import needs_tools
+    from wgsextract_cli.core import dependencies
+
+    probed: list[str] = []
+
+    def fake_get_tool_path(tool: str) -> str | None:
+        probed.append(tool)
+        return "/fake/bin/present_tool" if tool == "present_tool" else None
+
+    monkeypatch.setattr(dependencies, "get_tool_path", fake_get_tool_path)
+
+    # Defining markers (module import time) must not invoke get_tool_path.
+    mark_missing = needs_tools("missing_tool_ci9")
+    mark_present = needs_tools("present_tool")
+    assert mark_missing.name == "needs_tools"
+    assert mark_present.name == "needs_tools"
+    assert probed == []
+
+    pytester.makeconftest(
+        "from tests.conftest import pytest_addoption, pytest_runtest_setup\n"
+    )
+    pytester.makepyfile(
+        test_lazy=(
+            "from tests.htslib_helpers import needs_tools\n"
+            "@needs_tools('missing_tool_ci9')\n"
+            "def test_skipped_one():\n"
+            "    assert False\n"
+            "@needs_tools('missing_tool_ci9')\n"
+            "def test_skipped_two():\n"
+            "    assert False\n"
+            "@needs_tools('present_tool')\n"
+            "def test_runs_one():\n"
+            "    assert True\n"
+            "@needs_tools('present_tool')\n"
+            "def test_runs_two():\n"
+            "    assert True\n"
+        )
+    )
+    (pytester.path / "out").mkdir()
+    result = pytester.runpytest_inprocess(
+        "-rs",
+        "--basetemp",
+        str(pytester.path / "out" / "pytest"),
+    )
+    result.assert_outcomes(passed=2, skipped=2)
+    assert "missing_tool_ci9 missing" in result.stdout.str()
+    # Each tool probed once across four test items.
+    assert probed == ["missing_tool_ci9", "present_tool"]

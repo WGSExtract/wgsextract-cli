@@ -310,8 +310,6 @@ def test_release_only_lanes_are_not_exported_by_the_pr_router(
         "site_validation": "false",
         "native": "false",
         "site": "false",
-        "fast": "false",
-        "draft_cli": "false",
         "python_files": "[]",
         "routed": "true",
         "setup_checks": "false",
@@ -484,18 +482,24 @@ def test_release_only_install_lab_no_longer_needs_a_live_label_lookup(
     assert selected["routed"] == "true"
 
 
-@pytest.mark.parametrize(
-    "paths",
-    [["src/wgsextract_cli/main.py"], ["pixi.lock"], ["AGENTS.md"], ["unknown/path"]],
-)
-def test_763_drafts_defer_heavy_checks_until_ready(paths: list[str]) -> None:
-    ready = routes(paths)
-    draft = routes(paths, draft=True)
-    assert draft["docs"] == (bool(docs_test_targets(paths)) or site_validation(paths))
-    assert draft["draft_cli"] == ready["cli"]
-    assert draft["fast"] == any(ready[area] for area in ("cli", "native", "site"))
-    assert not any(draft[key] for key in ("cli", "native", "site"))
-    assert not ready["fast"]
+def test_ci_changes_scan_cache_and_summary(
+    empty_routing_checkout: Path, tmp_path: Path
+) -> None:
+    cache_dir = tmp_path / "scan-cache"
+    summary_file = tmp_path / "summary.md"
+    output = _run_router_in_process(
+        empty_routing_checkout,
+        "HEAD",
+        "--scan-cache",
+        str(cache_dir),
+        "--summary",
+        str(summary_file),
+    )
+    selected = dict(line.split("=", 1) for line in output.splitlines())
+    assert selected["routed"] == "true"
+    summary = summary_file.read_text(encoding="utf-8")
+    assert "Route time:" in summary
+    assert "scan_cache=on" in summary
 
 
 @pytest.mark.parametrize(
@@ -651,9 +655,8 @@ def test_757_deleted_directory_inputs_still_run_their_readers(tmp_path: Path) ->
     assert routes(["gui/site_src/deleted.json"], repository=tmp_path)["cli"]
 
 
-@pytest.mark.parametrize("draft", [False, True])
 def test_757_diff_routes_both_sides_of_a_cross_area_rename(
-    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, draft: bool
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
     template, base = _ensure_git_template(
         shared_basetemp_cache(tmp_path_factory, "ci-changes"),
@@ -667,13 +670,11 @@ def test_757_diff_routes_both_sides_of_a_cross_area_rename(
         ["git", "-C", str(repo), "mv", "source.py", "native/source.py"], check=True
     )
     subprocess.run([*_FAST_GIT_COMMIT, "move"], cwd=repo, check=True)
-    output = _run_router_in_process(repo, base, *(["--draft"] if draft else []))
+    output = _run_router_in_process(repo, base)
     selected = dict(line.split("=", 1) for line in output.splitlines())
-    assert selected["fast"] == str(draft).lower()
     assert selected["docs"] == "false"
-    assert selected["draft_cli"] == str(draft).lower()
-    assert selected["cli"] == str(not draft).lower()
-    assert selected["native"] == str(not draft).lower()
+    assert selected["cli"] == "true"
+    assert selected["native"] == "true"
 
 
 @pytest.mark.parametrize(
@@ -688,13 +689,12 @@ def test_757_diff_routes_both_sides_of_a_cross_area_rename(
 def test_913_prose_runs_only_repository_guards_and_validates_site_sources(
     paths: list[str], validate: bool
 ) -> None:
-    for draft in (False, True):
-        selected = routes(paths, draft=draft)
-        assert not any(selected[area] for area in ("cli", "native", "site", "fast"))
-        # Prose can reintroduce retired command names (#2425).
-        assert selected["docs"]
-        assert site_validation(paths) == validate
-        assert docs_test_targets(paths) == repository_guard_targets(paths)
+    selected = routes(paths)
+    assert not any(selected[area] for area in ("cli", "native", "site"))
+    # Prose can reintroduce retired command names (#2425).
+    assert selected["docs"]
+    assert site_validation(paths) == validate
+    assert docs_test_targets(paths) == repository_guard_targets(paths)
 
 
 # Generators that write references also run the regen and LF line-ending checks.

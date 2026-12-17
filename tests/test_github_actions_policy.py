@@ -841,3 +841,98 @@ def test_weekly_pixi_refresh_sets_up_go_before_test_ci() -> None:
     )
     assert validate_idx is not None
     assert setup_idx is not None and setup_idx < validate_idx
+
+
+def test_sota10_workflow_hardening_rejects_injection_broad_perms_and_dangerous_checkout() -> (
+    None
+):
+    """SOTA-10: static workflow hardening catches template-injection,
+    excessive-permissions, dangerous-triggers, and missing Dependabot cooldowns."""
+    bad_injection = (
+        "on: pull_request\n"
+        "permissions: {}\n"
+        "jobs:\n"
+        "  t:\n"
+        "    timeout-minutes: 5\n"
+        "    steps:\n"
+        "      - run: echo ${{ github.event.pull_request.title }}\n"
+    )
+    assert any(
+        "template-injection" in err
+        for err in policy.validate_workflow(
+            Path(".github/workflows/t.yml"), bad_injection
+        )
+    )
+
+    good_env = (
+        "on: pull_request\n"
+        "permissions: {}\n"
+        "jobs:\n"
+        "  t:\n"
+        "    timeout-minutes: 5\n"
+        "    steps:\n"
+        "      - env:\n"
+        "          TITLE: ${{ github.event.pull_request.title }}\n"
+        '        run: echo "$TITLE"\n'
+    )
+    assert policy.validate_workflow(Path(".github/workflows/t.yml"), good_env) == []
+
+    bad_perms = (
+        "on: push\n"
+        "permissions: write-all\n"
+        "jobs:\n"
+        "  t:\n"
+        "    timeout-minutes: 5\n"
+        "    steps:\n"
+        "      - run: echo ok\n"
+    )
+    assert any(
+        "excessive-permissions" in err
+        for err in policy.validate_workflow(Path(".github/workflows/t.yml"), bad_perms)
+    )
+
+    bad_prt = (
+        "on:\n"
+        "  pull_request_target:\n"
+        "permissions: {}\n"
+        "jobs:\n"
+        "  t:\n"
+        "    timeout-minutes: 5\n"
+        "    steps:\n"
+        "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n"
+        "        with:\n"
+        "          ref: ${{ github.event.pull_request.head.sha }}\n"
+        "          persist-credentials: false\n"
+    )
+    assert any(
+        "dangerous-triggers" in err
+        for err in policy.validate_workflow(Path(".github/workflows/t.yml"), bad_prt)
+    )
+
+    bad_dependabot = (
+        "version: 2\n"
+        "updates:\n"
+        "  - package-ecosystem: pip\n"
+        "    directory: /\n"
+        "    schedule:\n"
+        "      interval: weekly\n"
+    )
+    assert any(
+        "cooldown.default-days" in err
+        for err in policy.validate_dependabot(
+            Path(".github/dependabot.yml"), bad_dependabot
+        )
+    )
+
+
+def test_ci12_app_release_watch_polls_daily_as_backstop() -> None:
+    """CI-12: release.yml triggers app_release_watch.yml directly, so its cron
+    is a daily backstop rather than an hourly poll."""
+    workflow = yaml.safe_load(
+        (WORKFLOWS / "app_release_watch.yml").read_text(encoding="utf-8")
+    )
+    crons = [item["cron"] for item in workflow[True]["schedule"]]
+    assert crons
+    for expr in crons:
+        minute, hour, *_ = expr.split()
+        assert hour != "*", f"app_release_watch.yml should not poll hourly: {expr!r}"

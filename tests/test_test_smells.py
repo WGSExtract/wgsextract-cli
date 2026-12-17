@@ -302,3 +302,32 @@ def test_a_non_utf8_test_path_is_still_checked(tmp_path: Path) -> None:
 
     assert result.returncode == 0
     assert "tests/test_\\udcff.py:7: TS001" in result.stdout
+
+
+def test_ts003_flags_wall_clock_thresholds_but_allows_scaling_ratios(
+    tmp_path: Path,
+) -> None:
+    tests = _repo(tmp_path)
+    (tests / "test_timing.py").write_text(
+        "import time\n"
+        "def test_bad():\n"
+        "    t0 = time.perf_counter()\n"
+        "    elapsed_ms = (time.perf_counter() - t0) * 1000\n"
+        "    assert elapsed_ms < 50.0\n"
+        "    assert time.monotonic() - t0 < 0.5\n"
+        "def test_ok_scaling_and_contract():\n"
+        "    t0 = time.perf_counter()\n"
+        "    d1 = time.perf_counter() - t0\n"
+        "    d4 = time.perf_counter() - t0\n"
+        "    assert d4 <= d1 * 10\n"
+        "    assert d1 < 1.0  # contract: deliberate timeout check\n",
+        encoding="utf-8",
+    )
+
+    result = _smells(tmp_path, flags=("--check",))
+
+    assert result.returncode == 1
+    assert "tests/test_timing.py:5: TS003" in result.stdout
+    assert "tests/test_timing.py:6: TS003" in result.stdout
+    assert "tests/test_timing.py:11:" not in result.stdout
+    assert "tests/test_timing.py:12:" not in result.stdout

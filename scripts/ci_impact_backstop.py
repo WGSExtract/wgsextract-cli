@@ -385,6 +385,34 @@ def publish(gh: GitHub, run: int, report: Path) -> None:
         )
 
 
+DEFAULT_ESCAPE_RATE_THRESHOLD = 0.05
+
+
+def escape_rate_summary(
+    confirmed_misses: int,
+    observed_failures: int,
+    *,
+    threshold: float = DEFAULT_ESCAPE_RATE_THRESHOLD,
+) -> dict[str, Any]:
+    """Compute standing selector escape rate and whether to trip the kill switch."""
+    if confirmed_misses < 0 or observed_failures < 0:
+        raise ValueError("counts must be non-negative")
+    if confirmed_misses > observed_failures:
+        raise ValueError("confirmed_misses cannot exceed observed_failures")
+    if not 0.0 <= threshold <= 1.0:
+        raise ValueError("threshold must be between 0.0 and 1.0")
+    rate = confirmed_misses / observed_failures if observed_failures else 0.0
+    trip = observed_failures > 0 and rate > threshold
+    return {
+        "confirmed_misses": confirmed_misses,
+        "observed_failures": observed_failures,
+        "escape_rate": round(rate, 4),
+        "threshold": threshold,
+        "trip_kill_switch": trip,
+        "kill_switch_var": "CI_DISABLE_SYMBOL_SELECTION=true" if trip else None,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repository", required=True)

@@ -1114,3 +1114,22 @@ def test_2292_symbol_gate_activates_for_gui_plus_src_pr_and_keeps_gui_contracts(
         "mode": "legacy-unmatched-or-empty",
         "selection": ["tests/test_legacy.py"],
     }
+
+
+def test_sota6_escape_rate_summary_trips_kill_switch_above_threshold() -> None:
+    from scripts.ci_impact_backstop import escape_rate_summary
+
+    # Historical audit baseline: 4 misses out of 52 observed failures (7.69% > 5%).
+    high = escape_rate_summary(4, 52)
+    assert high["escape_rate"] == pytest.approx(4 / 52, abs=1e-4)
+    assert high["trip_kill_switch"] is True
+    assert high["kill_switch_var"] == "CI_DISABLE_SYMBOL_SELECTION=true"
+
+    ok = escape_rate_summary(1, 50)
+    assert ok["escape_rate"] == pytest.approx(0.02)
+    assert ok["trip_kill_switch"] is False
+    assert ok["kill_switch_var"] is None
+
+    empty = escape_rate_summary(0, 0)
+    assert empty["escape_rate"] == 0.0
+    assert empty["trip_kill_switch"] is False

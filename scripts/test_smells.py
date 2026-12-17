@@ -8,9 +8,10 @@ docs/developer_setup.md.
 
   TS001  monkeypatching a private project internal (a ``_name``)
   TS002  asserting a whole tool argv list
+  TS003  asserting wall-clock elapsed time against a fixed threshold
 
-Mark an argv assert whose flags are the scientific contract with a
-``# contract: <why>`` comment to silence TS002.
+Mark an argv or timing assert whose contract requires it with a
+``# contract: <why>`` comment to silence TS002/TS003.
 """
 
 from __future__ import annotations
@@ -65,6 +66,14 @@ ARGV_ASSERTS = {
     "assert_any_call",
     "assert_called_once_with",
     "assert_called_with",
+}
+WALL_CLOCK_FUNCS = {
+    "perf_counter",
+    "perf_counter_ns",
+    "monotonic",
+    "monotonic_ns",
+    "time",
+    "time_ns",
 }
 
 
@@ -201,6 +210,82 @@ def _asserts_argv(stmt: ast.stmt) -> bool:
     return False
 
 
+def _is_wall_clock_call(node: ast.AST) -> bool:
+    if not isinstance(node, ast.Call):
+        return False
+    func = node.func
+    name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+    return name in WALL_CLOCK_FUNCS
+
+
+def _wall_clock_vars(tree: ast.Module) -> set[str]:
+    """Collect variable names derived from wall-clock timers (t0, elapsed, etc.)."""
+    tainted: set[str] = set()
+    changed = True
+    while changed:
+        changed = False
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+                continue
+            value = node.value
+            if value is None:
+                continue
+            is_timer = any(
+                _is_wall_clock_call(sub)
+                or (isinstance(sub, ast.Name) and sub.id in tainted)
+                for sub in ast.walk(value)
+            )
+            if not is_timer:
+                continue
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if isinstance(target, ast.Name) and target.id not in tainted:
+                    tainted.add(target.id)
+                    changed = True
+    return tainted
+
+
+def _is_numeric_constant(node: ast.AST) -> bool:
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+        return not isinstance(node.value, bool)
+    return (
+        isinstance(node, ast.UnaryOp)
+        and isinstance(node.op, (ast.UAdd, ast.USub))
+        and isinstance(node.operand, ast.Constant)
+        and isinstance(node.operand.value, (int, float))
+        and not isinstance(node.operand.value, bool)
+    )
+
+
+def _uses_wall_clock(node: ast.AST, timer_vars: set[str]) -> bool:
+    return any(
+        _is_wall_clock_call(sub) or (isinstance(sub, ast.Name) and sub.id in timer_vars)
+        for sub in ast.walk(node)
+    )
+
+
+def _asserts_wall_clock_threshold(stmt: ast.stmt, timer_vars: set[str]) -> bool:
+    """True when an assert compares a wall-clock measurement against a fixed number."""
+    if not isinstance(stmt, ast.Assert):
+        return False
+    for node in ast.walk(stmt.test):
+        if not isinstance(node, ast.Compare):
+            continue
+        for left, op, right in zip(
+            (node.left, *node.comparators[:-1]),
+            node.ops,
+            node.comparators,
+            strict=True,
+        ):
+            if not isinstance(op, (ast.Lt, ast.LtE, ast.Gt, ast.GtE)):
+                continue
+            if (_uses_wall_clock(left, timer_vars) and _is_numeric_constant(right)) or (
+                _uses_wall_clock(right, timer_vars) and _is_numeric_constant(left)
+            ):
+                return True
+    return False
+
+
 def _span(node: ast.stmt | ast.expr) -> range:
     return range(node.lineno, (node.end_lineno or node.lineno) + 1)
 
@@ -210,6 +295,7 @@ def smells(path: Path, lines: ChangedLines | None) -> list[tuple[int, str, str]]
     text = source.splitlines()
     tree = ast.parse(source)
     project = _project_aliases(tree)
+    timer_vars = _wall_clock_vars(tree)
 
     def is_added(node: ast.stmt | ast.expr) -> bool:
         return lines is None or any(n in lines.added for n in _span(node))
@@ -226,19 +312,25 @@ def smells(path: Path, lines: ChangedLines | None) -> list[tuple[int, str, str]]
                 found.append(
                     (node.lineno, "TS001", f"patches private internal {target}")
                 )
-        elif (
-            isinstance(node, ast.stmt)
-            and (
-                is_added(node)
-                or (
-                    lines is not None
-                    and any(n in lines.after_removed_contract for n in _span(node))
-                )
+        elif isinstance(node, ast.stmt) and (
+            is_added(node)
+            or (
+                lines is not None
+                and any(n in lines.after_removed_contract for n in _span(node))
             )
-            and _asserts_argv(node)
         ):
-            if not has_contract(node):
+            if _asserts_argv(node) and not has_contract(node):
                 found.append((node.lineno, "TS002", "asserts a whole tool argv"))
+            if _asserts_wall_clock_threshold(node, timer_vars) and not has_contract(
+                node
+            ):
+                found.append(
+                    (
+                        node.lineno,
+                        "TS003",
+                        "asserts wall-clock elapsed time against a fixed threshold",
+                    )
+                )
     return sorted(found)
 
 

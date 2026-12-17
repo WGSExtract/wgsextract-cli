@@ -3,6 +3,7 @@
 import json
 import os
 import stat
+import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
@@ -59,6 +60,74 @@ def state_changes(before: StateSnapshot, after: StateSnapshot) -> list[str]:
     changed = sorted(rel for rel in all_keys if before.get(rel) != after.get(rel))
     children = [rel for rel in changed if rel != "."]
     return children or changed
+
+
+def _is_exclusively_locked(path: Path) -> bool:
+    """Return True if another process holds an OS exclusive lock on ``path``."""
+    try:
+        handle = path.open("r+b")
+    except OSError:
+        return False
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            try:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                return True
+            try:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass
+            return False
+        import fcntl
+
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        except OSError:
+            return False
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        return False
+    finally:
+        handle.close()
+
+
+def external_state_owner_active(root: Path) -> bool:
+    """True when another process already holds a daemon/server lock under ``root``.
+
+    Called at ``pytest_sessionstart`` before any test executes, so a held lock
+    proves an external process (such as a running dev daemon) owns ``root``.
+    """
+    if not root.is_dir():
+        return False
+    stack = [root]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as children:
+                entries = list(children)
+        except OSError:
+            continue
+        for child in entries:
+            try:
+                if child.is_dir(follow_symlinks=False):
+                    stack.append(Path(child.path))
+                elif child.is_file(follow_symlinks=False) and (
+                    child.name == "owner.guard" or child.name.endswith(".guard")
+                ):
+                    if _is_exclusively_locked(Path(child.path)):
+                        return True
+            except OSError:
+                continue
+    return False
 
 
 def _expand_monitored_paths(targets: Iterable[Path]) -> list[Path]:

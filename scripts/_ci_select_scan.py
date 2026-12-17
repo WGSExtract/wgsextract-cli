@@ -1,0 +1,511 @@
+"""Per-module AST scanning and content-keyed scan caching for test selection."""
+
+from __future__ import annotations
+
+import ast
+import sys
+from importlib.util import resolve_name
+from pathlib import Path
+from typing import Any
+
+from scripts._ci_select_ast import (
+    _bound_literal_attrs,
+    _call_argument,
+    _dotted_chain_attrs,
+    _index_name_uses,
+    _is_module_level,
+    _is_non_name_rebind,
+    _lazy_export_table,
+    _runtime_nodes_and_parents,
+    _top_level_defined_names,
+)
+from scripts._ci_select_cli_groups import (
+    _overrides_monkeypatch_fixture,
+    _scan_cli_groups,
+)
+from scripts._ci_select_constants import (
+    APP_PREFIX,
+    CLI_BOUNDARY,
+    CLI_HELPERS,
+    CLI_MAIN,
+    CLI_PARSER,
+    COMMAND_REGISTRY,
+    IN_PROCESS_CLI,
+    LAZY_LOADER,
+    REGISTRATION_PREFIX,
+    VCF_CLI_HELPERS,
+    FileScan,
+)
+from scripts._ci_select_verifiers import (
+    _is_verified_cli_helpers,
+    _is_verified_in_process_cli,
+    _is_verified_lazy_main,
+    _is_verified_lazy_parser,
+    _is_verified_vcf_cli_helpers,
+)
+from scripts.ci_scan_cache import digest, shared_entries
+
+_SCANNER_MODULES = (
+    "_ci_select_constants.py",
+    "_ci_select_ast.py",
+    "_ci_select_verifiers.py",
+    "_ci_select_cli_groups.py",
+    "_ci_select_scan.py",
+    "_ci_select_graph.py",
+    "ci_select_tests.py",
+)
+# Scans depend on all selector modules and on the Python version's ast.
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+_SCANNER = (
+    b"".join(
+        (_SCRIPTS_DIR / name).read_bytes()
+        for name in _SCANNER_MODULES
+        if (_SCRIPTS_DIR / name).is_file()
+    )
+    + sys.version.encode()
+)
+
+
+def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
+    package = name if is_package else name.rpartition(".")[0]
+    ops: dict[tuple[str, Any], None] = {}
+    module_exports: dict[tuple[str, ...], None] = {}
+
+    def add(kind: str, value: Any = "") -> None:
+        ops[(kind, value)] = None
+
+    def add_export(*parts: str) -> None:
+        module_exports[parts] = None
+
+    strings: set[str] = set()
+    nodes, parents, all_nodes = _runtime_nodes_and_parents(tree)
+    shadowed_names, names_by_id = _index_name_uses(nodes, parents)
+    lazy_table: dict[str, str] = {}
+    lazy_defined: list[str] = []
+    authorized_lazy_call: ast.Call | None = None
+    verified = _lazy_export_table(package, nodes, parents, tree)
+    if verified is not None:
+        lazy_table, authorized_lazy_call = verified
+        lazy_defined = [
+            sym
+            for sym in _top_level_defined_names(tree)
+            if sym not in lazy_table and sym != "__getattr__"
+        ]
+    builtin_names = {"__import__"}
+    dynamic_names: set[str] = set()
+    lazy_names = {"command_handler"}
+    for node in nodes:
+        if isinstance(node, ast.ImportFrom) and node.module == "importlib":
+            dynamic_names.update(
+                alias.asname or alias.name
+                for alias in node.names
+                if alias.name == "import_module"
+            )
+        if isinstance(node, ast.ImportFrom) and node.module == "builtins":
+            builtin_names.update(
+                alias.asname or alias.name
+                for alias in node.names
+                if alias.name == "__import__"
+            )
+        if isinstance(node, ast.ImportFrom) and node.module == LAZY_LOADER:
+            lazy_names.update(
+                alias.asname or alias.name
+                for alias in node.names
+                if alias.name == "command_handler"
+            )
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            top_level = _is_module_level(node, parents)
+            for alias in node.names:
+                add("statement", alias.name)
+                if alias.asname is not None:
+                    attrs = _bound_literal_attrs(
+                        alias.asname, shadowed_names, names_by_id, parents
+                    )
+                    add("bound_module", (alias.name, attrs))
+                    if top_level:
+                        add_export("module", alias.asname, alias.name)
+                elif "." not in alias.name:
+                    attrs = _bound_literal_attrs(
+                        alias.name, shadowed_names, names_by_id, parents
+                    )
+                    add("bound_module", (alias.name, attrs))
+                    if top_level:
+                        add_export("module", alias.name, alias.name)
+                else:
+                    parts = alias.name.split(".")
+                    if top_level:
+                        add_export("module", parts[0], parts[0])
+                    # Track chained attribute accesses on every prefix package
+                    # reachable through the bound root (e.g. wgsextract_cli.api).
+                    for length in range(2, len(parts) + 1):
+                        prefix_mod = ".".join(parts[:length])
+                        attrs = _dotted_chain_attrs(
+                            parts[0],
+                            tuple(parts[1:length]),
+                            shadowed_names,
+                            names_by_id,
+                            parents,
+                        )
+                        if attrs is None or attrs:
+                            add("bound_module", (prefix_mod, attrs))
+        elif isinstance(node, ast.ImportFrom):
+            top_level = _is_module_level(node, parents)
+            prefix = node.module or ""
+            if node.level:
+                parts = package.split(".")
+                prefix = ".".join(parts[: len(parts) - node.level + 1])
+                if node.module:
+                    prefix += "." + node.module
+            add("statement", prefix)
+            for alias in node.names:
+                full = f"{prefix}.{alias.name}" if prefix else alias.name
+                add("statement", full)
+                if prefix:
+                    add("from_attr", (prefix, alias.name))
+                if alias.name != "*":
+                    local = alias.asname or alias.name
+                    attrs = _bound_literal_attrs(
+                        local, shadowed_names, names_by_id, parents
+                    )
+                    add("bound_module", (full, attrs))
+                    if top_level:
+                        add_export("from", local, prefix, alias.name, full)
+                elif top_level and prefix:
+                    add_export("star", prefix)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            strings.add(node.value)
+            # Patch targets and subprocess -m are useful, but not proof of an import.
+            if node.value.startswith(APP_PREFIX):
+                add("reference", node.value)
+            if (
+                name.startswith("tests.")
+                and node.value
+                in {
+                    "wgsextract",
+                    "wgsextract-cli",
+                    "wgsextract_cli",
+                }
+                and isinstance(parents.get(node), (ast.List, ast.Tuple))
+            ):
+                add("reference", CLI_MAIN)
+        elif isinstance(node, ast.Call):
+            if node is authorized_lazy_call:
+                continue
+            func = node.func
+            builtin = (isinstance(func, ast.Name) and func.id in builtin_names) or (
+                isinstance(func, ast.Attribute) and func.attr == "__import__"
+            )
+            dynamic = (
+                builtin
+                or (isinstance(func, ast.Name) and func.id in dynamic_names)
+                or (isinstance(func, ast.Attribute) and func.attr == "import_module")
+            )
+            lazy = isinstance(func, ast.Name) and func.id in lazy_names
+            if not (dynamic or lazy):
+                continue
+            if builtin and (level := _call_argument(node, 4, "level")) is not None:
+                if not (isinstance(level, ast.Constant) and level.value == 0):
+                    add("unsafe")
+                    continue
+            argument = _call_argument(node, 0, "module" if lazy else "name")
+            if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
+                target = argument.value
+                if argument.value.startswith("."):
+                    supplied = _call_argument(node, 1, "package")
+                    if isinstance(supplied, ast.Constant) and isinstance(
+                        supplied.value, str
+                    ):
+                        anchor = supplied.value
+                    elif (
+                        isinstance(supplied, ast.Name) and supplied.id == "__package__"
+                    ):
+                        anchor = package
+                    else:
+                        add("unsafe")
+                        continue
+                    try:
+                        target = resolve_name(target, anchor)
+                    except ImportError:
+                        add("unsafe")
+                        continue
+                add("import", target)
+                if (
+                    builtin
+                    and (names := _call_argument(node, 3, "fromlist")) is not None
+                ):
+                    if isinstance(names, ast.Constant) and names.value is None:
+                        continue
+                    if not isinstance(names, (ast.List, ast.Tuple)):
+                        add("unsafe")
+                        continue
+                    for item in names.elts:
+                        if (
+                            isinstance(item, ast.Constant)
+                            and isinstance(item.value, str)
+                            and item.value != "*"
+                        ):
+                            add("import", f"{target}.{item.value}")
+                        else:
+                            add("unsafe")
+            elif name == LAZY_LOADER:
+                # Resolved at command_handler call sites, not on this shared
+                # execution wrapper (which must not depend on every command).
+                if not (
+                    isinstance(argument, ast.Attribute)
+                    and isinstance(argument.value, ast.Name)
+                    and argument.value.id == "self"
+                    and argument.attr == "_module"
+                ):
+                    add("unsafe")
+            elif name == COMMAND_REGISTRY:
+                pairs = registry_command_map(tree, argument)
+                if pairs is None:
+                    add("unsafe")
+                else:
+                    add("registry", pairs)
+            else:
+                add("unsafe")
+    lazy_entrypoint: str | None = None
+    if name == CLI_MAIN and _is_verified_lazy_main(tree, nodes):
+        lazy_entrypoint = "main"
+    elif name == CLI_PARSER and _is_verified_lazy_parser(tree, nodes):
+        lazy_entrypoint = "parser"
+    elif name == CLI_HELPERS and _is_verified_cli_helpers(tree, nodes):
+        lazy_entrypoint = "cli_helpers"
+    elif name == IN_PROCESS_CLI and _is_verified_in_process_cli(tree):
+        lazy_entrypoint = "in_process_cli"
+    elif name == VCF_CLI_HELPERS and _is_verified_vcf_cli_helpers(tree):
+        lazy_entrypoint = "vcf_cli_helpers"
+    cli_groups: list[str] | None = None
+    local_cli_wrappers: dict[str, str] = {}
+    verified_cli_boundaries: list[str] = []
+    if name not in CLI_BOUNDARY:
+        cli_groups, local_cli_wrappers, verified_cli_boundaries = _scan_cli_groups(
+            name,
+            package,
+            tree,
+            nodes,
+            parents,
+            shadowed_names,
+            names_by_id,
+            dynamic_names=dynamic_names,
+            builtin_names=builtin_names,
+        )
+    return {
+        "ops": [
+            [
+                kind,
+                [
+                    value[0],
+                    list(value[1]) if isinstance(value[1], tuple) else value[1],
+                ]
+                if kind == "bound_module"
+                else (
+                    [list(item) for item in value]
+                    if kind == "registry"
+                    else (list(value) if isinstance(value, tuple) else value)
+                ),
+            ]
+            for kind, value in ops
+        ],
+        "strings": sorted(strings),
+        "lazy_exports": lazy_table,
+        "lazy_defined": lazy_defined,
+        "module_exports": [list(entry) for entry in module_exports],
+        "lazy_cli_entrypoint": lazy_entrypoint,
+        "cli_groups": cli_groups,
+        "local_cli_wrappers": local_cli_wrappers,
+        "verified_cli_boundaries": verified_cli_boundaries,
+        "overrides_monkeypatch_fixture": _overrides_monkeypatch_fixture(
+            tree, all_nodes=all_nodes
+        ),
+    }
+
+
+def registry_command_map(
+    tree: ast.Module, argument: ast.AST | None
+) -> tuple[tuple[str, str], ...] | None:
+    """Resolve #804's finite CommandRegistration comprehension into ``(cli_name, module)`` pairs.
+
+    Verifies the complete top-level ``COMMAND_MODULES = tuple(CommandRegistration(...) for ...)``
+    contract with no rebinding, augmentation, mutation, or extra ``CommandRegistration`` calls.
+    """
+    if not (
+        isinstance(argument, ast.JoinedStr)
+        and len(argument.values) == 2
+        and isinstance(argument.values[0], ast.Constant)
+        and argument.values[0].value == REGISTRATION_PREFIX
+        and isinstance(argument.values[1], ast.FormattedValue)
+        and isinstance(argument.values[1].value, ast.Attribute)
+        and ast.unparse(argument.values[1].value) == "self.module"
+    ):
+        return None
+    # Verify COMMAND_MODULES is assigned exactly once at top level and never mutated/rebound.
+    cm_assigns: list[ast.Assign | ast.AnnAssign] = []
+    for stmt in tree.body:
+        if (
+            isinstance(stmt, ast.Assign)
+            and len(stmt.targets) == 1
+            and isinstance(stmt.targets[0], ast.Name)
+            and stmt.targets[0].id == "COMMAND_MODULES"
+        ):
+            cm_assigns.append(stmt)
+        elif (
+            isinstance(stmt, ast.AnnAssign)
+            and isinstance(stmt.target, ast.Name)
+            and stmt.target.id == "COMMAND_MODULES"
+            and stmt.value is not None
+        ):
+            cm_assigns.append(stmt)
+    if len(cm_assigns) != 1:
+        return None
+    cm_stmt = cm_assigns[0]
+    cm_target = (
+        cm_stmt.targets[0] if isinstance(cm_stmt, ast.Assign) else cm_stmt.target
+    )
+    parents = {
+        child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)
+    }
+    # Reject any import-time / definition-time consumer of COMMAND_MODULES
+    # (including ClassDef bodies, FunctionDef decorators/defaults/annotations —
+    # ONLY FunctionDef.body / AsyncFunctionDef.body statements are skipped).
+    def_body_nodes: set[ast.AST] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for bstmt in node.body:
+                def_body_nodes.update(ast.walk(bstmt))
+    for node in ast.walk(tree):
+        if _is_non_name_rebind(node, "COMMAND_MODULES"):
+            return None
+        if isinstance(node, ast.Name) and node.id == "COMMAND_MODULES":
+            if node is cm_target:
+                continue
+            if node not in def_body_nodes:
+                return None
+            if isinstance(node.ctx, (ast.Store, ast.Del)):
+                return None
+            p = parents.get(node)
+            if isinstance(p, (ast.AugAssign, ast.Attribute, ast.Subscript)):
+                return None
+    rhs = cm_stmt.value
+    if not (
+        isinstance(rhs, ast.Call)
+        and isinstance(rhs.func, ast.Name)
+        and rhs.func.id == "tuple"
+        and len(rhs.args) == 1
+        and not rhs.keywords
+        and isinstance(rhs.args[0], ast.GeneratorExp)
+    ):
+        return None
+    gen_node = rhs.args[0]
+    # Reject any CommandRegistration(...) call outside this single verified comprehension.
+    cr_calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "CommandRegistration"
+    ]
+    if len(cr_calls) != 1 or cr_calls[0] is not gen_node.elt:
+        return None
+    if not (
+        isinstance(gen_node.elt, ast.Call)
+        and isinstance(gen_node.elt.func, ast.Name)
+        and gen_node.elt.func.id == "CommandRegistration"
+        and gen_node.elt.args
+        and isinstance(gen_node.elt.args[0], ast.Name)
+        and len(gen_node.generators) == 1
+    ):
+        return None
+    generator = gen_node.generators[0]
+    if (
+        not isinstance(generator.target, ast.Name)
+        or generator.target.id != gen_node.elt.args[0].id
+        or generator.ifs
+        or not isinstance(generator.iter, (ast.Tuple, ast.List))
+    ):
+        return None
+    overrides: dict[str, str] = {}
+    if len(gen_node.elt.args) == 2 and not gen_node.elt.keywords:
+        name_expr = gen_node.elt.args[1]
+        if not (
+            isinstance(name_expr, ast.Call)
+            and isinstance(name_expr.func, ast.Attribute)
+            and name_expr.func.attr == "get"
+            and isinstance(name_expr.func.value, ast.Dict)
+            and len(name_expr.args) == 2
+            and isinstance(name_expr.args[0], ast.Name)
+            and name_expr.args[0].id == generator.target.id
+            and isinstance(name_expr.args[1], ast.Name)
+            and name_expr.args[1].id == generator.target.id
+            and not name_expr.keywords
+        ):
+            return None
+        for k_node, v_node in zip(
+            name_expr.func.value.keys, name_expr.func.value.values, strict=True
+        ):
+            if not (
+                isinstance(k_node, ast.Constant)
+                and isinstance(k_node.value, str)
+                and isinstance(v_node, ast.Constant)
+                and isinstance(v_node.value, str)
+            ):
+                return None
+            overrides[k_node.value] = v_node.value
+    elif len(gen_node.elt.args) != 1 or gen_node.elt.keywords:
+        return None
+    pairs: list[tuple[str, str]] = []
+    seen_names: set[str] = set()
+    for item in generator.iter.elts:
+        if not isinstance(item, ast.Constant) or not isinstance(item.value, str):
+            return None
+        cli_name = overrides.get(item.value, item.value)
+        if cli_name in seen_names:
+            return None
+        seen_names.add(cli_name)
+        pairs.append((cli_name, REGISTRATION_PREFIX + item.value))
+    return tuple(pairs)
+
+
+def registry_targets(
+    tree: ast.Module, argument: ast.AST | None
+) -> tuple[str, ...] | None:
+    """Resolve #804's finite CommandRegistration comprehension explicitly."""
+    pairs = registry_command_map(tree, argument)
+    return None if pairs is None else tuple(target for _, target in pairs)
+
+
+def _scan_files(files: dict[str, Path]) -> dict[str, FileScan | None]:
+    """Scan each file once per content; None marks an unreadable module."""
+    keys: dict[str, str] = {}
+    sources: dict[str, bytes] = {}
+    scans: dict[str, FileScan | None] = {}
+    for name, file in files.items():
+        try:
+            sources[name] = file.read_bytes()
+        except OSError:
+            scans[name] = None
+            continue
+        package = b"1" if file.name == "__init__.py" else b"0"
+        keys[name] = digest(_SCANNER, name.encode(), package, sources[name])
+
+    def build(missing: set[str]) -> dict[str, FileScan | None]:
+        built: dict[str, FileScan | None] = {}
+        for name, key in keys.items():
+            if key not in missing or key in built:
+                continue
+            try:
+                # As Path.read_text: UTF-8 with universal newlines.
+                text = sources[name].decode("utf-8")
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
+                built[key] = scan_module(
+                    name, files[name].name == "__init__.py", ast.parse(text)
+                )
+            except (SyntaxError, ValueError):
+                built[key] = None
+        return built
+
+    entries = shared_entries("file-scans", set(keys.values()), build)
+    scans.update((name, entries[key]) for name, key in keys.items())
+    return scans
