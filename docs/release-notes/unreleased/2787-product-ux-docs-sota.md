@@ -7,7 +7,7 @@
 
 ## Changed
 
-- Missing-reference errors across callers, `microarray`, `lineage mt`, `annotate`, `consensus`, and `extract` now share one helper that identifies the required genome and prints its exact `wgsextract ref get <CODE>` install command, and missing prerequisites (tools, reference genomes, and public data assets) now consistently exit with code `3` (`missing_dependency`) ([#2787](https://github.com/WGSExtract/wgsextract-cli/issues/2787)).
+- Missing-reference errors across callers, `microarray make`, `lineage mt`, `annotate`, `consensus`, and `reads extract` now share one helper that identifies the required genome and prints its exact `wgsextract ref get <CODE>` install command, and missing prerequisites (tools, reference genomes, and public data assets) now consistently exit with code `3` (`missing_dependency`) ([#2787](https://github.com/WGSExtract/wgsextract-cli/issues/2787)).
 - `ref list` now shows `#` (catalog index), `CODE`, collapsed mirror counts, catalogued/installed sizes, plain `not installed` status text, and flags a missing reference library folder ([#2787](https://github.com/WGSExtract/wgsextract-cli/issues/2787)).
 - BAM coordinate sorting (`reads sort` and `get_sam_sort_cmd`) now defaults to `samtools sort --write-index` instead of `sambamba sort` on Linux ([#2787](https://github.com/WGSExtract/wgsextract-cli/issues/2787)).
 - `lineage mt --contamination` now checks read depth near the linear mitochondrial positions `1` and `16,569`, records `mt_junction_median_depth`, and warns (`mt_circular_junction_low_depth`) when circular-junction drop-off reduces flank depth below half of the interior median ([#2787](https://github.com/WGSExtract/wgsextract-cli/issues/2787)).

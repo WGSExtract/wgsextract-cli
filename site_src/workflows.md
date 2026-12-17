@@ -100,10 +100,10 @@ Insertion/deletion probes are opt-in with `--indel-manifest FORMAT=PATH`, using 
 
 ::: code-panel title=microarray-snp-chip.sh subtitle="common formats"
 ```
-wgsextract --input sample.bam microarray --formats all
-wgsextract --input sample.bam microarray --formats 23andme_v5
-wgsextract --input sample.bam microarray --formats 23andme_v5,ancestry_v2cd,ftdna_v3
-wgsextract --input sample.bam microarray --formats aadr_1240k,aadr_ho
+wgsextract --input sample.bam microarray make --formats all
+wgsextract --input sample.bam microarray make --formats 23andme_v5
+wgsextract --input sample.bam microarray make --formats 23andme_v5,ancestry_v2cd,ftdna_v3
+wgsextract --input sample.bam microarray make --formats aadr_1240k,aadr_ho
 ```
 :::
 :::

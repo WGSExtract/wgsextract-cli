@@ -337,7 +337,7 @@ wgsextract tools check
 wgsextract --input /data/sample.cram inspect --detailed
 wgsextract --input /data/sample.cram call mt
 wgsextract --input /data/sample.cram call small --region chrM
-wgsextract --input /data/sample.cram microarray --formats 23andme_v5 --region chrM
+wgsextract --input /data/sample.cram microarray make --formats 23andme_v5 --region chrM
 ```
 :::
 :::

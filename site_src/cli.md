@@ -48,7 +48,7 @@ These examples are intentionally small and explicit. Replace paths and reference
 ```
 # Identify a BAM/CRAM, inspect metadata, and check prerequisites before running
 wgsextract --input sample.cram inspect --detailed
-wgsextract tools needs -- microarray --input sample.cram --formats 23andme_v5
+wgsextract tools needs -- microarray make --input sample.cram --formats 23andme_v5
 wgsextract tools ready -- call small --input sample.cram
 
 # Try the public example genome or manage your saved genome library
@@ -72,7 +72,7 @@ wgsextract --input out/sample/sample_sorted.bam reads index
 wgsextract --input sample.bam --ref /refs/hs38.fa reads convert --to cram
 
 # Generate consumer microarray-style outputs
-wgsextract --input sample.bam microarray --formats 23andme_v5,ancestry_v2
+wgsextract --input sample.bam microarray make --formats 23andme_v5,ancestry_v2
 
 # Extract mitochondrial variants and Y-DNA reads
 wgsextract --input sample.bam call mt

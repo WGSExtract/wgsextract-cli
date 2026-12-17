@@ -1007,7 +1007,7 @@ test("#2785: GUI Job, Estimate, Capabilities and OnlineOnlyDisclosure stay align
     output_count: 2,
     analysis_key: "coverage:hg38",
     queue: { position: 1, reason: "analysis_slot", eta_s: 12.5 },
-    invocation: { argv: ["wgsextract", "info"], shell: "posix", command: "wgsextract info" },
+    invocation: { argv: ["wgsextract", "qc", "coverage"], shell: "posix", command: "wgsextract qc coverage" },
     working_copy: { bytes: 1024, idle_hours: 12 },
   };
   const guiJob: Job = {
