@@ -418,11 +418,12 @@ def test_owner_approved_canonical_defaults_and_cascade() -> None:
     assert "akkreditierten klinischen Labor" in eu_de.resolved_disclaimers["confidence"]
     assert "UKAS / ISO 15189-accredited" in gb.resolved_disclaimers["confidence"]
 
-    # Call 4: YFull + HRAS + FTDNA lineage templates.
+    # Call 4: YFull + HRAS + FTDNA + TheYtree lineage templates.
     assert [t.id for t in resolved.network_links.lineage_links.y_templates] == [
         "yfull",
         "hras",
         "ftdna",
+        "theytree",
     ]
     assert [t.id for t in resolved.network_links.lineage_links.mt_templates] == [
         "yfull",

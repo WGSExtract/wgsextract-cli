@@ -9,10 +9,11 @@ configuration file, so the Pixi environment is never modified.
 import json
 import logging
 import os
+import re
 import shutil
 import tempfile
 import zipfile
-from collections.abc import Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -35,6 +36,7 @@ MANIFEST: dict[str, Any] = json.loads(
 )
 TREE_IDS: tuple[str, ...] = tuple(MANIFEST["trees"])
 DEFAULT_TREE: str = MANIFEST["default"]
+_TREE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 # Called on every run, after the selected trees.
 ALWAYS_TREES: tuple[str, ...] = tuple(MANIFEST["always"])
 
@@ -45,11 +47,13 @@ class HaplogrepTree:
     version: str
     name: str
     path: Path
+    haplogrep_id: str | None = None
+    files: tuple[tuple[str, Path], ...] = ()
 
     @property
     def spec(self) -> str:
         """The ``id@version`` Haplogrep's ``--tree`` takes."""
-        return f"{self.id}@{self.version}"
+        return f"{self.haplogrep_id or self.id}@{self.version}"
 
 
 def _verified(root: Path, files: dict[str, Any]) -> bool:
@@ -92,6 +96,208 @@ def _extract(archive: Path, root: Path, files: dict[str, Any]) -> None:
         raise WGSExtractError("Haplogrep tree failed SHA-256 verification.")
 
 
+def configured_mt_trees() -> dict[str, dict[str, Any]]:
+    """config.toml's ``mt_trees`` table."""
+    from wgsextract_cli.core.config import settings
+
+    trees = settings.get("mt_trees") or {}
+    if not isinstance(trees, Mapping):
+        raise WGSExtractError("config.toml [mt_trees]: must be a TOML table of trees.")
+    result: dict[str, dict[str, Any]] = {}
+    for tree_id, entry in trees.items():
+        if not isinstance(tree_id, str) or not _TREE_ID_RE.match(tree_id):
+            raise WGSExtractError(f"config.toml [mt_trees.{tree_id}]: invalid tree id.")
+        if tree_id in MANIFEST["trees"]:
+            raise WGSExtractError(
+                f"config.toml [mt_trees.{tree_id}]: cannot override built-in "
+                f"Haplogrep tree {tree_id!r}."
+            )
+        if not isinstance(entry, Mapping):
+            raise WGSExtractError(
+                f"config.toml [mt_trees.{tree_id}]: must be a TOML table."
+            )
+        result[tree_id] = dict(entry)
+    return result
+
+
+def available_tree_ids() -> tuple[str, ...]:
+    """Built-in and config.toml ``[mt_trees.<id>]`` Haplogrep tree ids."""
+    return (*TREE_IDS, *configured_mt_trees())
+
+
+def _origin_config(section: str) -> Path:
+    """The config file that set ``section`` (walking up dotted keys)."""
+    from wgsextract_cli.core.config import get_config_path, setting_origins
+
+    origins = setting_origins()
+    key = section
+    while key:
+        if key in origins:
+            return origins[key]
+        key, _, _ = key.rpartition(".")
+    return get_config_path()
+
+
+def _resolve_config_path(raw: str, *, setting_key: str) -> Path:
+    path = Path(raw).expanduser()
+    if path.is_absolute():
+        return path
+    return _origin_config(setting_key).parent / path
+
+
+def _load_tree_yaml(
+    source: Path,
+    *,
+    where: str,
+    config_id: str | None = None,
+    name_override: str | None = None,
+    version_override: str | None = None,
+) -> HaplogrepTree:
+    """Validate and load a Haplogrep 3 ``tree.yaml`` (or folder containing it)."""
+    from wgsextract_cli.core import read_scope
+
+    tree_yaml = (source / "tree.yaml") if source.is_dir() else source
+    if not read_scope.may_follow(tree_yaml):
+        raise WGSExtractError(
+            f"{where}: Haplogrep tree file is outside allowed paths: {tree_yaml}"
+        )
+    if not tree_yaml.is_file():
+        raise WGSExtractError(f"{where}: Haplogrep tree file not found: {tree_yaml}")
+    import yaml
+
+    try:
+        data = yaml.safe_load(tree_yaml.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as error:
+        raise WGSExtractError(
+            f"{where}: cannot read Haplogrep tree YAML {tree_yaml}: {error}"
+        ) from error
+    if not isinstance(data, Mapping):
+        raise WGSExtractError(
+            f"{where}: Haplogrep tree YAML {tree_yaml} must be a mapping."
+        )
+    hap_id = str(data.get("id") or "").strip()
+    yaml_version = str(data.get("version") or "").strip()
+    if not hap_id or not yaml_version:
+        raise WGSExtractError(
+            f"{where}: {tree_yaml} must define non-empty 'id' and 'version'."
+        )
+    if version_override is not None and version_override != yaml_version:
+        raise WGSExtractError(
+            f"{where}: version {version_override!r} does not match "
+            f"{tree_yaml}'s version {yaml_version!r}."
+        )
+    resolved_yaml = tree_yaml.resolve()
+    root = resolved_yaml.parent
+    bundle_files: list[tuple[str, Path]] = [("yaml", resolved_yaml)]
+    for key in ("tree", "weights", "fasta"):
+        rel = str(data.get(key) or "").strip()
+        if not rel:
+            raise WGSExtractError(
+                f"{where}: {tree_yaml} is missing required key {key!r}."
+            )
+        target = (root / rel) if not Path(rel).is_absolute() else Path(rel)
+        if not read_scope.may_follow(target):
+            raise WGSExtractError(
+                f"{where}: {tree_yaml} references {key} outside allowed paths: {target}"
+            )
+        if not target.is_file():
+            raise WGSExtractError(
+                f"{where}: {tree_yaml} references missing {key} file: {target}"
+            )
+        bundle_files.append((key, target.resolve()))
+    for opt_key in ("alignmentRules", "gff", "aacTable"):
+        opt_rel = str(data.get(opt_key) or "").strip()
+        if not opt_rel:
+            continue
+        opt_target = (
+            (root / opt_rel) if not Path(opt_rel).is_absolute() else Path(opt_rel)
+        )
+        if not read_scope.may_follow(opt_target):
+            raise WGSExtractError(
+                f"{where}: {tree_yaml} references {opt_key} outside allowed paths: {opt_target}"
+            )
+        if not opt_target.is_file():
+            if opt_key == "alignmentRules":
+                raise WGSExtractError(
+                    f"{where}: {tree_yaml} references missing alignmentRules file: {opt_target}"
+                )
+            continue
+        bundle_files.append((opt_key, opt_target.resolve()))
+    tree_id = config_id or hap_id
+    name = name_override or str(data.get("name") or tree_id).strip() or tree_id
+    return HaplogrepTree(
+        id=tree_id,
+        version=yaml_version,
+        name=name,
+        path=tree_yaml.resolve(),
+        haplogrep_id=hap_id,
+        files=tuple(bundle_files),
+    )
+
+
+def custom_tree_spec(tree_id: str) -> HaplogrepTree:
+    """Resolve and validate a ``[mt_trees.<id>]`` entry from config.toml."""
+    entries = configured_mt_trees()
+    if tree_id not in entries:
+        raise WGSExtractError(
+            f"Unknown Haplogrep tree {tree_id!r}; choose one of "
+            f"{', '.join(available_tree_ids())}, or add a [mt_trees.{tree_id}] "
+            "table in config.toml."
+        )
+    entry = entries[tree_id]
+    where = f"config.toml [mt_trees.{tree_id}]"
+    raw_tree = entry.get("tree")
+    if not isinstance(raw_tree, str) or not raw_tree.strip():
+        raise WGSExtractError(
+            f"{where}: 'tree' must be a path to a Haplogrep 3 tree.yaml file or folder."
+        )
+    name_raw = entry.get("name")
+    name_override = (
+        str(name_raw).strip()
+        if isinstance(name_raw, str) and name_raw.strip()
+        else None
+    )
+    ver_raw = entry.get("version")
+    version_override = (
+        str(ver_raw).strip() if isinstance(ver_raw, str) and ver_raw.strip() else None
+    )
+    return _load_tree_yaml(
+        _resolve_config_path(raw_tree.strip(), setting_key=f"mt_trees.{tree_id}.tree"),
+        where=where,
+        config_id=tree_id,
+        name_override=name_override,
+        version_override=version_override,
+    )
+
+
+def file_tree(path: Path) -> HaplogrepTree:
+    """Resolve and validate a Haplogrep 3 ``tree.yaml`` passed via ``--tree-file``."""
+    return _load_tree_yaml(path.expanduser(), where="--tree-file")
+
+
+def tree_file_dependencies(source: Path) -> Iterator[Path]:
+    """Yield ``tree.yaml`` and all bundle paths it references for server scope checks."""
+    expanded = source.expanduser()
+    tree_yaml = (expanded / "tree.yaml") if expanded.is_dir() else expanded
+    yield tree_yaml
+    if not tree_yaml.is_file():
+        return
+    try:
+        import yaml
+
+        data = yaml.safe_load(tree_yaml.read_text(encoding="utf-8"))
+    except (OSError, ImportError, Exception):
+        return
+    if not isinstance(data, Mapping):
+        return
+    root = tree_yaml.resolve().parent
+    for key in ("tree", "weights", "fasta", "alignmentRules", "gff", "aacTable"):
+        rel = str(data.get(key) or "").strip()
+        if not rel:
+            continue
+        yield (root / rel) if not Path(rel).is_absolute() else Path(rel)
+
+
 def selected_tree_ids(raw: str | None) -> list[str]:
     """The trees a run calls for a comma-separated ``raw`` selection (empty: the
     default tree), primary first. Unknown IDs are kept for the caller to refuse.
@@ -105,16 +311,39 @@ def selected_tree_ids(raw: str | None) -> list[str]:
     return list(dict.fromkeys([*selected, *ALWAYS_TREES]))
 
 
+def configured_tree_step() -> tuple[str, dict[str, str]]:
+    """``(spec, inputs)`` for the tree(s) a run without ``--tree`` uses,
+    fingerprinting every local custom bundle file in ``inputs`` so edits or
+    same-version bundle swaps invalidate cached workflow steps."""
+    from wgsextract_cli.core.config import settings
+
+    tree_ids = selected_tree_ids(str(settings.get("haplogrep_tree") or ""))
+    specs: list[str] = []
+    inputs: dict[str, str] = {}
+    custom = configured_mt_trees()
+    for tid in tree_ids:
+        if tid in MANIFEST["trees"]:
+            specs.append(f"{tid}@{MANIFEST['trees'][tid].get('version', '')}")
+        elif tid in custom:
+            try:
+                tree = custom_tree_spec(tid)
+            except WGSExtractError:
+                specs.append(f"{tid}@{custom[tid].get('version', '')}")
+            else:
+                specs.append(tree.spec)
+                for role, path in tree.files:
+                    inputs[f"mt_tree.{tid}.{role}"] = str(path)
+        else:
+            specs.append(f"{tid}@")
+    return ",".join(specs), inputs
+
+
 def configured_tree_spec() -> str:
     """``id@version`` of the trees a run without --tree calls: config.toml's
     haplogrep_tree, else the default, and those every run calls, at each tree's
     pinned version."""
-    from wgsextract_cli.core.config import settings
-
-    tree_ids = selected_tree_ids(str(settings.get("haplogrep_tree") or ""))
-    return ",".join(
-        f"{tid}@{MANIFEST['trees'].get(tid, {}).get('version', '')}" for tid in tree_ids
-    )
+    spec, _ = configured_tree_step()
+    return spec
 
 
 def tree_location(tree_id: str, library: str | Path | None = None) -> HaplogrepTree:
@@ -155,7 +384,9 @@ def ensure_trees(
 
 
 def ensure_tree(tree_id: str, library: str | Path | None = None) -> HaplogrepTree:
-    """The pinned tree, downloaded into the reference library if missing."""
+    """The pinned or custom tree, downloaded into the reference library if built-in and missing."""
+    if tree_id not in MANIFEST["trees"]:
+        return custom_tree_spec(tree_id)
     tree = tree_location(tree_id, library)
     require_allowed_haplogrep_tree(tree_id)
     root = tree.path.parent

@@ -826,7 +826,11 @@ def haplogrep_need(command: str, args: argparse.Namespace) -> list[MissingRefere
     """The Haplogrep 3 mtDNA trees ``lineage mt`` reads, installed by
     ``wgsextract ref haplogrep --install``, when the library lacks them and
     ``--download`` is not set."""
-    if command != "lineage mt" or getattr(args, "download", False):
+    if (
+        command != "lineage mt"
+        or getattr(args, "download", False)
+        or getattr(args, "tree_file", None) is not None
+    ):
         return []
     from wgsextract_cli.core import haplogrep_trees
     from wgsextract_cli.core.config import settings
