@@ -270,3 +270,77 @@ func Test2791RunStreamPersistsClassicJobSummarySchema(t *testing.T) {
 		t.Fatalf("expected primaryFile=/tmp/sample.cram, got %v", entry["primaryFile"])
 	}
 }
+
+func Test2791PrimaryInputContextExprAndWarningExitSeverity(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell action test")
+	}
+	_, bundleDir, baseURL := new2791BundleTestServer(t, map[string]any{
+		"bundleID":    "test-bundle",
+		"displayName": "Test Bundle",
+		"pages": []any{
+			map[string]any{
+				"id": "p1",
+				"sections": []any{
+					map[string]any{
+						"id": "s1",
+						"actions": []any{
+							map[string]any{
+								"id":           "run-warn-exit",
+								"title":        "Warn Exit",
+								"primaryInput": "row.ref",
+								"command": map[string]any{
+									"executable": "/bin/sh",
+									"arguments":  []any{"-c", "exit 130"},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	})
+
+	bodyBytes, _ := json.Marshal(map[string]any{
+		"action": map[string]any{"pageID": "p1", "sectionID": "s1", "actionID": "run-warn-exit"},
+		"context": map[string]any{
+			"rowValues": map[string]any{"ref": "/tmp/row-genome.fa.gz"},
+		},
+	})
+	req, err := http.NewRequest(http.MethodPost, baseURL+"/api/run/stream", bytes.NewReader(bodyBytes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-GFC-Token", testDesktopToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/run/stream status=%d", resp.StatusCode)
+	}
+	var sink bytes.Buffer
+	_, _ = sink.ReadFrom(resp.Body)
+
+	stateRaw, err := os.ReadFile(filepath.Join(bundleDir, "state.json"))
+	if err != nil {
+		t.Fatalf("expected state.json: %v", err)
+	}
+	var st map[string]any
+	if err := json.Unmarshal(stateRaw, &st); err != nil {
+		t.Fatal(err)
+	}
+	hist, _ := st["jobHistory"].([]any)
+	if len(hist) != 1 {
+		t.Fatalf("expected 1 jobHistory entry, got %d: %s", len(hist), stateRaw)
+	}
+	entry := hist[0].(map[string]any)
+	if entry["kind"] != "warning" {
+		t.Fatalf("expected exit 130 kind=warning, got %v (entry=%+v)", entry["kind"], entry)
+	}
+	if entry["primaryFile"] != "/tmp/row-genome.fa.gz" {
+		t.Fatalf("expected primaryFile=/tmp/row-genome.fa.gz from row.ref, got %v", entry["primaryFile"])
+	}
+}

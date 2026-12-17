@@ -572,8 +572,7 @@ func classicJobPrimaryFile(action *runner.ActionSpec, cmdCtx runner.CommandConte
 		if key == "" {
 			return ""
 		}
-		raw := cmdCtx.FieldValues[key]
-		for _, p := range runner.SplitPathList(raw) {
+		for _, p := range runner.SplitPathList(runner.ContextValue(cmdCtx, key)) {
 			if p != "" {
 				return p
 			}
@@ -581,9 +580,7 @@ func classicJobPrimaryFile(action *runner.ActionSpec, cmdCtx runner.CommandConte
 		return ""
 	}
 	if action.PrimaryInput != "" {
-		if v := firstValue(action.PrimaryInput); v != "" {
-			return v
-		}
+		return firstValue(action.PrimaryInput)
 	}
 	if manifest == nil || action.Command == nil {
 		return ""
@@ -666,4 +663,20 @@ func normalizeClassicJobHistoryEntry(cp map[string]any, table map[string]string)
 	if _, ok := cp["warningCount"]; !ok {
 		cp["warningCount"] = 0
 	}
+}
+
+func classicExitCodeSeverity(manifest *runner.BundleManifest, code int) string {
+	var rawRef any
+	if manifest != nil && manifest.Raw != nil {
+		rawRef = manifest.Raw["exitCodeReference"]
+	}
+	for _, entry := range effectiveExitCodeReference(rawRef, nil) {
+		if c, ok := entry["code"].(int); ok && c == code {
+			if sev, _ := entry["severity"].(string); sev == "warning" {
+				return "warning"
+			}
+			return "error"
+		}
+	}
+	return "error"
 }

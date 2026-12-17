@@ -459,7 +459,7 @@ func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request, info re
 			if res.ExitCode != nil {
 				exitCode = *res.ExitCode
 				if *res.ExitCode != 0 {
-					kind = "error"
+					kind = classicExitCodeSeverity(snap.manifest, *res.ExitCode)
 				}
 			} else if res.Signal != "" {
 				kind = "error"
