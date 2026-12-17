@@ -1,7 +1,9 @@
 import argparse
 import gzip
 import hashlib
+import io
 import shutil
+import tarfile
 import tempfile
 import time
 from collections.abc import Mapping, Sequence
@@ -209,7 +211,12 @@ def markers(tmp_path, monkeypatch):
             "rs4\t1\t0.04\t400\tA\tC\t0\n"
             "rs5\t23\t0.05\t500\tA\tG\t1\n"
         )
-    monkeypatch.setattr(aadr, "_MARKERS", source)
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    monkeypatch.setattr(aadr_resources, "AADR_HO_1240K_SHA256", digest)
+    monkeypatch.setattr(
+        aadr_resources, "aadr_ho_1240k_path", lambda _reflib=None: source
+    )
+    monkeypatch.setattr(aadr, "aadr_ho_1240k_path", lambda _reflib=None: source)
     return source
 
 
@@ -218,19 +225,22 @@ def installed_2m(tmp_path, markers, monkeypatch):
     library = tmp_path / "library"
     source = aadr_resources.aadr_2m_path(str(library))
     source.parent.mkdir(parents=True)
-    source.write_text(
-        "rs1 1 0.001 100 A G\n"
-        "new_probe 1 0.0015 150 T C\n"
-        "rs2 1 0.002 200 C T\n"
-        "rs3 1 0.003 300 G A\n"
-        "rs4 1 0.004 400 A C\n"
-        "rs5 23 0.005 500 A G\n"
-        "new_probe_x 23 0.0055 550 T C\n",
-        encoding="utf-8",
+    source.write_bytes(
+        gzip.compress(
+            (
+                "rs1 1 0.001 100 A G\n"
+                "new_probe 1 0.0015 150 T C\n"
+                "rs2 1 0.002 200 C T\n"
+                "rs3 1 0.003 300 G A\n"
+                "rs4 1 0.004 400 A C\n"
+                "rs5 23 0.005 500 A G\n"
+                "new_probe_x 23 0.0055 550 T C\n"
+            ).encode("ascii")
+        )
     )
     monkeypatch.setattr(
         aadr_resources,
-        "AADR_2M_SHA256",
+        "AADR_2M_GZ_SHA256",
         hashlib.sha256(source.read_bytes()).hexdigest(),
     )
     return library
@@ -321,23 +331,41 @@ def test_missing_or_corrupt_2m_never_downloads_or_repairs_at_runtime(
 def test_explicit_install_uses_verified_shared_fetch_and_is_idempotent(
     tmp_path, monkeypatch
 ):
-    data = b"rs1 1 0.001 100 A G\n"
+    ho_bytes = gzip.compress(b"# AADR\nrs1\t1\t0.01\t100\tA\tG\t1\n")
+    two_m_bytes = gzip.compress(b"rs1 1 0.001 100 A G\n")
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, payload in (
+            (f"aadr/{aadr_resources.AADR_HO_1240K_FILENAME}", ho_bytes),
+            (f"aadr/{aadr_resources.AADR_2M_GZ_FILENAME}", two_m_bytes),
+            (f"aadr/{aadr_resources.AADR_README_FILENAME}", b"CC0\n"),
+        ):
+            info = tarfile.TarInfo(name=name)
+            info.size = len(payload)
+            tar.addfile(info, io.BytesIO(payload))
+    archive_bytes = buf.getvalue()
+    archive_sha = hashlib.sha256(archive_bytes).hexdigest()
+    monkeypatch.setattr(aadr_resources, "AADR_ARCHIVE_SHA256", archive_sha)
     monkeypatch.setattr(
-        aadr_resources, "AADR_2M_SHA256", hashlib.sha256(data).hexdigest()
+        aadr_resources, "AADR_HO_1240K_SHA256", hashlib.sha256(ho_bytes).hexdigest()
+    )
+    monkeypatch.setattr(
+        aadr_resources, "AADR_2M_GZ_SHA256", hashlib.sha256(two_m_bytes).hexdigest()
     )
     fetched = []
 
     def fetch(url, dest, **kwargs):
         fetched.append((url, kwargs))
-        Path(dest).write_bytes(data)
+        Path(dest).write_bytes(archive_bytes)
         return True
 
     monkeypatch.setattr(aadr_resources, "download_file", fetch)
-    installed = aadr_resources.install_aadr_2m(str(tmp_path))
-    assert installed.read_bytes() == data
-    assert aadr_resources.install_aadr_2m(str(tmp_path)) == installed
+    ho_path, two_m_path = aadr_resources.install_aadr_panels(str(tmp_path))
+    assert ho_path.read_bytes() == ho_bytes
+    assert two_m_path.read_bytes() == two_m_bytes
+    assert aadr_resources.install_aadr_panels(str(tmp_path)) == (ho_path, two_m_path)
     assert len(fetched) == 1
-    assert fetched[0][1]["expected_sha256"] == hashlib.sha256(data).hexdigest()
+    assert fetched[0][1]["expected_sha256"] == archive_sha
 
 
 def test_2m_grch38_reads_the_library_chain(tmp_path):
@@ -703,11 +731,16 @@ def test_aadr_requires_a_known_supported_build(tmp_path, build):
         aadr.aadr_lifter(build, str(tmp_path))
 
 
-def test_a_bad_marker_table_leaves_no_partial_outputs(tmp_path, markers):
+def test_a_bad_marker_table_leaves_no_partial_outputs(tmp_path, markers, monkeypatch):
     calls = tmp_path / "calls.txt"
     calls.write_text("", encoding="utf-8")
     with gzip.open(markers, "at", encoding="utf-8") as stream:
         stream.write("malformed\n")
+    monkeypatch.setattr(
+        aadr_resources,
+        "AADR_HO_1240K_SHA256",
+        hashlib.sha256(markers.read_bytes()).hexdigest(),
+    )
     with pytest.raises(ValueError):
         aadr.write_aadr_outputs("ho", str(calls), str(tmp_path / "broken"))
     assert not list(tmp_path.glob("broken*"))
@@ -841,3 +874,36 @@ def test_issue_853_changing_aadr_panels_regenerates_vendor_kits(
     assert not vendor_kit_reused("23andme_v3")
     assert vendor_kit_reused("23andme_v3")
     assert not vendor_kit_reused("23andme_v3,aadr_1240k")
+
+
+def test_2696_microarray_aadr_reference_files_discovered_for_offline_approval(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.api import MicroarrayParams
+    from wgsextract_cli.server.analysis_downloads import analysis_reference_files
+
+    beside = tmp_path / "beside"
+    (beside / "aadr").mkdir(parents=True)
+    ho_file = beside / "aadr" / aadr_resources.AADR_HO_1240K_FILENAME
+    ho_file.write_bytes(b"")
+    fasta = beside / "hs37d5.fa"
+    fasta.write_text(">1\nACGT\n", encoding="utf-8")
+
+    files = analysis_reference_files(
+        MicroarrayParams(
+            input=tmp_path / "sample.vcf.gz",
+            ref=fasta,
+            formats="aadr_1240k",
+        )
+    )
+    assert [path for _, path in files] == [ho_file]
+    assert (
+        analysis_reference_files(
+            MicroarrayParams(
+                input=tmp_path / "sample.vcf.gz",
+                ref=fasta,
+                formats="23andme_v5",
+            )
+        )
+        == []
+    )

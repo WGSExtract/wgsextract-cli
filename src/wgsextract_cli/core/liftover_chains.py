@@ -18,17 +18,43 @@ from dataclasses import dataclass
 class ChainSource:
     """A liftOver chain: its library file name, the SHA-256 of the copy the
     bootstrap ships and its size in bytes. ``urls`` stays empty: chains come
-    only with the bootstrap."""
+    only with the bootstrap. ``legacy_name`` and ``legacy_sha256`` preserve
+    offline compatibility with bootstrap v1.0.0-v1.0.2 libraries that still
+    hold the uncompressed T2T chains."""
 
     name: str
     urls: tuple[str, ...]
     sha256: str
     notice: str = ""
     size: int | None = None
+    legacy_name: str = ""
+    legacy_sha256: str = ""
+
+    def all_names(self) -> tuple[str, ...]:
+        return (self.name, self.legacy_name) if self.legacy_name else (self.name,)
+
+    def expected_sha256_for(self, filename: str) -> str:
+        if self.legacy_name and filename == self.legacy_name:
+            return self.legacy_sha256
+        return self.sha256
 
 
-def _bootstrap_chain(name: str, sha256: str, size: int) -> ChainSource:
-    return ChainSource(name, (), sha256, size=size)
+def _bootstrap_chain(
+    name: str,
+    sha256: str,
+    size: int,
+    *,
+    legacy_name: str = "",
+    legacy_sha256: str = "",
+) -> ChainSource:
+    return ChainSource(
+        name,
+        (),
+        sha256,
+        size=size,
+        legacy_name=legacy_name,
+        legacy_sha256=legacy_sha256,
+    )
 
 
 NCBI36_TO_GRCH37_CHAIN = _bootstrap_chain(
@@ -62,24 +88,32 @@ GRCH38_TO_NCBI36_CHAIN = _bootstrap_chain(
     131_214,
 )
 HG19_TO_CHM13_CHAIN = _bootstrap_chain(
-    "hg19-chm13v2.chain",
-    "63516480fe3b752c35b9e9e08df550c4e595975104a83ccae4716db4cade8b5c",
-    6_249_927,
+    "hg19-chm13v2.chain.gz",
+    "b456fa55615de6830472ea5601ca410d9cfb2a34670f1dc21f4878f408ef3621",
+    2_111_999,
+    legacy_name="hg19-chm13v2.chain",
+    legacy_sha256="63516480fe3b752c35b9e9e08df550c4e595975104a83ccae4716db4cade8b5c",
 )
 CHM13_TO_HG19_CHAIN = _bootstrap_chain(
-    "chm13v2-hg19.chain",
-    "c498d65fda77a6df62aeee9d1e99966614fa8631f06b85ce36dcb481920a25ce",
-    6_249_876,
+    "chm13v2-hg19.chain.gz",
+    "d20be71909b33b0219ad02188103a21601ef13cd9604600341af67672b07886f",
+    2_112_633,
+    legacy_name="chm13v2-hg19.chain",
+    legacy_sha256="c498d65fda77a6df62aeee9d1e99966614fa8631f06b85ce36dcb481920a25ce",
 )
 GRCH38_TO_CHM13_CHAIN = _bootstrap_chain(
-    "grch38-chm13v2.chain",
-    "2a4086a9fda2cbc035ac354b5034dd5fd89f45c1213e046b55ab1b9aaf7b5d2b",
-    6_288_201,
+    "grch38-chm13v2.chain.gz",
+    "8ac857ce68ddf982827cbfe2c250c2ac00d5d22337986ee77c07dd0e462cbee2",
+    2_126_356,
+    legacy_name="grch38-chm13v2.chain",
+    legacy_sha256="2a4086a9fda2cbc035ac354b5034dd5fd89f45c1213e046b55ab1b9aaf7b5d2b",
 )
 CHM13_TO_GRCH38_CHAIN = _bootstrap_chain(
-    "chm13v2-grch38.chain",
-    "f5bd06d6d1ab4e44b22ee150bcd75ee8f1d6709ecb111a9029b64647e0cba8bf",
-    6_288_151,
+    "chm13v2-grch38.chain.gz",
+    "0b45e3250d0daee1993540bc85041a9925711d310116dc8b98d941ee020ff45e",
+    2_126_993,
+    legacy_name="chm13v2-grch38.chain",
+    legacy_sha256="f5bd06d6d1ab4e44b22ee150bcd75ee8f1d6709ecb111a9029b64647e0cba8bf",
 )
 
 # By (source, target) build key: hg18 (NCBI36), hg19 (GRCh37), hg38 (GRCh38),

@@ -70,13 +70,12 @@ from .._shared import ref_param, threads_param
 
 @dataclass(frozen=True, kw_only=True)
 class RefAadrParams(_InLibrary, Params):
-    """Install the hash-pinned CC0 AADR v66.p1 2M SNP panel into the library,
-    or delete it. ``ref bootstrap`` does not install it: the Harvard Dataverse
-    server is slow, so the panel is only downloaded on request."""
+    """Install the CC0 AADR v66.p1 SNP panels (HO, 1240K, 2M; ~38 MB) into the
+    library, or delete them."""
 
     COMMAND = "ref aadr"
 
-    delete: bool = _delete_param("AADR 2M SNP panel")
+    delete: bool = _delete_param("AADR SNP panels")
     ref: Path | None = ref_param()
 
 

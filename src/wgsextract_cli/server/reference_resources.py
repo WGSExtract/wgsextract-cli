@@ -133,10 +133,13 @@ def resource_download_files(params: Params) -> list[tuple[str, Path]]:
     if cmd == "ref aadr":
         aadr_params = cast("RefAadrParams", params)
         if not aadr_params.delete:
-            from wgsextract_cli.core.aadr_resources import AADR_2M_URL, aadr_2m_path
+            from wgsextract_cli.core.aadr_resources import (
+                AADR_ARCHIVE_URL,
+                aadr_archive_path,
+            )
 
             # The GRCh37_to_GRCh38 chain ships with the bootstrap.
-            return [(AADR_2M_URL, aadr_2m_path(str(aadr_params.library())))]
+            return [(AADR_ARCHIVE_URL, aadr_archive_path(str(aadr_params.library())))]
     if cmd == "ref bootstrap":
         boot_params = cast("RefBootstrapParams", params)
         from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME, BOOTSTRAP_URL

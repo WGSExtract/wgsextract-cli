@@ -329,9 +329,10 @@ REF_GENOME_FILENAMES = {
 # version marks an incompatible change; BOOTSTRAP_MAJOR is what commands require.
 # v1.0.1 reads Ancestry's chromosome 25 and FTDNA's XY as X, adding 218 sites.
 # v1.0.2 places the CHM13 targets' chrM sites on CHM13's own chrM, not rCRS.
-BOOTSTRAP_VERSION = "1.0.2"
+# v1.0.3 compresses the four T2T CHM13 liftOver chains (.chain.gz) to match Ensembl (#2696).
+BOOTSTRAP_VERSION = "1.0.3"
 BOOTSTRAP_URL = f"https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-bootstrap-v{BOOTSTRAP_VERSION}/wgsextract-reference-bootstrap-{BOOTSTRAP_VERSION}.tar.gz"
-BOOTSTRAP_SHA256 = "586d4a2fe8e8943eeaaf76c821463419b7595bce4938ef2199f09d00bd52a958"
+BOOTSTRAP_SHA256 = "d46a75cca57392a19116ddde99d777b16e89d89615e319901873488b7c59d3fa"
 BOOTSTRAP_MAJOR = int(BOOTSTRAP_VERSION.split(".", 1)[0])
 BOOTSTRAP_FILENAME = "wgsextract-reference-bootstrap.tar.gz"
 

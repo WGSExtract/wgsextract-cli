@@ -65,10 +65,10 @@ const CATALOG: Record<string, StaticMeta> = {
   aadr: {
     purposeKey: "next.references.meta.aadr.purpose",
     policyLicenseId: "aadr",
-    source: "David Reich Lab, Harvard Dataverse",
-    version: "v66.p1 (2M SNPs)",
-    estimatedSize: "~105 MB",
-    estimatedBytes: 105_000_000,
+    source: "WGS Extract (David Reich Lab AADR v66.p1)",
+    version: "v66.p1 (HO, 1240K, 2M)",
+    estimatedSize: "~38 MB",
+    estimatedBytes: 38_200_000,
   },
   ancestry: {
     purposeKey: "next.references.meta.ancestry.purpose",

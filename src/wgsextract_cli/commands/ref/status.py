@@ -23,7 +23,13 @@ from wgsextract_cli.core import (
     sample_workspace,
     somalier_resources,
 )
-from wgsextract_cli.core.aadr_resources import aadr_2m_path
+from wgsextract_cli.core.aadr_resources import (
+    aadr_2m_path,
+    aadr_dir,
+    aadr_ho_1240k_path,
+    aadr_installed,
+    aadr_legacy_2m_path,
+)
 from wgsextract_cli.core.builds import display_build
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.constants import BOOTSTRAP_URL, BOOTSTRAP_VERSION
@@ -175,8 +181,17 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
     )
     annotation_argument = annotation_vcf or annotation_file
     test_genome = test_genome_status(Path(datasets))
-    aadr_file = aadr_2m_path(reflib)
-    aadr = {"installed": aadr_file.is_file(), "file": str(aadr_file)}
+    aadr_ho_file = aadr_ho_1240k_path(reflib)
+    aadr_2m_file = (
+        aadr_2m_path(reflib)
+        if aadr_2m_path(reflib).is_file() or not aadr_legacy_2m_path(reflib).is_file()
+        else aadr_legacy_2m_path(reflib)
+    )
+    aadr = {
+        "installed": aadr_installed(reflib),
+        "file": str(aadr_dir(reflib)),
+        "files": [str(aadr_ho_file), str(aadr_2m_file)],
+    }
     screen = regulatory_data.path(reflib)
     gtex_params = with_config_defaults(RefGtexParams(ref=params.ref), only={"ref"})
     gtex = gtex_data.path(
@@ -428,7 +443,7 @@ def print_ref_status(status: dict[str, Any]) -> None:
         if entry["installed"]
     ]
     human_output(f"dbSNP common rsIDs: {', '.join(dbsnp_builds) or 'not installed'}")
-    human_output(f"AADR 2M panel: {_path_status(status['aadr'])}")
+    human_output(f"AADR panels (HO/1240K/2M): {_path_status(status['aadr'])}")
     human_output(f"somalier sites/1KG: {_path_status(status['somalier'])}")
     human_output(f"Ancestry reference: {_path_status(status['ancestry'])}")
     human_output(f"Ancestry regions: {_path_status(status['ancestry']['regions'])}")

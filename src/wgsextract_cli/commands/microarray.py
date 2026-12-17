@@ -12,7 +12,11 @@ from pyliftover import LiftOver
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.microarray import MicroarrayParams
 from wgsextract_cli.core import read_scope
-from wgsextract_cli.core.aadr_resources import AADR_2M_FILENAME, require_aadr_2m
+from wgsextract_cli.core.aadr_resources import (
+    require_aadr_2m,
+    require_aadr_ho_1240k,
+    resolve_aadr_resource_root,
+)
 from wgsextract_cli.core.alignment.health import warn_about_alignment
 from wgsextract_cli.core.builds import (
     is_hg37_build,
@@ -235,7 +239,9 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
                     "AADR 2M requires GRCh37 or GRCh38; its CHM13/T2T "
                     "projection is not supported."
                 )
-            require_aadr_2m(lib.resource_root("aadr/" + AADR_2M_FILENAME))
+            require_aadr_2m(resolve_aadr_resource_root(lib, "2m"))
+        if any(panel != "2m" for panel in aadr_panels):
+            require_aadr_ho_1240k(resolve_aadr_resource_root(lib, "1240k"))
         # AADR targets, reuse inputs, exports and manifest probes share this chain.
         aadr_chain_file = aadr_chain(
             lib.build, outdir, lib.resource_root(_HG19_TO_HG38)
@@ -659,6 +665,7 @@ def _aadr_targets(
                     legacy_workdir,
                     lifter,
                     ref_vcf_tab if explicit_target or legacy_requested else None,
+                    reflib_dir=resolve_aadr_resource_root(lib, "1240k"),
                 )
                 if legacy_panels
                 else ref_vcf_tab
@@ -668,7 +675,9 @@ def _aadr_targets(
             calling_outdir,
             lifter,
             ref_vcf_tab if explicit_target or legacy_requested else None,
-            reflib_dir=lib.resource_root("aadr/" + AADR_2M_FILENAME),
+            reflib_dir=resolve_aadr_resource_root(
+                lib, "2m" if "2m" in aadr_panels else "1240k"
+            ),
         )
     except (OSError, ValueError) as e:
         raise WGSExtractError(f"Could not prepare AADR targets: {e}") from e

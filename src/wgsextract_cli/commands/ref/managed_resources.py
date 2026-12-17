@@ -17,7 +17,12 @@ from wgsextract_cli.core import (
     ybrowse,
     ybrowse_grch37,
 )
-from wgsextract_cli.core.aadr_resources import aadr_2m_path, require_aadr_2m
+from wgsextract_cli.core.aadr_resources import (
+    aadr_2m_path,
+    aadr_ho_1240k_path,
+    aadr_legacy_2m_path,
+    require_aadr_panels,
+)
 from wgsextract_cli.core.annotation_resources import _check_indexed
 from wgsextract_cli.core.bigwig_resources import open_bigwig, verify_library_bigwig
 from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME
@@ -29,7 +34,7 @@ from wgsextract_cli.core.microarray.targets import genome_wide_target_path
 from wgsextract_cli.core.online_only import local_reads_only, reference_read
 from wgsextract_cli.core.ref_library.assets import first_existing_file
 from wgsextract_cli.core.ref_library.bootstrap_scope import (
-    LEGACY_BOOTSTRAP_SENTINELS,
+    BOOTSTRAP_SUPPORT_SENTINELS,
     PLOIDY_FILENAMES,
 )
 from wgsextract_cli.core.ref_library.download_manifest import (
@@ -156,7 +161,12 @@ def resource_disk_sizes(library: str) -> dict[str, int]:
             _with_index_bytes(Path(genome_wide_target_path(library, b))) for b in BUILDS
         ),
     )
-    record("aadr", _file_bytes(aadr_2m_path(library)))
+    record(
+        "aadr",
+        _file_bytes(aadr_ho_1240k_path(library))
+        + _file_bytes(aadr_2m_path(library))
+        + _file_bytes(aadr_legacy_2m_path(library)),
+    )
     record(
         "ancestry",
         _file_bytes(ancestry_reference.path(library))
@@ -224,7 +234,12 @@ def managed_inventory(library: str) -> dict[str, dict[str, str]]:
         states[build]["ybrowse"] = _state(
             bool(version and _file(root / version / "manifest.json")), offline
         )
-    states["shared"] = {"aadr": _state(_file(aadr_2m_path(library)))}
+    states["shared"] = {
+        "aadr": _state(
+            _file(aadr_ho_1240k_path(library))
+            and (_file(aadr_2m_path(library)) or _file(aadr_legacy_2m_path(library)))
+        )
+    }
     return states
 
 
@@ -383,12 +398,23 @@ def _verify_bootstrap(library: str) -> None:
             raise WGSExtractError(
                 "The reference library bootstrap is incomplete (interrupted archive remains)."
             )
-    for name in LEGACY_BOOTSTRAP_SENTINELS:
+    for name in BOOTSTRAP_SUPPORT_SENTINELS:
         path = root / name
         if not read_scope.may_follow(path):
             raise WGSExtractError(
                 f"Bootstrap support file {name} is outside the allowed folders."
             )
+        if (not path.is_file() or path.stat().st_size == 0) and name.endswith(
+            ".chain.gz"
+        ):
+            legacy_name = name[:-3]
+            legacy_path = root / legacy_name
+            if not read_scope.may_follow(legacy_path):
+                raise WGSExtractError(
+                    f"Bootstrap support file {legacy_name} is outside the allowed folders."
+                )
+            if legacy_path.is_file() and legacy_path.stat().st_size > 0:
+                path = legacy_path
         if not path.is_file() or path.stat().st_size == 0:
             raise WGSExtractError(
                 f"The reference library bootstrap is missing required file {name}."
@@ -416,14 +442,26 @@ def _verify_bootstrap(library: str) -> None:
         verify_if_recorded(path)
     for chain, required in bootstrap_raw_verification_chains():
         path = root / chain.name
+        expected_sha256 = chain.sha256
+        label = chain.name
+        if not path.is_file() and chain.legacy_name:
+            legacy_path = root / chain.legacy_name
+            if not read_scope.may_follow(legacy_path):
+                raise WGSExtractError(
+                    f"Bootstrap chain {chain.legacy_name} is outside the allowed folders."
+                )
+            if legacy_path.is_file():
+                path = legacy_path
+                expected_sha256 = chain.legacy_sha256
+                label = chain.legacy_name
         if not required:
             if not read_scope.may_follow(path):
                 raise WGSExtractError(
-                    f"Bootstrap chain {chain.name} is outside the allowed folders."
+                    f"Bootstrap chain {label} is outside the allowed folders."
                 )
             if not path.is_file():
                 continue
-        _verify_chain_digest(path, chain.sha256, chain.name)
+        _verify_chain_digest(path, expected_sha256, label)
     _verify_bootstrap_manifest(root)
 
 
@@ -471,12 +509,14 @@ def verify_resource(
             f"--resource-release is only supported for gnomad, not {kind!r}."
         )
     if kind == "aadr":
-        path = aadr_2m_path(library)
-        if not _file(path):
+        ho_path = aadr_ho_1240k_path(library)
+        two_m_path = aadr_2m_path(library)
+        legacy_two_m = aadr_legacy_2m_path(library)
+        if not _file(ho_path) or not (_file(two_m_path) or _file(legacy_two_m)):
             raise WGSExtractError(
-                "The AADR panel is missing or outside the library's allowed folders."
+                "The AADR panels are missing or outside the library's allowed folders."
             )
-        require_aadr_2m(library)
+        require_aadr_panels(library)
     elif kind == "ancestry":
         path = ancestry_reference.path(library)
         if not _file(path):

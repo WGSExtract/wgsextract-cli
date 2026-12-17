@@ -382,11 +382,14 @@ test("#2201: microarray tool recipe defaults to Classic recommended formats and 
   assert.equal(formats.choices?.length, 34);
 
   const schema: InputSchema = { properties: { formats: { type: "string" } } };
-  assert.match(recipeErrors("microarray", "microarray", schema, { formats: "aadr_2m" }).formats ?? "", /AADR 2M/);
+  assert.match(
+    recipeErrors("microarray", "microarray", schema, { formats: "aadr_2m" }).formats ?? "",
+    /AADR SNP panels/
+  );
   assert.match(
     recipeErrors("microarray", "microarray", schema, { formats: "23andme_v5, AADR-2M" }, { aadr2mInstalled: false })
       .formats ?? "",
-    /AADR 2M/
+    /AADR SNP panels/
   );
   assert.deepEqual(
     recipeErrors("microarray", "microarray", schema, { formats: "23andme_v5,aadr_2m" }, { aadr2mInstalled: true }),
@@ -402,7 +405,13 @@ test("#2201: microarray tool recipe defaults to Classic recommended formats and 
     /1–39 ASCII letters/
   );
   assert.deepEqual(
-    recipeErrors("microarray", "microarray", aadrSchema, { formats: "aadr_1240k", aadr_sample_id: " research_01 " }),
+    recipeErrors(
+      "microarray",
+      "microarray",
+      aadrSchema,
+      { formats: "aadr_1240k", aadr_sample_id: " research_01 " },
+      { aadr2mInstalled: true }
+    ),
     {}
   );
   assert.deepEqual(
@@ -420,7 +429,7 @@ test("#2201: microarray tool recipe defaults to Classic recommended formats and 
 
   assert.match(
     savedToolProblems("microarray", undefined, { formats: "23andme_v5,aadr_2m" }, false).formats ?? "",
-    /AADR 2M/
+    /AADR SNP panels/
   );
   assert.match(
     savedToolProblems("microarray", undefined, { formats: "23andme_v5,aadr_2m" }, true, true).formats ?? "",

@@ -235,17 +235,19 @@ def test_2224_aadr_prerequisites_only_gate_2m(
             assert len(blocked) == 1 and "download" not in blocked[0], fmt
         (library / HG19_TO_HG38_CHAIN.name).write_bytes(b"chain")
         for calls in (calls_37, calls_38):
-            for fmt in ("aadr_ho", "aadr_1240k", "aadr_1240k+ho"):
-                assert missing(calls, fmt) == [], (calls, fmt)
-            (needed,) = missing(calls, "aadr_2m")
-            assert needed["download"]["id"] == "aadr"
-            assert "chain" not in needed["message"]
+            for fmt in ("aadr_ho", "aadr_1240k", "aadr_1240k+ho", "aadr_2m"):
+                (needed,) = missing(calls, fmt)
+                assert needed["download"]["id"] == "aadr", (calls, fmt)
+                assert "chain" not in needed["message"], (calls, fmt)
 
+        ho_file = aadr_resources.aadr_ho_1240k_path(str(library))
+        ho_file.parent.mkdir(parents=True, exist_ok=True)
+        ho_file.write_bytes(b"ho")
         aadr_file = aadr_resources.aadr_2m_path(str(library))
-        aadr_file.parent.mkdir(parents=True, exist_ok=True)
-        aadr_file.write_text("rs1 1 0.0 100 A G\n", encoding="utf-8")
+        aadr_file.write_bytes(b"2m")
         for calls in (calls_37, calls_38):
-            assert missing(calls, "aadr_2m") == []
+            for fmt in ("aadr_ho", "aadr_1240k", "aadr_1240k+ho", "aadr_2m"):
+                assert missing(calls, fmt) == [], (calls, fmt)
 
 
 @pytest.mark.xdist_group("preflight_native_daemon")
@@ -560,9 +562,10 @@ def test_public_download_plan_expands_known_redirect_origins(tmp_path: Path) -> 
         params_from_json(find_spec("ref/aadr"), {"ref": str(library)}), guard
     )
     assert set(aadr_plan["origins"]) == {
-        "https://dataverse.harvard.edu",
-        "https://dvn-cloud-iqss.s3.amazonaws.com",
-        "https://dvn-cloud.s3.amazonaws.com",
+        "https://api.github.com",
+        "https://github.com",
+        "https://objects.githubusercontent.com",
+        "https://release-assets.githubusercontent.com",
     }
 
     pharmgkb_plan = public_download_plan(

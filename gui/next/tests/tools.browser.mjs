@@ -1061,7 +1061,7 @@ test(
     await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
     await page.route("**/v1/ops/microarray", (route) => route.fulfill({ json: operation }));
     await page.route("**/api/next/references", (route) =>
-      route.fulfill({ json: microarrayReferencesFixture("missing") })
+      route.fulfill({ json: microarrayReferencesFixture("installed") })
     );
     const explicitRef = Promise.withResolvers();
     await page.route("**/v1/estimate", async (route) => {
@@ -1175,7 +1175,7 @@ test(
     await advanceJobPoll(page, url, "/api/next/jobs", 5_000);
     const formatsError = page.locator("#tool-field-formats-error");
     await formatsError.waitFor({ timeout: 12_000 });
-    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.match(await formatsError.innerText(), /Needs the AADR SNP panels/);
     assert.equal(await aadr2m.isDisabled(), true);
     assert.equal(await aadr2m.isChecked(), false);
     assert.equal(await start.isDisabled(), true);
@@ -1233,10 +1233,10 @@ test(
       finished: "2026-01-01T00:04:05Z",
     });
     await advanceJobPoll(page, url, "/api/next/jobs", 5_000);
-    await formats.getByText(/AADR 2M is unavailable until/).waitFor({ timeout: 12_000 });
+    await formats.getByText(/AADR formats \(HO, 1240K, 2M\) are unavailable until/).waitFor({ timeout: 12_000 });
     await strip.getByRole("button", { name: "Run again", exact: true }).click();
     await formatsError.waitFor({ timeout: 12_000 });
-    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.match(await formatsError.innerText(), /Needs the AADR SNP panels/);
     assert.equal(await start.isDisabled(), true);
     assert.equal(submissions.length, 1);
   }
@@ -1618,7 +1618,7 @@ test(
       finished: "2026-01-01T00:01:05Z",
     });
     await advanceJobPoll(page, url, "/api/next/jobs", 5_000);
-    await formats.getByText(/AADR 2M is unavailable until/).waitFor();
+    await formats.getByText(/AADR formats \(HO, 1240K, 2M\) are unavailable until/).waitFor();
     lookupStatus = 404;
     await findJob.click();
 
@@ -1626,10 +1626,10 @@ test(
     await resend.waitFor();
     const formatsError = page.locator("#tool-field-formats-error");
     await formatsError.waitFor();
-    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.match(await formatsError.innerText(), /Needs the AADR SNP panels/);
     assert.equal(await resend.isDisabled(), true);
     assert.equal(await findJob.isDisabled(), false);
-    assert.equal(await formats.getByRole("button", { name: "Install AADR 2M SNP panel…" }).isDisabled(), false);
+    assert.equal(await formats.getByRole("button", { name: "Install AADR SNP panels…" }).isDisabled(), false);
     assert.equal(await input.isDisabled(), true);
     assert.equal(await input.inputValue(), "/allowed/sample.bam");
     assert.equal(attempts.length, 1);
@@ -1761,7 +1761,7 @@ test(
     releaseSlowRead();
     const formatsError = page.locator("#tool-field-formats-error");
     await formatsError.waitFor();
-    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.match(await formatsError.innerText(), /Needs the AADR SNP panels/);
     assert.equal(await resend.isDisabled(), true);
     assert.equal(attempts.length, 1);
     assert.ok(referencesCount >= countAtClick + 1);
@@ -1857,8 +1857,8 @@ test(
     // Retrying once inventory is reachable reveals the removed panel and keeps replay blocked.
     failReferences = false;
     await retry.click();
-    await formats.getByRole("button", { name: "Install AADR 2M SNP panel…" }).and(page.locator(":enabled")).waitFor();
-    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    await formats.getByRole("button", { name: "Install AADR SNP panels…" }).and(page.locator(":enabled")).waitFor();
+    assert.match(await formatsError.innerText(), /Needs the AADR SNP panels/);
     assert.equal(await retry.count(), 0);
     assert.equal(await resend.isDisabled(), true);
     assert.equal(attempts.length, 1);

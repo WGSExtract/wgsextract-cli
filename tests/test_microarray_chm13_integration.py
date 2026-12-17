@@ -22,7 +22,7 @@ from tests.path_budget import utf16_len
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli.commands._microarray import chm13 as command
-from wgsextract_cli.core import library_cache, process_registry
+from wgsextract_cli.core import aadr_resources, library_cache, process_registry
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.microarray import aadr
@@ -296,6 +296,14 @@ def _native_library(
             ref, alt = ("C", "T") if position == 10 else ("A", "G")
             yield aadr.AADRMarker(f"rs{position}", "1", "0", position, ref, alt, True)
 
+    aadr_file = aadr_resources.aadr_ho_1240k_path(str(tmp_path))
+    aadr_file.parent.mkdir(parents=True, exist_ok=True)
+    aadr_file.write_bytes(gzip.compress(b"# toy aadr\n"))
+    monkeypatch.setattr(
+        aadr_resources,
+        "AADR_HO_1240K_SHA256",
+        hashlib.sha256(aadr_file.read_bytes()).hexdigest(),
+    )
     monkeypatch.setattr(aadr, "aadr_markers", markers)
     monkeypatch.setattr(command, "aadr_markers", markers)
     return fasta
@@ -527,6 +535,9 @@ def _expected_gvcf_calls(
     """Compute the uncached baseline gVCF calls once per pytest run."""
 
     def _build(staging: Path) -> None:
+        aadr_src = fasta.parent / "aadr"
+        if aadr_src.is_dir():
+            shutil.copytree(aadr_src, staging / "aadr", dirs_exist_ok=True)
         prev_lib = settings.get("reference_library")
         settings["reference_library"] = ""
         try:

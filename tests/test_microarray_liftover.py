@@ -256,7 +256,7 @@ def test_liftover_puts_known_reverse_strand_calls_on_the_plus_strand(tmp_path):
     [
         ("37", None, "already on Build 37"),
         ("36", None, "GRCh37_to_NCBI36.chain.gz"),
-        ("t2t", None, "hg19-chm13v2.chain"),
+        ("t2t", None, "hg19-chm13v2.chain.gz"),
         ("38", "hg002", "not a supported build"),
     ],
 )

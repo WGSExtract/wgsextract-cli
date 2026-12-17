@@ -28,15 +28,17 @@ from scripts.chm13_mito_bridge import (  # noqa: E402
     file_sha256,
     mitochondrial_artifact,
 )
+from wgsextract_cli.core.aadr_resources import aadr_ho_1240k_path
 from wgsextract_cli.core.chromosomes import aadr_chrom
 from wgsextract_cli.core.liftover_chains import (
+    CHM13_TO_GRCH38_CHAIN,
+    CHM13_TO_HG19_CHAIN,
     GRCH37_TO_GRCH38_CHAIN,
+    GRCH38_TO_CHM13_CHAIN,
     GRCH38_TO_GRCH37_CHAIN,
+    HG19_TO_CHM13_CHAIN,
 )
-from wgsextract_cli.core.microarray.aadr import (
-    _MARKERS,
-    aadr_markers,
-)
+from wgsextract_cli.core.microarray.aadr import aadr_markers
 from wgsextract_cli.core.microarray.chm13_markers import non_snv_alleles
 from wgsextract_cli.core.microarray.site_map import (
     _CHROMS,
@@ -55,6 +57,7 @@ from wgsextract_cli.core.microarray.templates import (
     template_rows,
 )
 
+_MARKERS = aadr_ho_1240k_path()
 _COMPLEMENT = str.maketrans("ACGT", "TGCA")
 
 
@@ -563,8 +566,8 @@ def audit_grch38(
 ) -> dict[str, object]:
     forward = LiftOver(str(chains / GRCH37_TO_GRCH38_CHAIN.name))
     reverse = LiftOver(str(chains / GRCH38_TO_GRCH37_CHAIN.name))
-    native_forward = LiftOver(str(chains / "grch38-chm13v2.chain"))
-    native_reverse = LiftOver(str(chains / "chm13v2-grch38.chain"))
+    native_forward = LiftOver(str(chains / GRCH38_TO_CHM13_CHAIN.name))
+    native_reverse = LiftOver(str(chains / CHM13_TO_GRCH38_CHAIN.name))
     destinations: dict[tuple[str, int], int] = {}
     collisions: set[int] = set()
     candidates: list[tuple[str, int, bool] | None] = []
@@ -638,8 +641,8 @@ def audit_grch38(
             for filename in (
                 GRCH37_TO_GRCH38_CHAIN.name,
                 GRCH38_TO_GRCH37_CHAIN.name,
-                "grch38-chm13v2.chain",
-                "chm13v2-grch38.chain",
+                GRCH38_TO_CHM13_CHAIN.name,
+                CHM13_TO_GRCH38_CHAIN.name,
             )
         },
     }
@@ -764,8 +767,8 @@ def main() -> None:
     rank = {chrom: index for index, chrom in enumerate(_CHROMS)}
     ordered = sorted(markers, key=lambda site: (rank[site[0]], site[1]))
     print(f"Projecting {len(ordered):,} complete-union sites", flush=True)
-    forward_path = args.chains / "hg19-chm13v2.chain"
-    reverse_path = args.chains / "chm13v2-hg19.chain"
+    forward_path = args.chains / HG19_TO_CHM13_CHAIN.name
+    reverse_path = args.chains / CHM13_TO_HG19_CHAIN.name
     rows, counts = project_sites(
         ordered,
         LiftOver(str(forward_path)),

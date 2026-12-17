@@ -599,10 +599,11 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
     elif isinstance(params, MicroarrayLiftoverParams):
         return _liftover_missing(params)
     elif isinstance(params, MicroarrayParams):
-        from wgsextract_cli.core.aadr_resources import AADR_2M_URL
+        from wgsextract_cli.core.aadr_resources import AADR_ARCHIVE_URL
         from wgsextract_cli.core.microarray.aadr import (
             aadr_panel,
             find_installed_aadr_2m,
+            find_installed_aadr_ho_1240k,
         )
 
         filled_micro = with_config_defaults(params)
@@ -611,7 +612,7 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
         root = str(resolve_reference_library(roots.root))
         resource_roots = list(dict.fromkeys(d for d in (roots.beside_fasta, root) if d))
         # LiftOver chains and all-sites targets ship with reference bootstrap
-        # v1 (#2609): they block without a download; AADR 2M downloads.
+        # v1 (#2609): they block without a download; AADR panels download together.
         missing.extend(
             _microarray_bootstrap_missing(filled_micro, root, resource_roots, build)
         )
@@ -619,17 +620,21 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
         aadr_panels = [panel for key in keys if (panel := aadr_panel(key))]
         if aadr_panels:
             aadr_options = _resource_options(root)
-            if "2m" in aadr_panels and (
+            needs_2m = "2m" in aadr_panels and (
                 find_installed_aadr_2m(resource_roots, exists=_present) is None
-            ):
+            )
+            needs_ho_1240k = any(panel != "2m" for panel in aadr_panels) and (
+                find_installed_aadr_ho_1240k(resource_roots, exists=_present) is None
+            )
+            if needs_2m or needs_ho_1240k:
                 missing.append(
                     Asset(
-                        "AADR 2M SNP metadata",
-                        (AADR_2M_URL,),
+                        "AADR SNP panels (HO, 1240K, 2M)",
+                        (AADR_ARCHIVE_URL,),
                         root,
                         "resource",
                         "aadr",
-                        "AADR 2M SNP metadata",
+                        "AADR SNP panels (HO, 1240K, 2M)",
                         aadr_options,
                     )
                 )

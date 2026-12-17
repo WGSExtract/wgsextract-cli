@@ -14,7 +14,14 @@ from pathlib import Path
 from pyliftover import LiftOver
 
 from wgsextract_cli.core import online_only
-from wgsextract_cli.core.aadr_resources import aadr_2m_path, require_aadr_2m
+from wgsextract_cli.core.aadr_resources import (
+    aadr_2m_path,
+    aadr_ho_1240k_path,
+    aadr_legacy_2m_path,
+    open_aadr_2m,
+    require_aadr_2m,
+    require_aadr_ho_1240k,
+)
 from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.chromosomes import aadr_chrom as _chrom_name
 from wgsextract_cli.core.chromosomes import chromosome_name
@@ -67,7 +74,6 @@ AADR_FORMATS = {
     "aadr_1240k_ho": "1240k_ho",
     "aadr_2m": "2m",
 }
-_MARKERS = Path(__file__).resolve().parents[2] / "assets/microarray/aadr/v66.p1.tsv.gz"
 _COMPLEMENT = str.maketrans("ACGT", "TGCA")
 _BED_CODE = {"2": 0, "1": 2, "0": 3, "9": 1}
 _PRIMARY_CHROMS = {*(f"chr{i}" for i in range(1, 23)), "chrX", "chrY"}
@@ -90,14 +96,14 @@ def aadr_panel(format_key: str) -> str | None:
 
 def aadr_markers(panel: str, reflib_dir: str | None = None) -> Iterator[AADRMarker]:
     if panel == "2m":
-        with require_aadr_2m(reflib_dir).open(encoding="ascii") as source:
+        with open_aadr_2m(require_aadr_2m(reflib_dir)) as source:
             for line in source:
                 snp_id, chrom, genetic, pos, ref, alt = line.split()
                 yield AADRMarker(snp_id, chrom, genetic, int(pos), ref, alt, None)
         return
     if panel not in {"1240k", "ho", "1240k_ho"}:
         raise ValueError(f"Unknown AADR panel: {panel}")
-    with gzip.open(_MARKERS, "rt", encoding="utf-8") as source:
+    with gzip.open(require_aadr_ho_1240k(reflib_dir), "rt", encoding="utf-8") as source:
         for line in source:
             if line.startswith("#"):
                 continue
@@ -114,6 +120,21 @@ def validate_aadr_sample_id(sample_id: str) -> None:
         )
 
 
+def find_installed_aadr_ho_1240k(
+    roots: Sequence[str | None],
+    *,
+    exists: Callable[[Path], bool] = Path.is_file,
+) -> Path | None:
+    """First installed AADR HO/1240K metadata file across ``roots`` in runtime order."""
+    for folder in roots:
+        if not folder:
+            continue
+        candidate = aadr_ho_1240k_path(folder)
+        if exists(candidate):
+            return candidate
+    return None
+
+
 def find_installed_aadr_2m(
     roots: Sequence[str | None],
     *,
@@ -123,9 +144,9 @@ def find_installed_aadr_2m(
     for folder in roots:
         if not folder:
             continue
-        candidate = aadr_2m_path(folder)
-        if exists(candidate):
-            return candidate
+        for candidate in (aadr_2m_path(folder), aadr_legacy_2m_path(folder)):
+            if exists(candidate):
+                return candidate
     return None
 
 
@@ -214,9 +235,7 @@ def build_aadr_target(
                     )
                 ] = snp_id
     panel = "2m" if "2m" in panels else ("ho" if set(panels) == {"ho"} else "1240k")
-    marker_source = (
-        aadr_markers(panel, reflib_dir) if panel == "2m" else aadr_markers(panel)
-    )
+    marker_source = aadr_markers(panel, reflib_dir)
     for marker in marker_source:
         coordinate = _marker_coordinate(marker, lifter)
         if coordinate:
@@ -303,6 +322,8 @@ def write_aadr_outputs(
         raise ValueError("AADR sex must be U, M or F")
     if panel == "2m":
         require_aadr_2m(reflib_dir)
+    else:
+        require_aadr_ho_1240k(reflib_dir)
     calls = _read_calls(combined_kit)
     counts = {"markers": 0, "called": 0, "incompatible": 0}
     suffixes = (".bed", ".bim", ".fam", ".geno", ".snp", ".ind")
@@ -320,11 +341,7 @@ def write_aadr_outputs(
                 staged[".snp"].open("w", encoding="utf-8", newline="\n")
             )
             bed.write(b"\x6c\x1b\x01")
-            markers = (
-                aadr_markers(panel, reflib_dir)
-                if panel == "2m"
-                else aadr_markers(panel)
-            )
+            markers = aadr_markers(panel, reflib_dir)
             for marker in markers:
                 genotype = "--"
                 coordinate = _marker_coordinate(marker, lifter)

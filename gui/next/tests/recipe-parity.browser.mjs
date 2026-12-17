@@ -306,8 +306,33 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
         assert.equal(await formats.getByRole("checkbox").count(), 34);
         assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 3);
         await formats.getByRole("button", { name: "Select all" }).click();
-        assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 33);
+        assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 31);
+        assert.equal(await formats.getByRole("checkbox", { name: "AADR · HOv1", exact: true }).isDisabled(), true); // locator-guard: dynamic — runtime DNA-test format label
+        assert.equal(await formats.getByRole("checkbox", { name: "AADR · 1240K", exact: true }).isDisabled(), true); // locator-guard: dynamic — runtime DNA-test format label
         assert.equal(await formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }).isDisabled(), true); // locator-guard: dynamic — runtime DNA-test format label
+        let aadrState = "installed";
+        await page.route("**/api/next/references", (route) =>
+          route.fulfill({
+            json: {
+              status: {
+                referenceLibrary: { path: "/fixtures/ref", exists: true },
+                referenceGenomeLibrary: { available: true },
+                genomes: [],
+                annotations: {},
+                managedResources: {
+                  hg38: { "microarray-targets": "installed" },
+                  hg19: { "microarray-targets": "installed" },
+                  shared: { aadr: aadrState },
+                },
+                vepCache: { versions: [] },
+              },
+              listing: { genomes: [] },
+              removalAllowed: false,
+              downloadsAvailable: true,
+            },
+          })
+        );
+        await go("microarray");
         await formats.getByRole("button", { name: "Select recommended" }).click();
         assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 3);
         await formats.getByRole("button", { name: "Select none" }).click();
@@ -360,6 +385,9 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
         assert.equal(trimmedSampleEstimate.postDataJSON().params.aadr_sample_id, "research_01");
 
         // Typing unavailable AADR 2M under Other format IDs cannot bypass the resource gate into estimates or submission.
+        aadrState = "missing";
+        await go("microarray");
+        await page.locator("#tool-field-input").fill("/allowed/sample.bam");
         const aadr2mEstimates = [];
         await page.route("**/v1/estimate", (route) => {
           const body = route.request().postDataJSON();
@@ -382,7 +410,7 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
         await customFormats.fill("23andme_v5,aadr_2m");
         await checkButton.click();
         await page
-          .getByText(/Needs the AADR 2M SNP panel/)
+          .getByText(/Needs the AADR SNP panels/)
           .first()
           .waitFor();
         assert.equal(await start.isDisabled(), true);
@@ -391,33 +419,13 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
         await customFormats.fill("AADR-2M");
         await checkButton.click();
         await page
-          .getByText(/Needs the AADR 2M SNP panel/)
+          .getByText(/Needs the AADR SNP panels/)
           .first()
           .waitFor();
         assert.equal(aadr2mEstimates.length, 0);
 
         // Completing a background ref/aadr install via JobsStore refreshes ToolForm's shared resources and unlocks AADR 2M.
-        await page.route("**/api/next/references", (route) =>
-          route.fulfill({
-            json: {
-              status: {
-                referenceLibrary: { path: "/fixtures/ref", exists: true },
-                referenceGenomeLibrary: { available: true },
-                genomes: [],
-                annotations: {},
-                managedResources: {
-                  hg38: { "microarray-targets": "installed" },
-                  hg19: { "microarray-targets": "installed" },
-                  shared: { aadr: "installed" },
-                },
-                vepCache: { versions: [] },
-              },
-              listing: { genomes: [] },
-              removalAllowed: false,
-              downloadsAvailable: true,
-            },
-          })
-        );
+        aadrState = "installed";
         let jobsPolls = 0;
         await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => {
           jobsPolls += 1;

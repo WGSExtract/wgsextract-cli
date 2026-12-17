@@ -625,7 +625,7 @@ def test_2194_verify_bootstrap_checks_support_files_and_recorded_integrity(
     template.write_bytes(original_template)
 
     # Corrupted pinned chain caught offline by SHA-256 check.
-    chain = created["hg19-chm13v2.chain"]
+    chain = created["hg19-chm13v2.chain.gz"]
     original_chain = chain.read_bytes()
     chain.write_bytes(b"tampered-chain\n")
     with pytest.raises(api.CommandFailed, match="SHA-256"):

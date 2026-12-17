@@ -51,6 +51,7 @@ from wgsextract_cli.core.ref_library.bootstrap_scope import (
     BOOTSTRAP_MARKER_PREFIX as BOOTSTRAP_MARKER_PREFIX,
 )
 from wgsextract_cli.core.ref_library.bootstrap_scope import (
+    BOOTSTRAP_SUPPORT_SENTINELS,
     LEGACY_BOOTSTRAP_SENTINELS,
     require_bootstrap_scope,
 )
@@ -720,7 +721,9 @@ def bootstrap_has_support_assets(reflib_dir: str) -> bool:
         return False
     if any(root.glob(BOOTSTRAP_MARKER_PREFIX + "*")):
         return True
-    return all((root / name).is_file() for name in _LEGACY_BOOTSTRAP_SENTINELS)
+    return all((root / name).is_file() for name in BOOTSTRAP_SUPPORT_SENTINELS) or all(
+        (root / name).is_file() for name in _LEGACY_BOOTSTRAP_SENTINELS
+    )
 
 
 def require_bootstrap_major(reflib_dir: str | None, purpose: str) -> None:

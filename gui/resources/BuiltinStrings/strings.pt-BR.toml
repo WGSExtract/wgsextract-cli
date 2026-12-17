@@ -1044,7 +1044,7 @@
 "next.data.choice.phylotree-rcrs" = "PhyloTree (rCRS)"  # i18n-ignore
 "next.data.choice.ppy23" = "PowerPlex Y23"  # i18n-ignore
 "next.data.choice.promoters" = "Promotores"  # i18n-source-hash:baadb070
-"next.data.choice.resource-aadr" = "Painel AADR 2M"  # i18n-source-hash:6e45b9ed
+"next.data.choice.resource-aadr" = "Painéis de SNPs AADR (HO, 1240K, 2M)"  # i18n-source-hash:7bcb56e2
 "next.data.choice.resource-ancestry" = "Referência de Raízes Ancestrais"  # i18n-source-hash:e315d8aa
 "next.data.choice.resource-bootstrap" = "Arquivos de referência iniciais"  # i18n-source-hash:e4b74c26
 "next.data.choice.resource-dbsnp" = "dbSNP"  # i18n-ignore
@@ -1090,7 +1090,7 @@
 "next.data.convert.subset-reads" = "Leituras do subset"  # i18n-source-hash:e2a3fe36
 "next.data.convert.unaligned-bam" = "BAM não alinhado"  # i18n-source-hash:ab636ed3
 "next.data.dna-test.aadr-2m-check-failed" = "Não foi possível verificar os dados instalados. Tente novamente."  # i18n-source-hash:ed8d048e
-"next.data.dna-test.aadr-2m-needs-panel" = "Precisa do painel de SNPs AADR 2M. Instale-o explicitamente ou gerencie-o primeiro em Dados de referência."  # i18n-source-hash:43233b94
+"next.data.dna-test.aadr-2m-needs-panel" = "Precisa dos painéis de SNPs AADR (HO, 1240K, 2M). Instale-os explicitamente ou gerencie-os primeiro em Dados de referência."  # i18n-source-hash:0c99ec0c
 "next.data.dna-test.category.consumer" = "Testes para consumidores"  # i18n-source-hash:52d25d2a
 "next.data.dna-test.category.consumer.help" = "Gera arquivos de dados RAW de microarray em chip (genotipagem)."  # i18n-source-hash:c526755d
 "next.data.dna-test.category.reich" = "Reich Lab · Painéis de pesquisa"  # i18n-source-hash:9d786b7e
@@ -2828,7 +2828,7 @@
 "next.jobs.task.readsArchive" = "Arquivar leituras FASTQ"  # i18n-source-hash:ff144069
 "next.jobs.task.readsRestore" = "Restaurar arquivo FASTQ"  # i18n-source-hash:bd90ccff
 "next.jobs.task.realignPerson" = "Realinhar %{person}"  # i18n-source-hash:fb431cb3
-"next.jobs.task.refAadr" = "Painel de referência AADR 2M"  # i18n-source-hash:56b5c09f
+"next.jobs.task.refAadr" = "Painéis de referência AADR"  # i18n-source-hash:f193538f
 "next.jobs.task.refAcmgData" = "Dados de referência ACMG"  # i18n-source-hash:29c289ae
 "next.jobs.task.refAlphamissense" = "Pontuações AlphaMissense"  # i18n-source-hash:c0d2fbf7
 "next.jobs.task.refAncestry" = "Dados de referência de Raízes Ancestrais"  # i18n-source-hash:18e339b4
@@ -4161,7 +4161,7 @@
 "next.referenceReadiness.genomeInstalled" = "Instalado localmente — pronto para o realinhamento."  # i18n-source-hash:375b6298
 "next.referenceReadiness.genomeMissing" = "Não instalado. Baixe o T2T CHM13 v2.0 para executar esta predefinição — outro build não será usado."  # i18n-source-hash:5cdcc801
 "next.referenceReadiness.genomeUnindexed" = "Instalado localmente, mas seus arquivos de índice estão ausentes."  # i18n-source-hash:cb54ae8b
-"next.references.aadr" = "Painel de SNPs AADR v66.p1 2M"  # i18n-source-hash:bc0476c1
+"next.references.aadr" = "Painéis de SNPs AADR v66.p1 (HO, 1240K, 2M)"  # i18n-source-hash:6e3a1e88
 "next.references.action" = "Acção"  # i18n-source-hash:97c89a4d
 "next.references.activeTransfers" = "Downloads ativos"  # i18n-source-hash:91cd970d
 "next.references.aligner" = "Alinhador para %{name}"  # i18n-source-hash:d59db651
@@ -4286,7 +4286,7 @@
 "next.references.manageVep" = "Gerenciar cache VEP"  # i18n-source-hash:a13aeef0
 "next.references.managed" = "Gerenciar dados de referência"  # i18n-source-hash:47175088
 "next.references.matchingCram" = "As ferramentas CRAM precisam do FASTA correspondente."  # i18n-source-hash:20597732
-"next.references.meta.aadr.purpose" = "Painel de 2M marcadores SNP do Allen Ancient DNA Resource (v66.p1) para exportações de DNA antigo."  # i18n-source-hash:e41c1297
+"next.references.meta.aadr.purpose" = "Painéis de marcadores SNP do Allen Ancient DNA Resource (v66.p1; HO, 1240K e 2M) para exportações de DNA antigo."  # i18n-source-hash:3965723d
 "next.references.meta.alphamissense.purpose" = "Pontuações de patogenicidade missense do AlphaMissense (GRCh37 e GRCh38); apenas pesquisa, não validado para uso clínico."  # i18n-source-hash:fc0c6aea
 "next.references.meta.ancestry.purpose" = "Referência HGDP + 1000 Genomes (187.417 SNPs, K=7/K=12, PCA) para Ancestral Roots e escores poligênicos."  # i18n-source-hash:3a3f6bd8
 "next.references.meta.bootstrap.purpose" = "Cadeias de liftover essenciais, modelos de chips de microarray e tabelas de contagem de N."  # i18n-source-hash:105375fd
@@ -5509,12 +5509,12 @@
 "next.ui.guided.convertRun.try-again" = "Tentar novamente"  # i18n-source-hash:042c862e
 "next.ui.guided.convertRun.view-job" = "Ver o trabalho"  # i18n-source-hash:1c1b839b
 "next.ui.guided.dnaTest.a-t-and-c-g-markers" = "Marcadores A/T e C/G"  # i18n-source-hash:302655b0
-"next.ui.guided.dnaTest.aadr-2m-download-note" = "Cerca de 135 MB do Harvard Dataverse (CC0); o servidor costuma ser lento, então este download pode demorar."  # i18n-source-hash:a59a2993
-"next.ui.guided.dnaTest.aadr-2m-install-cancelled" = "A instalação do AADR 2M foi interrompida pelo usuário."  # i18n-source-hash:a8eea967
-"next.ui.guided.dnaTest.aadr-2m-install-failed" = "Falha ao instalar o AADR 2M. Verifique os detalhes do trabalho antes de tentar novamente."  # i18n-source-hash:46114ed0
-"next.ui.guided.dnaTest.aadr-2m-install-interrupted" = "A instalação do AADR 2M foi interrompida. Verifique os detalhes do trabalho para tentar novamente ou retomar."  # i18n-source-hash:b741d64a
-"next.ui.guided.dnaTest.aadr-2m-installed" = "O painel de SNPs AADR 2M está instalado localmente."  # i18n-source-hash:1ea6c7d5
-"next.ui.guided.dnaTest.aadr-2m-missing" = "O AADR 2M fica indisponível até que o painel de SNPs AADR v66.p1 2M (~135 MB) seja instalado localmente."  # i18n-source-hash:a29e5f18
+"next.ui.guided.dnaTest.aadr-2m-download-note" = "Cerca de 38 MB do GitHub (CC0; inclui os painéis HO, 1240K e 2M)."  # i18n-source-hash:fb297775
+"next.ui.guided.dnaTest.aadr-2m-install-cancelled" = "A instalação do AADR foi interrompida pelo usuário."  # i18n-source-hash:c8282f2e
+"next.ui.guided.dnaTest.aadr-2m-install-failed" = "Falha ao instalar o AADR. Verifique os detalhes do trabalho antes de tentar novamente."  # i18n-source-hash:1488c01c
+"next.ui.guided.dnaTest.aadr-2m-install-interrupted" = "A instalação do AADR foi interrompida. Verifique os detalhes do trabalho para tentar novamente ou retomar."  # i18n-source-hash:31fcadc6
+"next.ui.guided.dnaTest.aadr-2m-installed" = "Os painéis de SNPs AADR (HO, 1240K, 2M) estão instalados localmente."  # i18n-source-hash:28c1bef6
+"next.ui.guided.dnaTest.aadr-2m-missing" = "Os formatos AADR (HO, 1240K, 2M) ficam indisponíveis até que os painéis de SNPs AADR v66.p1 (~38 MB) sejam instalados localmente."  # i18n-source-hash:e0c3a1ce
 "next.ui.guided.dnaTest.aadr-metadata-sex" = "Sexo nos metadados AADR"  # i18n-source-hash:efe61bd3
 "next.ui.guided.dnaTest.aadr-metadata-sex-default" = "Padrão (U)"  # i18n-source-hash:79c329cd
 "next.ui.guided.dnaTest.aadr-panel-count.one" = "%{count} painel AADR (%{files} arquivos PLINK/EIGENSTRAT)"  # i18n-source-hash:957b6dfe
@@ -5541,7 +5541,7 @@
 "next.ui.guided.dnaTest.explain-blanks" = "Explicar os espaços em branco"  # i18n-source-hash:2231a8c3
 "next.ui.guided.dnaTest.export-options" = "Opções de exportação"  # i18n-source-hash:b5fd8d39
 "next.ui.guided.dnaTest.find-submitted-job" = "Procurar o trabalho enviado"  # i18n-source-hash:37e2ba88
-"next.ui.guided.dnaTest.install-aadr-2m" = "Instalar painel de SNPs AADR 2M…"  # i18n-source-hash:83854f80
+"next.ui.guided.dnaTest.install-aadr-2m" = "Instalar painéis de SNPs AADR…"  # i18n-source-hash:570d1a7b
 "next.ui.guided.dnaTest.kit-file-count.one" = "%{count} arquivo de microarray"  # i18n-source-hash:4d326aae
 "next.ui.guided.dnaTest.kit-file-count.other" = "%{count} arquivos de microarray"  # i18n-source-hash:581158be
 "next.ui.guided.dnaTest.local-reference-data-note" = "Executa offline usando alvos de microarray e dados de referência AADR locais."  # i18n-source-hash:5fbcd2c6

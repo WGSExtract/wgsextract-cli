@@ -18,7 +18,8 @@ from wgsextract_cli.core.utils import UsageError
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
-AADR = Path("aadr", "v66.p1_2M.aadr.patch.PUB.snp")
+AADR = Path("aadr", "v66.p1_2M.aadr.patch.PUB.snp.gz")
+AADR_HO = Path("aadr", "v66.p1.tsv.gz")
 
 
 @pytest.fixture(autouse=True)
@@ -186,6 +187,7 @@ def test_bootstrap_skips_aadr_and_its_install_and_delete_toggle(
     # download, not part of the bootstrap. Its chain is in the archive (#2609),
     # never fetched on its own.
     assert not (reflib / AADR).exists()
+    assert not (reflib / AADR_HO).exists()
     assert not list(reflib.glob("*.chain*"))
     values = _values(reflib)
     assert values["library.aadrInstalled"] == "false"
@@ -193,6 +195,7 @@ def test_bootstrap_skips_aadr_and_its_install_and_delete_toggle(
 
     run_wgsextract("ref", "aadr", "--install", "--ref", str(reflib))
     assert (reflib / AADR).read_bytes() == fake_aadr_download
+    assert (reflib / AADR_HO).is_file()
     assert _values(reflib)["library.aadrInstalled"] == "true"
 
     run_wgsextract("ref", "aadr", "--delete", "--ref", str(reflib))

@@ -354,6 +354,7 @@ export const microarrayFormatSpecs = [
     outputKind: "aadr_panel",
     outputFiles: AADR_FILES_PER_PANEL,
     research: true,
+    requiresAadr2m: true,
   },
   {
     id: "aadr_1240k",
@@ -364,6 +365,7 @@ export const microarrayFormatSpecs = [
     outputKind: "aadr_panel",
     outputFiles: AADR_FILES_PER_PANEL,
     research: true,
+    requiresAadr2m: true,
   },
   {
     id: "aadr_2m",
@@ -463,7 +465,8 @@ export function recommendedMicroarraySummary(): string {
 }
 
 export function isFormatEnabled(id: string, opts: { aadr2mInstalled: boolean }): boolean {
-  const spec = specById.get(normalizeFormatKey(id));
+  const norm = normalizeFormatKey(id);
+  const spec = specById.get(extraAadrAliases.has(norm) ? "aadr_1240k" : norm);
   return !(spec?.requiresAadr2m && !opts.aadr2mInstalled);
 }
 

@@ -1941,12 +1941,19 @@ def _status_verification_files(
         _status_ybrowse_files(library, build)
         return library / "ybrowse" / build / "current.json"
     if kind == "aadr":
+        ho_path = aadr_resources.aadr_ho_1240k_path(str(library))
+        ho_path.parent.mkdir()
+        ho_path.write_bytes(b"synthetic ho 1240k panel")
         path = aadr_resources.aadr_2m_path(str(library))
-        path.parent.mkdir()
-        path.write_bytes(b"synthetic panel")
+        path.write_bytes(b"synthetic 2m panel")
         monkeypatch.setattr(
             aadr_resources,
-            "AADR_2M_SHA256",
+            "AADR_HO_1240K_SHA256",
+            hashlib.sha256(ho_path.read_bytes()).hexdigest(),
+        )
+        monkeypatch.setattr(
+            aadr_resources,
+            "AADR_2M_GZ_SHA256",
             hashlib.sha256(path.read_bytes()).hexdigest(),
         )
         return path

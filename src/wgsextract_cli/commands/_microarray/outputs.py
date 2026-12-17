@@ -11,6 +11,7 @@ from pyliftover import LiftOver
 
 from wgsextract_cli.api._specs.microarray import MicroarrayParams
 from wgsextract_cli.core import read_scope
+from wgsextract_cli.core.aadr_resources import resolve_aadr_resource_root
 from wgsextract_cli.core.builds import is_hg38_build, is_t2t_build
 from wgsextract_cli.core.command_messages.microarray import LOG_MESSAGES
 from wgsextract_cli.core.config import settings
@@ -215,7 +216,7 @@ def _convert_microarray_outputs(
                     sex=params.aadr_sex,
                     lifter=aadr_liftover,
                     vcf_nocalls=vcf_nocalls,
-                    reflib_dir=getattr(lib, "root", None),
+                    reflib_dir=resolve_aadr_resource_root(lib, panel),
                 )
             except (
                 OSError,

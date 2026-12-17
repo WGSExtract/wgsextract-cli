@@ -57,7 +57,9 @@ def test_2609_shipped_chains_are_reproducible_and_t2t_unchanged(tmp_path: Path) 
     assert gzip.decompress(first).startswith(b"chain 100 chr1 ")
     raw = tmp_path / "t2t.chain"
     raw.write_bytes(b"chain 1 chr1 10 + 0 1 chr1 10 + 0 1 1\n1\n")
-    assert bootstrap_chains.shipped_chain(t2t, raw) == raw.read_bytes()
+    t2t_shipped = bootstrap_chains.shipped_chain(t2t, raw)
+    assert t2t_shipped == bootstrap_chains.shipped_chain(t2t, raw)
+    assert gzip.decompress(t2t_shipped) == raw.read_bytes()
 
 
 def test_2609_no_ucsc_chain_is_shipped() -> None:
@@ -192,7 +194,10 @@ def test_2609_v1_archive_drops_ucsc_chain_replaces_templates_and_has_manifest(
     new_body.write_bytes(b"grch38")
     sites = tmp_path / "All_SNPs_GRCh37_chr.tab.gz"
     sites.write_bytes(b"tab")
+    t2t_gz = tmp_path / "hg19-chm13v2.chain.gz"
+    t2t_gz.write_bytes(b"t2t-gz")
     additions = [
+        ("reference/hg19-chm13v2.chain.gz", t2t_gz),
         ("reference/microarray/raw_file_templates/body/SelfDecode_V1.txt.gz", new_body),
         ("reference/microarray/all_sites/All_SNPs_GRCh37_chr.tab.gz", sites),
     ]
@@ -208,6 +213,7 @@ def test_2609_v1_archive_drops_ucsc_chain_replaces_templates_and_has_manifest(
     assert removed == [
         "reference/hg38ToHg19.over.chain.gz",
         "reference/hg38ToHg19.over.chain.gz.gzi",
+        "reference/hg19-chm13v2.chain",
     ]
     assert "reference/bootstrap_manifest.json" in added
     with tarfile.open(out) as tar:
@@ -230,7 +236,8 @@ def test_2609_v1_archive_drops_ucsc_chain_replaces_templates_and_has_manifest(
     assert "\n" not in readme.replace("\r\n", "")
     assert manifest["bootstrap_version"] == "1.0.0"
     assert manifest["template_builds"] == {"SelfDecode_V1": "GRCh38"}
-    assert "reference/hg19-chm13v2.chain" in manifest["files"]
+    assert "reference/hg19-chm13v2.chain.gz" in manifest["files"]
+    assert "reference/hg19-chm13v2.chain" not in manifest["files"]
 
 
 def test_2609_v1_readme_without_a_chain_section_is_refused() -> None:
@@ -445,3 +452,90 @@ def test_2609_chm13_all_sites_place_chrM_on_chm13s_own_chrM() -> None:
         ("chrM", 4423): "rsM5000",
     }
     assert lost == Counter({"t": 1})
+
+
+def test_2696_legacy_uncompressed_t2t_chains_remain_compatible(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Offline bootstrap v1.0.0-v1.0.2 libraries with uncompressed T2T chains
+    must remain usable for liftover and pass bootstrap verification."""
+    import hashlib
+
+    from wgsextract_cli.commands.ref.managed_resources import _verify_bootstrap
+    from wgsextract_cli.core import liftover_chains
+    from wgsextract_cli.core.microarray.targets import installed_chain_copy
+
+    lib = tmp_path / "reference"
+    lib.mkdir()
+    (lib / "microarray" / "raw_file_templates" / "head").mkdir(parents=True)
+    (
+        lib / "microarray" / "raw_file_templates" / "head" / "MyHeritage_V2.csv"
+    ).write_text("RSID\n", encoding="utf-8")
+    (lib / "xgen_plus_spikein.GRCh38num.bed").write_text("1\t0\t1\n", encoding="utf-8")
+    (lib / "ploidy_hg19.txt").write_text("X 1 100 M 1\n", encoding="utf-8")
+    (lib / "ploidy_hg38.txt").write_text("X 1 100 M 1\n", encoding="utf-8")
+
+    # Populate Ensembl .chain.gz and legacy uncompressed T2T .chain files with patched hashes.
+    patched_chains: dict[tuple[str, str], liftover_chains.ChainSource] = {}
+    for pair, chain in liftover_chains.CHAINS.items():
+        if chain.legacy_name:
+            payload = f"legacy-{chain.legacy_name}\n".encode()
+            (lib / chain.legacy_name).write_bytes(payload)
+            digest = hashlib.sha256(payload).hexdigest()
+            patched_chains[pair] = liftover_chains.ChainSource(
+                chain.name,
+                (),
+                chain.sha256,
+                size=chain.size,
+                legacy_name=chain.legacy_name,
+                legacy_sha256=digest,
+            )
+        else:
+            payload = f"ensembl-{chain.name}\n".encode()
+            (lib / chain.name).write_bytes(payload)
+            digest = hashlib.sha256(payload).hexdigest()
+            patched_chains[pair] = liftover_chains.ChainSource(
+                chain.name, (), digest, size=chain.size
+            )
+
+    monkeypatch.setattr(liftover_chains, "CHAINS", patched_chains)
+    found = installed_chain_copy(patched_chains[("hg19", "t2t")], [lib])
+    assert found == lib / "hg19-chm13v2.chain"
+    _verify_bootstrap(str(lib))
+
+
+def test_2696_normalize_retains_legacy_t2t_chain_unless_gz_matches_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only remove legacy .chain files when the .chain.gz matches its pinned SHA-256."""
+    from wgsextract_cli.core import liftover_chains
+    from wgsextract_cli.core.ref_library import bootstrap_scope
+
+    lib = tmp_path / "reference"
+    lib.mkdir()
+    valid_gz = b"valid-compressed-chain-bytes"
+    valid_sha = hashlib.sha256(valid_gz).hexdigest()
+    patched = {
+        ("hg19", "t2t"): liftover_chains.ChainSource(
+            "hg19-chm13v2.chain.gz",
+            (),
+            valid_sha,
+            size=len(valid_gz),
+            legacy_name="hg19-chm13v2.chain",
+            legacy_sha256="0" * 64,
+        )
+    }
+    monkeypatch.setattr(bootstrap_scope, "CHAINS", patched)
+
+    legacy = lib / "hg19-chm13v2.chain"
+    replacement = lib / "hg19-chm13v2.chain.gz"
+    legacy.write_bytes(b"valid-legacy-chain")
+    replacement.write_bytes(b"")  # empty/truncated replacement
+
+    bootstrap_scope.normalize_bootstrap_layout(str(lib))
+    assert legacy.is_file()
+
+    replacement.write_bytes(valid_gz)
+    bootstrap_scope.normalize_bootstrap_layout(str(lib))
+    assert not legacy.exists()
+    assert replacement.is_file()

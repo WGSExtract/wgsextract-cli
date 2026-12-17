@@ -257,6 +257,18 @@ def test_dfasta_aadr_export_matches_gvcf(
     monkeypatch.setattr(
         aadr, "aadr_markers", lambda _panel, _reflib=None: iter(markers)
     )
+    import hashlib
+
+    from wgsextract_cli.core import aadr_resources
+
+    aadr_file = aadr_resources.aadr_ho_1240k_path(str(tmp_path))
+    aadr_file.parent.mkdir(parents=True, exist_ok=True)
+    aadr_file.write_bytes(b"synthetic")
+    monkeypatch.setattr(
+        aadr_resources,
+        "AADR_HO_1240K_SHA256",
+        hashlib.sha256(aadr_file.read_bytes()).hexdigest(),
+    )
 
     seq = ["A"] * 100
     seq[9] = "A"

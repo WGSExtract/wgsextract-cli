@@ -545,8 +545,8 @@ def test_flattening_keeps_conflicting_duplicates_in_place(tmp_path, caplog):
 # Library paths of files spread across the bootstrap (in archive order, the
 # chains come first).
 _BOOTSTRAP = {
-    "chm13v2-grch38.chain": b"chain",
-    "hg19-chm13v2.chain": b"chain",
+    "chm13v2-grch38.chain.gz": b"chain",
+    "hg19-chm13v2.chain.gz": b"chain",
     "microarray/raw_file_templates/head/MyHeritage_V2.csv": b"template",
     "xgen_plus_spikein.GRCh38num.bed": b"bed",
 }
@@ -566,6 +566,18 @@ def test_an_old_bootstrap_is_recognized_only_when_complete(tmp_path):
         _touch(tmp_path / f"{BOOTSTRAP_FILENAME}{leftover}")  # interrupted run
         assert not rp.bootstrap_has_support_assets(str(tmp_path)), leftover
         (tmp_path / f"{BOOTSTRAP_FILENAME}{leftover}").unlink()
+
+
+def test_a_legacy_uncompressed_pre_marker_bootstrap_is_still_recognized(tmp_path):
+    """Pre-marker libraries shipped uncompressed T2T chains; keep recognizing them."""
+    for name in (
+        "chm13v2-grch38.chain",
+        "hg19-chm13v2.chain",
+        "microarray/raw_file_templates/head/MyHeritage_V2.csv",
+        "xgen_plus_spikein.GRCh38num.bed",
+    ):
+        _touch(tmp_path / name)
+    assert rp.bootstrap_has_support_assets(str(tmp_path))
 
 
 def test_deleting_a_genome_keeps_an_old_bootstrap_installed_review_514(tmp_path):
@@ -1030,7 +1042,7 @@ def test_an_interrupted_bootstrap_extraction_is_resumed_review_514(
         monkeypatch.setattr(shutil, "copyfileobj", disk_fills_after_the_chains)
         failed = api.ref.bootstrap(api.RefBootstrapParams(ref=lib), check=False)
         assert failed.exit_code != 0
-        assert (lib / "reference" / "chm13v2-grch38.chain").is_file()
+        assert (lib / "reference" / "chm13v2-grch38.chain.gz").is_file()
         assert not installed()
 
         monkeypatch.setattr(shutil, "copyfileobj", copy)
