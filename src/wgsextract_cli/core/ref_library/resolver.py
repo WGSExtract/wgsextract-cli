@@ -500,6 +500,7 @@ class ReferenceLibrary:
         self._assembly_build: str | None = None
         self._explicit_fasta: bool = False
         self._signature_match: bool = False
+        self._has_input_header: bool = False
         self._probe = probe
         self._warn_build_mismatch = probe is None or warn_build_mismatch
         # A buildless VCF's records may change the dispatch build even when
@@ -524,6 +525,7 @@ class ReferenceLibrary:
             header = None if probe is None else ""
 
         effective_header = header
+        self._has_input_header = bool(effective_header)
         if (
             not explicit_fasta
             and (not self.md5 or self.md5 == _UNKNOWN_SIGNATURE)
@@ -735,6 +737,12 @@ class ReferenceLibrary:
                 sample_workspace.record(
                     "build", sample, build, method=method, confidence=confidence
                 )
+        elif header:
+            build, _method, confidence, read_header = self._build_from_header(
+                "", False, header, probe=self._probe is not None
+            )
+            if confidence == "high":
+                self._confirmed_input_build = build
         # An input VCF's reference declaration is useful when selecting an
         # annotation FASTA, but cannot confirm a ploidy preset.
         if is_vcf and build:
@@ -851,7 +859,12 @@ class ReferenceLibrary:
         """Whether ``self.fasta`` is evidence about the input (explicitly named,
         matched by sequence dictionary signature, or opened with no input),
         rather than the library's default fallback FASTA."""
-        return self._explicit_fasta or self._signature_match or not self.input_path
+        has_input = bool(
+            self.input_path
+            or (self.md5 and self.md5 != _UNKNOWN_SIGNATURE)
+            or self._has_input_header
+        )
+        return self._explicit_fasta or self._signature_match or not has_input
 
     @property
     def confirmed_build(self) -> str | None:

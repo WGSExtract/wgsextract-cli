@@ -414,3 +414,41 @@ def test_read_fai_and_dict_succeed_beneath_search_only_ancestor_dir(
             assert [row["SN"] for row in read_dict_sequences(fasta)] == ["chr1"]
     finally:
         os.chmod(search_only, 0o755)
+
+
+def test_2789_drops_wrong_build_default_when_md5_or_header_given_without_input_path(
+    tmp_path: Path,
+) -> None:
+    """#2789: When ReferenceLibrary is given md5_sig or header (without input_path),
+    a default fallback FASTA must not be treated as input build evidence and
+    override the input's signature/header build."""
+    root = tmp_path / "reflib"
+    _write_indexed_fasta(
+        root / "genomes" / "hs38.fa.gz",
+        {"chr1": _HG38_CHR1_LEN, "chr2": _HG38_CHR2_LEN},
+        m5_fill="2",
+    )
+    hs37_header = _sam_header({"1": _HG19_CHR1_LEN}, m5_fill="1")
+
+    # Known hs37 MD5 signature with only hs38 installed must drop hs38.
+    lib_by_md5 = ReferenceLibrary(
+        root,
+        "14b392c68a6a34d0083b360d734eb5f7",
+        skip_full_search=True,
+        verify_download=False,
+        header=hs37_header,
+    )
+    assert lib_by_md5.build == "hg19"
+    assert lib_by_md5.fasta is None
+
+    # Unrecognized MD5 signature + hg19 header (without input_path) must also
+    # detect hg19 from the header and drop hs38.
+    lib_by_header = ReferenceLibrary(
+        root,
+        "deadbeef" * 4,
+        skip_full_search=True,
+        verify_download=False,
+        header=hs37_header,
+    )
+    assert lib_by_header.build == "hg19"
+    assert lib_by_header.fasta is None
