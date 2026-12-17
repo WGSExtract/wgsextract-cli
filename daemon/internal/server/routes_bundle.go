@@ -344,17 +344,13 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request, info req
 
 	configFilePaths, configValues, fieldValues, checkedOptions, configWarnings := s.initialManifestBootstrapValues(snap.manifest, snap.bundleRoot, bundleState)
 
-	// Localize saved jobHistory titles if they are string-table keys.
+	// Localize saved jobHistory titles and normalize legacy status/timestamp entries.
 	if rawHist, ok := bundleState["jobHistory"].([]any); ok && len(rawHist) > 0 {
 		localizedHist := make([]any, len(rawHist))
 		for i, item := range rawHist {
 			if jm, ok := item.(map[string]any); ok && jm != nil {
 				cp := deepCloneMap(jm)
-				if title, ok := cp["title"].(string); ok {
-					if tr, found := table[title]; found {
-						cp["title"] = tr
-					}
-				}
+				normalizeClassicJobHistoryEntry(cp, table)
 				localizedHist[i] = cp
 			} else {
 				localizedHist[i] = item

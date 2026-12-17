@@ -380,7 +380,7 @@ func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request, info re
 	}()
 
 	historyJobID := ""
-	startedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	startedAtMS := time.Now().UTC().UnixMilli()
 	if !action.Quiet {
 		historyJobID = newUUIDv4()
 		s.liveJobCards.Start(snap.bundleRoot, historyJobID)
@@ -449,16 +449,27 @@ func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request, info re
 				s.liveJobCards.Remember(snap.bundleRoot, historyJobID, *card)
 			}
 		}
-		outcome := "succeeded"
+		kind := "success"
+		warningCount := 0
 		var exitCode any
 		if completed {
+			if res.ResultDocument != nil {
+				warningCount = len(res.ResultDocument.Warnings)
+			}
 			if res.ExitCode != nil {
 				exitCode = *res.ExitCode
 				if *res.ExitCode != 0 {
-					outcome = "failed"
+					kind = classicExitCodeSeverity(snap.manifest, *res.ExitCode)
 				}
 			} else if res.Signal != "" {
-				outcome = "failed"
+				kind = "error"
+			}
+			if kind == "success" && res.ResultDocument != nil {
+				if res.ResultDocument.Status == "failed" {
+					kind = "error"
+				} else if warningCount > 0 {
+					kind = "warning"
+				}
 			}
 		} else if runErr != nil {
 			stopFlagMu.Lock()
@@ -467,20 +478,27 @@ func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request, info re
 			var unknownErr *jobStatusUnknownError
 			switch {
 			case errors.As(runErr, &unknownErr):
-				outcome = "unknown"
+				kind = "unknown"
 			case errors.Is(runErr, errJobCancelled), wasStopped && errors.Is(runErr, runner.ErrProcessCancelled):
-				outcome = "cancelled"
+				kind = "cancelled"
 			default:
-				outcome = "error"
+				kind = "error"
 			}
 		}
 		entry := map[string]any{
-			"id":         historyJobID,
-			"actionID":   action.ID,
-			"title":      action.Title,
-			"status":     outcome,
-			"startedAt":  startedAt,
-			"finishedAt": time.Now().UTC().Format(time.RFC3339Nano),
+			"id":           historyJobID,
+			"actionID":     action.ID,
+			"title":        action.Title,
+			"kind":         kind,
+			"startedAt":    startedAtMS,
+			"finishedAt":   time.Now().UTC().UnixMilli(),
+			"warningCount": warningCount,
+		}
+		if primary := classicJobPrimaryFile(&action, cmdCtx, snap.manifest); primary != "" {
+			entry["primaryFile"] = primary
+		}
+		if res.ResultDocument != nil && res.ResultDocument.ManifestPath != nil && *res.ResultDocument.ManifestPath != "" {
+			entry["resultDocumentPath"] = *res.ResultDocument.ManifestPath
 		}
 		if exitCode != nil {
 			entry["exitCode"] = exitCode

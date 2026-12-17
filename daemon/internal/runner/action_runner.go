@@ -54,6 +54,7 @@ type ActionSpec struct {
 	Title                 string          `json:"title,omitempty"`
 	Role                  string          `json:"role,omitempty"`
 	Quiet                 bool            `json:"quiet,omitempty"`
+	PrimaryInput          string          `json:"primaryInput,omitempty"`
 	ResultCard            bool            `json:"resultCard,omitempty"`
 	OpenOutput            []string        `json:"openOutput,omitempty"`
 	ViewerInput           string          `json:"viewerInput,omitempty"`

@@ -77,7 +77,8 @@ function renderJobsTable(jobs: JobRow[], caption?: string, selectAll = ""): stri
 }
 
 function renderJobRow(job: JobRow, actions: boolean): string {
-    const started = job.startedAt == null ? "" : `<time datetime="${escapeAttribute(new Date(job.startedAt).toISOString())}">${escapeHTML(formatStartedAt(job.startedAt))}</time>`;
+    const startedMs = toTimestampMs(job.startedAt);
+    const started = startedMs == null ? "" : `<time datetime="${escapeAttribute(new Date(startedMs).toISOString())}">${escapeHTML(formatStartedAt(startedMs))}</time>`;
     const file = job.primaryFile ?? "";
     const title = renderTerminalTabLabel(job);
     const jobTitle = "body" in job
@@ -169,11 +170,20 @@ function jobStatusLabel(job: JobRow): string {
     }
 }
 
-function formatStartedAt(startedAt: number | undefined): string {
-    if (startedAt == null) {
+function toTimestampMs(value: number | string | undefined): number | undefined {
+    if (value == null) {
+        return undefined;
+    }
+    const ms = typeof value === "string" ? Date.parse(value) : value;
+    return Number.isFinite(ms) ? ms : undefined;
+}
+
+function formatStartedAt(startedAt: number | string | undefined): string {
+    const ms = toTimestampMs(startedAt);
+    if (ms == null) {
         return "";
     }
-    return new Intl.DateTimeFormat(dateLocale(), { dateStyle: "short", timeStyle: "medium" }).format(startedAt);
+    return new Intl.DateTimeFormat(dateLocale(), { dateStyle: "short", timeStyle: "medium" }).format(ms);
 }
 
 /** The UI locale as a BCP 47 tag; bundle locale files may name it `pt_BR`, and Intl throws on an invalid tag. */
