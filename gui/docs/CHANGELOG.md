@@ -11,6 +11,10 @@ Unreleased changes are tracked in [fragments](changelog/unreleased/README.md).
 - Bump the bundled WGSExtract CLI installer target to `v0.17.1` ([release notes](https://github.com/WGSExtract/wgsextract-cli/releases/tag/v0.17.1)).
 
 ### Fixed
+- Adding an allowed folder in **Settings → Folders WGS Extract may read** now
+  succeeds in the Tauri desktop app instead of failing after the native folder
+  picker closes
+  ([#2810](https://github.com/WGSExtract/wgsextract-cli/issues/2810)).
 - Restored desktop installer lifecycle hooks in `wgsextractd` and the Next UI
   (`WGSEXTRACT_GUI_AUTO_RUN_SETUP`, `WGSEXTRACT_GUI_SETUP_EVENTS_LOG`,
   Windows scheduled-task admin elevation, and outdated-runtime detection on
