@@ -190,13 +190,14 @@ with LongRun(root, name="bench-123", target="wgsextract-cli") as run:
 git switch -c my-change
 # edit code
 just run inspect --input sample.bam   # try the CLI from this checkout
-just check                         # format, lint, typecheck, test
-just ci                            # what CI runs; do this before opening a PR
+just test -n auto --dist loadgroup tests/test_my_area.py  # focused parallel tests
+just check                            # format, lint, typecheck, parallel tests (-n auto)
+just ci                               # read-only CI checks + parallel tests (-n auto) + fake e2e
 git commit -am "Describe the change"
 gh pr create --fill
 ```
 
-`just` lists every recipe. Each wraps a `pixi run` task, so `pixi run test` and friends work without `just`.
+`just` lists every recipe. Each wraps a `pixi run` task, so `pixi run test -n auto --dist loadgroup` and `pixi run test-ci` work without `just`. Avoid running the full suite serially with plain `pixi run test`; pass `-n auto --dist loadgroup` (or select only diff-affected files with `python scripts/ci_changes.py --base origin/main --head HEAD --print-tests`).
 
 Use `encoding="utf-8"` for project text files and text subprocess pipes. If an
 external format specifies a different encoding, use that encoding and document
@@ -209,8 +210,8 @@ Developer tasks select `dev` automatically:
 
 | Task | What it runs |
 | :--- | :--- |
-| `pixi run test` | Unit/integration tests, excluding end-to-end suites |
-| `pixi run test-ci` | Parallel tests, timings/JUnit and non-gating coverage under `out/` |
+| `pixi run test` | Unit/integration tests, excluding end-to-end suites (pass `-n auto --dist loadgroup` for full runs) |
+| `pixi run test-ci` | Parallel tests (`-n auto --dist loadgroup`), timings/JUnit and scratch under `out/` |
 | `pixi run smoke-test` | CLI smoke; `smoke-test-full` adds full-genome/pet tests |
 | `pixi run test-e2e` | Real-data end-to-end suites |
 | `pixi run test-e2e-fake` | Generated-data end-to-end (`pytest --fake-data`), also CI on Linux/macOS/Windows |
@@ -223,9 +224,10 @@ Developer tasks select `dev` automatically:
 | `pixi run stats` | Statistics; install [cloc](https://github.com/AlDanial/cloc) separately |
 
 With [just](https://github.com/casey/just), `just run <args>` runs the CLI.
-`just test`, `lint`, `fmt`, `typecheck`
-and `check` (all four) are aliases; `just ci` runs lint/type checks,
-regular tests and generated small/full-genome integration without formatting,
+`just test`, `lint`, `fmt` and `typecheck` are aliases; `just check` runs
+formatting, lint, typecheck and parallel tests (`-n auto --dist loadgroup`);
+`just ci` runs lint/type checks, parallel tests (`-n auto --dist loadgroup`)
+and generated small/full-genome integration without formatting,
 keeping pytest scratch under `out/`.
 
 PR/main CI is bounded and cancels superseded runs. A separate lint-only

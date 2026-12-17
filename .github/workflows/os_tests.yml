@@ -460,6 +460,7 @@ jobs:
           pixi run -e dev --no-install python -m scripts.ci_impact_backstop
           --repository "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID"
           --junit out/pytest.xml --report out/selector-misses/report.json
+          --summary "$GITHUB_STEP_SUMMARY"
       - name: Upload Linux selector miss receipts
         if: ${{ !cancelled() && steps.backstop.outputs.trusted == 'true' && steps.regular-pytest.outcome == 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

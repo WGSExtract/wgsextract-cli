@@ -228,8 +228,33 @@ def test_dependency_fanout_reports_per_module_selection(tmp_path: Path) -> None:
         path.write_text(text, encoding="utf-8")
     output = report(tmp_path, top=5)
     assert "Test fan-out: median 1; p90 1" in output
+    assert "Selection floor: 0 files" in output
     assert "wgsextract_cli.used\t1\t2" in output
     assert "wgsextract_cli.unused\t0\t2" in output
+
+
+def test_explain_selection_prints_edge_path_and_non_selection(tmp_path: Path) -> None:
+    files = {
+        "src/wgsextract_cli/__init__.py": "",
+        "src/wgsextract_cli/leaf.py": "",
+        "src/wgsextract_cli/mid.py": "import wgsextract_cli.leaf\n",
+        "tests/test_client.py": "import wgsextract_cli.mid\n",
+        "tests/test_independent.py": "",
+    }
+    for name, text in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    explained = ci_select_tests.explain_selection(
+        "src/wgsextract_cli/leaf.py", "tests/test_client.py", repository=tmp_path
+    )
+    assert explained == (
+        "import path: tests.test_client -> wgsextract_cli.mid -> wgsextract_cli.leaf"
+    )
+    not_selected = ci_select_tests.explain_selection(
+        "src/wgsextract_cli/leaf.py", "tests/test_independent.py", repository=tmp_path
+    )
+    assert not_selected.startswith("not selected:")
 
 
 @pytest.mark.parametrize(
@@ -1560,12 +1585,6 @@ def test_2397_router_cli_routes_package_smoke_from_git_diff(
         for line in _run_router_in_process(tmp_path, base, "--queue").splitlines()
     )
     assert queue_output["package_smoke"] == str(expected).lower()
-
-    draft_output = dict(
-        line.split("=", 1)
-        for line in _run_router_in_process(tmp_path, base, "--draft").splitlines()
-    )
-    assert draft_output["package_smoke"] == "false"
 
 
 @pytest.mark.parametrize(

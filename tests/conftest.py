@@ -14,8 +14,10 @@ import pytest
 
 from tests.home_isolation import (
     StateSnapshot,
+    external_state_owner_dirs,
     isolate_home,
     merged_real_config_text,
+    partition_external_state_changes,
     snapshot_state,
     snapshot_targets,
     state_changes,
@@ -184,13 +186,48 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=DEFAULT_TEST_TIMEOUT_SECONDS,
         help="Per-test timeout in seconds (0 disables it; default: 420).",
     )
+    group.addoption(
+        "--real-stand-ins",
+        action="store_true",
+        default=False,
+        help="Disable in-process caller/DV stand-in interception and run real subprocess stand-in scripts.",
+    )
+
+
+_TOOL_AVAILABILITY_CACHE = pytest.StashKey[dict[str, bool]]()
+
+
+def _check_needs_tools(item: pytest.Item) -> None:
+    """Lazily resolve ``@needs_tools(...)`` once per tool per pytest session."""
+    markers = list(item.iter_markers("needs_tools"))
+    if not markers:
+        return
+    cache = item.session.config.stash.setdefault(_TOOL_AVAILABILITY_CACHE, {})
+    missing: list[str] = []
+    for mark in markers:
+        for tool in mark.args:
+            name = str(tool)
+            if name not in cache:
+                from wgsextract_cli.core.dependencies import get_tool_path
+
+                cache[name] = bool(get_tool_path(name))
+            if not cache[name] and name not in missing:
+                missing.append(name)
+    if missing:
+        pytest.skip(f"{'/'.join(missing)} missing")
 
 
 def pytest_configure(config: pytest.Config) -> None:
     configure_stderr_fd(config)
+    from tests.fakes.in_process_callers import set_real_stand_ins
+
+    set_real_stand_ins(bool(config.getoption("--real-stand-ins", False)))
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:
+    from tests.fakes.in_process_callers import set_real_stand_ins
+
+    set_real_stand_ins(False)
     unconfigure_stderr_fd(config)
 
 
@@ -202,6 +239,7 @@ def pytest_enter_pdb() -> None:
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_setup(item: pytest.Item) -> Iterator[None]:
+    _check_needs_tools(item)
     with enforce_item_phase_timeout(item, phase="setup"):
         yield
 
@@ -244,6 +282,7 @@ _snapshot_state = snapshot_state
 _state_changes = state_changes
 _CHECKOUT_STATE = repo_root() / "state"
 _CHECKOUT_STATE_SNAPSHOT = pytest.StashKey[StateSnapshot]()
+_CHECKOUT_STATE_EXTERNAL_OWNERS = pytest.StashKey[tuple[str, ...]]()
 _REAL_CONFIG_TARGETS: tuple[Path, ...] = tuple(
     dict.fromkeys(
         [
@@ -294,6 +333,9 @@ def pytest_sessionstart(session: pytest.Session) -> None:
         if sys.platform == "darwin":
             sweep_unwritten_openmp_registrations(Path("/private/tmp"))
         session.config.stash[_CHECKOUT_STATE_SNAPSHOT] = snapshot_state(_CHECKOUT_STATE)
+        session.config.stash[_CHECKOUT_STATE_EXTERNAL_OWNERS] = (
+            external_state_owner_dirs(_CHECKOUT_STATE)
+        )
         _start_repo_scan_warmup(session.config)
     reload_settings()
 
@@ -310,14 +352,27 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
         return
     changes = state_changes(before, snapshot_state(_CHECKOUT_STATE))
     if changes:
-        session.exitstatus = pytest.ExitCode.TESTS_FAILED
-        shown = ", ".join(changes[:10])
-        if len(changes) > 10:
-            shown += f" (+{len(changes) - 10} more)"
-        print(
-            f"\nA test wrote {_CHECKOUT_STATE} ({shown}); "
-            "point state_directory at tmp_path."
+        owned_dirs = session.config.stash.get(_CHECKOUT_STATE_EXTERNAL_OWNERS, ())
+        owned_changes, unowned_changes = partition_external_state_changes(
+            changes, owned_dirs
         )
+        if owned_changes:
+            shown_owned = ", ".join(owned_changes[:10])
+            if len(owned_changes) > 10:
+                shown_owned += f" (+{len(owned_changes) - 10} more)"
+            print(
+                f"\nNote: {_CHECKOUT_STATE} changed inside an externally locked "
+                f"subtree ({shown_owned}); skipping checkout-state failure for those paths."
+            )
+        if unowned_changes:
+            shown = ", ".join(unowned_changes[:10])
+            if len(unowned_changes) > 10:
+                shown += f" (+{len(unowned_changes) - 10} more)"
+            session.exitstatus = pytest.ExitCode.TESTS_FAILED
+            print(
+                f"\nA test wrote {_CHECKOUT_STATE} ({shown}); "
+                "point state_directory at tmp_path."
+            )
     config_violations = target_write_violations(_REAL_CONFIG_INITIAL_SNAPSHOT)
     if config_violations:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED

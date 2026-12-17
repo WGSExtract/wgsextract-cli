@@ -1,6 +1,7 @@
 """Fixture-backed regressions for the weekly CI report (#1554)."""
 
-from datetime import datetime
+from datetime import date, datetime
+from pathlib import Path
 
 from scripts.ci_efficiency_report import (
     Row,
@@ -408,3 +409,35 @@ def test_1554_large_check_suite_uses_paginated_runner_jobs() -> None:
 
     prs, runs = collect(FixtureGitHub("owner/repo"), start, end)
     assert "| Scheduled | 1.00 | 0.00 |" in report(prs, runs, start, end)
+
+
+def test_ci13_overdue_process_rules_lists_past_due_rows_and_skips_retired(
+    tmp_path: Path,
+) -> None:
+    from scripts.ci_efficiency_report import overdue_process_rules
+
+    ledger = tmp_path / "process_rules.md"
+    ledger.write_text(
+        "| Rule | Introduced | Risk | Cost | Decision | Review date |\n"
+        "|---|---|---|---|---|---|\n"
+        "| Overdue rule | Nov 1 | risk | cost | Narrow | 2026-12-10 |\n"
+        "| Retired rule | Nov 2 | risk | cost | Drop | Retired |\n"
+        "| Future rule | Dec 1 | risk | cost | Keep | 2027-01-15 |\n"
+        "| Dated note | Dec 1 | risk | cost | Pilot | 2026-12-11: compare |\n",
+        encoding="utf-8",
+    )
+    overdue = overdue_process_rules(ledger, date(2026, 12, 12))
+    assert overdue == [
+        ("Overdue rule", "2026-12-10"),
+        ("Dated note", "2026-12-11"),
+    ]
+    body = report(
+        [],
+        [],
+        stamp("2026-12-05T00:00:00Z"),
+        stamp("2026-12-12T00:00:00Z"),
+        overdue_rules=overdue,
+    )
+    assert "Overdue process-rule reviews (2 as of 2026-12-12):" in body
+    assert "`2026-12-10`: Overdue rule" in body
+    assert "Retired rule" not in body

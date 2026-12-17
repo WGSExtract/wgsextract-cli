@@ -38,6 +38,7 @@ from tests.fakes.in_process_callers import (
     _ThreadedBgzipProcess,
     _ThreadedVcfAllelesProcess,
     _try_cached_samtools_header,
+    use_real_stand_ins,
 )
 from tests.fakes.in_process_dv_tools import (
     can_run_dv_command,
@@ -59,7 +60,7 @@ def real_dv_subprocess(func: _F) -> _F:
 
 
 def uses_in_process_dv(node: Any) -> bool:
-    """Return whether ``dv`` should intercept subprocesses for ``node``."""
+    """Return whether ``dv`` opts ``node`` into in-process DV interception."""
     obj = getattr(node, "obj", None)
     if obj is not None and hasattr(obj, "IN_PROCESS_DV"):
         return bool(obj.IN_PROCESS_DV)
@@ -590,10 +591,16 @@ def enable_in_process_dv(
     dv: FakeDeepVariant | None = None,
     *,
     gpus: Path | None = None,
+    force: bool = False,
 ) -> None:
     """Intercept FakeDocker, wgse-deepvariant, and fake nvidia-smi launches at
     ``ProcessRegistry.spawn`` unless OOM or SIGINT simulation requires real OS
-    processes."""
+    processes.
+
+    Skipped when ``--real-stand-ins`` is active unless ``force=True`` is passed
+    by an interception-specific unit test."""
+    if use_real_stand_ins() and not force:
+        return
     ext = ".cmd" if os.name == "nt" else ""
     bin_dir = docker.root.parent / "bin"
     docker_bin = (bin_dir / f"docker{ext}").resolve()
