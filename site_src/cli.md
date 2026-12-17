@@ -52,7 +52,7 @@ wgsextract tools needs -- microarray --input sample.cram --formats 23andme_v5
 wgsextract tools ready -- call small --input sample.cram
 
 # Try the public example genome or manage your saved genome library
-wgsextract example-genome --outdir out/example
+wgsextract library examples --test-genome --install
 wgsextract library list
 
 # Run an end-to-end analysis workflow and build a personal report
@@ -118,10 +118,10 @@ pixi run -e pacbio wgsextract call sv --pacbio
 
 ::: card
 ### vep
-Optional Ensembl VEP environment (`--engine ensembl`) for `annotate vep`. The default VEP engine (`fastvep`) runs natively on Linux, macOS, and Windows with no extra environment (`wgsextract annotate vep`); only the optional Ensembl Perl environment is unavailable on native Windows.
+Optional Ensembl VEP environment (`--engine ensembl`) for `annotate vep`. The default VEP engine (`vep-rs`) runs natively on Linux, macOS, and Windows with no extra environment (`wgsextract annotate vep --input calls.vcf.gz`); only the optional Ensembl Perl environment is unavailable on native Windows.
 
 ```
-pixi run -e vep wgsextract annotate vep --engine ensembl
+pixi run -e vep wgsextract annotate vep --input calls.vcf.gz --engine ensembl
 ```
 :::
 

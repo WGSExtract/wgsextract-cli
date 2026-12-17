@@ -30,10 +30,13 @@ MANIFEST = "native/upstream.toml"
 PIXI_LOCK = "pixi.lock"
 ISSUE_MARKER = "<!-- native-upstream-watch -->"
 ISSUE_TITLE = "Native upstream tool drift and security advisory watch"
+ISSUE_LABEL = "ci-automation"
+TRUSTED_TRACKING_AUTHORS = frozenset({"github-actions[bot]", "app/github-actions"})
 LOCKED_HTS_PACKAGES = ("htslib", "samtools", "bcftools")
 HTTP_TIMEOUT_SECONDS = 20
 
 _SEMVER_RE = re.compile(r"^v?\.?(\d+(?:\.\d+)*)(.*)$")
+_RANGE_CLAUSE_RE = re.compile(r"^\s*(<=|>=|<|>|==|=)?\s*([^\s,<>=]+)\s*$")
 _CONDA_LINE_RE = re.compile(
     r"^\s*-?\s*conda:\s*\S+/(htslib|samtools|bcftools)-([0-9][0-9A-Za-z._-]*?)-[^/\s]+\.(?:conda|tar\.bz2)\s*$"
 )
@@ -66,6 +69,20 @@ class Advisory:
     version: str
     summary: str
     url: str
+
+
+@dataclass(frozen=True)
+class AdvisoryCheckError:
+    source: str  # "OSV" or "GHSA"
+    target: str
+    version: str
+    error: str
+
+
+@dataclass(frozen=True)
+class AdvisoryQueryResult:
+    advisories: tuple[Advisory, ...] = ()
+    error: str | None = None
 
 
 def normalize_tag(tag: str) -> str:
@@ -171,13 +188,112 @@ def fetch_latest_tag(
     return None
 
 
+def _parse_version_key(version: str) -> tuple[tuple[int, ...], int, str] | None:
+    """Parse a release version into a comparable ``(nums, release_rank, suffix)`` key."""
+    text = version.strip()
+    if not text or is_commit_sha(text):
+        return None
+    normalized = normalize_tag(text)
+    match = _SEMVER_RE.match(normalized)
+    if not match:
+        return None
+    nums = tuple(int(part) for part in match.group(1).split("."))
+    suffix = match.group(2).strip().lower()
+    if not suffix:
+        return nums, 1, ""
+    is_pre = suffix.startswith(
+        ("-", "~", "a", "b", "rc", "alpha", "beta", "pre", "dev")
+    )
+    return nums, (0 if is_pre else 1), suffix
+
+
+def _compare_versions(left: str, right: str) -> int | None:
+    """Return -1, 0, or 1 comparing two release versions, or ``None`` if unparseable."""
+    a = _parse_version_key(left)
+    b = _parse_version_key(right)
+    if a is None or b is None:
+        return None
+    a_nums, a_rank, a_suf = a
+    b_nums, b_rank, b_suf = b
+    width = max(len(a_nums), len(b_nums))
+    a_key = (a_nums + (0,) * (width - len(a_nums)), a_rank, a_suf)
+    b_key = (b_nums + (0,) * (width - len(b_nums)), b_rank, b_suf)
+    if a_key < b_key:
+        return -1
+    if a_key > b_key:
+        return 1
+    return 0
+
+
+def _version_matches_range(version: str, range_expr: str) -> bool | None:
+    """Evaluate a GitHub ``vulnerable_version_range`` string against ``version``.
+
+    Returns ``True``/``False`` when all clauses parse cleanly, or ``None`` when
+    applicability cannot be determined (e.g. a commit-SHA pin or unknown syntax).
+    """
+    if _parse_version_key(version) is None:
+        return None
+    clauses = [part.strip() for part in range_expr.split(",") if part.strip()]
+    if not clauses:
+        return None
+    for clause in clauses:
+        match = _RANGE_CLAUSE_RE.match(clause)
+        if not match:
+            return None
+        op = match.group(1) or "="
+        bound = match.group(2)
+        cmp_val = _compare_versions(version, bound)
+        if cmp_val is None:
+            return None
+        if op == "<" and not (cmp_val < 0):
+            return False
+        if op == "<=" and not (cmp_val <= 0):
+            return False
+        if op == ">" and not (cmp_val > 0):
+            return False
+        if op == ">=" and not (cmp_val >= 0):
+            return False
+        if op in {"=", "=="} and not (cmp_val == 0):
+            return False
+    return True
+
+
+def _github_advisory_applies(item: Mapping[str, Any], version: str) -> bool:
+    """Return True unless the advisory state or version ranges exclude ``version``."""
+    state = str(item.get("state") or "").strip().lower()
+    if state in {"withdrawn", "rejected", "draft"}:
+        return False
+    vulns = item.get("vulnerabilities")
+    if not isinstance(vulns, list) or not vulns:
+        return True
+    for vuln in vulns:
+        if not isinstance(vuln, Mapping):
+            return True
+        vrange = vuln.get("vulnerable_version_range")
+        if isinstance(vrange, str) and vrange.strip():
+            matched = _version_matches_range(version, vrange)
+            if matched is not False:
+                return True
+            continue
+        patched = vuln.get("patched_versions") or vuln.get("first_patched_version")
+        if isinstance(patched, Mapping):
+            patched = patched.get("identifier")
+        if isinstance(patched, str) and patched.strip():
+            matched = _version_matches_range(version, f"< {patched.strip()}")
+            if matched is not False:
+                return True
+            continue
+        return True
+    return False
+
+
 def query_osv_advisories(
     target: str,
     version: str,
     *,
     ecosystem: str | None = None,
     post_json: Callable[[str, Mapping[str, Any], Mapping[str, str]], Any] | None = None,
-) -> list[Advisory]:
+) -> AdvisoryQueryResult:
     """Query OSV for advisories affecting ``target`` at ``version``."""
     poster = post_json or (
         lambda url, payload, hdrs: _http_post_json(url, payload, headers=hdrs)
@@ -192,11 +308,15 @@ def query_osv_advisories(
             payload,
             {"User-Agent": "wgsextract-native-upstream-watch/1.0"},
         )
-    except (urllib.error.URLError, TimeoutError, ValueError):
-        return []
-    vulns = response.get("vulns") if isinstance(response, Mapping) else None
+    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+        return AdvisoryQueryResult(error=str(exc) or exc.__class__.__name__)
+    if not isinstance(response, Mapping):
+        return AdvisoryQueryResult(error="Unexpected non-object response from OSV.")
+    vulns = response.get("vulns")
+    if vulns is None:
+        return AdvisoryQueryResult()
     if not isinstance(vulns, list):
-        return []
+        return AdvisoryQueryResult(error="Unexpected vulns payload from OSV.")
     advisories: list[Advisory] = []
     for vuln in vulns:
         if not isinstance(vuln, Mapping) or not vuln.get("id"):
@@ -214,7 +334,7 @@ def query_osv_advisories(
                 url=f"https://osv.dev/vulnerability/{urllib.parse.quote(vid)}",
             )
         )
-    return advisories
+    return AdvisoryQueryResult(advisories=tuple(advisories))
 
 
 def query_github_advisories(
@@ -222,24 +342,26 @@ def query_github_advisories(
     version: str,
     *,
     get_json: Callable[[str, Mapping[str, str]], Any] | None = None,
-) -> list[Advisory]:
-    """Query GitHub repository security advisories for ``owner/repo``."""
+) -> AdvisoryQueryResult:
+    """Query GitHub repository security advisories for ``owner/repo`` at ``version``."""
     fetcher = get_json or (lambda url, hdrs: _http_get_json(url, headers=hdrs))
     try:
         items = fetcher(
-            f"https://api.github.com/repos/{repository}/security-advisories?per_page=20",
+            f"https://api.github.com/repos/{repository}/security-advisories?per_page=100",
             _github_headers(),
         )
-    except (urllib.error.URLError, TimeoutError, ValueError):
-        return []
+    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+        return AdvisoryQueryResult(error=str(exc) or exc.__class__.__name__)
     if not isinstance(items, list):
-        return []
+        return AdvisoryQueryResult(
+            error="Unexpected non-list response from GitHub security advisories API."
+        )
     advisories: list[Advisory] = []
     for item in items:
         if not isinstance(item, Mapping):
             continue
         ghsa = str(item.get("ghsa_id") or "")
-        if not ghsa:
+        if not ghsa or not _github_advisory_applies(item, version):
             continue
         summary = str(item.get("summary") or "Repository security advisory").strip()
         url = str(item.get("html_url") or f"https://github.com/advisories/{ghsa}")
@@ -253,16 +375,31 @@ def query_github_advisories(
                 url=url,
             )
         )
-    return advisories
+    return AdvisoryQueryResult(advisories=tuple(advisories))
+
+
+def _coerce_query_result(
+    raw: AdvisoryQueryResult | list[Advisory],
+) -> AdvisoryQueryResult:
+    if isinstance(raw, AdvisoryQueryResult):
+        return raw
+    return AdvisoryQueryResult(advisories=tuple(raw))
 
 
 def evaluate(
     root: Path = ROOT,
     *,
     tag_fetcher: Callable[[str], str | None] = fetch_latest_tag,
-    osv_querier: Callable[[str, str], list[Advisory]] | None = None,
-    ghsa_querier: Callable[[str, str], list[Advisory]] | None = None,
-) -> tuple[list[DriftItem], dict[str, list[str]], list[Advisory]]:
+    osv_querier: Callable[[str, str], AdvisoryQueryResult | list[Advisory]]
+    | None = None,
+    ghsa_querier: Callable[[str, str], AdvisoryQueryResult | list[Advisory]]
+    | None = None,
+) -> tuple[
+    list[DriftItem],
+    dict[str, list[str]],
+    list[Advisory],
+    list[AdvisoryCheckError],
+]:
     """Run all pin-drift and advisory checks."""
     pins = load_upstream_pins(root)
     locked_hts = load_locked_hts_versions(root)
@@ -271,12 +408,34 @@ def evaluate(
 
     latest_cache: dict[str, str | None] = {}
     drift: list[DriftItem] = []
-    seen_advisory_keys: set[tuple[str, str, str]] = set()
+    seen_advisory_keys: set[tuple[str, str, str, str]] = set()
+    seen_error_keys: set[tuple[str, str, str]] = set()
     advisories: list[Advisory] = []
+    advisory_errors: list[AdvisoryCheckError] = []
+    query_cache: dict[tuple[str, str, str], AdvisoryQueryResult] = {}
 
-    def add_advisories(found: list[Advisory]) -> None:
-        for item in found:
-            key = (item.source, item.id, item.target)
+    def run_advisory_query(
+        source: str,
+        fn: Callable[[str, str], AdvisoryQueryResult | list[Advisory]],
+        target: str,
+        version: str,
+    ) -> None:
+        cache_key = (source, target, version)
+        if cache_key not in query_cache:
+            query_cache[cache_key] = _coerce_query_result(fn(target, version))
+        result = query_cache[cache_key]
+        if result.error is not None and cache_key not in seen_error_keys:
+            seen_error_keys.add(cache_key)
+            advisory_errors.append(
+                AdvisoryCheckError(
+                    source=source,
+                    target=target,
+                    version=version,
+                    error=result.error,
+                )
+            )
+        for item in result.advisories:
+            key = (item.source, item.id, item.target, item.version)
             if key not in seen_advisory_keys:
                 seen_advisory_keys.add(key)
                 advisories.append(item)
@@ -293,7 +452,7 @@ def evaluate(
                     recipes=pin.recipes,
                 )
             )
-            add_advisories(ghsa_fn(pin.repository, pin.ref[:12]))
+            run_advisory_query("GHSA", ghsa_fn, pin.repository, pin.ref[:12])
             continue
         if pin.repository not in latest_cache:
             latest_cache[pin.repository] = tag_fetcher(pin.repository)
@@ -315,32 +474,37 @@ def evaluate(
             )
         )
         norm_ver = normalize_tag(pin.ref)
-        add_advisories(osv_fn(pin.repository.rsplit("/", 1)[-1], norm_ver))
-        add_advisories(ghsa_fn(pin.repository, norm_ver))
+        run_advisory_query("OSV", osv_fn, pin.repository.rsplit("/", 1)[-1], norm_ver)
+        run_advisory_query("GHSA", ghsa_fn, pin.repository, norm_ver)
 
     for pkg_name, versions in sorted(locked_hts.items()):
         for version in versions:
-            add_advisories(osv_fn(pkg_name, version))
-            add_advisories(ghsa_fn(f"samtools/{pkg_name}", version))
+            run_advisory_query("OSV", osv_fn, pkg_name, version)
+            run_advisory_query("GHSA", ghsa_fn, f"samtools/{pkg_name}", version)
 
-    return drift, locked_hts, advisories
+    return drift, locked_hts, advisories, advisory_errors
 
 
 def render_report(
     drift: list[DriftItem],
     locked_hts: Mapping[str, list[str]],
     advisories: list[Advisory],
+    advisory_errors: list[AdvisoryCheckError] | tuple[AdvisoryCheckError, ...] = (),
 ) -> str:
     """Format the tracking issue body as Markdown."""
     drifted = [item for item in drift if item.status == "drifted"]
     unavailable = [item for item in drift if item.status == "unavailable"]
+    drift_note = f" ({len(unavailable)} unreachable)" if unavailable else ""
+    advisory_note = (
+        f" ({len(advisory_errors)} check(s) failed)" if advisory_errors else ""
+    )
     lines = [
         ISSUE_MARKER,
         "(AI): Weekly upstream pin and security advisory check for `native/upstream.toml` "
         "and locked `htslib`/`samtools`/`bcftools` packages in `pixi.lock`.",
         "",
-        f"- **Drifted native pins:** {len(drifted)} of {len(drift)}",
-        f"- **Security advisories found:** {len(advisories)}",
+        f"- **Drifted native pins:** {len(drifted)} of {len(drift)}{drift_note}",
+        f"- **Security advisories found:** {len(advisories)}{advisory_note}",
         "",
         "## Native upstream pin status",
         "",
@@ -358,6 +522,11 @@ def render_report(
                 f"| {item.build} | `{item.repository}` | `{item.pinned}` "
                 f"| `{item.latest}` | {recipes} |"
             )
+    elif unavailable:
+        lines.append(
+            "Upstream tag checks were incomplete; no drift was observed among "
+            "reachable sources, but some upstream tags could not be fetched."
+        )
     else:
         lines.append("All tag-pinned native sources match their latest upstream tag.")
 
@@ -387,44 +556,96 @@ def render_report(
                 f"| {adv.source} | [{adv.id}]({adv.url}) | `{adv.target}` "
                 f"| `{adv.version}` | {adv.summary} |"
             )
+    elif advisory_errors:
+        lines.append(
+            "Advisory checks were incomplete because one or more upstream "
+            "advisory queries failed (see errors below)."
+        )
     else:
         lines.append("No matching advisories reported by OSV or GitHub.")
+
+    if advisory_errors:
+        lines.append("")
+        lines.append("### Advisory check errors")
+        for err in advisory_errors:
+            lines.append(
+                f"- {err.source} `{err.target}` (`{err.version}`): {err.error}"
+            )
     lines.append("")
     return "\n".join(lines)
 
 
-def publish_tracking_issue(repository: str, body: str) -> int:
-    """Create or update the single open tracking issue marked with ``ISSUE_MARKER``."""
-    listed = subprocess.run(
+def _issue_author_login(issue: Mapping[str, Any]) -> str:
+    for key in ("user", "author"):
+        actor = issue.get(key)
+        if isinstance(actor, Mapping) and actor.get("login"):
+            return str(actor["login"])
+    return ""
+
+
+def _issue_label_names(issue: Mapping[str, Any]) -> set[str]:
+    labels = issue.get("labels")
+    if not isinstance(labels, list):
+        return set()
+    names: set[str] = set()
+    for label in labels:
+        if isinstance(label, Mapping) and label.get("name"):
+            names.add(str(label["name"]))
+        elif isinstance(label, str) and label:
+            names.add(label)
+    return names
+
+
+def _is_trusted_tracking_issue(issue: Mapping[str, Any]) -> bool:
+    return (
+        "pull_request" not in issue
+        and _issue_author_login(issue) in TRUSTED_TRACKING_AUTHORS
+        and ISSUE_LABEL in _issue_label_names(issue)
+        and ISSUE_MARKER in str(issue.get("body") or "")
+    )
+
+
+def _flatten_paginated_issues(raw: Any) -> list[Mapping[str, Any]]:
+    issues: list[Mapping[str, Any]] = []
+    if not isinstance(raw, list):
+        return issues
+    for entry in raw:
+        if isinstance(entry, list):
+            issues.extend(item for item in entry if isinstance(item, Mapping))
+        elif isinstance(entry, Mapping):
+            issues.append(entry)
+    return issues
+
+
+def publish_tracking_issue(
+    repository: str,
+    body: str,
+    *,
+    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> int:
+    """Create or update the single automation-owned tracking issue marked with
+    ``ISSUE_MARKER``."""
+    listed = runner(
         [
             "gh",
-            "issue",
-            "list",
-            "--repo",
-            repository,
-            "--state",
-            "open",
-            "--limit",
-            "100",
-            "--json",
-            "number,body",
+            "api",
+            "--paginate",
+            "--slurp",
+            f"repos/{repository}/issues?state=open&labels={ISSUE_LABEL}&per_page=100",
         ],
         capture_output=True,
         text=True,
         check=True,
     )
-    issues = json.loads(listed.stdout or "[]")
-    existing = next(
-        (
-            int(issue["number"])
-            for issue in issues
-            if isinstance(issue, Mapping)
-            and ISSUE_MARKER in str(issue.get("body") or "")
-        ),
-        None,
-    )
+    issues = _flatten_paginated_issues(json.loads(listed.stdout or "[]"))
+    matches = [
+        int(issue["number"])
+        for issue in issues
+        if _is_trusted_tracking_issue(issue) and issue.get("number") is not None
+    ]
+    existing = min(matches) if matches else None
     if existing is not None:
-        subprocess.run(
+        runner(
             [
                 "gh",
                 "issue",
@@ -438,7 +659,7 @@ def publish_tracking_issue(repository: str, body: str) -> int:
             check=True,
         )
         return existing
-    created = subprocess.run(
+    created = runner(
         [
             "gh",
             "issue",
@@ -447,6 +668,8 @@ def publish_tracking_issue(repository: str, body: str) -> int:
             repository,
             "--title",
             ISSUE_TITLE,
+            "--label",
+            ISSUE_LABEL,
             "--body",
             body,
         ],
@@ -471,8 +694,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "check":
-        drift, locked_hts, advisories = evaluate()
-        report = render_report(drift, locked_hts, advisories)
+        drift, locked_hts, advisories, advisory_errors = evaluate()
+        report = render_report(drift, locked_hts, advisories, advisory_errors)
         if args.json_out:
             args.json_out.parent.mkdir(parents=True, exist_ok=True)
             args.json_out.write_text(
@@ -481,6 +704,7 @@ def main(argv: list[str] | None = None) -> int:
                         "drift": [item.__dict__ for item in drift],
                         "locked_hts": locked_hts,
                         "advisories": [adv.__dict__ for adv in advisories],
+                        "advisory_errors": [err.__dict__ for err in advisory_errors],
                     },
                     indent=2,
                 )

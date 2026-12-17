@@ -28,6 +28,8 @@ from typing import TYPE_CHECKING
 
 from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.errors import DownloadRequired
+from wgsextract_cli.core.microarray.raw_liftover import ChainLifter
 from wgsextract_cli.core.microarray.raw_liftover_chains import (
     chain_directories,
     missing_chains_message,
@@ -41,6 +43,7 @@ from wgsextract_cli.core.microarray.raw_parse import (
     normalize_strand_for_ref,
     parse_raw_file,
 )
+from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import ensure_vcf_indexed
@@ -60,6 +63,7 @@ DROP_REASONS = (
     "liftover_dropped",
     "outside_requested_chromosomes",
     "not_in_panel",
+    "multiallelic_panel_site",
     "strand_ambiguous",
     "allele_mismatch",
 )
@@ -108,7 +112,19 @@ def _sanitize_sample_name(path: Path) -> str:
     return cleaned or "SAMPLE"
 
 
-def _resolve_source_build(detected: str | None, override: str | None) -> str:
+def _is_unconfirmed_build_source(build_source: str | None) -> bool:
+    if build_source is None:
+        return False
+    cleaned = build_source.strip().lower()
+    return not cleaned or cleaned.startswith(("assumed", "unknown"))
+
+
+def _resolve_source_build(
+    detected: str | None,
+    override: str | None,
+    *,
+    build_source: str | None = None,
+) -> str:
     if override:
         canon = canonical_build(override)
         if canon in {"hg18", "hg19", "hg38", "t2t"}:
@@ -117,7 +133,7 @@ def _resolve_source_build(detected: str | None, override: str | None) -> str:
             f"Unsupported --build {override!r} for microarray imputation; "
             "use hg18, hg19, hg38, or t2t."
         )
-    if detected:
+    if detected and not _is_unconfirmed_build_source(build_source):
         canon = canonical_build(detected)
         if canon in {"hg18", "hg19", "hg38", "t2t"}:
             return canon
@@ -136,58 +152,55 @@ def _lift_autosomal_markers(
     """Lift autosomal markers ``{(chrom_num, pos): (rsid, gt)}`` to GRCh38."""
     if source_build == "hg38":
         return markers
-    from pyliftover import LiftOver
 
-    status = target_status(source_build, "hg38", chain_directories(reflib))
+    resolved_reflib = resolve_reference_library(reflib)
+    status = target_status(source_build, "hg38", chain_directories(resolved_reflib))
     if status.state == "missing":
-        raise WGSExtractError(missing_chains_message(status, source_build))
+        raise DownloadRequired(missing_chains_message(status, source_build))
     if status.state != "ready":
         raise WGSExtractError(unavailable_message(source_build, "hg38"))
-    lifters = [LiftOver(str(step.path)) for step in status.steps if step.path]
-    lifted: dict[tuple[str, int], tuple[str, str]] = {}
-    claimed: set[tuple[str, int]] = set()
+
+    lifter = ChainLifter(status.steps)
+    placed: list[tuple[str, int, int, str, str, bool]] = []
+    # Positions no marker may be kept at: shared by distinct source sites, or
+    # candidate destinations of an ambiguous marker (matching raw_liftover.py).
+    clashing: set[tuple[str, int]] = set()
     for (chrom, pos), (rsid, gt) in markers.items():
-        cur_chrom = f"chr{chrom}"
-        cur_pos = pos - 1  # pyliftover uses 0-based coordinates
-        inverted = False
-        ok = True
-        for lifter in lifters:
-            hits = lifter.convert_coordinate(cur_chrom, cur_pos)
-            if not hits or len(hits) != 1:
-                ok = False
-                break
-            hit_chrom, hit_pos, hit_strand, _score = hits[0]
-            bare = hit_chrom[3:] if hit_chrom.lower().startswith("chr") else hit_chrom
-            if bare not in _AUTOSOMES:
-                ok = False
-                break
-            cur_chrom = f"chr{bare}"
-            cur_pos = int(hit_pos)
-            if hit_strand == "-":
-                inverted = not inverted
-        if not ok:
+        outcome = lifter.lift(f"chr{chrom}", pos)
+        if outcome.reason is not None:
+            report.dropped["liftover_dropped"] += 1
+            clashing.update((chrom, claim) for claim in outcome.claims)
+            continue
+        placed.append((chrom, pos, outcome.position, rsid, gt, outcome.inverted))
+
+    claims: dict[tuple[str, int], int] = {}
+    for chrom, source_pos, target_pos, _rsid, _gt, _inverted in placed:
+        key = (chrom, target_pos)
+        if claims.setdefault(key, source_pos) != source_pos:
+            clashing.add(key)
+
+    lifted: dict[tuple[str, int], tuple[str, str]] = {}
+    for chrom, _source_pos, target_pos, rsid, gt, inverted in placed:
+        key = (chrom, target_pos)
+        if key in clashing:
             report.dropped["liftover_dropped"] += 1
             continue
-        target_key = (cur_chrom[3:], cur_pos + 1)
-        if target_key in claimed:
-            # Collision: drop both markers landing on the same GRCh38 coordinate.
-            if target_key in lifted:
-                del lifted[target_key]
-                report.dropped["liftover_dropped"] += 1
-            report.dropped["liftover_dropped"] += 1
-            continue
-        claimed.add(target_key)
         final_gt = gt.translate(COMPLEMENT) if inverted else gt
         if inverted:
             report.liftover_inverted += 1
-        lifted[target_key] = (rsid, final_gt)
+        lifted[key] = (rsid, final_gt)
     return lifted
 
 
 def _panel_sites_and_length(
     panel_vcf: Path, chrom: str
-) -> tuple[int | None, dict[int, tuple[str, str, str]]]:
-    """Return ``(contig_length, {pos: (id, ref, alt)})`` for biallelic SNPs."""
+) -> tuple[int | None, dict[int, list[tuple[str, str, str]]], set[int]]:
+    """Return ``(contig_length, {pos: [(id, ref, alt), ...]}, multiallelic_positions)``.
+
+    Every record in ``panel_vcf`` is tracked without overwriting earlier records so
+    split multiallelic sites (e.g. ``A/G`` and ``A/C`` at the same coordinate) are
+    identified and never silently collapsed to the last allele pair.
+    """
     header = run_command(
         ["bcftools", "view", "-h", str(panel_vcf)], capture_output=True
     ).stdout
@@ -202,13 +215,19 @@ def _panel_sites_and_length(
         ],
         capture_output=True,
     ).stdout
-    sites: dict[int, tuple[str, str, str]] = {}
+    sites: dict[int, list[tuple[str, str, str]]] = {}
+    seen_positions: set[int] = set()
+    multiallelic_positions: set[int] = set()
     for line in query.splitlines():
         parts = line.split("\t")
         if len(parts) != 4:
             continue
         pos_s, var_id, ref, alt = parts
+        pos = int(pos_s)
         ref_u, alt_u = ref.upper(), alt.upper()
+        if pos in seen_positions or "," in alt_u:
+            multiallelic_positions.add(pos)
+        seen_positions.add(pos)
         if (
             len(ref_u) == 1
             and len(alt_u) == 1
@@ -216,8 +235,8 @@ def _panel_sites_and_length(
             and alt_u in SNV_BASES
             and ref_u != alt_u
         ):
-            sites[int(pos_s)] = (var_id or ".", ref_u, alt_u)
-    return length, sites
+            sites.setdefault(pos, []).append((var_id or ".", ref_u, alt_u))
+    return length, sites, multiallelic_positions
 
 
 def _encode_gt(gt: str, ref: str, alt: str) -> str:
@@ -246,7 +265,9 @@ def convert_raw_to_panel_vcf(
         raise UsageError(f"Microarray raw-data file not found: {source}")
 
     raw = parse_raw_file(source)
-    source_build = _resolve_source_build(raw.build, build)
+    source_build = _resolve_source_build(
+        raw.build, build, build_source=raw.build_source
+    )
     sample = sample_name or _sanitize_sample_name(source)
     vendor = raw.vendor_version or "unknown"
     report = RawConversionReport(
@@ -301,18 +322,25 @@ def convert_raw_to_panel_vcf(
     vcf_records: list[str] = []
     for panel in panels:
         bare = panel.chrom[3:] if panel.chrom.startswith("chr") else panel.chrom
-        length, sites = _panel_sites_and_length(panel.panel, panel.chrom)
+        length, sites, multiallelic_positions = _panel_sites_and_length(
+            panel.panel, panel.chrom
+        )
         if length is not None:
             header_contigs.append(f"##contig=<ID={panel.chrom},length={length}>")
         else:
             header_contigs.append(f"##contig=<ID={panel.chrom}>")
         entries = sorted(by_chrom.get(bare, ()), key=lambda item: item[0])
         for pos, rsid, gt in entries:
-            panel_site = sites.get(pos)
-            if panel_site is None:
+            panel_records = sites.get(pos)
+            if pos in multiallelic_positions or (
+                panel_records is not None and len(panel_records) != 1
+            ):
+                report.dropped["multiallelic_panel_site"] += 1
+                continue
+            if not panel_records:
                 report.dropped["not_in_panel"] += 1
                 continue
-            panel_id, ref, alt = panel_site
+            panel_id, ref, alt = panel_records[0]
             if ref.translate(COMPLEMENT) == alt:
                 report.dropped["strand_ambiguous"] += 1
                 continue

@@ -46,6 +46,7 @@ from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
 )
+from wgsextract_cli.core.errors import DownloadRequired
 from wgsextract_cli.core.genotype_qc import AUTOSOMES, target_depths
 from wgsextract_cli.core.imputation_panel import (
     require_supported_platform as require_supported_platform,
@@ -54,7 +55,10 @@ from wgsextract_cli.core.imputed_vcf import HEADER_KEY
 from wgsextract_cli.core.imputed_vcf import LOW_CONFIDENCE_FILTER as LOW_CONFIDENCE
 from wgsextract_cli.core.job_pool import Job, run_jobs
 from wgsextract_cli.core.pixi_tools import pixi_env_prefix
-from wgsextract_cli.core.ref_library.assets import reference_library_of
+from wgsextract_cli.core.ref_library.assets import (
+    reference_library_of,
+    resolve_reference_library,
+)
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.resource_estimates import (
@@ -100,8 +104,8 @@ CHUNK_RSS_BASE = 768 * 1024**2
 MEMORY_SHARE = 0.8
 
 
-def _library(ref: Path | None) -> str | None:
-    return reference_library_of(ref) if ref else None
+def _library(ref: Path | None) -> str:
+    return resolve_reference_library(reference_library_of(ref) if ref else None)
 
 
 def _chromosomes(text: str | None, reflib: str | None) -> list[str]:
@@ -109,7 +113,7 @@ def _chromosomes(text: str | None, reflib: str | None) -> list[str]:
         return imputation_panel.chromosomes(text)
     found = imputation_panel.installed_chromosomes(reflib)
     if not found:
-        raise UsageError(
+        raise DownloadRequired(
             "No imputation panel is installed. Install the chromosomes to impute, "
             "e.g. 'wgsextract ref imputation --chromosomes chr20' "
             "(or --chromosomes all, about 30 GB to download)."

@@ -21,7 +21,7 @@ footer_link_href: 'wgs-guide.html'
 
 `tools needs` inspects a command line without running it and prints the exact `wgsextract ref get` or `tools install` lines for anything missing (add `--check` in scripts to exit 3 when anything is missing). `tools ready` confirms offline readiness before starting a long job.
 
-Use `library` (`mygenomes`) to register your sample folders so later commands can select a genome by name (`--genome`), or run `example-genome` to download a small public test genome before touching real files.
+Use `library` to register your sample folders so later commands can select a genome by name (`--genome`), or run `library examples` to install a small public test genome before touching real files.
 :::
 
 ::: code-panel title=workflow-report.sh subtitle="start here"
@@ -37,7 +37,7 @@ wgsextract report make --input sample.cram --outdir out/sample
 
 # 3. Manage saved genomes or try the public example genome
 wgsextract library list
-wgsextract example-genome --outdir out/example
+wgsextract library examples --test-genome --install
 ```
 :::
 :::

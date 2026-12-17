@@ -246,7 +246,7 @@ if /I "%WGSE_SCOPE%"=="machine" (
 ) else (
     rem Write a user-scope wgsextract.cmd launcher beside install_windows.bat so
     rem CLI-only Windows installs can run wgsextract from any directory or PATH.
-    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$dir = $env:SCRIPT_DIR; $launcher = @('@echo off', 'setlocal DisableDelayedExpansion', 'set \"WGSE_DIR=%~dp0\"', 'if not defined PIXI_CACHE_DIR set \"PIXI_CACHE_DIR=%WGSE_DIR%tmp\pixi-cache\windows\"', 'set \"WGSE_PIXI_PATH=%USERPROFILE%\.pixi\bin\"', 'if defined PIXI_HOME set \"WGSE_PIXI_PATH=%PIXI_HOME%\bin;%USERPROFILE%\.pixi\bin\"', 'set \"PATH=%WGSE_PIXI_PATH%;%PATH%\"', 'pixi run --no-install --frozen --manifest-path \"%WGSE_DIR%pixi.toml\" wgsextract %*', '') -join \"`r`n\"; [IO.File]::WriteAllText((Join-Path $dir 'wgsextract.cmd'), $launcher, (New-Object Text.UTF8Encoding($false)))"
+    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$q = [char]34; $dir = $env:SCRIPT_DIR; $launcher = @('@echo off', 'setlocal DisableDelayedExpansion', ('set ' + $q + 'WGSE_DIR=%%~dp0' + $q), ('if not defined PIXI_CACHE_DIR set ' + $q + 'PIXI_CACHE_DIR=%%WGSE_DIR%%tmp\pixi-cache\windows' + $q), ('set ' + $q + 'WGSE_PIXI_PATH=%%USERPROFILE%%\.pixi\bin' + $q), ('if defined PIXI_HOME set ' + $q + 'WGSE_PIXI_PATH=%%PIXI_HOME%%\bin;%%USERPROFILE%%\.pixi\bin' + $q), ('set ' + $q + 'PATH=%%WGSE_PIXI_PATH%%;%%PATH%%' + $q), ('pixi run --no-install --frozen --manifest-path ' + $q + '%%WGSE_DIR%%pixi.toml' + $q + ' wgsextract %%*'), '') -join ([char]13 + [char]10); [IO.File]::WriteAllText((Join-Path $dir 'wgsextract.cmd'), $launcher, (New-Object Text.UTF8Encoding($false)))"
     if errorlevel 1 goto fail
 )
 
