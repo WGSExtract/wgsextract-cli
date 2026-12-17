@@ -407,7 +407,8 @@ class Settings:
     output_profile: str = setting(
         "default",
         "`align`/`realign`: default keeps --format; archive selects lossless "
-        "CRAM 3.1 (GATK 4.7+); calling selects compatible CRAM 3.0; "
+        "CRAM 3.1 (~10% smaller than normal CRAM 3.1 at ~3.7x decode CPU; "
+        "GATK 4.7+); calling selects compatible CRAM 3.0; "
         "fast selects faster, larger CRAM 3.1",
         choices=("default", "archive", "calling", "fast"),
     )

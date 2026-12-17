@@ -855,7 +855,7 @@ def test_ancestry_without_the_1kg_sketches_says_how_to_install_them(family, tmp_
         check=False,
     )
     assert result.status == "failed"
-    assert "ref somalier --install" in result.error.message
+    assert "ref somalier" in result.error.message
 
 
 def test_windows_is_refused_with_a_reason(tmp_path, monkeypatch):

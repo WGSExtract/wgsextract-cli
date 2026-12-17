@@ -16,7 +16,11 @@ from wgsextract_cli.core import sample_workspace
 from wgsextract_cli.core.managed_binaries import license_required
 from wgsextract_cli.core.optional_tools import installable, missing_tools
 from wgsextract_cli.core.ref_library.needs import MissingReference, missing_references
-from wgsextract_cli.core.results import current_result, human_output
+from wgsextract_cli.core.results import (
+    EXIT_MISSING_DEPENDENCY,
+    current_result,
+    human_output,
+)
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 
@@ -131,17 +135,23 @@ def run_needs(params: ToolsNeedsParams) -> None:
     current_result().set_details(report)
     if params.report_json:
         human_output(json.dumps(report))
-        return
-    if not missing:
+    elif not missing:
         human_output(
             "All the reference data and tools this command needs are installed."
         )
-        return
-    kinds = {"genome": "reference genome", "tool": "optional tool"}
-    for item in missing:
-        what = kinds.get(item.kind, "annotation data")
-        human_output(f"Missing: {item.name} {what} (needed for {item.reason}).")
-        if item.install_arguments:
-            human_output(
-                f"  Install it: wgsextract {shlex.join(item.install_arguments)}"
-            )
+    else:
+        kinds = {"genome": "reference genome", "tool": "optional tool"}
+        for item in missing:
+            what = kinds.get(item.kind, "annotation data")
+            human_output(f"Missing: {item.name} {what} (needed for {item.reason}).")
+            if item.install_arguments:
+                human_output(
+                    f"  Install it: wgsextract {shlex.join(item.install_arguments)}"
+                )
+    if params.check and missing:
+        names = ", ".join(item.name for item in missing)
+        current_result().fail(
+            "missing_dependency",
+            f"Missing {len(missing)} prerequisite(s): {names}.",
+            EXIT_MISSING_DEPENDENCY,
+        )

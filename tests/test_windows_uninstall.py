@@ -600,3 +600,13 @@ def test_1087_windows_uninstall_answers_new_workspace_prompt_without_accepting_e
         "legacy": "Yes",
         "error": None,
     }
+
+
+def test_2787_windows_install_and_uninstall_manage_user_launcher() -> None:
+    installer = (ROOT / "install_windows.bat").read_text(encoding="utf-8")
+    uninstaller = (ROOT / "uninstall_windows.bat").read_text(encoding="utf-8")
+    assert "wgsextract.cmd" in installer
+    assert "--manifest-path" in installer
+    assert ".\\wgsextract.cmd --help" in installer
+    assert 'if exist "!SCRIPT_DIR!wgsextract.cmd"' in uninstaller
+    assert 'del /q "!TARGET_PATH!"' in uninstaller

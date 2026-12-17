@@ -334,7 +334,7 @@ def require(chrom: str, reflib: str | None, version: str | None) -> ChromosomePa
     must be from that GLIMPSE2."""
     base = folder(reflib) / chrom
     marker = _marker(base)
-    install = f"wgsextract ref imputation --install --chromosomes {chrom}"
+    install = f"wgsextract ref imputation --chromosomes {chrom}"
     if not installed(chrom, reflib) or marker is None:
         raise WGSExtractError(
             f"The {chrom} imputation panel is not installed. Install it with "

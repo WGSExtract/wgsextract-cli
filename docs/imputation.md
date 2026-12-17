@@ -7,15 +7,22 @@ the 1000 Genomes 30x reference panel (3,202 people, NYGC, phased):
   [GLIMPSE2](https://github.com/odelaneau/GLIMPSE) (Rubinacci et al. 2023,
   *Nature Genetics*; MIT). GLIMPSE2 reads the reads at every panel site and
   combines what little they show with the haplotypes of the panel.
-- **Genotype-only VCFs**, such as microarray calls, with
+- **Genotype-only VCFs** (`--vcf-input`) or **consumer microarray raw-data files**
+  (`--raw-input`, e.g. 23andMe, AncestryDNA, FTDNA, MyHeritage) with
   [Beagle 5](https://faculty.washington.edu/browning/beagle/beagle.html)
-  (Browning et al. 2021; GPL-3, run as a separate program).
+  (Browning et al. 2021; GPL-3, run as a separate program). For `--raw-input`,
+  WGS Extract detects the file's build (or uses `--build`), drops no-calls and
+  indel codes (`I`/`D`), corrects known vendor reverse-strand quirks, lifts over
+  to GRCh38 using the reference library's chain files, conforms alleles to the
+  panel (dropping strand-ambiguous A/T and C/G sites), and reports how many
+  sites were kept, flipped, or dropped by reason.
 
 ```sh
-pixi install -e imputation                                    # once: GLIMPSE2, Beagle, Java
-wgsextract ref imputation --install --chromosomes chr20      # once per chromosome
+pixi install -e imputation                              # once: GLIMPSE2, Beagle, Java
+wgsextract ref imputation --chromosomes chr20           # once per chromosome
 wgsextract call impute --input lowpass.cram --chromosomes chr20
 wgsextract call impute --vcf-input chip.vcf.gz
+wgsextract call impute --raw-input 23andme_raw.txt --chromosomes chr20
 ```
 
 Above about 8x, call the reads directly (`call small`, `call small --caller deepvariant`):
@@ -26,7 +33,7 @@ imputation adds little there and can only find variants the panel holds.
 
 Start with your GRCh38 BAM or CRAM. Try `chr20` using the commands above,
 then use `--chromosomes chr1-22` in both commands for all autosomes.
-`ref imputation --install` downloads public panel data; your reads stay local.
+`ref imputation` downloads public panel data; your reads stay local.
 
 For a [chip export](microarray.md), disable the read depth and genotype
 quality thresholds because GLIMPSE2 does not supply those fields:
@@ -47,7 +54,7 @@ the autosomal panel covers neither.
 
 ## The reference panel
 
-`ref imputation --install --chromosomes chr20` (or `chr1-22`, or `all`)
+`ref imputation --chromosomes chr20` (or `chr1-22`, or `all`)
 downloads each chromosome's panel VCF from IGSR and GLIMPSE's genetic map,
 checks both against pinned SHA-256 digests, keeps the panel's biallelic SNPs
 and writes GLIMPSE2's binary reference chunks. The download is deleted;
@@ -73,7 +80,7 @@ use NEON without emulation; the HG002 fixture produces identical variant
 records to Bioconda's x86-64 build on the same OS. If an Intel binary on
 your Mac's `PATH` fails to start, move it off `PATH` to use the native Pixi
 build; Intel binaries need a compatible Rosetta runtime. If you already
-prepared a panel with the Intel build, rerun `ref imputation --install` for
+prepared a panel with the Intel build, rerun `ref imputation` for
 the same chromosomes to rebuild the binary chunks from the local panel.
 
 On Windows, `pixi install -e imputation` installs our native GLIMPSE2 2.0.1
@@ -237,7 +244,7 @@ The Phase 0 scripts, per-bin JSON, time.tsv and logs are retained in
 
 ### Product-command validation
 
-The actual `ref imputation --install --chromosomes chr20` and `call impute`
+The actual `ref imputation --chromosomes chr20` and `call impute`
 commands were run on the same Linux host against the same 1x BAM, under an agent-coord
 four-core/8 GiB lease (nominal 1x input; product depth estimate 1.15x).
 The installer reused and SHA-256-verified the original

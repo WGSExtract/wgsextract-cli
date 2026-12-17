@@ -255,10 +255,13 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         logging.debug(f"Resolved Liftover Chain: {lib.liftover_chain}")
 
     if not ref_fasta or not Path(ref_fasta).is_file():
-        message = SHARED_LOG_MESSAGES["ref_required_for"].format(
-            task="microarray generation"
+        from wgsextract_cli.core.ref_library.needs import missing_reference_error
+
+        raise missing_reference_error(
+            "microarray generation",
+            input_path=input_path,
+            ref=params.ref,
         )
-        raise WGSExtractError(message)
     current_result().set_reference(ref_fasta, lib.build)
     if indel_bindings and not (
         is_hg37_build(lib.build or "")

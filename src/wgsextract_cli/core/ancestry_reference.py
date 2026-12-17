@@ -415,13 +415,11 @@ def load(
     if not file.is_file():
         from wgsextract_cli.core.network_policy import require_download
 
-        require_download(
-            "HGDP+1KG ancestry reference", "wgsextract ref ancestry --install"
-        )
+        require_download("HGDP+1KG ancestry reference", "wgsextract ref ancestry")
         if not fetch:
             raise WGSExtractError(
                 f"The ancestry reference is not installed ({file}). Run "
-                "'wgsextract ref ancestry --install'."
+                "'wgsextract ref ancestry'."
             )
         install(reflib, progress, cancel)
     if reference_sha256(file) != SHA256:
@@ -470,7 +468,7 @@ def _load_view(
 
     if not file.is_file():
         try:
-            require_download(f"HGDP+1KG {what}", "wgsextract ref ancestry --install")
+            require_download(f"HGDP+1KG {what}", "wgsextract ref ancestry")
             install_it()
         except (DownloadRequired, NetworkRestricted):
             return None
@@ -528,7 +526,7 @@ def load_painting(
         try:
             require_download(
                 "HGDP+1KG chromosome painting reference",
-                "wgsextract ref ancestry --install",
+                "wgsextract ref ancestry",
             )
             install_painting(reflib, progress, cancel)
         except (DownloadRequired, NetworkRestricted):

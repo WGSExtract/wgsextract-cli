@@ -111,7 +111,7 @@ def _chromosomes(text: str | None, reflib: str | None) -> list[str]:
     if not found:
         raise UsageError(
             "No imputation panel is installed. Install the chromosomes to impute, "
-            "e.g. 'wgsextract ref imputation --install --chromosomes chr20' "
+            "e.g. 'wgsextract ref imputation --chromosomes chr20' "
             "(or --chromosomes all, about 30 GB to download)."
         )
     return found
@@ -229,7 +229,13 @@ def _glimpse(
     )
     fasta = lib.fasta if lib.fasta and Path(lib.fasta).is_file() else None
     if reads.lower().endswith(".cram") and not fasta:
-        raise UsageError("Reading a CRAM needs its reference: pass --ref.")
+        from wgsextract_cli.core.ref_library.needs import missing_reference_error
+
+        raise missing_reference_error(
+            "reading the CRAM",
+            input_path=reads,
+            ref=params.ref,
+        )
     if fasta:
         current_result().set_reference(fasta, lib.build)
     header = get_bam_header(reads, fasta)
@@ -354,10 +360,15 @@ def _beagle(
     threads: str,
     memory: str,
     work: Path,
+    *,
+    vcf_override: str | None = None,
 ) -> tuple[list[Path], dict[str, Scalar]]:
-    vcf = str(params.vcf_input)
-    verify_paths_exist({"--vcf-input": vcf})
-    current_result().add_input(vcf, "vcf_input")
+    if vcf_override is not None:
+        vcf = vcf_override
+    else:
+        vcf = str(params.vcf_input)
+        verify_paths_exist({"--vcf-input": vcf})
+        current_result().add_input(vcf, "vcf_input")
     prefix = pixi_env_prefix(ENV)
     if prefix is None:
         raise WGSExtractError(
@@ -592,7 +603,7 @@ def _summary(vcf: str) -> dict[str, Scalar]:
 def run_impute(params: CallImputeParams) -> None:
     """``call impute``: impute a sample into ``imputed.vcf.gz``."""
     require_supported_platform()
-    source = params.input or params.vcf_input
+    source = params.input or params.vcf_input or params.raw_input
     assert source is not None
     outdir = str(
         (params.outdir or Path(source).expanduser().absolute().parent).expanduser()
@@ -608,10 +619,15 @@ def run_impute(params: CallImputeParams) -> None:
             f"call impute would overwrite its input {source}; choose another --outdir."
         )
     reads_mode = params.input is not None
+    raw_mode = params.raw_input is not None
     verify_dependencies(["bcftools", "bgzip", "tabix"])
     from wgsextract_cli.core.vcf_samples import select_sample
 
-    sample = select_sample(source, params.sample) if not reads_mode else None
+    sample = (
+        select_sample(source, params.sample)
+        if not reads_mode and not raw_mode
+        else None
+    )
     if reads_mode:
         verify_dependencies(
             ["GLIMPSE2_phase", "GLIMPSE2_ligate"], ["GLIMPSE2_phase", "GLIMPSE2_ligate"]
@@ -646,6 +662,7 @@ def run_impute(params: CallImputeParams) -> None:
         )
     )
     logging.info(f"Imputing {', '.join(chroms)} with {tool} into {out_vcf}")
+    raw_report_dict: dict[str, object] | None = None
     with tempfile.TemporaryDirectory(
         dir=scratch_parent(outdir), prefix=".wgse_impute_"
     ) as tmp:
@@ -653,6 +670,38 @@ def run_impute(params: CallImputeParams) -> None:
         if budget is not None:
             parts, metrics = _glimpse(
                 params, panels, int(threads), budget, outdir, work
+            )
+        elif raw_mode:
+            from wgsextract_cli.core.microarray.raw_to_vcf import (
+                convert_raw_to_panel_vcf,
+            )
+
+            assert memory is not None and params.raw_input is not None
+            current_result().add_input(str(params.raw_input), "raw_input")
+            converted = work / "raw_converted.vcf.gz"
+            report = convert_raw_to_panel_vcf(
+                params.raw_input,
+                panels,
+                converted,
+                reflib=reflib,
+                build=params.build,
+                threads=threads,
+            )
+            raw_report_dict = report.to_dict()
+            parts, metrics = _beagle(
+                params,
+                report.sample,
+                panels,
+                threads,
+                memory,
+                work,
+                vcf_override=str(converted),
+            )
+            metrics.update(
+                raw_source_build=report.source_build,
+                raw_kept_sites=report.kept_sites,
+                raw_dropped_sites=report.dropped_total,
+                raw_strand_flipped=report.strand_flipped,
             )
         else:
             assert memory is not None and sample is not None
@@ -670,6 +719,8 @@ def run_impute(params: CallImputeParams) -> None:
         **_summary(out_vcf),
     )
     result = current_result()
+    if raw_report_dict is not None:
+        result.set_details({"raw_conversion": raw_report_dict})
     result.add_output(out_vcf, "imputed_variants", metrics=metrics)
     result.add_metrics(**metrics)
     site_filter = (

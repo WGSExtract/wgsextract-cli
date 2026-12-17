@@ -243,6 +243,11 @@ if /I "%WGSE_SCOPE%"=="machine" (
         pixi run --no-install --frozen python -m compileall -q "!WGSE_MACHINE_CLI!\src"
         if errorlevel 1 goto fail
     )
+) else (
+    rem Write a user-scope wgsextract.cmd launcher beside install_windows.bat so
+    rem CLI-only Windows installs can run wgsextract from any directory or PATH.
+    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$dir = $env:SCRIPT_DIR; $launcher = @('@echo off', 'setlocal DisableDelayedExpansion', 'set \"WGSE_DIR=%~dp0\"', 'if not defined PIXI_CACHE_DIR set \"PIXI_CACHE_DIR=%WGSE_DIR%tmp\pixi-cache\windows\"', 'set \"WGSE_PIXI_PATH=%USERPROFILE%\.pixi\bin\"', 'if defined PIXI_HOME set \"WGSE_PIXI_PATH=%PIXI_HOME%\bin;%USERPROFILE%\.pixi\bin\"', 'set \"PATH=%WGSE_PIXI_PATH%;%PATH%\"', 'pixi run --no-install --frozen --manifest-path \"%WGSE_DIR%pixi.toml\" wgsextract %*', '') -join \"`r`n\"; [IO.File]::WriteAllText((Join-Path $dir 'wgsextract.cmd'), $launcher, (New-Object Text.UTF8Encoding($false)))"
+    if errorlevel 1 goto fail
 )
 
 if "%SKIP_CHECKS%"=="0" (
@@ -264,7 +269,8 @@ echo Installation complete.
 if /I "%WGSE_SCOPE%"=="machine" (
     echo Open a new terminal, then run: wgsextract --help
 ) else (
-    echo Run: pixi run wgsextract --help
+    echo Run: .\wgsextract.cmd --help
+    echo Or add !SCRIPT_DIR! to PATH and run: wgsextract --help
 )
 exit /b 0
 

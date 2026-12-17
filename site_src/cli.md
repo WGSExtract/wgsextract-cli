@@ -16,7 +16,7 @@ footer_link_href: 'workflows.html'
 ::: split
 ::: block
 ## Global options
-{{ lede: Shared options can go before or after the subcommand. `--threads` and `--memory` accept `auto` (the default). Every command exits non-zero on failure (1 failure, 2 usage error, 3 missing tool), so commands can be chained safely in scripts. `--json` prints a machine-readable result manifest on stdout instead of human text; commands that write files also save it as `<output>.manifest.json`. Examples write plain `wgsextract`; see [Running the CLI](install.html#running){.inline-link} for the launcher that matches your install. }}
+{{ lede: Shared options can go before or after the subcommand. `--threads` and `--memory` accept `auto` (the default). Every command exits non-zero on failure (1 failure, 2 usage error, 3 missing prerequisite: tool, reference or public data), so commands can be chained safely in scripts. `--json` prints a machine-readable result manifest on stdout instead of human text; commands that write files also save it as `<output>.manifest.json`. Examples write plain `wgsextract`; see [Running the CLI](install.html#running){.inline-link} for the launcher that matches your install. }}
 
 For long jobs, `--log-file out/run.log` records diagnostics and provenance, `--tmp-dir /data/work` selects a writable staging volume, and opt-in `--keep-awake` requests sleep inhibition. `--atomic-output` protects existing results for supported writers. Memory/disk preflight is advisory; it does not replace existing safety guards.
 :::
@@ -46,8 +46,23 @@ These examples are intentionally small and explicit. Replace paths and reference
 
 ::: code-panel title=recipes.sh subtitle="copy, edit, run"
 ```
-# Identify a BAM/CRAM and inspect metadata
+# Identify a BAM/CRAM, inspect metadata, and check prerequisites before running
 wgsextract --input sample.cram inspect --detailed
+wgsextract tools needs -- microarray --input sample.cram --formats 23andme_v5
+wgsextract tools ready -- call small --input sample.cram
+
+# Try the public example genome or manage your saved genome library
+wgsextract example-genome --outdir out/example
+wgsextract library list
+
+# Run an end-to-end analysis workflow and build a personal report
+wgsextract workflow run --input sample.cram --outdir out/sample
+wgsextract report make --input sample.cram --outdir out/sample
+
+# Ancestral Roots (Admixture), relatedness, and genotype imputation
+wgsextract ancestry admixture --input sample.cram --download
+wgsextract ancestry relate sample.cram relative.cram
+wgsextract call impute --raw-input 23andme_raw.txt --chromosomes chr20
 
 # Sort and index an alignment (sample.bam -> out/sample/sample_sorted.bam)
 wgsextract --input sample.bam --outdir out/sample reads sort
@@ -63,7 +78,8 @@ wgsextract --input sample.bam microarray --formats 23andme_v5,ancestry_v2
 wgsextract --input sample.bam call mt
 wgsextract --input sample.bam reads extract --region y
 
-# Call and filter variants
+# Call and filter variants (preview first with --dry-run)
+wgsextract --input sample.bam --ref /refs/hs38.fa call small --dry-run
 wgsextract --input sample.bam --ref /refs/hs38.fa call small
 wgsextract vcf filter --vcf-input calls.vcf.gz --expr 'QUAL>30'
 
@@ -102,10 +118,10 @@ pixi run -e pacbio wgsextract call sv --pacbio
 
 ::: card
 ### vep
-Ensembl VEP for `annotate vep`, `vep download`, and `vep verify`. Not available on native Windows.
+Optional Ensembl VEP environment (`--engine ensembl`) for `annotate vep`. The default VEP engine (`fastvep`) runs natively on Linux, macOS, and Windows with no extra environment (`wgsextract annotate vep`); only the optional Ensembl Perl environment is unavailable on native Windows.
 
 ```
-pixi run -e vep wgsextract annotate vep
+pixi run -e vep wgsextract annotate vep --engine ensembl
 ```
 :::
 

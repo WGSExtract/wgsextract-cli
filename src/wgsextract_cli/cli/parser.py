@@ -1,3 +1,10 @@
+# PEP 810 (Python 3.15+): defer formatting and command-registry lookups until needed.
+__lazy_modules__ = [
+    "textwrap",
+    "difflib",
+    "wgsextract_cli.cli.help",
+]
+
 import argparse
 import sys
 import textwrap

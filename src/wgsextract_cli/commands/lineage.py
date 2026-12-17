@@ -308,8 +308,14 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
                 input_path=input_file,
             )
             if not lib.fasta:
-                raise WGSExtractError(
-                    "Reference genome required to call mitochondrial variants; pass --ref."
+                from wgsextract_cli.core.ref_library.needs import (
+                    missing_reference_error,
+                )
+
+                raise missing_reference_error(
+                    "calling mitochondrial variants",
+                    input_path=input_file,
+                    ref=params.ref,
                 )
             logging.debug(f"Resolved reference: {lib.fasta}")
             reference = lib.fasta

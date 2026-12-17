@@ -39,8 +39,15 @@ user PATH.
 
 ```bat
 .\install_windows.bat
-pixi run wgsextract --help
+.\wgsextract.cmd --help
 ```
+
+User-scope installs write a `wgsextract.cmd` launcher beside
+`install_windows.bat` so you can run `.\wgsextract.cmd` from PowerShell or add
+that folder to your user `PATH` and run `wgsextract` from any directory. You can
+also download `install_windows.bat` alone from the latest GitHub release (or
+`raw.githubusercontent.com/WGSExtract/wgsextract-cli/main/install_windows.bat`)
+into an empty local folder and run it directly without Git.
 
 The folder can be on another drive (`D:\WGSE`) or in a path with spaces,
 parentheses or `&` in it. Pixi goes in `%USERPROFILE%\.pixi`, or under

@@ -63,6 +63,7 @@ are generated from their sources.
 | [Genotype QC](genotype-qc.md) | Interpret depth, homozygosity and no-call warnings |
 | [ONT/PacBio](ont.md) | Align, basecall, call, phase and read methylation |
 | [DeepVariant ARM64](deepvariant-arm64.md) | Build and validate the native CPU image |
+| [Pangenome-aware calling spike](pangenome-calling-spike.md) | Research notes and hardware benchmarks needed before adding pangenome-aware DeepVariant |
 | [VEP engines](vep-engines.md) | Annotate with vep-rs or Ensembl VEP |
 | [Exon callability](exon-callability.md) | See which coding exons a gVCF read, and what an unreported gene means |
 | [SV frequencies](sv-frequency.md) | Match structural variants to population frequencies |

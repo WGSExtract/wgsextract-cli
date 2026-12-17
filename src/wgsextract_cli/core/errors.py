@@ -50,6 +50,13 @@ ErrorCode = Literal[
 ]
 ERROR_CODES: frozenset[str] = frozenset(get_args(ErrorCode))
 PUBLIC_DATA_MISSING: Literal["public_data_missing"] = "public_data_missing"
+MISSING_PREREQUISITE_CODES: frozenset[str] = frozenset(
+    {
+        "reference_missing",
+        "public_data_missing",
+        "vep_cache_missing",
+    }
+)
 
 
 class WGSExtractError(Exception):
@@ -78,14 +85,14 @@ class UsageError(WGSExtractError):
 
 
 class MissingDependencyError(WGSExtractError):
-    """A required tool, JAR or environment is missing or doesn't run (exit code 3)."""
+    """A required tool, reference genome, public data asset or environment is missing (exit code 3)."""
 
 
-class DownloadRequired(UsageError, CodedError):
-    """Public data is missing and this operation has no download consent."""
+class DownloadRequired(MissingDependencyError, CodedError):
+    """Public data is missing and this operation has no download consent (exit code 3)."""
 
     def __init__(self, message: str) -> None:
-        super().__init__(PUBLIC_DATA_MISSING, message)
+        CodedError.__init__(self, PUBLIC_DATA_MISSING, message)
 
 
 class NetworkRestricted(UsageError):
