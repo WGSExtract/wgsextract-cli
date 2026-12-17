@@ -462,6 +462,9 @@ func ExpectedToolVersionWithOptions(
 	bundleRoot string,
 	isOnlineOnly func(context.Context, string) (bool, error),
 ) string {
+	if ctx != nil && ctx.Err() != nil {
+		return ""
+	}
 	if v := strings.TrimSpace(step.ToolVersion); v != "" {
 		return v
 	}
@@ -556,6 +559,9 @@ func InstalledToolVersionWithOptions(
 	bundleRoot, usersWorkspace, appDataDir string,
 	isOnlineOnly func(context.Context, string) (bool, error),
 ) string {
+	if ctx != nil && ctx.Err() != nil {
+		return ""
+	}
 	if step.InstalledVersionFile == "" {
 		return ""
 	}
@@ -564,7 +570,7 @@ func InstalledToolVersionWithOptions(
 	if err == nil {
 		return strings.TrimSpace(string(data))
 	}
-	if !errors.Is(err, os.ErrNotExist) || step.LegacyPixiVersionFile == "" {
+	if (ctx != nil && ctx.Err() != nil) || !errors.Is(err, os.ErrNotExist) || step.LegacyPixiVersionFile == "" {
 		return ""
 	}
 	pixiPath := ExpandPathTokens(step.LegacyPixiVersionFile, bundleRoot, usersWorkspace, appDataDir, "")
@@ -586,6 +592,10 @@ func InstalledToolVersionWithOptions(
 	return ""
 }
 
+func isContextProbeErr(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
 // HasStaleSetupTools reports whether any platform setup step's managed tool is missing
 // or no longer matches the bundle's pinned version (matching forgetSetupWithStaleTools in setup-runner.ts).
 func HasStaleSetupTools(manifest *BundleManifest, bundleRoot, usersWorkspace, appDataDir string) bool {
@@ -594,6 +604,8 @@ func HasStaleSetupTools(manifest *BundleManifest, bundleRoot, usersWorkspace, ap
 
 // HasStaleSetupToolsWithOptions reports whether any platform setup step's managed tool is missing,
 // online-only/unreadable, or no longer matches the bundle's pinned version.
+// Context cancellation or deadline expiry aborts probing and returns false rather than treating
+// an aborted probe as stale tools.
 func HasStaleSetupToolsWithOptions(
 	ctx context.Context,
 	manifest *BundleManifest,
@@ -606,28 +618,69 @@ func HasStaleSetupToolsWithOptions(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	checkOnline := isOnlineOnly
-	if checkOnline == nil {
-		checkOnline = dataless.IsOnlineOnlyPath
+	if ctx.Err() != nil {
+		return false
+	}
+	baseCheckOnline := isOnlineOnly
+	if baseCheckOnline == nil {
+		baseCheckOnline = dataless.IsOnlineOnlyPath
+	}
+	var probeCanceled bool
+	checkOnline := func(c context.Context, p string) (bool, error) {
+		if c.Err() != nil {
+			probeCanceled = true
+			return false, c.Err()
+		}
+		online, err := baseCheckOnline(c, p)
+		if isContextProbeErr(err) || c.Err() != nil {
+			probeCanceled = true
+			if err == nil {
+				err = c.Err()
+			}
+			return false, err
+		}
+		return online, err
 	}
 	for _, step := range SetupStepsForPlatform(manifest.Setup.Steps, "") {
+		if probeCanceled || ctx.Err() != nil {
+			return false
+		}
 		if step.Kind == "pathTool" {
 			tool := ExpandPathTokens(step.Value, bundleRoot, usersWorkspace, appDataDir, "")
 			if filepath.IsAbs(tool) {
 				if _, err := os.Stat(tool); err != nil {
+					if ctx.Err() != nil {
+						return false
+					}
 					return true
 				}
-				if online, oerr := checkOnline(ctx, tool); oerr != nil || online {
+				online, oerr := checkOnline(ctx, tool)
+				if probeCanceled || isContextProbeErr(oerr) || ctx.Err() != nil {
+					return false
+				}
+				if oerr != nil || online {
 					return true
 				}
 			}
 		}
 		if step.InstalledVersionFile != "" {
-			expected := ExpectedToolVersionWithOptions(ctx, step, bundleRoot, isOnlineOnly)
-			if expected != "" && InstalledToolVersionWithOptions(ctx, step, bundleRoot, usersWorkspace, appDataDir, isOnlineOnly) != expected {
-				return true
+			expected := ExpectedToolVersionWithOptions(ctx, step, bundleRoot, checkOnline)
+			if probeCanceled || ctx.Err() != nil {
+				return false
+			}
+			if expected != "" {
+				installed := InstalledToolVersionWithOptions(ctx, step, bundleRoot, usersWorkspace, appDataDir, checkOnline)
+				if probeCanceled || ctx.Err() != nil {
+					return false
+				}
+				if installed != expected {
+					return true
+				}
 			}
 		}
+	}
+	if probeCanceled || ctx.Err() != nil {
+		return false
 	}
 	return false
 }

@@ -78,10 +78,11 @@ type ProcessResult struct {
 
 // ProcessHandle represents a running managed child process.
 type ProcessHandle struct {
-	waitFn      func() (ProcessResult, error)
-	exitedCh    <-chan struct{}
-	terminateFn func(ctx context.Context) error
-	pid         int
+	waitFn             func() (ProcessResult, error)
+	exitedCh           <-chan struct{}
+	terminateFn        func(ctx context.Context) error
+	terminationStateFn func() string
+	pid                int
 }
 
 // PID returns the OS process ID of the spawned direct child (0 if spawn failed).
@@ -90,6 +91,14 @@ func (h *ProcessHandle) PID() int {
 		return 0
 	}
 	return h.pid
+}
+
+// TerminationState returns the current termination state ("", "pending", "confirmed", or "failed").
+func (h *ProcessHandle) TerminationState() string {
+	if h == nil || h.terminationStateFn == nil {
+		return ""
+	}
+	return h.terminationStateFn()
 }
 
 // Wait blocks until the managed process settles and returns its bounded result or error.
@@ -328,8 +337,15 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 		pm.mu.Unlock()
 	}
 
+	elevatedCancelActive := elevatedArtifacts != nil && elevatedArtifacts.CancelPath != ""
+
 	var terminateFn func(context.Context) error
 	watchFailedTreeExit := func() {
+		if elevatedCancelActive && !elevatedArtifacts.HasValidExitCode() {
+			// Never treat unprivileged wrapper exit as confirmation that the elevated
+			// process exited when no valid elevated exit code has been observed.
+			return
+		}
 		if !pm.canConfirmTreeByLive {
 			// On platforms without process-group liveness probing (Windows), a failed
 			// tree kill cannot be assumed gone merely because the direct child exited.
@@ -356,6 +372,9 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 				if !stillFailed {
 					return
 				}
+				if elevatedCancelActive && !elevatedArtifacts.HasValidExitCode() {
+					return
+				}
 				if !pm.opts.IsTreeAlive(pid) {
 					removeActive()
 					confirmExited()
@@ -372,7 +391,7 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 		}
 		stateMu.Lock()
 		canStart := terminationDone == nil ||
-			(terminationState == "failed" && (!exited || !pm.canConfirmTreeByLive || pm.opts.IsTreeAlive(pid)))
+			(terminationState == "failed" && (!exited || !pm.canConfirmTreeByLive || pm.opts.IsTreeAlive(pid) || elevatedCancelActive))
 		if !canStart {
 			ch := terminationDone
 			stateMu.Unlock()
@@ -393,14 +412,22 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 		stateMu.Unlock()
 
 		go func() {
-			elevatedWrapperExited := false
-			if elevatedArtifacts != nil && elevatedArtifacts.CancelPath != "" {
+			elevatedConfirmed := false
+			var elevatedGrace time.Duration
+			if elevatedCancelActive {
 				_ = elevatedArtifacts.SignalCancel()
-				grace := elevatedArtifacts.CancelGrace
-				if grace <= 0 {
-					grace = defaultElevatedCancelGrace
+				elevatedGrace = elevatedArtifacts.CancelGrace
+				if elevatedGrace <= 0 {
+					elevatedGrace = defaultElevatedCancelGrace
 				}
-				elevatedWrapperExited = waitForElevatedCancel(elevatedArtifacts, childExitedCh, grace)
+				elevatedConfirmed = waitForElevatedCancel(elevatedArtifacts, childExitedCh, elevatedGrace)
+			}
+
+			wrapperAlreadyExited := false
+			select {
+			case <-childExitedCh:
+				wrapperAlreadyExited = true
+			default:
 			}
 
 			budget := pm.opts.TerminationGrace + terminationExitBudget
@@ -411,7 +438,7 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 			defer termCancel()
 
 			var err error
-			if !elevatedWrapperExited {
+			if !wrapperAlreadyExited || (pm.canConfirmTreeByLive && pm.opts.IsTreeAlive(pid)) {
 				treeErrCh := make(chan error, 1)
 				go func() {
 					treeErrCh <- pm.opts.TerminateTree(termCtx, pid, pm.opts.TerminationGrace)
@@ -428,6 +455,14 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 					}
 				case <-termCtx.Done():
 					err = fmt.Errorf("Timed out waiting for process %d to terminate.", pid)
+				}
+			}
+
+			if elevatedCancelActive && !elevatedConfirmed {
+				// Never promote killing the unprivileged wrapper to confirmed termination
+				// when the elevated launcher/broker has not affirmatively published a valid exit code.
+				if err == nil {
+					err = fmt.Errorf("Elevated process %d did not confirm cancellation within %s.", pid, elevatedGrace)
 				}
 			}
 
@@ -505,10 +540,9 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 		stateMu.Unlock()
 		// Pipe EOF alone does NOT mean the child exited (it may have closed/redirected stdout/stderr).
 		// Only remove from active tracking or close Exited() once Process.Wait has confirmed exit.
-		if ex && (ts == "" || ts == "confirmed") {
+		normalExit := ts == "" && sr == "" && (!elevatedCancelActive || ctx.Err() == nil)
+		if ex && (normalExit || ts == "confirmed") {
 			removeActive()
-		}
-		if ex && ((ts == "" && sr == "") || ts == "confirmed") {
 			confirmExited()
 		} else if ts == "failed" {
 			watchFailedTreeExit()
@@ -613,6 +647,9 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 		close(childExitedCh)
 
 		if ts == "" && sr == "" {
+			if elevatedCancelActive && ctx.Err() != nil {
+				return
+			}
 			removeActive()
 			confirmExited()
 		} else if ts == "failed" {
@@ -648,6 +685,11 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 			return finalResult, finalErr
 		},
 		terminateFn: terminateFn,
+		terminationStateFn: func() string {
+			stateMu.Lock()
+			defer stateMu.Unlock()
+			return terminationState
+		},
 	}, nil
 }
 

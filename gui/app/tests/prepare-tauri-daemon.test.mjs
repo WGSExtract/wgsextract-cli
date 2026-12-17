@@ -185,16 +185,28 @@ test("ARM macOS host stages x86_64 sidecar and forwards --target via CLI flag an
     );
     assert.equal(distCalls[1].env.TAURI_DAEMON_PREPARED_TARGET, "x86_64-apple-darwin", tc.name);
 
-    // Verify run-tauri.mjs directly prepares the daemon and forwards --target to Tauri CLI.
+    // Verify run-tauri.mjs directly prepares the daemon and forwards --target to Tauri CLI
+    // without touching the real checkout's packaging resources.
     const runnerCalls = [];
+    const brandingPrepCalls = [];
+    let brandingCleanupCalls = 0;
     await runTauriMain(["build", ...tc.argv], "darwin", {
       arch: "arm64",
       rustHostTriple: () => "aarch64-apple-darwin",
       env: { ...tc.env, TAURI_CLEAN_RELEASE_BUNDLE: "0" },
+      prepareBranding: async (opts) => {
+        brandingPrepCalls.push(opts);
+      },
+      cleanupBranding: async () => {
+        brandingCleanupCalls += 1;
+      },
       runCommand: async (command, args, options) => {
         runnerCalls.push({ command, args, options });
       },
     });
+    assert.equal(brandingPrepCalls.length, 1, tc.name);
+    assert.equal(brandingPrepCalls[0].targetTriple, "x86_64-apple-darwin", tc.name);
+    assert.equal(brandingCleanupCalls, 1, tc.name);
     assert.equal(runnerCalls.length, 2, tc.name);
     assert.match(runnerCalls[0].args[0], /prepare-tauri-daemon\.mjs$/, tc.name);
     assert.deepEqual(runnerCalls[0].args.slice(1), ["--target", "x86_64-apple-darwin"], tc.name);

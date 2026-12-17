@@ -59,6 +59,8 @@ export async function main(
     env = process.env,
     rustHostTriple,
     runCommand = run,
+    prepareBranding: prepareBrandingHook = prepareBranding,
+    cleanupBranding: cleanupBrandingHook = cleanupGeneratedFiles,
   } = {},
 ) {
   if (argv.length === 0) {
@@ -89,7 +91,7 @@ export async function main(
     }
   }
 
-  await prepareBranding({
+  await prepareBrandingHook({
     development: isDevelopmentBuild(tauriArgs),
     targetTriple: explicitTarget?.targetTriple ?? null,
     env,
@@ -103,7 +105,7 @@ export async function main(
     });
   } finally {
     styles?.close();
-    await cleanupGeneratedFiles();
+    await cleanupBrandingHook();
   }
 }
 

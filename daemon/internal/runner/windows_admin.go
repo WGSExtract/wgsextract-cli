@@ -243,6 +243,9 @@ func WindowsAdminLauncherScript(
 		fmt.Sprintf("$pidPath = %s", PowerShellSingleQuotedString(pidPath)),
 		"$exitCode = 1",
 		"$cancelled = $false",
+		"$publishExitCode = $true",
+		"$process = $null",
+		"$exited = $false",
 		"try {",
 		"  if ($cancelPath -ne '' -and (Test-Path -LiteralPath $cancelPath)) {",
 		"    $cancelled = $true",
@@ -271,13 +274,26 @@ func WindowsAdminLauncherScript(
 		"              Stop-Process -Id $childPid -Force -ErrorAction SilentlyContinue",
 		"            }",
 		"          } catch {}",
+		"          try {",
+		"            if (-not $process.HasExited) {",
+		"              $process.Kill()",
+		"            }",
+		"          } catch {}",
 		"        }",
-		"        $null = $process.WaitForExit(5000)",
+		"        $exited = $process.WaitForExit(5000)",
+		"        try { $process.Refresh() } catch {}",
 		"        break",
 		"      }",
 		"    }",
 		"    if ($cancelled) {",
-		"      $exitCode = 125",
+		"      if ($exited -and $process.HasExited) {",
+		"        $exitCode = 125",
+		"      } else {",
+		"        $publishExitCode = $false",
+		"        $exitCode = 1",
+		fmt.Sprintf("        'Elevated command did not exit after cancellation' | Out-File -FilePath %s -Append -Encoding utf8", PowerShellSingleQuotedString(stderrPath)),
+		"        [Console]::Error.WriteLine('Elevated command did not exit after cancellation')",
+		"      }",
 		"    } else {",
 		"      $process.WaitForExit()",
 		"      $exitCode = if ($process.ExitCode -is [int]) { $process.ExitCode } else { [Console]::Error.WriteLine('Admin command exit code was unavailable.'); 1 }",
@@ -285,11 +301,22 @@ func WindowsAdminLauncherScript(
 		"  }",
 		"} catch {",
 		fmt.Sprintf("  $_ | Out-File -FilePath %s -Append -Encoding utf8", PowerShellSingleQuotedString(stderrPath)),
+		"  if ($cancelled -and $null -ne $process) {",
+		"    $childConfirmedDead = $false",
+		"    try { $childConfirmedDead = [bool]$process.HasExited } catch {}",
+		"    if (-not $childConfirmedDead) {",
+		"      $publishExitCode = $false",
+		fmt.Sprintf("      'Elevated command did not exit after cancellation' | Out-File -FilePath %s -Append -Encoding utf8", PowerShellSingleQuotedString(stderrPath)),
+		"      [Console]::Error.WriteLine('Elevated command did not exit after cancellation')",
+		"    }",
+		"  }",
 		"  $exitCode = 1",
 		"} finally {",
 		"  $ErrorActionPreference = $previousErrorActionPreference",
 		"}",
-		fmt.Sprintf("Write-AtomicAsciiFile -Path %s -Value ([string]$exitCode)", PowerShellSingleQuotedString(exitCodePath)),
+		"if ($publishExitCode) {",
+		fmt.Sprintf("  Write-AtomicAsciiFile -Path %s -Value ([string]$exitCode)", PowerShellSingleQuotedString(exitCodePath)),
+		"}",
 		"exit $exitCode",
 		"",
 	)
@@ -378,13 +405,11 @@ func WindowsAdminWrapperScript(
 		"          $byteCount = $read - $offset",
 		"          if ($byteCount -gt 0) {",
 		"            $charCount = $Decoder.GetCharCount($buffer, $offset, $byteCount, $false)",
-		"            if ($charCount -gt 0) {",
-		"              $chars = New-Object char[] $charCount",
-		"              $written = $Decoder.GetChars($buffer, $offset, $byteCount, $chars, 0, $false)",
-		"              if ($written -gt 0) {",
-		"                $text = [string]::new($chars, 0, $written)",
-		"                if ($IsError) { [Console]::Error.Write($text) } else { [Console]::Out.Write($text) }",
-		"              }",
+		"            $chars = New-Object char[] ([Math]::Max($charCount, 1))",
+		"            $written = $Decoder.GetChars($buffer, $offset, $byteCount, $chars, 0, $false)",
+		"            if ($written -gt 0) {",
+		"              $text = [string]::new($chars, 0, $written)",
+		"              if ($IsError) { [Console]::Error.Write($text) } else { [Console]::Out.Write($text) }",
 		"            }",
 		"          }",
 		"        }",
@@ -396,13 +421,11 @@ func WindowsAdminWrapperScript(
 		"  if ($Flush) {",
 		"    $empty = New-Object byte[] 0",
 		"    $charCount = $Decoder.GetCharCount($empty, 0, 0, $true)",
-		"    if ($charCount -gt 0) {",
-		"      $chars = New-Object char[] $charCount",
-		"      $written = $Decoder.GetChars($empty, 0, 0, $chars, 0, $true)",
-		"      if ($written -gt 0) {",
-		"        $text = [string]::new($chars, 0, $written)",
-		"        if ($IsError) { [Console]::Error.Write($text) } else { [Console]::Out.Write($text) }",
-		"      }",
+		"    $chars = New-Object char[] ([Math]::Max($charCount, 1))",
+		"    $written = $Decoder.GetChars($empty, 0, 0, $chars, 0, $true)",
+		"    if ($written -gt 0) {",
+		"      $text = [string]::new($chars, 0, $written)",
+		"      if ($IsError) { [Console]::Error.Write($text) } else { [Console]::Out.Write($text) }",
 		"    }",
 		"  }",
 		"}",
@@ -594,19 +617,21 @@ func PrepareWindowsAdminCommand(cmd ResolvedCommand, opts RunOptions) (ResolvedC
 	return resolved, artifacts.Cleanup, nil
 }
 
-// waitForElevatedCancel waits up to grace for either the wrapper process to exit
-// (returning true) or the elevated launcher/broker to publish a valid exit code
-// (giving the wrapper a brief drain to exit cleanly, returning true iff childExitedCh closed).
+// waitForElevatedCancel waits up to grace for the elevated launcher/broker to affirmatively
+// publish a valid numeric exit code at artifacts.ExitCodePath. An early wrapper exit
+// (childExitedCh closing) without a valid exit-code file never confirms elevated completion;
+// polling continues until a valid exit code appears or grace expires. Once a valid exit code
+// is observed, it gives the wrapper a brief drain window to exit cleanly before returning true.
 func waitForElevatedCancel(artifacts *WindowsAdminArtifacts, childExitedCh <-chan struct{}, grace time.Duration) bool {
-	select {
-	case <-childExitedCh:
-		return true
-	default:
-	}
 	if artifacts == nil || grace <= 0 {
 		return false
 	}
-	waitWrapperDrain := func() bool {
+	waitWrapperDrain := func() {
+		select {
+		case <-childExitedCh:
+			return
+		default:
+		}
 		drainDur := 300 * time.Millisecond
 		if grace < drainDur {
 			drainDur = grace
@@ -615,13 +640,12 @@ func waitForElevatedCancel(artifacts *WindowsAdminArtifacts, childExitedCh <-cha
 		defer drain.Stop()
 		select {
 		case <-childExitedCh:
-			return true
 		case <-drain.C:
-			return false
 		}
 	}
 	if artifacts.HasValidExitCode() {
-		return waitWrapperDrain()
+		waitWrapperDrain()
+		return true
 	}
 	deadline := time.NewTimer(grace)
 	defer deadline.Stop()
@@ -629,13 +653,12 @@ func waitForElevatedCancel(artifacts *WindowsAdminArtifacts, childExitedCh <-cha
 	defer ticker.Stop()
 	for {
 		select {
-		case <-childExitedCh:
-			return true
 		case <-deadline.C:
-			return false
+			return artifacts.HasValidExitCode()
 		case <-ticker.C:
 			if artifacts.HasValidExitCode() {
-				return waitWrapperDrain()
+				waitWrapperDrain()
+				return true
 			}
 		}
 	}

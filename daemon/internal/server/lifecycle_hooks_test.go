@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -677,5 +678,260 @@ func TestForgetStaleSetupRunPreservesConcurrentNewerSetupResult(t *testing.T) {
 	respSetupRun, _ := bs["setupRun"].(map[string]any)
 	if respSetupRun == nil || respSetupRun["completedAt"] != newerCompletedAt {
 		t.Fatalf("expected /api/manifest response bundleState.setupRun to reflect newer result, got %#v", bs["setupRun"])
+	}
+}
+
+func TestForgetStaleSetupRunPreservesFreshStateOnCancelledContext(t *testing.T) {
+	t.Setenv("WGSEXTRACT_APP_DIR", "")
+
+	newFixture := func(t *testing.T, installedTag string) (bundleDir, wsDir, appSupportDir, statePath string) {
+		t.Helper()
+		bundleDir = t.TempDir()
+		wsDir = t.TempDir()
+		appSupportDir = t.TempDir()
+
+		scriptsDir := filepath.Join(bundleDir, "scripts")
+		if err := os.MkdirAll(scriptsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(scriptsDir, "release-tag.txt"), []byte("v0.17.0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		manifest := map[string]any{
+			"id":          "wgs-extract",
+			"displayName": "WGS Extract",
+			"setup": map[string]any{
+				"steps": []any{
+					map[string]any{
+						"id":                   "install-wgsextract",
+						"kind":                 "setupScript",
+						"label":                "Install CLI",
+						"value":                "scripts/setup.sh",
+						"toolVersionFile":      "scripts/release-tag.txt",
+						"installedVersionFile": "{{appData}}/runtime/wgsextract-cli/app/.wgsextract-release-tag",
+					},
+				},
+			},
+			"pages": []any{
+				map[string]any{"id": "main", "title": "Main", "sections": []any{}},
+			},
+		}
+		rawManifest, _ := json.Marshal(manifest)
+		if err := os.WriteFile(filepath.Join(bundleDir, "manifest.json"), rawManifest, 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		appDir := filepath.Join(appSupportDir, "runtime", "wgsextract-cli", "app")
+		if err := os.MkdirAll(appDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(appDir, ".wgsextract-release-tag"), []byte(installedTag+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		statePath = filepath.Join(bundleDir, "state.json")
+		if err := os.WriteFile(statePath, []byte(`{"setupRun":{"status":"ok","results":[],"completedAt":"2026-05-01T00:00:00Z"}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+
+	t.Run("cancelled during dataless probe preserves fresh persisted setupRun on disk", func(t *testing.T) {
+		bundleDir, wsDir, appSupportDir, statePath := newFixture(t, "v0.17.0")
+		reqCtx, cancelReq := context.WithCancel(context.Background())
+		defer cancelReq()
+
+		probedMarker := false
+		srv := newBundleAssetTestServer(t, Config{
+			BundleRoot:    bundleDir,
+			WorkspaceDir:  wsDir,
+			AppSupportDir: appSupportDir,
+			ListenPort:    48201,
+			APIToken:      "tok-cancel-probe",
+			IsOnlineOnlyPath: func(c context.Context, p string) (bool, error) {
+				if filepath.Base(p) == ".wgsextract-release-tag" {
+					probedMarker = true
+					cancelReq()
+					return false, c.Err()
+				}
+				return false, nil
+			},
+		})
+
+		req := desktopAssetRequest(http.MethodGet, "/api/manifest", 48201, "tok-cancel-probe").WithContext(reqCtx)
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if !probedMarker {
+			t.Fatalf("expected IsOnlineOnlyPath to probe .wgsextract-release-tag")
+		}
+
+		rawState, err := os.ReadFile(statePath)
+		if err != nil {
+			t.Fatalf("read state.json: %v", err)
+		}
+		var diskState map[string]any
+		if err := json.Unmarshal(rawState, &diskState); err != nil {
+			t.Fatalf("unmarshal state.json: %v", err)
+		}
+		diskSetupRun, _ := diskState["setupRun"].(map[string]any)
+		if diskSetupRun == nil || diskSetupRun["status"] != "ok" || diskSetupRun["completedAt"] != "2026-05-01T00:00:00Z" {
+			t.Fatalf("cancelled probe cleared fresh persisted setupRun on disk: %s", string(rawState))
+		}
+	})
+
+	t.Run("cancelled before locked verification callback aborts disk mutation", func(t *testing.T) {
+		bundleDir, wsDir, appSupportDir, statePath := newFixture(t, "v0.14.2")
+		reqCtx, cancelReq := context.WithCancel(context.Background())
+		defer cancelReq()
+
+		srv := newBundleAssetTestServer(t, Config{
+			BundleRoot:    bundleDir,
+			WorkspaceDir:  wsDir,
+			AppSupportDir: appSupportDir,
+			ListenPort:    48201,
+			APIToken:      "tok-cancel-lock",
+		})
+		hookFired := false
+		srv.bundleMu.Lock()
+		srv.onBeforeStateWriteAdmit = func() {
+			if hookFired {
+				return
+			}
+			hookFired = true
+			cancelReq()
+		}
+		srv.bundleMu.Unlock()
+
+		req := desktopAssetRequest(http.MethodGet, "/api/manifest", 48201, "tok-cancel-lock").WithContext(reqCtx)
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if !hookFired {
+			t.Fatalf("expected onBeforeStateWriteAdmit hook to fire before locked write")
+		}
+
+		rawState, err := os.ReadFile(statePath)
+		if err != nil {
+			t.Fatalf("read state.json: %v", err)
+		}
+		var diskState map[string]any
+		if err := json.Unmarshal(rawState, &diskState); err != nil {
+			t.Fatalf("unmarshal state.json: %v", err)
+		}
+		diskSetupRun, _ := diskState["setupRun"].(map[string]any)
+		if diskSetupRun == nil || diskSetupRun["status"] != "ok" || diskSetupRun["completedAt"] != "2026-05-01T00:00:00Z" {
+			t.Fatalf("cancelled request mutated persisted setupRun on disk: %s", string(rawState))
+		}
+	})
+}
+
+func TestForgetStaleSetupRunSuppressesStaleResponseOnUnwritableState(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX read-only directory permission test")
+	}
+	t.Setenv("WGSEXTRACT_APP_DIR", "")
+
+	bundleDir := t.TempDir()
+	wsDir := t.TempDir()
+	appSupportDir := t.TempDir()
+
+	scriptsDir := filepath.Join(bundleDir, "scripts")
+	if err := os.MkdirAll(scriptsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(scriptsDir, "release-tag.txt"), []byte("v0.17.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manifest := map[string]any{
+		"id":          "wgs-extract",
+		"displayName": "WGS Extract",
+		"setup": map[string]any{
+			"steps": []any{
+				map[string]any{
+					"id":                   "install-wgsextract",
+					"kind":                 "setupScript",
+					"label":                "Install CLI",
+					"value":                "scripts/setup.sh",
+					"toolVersionFile":      "scripts/release-tag.txt",
+					"installedVersionFile": "{{appData}}/runtime/wgsextract-cli/app/.wgsextract-release-tag",
+				},
+			},
+		},
+		"pages": []any{
+			map[string]any{"id": "main", "title": "Main", "sections": []any{}},
+		},
+	}
+	rawManifest, _ := json.Marshal(manifest)
+	if err := os.WriteFile(filepath.Join(bundleDir, "manifest.json"), rawManifest, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	appDir := filepath.Join(appSupportDir, "runtime", "wgsextract-cli", "app")
+	if err := os.MkdirAll(appDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(appDir, ".wgsextract-release-tag"), []byte("v0.14.2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	statePath := filepath.Join(bundleDir, "state.json")
+	if err := os.WriteFile(statePath, []byte(`{"setupRun":{"status":"ok","results":[]}}`), 0o444); err != nil {
+		t.Fatal(err)
+	}
+
+	// Make bundleDir read-only so atomic state persistence fails with permission denied.
+	if err := os.Chmod(bundleDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = os.Chmod(bundleDir, 0o755)
+		_ = os.Chmod(statePath, 0o600)
+	})
+	probeFile := filepath.Join(bundleDir, ".write-probe")
+	if err := os.WriteFile(probeFile, []byte("x"), 0o600); err == nil {
+		_ = os.Remove(probeFile)
+		t.Skip("directory remained writable after chmod 0555 (e.g. running as root)")
+	}
+
+	srv := newBundleAssetTestServer(t, Config{
+		BundleRoot:    bundleDir,
+		WorkspaceDir:  wsDir,
+		AppSupportDir: appSupportDir,
+		ListenPort:    48201,
+		APIToken:      "tok-unwritable",
+	})
+	handler := srv.Handler()
+
+	// GET /api/manifest must suppress stale setupRun in response even though disk persistence failed.
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, desktopAssetRequest(http.MethodGet, "/api/manifest", 48201, "tok-unwritable"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/manifest status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var manResp manifestSetupProbeResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &manResp); err != nil {
+		t.Fatalf("decode /api/manifest: %v", err)
+	}
+	if manResp.CLIRuntimeReady {
+		t.Fatalf("expected cliRuntimeReady=false for stale runtime")
+	}
+	if manResp.BundleState.SetupRun != nil {
+		t.Fatalf("expected stale setupRun suppressed in /api/manifest response on unwritable state file, got %+v", manResp.BundleState.SetupRun)
+	}
+
+	// POST /api/next/setup must NOT return lastRun: "ok" alongside cliRuntimeReady: false.
+	nsReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:48201/api/next/setup", strings.NewReader("{}"))
+	nsReq.Host = "127.0.0.1:48201"
+	nsReq.RemoteAddr = "127.0.0.1:54321"
+	nsReq.Header.Set(auth.APITokenHeader, "tok-unwritable")
+	nsReq.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, nsReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/next/setup status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var nsResp nextSetupProbeResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &nsResp); err != nil {
+		t.Fatalf("decode /api/next/setup: %v", err)
+	}
+	if nsResp.CLIRuntimeReady || nsResp.LastRun != "" {
+		t.Fatalf("expected /api/next/setup ready=false and empty lastRun when state file is unwritable, got %+v", nsResp)
 	}
 }

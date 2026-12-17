@@ -150,6 +150,11 @@ func TestWindowsAdminScriptsAndPrepare(t *testing.T) {
 			"while (-not $process.WaitForExit(200))",
 			"& taskkill.exe /PID $childPid /T /F",
 			"Stop-Process -Id $childPid -Force",
+			"$process.Kill()",
+			"$exited = $process.WaitForExit(5000)",
+			"if ($exited -and $process.HasExited)",
+			"Elevated command did not exit after cancellation",
+			"if ($publishExitCode)",
 			"Write-AtomicAsciiFile -Path 'C:\\tmp\\exit-code.txt' -Value ([string]$exitCode)",
 		} {
 			if !strings.Contains(script, needle) {
@@ -186,6 +191,7 @@ func TestWindowsAdminScriptsAndPrepare(t *testing.T) {
 			"$stdoutDecoder = $fileEncoding.GetDecoder()",
 			"$stderrDecoder = $fileEncoding.GetDecoder()",
 			"$Decoder.GetCharCount($buffer, $offset, $byteCount, $false)",
+			"New-Object char[] ([Math]::Max($charCount, 1))",
 			"$Decoder.GetChars($buffer, $offset, $byteCount, $chars, 0, $false)",
 			"$Decoder.GetCharCount($empty, 0, 0, $true)",
 			"function Try-ReadExitCode",
@@ -414,6 +420,138 @@ func TestWindowsAdminPowerShellHelpersLive(t *testing.T) {
 		}
 	})
 
+	t.Run("stateful UTF-8 decoder preserves standalone incomplete multi-byte prefix chunks (GetCharCount == 0)", func(t *testing.T) {
+		dir := t.TempDir()
+		streamPath := filepath.Join(dir, "stdout-standalone.txt")
+		script := strings.Join([]string{
+			"$ErrorActionPreference = 'Stop'",
+			helpers,
+			"$fileEncoding = [System.Text.UTF8Encoding]::new($false)",
+			"$decoder = $fileEncoding.GetDecoder()",
+			"[long]$pos = 0",
+			"$path = " + PowerShellSingleQuotedString(streamPath),
+			// Chunk 1: ONLY [0xF0, 0x9F] — zero complete chars (GetCharCount == 0)!
+			"$chunk1 = [byte[]]@(0xF0, 0x9F)",
+			"[IO.File]::WriteAllBytes($path, $chunk1)",
+			"Write-NewFileContent -Path $path -Position ([ref]$pos) -Decoder $decoder -IsError $false",
+			// Chunk 2: [0xA7, 0xAC] completing U+1F9EC (🧬)
+			"$fs = [IO.File]::Open($path, [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)",
+			"try { $chunk2 = [byte[]]@(0xA7, 0xAC); $fs.Write($chunk2, 0, $chunk2.Length) } finally { $fs.Dispose() }",
+			"Write-NewFileContent -Path $path -Position ([ref]$pos) -Decoder $decoder -IsError $false",
+			// Byte-by-byte 4-byte emoji U+1F9EC to verify multi-step 0-char accumulation too
+			"foreach ($b in @([byte]0xF0, [byte]0x9F, [byte]0xA7, [byte]0xAC)) {",
+			"  $fs = [IO.File]::Open($path, [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)",
+			"  try { $fs.Write([byte[]]@($b), 0, 1) } finally { $fs.Dispose() }",
+			"  Write-NewFileContent -Path $path -Position ([ref]$pos) -Decoder $decoder -IsError $false",
+			"}",
+			"Write-NewFileContent -Path $path -Position ([ref]$pos) -Decoder $decoder -IsError $false -Flush $true",
+		}, "\n")
+
+		cmd := exec.Command(pwsh, "-NoProfile", "-Command", script)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("pwsh standalone multi-byte utf-8 decoder test failed: %v\nstderr=%s", err, stderr.String())
+		}
+		want := "\U0001F9EC\U0001F9EC"
+		if got := stdout.String(); got != want {
+			t.Fatalf("decoded stdout = %q (bytes %x), want %q (bytes %x)", got, []byte(got), want, []byte(want))
+		}
+		if strings.ContainsRune(stdout.String(), '\uFFFD') {
+			t.Fatalf("decoded output contains replacement character U+FFFD: %q", stdout.String())
+		}
+	})
+
+	t.Run("launcher does not publish exit code 125 when cancelled child remains alive", func(t *testing.T) {
+		dir := t.TempDir()
+		stdoutPath := filepath.Join(dir, "stdout.txt")
+		stderrPath := filepath.Join(dir, "stderr.txt")
+		exitCodePath := filepath.Join(dir, "exit-code.txt")
+		cancelPath := filepath.Join(dir, "req.cancel")
+		pidPath := filepath.Join(dir, "req.pid")
+
+		launcher := WindowsAdminLauncherScript(
+			ResolvedCommand{Executable: "stub-tool.exe", Args: []string{"--run"}},
+			nil,
+			stdoutPath,
+			stderrPath,
+			exitCodePath,
+			cancelPath,
+			pidPath,
+		)
+		// Stub Start-Process / taskkill.exe / Stop-Process to simulate a child that refuses to exit.
+		harness := strings.Join([]string{
+			"function Start-Process {",
+			"  [IO.File]::WriteAllText(" + PowerShellSingleQuotedString(cancelPath) + ", 'cancelled', [Text.Encoding]::ASCII)",
+			"  $obj = [PSCustomObject]@{ Id = 42424; Handle = [IntPtr]1; HasExited = $false; ExitCode = $null }",
+			"  $obj | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { param($ms) return $false }",
+			"  $obj | Add-Member -MemberType ScriptMethod -Name Kill -Value { }",
+			"  $obj | Add-Member -MemberType ScriptMethod -Name Refresh -Value { }",
+			"  return $obj",
+			"}",
+			"function taskkill.exe { }",
+			"function Stop-Process { param([int]$Id, [switch]$Force, $ErrorAction) }",
+			launcher,
+		}, "\n")
+
+		cmd := exec.Command(pwsh, "-NoProfile", "-Command", harness)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		runErr := cmd.Run()
+		if runErr == nil {
+			t.Fatalf("expected non-zero exit when cancelled child stays alive; stdout=%q stderr=%q", stdout.String(), stderr.String())
+		}
+		if _, err := os.Stat(exitCodePath); !os.IsNotExist(err) {
+			raw, _ := os.ReadFile(exitCodePath)
+			t.Fatalf("expected exitCodePath NOT to be published when child stays alive, got file %q (stat err=%v)", string(raw), err)
+		}
+		rawStderrFile, _ := os.ReadFile(stderrPath)
+		combinedErr := stderr.String() + "\n" + string(rawStderrFile)
+		if !strings.Contains(combinedErr, "Elevated command did not exit after cancellation") {
+			t.Fatalf("expected stderr to report unconfirmed cancellation exit, got %q", combinedErr)
+		}
+
+		// Contrast: when child exit IS confirmed on Kill(), launcher publishes 125 and exits 125.
+		dir2 := t.TempDir()
+		exitCodePath2 := filepath.Join(dir2, "exit-code.txt")
+		cancelPath2 := filepath.Join(dir2, "req.cancel")
+		launcher2 := WindowsAdminLauncherScript(
+			ResolvedCommand{Executable: "stub-tool.exe", Args: []string{"--run"}},
+			nil,
+			filepath.Join(dir2, "stdout.txt"),
+			filepath.Join(dir2, "stderr.txt"),
+			exitCodePath2,
+			cancelPath2,
+			filepath.Join(dir2, "req.pid"),
+		)
+		harness2 := strings.Join([]string{
+			"function Start-Process {",
+			"  [IO.File]::WriteAllText(" + PowerShellSingleQuotedString(cancelPath2) + ", 'cancelled', [Text.Encoding]::ASCII)",
+			"  $obj = [PSCustomObject]@{ Id = 42425; Handle = [IntPtr]1; HasExited = $false; ExitCode = $null }",
+			"  $obj | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { param($ms) return [bool]$this.HasExited }",
+			"  $obj | Add-Member -MemberType ScriptMethod -Name Kill -Value { $this.HasExited = $true }",
+			"  $obj | Add-Member -MemberType ScriptMethod -Name Refresh -Value { }",
+			"  return $obj",
+			"}",
+			"function taskkill.exe { }",
+			"function Stop-Process { param([int]$Id, [switch]$Force, $ErrorAction) }",
+			launcher2,
+		}, "\n")
+		cmd2 := exec.Command(pwsh, "-NoProfile", "-Command", harness2)
+		var exitErr *exec.ExitError
+		err2 := cmd2.Run()
+		if !errors.As(err2, &exitErr) || exitErr.ExitCode() != 125 {
+			t.Fatalf("expected launcher exit code 125 when child exit is confirmed, got err=%v", err2)
+		}
+		code, ok := ParseAdminExitCodeFile(exitCodePath2)
+		if !ok || code != 125 {
+			raw, _ := os.ReadFile(exitCodePath2)
+			t.Fatalf("expected published exit code 125, got (%d, %v, raw=%q)", code, ok, string(raw))
+		}
+	})
+
 	t.Run("generated launcher and wrapper scripts parse cleanly with PowerShell parser", func(t *testing.T) {
 		launcher := WindowsAdminLauncherScript(
 			ResolvedCommand{Executable: `C:\Tools\setup.exe`, Args: []string{"--label", "", "O'Brien"}},
@@ -629,7 +767,7 @@ func TestProcessManagerElevatedCancellationOrdering(t *testing.T) {
 		}
 	})
 
-	t.Run("timeout creates cancelPath and honors bounded grace before terminating wrapper and cleanup", func(t *testing.T) {
+	t.Run("timeout without elevated exit-code acknowledgement fails termination and preserves artifacts", func(t *testing.T) {
 		tempDir := t.TempDir()
 		cancelPath := filepath.Join(tempDir, "req-timeout.cancel")
 		exitCodePath := filepath.Join(tempDir, "exit-code.txt")
@@ -639,7 +777,7 @@ func TestProcessManagerElevatedCancellationOrdering(t *testing.T) {
 			mu            sync.Mutex
 			cancelAt      time.Time
 			terminateAt   time.Time
-			cleanupAt     time.Time
+			cleanupCalled bool
 			cancelExisted bool
 		)
 
@@ -663,7 +801,7 @@ func TestProcessManagerElevatedCancellationOrdering(t *testing.T) {
 					CancelGrace:  grace,
 					Cleanup: func() {
 						mu.Lock()
-						cleanupAt = time.Now()
+						cleanupCalled = true
 						mu.Unlock()
 						_ = os.RemoveAll(tempDir)
 					},
@@ -684,24 +822,243 @@ func TestProcessManagerElevatedCancellationOrdering(t *testing.T) {
 			}
 		}()
 
-		_, err := pm.Run(context.Background(), "ignored-tool", nil, RunOptions{
+		handle, startErr := pm.Start(context.Background(), "ignored-tool", nil, RunOptions{
 			RequiresAdmin: true,
 			Timeout:       80 * time.Millisecond,
 		})
+		if startErr != nil {
+			t.Fatalf("Start: %v", startErr)
+		}
+		_, err := handle.Wait()
 		if !errors.Is(err, ErrProcessTimedOut) {
 			t.Fatalf("expected ErrProcessTimedOut, got %v", err)
 		}
 
+		// Give pipe-close goroutines time to run and verify watchFailedTreeExit does NOT falsely confirm.
+		time.Sleep(120 * time.Millisecond)
+
 		mu.Lock()
-		defer mu.Unlock()
-		if !cancelExisted || cancelAt.IsZero() {
+		gotCancelExisted := cancelExisted
+		gotCancelAt := cancelAt
+		gotTerminateAt := terminateAt
+		gotCleanupCalled := cleanupCalled
+		mu.Unlock()
+
+		if !gotCancelExisted || gotCancelAt.IsZero() {
 			t.Fatalf("expected cancelPath to be created before TerminateTree")
 		}
-		if elapsed := terminateAt.Sub(cancelAt); elapsed < grace-40*time.Millisecond {
+		if elapsed := gotTerminateAt.Sub(gotCancelAt); elapsed < grace-40*time.Millisecond {
 			t.Fatalf("TerminateTree ran too early after cancelPath (%v < grace %v)", elapsed, grace)
 		}
-		if cleanupAt.Before(terminateAt) {
-			t.Fatalf("cleanup ran before TerminateTree")
+		if got := handle.TerminationState(); got != "failed" {
+			t.Fatalf("expected TerminationState() == %q without elevated exit code, got %q", "failed", got)
+		}
+		if gotCleanupCalled {
+			t.Fatalf("expected cleanup NOT to be called when elevated cancellation is unconfirmed")
+		}
+		if _, err := os.Stat(cancelPath); err != nil {
+			t.Fatalf("expected cancelPath to remain preserved on disk, stat err=%v", err)
+		}
+		select {
+		case <-handle.Exited():
+			t.Fatalf("expected handle.Exited() to stay open while elevated termination is unconfirmed")
+		default:
+		}
+		if pm.ActiveCount() != 1 {
+			t.Fatalf("expected unconfirmed elevated process to remain tracked (ActiveCount=1), got %d", pm.ActiveCount())
+		}
+	})
+
+	t.Run("early wrapper exit without elevated exit-code acknowledgement waits full grace, fails termination, and preserves artifacts", func(t *testing.T) {
+		tempDir := t.TempDir()
+		cancelPath := filepath.Join(tempDir, "req-early-exit.cancel")
+		exitCodePath := filepath.Join(tempDir, "exit-code.txt")
+		grace := 200 * time.Millisecond
+
+		// Wrapper exits immediately upon seeing cancelPath WITHOUT publishing exitCodePath.
+		earlyExitWrapper := func() ResolvedCommand {
+			if runtime.GOOS == "windows" {
+				return ResolvedCommand{
+					Executable: "powershell.exe",
+					Args:       []string{"-NoProfile", "-Command", "while (-not (Test-Path -LiteralPath " + PowerShellSingleQuotedString(cancelPath) + ")) { Start-Sleep -Milliseconds 10 }; exit 1"},
+				}
+			}
+			return ResolvedCommand{
+				Executable: "/bin/sh",
+				Args:       []string{"-c", "while [ ! -f \"$1\" ]; do sleep 0.01; done; exit 1", "sh", cancelPath},
+			}
+		}
+
+		var (
+			mu            sync.Mutex
+			cleanupCalled bool
+		)
+		pm := NewProcessManager(ProcessManagerOptions{
+			TerminationGrace: 500 * time.Millisecond,
+			PrepareWindowsAdmin: func(cmd ResolvedCommand, opts RunOptions) (ResolvedCommand, *WindowsAdminArtifacts, error) {
+				return earlyExitWrapper(), &WindowsAdminArtifacts{
+					Mode:         windowsAdminScheduledTaskMode,
+					RequestID:    "req-early-exit",
+					TempDir:      tempDir,
+					ExitCodePath: exitCodePath,
+					CancelPath:   cancelPath,
+					CancelGrace:  grace,
+					Cleanup: func() {
+						mu.Lock()
+						cleanupCalled = true
+						mu.Unlock()
+						_ = os.RemoveAll(tempDir)
+					},
+				}, nil
+			},
+		})
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		handle, err := pm.Start(ctx, "ignored-tool", nil, RunOptions{RequiresAdmin: true})
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+
+		cancelStart := time.Now()
+		cancel()
+		_, waitErr := handle.Wait()
+		elapsed := time.Since(cancelStart)
+		if !errors.Is(waitErr, ErrProcessCancelled) {
+			t.Fatalf("expected ErrProcessCancelled, got %v", waitErr)
+		}
+		if elapsed < grace-40*time.Millisecond {
+			t.Fatalf("early wrapper exit bypassed elevated cancel grace (%v < %v)", elapsed, grace)
+		}
+
+		time.Sleep(120 * time.Millisecond)
+
+		if got := handle.TerminationState(); got != "failed" {
+			t.Fatalf("expected TerminationState() == %q after early wrapper exit without exitCodePath, got %q", "failed", got)
+		}
+		mu.Lock()
+		gotCleanup := cleanupCalled
+		mu.Unlock()
+		if gotCleanup {
+			t.Fatalf("expected cleanup NOT to run when wrapper exited early without elevated exit code")
+		}
+		if _, err := os.Stat(cancelPath); err != nil {
+			t.Fatalf("expected cancelPath preserved on disk, stat err=%v", err)
+		}
+		if _, err := os.Stat(tempDir); err != nil {
+			t.Fatalf("expected tempDir preserved on disk, stat err=%v", err)
+		}
+		select {
+		case <-handle.Exited():
+			t.Fatalf("expected handle.Exited() NOT closed after early wrapper exit without elevated exit code")
+		default:
+		}
+		if pm.ActiveCount() != 1 {
+			t.Fatalf("expected ActiveCount == 1, got %d", pm.ActiveCount())
+		}
+
+		// Once the elevated broker finally publishes a valid exit code, a retry confirms and cleans up.
+		tmp := exitCodePath + ".tmp"
+		if err := os.WriteFile(tmp, []byte("125\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(tmp, exitCodePath); err != nil {
+			t.Fatal(err)
+		}
+		if err := handle.Terminate(context.Background()); err != nil {
+			t.Fatalf("retry Terminate after elevated exit code published failed: %v", err)
+		}
+		<-handle.Exited()
+		if got := handle.TerminationState(); got != "confirmed" {
+			t.Fatalf("expected TerminationState() == %q after broker confirmation retry, got %q", "confirmed", got)
+		}
+		mu.Lock()
+		gotCleanup = cleanupCalled
+		mu.Unlock()
+		if !gotCleanup {
+			t.Fatalf("expected cleanup to run once elevated completion was confirmed on retry")
+		}
+	})
+
+	t.Run("grace expiry without elevated acknowledgement kills wrapper, keeps terminationState failed, and preserves artifacts", func(t *testing.T) {
+		tempDir := t.TempDir()
+		cancelPath := filepath.Join(tempDir, "req-grace-expiry.cancel")
+		exitCodePath := filepath.Join(tempDir, "exit-code.txt")
+		grace := 160 * time.Millisecond
+
+		var (
+			mu            sync.Mutex
+			termCalled    bool
+			cleanupCalled bool
+		)
+		pm := NewProcessManager(ProcessManagerOptions{
+			TerminationGrace: 500 * time.Millisecond,
+			TerminateTree: func(ctx context.Context, pid int, g time.Duration) error {
+				mu.Lock()
+				termCalled = true
+				mu.Unlock()
+				return TerminateProcessTree(ctx, pid, g)
+			},
+			PrepareWindowsAdmin: func(cmd ResolvedCommand, opts RunOptions) (ResolvedCommand, *WindowsAdminArtifacts, error) {
+				return sleepCmd(), &WindowsAdminArtifacts{
+					Mode:         windowsAdminScheduledTaskMode,
+					RequestID:    "req-grace-expiry",
+					TempDir:      tempDir,
+					ExitCodePath: exitCodePath,
+					CancelPath:   cancelPath,
+					CancelGrace:  grace,
+					Cleanup: func() {
+						mu.Lock()
+						cleanupCalled = true
+						mu.Unlock()
+						_ = os.RemoveAll(tempDir)
+					},
+				}, nil
+			},
+		})
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		handle, err := pm.Start(ctx, "ignored-tool", nil, RunOptions{RequiresAdmin: true})
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+
+		// Direct Terminate call must also return an error when grace expires without elevated exit code.
+		termErr := handle.Terminate(context.Background())
+		if termErr == nil {
+			t.Fatalf("expected Terminate to return error when elevated cancellation is unconfirmed")
+		}
+
+		time.Sleep(120 * time.Millisecond)
+
+		mu.Lock()
+		gotTerm := termCalled
+		gotCleanup := cleanupCalled
+		mu.Unlock()
+
+		if !gotTerm {
+			t.Fatalf("expected wrapper process tree to be terminated on grace expiry")
+		}
+		if got := handle.TerminationState(); got != "failed" {
+			t.Fatalf("expected TerminationState() == %q after grace expiry, got %q", "failed", got)
+		}
+		if gotCleanup {
+			t.Fatalf("expected cleanup NOT to be called when grace expires without elevated exit code")
+		}
+		if _, err := os.Stat(cancelPath); err != nil {
+			t.Fatalf("expected cancelPath preserved on disk, stat err=%v", err)
+		}
+		if _, err := os.Stat(tempDir); err != nil {
+			t.Fatalf("expected tempDir preserved on disk, stat err=%v", err)
+		}
+		select {
+		case <-handle.Exited():
+			t.Fatalf("expected handle.Exited() NOT closed after unconfirmed grace expiry")
+		default:
+		}
+		if pm.ActiveCount() != 1 {
+			t.Fatalf("expected ActiveCount == 1, got %d", pm.ActiveCount())
 		}
 	})
 }
@@ -946,6 +1303,44 @@ func TestInstalledToolVersionConfinedAndOfflineAware(t *testing.T) {
 		}
 		if !HasStaleSetupToolsWithOptions(context.Background(), manifest, bundleDir, wsDir, appDataDir, binOnline) {
 			t.Fatalf("expected stale when pathTool binary is online-only")
+		}
+	})
+
+	t.Run("does not treat cancelled or timed-out context during probing as stale tools", func(t *testing.T) {
+		bundleDir, appDataDir, wsDir, markerPath, _, binPath, _, manifest := newFixture(t)
+		if err := os.WriteFile(markerPath, []byte("v0.17.0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		// Already-cancelled context.
+		preCanceled, cancelPre := context.WithCancel(context.Background())
+		cancelPre()
+		if HasStaleSetupToolsWithOptions(preCanceled, manifest, bundleDir, wsDir, appDataDir, nil) {
+			t.Fatalf("expected pre-cancelled context not to report stale tools")
+		}
+
+		// Context cancelled mid-probe while checking the version marker.
+		midCtx, cancelMid := context.WithCancel(context.Background())
+		midProbe := func(c context.Context, p string) (bool, error) {
+			if filepath.Base(p) == ".wgsextract-release-tag" {
+				cancelMid()
+				return false, c.Err()
+			}
+			return false, nil
+		}
+		if HasStaleSetupToolsWithOptions(midCtx, manifest, bundleDir, wsDir, appDataDir, midProbe) {
+			t.Fatalf("expected mid-probe context cancellation not to report stale tools")
+		}
+
+		// Dataless probe returning context.DeadlineExceeded on pathTool.
+		deadlineProbe := func(_ context.Context, p string) (bool, error) {
+			if filepath.Clean(p) == filepath.Clean(binPath) {
+				return false, context.DeadlineExceeded
+			}
+			return false, nil
+		}
+		if HasStaleSetupToolsWithOptions(context.Background(), manifest, bundleDir, wsDir, appDataDir, deadlineProbe) {
+			t.Fatalf("expected context.DeadlineExceeded from dataless probe not to report stale tools")
 		}
 	})
 }
