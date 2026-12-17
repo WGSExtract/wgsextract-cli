@@ -1221,9 +1221,7 @@ def _enforce_analysis_download_use_type(params: Params, guard: PathGuard) -> Non
 
     filled = with_config_defaults(params)
     if isinstance(filled, LineageMtParams):
-        for tid in analysis_downloads._split_trees(
-            filled.tree, haplogrep_trees.DEFAULT_TREE
-        ):
+        for tid in haplogrep_trees.selected_tree_ids(filled.tree):
             require_allowed_haplogrep_tree(tid)
         return
     if isinstance(filled, HealthPgsParams):

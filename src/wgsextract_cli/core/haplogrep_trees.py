@@ -35,6 +35,8 @@ MANIFEST: dict[str, Any] = json.loads(
 )
 TREE_IDS: tuple[str, ...] = tuple(MANIFEST["trees"])
 DEFAULT_TREE: str = MANIFEST["default"]
+# Called on every run, after the selected trees.
+ALWAYS_TREES: tuple[str, ...] = tuple(MANIFEST["always"])
 
 
 @dataclass(frozen=True)
@@ -90,17 +92,26 @@ def _extract(archive: Path, root: Path, files: dict[str, Any]) -> None:
         raise WGSExtractError("Haplogrep tree failed SHA-256 verification.")
 
 
+def selected_tree_ids(raw: str | None) -> list[str]:
+    """The trees a run calls for a comma-separated ``raw`` selection (empty: the
+    default tree), primary first. Unknown IDs are kept for the caller to refuse.
+
+    The default tree, when selected, is primary: multi-select UIs sort options
+    alphabetically. ``ALWAYS_TREES`` follow the selection they aren't part of."""
+    selected = [part.strip() for part in (raw or "").split(",") if part.strip()]
+    selected = selected or [DEFAULT_TREE]
+    if DEFAULT_TREE in selected:
+        selected.insert(0, DEFAULT_TREE)
+    return list(dict.fromkeys([*selected, *ALWAYS_TREES]))
+
+
 def configured_tree_spec() -> str:
-    """``id@version`` of the tree(s) a run without --tree uses: config.toml's
-    haplogrep_tree, else the default, at each tree's pinned version."""
+    """``id@version`` of the trees a run without --tree calls: config.toml's
+    haplogrep_tree, else the default, and those every run calls, at each tree's
+    pinned version."""
     from wgsextract_cli.core.config import settings
 
-    raw = str(settings.get("haplogrep_tree") or DEFAULT_TREE)
-    tree_ids = list(
-        dict.fromkeys(part.strip() for part in raw.split(",") if part.strip())
-    ) or [DEFAULT_TREE]
-    if DEFAULT_TREE in tree_ids and tree_ids[0] != DEFAULT_TREE:
-        tree_ids = [DEFAULT_TREE, *[tid for tid in tree_ids if tid != DEFAULT_TREE]]
+    tree_ids = selected_tree_ids(str(settings.get("haplogrep_tree") or ""))
     return ",".join(
         f"{tid}@{MANIFEST['trees'].get(tid, {}).get('version', '')}" for tid in tree_ids
     )

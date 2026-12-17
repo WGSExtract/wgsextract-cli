@@ -545,13 +545,9 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
     if isinstance(params, LineageMtParams):
         filled_mt = with_config_defaults(params)
         library = haplogrep_trees.reference_library_for(filled_mt.ref)
-        raw_trees = filled_mt.tree or haplogrep_trees.DEFAULT_TREE
-        tree_ids = list(
-            dict.fromkeys(part.strip() for part in raw_trees.split(",") if part.strip())
-        ) or [haplogrep_trees.DEFAULT_TREE]
         missing_mt: list[Asset] = []
         try:
-            for tid in tree_ids:
+            for tid in haplogrep_trees.selected_tree_ids(filled_mt.tree):
                 tree = haplogrep_trees.tree_location(tid, library)
                 meta = haplogrep_trees.MANIFEST["trees"][tree.id]
                 if not _cached(tree.path.parent, meta["files"]):
