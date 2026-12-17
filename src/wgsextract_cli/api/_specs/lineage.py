@@ -70,25 +70,20 @@ class LineageMtParams(DownloadParams):
     outdir: Path | None = outdir_param()
     tree: str | None = param(
         None,
-        help=f"Haplogrep 3 tree(s), comma-separated (default: config haplogrep_tree, "
-        f"else {DEFAULT_TREE}, PhyloTree 17 Forensic Update). Built-in: {', '.join(TREE_IDS)}, "
-        "or a config.toml [mt_trees.<id>] tree. "
-        "mitotree-rcrs is FamilyTreeDNA Mitotree (non-commercial use only). "
-        "yfull-mtree-rcrs (YFull) always runs.",
+        help=f"Haplogrep 3 tree(s) (default: {DEFAULT_TREE}; {', '.join(TREE_IDS)}, or [mt_trees.<id>]). "
+        "mitotree-rcrs: non-commercial; yfull-mtree-rcrs always runs.",
         config_key="haplogrep_tree",
         exclusive="tree",
     )
     tree_file: Path | None = param(
         None,
-        help="A Haplogrep 3 tree.yaml file (or folder containing it) to use instead of --tree.",
+        help="Haplogrep 3 tree.yaml or folder (overrides --tree).",
         path="file",
         exclusive="tree",
     )
     contamination: bool = param(
         False,
-        help="Also check for mtDNA contamination with haplocheck; a BAM/CRAM also "
-        "keeps mutserve's heteroplasmy calls for `report`. VCF input needs "
-        "heteroplasmy levels (FORMAT/AF).",
+        help="Check mtDNA contamination with haplocheck; keeps BAM/CRAM heteroplasmy calls for `report` (VCF needs FORMAT/AF).",
         action="store_true",
     )
     threads: int | None = threads_param()
