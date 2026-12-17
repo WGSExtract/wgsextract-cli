@@ -89,7 +89,7 @@ app_running() {
 }
 
 is_tauri() {
-    [ -x "$APP/Contents/Resources/daemon/wgsextractd" ] || [ -x "$APP/Contents/Resources/node/bin/node" ]
+    [ -x "$APP/Contents/MacOS/wgsextractd" ] || [ -x "$APP/Contents/Resources/daemon/wgsextractd" ] || [ -x "$APP/Contents/Resources/node/bin/node" ]
 }
 
 wait_for_app_exit() {
@@ -219,9 +219,15 @@ app_actions() {
     install_mini_genome_ploidy "${reference_workspace:-$WORKSPACE}" "$HERE" || return 1
     if is_tauri; then
         resources="$APP/Contents/Resources"
-        if [ -x "$resources/daemon/wgsextractd" ]; then
+        daemon_bin=""
+        if [ -x "$APP/Contents/MacOS/wgsextractd" ]; then
+            daemon_bin="$APP/Contents/MacOS/wgsextractd"
+        elif [ -x "$resources/daemon/wgsextractd" ]; then
+            daemon_bin="$resources/daemon/wgsextractd"
+        fi
+        if [ -n "$daemon_bin" ]; then
             WGSEXTRACT_GUI_APP_DATA_NAME="${APP_DATA##*/}" \
-                GUI_FOR_CLI_APP_SUPPORT_NAME="$BUNDLE_ID" "$resources/daemon/wgsextractd" \
+                GUI_FOR_CLI_APP_SUPPORT_NAME="$BUNDLE_ID" "$daemon_bin" \
                 test-bundle \
                 --plan "$HERE/gui-plan.json" --workspace "$WORKSPACE" ${USERS_ARGS:+"$USERS_ARGS" "$USERS_WORKSPACE"} \
                 --report "$R/bundle-report.json" --log "$R/bundle-test.log" \

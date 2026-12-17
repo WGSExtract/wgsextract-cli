@@ -16,6 +16,9 @@
   "bundle": {
     "active": true,
     "targets": ["app"],
+    "externalBin": [
+      "binaries/wgsextractd"
+    ],
     "icon": [
       "icons/icon.png",
       "icons/icon.ico"
@@ -25,7 +28,6 @@
       "../../index.html": "app/web/index.html",
       "../../styles.css": "app/web/styles.css",
       "../../vendor": "app/web/vendor",
-      "resources/daemon": "daemon",
       "resources/EmbeddedBundle": "examples/EmbeddedBundle",
       "resources/branding.json": "branding.json",
       "../../../../resources": "resources",

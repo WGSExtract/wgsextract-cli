@@ -74,7 +74,7 @@
     ; the user says so; a silent uninstall keeps it.
     ; Not while the app runs (Tauri checks this again right after the hook).
     !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
-    nsExec::ExecToStack '"$INSTDIR\daemon\wgsextractd.exe" uninstall-bundle --print-workspace "$INSTDIR\examples\EmbeddedBundle"'
+    nsExec::ExecToStack '"$INSTDIR\wgsextractd.exe" uninstall-bundle --print-workspace "$INSTDIR\examples\EmbeddedBundle"'
     Pop $0
     Pop $1
     StrCpy $2 ""
@@ -91,7 +91,7 @@
       StrCpy $3 "--remove-app-data"
     ${EndIf}
     DetailPrint "Removing what the app's setup installed..."
-    nsExec::ExecToLog '"$INSTDIR\daemon\wgsextractd.exe" uninstall-bundle $2 $3 "$INSTDIR\examples\EmbeddedBundle"'
+    nsExec::ExecToLog '"$INSTDIR\wgsextractd.exe" uninstall-bundle $2 $3 "$INSTDIR\examples\EmbeddedBundle"'
     Pop $0
     ${If} $0 != 0
       DetailPrint "Removing what the app's setup installed failed ($0)."
