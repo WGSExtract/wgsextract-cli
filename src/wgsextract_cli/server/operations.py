@@ -64,7 +64,6 @@ _OPERATION_GROUPS: dict[str, Callable[[], ModuleType]] = {
     "methylation": lambda: import_module("wgsextract_cli.api.methylation"),
     "microarray": lambda: import_module("wgsextract_cli.api.microarray"),
     "qc": lambda: import_module("wgsextract_cli.api.qc"),
-    "raw": lambda: import_module("wgsextract_cli.api.raw"),
     "reads": lambda: import_module("wgsextract_cli.api.reads"),
     "ref": lambda: import_module("wgsextract_cli.api.ref"),
     "report": lambda: import_module("wgsextract_cli.api.report"),

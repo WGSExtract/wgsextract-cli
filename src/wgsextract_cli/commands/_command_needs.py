@@ -114,9 +114,6 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "microarray compare": _n(SECONDS, scale=" for two raw-data files"),
         "microarray merge": _n(SECONDS, scale=" for 2-10 raw-data files"),
         "microarray liftover": _n(SECONDS, scale=" for one raw-data file"),
-        # raw
-        "raw compare": _n(SECONDS, scale=" (minutes for two whole-genome .dfna files)"),
-        "raw phase": _n(MINUTES, "bgzip", "samtools"),
         # lineage
         "lineage y": _n(MINUTES, "bcftools", "samtools"),
         "lineage y-private": _n(MINUTES, "bcftools", "bgzip", "samtools", "tabix"),
@@ -202,6 +199,10 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
             scale=" from a gVCF (hours from a BAM/CRAM)",
         ),
         "consensus mt": _n(MINUTES, *_CALL, optional="sambamba"),
+        "consensus compare": _n(
+            SECONDS, scale=" (minutes for two whole-genome .dfna files)"
+        ),
+        "consensus phase": _n(MINUTES, "bgzip", "samtools"),
         # annotate
         "annotate chain": _n(MINUTES, *_VCF, optional="bgzip samtools vep vep-rs"),
         "annotate alphamissense": _n(MINUTES, *_VCF, optional="bgzip samtools"),

@@ -121,6 +121,8 @@ const RETIRED_OPS = new Set([
   "extract/region",
   "extract/hirisplex-s",
   "vcf/clair3-onnx",
+  "raw/compare",
+  "raw/phase",
 ]);
 
 function loadApiSpec(): MockSchema {

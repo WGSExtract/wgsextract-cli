@@ -45,7 +45,7 @@ _SPEC_GROUPS: dict[str, tuple[Callable[[], ModuleType], ...]] = {
     "consensus": (
         lambda: import_module("wgsextract_cli.api._specs.extract"),
         lambda: import_module("wgsextract_cli.api.vcf_specs.files"),
-        lambda: import_module("wgsextract_cli.api._specs.raw"),
+        lambda: import_module("wgsextract_cli.api._specs.consensus"),
     ),
     "dev": (lambda: import_module("wgsextract_cli.api._specs.dev"),),
     "health": (
@@ -61,7 +61,6 @@ _SPEC_GROUPS: dict[str, tuple[Callable[[], ModuleType], ...]] = {
     "methylation": (lambda: import_module("wgsextract_cli.api._specs.methylation"),),
     "microarray": (lambda: import_module("wgsextract_cli.api._specs.microarray"),),
     "qc": (lambda: import_module("wgsextract_cli.api._specs.qc"),),
-    "raw": (lambda: import_module("wgsextract_cli.api._specs.raw"),),
     "reads": (
         lambda: import_module("wgsextract_cli.api._specs.reads.align"),
         lambda: import_module("wgsextract_cli.api._specs.reads.files"),
@@ -121,6 +120,8 @@ _OPERATION_ORDER: tuple[str, ...] = (
     "consensus/apply",
     "consensus/dfasta",
     "consensus/to-gvcf",
+    "consensus/compare",
+    "consensus/phase",
     "dev/fake-data",
     "health/acmg",
     "health/pgx",
@@ -167,8 +168,6 @@ _OPERATION_ORDER: tuple[str, ...] = (
     "qc/multiqc",
     "qc/vcf",
     "qc/contamination",
-    "raw/compare",
-    "raw/phase",
     "reads/align",
     "reads/realign",
     "reads/basecall",

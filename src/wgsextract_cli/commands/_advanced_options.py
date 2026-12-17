@@ -119,11 +119,11 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
         "--verify-md5",
         "--no-html",
     ),
-    "raw compare": (
+    "consensus compare": (
         "--max-mismatches",
         "--no-html",
     ),
-    "raw phase": (
+    "consensus phase": (
         "--unphased",
         "--no-compress",
         "--no-html",

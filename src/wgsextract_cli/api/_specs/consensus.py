@@ -1,4 +1,4 @@
-"""Parameter declarations for the ``raw`` API and command runners."""
+"""Parameter declarations for the ``consensus`` API and command runners."""
 
 from __future__ import annotations
 
@@ -229,18 +229,18 @@ class ConsensusToGvcfParams(Params):
 
 
 @dataclass(frozen=True, kw_only=True)
-class RawCompareParams(Params):
+class ConsensusCompareParams(Params):
     """Compare two diploid consensus FASTA files (``.dfna`` / ``.dfna.gz``) or
     compare a ``.dfna`` file against a consumer microarray RAW file.
     """
 
-    COMMAND = "raw compare"
+    COMMAND = "consensus compare"
 
     input: Path = input_param(
-        "First file to compare (.dfna/.dfna.gz, or microarray RAW when --input2 is .dfna)."
+        "First file (.dfna/.dfna.gz, or microarray RAW when --input2 is .dfna)."
     )
     input2: Path = param(
-        help="Second file to compare (.dfna/.dfna.gz or consumer microarray RAW).",
+        help="Second file (.dfna/.dfna.gz or microarray RAW).",
         path="file",
     )
     region: str | None = param(
@@ -251,12 +251,12 @@ class RawCompareParams(Params):
     ref: Path | None = ref_param()
     max_mismatches: int = param(
         100_000,
-        help="Maximum discordant rows to write to the mismatches TSV (default: 100000).",
+        help="Maximum discordant rows in the mismatches TSV (default: 100000).",
         minimum=0,
     )
     html: bool = param(
         True,
-        help="Write a standalone HTML comparison report (default: on).",
+        help="Write a standalone HTML report (default: on).",
         action="boolean_optional",
     )
     outdir: Path | None = outdir_param("WGSEv6/ beside --input")
@@ -291,25 +291,23 @@ class RawCompareParams(Params):
 
 
 @dataclass(frozen=True, kw_only=True)
-class RawPhaseParams(Params):
+class ConsensusPhaseParams(Params):
     """Phase a child's diploid consensus FASTA (``.dfna`` / ``.dfna.gz``) into
     maternal and paternal haploid FASTAs (``.hfna.gz``) using one or both parent
     ``.dfna`` files via Mendelian transmission.
     """
 
-    COMMAND = "raw phase"
+    COMMAND = "consensus phase"
 
-    input: Path = input_param(
-        "Child (proband) diploid consensus FASTA (.dfna or .dfna.gz)."
-    )
+    input: Path = input_param("Child dFASTA (.dfna or .dfna.gz).")
     mother: Path | None = param(
         None,
-        help="Maternal diploid consensus FASTA (.dfna or .dfna.gz).",
+        help="Maternal dFASTA (.dfna or .dfna.gz).",
         path="file",
     )
     father: Path | None = param(
         None,
-        help="Paternal diploid consensus FASTA (.dfna or .dfna.gz).",
+        help="Paternal dFASTA (.dfna or .dfna.gz).",
         path="file",
     )
     region: str | None = param(
@@ -319,17 +317,17 @@ class RawPhaseParams(Params):
     )
     unphased: str = param(
         "iupac",
-        help="How to write unphaseable heterozygous sites: iupac (keep code, default) or n (mask as N).",
+        help="Unphaseable heterozygous sites: iupac (keep code, default) or n (mask as N).",
         choices=("iupac", "n"),
     )
     compress: bool = param(
         True,
-        help="BGZF-compress outputs as .hfna.gz with .fai/.gzi (default: on).",
+        help="BGZF-compress as .hfna.gz with .fai/.gzi (default: on).",
         action="boolean_optional",
     )
     html: bool = param(
         True,
-        help="Write a standalone HTML phasing summary report (default: on).",
+        help="Write a standalone HTML summary report (default: on).",
         action="boolean_optional",
     )
     threads: int | None = threads_param()
@@ -339,7 +337,7 @@ class RawPhaseParams(Params):
         super().__post_init__()
         if self.mother is None and self.father is None:
             raise UsageError(
-                "raw phase requires at least one parent dFASTA (--mother and/or --father)."
+                "consensus phase requires at least one parent dFASTA (--mother and/or --father)."
             )
 
     def output_folder(self) -> Path:

@@ -224,6 +224,9 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         "extract region": "reads region",
         "extract hirisplex-s": "report hirisplex-s",
         "vcf clair3-onnx": "call clair3-onnx",
+        # Phase 5: consensus compare and phase (retires raw group)
+        "raw compare": "consensus compare",
+        "raw phase": "consensus phase",
     }
 )
 

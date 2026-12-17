@@ -22,7 +22,7 @@ from .._shared import (
     ref_param,
     table_format_param,
 )
-from .raw import _yield_ref_companions
+from .consensus import _yield_ref_companions
 
 _TABLES = (
     "Also save the BAM/CRAM per-chromosome table and QC stats as "

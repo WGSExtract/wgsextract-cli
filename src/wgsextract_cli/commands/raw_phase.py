@@ -1,11 +1,11 @@
-"""``raw phase``: Mendelian trio/duo phasing of a ``.dfna`` into maternal and paternal haploid FASTAs."""
+"""``consensus phase``: Mendelian trio/duo phasing of a ``.dfna`` into maternal and paternal haploid FASTAs."""
 
 from __future__ import annotations
 
 import logging
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._specs.raw import RawPhaseParams
+from wgsextract_cli.api._specs.consensus import ConsensusPhaseParams
 from wgsextract_cli.core.atomic_output import safe_output
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
@@ -23,8 +23,8 @@ from wgsextract_cli.core.utils import get_resource_threads
 from wgsextract_cli.core.variant_files import verify_paths_exist
 
 
-def run_raw_phase(params: RawPhaseParams) -> None:
-    """Execute ``wgsextract raw phase``."""
+def run_raw_phase(params: ConsensusPhaseParams) -> None:
+    """Execute ``wgsextract consensus phase``."""
     proband_path = params.input.expanduser().absolute()
     mother_path = params.mother.expanduser().absolute() if params.mother else None
     father_path = params.father.expanduser().absolute() if params.father else None
@@ -106,4 +106,4 @@ def run_raw_phase(params: RawPhaseParams) -> None:
     human_output(render_phase_text(phase_res))
 
 
-cmd_phase = cli_handler(RawPhaseParams, run_raw_phase)
+cmd_phase = cli_handler(ConsensusPhaseParams, run_raw_phase)

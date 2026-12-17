@@ -110,7 +110,7 @@ _REFERENCE = _CALLERS | {
     "annotate/vep",
 }
 _SAME_BUILD = frozenset(
-    {"vcf/merge", "vcf/trio", "annotate/custom", "raw/compare", "raw/phase"}
+    {"vcf/merge", "vcf/trio", "annotate/custom", "consensus/compare", "consensus/phase"}
 )
 _REFERENCE_FIELDS = frozenset({"ref", "input_ref"})
 _MAX_INDEX_BYTES = 8 << 20

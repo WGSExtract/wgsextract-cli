@@ -431,7 +431,7 @@ def phase_dfasta_trio(
     """Phase ``proband_path`` into maternal and paternal haploid FASTAs."""
     if mother_path is None and father_path is None:
         raise UsageError(
-            "raw phase requires at least one parent dFASTA (--mother and/or --father)."
+            "consensus phase requires at least one parent dFASTA (--mother and/or --father)."
         )
     if unphased not in {"iupac", "n"}:
         raise UsageError("--unphased must be 'iupac' or 'n'.")

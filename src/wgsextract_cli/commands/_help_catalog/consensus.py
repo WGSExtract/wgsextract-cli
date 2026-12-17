@@ -19,4 +19,12 @@ ENTRIES: dict[str, CommandHelp] = {
         "<input stem>_MT.fasta: the mtDNA consensus sequence.",
         "wgsextract consensus mt --input sample.cram",
     ),
+    "consensus compare": _h(
+        "Concordance report (.tsv + .html) for two .dfna files or .dfna vs microarray RAW.",
+        "wgsextract consensus compare --input a.dfna.gz --input2 b.dfna.gz",
+    ),
+    "consensus phase": _h(
+        "Maternal & paternal haploid FASTAs (.hfna.gz) from child + parent .dfna.",
+        "wgsextract consensus phase --input child.dfna.gz --mother mom.dfna.gz --father dad.dfna.gz",
+    ),
 }

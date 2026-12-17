@@ -159,18 +159,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "RAW build liftover with fixture chains: positions, dropped and colliding markers, inverted-region complements, vendor layout and header rewrite, chain availability and refusals.",
         ),
     },
-    "raw": {
-        "raw compare": tested(
-            "2026-12-07",
-            "test_raw_dfasta_compare.py",
-            "Pairwise dFASTA-vs-dFASTA (SNVs, deletions, insertion contigs, regions) and dFASTA-vs-microarray concordance and mismatch reporting checked on synthetic fixtures.",
-        ),
-        "raw phase": tested(
-            "2026-12-07",
-            "test_raw_dfasta_phase.py",
-            "Mendelian trio and duo phasing of child .dfna into maternal and paternal .hfna.gz across autosomes, deletions, insertion contigs, chrM, chrY, and male chrX.",
-        ),
-    },
     "lineage": {
         "lineage y": tested(
             "2026-11-25",
@@ -350,6 +338,16 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "2026-11-25",
             "test_extract_commands.py",
             "Mitochondrial consensus checked against a planted SNP.",
+        ),
+        "consensus compare": tested(
+            "2026-12-07",
+            "test_raw_dfasta_compare.py",
+            "Pairwise dFASTA-vs-dFASTA (SNVs, deletions, insertion contigs, regions) and dFASTA-vs-microarray concordance and mismatch reporting checked on synthetic fixtures.",
+        ),
+        "consensus phase": tested(
+            "2026-12-07",
+            "test_raw_dfasta_phase.py",
+            "Mendelian trio and duo phasing of child .dfna into maternal and paternal .hfna.gz across autosomes, deletions, insertion contigs, chrM, chrY, and male chrX.",
         ),
     },
     "annotate": {

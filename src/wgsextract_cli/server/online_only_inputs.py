@@ -82,8 +82,8 @@ _ALIGNMENT_OPERATIONS = frozenset({"reads/align", "reads/realign"})
 _DFASTA_INPUT_FIELDS = {
     "inspect": ("input",),
     "microarray": ("input",),
-    "raw/compare": ("input", "input2"),
-    "raw/phase": ("input", "mother", "father"),
+    "consensus/compare": ("input", "input2"),
+    "consensus/phase": ("input", "mother", "father"),
 }
 
 
@@ -556,7 +556,9 @@ def online_only_input_entries(
                             record("ref", candidate)
                         for bound in unlisted:
                             unconfirmed_references.setdefault(bound)
-                if dfasta or (check_dfasta and op_name in {"inspect", "raw/compare"}):
+                if dfasta or (
+                    check_dfasta and op_name in {"inspect", "consensus/compare"}
+                ):
                     continue
                 suffix = path.suffix.casefold()
                 if suffix in {".bam", ".cram", ".bcf"}:

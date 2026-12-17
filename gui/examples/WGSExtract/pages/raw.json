@@ -206,7 +206,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "raw",
+              "consensus",
               "compare",
               "--input",
               "{{dfasta_compare_file1}}",

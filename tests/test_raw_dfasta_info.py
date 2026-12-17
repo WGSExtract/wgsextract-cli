@@ -12,8 +12,8 @@ import pytest
 from tests.cli_helpers import run_wgsextract
 from tests.htslib_helpers import bgzip_index, needs_htslib
 from wgsextract_cli import api
+from wgsextract_cli.api._specs.consensus import ConsensusDfastaParams
 from wgsextract_cli.api._specs.inspect import InspectParams
-from wgsextract_cli.api._specs.raw import ConsensusDfastaParams
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.main import main
 
