@@ -449,8 +449,41 @@ def _app_workspace(pixi_cmd: str) -> _Workspace:
     return _workspace(pixi_cmd, Path(manifest[1]) if manifest else None)
 
 
+_PIXI_RUN_VALUE_FLAGS = frozenset(
+    {
+        "-e",
+        "--environment",
+        "--manifest-path",
+        "--working-directory",
+        "--executable",
+    }
+)
+
+
+def _pixi_run_command_start(command: list[str]) -> int | None:
+    """Index of the wrapped executable inside a ``pixi run ...`` argv."""
+    if not command or "run" not in command[:2]:
+        return None
+    index = command.index("run") + 1
+    while index < len(command):
+        token = command[index]
+        if token == "--":
+            index += 1
+            break
+        if token in _PIXI_RUN_VALUE_FLAGS:
+            index += 2
+            continue
+        if token.startswith("-"):
+            index += 1
+            continue
+        break
+    return index if index < len(command) else None
+
+
 def _pixi_run_workspace(command: list[str]) -> _Workspace:
-    options = command[command.index("run") + 1 : command.index("-e")]
+    start = _pixi_run_command_start(command)
+    end = start if start is not None else len(command)
+    options = command[command.index("run") + 1 : end]
     manifest = None
     for index, option in enumerate(options):
         if option == "--manifest-path" and index + 1 < len(options):
@@ -460,6 +493,33 @@ def _pixi_run_workspace(command: list[str]) -> _Workspace:
             manifest = Path(option.partition("=")[2])
             break
     return _workspace(command[0], manifest)
+
+
+def pixi_run_tool_stamp(
+    command: list[str], prefix: Path
+) -> tuple[str, FileStamp] | None:
+    """Resolve and fingerprint the underlying executable of a ``pixi run`` command."""
+    start = _pixi_run_command_start(command)
+    if start is None:
+        return None
+    inner = command[start]
+    candidate = Path(inner)
+    if candidate.is_absolute():
+        stamp = file_stamp(candidate)
+        return (str(candidate), stamp) if stamp is not None else None
+    env_bin = os.pathsep.join(
+        str(d) for d in _env_bin_dirs(prefix, runtime.is_windows_host()) if d.is_dir()
+    )
+    if not env_bin:
+        return None
+    try:
+        resolved = shutil.which(inner, path=env_bin)
+    except TypeError:
+        resolved = None
+    if not resolved:
+        return None
+    stamp = file_stamp(Path(resolved))
+    return (resolved, stamp) if stamp is not None else None
 
 
 def pixi_run_install_stamp(command: list[str], env: str) -> tuple[object, ...] | None:
@@ -472,7 +532,13 @@ def pixi_run_install_stamp(command: list[str], env: str) -> tuple[object, ...] |
     marker = prefix / "conda-meta" / "pixi"
     if not marker.is_file():
         return None
-    return workspace, prefix, file_stamp(prefix), file_stamp(marker)
+    return (
+        workspace,
+        prefix,
+        file_stamp(prefix),
+        file_stamp(marker),
+        pixi_run_tool_stamp(command, prefix),
+    )
 
 
 def clear_pixi_caches() -> None:

@@ -59,7 +59,9 @@ def chunk_group_output(
     # Group files are read-once intermediates concatenated and re-sorted into
     # the final output profile during assembly. Fast level-1 BAM avoids double
     # CRAM/level-6 encoding while preserving resumable checkpoints.
-    options = ["-O", "BAM", "-l", "1"]
+    # Note: for `samtools view`, `-l` filters by read-group library name, so
+    # compression level must be passed via `--output-fmt-option level=1`.
+    options = ["-O", "BAM", "--output-fmt-option", "level=1"]
     if not streaming:
         return ChunkGroupOutput(options, [])
 

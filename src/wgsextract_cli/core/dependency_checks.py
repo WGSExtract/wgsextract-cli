@@ -64,17 +64,29 @@ def _pixi_alt_env(tool: str, path: str | None) -> str | None:
 _VERSION_LIKE_RE = re.compile(r"version|release|\bv\d", re.IGNORECASE)
 
 
-def _optional_pixi_env(command: list[str]) -> str | None:
-    """The environment of a `pixi run ... -e <env> <tool>` command, unless default."""
+def _pixi_run_env(command: list[str]) -> str | None:
+    """The environment of a `pixi run ...` command (including `default`)."""
     if not command or "run" not in command[:2]:
         return None
     if not re.split(r"[\\/]", command[0])[-1].lower().startswith("pixi"):
         return None
-    try:
-        env = command[command.index("-e") + 1]
-    except (ValueError, IndexError):
-        return None
-    return None if env == "default" else env
+    run_idx = command.index("run")
+    for index in range(run_idx + 1, len(command)):
+        token = command[index]
+        if token == "--":
+            break
+        if token in ("-e", "--environment"):
+            return command[index + 1] if index + 1 < len(command) else None
+        if token.startswith("--environment="):
+            value = token.partition("=")[2]
+            return value or None
+    return "default"
+
+
+def _optional_pixi_env(command: list[str]) -> str | None:
+    """The environment of a `pixi run ... -e <env> <tool>` command, unless default."""
+    env = _pixi_run_env(command)
+    return None if env in (None, "default") else env
 
 
 # Windows' exit codes for a process the system ended (NTSTATUS errors).
@@ -201,7 +213,7 @@ def get_tool_version(tool: str, *, full_banner: bool = False) -> str | None:
     return _tool_version_at(tool, cmd_base, full_banner=full_banner)
 
 
-_VERSION_CACHE_SCHEMA = 1
+_VERSION_CACHE_SCHEMA = 2
 _VERSION_CACHE_LOCK = threading.Lock()
 _SAFE_LOCK_HASH_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 
@@ -304,7 +316,8 @@ def _tool_version_at(tool: str, cmd_base: str, *, full_banner: bool = False) -> 
         assert_native_windows_command(full_cmd)
     except (OSError, ValueError) as error:
         return f"Error: {error}"
-    optional_env = _optional_pixi_env(full_cmd)
+    pixi_env = _pixi_run_env(full_cmd)
+    optional_env = None if pixi_env in (None, "default") else pixi_env
     install_stamp = None
     if optional_env:
         # With --no-install, Pixi can run the wrong tool from PATH when its
@@ -322,23 +335,43 @@ def _tool_version_at(tool: str, cmd_base: str, *, full_banner: bool = False) -> 
             full_cmd.insert(full_cmd.index("run") + 1, "--no-install")
         if "--frozen" not in full_cmd:
             full_cmd.insert(full_cmd.index("--no-install") + 1, "--frozen")
+    elif pixi_env is not None:
+        install_stamp = pixi_run_install_stamp(full_cmd, pixi_env)
 
     key = (tool, *full_cmd)
     executable = Path(shutil.which(full_cmd[0]) or full_cmd[0])
+    exe_stamp = file_stamp(executable)
+    abs_arg_stamps = tuple(
+        (arg, file_stamp(Path(arg))) for arg in full_cmd[1:] if Path(arg).is_absolute()
+    )
     fingerprint = (
         executable,
-        file_stamp(executable),
+        exe_stamp,
         install_stamp,
-        *(
-            (arg, file_stamp(Path(arg)))
-            for arg in full_cmd[1:]
-            if Path(arg).is_absolute()
-        ),
+        *abs_arg_stamps,
+    )
+    # Persist across runs only when the underlying tool binary can be resolved
+    # and fingerprinted (for `pixi run` wrappers, including `default`, require
+    # both the environment install marker and the wrapped executable stamp).
+    can_persist = (
+        exe_stamp is not None
+        and all(stamp is not None for _, stamp in abs_arg_stamps)
+        and (
+            pixi_env is None
+            or (
+                install_stamp is not None
+                and len(install_stamp) >= 5
+                and install_stamp[4] is not None
+            )
+        )
     )
     cached = tool_versions.get(key)
     if cached is not None and cached[0] == fingerprint:
         version = cached[1]
-    elif (persisted := _load_persistent_version(key, fingerprint)) is not None:
+    elif (
+        can_persist
+        and (persisted := _load_persistent_version(key, fingerprint)) is not None
+    ):
         tool_versions[key] = fingerprint, persisted
         version = persisted
     else:
@@ -346,7 +379,8 @@ def _tool_version_at(tool: str, cmd_base: str, *, full_banner: bool = False) -> 
         if version.startswith("Error:"):
             return version
         tool_versions[key] = fingerprint, version
-        _store_persistent_version(key, fingerprint, version)
+        if can_persist:
+            _store_persistent_version(key, fingerprint, version)
     return version if full_banner else version.partition("\n")[0]
 
 

@@ -7,6 +7,8 @@ import json
 import os
 import re
 import sqlite3
+import stat
+import sys
 from bisect import bisect_right
 from collections.abc import Callable, Sequence
 from contextlib import closing, suppress
@@ -17,11 +19,13 @@ from urllib.parse import quote
 from wgsextract_cli.core import clinical_evidence as ce
 from wgsextract_cli.core import variant_confidence as vc
 from wgsextract_cli.core._resource_budget import bcftools_thread_args
+from wgsextract_cli.core.conversion_evidence import fd_change_time
 from wgsextract_cli.core.csq_alleles import split_origin
 from wgsextract_cli.core.dependency_checks import get_tool_version
 from wgsextract_cli.core.dev_download_cache import wgsextract_cache_root
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.imputed_vcf import IMPUTED_TAG
+from wgsextract_cli.core.paths import same_stat_file, stat_identity_time_ns
 from wgsextract_cli.core.results import ResultWarning, current_result, warn
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
 from wgsextract_cli.core.variant_confidence import SPLIT_TAG
@@ -51,7 +55,7 @@ from .resource_ref_check import (
 
 _CLINICAL_TAGS = (ce.IDENTITY, ce.STARS, ce.TIER, ce.GERMLINE)
 _REF_BLOCK_ALTS = frozenset({".", "<NON_REF>", "<*>"})
-_NORMALIZED_QUERY_SCHEMA = 1
+_NORMALIZED_QUERY_SCHEMA = 2
 _NORMALIZED_QUERY_CACHE_LIMIT = 512
 
 
@@ -239,24 +243,65 @@ def _sort_command(
     return cmd
 
 
+def _normalized_query_file_identity(name: str) -> tuple[object, ...] | None:
+    try:
+        path = Path(name).resolve(strict=True)
+        lstat_info = path.lstat()
+    except OSError:
+        return None
+    if not stat.S_ISREG(lstat_info.st_mode) or not lstat_info.st_ino:
+        return None
+    change_time: int | None = None
+    if sys.platform == "win32":
+        flags = (
+            os.O_RDONLY
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0)
+            | getattr(os, "O_BINARY", 0)
+        )
+        try:
+            fd = os.open(path, flags)
+        except OSError:
+            return None
+        try:
+            opened = os.fstat(fd)
+            if (
+                not stat.S_ISREG(opened.st_mode)
+                or not opened.st_ino
+                or not same_stat_file(lstat_info, opened)
+            ):
+                return None
+            change_time = fd_change_time(fd)
+            if change_time is None:
+                return None
+            after = os.fstat(fd)
+            if not same_stat_file(opened, after) or fd_change_time(fd) != change_time:
+                return None
+            st = opened
+        except OSError:
+            return None
+        finally:
+            os.close(fd)
+    else:
+        st = lstat_info
+    return (
+        str(path),
+        st.st_dev,
+        st.st_ino,
+        st.st_size,
+        st.st_mtime_ns,
+        stat_identity_time_ns(st),
+        change_time,
+    )
+
+
 def _normalized_query_marker(vcf: str, reference: str) -> Path | None:
     identity = []
     for name in (vcf, reference, reference + ".fai"):
-        try:
-            path = Path(name).resolve()
-            st = path.stat()
-        except OSError:
+        item = _normalized_query_file_identity(name)
+        if item is None:
             return None
-        identity.append(
-            (
-                str(path),
-                st.st_dev,
-                st.st_ino,
-                st.st_size,
-                st.st_mtime_ns,
-                st.st_ctime_ns,
-            )
-        )
+        identity.append(item)
     version = (get_tool_version("bcftools") or "").splitlines()[0:1]
     digest = hashlib.sha256(
         json.dumps(

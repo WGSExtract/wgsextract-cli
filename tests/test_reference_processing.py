@@ -109,7 +109,9 @@ def _fake_download(monkeypatch, payloads, calls=None):
         data = payloads[url]
         if data is None:
             return False
-        Path(dest).write_bytes(data)
+        staged = Path(dest + ".staged")
+        staged.write_bytes(data)
+        staged.replace(dest)
         Path(dest + ".partial").unlink(missing_ok=True)
         return True
 
@@ -401,6 +403,132 @@ def test_cli6_corrupt_or_mismatched_unindexed_fasta_redownloads(
     _fake_download(monkeypatch, {genome["url"]: good}, calls)
 
     assert rp.download_and_process_genome(genome, str(tmp_path))
+    assert len(calls) == 1
+    installed = _assert_installed(tmp_path, genome["final"])
+    assert installed.read_bytes() == good
+
+
+@needs_htslib
+def test_cli6_recorded_manifest_mismatch_rejects_intact_bgzf_and_redownloads(
+    tmp_path, monkeypatch
+):
+    """A valid BGZF whose digest conflicts with the URL-specific manifest must
+    fail closed and re-download instead of falling through to `is_intact_bgzf`."""
+    import json
+
+    from wgsextract_cli.core.ref_library.download_manifest import (
+        genome_source_manifest_key,
+        manifest_path,
+    )
+
+    good = _bgzip(FASTA)
+    wrong = _bgzip(b">wrong\nACGTACGT\n")
+    genome = _genome()
+    genomes_dir = tmp_path / "genomes"
+    genomes_dir.mkdir()
+    fasta = genomes_dir / genome["final"]
+    fasta.write_bytes(wrong)
+
+    manifest_key = genome_source_manifest_key(tmp_path, genome["final"], genome["url"])
+    receipt = manifest_path(manifest_key)
+    receipt.parent.mkdir(parents=True, exist_ok=True)
+    receipt.write_text(
+        json.dumps(
+            {
+                "verification": "trust-on-first-use",
+                "url_sha256": hashlib.sha256(genome["url"].encode()).hexdigest(),
+                "sha256": hashlib.sha256(good).hexdigest(),
+                "size": len(good),
+                "etag": None,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    calls: list[tuple[str, bool]] = []
+    _fake_download(monkeypatch, {genome["url"]: good}, calls)
+
+    assert rp.download_and_process_genome(genome, str(tmp_path))
+    assert len(calls) == 1
+    installed = _assert_installed(tmp_path, genome["final"])
+    assert installed.read_bytes() == good
+
+
+@needs_htslib
+@pytest.mark.parametrize("pinned", [False, True])
+def test_cli6_unindexed_symlink_is_rejected_and_redownloaded(
+    tmp_path, monkeypatch, pinned
+):
+    """Reuse must reject symlinks without following or modifying their targets."""
+    from wgsextract_cli.core.bgzf import is_intact_bgzf
+
+    outside_dir = tmp_path / "outside"
+    outside_dir.mkdir()
+    good = _bgzip(FASTA)
+    target_bytes = good if pinned else _bgzip(b">outside\nGGGGCCCC\n")
+    outside_file = outside_dir / "real.fa.gz"
+    outside_file.write_bytes(target_bytes)
+
+    genome = _genome()
+    if pinned:
+        genome["sha256"] = hashlib.sha256(good).hexdigest()
+    download_payload = good
+
+    genomes_dir = tmp_path / "genomes"
+    genomes_dir.mkdir()
+    fasta = genomes_dir / genome["final"]
+    try:
+        fasta.symlink_to(outside_file)
+    except OSError as exc:
+        pytest.skip(f"symlinks unavailable: {exc}")
+
+    assert not is_intact_bgzf(str(fasta))
+
+    calls: list[tuple[str, bool]] = []
+    _fake_download(monkeypatch, {genome["url"]: download_payload}, calls)
+
+    assert rp.download_and_process_genome(genome, str(tmp_path))
+    assert len(calls) == 1
+    assert not fasta.is_symlink()
+    installed = _assert_installed(tmp_path, genome["final"])
+    assert installed.read_bytes() == download_payload
+    assert outside_file.read_bytes() == target_bytes
+
+
+@needs_htslib
+def test_cli6_identity_change_between_verification_and_processing_redownloads(
+    tmp_path, monkeypatch
+):
+    """If the reused FASTA is swapped after verification and before indexing,
+    reuse fails closed and re-downloads instead of indexing the swapped file."""
+    good = _bgzip(FASTA)
+    swapped = _bgzip(b">swapped\nTTTTAAAA\n")
+    genome = _genome()
+    genomes_dir = tmp_path / "genomes"
+    genomes_dir.mkdir()
+    fasta = genomes_dir / genome["final"]
+    fasta.write_bytes(good)
+
+    real_verify = rp.verify_if_recorded
+    swapped_once = False
+
+    def swap_on_verify(dest: Path, **kwargs: Any) -> bool:
+        nonlocal swapped_once
+        result = real_verify(dest, **kwargs)
+        if not swapped_once and dest == fasta:
+            swapped_once = True
+            replacement = genomes_dir / "replacement.fa.gz"
+            replacement.write_bytes(swapped)
+            replacement.replace(fasta)
+        return result
+
+    monkeypatch.setattr(rp, "verify_if_recorded", swap_on_verify)
+
+    calls: list[tuple[str, bool]] = []
+    _fake_download(monkeypatch, {genome["url"]: good}, calls)
+
+    assert rp.download_and_process_genome(genome, str(tmp_path))
+    assert swapped_once
     assert len(calls) == 1
     installed = _assert_installed(tmp_path, genome["final"])
     assert installed.read_bytes() == good

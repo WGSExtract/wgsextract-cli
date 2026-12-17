@@ -1012,3 +1012,63 @@ def test_cli8_persistent_version_cache_reuses_probe_and_invalidates_on_change(
     clear_tool_caches()
     assert get_tool_version("samtools") == "samtools 1.25"
     assert _runs(log) == 2
+
+
+@posix_pixi
+def test_cli8_persistent_version_cache_invalidates_on_default_pixi_env_tool_update(
+    fake_pixi, tmp_path, monkeypatch
+):
+    """Updating a tool in `pixi run -e default` invalidates the persisted
+    version cache even when the `pixi` binary itself is unchanged, and missing
+    install markers bypass persistence instead of serving stale cached results."""
+    cache_home = tmp_path / "xdg-cache"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache_home))
+    for name in (
+        "PIXI_ENVIRONMENT_NAME",
+        "PIXI_PREFIX",
+        "PIXI_PROJECT_ROOT",
+        "CONDA_PREFIX",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "host-python"))
+
+    default_prefix = fake_pixi.env("default", locked=("samtools",))
+    log = tmp_path / "default-probe-runs.log"
+    python_tool(
+        default_prefix / "bin",
+        "samtools",
+        _logging_runs(log) + 'print("samtools 1.24")\n',
+    )
+    resolved = get_tool_path("samtools")
+    assert resolved is not None and "-e default" in resolved
+
+    assert get_tool_version("samtools") == "samtools 1.24"
+    assert _runs(log) == 1
+
+    # Fresh process with unchanged default env reuses the persisted cache.
+    clear_tool_caches()
+    assert get_tool_version("samtools") == "samtools 1.24"
+    assert _runs(log) == 1
+
+    # Updating the tool binary inside the `default` env invalidates the cache.
+    python_tool(
+        default_prefix / "bin",
+        "samtools",
+        _logging_runs(log) + 'print("samtools 1.25")\n',
+    )
+    clear_tool_caches()
+    assert get_tool_version("samtools") == "samtools 1.25"
+    assert _runs(log) == 2
+
+    # When the env installation cannot be fingerprinted (`pixi info` unreadable),
+    # persistence is bypassed so fresh processes re-probe instead of serving
+    # or storing an unfingerprinted wrapper entry.
+    monkeypatch.setattr(dependency_checks, "get_tool_path", lambda _t: resolved)
+    fake_pixi.set(info_stdout="unreadable")
+    pixi_tools.clear_pixi_caches()
+    clear_tool_caches()
+    assert get_tool_version("samtools") == "samtools 1.25"
+    assert _runs(log) == 3
+    clear_tool_caches()
+    assert get_tool_version("samtools") == "samtools 1.25"
+    assert _runs(log) == 4

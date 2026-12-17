@@ -1324,3 +1324,68 @@ def test_cli7_annotate_vcf_drops_second_split_and_normalizes_once_across_steps(
         reference=str(ref),
     )
     assert norm_pipelines == 2
+
+
+def test_cli7_normalized_query_cache_requires_nonzero_inode_and_windows_change_time(
+    tmp_path, monkeypatch
+):
+    """Normalized-query markers reject st_ino == 0 and on Windows bind to NTFS
+    FileBasicInfo.ChangeTime, bypassing cache reuse when unavailable."""
+    from wgsextract_cli.commands.vcf import matching
+
+    cache_home = tmp_path / "xdg-cache"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache_home))
+    monkeypatch.setattr(matching, "get_tool_version", lambda _t: "bcftools 1.24")
+
+    vcf = tmp_path / "sample.vcf.gz"
+    ref = tmp_path / "ref.fa"
+    fai = tmp_path / "ref.fa.fai"
+    for p, content in (
+        (vcf, b"v"),
+        (ref, b">chr1\nACGT\n"),
+        (fai, b"chr1\t4\t6\t4\t5\n"),
+    ):
+        p.write_bytes(content)
+
+    # 1. Zero inode must bypass cache reuse on every platform.
+    real_lstat = Path.lstat
+
+    def zero_inode_lstat(self: Path) -> os.stat_result:
+        st = real_lstat(self)
+        if self == vcf.resolve():
+            return os.stat_result(
+                (
+                    st.st_mode,
+                    0,
+                    st.st_dev,
+                    st.st_nlink,
+                    st.st_uid,
+                    st.st_gid,
+                    st.st_size,
+                    st.st_atime,
+                    st.st_mtime,
+                    st.st_ctime,
+                )
+            )
+        return st
+
+    monkeypatch.setattr(Path, "lstat", zero_inode_lstat)
+    assert matching._normalized_query_marker(str(vcf), str(ref)) is None
+    assert not matching.is_query_normalized(str(vcf), str(ref))
+    monkeypatch.setattr(Path, "lstat", real_lstat)
+
+    # 2. On Windows, unavailable NTFS ChangeTime must bypass cache reuse.
+    monkeypatch.setattr(matching.sys, "platform", "win32")
+    monkeypatch.setattr(matching, "fd_change_time", lambda _fd: None)
+    assert matching._normalized_query_marker(str(vcf), str(ref)) is None
+    assert not matching.is_query_normalized(str(vcf), str(ref))
+
+    # 3. On Windows, changing NTFS ChangeTime invalidates the cache even when
+    # mtime, ctime, size, and inode are unchanged.
+    current_change_time = 10_000
+    monkeypatch.setattr(matching, "fd_change_time", lambda _fd: current_change_time)
+    matching.mark_query_normalized(str(vcf), str(ref))
+    assert matching.is_query_normalized(str(vcf), str(ref))
+
+    current_change_time = 20_000
+    assert not matching.is_query_normalized(str(vcf), str(ref))

@@ -4,22 +4,33 @@ from __future__ import annotations
 
 import io
 import logging
+import os
+import stat
 import subprocess
+import sys
 import zipfile
 import zlib
 from collections.abc import Callable
 from pathlib import Path
-from typing import IO, TYPE_CHECKING
+from typing import IO, TYPE_CHECKING, BinaryIO
 
 if TYPE_CHECKING:
     from _typeshed import WriteableBuffer
 
 from wgsextract_cli.core._bgzf_magic import _GZIP_MAGIC
 from wgsextract_cli.core._bgzf_magic import is_bgzf_stream as is_bgzf_stream
+from wgsextract_cli.core.conversion_evidence import fd_change_time
 from wgsextract_cli.core.download_progress import CancelEvent
 from wgsextract_cli.core.execution_context import context_thread
+from wgsextract_cli.core.paths import (
+    is_reparse_link,
+    same_stat_file,
+    stat_identity_time_ns,
+)
 from wgsextract_cli.core.resource_policy import configured_compression_threads
 from wgsextract_cli.core.utils import WGSExtractError, popen, wait_with_cancel
+
+RegularFileIdentity = tuple[int, int, int, int, int, int | None]
 
 _BGZF_EOF_MARKER = bytes.fromhex(
     "1f8b08040000000000ff0600424302001b0003000000000000000000"
@@ -45,32 +56,127 @@ def is_bgzf(path: str) -> bool:
         raise WGSExtractError(f"Failed to inspect gzip header for {path}: {e}") from e
 
 
-def is_intact_bgzf(path: str, cancel_event: CancelEvent | None = None) -> bool:
-    """Whether ``path`` is a complete, uncorrupted BGZF file with an EOF block."""
+def fd_regular_file_identity(fd: int) -> RegularFileIdentity | None:
+    """Stable identity for an already-open regular file descriptor, or None."""
     try:
-        if not is_bgzf(path):
-            return False
-        with open(path, "rb") as f:
-            f.seek(0, io.SEEK_END)
-            if f.tell() < len(_BGZF_EOF_MARKER):
-                return False
-            f.seek(-len(_BGZF_EOF_MARKER), io.SEEK_END)
-            if f.read(len(_BGZF_EOF_MARKER)) != _BGZF_EOF_MARKER:
-                return False
-    except (OSError, WGSExtractError):
-        return False
+        info = os.fstat(fd)
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or not info.st_ino:
+        return None
+    change_time: int | None = None
+    if sys.platform == "win32":
+        change_time = fd_change_time(fd)
+        if change_time is None:
+            return None
+    return (
+        info.st_dev,
+        info.st_ino,
+        info.st_size,
+        info.st_mtime_ns,
+        stat_identity_time_ns(info),
+        change_time,
+    )
 
-    if cancel_event and cancel_event.is_set():
-        return False
+
+def open_regular_nofollow(
+    path: Path,
+) -> tuple[BinaryIO, RegularFileIdentity] | None:
+    """Open a regular non-symlink file and capture its stable identity."""
     try:
+        lstat_info = os.lstat(path)
+    except OSError:
+        return None
+    if (
+        is_reparse_link(lstat_info)
+        or not stat.S_ISREG(lstat_info.st_mode)
+        or not lstat_info.st_ino
+    ):
+        return None
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        opened_info = os.fstat(fd)
+        if not stat.S_ISREG(opened_info.st_mode) or not same_stat_file(
+            lstat_info, opened_info
+        ):
+            os.close(fd)
+            return None
+        ident = fd_regular_file_identity(fd)
+        if ident is None:
+            os.close(fd)
+            return None
+        stream = os.fdopen(fd, "rb")
+    except OSError:
+        os.close(fd)
+        return None
+    return stream, ident
+
+
+def regular_file_identity(path: Path) -> RegularFileIdentity | None:
+    """Capture the stable identity of a regular non-symlink file at ``path``."""
+    opened = open_regular_nofollow(path)
+    if opened is None:
+        return None
+    stream, ident = opened
+    stream.close()
+    return ident
+
+
+def _check_bgzf_stream_intact(
+    stream: BinaryIO, cancel_event: CancelEvent | None
+) -> bool:
+    try:
+        stream.seek(0)
+        if not is_bgzf_stream(stream):
+            return False
+        stream.seek(0, io.SEEK_END)
+        if stream.tell() < len(_BGZF_EOF_MARKER):
+            return False
+        stream.seek(-len(_BGZF_EOF_MARKER), io.SEEK_END)
+        if stream.read(len(_BGZF_EOF_MARKER)) != _BGZF_EOF_MARKER:
+            return False
+        if cancel_event and cancel_event.is_set():
+            return False
+        stream.seek(0)
         proc = popen(
-            bgzip_command("-t", path),
+            bgzip_command("-t"),
+            stdin=stream,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
     except (OSError, WGSExtractError):
         return False
     return wait_with_cancel(proc, cancel_event)
+
+
+def is_intact_bgzf(
+    path: str,
+    cancel_event: CancelEvent | None = None,
+    *,
+    opened: BinaryIO | None = None,
+) -> bool:
+    """Whether ``path`` is a complete, uncorrupted regular BGZF file with an EOF block."""
+    if opened is not None:
+        return _check_bgzf_stream_intact(opened, cancel_event)
+    result = open_regular_nofollow(Path(path))
+    if result is None:
+        return False
+    stream, ident = result
+    with stream:
+        if not _check_bgzf_stream_intact(stream, cancel_event):
+            return False
+        if fd_regular_file_identity(stream.fileno()) != ident:
+            return False
+    return regular_file_identity(Path(path)) == ident
 
 
 class _GzipMembers(io.RawIOBase):
@@ -173,6 +279,7 @@ def ensure_bgzf(
     cancel_event: CancelEvent | None = None,
     *,
     threads: int | str | None = None,
+    before_replace: Callable[[], None] | None = None,
 ) -> str | None:
     """
     Recompress path to BGZF in place (a non-.gz file becomes path + ".gz").
@@ -229,6 +336,8 @@ def ensure_bgzf(
         from .sidecar_permissions import apply_source_read_mode
 
         apply_source_read_mode(tmp_path, path)
+        if before_replace is not None:
+            before_replace()
         Path(tmp_path).replace(new_path)
         if new_path != path:
             Path(path).unlink()

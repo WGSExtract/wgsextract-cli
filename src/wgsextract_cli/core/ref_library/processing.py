@@ -21,7 +21,15 @@ from wgsextract_cli.core.annotation_resources import (
     ProgressCallback,
 )
 from wgsextract_cli.core.atomic_output import atomic_write, publish_output_set
-from wgsextract_cli.core.bgzf import ensure_bgzf, is_intact_bgzf
+from wgsextract_cli.core.bgzf import (
+    RegularFileIdentity,
+    ensure_bgzf,
+    fd_regular_file_identity,
+    is_bgzf_stream,
+    is_intact_bgzf,
+    open_regular_nofollow,
+    regular_file_identity,
+)
 from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.dependency_checks import verify_dependencies
@@ -78,6 +86,7 @@ from wgsextract_cli.core.ref_library.download_manifest import (
     verify_if_recorded,
     warn_unpinned,
 )
+from wgsextract_cli.core.ref_library.download_sha256 import verify_sha256
 from wgsextract_cli.core.ref_library.downloads import (
     download_file,
     verify_download_sha256,
@@ -243,20 +252,72 @@ def _run_reference_tool(cmd: list[str], cancel_event: CancelEvent | None) -> boo
     )
 
 
+class _ReuseIdentityMismatch(Exception):
+    """Raised when a reused unindexed reference changes identity before/during indexing."""
+
+
+def _require_reuse_identity(path: str, expected: RegularFileIdentity | None) -> None:
+    if expected is not None and regular_file_identity(Path(path)) != expected:
+        raise _ReuseIdentityMismatch(f"Reference file identity changed: {path}")
+
+
+def _remove_genome_indexes(base_path: str) -> None:
+    """Remove generated index sidecars without touching the FASTA itself."""
+    for path in [
+        *(Path(base_path + ext) for ext in GENOME_SIDECARS),
+        Path(reference_dict_path(base_path)),
+    ]:
+        path.unlink(missing_ok=True)
+
+
 def process_reference_file(
     fasta_path: str,
     status_callback: Callable[[str], None] | None = None,
     cancel_event: CancelEvent | None = None,
     *,
     reference_uri: str | None = None,
+    expected_identity: RegularFileIdentity | None = None,
 ) -> bool:
     from wgsextract_cli.core.fasta_index import build_fasta_indexes
 
     logging.info(f"Processing reference: {fasta_path}")
 
+    active_identity: RegularFileIdentity | None = None
     try:
-        bgzf_path = ensure_bgzf(fasta_path, status_callback, cancel_event)
-    except OnlineOnlyError:
+        if expected_identity is not None:
+            opened = open_regular_nofollow(Path(fasta_path))
+            if opened is None:
+                raise _ReuseIdentityMismatch(f"Reference unavailable: {fasta_path}")
+            stream, ident = opened
+            with stream:
+                if ident != expected_identity:
+                    raise _ReuseIdentityMismatch(
+                        f"Reference file identity changed: {fasta_path}"
+                    )
+                already_bgzf = is_bgzf_stream(stream)
+            if already_bgzf:
+                bgzf_path = ensure_bgzf(fasta_path, status_callback, cancel_event)
+                if bgzf_path:
+                    _require_reuse_identity(bgzf_path, expected_identity)
+                    active_identity = expected_identity
+            else:
+                bgzf_path = ensure_bgzf(
+                    fasta_path,
+                    status_callback,
+                    cancel_event,
+                    before_replace=lambda: _require_reuse_identity(
+                        fasta_path, expected_identity
+                    ),
+                )
+                if bgzf_path:
+                    active_identity = regular_file_identity(Path(bgzf_path))
+                    if active_identity is None:
+                        raise _ReuseIdentityMismatch(
+                            f"Recompressed reference unavailable: {bgzf_path}"
+                        )
+        else:
+            bgzf_path = ensure_bgzf(fasta_path, status_callback, cancel_event)
+    except (OnlineOnlyError, _ReuseIdentityMismatch):
         raise
     except WGSExtractError as e:
         # A corrupt download: False lets the caller try the next mirror.
@@ -270,6 +331,7 @@ def process_reference_file(
 
     dict_path = reference_dict_path(bgzf_path)
     try:
+        _require_reuse_identity(bgzf_path, active_identity)
         logging.info("Generating sequence dictionary...")
         if status_callback:
             status_callback("Processing: Generating Dictionary...")
@@ -278,6 +340,7 @@ def process_reference_file(
             ["samtools", "dict", *args, bgzf_path, "-o", dict_path], cancel_event
         ):
             return False
+        _require_reuse_identity(bgzf_path, active_identity)
 
         logging.info("Indexing FASTA...")
         if status_callback:
@@ -286,7 +349,10 @@ def process_reference_file(
             bgzf_path, run=lambda command: _run_reference_tool(command, cancel_event)
         ):
             return False
+        _require_reuse_identity(bgzf_path, active_identity)
 
+    except _ReuseIdentityMismatch:
+        raise
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
         logging.error(f"Indexing failed: {e}")
         return False
@@ -345,17 +411,35 @@ def _can_reuse_unindexed_fasta(
     manifest_for: Path | None,
     url: str,
     cancel_event: CancelEvent | None,
-) -> bool:
-    """Whether an unindexed FASTA on disk is verified and can skip re-download."""
-    if not Path(final_path).is_file():
-        return False
-    if expected_sha256 is not None:
-        return verify_download_sha256(final_path, expected_sha256)
-    if manifest_for is not None:
-        recorded = recorded_sha256(manifest_for, url=url)
-        if recorded is not None and verify_download_sha256(final_path, recorded):
-            return True
-    return is_intact_bgzf(final_path, cancel_event)
+) -> RegularFileIdentity | None:
+    """Validate an unindexed regular FASTA on disk and return its stable identity.
+
+    Returns None when the file is missing, a symlink/reparse link, unverified,
+    or changes identity during verification. Never falls through to BGZF checks
+    when a pinned or recorded SHA-256 exists and mismatches.
+    """
+    path = Path(final_path)
+    opened = open_regular_nofollow(path)
+    if opened is None:
+        return None
+    stream, ident = opened
+    with stream:
+        if expected_sha256 is not None:
+            if not verify_sha256(final_path, expected_sha256, opened=stream):
+                return None
+        elif (
+            manifest_for is not None
+            and (recorded := recorded_sha256(manifest_for, url=url)) is not None
+        ):
+            if not verify_sha256(final_path, recorded, opened=stream):
+                return None
+        elif not is_intact_bgzf(final_path, cancel_event, opened=stream):
+            return None
+        if fd_regular_file_identity(stream.fileno()) != ident:
+            return None
+    if regular_file_identity(path) != ident:
+        return None
+    return ident
 
 
 def _prepare_genome_checked(
@@ -370,7 +454,9 @@ def _prepare_genome_checked(
 ) -> bool:
     target = final_path
     staging = genome_restart_dir(Path(final_path)) if restart else None
+    uri = Path(os.path.abspath(final_path)).as_uri() if staging is not None else None
     status = get_genome_status(genome_data["final"], reflib_dir)
+    processed = False
     if restart or status != "installed":
         url = genome_data["url"]
         expected = genome_data.get("sha256") or None
@@ -379,20 +465,39 @@ def _prepare_genome_checked(
             if expected is None
             else None
         )
-        reusable = False
+        reused_identity: RegularFileIdentity | None = None
         if not restart and status == "unindexed":
-            reusable = _can_reuse_unindexed_fasta(
+            reused_identity = _can_reuse_unindexed_fasta(
                 final_path, expected, manifest_for, url, cancel_event
             )
             if cancel_event and cancel_event.is_set():
                 return False
-        if reusable:
-            logging.info(
-                "Reusing verified unindexed reference %s; resuming indexing.",
-                genome_data["final"],
-            )
-            verify_if_recorded(Path(final_path))
-        else:
+        if reused_identity is not None:
+            try:
+                logging.info(
+                    "Reusing verified unindexed reference %s; resuming indexing.",
+                    genome_data["final"],
+                )
+                _require_reuse_identity(final_path, reused_identity)
+                verify_if_recorded(Path(final_path))
+                _require_reuse_identity(final_path, reused_identity)
+                if not process_reference_file(
+                    target,
+                    status_callback,
+                    cancel_event,
+                    reference_uri=uri,
+                    expected_identity=reused_identity,
+                ):
+                    return False
+                processed = True
+            except _ReuseIdentityMismatch:
+                logging.warning(
+                    "Unindexed reference %s changed after verification; re-downloading.",
+                    genome_data["final"],
+                )
+                _remove_genome_indexes(target)
+                reused_identity = None
+        if not processed:
             if staging is not None:
                 replacement = genome_restart_target(Path(final_path), url)
                 source_dir = replacement.parent
@@ -439,8 +544,7 @@ def _prepare_genome_checked(
                 return False
     else:
         verify_if_recorded(Path(final_path))
-    uri = Path(os.path.abspath(final_path)).as_uri() if staging is not None else None
-    if not process_reference_file(
+    if not processed and not process_reference_file(
         target, status_callback, cancel_event, reference_uri=uri
     ):
         return False
