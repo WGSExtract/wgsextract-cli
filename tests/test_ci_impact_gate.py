@@ -1133,3 +1133,172 @@ def test_sota6_escape_rate_summary_trips_kill_switch_above_threshold() -> None:
     empty = escape_rate_summary(0, 0)
     assert empty["escape_rate"] == 0.0
     assert empty["trip_kill_switch"] is False
+
+
+def test_sota6_backstop_cli_emits_escape_rate_and_kill_switch_trigger(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    _git_template: Path,
+) -> None:
+    """SOTA-6: backstop CLI computes escape rate from real JUnit observations,
+    writes it to report.json + step summary, and surfaces CI_DISABLE_SYMBOL_SELECTION=true
+    on both investigate and publish when above threshold."""
+    from scripts import ci_impact_backstop as backstop
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo, _git_template)
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_alpha.py").write_text(
+        "def test_a():\n    assert True\n", encoding="utf-8"
+    )
+    (repo / "tests" / "test_beta.py").write_text(
+        "def test_b():\n    assert True\n", encoding="utf-8"
+    )
+    subprocess.check_output(["git", "add", "."], cwd=repo)
+    subprocess.check_output(
+        ["git", "-c", "core.hooksPath=", "commit", "-qm", "baseline"], cwd=repo
+    )
+    baseline_sha = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=repo, text=True
+    ).strip()
+    (repo / "tests" / "test_alpha.py").write_text(
+        "def test_a():\n    assert False\n", encoding="utf-8"
+    )
+    subprocess.check_output(["git", "add", "."], cwd=repo)
+    subprocess.check_output(
+        ["git", "-c", "core.hooksPath=", "commit", "-qm", "bad merge"], cwd=repo
+    )
+    bad_sha = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=repo, text=True
+    ).strip()
+
+    junit = tmp_path / "pytest.xml"
+    junit.write_text(
+        "<testsuites><testsuite>"
+        '<testcase classname="tests.test_alpha" name="test_a">'
+        '<failure message="AssertionError">E assert False</failure></testcase>'
+        '<testcase classname="tests.test_beta" name="test_b">'
+        '<failure message="RuntimeError">E RuntimeError: boom</failure></testcase>'
+        "</testsuite></testsuites>\n",
+        encoding="utf-8",
+    )
+    report_path = tmp_path / "out" / "report.json"
+    investigate_summary = tmp_path / "out" / "investigate-summary.md"
+    publish_summary = tmp_path / "out" / "publish-summary.md"
+    opened_issues: list[tuple[str, str, str]] = []
+
+    class FakeIssueReports:
+        def __init__(self, _gh: Any) -> None:
+            pass
+
+        def issue(self, title: str, marker: str, body: str) -> None:
+            opened_issues.append((title, marker, body))
+
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(backstop, "green_nightly", lambda *_a, **_kw: baseline_sha)
+    monkeypatch.setattr(
+        backstop,
+        "replay",
+        lambda _root, _ws, sha, test, _node, _sig: (
+            "fail" if sha == bad_sha and test == "tests/test_alpha.py" else "pass"
+        ),
+    )
+    monkeypatch.setattr(
+        backstop,
+        "attribution",
+        lambda _gh, _root, commit, test: (
+            {
+                "pr": 999,
+                "commit": commit,
+                "test": test,
+                "pr_run": 12345,
+                "rule": "symbol-no-matching-edge",
+                "rule_reasons": {},
+            }
+            if test == "tests/test_alpha.py"
+            else None
+        ),
+    )
+    monkeypatch.setattr(backstop, "IssueReports", FakeIssueReports)
+
+    # 1. Operational investigate CLI path: 1 confirmed miss / 2 observed failures = 50% > 5%.
+    backstop.main(
+        [
+            "--repository",
+            "WGSExtract/wgsextract-cli",
+            "--run",
+            "55555",
+            "--junit",
+            str(junit),
+            "--report",
+            str(report_path),
+            "--summary",
+            str(investigate_summary),
+        ]
+    )
+    inv_stdout = capsys.readouterr().out
+    payload = json.loads(report_path.read_text(encoding="utf-8"))
+    assert len(payload["misses"]) == 1
+    assert payload["escape_rate"] == {
+        "confirmed_misses": 1,
+        "observed_failures": 2,
+        "escape_rate": 0.5,
+        "threshold": 0.05,
+        "trip_kill_switch": True,
+        "kill_switch_var": "CI_DISABLE_SYMBOL_SELECTION=true",
+    }
+    assert "::warning::" in inv_stdout
+    assert "CI_DISABLE_SYMBOL_SELECTION=true" in inv_stdout
+    inv_md = investigate_summary.read_text(encoding="utf-8")
+    assert "50.00%" in inv_md
+    assert "CI_DISABLE_SYMBOL_SELECTION=true" in inv_md
+
+    # 2. Operational publish CLI path consumes report.json, surfaces warning, and includes trigger in issue body.
+    backstop.main(
+        [
+            "--repository",
+            "WGSExtract/wgsextract-cli",
+            "--run",
+            "55555",
+            "--report",
+            str(report_path),
+            "--summary",
+            str(publish_summary),
+        ]
+    )
+    pub_stdout = capsys.readouterr().out
+    assert "::warning::" in pub_stdout
+    assert "CI_DISABLE_SYMBOL_SELECTION=true" in pub_stdout
+    pub_md = publish_summary.read_text(encoding="utf-8")
+    assert "TRIP KILL SWITCH" in pub_md
+    assert len(opened_issues) == 1
+    assert "CI_DISABLE_SYMBOL_SELECTION=true" in opened_issues[0][2]
+
+    # 3. Below-threshold path (0 confirmed misses / 2 observed failures) stays quiet on kill switch.
+    monkeypatch.setattr(backstop, "attribution", lambda *_a, **_kw: None)
+    quiet_report = tmp_path / "out" / "quiet-report.json"
+    quiet_summary = tmp_path / "out" / "quiet-summary.md"
+    backstop.main(
+        [
+            "--repository",
+            "WGSExtract/wgsextract-cli",
+            "--run",
+            "55556",
+            "--junit",
+            str(junit),
+            "--report",
+            str(quiet_report),
+            "--summary",
+            str(quiet_summary),
+        ]
+    )
+    quiet_stdout = capsys.readouterr().out
+    quiet_payload = json.loads(quiet_report.read_text(encoding="utf-8"))
+    assert quiet_payload["escape_rate"]["trip_kill_switch"] is False
+    assert quiet_payload["escape_rate"]["kill_switch_var"] is None
+    assert "::warning::" not in quiet_stdout
+    assert "CI_DISABLE_SYMBOL_SELECTION=true" not in quiet_summary.read_text(
+        encoding="utf-8"
+    )

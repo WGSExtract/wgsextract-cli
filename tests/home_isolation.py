@@ -100,14 +100,16 @@ def _is_exclusively_locked(path: Path) -> bool:
         handle.close()
 
 
-def external_state_owner_active(root: Path) -> bool:
-    """True when another process already holds a daemon/server lock under ``root``.
+def external_state_owner_dirs(root: Path) -> tuple[str, ...]:
+    """Return relative POSIX directories under ``root`` owned by a live external lock.
 
-    Called at ``pytest_sessionstart`` before any test executes, so a held lock
-    proves an external process (such as a running dev daemon) owns ``root``.
+    Called at ``pytest_sessionstart`` before any test executes, so a held
+    ``owner.guard`` / ``*.guard`` lock proves an external process (such as a
+    running dev daemon) owns that guard's directory subtree.
     """
     if not root.is_dir():
-        return False
+        return ()
+    owned: set[str] = set()
     stack = [root]
     while stack:
         current = stack.pop()
@@ -123,11 +125,42 @@ def external_state_owner_active(root: Path) -> bool:
                 elif child.is_file(follow_symlinks=False) and (
                     child.name == "owner.guard" or child.name.endswith(".guard")
                 ):
-                    if _is_exclusively_locked(Path(child.path)):
-                        return True
+                    guard_path = Path(child.path)
+                    if _is_exclusively_locked(guard_path):
+                        rel = guard_path.parent.relative_to(root).as_posix()
+                        owned.add(rel or ".")
             except OSError:
                 continue
-    return False
+    return tuple(sorted(owned))
+
+
+def partition_external_state_changes(
+    changes: Iterable[str], owned_dirs: Iterable[str]
+) -> tuple[list[str], list[str]]:
+    """Split ``changes`` into ``(owned, unowned)`` relative to ``owned_dirs``.
+
+    A change is exempt only if it is the locked guard's directory itself or a
+    path strictly beneath it (``prefix == "."`` covers all of ``root``).
+    """
+    prefixes = tuple(owned_dirs)
+    if not prefixes:
+        return [], list(changes)
+    owned: list[str] = []
+    unowned: list[str] = []
+    for rel in changes:
+        if any(
+            prefix == "." or rel == prefix or rel.startswith(f"{prefix}/")
+            for prefix in prefixes
+        ):
+            owned.append(rel)
+        else:
+            unowned.append(rel)
+    return owned, unowned
+
+
+def external_state_owner_active(root: Path) -> bool:
+    """True when another process already holds a daemon/server lock under ``root``."""
+    return bool(external_state_owner_dirs(root))
 
 
 def _expand_monitored_paths(targets: Iterable[Path]) -> list[Path]:

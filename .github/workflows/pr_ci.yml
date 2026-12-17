@@ -164,7 +164,7 @@ jobs:
             if [ "$CERT_UBUNTU" = true ]; then flags+=(linux-x64); fi
             if [ "$CERT_MACOS" = true ]; then flags+=(macos-arm64); fi
             if [ "$CERT_WINDOWS" = true ]; then flags+=(windows-x64); fi
-            if [ "$CERT_ARM64" = true ]; then flags+=(linux_arm64); fi
+            if [ "$CERT_ARM64" = true ]; then flags+=(linux-arm64); fi
           fi
           python3 scripts/ci_changes.py --base "$BASE" --head "$HEAD" --scan-cache out/ci-scan-cache --summary "$GITHUB_STEP_SUMMARY" "${flags[@]}" --output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Save AST scan cache

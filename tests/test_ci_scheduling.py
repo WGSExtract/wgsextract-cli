@@ -758,7 +758,7 @@ from tests.conftest import pytest_sessionfinish, pytest_sessionstart
 root_conftest._CHECKOUT_STATE = Path({str(state_dir)!r})
 """
         )
-        # Simulate the external daemon writing to state/ during the test run.
+        # 1. Writes strictly inside the live-locked guard's subtree are tolerated.
         pytester.makepyfile(
             test_guard=(
                 f"from pathlib import Path\n"
@@ -774,6 +774,34 @@ root_conftest._CHECKOUT_STATE = Path({str(state_dir)!r})
         stdout = result.stdout.str()
         assert "point state_directory at tmp_path" not in stdout
         assert "skipping checkout-state failure" in stdout
+
+        # 2. Unrelated writes outside the locked guard's subtree STILL fail the run.
+        card_locks = state_dir / "card-locks"
+        sibling_dir = state_dir / "server" / "jobs-other"
+        pytester.makepyfile(
+            test_guard=(
+                f"from pathlib import Path\n"
+                f"def test_leaks_unrelated_state():\n"
+                f"    (Path({str(jobs_dir)!r}) / 'heartbeat2.json').write_text('{{}}', encoding='utf-8')\n"
+                f"    Path({str(card_locks)!r}).mkdir(parents=True, exist_ok=True)\n"
+                f"    (Path({str(card_locks)!r}) / 'leaked.lock').write_text('x', encoding='utf-8')\n"
+                f"    Path({str(sibling_dir)!r}).mkdir(parents=True, exist_ok=True)\n"
+                f"    (Path({str(sibling_dir)!r}) / 'sibling.json').write_text('{{}}', encoding='utf-8')\n"
+            )
+        )
+        leak_result = pytester.runpytest_inprocess(
+            "--basetemp", str(pytester.path / "out" / "pytest-leak")
+        )
+        assert leak_result.ret == pytest.ExitCode.TESTS_FAILED
+        leak_stdout = leak_result.stdout.str()
+        failure_line = next(
+            line
+            for line in leak_stdout.splitlines()
+            if "point state_directory at tmp_path" in line
+        )
+        assert "card-locks/leaked.lock" in failure_line
+        assert "server/jobs-other/sibling.json" in failure_line
+        assert "heartbeat2.json" not in failure_line
     finally:
         if holder.stdin is not None:
             holder.stdin.write("stop\n")

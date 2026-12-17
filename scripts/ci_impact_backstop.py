@@ -306,85 +306,6 @@ def attribution(
     return None
 
 
-def investigate(
-    gh: GitHub,
-    junit: Path,
-    run: int,
-    output: Path,
-) -> None:
-    root = Path.cwd().resolve()
-    output = output.resolve()
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text("[]\n", encoding="utf-8")
-    if not junit.is_file():
-        print("No regular Linux JUnit; selector attribution unavailable.")
-        return
-    tests = {p.as_posix() for p in test_module_paths(Path())}
-    failed = failing_targets(junit, {test for test in tests if TEST.fullmatch(test)})
-    head = git(root, "rev-parse", "HEAD")
-    baseline = green_nightly(gh, root, run, head)
-    if not baseline or not failed:
-        print("No previous full nightly pass or no identifiable failing test files.")
-        return
-    commits = git(
-        root, "rev-list", "--reverse", "--first-parent", f"{baseline}..{head}"
-    ).splitlines()
-    if len(commits) > 100 or sum(map(len, failed.values())) > 20:
-        print("Nightly replay exceeds the automatic attribution budget.")
-        return
-    reports: list[dict[str, Any]] = []
-    for test, nodes in sorted(failed.items()):
-        for node, signature in sorted(nodes.items()):
-
-            def runner(
-                sha: str, test: str = test, node: str = node, signature: str = signature
-            ) -> str:
-                return replay(root, output.parent, sha, test, node, signature)
-
-            if runner(head) != "fail" or runner(baseline) != "pass":
-                print(f"{test}: no reproducible current failure or passing baseline")
-                continue
-            bad, why = first_bad(commits, runner)
-            print(f"{test}: {bad or 'unattributed'} ({why})")
-            if not bad:
-                continue
-            miss = attribution(gh, root, bad, test)
-            if miss and not any(
-                r["test"] == test and r["commit"] == bad for r in reports
-            ):
-                reports.append(miss)
-                output.write_text(json.dumps(reports) + "\n", encoding="utf-8")
-
-
-def publish(gh: GitHub, run: int, report: Path) -> None:
-    issues = IssueReports(gh)
-    for miss in json.loads(report.read_text(encoding="utf-8")):
-        test, commit, pr, pr_run = (
-            miss["test"],
-            miss["commit"],
-            miss["pr"],
-            miss["pr_run"],
-        )
-        if not (
-            TEST.fullmatch(test)
-            and SHA.fullmatch(commit)
-            and all(isinstance(n, int) and n > 0 for n in (pr, pr_run))
-        ):
-            raise ValueError("Invalid selector miss receipt")
-        marker = hashlib.sha256(f"{commit}:{test}".encode()).hexdigest()
-        issues.issue(
-            f"Linux symbol selector missed {test} in PR #{pr}",
-            f"<!-- ci-selector-miss:{marker} -->",
-            f"PR [#{pr} (first bad merge)](https://github.com/{gh.repository}/pull/{pr}) "
-            f"introduced reproducible failure in `{test}` at `{commit}`.\n\n"
-            "Rule: `symbol-no-matching-edge` (the legacy selector included the file, "
-            "but the enforced symbol set omitted it on the identical Git tree).\n\n"
-            f"[PR selection receipt](https://github.com/{gh.repository}/actions/runs/{pr_run}); "
-            f"[daily replay](https://github.com/{gh.repository}/actions/runs/{run}). "
-            "Add a selector regression and the missing dependency or contract edge.",
-        )
-
-
 DEFAULT_ESCAPE_RATE_THRESHOLD = 0.05
 
 
@@ -413,18 +334,233 @@ def escape_rate_summary(
     }
 
 
-def main() -> None:
+def emit_escape_rate_summary(
+    stats: dict[str, Any], *, summary: Path | None = None
+) -> str:
+    """Emit standing escape-rate status to stdout and an optional step summary."""
+    confirmed = int(stats["confirmed_misses"])
+    observed = int(stats["observed_failures"])
+    rate = float(stats["escape_rate"])
+    threshold = float(stats["threshold"])
+    trip = bool(stats["trip_kill_switch"])
+    kill_switch = stats.get("kill_switch_var")
+    if trip and kill_switch:
+        line = (
+            f"Selector escape rate: {confirmed}/{observed} "
+            f"({rate:.2%}, threshold {threshold:.2%}) — "
+            f"kill switch triggered: set repository variable {kill_switch}"
+        )
+        print(line)
+        print(f"::warning::{line}")
+    else:
+        line = (
+            f"Selector escape rate: {confirmed}/{observed} "
+            f"({rate:.2%}, threshold {threshold:.2%}) — within threshold"
+        )
+        print(line)
+    if summary is not None:
+        summary.parent.mkdir(parents=True, exist_ok=True)
+        status = f"TRIP KILL SWITCH (`{kill_switch}`)" if trip and kill_switch else "OK"
+        markdown = (
+            "\n### Linux symbol selector escape rate\n\n"
+            "| Confirmed misses | Observed failing files | Escape rate | Threshold | Action |\n"
+            "| ---: | ---: | ---: | ---: | --- |\n"
+            f"| {confirmed} | {observed} | {rate:.2%} | {threshold:.2%} | {status} |\n"
+        )
+        with summary.open("a", encoding="utf-8") as stream:
+            stream.write(markdown)
+    return line
+
+
+def _write_backstop_report(
+    output: Path, reports: list[dict[str, Any]], stats: dict[str, Any]
+) -> None:
+    output.write_text(
+        json.dumps({"misses": reports, "escape_rate": stats}) + "\n",
+        encoding="utf-8",
+    )
+
+
+def investigate(
+    gh: GitHub,
+    junit: Path,
+    run: int,
+    output: Path,
+    *,
+    summary: Path | None = None,
+    threshold: float = DEFAULT_ESCAPE_RATE_THRESHOLD,
+) -> dict[str, Any]:
+    root = Path.cwd().resolve()
+    output = output.resolve()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    stats = escape_rate_summary(0, 0, threshold=threshold)
+    _write_backstop_report(output, [], stats)
+    if not junit.is_file():
+        print("No regular Linux JUnit; selector attribution unavailable.")
+        emit_escape_rate_summary(stats, summary=summary)
+        return stats
+    tests = {p.as_posix() for p in test_module_paths(Path())}
+    failed = failing_targets(junit, {test for test in tests if TEST.fullmatch(test)})
+    observed_failures = len(failed)
+    stats = escape_rate_summary(0, observed_failures, threshold=threshold)
+    _write_backstop_report(output, [], stats)
+    head = git(root, "rev-parse", "HEAD")
+    baseline = green_nightly(gh, root, run, head)
+    if not baseline or not failed:
+        print("No previous full nightly pass or no identifiable failing test files.")
+        emit_escape_rate_summary(stats, summary=summary)
+        return stats
+    commits = git(
+        root, "rev-list", "--reverse", "--first-parent", f"{baseline}..{head}"
+    ).splitlines()
+    if len(commits) > 100 or sum(map(len, failed.values())) > 20:
+        print("Nightly replay exceeds the automatic attribution budget.")
+        emit_escape_rate_summary(stats, summary=summary)
+        return stats
+    reports: list[dict[str, Any]] = []
+    for test, nodes in sorted(failed.items()):
+        for node, signature in sorted(nodes.items()):
+
+            def runner(
+                sha: str, test: str = test, node: str = node, signature: str = signature
+            ) -> str:
+                return replay(root, output.parent, sha, test, node, signature)
+
+            if runner(head) != "fail" or runner(baseline) != "pass":
+                print(f"{test}: no reproducible current failure or passing baseline")
+                continue
+            bad, why = first_bad(commits, runner)
+            print(f"{test}: {bad or 'unattributed'} ({why})")
+            if not bad:
+                continue
+            miss = attribution(gh, root, bad, test)
+            if miss and not any(
+                r["test"] == test and r["commit"] == bad for r in reports
+            ):
+                reports.append(miss)
+                confirmed = len({r["test"] for r in reports})
+                stats = escape_rate_summary(
+                    confirmed, observed_failures, threshold=threshold
+                )
+                _write_backstop_report(output, reports, stats)
+    confirmed = len({r["test"] for r in reports})
+    stats = escape_rate_summary(confirmed, observed_failures, threshold=threshold)
+    _write_backstop_report(output, reports, stats)
+    emit_escape_rate_summary(stats, summary=summary)
+    return stats
+
+
+def publish(
+    gh: GitHub,
+    run: int,
+    report: Path,
+    *,
+    summary: Path | None = None,
+    threshold: float = DEFAULT_ESCAPE_RATE_THRESHOLD,
+) -> dict[str, Any] | None:
+    payload = json.loads(report.read_text(encoding="utf-8"))
+    raw_escape: Any = None
+    if isinstance(payload, list):
+        raw_misses = payload
+    elif isinstance(payload, dict) and isinstance(payload.get("misses"), list):
+        raw_misses = payload["misses"]
+        raw_escape = payload.get("escape_rate")
+    else:
+        raise ValueError("Invalid selector miss report format")
+
+    validated: list[tuple[str, str, int, int]] = []
+    for miss in raw_misses:
+        if not isinstance(miss, dict):
+            raise ValueError("Invalid selector miss receipt")
+        test, commit, pr, pr_run = (
+            miss["test"],
+            miss["commit"],
+            miss["pr"],
+            miss["pr_run"],
+        )
+        if not (
+            isinstance(test, str)
+            and isinstance(commit, str)
+            and TEST.fullmatch(test)
+            and SHA.fullmatch(commit)
+            and all(type(n) is int and n > 0 for n in (pr, pr_run))
+        ):
+            raise ValueError("Invalid selector miss receipt")
+        validated.append((test, commit, pr, pr_run))
+
+    stats: dict[str, Any] | None = None
+    if (
+        isinstance(raw_escape, dict)
+        and type(raw_escape.get("observed_failures")) is int
+    ):
+        confirmed = len({test for test, _, _, _ in validated})
+        stats = escape_rate_summary(
+            confirmed, raw_escape["observed_failures"], threshold=threshold
+        )
+        emit_escape_rate_summary(stats, summary=summary)
+
+    extra = ""
+    if stats is not None and stats["trip_kill_switch"]:
+        extra = (
+            f"\n\nStanding selector escape rate: {stats['confirmed_misses']}/"
+            f"{stats['observed_failures']} ({stats['escape_rate']:.2%}, "
+            f"threshold {stats['threshold']:.2%}). "
+            f"Set repository variable `{stats['kill_switch_var']}` to disable "
+            "symbol selection until the missed edges are fixed."
+        )
+
+    issues = IssueReports(gh)
+    for test, commit, pr, pr_run in validated:
+        marker = hashlib.sha256(f"{commit}:{test}".encode()).hexdigest()
+        issues.issue(
+            f"Linux symbol selector missed {test} in PR #{pr}",
+            f"<!-- ci-selector-miss:{marker} -->",
+            f"PR [#{pr} (first bad merge)](https://github.com/{gh.repository}/pull/{pr}) "
+            f"introduced reproducible failure in `{test}` at `{commit}`.\n\n"
+            "Rule: `symbol-no-matching-edge` (the legacy selector included the file, "
+            "but the enforced symbol set omitted it on the identical Git tree).\n\n"
+            f"[PR selection receipt](https://github.com/{gh.repository}/actions/runs/{pr_run}); "
+            f"[daily replay](https://github.com/{gh.repository}/actions/runs/{run}). "
+            "Add a selector regression and the missing dependency or contract edge."
+            f"{extra}",
+        )
+    return stats
+
+
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repository", required=True)
     parser.add_argument("--run", type=int, required=True)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--junit", type=Path)
-    args = parser.parse_args()
+    parser.add_argument("--summary", type=Path)
+    parser.add_argument(
+        "--escape-rate-threshold",
+        type=float,
+        default=DEFAULT_ESCAPE_RATE_THRESHOLD,
+    )
+    args = parser.parse_args(argv)
+    summary = args.summary
+    if summary is None and (env_summary := os.environ.get("GITHUB_STEP_SUMMARY")):
+        summary = Path(env_summary)
     gh = GitHub(args.repository)
     if args.junit is not None:
-        investigate(gh, args.junit, args.run, args.report)
+        investigate(
+            gh,
+            args.junit,
+            args.run,
+            args.report,
+            summary=summary,
+            threshold=args.escape_rate_threshold,
+        )
     else:
-        publish(gh, args.run, args.report)
+        publish(
+            gh,
+            args.run,
+            args.report,
+            summary=summary,
+            threshold=args.escape_rate_threshold,
+        )
 
 
 if __name__ == "__main__":

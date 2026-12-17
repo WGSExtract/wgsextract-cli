@@ -14,9 +14,10 @@ import pytest
 
 from tests.home_isolation import (
     StateSnapshot,
-    external_state_owner_active,
+    external_state_owner_dirs,
     isolate_home,
     merged_real_config_text,
+    partition_external_state_changes,
     snapshot_state,
     snapshot_targets,
     state_changes,
@@ -281,7 +282,7 @@ _snapshot_state = snapshot_state
 _state_changes = state_changes
 _CHECKOUT_STATE = repo_root() / "state"
 _CHECKOUT_STATE_SNAPSHOT = pytest.StashKey[StateSnapshot]()
-_CHECKOUT_STATE_EXTERNAL_OWNER = pytest.StashKey[bool]()
+_CHECKOUT_STATE_EXTERNAL_OWNERS = pytest.StashKey[tuple[str, ...]]()
 _REAL_CONFIG_TARGETS: tuple[Path, ...] = tuple(
     dict.fromkeys(
         [
@@ -332,8 +333,8 @@ def pytest_sessionstart(session: pytest.Session) -> None:
         if sys.platform == "darwin":
             sweep_unwritten_openmp_registrations(Path("/private/tmp"))
         session.config.stash[_CHECKOUT_STATE_SNAPSHOT] = snapshot_state(_CHECKOUT_STATE)
-        session.config.stash[_CHECKOUT_STATE_EXTERNAL_OWNER] = (
-            external_state_owner_active(_CHECKOUT_STATE)
+        session.config.stash[_CHECKOUT_STATE_EXTERNAL_OWNERS] = (
+            external_state_owner_dirs(_CHECKOUT_STATE)
         )
         _start_repo_scan_warmup(session.config)
     reload_settings()
@@ -351,15 +352,22 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
         return
     changes = state_changes(before, snapshot_state(_CHECKOUT_STATE))
     if changes:
-        shown = ", ".join(changes[:10])
-        if len(changes) > 10:
-            shown += f" (+{len(changes) - 10} more)"
-        if session.config.stash.get(_CHECKOUT_STATE_EXTERNAL_OWNER, False):
+        owned_dirs = session.config.stash.get(_CHECKOUT_STATE_EXTERNAL_OWNERS, ())
+        owned_changes, unowned_changes = partition_external_state_changes(
+            changes, owned_dirs
+        )
+        if owned_changes:
+            shown_owned = ", ".join(owned_changes[:10])
+            if len(owned_changes) > 10:
+                shown_owned += f" (+{len(owned_changes) - 10} more)"
             print(
-                f"\nNote: {_CHECKOUT_STATE} changed while an external process held "
-                f"a lock there ({shown}); skipping checkout-state failure."
+                f"\nNote: {_CHECKOUT_STATE} changed inside an externally locked "
+                f"subtree ({shown_owned}); skipping checkout-state failure for those paths."
             )
-        else:
+        if unowned_changes:
+            shown = ", ".join(unowned_changes[:10])
+            if len(unowned_changes) > 10:
+                shown += f" (+{len(unowned_changes) - 10} more)"
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
             print(
                 f"\nA test wrote {_CHECKOUT_STATE} ({shown}); "

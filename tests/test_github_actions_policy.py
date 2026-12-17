@@ -936,3 +936,49 @@ def test_ci12_app_release_watch_polls_daily_as_backstop() -> None:
     for expr in crons:
         minute, hour, *_ = expr.split()
         assert hour != "*", f"app_release_watch.yml should not poll hourly: {expr!r}"
+
+
+def test_2786_pr_ci_certified_platform_literals_accepted_by_ci_changes() -> None:
+    """Every --certified platform literal passed by pr_ci.yml must be accepted by
+    scripts/ci_changes.py (regression for linux_arm64 vs linux-arm64)."""
+    from scripts.ci_certifications import PLATFORMS
+
+    workflow = yaml.safe_load((WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["changes"]["steps"]
+    diff_step = next(step for step in steps if step.get("id") == "diff")
+    run_script = str(diff_step["run"])
+
+    certified = re.findall(
+        r'if \[ "\$CERT_[A-Z0-9_]+" = true \]; then flags\+\=\(([^)]+)\); fi',
+        run_script,
+    )
+    assert set(certified) == {
+        "generic",
+        "linux-x64",
+        "macos-arm64",
+        "windows-x64",
+        "linux-arm64",
+    }
+    valid_choices = {*PLATFORMS, "generic"}
+    assert set(certified) <= valid_choices
+
+    root = WORKFLOWS.parents[1]
+    result = subprocess.run(
+        [
+            sys.executable,
+            "scripts/ci_changes.py",
+            "--base",
+            "HEAD",
+            "--head",
+            "HEAD",
+            "--ready",
+            "--certified",
+            *certified,
+            "--print-tests",
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert result.returncode == 0, result.stderr

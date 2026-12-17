@@ -20,7 +20,7 @@ from tests.fakes.in_process_callers import (
     set_real_stand_ins,
     use_real_stand_ins,
 )
-from tests.fakes.in_process_dv import uses_in_process_dv
+from tests.fakes.in_process_dv import enable_in_process_dv
 from tests.fakes.parabricks import FakeParabricks
 from tests.htslib_helpers import needs_htslib, snp_sample, vcf_calls
 from wgsextract_cli.core import containers, parabricks, process_registry
@@ -67,7 +67,7 @@ def test_in_process_docker_rejects_typo_executable_paths(
     work_dir.mkdir()
     expose_tool_fakes(monkeypatch, host.bin, "docker")
     clear_tool_caches()
-    install_in_process_caller_fakes(monkeypatch)
+    install_in_process_caller_fakes(monkeypatch, force=True)
 
     full_command = [*command, str(work_dir)] if needs_work_dir else list(command)
     with pytest.raises(ToolExecutionError):
@@ -110,7 +110,7 @@ def test_in_process_docker_intercepts_supported_executable_paths(
     docker.add_image(image)
     expose_tool_fakes(monkeypatch, tmp_path / "docker-bin", "docker")
     clear_tool_caches()
-    install_in_process_caller_fakes(monkeypatch)
+    install_in_process_caller_fakes(monkeypatch, force=True)
 
     exe = str(dv_bin / "python") if exe_template is None else exe_template
     mounts = [str(dv_bin)] if kind == "dv-bin" else []
@@ -153,7 +153,7 @@ def test_in_process_gatk_matches_subprocess_stand_in(
         genotyped = root / "genotyped.vcf.gz"
         with monkeypatch.context() as mp:
             if in_process:
-                install_in_process_caller_fakes(mp)
+                install_in_process_caller_fakes(mp, force=True)
             version_res = run_command([gatk_exe, "--version"], capture_output=True)
             run_command(
                 [
@@ -260,7 +260,7 @@ def test_in_process_clair3_matches_subprocess_stand_in(
         env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
         with monkeypatch.context() as mp:
             if in_process:
-                install_in_process_caller_fakes(mp)
+                install_in_process_caller_fakes(mp, force=True)
             version_res = run_command(
                 [exe, "--version"],
                 env=env,
@@ -339,7 +339,7 @@ def test_in_process_parabricks_and_docker_match_subprocess_stand_in(
             expose_tool_fakes(mp, host.bin, "docker", "nvidia-smi")
             clear_tool_caches()
             if in_process:
-                install_in_process_caller_fakes(mp)
+                install_in_process_caller_fakes(mp, force=True)
             containers.run_container(
                 image,
                 [
@@ -409,7 +409,7 @@ def test_in_process_bgzip_pipe_matches_real_bgzip_binary(
         out_path = tmp_path / f"{label}.vcf.gz"
         with monkeypatch.context() as mp:
             if in_process:
-                install_in_process_caller_fakes(mp)
+                install_in_process_caller_fakes(mp, force=True)
             with out_path.open("wb") as sink:
                 proc = popen([bgzip, "-c"], stdin=subprocess.PIPE, stdout=sink)
                 assert proc.stdin is not None
@@ -431,16 +431,30 @@ def test_in_process_bgzip_pipe_matches_real_bgzip_binary(
 
 
 def test_real_stand_ins_flag_disables_in_process_interception(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``--real-stand-ins`` keeps ProcessRegistry.spawn untouched and disables DV interception."""
+    """``--real-stand-ins`` keeps ProcessRegistry.spawn untouched for both caller
+    and DV installers unless ``force=True`` is requested, and restores prior state."""
+    docker = FakeDocker(tmp_path / "bin", tmp_path / "image")
     original_spawn = process_registry.ProcessRegistry.spawn
+    prior = use_real_stand_ins()
     try:
         set_real_stand_ins(True)
         assert use_real_stand_ins() is True
         install_in_process_caller_fakes(monkeypatch)
         assert process_registry.ProcessRegistry.spawn is original_spawn
-        assert uses_in_process_dv(object()) is False
+        enable_in_process_dv(monkeypatch, docker)
+        assert process_registry.ProcessRegistry.spawn is original_spawn
+
+        with monkeypatch.context() as mp:
+            install_in_process_caller_fakes(mp, force=True)
+            assert process_registry.ProcessRegistry.spawn is not original_spawn
+        assert process_registry.ProcessRegistry.spawn is original_spawn
+
+        with monkeypatch.context() as mp:
+            enable_in_process_dv(mp, docker, force=True)
+            assert process_registry.ProcessRegistry.spawn is not original_spawn
+        assert process_registry.ProcessRegistry.spawn is original_spawn
     finally:
-        set_real_stand_ins(False)
-    assert use_real_stand_ins() is False
+        set_real_stand_ins(prior)
+    assert use_real_stand_ins() is prior

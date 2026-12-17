@@ -1744,11 +1744,17 @@ def use_real_stand_ins() -> bool:
     return _REAL_STAND_INS
 
 
-def install_in_process_caller_fakes(monkeypatch: pytest.MonkeyPatch) -> None:
+def install_in_process_caller_fakes(
+    monkeypatch: pytest.MonkeyPatch, *, force: bool = False
+) -> None:
     """Run FakeGatk, FakeClair3, FakeParabricks, FakeDocker, fake nvidia-smi,
     fake wgse-clair3, fake pharmcat_pipeline, and pipeline vcf_alleles.py stages
-    in-process at ``ProcessRegistry.spawn``."""
-    if _REAL_STAND_INS:
+    in-process at ``ProcessRegistry.spawn``.
+
+    Skipped when ``--real-stand-ins`` is active unless ``force=True`` is passed
+    by an interception-specific unit test.
+    """
+    if _REAL_STAND_INS and not force:
         return
     current_spawn = process_registry.ProcessRegistry.spawn
 
