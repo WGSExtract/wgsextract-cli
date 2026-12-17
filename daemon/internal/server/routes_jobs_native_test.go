@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 )
 
@@ -656,12 +657,13 @@ func TestNativeNextLogIncrementalRange(t *testing.T) {
 		t.Fatalf("delta headers offset=%q content-range=%q", resp3.Header.Get("X-WGSE-Log-Offset"), resp3.Header.Get("Content-Range"))
 	}
 
-	// Equal-size and larger log rotation MUST reset cleanly to 200 OK with new X-WGSE-Log-Generation.
-	if resp3.Header.Get("X-WGSE-Log-Generation") != gen1 {
-		t.Fatalf("expected stable generation across append: initial=%q delta=%q", gen1, resp3.Header.Get("X-WGSE-Log-Generation"))
+	// Append advances the cursor-bound X-WGSE-Log-Generation token.
+	gen3 := resp3.Header.Get("X-WGSE-Log-Generation")
+	if gen3 == "" || gen3 == gen1 {
+		t.Fatalf("expected advanced cursor-bound generation across append: initial=%q delta=%q", gen1, gen3)
 	}
 
-	// Equal-size replacement (19 bytes) via atomic rename.
+	// Equal-size replacement (19 bytes) via atomic rename MUST reset cleanly to 200 OK with new X-WGSE-Log-Generation.
 	equalTmp := filepath.Join(stateDir, "jobs", jobID+".equal.tmp")
 	if err := os.WriteFile(equalTmp, []byte("rotated-equal-size\n"), 0o600); err != nil {
 		t.Fatalf("WriteFile equalTmp: %v", err)
@@ -672,7 +674,7 @@ func TestNativeNextLogIncrementalRange(t *testing.T) {
 	req4, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/next/jobs/"+jobID+"/log", nil)
 	req4.Header.Set(auth.APITokenHeader, testDesktopToken)
 	req4.Header.Set("Range", "bytes=19-")
-	req4.Header.Set("X-WGSE-Log-Generation", gen1)
+	req4.Header.Set("X-WGSE-Log-Generation", gen3)
 	resp4, err := ts.Client().Do(req4)
 	if err != nil {
 		t.Fatalf("GET equal rotated range: %v", err)
@@ -680,8 +682,8 @@ func TestNativeNextLogIncrementalRange(t *testing.T) {
 	body4, _ := io.ReadAll(resp4.Body)
 	resp4.Body.Close()
 	gen4 := resp4.Header.Get("X-WGSE-Log-Generation")
-	if resp4.StatusCode != http.StatusOK || string(body4) != "rotated-equal-size\n" || gen4 == "" || gen4 == gen1 {
-		t.Fatalf("equal rotation status=%d body=%q gen=%q (old=%q)", resp4.StatusCode, string(body4), gen4, gen1)
+	if resp4.StatusCode != http.StatusOK || string(body4) != "rotated-equal-size\n" || gen4 == "" || gen4 == gen3 {
+		t.Fatalf("equal rotation status=%d body=%q gen=%q (old=%q)", resp4.StatusCode, string(body4), gen4, gen3)
 	}
 
 	// Larger replacement (34 bytes > previous offset 19) via in-place overwrite, tested with ?since_generation=.
@@ -788,8 +790,9 @@ func TestNativeNextLogIncrementalActiveSplitWrites(t *testing.T) {
 	}
 	body2, _ := io.ReadAll(resp2.Body)
 	resp2.Body.Close()
-	if resp2.StatusCode != http.StatusPartialContent || string(body2) != "élo" || resp2.Header.Get("X-WGSE-Log-Offset") != "7" {
-		t.Fatalf("split 2 status=%d body=%q offset=%q", resp2.StatusCode, string(body2), resp2.Header.Get("X-WGSE-Log-Offset"))
+	gen2 := resp2.Header.Get("X-WGSE-Log-Generation")
+	if resp2.StatusCode != http.StatusPartialContent || string(body2) != "élo" || resp2.Header.Get("X-WGSE-Log-Offset") != "7" || gen2 == "" || gen2 == gen {
+		t.Fatalf("split 2 status=%d body=%q offset=%q gen=%q", resp2.StatusCode, string(body2), resp2.Header.Get("X-WGSE-Log-Offset"), gen2)
 	}
 
 	// Append "\nnext\n" -> completes held-back CR as single LF.
@@ -806,7 +809,7 @@ func TestNativeNextLogIncrementalActiveSplitWrites(t *testing.T) {
 	req3, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/next/jobs/"+jobID+"/log", nil)
 	req3.Header.Set(auth.APITokenHeader, testDesktopToken)
 	req3.Header.Set("Range", "bytes=7-")
-	req3.Header.Set("X-WGSE-Log-Generation", gen)
+	req3.Header.Set("X-WGSE-Log-Generation", gen2)
 	resp3, err := ts.Client().Do(req3)
 	if err != nil {
 		t.Fatal(err)
@@ -818,6 +821,173 @@ func TestNativeNextLogIncrementalActiveSplitWrites(t *testing.T) {
 	}
 	if combined := string(body1) + string(body2) + string(body3); combined != "helélo\nnext\n" {
 		t.Fatalf("combined active split log = %q, want %q", combined, "helélo\nnext\n")
+	}
+}
+
+func TestNativeNextLogSameInodeSamePrefixOverwriteAndAppend(t *testing.T) {
+	t.Parallel()
+	stateDir := t.TempDir()
+	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+		StateDir:    stateDir,
+		MaxJobs:     1,
+		CancelGrace: time.Second,
+		Spawner: &serverFakeSpawner{
+			handler: func(spec jobs.WorkerLaunchSpec) jobs.WorkerProcess {
+				return newServerFakeWorker(func(_ jobs.WorkerRequest, _ io.Reader, stdout io.Writer, _ <-chan struct{}) int {
+					fmt.Fprintln(stdout, `{"event":"result","result":{"status":"ok","exit_code":0}}`)
+					return 0
+				})
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer mgr.Close(context.Background())
+
+	srv, err := New(Config{APIToken: testDesktopToken, NativeJobManager: mgr})
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	defer srv.Close()
+	ts, _ := startDesktopTestServer(t, srv)
+
+	snap, err := mgr.Submit(jobs.SubmitRequest{Op: "qc/coverage"})
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	jobID := snap.ID()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if got, gerr := mgr.Get(jobID); gerr == nil && got.Done() {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	logPath := filepath.Join(stateDir, "jobs", jobID+".log")
+	statIno := func() uint64 {
+		t.Helper()
+		f, err := os.Open(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		meta, err := confined.FileHandleMeta(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return meta.Ino
+	}
+
+	doRange := func(offset int, gen string, useIfRange bool) (*http.Response, string) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/next/jobs/"+jobID+"/log", nil)
+		req.Header.Set(auth.APITokenHeader, testDesktopToken)
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
+		if useIfRange {
+			req.Header.Set("If-Range", gen)
+		} else {
+			req.Header.Set("X-WGSE-Log-Generation", gen)
+		}
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatalf("range request failed: %v", err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return resp, string(body)
+	}
+
+	cases := []struct {
+		name   string
+		prefix string
+	}{
+		{name: "short_prefix", prefix: "header\n"},
+		{name: "full_256B_prefix", prefix: strings.Repeat("H", 256) + "\n"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			initial := tc.prefix + "old\n"
+			if err := os.WriteFile(logPath, []byte(initial), 0o600); err != nil {
+				t.Fatalf("WriteFile initial: %v", err)
+			}
+			origIno := statIno()
+
+			// Initial preview -> 200 OK.
+			req1, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/next/jobs/"+jobID+"/log", nil)
+			req1.Header.Set(auth.APITokenHeader, testDesktopToken)
+			resp1, err := ts.Client().Do(req1)
+			if err != nil {
+				t.Fatalf("initial GET: %v", err)
+			}
+			body1, _ := io.ReadAll(resp1.Body)
+			resp1.Body.Close()
+			gen1 := resp1.Header.Get("X-WGSE-Log-Generation")
+			if resp1.StatusCode != http.StatusOK || string(body1) != initial || resp1.Header.Get("X-WGSE-Log-Offset") != fmt.Sprintf("%d", len(initial)) || gen1 == "" {
+				t.Fatalf("initial status=%d body=%q offset=%q gen=%q", resp1.StatusCode, string(body1), resp1.Header.Get("X-WGSE-Log-Offset"), gen1)
+			}
+
+			// Unchanged -> 416 with identical X-WGSE-Log-Generation.
+			respUnchanged, _ := doRange(len(initial), gen1, false)
+			if respUnchanged.StatusCode != http.StatusRequestedRangeNotSatisfiable || respUnchanged.Header.Get("X-WGSE-Log-Generation") != gen1 {
+				t.Fatalf("unchanged status=%d gen=%q want 416 gen=%q", respUnchanged.StatusCode, respUnchanged.Header.Get("X-WGSE-Log-Generation"), gen1)
+			}
+
+			// 1. Same-inode, same-prefix, equal-size in-place overwrite ("...old\n" -> "...new\n") -> 200 OK reset!
+			equalContent := tc.prefix + "new\n"
+			if err := os.WriteFile(logPath, []byte(equalContent), 0o600); err != nil {
+				t.Fatalf("WriteFile equal: %v", err)
+			}
+			if gotIno := statIno(); gotIno != origIno {
+				t.Fatalf("expected same inode on equal overwrite: got %d want %d", gotIno, origIno)
+			}
+			respEqual, bodyEqual := doRange(len(initial), gen1, false)
+			genEqual := respEqual.Header.Get("X-WGSE-Log-Generation")
+			if respEqual.StatusCode != http.StatusOK || bodyEqual != equalContent || respEqual.Header.Get("X-WGSE-Log-Offset") != fmt.Sprintf("%d", len(equalContent)) || genEqual == "" || genEqual == gen1 {
+				t.Fatalf("equal overwrite status=%d body=%q offset=%q gen=%q (old=%q)", respEqual.StatusCode, bodyEqual, respEqual.Header.Get("X-WGSE-Log-Offset"), genEqual, gen1)
+			}
+
+			// 2. Same-inode, same-prefix, larger in-place overwrite ("...new\n" -> "...new-longer-line\n") -> 200 OK reset!
+			largerContent := tc.prefix + "new-longer-line\n"
+			if err := os.WriteFile(logPath, []byte(largerContent), 0o600); err != nil {
+				t.Fatalf("WriteFile larger: %v", err)
+			}
+			if gotIno := statIno(); gotIno != origIno {
+				t.Fatalf("expected same inode on larger overwrite: got %d want %d", gotIno, origIno)
+			}
+			respLarger, bodyLarger := doRange(len(equalContent), genEqual, true)
+			genLarger := respLarger.Header.Get("X-WGSE-Log-Generation")
+			if respLarger.StatusCode != http.StatusOK || bodyLarger != largerContent || respLarger.Header.Get("X-WGSE-Log-Offset") != fmt.Sprintf("%d", len(largerContent)) || genLarger == "" || genLarger == genEqual {
+				t.Fatalf("larger overwrite status=%d body=%q offset=%q gen=%q (old=%q)", respLarger.StatusCode, bodyLarger, respLarger.Header.Get("X-WGSE-Log-Offset"), genLarger, genEqual)
+			}
+
+			// 3. Normal append ("...new-longer-line\n" -> "...new-longer-line\nmore\n") -> 206 incremental delta!
+			f, err := os.OpenFile(logPath, os.O_WRONLY|os.O_APPEND, 0o600)
+			if err != nil {
+				t.Fatalf("OpenFile append: %v", err)
+			}
+			if _, err := f.WriteString("more\n"); err != nil {
+				f.Close()
+				t.Fatalf("WriteString append: %v", err)
+			}
+			f.Close()
+
+			respAppend, bodyAppend := doRange(len(largerContent), genLarger, false)
+			genAppend := respAppend.Header.Get("X-WGSE-Log-Generation")
+			wantTotal := len(largerContent) + len("more\n")
+			wantRange := fmt.Sprintf("bytes %d-%d/%d", len(largerContent), wantTotal-1, wantTotal)
+			if respAppend.StatusCode != http.StatusPartialContent || bodyAppend != "more\n" || respAppend.Header.Get("X-WGSE-Log-Offset") != fmt.Sprintf("%d", wantTotal) || respAppend.Header.Get("Content-Range") != wantRange || genAppend == "" || genAppend == genLarger {
+				t.Fatalf("normal append status=%d body=%q offset=%q range=%q gen=%q (old=%q)", respAppend.StatusCode, bodyAppend, respAppend.Header.Get("X-WGSE-Log-Offset"), respAppend.Header.Get("Content-Range"), genAppend, genLarger)
+			}
+
+			// Unchanged poll after append -> 416 with matching advanced generation.
+			respAfter, _ := doRange(wantTotal, genAppend, false)
+			if respAfter.StatusCode != http.StatusRequestedRangeNotSatisfiable || respAfter.Header.Get("X-WGSE-Log-Generation") != genAppend || respAfter.Header.Get("Content-Range") != fmt.Sprintf("bytes */%d", wantTotal) {
+				t.Fatalf("unchanged after append status=%d range=%q gen=%q (want %q)", respAfter.StatusCode, respAfter.Header.Get("Content-Range"), respAfter.Header.Get("X-WGSE-Log-Generation"), genAppend)
+			}
+		})
 	}
 }
 

@@ -35,6 +35,7 @@ import type {
 import { diagnosticAdvice } from "../src/jobs/failure-advice.ts";
 import {
   appendLogChunk,
+  isCompatibleAppendGeneration,
   nextLogPollDelayMs,
   parseContentRangeTotal,
   parseLogOffset,
@@ -1197,4 +1198,190 @@ test("#2785: createJobsApi().log resets cleanly on equal-size and larger log rot
   assert.equal(s3.generation, genC);
   assert.equal(s3.unchanged, false);
   assert.deepEqual(sentGenerations, [null, genA, genB, null]);
+});
+
+test("#2785: createJobsApi().log handles v2 cursor-bound generations across same-inode overwrites, appends, and 416 unchanged", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const originalWindow = (globalThis as Record<string, unknown>).window;
+  const originalDocument = (globalThis as Record<string, unknown>).document;
+  const originalLocation = (globalThis as Record<string, unknown>).location;
+  (globalThis as Record<string, unknown>).window = { __GFC_API_TOKEN__: "tok" };
+  (globalThis as Record<string, unknown>).document = { querySelector: () => null };
+  (globalThis as Record<string, unknown>).location = { origin: "http://127.0.0.1:8787" };
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    if (originalWindow === undefined) delete (globalThis as Record<string, unknown>).window;
+    else (globalThis as Record<string, unknown>).window = originalWindow;
+    if (originalDocument === undefined) delete (globalThis as Record<string, unknown>).document;
+    else (globalThis as Record<string, unknown>).document = originalDocument;
+    if (originalLocation === undefined) delete (globalThis as Record<string, unknown>).location;
+    else (globalThis as Record<string, unknown>).location = originalLocation;
+  });
+
+  const fileA = "11111111111111111111111111111111";
+  const fileB = "22222222222222222222222222222222";
+  const genInitial = `v2:${fileA}:11:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:11:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`;
+  const genEqual = `v2:${fileA}:11:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:11:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb`;
+  const genLarger = `v2:${fileA}:23:cccccccccccccccccccccccccccccccc:23:cccccccccccccccccccccccccccccccc`;
+  const genAppend = `v2:${fileA}:28:dddddddddddddddddddddddddddddddd:28:dddddddddddddddddddddddddddddddd`;
+  const genRotated206 = `v2:${fileB}:33:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee:33:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee`;
+
+  // Unit-check v2 append compatibility directly (including 256-byte prefix mismatch and fileId change).
+  assert.equal(isCompatibleAppendGeneration(genLarger, genAppend, 23, 28), true);
+  assert.equal(isCompatibleAppendGeneration(genAppend, genRotated206, 28, 33), false);
+  assert.equal(
+    isCompatibleAppendGeneration(
+      `v2:${fileA}:256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:300:11111111111111111111111111111111`,
+      `v2:${fileA}:256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:310:22222222222222222222222222222222`,
+      300,
+      310
+    ),
+    true
+  );
+  assert.equal(
+    isCompatibleAppendGeneration(
+      `v2:${fileA}:256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:300:11111111111111111111111111111111`,
+      `v2:${fileA}:256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:310:22222222222222222222222222222222`,
+      300,
+      310
+    ),
+    false
+  );
+
+  const sentRanges: Array<string | null> = [];
+  const sentGenerations: Array<string | null> = [];
+  let call = 0;
+
+  globalThis.fetch = (_input, init) => {
+    const headers = new Headers(init?.headers);
+    sentRanges.push(headers.get("range"));
+    sentGenerations.push(headers.get("x-wgse-log-generation"));
+    call += 1;
+    if (call === 1) {
+      return Promise.resolve(
+        new Response("header\nold\n", {
+          status: 200,
+          headers: { "x-wgse-log-offset": "11", "x-wgse-log-generation": genInitial },
+        })
+      );
+    }
+    if (call === 2) {
+      // Unchanged -> 416 with matching v2 token.
+      return Promise.resolve(
+        new Response(null, {
+          status: 416,
+          headers: { "content-range": "bytes */11", "x-wgse-log-offset": "11", "x-wgse-log-generation": genInitial },
+        })
+      );
+    }
+    if (call === 3) {
+      // 1. Same-inode, same-prefix, equal-size overwrite ("header\nold\n" -> "header\nnew\n") -> 200 OK reset.
+      return Promise.resolve(
+        new Response("header\nnew\n", {
+          status: 200,
+          headers: { "x-wgse-log-offset": "11", "x-wgse-log-generation": genEqual },
+        })
+      );
+    }
+    if (call === 4) {
+      // 2. Same-inode, same-prefix, larger overwrite ("header\nnew\n" -> "header\nnew-longer-line\n") -> 200 OK reset.
+      return Promise.resolve(
+        new Response("header\nnew-longer-line\n", {
+          status: 200,
+          headers: { "x-wgse-log-offset": "23", "x-wgse-log-generation": genLarger },
+        })
+      );
+    }
+    if (call === 5) {
+      // 3. Normal append ("more\n") -> 206 with advanced v2 cursor token MUST be accepted incrementally (no full GET!).
+      return Promise.resolve(
+        new Response("more\n", {
+          status: 206,
+          headers: { "content-range": "bytes 23-27/28", "x-wgse-log-offset": "28", "x-wgse-log-generation": genAppend },
+        })
+      );
+    }
+    if (call === 6) {
+      // Unchanged after append -> 416 with the advanced v2 token.
+      return Promise.resolve(
+        new Response(null, {
+          status: 416,
+          headers: { "content-range": "bytes */28", "x-wgse-log-offset": "28", "x-wgse-log-generation": genAppend },
+        })
+      );
+    }
+    if (call === 7) {
+      // Defense-in-depth: 206 with different v2 fileId triggers fallback full GET.
+      return Promise.resolve(
+        new Response("tail\n", {
+          status: 206,
+          headers: {
+            "content-range": "bytes 28-32/33",
+            "x-wgse-log-offset": "33",
+            "x-wgse-log-generation": genRotated206,
+          },
+        })
+      );
+    }
+    return Promise.resolve(
+      new Response("header\nreplaced-file-full-content\n", {
+        status: 200,
+        headers: { "x-wgse-log-offset": "33", "x-wgse-log-generation": genRotated206 },
+      })
+    );
+  };
+
+  const api = createJobsApi(false, () => "tok");
+  const s1 = await api.log("j-v2", new AbortController().signal);
+  assert.equal(s1.text, "header\nold\n");
+  assert.equal(s1.offset, 11);
+  assert.equal(s1.generation, genInitial);
+
+  const s2 = await api.log("j-v2", new AbortController().signal, s1);
+  assert.equal(s2.unchanged, true);
+  assert.equal(s2.text, "header\nold\n");
+  assert.equal(s2.offset, 11);
+  assert.equal(s2.generation, genInitial);
+
+  const s3 = await api.log("j-v2", new AbortController().signal, s2);
+  assert.equal(s3.unchanged, false);
+  assert.equal(s3.text, "header\nnew\n");
+  assert.equal(s3.offset, 11);
+  assert.equal(s3.generation, genEqual);
+
+  const s4 = await api.log("j-v2", new AbortController().signal, s3);
+  assert.equal(s4.unchanged, false);
+  assert.equal(s4.text, "header\nnew-longer-line\n");
+  assert.equal(s4.offset, 23);
+  assert.equal(s4.generation, genLarger);
+
+  const s5 = await api.log("j-v2", new AbortController().signal, s4);
+  assert.equal(s5.unchanged, false);
+  assert.equal(s5.text, "header\nnew-longer-line\nmore\n");
+  assert.equal(s5.offset, 28);
+  assert.equal(s5.generation, genAppend);
+
+  const s6 = await api.log("j-v2", new AbortController().signal, s5);
+  assert.equal(s6.unchanged, true);
+  assert.equal(s6.text, "header\nnew-longer-line\nmore\n");
+  assert.equal(s6.offset, 28);
+  assert.equal(s6.generation, genAppend);
+
+  const s7 = await api.log("j-v2", new AbortController().signal, s6);
+  assert.equal(s7.unchanged, false);
+  assert.equal(s7.text, "header\nreplaced-file-full-content\n");
+  assert.equal(s7.offset, 33);
+  assert.equal(s7.generation, genRotated206);
+
+  assert.deepEqual(sentRanges, [
+    null,
+    "bytes=11-",
+    "bytes=11-",
+    "bytes=11-",
+    "bytes=23-",
+    "bytes=28-",
+    "bytes=28-",
+    null,
+  ]);
+  assert.deepEqual(sentGenerations, [null, genInitial, genInitial, genEqual, genLarger, genAppend, genAppend, null]);
 });

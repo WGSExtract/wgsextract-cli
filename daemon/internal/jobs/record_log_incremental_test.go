@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 )
 
 func TestIncrementalLogSplitUTF8CRLFAndPartialLine(t *testing.T) {
@@ -210,5 +213,135 @@ func TestIncrementalLogRotationDetectsEqualAndLargerReplacements(t *testing.T) {
 	}
 	if !metaInplace.Reset || inplaceBuf.String() != "in-place overwritten even larger content\n" || metaInplace.Generation == metaLarger.Generation {
 		t.Fatalf("in-place rotation got (reset=%v, %q, gen=%q vs old=%q)", metaInplace.Reset, inplaceBuf.String(), metaInplace.Generation, metaLarger.Generation)
+	}
+}
+
+func TestIncrementalLogSameInodeSamePrefixOverwriteAndAppend(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	root, err := openConfinedJobsRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+
+	statIno := func(path string) uint64 {
+		t.Helper()
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		meta, err := confined.FileHandleMeta(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return meta.Ino
+	}
+
+	cases := []struct {
+		name   string
+		prefix string
+	}{
+		{name: "short_prefix", prefix: "header\n"},
+		{name: "full_256B_prefix", prefix: strings.Repeat("H", int(logGenerationAnchorBytes)) + "\n"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fileName := tc.name + ".log"
+			fullPath := filepath.Join(dir, fileName)
+
+			initialContent := tc.prefix + "old\n"
+			if err := os.WriteFile(fullPath, []byte(initialContent), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			origIno := statIno(fullPath)
+
+			// Initial preview.
+			var buf1 bytes.Buffer
+			var meta1 LogStreamMeta
+			if err := StreamJobLogPreviewInRoot(root, fileName, 200, 262144, false, func(m LogStreamMeta) { meta1 = m }, &buf1); err != nil {
+				t.Fatalf("initial preview: %v", err)
+			}
+			if buf1.String() != initialContent || meta1.End != int64(len(initialContent)) || meta1.Generation == "" {
+				t.Fatalf("initial got (%q, %+v)", buf1.String(), meta1)
+			}
+
+			// Unchanged poll -> no reset, no delta, same generation.
+			var unchangedBuf bytes.Buffer
+			var metaUnchanged LogStreamMeta
+			if err := StreamJobLogRangeInRoot(root, fileName, meta1.End, 200, 262144, false, meta1.Generation, func(m LogStreamMeta) { metaUnchanged = m }, &unchangedBuf); err != nil {
+				t.Fatalf("unchanged range: %v", err)
+			}
+			if metaUnchanged.Reset || unchangedBuf.Len() != 0 || metaUnchanged.End != meta1.End || metaUnchanged.Generation != meta1.Generation {
+				t.Fatalf("unchanged got (reset=%v, %q, %+v)", metaUnchanged.Reset, unchangedBuf.String(), metaUnchanged)
+			}
+
+			// 1. Same-inode, same-prefix, equal-size in-place overwrite ("...old\n" -> "...new\n").
+			equalContent := tc.prefix + "new\n"
+			if err := os.WriteFile(fullPath, []byte(equalContent), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if gotIno := statIno(fullPath); gotIno != origIno {
+				t.Fatalf("expected same inode on in-place equal overwrite: got %d want %d", gotIno, origIno)
+			}
+			var equalBuf bytes.Buffer
+			var metaEqual LogStreamMeta
+			if err := StreamJobLogRangeInRoot(root, fileName, meta1.End, 200, 262144, false, meta1.Generation, func(m LogStreamMeta) { metaEqual = m }, &equalBuf); err != nil {
+				t.Fatalf("same-prefix equal overwrite: %v", err)
+			}
+			if !metaEqual.Reset || equalBuf.String() != equalContent || metaEqual.End != int64(len(equalContent)) || metaEqual.Generation == meta1.Generation {
+				t.Fatalf("same-prefix equal overwrite got (reset=%v, %q, %+v), old gen=%q", metaEqual.Reset, equalBuf.String(), metaEqual, meta1.Generation)
+			}
+
+			// 2. Same-inode, same-prefix, larger in-place overwrite ("...new\n" -> "...new-longer-line\n").
+			largerContent := tc.prefix + "new-longer-line\n"
+			if err := os.WriteFile(fullPath, []byte(largerContent), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if gotIno := statIno(fullPath); gotIno != origIno {
+				t.Fatalf("expected same inode on in-place larger overwrite: got %d want %d", gotIno, origIno)
+			}
+			var largerBuf bytes.Buffer
+			var metaLarger LogStreamMeta
+			if err := StreamJobLogRangeInRoot(root, fileName, metaEqual.End, 200, 262144, false, metaEqual.Generation, func(m LogStreamMeta) { metaLarger = m }, &largerBuf); err != nil {
+				t.Fatalf("same-prefix larger overwrite: %v", err)
+			}
+			if !metaLarger.Reset || largerBuf.String() != largerContent || metaLarger.End != int64(len(largerContent)) || metaLarger.Generation == metaEqual.Generation {
+				t.Fatalf("same-prefix larger overwrite got (reset=%v, %q, %+v), old gen=%q", metaLarger.Reset, largerBuf.String(), metaLarger, metaEqual.Generation)
+			}
+
+			// 3. Normal append ("...new-longer-line\n" -> "...new-longer-line\nmore\n") returns incremental delta (Reset=false) with advanced generation.
+			f, err := os.OpenFile(fullPath, os.O_WRONLY|os.O_APPEND, 0o600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.WriteString("more\n"); err != nil {
+				f.Close()
+				t.Fatal(err)
+			}
+			f.Close()
+
+			var appendBuf bytes.Buffer
+			var metaAppend LogStreamMeta
+			if err := StreamJobLogRangeInRoot(root, fileName, metaLarger.End, 200, 262144, false, metaLarger.Generation, func(m LogStreamMeta) { metaAppend = m }, &appendBuf); err != nil {
+				t.Fatalf("normal append: %v", err)
+			}
+			wantEnd := int64(len(largerContent) + len("more\n"))
+			if metaAppend.Reset || appendBuf.String() != "more\n" || metaAppend.Start != metaLarger.End || metaAppend.End != wantEnd || metaAppend.Generation == "" || metaAppend.Generation == metaLarger.Generation {
+				t.Fatalf("normal append got (reset=%v, %q, %+v), prev gen=%q", metaAppend.Reset, appendBuf.String(), metaAppend, metaLarger.Generation)
+			}
+
+			// Subsequent unchanged poll with the advanced generation stays unchanged (no reset, no delta).
+			var unchangedAfterAppend bytes.Buffer
+			var metaAfter LogStreamMeta
+			if err := StreamJobLogRangeInRoot(root, fileName, metaAppend.End, 200, 262144, false, metaAppend.Generation, func(m LogStreamMeta) { metaAfter = m }, &unchangedAfterAppend); err != nil {
+				t.Fatalf("unchanged after append: %v", err)
+			}
+			if metaAfter.Reset || unchangedAfterAppend.Len() != 0 || metaAfter.End != wantEnd || metaAfter.Generation != metaAppend.Generation {
+				t.Fatalf("unchanged after append got (reset=%v, %q, %+v)", metaAfter.Reset, unchangedAfterAppend.String(), metaAfter)
+			}
+		})
 	}
 }

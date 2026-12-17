@@ -2311,10 +2311,10 @@ func OpenJobLogInRoot(root *os.Root, name string) (*os.File, os.FileInfo, error)
 
 const (
 	logGenerationAnchorBytes int64 = 256
-	logGenerationEmpty             = "v1-empty"
+	logGenerationEmpty             = "v2-empty"
 )
 
-// LogStreamMeta describes the file boundary and stable file-generation identity for a streamed log response.
+// LogStreamMeta describes the file boundary and cursor-bound file-generation identity for a streamed log response.
 type LogStreamMeta struct {
 	Start      int64
 	End        int64
@@ -2324,7 +2324,31 @@ type LogStreamMeta struct {
 	Reset      bool
 }
 
-func computeLogGeneration(f *os.File, anchorLen int64) (string, error) {
+type parsedLogGeneration struct {
+	fileID       string
+	prefixLen    int64
+	prefixHash   string
+	deliveredEnd int64
+	tailHash     string
+}
+
+func isLowerHex32(s string) bool {
+	if len(s) != 32 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+// computeLogGeneration binds a log cursor token to the file's device/inode identity,
+// its leading prefix (up to logGenerationAnchorBytes bytes), the exact deliveredEnd offset,
+// and the trailing content window immediately preceding deliveredEnd.
+func computeLogGeneration(f *os.File, deliveredEnd int64) (string, error) {
 	if f == nil {
 		return logGenerationEmpty, nil
 	}
@@ -2332,99 +2356,122 @@ func computeLogGeneration(f *os.File, anchorLen int64) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if anchorLen < 0 {
-		anchorLen = 0
+	if deliveredEnd < 0 {
+		deliveredEnd = 0
 	}
-	if anchorLen > logGenerationAnchorBytes {
-		anchorLen = logGenerationAnchorBytes
+	if deliveredEnd > meta.Size {
+		return "", io.ErrUnexpectedEOF
 	}
-	if anchorLen > meta.Size {
-		anchorLen = meta.Size
+	prefixLen := deliveredEnd
+	if prefixLen > logGenerationAnchorBytes {
+		prefixLen = logGenerationAnchorBytes
 	}
-	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "wgse-log-gen-v1\x00%d:%d:%d\x00", meta.Dev, meta.Ino, anchorLen)
-	if anchorLen > 0 {
-		prefix := make([]byte, anchorLen)
+
+	fh := sha256.New()
+	_, _ = fmt.Fprintf(fh, "wgse-log-gen-v2-file\x00%d:%d", meta.Dev, meta.Ino)
+	fileID := hex.EncodeToString(fh.Sum(nil)[:16])
+
+	ph := sha256.New()
+	_, _ = fmt.Fprintf(ph, "wgse-log-gen-v2-prefix\x00%d:%d:%d\x00", meta.Dev, meta.Ino, prefixLen)
+	if prefixLen > 0 {
+		prefix := make([]byte, prefixLen)
 		n, rerr := f.ReadAt(prefix, 0)
 		if rerr != nil && !errors.Is(rerr, io.EOF) {
 			return "", rerr
 		}
-		if int64(n) < anchorLen {
+		if int64(n) < prefixLen {
 			return "", io.ErrUnexpectedEOF
 		}
-		_, _ = h.Write(prefix[:n])
+		_, _ = ph.Write(prefix[:n])
 	}
-	sum := h.Sum(nil)
-	return fmt.Sprintf("v1-%d-%s", anchorLen, hex.EncodeToString(sum[:16])), nil
-}
+	prefixHash := hex.EncodeToString(ph.Sum(nil)[:16])
 
-func parseLogGenerationAnchor(gen string) (int64, bool) {
-	if !strings.HasPrefix(gen, "v1-") {
-		return 0, false
+	tailStart := deliveredEnd - logGenerationAnchorBytes
+	if tailStart < 0 {
+		tailStart = 0
 	}
-	rest := gen[len("v1-"):]
-	dash := strings.IndexByte(rest, '-')
-	if dash <= 0 || dash >= len(rest)-1 {
-		return 0, false
-	}
-	anchor, err := strconv.ParseInt(rest[:dash], 10, 64)
-	if err != nil || anchor < 0 || anchor > logGenerationAnchorBytes {
-		return 0, false
-	}
-	digest := rest[dash+1:]
-	if len(digest) != 32 {
-		return 0, false
-	}
-	for i := 0; i < len(digest); i++ {
-		c := digest[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-			return 0, false
+	tailLen := deliveredEnd - tailStart
+	th := sha256.New()
+	_, _ = fmt.Fprintf(th, "wgse-log-gen-v2-tail\x00%d:%d:%d:%d\x00", meta.Dev, meta.Ino, tailStart, tailLen)
+	if tailLen > 0 {
+		tail := make([]byte, tailLen)
+		n, rerr := f.ReadAt(tail, tailStart)
+		if rerr != nil && !errors.Is(rerr, io.EOF) {
+			return "", rerr
 		}
+		if int64(n) < tailLen {
+			return "", io.ErrUnexpectedEOF
+		}
+		_, _ = th.Write(tail[:n])
 	}
-	return anchor, true
+	tailHash := hex.EncodeToString(th.Sum(nil)[:16])
+
+	return fmt.Sprintf("v2:%s:%d:%s:%d:%s", fileID, prefixLen, prefixHash, deliveredEnd, tailHash), nil
 }
 
-func verifyLogGeneration(f *os.File, end int64, sinceGeneration string) (bool, string) {
-	freshAnchor := end
-	if freshAnchor > logGenerationAnchorBytes {
-		freshAnchor = logGenerationAnchorBytes
+func parseLogGeneration(gen string) (parsedLogGeneration, bool) {
+	parts := strings.Split(gen, ":")
+	if len(parts) != 6 || parts[0] != "v2" {
+		return parsedLogGeneration{}, false
 	}
+	if !isLowerHex32(parts[1]) || !isLowerHex32(parts[3]) || !isLowerHex32(parts[5]) {
+		return parsedLogGeneration{}, false
+	}
+	prefixLen, err := strconv.ParseInt(parts[2], 10, 64)
+	if err != nil || prefixLen < 0 || prefixLen > logGenerationAnchorBytes {
+		return parsedLogGeneration{}, false
+	}
+	deliveredEnd, err := strconv.ParseInt(parts[4], 10, 64)
+	if err != nil || deliveredEnd < 0 {
+		return parsedLogGeneration{}, false
+	}
+	wantPrefixLen := deliveredEnd
+	if wantPrefixLen > logGenerationAnchorBytes {
+		wantPrefixLen = logGenerationAnchorBytes
+	}
+	if prefixLen != wantPrefixLen {
+		return parsedLogGeneration{}, false
+	}
+	return parsedLogGeneration{
+		fileID:       parts[1],
+		prefixLen:    prefixLen,
+		prefixHash:   parts[3],
+		deliveredEnd: deliveredEnd,
+		tailHash:     parts[5],
+	}, true
+}
+
+func verifyLogGeneration(f *os.File, from, safeEnd int64, sinceGeneration string) (bool, string) {
 	if sinceGeneration == "" {
-		gen, err := computeLogGeneration(f, freshAnchor)
-		if err != nil {
-			return true, ""
-		}
-		return true, gen
+		return true, ""
 	}
 	if f == nil {
 		return sinceGeneration == logGenerationEmpty, logGenerationEmpty
 	}
-	anchor, ok := parseLogGenerationAnchor(sinceGeneration)
+	parsed, ok := parseLogGeneration(sinceGeneration)
 	if !ok {
-		gen, _ := computeLogGeneration(f, freshAnchor)
-		return false, gen
+		return false, ""
 	}
-	if anchor == 0 {
-		gen0, err := computeLogGeneration(f, 0)
-		if err != nil || gen0 != sinceGeneration {
-			gen, _ := computeLogGeneration(f, freshAnchor)
-			return false, gen
+	if parsed.deliveredEnd != from {
+		return false, ""
+	}
+	if parsed.deliveredEnd == 0 {
+		expected, err := computeLogGeneration(f, 0)
+		if err != nil || expected != sinceGeneration {
+			return false, ""
 		}
-		if end > 0 {
+		if safeEnd > 0 {
 			// File grew from empty to non-empty; reset once so the client receives a content-anchored generation.
-			gen, _ := computeLogGeneration(f, freshAnchor)
-			return false, gen
+			return false, ""
 		}
-		return true, gen0
+		return true, expected
 	}
-	if end < anchor {
-		gen, _ := computeLogGeneration(f, freshAnchor)
-		return false, gen
+	if safeEnd < parsed.deliveredEnd {
+		return false, ""
 	}
-	expected, err := computeLogGeneration(f, anchor)
+	expected, err := computeLogGeneration(f, parsed.deliveredEnd)
 	if err != nil || expected != sinceGeneration {
-		gen, _ := computeLogGeneration(f, freshAnchor)
-		return false, gen
+		return false, ""
 	}
 	return true, expected
 }
@@ -2606,7 +2653,8 @@ func StreamJobLogPreviewInRoot(
 // (bounded to at most `maxBytes` of the newest tail if the log grew past `maxBytes`).
 // While active is true, incomplete trailing UTF-8 sequences and a trailing lone CR are held back
 // so the byte cursor only advances across safe boundaries. When sinceGeneration does not match
-// the open file's identity/prefix anchor, it streams a fresh bounded snapshot with Reset=true.
+// the open file's device/inode identity, prefix anchor, deliveredEnd cursor, and trailing content
+// window ending at `from`, it streams a fresh bounded snapshot with Reset=true.
 func StreamJobLogRangeInRoot(
 	root *os.Root,
 	name string,
@@ -2630,10 +2678,17 @@ func StreamJobLogRangeInRoot(
 		return err
 	}
 	if f == nil {
-		matched, gen := verifyLogGeneration(nil, 0, sinceGeneration)
+		matched, gen := verifyLogGeneration(nil, from, 0, sinceGeneration)
+		if gen == "" {
+			gen = logGenerationEmpty
+		}
 		if onHeader != nil {
+			start := from
+			if !matched {
+				start = 0
+			}
 			onHeader(LogStreamMeta{
-				Start:      from,
+				Start:      start,
 				End:        0,
 				Size:       0,
 				Generation: gen,
@@ -2646,7 +2701,7 @@ func StreamJobLogRangeInRoot(
 
 	size := info.Size()
 	safeEnd := safeIncrementalEnd(f, 0, size, active)
-	matched, gen := verifyLogGeneration(f, safeEnd, sinceGeneration)
+	matched, verifiedGen := verifyLogGeneration(f, from, safeEnd, sinceGeneration)
 	if !matched {
 		start, end, berr := previewSnapshotBounds(f, size, tail, maxBytes, active)
 		if berr != nil {
@@ -2670,10 +2725,11 @@ func StreamJobLogRangeInRoot(
 	}
 
 	if from > size {
+		gen, _ := computeLogGeneration(f, safeEnd)
 		if onHeader != nil {
 			onHeader(LogStreamMeta{
 				Start:      from,
-				End:        size,
+				End:        safeEnd,
 				Size:       size,
 				Generation: gen,
 			})
@@ -2682,6 +2738,10 @@ func StreamJobLogRangeInRoot(
 	}
 	end := safeIncrementalEnd(f, from, size, active)
 	if from >= end {
+		gen := verifiedGen
+		if gen == "" {
+			gen, _ = computeLogGeneration(f, end)
+		}
 		if onHeader != nil {
 			onHeader(LogStreamMeta{
 				Start:      from,
@@ -2715,23 +2775,28 @@ func StreamJobLogRangeInRoot(
 		}
 	}
 	if start >= end {
+		gen := verifiedGen
+		if gen == "" {
+			gen, _ = computeLogGeneration(f, from)
+		}
 		if onHeader != nil {
 			onHeader(LogStreamMeta{
 				Start:      from,
-				End:        end,
+				End:        from,
 				Size:       size,
 				Generation: gen,
 			})
 		}
 		return nil
 	}
+	nextGen, _ := computeLogGeneration(f, end)
 	if onHeader != nil {
 		onHeader(LogStreamMeta{
 			Start:      start,
 			End:        end,
 			Size:       size,
 			Truncated:  jumped,
-			Generation: gen,
+			Generation: nextGen,
 		})
 	}
 	if dst == nil {

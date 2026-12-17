@@ -40,6 +40,7 @@ test("#2785: pollWhileVisible pauses while hidden, refreshes immediately on retu
     runs += 1;
     return runs === 1 ? 500 : 1_000;
   }, 500);
+  t.after(() => stop());
 
   // Immediate first run schedules a 500ms follow-up.
   await Promise.resolve();
@@ -108,6 +109,7 @@ test("#2785: tickWhileVisible pauses interval while hidden and ticks immediately
   const stop = tickWhileVisible(() => {
     ticks += 1;
   }, 1_000);
+  t.after(() => stop());
 
   // Started hidden -> no interval scheduled.
   assert.equal(ticks, 0);
@@ -116,6 +118,11 @@ test("#2785: tickWhileVisible pauses interval while hidden and ticks immediately
   // Becoming visible ticks once immediately and starts the interval.
   visibility.setHidden(false);
   assert.equal(ticks, 1);
+  assert.equal(timers.pending().length, 1);
+
+  // Firing the interval while visible ticks again and stays scheduled.
+  timers.fireNext();
+  assert.equal(ticks, 2);
   assert.equal(timers.pending().length, 1);
 
   // Hiding stops the interval.

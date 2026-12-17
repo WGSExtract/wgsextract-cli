@@ -50,6 +50,69 @@ export function parseLogGeneration(response: Response): string | undefined {
   return raw || undefined;
 }
 
+const LOG_GENERATION_V2_RE = /^v2:([0-9a-f]{32}):(\d+):([0-9a-f]{32}):(\d+):([0-9a-f]{32})$/;
+const LOG_GENERATION_ANCHOR_BYTES = 256;
+
+interface ParsedLogGenerationV2 {
+  fileId: string;
+  prefixLen: number;
+  prefixHash: string;
+  deliveredEnd: number;
+  tailHash: string;
+}
+
+function parseLogGenerationV2(raw: string): ParsedLogGenerationV2 | undefined {
+  const match = LOG_GENERATION_V2_RE.exec(raw);
+  if (!match) return undefined;
+  const [, fileId, rawPrefixLen, prefixHash, rawDeliveredEnd, tailHash] = match;
+  if (!fileId || !rawPrefixLen || !prefixHash || !rawDeliveredEnd || !tailHash) return undefined;
+  const prefixLen = Number(rawPrefixLen);
+  const deliveredEnd = Number(rawDeliveredEnd);
+  if (
+    !Number.isSafeInteger(prefixLen) ||
+    !Number.isSafeInteger(deliveredEnd) ||
+    prefixLen < 0 ||
+    prefixLen > LOG_GENERATION_ANCHOR_BYTES ||
+    deliveredEnd < 0 ||
+    prefixLen !== Math.min(LOG_GENERATION_ANCHOR_BYTES, deliveredEnd)
+  ) {
+    return undefined;
+  }
+  return {
+    fileId,
+    prefixLen,
+    prefixHash,
+    deliveredEnd,
+    tailHash,
+  };
+}
+
+export function isCompatibleAppendGeneration(
+  previous: string | undefined,
+  next: string | undefined,
+  previousOffset?: number,
+  nextOffset?: number
+): boolean {
+  if (previous === undefined || next === undefined) return true;
+  const prevParsed = parseLogGenerationV2(previous);
+  const nextParsed = parseLogGenerationV2(next);
+  if (!prevParsed || !nextParsed) {
+    return previous === next;
+  }
+  if (previousOffset !== undefined && prevParsed.deliveredEnd !== previousOffset) return false;
+  if (nextOffset !== undefined && nextParsed.deliveredEnd !== nextOffset) return false;
+  if (prevParsed.fileId !== nextParsed.fileId) return false;
+  if (nextParsed.deliveredEnd < prevParsed.deliveredEnd) return false;
+  if (nextParsed.prefixLen < prevParsed.prefixLen) return false;
+  if (nextParsed.prefixLen === prevParsed.prefixLen && nextParsed.prefixHash !== prevParsed.prefixHash) {
+    return false;
+  }
+  if (nextParsed.deliveredEnd === prevParsed.deliveredEnd && nextParsed.tailHash !== prevParsed.tailHash) {
+    return false;
+  }
+  return true;
+}
+
 export function nextLogPollDelayMs(unchangedCount: number, baseMs = LOG_POLL_BASE_MS, maxMs = LOG_POLL_MAX_MS): number {
   if (unchangedCount <= 0) return baseMs;
   return Math.min(maxMs, baseMs * 2 ** Math.min(unchangedCount, 4));

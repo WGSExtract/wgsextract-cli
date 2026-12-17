@@ -666,6 +666,11 @@ func (s *Server) serveNativeNextLogPreview(w http.ResponseWriter, r *http.Reques
 		if sinceGeneration == "" {
 			sinceGeneration = strings.TrimSpace(r.URL.Query().Get("since_generation"))
 		}
+		if sinceGeneration == "" {
+			if rawIfRange := strings.TrimSpace(r.Header.Get("If-Range")); rawIfRange != "" {
+				sinceGeneration = strings.Trim(rawIfRange, `"`)
+			}
+		}
 		headerSent := false
 		err := mgr.StreamLogRange(jobID, from, nextLogPreviewTail, nextLogPreviewMaxBytes, sinceGeneration, func(meta jobs.LogStreamMeta) {
 			headerSent = true

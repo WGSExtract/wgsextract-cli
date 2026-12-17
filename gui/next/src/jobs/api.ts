@@ -22,6 +22,7 @@ import type { DownloadConsent } from "./consent.ts";
 import { jobTimestamp } from "./format.ts";
 import {
   appendLogChunk,
+  isCompatibleAppendGeneration,
   parseContentRangeTotal,
   parseLogGeneration,
   readLogSnapshot,
@@ -415,11 +416,13 @@ export function createJobsApi(
           // File was truncated or rotated to a different generation; fall through to full snapshot.
         } else if (rangeResp.status === 206) {
           const chunk = await readLogSnapshot(rangeResp);
-          const generationChanged =
-            previous.generation !== undefined &&
-            chunk.generation !== undefined &&
-            chunk.generation !== previous.generation;
-          if (!generationChanged) {
+          const compatibleGeneration = isCompatibleAppendGeneration(
+            previous.generation,
+            chunk.generation,
+            previous.offset,
+            chunk.offset
+          );
+          if (compatibleGeneration) {
             const merged = chunk.truncated
               ? { text: chunk.text, truncated: true }
               : appendLogChunk(previous.text, chunk.text, previous.truncated);
@@ -431,7 +434,7 @@ export function createJobsApi(
               fullUrl: resolveFullLogUrl(id, rangeResp, previous.fullUrl),
             };
           }
-          // File rotated to a new generation; fall through to full snapshot.
+          // File rotated to an incompatible generation; fall through to full snapshot.
         } else if (rangeResp.ok) {
           const snapshot = await readLogSnapshot(rangeResp);
           const unchanged =
