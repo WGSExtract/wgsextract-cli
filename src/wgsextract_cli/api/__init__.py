@@ -12,7 +12,7 @@ Every operation takes a frozen ``*Params`` dataclass and returns a
 Operations raise ``CommandFailed`` (carrying the failed ``Result``) unless
 called with ``check=False``. They accept a ``progress`` callback and a
 ``CancelToken``. Operations that write files or run long run one at a time
-per process; quick read-only ones (``inspect``, ``info chip``, ``lookup variant``,
+per process; quick read-only ones (``inspect``, ``microarray identify``, ``lookup variant``,
 ``library facts``, ``library list``, ``library show``, ``library scan``,
 ``library examples``, ``ref status``, ``ref recheck``, ``ref list``,
 ``report diff``, ``tools check``, ``tools list``)
@@ -36,8 +36,8 @@ the block, on that thread and the worker threads they start.
 The CLI is built on this layer: each migrated command's options are generated
 from its Params fields, so the API and ``--help`` cannot drift.
 
-Stability: the names exported here and the group modules (``api.info``,
-``api.inspect``, ``api.qc``, ``api.ancestry``, ``api.health``,
+Stability: the names exported here and the group modules (``api.inspect``,
+``api.qc``, ``api.ancestry``, ``api.health``,
 ``api.reads``, ``api.call``, ``api.consensus``, ``api.annotate``,
 ``api.vcf``, ``api.lineage``, ``api.methylation``,
 ``api.microarray``, ``api.ref``, ``api.report``,
@@ -88,7 +88,6 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "CallYParams": ("._specs.extract", "CallYParams"),
     "CancelToken": ("wgsextract_cli.core.operation_signals", "CancelToken"),
     "Cancelled": ("wgsextract_cli.core.operation_signals", "Cancelled"),
-    "ChipParams": ("._specs.info", "ChipParams"),
     "CohortExportBeaconParams": ("._specs.cohort", "CohortExportBeaconParams"),
     "CohortExportBurdenParams": ("._specs.cohort", "CohortExportBurdenParams"),
     "CohortSummarizeParams": ("._specs.cohort", "CohortSummarizeParams"),
@@ -142,9 +141,10 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "MethylationPileupParams": ("._specs.methylation", "MethylationPileupParams"),
     "MethylationRegionsParams": ("._specs.methylation", "MethylationRegionsParams"),
     "MicroarrayCompareParams": ("._specs.microarray", "MicroarrayCompareParams"),
+    "MicroarrayIdentifyParams": ("._specs.microarray", "MicroarrayIdentifyParams"),
     "MicroarrayLiftoverParams": ("._specs.microarray", "MicroarrayLiftoverParams"),
+    "MicroarrayMakeParams": ("._specs.microarray", "MicroarrayMakeParams"),
     "MicroarrayMergeParams": ("._specs.microarray", "MicroarrayMergeParams"),
-    "MicroarrayParams": ("._specs.microarray", "MicroarrayParams"),
     "MissingDependencyError": ("wgsextract_cli.core.utils", "MissingDependencyError"),
     "MultiqcParams": ("._specs.qc", "MultiqcParams"),
     "Params": ("._params", "Params"),
@@ -242,7 +242,6 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "consensus": (".consensus", None),
     "dev": (".dev", None),
     "health": (".health", None),
-    "info": (".info", None),
     "inspect": (".inspect", None),
     "json_schema": ("._params", "json_schema"),
     "library": (".library", None),

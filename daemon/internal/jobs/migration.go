@@ -23,7 +23,7 @@ import (
 const (
 	// ExpectedMigrationVersion MUST equal wgsextract_cli.core.command_migration.MIGRATION_VERSION.
 	// Kept in sync by the Python/Go parity test in tests/test_command_migration_cli.py.
-	ExpectedMigrationVersion = 13
+	ExpectedMigrationVersion = 14
 
 	// MigrationMarkerSchema matches command_migration.MARKER_SCHEMA.
 	MigrationMarkerSchema = "wgsextract.command-migration/1"

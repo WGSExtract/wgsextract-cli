@@ -68,7 +68,7 @@ func (r *ReceiptFileIdentity) Clone() *ReceiptFileIdentity {
 }
 
 // SexReceipt is a validated, typed observed-sex receipt extracted from a succeeded
-// library/facts/detect-sex or Y-corroborated detailed info/chip job record.
+// library/facts/detect-sex or Y-corroborated detailed microarray/identify job record.
 type SexReceipt struct {
 	JobID          string
 	Op             string

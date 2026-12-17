@@ -464,7 +464,7 @@ function Install-App {
         $Directory,
         (Join-Path $Directory "wgsextract-gui.exe"),
         (Join-Path $Directory "uninstall.exe"),
-        (Join-Path $Directory "daemon\wgsextractd.exe"),
+        (Join-Path $Directory "wgsextractd.exe"),
         (Join-Path $Directory "examples\EmbeddedBundle")
     )
     Assert-UninstallEntry -Scope $Scope -Directory $Directory

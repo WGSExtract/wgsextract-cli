@@ -20,7 +20,7 @@ from tests.htslib_helpers import (
 from tests.microarray_helpers import microarray_params
 from tests.vcf_pipeline_helpers import fast_bgzip_bytes
 from tests.vep_pgs_helpers import bgzip_index_fast
-from wgsextract_cli.api.microarray import MicroarrayParams
+from wgsextract_cli.api.microarray import MicroarrayMakeParams
 from wgsextract_cli.commands import microarray
 from wgsextract_cli.commands._microarray import combined as _microarray_combined
 from wgsextract_cli.commands._microarray import vcf as _microarray_vcf
@@ -490,8 +490,8 @@ def test_unknown_microarray_formats_are_refused(tmp_path, formats):
     # #351 security review: an unknown name was used in template and output
     # paths, with a generic .txt fallback.
     with pytest.raises(UsageError, match="Unknown microarray format"):
-        MicroarrayParams(input=tmp_path / "a.bam", formats=formats)
-    MicroarrayParams(input=tmp_path / "a.bam", formats="aadr_1240k+ho,23andMe_V35")
+        MicroarrayMakeParams(input=tmp_path / "a.bam", formats=formats)
+    MicroarrayMakeParams(input=tmp_path / "a.bam", formats="aadr_1240k+ho,23andMe_V35")
 
 
 def test_the_cli_refuses_an_unknown_format_before_touching_input_or_outdir(
@@ -504,6 +504,7 @@ def test_the_cli_refuses_an_unknown_format_before_touching_input_or_outdir(
         main(
             [
                 "microarray",
+                "make",
                 "--input",
                 str(tmp_path / "missing.cram"),
                 "--outdir",

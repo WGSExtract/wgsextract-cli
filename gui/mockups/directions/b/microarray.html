@@ -79,12 +79,12 @@
       </div>
       <div class="card">
         <div class="card__header"><h2 class="card__title">Request</h2><button class="btn btn--sm btn--ghost" type="button" data-toast="Copied"><i data-icon="copy"></i>Copy</button></div>
-        <pre class="b-log" tabindex="0"><code>POST /v1/ops/microarray
+        <pre class="b-log" tabindex="0"><code>POST /v1/ops/microarray/make
 {"input": "…/HG002/HG002.GRCh38.30x.cram",
  "formats": "all,23andme_v5,ancestry_v2,
              ftdna_v3,myheritage_v2",
  "threads": 12}</code></pre>
-        <pre class="b-log" tabindex="0"><code>wgsextract microarray \
+        <pre class="b-log" tabindex="0"><code>wgsextract microarray make \
   --input …/HG002.GRCh38.30x.cram \
   --formats all,23andme_v5,ancestry_v2,ftdna_v3,myheritage_v2</code></pre>
       </div>

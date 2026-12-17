@@ -10,7 +10,7 @@ from pathlib import Path
 from pyliftover import LiftOver
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._specs.microarray import MicroarrayParams
+from wgsextract_cli.api._specs.microarray import MicroarrayMakeParams
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.aadr_resources import (
     require_aadr_2m,
@@ -160,13 +160,13 @@ def retains_combined_kit(build: str | None, formats: str) -> bool | None:
     return is_t2t_build(build) or not _legacy_calls_in_scratch(panels)
 
 
-def run_microarray(params: MicroarrayParams) -> None:
-    """``microarray``."""
+def run_microarray(params: MicroarrayMakeParams) -> None:
+    """``microarray make``."""
     with contextlib.ExitStack() as cleanup:
         _run(params, cleanup)
 
 
-def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
+def _run(params: MicroarrayMakeParams, cleanup: contextlib.ExitStack) -> None:
     quality_policy(params)
     if quirks_mode(params) == "vendor":
         load_strand_quirks()
@@ -686,7 +686,7 @@ def _aadr_targets(
 
 
 def _output_units(
-    params: MicroarrayParams,
+    params: MicroarrayMakeParams,
     outdir: str,
     base_name: str,
     indel_bindings: dict[str, str],
@@ -735,7 +735,7 @@ def _unit_of(record: FileRecord) -> str:
 
 
 def _finish_run(
-    params: MicroarrayParams,
+    params: MicroarrayMakeParams,
     units: dict[str, reuse.Unit],
     inputs: dict[str, object],
     outdir: str,
@@ -778,8 +778,8 @@ def _finish_run(
 
 
 def _vcf_input_layout(
-    params: MicroarrayParams,
-) -> tuple[str | None, bool, MicroarrayParams]:
+    params: MicroarrayMakeParams,
+) -> tuple[str | None, bool, MicroarrayMakeParams]:
     """The sample to select from the input VCF (None when it has just one),
     whether it is a gVCF, and the params to call it with. A gVCF's reference
     blocks say which sites were called, so unless --assume-hom-ref (or
@@ -808,4 +808,4 @@ def _vcf_input_layout(
     return (samples[index] if len(samples) > 1 else None), gvcf, params
 
 
-run = cli_handler(MicroarrayParams, run_microarray)
+run = cli_handler(MicroarrayMakeParams, run_microarray)

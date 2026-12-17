@@ -348,7 +348,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "exons",
     "sample"
   ),
-  "info/chip": recipe(
+  "microarray/identify": recipe(
     "next.data.run.info-chip.action",
     "next.data.run.info-chip.output",
     "next.data.run.info-chip.lesson",
@@ -531,7 +531,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "combine_strands",
     tableFormat
   ),
-  microarray: {
+  "microarray/make": {
     ...recipe(
       "next.data.run.microarray.action",
       "next.data.run.microarray.output",

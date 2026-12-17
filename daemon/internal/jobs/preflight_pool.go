@@ -25,11 +25,22 @@ const (
 	warmPreflightMaxIdle          = 2
 	warmPreflightIdleTTL          = 60 * time.Second
 	warmPreflightMaxRequests      = 200
-	warmPreflightHandshakeTimeout = 5 * time.Second
+	warmPreflightHandshakeTimeout = 15 * time.Second
 	warmPreflightShutdownWait     = 3 * time.Second
 )
 
-var errServeUnsupported = errors.New("plan_helper --serve protocol unsupported")
+var (
+	errServeUnsupported      = errors.New("plan_helper --serve protocol unsupported")
+	errWarmWorkerExitedEarly = errors.New("warm preflight worker exited during handshake")
+	errWarmFallbackOneShot   = errors.New("warm preflight worker unavailable; fall back to one-shot")
+)
+
+func preflightContextRequestError(err error) *RequestError {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return &RequestError{Status: http.StatusGatewayTimeout, Code: "preflight_timeout", Message: "Operation preflight timed out."}
+	}
+	return &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight was cancelled."}
+}
 
 type serveReadyBanner struct {
 	Ready    bool `json:"ready"`
@@ -62,10 +73,10 @@ func isIdempotentPreflightAction(action string) bool {
 }
 
 type warmPreflightWorker struct {
-	key      string
-	cmd      *exec.Cmd
-	stdin    io.WriteCloser
-	stdout   *bufio.Reader
+	key    string
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	stdout *bufio.Reader
 	// exited closes as soon as the child's stderr pipe hits EOF (indicating
 	// process exit) WITHOUT calling cmd.Wait(), keeping the OS PID pinned
 	// (unrecyclable) until terminate() finishes signalling and reaps via cmd.Wait().
@@ -79,6 +90,12 @@ type warmPreflightWorker struct {
 }
 
 func (w *warmPreflightWorker) alive() bool {
+	w.termMu.Lock()
+	terminated := w.terminated
+	w.termMu.Unlock()
+	if terminated {
+		return false
+	}
 	select {
 	case <-w.exited:
 		return false
@@ -136,12 +153,13 @@ func (w *warmPreflightWorker) terminate() {
 }
 
 type preflightWorkerPool struct {
-	mu          sync.Mutex
-	idle        []*warmPreflightWorker
-	active      map[*warmPreflightWorker]struct{}
-	unsupported map[string]bool
-	reaper      *time.Timer
-	closed      bool
+	mu                   sync.Mutex
+	idle                 []*warmPreflightWorker
+	active               map[*warmPreflightWorker]struct{}
+	unsupported          map[string]bool
+	reaper               *time.Timer
+	closed               bool
+	testOnReleaseDiscard func() // optional test seam invoked while releaseDiscard runs
 }
 
 // canonicalEnvEntries normalizes environment slices into deterministic sorted order
@@ -184,7 +202,7 @@ func canonicalEnvEntries(env []string) []string {
 	return out
 }
 
-func warmWorkerKey(executable string, args []string, cwd string, env []string) string {
+func warmWorkerKeyWithIdentity(executable string, args []string, cwd string, env []string, exeIdentity string) string {
 	h := sha256.New()
 	h.Write([]byte(executable))
 	h.Write([]byte{0})
@@ -199,7 +217,13 @@ func warmWorkerKey(executable string, args []string, cwd string, env []string) s
 		h.Write([]byte(entry))
 		h.Write([]byte{0})
 	}
+	h.Write([]byte{0})
+	h.Write([]byte(exeIdentity))
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+func warmWorkerKey(executable string, args []string, cwd string, env []string) string {
+	return warmWorkerKeyWithIdentity(executable, args, cwd, env, executableFingerprint(executable))
 }
 
 func (p *preflightWorkerPool) isUnsupported(key string) bool {
@@ -286,8 +310,12 @@ func (p *preflightWorkerPool) registerActive(w *warmPreflightWorker) bool {
 func (p *preflightWorkerPool) releaseDiscard(w *warmPreflightWorker) {
 	p.mu.Lock()
 	delete(p.active, w)
+	hook := p.testOnReleaseDiscard
 	p.mu.Unlock()
 	w.terminate()
+	if hook != nil {
+		hook()
+	}
 }
 
 func (p *preflightWorkerPool) checkin(w *warmPreflightWorker) {
@@ -369,6 +397,7 @@ func (e *PythonPreflightEvaluator) Close() {
 	if e == nil {
 		return
 	}
+	e.InvalidateStaticCaches()
 	e.pool.closeAll()
 }
 
@@ -380,6 +409,9 @@ func (e *PythonPreflightEvaluator) spawnWarmPreflightWorker(
 	env []string,
 	key string,
 ) (*warmPreflightWorker, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	cmd := exec.Command(executable, args...)
 	if cwd != "" {
 		cmd.Dir = cwd
@@ -399,6 +431,12 @@ func (e *PythonPreflightEvaluator) spawnWarmPreflightWorker(
 	stderrPipe, err := cmd.StderrPipe()
 	if err != nil {
 		_ = stdinPipe.Close()
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		_ = stdinPipe.Close()
+		_ = stdoutPipe.Close()
+		_ = stderrPipe.Close()
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
@@ -432,20 +470,36 @@ func (e *PythonPreflightEvaluator) spawnWarmPreflightWorker(
 	hsCtx, hsCancel := context.WithTimeout(ctx, warmPreflightHandshakeTimeout)
 	watchStop := make(chan struct{})
 	watchExited := make(chan struct{})
+	handshakeAborted := false
 	go func() {
 		defer close(watchExited)
 		select {
 		case <-hsCtx.Done():
+			handshakeAborted = true
 			w.terminate()
 		case <-watchStop:
 		}
 	}()
 	bannerLine, oversized, readErr := readBoundedLine(w.stdout, 4096)
+	if e.testAfterHandshakeRead != nil {
+		e.testAfterHandshakeRead(func() {
+			hsCancel()
+			<-watchExited
+		})
+	}
 	close(watchStop)
 	<-watchExited
 	hsCancel()
 
-	if oversized || readErr != nil || len(bannerLine) == 0 {
+	validBanner := false
+	if !oversized && readErr == nil && len(bannerLine) > 0 {
+		var banner serveReadyBanner
+		if err := json.Unmarshal(bannerLine, &banner); err == nil && banner.Ready && banner.Protocol == 1 {
+			validBanner = true
+		}
+	}
+
+	if handshakeAborted || !w.alive() || e.pool.isClosed() {
 		e.pool.releaseDiscard(w)
 		if e.pool.isClosed() {
 			return nil, context.Canceled
@@ -453,11 +507,19 @@ func (e *PythonPreflightEvaluator) spawnWarmPreflightWorker(
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		if validBanner {
+			return nil, errWarmWorkerExitedEarly
+		}
 		return nil, errServeUnsupported
 	}
-	var banner serveReadyBanner
-	if err := json.Unmarshal(bannerLine, &banner); err != nil || !banner.Ready || banner.Protocol != 1 {
+	if !validBanner {
 		e.pool.releaseDiscard(w)
+		if e.pool.isClosed() {
+			return nil, context.Canceled
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, errServeUnsupported
 	}
 	return w, nil
@@ -493,25 +555,69 @@ func (e *PythonPreflightEvaluator) invokeWarm(
 	payload []byte,
 	maxStdout int,
 ) (json.RawMessage, error) {
+	return e.invokeWarmWithIdentity(
+		runCtx,
+		resolvedExecutable,
+		resolvedArgs,
+		cwd,
+		env,
+		executableFingerprint(resolvedExecutable),
+		action,
+		payload,
+		maxStdout,
+	)
+}
+
+func (e *PythonPreflightEvaluator) invokeWarmWithIdentity(
+	runCtx context.Context,
+	resolvedExecutable string,
+	resolvedArgs []string,
+	cwd string,
+	env []string,
+	exeIdentity string,
+	action string,
+	payload []byte,
+	maxStdout int,
+) (json.RawMessage, error) {
 	if e.pool.isClosed() {
 		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
 	}
+	if err := runCtx.Err(); err != nil {
+		return nil, preflightContextRequestError(err)
+	}
 	serveArgs := append(append([]string(nil), resolvedArgs...), "--serve")
-	key := warmWorkerKey(resolvedExecutable, serveArgs, cwd, env)
+	key := warmWorkerKeyWithIdentity(resolvedExecutable, serveArgs, cwd, env, exeIdentity)
 	if e.pool.isUnsupported(key) {
 		return nil, errServeUnsupported
 	}
 
 	canRetryRead := isIdempotentPreflightAction(action)
 	for attempt := 0; attempt < 2; attempt++ {
-		w, closed := e.pool.checkout(key)
-		if closed {
+		if e.pool.isClosed() {
 			return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
 		}
-		reused := w != nil
+		if err := runCtx.Err(); err != nil {
+			return nil, preflightContextRequestError(err)
+		}
+		var (
+			w      *warmPreflightWorker
+			closed bool
+		)
+		// Only reuse an idle worker on the initial attempt; a bounded retry
+		// always spawns a fresh worker so a second stale idle worker cannot
+		// defeat recovery.
+		if attempt == 0 {
+			w, closed = e.pool.checkout(key)
+			if closed {
+				return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
+			}
+		}
 		if w == nil {
 			if e.pool.isClosed() {
 				return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
+			}
+			if err := runCtx.Err(); err != nil {
+				return nil, preflightContextRequestError(err)
 			}
 			var serr error
 			w, serr = e.spawnWarmPreflightWorker(runCtx, resolvedExecutable, serveArgs, cwd, env, key)
@@ -519,15 +625,18 @@ func (e *PythonPreflightEvaluator) invokeWarm(
 				if e.pool.isClosed() {
 					return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
 				}
+				if err := runCtx.Err(); err != nil {
+					return nil, preflightContextRequestError(err)
+				}
+				if errors.Is(serr, errWarmWorkerExitedEarly) {
+					if attempt == 0 {
+						continue
+					}
+					return nil, errWarmFallbackOneShot
+				}
 				if errors.Is(serr, errServeUnsupported) {
 					e.pool.markUnsupported(key)
 					return nil, errServeUnsupported
-				}
-				if runCtx.Err() != nil {
-					if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-						return nil, &RequestError{Status: http.StatusGatewayTimeout, Code: "preflight_timeout", Message: "Operation preflight timed out."}
-					}
-					return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight was cancelled."}
 				}
 				return nil, &RequestError{
 					Status:  http.StatusServiceUnavailable,
@@ -564,18 +673,25 @@ func (e *PythonPreflightEvaluator) invokeWarm(
 			e.pool.releaseDiscard(w)
 			return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Preflight response exceeded size limit."}
 		}
-		if runCtx.Err() != nil {
+		if err := runCtx.Err(); err != nil {
 			e.pool.releaseDiscard(w)
-			if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-				return nil, &RequestError{Status: http.StatusGatewayTimeout, Code: "preflight_timeout", Message: "Operation preflight timed out."}
-			}
-			return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight was cancelled."}
+			return nil, preflightContextRequestError(err)
+		}
+		if e.pool.isClosed() {
+			e.pool.releaseDiscard(w)
+			return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
 		}
 		if writeErr != nil || readErr != nil || len(line) == 0 {
 			e.pool.releaseDiscard(w)
+			if e.pool.isClosed() {
+				return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
+			}
+			if err := runCtx.Err(); err != nil {
+				return nil, preflightContextRequestError(err)
+			}
 			// Only retry when zero bytes were written (not delivered) or the
 			// action is explicitly allowlisted as idempotent/read-only.
-			if reused && attempt == 0 && ((writeErr != nil && nWritten == 0) || canRetryRead) {
+			if attempt == 0 && ((writeErr != nil && nWritten == 0) || canRetryRead) {
 				continue
 			}
 			return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_unavailable", Message: "Python preflight exited without a response."}

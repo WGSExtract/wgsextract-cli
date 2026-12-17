@@ -12,7 +12,7 @@ the mock `tools-*.js` definitions; the server generates its operation
 registry from typed API functions and their `Params` specs. All mapped
 operations are on the server and typed. None are typed-only or CLI-only,
 so no command-family adapter PRs are needed for this inventory. In particular
-`microarray` serves BAM/CRAM input through the typed API. Server presence
+`microarray/make` serves BAM/CRAM input through the typed API. Server presence
 does not guarantee an installed external engine, access to a reference or
 permission to use a feature. For example, `reads/unindex` requires server
 destructive opt-in; the catalog must not grant it.
@@ -54,7 +54,7 @@ PGS Catalog ID lists preserve the chosen order.
 | `tool-batch-file.html`           | `workflow/batch`                                                                                                                        | On server |
 | `tool-call-variants.html`        | `call/all`                                                                                                                              | On server |
 | `tool-callability.html`          | `health/callability`                                                                                                                    | On server |
-| `tool-chip-info.html`            | `info/chip`                                                                                                                             | On server |
+| `tool-chip-info.html`            | `microarray/identify`                                                                                                                   | On server |
 | `tool-chromosome-set.html`       | `reads/region`                                                                                                                          | On server |
 | `tool-clair3.html`               | `call/small`                                                                                                                            | On server |
 | `tool-clinvar.html`              | `annotate/clinvar`                                                                                                                      | On server |
@@ -76,7 +76,7 @@ PGS Catalog ID lists preserve the chosen order.
 | `tool-merge-reads.html`          | `reads/merge`                                                                                                                           | On server |
 | `tool-merge-vcf.html`            | `vcf/merge`                                                                                                                             | On server |
 | `tool-methylation.html`          | `methylation/pileup`                                                                                                                    | On server |
-| `tool-microarray.html`           | `microarray`                                                                                                                            | On server |
+| `tool-microarray.html`           | `microarray/make`                                                                                                                       | On server |
 | `tool-mt-haplogroup.html`        | `lineage/mt`                                                                                                                            | On server |
 | `tool-mtdna.html`                | `consensus/mt`, `call/mt`, `reads/extract`                                                                                              | On server |
 | `tool-multiqc.html`              | `qc/multiqc`                                                                                                                            | On server |

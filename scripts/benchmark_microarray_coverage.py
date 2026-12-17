@@ -2,7 +2,7 @@
 
 Downsamples one alignment with `samtools view -s SEED.FRACTION` (one seed, so
 the read sets are nested) to each requested mean autosomal depth, runs
-`wgsextract microarray` on every copy and scores its kits against an
+`wgsextract microarray make` on every copy and scores its kits against an
 independently measured chip VCF of the same sample, by marker identity
 (allele-exact, as scripts/benchmark_microarray_chip.py does). Results are
 broken down by autosomes/X/Y/MT and by the truth genotype class, together with
@@ -277,7 +277,7 @@ def run_depth(
     command = [sys.executable, "-m", "wgsextract_cli.main"]
     if args.config:
         command += ["--config", str(args.config)]
-    command += ["microarray", "--input", str(alignment), "--ref", str(args.ref)]
+    command += ["microarray", "make", "--input", str(alignment), "--ref", str(args.ref)]
     command += ["--outdir", str(kits), "--threads", str(args.threads)]
     command += ["--formats", formats]
     started = time.monotonic()

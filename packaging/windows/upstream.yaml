@@ -24,9 +24,13 @@ fastp:
   url: https://github.com/OpenGene/fastp/archive/refs/tags/v1.4.0.tar.gz
   sha256: 28c0537e9d1f32f5a5c404562e6a282bf373b034a4c3a3610d9aa31d6429b550
 glimpse2:
-  version: "2.0.1"
-  url: https://github.com/odelaneau/GLIMPSE/archive/refs/tags/v2.0.1.tar.gz
-  sha256: dcdc06fc85ca9bae6a2255caf3f985a5e6ccab5a99a0c3fe4c2fd7f8d27b0b8e
+  version: "2.1.0"
+  url: https://github.com/odelaneau/GLIMPSE/archive/refs/tags/v2.1.0.tar.gz
+  sha256: eb367726140630e2777c7a73257434fbe94f6b6baa84b371e0cd4270015165a3
+simde:
+  version: "0.8.2"
+  url: https://github.com/simd-everywhere/simde/archive/refs/tags/v0.8.2.tar.gz
+  sha256: ed2a3268658f2f2a9b5367628a85ccd4cf9516460ed8604eed369653d49b25fb
 hts_124:
   version: "1.24"
   htslib:

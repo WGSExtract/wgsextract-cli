@@ -374,7 +374,7 @@ def microarray(
     config: Path, inputs: dict[str, Path], bam: Path, out: Path, region: str
 ) -> tuple[Kit, Kit, Path]:
     cli(
-        config, "microarray", "--input", bam, "--ref", inputs["fasta"],
+        config, "microarray", "make", "--input", bam, "--ref", inputs["fasta"],
         "--outdir", out, "--threads", "1", "--formats", "23andme_v3",
         "--ref-vcf-tab", inputs["targets"], "--ploidy-file", inputs["ploidy"],
         "--region", region, "--call-reasons",

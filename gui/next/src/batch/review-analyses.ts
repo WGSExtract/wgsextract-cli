@@ -270,7 +270,7 @@ export async function reviewAnalyses(
     explanation: t.explanation,
     items,
     notes,
-    durableAnalysis: ["lineage/mt", "lineage/y", "microarray"].includes(analysis.op) ? analysis.op : undefined,
+    durableAnalysis: ["lineage/mt", "lineage/y", "microarray/make"].includes(analysis.op) ? analysis.op : undefined,
     staleReason: t.sourceChanged,
     skippedLabel: t.skipped(skipped),
     estimates: estimateRows.length ? estimateRows : undefined,

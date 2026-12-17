@@ -83,7 +83,7 @@
   );
   let optionsOpen = $state(false);
   const advanced = useGuidedOptions({
-    op: "microarray",
+    op: "microarray/make",
     slug: "microarray",
     enabled: () => optionsOpen || Boolean(Object.keys(options.advanced ?? {}).length),
     curated: () => microarrayControls,
@@ -123,7 +123,7 @@
           : undefined
   );
   const preflight = usePreflight(
-    () => "microarray",
+    () => "microarray/make",
     () => preflightParams
   );
   const retainsCombinedKit = $derived(
@@ -216,7 +216,7 @@
     if (checking >= 0) {
       const controller = new AbortController();
       available = "checking";
-      void offersOperation("microarray", controller.signal)
+      void offersOperation("microarray/make", controller.signal)
         .then((offered) => {
           if (!controller.signal.aborted) available = offered ? "ready" : "missing";
         })
@@ -236,7 +236,7 @@
   async function submit(source: string, attempt: DnaAttempt, retry = false) {
     submissions.set(source, { ...attempt, state: "pending" });
     try {
-      const id = await startOperation("microarray", attempt.params, demo ? undefined : attempt.id, {
+      const id = await startOperation("microarray/make", attempt.params, demo ? undefined : attempt.id, {
         surface: "guided",
         people: person ? [person.name] : undefined,
       });
@@ -265,7 +265,7 @@
     submissions.set(source, { ...attempt, state: "checking" });
     try {
       const job = await api.get(attempt.id, AbortSignal.timeout(20_000));
-      if (job.id !== attempt.id || job.op !== "microarray") throw new Error("Unexpected job receipt");
+      if (job.id !== attempt.id || job.op !== "microarray/make") throw new Error("Unexpected job receipt");
       const { status } = job;
       submissions.set(source, {
         state: "submitted",
@@ -499,7 +499,7 @@
             }
           : undefined}
         fallback={message("next.ui.guided.dnaTest.the-server-rejected-these-settings-check")}
-        op="microarray"
+        op="microarray/make"
         inline
         announce="alert"
         onFolderAllowed={() => preflight.recheck()}
@@ -507,7 +507,7 @@
     {/if}
     <Preflight
       check={preflight}
-      op="microarray"
+      op="microarray/make"
       part="notices"
       {params}
       origin={{ surface: "guided", people: person ? [person.name] : undefined }}
@@ -552,7 +552,7 @@
           {:else if (!locked || submission?.state === "resend") && hasOutputs}
             {#if !formatsError && (submission?.state === "resend" || params)}<Preflight
                 check={preflight}
-                op="microarray"
+                op="microarray/make"
                 compact
                 part="summary"
               />

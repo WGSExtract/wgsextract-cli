@@ -337,10 +337,11 @@ type Server struct {
 	viewerFiles          *viewer.FileStore
 	remoteViewer         *viewer.RemoteViewer
 
-	pm          *runner.ProcessManager
-	jobMgrMu    sync.RWMutex
-	jobMgr      *jobserver.Manager
-	setupLocker *runner.SetupLocker
+	pm            *runner.ProcessManager
+	jobMgrMu      sync.RWMutex
+	jobMgr        *jobserver.Manager
+	setupLocker   *runner.SetupLocker
+	setupEventLog setupEventLog
 
 	bundleTransitionMu      sync.Mutex
 	bundleMu                sync.RWMutex
@@ -365,6 +366,9 @@ type Server struct {
 	onBeforeStateWriteWait  func()
 	onBeforeNativeSubmit    func()
 	onResultReaderWait      func(gen uint64)
+	onSettingsDiskRead      func(kind, path string)
+
+	settingsCache settingsFileCache
 
 	pickedBundlesMu sync.Mutex
 	pickedBundles   map[string]struct{}

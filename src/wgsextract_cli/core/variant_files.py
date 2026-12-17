@@ -717,17 +717,15 @@ def is_unaligned(
 
 def _index_counts_no_mapped(bam_path: PathInput) -> bool:
     """Whether the alignment's index counts no mapped record; False without one."""
+    from wgsextract_cli.core.alignment.idxstats import try_idxstats
     from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 
     if alignment_index(bam_path) is None:
         return False
-    stats = run_command(
-        ["samtools", "idxstats", fspath(bam_path)], capture_output=True, check=False
-    )
-    if stats.returncode != 0:
+    rows = try_idxstats(bam_path)
+    if rows is None:
         return False
-    mapped = [line.split("\t")[2] for line in str(stats.stdout).splitlines() if line]
-    return all(count == "0" for count in mapped)
+    return all(row.mapped == 0 for row in rows)
 
 
 def get_file_version(filepath: PathInput) -> str:

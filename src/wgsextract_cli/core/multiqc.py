@@ -355,8 +355,6 @@ def _microarray(document: Mapping[str, Any]) -> dict[str, Scalar]:
 
 
 def _is_alignment_document(command: str, document: Mapping[str, Any]) -> bool:
-    if command.startswith("info ") and command != "info chip":
-        return True
     if command != "inspect":
         return False
     for section in (document.get("details"), document.get("metrics")):
@@ -386,7 +384,7 @@ def _extractor(
         return "alignment", _alignment
     if command in {"lineage mt", "lineage y", "lineage y-str"}:
         return "lineage", _lineage
-    if command == "microarray":
+    if command == "microarray make":
         return "microarray", _microarray
     return None
 
@@ -423,7 +421,7 @@ def build_sections(documents: Iterable[Mapping[str, Any]]) -> list[Section]:
             "microarray",
             "Microarray kits",
             "Genotype summary of the simulated consumer microarray kits "
-            "from <code>wgsextract microarray</code>.",
+            "from <code>wgsextract microarray make</code>.",
             MICROARRAY_COLUMNS,
         ),
         "variants": Section(

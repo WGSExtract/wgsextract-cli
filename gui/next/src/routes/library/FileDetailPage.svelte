@@ -255,7 +255,7 @@
       const id = calc.stateFor(op, `${scopeId}:${targetFile.id}`, targetFile.path).jobId;
       if (id) ids[id] = true;
     };
-    if (isMicroarray(file)) claimCard("info/chip", file);
+    if (isMicroarray(file)) claimCard("microarray/identify", file);
     if (isAlignment(file)) {
       if (file.status !== "being_made" && file.status !== "online_only") claimCard("qc/coverage", file);
       if (isInspectableFile(file)) claimCard("inspect", file);

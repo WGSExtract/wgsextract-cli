@@ -26,7 +26,7 @@ def test_1531_site_build_publishes_live_references_and_cli_cards(
             "reference",
         )
     }
-    assert "<table>" in pages["api"] and "MicroarrayParams" in pages["api"]
+    assert "<table>" in pages["api"] and "MicroarrayMakeParams" in pages["api"]
     assert "<code>call small</code>" in pages["commands"]
     assert "<code>server_max_jobs</code>" in pages["configuration"]
     assert "docs/hardware.md#threads-and-memory" in pages["configuration"]

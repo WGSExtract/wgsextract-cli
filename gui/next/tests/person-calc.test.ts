@@ -46,7 +46,7 @@ test("personCalcParams builds exact default params for coverage, chip stats, lin
   assert.deepEqual(personCalcParams("qc/coverage", " /data/ada/sample.cram "), {
     input: "/data/ada/sample.cram",
   });
-  assert.deepEqual(personCalcParams("info/chip", " /data/toni/23andme.zip "), {
+  assert.deepEqual(personCalcParams("microarray/identify", " /data/toni/23andme.zip "), {
     input: "/data/toni/23andme.zip",
     detailed: true,
   });
@@ -158,7 +158,7 @@ test("findActiveCalcJob scopes coverage by file path and lineage/admixture by pe
     "tracked-y"
   );
 
-  const chipA = makeJob({ id: "chip-a", op: "info/chip", inputs: { paths: ["/data/toni/23andme.zip"] } });
+  const chipA = makeJob({ id: "chip-a", op: "microarray/identify", inputs: { paths: ["/data/toni/23andme.zip"] } });
   const toni: Person = {
     id: "toni",
     name: "Toni Li",
@@ -168,11 +168,11 @@ test("findActiveCalcJob scopes coverage by file path and lineage/admixture by pe
     ],
   };
   assert.equal(
-    findActiveCalcJob([chipA], "info/chip", { filePath: "/data/toni/23andme.zip", person: toni })?.id,
+    findActiveCalcJob([chipA], "microarray/identify", { filePath: "/data/toni/23andme.zip", person: toni })?.id,
     "chip-a"
   );
   assert.equal(
-    findActiveCalcJob([chipA], "info/chip", { filePath: "/data/toni/myheritage.zip", person: toni }),
+    findActiveCalcJob([chipA], "microarray/identify", { filePath: "/data/toni/myheritage.zip", person: toni }),
     undefined
   );
 });
@@ -380,8 +380,8 @@ test("empty connected refresh retains uncertain attempt ID for retry and late vi
 
 test("calcLaunchKey shares per-file ops across routes by canonical path while scoping person ops by scopeKey", () => {
   assert.equal(
-    calcLaunchKey("info/chip", "toni:file-1", "/data/toni/23andme_v5.zip"),
-    calcLaunchKey("info/chip", "unassigned:file-1", "/data/toni/23andme_v5.zip")
+    calcLaunchKey("microarray/identify", "toni:file-1", "/data/toni/23andme_v5.zip"),
+    calcLaunchKey("microarray/identify", "unassigned:file-1", "/data/toni/23andme_v5.zip")
   );
   assert.equal(
     calcLaunchKey("qc/coverage", "person-a:f1", "/data/ada/sample.cram"),

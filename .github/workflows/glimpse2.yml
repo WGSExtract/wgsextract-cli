@@ -205,5 +205,5 @@ jobs:
           artifacts: glimpse2-*
           sha256sums: "true"
           description: |
-            GLIMPSE2 v2.0.1 (odelaneau/GLIMPSE, MIT) for macOS and Linux ARM64.
+            GLIMPSE2 v2.1.0 (odelaneau/GLIMPSE, MIT) for macOS and Linux ARM64.
             Built with Clang and SIMDe NEON.

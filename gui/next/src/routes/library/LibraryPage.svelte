@@ -87,7 +87,7 @@
   const singleFix = $derived(needsFix.length === 1 ? needsFix[0] : undefined);
   const storage = $derived(summarizeStorageBreakdown(files));
   const lineageOps = new Set(["lineage/y", "lineage/mt"]);
-  const chipOps = new Set(["info/chip"]);
+  const chipOps = new Set(["microarray/identify"]);
   const lineageFilesRevision = $derived(
     people
       .flatMap(({ files }) =>
@@ -133,7 +133,7 @@
       if (!file.path) return [];
       const lookup = chipHistory.forSource(file.path);
       return lookup.state === "ready"
-        ? lookup.jobs.filter((job) => job.op === "info/chip").map((job) => ({ file, job }))
+        ? lookup.jobs.filter((job) => job.op === "microarray/identify").map((job) => ({ file, job }))
         : [];
     })
   );

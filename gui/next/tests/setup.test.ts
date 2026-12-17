@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { checkToolInventory, type ToolCheckProgress } from "../src/settings/api.ts";
 import { dependencyLocation, dependencyTarget } from "../src/settings/dependency-route.ts";
-import { appendLog } from "../src/settings/setup-run.ts";
+import {
+  appendLog,
+  claimOneShotAutoRunSetup,
+  shouldAutoRunSetup,
+  shouldQueueStartupAutoRunSetup,
+  startupSetupAllowed,
+  type SetupRun,
+} from "../src/settings/setup-run.ts";
 
 test("#2009: dependency links open Installed programs and preserve the task", () => {
   const from = "task/long-reads/alice-123456?op=reads%2Fbasecall";
@@ -115,4 +122,113 @@ test("#2682: checkToolInventory streams NDJSON progress and falls back cleanly t
   assert.equal(oneShot.status, "ok");
   assert.equal(oneShot.tools[0]?.name, "bcftools");
   assert.deepEqual(oneShotUpdates, []);
+});
+
+test("#2659: shouldAutoRunSetup honors WGSEXTRACT_GUI_AUTO_RUN_SETUP only with accepted full network and unrun setup", () => {
+  const fullAccepted = {
+    consent: "accepted" as const,
+    mode: "full" as const,
+    detectedCost: "unknown" as const,
+    allowUpdateChecks: false,
+  };
+  const pending = { ...fullAccepted, consent: "pending" as const };
+  const lowMode = { ...fullAccepted, mode: "low" as const };
+  const offMode = { ...fullAccepted, mode: "off" as const };
+  const freshSetup: SetupRun = {
+    revision: 0,
+    steps: [{ id: "install-wgsextract", label: "Install CLI" }],
+    cliRuntimeReady: false,
+  };
+
+  assert.equal(startupSetupAllowed(fullAccepted), true);
+  assert.equal(startupSetupAllowed(pending), false);
+  assert.equal(startupSetupAllowed(lowMode), false);
+  assert.equal(startupSetupAllowed(offMode), false);
+
+  assert.equal(shouldAutoRunSetup(true, freshSetup, fullAccepted), true);
+  assert.equal(shouldAutoRunSetup(false, freshSetup, fullAccepted), false);
+  assert.equal(shouldAutoRunSetup(true, freshSetup, pending), false);
+  assert.equal(shouldAutoRunSetup(true, freshSetup, lowMode), false);
+  assert.equal(shouldAutoRunSetup(true, { ...freshSetup, lastRun: "ok" }, fullAccepted), false);
+  assert.equal(shouldAutoRunSetup(true, { ...freshSetup, cliRuntimeReady: true }, fullAccepted), false);
+  assert.equal(shouldAutoRunSetup(true, { ...freshSetup, steps: [] }, fullAccepted), false);
+});
+
+test("#2659: one-shot autoRunSetup triggers once on accepted/full desktop startup and never on pending consent or remote sessions", () => {
+  const fullAccepted = {
+    consent: "accepted" as const,
+    mode: "full" as const,
+    detectedCost: "unknown" as const,
+    allowUpdateChecks: false,
+  };
+  const pending = { ...fullAccepted, consent: "pending" as const };
+  const freshSetup: SetupRun = {
+    revision: 0,
+    steps: [{ id: "install-wgsextract", label: "Install CLI" }],
+    cliRuntimeReady: false,
+  };
+
+  // Accepted/full initial local desktop startup queues autoRunSetup and triggers exactly once.
+  let pendingFlag = false;
+  let consumeCalls = 0;
+  const desktopSettings = { autoRunSetup: true, setupRevision: 0, network: fullAccepted };
+  if (shouldQueueStartupAutoRunSetup({ initial: true, remote: false, settings: desktopSettings })) {
+    pendingFlag = true;
+  }
+  assert.equal(pendingFlag, true);
+
+  const firstTrigger = claimOneShotAutoRunSetup(pendingFlag, freshSetup, fullAccepted, () => {
+    consumeCalls += 1;
+    pendingFlag = false;
+  });
+  assert.equal(firstTrigger, true);
+  assert.equal(pendingFlag, false);
+  assert.equal(consumeCalls, 1);
+
+  // Subsequent mount/load or non-initial settings refresh must NOT trigger a second run.
+  assert.equal(shouldQueueStartupAutoRunSetup({ initial: false, remote: false, settings: desktopSettings }), false);
+  const secondTrigger = claimOneShotAutoRunSetup(pendingFlag, freshSetup, fullAccepted, () => {
+    consumeCalls += 1;
+    pendingFlag = false;
+  });
+  assert.equal(secondTrigger, false);
+  assert.equal(consumeCalls, 1);
+
+  // Pending consent must NEVER queue or trigger autoRunSetup.
+  assert.equal(
+    shouldQueueStartupAutoRunSetup({
+      initial: true,
+      remote: false,
+      settings: { autoRunSetup: true, setupRevision: 0, network: pending },
+    }),
+    false
+  );
+  let pendingConsentFlag = true;
+  assert.equal(
+    claimOneShotAutoRunSetup(pendingConsentFlag, freshSetup, pending, () => {
+      pendingConsentFlag = false;
+    }),
+    false
+  );
+  assert.equal(pendingConsentFlag, false);
+
+  // Remote sessions must NEVER queue autoRunSetup even with accepted/full network settings.
+  assert.equal(
+    shouldQueueStartupAutoRunSetup({
+      initial: true,
+      remote: true,
+      settings: desktopSettings,
+    }),
+    false
+  );
+
+  // Missing setupRevision must NEVER queue autoRunSetup.
+  assert.equal(
+    shouldQueueStartupAutoRunSetup({
+      initial: true,
+      remote: false,
+      settings: { autoRunSetup: true, setupRevision: undefined, network: fullAccepted },
+    }),
+    false
+  );
 });

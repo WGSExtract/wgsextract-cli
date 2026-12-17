@@ -71,7 +71,7 @@ tasks, Advanced adds every CLI option. Pages are named as in the app.
 | Index, Sort, To BAM/CRAM | BAM / CRAM: Extract & Transform: BAM / CRAM Management | `reads index`, `reads sort`, `reads convert --to cram`, `reads convert --to bam` | |
 | Realign | BAM / CRAM: Extract & Transform: Realign BAM/CRAM | `reads realign` | |
 | Extract WES (TruSeq/xGen BED) | BAM / CRAM: Extract & Transform: BAM Subset with WES Regions | `reads subset --wes` | The library's TruSeq (GRCh37) or xGen (GRCh38) BED, matched to the BAM's chromosome names |
-| Microarray: formats, Recommended, Generate | BAM / CRAM: Extract & Transform: Generate | `microarray --formats ...` | `all` means CombinedKit only (below) |
+| Microarray: formats, Recommended, Generate | BAM / CRAM: Extract & Transform: Generate | `microarray make --formats ...` | `all` means CombinedKit only (below) |
 | MT FASTA / BAM / VCF | BAM / CRAM: Extract & Transform: MT-only | `consensus mt`, `reads extract --region mt`, `call mt` | |
 | Y BAM; Y+MT BAM | BAM / CRAM: Extract & Transform: Y-only; Y and MT | `reads extract --region y`, `reads extract --region ymt` | No `chrY_KI270740v1_random` reads (#1184) |
 | Y+MT BAM for yFull | Tasks: yFull | `reads extract --region ymt --t2t` | New: on T2T CHM13 v2.0, realigned from other builds |
@@ -88,7 +88,7 @@ tasks, Advanced adds every CLI option. Pages are named as in the app.
 | Annotate / Filter / VariantQC ("Coming Soon" in v4) | VCF / gVCF: Analyze & Report | `annotate custom`, `vcf filter`, `qc vcf` | New in practice: v4's buttons were stubs |
 | CNV / SV (hidden in v4) | BAM / CRAM: Extract & Transform (Advanced) | `call cnv`, `call sv` | New |
 | DEBUG: subset | BAM / CRAM: Extract & Transform: BAM Subset | `reads subset --fraction 0.1` | Combines with `--wes` |
-| DEBUG: parallel CombinedKit | BAM / CRAM: Extract & Transform: Generate | `microarray` (parallel with `--threads` above 1) | v4 kept its parallel path off; its comments report about 1% wrong values |
+| DEBUG: parallel CombinedKit | BAM / CRAM: Extract & Transform: Generate | `microarray make` (parallel with `--threads` above 1) | v4 kept its parallel path off; its comments report about 1% wrong values |
 | DEBUG: memory/threads | Settings | `cpu_threads`, `memory_limit`, `--threads` | |
 | Language, fonts, Save Window (JPEG) | Settings | none | No Finnish locale or screenshot save yet |
 
@@ -104,10 +104,10 @@ wgsextract qc coverage --input sample.cram --by exome_targets.bed
 wgsextract qc coverage --input sample.cram --wes
 
 # v4's "Recommended" microarray set: CombinedKit plus 23andMe V3, V5 and V35
-wgsextract microarray --input sample.cram --formats 23andme_v3,23andme_v5,23andme_v35 --outdir new_outputs
+wgsextract microarray make --input sample.cram --formats 23andme_v3,23andme_v5,23andme_v35 --outdir new_outputs
 
 # A low-coverage sample: see why each marker is a no-call
-wgsextract microarray --input sample.cram --formats 23andme_v3 --call-reasons --outdir new_outputs
+wgsextract microarray make --input sample.cram --formats 23andme_v3 --call-reasons --outdir new_outputs
 
 # mtDNA and Y-DNA
 wgsextract call mt --input sample.cram --outdir new_outputs

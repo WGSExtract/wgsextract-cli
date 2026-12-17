@@ -965,7 +965,7 @@ func (s *Server) handleNextJobResult(w http.ResponseWriter, r *http.Request, job
 
 	outputs := job.Result.Outputs
 	var singleInput *jobFileRecord
-	if local && job.Op == "microarray" {
+	if local && job.Op == "microarray/make" {
 		var inputs []jobFileRecord
 		for _, inp := range job.Result.Inputs {
 			if inp.Role == "input" {

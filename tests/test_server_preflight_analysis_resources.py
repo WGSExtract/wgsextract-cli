@@ -219,7 +219,10 @@ def test_2224_aadr_prerequisites_only_gate_2m(
             status, body = client.request(
                 "POST",
                 "/estimate",
-                {"op": "microarray", "params": {"input": str(calls), "formats": fmt}},
+                {
+                    "op": "microarray/make",
+                    "params": {"input": str(calls), "formats": fmt},
+                },
             )
             assert status == 200, body
             return [
@@ -514,7 +517,7 @@ def test_2609_vendor_kits_and_raw_liftover_are_blocked_until_bootstrap_v1(
     a run against an empty or v0.4 library looked ready, then failed."""
     from wgsextract_cli.api._specs.microarray import (
         MicroarrayLiftoverParams,
-        MicroarrayParams,
+        MicroarrayMakeParams,
     )
     from wgsextract_cli.core.constants import BOOTSTRAP_VERSION
 
@@ -525,7 +528,7 @@ def test_2609_vendor_kits_and_raw_liftover_are_blocked_until_bootstrap_v1(
     )
     reload_settings()
     calls = write_build_vcf(tmp_path / "calls.vcf", "GRCh37")
-    kit = MicroarrayParams(input=calls, formats="23andme_v5", ref=library)
+    kit = MicroarrayMakeParams(input=calls, formats="23andme_v5", ref=library)
     lift = MicroarrayLiftoverParams(
         input=calls, target="GRCh38", source_build="GRCh37", ref=library
     )

@@ -81,7 +81,7 @@ _ALIGNMENT_OPERATIONS = frozenset({"reads/align", "reads/realign"})
 # Inputs that can use dFASTA indexes even without a dFASTA suffix.
 _DFASTA_INPUT_FIELDS = {
     "inspect": ("input",),
-    "microarray": ("input",),
+    "microarray/make": ("input",),
     "consensus/compare": ("input", "input2"),
     "consensus/phase": ("input", "mother", "father"),
 }
@@ -390,7 +390,7 @@ def online_only_input_entries(
         identified = is_dfasta_path(path) or (
             not source_online_only
             and (
-                op_name == "microarray"
+                op_name == "microarray/make"
                 or any(
                     path_key(idx) not in seen and is_disclosable(idx) for idx in indexes
                 )
@@ -499,7 +499,7 @@ def online_only_input_entries(
                     )
                 )
                 check_dfasta = field.name in dfasta_fields and not (
-                    (op_name == "microarray" and is_vcf_path(path))
+                    (op_name == "microarray/make" and is_vcf_path(path))
                     or (op_name == "inspect" and non_dfasta_suffix)
                 )
                 dfasta = from_dfasta or (
@@ -518,7 +518,7 @@ def online_only_input_entries(
                             and getattr(params, "vcf", False)
                         )
                         or (
-                            op_name == "microarray"
+                            op_name == "microarray/make"
                             and check_dfasta
                             and (
                                 dfasta

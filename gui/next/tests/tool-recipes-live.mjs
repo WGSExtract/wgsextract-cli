@@ -54,7 +54,7 @@ const requiredCopy = {
   "methylation/pileup.context": { help: [/cpg sites or all cytosines/i, /overrides the configured setting/i] },
   "methylation/pileup.hydroxymethyl": { help: [/also report 5hmc/i, /overriding the configured setting/i] },
   "methylation/pileup.table_format": { help: [/parquet also saves/i, /separate parquet file/i] },
-  "microarray.call_reasons": { help: [/also write/i, /why markers were left blank/i] },
+  "microarray/make.call_reasons": { help: [/also write/i, /why markers were left blank/i] },
   "consensus/to-gvcf.sample": { label: [/output vcf sample/i], help: [/genotype column/i, /output vcf/i] },
   "ref/index.ref": { label: [/reference fasta/i], help: [/index files.*alongside/i] },
   "library/facts/unset.platform": { label: [/clear.*platform override/i], help: [/remove/i] },
@@ -62,7 +62,7 @@ const requiredCopy = {
   "health/pgs.scoring_file": { help: [/instead of a catalog score/i, /selected build/i] },
   "health/pgs.pgs_ids": { label: [/multiple catalog ids/i], help: [/one pgs catalog id per line/i, /order/i] },
   "health/pgs.keep_ambiguous": { help: [/forward strand was independently verified/i] },
-  "microarray.assume_hom_ref": { help: [/confidently called/i, /leave unreported sites blank/i] },
+  "microarray/make.assume_hom_ref": { help: [/confidently called/i, /leave unreported sites blank/i] },
   "annotate/alphamissense.min_score": extraScoreFile,
   "annotate/cadd.min_score": extraScoreFile,
   "call/all.reference_evidence": { help: [/replaces the separate snp and indel vcfs/i] },
@@ -101,7 +101,7 @@ sys.path.insert(0, "src")
 from pathlib import Path
 from wgsextract_cli.api._specs.reads import REGION_FORMATS
 from wgsextract_cli.api._params import param_fields
-from wgsextract_cli.api._specs.microarray import MicroarrayLiftoverParams, MicroarrayParams
+from wgsextract_cli.api._specs.microarray import MicroarrayLiftoverParams, MicroarrayMakeParams
 from wgsextract_cli.api.vcf_specs.calling import CALL_TYPES
 from wgsextract_cli.commands.microarray import _output_units
 from wgsextract_cli.commands._microarray import reuse
@@ -128,7 +128,7 @@ def preview_contract(cases):
         items = formats_csv.split(",")
         aadr = any(aadr_panel(item) for item in items)
         units, _ = _output_units(
-            MicroarrayParams(input=Path("/tmp/sample.vcf.gz"), formats=formats_csv),
+            MicroarrayMakeParams(input=Path("/tmp/sample.vcf.gz"), formats=formats_csv),
             "/tmp",
             "sample",
             {},
@@ -165,7 +165,7 @@ tokens = {
     **build_choices,
     "report/hirisplex-s.build": ["GRCh37", "GRCh38", "CHM13v2.0"],
     "reads/region.formats": REGION_FORMATS,
-    "microarray.formats": list(microarray_formats(set(FORMAT_ALIASES) | set(requested))),
+    "microarray/make.formats": list(microarray_formats(set(FORMAT_ALIASES) | set(requested))),
     "report/make.gene_list": list(builtin_ids()),
     "health/pgs.trait": list(CURATED),
     "call/all.types": CALL_TYPES,
@@ -195,7 +195,7 @@ async function desktopSchemas(url) {
 }
 
 test("every Tools recipe uses the CLI’s schema, field types and accepted choices", async () => {
-  const formats = recipeFor("microarray", "microarray")?.rows.find(
+  const formats = recipeFor("microarray/make", "microarray")?.rows.find(
     (row) => typeof row !== "string" && row.name === "formats"
   );
   const previewCases = [

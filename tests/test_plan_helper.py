@@ -1944,7 +1944,7 @@ def test_prepare_info_chip_detailed_isolates_same_named_inputs(tmp_path: Path) -
     prep_a = plan_helper.handle_request(
         {
             "action": "prepare",
-            "op": "info/chip",
+            "op": "microarray/identify",
             "params": {"input": str(alice_raw), "detailed": True},
             "job_id": id_a,
             "origin": {"surface": "person", "people": ["Alice"]},
@@ -1954,7 +1954,7 @@ def test_prepare_info_chip_detailed_isolates_same_named_inputs(tmp_path: Path) -
     prep_b = plan_helper.handle_request(
         {
             "action": "prepare",
-            "op": "info/chip",
+            "op": "microarray/identify",
             "params": {"input": str(bob_raw), "detailed": True},
             "job_id": id_b,
             "origin": {"surface": "person", "people": ["Bob"]},
@@ -1970,9 +1970,13 @@ def test_prepare_info_chip_detailed_isolates_same_named_inputs(tmp_path: Path) -
     assert prep_a["data"].get("isolated_outdir") is True
     assert prep_b["data"].get("isolated_outdir") is True
 
-    # Run both detailed info/chip jobs and confirm neither overwrites the other's HTML or manifest.
-    res_a = api.info.chip(api.ChipParams(input=alice_raw, detailed=True, outdir=dir_a))
-    res_b = api.info.chip(api.ChipParams(input=bob_raw, detailed=True, outdir=dir_b))
+    # Run both detailed microarray/identify jobs and confirm neither overwrites the other's HTML or manifest.
+    res_a = api.microarray.identify(
+        api.MicroarrayIdentifyParams(input=alice_raw, detailed=True, outdir=dir_a)
+    )
+    res_b = api.microarray.identify(
+        api.MicroarrayIdentifyParams(input=bob_raw, detailed=True, outdir=dir_b)
+    )
     assert res_a.status == "ok" and res_b.status == "ok"
     html_a = dir_a / "genome_raw_info.html"
     html_b = dir_b / "genome_raw_info.html"
@@ -1988,7 +1992,7 @@ def test_prepare_info_chip_detailed_isolates_same_named_inputs(tmp_path: Path) -
     prep_explicit = plan_helper.handle_request(
         {
             "action": "prepare",
-            "op": "info/chip",
+            "op": "microarray/identify",
             "params": {
                 "input": str(alice_raw),
                 "detailed": True,
@@ -2003,11 +2007,11 @@ def test_prepare_info_chip_detailed_isolates_same_named_inputs(tmp_path: Path) -
     assert prep_explicit["data"]["outdir"] == str(explicit_dir.resolve())
     assert not prep_explicit["data"].get("isolated_outdir")
 
-    # Non-detailed info/chip (quick detection) does not isolate outdir.
+    # Non-detailed microarray/identify (quick detection) does not isolate outdir.
     prep_quick = plan_helper.handle_request(
         {
             "action": "prepare",
-            "op": "info/chip",
+            "op": "microarray/identify",
             "params": {"input": str(alice_raw), "detailed": False},
             "job_id": id_a,
             "origin": {"surface": "tools"},

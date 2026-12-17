@@ -112,7 +112,7 @@ jobs:
       runner: ubuntu-latest
       timeout-minutes: 48
       main-backstop-candidate: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.optional-tools-only && !inputs.balanced-full-suite)) }}
-      environments: default dev vep-rs fastvep
+      environments: default dev vep-rs fastvep delly
       reference: true
       tests: ${{ inputs.tests || 'all' }}
       matrix: ${{ inputs.matrix }}
@@ -130,7 +130,7 @@ jobs:
       os: ubuntu
       runner: ubuntu-latest
       timeout-minutes: 48
-      environments: default dev vep-rs fastvep
+      environments: default dev vep-rs fastvep delly
       reference: true
       matrix: ${{ needs.nightly.outputs.matrix }}
 

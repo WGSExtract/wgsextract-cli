@@ -513,7 +513,7 @@ def test_messages_from_runs_keep_paths_out_of_the_documents(sample, tmp_path):
     _manifest(
         sample,
         "HG002_microarray",
-        "microarray",
+        "microarray make",
         inputs=((sample / "HG002.cram", "input"),),
         status="failed",
         error=(
@@ -659,7 +659,7 @@ def test_results_on_another_drive_keep_their_location(sample, tmp_path, monkeypa
     _manifest(
         elsewhere,
         "kit",
-        "microarray",
+        "microarray make",
         inputs=((sample / "HG002.cram", "input"),),
         outputs=((kit, "combined_kit"),),
     )

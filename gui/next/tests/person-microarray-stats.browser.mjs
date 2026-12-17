@@ -425,14 +425,14 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
           await calcBtn.waitFor();
           assert.match(await optionsLink.getAttribute("href"), /\/next\/task\/raw-data\/.+\?tool=chip-info$/);
 
-          // Launch one-click info/chip with detailed: true.
+          // Launch one-click microarray/identify with detailed: true.
           await calcBtn.click();
           assert.equal(new URL(page.url()).pathname, detailPath);
           await stats.getByText("Calculating… 55%", { exact: true }).waitFor();
           assert.equal(await calcBtn.isDisabled(), true);
 
-          const chipStart = started.find((entry) => entry.op === "info/chip");
-          assert.ok(chipStart, "Expected info/chip POST");
+          const chipStart = started.find((entry) => entry.op === "microarray/identify");
+          assert.ok(chipStart, "Expected microarray/identify POST");
           assert.deepEqual(chipStart.body, { input: zipMhPath, detailed: true });
           assert.deepEqual(chipStart.origin, { surface: "person", people: ["Toni Li"] });
           assert.equal(
@@ -452,7 +452,7 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
               source: zipMhPath,
               summary: {
                 id: chipStart.id,
-                op: "info/chip",
+                op: "microarray/identify",
                 status: "succeeded",
                 finished: "2026-12-13T10:00:10Z",
               },
@@ -541,7 +541,7 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
             uncertainty: [],
           }),
           onStart: (op, body, request) => {
-            if (op !== "info/chip") {
+            if (op !== "microarray/identify") {
               return {
                 status: 409,
                 json: { code: "file_online_only", error: "23andme_v5.zip is stored online only." },
@@ -586,7 +586,7 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
           await dialog.getByRole("button", { name: "Download and continue", exact: true }).click();
           await stats.getByRole("link", { name: "View job", exact: true }).waitFor();
           assert.equal(startApprovals.length, 1);
-          assert.equal(startApprovals[0].op, "info/chip");
+          assert.equal(startApprovals[0].op, "microarray/identify");
           assert.deepEqual(startApprovals[0].body, { input: zip23Path, detailed: true });
           assert.equal(startApprovals[0].allowOnlineOnly, "1");
           assert.equal(startApprovals[0].digest, approvalDigest);
@@ -615,7 +615,7 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
       ];
       const redactedRemoteJob = {
         id: "remotechip01",
-        op: "info/chip",
+        op: "microarray/identify",
         status: "succeeded",
         created: "2026-12-13T09:00:00Z",
         finished: "2026-12-13T09:00:05Z",
@@ -785,15 +785,15 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
             0
           );
 
-          // Launch from the second file row: runs info/chip inline on the row (Person page no longer duplicates Microarray stats card).
+          // Launch from the second file row: runs microarray/identify inline on the row (Person page no longer duplicates Microarray stats card).
           assert.equal(await page.getByRole("region", { name: "Microarray stats", exact: true }).count(), 0);
           await rowMhBtn.click();
           await rowMh.getByText("Calculating… 55%", { exact: true }).waitFor();
           await rowMh.locator("progress").waitFor();
           assert.equal(await rowMhBtn.isDisabled(), true);
 
-          const chipStart = started.find((entry) => entry.op === "info/chip");
-          assert.ok(chipStart, "Expected info/chip POST from file row");
+          const chipStart = started.find((entry) => entry.op === "microarray/identify");
+          assert.ok(chipStart, "Expected microarray/identify POST from file row");
           assert.deepEqual(chipStart.body, { input: zipMhPath, detailed: true });
           assert.deepEqual(chipStart.origin, { surface: "person", people: ["Toni Li"] });
           assert.equal(
@@ -815,7 +815,7 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
               source: zipMhPath,
               summary: {
                 id: chipStart.id,
-                op: "info/chip",
+                op: "microarray/identify",
                 status: "succeeded",
                 finished: "2026-12-13T10:00:10Z",
               },
@@ -989,7 +989,7 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
           await row23.getByRole("link", { name: "View job", exact: true }).waitFor();
           await page.getByText("55%").first().waitFor(); // locator-guard: dynamic — fixture progress percentage
           const toniStart = started.find((entry) => entry.body.input === zip23Path);
-          assert.ok(toniStart, "Expected info/chip POST for Library All files row");
+          assert.ok(toniStart, "Expected microarray/identify POST for Library All files row");
           assert.deepEqual(toniStart.body, { input: zip23Path, detailed: true });
           assert.deepEqual(toniStart.origin, { surface: "library", people: ["Toni Li"] });
           assert.equal(
@@ -1018,7 +1018,7 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
           await rowUnassigned.getByText("Calculating… 55%", { exact: true }).waitFor();
           await rowUnassigned.getByRole("link", { name: "View job", exact: true }).waitFor();
           const unassignedStart = started.find((entry) => entry.body.input === unassignedRawPath);
-          assert.ok(unassignedStart, "Expected info/chip POST for unassigned row after online-only approval");
+          assert.ok(unassignedStart, "Expected microarray/identify POST for unassigned row after online-only approval");
           assert.deepEqual(unassignedStart.body, { input: unassignedRawPath, detailed: true });
           assert.deepEqual(unassignedStart.origin, { surface: "library", people: [] });
           assert.equal(unassignedStart.allowOnlineOnly, "1");
@@ -1036,7 +1036,7 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
               source: zip23Path,
               summary: {
                 id: toniStart.id,
-                op: "info/chip",
+                op: "microarray/identify",
                 status: "succeeded",
                 finished: "2026-12-13T10:00:10Z",
               },
@@ -1062,7 +1062,7 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
   );
 
   test(
-    "ann-a9b90d70: pending info/chip estimate from Library All files stays busy across navigation to Person page and submits once",
+    "ann-a9b90d70: pending microarray/identify estimate from Library All files stays busy across navigation to Person page and submits once",
     { timeout: 60_000 },
     async () => {
       let jobs = [];
@@ -1156,15 +1156,15 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
           assert.equal(await rowStartingBtn.isDisabled(), true, "Person file row stays busy during in-flight estimate");
           assert.equal(started.length, 0, "Job has not submitted yet while estimate is held open");
 
-          // Release /v1/estimate and verify only one info/chip submission occurs and reconciles on Person page.
+          // Release /v1/estimate and verify only one microarray/identify submission occurs and reconciles on Person page.
           releaseEstimate.allow();
           await personRow.getByText("Calculating… 55%", { exact: true }).waitFor();
           await personRow.getByRole("link", { name: "View job", exact: true }).waitFor();
           assert.equal(estimateCount, 1, "Only one /v1/estimate call occurred");
           assert.equal(
-            started.filter((entry) => entry.op === "info/chip").length,
+            started.filter((entry) => entry.op === "microarray/identify").length,
             1,
-            "Only one info/chip job was submitted across route navigation"
+            "Only one microarray/identify job was submitted across route navigation"
           );
           assert.deepEqual(started[0].body, { input: zip23Path, detailed: true });
           assert.deepEqual(started[0].origin, { surface: "library", people: ["Toni Li"] });
@@ -1178,7 +1178,7 @@ describe("person-microarray-stats", { concurrency: 2 }, () => {
               source: zip23Path,
               summary: {
                 id: started[0].id,
-                op: "info/chip",
+                op: "microarray/identify",
                 status: "succeeded",
                 finished: "2026-12-13T10:00:10Z",
               },

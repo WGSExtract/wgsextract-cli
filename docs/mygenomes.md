@@ -111,7 +111,7 @@ Run records (`manifests/`) and index files are not listed.
 
 `info` keeps its top-level figures with the file it measured: mean depth,
 mapped reads (millions), gigabases, read length, paired, sequencer, reference
-model and sex (`info chip`: probes, no-calls, chip). `library show` lists
+model and sex (`microarray identify`: probes, no-calls, chip). `library show` lists
 them under each file's `stats`. `library list` gives each entry the depth
 and, when no sex is recorded, the sex `info` measured, both from its default
 alignment.

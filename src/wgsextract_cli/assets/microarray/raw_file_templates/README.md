@@ -75,7 +75,7 @@ export's position).
   `ancestry_v2` emit the merged v4a–c, v2a–d and v2ab layouts.
 - Sub-minor variants without their own template: LivingDNA v2's 660,634-marker
   female export (a subset of `ldna_v2`), and minor date/size variants of 23andMe
-  v5, Ancestry v2 and MyHeritage v2. `info chip` still names a file's letter
+  v5, Ancestry v2 and MyHeritage v2. `microarray identify` still names a file's letter
   variant.
 - Not added: 23andMe v2 and FTDNA v1 (NCBI36) already have templates, and
   National Geographic Geno 2.0's files lack positions (v2 has no position column;
@@ -215,7 +215,7 @@ Without the chain, calls are matched by rsID.
 
 Each template is one marker list, so one chip revision. The
 [chip-revision catalogue](../revisions/README.md) fingerprints every template
-and the revisions observed in public exports, and `wgsextract info chip
+and the revisions observed in public exports, and `wgsextract microarray identify
 --list` shows which template each revision matches, or the closest one with
-the markers it adds and drops. Run `wgsextract info chip --input <raw file>` to
+the markers it adds and drops. Run `wgsextract microarray identify --input <raw file>` to
 check which revision a kit is before choosing `--formats`.

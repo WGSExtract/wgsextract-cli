@@ -84,8 +84,6 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         # inspect
         "inspect": _n(SECONDS, optional="bcftools htsfile samtools tabix"),
         "inspect build": _n(SECONDS, *_SAM, optional="bcftools", scale=""),
-        # info
-        "info chip": _n(SECONDS, optional="samtools", scale=" for a raw-data file"),
         # tools
         "tools check": _n(SECONDS, scale=""),
         "tools list": _n(SECONDS, scale=""),
@@ -110,7 +108,10 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
             scale=" for the full suite",
         ),
         # microarray
-        "microarray": _n(MINUTES, "bcftools", "bgzip", "samtools", "tabix"),
+        "microarray make": _n(MINUTES, "bcftools", "bgzip", "samtools", "tabix"),
+        "microarray identify": _n(
+            SECONDS, optional="samtools", scale=" for a raw-data file"
+        ),
         "microarray compare": _n(SECONDS, scale=" for two raw-data files"),
         "microarray merge": _n(SECONDS, scale=" for 2-10 raw-data files"),
         "microarray liftover": _n(SECONDS, scale=" for one raw-data file"),
