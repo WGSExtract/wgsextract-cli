@@ -245,24 +245,30 @@ def test_2762_shared_monotonic_deadline_spans_setup_and_call(tmp_path: Path) -> 
         "\n"
         "@pytest.fixture\n"
         "def slow_setup():\n"
-        "    for _ in range(12):\n"
-        "        time.sleep(0.05)\n"
+        "    setup_end = time.monotonic() + 0.6\n"
+        "    while (rem := setup_end - time.monotonic()) > 0:\n"
+        "        time.sleep(min(0.05, rem))\n"
         "    yield\n"
         f"    Path({str(teardown_marker)!r}).write_text('cleaned', encoding='utf-8')\n"
         "\n"
         "def test_sum_exceeds_single_deadline(slow_setup) -> None:\n"
-        "    for _ in range(24):\n"
-        "        time.sleep(0.05)\n",
+        "    while True:\n"
+        "        time.sleep(0.02)\n",
         encoding="utf-8",
     )
-    # Neither setup (0.6s) nor call (1.2s) exceeds 1.5s individually, but their
-    # combined duration (1.8s) exceeds the single shared monotonic deadline.
-    result = _run_pytest_with_conftest(test_file, "--test-timeout=1.5")
+    # Setup sleeps against a single 0.6s monotonic deadline (>3x headroom below
+    # the 2.0s budget so timer coalescing cannot time out inside setup), and
+    # call must inherit only the remaining share of that same 2.0s deadline.
+    result = _run_pytest_with_conftest(test_file, "--test-timeout=2.0")
     combined = result.stdout + "\n" + result.stderr
     assert result.returncode == 1, combined
     assert "timed out" in combined.lower(), combined
     assert "1 failed, 1 passed" in result.stdout, combined
     assert teardown_marker.read_text(encoding="utf-8") == "cleaned"
+    remaining_match = re.search(r"\((\d+\.\d+)s remaining in call\)", combined)
+    assert remaining_match is not None, combined
+    remaining_in_call = float(remaining_match.group(1))
+    assert 0.0 < remaining_in_call <= 1.6, combined
 
 
 def test_2762_committed_timeout_fails_even_if_test_swallows_base_exception(
