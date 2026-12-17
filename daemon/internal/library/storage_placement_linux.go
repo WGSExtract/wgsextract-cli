@@ -1,6 +1,6 @@
 //go:build linux
 
-package server
+package library
 
 import (
 	"context"
@@ -64,23 +64,23 @@ func mountFSTypeForPosixPath(cleanPath string, mounts map[string]string) string 
 	return ""
 }
 
-func classifyStoragePathsPlatform(_ context.Context, paths []string) ([]string, error) {
-	mounts := readLinuxMountTypes()
-	out := make([]string, len(paths))
-	for i, raw := range paths {
-		expanded := expandHomePath(raw)
-		clean := path.Clean("/" + strings.TrimLeft(expanded, "/"))
-		parts := strings.Split(strings.TrimPrefix(clean, "/"), "/")
-		if isCloudPathParts(parts) {
-			out[i] = "cloud"
-			continue
-		}
-		fs := mountFSTypeForPosixPath(clean, mounts)
-		if _, ok := storageNetworkFS[fs]; ok {
-			out[i] = "network"
-		} else if _, ok := storageCloudFS[fs]; ok {
-			out[i] = "cloud"
-		}
+func newStorageClassifierPlatform(_ context.Context) (*StorageClassifier, error) {
+	return &StorageClassifier{mounts: readLinuxMountTypes()}, nil
+}
+
+func (c *StorageClassifier) classifyPlatform(raw string) string {
+	expanded := ExpandHomePath(raw)
+	clean := path.Clean("/" + strings.TrimLeft(expanded, "/"))
+	parts := strings.Split(strings.TrimPrefix(clean, "/"), "/")
+	if isCloudPathParts(parts) {
+		return "cloud"
 	}
-	return out, nil
+	fs := mountFSTypeForPosixPath(clean, c.mounts)
+	if _, ok := storageNetworkFS[fs]; ok {
+		return "network"
+	}
+	if _, ok := storageCloudFS[fs]; ok {
+		return "cloud"
+	}
+	return ""
 }

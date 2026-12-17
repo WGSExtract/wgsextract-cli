@@ -85,6 +85,29 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 		isOnlineOnly = dataless.IsOnlineOnlyPath
 	}
 
+	classifyStorage := opts.ClassifyStoragePath
+	if classifyStorage == nil {
+		sc, err := NewStorageClassifier(ctx)
+		if err != nil {
+			return nil, err
+		}
+		classifyStorage = sc.Classify
+	}
+	isLocalStoragePath := func(p string) (bool, error) {
+		if p == "" || IsNetworkPath(p) {
+			return false, nil
+		}
+		kind, err := classifyStorage(ctx, p)
+		if err != nil {
+			if cerr := ctx.Err(); cerr != nil {
+				return false, cerr
+			}
+			// Fail closed on classifier error rather than traversing unverified storage.
+			return false, nil
+		}
+		return kind == "", nil
+	}
+
 	maxDepth := opts.MaxDepth
 	if maxDepth <= 0 {
 		maxDepth = MaxDepth
@@ -98,8 +121,32 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 		maxFiles = MaxFiles
 	}
 
+	truncated := false
+	catalogVisibilityIncomplete := false
+
+	for _, raw := range opts.AllowedRoots {
+		if IsNetworkPath(strings.TrimSpace(raw)) {
+			truncated = true
+		}
+	}
+	if IsNetworkPath(strings.TrimSpace(opts.MyGenomesRoot)) {
+		truncated = true
+		catalogVisibilityIncomplete = true
+	}
+
 	normRoots := normalizeConfiguredRoots(opts.AllowedRoots)
 	normRefRoots := normalizeConfiguredRoots(opts.ReferenceRoots)
+	normMG := normalizeConfiguredPath(opts.MyGenomesRoot)
+	scanRoots := effectiveScanRoots(normRoots, normMG)
+
+	isWithinAllowedRoot := func(p string) bool {
+		for _, r := range normRoots {
+			if isPathWithinRoot(p, r) {
+				return true
+			}
+		}
+		return false
+	}
 
 	isWithinRefRoot := func(dirPath string) bool {
 		for _, refRoot := range normRefRoots {
@@ -110,22 +157,61 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 		return false
 	}
 
-	var reg *RegistryFile
-	if trimmedReg := strings.TrimSpace(opts.RegistryPath); trimmedReg != "" && !IsNetworkPath(trimmedReg) {
-		regRes := ReadRegistryFile(ctx, trimmedReg, isOnlineOnly)
-		if err := ctx.Err(); err != nil {
-			return nil, err
+	if normMG != "" {
+		mgLocal, lerr := isLocalStoragePath(normMG)
+		if lerr != nil {
+			return nil, lerr
 		}
-		if regRes.Status == RegistryOK {
-			reg = regRes.File
+		if !mgLocal {
+			truncated = true
+			catalogVisibilityIncomplete = true
 		}
 	}
 
-	queue := make([]suggestPreviewQueueItem, 0, len(normRoots))
-	truncated := false
-	for _, root := range normRoots {
-		if IsNetworkPath(root) {
+	var reg *RegistryFile
+	if trimmedReg := strings.TrimSpace(opts.RegistryPath); trimmedReg != "" {
+		regLocal, lerr := isLocalStoragePath(trimmedReg)
+		if lerr != nil {
+			return nil, lerr
+		}
+		if !regLocal {
 			truncated = true
+			catalogVisibilityIncomplete = true
+		} else {
+			regRes := ReadRegistryFile(ctx, trimmedReg, isOnlineOnly)
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			switch regRes.Status {
+			case RegistryOK:
+				reg = regRes.File
+			case RegistryOnlineOnly, RegistryUnreadable:
+				truncated = true
+				catalogVisibilityIncomplete = true
+			}
+		}
+	}
+
+	if catalogVisibilityIncomplete {
+		return &SuggestPreview{
+			Truncated:       true,
+			EntriesExamined: 0,
+			People:          []SuggestPreviewPerson{},
+			Unassigned:      []SuggestPreviewFile{},
+		}, nil
+	}
+
+	queue := make([]suggestPreviewQueueItem, 0, len(scanRoots))
+	for _, root := range scanRoots {
+		rootLocal, lerr := isLocalStoragePath(root)
+		if lerr != nil {
+			return nil, lerr
+		}
+		if !rootLocal {
+			truncated = true
+			if normMG != "" && (root == normMG || isPathWithinRoot(normMG, root)) {
+				catalogVisibilityIncomplete = true
+			}
 			continue
 		}
 		queue = append(queue, suggestPreviewQueueItem{
@@ -133,6 +219,15 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 			depth: 0,
 			root:  root,
 		})
+	}
+
+	if catalogVisibilityIncomplete {
+		return &SuggestPreview{
+			Truncated:       true,
+			EntriesExamined: 0,
+			People:          []SuggestPreviewPerson{},
+			Unassigned:      []SuggestPreviewFile{},
+		}, nil
 	}
 
 	seenDirs := make(map[string]struct{})
@@ -173,8 +268,12 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 				walkErr = err
 				return nil
 			}
+			if catalogVisibilityIncomplete {
+				break
+			}
 			if totalEntries >= maxEntries || totalFiles >= maxFiles {
 				truncated = true
+				catalogVisibilityIncomplete = true
 				break
 			}
 			item := queue[head]
@@ -186,6 +285,20 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 				continue
 			}
 
+			itemLocal, lerr := isLocalStoragePath(item.path)
+			if lerr != nil {
+				walkErr = lerr
+				return nil
+			}
+			if !itemLocal {
+				truncated = true
+				if normMG != "" && isPathWithinRoot(normMG, item.path) {
+					catalogVisibilityIncomplete = true
+					break
+				}
+				continue
+			}
+
 			dirFD, err := openConfinedDir(item.root, item.relParts)
 			if err != nil {
 				if cerr := ctx.Err(); cerr != nil {
@@ -194,6 +307,8 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 				}
 				if !errors.Is(err, os.ErrNotExist) {
 					truncated = true
+					catalogVisibilityIncomplete = true
+					break
 				}
 				continue
 			}
@@ -202,7 +317,8 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 			if merr != nil || !dirMeta.IsDir {
 				_ = dirFD.Close()
 				truncated = true
-				continue
+				catalogVisibilityIncomplete = true
+				break
 			}
 			realKey := [2]uint64{dirMeta.Dev, dirMeta.Ino}
 			if _, dup := seenRealDirs[realKey]; dup {
@@ -224,6 +340,12 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 				_ = dirFD.Close()
 				walkErr = cerr
 				return nil
+			}
+			if catRes.Unreadable {
+				_ = dirFD.Close()
+				truncated = true
+				catalogVisibilityIncomplete = true
+				break
 			}
 			if catStamp != nil && catRes.Entry != nil {
 				ov := catRes.Entry
@@ -284,11 +406,15 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 			if ioFailed {
 				_ = dirFD.Close()
 				truncated = true
-				continue
+				catalogVisibilityIncomplete = true
+				break
 			}
 			if len(rawEntries) > remaining {
+				_ = dirFD.Close()
+				totalEntries = maxEntries
 				truncated = true
-				rawEntries = rawEntries[:remaining]
+				catalogVisibilityIncomplete = true
+				break
 			}
 			sort.Slice(rawEntries, func(i, j int) bool {
 				return rawEntries[i].Name() < rawEntries[j].Name()
@@ -302,6 +428,7 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 				}
 				if totalEntries >= maxEntries || totalFiles >= maxFiles {
 					truncated = true
+					catalogVisibilityIncomplete = true
 					break
 				}
 				totalEntries++
@@ -311,10 +438,30 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 					continue
 				}
 
+				fullPath := filepath.Join(item.path, name)
+				// Check storage locality BEFORE statting or opening a child entry so nested
+				// network/cloud mounts are skipped without touching the mounted filesystem.
+				childLocal, clerr := isLocalStoragePath(fullPath)
+				if clerr != nil {
+					_ = dirFD.Close()
+					walkErr = clerr
+					return nil
+				}
+				if !childLocal {
+					truncated = true
+					if normMG != "" && isPathWithinRoot(normMG, fullPath) {
+						catalogVisibilityIncomplete = true
+						break
+					}
+					continue
+				}
+
 				meta, serr := confined.StatChildNoFollow(dirFD, name)
 				if serr != nil {
 					if !errors.Is(serr, os.ErrNotExist) {
 						truncated = true
+						catalogVisibilityIncomplete = true
+						break
 					}
 					continue
 				}
@@ -327,7 +474,7 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 						copy(childParts, item.relParts)
 						childParts[len(item.relParts)] = name
 						queue = append(queue, suggestPreviewQueueItem{
-							path:        filepath.Join(item.path, name),
+							path:        fullPath,
 							relParts:    childParts,
 							depth:       item.depth + 1,
 							root:        item.root,
@@ -335,10 +482,15 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 						})
 					} else {
 						truncated = true
+						catalogVisibilityIncomplete = true
+						break
 					}
 					continue
 				}
 				if !meta.IsRegular {
+					continue
+				}
+				if !isWithinAllowedRoot(fullPath) {
 					continue
 				}
 
@@ -349,7 +501,6 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 					continue
 				}
 
-				fullPath := filepath.Join(item.path, name)
 				onlineOnly := meta.IsOnlineOnly
 				if !onlineOnly && (customOnlineHook || runtime.GOOS == "windows") {
 					if off, oerr := isOnlineOnly(ctx, fullPath); oerr != nil || off {
@@ -390,6 +541,18 @@ func (s *Service) SuggestPreviewSnapshot(ctx context.Context) (*SuggestPreview, 
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+
+	// When traversal truncated or catalog discovery was incomplete, unvisited or unreadable
+	// sibling/MyGenomes catalogs could hide discovered files. Fail closed by withholding
+	// all unverified candidates while keeping Truncated=true so Python reports incomplete.
+	if catalogVisibilityIncomplete {
+		return &SuggestPreview{
+			Truncated:       true,
+			EntriesExamined: totalEntries,
+			People:          []SuggestPreviewPerson{},
+			Unassigned:      []SuggestPreviewFile{},
+		}, nil
 	}
 
 	findEnclosingCatalog := func(dirPath, rootPath string) (*MyGenomesEntry, string) {

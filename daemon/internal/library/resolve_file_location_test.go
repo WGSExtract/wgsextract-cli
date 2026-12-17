@@ -577,4 +577,171 @@ func TestResolveFileLocationDoesNotMixSnapshotGenerationsDuringConcurrentScan(t 
 			t.Fatalf("fast path must reject stale generation when publishGen advances: before=%d after=%d", hitsBefore, svc.Stats().FileResolveHits)
 		}
 	})
+
+	t.Run("CancelledScanDoesNotReviveStaleVisibility", func(t *testing.T) {
+		tmp := realTempDir(t)
+		libRoot := filepath.Join(tmp, "library")
+		stateDir := filepath.Join(tmp, "state")
+		aliceDir := filepath.Join(libRoot, "Alice")
+		bobDir := filepath.Join(libRoot, "Bob")
+		zedDir := filepath.Join(libRoot, "Zed")
+		for _, d := range []string{aliceDir, bobDir, zedDir, stateDir} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		vcfHeader := []byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
+		aliceFile := filepath.Join(aliceDir, "alice.vcf")
+		zedFile := filepath.Join(zedDir, "zed.vcf")
+		bobCatalog := filepath.Join(bobDir, GenomeConfigFileName)
+		if err := os.WriteFile(aliceFile, vcfHeader, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(zedFile, vcfHeader, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(bobCatalog, []byte("name = \"Bob\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		var hookMu sync.Mutex
+		pauseOnZed := false
+		pausedInScan := make(chan struct{})
+		releaseScan := make(chan struct{})
+		var pauseOnce sync.Once
+
+		svc := NewService(Options{
+			AllowedRoots: []string{libRoot},
+			RegistryPath: filepath.Join(stateDir, "library.json"),
+			Workers:      1, // deterministic alphabetical walk: Alice -> Bob -> Zed
+			IsOnlineOnlyPath: func(_ context.Context, p string) (bool, error) {
+				hookMu.Lock()
+				shouldPause := pauseOnZed && filepath.Clean(p) == filepath.Clean(zedFile)
+				hookMu.Unlock()
+				if shouldPause {
+					pauseOnce.Do(func() { close(pausedInScan) })
+					<-releaseScan
+				}
+				return false, nil
+			},
+		})
+
+		snap, err := svc.Snapshot(context.Background(), SnapshotOptions{IncludeUnlisted: true})
+		if err != nil {
+			t.Fatalf("initial Snapshot: %v", err)
+		}
+		var aliceID string
+		for _, p := range snap.People {
+			for _, f := range p.Files {
+				if f.Name == "alice.vcf" {
+					aliceID = f.ID
+				}
+			}
+		}
+		if aliceID == "" {
+			t.Fatalf("alice.vcf not found in initial snapshot")
+		}
+
+		svc.cache.mu.Lock()
+		stalePub := svc.cache.published
+		svc.cache.mu.Unlock()
+		if stalePub == nil {
+			t.Fatal("expected published snapshot after initial scan")
+		}
+
+		// Update Bob's catalog to hide ../Alice/alice.vcf and modify zed.vcf so the scan
+		// updates s.cache.dirs[bobDir] with Bob's new catalog stamp before pausing on Zed.
+		hideAliceTOML := "name = \"Bob\"\n\n[[files]]\npath = \"../Alice/alice.vcf\"\nrole = \"vcf\"\nhidden = true\n"
+		if err := os.WriteFile(bobCatalog, []byte(hideAliceTOML), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		updatedZed := append(append([]byte(nil), vcfHeader...), []byte("chr1\t10\t.\tA\tG\t50\tPASS\t.\n")...)
+		if err := os.WriteFile(zedFile, updatedZed, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		hookMu.Lock()
+		pauseOnZed = true
+		hookMu.Unlock()
+
+		scanCtx, cancelScan := context.WithCancel(context.Background())
+		scanDone := make(chan error, 1)
+		go func() {
+			_, serr := svc.Snapshot(scanCtx, SnapshotOptions{IncludeUnlisted: true})
+			scanDone <- serr
+		}()
+
+		select {
+		case <-pausedInScan:
+		case <-time.After(5 * time.Second):
+			cancelScan()
+			close(releaseScan)
+			t.Fatal("timed out waiting for cancellable Snapshot to pause on zed.vcf")
+		}
+
+		// Confirm s.cache.dirs[bobDir] already holds Bob's new catalog stamp while stalePub
+		// still holds the pre-hide catalog stamp.
+		svc.cache.mu.Lock()
+		liveBob := svc.cache.dirs[bobDir]
+		pubBob := stalePub.dirs[bobDir]
+		svc.cache.mu.Unlock()
+		if liveBob == nil || liveBob.CatalogStamp == pubBob.CatalogStamp {
+			cancelScan()
+			close(releaseScan)
+			<-scanDone
+			t.Fatalf("expected live dir cache to hold Bob's updated catalog stamp: liveBob=%+v pubBob=%+v", liveBob, pubBob)
+		}
+
+		// Even before cancellation clears snapshots, validateCachedTree MUST validate against
+		// stalePub.dirs (immutable), NOT live s.cache.dirs, so stalePub cannot validate as fresh.
+		if svc.validateCachedTree(context.Background(), stalePub, []string{libRoot}, 1, false, nil) {
+			cancelScan()
+			close(releaseScan)
+			<-scanDone
+			t.Fatal("validateCachedTree validated stale published snapshot against mutated live s.cache.dirs")
+		}
+
+		// Cancel the in-flight scan before it can publish a replacement snapshot.
+		cancelScan()
+		hookMu.Lock()
+		pauseOnZed = false
+		hookMu.Unlock()
+		close(releaseScan)
+
+		if serr := <-scanDone; serr == nil {
+			t.Fatal("expected cancelled Snapshot to return error")
+		}
+
+		// Cancelled scan that mutated s.cache.dirs MUST have cleared lastSnapshot & published.
+		svc.cache.mu.Lock()
+		remSnap := svc.cache.lastSnapshot
+		remPub := svc.cache.published
+		svc.cache.mu.Unlock()
+		if remSnap != nil || remPub != nil {
+			t.Fatalf("cancelled scan left stale snapshot reusable: lastSnapshot=%v published=%v", remSnap != nil, remPub != nil)
+		}
+
+		// Subsequent ResolveFileLocation (locked fallback) MUST NOT revive Alice's newly-hidden file.
+		rf, err := svc.ResolveFileLocation(context.Background(), aliceID, SnapshotOptions{RedactRemote: true})
+		if err != nil {
+			t.Fatalf("ResolveFileLocation after cancelled scan: %v", err)
+		}
+		if rf != nil {
+			t.Fatalf("cancelled scan revived stale visibility for alice.vcf: got %+v", rf)
+		}
+
+		// Subsequent full Snapshot MUST also withhold Alice's newly-hidden file.
+		afterSnap, err := svc.Snapshot(context.Background(), SnapshotOptions{RedactRemote: true})
+		if err != nil {
+			t.Fatalf("Snapshot after cancelled scan: %v", err)
+		}
+		for _, p := range afterSnap.People {
+			for _, f := range p.Files {
+				if f.ID == aliceID {
+					t.Fatalf("Snapshot after cancelled scan revived hidden alice.vcf: %+v", f)
+				}
+			}
+		}
+	})
 }

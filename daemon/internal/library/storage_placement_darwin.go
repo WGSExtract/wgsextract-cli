@@ -1,6 +1,6 @@
 //go:build darwin
 
-package server
+package library
 
 import (
 	"context"
@@ -15,6 +15,9 @@ import (
 
 func readDarwinMountTypes(ctx context.Context) map[string]string {
 	mounts := make(map[string]string)
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	runCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(runCtx, "/sbin/mount").Output()
@@ -122,26 +125,23 @@ func isDarwinICloudHomeFolder(cleanPath string, mounts map[string]string) bool {
 	return folderMeta.IsDir && folderMeta.Dev == syncedMeta.Dev && folderMeta.Ino == syncedMeta.Ino
 }
 
-func classifyStoragePathsPlatform(ctx context.Context, paths []string) ([]string, error) {
-	if ctx == nil {
-		ctx = context.Background()
+func newStorageClassifierPlatform(ctx context.Context) (*StorageClassifier, error) {
+	return &StorageClassifier{mounts: readDarwinMountTypes(ctx)}, nil
+}
+
+func (c *StorageClassifier) classifyPlatform(raw string) string {
+	expanded := ExpandHomePath(raw)
+	clean := path.Clean("/" + strings.TrimLeft(expanded, "/"))
+	parts := strings.Split(strings.TrimPrefix(clean, "/"), "/")
+	if isCloudPathParts(parts) {
+		return "cloud"
 	}
-	mounts := readDarwinMountTypes(ctx)
-	out := make([]string, len(paths))
-	for i, raw := range paths {
-		expanded := expandHomePath(raw)
-		clean := path.Clean("/" + strings.TrimLeft(expanded, "/"))
-		parts := strings.Split(strings.TrimPrefix(clean, "/"), "/")
-		if isCloudPathParts(parts) {
-			out[i] = "cloud"
-			continue
-		}
-		fs := mountFSTypeForDarwinPath(clean, mounts)
-		if _, ok := storageNetworkFS[fs]; ok {
-			out[i] = "network"
-		} else if _, ok := storageCloudFS[fs]; ok || isDarwinICloudHomeFolder(clean, mounts) {
-			out[i] = "cloud"
-		}
+	fs := mountFSTypeForDarwinPath(clean, c.mounts)
+	if _, ok := storageNetworkFS[fs]; ok {
+		return "network"
 	}
-	return out, nil
+	if _, ok := storageCloudFS[fs]; ok || isDarwinICloudHomeFolder(clean, c.mounts) {
+		return "cloud"
+	}
+	return ""
 }

@@ -83,30 +83,49 @@ type externalDepCheck struct {
 	AliasTarget string
 }
 
-// publishedDirStamp is an immutable snapshot of one scanned directory's stamp and
-// catalog metadata recorded when a full snapshot is published. Fast-path file resolution
-// validates against publishedSnapshot.dirs rather than live mutable scanCache.dirs.
+// publishedFileStamp is an immutable snapshot of one scanned genomic file's validation
+// metadata recorded when a full snapshot is published.
+type publishedFileStamp struct {
+	Name       string
+	Path       string
+	Stamp      FileStamp
+	OnlineOnly bool
+}
+
+// publishedDirStamp is an immutable snapshot of one scanned directory's validation
+// metadata recorded when a full snapshot is published. Both fast-path file resolution
+// and locked snapshot reuse validate against publishedSnapshot.dirs rather than live
+// mutable scanCache.dirs.
 type publishedDirStamp struct {
-	Stamp         FileStamp
-	Subdirs       []string
-	HasCatalog    bool
-	CatalogStamp  FileStamp
-	CatalogOnline bool
-	HitEntryLimit bool
-	IsRefFolder   bool
+	Path               string
+	Stamp              FileStamp
+	Subdirs            []string
+	Files              []publishedFileStamp
+	PhotoCandidates    []cachedPhotoCandidate
+	IndexFiles         map[string]FileStamp
+	RejectedCandidates map[string]FileStamp
+	HasWorkspace       bool
+	WorkspaceStamp     FileStamp
+	WorkspaceOnline    bool
+	HasCatalog         bool
+	CatalogStamp       FileStamp
+	CatalogOnline      bool
+	HitEntryLimit      bool
+	IsRefFolder        bool
 }
 
 // publishedSnapshot bundles a published Library snapshot with its immutable lookup and
-// validation metadata so concurrent scans cannot mix generations.
+// validation metadata so concurrent or cancelled scans cannot mix generations.
 type publishedSnapshot struct {
-	publishGen uint64
-	builtGen   uint64
-	snapshot   *Library
-	locations  map[string]string
-	stamps     map[string]FileStamp
-	scope      snapshotScopeFingerprint
-	dirs       map[string]publishedDirStamp
-	truncated  bool
+	publishGen   uint64
+	builtGen     uint64
+	snapshot     *Library
+	locations    map[string]string
+	stamps       map[string]FileStamp
+	externalDeps []externalDepCheck
+	scope        snapshotScopeFingerprint
+	dirs         map[string]publishedDirStamp
+	truncated    bool
 }
 
 type scanCache struct {
@@ -185,11 +204,12 @@ func (c *scanCache) invalidate() uint64 {
 	c.mu.Lock()
 	c.invalidationGen++
 	c.publishGen++
-	hadSnap := c.lastSnapshot != nil || c.lastDesktopSnapshot != nil || c.warmSnapshot != nil
+	hadSnap := c.lastSnapshot != nil || c.lastDesktopSnapshot != nil || c.warmSnapshot != nil || c.published != nil
 	c.lastSnapshot = nil
 	c.lastDesktopSnapshot = nil
 	c.lastLocations = nil
 	c.lastStamps = nil
+	c.lastExternalDeps = nil
 	c.lastScope = snapshotScopeFingerprint{}
 	c.lastEnrichment = 0
 	c.published = nil
@@ -208,6 +228,38 @@ func (c *scanCache) invalidate() uint64 {
 	c.mu.Unlock()
 	c.notifyDirty(cb)
 	return gen
+}
+
+// clearSnapshotsIfGen discards any published/reusable snapshot for expectedGen without
+// clearing per-directory or per-file content caches. Called whenever a scan mutates
+// scanCache.dirs and exits without publishing a replacement snapshot (e.g. cancellation)
+// so stale visibility can never be revived.
+func (c *scanCache) clearSnapshotsIfGen(expectedGen uint64) {
+	c.mu.Lock()
+	if c.invalidationGen != expectedGen {
+		c.mu.Unlock()
+		return
+	}
+	c.publishGen++
+	hadSnap := c.lastSnapshot != nil || c.lastDesktopSnapshot != nil || c.warmSnapshot != nil || c.published != nil
+	c.lastSnapshot = nil
+	c.lastDesktopSnapshot = nil
+	c.lastLocations = nil
+	c.lastStamps = nil
+	c.lastExternalDeps = nil
+	c.lastScope = snapshotScopeFingerprint{}
+	c.lastEnrichment = 0
+	c.published = nil
+	c.warmSnapshot = nil
+	c.warmScope = snapshotScopeFingerprint{}
+	c.warmHasDesktopSelections = false
+	c.warmEnrichment = 0
+	var cb func()
+	if hadSnap {
+		cb = c.markDirtyLocked()
+	}
+	c.mu.Unlock()
+	c.notifyDirty(cb)
 }
 
 func (c *scanCache) getHeader(path string, stamp FileStamp) (inspectedFile, bool) {
