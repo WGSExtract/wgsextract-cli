@@ -1249,15 +1249,24 @@ def test_1399_glimpse_201_marker_rebuilds_offline_for_210(
     """#1399: a GLIMPSE2 2.0.1 panel marker invalidates cleanly on 2.1.0 and
     rebuilds binary chunks from local panel.vcf.gz without downloading."""
     current = imputation_panel.glimpse_version()
-    if sys.platform != "win32":
-        assert "v2.1." in current
-    marker = next(reflib.glob("imputation/*/chr20/.installed.json"))
-    state = json.loads(marker.read_text(encoding="utf-8"))
     # GLIMPSE2 2.0.1 binaries reported v2.0.0 in their --help banner.
     legacy = "GLIMPSE2_phase v2.0.0 / commit = 88915f7 / release = 2023-04-24"
-    if current == legacy:
-        pytest.skip("host still runs GLIMPSE2 2.0.1")
-    state["glimpse"] = legacy
+    if sys.platform != "win32":
+        assert "v2.1." in current
+        prior_marker = legacy
+    else:
+        assert "v2.0." in current or "v2.1." in current
+        # Windows retains glimpse2-1 (2.0.1) until glimpse2-2 (2.1.0) is published;
+        # never skip (os_tests.yml enforces zero skips in imputation tests).
+        prior_marker = (
+            legacy
+            if "v2.1." in current
+            else "GLIMPSE2_phase v1.9.9 / commit = prior / release = 2022-01-01"
+        )
+    assert prior_marker != current
+    marker = next(reflib.glob("imputation/*/chr20/.installed.json"))
+    state = json.loads(marker.read_text(encoding="utf-8"))
+    state["glimpse"] = prior_marker
     marker.write_text(json.dumps(state), encoding="utf-8")
 
     assert imputation_panel.needed_bytes(["chr20"], str(reflib), version=current) > 0
