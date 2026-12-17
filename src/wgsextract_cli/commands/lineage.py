@@ -441,14 +441,17 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
         # Haplogrep 3 reads its configuration from its working directory.
         write_config(tree, Path(tmp))
         logging.info(LOG_MESSAGES["running_haplogrep"].format(input=input_file))
+        from wgsextract_cli.core import online_only
+
         try:
-            run_command(
-                cmd
-                + ["classify", "--tree", tree.spec, "--extend-report"]
-                + ["--in", java_local_path(absolute_path(input_file))]
-                + ["--out", java_local_path(absolute_path(out_file))],
-                cwd=tmp,
-            )
+            with online_only.reference_reads(*(p for _, p in tree.files)):
+                run_command(
+                    cmd
+                    + ["classify", "--tree", tree.spec, "--extend-report"]
+                    + ["--in", java_local_path(absolute_path(input_file))]
+                    + ["--out", java_local_path(absolute_path(out_file))],
+                    cwd=tmp,
+                )
         except (OSError, subprocess.SubprocessError) as e:
             raise WGSExtractError(f"Haplogrep failed: {e}") from e
 
@@ -457,13 +460,14 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
             write_config(extra, Path(tmp))
             extra_out = str(Path(tmp, f"haplogrep_{extra.id}.txt"))
             try:
-                run_command(
-                    cmd
-                    + ["classify", "--tree", extra.spec, "--extend-report"]
-                    + ["--in", java_local_path(absolute_path(input_file))]
-                    + ["--out", java_local_path(absolute_path(extra_out))],
-                    cwd=tmp,
-                )
+                with online_only.reference_reads(*(p for _, p in extra.files)):
+                    run_command(
+                        cmd
+                        + ["classify", "--tree", extra.spec, "--extend-report"]
+                        + ["--in", java_local_path(absolute_path(input_file))]
+                        + ["--out", java_local_path(absolute_path(extra_out))],
+                        cwd=tmp,
+                    )
             except (OSError, subprocess.SubprocessError) as e:
                 raise WGSExtractError(
                     f"Haplogrep failed for tree {extra.spec}: {e}"

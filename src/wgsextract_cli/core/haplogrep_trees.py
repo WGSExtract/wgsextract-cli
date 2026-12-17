@@ -154,7 +154,7 @@ def _load_tree_yaml(
     version_override: str | None = None,
 ) -> HaplogrepTree:
     """Validate and load a Haplogrep 3 ``tree.yaml`` (or folder containing it)."""
-    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core import online_only, read_scope
 
     tree_yaml = (source / "tree.yaml") if source.is_dir() else source
     if not read_scope.may_follow(tree_yaml):
@@ -166,7 +166,8 @@ def _load_tree_yaml(
     import yaml
 
     try:
-        data = yaml.safe_load(tree_yaml.read_text(encoding="utf-8"))
+        with online_only.reference_read(tree_yaml):
+            data = yaml.safe_load(tree_yaml.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as error:
         raise WGSExtractError(
             f"{where}: cannot read Haplogrep tree YAML {tree_yaml}: {error}"
@@ -285,7 +286,10 @@ def tree_file_dependencies(source: Path) -> Iterator[Path]:
     try:
         import yaml
 
-        data = yaml.safe_load(tree_yaml.read_text(encoding="utf-8"))
+        from wgsextract_cli.core import online_only
+
+        with online_only.reference_read(tree_yaml):
+            data = yaml.safe_load(tree_yaml.read_text(encoding="utf-8"))
     except (OSError, ImportError, Exception):
         return
     if not isinstance(data, Mapping):

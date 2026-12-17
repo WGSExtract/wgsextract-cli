@@ -907,6 +907,17 @@ def test_2772_builtin_theytree_y_registry_and_license() -> None:
     assert lic.license == "CC-BY-4.0"
     assert lic.commercial_status == "allowed"
 
+    # Range notation with back_mutation=True applies '!' to every expanded site.
+    bm_range = normalize_mt_mutation({"notation": "8281-8283d", "back_mutation": True})
+    assert [m.notation for m in bm_range] == ["8281d!", "8282d!", "8283d!"]
+    assert all(m.back for m in bm_range)
+
+    # LineageMtParams.tree_file allows both file and directory selection in UI.
+    from dataclasses import fields
+
+    tree_file_field = next(f for f in fields(LineageMtParams) if f.name == "tree_file")
+    assert tree_file_field.metadata["wgsextract_param"].path == "file_or_directory"
+
 
 def test_2772_tree_file_read_scope_and_missing_mt_fasta_rejected(
     tmp_path: Path,
