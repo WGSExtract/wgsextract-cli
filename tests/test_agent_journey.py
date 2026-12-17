@@ -85,7 +85,7 @@ def test_an_agent_gets_from_top_level_help_to_a_23andme_file(tmp_path: Path):
     command = next(
         c
         for c in index["commands"]
-        if "23andme" in c["summary"].lower() and "make" in c["summary"].lower()
+        if "23andme" in c["summary"].lower() and "simulate" in c["summary"].lower()
     )
 
     # 3. Its own help gives an example to adapt.

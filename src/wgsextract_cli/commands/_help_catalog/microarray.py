@@ -3,12 +3,20 @@
 from . import CommandHelp, _h
 
 ENTRIES: dict[str, CommandHelp] = {
-    "microarray": _h(
+    "microarray make": _h(
         "<stem>_<format>.zip per format, <stem>_CombinedKit.txt, and with "
         "--format <stem>_genotypes.tsv/.parquet; each output gets an .inputs.json "
         "so unchanged reruns reuse outputs.",
-        "wgsextract microarray --input sample.cram --formats 23andme_v5",
-        "wgsextract microarray --input sample.cram --formats 23andme_v5,ancestry_v2",
+        "wgsextract microarray make --input sample.cram --formats 23andme_v5",
+        "wgsextract microarray make --input sample.cram --formats 23andme_v5,ancestry_v2",
+    ),
+    "microarray identify": _h(
+        "Prints vendor, chip and matching --formats template; --detailed adds "
+        "per-chromosome/allele/reference stats (<stem>_raw_info.html); --list "
+        "also writes known_chips.html.",
+        "wgsextract microarray identify --input genome_raw_data.txt",
+        "wgsextract microarray identify --input genome_raw_data.txt --detailed",
+        "wgsextract microarray identify --list",
     ),
     "microarray compare": _h(
         "Compares two microarray RAW files (plain/.gz/.zip) with build-aware "

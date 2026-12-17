@@ -22,7 +22,6 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobserver"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
-	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
 const (
@@ -1602,11 +1601,12 @@ type PythonPreflightEvaluator struct {
 	Timeout       time.Duration
 	MaxConcurrent int
 
-	semOnce   sync.Once
-	sem       chan struct{}
-	openapiMu sync.Mutex
-	openapi   map[string]any
-	pool      preflightWorkerPool
+	semOnce      sync.Once
+	sem          chan struct{}
+	opsCache     staticPreflightCache[[]OperationSpec]
+	capsCache    staticPreflightCache[map[string]any]
+	openapiCache staticPreflightCache[map[string]any]
+	pool         preflightWorkerPool
 }
 
 func (e *PythonPreflightEvaluator) acquireSlot() (func(), error) {
@@ -1678,23 +1678,39 @@ type preflightBridgeResponse struct {
 	Error *preflightBridgeError `json:"error,omitempty"`
 }
 
-// ListOperations delegates operation catalog discovery to Python operations().
+// ListOperations delegates operation catalog discovery to Python operations(),
+// memoized per resolved runtime identity with in-flight coalescing.
 func (e *PythonPreflightEvaluator) ListOperations(ctx context.Context, pctx PreflightContext) ([]OperationSpec, error) {
-	raw, err := e.invoke(ctx, preflightBridgeRequest{
-		Action:  "list_ops",
-		Context: pctx,
-	})
+	if pctx.Allowed != nil {
+		if err := ValidateAllowedRoots(pctx.Allowed); err != nil {
+			return nil, err
+		}
+	}
+	if e.pool.isClosed() {
+		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
+	}
+	rt, err := e.resolvePreflightRuntime(nil)
 	if err != nil {
 		return nil, err
 	}
-	var out []OperationSpec
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid operation catalog response from preflight."}
-	}
-	if out == nil {
-		out = []OperationSpec{}
-	}
-	return out, nil
+	clonedCtx := pctx.Clone()
+	return e.opsCache.getOrFetch(ctx, rt.staticKey, func(fetchCtx context.Context) ([]OperationSpec, error) {
+		raw, err := e.invokeWithRuntime(fetchCtx, preflightBridgeRequest{
+			Action:  "list_ops",
+			Context: clonedCtx,
+		}, clonedCtx, invokeOptions{}, &rt)
+		if err != nil {
+			return nil, err
+		}
+		var out []OperationSpec
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid operation catalog response from preflight."}
+		}
+		if out == nil {
+			out = []OperationSpec{}
+		}
+		return out, nil
+	}, cloneOperationSpecs)
 }
 
 // DescribeOperation delegates GET /v1/ops/{op} schema description to Python.
@@ -1715,31 +1731,26 @@ func (e *PythonPreflightEvaluator) DescribeOperation(ctx context.Context, opName
 }
 
 // Estimate delegates POST /v1/estimate to Python preflight.estimate().
-// OpenAPI returns the server OpenAPI 3.1 document from plan_helper, cached per evaluator.
+// OpenAPI returns the server OpenAPI 3.1 document from plan_helper, cached per resolved runtime identity.
 func (e *PythonPreflightEvaluator) OpenAPI(ctx context.Context) (map[string]any, error) {
-	e.openapiMu.Lock()
-	if e.openapi != nil {
-		cached := e.openapi
-		e.openapiMu.Unlock()
-		return cached, nil
+	if e.pool.isClosed() {
+		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
 	}
-	e.openapiMu.Unlock()
-
-	raw, err := e.invoke(ctx, preflightBridgeRequest{Action: "openapi"})
+	rt, err := e.resolvePreflightRuntime(nil)
 	if err != nil {
 		return nil, err
 	}
-	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
-		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid openapi response from preflight."}
-	}
-	e.openapiMu.Lock()
-	if e.openapi == nil {
-		e.openapi = doc
-	}
-	cached := e.openapi
-	e.openapiMu.Unlock()
-	return cached, nil
+	return e.openapiCache.getOrFetch(ctx, rt.staticKey, func(fetchCtx context.Context) (map[string]any, error) {
+		raw, err := e.invokeWithRuntime(fetchCtx, preflightBridgeRequest{Action: "openapi"}, PreflightContext{}, invokeOptions{}, &rt)
+		if err != nil {
+			return nil, err
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
+			return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid openapi response from preflight."}
+		}
+		return doc, nil
+	}, cloneMap)
 }
 
 func (e *PythonPreflightEvaluator) Estimate(ctx context.Context, req EstimateRequest) (map[string]any, error) {
@@ -1860,20 +1871,36 @@ func (e *PythonPreflightEvaluator) RunLookupQuery(ctx context.Context, name stri
 	return out, nil
 }
 
-// Capabilities delegates GET /v1/system host capability inspection to Python preflight.capabilities().
+// Capabilities delegates GET /v1/system host capability inspection to Python
+// preflight.capabilities(), memoized per resolved runtime identity.
 func (e *PythonPreflightEvaluator) Capabilities(ctx context.Context, pctx PreflightContext) (map[string]any, error) {
-	raw, err := e.invoke(ctx, preflightBridgeRequest{
-		Action:  "capabilities",
-		Context: pctx,
-	})
+	if pctx.Allowed != nil {
+		if err := ValidateAllowedRoots(pctx.Allowed); err != nil {
+			return nil, err
+		}
+	}
+	if e.pool.isClosed() {
+		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
+	}
+	rt, err := e.resolvePreflightRuntime(nil)
 	if err != nil {
 		return nil, err
 	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
-		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid capabilities response from preflight."}
-	}
-	return out, nil
+	clonedCtx := pctx.Clone()
+	return e.capsCache.getOrFetch(ctx, rt.staticKey, func(fetchCtx context.Context) (map[string]any, error) {
+		raw, err := e.invokeWithRuntime(fetchCtx, preflightBridgeRequest{
+			Action:  "capabilities",
+			Context: clonedCtx,
+		}, clonedCtx, invokeOptions{}, &rt)
+		if err != nil {
+			return nil, err
+		}
+		var out map[string]any
+		if err := json.Unmarshal(raw, &out); err != nil || out == nil {
+			return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid capabilities response from preflight."}
+		}
+		return out, nil
+	}, cloneMap)
 }
 
 // ListWorkingCopies delegates GET /v1/working-copies to Python working_copies.inventory().
@@ -2167,6 +2194,16 @@ func (e *PythonPreflightEvaluator) invoke(ctx context.Context, req preflightBrid
 }
 
 func (e *PythonPreflightEvaluator) invokeAnyWithOptions(ctx context.Context, req any, pctx PreflightContext, iopts invokeOptions) (json.RawMessage, error) {
+	return e.invokeWithRuntime(ctx, req, pctx, iopts, nil)
+}
+
+func (e *PythonPreflightEvaluator) invokeWithRuntime(
+	ctx context.Context,
+	req any,
+	pctx PreflightContext,
+	iopts invokeOptions,
+	preResolved *resolvedPreflightRuntime,
+) (json.RawMessage, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -2195,35 +2232,14 @@ func (e *PythonPreflightEvaluator) invokeAnyWithOptions(ctx context.Context, req
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	executable := e.Executable
-	effectiveEnv := e.Env
-	if executable == "" && e.ResolvePython != nil {
-		if resolvedExe, resolvedEnv := e.ResolvePython(); resolvedExe != "" {
-			executable = resolvedExe
-			if effectiveEnv == nil && resolvedEnv != nil {
-				effectiveEnv = resolvedEnv
-			}
-		}
-	}
-	args := append([]string(nil), e.Args...)
-	if executable == "" {
-		executable = "python3"
-		if len(args) == 0 {
-			args = []string{"-m", PlanHelperModule}
-		}
-	} else if len(args) == 0 {
-		args = []string{"-m", PlanHelperModule}
-	}
-	if len(iopts.extraArgs) > 0 && len(e.Args) == 0 {
-		args = append(args, iopts.extraArgs...)
-	}
-
-	resolved, err := runner.PlatformCommand(executable, args)
-	if err != nil {
-		return nil, &RequestError{
-			Status:  http.StatusServiceUnavailable,
-			Code:    "preflight_unavailable",
-			Message: "Python preflight runtime is unavailable.",
+	var rt resolvedPreflightRuntime
+	if preResolved != nil {
+		rt = *preResolved
+	} else {
+		var rerr error
+		rt, rerr = e.resolvePreflightRuntime(iopts.extraArgs)
+		if rerr != nil {
+			return nil, rerr
 		}
 	}
 
@@ -2233,7 +2249,7 @@ func (e *PythonPreflightEvaluator) invokeAnyWithOptions(ctx context.Context, req
 	}
 	payload = append(payload, '\n')
 
-	if len(e.Args) == 0 && len(iopts.extraArgs) == 0 {
+	if rt.useWarmPool {
 		action := ""
 		if br, ok := req.(preflightBridgeRequest); ok {
 			action = br.Action
@@ -2242,8 +2258,7 @@ func (e *PythonPreflightEvaluator) invokeAnyWithOptions(ctx context.Context, req
 				action = s
 			}
 		}
-		bridgeEnv := pythonBridgeEnvWithDir(effectiveEnv, resolved.Executable, e.Cwd)
-		data, werr := e.invokeWarm(runCtx, resolved.Executable, resolved.Args, e.Cwd, bridgeEnv, action, payload, maxStdout)
+		data, werr := e.invokeWarmWithIdentity(runCtx, rt.executable, rt.args, rt.cwd, rt.bridgeEnv, rt.exeIdentity, action, payload, maxStdout)
 		if !errors.Is(werr, errServeUnsupported) {
 			return data, werr
 		}
@@ -2253,10 +2268,10 @@ func (e *PythonPreflightEvaluator) invokeAnyWithOptions(ctx context.Context, req
 	}
 
 	res, startErr := RunHardenedPython(runCtx, PythonRunOptions{
-		Executable:     resolved.Executable,
-		Args:           resolved.Args,
-		Cwd:            e.Cwd,
-		Env:            effectiveEnv,
+		Executable:     rt.executable,
+		Args:           rt.args,
+		Cwd:            rt.cwd,
+		Env:            rt.effectiveEnv,
 		Stdin:          payload,
 		MaxStdoutBytes: maxStdout,
 		MaxStderrBytes: maxPreflightStderrBytes,

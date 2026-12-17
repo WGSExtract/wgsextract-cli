@@ -4,6 +4,7 @@ import shutil
 from pathlib import Path
 
 from wgsextract_cli.core.alignment.cram_counts import cram_read_counts
+from wgsextract_cli.core.alignment.idxstats import try_idxstats
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.command_messages.info import SYSTEM_MESSAGES as INFO_MESSAGES
 from wgsextract_cli.core.command_messages.lineage import (
@@ -106,20 +107,10 @@ def indexed_read_count(path: PathInput, threads: str | int = 1) -> int | None:
         counts = cram_read_counts(path)
         if counts is not None:
             return sum(counts.values()) or None
-    # CRAM idxstats decodes every container; more than 4 threads only slows it.
-    threads = min(int(threads), 4)
-    try:
-        res = run_command(
-            ["samtools", "idxstats", "-@", str(threads), path],
-            capture_output=True,
-            check=False,
-        )
-    except OSError:
+    rows = try_idxstats(path, threads=threads, runner=run_command)
+    if rows is None:
         return None
-    if res.returncode != 0:
-        return None
-    rows = [line.split("\t") for line in res.stdout.splitlines()]
-    return sum(int(r[2]) + int(r[3]) for r in rows if len(r) >= 4) or None
+    return sum(row.total for row in rows) or None
 
 
 def get_free_space_needed(

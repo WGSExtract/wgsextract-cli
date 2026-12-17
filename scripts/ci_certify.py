@@ -393,11 +393,11 @@ def platform_commands(
         return commands
     if not smoke:
         environments = {
-            "linux-x64": ["default", "dev", "vep-rs", "fastvep"],
+            "linux-x64": ["default", "dev", "vep-rs", "fastvep", "delly"],
             "macos-arm64": ["default", "dev", "vep-rs", "fastvep", "delly"],
             "macos-x64": ["default", "dev", "vep-rs", "fastvep", "delly"],
             "windows-x64": ["default", "dev", "gatk", "vep-rs", "fastvep"],
-            "linux-arm64": ["default", "dev", "vep", "fastvep"],
+            "linux-arm64": ["default", "dev", "vep", "fastvep", "delly"],
         }[host]
         commands.append(
             [
@@ -706,7 +706,7 @@ def required_environments(
     if name == "generic" or not cli or not targets:
         return environments
     environments += ["vep" if host == "linux-arm64" else "vep-rs", "fastvep"]
-    if host in {"macos-arm64", "macos-x64"}:
+    if host in {"linux-x64", "linux-arm64", "macos-arm64", "macos-x64"}:
         environments.append("delly")
     if host == "windows-x64":
         environments.append("gatk")

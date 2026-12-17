@@ -18,13 +18,13 @@ CombinedKit v5; vendor revisions use letters, for example `ancestry_v2cd`.
 export PLINK and EIGENSTRAT instead.
 
 ```bash
-wgsextract microarray --input sample.cram --formats 23andme_v5
-wgsextract info chip --input raw-data.zip
-wgsextract info chip --input raw-data.zip --detailed
-wgsextract info chip --list
+wgsextract microarray make --input sample.cram --formats 23andme_v5
+wgsextract microarray identify --input raw-data.zip
+wgsextract microarray identify --input raw-data.zip --detailed
+wgsextract microarray identify --list
 ```
 
-`info chip` reads plain, gzip or ZIP raw data without changing or exporting it.
+`microarray identify` reads plain, gzip or ZIP raw data without changing or exporting it.
 Headers identify vendor/chip; marker lists identify silent same-version
 revisions. Identical markers give confidence 1; otherwise confidence is the
 marker-ID Jaccard similarity to the closest
@@ -156,7 +156,7 @@ Each vendor format is written as `<sample>_<format>.zip`, holding the one
 `.txt` or `.csv` file that vendor exports (`sample_23andMe_V5.zip` holds
 `sample_23andMe_V5.txt`).
 The CombinedKit file, `<sample>_CombinedKit.txt`, stays plain text: every vendor
-file is converted from it. `info chip`, `microarray compare`, `merge` and
+file is converted from it. `microarray identify`, `microarray compare`, `merge` and
 `liftover` read the zipped files directly.
 
 ## Reuse and provenance

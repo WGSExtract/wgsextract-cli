@@ -147,10 +147,10 @@ def history(directory: Path, paths: dict[str, Path], calls: Path, alex: Path) ->
     )
     export = Job(
         "parity-export",
-        "microarray",
+        "microarray/make",
         "job",
         saved_params(
-            "microarray",
+            "microarray/make",
             {
                 "input": str(calls),
                 "formats": "all,myheritage_v2",
@@ -163,7 +163,7 @@ def history(directory: Path, paths: dict[str, Path], calls: Path, alex: Path) ->
         finished=FINISHED,
         exit_code=0,
         result=saved_result(
-            "microarray",
+            "microarray make",
             input_record(calls, "Helen"),
             [
                 FileRecord.describe(path, role, metrics={"format": fmt})

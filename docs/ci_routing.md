@@ -511,7 +511,7 @@ Already verified downloads are reused; incomplete or incorrect downloads never
 replace a verified archive.
 
 For **full Ubuntu/macOS product suites**, install the supplemental environments
-needed by the selection (normally `vep-rs`; also `delly` on macOS; `imputation`,
+needed by the selection (normally `vep-rs` and `delly`; `imputation`,
 `pacbio`, `phasing`, and `somalier` for their routed tests), then retain their
 wheels too:
 

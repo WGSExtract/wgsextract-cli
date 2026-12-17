@@ -39,7 +39,6 @@ ROOT = Path(__file__).resolve().parents[1]
 ANSI = re.compile(r"\x1b\[")
 JOURNEY = [
     "inspect",
-    "info",
     "microarray",
     "lineage",
     "reads",
@@ -398,7 +397,7 @@ if argv in (["--help"], ["--version"]):
         "wgsextract_cli.cli.bootstrap", "wgsextract_cli.core.output_schema", "logging",
         "wgsextract_cli.core.execution_context",
     }})
-if argv == ["info", "--help"]:
+if argv == ["inspect", "--help"]:
     implementations.update({{"wgsextract_cli.api.vcf", "wgsextract_cli.api._public"}})
 if argv == ["help", "--all", "--json", "--full"]:
     implementations.add("wgsextract_cli.api._public")
@@ -485,7 +484,7 @@ def _startup_probe_results(
         ["--version"],
         ["help", "--all", "--json"],
         ["help", "--all", "--json", "--full"],
-        ["info", "--help"],
+        ["inspect", "--help"],
         ["serve", "--help"],
         ["help", "serve"],
         ["ancestry", "admixture", "--help"],
@@ -615,7 +614,7 @@ def test_help_for_a_command_shows_its_examples_and_outputs(capsys):
             ["call", "small", "--inptu=x.bam"],
             "unrecognized option '--inptu'. Did you mean '--input'",
         ),
-        (["microarray", "--formts", "all"], "Did you mean '--formats'"),
+        (["microarray", "make", "--formts", "all"], "Did you mean '--formats'"),
         (
             ["help", "refrences"],
             "unknown command or topic 'refrences'. Did you mean 'references'?",
@@ -870,15 +869,18 @@ def _parse(words: list[str]):
 
 def test_default_help_leaves_out_advanced_options_that_help_all_shows(capsys):
     with pytest.raises(SystemExit):
-        main(["microarray", "--help"])
+        main(["microarray", "make", "--help"])
     short = capsys.readouterr().out
     with pytest.raises(SystemExit) as exit_info:
-        main(["microarray", "--help-all"])
+        main(["microarray", "make", "--help-all"])
     assert exit_info.value.code == 0
     full = capsys.readouterr().out
     assert "--min-gq" not in short and "--help-all" in short and "--min-gq" in full
     assert len(short.splitlines()) < len(full.splitlines())
-    assert _parse(["microarray", "--input", "x.cram", "--min-gq", "20"]).min_gq == 20
+    assert (
+        _parse(["microarray", "make", "--input", "x.cram", "--min-gq", "20"]).min_gq
+        == 20
+    )
 
 
 def test_advanced_options_name_real_options(root):
@@ -925,7 +927,7 @@ def test_typed_commands_embed_their_input_schema(capsys, root):
     main(["help", "--all", "--json", "--full"])
     doc = json.loads(capsys.readouterr().out)
     typed = {c["path"]: c for c in doc["commands"] if "input_schema" in c}
-    assert {"microarray", "call small", "lineage y"} <= set(typed)
+    assert {"microarray make", "call small", "lineage y"} <= set(typed)
     kinds = {"integer": "integer", "number": "number", "boolean": "flag"}
     for path, command in typed.items():
         known = cli_help.resolve_command(root, path.split())._option_string_actions
@@ -942,7 +944,7 @@ def test_typed_commands_embed_their_input_schema(capsys, root):
                 expected = kinds.get(kind, "string")
                 assert options[prop["x-cli-flag"]]["type"] == expected, prop
     qc_depth = next(
-        o for o in typed["microarray"]["options"] if o["dest"] == "qc_min_depth"
+        o for o in typed["microarray make"]["options"] if o["dest"] == "qc_min_depth"
     )
     assert qc_depth["type"] == "number"
 
@@ -962,12 +964,10 @@ def test_an_agent_can_go_from_help_json_to_valid_invocations(
     out = capsys.readouterr().out
     doc = json.loads(out)
     chip = [
-        c
-        for c in doc["commands"]
-        if c["tier"] == CORE and " " not in c["path"] and "23andMe" in c["summary"]
+        c for c in doc["commands"] if c["tier"] == CORE and "23andMe" in c["summary"]
     ]
-    assert [c["path"] for c in chip] == ["microarray"]
-    main(["help", chip[0]["path"], "--json"])
+    assert [c["path"] for c in chip] == ["microarray make"]
+    main(["help", *chip[0]["path"].split(), "--json"])
     chip_details = json.loads(capsys.readouterr().out)["commands"][0]
     schema = chip_details["input_schema"]
     flag = schema["properties"]["input"]["x-cli-flag"]
@@ -976,10 +976,10 @@ def test_an_agent_can_go_from_help_json_to_valid_invocations(
     args = parser.parse_args(
         root,
         base,
-        ["microarray", flag, "sample.cram", formats["flags"][0], "23andme_v5"],
+        ["microarray", "make", flag, "sample.cram", formats["flags"][0], "23andme_v5"],
     )[0]
     assert (args._command, args.input, args.formats) == (
-        "microarray",
+        "microarray make",
         "sample.cram",
         "23andme_v5",
     )
@@ -1097,7 +1097,9 @@ def test_next_step_hints_only_on_a_terminal_and_not_for_json_or_quiet(monkeypatc
 def test_next_step_hints_skip_what_the_run_cannot_fill():
     args = parser.argparse.Namespace(input=None, genome="family/joe")
     assert hints.next_steps("reads realign", args, []) == []
-    assert hints.next_steps("microarray", args, [])[0].endswith("--genome family/joe")
+    assert hints.next_steps("microarray make", args, [])[0].endswith(
+        "--genome family/joe"
+    )
 
 
 def test_next_step_hints_keep_the_runs_input_reference_and_config():

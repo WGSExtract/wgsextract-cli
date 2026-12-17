@@ -734,7 +734,7 @@ def test_2351_y_mt_extract_t2t_discloses_the_online_only_t2t_reference(
 def test_2351_chip_reference_lookup_skips_unapproved_online_only_fastas(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """info chip's FASTA lookup in the default library skips a FASTA whose
+    """microarray identify's FASTA lookup in the default library skips a FASTA whose
     bytes or .fai are online-only unless the job was approved to read them."""
     genomes = tmp_path / "reflib" / "genomes"
     genomes.mkdir(parents=True)

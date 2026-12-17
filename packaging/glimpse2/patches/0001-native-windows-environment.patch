@@ -1,6 +1,6 @@
 --- a/phase/src/caller/caller_initialise.cpp
 +++ b/phase/src/caller/caller_initialise.cpp
-@@ -167,8 +167,13 @@ void caller::setup_mpileup()
+@@ -252,8 +252,13 @@ void caller::setup_mpileup()
  	{
  	// without these 2 lines, htslib sometimes tries to download a part of the sequence
  	// even though the -f reference was provided.
@@ -12,5 +12,5 @@
  		setenv("REF_PATH", "fake_value_so_no_download", 0);
 +#endif
  	}
- 
+
  	//if (!options.count("fasta") && !options.count("download-fasta-ref")) vrb.error("Fasta file should be provided or --download-fasta-ref option must be added.");

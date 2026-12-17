@@ -39,7 +39,7 @@
   const dna = $derived(
     derivedFiles(person, inventory)
       .map((file) => file.job && jobs.get(file.job))
-      .find((job) => job && job.op === "microarray" && job.status === "succeeded")
+      .find((job) => job && job.op === "microarray/make" && job.status === "succeeded")
   );
 </script>
 

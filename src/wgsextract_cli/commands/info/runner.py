@@ -425,7 +425,7 @@ def _unaligned_info(
 _KIND_COMMANDS = {
     "fastq": "inspect",
     "vcf": "inspect",
-    "microarray": "info chip",
+    "microarray": "microarray identify",
     "fasta": "ref check",
     "dfasta": "inspect",
 }

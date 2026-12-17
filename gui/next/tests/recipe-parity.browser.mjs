@@ -116,7 +116,9 @@ async function setupHarness(t, schemas) {
         op,
         kind: "job",
         // microarray has no download option since #2609.
-        params: { properties: { ...properties, network: text, ...(op === "microarray" ? {} : { download: toggle }) } },
+        params: {
+          properties: { ...properties, network: text, ...(op === "microarray/make" ? {} : { download: toggle }) },
+        },
       },
     ])
   );
@@ -261,7 +263,7 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
       vep_assembly: enumField("GRCh38"),
     },
     "vcf/trio": { proband: path, mother: path, father: path, mode: enumField("denovo", "all"), region: text },
-    microarray: { input: path, formats: text, assume_hom_ref: toggle, aadr_sample_id: text },
+    "microarray/make": { input: path, formats: text, assume_hom_ref: toggle, aadr_sample_id: text },
   });
   await runConcurrent([
     withPage(async ({ page, go }) => {
@@ -466,14 +468,14 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
         await formats.getByRole("button", { name: "Select recommended" }).click();
         await checkButton.click();
         await start.and(page.locator(":enabled")).waitFor();
-        await page.route("**/v1/ops/microarray", async (route) => {
+        await page.route("**/v1/ops/microarray/make", async (route) => {
           if (route.request().method() === "POST") {
             return route.fulfill({ status: 202, json: { id: "tool-microarray-job" } });
           }
           return route.fallback();
         });
         await page.route("**/v1/jobs/tool-microarray-job*", (route) =>
-          route.fulfill({ json: { id: "tool-microarray-job", op: "microarray", status: "running" } })
+          route.fulfill({ json: { id: "tool-microarray-job", op: "microarray/make", status: "running" } })
         );
         await start.click();
         await formats

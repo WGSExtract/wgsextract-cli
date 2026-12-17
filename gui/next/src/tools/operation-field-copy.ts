@@ -95,7 +95,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   },
   formats: {
     "reads/region": ["next.data.recipe.output-formats", "next.data.recipe.choose-whether-to-save-aligned-reads"],
-    microarray: ["next.data.recipe.output-formats", "next.data.field.microarray-formats-help"],
+    "microarray/make": ["next.data.recipe.output-formats", "next.data.field.microarray-formats-help"],
     "microarray/merge": ["next.data.field.export-formats", "next.data.field.export-formats-help"],
   },
   genes: {
@@ -131,7 +131,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   },
   min_dp: {
     "report/hirisplex-s": ["next.guided.hirisplex.minReads", "next.guided.hirisplex.minReadsHelp"],
-    microarray: ["next.data.recipe.minimum-read-depth", "next.data.recipe.leave-a-marker-blank-when-it"],
+    "microarray/make": ["next.data.recipe.minimum-read-depth", "next.data.recipe.leave-a-marker-blank-when-it"],
     "consensus/dfasta": ["next.data.recipe.minimum-read-depth", "next.data.field.unread-depth-help"],
   },
   min_score: {
@@ -199,7 +199,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
         "lineage/y",
         "lineage/y-private",
         "lookup/variant",
-        "microarray",
+        "microarray/make",
         "consensus/dfasta",
         "report/make",
         "annotate/chain",
@@ -332,7 +332,7 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
   "health/target-cnv": {
     input: ["next.data.recipe.input-file", "next.data.field.target-cnv-input-help"],
   },
-  "info/chip": {
+  "microarray/identify": {
     detailed: [
       "next.data.recipe.include-detailed-file-facts",
       "next.data.recipe.summarize-calls-by-chromosome-and-save",
@@ -367,7 +367,7 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
     input: ["next.data.recipe.input-file", "next.data.field.methylation-regions-input-help"],
     ref: ["next.data.recipe.reference", "next.data.field.methylation-regions-ref-help"],
   },
-  microarray: {
+  "microarray/make": {
     min_gq: ["next.data.recipe.minimum-genotype-quality", "next.data.field.microarray-min-gq-help"],
     ploidy_file: ["next.data.field.ploidy-file", "next.data.field.microarray-ploidy-file-help"],
     table_format: ["next.data.recipe.table-format", "next.data.recipe.choose-a-format-to-also-save-2"],

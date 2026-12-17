@@ -138,6 +138,7 @@ def _run(
         "--config",
         str(config),
         "microarray",
+        "make",
         "--formats",
         "23andme_v3",
         "--input",

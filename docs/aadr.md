@@ -1,7 +1,7 @@
 # AADR research-panel export
 
 ```sh
-wgsextract microarray --input sample.bam --ref reference \
+wgsextract microarray make --input sample.bam --ref reference \
   --formats aadr_1240k,aadr_ho,aadr_1240k+ho \
   --aadr-sample-id sample01 --aadr-sex U --region chr20 --outdir out/aadr
 ```
@@ -24,7 +24,7 @@ Install the unified CC0 AADR marker package **explicitly**, then select any AADR
 
 ```sh
 wgsextract ref aadr --install --ref reference
-wgsextract microarray --input sample.bam --ref reference \
+wgsextract microarray make --input sample.bam --ref reference \
   --formats aadr_1240k,aadr_ho,aadr_2m --aadr-sample-id sample01 --outdir out/aadr
 ```
 

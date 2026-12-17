@@ -5,7 +5,7 @@ Compact binary tables of uppercase forward-strand reference nucleotides
 template bodies (both reference-library bootstrap and CLI-packaged templates,
 with `corrections.tsv` applied).
 
-Used offline by `wgsextract info chip --detailed` to compute fully-reference,
+Used offline by `wgsextract microarray identify --detailed` to compute fully-reference,
 half-variant, and fully-variant percentages without requiring an 800 MB
 reference genome FASTA. When a local indexed FASTA matching the file's build is
 available (or passed via `--ref`), any site absent from these tables — or builds

@@ -270,6 +270,7 @@ def _run_core_benchmark_analysis_steps(
     combined_kit = microarray_dir / f"{analysis_bam.stem}_CombinedKit.txt"
     microarray_cmd = [
         "microarray",
+        "make",
         "--input",
         str(analysis_bam),
         "--ref",

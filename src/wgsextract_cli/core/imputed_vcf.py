@@ -23,7 +23,7 @@ def imputation_info(header_lines: Iterable[str]) -> dict[str, str] | None:
 
 
 def describe(info: dict[str, str]) -> str:
-    """e.g. "imputed (GLIMPSE2 2.0.1, 1000 Genomes 30x ... panel)"."""
+    """e.g. "imputed (GLIMPSE2 2.1.0, 1000 Genomes 30x ... panel)"."""
     tool = " ".join(filter(None, (info.get("Tool"), info.get("Version"))))
     panel = info.get("Panel")
     return f"imputed ({tool}{', ' + panel if panel else ''})"

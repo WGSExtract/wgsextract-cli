@@ -1,11 +1,11 @@
 # Native Windows GLIMPSE2
 
-`recipe.yaml` builds upstream GLIMPSE **v2.0.1** (commit
-`88915f7fdc38ee841a97b1a957f0becf120cc1b4`), matching Bioconda's
-`glimpse-bio==2.0.1`. It uses MSYS2 UCRT64 GCC, static Boost and the same
-patched HTSlib as our native Windows tools. The shared build helper checks
-that each executable imports only Windows system DLLs. Phase requires AVX2/FMA,
-as upstream does; the other tools use x86-64-v2.
+`recipe.yaml` builds upstream GLIMPSE **v2.1.0** (commit
+`698e2b0b2248c55e3dd012de06adc7392967579a`), matching Bioconda's
+`glimpse-bio>=2.1.0,<3`. It uses MSYS2 UCRT64 GCC, static Boost, SIMDe 0.8.2
+headers and the same patched HTSlib as our native Windows tools. The shared
+build helper checks that each executable imports only Windows system DLLs.
+Phase requires AVX2/FMA, as upstream does; the other tools use x86-64-v2.
 
 The **Native GLIMPSE2** workflow builds the conda package, runs every tool's
 `--help`, then installs it into a disposable CI checkout's Pixi environment.
@@ -19,7 +19,7 @@ and a fresh release tag.
 It publishes the tested win-64 package and the MSYS2 package
 inventory as a prerelease, with SHA-256 in the release notes.
 
-The recipe shares the GLIMPSE2 archive and HTSlib 1.24 pins in
+The recipe shares the GLIMPSE2 archive, SIMDe 0.8.2 and HTSlib 1.25 pins in
 [`../windows/upstream.yaml`](../windows/upstream.yaml). Pass `--experimental`
 to the pinned `rattler-build` when building the recipe directly.
 

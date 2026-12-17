@@ -61,7 +61,7 @@ from .path_guard import (
 from .preflight_sex import sex_diagnostic
 from .transport import Diagnostic, JobInputs
 
-DURABLE_BATCH_ANALYSES = ("lineage/mt", "lineage/y", "microarray")
+DURABLE_BATCH_ANALYSES = ("lineage/mt", "lineage/y", "microarray/make")
 
 # Guided and person-page jobs use private run directories even when Settings chooses the root.
 _GUIDED_RUN_PREFIXES = {
@@ -76,7 +76,7 @@ _GUIDED_RUN_PREFIXES = {
     "lineage/y-str": "ancestry",
     "reads/extract": "yfull",
     "consensus/dfasta": "dfasta",
-    "info/chip": "chip",
+    "microarray/identify": "chip",
 }
 
 # Operations that write fixed (non-sample-stemmed) report filenames inside outdir
@@ -88,7 +88,7 @@ ALWAYS_ISOLATED_RUN_PREFIXES: dict[str, str] = {
     "ancestry/admixture": "ancestry",
     "ancestry/relate": "relate",
     "report/hirisplex-s": "hirisplex",
-    "info/chip": "chip",
+    "microarray/identify": "chip",
     "lineage/y": "ancestry",
     "lineage/mt": "ancestry",
     "lineage/y-str": "ancestry",
@@ -322,7 +322,7 @@ def prepare_submission(
         prefix = ALWAYS_ISOLATED_RUN_PREFIXES.get(op.name)
     else:
         prefix = None
-    if op.name == "info/chip" and not values.get("detailed"):
+    if op.name == "microarray/identify" and not values.get("detailed"):
         prefix = None
     isolated_outdir = False
     if (

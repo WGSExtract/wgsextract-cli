@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from wgsextract_cli.api._specs.ancestry import AncestryAdmixtureParams
     from wgsextract_cli.api._specs.health import HealthPgsParams
     from wgsextract_cli.api._specs.lineage import LineageMtParams, LineageYParams
-    from wgsextract_cli.api._specs.microarray import MicroarrayParams
+    from wgsextract_cli.api._specs.microarray import MicroarrayMakeParams
     from wgsextract_cli.ydna.yleaf_native.trees import TreeDownloadAsset
 
 _PGS_SCORE_TERMS = "Individual scores may set their own terms; shown in the result"
@@ -225,7 +225,7 @@ def _pgs_needs_calibration(
 
 
 def _microarray_reference_files(
-    params: MicroarrayParams,
+    params: MicroarrayMakeParams,
 ) -> list[tuple[str, Path]]:
     from wgsextract_cli.core import aadr_resources
     from wgsextract_cli.core.microarray.aadr import aadr_panel
@@ -270,8 +270,8 @@ def analysis_reference_files(params: Params) -> list[tuple[str, Path]]:
             is not False
         ):
             return _pgs_reference_files(pgs_params)
-    if params.COMMAND == "microarray":
-        return _microarray_reference_files(cast("MicroarrayParams", params))
+    if params.COMMAND == "microarray make":
+        return _microarray_reference_files(cast("MicroarrayMakeParams", params))
     return []
 
 

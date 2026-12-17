@@ -656,6 +656,7 @@ def test_cli_indel_opt_in_preserves_combinedkit_and_honors_masks(
     )
     common = [
         "microarray",
+        "make",
         "--input",
         alignment["bam"],
         "--ref",

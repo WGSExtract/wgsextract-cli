@@ -48,7 +48,7 @@ from ._command_migration_rewrite import (
 # Increment whenever a reorganisation phase adds entries to RENAMED_COMMANDS or
 # extends the fields rewritten, so the automatic one-time migration runs once
 # after upgrade.
-MIGRATION_VERSION = 13
+MIGRATION_VERSION = 14
 
 MARKER_SCHEMA = "wgsextract.command-migration/1"
 MARKER_FILENAME = "command-migration.json"
@@ -227,6 +227,9 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         # Phase 5: consensus compare and phase (retires raw group)
         "raw compare": "consensus compare",
         "raw phase": "consensus phase",
+        # Phase 5: microarray group
+        "microarray": "microarray make",
+        "info chip": "microarray identify",
     }
 )
 

@@ -739,7 +739,7 @@ def test_vcf_snp_indel(fake_data_dir):
 
 
 def test_microarray_generation(fake_data_dir):
-    """Test 'microarray' command on generated BAM."""
+    """Test 'microarray make' command on generated BAM."""
     bam_path = os.path.join(fake_data_dir, "fake.bam")
     ref_path = os.path.join(fake_data_dir, "systematic_fake_ref.fa")
     snp_tab = os.path.join(fake_data_dir, "dummy_snps.tab.gz")
@@ -747,6 +747,7 @@ def test_microarray_generation(fake_data_dir):
     rc, stdout, stderr = run_cli_in_process(
         [
             "microarray",
+            "make",
             "--input",
             bam_path,
             "--ref",
@@ -815,11 +816,11 @@ def test_1992_guided_dna_export_receives_a_real_job_and_kit(
                 {"input": str(input_path), "sex": "Male"},
             )
             assert status == 200 and declared["status"] == "succeeded", declared
-        status, op = client.request("GET", "/ops/microarray")
+        status, op = client.request("GET", "/ops/microarray/make")
         assert status == 200 and "formats" in op["params"]["properties"]
         status, queued = client.request(
             "POST",
-            "/ops/microarray",
+            "/ops/microarray/make",
             {
                 "input": str(input_path),
                 "formats": formats,

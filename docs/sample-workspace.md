@@ -46,7 +46,7 @@ fastq_r2 = "raw-fastqs/sample_R2.fastq.gz"
 
 ```bash
 wgsextract inspect --genome joe
-wgsextract microarray --genome "ken mcdonald" --formats 23andme_v5
+wgsextract microarray make --genome "ken mcdonald" --formats 23andme_v5
 wgsextract vcf filter --genome joe --expr 'QUAL>30'
 ```
 

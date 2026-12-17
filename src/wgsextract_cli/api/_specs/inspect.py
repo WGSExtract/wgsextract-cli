@@ -52,7 +52,7 @@ def validate_inspect_kind(path: Path, kind: InputKind | None) -> None:
         )
     if kind == "microarray":
         raise UsageError(
-            f"{shown} is a microarray raw-data file; describe it with 'info chip'."
+            f"{shown} is a microarray raw-data file; describe it with 'microarray identify'."
         )
 
 

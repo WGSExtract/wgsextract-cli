@@ -5,14 +5,16 @@ import argparse
 from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._specs.microarray import (
     MicroarrayCompareParams,
+    MicroarrayIdentifyParams,
     MicroarrayLiftoverParams,
+    MicroarrayMakeParams,
     MicroarrayMergeParams,
-    MicroarrayParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.core.command_messages.microarray import CLI_HELP
 
-run = command_handler("wgsextract_cli.commands.microarray", "run")
+make_handler = command_handler("wgsextract_cli.commands.microarray", "run")
+identify_handler = command_handler("wgsextract_cli.commands.info.chip", "run")
 compare_handler = command_handler("wgsextract_cli.commands.microarray_compare", "run")
 merge_handler = command_handler("wgsextract_cli.commands.microarray_merge", "run")
 liftover_handler = command_handler("wgsextract_cli.commands.microarray_liftover", "run")
@@ -24,12 +26,24 @@ def register(
 ) -> None:
     parser = subparsers.add_parser(
         "microarray",
-        parents=[base_parser],
         help=CLI_HELP["cmd_microarray"],
+    )
+    microarray_subs = parser.add_subparsers(dest="microarray_cmd", required=True)
+    make_parser = microarray_subs.add_parser(
+        "make",
+        parents=[base_parser],
+        help=CLI_HELP["cmd_microarray-make"],
         formatter_class=argparse.RawTextHelpFormatter,
     )
-    add_arguments(parser, MicroarrayParams)
-    microarray_subs = parser.add_subparsers(dest="microarray_cmd", required=False)
+    add_arguments(make_parser, MicroarrayMakeParams)
+    make_parser.set_defaults(func=make_handler)
+    identify_parser = microarray_subs.add_parser(
+        "identify",
+        parents=[base_parser],
+        help=CLI_HELP["cmd_microarray-identify"],
+    )
+    add_arguments(identify_parser, MicroarrayIdentifyParams)
+    identify_parser.set_defaults(func=identify_handler)
     compare_parser = microarray_subs.add_parser(
         "compare",
         parents=[base_parser],
@@ -51,4 +65,3 @@ def register(
     )
     add_arguments(liftover_parser, MicroarrayLiftoverParams)
     liftover_parser.set_defaults(func=liftover_handler)
-    parser.set_defaults(func=run)

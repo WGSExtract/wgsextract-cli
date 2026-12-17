@@ -9,7 +9,7 @@ from pathlib import Path
 
 from pyliftover import LiftOver
 
-from wgsextract_cli.api._specs.microarray import MicroarrayParams
+from wgsextract_cli.api._specs.microarray import MicroarrayMakeParams
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.aadr_resources import resolve_aadr_resource_root
 from wgsextract_cli.core.builds import is_hg38_build, is_t2t_build
@@ -119,7 +119,7 @@ def _liftover_chain_for(lib: ReferenceLibrary) -> str | None:
 
 def _convert_microarray_outputs(
     *,
-    params: MicroarrayParams,
+    params: MicroarrayMakeParams,
     outdir: str,
     base_name: str,
     lib: ReferenceLibrary,

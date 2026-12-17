@@ -269,9 +269,10 @@ is `<stem>_merged.vcf.gz`, from the first VCF, unless `--output` names it.
 
 `call sv` defaults to Delly 2 (`delly sr`); `call cnv` uses `delly cnv`,
 which needs no mappability map (`--map` is accepted but ignored).
-On macOS, install Delly with `pixi install --locked -e delly`. WGS Extract
-finds it in that environment; Delly still requires htslib 1.24, while the
-macOS builds of bcftools 1.25 require htslib 1.25.
+On Linux and macOS, install Delly with `pixi install --locked -e delly`
+(or `wgsextract tools install delly`). WGS Extract finds it in that
+environment; Delly still requires htslib 1.24, while samtools and bcftools
+1.25 use htslib 1.25.
 ONT detection/`--ont` or `--long-read` selects Sniffles; `--pacbio` supports
 pbsv/Sniffles. Explicit `--caller` wins, but Delly with a long-read flag
 or pbsv with ONT is rejected. See [structural variants](ont.md#structural-variants).

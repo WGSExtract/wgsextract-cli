@@ -400,15 +400,15 @@ test(
         kind: "job",
         params: { properties: { input: { type: "string", format: "path" }, tree: { type: "string" } } },
       },
-      microarray: {
-        op: "microarray",
+      "microarray/make": {
+        op: "microarray/make",
         kind: "job",
         params: { properties: { input: { type: "string", format: "path" }, formats: { type: "string" } } },
       },
     };
     const cases = [
       ["y-haplogroup", "lineage/y", "https://github.com", "CC-BY-4.0 tree; CC-BY-SA YBrowse positions"],
-      ["microarray", "microarray", "https://ftp.ncbi.nlm.nih.gov", "NCBI: public domain"],
+      ["microarray", "microarray/make", "https://ftp.ncbi.nlm.nih.gov", "NCBI: public domain"],
     ];
     const launches = await runConcurrent(
       cases.map(async ([slug, opId, host, licence]) => {
@@ -458,24 +458,26 @@ test(
                   mode: "low",
                   approval: `ticket-${body.id}`,
                   origins:
-                    body.id === "microarray"
+                    body.id === "microarray/make"
                       ? ["https://ftp.ncbi.nlm.nih.gov"]
                       : ["https://github.com", "https://release-assets.githubusercontent.com"],
                   folders: ["/fixtures/references"],
                   files:
-                    body.id === "microarray"
+                    body.id === "microarray/make"
                       ? ["GCF_000001405.40_GRCh38.p14_genomic.fna.gz"]
                       : ["yfull-tree-14.06.0.tar.gz"],
                   downloadBytes: 25_000_000,
                   licences:
-                    body.id === "microarray" ? ["NCBI: public domain"] : ["CC-BY-4.0 tree; CC-BY-SA YBrowse positions"],
+                    body.id === "microarray/make"
+                      ? ["NCBI: public domain"]
+                      : ["CC-BY-4.0 tree; CC-BY-SA YBrowse positions"],
                 },
               },
             });
           });
           await page.route("**/api/next/jobs/job-*", (route) => {
             const id = route.request().url().split("/api/next/jobs/")[1].split("?")[0];
-            const op = id.includes("microarray") ? "microarray" : "lineage/y";
+            const op = id.includes("microarray") ? "microarray/make" : "lineage/y";
             return route.fulfill({
               json: { id, op, status: "succeeded", created: "2026-01-01", finished: "2026-01-01" },
             });

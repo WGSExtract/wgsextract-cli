@@ -10,7 +10,7 @@ from __future__ import annotations
 READ_ONLY_COMMANDS = frozenset(
     {
         "inspect",
-        "info chip",
+        "microarray identify",
         "lookup variant",
         "library facts",
         "library list",

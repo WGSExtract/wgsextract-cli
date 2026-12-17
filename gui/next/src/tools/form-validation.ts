@@ -281,7 +281,7 @@ export function savedToolProblems(
   checkFailed = false
 ): Record<string, string> {
   const problems: Record<string, string> = { ...(validation?.problems ?? {}) };
-  if (op === "microarray" && pendingParams) {
+  if (op === "microarray/make" && pendingParams) {
     const formatProblem = microarrayResourceError(pendingParams.formats, { aadr2mInstalled, checkFailed });
     if (formatProblem) problems.formats = formatProblem;
   }

@@ -403,7 +403,7 @@ def test_a_server_report_never_touches_a_refused_recorded_path(
     share = "//host/share"
     for command, role, name in (
         ("health pgx", "pharmcat_phenotypes", "HG002.phenotype.json"),
-        ("microarray", "combined_kit", "HG002_CombinedKit.txt"),
+        ("microarray make", "combined_kit", "HG002_CombinedKit.txt"),
     ):
         manifest = sample / f"{name}.manifest.json"
         manifest.write_text(

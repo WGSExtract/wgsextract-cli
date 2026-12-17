@@ -214,7 +214,7 @@ def test_1125_streamed_deep_calls_keep_text_quality_and_outputs(
         run_wgsextract("library", "facts", "set", "--input", source, "--sex", "Male")
 
     serial, parallel = tmp_path / "serial", tmp_path / "parallel"
-    params = api.MicroarrayParams(
+    params = api.MicroarrayMakeParams(
         input=Path(source),
         ref=Path(fasta),
         outdir=parallel,
@@ -226,8 +226,8 @@ def test_1125_streamed_deep_calls_keep_text_quality_and_outputs(
     )
     serial_params = replace(params, outdir=serial, parallel=False)
     with ContextThreadPoolExecutor(max_workers=2) as pool:
-        f_serial = pool.submit(api.microarray.generate, serial_params)
-        f_parallel = pool.submit(api.microarray.generate, params)
+        f_serial = pool.submit(api.microarray.make, serial_params)
+        f_parallel = pool.submit(api.microarray.make, params)
         f_serial.result()
         f_parallel.result()
 
@@ -254,7 +254,7 @@ def test_1125_streamed_deep_calls_keep_text_quality_and_outputs(
     receipt = parallel / "deep_CombinedKit.txt.inputs.json"
     assert receipt.is_file()
     before = combined.stat().st_mtime_ns
-    result = api.microarray.generate(params)
+    result = api.microarray.make(params)
     assert combined.stat().st_mtime_ns == before
     assert any(o.role == "combined_kit" and o.metrics["reused"] for o in result.outputs)
 
@@ -341,12 +341,12 @@ def test_1125_cancel_while_annotating_reaps_the_call_and_annotation(
     clear_tool_caches()
     out = tmp_path / "kits"
     token = api.CancelToken()
-    params = api.MicroarrayParams(
+    params = api.MicroarrayMakeParams(
         input=Path(source), ref=Path(fasta), outdir=out,
         formats="23andme_v3", threads=2, parallel=True,
     )  # fmt: skip
     with ThreadPoolExecutor(max_workers=1) as pool:
-        future = pool.submit(api.microarray.generate, params, cancel=token, check=False)
+        future = pool.submit(api.microarray.make, params, cancel=token, check=False)
         try:
             deadline = time.monotonic() + 30
             while (
