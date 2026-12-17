@@ -9,6 +9,7 @@ import type { GenomeFile } from "../../library.ts";
 import { formatNumber, message } from "../../locale.ts";
 import { text } from "../../strings.ts";
 import type glossary from "../learn/content/glossary.json";
+import type { Params } from "../../tools/schema.ts";
 import { extractFileOrigin, formatLabValue } from "./file-origin.ts";
 import { extractMicroarrayStatsSummary } from "./microarray-stats.ts";
 import { buildName, fileIssue, lineageEvidence, onlineOnlyReason } from "./model.ts";
@@ -139,6 +140,14 @@ export function canLaunchQualityCard(input: {
     if (mate.status !== "ready" || fileIssue(mate) || !mate.path || !localPath(mate.path)) return false;
   }
   return true;
+}
+
+/** Extra launch parameters for a FileQualityCard's one-click run.
+ *  hFASTA cards request detailed inspection so single-contig N-count (`unread_bases`) is populated. */
+export function qualityCardExtraParams(kind: QualityCardKind, mate?: GenomeFile): Params | undefined {
+  if (kind === "fastqc" && mate?.path && localPath(mate.path)) return { r2: mate.path };
+  if (kind === "hfasta") return { detailed: true };
+  return undefined;
 }
 
 export interface VcfQcSummary {

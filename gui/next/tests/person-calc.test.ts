@@ -59,6 +59,25 @@ test("personCalcParams builds exact default params for coverage, chip stats, lin
   }
 });
 
+test("personCalcParams requests detailed inspect for hFASTA while keeping dFASTA fast by default", () => {
+  assert.deepEqual(personCalcParams("inspect", "/data/ada/sample_chrM.hfna.gz"), {
+    input: "/data/ada/sample_chrM.hfna.gz",
+    detailed: true,
+  });
+  assert.deepEqual(personCalcParams("inspect", "/data/ada/sample_chrY.hfna"), {
+    input: "/data/ada/sample_chrY.hfna",
+    detailed: true,
+  });
+  assert.deepEqual(personCalcParams("inspect", "/data/ada/sample.dfna.gz"), {
+    input: "/data/ada/sample.dfna.gz",
+    detailed: false,
+  });
+  assert.deepEqual(personCalcParams("inspect", "/data/ada/sample_chrM.fa.gz", { detailed: true }), {
+    input: "/data/ada/sample_chrM.fa.gz",
+    detailed: true,
+  });
+});
+
 test("canCalculateMicroarrayStats enforces ready local RAW file in installed local sessions", () => {
   const readyRaw = makeFile({ id: "raw-1", name: "23andme.zip", tag: "RAW", path: "/data/toni/23andme.zip" });
   assert.equal(canCalculateMicroarrayStats(readyRaw, true, false), true);

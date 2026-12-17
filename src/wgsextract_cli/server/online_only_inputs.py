@@ -88,6 +88,7 @@ _DFASTA_INPUT_FIELDS = {
     "inspect": ("input",),
     "microarray": ("input",),
     "consensus/compare": ("input", "input2"),
+    "consensus/hfasta": ("input",),
     "consensus/phase": ("input", "mother", "father"),
 }
 
@@ -397,7 +398,7 @@ def online_only_input_entries(
         identified = is_consensus_fasta_path(path) or (
             not source_online_only
             and (
-                op_name == "microarray"
+                op_name in {"microarray", "consensus/hfasta"}
                 or any(
                     path_key(idx) not in seen and is_disclosable(idx) for idx in indexes
                 )
@@ -507,7 +508,9 @@ def online_only_input_entries(
                 )
                 check_dfasta = field.name in dfasta_fields and not (
                     (op_name == "microarray" and is_vcf_path(path))
-                    or (op_name == "inspect" and non_dfasta_suffix)
+                    or (
+                        op_name in {"inspect", "consensus/hfasta"} and non_dfasta_suffix
+                    )
                 )
                 dfasta = from_dfasta or (
                     (check_dfasta or is_consensus_fasta_path(path))
@@ -519,6 +522,12 @@ def online_only_input_entries(
                         from_dfasta
                         or verify_dfasta_md5
                         or (dfasta and op_name == "lineage/y-private")
+                        or (
+                            op_name == "consensus/hfasta"
+                            and (
+                                dfasta or (check_dfasta and is_cloud_offline_path(path))
+                            )
+                        )
                         or (
                             dfasta
                             and op_name == "reads/region"
@@ -564,7 +573,8 @@ def online_only_input_entries(
                         for bound in unlisted:
                             unconfirmed_references.setdefault(bound)
                 if dfasta or (
-                    check_dfasta and op_name in {"inspect", "consensus/compare"}
+                    check_dfasta
+                    and op_name in {"inspect", "consensus/compare", "consensus/hfasta"}
                 ):
                     continue
                 suffix = path.suffix.casefold()

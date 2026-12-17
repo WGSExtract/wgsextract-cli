@@ -6,6 +6,7 @@ import logging
 import os
 import subprocess
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
@@ -19,6 +20,7 @@ from wgsextract_cli.commands.consensus.dfasta import (
     _strip_raw_suffixes,
 )
 from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.artifact_facts import header_samples
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.command_messages.consensus import (
     LOG_MESSAGES as CONSENSUS_LOG,
@@ -31,7 +33,7 @@ from wgsextract_cli.core.input_kinds import input_kind
 from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.output_location import single_output_path
 from wgsextract_cli.core.paths import absolute_path
-from wgsextract_cli.core.quick_sex import file_sex
+from wgsextract_cli.core.quick_sex import file_sex, screen_vcf_sex
 from wgsextract_cli.core.raw._io import resolve_ref_for_dfna
 from wgsextract_cli.core.raw.gvcf_to_hfasta import (
     GvcfToHfastaStats,
@@ -64,11 +66,23 @@ from wgsextract_cli.core.variant_files import (
 )
 from wgsextract_cli.core.variant_sample import indexed_vcf_copy
 from wgsextract_cli.core.vcf_input import is_gvcf
-from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index
+from wgsextract_cli.core.vcf_samples import (
+    list_samples,
+    sample_file_args,
+    vcf_sample_index,
+)
 from wgsextract_cli.policy import y_dna_sex_gate_policy
 
 
-def _warn_female_chry(input_path: str, kind: str, outdir: str, ref: str | None) -> None:
+def _warn_female_chry(
+    input_path: str,
+    kind: str,
+    outdir: str,
+    ref: str | None,
+    *,
+    multisample_selected: bool = False,
+    display_label: str | None = None,
+) -> None:
     """Warn cleanly when targeting chrY on a sample that appears female."""
     if kind == "alignment":
         from wgsextract_cli.commands.extract import _warn_if_female
@@ -77,20 +91,93 @@ def _warn_female_chry(input_path: str, kind: str, outdir: str, ref: str | None) 
         return
 
     try:
-        evidence, _ = file_sex(
-            Path(input_path),
-            ref=Path(ref) if ref else None,
-            record=False,
-        )
+        if multisample_selected:
+            evidence = screen_vcf_sex(input_path)
+        else:
+            evidence, _ = file_sex(
+                Path(input_path),
+                ref=Path(ref) if ref else None,
+                record=False,
+            )
     except (OSError, WGSExtractError):
         return
     if evidence.value == "Female":
         sex_gate = y_dna_sex_gate_policy()
+        label = display_label or input_path
         warn(
             sex_gate.extract_female_warning_code,
-            f"{input_path} appears female ({evidence.method}), so chrY calls "
+            f"{label} appears female ({evidence.method}), so chrY calls "
             "are absent or mismapped: this output holds no Y-DNA.",
         )
+
+
+def _protected_input_assets(
+    input_path: str, ref: str | None, mask: str | None
+) -> list[tuple[str, Path]]:
+    """Collect input, mask, and reference FASTA/sidecar paths that outputs must never overwrite."""
+    assets: list[tuple[str, Path]] = [("input", Path(input_path))]
+    for suffix in (".fai", ".gzi", ".tbi", ".csi", ".bai", ".crai"):
+        assets.append((f"input {suffix} index", Path(f"{input_path}{suffix}")))
+    if mask:
+        assets.append(("mask BED", Path(mask)))
+    if ref:
+        ref_path = Path(ref)
+        assets.append(("reference FASTA", ref_path))
+        assets.append(("reference .fai index", Path(f"{ref_path}.fai")))
+        assets.append(("reference .gzi index", Path(f"{ref_path}.gzi")))
+        assets.append(("reference .dict", Path(f"{ref_path}.dict")))
+        assets.append(("reference .dict", ref_path.with_suffix(".dict")))
+        if ref_path.name.lower().endswith((".gz", ".bgz")):
+            uncompressed = ref_path.with_suffix("")
+            assets.append(("reference .dict", Path(f"{uncompressed}.dict")))
+            assets.append(("reference .dict", uncompressed.with_suffix(".dict")))
+    return assets
+
+
+def _paths_collide(left: Path, right: Path) -> bool:
+    """Return True if ``left`` and ``right`` refer to the same filesystem path."""
+    try:
+        if os.path.samefile(left, right):
+            return True
+    except OSError:
+        pass
+    try:
+        return os.path.normcase(str(left.resolve())) == os.path.normcase(
+            str(right.resolve())
+        )
+    except OSError:
+        return os.path.normcase(str(absolute_path(left))) == os.path.normcase(
+            str(absolute_path(right))
+        )
+
+
+def _reject_output_input_collisions(
+    out_path: Path,
+    *,
+    compress: bool,
+    protected: Sequence[tuple[str, Path]],
+) -> None:
+    """Refuse any output FASTA or sidecar index path colliding with an input or reference asset."""
+    planned = [out_path, Path(f"{out_path}.fai")]
+    if compress:
+        planned.append(Path(f"{out_path}.gzi"))
+    for dst in planned:
+        for label, src in protected:
+            if _paths_collide(dst, src):
+                raise WGSExtractError(f"Output {dst} would overwrite {label} ({src}).")
+
+
+def _hfasta_publication_outputs(
+    staged_fasta: Path, out_path: Path, *, compress: bool
+) -> dict[Path, Path]:
+    """Return atomic publication map with sidecars first and primary FASTA last."""
+    outputs: dict[Path, Path] = {
+        Path(f"{staged_fasta}.fai"): Path(f"{out_path}.fai"),
+    }
+    if compress:
+        outputs[Path(f"{staged_fasta}.gzi")] = Path(f"{out_path}.gzi")
+    outputs[staged_fasta] = out_path
+    return outputs
 
 
 def _call_single_contig_haploid_gvcf(
@@ -99,6 +186,8 @@ def _call_single_contig_haploid_gvcf(
     contig: str,
     staging_dir: Path,
     threads: str,
+    *,
+    selected_sample: str | None = None,
 ) -> str:
     """Call a single-contig haploid gVCF (SNVs, indels, and ref blocks) via bcftools."""
     mp_t, call_t = split_pipeline_threads(threads, (1, 1))
@@ -107,6 +196,9 @@ def _call_single_contig_haploid_gvcf(
         CONSENSUS_LOG["consensus_hfasta_calling_gvcf"].format(
             contig=contig, input=alignment_path
         )
+    )
+    sample_args = (
+        sample_file_args(staging_dir, selected_sample) if selected_sample else []
     )
     run_pipeline(
         [
@@ -127,6 +219,7 @@ def _call_single_contig_haploid_gvcf(
                 "bcftools",
                 "call",
                 *bcftools_thread_args(call_t),
+                *sample_args,
                 "--ploidy",
                 "1",
                 "-m",
@@ -212,7 +305,7 @@ def run_hfasta(params: ConsensusHfastaParams) -> None:
             )
         verify_paths_exist({"--ref": ref})
 
-    if canon_target == "y":
+    if canon_target == "y" and kind != "vcf":
         _warn_female_chry(input_path, kind, outdir, ref)
 
     stem = _strip_raw_suffixes(input_path)
@@ -227,6 +320,11 @@ def run_hfasta(params: ConsensusHfastaParams) -> None:
         f"{stem}_{target_label}.hfna.gz" if compress else f"{stem}_{target_label}.hfna"
     )
     out_path = Path(single_output_path(input_path, params.output, outdir, default_name))
+    _reject_output_input_collisions(
+        out_path,
+        compress=compress,
+        protected=_protected_input_assets(input_path, ref, mask),
+    )
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     used_sample = ""
@@ -289,18 +387,50 @@ def run_hfasta(params: ConsensusHfastaParams) -> None:
                         f"Target contig {target_label} was not found in "
                         f"reference FASTA {Path(ref).name}."
                     )
+                query_sample: str | None = None
                 if kind == "alignment":
+                    aln_samples = header_samples(input_header or "", "bam")
+                    selected_aln_sample: str | None = None
+                    if len(aln_samples) > 1:
+                        selected_aln_sample = aln_samples[
+                            vcf_sample_index(
+                                aln_samples, params.sample, path=input_path
+                            )
+                        ]
                     aln_contigs = sequence_lengths(input_header or "")
                     aln_contig = (
                         resolve_haploid_target_contig(canon_target, aln_contigs)
                         or ref_contig
                     )
                     prepared_vcf = _call_single_contig_haploid_gvcf(
-                        input_path, ref, aln_contig, staging_dir, threads
+                        input_path,
+                        ref,
+                        aln_contig,
+                        staging_dir,
+                        threads,
+                        selected_sample=selected_aln_sample,
                     )
-                    used_sample = params.sample or _alignment_sample_label(
-                        input_path, prepared_vcf
-                    )
+                    called_samples = list_samples(prepared_vcf)
+                    if len(called_samples) > 1:
+                        selected_aln_sample = called_samples[
+                            vcf_sample_index(
+                                called_samples, params.sample, path=input_path
+                            )
+                        ]
+                        work = staging_dir / "selected"
+                        work.mkdir()
+                        prepared_vcf = indexed_vcf_copy(
+                            prepared_vcf, work, selected_aln_sample
+                        )
+                        query_sample = selected_aln_sample
+                        used_sample = selected_aln_sample
+                    else:
+                        query_sample = called_samples[0] if called_samples else None
+                        used_sample = (
+                            selected_aln_sample
+                            or params.sample
+                            or _alignment_sample_label(input_path, prepared_vcf)
+                        )
                     detected_caller = "bcftools"
                     if uncalled == "auto":
                         uncalled = "n"
@@ -317,6 +447,21 @@ def run_hfasta(params: ConsensusHfastaParams) -> None:
                         work = staging_dir / "selected"
                         work.mkdir()
                         prepared_vcf = indexed_vcf_copy(prepared_vcf, work, used_sample)
+                    query_sample = used_sample
+                    if canon_target == "y":
+                        label = (
+                            f"{input_path} (sample {used_sample})"
+                            if multisample_vcf
+                            else input_path
+                        )
+                        _warn_female_chry(
+                            prepared_vcf,
+                            kind,
+                            outdir,
+                            ref,
+                            multisample_selected=multisample_vcf,
+                            display_label=label,
+                        )
                     if uncalled == "auto":
                         uncalled = "n" if is_gvcf(prepared_vcf) else "ref"
                     check_vcf_build(prepared_vcf, lengths, "--ref")
@@ -348,6 +493,7 @@ def run_hfasta(params: ConsensusHfastaParams) -> None:
                             ref,
                             text_out,
                             target=canon_target,
+                            sample=query_sample,
                             sample_label=used_sample,
                             reference_code=ref_code,
                             uncalled=uncalled,
@@ -367,6 +513,7 @@ def run_hfasta(params: ConsensusHfastaParams) -> None:
                             ref,
                             text_out,
                             target=canon_target,
+                            sample=query_sample,
                             sample_label=used_sample,
                             reference_code=ref_code,
                             uncalled=uncalled,
@@ -379,13 +526,12 @@ def run_hfasta(params: ConsensusHfastaParams) -> None:
                         )
 
             run_command(["samtools", "faidx", str(staged_fasta)], capture_output=True)
-            outputs = {
-                Path(f"{staged_fasta}.fai"): Path(f"{out_path}.fai"),
-                staged_fasta: out_path,
-            }
-            if compress:
-                outputs[Path(f"{staged_fasta}.gzi")] = Path(f"{out_path}.gzi")
-            publish_output_set(outputs, checkpoint=checkpoint)
+            publish_output_set(
+                _hfasta_publication_outputs(staged_fasta, out_path, compress=compress),
+                checkpoint=checkpoint,
+            )
+    except UsageError:
+        raise
     except (OSError, subprocess.SubprocessError, WGSExtractError) as exc:
         raise WGSExtractError(
             f"Haploid consensus FASTA generation failed: {exc}"

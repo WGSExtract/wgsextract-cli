@@ -48,6 +48,7 @@ from .diploid_codes import (
     align_allele_to_ref,
     decode_diploid_base,
     decode_insertion_seq,
+    encode_diploid_pair,
     format_insertion_header,
     format_ref_header,
     normalize_allele_char,
@@ -63,6 +64,7 @@ from .gvcf_to_fasta import (
 from .reader import DiploidFastaReader
 
 _GVCF_SYMBOLIC_ALTS = frozenset({".", *SYMBOLIC_REFERENCE_ALTS})
+_HAPLOID_ALLELE_CHARS = frozenset({"A", "C", "G", "T", "-"})
 _N_ORD = ord("N")
 _DASH_ORD = ord("-")
 _HAPLOID_TARGETS: dict[str, tuple[str, tuple[str, ...]]] = {
@@ -84,6 +86,7 @@ class GvcfToHfastaStats:
     called_alt_snvs: int = 0
     called_del_bases: int = 0
     insertion_contigs: int = 0
+    conflicting_insertions: int = 0
     unread_bases: int = 0
     het_sites_resolved: int = 0
     records_applied: int = 0
@@ -101,6 +104,7 @@ class GvcfToHfastaStats:
             "called_alt_snvs": self.called_alt_snvs,
             "called_del_bases": self.called_del_bases,
             "insertion_contigs": self.insertion_contigs,
+            "conflicting_insertions": self.conflicting_insertions,
             "unread_bases": self.unread_bases,
             "het_sites_resolved": self.het_sites_resolved,
             "records_applied": self.records_applied,
@@ -213,6 +217,7 @@ def _apply_haploid_records(
     safe_ref = _sanitize_ref_for_consensus(ref_bytes)
     buf = _init_contig_buffer(ref_bytes, uncalled)
     raw_insertions: dict[int, str] = {}
+    conflicting_insertions: set[int] = set()
     variant_end0 = 0
 
     for _chrom, pos1, end1, ref_allele, alt_str, flt, gt, dp, min_dp_val, gq in records:
@@ -327,7 +332,15 @@ def _apply_haploid_records(
             off, ins_seq = ins
             anchor_pos1 = pos1 + off
             if 1 <= anchor_pos1 <= length:
-                raw_insertions[anchor_pos1] = ins_seq.upper().replace("U", "T")
+                ins_norm = ins_seq.upper().replace("U", "T")
+                if anchor_pos1 in conflicting_insertions:
+                    pass
+                elif anchor_pos1 in raw_insertions:
+                    if raw_insertions[anchor_pos1] != ins_norm:
+                        del raw_insertions[anchor_pos1]
+                        conflicting_insertions.add(anchor_pos1)
+                else:
+                    raw_insertions[anchor_pos1] = ins_norm
 
         variant_end0 = max(variant_end0, rec_start0 + len(ref_u))
         stats.records_applied += 1
@@ -335,10 +348,10 @@ def _apply_haploid_records(
     if mask_intervals:
         for start0, end0 in mask_intervals:
             _mask_span_unread(buf, start0, end0, 0, length)
-        if raw_insertions:
+        if raw_insertions or conflicting_insertions:
             merged = merge_intervals(mask_intervals)
             iv_idx = 0
-            for anchor_pos1 in sorted(raw_insertions):
+            for anchor_pos1 in sorted(raw_insertions.keys() | conflicting_insertions):
                 pos0 = anchor_pos1 - 1
                 while iv_idx < len(merged) and merged[iv_idx][1] <= pos0:
                     iv_idx += 1
@@ -346,7 +359,18 @@ def _apply_haploid_records(
                     iv_idx < len(merged)
                     and merged[iv_idx][0] <= pos0 < merged[iv_idx][1]
                 ):
-                    del raw_insertions[anchor_pos1]
+                    raw_insertions.pop(anchor_pos1, None)
+                    conflicting_insertions.discard(anchor_pos1)
+
+    for anchor_pos1 in sorted(conflicting_insertions):
+        buf[anchor_pos1 - 1] = _N_ORD
+        stats.conflicting_insertions += 1
+        warn(
+            "conflicting_insertion_dropped",
+            f"Conflicting insertions at position {anchor_pos1} could not be "
+            "resolved on a haploid contig and were marked unread.",
+        )
+        stats.warnings.append(f"conflicting_insertion_dropped:{anchor_pos1}")
 
     encoded_insertions: dict[int, str] = {}
     for anchor_pos1 in sorted(raw_insertions):
@@ -550,40 +574,85 @@ def dfasta_to_haploid_fasta(
         if upper == "-":
             buf[idx] = _DASH_ORD
             continue
+
+        ins_entry = ins_map_in.get(pos1) if has_ins else None
+        if ins_entry is not None and ins_entry.anchor_alleles is not None:
+            p1, p2 = ins_entry.anchor_alleles
+            if encode_diploid_pair(p1[0], p2[0]) != upper:
+                raise WGSExtractError(
+                    f"Modifier [anchor_alleles={p1},{p2}] at {contig_name}:{pos1} "
+                    f"conflicts with anchor base '{ch}'."
+                )
+            if p1 == p2:
+                chosen_pair = p1
+            else:
+                stats.het_sites_resolved += 1
+                if het_policy == "n" or safe_ref is None:
+                    buf[idx] = _N_ORD
+                    continue
+                ref_ch = chr(safe_ref[idx])
+                if p1 == ref_ch:
+                    chosen_pair = p2
+                elif p2 == ref_ch:
+                    chosen_pair = p1
+                else:
+                    chosen_pair = p1
+            chosen_base = chosen_pair[0]
+            chosen_ins = chosen_pair[1:]
+            if chosen_ins:
+                if chosen_base in HAPLOID_INSERTION_FLAG_UPPER and all(
+                    c in CANONICAL_BASES for c in chosen_ins
+                ):
+                    buf[idx] = ord(chosen_base.lower())
+                    encoded_insertions[pos1] = chosen_ins
+                else:
+                    buf[idx] = _N_ORD
+            elif chosen_base in _HAPLOID_ALLELE_CHARS:
+                buf[idx] = ord(chosen_base)
+            else:
+                buf[idx] = _N_ORD
+            continue
+
+        anchor_was_het = False
         if upper in CANONICAL_BASES:
             base_ch = upper
         else:
             # Diploid IUPAC het SNV (RYSWKM) or het deletion (BDHV)
             a1, a2 = decode_diploid_base(upper)
+            anchor_was_het = True
             stats.het_sites_resolved += 1
             if het_policy == "n":
                 buf[idx] = _N_ORD
                 continue
-            if (
-                safe_ref is not None
-                and a1 == chr(safe_ref[idx])
-                and a2 in CANONICAL_BASES
-            ):
-                base_ch = a2
-            else:
-                base_ch = a1 if a1 in ("A", "C", "G", "T", "-") else "N"
-
-        if has_ins and base_ch in HAPLOID_INSERTION_FLAG_UPPER:
-            ins_entry = ins_map_in.get(pos1)
-            if ins_entry is not None:
-                ins1, ins2 = decode_insertion_seq(ins_entry.seq)
-                if ins1 == ins2:
-                    chosen_ins = ins1
+            if safe_ref is not None:
+                ref_ch = chr(safe_ref[idx])
+                if a1 == ref_ch and a2 in _HAPLOID_ALLELE_CHARS:
+                    base_ch = a2
+                elif a2 == ref_ch and a1 in _HAPLOID_ALLELE_CHARS:
+                    base_ch = a1
                 else:
+                    base_ch = "N"
+            else:
+                base_ch = "N"
+
+        if ins_entry is not None and base_ch in HAPLOID_INSERTION_FLAG_UPPER:
+            if ins_entry.alleles is not None:
+                ins1, ins2 = ins_entry.alleles
+            else:
+                ins1, ins2 = decode_insertion_seq(ins_entry.seq)
+            if ins1 == ins2:
+                chosen_ins = ins1
+            else:
+                if not anchor_was_het:
                     stats.het_sites_resolved += 1
-                    if het_policy == "n":
-                        buf[idx] = _N_ORD
-                        continue
-                    chosen_ins = ins1 or ins2
-                if chosen_ins and all(c in CANONICAL_BASES for c in chosen_ins):
-                    buf[idx] = ord(base_ch.lower())
-                    encoded_insertions[pos1] = chosen_ins
+                if het_policy == "n" or anchor_was_het:
+                    buf[idx] = _N_ORD
                     continue
+                chosen_ins = ins1 or ins2
+            if chosen_ins and all(c in CANONICAL_BASES for c in chosen_ins):
+                buf[idx] = ord(base_ch.lower())
+                encoded_insertions[pos1] = chosen_ins
+                continue
         buf[idx] = ord(base_ch)
 
     if mask_bed:

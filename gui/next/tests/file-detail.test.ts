@@ -9,6 +9,7 @@ import {
   extractVcfQcSummary,
   fileFormatBadge,
   matchFileJobs,
+  qualityCardExtraParams,
   resolveFastqcRole,
   savedResultTitle,
 } from "../src/routes/library/file-detail.ts";
@@ -367,4 +368,18 @@ test("#2779: fileFormatBadge and extractDfastaInfoSummary handle hFASTA metadata
     integrityIssues: 0,
     hasReport: true,
   });
+
+  assert.deepEqual(qualityCardExtraParams("hfasta"), { detailed: true });
+  assert.equal(qualityCardExtraParams("dfasta"), undefined);
+  assert.deepEqual(
+    qualityCardExtraParams("fastqc", {
+      id: "r2",
+      name: "sample_R2.fastq.gz",
+      tag: "FASTQ",
+      path: "/data/sample_R2.fastq.gz",
+      size_gb: 5,
+      status: "ready",
+    }),
+    { r2: "/data/sample_R2.fastq.gz" }
+  );
 });

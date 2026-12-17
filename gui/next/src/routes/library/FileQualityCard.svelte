@@ -1,6 +1,5 @@
 <script lang="ts">
   import { desktopLocation } from "../../desktop-location.ts";
-  import { localPath } from "../../guided/operations.ts";
   import type { SavedResult } from "../../guided/saved-results.svelte.ts";
   import type { JobsApi, OnlineOnlyApproval } from "../../jobs/api.ts";
   import { jobHref } from "../../jobs/format.ts";
@@ -14,6 +13,7 @@
     extractFastqcSummary,
     extractVcfQcSummary,
     latestSavedJobForOp,
+    qualityCardExtraParams,
     type QualityCardKind,
   } from "./file-detail.ts";
   import { onlineOnlyReason } from "./model.ts";
@@ -122,9 +122,7 @@
       })
     )
   );
-  const extraParams = $derived<Params | undefined>(
-    kind === "fastqc" && mate?.path && localPath(mate.path) ? { r2: mate.path } : undefined
-  );
+  const extraParams = $derived<Params | undefined>(qualityCardExtraParams(kind, mate));
   const scopeKey = $derived(`${person?.id ?? "unassigned"}:${inputFile.id}`);
   const calcState = $derived(calc ? calc.stateFor(op, scopeKey, inputFile.path) : undefined);
 
