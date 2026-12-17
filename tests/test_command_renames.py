@@ -1248,6 +1248,7 @@ def _git_grep_prefilter_args() -> tuple[str, ...]:
             *(tok for _, toks in cmd_groups for tok in toks),
             *(tok for _, toks in op_groups for tok in toks),
             *english_phrases,
+            *_BARE_GROUP_COMMANDS,
             *_IDENT_ANCHORS,
             "wgsextract ",
             "/ops/",
@@ -1653,6 +1654,15 @@ def test_no_retired_command_paths_remain_in_repository() -> None:
         + "\n  ".join(findings[:60])
         + (f"\n  ... and {len(findings) - 60} more files" if len(findings) > 60 else "")
     )
+
+
+def test_git_grep_prefilter_includes_bare_group_commands() -> None:
+    """Prefilter needles must include every bare group command so git grep on
+    Linux/GNU finds the same files as the full-tree fallback on macOS/BSD."""
+    args = _git_grep_prefilter_args()
+    pattern = args[-1]
+    for group in _BARE_GROUP_COMMANDS:
+        assert re.search(rf"(?:^|\|){re.escape(group)}(?:$|\|)", pattern), group
 
 
 def test_retired_name_scan_ignores_untracked_reference_bootstrap(
