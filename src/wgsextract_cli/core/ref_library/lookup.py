@@ -101,7 +101,7 @@ def restricted_hts_env(
     """Keep HTSlib offline unless network policy allows its explicit URL,
     and ensure direct calls into an unactivated Pixi ``sys.prefix`` see its
     bin and JVM environment."""
-    from wgsextract_cli.core.pixi_tools import pixi_subprocess_env
+    from wgsextract_cli.core._pixi_env import pixi_subprocess_env
 
     inherited = os.environ if env is None else env
     adjusted = pixi_subprocess_env(command, inherited)

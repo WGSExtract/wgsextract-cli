@@ -380,7 +380,7 @@ func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
 		Repair:   &jobsRepair,
 	}
 	jobsFail := jobs.FailureAdvice{Reason: "missing_tool", Tools: []string{"samtools"}}
-	jobsInv := jobs.JobInvocation{Argv: []string{"wgsextract", "info"}, Shell: "posix", Command: "wgsextract info"}
+	jobsInv := jobs.JobInvocation{Argv: []string{"wgsextract", "inspect"}, Shell: "posix", Command: "wgsextract inspect"}
 	jobsOrig := jobs.JobOrigin{Surface: "library", People: []string{"Alice"}, Position: intPtr(1), Total: intPtr(2)}
 	jobsQ := jobs.JobQueue{Position: 1, Reason: "analysis_slot", BlockingJob: "22222222-2222-4222-8222-222222222222"}
 	jobsIn := jobs.JobInputs{Paths: []string{"/genomes/alice.bam"}, SampleSelected: true}
