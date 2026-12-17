@@ -571,8 +571,11 @@ def render_report(
         lines.append("")
         lines.append("### Advisory check errors")
         for err in advisory_errors:
+            err_version = (
+                err.version[:12] if is_commit_sha(err.version) else err.version
+            )
             lines.append(
-                f"- {err.source} `{err.target}` (`{err.version}`): {err.error}"
+                f"- {err.source} `{err.target}` (`{err_version}`): {err.error}"
             )
     lines.append("")
     return "\n".join(lines)
