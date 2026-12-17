@@ -1335,7 +1335,7 @@
 "controls.cli.lineage_build.label" = "Genom-Build"  # i18n-source-hash:e2a3c2fc
 "controls.cli.lineage_build.tooltip" = "Den erkannten Referenz-Build für diesen Lauf überschreiben."  # i18n-source-hash:714d89f6
 "controls.cli.haplogrep_tree.label" = "Haplogrep-Baum"  # i18n-source-hash:936f6b37
-"controls.cli.haplogrep_tree.tooltip" = "Standard: PhyloTree 17 Forensic Update. mitotree-rcrs ist der Mitotree von FamilyTreeDNA (nur nicht kommerziell)."  # i18n-source-hash:73d833f9
+"controls.cli.haplogrep_tree.tooltip" = "Standard: PhyloTree 17 Forensic Update. mitotree-rcrs ist der Mitotree von FamilyTreeDNA (nur nicht kommerziell). Jeder Lauf bestimmt die Haplogruppe auch mit dem YFull MTree."  # i18n-source-hash:3b23c51a
 "options.cli.value.phylotree-fu-rcrs.title" = "phylotree-fu-rcrs"  # i18n-ignore i18n-source-hash:98eefb47
 "options.cli.value.phylotree-rcrs.title" = "phylotree-rcrs"  # i18n-ignore i18n-source-hash:7ba8f751
 "options.cli.value.mitotree-rcrs.title" = "mitotree-rcrs"  # i18n-ignore i18n-source-hash:0ce2758b
@@ -1639,7 +1639,7 @@
 "actions.library.yleaf-tables-delete.confirm.message" = "Dadurch werden alle Yleaf-Y-DNA-Bäume und ihre Tabellen aus den gewählten Referenzdaten entfernt. Die Y-Haplogruppenbestimmung benötigt sie bis zur erneuten Installation."  # i18n-source-hash:937cd86f
 "actions.library.yleaf-tables-delete.confirm.confirmButtonTitle" = "Löschen"  # i18n-source-hash:f6fdbe48
 "actions.library.yleaf-tables-delete.confirm.cancelButtonTitle" = "Abbrechen"  # i18n-source-hash:77dfd213
-"actions.library.haplogrep-trees-install.tooltip" = "Alle Haplogrep-3-Mito-Bäume (PhyloTree 17 Forensic Update, PhyloTree 17, FamilyTreeDNA Mitotree; ~25 MB) in die Referenzdaten herunterladen und prüfen."  # i18n-source-hash:679da9d1
+"actions.library.haplogrep-trees-install.tooltip" = "Alle Haplogrep-3-Mito-Bäume (PhyloTree 17 Forensic Update, PhyloTree 17, FamilyTreeDNA Mitotree, YFull MTree; ~25 MB) in die Referenzdaten herunterladen und prüfen."  # i18n-source-hash:956ee3f7
 "actions.library.haplogrep-trees-delete.tooltip" = "Alle installierten Haplogrep-Mito-Bäume aus den Referenzdaten löschen."  # i18n-source-hash:75b49daf
 "actions.library.haplogrep-trees-delete.confirm.title" = "Haplogrep-Mito-Bäume löschen?"  # i18n-source-hash:cc8d2271
 "actions.library.haplogrep-trees-delete.confirm.message" = "Dadurch werden alle Haplogrep-3-Mito-Bäume aus den gewählten Referenzdaten entfernt. Die mtDNA-Haplogruppenbestimmung benötigt sie bis zur erneuten Installation."  # i18n-source-hash:e6d5a969

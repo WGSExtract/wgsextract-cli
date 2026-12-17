@@ -20,10 +20,10 @@ from wgsextract_cli.core.dependency_checks import (
 )
 from wgsextract_cli.core.genotype_qc import MTDNA, warn_low_depth
 from wgsextract_cli.core.haplogrep_trees import (
-    DEFAULT_TREE,
     TREE_IDS,
     ensure_tree,
     reference_library_for,
+    selected_tree_ids,
     write_config,
 )
 from wgsextract_cli.core.paths import absolute_path, java_local_path
@@ -239,13 +239,7 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
             "--contamination needs heteroplasmy levels (FORMAT/AF) from a BAM, CRAM, "
             "or heteroplasmy VCF; a diploid consensus FASTA does not store allele fractions."
         )
-    raw_trees = params.tree or DEFAULT_TREE
-    tree_ids = list(
-        dict.fromkeys(part.strip() for part in raw_trees.split(",") if part.strip())
-    ) or [DEFAULT_TREE]
-    # Keep DEFAULT_TREE primary even when multi-select UI sorts options alphabetically.
-    if DEFAULT_TREE in tree_ids and tree_ids[0] != DEFAULT_TREE:
-        tree_ids = [DEFAULT_TREE, *[tid for tid in tree_ids if tid != DEFAULT_TREE]]
+    tree_ids = selected_tree_ids(params.tree)
     for tid in tree_ids:
         if tid not in TREE_IDS:
             raise WGSExtractError(

@@ -52,9 +52,10 @@ def can_review(op: str, values: dict[str, object]) -> bool:
     if op == "lineage/mt":
         from wgsextract_cli.core import haplogrep_trees
 
-        tree_ids = _split_trees(values.get("tree"), haplogrep_trees.DEFAULT_TREE)
-        return bool(tree_ids) and all(
-            tid in haplogrep_trees.TREE_IDS for tid in tree_ids
+        tree = values.get("tree")
+        return (tree is None or isinstance(tree, str)) and all(
+            tid in haplogrep_trees.TREE_IDS
+            for tid in haplogrep_trees.selected_tree_ids(tree)
         )
     if op == "lineage/y":
         from wgsextract_cli.ydna.yleaf_native import trees
@@ -165,7 +166,7 @@ def _mt_files(params: LineageMtParams) -> list[tuple[str, Path]]:
     params = with_config_defaults(params)
     library = haplogrep_trees.reference_library_for(params.ref)
     files: list[tuple[str, Path]] = []
-    for tid in _split_trees(params.tree, haplogrep_trees.DEFAULT_TREE):
+    for tid in haplogrep_trees.selected_tree_ids(params.tree):
         tree = haplogrep_trees.tree_location(tid, library)
         meta = haplogrep_trees.MANIFEST["trees"][tree.id]
         files.append((meta["url"], haplogrep_trees.tree_archive_path(tree)))
@@ -285,7 +286,7 @@ def analysis_transfer_size(
         from wgsextract_cli.core import haplogrep_trees
 
         mt_params = with_config_defaults(cast("LineageMtParams", params))
-        tree_ids = _split_trees(mt_params.tree, haplogrep_trees.DEFAULT_TREE)
+        tree_ids = haplogrep_trees.selected_tree_ids(mt_params.tree)
         total = 0
         for tree_id in tree_ids:
             size = haplogrep_trees.MANIFEST["trees"].get(tree_id, {}).get("size")
@@ -351,7 +352,7 @@ def analysis_licences(params: Params) -> list[str]:
 
         mt_params = with_config_defaults(cast("LineageMtParams", params))
         licences: list[str] = []
-        for tree_id in _split_trees(mt_params.tree, haplogrep_trees.DEFAULT_TREE):
+        for tree_id in haplogrep_trees.selected_tree_ids(mt_params.tree):
             entry = haplogrep_trees.MANIFEST["trees"].get(tree_id, {})
             licence = entry.get("license")
             licences.append(str(licence) if licence else "licence: see source")

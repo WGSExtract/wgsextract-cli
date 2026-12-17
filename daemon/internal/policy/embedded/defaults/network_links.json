@@ -93,7 +93,8 @@
     "tree_link_ids_mt": {
       "default": ["yfull", "hras", "ftdna"],
       "mitotree-rcrs": ["ftdna"],
-      "phylotree": ["yfull", "hras"]
+      "phylotree": ["yfull", "hras"],
+      "yfull-mtree-rcrs": ["yfull"]
     },
     "tree_link_ids_y": {
       "default": ["yfull", "hras", "ftdna"],

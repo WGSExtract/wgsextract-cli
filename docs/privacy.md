@@ -178,7 +178,7 @@ queries. The separate `vep download` command fetches public data only.
 | `ref index --aligner bwa-mem2 --download` | Published hs38DH index on Amazon S3 | Reference index filenames, not read/sample information; without permission the index is built locally if RAM permits |
 | `health hla --download` | IPD-IMGT/HLA's public distribution, via T1K (GitHub ANHIG/IMGTHLA) | Allele-database identifiers, not reads or HLA calls |
 | `health target-cnv --download` | NCBI (`ftp-trace.ncbi.nlm.nih.gov`), GIAB v3.5 stratifications | Assembly name in two fixed BED URLs; no target intervals, reads, sample identifiers or calls |
-| `lineage mt --download` | GitHub `genepi/phylotree-fu-rcrs`, `genepi/phylotree-rcrs-17`, `genebygene/mitotree` releases/CDN | Selected tree ID/version, not haplogroup or variants |
+| `lineage mt --download` | GitHub `genepi/phylotree-fu-rcrs`, `genepi/phylotree-rcrs-17`, `genebygene/mitotree`, `YFullTeam/MTree` releases/CDN | Tree IDs/versions (the selected trees and YFull MTree), not haplogroup or variants |
 | `lineage y --download` | GitHub WGSExtract releases/CDN; configured custom-tree host | Tree ID/version and selected reference build/table; custom-tree URL, not sample markers/calls |
 | `report --download` | GitHub WGSExtract releases/CDN | Selected public gene-list filename/version, not findings |
 | `report --pgx-context FILE --download` | `files.cpicpgx.org` | The pinned CPIC database release filename (`cpic_db_dump-v1.61.0.sql.gz`), not the medication list, findings or genotypes; the medication file is read locally only |

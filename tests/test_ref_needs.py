@@ -570,11 +570,15 @@ def test_lineage_mt_needs_selected_haplogrep_tree_unless_installed_or_download(
     # Once cached with expected sizes, nothing is missing.
     from wgsextract_cli.core import haplogrep_trees
 
-    tree = haplogrep_trees.tree_location("mitotree-rcrs", library)
-    for rel, meta in haplogrep_trees.MANIFEST["trees"]["mitotree-rcrs"][
-        "files"
-    ].items():
-        _write_sized_placeholder(tree.path.parent / rel, meta["size"])
+    def install(tree_id: str) -> None:
+        tree = haplogrep_trees.tree_location(tree_id, library)
+        for rel, meta in haplogrep_trees.MANIFEST["trees"][tree_id]["files"].items():
+            _write_sized_placeholder(tree.path.parent / rel, meta["size"])
+
+    install("mitotree-rcrs")
+    # #2768: every run also calls the YFull tree.
+    assert [m["id"] for m in _needs(capsys, library, *command)] == ["haplogrep-trees"]
+    install("yfull-mtree-rcrs")
     assert _needs(capsys, library, *command) == []
 
     # A multi-tree run still needs the trees not yet installed.

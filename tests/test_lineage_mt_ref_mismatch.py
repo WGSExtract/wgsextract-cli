@@ -225,7 +225,7 @@ def test_2757_lineage_mt_accepts_rcrs_matching_vcf_including_lowercase_deletions
     )
     assert result.exit_code == 0
     assert "mt_reference_unconfirmed" not in {w.code for w in result.warnings}
-    (call,) = haplogroup_tests._calls(tmp_path)
+    call = haplogroup_tests._haplogrep_call(tmp_path)
     assert [row[1] for row in call["records"]] == [
         "290",
         "2706",
@@ -257,7 +257,7 @@ def test_2757_lineage_mt_accepts_chm13_all_sites_vcf_by_ref_alleles(
     assert result.exit_code == 0
     assert "mapped onto the rCRS" in result.details["mt_reference"]
     assert not result.warnings
-    (call,) = haplogroup_tests._calls(tmp_path)
+    call = haplogroup_tests._haplogrep_call(tmp_path)
     assert [row[1:4] for row in call["records"]] == [
         ["750", "A", "G"],
         ["10208", "T", "C"],

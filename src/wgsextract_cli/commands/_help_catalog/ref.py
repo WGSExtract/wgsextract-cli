@@ -146,8 +146,8 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract ref yleaf --install --build hg38",
     ),
     "ref haplogrep": _h(
-        f"{_LIBRARY}: every Haplogrep 3 mtDNA tree (PhyloTree 17 Forensic "
-        "Update, PhyloTree 17, FamilyTreeDNA Mitotree) in haplogrep3/ "
+        f"{_LIBRARY}: every Haplogrep 3 mtDNA tree (PhyloTree 17 and its "
+        "Forensic Update, FamilyTreeDNA Mitotree, YFull MTree) in haplogrep3/ "
         "(--delete removes them).",
         "wgsextract ref haplogrep --install",
         "wgsextract ref haplogrep --delete",

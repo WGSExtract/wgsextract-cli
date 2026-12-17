@@ -1,5 +1,6 @@
 {
   "default": "phylotree-fu-rcrs",
+  "always": ["yfull-mtree-rcrs"],
   "trees": {
     "phylotree-fu-rcrs": {
       "version": "1.3",
@@ -268,6 +269,72 @@
         "weights.txt": {
           "sha256": "cf2a164c94d7d83c5be15c5f80b3be6f2adb82a6e305e6ea0e278e8225d61841",
           "size": 266648
+        }
+      }
+    },
+    "yfull-mtree-rcrs": {
+      "version": "1.02.24222",
+      "name": "YFull MTree",
+      "license": "CC-BY-4.0 — attribution required (https://github.com/YFullTeam/MTree/blob/master/LICENSE.md)",
+      "url": "https://github.com/YFullTeam/MTree/releases/download/haplogrep-1.02.24222/yfull-mtree-rcrs-1.02.24222.zip",
+      "sha256": "d03e7ce040344218910eabbb58586965f724d3c62e7b9412450016ff994267ec",
+      "size": 370001,
+      "files": {
+        "mtdna.aac.txt": {
+          "sha256": "448679eafae8a4a0b579a36de48b5c3b5b1444af14b95ff12013fb6ebaf7f3b8",
+          "size": 1243
+        },
+        "mtdna.gff": {
+          "sha256": "ce41f9461ef6f13c829449f9b8fed3e8c2372c0684fe45ee378eea87dbdb7f12",
+          "size": 21329
+        },
+        "rcrs.dict": {
+          "sha256": "88061a2ce3e69c675105f99401e5acd53c70fffc6fab542bb262c872341df767",
+          "size": 126
+        },
+        "rcrs.fasta": {
+          "sha256": "d166066fe1de9ea37680965c96bfbf07858527269d85c3ca62c78926b2456844",
+          "size": 16852
+        },
+        "rcrs.fasta.amb": {
+          "sha256": "2c516f0426ece6f58530da64119b157aac7f1c5724e25be02dc74a799088f792",
+          "size": 19
+        },
+        "rcrs.fasta.ann": {
+          "sha256": "08227129eb3bb6f961eb6f63f0b9e9c7952961b12bdfafeb78127a2530a75849",
+          "size": 72
+        },
+        "rcrs.fasta.bwt": {
+          "sha256": "11c088677467e0c6f8a60718b0184481e4f05cd774f7a25f13314b1ba81a3edd",
+          "size": 16648
+        },
+        "rcrs.fasta.fai": {
+          "sha256": "4dd0094ceceefb4d3424c9778d65643ad5016dd577a1fef29a80b6ec5f7e5ea3",
+          "size": 20
+        },
+        "rcrs.fasta.pac": {
+          "sha256": "cfdf937b0b4a81d922453362994144f82a773b2f4fce2aa76704cfef11c4e7d1",
+          "size": 4144
+        },
+        "rcrs.fasta.sa": {
+          "sha256": "664a92ea47058c6a4a281334655feb977693181f7b68d0f2a3b5431584abdff4",
+          "size": 8336
+        },
+        "rules.csv": {
+          "sha256": "0a4834cdbc780b810e406b570a88597868d60e854bd38146930455518f35d43b",
+          "size": 2433
+        },
+        "tree.xml": {
+          "sha256": "180faaf81c627434f49519491dbaedf67535a2364177b096e8c64c4c99e59f53",
+          "size": 8409215
+        },
+        "tree.yaml": {
+          "sha256": "192f4d1d8c2ce82eca7d8f1f8d70202021e4df1bf0b88b3eba547825346a0025",
+          "size": 2737
+        },
+        "weights.txt": {
+          "sha256": "dde40af0e1c04a5db38ee1c0e2edceadc83c4017fab39ab3fba17b40e34b5c43",
+          "size": 231170
         }
       }
     }

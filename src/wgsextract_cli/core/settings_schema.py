@@ -466,7 +466,8 @@ class Settings:
     haplogrep_tree: str | None = setting(
         None,
         "Haplogrep 3 tree for mtDNA haplogroups: phylotree-fu-rcrs "
-        "(default), phylotree-rcrs or mitotree-rcrs",
+        "(default), phylotree-rcrs, mitotree-rcrs or yfull-mtree-rcrs "
+        "(YFull, also called on every run)",
     )
     y_tree: str | None = setting(
         None,

@@ -77,7 +77,7 @@ def _grch38_baseline(
         baseline = haplogroup_tests._classify(
             grch38_vcf, work / "grch38", haplogrep_path=tool
         )
-        (grch38_call,) = haplogroup_tests._calls(work)
+        grch38_call = haplogroup_tests._haplogrep_call(work)
         tmp_out = result_path.with_name(f".{result_path.name}.{os.getpid()}.tmp")
         try:
             tmp_out.write_text(
@@ -113,7 +113,7 @@ def test_1167_chm13_vcf_reaches_haplogrep_only_after_rcrs_lifting(
     lifted = haplogroup_tests._classify(
         chm13_vcf, tmp_path / "chm13", haplogrep_path=tool
     )
-    (chm13_call,) = haplogroup_tests._calls(tmp_path)
+    chm13_call = haplogroup_tests._haplogrep_call(tmp_path)
     assert chm13_call["records"] == grch38_records
     assert [row[1] for row in chm13_call["records"]] == ["750", "10208"]
     assert lifted.exit_code == baseline_exit_code == 0
