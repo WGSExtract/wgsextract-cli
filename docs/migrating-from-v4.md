@@ -88,7 +88,7 @@ tasks, Advanced adds every CLI option. Pages are named as in the app.
 | Annotate / Filter / VariantQC ("Coming Soon" in v4) | VCF / gVCF: Analyze & Report | `annotate custom`, `vcf filter`, `qc vcf` | New in practice: v4's buttons were stubs |
 | CNV / SV (hidden in v4) | BAM / CRAM: Extract & Transform (Advanced) | `call cnv`, `call sv` | New |
 | DEBUG: subset | BAM / CRAM: Extract & Transform: BAM Subset | `reads subset --fraction 0.1` | Combines with `--wes` |
-| DEBUG: parallel CombinedKit | BAM / CRAM: Extract & Transform: Generate | `microarray` (parallel with `--threads` above 1) | v4 kept its parallel path off; its comments report about 1% wrong values |
+| DEBUG: parallel CombinedKit | BAM / CRAM: Extract & Transform: Generate | `microarray make` (parallel with `--threads` above 1) | v4 kept its parallel path off; its comments report about 1% wrong values |
 | DEBUG: memory/threads | Settings | `cpu_threads`, `memory_limit`, `--threads` | |
 | Language, fonts, Save Window (JPEG) | Settings | none | No Finnish locale or screenshot save yet |
 

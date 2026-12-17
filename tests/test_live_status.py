@@ -249,17 +249,17 @@ def test_only_long_commands_at_a_terminal_without_json_or_quiet_get_it(
             dispatch._progress_line(args, command), live_status.LiveStatus
         )
 
-    assert shown(_namespace(), "microarray")
+    assert shown(_namespace(), "microarray make")
     assert shown(_namespace(), "reads align")
-    assert not shown(_namespace(json=True), "microarray")
-    assert not shown(_namespace(quiet=True), "microarray")
-    assert not shown(_namespace(), "info")  # seconds
+    assert not shown(_namespace(json=True), "microarray make")
+    assert not shown(_namespace(quiet=True), "microarray make")
+    assert not shown(_namespace(), "inspect")  # seconds
     assert shown(_namespace(), "ref get")  # Python HTTP download shows live speed
     monkeypatch.setenv("TERM", "dumb")
-    assert not shown(_namespace(), "microarray")
+    assert not shown(_namespace(), "microarray make")
     monkeypatch.delenv("TERM")
     monkeypatch.setattr(sys, "stderr", io.StringIO())
-    assert not shown(_namespace(), "microarray")
+    assert not shown(_namespace(), "microarray make")
 
 
 def test_steps_do_nothing_without_a_display():
