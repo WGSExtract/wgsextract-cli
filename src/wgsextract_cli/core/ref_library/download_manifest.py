@@ -2,8 +2,12 @@
 
 import hashlib
 import json
+import os
 import re
+import stat
 import tempfile
+import threading
+from collections import OrderedDict
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import BinaryIO
@@ -18,10 +22,63 @@ from wgsextract_cli.core.atomic_output import (
 from wgsextract_cli.core.download_progress import CancelEvent, DownloadCancelled
 from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.online_only import reference_read
+from wgsextract_cli.core.paths import is_cloud_offline
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.utils import WGSExtractError
 
 _METHOD = "trust-on-first-use"
+
+_DigestCacheKey = tuple[str, int, int, int, int, int]
+_DIGEST_CACHE_MAX = 256
+_DIGEST_CACHE: OrderedDict[_DigestCacheKey, str] = OrderedDict()
+_DIGEST_CACHE_LOCK = threading.Lock()
+
+
+def _digest_cache_key(path: Path) -> _DigestCacheKey | None:
+    """Stat-validated cache key for a local regular file, or None when uncacheable."""
+    try:
+        resolved = str(path.resolve())
+        info = os.stat(resolved)
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or is_cloud_offline(info):
+        return None
+    return (
+        resolved,
+        info.st_dev,
+        info.st_ino,
+        info.st_size,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+    )
+
+
+def clear_digest_cache() -> None:
+    """Drop all memoized trust-on-first-use file digests."""
+    with _DIGEST_CACHE_LOCK:
+        _DIGEST_CACHE.clear()
+
+
+def _cached_file_sha256(dest: Path, cancel: CancelEvent | None) -> str:
+    """Return ``dest``'s SHA-256, reusing a stat-validated in-memory entry."""
+    if cancel is not None and cancel.is_set():
+        raise DownloadCancelled(f"Checksum cancelled for {dest.name}.")
+    key = _digest_cache_key(dest)
+    if key is not None:
+        with reference_read(dest), _DIGEST_CACHE_LOCK:
+            cached = _DIGEST_CACHE.get(key)
+            if cached is not None:
+                _DIGEST_CACHE.move_to_end(key)
+                return cached
+    actual, _ = file_digest(dest, cancel)
+    after_key = _digest_cache_key(dest)
+    if key is not None and after_key == key:
+        with _DIGEST_CACHE_LOCK:
+            _DIGEST_CACHE[key] = actual
+            _DIGEST_CACHE.move_to_end(key)
+            while len(_DIGEST_CACHE) > _DIGEST_CACHE_MAX:
+                _DIGEST_CACHE.popitem(last=False)
+    return actual
 
 
 class ManifestMismatch(WGSExtractError):
@@ -204,7 +261,7 @@ def verify_if_recorded(dest: Path, *, url: str | None = None) -> bool:
         return False
     if not read_scope.may_follow(dest):
         raise WGSExtractError(f"{dest} is outside the allowed folders.")
-    actual, _ = file_digest(dest, current().cancel)
+    actual = _cached_file_sha256(dest, current().cancel)
     if actual != expected:
         raise WGSExtractError(
             f"{dest} does not match the SHA-256 in {manifest_path(dest)}. "

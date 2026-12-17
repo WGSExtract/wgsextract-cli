@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
 const (
@@ -40,15 +41,23 @@ type RemoteListenerOptions struct {
 	BindHosts         []string
 	DiscoverAddresses func(extraAllowedHosts []string) (DiscoveredRemoteAddresses, error)
 	Now               func() time.Time
+	ReadHeaderTimeout time.Duration
+	IdleTimeout       time.Duration
+	MaxHeaderBytes    int
+	MaxConnections    int
 }
 
 // RemoteListener manages the lifecycle of the optional dedicated remote-access HTTP listener.
 type RemoteListener struct {
-	getDesktopPort func() int
-	handler        http.Handler
-	bindHosts      []string
-	discover       func(extraAllowedHosts []string) (DiscoveredRemoteAddresses, error)
-	now            func() time.Time
+	getDesktopPort    func() int
+	handler           http.Handler
+	bindHosts         []string
+	discover          func(extraAllowedHosts []string) (DiscoveredRemoteAddresses, error)
+	now               func() time.Time
+	readHeaderTimeout time.Duration
+	idleTimeout       time.Duration
+	maxHeaderBytes    int
+	maxConnections    int
 
 	mu               sync.Mutex
 	activeServer     *http.Server
@@ -75,12 +84,35 @@ func NewRemoteListener(opts RemoteListenerOptions) *RemoteListener {
 	if now == nil {
 		now = time.Now
 	}
+	readHeaderTimeout := opts.ReadHeaderTimeout
+	if readHeaderTimeout <= 0 {
+		readHeaderTimeout = DefaultHTTPReadHeaderTimeout()
+	}
+	idleTimeout := opts.IdleTimeout
+	if idleTimeout <= 0 {
+		idleTimeout = DefaultHTTPIdleTimeout
+	}
+	maxHeaderBytes := opts.MaxHeaderBytes
+	if maxHeaderBytes <= 0 {
+		maxHeaderBytes = DefaultHTTPMaxHeaderBytes
+	}
+	maxConnections := opts.MaxConnections
+	if maxConnections <= 0 {
+		maxConnections = DefaultRemoteMaxConnections()
+	}
+	if ceiling := policy.Default().Limits.HTTP.MaxConnectionsMax; ceiling > 0 && maxConnections > ceiling {
+		maxConnections = ceiling
+	}
 	return &RemoteListener{
-		getDesktopPort: opts.GetDesktopPort,
-		handler:        opts.Handler,
-		bindHosts:      append([]string(nil), bindHosts...),
-		discover:       discover,
-		now:            now,
+		getDesktopPort:    opts.GetDesktopPort,
+		handler:           opts.Handler,
+		bindHosts:         append([]string(nil), bindHosts...),
+		discover:          discover,
+		now:               now,
+		readHeaderTimeout: readHeaderTimeout,
+		idleTimeout:       idleTimeout,
+		maxHeaderBytes:    maxHeaderBytes,
+		maxConnections:    maxConnections,
 	}
 }
 
@@ -256,20 +288,25 @@ func (rl *RemoteListener) Sync(opts RemoteListenerSyncOptions) (RemoteListenerSt
 		}
 	}
 
+	limitedLn := LimitListener(ln, rl.maxConnections)
+	// Do not set WriteTimeout or ReadTimeout here: they would terminate
+	// long-lived SSE event streams and large viewer byte-range downloads.
 	srv := &http.Server{
 		Handler:           rl.taggedHandler(),
-		ReadHeaderTimeout: 10 * time.Second,
+		ReadHeaderTimeout: rl.readHeaderTimeout,
+		IdleTimeout:       rl.idleTimeout,
+		MaxHeaderBytes:    rl.maxHeaderBytes,
 	}
 	done := make(chan struct{})
 	rl.activeServer = srv
-	rl.activeListener = ln
+	rl.activeListener = limitedLn
 	rl.boundPort = boundPort
 	rl.lastError = ""
 	rl.serveDone = done
 
 	go func() {
 		defer close(done)
-		_ = srv.Serve(ln)
+		_ = srv.Serve(limitedLn)
 	}()
 
 	return rl.currentStatusLocked(), nil

@@ -16,23 +16,41 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Final, Literal, cast, get_type_hints
+from typing import TYPE_CHECKING, Any, Final, Literal, cast, get_type_hints
 
 from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.storage_options import WORKING_COPY_MODES
 from wgsextract_cli.core.thread_count import parse_thread_count
-from wgsextract_cli.policy import SUPPORTED_REGIONS, load_default_policy
 
-_POLICY = load_default_policy()
-_POLICY_LICENSES = _POLICY.licenses
-_POLICY_LIMITS = _POLICY.limits
-_POLICY_NETWORK_MODES = _POLICY.network_links.network_modes
-_POLICY_PROTECTION = _POLICY.protection
-_POLICY_USE_TYPES = _POLICY_LICENSES.use_types
-POLICY_REGION_CHOICES: tuple[str, ...] = tuple(
-    code.lower() for code in SUPPORTED_REGIONS
-)
+if TYPE_CHECKING:
+    POLICY_REGION_CHOICES: tuple[str, ...]
+    DEFAULT_JOB_HISTORY_MIN_JOBS: int
+    DEFAULT_JOB_HISTORY_MAX_BYTES: int
+
+
+def _policy() -> Any:
+    """Resolve the canonical default policy lazily on first policy-bound access."""
+    from wgsextract_cli.policy import load_default_policy
+
+    return load_default_policy()
+
+
+def _policy_region_choices() -> tuple[str, ...]:
+    from wgsextract_cli.policy import SUPPORTED_REGIONS
+
+    return tuple(code.lower() for code in SUPPORTED_REGIONS)
+
+
+@dataclass(frozen=True)
+class _PolicyValue:
+    """Deferred value resolved from central policy only when accessed."""
+
+    resolver: Callable[[Any], Any]
+
+    def resolve(self) -> Any:
+        return self.resolver(_policy())
+
 
 Kind = Literal["bool", "int", "float", "str", "paths", "table", "threads"]
 
@@ -42,27 +60,50 @@ class SettingInfo:
     """What config.toml may hold for one setting, beyond its Python type."""
 
     help: str
-    choices: tuple[str, ...] = ()
+    _choices: tuple[str, ...] | _PolicyValue = ()
     # Compare choices case-insensitively, as the setting's readers do.
     fold_case: bool = False
-    minimum: float | None = None
-    maximum: float | None = None
+    _minimum: float | _PolicyValue | None = None
+    _maximum: float | _PolicyValue | None = None
     # Expand a leading ~ when the value is read.
     path: bool = False
+
+    @property
+    def choices(self) -> tuple[str, ...]:
+        if isinstance(self._choices, _PolicyValue):
+            return cast(tuple[str, ...], self._choices.resolve())
+        return self._choices
+
+    @property
+    def minimum(self) -> float | None:
+        if isinstance(self._minimum, _PolicyValue):
+            return cast(float | None, self._minimum.resolve())
+        return self._minimum
+
+    @property
+    def maximum(self) -> float | None:
+        if isinstance(self._maximum, _PolicyValue):
+            return cast(float | None, self._maximum.resolve())
+        return self._maximum
 
 
 def setting(
     default: Any,
     help: str,
     *,
-    choices: tuple[str, ...] = (),
+    choices: tuple[str, ...] | _PolicyValue = (),
     fold_case: bool = False,
-    minimum: float | None = None,
-    maximum: float | None = None,
+    minimum: float | _PolicyValue | None = None,
+    maximum: float | _PolicyValue | None = None,
     path: bool = False,
 ) -> Any:
     """A ``Settings`` field and its config.toml rules."""
     info = SettingInfo(help, choices, fold_case, minimum, maximum, path)
+    if isinstance(default, _PolicyValue):
+        return field(
+            default_factory=default.resolve,
+            metadata={"setting": info, "policy_default": default},
+        )
     return field(default=default, metadata={"setting": info})
 
 
@@ -90,7 +131,7 @@ class DevSettings:
         False, "Cache downloads under $XDG_CACHE_HOME/wgsextract for reuse"
     )
     download_cache_ttl_seconds: int = setting(
-        _POLICY_LIMITS.storage.download_cache_ttl_seconds,
+        _PolicyValue(lambda p: p.limits.storage.download_cache_ttl_seconds),
         "Seconds before an unused download cache item is pruned",
         minimum=0,
     )
@@ -114,11 +155,13 @@ class ServerSettings:
         False, "Enable authenticated, guarded viewer byte ranges"
     )
     allow_reference_removal: bool = setting(
-        _POLICY_PROTECTION.destructive.default_allow_reference_removal,
+        _PolicyValue(
+            lambda p: p.protection.destructive.default_allow_reference_removal
+        ),
         "Allow authenticated catalog reference removal on loopback HTTP only",
     )
     allow_removals: bool = setting(
-        _POLICY_PROTECTION.destructive.default_allow_removals,
+        _PolicyValue(lambda p: p.protection.destructive.default_allow_removals),
         "Desktop opt-in to launch the local loopback job server with --allow-destructive "
         "for confirmed removals (indexes, sample overrides, reference genomes and data, "
         "VEP caches, test genome); standalone CLI serve still requires --allow-destructive",
@@ -128,16 +171,16 @@ class ServerSettings:
         "Advertised HTTP/HTTPS client origin; required for non-loopback listening, with its authority in allowed_hosts",
     )
     max_connections: int = setting(
-        _POLICY_LIMITS.http.max_connections_default,
+        _PolicyValue(lambda p: p.limits.http.max_connections_default),
         "Maximum accepted HTTP connections, including unauthenticated peers",
         minimum=1,
-        maximum=_POLICY_LIMITS.http.max_connections_max,
+        maximum=_PolicyValue(lambda p: p.limits.http.max_connections_max),
     )
     header_timeout_seconds: float = setting(
-        float(_POLICY_LIMITS.http.header_timeout_seconds),
+        _PolicyValue(lambda p: float(p.limits.http.header_timeout_seconds)),
         "Absolute request-header and keep-alive idle deadline; does not limit authenticated responses",
-        minimum=_POLICY_LIMITS.http.header_timeout_min_seconds,
-        maximum=_POLICY_LIMITS.http.header_timeout_max_seconds,
+        minimum=_PolicyValue(lambda p: p.limits.http.header_timeout_min_seconds),
+        maximum=_PolicyValue(lambda p: p.limits.http.header_timeout_max_seconds),
     )
     remote_port: int = setting(
         0,
@@ -148,8 +191,6 @@ class ServerSettings:
     )
 
 
-DEFAULT_JOB_HISTORY_MIN_JOBS = _POLICY_LIMITS.jobs.history_min_jobs
-DEFAULT_JOB_HISTORY_MAX_BYTES = _POLICY_LIMITS.jobs.history_max_bytes
 MAX_JOB_HISTORY_VALUE = 2**53 - 1
 
 
@@ -179,12 +220,12 @@ class StorageSettings:
         None, "Local SSD directory for the private working-copy cache", path=True
     )
     working_copy_max_size: float = setting(
-        float(_POLICY_LIMITS.storage.working_copy_max_size_gib),
+        _PolicyValue(lambda p: float(p.limits.storage.working_copy_max_size_gib)),
         "Maximum cache size in GiB (0 disables new copies)",
         minimum=0,
     )
     working_copy_idle_hours: float = setting(
-        float(_POLICY_LIMITS.storage.working_copy_idle_hours),
+        _PolicyValue(lambda p: float(p.limits.storage.working_copy_idle_hours)),
         "Hours to retain a working copy after its last use",
         minimum=0.0,
     )
@@ -203,17 +244,17 @@ class Settings:
         "--download (hosts and request data: docs/privacy.md); no sample uploads",
     )
     network_mode: str = setting(
-        _POLICY_NETWORK_MODES.default_cli_mode,
+        _PolicyValue(lambda p: p.network_links.network_modes.default_cli_mode),
         "Outbound network mode: full keeps existing opt-ins, low also requires "
         "--allow-large-download for bulk transfers, off refuses network access",
         choices=NETWORK_MODES,
     )
     use_type: str = setting(
-        _POLICY_USE_TYPES.default_use_type,
+        _PolicyValue(lambda p: p.licenses.use_types.default_use_type),
         "Self-certified use type: personal (individual, non-commercial), "
         "academic (academic or non-profit research), or commercial; "
         "resources and features whose licences restrict this use type are refused",
-        choices=_POLICY_USE_TYPES.ordered_use_types,
+        choices=_PolicyValue(lambda p: p.licenses.use_types.ordered_use_types),
         fold_case=True,
     )
     policy_region: str | None = setting(
@@ -221,26 +262,26 @@ class Settings:
         "Optional offline regional policy overlay for clinical-laboratory wording "
         "(default, US, EU, GB); unset derives offline from the OS locale tag "
         "(never GeoIP)",
-        choices=POLICY_REGION_CHOICES,
+        choices=_PolicyValue(lambda _p: _policy_region_choices()),
         fold_case=True,
     )
     cohort_min_samples: int = setting(
-        _POLICY_PROTECTION.cohort_disclosure.min_samples,
+        _PolicyValue(lambda p: p.protection.cohort_disclosure.min_samples),
         "Cohort disclosure minimum for cohort size and callable participants",
         minimum=1,
     )
     cohort_min_allele_count: int = setting(
-        _POLICY_PROTECTION.cohort_disclosure.min_allele_count,
+        _PolicyValue(lambda p: p.protection.cohort_disclosure.min_allele_count),
         "Cohort disclosure minimum for called ALT copies",
         minimum=1,
     )
     cohort_min_carriers: int = setting(
-        _POLICY_PROTECTION.cohort_disclosure.min_carriers,
+        _PolicyValue(lambda p: p.protection.cohort_disclosure.min_carriers),
         "Cohort disclosure minimum for both carriers and callable non-carriers",
         minimum=1,
     )
     cohort_min_relatedness: float = setting(
-        _POLICY_PROTECTION.cohort_disclosure.min_relatedness,
+        _PolicyValue(lambda p: p.protection.cohort_disclosure.min_relatedness),
         "Cohort warning cutoff on the ancestry relate scale (twice kinship)",
         minimum=0.0,
         maximum=1.0,
@@ -334,23 +375,23 @@ class Settings:
         maximum=65535,
     )
     server_max_jobs: int = setting(
-        _POLICY_LIMITS.jobs.server_max_jobs,
+        _PolicyValue(lambda p: p.limits.jobs.server_max_jobs),
         "Long `wgsextract serve` analysis jobs that run at once",
         minimum=1,
     )
     server_max_downloads: int = setting(
-        _POLICY_LIMITS.jobs.server_max_downloads,
+        _PolicyValue(lambda p: p.limits.jobs.server_max_downloads),
         "Dedicated downloads that `wgsextract serve` runs at once",
         minimum=1,
     )
     server_job_history_min_jobs: int = setting(
-        DEFAULT_JOB_HISTORY_MIN_JOBS,
+        _PolicyValue(lambda p: p.limits.jobs.history_min_jobs),
         "Keep at least this many finished HTTP server jobs with their logs",
         minimum=0,
         maximum=MAX_JOB_HISTORY_VALUE,
     )
     server_job_history_max_bytes: int = setting(
-        DEFAULT_JOB_HISTORY_MAX_BYTES,
+        _PolicyValue(lambda p: p.limits.jobs.history_max_bytes),
         "Soft byte limit for saved HTTP server job records, logs and their index",
         minimum=0,
         maximum=MAX_JOB_HISTORY_VALUE,
@@ -582,13 +623,13 @@ class Settings:
         choices=("corrected", "vendor"),
     )
     qc_min_diploid_depth: float = setting(
-        float(_POLICY_LIMITS.quality_thresholds.qc_min_diploid_depth),
+        _PolicyValue(lambda p: float(p.limits.quality_thresholds.qc_min_diploid_depth)),
         "Warn before microarray/VCF genotypes, and paint ancestry directly from "
         "the reads, below this mean autosomal depth (0 disables both)",
         minimum=0,
     )
     qc_min_haploid_depth: float = setting(
-        float(_POLICY_LIMITS.quality_thresholds.qc_min_haploid_depth),
+        _PolicyValue(lambda p: float(p.limits.quality_thresholds.qc_min_haploid_depth)),
         "Warn before chrY/mtDNA haplogroups below this mean depth (0 disables)",
         minimum=0,
     )
@@ -612,31 +653,33 @@ class Settings:
         maximum=1,
     )
     qc_max_contamination: float = setting(
-        _POLICY_LIMITS.quality_thresholds.qc_max_contamination,
+        _PolicyValue(lambda p: p.limits.quality_thresholds.qc_max_contamination),
         "Warn, and cap confidence labels at moderate, when `qc contamination` "
         "estimates more of the reads (FREEMIX) come from another person",
         minimum=0,
         maximum=1,
     )
     confidence_min_depth: float = setting(
-        float(_POLICY_LIMITS.quality_thresholds.confidence_min_depth),
+        _PolicyValue(lambda p: float(p.limits.quality_thresholds.confidence_min_depth)),
         "Label rare/clinical variant calls below this read depth low confidence "
         "(halved for haploid calls)",
         minimum=0,
     )
     confidence_high_depth: float = setting(
-        float(_POLICY_LIMITS.quality_thresholds.confidence_high_depth),
+        _PolicyValue(
+            lambda p: float(p.limits.quality_thresholds.confidence_high_depth)
+        ),
         "Label rare/clinical variant calls below this read depth (and at least "
         "confidence_min_depth) moderate confidence",
         minimum=0,
     )
     confidence_min_gq: float = setting(
-        float(_POLICY_LIMITS.quality_thresholds.confidence_min_gq),
+        _PolicyValue(lambda p: float(p.limits.quality_thresholds.confidence_min_gq)),
         "Label rare/clinical variant calls below this genotype quality low confidence",
         minimum=0,
     )
     confidence_high_gq: float = setting(
-        float(_POLICY_LIMITS.quality_thresholds.confidence_high_gq),
+        _PolicyValue(lambda p: float(p.limits.quality_thresholds.confidence_high_gq)),
         "Label rare/clinical variant calls below this genotype quality (and at "
         "least confidence_min_gq) moderate confidence",
         minimum=0,
@@ -696,13 +739,13 @@ class Settings:
         None, "Custom scoring TSV[.gz], overriding Catalog weights", path=True
     )
     pgs_min_match: float = setting(
-        _POLICY_LIMITS.quality_thresholds.pgs_min_match,
+        _PolicyValue(lambda p: p.limits.quality_thresholds.pgs_min_match),
         "Minimum PGS match fraction for percentile eligibility",
         minimum=0,
         maximum=1,
     )
     pgs_keep_ambiguous: bool = setting(
-        _POLICY_LIMITS.quality_thresholds.pgs_keep_ambiguous,
+        _PolicyValue(lambda p: p.limits.quality_thresholds.pgs_keep_ambiguous),
         "Keep palindromic SNPs only with independently verified forward-strand alleles",
     )
     dev: DevSettings = field(default_factory=DevSettings)
@@ -717,8 +760,14 @@ class SettingField:
 
     name: str
     kind: Kind
-    default: object
+    _default: object
     info: SettingInfo
+
+    @property
+    def default(self) -> object:
+        if isinstance(self._default, _PolicyValue):
+            return self._default.resolve()
+        return self._default
 
     @property
     def expected(self) -> str:
@@ -838,8 +887,9 @@ def _schema(cls: type) -> Mapping[str, SettingField]:
     for item in fields(cls):
         info = item.metadata.get("setting")
         if isinstance(info, SettingInfo):
+            default = item.metadata.get("policy_default", item.default)
             schema[item.name] = SettingField(
-                item.name, _kind(item.name, hints[item.name]), item.default, info
+                item.name, _kind(item.name, hints[item.name]), default, info
             )
     return MappingProxyType(schema)
 
@@ -1076,3 +1126,16 @@ def default_config_template() -> str:
         ]
     )
     return "\n".join(lines)
+
+
+def __getattr__(name: str) -> Any:
+    if name == "POLICY_REGION_CHOICES":
+        value: Any = _policy_region_choices()
+    elif name == "DEFAULT_JOB_HISTORY_MIN_JOBS":
+        value = _policy().limits.jobs.history_min_jobs
+    elif name == "DEFAULT_JOB_HISTORY_MAX_BYTES":
+        value = _policy().limits.jobs.history_max_bytes
+    else:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    globals()[name] = value
+    return value

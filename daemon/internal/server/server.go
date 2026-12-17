@@ -365,6 +365,9 @@ type Server struct {
 	onBeforeStateWriteWait  func()
 	onBeforeNativeSubmit    func()
 	onResultReaderWait      func(gen uint64)
+	onSettingsDiskRead      func(kind, path string)
+
+	settingsCache settingsFileCache
 
 	pickedBundlesMu sync.Mutex
 	pickedBundles   map[string]struct{}

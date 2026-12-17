@@ -1833,36 +1833,33 @@ def verify_alignment_index(
                     or "samtools idxstats failed.",
                 )
 
+            from wgsextract_cli.core.alignment.idxstats import parse_idxstats_text
+
+            try:
+                parsed_rows = parse_idxstats_text(idx_out, strict=True)
+            except ValueError:
+                return IndexVerificationResult(
+                    valid=False,
+                    index_path=index_path,
+                    contigs_sampled=0,
+                    timestamp_refreshed=False,
+                    reason="Malformed idxstats output.",
+                )
+
             idx_contigs: list[str] = []
             mapped_by_contig: dict[str, int] = {}
             unmapped_by_contig: dict[str, int] = {}
             unplaced_unmapped = 0
             non_empty: list[tuple[str, int]] = []
-            for raw in idx_out.splitlines():
-                parts = raw.split("\t")
-                if len(parts) != 4:
+            for row in parsed_rows:
+                if row.name == "*":
+                    unplaced_unmapped = row.unmapped
                     continue
-                contig, length_s, mapped_s, unmapped_s = parts
-                try:
-                    length = int(length_s)
-                    mapped = int(mapped_s)
-                    unmapped = int(unmapped_s)
-                except ValueError:
-                    return IndexVerificationResult(
-                        valid=False,
-                        index_path=index_path,
-                        contigs_sampled=0,
-                        timestamp_refreshed=False,
-                        reason="Malformed idxstats output.",
-                    )
-                if contig == "*":
-                    unplaced_unmapped = unmapped
-                    continue
-                idx_contigs.append(contig)
-                mapped_by_contig[contig] = mapped
-                unmapped_by_contig[contig] = unmapped
-                if mapped > 0 or unmapped > 0:
-                    non_empty.append((contig, length))
+                idx_contigs.append(row.name)
+                mapped_by_contig[row.name] = row.mapped
+                unmapped_by_contig[row.name] = row.unmapped
+                if row.total > 0:
+                    non_empty.append((row.name, row.length))
             if header_contigs and idx_contigs != header_contigs:
                 return IndexVerificationResult(
                     valid=False,

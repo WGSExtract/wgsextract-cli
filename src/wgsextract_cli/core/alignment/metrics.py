@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Literal, NamedTuple, TypedDict
 
 from wgsextract_cli.core import sample_workspace
+from wgsextract_cli.core.alignment.idxstats import run_idxstats
 from wgsextract_cli.core.alignment.info_cache import cached_info
 from wgsextract_cli.core.alignment.sequencing import (
     platform_from_metadata,
@@ -628,26 +629,23 @@ def _detect_sex(
 
 def parse_idxstats(filepath: str) -> tuple[list[IdxStat], int, int, int]:
     """Parse samtools idxstats for mapped/unmapped counts."""
-    idx = run_command(["samtools", "idxstats", filepath], capture_output=True)
+    rows = run_idxstats(filepath)
     stats: list[IdxStat] = []
     genome_len, total_mapped, total_unmapped = 0, 0, 0
 
-    for line in idx.stdout.splitlines():
-        parts = line.split("\t")
-        if len(parts) >= 4:
-            name, length, mapped, unmapped = (
-                parts[0],
-                int(parts[1]),
-                int(parts[2]),
-                int(parts[3]),
-            )
-            stats.append(
-                {"name": name, "length": length, "mapped": mapped, "unmapped": unmapped}
-            )
-            if name != "*":
-                genome_len += length
-            total_mapped += mapped
-            total_unmapped += unmapped
+    for row in rows:
+        stats.append(
+            {
+                "name": row.name,
+                "length": row.length,
+                "mapped": row.mapped,
+                "unmapped": row.unmapped,
+            }
+        )
+        if row.name != "*":
+            genome_len += row.length
+        total_mapped += row.mapped
+        total_unmapped += row.unmapped
 
     return stats, genome_len, total_mapped, total_unmapped
 

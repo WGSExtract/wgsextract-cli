@@ -48,6 +48,7 @@ from wgsextract_cli.core.alignment._chunk_index import (
     crai_unplaced,
     idxstats_segments,
 )
+from wgsextract_cli.core.alignment.idxstats import run_idxstats
 from wgsextract_cli.core.alignment.publication import (
     guard_alignment_output,
     publish_alignment,
@@ -109,11 +110,9 @@ _UNPLACED = 'rname=="*"'
 
 def _idxstats_unplaced(path: str, threads: str) -> int:
     """The alignment's unplaced reads, as samtools idxstats counts them."""
-    lines = run_command(
-        ["samtools", "idxstats", "-@", threads, path], capture_output=True
-    ).stdout.splitlines()
-    rows = [line.split("\t") for line in lines]
-    return sum(int(row[3]) for row in rows if len(row) == 4 and row[0] == "*")
+    return sum(
+        row.unmapped for row in run_idxstats(path, threads=threads) if row.name == "*"
+    )
 
 
 def chunk_filter(chunk: Chunk) -> list[str]:
@@ -449,7 +448,7 @@ class ChunkedAlignment:
             # Only the tool readers use staged paths. Resume keys, guard and
             # output reference headers still belong to the original files.
             reader = replace(self, input=reads, decode=decode)
-            reader._preflight()
+            reader._preflight(state)
             index = self._index(state)
             complete = next(iter(state["chunks"]), None)
             split = chunk_group_output(
@@ -644,7 +643,9 @@ class ChunkedAlignment:
             copy_range(source, unplaced, None, output)
         return path
 
-    def _check_unplaced(self, staged: Path | None) -> None:
+    def _check_unplaced(
+        self, staged: Path | None, state: dict[str, Any] | None = None
+    ) -> None:
         """Fail unless the unplaced reads ``staged`` holds (from the index)
         are all a local CRAM input's (samtools idxstats): also when its index
         lists none, and no chunk would read them."""
@@ -667,14 +668,21 @@ class ChunkedAlignment:
                     capture_output=True,
                 ).stdout  # fmt: skip
             )
-        expected = _idxstats_unplaced(self.input, self.threads)
+        cached = state.get("unplaced_expected") if state is not None else None
+        if isinstance(cached, int) and not isinstance(cached, bool):
+            expected = cached
+        else:
+            expected = _idxstats_unplaced(self.input, self.threads)
+            if state is not None:
+                state["unplaced_expected"] = expected
+                self._save(state)
         if found != expected:
             raise WGSExtractError(
                 f"{cram[0]} has {expected} unplaced unmapped reads "
                 f"(samtools idxstats), but its index finds {found}."
             )
 
-    def _preflight(self) -> None:
+    def _preflight(self, state: dict[str, Any] | None = None) -> None:
         """Check a local CRAM input's unplaced reads before hours of
         alignment, rather than at their chunk, aligned last."""
         cram = self._cram_source()
@@ -682,19 +690,21 @@ class ChunkedAlignment:
             return
         staged = self._stage_unplaced("preflight.unplaced.cram")
         try:
-            self._check_unplaced(staged)
+            self._check_unplaced(staged, state)
         finally:
             if staged is not None:
                 staged.unlink(missing_ok=True)
 
-    def _unplaced_cram(self, chunk: Chunk, number: int) -> Path | None:
+    def _unplaced_cram(
+        self, chunk: Chunk, number: int, state: dict[str, Any] | None = None
+    ) -> Path | None:
         """The unplaced chunk's reads of a CRAM input (_stage_unplaced),
         checked again (_check_unplaced)."""
         if chunk != (Region("*"),):
             return None
         path = self._stage_unplaced(f"chunk-{number:05d}.unplaced.cram")
         if path is not None:
-            self._check_unplaced(path)
+            self._check_unplaced(path, state)
         return path
 
     def _view(
@@ -756,7 +766,7 @@ class ChunkedAlignment:
         sorted_chunk = self._temp(f"chunk-{number:05d}.bam")
         sort_prefix = self._temp(f"chunk-{number:05d}.sort")
         view = ["-u", "-F", "0x900", *chunk_filter(chunk), *self.decode]
-        unplaced = self._unplaced_cram(chunk, number)
+        unplaced = self._unplaced_cram(chunk, number, state)
         run_pipeline(
             [
                 self._view(view, self.input, chunk, f"chunk-{number:05d}")

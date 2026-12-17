@@ -369,6 +369,7 @@ func (e *PythonPreflightEvaluator) Close() {
 	if e == nil {
 		return
 	}
+	e.InvalidateStaticCaches()
 	e.pool.closeAll()
 }
 

@@ -46,6 +46,7 @@ from typing import IO
 from wgsextract_cli.core import stop
 from wgsextract_cli.core._interruptible_pipe import interruptible_pipe
 from wgsextract_cli.core.alignment.cram_counts import open_crai
+from wgsextract_cli.core.alignment.idxstats import run_idxstats
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_groups
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.execution_context import (
@@ -91,12 +92,8 @@ def _cram_contigs(index: str, names: list[str]) -> set[str]:
 def _bam_contigs(alignment: str, names: list[str]) -> set[str]:
     """Contigs with mapped reads, from the BAM index; all of them if unknown."""
     try:
-        stats = run_command(["samtools", "idxstats", alignment], capture_output=True)
-        mapped = {
-            fields[0]
-            for line in stats.stdout.splitlines()
-            if len(fields := line.split("\t")) >= 3 and fields[2] != "0"
-        }
+        rows = run_idxstats(alignment)
+        mapped = {row.name for row in rows if row.mapped != 0}
     except (WGSExtractError, OSError) as error:
         logging.debug("Calling every contig: idxstats failed: %s", error)
         return set(names)

@@ -2040,6 +2040,47 @@ func (s *Server) readBaseConfigTOMLDoc(userTarget string) (map[string]any, error
 	return merged, nil
 }
 
+func (s *Server) readCachedConfigTOMLDoc(resolved string) (map[string]any, error) {
+	if resolved == "" {
+		return map[string]any{}, nil
+	}
+	clean := filepath.Clean(resolved)
+	parent := filepath.Dir(clean)
+	base := filepath.Base(clean)
+	meta, serr := confined.StatInDirNoFollow(parent, base)
+	if serr != nil {
+		if errors.Is(serr, os.ErrNotExist) {
+			return map[string]any{}, nil
+		}
+		if s.onSettingsDiskRead != nil {
+			s.onSettingsDiskRead("config_toml", clean)
+		}
+		return readConfigTOMLDoc(clean)
+	}
+	if !meta.IsRegular || meta.IsSymlink || meta.IsOnlineOnly {
+		if s.onSettingsDiskRead != nil {
+			s.onSettingsDiskRead("config_toml", clean)
+		}
+		return readConfigTOMLDoc(clean)
+	}
+	stamp := stampFromMeta(meta)
+	if doc, ok := s.settingsCache.getConfigDoc(clean, stamp); ok {
+		return doc, nil
+	}
+	if s.onSettingsDiskRead != nil {
+		s.onSettingsDiskRead("config_toml", clean)
+	}
+	doc, err := readConfigTOMLDoc(clean)
+	if err != nil {
+		return nil, err
+	}
+	if after, aerr := confined.StatInDirNoFollow(parent, base); aerr == nil &&
+		after.IsRegular && !after.IsSymlink && !after.IsOnlineOnly && stampFromMeta(after) == stamp {
+		s.settingsCache.putConfigDoc(clean, stamp, doc)
+	}
+	return doc, nil
+}
+
 func (s *Server) readEffectiveConfigTOMLDoc(userTarget string) (map[string]any, error) {
 	layers := s.effectiveConfigLayerPathsFor(userTarget)
 	merged := map[string]any{}
@@ -2048,7 +2089,7 @@ func (s *Server) readEffectiveConfigTOMLDoc(userTarget string) (map[string]any, 
 		if r, err := auth.RealPathAllowingMissing(layerPath); err == nil {
 			resolved = r
 		}
-		layerDoc, err := readConfigTOMLDoc(resolved)
+		layerDoc, err := s.readCachedConfigTOMLDoc(resolved)
 		if err != nil {
 			return nil, fmt.Errorf("config %s: %w", layerPath, err)
 		}

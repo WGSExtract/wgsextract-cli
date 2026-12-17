@@ -1602,11 +1602,12 @@ type PythonPreflightEvaluator struct {
 	Timeout       time.Duration
 	MaxConcurrent int
 
-	semOnce   sync.Once
-	sem       chan struct{}
-	openapiMu sync.Mutex
-	openapi   map[string]any
-	pool      preflightWorkerPool
+	semOnce      sync.Once
+	sem          chan struct{}
+	opsCache     staticPreflightCache[[]OperationSpec]
+	capsCache    staticPreflightCache[map[string]any]
+	openapiCache staticPreflightCache[map[string]any]
+	pool         preflightWorkerPool
 }
 
 func (e *PythonPreflightEvaluator) acquireSlot() (func(), error) {
@@ -1678,23 +1679,38 @@ type preflightBridgeResponse struct {
 	Error *preflightBridgeError `json:"error,omitempty"`
 }
 
-// ListOperations delegates operation catalog discovery to Python operations().
+// ListOperations delegates operation catalog discovery to Python operations(),
+// memoized per resolved runtime identity with in-flight coalescing.
 func (e *PythonPreflightEvaluator) ListOperations(ctx context.Context, pctx PreflightContext) ([]OperationSpec, error) {
-	raw, err := e.invoke(ctx, preflightBridgeRequest{
-		Action:  "list_ops",
-		Context: pctx,
-	})
+	if pctx.Allowed != nil {
+		if err := ValidateAllowedRoots(pctx.Allowed); err != nil {
+			return nil, err
+		}
+	}
+	if e.pool.isClosed() {
+		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
+	}
+	key, err := e.staticCacheKey()
 	if err != nil {
 		return nil, err
 	}
-	var out []OperationSpec
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid operation catalog response from preflight."}
-	}
-	if out == nil {
-		out = []OperationSpec{}
-	}
-	return out, nil
+	return e.opsCache.getOrFetch(ctx, key, func(fetchCtx context.Context) ([]OperationSpec, error) {
+		raw, err := e.invoke(fetchCtx, preflightBridgeRequest{
+			Action:  "list_ops",
+			Context: pctx,
+		})
+		if err != nil {
+			return nil, err
+		}
+		var out []OperationSpec
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid operation catalog response from preflight."}
+		}
+		if out == nil {
+			out = []OperationSpec{}
+		}
+		return out, nil
+	}, cloneOperationSpecs)
 }
 
 // DescribeOperation delegates GET /v1/ops/{op} schema description to Python.
@@ -1715,31 +1731,26 @@ func (e *PythonPreflightEvaluator) DescribeOperation(ctx context.Context, opName
 }
 
 // Estimate delegates POST /v1/estimate to Python preflight.estimate().
-// OpenAPI returns the server OpenAPI 3.1 document from plan_helper, cached per evaluator.
+// OpenAPI returns the server OpenAPI 3.1 document from plan_helper, cached per resolved runtime identity.
 func (e *PythonPreflightEvaluator) OpenAPI(ctx context.Context) (map[string]any, error) {
-	e.openapiMu.Lock()
-	if e.openapi != nil {
-		cached := e.openapi
-		e.openapiMu.Unlock()
-		return cached, nil
+	if e.pool.isClosed() {
+		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
 	}
-	e.openapiMu.Unlock()
-
-	raw, err := e.invoke(ctx, preflightBridgeRequest{Action: "openapi"})
+	key, err := e.staticCacheKey()
 	if err != nil {
 		return nil, err
 	}
-	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
-		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid openapi response from preflight."}
-	}
-	e.openapiMu.Lock()
-	if e.openapi == nil {
-		e.openapi = doc
-	}
-	cached := e.openapi
-	e.openapiMu.Unlock()
-	return cached, nil
+	return e.openapiCache.getOrFetch(ctx, key, func(fetchCtx context.Context) (map[string]any, error) {
+		raw, err := e.invoke(fetchCtx, preflightBridgeRequest{Action: "openapi"})
+		if err != nil {
+			return nil, err
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
+			return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid openapi response from preflight."}
+		}
+		return doc, nil
+	}, cloneMap)
 }
 
 func (e *PythonPreflightEvaluator) Estimate(ctx context.Context, req EstimateRequest) (map[string]any, error) {
@@ -1860,20 +1871,35 @@ func (e *PythonPreflightEvaluator) RunLookupQuery(ctx context.Context, name stri
 	return out, nil
 }
 
-// Capabilities delegates GET /v1/system host capability inspection to Python preflight.capabilities().
+// Capabilities delegates GET /v1/system host capability inspection to Python
+// preflight.capabilities(), memoized per resolved runtime identity.
 func (e *PythonPreflightEvaluator) Capabilities(ctx context.Context, pctx PreflightContext) (map[string]any, error) {
-	raw, err := e.invoke(ctx, preflightBridgeRequest{
-		Action:  "capabilities",
-		Context: pctx,
-	})
+	if pctx.Allowed != nil {
+		if err := ValidateAllowedRoots(pctx.Allowed); err != nil {
+			return nil, err
+		}
+	}
+	if e.pool.isClosed() {
+		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
+	}
+	key, err := e.staticCacheKey()
 	if err != nil {
 		return nil, err
 	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
-		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid capabilities response from preflight."}
-	}
-	return out, nil
+	return e.capsCache.getOrFetch(ctx, key, func(fetchCtx context.Context) (map[string]any, error) {
+		raw, err := e.invoke(fetchCtx, preflightBridgeRequest{
+			Action:  "capabilities",
+			Context: pctx,
+		})
+		if err != nil {
+			return nil, err
+		}
+		var out map[string]any
+		if err := json.Unmarshal(raw, &out); err != nil || out == nil {
+			return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid capabilities response from preflight."}
+		}
+		return out, nil
+	}, cloneMap)
 }
 
 // ListWorkingCopies delegates GET /v1/working-copies to Python working_copies.inventory().
