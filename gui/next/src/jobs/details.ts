@@ -11,7 +11,7 @@ import { opLabels } from "./op-labels.ts";
 const taskNames: Record<string, () => string> = {
   "reads/align": () => text.alignJob,
   "reads/realign": () => text.realignJob,
-  microarray: () => text.makeDna,
+  "microarray/make": () => text.makeDna,
   "reads/sort": () => message("next.jobs.task.sort"),
   "reads/index": () => message("next.jobs.task.index"),
   "vcf/compress": () => message("next.data.catalog.compress-vcf-with-bgzf"),
@@ -58,7 +58,7 @@ export function jobTitle(
   person?: string
 ) {
   if (job.op === "reads/realign" && person) return message("next.jobs.task.realignPerson", { person });
-  if (job.op === "microarray" && person) return message("next.jobs.task.dnaPerson", { person });
+  if (job.op === "microarray/make" && person) return message("next.jobs.task.dnaPerson", { person });
   if (job.reference_download) {
     const task = message("next.jobs.task.downloadReference", { code: job.reference_download.code });
     return person ? message("next.jobs.task.forPerson", { task, person }) : task;

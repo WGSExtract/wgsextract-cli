@@ -71,7 +71,7 @@ find their inputs in that folder and write their outputs there unless
 FASTQ sets, the command stops rather than guessing: name the files to use
 in the genome-config.toml it creates in the folder.
   wgsextract inspect --genome joe
-  wgsextract microarray --genome joe --formats 23andme_v5
+  wgsextract microarray make --genome joe --formats 23andme_v5
 
 'library examples --download' puts public example datasets in the library, and
 'library examples --test-genome --install' a small hg19 one to try commands on
@@ -179,7 +179,7 @@ download (on a 30x genome unless "runtime_text" says otherwise). New fields may
 appear under the same schema, so ignore keys you don't know; a renamed or
 removed field gets a new schema version.
   wgsextract help --all --json
-  wgsextract help microarray --json
+  wgsextract help microarray make --json
 
 --json on any command prints only the result document on stdout
 ('wgsextract help manifests'); logs go to stderr. Without a terminal, or

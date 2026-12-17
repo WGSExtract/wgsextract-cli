@@ -31,7 +31,6 @@ health smn	Experimental
 health target-cnv	Tested
 help	Tested
 inspect	Tested
-info chip	Tested
 lineage mt	Tested
 lineage y	Tested
 lineage y-private	Experimental
@@ -40,7 +39,8 @@ lookup gene	Tested
 lookup variant	Tested
 methylation pileup	Tested
 methylation regions	Validated
-microarray	Validated
+microarray identify	Tested
+microarray make	Validated
 qc contamination	Tested
 qc coverage	Tested
 dev fake-data	Tested

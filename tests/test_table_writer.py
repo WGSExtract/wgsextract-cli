@@ -212,7 +212,7 @@ def test_microarray_format_names_formats(capsys):
     from wgsextract_cli.cli.parser import build_parser
 
     with pytest.raises(SystemExit):
-        build_parser()[0].parse_args(["microarray", "--format", "23andme_v5"])
+        build_parser()[0].parse_args(["microarray", "make", "--format", "23andme_v5"])
     assert "pick vendor formats with --formats" in capsys.readouterr().err
 
 

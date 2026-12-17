@@ -130,14 +130,14 @@ def test_results_folders_contribute_only_this_samples_runs(sample, tmp_path):
     _manifest(
         elsewhere,
         "mine",
-        "microarray",
+        "microarray make",
         inputs=((sample / "HG002.cram", "input"),),
         outputs=((kit, "combined_kit"),),
     )
     _manifest(
         elsewhere,
         "theirs",
-        "info",
+        "inspect",
         inputs=((other, "input"),),
         outputs=((_touch(elsewhere / "other.tsv"), "chromosome_table"),),
         metrics={"ard_mapped": 31.0},

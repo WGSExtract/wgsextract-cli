@@ -118,6 +118,8 @@ const RETIRED_OPS = new Set([
   "vcf/info",
   "raw/info",
   "bam/identify",
+  "microarray",
+  "info/chip",
   "extract/region",
   "extract/hirisplex-s",
   "vcf/clair3-onnx",

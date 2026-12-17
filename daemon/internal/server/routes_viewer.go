@@ -355,9 +355,9 @@ func (s *Server) requireRemoteViewerBundle(ctx context.Context, r *http.Request)
 	return snap, nil
 }
 
-func (s *Server) readViewerSettingsFile(ctx context.Context, configFile string) ([]byte, bool, error) {
+func (s *Server) readViewerSettingsTOMLCached(ctx context.Context, configFile string) (viewerSettingsTOML, bool, error) {
 	if configFile == "" {
-		return nil, false, nil
+		return viewerSettingsTOML{}, false, nil
 	}
 	var canonical string
 	var missing bool
@@ -376,13 +376,13 @@ func (s *Server) readViewerSettingsFile(ctx context.Context, configFile string) 
 		return nil
 	})
 	if scopeErr != nil {
-		return nil, false, scopeErr
+		return viewerSettingsTOML{}, false, scopeErr
 	}
 	if missing {
-		return nil, false, nil
+		return viewerSettingsTOML{}, false, nil
 	}
 	if evalErr != nil {
-		return nil, false, evalErr
+		return viewerSettingsTOML{}, false, evalErr
 	}
 
 	var parentFD *os.File
@@ -397,13 +397,13 @@ func (s *Server) readViewerSettingsFile(ctx context.Context, configFile string) 
 		return nil
 	})
 	if scopeErr != nil {
-		return nil, false, scopeErr
+		return viewerSettingsTOML{}, false, scopeErr
 	}
 	if openErr != nil {
 		if viewer.IsMissingViewerPath(openErr) {
-			return nil, false, nil
+			return viewerSettingsTOML{}, false, nil
 		}
-		return nil, false, openErr
+		return viewerSettingsTOML{}, false, openErr
 	}
 	defer parentFD.Close()
 
@@ -420,31 +420,41 @@ func (s *Server) readViewerSettingsFile(ctx context.Context, configFile string) 
 		return nil
 	})
 	if scopeErr != nil {
-		return nil, false, scopeErr
+		return viewerSettingsTOML{}, false, scopeErr
 	}
 	if preErr != nil {
 		if viewer.IsMissingViewerPath(preErr) {
-			return nil, false, nil
+			return viewerSettingsTOML{}, false, nil
 		}
-		return nil, false, preErr
+		return viewerSettingsTOML{}, false, preErr
 	}
 	if preMeta.IsSymlink {
-		return nil, false, confined.ErrSymlink
+		return viewerSettingsTOML{}, false, confined.ErrSymlink
 	}
 	if !preMeta.IsRegular {
-		return nil, false, confined.ErrNotRegular
+		return viewerSettingsTOML{}, false, confined.ErrNotRegular
 	}
 	if preMeta.IsOnlineOnly {
-		return nil, false, confined.ErrOnlineOnly
+		return viewerSettingsTOML{}, false, confined.ErrOnlineOnly
 	}
 	if preMeta.Size > maxViewerSettingsBytes {
-		return nil, false, confined.ErrTooLarge
+		return viewerSettingsTOML{}, false, confined.ErrTooLarge
 	}
 	if online, oerr := s.checkPlatformOnlineOnly(ctx, canonical); oerr != nil || online {
-		return nil, false, confined.ErrOnlineOnly
+		return viewerSettingsTOML{}, false, confined.ErrOnlineOnly
+	}
+
+	stamp := stampFromMeta(preMeta)
+	if cached, ok := s.settingsCache.getViewerTOML(canonical, stamp); ok {
+		return cached, true, nil
+	}
+
+	if s.onSettingsDiskRead != nil {
+		s.onSettingsDiskRead("viewer_toml", canonical)
 	}
 
 	var raw []byte
+	var handleMeta confined.FileMeta
 	var readErr error
 	scopeErr = dataless.WithoutRecall(func() error {
 		f, err := confined.OpenChildFileNoFollow(parentFD, base, false)
@@ -479,19 +489,66 @@ func (s *Server) readViewerSettingsFile(ctx context.Context, configFile string) 
 			readErr = confined.ErrTooLarge
 			return nil
 		}
+		handleMeta = meta
 		raw = buf
 		return nil
 	})
 	if scopeErr != nil {
-		return nil, false, scopeErr
+		return viewerSettingsTOML{}, false, scopeErr
 	}
 	if readErr != nil {
 		if viewer.IsMissingViewerPath(readErr) {
-			return nil, false, nil
+			return viewerSettingsTOML{}, false, nil
 		}
-		return nil, false, readErr
+		return viewerSettingsTOML{}, false, readErr
 	}
-	return raw, true, nil
+
+	var parsed viewerSettingsTOML
+	if len(raw) > 0 {
+		if uerr := toml.Unmarshal(raw, &parsed); uerr != nil {
+			return viewerSettingsTOML{}, false, uerr
+		}
+	}
+	if stampFromMeta(handleMeta) == stamp {
+		s.settingsCache.putViewerTOML(canonical, stamp, parsed)
+	}
+	return parsed, true, nil
+}
+
+func (s *Server) readViewerBundleSavedConfigPath(ctx context.Context, bundleRoot string) string {
+	if bundleRoot == "" {
+		return ""
+	}
+	meta, canonicalRoot, serr := confined.StatEntryInRootNoFollow(bundleRoot, bundleStateFileName)
+	if serr != nil || !meta.IsRegular || meta.IsSymlink || meta.IsOnlineOnly || meta.Size > maxBundleStateBytes {
+		return ""
+	}
+	cacheKey := filepath.Join(canonicalRoot, bundleStateFileName)
+	if online, oerr := s.checkPlatformOnlineOnly(ctx, cacheKey); oerr != nil || online {
+		return ""
+	}
+	stamp := stampFromMeta(meta)
+	if saved, ok := s.settingsCache.getBundleState(cacheKey, stamp); ok {
+		return saved
+	}
+	if s.onSettingsDiskRead != nil {
+		s.onSettingsDiskRead("bundle_state", cacheKey)
+	}
+	raw, rerr := confined.ReadRegularInRootNoFollow(ctx, canonicalRoot, bundleStateFileName, maxBundleStateBytes, s.cfg.IsOnlineOnlyPath)
+	if rerr != nil {
+		return ""
+	}
+	var st viewerBundleStateDoc
+	if json.Unmarshal(raw, &st) != nil {
+		return ""
+	}
+	saved := strings.TrimSpace(st.ConfigFilePaths.WGSSettings)
+	if after, afterRoot, aerr := confined.StatEntryInRootNoFollow(bundleRoot, bundleStateFileName); aerr == nil &&
+		afterRoot == canonicalRoot &&
+		after.IsRegular && !after.IsSymlink && !after.IsOnlineOnly && stampFromMeta(after) == stamp {
+		s.settingsCache.putBundleState(cacheKey, stamp, saved)
+	}
+	return saved
 }
 
 func (s *Server) resolveViewerLibraries(ctx context.Context, r *http.Request) (viewer.LibraryConfig, bundleSnapshot, *auth.HTTPError) {
@@ -512,15 +569,7 @@ func (s *Server) resolveViewerLibraries(ctx context.Context, r *http.Request) (v
 		appSupport = runner.AppSupportDirectory()
 	}
 
-	var savedConfigPath string
-	if snap.bundleRoot != "" {
-		if raw, rerr := confined.ReadRegularInRootNoFollow(ctx, snap.bundleRoot, bundleStateFileName, maxBundleStateBytes, s.cfg.IsOnlineOnlyPath); rerr == nil {
-			var st viewerBundleStateDoc
-			if json.Unmarshal(raw, &st) == nil {
-				savedConfigPath = strings.TrimSpace(st.ConfigFilePaths.WGSSettings)
-			}
-		}
-	}
+	savedConfigPath := s.readViewerBundleSavedConfigPath(ctx, snap.bundleRoot)
 
 	var configFile string
 	if ctrl, cerr := runner.FindConfigEditorControl(snap.manifest, "wgs_settings"); cerr == nil && ctrl != nil {
@@ -535,15 +584,11 @@ func (s *Server) resolveViewerLibraries(ctx context.Context, r *http.Request) (v
 
 	var settings viewerSettingsTOML
 	if configFile != "" {
-		raw, exists, rerr := s.readViewerSettingsFile(ctx, configFile)
+		parsed, _, rerr := s.readViewerSettingsTOMLCached(ctx, configFile)
 		if rerr != nil {
 			return viewer.LibraryConfig{}, bundleSnapshot{}, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not read viewer settings."}
 		}
-		if exists && len(raw) > 0 {
-			if uerr := toml.Unmarshal(raw, &settings); uerr != nil {
-				return viewer.LibraryConfig{}, bundleSnapshot{}, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not read viewer settings."}
-			}
-		}
+		settings = parsed
 	}
 
 	configured := func(val, fallback string) string {

@@ -10,10 +10,10 @@ import (
 // or produce per-person saved report artifacts verified by /v1/jobs?source=... .
 // Matches ALWAYS_ISOLATED_RUN_PREFIXES in src/wgsextract_cli/server/job_paths.py.
 var alwaysIsolatedRunOps = map[string]struct{}{
-	"ancestry/admixture": {},
-	"ancestry/relate":    {},
-	"report/hirisplex-s": {},
-	"info/chip":          {},
+	"ancestry/admixture":  {},
+	"ancestry/relate":     {},
+	"report/hirisplex-s":  {},
+	"microarray/identify": {},
 	"lineage/y":           {},
 	"lineage/mt":          {},
 	"lineage/y-str":       {},

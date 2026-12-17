@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.api.microarray import MicroarrayParams
+from wgsextract_cli.api.microarray import MicroarrayMakeParams
 
 
 def kit_text(path: str | Path) -> str:
@@ -25,11 +25,11 @@ def kit_text(path: str | Path) -> str:
 
 def microarray_params(
     input: str | Path = "sample.bam", **values: Any
-) -> MicroarrayParams:
-    """``MicroarrayParams`` with only the fields a test sets; ``input`` matters
+) -> MicroarrayMakeParams:
+    """``MicroarrayMakeParams`` with only the fields a test sets; ``input`` matters
     only to helpers that read it."""
     values = {k: tuple(v) if isinstance(v, list) else v for k, v in values.items()}
-    return MicroarrayParams(input=Path(input), **values)
+    return MicroarrayMakeParams(input=Path(input), **values)
 
 
 def install_all_sites(

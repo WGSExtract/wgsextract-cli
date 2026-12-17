@@ -26,7 +26,7 @@ def quote(value: str) -> str:
     return f'"{value}"' if os.name == "nt" else shlex.quote(value)
 
 
-_TO_CHIP = "wgsextract microarray {source} --formats 23andme_v5"
+_TO_CHIP = "wgsextract microarray make {source} --formats 23andme_v5"
 _MT = "wgsextract lineage mt {source}"
 _CHECK_BAM = "wgsextract inspect --input {bam}"
 _REPORT = "wgsextract report make {source}"
@@ -48,7 +48,7 @@ INSPECT_NEXT_STEPS: dict[str, tuple[str, ...]] = {
 NEXT_STEPS: dict[str, tuple[str, ...]] = {
     "inspect": (_TO_CHIP, _MT),
     "qc coverage": (_TO_CHIP,),
-    "microarray": (_MT,),
+    "microarray make": (_MT,),
     "lineage y": (_MT,),
     "lineage mt": (_TO_CHIP, _REPORT),
     "reads basecall": ("wgsextract reads align --r1 {bam}",),

@@ -248,7 +248,7 @@ def test_2291_microarray_preflight_selects_a_chry_vcf_fasta_by_its_signature(
         vcf,
         probe.text,
         PathGuard([tmp_path]),
-        operation="microarray",
+        operation="microarray/make",
         alignment=False,
     )
 

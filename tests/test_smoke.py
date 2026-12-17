@@ -145,7 +145,7 @@ COMMANDS: list[tuple[str, list[str]]] = [
             "denovo",
         ],
     ),
-    ("microarray", ["microarray", "--input", "{bam}", "--ref", "{ref}"]),
+    ("microarray make", ["microarray", "make", "--input", "{bam}", "--ref", "{ref}"]),
     (
         "lineage mt",
         ["lineage", "mt", "--input", "{vcf}", "--haplogrep-path", "x.jar"],

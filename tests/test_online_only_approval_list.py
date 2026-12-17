@@ -46,7 +46,7 @@ from wgsextract_cli.server.path_guard import PathGuard, RequestError
 _WORKER = """
 import json, sys
 request = json.loads(sys.stdin.readline())
-status = "failed" if request["op"] == "microarray" else "ok"
+status = "failed" if request["op"] == "microarray/make" else "ok"
 print(json.dumps({"event": "result", "result": {"status": status, "exit_code": 0}}), flush=True)
 """
 
@@ -287,7 +287,7 @@ def test_2375_rerun_and_alternate_output_check_the_approved_list(
             return str(job["id"])
 
         info = finished("/ops/inspect", params)
-        microarray = finished("/ops/microarray", params)
+        microarray = finished("/ops/microarray/make", params)
         cloud.evict(bam)
         rerun = f"/jobs/{info}/rerun?offline=1"
         shown = _refused(*client.request("POST", rerun))

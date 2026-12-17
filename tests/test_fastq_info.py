@@ -152,7 +152,10 @@ def test_inspect_parses_for_every_supported_input_kind(tmp_path, name):
 def test_info_keeps_its_retained_subcommands(tmp_path):
     vcf = tmp_path / "calls.vcf.gz"
     vcf.write_bytes(b"")
-    assert _parse("info", "--input", str(vcf), "chip")._command == "info chip"
+    assert (
+        _parse("microarray", "--input", str(vcf), "identify")._command
+        == "microarray identify"
+    )
     assert _parse("inspect")._command == "inspect"
     assert _parse("inspect", "build", "--input", str(tmp_path / "a.bam"))._command == (
         "inspect build"
@@ -172,7 +175,7 @@ def test_info_keeps_its_retained_subcommands(tmp_path):
         ("sample.bam", "--html", "--html/--no-html applies only to dFASTA"),
         ("s.fastq", "--ref=hg38.fa", "--ref does not apply to FASTQ"),
         ("calls.vcf", "--outdir=out", "--outdir does not apply to VCF"),
-        ("genome_v5.txt", None, "describe it with 'info chip'"),
+        ("genome_v5.txt", None, "describe it with 'microarray identify'"),
         ("cons.fa", None, "cons.fa is a FASTA"),
     ],
 )

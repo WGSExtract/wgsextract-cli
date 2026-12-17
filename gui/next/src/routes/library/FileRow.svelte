@@ -188,7 +188,7 @@
   );
   const chipCalcState = $derived(
     canCalcMicroarrayStats && microarrayStats && chipScopeKey
-      ? microarrayStats.calc.stateFor("info/chip", chipScopeKey, file.path)
+      ? microarrayStats.calc.stateFor("microarray/identify", chipScopeKey, file.path)
       : undefined
   );
   const chipLatestJob = $derived(canCalcMicroarrayStats ? microarrayStats?.latestJob?.(file) : undefined);
@@ -238,7 +238,7 @@
   function launchMicroarrayStats() {
     if (!microarrayStats || !chipScopeKey || !file.path) return;
     microarrayStats.onSelect?.(file.id);
-    void microarrayStats.calc.launch("info/chip", chipScopeKey, file.path, {
+    void microarrayStats.calc.launch("microarray/identify", chipScopeKey, file.path, {
       expectedPersonId: microarrayStats.expectedPersonId?.(person),
       origin: microarrayStats.origin(person),
     });
@@ -252,11 +252,11 @@
     return {
       onStarted: (id: string) => {
         if (!boundScopeKey) return;
-        stats?.calc.trackSubmitted("info/chip", boundScopeKey, id, boundSource);
+        stats?.calc.trackSubmitted("microarray/identify", boundScopeKey, id, boundSource);
       },
       onRetry: (onlineOnlyApproval?: OnlineOnlyApproval) => {
         if (!boundScopeKey || !boundSource) return;
-        void stats?.calc.launch("info/chip", boundScopeKey, boundSource, {
+        void stats?.calc.launch("microarray/identify", boundScopeKey, boundSource, {
           onlineOnly: onlineOnlyApproval,
           expectedPersonId,
           origin,
@@ -464,9 +464,9 @@
   {/if}
   {#if canCalcMicroarrayStats && chipCalcState && (chipCalcState.starting || chipCalcState.jobId || chipCalcState.error)}
     {@const handlers = boundMicroarrayCallbacks(chipScopeKey, file.path)}
-    {#key `${chipScopeKey}:info/chip:${file.id}:${file.path ?? ""}`}
+    {#key `${chipScopeKey}:microarray/identify:${file.id}:${file.path ?? ""}`}
       <PersonCalcStatus
-        op="info/chip"
+        op="microarray/identify"
         starting={chipCalcState.starting}
         job={chipCalcState.job}
         jobId={chipCalcState.jobId}

@@ -664,10 +664,10 @@ test("an action keeps other pages' library lists cached unless it is in their co
   invalidateAfterAction({ id: "index", command: { executable: "x", arguments: ["ref", "index"] } }, "tools");
   assert.deepEqual(cached(), []);
   reset();
-  invalidateAfterAction({ id: "chip", command: { executable: "x", arguments: ["microarray", "--ref", "r"], optionalArguments: [["--download"]] } }, "vcf");
+  invalidateAfterAction({ id: "chip", command: { executable: "x", arguments: ["microarray", "make", "--ref", "r"], optionalArguments: [["--download"]] } }, "vcf");
   assert.deepEqual(cached(), []);
   // Microarray's Downloads checkbox puts --download in through a placeholder: ticked, it drops every list.
-  const chip = { id: "chip", command: { executable: "x", arguments: ["microarray"], optionalArguments: [["{{microarray_download}}"]] } };
+  const chip = { id: "chip", command: { executable: "x", arguments: ["microarray", "make"], optionalArguments: [["{{microarray_download}}"]] } };
   reset();
   invalidateAfterAction(chip, "vcf", { checkedOptions: { microarray_download: "--download" } });
   assert.deepEqual(cached(), []);

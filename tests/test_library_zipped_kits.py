@@ -33,7 +33,7 @@ def test_zip_kit_replaces_the_plain_kit_and_its_old_sidecar(tmp_path: Path) -> N
 
 
 def test_a_kit_from_a_dot_named_input_reads_back(tmp_path: Path) -> None:
-    # `microarray --input .sample.bam` writes .sample_23andMe_V5.zip.
+    # `microarray make --input .sample.bam` writes .sample_23andMe_V5.zip.
     plain = tmp_path / ".sample_23andMe_V5.txt"
     plain.write_bytes(KIT.encode())
     zipped = Path(zip_kit(str(plain)))

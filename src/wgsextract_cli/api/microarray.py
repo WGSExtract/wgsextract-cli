@@ -1,9 +1,10 @@
-"""``microarray``: consumer microarray (23andMe, AncestryDNA, ...) and AADR
-files generated from a BAM/CRAM or VCF."""
+"""``microarray``: make, identify, compare, merge and liftover consumer
+microarray (23andMe, AncestryDNA, ...) and AADR files."""
 
 from __future__ import annotations
 
 import argparse as argparse
+from collections.abc import Iterator as Iterator
 from dataclasses import dataclass as dataclass
 from pathlib import Path as Path
 
@@ -13,25 +14,41 @@ from wgsextract_cli.core.results import CommandResult
 from wgsextract_cli.core.utils import UsageError as UsageError
 
 from ._network import DownloadParams as DownloadParams
+from ._params import Params as Params
 from ._params import param as param
 from ._runtime import CancelToken, ProgressCallback, execute
 from ._shared import depth_param as depth_param
 from ._shared import input_param as input_param
+from ._shared import optional_input_param as optional_input_param
 from ._shared import outdir_param as outdir_param
 from ._shared import ref_param as ref_param
 from ._shared import table_format_param as table_format_param
 from ._shared import threads_param as threads_param
 from ._specs.microarray import SHARED_CLI_HELP as SHARED_CLI_HELP
 from ._specs.microarray import MicroarrayCompareParams as MicroarrayCompareParams
+from ._specs.microarray import MicroarrayIdentifyParams as MicroarrayIdentifyParams
 from ._specs.microarray import MicroarrayLiftoverParams as MicroarrayLiftoverParams
+from ._specs.microarray import MicroarrayMakeParams as MicroarrayMakeParams
 from ._specs.microarray import MicroarrayMergeParams as MicroarrayMergeParams
-from ._specs.microarray import MicroarrayParams as MicroarrayParams
 from ._specs.microarray import _check_formats as _check_formats
 from ._specs.microarray import _formats_type as _formats_type
 
+__all__ = [
+    "MicroarrayCompareParams",
+    "MicroarrayIdentifyParams",
+    "MicroarrayLiftoverParams",
+    "MicroarrayMakeParams",
+    "MicroarrayMergeParams",
+    "compare",
+    "identify",
+    "liftover",
+    "make",
+    "merge",
+]
 
-def generate(
-    params: MicroarrayParams,
+
+def make(
+    params: MicroarrayMakeParams,
     *,
     progress: ProgressCallback | None = None,
     cancel: CancelToken | None = None,
@@ -43,6 +60,22 @@ def generate(
     return execute(
         params, run_microarray, progress=progress, cancel=cancel, check=check
     )
+
+
+def identify(
+    params: MicroarrayIdentifyParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Identify a raw-data file's chip or (with ``detailed=True``) compute its
+    full per-chromosome, reference-comparison, ploidy, and allele summary.
+    ``details`` holds the candidates (and summary tables in detailed mode) and
+    ``metrics`` the headline counts and rates."""
+    from wgsextract_cli.commands.info.chip import run_chip
+
+    return execute(params, run_chip, progress=progress, cancel=cancel, check=check)
 
 
 def compare(

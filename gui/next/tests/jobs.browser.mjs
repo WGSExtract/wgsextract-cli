@@ -234,7 +234,7 @@ test(
     });
     const microarrayJob = {
       id: "microarray-batch-cancelled",
-      op: "microarray",
+      op: "microarray/make",
       status: "cancelled",
       kind: "job",
       created: "2026-12-06",
@@ -1238,7 +1238,7 @@ test(
     );
     const job = {
       id: "saved-export",
-      op: "microarray",
+      op: "microarray/make",
       status: "succeeded",
       created: "2026-01-01",
       result: {

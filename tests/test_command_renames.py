@@ -89,6 +89,7 @@ _BINARY_SUFFIXES = frozenset(
 _ALLOWED_EXACT = frozenset(
     {
         "src/wgsextract_cli/core/command_migration.py",
+        "src/wgsextract_cli/core/_command_migration_rewrite.py",
         "tests/test_command_renames.py",
         "gui/docs/CHANGELOG.md",
         "docs/improvement-audit-2026-12.md",
@@ -103,8 +104,10 @@ _ALLOWED_EXACT = frozenset(
         "docs/release-notes/unreleased/2626-t2t-maskedy-catalog.md",
         "docs/release-notes/unreleased/2720-offline-download-sizes.md",
         "docs/release-notes/unreleased/2721-download-network-speed.md",
+        "docs/release-notes/unreleased/2731-info-chip-detailed-list.md",
         "docs/release-notes/unreleased/2733-ftp-genome-downloads.md",
         "docs/release-notes/unreleased/2181-inspect-group.md",
+        "docs/release-notes/unreleased/2181-microarray-group.md",
         "docs/release-notes/unreleased/2181-consensus-compare-phase.md",
         "docs/release-notes/unreleased/2181-retire-extract-and-clair3-onnx.md",
         "gui/docs/changelog/unreleased/2181-cli-reorganisation.md",
@@ -121,14 +124,14 @@ _ALLOWED_PREFIXES = ("docs/release-notes/v", "contracts/baselines/")
 # them in command/code/op/identifier contexts rather than bare prose.
 _ENGLISH_PHRASE_COMMANDS = frozenset({"panel audit", "sample set", "mygenomes import"})
 _SINGLE_WORD_COMMANDS = frozenset(
-    {"align", "realign", "basecall", "benchmark", "pet-align"}
+    {"align", "realign", "basecall", "benchmark", "pet-align", "info"}
 )
 # Bare-root commands that became command groups (e.g. ``report`` -> ``report make``,
 # ``lookup`` -> ``lookup variant``); valid when followed by a subcommand or help.
 _BARE_GROUP_COMMANDS: dict[str, tuple[str, ...]] = {
     "report": ("make", "diff", "hirisplex-s"),
     "lookup": ("variant", "gene"),
-    "info": ("calculate-coverage", "coverage-sample", "chip"),
+    "microarray": ("make", "compare", "merge", "liftover", "identify"),
 }
 _HEALTH_PREFIX_RX = re.compile(r'["\']health["\']\s*,\s*$')
 
@@ -277,6 +280,9 @@ def test_rename_table_targets_exist_and_sources_are_retired(
         ["fastq", "info", "--help"],
         ["raw", "info", "--help"],
         ["bam", "identify", "--help"],
+        ["info", "--help"],
+        ["info", "chip", "--help"],
+        ["microarray", "--input", "/tmp/sample.cram"],
         ["extract", "--help"],
         ["extract", "region", "--help"],
         ["extract", "hirisplex-s", "--help"],
@@ -1242,6 +1248,7 @@ def _git_grep_prefilter_args() -> tuple[str, ...]:
             *(tok for _, toks in cmd_groups for tok in toks),
             *(tok for _, toks in op_groups for tok in toks),
             *english_phrases,
+            *_BARE_GROUP_COMMANDS,
             *_IDENT_ANCHORS,
             "wgsextract ",
             "/ops/",
@@ -1582,6 +1589,8 @@ def _find_retired_command_references(root: Path) -> list[str]:
                             or "command[1:3]" in before
                         ):
                             continue
+                        if bare == "microarray" and before.endswith("taskHref"):
+                            continue
                         rest = decoded[
                             m.end() : line_end if line_end != -1 else len(decoded)
                         ]
@@ -1645,6 +1654,15 @@ def test_no_retired_command_paths_remain_in_repository() -> None:
         + "\n  ".join(findings[:60])
         + (f"\n  ... and {len(findings) - 60} more files" if len(findings) > 60 else "")
     )
+
+
+def test_git_grep_prefilter_includes_bare_group_commands() -> None:
+    """Prefilter needles must include every bare group command so git grep on
+    Linux/GNU finds the same files as the full-tree fallback on macOS/BSD."""
+    args = _git_grep_prefilter_args()
+    pattern = args[-1]
+    for group in _BARE_GROUP_COMMANDS:
+        assert re.search(rf"(?:^|\|){re.escape(group)}(?:$|\|)", pattern), group
 
 
 def test_retired_name_scan_ignores_untracked_reference_bootstrap(
@@ -2943,10 +2961,10 @@ def test_v11_migrates_inspect_group_and_preserves_retained_info_subcommands(
 
     migrated_journal = json.loads(journal_path.read_text(encoding="utf-8"))
     assert migrated_journal["steps"]["s_chip"]["params"]["command"] == [
-        "info",
+        "microarray",
+        "identify",
         "--input",
         "/tmp/raw.txt",
-        "chip",
     ]
     assert migrated_journal["steps"]["s_vcf"]["params"]["command"] == [
         "inspect",
@@ -2962,9 +2980,9 @@ def test_v11_migrates_inspect_group_and_preserves_retained_info_subcommands(
         "wgsextract inspect --input /tmp/s.vcf.gz",
         "wgsextract inspect --input=/tmp/s.vcf.gz",
         "wgsextract inspect --input /tmp/s.vcf.gz",
-        "wgsextract info chip --input /tmp/raw.txt",
-        "wgsextract info --input /tmp/raw.txt chip",
-        "wgsextract info --allow-online-only /data/ref.fa chip",
+        "wgsextract microarray identify --input /tmp/raw.txt",
+        "wgsextract microarray identify --input /tmp/raw.txt",
+        "wgsextract microarray identify --allow-online-only /data/ref.fa",
         "wgsextract qc coverage --input /tmp/s.bam",
         "wgsextract qc coverage --quick --input /tmp/s.bam",
     ]
@@ -3220,5 +3238,275 @@ def test_v13_migrates_raw_compare_and_phase_into_consensus(tmp_path: Path) -> No
     assert commands == [
         "wgsextract consensus compare --input /tmp/a.dfna.gz --input2 /tmp/b.dfna.gz",
         "wgsextract consensus phase --input /tmp/child.dfna.gz --mother /tmp/mom.dfna.gz",
+    ]
+    assert migrate_paths([tmp_path]).rewritten == 0
+
+
+def test_v14_migrates_microarray_group_and_preserves_retained_subcommands(
+    tmp_path: Path,
+) -> None:
+    """Phase 5 v14 migration rewrites bare `microarray` -> `microarray make`
+    and `info chip` -> `microarray identify`, while leaving `microarray compare`,
+    `microarray merge`, and `microarray liftover` untouched."""
+    assert MIGRATION_VERSION == 14
+    cases = [
+        ("microarray", "microarray make", "microarray", "microarray/make"),
+        ("info chip", "microarray identify", "info/chip", "microarray/identify"),
+    ]
+    for idx, (old_cmd, _new_cmd, old_op, _new_op) in enumerate(cases):
+        (tmp_path / f"case-{idx}.manifest.json").write_text(
+            json.dumps(_manifest(old_cmd)),
+            encoding="utf-8",
+        )
+        (tmp_path / f"job-{idx}.json").write_text(
+            json.dumps(_job_doc(f"job-{idx}", old_op, old_cmd)),
+            encoding="utf-8",
+        )
+
+    report_path = tmp_path / "report.manifest.json"
+    report_path.write_text(
+        json.dumps(
+            {
+                "schema": REPORT_SCHEMA,
+                "sections": {
+                    "microarray": {
+                        "missing": [
+                            {
+                                "command": "wgsextract microarray --input /tmp/s.cram --formats 23andme_v5"
+                            },
+                            {"command": "wgsextract info chip --input /tmp/raw.txt"},
+                            {
+                                "command": "wgsextract microarray compare --input /tmp/a.txt --input2 /tmp/b.txt"
+                            },
+                            {
+                                "command": "wgsextract microarray merge /tmp/a.txt /tmp/b.txt"
+                            },
+                            {
+                                "command": "wgsextract microarray liftover --input /tmp/a.txt --target 38"
+                            },
+                            {
+                                "command": "wgsextract microarray make --input /tmp/s.cram"
+                            },
+                            {
+                                "command": "wgsextract microarray identify --input /tmp/raw.txt"
+                            },
+                        ]
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    journal_path = tmp_path / "steps.json"
+    journal_path.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.steps/1",
+                "workflow": "workflow run",
+                "steps": {
+                    "s_make": {
+                        "status": "ok",
+                        "params": {"command": ["microarray", "--input", "/tmp/s.cram"]},
+                    },
+                    "s_compare": {
+                        "status": "ok",
+                        "params": {
+                            "command": [
+                                "microarray",
+                                "compare",
+                                "--input",
+                                "/tmp/a.txt",
+                                "--input2",
+                                "/tmp/b.txt",
+                            ]
+                        },
+                    },
+                    "s_chip": {
+                        "status": "ok",
+                        "params": {
+                            "command": ["info", "chip", "--input", "/tmp/raw.txt"]
+                        },
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    summary = migrate_paths([tmp_path])
+    assert summary.rewritten == len(cases) * 2 + 2
+
+    for idx, (_old_cmd, new_cmd, _old_op, new_op) in enumerate(cases):
+        manifest = json.loads(
+            (tmp_path / f"case-{idx}.manifest.json").read_text(encoding="utf-8")
+        )
+        assert manifest["command"] == new_cmd
+        job = json.loads((tmp_path / f"job-{idx}.json").read_text(encoding="utf-8"))
+        assert job["op"] == new_op
+        assert job["result"]["command"] == new_cmd
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    commands = [item["command"] for item in report["sections"]["microarray"]["missing"]]
+    assert commands == [
+        "wgsextract microarray make --input /tmp/s.cram --formats 23andme_v5",
+        "wgsextract microarray identify --input /tmp/raw.txt",
+        "wgsextract microarray compare --input /tmp/a.txt --input2 /tmp/b.txt",
+        "wgsextract microarray merge /tmp/a.txt /tmp/b.txt",
+        "wgsextract microarray liftover --input /tmp/a.txt --target 38",
+        "wgsextract microarray make --input /tmp/s.cram",
+        "wgsextract microarray identify --input /tmp/raw.txt",
+    ]
+
+    migrated_journal = json.loads(journal_path.read_text(encoding="utf-8"))
+    assert migrated_journal["steps"]["s_make"]["params"]["command"] == [
+        "microarray",
+        "make",
+        "--input",
+        "/tmp/s.cram",
+    ]
+    assert migrated_journal["steps"]["s_compare"]["params"]["command"] == [
+        "microarray",
+        "compare",
+        "--input",
+        "/tmp/a.txt",
+        "--input2",
+        "/tmp/b.txt",
+    ]
+    assert migrated_journal["steps"]["s_chip"]["params"]["command"] == [
+        "microarray",
+        "identify",
+        "--input",
+        "/tmp/raw.txt",
+    ]
+
+    assert not hasattr(api, "info")
+    assert not hasattr(api, "ChipParams")
+    assert not hasattr(api, "MicroarrayParams")
+    assert hasattr(api.microarray, "make")
+    assert hasattr(api.microarray, "identify")
+    assert not hasattr(api.microarray, "generate")
+    assert operation_specs.get_operation_spec("microarray") is None
+    assert operation_specs.get_operation_spec("info/chip") is None
+    assert operation_specs.get_operation_spec("microarray/make") is not None
+    assert operation_specs.get_operation_spec("microarray/identify") is not None
+
+    assert migrate_paths([tmp_path]).rewritten == 0
+
+
+def test_v14_microarray_migration_preserves_intervening_subcommands_and_value_options(
+    tmp_path: Path,
+) -> None:
+    """#2181 review: valid `microarray --input raw.txt identify` and `make` must
+    not be rewritten, while legacy `microarray --input s.bam --aadr-sample-id merge`
+    must still migrate to `microarray make`."""
+    journal = tmp_path / "edge.steps.json"
+    journal.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.steps/1",
+                "workflow": "workflow run",
+                "steps": {
+                    "already_identify": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "microarray",
+                                "--input",
+                                "/tmp/raw.txt",
+                                "identify",
+                            ]
+                        },
+                        "outputs": [],
+                    },
+                    "already_make": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "microarray",
+                                "--input",
+                                "/tmp/s.bam",
+                                "make",
+                            ]
+                        },
+                        "outputs": [],
+                    },
+                    "legacy_aadr_id_merge": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "microarray",
+                                "--input",
+                                "/tmp/s.bam",
+                                "--aadr-sample-id",
+                                "merge",
+                            ]
+                        },
+                        "outputs": [],
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    report = tmp_path / "edge.report.json"
+    report.write_text(
+        json.dumps(
+            {
+                "schema": REPORT_SCHEMA,
+                "sections": {
+                    "overview": {
+                        "missing": [
+                            {
+                                "command": "wgsextract microarray --input /tmp/raw.txt identify"
+                            },
+                            {
+                                "command": "wgsextract microarray --input /tmp/s.bam make"
+                            },
+                            {
+                                "command": "wgsextract microarray --input /tmp/s.bam --aadr-sample-id merge"
+                            },
+                        ]
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    summary = migrate_paths([tmp_path])
+    assert summary.rewritten == 2
+
+    migrated_journal = json.loads(journal.read_text(encoding="utf-8"))
+    assert migrated_journal["steps"]["already_identify"]["params"]["command"] == [
+        "microarray",
+        "--input",
+        "/tmp/raw.txt",
+        "identify",
+    ]
+    assert migrated_journal["steps"]["already_make"]["params"]["command"] == [
+        "microarray",
+        "--input",
+        "/tmp/s.bam",
+        "make",
+    ]
+    assert migrated_journal["steps"]["legacy_aadr_id_merge"]["params"]["command"] == [
+        "microarray",
+        "make",
+        "--input",
+        "/tmp/s.bam",
+        "--aadr-sample-id",
+        "merge",
+    ]
+
+    migrated_report = json.loads(report.read_text(encoding="utf-8"))
+    cmds = [
+        item["command"] for item in migrated_report["sections"]["overview"]["missing"]
+    ]
+    assert cmds == [
+        "wgsextract microarray --input /tmp/raw.txt identify",
+        "wgsextract microarray --input /tmp/s.bam make",
+        "wgsextract microarray make --input /tmp/s.bam --aadr-sample-id merge",
     ]
     assert migrate_paths([tmp_path]).rewritten == 0

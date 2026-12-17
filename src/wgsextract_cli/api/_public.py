@@ -16,7 +16,6 @@ from ._exports.cohort import *  # noqa: F403
 from ._exports.consensus import *  # noqa: F403
 from ._exports.dev import *  # noqa: F403
 from ._exports.health import *  # noqa: F403
-from ._exports.info import *  # noqa: F403
 from ._exports.inspect import *  # noqa: F403
 from ._exports.library import *  # noqa: F403
 from ._exports.lineage import *  # noqa: F403

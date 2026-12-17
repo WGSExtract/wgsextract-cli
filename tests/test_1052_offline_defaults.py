@@ -79,7 +79,7 @@ def test_1591_default_cli_commands_never_attempt_network(tmp_path: Path) -> None
         (["inspect", "--input", str(prepared)], 0),
         (["ref", "status", "--ref", str(library)], 0),
         (["ref", "microarray-targets", "--ref", str(library)], 2),
-        (["microarray", "--input", str(vcf), "--ref", str(fasta),
+        (["microarray", "make", "--input", str(vcf), "--ref", str(fasta),
           "--ref-vcf-tab", str(targets)], 0),
         (["report", "make", "--input", bam, "--outdir", str(tmp_path)], 0),
     ]  # fmt: skip

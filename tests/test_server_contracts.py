@@ -1084,7 +1084,7 @@ def test_1537_gui_transport_follows_openapi_response_fields(tmp_path: Path) -> N
     build_openapi(asset, gui_types=transport)
     baseline = transport.read_text(encoding="utf-8")
     assert "export interface Job {" in baseline
-    assert "export interface MicroarrayParams" not in baseline
+    assert "export interface MicroarrayMakeParams" not in baseline
 
     document = json.loads(asset.read_text(encoding="utf-8"))
     document["components"]["schemas"]["Job"]["properties"]["reviewed"] = {
@@ -1235,7 +1235,7 @@ def _microarray_estimate(
     status, estimate = client.request(
         "POST",
         "/estimate",
-        {"op": "microarray", "params": {"input": str(source), **params}},
+        {"op": "microarray/make", "params": {"input": str(source), **params}},
     )
     assert status == 200 and isinstance(estimate, dict), estimate
     validate(estimate, "Estimate")
@@ -1408,7 +1408,7 @@ def test_2526_dfasta_retention_follows_its_reference_header(
         "call/small",
         "lineage/y",
         "library/examples",
-        "microarray",
+        "microarray/make",
         "reads/extract",
         "consensus/dfasta",
     ],
@@ -1456,7 +1456,7 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
             encoding="utf-8",
         )
         params["input"] = str(vcf)
-    if op == "microarray":
+    if op == "microarray/make":
         # Vendor kits need the installed reference bootstrap (#2609).
         (allowed / f".bootstrap-{BOOTSTRAP_VERSION}").write_text(
             "ok\n", encoding="utf-8"
@@ -1662,7 +1662,7 @@ def test_1998_tool_estimates_cover_modeled_resources_without_jobs(
             entry["code"] for entry in impute["diagnostics"]
         }
         assert impute["memory_bytes"] > 0 and "wall_time_class" in impute["unknown"]
-        chip = estimate("microarray", **reads)
+        chip = estimate("microarray/make", **reads)
         assert chip["threads"] == 2 and "memory_bytes" in chip["unknown"]
         assert client.request("GET", "/jobs")[1]["jobs"] == []
         assert not out.exists() and not Path(str(bcf) + ".csi").exists()
