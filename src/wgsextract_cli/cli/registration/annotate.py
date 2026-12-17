@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 
 from wgsextract_cli.api._cli_args import add_typed_subcommand
-from wgsextract_cli.api._specs.vep import AnnotateVepParams
 from wgsextract_cli.api.vcf_specs.annotations import (
     AnnotateAlphamissenseParams,
     AnnotateCaddParams,
@@ -18,6 +17,7 @@ from wgsextract_cli.api.vcf_specs.annotations import (
     AnnotateRegulatoryParams,
     AnnotateRevelParams,
     AnnotateSpliceaiParams,
+    AnnotateVepParams,
 )
 from wgsextract_cli.api.vcf_specs.files import AnnotateCustomParams
 from wgsextract_cli.cli._lazy import command_handler

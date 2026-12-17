@@ -147,15 +147,15 @@ everything else is a job followed with `GET /v1/jobs/{id}/events` (SSE).
 
 | Screen | Reads | Starts | Notes |
 | --- | --- | --- | --- |
-| First-run setup | `tools/check`, `ref/list`, `library/examples` | `ref/get`, `library/examples` | Workspace choice writes config; `ref bootstrap` is CLI-only by design |
+| First-run setup | `tools/check`, `ref/list`, `library/examples` | `ref/get`, `library/examples` | Workspace choice writes config; `data get bootstrap` is CLI-only by design |
 | My genomes (home) | `library/facts` per genome, `GET /v1/jobs?status=` | — | **Gap:** no “list the library” op; see below |
 | Add files | `inspect` (query, cached `.wgse_info.json`), `inspect/build` | `qc/coverage`, `reads/index` | **Gap:** browsing allowed folders from a phone |
 | File detail | `inspect`, `library/facts`, `GET /v1/manifest`, `GET /v1/report` | `qc/coverage`, `report` | Coverage chart from `inspect` (detailed) |
-| DNA-test files | `ref/status` | `microarray` (`formats` from the destination picker), `ref/microarray-targets` if missing | Destination → format keys: GEDmatch `all`, MyHeritage `myheritage_v2`, FTDNA `ftdna_v3`, … |
+| DNA-test files | `ref/status` | `microarray` (`formats` from the destination picker), `data/check` if missing | Destination → format keys: GEDmatch `all`, MyHeritage `myheritage_v2`, FTDNA `ftdna_v3`, … |
 | Ancestry & lineage | manifests of earlier runs | `lineage/y`, `lineage/mt`, `lineage/y-str`, `ancestry/admixture` (PR #683), `ancestry/relate` | K=7/K=12 with 95% intervals from `<stem>.ancestry.tsv` |
 | Convert | `ref/status` | `reads/convert`, `call/all` | |
 | Jobs | `GET /v1/jobs`, `/jobs/{id}/events`, `/jobs/{id}/log?tail=` | `DELETE /v1/jobs/{id}` (cancel), `POST /v1/jobs/{id}/rerun` (resume) | `interrupted` jobs rerun from their last step ([step-resume](../../docs/step-resume.md)) |
-| Reference genomes | `ref/list`, `ref/status` | `ref/get`, `ref/index`, `ref/check`, `ref/clinvar`, `ref/gnomad`, `ref/cadd`, `vep/download`, `vep/verify` | Removing data (`ref/remove`, `delete` on `ref/*` resources, `vep/delete`) is `destructive`: refused unless the server allows it, and from a phone it needs approval on the computer |
+| Reference genomes | `ref/list`, `ref/status` | `ref/get`, `ref/index`, `ref/check`, `data/get`, `data/get`, `data/get`, `data/get`, `data/check` | Removing data (`ref/remove`, `delete` on `ref/*` resources, `data/remove`) is `destructive`: refused unless the server allows it, and from a phone it needs approval on the computer |
 | Advanced tools | `GET /v1/ops/{op}` (JSON Schema → form) | any op, e.g. `reads/realign`, `reads/align`, `call/small`, `call/sv`, `qc/contamination`, `annotate/vep`, `vcf/export` | `dry_run` where offered (realign, downloads) for the preview; `GET /v1/variants` for tables |
 | Settings | config | — | Folders map to `dataset_library`, `reference_library`, `output_directory`, `server_allowed_paths`; Diagnostics uses `tools/check` and `support` |
 | Phone access | — | — | New; §7 |

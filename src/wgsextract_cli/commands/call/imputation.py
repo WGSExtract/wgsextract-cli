@@ -1,7 +1,7 @@
 """Genotype imputation from the 1000 Genomes 30x panel (optional).
 
 ``call impute`` imputes one GRCh38 sample, chromosome by chromosome, against
-the panel ``ref imputation`` installs: GLIMPSE2 for low-coverage reads (it
+the panel ``data get imputation`` installs: GLIMPSE2 for low-coverage reads (it
 computes genotype likelihoods from the reads at the panel's sites), Beagle 5
 for a genotype-only VCF such as microarray calls. Both come from the opt-in
 ``imputation`` Pixi environment, checked and never installed.
@@ -111,7 +111,7 @@ def _chromosomes(text: str | None, reflib: str | None) -> list[str]:
     if not found:
         raise UsageError(
             "No imputation panel is installed. Install the chromosomes to impute, "
-            "e.g. 'wgsextract ref imputation --install --chromosomes chr20' "
+            "e.g. 'wgsextract data get imputation --chromosomes chr20' "
             "(or --chromosomes all, about 30 GB to download)."
         )
     return found

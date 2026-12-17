@@ -287,6 +287,115 @@ def _is_legacy_vcf_info(command: str) -> bool:
     return command == LEGACY_VCF_INFO
 
 
+def _legacy_data_entry(command: str) -> tuple[str, str] | None:
+    from .command_migration import LEGACY_DATA_COMMANDS
+
+    return LEGACY_DATA_COMMANDS.get(command)
+
+
+def _resolve_data_verb(
+    mode: str,
+    *,
+    delete: bool = False,
+    download: bool = False,
+    bed: bool = False,
+    dry_run: bool = False,
+) -> str:
+    if mode == "get_only":
+        return "get"
+    if mode == "check_only":
+        return "check"
+    if mode == "remove_only":
+        return "remove"
+    if delete:
+        return "remove"
+    if mode in ("opt_in", "opt_in_no_delete"):
+        return "get" if download else "check"
+    if mode == "regulatory":
+        return "get" if (download or bed) else "check"
+    if mode == "acmg":
+        return "get" if (download or dry_run) else "check"
+    if mode == "check_or_delete":
+        return "check"
+    return "get"
+
+
+def _rewrite_legacy_data_argv(old: str, args: list[str]) -> list[str] | None:
+    entry = _legacy_data_entry(old)
+    if entry is None:
+        return None
+    dataset, mode = entry
+    delete = False
+    download = False
+    bed = False
+    dry_run = False
+    rest: list[str] = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--":
+            rest.extend(args[index:])
+            break
+        if arg == "--delete":
+            delete = True
+            index += 1
+            continue
+        if arg == "--download":
+            download = True
+            index += 1
+            continue
+        if arg == "--install":
+            index += 1
+            continue
+        if arg == "--dry-run":
+            dry_run = True
+        elif arg == "--bed" or arg.startswith("--bed="):
+            bed = True
+        rest.append(arg)
+        index += 1
+    verb = _resolve_data_verb(
+        mode, delete=delete, download=download, bed=bed, dry_run=dry_run
+    )
+    return ["data", verb, dataset, *rest]
+
+
+def _rewrite_legacy_data_params(
+    old: str, current: object
+) -> tuple[str, dict[str, Any]] | None:
+    entry = _legacy_data_entry(old)
+    if entry is None:
+        return None
+    dataset, mode = entry
+    params = dict(current) if isinstance(current, dict) else {}
+    delete = bool(params.pop("delete", False))
+    download = bool(params.pop("download", False))
+    params.pop("install", None)
+    bed = bool(params.get("bed"))
+    dry_run = bool(params.get("dry_run"))
+    verb = _resolve_data_verb(
+        mode, delete=delete, download=download, bed=bed, dry_run=dry_run
+    )
+    params["dataset"] = dataset
+    return f"data {verb}", params
+
+
+def _rewrite_legacy_verify_resource_params(
+    current: object,
+) -> tuple[str, dict[str, Any]] | None:
+    if not isinstance(current, dict) or not current.get("verify_resource"):
+        return None
+    params = dict(current)
+    dataset = params.pop("verify_resource")
+    build = params.pop("resource_build", None)
+    release = params.pop("resource_release", None)
+    params["dataset"] = dataset
+    if build is not None:
+        params["build"] = build
+    if release is not None:
+        params["release"] = release
+    return "data check", params
+
+
 def _rewritten_params(
     old: str, current: object, *, for_job: bool = False
 ) -> dict[str, Any] | None:
@@ -411,11 +520,27 @@ def _renamed_argv(old: str, new: str) -> list[str]:
 
 def _rewrite_op(mapping: dict[str, Any], renamed_ops: Mapping[str, str]) -> bool:
     old = mapping.get("op")
-    if not isinstance(old, str) or not _rewrite_name_field(mapping, renamed_ops, "op"):
+    if not isinstance(old, str):
         return False
-    params = _rewritten_params(
-        old.replace("/", " "), mapping.get("params"), for_job=True
-    )
+    old_cmd = old.replace("/", " ")
+    if old_cmd == "ref status":
+        rewritten = _rewrite_legacy_verify_resource_params(mapping.get("params"))
+        if rewritten is not None:
+            new_cmd, new_params = rewritten
+            mapping["op"] = new_cmd.replace(" ", "/")
+            mapping["params"] = new_params
+            return True
+        return False
+    if (
+        data_rewrite := _rewrite_legacy_data_params(old_cmd, mapping.get("params"))
+    ) is not None:
+        new_cmd, new_params = data_rewrite
+        mapping["op"] = new_cmd.replace(" ", "/")
+        mapping["params"] = new_params
+        return True
+    if not _rewrite_name_field(mapping, renamed_ops, "op"):
+        return False
+    params = _rewritten_params(old_cmd, mapping.get("params"), for_job=True)
     if params is not None:
         mapping["params"] = params
     return True
@@ -449,6 +574,12 @@ def _rewrite_command_prefix(
                         lib := _rewrite_ref_library_argv(shlex.split(args))
                     ) is not None:
                         return f"{prefix}{shlex.join(lib)}"
+            if _legacy_data_entry(old) is not None:
+                with contextlib.suppress(ValueError):
+                    if (
+                        data_argv := _rewrite_legacy_data_argv(old, shlex.split(args))
+                    ) is not None:
+                        return f"{prefix}{shlex.join(data_argv)}"
             if _is_legacy_ref_dense_sa(old):
                 with contextlib.suppress(ValueError):
                     stripped = _strip_interval_argv(shlex.split(args))
@@ -558,6 +689,10 @@ def _rewrite_step_argv(
                 return None
             if _is_legacy_ref_library(old) and (lib := _rewrite_ref_library_argv(args)):
                 return lib
+            if _legacy_data_entry(old) is not None and (
+                data_argv := _rewrite_legacy_data_argv(old, args)
+            ):
+                return data_argv
             if _is_legacy_ref_dense_sa(old):
                 args = _strip_interval_argv(args)
             if _is_legacy_custom_extract(old):
@@ -652,6 +787,38 @@ def _rewrite_result_dict(
                     else:
                         updated["genome"] = value
             provenance["params"] = updated
+    elif isinstance(old, str) and _legacy_data_entry(old) is not None:
+        provenance = document.get("provenance")
+        prov_params = provenance.get("params") if isinstance(provenance, dict) else None
+        prov_argv = provenance.get("argv") if isinstance(provenance, dict) else None
+        rewritten = _rewrite_legacy_data_params(old, prov_params)
+        assert rewritten is not None
+        target, updated_params = rewritten
+        if (
+            not isinstance(prov_params, dict)
+            and isinstance(prov_argv, list)
+            and all(isinstance(arg, str) for arg in prov_argv)
+        ):
+            words = old.split()
+            tail = (
+                prov_argv[len(words) :]
+                if prov_argv[: len(words)] == words
+                else prov_argv
+            )
+            if (argv_rewritten := _rewrite_legacy_data_argv(old, tail)) is not None:
+                target = f"{argv_rewritten[0]} {argv_rewritten[1]}"
+        document["command"] = target
+        changed = True
+        if isinstance(provenance, dict) and isinstance(prov_params, dict):
+            provenance["params"] = updated_params
+    elif isinstance(old, str) and old == "ref status":
+        provenance = document.get("provenance")
+        prov_params = provenance.get("params") if isinstance(provenance, dict) else None
+        if (vr := _rewrite_legacy_verify_resource_params(prov_params)) is not None:
+            document["command"], provenance["params"] = vr  # type: ignore[index]
+            changed = True
+        else:
+            changed = False
     else:
         changed = _rewrite_name_field(document, renamed_commands)
         if changed and isinstance(old, str):
@@ -691,10 +858,12 @@ def _rewrite_result_dict(
             command = interpretation.get("command")
             if (
                 isinstance(command, str)
-                and (rewritten := _rewrite_command_prefix(command, renamed_commands))
+                and (
+                    rewritten_cmd := _rewrite_command_prefix(command, renamed_commands)
+                )
                 is not None
             ):
-                interpretation["command"] = rewritten
+                interpretation["command"] = rewritten_cmd
                 changed = True
     return changed
 

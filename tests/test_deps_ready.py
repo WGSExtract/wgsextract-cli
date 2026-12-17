@@ -559,7 +559,7 @@ def test_1183_a_cram_without_its_genome_names_the_explicit_download(
 
 
 def test_1183_a_download_command_is_not_ready_offline(offline, capsys):
-    code, details = ready(capsys, "ref", "cytobands", "--download")
+    code, details = ready(capsys, "data", "get", "cytobands")
 
     assert code == 3
     assert item(details, "network")["status"] == "unsupported"

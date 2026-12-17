@@ -76,7 +76,7 @@ you start yourself:
 - **Deleting needs an opt-in.** Requests that delete data a command didn't
   make are refused (403 `destructive`) unless the server was started with
   `--allow-destructive`: `reads unindex`, `library facts unset`,
-  `bam remove-source`, `ref remove`, and `ref gene-map`,
+  `bam remove-source`, `ref remove`, and `data get gene-map`,
   `ref index --dense-sa` and `library examples --test-genome` with `delete`. Over MCP, `reads_unindex`, `library_facts_unset`,
   `bam_remove_source` and `ref_remove` are offered only then, and their tools carry
   `destructiveHint`.
@@ -97,7 +97,7 @@ you start yourself:
   outputs elsewhere. See the [output location rules](standards/output-locations.md).
   Other host-only config defaults stay trusted execution settings;
   they do not become client-supplied paths.
-- `ref get --url`, which fetches any URL, and `ref bootstrap`, which saves
+- `ref get --url`, which fetches any URL, and `data get bootstrap`, which saves
   config.toml, aren't offered.
 - Request bodies are limited to 1 MB and must be `application/json`. Unknown
   parameters are rejected rather than ignored.
@@ -1032,8 +1032,8 @@ curl -H "Authorization: ******" \
   downloads have independent limits (`--max-jobs`, default 1, and
   `--max-downloads`, default 3). The job response and both job listings mark
   dedicated downloads with `"lane": "download"`. These include explicit catalog
-  installs (`ref/get`, `vep/download`, `library/examples`) and
-  dedicated resource fetches (for example `ref/cytobands` with `download: true`).
+  installs (`ref/get`, `data/get`, `library/examples`) and
+  dedicated resource fetches (for example `data/get` with `download: true`).
   Local indexing, imports, deletion and analysis that may fetch prerequisites
   stay in the analysis lane. An install can still verify and prepare its own
   download locally. Jobs that save to the same folder run one after another

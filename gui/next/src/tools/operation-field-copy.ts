@@ -14,7 +14,6 @@ const lineageBuild: FieldCopy = [
   "next.data.recipe.reference-build-override",
   "next.data.recipe.leave-blank-to-use-the-detected-build",
 ];
-const downloadBuild: FieldCopy = ["next.data.field.download-build"];
 const onlyThisBuild: FieldCopy = ["next.data.field.download-build", "next.data.field.only-this-build-help"];
 const inputBuild: FieldCopy = ["next.data.recipe.reference-build", "next.data.field.input-build-help"];
 const yForce: FieldCopy = ["next.data.field.y-force", "next.data.field.y-force-help"];
@@ -55,7 +54,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     ...forOps(["annotate/chain", "vcf/compare"], ["next.data.field.bed"]),
     ...forOps(["vcf/filter", "vcf/export"], ["next.data.field.bed", "next.data.field.filter-bed-help"]),
     "health/target-cnv": ["next.data.field.target-intervals-bed", "next.data.field.target-intervals-bed-help"],
-    "ref/regulatory": ["next.data.field.regulatory-bed", "next.data.field.regulatory-bed-help"],
+    "data/get": ["next.data.field.regulatory-bed", "next.data.field.regulatory-bed-help"],
   },
   build: {
     ...forOps(["ancestry/admixture", "ancestry/roh", "extract/hirisplex-s", "lookup/variant"], inputBuild),
@@ -64,23 +63,20 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
       ["next.data.recipe.reference-build", "next.data.field.panel-build-help"]
     ),
     ...forOps(["lineage/y", "lineage/y-str"], lineageBuild),
-    ...forOps(["ref/gerp", "ref/phylop", "ref/cytobands"], downloadBuild),
-    ...forOps(["ref/dbsnp", "ref/gnomad-sv", "ref/yleaf"], onlyThisBuild),
+    ...forOps(["data/get", "data/check", "data/remove"], onlyThisBuild),
     "health/panel/bed": ["next.data.recipe.reference-build", "next.data.recipe.choose-the-build-used-by-your"],
     "health/pgs": ["next.data.recipe.reference-build", "next.data.recipe.the-build-of-the-variant-file"],
     "lookup/gene": ["next.data.field.gene-annotation-build", "next.data.field.gene-annotation-build-help"],
     "lineage/y-private": ["next.data.recipe.reference-build", "next.data.field.y-private-build-help"],
     "methylation/regions": ["next.data.recipe.reference-build", "next.data.field.methylation-build-help"],
     "dev/fake-data": ["next.data.field.naming-build"],
-    "ref/cadd": ["next.data.field.download-build", "next.data.field.cadd-build-help"],
-    "ref/regulatory": ["next.data.field.bed-build"],
   },
   chain: {
-    "ref/ybrowse": ["next.data.field.chain", "next.data.field.liftover-chain-help"],
+    "data/get": ["next.data.field.chain", "next.data.field.liftover-chain-help"],
     "consensus/apply": ["next.data.field.write-chain", "next.data.field.write-chain-help"],
   },
   chromosomes: {
-    ...forOps(["ref/acmg-data", "ref/imputation"], ["next.data.recipe.chromosomes"]),
+    ...forOps(["data/get", "data/check", "data/remove"], ["next.data.recipe.chromosomes"]),
     "call/impute": ["next.data.recipe.chromosomes", "next.data.recipe.leave-blank-to-use-all-installed"],
   },
   extra_vcf: {
@@ -241,7 +237,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "qc/contamination": ["next.data.field.contamination-sites", "next.data.field.contamination-sites-help"],
   },
   species: {
-    ...forOps(["vep/delete", "vep/download", "vep/verify"], ["next.data.recipe.species"]),
+    ...forOps(["data/get", "data/check", "data/remove"], ["next.data.recipe.species"]),
     "reads/align": ["next.data.recipe.species", "next.data.recipe.choose-the-species-whose-reference-should"],
   },
   target: {

@@ -58,21 +58,16 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "ref/remove": {"genome": "hs38", "ref": _DATA},
     "ref/list": {"ref": _DATA},
     "ref/check": {"ref": _FILE, "count_ns": True},
-    "ref/acmg-data": {"ref": _DATA},
-    "ref/bootstrap": {"ref": _DATA},
-    "ref/imputation": {"ref": _DATA},
-    "ref/regulatory": {"ref": _DATA},
-    "ref/gtex": {"ref": _DATA},
-    "ref/ybrowse": {"ref": _DATA},
+    "data/get": {"dataset": "bootstrap", "ref": _DATA},
+    "data/check": {"dataset": "bootstrap", "ref": _DATA},
+    "data/remove": {"dataset": "clinvar", "ref": _DATA},
+    "data/status": {"ref": _DATA},
+    "data/list": {"ref": _DATA},
     "report/make": {"input": _FILE},
     "library/facts": {"input": _FILE},
     "library/facts/set": {"input": _FILE, "sex": "female"},
     "library/facts/unset": {"input": _FILE, "sex": True},
     "library/facts/detect-sex": {"input": _FILE},
-    # With no cache folder, the default one (~/.vep) is checked too.
-    "vep/download": {"vep_cache": _DATA},
-    "vep/verify": {"vep_cache": _DATA},
-    "vep/delete": {"vep_cache": _DATA},
 }
 _COMPANIONS: dict[tuple[str, str], dict[str, Any]] = {
     ("reads/basecall", "regions_bed"): {"alignment": _FILE, "regions_bed": _FILE},
@@ -92,7 +87,15 @@ _COMPANIONS: dict[tuple[str, str], dict[str, Any]] = {
     ("call/impute", "vcf_input"): {"input": None, "vcf_input": _FILE},
     ("health/panel/audit", "target_cnv"): _PANEL_CNV_PATHS,
     ("health/panel/audit", "target_cnv_manifest"): _PANEL_CNV_PATHS,
-    ("ref/recheck", "save_answers"): {"online": True},
+    ("data/get", "bed"): {"dataset": "regulatory", "ref": _DATA},
+    ("data/get", "snapshot"): {"dataset": "ybrowse", "ref": _DATA},
+    ("data/get", "chain"): {"dataset": "ybrowse", "grch37": True, "ref": _DATA},
+    ("data/get", "spliceai_file"): {"dataset": "acmg-data", "ref": _DATA},
+    ("data/get", "vep_cache"): {"dataset": "vep", "vep_cache": _DATA, "ref": _DATA},
+    ("data/check", "spliceai_file"): {"dataset": "acmg-data", "ref": _DATA},
+    ("data/check", "vep_cache"): {"dataset": "vep", "vep_cache": _DATA, "ref": _DATA},
+    ("data/remove", "vep_cache"): {"dataset": "vep", "vep_cache": _DATA, "ref": _DATA},
+    ("data/recheck", "save_answers"): {"online": True},
 }
 
 

@@ -41,13 +41,13 @@ test("#2195: canRerun blocks destructive operations and server-flagged destructi
     "library/facts/unset",
     "bam/remove-source",
     "ref/remove",
-    "vep/delete",
+    "data/remove",
     "library/remove",
   ]) {
     assert.equal(canRerun({ op: destructiveOp }), false);
   }
-  assert.equal(canRerun({ op: "ref/gene-map", destructive: true }), false);
-  assert.equal(canRerun({ op: "ref/gene-map" }), true);
+  assert.equal(canRerun({ op: "data/get", destructive: true }), false);
+  assert.equal(canRerun({ op: "data/get" }), true);
   assert.equal(canRerun({ op: "reads/index" }), true);
 });
 
@@ -128,7 +128,7 @@ test("#2195: buildDestructivePlan uses server-derived removal_targets instead of
   assert.match(sampleFolderPlan.lead, /folder-wide/i);
 
   const genericPlan = buildDestructivePlan(
-    op("vep/delete", {
+    op("data/remove", {
       vep_cache: { type: "string", format: "path", "x-ui-path-kind": "directory" },
       assembly: { type: "string", "x-ui-label": "Assembly" },
       delete: { type: "boolean", "x-ui-label": "Delete files" },

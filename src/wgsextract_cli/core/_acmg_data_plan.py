@@ -235,7 +235,7 @@ def acmg_sa_dir(
 
 
 def recorded_gff3(sa_dir: str | Path) -> Path | None:
-    """The GFF3 ``ref acmg-data`` recorded beside the databases in
+    """The GFF3 ``data get acmg-data`` recorded beside the databases in
     ``sa_dir``, when it is still there and the run may follow it."""
     if not read_scope.may_follow(sa_dir):
         return None
@@ -512,7 +512,7 @@ def make_plan(
 
 
 def library_spliceai_path(reflib: str | Path) -> Path:
-    """Where ``ref spliceai`` installs the library's GRCh38 SpliceAI VCF."""
+    """Where ``data get spliceai`` installs the library's GRCh38 SpliceAI VCF."""
     return download_path(reflib, "spliceai_hg38.vcf.gz")
 
 
@@ -525,7 +525,7 @@ def library_spliceai(reflib: str | Path) -> Path | None:
 def destinations(
     reflib: str | Path, sa_dir: str | Path, release: str
 ) -> tuple[list[Path], list[Path]]:
-    """The folders ``ref acmg-data`` writes in, and the files it names there
+    """The folders ``data get acmg-data`` writes in, and the files it names there
     (a server checks each, links resolved, against its allowed folders)."""
     acmg, sa = folder(reflib), Path(sa_dir)
     spliceai = library_spliceai_path(reflib)
@@ -643,7 +643,7 @@ def check_disk(plan: Plan, workers: int) -> None:
     for folders, need, free in by_device.values():
         if free < need:
             raise WGSExtractError(
-                f"ref acmg-data needs about {format_bytes(need)} free for "
+                f"data get acmg-data needs about {format_bytes(need)} free for "
                 f"{', '.join(map(str, folders))} and {format_bytes(free)} is free "
                 "there. Free some space, build fewer --chromosomes, or fewer at a "
                 "time (--threads)."

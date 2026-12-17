@@ -166,7 +166,7 @@ test("WGSExtract opt-in policies render flags and preserve manifest paths with s
     const aadrArgs = libraryActions
       .filter((action) => action.command.arguments.includes("aadr"))
       .map((action) => action.command.arguments.slice(0, 3));
-    assert.deepEqual(aadrArgs, [["ref", "aadr", "--install"], ["ref", "aadr", "--delete"]]);
+    assert.deepEqual(aadrArgs, [["data", "get", "aadr"], ["data", "remove", "aadr"]]);
     assert.ok(!wgsCommand("dna-test-files", "microarray-generate").includes("aadr_2m"));
   });
   assert.deepEqual(args.slice(3), [

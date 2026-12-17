@@ -1,5 +1,5 @@
 """The GRCh38 imputation reference panel, installed per chromosome on request
-(``ref imputation --install --chromosomes chr20``) into the reference library.
+(``data get imputation --chromosomes chr20``) into the reference library.
 
 - Panel: the 1000 Genomes 30x (NYGC) phased SNV/indel/SV panel of 3,202
   samples (Byrska-Bishop et al. 2022), from IGSR's FTP. Its data are free to
@@ -334,7 +334,7 @@ def require(chrom: str, reflib: str | None, version: str | None) -> ChromosomePa
     must be from that GLIMPSE2."""
     base = folder(reflib) / chrom
     marker = _marker(base)
-    install = f"wgsextract ref imputation --install --chromosomes {chrom}"
+    install = f"wgsextract data get imputation --chromosomes {chrom}"
     if not installed(chrom, reflib) or marker is None:
         raise WGSExtractError(
             f"The {chrom} imputation panel is not installed. Install it with "

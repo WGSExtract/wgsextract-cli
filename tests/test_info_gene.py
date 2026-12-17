@@ -320,7 +320,7 @@ def test_1166_missing_data_is_named_with_the_command_that_makes_it(
     result = _gene(_config(tmp_path, empty), "--gene", "BRCA1", "--vcf-input", vcf)
     notices = result["details"]["notices"]
     commands = {n.get("annotation") or n["code"]: n["command"] for n in notices}
-    assert commands["transcripts_missing"].startswith("wgsextract ref gene-map")
+    assert commands["transcripts_missing"].startswith("wgsextract data get gene-map")
     assert commands["consequence"].startswith("wgsextract annotate vep --vcf-input")
     assert commands["clinvar"].startswith("wgsextract annotate clinvar")
     assert commands["gnomad"].startswith("wgsextract annotate gnomad")

@@ -185,7 +185,7 @@ def placements_path(reflib: str, build: str) -> Path:
 def _missing_placements(path: Path, build: str, why: str) -> WGSExtractError:
     return WGSExtractError(
         f"rsID lookup on {build} needs the rsID placements {path} ({why}). "
-        "They ship with the reference bootstrap: run 'wgsextract ref bootstrap' "
+        "They ship with the reference bootstrap: run 'wgsextract data get bootstrap' "
         "(Reference page), or ask with a build-qualified --locus instead."
     )
 

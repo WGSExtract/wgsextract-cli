@@ -60,7 +60,7 @@ def test_native_chm13_kit_matches_its_omni_chip(tmp_path: Path) -> None:
     samtools, bcftools = get_tool_path("samtools"), get_tool_path("bcftools")
     cli = [sys.executable, "-m", "wgsextract_cli.main"]
     library = tmp_path / "reference"
-    _run([*cli, "ref", "bootstrap", "--ref", str(library)], tmp_path)
+    _run([*cli, "data", "get", "bootstrap", "--ref", str(library)], tmp_path)
     ncbi36_chain(str(library))
     fasta = library / "genomes" / "chm13v2.0_maskedY.fa.gz"
     fasta.parent.mkdir(exist_ok=True)

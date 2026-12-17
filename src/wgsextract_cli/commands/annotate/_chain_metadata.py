@@ -89,7 +89,7 @@ def skip_reason(ann: str, lib: ReferenceLibrary) -> str | None:
             return str(reg_mod.missing(reg_mod.path(lib.root)))
         return (
             "required reference data not found. "
-            f"Run 'wgsextract ref {ann}' to download."
+            f"Run 'wgsextract data get {ann}' to download."
         )
     if ann == "clinvar" and not getattr(lib, "fasta", None):
         return "matching reference FASTA not found; pass --ref with an indexed FASTA."

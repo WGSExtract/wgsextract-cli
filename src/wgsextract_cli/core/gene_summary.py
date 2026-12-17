@@ -2,7 +2,7 @@
 
 Everything comes from this computer: the gene span from the bundled NCBI
 RefSeq annotations (core/panel.py), transcript and exon models from the
-library's ``ref gene-map`` download (core/gene_models.py), the sample's
+library's ``data get gene-map`` download (core/gene_models.py), the sample's
 variants and their annotations from its VCF (core/variant_table.py, as
 ``vcf export`` reads them) and depth from its BAM/CRAM (``samtools depth``).
 What is missing is a notice naming the command that makes it; nothing is
@@ -185,7 +185,7 @@ def _transcripts(
         return [], ""
     path = transcripts_path(query.reflib, build)
     if path is None:
-        command = "wgsextract ref gene-map" + (
+        command = "wgsextract data get gene-map" + (
             f" --ref {quote(query.reflib)}" if query.reflib else ""
         )
         notices.add(

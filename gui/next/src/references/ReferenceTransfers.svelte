@@ -38,7 +38,7 @@
             ? job.reference_download?.library === library
             : !job.reference_download &&
               job.op !== "library/examples" &&
-              (job.op.startsWith("ref/") || job.op.startsWith("vep/")))
+              (job.op.startsWith("ref/") || job.op.startsWith("data/")))
     )
   );
 

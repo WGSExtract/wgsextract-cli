@@ -396,7 +396,7 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
           .waitFor();
         assert.equal(aadr2mEstimates.length, 0);
 
-        // Completing a background ref/aadr install via JobsStore refreshes ToolForm's shared resources and unlocks AADR 2M.
+        // Completing a background data/get (aadr) install via JobsStore refreshes ToolForm's shared resources and unlocks AADR 2M.
         await page.route("**/api/next/references", (route) =>
           route.fulfill({
             json: {
@@ -426,7 +426,7 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
               jobs: [
                 {
                   id: "aadr-bg-install",
-                  op: "ref/aadr",
+                  op: "data/get",
                   lane: "download",
                   status: "succeeded",
                   created: "2026-01-01",

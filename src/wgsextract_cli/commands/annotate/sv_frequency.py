@@ -41,7 +41,7 @@ def _tables(
     for path in filter(None, given.values()):
         if not Path(f"{path}.tbi").is_file():
             raise UsageError(
-                f"{path} has no tabix index; give a table from 'wgsextract ref "
+                f"{path} has no tabix index; give a table from 'wgsextract data get "
                 "gnomad-sv'."
             )
     if build not in ("hg38", "hg19") and not any(given.values()):
@@ -65,12 +65,12 @@ def _tables(
     if not tables:
         raise WGSExtractError(
             f"REQUIRED DATA MISSING: no gnomAD SV table for {build} in the "
-            f"reference library.\nTo fix this, run: wgsextract ref gnomad-sv "
+            f"reference library.\nTo fix this, run: wgsextract data get gnomad-sv "
             "--install"
         )
     if build == "hg38" and not (given["lr"] or "lr" in library):
         logging.info(
-            "gnomAD-LR (long-read SVs) is not installed; 'wgsextract ref gnomad-sv "
+            "gnomAD-LR (long-read SVs) is not installed; 'wgsextract data get gnomad-sv "
             "--install --source lr' adds it."
         )
     return tables

@@ -18,8 +18,8 @@ from wgsextract_cli.core.config import settings
 UNSUPPORTED = [
     (["annotate", "phylop"], "pyBigWig"),
     (["annotate", "gerp"], "pyBigWig"),
-    (["ref", "phylop"], "pyBigWig"),
-    (["ref", "gerp"], "pyBigWig"),
+    (["data", "get", "phylop"], "pyBigWig"),
+    (["data", "get", "gerp"], "pyBigWig"),
     (["call", "cnv"], "delly"),
     (["call", "sv"], "delly"),
     (["call", "sv", "--caller", "pbsv"], "pbsv"),
@@ -28,8 +28,8 @@ UNSUPPORTED = [
     (["call", "small", "--caller", "freebayes"], "FreeBayes"),
     (["call", "small", "--caller", "deepvariant"], "DeepVariant"),
     (["annotate", "vep", "--engine", "ensembl"], "Ensembl VEP"),
-    (["vep", "download", "--engine", "ensembl"], "Ensembl VEP"),
-    (["vep", "verify", "--engine", "ensembl"], "Ensembl VEP"),
+    (["data", "get", "vep", "--engine", "ensembl"], "Ensembl VEP"),
+    (["data", "check", "vep", "--engine", "ensembl"], "Ensembl VEP"),
     (["health", "cyp2d6"], "Cyrius"),
     (["health", "hla"], "T1K"),
     (["health", "smn"], "SMNCopyNumberCaller"),
@@ -190,16 +190,16 @@ def test_issue_629_acmg_packaging_removes_windows_refusal(
     ("argv", "params_factory"),
     [
         (
-            ["vep", "delete", "--engine", "ensembl"],
-            lambda: api.VepDeleteParams(engine="ensembl"),
+            ["data", "remove", "vep", "--engine", "ensembl"],
+            lambda: api.DataRemoveParams(dataset="vep", engine="ensembl"),
         ),
         (
-            ["ref", "phylop", "--delete"],
-            lambda: api.RefPhylopParams(delete=True),
+            ["data", "remove", "phylop"],
+            lambda: api.DataRemoveParams(dataset="phylop"),
         ),
         (
-            ["ref", "gerp", "--delete"],
-            lambda: api.RefGerpParams(delete=True),
+            ["data", "remove", "gerp"],
+            lambda: api.DataRemoveParams(dataset="gerp"),
         ),
     ],
 )

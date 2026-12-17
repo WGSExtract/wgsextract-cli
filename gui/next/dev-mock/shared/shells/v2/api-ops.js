@@ -35,11 +35,12 @@
     "report/make": ["job", "Personal report", 6, "Build the personal report"],
     "ref/get": ["net", "Download reference", 0.9, "Install a reference genome"],
     "ref/index": ["net", "Download indexes", 17, "Download (or build) aligner indexes"],
-    "ref/imputation": ["net", "Download the 1000 Genomes panel", 30, "Install the imputation panel"],
-    "vep/download": ["net", "Download the VEP cache", 26, "Install the VEP cache"],
-    "ref/clinvar": ["net", "Download ClinVar", 0.18, "Install ClinVar"],
-    "ref/gnomad": ["net", "Download gnomAD", 34, "Install gnomAD frequencies"],
-    "ref/gnomad-sv": ["net", "Download gnomAD-SV", 1.7, "Install gnomAD structural variants"],
+    "data/get": ["net", "Download reference data", 1, "Install a managed dataset"],
+    "data/check": ["query", "Verify reference data", 0.1, "Verify an installed dataset"],
+    "data/remove": ["job", "Remove reference data", 0.1, "Remove an installed dataset"],
+    "data/recheck": ["query", "Recheck saved results", 0.1, "Compare saved results against current datasets"],
+    "data/list": ["query", "List reference data", 0.1, "List managed datasets"],
+    "data/status": ["query", "Reference data status", 0.1, "Inspect managed datasets"],
     "library/examples": ["net", "Download an example genome", 9.6, "List or download example genomes"],
     "call/sv": ["job", "Structural variants", 80, "Find structural variants"],
     "call/cnv": ["job", "Copy-number changes", 90, "Find copy-number changes"],
@@ -66,10 +67,6 @@
     "call/y": ["job", "Y-DNA VCF", 4, "Extract Y SNP calls"],
     "health/pgs": ["job", "Polygenic score", 5, "Compute a polygenic score"],
     "methylation/pileup": ["job", "Methylation", 180, "Read methylation marks"],
-    "ref/revel": ["net", "Download REVEL", 0.6, "Install REVEL scores"],
-    "ref/cadd": ["net", "Download CADD", 85, "Install CADD scores"],
-    "ref/alphamissense": ["net", "Download AlphaMissense", 0.6, "Install AlphaMissense scores"],
-    "ref/spliceai": ["net", "Download SpliceAI", 1, "Install SpliceAI scores"],
     "reads/sort": ["job", "Sort and index", 25, "Coordinate-sort a new copy"],
     "reads/unsort": ["job", "Mark unsorted", 15, "Copy with an unsorted header"],
     "reads/unindex": ["job", "Remove indexes", 0.1, "Delete index files, keeping the reads"],
@@ -97,8 +94,6 @@
     "reads/subset": ["job", "Random subset", 15, "Downsample reads to a new BAM"],
     "health/panel/bed": ["job", "Gene-panel BED", 0.1, "Pad and merge local gene coordinates"],
     "reads/basecall": ["job", "Basecall signal", 180, "Turn POD5 into an unaligned BAM"],
-    "ref/gerp": ["net", "Download GERP++", 3, "Install conservation scores"],
-    "ref/phylop": ["net", "Download phyloP", 10, "Install conservation scores"],
   };
 
   function has(table, key) {
@@ -324,9 +319,11 @@
       }
     } else if (op === "ref/index") {
       path = refDir(machine, ref) + "/" + ref + ".fa.gz." + (p.aligner || "bwa-mem2") + ".tar";
-    } else if (op === "vep/download") {
-      if (p.assembly === "T2T-CHM13v2.0") gb = 1;
+    } else if (op === "data/get" && p.dataset === "vep") {
+      gb = p.assembly === "T2T-CHM13v2.0" ? 1 : 26;
       path = machine.workspace + "/reference/vep/" + (p.engine || "vep-rs") + "/" + (p.assembly || "GRCh38") + ".tar";
+    } else if (op === "data/get") {
+      path = machine.workspace + "/reference/" + (p.dataset || "data") + "/" + (p.assembly || "GRCh38") + ".tar";
     } else {
       path = machine.workspace + "/reference/" + op.split("/")[1] + "/" + (p.assembly || "GRCh38") + ".tar";
     }
@@ -337,9 +334,9 @@
     var ref = refName(p);
     if (op === "ref/get" && ref) return ["ref-" + ref];
     if (op === "ref/index" && ref && (p.aligner || "bwa-mem2") === "bwa-mem2") return ["mem2-" + ref];
-    if (op === "ref/imputation") return ["panel-1kg"];
-    if (op === "vep/download") return ["vep-cache", "vepcache-" + (p.engine || "vep-rs") + (p.assembly && p.assembly !== "GRCh38" ? ":" + p.assembly : "")];
-    if (op === "ref/clinvar" || op === "ref/gnomad" || op === "ref/gnomad-sv") return [op.split("/")[1]];
+    if (op === "data/get" && p.dataset === "imputation") return ["panel-1kg"];
+    if (op === "data/get" && p.dataset === "vep") return ["vep-cache", "vepcache-" + (p.engine || "vep-rs") + (p.assembly && p.assembly !== "GRCh38" ? ":" + p.assembly : "")];
+    if (op === "data/get" && (p.dataset === "clinvar" || p.dataset === "gnomad" || p.dataset === "gnomad-sv")) return [p.dataset];
     if (op === "reads/index" && file && file.needs) return [file.needs];
     return [];
   }

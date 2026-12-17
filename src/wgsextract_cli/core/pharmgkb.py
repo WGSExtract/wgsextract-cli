@@ -2,7 +2,7 @@
 
 ClinPGx publishes its clinical annotations by rsID, with no coordinates, and
 each variant's GRCh38 location and alleles (as HGVS synonyms) in a separate
-file. `ref pharmgkb` joins the two into downloads/pharmgkb_hg38.tsv.gz (#CHROM, POS,
+file. `data get pharmgkb` joins the two into downloads/pharmgkb_hg38.tsv.gz (#CHROM, POS,
 REF, ALT, PHARMGKB; bgzipped and tabix-indexed) for `annotate pharmgkb`, which
 annotates the records carrying one of those alleles; matching by allele keeps a
 gVCF reference block that merely spans a site from being labelled with it.

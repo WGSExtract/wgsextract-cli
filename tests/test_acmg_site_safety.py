@@ -160,7 +160,7 @@ def test_629_default_and_auto_are_offline_without_site_databases(
         check=False,
     )
     assert result.exit_code == 1
-    assert "ref acmg-data" in result.error.message
+    assert "data get acmg-data" in result.error.message
     assert "--site-data per-run" in result.error.message
     assert len(publishers.requests) == before
 
@@ -293,7 +293,7 @@ def test_629_spliceai_coverage_cannot_be_satisfied_by_another_chromosome(
     publishers, per_run_library, tmp_path
 ):
     lib, _ = per_run_library
-    api.ref.acmg_data(_params(per_run_library, site_data="library"))
+    api.data.get(_params(per_run_library, site_data="library"))
     spliceai = _write(
         tmp_path / "chr2.vcf",
         (FIXTURES / "spliceai.vcf")

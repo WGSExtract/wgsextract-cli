@@ -32,7 +32,7 @@ Available formats:
     selfdecode, nucleus
   AADR v66.p1 (GRCh37 outputs, PLINK .bed/.bim/.fam AND EIGENSTRAT .geno/.snp/.ind):
     aadr_1240k, aadr_ho, aadr_1240k+ho (HO is a subset of 1240K in this release)
-    aadr_2m (opt-in; first run 'ref aadr --install'; v66.p1 genetic distances
+    aadr_2m (opt-in; first run 'data get aadr'; v66.p1 genetic distances
       differ from legacy 1240K/HO at 1,200,251 sites; maps are never mixed)
 """,
 }

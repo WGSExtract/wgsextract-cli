@@ -88,7 +88,7 @@ func InstalledCytobands(ctx context.Context, fasta, referenceRoot string, checkO
 func installedCytobandsWithMetadata(ctx context.Context, metadata *RefMetadata, referenceRoot string, checkOnlineOnly OnlineOnlyFunc) (*Cytobands, error) {
 	fileName := "cytobands"
 	installCmd := func(build string) string {
-		return fmt.Sprintf("wgsextract ref cytobands --build %s --ref %s --download", build, ShellQuote(referenceRoot))
+		return fmt.Sprintf("wgsextract data get cytobands --build %s --ref %s", build, ShellQuote(referenceRoot))
 	}
 	command := installCmd("hg38")
 	notice := func(code string) *Cytobands {

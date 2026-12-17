@@ -16,67 +16,43 @@ from wgsextract_cli.core.resource_mirrors import resources
 from .catalog_sizes import MAX_SAFE_INT, transfer_bytes
 
 if TYPE_CHECKING:
-    from wgsextract_cli.api._ref_resources import (
-        RefAlphamissenseParams,
-        RefCaddParams,
-        RefClinvarParams,
-        RefDbsnpParams,
-        RefGerpParams,
-        RefGnomadParams,
-        RefGtexParams,
-        RefPharmgkbParams,
-        RefPhylopParams,
-        RefRevelParams,
-        RefSpliceaiParams,
-    )
-    from wgsextract_cli.api._ref_ybrowse import RefYbrowseParams
+    from wgsextract_cli.api._specs.data import DataGetParams
     from wgsextract_cli.api._specs.library import LibraryExamplesParams
-    from wgsextract_cli.api._specs.ref import (
-        RefAadrParams,
-        RefAncestryParams,
-        RefBootstrapParams,
-        RefCytobandsParams,
-        RefGeneMapParams,
-        RefHaplogrepParams,
-        RefRegulatoryParams,
-        RefYleafParams,
-    )
-    from wgsextract_cli.api._specs.vep import VepDownloadParams
 
 
 def _mygenomes_library_for(library: Path | None) -> Path:
     return Path(absolute_path(str(library or mygenomes_library())))
 
 
-RESOURCE_INSTALLS = {
-    "bootstrap": ("ref/bootstrap", {}, set()),
-    "gene-map": ("ref/gene-map", {}, {"ref"}),
-    "dbsnp": ("ref/dbsnp", {}, {"build", "ref"}),
-    "cytobands": ("ref/cytobands", {"download": True}, {"build", "ref"}),
+RESOURCE_INSTALLS: dict[str, tuple[str, dict[str, Any], set[str]]] = {
+    "bootstrap": ("data/get", {"dataset": "bootstrap"}, set()),
+    "gene-map": ("data/get", {"dataset": "gene-map"}, {"ref"}),
+    "dbsnp": ("data/get", {"dataset": "dbsnp"}, {"build", "ref"}),
+    "cytobands": ("data/get", {"dataset": "cytobands"}, {"build", "ref"}),
     # Reference bootstrap v1 ships the targets; installing them updates it (#2609).
-    "microarray-targets": ("ref/bootstrap", {}, {"ref"}),
-    "aadr": ("ref/aadr", {}, {"ref"}),
-    "ancestry": ("ref/ancestry", {}, set()),
-    "ybrowse": ("ref/ybrowse", {}, {"ref"}),
+    "microarray-targets": ("data/get", {"dataset": "bootstrap"}, {"ref"}),
+    "aadr": ("data/get", {"dataset": "aadr"}, {"ref"}),
+    "ancestry": ("data/get", {"dataset": "ancestry"}, set()),
+    "ybrowse": ("data/get", {"dataset": "ybrowse"}, {"ref"}),
     "test-genome": (
         "library/examples",
         {"test_genome": True, "install": True},
         set(),
     ),
-    "clinvar": ("ref/clinvar", {}, {"ref"}),
-    "revel": ("ref/revel", {}, {"ref"}),
-    "gnomad": ("ref/gnomad", {"download": True}, {"release", "ref"}),
-    "cadd": ("ref/cadd", {}, {"build", "ref"}),
-    "gerp": ("ref/gerp", {}, {"build", "ref"}),
-    "phylop": ("ref/phylop", {}, {"build", "ref"}),
-    "spliceai": ("ref/spliceai", {}, {"ref"}),
-    "alphamissense": ("ref/alphamissense", {}, {"ref"}),
-    "pharmgkb": ("ref/pharmgkb", {}, {"ref"}),
-    "gtex": ("ref/gtex", {"download": True}, {"pairs", "ref"}),
-    "regulatory": ("ref/regulatory", {"download": True}, {"ref"}),
+    "clinvar": ("data/get", {"dataset": "clinvar"}, {"ref"}),
+    "revel": ("data/get", {"dataset": "revel"}, {"ref"}),
+    "gnomad": ("data/get", {"dataset": "gnomad"}, {"release", "ref"}),
+    "cadd": ("data/get", {"dataset": "cadd"}, {"build", "ref"}),
+    "gerp": ("data/get", {"dataset": "gerp"}, {"build", "ref"}),
+    "phylop": ("data/get", {"dataset": "phylop"}, {"build", "ref"}),
+    "spliceai": ("data/get", {"dataset": "spliceai"}, {"ref"}),
+    "alphamissense": ("data/get", {"dataset": "alphamissense"}, {"ref"}),
+    "pharmgkb": ("data/get", {"dataset": "pharmgkb"}, {"ref"}),
+    "gtex": ("data/get", {"dataset": "gtex"}, {"pairs", "ref"}),
+    "regulatory": ("data/get", {"dataset": "regulatory"}, {"ref"}),
     "vep": (
-        "vep/download",
-        {},
+        "data/get",
+        {"dataset": "vep"},
         {"species", "assembly", "vep_version", "mirror", "engine", "variations"},
     ),
 }
@@ -94,238 +70,211 @@ def resource_download_files(params: Params) -> list[tuple[str, Path]]:
                 (mini_genome.URL, mini_genome.archive(root)),
                 (mini_genome.URL, mini_genome.folder(root) / "genome-config.toml"),
             ]
-    if cmd == "ref gene-map":
-        gm_params = cast("RefGeneMapParams", params)
-        if not gm_params.delete:
-            from wgsextract_cli.core.gene_map import GENE_MAP_URLS
+        return []
+    if cmd != "data get":
+        return []
+    get_params = cast("DataGetParams", params)
+    ds = get_params.dataset
+    if ds == "gene-map":
+        from wgsextract_cli.core.gene_map import GENE_MAP_URLS
 
-            return [
-                (url, download_path(gm_params.library(), f"genes_{build}.tsv"))
-                for build, url in GENE_MAP_URLS.items()
-            ]
-    if cmd == "ref dbsnp":
-        dbsnp_params = cast("RefDbsnpParams", params)
-        if not dbsnp_params.delete:
-            from wgsextract_cli.core.dbsnp import DBSNP_SOURCES, dbsnp_vcf_path
+        return [
+            (url, download_path(get_params.library(), f"genes_{build}.tsv"))
+            for build, url in GENE_MAP_URLS.items()
+        ]
+    if ds == "dbsnp":
+        from wgsextract_cli.core.dbsnp import DBSNP_SOURCES, dbsnp_vcf_path
 
-            files = []
-            for build in (dbsnp_params.build,) if dbsnp_params.build else DBSNP_SOURCES:
-                source, _ = DBSNP_SOURCES[build]
-                destination = dbsnp_vcf_path(dbsnp_params.library(), build)
-                files.extend(
-                    [
-                        (source, destination),
-                        (f"{source}.tbi", Path(f"{destination}.tbi")),
-                    ]
-                )
-            return files
-    if cmd == "ref cytobands":
-        cyto_params = cast("RefCytobandsParams", params)
-        if cyto_params.download:
-            from wgsextract_cli.core.cytobands import CYTOBAND_SOURCES, cytoband_path
+        files = []
+        for build in (get_params.build,) if get_params.build else DBSNP_SOURCES:
+            source, _ = DBSNP_SOURCES[build]
+            destination = dbsnp_vcf_path(get_params.library(), build)
+            files.extend(
+                [
+                    (source, destination),
+                    (f"{source}.tbi", Path(f"{destination}.tbi")),
+                ]
+            )
+        return files
+    if ds == "cytobands":
+        from wgsextract_cli.core.cytobands import CYTOBAND_SOURCES, cytoband_path
 
-            return [
-                (
-                    CYTOBAND_SOURCES[cyto_params.build][0],
-                    cytoband_path(cyto_params.library(), cyto_params.build),
-                )
-            ]
-    if cmd == "ref aadr":
-        aadr_params = cast("RefAadrParams", params)
-        if not aadr_params.delete:
-            from wgsextract_cli.core.aadr_resources import AADR_2M_URL, aadr_2m_path
+        build = get_params.effective_build("hg38")
+        return [
+            (
+                CYTOBAND_SOURCES[build][0],
+                cytoband_path(get_params.library(), build),
+            )
+        ]
+    if ds == "aadr":
+        from wgsextract_cli.core.aadr_resources import AADR_2M_URL, aadr_2m_path
 
-            # The GRCh37_to_GRCh38 chain ships with the bootstrap.
-            return [(AADR_2M_URL, aadr_2m_path(str(aadr_params.library())))]
-    if cmd == "ref bootstrap":
-        boot_params = cast("RefBootstrapParams", params)
+        # The GRCh37_to_GRCh38 chain ships with the bootstrap.
+        return [(AADR_2M_URL, aadr_2m_path(str(get_params.library())))]
+    if ds == "bootstrap":
         from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME, BOOTSTRAP_URL
 
-        root = boot_params.library()
+        root = get_params.library()
         return [(BOOTSTRAP_URL, root / BOOTSTRAP_FILENAME)]
-    if cmd == "ref ancestry":
-        anc_params = cast("RefAncestryParams", params)
-        if not anc_params.delete:
-            from wgsextract_cli.core import ancestry_reference
+    if ds == "ancestry":
+        from wgsextract_cli.core import ancestry_reference
 
-            library = str(anc_params.library())
-            return [
-                (ancestry_reference.URL, ancestry_reference.path(library)),
-                (
-                    ancestry_reference.REGIONS_URL,
-                    ancestry_reference.regions_path(library),
-                ),
-                (
-                    ancestry_reference.PAINTING_URL,
-                    ancestry_reference.painting_path(library),
-                ),
-            ]
-    if cmd == "ref ybrowse":
-        yb_params = cast("RefYbrowseParams", params)
-        if not (yb_params.delete or yb_params.snapshot or yb_params.grch37):
+        library = str(get_params.library())
+        return [
+            (ancestry_reference.URL, ancestry_reference.path(library)),
+            (
+                ancestry_reference.REGIONS_URL,
+                ancestry_reference.regions_path(library),
+            ),
+            (
+                ancestry_reference.PAINTING_URL,
+                ancestry_reference.painting_path(library),
+            ),
+        ]
+    if ds == "ybrowse":
+        if not (get_params.snapshot or get_params.grch37):
             from wgsextract_cli.core.ybrowse import SOURCE_URL
 
             return [
                 (
                     SOURCE_URL,
-                    yb_params.library() / "ybrowse" / "hg38" / Path(SOURCE_URL).name,
+                    get_params.library() / "ybrowse" / "hg38" / Path(SOURCE_URL).name,
                 )
             ]
-    if cmd == "ref yleaf":
-        yl_params = cast("RefYleafParams", params)
-        if not yl_params.delete:
-            return [
-                (asset.url, asset.archive) for asset in _ref_yleaf_assets(yl_params)
-            ]
-    if cmd == "ref haplogrep":
-        hg_params = cast("RefHaplogrepParams", params)
-        if not hg_params.delete:
-            from wgsextract_cli.core import haplogrep_trees
-
-            mt_library = hg_params.library()
-            return [
-                (
-                    haplogrep_trees.MANIFEST["trees"][tree_id]["url"],
-                    haplogrep_trees.tree_archive_path(
-                        haplogrep_trees.tree_location(tree_id, mt_library)
-                    ),
-                )
-                for tree_id in haplogrep_trees.TREE_IDS
-            ]
-    if cmd == "vep download":
-        return _vep_files(cast("VepDownloadParams", params))
-    return _annotation_download_files(params)
-
-
-def _annotation_download_files(params: Params) -> list[tuple[str, Path]]:
-    if getattr(params, "delete", False):
         return []
-    cmd = params.COMMAND
-    if cmd == "ref clinvar":
-        clin_params = cast("RefClinvarParams", params)
+    if ds == "yleaf":
+        return [(asset.url, asset.archive) for asset in _yleaf_assets(get_params)]
+    if ds == "haplogrep":
+        from wgsextract_cli.core import haplogrep_trees
+
+        mt_library = get_params.library()
+        return [
+            (
+                haplogrep_trees.MANIFEST["trees"][tree_id]["url"],
+                haplogrep_trees.tree_archive_path(
+                    haplogrep_trees.tree_location(tree_id, mt_library)
+                ),
+            )
+            for tree_id in haplogrep_trees.TREE_IDS
+        ]
+    if ds == "vep":
+        return _vep_files(get_params)
+    return _annotation_download_files(get_params)
+
+
+def _annotation_download_files(params: DataGetParams) -> list[tuple[str, Path]]:
+    ds = params.dataset
+    if ds == "clinvar":
         from wgsextract_cli.core.annotation_resources import CLINVAR_URLS
 
         return [
-            (url, download_path(clin_params.library(), f"clinvar_{build}.vcf.gz"))
+            (url, download_path(params.library(), f"clinvar_{build}.vcf.gz"))
             for build, url in CLINVAR_URLS.items()
         ]
-    if cmd == "ref revel":
-        rev_params = cast("RefRevelParams", params)
+    if ds == "revel":
         from wgsextract_cli.core.annotation_resources import REVEL_URLS
 
         return [
-            (url, download_path(rev_params.library(), f"revel_{build}.tsv.gz"))
+            (url, download_path(params.library(), f"revel_{build}.tsv.gz"))
             for build, url in REVEL_URLS.items()
         ]
-    if cmd == "ref gnomad":
-        gn_params = cast("RefGnomadParams", params)
-        if gn_params.download:
-            if gn_params.release == "4.1":
-                from wgsextract_cli.core.gnomad_af import (
-                    GNOMAD_V4_CONTIGS,
-                    GNOMAD_V4_URL,
-                    gnomad_v4_parts_dir,
-                )
+    if ds == "gnomad":
+        if params.effective_release() == "4.1":
+            from wgsextract_cli.core.gnomad_af import (
+                GNOMAD_V4_CONTIGS,
+                GNOMAD_V4_URL,
+                gnomad_v4_parts_dir,
+            )
 
-                parts = gnomad_v4_parts_dir(gn_params.library())
-                return [
-                    (GNOMAD_V4_URL.format(contig=contig), parts / f"{contig}.tsv.gz")
-                    for contig in GNOMAD_V4_CONTIGS
-                ]
-            from wgsextract_cli.core.annotation_resources import GNOMAD_URLS
-
+            parts = gnomad_v4_parts_dir(params.library())
             return [
-                (url, download_path(gn_params.library(), f"gnomad_{build}.vcf.bgz"))
-                for build, url in GNOMAD_URLS.items()
+                (GNOMAD_V4_URL.format(contig=contig), parts / f"{contig}.tsv.gz")
+                for contig in GNOMAD_V4_CONTIGS
             ]
-    if cmd == "ref cadd":
-        cadd_params = cast("RefCaddParams", params)
+        from wgsextract_cli.core.annotation_resources import GNOMAD_URLS
+
+        return [
+            (url, download_path(params.library(), f"gnomad_{build}.vcf.bgz"))
+            for build, url in GNOMAD_URLS.items()
+        ]
+    if ds == "cadd":
         from wgsextract_cli.core.annotation_resources import (
             CADD_BASE_URL,
             CADD_FILES,
             CADD_SNV_FILE,
         )
 
-        remote_dir, indel_name = CADD_FILES[cadd_params.build]
+        build = params.effective_build("hg38")
+        remote_dir, indel_name = CADD_FILES[build]
         files: list[tuple[str, Path]] = []
         for remote_name, local_name in (
-            (indel_name, f"cadd_indel_{cadd_params.build}.tsv.gz"),
-            (CADD_SNV_FILE, f"cadd_{cadd_params.build}.tsv.gz"),
+            (indel_name, f"cadd_indel_{build}.tsv.gz"),
+            (CADD_SNV_FILE, f"cadd_{build}.tsv.gz"),
         ):
             url = f"{CADD_BASE_URL}/{remote_dir}/{remote_name}"
-            dest = download_path(cadd_params.library(), local_name)
+            dest = download_path(params.library(), local_name)
             files.extend([(url, dest), (f"{url}.tbi", Path(f"{dest}.tbi"))])
         return files
-    if cmd == "ref gerp":
-        gerp_params = cast("RefGerpParams", params)
+    if ds == "gerp":
         from wgsextract_cli.core.bigwig_resources import GERP_URLS
 
+        build = params.effective_build("hg38")
         return [
             (
-                GERP_URLS[gerp_params.build],
-                download_path(gerp_params.library(), f"gerp_{gerp_params.build}.bw"),
+                GERP_URLS[build],
+                download_path(params.library(), f"gerp_{build}.bw"),
             )
         ]
-    if cmd == "ref phylop":
-        phy_params = cast("RefPhylopParams", params)
+    if ds == "phylop":
         from wgsextract_cli.core.bigwig_resources import PHYLOP_URLS
 
+        build = params.effective_build("hg38")
         return [
             (
-                PHYLOP_URLS[phy_params.build],
-                download_path(phy_params.library(), f"phylop_{phy_params.build}.bw"),
+                PHYLOP_URLS[build],
+                download_path(params.library(), f"phylop_{build}.bw"),
             )
         ]
-    if cmd == "ref spliceai":
-        sp_params = cast("RefSpliceaiParams", params)
+    if ds == "spliceai":
         from wgsextract_cli.core.annotation_resources import SPLICEAI_URLS
 
         spliceai_url = SPLICEAI_URLS["hg38"]
         if spliceai_url is None:
             return []
-        dest = download_path(sp_params.library(), "spliceai_hg38.vcf.gz")
+        dest = download_path(params.library(), "spliceai_hg38.vcf.gz")
         return [(spliceai_url, dest), (f"{spliceai_url}.tbi", Path(f"{dest}.tbi"))]
-    if cmd == "ref alphamissense":
-        am_params = cast("RefAlphamissenseParams", params)
+    if ds == "alphamissense":
         from wgsextract_cli.core.annotation_resources import ALPHAMISSENSE_URLS
 
         return [
-            (url, download_path(am_params.library(), f"alphamissense_{build}.tsv.gz"))
+            (url, download_path(params.library(), f"alphamissense_{build}.tsv.gz"))
             for build, url in ALPHAMISSENSE_URLS.items()
         ]
-    if cmd == "ref pharmgkb":
-        pgkb_params = cast("RefPharmgkbParams", params)
+    if ds == "pharmgkb":
         from wgsextract_cli.core.pharmgkb import (
             CLINICAL_URL,
             VARIANTS_URL,
             source_manifest_keys,
         )
 
-        keys = source_manifest_keys(downloads_dir(pgkb_params.library()))
+        keys = source_manifest_keys(downloads_dir(params.library()))
         return [(CLINICAL_URL, keys["clinical"]), (VARIANTS_URL, keys["variants"])]
-    if cmd == "ref gtex":
-        gtex_params = cast("RefGtexParams", params)
-        if gtex_params.download:
-            from wgsextract_cli.core import gtex_data
-            from wgsextract_cli.core.resource_releases import pinned_resource
+    if ds == "gtex":
+        from wgsextract_cli.core import gtex_data
+        from wgsextract_cli.core.resource_releases import pinned_resource
 
-            release = pinned_resource(
-                gtex_data.resource(gtex_params.pairs), gtex_data.BUILD
+        release = pinned_resource(gtex_data.resource(params.pairs), gtex_data.BUILD)
+        return [
+            (
+                release["upstream_url"],
+                gtex_data.path(str(params.library()), params.pairs),
             )
-            return [
-                (
-                    release["upstream_url"],
-                    gtex_data.path(str(gtex_params.library()), gtex_params.pairs),
-                )
-            ]
-    if cmd == "ref regulatory":
-        reg_params = cast("RefRegulatoryParams", params)
-        if reg_params.download and not reg_params.bed:
+        ]
+    if ds == "regulatory":
+        if not params.bed:
             from wgsextract_cli.core import regulatory_data
 
-            return [
-                (regulatory_data.URL, regulatory_data.path(str(reg_params.library())))
-            ]
+            return [(regulatory_data.URL, regulatory_data.path(str(params.library())))]
     return []
 
 
@@ -337,26 +286,27 @@ def resource_licences(params: Params, files: list[tuple[str, Path]]) -> list[str
         entry = catalog.get(source)
         if entry and isinstance(licence := entry.get("licence"), str) and licence:
             found.append(licence)
-    cmd = params.COMMAND
-    if cmd == "ref spliceai":
+    if params.COMMAND != "data get":
+        return list(dict.fromkeys(found))
+    get_params = cast("DataGetParams", params)
+    ds = get_params.dataset
+    if ds == "spliceai":
         from wgsextract_cli.core.annotation_resources import SPLICEAI_TERMS
 
         found.append(SPLICEAI_TERMS)
-    elif cmd == "ref pharmgkb":
+    elif ds == "pharmgkb":
         from wgsextract_cli.core.pharmgkb import LICENSE
 
         found.append(LICENSE)
-    elif cmd == "ref regulatory":
+    elif ds == "regulatory":
         from wgsextract_cli.core.regulatory_data import TERMS
 
         found.append(f"ENCODE data use policy ({TERMS})")
-    elif cmd == "ref yleaf":
+    elif ds == "yleaf":
         found.extend(
-            licence
-            for asset in _ref_yleaf_assets(cast("RefYleafParams", params))
-            for licence in asset.licenses
+            licence for asset in _yleaf_assets(get_params) for licence in asset.licenses
         )
-    elif cmd == "ref haplogrep":
+    elif ds == "haplogrep":
         from wgsextract_cli.core import haplogrep_trees
 
         for tree_id in haplogrep_trees.TREE_IDS:
@@ -365,7 +315,7 @@ def resource_licences(params: Params, files: list[tuple[str, Path]]) -> list[str
     return list(dict.fromkeys(found))
 
 
-def _ref_yleaf_assets(params: RefYleafParams) -> list[Any]:
+def _yleaf_assets(params: DataGetParams) -> list[Any]:
     from wgsextract_cli.ydna.yleaf_native import trees
 
     library = params.library()
@@ -380,7 +330,7 @@ def _ref_yleaf_assets(params: RefYleafParams) -> list[Any]:
     return list(seen.values())
 
 
-def _vep_files(params: VepDownloadParams) -> list[tuple[str, Path]]:
+def _vep_files(params: DataGetParams) -> list[tuple[str, Path]]:
     from wgsextract_cli.core.vep_engines import VEP_MIRRORS, require_assembly
     from wgsextract_cli.core.vep_rs_sources import staging_dir_for, vep_rs_sources
 
@@ -408,12 +358,12 @@ def _vep_files(params: VepDownloadParams) -> list[tuple[str, Path]]:
 
 def resource_extra_folders(params: Params) -> list[Path]:
     """Output folders written by an installer outside direct download targets."""
-    if params.COMMAND == "ref gnomad":
-        gn_params = cast("RefGnomadParams", params)
-        if gn_params.download and gn_params.release == "4.1":
+    if params.COMMAND == "data get":
+        get_params = cast("DataGetParams", params)
+        if get_params.dataset == "gnomad" and get_params.effective_release() == "4.1":
             from wgsextract_cli.core.gnomad_af import gnomad_v4_table_path
 
-            return [gnomad_v4_table_path(gn_params.library()).parent]
+            return [gnomad_v4_table_path(get_params.library()).parent]
     return []
 
 
@@ -456,42 +406,45 @@ def resource_transfer_size(params: Params, files: list[tuple[str, Path]]) -> int
                 total += round(float(match[1]) * 10**9)
             return total if total <= MAX_SAFE_INT else None
         return None
-    if cmd == "ref bootstrap":
-        from wgsextract_cli.core.constants import BOOTSTRAP_URL
+    if cmd == "data get":
+        get_params = cast("DataGetParams", params)
+        ds = get_params.dataset
+        if ds == "bootstrap":
+            from wgsextract_cli.core.constants import BOOTSTRAP_URL
 
-        return transfer_bytes({BOOTSTRAP_URL}, {})
-    if cmd == "ref ancestry":
-        from wgsextract_cli.core import ancestry_reference
+            return transfer_bytes({BOOTSTRAP_URL}, {})
+        if ds == "ancestry":
+            from wgsextract_cli.core import ancestry_reference
 
-        return (
-            sum(
-                transfer_bytes({source}, {})
-                or ancestry_reference.APPROX_DOWNLOAD_SIZES[source]
-                for source, _ in files
+            return (
+                sum(
+                    transfer_bytes({source}, {})
+                    or ancestry_reference.APPROX_DOWNLOAD_SIZES[source]
+                    for source, _ in files
+                )
+                or None
             )
-            or None
-        )
-    if cmd == "ref regulatory":
-        from wgsextract_cli.core import regulatory_data
+        if ds == "regulatory":
+            from wgsextract_cli.core import regulatory_data
 
-        return regulatory_data.SIZE
-    if cmd == "ref yleaf":
-        assets = _ref_yleaf_assets(cast("RefYleafParams", params))
-        if not assets or any(
-            type(asset.size) is not int or asset.size <= 0 for asset in assets
-        ):
-            return None
-        return sum(asset.size for asset in assets if asset.size is not None) or None
-    if cmd == "ref haplogrep":
-        from wgsextract_cli.core import haplogrep_trees
-
-        total_mt = 0
-        for tree_id in haplogrep_trees.TREE_IDS:
-            size = haplogrep_trees.MANIFEST["trees"].get(tree_id, {}).get("size")
-            if type(size) is not int or size <= 0:
+            return regulatory_data.SIZE
+        if ds == "yleaf":
+            assets = _yleaf_assets(get_params)
+            if not assets or any(
+                type(asset.size) is not int or asset.size <= 0 for asset in assets
+            ):
                 return None
-            total_mt += size
-        return total_mt or None
+            return sum(asset.size for asset in assets if asset.size is not None) or None
+        if ds == "haplogrep":
+            from wgsextract_cli.core import haplogrep_trees
+
+            total_mt = 0
+            for tree_id in haplogrep_trees.TREE_IDS:
+                size = haplogrep_trees.MANIFEST["trees"].get(tree_id, {}).get("size")
+                if type(size) is not int or size <= 0:
+                    return None
+                total_mt += size
+            return total_mt or None
     # Count candidate mirrors for the same local download only once.
     candidates: dict[Path, set[str]] = {}
     for source, target in files:

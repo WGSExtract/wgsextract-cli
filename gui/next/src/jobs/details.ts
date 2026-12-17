@@ -6,7 +6,7 @@ import { message } from "../locale.ts";
 import { text } from "../strings.ts";
 import { toolTaskHref } from "../tasks/routes.ts";
 import type { Job, Progress, ProgressUpdate } from "./api.ts";
-import { opLabels } from "./op-labels.ts";
+import { datasetTaskLabels, opLabels } from "./op-labels.ts";
 
 const taskNames: Record<string, () => string> = {
   "reads/align": () => text.alignJob,
@@ -35,6 +35,19 @@ export function operationLabel(op: string, selector?: string): string {
   }
   if (op === "ref/index" && selector === "dense-sa") return message("next.jobs.task.refDenseSa");
   if (op === "ref/check" && selector === "count-ns") return message("next.data.file-catalog.reference-n-counts");
+  if (selector && (op === "data/get" || op === "data/check" || op === "data/remove")) {
+    if (selector === "vep") {
+      return message(
+        op === "data/get"
+          ? "next.jobs.task.vepDownload"
+          : op === "data/check"
+            ? "next.jobs.task.vepVerify"
+            : "next.jobs.task.vepDelete"
+      );
+    }
+    const datasetLabel = Object.hasOwn(datasetTaskLabels, selector) ? datasetTaskLabels[selector] : undefined;
+    if (datasetLabel) return message(datasetLabel);
+  }
   const taskName = Object.hasOwn(taskNames, op) ? taskNames[op] : undefined;
   if (taskName) return taskName();
   const opLabel = Object.hasOwn(opLabels, op) ? opLabels[op] : undefined;

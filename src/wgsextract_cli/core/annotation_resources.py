@@ -130,7 +130,7 @@ SPLICEAI_MANUAL_HINT = (
     "and cannot be downloaded automatically. Download "
     "spliceai_scores.raw.snv.{build}.vcf.gz via https://github.com/Illumina/SpliceAI "
     "(see 'Precomputed scores'), save it as {dest} (or set spliceai_vcf_path in "
-    "config.toml), then rerun 'wgsextract ref spliceai' to index it."
+    "config.toml), then rerun 'wgsextract data get spliceai' to index it."
 )
 
 
@@ -192,16 +192,16 @@ _REVEL = _AnnotationResource(
 )
 
 
-def annotation_download_urls(command: str, library: str) -> list[str] | None:
+def annotation_download_urls(dataset: str, library: str) -> list[str] | None:
     """Files an annotation installer can transfer, without validating content."""
     from wgsextract_cli.core import read_scope
 
     resource = {
-        "ref clinvar": _CLINVAR,
-        "ref revel": _REVEL,
-        "ref alphamissense": _ALPHAMISSENSE,
-        "ref spliceai": _SPLICEAI,
-    }.get(command)
+        "clinvar": _CLINVAR,
+        "revel": _REVEL,
+        "alphamissense": _ALPHAMISSENSE,
+        "spliceai": _SPLICEAI,
+    }.get(dataset)
     if resource is None:
         return None
     result = []

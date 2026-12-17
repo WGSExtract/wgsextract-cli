@@ -44,7 +44,7 @@ _BOOTSTRAP_REPLACE_PREFIXES = (
 
 
 def bootstrap_guarded_paths(library: Path) -> Iterator[Path]:
-    """Every read/write destination ``ref bootstrap`` may touch in ``library``."""
+    """Every read/write destination ``data get bootstrap`` may touch in ``library``."""
     archive = library / BOOTSTRAP_FILENAME
     for suffix in _ARCHIVE_LEFTOVERS:
         yield Path(f"{archive}{suffix}")

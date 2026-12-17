@@ -1,5 +1,5 @@
 """Population frequencies of structural variants, by matching each SV call to
-the gnomAD-SV and gnomAD-LR sites tables (`ref gnomad-sv`).
+the gnomAD-SV and gnomAD-LR sites tables (`data get gnomad-sv`).
 
 SV calls rarely share exact breakpoints with a population catalogue, so a call
 matches a catalogue SV by the rule truvari and SVAFotate use:

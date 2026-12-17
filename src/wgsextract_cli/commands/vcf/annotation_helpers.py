@@ -111,7 +111,7 @@ def require_annotation_file(
         msg = LOG_MESSAGES.get(message_key, f"Missing data file for {resource_id}")
         install = " ".join(part for part in (resource_id, install_args) if part)
         raise WGSExtractError(
-            f"REQUIRED DATA MISSING: {msg}\nTo fix this, run: wgsextract ref {install}"
+            f"REQUIRED DATA MISSING: {msg}\nTo fix this, run: wgsextract data get {install}"
         )
     from wgsextract_cli.core.ref_library.download_manifest import (
         verify_indexed_download,
@@ -207,7 +207,7 @@ def _index_tabix_annotation(
         raise WGSExtractError(
             f"{label} resource {prepared_path} is plain gzip, not BGZF, so it cannot "
             f"be indexed. Recompress it with 'gzip -dc FILE | bgzip -c > FILE.bgz' "
-            f"or re-download it with 'wgsextract ref'."
+            f"or re-download it with 'wgsextract data get'."
         )
     index_path = prepared_path + ".tbi"
     needs_index = not Path(index_path).exists() or (

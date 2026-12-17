@@ -102,7 +102,7 @@ pixi run -e pacbio wgsextract call sv --pacbio
 
 ::: card
 ### vep
-Ensembl VEP for `annotate vep`, `vep download`, and `vep verify`. Not available on native Windows.
+Ensembl VEP for `annotate vep`, `data get vep`, and `data check vep`. Not available on native Windows.
 
 ```
 pixi run -e vep wgsextract annotate vep

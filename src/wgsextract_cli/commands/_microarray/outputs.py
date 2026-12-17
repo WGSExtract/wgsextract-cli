@@ -74,7 +74,7 @@ def template_search_roots(
     scoped: bool = False,
 ) -> list[str]:
     roots: list[str] = []
-    # Templates ship with the reference library (`ref bootstrap`); search it too
+    # Templates ship with the reference library (`data get bootstrap`); search it too
     # when --ref is a FASTA kept elsewhere. Last, the few the CLI ships itself.
     candidates = (
         str(Path(ref_fasta).parent) if ref_fasta else None,

@@ -320,7 +320,7 @@ What does have to change:
   in memory.
 - **Plumbing**: a new npz schema and `RegionalReference`, new `REGIONS_NAME` /
   `REGIONS_URL` / `REGIONS_SHA256`, a `resource_terms/rights.json` record,
-  `ref ancestry` status and install, the server download lists in
+  `data get ancestry` status and install, the server download lists in
   `server/analysis_downloads.py` and `server/reference_resources.py`, and
   tests.
 
@@ -363,14 +363,14 @@ The regional asset is versioned by filename
 so a v3 pin does not fail an installed v2 against its hash: `load_regions`
 finds no file at the new name and downloads. A user on v2 therefore pays one
 **46–62 MB** download on the next `ancestry admixture` or
-`ref ancestry --install`, where v2 cost 1.5 MB.
+`data get ancestry`, where v2 cost 1.5 MB.
 
 Two things to fix at the same time, both already true of the v1→v2 bump:
 
 - **Nothing deletes the superseded file.** `install_regions` writes the new
   name and no code path removes the old one, so a library that has seen v1 and
   v2 already holds 12.3 MB of dead weight; adding a 46 MB v3 would make that
-  about 58 MB. `ref ancestry --delete` and
+  about 58 MB. `data remove ancestry` and
   `commands/ref/managed_resources.py` only know the current `REGIONS_NAME`.
 - **Status under-reports.** `_ancestry_status` reports `regions.installed` for
   the current name only, so a user with v2 installed and v3 pinned is told the

@@ -30,7 +30,8 @@ def install_command(table: Path) -> str:
     return shlex.join(
         [
             "wgsextract",
-            "ref",
+            "data",
+            "get",
             "regulatory",
             "--source",
             "screen",
@@ -38,7 +39,6 @@ def install_command(table: Path) -> str:
             BUILD,
             "--ref",
             str(table.parent.parent),
-            "--download",
         ]
     )
 

@@ -350,17 +350,18 @@ def test_path_guard_refuses_disallowed_ubam_fastq_inputs(body, expected_codes):
 
 
 def test_server_offers_no_ref_command_that_fetches_arbitrary_urls():
-    # #346: ref get --url fetches any URL (local-only fields); #2194: ref
+    # #346: ref get --url fetches any URL (local-only fields); #2194: data get
     # bootstrap is allowed as a scoped public download and never saves
     # config.toml in server_job mode.
-    ref_ops = {name for name in operations() if name.startswith("ref/")}
+    all_ops = set(operations())
     assert {
         "ref/index",
         "ref/status",
-        "ref/clinvar",
-        "ref/bootstrap",
         "ref/get",
-    } <= ref_ops
+        "data/get",
+        "data/check",
+        "data/remove",
+    } <= all_ops
     props = find("ref/get").schema()["properties"]
     assert "url" not in props and "out" not in props
 

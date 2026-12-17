@@ -321,30 +321,9 @@ def _allows_downloads(params: Params) -> bool:
     return (
         params.COMMAND
         in {
-            "ref aadr",
-            "ref somalier",
-            "ref imputation",
-            "ref ancestry",
-            "ref yleaf",
-            "ref haplogrep",
-            "ref gnomad-sv",
-            "ref ybrowse",
+            "data get",
             "ref get",
-            "ref gene-map",
-            "ref clinvar",
-            "ref dbsnp",
-            "ref revel",
-            "ref phylop",
-            "ref gnomad",
-            "ref spliceai",
-            "ref alphamissense",
-            "ref pharmgkb",
-            "ref cadd",
-            "ref gerp",
-            "ref acmg-data",
-            "ref bootstrap",
             "tools install",
-            "vep download",
         }
         or (
             params.COMMAND == "library examples"

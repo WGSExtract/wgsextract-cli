@@ -1,4 +1,4 @@
-"""`call impute` and `ref imputation` on real HG002 data (#621).
+"""`call impute` and `data get imputation` on real HG002 data (#621).
 
 tests/fixtures/imputation_hg002 (provenance.json) holds, for GRCh38
 chr20:10,000,000-10,300,000: HG002 Illumina reads downsampled to about 1x, the
@@ -625,9 +625,12 @@ def _prepared_reflib(cache_dir: Path) -> Path:
                     mp.setattr(
                         imputation_panel, "CHUNK_OPTIONS", _FIXTURE_CHUNK_OPTIONS
                     )
-                    api.ref.imputation(
-                        api.RefImputationParams(
-                            chromosomes="chr20", ref=staging, threads=2
+                    api.data.get(
+                        api.DataGetParams(
+                            dataset="imputation",
+                            chromosomes="chr20",
+                            ref=staging,
+                            threads=2,
                         )
                     )
                 _write_ready_atomic(staging / ".ready")
@@ -682,20 +685,24 @@ needs_glimpse = pytest.mark.skipif(
 def test_ref_imputation_installs_a_chromosome_once(tmp_path, panel_downloads):
     library = tmp_path / "reference"
     library.mkdir()
-    api.ref.imputation(
-        api.RefImputationParams(chromosomes="chr20", ref=library, threads=2)
+    api.data.get(
+        api.DataGetParams(
+            dataset="imputation", chromosomes="chr20", ref=library, threads=2
+        )
     )
     assert imputation_panel.installed_chromosomes(str(library)) == ["chr20"]
     fetched = len(panel_downloads)
     assert fetched > 0
 
-    api.ref.imputation(
-        api.RefImputationParams(chromosomes="20", ref=library, threads=2)
+    api.data.get(
+        api.DataGetParams(
+            dataset="imputation", chromosomes="20", ref=library, threads=2
+        )
     )
 
     assert len(panel_downloads) == fetched
-    api.ref.imputation(
-        api.RefImputationParams(chromosomes="chr20", ref=library, delete=True)
+    api.data.remove(
+        api.DataRemoveParams(dataset="imputation", chromosomes="chr20", ref=library)
     )
     assert imputation_panel.installed_chromosomes(str(library)) == []
 
@@ -1009,7 +1016,9 @@ def test_impute_takes_reads_or_a_vcf_not_both(tmp_path):
 @needs_glimpse
 def test_ref_imputation_rejects_chromosomes_without_a_panel(tmp_path):
     with pytest.raises(api.CommandFailed, match="chrX is not supported"):
-        api.ref.imputation(api.RefImputationParams(chromosomes="chrX", ref=tmp_path))
+        api.data.get(
+            api.DataGetParams(dataset="imputation", chromosomes="chrX", ref=tmp_path)
+        )
 
 
 @needs_glimpse
@@ -1020,14 +1029,16 @@ def test_ref_imputation_checks_free_space_before_downloading(
     monkeypatch.setattr(shutil, "disk_usage", lambda path: usage._replace(free=10**9))
 
     with pytest.raises(api.CommandFailed, match=r"needs about 1\.7 GB free"):
-        api.ref.imputation(api.RefImputationParams(chromosomes="chr20", ref=tmp_path))
+        api.data.get(
+            api.DataGetParams(dataset="imputation", chromosomes="chr20", ref=tmp_path)
+        )
     assert panel_downloads == []
 
 
 @needs_htslib
 @needs_glimpse
 def test_impute_without_an_installed_panel_says_how_to_install_it(tmp_path):
-    with pytest.raises(api.CommandFailed, match="ref imputation --install"):
+    with pytest.raises(api.CommandFailed, match="data get imputation"):
         api.call.impute(
             api.CallImputeParams(
                 vcf_input=FIXTURE / "chip.vcf.gz", ref=tmp_path, outdir=tmp_path
@@ -1041,8 +1052,10 @@ def test_732_windows_arm64_remains_unsupported(tmp_path, monkeypatch, operation)
     monkeypatch.setattr(platform, "machine", lambda: "ARM64")
     with pytest.raises(api.CommandFailed, match="Windows ARM64"):
         if operation == "install":
-            api.ref.imputation(
-                api.RefImputationParams(ref=tmp_path, chromosomes="chr20")
+            api.data.get(
+                api.DataGetParams(
+                    dataset="imputation", ref=tmp_path, chromosomes="chr20"
+                )
             )
         else:
             api.call.impute(
@@ -1069,8 +1082,10 @@ def test_1398_supported_platforms_validate_missing_tools(
     assert "GLIMPSE2_phase" not in platform_unavailable_tools()
     with pytest.raises(api.CommandFailed, match="Missing required .*tool"):
         if operation == "install":
-            api.ref.imputation(
-                api.RefImputationParams(ref=tmp_path, chromosomes="chr20")
+            api.data.get(
+                api.DataGetParams(
+                    dataset="imputation", ref=tmp_path, chromosomes="chr20"
+                )
             )
         else:
             api.call.impute(
@@ -1219,8 +1234,10 @@ def test_732_panel_retry_checks_space_for_pending_binary_chunks(
     monkeypatch.setattr(shutil, "disk_usage", lambda path: usage._replace(free=1))
     fetched = len(panel_downloads)
     with pytest.raises(api.CommandFailed, match="needs about"):
-        api.ref.imputation(
-            api.RefImputationParams(ref=reflib, chromosomes="chr20", threads=2)
+        api.data.get(
+            api.DataGetParams(
+                dataset="imputation", ref=reflib, chromosomes="chr20", threads=2
+            )
         )
     assert len(panel_downloads) == fetched
 
@@ -1242,12 +1259,14 @@ def test_1118_glimpse_version_mismatch_explains_offline_rebuild(
     with pytest.raises(api.CommandFailed, match="without downloading") as error:
         api.call.impute(params)
     assert (
-        f"wgsextract ref imputation --install --chromosomes chr20 --ref '{reflib}'"
+        f"wgsextract data get imputation --chromosomes chr20 --ref '{reflib}'"
         in str(error.value)
     )
 
-    api.ref.imputation(
-        api.RefImputationParams(ref=reflib, chromosomes="chr20", threads=2)
+    api.data.get(
+        api.DataGetParams(
+            dataset="imputation", ref=reflib, chromosomes="chr20", threads=2
+        )
     )
     result = api.call.impute(params)
     assert any(o.role == "imputed_variants" for o in result.outputs)

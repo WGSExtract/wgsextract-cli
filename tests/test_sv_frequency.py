@@ -1,4 +1,4 @@
-"""`ref gnomad-sv` and `annotate gnomad-sv`: SV population frequencies (#618).
+"""`data get gnomad-sv` and `annotate gnomad-sv`: SV population frequencies (#618).
 
 Real bcftools, bgzip and tabix throughout; only the network is faked, by a
 local HTTP server holding stand-in gnomAD sites VCFs.
@@ -297,7 +297,9 @@ def library(monkeypatch, tmp_path, tmp_path_factory):
             prev = gnomad_sv.CATALOGUES["sr", "hg38"]
             gnomad_sv.CATALOGUES["sr", "hg38"] = pinned
             try:
-                api.ref.gnomad_sv(api.RefGnomadSvParams(ref=lib, build="hg38"))
+                api.data.get(
+                    api.DataGetParams(dataset="gnomad-sv", ref=lib, build="hg38")
+                )
             finally:
                 gnomad_sv.CATALOGUES["sr", "hg38"] = prev
 
@@ -427,8 +429,8 @@ def test_ref_gnomad_sv_refuses_a_download_that_does_not_match_its_pin(
     monkeypatch.setitem(
         gnomad_sv.CATALOGUES, ("sr", "hg38"), dataclasses.replace(cat, files=(wrong,))
     )
-    result = api.ref.gnomad_sv(
-        api.RefGnomadSvParams(ref=tmp_path, build="hg38"), check=False
+    result = api.data.get(
+        api.DataGetParams(dataset="gnomad-sv", ref=tmp_path, build="hg38"), check=False
     )
 
     assert result.status == "failed"
@@ -438,8 +440,8 @@ def test_ref_gnomad_sv_refuses_a_download_that_does_not_match_its_pin(
 def test_ref_gnomad_sv_checks_disk_space_first(gnomad_server, monkeypatch, tmp_path):
     volumes = Volumes(monkeypatch)
     volumes.free[tmp_path] = 0.1  # GiB; the table alone needs 0.5 GB
-    result = api.ref.gnomad_sv(
-        api.RefGnomadSvParams(ref=tmp_path, build="hg38"), check=False
+    result = api.data.get(
+        api.DataGetParams(dataset="gnomad-sv", ref=tmp_path, build="hg38"), check=False
     )
 
     assert result.status == "failed"
@@ -450,7 +452,9 @@ def test_ref_gnomad_sv_checks_disk_space_first(gnomad_server, monkeypatch, tmp_p
 def test_ref_gnomad_sv_deletes(library):
     folder = library / "gnomad-sv"
     assert list(folder.glob("manifests/gnomad_sv_*.manifest.json"))
-    api.ref.gnomad_sv(api.RefGnomadSvParams(ref=library, build="hg38", delete=True))
+    api.data.remove(
+        api.DataRemoveParams(dataset="gnomad-sv", ref=library, build="hg38")
+    )
 
     assert not list(folder.glob("gnomad_sv_*"))
     # PR #1581 review: the install's manifest in manifests/ was left behind.
@@ -670,7 +674,7 @@ def test_a_changed_table_is_not_used(library, calls, tmp_path):
     )
 
     assert result.status == "failed"
-    assert "ref gnomad-sv --install" in result.error.message
+    assert "data get gnomad-sv" in result.error.message
 
 
 def test_vcf_table_and_report_show_sv_frequencies(library, calls, tmp_path):

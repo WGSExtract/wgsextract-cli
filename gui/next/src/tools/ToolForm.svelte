@@ -262,7 +262,7 @@
   const output = $derived(toolOutputPreview(op, recipe, drafts));
   const readiness = $derived(readinessConfig(op, slug, source?.file.build, drafts));
   const offlineData = $derived(
-    op.startsWith("vep/") ||
+    op.startsWith("data/") ||
       op.startsWith("vcf/") ||
       op.startsWith("annotate/") ||
       ["call/all", "call/small", "call/cnv", "call/sv", "call/phase", "call/impute", "consensus/apply"].includes(op) ||

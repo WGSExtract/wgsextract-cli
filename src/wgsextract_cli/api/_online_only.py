@@ -10,10 +10,8 @@ from wgsextract_cli.core.paths import cloud_placeholders_supported
 def check_reference_inputs(params: Params) -> None:
     if not cloud_placeholders_supported() or getattr(params, "status", False):
         return
-    if (
-        params.COMMAND == "ref status"
-        and getattr(params, "inventory_only", False)
-        and not getattr(params, "verify_resource", None)
+    if params.COMMAND in {"ref status", "data status", "data list"} and getattr(
+        params, "inventory_only", params.COMMAND == "data list"
     ):
         return
     from wgsextract_cli.server.online_only_inputs import online_only_input_entries

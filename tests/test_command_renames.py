@@ -100,6 +100,7 @@ _ALLOWED_EXACT = frozenset(
         "docs/release-notes/unreleased/2181-qc-coverage-vcf-convert.md",
         "docs/release-notes/unreleased/2181-library-group.md",
         "docs/release-notes/unreleased/2181-ref-genome-verbs.md",
+        "docs/release-notes/unreleased/2181-data-group.md",
         "docs/release-notes/unreleased/2626-t2t-maskedy-catalog.md",
         "docs/release-notes/unreleased/2720-offline-download-sizes.md",
         "docs/release-notes/unreleased/2721-download-network-speed.md",

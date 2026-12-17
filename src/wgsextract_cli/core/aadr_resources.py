@@ -21,7 +21,7 @@ def aadr_2m_path(reflib_dir: str | None = None) -> Path:
 def require_aadr_2m(reflib_dir: str | None = None) -> Path:
     """Never download, repair or delete a missing/corrupt installed resource."""
     path = aadr_2m_path(reflib_dir)
-    hint = f"Run 'wgsextract ref aadr --install --ref {path.parent.parent}'."
+    hint = f"Run 'wgsextract data get aadr --ref {path.parent.parent}'."
     if not path.is_file():
         raise WGSExtractError(f"AADR 2M SNP metadata is not installed: {path}. {hint}")
     try:

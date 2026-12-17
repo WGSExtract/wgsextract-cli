@@ -135,7 +135,7 @@ test("#2202: waitForDownload polls until terminal status", async () => {
     get: (id: string) =>
       Promise.resolve({
         id,
-        op: "ref/clinvar",
+        op: "data/get",
         status: statuses[Math.min(calls++, statuses.length - 1)],
         created: "2026-01-01",
       } as Job),
@@ -250,7 +250,7 @@ test("#2224: waitForDownload rejects on abort even when api.get resolves to a te
         await hold(`poll:${n}`);
         return {
           id,
-          op: "ref/clinvar",
+          op: "data/get",
           status: n === 1 ? "running" : "succeeded",
           created: "2026-01-01",
         } as Job;

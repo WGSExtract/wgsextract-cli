@@ -282,7 +282,9 @@ def test_2609_all_sites_target_follows_build_and_naming(tmp_path: Path) -> None:
     assert all_sites_target(str(tmp_path), "T2T-CHM13v2.0", None).endswith(
         "All_SNPs_CHM13v2_chr.tab.gz"
     )
-    with pytest.raises(UsageError, match="All_SNPs_GRCh38_chr.tab.gz.*ref bootstrap"):
+    with pytest.raises(
+        UsageError, match="All_SNPs_GRCh38_chr.tab.gz.*data get bootstrap"
+    ):
         all_sites_target(str(tmp_path), "hg38", None)
     with pytest.raises(UsageError, match="Realign"):
         all_sites_target(str(tmp_path), "NCBI36", None)
@@ -325,7 +327,7 @@ def test_2609_v1_targets_come_from_the_archived_templates(
 def test_2609_ref_bootstrap_repairs_a_missing_target_or_chain(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review: with the v1 marker present, `ref bootstrap` returned early, so
+    """Review: with the v1 marker present, `data get bootstrap` returned early, so
     the fix it recommends for a missing target or chain repaired nothing."""
     import io
 

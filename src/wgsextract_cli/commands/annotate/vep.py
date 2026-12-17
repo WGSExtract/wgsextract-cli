@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._runtime import checkpoint
-from wgsextract_cli.api._specs.vep import AnnotateVepParams
+from wgsextract_cli.api.vcf_specs.annotations import AnnotateVepParams
 from wgsextract_cli.commands._messages.vep import LOG_MESSAGES
 from wgsextract_cli.commands._next_steps import quote
 from wgsextract_cli.commands._vep_resources import preprocess_vcf_chr_prefix
@@ -391,7 +391,7 @@ def _check_annotation_cache(
     raise _VepCacheMissingError(
         f"Missing or incomplete {engine.label} cache for release {version} in {location}. "
         f"{assembly_hint}"
-        f"Run `wgsextract vep download --engine {engine.name} "
+        f"Run `wgsextract data get vep --engine {engine.name} "
         f"--vep-version {version} --assembly {assembly or 'ASSEMBLY'}"
         f"{species_arg} --vep-cache {quote(str(cache_root))}` "
         "before annotating, or select "
@@ -623,7 +623,7 @@ def _expanded(params: AnnotateVepParams) -> AnnotateVepParams:
 def _cache_roots(params: AnnotateVepParams) -> list[Path]:
     """VEP cache folders a run may use: --vep-cache (or the configured one),
     the reference library's, then ~/.vep."""
-    from wgsextract_cli.api._specs.vep import vep_cache_root
+    from wgsextract_cli.api._vep_shared import vep_cache_root
 
     roots = [params.vep_cache, vep_cache_root(None, params.ref), "~/.vep"]
     return [Path(expand_path(r)) for r in roots if r]

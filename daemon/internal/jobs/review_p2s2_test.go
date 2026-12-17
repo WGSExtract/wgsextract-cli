@@ -315,9 +315,9 @@ func TestValidateAllowedRootsRejectsNetworkAndDevicePathsLexically(t *testing.T)
 func TestUnrestrictedPathsStillEnforceDestructiveAuthorization(t *testing.T) {
 	t.Parallel()
 	sub := &PreparedSubmission{
-		Op:      "vep/delete",
+		Op:      "data/remove",
 		Kind:    KindJob,
-		Params:  map[string]any{},
+		Params:  map[string]any{"dataset": "vep"},
 		Deletes: true,
 	}
 	// Allowed == nil, AllowDestructive == false -> MUST reject with 403 destructive!

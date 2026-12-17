@@ -139,7 +139,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           pixi run python -c "from wgsextract_cli.core.config import save_config; save_config({'reference_library': 'reference'})"
-          pixi run python -m wgsextract_cli.main ref bootstrap --ref reference
+          pixi run python -m wgsextract_cli.main data get bootstrap --ref reference
       - name: Install pinned hs38 release assets
         if: inputs.reference
         shell: bash

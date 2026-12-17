@@ -289,7 +289,7 @@ def test_2609_liftover_never_downloads_a_missing_chain(tmp_path, monkeypatch, li
     refused = lift(input=raw, target="38", ref=lib)
     assert refused.status == "failed"
     assert "GRCh37_to_GRCh38.chain.gz" in refused.error.message
-    assert "wgsextract ref bootstrap" in refused.error.message
+    assert "wgsextract data get bootstrap" in refused.error.message
     assert "--download" not in refused.error.message
 
 

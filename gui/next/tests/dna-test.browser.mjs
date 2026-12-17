@@ -389,7 +389,7 @@ test(
             mode: consentMode,
             approval: consentMode === "blocked" ? undefined : "aadr-ticket-1",
             origins: ["https://dataverse.harvard.edu"],
-            folders: ["/fixtures/ref/aadr"],
+            folders: ["/fixtures/library/aadr"],
             files: ["v66.p1_2m.snp"],
             downloadBytes: 135_000_000,
           },
@@ -502,7 +502,7 @@ test(
             mode: "low",
             approval: `ticket-${current.jobId}`,
             origins: ["https://dataverse.harvard.edu"],
-            folders: ["/fixtures/ref/aadr"],
+            folders: ["/fixtures/library/aadr"],
             files: ["v66.p1_2m.snp"],
             downloadBytes: 135_000_000,
           },
@@ -587,7 +587,7 @@ test(
       return route.fulfill({
         json: current ?? {
           id: "aadr-return-job",
-          op: "ref/aadr",
+          op: "data/get",
           lane: "download",
           status: "running",
           created: "2026-01-01",
@@ -599,7 +599,7 @@ test(
       if (payload.approval) {
         jobList.push({
           id: "aadr-return-job",
-          op: "ref/aadr",
+          op: "data/get",
           lane: "download",
           status: "running",
           created: "2026-01-01",
@@ -612,7 +612,7 @@ test(
             mode: "low",
             approval: "aadr-return-ticket",
             origins: ["https://dataverse.harvard.edu"],
-            folders: ["/fixtures/ref/aadr"],
+            folders: ["/fixtures/library/aadr"],
             files: ["v66.p1_2m.snp"],
             downloadBytes: 135_000_000,
           },
@@ -664,7 +664,7 @@ test(
     await missingTargets.waitFor();
     assert.equal(await aadr2m.isDisabled(), true);
 
-    // Complete the AADR install; JobsStore observes ref/aadr succeeding and refreshes inventory without reopening.
+    // Complete the AADR install; JobsStore observes data/get succeeding and refreshes inventory without reopening.
     jobList[0] = { ...jobList[0], status: "succeeded", finished: "2026-01-01T00:01:00Z" };
     aadrState = "installed";
     await triggerJobsPoll(page, () => jobsPolls);
@@ -675,7 +675,7 @@ test(
     targetsState = "installed";
     jobList.push({
       id: "targets-install-elsewhere",
-      op: "ref/microarray-targets",
+      op: "data/get",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:02:00Z",
@@ -774,7 +774,7 @@ test(
     aadrState = "installed";
     jobList.push({
       id: "aadr-reinstall-2",
-      op: "ref/aadr",
+      op: "data/get",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:02:00Z",
@@ -986,7 +986,7 @@ test(
     aadrState = "installed";
     jobList.push({
       id: "aadr-reinstall-2238",
-      op: "ref/aadr",
+      op: "data/get",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:02:00Z",
@@ -1007,7 +1007,7 @@ test(
     aadrState = "installed";
     jobList.push({
       id: "aadr-reinstall-2238-b",
-      op: "ref/aadr",
+      op: "data/get",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:03:00Z",
@@ -1191,7 +1191,7 @@ test(
     holdSlowRead = true;
     jobList.push({
       id: "aadr-bg-refresh-2238",
-      op: "ref/aadr",
+      op: "data/get",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:01:00Z",
@@ -1308,7 +1308,7 @@ test(
     aadrState = "installed";
     jobList.push({
       id: "aadr-reinstall-after-fail-2238",
-      op: "ref/aadr",
+      op: "data/get",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:02:00Z",

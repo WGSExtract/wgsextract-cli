@@ -23,12 +23,12 @@ identify the exact public SNP-only sources.
 Install the marker resource **explicitly**, then select the additional panel:
 
 ```sh
-wgsextract ref aadr --install --ref reference
+wgsextract data get aadr --ref reference
 wgsextract microarray --input sample.bam --ref reference \
   --formats aadr_2m --aadr-sample-id sample01 --outdir out/aadr-2m
 ```
 
-`ref aadr --install` uses the existing resumable, shared-download mechanism and
+`data get aadr` uses the existing resumable, shared-download mechanism and
 verifies the pinned SHA256 before installing
 `reference/aadr/v66.p1_2M.aadr.patch.PUB.snp`. The library can also be selected
 through the existing `reference_library` setting in `config.toml`. Pass the same
@@ -36,7 +36,7 @@ library to the extraction (a FASTA under its `genomes/` directory is also suppor
 The marker data are **not bundled**. `microarray` checks that the file is present
 and hash-correct before calling; it never automatically fetches or repairs it.
 For GRCh38 input, the library also needs `GRCh37_to_GRCh38.chain.gz`, which
-reference bootstrap v1 installs (`wgsextract ref bootstrap`). T2T remains
+reference bootstrap v1 installs (`wgsextract data get bootstrap`). T2T remains
 unsupported.
 
 The 2M panel contains **2,142,271** GRCh37 SNPs, including every current v66.p1

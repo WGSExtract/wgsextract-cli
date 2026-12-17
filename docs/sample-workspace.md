@@ -156,7 +156,7 @@ at = "2026-11-04T22:31:02+00:00"
 | `target_depths` | `inspect --detailed`, else a read count on first use | the low-depth warning of `call small`/`indel`, `microarray` and `lineage`; how `ancestry admixture --paint` reads a BAM/CRAM |
 | `read_length`, `mean_coverage` | `inspect` | `target_depths`; shown by `library facts` |
 | `somalier_sex` | `ancestry relate` (chrX heterozygosity, chrY depth) | checked against `sex`: a disagreement is a `sex_mismatch` warning |
-| `superpopulation` | `ancestry relate` with `ref somalier --install` | shown by `library facts` |
+| `superpopulation` | `ancestry relate` with `data get somalier` | shown by `library facts` |
 | `ancestry` | `ancestry admixture` (K=7 reference mixture shares of at least 0.5%) | the personal report; shown by `library facts` |
 | `contamination` | `qc contamination` (VerifyBamID2 FREEMIX) | the contamination warning of `call small`/`indel`, `microarray` and `lineage`; confidence labels of rare and clinical findings in the genome folder; the personal report |
 

@@ -258,8 +258,8 @@ def test_1179_undated_clinvar_release_stays_unknown(runs, tmp_path):
     ]
     assert (clinvar["release"], clinvar["release_basis"]) == (None, "unrecorded")
     answers = _answers(tmp_path / "answers.json", "2026-11-15")
-    result = api.ref.recheck(
-        api.RefRecheckParams(manifests=(runs["undated"],), answers=answers)
+    result = api.data.recheck(
+        api.DataRecheckParams(manifests=(runs["undated"],), answers=answers)
     )
     (checked,) = [r for r in result.details["resources"] if r["id"] == "clinvar"]
     assert checked["status"] == "unknown"
@@ -423,8 +423,8 @@ def test_1179_offline_answers_match_a_mocked_online_query(runs, tmp_path, monkey
             server.url_for("vcf_GRCh38/weekly/"),
         )
         saved = tmp_path / "answers.json"
-        online = api.ref.recheck(
-            api.RefRecheckParams(manifests=manifests, online=True, save_answers=saved)
+        online = api.data.recheck(
+            api.DataRecheckParams(manifests=manifests, online=True, save_answers=saved)
         )
         # The only request is a GET of the public listing: no query, body or
         # sample-derived text (the release name is all that comes back).
@@ -434,7 +434,9 @@ def test_1179_offline_answers_match_a_mocked_online_query(runs, tmp_path, monkey
         for private in ("S1", "MUTYH", ":11", str(tmp_path), "2026-10-15"):
             assert private not in sent
         assert "Content-Length" not in headers
-    offline = api.ref.recheck(api.RefRecheckParams(manifests=manifests, answers=saved))
+    offline = api.data.recheck(
+        api.DataRecheckParams(manifests=manifests, answers=saved)
+    )
 
     def comparison(result: Any) -> list[tuple[Any, ...]]:
         return [
@@ -461,8 +463,8 @@ def test_1179_offline_answers_match_a_mocked_online_query(runs, tmp_path, monkey
     # A report rests on its analyses: rerun those first, then the report.
     assert "release 2026-11-15" in stale["next_step"]
     assert "'annotate clinvar --clinvar-file FILE'" in stale["next_step"]
-    # ref clinvar may install an older pinned snapshot, and says so.
-    assert "'wgsextract ref clinvar' installs the release" in stale["next_step"]
+    # data get clinvar may install an older pinned snapshot, and says so.
+    assert "'wgsextract data get clinvar' installs the release" in stale["next_step"]
     assert stale["next_step"].endswith("rerun annotate clinvar, report make.")
     provenance = offline.details["answers"]
     assert provenance["mode"] == "answers_file" and provenance["path"] == str(saved)
@@ -480,8 +482,8 @@ def test_1179_failed_lookup_is_an_error_never_up_to_date(runs, monkeypatch):
             ("clinvar", "hg38"),
             server.url_for("gone/"),
         )
-        result = api.ref.recheck(
-            api.RefRecheckParams(manifests=(runs["november"],), online=True)
+        result = api.data.recheck(
+            api.DataRecheckParams(manifests=(runs["november"],), online=True)
         )
     (clinvar,) = [r for r in result.details["resources"] if r["id"] == "clinvar"]
     assert clinvar["status"] == "lookup_error"
@@ -496,8 +498,8 @@ def test_1179_truncated_listing_is_a_lookup_error(runs, monkeypatch):
             ("clinvar", "hg38"),
             server.url_for("weekly/"),
         )
-        result = api.ref.recheck(
-            api.RefRecheckParams(manifests=(runs["november"],), online=True)
+        result = api.data.recheck(
+            api.DataRecheckParams(manifests=(runs["november"],), online=True)
         )
     (clinvar,) = [r for r in result.details["resources"] if r["id"] == "clinvar"]
     assert clinvar["status"] == "lookup_error"
@@ -506,8 +508,8 @@ def test_1179_truncated_listing_is_a_lookup_error(runs, monkeypatch):
 def test_1179_default_and_offline_paths_make_no_request(
     runs, tmp_path, blocked_network
 ):
-    refused = api.ref.recheck(
-        api.RefRecheckParams(manifests=(runs["october"],)), check=False
+    refused = api.data.recheck(
+        api.DataRecheckParams(manifests=(runs["october"],)), check=False
     )
     assert refused.exit_code == 2 and refused.error
     message = refused.error.message
@@ -519,8 +521,8 @@ def test_1179_default_and_offline_paths_make_no_request(
     assert destination == "ftp.ncbi.nlm.nih.gov"
     answers = _answers(tmp_path / "answers.json", "2026-11-15")
     assert (
-        api.ref.recheck(
-            api.RefRecheckParams(manifests=(runs["october"],), answers=answers)
+        api.data.recheck(
+            api.DataRecheckParams(manifests=(runs["october"],), answers=answers)
         ).exit_code
         == 0
     )
@@ -532,21 +534,21 @@ def test_1179_unsupported_answers_and_unrecorded_manifests(runs, tmp_path):
     bad.write_text(
         json.dumps({"schema": "something/2", "answers": []}), encoding="utf-8"
     )
-    result = api.ref.recheck(
-        api.RefRecheckParams(manifests=(runs["october"],), answers=bad), check=False
+    result = api.data.recheck(
+        api.DataRecheckParams(manifests=(runs["october"],), answers=bad), check=False
     )
     assert result.error and result.error.code == "unsupported_schema"
     old = json.loads(runs["october"].read_text(encoding="utf-8"))
     del old["resources"]
     legacy = tmp_path / "legacy.manifest.json"
     legacy.write_text(json.dumps(old), encoding="utf-8")
-    refused = api.ref.recheck(
-        api.RefRecheckParams(manifests=(legacy,), answers=bad), check=False
+    refused = api.data.recheck(
+        api.DataRecheckParams(manifests=(legacy,), answers=bad), check=False
     )
     assert refused.error and refused.error.code == "unsupported_schema"
     answers = _answers(tmp_path / "answers.json", "2026-11-15")
-    checked = api.ref.recheck(
-        api.RefRecheckParams(manifests=(legacy,), answers=answers)
+    checked = api.data.recheck(
+        api.DataRecheckParams(manifests=(legacy,), answers=answers)
     )
     assert checked.details["unrecorded_manifests"] == [str(legacy)]
     assert checked.details["resources"] == []
@@ -574,8 +576,8 @@ def test_1363_offline_answers_allow_omitted_build_and_latest(
         ),
         encoding="utf-8",
     )
-    result = api.ref.recheck(
-        api.RefRecheckParams(manifests=(runs["october"],), answers=answers)
+    result = api.data.recheck(
+        api.DataRecheckParams(manifests=(runs["october"],), answers=answers)
     )
     (clinvar,) = [r for r in result.details["resources"] if r["id"] == "clinvar"]
     assert (clinvar["status"], clinvar["latest_release"]) == expected
@@ -591,8 +593,8 @@ def test_1363_identical_releases_at_different_paths_are_rechecked_separately(tmp
     answers = _answers(tmp_path / "answers.json", "2026-11-15")
 
     def installed(manifests):
-        result = api.ref.recheck(
-            api.RefRecheckParams(manifests=manifests, answers=answers)
+        result = api.data.recheck(
+            api.DataRecheckParams(manifests=manifests, answers=answers)
         )
         return [
             (
@@ -627,8 +629,8 @@ def test_1363_a_changed_installation_is_not_necessarily_latest(
     document["resources"][0]["path"] = str(installed)
     manifest.write_text(json.dumps(document), encoding="utf-8")
     answers = _answers(tmp_path / "answers.json", latest)
-    result = api.ref.recheck(
-        api.RefRecheckParams(manifests=(manifest,), answers=answers)
+    result = api.data.recheck(
+        api.DataRecheckParams(manifests=(manifest,), answers=answers)
     )
     (clinvar,) = result.details["resources"]
     assert (clinvar["installed"], clinvar["installed_release"]) == (
@@ -663,8 +665,8 @@ def test_1363_recheck_survives_an_unreadable_or_corrupt_installation(
     manifest.write_text(json.dumps(document), encoding="utf-8")
     answers = _answers(tmp_path / "answers.json", "2026-11-15")
     try:
-        result = api.ref.recheck(
-            api.RefRecheckParams(manifests=(manifest,), answers=answers)
+        result = api.data.recheck(
+            api.DataRecheckParams(manifests=(manifest,), answers=answers)
         )
     finally:
         damaged.chmod(0o600)
@@ -675,8 +677,8 @@ def test_1363_recheck_survives_an_unreadable_or_corrupt_installation(
 
 def test_1363_compact_answer_date_can_match_the_release_used(runs, tmp_path):
     answers = _answers(tmp_path / "answers.json", "20261115")
-    result = api.ref.recheck(
-        api.RefRecheckParams(manifests=(runs["november"],), answers=answers)
+    result = api.data.recheck(
+        api.DataRecheckParams(manifests=(runs["november"],), answers=answers)
     )
     (clinvar,) = [r for r in result.details["resources"] if r["id"] == "clinvar"]
     assert (clinvar["status"], clinvar["next_step"]) == ("up_to_date", None)
@@ -687,8 +689,8 @@ def test_1179_answers_older_than_the_release_used_never_suggest_a_downgrade(
     runs, tmp_path
 ):
     answers = _answers(tmp_path / "answers.json", "2026-10-15")
-    result = api.ref.recheck(
-        api.RefRecheckParams(manifests=(runs["november"],), answers=answers)
+    result = api.data.recheck(
+        api.DataRecheckParams(manifests=(runs["november"],), answers=answers)
     )
     (clinvar,) = [r for r in result.details["resources"] if r["id"] == "clinvar"]
     assert (clinvar["status"], clinvar["next_step"]) == ("unknown", None)
@@ -698,8 +700,8 @@ def test_1179_answers_older_than_the_release_used_never_suggest_a_downgrade(
 def test_1179_an_unordered_release_is_not_warned_about_as_newer(runs, tmp_path):
     # Copilot review of #1363: different_release warned newer_release_available.
     answers = _answers(tmp_path / "answers.json", "weekly-48")
-    result = api.ref.recheck(
-        api.RefRecheckParams(manifests=(runs["november"],), answers=answers)
+    result = api.data.recheck(
+        api.DataRecheckParams(manifests=(runs["november"],), answers=answers)
     )
     (clinvar,) = [r for r in result.details["resources"] if r["id"] == "clinvar"]
     assert clinvar["status"] == "different_release"

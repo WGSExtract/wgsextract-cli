@@ -68,7 +68,7 @@ build (GRCh37, GRCh38, CHM13 v2.0) in both chromosome spellings, as
 chip template's markers from its native build (Build 36 for FTDNA v1 and
 23andMe v2, GRCh38 for SelfDecode and FTDNA's Y files, GRCh37 for the rest)
 with the bootstrap's Ensembl and T2T (CC0) liftOver chains. Nothing is built
-or downloaded at run time: `microarray` asks for `wgsextract ref bootstrap`
+or downloaded at run time: `microarray` asks for `wgsextract data get bootstrap`
 when the library lacks bootstrap v1. Other input builds must be realigned.
 The input stays local; see [network permissions](privacy.md). Reads below MAPQ 10 are ignored: ambiguous
 mapping becomes a no-call, not a guessed homozygote.
@@ -294,7 +294,7 @@ folder beside the input. The input is never overwritten.
   `chm13v2-grch38`). A pair without a direct chain goes through GRCh37 or
   GRCh38 (Build 36 to or from T2T goes through GRCh37). Chains are never
   inverted: each direction has its own chain. A missing chain is named in the
-  error with a pointer to `wgsextract ref bootstrap`; nothing is downloaded,
+  error with a pointer to `wgsextract data get bootstrap`; nothing is downloaded,
   and the genotypes never leave the computer. `--targets` lists the builds the installed chains
   reach from the input (`--targets --values` prints them for the desktop app).
 - **Dropped markers:** a marker is kept only when every chain places it

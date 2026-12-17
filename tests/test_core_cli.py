@@ -474,7 +474,7 @@ def test_1214_saving_config_refuses_to_overwrite_invalid_toml(
 
 def test_config_with_utf8_bom_is_read_and_updated(temp_config):
     # Issue #554: Windows PowerShell 5 and older Notepad save UTF-8 with a BOM;
-    # such a config.toml was ignored and `ref bootstrap` refused to update it.
+    # such a config.toml was ignored and `data get bootstrap` refused to update it.
     temp_config.write_bytes(b"\xef\xbb\xbfreference_library = 'D:\\wgse\\reflib'\r\n")
     config.reload_settings()
     assert config.settings["reference_library"] == "D:\\wgse\\reflib"

@@ -39,7 +39,7 @@ PATH for each exact file you approve. A FASTA and its indexes are separate.
 Set up the reference library once, then check a FASTA if a command complains:
   wgsextract ref list
   wgsextract ref get hs38
-  wgsextract ref bootstrap
+  wgsextract data get bootstrap
   wgsextract ref check --ref hs38.fa
 """,
     ),

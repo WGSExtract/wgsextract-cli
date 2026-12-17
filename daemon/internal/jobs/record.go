@@ -1112,31 +1112,7 @@ func SupportsStepResume(params map[string]any) bool {
 
 var (
 	downloadInstallers = map[string]struct{}{
-		"ref/aadr":                {},
-		"ref/alphamissense":       {},
-		"ref/ancestry":            {},
-		"ref/bootstrap":           {},
-		"ref/cadd":                {},
-		"ref/clinvar":             {},
-		"ref/dbsnp":               {},
-		"ref/gene-map":            {},
-		"ref/gerp":                {},
-		"ref/get":                 {},
-		"ref/gnomad-sv":           {},
-		"ref/imputation":          {},
-		"ref/pharmgkb":            {},
-		"ref/phylop":              {},
-		"ref/revel":               {},
-		"ref/somalier":            {},
-		"ref/spliceai":            {},
-		"vep/download":            {},
-	}
-	optInDownloadInstallers = map[string]struct{}{
-		"ref/acmg-data":  {},
-		"ref/cytobands":  {},
-		"ref/gnomad":     {},
-		"ref/gtex":       {},
-		"ref/regulatory": {},
+		"ref/get": {},
 	}
 	readsExtractPresets = map[string]struct{}{
 		"mt":       {},
@@ -1165,19 +1141,23 @@ func IsDownload(op string, params map[string]any) bool {
 	if _, ok := downloadInstallers[op]; ok {
 		return true
 	}
+	if op == "data/get" {
+		dataset := strParam(params, "dataset")
+		if dataset == "ybrowse" {
+			return !truthy(params["snapshot"]) && !truthy(params["grch37"])
+		}
+		if dataset == "regulatory" && truthy(params["bed"]) {
+			return false
+		}
+		if dataset == "microarray-targets" {
+			return false
+		}
+		return true
+	}
 	if op == "library/examples" {
 		if boolParam(params, "test_genome") {
 			return boolParam(params, "install")
 		}
-		return boolParam(params, "download")
-	}
-	if op == "ref/ybrowse" {
-		return !truthy(params["snapshot"]) && !truthy(params["grch37"])
-	}
-	if op == "ref/regulatory" && truthy(params["bed"]) {
-		return false
-	}
-	if _, ok := optInDownloadInstallers[op]; ok {
 		return boolParam(params, "download")
 	}
 	return false
@@ -1186,7 +1166,7 @@ func IsDownload(op string, params map[string]any) bool {
 // JobDeletesData reports whether op/params delete user or reference data, matching operations.py.
 func JobDeletesData(op string, params map[string]any) bool {
 	switch op {
-	case RemoveSourceOp, ReferenceRemovalOp, "vep/delete":
+	case RemoveSourceOp, ReferenceRemovalOp, "data/remove":
 		return true
 	}
 	if boolParam(params, "delete") {
@@ -1371,6 +1351,10 @@ func recipeSelector(op string, params map[string]any) string {
 	case "ref/check":
 		if boolParam(params, "count_ns") {
 			return "count-ns"
+		}
+	case "data/get", "data/check", "data/remove":
+		if ds := strParam(params, "dataset"); ds != "" {
+			return ds
 		}
 	}
 	return ""

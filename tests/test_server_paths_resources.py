@@ -154,16 +154,22 @@ def test_1087_trio_proband_overrides_unused_inputs_for_output_inference(
 
 
 @pytest.mark.parametrize(
-    "op", ["ref/gene-map", "ref/clinvar", "ref/status", "ref/list"]
+    ("op", "extra"),
+    [
+        ("data/get", {"dataset": "gene-map"}),
+        ("data/get", {"dataset": "clinvar"}),
+        ("ref/status", {}),
+        ("ref/list", {}),
+    ],
 )
-def test_path_guard_checks_the_library_above_a_genomes_fasta(tmp_path, op):
+def test_path_guard_checks_the_library_above_a_genomes_fasta(tmp_path, op, extra):
     # PR #458 review: a FASTA in <library>/genomes names that library, which
     # these commands write into or read, so the library must be allowed too.
     genomes = tmp_path / "library" / "genomes"
     genomes.mkdir(parents=True)
     fasta = genomes / "hg38.fa"
     fasta.write_bytes(b">chr1\nA\n")
-    params = params_from_json(find(op), {"ref": str(fasta)})
+    params = params_from_json(find(op), {**extra, "ref": str(fasta)})
     with pytest.raises(RequestError) as refused:
         PathGuard([genomes]).check(params)
     assert refused.value.code == "path_not_allowed"
@@ -171,9 +177,16 @@ def test_path_guard_checks_the_library_above_a_genomes_fasta(tmp_path, op):
 
 
 @pytest.mark.xdist_group("server_paths_resources_home_daemon")
-@pytest.mark.parametrize("op", ["ref/clinvar", "ref/status", "ref/list"])
+@pytest.mark.parametrize(
+    ("op", "extra"),
+    [
+        ("data/get", {"dataset": "clinvar"}),
+        ("ref/status", {}),
+        ("ref/list", {}),
+    ],
+)
 def test_path_guard_checks_the_library_of_a_home_relative_fasta(
-    _home_relative_daemon, monkeypatch, op
+    _home_relative_daemon, monkeypatch, op, extra
 ):
     # PR #458 review: ~/lib/genomes/x.fa wasn't expanded before the library
     # check, so a server allowing only ~/lib/genomes wrote into ~/lib.
@@ -181,15 +194,15 @@ def test_path_guard_checks_the_library_of_a_home_relative_fasta(
     for name in ("HOME", "USERPROFILE"):
         monkeypatch.setenv(name, str(home_root))
     status, body = shared_client.request(
-        "POST", f"/ops/{op}", {"ref": "~/lib/genomes/x.fa"}
+        "POST", f"/ops/{op}", {**extra, "ref": "~/lib/genomes/x.fa"}
     )
     assert (status, body["error"]["code"]) == (403, "path_not_allowed")
     # A Python caller's Params are checked the same way.
     with pytest.raises(RequestError, match="outside the folders"):
-        PathGuard([genomes]).check(find(op).params(ref="~/lib/genomes/x.fa"))
+        PathGuard([genomes]).check(find(op).params(**extra, ref="~/lib/genomes/x.fa"))
 
 
-@pytest.mark.parametrize("op", ["call/impute", "ref/imputation"])
+@pytest.mark.parametrize("op", ["call/impute", "data/get"])
 def test_732_imputation_checks_the_library_above_an_allowed_fasta(tmp_path, op):
     genomes = tmp_path / "library" / "genomes"
     genomes.mkdir(parents=True)
@@ -198,6 +211,8 @@ def test_732_imputation_checks_the_library_above_an_allowed_fasta(tmp_path, op):
     request = {"ref": str(fasta), "chromosomes": "chr20"}
     if op == "call/impute":
         request["vcf_input"] = str(genomes / "chip.vcf.gz")
+    else:
+        request["dataset"] = "imputation"
     params = params_from_json(find(op), request)
     with pytest.raises(RequestError) as error:
         PathGuard([genomes]).check(params)
@@ -205,13 +220,10 @@ def test_732_imputation_checks_the_library_above_an_allowed_fasta(tmp_path, op):
     PathGuard([tmp_path / "library"]).check(params)
 
 
-@pytest.mark.parametrize(
-    ("op", "delete"),
-    [("call/impute", False), ("ref/imputation", False), ("ref/imputation", True)],
-)
+@pytest.mark.parametrize("op", ["call/impute", "data/get", "data/remove"])
 @pytest.mark.parametrize("configured", ["reference_library", "reference_fasta"])
 def test_732_omitted_imputation_ref_cannot_escape_allowed_roots(
-    tmp_path, monkeypatch, op, delete, configured
+    tmp_path, monkeypatch, op, configured
 ):
     allowed = tmp_path / "allowed"
     allowed.mkdir()
@@ -229,7 +241,7 @@ def test_732_omitted_imputation_ref_cannot_escape_allowed_roots(
     if op == "call/impute":
         request["vcf_input"] = str(allowed / "chip.vcf.gz")
     else:
-        request["delete"] = delete
+        request["dataset"] = "imputation"
     with pytest.raises(RequestError) as error:
         PathGuard([allowed], allow_destructive=True).check(
             params_from_json(find(op), request)
@@ -370,14 +382,12 @@ def test_1186_server_refuses_unauthorized_grch37_ybrowse_paths(
             link.symlink_to(outside, target_is_directory=is_directory)
         except OSError:
             pytest.skip("symlinks are unavailable")
-        request = {"ref": str(library), "grch37": True}
-        status, body = shared_client.request("POST", "/ops/ref/ybrowse", request)
+        request = {"dataset": "ybrowse", "ref": str(library), "grch37": True}
+        status, body = shared_client.request("POST", "/ops/data/get", request)
         assert (status, body["error"]["code"]) == (403, "path_not_allowed"), body
 
 
-@pytest.mark.parametrize(
-    "op", ["ref/regulatory", "annotate/regulatory", "annotate/chain"]
-)
+@pytest.mark.parametrize("op", ["data/get", "annotate/regulatory", "annotate/chain"])
 def test_1624_screen_refuses_a_downloads_symlink_outside_the_library(tmp_path, op):
     library = tmp_path / "library"
     library.mkdir()
@@ -388,7 +398,9 @@ def test_1624_screen_refuses_a_downloads_symlink_outside_the_library(tmp_path, o
     except OSError:
         pytest.skip("symlinks are unavailable")
     request = {"ref": str(library)}
-    if op != "ref/regulatory":
+    if op == "data/get":
+        request["dataset"] = "regulatory"
+    else:
         request["input"] = str(library / "sample.vcf")
     if op == "annotate/chain":
         request["annotations"] = "regulatory"
@@ -401,10 +413,10 @@ def test_1624_screen_refuses_a_downloads_symlink_outside_the_library(tmp_path, o
 @pytest.mark.parametrize(
     ("op", "receipt", "pairs"),
     [
-        ("ref/gtex", False, None),
+        ("data/get", False, None),
         ("annotate/gtex", True, None),
         ("annotate/chain", True, None),
-        ("ref/gtex", False, "Whole_Blood"),
+        ("data/get", False, "Whole_Blood"),
         ("annotate/chain", True, "Whole_Blood"),
     ],
 )
@@ -427,7 +439,9 @@ def test_gtex_1662_1669_refuses_track_and_receipt_symlinks_outside_library(
     request = {"ref": str(library)}
     if pairs:
         request["pairs"] = pairs
-    if op != "ref/gtex":
+    if op == "data/get":
+        request["dataset"] = "gtex"
+    else:
         request["input"] = str(library / "sample.vcf")
     if op == "annotate/chain":
         request["annotations"] = "gtex"
@@ -436,8 +450,8 @@ def test_gtex_1662_1669_refuses_track_and_receipt_symlinks_outside_library(
     assert error.value.code == "path_not_allowed"
 
 
-@pytest.mark.parametrize("op", ["ref/gtex", "ref/regulatory"])
-def test_2009_download_refuses_an_escaping_segment_progress_file(tmp_path, op):
+@pytest.mark.parametrize("dataset", ["gtex", "regulatory"])
+def test_2009_download_refuses_an_escaping_segment_progress_file(tmp_path, dataset):
     # #2009 review: saving segmented-download progress writes this temporary
     # file, so a link there must not let the download write outside the library.
     from wgsextract_cli.core import gtex_data, regulatory_data
@@ -445,7 +459,7 @@ def test_2009_download_refuses_an_escaping_segment_progress_file(tmp_path, op):
     library = tmp_path / "library"
     table = (
         gtex_data.path(str(library))
-        if op == "ref/gtex"
+        if dataset == "gtex"
         else regulatory_data.path(str(library))
     )
     table.parent.mkdir(parents=True)
@@ -455,16 +469,14 @@ def test_2009_download_refuses_an_escaping_segment_progress_file(tmp_path, op):
         table.with_name(f"{table.name}.partial.segments.tmp").symlink_to(outside)
     except OSError:
         pytest.skip("symlinks are unavailable")
-    request = {"ref": str(library)}
-    PathGuard([library]).check(params_from_json(find(op), request))
+    request = {"dataset": dataset, "ref": str(library)}
+    PathGuard([library]).check(params_from_json(find("data/check"), request))
     with pytest.raises(RequestError) as error:
-        PathGuard([library]).check(
-            params_from_json(find(op), {**request, "download": True})
-        )
+        PathGuard([library]).check(params_from_json(find("data/get"), request))
     assert error.value.code == "path_not_allowed"
 
 
-@pytest.mark.parametrize("op", ["call/impute", "ref/imputation"])
+@pytest.mark.parametrize("op", ["call/impute", "data/get"])
 @pytest.mark.parametrize("escape", ["panel-folder", "binary", "marker-path"])
 def test_732_imputation_rejects_escaping_panel_paths(tmp_path, op, escape):
     from wgsextract_cli.core import imputation_panel
@@ -497,6 +509,8 @@ def test_732_imputation_rejects_escaping_panel_paths(tmp_path, op, escape):
     request = {"ref": str(library), "chromosomes": "chr20"}
     if op == "call/impute":
         request["vcf_input"] = str(library / "chip.vcf.gz")
+    else:
+        request["dataset"] = "imputation"
     with pytest.raises(RequestError) as error:
         PathGuard([library]).check(params_from_json(find(op), request))
     assert error.value.code == "path_not_allowed"
@@ -589,15 +603,22 @@ def test_a_library_list_request_checks_the_library_it_falls_back_to(
         shared_client.events(body["id"])
 
 
-@pytest.mark.parametrize("op", ["ref/clinvar", "ref/status", "ref/list"])
-def test_params_from_json_rejects_a_fasta_named_through_dotdot(tmp_path, op):
+@pytest.mark.parametrize(
+    ("op", "extra"),
+    [
+        ("data/get", {"dataset": "clinvar"}),
+        ("ref/status", {}),
+        ("ref/list", {}),
+    ],
+)
+def test_params_from_json_rejects_a_fasta_named_through_dotdot(tmp_path, op, extra):
     # PR #499 review: a request spelled this way could bypass the guard when
     # the command collapsed the `..` and read the library above genomes.
     fasta = tmp_path / "lib" / "genomes" / "absent" / ".." / "x.fa"
     with pytest.raises(
         RequestError, match=r"'ref' must not contain a '\.\.' component"
     ):
-        params_from_json(find(op), {"ref": str(fasta)})
+        params_from_json(find(op), {**extra, "ref": str(fasta)})
 
 
 def test_a_library_list_request_checks_a_configured_fasta_link(
@@ -691,7 +712,9 @@ def test_2247_download_review_refuses_a_linked_mirror_staging_file(tmp_path, tar
         (staging / "assembled").symlink_to(external)
     except OSError:
         pytest.skip("symlinks are unavailable")
-    params = params_from_json(find("ref/alphamissense"), {"ref": str(library)})
+    params = params_from_json(
+        find("data/get"), {"dataset": "alphamissense", "ref": str(library)}
+    )
     with pytest.raises(RequestError) as error:
         public_download_plan(params, PathGuard([library]))
     assert error.value.code == "path_not_allowed"

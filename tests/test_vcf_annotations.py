@@ -235,7 +235,7 @@ def test_1901_spliceai_annotation_rejects_modified_managed_scores(
         server.files["scores.vcf.gz"] = source.read_bytes()
         server.files["scores.vcf.gz.tbi"] = Path(f"{source}.tbi").read_bytes()
         monkeypatch.setitem(ar.SPLICEAI_URLS, "hg38", server.url_for("scores.vcf.gz"))
-        api.ref.spliceai(api.RefSpliceaiParams(ref=library))
+        api.data.get(api.DataGetParams(dataset="spliceai", ref=library))
 
     dest = library / "downloads" / "spliceai_hg38.vcf.gz"
     dest.write_bytes(scores(tmp_path / "other.vcf.gz", "0.1").read_bytes())
@@ -293,7 +293,7 @@ def test_spliceai_uses_the_library_file_of_the_vcfs_build(tmp_path):
 def test_spliceai_without_scores_names_the_ref_command(tmp_path):
     sample = _sample(tmp_path, SAMPLE_ROWS)
     (tmp_path / "lib" / "downloads").mkdir(parents=True)
-    with pytest.raises(WGSExtractError, match="wgsextract ref spliceai"):
+    with pytest.raises(WGSExtractError, match="wgsextract data get spliceai"):
         run_wgsextract("annotate", "spliceai", "--input", sample,
                        "--ref", str(tmp_path / "lib"))  # fmt: skip
     assert sorted(os.listdir(tmp_path / "in")) == ["sample.vcf.gz", "sample.vcf.gz.tbi"]

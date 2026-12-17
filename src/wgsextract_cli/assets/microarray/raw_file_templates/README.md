@@ -1,6 +1,6 @@
 # Microarray templates shipped with the CLI
 
-Most templates come with the reference library (`ref bootstrap`). These are the
+Most templates come with the reference library (`data get bootstrap`). These are the
 ones it lacks; `microarray` searches here last. A body file holds one marker per
 line (rsID, chromosome, position, tab-separated) and is gzipped; the head file
 is written as-is at the top of the output.

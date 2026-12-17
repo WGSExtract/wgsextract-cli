@@ -27,7 +27,7 @@
       makes: "Nucleus array export", markers: "≈ 650 k markers", formats: [["nucleus", "2025"]] },
     { id: "aadr", name: "AADR (Reich Lab)", mark: "R", tone: 6, uploads: false, advanced: true,
       makes: "PLINK + EIGENSTRAT for research tools", markers: "1240K / HO / 2M panels",
-      formats: [["aadr_1240k", "1240K"], ["aadr_ho", "Human Origins"], ["aadr_1240k+ho", "1240K + HO"], ["aadr_2m", "2M (needs ref aadr)"]] },
+      formats: [["aadr_1240k", "1240K"], ["aadr_ho", "Human Origins"], ["aadr_1240k+ho", "1240K + HO"], ["aadr_2m", "2M (needs data get aadr)"]] },
   ];
 
   data.references = [
@@ -50,15 +50,15 @@
   ];
 
   data.resources = [
-    { id: "microarray-targets", name: "Microarray targets", op: "ref/microarray-targets", size: "310 MB", state: "installed", use: "DNA-test files" },
+    { id: "microarray-targets", name: "Microarray targets", op: "data/check", size: "310 MB", state: "installed", use: "DNA-test files" },
     { id: "ancestry", name: "Ancestry reference (HGDP+1KG)", op: "ancestry/admixture", size: "16 MB", state: "installed", use: "Ancestry proportions" },
-    { id: "ybrowse", name: "YBrowse SNP positions", op: "ref/ybrowse", size: "480 MB", state: "update", use: "Y-SNP names" },
-    { id: "clinvar", name: "ClinVar", op: "ref/clinvar", size: "160 MB", state: "installed", use: "Variant annotation" },
-    { id: "gnomad", name: "gnomAD allele frequencies", op: "ref/gnomad", size: "≈ 26 GB", state: "available", use: "Variant annotation" },
-    { id: "revel", name: "REVEL", op: "ref/revel", size: "≈ 0.6 GB", state: "available", use: "Missense scores" },
-    { id: "cadd", name: "CADD", op: "ref/cadd", size: "≈ 85 GB", state: "available", use: "Deleteriousness" },
-    { id: "vep", name: "VEP cache (GRCh38)", op: "vep/download", size: "≈ 26 GB", state: "available", use: "Full VEP annotation" },
-    { id: "aadr", name: "AADR v66 2M panel", op: "ref/aadr", size: "≈ 3 GB", state: "available", use: "Research panel exports" },
+    { id: "ybrowse", name: "YBrowse SNP positions", op: "data/get", size: "480 MB", state: "update", use: "Y-SNP names" },
+    { id: "clinvar", name: "ClinVar", op: "data/get", size: "160 MB", state: "installed", use: "Variant annotation" },
+    { id: "gnomad", name: "gnomAD allele frequencies", op: "data/get", size: "≈ 26 GB", state: "available", use: "Variant annotation" },
+    { id: "revel", name: "REVEL", op: "data/get", size: "≈ 0.6 GB", state: "available", use: "Missense scores" },
+    { id: "cadd", name: "CADD", op: "data/get", size: "≈ 85 GB", state: "available", use: "Deleteriousness" },
+    { id: "vep", name: "VEP cache (GRCh38)", op: "data/get", size: "≈ 26 GB", state: "available", use: "Full VEP annotation" },
+    { id: "aadr", name: "AADR v66 2M panel", op: "data/get", size: "≈ 3 GB", state: "available", use: "Research panel exports" },
   ];
 
   /* Command palette / advanced workspace entries: [label, op, icon, group, page] */

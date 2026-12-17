@@ -16,13 +16,13 @@
   computer. A GRCh37 run producing GRCh37 kits reads no liftOver chain at all
   ([#2609, missing hg18ToHg19 chain on a GRCh37 run](https://github.com/WGSExtract/wgsextract-cli/issues/2609)).
 - UCSC liftOver chains are no longer used or downloaded by `microarray`,
-  `microarray liftover`, AADR exports or `ref ybrowse --grch37`. Copies older
+  `microarray liftover`, AADR exports or `data get ybrowse --grch37`. Copies older
   releases saved are ignored.
-- `ref microarray-targets` checks the bootstrap's targets instead of building
+- `data check microarray-targets` checks the bootstrap's targets instead of building
   them. `--delete` removes targets older releases built.
 
 ## Removed
 
-- `--download` from `microarray` and `ref microarray-targets`. The chains
+- `--download` from `microarray` and `data check microarray-targets`. The chains
   they fetched now ship with the bootstrap. `microarray liftover` and
-  `ref ybrowse --grch37` likewise no longer download a chain.
+  `data get ybrowse --grch37` likewise no longer download a chain.

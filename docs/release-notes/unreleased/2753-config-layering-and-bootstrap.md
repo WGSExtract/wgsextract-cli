@@ -1,6 +1,6 @@
 ## Fixes
 
-- `ref bootstrap --ref` no longer implicitly writes `reference_library` to
+- `data get bootstrap --ref` no longer implicitly writes `reference_library` to
   `config.toml`; pass `--save-config` to persist the bootstrapped library path
   ([#2753, config layering and bootstrap persistence](https://github.com/WGSExtract/wgsextract-cli/issues/2753)).
 - When both a legacy per-user `config.toml` and a users-workspace `config.toml`

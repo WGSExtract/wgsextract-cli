@@ -1,6 +1,6 @@
 """Place GRCh38 chrY sites on another build with a liftOver chain.
 
-Shared by ``ref ybrowse --grch37`` and scripts/build_yfull_tree.py: a site is
+Shared by ``data get ybrowse --grch37`` and scripts/build_yfull_tree.py: a site is
 placed only when the chain maps it exactly once, onto Y; a reverse-strand
 placement complements its alleles. Whether the placed alleles agree with the
 target reference is the caller's check."""

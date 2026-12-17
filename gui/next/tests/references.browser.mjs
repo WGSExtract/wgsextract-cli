@@ -448,7 +448,7 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       await page.getByText("Offline viewer data", { exact: true }).click();
       const viewerData = page.getByRole("region", { name: "Offline viewer data" });
       await viewerData.getByText("downloads/genes_hg38.tsv", { exact: true }).waitFor();
-      await viewerData.getByText("wgsextract ref cytobands --build hg38 --download", { exact: true }).waitFor();
+      await viewerData.getByText("wgsextract data get cytobands --build hg38", { exact: true }).waitFor();
       assert.doesNotMatch(await viewerData.innerText(), /\/fixtures\/reference|Not installed/);
 
       await page.getByRole("link", { name: "Reference genomes" }).click();
@@ -1289,7 +1289,7 @@ describe("references", { concurrency: SUITE_CONCURRENCY }, () => {
       await page.route("**/api/next/jobs?*", (route) =>
         route.fulfill({
           json: {
-            jobs: [{ id: "old-ref-job", op: "ref/clinvar", status: "succeeded", created: "2026-01-01T00:00:00Z" }],
+            jobs: [{ id: "old-ref-job", op: "data/get", status: "succeeded", created: "2026-01-01T00:00:00Z" }],
           },
         })
       );

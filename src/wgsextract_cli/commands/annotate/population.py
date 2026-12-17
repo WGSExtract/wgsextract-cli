@@ -76,7 +76,7 @@ def run_phylop(params: AnnotatePhylopParams) -> None:
 
     ann_out = str(Path(outdir, PHYLOP_ANNOTATED))
     if phylop_file.lower().endswith((".bw", ".bigwig")):
-        # `ref phylop`'s UCSC bigWig: one score per base.
+        # `data get phylop`'s UCSC bigWig: one score per base.
         annotate_from_bigwig(
             ensure_vcf_prepared(input_file),
             phylop_file,
@@ -201,7 +201,6 @@ def run_gnomad(params: AnnotateGnomadParams) -> None:
         resource(params, "gnomad_file", lib.gnomad_vcf),
         "vcf_gnomad_missing",
         "gnomad",
-        install_args="--download",
     )
     logging.info(f"Using gnomAD file: {gnomad_file}")
 

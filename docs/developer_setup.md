@@ -73,7 +73,7 @@ You may also run a whole command inside its installed environment.
 | :--- | :--- |
 | `default` | Standard commands |
 | `pacbio` | pbmm2, pbsv, Sniffles; `pixi run -e pacbio wgsextract call sv --pacbio` |
-| `vep-rs` | Default `annotate vep` / `vep download`, all platforms; [engines](vep-engines.md) |
+| `vep-rs` | Default `annotate vep` / `data get vep`, all platforms; [engines](vep-engines.md) |
 | `vep` | `annotate vep --engine ensembl`, not native Windows |
 | `cyrius`, `smn`, `t1k`, `expansionhunter`, `longtr`, `strkit` | CYP2D6, SMN, HLA and repeat typing, Linux/macOS; [requirements/licences](variants.md#pharmacogenomics-and-repeat-typing) |
 | `pharmcat` | PharmCAT Python/Java/bcftools runtime |
@@ -581,7 +581,7 @@ mode permits bulk reads. Check any separate download consent before launch.
 
 | Tool | Offline analysis boundary |
 | --- | --- |
-| Ensembl VEP | Pass `--offline` and a validated local `--dir_cache`. Use a private subprocess home and drop inherited `VEP_*` options so neither `vep.ini` nor the environment can silently add a remote annotation. `vep download` remains the explicit public-data path. `vep-rs` uses only the local cache; WGSE stages public sources for its cache builder. |
+| Ensembl VEP | Pass `--offline` and a validated local `--dir_cache`. Use a private subprocess home and drop inherited `VEP_*` options so neither `vep.ini` nor the environment can silently add a remote annotation. `data get vep` remains the explicit public-data path. `vep-rs` uses only the local cache; WGSE stages public sources for its cache builder. |
 | Haplogrep 3 | For classification and version probes, write a private `haplogrep3.yaml` with no repositories. Classification points at the verified local tree; WGSE can fetch a missing tree only with download permission. |
 | PharmCAT | The upstream pipeline has no offline switch: it auto-fetches a missing JAR, positions VCF or FASTA. Refuse an incomplete extraction, prepare the local indexed FASTA before launch and run in private staging. `--download` lets WGSE fetch only the verified FASTA archive. |
 | MultiQC | Disable MegaQC upload, version checks and AI summary generation. For older releases, pass the equivalent `--cl-config` settings for flags they do not recognize. |

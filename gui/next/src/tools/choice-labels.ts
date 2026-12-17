@@ -242,12 +242,19 @@ export const choiceLabels: Readonly<Record<string, string>> = {
   vep: "next.data.recipe.vep",
   "y-haplogroup": "next.data.catalog.y-haplogroup",
   aadr: "next.data.choice.resource-aadr",
+  "acmg-data": "next.jobs.task.refAcmgData",
   ancestry: "next.data.choice.resource-ancestry",
   bootstrap: "next.data.choice.resource-bootstrap",
+  cytobands: "next.jobs.task.refCytobands",
   dbsnp: "next.data.choice.resource-dbsnp",
   "gene-map": "next.data.choice.resource-gene-map",
+  "gnomad-sv": "next.jobs.task.refGnomadSv",
+  haplogrep: "next.jobs.task.refHaplogrep",
+  imputation: "next.jobs.task.refImputation",
   "microarray-targets": "next.data.choice.resource-microarray-targets",
+  somalier: "next.jobs.task.refSomalier",
   ybrowse: "next.data.choice.resource-ybrowse",
+  yleaf: "next.jobs.task.refYleaf",
 };
 
 export interface ChoiceLabelContext {

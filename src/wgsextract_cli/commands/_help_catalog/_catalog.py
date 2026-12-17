@@ -13,6 +13,7 @@ def _build_catalog() -> dict[str, CommandHelp]:
         cohort,
         config,
         consensus,
+        data,
         dev,
         extract,
         health,
@@ -34,7 +35,6 @@ def _build_catalog() -> dict[str, CommandHelp]:
         sign,
         tools,
         vcf,
-        vep,
         workflow,
     )
 
@@ -58,8 +58,8 @@ def _build_catalog() -> dict[str, CommandHelp]:
         vcf,
         annotate,
         cohort,
-        vep,
         ref,
+        data,
         tools,
         report,
         lookup,

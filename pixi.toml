@@ -337,7 +337,7 @@ longphase = ">=2.1.1,<3"
 [feature.phasing.target.osx-arm64.dependencies]
 longphase = ">=2.1.1,<3"
 
-# Genotype imputation (`call impute`, `ref imputation`): GLIMPSE2 (MIT) imputes
+# Genotype imputation (`call impute`, `data get imputation`): GLIMPSE2 (MIT) imputes
 # low-coverage reads, Beagle 5 (GPL-3, run as a separate program) genotype-only
 # VCFs such as microarray calls. Bioconda builds GLIMPSE2 for x86-64 only.
 # Opt-in environment (`pixi install -e imputation`) that the CLI runs automatically.

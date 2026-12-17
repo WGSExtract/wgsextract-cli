@@ -546,46 +546,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
         ),
     },
     "ref": {
-        "ref aadr": experimental(
-            "2026-11-25",
-            "Resource acquisition fixtures do not qualify upstream AADR releases.",
-            f"{REPO}/blob/main/docs/aadr.md",
-        ),
-        "ref ybrowse": tested(
-            "2026-11-25",
-            "test_ybrowse.py",
-            "YBrowse resource preparation checked on fixtures.",
-        ),
-        "ref somalier": tested(
-            "2026-11-25",
-            "test_somalier_relate.py",
-            "Resource install, validation and removal checked with fixture archives.",
-        ),
-        "ref ancestry": tested(
-            "2026-11-25",
-            "test_qc_ancestry.py",
-            "Reference panel installation and reuse checked on fixtures.",
-        ),
-        "ref yleaf": tested(
-            "2026-12-11",
-            "test_ref_needs.py",
-            "Yleaf tree and prediction table installation, status, and removal checked on fixtures.",
-        ),
-        "ref haplogrep": tested(
-            "2026-12-11",
-            "test_ref_needs.py",
-            "Haplogrep tree installation, status, and removal checked on fixtures.",
-        ),
-        "ref gnomad-sv": tested(
-            "2026-11-25",
-            "test_sv_frequency.py",
-            "Structural-variant resource preparation checked on fixtures.",
-        ),
-        "ref imputation": tested(
-            "2026-11-25",
-            "test_imputation.py",
-            "Panel installation and reuse checked with fixture GLIMPSE2 resources.",
-        ),
         "ref index": validated(
             "2026-11-25",
             "Canonical hs38 BWA index used in the HG002 30× Windows qualification; other indexes and --dense-sa were not part of that run.",
@@ -618,94 +578,37 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_ref_status.py",
             "Resource inventory checked in a local fixture library.",
         ),
-        "ref recheck": experimental(
+    },
+    "data": {
+        "data list": tested(
+            "2026-12-12",
+            "test_ref_status.py",
+            "Managed annotation and analysis dataset listing checked on fixture libraries.",
+        ),
+        "data status": tested(
+            "2026-12-12",
+            "test_ref_status.py",
+            "Annotation and analysis dataset inventory checked on fixture libraries.",
+        ),
+        "data get": tested(
+            "2026-12-12",
+            "test_annotation_downloads.py",
+            "Managed dataset download, build and import checked on fixtures.",
+        ),
+        "data check": tested(
+            "2026-12-12",
+            "test_ref_status.py",
+            "Offline dataset and VEP cache verification checked on fixtures.",
+        ),
+        "data remove": tested(
+            "2026-12-12",
+            "test_ref_library_deletes.py",
+            "Managed dataset and VEP cache removal checked on fixtures.",
+        ),
+        "data recheck": experimental(
             "2026-11-25",
             "Release comparison fixtures do not establish real-data correctness.",
             f"{REPO}/blob/main/tests/test_release_recheck_delta.py",
-        ),
-        "ref gene-map": tested(
-            "2026-11-25",
-            "test_gene_map.py",
-            "Gene maps and aliases checked on fixture annotations.",
-        ),
-        "ref cytobands": tested(
-            "2026-11-25",
-            "test_cytobands.py",
-            "Cytoband normalization checked on fixture resources.",
-        ),
-        "ref regulatory": tested(
-            "2026-11-25",
-            "test_regulatory.py",
-            "SCREEN track acquisition checked on fixtures.",
-        ),
-        "ref gtex": tested(
-            "2026-11-27",
-            "test_gtex.py",
-            "Pinned GTEx archive installation checked on fixtures and the full release.",
-            f"{REPO}/issues/1662#issuecomment-7234989350",
-        ),
-        "ref clinvar": tested(
-            "2026-11-25",
-            "test_annotation_downloads.py",
-            "ClinVar resource preparation checked on fixtures.",
-        ),
-        "ref dbsnp": tested(
-            "2026-11-25", "test_dbsnp.py", "dbSNP resource checks on fixture variants."
-        ),
-        "ref revel": tested(
-            "2026-11-25",
-            "test_annotation_downloads.py",
-            "REVEL resource preparation checked on fixtures.",
-        ),
-        "ref phylop": tested(
-            "2026-11-25",
-            "test_annotation_downloads.py",
-            "phyloP resource preparation checked on fixtures.",
-        ),
-        "ref gnomad": tested(
-            "2026-11-25",
-            "test_annotation_downloads.py",
-            "gnomAD resource preparation checked on fixtures.",
-        ),
-        "ref spliceai": tested(
-            "2026-11-25",
-            "test_annotation_downloads.py",
-            "SpliceAI resource preparation checked on fixtures.",
-        ),
-        "ref alphamissense": tested(
-            "2026-11-25",
-            "test_annotation_downloads.py",
-            "AlphaMissense resource preparation checked on fixtures.",
-        ),
-        "ref pharmgkb": tested(
-            "2026-11-25",
-            "test_pharmgkb.py",
-            "PharmGKB resource preparation checked on fixtures.",
-        ),
-        "ref cadd": tested(
-            "2026-11-25",
-            "test_annotation_downloads.py",
-            "CADD resource preparation checked on fixtures.",
-        ),
-        "ref gerp": tested(
-            "2026-11-25",
-            "test_annotation_downloads.py",
-            "GERP resource preparation checked on fixtures.",
-        ),
-        "ref bootstrap": tested(
-            "2026-11-25",
-            "test_ref_bootstrap_config.py",
-            "Local resource bundle setup checked on fixtures.",
-        ),
-        "ref acmg-data": experimental(
-            "2026-11-25",
-            "Research resource preparation checked on fixtures; not a clinical resource qualification.",
-            f"{REPO}/blob/main/tests/test_ref_acmg_data.py",
-        ),
-        "ref microarray-targets": tested(
-            "2026-11-25",
-            "test_microarray_targets.py",
-            "Microarray target files and validation checked on fixtures.",
         ),
     },
     "reads": {
@@ -792,23 +695,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "2026-11-25",
             "test_fastq_archive.py",
             "Archive integrity and byte-exact FASTQ restoration on fixtures.",
-        ),
-    },
-    "vep": {
-        "vep download": experimental(
-            "2026-11-25",
-            "Fixture resource acquisition does not qualify all upstream downloads.",
-            f"{REPO}/blob/main/tests/test_vep_resources.py",
-        ),
-        "vep verify": tested(
-            "2026-11-25",
-            "test_vep_resources.py",
-            "Local cache and resource checks on fixtures.",
-        ),
-        "vep delete": tested(
-            "2026-11-25",
-            "test_vep_resources.py",
-            "Local cache deletion checked on fixtures.",
         ),
     },
     "workflow": {

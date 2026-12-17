@@ -1,4 +1,4 @@
-"""``vep download | verify`` for vep-rs: its JSON transcript cache, built from
+"""``data get|check vep`` for vep-rs: its JSON transcript cache, built from
 Ensembl's files by vep-rs's own ``vep-cache-builder``."""
 
 from __future__ import annotations
@@ -83,14 +83,14 @@ from wgsextract_cli.core.vep_rs_sources import (
 )
 
 if TYPE_CHECKING:
-    from wgsextract_cli.api._specs.vep import (
-        VepDownloadParams,
-        VepVerifyParams,
+    from wgsextract_cli.api._specs.data import (
+        DataCheckParams,
+        DataGetParams,
     )
 
 
 def _sources(
-    mirror_root: str, params: VepDownloadParams, work: Path
+    mirror_root: str, params: DataGetParams, work: Path
 ) -> tuple[dict[str, Path], list[_Source]]:
     return vep_rs_sources(
         mirror_root,
@@ -309,11 +309,11 @@ def _gunzip(src: Path, dest: Path) -> None:
             f_out.write(chunk)
 
 
-def staging_dir(params: VepDownloadParams) -> Path:
+def staging_dir(params: DataGetParams) -> Path:
     return staging_dir_for(params.species, params.version_dir())
 
 
-def staged_verification_paths(params: VepDownloadParams, mirror: str) -> list[Path]:
+def staged_verification_paths(params: DataGetParams, mirror: str) -> list[Path]:
     """The installer's completed files and possible resume files."""
     return staged_verification_paths_for(
         species=params.species,
@@ -325,7 +325,7 @@ def staged_verification_paths(params: VepDownloadParams, mirror: str) -> list[Pa
     )
 
 
-def build_vep_rs_cache(params: VepDownloadParams, mirror_root: str) -> None:
+def build_vep_rs_cache(params: DataGetParams, mirror_root: str) -> None:
     """Build the vep-rs cache of ``params``'s species, release and assembly.
 
     Ensembl's GFF3, protein and genome FASTA, table dumps and, with
@@ -415,7 +415,7 @@ def _replace_dir(new: Path, dest: Path) -> None:
         shutil.rmtree(old.parent, ignore_errors=True)
 
 
-def verify_vep_rs_cache(params: VepVerifyParams) -> None:
+def verify_vep_rs_cache(params: DataCheckParams) -> None:
     """Check a vep-rs cache: its info.json names the species and assembly,
     each main chromosome has transcripts, and every file the builder listed
     in CHECKSUMS.sha256 is present and unchanged."""
@@ -457,7 +457,7 @@ def verify_vep_rs_cache(params: VepVerifyParams) -> None:
     if bad:
         raise WGSExtractError(
             f"{len(bad)} file(s) of {version_dir} are missing or changed (first: "
-            f"{bad[0]}); build the cache again with 'wgsextract vep download "
+            f"{bad[0]}); build the cache again with 'wgsextract data get vep "
             "--engine vep-rs'."
         )
     logging.info("vep-rs cache verification complete.")

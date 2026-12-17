@@ -37,7 +37,7 @@ from wgsextract_cli.core.utils import UsageError
 SCHEMA: Literal["wgsextract.recheck/1"] = "wgsextract.recheck/1"
 ANSWERS_SCHEMA: Literal["wgsextract.release_answers/1"] = "wgsextract.release_answers/1"
 # The documented public listings of ClinVar's weekly VCF releases
-# (https://ftp.ncbi.nlm.nih.gov/pub/clinvar/README.txt); `ref clinvar`
+# (https://ftp.ncbi.nlm.nih.gov/pub/clinvar/README.txt); `data get clinvar`
 # installs the newest of them.
 RELEASE_LISTINGS: dict[tuple[str, str], str] = {
     ("clinvar", "hg38"): "https://ftp.ncbi.nlm.nih.gov/pub/clinvar/vcf_GRCh38/weekly/",
@@ -447,10 +447,10 @@ def _next_step(
     if not needs_new_release:
         return None
     wanted = f"release {latest}" if latest else "the newer release"
-    # `ref <id>` installs the release this WGS Extract pins (often an audited
+    # `data get <id>` installs the release this WGS Extract pins (often an audited
     # mirror snapshot), which may be older than the newest one.
     pinned = (
-        f" ('wgsextract ref {record.id}' installs the release this WGS Extract "
+        f" ('wgsextract data get {record.id}' installs the release this WGS Extract "
         "pins, which may be older)"
         if record.id in _INSTALLERS
         else ""
@@ -468,7 +468,7 @@ def recheck(
     *,
     answers_file: Path | None,
     online: bool,
-    command: str = "wgsextract ref recheck",
+    command: str = "wgsextract data recheck",
 ) -> tuple[RecheckDocument, AnswersDocument | None]:
     """The recheck document, and the answers an online lookup fetched."""
     if answers_file is not None and online:
@@ -606,5 +606,5 @@ def recheck_schema() -> dict[str, object]:
         schema_id="urn:wgsextract:schema:recheck:1",
         title=SCHEMA,
         description="Recorded resource releases compared with the newest ones "
-        "(ref recheck's details). See docs/recheck-and-delta.md.",
+        "(data recheck's details). See docs/recheck-and-delta.md.",
     )

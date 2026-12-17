@@ -53,7 +53,7 @@ weakening the CLI's offline guarantees:
   implicitly.
 - Runtime Pixi launches always pass `--no-install --frozen`.
 - Network access in the CLI happens *only* in:
-  1. Explicit install/download subcommands (`tools install`, `ref get`, `ref bootstrap`, `ref gene-map`, `vep download`, etc.); or
+  1. Explicit install/download subcommands (`tools install`, `ref get`, `data get bootstrap`, `data get gene-map`, `data get vep`, etc.); or
   2. Explicit opt-in flags/settings (`--download`, `--online`, `--remote-sizes`, or `allow_reference_downloads = true`).
 - This contract keeps scripts, servers, MCP clients, and air-gapped machines
   safe by construction. See [`docs/privacy.md`](../../docs/privacy.md).

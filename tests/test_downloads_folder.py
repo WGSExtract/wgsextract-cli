@@ -76,13 +76,13 @@ def test_gene_map_delete_removes_copies_in_both_folders(tmp_path):
         for build in ("hg19", "hg38")
     ]
 
-    run_wgsextract("ref", "gene-map", "--delete", "--ref", str(tmp_path))
+    run_wgsextract("data", "remove", "gene-map", "--ref", str(tmp_path))
 
     assert not any(path.exists() for path in maps)
 
 
 def test_bootstrap_keeps_a_ref_folder_linked_elsewhere(tmp_path):
-    """Review of the rename: an empty ref/ symlink crashed `ref bootstrap`."""
+    """Review of the rename: an empty ref/ symlink crashed `data get bootstrap`."""
     target = tmp_path / "external"
     target.mkdir()
     library = tmp_path / "library"

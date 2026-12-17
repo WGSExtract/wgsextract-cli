@@ -227,10 +227,12 @@ def test_2224_aadr_prerequisites_only_gate_2m(
             ]
 
         # Without the bootstrap's chain a GRCh38 AADR run is blocked, with
-        # no download offered: the chain comes with `ref bootstrap`.
+        # no download offered: the chain comes with `data get bootstrap`.
         for fmt in ("aadr_ho", "aadr_2m"):
             blocked = [
-                d for d in missing(calls_38, fmt) if "ref bootstrap" in d["message"]
+                d
+                for d in missing(calls_38, fmt)
+                if "data get bootstrap" in d["message"]
             ]
             assert len(blocked) == 1 and "download" not in blocked[0], fmt
         (library / HG19_TO_HG38_CHAIN.name).write_bytes(b"chain")
@@ -539,7 +541,7 @@ def test_2609_vendor_kits_and_raw_liftover_are_blocked_until_bootstrap_v1(
     (vendor,) = blocked(kit)
     assert "bootstrap v0.4.0" in vendor
     (chains,) = blocked(lift)
-    assert "GRCh37_to_GRCh38.chain.gz" in chains and "ref bootstrap" in chains
+    assert "GRCh37_to_GRCh38.chain.gz" in chains and "data get bootstrap" in chains
 
     (library / f".bootstrap-{BOOTSTRAP_VERSION}").write_text("", encoding="utf-8")
     (library / "GRCh37_to_GRCh38.chain.gz").write_bytes(b"chain")
@@ -557,7 +559,10 @@ def test_public_download_plan_expands_known_redirect_origins(tmp_path: Path) -> 
     guard = PathGuard([library])
 
     aadr_plan = public_download_plan(
-        params_from_json(find_spec("ref/aadr"), {"ref": str(library)}), guard
+        params_from_json(
+            find_spec("data/get"), {"dataset": "aadr", "ref": str(library)}
+        ),
+        guard,
     )
     assert set(aadr_plan["origins"]) == {
         "https://dataverse.harvard.edu",
@@ -566,7 +571,10 @@ def test_public_download_plan_expands_known_redirect_origins(tmp_path: Path) -> 
     }
 
     pharmgkb_plan = public_download_plan(
-        params_from_json(find_spec("ref/pharmgkb"), {"ref": str(library)}), guard
+        params_from_json(
+            find_spec("data/get"), {"dataset": "pharmgkb", "ref": str(library)}
+        ),
+        guard,
     )
     assert set(pharmgkb_plan["origins"]) == {
         "https://api.clinpgx.org",
@@ -574,7 +582,10 @@ def test_public_download_plan_expands_known_redirect_origins(tmp_path: Path) -> 
     }
 
     bootstrap_plan = public_download_plan(
-        params_from_json(find_spec("ref/bootstrap"), {"ref": str(library)}), guard
+        params_from_json(
+            find_spec("data/get"), {"dataset": "bootstrap", "ref": str(library)}
+        ),
+        guard,
     )
     assert set(bootstrap_plan["origins"]) == {
         "https://github.com",
@@ -585,7 +596,7 @@ def test_public_download_plan_expands_known_redirect_origins(tmp_path: Path) -> 
 
     regulatory_plan = public_download_plan(
         params_from_json(
-            find_spec("ref/regulatory"), {"ref": str(library), "download": True}
+            find_spec("data/get"), {"dataset": "regulatory", "ref": str(library)}
         ),
         guard,
     )
