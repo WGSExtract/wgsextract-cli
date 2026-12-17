@@ -119,3 +119,170 @@ def test_reference_library_caches_tofu_fasta_hash_and_invalidates_on_edit(
         ReferenceLibrary(str(reflib), None)
     # Digest came from cache; mismatch was still detected immediately.
     assert len(calls) == 5
+
+
+def test_digest_cache_bypasses_missing_identity_or_windows_change_time_and_invalidates_on_change_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    download_manifest.clear_digest_cache()
+    fasta, _manifest = _write_fasta_and_manifest(
+        tmp_path / "genomes", "hg38.fa", b">chr1\nACGTACGT\n"
+    )
+
+    real_file_digest = download_manifest.file_digest
+    digest_calls = 0
+
+    def counting_digest(path: Path, cancel: Any = None) -> tuple[str, int]:
+        nonlocal digest_calls
+        digest_calls += 1
+        return real_file_digest(path, cancel)
+
+    monkeypatch.setattr(download_manifest, "file_digest", counting_digest)
+
+    # 1. Zero dev/ino metadata bypasses caching completely.
+    real_stat = os.stat
+    real_fstat = os.fstat
+    fasta_stat = real_stat(fasta)
+
+    def _zero_id(st: os.stat_result) -> os.stat_result:
+        return os.stat_result(
+            (
+                st.st_mode,
+                0,  # st_ino
+                0,  # st_dev
+                st.st_nlink,
+                st.st_uid,
+                st.st_gid,
+                st.st_size,
+                st.st_atime,
+                st.st_mtime,
+                st.st_ctime,
+            )
+        )
+
+    def zero_identity_stat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        st = real_stat(path, *args, **kwargs)
+        if Path(path).resolve() == fasta.resolve():
+            return _zero_id(st)
+        return st
+
+    def zero_identity_fstat(fd: int) -> os.stat_result:
+        st = real_fstat(fd)
+        if (st.st_dev, st.st_ino) == (fasta_stat.st_dev, fasta_stat.st_ino):
+            return _zero_id(st)
+        return st
+
+    with monkeypatch.context() as patch:
+        patch.setattr(download_manifest.os, "stat", zero_identity_stat)
+        patch.setattr(download_manifest.os, "fstat", zero_identity_fstat)
+        assert download_manifest._digest_cache_key(fasta) is None
+        assert download_manifest.verify_if_recorded(fasta) is True
+        assert download_manifest.verify_if_recorded(fasta) is True
+        assert digest_calls == 2
+
+    # 2. On Windows without NTFS FileBasicInfo.ChangeTime, caching is bypassed.
+    download_manifest.clear_digest_cache()
+    digest_calls = 0
+    with monkeypatch.context() as patch:
+        patch.setattr(download_manifest.sys, "platform", "win32")
+        patch.setattr(download_manifest, "fd_change_time", lambda _fd: None)
+        assert download_manifest._digest_cache_key(fasta) is None
+        assert download_manifest.verify_if_recorded(fasta) is True
+        assert download_manifest.verify_if_recorded(fasta) is True
+        assert digest_calls == 2
+
+    # 3. On Windows with ChangeTime available, cache hits when unchanged and
+    #    invalidates immediately when ChangeTime changes (even if size, mtime,
+    #    inode and st_ctime_ns are unchanged after an in-place overwrite).
+    download_manifest.clear_digest_cache()
+    digest_calls = 0
+    fake_change_time = 1000
+
+    with monkeypatch.context() as patch:
+        patch.setattr(download_manifest.sys, "platform", "win32")
+        patch.setattr(download_manifest, "fd_change_time", lambda _fd: fake_change_time)
+
+        assert download_manifest.verify_if_recorded(fasta) is True
+        assert download_manifest.verify_if_recorded(fasta) is True
+        assert digest_calls == 1
+
+        # In-place same-size edit with restored mtime; simulate Windows where
+        # st_ctime_ns (creation time) stays constant while ChangeTime advances.
+        before = real_stat(fasta)
+        with fasta.open("r+b") as fh:
+            fh.seek(0)
+            fh.write(b">chr1\nTTTTTTTT\n")
+        os.utime(fasta, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+        # Freeze stat's st_ctime_ns to creation time (like Windows) so only
+        # ChangeTime distinguishes the in-place overwrite.
+        def win_creation_stat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+            st = real_stat(path, *args, **kwargs)
+            if Path(path).resolve() == fasta.resolve():
+                return before
+            return st
+
+        patch.setattr(download_manifest.os, "stat", win_creation_stat)
+        patch.setattr(download_manifest.os, "fstat", lambda _fd: before)
+        fake_change_time = 2000
+
+        with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
+            download_manifest.verify_if_recorded(fasta)
+        assert digest_calls == 2
+
+
+def test_file_digest_and_verify_detect_file_replacement_mid_hash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    download_manifest.clear_digest_cache()
+    fasta, _manifest = _write_fasta_and_manifest(
+        tmp_path / "genomes", "hg38.fa", b">chr1\nACGTACGT\n"
+    )
+
+    real_stream_digest = download_manifest.stream_digest
+    read_attempts = 0
+
+    # 1. Transient replacement mid-hash: first read sees old handle's valid bytes
+    #    while the path is atomically replaced with corrupted bytes. Hashing
+    #    must detect the unstable read, retry, and report the mismatch rather
+    #    than returning the stale digest of the replaced handle.
+    def replace_once_mid_hash(
+        stream: Any, cancel: Any = None, *, name: str
+    ) -> tuple[str, int]:
+        nonlocal read_attempts
+        read_attempts += 1
+        result = real_stream_digest(stream, cancel, name=name)
+        if read_attempts == 1:
+            staged = fasta.with_name("hg38.fa.corrupt")
+            staged.write_bytes(b">chr1\nGGGGGGGG\n")
+            os.replace(staged, fasta)
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(download_manifest, "stream_digest", replace_once_mid_hash)
+        with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
+            download_manifest.verify_if_recorded(fasta)
+    assert read_attempts >= 2
+
+    # 2. Persistent replacement on every attempt fails closed with OSError after
+    #    bounded retries instead of returning a stale digest.
+    download_manifest.clear_digest_cache()
+    fasta.write_bytes(b">chr1\nACGTACGT\n")
+    always_attempts = 0
+
+    def replace_every_read(
+        stream: Any, cancel: Any = None, *, name: str
+    ) -> tuple[str, int]:
+        nonlocal always_attempts
+        always_attempts += 1
+        result = real_stream_digest(stream, cancel, name=name)
+        staged = fasta.with_name(f"hg38.fa.race.{always_attempts}")
+        staged.write_bytes(f">chr1\nACGT{always_attempts:04d}\n".encode())
+        os.replace(staged, fasta)
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(download_manifest, "stream_digest", replace_every_read)
+        with pytest.raises(OSError, match="File changed while computing SHA-256"):
+            download_manifest.verify_if_recorded(fasta)
+    assert always_attempts == download_manifest._MAX_UNSTABLE_HASH_RETRIES + 1

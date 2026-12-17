@@ -29,18 +29,17 @@ class IdxStatsRow(NamedTuple):
 def parse_idxstats_text(stdout: str, *, strict: bool = False) -> list[IdxStatsRow]:
     """Parse ``samtools idxstats`` tab-separated stdout into rows.
 
-    With ``strict=False`` (default), lines with fewer than 4 tab-separated
-    columns are ignored. With ``strict=True``, only 4-column lines are parsed
-    and non-integer counts raise ``ValueError``.
+    Blank lines are ignored. Non-empty lines with fewer than 4 tab-separated
+    columns (or not exactly 4 when ``strict=True``) or non-integer counts raise
+    ``ValueError``.
     """
     rows: list[IdxStatsRow] = []
     for line in stdout.splitlines():
-        parts = line.split("\t")
-        if strict:
-            if len(parts) != 4:
-                continue
-        elif len(parts) < 4:
+        if not line.strip():
             continue
+        parts = line.split("\t")
+        if len(parts) != 4 if strict else len(parts) < 4:
+            raise ValueError(f"Malformed samtools idxstats row: {line!r}")
         rows.append(
             IdxStatsRow(
                 parts[0],
@@ -108,4 +107,7 @@ def try_idxstats(
         return None
     if res.returncode != 0:
         return None
-    return parse_idxstats_text(str(res.stdout))
+    try:
+        return parse_idxstats_text(str(res.stdout))
+    except ValueError:
+        return None

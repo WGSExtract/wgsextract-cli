@@ -5,6 +5,7 @@ import json
 import os
 import re
 import stat
+import sys
 import tempfile
 import threading
 from collections import OrderedDict
@@ -19,19 +20,78 @@ from wgsextract_cli.core.atomic_output import (
     publication_lock,
     publish_output_set,
 )
+from wgsextract_cli.core.conversion_evidence import fd_change_time
 from wgsextract_cli.core.download_progress import CancelEvent, DownloadCancelled
 from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.online_only import reference_read
-from wgsextract_cli.core.paths import is_cloud_offline
+from wgsextract_cli.core.paths import (
+    is_cloud_offline,
+    stat_file_identity,
+    stat_identity_time_ns,
+)
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.utils import WGSExtractError
 
 _METHOD = "trust-on-first-use"
 
-_DigestCacheKey = tuple[str, int, int, int, int, int]
+# (resolved_path, dev, ino, size, mtime_ns, identity_time_ns, change_time)
+_DigestCacheKey = tuple[str, int, int, int, int, int, int]
 _DIGEST_CACHE_MAX = 256
+_MAX_UNSTABLE_HASH_RETRIES = 2
 _DIGEST_CACHE: OrderedDict[_DigestCacheKey, str] = OrderedDict()
 _DIGEST_CACHE_LOCK = threading.Lock()
+
+
+def _same_file_snapshot(first: os.stat_result, second: os.stat_result) -> bool:
+    """Whether two stat results describe the same regular file generation."""
+    return stat.S_ISREG(first.st_mode) == stat.S_ISREG(
+        second.st_mode
+    ) and stat_file_identity(first) == stat_file_identity(second)
+
+
+def _try_stat(path: Path) -> os.stat_result | None:
+    try:
+        return os.stat(path)
+    except OSError:
+        return None
+
+
+def _path_change_time(resolved: str, expected: os.stat_result) -> int | None:
+    """Return kernel change time for ``resolved``, or None when unavailable.
+
+    POSIX ``st_ctime_ns`` is kernel change time. Windows ``st_ctime_ns`` on
+    pathname stat is creation time, so query NTFS ``FileBasicInfo.ChangeTime``
+    on an opened handle and return None (bypassing caching) if unavailable.
+    """
+    if sys.platform != "win32":
+        return expected.st_ctime_ns
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(resolved, flags)
+    except OSError:
+        return None
+    try:
+        opened = os.fstat(fd)
+        if (
+            not stat.S_ISREG(opened.st_mode)
+            or is_cloud_offline(opened)
+            or not _same_file_snapshot(opened, expected)
+        ):
+            return None
+        change_time = fd_change_time(fd)
+        if change_time is None:
+            return None
+        after = os.fstat(fd)
+        if (
+            not _same_file_snapshot(after, expected)
+            or after.st_ctime_ns != opened.st_ctime_ns
+        ):
+            return None
+        return change_time
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
 
 
 def _digest_cache_key(path: Path) -> _DigestCacheKey | None:
@@ -41,7 +101,10 @@ def _digest_cache_key(path: Path) -> _DigestCacheKey | None:
         info = os.stat(resolved)
     except OSError:
         return None
-    if not stat.S_ISREG(info.st_mode) or is_cloud_offline(info):
+    if not stat.S_ISREG(info.st_mode) or is_cloud_offline(info) or not info.st_ino:
+        return None
+    change_time = _path_change_time(resolved, info)
+    if change_time is None:
         return None
     return (
         resolved,
@@ -49,7 +112,8 @@ def _digest_cache_key(path: Path) -> _DigestCacheKey | None:
         info.st_ino,
         info.st_size,
         info.st_mtime_ns,
-        info.st_ctime_ns,
+        stat_identity_time_ns(info),
+        change_time,
     )
 
 
@@ -61,24 +125,40 @@ def clear_digest_cache() -> None:
 
 def _cached_file_sha256(dest: Path, cancel: CancelEvent | None) -> str:
     """Return ``dest``'s SHA-256, reusing a stat-validated in-memory entry."""
-    if cancel is not None and cancel.is_set():
-        raise DownloadCancelled(f"Checksum cancelled for {dest.name}.")
-    key = _digest_cache_key(dest)
-    if key is not None:
-        with reference_read(dest), _DIGEST_CACHE_LOCK:
-            cached = _DIGEST_CACHE.get(key)
-            if cached is not None:
-                _DIGEST_CACHE.move_to_end(key)
-                return cached
-    actual, _ = file_digest(dest, cancel)
-    after_key = _digest_cache_key(dest)
-    if key is not None and after_key == key:
-        with _DIGEST_CACHE_LOCK:
-            _DIGEST_CACHE[key] = actual
-            _DIGEST_CACHE.move_to_end(key)
-            while len(_DIGEST_CACHE) > _DIGEST_CACHE_MAX:
-                _DIGEST_CACHE.popitem(last=False)
-    return actual
+    for _ in range(_MAX_UNSTABLE_HASH_RETRIES + 1):
+        if cancel is not None and cancel.is_set():
+            raise DownloadCancelled(f"Checksum cancelled for {dest.name}.")
+        with reference_read(dest):
+            key = _digest_cache_key(dest)
+            if key is not None:
+                with _DIGEST_CACHE_LOCK:
+                    cached = _DIGEST_CACHE.get(key)
+                    if cached is not None:
+                        _DIGEST_CACHE.move_to_end(key)
+                        return cached
+                before_stat = None
+            else:
+                before_stat = _try_stat(dest)
+        actual, _ = file_digest(dest, cancel)
+        with reference_read(dest):
+            if key is not None:
+                after_key = _digest_cache_key(dest)
+                if after_key == key:
+                    with _DIGEST_CACHE_LOCK:
+                        _DIGEST_CACHE[key] = actual
+                        _DIGEST_CACHE.move_to_end(key)
+                        while len(_DIGEST_CACHE) > _DIGEST_CACHE_MAX:
+                            _DIGEST_CACHE.popitem(last=False)
+                    return actual
+                continue
+            after_stat = _try_stat(dest)
+            if before_stat is None or (
+                after_stat is not None
+                and _same_file_snapshot(before_stat, after_stat)
+                and after_stat.st_ctime_ns == before_stat.st_ctime_ns
+            ):
+                return actual
+    raise OSError(f"File changed while verifying SHA-256: {dest}")
 
 
 class ManifestMismatch(WGSExtractError):
@@ -137,8 +217,33 @@ def recorded_sha256(dest: Path, *, url: str | None = None) -> str | None:
 
 
 def file_digest(path: Path, cancel: CancelEvent | None = None) -> tuple[str, int]:
-    with reference_read(path), path.open("rb") as stream:
-        return stream_digest(stream, cancel, name=path.name)
+    """Compute SHA-256 and size, retrying boundedly if the file changes mid-read."""
+    with reference_read(path):
+        for _ in range(_MAX_UNSTABLE_HASH_RETRIES + 1):
+            if cancel is not None and cancel.is_set():
+                raise DownloadCancelled(f"Checksum cancelled for {path.name}.")
+            before_path = os.stat(path)
+            with path.open("rb") as stream:
+                fd = stream.fileno()
+                before_fd = os.fstat(fd)
+                before_change = fd_change_time(fd)
+                if not _same_file_snapshot(before_path, before_fd):
+                    continue
+                digest, size = stream_digest(stream, cancel, name=path.name)
+                after_fd = os.fstat(fd)
+                after_change = fd_change_time(fd)
+                after_path = os.stat(path)
+            if (
+                (not stat.S_ISREG(before_fd.st_mode) or size == before_fd.st_size)
+                and _same_file_snapshot(before_fd, after_fd)
+                and after_fd.st_ctime_ns == before_fd.st_ctime_ns
+                and after_change == before_change
+                and _same_file_snapshot(before_path, after_path)
+                and after_path.st_ctime_ns == before_path.st_ctime_ns
+                and _same_file_snapshot(after_fd, after_path)
+            ):
+                return digest, size
+    raise OSError(f"File changed while computing SHA-256: {path}")
 
 
 def stream_digest(

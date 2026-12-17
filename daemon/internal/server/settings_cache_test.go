@@ -220,3 +220,108 @@ func TestBundleStateAndEffectiveConfigCacheRaceSafety(t *testing.T) {
 		t.Fatalf("effective config docReads after update = %d, want 2", got)
 	}
 }
+
+func TestBundleStateCacheCanonicalizesOuterSymlinkRoot(t *testing.T) {
+	base := t.TempDir()
+	realParent := filepath.Join(base, "private", "var", "bundles")
+	realRoot := filepath.Join(realParent, "wgs-extract")
+	if err := os.MkdirAll(realRoot, 0o700); err != nil {
+		t.Fatalf("mkdir realRoot: %v", err)
+	}
+	statePath := filepath.Join(realRoot, bundleStateFileName)
+	if err := os.WriteFile(statePath, []byte(`{"configFilePaths":{"wgs_settings":"/data/mac-config.toml"}}`), 0o600); err != nil {
+		t.Fatalf("write state.json: %v", err)
+	}
+
+	// Simulate an outer OS directory symlink such as macOS /var -> /private/var.
+	outerLink := filepath.Join(base, "var")
+	if err := os.Symlink(filepath.Join(base, "private", "var"), outerLink); err != nil {
+		t.Skipf("symlink creation unavailable on this platform: %v", err)
+	}
+	symlinkedRoot := filepath.Join(outerLink, "bundles", "wgs-extract")
+	canonicalRoot, err := filepath.EvalSymlinks(realRoot)
+	if err != nil {
+		t.Fatalf("EvalSymlinks realRoot: %v", err)
+	}
+	expectedCacheKey := filepath.Join(canonicalRoot, bundleStateFileName)
+
+	var stateReads atomic.Int64
+	var seenKeyMu sync.Mutex
+	var seenKeys []string
+	srv := &Server{
+		onSettingsDiskRead: func(kind, key string) {
+			if kind == "bundle_state" {
+				stateReads.Add(1)
+				seenKeyMu.Lock()
+				seenKeys = append(seenKeys, key)
+				seenKeyMu.Unlock()
+			}
+		},
+	}
+
+	ctx := context.Background()
+
+	// 1. First read through the outer symlink resolves cleanly and keys cache canonically.
+	if got := srv.readViewerBundleSavedConfigPath(ctx, symlinkedRoot); got != "/data/mac-config.toml" {
+		t.Fatalf("readViewerBundleSavedConfigPath(symlinkedRoot) = %q, want /data/mac-config.toml", got)
+	}
+	if stateReads.Load() != 1 {
+		t.Fatalf("bundle_state reads after cold read = %d, want 1", stateReads.Load())
+	}
+	seenKeyMu.Lock()
+	if len(seenKeys) != 1 || seenKeys[0] != expectedCacheKey {
+		seenKeyMu.Unlock()
+		t.Fatalf("expected canonical cache key %q, got %v", expectedCacheKey, seenKeys)
+	}
+	seenKeyMu.Unlock()
+
+	// 2. Concurrent reads via both the symlinked root and the canonical root share
+	//    the exact same cache entry with zero additional disk reads under -race.
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		root := symlinkedRoot
+		if i%2 == 1 {
+			root = realRoot
+		}
+		go func(r string) {
+			defer wg.Done()
+			for j := 0; j < 10; j++ {
+				if got := srv.readViewerBundleSavedConfigPath(ctx, r); got != "/data/mac-config.toml" {
+					t.Errorf("concurrent read(%q) = %q, want /data/mac-config.toml", r, got)
+					return
+				}
+			}
+		}(root)
+	}
+	wg.Wait()
+	if stateReads.Load() != 1 {
+		t.Fatalf("bundle_state reads across 80 cached symlink/canonical reads = %d, want 1", stateReads.Load())
+	}
+
+	// 3. Updating state.json invalidates the shared canonical cache entry immediately.
+	if err := os.WriteFile(statePath, []byte(`{"configFilePaths":{"wgs_settings":"/data/mac-config-v2.toml"}}`), 0o600); err != nil {
+		t.Fatalf("update state.json: %v", err)
+	}
+	if got := srv.readViewerBundleSavedConfigPath(ctx, symlinkedRoot); got != "/data/mac-config-v2.toml" {
+		t.Fatalf("updated readViewerBundleSavedConfigPath(symlinkedRoot) = %q, want /data/mac-config-v2.toml", got)
+	}
+	if stateReads.Load() != 2 {
+		t.Fatalf("bundle_state reads after update = %d, want 2", stateReads.Load())
+	}
+
+	// 4. An inner symlink for state.json inside the bundle root is still refused.
+	outsideTarget := filepath.Join(base, "outside.json")
+	if err := os.WriteFile(outsideTarget, []byte(`{"configFilePaths":{"wgs_settings":"/data/escaped.toml"}}`), 0o600); err != nil {
+		t.Fatalf("write outside target: %v", err)
+	}
+	if err := os.Remove(statePath); err != nil {
+		t.Fatalf("remove state.json: %v", err)
+	}
+	if err := os.Symlink(outsideTarget, statePath); err != nil {
+		t.Fatalf("symlink state.json: %v", err)
+	}
+	if got := srv.readViewerBundleSavedConfigPath(ctx, symlinkedRoot); got != "" {
+		t.Fatalf("inner symlink state.json must be refused, got %q", got)
+	}
+}

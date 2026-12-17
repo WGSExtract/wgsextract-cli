@@ -184,7 +184,7 @@ func canonicalEnvEntries(env []string) []string {
 	return out
 }
 
-func warmWorkerKey(executable string, args []string, cwd string, env []string) string {
+func warmWorkerKeyWithIdentity(executable string, args []string, cwd string, env []string, exeIdentity string) string {
 	h := sha256.New()
 	h.Write([]byte(executable))
 	h.Write([]byte{0})
@@ -199,7 +199,13 @@ func warmWorkerKey(executable string, args []string, cwd string, env []string) s
 		h.Write([]byte(entry))
 		h.Write([]byte{0})
 	}
+	h.Write([]byte{0})
+	h.Write([]byte(exeIdentity))
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+func warmWorkerKey(executable string, args []string, cwd string, env []string) string {
+	return warmWorkerKeyWithIdentity(executable, args, cwd, env, executableFingerprint(executable))
 }
 
 func (p *preflightWorkerPool) isUnsupported(key string) bool {
@@ -494,11 +500,35 @@ func (e *PythonPreflightEvaluator) invokeWarm(
 	payload []byte,
 	maxStdout int,
 ) (json.RawMessage, error) {
+	return e.invokeWarmWithIdentity(
+		runCtx,
+		resolvedExecutable,
+		resolvedArgs,
+		cwd,
+		env,
+		executableFingerprint(resolvedExecutable),
+		action,
+		payload,
+		maxStdout,
+	)
+}
+
+func (e *PythonPreflightEvaluator) invokeWarmWithIdentity(
+	runCtx context.Context,
+	resolvedExecutable string,
+	resolvedArgs []string,
+	cwd string,
+	env []string,
+	exeIdentity string,
+	action string,
+	payload []byte,
+	maxStdout int,
+) (json.RawMessage, error) {
 	if e.pool.isClosed() {
 		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
 	}
 	serveArgs := append(append([]string(nil), resolvedArgs...), "--serve")
-	key := warmWorkerKey(resolvedExecutable, serveArgs, cwd, env)
+	key := warmWorkerKeyWithIdentity(resolvedExecutable, serveArgs, cwd, env, exeIdentity)
 	if e.pool.isUnsupported(key) {
 		return nil, errServeUnsupported
 	}

@@ -22,7 +22,6 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobserver"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
-	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
 const (
@@ -1690,15 +1689,16 @@ func (e *PythonPreflightEvaluator) ListOperations(ctx context.Context, pctx Pref
 	if e.pool.isClosed() {
 		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
 	}
-	key, err := e.staticCacheKey()
+	rt, err := e.resolvePreflightRuntime(nil)
 	if err != nil {
 		return nil, err
 	}
-	return e.opsCache.getOrFetch(ctx, key, func(fetchCtx context.Context) ([]OperationSpec, error) {
-		raw, err := e.invoke(fetchCtx, preflightBridgeRequest{
+	clonedCtx := pctx.Clone()
+	return e.opsCache.getOrFetch(ctx, rt.staticKey, func(fetchCtx context.Context) ([]OperationSpec, error) {
+		raw, err := e.invokeWithRuntime(fetchCtx, preflightBridgeRequest{
 			Action:  "list_ops",
-			Context: pctx,
-		})
+			Context: clonedCtx,
+		}, clonedCtx, invokeOptions{}, &rt)
 		if err != nil {
 			return nil, err
 		}
@@ -1736,12 +1736,12 @@ func (e *PythonPreflightEvaluator) OpenAPI(ctx context.Context) (map[string]any,
 	if e.pool.isClosed() {
 		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
 	}
-	key, err := e.staticCacheKey()
+	rt, err := e.resolvePreflightRuntime(nil)
 	if err != nil {
 		return nil, err
 	}
-	return e.openapiCache.getOrFetch(ctx, key, func(fetchCtx context.Context) (map[string]any, error) {
-		raw, err := e.invoke(fetchCtx, preflightBridgeRequest{Action: "openapi"})
+	return e.openapiCache.getOrFetch(ctx, rt.staticKey, func(fetchCtx context.Context) (map[string]any, error) {
+		raw, err := e.invokeWithRuntime(fetchCtx, preflightBridgeRequest{Action: "openapi"}, PreflightContext{}, invokeOptions{}, &rt)
 		if err != nil {
 			return nil, err
 		}
@@ -1882,15 +1882,16 @@ func (e *PythonPreflightEvaluator) Capabilities(ctx context.Context, pctx Prefli
 	if e.pool.isClosed() {
 		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
 	}
-	key, err := e.staticCacheKey()
+	rt, err := e.resolvePreflightRuntime(nil)
 	if err != nil {
 		return nil, err
 	}
-	return e.capsCache.getOrFetch(ctx, key, func(fetchCtx context.Context) (map[string]any, error) {
-		raw, err := e.invoke(fetchCtx, preflightBridgeRequest{
+	clonedCtx := pctx.Clone()
+	return e.capsCache.getOrFetch(ctx, rt.staticKey, func(fetchCtx context.Context) (map[string]any, error) {
+		raw, err := e.invokeWithRuntime(fetchCtx, preflightBridgeRequest{
 			Action:  "capabilities",
-			Context: pctx,
-		})
+			Context: clonedCtx,
+		}, clonedCtx, invokeOptions{}, &rt)
 		if err != nil {
 			return nil, err
 		}
@@ -2193,6 +2194,16 @@ func (e *PythonPreflightEvaluator) invoke(ctx context.Context, req preflightBrid
 }
 
 func (e *PythonPreflightEvaluator) invokeAnyWithOptions(ctx context.Context, req any, pctx PreflightContext, iopts invokeOptions) (json.RawMessage, error) {
+	return e.invokeWithRuntime(ctx, req, pctx, iopts, nil)
+}
+
+func (e *PythonPreflightEvaluator) invokeWithRuntime(
+	ctx context.Context,
+	req any,
+	pctx PreflightContext,
+	iopts invokeOptions,
+	preResolved *resolvedPreflightRuntime,
+) (json.RawMessage, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -2221,35 +2232,14 @@ func (e *PythonPreflightEvaluator) invokeAnyWithOptions(ctx context.Context, req
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	executable := e.Executable
-	effectiveEnv := e.Env
-	if executable == "" && e.ResolvePython != nil {
-		if resolvedExe, resolvedEnv := e.ResolvePython(); resolvedExe != "" {
-			executable = resolvedExe
-			if effectiveEnv == nil && resolvedEnv != nil {
-				effectiveEnv = resolvedEnv
-			}
-		}
-	}
-	args := append([]string(nil), e.Args...)
-	if executable == "" {
-		executable = "python3"
-		if len(args) == 0 {
-			args = []string{"-m", PlanHelperModule}
-		}
-	} else if len(args) == 0 {
-		args = []string{"-m", PlanHelperModule}
-	}
-	if len(iopts.extraArgs) > 0 && len(e.Args) == 0 {
-		args = append(args, iopts.extraArgs...)
-	}
-
-	resolved, err := runner.PlatformCommand(executable, args)
-	if err != nil {
-		return nil, &RequestError{
-			Status:  http.StatusServiceUnavailable,
-			Code:    "preflight_unavailable",
-			Message: "Python preflight runtime is unavailable.",
+	var rt resolvedPreflightRuntime
+	if preResolved != nil {
+		rt = *preResolved
+	} else {
+		var rerr error
+		rt, rerr = e.resolvePreflightRuntime(iopts.extraArgs)
+		if rerr != nil {
+			return nil, rerr
 		}
 	}
 
@@ -2259,7 +2249,7 @@ func (e *PythonPreflightEvaluator) invokeAnyWithOptions(ctx context.Context, req
 	}
 	payload = append(payload, '\n')
 
-	if len(e.Args) == 0 && len(iopts.extraArgs) == 0 {
+	if rt.useWarmPool {
 		action := ""
 		if br, ok := req.(preflightBridgeRequest); ok {
 			action = br.Action
@@ -2268,8 +2258,7 @@ func (e *PythonPreflightEvaluator) invokeAnyWithOptions(ctx context.Context, req
 				action = s
 			}
 		}
-		bridgeEnv := pythonBridgeEnvWithDir(effectiveEnv, resolved.Executable, e.Cwd)
-		data, werr := e.invokeWarm(runCtx, resolved.Executable, resolved.Args, e.Cwd, bridgeEnv, action, payload, maxStdout)
+		data, werr := e.invokeWarmWithIdentity(runCtx, rt.executable, rt.args, rt.cwd, rt.bridgeEnv, rt.exeIdentity, action, payload, maxStdout)
 		if !errors.Is(werr, errServeUnsupported) {
 			return data, werr
 		}
@@ -2279,10 +2268,10 @@ func (e *PythonPreflightEvaluator) invokeAnyWithOptions(ctx context.Context, req
 	}
 
 	res, startErr := RunHardenedPython(runCtx, PythonRunOptions{
-		Executable:     resolved.Executable,
-		Args:           resolved.Args,
-		Cwd:            e.Cwd,
-		Env:            effectiveEnv,
+		Executable:     rt.executable,
+		Args:           rt.args,
+		Cwd:            rt.cwd,
+		Env:            rt.effectiveEnv,
 		Stdin:          payload,
 		MaxStdoutBytes: maxStdout,
 		MaxStderrBytes: maxPreflightStderrBytes,

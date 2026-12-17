@@ -124,7 +124,32 @@ func cloneOperationSpecs(in []OperationSpec) []OperationSpec {
 	return out
 }
 
-func (e *PythonPreflightEvaluator) staticCacheKey() (string, error) {
+type resolvedPreflightRuntime struct {
+	executable   string
+	args         []string
+	cwd          string
+	effectiveEnv []string
+	bridgeEnv    []string
+	exeIdentity  string
+	staticKey    string
+	useWarmPool  bool
+}
+
+func executableFingerprint(executable string) string {
+	exePath := executable
+	if lookedUp, err := exec.LookPath(exePath); err == nil {
+		exePath = lookedUp
+	}
+	if realPath, err := filepath.EvalSymlinks(exePath); err == nil {
+		exePath = realPath
+	}
+	if info, err := os.Stat(exePath); err == nil {
+		return fmt.Sprintf("%s|%d|%d", exePath, info.Size(), info.ModTime().UnixNano())
+	}
+	return exePath
+}
+
+func (e *PythonPreflightEvaluator) resolvePreflightRuntime(extraArgs []string) (resolvedPreflightRuntime, error) {
 	executable := e.Executable
 	effectiveEnv := e.Env
 	if executable == "" && e.ResolvePython != nil {
@@ -135,6 +160,9 @@ func (e *PythonPreflightEvaluator) staticCacheKey() (string, error) {
 			}
 		}
 	}
+	if effectiveEnv != nil {
+		effectiveEnv = append([]string(nil), effectiveEnv...)
+	}
 	args := append([]string(nil), e.Args...)
 	if executable == "" {
 		executable = "python3"
@@ -144,28 +172,30 @@ func (e *PythonPreflightEvaluator) staticCacheKey() (string, error) {
 	} else if len(args) == 0 {
 		args = []string{"-m", PlanHelperModule}
 	}
+	if len(extraArgs) > 0 && len(e.Args) == 0 {
+		args = append(args, extraArgs...)
+	}
 	resolved, err := runner.PlatformCommand(executable, args)
 	if err != nil {
-		return "", &RequestError{
+		return resolvedPreflightRuntime{}, &RequestError{
 			Status:  http.StatusServiceUnavailable,
 			Code:    "preflight_unavailable",
 			Message: "Python preflight runtime is unavailable.",
 		}
 	}
 	bridgeEnv := pythonBridgeEnvWithDir(effectiveEnv, resolved.Executable, e.Cwd)
-	key := warmWorkerKey(resolved.Executable, resolved.Args, e.Cwd, bridgeEnv)
-
-	exePath := resolved.Executable
-	if lookedUp, lerr := exec.LookPath(exePath); lerr == nil {
-		exePath = lookedUp
-	}
-	if realPath, rerr := filepath.EvalSymlinks(exePath); rerr == nil {
-		exePath = realPath
-	}
-	if info, serr := os.Stat(exePath); serr == nil {
-		key = fmt.Sprintf("%s|%s|%d|%d", key, exePath, info.Size(), info.ModTime().UnixNano())
-	}
-	return key, nil
+	exeIdentity := executableFingerprint(resolved.Executable)
+	staticKey := warmWorkerKeyWithIdentity(resolved.Executable, resolved.Args, e.Cwd, bridgeEnv, exeIdentity)
+	return resolvedPreflightRuntime{
+		executable:   resolved.Executable,
+		args:         resolved.Args,
+		cwd:          e.Cwd,
+		effectiveEnv: effectiveEnv,
+		bridgeEnv:    bridgeEnv,
+		exeIdentity:  exeIdentity,
+		staticKey:    staticKey,
+		useWarmPool:  len(e.Args) == 0 && len(extraArgs) == 0,
+	}, nil
 }
 
 // InvalidateStaticCaches drops memoized static Python responses (operation

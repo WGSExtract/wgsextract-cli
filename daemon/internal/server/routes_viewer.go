@@ -519,38 +519,36 @@ func (s *Server) readViewerBundleSavedConfigPath(ctx context.Context, bundleRoot
 	if bundleRoot == "" {
 		return ""
 	}
-	cacheKey := filepath.Join(filepath.Clean(bundleRoot), bundleStateFileName)
-	meta, serr := confined.StatInDirNoFollow(bundleRoot, bundleStateFileName)
-	if serr == nil && meta.IsRegular && !meta.IsSymlink && !meta.IsOnlineOnly && meta.Size <= maxBundleStateBytes {
-		if online, oerr := s.checkPlatformOnlineOnly(ctx, cacheKey); oerr == nil && !online {
-			stamp := stampFromMeta(meta)
-			if saved, ok := s.settingsCache.getBundleState(cacheKey, stamp); ok {
-				return saved
-			}
-			if s.onSettingsDiskRead != nil {
-				s.onSettingsDiskRead("bundle_state", cacheKey)
-			}
-			raw, rerr := confined.ReadRegularInRootNoFollow(ctx, bundleRoot, bundleStateFileName, maxBundleStateBytes, s.cfg.IsOnlineOnlyPath)
-			if rerr != nil {
-				return ""
-			}
-			var st viewerBundleStateDoc
-			if json.Unmarshal(raw, &st) != nil {
-				return ""
-			}
-			saved := strings.TrimSpace(st.ConfigFilePaths.WGSSettings)
-			if after, aerr := confined.StatInDirNoFollow(bundleRoot, bundleStateFileName); aerr == nil &&
-				after.IsRegular && !after.IsSymlink && !after.IsOnlineOnly && stampFromMeta(after) == stamp {
-				s.settingsCache.putBundleState(cacheKey, stamp, saved)
-			}
-			return saved
-		}
+	meta, canonicalRoot, serr := confined.StatEntryInRootNoFollow(bundleRoot, bundleStateFileName)
+	if serr != nil || !meta.IsRegular || meta.IsSymlink || meta.IsOnlineOnly || meta.Size > maxBundleStateBytes {
 		return ""
 	}
-	if serr != nil {
+	cacheKey := filepath.Join(canonicalRoot, bundleStateFileName)
+	if online, oerr := s.checkPlatformOnlineOnly(ctx, cacheKey); oerr != nil || online {
 		return ""
 	}
-	return ""
+	stamp := stampFromMeta(meta)
+	if saved, ok := s.settingsCache.getBundleState(cacheKey, stamp); ok {
+		return saved
+	}
+	if s.onSettingsDiskRead != nil {
+		s.onSettingsDiskRead("bundle_state", cacheKey)
+	}
+	raw, rerr := confined.ReadRegularInRootNoFollow(ctx, canonicalRoot, bundleStateFileName, maxBundleStateBytes, s.cfg.IsOnlineOnlyPath)
+	if rerr != nil {
+		return ""
+	}
+	var st viewerBundleStateDoc
+	if json.Unmarshal(raw, &st) != nil {
+		return ""
+	}
+	saved := strings.TrimSpace(st.ConfigFilePaths.WGSSettings)
+	if after, afterRoot, aerr := confined.StatEntryInRootNoFollow(bundleRoot, bundleStateFileName); aerr == nil &&
+		afterRoot == canonicalRoot &&
+		after.IsRegular && !after.IsSymlink && !after.IsOnlineOnly && stampFromMeta(after) == stamp {
+		s.settingsCache.putBundleState(cacheKey, stamp, saved)
+	}
+	return saved
 }
 
 func (s *Server) resolveViewerLibraries(ctx context.Context, r *http.Request) (viewer.LibraryConfig, bundleSnapshot, *auth.HTTPError) {
