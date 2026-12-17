@@ -1,4 +1,4 @@
-"""`info chip`: identify the vendor, chip and revision of a microarray raw-data file."""
+"""`microarray identify`: identify the vendor, chip and revision of a microarray raw-data file."""
 
 import html
 import tempfile
@@ -7,7 +7,7 @@ from typing import Any
 
 from wgsextract_cli import __version__
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._specs.info import ChipParams
+from wgsextract_cli.api._specs.microarray import MicroarrayIdentifyParams
 from wgsextract_cli.core.atomic_output import atomic_write, publish_output_set
 from wgsextract_cli.core.builds import display_build
 from wgsextract_cli.core.microarray.raw_info import analyze_raw_file
@@ -273,7 +273,7 @@ def _raw_stem(path: Path) -> str:
     return name or path.stem
 
 
-def _run_detailed(params: ChipParams) -> None:
+def _run_detailed(params: MicroarrayIdentifyParams) -> None:
     result = current_result()
     input_file = str(params.input)
     verify_paths_exist({"--input": input_file})
@@ -336,7 +336,7 @@ def _run_detailed(params: ChipParams) -> None:
     human_output(render_raw_info_text(summary))
 
 
-def _run_list(params: ChipParams, *, combined: bool = False) -> None:
+def _run_list(params: MicroarrayIdentifyParams, *, combined: bool = False) -> None:
     result = current_result()
     revisions = load_catalogue()
     revisions_json = [_revision_json(r) for r in revisions]
@@ -359,7 +359,7 @@ def _run_list(params: ChipParams, *, combined: bool = False) -> None:
         human_output(catalogue_text)
 
 
-def run_chip(params: ChipParams) -> None:
+def run_chip(params: MicroarrayIdentifyParams) -> None:
     result = current_result()
     if params.detailed:
         _run_detailed(params)
@@ -392,4 +392,4 @@ def run_chip(params: ChipParams) -> None:
     human_output(_render(detection))
 
 
-run = cli_handler(ChipParams, run_chip)
+run = cli_handler(MicroarrayIdentifyParams, run_chip)

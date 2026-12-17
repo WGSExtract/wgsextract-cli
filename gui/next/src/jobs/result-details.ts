@@ -22,7 +22,7 @@ export function listedFile(output: JobOutput): SavedOutput {
 export function resultPerson(job: Job, people: readonly Person[], inventory: readonly GenomeFile[], sourceId?: string) {
   const owners = jobOwners(people, false);
   const owner = owners.get(job.id);
-  if (job.op !== "microarray") return owner;
+  if (job.op !== "microarray/make") return owner;
   // The host verified the input file, but only Library lineage can approve
   // attribution (a shared VCF might have supplied another person's sample).
   if (!sourceId) return;
@@ -36,7 +36,7 @@ export function resultPerson(job: Job, people: readonly Person[], inventory: rea
 }
 
 export function resultTitle(job: Job, person?: Person) {
-  if (job.op !== "microarray") return jobTitle(job, person?.name);
+  if (job.op !== "microarray/make") return jobTitle(job, person?.name);
   const subject = person ? message("next.jobs.task.dnaPerson", { person: person.name }) : text.dnaTest;
   return job.status === "succeeded" ? message("next.jobs.readySubject", { subject }) : subject;
 }

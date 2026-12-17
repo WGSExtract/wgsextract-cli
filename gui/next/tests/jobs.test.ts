@@ -257,7 +257,7 @@ test("#2180: diagnosticAdvice routes vep_cache_missing to Reference data and mis
 test("#2180: public-data fallback routes non-genome jobs to Reference data and ref/get to Reference genomes", () => {
   const cancelledMicroarray: Job = {
     id: "micro-1",
-    op: "microarray",
+    op: "microarray/make",
     status: "cancelled",
     created: "2026-12-06",
     error: { code: "public_data_missing", message: "Cancelled because this batch needs Microarray targets." },
@@ -276,7 +276,7 @@ test("#2180: public-data fallback routes non-genome jobs to Reference data and r
   assert.equal(offlineRefHref("ref/index"), "/next/references/genomes");
   assert.equal(offlineRefHref("ref/check"), "/next/references/genomes");
   assert.equal(offlineRefHref("annotate/vep"), "/next/references/data");
-  assert.equal(offlineRefHref("microarray"), "/next/references/data");
+  assert.equal(offlineRefHref("microarray/make"), "/next/references/data");
 });
 
 test("#2181: jobTitle distinguishes ref/index dense-sa and ref/check count-ns modes", () => {

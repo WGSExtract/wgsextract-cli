@@ -45,7 +45,7 @@ W "snp" @("call", "small", "--input", $BAM, "--ref", $REF, "--region", "20", "--
 # Unknown-sex ploidy until the sex is declared (#975).
 W "sample_sex" @("library", "facts", "set", "--input", $BAM, "--sex", "Male")
 # The 5x fixture uses the real confidence defaults; explain weak-site no-calls.
-W "microarray" @("microarray", "--input", $BAM, "--ref", $REF, "--ref-vcf-tab", $TARGETS, "--ploidy-file", (Join-Path (Split-Path $PSScriptRoot) "hg19-mini.ploidy.txt"), "--formats", "23andme_v5", "--call-reasons", "--outdir", (Join-Path $Out "microarray"))
+W "microarray" @("microarray", "make", "--input", $BAM, "--ref", $REF, "--ref-vcf-tab", $TARGETS, "--ploidy-file", (Join-Path (Split-Path $PSScriptRoot) "hg19-mini.ploidy.txt"), "--formats", "23andme_v5", "--call-reasons", "--outdir", (Join-Path $Out "microarray"))
 W "align" @("reads", "align", "--r1", $R1, "--r2", $R2, "--ref", $REF, "--outdir", (Join-Path $Out "align"))
 W "gatk" @("call", "small", "--caller", "gatk", "--input", $BAM, "--ref", $REF, "--region", "20:1-200000", "--outdir", (Join-Path $Out "gatk"))
 W "must_fail" @("inspect", "--input", (Join-Path $Data "does-not-exist.bam"), "--outdir", (Join-Path $Out "must_fail"))

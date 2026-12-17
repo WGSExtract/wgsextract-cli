@@ -10,6 +10,7 @@ import os
 import subprocess
 
 from wgsextract_cli.core.alignment.cram_counts import cram_container_totals
+from wgsextract_cli.core.alignment.idxstats import try_idxstats
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.results import current_result, warn
@@ -56,15 +57,13 @@ def bam_has_reads(bam: PathInput) -> bool | None:
     """Whether a BAM/CRAM has any read, or None if it can't be read. Uses the
     index's counts when there is one, else stops at the first read."""
     if alignment_index(bam):
-        try:
-            res = run_command(
-                ["samtools", "idxstats", str(bam)], capture_output=True, check=False
-            )
-        except OSError:
-            return None
-        if res.returncode == 0:
-            rows = [line.split("\t") for line in res.stdout.splitlines()]
-            return any(int(r[2]) + int(r[3]) for r in rows if len(r) >= 4)
+        if str(bam).lower().endswith(".cram"):
+            totals = cram_container_totals(bam)
+            if totals is not None:
+                return any(records > 0 for records, _bases in totals.values())
+        rows = try_idxstats(bam)
+        if rows is not None:
+            return any(row.total for row in rows)
     try:
         proc = popen(
             ["samtools", "view", str(bam)],
@@ -91,17 +90,11 @@ def alignment_record_counts(bam: PathInput) -> dict[str, int]:
         if totals is None:
             return {}
         return {"records": sum(records for records, _bases in totals.values())}
-    try:
-        res = run_command(
-            ["samtools", "idxstats", str(bam)], capture_output=True, check=False
-        )
-    except OSError:
+    rows = try_idxstats(bam)
+    if rows is None:
         return {}
-    if res.returncode != 0:
-        return {}
-    rows = [line.split("\t") for line in res.stdout.splitlines()]
-    mapped = sum(int(r[2]) for r in rows if len(r) >= 4)
-    unmapped = sum(int(r[3]) for r in rows if len(r) >= 4)
+    mapped = sum(row.mapped for row in rows)
+    unmapped = sum(row.unmapped for row in rows)
     return {
         "records": mapped + unmapped,
         "mapped_records": mapped,

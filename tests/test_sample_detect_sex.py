@@ -241,10 +241,10 @@ def test_python_sex_receipt_requires_full_signature_and_never_promotes_chip(
     )
     assert coverage_results.sex_receipt(unsigned, _resolve_exact) is None
 
-    # info/chip --detailed must NOT be promoted (even with sequences/signature).
+    # microarray/identify --detailed must NOT be promoted (even with sequences/signature).
     chip = _job_for_input(
         raw,
-        op="info/chip",
+        op="microarray/identify",
         kind="txt",
         params={"detailed": True},
         metrics={"inferred_sex": "Female (XX)"},

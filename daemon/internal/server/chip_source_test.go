@@ -56,26 +56,26 @@ func TestNativeSourceJobsInfoChipDetailedNotHiddenByNonDetailed(t *testing.T) {
 
 	resultsByTag := map[string]map[string]any{
 		"detailed": {
-			"schema": "wgsextract.result/1", "command": "info chip", "status": "ok", "exit_code": 0,
+			"schema": "wgsextract.result/1", "command": "microarray identify", "status": "ok", "exit_code": 0,
 			"inputs":  []any{rawRec},
 			"outputs": []any{rawHTMLRec},
 			"metrics": map[string]any{"probes": 1, "nocalls": 0, "build": "GRCh37"},
 			"details": map[string]any{"totals": map[string]any{"num_probes": 1, "nocalls": 0}},
 		},
 		"quick": {
-			"schema": "wgsextract.result/1", "command": "info chip", "status": "ok", "exit_code": 0,
+			"schema": "wgsextract.result/1", "command": "microarray identify", "status": "ok", "exit_code": 0,
 			"inputs":  []any{rawRec},
 			"outputs": []any{},
 			"metrics": map[string]any{"markers": 1, "revision": "23andme_v5"},
 		},
 		"list_only": {
-			"schema": "wgsextract.result/1", "command": "info chip", "status": "ok", "exit_code": 0,
+			"schema": "wgsextract.result/1", "command": "microarray identify", "status": "ok", "exit_code": 0,
 			"inputs":  []any{rawRec},
 			"outputs": []any{listHTMLRec},
 			"metrics": map[string]any{"revisions": 82},
 		},
 		"detailed_no_html": {
-			"schema": "wgsextract.result/1", "command": "info chip", "status": "ok", "exit_code": 0,
+			"schema": "wgsextract.result/1", "command": "microarray identify", "status": "ok", "exit_code": 0,
 			"inputs":  []any{rawRec},
 			"outputs": []any{},
 			"metrics": map[string]any{"probes": 1, "nocalls": 0, "build": "GRCh37"},
@@ -143,11 +143,11 @@ func TestNativeSourceJobsInfoChipDetailedNotHiddenByNonDetailed(t *testing.T) {
 		return out
 	}
 
-	// 1. Earlier detailed info/chip run succeeds.
+	// 1. Earlier detailed microarray/identify run succeeds.
 	t0 := time.Now().UTC().Truncate(time.Second)
 	setClock(t0)
 	detailedJob, err := mgr.Submit(jobs.SubmitRequest{
-		Op:     "info/chip",
+		Op:     "microarray/identify",
 		Kind:   jobs.KindJob,
 		Params: map[string]any{"input": rawPath, "detailed": true, "_tag": "detailed"},
 	})
@@ -161,7 +161,7 @@ func TestNativeSourceJobsInfoChipDetailedNotHiddenByNonDetailed(t *testing.T) {
 	// 2. Newer non-detailed quick detection run on the same file succeeds.
 	setClock(t0.Add(10 * time.Second))
 	quickJob, err := mgr.Submit(jobs.SubmitRequest{
-		Op:     "info/chip",
+		Op:     "microarray/identify",
 		Kind:   jobs.KindJob,
 		Params: map[string]any{"input": rawPath, "detailed": false, "_tag": "quick"},
 	})
@@ -176,7 +176,7 @@ func TestNativeSourceJobsInfoChipDetailedNotHiddenByNonDetailed(t *testing.T) {
 	// known_chips.html output succeeds; only the detailed filter excludes it.
 	setClock(t0.Add(20 * time.Second))
 	listJob, err := mgr.Submit(jobs.SubmitRequest{
-		Op:     "info/chip",
+		Op:     "microarray/identify",
 		Kind:   jobs.KindJob,
 		Params: map[string]any{"input": rawPath, "list_revisions": true, "detailed": false, "_tag": "list_only"},
 	})
@@ -190,13 +190,13 @@ func TestNativeSourceJobsInfoChipDetailedNotHiddenByNonDetailed(t *testing.T) {
 	// Source lookup MUST skip non-detailed runs before deduplication and return the detailed job.
 	got := querySource(rawPath)
 	if len(got) != 1 || got[0]["id"] != detailedJob.ID() {
-		t.Fatalf("expected earlier detailed info/chip job %s to survive newer non-detailed runs, got %v", detailedJob.ID(), got)
+		t.Fatalf("expected earlier detailed microarray/identify job %s to survive newer non-detailed runs, got %v", detailedJob.ID(), got)
 	}
 
 	// 4. Newer --detailed --no-html run (no HTML outputs) is returned cleanly once its input verifies.
 	setClock(t0.Add(30 * time.Second))
 	detailedNoHTMLJob, err := mgr.Submit(jobs.SubmitRequest{
-		Op:     "info/chip",
+		Op:     "microarray/identify",
 		Kind:   jobs.KindJob,
 		Params: map[string]any{"input": rawPath, "detailed": true, "html": false, "_tag": "detailed_no_html"},
 	})
@@ -208,7 +208,7 @@ func TestNativeSourceJobsInfoChipDetailedNotHiddenByNonDetailed(t *testing.T) {
 	}
 	gotNoHTML := querySource(rawPath)
 	if len(gotNoHTML) != 1 || gotNoHTML[0]["id"] != detailedNoHTMLJob.ID() {
-		t.Fatalf("expected detailed --no-html info/chip job %s to be returned, got %v", detailedNoHTMLJob.ID(), gotNoHTML)
+		t.Fatalf("expected detailed --no-html microarray/identify job %s to be returned, got %v", detailedNoHTMLJob.ID(), gotNoHTML)
 	}
 
 	// 5. Replacing the file on disk invalidates the fingerprint so stale stats are NOT returned.
@@ -216,6 +216,6 @@ func TestNativeSourceJobsInfoChipDetailedNotHiddenByNonDetailed(t *testing.T) {
 		t.Fatal(err)
 	}
 	if after := querySource(rawPath); len(after) != 0 {
-		t.Fatalf("expected replaced file to invalidate saved info/chip result, got %v", after)
+		t.Fatalf("expected replaced file to invalidate saved microarray/identify result, got %v", after)
 	}
 }

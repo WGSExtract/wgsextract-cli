@@ -687,9 +687,13 @@ func runServe(args []string) error {
 		defer func() { _ = os.Remove(discPath) }()
 	}
 
+	// Do not set WriteTimeout or ReadTimeout: they would cut off long-lived
+	// SSE event streams and large byte-range downloads.
 	httpSrv := &http.Server{
 		Handler:           srv.Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
+		ReadHeaderTimeout: server.DefaultHTTPReadHeaderTimeout(),
+		IdleTimeout:       server.DefaultHTTPIdleTimeout,
+		MaxHeaderBytes:    server.DefaultHTTPMaxHeaderBytes,
 	}
 
 	errCh := make(chan error, 1)

@@ -1,0 +1,165 @@
+package server
+
+import (
+	"sync"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+)
+
+const maxSettingsCacheEntries = 64
+
+type settingsFileStamp struct {
+	dev     uint64
+	ino     uint64
+	size    int64
+	mtimeNs int64
+	ctimeNs int64
+}
+
+func stampFromMeta(m confined.FileMeta) settingsFileStamp {
+	return settingsFileStamp{
+		dev:     m.Dev,
+		ino:     m.Ino,
+		size:    m.Size,
+		mtimeNs: m.MtimeNs,
+		ctimeNs: m.CtimeNs,
+	}
+}
+
+type cachedViewerSettings struct {
+	stamp settingsFileStamp
+	value viewerSettingsTOML
+}
+
+type cachedBundleState struct {
+	stamp           settingsFileStamp
+	savedConfigPath string
+}
+
+type cachedConfigDoc struct {
+	stamp settingsFileStamp
+	doc   map[string]any
+}
+
+// settingsFileCache provides a bounded, stat-validated, thread-safe in-memory
+// cache for parsed settings files read on hot HTTP paths (viewer byte-range
+// requests and remote-session config checks). Zero value is ready for use.
+type settingsFileCache struct {
+	mu          sync.RWMutex
+	viewerTOML  map[string]cachedViewerSettings
+	bundleState map[string]cachedBundleState
+	configDocs  map[string]cachedConfigDoc
+}
+
+func cloneViewerSettingsTOML(in viewerSettingsTOML) viewerSettingsTOML {
+	out := in
+	if in.ServerAllowedPaths != nil {
+		out.ServerAllowedPaths = append([]string(nil), in.ServerAllowedPaths...)
+	}
+	return out
+}
+
+func deepCloneSettingsValue(v any) any {
+	switch typed := v.(type) {
+	case map[string]any:
+		return deepCloneSettingsMap(typed)
+	case []any:
+		cp := make([]any, len(typed))
+		for i, elem := range typed {
+			cp[i] = deepCloneSettingsValue(elem)
+		}
+		return cp
+	case []string:
+		return append([]string(nil), typed...)
+	default:
+		return v
+	}
+}
+
+func deepCloneSettingsMap(in map[string]any) map[string]any {
+	if in == nil {
+		return map[string]any{}
+	}
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		out[k] = deepCloneSettingsValue(v)
+	}
+	return out
+}
+
+func (c *settingsFileCache) getViewerTOML(canonicalPath string, stamp settingsFileStamp) (viewerSettingsTOML, bool) {
+	c.mu.RLock()
+	entry, ok := c.viewerTOML[canonicalPath]
+	c.mu.RUnlock()
+	if !ok || entry.stamp != stamp {
+		return viewerSettingsTOML{}, false
+	}
+	return cloneViewerSettingsTOML(entry.value), true
+}
+
+func (c *settingsFileCache) putViewerTOML(canonicalPath string, stamp settingsFileStamp, value viewerSettingsTOML) {
+	cloned := cloneViewerSettingsTOML(value)
+	c.mu.Lock()
+	if c.viewerTOML == nil {
+		c.viewerTOML = make(map[string]cachedViewerSettings)
+	}
+	if _, exists := c.viewerTOML[canonicalPath]; !exists && len(c.viewerTOML) >= maxSettingsCacheEntries {
+		for k := range c.viewerTOML {
+			delete(c.viewerTOML, k)
+			break
+		}
+	}
+	c.viewerTOML[canonicalPath] = cachedViewerSettings{stamp: stamp, value: cloned}
+	c.mu.Unlock()
+}
+
+func (c *settingsFileCache) getBundleState(key string, stamp settingsFileStamp) (string, bool) {
+	c.mu.RLock()
+	entry, ok := c.bundleState[key]
+	c.mu.RUnlock()
+	if !ok || entry.stamp != stamp {
+		return "", false
+	}
+	return entry.savedConfigPath, true
+}
+
+func (c *settingsFileCache) putBundleState(key string, stamp settingsFileStamp, savedConfigPath string) {
+	c.mu.Lock()
+	if c.bundleState == nil {
+		c.bundleState = make(map[string]cachedBundleState)
+	}
+	if _, exists := c.bundleState[key]; !exists && len(c.bundleState) >= maxSettingsCacheEntries {
+		for k := range c.bundleState {
+			delete(c.bundleState, k)
+			break
+		}
+	}
+	c.bundleState[key] = cachedBundleState{stamp: stamp, savedConfigPath: savedConfigPath}
+	c.mu.Unlock()
+}
+
+func (c *settingsFileCache) getConfigDoc(canonicalPath string, stamp settingsFileStamp) (map[string]any, bool) {
+	c.mu.RLock()
+	entry, ok := c.configDocs[canonicalPath]
+	c.mu.RUnlock()
+	if !ok || entry.stamp != stamp {
+		return nil, false
+	}
+	return deepCloneSettingsMap(entry.doc), true
+}
+
+func (c *settingsFileCache) putConfigDoc(canonicalPath string, stamp settingsFileStamp, doc map[string]any) {
+	cloned := deepCloneSettingsMap(doc)
+	c.mu.Lock()
+	if c.configDocs == nil {
+		c.configDocs = make(map[string]cachedConfigDoc)
+	}
+	if _, exists := c.configDocs[canonicalPath]; !exists && len(c.configDocs) >= maxSettingsCacheEntries {
+		for k := range c.configDocs {
+			delete(c.configDocs, k)
+			break
+		}
+	}
+	c.configDocs[canonicalPath] = cachedConfigDoc{stamp: stamp, doc: cloned}
+	c.mu.Unlock()
+}

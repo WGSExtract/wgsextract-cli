@@ -5,11 +5,14 @@ from ..microarray import (
     MicroarrayCompareParams as MicroarrayCompareParams,
 )
 from ..microarray import (
+    MicroarrayIdentifyParams as MicroarrayIdentifyParams,
+)
+from ..microarray import (
     MicroarrayLiftoverParams as MicroarrayLiftoverParams,
 )
 from ..microarray import (
-    MicroarrayMergeParams as MicroarrayMergeParams,
+    MicroarrayMakeParams as MicroarrayMakeParams,
 )
 from ..microarray import (
-    MicroarrayParams as MicroarrayParams,
+    MicroarrayMergeParams as MicroarrayMergeParams,
 )

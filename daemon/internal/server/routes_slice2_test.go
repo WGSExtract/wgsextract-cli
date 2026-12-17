@@ -581,7 +581,7 @@ func TestNextJobResultsFilesAndPhotoAdapters(t *testing.T) {
 		case "/v1/jobs/job-micro":
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"id": "job-micro", "op": "microarray", "status": "succeeded",
+				"id": "job-micro", "op": "microarray/make", "status": "succeeded",
 				"started": jobStarted, "finished": jobFinished,
 				"params": map[string]any{"input": inputFile},
 				"result": map[string]any{

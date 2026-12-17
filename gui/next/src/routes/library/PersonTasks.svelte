@@ -57,7 +57,7 @@
   const exports = $derived(
     derivedFiles(person, inventory)
       .map((file) => (file.job ? jobs.get(file.job) : undefined))
-      .find((job) => job?.op === "microarray" && job.status === "succeeded")
+      .find((job) => job?.op === "microarray/make" && job.status === "succeeded")
   );
   const callsOnly = $derived(calls.length > 0 && !alignments.length && !dfastaSources.length);
   const dfastaOnly = $derived(dfastaSources.length > 0 && !alignments.length && !calls.length);

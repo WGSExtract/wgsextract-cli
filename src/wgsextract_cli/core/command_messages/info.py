@@ -3,7 +3,6 @@
 from wgsextract_cli.policy import gene_iobio_license_policy
 
 CLI_HELP = {
-    "cmd_info": "Coverage reports and microarray chip identification.",
     "cmd_inspect": "Inspect a BAM/CRAM, FASTQ, VCF/gVCF/BCF, or diploid consensus FASTA (.dfna) file.",
     "cmd_inspect-build": "Identify the reference genome a BAM/CRAM was aligned to from its header (reads only the header; --header prints the full SAM header).",
     "arg_detailed": "Perform full index and body sample analysis (detailed mode)",
@@ -14,7 +13,6 @@ CLI_HELP = {
         "Only the desktop Gene page offers an optional hand-off to gene.iobio, with consent each time. "
         f"{gene_iobio_license_policy().license_summary}"
     ),
-    "cmd_info-chip": "Identify a microarray file's vendor, chip and revision. Uses the header and markers from vendors such as 23andMe, AncestryDNA, MyHeritage and FTDNA; reports confidence and the matching --formats template.",
 }
 
 LOG_MESSAGES = {

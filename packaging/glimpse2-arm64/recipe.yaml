@@ -9,15 +9,12 @@ package:
 source:
   - url: ${{ pins.glimpse2.url }}
     sha256: ${{ pins.glimpse2.sha256 }}
-    patches:
-      - simde.patch
-      - signed-variant-type.patch
   - url: https://raw.githubusercontent.com/simd-everywhere/simde/v0.8.2/COPYING
     sha256: 75ce0a8c5a7bff42fbd6f8f3b469b518132132c4f4948fb8d02b1ccb5d0df9d8
     file_name: SIMDe-COPYING
 
 build:
-  number: 1
+  number: 0
   string: ${{ target_platform | replace('-', '') }}_wgse_${{ build_number }}
   skip:
     - not ((linux and aarch64) or (osx and arm64))
@@ -30,9 +27,10 @@ requirements:
     - ${{ stdlib('c') }}
     - make
   host:
-    - htslib ${{ pins.hts_124.version }}.*
-    - libboost-devel 1.85.*
+    - htslib ${{ pins.hts_125.version }}.*
+    - libboost-devel 1.86.*
     - simde ==0.8.2
+    - zlib
 
 tests:
   - script:
@@ -41,6 +39,7 @@ tests:
       - GLIMPSE2_chunk --help
       - GLIMPSE2_split_reference --help
       - GLIMPSE2_concordance --help
+      - GLIMPSE2_inspect --help
 
 about:
   homepage: https://github.com/odelaneau/GLIMPSE

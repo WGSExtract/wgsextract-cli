@@ -82,7 +82,7 @@ recipes = ["native/pairhmm/build-linux-cuda.sh", "packaging/arm64/gkl/build-darw
 [[source]]
 build = "GLIMPSE2 native ports"
 repository = "odelaneau/GLIMPSE"
-ref = "v2.0.1"
+ref = "v2.1.0"
 recipes = ["packaging/glimpse2/recipe.yaml", "packaging/glimpse2-arm64/recipe.yaml"]
 
 [[source]]
@@ -107,13 +107,13 @@ recipes = ["packaging/windows/recipes/samtools/recipe.yaml", "packaging/windows-
 build = "Patched Windows HTSlib"
 repository = "samtools/htslib"
 ref = "1.24"
-recipes = ["packaging/glimpse2/recipe.yaml", "packaging/windows-arm64/recipes/htslib/recipe.yaml"]
+recipes = ["packaging/windows-arm64/recipes/htslib/recipe.yaml"]
 
 [[source]]
 build = "Patched Windows HTSlib"
 repository = "samtools/htslib"
 ref = "1.25"
-recipes = ["packaging/windows/recipes/htslib/recipe.yaml"]
+recipes = ["packaging/glimpse2/recipe.yaml", "packaging/windows/recipes/htslib/recipe.yaml"]
 
 [[source]]
 build = "Patched Windows bcftools"

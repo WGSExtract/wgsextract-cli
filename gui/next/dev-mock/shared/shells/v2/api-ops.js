@@ -27,7 +27,7 @@
     "annotate/clinvar": ["job", "ClinVar", 4, "Annotate with ClinVar"],
     "vcf/export": ["job", "Variant table", 8, "Build a searchable variant table"],
     "annotate/vep": ["job", "VEP", 75, "Annotate variants with VEP"],
-    microarray: ["job", "DNA-test files", 11, "Make files for DNA-test sites"],
+    "microarray/make": ["job", "DNA-test files", 11, "Make files for DNA-test sites"],
     "lineage/y": ["job", "Y haplogroup", 3.7, "Find the paternal haplogroup"],
     "lineage/mt": ["job", "mtDNA haplogroup", 1, "Find the maternal haplogroup"],
     "lineage/y-str": ["job", "Y-STR markers", 4, "Read Y-STR markers"],
@@ -81,7 +81,7 @@
     "library/facts/unset": ["job", "Remove sample overrides", 0.1, "Return selected facts to detection"],
     "sign/create": ["job", "Create checksums", 5, "Hash files and optionally sign the manifest"],
     "sign/verify": ["job", "Verify checksums", 5, "Verify file hashes and signature trust"],
-    "info/chip": ["query", "Identify chip", 0.1, "Identify microarray vendor and revision"],
+    "microarray/identify": ["query", "Identify chip", 0.1, "Identify microarray vendor and revision"],
     "workflow/run": ["job", "Whole-sample analysis", 120, "Inspect, call, annotate and filter"],
     "workflow/batch": ["job", "Prepare batch CSV", 0.1, "Group local files into samples"],
     "qc/multiqc": ["job", "MultiQC", 2, "Combine existing quality reports"],
@@ -125,7 +125,7 @@
     "call/small": [["Call variants", 36], ["Index variants", 4]],
     "reads/realign": [["Extract reads", 37.7], ["Align", 135.1, "reads"], ["Sort and index", 40.4]],
     "reads/align": [["Align", 240, "reads"], ["Sort", 40], ["Index", 20]],
-    microarray: [["Call chip positions", 9], ["Write files", 2]],
+    "microarray/make": [["Call chip positions", 9], ["Write files", 2]],
     "reads/convert": [["Convert", 50], ["Index", 5]],
     "reads/index": [["Index", 1]],
     /* analyze.py's journal steps: info, both haplogroups, snp and indel
@@ -195,7 +195,7 @@
       case "reads/index":
         var index = /\.cram$/i.test(p.input) ? "crai" : "bai";
         return [{ path: (file ? file.path : p.input) + "." + index, gb: 0.009, kind: index, role: "index" }];
-      case "microarray":
+      case "microarray/make":
         return [
           { path: dir + "/" + stem + "_CombinedKit_v5.txt", gb: 0.024, kind: "tsv", role: "kit" },
           { path: dir + "/" + stem + "_23andMe_v5.txt.zip", gb: 0.006, kind: "zip", role: "kit" },
@@ -225,7 +225,7 @@
       return [{ path: p.output || dir + "/" + name, gb: gb, kind: kind, role: "output" }];
     }
     var bamSize = size * (file && file.tag === "CRAM" ? 3 : 1);
-    if (op === "reads/unindex" || op === "sign/verify" || op === "library/facts" || op === "info/chip" || op === "inspect/build") return [];
+    if (op === "reads/unindex" || op === "sign/verify" || op === "library/facts" || op === "microarray/identify" || op === "inspect/build") return [];
     if (op === "library/facts/set" || op === "library/facts/unset") return output("wgsextract.sample.toml", 0.000001, "toml");
     if (op === "reads/sort" || op === "reads/unsort") {
       var kind = file && file.tag === "CRAM" ? "cram" : "bam";

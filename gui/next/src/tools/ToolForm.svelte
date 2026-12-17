@@ -153,7 +153,7 @@
   );
   const controller = new AbortController();
   const microarray = provideMicroarrayResources({
-    enabled: untrack(() => op === "microarray"),
+    enabled: untrack(() => op === "microarray/make"),
     onResourceUpdate: handleResourceUpdate,
   });
   const recipe = $derived(recipeFor(op, slug, drafts));
@@ -274,7 +274,7 @@
   const isDestructive = $derived(needsDestructiveConfirmation(operation, false, validation?.params));
   const plan = $derived(toolSubmission.activeToolPlan(submission));
   const retainsCombinedKit = $derived(
-    op === "microarray" && retentionRequestKey === JSON.stringify(pending ? pendingParams : validation?.params)
+    op === "microarray/make" && retentionRequestKey === JSON.stringify(pending ? pendingParams : validation?.params)
       ? plan?.retains_combined_kit
       : undefined
   );
@@ -711,7 +711,7 @@
       return false;
     }
     const token = checkToken;
-    const retentionKey = op === "microarray" ? JSON.stringify(params) : undefined;
+    const retentionKey = op === "microarray/make" ? JSON.stringify(params) : undefined;
     const request = (checkRequest = new AbortController());
     checking = true;
     attempted = true;
@@ -746,10 +746,10 @@
   async function validatePendingReadiness(manual: boolean, refreshResources = true): Promise<boolean> {
     if (!toolSubmission.canReplayPending(submission) || blocked) return false;
     cancelCheck();
-    const refreshed = refreshResources && op === "microarray" ? await microarray.refresh() : true;
+    const refreshed = refreshResources && op === "microarray/make" ? await microarray.refresh() : true;
     if (controller.signal.aborted || !toolSubmission.canReplayPending(submission)) return false;
     const params = submission.pendingParams;
-    const checkFailed = microarray.refreshFailed || (refreshResources && op === "microarray" && !refreshed);
+    const checkFailed = microarray.refreshFailed || (refreshResources && op === "microarray/make" && !refreshed);
     const problems = savedToolProblems(op, validation, params, microarray.aadr2mInstalled, checkFailed);
     const ready = await checkRequestState("replay", params, problems, manual);
     return ready && !controller.signal.aborted && toolSubmission.canReplayPending(submission);
@@ -1009,7 +1009,7 @@
     {#if inputNotice}<p class="notice" role="status">{inputNotice}</p>{/if}
     {#if op === "reads/align" && source && !source.person}<UnassignedReadsNotice />{/if}
     {#if recipe?.caveat}<p class="notice tool-caveat">{recipe.caveat}</p>{/if}
-    {#if op === "microarray" && source?.file.coverage}
+    {#if op === "microarray/make" && source?.file.coverage}
       <p class="source-note">{uiText("next.coverage.markerCaveat")}</p>
     {/if}
     {#if isDestructive}<p class="notice tool-caveat">

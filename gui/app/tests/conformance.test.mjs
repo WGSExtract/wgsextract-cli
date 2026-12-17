@@ -347,12 +347,12 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
     ["VCF / gVCF", "Analyze & Report"], ["VCF / gVCF", "Extract & Transform"],
     ["RAW", "Analyze & Report"], ["RAW", "Extract & Transform"],
   ]);
-  // Each Analyze & Report page leads with `inspect` (or `info chip` for microarray RAW).
+  // Each Analyze & Report page leads with `inspect` (or `microarray identify` for microarray RAW).
   for (const [id, expected] of [
     ["fastq", ["inspect", "--input", "{{fastq_r1}}"]],
     ["info-bam", ["inspect", "--input", "{{bam_path}}"]],
     ["vcf", ["inspect", "--input", "{{vcf_path}}"]],
-    ["raw", ["info", "chip", "--input", "{{chip_file}}"]],
+    ["raw", ["microarray", "identify", "--input", "{{chip_file}}"]],
   ]) {
     const first = bundle.manifest.pages.find((page) => page.id === id).sections.flatMap((section) => section.actions ?? [])[0];
     assert.deepEqual(first.command.arguments.slice(0, expected.length), expected, id);

@@ -3009,7 +3009,7 @@ test("#1992: library exposes readiness and person pages show only known results"
   await page.route("**/v1/jobs?detail=1", (route) =>
     route.fulfill({
       json: {
-        jobs: [{ id: "export-fixture", op: "microarray", status: "succeeded", created: "2026-01-01T10:00:00Z" }],
+        jobs: [{ id: "export-fixture", op: "microarray/make", status: "succeeded", created: "2026-01-01T10:00:00Z" }],
       },
     })
   );
@@ -3115,7 +3115,9 @@ test(
     );
     await page.route("**/v1/jobs?detail=1", (route) =>
       route.fulfill({
-        json: { jobs: [{ id: "export-bob", op: "microarray", status: "succeeded", created: "2026-01-01T10:00:00Z" }] },
+        json: {
+          jobs: [{ id: "export-bob", op: "microarray/make", status: "succeeded", created: "2026-01-01T10:00:00Z" }],
+        },
       })
     );
     await page.goto(`${url}/next/`);
@@ -3345,7 +3347,7 @@ test(
           },
         ],
         jobs: [
-          { id: "shared-export", op: "microarray", status: "succeeded", created: "2026-01-01T10:00:00Z" },
+          { id: "shared-export", op: "microarray/make", status: "succeeded", created: "2026-01-01T10:00:00Z" },
           {
             id: "shared-reads",
             op: "reads/convert",

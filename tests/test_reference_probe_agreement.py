@@ -504,7 +504,7 @@ def _vcf_problems(
             ref, vcf, header, guard, operation="lineage/y", alignment=False
         )
         microarray = local_reference(
-            ref, vcf, header, guard, operation="microarray", alignment=False
+            ref, vcf, header, guard, operation="microarray/make", alignment=False
         )
     lineage_worker = resolve_y_lineage_reference(vcf, ref).fasta
     microarray_worker = ReferenceLibrary(
@@ -514,7 +514,12 @@ def _vcf_problems(
         *_shared_problems(layout, lineage, lineage_worker),
         *_shared_problems(layout, microarray, microarray_worker),
         *_admission_problems(
-            layout, root, vcf, ref, "microarray", (lineage_worker, microarray_worker)
+            layout,
+            root,
+            vcf,
+            ref,
+            "microarray/make",
+            (lineage_worker, microarray_worker),
         ),
     ]
     for generic in (lineage, microarray):

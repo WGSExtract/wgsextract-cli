@@ -58,7 +58,7 @@ function isAssumedBuildSource(buildSource: string | undefined): boolean {
 }
 
 export function isDetailedChipJob(job: ChipStatsJob): boolean {
-  if (job.op !== "info/chip" || job.status !== "succeeded") return false;
+  if (job.op !== "microarray/identify" || job.status !== "succeeded") return false;
   const metrics = job.result?.metrics;
   const details = job.result?.details;
   const outputs = job.result?.outputs;
@@ -138,7 +138,7 @@ function timestampOf(job: ChipStatsJob): string {
   return job.finished ?? job.created ?? "";
 }
 
-/** Return the newest fingerprint-verified detailed `info/chip` result for `file`
+/** Return the newest fingerprint-verified detailed `microarray/identify` result for `file`
  *  from `useSavedResults` (`/v1/jobs?source=...`). Never falls back to unverified
  *  path-only matches from the live jobs list, which cannot distinguish a replaced file. */
 export function latestMicroarrayStatsJob(

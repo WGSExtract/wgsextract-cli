@@ -36,7 +36,7 @@ from wgsextract_cli.core.variant_files import (
 from .reuse import SIDECAR_SUFFIX
 
 if TYPE_CHECKING:
-    from wgsextract_cli.api._specs.microarray import MicroarrayParams
+    from wgsextract_cli.api._specs.microarray import MicroarrayMakeParams
 
 _command_lines = command_lines
 
@@ -148,7 +148,7 @@ def _validate_quality_sample(
 def _write_vcf_mode_kit(
     f_out: TextIO,
     *,
-    params: MicroarrayParams,
+    params: MicroarrayMakeParams,
     outdir: str,
     out_vcf: str,
     ref_fasta: str,
@@ -362,7 +362,7 @@ def _write_alignment_mode_kit(
     outdir: str,
     out_vcf: str,
     policy: MicroarrayQuality | None = None,
-    params: MicroarrayParams | None = None,
+    params: MicroarrayMakeParams | None = None,
     reasons: dict[tuple[str, str], str] | None = None,
 ) -> None:
     policy = policy or MicroarrayQuality()
@@ -446,7 +446,9 @@ def _write_alignment_mode_kit(
             )
 
 
-def _target_lines(params: MicroarrayParams, targets: str, outdir: str) -> Iterator[str]:
+def _target_lines(
+    params: MicroarrayMakeParams, targets: str, outdir: str
+) -> Iterator[str]:
     if params.region:
         yield from _command_lines(
             ["tabix", "--", targets, *_in_targets_naming(params.region, targets)],
@@ -458,7 +460,7 @@ def _target_lines(params: MicroarrayParams, targets: str, outdir: str) -> Iterat
 
 
 def _read_evidence(
-    params: MicroarrayParams, targets: str, outdir: str, ref_fasta: str
+    params: MicroarrayMakeParams, targets: str, outdir: str, ref_fasta: str
 ) -> dict[tuple[str, str], str]:
     fd, bed = tempfile.mkstemp(suffix=".call-reasons.bed", dir=scratch_parent(outdir))
     evidence: dict[tuple[str, str], str] = {}
@@ -504,7 +506,7 @@ def _read_evidence(
 
 def _write_reason_report(
     combined: str,
-    params: MicroarrayParams,
+    params: MicroarrayMakeParams,
     targets: str,
     outdir: str,
     is_vcf: bool,
@@ -548,7 +550,7 @@ def _write_reason_report(
 
 def _write_microarray_combined_kit(
     *,
-    params: MicroarrayParams,
+    params: MicroarrayMakeParams,
     outdir: str,
     base_name: str,
     is_vcf: bool,

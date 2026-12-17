@@ -293,7 +293,7 @@ def test_microarray_normalizes_region_before_custom_sex_ploidy(
     ploidy = tmp_path / "custom.ploidy"
     ploidy.write_text(f"{contig} 1 3000 M 1\n* * * * 2\n", encoding="utf-8")
     out = tmp_path / "out"
-    run_wgsextract("microarray", "--input", bam, "--ref", ref,
+    run_wgsextract("microarray", "make", "--input", bam, "--ref", ref,
                    "--ref-vcf-tab", target_gz, "--ploidy-file", str(ploidy),
                    "--region", region, "--formats", "23andme_v4",
                    "--threads", "1", "--outdir", str(out))  # fmt: skip

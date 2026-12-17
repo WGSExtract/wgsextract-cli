@@ -1008,7 +1008,7 @@ test(
 );
 
 const microarrayOpFixture = {
-  op: "microarray",
+  op: "microarray/make",
   kind: "job",
   params: {
     required: ["input"],
@@ -1059,7 +1059,7 @@ test(
       },
     };
     await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
-    await page.route("**/v1/ops/microarray", (route) => route.fulfill({ json: operation }));
+    await page.route("**/v1/ops/microarray/make", (route) => route.fulfill({ json: operation }));
     await page.route("**/api/next/references", (route) =>
       route.fulfill({ json: microarrayReferencesFixture("installed") })
     );
@@ -1128,7 +1128,7 @@ test(
       route.fulfill({
         json: {
           id: "microarray-run-1",
-          op: "microarray",
+          op: "microarray/make",
           status: "succeeded",
           created: "2026-01-01T00:03:00Z",
           finished: "2026-01-01T00:03:05Z",
@@ -1136,7 +1136,7 @@ test(
       })
     );
     await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [microarrayOpFixture] } }));
-    await page.route("**/v1/ops/microarray", (route) => {
+    await page.route("**/v1/ops/microarray/make", (route) => {
       if (route.request().method() === "POST") {
         submissions.push(route.request().postDataJSON());
         return route.fulfill({ status: 202, json: { id: "microarray-run-1" } });
@@ -1568,14 +1568,14 @@ test(
         : route.fulfill({ status: 503, json: {} });
     });
     await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [microarrayOpFixture] } }));
-    await page.route("**/v1/ops/microarray", (route) => {
+    await page.route("**/v1/ops/microarray/make", (route) => {
       if (route.request().method() !== "POST") return route.fulfill({ json: microarrayOpFixture });
       const id = route.request().headers()["x-wgse-job-id"];
       attempts.push({ id, body: route.request().postDataJSON() });
       if (attempts.length === 1) return route.abort();
       jobList.push({
         id,
-        op: "microarray",
+        op: "microarray/make",
         status: "succeeded",
         created: "2026-01-01T00:05:00Z",
         finished: "2026-01-01T00:05:05Z",
@@ -1711,7 +1711,7 @@ test(
       route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
     );
     await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [microarrayOpFixture] } }));
-    await page.route("**/v1/ops/microarray", (route) => {
+    await page.route("**/v1/ops/microarray/make", (route) => {
       if (route.request().method() !== "POST") return route.fulfill({ json: microarrayOpFixture });
       const id = route.request().headers()["x-wgse-job-id"];
       attempts.push({ id, body: route.request().postDataJSON() });
@@ -1796,14 +1796,14 @@ test(
       return route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });
     });
     await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [microarrayOpFixture] } }));
-    await page.route("**/v1/ops/microarray", (route) => {
+    await page.route("**/v1/ops/microarray/make", (route) => {
       if (route.request().method() !== "POST") return route.fulfill({ json: microarrayOpFixture });
       const id = route.request().headers()["x-wgse-job-id"];
       attempts.push({ id, body: route.request().postDataJSON() });
       if (attempts.length === 1) return route.abort();
       jobList.push({
         id,
-        op: "microarray",
+        op: "microarray/make",
         status: "succeeded",
         created: "2026-01-01T00:05:00Z",
         finished: "2026-01-01T00:05:05Z",

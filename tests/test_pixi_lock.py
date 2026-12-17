@@ -1,0 +1,110 @@
+"""Regression tests for workspace Pixi lockfile resolution and tool environments."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import yaml
+from packaging.version import Version
+
+from scripts.ci_certify import platform_commands, required_environments
+from wgsextract_cli.core.tool_catalog import PIXI_TOOL_ENVS
+
+ROOT = Path(__file__).resolve().parents[1]
+LOCKFILE = ROOT / "pixi.lock"
+
+
+def _load_lock_environments() -> dict[str, dict[str, list[dict[str, str]]]]:
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    with LOCKFILE.open("rb") as stream:
+        data = yaml.load(stream, Loader=loader)
+    return {
+        env: spec["packages"]
+        for env, spec in data["environments"].items()
+        if isinstance(spec, dict) and isinstance(spec.get("packages"), dict)
+    }
+
+
+def _conda_versions(entries: list[dict[str, str]]) -> dict[str, tuple[str, str]]:
+    """Map conda package name -> (version, build) for one environment/platform."""
+    result: dict[str, tuple[str, str]] = {}
+    for entry in entries:
+        url = entry.get("conda")
+        if not isinstance(url, str):
+            continue
+        filename = url.rsplit("/", 1)[-1]
+        for suffix in (".conda", ".tar.bz2"):
+            if filename.endswith(suffix):
+                parts = filename.removesuffix(suffix).rsplit("-", 2)
+                if len(parts) == 3:
+                    result[parts[0]] = (parts[1], parts[2])
+                break
+    return result
+
+
+@pytest.mark.parametrize(
+    ("env", "platform"),
+    [
+        ("default", "linux-64"),
+        ("default", "linux-aarch64"),
+        ("dev", "linux-64"),
+        ("dev", "linux-aarch64"),
+        ("mcp", "linux-64"),
+        ("mcp", "linux-aarch64"),
+        ("pacbio", "linux-64"),
+        ("pacbio", "linux-aarch64"),
+        ("parquet", "linux-64"),
+        ("parquet", "linux-aarch64"),
+    ],
+)
+def test_2763_linux_bio_environments_lock_htslib_125_and_exclude_delly(
+    env: str, platform: str
+) -> None:
+    """Linux caller environments must lock htslib/samtools >= 1.25 and keep Delly isolated."""
+    environments = _load_lock_environments()
+    packages = _conda_versions(environments[env][platform])
+
+    assert Version(packages["htslib"][0]) >= Version("1.25")
+    assert Version(packages["samtools"][0]) >= Version("1.25")
+    bcftools_version, bcftools_build = packages["bcftools"]
+    assert Version(bcftools_version) >= Version("1.25")
+    if Version(bcftools_version) == Version("1.25"):
+        assert not bcftools_build.endswith("_0")
+    assert "delly" not in packages
+
+
+def test_2763_linux_pharmcat_locks_htslib_125() -> None:
+    """Linux PharmCAT environment must lock htslib >= 1.25 and non-1.24 bcftools."""
+    environments = _load_lock_environments()
+    packages = _conda_versions(environments["pharmcat"]["linux-64"])
+
+    assert Version(packages["htslib"][0]) >= Version("1.25")
+    bcftools_version, bcftools_build = packages["bcftools"]
+    assert Version(bcftools_version) >= Version("1.25")
+    if Version(bcftools_version) == Version("1.25"):
+        assert not bcftools_build.endswith("_0")
+
+
+def test_2763_delly_environment_is_isolated_across_unix_platforms() -> None:
+    """Delly resolves from its own Pixi environment on Linux and macOS alike."""
+    environments = _load_lock_environments()
+    delly_platforms = environments["delly"]
+    assert set(delly_platforms) == {
+        "linux-64",
+        "linux-aarch64",
+        "osx-64",
+        "osx-arm64",
+    }
+    for platform, entries in delly_platforms.items():
+        packages = _conda_versions(entries)
+        assert "delly" in packages, f"delly missing from delly:{platform}"
+        assert Version(packages["delly"][0]) >= Version("2.7")
+
+    assert PIXI_TOOL_ENVS["delly"] == "delly"
+    for host in ("linux-x64", "linux-arm64", "macos-arm64", "macos-x64"):
+        assert "delly" in required_environments(
+            host, host, True, ["tests/test_structural.py"]
+        )
+        commands = platform_commands(host, ["tests/test_structural.py"], False)
+        assert any("'delly'" in part for cmd in commands for part in cmd)

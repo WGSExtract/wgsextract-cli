@@ -322,7 +322,7 @@ PIXI_TOOL_ENVS = {
     "haplogrep3": "default",
     "haplocheck": "default",
     "gatk": "gatk",
-    "delly": "delly" if sys.platform == "darwin" else "default",
+    "delly": "delly",
     "freebayes": "freebayes",
     "samtools": "default",
     "bcftools": "default",
