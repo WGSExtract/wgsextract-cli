@@ -34,15 +34,18 @@ from . import data as _data
 from .data import ensure_data, extract_archive, verified
 from .predict import QcRules
 
-_MODULE_POLICY_LICENSES: dict[str, str] = {
-    "tree": "yleaf_yfull_tree",
-    "positions": "yleaf_ybrowse_positions",
-    "polarity": "yleaf_ybrowse_positions",
+_MODULE_POLICY_LICENSES: dict[tuple[str, str], str] = {
+    ("yfull", "tree"): "yleaf_yfull_tree",
+    ("yfull", "positions"): "yleaf_ybrowse_positions",
+    ("theytree", "tree"): "yleaf_theytree",
+    ("theytree", "positions"): "yleaf_theytree",
+    ("ftdna", "polarity"): "yleaf_ybrowse_positions",
+    ("isogg", "polarity"): "yleaf_ybrowse_positions",
 }
 
 
-def _module_license(module: str, spec: dict[str, Any]) -> str:
-    policy_id = _MODULE_POLICY_LICENSES.get(module)
+def _module_license(tree_id: str, module: str, spec: dict[str, Any]) -> str:
+    policy_id = _MODULE_POLICY_LICENSES.get((tree_id, module))
     if policy_id is not None:
         return resource_license(policy_id).license
     return str(spec["license"]) if spec.get("license") else ""
@@ -366,7 +369,7 @@ def tree_download_assets(
             )
     for module in required_modules(tree_id, use_panel=use_panel):
         spec = meta["modules"][module]
-        licence = _module_license(module, spec)
+        licence = _module_license(tree_id, module, spec)
         found.append(
             TreeDownloadAsset(
                 label=f"{tree_id} {module}",

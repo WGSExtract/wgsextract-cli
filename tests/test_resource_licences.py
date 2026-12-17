@@ -465,6 +465,7 @@ def test_2615_trees_models_gene_lists_pgs_tools_and_examples_covered() -> None:
     yleaf_trees = json.loads(YLEAF_TREES_JSON.read_text(encoding="utf-8"))["trees"]
     yleaf_tree_map = {
         "yfull": ("yleaf:yfull-tree", "yleaf:yfull-positions"),
+        "theytree": ("yleaf:theytree",),
         "yfull_v10": ("yleaf:yfull-v10",),
         "ftdna": ("yleaf:ftdna", "yleaf:yfull-positions"),
         "isogg": ("yleaf:isogg", "yleaf:yfull-positions"),
@@ -610,6 +611,7 @@ def test_2615_known_use_type_restrictions_and_rights_json_alignment() -> None:
         "cpic",
         "pgs-score:PGS005198",
         "yleaf:yfull-tree",
+        "yleaf:theytree",
         "ybrowse",
         "ref-genome:t2t-chm13",
         "ref-genome:t2t-hg002",

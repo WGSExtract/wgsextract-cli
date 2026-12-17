@@ -625,6 +625,8 @@ def normalize_mt_mutation(raw: str | Mapping[str, Any]) -> list[MtMutation]:
         mtype = str(raw.get("type") or "").strip().upper()
         back = _parse_bool(raw.get("back_mutation"))
         if notation:
+            if back and not notation.endswith("!"):
+                notation = f"{notation}!"
             parsed = normalize_mt_mutation(notation)
             if len(parsed) == 1:
                 m = parsed[0]
