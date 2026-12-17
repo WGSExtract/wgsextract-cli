@@ -474,7 +474,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "extract",
+              "reads",
               "region",
               "--input",
               "{{bam_path}}",
@@ -502,7 +502,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "extract",
+              "reads",
               "region",
               "--input",
               "{{bam_path}}",
@@ -540,7 +540,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "extract",
+              "reads",
               "region",
               "--input",
               "{{bam_path}}",

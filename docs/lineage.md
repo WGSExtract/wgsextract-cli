@@ -261,7 +261,7 @@ no download. Without `--poz`, whole-Y extraction is unchanged.
 ### Y-associated contigs (`--y-scope`)
 
 `reads extract --region y`, `call y`, `reads extract --region ymt` and
-`extract region --target y|ymt` read only the primary chrY (and chrM for Y+MT)
+`reads region --target y|ymt` read only the primary chrY (and chrM for Y+MT)
 by default: `--y-scope primary`.
 `--y-scope associated` adds the reference's Y-associated contigs, writing
 an `_associated` suffix before the extension. Of GRCh37, GRCh38 and

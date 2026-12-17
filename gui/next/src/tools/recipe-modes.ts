@@ -168,7 +168,7 @@ export function inactiveFields(op: string, drafts: Record<string, Draft>, slug?:
       ...(drafts.partition_hp === true ? [] : ["phase_blocks"]),
     ];
   }
-  if (op !== "extract/region") return [];
+  if (op !== "reads/region") return [];
   const target = drafts.target;
   const formats = typeof drafts.formats === "string" ? drafts.formats.split(",") : [];
   return [

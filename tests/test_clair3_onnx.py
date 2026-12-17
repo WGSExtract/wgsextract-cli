@@ -50,7 +50,7 @@ def _infer(model: Path, tensors: Path, output: Path) -> None:
     from tests._vcf_cli_helpers import fast_run_wgsextract
 
     fast_run_wgsextract(
-        "vcf",
+        "call",
         "clair3-onnx",
         "--stage",
         "pileup",
@@ -73,8 +73,8 @@ def test_1120_inference_requires_an_explicit_optional_install(
     with pytest.raises(MissingDependencyError, match=r"pixi install .* -e onnx"):
         _infer(*paths, output)
     model, tensors = paths
-    result = api.vcf.clair3_onnx(
-        api.VcfClair3OnnxParams(
+    result = api.call.clair3_onnx(
+        api.CallClair3OnnxParams(
             stage="pileup", model=model, tensors=tensors, output=output
         ),
         check=False,
@@ -89,7 +89,7 @@ def test_1120_inference_requires_an_explicit_optional_install(
     ("command_path", "input_field"),
     [
         (["tools", "model", "clair3-onnx"], "checkpoint"),
-        (["vcf", "clair3-onnx"], "model"),
+        (["call", "clair3-onnx"], "model"),
     ],
 )
 def test_1120_onnx_help_exposes_typed_inputs(

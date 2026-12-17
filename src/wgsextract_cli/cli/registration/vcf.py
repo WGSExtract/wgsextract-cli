@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 
-from wgsextract_cli.api._clair3_onnx import VcfClair3OnnxParams
 from wgsextract_cli.api.vcf_specs.compare import VcfCompareParams
 from wgsextract_cli.api.vcf_specs.files import (
     VcfCompressParams,
@@ -20,9 +19,6 @@ from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.cli.registration._vcf_input import add_vcf_command
 from wgsextract_cli.core.command_messages.vcf import CLI_HELP
 
-cmd_clair3_onnx = command_handler(
-    "wgsextract_cli.commands.clair3_onnx", "run_inference", VcfClair3OnnxParams
-)
 cmd_filter = command_handler("wgsextract_cli.commands.vcf.filter_trio", "cmd_filter")
 cmd_compare = command_handler("wgsextract_cli.commands.vcf.compare", "cmd_compare")
 cmd_index = command_handler("wgsextract_cli.commands.vcf.index_files", "cmd_vcf_index")
@@ -76,13 +72,6 @@ def register(
         "Compare normalized small alleles across local callsets.",
         VcfCompareParams,
         cmd_compare,
-    )
-    add_vcf_command(
-        vcf_subs,
-        base_parser,
-        "Predict Clair3 probabilities from precomputed tensors with ONNX Runtime CPU.",
-        VcfClair3OnnxParams,
-        cmd_clair3_onnx,
     )
     for help_text, cls, func in (
         (

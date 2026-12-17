@@ -58,7 +58,7 @@ if TYPE_CHECKING:
     )
     from wgsextract_cli.api._ref_ybrowse import RefYbrowseParams
     from wgsextract_cli.api._specs.ancestry import AncestryRelateParams
-    from wgsextract_cli.api._specs.extract import CallYParams, ExtractRegionParams
+    from wgsextract_cli.api._specs.extract import CallYParams
     from wgsextract_cli.api._specs.health import (
         HealthAcmgParams,
         HealthPgsParams,
@@ -68,6 +68,7 @@ if TYPE_CHECKING:
     from wgsextract_cli.api._specs.library import LibraryExamplesParams
     from wgsextract_cli.api._specs.lineage import YPrivateParams
     from wgsextract_cli.api._specs.lookup import LookupGeneParams
+    from wgsextract_cli.api._specs.reads import ExtractRegionParams
     from wgsextract_cli.api._specs.ref import (
         RefGeneMapParams,
         RefGnomadSvParams,
@@ -162,7 +163,7 @@ CHECKSUM_OPERATIONS = frozenset(
         "workflow run",
         "ancestry relate",
         "call y",
-        "extract region",
+        "reads region",
         "health acmg",
         "health pgs",
         "health pgx",
@@ -1270,7 +1271,7 @@ def reference_checksum_paths(
         yield from _ybrowse_install_paths(cast("RefYbrowseParams", params))
     elif cmd == "lineage y-private":
         yield from _y_private_ybrowse_paths(cast("YPrivateParams", params))
-    elif cmd in {"call y", "extract region"} and getattr(params, "ybrowse", False):
+    elif cmd in {"call y", "reads region"} and getattr(params, "ybrowse", False):
         yield from _call_ybrowse_paths(
             cast("CallYParams | ExtractRegionParams", params)
         )

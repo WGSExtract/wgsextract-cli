@@ -66,7 +66,7 @@ test("client opens cached HTML directly for display actions and prompts before f
   // Output-only reuse opens the already-run pop-up; Cancel keeps it from running; Force Run Again runs with force=true.
   requests.length = 0;
   serverResponse = { kind: "already-run", outputs: ["sample_MT.bam"] };
-  const extract = { id: "region-mt", title: "Extract MT", command: { executable: "tool", arguments: ["extract", "region", "--input", "{{bam_path}}"] } };
+  const extract = { id: "region-mt", title: "Extract MT", command: { executable: "tool", arguments: ["reads", "region", "--input", "{{bam_path}}"] } };
   await runAction(extract, ctx, { pageID: "extract", sectionID: "regions", actionID: "region-mt" });
   assert.deepEqual(requests.map((r) => r.url), ["/api/existing-output"]);
   const dialog = renderAlreadyRunDialog();
@@ -113,7 +113,7 @@ test("Force Run Again preserves skipExistingCheck and forceRerun across prerequi
   Object.assign(state, createInitialState(), { manifest: prereqManifest, labels: englishLabels });
   const ctx = { fieldValues: { bam_path: "/data/s.bam" }, checkedOptions: {}, configValues: {}, rowValues: {} };
   const ref = { pageID: "extract", sectionID: "regions", actionID: "region-mt" };
-  const extract = { id: "region-mt", title: "Extract MT", command: { executable: "tool", arguments: ["extract", "region", "--input", "{{bam_path}}"] } };
+  const extract = { id: "region-mt", title: "Extract MT", command: { executable: "tool", arguments: ["reads", "region", "--input", "{{bam_path}}"] } };
 
   await runAction(extract, ctx, ref, { skipExistingCheck: true, forceRerun: true });
   assert.equal(state.pendingPrerequisites?.skipExistingCheck, true);

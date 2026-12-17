@@ -21,4 +21,8 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract --json report diff --before old/clinvar_pathogenic.vcf.manifest.json "
         "--after clinvar_pathogenic.vcf.manifest.json",
     ),
+    "report hirisplex-s": _h(
+        "{name}_hirisplex-s.csv (41 allele counts; no sample name or path).",
+        "wgsextract report hirisplex-s --input sample.vcf.gz",
+    ),
 }

@@ -60,7 +60,7 @@
     "health/smn": ["job", "SMN typing", 5, "Count SMN1 and SMN2 copies"],
     "health/repeats": ["job", "Repeat expansions", 40, "Size repeat expansions"],
     "reads/extract": ["job", "Extract reads", 2, "Copy reads by preset, region or gene"],
-    "extract/region": ["job", "Extract a region", 10, "Extract a chromosome set"],
+    "reads/region": ["job", "Extract a region", 10, "Extract a chromosome set"],
     "consensus/mt": ["job", "mtDNA FASTA", 2, "Extract the mtDNA sequence"],
     "call/mt": ["job", "mtDNA VCF", 2, "Extract mtDNA variants"],
     "call/y": ["job", "Y-DNA VCF", 4, "Extract Y SNP calls"],
@@ -255,7 +255,7 @@
     var associated = p.y_scope === "associated" ? "_associated" : "";
     if (op === "reads/extract" && p.region === "y") return output(stem + "_Y" + (p.poz ? "_poz" : associated) + ".bam", bamSize * (p.poz ? 0.008 : 0.02), "bam");
     if (op === "reads/extract" && p.region === "ymt") return output(stem + (p.t2t ? "_Y_MT_T2T.bam" : "_Y_MT" + associated + ".bam"), bamSize * 0.01, "bam");
-    if (op === "extract/region") {
+    if (op === "reads/region") {
       var target = { mt: "MT", y: "Y", ymt: "Y_MT", autox: "autosomes_X" }[p.target];
       return String(p.formats || "bam").split(",").map(function (format) {
         var name = format === "bam" && p.target === "mt" ? "mtDNA" : target + (format === "bam" && p.poz ? "_poz" : associated);
@@ -383,7 +383,7 @@
     var p = params || {};
     if (op === "health/acmg" && !p.research_acmg) M.fail(400, "acmg_research_only", "Explicit research-only acknowledgement is required.");
     if (op === "health/acmg" && machine.os === "windows" && machine.arch !== "x86-64") M.fail(400, "unsupported_platform", "Windows fastVEP requires x86-64.");
-    if (p.y_scope === "associated" && (p.poz || p.ybrowse || op === "extract/region" && p.target !== "y" && p.target !== "ymt")) {
+    if (p.y_scope === "associated" && (p.poz || p.ybrowse || op === "reads/region" && p.target !== "y" && p.target !== "ymt")) {
       M.fail(400, "usage", "Associated Y contigs require a Y target without the chrY mask or yBrowse SNP targets.");
     }
     var hint = p._mock || {};

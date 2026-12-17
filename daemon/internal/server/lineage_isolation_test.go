@@ -23,7 +23,7 @@ func TestNeedsPreGeneratedJobIDForIsolatedOpsAndSurfaces(t *testing.T) {
 		"lineage/y-str",
 		"ancestry/admixture",
 		"ancestry/relate",
-		"extract/hirisplex-s",
+		"report/hirisplex-s",
 		"info/chip",
 	}
 	origins := []*jobs.JobOrigin{

@@ -35,11 +35,19 @@ from ._params import param as param
 from ._runtime import CancelToken, ProgressCallback, execute
 from ._shared import optional_input_param as optional_input_param
 from ._shared import outdir_param as outdir_param
+from ._specs.report import HirisPlexParams as HirisPlexParams
 from ._specs.report import ReportDiffParams as ReportDiffParams
 from ._specs.report import ReportMakeParams as ReportMakeParams
 from ._specs.report import _workspace_param as _workspace_param
 
-__all__ = ["ReportDiffParams", "ReportMakeParams", "diff", "make"]
+__all__ = [
+    "HirisPlexParams",
+    "ReportDiffParams",
+    "ReportMakeParams",
+    "diff",
+    "hirisplex_s",
+    "make",
+]
 
 
 def make(
@@ -73,3 +81,20 @@ def diff(
     from wgsextract_cli.commands.report_delta import run_delta
 
     return execute(params, run_delta, progress=progress, cancel=cancel, check=check)
+
+
+def hirisplex_s(
+    params: HirisPlexParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Write a local calculator input CSV (output role ``hirisplex_s_csv``).
+
+    Result details report missing/low-coverage markers and explain what a
+    manual upload would share with Erasmus MC. Nothing is sent by this call.
+    """
+    from wgsextract_cli.commands._extract_hirisplex import run_hirisplex
+
+    return execute(params, run_hirisplex, progress=progress, cancel=cancel, check=check)

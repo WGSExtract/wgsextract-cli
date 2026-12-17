@@ -88,7 +88,7 @@ _DFASTA_INPUT_FIELDS = {
 
 
 _DFASTA_LIBRARY_FIRST_OPERATIONS = frozenset(
-    {"ancestry/relate", "extract/region", "lineage/y-private"}
+    {"ancestry/relate", "reads/region", "lineage/y-private"}
 )
 
 
@@ -213,7 +213,7 @@ def _dfasta_worker_reference(
             # These workers prefer the library FASTA selected with the input path.
             selection = _disclosed_reference(specified, None, "", input_path)
             if (
-                op_name == "extract/region"
+                op_name == "reads/region"
                 or selection.fasta is not None
                 or selection.unconfirmed is not None
             ):
@@ -243,7 +243,7 @@ def _dfasta_reference_candidates(
         return (), ()
     beside_input = input_path if op_name in _DFASTA_LIBRARY_FIRST_OPERATIONS else None
     folders = reference_search_dirs(root, beside_input)
-    if op_name != "extract/region":
+    if op_name != "reads/region":
         folders = list(dict.fromkeys([*folders, str(Path(root, "genomes"))]))
     return _online_only_reference_files(
         folders, beside_input, include_gzi=True, probe=DISCLOSURE_PROBE
@@ -514,7 +514,7 @@ def online_only_input_entries(
                         or (dfasta and op_name == "lineage/y-private")
                         or (
                             dfasta
-                            and op_name == "extract/region"
+                            and op_name == "reads/region"
                             and getattr(params, "vcf", False)
                         )
                         or (

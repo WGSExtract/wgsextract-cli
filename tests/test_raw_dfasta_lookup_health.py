@@ -194,7 +194,7 @@ def test_lookup_dfasta_site_insertion_and_region(tmp_path: Path):
 
 
 def test_extract_mito_and_region_from_dfasta(tmp_path: Path):
-    """consensus mt, mito-vcf, and extract region work directly on .dfna.gz."""
+    """consensus mt, mito-vcf, and reads region work directly on .dfna.gz."""
     rcrs, _ = pinned_sequences()
     mt = list(rcrs)
     mt[73 - 1] = "G"  # SNP
@@ -237,8 +237,8 @@ def test_extract_mito_and_region_from_dfasta(tmp_path: Path):
         ]
     assert 73 in mt_positions
 
-    # 3. extract region --target y --formats fasta,vcf
-    res_y = api.extract.region(
+    # 3. reads region --target y --formats fasta,vcf
+    res_y = api.reads.region(
         api.ExtractRegionParams(
             input=dfna,
             target="y",
@@ -250,9 +250,9 @@ def test_extract_mito_and_region_from_dfasta(tmp_path: Path):
     roles = {o.role for o in res_y.outputs}
     assert roles == {"y_fasta", "y_vcf"}
 
-    # 4. extract region --formats bam cleanly refused on dFASTA
+    # 4. reads region --formats bam cleanly refused on dFASTA
     with pytest.raises(api.CommandFailed, match="consensus sequences"):
-        api.extract.region(
+        api.reads.region(
             api.ExtractRegionParams(
                 input=dfna, target="mt", formats="bam", outdir=tmp_path / "reg_bam"
             )

@@ -661,7 +661,7 @@ def test_hg18_ncbi36_legacy_catalog_entry_and_build_identification(tmp_path):
     """UCSC hg18 (NCBI Build 36 / March 2006) sits cleanly in the catalog as a
     legacy Build 36 reference and is never misclassified as Build 37 or 38."""
     from wgsextract_cli import api
-    from wgsextract_cli.api._specs.extract import HirisPlexParams
+    from wgsextract_cli.api._specs.report import HirisPlexParams
     from wgsextract_cli.api.ref import RefListParams
     from wgsextract_cli.core.builds import (
         compact_build,

@@ -48,7 +48,7 @@ from ._command_migration_rewrite import (
 # Increment whenever a reorganisation phase adds entries to RENAMED_COMMANDS or
 # extends the fields rewritten, so the automatic one-time migration runs once
 # after upgrade.
-MIGRATION_VERSION = 12
+MIGRATION_VERSION = 13
 
 MARKER_SCHEMA = "wgsextract.command-migration/1"
 MARKER_FILENAME = "command-migration.json"
@@ -220,6 +220,10 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         "fastq info": "inspect",
         "raw info": "inspect",
         "bam identify": "inspect build",
+        # Phase 5: retire extract group and move clair3-onnx under call
+        "extract region": "reads region",
+        "extract hirisplex-s": "report hirisplex-s",
+        "vcf clair3-onnx": "call clair3-onnx",
     }
 )
 

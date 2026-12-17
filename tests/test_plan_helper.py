@@ -1464,7 +1464,7 @@ def test_run_serve_loop_clears_catalog_allowlist_cache_between_requests(
         ("lineage/y-str", "person", "ancestry"),
         ("ancestry/admixture", "person", "ancestry"),
         ("ancestry/relate", "tools", "relate"),
-        ("extract/hirisplex-s", "tools", "hirisplex"),
+        ("report/hirisplex-s", "tools", "hirisplex"),
         ("lineage/y", "tools", "ancestry"),
         ("lineage/mt", "api", "ancestry"),
         ("lineage/y", None, "ancestry"),

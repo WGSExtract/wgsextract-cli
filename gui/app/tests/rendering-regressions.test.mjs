@@ -189,10 +189,10 @@ test("Classic submits blank Settings and output choosers without an outdir", () 
 
 test("WGSExtract region buttons write each checked format for their region", () => {
   assert.deepEqual(wgsCommand("extract", "region-ymt"), [
-    "extract", "region", "--input", "sample.bam", "--target", "ymt", "--formats", "bam",
+    "reads", "region", "--input", "sample.bam", "--target", "ymt", "--formats", "bam",
   ]);
   assert.deepEqual(wgsCommand("extract", "region-mt", { out_dir: "out" }, { extract_formats: ["vcf", "fasta", "bam"] }), [
-    "extract", "region", "--input", "sample.bam", "--target", "mt", "--formats", "bam,fasta,vcf", "--outdir", "out",
+    "reads", "region", "--input", "sample.bam", "--target", "mt", "--formats", "bam,fasta,vcf", "--outdir", "out",
   ]);
   // Autosomes and X was offered by mistake; Unmapped sits in the row instead.
   assert.equal(wgsAction("extract", "region-autox"), undefined);

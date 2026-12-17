@@ -301,7 +301,7 @@ require Linux with an NVIDIA GPU.
 
 ### Experimental Clair3 inference on Windows x64
 
-`vcf clair3-onnx` runs the Clair3 neural network on precomputed tensors with
+`call clair3-onnx` runs the Clair3 neural network on precomputed tensors with
 ONNX Runtime CPU. It does not take a BAM or produce a VCF. Clair3's CFFI
 pileup and full-alignment tensor generation, phasing, and the complete caller
 still need Linux or WSL. DeepVariant is unchanged.

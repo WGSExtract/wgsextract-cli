@@ -80,7 +80,7 @@ _BASE_ARGS_OPERATIONS = frozenset(
         "reads/subset",
         "reads/extract",
         "reads/unsort",
-        "extract/region",
+        "reads/region",
         "call/mt",
         "call/y",
         "consensus/mt",
