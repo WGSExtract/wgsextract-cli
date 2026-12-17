@@ -24,12 +24,18 @@ from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.alignment.profiles import (
     output_profile_options,
 )
-from wgsextract_cli.core.alignment.publication import retired_alignment_indexes
+from wgsextract_cli.core.alignment.publication import (
+    refuse_output_aliases,
+    retired_alignment_indexes,
+)
 from wgsextract_cli.core.alignment.read_counts import fastq_input_statistics
 from wgsextract_cli.core.alignment.read_group_values import validate_read_group_value
 from wgsextract_cli.core.alignment.samtools_commands import (
     get_sam_sort_cmd,
+    indexed_output,
     regular_files_bytes,
+    validate_crai_order,
+    written_index,
 )
 from wgsextract_cli.core.atomic_output import (
     atomic_outputs_enabled,
@@ -297,25 +303,32 @@ def _sort_and_mark_ultima(
             )
             Path(sorted_bam).unlink(missing_ok=True)
             if fmt == "CRAM":
+                refuse_output_aliases(
+                    [written_index(staged)], [staged], input_indexes=False
+                )
                 run_command(
                     [
                         "samtools",
                         "view",
                         "-C",
+                        "--write-index",
                         "-@",
                         setup.compression_threads or setup.threads,
                         "-T",
                         setup.ref,
                     ]
                     + output_profile_options(output_profile)
-                    + ["-o", staged, marked]
+                    + ["-o", indexed_output(staged), marked]
                 )
             if exact_reads is not None:
                 check_primary_reads(
                     staged, exact_reads, setup.ref, threads=setup.threads
                 )
-            logging.info(LOG_MESSAGES["indexing_output"])
-            _index_output(staged, threads=setup.threads)
+            if fmt == "CRAM":
+                validate_crai_order(Path(written_index(staged)))
+            else:
+                logging.info(LOG_MESSAGES["indexing_output"])
+                _index_output(staged, threads=setup.threads)
 
 
 def _minimap2_command(

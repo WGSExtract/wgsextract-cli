@@ -2,8 +2,10 @@
 
 import errno
 import gzip
+import hashlib
 import json
 import os
+import re
 import sqlite3
 from bisect import bisect_right
 from collections.abc import Callable, Sequence
@@ -14,7 +16,10 @@ from urllib.parse import quote
 
 from wgsextract_cli.core import clinical_evidence as ce
 from wgsextract_cli.core import variant_confidence as vc
+from wgsextract_cli.core._resource_budget import bcftools_thread_args
 from wgsextract_cli.core.csq_alleles import split_origin
+from wgsextract_cli.core.dependency_checks import get_tool_version
+from wgsextract_cli.core.dev_download_cache import wgsextract_cache_root
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.imputed_vcf import IMPUTED_TAG
 from wgsextract_cli.core.results import ResultWarning, current_result, warn
@@ -31,7 +36,7 @@ from wgsextract_cli.core.variant_files import (
     vcf_text_path,
 )
 from wgsextract_cli.core.variant_table import parse_header
-from wgsextract_cli.core.vcf_output import uppercase_vcf
+from wgsextract_cli.core.vcf_output import _UPPERCASE
 
 from .matching_tables import select_snv_rows, write_table
 from .resource_ref_check import (
@@ -45,6 +50,9 @@ from .resource_ref_check import (
 )
 
 _CLINICAL_TAGS = (ce.IDENTITY, ce.STARS, ce.TIER, ce.GERMLINE)
+_REF_BLOCK_ALTS = frozenset({".", "<NON_REF>", "<*>"})
+_NORMALIZED_QUERY_SCHEMA = 1
+_NORMALIZED_QUERY_CACHE_LIMIT = 512
 
 
 def _write_vcf(
@@ -114,6 +122,12 @@ def _write_vcf(
                 return records_written, has_multiallelic
             if line.startswith("#"):
                 continue
+            if allowed is None and not clinical:
+                prefix = line.split("\t", 5)
+                if len(prefix) >= 5 and prefix[4].rstrip("\r\n") in _REF_BLOCK_ALTS:
+                    records_written += 1
+                    emit(line if line.endswith("\n") else line + "\n")
+                    continue
             fields = line.rstrip().split("\t")
             if allowed is not None and fields[0] not in allowed:
                 if fields[0] in (incompatible_mito or set()):
@@ -200,42 +214,128 @@ def _write_vcf(
     return records_written, has_multiallelic
 
 
-def _left_align(source: str, reference: str, output: str, check_ref: str) -> None:
-    run_pipeline(
-        uppercase_vcf(
-            ["bcftools", "norm", "-f", reference],
-            output,
-            source=source,
-            check_ref=check_ref,
-        ),
-        description="Normalize annotation query alleles",
-    )
+def _bcftools_at_least(major: int, minor: int) -> bool:
+    version = get_tool_version("bcftools") or ""
+    match = re.match(r"bcftools (\d+)\.(\d+)", version)
+    return bool(match and (int(match[1]), int(match[2])) >= (major, minor))
 
 
-def _sort_command(source: str, output: str, work: str) -> list[str]:
+def _sort_command(
+    source: str,
+    output: str,
+    work: str,
+    *,
+    threads: int | str = 1,
+    write_index: bool = False,
+) -> list[str]:
     sort_dir = str(Path(work, "sort"))
-    return ["bcftools", "sort", "-T", sort_dir, "-Oz", "-o", output, source]
+    cmd = ["bcftools", "sort"]
+    if int(threads) > 1 and _bcftools_at_least(1, 25):
+        cmd.extend(bcftools_thread_args(threads))
+    cmd.extend(["-T", sort_dir, "-Oz"])
+    if write_index and _bcftools_at_least(1, 19):
+        cmd.append("-W")
+    cmd.extend(["-o", output, source])
+    return cmd
 
 
-def _normalize_query(source: str, reference: str, work: str) -> str:
+def _normalized_query_marker(vcf: str, reference: str) -> Path | None:
+    identity = []
+    for name in (vcf, reference, reference + ".fai"):
+        try:
+            path = Path(name).resolve()
+            st = path.stat()
+        except OSError:
+            return None
+        identity.append(
+            (
+                str(path),
+                st.st_dev,
+                st.st_ino,
+                st.st_size,
+                st.st_mtime_ns,
+                st.st_ctime_ns,
+            )
+        )
+    version = (get_tool_version("bcftools") or "").splitlines()[0:1]
+    digest = hashlib.sha256(
+        json.dumps(
+            [_NORMALIZED_QUERY_SCHEMA, identity, version],
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+    return wgsextract_cache_root() / "normalized-queries" / f"{digest}.ok"
+
+
+def is_query_normalized(vcf: str, reference: str) -> bool:
+    """Whether ``vcf`` was already normalized against ``reference``."""
+    marker = _normalized_query_marker(vcf, reference)
+    return marker is not None and marker.is_file()
+
+
+def mark_query_normalized(vcf: str, reference: str) -> None:
+    """Record that ``vcf`` is already split, left-aligned, uppercased and sorted
+    against ``reference`` so subsequent annotators in a chain skip re-normalizing."""
+    marker = _normalized_query_marker(vcf, reference)
+    if marker is None:
+        return
+    with suppress(OSError):
+        cache_dir = marker.parent
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        marker.touch(exist_ok=True)
+        entries = list(cache_dir.glob("*.ok"))
+        if len(entries) > _NORMALIZED_QUERY_CACHE_LIMIT:
+            entries.sort(key=lambda p: p.stat().st_mtime_ns)
+            for stale in entries[: len(entries) // 2]:
+                stale.unlink(missing_ok=True)
+
+
+def _reuse_normalized_query(source: str, reference: str, work: str) -> str:
+    lengths = reference_lengths(reference)
+    header = run_command(["bcftools", "view", "-h", source], capture_output=True).stdout
+    check_contig_lengths(header, lengths, is_resource=False)
+    renamed = normalize_vcf_chromosomes(source, list(lengths), work)
+    ensure_vcf_indexed(renamed)
+    return renamed
+
+
+def _normalize_query(
+    source: str, reference: str, work: str, *, threads: int | str = 1
+) -> str:
     lengths = reference_lengths(reference)
     source = vcf_text_path(source, Path(work, "query-input.vcf.gz"))
     header = run_command(["bcftools", "view", "-h", source], capture_output=True).stdout
     check_contig_lengths(header, lengths, is_resource=False)
-    staged = Path(work, "query.vcf")
-    with staged.open("w", encoding="utf-8", newline="\n") as handle:
-        _write_vcf(source, handle.write, header, vcf_chromosomes(source), False)
-    renamed = normalize_vcf_chromosomes(str(staged), list(lengths), work)
+    contigs = vcf_chromosomes(source)
     output = str(Path(work, "query.vcf.gz"))
-    norm = output + ".norm.gz"
-    split = output + ".split.gz"
-    run_command(
-        ["bcftools", "norm", "-m", "-any", "--old-rec-tag", SPLIT_TAG,
-         "-Oz", "-o", split, renamed],
-        capture_output=True,
-    )  # fmt: skip
-    _left_align(split, reference, norm, "e")
-    run_command(_sort_command(norm, output, work), capture_output=True)
+    stages: list[list[str]] = []
+    mapping = chromosome_rename_mapping(contigs, list(lengths))
+    if mapping:
+        rename_path = Path(work, "query-chromosomes.txt")
+        rename_path.write_text(
+            "".join(f"{a}\t{b}\n" for a, b in mapping),
+            encoding="utf-8",
+            newline="\n",
+        )
+        stages.append(
+            ["bcftools", "annotate", "--rename-chrs", str(rename_path), "-Ou", "-"]
+        )
+    stages.append(
+        ["bcftools", "norm", "-m", "-any", "--old-rec-tag", SPLIT_TAG, "-Ou", "-"]
+    )
+    if _bcftools_at_least(1, 25):
+        stages.append(["bcftools", "norm", "-f", reference, "-c", "eC", "-Ou", "-"])
+    else:
+        stages.append(["bcftools", "norm", "-f", reference, "-c", "e", "-Ov", "-"])
+        stages.append(list(_UPPERCASE))
+    stages.append(_sort_command("-", output, work, threads=threads, write_index=True))
+    _stream_resource(
+        lambda emit, stop: _write_vcf(source, emit, header, contigs, False, stop=stop),
+        stages,
+        work,
+        description="Normalize annotation query alleles",
+    )
     ensure_vcf_indexed(output)
     return output
 
@@ -244,6 +344,8 @@ def _stream_resource(
     write: Callable[[Callable[[str], int], Event], tuple[int, bool]],
     stages: list[list[str]],
     work: str,
+    *,
+    description: str = "Annotation resource REF validation",
 ) -> tuple[int, bool]:
     stop = Event()
     read_fd, write_fd = os.pipe()
@@ -286,7 +388,7 @@ def _stream_resource(
                         stages,
                         stdin=reader,
                         stderr_dir=work,
-                        description="Annotation resource REF validation",
+                        description=description,
                         fail_fast=len(stages) > 1,
                     )
                 finally:
@@ -692,8 +794,8 @@ def _combined(
         target[0],
         target[1],
         ".",
-        target[3],
-        target[4],
+        target[3].upper(),
+        target[4].upper(),
         ".",
         ";".join(filters) or "PASS",
         f"{ce.COMPONENTS}={provenance};{ce.COMPONENT_CONF}={component_conf};{ce.COMPONENT_REASONS}={reasons}",
@@ -728,6 +830,8 @@ def normalized_inputs(
     *,
     prepare_table: bool = False,
     build_checked: bool = False,
+    pre_normalized: bool = False,
+    threads: int | str = 1,
 ) -> tuple[str, str, str]:
     is_vcf = is_vcf_path(resource, bcf=False)
     col_fields = [c for c in columns.split(",") if c]
@@ -745,8 +849,17 @@ def normalized_inputs(
         # position: do not left-align/shift query indel positions before lookup.
         if "CHROM" in col_fields and "POS" in col_fields:
             return query, resource, columns
-        return _normalize_query(query, reference, work), resource, columns
-    normalized_query = _normalize_query(query, reference, work)
+        normalized_query = (
+            _reuse_normalized_query(query, reference, work)
+            if pre_normalized
+            else _normalize_query(query, reference, work, threads=threads)
+        )
+        return normalized_query, resource, columns
+    normalized_query = (
+        _reuse_normalized_query(query, reference, work)
+        if pre_normalized
+        else _normalize_query(query, reference, work, threads=threads)
+    )
     from .resource_cache import normalized_resource
 
     source = resource

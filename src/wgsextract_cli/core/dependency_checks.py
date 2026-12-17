@@ -1,4 +1,5 @@
 import errno
+import json
 import logging
 import os
 import re
@@ -7,6 +8,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import as_completed
 from pathlib import Path
@@ -21,7 +23,11 @@ from wgsextract_cli.core.native_support import (
 )
 from wgsextract_cli.core.operation_signals import report as report_progress
 from wgsextract_cli.core.pixi_lock import file_stamp
-from wgsextract_cli.core.pixi_tools import pixi_install_command, pixi_run_install_stamp
+from wgsextract_cli.core.pixi_tools import (
+    current_pixi_prefix_info,
+    pixi_install_command,
+    pixi_run_install_stamp,
+)
 from wgsextract_cli.core.windows_app_control import blocked_child, blocked_launch
 from wgsextract_cli.core.windows_arm64 import (
     assert_native_windows_command,
@@ -195,6 +201,103 @@ def get_tool_version(tool: str, *, full_banner: bool = False) -> str | None:
     return _tool_version_at(tool, cmd_base, full_banner=full_banner)
 
 
+_VERSION_CACHE_SCHEMA = 1
+_VERSION_CACHE_LOCK = threading.Lock()
+_SAFE_LOCK_HASH_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+
+
+def _persistent_version_cache_path() -> Path:
+    from wgsextract_cli.core.dev_download_cache import wgsextract_cache_root
+
+    info = current_pixi_prefix_info()
+    lock_key = (
+        info.lock_hash
+        if info is not None
+        and info.lock_hash is not None
+        and _SAFE_LOCK_HASH_RE.match(info.lock_hash)
+        else "host"
+    )
+    return wgsextract_cache_root() / "tool-versions" / f"{lock_key}.json"
+
+
+def _serialize_fingerprint(fingerprint: tuple[object, ...]) -> list[object]:
+    def _encode(value: object) -> object:
+        if isinstance(value, Path):
+            return str(value)
+        if isinstance(value, tuple):
+            return [_encode(item) for item in value]
+        return value
+
+    return [_encode(item) for item in fingerprint]
+
+
+def _load_persistent_version(
+    key: tuple[str, ...], fingerprint: tuple[object, ...]
+) -> str | None:
+    path = _persistent_version_cache_path()
+    try:
+        with _VERSION_CACHE_LOCK:
+            if not path.is_file():
+                return None
+            payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(payload, dict) or payload.get("schema") != _VERSION_CACHE_SCHEMA:
+        return None
+    entries = payload.get("entries")
+    if not isinstance(entries, dict):
+        return None
+    serialized_key = json.dumps(list(key), separators=(",", ":"))
+    entry = entries.get(serialized_key)
+    if not isinstance(entry, dict):
+        return None
+    if entry.get("fp") != _serialize_fingerprint(fingerprint):
+        return None
+    version = entry.get("version")
+    return (
+        version
+        if isinstance(version, str) and not version.startswith("Error:")
+        else None
+    )
+
+
+def _store_persistent_version(
+    key: tuple[str, ...], fingerprint: tuple[object, ...], version: str
+) -> None:
+    from wgsextract_cli.core.atomic_output import atomic_write
+
+    path = _persistent_version_cache_path()
+    serialized_key = json.dumps(list(key), separators=(",", ":"))
+    serialized_fp = _serialize_fingerprint(fingerprint)
+    try:
+        with _VERSION_CACHE_LOCK:
+            entries: dict[str, object] = {}
+            if path.is_file():
+                try:
+                    existing = json.loads(path.read_text(encoding="utf-8"))
+                    if (
+                        isinstance(existing, dict)
+                        and existing.get("schema") == _VERSION_CACHE_SCHEMA
+                        and isinstance(existing.get("entries"), dict)
+                    ):
+                        entries = dict(existing["entries"])
+                except (OSError, ValueError):
+                    entries = {}
+            entries[serialized_key] = {"fp": serialized_fp, "version": version}
+            path.parent.mkdir(parents=True, exist_ok=True)
+            data = (
+                json.dumps(
+                    {"schema": _VERSION_CACHE_SCHEMA, "entries": entries},
+                    sort_keys=True,
+                    separators=(",", ":"),
+                )
+                + "\n"
+            ).encode("utf-8")
+            atomic_write(path, data)
+    except OSError:
+        pass
+
+
 def _tool_version_at(tool: str, cmd_base: str, *, full_banner: bool = False) -> str:
     full_cmd = _tool_command_parts(cmd_base)
     try:
@@ -235,11 +338,15 @@ def _tool_version_at(tool: str, cmd_base: str, *, full_banner: bool = False) -> 
     cached = tool_versions.get(key)
     if cached is not None and cached[0] == fingerprint:
         version = cached[1]
+    elif (persisted := _load_persistent_version(key, fingerprint)) is not None:
+        tool_versions[key] = fingerprint, persisted
+        version = persisted
     else:
         version = _probe_version(tool, full_cmd)
         if version.startswith("Error:"):
             return version
         tool_versions[key] = fingerprint, version
+        _store_persistent_version(key, fingerprint, version)
     return version if full_banner else version.partition("\n")[0]
 
 

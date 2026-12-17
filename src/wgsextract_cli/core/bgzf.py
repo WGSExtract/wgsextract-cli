@@ -21,6 +21,10 @@ from wgsextract_cli.core.execution_context import context_thread
 from wgsextract_cli.core.resource_policy import configured_compression_threads
 from wgsextract_cli.core.utils import WGSExtractError, popen, wait_with_cancel
 
+_BGZF_EOF_MARKER = bytes.fromhex(
+    "1f8b08040000000000ff0600424302001b0003000000000000000000"
+)
+
 
 def bgzip_command(*args: str, threads: int | str | None = None) -> list[str]:
     """Build a compression command for a writer not already sharded."""
@@ -39,6 +43,34 @@ def is_bgzf(path: str) -> bool:
             return is_bgzf_stream(f)
     except OSError as e:
         raise WGSExtractError(f"Failed to inspect gzip header for {path}: {e}") from e
+
+
+def is_intact_bgzf(path: str, cancel_event: CancelEvent | None = None) -> bool:
+    """Whether ``path`` is a complete, uncorrupted BGZF file with an EOF block."""
+    try:
+        if not is_bgzf(path):
+            return False
+        with open(path, "rb") as f:
+            f.seek(0, io.SEEK_END)
+            if f.tell() < len(_BGZF_EOF_MARKER):
+                return False
+            f.seek(-len(_BGZF_EOF_MARKER), io.SEEK_END)
+            if f.read(len(_BGZF_EOF_MARKER)) != _BGZF_EOF_MARKER:
+                return False
+    except (OSError, WGSExtractError):
+        return False
+
+    if cancel_event and cancel_event.is_set():
+        return False
+    try:
+        proc = popen(
+            bgzip_command("-t", path),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except (OSError, WGSExtractError):
+        return False
+    return wait_with_cancel(proc, cancel_event)
 
 
 class _GzipMembers(io.RawIOBase):

@@ -1,7 +1,9 @@
+import gzip
 import logging
 import math
 import platform
 import re
+import zlib
 from collections.abc import Iterable
 from os import fspath
 from pathlib import Path
@@ -52,6 +54,59 @@ def indexed_output(path: PathInput) -> str:
     """The output name that makes samtools ``--write-index`` write
     written_index(path) as it writes path, without a separate index pass."""
     return f"{fspath(path)}##idx##{written_index(path)}"
+
+
+def validate_crai_order(crai_path: Path) -> None:
+    """Reject an inline ``--write-index`` CRAI whose same-reference containers
+    have descending start coordinates (matching HTSlib ``cram_index.c``)."""
+    prev_ref_id = -2
+    prev_start = 0
+    cur_offset: int | None = None
+    cur_ref_id: int | None = None
+    cur_min_start = 0
+
+    def _flush_container() -> None:
+        nonlocal prev_ref_id, prev_start
+        if cur_offset is None:
+            return
+        if cur_ref_id is not None and cur_ref_id >= 0:
+            if prev_ref_id == cur_ref_id and cur_min_start < prev_start:
+                raise WGSExtractError(
+                    "CRAM file is not sorted by chromosome / position; "
+                    "cannot publish CRAM index."
+                )
+            prev_ref_id = cur_ref_id
+            prev_start = cur_min_start
+        else:
+            prev_ref_id = -2
+            prev_start = 0
+
+    try:
+        with gzip.open(crai_path, "rt", encoding="ascii") as stream:
+            for raw_line in stream:
+                line = raw_line.strip()
+                if not line:
+                    continue
+                parts = line.split("\t")
+                if len(parts) < 6:
+                    raise ValueError("Malformed CRAI entry.")
+                ref_id = int(parts[0])
+                start = int(parts[1])
+                offset = int(parts[3])
+                if cur_offset != offset:
+                    _flush_container()
+                    cur_offset = offset
+                    cur_ref_id = ref_id
+                    cur_min_start = start
+                elif cur_ref_id != ref_id:
+                    cur_ref_id = -2
+                elif start < cur_min_start:
+                    cur_min_start = start
+            _flush_container()
+    except WGSExtractError:
+        raise
+    except (OSError, EOFError, zlib.error, ValueError) as exc:
+        raise WGSExtractError(f"Invalid CRAM index {crai_path}: {exc}") from exc
 
 
 def _format_memory(amount: float, unit: str) -> str:

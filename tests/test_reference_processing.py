@@ -333,6 +333,79 @@ def test_corrupt_download_falls_through_to_the_next_mirror(tmp_path, monkeypatch
     _assert_installed(tmp_path, "hs38.fa.gz")
 
 
+@needs_htslib
+@pytest.mark.parametrize("kind", ["bgzf", "gzip"])
+def test_cli6_interrupted_indexing_reuses_verified_sha256_fasta_without_redownload(
+    tmp_path, monkeypatch, kind
+):
+    payload = _compress(kind, FASTA)
+    genome = _genome()
+    genome["sha256"] = hashlib.sha256(payload).hexdigest()
+    genomes_dir = tmp_path / "genomes"
+    genomes_dir.mkdir()
+    fasta = genomes_dir / genome["final"]
+    fasta.write_bytes(payload)
+    assert get_genome_status(genome["final"], str(tmp_path)) == "unindexed"
+
+    calls: list[tuple[str, bool]] = []
+    _fake_download(monkeypatch, {genome["url"]: payload}, calls)
+
+    assert rp.download_and_process_genome(genome, str(tmp_path))
+    assert calls == []
+    _assert_installed(tmp_path, genome["final"])
+
+
+@needs_htslib
+def test_cli6_interrupted_indexing_reuses_intact_unpinned_bgzf_without_redownload(
+    tmp_path, monkeypatch
+):
+    payload = _bgzip(FASTA)
+    genome = _genome()
+    genomes_dir = tmp_path / "genomes"
+    genomes_dir.mkdir()
+    (genomes_dir / genome["final"]).write_bytes(payload)
+    assert get_genome_status(genome["final"], str(tmp_path)) == "unindexed"
+
+    calls: list[tuple[str, bool]] = []
+    _fake_download(monkeypatch, {genome["url"]: payload}, calls)
+
+    assert rp.download_and_process_genome(genome, str(tmp_path))
+    assert calls == []
+    _assert_installed(tmp_path, genome["final"])
+
+
+@needs_htslib
+@pytest.mark.parametrize("corruption", ["sha256_mismatch", "missing_eof", "bad_crc"])
+def test_cli6_corrupt_or_mismatched_unindexed_fasta_redownloads(
+    tmp_path, monkeypatch, corruption
+):
+    good = _bgzip(FASTA)
+    genome = _genome()
+    if corruption == "sha256_mismatch":
+        genome["sha256"] = hashlib.sha256(good).hexdigest()
+        bad = _bgzip(b">wrong\nACGTACGT\n")
+    elif corruption == "missing_eof":
+        bad = good[:-28]
+    else:
+        corrupted = bytearray(good)
+        corrupted[len(corrupted) // 2] ^= 0xFF
+        bad = bytes(corrupted)
+
+    genomes_dir = tmp_path / "genomes"
+    genomes_dir.mkdir()
+    fasta = genomes_dir / genome["final"]
+    fasta.write_bytes(bad)
+    assert get_genome_status(genome["final"], str(tmp_path)) == "unindexed"
+
+    calls: list[tuple[str, bool]] = []
+    _fake_download(monkeypatch, {genome["url"]: good}, calls)
+
+    assert rp.download_and_process_genome(genome, str(tmp_path))
+    assert len(calls) == 1
+    installed = _assert_installed(tmp_path, genome["final"])
+    assert installed.read_bytes() == good
+
+
 # --- is_bgzf ------------------------------------------------------------------
 
 

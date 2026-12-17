@@ -81,6 +81,7 @@ def real_fake_pixi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakePixi:
     monkeypatch.setenv("PIXI_EXE", str(pixi.exe))
     monkeypatch.setenv("PATH", str(pixi.host_bin))
     monkeypatch.delenv("PIXI_ENVIRONMENT_NAME", raising=False)
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "host-python"))
     return pixi
 
 
@@ -263,6 +264,7 @@ def test_probe_output_without_a_location_is_no_tool(fake_pixi, stdout):
 def test_a_pixi_that_cannot_start_finds_nothing(tmp_path, monkeypatch):
     """Nor offers to install with it, or raises."""
     monkeypatch.delenv("PIXI_ENVIRONMENT_NAME", raising=False)
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "host-python"))
     _broken_pixi(tmp_path, monkeypatch)
     assert pixi_tools.pixi_env_tool("samtools") is None
     assert pixi_tools.pixi_env_tool("not-a-pixi-tool") is None
@@ -891,3 +893,99 @@ def test_probe_environment_tolerates_one_arg_shutil_which_monkeypatch(
     assert pixi_tools._probe_environment(str(prefix), ["samtools"], False) == (
         "direct-name:samtools"
     )
+
+
+@posix_pixi
+def test_cli8_sys_prefix_conda_meta_pixi_resolves_directly_and_preserves_env(
+    tmp_path, monkeypatch
+):
+    """Outside an activated Pixi shell (no PIXI_ENVIRONMENT_NAME and prefix/bin
+    not on PATH), a Python whose sys.prefix has conda-meta/pixi resolves tools
+    directly without spawning `pixi run`, and child launches see prefix/bin and
+    JAVA_HOME while preserving caller overrides."""
+    from wgsextract_cli.core.utils import run_command
+
+    prefix = tmp_path / "pixi-env"
+    (prefix / "conda-meta").mkdir(parents=True)
+    (prefix / "conda-meta" / "pixi").write_text(
+        json.dumps(
+            {
+                "environment_name": "dev",
+                "environment_lock_file_hash": "deadbeef01234567",
+            }
+        ),
+        encoding="utf-8",
+    )
+    (prefix / "lib" / "jvm" / "lib" / "server").mkdir(parents=True)
+    python_tool(
+        prefix / "bin",
+        "samtools",
+        "import json, os\n"
+        "print(json.dumps({\n"
+        "    'PATH': os.environ.get('PATH', ''),\n"
+        "    'CONDA_PREFIX': os.environ.get('CONDA_PREFIX', ''),\n"
+        "    'JAVA_HOME': os.environ.get('JAVA_HOME', ''),\n"
+        "    'JAVA_LD_LIBRARY_PATH': os.environ.get('JAVA_LD_LIBRARY_PATH', ''),\n"
+        "    'CUSTOM': os.environ.get('CUSTOM', ''),\n"
+        "}))\n",
+    )
+    for var in [k for k in os.environ if k.startswith("PIXI_")] + [
+        "CONDA_PREFIX",
+        "JAVA_HOME",
+        "JAVA_LD_LIBRARY_PATH",
+    ]:
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty-path"))
+    monkeypatch.setattr(sys, "prefix", str(prefix))
+    monkeypatch.setattr(runtime, "is_windows_host", lambda: False)
+    _broken_pixi(tmp_path, monkeypatch)
+
+    command = pixi_tools.pixi_env_tool("samtools")
+    assert command is not None
+    assert not pixi_tools.is_pixi_tool_command(command)
+    assert Path(command).resolve() == (prefix / "bin" / "samtools").resolve()
+    assert pixi_tools.is_pixi_tool_path(command)
+
+    result = run_command([command], capture_output=True)
+    observed = json.loads(result.stdout)
+    assert observed["PATH"].split(os.pathsep)[0] == str(prefix / "bin")
+    assert observed["CONDA_PREFIX"] == str(prefix)
+    assert observed["JAVA_HOME"] == str(prefix / "lib" / "jvm")
+    assert observed["JAVA_LD_LIBRARY_PATH"] == str(
+        prefix / "lib" / "jvm" / "lib" / "server"
+    )
+
+    override_env = {
+        "PATH": "/custom/bin",
+        "JAVA_HOME": "/custom/jdk",
+        "CUSTOM": "kept",
+    }
+    override_result = run_command([command], capture_output=True, env=override_env)
+    override_obs = json.loads(override_result.stdout)
+    assert override_obs["PATH"].split(os.pathsep) == [
+        str(prefix / "bin"),
+        "/custom/bin",
+    ]
+    assert override_obs["JAVA_HOME"] == "/custom/jdk"
+    assert override_obs["CUSTOM"] == "kept"
+
+
+@posix_pixi
+def test_cli8_env_only_tool_still_uses_dedicated_pixi_env(
+    fake_pixi, tmp_path, monkeypatch
+):
+    """ENV_ONLY_TOOLS (e.g. cyrius_python) still route to their dedicated Pixi
+    env even when sys.prefix is a Pixi `dev` environment without PIXI_ENVIRONMENT_NAME."""
+    dev_prefix = tmp_path / "dev-env"
+    (dev_prefix / "conda-meta").mkdir(parents=True)
+    (dev_prefix / "conda-meta" / "pixi").write_text(
+        json.dumps({"environment_name": "dev"}), encoding="utf-8"
+    )
+    python_tool(dev_prefix / "bin", "python", "")
+    monkeypatch.setattr(sys, "prefix", str(dev_prefix))
+    cyrius_prefix = fake_pixi.env("cyrius", locked=("cyrius",))
+
+    command = pixi_tools.pixi_env_tool("cyrius_python")
+    assert command is not None
+    assert pixi_tools.is_pixi_tool_command(command)
+    assert _run(command, "-c", "import sys; print(sys.prefix)") == f"{cyrius_prefix}\n"

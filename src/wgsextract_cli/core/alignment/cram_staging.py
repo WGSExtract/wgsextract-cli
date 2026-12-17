@@ -19,9 +19,11 @@ from bisect import bisect_left
 from pathlib import Path
 
 from wgsextract_cli.core.alignment.metadata import get_bam_header
-from wgsextract_cli.core.alignment.sambamba import run_sam_index
 from wgsextract_cli.core.alignment.samtools_commands import (
     alignment_index,
+    indexed_output,
+    validate_crai_order,
+    written_index,
 )
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
@@ -323,8 +325,10 @@ def _stage(
         [
             "samtools", "view", "-@", threads, "-T", ref,
             *(["-O", "CRAM", "--output-fmt-option", "version=3.0"] if cram30 else ["-b"]),
-            "--no-PG", *selection, "-o", compatible, alignment,
+            "--write-index",
+            "--no-PG", *selection, "-o", indexed_output(compatible), alignment,
         ]
     )  # fmt: skip
-    run_sam_index(compatible, threads)
+    if cram30:
+        validate_crai_order(Path(written_index(compatible)))
     return compatible

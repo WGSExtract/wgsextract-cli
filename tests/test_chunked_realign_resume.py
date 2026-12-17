@@ -72,24 +72,9 @@ def test_1125_killed_during_sorted_stream_keeps_committed_chunks(
     state = json.loads((workdir / "state.json").read_text(encoding="utf-8"))
     assert set(state["chunks"]) == {"0", "1"}
     assert not list(workdir.glob("chunk-*.bam*"))
-    committed = list(workdir.glob(f"group-*/chunk-0000[01].{ext}"))
+    committed = list(workdir.glob("group-*/chunk-0000[01].bam"))
     assert committed and all(path.stat().st_size for path in committed)
-
-    if fmt == "CRAM":
-        # Simulate committed groups from a samtools that defaulted to CRAM 3.0.
-        for number, sizes in state["chunks"].items():
-            for group in range(len(sizes)):
-                path = workdir / f"group-{group:03d}/chunk-{int(number):05d}.cram"
-                old = path.with_suffix(".old.cram")
-                run_command(
-                    [
-                        "samtools", "view", "--no-PG", "-C", "-T", ont["ref"],
-                        "--output-fmt-option", "version=3.0", "-o", old, path,
-                    ]
-                )  # fmt: skip
-                old.replace(path)
-                sizes[group] = path.stat().st_size
-        (workdir / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    assert not list(workdir.glob("group-*/chunk-*.cram"))
 
     with caplog.at_level("INFO"):
         run_wgsextract("reads", "realign", *argv)

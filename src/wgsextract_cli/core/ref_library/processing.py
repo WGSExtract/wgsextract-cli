@@ -21,7 +21,7 @@ from wgsextract_cli.core.annotation_resources import (
     ProgressCallback,
 )
 from wgsextract_cli.core.atomic_output import atomic_write, publish_output_set
-from wgsextract_cli.core.bgzf import ensure_bgzf
+from wgsextract_cli.core.bgzf import ensure_bgzf, is_intact_bgzf
 from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.dependency_checks import verify_dependencies
@@ -339,6 +339,25 @@ def _prepare_genome(
         return False
 
 
+def _can_reuse_unindexed_fasta(
+    final_path: str,
+    expected_sha256: str | None,
+    manifest_for: Path | None,
+    url: str,
+    cancel_event: CancelEvent | None,
+) -> bool:
+    """Whether an unindexed FASTA on disk is verified and can skip re-download."""
+    if not Path(final_path).is_file():
+        return False
+    if expected_sha256 is not None:
+        return verify_download_sha256(final_path, expected_sha256)
+    if manifest_for is not None:
+        recorded = recorded_sha256(manifest_for, url=url)
+        if recorded is not None and verify_download_sha256(final_path, recorded):
+            return True
+    return is_intact_bgzf(final_path, cancel_event)
+
+
 def _prepare_genome_checked(
     genome_data: Mapping[str, str],
     reflib_dir: str,
@@ -351,58 +370,73 @@ def _prepare_genome_checked(
 ) -> bool:
     target = final_path
     staging = genome_restart_dir(Path(final_path)) if restart else None
-    if restart or get_genome_status(genome_data["final"], reflib_dir) != "installed":
+    status = get_genome_status(genome_data["final"], reflib_dir)
+    if restart or status != "installed":
         url = genome_data["url"]
         expected = genome_data.get("sha256") or None
-        if staging is not None:
-            replacement = genome_restart_target(Path(final_path), url)
-            source_dir = replacement.parent
-            if (
-                staging.is_symlink()
-                or source_dir.is_symlink()
-                or not read_scope.may_follow(source_dir)
-            ):
-                raise WGSExtractError(
-                    f"Cannot use restart staging folder: {source_dir}"
-                )
-            staging.mkdir(exist_ok=True, mode=0o700)
-            source_dir.mkdir(exist_ok=True, mode=0o700)
-            target = str(replacement)
-            if replacement.is_symlink():
-                raise WGSExtractError(
-                    f"Cannot use a symlink as restart staging: {target}"
-                )
-        logging.info(
-            f"Downloading {genome_data['label']} from {genome_data['source']}..."
-        )
-        ready = bool(
-            staging
-            and expected
-            and Path(target).is_file()
-            and verify_download_sha256(target, expected)
-        )
         manifest_for = (
             genome_source_manifest_key(Path(reflib_dir), Path(final_path).name, url)
             if expected is None
             else None
         )
-        if manifest_for is not None:
-            path = manifest_path(manifest_for)
-            if not path.exists():
-                cleanup.callback(path.unlink, missing_ok=True)
-        if not ready and not download_file(
-            url,
-            target,
-            progress_callback,
-            cancel_event,
-            expected_sha256=expected,
-            manifest_for=manifest_for,
-        ):
-            return False
-        if staging is None:
-            manifest_path(Path(final_path)).unlink(missing_ok=True)
-        if cancel_event and cancel_event.is_set():
-            return False
+        reusable = False
+        if not restart and status == "unindexed":
+            reusable = _can_reuse_unindexed_fasta(
+                final_path, expected, manifest_for, url, cancel_event
+            )
+            if cancel_event and cancel_event.is_set():
+                return False
+        if reusable:
+            logging.info(
+                "Reusing verified unindexed reference %s; resuming indexing.",
+                genome_data["final"],
+            )
+            verify_if_recorded(Path(final_path))
+        else:
+            if staging is not None:
+                replacement = genome_restart_target(Path(final_path), url)
+                source_dir = replacement.parent
+                if (
+                    staging.is_symlink()
+                    or source_dir.is_symlink()
+                    or not read_scope.may_follow(source_dir)
+                ):
+                    raise WGSExtractError(
+                        f"Cannot use restart staging folder: {source_dir}"
+                    )
+                staging.mkdir(exist_ok=True, mode=0o700)
+                source_dir.mkdir(exist_ok=True, mode=0o700)
+                target = str(replacement)
+                if replacement.is_symlink():
+                    raise WGSExtractError(
+                        f"Cannot use a symlink as restart staging: {target}"
+                    )
+            logging.info(
+                f"Downloading {genome_data['label']} from {genome_data['source']}..."
+            )
+            ready = bool(
+                staging
+                and expected
+                and Path(target).is_file()
+                and verify_download_sha256(target, expected)
+            )
+            if manifest_for is not None:
+                path = manifest_path(manifest_for)
+                if not path.exists():
+                    cleanup.callback(path.unlink, missing_ok=True)
+            if not ready and not download_file(
+                url,
+                target,
+                progress_callback,
+                cancel_event,
+                expected_sha256=expected,
+                manifest_for=manifest_for,
+            ):
+                return False
+            if staging is None:
+                manifest_path(Path(final_path)).unlink(missing_ok=True)
+            if cancel_event and cancel_event.is_set():
+                return False
     else:
         verify_if_recorded(Path(final_path))
     uri = Path(os.path.abspath(final_path)).as_uri() if staging is not None else None

@@ -35,10 +35,11 @@ from wgsextract_cli.core.utils import (  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
-def _outside_a_pixi_environment(monkeypatch):
-    """These tests simulate the Pixi environment probe; under `pixi run` the CLI
-    would look in its own environment first instead."""
+def _outside_a_pixi_environment(monkeypatch, tmp_path):
+    """These tests simulate the Pixi environment probe; under `pixi run` or a
+    Pixi `sys.prefix` the CLI would look in its own environment first instead."""
     monkeypatch.delenv("PIXI_ENVIRONMENT_NAME", raising=False)
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "host-python"))
 
 
 PIXI_EXE = r"C:\Users\test\.pixi\bin\pixi.exe"

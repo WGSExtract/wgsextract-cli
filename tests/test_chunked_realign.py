@@ -1936,3 +1936,27 @@ def test_a_resumed_chunked_realign_keeps_chunks_when_the_gpu_comes_back(
     assert resumed == ["gpu"] * (expected_chunks - 2)
     bam = str(tmp_path / "out/x_aligned.bam")
     assert _records(bam, ont["ref"]) == clean_records
+
+
+def test_cli15_chunk_group_output_uses_level1_bam_intermediates_for_cram_profiles(
+    tmp_path: Path, ont: dict[str, Any]
+) -> None:
+    from wgsextract_cli.core.alignment._chunk_groups import (
+        binary_group_splitter_available,
+        chunk_group_output,
+    )
+
+    output = chunk_group_output(
+        tmp_path,
+        [["chr1"], ["chr2", "*"]],
+        ont["ref"],
+        "CRAM",
+        "archive",
+        "2",
+        None,
+    )
+    assert output.options == ["-O", "BAM", "-l", "1"]
+    if binary_group_splitter_available():
+        assert output.splitter[-3:] == ["BAM", '["level=1"]', "2"]
+    else:
+        assert output.splitter == []

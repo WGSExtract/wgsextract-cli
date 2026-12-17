@@ -982,3 +982,33 @@ def test_is_pixi_tool_path_needs_an_active_pixi_env(tmp_path, monkeypatch):
     monkeypatch.delenv("PIXI_PROJECT_ROOT")
     monkeypatch.setenv("PIXI_PREFIX", str(env))
     assert pixi_tools.is_pixi_tool_path(str(tool))
+
+
+def test_cli8_persistent_version_cache_reuses_probe_and_invalidates_on_change(
+    host, tmp_path, monkeypatch
+):
+    cache_home = tmp_path / "xdg-cache"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache_home))
+    log = tmp_path / "probe-runs.log"
+    python_tool(
+        host,
+        "samtools",
+        _logging_runs(log) + 'print("samtools 1.24")\n',
+    )
+    assert get_tool_version("samtools") == "samtools 1.24"
+    assert _runs(log) == 1
+
+    # Simulate a fresh process: empty in-memory cache, persistent disk cache intact.
+    clear_tool_caches()
+    assert get_tool_version("samtools") == "samtools 1.24"
+    assert _runs(log) == 1
+
+    # Replacing the binary changes its file stamp and forces a fresh probe.
+    python_tool(
+        host,
+        "samtools",
+        _logging_runs(log) + 'print("samtools 1.25")\n',
+    )
+    clear_tool_caches()
+    assert get_tool_version("samtools") == "samtools 1.25"
+    assert _runs(log) == 2
