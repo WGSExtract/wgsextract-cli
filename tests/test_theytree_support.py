@@ -12,14 +12,18 @@ import pytest
 
 from scripts.build_theytree_tree import (
     ROOT_KEY,
+    _read_chr_y_fasta,
     build_mt_tree,
     build_y_tree,
     normalize_mt_mutation,
 )
+from scripts.build_theytree_tree import (
+    main as build_theytree_main,
+)
 from wgsextract_cli.api.lineage import LineageMtParams
 from wgsextract_cli.core import haplogrep_trees
 from wgsextract_cli.core.config import get_config_path, reload_settings
-from wgsextract_cli.core.issue_report.redaction import _PUBLIC_HOSTS
+from wgsextract_cli.core.issue_report.redaction import _PUBLIC_HOSTS, Redactor
 from wgsextract_cli.core.lineage_links import link_target, tree_links_for
 from wgsextract_cli.core.ref_library.needs import haplogrep_need
 from wgsextract_cli.core.result_card import render_card
@@ -427,7 +431,9 @@ def test_2772_theytree_outbound_links_and_result_card() -> None:
     assert tree_links_for("theytree-rcrs", "B4a", mitochondrial=True) == [
         ("TheYtree mtDNA", "https://www.theytree.com/mttree/")
     ]
-    assert "www.theytree.com" in _PUBLIC_HOSTS
+    assert "www.theytree.com" not in _PUBLIC_HOSTS
+    redacted = Redactor().text("TheYtree: https://www.theytree.com/tree/O-M122")
+    assert "O-M122" not in redacted
 
     result = CommandResult(command="lineage y", status="ok")
     result.set_details(
@@ -581,3 +587,146 @@ def test_2772_native_yleaf_analyzes_converted_theytree_y_snapshot(
     lines = prediction.read_text(encoding="utf-8").splitlines()
     assert len(lines) >= 2
     assert "\tO-F15365\t" in lines[1]
+
+
+def test_2772_review_regressions_converter_and_custom_mt_trees(tmp_path: Path) -> None:
+    # 1. FASTA fallback buffers only the first contig, not subsequent autosomes.
+    multi_fa = tmp_path / "autosomes.fa"
+    multi_fa.write_text(">chr1\nACGT\n>chr2\nTTTTGGGG\n", encoding="utf-8")
+    assert _read_chr_y_fasta(multi_fa) == "ACGT"
+
+    # 2. Disconnected cycles rejected in both Y-DNA and mtDNA trees.
+    cyclic_y = [
+        {"name": "ROOT", "parent_name": ""},
+        {"name": "A", "parent_name": "B"},
+        {"name": "B", "parent_name": "A"},
+    ]
+    with pytest.raises(ValueError, match="Disconnected cycle"):
+        build_y_tree(cyclic_y, [], tmp_path / "cyc_y")
+
+    cyclic_mt = {
+        "version": "1.0",
+        "coordinate_reference": "rCRS",
+        "rcrs_node": "H2a2a1",
+        "nodes": [
+            {"name": "H2a2a1", "parent_name": "", "mutations": []},
+            {"name": "A", "parent_name": "B", "mutations": ["152C"]},
+            {"name": "B", "parent_name": "A", "mutations": ["263G"]},
+        ],
+    }
+    with pytest.raises(ValueError, match="Disconnected cycle"):
+        build_mt_tree(cyclic_mt, tmp_path / "cyc_mt")
+
+    # 3. --prune-archaic drops Denisovans AND its descendants while keeping Modern_Humans.
+    nodes, mutations = _synthetic_y_snapshot()
+    nodes.append({"name": "Denisova_Sub", "parent_name": "Denisovans"})
+    out_pruned = tmp_path / "pruned_y"
+    build_y_tree(nodes, mutations, out_pruned, prune_archaic=True)
+    pruned_tree = json.loads((out_pruned / "tree.json").read_text(encoding="utf-8"))
+    assert "Denisovans" not in pruned_tree
+    assert "Denisova_Sub" not in pruned_tree
+    assert "Modern_Humans" in pruned_tree[ROOT_KEY]
+
+    # 4 & 5. Shorthand SNVs and indels on the rCRS re-rooting spine are rejected.
+    shorthand_spine = {
+        "version": "1.0",
+        "coordinate_reference": "mt-MRCA",
+        "rcrs_node": "H2a2a1",
+        "tree": {
+            "name": "mt-MRCA",
+            "mutations": [],
+            "children": [{"name": "H2a2a1", "mutations": ["750A"], "children": []}],
+        },
+    }
+    with pytest.raises(ValueError, match="Cannot reverse shorthand SNV"):
+        build_mt_tree(shorthand_spine, tmp_path / "short_mt")
+
+    indel_spine = {
+        "version": "1.0",
+        "coordinate_reference": "mt-MRCA",
+        "rcrs_node": "H2a2a1",
+        "tree": {
+            "name": "mt-MRCA",
+            "mutations": [],
+            "children": [{"name": "H2a2a1", "mutations": ["309.1C"], "children": []}],
+        },
+    }
+    with pytest.raises(ValueError, match="Cannot safely reverse INS"):
+        build_mt_tree(indel_spine, tmp_path / "indel_mt")
+
+    # 6 & 7. Quoted YAML scalars keep version "1.10" as string and names with colons valid;
+    #        MT CLI reads JSONL snapshots cleanly.
+    rcrs_fa = tmp_path / "rcrs.fasta"
+    rcrs_fa.write_text(">chrM\n" + ("A" * 16569) + "\n", encoding="utf-8")
+    jsonl_in = tmp_path / "mt_nodes.jsonl"
+    jsonl_in.write_text(
+        json.dumps({"name": "mt-MRCA", "parent_name": "", "mutations": []})
+        + "\n"
+        + json.dumps(
+            {
+                "name": "H2a2a1",
+                "parent_name": "mt-MRCA",
+                "mutations": [{"pos": 750, "ref": "G", "alt": "A"}],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    mt_out = tmp_path / "mt_jsonl_out"
+    assert (
+        build_theytree_main(
+            [
+                "mt",
+                "--input",
+                str(jsonl_in),
+                "--output",
+                str(mt_out),
+                "--version",
+                "1.10",
+                "--name",
+                "TheYtree: mtDNA",
+                "--rcrs-fasta",
+                str(rcrs_fa),
+            ]
+        )
+        == 0
+    )
+    loaded_mt = haplogrep_trees.file_tree(mt_out / "tree.yaml")
+    assert loaded_mt.version == "1.10"
+    assert loaded_mt.name == "TheYtree: mtDNA"
+
+    # 8 & 9. Custom MT bundle files are fingerprinted in configured_tree_step(), and
+    #        mixed built-in + custom IDs are accepted by analysis_downloads.can_review().
+    get_config_path().write_text(
+        'haplogrep_tree = "theytree"\n\n'
+        "[mt_trees.theytree]\n"
+        f"tree = {json.dumps(str(mt_out / 'tree.yaml'))}\n",
+        encoding="utf-8",
+    )
+    reload_settings()
+    spec, step_inputs = haplogrep_trees.configured_tree_step()
+    assert spec == "theytree-rcrs@1.10"
+    assert "mt_tree.theytree.yaml" in step_inputs
+    assert "mt_tree.theytree.tree" in step_inputs
+    assert "mt_tree.theytree.weights" in step_inputs
+    assert "mt_tree.theytree.fasta" in step_inputs
+
+    assert analysis_downloads.can_review(
+        "lineage/mt", {"tree": "phylotree-fu-rcrs,theytree"}
+    )
+    assert not analysis_downloads.can_review("lineage/mt", {"tree": "theytree"})
+
+    # 10. --tree-file overrides a config.toml haplogrep_tree default cleanly.
+    from wgsextract_cli.commands.lineage import run_mt_haplogroup
+
+    bad_input = tmp_path / "not_a_bam.txt"
+    bad_input.write_text("x", encoding="utf-8")
+    # Fails on input type (after tree/tree_file validation), NOT on mutual exclusion.
+    with pytest.raises(WGSExtractError, match="--input must be a BAM"):
+        run_mt_haplogroup(
+            LineageMtParams(
+                input=bad_input,
+                tree="theytree",
+                tree_file=mt_out / "tree.yaml",
+            )
+        )

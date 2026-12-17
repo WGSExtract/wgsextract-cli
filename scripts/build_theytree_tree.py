@@ -105,7 +105,8 @@ def _read_chr_y_fasta(fasta_path: Path) -> str:
     target_chunks: list[str] = []
     first_chunks: list[str] = []
     current_is_y = False
-    first_contig: str | None = None
+    in_first_contig = False
+    seen_header = False
     with _open_text(fasta_path) as handle:
         for raw in handle:
             line = raw.strip()
@@ -113,8 +114,11 @@ def _read_chr_y_fasta(fasta_path: Path) -> str:
                 continue
             if line.startswith(">"):
                 contig = line[1:].split()[0]
-                if first_contig is None:
-                    first_contig = contig
+                if not seen_header:
+                    seen_header = True
+                    in_first_contig = True
+                else:
+                    in_first_contig = False
                 upper = contig.upper()
                 current_is_y = upper in {
                     "CHRY",
@@ -126,12 +130,41 @@ def _read_chr_y_fasta(fasta_path: Path) -> str:
             seq = line.upper()
             if current_is_y:
                 target_chunks.append(seq)
-            elif first_contig is not None and not target_chunks:
+            elif in_first_contig and not target_chunks:
                 first_chunks.append(seq)
     seq_str = "".join(target_chunks or first_chunks)
     if not seq_str:
         raise ValueError(f"No sequence found in FASTA: {fasta_path}")
     return seq_str
+
+
+def _validate_single_tree(parent_of: Mapping[str, str], label: str) -> str:
+    """Validate that ``parent_of`` forms one connected, acyclic rooted tree."""
+    roots = [n for n, p in parent_of.items() if not p or p not in parent_of]
+    if len(roots) != 1:
+        raise ValueError(
+            f"Expected exactly one {label} root node, found {len(roots)}: {roots[:5]}"
+        )
+    root = roots[0]
+    children: dict[str, list[str]] = defaultdict(list)
+    for node, parent in parent_of.items():
+        if node != root and parent in parent_of:
+            children[parent].append(node)
+    visited: set[str] = set()
+    queue: deque[str] = deque([root])
+    while queue:
+        cur = queue.popleft()
+        if cur in visited:
+            raise ValueError(f"Cycle detected in {label} tree at {cur!r}")
+        visited.add(cur)
+        for child in children.get(cur, ()):
+            queue.append(child)
+    if len(visited) != len(parent_of):
+        unreachable = sorted(set(parent_of) - visited)
+        raise ValueError(
+            f"Disconnected cycle or unreachable nodes in {label} tree: {unreachable[:5]}"
+        )
+    return root
 
 
 def _is_mf_name(name: str, record: Mapping[str, Any]) -> bool:
@@ -296,15 +329,11 @@ def build_y_tree(
     if not node_records:
         raise ValueError("No Y-DNA nodes found in input.")
 
-    roots = [n for n, p in raw_parent.items() if not p or p not in node_records]
-    if len(roots) != 1:
-        raise ValueError(
-            f"Expected exactly one root node, found {len(roots)}: {roots[:5]}"
-        )
-    source_root = roots[0]
+    source_root = _validate_single_tree(raw_parent, "Y-DNA")
 
     # Optionally exclude MF nodes or archaic outgroups while preserving connectivity.
     excluded: set[str] = set()
+    dropped_subtrees: set[str] = set()
     if exclude_mf:
         excluded |= {
             n
@@ -312,7 +341,17 @@ def build_y_tree(
             if n != source_root and _is_mf_name(n, rec)
         }
     if prune_archaic:
-        excluded |= {n for n in ARCHAIC_NODES if n in node_records and n != source_root}
+        if "Neanderthals_And_Modern_Humans" in node_records:
+            excluded.add("Neanderthals_And_Modern_Humans")
+        if "Denisovans" in node_records:
+            orig_children: dict[str, list[str]] = defaultdict(list)
+            for node, parent in raw_parent.items():
+                if parent and parent in node_records:
+                    orig_children[parent].append(node)
+            dropped_subtrees = {"Denisovans"} | _descendants_of(
+                orig_children, "Denisovans"
+            )
+            excluded |= dropped_subtrees
 
     def nearest_kept_ancestor(node: str) -> str:
         cur = raw_parent.get(node, "")
@@ -326,7 +365,7 @@ def build_y_tree(
     kept_parent: dict[str, str] = {}
     children_map: dict[str, list[str]] = defaultdict(list)
     for name in sorted(node_records):
-        if name in excluded:
+        if name in excluded or name in dropped_subtrees:
             continue
         if name == source_root:
             kept_parent[name] = ""
@@ -334,8 +373,6 @@ def build_y_tree(
             continue
         parent = nearest_kept_ancestor(name)
         if not parent or parent not in node_records:
-            continue
-        if prune_archaic and parent == "Denisovans":
             continue
         kept_parent[name] = parent
         children_map[parent].append(name)
@@ -497,7 +534,12 @@ class MtMutation:
 
     def inverted(self) -> MtMutation:
         """Invert mutation direction when traversing an edge in reverse (child -> parent)."""
-        if self.kind == "SNV" and self.ref in VALID_BASES:
+        if self.kind == "SNV":
+            if self.ref not in VALID_BASES:
+                raise ValueError(
+                    f"Cannot reverse shorthand SNV {self.notation!r} on the "
+                    "rCRS re-rooting path without an explicit ancestral base."
+                )
             return MtMutation(
                 notation=f"{self.pos}{self.ref}",
                 pos=self.pos,
@@ -506,35 +548,10 @@ class MtMutation:
                 kind="SNV",
                 back=False,
             )
-        if self.kind == "INS":
-            # Reversing an insertion relative to child removes it -> deletion notation.
-            return MtMutation(
-                notation=f"{self.pos}d",
-                pos=self.pos,
-                ref=self.alt,
-                alt="-",
-                kind="DEL",
-                back=False,
-            )
-        if self.kind == "DEL":
-            if self.ref in VALID_BASES:
-                return MtMutation(
-                    notation=f"{self.pos}.1{self.ref}",
-                    pos=self.pos,
-                    ref="-",
-                    alt=self.ref,
-                    kind="INS",
-                    back=False,
-                )
-            return MtMutation(
-                notation=f"{self.pos}d!",
-                pos=self.pos,
-                ref="",
-                alt="",
-                kind="DEL",
-                back=True,
-            )
-        return self
+        raise ValueError(
+            f"Cannot safely reverse {self.kind} mutation {self.notation!r} on the "
+            "rCRS re-rooting path; supply an rCRS-rooted snapshot or explicit SNV path."
+        )
 
 
 def normalize_mt_mutation(raw: str | Mapping[str, Any]) -> list[MtMutation]:
@@ -796,12 +813,7 @@ def build_mt_tree(
         raise ValueError("No mtDNA nodes found in input.")
 
     resolved_version = version or str(meta.get("version") or "1.0").strip()
-    roots = [n for n, p in parent_of.items() if not p or p not in parent_of]
-    if len(roots) != 1:
-        raise ValueError(
-            f"Expected exactly one mtDNA root, found {len(roots)}: {roots[:5]}"
-        )
-    orig_root = roots[0]
+    orig_root = _validate_single_tree(parent_of, "mtDNA")
 
     target_rcrs = rcrs_node or str(meta.get("rcrs_node") or "H2a2a1").strip()
     coord_ref = str(meta.get("coordinate_reference") or "").strip().lower()
@@ -864,9 +876,9 @@ def build_mt_tree(
             stub_path.write_text("", encoding="utf-8")
 
     yaml_lines = [
-        f"id: {tree_id}",
-        f"version: {resolved_version}",
-        f"name: {name}",
+        f"id: {json.dumps(tree_id)}",
+        f"version: {json.dumps(resolved_version)}",
+        f"name: {json.dumps(name)}",
         "tree: tree.xml",
         "weights: weights.txt",
         "fasta: rcrs.fasta",
@@ -1031,8 +1043,17 @@ def main(argv: Iterable[str] | None = None) -> int:
         print(json.dumps(audit, indent=2))
         return 0
 
-    with _open_text(args.input) as handle:
-        payload = json.load(handle)
+    suffixes = [s.lower() for s in args.input.suffixes]
+    fmt = (
+        suffixes[-2]
+        if len(suffixes) >= 2 and suffixes[-1] == ".gz"
+        else (suffixes[-1] if suffixes else "")
+    )
+    if fmt in {".jsonl", ".ndjson"}:
+        payload: Any = _read_records(args.input)
+    else:
+        with _open_text(args.input) as handle:
+            payload = json.load(handle)
     audit = build_mt_tree(
         payload,
         args.output,

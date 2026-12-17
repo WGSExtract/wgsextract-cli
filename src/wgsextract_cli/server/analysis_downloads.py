@@ -51,10 +51,12 @@ def can_review(op: str, values: dict[str, object]) -> bool:
         from wgsextract_cli.core import haplogrep_trees
 
         tree_ids = _split_trees(values.get("tree"), haplogrep_trees.DEFAULT_TREE)
+        known = set(haplogrep_trees.available_tree_ids())
         return (
             values.get("tree_file") is None
             and bool(tree_ids)
-            and all(tid in haplogrep_trees.TREE_IDS for tid in tree_ids)
+            and all(tid in known for tid in tree_ids)
+            and any(tid in haplogrep_trees.TREE_IDS for tid in tree_ids)
         )
     if op == "lineage/y":
         from wgsextract_cli.ydna.yleaf_native import trees

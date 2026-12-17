@@ -40,6 +40,7 @@ class HaplogrepTree:
     name: str
     path: Path
     haplogrep_id: str | None = None
+    files: tuple[tuple[str, Path], ...] = ()
 
     @property
     def spec(self) -> str:
@@ -162,6 +163,7 @@ def _load_tree_yaml(
             f"{tree_yaml}'s version {yaml_version!r}."
         )
     root = tree_yaml.parent
+    bundle_files: list[tuple[str, Path]] = [("yaml", tree_yaml.resolve())]
     for key in ("tree", "weights", "fasta"):
         rel = str(data.get(key) or "").strip()
         if not rel:
@@ -173,15 +175,21 @@ def _load_tree_yaml(
             raise WGSExtractError(
                 f"{where}: {tree_yaml} references missing {key} file: {target}"
             )
-    rules_rel = str(data.get("alignmentRules") or "").strip()
-    if rules_rel:
-        rules_target = (
-            (root / rules_rel) if not Path(rules_rel).is_absolute() else Path(rules_rel)
+        bundle_files.append((key, target.resolve()))
+    for opt_key in ("alignmentRules", "gff", "aacTable"):
+        opt_rel = str(data.get(opt_key) or "").strip()
+        if not opt_rel:
+            continue
+        opt_target = (
+            (root / opt_rel) if not Path(opt_rel).is_absolute() else Path(opt_rel)
         )
-        if not rules_target.is_file():
-            raise WGSExtractError(
-                f"{where}: {tree_yaml} references missing alignmentRules file: {rules_target}"
-            )
+        if not opt_target.is_file():
+            if opt_key == "alignmentRules":
+                raise WGSExtractError(
+                    f"{where}: {tree_yaml} references missing alignmentRules file: {opt_target}"
+                )
+            continue
+        bundle_files.append((opt_key, opt_target.resolve()))
     tree_id = config_id or hap_id
     name = name_override or str(data.get("name") or tree_id).strip() or tree_id
     return HaplogrepTree(
@@ -190,6 +198,7 @@ def _load_tree_yaml(
         name=name,
         path=tree_yaml.resolve(),
         haplogrep_id=hap_id,
+        files=tuple(bundle_files),
     )
 
 
@@ -233,9 +242,10 @@ def file_tree(path: Path) -> HaplogrepTree:
     return _load_tree_yaml(path.expanduser(), where="--tree-file")
 
 
-def configured_tree_spec() -> str:
-    """``id@version`` of the tree(s) a run without --tree uses: config.toml's
-    haplogrep_tree, else the default, at each tree's pinned version."""
+def configured_tree_step() -> tuple[str, dict[str, str]]:
+    """``(spec, inputs)`` for the tree(s) a run without ``--tree`` uses,
+    fingerprinting every local custom bundle file in ``inputs`` so edits or
+    same-version bundle swaps invalidate cached workflow steps."""
     from wgsextract_cli.core.config import settings
 
     raw = str(settings.get("haplogrep_tree") or DEFAULT_TREE)
@@ -245,18 +255,30 @@ def configured_tree_spec() -> str:
     if DEFAULT_TREE in tree_ids and tree_ids[0] != DEFAULT_TREE:
         tree_ids = [DEFAULT_TREE, *[tid for tid in tree_ids if tid != DEFAULT_TREE]]
     specs: list[str] = []
+    inputs: dict[str, str] = {}
     custom = configured_mt_trees()
     for tid in tree_ids:
         if tid in MANIFEST["trees"]:
             specs.append(f"{tid}@{MANIFEST['trees'][tid].get('version', '')}")
         elif tid in custom:
             try:
-                specs.append(custom_tree_spec(tid).spec)
+                tree = custom_tree_spec(tid)
             except WGSExtractError:
                 specs.append(f"{tid}@{custom[tid].get('version', '')}")
+            else:
+                specs.append(tree.spec)
+                for role, path in tree.files:
+                    inputs[f"mt_tree.{tid}.{role}"] = str(path)
         else:
             specs.append(f"{tid}@")
-    return ",".join(specs)
+    return ",".join(specs), inputs
+
+
+def configured_tree_spec() -> str:
+    """``id@version`` of the tree(s) a run without --tree uses: config.toml's
+    haplogrep_tree, else the default, at each tree's pinned version."""
+    spec, _ = configured_tree_step()
+    return spec
 
 
 def tree_location(tree_id: str, library: str | Path | None = None) -> HaplogrepTree:

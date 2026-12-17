@@ -183,8 +183,9 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
             "--contamination needs heteroplasmy levels (FORMAT/AF) from a BAM, CRAM, "
             "or heteroplasmy VCF; a diploid consensus FASTA does not store allele fractions."
         )
-    if params.tree is not None and params.tree_file is not None:
-        raise WGSExtractError("Pass either --tree or --tree-file, not both.")
+    # CLI/API exclusive="tree" already rejects passing both --tree and
+    # --tree-file explicitly; when --tree-file is given, let it override a
+    # config.toml haplogrep_tree default (mirroring lineage y).
     custom_file_tree = (
         file_tree(params.tree_file) if params.tree_file is not None else None
     )
