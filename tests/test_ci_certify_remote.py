@@ -968,6 +968,33 @@ def test_remote_layer_falls_back_when_timing_fields_absent_or_invalid(
     assert locks == ["lock", "unlock"]
 
 
-def test_2803_remote_bootstrap_leases_14g_memory() -> None:
-    assert '"--mem", "14G"' in BOOTSTRAP
-    assert '"--mem", "8G"' not in BOOTSTRAP
+def test_2803_remote_host_lease_memory_defaults_and_override(tmp_path: Path) -> None:
+    from scripts.ci_certify_hosts import hosts_for
+
+    config = tmp_path / "hosts.toml"
+    config.write_text(
+        '[[certification.hosts]]\nalias = "mac-a"\nplatform = "macos-arm64"\n\n'
+        '[[certification.hosts]]\nalias = "win-a"\nplatform = "windows-x64"\n\n'
+        '[[certification.hosts]]\nalias = "lin-a"\nplatform = "linux-x64"\nmem = "12G"\n',
+        encoding="utf-8",
+    )
+    assert hosts_for("mac-a", config)[0].lease_memory == "14G"
+    assert hosts_for("win-a", config)[0].lease_memory == "8G"
+    assert hosts_for("lin-a", config)[0].lease_memory == "12G"
+    assert 'mem = request.get("mem", "8G")' in BOOTSTRAP
+    assert '"--mem", mem' in BOOTSTRAP
+
+
+@pytest.mark.parametrize("bad_mem", ["0G", "8GB", "-4G", "--flag", "14g", "99999G"])
+def test_2803_remote_host_rejects_invalid_mem_lease(
+    tmp_path: Path, bad_mem: str
+) -> None:
+    from scripts.ci_certify_hosts import hosts_for
+
+    config = tmp_path / "hosts.toml"
+    config.write_text(
+        f'[[certification.hosts]]\nalias = "mac-a"\nplatform = "macos-arm64"\nmem = "{bad_mem}"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="invalid certification host mem lease"):
+        hosts_for("mac-a", config)

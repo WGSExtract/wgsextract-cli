@@ -40,9 +40,10 @@ class CertificationInterrupted(ValueError):
 
 # Only literal code enters the remote shell. PR metadata travels as Python data
 # over stdin, never as shell arguments (SSH joins its command with spaces).
-BOOTSTRAP = """
+BOOTSTRAP = r"""
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -81,7 +82,10 @@ cores = request["workers"]
 if release and request["layer"] in {"macos_aligners.yml", "macos_deepvariant.yml"}:
     # One CMake job can spawn HTSlib's make -j4 while other jobs keep running.
     cores += 3
-resources = ["--cores", str(cores), "--mem", "14G",
+mem = request.get("mem", "8G")
+if not isinstance(mem, str) or not re.fullmatch(r"[1-9]\d{0,3}[GM]", mem):
+    raise ValueError(f"Invalid remote certification memory lease: {mem!r}")
+resources = ["--cores", str(cores), "--mem", mem,
              "--lock", "wgsextract-certification", "--label", "remote certification"]
 if prepared_only:
     if not worktree.is_dir():
@@ -173,6 +177,7 @@ def remote_result(
         "layer": name,
         "platform": host.platform,
         "workers": workers,
+        "mem": host.lease_memory,
         "prepared_only": prepared_only,
         "release": release,
         "weights_url": weights_url,
