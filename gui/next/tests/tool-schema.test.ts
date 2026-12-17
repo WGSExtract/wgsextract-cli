@@ -1,7 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { collectParams, groupedFields, type InputSchema } from "../src/tools/schema.ts";
-import { compatibleFile, fileInferenceKey, primaryInputs, repairDraft, repairTarget } from "../src/tools/context.ts";
+import {
+  collectParams,
+  effectiveToolSchema,
+  groupedFields,
+  pathField,
+  pathPicker,
+  type InputSchema,
+} from "../src/tools/schema.ts";
+import { jobTitle, savedRecipeSelector, savedRecipeSlug, toolHref } from "../src/jobs/details.ts";
+import {
+  compatibleFile,
+  fileInferenceKey,
+  opForFiles,
+  primaryInputs,
+  repairDraft,
+  repairTarget,
+  sourceFormats,
+} from "../src/tools/context.ts";
+import { taskById } from "../src/tasks/registry.ts";
+import { inferenceFilesForTask, partForFiles, taskParts } from "../src/tasks/task-tools.ts";
 import type { GenomeFile, Person } from "../src/library.ts";
 import { catalog, recipeReceiptHref } from "../src/tools/catalog.ts";
 import { toolTaskHref } from "../src/tasks/routes.ts";
@@ -17,7 +35,7 @@ import {
 import { acceptsPath, addSources, linkedSources, peopleFor, sourceRule } from "../src/tools/multi-sources.ts";
 import { libraryPedigree } from "../src/tools/pedigree.ts";
 import { chromosomeRows, ystrRows } from "../src/tools/compact-results.ts";
-import { prepareToolCheck, savedToolProblems } from "../src/tools/form-validation.ts";
+import { applyToolDraftUpdate, prepareToolCheck, savedToolProblems } from "../src/tools/form-validation.ts";
 
 const paths = { type: "array", items: { type: "string", format: "path" } };
 const relate = sourceRule("ancestry/relate", { properties: { inputs: paths } });
@@ -32,12 +50,12 @@ const exampleFile = (name: string, tag: string, readiness?: GenomeFile["readines
 });
 
 test("#2009: switching from a Y chromosome set cannot submit stale Y-only options", () => {
-  assert.deepEqual(inactiveFields("extract/region", { target: "mt", y_scope: "associated", formats: "bam,vcf" }), [
+  assert.deepEqual(inactiveFields("reads/region", { target: "mt", y_scope: "associated", formats: "bam,vcf" }), [
     "y_scope",
     "poz",
     "ybrowse",
   ]);
-  assert.deepEqual(inactiveFields("extract/region", { target: "y", formats: "bam" }), ["ybrowse"]);
+  assert.deepEqual(inactiveFields("reads/region", { target: "y", formats: "bam" }), ["ybrowse"]);
 });
 
 test("#1993: relatedness prefers an indexed alignment, skips unindexed reads and explains DNA-test-only people", () => {
@@ -120,13 +138,36 @@ for (const [operation, extension, tag, properties] of [
 
 test("#2009: FASTQ recipes need a chosen operation and liftover needs a target", () => {
   const schema = { properties: {} };
-  assert.match(recipeErrors("fastq/merge", "merge-fastq", schema, {}).merge_lanes ?? "", /choose at least one/i);
-  assert.deepEqual(recipeErrors("fastq/merge", "merge-fastq", schema, { interleave: true }), {});
+  assert.match(recipeErrors("reads/merge", "merge-fastq", schema, {}).merge_lanes ?? "", /choose at least one/i);
+  assert.deepEqual(recipeErrors("reads/merge", "merge-fastq", schema, { interleave: true }), {});
+  assert.deepEqual(recipeErrors("reads/merge", "merge-reads", schema, {}), {});
   assert.match(recipeErrors("reads/split", "split-fastq", schema, {}).split_pairs ?? "", /choose at least one/i);
   assert.deepEqual(recipeErrors("reads/split", "split-fastq", schema, { split_runs: true }), {});
   const input = "/allowed/kit.txt";
   assert.match(recipeErrors("microarray/liftover", "liftover-raw", schema, { input }).target ?? "", /target build/i);
   assert.deepEqual(recipeErrors("microarray/liftover", "liftover-raw", schema, { input, target: "38" }), {});
+});
+
+test("#2181: reads/merge and reads/align recipes hide fields belonging to the other mode", () => {
+  assert.deepEqual(inactiveFields("reads/merge", {}, "merge-reads"), [
+    "input",
+    "merge_lanes",
+    "merge_runs",
+    "interleave",
+  ]);
+  assert.deepEqual(inactiveFields("reads/merge", {}, "merge-fastq"), [
+    "inputs",
+    "output",
+    "cram",
+    "attach_rg",
+    "sample",
+    "ref",
+  ]);
+  assert.deepEqual(inactiveFields("reads/align", {}, "align"), ["species"]);
+  assert.ok(inactiveFields("reads/align", { species: "dog" }, "pet-align").includes("aligner"));
+  assert.ok(!inactiveFields("reads/align", { species: "dog" }, "pet-align").includes("species"));
+  assert.deepEqual(initialRecipeDrafts("reads/align", "pet-align"), { species: "dog" });
+  assert.deepEqual(initialRecipeDrafts("reads/align", "pet-align", "cat"), { species: "cat" });
 });
 
 test("#1993: expected family uses only selected, unambiguous parents and actual sex facts", () => {
@@ -226,7 +267,8 @@ test("#1992: a variant table uses the compatible VCF field, not the inherited al
   const [field] = primaryInputs("vcf/export", params);
   assert.equal(field?.name, "vcf_input");
   assert.ok(compatibleFile(file, "vcf/export", "vcf_input"));
-  assert.equal(compatibleFile(file, "info", "input"), false);
+  assert.equal(compatibleFile(file, "inspect", "input"), true);
+  assert.equal(compatibleFile(file, "inspect/build", "input"), false);
   assert.equal(compatibleFile({ ...file, status: "being_made" }, "vcf/export", "vcf_input"), false);
 });
 
@@ -340,11 +382,14 @@ test("#2201: microarray tool recipe defaults to Classic recommended formats and 
   assert.equal(formats.choices?.length, 34);
 
   const schema: InputSchema = { properties: { formats: { type: "string" } } };
-  assert.match(recipeErrors("microarray", "microarray", schema, { formats: "aadr_2m" }).formats ?? "", /AADR 2M/);
+  assert.match(
+    recipeErrors("microarray", "microarray", schema, { formats: "aadr_2m" }).formats ?? "",
+    /AADR SNP panels/
+  );
   assert.match(
     recipeErrors("microarray", "microarray", schema, { formats: "23andme_v5, AADR-2M" }, { aadr2mInstalled: false })
       .formats ?? "",
-    /AADR 2M/
+    /AADR SNP panels/
   );
   assert.deepEqual(
     recipeErrors("microarray", "microarray", schema, { formats: "23andme_v5,aadr_2m" }, { aadr2mInstalled: true }),
@@ -360,7 +405,13 @@ test("#2201: microarray tool recipe defaults to Classic recommended formats and 
     /1–39 ASCII letters/
   );
   assert.deepEqual(
-    recipeErrors("microarray", "microarray", aadrSchema, { formats: "aadr_1240k", aadr_sample_id: " research_01 " }),
+    recipeErrors(
+      "microarray",
+      "microarray",
+      aadrSchema,
+      { formats: "aadr_1240k", aadr_sample_id: " research_01 " },
+      { aadr2mInstalled: true }
+    ),
     {}
   );
   assert.deepEqual(
@@ -378,7 +429,7 @@ test("#2201: microarray tool recipe defaults to Classic recommended formats and 
 
   assert.match(
     savedToolProblems("microarray", undefined, { formats: "23andme_v5,aadr_2m" }, false).formats ?? "",
-    /AADR 2M/
+    /AADR SNP panels/
   );
   assert.match(
     savedToolProblems("microarray", undefined, { formats: "23andme_v5,aadr_2m" }, true, true).formats ?? "",
@@ -554,6 +605,147 @@ test("saved selectors seed modes without their own tool slug", () => {
   assert.deepEqual(initialRecipeDrafts("qc/vcf", "vcf-quality", "granite"), { engine: "granite" });
   assert.deepEqual(initialRecipeDrafts("qc/vcf", "vcf-quality", "variantqc"), { engine: "variantqc" });
   assert.deepEqual(initialRecipeDrafts("qc/vcf", "vcf-quality", "indel"), {});
+  assert.deepEqual(initialRecipeDrafts("qc/multiqc", "multiqc", "metrics"), { metrics_only: true });
+  assert.deepEqual(initialRecipeDrafts("qc/multiqc", "multiqc", "other"), {});
+  assert.deepEqual(inactiveFields("qc/multiqc", { metrics_only: true }), ["force"]);
+  assert.deepEqual(inactiveFields("qc/multiqc", { metrics_only: false }), []);
+  assert.equal(recipeFor("qc/multiqc", "multiqc")?.action, "Build quality report");
+  assert.equal(recipeFor("qc/multiqc", "multiqc")?.output, "MultiQC HTML report");
+  assert.equal(recipeFor("qc/multiqc", "multiqc", { metrics_only: true })?.action, "Summarize quality metrics");
+  assert.equal(recipeFor("qc/multiqc", "multiqc", { metrics_only: true })?.output, "Combined metrics");
+  const multiqcSchema: InputSchema = {
+    properties: {
+      input: { type: "string", format: "path" },
+      metrics_only: { type: "boolean", default: false },
+      force: { type: "boolean", default: false },
+    },
+    required: ["input"],
+  };
+  const reportInput = resolveRows(multiqcSchema, recipeFor("qc/multiqc", "multiqc"), "qc/multiqc").find(
+    ({ name }) => name === "input"
+  );
+  const metricsInput = resolveRows(
+    multiqcSchema,
+    recipeFor("qc/multiqc", "multiqc", { metrics_only: true }),
+    "qc/multiqc"
+  ).find(({ name }) => name === "input");
+  assert.equal(reportInput?.label, "Report, manifest or folder");
+  assert.equal(reportInput?.presentation?.help, "Choose a report or result manifest, or a folder to search for them.");
+  assert.equal(metricsInput?.label, "Result manifest or folder");
+  assert.equal(metricsInput?.presentation?.help, "Choose a result manifest, or a folder to search for manifests.");
+  assert.equal(jobTitle({ op: "qc/multiqc" }), "Combined quality report");
+  assert.equal(jobTitle({ op: "qc/multiqc", recipe_selector: "metrics" }), "MultiQC metrics");
+  assert.equal(jobTitle({ op: "qc/multiqc", recipe_selector: "metrics" }, "Alice"), "MultiQC metrics for Alice");
+});
+
+test("#2181: saved cat alignment preserves selector=cat for New run, and pet-align stays FASTQ-only", () => {
+  const catJob = {
+    id: "job-cat",
+    op: "reads/align",
+    kind: "job" as const,
+    status: "succeeded" as const,
+    created: "2026-12-15T00:00:00Z",
+    recipe_selector: "cat",
+  };
+  const slug = savedRecipeSlug(catJob);
+  const selector = savedRecipeSelector(catJob);
+  assert.equal(slug, "pet-align");
+  assert.equal(selector, "cat");
+  assert.equal(toolHref(catJob.op, slug, selector), toolTaskHref("pet-align", { op: "reads/align", selector: "cat" }));
+  assert.deepEqual(initialRecipeDrafts("reads/align", slug, selector), { species: "cat" });
+
+  // Pet alignment accepts FASTQ only (not BAM/CRAM) and hides human platforms.
+  assert.deepEqual(sourceFormats("reads/align", "r1", "pet-align"), ["FASTQ"]);
+  assert.deepEqual(sourceFormats("reads/align", "r1", "align"), ["FASTQ", "BAM", "CRAM"]);
+  assert.equal(compatibleFile(exampleFile("cat_R1.fastq.gz", "FASTQ"), "reads/align", "r1", "pet-align"), true);
+  assert.equal(compatibleFile(exampleFile("human.bam", "BAM"), "reads/align", "r1", "pet-align"), false);
+  const alignSchema: InputSchema = {
+    properties: {
+      r1: { type: "string", format: "path" },
+      platform: { type: "string", enum: ["illumina", "ont"] },
+    },
+  };
+  assert.deepEqual(recipeCompatibility("reads/align", alignSchema, [], "pet-align"), {
+    formats: ["FASTQ"],
+    builds: [],
+    platforms: [],
+  });
+});
+
+test("#2181: opForFiles and partForFiles route FASTQ to Merge FASTQ and BAM to Merge reads", async (t) => {
+  const originalFetch = globalThis.fetch;
+  const originalLocation = globalThis.location;
+  const originalWindow = globalThis.window;
+  const originalDocument = globalThis.document;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    Object.defineProperty(globalThis, "location", { value: originalLocation, configurable: true, writable: true });
+    Object.defineProperty(globalThis, "window", { value: originalWindow, configurable: true, writable: true });
+    Object.defineProperty(globalThis, "document", { value: originalDocument, configurable: true, writable: true });
+  });
+  Object.defineProperty(globalThis, "location", {
+    value: { origin: "http://127.0.0.1:8080" },
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, "window", { value: {}, configurable: true, writable: true });
+  Object.defineProperty(globalThis, "document", {
+    value: { querySelector: () => null },
+    configurable: true,
+    writable: true,
+  });
+  const mergeSchema = {
+    op: "reads/merge",
+    kind: "job",
+    params: {
+      properties: {
+        inputs: paths,
+        input: { type: "string", format: "path" },
+      },
+    },
+  };
+  const splitSchema = {
+    op: "reads/split",
+    kind: "job",
+    params: { properties: { input: { type: "string", format: "path" } } },
+  };
+  globalThis.fetch = (input: URL | RequestInfo) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const body = url.endsWith("/v1/ops/reads/split") ? splitSchema : mergeSchema;
+    return Promise.resolve(
+      new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } })
+    );
+  };
+
+  const fastq = exampleFile("sample_L001_R1_001.fastq.gz", "FASTQ");
+  const bam = exampleFile("sample.bam", "BAM");
+  const signal = new AbortController().signal;
+  assert.equal(await opForFiles(["reads/merge"], [fastq], signal, "merge-fastq"), "reads/merge");
+  assert.equal(await opForFiles(["reads/merge"], [fastq], signal, "merge-reads"), undefined);
+  const task = taskById("combine-split");
+  assert.ok(task);
+  const parts = taskParts(task);
+  assert.equal((await partForFiles(parts, [fastq], signal))?.tool.slug, "merge-fastq");
+  assert.equal((await partForFiles(parts, [bam], signal))?.tool.slug, "merge-reads");
+
+  // /next/task/combine-split/unassigned/<file>: unassigned FASTQ resolves via catalog.unassigned() -> Merge FASTQ.
+  const unassignedFastqFiles = inferenceFilesForTask({
+    fileSlug: fastq.id,
+    fileId: fastq.id,
+    person: undefined,
+    personSlug: "unassigned",
+    unassigned: [bam, fastq],
+  });
+  assert.deepEqual(unassignedFastqFiles, [fastq]);
+  assert.equal((await partForFiles(parts, unassignedFastqFiles, signal))?.tool.slug, "merge-fastq");
+  const unassignedBamFiles = inferenceFilesForTask({
+    fileSlug: bam.id,
+    fileId: bam.id,
+    person: undefined,
+    personSlug: "unassigned",
+    unassigned: [bam, fastq],
+  });
+  assert.equal((await partForFiles(parts, unassignedBamFiles ?? [], signal))?.tool.slug, "merge-reads");
 });
 
 test("#2181: literal_region satisfies custom extraction without sending both region fields", () => {
@@ -611,4 +803,437 @@ test("#2181: literal_region satisfies custom extraction without sending both reg
   assert.ok(regionErrors("coordinates", { region: "", literal_region: "" }).region);
   assert.deepEqual(regionErrors("coordinates", { region: "", literal_region: "unmapped" }), {});
   assert.ok(regionErrors("coordinates", { region: "chr1:1-100", literal_region: "unmapped" }).literal_region);
+});
+
+test("#2301: newly curated task recipes validate inputs, hide inactive mode fields, and keep Library sources", () => {
+  // vcf/compare keeps reference_evidence active in concordance mode and validates labels/modes
+  assert.deepEqual(inactiveFields("vcf/compare", {}).sort(), ["exclude", "include"]);
+  assert.deepEqual(inactiveFields("vcf/compare", { mode: "shared" }).sort(), ["emit_partition_vcfs", "emit_variants"]);
+  assert.ok(recipeErrors("vcf/compare", "vcf-compare", { properties: {} }, { callset: "/a.vcf.gz" }).callset);
+  assert.ok(
+    recipeErrors("vcf/compare", "vcf-compare", { properties: {} }, { callset: "1bad=/a.vcf.gz\nb=/b.vcf.gz" }).callset
+  );
+  assert.ok(
+    recipeErrors("vcf/compare", "vcf-compare", { properties: {} }, { callset: "a=/a.vcf.gz\nb=/b.vcf.gz\na=/c.vcf.gz" })
+      .callset
+  );
+  assert.deepEqual(
+    recipeErrors("vcf/compare", "vcf-compare", { properties: {} }, { callset: "a=/a.vcf.gz\nb=/b.vcf.gz" }),
+    {}
+  );
+  assert.ok(
+    recipeErrors(
+      "vcf/compare",
+      "vcf-compare",
+      { properties: {} },
+      { callset: "a=/a.vcf.gz\nb=/b.vcf.gz", sample: "c=NA" }
+    ).sample
+  );
+  assert.ok(
+    recipeErrors(
+      "vcf/compare",
+      "vcf-compare",
+      { properties: {} },
+      { callset: "a=/a.vcf.gz\nb=/b.vcf.gz", gvcf: "b=/b.g.vcf.gz" }
+    ).gvcf
+  );
+  assert.deepEqual(
+    recipeErrors(
+      "vcf/compare",
+      "vcf-compare",
+      { properties: {} },
+      { callset: "a=/a.vcf.gz\nb=/b.vcf.gz", gvcf: "b=/b.g.vcf.gz", reference_evidence: "gvcf" }
+    ),
+    {}
+  );
+  assert.ok(
+    recipeErrors(
+      "vcf/compare",
+      "vcf-compare",
+      { properties: {} },
+      { callset: "a=/a.vcf.gz\nb=/b.vcf.gz", mode: "shared", include: "a" }
+    ).include
+  );
+  assert.ok(
+    recipeErrors(
+      "vcf/compare",
+      "vcf-compare",
+      { properties: {} },
+      { callset: "a=/a.vcf.gz\nb=/b.vcf.gz", mode: "shared", include: "a\nc" }
+    ).include
+  );
+  assert.ok(
+    recipeErrors(
+      "vcf/compare",
+      "vcf-compare",
+      { properties: {} },
+      { callset: "a=/a.vcf.gz\nb=/b.vcf.gz", mode: "unique", include: "a" }
+    ).exclude
+  );
+  assert.ok(
+    recipeErrors(
+      "vcf/compare",
+      "vcf-compare",
+      { properties: {} },
+      { callset: "a=/a.vcf.gz\nb=/b.vcf.gz", mode: "unique", include: "a", exclude: "a" }
+    ).exclude
+  );
+  assert.ok(
+    recipeErrors(
+      "vcf/compare",
+      "vcf-compare",
+      { properties: {} },
+      { callset: "a=/a.vcf.gz\nb=/b.vcf.gz", atomize: true }
+    ).ref
+  );
+  assert.ok(
+    recipeErrors(
+      "vcf/compare",
+      "vcf-compare",
+      { properties: {} },
+      { callset: "a=/a.vcf.gz\nb=/b.vcf.gz\nc=/c.vcf.gz", emit_partition_vcfs: true }
+    ).emit_partition_vcfs
+  );
+
+  // vcf/compare concordance payload retains reference_evidence and gvcf
+  const compareCheck = prepareToolCheck({
+    op: "vcf/compare",
+    slug: "vcf-compare",
+    details: {
+      op: "vcf/compare",
+      kind: "job",
+      summary: "Compare VCFs",
+      params: {
+        required: ["callset"],
+        properties: {
+          callset: { type: "array", items: { type: "string" } },
+          mode: { type: "string", enum: ["concordance", "shared", "unique"], default: "concordance" },
+          reference_evidence: { type: "string", enum: ["none", "gvcf"], default: "none" },
+          gvcf: { type: "array", items: { type: "string" } },
+        },
+      },
+    },
+    drafts: {
+      callset: "a=/a.vcf.gz\nb=/b.vcf.gz",
+      mode: "concordance",
+      reference_evidence: "gvcf",
+      gvcf: "b=/b.g.vcf.gz",
+    },
+    inactive: inactiveFields("vcf/compare", { mode: "concordance" }),
+    hasMate: false,
+    paired: false,
+    multiSelected: [],
+    familyOption: false,
+    useLibraryPed: false,
+    familyRecords: [],
+    regionChooser: false,
+    regionGene: false,
+    hasPanelScope: false,
+    regionMode: "whole",
+    requirePair: false,
+    aadr2mInstalled: true,
+    trioCount: 0,
+    repair: null,
+  });
+  assert.deepEqual(compareCheck.problems, {});
+  assert.equal(compareCheck.params.reference_evidence, "gvcf");
+  assert.deepEqual(compareCheck.params.gvcf, ["b=/b.g.vcf.gz"]);
+
+  // vcf/compare validates the exact untrimmed nonblank lines that schema.ts submits (e.g. " b" is rejected)
+  const paddedIncludeCheck = prepareToolCheck({
+    op: "vcf/compare",
+    slug: "vcf-compare",
+    details: {
+      op: "vcf/compare",
+      kind: "job",
+      summary: "Compare VCFs",
+      params: {
+        required: ["callset"],
+        properties: {
+          callset: { type: "array", items: { type: "string" } },
+          mode: { type: "string", enum: ["concordance", "shared", "unique"], default: "concordance" },
+          include: { type: "array", items: { type: "string" } },
+          exclude: { type: "array", items: { type: "string" } },
+        },
+      },
+    },
+    drafts: {
+      callset: "a=/a.vcf.gz\nb=/b.vcf.gz",
+      mode: "shared",
+      include: "a\n b",
+    },
+    inactive: inactiveFields("vcf/compare", { mode: "shared" }),
+    hasMate: false,
+    paired: false,
+    multiSelected: [],
+    familyOption: false,
+    useLibraryPed: false,
+    familyRecords: [],
+    regionChooser: false,
+    regionGene: false,
+    hasPanelScope: false,
+    regionMode: "whole",
+    requirePair: false,
+    aadr2mInstalled: true,
+    trioCount: 0,
+    repair: null,
+  });
+  assert.deepEqual(paddedIncludeCheck.params.include, ["a", " b"]);
+  assert.ok(paddedIncludeCheck.problems.include);
+  assert.ok(
+    recipeErrors("vcf/compare", "vcf-compare", { properties: {} }, { callset: " a=/a.vcf.gz\nb=/b.vcf.gz" }).callset
+  );
+
+  // lookup/variant requires one of rsid/gene/locus and rejects rsid + gene together
+  assert.ok(recipeErrors("lookup/variant", "lookup", { properties: {} }, { input: "/a.vcf.gz" }).rsid);
+  assert.ok(recipeErrors("lookup/variant", "lookup", { properties: {} }, { rsid: "rs429358", gene: "APOE" }).gene);
+  assert.deepEqual(recipeErrors("lookup/variant", "lookup", { properties: {} }, { rsid: "rs429358" }), {});
+  assert.deepEqual(
+    recipeErrors(
+      "lookup/variant",
+      "lookup",
+      { properties: {} },
+      { rsid: "rs429358", locus: "GRCh38:chr19:44908684:T>C" }
+    ),
+    {}
+  );
+  assert.deepEqual(
+    recipeErrors("lookup/variant", "lookup", { properties: {} }, { locus: "GRCh38:chr19:44908684:T>C" }),
+    {}
+  );
+
+  // methylation/regions mode-dependent fields, validation, and bedMethyl + alignment browsing formats
+  assert.deepEqual(sourceFormats("methylation/regions", "input"), ["BAM", "CRAM", "BEDMETHYL"]);
+  assert.equal(compatibleFile(exampleFile("sample.bam", "BAM"), "methylation/regions", "input"), true);
+  assert.deepEqual(inactiveFields("methylation/regions", { preset: "cpg-islands" }).sort(), [
+    "downstream",
+    "phase_blocks",
+    "upstream",
+  ]);
+  assert.deepEqual(inactiveFields("methylation/regions", { preset: "promoters", partition_hp: true }), []);
+  assert.ok(
+    recipeErrors(
+      "methylation/regions",
+      "methylation-regions",
+      { properties: {} },
+      { preset: "imprinted-dmrs", build: "t2t" }
+    ).preset
+  );
+  assert.ok(
+    recipeErrors("methylation/regions", "methylation-regions", { properties: {} }, { input: "/sample.bam" })
+      .partition_hp
+  );
+  assert.ok(
+    recipeErrors(
+      "methylation/regions",
+      "methylation-regions",
+      { properties: {} },
+      { input: "/sample.bedmethyl", partition_hp: true }
+    ).partition_hp
+  );
+  assert.deepEqual(
+    recipeErrors(
+      "methylation/regions",
+      "methylation-regions",
+      { properties: {} },
+      { input: "/sample.bam", partition_hp: true, preset: "imprinted-dmrs", build: "hg38" }
+    ),
+    {}
+  );
+
+  // annotate/gtex and annotate/regulatory accept Library VCF inputs on both vcf_input and input
+  const vcfParams: InputSchema = {
+    properties: {
+      input: { type: "string", format: "path" },
+      vcf_input: { type: "string", format: "path" },
+    },
+  };
+  const vcfFile = exampleFile("sample.vcf.gz", "VCF");
+  for (const op of ["annotate/gtex", "annotate/regulatory"]) {
+    assert.deepEqual(
+      primaryInputs(op, vcfParams).map(({ name }) => name),
+      ["vcf_input", "input"]
+    );
+    assert.equal(compatibleFile(vcfFile, op, "vcf_input"), true);
+    assert.equal(compatibleFile(vcfFile, op, "input"), true);
+  }
+
+  // reads/restore output_r2 opens an output path picker
+  assert.equal(
+    pathPicker("reads/restore", {
+      name: "output_r2",
+      label: "Read 2 output FASTQ",
+      required: false,
+      advanced: false,
+      schema: { type: "string", format: "path" },
+    }).mode,
+    "output"
+  );
+
+  // qc/coverage validates conditional input requirement when status is not set (including --quick)
+  const coverageSchema: InputSchema = {
+    required: [],
+    properties: {
+      input: { type: ["string", "null"], format: "path" },
+      quick: { type: "boolean", default: false },
+      status: { type: "boolean", default: false },
+    },
+  };
+  const coverageDetails = {
+    op: "qc/coverage",
+    kind: "job" as const,
+    summary: "Coverage",
+    certification: "tested",
+    command: "qc coverage",
+    params: coverageSchema,
+  };
+  const coverageCheckBase = {
+    op: "qc/coverage",
+    details: coverageDetails,
+    inactive: [],
+    hasMate: false,
+    paired: false,
+    multiSelected: [],
+    familyOption: false,
+    useLibraryPed: false,
+    familyRecords: [],
+    regionChooser: false,
+    regionGene: false,
+    hasPanelScope: false,
+    regionMode: "whole" as const,
+    regionValue: "",
+    requirePair: false,
+    aadr2mInstalled: true,
+    trioCount: 0,
+    repair: null,
+  };
+  const emptyQuick = prepareToolCheck({
+    ...coverageCheckBase,
+    slug: "coverage-sample",
+    drafts: { quick: true },
+  });
+  assert.ok(emptyQuick.problems.input);
+  assert.equal(emptyQuick.params.quick, true);
+  const emptyExact = prepareToolCheck({
+    ...coverageCheckBase,
+    slug: "coverage",
+    drafts: {},
+  });
+  assert.ok(emptyExact.problems.input);
+  const statusOnly = prepareToolCheck({
+    ...coverageCheckBase,
+    slug: "coverage",
+    drafts: { status: true },
+  });
+  assert.deepEqual(statusOnly.problems, {});
+  const readyQuick = prepareToolCheck({
+    ...coverageCheckBase,
+    slug: "coverage-sample",
+    drafts: { quick: true, input: "/data/a.cram" },
+  });
+  assert.deepEqual(readyQuick.problems, {});
+  assert.equal(readyQuick.params.quick, true);
+});
+
+test("#2181: reads/convert clears r1/r2 when switching between uBAM input and FASTQ output modes", () => {
+  const drafts: Record<string, string | boolean> = {
+    to: "ubam",
+    r1: "/data/original_R1.fastq.gz",
+    r2: "/data/original_R2.fastq.gz",
+    ref: "/refs/hs38.fa",
+  };
+  const errors: Record<string, string> = { r1: "stale", r2: "stale" };
+
+  // In uBAM mode with r1, ref is hidden as inactive.
+  assert.ok(inactiveFields("reads/convert", drafts).includes("ref"));
+  assert.ok(!inactiveFields("reads/convert", { to: "ubam", input: "/data/sample.bam" }).includes("ref"));
+
+  // Switching to FASTQ clears input FASTQ drafts so they never overwrite original reads as outputs.
+  applyToolDraftUpdate({
+    op: "reads/convert",
+    name: "to",
+    value: "fastq",
+    drafts,
+    errors,
+    rows: [],
+  });
+  assert.equal(drafts.to, "fastq");
+  assert.equal(drafts.r1, "");
+  assert.equal(drafts.r2, "");
+  assert.equal(errors.r1, undefined);
+  assert.equal(errors.r2, undefined);
+
+  // Switching back from FASTQ output filenames to uBAM also clears r1/r2.
+  drafts.r1 = "custom_R1.fastq.gz";
+  drafts.r2 = "custom_R2.fastq.gz";
+  applyToolDraftUpdate({
+    op: "reads/convert",
+    name: "to",
+    value: "ubam",
+    drafts,
+    errors,
+    rows: [],
+  });
+  assert.equal(drafts.r1, "");
+  assert.equal(drafts.r2, "");
+
+  // Target-aware recipes give per-format action/output/lesson and role-accurate r1/r2 labels.
+  const schema: InputSchema = {
+    properties: {
+      to: { type: "string", enum: ["cram", "bam", "fastq", "ubam"] },
+      input: { type: "string", format: "path" },
+      r1: { type: "string" },
+      r2: { type: "string" },
+    },
+    required: ["to"],
+  };
+  assert.equal(recipeFor("reads/convert", "convert-format", "cram")?.action, "Make CRAM");
+  assert.equal(recipeFor("reads/convert", "convert-format", "bam")?.action, "Make BAM");
+  assert.equal(recipeFor("reads/convert", "convert-format", "fastq")?.action, "Extract FASTQ");
+  assert.equal(recipeFor("reads/convert", "convert-format", "ubam")?.action, "Make unaligned BAM");
+
+  const fastqRows = resolveRows(schema, recipeFor("reads/convert", "convert-format", "fastq"), "reads/convert");
+  assert.equal(fastqRows.find(({ name }) => name === "r1")?.label, "Read 1 FASTQ filename");
+  assert.equal(fastqRows.find(({ name }) => name === "r2")?.label, "Read 2 FASTQ filename");
+
+  const ubamRows = resolveRows(schema, recipeFor("reads/convert", "convert-format", "ubam"), "reads/convert");
+  assert.equal(ubamRows.find(({ name }) => name === "r1")?.label, "Read 1");
+  assert.equal(ubamRows.find(({ name }) => name === "r2")?.label, "Read 2");
+
+  // Live schema shape: r1/r2 lack static format:"path", so effectiveToolSchema promotes them
+  // to input file pickers & Library FASTQ choices ONLY when to === "ubam", keeping FASTQ mode plain text.
+  const ubamSchema = effectiveToolSchema("reads/convert", schema, { to: "ubam" });
+  const ubamEffectiveRows = resolveRows(
+    ubamSchema,
+    recipeFor("reads/convert", "convert-format", "ubam"),
+    "reads/convert"
+  );
+  const ubamR1 = ubamEffectiveRows.find(({ name }) => name === "r1");
+  const ubamR2 = ubamEffectiveRows.find(({ name }) => name === "r2");
+  assert.ok(ubamR1 && ubamR2);
+  assert.equal(pathField(ubamR1), true);
+  assert.equal(pathField(ubamR2), true);
+  assert.equal(pathPicker("reads/convert", ubamR1).mode, "file");
+  assert.equal(pathPicker("reads/convert", ubamR2).mode, "file");
+  assert.deepEqual(
+    primaryInputs("reads/convert", ubamSchema).map(({ name }) => name),
+    ["input", "r1"]
+  );
+  assert.deepEqual(sourceFormats("reads/convert", "r1"), ["FASTQ"]);
+
+  const fastqSchema = effectiveToolSchema("reads/convert", schema, { to: "fastq" });
+  const fastqEffectiveRows = resolveRows(
+    fastqSchema,
+    recipeFor("reads/convert", "convert-format", "fastq"),
+    "reads/convert"
+  );
+  const fastqR1 = fastqEffectiveRows.find(({ name }) => name === "r1");
+  const fastqR2 = fastqEffectiveRows.find(({ name }) => name === "r2");
+  assert.ok(fastqR1 && fastqR2);
+  assert.equal(pathField(fastqR1), false);
+  assert.equal(pathField(fastqR2), false);
+  assert.deepEqual(
+    primaryInputs("reads/convert", fastqSchema).map(({ name }) => name),
+    ["input"]
+  );
 });

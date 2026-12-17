@@ -8,6 +8,7 @@ import logging
 import os
 import shutil
 import stat
+import sys
 import tempfile
 import unicodedata
 import uuid
@@ -15,6 +16,9 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from pathlib import Path
 
+from wgsextract_cli.core._atomic_write import _atomic_write_impl
+from wgsextract_cli.core.alignment._index_sidecars import retired_alignment_indexes
+from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.sidecar_permissions import apply_source_read_mode
 
@@ -83,28 +87,40 @@ def atomic_output(
     retire_indexes: bool = True,
     staging_directory: Path | None = None,
     preserve_permissions: bool = False,
+    before_replace: Callable[[], None] | None = None,
+    private_staging: bool = False,
 ) -> Iterator[str]:
     final = Path(path)
     suffix = "".join(final.suffixes)
     base = final.name[: -len(suffix)] if suffix else final.name
+    private_dir: tempfile.TemporaryDirectory[str] | None = None
+    if private_staging and staging_directory is None:
+        private_dir = tempfile.TemporaryDirectory(
+            dir=final.parent, prefix=".wgse_stage_"
+        )
+        stage_root: Path | None = Path(private_dir.name)
+    else:
+        stage_root = staging_directory
     staged = final.with_name(f".{base}.{uuid.uuid4().hex}.partial{suffix}")
-    if staging_directory is not None:
-        staged = staging_directory / staged.name
+    if stage_root is not None:
+        staged = stage_root / staged.name
     retired: list[tuple[Path, Path]] = []
-    published: list[Path] = []
+    publishing_indexes: list[tuple[Path, Path]] = []
+    published: set[Path] = set()
     previous = Path(f"{staged}.previous")
+    publishing_primary = False
     replaced = False
     indexes = _indexes(final) if retire_indexes else []
     owned_indexes = set(indexes)
     if retire_indexes and final.suffix.lower() in (".bam", ".cram"):
-        from wgsextract_cli.core.alignment.publication import retired_alignment_indexes
-
-        owned_indexes = set(retired_alignment_indexes(final))
+        pub_mod = sys.modules.get(f"{__package__}.alignment.publication")
+        retired_fn = getattr(
+            pub_mod, "retired_alignment_indexes", retired_alignment_indexes
+        )
+        owned_indexes = set(retired_fn(final))
     try:
         yield str(staged)
         if not staged.is_file():
-            from wgsextract_cli.core.utils import WGSExtractError
-
             raise WGSExtractError(f"Output writer did not produce {final}")
         try:
             written = [
@@ -113,7 +129,7 @@ def atomic_output(
                 if Path(str(staged) + ext).is_file()
             ]
             if preserve_permissions:
-                modes = [(final, staged)]
+                modes: list[tuple[Path, Path]] = [(final, staged)]
                 for ext in written:
                     old_index = Path(f"{final}{ext}")
                     if not old_index.is_file() and (final.suffix.lower(), ext) in (
@@ -121,7 +137,11 @@ def atomic_output(
                         (".cram", ".crai"),
                     ):
                         old_index = final.with_suffix(ext)
-                    modes.append((old_index, Path(f"{staged}{ext}")))
+                    staged_index = Path(f"{staged}{ext}")
+                    if old_index.is_file():
+                        modes.append((old_index, staged_index))
+                    elif final.is_file():
+                        apply_source_read_mode(staged_index, final)
                 for old, new in modes:
                     try:
                         info = old.stat()
@@ -140,31 +160,53 @@ def atomic_output(
                         Path(f"{previous}.identity").write_text(
                             json.dumps(identity), encoding="ascii", newline="\n"
                         )
+                    else:
+                        if private_dir is None:
+                            private_dir = tempfile.TemporaryDirectory(
+                                dir=final.parent, prefix=".wgse_stage_"
+                            )
+                            previous = Path(private_dir.name) / previous.name
+                        shutil.copy2(final, previous)
+                        info = final.stat()
+                        if stat.S_ISREG(info.st_mode):
+                            _preserve_output_permissions(final, previous, info)
             for number, index in enumerate(indexes):
                 if index in owned_indexes and (index.exists() or index.is_symlink()):
                     backup = Path(f"{staged}.previous-{number}{index.suffix}")
-                    os.replace(index, backup)
                     retired.append((index, backup))
+                    os.replace(index, backup)
             # An index the writer made as it wrote (samtools --write-index) is
             # published after the data, so a crash can leave the new data
             # unindexed but never an index beside data it does not describe.
+            if before_replace is not None:
+                before_replace()
+            publishing_primary = True
             os.replace(staged, final)
             replaced = True
             for ext in written:
-                os.replace(str(staged) + ext, str(final) + ext)
-                published.append(Path(str(final) + ext))
+                staged_index = Path(str(staged) + ext)
+                final_index = Path(str(final) + ext)
+                publishing_indexes.append((staged_index, final_index))
+                os.replace(staged_index, final_index)
+                published.add(final_index)
         except BaseException:
-            for index in published:
-                index.unlink(missing_ok=True)
-            if replaced and previous.exists():
+            # Cancellation can arrive just after a rename returns.
+            primary_moved = publishing_primary and (
+                replaced or not os.path.lexists(staged)
+            )
+            for staged_index, final_index in reversed(publishing_indexes):
+                if final_index in published or not os.path.lexists(staged_index):
+                    final_index.unlink(missing_ok=True)
+            if primary_moved and os.path.lexists(previous):
                 os.replace(previous, final)
-            elif replaced:
+            elif primary_moved:
                 # The old data is gone, so its indexes would describe the new.
                 for _, backup in retired:
                     backup.unlink(missing_ok=True)
                 retired.clear()
-            for index, backup in retired:
-                os.replace(backup, index)
+            for index, backup in reversed(retired):
+                if os.path.lexists(backup):
+                    os.replace(backup, index)
             raise
         else:
             for _, backup in retired:
@@ -176,6 +218,8 @@ def atomic_output(
             Path(f"{previous}.identity").unlink(missing_ok=True)
         for index in _indexes(staged):
             index.unlink(missing_ok=True)
+        if private_dir is not None:
+            private_dir.cleanup()
 
 
 def recover_atomic_output(final: Path, attempt: Path) -> None:
@@ -202,27 +246,7 @@ def recover_atomic_output(final: Path, attempt: Path) -> None:
                 os.replace(backup, index)
 
 
-def atomic_write(path: PathInput, data: bytes, *, new_mode: int = 0o600) -> None:
-    """Replace ``path`` with ``data`` atomically. An existing file keeps its
-    permissions; a new one gets ``new_mode`` (private by default; 0o666 gives
-    the umask's ordinary permissions)."""
-    final = Path(path)
-    try:
-        existing_mode = stat.S_IMODE(final.stat().st_mode)
-    except FileNotFoundError:
-        existing_mode = None
-    mode = new_mode if existing_mode is None else existing_mode
-    with atomic_output(final, retire_indexes=False) as staged:
-        fd = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_WRONLY, mode)
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(data)
-            stream.flush()
-            if existing_mode is not None:
-                if hasattr(os, "fchmod"):
-                    os.fchmod(stream.fileno(), existing_mode)
-                else:
-                    os.chmod(staged, existing_mode)
-            os.fsync(stream.fileno())
+atomic_write = _atomic_write_impl
 
 
 def publication_lock(
@@ -278,13 +302,85 @@ def publish_output_set(
             )
 
 
+# link() errors meaning the volume can't hard-link at all (exFAT, FAT32, some
+# SMB and NFS shares), or the file has too many links. Windows reports FAT's
+# ERROR_INVALID_FUNCTION as EINVAL.
+_NO_HARD_LINK = frozenset(
+    {
+        errno.EPERM,
+        errno.ENOTSUP,
+        errno.EOPNOTSUPP,
+        errno.ENOSYS,
+        errno.EMLINK,
+        errno.EINVAL,
+    }
+)
+
+
+def _publishing_lock(
+    final: Path, locked: bool = True
+) -> contextlib.AbstractContextManager[None]:
+    return publication_lock(final) if locked else contextlib.nullcontext()
+
+
+def link_new_file(
+    source: PathInput, destination: PathInput, *, locked: bool = True
+) -> os.stat_result:
+    """Publish a finished file from the temporary work as ``destination``
+    only if no file has that name: FileExistsError otherwise. A hard link on
+    one volume; across volumes a copy beside ``destination``, then a link. On
+    a volume without hard links, the copy is renamed into place instead.
+    Returns the published identity before releasing its lock. With
+    ``locked=False`` the caller must already hold the publication lock."""
+    final = Path(destination)
+    # Every link or rename into ``final`` holds its publication lock (copies
+    # happen outside it), so another run's link or locked replacement can't
+    # land between a fallback's existence check and its rename.
+    with _publishing_lock(final, locked):
+        try:
+            os.link(source, final)
+        except OSError as error:
+            if error.errno != errno.EXDEV and error.errno not in _NO_HARD_LINK:
+                raise
+            linkable = error.errno == errno.EXDEV
+        else:
+            return final.lstat()
+    staged = final.with_name(f".{final.name}.{uuid.uuid4().hex}.partial")
+    try:
+        shutil.copy2(source, staged)
+        with _publishing_lock(final, locked):
+            if linkable:
+                try:
+                    os.link(staged, final)
+                except OSError as error:
+                    if error.errno not in _NO_HARD_LINK:
+                        raise
+                else:
+                    return final.lstat()
+            # Without hard links nothing both checks that a name is free and
+            # fills it with a complete file in one step (macOS's RENAME_EXCL
+            # is unsupported on exFAT too). Under the lock, WGS Extract runs
+            # can't race each other and readers only ever see a complete
+            # file, but a program that ignores the lock and creates ``final``
+            # between the check and the rename has its file replaced. On
+            # Windows os.rename itself refuses an existing name.
+            if os.path.lexists(final):
+                raise FileExistsError(
+                    errno.EEXIST, os.strerror(errno.EEXIST), str(final)
+                )
+            os.rename(staged, final)
+            return final.lstat()
+    finally:
+        staged.unlink(missing_ok=True)
+
+
 def publish_new_output_set(files: Mapping[Path, Path]) -> None:
     """Publish siblings in order without ever replacing an existing path."""
-    from .temp_directory import link_new_file
-
     ordered = list(files.items())
     if not ordered:
         return
+    temp_mod = sys.modules.get(f"{__package__}.temp_directory")
+    link_fn = getattr(temp_mod, "link_new_file", link_new_file)
     primary = ordered[-1][1]
     with contextlib.ExitStack() as local:
         scope = _publication_locks.get()
@@ -292,7 +388,7 @@ def publish_new_output_set(files: Mapping[Path, Path]) -> None:
         published: list[tuple[Path, os.stat_result]] = []
         try:
             for staged, final in ordered:
-                identity = link_new_file(staged, final, locked=final != primary)
+                identity = link_fn(staged, final, locked=final != primary)
                 published.append((final, identity))
         except BaseException:
             for final, identity in reversed(published):
@@ -352,8 +448,6 @@ def _publish_output_set(
     allow_empty: bool,
     retain_staged_on_error: bool,
 ) -> None:
-    from wgsextract_cli.core.utils import WGSExtractError
-
     sources = {final: staged for staged, final in files}
     existing: list[Path] = []
     for final in [

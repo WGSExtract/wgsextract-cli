@@ -28,6 +28,10 @@ from .shared import (
     _VcfFileParams,
 )
 
+# Tracks that fail `annotate chain` when missing unless --continue-on-error
+# is set; ordinary annotation tracks are skipped without --continue-on-error.
+MANDATORY_CHAIN_TRACKS: frozenset[str] = frozenset({"regulatory", "gtex"})
+
 
 @dataclass(frozen=True, kw_only=True)
 class AnnotateClinvarParams(_AnnotatorParams):

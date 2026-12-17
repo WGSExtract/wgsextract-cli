@@ -24,12 +24,13 @@ from contextlib import ExitStack, suppress
 from functools import partial
 from pathlib import Path
 from threading import Event
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, BinaryIO
 
 from wgsextract_cli.core import reference_evidence as evidence
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.bgzf import bgzip_command, is_bgzf
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
+from wgsextract_cli.core.online_only import indexed_fasta_read
 from wgsextract_cli.core.progress import ContigProgress
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.region_selection import selected_intervals
@@ -41,6 +42,7 @@ from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import WGSExtractError, popen, run_command, run_pipeline
 from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS
 from wgsextract_cli.core.variant_files import ensure_vcf_indexed
+from wgsextract_cli.core.vcf_input import _read_header
 from wgsextract_cli.core.vcf_output import publish_called_vcf
 
 from .basic import plain_reference
@@ -303,8 +305,44 @@ def clip_gvcf(
         ExitStack() as stack,
     ):
         fasta: list[str] = []
+        fai_entries: dict[str, tuple[int, int, int, int]] | None = None
+        plain_fh: BinaryIO | None = None
+
+        def _open_plain_fasta(
+            fasta_path: str,
+        ) -> tuple[dict[str, tuple[int, int, int, int]], BinaryIO | None]:
+            fai_path = Path(f"{fasta_path}.fai")
+            if not fai_path.is_file():
+                return {}, None
+            stack.enter_context(indexed_fasta_read(fasta_path))
+            handle: BinaryIO | None = None
+            try:
+                handle = open(fasta_path, "rb")
+                if handle.read(2) == b"\x1f\x8b":
+                    handle.close()
+                    return {}, None
+                entries: dict[str, tuple[int, int, int, int]] = {}
+                for row in fai_path.read_text(encoding="utf-8").splitlines():
+                    parts = row.split("\t")
+                    if len(parts) >= 5:
+                        entries[parts[0]] = (
+                            int(parts[1]),
+                            int(parts[2]),
+                            int(parts[3]),
+                            int(parts[4]),
+                        )
+                if not entries:
+                    handle.close()
+                    return {}, None
+                stack.enter_context(handle)
+                return entries, handle
+            except (OSError, ValueError):
+                if handle is not None:
+                    handle.close()
+                return {}, None
 
         def base(contig: str, position: int) -> str:
+            nonlocal fai_entries, plain_fh
             if not fasta:
                 # samtools faidx reads plain or bgzipped FASTA, not gzip.
                 gzip_only = ref.lower().endswith(".gz") and not is_bgzf(ref)
@@ -313,6 +351,23 @@ def clip_gvcf(
                     if gzip_only
                     else ref
                 )
+            if fai_entries is None:
+                fai_entries, plain_fh = _open_plain_fasta(fasta[0])
+            if (
+                fai_entries
+                and plain_fh is not None
+                and (entry := fai_entries.get(contig)) is not None
+            ):
+                length, offset, line_bases, line_bytes = entry
+                if 1 <= position <= length and line_bases > 0 and line_bytes > 0:
+                    idx = position - 1
+                    byte_pos = (
+                        offset + (idx // line_bases) * line_bytes + (idx % line_bases)
+                    )
+                    plain_fh.seek(byte_pos)
+                    raw_base = plain_fh.read(1)
+                    if raw_base and raw_base not in (b"\n", b"\r"):
+                        return raw_base.decode("ascii", errors="replace").upper() or "N"
             fetched = run_command(
                 ["samtools", "faidx", fasta[0], f"{{{contig}}}:{position}-{position}"],
                 capture_output=True,
@@ -436,9 +491,9 @@ def publish_gvcf(
     provenance header (or ``header_key`` for a variant-only policy).
     Apart from allele case, the records (including reference blocks)
     are kept as the caller wrote them."""
-    header = run_command(["bcftools", "view", "-h", source], capture_output=True)
+    header_text = _read_header(source)
     prefix = f"##{header_key}="
-    lines = [line for line in header.stdout.splitlines() if not line.startswith(prefix)]  # fmt: skip
+    lines = [line for line in header_text.splitlines() if not line.startswith(prefix)]  # fmt: skip
     lines.insert(len(lines) - 1, provenance.header(key=header_key))
     with tempfile.TemporaryDirectory(
         dir=scratch_parent(Path(output).parent), prefix=".wgse_gvcf_"
@@ -473,9 +528,9 @@ def publish_callset(staged: Path, vcf: Path, gvcf: Path) -> None:
 def record_gvcf(output: str) -> None:
     """Record a published gVCF and its index as result outputs, with the
     provenance its header records as the gVCF's metrics."""
-    header = run_command(["bcftools", "view", "-h", output], capture_output=True)
+    header_text = _read_header(output)
     provenance = next(
-        (p for line in header.stdout.splitlines() if (p := evidence.parse_provenance(line))),
+        (p for line in header_text.splitlines() if (p := evidence.parse_provenance(line))),
         None,
     )  # fmt: skip
     metrics = provenance.metrics() if provenance else None

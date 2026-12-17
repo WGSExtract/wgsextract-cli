@@ -1,0 +1,1279 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wgse.bio/wgsextract-cli/schemas/policy.1.schema.json",
+  "title": "WGS Extract Central Policy Document (v1)",
+  "description": "Validates canonical policy default, region overlay, and locale text files under policy/.",
+  "type": "object",
+  "required": ["schema_version", "kind"],
+  "oneOf": [
+    { "$ref": "#/$defs/clinicalDocument" },
+    { "$ref": "#/$defs/licensesDocument" },
+    { "$ref": "#/$defs/networkLinksDocument" },
+    { "$ref": "#/$defs/protectionDocument" },
+    { "$ref": "#/$defs/privacyRedactionDocument" },
+    { "$ref": "#/$defs/limitsDocument" },
+    { "$ref": "#/$defs/regionDocument" },
+    { "$ref": "#/$defs/localeDocument" }
+  ],
+  "$defs": {
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "httpsUrl": {
+      "type": "string",
+      "pattern": "^https://[^\\s]+$"
+    },
+    "positiveInt": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "nonNegativeInt": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "unitFraction": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "useType": {
+      "type": "string",
+      "enum": ["personal", "academic", "commercial"]
+    },
+    "licenseStatus": {
+      "type": "string",
+      "enum": ["verified", "unverified"]
+    },
+    "commercialStatus": {
+      "type": "string",
+      "enum": ["allowed", "restricted", "unverified"]
+    },
+    "allowedUseList": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/useType" }
+    },
+    "optionalAllowedUseList": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 3,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/useType" }
+    },
+    "useTypesPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["default_use_type", "ordered_use_types"],
+      "properties": {
+        "default_use_type": { "$ref": "#/$defs/useType" },
+        "ordered_use_types": { "$ref": "#/$defs/allowedUseList" }
+      }
+    },
+    "pgsRestrictedScoreEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["allowed_use", "license_url", "summary"],
+      "properties": {
+        "allowed_use": { "$ref": "#/$defs/allowedUseList" },
+        "license_url": { "$ref": "#/$defs/httpsUrl" },
+        "summary": { "$ref": "#/$defs/nonEmptyString" }
+      }
+    },
+    "disclaimerRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "opt_in_api_field",
+        "opt_in_cli_flag",
+        "requires_opt_in",
+        "text_key"
+      ],
+      "properties": {
+        "opt_in_api_field": { "type": "string" },
+        "opt_in_cli_flag": { "type": "string" },
+        "requires_opt_in": { "type": "boolean" },
+        "text_key": { "$ref": "#/$defs/nonEmptyString" }
+      }
+    },
+    "clinicalDocument": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "kind",
+        "consent_versions",
+        "disclaimers",
+        "health_gate"
+      ],
+      "properties": {
+        "$schema": { "type": "string" },
+        "schema_version": { "const": 1 },
+        "kind": { "const": "clinical" },
+        "consent_versions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "dorado_license",
+            "first_launch_network",
+            "gene_iobio",
+            "health_gate",
+            "hirisplex_upload",
+            "problem_report",
+            "remote_viewer"
+          ],
+          "properties": {
+            "dorado_license": { "$ref": "#/$defs/positiveInt" },
+            "first_launch_network": { "$ref": "#/$defs/positiveInt" },
+            "gene_iobio": { "$ref": "#/$defs/positiveInt" },
+            "health_gate": { "$ref": "#/$defs/positiveInt" },
+            "hirisplex_upload": { "$ref": "#/$defs/positiveInt" },
+            "problem_report": { "$ref": "#/$defs/positiveInt" },
+            "remote_viewer": { "$ref": "#/$defs/positiveInt" }
+          }
+        },
+        "disclaimers": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": { "$ref": "#/$defs/disclaimerRule" }
+        },
+        "health_gate": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "acknowledge_text_key",
+            "body_text_key",
+            "consent_version",
+            "gated_tasks",
+            "once_text_key",
+            "storage_key",
+            "title_text_key",
+            "ungated_advanced_tasks"
+          ],
+          "properties": {
+            "acknowledge_text_key": { "$ref": "#/$defs/nonEmptyString" },
+            "body_text_key": { "$ref": "#/$defs/nonEmptyString" },
+            "consent_version": { "$ref": "#/$defs/positiveInt" },
+            "gated_tasks": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/nonEmptyString" }
+            },
+            "once_text_key": { "$ref": "#/$defs/nonEmptyString" },
+            "storage_key": { "$ref": "#/$defs/nonEmptyString" },
+            "title_text_key": { "$ref": "#/$defs/nonEmptyString" },
+            "ungated_advanced_tasks": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/nonEmptyString" }
+            }
+          }
+        }
+      }
+    },
+    "resourceLicenseEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "allowed_use",
+        "attribution",
+        "commercial_status",
+        "license",
+        "license_url",
+        "redistributable",
+        "restrictions",
+        "summary",
+        "use_status"
+      ],
+      "properties": {
+        "allowed_use": { "$ref": "#/$defs/optionalAllowedUseList" },
+        "attribution": { "$ref": "#/$defs/nonEmptyString" },
+        "commercial_status": { "$ref": "#/$defs/commercialStatus" },
+        "license": { "$ref": "#/$defs/nonEmptyString" },
+        "license_url": { "type": "string" },
+        "redistributable": { "type": "boolean" },
+        "restrictions": { "type": "string" },
+        "summary": { "$ref": "#/$defs/nonEmptyString" },
+        "use_status": { "$ref": "#/$defs/licenseStatus" }
+      }
+    },
+    "licensesDocument": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "kind",
+        "pgs_catalog",
+        "readiness_terms_notice_key",
+        "resource_licenses",
+        "tool_licenses",
+        "use_types"
+      ],
+      "properties": {
+        "$schema": { "type": "string" },
+        "schema_version": { "const": 1 },
+        "kind": { "const": "licenses" },
+        "pgs_catalog": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "academic_only_license_regex",
+            "attribution_license_regex",
+            "catalog_origin",
+            "curated_scores",
+            "default_license",
+            "noncommercial_license_regex",
+            "noncommercial_negation_regex",
+            "restricted_scores",
+            "weights_root"
+          ],
+          "properties": {
+            "academic_only_license_regex": { "$ref": "#/$defs/nonEmptyString" },
+            "attribution_license_regex": { "$ref": "#/$defs/nonEmptyString" },
+            "catalog_origin": { "$ref": "#/$defs/httpsUrl" },
+            "curated_scores": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "type": "string",
+                "pattern": "^PGS[0-9]{6}$"
+              }
+            },
+            "default_license": { "$ref": "#/$defs/nonEmptyString" },
+            "noncommercial_license_regex": { "$ref": "#/$defs/nonEmptyString" },
+            "noncommercial_negation_regex": { "$ref": "#/$defs/nonEmptyString" },
+            "restricted_scores": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/pgsRestrictedScoreEntry"
+              }
+            },
+            "weights_root": { "$ref": "#/$defs/httpsUrl" }
+          }
+        },
+        "readiness_terms_notice_key": { "$ref": "#/$defs/nonEmptyString" },
+        "resource_licenses": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": { "$ref": "#/$defs/resourceLicenseEntry" }
+        },
+        "tool_licenses": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cyrius", "dorado", "gene_iobio", "paraphase"],
+          "properties": {
+            "cyrius": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "allowed_use",
+                "bundle_allowed",
+                "license_name",
+                "license_url",
+                "noncommercial_only",
+                "note",
+                "pinned_version"
+              ],
+              "properties": {
+                "allowed_use": { "$ref": "#/$defs/allowedUseList" },
+                "bundle_allowed": { "type": "boolean" },
+                "license_name": { "$ref": "#/$defs/nonEmptyString" },
+                "license_url": { "$ref": "#/$defs/httpsUrl" },
+                "noncommercial_only": { "type": "boolean" },
+                "note": { "$ref": "#/$defs/nonEmptyString" },
+                "pinned_version": { "$ref": "#/$defs/nonEmptyString" }
+              }
+            },
+            "dorado": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "allowed_use",
+                "consent_version",
+                "name",
+                "requires_acceptance",
+                "terms",
+                "url"
+              ],
+              "properties": {
+                "allowed_use": { "$ref": "#/$defs/allowedUseList" },
+                "consent_version": { "$ref": "#/$defs/positiveInt" },
+                "name": { "$ref": "#/$defs/nonEmptyString" },
+                "requires_acceptance": { "type": "boolean" },
+                "terms": { "$ref": "#/$defs/nonEmptyString" },
+                "url": { "$ref": "#/$defs/httpsUrl" }
+              }
+            },
+            "gene_iobio": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "allowed_use",
+                "consent_version",
+                "license_summary",
+                "license_url",
+                "not_for_clinical_use",
+                "vendor_contact"
+              ],
+              "properties": {
+                "allowed_use": { "$ref": "#/$defs/allowedUseList" },
+                "consent_version": { "$ref": "#/$defs/positiveInt" },
+                "license_summary": { "$ref": "#/$defs/nonEmptyString" },
+                "license_url": { "$ref": "#/$defs/httpsUrl" },
+                "not_for_clinical_use": { "type": "boolean" },
+                "vendor_contact": { "$ref": "#/$defs/nonEmptyString" }
+              }
+            },
+            "paraphase": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "allowed_use",
+                "bsd_license",
+                "license_url",
+                "pacbio_license",
+                "pacbio_required_platform_tag",
+                "pinned_bsd_version"
+              ],
+              "properties": {
+                "allowed_use": { "$ref": "#/$defs/allowedUseList" },
+                "bsd_license": { "$ref": "#/$defs/nonEmptyString" },
+                "license_url": { "$ref": "#/$defs/httpsUrl" },
+                "pacbio_license": { "$ref": "#/$defs/nonEmptyString" },
+                "pacbio_required_platform_tag": {
+                  "$ref": "#/$defs/nonEmptyString"
+                },
+                "pinned_bsd_version": { "$ref": "#/$defs/nonEmptyString" }
+              }
+            }
+          }
+        },
+        "use_types": { "$ref": "#/$defs/useTypesPolicy" }
+      }
+    },
+    "lineageLinkTemplate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "url_template"],
+      "properties": {
+        "id": { "$ref": "#/$defs/nonEmptyString" },
+        "label": { "$ref": "#/$defs/nonEmptyString" },
+        "url_template": {
+          "type": "string",
+          "pattern": "^https://.*\\{haplogroup\\}.*$"
+        }
+      }
+    },
+    "networkLinksDocument": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "kind",
+        "docs",
+        "external_tools",
+        "learn_doc_allowlist",
+        "lineage_links",
+        "network_modes",
+        "transport"
+      ],
+      "properties": {
+        "$schema": { "type": "string" },
+        "schema_version": { "const": 1 },
+        "kind": { "const": "network_links" },
+        "docs": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "app_devdocs_base_url",
+            "app_docs_base_url",
+            "cli_docs_base_url",
+            "diagnostic_doc",
+            "documented_warnings",
+            "site_base_url"
+          ],
+          "properties": {
+            "app_devdocs_base_url": { "$ref": "#/$defs/httpsUrl" },
+            "app_docs_base_url": { "$ref": "#/$defs/httpsUrl" },
+            "cli_docs_base_url": { "$ref": "#/$defs/httpsUrl" },
+            "diagnostic_doc": { "$ref": "#/$defs/nonEmptyString" },
+            "documented_warnings": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/nonEmptyString" }
+            },
+            "site_base_url": { "$ref": "#/$defs/httpsUrl" }
+          }
+        },
+        "external_tools": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "certification_base_url",
+            "gene_iobio_builds",
+            "gene_iobio_consent_version",
+            "gene_iobio_url",
+            "hirisplex_calculator_url",
+            "hirisplex_disclosure_key",
+            "project_repository_url"
+          ],
+          "properties": {
+            "certification_base_url": { "$ref": "#/$defs/httpsUrl" },
+            "gene_iobio_builds": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": { "$ref": "#/$defs/nonEmptyString" }
+            },
+            "gene_iobio_consent_version": { "$ref": "#/$defs/positiveInt" },
+            "gene_iobio_url": { "$ref": "#/$defs/httpsUrl" },
+            "hirisplex_calculator_url": { "$ref": "#/$defs/httpsUrl" },
+            "hirisplex_disclosure_key": { "$ref": "#/$defs/nonEmptyString" },
+            "project_repository_url": { "$ref": "#/$defs/httpsUrl" }
+          }
+        },
+        "learn_doc_allowlist": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/httpsUrl" }
+        },
+        "lineage_links": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "max_haplogroup_length",
+            "mt_templates",
+            "tree_link_ids_mt",
+            "tree_link_ids_y",
+            "unknown_haplogroups",
+            "y_templates"
+          ],
+          "properties": {
+            "max_haplogroup_length": { "$ref": "#/$defs/positiveInt" },
+            "mt_templates": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "$ref": "#/$defs/lineageLinkTemplate" }
+            },
+            "tree_link_ids_mt": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": { "$ref": "#/$defs/nonEmptyString" }
+              }
+            },
+            "tree_link_ids_y": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": { "$ref": "#/$defs/nonEmptyString" }
+              }
+            },
+            "unknown_haplogroups": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/nonEmptyString" }
+            },
+            "y_templates": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "$ref": "#/$defs/lineageLinkTemplate" }
+            }
+          }
+        },
+        "network_modes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "default_cli_mode",
+            "default_desktop_consent",
+            "ordered_modes",
+            "pending_effective_mode"
+          ],
+          "properties": {
+            "default_cli_mode": { "enum": ["off", "low", "full"] },
+            "default_desktop_consent": {
+              "enum": ["pending", "accepted", "deferred"]
+            },
+            "ordered_modes": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "uniqueItems": true,
+              "items": { "enum": ["off", "low", "full"] }
+            },
+            "pending_effective_mode": { "enum": ["off", "low", "full"] }
+          }
+        },
+        "transport": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "allow_host_wildcards",
+            "allow_https_to_http_downgrade",
+            "allow_remote_input_query_or_credentials",
+            "allowed_http_schemes",
+            "allowed_remote_input_suffixes"
+          ],
+          "properties": {
+            "allow_host_wildcards": { "type": "boolean" },
+            "allow_https_to_http_downgrade": { "type": "boolean" },
+            "allow_remote_input_query_or_credentials": { "type": "boolean" },
+            "allowed_http_schemes": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "enum": ["http", "https"] }
+            },
+            "allowed_remote_input_suffixes": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/nonEmptyString" }
+            }
+          }
+        }
+      }
+    },
+    "protectionDocument": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "kind",
+        "cohort_disclosure",
+        "destructive",
+        "filesystem",
+        "online_only",
+        "y_dna_sex_gate"
+      ],
+      "properties": {
+        "$schema": { "type": "string" },
+        "schema_version": { "const": 1 },
+        "kind": { "const": "protection" },
+        "cohort_disclosure": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "beacon_refuse_below_minimums",
+            "beacon_warning_key",
+            "min_allele_count",
+            "min_carriers",
+            "min_relatedness",
+            "min_samples"
+          ],
+          "properties": {
+            "beacon_refuse_below_minimums": { "type": "boolean" },
+            "beacon_warning_key": { "$ref": "#/$defs/nonEmptyString" },
+            "min_allele_count": { "$ref": "#/$defs/positiveInt" },
+            "min_carriers": { "$ref": "#/$defs/positiveInt" },
+            "min_relatedness": { "$ref": "#/$defs/unitFraction" },
+            "min_samples": { "$ref": "#/$defs/positiveInt" }
+          }
+        },
+        "destructive": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "conversion_required_code",
+            "conversion_required_status",
+            "conversion_requires_confirmed",
+            "conversion_requires_idle_server",
+            "default_allow_destructive",
+            "default_allow_reference_removal",
+            "default_allow_removals",
+            "deletable_origin",
+            "destructive_disabled_code",
+            "forbid_destructive_one_click_rerun",
+            "lab_file_protected_code",
+            "lab_file_protected_text_key"
+          ],
+          "properties": {
+            "conversion_required_code": { "$ref": "#/$defs/nonEmptyString" },
+            "conversion_required_status": { "$ref": "#/$defs/nonEmptyString" },
+            "conversion_requires_confirmed": { "type": "boolean" },
+            "conversion_requires_idle_server": { "type": "boolean" },
+            "default_allow_destructive": { "type": "boolean" },
+            "default_allow_reference_removal": { "type": "boolean" },
+            "default_allow_removals": { "type": "boolean" },
+            "deletable_origin": { "$ref": "#/$defs/nonEmptyString" },
+            "destructive_disabled_code": { "$ref": "#/$defs/nonEmptyString" },
+            "forbid_destructive_one_click_rerun": { "type": "boolean" },
+            "lab_file_protected_code": { "$ref": "#/$defs/nonEmptyString" },
+            "lab_file_protected_text_key": { "$ref": "#/$defs/nonEmptyString" }
+          }
+        },
+        "filesystem": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["refuse_symlink_escape", "refuse_unc_network_paths"],
+          "properties": {
+            "refuse_symlink_escape": { "type": "boolean" },
+            "refuse_unc_network_paths": { "type": "boolean" }
+          }
+        },
+        "online_only": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "default_allow_online_only",
+            "reference_unconfirmed_code",
+            "refusal_code",
+            "refusal_http_status",
+            "require_sha256_digest_binding"
+          ],
+          "properties": {
+            "default_allow_online_only": { "type": "boolean" },
+            "reference_unconfirmed_code": { "$ref": "#/$defs/nonEmptyString" },
+            "refusal_code": { "$ref": "#/$defs/nonEmptyString" },
+            "refusal_http_status": {
+              "type": "integer",
+              "minimum": 400,
+              "maximum": 599
+            },
+            "require_sha256_digest_binding": { "type": "boolean" }
+          }
+        },
+        "y_dna_sex_gate": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "block_code",
+            "block_unless_forced_commands",
+            "block_unless_forced_operations",
+            "blocking_confidences",
+            "extract_female_warning_code",
+            "extract_skipped_warning_code",
+            "forced_warning_code",
+            "unknown_warning_code",
+            "warn_only_commands",
+            "warn_only_targets"
+          ],
+          "properties": {
+            "block_code": { "$ref": "#/$defs/nonEmptyString" },
+            "block_unless_forced_commands": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/nonEmptyString" }
+            },
+            "block_unless_forced_operations": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/nonEmptyString" }
+            },
+            "blocking_confidences": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/nonEmptyString" }
+            },
+            "extract_female_warning_code": { "$ref": "#/$defs/nonEmptyString" },
+            "extract_skipped_warning_code": {
+              "$ref": "#/$defs/nonEmptyString"
+            },
+            "forced_warning_code": { "$ref": "#/$defs/nonEmptyString" },
+            "unknown_warning_code": { "$ref": "#/$defs/nonEmptyString" },
+            "warn_only_commands": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/nonEmptyString" }
+            },
+            "warn_only_targets": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/nonEmptyString" }
+            }
+          }
+        }
+      }
+    },
+    "privacyRedactionDocument": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "kind",
+        "problem_report",
+        "remote_session"
+      ],
+      "properties": {
+        "$schema": { "type": "string" },
+        "schema_version": { "const": 1 },
+        "kind": { "const": "privacy_redaction" },
+        "problem_report": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "allowed_url_host",
+            "allowed_url_path_regex",
+            "allowed_url_scheme",
+            "default_log_lines",
+            "description_field",
+            "diagnostics_field",
+            "draft_ttl_seconds",
+            "issues_url",
+            "labels",
+            "max_drafts",
+            "max_title_length",
+            "max_url_length",
+            "min_url_length",
+            "min_username_length",
+            "redact_home_dir",
+            "redact_username",
+            "require_network_activity",
+            "shareable_metrics_regex",
+            "template"
+          ],
+          "properties": {
+            "allowed_url_host": { "$ref": "#/$defs/nonEmptyString" },
+            "allowed_url_path_regex": { "$ref": "#/$defs/nonEmptyString" },
+            "allowed_url_scheme": { "enum": ["https"] },
+            "default_log_lines": { "$ref": "#/$defs/positiveInt" },
+            "description_field": { "$ref": "#/$defs/nonEmptyString" },
+            "diagnostics_field": { "$ref": "#/$defs/nonEmptyString" },
+            "draft_ttl_seconds": { "$ref": "#/$defs/positiveInt" },
+            "issues_url": { "$ref": "#/$defs/httpsUrl" },
+            "labels": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/nonEmptyString" }
+            },
+            "max_drafts": { "$ref": "#/$defs/positiveInt" },
+            "max_title_length": { "$ref": "#/$defs/positiveInt" },
+            "max_url_length": { "$ref": "#/$defs/positiveInt" },
+            "min_url_length": { "$ref": "#/$defs/positiveInt" },
+            "min_username_length": { "$ref": "#/$defs/positiveInt" },
+            "redact_home_dir": { "type": "boolean" },
+            "redact_username": { "type": "boolean" },
+            "require_network_activity": { "$ref": "#/$defs/nonEmptyString" },
+            "shareable_metrics_regex": { "$ref": "#/$defs/nonEmptyString" },
+            "template": { "$ref": "#/$defs/nonEmptyString" }
+          }
+        },
+        "remote_session": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "allowed_get_exact",
+            "allowed_get_patterns",
+            "allowed_head_patterns",
+            "allowed_post_exact",
+            "allowed_post_patterns",
+            "redacted_headers",
+            "redacted_job_fields",
+            "redacted_settings_network_mode",
+            "strip_filesystem_paths_to_basename",
+            "suppressed_code",
+            "suppressed_text_key"
+          ],
+          "properties": {
+            "allowed_get_exact": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/nonEmptyString" }
+            },
+            "allowed_get_patterns": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/nonEmptyString" }
+            },
+            "allowed_head_patterns": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/nonEmptyString" }
+            },
+            "allowed_post_exact": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/nonEmptyString" }
+            },
+            "allowed_post_patterns": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/nonEmptyString" }
+            },
+            "redacted_headers": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/nonEmptyString" }
+            },
+            "redacted_job_fields": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/nonEmptyString" }
+            },
+            "redacted_settings_network_mode": {
+              "enum": ["off", "low", "full"]
+            },
+            "strip_filesystem_paths_to_basename": { "type": "boolean" },
+            "suppressed_code": { "$ref": "#/$defs/nonEmptyString" },
+            "suppressed_text_key": { "$ref": "#/$defs/nonEmptyString" }
+          }
+        }
+      }
+    },
+    "limitsDocument": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "kind",
+        "artifacts",
+        "auth",
+        "csp",
+        "http",
+        "jobs",
+        "library",
+        "mcp",
+        "person_photo",
+        "quality_thresholds",
+        "queries",
+        "storage",
+        "viewer"
+      ],
+      "properties": {
+        "$schema": { "type": "string" },
+        "schema_version": { "const": 1 },
+        "kind": { "const": "limits" },
+        "artifacts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "inline_content_types",
+            "max_filename_chars",
+            "max_inline_bytes",
+            "system_openable_extra_extensions"
+          ],
+          "properties": {
+            "inline_content_types": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": { "$ref": "#/$defs/nonEmptyString" }
+            },
+            "max_filename_chars": { "$ref": "#/$defs/positiveInt" },
+            "max_inline_bytes": { "$ref": "#/$defs/positiveInt" },
+            "system_openable_extra_extensions": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/nonEmptyString" }
+            }
+          }
+        },
+        "auth": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "api_token_header",
+            "credential_file_mode_octal",
+            "file_navigation_cookie",
+            "file_navigation_lifetime_seconds",
+            "last_seen_persist_interval_seconds",
+            "max_active_sessions",
+            "max_attempts_per_ip",
+            "max_global_attempts",
+            "max_remote_password_length",
+            "min_api_token_length",
+            "min_remote_password_length",
+            "rate_limit_window_seconds",
+            "remote_session_cookie",
+            "scrypt_key_len",
+            "scrypt_ln",
+            "scrypt_p",
+            "scrypt_r",
+            "scrypt_salt_len",
+            "session_lifetime_seconds"
+          ],
+          "properties": {
+            "api_token_header": { "$ref": "#/$defs/nonEmptyString" },
+            "credential_file_mode_octal": {
+              "type": "string",
+              "pattern": "^0[0-7]{3}$"
+            },
+            "file_navigation_cookie": { "$ref": "#/$defs/nonEmptyString" },
+            "file_navigation_lifetime_seconds": { "$ref": "#/$defs/positiveInt" },
+            "last_seen_persist_interval_seconds": {
+              "$ref": "#/$defs/positiveInt"
+            },
+            "max_active_sessions": { "$ref": "#/$defs/positiveInt" },
+            "max_attempts_per_ip": { "$ref": "#/$defs/positiveInt" },
+            "max_global_attempts": { "$ref": "#/$defs/positiveInt" },
+            "max_remote_password_length": { "$ref": "#/$defs/positiveInt" },
+            "min_api_token_length": { "$ref": "#/$defs/positiveInt" },
+            "min_remote_password_length": { "$ref": "#/$defs/positiveInt" },
+            "rate_limit_window_seconds": { "$ref": "#/$defs/positiveInt" },
+            "remote_session_cookie": { "$ref": "#/$defs/nonEmptyString" },
+            "scrypt_key_len": { "$ref": "#/$defs/positiveInt" },
+            "scrypt_ln": { "$ref": "#/$defs/positiveInt" },
+            "scrypt_p": { "$ref": "#/$defs/positiveInt" },
+            "scrypt_r": { "$ref": "#/$defs/positiveInt" },
+            "scrypt_salt_len": { "$ref": "#/$defs/positiveInt" },
+            "session_lifetime_seconds": { "$ref": "#/$defs/positiveInt" }
+          }
+        },
+        "csp": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["app", "artifact_sandbox"],
+          "properties": {
+            "app": { "$ref": "#/$defs/nonEmptyString" },
+            "artifact_sandbox": { "$ref": "#/$defs/nonEmptyString" }
+          }
+        },
+        "http": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "body_timeout_seconds",
+            "error_drain_max_bytes",
+            "error_drain_timeout_seconds",
+            "header_timeout_max_seconds",
+            "header_timeout_min_seconds",
+            "header_timeout_seconds",
+            "input_timeout_seconds",
+            "login_body_read_timeout_seconds",
+            "max_body_bytes",
+            "max_concurrency",
+            "max_connections_default",
+            "max_connections_max",
+            "upstream_response_header_timeout_seconds",
+            "write_timeout_seconds"
+          ],
+          "properties": {
+            "body_timeout_seconds": { "$ref": "#/$defs/positiveInt" },
+            "error_drain_max_bytes": { "$ref": "#/$defs/positiveInt" },
+            "error_drain_timeout_seconds": { "$ref": "#/$defs/positiveInt" },
+            "header_timeout_max_seconds": { "$ref": "#/$defs/positiveInt" },
+            "header_timeout_min_seconds": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "header_timeout_seconds": { "$ref": "#/$defs/positiveInt" },
+            "input_timeout_seconds": { "$ref": "#/$defs/positiveInt" },
+            "login_body_read_timeout_seconds": {
+              "$ref": "#/$defs/positiveInt"
+            },
+            "max_body_bytes": { "$ref": "#/$defs/positiveInt" },
+            "max_concurrency": { "$ref": "#/$defs/positiveInt" },
+            "max_connections_default": { "$ref": "#/$defs/positiveInt" },
+            "max_connections_max": { "$ref": "#/$defs/positiveInt" },
+            "upstream_response_header_timeout_seconds": {
+              "$ref": "#/$defs/positiveInt"
+            },
+            "write_timeout_seconds": { "$ref": "#/$defs/positiveInt" }
+          }
+        },
+        "jobs": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "classic_max_recent_actions",
+            "classic_max_session_entries",
+            "default_max_log_bytes",
+            "history_max_bytes",
+            "history_min_jobs",
+            "log_preview_max_bytes",
+            "log_preview_tail_lines",
+            "max_concurrent_preflight",
+            "max_finished_jobs",
+            "max_history_remove_ids",
+            "max_job_events",
+            "max_job_id_length",
+            "max_rerun_approvals",
+            "max_rerun_plan_bytes",
+            "max_wait_seconds",
+            "preflight_timeout_seconds",
+            "rerun_approval_lifetime_seconds",
+            "server_max_downloads",
+            "server_max_jobs",
+            "sse_keepalive_seconds"
+          ],
+          "properties": {
+            "classic_max_recent_actions": { "$ref": "#/$defs/positiveInt" },
+            "classic_max_session_entries": { "$ref": "#/$defs/positiveInt" },
+            "default_max_log_bytes": { "$ref": "#/$defs/positiveInt" },
+            "history_max_bytes": { "$ref": "#/$defs/positiveInt" },
+            "history_min_jobs": { "$ref": "#/$defs/positiveInt" },
+            "log_preview_max_bytes": { "$ref": "#/$defs/positiveInt" },
+            "log_preview_tail_lines": { "$ref": "#/$defs/positiveInt" },
+            "max_concurrent_preflight": { "$ref": "#/$defs/positiveInt" },
+            "max_finished_jobs": { "$ref": "#/$defs/positiveInt" },
+            "max_history_remove_ids": { "$ref": "#/$defs/positiveInt" },
+            "max_job_events": { "$ref": "#/$defs/positiveInt" },
+            "max_job_id_length": { "$ref": "#/$defs/positiveInt" },
+            "max_rerun_approvals": { "$ref": "#/$defs/positiveInt" },
+            "max_rerun_plan_bytes": { "$ref": "#/$defs/positiveInt" },
+            "max_wait_seconds": { "$ref": "#/$defs/positiveInt" },
+            "preflight_timeout_seconds": { "$ref": "#/$defs/positiveInt" },
+            "rerun_approval_lifetime_seconds": {
+              "$ref": "#/$defs/positiveInt"
+            },
+            "server_max_downloads": { "$ref": "#/$defs/positiveInt" },
+            "server_max_jobs": { "$ref": "#/$defs/positiveInt" },
+            "sse_keepalive_seconds": { "$ref": "#/$defs/positiveInt" }
+          }
+        },
+        "library": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "max_browse_entries",
+            "max_browse_path_depth",
+            "max_browse_path_length",
+            "max_catalog_bytes",
+            "max_depth",
+            "max_entries",
+            "max_files",
+            "max_registry_bytes",
+            "max_registry_records",
+            "max_remembered_paths",
+            "max_workspace_bytes"
+          ],
+          "properties": {
+            "max_browse_entries": { "$ref": "#/$defs/positiveInt" },
+            "max_browse_path_depth": { "$ref": "#/$defs/positiveInt" },
+            "max_browse_path_length": { "$ref": "#/$defs/positiveInt" },
+            "max_catalog_bytes": { "$ref": "#/$defs/positiveInt" },
+            "max_depth": { "$ref": "#/$defs/positiveInt" },
+            "max_entries": { "$ref": "#/$defs/positiveInt" },
+            "max_files": { "$ref": "#/$defs/positiveInt" },
+            "max_registry_bytes": { "$ref": "#/$defs/positiveInt" },
+            "max_registry_records": { "$ref": "#/$defs/positiveInt" },
+            "max_remembered_paths": { "$ref": "#/$defs/positiveInt" },
+            "max_workspace_bytes": { "$ref": "#/$defs/positiveInt" }
+          }
+        },
+        "mcp": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "input_timeout_seconds",
+            "max_body_bytes",
+            "max_concurrent_calls",
+            "max_sessions",
+            "max_wait_seconds",
+            "session_ttl_seconds"
+          ],
+          "properties": {
+            "input_timeout_seconds": { "$ref": "#/$defs/positiveInt" },
+            "max_body_bytes": { "$ref": "#/$defs/positiveInt" },
+            "max_concurrent_calls": { "$ref": "#/$defs/positiveInt" },
+            "max_sessions": { "$ref": "#/$defs/positiveInt" },
+            "max_wait_seconds": { "$ref": "#/$defs/positiveInt" },
+            "session_ttl_seconds": { "$ref": "#/$defs/positiveInt" }
+          }
+        },
+        "person_photo": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "allowed_extensions",
+            "allowed_media_types",
+            "max_bytes",
+            "sniff_bytes"
+          ],
+          "properties": {
+            "allowed_extensions": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/nonEmptyString" }
+            },
+            "allowed_media_types": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/nonEmptyString" }
+            },
+            "max_bytes": { "$ref": "#/$defs/positiveInt" },
+            "sniff_bytes": { "$ref": "#/$defs/positiveInt" }
+          }
+        },
+        "quality_thresholds": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ancestry_min_shown_fraction",
+            "confidence_high_depth",
+            "confidence_high_gq",
+            "confidence_min_depth",
+            "confidence_min_gq",
+            "pgs_keep_ambiguous",
+            "pgs_min_match",
+            "qc_max_contamination",
+            "qc_min_diploid_depth",
+            "qc_min_haploid_depth",
+            "roh_flag_min_markers",
+            "roh_flag_min_quality",
+            "roh_froh_min_bp",
+            "roh_long_bp"
+          ],
+          "properties": {
+            "ancestry_min_shown_fraction": { "$ref": "#/$defs/unitFraction" },
+            "confidence_high_depth": { "$ref": "#/$defs/positiveInt" },
+            "confidence_high_gq": { "$ref": "#/$defs/positiveInt" },
+            "confidence_min_depth": { "$ref": "#/$defs/positiveInt" },
+            "confidence_min_gq": { "$ref": "#/$defs/positiveInt" },
+            "pgs_keep_ambiguous": { "type": "boolean" },
+            "pgs_min_match": { "$ref": "#/$defs/unitFraction" },
+            "qc_max_contamination": { "$ref": "#/$defs/unitFraction" },
+            "qc_min_diploid_depth": { "$ref": "#/$defs/positiveInt" },
+            "qc_min_haploid_depth": { "$ref": "#/$defs/positiveInt" },
+            "roh_flag_min_markers": { "$ref": "#/$defs/positiveInt" },
+            "roh_flag_min_quality": { "$ref": "#/$defs/positiveInt" },
+            "roh_froh_min_bp": { "$ref": "#/$defs/positiveInt" },
+            "roh_long_bp": { "$ref": "#/$defs/positiveInt" }
+          }
+        },
+        "queries": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "default_rows",
+            "max_json_bytes",
+            "max_manifest_findings",
+            "max_relatedness_table_bytes",
+            "max_result_card_bytes",
+            "max_result_document_bytes",
+            "max_rows",
+            "max_scan_rows",
+            "max_scan_seconds",
+            "max_sql_steps",
+            "max_tsv_line_bytes"
+          ],
+          "properties": {
+            "default_rows": { "$ref": "#/$defs/positiveInt" },
+            "max_json_bytes": { "$ref": "#/$defs/positiveInt" },
+            "max_manifest_findings": { "$ref": "#/$defs/positiveInt" },
+            "max_relatedness_table_bytes": { "$ref": "#/$defs/positiveInt" },
+            "max_result_card_bytes": { "$ref": "#/$defs/positiveInt" },
+            "max_result_document_bytes": { "$ref": "#/$defs/positiveInt" },
+            "max_rows": { "$ref": "#/$defs/positiveInt" },
+            "max_scan_rows": { "$ref": "#/$defs/positiveInt" },
+            "max_scan_seconds": { "$ref": "#/$defs/positiveInt" },
+            "max_sql_steps": { "$ref": "#/$defs/positiveInt" },
+            "max_tsv_line_bytes": { "$ref": "#/$defs/positiveInt" }
+          }
+        },
+        "storage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "download_attempts",
+            "download_cache_ttl_seconds",
+            "download_timeout_seconds",
+            "remote_max_index_bytes",
+            "run_log_kept_runs",
+            "running_log_idle_seconds",
+            "working_copy_idle_hours",
+            "working_copy_max_size_gib"
+          ],
+          "properties": {
+            "download_attempts": { "$ref": "#/$defs/positiveInt" },
+            "download_cache_ttl_seconds": { "$ref": "#/$defs/positiveInt" },
+            "download_timeout_seconds": { "$ref": "#/$defs/positiveInt" },
+            "remote_max_index_bytes": { "$ref": "#/$defs/positiveInt" },
+            "run_log_kept_runs": { "$ref": "#/$defs/positiveInt" },
+            "running_log_idle_seconds": { "$ref": "#/$defs/positiveInt" },
+            "working_copy_idle_hours": { "$ref": "#/$defs/positiveInt" },
+            "working_copy_max_size_gib": { "$ref": "#/$defs/positiveInt" }
+          }
+        },
+        "viewer": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "max_closed_range_bytes",
+            "max_fallback_bytes",
+            "max_gene_table_bytes",
+            "max_genes",
+            "remote_head_timeout_seconds",
+            "remote_max_grants"
+          ],
+          "properties": {
+            "max_closed_range_bytes": { "$ref": "#/$defs/positiveInt" },
+            "max_fallback_bytes": { "$ref": "#/$defs/positiveInt" },
+            "max_gene_table_bytes": { "$ref": "#/$defs/positiveInt" },
+            "max_genes": { "$ref": "#/$defs/positiveInt" },
+            "remote_head_timeout_seconds": { "$ref": "#/$defs/positiveInt" },
+            "remote_max_grants": { "$ref": "#/$defs/positiveInt" }
+          }
+        }
+      }
+    },
+    "cohortDisclosureFloor": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "min_allele_count": { "type": ["integer", "null"], "minimum": 1 },
+        "min_carriers": { "type": ["integer", "null"], "minimum": 1 },
+        "min_relatedness": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "min_samples": { "type": ["integer", "null"], "minimum": 1 }
+      }
+    },
+    "regionDocument": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "kind",
+        "region_code",
+        "clinical_lab_accreditation",
+        "clinical_lab_example",
+        "cohort_disclosure_floor"
+      ],
+      "properties": {
+        "$schema": { "type": "string" },
+        "schema_version": { "const": 1 },
+        "kind": { "const": "region" },
+        "region_code": { "enum": ["default", "US", "EU", "GB"] },
+        "clinical_lab_accreditation": { "$ref": "#/$defs/nonEmptyString" },
+        "clinical_lab_example": { "type": "string" },
+        "cohort_disclosure_floor": { "$ref": "#/$defs/cohortDisclosureFloor" }
+      }
+    },
+    "localeDocument": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "kind", "locale", "strings"],
+      "properties": {
+        "$schema": { "type": "string" },
+        "schema_version": { "const": 1 },
+        "kind": { "const": "locale" },
+        "locale": { "enum": ["en", "de", "fr", "pt-BR"] },
+        "strings": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": { "$ref": "#/$defs/nonEmptyString" }
+        }
+      }
+    }
+  }
+}

@@ -172,6 +172,11 @@ EXPLICIT_TEST_INPUTS = {
         "tests/test_ci_changes.py",
         "tests/test_test_smells.py",
     ),
+    # Loaded indirectly via Node from tests/mockup_store_checks.cjs.
+    "tests/mockup_xss_fixture.html": ("tests/test_mockup_hosted_storage.py",),
+    "tests/mockup_xss_fixture.js": ("tests/test_mockup_hosted_storage.py",),
+    # CI policy check enforcing --test-timeout on gui/next test scripts (#2762).
+    "gui/next/package.json": ("tests/test_ci_test_timeouts.py",),
 }
 
 # Packaged JSON Schemas are generated data. Their committed copies are read by
@@ -188,13 +193,58 @@ SCHEMA_SCRIPT_READERS = (
 )
 SCHEMA_LOADER = "load_schema"
 
+# Packaged runtime data files whose committed Python readers are enforced by
+# tests/test_load_schema_guard.py (#2292). Changes select every test reaching
+# these readers (plus direct test_inputs) instead of failing open to 'all'.
+PACKAGED_ASSET_READERS: dict[str, tuple[str, ...]] = {
+    "src/wgsextract_cli/assets/reference/seed_genomes.csv": (
+        "src/wgsextract_cli/core/ref_library/catalog.py",
+        "src/wgsextract_cli/core/issue_report/runs.py",
+        "scripts/gen_reference_ncounts.py",
+        "scripts/mirror_reference_genomes.py",
+        "scripts/reference_signatures.py",
+    ),
+    "src/wgsextract_cli/assets/reference/reference_ncounts.tsv": (
+        "src/wgsextract_cli/core/ref_library/ncount_table.py",
+        "scripts/gen_reference_ncounts.py",
+    ),
+    "src/wgsextract_cli/assets/resource_terms/rights.json": (
+        "src/wgsextract_cli/core/ref_library/catalog.py",
+    ),
+    "src/wgsextract_cli/assets/resource_mirrors.json": (
+        "src/wgsextract_cli/core/_resource_mirror_catalog.py",
+        "src/wgsextract_cli/core/resource_mirrors.py",
+        "scripts/check_remote_resources.py",
+        "scripts/mirror_download_resources.py",
+    ),
+    "src/wgsextract_cli/ydna/yleaf_native/trees.json": (
+        "src/wgsextract_cli/ydna/yleaf_native/trees.py",
+        "scripts/build_y_polarity.py",
+        "scripts/build_yfull_tree.py",
+    ),
+    "src/wgsextract_cli/ydna/yleaf_native/data_manifest.json": (
+        "src/wgsextract_cli/ydna/yleaf_native/data.py",
+        "scripts/sync_yleaf.py",
+    ),
+    "src/wgsextract_cli/core/haplogrep_trees.json": (
+        "src/wgsextract_cli/core/haplogrep_trees.py",
+    ),
+}
+
 # Repository-root tool configuration that pytest neither imports nor loads;
 # dev_setup.yml exercises the justfile and pre-commit setup. The CLI suite
 # needs only the root tests that read these files.
 TOOL_CONFIG_READERS: dict[str, tuple[str, ...]] = {
+    ".claude/launch.json": (),
+    ".coderabbit.yaml": (),
+    ".devcontainer/devcontainer.json": (),
     ".git-blame-ignore-revs": (),
+    ".greptile/config.json": (),
     # The agent-text hook test reads the pre-commit config via an imported ROOT.
     ".pre-commit-config.yaml": ("tests/test_check_agent_text.py",),
+    ".shellcheckrc": (),
+    ".vscode/extensions.json": (),
+    ".vscode/settings.json": (),
     # The retired-command scan parses the justfile as a CLI caller.
     "justfile": ("tests/test_command_renames.py",),
 }
@@ -228,6 +278,8 @@ STRUCTURAL_TEST_INPUTS = {
     "src/wgsextract_cli/cli/*.py": ("tests/test_import_layers.py",),
     "src/wgsextract_cli/commands/*.py": ("tests/test_import_layers.py",),
     "src/wgsextract_cli/core/*.py": ("tests/test_import_layers.py",),
+    "src/wgsextract_cli/server/*.py": ("tests/test_import_layers.py",),
+    "src/wgsextract_cli/main.py": ("tests/test_import_layers.py",),
     "src/wgsextract_cli/*.py": (
         "tests/test_text_newlines.py",
         "tests/test_load_schema_guard.py",

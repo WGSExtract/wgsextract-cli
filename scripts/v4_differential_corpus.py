@@ -294,8 +294,15 @@ def fetch(cache: Path, confirmed: bool, reference: Path | None) -> int:
 
 
 def kit_rows(path: Path) -> dict[str, tuple[str, ...]]:
+    """Rows of a microarray file; a vendor file is <base>_<format>.zip holding it."""
+    if path.suffix == ".zip":
+        with zipfile.ZipFile(path) as archive:
+            (member,) = archive.namelist()
+            text = archive.read(member).decode("utf-8")
+    else:
+        text = path.read_text(encoding="utf-8")
     rows = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in text.splitlines():
         if line.startswith("#") or not line.strip():
             continue
         rsid, *fields = line.split("\t")
@@ -376,7 +383,7 @@ def microarray(
     return (
         kit_rows(out / f"{stem}_CombinedKit_hg19.txt"),
         kit_rows(out / f"{stem}_CombinedKit_reasons.tsv"),
-        out / f"{stem}_23andMe_V3.txt",
+        out / f"{stem}_23andMe_V3.zip",
     )
 
 
@@ -468,7 +475,7 @@ def public_run(cache: Path, outdir: Path) -> int:
 
     info = json.loads(
         output(
-            [sys.executable, "-m", "wgsextract_cli", "--config", config, "info"]
+            [sys.executable, "-m", "wgsextract_cli", "--config", config, "inspect"]
             + [
                 "--input",
                 inputs["bam"],

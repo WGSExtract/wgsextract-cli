@@ -2,16 +2,422 @@
 1289), from each caller's own FORMAT conventions, and the confidence labels'
 reading of an AD that measures no reads."""
 
+from __future__ import annotations
+
+import csv
+import os
+import shutil
 import sqlite3
+import subprocess
+import sys
+import threading
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib, run_wgsextract
-from wgsextract_cli.core import variant_confidence
+from tests.cli_helpers import run_wgsextract
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+from tests.htslib_helpers import needs_htslib, reference_for_vcf
+from tests.prepared_data import cacheable_tool
+from tests.session_probe_cache import install_session_probe_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from wgsextract_cli.core import process_registry, variant_confidence
+from wgsextract_cli.core.bgzf import is_bgzf
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.core.variant_table import COLUMN_NAMES, parse_header, variant_rows
 
-from .test_vcf_table import HEADER, RECORDS, _record, _rows, _tsv
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+_PYSAM_LOCK = threading.Lock()
+_PYSAM_SENTINEL = object()
+_PYSAM_MOD: Any = _PYSAM_SENTINEL
+
+
+def _record(*fields: str) -> str:
+    return "\t".join(fields) + "\n"
+
+
+def _tsv(path: Path) -> dict[tuple[str, str], dict[str, str]]:
+    with open(path, encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f, delimiter="\t")
+        assert tuple(reader.fieldnames or ()) == COLUMN_NAMES
+        return {(row["pos"], row["alt"]): row for row in reader}
+
+
+def _get_pysam() -> Any | None:
+    global _PYSAM_MOD
+    if _PYSAM_MOD is _PYSAM_SENTINEL:
+        try:
+            import pysam as mod
+        except ImportError:  # pragma: no cover - Windows/minimal fallback
+            _PYSAM_MOD = None
+        else:
+            _PYSAM_MOD = mod
+    return _PYSAM_MOD
+
+
+class _ContextCompletedProcess(_CompletedProcess):
+    """Popen-compatible shim supporting ``with popen(...) as proc:``."""
+
+    def __enter__(self) -> _ContextCompletedProcess:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        if self.stdout is not None and hasattr(self.stdout, "close"):
+            self.stdout.close()
+        if self.stderr is not None and hasattr(self.stderr, "close"):
+            self.stderr.close()
+
+
+def _resolve_pinned_tool(tool: str) -> Path | None:
+    configured = get_tool_path(tool)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _matches_tool(exe: str, expected: Path | None, path_env: str) -> bool:
+    if expected is None:
+        return False
+    try:
+        candidate = (
+            shutil.which(exe, path=path_env)
+            if os.sep not in exe and "/" not in exe
+            else exe
+        )
+        return bool(candidate and Path(candidate).resolve() == expected)
+    except OSError:
+        return False
+
+
+def _same_cwd(cwd: Any) -> bool:
+    if cwd is None:
+        return True
+    if not isinstance(cwd, str) or not cwd:
+        return False
+    candidate = Path(cwd)
+    try:
+        if not candidate.is_dir():
+            return False
+        return candidate.resolve() == Path.cwd().resolve()
+    except OSError:
+        return False
+
+
+def _verified_vcf_readable(target: str) -> bool:
+    if not target or target.startswith("-") or not Path(target).is_file():
+        return False
+    try:
+        with open(target, "rb") as fh:
+            magic = fh.read(4)
+    except OSError:
+        return False
+    if magic[:2] == b"\x1f\x8b":
+        return is_bgzf(target)
+    if magic[:3] == b"BCF":
+        return False
+    return magic.startswith(b"#")
+
+
+def _pysam_errors(pysam: Any) -> tuple[type[BaseException], ...]:
+    samtools_err = getattr(pysam, "SamtoolsError", None)
+    if isinstance(samtools_err, type) and issubclass(samtools_err, BaseException):
+        return (OSError, ValueError, samtools_err)
+    return (OSError, ValueError)
+
+
+def _run_read_columns_pysam_op(
+    cmd: Sequence[Any],
+    *,
+    bcftools_expected: Path | None,
+    tabix_expected: Path | None,
+    path_env: str,
+) -> tuple[int, str, str] | None:
+    pysam = _get_pysam()
+    if pysam is None or len(cmd) < 3 or not isinstance(cmd[0], str):
+        return None
+    exe = cmd[0]
+    str_args: list[str] = []
+    for part in cmd[1:]:
+        raw = os.fspath(part) if isinstance(part, os.PathLike) else part
+        if not isinstance(raw, str):
+            return None
+        str_args.append(raw)
+
+    if _matches_tool(exe, bcftools_expected, path_env):
+        # Intercept `--no-version -h <path>` only (delegate plain `view -h`).
+        if (
+            len(str_args) == 4
+            and str_args[0] == "view"
+            and str_args[1] == "--no-version"
+            and str_args[2] == "-h"
+        ):
+            target = str_args[3]
+            if not _verified_vcf_readable(target):
+                return None
+            with _PYSAM_LOCK:
+                prev = pysam.set_verbosity(0)
+                try:
+                    with pysam.VariantFile(target) as vf:
+                        return (0, str(vf.header), "")
+                except _pysam_errors(pysam):
+                    return None
+                finally:
+                    pysam.set_verbosity(prev)
+
+        # Intercept single-sample `bcftools view --no-version <path>`.
+        if (
+            len(str_args) == 3
+            and str_args[0] == "view"
+            and str_args[1] == "--no-version"
+        ):
+            target = str_args[2]
+            if not _verified_vcf_readable(target):
+                return None
+            with _PYSAM_LOCK:
+                prev = pysam.set_verbosity(0)
+                try:
+                    with pysam.VariantFile(target) as vf:
+                        if len(vf.header.samples) != 1:
+                            return None
+                        return (0, str(vf.header) + "".join(str(r) for r in vf), "")
+                except _pysam_errors(pysam):
+                    return None
+                finally:
+                    pysam.set_verbosity(prev)
+
+        # Intercept `bcftools query -l <path>`.
+        if len(str_args) == 3 and str_args[0] == "query" and str_args[1] == "-l":
+            target = str_args[2]
+            if not _verified_vcf_readable(target):
+                return None
+            with _PYSAM_LOCK:
+                prev = pysam.set_verbosity(0)
+                try:
+                    with pysam.VariantFile(target) as vf:
+                        samples = list(vf.header.samples)
+                        out = ("\n".join(samples) + "\n") if samples else ""
+                        return (0, out, "")
+                except _pysam_errors(pysam):
+                    return None
+                finally:
+                    pysam.set_verbosity(prev)
+
+        # Always delegate plain `bcftools view -h`, `bcftools index`, and `bcftools annotate`.
+        return None
+
+    if _matches_tool(exe, tabix_expected, path_env):
+        if (len(str_args) == 4 and str_args[:3] == ["-f", "-p", "vcf"]) or (
+            len(str_args) == 3 and str_args[:2] == ["-p", "vcf"]
+        ):
+            force = str_args[0] == "-f"
+            target = str_args[-1]
+            if (
+                not target
+                or target.startswith("-")
+                or not Path(target).is_file()
+                or not is_bgzf(target)
+                or (not force and Path(f"{target}.tbi").exists())
+            ):
+                return None
+            with _PYSAM_LOCK:
+                prev = pysam.set_verbosity(0)
+                try:
+                    pysam.tabix_index(target, preset="vcf", force=force)
+                    return (0, "", "")
+                except _pysam_errors(pysam):
+                    return None
+                finally:
+                    pysam.set_verbosity(prev)
+    return None
+
+
+@pytest.fixture(autouse=True)
+def _fast_vcf_table_read_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+    reuse_tool_versions: None,
+) -> None:
+    del reuse_tool_versions
+    from tests.vcf_pipeline_helpers import install_cached_build_parser
+
+    install_cached_build_parser(monkeypatch)
+    bcftools_expected = _resolve_pinned_tool("bcftools")
+    tabix_expected = _resolve_pinned_tool("tabix")
+    trusted: list[Any] = []
+    if _get_pysam() is not None and (bcftools_expected or tabix_expected):
+        prev_spawn = process_registry.ProcessRegistry.spawn
+
+        def _spawn(
+            self: process_registry.ProcessRegistry,
+            key: str,
+            command: Sequence[Any],
+            *,
+            new_group: bool = True,
+            factory: Any = None,
+            **kwargs: Any,
+        ) -> Any:
+            if (
+                factory is None
+                and not kwargs.get("shell")
+                and kwargs.get("executable") is None
+                and isinstance(command, Sequence)
+                and not isinstance(command, (str, bytes))
+                and len(command) >= 3
+                and isinstance(command[0], str)
+                and kwargs.get("stdin") in (None, subprocess.DEVNULL)
+                and kwargs.get("stderr") != subprocess.STDOUT
+                and _same_cwd(kwargs.get("cwd"))
+            ):
+                env = kwargs.get("env")
+                if isinstance(env, Mapping) and isinstance(env.get("PATH"), str):
+                    result = _run_read_columns_pysam_op(
+                        command,
+                        bcftools_expected=bcftools_expected,
+                        tabix_expected=tabix_expected,
+                        path_env=env["PATH"],
+                    )
+                    if result is not None:
+                        rc, out_text, err_text = result
+                        is_text = bool(
+                            kwargs.get("text")
+                            or kwargs.get("universal_newlines")
+                            or kwargs.get("encoding")
+                            or kwargs.get("errors")
+                        )
+                        stdout_stream, stdout_data = _deliver_stream(
+                            kwargs.get("stdout"),
+                            out_text,
+                            text=is_text,
+                            fallback_stream=sys.stdout,
+                        )
+                        stderr_stream, stderr_data = _deliver_stream(
+                            kwargs.get("stderr"),
+                            err_text,
+                            text=is_text,
+                            fallback_stream=sys.stderr,
+                        )
+                        return _ContextCompletedProcess(
+                            [str(part) for part in command],
+                            rc,
+                            stdout=stdout_stream,
+                            stderr=stderr_stream,
+                            stdout_data=stdout_data,
+                            stderr_data=stderr_data,
+                        )
+            return prev_spawn(
+                self, key, command, new_group=new_group, factory=factory, **kwargs
+            )
+
+        monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+        trusted.append(_spawn)
+
+    install_session_probe_cache(
+        monkeypatch, tmp_path_factory, trusted_spawns=tuple(trusted)
+    )
+
+
+def _read_gnomad_tags(
+    vcf: Path, *, want_pairs: bool = False
+) -> tuple[
+    str, set[str], list[tuple[tuple[float | None, ...], tuple[int | None, ...]]]
+]:
+    """Read header text, INFO keys, and full (GNOMAD_POPMAX_AF, GNOMAD_NHOMALT) vectors."""
+    pysam = _get_pysam()
+    if pysam is not None and _verified_vcf_readable(str(vcf)):
+        with _PYSAM_LOCK:
+            prev = pysam.set_verbosity(0)
+            try:
+                with pysam.VariantFile(str(vcf)) as vf:
+                    header = str(vf.header)
+                    keys: set[str] = set()
+                    pairs: list[
+                        tuple[tuple[float | None, ...], tuple[int | None, ...]]
+                    ] = []
+                    for rec in vf:
+                        keys.update(rec.info.keys())
+                        if want_pairs:
+                            if "GNOMAD_POPMAX_AF" in rec.info:
+                                raw_pm = rec.info["GNOMAD_POPMAX_AF"]
+                                pm_vec: tuple[float | None, ...] = (
+                                    tuple(raw_pm)
+                                    if isinstance(raw_pm, tuple)
+                                    else (raw_pm,)
+                                )
+                            else:
+                                pm_vec = ()
+                            if "GNOMAD_NHOMALT" in rec.info:
+                                raw_nh = rec.info["GNOMAD_NHOMALT"]
+                                nh_vec: tuple[int | None, ...] = (
+                                    tuple(raw_nh)
+                                    if isinstance(raw_nh, tuple)
+                                    else (raw_nh,)
+                                )
+                            else:
+                                nh_vec = ()
+                            pairs.append((pm_vec, nh_vec))
+                    return header, keys, pairs
+            except _pysam_errors(pysam):
+                pass
+            finally:
+                pysam.set_verbosity(prev)
+    return _read_gnomad_tags_fallback(vcf, want_pairs=want_pairs)
+
+
+def _parse_info_gnomad_pairs(
+    info_text: str,
+) -> list[tuple[tuple[float | None, ...], tuple[int | None, ...]]]:
+    pairs: list[tuple[tuple[float | None, ...], tuple[int | None, ...]]] = []
+    for line in info_text.splitlines():
+        fields: dict[str, str] = {}
+        if line and line != ".":
+            for token in line.split(";"):
+                key, sep, val = token.partition("=")
+                if sep:
+                    fields[key] = val
+        pm_raw = fields.get("GNOMAD_POPMAX_AF")
+        nh_raw = fields.get("GNOMAD_NHOMALT")
+        pm_vec: tuple[float | None, ...] = (
+            ()
+            if pm_raw is None
+            else tuple(None if v == "." else float(v) for v in pm_raw.split(","))
+        )
+        nh_vec: tuple[int | None, ...] = (
+            ()
+            if nh_raw is None
+            else tuple(None if v == "." else int(v) for v in nh_raw.split(","))
+        )
+        pairs.append((pm_vec, nh_vec))
+    return pairs
+
+
+def _read_gnomad_tags_fallback(
+    vcf: Path, *, want_pairs: bool
+) -> tuple[
+    str, set[str], list[tuple[tuple[float | None, ...], tuple[int | None, ...]]]
+]:
+    header = run_command(
+        ["bcftools", "view", "-h", str(vcf)],
+        capture_output=True,
+    ).stdout
+    info = run_command(
+        ["bcftools", "query", "-f", "%INFO\n", str(vcf)],
+        capture_output=True,
+    ).stdout
+    keys = {
+        field.partition("=")[0]
+        for line in info.splitlines()
+        for field in line.split(";")
+    }
+    pairs = _parse_info_gnomad_pairs(info) if want_pairs else []
+    return header, keys, pairs
+
 
 # Issue 1289: read evidence, phasing and transcript columns. Each caller's own
 # FORMAT conventions: GATK HaplotypeCaller (AD/DP, physical phasing with PGT,
@@ -70,6 +476,8 @@ READ_COLUMNS = ("alt_fraction", "ad_ref", "ad_alt", "phase_set")
 @needs_htslib
 @pytest.mark.parametrize("fmt", ["tsv", "parquet"])
 def test_1623_table_exports_only_group_maximum_faf95_per_alt(tmp_path, fmt):
+    from .test_vcf_table import HEADER
+
     parquet = pytest.importorskip("pyarrow.parquet") if fmt == "parquet" else None
     header = HEADER.replace(
         "#CHROM",
@@ -85,12 +493,13 @@ def test_1623_table_exports_only_group_maximum_faf95_per_alt(tmp_path, fmt):
         + "#CHROM",
     )
     vcf = tmp_path / "mixed.vcf"
-    vcf.write_text(
-        header + "chr1\t100\t.\tC\tG,T\t.\tPASS\t"
-        "AF_joint=0.25,0.5;faf95_joint=0.15,0.4;"
-        "fafmax_faf95_max_joint=0,.;fafmax_faf95_max=0.12,0.3\tGT\t1|2\n",
-        encoding="utf-8",
-        newline="\n",
+    vcf.write_bytes(
+        (
+            header
+            + "chr1\t100\t.\tC\tG,T\t.\tPASS\t"
+            + "AF_joint=0.25,0.5;faf95_joint=0.15,0.4;"
+            + "fafmax_faf95_max_joint=0,.;fafmax_faf95_max=0.12,0.3\tGT\t1|2\n"
+        ).encode("utf-8")
     )
     run_wgsextract(
         "vcf", "export", "--vcf-input", str(vcf), "--outdir", str(tmp_path), "--format", fmt
@@ -160,11 +569,15 @@ def test_1289_transcript_id_names_only_the_chosen_transcript():
     assert rows["600", "G"]["consequence"] == "regulatory_region_variant"
     assert rows["600", "G"]["transcript_id"] is None
     # SnpEff's Feature_ID, from the main fixture's ANN-only record.
+    from .test_vcf_table import RECORDS, _rows
+
     snpeff = _rows([RECORDS[4]])
     assert snpeff["500", "T"]["transcript_id"] == "NM_5"
 
 
 def test_1289_unannotated_vcf_leaves_the_new_columns_empty(tmp_path):
+    from .test_vcf_table import _rows
+
     record = _record("chr1", "100", ".", "A", "G", "30", "PASS", ".", "GT", "0/1")
     row = _rows([record])["100", "G"]
     new = ("transcript_id", *READ_COLUMNS, "gnomad_popmax_af", "gnomad_nhomalt")
@@ -187,16 +600,18 @@ chr1\t3000\t.\tT\tTAA\t.\tPASS\tAF=0.001;AF_grpmax=0.002;nhomalt=0
 
 @needs_htslib
 def test_1289_new_columns_match_across_tsv_parquet_and_sqlite(tmp_path):
+    from tests.vcf_pipeline_helpers import fast_bgzip_index_text
+
     pq = pytest.importorskip("pyarrow.parquet")
-    plain = tmp_path / "gatk.vcf"
-    plain.write_text(
-        CALLER_FORMATS.format(csq=TX_CSQ) + "".join(GATK_RECORDS), encoding="utf-8"
+    gatk_gz = fast_bgzip_index_text(
+        tmp_path / "gatk.vcf.gz",
+        CALLER_FORMATS.format(csq=TX_CSQ) + "".join(GATK_RECORDS),
     )
-    gnomad = tmp_path / "gnomad.v4.vcf"
-    gnomad.write_text(GNOMAD_V4, encoding="utf-8")
+    gnomad_gz = fast_bgzip_index_text(tmp_path / "gnomad.v4.vcf.gz", GNOMAD_V4)
+    ref = reference_for_vcf(tmp_path / "ref.fa.gz", gatk_gz)
     run_wgsextract(
-        "annotate", "gnomad", "--vcf-input", bgzip_index(plain),
-        "--gnomad-file", bgzip_index(gnomad), "--outdir", str(tmp_path),
+        "annotate", "gnomad", "--vcf-input", gatk_gz,
+        "--gnomad-file", gnomad_gz, "--ref", str(ref), "--outdir", str(tmp_path),
     )  # fmt: skip
     annotated = str(tmp_path / "gnomad_annotated.vcf.gz")
     for fmt in ("tsv", "parquet"):
@@ -252,53 +667,48 @@ def test_1289_new_columns_match_across_tsv_parquet_and_sqlite(tmp_path):
 
 @needs_htslib
 def test_1289_a_gnomad_source_without_grpmax_drops_an_earlier_ones(tmp_path):
-    plain = tmp_path / "gatk.vcf"
-    plain.write_text(
-        CALLER_FORMATS.format(csq=TX_CSQ) + GATK_RECORDS[0], encoding="utf-8"
+    from tests.vcf_pipeline_helpers import fast_bgzip_index_text
+
+    gatk_gz = fast_bgzip_index_text(
+        tmp_path / "gatk.vcf.gz",
+        CALLER_FORMATS.format(csq=TX_CSQ) + GATK_RECORDS[0],
     )
-    gnomad = tmp_path / "gnomad.v4.vcf"
-    gnomad.write_text(GNOMAD_V4, encoding="utf-8")
-    af_only = tmp_path / "gnomad.af.vcf"
-    af_only.write_text(
+    gnomad_gz = fast_bgzip_index_text(tmp_path / "gnomad.v4.vcf.gz", GNOMAD_V4)
+    af_only_gz = fast_bgzip_index_text(
+        tmp_path / "gnomad.af.vcf.gz",
         "\n".join(
             line
             for line in GNOMAD_V4.splitlines()
             if "AF_grpmax,Number" not in line and "nhomalt,Number" not in line
         ).replace(";AF_grpmax=0.08;nhomalt=12", "")
         + "\n",
-        encoding="utf-8",
     )
     first, second = tmp_path / "v4", tmp_path / "af"
     run_wgsextract(
-        "annotate", "gnomad", "--vcf-input", bgzip_index(plain),
-        "--gnomad-file", bgzip_index(gnomad), "--outdir", str(first),
+        "annotate", "gnomad", "--vcf-input", gatk_gz,
+        "--gnomad-file", gnomad_gz, "--outdir", str(first),
     )  # fmt: skip
     run_wgsextract(
         "annotate", "gnomad", "--vcf-input", str(first / "gnomad_annotated.vcf.gz"),
-        "--gnomad-file", bgzip_index(af_only), "--outdir", str(second),
+        "--gnomad-file", af_only_gz, "--outdir", str(second),
     )  # fmt: skip
-    values = run_command(
-        ["bcftools", "query", "-f", "%GNOMAD_POPMAX_AF\t%GNOMAD_NHOMALT\n",
-         str(first / "gnomad_annotated.vcf.gz")],
-        capture_output=True,
-    ).stdout  # fmt: skip
-    assert values.strip() == "0.08\t12"
-    header = run_command(
-        ["bcftools", "view", "-h", str(second / "gnomad_annotated.vcf.gz")],
-        capture_output=True,
-    ).stdout
+    _, _, first_pairs = _read_gnomad_tags(
+        first / "gnomad_annotated.vcf.gz", want_pairs=True
+    )
+    assert len(first_pairs) == 1
+    popmax_vec, nhomalt_vec = first_pairs[0]
+    assert len(popmax_vec) == 1 and popmax_vec[0] == pytest.approx(0.08)
+    assert nhomalt_vec == (12,)
+    assert _parse_info_gnomad_pairs(
+        "GNOMAD_AF=0.1\nGNOMAD_POPMAX_AF=.;GNOMAD_NHOMALT=.\n"
+    ) == [((), ()), ((None,), (None,))]
+    header, keys, second_pairs = _read_gnomad_tags_fallback(
+        second / "gnomad_annotated.vcf.gz", want_pairs=True
+    )
+    assert second_pairs == [((), ())]
     defined = {tag for tag in ("GNOMAD_AF", "GNOMAD_POPMAX_AF", "GNOMAD_NHOMALT")
                if f"##INFO=<ID={tag}," in header}  # fmt: skip
     assert defined == {"GNOMAD_AF"}
-    info = run_command(
-        ["bcftools", "query", "-f", "%INFO\n", str(second / "gnomad_annotated.vcf.gz")],
-        capture_output=True,
-    ).stdout
-    keys = {
-        field.partition("=")[0]
-        for line in info.splitlines()
-        for field in line.split(";")
-    }
     assert "GNOMAD_AF" in keys
     assert keys.isdisjoint({"GNOMAD_POPMAX_AF", "GNOMAD_NHOMALT"})
 

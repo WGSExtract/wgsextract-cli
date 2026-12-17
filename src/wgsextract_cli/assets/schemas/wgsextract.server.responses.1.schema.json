@@ -234,8 +234,8 @@
             "vcf/compress",
             "vcf/sort",
             "ref/index",
-            "ref/library-list",
-            "ref/library"
+            "ref/list",
+            "ref/get"
           ]
         },
         "path": {
@@ -272,8 +272,8 @@
             "vcf/compress",
             "vcf/sort",
             "ref/index",
-            "ref/library-list",
-            "ref/library"
+            "ref/list",
+            "ref/get"
           ]
         },
         "path": {
@@ -328,8 +328,8 @@
             "vcf/compress",
             "vcf/sort",
             "ref/index",
-            "ref/library-list",
-            "ref/library"
+            "ref/list",
+            "ref/get"
           ]
         },
         "repair": {
@@ -745,6 +745,9 @@
         },
         "paired": {
           "type": "boolean"
+        },
+        "sex_evidence": {
+          "$ref": "#/$defs/LibrarySex"
         }
       },
       "required": [
@@ -2031,6 +2034,10 @@
         "bytes_total": {
           "type": "integer"
         },
+        "bytes_per_second": {
+          "type": "number",
+          "minimum": 0
+        },
         "eta_s": {
           "type": "number"
         },
@@ -2074,6 +2081,10 @@
         },
         "bytes_total": {
           "type": "integer"
+        },
+        "bytes_per_second": {
+          "type": "number",
+          "minimum": 0
         },
         "eta_s": {
           "type": "number"
@@ -2145,8 +2156,8 @@
             "vcf/compress",
             "vcf/sort",
             "ref/index",
-            "ref/library-list",
-            "ref/library"
+            "ref/list",
+            "ref/get"
           ]
         },
         "repair": {
@@ -2344,6 +2355,9 @@
           "const": true
         },
         "analysis_key": {
+          "type": "string"
+        },
+        "recipe_selector": {
           "type": "string"
         }
       },

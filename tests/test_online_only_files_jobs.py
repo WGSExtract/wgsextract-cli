@@ -7,7 +7,6 @@ import importlib.util
 import json
 import struct
 import sys
-import threading
 import urllib.error
 import urllib.request
 import zlib
@@ -16,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from tests.test_online_only_files import (
+from tests.online_only_helpers import (
     _CLOUD_REPARSE_TAG,
     _cloud_stat_key,
     _CloudStatKey,
@@ -24,6 +23,8 @@ from tests.test_online_only_files import (
     _patch_cloud_stats,
     _write_minimal_bam,
 )
+from tests.server_preflight_client import _serve
+from tests.server_preflight_helpers import estimate_adapter
 from wgsextract_cli.api._specs.extract import ReadsExtractParams
 from wgsextract_cli.core import quick_sex
 from wgsextract_cli.core.config import settings
@@ -31,10 +32,8 @@ from wgsextract_cli.core.paths import (
     FILE_ATTRIBUTE_OFFLINE,
     FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
 )
-from wgsextract_cli.server.http_api import Server
 from wgsextract_cli.server.job_paths import online_only_input_entries
-from wgsextract_cli.server.jobs import JobManager
-from wgsextract_cli.server.operations import PathGuard
+from wgsextract_cli.server.path_guard import PathGuard
 from wgsextract_cli.server.preflight import estimate
 
 
@@ -106,25 +105,22 @@ def test_2223_y_lineage_preflight_skips_sex_probe_when_index_is_online_only(
     monkeypatch.setattr(quick_sex, "detect_sex", fail_detect_sex)
 
     guard = PathGuard([tmp_path])
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        result = estimate(
-            {
-                "op": "lineage/y",
-                "params": {"input": str(bam), "outdir": str(tmp_path / "out")},
-            },
-            guard,
-            manager,
-        )
-        assert called == []
-        assert any(
-            d["code"] == "input_online_only"
-            and d["severity"] == "warning"
-            and d.get("path") == str(bai)
-            for d in result["diagnostics"]
-        )
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    result = estimate(
+        {
+            "op": "lineage/y",
+            "params": {"input": str(bam), "outdir": str(tmp_path / "out")},
+        },
+        guard,
+        manager,
+    )
+    assert called == []
+    assert any(
+        d["code"] == "input_online_only"
+        and d["severity"] == "warning"
+        and d.get("path") == str(bai)
+        for d in result["diagnostics"]
+    )
     assert attempts == []
 
 
@@ -152,22 +148,19 @@ def test_2223_y_lineage_preflight_skips_sex_probe_for_cram_with_online_only_ref_
     monkeypatch.setattr(quick_sex, "detect_sex", fail_detect_sex)
 
     guard = PathGuard([tmp_path])
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        estimate(
-            {
-                "op": "lineage/y",
-                "params": {
-                    "input": str(cram),
-                    "ref": str(ref),
-                    "outdir": str(tmp_path / "out"),
-                },
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    estimate(
+        {
+            "op": "lineage/y",
+            "params": {
+                "input": str(cram),
+                "ref": str(ref),
+                "outdir": str(tmp_path / "out"),
             },
-            guard,
-            manager,
-        )
-    finally:
-        manager.shutdown()
+        },
+        guard,
+        manager,
+    )
     assert attempts == []
 
 
@@ -201,26 +194,23 @@ def test_2223_preflight_relate_require_pair_does_not_block_with_online_only_vcf(
     attempts = _forbid_reads(monkeypatch, {cloud_vcf})
 
     guard = PathGuard([tmp_path])
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        result = estimate(
-            {
-                "op": "ancestry/relate",
-                "params": {
-                    "inputs": [str(local_vcf), str(cloud_vcf)],
-                    "require_pair": True,
-                    "outdir": str(tmp_path / "out"),
-                },
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    result = estimate(
+        {
+            "op": "ancestry/relate",
+            "params": {
+                "inputs": [str(local_vcf), str(cloud_vcf)],
+                "require_pair": True,
+                "outdir": str(tmp_path / "out"),
             },
-            guard,
-            manager,
-        )
-        codes = {d["code"] for d in result["diagnostics"]}
-        assert "input_online_only" in codes
-        assert "relatedness_needs_pair" not in codes
-        assert result["ready"] is True
-    finally:
-        manager.shutdown()
+        },
+        guard,
+        manager,
+    )
+    codes = {d["code"] for d in result["diagnostics"]}
+    assert "input_online_only" in codes
+    assert "relatedness_needs_pair" not in codes
+    assert result["ready"] is True
     assert attempts == []
 
 
@@ -242,32 +232,21 @@ def test_2223_server_refuses_online_only_submit_and_rerun_without_explicit_flag(
     fake_worker.write_text(
         "import json, sys\n"
         "sys.stdin.readline()\n"
-        'print(json.dumps({"type": "result", "ok": False, "error": {"code": "failed", "message": "stopped"}}), flush=True)\n',
+        'print(json.dumps({"event": "error", "error": {"kind": "failure", "code": "failed", "message": "stopped"}}), flush=True)\n',
         encoding="utf-8",
     )
-    guard = PathGuard([tmp_path])
-    manager = JobManager(
-        tmp_path / "state",
-        config_path=tmp_path / "config.toml",
-        allowed=[tmp_path],
-        worker_command=[sys.executable, str(fake_worker)],
-    )
-    token = "test-online-only-token"
-    server = Server(0, token, manager, guard)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        base = server.bind_url
-
+    with _serve(
+        tmp_path, [tmp_path], worker_command=[sys.executable, str(fake_worker)]
+    ) as client:
         # 1. Direct submission with an online-only BAM is refused with 409 file_online_only.
         offline[_cloud_stat_key(bam.stat())] = (
             FILE_ATTRIBUTE_OFFLINE,
             _CLOUD_REPARSE_TAG,
         )
-        status, body = _http_json(
-            f"{base}/v1/ops/info",
-            token,
-            body={"input": str(bam), "outdir": str(outdir)},
+        status, body = client.request(
+            "POST",
+            "/ops/inspect",
+            {"input": str(bam), "outdir": str(outdir)},
         )
         assert status == 409
         assert body["error"]["code"] == "file_online_only"
@@ -279,26 +258,24 @@ def test_2223_server_refuses_online_only_submit_and_rerun_without_explicit_flag(
             FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
             _CLOUD_REPARSE_TAG,
         )
-        status, body = _http_json(
-            f"{base}/v1/ops/info",
-            token,
-            body={"input": str(bam), "outdir": str(outdir)},
+        status, body = client.request(
+            "POST",
+            "/ops/inspect",
+            {"input": str(bam), "outdir": str(outdir)},
         )
         assert status == 409
         assert body["error"]["code"] == "file_online_only"
         assert "sample.bam.bai" in body["error"]["message"]
 
         # 3. Direct submission approving the listed files is admitted.
-        status, submitted = _http_json(
-            f"{base}/v1/ops/info?allow_online_only=1&wait=5"
+        status, submitted = client.request(
+            "POST",
+            f"/ops/inspect?allow_online_only=1&wait=5"
             f"&online_only_digest={body['online_only']['digest']}",
-            token,
-            body={"input": str(bam), "outdir": str(outdir)},
+            {"input": str(bam), "outdir": str(outdir)},
         )
         assert status in (200, 202)
         job_id = submitted["id"]
-        finished = manager.wait(job_id, 5.0)
-        assert finished is not None and finished.done
 
         # 4. Rerun while input is online-only is refused with 409 unless allow_online_only=1.
         offline.clear()
@@ -306,27 +283,19 @@ def test_2223_server_refuses_online_only_submit_and_rerun_without_explicit_flag(
             FILE_ATTRIBUTE_OFFLINE,
             _CLOUD_REPARSE_TAG,
         )
-        status, rerun_err = _http_json(
-            f"{base}/v1/jobs/{job_id}/rerun?offline=1",
-            token,
-        )
+        status, rerun_err = client.request("POST", f"/jobs/{job_id}/rerun?offline=1")
         assert status == 409
         assert rerun_err["error"]["code"] == "file_online_only"
         assert "sample.bam" in rerun_err["error"]["message"]
 
         # 5. Rerun approving the listed files succeeds.
-        status, rerun_ok = _http_json(
-            f"{base}/v1/jobs/{job_id}/rerun?offline=1&allow_online_only=1"
+        status, rerun_ok = client.request(
+            "POST",
+            f"/jobs/{job_id}/rerun?offline=1&allow_online_only=1"
             f"&online_only_digest={rerun_err['online_only']['digest']}",
-            token,
         )
         assert status == 202
         assert rerun_ok["rerun_of"] == job_id
-        assert manager.wait(rerun_ok["id"], 5.0) is not None
-    finally:
-        server.shutdown()
-        server.server_close()
-        manager.shutdown()
 
 
 def test_2223_viewer_reference_checks_reference_and_sidecars_before_reads(
@@ -436,28 +405,6 @@ def _write_minimal_vcf(path: Path) -> Path:
     return path
 
 
-def _start_test_server(
-    tmp_path: Path,
-    allowed: list[Path],
-    *,
-    worker_script: Path | None = None,
-) -> tuple[Server, JobManager, str]:
-    guard = PathGuard(allowed)
-    manager = JobManager(
-        tmp_path / "jobs",
-        config_path=tmp_path / "config.toml",
-        allowed=allowed,
-        worker_command=(
-            [sys.executable, str(worker_script)] if worker_script is not None else None
-        ),
-    )
-    token = "test-online-only-token"
-    server = Server(0, token, manager, guard)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    return server, manager, token
-
-
 def test_2181_estimate_skips_unused_configured_fasta_missing_and_online_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -469,9 +416,9 @@ def test_2181_estimate_skips_unused_configured_fasta_missing_and_online_only(
     online_ref = tmp_path / "online.fa"
     online_ref.write_text(">chr1\nACGT\n", encoding="utf-8")
 
-    server, manager, token = _start_test_server(tmp_path, [tmp_path])
-    try:
-        base = server.bind_url
+    with _serve(
+        tmp_path, [tmp_path], worker_command=[sys.executable, "-c", ""]
+    ) as client:
         skipped_cases = [
             (
                 "qc/vcf",
@@ -500,8 +447,8 @@ def test_2181_estimate_skips_unused_configured_fasta_missing_and_online_only(
         # 1. Missing configured FASTA inside an allowed directory.
         monkeypatch.setitem(settings, "reference_fasta", str(missing_ref))
         for op, params in skipped_cases:
-            status, body = _http_json(
-                f"{base}/v1/estimate", token, body={"op": op, "params": params}
+            status, body = client.request(
+                "POST", "/estimate", {"op": op, "params": params}
             )
             assert status == 200
             codes = [item["code"] for item in body["diagnostics"]]
@@ -509,8 +456,8 @@ def test_2181_estimate_skips_unused_configured_fasta_missing_and_online_only(
             assert body["ready"] is True
 
         for op, params in control_cases:
-            status, body = _http_json(
-                f"{base}/v1/estimate", token, body={"op": op, "params": params}
+            status, body = client.request(
+                "POST", "/estimate", {"op": op, "params": params}
             )
             assert status == 200
             assert body["ready"] is False
@@ -533,8 +480,8 @@ def test_2181_estimate_skips_unused_configured_fasta_missing_and_online_only(
         attempts = _forbid_reads(monkeypatch, {online_ref})
 
         for op, params in skipped_cases:
-            status, body = _http_json(
-                f"{base}/v1/estimate", token, body={"op": op, "params": params}
+            status, body = client.request(
+                "POST", "/estimate", {"op": op, "params": params}
             )
             assert status == 200
             codes = [item["code"] for item in body["diagnostics"]]
@@ -543,8 +490,8 @@ def test_2181_estimate_skips_unused_configured_fasta_missing_and_online_only(
             assert body["ready"] is True
 
         for op, params in control_cases:
-            status, body = _http_json(
-                f"{base}/v1/estimate", token, body={"op": op, "params": params}
+            status, body = client.request(
+                "POST", "/estimate", {"op": op, "params": params}
             )
             assert status == 200
             assert any(
@@ -556,10 +503,6 @@ def test_2181_estimate_skips_unused_configured_fasta_missing_and_online_only(
             assert body.get("online_only_digest")
 
         assert attempts == []
-    finally:
-        server.shutdown()
-        server.server_close()
-        manager.shutdown()
 
 
 def test_2181_reads_extract_online_only_bed_admission_and_controls(
@@ -594,12 +537,9 @@ def test_2181_reads_extract_online_only_bed_admission_and_controls(
     _patch_cloud_stats(monkeypatch, offline)
     attempts = _forbid_reads(monkeypatch, {bed, preset_named_bed})
 
-    server, manager, token = _start_test_server(
-        tmp_path, [tmp_path], worker_script=fake_worker
-    )
-    try:
-        base = server.bind_url
-
+    with _serve(
+        tmp_path, [tmp_path], worker_command=[sys.executable, str(fake_worker)]
+    ) as client:
         # 1. Online-only BED via literal_region (and a preset-named BED via literal_region)
         #    plus online-only BED via custom region are disclosed and refused until approved.
         for field_name, bed_path in (
@@ -612,10 +552,8 @@ def test_2181_reads_extract_online_only_bed_admission_and_controls(
                 field_name: str(bed_path),
                 "outdir": str(outdir),
             }
-            est_status, est = _http_json(
-                f"{base}/v1/estimate",
-                token,
-                body={"op": "reads/extract", "params": payload},
+            est_status, est = client.request(
+                "POST", "/estimate", {"op": "reads/extract", "params": payload}
             )
             assert est_status == 200
             assert any(
@@ -626,25 +564,21 @@ def test_2181_reads_extract_online_only_bed_admission_and_controls(
             )
             assert est.get("online_only_digest")
 
-            status, body = _http_json(
-                f"{base}/v1/ops/reads/extract", token, body=payload
-            )
+            status, body = client.request("POST", "/ops/reads/extract", payload)
             assert status == 409
             assert body["error"]["code"] == "file_online_only"
             assert bed_path.name in body["error"]["message"]
             assert body["online_only"]["files"] == [bed_path.name]
             assert body["online_only"]["digest"] == est["online_only_digest"]
 
-            ok_status, submitted = _http_json(
-                f"{base}/v1/ops/reads/extract?allow_online_only=1&wait=5"
+            ok_status, submitted = client.request(
+                "POST",
+                f"/ops/reads/extract?allow_online_only=1&wait=5"
                 f"&online_only_digest={body['online_only']['digest']}",
-                token,
-                body=payload,
+                payload,
             )
             assert ok_status in (200, 202)
-            finished = manager.wait(submitted["id"], 5.0)
-            assert finished is not None and finished.done
-            assert finished.status == "succeeded"
+            assert submitted["status"] == "succeeded"
 
         # 2. Presets and genomic coordinates are never treated as files.
         for field_name, value in (
@@ -660,10 +594,8 @@ def test_2181_reads_extract_online_only_bed_admission_and_controls(
                 field_name: value,
                 "outdir": str(outdir),
             }
-            est_status, est = _http_json(
-                f"{base}/v1/estimate",
-                token,
-                body={"op": "reads/extract", "params": payload},
+            est_status, est = client.request(
+                "POST", "/estimate", {"op": "reads/extract", "params": payload}
             )
             assert est_status == 200
             assert not any(
@@ -683,7 +615,3 @@ def test_2181_reads_extract_online_only_bed_admission_and_controls(
         assert preset_entries.entries == ()
 
         assert attempts == []
-    finally:
-        server.shutdown()
-        server.server_close()
-        manager.shutdown()

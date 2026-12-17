@@ -6,6 +6,9 @@ import json
 import zipfile
 
 from tests.microarray_cli_helpers import cached_cli as cached_cli
+from tests.microarray_template_cache import (
+    packaged_templates as packaged_templates,
+)
 
 
 def test_microarray_compare_reconciles_par_and_male_haploid_x(tmp_path, cached_cli):

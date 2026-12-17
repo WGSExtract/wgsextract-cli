@@ -10,18 +10,35 @@ chains) and runs the command end to end (#2609).
 import gzip
 import json
 import random
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
+import pytest
+
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import state_directory_setting
-from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam, write_fasta
-from tests.microarray_helpers import install_all_sites
+from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
+from tests.microarray_helpers import install_all_sites, kit_text
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index_text,
+    install_cached_build_parser,
+    run_cli_in_process,
+)
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
 # rsID, GRCh37 position on chr1, and the sample's genotype there.
 MARKERS = [("rs101", 1000, "AC"), ("rs102", 2000, "CC"), ("rs103", 3000, "AA")]
+
+
+@pytest.fixture(autouse=True)
+def _fast_microarray_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_fast_htslib_queries(monkeypatch)
+    install_cached_build_parser(monkeypatch)
 
 
 def _library(root: Path) -> tuple[Path, str]:
@@ -44,14 +61,12 @@ def _library(root: Path) -> tuple[Path, str]:
         "".join(f"{rsid}\t1\t{pos}\t\n" for rsid, pos, _ in MARKERS), encoding="utf-8"
     )
     # The bootstrap's Y-SNP set: once resolved as the genome-wide target.
-    y_snps = root / "snps_hg19.vcf"
-    y_snps.write_text(
+    fast_bgzip_index_text(
+        root / "snps_hg19.vcf.gz",
         "##fileformat=VCFv4.2\n##contig=<ID=chrY,length=59373566>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
         "chrY\t7000000\tSYN_Y1\tG\tA\t.\tPASS\t.\n",
-        encoding="utf-8",
     )
-    bgzip_index(y_snps)
     return fasta, "".join(seq)
 
 
@@ -84,15 +99,68 @@ def _bootstrap(library: Path) -> None:
         install_all_sites(library, build, formats=("23andMe_V3",))
 
 
-def _run(config: Path, bam: str, fasta: Path | str, outdir: Path, *extra: str):
-    return subprocess.run(
-        [sys.executable, "-m", "wgsextract_cli.main", "--config", str(config)]
-        + ["microarray", "--formats", "23andme_v3", "--input", bam]
-        + ["--ref", str(fasta), "--outdir", str(outdir), *extra],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
+@pytest.fixture(scope="module")
+def _library_inputs(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
+    root = tmp_path_factory.mktemp("microarray-library")
+    base = root / "base"
+    _, seq = _library(base)
+    bootstrapped = root / "bootstrapped"
+    shutil.copytree(base, bootstrapped)
+    _bootstrap(bootstrapped)
+    hs38_dir = root / "hs38"
+    hs38_dir.mkdir()
+    write_fasta(hs38_dir / "hs38.fa", {"chr1": seq}, assembly="GRCh38")
+    bam = _sample_bam(root, seq)
+    return SimpleNamespace(
+        base=base,
+        bootstrapped=bootstrapped,
+        hs38_dir=hs38_dir,
+        bam=bam,
     )
+
+
+def _copy_hs38(inputs: SimpleNamespace, dest_dir: Path) -> Path:
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("hs38.fa", "hs38.fa.fai", "hs38.dict"):
+        shutil.copyfile(inputs.hs38_dir / name, dest_dir / name)
+    return dest_dir / "hs38.fa"
+
+
+def _run(
+    config: Path,
+    bam: str,
+    fasta: Path | str,
+    outdir: Path,
+    *extra: str,
+    in_process: bool = True,
+) -> SimpleNamespace:
+    args = [
+        "--config",
+        str(config),
+        "microarray",
+        "--formats",
+        "23andme_v3",
+        "--input",
+        bam,
+        "--ref",
+        str(fasta),
+        "--outdir",
+        str(outdir),
+        *extra,
+    ]
+    if not in_process:
+        proc = subprocess.run(
+            [sys.executable, "-m", "wgsextract_cli.main", *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        return SimpleNamespace(
+            returncode=proc.returncode, stdout=proc.stdout, stderr=proc.stderr
+        )
+    rc, stdout, stderr = run_cli_in_process(args)
+    return SimpleNamespace(returncode=rc, stdout=stdout, stderr=stderr)
 
 
 def _config(tmp_path: Path, library: Path) -> Path:
@@ -108,7 +176,7 @@ def _config(tmp_path: Path, library: Path) -> Path:
 def _kit(path: Path) -> dict[str, str]:
     return {
         line.split("\t")[0]: line.split("\t")[3].strip()
-        for line in path.read_text(encoding="utf-8").splitlines()
+        for line in kit_text(path).splitlines()
         if not line.startswith("#")
     }
 
@@ -117,28 +185,42 @@ EXPECTED = {rsid: genotype for rsid, _, genotype in MARKERS}
 
 
 def test_microarray_calls_the_chip_markers_on_the_bootstrap_target(
-    tmp_path: Path,
+    tmp_path: Path, _library_inputs: SimpleNamespace
 ) -> None:
+    # Real subprocess contract: proves config loading and kit output across a process boundary.
     library = tmp_path / "reference"
-    fasta, seq = _library(library)
-    _bootstrap(library)
-    bam = _sample_bam(tmp_path, seq)
+    shutil.copytree(_library_inputs.bootstrapped, library)
+    fasta = library / "genomes" / "hg19.fa"
     outdir = tmp_path / "out"
 
-    run = _run(_config(tmp_path, library), bam, fasta, outdir)
+    run = _run(
+        _config(tmp_path, library),
+        _library_inputs.bam,
+        fasta,
+        outdir,
+        in_process=False,
+    )
 
     assert run.returncode == 0, run.stderr
-    assert _kit(outdir / "sample_23andMe_V3.txt") == EXPECTED
+    assert _kit(outdir / "sample_23andMe_V3.zip") == EXPECTED
     # A GRCh37 run reads no chain, and builds no target of its own (#2609).
     assert not list(library.rglob("*_ref.tab.gz"))
 
 
-def test_2609_a_library_without_bootstrap_v1_is_refused(tmp_path: Path) -> None:
+def test_2609_a_library_without_bootstrap_v1_is_refused(
+    tmp_path: Path, _library_inputs: SimpleNamespace
+) -> None:
     library = tmp_path / "reference"
-    fasta, seq = _library(library)
-    bam = _sample_bam(tmp_path, seq)
+    shutil.copytree(_library_inputs.base, library)
+    fasta = library / "genomes" / "hg19.fa"
 
-    run = _run(_config(tmp_path, library), bam, fasta, tmp_path / "out", "--json")
+    run = _run(
+        _config(tmp_path, library),
+        _library_inputs.bam,
+        fasta,
+        tmp_path / "out",
+        "--json",
+    )
 
     assert run.returncode == 2, run.stderr
     message = json.loads(run.stdout)["error"]["message"]
@@ -146,19 +228,23 @@ def test_2609_a_library_without_bootstrap_v1_is_refused(tmp_path: Path) -> None:
     assert not list(tmp_path.glob("out/*.txt"))
 
 
-def test_2609_a_legacy_ucsc_chain_is_not_read(tmp_path: Path) -> None:
+def test_2609_a_legacy_ucsc_chain_is_not_read(
+    tmp_path: Path, _library_inputs: SimpleNamespace
+) -> None:
     """A UCSC hg38ToHg19 chain an older release fetched is ignored: GRCh38
     input needs the bootstrap's Ensembl GRCh38_to_GRCh37 chain."""
     library = tmp_path / "reference"
-    _, seq = _library(library)
-    _bootstrap(library)
+    shutil.copytree(_library_inputs.bootstrapped, library)
     _identity_chain(library / "microarray" / "hg38ToHg19.over.chain.gz")
-    fasta = write_fasta(
-        library / "genomes" / "hs38.fa", {"chr1": seq}, assembly="GRCh38"
-    )
-    bam = _sample_bam(tmp_path, seq)
+    fasta = _copy_hs38(_library_inputs, library / "genomes")
 
-    run = _run(_config(tmp_path, library), bam, fasta, tmp_path / "out", "--json")
+    run = _run(
+        _config(tmp_path, library),
+        _library_inputs.bam,
+        fasta,
+        tmp_path / "out",
+        "--json",
+    )
 
     assert run.returncode == 2, run.stderr
     message = json.loads(run.stdout)["error"]["message"]
@@ -166,42 +252,38 @@ def test_2609_a_legacy_ucsc_chain_is_not_read(tmp_path: Path) -> None:
 
 
 def test_ref_outside_the_library_still_finds_the_library_liftover_chain(
-    tmp_path: Path,
+    tmp_path: Path, _library_inputs: SimpleNamespace
 ) -> None:
     """#429: `microarray --ref /elsewhere/hs38.fa` on hg38 input failed with
     "none was found in the reference library" although the configured library
     held the chain: the FASTA's directory had become the library."""
     library = tmp_path / "reference"
-    _, seq = _library(library)
-    _bootstrap(library)
+    shutil.copytree(_library_inputs.bootstrapped, library)
     _identity_chain(library / "microarray" / "GRCh38_to_GRCh37.chain.gz")
-    (tmp_path / "elsewhere").mkdir()
-    fasta = write_fasta(
-        tmp_path / "elsewhere" / "hs38.fa", {"chr1": seq}, assembly="GRCh38"
-    )
-    bam = _sample_bam(tmp_path, seq)
+    fasta = _copy_hs38(_library_inputs, tmp_path / "elsewhere")
     outdir = tmp_path / "out"
 
-    run = _run(_config(tmp_path, library), bam, fasta, outdir)
+    run = _run(_config(tmp_path, library), _library_inputs.bam, fasta, outdir)
 
     assert run.returncode == 0, run.stderr
-    assert _kit(outdir / "sample_23andMe_V3.txt") == EXPECTED
+    assert _kit(outdir / "sample_23andMe_V3.zip") == EXPECTED
 
 
 def test_a_missing_liftover_chain_names_the_directories_searched(
-    tmp_path: Path,
+    tmp_path: Path, _library_inputs: SimpleNamespace
 ) -> None:
     """#429: the error said only "the reference library", not where it looked."""
     library = tmp_path / "reference"
-    _, seq = _library(library)
-    _bootstrap(library)
-    (tmp_path / "elsewhere").mkdir()
-    fasta = write_fasta(
-        tmp_path / "elsewhere" / "hs38.fa", {"chr1": seq}, assembly="GRCh38"
-    )
-    bam = _sample_bam(tmp_path, seq)
+    shutil.copytree(_library_inputs.bootstrapped, library)
+    fasta = _copy_hs38(_library_inputs, tmp_path / "elsewhere")
 
-    run = _run(_config(tmp_path, library), bam, fasta, tmp_path / "out", "--json")
+    run = _run(
+        _config(tmp_path, library),
+        _library_inputs.bam,
+        fasta,
+        tmp_path / "out",
+        "--json",
+    )
 
     assert run.returncode == 2, run.stderr
     error = json.loads(run.stdout)["error"]
@@ -213,24 +295,22 @@ def test_a_missing_liftover_chain_names_the_directories_searched(
 
 
 def test_files_beside_an_outside_fasta_come_before_the_library(
-    tmp_path: Path,
+    tmp_path: Path, _library_inputs: SimpleNamespace
 ) -> None:
     """#429 review: a chain beside an outside FASTA (an older library layout)
     is found before the configured library; the all-sites target still comes
     from the configured library's bootstrap, and nothing is built."""
     library = tmp_path / "reference"
-    _library(library)
-    _bootstrap(library)
+    shutil.copytree(_library_inputs.bootstrapped, library)
     elsewhere = tmp_path / "elsewhere"
-    _, seq = _library(elsewhere)
+    shutil.copytree(_library_inputs.base, elsewhere)
     _identity_chain(elsewhere / "microarray" / "GRCh38_to_GRCh37.chain.gz")
-    fasta = write_fasta(elsewhere / "hs38.fa", {"chr1": seq}, assembly="GRCh38")
-    bam = _sample_bam(tmp_path, seq)
+    fasta = _copy_hs38(_library_inputs, elsewhere)
     outdir = tmp_path / "out"
 
-    run = _run(_config(tmp_path, library), bam, fasta, outdir)
+    run = _run(_config(tmp_path, library), _library_inputs.bam, fasta, outdir)
 
     assert run.returncode == 0, run.stderr
-    assert _kit(outdir / "sample_23andMe_V3.txt") == EXPECTED
+    assert _kit(outdir / "sample_23andMe_V3.zip") == EXPECTED
     assert not list(tmp_path.rglob("*_ref.tab.gz"))
     assert not list(library.rglob("*.chain.gz"))

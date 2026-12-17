@@ -1,13 +1,15 @@
 <script lang="ts">
   import { message } from "../locale.ts";
-  import { systemOpenable } from "../../../app/shared/artifact-type.ts";
+  import { canNativeOpen } from "../components/artifact-actions.ts";
   import { FolderOpen } from "@lucide/svelte";
   import StateNotice from "../components/StateNotice.svelte";
   import ArtifactActions from "../components/ArtifactActions.svelte";
   import { desktopLocation } from "../desktop-location.ts";
   import { exportDestination } from "../guided/export-destinations.ts";
   import { viewerFormat, type OpenViewer } from "../routes/access/viewer.ts";
+  import TermLink from "../routes/learn/TermLink.svelte";
   import ArtifactReader from "../tools/ArtifactReader.svelte";
+  import { describeJobActionError, formatTechnicalMeta, type JobActionErrorInfo } from "./action-errors.ts";
   import { JobRequestError, type Job, type JobsApi, type SavedOutput, type SavedSource } from "./api.ts";
   import { bytes } from "./format.ts";
   import { listedFile, resultError } from "./result-details.ts";
@@ -26,7 +28,7 @@
     openViewer?: OpenViewer;
     source?: SavedSource;
   } = $props();
-  const { remote } = desktopLocation();
+  const { remote, localDesktop } = desktopLocation();
   const outputs = $derived(job.result?.outputs ?? []);
   const recorded = $derived(outputs.map(listedFile));
   let checked = $state<SavedOutput[]>();
@@ -42,8 +44,10 @@
   );
   let revision = $state(0);
   let scope: AbortController;
-  let problem = $state("");
-  let actionError = $state("");
+  let checking = $state(false);
+  let problem = $state<JobActionErrorInfo>();
+  let actionError = $state<JobActionErrorInfo>();
+  const activeError = $derived(actionError ?? problem);
   let revealing = $state<string>();
   let reading = $state<{ receipt: string; kind: "report" | "variants" }>();
   let readerHeading = $state<HTMLElement>();
@@ -56,24 +60,34 @@
 
   $effect(() => {
     const target = job.id;
-    if (revision < 0 || demo || (recorded.length === 0 && job.op !== "microarray")) return;
+    if (revision < 0 || demo || (recorded.length === 0 && job.op !== "microarray")) {
+      checking = false;
+      return;
+    }
     const controller = (scope = new AbortController());
+    checking = true;
     checked = undefined;
     folderReceipt = undefined;
     source = undefined;
-    problem = "";
+    problem = undefined;
     void api
       .outputs(target, controller.signal)
       .then((value) => {
         if (!controller.signal.aborted) {
+          checking = false;
           checked = value.files;
           folderReceipt = value.folderReceipt;
           source = value.source;
         }
       })
       .catch((failure: unknown) => {
-        if (!controller.signal.aborted)
-          problem = resultError(failure instanceof JobRequestError ? failure.status : undefined);
+        if (!controller.signal.aborted) {
+          checking = false;
+          problem = describeJobActionError(failure, {
+            fallback: resultError(failure instanceof JobRequestError ? failure.status : undefined),
+            preferFallbackTitle: true,
+          });
+        }
       });
     return () => controller.abort();
   });
@@ -82,12 +96,16 @@
     if (!receipt || revealing) return;
     const active = scope;
     revealing = receipt;
-    actionError = "";
+    actionError = undefined;
     try {
       await api.reveal(job.id, receipt, active.signal);
     } catch (failure) {
-      if (!active.signal.aborted)
-        actionError = resultError(failure instanceof JobRequestError ? failure.status : undefined);
+      if (!active.signal.aborted) {
+        actionError = describeJobActionError(failure, {
+          fallback: resultError(failure instanceof JobRequestError ? failure.status : undefined),
+          preferFallbackTitle: true,
+        });
+      }
     } finally {
       revealing = undefined;
     }
@@ -97,7 +115,7 @@
 <section class="job-section" aria-labelledby="result-files-heading">
   <div class="section-head">
     <h2 id="result-files-heading">{text.files}</h2>
-    {#if folderReceipt && !remote()}
+    {#if folderReceipt && localDesktop()}
       <button
         type="button"
         class="ui-button"
@@ -133,7 +151,7 @@
             {@const receipt = file.receipt}
             {@const outputIndex = file.outputIndex}
             {@const reader =
-              job.op === "report" && file.role === "report_json"
+              job.op === "report/make" && file.role === "report_json"
                 ? "report"
                 : job.op === "vcf/export" && file.role === "variant_table" && /\.tsv$/i.test(file.name)
                   ? "variants"
@@ -142,7 +160,7 @@
               name={file.name}
               target={`jobs/${job.id}/${receipt}`}
               viewable={file.viewable === true}
-              nativeOpen={systemOpenable(file.name)}
+              nativeOpen={canNativeOpen(file.name)}
               openFirst={false}
               reveal={!folderReceipt}
               read={reader &&
@@ -166,38 +184,60 @@
         </li>
       {/each}
     </ul>
-    {#if !demo && !checked && !problem}<p class="job-muted" role="status">
+    {#if checking}<p class="job-muted" role="status">
         {message("next.ui.jobs.resultFiles.checking-saved-files")}
       </p>{/if}
   {:else}
     <p class="job-muted">{text.noFiles}</p>
   {/if}
-  {#if problem || actionError}
-    <StateNotice kind="failed" title={actionError || problem} announce={actionError ? "alert" : "status"}>
+  {#if activeError}
+    {@const technical = formatTechnicalMeta(activeError)}
+    <StateNotice
+      kind="failed"
+      title={activeError.title}
+      announce={actionError ? "alert" : "status"}
+      description={activeError.detail || technical ? fileErrorDetails : undefined}
+    >
       {#snippet actions()}
+        {#if activeError.recoverable === "reload"}
+          <button type="button" class="job-button" onclick={() => window.location.reload()}>
+            {text.actionReload}
+          </button>
+        {/if}
         <button
           type="button"
           class="job-button"
           onclick={() => {
-            actionError = "";
+            actionError = undefined;
             revision++;
           }}
         >
           {message("next.ui.jobs.resultFiles.refresh-files")}
         </button>
+        <button
+          type="button"
+          class="job-button"
+          onclick={() => {
+            actionError = undefined;
+            problem = undefined;
+          }}
+        >
+          {text.actionDismiss}
+        </button>
       {/snippet}
     </StateNotice>
   {/if}
   {#if guides.length}
-    <details class="file-explainer job-log">
-      <summary>{message("next.ui.jobs.resultFiles.what-are-these-files")}</summary>
+    <div class="file-explainer job-muted">
+      <p>{message("next.ui.jobs.resultFiles.these-are-tables-of-genetic-markers")}</p>
       <p>
-        {message("next.ui.jobs.resultFiles.these-are-tables-of-genetic-markers")}
+        <TermLink mode="tooltip" term="kit" /><span class="term-sep" aria-hidden="true">·</span><a
+          href="/next/learn/files/kits"
+        >
+          {message("next.ui.jobs.resultFiles.dna-test-exports-and-their-limits")}
+        </a>
       </p>
-      <p>
-        <a href="/next/learn/files/kits">{message("next.ui.jobs.resultFiles.dna-test-exports-and-their-limits")}</a>
-      </p>
-    </details>
+    </div>
   {/if}
 </section>
 
@@ -239,7 +279,34 @@
   </section>
 {/if}
 
+{#snippet fileErrorDetails()}
+  {#if activeError}
+    {#if activeError.detail}<p class="action-error-detail">{activeError.detail}</p>{/if}
+    {@const technical = formatTechnicalMeta(activeError)}
+    {#if technical}
+      <details class="action-error-technical">
+        <summary>{message("next.jobs.failure.technical")}</summary>
+        <p><code>{technical}</code></p>
+      </details>
+    {/if}
+  {/if}
+{/snippet}
+
 <style>
+  .action-error-detail {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .action-error-technical {
+    margin-top: 4px;
+  }
+  .action-error-technical summary {
+    cursor: pointer;
+    width: fit-content;
+  }
+  .action-error-technical p {
+    margin: 4px 0 0;
+  }
   .section-head {
     display: flex;
     flex-wrap: wrap;
@@ -254,6 +321,9 @@
   .result-file {
     flex-wrap: wrap;
     padding: 14px 16px;
+  }
+  .result-file .sheet-row-main {
+    flex: 1 1 14rem;
   }
   .result-file samp,
   .guides samp {

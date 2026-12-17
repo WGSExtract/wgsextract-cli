@@ -2,9 +2,12 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -12,9 +15,383 @@ import (
 	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/classic"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
+
+const (
+	cliRuntimeProbeNegativeTTL = 30 * time.Second
+)
+
+var cliRuntimeProbeTimeout = 5 * time.Second
+
+type cliRuntimeStatus struct {
+	Ready      bool
+	PythonPath string
+	PixiAppDir string
+}
+
+func resolveExecutableFile(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if strings.ContainsAny(trimmed, `/\`) {
+		info, err := os.Stat(trimmed)
+		if err != nil || info.IsDir() {
+			return ""
+		}
+		abs, err := filepath.Abs(trimmed)
+		if err != nil {
+			return filepath.Clean(trimmed)
+		}
+		return filepath.Clean(abs)
+	}
+	found, err := exec.LookPath(trimmed)
+	if err != nil {
+		return ""
+	}
+	return filepath.Clean(found)
+}
+
+// pixiAppDirForPython returns the Pixi project root directory when pyPath is inside a
+// Pixi environment (<appDir>/.pixi/envs/<env>/[bin/]python[.exe]) and the default
+// environment's conda-meta/pixi marker file is present.
+func pixiAppDirForPython(pyPath string) string {
+	if pyPath == "" {
+		return ""
+	}
+	prefix := filepath.Dir(pyPath)
+	if strings.EqualFold(filepath.Base(prefix), "bin") {
+		prefix = filepath.Dir(prefix)
+	}
+	envsDir := filepath.Dir(prefix)
+	if !strings.EqualFold(filepath.Base(envsDir), "envs") {
+		return ""
+	}
+	dotPixi := filepath.Dir(envsDir)
+	if !strings.EqualFold(filepath.Base(dotPixi), ".pixi") {
+		return ""
+	}
+	marker := filepath.Join(envsDir, "default", "conda-meta", "pixi")
+	info, err := os.Stat(marker)
+	if err != nil || info.IsDir() {
+		return ""
+	}
+	return filepath.Dir(dotPixi)
+}
+
+func hasSiblingWgsextractCLI(pyPath string) bool {
+	if pyPath == "" {
+		return false
+	}
+	dir := filepath.Dir(pyPath)
+	candidates := []string{
+		filepath.Join(dir, "wgsextract"),
+		filepath.Join(dir, "wgsextract.exe"),
+		filepath.Join(dir, "Scripts", "wgsextract.exe"),
+	}
+	for _, candidate := range candidates {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
+func isWgsextractWrapperPath(scriptPath string) bool {
+	base := strings.ToLower(filepath.Base(strings.ReplaceAll(strings.TrimSpace(scriptPath), "\\", "/")))
+	return base == "run-wgsextract.sh" || base == "run-wgsextract.ps1"
+}
+
+func (s *Server) isOnlineOnlyPath(ctx context.Context, target string) bool {
+	if strings.TrimSpace(target) == "" {
+		return false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	check := s.cfg.IsOnlineOnlyPath
+	if check == nil {
+		check = dataless.IsOnlineOnlyPath
+	}
+	offline, err := check(ctx, target)
+	return err != nil || offline
+}
+
+func (s *Server) invalidateCLIRuntimeProbeCache() {
+	s.cliRuntimeProbeMu.Lock()
+	s.cliRuntimeProbePath = ""
+	s.cliRuntimeProbeOK = false
+	s.cliRuntimeProbeDone = false
+	s.cliRuntimeProbeAt = time.Time{}
+	s.cliRuntimeProbeMu.Unlock()
+}
+
+func (s *Server) probePythonImportsWgsextract(ctx context.Context, pyPath string) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil || s.isOnlineOnlyPath(ctx, pyPath) {
+		return false
+	}
+
+	s.cliRuntimeProbeMu.Lock()
+	if s.cliRuntimeProbeDone && s.cliRuntimeProbePath == pyPath {
+		if s.cliRuntimeProbeOK {
+			s.cliRuntimeProbeMu.Unlock()
+			return true
+		}
+		if time.Since(s.cliRuntimeProbeAt) < cliRuntimeProbeNegativeTTL {
+			s.cliRuntimeProbeMu.Unlock()
+			return false
+		}
+	}
+	s.cliRuntimeProbeMu.Unlock()
+
+	probeCtx, cancel := context.WithTimeout(ctx, cliRuntimeProbeTimeout)
+	defer cancel()
+
+	res, startErr := jobs.RunHardenedPython(probeCtx, jobs.PythonRunOptions{
+		Executable: pyPath,
+		Args:       []string{"-c", "import wgsextract_cli"},
+	})
+	var runErr error
+	if startErr != nil {
+		runErr = startErr
+	} else if res != nil {
+		if res.WaitErr != nil {
+			runErr = res.WaitErr
+		} else if res.TerminateErr != nil {
+			runErr = res.TerminateErr
+		}
+	}
+
+	// Never cache client cancellation or probe timeout as either a positive or
+	// negative result (a timed-out probe that traps SIGTERM and exits 0 must not
+	// be cached as healthy).
+	if ctx.Err() != nil || probeCtx.Err() != nil ||
+		errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) {
+		return false
+	}
+
+	if runErr == nil {
+		s.cliRuntimeProbeMu.Lock()
+		s.cliRuntimeProbePath = pyPath
+		s.cliRuntimeProbeOK = true
+		s.cliRuntimeProbeDone = true
+		s.cliRuntimeProbeAt = time.Now()
+		s.cliRuntimeProbeMu.Unlock()
+		return true
+	}
+
+	s.cliRuntimeProbeMu.Lock()
+	s.cliRuntimeProbePath = pyPath
+	s.cliRuntimeProbeOK = false
+	s.cliRuntimeProbeDone = true
+	s.cliRuntimeProbeAt = time.Now()
+	s.cliRuntimeProbeMu.Unlock()
+	return false
+}
+
+// detectWorkingCLIRuntime reports whether wgsextractd has a working configured --python
+// or installed desktop CLI runtime available for Classic setup status and data sources.
+func (s *Server) detectWorkingCLIRuntime(ctx context.Context) cliRuntimeStatus {
+	if configured := strings.TrimSpace(s.cfg.PythonExecutable); configured != "" {
+		pyPath := resolveExecutableFile(configured)
+		if pyPath == "" || s.isOnlineOnlyPath(ctx, pyPath) {
+			return cliRuntimeStatus{}
+		}
+		if appDir := pixiAppDirForPython(pyPath); appDir != "" {
+			return cliRuntimeStatus{Ready: true, PythonPath: pyPath, PixiAppDir: appDir}
+		}
+		if hasSiblingWgsextractCLI(pyPath) || s.probePythonImportsWgsextract(ctx, pyPath) {
+			return cliRuntimeStatus{Ready: true, PythonPath: pyPath}
+		}
+		return cliRuntimeStatus{}
+	}
+	if strings.TrimSpace(s.cfg.AppSupportDir) != "" || strings.TrimSpace(os.Getenv("WGSEXTRACT_APP_DIR")) != "" {
+		if pyPath, _ := jobs.ResolveInstalledRuntimePython(s.cfg.AppSupportDir); pyPath != "" {
+			if s.isOnlineOnlyPath(ctx, pyPath) {
+				return cliRuntimeStatus{}
+			}
+			return cliRuntimeStatus{
+				Ready:      true,
+				PythonPath: pyPath,
+				PixiAppDir: pixiAppDirForPython(pyPath),
+			}
+		}
+	}
+	return cliRuntimeStatus{}
+}
+
+func (s *Server) cliRuntimeReadyForManifest(ctx context.Context, manifest *runner.BundleManifest) bool {
+	if manifest == nil {
+		return false
+	}
+	if manifest.ID != "" && manifest.ID != "wgs-extract" {
+		return false
+	}
+	return s.detectWorkingCLIRuntime(ctx).Ready
+}
+
+func (s *Server) classicCLIExtraEnv(ctx context.Context, base map[string]string) map[string]string {
+	var out map[string]string
+	if len(base) > 0 {
+		out = make(map[string]string, len(base)+1)
+		for k, v := range base {
+			out[k] = v
+		}
+	}
+	if strings.TrimSpace(os.Getenv("WGSEXTRACT_APP_DIR")) != "" {
+		return out
+	}
+	rt := s.detectWorkingCLIRuntime(ctx)
+	if rt.Ready && rt.PixiAppDir != "" {
+		if out == nil {
+			out = make(map[string]string, 1)
+		}
+		out["WGSEXTRACT_APP_DIR"] = rt.PixiAppDir
+	}
+	return out
+}
+
+func (s *Server) runDataSourceWithConfiguredPython(
+	ctx context.Context,
+	spec *runner.DataSourceSpec,
+	cmdCtx runner.CommandContext,
+	bundleRoot string,
+	manifest *runner.BundleManifest,
+) (map[string]any, bool, error) {
+	if spec == nil || !isWgsextractWrapperPath(spec.Path) || strings.TrimSpace(s.cfg.PythonExecutable) == "" {
+		return nil, false, nil
+	}
+	if pyPath := resolveExecutableFile(s.cfg.PythonExecutable); pyPath != "" {
+		if err := runner.CheckOnlineOnlyPath(ctx, pyPath, bundleRoot, s.cfg.IsOnlineOnlyPath); err != nil {
+			return nil, true, err
+		}
+	}
+	rt := s.detectWorkingCLIRuntime(ctx)
+	if !rt.Ready || rt.PythonPath == "" {
+		return nil, false, nil
+	}
+	if err := runner.ValidateDataSourceSpec(spec); err != nil {
+		return nil, true, err
+	}
+	workingDir := bundleRoot
+	if spec.WorkingDirectory != "" {
+		var err error
+		workingDir, err = runner.ResolveBundlePath(spec.WorkingDirectory, bundleRoot)
+		if err != nil {
+			return nil, true, err
+		}
+	}
+	if cmdCtx.BundleRootPath == "" {
+		cmdCtx.BundleRootPath = bundleRoot
+	}
+	resolvedCtx, err := runner.ContextWithFileState(ctx, cmdCtx, bundleRoot, s.cfg.IsOnlineOnlyPath)
+	if err != nil {
+		return nil, true, err
+	}
+	dsCmd := runner.CommandSpec{
+		Executable:        spec.Path,
+		Arguments:         spec.Arguments,
+		OptionalArguments: spec.OptionalArguments,
+	}
+	if err := runner.ValidateRenderedArguments(manifest, dsCmd, resolvedCtx); err != nil {
+		return nil, true, err
+	}
+	rendered := runner.RenderedCommand(dsCmd, resolvedCtx)
+
+	wsDir := s.activeWorkspaceDir()
+	configPath := strings.TrimSpace(os.Getenv("WGSEXTRACT_GUI_CONFIG_PATH"))
+	if configPath == "" {
+		configPath = s.activeConfigFilePath()
+	}
+	if configPath == "" {
+		if wsDir != "" {
+			configPath = filepath.Join(wsDir, "config.toml")
+		} else {
+			configPath = filepath.Join(bundleRoot, "config.toml")
+		}
+	}
+
+	absWorkingDir, err := filepath.Abs(workingDir)
+	if err != nil {
+		return nil, true, err
+	}
+	if configPath == "~" || strings.HasPrefix(configPath, "~/") || (runtime.GOOS == "windows" && strings.HasPrefix(configPath, `~\`)) {
+		if home, herr := os.UserHomeDir(); herr == nil && home != "" {
+			if configPath == "~" {
+				configPath = home
+			} else {
+				configPath = filepath.Join(home, configPath[2:])
+			}
+		}
+	}
+	if !filepath.IsAbs(configPath) {
+		configPath = filepath.Join(absWorkingDir, configPath)
+	}
+	configPath, err = filepath.Abs(configPath)
+	if err != nil {
+		return nil, true, err
+	}
+
+	pyArgs := make([]string, 0, len(rendered.Arguments)+4)
+	pyArgs = append(pyArgs, "-m", "wgsextract_cli", "--config", configPath)
+	pyArgs = append(pyArgs, rendered.Arguments...)
+
+	// Admit the FINAL invocation, including both the resolved Python interpreter
+	// and the exact resolved --config path.
+	if err := runner.CheckOnlineOnlyPath(ctx, configPath, absWorkingDir, s.cfg.IsOnlineOnlyPath); err != nil {
+		return nil, true, err
+	}
+	if err := runner.CheckCommandInputsOnlineOnly(ctx, &dsCmd, resolvedCtx, rt.PythonPath, pyArgs, bundleRoot, s.cfg.IsOnlineOnlyPath); err != nil {
+		return nil, true, err
+	}
+
+	envOverrides := runner.BundleEnvironment(bundleRoot, wsDir, s.cfg.AppSupportDir)
+	envOverrides["WGSEXTRACT_GUI_DATA_SOURCE"] = "1"
+	for k, v := range cmdCtx.FieldValues {
+		if v != nil {
+			envOverrides["WGSEXTRACT_GUI_FIELD_"+runner.EnvironmentKey(k)] = fmt.Sprint(v)
+		}
+	}
+	for k, v := range cmdCtx.ConfigValues {
+		if v != nil {
+			envOverrides["WGSEXTRACT_GUI_CONFIG_"+runner.EnvironmentKey(k)] = fmt.Sprint(v)
+		}
+	}
+	for k, v := range spec.Environment {
+		envOverrides[k] = runner.Interpolate(v, resolvedCtx)
+	}
+
+	timeout := runner.DefaultDataSourceTimeout()
+	if spec.TimeoutSeconds > 0 {
+		timeout = time.Duration(spec.TimeoutSeconds * float64(time.Second))
+	}
+
+	baseEnv := jobs.PythonBridgeEnv(os.Environ(), rt.PythonPath)
+	res, err := s.pm.Run(ctx, rt.PythonPath, pyArgs, runner.RunOptions{
+		Cwd:            workingDir,
+		Env:            runner.MergeEnvironment(baseEnv, envOverrides),
+		Timeout:        timeout,
+		MaxOutputBytes: classic.MaxTransformInputBytes,
+	})
+	if err != nil {
+		return nil, true, err
+	}
+	if res.ExitCode == nil || *res.ExitCode != 0 {
+		return nil, true, runner.NewDataSourceProcessError(spec.Path, res.ExitCode, res.Stderr)
+	}
+	payload, derr := runner.DecodeDataSourceStdout(spec.Path, res.Stdout, spec.Transform)
+	return payload, true, derr
+}
 
 var nextSetupToolNameRe = regexp.MustCompile(`^[A-Za-z0-9][\w.-]{0,47}$`)
 
@@ -187,6 +564,11 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 		summary runner.SetupSummary
 		err     error
 	)
+	defer func() {
+		s.invalidateCLIRuntimeProbeCache()
+		s.invalidateToolsCache()
+		s.invalidateReferencesCache()
+	}()
 	if isSetup {
 		summary, err = runner.RunSetup(runCtx, snap.manifest, snap.bundleRoot, s.pm, func(ev runner.SetupEvent) {
 			if ev.Type == "complete" {
@@ -294,36 +676,29 @@ func (s *Server) handleSetupReportProblem(w http.ResponseWriter, r *http.Request
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "This app has no place to report setup problems.", Code: "not_found"}, false)
 		return
 	}
-	u, err := url.Parse(snap.manifest.Setup.ProblemReport.URL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	builtURL, err := policy.Default().AuthorizeAndBuildSetupProblemReportURL(
+		s.policyNetworkSettings(),
+		policy.SetupProblemReportSpec{
+			URL:   snap.manifest.Setup.ProblemReport.URL,
+			Field: snap.manifest.Setup.ProblemReport.Field,
+		},
+		policy.SetupProblem{
+			Title:   strings.TrimSpace(body.Title),
+			Details: strings.TrimSpace(body.Details),
+		},
+		policy.DefaultSetupProblemReportEnvironment(s.cfg.AppVersion, snap.manifest.Version),
+	)
+	if err != nil {
+		if errors.Is(err, policy.ErrNetworkActivityDenied) {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "This operation is not allowed by the Network mode setting.", Code: "network_disallowed"}, false)
+			return
+		}
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Invalid problem report URL.", Code: "not_found"}, false)
 		return
 	}
-	q := u.Query()
-	if strings.TrimSpace(body.Title) != "" {
-		q.Set("title", strings.TrimSpace(body.Title))
-	}
-	field := snap.manifest.Setup.ProblemReport.Field
-	if field == "" {
-		field = "body"
-	}
-	diagLines := []string{
-		fmt.Sprintf("OS: %s/%s", runtime.GOOS, runtime.GOARCH),
-	}
-	if s.cfg.AppVersion != "" {
-		diagLines = append(diagLines, "App version: "+s.cfg.AppVersion)
-	}
-	if snap.manifest.Version != "" {
-		diagLines = append(diagLines, "Bundle version: "+snap.manifest.Version)
-	}
-	if strings.TrimSpace(body.Details) != "" {
-		diagLines = append(diagLines, "", strings.TrimSpace(body.Details))
-	}
-	q.Set(field, strings.Join(diagLines, "\n"))
-	u.RawQuery = q.Encode()
 
 	// Open via detached opener strictly OUTSIDE ProcessManager kill list.
-	if err := opener.OpenURL(r.Context(), u.String(), s.openerOptions()); err != nil {
+	if err := opener.OpenURL(r.Context(), builtURL.String(), s.openerOptions()); err != nil {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Message: "Could not open problem report URL."}, false)
 		return
 	}
@@ -366,8 +741,9 @@ func (s *Server) handleNextSetup(w http.ResponseWriter, r *http.Request, info re
 		lastRun = sr["status"]
 	}
 	resp := map[string]any{
-		"revision": snap.setupRevision,
-		"steps":    steps,
+		"revision":        snap.setupRevision,
+		"steps":           steps,
+		"cliRuntimeReady": s.detectWorkingCLIRuntime(r.Context()).Ready,
 	}
 	if lastRun != nil {
 		resp["lastRun"] = lastRun
@@ -421,30 +797,21 @@ func (s *Server) handleNextSetupToolStream(w http.ResponseWriter, r *http.Reques
 	}
 
 	// Probe tool inventory to confirm eligibility and license requirement.
-	var inv map[string]any
-	if s.cfg.ToolsInventoryProvider != nil {
-		var err error
-		inv, err = s.cfg.ToolsInventoryProvider(r.Context(), true)
-		if err != nil {
-			writeHTTPError(w, err, false)
-			return
-		}
-	} else {
-		inv = s.checkNextTools(r.Context(), true)
+	rawInv, err := s.cachedNextTools(r.Context(), true, false)
+	if err != nil {
+		writeHTTPError(w, err, false)
+		return
 	}
 
-	var matchedTool map[string]any
-	if inv["status"] == "ok" {
-		if rawTools, ok := inv["tools"].([]any); ok {
-			for _, item := range rawTools {
-				m, ok := item.(map[string]any)
-				if !ok {
-					continue
-				}
-				if m["name"] == body.Tool && m["group"] == "optional" {
-					matchedTool = m
-					break
-				}
+	var parsedInv toolInventorySummary
+	_ = json.Unmarshal(rawInv, &parsedInv)
+	var matchedTool *toolEligibilityEntry
+	if parsedInv.Status == "ok" {
+		for i := range parsedInv.Tools {
+			item := &parsedInv.Tools[i]
+			if item.Name == body.Tool && item.Group == "optional" {
+				matchedTool = item
+				break
 			}
 		}
 	}
@@ -452,20 +819,20 @@ func (s *Server) handleNextSetupToolStream(w http.ResponseWriter, r *http.Reques
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "This tool action is no longer available. Check installed tools again.", Code: "conflict"}, false)
 		return
 	}
-	canAct := false
+	canAct := matchedTool.CanUninstall
 	if install {
-		canAct, _ = matchedTool["canInstall"].(bool)
-	} else {
-		canAct, _ = matchedTool["canUninstall"].(bool)
+		canAct = matchedTool.CanInstall
 	}
 	if !canAct {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "This tool action is no longer available. Check installed tools again.", Code: "conflict"}, false)
 		return
 	}
-	licenseReq, _ := matchedTool["licenseAcceptanceRequired"].(bool)
+	licenseReq := matchedTool.LicenseAcceptanceRequired
 	if install && licenseReq {
-		licMap, _ := matchedTool["license"].(map[string]any)
-		licURL, _ := licMap["url"].(string)
+		licURL := ""
+		if matchedTool.License != nil {
+			licURL = matchedTool.License.URL
+		}
 		if !body.AcceptLicense || licURL == "" || body.LicenseURL != licURL {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "Review and accept the current tool license before installing.", Code: "license_required"}, false)
 			return
@@ -516,6 +883,7 @@ func (s *Server) handleNextSetupToolStream(w http.ResponseWriter, r *http.Reques
 		sw.Close()
 	}()
 
+	defer s.invalidateToolsCache()
 	runErr := s.setupLocker.WithLock(snap.bundleRoot, func() error {
 		if install {
 			if herr := s.checkDownloadPolicy(false, body.AllowDownload, true); herr != nil {
@@ -536,6 +904,7 @@ func (s *Server) handleNextSetupToolStream(w http.ResponseWriter, r *http.Reques
 			Manifest:         snap.manifest,
 			UsersWorkspace:   s.activeWorkspaceDir(),
 			AppDataDir:       s.cfg.AppSupportDir,
+			ExtraEnv:         s.classicCLIExtraEnv(runCtx, nil),
 			IsOnlineOnlyPath: s.cfg.IsOnlineOnlyPath,
 		})
 		return err
@@ -583,10 +952,22 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 		return
 	}
 
-	// Acquire move lock BEFORE starting stream so stale revision/generation checks are
-	// re-evaluated atomically under the lock and return HTTP 409/412 cleanly.
+	// Serialize workspace relocation with bundle transitions (lock order: bundleTransitionMu ->
+	// workspaceMoveMu -> bundleMu) BEFORE starting the stream so stale revision/generation checks
+	// are evaluated atomically and no bundle load can overlap a workspace move or reject its
+	// post-move state.json rewrite.
+	s.bundleTransitionMu.Lock()
+	defer s.bundleTransitionMu.Unlock()
 	s.workspaceMoveMu.Lock()
 	defer s.workspaceMoveMu.Unlock()
+
+	s.bundleMu.RLock()
+	transitioning := s.setupContextChanging
+	s.bundleMu.RUnlock()
+	if transitioning {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusPreconditionFailed, Message: "bundleStateStale", Code: "stale_bundle_generation"}, false)
+		return
+	}
 
 	if herr := s.assertCurrentBundleGenerationHeader(r); herr != nil {
 		writeHTTPError(w, herr, false)
@@ -596,11 +977,20 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 		writeHTTPError(w, herr, false)
 		return
 	}
-	if s.snapshotWorkspace().nativeJobs != nil || s.mcpHandler != nil {
+	if s.mcpHandler != nil {
 		writeHTTPError(w, &auth.HTTPError{
 			Status:  http.StatusConflict,
 			Code:    "workspace_move_unsupported",
-			Message: "Workspace moves are not available while native job-manager or MCP mode is active.",
+			Message: "Workspace moves are not available while MCP mode is active.",
+		}, false)
+		return
+	}
+	prevWS := s.snapshotWorkspace()
+	if prevWS.nativeJobs != nil && prevWS.nativeJobs.HasActiveJobs() {
+		writeHTTPError(w, &auth.HTTPError{
+			Status:  http.StatusConflict,
+			Code:    "workspace_move_busy",
+			Message: "Wait for running or queued jobs to finish before moving the workspace.",
 		}, false)
 		return
 	}
@@ -635,6 +1025,73 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 	}()
 
 	oldWS := s.activeWorkspaceDir()
+	// Snapshot native service options and stop idle nativeJobs BEFORE moving files
+	// so owner.guard and open handles never block directory relocation.
+	var (
+		hadNativeJobs   bool
+		origJobsOpts    jobs.ManagerOptions
+		hadNativeLib    bool
+		rebindLibOnMove bool
+		origLibOpts     library.Options
+	)
+	if prevWS.nativeJobs != nil {
+		hadNativeJobs = true
+		origJobsOpts = prevWS.nativeJobs.RelocateOptions("", "")
+	}
+	if prevWS.nativeLibrary != nil {
+		hadNativeLib = true
+		rebindLibOnMove = s.cfg.WorkspaceMoveFunc == nil
+		origLibOpts = prevWS.nativeLibrary.RelocateOptions("", "")
+	}
+	rebindNative := func(fromRoot, toRoot string) error {
+		relocating := fromRoot != "" && toRoot != ""
+		restoreLib := hadNativeLib && (!relocating || rebindLibOnMove)
+		if !hadNativeJobs && !restoreLib {
+			return nil
+		}
+		var newLib *library.Service
+		if restoreLib {
+			lopts := origLibOpts
+			if relocating {
+				lopts = prevWS.nativeLibrary.RelocateOptions(fromRoot, toRoot)
+			}
+			newLib = library.NewService(lopts)
+		}
+		if hadNativeJobs {
+			opts := origJobsOpts
+			if relocating {
+				opts = prevWS.nativeJobs.RelocateOptions(fromRoot, toRoot)
+				opts.Allowed = s.mergeConfiguredDataRoots(opts.Allowed)
+			}
+			newMgr, merr := jobs.NewManager(opts)
+			if merr != nil {
+				// Decouple library restoration from job-manager restart: still publish
+				// the reopened library service so it is never left closed/detached while
+				// reporting the job-manager error separately.
+				if newLib != nil {
+					s.UpdateNativeLibrary(newLib)
+				}
+				return merr
+			}
+			s.rebindNativeServices(newMgr, newLib)
+			return nil
+		}
+		if newLib != nil {
+			s.UpdateNativeLibrary(newLib)
+		}
+		return nil
+	}
+	if prevWS.nativeLibrary != nil {
+		_ = prevWS.nativeLibrary.Close()
+	}
+	if hadNativeJobs {
+		s.detachWorkspaceForMove()
+		s.detachNativeJobsForMove()
+		stopCtx, stopCancel := context.WithTimeout(r.Context(), 5*time.Second)
+		_ = prevWS.nativeJobs.Close(stopCtx)
+		stopCancel()
+	}
+
 	var (
 		newWorkspaceDir string
 		remaining       string
@@ -652,39 +1109,71 @@ func (s *Server) handleWorkspaceMove(w http.ResponseWriter, r *http.Request, inf
 			_ = sw.Emit(ev)
 		})
 	}
+	finalizeRelocatedWorkspace := func(targetWS string) (string, int64, error) {
+		// Stop any running managed job server and invalidate the old proxy snapshot BEFORE committing
+		// the new workspace location and emitting completion.
+		if jm := s.currentJobManager(); jm != nil {
+			if jm.ActiveAddress() != nil {
+				stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_ = jm.Stop(stopCtx, nil)
+				cancel()
+			}
+			if targetWS != "" {
+				jm.UpdateUsersWorkspace(targetWS)
+			}
+		}
+		s.detachWorkspaceForMove()
+
+		// Atomically update workspace path, config path, workspaceMoveRevision, and bundleGeneration
+		// BEFORE rebinding native services and emitting completion.
+		s.bundleMu.Lock()
+		if targetWS != "" {
+			s.workspaceDir = targetWS
+			if s.configFilePath != "" && oldWS != "" && isSameOrInsidePath(oldWS, s.configFilePath) {
+				s.configFilePath = relocatePathPrefix(s.configFilePath, oldWS, targetWS)
+			}
+		}
+		s.workspaceMoveRevision = fmt.Sprintf("rev-%d", time.Now().UnixNano())
+		s.bundleGeneration++
+		rev := s.workspaceMoveRevision
+		gen := s.bundleGeneration
+		s.bundleMu.Unlock()
+		if rerr := rebindNative(oldWS, targetWS); rerr != nil {
+			return rev, gen, rerr
+		}
+		return rev, gen, nil
+	}
+
 	if err != nil {
-		_ = sw.EmitTerminal(map[string]any{"type": "error", "error": err.Error()})
+		var (
+			persistErr error
+			rebindErr  error
+		)
+		if newWorkspaceDir != "" && newWorkspaceDir != oldWS {
+			// Rollback could not restore oldWS; persist the actual destination in app settings
+			// and finalize the daemon onto the directory where the moved workspace files now live
+			// before reporting the state-write error.
+			persistErr = s.persistUsersWorkspace(snap.bundleRoot, snap.manifest, newWorkspaceDir)
+			_, _, rebindErr = finalizeRelocatedWorkspace(newWorkspaceDir)
+		} else {
+			rebindErr = rebindNative("", "")
+		}
+		errMsg := err.Error()
+		if persistErr != nil {
+			errMsg = fmt.Sprintf("%s (workspace files remain at %s, but could not persist usersWorkspaces: %v)", errMsg, newWorkspaceDir, persistErr)
+		}
+		if rebindErr != nil {
+			errMsg = fmt.Sprintf("%s (could not restart job manager: %v)", errMsg, rebindErr)
+		}
+		_ = sw.EmitTerminal(map[string]any{"type": "error", "error": errMsg})
 		return
 	}
 
-	// Stop any running managed job server and invalidate the old proxy snapshot BEFORE committing
-	// the new workspace location and emitting completion.
-	if jm := s.currentJobManager(); jm != nil {
-		if jm.ActiveAddress() != nil {
-			stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_ = jm.Stop(stopCtx, nil)
-			cancel()
-		}
-		if newWorkspaceDir != "" {
-			jm.UpdateUsersWorkspace(newWorkspaceDir)
-		}
+	rev, gen, rerr := finalizeRelocatedWorkspace(newWorkspaceDir)
+	if rerr != nil {
+		_ = sw.EmitTerminal(map[string]any{"type": "error", "error": "Moved workspace, but could not restart job manager: " + rerr.Error()})
+		return
 	}
-	_, _ = s.updateWorkspaceManaged(nil, "", false, true)
-
-	// Atomically update workspace path, config path, workspaceMoveRevision, and bundleGeneration
-	// BEFORE emitting completion.
-	s.bundleMu.Lock()
-	if newWorkspaceDir != "" {
-		s.workspaceDir = newWorkspaceDir
-		if s.configFilePath != "" && oldWS != "" && isSameOrInsidePath(oldWS, s.configFilePath) {
-			s.configFilePath = relocatePathPrefix(s.configFilePath, oldWS, newWorkspaceDir)
-		}
-	}
-	s.workspaceMoveRevision = fmt.Sprintf("rev-%d", time.Now().UnixNano())
-	s.bundleGeneration++
-	rev := s.workspaceMoveRevision
-	gen := s.bundleGeneration
-	s.bundleMu.Unlock()
 
 	complete := map[string]any{
 		"type":                  "complete",

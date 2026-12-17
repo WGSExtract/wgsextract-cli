@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import needs_htslib, run_wgsextract, vcf_calls
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_htslib, vcf_calls
 from tests.test_vep_run import _bam_with_snps, _vcf, ensembl_test_cache
 from tests.test_vep_run import fake_vep as fake_vep
 from wgsextract_cli import api

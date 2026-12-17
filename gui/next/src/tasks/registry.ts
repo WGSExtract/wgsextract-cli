@@ -1,3 +1,4 @@
+import { isHealthGatedTask } from "../../../app/shared/policy.ts";
 import { hirisplexOp, hirisplexTask } from "../guided/hirisplex-s.ts";
 import { message } from "../locale.ts";
 
@@ -81,7 +82,7 @@ export const taskOnlyTools: readonly TaskOnlyTool[] = [
     get label() {
       return message("next.jobs.task.lookup");
     },
-    ops: ["lookup"],
+    ops: ["lookup/variant"],
   },
   {
     slug: "fastq-archive",
@@ -105,11 +106,11 @@ export const taskOnlyTools: readonly TaskOnlyTool[] = [
     ops: ["ancestry/roh"],
   },
   {
-    slug: "report-delta",
+    slug: "report-diff",
     get label() {
       return message("next.jobs.task.reportDelta");
     },
-    ops: ["report-delta"],
+    ops: ["report/diff"],
   },
   {
     slug: "vcf-compare",
@@ -169,9 +170,15 @@ export const taskOnlyTools: readonly TaskOnlyTool[] = [
   },
 ];
 
-function task(definition: Omit<TaskDefinition, "name" | "about">, nameKey: string, aboutKey: string): TaskDefinition {
+function task(
+  definition: Omit<TaskDefinition, "name" | "about" | "health">,
+  nameKey: string,
+  aboutKey: string
+): TaskDefinition {
+  const health = isHealthGatedTask(definition.id);
   return {
     ...definition,
+    ...(health ? { health: true } : {}),
     get name() {
       return message(nameKey);
     },
@@ -278,7 +285,6 @@ export const tasks: readonly TaskDefinition[] = [
       kinds: [...genomes, "DFASTA"],
       page: "tools",
       parts: [{ tool: "report" }],
-      health: true,
       aliases: "Workflows Personal Report findings",
     },
     "next.tasks.personalReport.name",
@@ -290,9 +296,8 @@ export const tasks: readonly TaskDefinition[] = [
       group: "health",
       kinds: [...alignments, ...vcfKinds],
       page: "tools",
-      parts: [{ tool: "report-delta" }],
-      health: true,
-      aliases: "report delta compare reports",
+      parts: [{ tool: "report-diff" }],
+      aliases: "report diff delta compare reports",
     },
     "next.tasks.reportChanges.name",
     "next.tasks.reportChanges.about"
@@ -304,7 +309,6 @@ export const tasks: readonly TaskDefinition[] = [
       kinds: [...genomes, "DFASTA"],
       page: "tools",
       parts: [{ tool: "pharmacogenomics" }, { tool: "pharmgkb" }],
-      health: true,
       top: 10,
       aliases: "Pharmacogenomics pharmcat pharmgkb drugs",
     },
@@ -318,7 +322,6 @@ export const tasks: readonly TaskDefinition[] = [
       kinds: [...variants, "DFASTA"],
       page: "tools",
       parts: [{ tool: "pgs" }],
-      health: true,
       aliases: "polygenic risk score prs",
     },
     "next.tasks.pgs.name",
@@ -335,7 +338,7 @@ export const tasks: readonly TaskDefinition[] = [
         { tool: "coverage-sample" },
         { tool: "coverage" },
         { tool: "read-quality" },
-        { tool: "multiqc", ops: ["qc/multiqc"] },
+        { tool: "multiqc" },
         { tool: "contamination" },
         { tool: "vcf-quality" },
         { tool: "callability" },
@@ -367,7 +370,7 @@ export const tasks: readonly TaskDefinition[] = [
       group: "check",
       kinds: ["BAM", "FASTQ"],
       page: "tools",
-      parts: [{ tool: "convert-format", ops: ["bam/to-cram"] }, { tool: "fastq-archive" }],
+      parts: [{ tool: "convert-format", ops: ["reads/convert"] }, { tool: "fastq-archive" }],
       aliases: "compress cram archive smaller",
     },
     "next.tasks.saveSpace.name",
@@ -643,18 +646,6 @@ export const tasks: readonly TaskDefinition[] = [
     },
     "next.tasks.panelAudit.name",
     "next.tasks.panelAudit.about"
-  ),
-  task(
-    {
-      id: "multiqc-metrics",
-      group: "advanced",
-      kinds: [],
-      page: "tools",
-      parts: [{ tool: "multiqc", ops: ["qc/multiqc-metrics"] }],
-      aliases: "MultiQC metrics table",
-    },
-    "next.tasks.multiqcMetrics.name",
-    "next.tasks.multiqcMetrics.about"
   ),
   task(
     {

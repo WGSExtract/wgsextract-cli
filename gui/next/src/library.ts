@@ -40,6 +40,7 @@ export interface GenomeFile {
     index_blocker?: string;
     variant_problem?: string;
     variant_check_pending?: boolean;
+    plain_vcf?: boolean;
     fastq_uncompressed?: boolean;
     quick_compress?: boolean;
     quick_sort?: boolean;
@@ -123,23 +124,47 @@ async function json<T>(response: Response): Promise<T> {
 let latestLibraryRead = 0;
 const photoCleanupSignals = new WeakSet<AbortSignal>();
 
-export async function readLibrary(signal: AbortSignal, includeUnlisted = false, remote = false) {
+export interface ReadLibraryOptions {
+  staleOk?: boolean;
+}
+
+export type LibraryReadResult = Library & {
+  disks: Disk[];
+  stale: boolean;
+};
+
+export async function readLibrary(
+  signal: AbortSignal,
+  includeUnlisted = false,
+  remote = false,
+  options?: ReadLibraryOptions
+): Promise<LibraryReadResult | null> {
   if (!photoCleanupSignals.has(signal)) {
     photoCleanupSignals.add(signal);
     signal.addEventListener("abort", () => syncPersonPhotoCache([]), { once: true });
   }
   const readId = ++latestLibraryRead;
-  const endpoint = remote ? "/api/next/library" : includeUnlisted ? "/v1/library?include_unlisted=1" : "/v1/library";
-  const libraryResponse = await desktopFetch(endpoint, { signal });
+  const endpoint: `/api/${string}` | `/v1/${string}` = remote
+    ? "/api/next/library"
+    : includeUnlisted
+      ? "/v1/library?include_unlisted=1"
+      : "/v1/library";
+  // Signal stale-while-revalidate via header so the canonical library URL stays
+  // unchanged and servers without stale-ok support simply ignore the header.
+  const libraryResponse = await desktopFetch(endpoint, {
+    signal,
+    ...(options?.staleOk ? { headers: { "X-WGSE-Library-Stale-OK": "1" } } : {}),
+  });
   if (libraryResponse.status === 404) {
     await libraryResponse.body?.cancel();
     return null;
   }
+  const stale = libraryResponse.headers?.get("x-wgse-library-stale") === "1";
   const library = await json<WireLibrary>(libraryResponse);
   const people = library.people
     .filter((person) => !person.removed)
     .map((person) => ({ ...person, files: person.files.map(displayFile) }));
-  const disks = remote ? [] : await readDisks(signal, true);
+  const disks = remote || stale ? [] : await readDisks(signal, true);
   if (readId === latestLibraryRead && !signal.aborted) {
     syncPersonPhotoCache(people);
   }
@@ -149,7 +174,8 @@ export async function readLibrary(signal: AbortSignal, includeUnlisted = false, 
     unlisted: (library.unlisted ?? []).map(displayFile),
     version: library.version,
     disks,
-  } satisfies Library & { disks: Disk[] };
+    stale,
+  } satisfies LibraryReadResult;
 }
 
 export async function readDisks(signal: AbortSignal, optional = false): Promise<Disk[]> {
@@ -212,6 +238,10 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
+function positiveNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
 function parseProgressRecord(value: Record<string, unknown>): JobUpdate {
   const fraction = nonNegativeNumber(value.fraction);
   const scope = value.fraction_scope;
@@ -224,6 +254,7 @@ function parseProgressRecord(value: Record<string, unknown>): JobUpdate {
     fraction_scope: scope === "job" || scope === "step" ? scope : undefined,
     bytes_done: nonNegativeNumber(value.bytes_done),
     bytes_total: nonNegativeNumber(value.bytes_total),
+    bytes_per_second: positiveNumber(value.bytes_per_second),
     eta_s: nonNegativeNumber(value.eta_s),
     working_copy: readWorkingCopy(value.working_copy),
   };
@@ -314,6 +345,7 @@ export function watchJob(
       if (done) return;
       if (response.ok) {
         const value: unknown = await response.json().catch(() => undefined);
+        if (done) return;
         const status = isRecord(value) ? terminalJobStatus(value.status) : undefined;
         if (status) {
           finish(status);
@@ -331,6 +363,7 @@ export function watchJob(
         if (pendingStopIfUnresolved) cleanup();
       } else {
         await response.body?.cancel();
+        if (done) return;
         if (response.status < 500) {
           cleanup();
         } else if (pendingStopIfUnresolved) {

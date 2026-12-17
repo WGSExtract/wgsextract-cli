@@ -1,5 +1,7 @@
 """Running tools from the app's Pixi environments."""
 
+import contextlib
+import contextvars
 import inspect
 import json
 import os
@@ -9,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from collections.abc import Iterator
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
@@ -31,6 +34,9 @@ from wgsextract_cli.core.tool_catalog import (
     PIXI_TOOL_PACKAGES,
     WINDOWS_PIXI_SCRIPT_LAUNCHERS,
     _tool_executable_names,
+)
+from wgsextract_cli.core.tool_commands import (
+    windows_gatk_java_options as windows_gatk_java_options,
 )
 
 
@@ -246,6 +252,23 @@ class _Environment(NamedTuple):
 
 
 _metadata_lock = threading.Lock()
+_locked_query_batch: contextvars.ContextVar[
+    tuple[threading.Lock, dict[tuple[_Workspace, str], frozenset[str] | None]] | None
+] = contextvars.ContextVar("wgse_locked_query_batch", default=None)
+
+
+@contextlib.contextmanager
+def batch_locked_queries() -> Iterator[None]:
+    """Memoize fallback ``pixi list`` queries (including unavailable answers)
+    for the duration of one inventory report, without caching across calls."""
+    if _locked_query_batch.get() is not None:
+        yield
+        return
+    token = _locked_query_batch.set((threading.Lock(), {}))
+    try:
+        yield
+    finally:
+        _locked_query_batch.reset(token)
 
 
 class _PixiQueryUnavailable(Exception):
@@ -366,12 +389,27 @@ def _locked_packages(pixi_cmd: str, env: str) -> frozenset[str] | None:
                     )
                 if packages:  # Empty entries still need Pixi's stale-lockfile check.
                     return packages
+    batch = _locked_query_batch.get()
+    if batch is not None:
+        batch_lock, batch_cache = batch
+        with batch_lock:
+            if (workspace, env) in batch_cache:
+                return batch_cache[(workspace, env)]
     try:
-        return coalesced_package_query(
+        result = coalesced_package_query(
             (workspace, env), lambda: _pixi_list_packages(workspace, env)
         )
     except _PixiQueryUnavailable:
+        if batch is not None:
+            batch_lock, batch_cache = batch
+            with batch_lock:
+                batch_cache[(workspace, env)] = None
         return None
+    if batch is not None:
+        batch_lock, batch_cache = batch
+        with batch_lock:
+            batch_cache[(workspace, env)] = result
+    return result
 
 
 @lru_cache(maxsize=128)
@@ -437,13 +475,34 @@ def pixi_install_command(tool: str) -> str | None:
     env = PIXI_TOOL_ENVS.get(tool)
     if env is None:
         return None
-    from wgsextract_cli.core import managed_binaries
+    catalog_mod = sys.modules.get(f"{__package__}.managed_binary_catalog")
+    catalog_binary = (
+        getattr(catalog_mod, "managed_binary", None)
+        if catalog_mod is not None
+        else None
+    )
+    catalog_map = (
+        getattr(catalog_mod, "MANAGED_BINARIES", None)
+        if catalog_mod is not None
+        else None
+    )
+    if callable(catalog_binary) and isinstance(catalog_map, dict):
+        if catalog_binary(tool):
+            return f"wgsextract tools install {tool}"
+        if tool in catalog_map and runtime.is_windows_host():
+            # A release replaces the Pixi build only where Pixi has none.
+            return None
+    else:
+        from wgsextract_cli.core import _managed_binary_paths
 
-    if managed_binaries.managed_binary(tool):
-        return f"wgsextract deps install {tool}"
-    if tool in managed_binaries.MANAGED_BINARIES and runtime.is_windows_host():
-        # A release replaces the Pixi build only where Pixi has none.
-        return None
+        if _managed_binary_paths.has_managed_binary(tool):
+            return f"wgsextract tools install {tool}"
+        if (
+            _managed_binary_paths.is_managed_binary_tool(tool)
+            and runtime.is_windows_host()
+        ):
+            # A release replaces the Pixi build only where Pixi has none.
+            return None
     pixi_cmd = _resolve_pixi_command()
     if pixi_cmd and not _locked_package_available(pixi_cmd, env, tool):
         return None
@@ -469,7 +528,7 @@ def pixi_environment_argv(action: str, env: str) -> list[str] | None:
 
 
 def can_manage_environments() -> bool:
-    """Whether ``deps install`` / ``deps uninstall`` can run here: a Pixi and
+    """Whether ``tools install`` / ``tools remove`` can run here: a Pixi and
     this installation's own manifest (see ``pixi_environment_argv``)."""
     return bool(_resolve_pixi_command() and _pixi_manifest_args())
 
@@ -622,6 +681,19 @@ def _probe_environment(
     return None
 
 
+@lru_cache(maxsize=1)
+def _probe_environment_script() -> str:
+    return (
+        inspect.getsource(_probe_environment)
+        + "\nimport os, sys\n"
+        + "env = os.environ.get('CONDA_PREFIX', sys.prefix)\n"
+        + "found = os.path.isfile(os.path.join(env, 'conda-meta', 'pixi')) and "
+        + "_probe_environment(env, sys.argv[1:], os.name == 'nt')\n"
+        + "print(found or '')\n"
+        + "raise SystemExit(0 if found else 1)\n"
+    )
+
+
 def _probe_environment_with_pixi(
     pixi_cmd: str, env: str, tool_names: list[str]
 ) -> subprocess.CompletedProcess[str] | None:
@@ -636,15 +708,7 @@ def _probe_environment_with_pixi(
         return None
     # `pixi run --no-install` runs a missing environment's command with the
     # host's Python and PATH; only a finished install has conda-meta/pixi.
-    script = (
-        inspect.getsource(_probe_environment)
-        + "\nimport os, sys\n"
-        + "env = os.environ.get('CONDA_PREFIX', sys.prefix)\n"
-        + "found = os.path.isfile(os.path.join(env, 'conda-meta', 'pixi')) and "
-        + "_probe_environment(env, sys.argv[1:], os.name == 'nt')\n"
-        + "print(found or '')\n"
-        + "raise SystemExit(0 if found else 1)\n"
-    )
+    script = _probe_environment_script()
     try:
         return _pixi_query(
             [
@@ -761,33 +825,6 @@ def _host_pixi_tool_command(tool: str) -> str | None:
 def pixi_env_tool(tool: str) -> str | None:
     """How to run a tool from its Pixi environment only (not from PATH)."""
     return _host_pixi_tool_command(tool)
-
-
-def windows_gatk_java_options(command: list[str]) -> list[str]:
-    """Move launcher-only options before Main for direct Windows Java launches."""
-    main = "org.broadinstitute.hellbender.Main"
-    if (
-        not runtime.is_windows_host()
-        or main not in command
-        or "--java-options" not in command
-    ):
-        return command
-    index = command.index(main)
-    arguments = command[index + 1 :]
-    options: list[str] = []
-    remaining: list[str] = []
-    i = 0
-    while i < len(arguments):
-        if arguments[i] == "--java-options":
-            if i + 1 == len(arguments):
-                raise ValueError("GATK --java-options requires an option string.")
-            # Match the upstream gatk Python launcher's whitespace splitting.
-            options.extend(arguments[i + 1].split())
-            i += 2
-        else:
-            remaining.append(arguments[i])
-            i += 1
-    return [*command[:index], *options, main, *remaining]
 
 
 def pixi_env_prefix(env: str) -> Path | None:

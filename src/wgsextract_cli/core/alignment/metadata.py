@@ -1,11 +1,23 @@
 import logging
 import subprocess
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
 from os import PathLike, fspath
 from pathlib import Path
 
+from wgsextract_cli.core._header_parsing import (
+    read_group_fields as read_group_fields,
+)
+from wgsextract_cli.core._header_parsing import (
+    read_group_records as read_group_records,
+)
+from wgsextract_cli.core._header_parsing import (
+    read_group_samples as read_group_samples,
+)
+from wgsextract_cli.core._header_parsing import (
+    read_groups as read_groups,
+)
 from wgsextract_cli.core.builds import (
-    build_from_chr1_length,
+    build_from_contig_lengths,
     build_from_path,
     reference_header_name,
 )
@@ -18,39 +30,6 @@ from wgsextract_cli.core.ref_library.assets import (
 )
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.utils import run_command
-
-
-def read_group_fields(line: str) -> list[tuple[str, str]] | None:
-    """Parse one SAM @RG record, retaining the order and any repeated tags."""
-    record, separator, fields = line.rstrip("\r\n").partition("\t")
-    if record != "@RG" or not separator:
-        return None
-    tags = (field.partition(":") for field in fields.split("\t"))
-    return [(tag, value) for tag, colon, value in tags if colon]
-
-
-def read_group_records(header: str) -> Iterator[tuple[str, list[tuple[str, str]]]]:
-    """Yield the original @RG lines and their parsed fields, in header order."""
-    for line in header.splitlines():
-        if (fields := read_group_fields(line)) is not None:
-            yield line, fields
-
-
-def read_groups(header: str) -> list[dict[str, str]]:
-    """The tags of each @RG record, with the last value winning for repeated tags."""
-    return [dict(fields) for _, fields in read_group_records(header)]
-
-
-def read_group_samples(header: str) -> list[str]:
-    """Distinct nonempty SM values in first-seen order."""
-    return list(
-        dict.fromkeys(
-            value
-            for _, fields in read_group_records(header)
-            for tag, value in fields
-            if tag == "SM" and value
-        )
-    )
 
 
 def _bcftools_vcf_header(path: str) -> str:
@@ -154,20 +133,31 @@ def vcf_detection_header(vcf_path: str, header: str | None = None) -> str:
     return header if header is not None else _bcftools_vcf_header(vcf_path)
 
 
-def get_vcf_build(vcf_path: str, *, header: str | None = None) -> str | None:
+def get_vcf_build(
+    vcf_path: str,
+    *,
+    header: str | None = None,
+    ref_lib_dir: str | None = None,
+    require_ref_competitor: bool = True,
+) -> str | None:
     """Resolve the VCF build from its header, falling back to body evidence."""
     try:
         header = vcf_detection_header(vcf_path, header)
         # The ##contig lengths identify the assembly whatever the file names
         # it (chm13, human_g1k_v37, ...); the text search is the fallback.
-        detected = build_from_chr1_length(sequence_lengths(header)) or (
-            vcf_metadata_build_hint(header)
-        )
+        detected = build_from_contig_lengths(
+            sequence_lengths(header), allowed=("hg19", "hg38", "t2t")
+        ) or (vcf_metadata_build_hint(header))
         if detected:
             return detected
         from wgsextract_cli.core.vcf_reference import identify_vcf_reference
 
-        return identify_vcf_reference(vcf_path, header=header).build
+        return identify_vcf_reference(
+            vcf_path,
+            header=header,
+            ref_lib_dir=ref_lib_dir,
+            require_ref_competitor=require_ref_competitor,
+        ).build
     except (OSError, subprocess.SubprocessError, RuntimeError, ValueError, TypeError):
         logging.debug("Unable to infer VCF build from header.", exc_info=True)
     return None

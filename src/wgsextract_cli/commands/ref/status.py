@@ -23,7 +23,13 @@ from wgsextract_cli.core import (
     sample_workspace,
     somalier_resources,
 )
-from wgsextract_cli.core.aadr_resources import aadr_2m_path
+from wgsextract_cli.core.aadr_resources import (
+    aadr_2m_path,
+    aadr_dir,
+    aadr_ho_1240k_path,
+    aadr_installed,
+    aadr_legacy_2m_path,
+)
 from wgsextract_cli.core.builds import display_build
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.constants import BOOTSTRAP_URL, BOOTSTRAP_VERSION
@@ -34,17 +40,19 @@ from wgsextract_cli.core.mini_genome import status as test_genome_status
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.ref_library.assets import (
     build_hint,
-    configured_reference_library,
     find_annotation_resource,
     find_annotation_vcf,
     first_existing_file,
+    first_installed_ploidy_file,
     genome_asset_bytes,
     genome_index_locks,
     is_configured_reference,
     is_fasta_path,
     reference_dict_path,
     reference_genomes_dir,
-    reference_library_of,
+)
+from wgsextract_cli.core.ref_library.assets import (
+    resolve_status_library as resolve_status_library,
 )
 from wgsextract_cli.core.ref_library.layout import download_dirs
 from wgsextract_cli.core.ref_library.processing import bootstrap_installed_version
@@ -173,8 +181,17 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
     )
     annotation_argument = annotation_vcf or annotation_file
     test_genome = test_genome_status(Path(datasets))
-    aadr_file = aadr_2m_path(reflib)
-    aadr = {"installed": aadr_file.is_file(), "file": str(aadr_file)}
+    aadr_ho_file = aadr_ho_1240k_path(reflib)
+    aadr_2m_file = (
+        aadr_2m_path(reflib)
+        if aadr_2m_path(reflib).is_file() or not aadr_legacy_2m_path(reflib).is_file()
+        else aadr_legacy_2m_path(reflib)
+    )
+    aadr = {
+        "installed": aadr_installed(reflib),
+        "file": str(aadr_dir(reflib)),
+        "files": [str(aadr_ho_file), str(aadr_2m_file)],
+    }
     screen = regulatory_data.path(reflib)
     gtex_params = with_config_defaults(RefGtexParams(ref=params.ref), only={"ref"})
     gtex = gtex_data.path(
@@ -304,7 +321,7 @@ def _yleaf_status(reflib: str) -> dict[str, Any]:
             build
             for build in trees.BUILDS
             if all(
-                _cached_files(asset.extract_root, asset.files)
+                trees.asset_cached(asset)
                 for asset in trees.tree_download_assets(tree_id, build, base)
             )
         ]
@@ -426,7 +443,7 @@ def print_ref_status(status: dict[str, Any]) -> None:
         if entry["installed"]
     ]
     human_output(f"dbSNP common rsIDs: {', '.join(dbsnp_builds) or 'not installed'}")
-    human_output(f"AADR 2M panel: {_path_status(status['aadr'])}")
+    human_output(f"AADR panels (HO/1240K/2M): {_path_status(status['aadr'])}")
     human_output(f"somalier sites/1KG: {_path_status(status['somalier'])}")
     human_output(f"Ancestry reference: {_path_status(status['ancestry'])}")
     human_output(f"Ancestry regions: {_path_status(status['ancestry']['regions'])}")
@@ -642,7 +659,7 @@ def _vep_cache_status(cache: str | None, reflib: str) -> dict[str, Any]:
 
 
 def _pharmcat_status(reflib: str) -> dict[str, Any]:
-    from wgsextract_cli.commands.health.pharmcat import PIPELINE_FILES
+    from wgsextract_cli.core.pharmcat_resources import PIPELINE_FILES
 
     path = str(settings.get("pharmcat_directory") or str(Path(reflib, "pharmcat")))
     installed = all(Path(path, n).is_file() for n in PIPELINE_FILES)
@@ -710,24 +727,16 @@ def _index_build_active(lock: Path) -> bool:
         return True
 
 
-def resolve_status_library(ref: Path | None) -> str:
-    """``ref``, else config reference_library, else reference_fasta's library,
-    else the default library."""
-    if ref:
-        return reference_library_of(ref)
-    return configured_reference_library(settings)
-
-
 def _ploidy_status(reflib: str) -> dict[str, Any]:
     files = {
-        "hg19": first_existing_file(
+        "hg19": first_installed_ploidy_file(
             [
                 str(Path(reflib, "ploidy_hg19.txt")),
                 *(str(Path(d, "ploidy_hg19.txt")) for d in download_dirs(reflib)),
                 str(Path(reflib, "microarray", "ploidy_hg19.txt")),
             ]
         ),
-        "hg38": first_existing_file(
+        "hg38": first_installed_ploidy_file(
             [
                 str(Path(reflib, "ploidy_hg38.txt")),
                 *(str(Path(d, "ploidy_hg38.txt")) for d in download_dirs(reflib)),

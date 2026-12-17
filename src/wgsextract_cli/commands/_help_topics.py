@@ -37,10 +37,10 @@ To let the cloud provider download it in one CLI run, pass --allow-online-only
 PATH for each exact file you approve. A FASTA and its indexes are separate.
 
 Set up the reference library once, then check a FASTA if a command complains:
-  wgsextract ref library --list
-  wgsextract ref library --install hs38
+  wgsextract ref list
+  wgsextract ref get hs38
   wgsextract ref bootstrap
-  wgsextract ref verify --ref hs38.fa
+  wgsextract ref check --ref hs38.fa
 """,
     ),
     "builds": HelpTopic(
@@ -53,9 +53,9 @@ any VCF or annotation used with it must all be the same build.
   Build 38  current standard (GRCh38 and hg38 differ in naming and decoys)
   T2T       CHM13, the first complete, gap-free human genome
 
-'info' reports a file's build. To move a BAM/CRAM to another build, re-map
+'inspect' reports a file's build. To move a BAM/CRAM to another build, re-map
 its reads with 'reads realign' (--ref names the build to move to):
-  wgsextract info --input sample.cram
+  wgsextract inspect --input sample.cram
   wgsextract reads realign --input sample_hg19.bam --ref hs38.fa
 """,
     ),
@@ -70,11 +70,11 @@ find their inputs in that folder and write their outputs there unless
 --outdir is given. If the folder holds several BAM/CRAM files, VCFs or
 FASTQ sets, the command stops rather than guessing: name the files to use
 in the genome-config.toml it creates in the folder.
-  wgsextract info --genome joe
+  wgsextract inspect --genome joe
   wgsextract microarray --genome joe --formats 23andme_v5
 
-'example-genome download' puts public example datasets in the library, and
-'ref test-genome --install' a small hg19 one to try commands on
+'library examples --download' puts public example datasets in the library, and
+'library examples --test-genome --install' a small hg19 one to try commands on
 (--genome wgsextract-benchmark-hg19-mini).
 Reference genomes never go there: they live in reference_genome_library
 (default: the genomes/ folder beside the reference/ library).
@@ -89,10 +89,10 @@ Low depth means more missing and wrong genotypes, so commands warn below
 {_DIPLOID_DEPTH:g}x on autosomes and {_HAPLOID_DEPTH:g}x on chrY and mtDNA (the
 qc_min_diploid_depth and qc_min_haploid_depth settings; --qc-min-depth for one
 run).
-  wgsextract info coverage-sample --input sample.cram
-  wgsextract info calculate-coverage --input sample.cram
+  wgsextract qc coverage --quick --input sample.cram
+  wgsextract qc coverage --input sample.cram
 
-coverage-sample is a quick estimate; calculate-coverage reads the whole file.
+--quick is a sampled estimate; without it, qc coverage reads the whole file.
 """,
     ),
     "storage": HelpTopic(
@@ -123,7 +123,7 @@ copy with DELETE /v1/working-copies/{id}.
   1       the command failed; the error says why
   2       usage error: an unknown command or option, or a bad value; nothing
           ran ('Did you mean ...?' suggests a fix)
-  3       a required external tool is missing ('wgsextract deps check')
+  3       a required external tool is missing ('wgsextract tools check')
   128+N   stopped by signal N (130 is Ctrl-C)
 
 With --json, the result document's exit_code and error.kind say the same
@@ -141,7 +141,7 @@ guessing file names.
 
 --json prints the same document on stdout instead of the human-readable
 result, for every command; logs stay on stderr.
-  wgsextract info --input sample.cram --json
+  wgsextract inspect --input sample.cram --json
 
 docs/result-manifest.md describes every field and warning code.
 """,
@@ -173,7 +173,7 @@ Key flags are discovery hints, not a complete invocation. The
 commands of the typed Python API also carry a JSON Schema of their
 parameters ("input_schema"; "x-cli-flag" names each flag and
 "x-cli-positional" each positional argument). "tools" are the
-external tools a command checks for ('wgsextract deps check' shows which
+external tools a command checks for ('wgsextract tools check' shows which
 are installed) and "runtime" is instant, seconds, minutes, hours or
 download (on a 30x genome unless "runtime_text" says otherwise). New fields may
 appear under the same schema, so ignore keys you don't know; a renamed or
@@ -187,7 +187,7 @@ with NO_COLOR, output has no colour, and 'Next:' hints appear only on a
 terminal. --quiet hides informational logs. Exit codes are stable
 ('wgsextract help exit-codes'). A mistyped command or option exits 2 with a
 suggestion. Python callers can use the typed API:
-https://wgsextract.github.io/wgsextract-cli/api.html
+https://wgse.bio/wgsextract-cli/api.html
 """,
     ),
 }

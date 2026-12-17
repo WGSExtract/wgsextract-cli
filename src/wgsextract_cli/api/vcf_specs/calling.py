@@ -7,6 +7,12 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import TypeAlias
 
+from wgsextract_cli.api._command_kinds import (
+    CALL_TYPES as CALL_TYPES,
+)
+from wgsextract_cli.api._command_kinds import (
+    call_types as _parse_call_types,
+)
 from wgsextract_cli.api._params import Params, param, param_fields
 from wgsextract_cli.api._shared import (
     depth_param,
@@ -208,20 +214,10 @@ class CallSvParams(_CallerParams):
     qc_min_depth: float | None = depth_param()
 
 
-CALL_TYPES = ("snp", "indel", "sv", "cnv")
-
-
 @_public
 def call_types(value: str) -> list[str]:
     """``--types``' variant types, each once, in ``CALL_TYPES`` order."""
-    given = {t.strip().lower() for t in value.split(",")} - {""}
-    unknown = sorted(given - set(CALL_TYPES))
-    if unknown or not given:
-        raise UsageError(
-            f"--types takes a comma-separated list of {', '.join(CALL_TYPES)}"
-            + (f"; not {', '.join(unknown)}." if unknown else ".")
-        )
-    return [t for t in CALL_TYPES if t in given]
+    return _parse_call_types(value)
 
 
 @_public

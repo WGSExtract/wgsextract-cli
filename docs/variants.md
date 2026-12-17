@@ -182,7 +182,7 @@ FASTQs whose names SRA replaces.
 - DeepVariant uses `ULTIMA` from experimental `google/deepvariant:gh1100-ultima`
   (`deepvariant_ultima_image`). `--gpu` uses Google's experimental GPU image,
   not Parabricks; see [GPU requirements](hardware.md#nvidia-gpus-parabricks).
-- `bam to-ubam` retains `tp`, `t0`, `tm`, `rq` and `a3` in read orientation.
+- `reads convert --to ubam` retains `tp`, `t0`, `tm`, `rq` and `a3` in read orientation.
 - Low-pass Ultima (MyHeritage ~2x) cannot give reliable genotypes without
   imputation; these callers do not impute. See the separate [imputation guide](imputation.md).
 
@@ -236,11 +236,11 @@ indexes it, changing nothing else (`bgzip` keeps every byte). It writes the
 input's name in the output folder, never over the input; `vcf repair` also
 repairs what else stops other tools.
 
-`vcf info` says whether a file is a gVCF, with reference (no-variant) blocks
+`inspect` says whether a file is a gVCF, with reference (no-variant) blocks
 beside its calls, or a VCF of calls only. It decides as the other gVCF-aware
 commands do: the header lines that declare reference evidence, else blocks
 among the first records (ALT `<NON_REF>` or `<*>`, or ALT `.` with an `END`).
-`vcf gvcf-to-vcf` writes a gVCF's calls as a regular VCF with its index:
+`vcf convert --to vcf` writes a gVCF's calls as a regular VCF with its index:
 reference blocks and no-calls are dropped, the symbolic alleles and their
 likelihoods trimmed (`bcftools view -a`, which also adds `AC` and `AN`), and
 `END` and the gVCF header lines removed. `sample.g.vcf.gz` gives
@@ -289,7 +289,7 @@ use text regions: the small-variant stage does not accept a BED file.
 
 ## One gene
 
-`info gene --gene SYMBOL` puts one gene's local evidence together, offline: its
+`lookup gene --gene SYMBOL` puts one gene's local evidence together, offline: its
 span from the bundled NCBI RefSeq annotations (aliases resolve, as in
 `health panel bed`), its RefSeq transcripts and exons when `ref gene-map` installed
 them, the sample's carried variants in it from `--vcf-input` (the same columns
@@ -302,7 +302,7 @@ an annotated gnomAD, with HIGH or MODERATE impact), `clinvar_plp` and
 as `<vcf stem>_<GENE>_<filter>_variants.tsv` with the table's provenance header.
 
 ```sh
-wgsextract info gene --gene BRCA1 --input sample.cram --vcf-input sample_annotated.vcf.gz
+wgsextract lookup gene --gene BRCA1 --input sample.cram --vcf-input sample_annotated.vcf.gz
 ```
 
 `--json` puts the `wgsextract.gene/1` document in `details`: `gene`,
@@ -312,7 +312,7 @@ each came from), `coverage` (gene, 100 bins and each distinct exon, with
 what is missing and the command that makes it (`ref gene-map`, `annotate vep`,
 `annotate clinvar`, `annotate gnomad`, `health acmg`, `call all`); nothing is downloaded.
 
-`info gene` has no online mode. The desktop's optional
+`lookup gene` has no online mode. The desktop's optional
 [gene.iobio hand-off](../gui/docs/gene-page.md#open-in-geneiobio) requires
 separate confirmation and does not share files. gene.iobio is free for
 academic and personal use; any other use (including commercial) requires a

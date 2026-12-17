@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.api._specs.info import CalculateCoverageParams
+from wgsextract_cli.api._specs.qc import QcCoverageParams
 from wgsextract_cli.core.results import current_result, human_output
 
 from .render import (
@@ -17,7 +17,7 @@ from .render import (
 
 
 def coverage_map(
-    info_cmd: str | None,
+    coverage_mode: str | None,
     input_p: str,
     resolved_ref: str | None,
     idx_stats: list[Any],
@@ -26,16 +26,16 @@ def coverage_map(
     n_lengths: Mapping[str, int],
 ) -> dict[str, str]:
     lengths = {s["name"]: s["length"] for s in idx_stats if s["name"] != "*"}
-    if info_cmd is None:
-        # A whole-file `calculate-coverage` result newer than the input adds
-        # its breadth to `info --detailed`; nothing is computed for it.
+    if coverage_mode is None:
+        # A whole-file `qc coverage` result newer than the input adds
+        # its breadth to `inspect --detailed`; nothing is computed for it.
         if region:
             return {}
-        path = coverage_path("calculate-coverage", input_p, outdir, None)
+        path = coverage_path("exact", input_p, outdir, None)
         return existing_full_coverage(input_p, path, n_lengths, lengths)
-    if info_cmd not in ("calculate-coverage", "coverage-sample"):
+    if coverage_mode not in ("exact", "quick"):
         return {}
-    if region and info_cmd == "calculate-coverage":
+    if region and coverage_mode == "exact":
         from wgsextract_cli.core.region_selection import normalized_region
         from wgsextract_cli.core.utils import UsageError
 
@@ -44,9 +44,9 @@ def coverage_map(
             region = normalized_region(region, lengths or None, brace_contigs=True)
         except ValueError as exc:
             raise UsageError(f"--region: {exc}") from exc
-    path = coverage_path(info_cmd, input_p, outdir, region)
+    path = coverage_path(coverage_mode, input_p, outdir, region)
     stem = str(Path(outdir, Path(input_p).name))
-    if info_cmd == "calculate-coverage":
+    if coverage_mode == "exact":
         return run_full_coverage(
             input_p,
             resolved_ref,
@@ -63,15 +63,15 @@ def coverage_map(
 
 
 def coverage_path(
-    info_cmd: str | None, input_p: str, outdir: str, region: str | None
+    coverage_mode: str | None, input_p: str, outdir: str, region: str | None
 ) -> str:
     stem = str(Path(outdir, Path(input_p).name)) + region_file_tag(region)
-    if info_cmd == "calculate-coverage":
+    if coverage_mode == "exact":
         return f"{stem}_coverage.tsv"
     return f"{stem}_samplecvg.json"
 
 
-def coverage_status(params: CalculateCoverageParams) -> None:
+def coverage_status(params: QcCoverageParams) -> None:
     """Whether the whole-file reports ``--with-bins`` writes exist and are newer
     than the input, so a run would show them again instead of rescanning."""
     reports: dict[str, Path] = {}

@@ -59,7 +59,7 @@ def _discvrseq_argv(explicit_jar: str | None, memory: str) -> list[str]:
         if not java17:
             raise MissingDependencyError(
                 "Java 17 is required to run DISCVRSeq VariantQC. "
-                "Install it with 'wgsextract deps install java17' "
+                "Install it with 'wgsextract tools install java17' "
                 "(or install java17 in Tools / set java17_executable in config.toml)."
             )
         return [*_tool_command_parts(java17), f"-Xmx{memory}", "-jar", jar]

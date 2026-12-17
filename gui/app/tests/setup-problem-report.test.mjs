@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { localizationLabels, parseTomlStrings } from "../dist/shared/localization.js";
-import { setupProblemReportURL } from "../dist/web/src/server/setup-problem-report.js";
 
 // Report a Problem runs the CLI that setup installs, so it stayed unavailable until setup had succeeded: a user whose
 // setup failed could not report the failure. The Setup section offers its own report until then.
@@ -82,31 +81,4 @@ test("the setup report names the failed step and ends with its output", () => {
 
   resetState(undefined);
   assert.deepEqual(setupProblem(), { title: "Setup problem", details: "Setup status: not run" });
-});
-
-test("the report link fills the bug form, removes the home folder and user name, and fits in a link", () => {
-  const environment = { appVersion: "0.14.0", bundleVersion: "0.14.0", platform: "Windows_NT 10.0.26100 x64", home: "C:\\Users\\Jane", user: "Jane" };
-  const details = `Cannot lock C:\\Users\\Jane\\AppData\\Local\\WGSExtract-gui\\runtime\nc:/users/jane/x\nowner JANE, Janet stays\n${"x".repeat(20_000)}\nlast line`;
-
-  const url = new URL(setupProblemReportURL(problemReport, { title: "Setup failed: Install", details }, environment));
-
-  assert.equal(`${url.origin}${url.pathname}`, "https://github.com/WGSExtract/wgsextract-cli/issues/new");
-  assert.equal(url.searchParams.get("template"), "bug_report.yml");
-  assert.equal(url.searchParams.get("labels"), "bug");
-  assert.equal(url.searchParams.get("title"), "Setup failed: Install");
-  const report = url.searchParams.get("diagnostics");
-  assert.match(report, /^App version: 0\.14\.0\nBundle version: 0\.14\.0\nSystem: Windows_NT 10\.0\.26100 x64\n/);
-  assert.match(report, /Cannot lock ~\\AppData\\Local\\WGSExtract-gui\\runtime\n~\/x\nowner <user>, Janet stays/);
-  assert.doesNotMatch(report, /Jane\b/i);
-  assert.match(report, /\[\.\.\. trimmed \.\.\.\][\s\S]*last line$/);
-  assert.ok(url.href.length <= 8000, String(url.href.length));
-});
-
-test("the report goes only to a GitHub new-issue form", () => {
-  const problem = { title: "Setup failed", details: "" };
-  for (const url of ["https://example.com/o/r/issues/new", "http://github.com/o/r/issues/new", "https://github.com/o/r/pulls", "not a url"]) {
-    assert.equal(setupProblemReportURL({ url }, problem), undefined, url);
-  }
-  assert.equal(setupProblemReportURL(undefined, problem), undefined);
-  assert.equal(new URL(setupProblemReportURL({ url: "https://github.com/o/r/issues/new" }, problem)).searchParams.has("body"), true);
 });

@@ -48,10 +48,11 @@ func findRepoPython(t *testing.T) string {
 // P0-1: Verify absent/empty WorkspaceLease encodes as JSON null (never "") and real
 // WorkspaceLease markers are acquired, held across queueing+execution, and released on finish.
 func TestWorkspaceLeaseNullEncodingAndLifecycle(t *testing.T) {
+	t.Parallel()
 	// 1. Nil and empty-string WorkspaceLease MUST marshal as JSON null, never "".
 	empty := ""
 	for name, leasePtr := range map[string]*string{"nil": nil, "empty": &empty} {
-		line, err := (WorkerRequest{Op: "deps/list", WorkspaceLease: leasePtr}).MarshalLine()
+		line, err := (WorkerRequest{Op: "tools/list", WorkspaceLease: leasePtr}).MarshalLine()
 		if err != nil {
 			t.Fatalf("%s MarshalLine: %v", name, err)
 		}
@@ -138,7 +139,7 @@ func TestWorkspaceLeaseNullEncodingAndLifecycle(t *testing.T) {
 	defer mgr.Close(context.Background())
 
 	snap, err := mgr.Submit(SubmitRequest{
-		Op:     "deps/list",
+		Op:     "tools/list",
 		Kind:   KindQuery,
 		Params: map[string]any{},
 	})
@@ -190,6 +191,7 @@ func TestWorkspaceLeaseNullEncodingAndLifecycle(t *testing.T) {
 // P1-4: Verify cross-server job-admission interlock rejects ordinary jobs while another server holds
 // an active exclusive remove-* lease, and guarded removal/receipt ops are rejected in native mode.
 func TestSharedJobAdmissionInterlockAndGuardedOpsBlocked(t *testing.T) {
+	t.Parallel()
 	serverActDir := filepath.Join(t.TempDir(), "server-activity")
 	exclLease, err := AcquireJobAdmissionInDir(serverActDir, true)
 	if err != nil {
@@ -220,7 +222,7 @@ func TestSharedJobAdmissionInterlockAndGuardedOpsBlocked(t *testing.T) {
 	defer mgr.Close(context.Background())
 
 	// While exclusive remove-* lease is held, ordinary job submission MUST fail with 409 in_use.
-	if _, err := mgr.Submit(SubmitRequest{Op: "deps/list", Kind: KindQuery}); err == nil {
+	if _, err := mgr.Submit(SubmitRequest{Op: "tools/list", Kind: KindQuery}); err == nil {
 		t.Fatal("expected Submit to fail with 409 in_use while exclusive remove-* lease is active")
 	} else {
 		var reqErr *RequestError
@@ -231,7 +233,7 @@ func TestSharedJobAdmissionInterlockAndGuardedOpsBlocked(t *testing.T) {
 
 	// Releasing exclusive lease allows ordinary jobs again.
 	exclLease.Release()
-	snap, err := mgr.Submit(SubmitRequest{Op: "deps/list", Kind: KindQuery})
+	snap, err := mgr.Submit(SubmitRequest{Op: "tools/list", Kind: KindQuery})
 	if err != nil {
 		t.Fatalf("expected Submit to succeed after exclusive lease released, got: %v", err)
 	}
@@ -239,29 +241,49 @@ func TestSharedJobAdmissionInterlockAndGuardedOpsBlocked(t *testing.T) {
 		t.Fatalf("Wait: %v", err)
 	}
 
-	// Guarded removal & conversion-receipt ops MUST be unavailable in both ValidateSubmissionAdmission and Manager.Submit.
-	for _, op := range []string{VerifyConversionOp, RemoveSourceOp, ReferenceRemovalOp} {
-		_, verr := ValidateSubmissionAdmission(
-			&PreparedSubmission{Op: op, Kind: KindJob, Params: map[string]any{}},
-			PreflightContext{Allowed: nil, AllowDestructive: true, AllowReferenceRemoval: true},
-			false,
-			"",
-		)
+	// Guarded removal & conversion-receipt ops enforce session receipts, confirmation, and exclusive removal.
+	if _, err := ValidateSubmissionAdmission(
+		&PreparedSubmission{Op: ReferenceRemovalOp, Kind: KindJob, Params: map[string]any{}, Deletes: true},
+		PreflightContext{Allowed: nil, AllowDestructive: false, AllowReferenceRemoval: true},
+		false,
+		"",
+	); err == nil {
+		t.Fatalf("expected ref/remove without expected token to fail when AllowDestructive=false")
+	} else {
 		var vreq *RequestError
-		if !errors.As(verr, &vreq) || vreq.Status != http.StatusNotImplemented || vreq.Code != "not_supported" {
-			t.Fatalf("ValidateSubmissionAdmission(%s): expected 501 not_supported, got %v", op, verr)
+		if !errors.As(err, &vreq) || vreq.Status != http.StatusBadRequest || vreq.Code != "usage" {
+			t.Fatalf("expected 400 usage for ref/remove without expected token, got %v", err)
 		}
-
-		_, serr := mgr.Submit(SubmitRequest{Op: op, Kind: KindJob})
+	}
+	if _, err := ValidateSubmissionAdmission(
+		&PreparedSubmission{Op: ReferenceRemovalOp, Kind: KindJob, Params: map[string]any{"expected": "tok123"}, Deletes: true},
+		PreflightContext{Allowed: nil, AllowDestructive: false, AllowReferenceRemoval: true},
+		false,
+		"",
+	); err != nil {
+		t.Fatalf("expected ref/remove with AllowReferenceRemoval+expected to pass, got %v", err)
+	}
+	if _, err := mgr.Submit(SubmitRequest{Op: VerifyConversionOp, Kind: KindJob, Params: map[string]any{"conversion_job_id": "missing"}}); err == nil {
+		t.Fatalf("expected bam/verify-conversion without session receipt to fail")
+	} else {
 		var sreq *RequestError
-		if !errors.As(serr, &sreq) || sreq.Status != http.StatusNotImplemented || sreq.Code != "not_supported" {
-			t.Fatalf("Manager.Submit(%s): expected 501 not_supported, got %v", op, serr)
+		if !errors.As(err, &sreq) || sreq.Status != http.StatusConflict || sreq.Code != "conversion_required" {
+			t.Fatalf("expected 409 conversion_required, got %v", err)
+		}
+	}
+	if _, err := mgr.Submit(SubmitRequest{Op: RemoveSourceOp, Kind: KindJob, Params: map[string]any{"verification_job_id": "missing", "confirmed": false}}); err == nil {
+		t.Fatalf("expected bam/remove-source with confirmed=false to fail")
+	} else {
+		var sreq *RequestError
+		if !errors.As(err, &sreq) || sreq.Status != http.StatusBadRequest || sreq.Code != "confirmation_required" {
+			t.Fatalf("expected 400 confirmation_required, got %v", err)
 		}
 	}
 }
 
 // P1-7: Verify network and device roots are rejected lexically before touching the filesystem.
 func TestValidateAllowedRootsRejectsNetworkAndDevicePathsLexically(t *testing.T) {
+	t.Parallel()
 	badRoots := []string{
 		`\\server\share`,
 		`//server/share`,
@@ -291,6 +313,7 @@ func TestValidateAllowedRootsRejectsNetworkAndDevicePathsLexically(t *testing.T)
 
 // P1-8: Verify unrestricted paths (Allowed == nil) keep destructive-operation authorization independent.
 func TestUnrestrictedPathsStillEnforceDestructiveAuthorization(t *testing.T) {
+	t.Parallel()
 	sub := &PreparedSubmission{
 		Op:      "vep/delete",
 		Kind:    KindJob,
@@ -322,7 +345,7 @@ func TestUnrestrictedPathsStillEnforceDestructiveAuthorization(t *testing.T) {
 	}
 	eval := &PythonPreflightEvaluator{Executable: pyExec}
 	_, pyErr := eval.PrepareSubmission(context.Background(), PrepareRequest{
-		Op:     "ref/library-delete",
+		Op:     "ref/remove",
 		Params: map[string]any{"genome": "hs38"},
 		Context: PreflightContext{
 			Allowed:          nil,
@@ -337,6 +360,7 @@ func TestUnrestrictedPathsStillEnforceDestructiveAuthorization(t *testing.T) {
 
 // P1-6: Verify LimitPreflightEvaluator enforces a shared non-blocking concurrency bound with 429 busy.
 func TestLimitPreflightEvaluatorEnforcesSharedConcurrencyBound(t *testing.T) {
+	t.Parallel()
 	entered := make(chan struct{}, 2)
 	release := make(chan struct{})
 	inner := &blockingStubPreflight{entered: entered, release: release}
@@ -351,7 +375,7 @@ func TestLimitPreflightEvaluatorEnforcesSharedConcurrencyBound(t *testing.T) {
 	<-entered
 
 	// Second concurrent call (even on a different method like Estimate or ListLookups) MUST fail with 429 busy.
-	_, err := limited.Estimate(context.Background(), EstimateRequest{Op: "deps/list", Params: map[string]any{}})
+	_, err := limited.Estimate(context.Background(), EstimateRequest{Op: "tools/list", Params: map[string]any{}})
 	var reqErr *RequestError
 	if !errors.As(err, &reqErr) || reqErr.Status != http.StatusTooManyRequests || reqErr.Code != "busy" {
 		t.Fatalf("expected 429 busy when preflight semaphore saturated, got %v", err)
@@ -398,7 +422,7 @@ func (b *blockingStubPreflight) Estimate(context.Context, EstimateRequest) (map[
 }
 
 func (b *blockingStubPreflight) PrepareSubmission(context.Context, PrepareRequest) (*PreparedSubmission, error) {
-	return &PreparedSubmission{Op: "deps/list", Kind: KindQuery}, nil
+	return &PreparedSubmission{Op: "tools/list", Kind: KindQuery}, nil
 }
 
 func (b *blockingStubPreflight) ListLookups(context.Context, PreflightContext) ([]LookupSpec, error) {

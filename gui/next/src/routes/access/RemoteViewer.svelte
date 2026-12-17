@@ -357,7 +357,7 @@
   }
   .remote-help {
     color: var(--c-text-2);
-    max-width: 68ch;
+    max-width: none;
   }
   .remote-actions {
     display: flex;

@@ -10,7 +10,6 @@ import textwrap
 
 from wgsextract_cli.api._params import from_namespace
 from wgsextract_cli.api._specs.support import ReportIssueParams
-from wgsextract_cli.cli.registration.report_issue import register as register
 from wgsextract_cli.core.issue_report import IssueReport
 from wgsextract_cli.core.results import current_result, human_output, json_mode
 

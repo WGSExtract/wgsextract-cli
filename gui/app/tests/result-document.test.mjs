@@ -10,7 +10,6 @@ import test from "node:test";
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 globalThis.window = { innerHeight: 900 };
 
-const { runBundleTest } = await import("../dist/web/src/server/bundle-test-runner.js");
 const { commandWithResultArguments, parseResultDocument, preferredOutput, resultCardOutput, resultNotice } = await import("../dist/shared/result-document.js");
 const { createInitialState, state } = await import("../dist/web/src/client/state.js");
 const { renderResultNotice, renderResultSummary } = await import("../dist/web/src/client/result-view.js");
@@ -67,7 +66,7 @@ const tolerant: ResultError = { kind: "future_kind", message: error.message };
   const compiler = path.resolve(path.dirname(packageFile), require(packageFile).bin.tsc);
   const compiled = spawnSync(process.execPath, [compiler, "--ignoreConfig", "--strict", "--noEmit",
     "--skipLibCheck", "--target", "es2022", "--module", "nodenext", "--moduleResolution", "nodenext",
-    "--types", "node", "--typeRoots", path.resolve(import.meta.dirname, "../node_modules/@types"), file],
+    "--typeRoots", directory, file],
   { encoding: "utf8", cwd: path.resolve(import.meta.dirname, "..") });
   assert.equal(compiled.status, 0, `${compiled.stdout}${compiled.stderr}${compiled.error?.message ?? ""}`);
 });
@@ -125,57 +124,6 @@ function step(mode, extra) {
   return { kind: "action", id: mode, actionID: "run", inputs: { fieldValues: { mode } }, continueOnFailure: true, ...extra };
 }
 
-test("bundle tests check the result document instead of the printed output", async (t) => {
-  const { bundleRoot, workspaceRoot } = await withResultBundle(t);
-
-  const report = await runBundleTest(bundleRoot, {
-    steps: [
-      step("ok", { expectedResult: { status: "ok", outputs: ["report"] } }),
-      step("ok", { expectedResult: { outputs: ["coverage"] } }),
-      step("wrong-size", { expectedResult: { status: "ok", outputs: ["report"] } }),
-      step("two-reports", { expectedResult: { outputs: ["report"] } }),
-      step("usage", { expectedExitCodes: [2], expectedResult: { status: "failed", errorKind: "usage" } }),
-      step("usage", { expectedExitCodes: [2], expectedResult: { errorKind: "missing_dependency" } }),
-    ],
-  }, { workspaceURL: workspaceRoot });
-
-  assert.deepEqual(report.steps.map((entry) => entry.status), ["passed", "failed", "failed", "failed", "passed", "failed"]);
-  const [ok, missingRole, wrongSize, twoReports, usage, wrongKind] = report.steps;
-  assert.equal(ok.result.metrics.reads, 10);
-  // The human summary still streams; the document is kept in the report, and its file removed.
-  assert.match(ok.output, /log: running ok/);
-  assert.match(ok.output, /a human summary of ok/);
-  assert.doesNotMatch(ok.output, /wgsextract\.result/);
-  const documentFile = ok.command.match(/ok --result-file '?(.+result\.json)'?$/)?.[1];
-  assert.ok(documentFile);
-  assert.equal(existsSync(documentFile), false);
-  assert.match(missingRole.error, /no output with role coverage/);
-  assert.match(wrongSize.error, /5 bytes on disk but the result recorded 99/);
-  assert.match(twoReports.error, /Output report is missing on disk: .*report-2\.txt/);
-  assert.equal(usage.exitCode, 2);
-  assert.match(wrongKind.error, /Expected result error kind missing_dependency but got usage/);
-});
-
-test("a result document printed on stdout is read instead of shown", async (t) => {
-  const { bundleRoot, workspaceRoot } = await withResultBundle(t, ["--json"]);
-
-  const report = await runBundleTest(bundleRoot, {
-    steps: [step("ok", { expectedResult: { status: "ok", outputs: ["report"] } })],
-  }, { workspaceURL: workspaceRoot });
-
-  assert.equal(report.steps[0].status, "passed");
-  assert.match(report.steps[0].command, /cli\.mjs'? ok --json$/);
-  assert.doesNotMatch(report.steps[0].output, /wgsextract\.result/);
-});
-
-test("a dry run shows the command with the result document arguments", async (t) => {
-  const { bundleRoot, workspaceRoot } = await withResultBundle(t);
-
-  const report = await runBundleTest(bundleRoot, { steps: [step("ok")] }, { workspaceURL: workspaceRoot, dryRun: true });
-
-  assert.match(report.steps[0].command, /cli\.mjs'? ok --result-file '<result document>'$/);
-});
-
 test("failed runs map to a usage or missing-tool notice, from the document or the exit code", () => {
   const document = (error) => parseResultDocument({ schema: "wgsextract.result/1", status: "failed", error }, "wgsextract.result/1");
 
@@ -186,9 +134,9 @@ test("failed runs map to a usage or missing-tool notice, from the document or th
   );
   assert.equal(resultNotice(document({ kind: "failure", message: "Input file not found" }), 1, ""), undefined);
   // Argument parsing and wrapper scripts fail before a document is written.
-  assert.deepEqual(resultNotice(null, 2, "usage: wgsextract info\nwgsextract info: error: --input is required\n"), {
+  assert.deepEqual(resultNotice(null, 2, "usage: wgsextract inspect\nwgsextract inspect: error: --input is required\n"), {
     kind: "usage",
-    message: "wgsextract info: error: --input is required",
+    message: "wgsextract inspect: error: --input is required",
   });
   assert.deepEqual(resultNotice(null, 127, "Error: Pixi was not found. Run the WGS Extract setup action again.\n"), {
     kind: "missing_dependency",
@@ -323,7 +271,7 @@ test("#1161: report findings and mtDNA haplogroup variants open the viewer per r
       ] },
     },
   };
-  const settled = () => new Promise((resolve) => setTimeout(resolve, 10));
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
 
   const findings = result("/genomes/HG002.cram", report);
   assert.match(renderResultSummary(findings), /Checking HG002\.cram…/);
@@ -398,7 +346,7 @@ test("an analysis action's report is the first role in its openOutput the run wr
   assert.equal(preferredOutput(document, undefined), undefined);
 
   const spec = { format: "wgsextract.result/1", executables: ["tool"], arguments: ["--result-file", "{{resultDocumentPath}}"], cardArguments: ["--card"] };
-  const command = { executable: "tool", arguments: ["info"] };
+  const command = { executable: "tool", arguments: ["inspect"] };
   assert.deepEqual(commandWithResultArguments(command, spec, "/tmp/r.json").optionalArguments, [["--result-file", "/tmp/r.json"]]);
   assert.deepEqual(commandWithResultArguments(command, spec, "/tmp/r.json", true).optionalArguments, [["--result-file", "/tmp/r.json", "--card"]]);
 });

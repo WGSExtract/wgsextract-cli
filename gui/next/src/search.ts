@@ -2,10 +2,10 @@ import type { GenomeFile, Person } from "./library.ts";
 import { accessText } from "./routes/access/text.ts";
 import { personHref } from "./routes/library/model.ts";
 import { text } from "./strings.ts";
-import { taskGroupName, tasks } from "./tasks/registry.ts";
+import { taskForTool, taskGroupName, tasks } from "./tasks/registry.ts";
 import { taskHref, toolTaskHref } from "./tasks/routes.ts";
 import { taskSearchText } from "./tasks/task-tools.ts";
-import { catalog, toolGroup } from "./tools/catalog.ts";
+import { catalog } from "./tools/catalog.ts";
 import { compatibleFile } from "./tools/context.ts";
 
 export interface SearchEntry {
@@ -14,9 +14,10 @@ export interface SearchEntry {
   href: string;
   detail?: string;
   keywords?: string;
+  person?: Pick<Person, "id" | "name" | "avatar">;
 }
 
-export function searchDestinations(people: readonly Person[], canAdd: boolean): SearchEntry[] {
+export function searchDestinations(people: readonly Person[], canAdd: boolean, canReportIssue = false): SearchEntry[] {
   const staticPages: ReadonlyArray<readonly [name: string, href: string, keywords?: string]> = [
     [text.library, "/next/", "my genomes"],
     [text.jobs, "/next/jobs"],
@@ -26,7 +27,7 @@ export function searchDestinations(people: readonly Person[], canAdd: boolean): 
     [text.references, "/next/references/data", "reference data"],
     [text.programTools, "/next/programs", "tools programs optional dependencies install"],
     [text.learn, "/next/learn", "workflow guide"],
-    [accessText.phone.title, "/next/phone"],
+    ...(canReportIssue ? ([[text.reportIssue, "/next/report-issue", "bug problem report issue"]] as const) : []),
     [text.settings, "/next/settings"],
     ...(canAdd ? [[text.add, "/next/add"] as const] : []),
   ];
@@ -36,6 +37,7 @@ export function searchDestinations(people: readonly Person[], canAdd: boolean): 
       name: person.name,
       detail: person.relationship,
       href: personHref(person),
+      person,
     })),
     ...staticPages.map(([name, href, keywords]) => ({ key: href, name, href, keywords })),
   ];
@@ -55,9 +57,10 @@ export function searchEntries(
   query: string,
   people: readonly Person[],
   unassigned: readonly GenomeFile[],
-  canAdd: boolean
+  canAdd: boolean,
+  canReportIssue = false
 ): SearchEntry[] {
-  const destinations = searchDestinations(people, canAdd);
+  const destinations = searchDestinations(people, canAdd, canReportIssue);
   const term = query.trim().toLocaleLowerCase();
   if (!term) return destinations.slice(0, 30);
   const files = [
@@ -75,13 +78,16 @@ export function searchEntries(
   const taskHrefs = new Set(taskEntries.map(({ href }) => href));
   const taskNames = new Set(taskEntries.map(({ name }) => name));
   const tools: SearchEntry[] = catalog
-    .map(({ slug, label, group, keywords, ops }) => ({
-      key: `tool:${slug}`,
-      name: label,
-      detail: toolGroup(group),
-      keywords: [group, keywords ?? "", ...ops].join(" "),
-      href: toolTaskHref(slug),
-    }))
+    .map(({ slug, label, keywords, ops }) => {
+      const match = taskForTool(slug);
+      return {
+        key: `tool:${slug}`,
+        name: label,
+        detail: match?.task.name,
+        keywords: [match ? taskGroupName(match.task.group) : "", keywords ?? "", ...ops].join(" "),
+        href: toolTaskHref(slug),
+      };
+    })
     .filter(({ href, name }) => !taskHrefs.has(href) && !taskNames.has(name));
   return [...destinations, ...files, ...taskEntries, ...tools]
     .filter(

@@ -1,13 +1,19 @@
 """Focused personal_report clinvar regressions."""
 
+import hashlib
 import json
+import os
+import shutil
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_tools
-from tests.test_1052_offline_defaults import blocked_network as blocked_network
+from tests.network_helpers import blocked_network as blocked_network
+from tests.prepared_data import copy_prepared
 from tests.test_personal_report import (
     ACMG_SF_TABLE_1 as ACMG_SF_TABLE_1,
 )
@@ -53,10 +59,180 @@ from tests.test_personal_report import (
 from tests.test_personal_report import (
     served_lists as served_lists,
 )
+from tests.tool_version_cache import (
+    install_tool_version_cache,
+)
+from tests.tool_version_cache import (
+    reuse_tool_versions as reuse_tool_versions,
+)
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index_text,
+    install_cached_build_parser,
+)
 from wgsextract_cli import api
-from wgsextract_cli.core import gene_lists
+from wgsextract_cli.core import gene_lists, process_registry
 from wgsextract_cli.core import personal_report as pr
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.file_lock import build_lock
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+_HTSLIB_NAMES = frozenset({"bcftools", "samtools", "tabix"})
+_PHASED_MUTYH_FILES = (
+    "HG002.vcf.gz",
+    "HG002.vcf.gz.tbi",
+    "clinvar/clinvar_annotated.vcf.gz",
+    "clinvar/clinvar_annotated.vcf.gz.tbi",
+    "clinvar/clinvar_conflicts.confidence.tsv",
+    "clinvar/clinvar_conflicts.vcf.gz",
+    "clinvar/clinvar_conflicts.vcf.gz.tbi",
+    "clinvar/clinvar_pathogenic.confidence.tsv",
+    "clinvar/clinvar_pathogenic.vcf.gz",
+    "clinvar/clinvar_pathogenic.vcf.gz.tbi",
+    "clinvar/manifests/clinvar_pathogenic.vcf.manifest.json",
+    "build_root.json",
+)
+
+
+def _executable_stem(program: str) -> str:
+    name = Path(program).name.lower()
+    for suffix in (".exe", ".cmd", ".bat"):
+        if name.endswith(suffix):
+            return name[: -len(suffix)]
+    return name
+
+
+def _install_guarded_fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+    orig_spawn = process_registry.ProcessRegistry.spawn
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+    if fast_spawn is orig_spawn:
+        return
+
+    def _guarded_spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        parts = [os.fspath(part) for part in cmd]
+        if (
+            not parts
+            or _executable_stem(parts[0]) not in _HTSLIB_NAMES
+            or "--version" in parts[1:]
+        ):
+            return orig_spawn(self, name, cmd, factory=factory, **kwargs)
+        return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
+
+
+def _install_safe_terminate(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_terminate_trees = process_registry.terminate_trees
+
+    def _safe_terminate_trees(processes: Sequence[Any]) -> None:
+        real = []
+        for proc in processes:
+            pid = getattr(proc, "pid", None)
+            if isinstance(pid, int) and pid <= 0:
+                if hasattr(proc, "terminate"):
+                    proc.terminate()
+                continue
+            real.append(proc)
+        if real:
+            real_terminate_trees(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate_trees)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate_trees)
+
+
+def _shared_basetemp_cache(tmp_path_factory: pytest.TempPathFactory, name: str) -> Path:
+    base = tmp_path_factory.getbasetemp()
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        base = base.parent
+    return base / name
+
+
+def _clear_path(path: Path) -> None:
+    if path.is_symlink() or path.is_file():
+        path.unlink(missing_ok=True)
+    elif path.exists():
+        shutil.rmtree(path)
+
+
+def _session_cached_files(
+    cache_dir: Path,
+    key_bytes: bytes,
+    names: tuple[str, ...],
+    build: Callable[[Path], None],
+) -> Path:
+    digest = hashlib.sha256(key_bytes + b"\0" + repr(names).encode()).hexdigest()
+    root = cache_dir / digest
+
+    def _complete(target: Path) -> bool:
+        return (target / "complete").is_file() and all(
+            (target / rel).is_file() for rel in names
+        )
+
+    if _complete(root):
+        return root
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    staging = cache_dir / f"{digest}.{os.getpid()}.staging"
+    with build_lock(str(root) + ".lock"):
+        if not _complete(root):
+            _clear_path(root)
+            _clear_path(staging)
+            staging.mkdir(parents=True)
+            try:
+                build(staging)
+                missing = [rel for rel in names if not (staging / rel).is_file()]
+                if missing:
+                    raise FileNotFoundError(
+                        f"Session cache builder did not produce: {', '.join(missing)}"
+                    )
+                (staging / "complete").touch()
+                staging.rename(root)
+            except BaseException:
+                _clear_path(staging)
+                raise
+    return root
+
+
+def _fast_bgzipped_vcf(path: Path, info: str, rows: list[str]) -> str:
+    text = (
+        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n"
+        + info
+        + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        + "".join("chr1\t" + "\t".join(r.split()) + "\n" for r in rows)
+    )
+    return fast_bgzip_index_text(path, text)
+
+
+def _fast_vcf_on_1(path: Path, header: str, rows: list[str]) -> str:
+    text = (
+        "##fileformat=VCFv4.2\n##contig=<ID=1,length=248956422>\n"
+        + header
+        + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        + "".join("1\t" + "\t".join(r.split()) + "\n" for r in rows)
+    )
+    return fast_bgzip_index_text(path, text)
+
+
+def _rebase_json_strings(value: Any, old_root: str, new_root: str) -> Any:
+    if isinstance(value, str):
+        return value.replace(old_root, new_root)
+    if isinstance(value, list):
+        return [_rebase_json_strings(item, old_root, new_root) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: _rebase_json_strings(item, old_root, new_root)
+            for key, item in value.items()
+        }
+    return value
 
 
 @pytest.fixture(scope="module")
@@ -69,6 +245,9 @@ def _share_normalized_resource_cache(
     monkeypatch: pytest.MonkeyPatch, _clinvar_cache_dir: Path
 ) -> None:
     monkeypatch.setenv("XDG_CACHE_HOME", str(_clinvar_cache_dir))
+    _install_safe_terminate(monkeypatch)
+    _install_guarded_fast_htslib_queries(monkeypatch)
+    install_cached_build_parser(monkeypatch)
 
 
 @pytest.fixture(scope="module")
@@ -81,7 +260,7 @@ def _two_alts_resources(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, 
         f'##INFO=<ID={tag},Number=.,Type=String,Description="{tag}">\n'
         for tag in ("CLNSIG", "CLNDN", "GENEINFO")
     )
-    clinvar = _bgzipped_vcf(
+    clinvar = _fast_bgzipped_vcf(
         root / "clinvar.vcf.gz",
         info,
         [f"{p} {i} A {alt} . . CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1"
@@ -100,7 +279,7 @@ def _mutyh_resources(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Pat
         f'##INFO=<ID={tag},Number=.,Type=String,Description="{tag}">\n'
         for tag in ("CLNSIG", "CLNDN", "GENEINFO")
     )
-    clinvar = _vcf_on_1(
+    clinvar = _fast_vcf_on_1(
         root / "clinvar.vcf.gz",
         info + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n',
         [
@@ -130,10 +309,15 @@ def _phased_mutyh_runs(
             ("AD", "R", "Integer"),
         )
     )
+    session_cache = _shared_basetemp_cache(tmp_path_factory, "phased-mutyh-session")
     runs: dict[str, tuple[str, Path]] = {}
     root = tmp_path_factory.mktemp("phased-mutyh-runs")
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv("XDG_CACHE_HOME", str(_clinvar_cache_dir))
+        install_tool_version_cache(mp)
+        _install_safe_terminate(mp)
+        _install_guarded_fast_htslib_queries(mp)
+        install_cached_build_parser(mp)
         for second in ("0|1", "1|0"):
             case_dir = root / second.replace("|", "_")
             case_dir.mkdir()
@@ -141,14 +325,56 @@ def _phased_mutyh_runs(
                 f"{first_pos} . {first_ref} {first_alt} 50 PASS . GT:PS:DP:GQ:AD 0|1:45329439:30:99:15,15",
                 f"{pos} . {ref} {alt} 50 PASS . GT:PS:DP:GQ:AD {second}:45329439:30:99:15,15",
             ]
-            vcf = _vcf_on_1(case_dir / "HG002.vcf.gz", header, rows)
-            results = case_dir / "clinvar"
-            code, log = _cli(
-                "annotate", "clinvar", "--vcf-input", vcf, "--clinvar-file", clinvar,
-                "--outdir", str(results), "--ref", str(reference),
-            )  # fmt: skip
-            assert code == 0, log
-            runs[second] = (vcf, results)
+
+            def _build_case(dest: Path, *, _rows: list[str] = rows) -> None:
+                vcf = _fast_vcf_on_1(dest / "HG002.vcf.gz", header, _rows)
+                results = dest / "clinvar"
+                code, log = _cli(
+                    "annotate", "clinvar", "--vcf-input", vcf, "--clinvar-file", clinvar,
+                    "--outdir", str(results), "--ref", str(reference),
+                )  # fmt: skip
+                assert code == 0, log
+                (dest / "build_root.json").write_text(
+                    json.dumps(
+                        {
+                            "root": str(dest),
+                            "clinvar": clinvar,
+                            "reference": str(reference),
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+
+            cache_key = (
+                f"phased-mutyh\0{second}\0".encode()
+                + Path(clinvar).read_bytes()
+                + b"\0"
+                + reference.read_bytes()
+            )
+            prepared = _session_cached_files(
+                session_cache,
+                cache_key,
+                _PHASED_MUTYH_FILES,
+                _build_case,
+            )
+            meta = json.loads(
+                (prepared / "build_root.json").read_text(encoding="utf-8")
+            )
+            for rel in _PHASED_MUTYH_FILES:
+                if rel == "build_root.json":
+                    continue
+                copy_prepared(prepared / rel, case_dir / rel)
+            for manifest in (case_dir / "clinvar" / "manifests").glob(
+                "*.manifest.json"
+            ):
+                document = json.loads(manifest.read_text(encoding="utf-8"))
+                document = _rebase_json_strings(document, meta["root"], str(case_dir))
+                document = _rebase_json_strings(document, meta["clinvar"], clinvar)
+                document = _rebase_json_strings(
+                    document, meta["reference"], str(reference)
+                )
+                manifest.write_text(json.dumps(document), encoding="utf-8")
+            runs[second] = (str(case_dir / "HG002.vcf.gz"), case_dir / "clinvar")
     return runs
 
 
@@ -191,15 +417,15 @@ def test_1052_report_missing_gene_list_requires_download(
     sample, served_lists, blocked_network, monkeypatch
 ):
     monkeypatch.setitem(settings, "allow_reference_downloads", False)
-    refused = api.report.build(api.ReportParams(workspace=sample), check=False)
+    refused = api.report.make(api.ReportMakeParams(workspace=sample), check=False)
     assert refused.exit_code == 2
     assert refused.error and "gene list" in refused.error.message
     assert "--download" in refused.error.message
     assert not served_lists.downloads
-    accepted = api.report.build(api.ReportParams(workspace=sample, download=True))
+    accepted = api.report.make(api.ReportMakeParams(workspace=sample, download=True))
     assert accepted.exit_code == 0
     assert len(served_lists.downloads) == 1
-    assert api.report.build(api.ReportParams(workspace=sample)).exit_code == 0
+    assert api.report.make(api.ReportMakeParams(workspace=sample)).exit_code == 0
     assert not blocked_network
 
 
@@ -217,7 +443,7 @@ def test_without_a_verified_list_clinvar_calls_are_not_placed(
         (*_mid("MUTYH"), "Pathogenic", "MUTYH:4595"),
         ("chr6", 1000, "Likely_pathogenic", "OTHER:1"),
     )
-    code, _ = _cli("report", "--workspace", str(sample))
+    code, _ = _cli("report", "make", "--workspace", str(sample))
     assert code == 0
     report = json.loads(
         (sample / "HG002_personal_report.json").read_text(encoding="utf-8")
@@ -327,7 +553,7 @@ def test_two_pathogenic_alts_of_one_call_are_biallelic(
 ):
     _, pos = _mid("MUTYH")
     fields = {"pos": pos, "next": pos + 5}
-    vcf = _bgzipped_vcf(
+    vcf = _fast_bgzipped_vcf(
         sample / "calls.vcf.gz", "", [c.format(**fields) for c in calls]
     )
     clinvar, reference = _two_alts_resources
@@ -536,7 +762,9 @@ def test_gene_list_from_the_flag_or_config_is_a_tsv_or_bed(
         f"{brca2[0]}\t{brca2[1]}\t{brca2[1] + 10}\tBRCA2\n",
         encoding="utf-8",
     )
-    code, _ = _cli("report", "--workspace", str(sample), "--gene-list", str(bed))
+    code, _ = _cli(
+        "report", "make", "--workspace", str(sample), "--gene-list", str(bed)
+    )
     assert code == 0
     report = json.loads(
         (sample / "HG002_personal_report.json").read_text(encoding="utf-8")
@@ -567,7 +795,7 @@ def test_gene_list_from_the_flag_or_config_is_a_tsv_or_bed(
         (*brca2, "Pathogenic", "BRCA2:675"),
         (*mutyh, "Pathogenic", ""),
     )
-    result = api.report.build(api.ReportParams(workspace=sample))
+    result = api.report.make(api.ReportMakeParams(workspace=sample))
     clinvar = result.details["sections"]["clinvar"]
     assert [f["gene"] for f in clinvar["findings"]] == ["BRCA2"]
     assert (clinvar["counts"]["outside_gene_list"], clinvar["counts"]["unplaced"]) == (
@@ -610,7 +838,9 @@ def test_a_bed_gene_keeps_every_interval(sample, tmp_path):
 
 
 def test_an_unknown_gene_list_is_a_usage_error(sample):
-    code, _ = _cli("report", "--workspace", str(sample), "--gene-list", "acmg-sf-9")
+    code, _ = _cli(
+        "report", "make", "--workspace", str(sample), "--gene-list", "acmg-sf-9"
+    )
     assert code == 2
     assert not list(sample.glob("*_personal_report*"))
 
@@ -631,7 +861,7 @@ def test_a_malformed_gene_list_file_is_a_usage_error(
     bad = tmp_path / name
     bad.write_text(text, encoding="utf-8")
     with pytest.raises(api.CommandFailed, match=error):
-        api.report.build(api.ReportParams(workspace=sample, gene_list=str(bad)))
+        api.report.make(api.ReportMakeParams(workspace=sample, gene_list=str(bad)))
     assert not list(sample.glob("*_personal_report*"))
 
 

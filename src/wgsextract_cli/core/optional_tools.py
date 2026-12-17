@@ -1,5 +1,5 @@
-"""Each tool's state for ``deps list``, and installing or removing an optional
-tool for ``deps install`` and ``deps uninstall``.
+"""Each tool's state for ``tools list``, and installing or removing an optional
+tool for ``tools install`` and ``tools remove``.
 
 An optional tool packaged in a Pixi environment of its own (gatk in ``gatk``,
 pbmm2, pbsv and sniffles in ``pacbio``) is installed with
@@ -129,7 +129,7 @@ def _managed_jar_path(tool: str) -> Path | None:
 
 
 def installable(tool: str) -> bool:
-    """Whether ``deps install`` can install ``tool``: either a managed JAR tool
+    """Whether ``tools install`` can install ``tool``: either a managed JAR tool
     or a tool with a Pixi environment of its own that this installation can
     manage and whose lockfile doesn't rule this platform out."""
     if tool in MANAGED_JAR_TOOLS or managed_binary(tool):
@@ -228,9 +228,9 @@ def _download_size_for_pixi_env(env: str | None) -> str | None:
 
 
 def tool_row(row: dict[str, Any], group: str) -> dict[str, Any]:
-    """A ``check_all_dependencies`` row with what ``deps list`` adds: the
+    """A ``check_all_dependencies`` row with what ``tools list`` adds: the
     tool's ``group``, ``status``, Pixi ``environment`` (or ``jartools`` for
-    managed JARs), whether ``deps install`` / ``deps uninstall`` can act on it,
+    managed JARs), whether ``tools install`` / ``tools remove`` can act on it,
     and a ``note`` saying how to get it otherwise or why it can't be had."""
     tool = str(row["name"])
     jar_spec = MANAGED_JAR_TOOLS.get(tool) if group == "optional" else None
@@ -332,7 +332,7 @@ def tool_row(row: dict[str, Any], group: str) -> dict[str, Any]:
 
 
 def unavailable_row(tool: str) -> dict[str, Any]:
-    """The ``deps list`` row of an optional tool not built for this platform."""
+    """The ``tools list`` row of an optional tool not built for this platform."""
     return {
         "name": tool,
         "path": None,
@@ -352,7 +352,7 @@ def unavailable_row(tool: str) -> dict[str, Any]:
 
 
 def _environment_for(tool: str) -> str:
-    """The Pixi environment ``deps install`` / ``deps uninstall`` act on for
+    """The Pixi environment ``tools install`` / ``tools remove`` act on for
     ``tool``; a clear error when there is none."""
     if tool in MANDATORY_TOOLS:
         raise UsageError(
@@ -361,7 +361,7 @@ def _environment_for(tool: str) -> str:
         )
     if tool not in OPTIONAL_TOOLS:
         raise UsageError(
-            f"Unknown tool {tool!r}. 'wgsextract deps list' lists the tools."
+            f"Unknown tool {tool!r}. 'wgsextract tools list' lists the tools."
         )
     if tool in platform_unavailable_tools():
         raise WGSExtractError(unavailable_message(tool))
@@ -462,6 +462,9 @@ def install(tool: str, *, accept_license: bool = False) -> dict[str, Any]:
     """Download and install the optional tool (managed JAR, managed release or
     Pixi environment). A release under a restrictive licence needs
     ``accept_license``."""
+    from wgsextract_cli.policy import require_allowed_tool
+
+    require_allowed_tool(tool)
     if spec := MANAGED_JAR_TOOLS.get(tool):
         if reason := _unavailable_reason(tool):
             raise WGSExtractError(reason)
@@ -540,6 +543,7 @@ EXECUTABLE_OVERRIDES = {
     "java17": (None, "java17_executable"),
     "discvrseq": ("discvrseq_jar", "discvrseq_jar"),
     "granite": ("granite_path", "granite_executable"),
+    "rgatk": (None, "rgatk_executable"),
 }
 
 
@@ -586,7 +590,14 @@ def _small_call_tools(args: argparse.Namespace) -> list[str]:
     ):
         tools.append("bcftools")
     if caller == "gatk" and not getattr(args, "gpu", False):
-        tools.append("gatk")
+        from wgsextract_cli.core.gatk_engines import resolve_gatk_tool
+
+        require_java = (
+            getattr(args, "pair_hmm_neon", None) is not None
+            or getattr(args, "pair_hmm_cuda", None) is not None
+        )
+        tool, _ = resolve_gatk_tool(require_java_gatk=require_java)
+        tools.append(tool)
     return tools
 
 
@@ -611,6 +622,10 @@ def _y_mt_extract_tools(args: argparse.Namespace) -> list[str]:
     if not read_scope.may_follow(path) or not path.is_file():
         return []
     return list(yfull_realign_mappers(path, ref=getattr(args, "ref", None)))
+
+
+def _qc_multiqc_tools(args: argparse.Namespace) -> list[str]:
+    return [] if getattr(args, "metrics_only", False) is True else ["multiqc"]
 
 
 def _qc_vcf_tools(args: argparse.Namespace) -> list[str]:
@@ -653,6 +668,7 @@ _COMMAND_TOOLS: dict[str, Callable[[argparse.Namespace], list[str]]] = {
     "call phase": _phase_tools,
     "call impute": _impute_tools,
     "call small": _small_call_tools,
+    "qc multiqc": _qc_multiqc_tools,
     "qc vcf": _qc_vcf_tools,
 }
 _VEP_TOOLS = frozenset({"vep", "vep-rs", "vep-cache-builder"})
@@ -684,6 +700,18 @@ def executable_override(tool: str, args: argparse.Namespace) -> str | None:
     return str(named) if named else None
 
 
+def _inspect_tools(args: argparse.Namespace) -> list[str]:
+    from wgsextract_cli.core.input_kinds import detect_input_kind
+
+    source = getattr(args, "input", None)
+    kind = detect_input_kind(source) if source else None
+    if kind in ("fastq", "dfasta"):
+        return []
+    if kind == "vcf":
+        return ["bcftools"]
+    return ["samtools"]
+
+
 def command_tools(
     command: str,
     args: argparse.Namespace,
@@ -697,17 +725,21 @@ def command_tools(
     run``'s engine)."""
     if getattr(args, "delete", False) is True:
         return []  # `ref imputation --delete` removes files; it runs no tools.
+    if command == "inspect":
+        return _inspect_tools(args)
     wanted = [*tools, *_chosen(args, optional)]
-    if (
-        command == "call small"
-        and getattr(args, "gpu", False)
-        and getattr(args, "caller", None) == "gatk"
-    ):
+    if command == "call small" and getattr(args, "caller", None) == "gatk":
         wanted = [tool for tool in wanted if tool != "gatk"]
     if command in ("annotate vep", "vep download"):
         wanted = [tool for tool in wanted if tool not in _VEP_TOOLS]
     if command == "vcf repair" and getattr(args, "source", None) == "ftdna":
         return _ftdna_repair_tools(args)
+    if command == "ref get" and getattr(args, "url", None):
+        return []
+    if command == "ref check" and getattr(args, "count_ns", False) is True:
+        return []
+    if command == "ref index" and getattr(args, "dense_sa", False) is True:
+        return []
     if resolver := _COMMAND_TOOLS.get(command):
         wanted += resolver(args)
     return list(dict.fromkeys(TOOL_ALIASES.get(t, t) for t in wanted))

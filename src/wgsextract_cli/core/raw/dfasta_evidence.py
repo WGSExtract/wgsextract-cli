@@ -434,7 +434,7 @@ def _header_declared_sex(
         raise WGSExtractError(
             f"Conflicting [sex=...] declarations in dFASTA header of {dfna_path}: "
             f"{', '.join(raw_values)}. Fix the header or declare sex with "
-            "`wgsextract sample set --input FILE --sex Male|Female`."
+            "`wgsextract library facts set --input FILE --sex Male|Female`."
         )
     return normalized[0]
 
@@ -708,7 +708,7 @@ def extract_dfasta_pgx_gvcf(
                 "pgx_chrx_sex_unknown",
                 "Sample sex could not be determined for non-PAR chrX; withholding "
                 "chrX calls as explicit no-calls rather than assuming diploid ploidy. "
-                "Declare sex with `wgsextract sample set --input FILE --sex Male|Female`.",
+                "Declare sex with `wgsextract library facts set --input FILE --sex Male|Female`.",
             )
         if withheld_haploid_hets:
             sample_sites = ", ".join(withheld_haploid_hets[:5])

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { yDnaSexGatePolicy } from "../../../app/shared/policy.ts";
   import type { GenomeFile, Person } from "../library.ts";
   import OnlineOnlyDialog from "../components/OnlineOnlyDialog.svelte";
   import { formatList } from "../locale.ts";
@@ -84,7 +85,7 @@
       {formText.useMtdnaInstead}
     </a>
   </aside>
-{:else if warning && !plan?.diagnostics.some(({ code }) => code === "y_sex_forced")}
+{:else if warning && !plan?.diagnostics.some(({ code }) => code === yDnaSexGatePolicy().forced_warning_code)}
   <p role="status">{warning}</p>
 {/if}
 {#if needsConfirm}<p role="status">{text.makeAvailableFirst(names)}</p>{/if}

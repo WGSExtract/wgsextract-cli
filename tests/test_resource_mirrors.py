@@ -1,17 +1,22 @@
 """Issue 1046: observable mirror preference, verification and safe fallbacks."""
 
+from __future__ import annotations
+
 import gzip
 import hashlib
 import json
 import logging
 import os
+import shutil
 import signal
 import subprocess
 import sys
 import threading
 import time
+from collections.abc import Mapping, Sequence
 from contextlib import nullcontext
 from pathlib import Path
+from typing import Any
 from urllib.request import urlopen
 
 import pytest
@@ -19,16 +24,277 @@ import pytest
 from scripts import check_remote_resources as checks
 from scripts import mirror_download_resources as publisher
 from scripts import mirror_resource_transfer as transfer
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.htslib_helpers import needs_tools
 from tests.http_server import RangeServer
+from tests.prepared_data import cacheable_tool
+from tests.session_probe_cache import install_session_probe_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
-from wgsextract_cli.core import dev_download_cache, gnomad_af, resource_mirrors
+from wgsextract_cli.core import (
+    dev_download_cache,
+    download_progress,
+    gnomad_af,
+    process_registry,
+    resource_mirrors,
+)
+from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.network_policy import NetworkRestricted, network_options
 from wgsextract_cli.core.ref_library import downloads, segmented
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.ref_library.segmented import ranged_revision
 from wgsextract_cli.core.utils import run_command
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+_PYSAM_LOCK = threading.Lock()
+_PYSAM_SENTINEL = object()
+_PYSAM_MOD: Any = _PYSAM_SENTINEL
+
+
+def _get_pysam() -> Any | None:
+    global _PYSAM_MOD
+    if _PYSAM_MOD is _PYSAM_SENTINEL:
+        try:
+            import pysam as mod
+        except ImportError:  # pragma: no cover - Windows/minimal fallback
+            _PYSAM_MOD = None
+        else:
+            _PYSAM_MOD = mod
+    return _PYSAM_MOD
+
+
+class _ContextCompletedProcess(_CompletedProcess):
+    """Popen-compatible shim supporting ``with popen(...) as proc:``."""
+
+    def __enter__(self) -> _ContextCompletedProcess:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        if self.stdout is not None and hasattr(self.stdout, "close"):
+            self.stdout.close()
+        if self.stderr is not None and hasattr(self.stderr, "close"):
+            self.stderr.close()
+
+
+def _resolve_pinned_tool(tool: str) -> Path | None:
+    configured = get_tool_path(tool)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _matches_tool(exe: str, expected: Path | None, path_env: str) -> bool:
+    if expected is None:
+        return False
+    try:
+        candidate = (
+            shutil.which(exe, path=path_env)
+            if os.sep not in exe and "/" not in exe
+            else exe
+        )
+        return bool(candidate and Path(candidate).resolve() == expected)
+    except OSError:
+        return False
+
+
+def _same_cwd(cwd: Any) -> bool:
+    if cwd is None:
+        return True
+    if not isinstance(cwd, str) or not cwd:
+        return False
+    candidate = Path(cwd)
+    try:
+        if not candidate.is_dir():
+            return False
+        return candidate.resolve() == Path.cwd().resolve()
+    except OSError:
+        return False
+
+
+def _pysam_errors(pysam: Any) -> tuple[type[BaseException], ...]:
+    samtools_err = getattr(pysam, "SamtoolsError", None)
+    if isinstance(samtools_err, type) and issubclass(samtools_err, BaseException):
+        return (OSError, ValueError, samtools_err)
+    return (OSError, ValueError)
+
+
+def _run_mirror_tabix_op(
+    cmd: Sequence[Any],
+    *,
+    tabix_expected: Path | None,
+    path_env: str,
+) -> tuple[int, str, str] | None:
+    pysam = _get_pysam()
+    if pysam is None or len(cmd) < 3 or not isinstance(cmd[0], str):
+        return None
+    if not _matches_tool(cmd[0], tabix_expected, path_env):
+        return None
+    str_args: list[str] = []
+    for part in cmd[1:]:
+        raw = os.fspath(part) if isinstance(part, os.PathLike) else part
+        if not isinstance(raw, str):
+            return None
+        str_args.append(raw)
+
+    # `tabix <bgzf> <single_region>` (no comma)
+    if (
+        len(str_args) == 2
+        and not str_args[0].startswith("-")
+        and not str_args[1].startswith("-")
+        and "," not in str_args[1]
+    ):
+        target, region = str_args
+        if (
+            not Path(target).is_file()
+            or not is_bgzf(target)
+            or not (Path(f"{target}.tbi").is_file() or Path(f"{target}.csi").is_file())
+        ):
+            return None
+        with _PYSAM_LOCK:
+            prev = pysam.set_verbosity(0)
+            try:
+                with pysam.TabixFile(target) as tb:
+                    lines = [line + "\n" for line in tb.fetch(region=region)]
+                    return (0, "".join(lines), "")
+            except _pysam_errors(pysam):
+                return None
+            finally:
+                pysam.set_verbosity(prev)
+
+    # `tabix [-f] -s <c> -b <b> -e <e> <bgzf>`
+    if len(str_args) in (7, 8) and (
+        (len(str_args) == 7 and str_args[0] == "-s")
+        or (len(str_args) == 8 and str_args[0] == "-f" and str_args[1] == "-s")
+    ):
+        force = str_args[0] == "-f"
+        off = 1 if force else 0
+        if (
+            str_args[off] == "-s"
+            and str_args[off + 2] == "-b"
+            and str_args[off + 4] == "-e"
+            and all(
+                tok.isascii()
+                and tok.isdigit()
+                and not tok.startswith("0")
+                and int(tok) >= 1
+                for tok in (
+                    str_args[off + 1],
+                    str_args[off + 3],
+                    str_args[off + 5],
+                )
+            )
+        ):
+            target = str_args[off + 6]
+            if (
+                target
+                and not target.startswith("-")
+                and Path(target).is_file()
+                and is_bgzf(target)
+                and (force or not Path(f"{target}.tbi").exists())
+            ):
+                with _PYSAM_LOCK:
+                    prev = pysam.set_verbosity(0)
+                    try:
+                        pysam.tabix_index(
+                            target,
+                            seq_col=int(str_args[off + 1]) - 1,
+                            start_col=int(str_args[off + 3]) - 1,
+                            end_col=int(str_args[off + 5]) - 1,
+                            force=force,
+                        )
+                        return (0, "", "")
+                    except _pysam_errors(pysam):
+                        return None
+                    finally:
+                        pysam.set_verbosity(prev)
+
+    return None
+
+
+@pytest.fixture(autouse=True)
+def _fast_resource_mirrors_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+    reuse_tool_versions: None,
+) -> None:
+    del reuse_tool_versions
+    tabix_expected = _resolve_pinned_tool("tabix")
+    trusted: list[Any] = []
+    if _get_pysam() is not None and tabix_expected is not None:
+        prev_spawn = process_registry.ProcessRegistry.spawn
+
+        def _spawn(
+            self: process_registry.ProcessRegistry,
+            key: str,
+            command: Sequence[Any],
+            *,
+            new_group: bool = True,
+            factory: Any = None,
+            **kwargs: Any,
+        ) -> Any:
+            if (
+                factory is None
+                and not kwargs.get("shell")
+                and kwargs.get("executable") is None
+                and isinstance(command, Sequence)
+                and not isinstance(command, (str, bytes))
+                and len(command) >= 3
+                and isinstance(command[0], str)
+                and kwargs.get("stdin") in (None, subprocess.DEVNULL)
+                and kwargs.get("stderr") != subprocess.STDOUT
+                and _same_cwd(kwargs.get("cwd"))
+            ):
+                env = kwargs.get("env")
+                if isinstance(env, Mapping) and isinstance(env.get("PATH"), str):
+                    result = _run_mirror_tabix_op(
+                        command,
+                        tabix_expected=tabix_expected,
+                        path_env=env["PATH"],
+                    )
+                    if result is not None:
+                        rc, out_text, err_text = result
+                        is_text = bool(
+                            kwargs.get("text")
+                            or kwargs.get("universal_newlines")
+                            or kwargs.get("encoding")
+                            or kwargs.get("errors")
+                        )
+                        stdout_stream, stdout_data = _deliver_stream(
+                            kwargs.get("stdout"),
+                            out_text,
+                            text=is_text,
+                            fallback_stream=sys.stdout,
+                        )
+                        stderr_stream, stderr_data = _deliver_stream(
+                            kwargs.get("stderr"),
+                            err_text,
+                            text=is_text,
+                            fallback_stream=sys.stderr,
+                        )
+                        return _ContextCompletedProcess(
+                            [str(part) for part in command],
+                            rc,
+                            stdout=stdout_stream,
+                            stderr=stderr_stream,
+                            stdout_data=stdout_data,
+                            stderr_data=stderr_data,
+                        )
+            return prev_spawn(
+                self, key, command, new_group=new_group, factory=factory, **kwargs
+            )
+
+        monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+        trusted.append(_spawn)
+
+    install_session_probe_cache(
+        monkeypatch, tmp_path_factory, trusted_spawns=tuple(trusted)
+    )
 
 
 @pytest.fixture
@@ -403,8 +669,14 @@ def test_1591_gnomad_resumes_saved_contigs_offline(
     row = b"chr1\t100\tA\tG\t0.25\t0.5\t1\t0.125\n"
     plain = tmp_path / "chr1.tsv"
     plain.write_bytes(row)
-    with (parts / "chr1.tsv.gz").open("wb") as part:
-        run_command(["bgzip", "-c", str(plain)], stdout=part)
+    part_gz = parts / "chr1.tsv.gz"
+    pysam = _get_pysam()
+    if pysam is not None:
+        with _PYSAM_LOCK:
+            pysam.tabix_compress(str(plain), str(part_gz), force=True)
+    else:
+        with part_gz.open("wb") as part:
+            run_command(["bgzip", "-c", str(plain)], stdout=part)
 
     with network_options("off", False):
         assert gnomad_af.build_gnomad_af(str(library), workers=1, download=True)
@@ -481,6 +753,7 @@ def test_1213_cancelled_gnomad_disconnects_stalled_download(
     path = "mirror-0" if stall.endswith("mirror") else "upstream"
     if stall == "segmented-mirror":
         source.etags = True
+        monkeypatch.setattr(download_progress, "SEGMENTED_SIZE_PROBES_ENABLED", True)
         monkeypatch.setattr(segmented, "ranged_revision", ranged_revision)
         monkeypatch.setattr(segmented, "SEGMENTED_MIN_SIZE", len(data))
     started, release, disconnected = (
@@ -889,3 +1162,44 @@ def test_2364_open_staged_refuses_an_ancestor_swapped_after_the_scope_check(
     ):
         resource_mirrors._open_staged(staged, flags, "ab")
     assert not list((outside / "download.mirror").iterdir())
+
+
+def test_2606_resource_mirrors_and_resource_releases_share_manifest_and_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Patching resource_mirrors.MANIFEST + cache_clear() updates pinned_resource() too."""
+    from wgsextract_cli.core import resource_releases
+
+    manifest = tmp_path / "resource_mirrors.json"
+    entry = {
+        "id": "fixture-only-hg38",
+        "upstream_url": "https://example.invalid/fixture-only.bin",
+        "redistributable": False,
+        "upstream_mutable": False,
+        "version": "2026-12-14",
+        "sha256": "a" * 64,
+        "size": 123,
+        "licence": "CC0-1.0",
+        "licence_url": "https://example.invalid/licence",
+        "attribution": "Fixture",
+    }
+    manifest.write_text(json.dumps({"resources": [entry]}), encoding="utf-8")
+    monkeypatch.setattr(resource_mirrors, "MANIFEST", manifest)
+    resource_mirrors.resources.cache_clear()
+    try:
+        assert entry["upstream_url"] in resource_mirrors.resources()
+        pinned = resource_releases.pinned_resource("fixture-only", "hg38")
+        assert pinned["sha256"] == "a" * 64
+        assert pinned["upstream_url"] == entry["upstream_url"]
+
+        # Updating the manifest and clearing _load_manifest invalidates both callers.
+        entry["sha256"] = "b" * 64
+        manifest.write_text(json.dumps({"resources": [entry]}), encoding="utf-8")
+        resource_mirrors._load_manifest.cache_clear()
+        assert (
+            resource_releases.pinned_resource("fixture-only", "hg38")["sha256"]
+            == "b" * 64
+        )
+    finally:
+        monkeypatch.undo()
+        resource_mirrors.resources.cache_clear()

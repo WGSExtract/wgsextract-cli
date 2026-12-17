@@ -1,7 +1,8 @@
+import type { PolicyUseType } from "../../../app/shared/policy.ts";
 import type { PathPickResponse } from "../../../app/shared/types.js";
 import { openBrowserPathPicker } from "../../../app/web/src/client/browser-path-picker.ts";
 import { message } from "../locale.ts";
-import { desktopBrowsePicker, desktopFetch, desktopJson } from "../desktop-api.ts";
+import { desktopBrowsePicker, invalidateDesktopManifest, readDesktopManifest } from "../desktop-api.ts";
 import { holdLocalWork } from "./local-work.ts";
 import type { WorkingCopyPolicy } from "../working-copies.ts";
 import type { FolderSetting, StoragePlacement } from "./folders.ts";
@@ -21,6 +22,7 @@ export type DesktopSettings = {
   target: string;
   displayPath?: string;
   values: Partial<Record<FolderSetting, string>> & {
+    use_type?: PolicyUseType;
     atomic_outputs?: boolean;
     keep_awake: boolean;
     server_max_jobs?: number;
@@ -57,6 +59,7 @@ export type DesktopSettings = {
   colorTheme?: Theme;
   useNamesInLinks?: boolean;
   healthTasksAcknowledged?: boolean;
+  healthTasksConsentVersion?: number;
   dismissedJobIDs?: string[];
   network: Network;
 };
@@ -88,9 +91,11 @@ export class HttpStatusError extends Error {
 
 export class DesktopResponseError extends Error {
   readonly status?: number;
-  constructor(message: string, status?: number) {
+  readonly code?: string;
+  constructor(message: string, status?: number, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -109,9 +114,10 @@ async function post(path: string, body: object, signal?: AbortSignal, revision?:
     signal,
   });
   if (!response.ok) {
-    const body = (await response.json().catch(() => undefined)) as { error?: unknown } | undefined;
+    const body = (await response.json().catch(() => undefined)) as { error?: unknown; code?: unknown } | undefined;
+    const code = typeof body?.code === "string" && body.code.trim() ? body.code.trim() : undefined;
     if (typeof body?.error === "string" && body.error.trim())
-      throw new DesktopResponseError(body.error, response.status);
+      throw new DesktopResponseError(body.error, response.status, code);
     throw new HttpStatusError(response.status);
   }
   return response;
@@ -129,16 +135,24 @@ export async function saveDesktopState<T = void>(
   let generation = bundleGeneration;
   if (generation === undefined) {
     try {
-      const response = await desktopFetch("/api/manifest", { signal });
-      if (response.ok) {
-        const manifest = await desktopJson<{ bundleGeneration?: unknown }>(response);
-        if (typeof manifest.bundleGeneration === "number") generation = manifest.bundleGeneration;
-      }
+      const manifest = await readDesktopManifest<{ bundleGeneration?: unknown }>(signal, { fresh: true });
+      if (typeof manifest.bundleGeneration === "number") generation = manifest.bundleGeneration;
     } catch (error) {
       if (signal?.aborted) throw error;
     }
   }
-  return desktop<T>("state/save", { bundleGeneration: generation ?? 0, state }, signal);
+  try {
+    const result = await desktop<T>("state/save", { bundleGeneration: generation ?? 0, state }, signal);
+    invalidateDesktopManifest();
+    return result;
+  } catch (error) {
+    if (error instanceof HttpStatusError && error.status === 412) {
+      invalidateDesktopManifest();
+    } else if (error instanceof DesktopResponseError && error.status === 412) {
+      invalidateDesktopManifest();
+    }
+    throw error;
+  }
 }
 
 let uiWrite = Promise.resolve();
@@ -267,6 +281,73 @@ export function rememberMoveReceipt(remainingSource?: string) {
   }
 }
 
+export type ToolCheckProgress = {
+  checked: number;
+  total: number;
+  group?: "mandatory" | "optional";
+  fraction?: number;
+};
+
+type ToolCheckEvent = ({ type: "progress" } & ToolCheckProgress) | { type: "complete"; inventory: Inventory };
+
+export async function checkToolInventory(
+  diagnostics: boolean,
+  signal?: AbortSignal,
+  revision?: string,
+  onProgress?: (progress: ToolCheckProgress) => void,
+  force = false
+): Promise<Inventory> {
+  const response = await fetch("/api/next/tools", {
+    method: "POST",
+    redirect: "error",
+    headers: {
+      ...headers(revision),
+      accept: "application/x-ndjson, application/json",
+    },
+    body: JSON.stringify(force ? { diagnostics, force: true } : { diagnostics }),
+    signal,
+  });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => undefined)) as { error?: unknown } | undefined;
+    if (typeof body?.error === "string" && body.error.trim())
+      throw new DesktopResponseError(body.error, response.status);
+    throw new HttpStatusError(response.status);
+  }
+  const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+  if (!contentType.includes("application/x-ndjson") || !response.body) {
+    return (await response.json()) as Inventory;
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  let inventory: Inventory | undefined;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      const lines = (buffer + (value ?? "")).split("\n");
+      buffer = done ? "" : (lines.pop() ?? "");
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const event = JSON.parse(line) as ToolCheckEvent;
+        if (event.type === "progress") {
+          onProgress?.({
+            checked: event.checked,
+            total: event.total,
+            group: event.group,
+            fraction: event.fraction,
+          });
+        } else if (event.type === "complete") {
+          inventory = event.inventory;
+        }
+      }
+      if (done) break;
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+  return inventory ?? { status: "check_failed" };
+}
+
 export type Tool = {
   name: string;
   group: "mandatory" | "optional";
@@ -286,3 +367,16 @@ export type Tool = {
 export type Inventory =
   | { status: "ok"; cliVersion?: string; tools: Tool[] }
   | { status: "runtime_unavailable" | "check_rejected" | "check_failed" | "check_timed_out" };
+
+let lastToolsCache: { token: string; inventory: Extract<Inventory, { status: "ok" }> } | undefined;
+
+export function cachedToolsInventory(): Extract<Inventory, { status: "ok" }> | undefined {
+  const token = desktopToken();
+  return lastToolsCache?.token === token ? lastToolsCache.inventory : undefined;
+}
+
+export function rememberToolsInventory(inventory: Inventory) {
+  if (inventory.status === "ok") {
+    lastToolsCache = { token: desktopToken(), inventory };
+  }
+}

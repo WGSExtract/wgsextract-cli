@@ -1,14 +1,20 @@
 """`microarray` on a VCF whose only record at some SNP markers is an indel, on
 the tiny library of `test_microarray_simulation`."""
 
+import json
+import os
+import shutil
 from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib
+from tests._vcf_cli_helpers import install_cached_build_parser
+from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.htslib_helpers import needs_htslib
 from tests.test_microarray_simulation import (
     FEMALE_VCF,
     _genotypes,
+    _library,
     _microarray,
     _rows,
     _vcf,
@@ -16,10 +22,73 @@ from tests.test_microarray_simulation import (
 from tests.test_microarray_simulation import (
     _synthetic_templates_only as _synthetic_templates_only,
 )
-from tests.test_microarray_simulation import library as library
-from wgsextract_cli.core.utils import run_command
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_bgzip_index, fast_tabix_tsv
+from tests.vep_pgs_helpers import shared_basetemp_cache
+from wgsextract_cli.core import process_registry, utils
+from wgsextract_cli.core.file_lock import build_lock
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
+
+
+def _install_safe_terminate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never pass in-process handles (pid <= 0) into OS process-tree cleanup."""
+    prev_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes) -> None:
+        real = []
+        for proc in processes:
+            pid = getattr(proc, "pid", None)
+            if isinstance(pid, int) and pid <= 0:
+                proc.terminate()
+            else:
+                real.append(proc)
+        if real:
+            prev_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(utils, "terminate_trees", _safe_terminate)
+
+
+@pytest.fixture(autouse=True)
+def _fast_microarray_indels(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_safe_terminate(monkeypatch)
+    install_cached_build_parser(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+
+
+@pytest.fixture(scope="module")
+def _shared_library_template(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, dict[str, str]]:
+    cache_root = shared_basetemp_cache(tmp_path_factory, "microarray-vcf-indels-lib")
+    entry = cache_root / "hg19"
+    marker = entry / "seqs.json"
+    ref_root = entry / "reference"
+    if not marker.is_file():
+        cache_root.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(cache_root / "hg19.lock")):
+            if not marker.is_file():
+                staging = cache_root / f"hg19.staging.{os.getpid()}"
+                if staging.exists():
+                    shutil.rmtree(staging)
+                staged_ref = staging / "reference"
+                _, seqs = _library(staged_ref)
+                (staging / "seqs.json").write_text(json.dumps(seqs), encoding="utf-8")
+                if entry.exists():
+                    shutil.rmtree(entry)
+                staging.replace(entry)
+    return ref_root, json.loads(marker.read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def library(
+    tmp_path: Path, _shared_library_template: tuple[Path, dict[str, str]]
+) -> tuple[str, dict[str, str]]:
+    ref_root, seqs = _shared_library_template
+    dest = tmp_path / "reference"
+    shutil.copytree(ref_root, dest, copy_function=shutil.copy2)
+    return str(dest / "genomes" / "hg19.fa"), dict(seqs)
 
 
 @pytest.mark.parametrize(("ins_gt", "del_gt"), [("0/1", "0/1"), ("0/0", "1/1")])
@@ -48,20 +117,14 @@ def test_issue_1249_indel_only_marker_is_a_no_call_not_assumed_reference(
     assert report["rsRef"][-2:] == ["--", "unsupported_allele"]
     assert report["rsNoReads"][-2:] == ["--", "unsupported_allele"]
     assert report["rsLowMapq"][-2:] == ["--", "missing_gt"]
-    kit = _genotypes(tmp_path / "out" / "female_23andMe_V3.txt")
+    kit = _genotypes(tmp_path / "out" / "female_23andMe_V3.zip")
     assert (kit["rsRef"], kit["rsNoReads"]) == ("--", "--")
     assert (kit["rsHet"], kit["rsAlt"]) == ("AC", "CC")
 
 
 def _targets(path: Path, rows: list[tuple[str, int, str]]) -> str:
-    path.write_text(
-        "#CHROM\tPOS\tID\n" + "".join(f"{c}\t{p}\t{r}\n" for c, p, r in rows),
-        encoding="utf-8",
-    )
-    with open(f"{path}.gz", "wb") as compressed:
-        run_command(["bgzip", "-c", str(path)], stdout=compressed)
-    run_command(["tabix", "-s", "1", "-b", "2", "-e", "2", f"{path}.gz"])
-    return f"{path}.gz"
+    text = "#CHROM\tPOS\tID\n" + "".join(f"{c}\t{p}\t{r}\n" for c, p, r in rows)
+    return fast_tabix_tsv(f"{path}.gz", text)
 
 
 @pytest.mark.parametrize("region", [(), ("--region", "chr1:900-4600")])
@@ -78,20 +141,16 @@ def test_1903_vcf_n_alleles_and_ambiguous_reference_fill_are_no_calls(
             "1 4000 . A C 50 PASS . GT 1/1",
         ],
     )
-    targets = tmp_path / "targets.tab"
-    targets.write_text(
+    targets = fast_tabix_tsv(
+        tmp_path / "targets.tab.gz",
         "#CHROM\tPOS\tID\tREF\n"
         "chr1\t1000\trsHet\tA\nchr1\t2000\trsAlt\tA\n"
         "chr1\t3000\trsRef\tN\nchr1\t4000\trsLowMapq\tA\n"
         "chr1\t4500\trsNoReads\tA\n",
-        encoding="utf-8",
     )
-    with Path(f"{targets}.gz").open("wb") as compressed:
-        run_command(["bgzip", "-c", str(targets)], stdout=compressed)
-    run_command(["tabix", "-s", "1", "-b", "2", "-e", "2", f"{targets}.gz"])
 
     _microarray(
-        vcf, fasta, tmp_path / "out", "--ref-vcf-tab", f"{targets}.gz",
+        vcf, fasta, tmp_path / "out", "--ref-vcf-tab", targets,
         "--assume-hom-ref", "--min-dp", "0", "--min-gq", "0",
         "--no-exclude-filtered", "--call-reasons",
         *region,
@@ -102,7 +161,7 @@ def test_1903_vcf_n_alleles_and_ambiguous_reference_fill_are_no_calls(
     assert report["rsAlt"][-2:] == ["--", "missing_gt"]
     assert report["rsRef"][-2:] == ["--", "ambiguous_reference"]
     assert report["rsNoReads"][-2:] == ["AA", "assumed_hom_ref"]
-    kit = _genotypes(tmp_path / "out/ambiguous_23andMe_V3.txt")
+    kit = _genotypes(tmp_path / "out/ambiguous_23andMe_V3.zip")
     assert (kit["rsHet"], kit["rsAlt"], kit["rsRef"], kit["rsLowMapq"]) == (
         "--",
         "--",
@@ -228,7 +287,7 @@ def test_issue_1249_sample_exports_keep_indel_sites_distinct_from_reference(
         encoding="utf-8",
     )
     out = tmp_path / "out"
-    input_vcf = str(source) if repair else bgzip_index(source)
+    input_vcf = str(source) if repair else fast_bgzip_index(source)
     options = ("--sample", "S") if joint else ()
     if layout == "repair-region":
         options += ("--region", "chr1:900-3100")

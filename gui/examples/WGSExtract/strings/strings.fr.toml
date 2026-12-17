@@ -564,7 +564,7 @@
 "actions.library.databases-tools.pharmgkb-delete.confirm.confirmButtonTitle" = "Supprimer"  # i18n-source-hash:f6fdbe48
 "actions.library.databases-tools.pharmgkb-delete.confirm.cancelButtonTitle" = "Annuler"  # i18n-source-hash:77dfd213
 "actions.library.databases-tools.bootstrap-library.title" = "Initialiser la bibliothèque"  # i18n-source-hash:6f253a73
-"actions.library.databases-tools.bootstrap-library.tooltip" = "Télécharger et initialiser les ressources bootstrap des données de référence, comme les chaînes, les modèles de puces et les données de support. Le panel SNP AADR 2M est un téléchargement séparé sur cette page."  # i18n-source-hash:217673ee
+"actions.library.databases-tools.bootstrap-library.tooltip" = "Télécharger et initialiser les ressources bootstrap des données de référence, comme les chaînes, les modèles de puces et les données de support. Les panels SNP AADR (HO, 1240K, 2M) sont un téléchargement séparé sur cette page."  # i18n-source-hash:36b14ed9
 "actions.library.databases-tools.bootstrap-library.confirm.title" = "Initialiser les données de référence ?"  # i18n-source-hash:41c5652a
 "actions.library.databases-tools.bootstrap-library.confirm.message" = "Cela télécharge et initialise les fichiers de support des données de référence WGS Extract dans les données de référence sélectionnées."  # i18n-source-hash:9cdb14de
 "actions.library.databases-tools.bootstrap-library.confirm.confirmButtonTitle" = "Initialiser"  # i18n-source-hash:89ec4ec2
@@ -680,12 +680,12 @@
 "sections.microarray.post-v063.builds.subtitle" = "AADR exports require GRCh37 or GRCh38. For native CHM13 calling, select the supported pinned CHM13 reference; no generic liftover or extra mode flag is used. Consumer layouts are marker-only unless you supply a matching sequence-defined indel manifest on the command line."  # i18n-ignore; TODO: translate
 
 # TODO: translate the CLI features added after v0.6.3.
-"actions.library.post-v063.aadr-2m.title" = "Installer le panel SNP AADR 2M"  # i18n-source-hash:0b64da16
-"actions.library.post-v063.aadr-2m.tooltip" = "Télécharge et vérifie explicitement les métadonnées SNP CC0 AADR v66.p1 2M, épinglées par somme de contrôle (Reich Lab, Harvard Dataverse), dans les données de référence. Le fichier fait environ 135 Mo et le serveur est souvent lent : cela peut prendre longtemps. Le format AADR 2M de la page Microarray en a besoin."  # i18n-source-hash:064d2934
-"actions.library.post-v063.aadr-2m-delete.title" = "Supprimer le panel SNP AADR 2M"  # i18n-source-hash:b040e5f1
-"actions.library.post-v063.aadr-2m-delete.tooltip" = "Supprimer les métadonnées SNP AADR 2M installées des données de référence."  # i18n-source-hash:531d657b
-"actions.library.post-v063.aadr-2m-delete.confirm.title" = "Supprimer le panel SNP AADR 2M ?"  # i18n-source-hash:792556f7
-"actions.library.post-v063.aadr-2m-delete.confirm.message" = "Cela supprime les métadonnées SNP AADR v66.p1 2M installées des données de référence sélectionnées. Le format 2M de la page Microarray reste indisponible jusqu’à une nouvelle installation."  # i18n-source-hash:269adbe7
+"actions.library.post-v063.aadr-2m.title" = "Installer les panels SNP AADR"  # i18n-source-hash:e9226435
+"actions.library.post-v063.aadr-2m.tooltip" = "Télécharge et vérifie explicitement les panels SNP CC0 AADR v66.p1 (HO, 1240K et 2M, ~38 Mo), épinglés par somme de contrôle, depuis GitHub dans les données de référence. Les formats AADR (HO, 1240K et 2M) de la page Microarray en ont besoin."  # i18n-source-hash:664cb448
+"actions.library.post-v063.aadr-2m-delete.title" = "Supprimer les panels SNP AADR"  # i18n-source-hash:5631d08e
+"actions.library.post-v063.aadr-2m-delete.tooltip" = "Supprimer les panels SNP AADR installés (HO, 1240K et 2M) des données de référence."  # i18n-source-hash:c13a30ce
+"actions.library.post-v063.aadr-2m-delete.confirm.title" = "Supprimer les panels SNP AADR (HO, 1240K, 2M) ?"  # i18n-source-hash:3740a32b
+"actions.library.post-v063.aadr-2m-delete.confirm.message" = "Cela supprime les panels SNP AADR v66.p1 installés (HO, 1240K et 2M) des données de référence sélectionnées. Tous les formats AADR (HO, 1240K et 2M) de la page Microarray restent indisponibles jusqu’à une nouvelle installation."  # i18n-source-hash:15d8f29a
 "actions.library.post-v063.aadr-2m-delete.confirm.confirmButtonTitle" = "Supprimer"  # i18n-source-hash:f6fdbe48
 "actions.library.post-v063.aadr-2m-delete.confirm.cancelButtonTitle" = "Annuler"  # i18n-source-hash:77dfd213
 "actions.library.post-v063.ybrowse.title" = "Install GRCh38 yBrowse Y-SNP targets"  # i18n-ignore; TODO: translate
@@ -821,7 +821,6 @@
 "options.microarray.formats.group.aadr.tooltip" = "Chaque fichier suivant est un sur-ensemble du précédent."  # i18n-source-hash:06c8fd9e
 "options.microarray.formats.group.nucleus.tooltip" = "Le fichier RAW de puce à ADN de Nucleus Genomics : celui que Nucleus extrait de son test de laboratoire WGS 30x et vous fournit."  # i18n-source-hash:d6861c71
 "options.microarray.formats.v1.title" = "v1"  # i18n-ignore i18n-source-hash:5a6df720
-"options.microarray.formats.v1-v2.title" = "v1/v2"  # i18n-ignore
 "options.microarray.formats.v2.title" = "v2"  # i18n-ignore i18n-source-hash:a1047eab
 "options.microarray.formats.v2ab.title" = "v2ab"  # i18n-ignore
 "options.microarray.formats.v2cd.title" = "v2cd"  # i18n-ignore
@@ -837,7 +836,7 @@
 "options.microarray.formats.hov1.title" = "HOv1"  # i18n-ignore i18n-source-hash:fb8ee498
 "options.microarray.formats.1240k.title" = "1240K"  # i18n-ignore i18n-source-hash:33c9e2aa
 "options.microarray.formats.2m.title" = "2M"  # i18n-ignore i18n-source-hash:dcfb6936
-"options.microarray.formats.2m.disabledTooltip" = "Nécessite le panel SNP AADR 2M. Installez-le d’abord sur la page Données de référence."  # i18n-source-hash:e33521c6
+"options.microarray.formats.2m.disabledTooltip" = "Nécessite les panels SNP AADR (HO, 1240K, 2M). Installez-les d’abord sur la page Données de référence."  # i18n-source-hash:4f5557fa
 "columns.library.genome-management.reference_genomes.code.title" = "Code"  # i18n-ignore i18n-source-hash:adac6937
 "columns.library.genome-management.reference_genomes.sn.title" = "SNs"  # i18n-ignore i18n-source-hash:9a73333a
 "actions.info-bam.info-commands.calculate-coverage.shownTooltip" = "Générer un rapport complet de largeur de couverture, puis les classes de profondeur (0, 1-3, 4-7 et 8+ lectures) par chromosome. Cela calcule avec précision la part du génome qui a été séquencée avec succès. Simple affichage, car déjà exécuté."  # i18n-source-hash:768745db
@@ -1336,7 +1335,7 @@
 "controls.cli.lineage_build.label" = "Version du génome"  # i18n-source-hash:e2a3c2fc
 "controls.cli.lineage_build.tooltip" = "Remplacer la version de référence détectée pour cette exécution."  # i18n-source-hash:714d89f6
 "controls.cli.haplogrep_tree.label" = "Arbre Haplogrep"  # i18n-source-hash:936f6b37
-"controls.cli.haplogrep_tree.tooltip" = "Par défaut : PhyloTree 17 Forensic Update. mitotree-rcrs est le Mitotree de FamilyTreeDNA (usage non commercial)."  # i18n-source-hash:73d833f9
+"controls.cli.haplogrep_tree.tooltip" = "Par défaut : PhyloTree 17 Forensic Update. mitotree-rcrs est le Mitotree de FamilyTreeDNA (usage non commercial). Chaque analyse utilise aussi l'arbre YFull MTree."  # i18n-source-hash:3b23c51a
 "options.cli.value.phylotree-fu-rcrs.title" = "phylotree-fu-rcrs"  # i18n-ignore i18n-source-hash:98eefb47
 "options.cli.value.phylotree-rcrs.title" = "phylotree-rcrs"  # i18n-ignore i18n-source-hash:7ba8f751
 "options.cli.value.mitotree-rcrs.title" = "mitotree-rcrs"  # i18n-ignore i18n-source-hash:0ce2758b
@@ -1446,7 +1445,7 @@
 "pages.tools.title" = "Outils"  # i18n-source-hash:4fa8cc86
 "pages.tools.summary" = "Les outils utilisés par WGS Extract. Les outils obligatoires et préinstallés sont mis à jour dans Paramètres : Configuration. Les outils optionnels peuvent être installés ou supprimés ici. Quelques outils peuvent ne pas encore être disponibles sur votre plateforme, et certains nécessitent une installation manuelle pour des raisons de licence."  # i18n-source-hash:0eb707bf
 "sections.tools.tool-management.title" = "Outils obligatoires et optionnels"  # i18n-source-hash:38f8f5ba
-"sections.tools.tool-management.summary" = "Rempli par la vérification des dépendances (wgsextract deps list). Les outils optionnels viennent dans leur propre environnement Pixi : Installer le télécharge, Désinstaller le supprime."  # i18n-source-hash:82cf38ae
+"sections.tools.tool-management.summary" = "Rempli par la vérification des dépendances (wgsextract tools list). Les outils optionnels viennent dans leur propre environnement Pixi : Installer le télécharge, Désinstaller le supprime."  # i18n-source-hash:3cc8dea6
 "controls.tools.tool-management.tools.hideRows.label" = "Masquer les outils obligatoires et préinstallés"  # i18n-source-hash:66398577
 "controls.tools.tool-management.tools.label" = "Outils"  # i18n-source-hash:4fa8cc86
 "controls.tools.tool-management.tools.tooltip" = "Utilisez des mots-clés tirés du nom de l’outil, de la note ou de l’état comme Obligatoire, Préinstallé, Optionnel, Installé, Manquant ou Non disponible. Plusieurs mots-clés sont combinés par ET. Cliquez sur un en-tête de colonne pour trier selon cette colonne (ordre croissant ou décroissant)."  # i18n-source-hash:2f9e1dcd
@@ -1458,11 +1457,11 @@
 "actions.tools.tool-management.tool-install-licensed.confirm.message" = "{{row.name}} est distribué sous la {{row.license}} : {{row.licenseTerms}}. Lisez-la sur {{row.licenseUrl}}. Ne l’installez que si vous acceptez ces conditions."  # i18n-source-hash:d089e2ea
 "actions.tools.tool-management.tool-install-licensed.confirm.title" = "Accepter la licence de {{row.name}} ?"  # i18n-source-hash:149ec63b
 "actions.tools.tool-management.tool-install-licensed.title" = "Installer"  # i18n-source-hash:fd6c3ebf
-"actions.tools.tool-management.tool-install-licensed.tooltip" = "Télécharge et installe cet outil une fois sa licence acceptée (wgsextract deps install --accept-license)."  # i18n-source-hash:bc531c87
+"actions.tools.tool-management.tool-install-licensed.tooltip" = "Télécharge et installe cet outil une fois sa licence acceptée (wgsextract tools install --accept-license)."  # i18n-source-hash:cf17ddd2
 "actions.tools.tool-management.tool-install.title" = "Installer"  # i18n-source-hash:fd6c3ebf
-"actions.tools.tool-management.tool-install.tooltip" = "Télécharge et installe cet outil optionnel (wgsextract deps install)."  # i18n-source-hash:3601154c
+"actions.tools.tool-management.tool-install.tooltip" = "Télécharge et installe cet outil optionnel (wgsextract tools install)."  # i18n-source-hash:71ad835a
 "actions.tools.tool-management.tool-uninstall.title" = "Désinstaller"  # i18n-source-hash:a735da1d
-"actions.tools.tool-management.tool-uninstall.tooltip" = "Supprime cet outil optionnel installé (wgsextract deps uninstall)."  # i18n-source-hash:3fc8e99c
+"actions.tools.tool-management.tool-uninstall.tooltip" = "Supprime cet outil optionnel installé (wgsextract tools remove)."  # i18n-source-hash:c4bbc141
 "actions.tools.tool-management.tool-uninstall.confirm.title" = "Désinstaller {{row.name}} ?"  # i18n-source-hash:3cd24944
 "actions.tools.tool-management.tool-uninstall.confirm.message" = "Cela supprime {{row.environment}} ({{row.environmentTools}}). Installer le rétablit."  # i18n-source-hash:ec9ce6ca
 "actions.tools.tool-management.tool-manual.title" = "À installer soi-même"  # i18n-source-hash:608842b2
@@ -1640,7 +1639,7 @@
 "actions.library.yleaf-tables-delete.confirm.message" = "Cela retire tous les arbres Y-ADN Yleaf et leurs tables des données de référence sélectionnées. La détermination de l’haplogroupe Y en aura besoin jusqu’à leur réinstallation."  # i18n-source-hash:937cd86f
 "actions.library.yleaf-tables-delete.confirm.confirmButtonTitle" = "Supprimer"  # i18n-source-hash:f6fdbe48
 "actions.library.yleaf-tables-delete.confirm.cancelButtonTitle" = "Annuler"  # i18n-source-hash:77dfd213
-"actions.library.haplogrep-trees-install.tooltip" = "Télécharger et vérifier tous les arbres mitochondriaux Haplogrep 3 (PhyloTree 17 Forensic Update, PhyloTree 17, FamilyTreeDNA Mitotree ; ~25 Mo) dans les données de référence."  # i18n-source-hash:679da9d1
+"actions.library.haplogrep-trees-install.tooltip" = "Télécharger et vérifier tous les arbres mitochondriaux Haplogrep 3 (PhyloTree 17 Forensic Update, PhyloTree 17, FamilyTreeDNA Mitotree, YFull MTree ; ~25 Mo) dans les données de référence."  # i18n-source-hash:956ee3f7
 "actions.library.haplogrep-trees-delete.tooltip" = "Supprimer tous les arbres mitochondriaux Haplogrep installés des données de référence."  # i18n-source-hash:75b49daf
 "actions.library.haplogrep-trees-delete.confirm.title" = "Supprimer les arbres mito Haplogrep ?"  # i18n-source-hash:cc8d2271
 "actions.library.haplogrep-trees-delete.confirm.message" = "Cela retire tous les arbres mitochondriaux Haplogrep 3 des données de référence sélectionnées. La détermination de l’haplogroupe ADNmt en aura besoin jusqu’à leur réinstallation."  # i18n-source-hash:e6d5a969

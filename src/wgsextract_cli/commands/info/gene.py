@@ -1,4 +1,4 @@
-"""`info gene`: one gene's span, transcripts, variants and exon coverage."""
+"""`lookup gene`: one gene's span, transcripts, variants and exon coverage."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._specs.info import InfoGeneParams
+from wgsextract_cli.api._specs.lookup import LookupGeneParams
 from wgsextract_cli.core import acmg
 from wgsextract_cli.core.config import typed_settings
 from wgsextract_cli.core.gene_summary import (
@@ -25,7 +25,7 @@ from wgsextract_cli.core.variant_table import COLUMN_NAMES, COLUMNS
 _VCF_SUFFIX = re.compile(r"\.(g?vcf(\.b?gz)?|bcf)$", re.IGNORECASE)
 
 
-def _export(params: InfoGeneParams, summary: GeneSummary) -> None:
+def _export(params: LookupGeneParams, summary: GeneSummary) -> None:
     assert params.export and params.vcf_input and summary.variants
     choice = params.export.replace("-", "_")
     annotations = summary.variants.header.annotations
@@ -58,7 +58,7 @@ def _export(params: InfoGeneParams, summary: GeneSummary) -> None:
     human_output(f"{len(rows):,} {params.export} variant rows: {path}")
 
 
-def run_gene(params: InfoGeneParams) -> None:
+def run_gene(params: LookupGeneParams) -> None:
     reference = str(params.ref) if params.ref else None
     reflib = library_roots(
         reference if reference and not is_fasta_path(reference) else None
@@ -126,4 +126,4 @@ def run_gene(params: InfoGeneParams) -> None:
         _export(params, summary)
 
 
-run = cli_handler(InfoGeneParams, run_gene)
+run = cli_handler(LookupGeneParams, run_gene)

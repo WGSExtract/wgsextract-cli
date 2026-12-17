@@ -133,17 +133,17 @@ def _run_worker(command: list[str], log: Path, cancelled: Event) -> None:
                         )
 
 
-def call_scattered(
+def scatter_worker_commands(
     command: list[str],
     shards: list[list[Interval]],
-    output: str,
     work: Path,
     gatk_tmp: str,
-) -> None:
-    """Gather only after every worker succeeds; preserve an existing final VCF."""
-    cancelled = Event()
-    parts = []
-    commands = []
+    *,
+    is_rgatk: bool = False,
+) -> tuple[list[list[str]], list[Path]]:
+    """Build per-shard worker argv lists and output part paths."""
+    parts: list[Path] = []
+    commands: list[list[str]] = []
     for index, intervals in enumerate(shards):
         prefix = f"{index:06d}"
         request = work / f"{prefix}.intervals"
@@ -156,8 +156,23 @@ def call_scattered(
         parts.append(part)
         temporary = Path(gatk_tmp, prefix)
         temporary.mkdir()
-        commands.append(
-            [
+        if is_rgatk:
+            # rgatk invoked as `rgatk` requires the tool name directly after argv[0]
+            # (no leading --java-options) and uses --RGATK_THREADS 1 per shard for a
+            # strict scatter thread budget.
+            worker_cmd = [
+                *command,
+                "--RGATK_THREADS",
+                "1",
+                "--tmp-dir",
+                java_local_path(temporary),
+                "-L",
+                java_local_path(request),
+                "-O",
+                java_local_path(part),
+            ]
+        else:
+            worker_cmd = [
                 command[0],
                 "--java-options",
                 "-Xmx4g -XX:ActiveProcessorCount=1 -XX:ParallelGCThreads=1 "
@@ -172,14 +187,34 @@ def call_scattered(
                 "-O",
                 java_local_path(part),
             ]
-        )
+        commands.append(worker_cmd)
+    return commands, parts
+
+
+def call_scattered(
+    command: list[str],
+    shards: list[list[Interval]],
+    output: str,
+    work: Path,
+    gatk_tmp: str,
+    *,
+    is_rgatk: bool = False,
+) -> None:
+    """Gather only after every worker succeeds; preserve an existing final VCF."""
+    cancelled = Event()
+    commands, parts = scatter_worker_commands(
+        command, shards, work, gatk_tmp, is_rgatk=is_rgatk
+    )
     logging.warning(
         "GATK scattering can change annotations and genotypes, including away "
         "from interval boundaries; it is opt-in."
     )
-    logging.info(
-        "Calling %s GATK shards with one CPU and a 4 GiB heap each.", len(shards)
-    )
+    if is_rgatk:
+        logging.info("Calling %s rgatk shards with one CPU each.", len(shards))
+    else:
+        logging.info(
+            "Calling %s GATK shards with one CPU and a 4 GiB heap each.", len(shards)
+        )
     logging.debug("GATK scatter intervals: %s", shards)
     with (
         ContextThreadPoolExecutor(max_workers=len(shards)) as pool,

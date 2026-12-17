@@ -1,0 +1,112 @@
+{
+  "$schema": "../schemas/policy.1.schema.json",
+  "schema_version": 1,
+  "kind": "clinical",
+  "consent_versions": {
+    "dorado_license": 1,
+    "first_launch_network": 1,
+    "gene_iobio": 2,
+    "health_gate": 1,
+    "hirisplex_upload": 1,
+    "problem_report": 1,
+    "remote_viewer": 1
+  },
+  "disclaimers": {
+    "acmg": {
+      "opt_in_api_field": "research_acmg",
+      "opt_in_cli_flag": "--research-acmg",
+      "requires_opt_in": true,
+      "text_key": "clinical.acmg_disclaimer"
+    },
+    "admixture_populations": {
+      "opt_in_api_field": "",
+      "opt_in_cli_flag": "",
+      "requires_opt_in": false,
+      "text_key": "clinical.admixture_populations"
+    },
+    "confidence": {
+      "opt_in_api_field": "",
+      "opt_in_cli_flag": "",
+      "requires_opt_in": false,
+      "text_key": "clinical.confidence_disclaimer"
+    },
+    "medication_not_prescription": {
+      "opt_in_api_field": "",
+      "opt_in_cli_flag": "",
+      "requires_opt_in": false,
+      "text_key": "clinical.medication_not_prescription"
+    },
+    "medication_review": {
+      "opt_in_api_field": "",
+      "opt_in_cli_flag": "",
+      "requires_opt_in": false,
+      "text_key": "clinical.medication_review_disclaimer"
+    },
+    "mitochondrial_advisory": {
+      "opt_in_api_field": "",
+      "opt_in_cli_flag": "",
+      "requires_opt_in": false,
+      "text_key": "clinical.mitochondrial_advisory"
+    },
+    "mitochondrial_aminoglycoside": {
+      "opt_in_api_field": "",
+      "opt_in_cli_flag": "",
+      "requires_opt_in": false,
+      "text_key": "clinical.mitochondrial_aminoglycoside"
+    },
+    "mitochondrial_disease": {
+      "opt_in_api_field": "",
+      "opt_in_cli_flag": "",
+      "requires_opt_in": false,
+      "text_key": "clinical.mitochondrial_disease"
+    },
+    "panel": {
+      "opt_in_api_field": "",
+      "opt_in_cli_flag": "",
+      "requires_opt_in": false,
+      "text_key": "clinical.panel_disclaimer"
+    },
+    "pgs": {
+      "opt_in_api_field": "",
+      "opt_in_cli_flag": "",
+      "requires_opt_in": false,
+      "text_key": "clinical.pgs_disclaimer"
+    },
+    "report_not_diagnosis": {
+      "opt_in_api_field": "",
+      "opt_in_cli_flag": "",
+      "requires_opt_in": false,
+      "text_key": "clinical.report_not_diagnosis"
+    },
+    "report_research_only": {
+      "opt_in_api_field": "",
+      "opt_in_cli_flag": "",
+      "requires_opt_in": false,
+      "text_key": "clinical.report_research_only"
+    },
+    "target_cnv_screening": {
+      "opt_in_api_field": "",
+      "opt_in_cli_flag": "",
+      "requires_opt_in": false,
+      "text_key": "clinical.target_cnv_screening"
+    }
+  },
+  "health_gate": {
+    "acknowledge_text_key": "clinical.health_gate_acknowledge",
+    "body_text_key": "clinical.health_gate_body",
+    "consent_version": 1,
+    "gated_tasks": [
+      "medicines",
+      "personal-report",
+      "pgs",
+      "report-changes"
+    ],
+    "once_text_key": "clinical.health_gate_once",
+    "storage_key": "wgse-next-health-acknowledged",
+    "title_text_key": "clinical.health_gate_title",
+    "ungated_advanced_tasks": [
+      "panel-audit",
+      "roh"
+    ]
+  }
+}

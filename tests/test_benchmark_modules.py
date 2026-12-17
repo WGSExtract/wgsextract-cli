@@ -3,35 +3,55 @@ execution and reporting, fixtures, and machine stats. Nothing touches the
 network; the release dataset zip is rebuilt locally in its published layout
 (see scripts/build_benchmark_dataset.py)."""
 
+import functools
 import gzip
 import hashlib
 import io
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
+import threading
 import urllib.error
 import zipfile
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import psutil
 import pytest
+import tomllib
 
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
-from tests.fakes.in_process_cli import install_spawn_hooks
+from tests.fakes.in_process_cli import (
+    _CompletedProcess,
+    _deliver_stream,
+    _is_wgsextract_cli_command,
+    install_spawn_hooks,
+    run_cli_in_process,
+)
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import isolate_home
 from tests.htslib_helpers import (
-    bgzip_index,
     needs_htslib,
     needs_tools,
     sam_to_bam,
     write_fasta,
 )
+from tests.microarray_template_cache import (
+    packaged_templates as packaged_templates,
+)
+from tests.prepared_data import copy_prepared
+from tests.tool_version_cache import cached_tool_version
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_bgzip_index
 from wgsextract_cli.api import Result
-from wgsextract_cli.api.benchmark import BenchmarkParams, benchmark
+from wgsextract_cli.api.dev import DevBenchmarkParams, benchmark
+from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands import benchmark as benchmark_entry
 from wgsextract_cli.commands.benchmark import (
     datasets,
@@ -40,7 +60,8 @@ from wgsextract_cli.commands.benchmark import (
     fixtures,
     machine,
 )
-from wgsextract_cli.core import dev_download_cache
+from wgsextract_cli.core import dependencies, dev_download_cache, process_registry
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.benchmark_models import (
     BenchmarkDatasetSpec,
     BenchmarkDerivedAlignment,
@@ -49,6 +70,7 @@ from wgsextract_cli.core.benchmark_models import (
 )
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.mini_genome import extract_zip_safely
 from wgsextract_cli.core.ref_library import downloads
 from wgsextract_cli.core.utils import WGSExtractError, run_command
@@ -56,10 +78,445 @@ from wgsextract_cli.main import main
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions", "packaged_templates")
 
+_REAL_BUILD_PARSER = cli_parser.build_parser
+_HTSLIB_NAMES = frozenset({"bcftools", "samtools", "tabix"})
+_BENCH_SESSION_CACHE_ROOT: Path | None = None
+_FAKE_DATA_CACHE_FILES = (
+    "benchmark_ref.fa",
+    "benchmark_ref.fa.fai",
+    "fake.bam",
+    "fake.bam.bai",
+    "manifests/fake_data.manifest.json",
+    "build_root.json",
+    "stdout.txt",
+    "stderr.txt",
+)
+
+
+def _executable_stem(program: str) -> str:
+    name = Path(program).name.lower()
+    for suffix in (".exe", ".cmd", ".bat"):
+        if name.endswith(suffix):
+            return name[: -len(suffix)]
+    return name
+
+
+def _install_guarded_fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+    orig_spawn = process_registry.ProcessRegistry.spawn
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+    if fast_spawn is orig_spawn:
+        return
+
+    def _guarded_spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        parts = [os.fspath(part) for part in cmd]
+        if (
+            not parts
+            or _executable_stem(parts[0]) not in _HTSLIB_NAMES
+            or "--version" in parts[1:]
+        ):
+            return orig_spawn(self, name, cmd, factory=factory, **kwargs)
+        return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
+
+
+def _install_safe_terminate(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_terminate_trees = process_registry.terminate_trees
+
+    def _safe_terminate_trees(processes: Sequence[Any]) -> None:
+        real = []
+        for proc in processes:
+            pid = getattr(proc, "pid", None)
+            if isinstance(pid, int) and pid <= 0:
+                if hasattr(proc, "terminate"):
+                    proc.terminate()
+                continue
+            real.append(proc)
+        if real:
+            real_terminate_trees(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate_trees)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate_trees)
+    monkeypatch.setattr(execution, "terminate_trees", _safe_terminate_trees)
+
+
+def _shared_basetemp_cache(tmp_path_factory: pytest.TempPathFactory, name: str) -> Path:
+    base = tmp_path_factory.getbasetemp()
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        base = base.parent
+    return base / name
+
+
+def _clear_path(path: Path) -> None:
+    if path.is_symlink() or path.is_file():
+        path.unlink(missing_ok=True)
+    elif path.exists():
+        shutil.rmtree(path)
+
+
+def _session_cached_files(
+    cache_dir: Path,
+    key_bytes: bytes,
+    names: tuple[str, ...],
+    build: Callable[[Path], None],
+) -> Path:
+    digest = hashlib.sha256(key_bytes + b"\0" + repr(names).encode()).hexdigest()
+    root = cache_dir / digest
+
+    def _complete(target: Path) -> bool:
+        return (target / "complete").is_file() and all(
+            (target / rel).is_file() for rel in names
+        )
+
+    if _complete(root):
+        return root
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    staging = cache_dir / f"{digest}.{os.getpid()}.staging"
+    with build_lock(str(root) + ".lock"):
+        if not _complete(root):
+            _clear_path(root)
+            _clear_path(staging)
+            staging.mkdir(parents=True)
+            try:
+                build(staging)
+                missing = [rel for rel in names if not (staging / rel).is_file()]
+                if missing:
+                    raise FileNotFoundError(
+                        f"Session cache builder did not produce: {', '.join(missing)}"
+                    )
+                (staging / "complete").touch()
+                staging.rename(root)
+            except BaseException:
+                _clear_path(staging)
+                raise
+    return root
+
+
+@functools.lru_cache(maxsize=16)
+def _cached_parser(
+    snapshot: tuple[tuple[str, str], ...], lazy: bool
+) -> tuple[Any, Any]:
+    del snapshot
+    return _REAL_BUILD_PARSER(lazy=lazy)
+
+
+def _fast_build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
+    snapshot = tuple(
+        sorted(
+            (key, repr(value))
+            for key, value in settings.items()
+            if key != "state_directory"
+        )
+    )
+    return _cached_parser(snapshot, lazy)
+
+
+def _rebase_json_strings(value: Any, old_root: str, new_root: str) -> Any:
+    if isinstance(value, str):
+        return value.replace(old_root, new_root)
+    if isinstance(value, list):
+        return [_rebase_json_strings(item, old_root, new_root) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: _rebase_json_strings(item, old_root, new_root)
+            for key, item in value.items()
+        }
+    return value
+
+
+def _parse_benchmark_fake_data_args(
+    argv: Sequence[str],
+) -> tuple[Path, tuple[str, ...], str, str, str, bool, str | None, str | None] | None:
+    """Strictly match benchmark's deterministic ``dev fake-data --type bam`` argv."""
+    tokens = list(argv)
+    i = 0
+    prefix_flags: list[str] = []
+    seen_prefix: set[str] = set()
+    while i < len(tokens) and tokens[i] != "qc":
+        tok = tokens[i]
+        if tok == "--parent-pid":
+            if "--parent-pid" in seen_prefix or i + 1 >= len(tokens):
+                return None
+            if not tokens[i + 1].isdigit():
+                return None
+            seen_prefix.add("--parent-pid")
+            i += 2
+        elif tok.startswith("--parent-pid="):
+            if "--parent-pid" in seen_prefix or not tok.split("=", 1)[1].isdigit():
+                return None
+            seen_prefix.add("--parent-pid")
+            i += 1
+        elif tok == "--config":
+            if "--config" in seen_prefix or i + 1 >= len(tokens):
+                return None
+            cfg_path = Path(tokens[i + 1])
+            if not cfg_path.is_file():
+                return None
+            try:
+                parsed_cfg = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+                return None
+            if not isinstance(parsed_cfg, dict) or set(parsed_cfg) - {
+                "state_directory"
+            }:
+                return None
+            if "state_directory" in parsed_cfg and not isinstance(
+                parsed_cfg["state_directory"], str
+            ):
+                return None
+            seen_prefix.add("--config")
+            i += 2
+        elif tok in {"--debug", "--quiet", "--keep-awake", "--no-keep-awake"}:
+            if tok in seen_prefix:
+                return None
+            seen_prefix.add(tok)
+            prefix_flags.append(tok)
+            i += 1
+        else:
+            return None
+
+    if tokens[i : i + 2] != ["dev", "fake-data"]:
+        return None
+    rest = tokens[i + 2 :]
+    parsed: dict[str, str] = {}
+    full_size = False
+    j = 0
+    while j < len(rest):
+        tok = rest[j]
+        if tok == "--full-size":
+            if full_size:
+                return None
+            full_size = True
+            j += 1
+        elif tok in {
+            "--outdir",
+            "--ref",
+            "--build",
+            "--coverage",
+            "--type",
+            "--seed",
+            "--threads",
+            "--memory",
+        }:
+            if tok in parsed or j + 1 >= len(rest):
+                return None
+            parsed[tok] = rest[j + 1]
+            j += 2
+        else:
+            return None
+
+    if not {"--outdir", "--ref", "--build", "--coverage", "--type", "--seed"} <= set(
+        parsed
+    ):
+        return None
+    outdir = Path(parsed["--outdir"])
+    ref = Path(parsed["--ref"])
+    if (
+        parsed["--type"] != "bam"
+        or ref.parent != outdir
+        or ref.name != "benchmark_ref.fa"
+    ):
+        return None
+    return (
+        outdir,
+        tuple(prefix_flags),
+        parsed["--build"],
+        parsed["--coverage"],
+        parsed["--seed"],
+        full_size,
+        parsed.get("--threads"),
+        parsed.get("--memory"),
+    )
+
+
+def _install_cached_fake_data_hook(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    fail: Sequence[str] = (),
+    noop: bool = False,
+) -> None:
+    """Reuse deterministic ``00-generate-bam`` synthetic inputs per pytest session."""
+    if noop:
+        return
+    prev_spawn = process_registry.ProcessRegistry.spawn
+
+    def _spawn(
+        self: process_registry.ProcessRegistry,
+        key: str,
+        command: Sequence[str],
+        **kwargs: Any,
+    ) -> Any:
+        cmd = [os.fspath(part) for part in command]
+        stdin = kwargs.get("stdin")
+        cwd = kwargs.get("cwd")
+        same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+        if (
+            _BENCH_SESSION_CACHE_ROOT is not None
+            and same_cwd
+            and threading.current_thread() is threading.main_thread()
+            and stdin in (None, subprocess.DEVNULL)
+            and _is_wgsextract_cli_command(cmd)
+        ):
+            argv = cmd[3:]
+            joined = " ".join(argv)
+            if not any(f" {broken} " in f"{joined} " for broken in fail):
+                matched = _parse_benchmark_fake_data_args(argv)
+                if matched is not None:
+                    (
+                        outdir,
+                        prefix_flags,
+                        build,
+                        coverage,
+                        seed,
+                        full_size,
+                        threads,
+                        memory,
+                    ) = matched
+
+                    def _build(dest: Path) -> None:
+                        build_argv = [
+                            *prefix_flags,
+                            "dev",
+                            "fake-data",
+                            "--outdir",
+                            str(dest),
+                            "--ref",
+                            str(dest / "benchmark_ref.fa"),
+                            "--build",
+                            build,
+                            "--coverage",
+                            coverage,
+                            "--type",
+                            "bam",
+                            "--seed",
+                            seed,
+                            *(["--full-size"] if full_size else []),
+                            *(["--threads", threads] if threads is not None else []),
+                            *(["--memory", memory] if memory is not None else []),
+                        ]
+                        code, out_text, err_text = run_cli_in_process(build_argv)
+                        if code != 0:
+                            raise RuntimeError(f"fake-data failed ({code}): {err_text}")
+                        (dest / "build_root.json").write_text(
+                            json.dumps(str(dest)), encoding="utf-8"
+                        )
+                        (dest / "stdout.txt").write_text(out_text, encoding="utf-8")
+                        (dest / "stderr.txt").write_text(err_text, encoding="utf-8")
+
+                    cache_key = json.dumps(
+                        {
+                            "prefix_flags": list(prefix_flags),
+                            "build": build,
+                            "coverage": coverage,
+                            "seed": seed,
+                            "full_size": full_size,
+                            "threads": threads,
+                            "memory": memory,
+                        },
+                        sort_keys=True,
+                    ).encode()
+                    prepared = _session_cached_files(
+                        _BENCH_SESSION_CACHE_ROOT,
+                        cache_key,
+                        _FAKE_DATA_CACHE_FILES,
+                        _build,
+                    )
+                    old_root = json.loads(
+                        (prepared / "build_root.json").read_text(encoding="utf-8")
+                    )
+                    for rel in _FAKE_DATA_CACHE_FILES:
+                        if rel in {
+                            "build_root.json",
+                            "stdout.txt",
+                            "stderr.txt",
+                        }:
+                            continue
+                        copy_prepared(prepared / rel, outdir / rel)
+                    manifest_path = outdir / "manifests" / "fake_data.manifest.json"
+                    document = json.loads(manifest_path.read_text(encoding="utf-8"))
+                    manifest_path.write_text(
+                        json.dumps(
+                            _rebase_json_strings(document, old_root, str(outdir))
+                        ),
+                        encoding="utf-8",
+                    )
+                    stdout_text = (
+                        (prepared / "stdout.txt")
+                        .read_text(encoding="utf-8")
+                        .replace(old_root, str(outdir))
+                    )
+                    stderr_text = (
+                        (prepared / "stderr.txt")
+                        .read_text(encoding="utf-8")
+                        .replace(old_root, str(outdir))
+                    )
+                    text = bool(kwargs.get("text") or kwargs.get("encoding"))
+                    stderr_target = kwargs.get("stderr")
+                    if stderr_target == subprocess.STDOUT:
+                        stdout_text += stderr_text
+                        stderr_text = ""
+                        stderr_target = None
+                    out_stream, out_data = _deliver_stream(
+                        kwargs.get("stdout"),
+                        stdout_text,
+                        text=text,
+                        fallback_stream=sys.stdout,
+                    )
+                    err_stream, err_data = _deliver_stream(
+                        stderr_target,
+                        stderr_text,
+                        text=text,
+                        fallback_stream=sys.stderr,
+                    )
+                    return _CompletedProcess(
+                        cmd,
+                        0,
+                        out_stream,
+                        err_stream,
+                        stdout_data=out_data,
+                        stderr_data=err_data,
+                    )
+        return prev_spawn(self, key, command, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _keep_pixi_caches(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Avoid re-running ``pixi info --json`` on every benchmark run."""
+    global _BENCH_SESSION_CACHE_ROOT
+    real_clear = dependencies.clear_pixi_caches
+    pixi_cfg = tmp_path_factory.mktemp("bench-pixi") / "config.toml"
+    prev_cache_root = _BENCH_SESSION_CACHE_ROOT
+    _BENCH_SESSION_CACHE_ROOT = _shared_basetemp_cache(
+        tmp_path_factory, "bench-fake-data-session"
+    )
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("PIXI_CONFIG_FILE", str(pixi_cfg))
+        mp.setattr(dependencies, "clear_pixi_caches", lambda: None)
+        try:
+            yield
+        finally:
+            _BENCH_SESSION_CACHE_ROOT = prev_cache_root
+            real_clear()
+
 
 @pytest.fixture(autouse=True)
 def _in_process_benchmark_cli(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(environment, "get_tool_version", cached_tool_version)
+    monkeypatch.setattr(cli_parser, "build_parser", _fast_build_parser)
+    _install_safe_terminate(monkeypatch)
+    _install_guarded_fast_htslib_queries(monkeypatch)
     install_spawn_hooks(monkeypatch, in_process_cli=True, cache_bwa_index=True)
+    _install_cached_fake_data_hook(monkeypatch)
 
 
 DATASET_DIR = "wgsextract-benchmark-hg19-mini"
@@ -610,8 +1067,8 @@ def test_cli_step_child_inherits_config_flags_threads_memory_and_source(
     log = tmp_path / "child.json"
     _fake_python(monkeypatch, tmp_path / "bin", f"""
 import json, os, sys
-json.dump({{"argv": sys.argv[1:], "pythonpath": os.environ["PYTHONPATH"]}},
-          open({str(log)!r}, "w"))
+with open({str(log)!r}, "w", encoding="utf-8") as handle:
+    json.dump({{"argv": sys.argv[1:], "pythonpath": os.environ["PYTHONPATH"]}}, handle)
 """)  # fmt: skip
     args = BenchmarkJob(
         debug=True, quiet=True, memory="2G", threads=3, keep_awake=keep_awake
@@ -659,7 +1116,7 @@ def test_cli_step_passes_logs_output_and_label(tmp_path, monkeypatch):
     _fake_python(
         monkeypatch,
         tmp_path / "bin",
-        f"import sys; open({str(out)!r}, 'w').write('x'); print('hi'); print('warn', file=sys.stderr)",
+        f"import pathlib, sys; pathlib.Path({str(out)!r}).write_text('x', encoding='utf-8'); print('hi'); print('warn', file=sys.stderr)",
     )
     result = execution._run_cli_step(
         BenchmarkJob(),
@@ -781,7 +1238,7 @@ def _run(tmp_path: Path, **overrides) -> Result:
         "dataset_sha256": None,
     }
     values.update(overrides)
-    return benchmark(BenchmarkParams(**values), check=False)
+    return benchmark(DevBenchmarkParams(**values), check=False)
 
 
 def _steps(monkeypatch, tmp_path: Path, *fail: str, noop: bool = False) -> None:
@@ -795,6 +1252,7 @@ def _steps(monkeypatch, tmp_path: Path, *fail: str, noop: bool = False) -> None:
         fail=fail,
         noop=noop,
     )
+    _install_cached_fake_data_hook(monkeypatch, fail=fail, noop=noop)
 
 
 def _report(tmp_path: Path) -> dict:
@@ -807,14 +1265,14 @@ needs_benchmark_tools = needs_tools("samtools", "bcftools", "bgzip", "tabix", "b
 
 @needs_benchmark_tools
 def test_failed_step_stops_run_and_still_writes_report(tmp_path, monkeypatch):
-    _steps(monkeypatch, tmp_path, "info --detailed")
+    _steps(monkeypatch, tmp_path, "inspect --detailed")
     result = _run(tmp_path)
     assert result.exit_code == 1
     assert re.search(
         r"BAM metadata .*00a-info-detailed\.stderr\.log", result.error.message
     )
     out = result.text
-    assert "info --detailed went wrong" in out
+    assert "inspect --detailed went wrong" in out
     slugs = [r["slug"] for r in _report(tmp_path)["results"]]
     assert slugs == ["00-generate-bam", "00a-info-detailed"]
     assert "Failed: 1" in out
@@ -928,7 +1386,7 @@ def test_cli_run_ignores_the_configured_output_directory(tmp_path, monkeypatch, 
     isolate_home(monkeypatch, tmp_path / "home")
     monkeypatch.chdir(tmp_path)
     _steps(monkeypatch, tmp_path, noop=True)
-    argv = ["--config", str(own), "benchmark", "--profile", "smoke"]
+    argv = ["--config", str(own), "dev", "benchmark", "--profile", "smoke"]
     argv += ["--suite", "core", "-t", "2", "--dataset-sha256", ""]
     with pytest.raises(SystemExit):
         main([*argv, *(["-o", outdir] if outdir else [])])
@@ -951,7 +1409,7 @@ def test_trio_inputs_are_renamed_copies_with_indexes(tmp_path):
         "chrM\t5\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n",
         encoding="utf-8",
     )
-    source = Path(bgzip_index(plain))
+    source = Path(fast_bgzip_index(plain))
     outputs = {
         name: tmp_path / f"{name}.vcf.gz" for name in ("child", "mother", "father")
     }
@@ -1197,3 +1655,22 @@ def test_unknown_platform_has_no_drive_info(monkeypatch):
     monkeypatch.setattr(machine.platform, "system", lambda: "Linux")
     monkeypatch.setattr(machine, "_linux_sys_block_name", lambda _p: None)
     assert machine._drive_speed(Path("/")) is None
+
+
+def test_2606_p7_benchmark_subprocess_honors_execution_monkeypatches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from wgsextract_cli.commands.benchmark import _subprocess
+
+    monkeypatch.setattr(execution.platform, "system", lambda: "Darwin")
+    assert (
+        _subprocess._tool_active_for_benchmark("sambamba", "/usr/bin/sambamba") is False
+    )
+    assert (
+        execution._tool_active_for_benchmark("sambamba", "/usr/bin/sambamba") is False
+    )
+
+    monkeypatch.setattr(execution.platform, "system", lambda: "Linux")
+    assert (
+        _subprocess._tool_active_for_benchmark("sambamba", "/usr/bin/sambamba") is True
+    )

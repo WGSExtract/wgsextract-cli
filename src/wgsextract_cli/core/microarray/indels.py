@@ -918,6 +918,8 @@ def call_manifest_indels(
         for key, result in calls.items():
             format_name, marker, chrom, position = metadata[key]
             profile = vendor_output_profile(format_name)
+            fmt_info = get_template_format(format_name)
+            template_build = (fmt_info.get("build") if fmt_info else None) or "GRCh37"
             if len(result) == 1:
                 result *= 2
                 if profile.haploid_style == "single":
@@ -927,6 +929,7 @@ def call_manifest_indels(
                         position,
                         True,
                         profile.haploid_x_pars,
+                        build=template_build,
                     )
             output[format_name][marker, chrom, position] = result
             counts["called" if result != "--" else "rejected"] += 1

@@ -4,18 +4,29 @@ import csv
 import gzip
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
-from contextlib import closing
+from collections.abc import Sequence
+from contextlib import closing, suppress
 from pathlib import Path
+from typing import Any
 from urllib.parse import unquote
 
 import pytest
 
 from tests.fakes.in_process_cli import run_cli_in_process
-from tests.htslib_helpers import bgzip_index, needs_htslib, write_fasta
+from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.smoke_utils import state_directory_setting
+from tests.tool_version_cache import (
+    install_tool_version_cache,
+)
+from tests.tool_version_cache import (
+    reuse_tool_versions as reuse_tool_versions,
+)
+from tests.vep_pgs_helpers import bgzip_index_fast, shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.api.annotate import (
     AnnotateCaddParams,
@@ -24,12 +35,101 @@ from wgsextract_cli.api.annotate import (
     clinvar,
 )
 from wgsextract_cli.commands.vcf.matching import normalized_clinvar_resource
-from wgsextract_cli.core import personal_report, variant_table
+from wgsextract_cli.core import (
+    personal_report,
+    process_registry,
+    variant_table,
+)
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 SEQ = "ACAAAAAAGTCCGTACGTACGTACGTACGTACGT"
+
+
+def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Install fast_htslib_queries for real bcftools/tabix queries while bypassing
+    --version probes and non-htslib tools, and filtering pid <= 0 at terminate_trees."""
+    from wgsextract_cli.core import utils as core_utils
+
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if isinstance(getattr(proc, "pid", None), int) and proc.pid > 0
+        ]
+        if real:
+            real_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
+    for mod in list(sys.modules.values()):
+        if getattr(mod, "terminate_trees", None) is real_terminate:
+            monkeypatch.setattr(mod, "terminate_trees", _safe_terminate)
+
+    allowed_exes: set[Path] = set()
+    for tool_name in ("bcftools", "tabix"):
+        configured = get_tool_path(tool_name)
+        if configured and Path(configured).is_file():
+            with suppress(OSError):
+                allowed_exes.add(Path(configured).resolve())
+    if not allowed_exes:
+        return
+
+    real_spawn = process_registry.ProcessRegistry.spawn
+
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+
+    def _guarded_spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        if (
+            not isinstance(cmd, (list, tuple))
+            or len(cmd) < 2
+            or kwargs.get("shell")
+            or "--version" in cmd[1:]
+        ):
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        exe = str(cmd[0])
+        if kwargs.get("env") is not None and not Path(exe).is_absolute():
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        candidate = (
+            exe
+            if Path(exe).is_absolute() and Path(exe).is_file()
+            else shutil.which(exe)
+        )
+        if not candidate:
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        try:
+            resolved = Path(candidate).resolve()
+        except OSError:
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        if resolved not in allowed_exes:
+            return real_spawn(self, name, cmd, factory=factory, **kwargs)
+        return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
+
+
+@pytest.fixture(autouse=True)
+def _fast_htslib_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_guarded_fast_htslib(monkeypatch)
+
+
+def _clear_path(path: Path) -> None:
+    if path.is_symlink() or path.is_file():
+        path.unlink(missing_ok=True)
+    elif path.exists():
+        shutil.rmtree(path)
 
 
 def vcf(
@@ -106,7 +206,11 @@ def report(folder: Path) -> dict:
 
 @pytest.fixture(scope="module")
 def _matching_cache_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return tmp_path_factory.mktemp("matching-xdg-cache")
+    cache_dir = (
+        shared_basetemp_cache(tmp_path_factory, "clinvar-matching") / "xdg-cache"
+    )
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    return cache_dir
 
 
 @pytest.fixture(autouse=True)
@@ -127,44 +231,60 @@ def _share_matching_cache(
 def _shared_matching_inputs(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> dict[str, Path]:
-    root = tmp_path_factory.mktemp("matching-shared")
-    ref_1 = write_fasta(root / "ref_1.fa", {"1": SEQ})
-    ref_chr1 = write_fasta(root / "ref_chr1.fa", {"chr1": SEQ})
-    mnv_mutyh = vcf(
-        root / "clinvar_mnv_mutyh.vcf",
-        [
-            "11 VCVmnv CC AA . PASS CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1"
-        ],
-        resource=True,
-    )
-    mnv_mutyh_gz = Path(
-        bgzip_index(
-            vcf(
-                root / "clinvar_mnv_mutyh_bgz.vcf",
-                [
-                    "11 VCVmnv CC AA . PASS CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1"
-                ],
-                resource=True,
-            )
-        )
-    )
-    del_mutyh = vcf(
-        root / "clinvar_del_mutyh.vcf",
-        ["5 VCVdel AA A . PASS CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1"],
-        resource=True,
-    )
-    gap = vcf(
-        root / "clinvar_gap.vcf",
-        ["11 VCVgap CCG ACA . PASS CLNSIG=Pathogenic;CLNDN=MAP GT 0/1"],
-        resource=True,
-    )
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "clinvar-matching")
+    root = cache_dir / "inputs"
+    complete = root / "complete"
+    if not complete.is_file():
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        staging = cache_dir / f"inputs.{os.getpid()}.staging"
+        with build_lock(str(root) + ".lock"):
+            if not complete.is_file():
+                _clear_path(root)
+                _clear_path(staging)
+                staging.mkdir(parents=True)
+                try:
+                    write_fasta(staging / "ref_1.fa", {"1": SEQ})
+                    write_fasta(staging / "ref_chr1.fa", {"chr1": SEQ})
+                    vcf(
+                        staging / "clinvar_mnv_mutyh.vcf",
+                        [
+                            "11 VCVmnv CC AA . PASS CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1"
+                        ],
+                        resource=True,
+                    )
+                    bgzip_index_fast(
+                        vcf(
+                            staging / "clinvar_mnv_mutyh_bgz.vcf",
+                            [
+                                "11 VCVmnv CC AA . PASS CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1"
+                            ],
+                            resource=True,
+                        )
+                    )
+                    vcf(
+                        staging / "clinvar_del_mutyh.vcf",
+                        [
+                            "5 VCVdel AA A . PASS CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1"
+                        ],
+                        resource=True,
+                    )
+                    vcf(
+                        staging / "clinvar_gap.vcf",
+                        ["11 VCVgap CCG ACA . PASS CLNSIG=Pathogenic;CLNDN=MAP GT 0/1"],
+                        resource=True,
+                    )
+                    (staging / "complete").touch()
+                    staging.rename(root)
+                except BaseException:
+                    _clear_path(staging)
+                    raise
     return {
-        "ref_1": ref_1,
-        "ref_chr1": ref_chr1,
-        "mnv_mutyh": mnv_mutyh,
-        "mnv_mutyh_gz": mnv_mutyh_gz,
-        "del_mutyh": del_mutyh,
-        "gap": gap,
+        "ref_1": root / "ref_1.fa",
+        "ref_chr1": root / "ref_chr1.fa",
+        "mnv_mutyh": root / "clinvar_mnv_mutyh.vcf",
+        "mnv_mutyh_gz": root / "clinvar_mnv_mutyh_bgz.vcf.gz",
+        "del_mutyh": root / "clinvar_del_mutyh.vcf",
+        "gap": root / "clinvar_gap.vcf",
     }
 
 
@@ -174,27 +294,45 @@ def _provenance_annotated_vcf(
     _shared_matching_inputs: dict[str, Path],
     _matching_cache_dir: Path,
 ) -> Path:
-    root = tmp_path_factory.mktemp("matching-provenance")
-    ref = _shared_matching_inputs["ref_chr1"]
-    sample = vcf(
-        root / "sample.vcf",
-        [
-            "2 . CA G 99 PASS . GT 0/1",
-            "6 . AA A 99 PASS . GT 0/1",
-            "11 . C G 99 PASS CSQ=G|missense_variant|benign GT 0/1",
-        ],
-        info_headers=(
-            '##INFO=<ID=CSQ,Number=.,Type=String,Description="Format: Allele|Consequence|CLIN_SIG">',
-        ),
-    )
-    resource = vcf(
-        root / "clinvar.vcf",
-        ["5 123 AA A . PASS CLNSIG=Benign GT 0/1"],
-        resource=True,
-    )
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setenv("XDG_CACHE_HOME", str(_matching_cache_dir))
-        annotate(root / "annotated", sample, resource, ref)
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "clinvar-matching")
+    root = cache_dir / "provenance"
+    complete = root / "complete"
+    if not complete.is_file():
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        staging = cache_dir / f"provenance.{os.getpid()}.staging"
+        with build_lock(str(root) + ".lock"):
+            if not complete.is_file():
+                _clear_path(root)
+                _clear_path(staging)
+                staging.mkdir(parents=True)
+                try:
+                    ref = _shared_matching_inputs["ref_chr1"]
+                    sample = vcf(
+                        staging / "sample.vcf",
+                        [
+                            "2 . CA G 99 PASS . GT 0/1",
+                            "6 . AA A 99 PASS . GT 0/1",
+                            "11 . C G 99 PASS CSQ=G|missense_variant|benign GT 0/1",
+                        ],
+                        info_headers=(
+                            '##INFO=<ID=CSQ,Number=.,Type=String,Description="Format: Allele|Consequence|CLIN_SIG">',
+                        ),
+                    )
+                    resource = vcf(
+                        staging / "clinvar.vcf",
+                        ["5 123 AA A . PASS CLNSIG=Benign GT 0/1"],
+                        resource=True,
+                    )
+                    with pytest.MonkeyPatch.context() as mp:
+                        mp.setenv("XDG_CACHE_HOME", str(_matching_cache_dir))
+                        install_tool_version_cache(mp)
+                        _install_guarded_fast_htslib(mp)
+                        annotate(staging / "annotated", sample, resource, ref)
+                    (staging / "complete").touch()
+                    staging.rename(root)
+                except BaseException:
+                    _clear_path(staging)
+                    raise
     return root / "annotated" / "clinvar_annotated.vcf.gz"
 
 
@@ -342,28 +480,30 @@ def test_836_equivalent_indels_recover_identical_report_findings(
     assert (sample.read_bytes(), resource.read_bytes()) == originals
 
 
-def test_issue_1243_upper_case_compressed_vcfs_are_annotated(tmp_path):
+def test_issue_1243_upper_case_compressed_vcfs_are_annotated(
+    tmp_path, _shared_matching_inputs
+):
     # KIT.VCF.GZ and an upper-case resource were read as plain text and failed.
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": SEQ})
+    ref = _shared_matching_inputs["ref_chr1"]
     plain = vcf(
         tmp_path / "kit.vcf", ["3 sample AA A 99 PASS . GT:DP:GQ:AD 0/1:30:99:15,15"]
     )
-    sample = Path(bgzip_index(plain, tmp_path / "KIT.VCF.GZ"))
+    sample = Path(bgzip_index_fast(plain, tmp_path / "KIT.VCF.GZ"))
     plain = vcf(
         tmp_path / "clinvar.vcf",
         ["5 VCVdel AA A . PASS CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1"],
         resource=True,
     )
-    resource = Path(bgzip_index(plain, tmp_path / "CLINVAR.VCF.BGZ"))
+    resource = Path(bgzip_index_fast(plain, tmp_path / "CLINVAR.VCF.BGZ"))
     (found,) = records(annotate(tmp_path / "out", sample, resource, ref))
     assert found[:5] == ["1", "2", "sample", "CA", "C"]
 
 
 @pytest.mark.parametrize("compressed", [False, True])
 def test_1926_matching_preserves_utf8_annotations(
-    tmp_path: Path, compressed: bool
+    tmp_path: Path, compressed: bool, _shared_matching_inputs: dict[str, Path]
 ) -> None:
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": SEQ})
+    ref = _shared_matching_inputs["ref_chr1"]
     sample = vcf(
         tmp_path / "sample.vcf",
         ["2 sample C T 99 PASS NOTE=café GT 0/1"],
@@ -371,7 +511,7 @@ def test_1926_matching_preserves_utf8_annotations(
         info_headers=('##INFO=<ID=NOTE,Number=1,Type=String,Description="Note">',),
     )
     if compressed:
-        sample = Path(bgzip_index(sample))
+        sample = Path(bgzip_index_fast(sample))
     work = tmp_path / "work"
     work.mkdir()
     script = """
@@ -402,8 +542,10 @@ normalized_inputs(sample, "unused.tsv", ref, work, clinical=False)
     assert "NOTE=café" in record[7].split(";")
 
 
-def test_1251_cold_clinvar_build_does_not_leave_a_text_resource(tmp_path: Path) -> None:
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": SEQ})
+def test_1251_cold_clinvar_build_does_not_leave_a_text_resource(
+    tmp_path: Path, _shared_matching_inputs: dict[str, Path]
+) -> None:
+    ref = _shared_matching_inputs["ref_chr1"]
     plain = vcf(
         tmp_path / "clinvar.vcf",
         [
@@ -411,7 +553,7 @@ def test_1251_cold_clinvar_build_does_not_leave_a_text_resource(tmp_path: Path) 
         ],
         resource=True,
     )
-    resource = bgzip_index(plain, tmp_path / "clinvar.vcf.gz")
+    resource = bgzip_index_fast(plain, tmp_path / "clinvar.vcf.gz")
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     normalized = Path(normalized_clinvar_resource(resource, str(ref), str(scratch)))
@@ -531,7 +673,7 @@ def test_1900_clinvar_and_report_keep_the_selected_participants_mnv(
     )
     complete = tmp_path / "complete"
     args = [
-        "--config", str(config), "analyze", "comprehensive", "--vcf-inputs",
+        "--config", str(config), "workflow", "run", "--vcf-inputs",
         str(sample), "--sample", "CHILD", "--ref", str(ref),
         "--outdir", str(complete), "--threads", "1",
     ]  # fmt: skip
@@ -547,8 +689,10 @@ def test_1900_clinvar_and_report_keep_the_selected_participants_mnv(
     assert manifest["metrics"]["steps_run"] == 0
 
 
-def test_841_review_stars_and_conflicts_survive_table_and_report(tmp_path):
-    ref = write_fasta(tmp_path / "ref.fa", {"1": SEQ})
+def test_841_review_stars_and_conflicts_survive_table_and_report(
+    tmp_path, _shared_matching_inputs
+):
+    ref = _shared_matching_inputs["ref_1"]
     sample = vcf(
         tmp_path / "sample.vcf",
         [
@@ -605,8 +749,10 @@ def test_841_review_stars_and_conflicts_survive_table_and_report(tmp_path):
 
 
 @pytest.mark.parametrize("bad", ["ref", "build"])
-def test_836_incompatible_reference_fails_without_a_partial_annotation(tmp_path, bad):
-    ref = write_fasta(tmp_path / "ref.fa", {"1": SEQ})
+def test_836_incompatible_reference_fails_without_a_partial_annotation(
+    tmp_path, bad, _shared_matching_inputs
+):
+    ref = _shared_matching_inputs["ref_1"]
     # The FASTA has C at 11: a sample REF of G means the sample's build differs.
     # (A resource's stale REF row is dropped instead; see issue #1325.)
     sample = vcf(
@@ -627,8 +773,10 @@ def test_836_incompatible_reference_fails_without_a_partial_annotation(tmp_path,
     assert not (tmp_path / "out" / "clinvar_annotated.vcf.gz").exists()
 
 
-def test_836_normalization_preserves_multiallelic_genotype_provenance(tmp_path):
-    ref = write_fasta(tmp_path / "ref.fa", {"1": SEQ})
+def test_836_normalization_preserves_multiallelic_genotype_provenance(
+    tmp_path, _shared_matching_inputs
+):
+    ref = _shared_matching_inputs["ref_1"]
     sample = vcf(
         tmp_path / "sample.vcf",
         ["11 original CC C,AA 99 PASS . GT:DP:GQ:AD 1/2:30:99:0,15,15"],
@@ -659,8 +807,10 @@ def test_836_normalization_preserves_multiallelic_genotype_provenance(tmp_path):
     assert (gene["heterozygous"], gene["status"]) == (2, "biallelic")
 
 
-def test_837_report_does_not_count_pathogenic_components_and_mnv_twice(tmp_path):
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": SEQ})
+def test_837_report_does_not_count_pathogenic_components_and_mnv_twice(
+    tmp_path, _shared_matching_inputs
+):
+    ref = _shared_matching_inputs["ref_chr1"]
     sample = vcf(
         tmp_path / "sample.vcf",
         [
@@ -720,8 +870,10 @@ def test_837_composition_never_promotes_weak_or_imputed_component_calls(
         assert "low_mapq" in calls[0]["reasons"]
 
 
-def test_836_unavailable_resource_alt_contigs_do_not_block_primary_findings(tmp_path):
-    ref = write_fasta(tmp_path / "ref.fa", {"1": SEQ})
+def test_836_unavailable_resource_alt_contigs_do_not_block_primary_findings(
+    tmp_path, _shared_matching_inputs
+):
+    ref = _shared_matching_inputs["ref_1"]
     sample = vcf(tmp_path / "sample.vcf", ["11 . C A 99 PASS . GT 0/1"])
     resource = vcf(
         tmp_path / "clinvar.vcf",
@@ -768,8 +920,10 @@ def test_837_intervening_variant_must_not_invent_a_different_pathogenic_mnv(
     assert len(records(annotate(tmp_path / "out", sample, resource, ref))) == expected
 
 
-def test_837_overlapping_deletion_prevents_a_false_mnv_on_that_haplotype(tmp_path):
-    ref = write_fasta(tmp_path / "ref.fa", {"1": SEQ})
+def test_837_overlapping_deletion_prevents_a_false_mnv_on_that_haplotype(
+    tmp_path, _shared_matching_inputs
+):
+    ref = _shared_matching_inputs["ref_1"]
     sample = vcf(
         tmp_path / "sample.vcf",
         [
@@ -778,20 +932,14 @@ def test_837_overlapping_deletion_prevents_a_false_mnv_on_that_haplotype(tmp_pat
             "12 . C A 99 PASS . GT:PS 0|1:11",
         ],
     )
-    resource = vcf(
-        tmp_path / "clinvar.vcf",
-        [
-            "11 VCVmnv CC AA . PASS CLNSIG=Pathogenic;CLNDN=MAP GT 0/1",
-        ],
-        resource=True,
-    )
+    resource = _shared_matching_inputs["mnv_mutyh"]
     assert records(annotate(tmp_path / "out", sample, resource, ref)) == []
 
 
 def test_837_mnv_deduplication_preserves_the_pathogenic_copy_on_the_other_haplotype(
-    tmp_path,
+    tmp_path, _shared_matching_inputs
 ):
-    ref = write_fasta(tmp_path / "ref.fa", {"1": SEQ})
+    ref = _shared_matching_inputs["ref_1"]
     sample = vcf(
         tmp_path / "sample.vcf",
         [
@@ -823,8 +971,10 @@ def test_837_mnv_deduplication_preserves_the_pathogenic_copy_on_the_other_haplot
     assert residual["variant"]["mnv_residual_copies"] == 1
 
 
-def test_836_shared_normalization_preserves_cadd_snv_and_indel_scores(tmp_path):
-    ref = write_fasta(tmp_path / "ref.fa", {"1": SEQ})
+def test_836_shared_normalization_preserves_cadd_snv_and_indel_scores(
+    tmp_path, _shared_matching_inputs
+):
+    ref = _shared_matching_inputs["ref_1"]
     sample = vcf(
         tmp_path / "sample.vcf",
         [

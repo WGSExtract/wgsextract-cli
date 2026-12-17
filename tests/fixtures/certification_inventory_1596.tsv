@@ -1,26 +1,20 @@
-analyze batch-gen	Tested
-analyze comprehensive	Tested
 ancestry admixture	Experimental
 ancestry relate	Tested
 ancestry roh	Tested
-bam identify	Tested
-bam to-bam	Tested
-bam to-cram	Tested
-bam to-ubam	Tested
-bam unalign	Tested
-benchmark	Tested
+inspect build	Tested
+reads convert	Tested
+dev benchmark	Tested
 cohort summarize	Tested
 config	Tested
-deps check	Tested
-deps install	Experimental
-deps list	Tested
-deps ready	Tested
-deps uninstall	Experimental
-example-genome download	Experimental
-example-genome list	Tested
+tools check	Tested
+tools install	Experimental
+tools list	Tested
+tools ready	Tested
+tools remove	Experimental
+library examples	Experimental
 consensus mt	Tested
 call mt	Tested
-extract region	Tested
+reads region	Tested
 call y	Tested
 health acmg	Experimental
 health callability	Tested
@@ -36,26 +30,23 @@ health repeats	Validated
 health smn	Experimental
 health target-cnv	Tested
 help	Tested
-info	Tested
-info calculate-coverage	Tested
+inspect	Tested
 info chip	Tested
-info coverage-sample	Tested
-info gene	Tested
 lineage mt	Tested
 lineage y	Tested
 lineage y-private	Experimental
 lineage y-str	Tested
-lookup	Tested
+lookup gene	Tested
+lookup variant	Tested
 methylation pileup	Tested
 methylation regions	Validated
 microarray	Validated
-pet-align	Tested
 qc contamination	Tested
-qc fake-data	Tested
+qc coverage	Tested
+dev fake-data	Tested
 qc fastp	Tested
 qc fastqc	Tested
 qc multiqc	Tested
-qc multiqc-metrics	Tested
 qc vcf	Tested
 reads align	Validated
 reads archive	Tested
@@ -76,38 +67,36 @@ ref alphamissense	Tested
 ref ancestry	Tested
 ref bootstrap	Tested
 ref cadd	Tested
+ref check	Tested
 ref clinvar	Tested
-ref count-ns	Tested
 ref cytobands	Tested
 ref dbsnp	Tested
-ref dense-sa	Tested
-ref download	Tested
 ref gene-map	Tested
 ref gerp	Tested
+ref get	Tested
 ref gnomad	Tested
 ref gnomad-sv	Tested
 ref gtex	Tested
 ref imputation	Tested
 ref index	Validated
-ref library	Tested
+ref list	Tested
 ref microarray-targets	Tested
-ref needs	Tested
+tools needs	Tested
 ref pharmgkb	Tested
 ref phylop	Tested
 ref recheck	Experimental
+ref remove	Tested
 ref revel	Tested
 ref somalier	Tested
 ref spliceai	Tested
 ref status	Tested
-ref test-genome	Tested
-ref verify	Tested
 ref ybrowse	Tested
-report	Tested
-report-delta	Tested
+report diff	Tested
+report make	Tested
 report-issue	Tested
-sample set	Tested
-sample show	Tested
-sample unset	Tested
+library facts	Tested
+library facts set	Tested
+library facts unset	Tested
 serve	Tested
 sign create	Tested
 sign verify	Tested
@@ -124,7 +113,6 @@ annotate gerp	Tested
 annotate gnomad	Tested
 annotate gtex	Tested
 call impute	Validated
-vcf info	Tested
 annotate pharmgkb	Tested
 call phase	Validated
 annotate phylop	Tested
@@ -141,3 +129,5 @@ vep delete	Tested
 vep download	Experimental
 annotate vep	Tested
 vep verify	Tested
+workflow batch	Tested
+workflow run	Tested

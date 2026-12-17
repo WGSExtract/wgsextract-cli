@@ -26,6 +26,7 @@ export interface Recipe {
   sourceRoles?: Readonly<Record<string, string>>;
   wholeRegion?: boolean;
   bedScope?: boolean;
+  singleRegion?: boolean;
   action: string;
   output: string;
   lesson: string;

@@ -1,6 +1,6 @@
 import type { LooseRecord } from "./types.js";
 
-/** The `wgsextract info gene` document (`details` of its result), as the gene page reads it. */
+/** The `wgsextract lookup gene` document (`details` of its result), as the gene page reads it. */
 export interface GeneTranscript {
     accession: string;
     strand: string;

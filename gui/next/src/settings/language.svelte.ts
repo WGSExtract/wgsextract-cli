@@ -1,6 +1,6 @@
 import { onMount } from "svelte";
-import { desktopFetch, desktopJson } from "../desktop-api.ts";
-import { isLocale, setLocale, systemLocale, type Locale } from "../locale.ts";
+import { readDesktopManifest } from "../desktop-api.ts";
+import { ensureLocaleLoaded, isLocale, setLocale, systemLocale, type Locale } from "../locale.ts";
 import { saveDesktopState } from "./api.ts";
 
 type LanguageChoice = Locale | null;
@@ -36,9 +36,7 @@ export function useLanguage(installed: boolean, refreshSharedLabels: () => void)
 
     async function readHostLanguage() {
       try {
-        const response = await desktopFetch("/api/manifest", { signal: controller.signal });
-        if (!response.ok) return;
-        const manifest = await desktopJson<ManifestLanguage>(response);
+        const manifest = await readDesktopManifest<ManifestLanguage>(controller.signal);
         if (controller.signal.aborted) return;
         if (typeof manifest.bundleGeneration === "number") bundleGeneration = manifest.bundleGeneration;
         if (!isLocale(manifest.localizationCode)) return;
@@ -66,9 +64,11 @@ export function useLanguage(installed: boolean, refreshSharedLabels: () => void)
         if (installed) {
           await saveDesktopState({ localizationCode: choice }, bundleGeneration, controller.signal);
         }
+        const nextLocale = choice ?? system();
+        await ensureLocaleLoaded(nextLocale);
         if (controller.signal.aborted) return;
         language.choice = choice;
-        applyLocale(choice ?? system());
+        applyLocale(nextLocale);
         if (installed) refreshSharedLabels();
       } catch {
         if (!controller.signal.aborted) language.failed = true;

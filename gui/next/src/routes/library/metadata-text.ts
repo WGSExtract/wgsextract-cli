@@ -1,3 +1,4 @@
+import { destructiveDisabledCode, isDeletableOrigin, labFileProtectedCode } from "../../../../app/shared/policy.ts";
 import { LibraryError, type FileOrigin } from "../../library-edit.ts";
 import type { GenomeFile, Person } from "../../library.ts";
 import { message, plural } from "../../locale.ts";
@@ -59,7 +60,7 @@ export function preferredAlignment(sources: GenomeFile[], realigned: GenomeFile[
 }
 
 export function nextFileOrigin(origin?: FileOrigin): FileOrigin {
-  return origin === "generated" ? "lab" : "generated";
+  return isDeletableOrigin(origin) ? "lab" : "generated";
 }
 
 export function personSummaryLine(person: Person, fileCountLabel: string, sourceTypes: string[]): string {
@@ -76,9 +77,9 @@ export function personSummaryLine(person: Person, fileCountLabel: string, source
 export function removeOutputsErrorMessage(reason: unknown): { stale: boolean; message: string } {
   if (reason instanceof LibraryError) {
     if (reason.code === "library_changed") return { stale: true, message: text.libraryChanged };
-    if (reason.code === "lab_file_protected") return { stale: false, message: metaText.deleteOutputsLabBlocked };
+    if (reason.code === labFileProtectedCode()) return { stale: false, message: metaText.deleteOutputsLabBlocked };
     if (reason.code === "path_not_allowed") return { stale: false, message: metaText.deleteOutputsPathBlocked };
-    if (reason.code === "destructive") return { stale: false, message: metaText.deleteOutputsNotAllowed };
+    if (reason.code === destructiveDisabledCode()) return { stale: false, message: metaText.deleteOutputsNotAllowed };
   }
   return { stale: false, message: text.libraryEditFailed };
 }
@@ -143,6 +144,9 @@ export const metaText = {
     plural({ one: "next.libraryMeta.batchUnlistTitle.one", other: "next.libraryMeta.batchUnlistTitle.other" }, count),
   get batchUnlistHelp() {
     return message("next.libraryMeta.batchUnlistHelp");
+  },
+  get batchUnlistDeleteInstructions() {
+    return message("next.libraryMeta.batchUnlistDeleteInstructions");
   },
   get batchUnlistConfirm() {
     return message("next.libraryMeta.batchUnlistConfirm");

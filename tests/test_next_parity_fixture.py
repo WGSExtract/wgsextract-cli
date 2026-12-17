@@ -8,7 +8,8 @@ from jsonschema import Draft202012Validator
 from scripts.next_parity_fixture import build, missing_tools
 from wgsextract_cli.core.results import load_schema
 from wgsextract_cli.server.job_record import read_record
-from wgsextract_cli.server.operations import find, params_from_json
+from wgsextract_cli.server.operation_specs import find_spec as find
+from wgsextract_cli.server.path_guard import params_from_json
 
 
 @pytest.mark.skipif(

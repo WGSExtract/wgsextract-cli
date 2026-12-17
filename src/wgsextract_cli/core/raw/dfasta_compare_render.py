@@ -1,4 +1,4 @@
-"""Text, TSV, and HTML renderers for ``wgsextract raw compare``."""
+"""Text, TSV, and HTML renderers for ``wgsextract consensus compare``."""
 
 from __future__ import annotations
 

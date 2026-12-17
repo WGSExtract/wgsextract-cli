@@ -2,22 +2,25 @@
 
 import json
 import os
+import shlex
 import shutil
 from argparse import Namespace
+from pathlib import Path
 
 import psutil
 import pytest
 
-from tests.fake_tool_launchers import python_tool
+from tests.alignment_test_helpers import _old_alignment
+from tests.fake_tool_launchers import HOST_IS_WINDOWS, python_tool
 from tests.fakes.fast_collate import install_fast_samtools_collate
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
 from tests.htslib_helpers import needs_tools, write_fasta
 from tests.test_alignment_commands import _samtools
 from tests.test_native_aligners import (
-    _GENOME_SIZED,
     GIB,
     _align,
     _copy_bam,
+    _copy_reference_index,
     _cuda_capabilities,
     _install_build,
     _mapper,
@@ -46,10 +49,16 @@ from tests.test_native_aligners import (
 from tests.test_native_aligners import (
     mem3_bin as mem3_bin,
 )
-from tests.test_realign import _old_alignment
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.commands.alignment import common, preparation, short_reads
+from wgsextract_cli.commands.realignment import (
+    mapping as realignment_mapping,
+)
+from wgsextract_cli.commands.realignment import (
+    resources as realignment_resources,
+)
 from wgsextract_cli.core import config, native_aligners
+from wgsextract_cli.core.alignment import bwa_index
 from wgsextract_cli.core.alignment.memory import (
     bwa_gpu_memory,
     estimate_mapping_memory,
@@ -65,18 +74,49 @@ def _fast_collate(monkeypatch: pytest.MonkeyPatch) -> None:
     install_fast_samtools_collate(monkeypatch)
 
 
+_GENOME_SIZED_MATE_BYTES = 14_000_000
+
+
+def _genome_sized_reads(tmp_path, monkeypatch):
+    """Short reads whose per-mate reported input byte size fills 2 threads' 1G
+    sorts without forcing bwa to discard 28 MB of synthetic FASTQ comments."""
+    reads = _prepared_short_reads(tmp_path, index_bwa=True)
+    read_paths = {reads.r1, reads.r2}
+    real_size = preparation.regular_files_bytes
+
+    def sized(paths):
+        items = list(paths)
+        if not any(str(path) in read_paths for path in items):
+            return real_size(items)
+        total = 0
+        for path in items:
+            if str(path) in read_paths:
+                if not Path(path).is_file():
+                    return None
+                total += _GENOME_SIZED_MATE_BYTES
+            else:
+                size = real_size([path])
+                if size is None:
+                    return None
+                total += size
+        return total
+
+    for mod in (preparation, realignment_mapping, realignment_resources):
+        monkeypatch.setattr(mod, "regular_files_bytes", sized)
+    return reads
+
+
 @pytest.fixture(scope="module")
 def _bwa_baselines(tmp_path_factory):
     """Build each upstream ``--native-aligners off`` baseline once per module."""
     root = tmp_path_factory.mktemp("gpu-memory-baselines")
-    cache: dict[tuple[int, bool], Namespace] = {}
+    cache: dict[bool, Namespace] = {}
 
-    def get(comment: int = 0, *, without_samblaster: bool = False) -> Namespace:
-        key = (comment, without_samblaster)
-        if key in cache:
-            return cache[key]
-        slot = root / f"c{comment}-sb{int(not without_samblaster)}"
-        reads = _prepared_short_reads(slot, index_bwa=True, comment=comment)
+    def get(*, without_samblaster: bool = False) -> Namespace:
+        if without_samblaster in cache:
+            return cache[without_samblaster]
+        slot = root / f"sb{int(not without_samblaster)}"
+        reads = _prepared_short_reads(slot, index_bwa=True)
         memory = psutil.virtual_memory()._replace(total=64 * GIB, available=64 * GIB)
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(psutil, "virtual_memory", lambda: memory)
@@ -92,7 +132,7 @@ def _bwa_baselines(tmp_path_factory):
                 reads, slot / "off", "--native-aligners", "off", memory="256M"
             )
         entry = Namespace(bam=bam, records=_samtools("view", bam))
-        cache[key] = entry
+        cache[without_samblaster] = entry
         return entry
 
     return get
@@ -113,8 +153,26 @@ def test_issue1403_clearing_gpu_preference_restores_unset_config(tmp_path):
 def _windows_bwa_candidate(tmp_path, capabilities):
     real = shutil.which("bwa")
     assert real is not None
+    bindir = tmp_path / "custom aligner"
+    if not HOST_IS_WINDOWS:
+        bindir.mkdir(parents=True, exist_ok=True)
+        path = bindir / "custom-bwa"
+        path.write_text(
+            "#!/bin/sh\n"
+            'if [ "${1-}" = "capabilities" ]; then\n'
+            f"  printf '%s' {shlex.quote(capabilities)}\n"
+            "  exit 0\n"
+            "fi\n"
+            'if [ "${1-}" = "--backend" ]; then\n'
+            "  shift 2\n"
+            "fi\n"
+            f'exec {shlex.quote(real)} "$@"\n',
+            encoding="utf-8",
+        )
+        path.chmod(0o755)
+        return path
     return python_tool(
-        tmp_path / "custom aligner",
+        bindir,
         "custom-bwa",
         f"""\
 import subprocess, sys
@@ -163,7 +221,7 @@ def test_issue1403_windows_automatic_cuda_requires_memory_preflight(
     )
     ram(11 * GIB // 2 if mode.startswith("low-ram") else 64 * GIB)
     caplog.set_level("INFO")
-    reads = _prepared_short_reads(tmp_path, index_bwa=True, **_GENOME_SIZED)
+    reads = _genome_sized_reads(tmp_path, monkeypatch)
     ram_budget = (_needed(reads, "1G") + _needed(reads, "768M")) // 2
     if mode in {"ram-and-commit-same-step", "commit-steps-past-ram"}:
         ram(2 * GIB + ram_budget)
@@ -214,7 +272,7 @@ def test_issue1403_windows_automatic_cuda_requires_memory_preflight(
         else "256M"
     )
     bam, result = _align(reads, tmp_path / "out", *options, memory=sort_memory)
-    upstream = _bwa_baselines(_GENOME_SIZED["comment"], without_samblaster=True)
+    upstream = _bwa_baselines(without_samblaster=True)
 
     assert _samtools("view", bam) == upstream.records
     assert result.metrics.get("native_aligner_backend") == backend
@@ -319,13 +377,13 @@ def test_issue1403_windows_realign_dry_run_leaves_reference_unchanged(
 
 @pytest.mark.usefixtures("apple_silicon")
 def test_a_mac_short_of_ram_for_metal_sorts_in_less_memory(
-    tmp_path, bwa_bin, ram, _bwa_baselines
+    tmp_path, bwa_bin, ram, monkeypatch, _bwa_baselines
 ):
     # #480: a 16 GB Mac. Sorting with less memory leaves the output unchanged;
     # the batch size (-K) never changes.
-    reads = _prepared_short_reads(tmp_path, index_bwa=True, **_GENOME_SIZED)
+    reads = _genome_sized_reads(tmp_path, monkeypatch)
     _install_build(bwa_bin, "bwa")
-    upstream = _bwa_baselines(_GENOME_SIZED["comment"], without_samblaster=True)
+    upstream = _bwa_baselines(without_samblaster=True)
     ram(2 * GIB + (_needed(reads, "1G") + _needed(reads, "768M")) // 2)
 
     bam, result = _align(reads, tmp_path / "out")
@@ -337,8 +395,10 @@ def test_a_mac_short_of_ram_for_metal_sorts_in_less_memory(
 
 
 @pytest.mark.usefixtures("apple_silicon")
-def test_a_mac_too_small_for_metal_runs_wgse_bwa_on_the_cpu(tmp_path, bwa_bin, ram):
-    reads = _prepared_short_reads(tmp_path, index_bwa=True, **_GENOME_SIZED)
+def test_a_mac_too_small_for_metal_runs_wgse_bwa_on_the_cpu(
+    tmp_path, bwa_bin, ram, monkeypatch
+):
+    reads = _genome_sized_reads(tmp_path, monkeypatch)
     _install_build(bwa_bin, "bwa")
     ram(2 * GIB + _needed(reads, "256M") - GIB // 4)
 
@@ -351,12 +411,12 @@ def test_a_mac_too_small_for_metal_runs_wgse_bwa_on_the_cpu(tmp_path, bwa_bin, r
 
 @pytest.mark.usefixtures("apple_silicon")
 def test_issue747_gpu_does_not_inherit_an_over_budget_cpu_floor(
-    tmp_path, bwa_bin, ram, caplog, _bwa_baselines
+    tmp_path, bwa_bin, ram, caplog, monkeypatch, _bwa_baselines
 ):
     caplog.set_level("INFO")
-    reads = _prepared_short_reads(tmp_path, index_bwa=True, **_GENOME_SIZED)
+    reads = _genome_sized_reads(tmp_path, monkeypatch)
     _install_build(bwa_bin, "bwa")
-    upstream = _bwa_baselines(_GENOME_SIZED["comment"], without_samblaster=True)
+    upstream = _bwa_baselines(without_samblaster=True)
     budget = _needed(reads, "256M") - GIB // 4
     ram(2 * GIB + budget)
 
@@ -379,10 +439,10 @@ def test_issue747_gpu_does_not_inherit_an_over_budget_cpu_floor(
 
 @pytest.mark.parametrize("host", ["apple_silicon", "linux_x86_64"])
 def test_issue747_large_ram_host_keeps_gpu_when_momentary_available_is_low(
-    tmp_path, bwa_bin, ram, request, host
+    tmp_path, bwa_bin, ram, monkeypatch, request, host
 ):
     request.getfixturevalue(host)
-    reads = _prepared_short_reads(tmp_path, index_bwa=True, **_GENOME_SIZED)
+    reads = _genome_sized_reads(tmp_path, monkeypatch)
     capabilities = _cuda_capabilities("bwa") if host == "linux_x86_64" else None
     _install_build(bwa_bin, "bwa", capabilities)
     ram(64 * GIB, available=GIB)
@@ -400,9 +460,9 @@ def test_issue747_large_ram_host_keeps_gpu_when_momentary_available_is_low(
 def test_issue747_speed_opt_in_preserves_gpu_and_explicit_sort_memory(
     tmp_path, bwa_bin, ram, monkeypatch, _bwa_baselines, preference
 ):
-    reads = _prepared_short_reads(tmp_path, index_bwa=True, **_GENOME_SIZED)
+    reads = _genome_sized_reads(tmp_path, monkeypatch)
     _install_build(bwa_bin, "bwa")
-    control = _bwa_baselines(_GENOME_SIZED["comment"], without_samblaster=True)
+    control = _bwa_baselines(without_samblaster=True)
     cpu = _needed(reads, "384M") - bwa_gpu_memory(reads.ref, 2 * 140)
     ram(2 * GIB + cpu - GIB // 4)
     options = ["--prefer-native-gpu"] if preference == "flag" else []
@@ -424,12 +484,12 @@ def test_issue747_speed_opt_in_preserves_gpu_and_explicit_sort_memory(
 
 @pytest.mark.usefixtures("apple_silicon")
 def test_issue747_resume_preserves_fallback_explanation_and_speed_opt_in_reruns(
-    tmp_path, bwa_bin, ram, _bwa_baselines
+    tmp_path, bwa_bin, ram, monkeypatch, _bwa_baselines
 ):
-    reads = _prepared_short_reads(tmp_path, index_bwa=True, **_GENOME_SIZED)
+    reads = _genome_sized_reads(tmp_path, monkeypatch)
     _install_build(bwa_bin, "bwa")
     source = _copy_bam(
-        _bwa_baselines(_GENOME_SIZED["comment"], without_samblaster=True).bam,
+        _bwa_baselines(without_samblaster=True).bam,
         tmp_path / "off",
     )
     ram(2 * GIB + _needed(reads, "256M") - GIB // 4)
@@ -470,9 +530,9 @@ def test_issue747_resume_preserves_fallback_explanation_and_speed_opt_in_reruns(
 def test_issue747_preference_tries_gpu_sort_stepdown_before_over_budget_override(
     tmp_path, bwa_bin, ram, monkeypatch, _bwa_baselines
 ):
-    reads = _prepared_short_reads(tmp_path, index_bwa=True, **_GENOME_SIZED)
+    reads = _genome_sized_reads(tmp_path, monkeypatch)
     _install_build(bwa_bin, "bwa")
-    control = _bwa_baselines(_GENOME_SIZED["comment"], without_samblaster=True)
+    control = _bwa_baselines(without_samblaster=True)
     ram(2 * GIB + (_needed(reads, "1G") + _needed(reads, "768M")) // 2)
     monkeypatch.setitem(settings, "prefer_native_gpu", True)
 
@@ -492,7 +552,7 @@ def test_issue747_preference_tries_gpu_sort_stepdown_before_over_budget_override
 def test_issue747_over_budget_preference_preserves_only_explicit_sort_memory(
     tmp_path, bwa_bin, ram, monkeypatch, memory_source
 ):
-    reads = _prepared_short_reads(tmp_path, index_bwa=True, **_GENOME_SIZED)
+    reads = _genome_sized_reads(tmp_path, monkeypatch)
     _install_build(bwa_bin, "bwa")
     cpu = _needed(reads, "384M") - bwa_gpu_memory(reads.ref, 2 * 140)
     ram(2 * GIB + cpu - GIB // 4)
@@ -513,12 +573,12 @@ def test_issue747_over_budget_preference_preserves_only_explicit_sort_memory(
 
 @pytest.mark.usefixtures("apple_silicon")
 def test_issue747_preference_does_not_rerun_an_already_fitting_gpu_alignment(
-    tmp_path, bwa_bin, ram, _bwa_baselines
+    tmp_path, bwa_bin, ram, monkeypatch, _bwa_baselines
 ):
-    reads = _prepared_short_reads(tmp_path, index_bwa=True, **_GENOME_SIZED)
+    reads = _genome_sized_reads(tmp_path, monkeypatch)
     _install_build(bwa_bin, "bwa")
     source = _copy_bam(
-        _bwa_baselines(_GENOME_SIZED["comment"], without_samblaster=True).bam,
+        _bwa_baselines(without_samblaster=True).bam,
         tmp_path / "off",
     )
     ram(2 * GIB + (_needed(reads, "1G") + _needed(reads, "768M")) // 2)
@@ -586,11 +646,11 @@ def test_issue747_real_metal_realign_adapts_to_low_physical_memory(
 @pytest.mark.usefixtures("apple_silicon")
 @pytest.mark.parametrize(("memory", "cpu_fits"), [("100M", False), ("384M", True)])
 def test_issue747_cpu_fallback_retains_smaller_or_already_fitting_sort_budget(
-    tmp_path, bwa_bin, ram, _bwa_baselines, memory, cpu_fits
+    tmp_path, bwa_bin, ram, monkeypatch, _bwa_baselines, memory, cpu_fits
 ):
-    reads = _prepared_short_reads(tmp_path, index_bwa=True, **_GENOME_SIZED)
+    reads = _genome_sized_reads(tmp_path, monkeypatch)
     _install_build(bwa_bin, "bwa")
-    upstream = _bwa_baselines(_GENOME_SIZED["comment"], without_samblaster=True)
+    upstream = _bwa_baselines(without_samblaster=True)
     cpu = _needed(reads, memory) - bwa_gpu_memory(reads.ref, 2 * 140)
     budget = (cpu + _needed(reads, "256M")) // 2 if cpu_fits else cpu - GIB // 4
     ram(2 * GIB + budget)
@@ -608,7 +668,9 @@ def test_realign_keeps_streaming_when_only_metal_would_not_fit(tmp_path, bwa_bin
     # changed before streaming started") into extracting FASTQs to disk.
     genome = _short_reads_genome()[:6_000]
     (tmp_path / "old").mkdir()
-    ref = str(write_fasta(tmp_path / "ref.fa", {"chr1": genome}))
+    fasta = write_fasta(tmp_path / "ref.fa", {"chr1": genome})
+    _copy_reference_index(fasta, fasta.read_bytes(), "bwa", bwa_index.INDEX_SUFFIXES)
+    ref = str(fasta)
     source, pairs = _old_alignment(tmp_path, genome)
     _install_build(bwa_bin, "bwa")
     reads = 2 * pairs

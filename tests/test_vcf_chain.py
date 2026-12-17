@@ -4,6 +4,7 @@ import csv
 import gzip
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -12,11 +13,12 @@ from typing import Any
 
 import pytest
 
+from tests.cli_helpers import run_cli
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools, reference_for_vcf
-from tests.smoke_utils import run_cli
-from tests.test_vcf_annotations import (
+from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_annotation_helpers import (
     REVEL_HEADER,
     SAMPLE_ROWS,
     _query,
@@ -24,17 +26,46 @@ from tests.test_vcf_annotations import (
     _tsv,
     _vcf,
 )
-from tests.tool_version_cache import install_tool_version_cache
-from tests.vcf_pipeline_helpers import fast_bgzip_index_text, run_cli_in_process
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index_text,
+    fast_tabix_tsv,
+    install_cached_build_parser,
+    run_cli_in_process,
+)
 from wgsextract_cli.commands.annotate import chain as chain_mod
 from wgsextract_cli.commands.ref.needs import check_command
 from wgsextract_cli.core import stop
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.core.workspace_activity import WORKSPACE_LEASE_ARGUMENT
 
 pytestmark = needs_tools("samtools", "bcftools", "bgzip", "tabix")
 ChainCase = tuple[list[str], Path, str]
+
+
+def _session_cache_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    base = tmp_path_factory.getbasetemp()
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        base = base.parent
+    root = base / "vcf-chain-session"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _read_vcf_body(path: Path) -> str:
+    with gzip.open(path, "rt", encoding="utf-8") as stream:
+        return "".join(line for line in stream if not line.startswith("#"))
+
+
+def _read_vcf_header(path: Path) -> str:
+    with gzip.open(path, "rt", encoding="utf-8") as stream:
+        lines: list[str] = []
+        for line in stream:
+            if not line.startswith("#"):
+                break
+            lines.append(line)
+        return "".join(lines)
 
 
 def _run_main_in_process(
@@ -45,7 +76,9 @@ def _run_main_in_process(
 
 @pytest.fixture(scope="module")
 def _chain_xdg_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return tmp_path_factory.mktemp("vcf-chain-xdg-cache")
+    cache_dir = _session_cache_root(tmp_path_factory) / "xdg-cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    return cache_dir
 
 
 @pytest.fixture(autouse=True)
@@ -55,6 +88,7 @@ def _in_process_chain_children(
     monkeypatch.setenv("XDG_CACHE_HOME", str(_chain_xdg_cache))
     install_tool_version_cache(monkeypatch)
     install_fast_htslib_queries(monkeypatch)
+    install_cached_build_parser(monkeypatch)
 
     def run_step_command(command: list[str], **kwargs: Any) -> Any:
         if command[:3] == [sys.executable, "-m", "wgsextract_cli.main"]:
@@ -85,36 +119,69 @@ def _tool(name: str) -> str:
 
 @pytest.fixture(scope="module")
 def chain_inputs(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    tmp_path = tmp_path_factory.mktemp("chain-inputs")
-    sample = _sample(
-        tmp_path, ["45 shifted AA A . PASS . GT 0/1", *SAMPLE_ROWS], length=1000
-    )
-    with gzip.open(sample, "rt", encoding="utf-8") as f:
-        content = f.read()
-    content = content.replace(
-        "##contig=<ID=chr1,length=1000>\n",
-        "##contig=<ID=chr1,length=1000>\n##contig=<ID=chr2,length=1000>\n",
-    )
-    fast_bgzip_index_text(
-        Path(sample), content + "chr2\t100\tofftarget\tA\tG\t.\tPASS\t.\tGT\t0/1\n"
-    )
-    reference_for_vcf(tmp_path / "ref" / "hg38.fa.gz", sample)
-    _vcf(tmp_path / "clinvar.vcf.gz",
-         ["100 c1 C T . . CLNSIG=Pathogenic;CLNDN=X GT 0/1"],
-         contig="1", length=1000, info=("CLNSIG", "CLNDN"))  # fmt: skip
-    return tmp_path
+    slot = _session_cache_root(tmp_path_factory) / "chain-inputs"
+    sentinel = slot / "complete"
+    if not sentinel.is_file():
+        with build_lock(str(slot) + ".lock"):
+            if not sentinel.is_file():
+                staging = slot.with_name(f".{slot.name}.staging")
+                shutil.rmtree(staging, ignore_errors=True)
+                shutil.rmtree(slot, ignore_errors=True)
+                staging.mkdir(parents=True)
+                sample = _sample(
+                    staging,
+                    ["45 shifted AA A . PASS . GT 0/1", *SAMPLE_ROWS],
+                    length=1000,
+                )
+                with gzip.open(sample, "rt", encoding="utf-8") as f:
+                    content = f.read()
+                content = content.replace(
+                    "##contig=<ID=chr1,length=1000>\n",
+                    "##contig=<ID=chr1,length=1000>\n##contig=<ID=chr2,length=1000>\n",
+                )
+                fast_bgzip_index_text(
+                    Path(sample),
+                    content + "chr2\t100\tofftarget\tA\tG\t.\tPASS\t.\tGT\t0/1\n",
+                )
+                reference_for_vcf(staging / "ref" / "hg38.fa.gz", sample)
+                _vcf(
+                    staging / "clinvar.vcf.gz",
+                    ["100 c1 C T . . CLNSIG=Pathogenic;CLNDN=X GT 0/1"],
+                    contig="1",
+                    length=1000,
+                    info=("CLNSIG", "CLNDN"),
+                )
+                fast_tabix_tsv(
+                    staging / "revel_shared.tsv.gz",
+                    f"{REVEL_HEADER}\n1\t100\t100\tC\tT\t0.9\n",
+                )
+                _vcf(
+                    staging / "gnomad.vcf.gz",
+                    ["100 . C T . . AF=0.01 GT 0/1"],
+                    contig="1",
+                    length=1000,
+                    info=("AF",),
+                )
+                (staging / "complete").write_text("ok\n", encoding="utf-8")
+                os.replace(staging, slot)
+    return slot
 
 
-@pytest.fixture
-def chain_case(tmp_path: Path, chain_inputs: Path) -> ChainCase:
+def _build_chain_case(
+    tmp_path: Path, chain_inputs: Path, *, shared_revel: bool = False
+) -> ChainCase:
     # Resume cases rewrite the input VCF and index; copy only the writable sample
-    # while sharing the read-only reference and ClinVar files so normalized
+    # while sharing read-only reference and annotation files so normalized
     # resource caches hit across tests.
     shutil.copytree(chain_inputs / "in", tmp_path / "in", dirs_exist_ok=True)
     sample = str(tmp_path / "in" / "sample.vcf.gz")
     ref = chain_inputs / "ref" / "hg38.fa.gz"
     clinvar = str(chain_inputs / "clinvar.vcf.gz")
-    revel = tmp_path / "revel.tsv.gz"
+    revel = (
+        chain_inputs / "revel_shared.tsv.gz"
+        if shared_revel
+        else tmp_path / "revel.tsv.gz"
+    )
     config = tmp_path / "config.toml"
     config.write_text(
         state_directory_setting(tmp_path)
@@ -128,21 +195,39 @@ def chain_case(tmp_path: Path, chain_inputs: Path) -> ChainCase:
     return args, revel, sample
 
 
+@pytest.fixture
+def chain_case(tmp_path: Path, chain_inputs: Path) -> ChainCase:
+    return _build_chain_case(tmp_path, chain_inputs, shared_revel=False)
+
+
+@pytest.fixture
+def shared_revel_chain_case(tmp_path: Path, chain_inputs: Path) -> ChainCase:
+    return _build_chain_case(tmp_path, chain_inputs, shared_revel=True)
+
+
 @pytest.fixture(scope="module")
 def revel_inputs(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    tmp_path = tmp_path_factory.mktemp("revel-inputs")
-    _tsv(
-        tmp_path / "revel.tsv.gz",
-        REVEL_HEADER,
-        ["1 100 100 A G 0.9", "2 100 100 A G 0.8"],
-    )
-    return tmp_path
+    slot = _session_cache_root(tmp_path_factory) / "revel-inputs"
+    sentinel = slot / "complete"
+    if not sentinel.is_file():
+        with build_lock(str(slot) + ".lock"):
+            if not sentinel.is_file():
+                staging = slot.with_name(f".{slot.name}.staging")
+                shutil.rmtree(staging, ignore_errors=True)
+                shutil.rmtree(slot, ignore_errors=True)
+                staging.mkdir(parents=True)
+                fast_tabix_tsv(
+                    staging / "revel.tsv.gz",
+                    f"{REVEL_HEADER}\n1\t100\t100\tA\tG\t0.9\n2\t100\t100\tA\tG\t0.8\n",
+                )
+                (staging / "complete").write_text("ok\n", encoding="utf-8")
+                os.replace(staging, slot)
+    return slot
 
 
 @pytest.fixture
 def revel_chain(tmp_path: Path, revel_inputs: Path) -> list[str]:
-    shutil.copytree(revel_inputs, tmp_path, dirs_exist_ok=True)
-    revel = tmp_path / "revel.tsv.gz"
+    revel = revel_inputs / "revel.tsv.gz"
     config = tmp_path / "revel.toml"
     config.write_text(
         state_directory_setting(tmp_path)
@@ -156,10 +241,9 @@ def revel_chain(tmp_path: Path, revel_inputs: Path) -> list[str]:
 
 
 def test_1291_targeted_chain_matches_full_chain_then_slice(
-    tmp_path: Path, chain_case: ChainCase
+    tmp_path: Path, shared_revel_chain_case: ChainCase
 ) -> None:
-    args, revel, _ = chain_case
-    _tsv(revel, REVEL_HEADER, ["1 100 100 C T 0.9"])
+    args, _, _ = shared_revel_chain_case
     full = tmp_path / "full"
     code, _, errors = _run_chain_cli([*args, "--annotations", "clinvar,revel",
                                       "--outdir", str(full)])  # fmt: skip
@@ -196,14 +280,7 @@ def test_1291_targeted_chain_matches_full_chain_then_slice(
         (selected,) = (out / "chain_select").glob("*.vcf.gz")
         assert _query(selected, "%CHROM\n") == ["chr1"] * 5
         target = out / "chain_annotated.vcf.gz"
-        assert (
-            subprocess.check_output(
-                [_tool("bcftools"), "view", "-H", str(target)],
-                text=True,
-                encoding="utf-8",
-            )
-            == full_slice
-        )
+        assert _read_vcf_body(target) == full_slice
         for child in ("clinvar", "revel"):
             (manifest,) = out.glob(f"chain_step_*_{child}/manifests/*.manifest.json")
             expected = None if threads == "auto" else int(threads)
@@ -226,10 +303,9 @@ def test_1291_targeted_chain_matches_full_chain_then_slice(
 
 
 def test_1475_empty_scope_warns_and_writes_an_indexed_vcf_and_table(
-    tmp_path: Path, chain_case: ChainCase
+    tmp_path: Path, shared_revel_chain_case: ChainCase
 ) -> None:
-    args, revel, _ = chain_case
-    _tsv(revel, REVEL_HEADER, ["1 100 100 C T 0.9"])
+    args, _, _ = shared_revel_chain_case
     out = tmp_path / "empty"
     code, stdout, errors = _run_chain_cli([
         *args, "--annotations", "clinvar,revel", "--outdir", str(out),
@@ -426,10 +502,9 @@ def test_1475_absent_bed_contigs_warn_without_widening_scope(
 
 
 def test_1475_dry_run_plans_without_touching_existing_chain(
-    tmp_path: Path, chain_case: ChainCase
+    tmp_path: Path, shared_revel_chain_case: ChainCase
 ) -> None:
-    args, revel, _ = chain_case
-    _tsv(revel, REVEL_HEADER, ["1 100 100 C T 0.9"])
+    args, _, _ = shared_revel_chain_case
     out = tmp_path / "dry-run"
     invocation = [
         *args, "--annotations", "clinvar,revel", "--outdir", str(out),
@@ -537,9 +612,7 @@ def test_1291_empty_target_keeps_the_bigwig_annotation_header(
     assert code == 0, (stdout, errors)
     vcf = out / "chain_annotated.vcf.gz"
     assert _query(vcf) == []
-    assert "##INFO=<ID=GERP," in subprocess.check_output(
-        [_tool("bcftools"), "view", "-h", str(vcf)], text=True, encoding="utf-8"
-    )
+    assert "##INFO=<ID=GERP," in _read_vcf_header(vcf)
 
 
 def test_1291_chain_resumes_after_failed_child_and_invalidates_downstream(
@@ -589,16 +662,10 @@ def test_1291_chain_resumes_after_failed_child_and_invalidates_downstream(
 
 @pytest.mark.parametrize("broken", [False, True], ids=["missing", "corrupt"])
 def test_1887_chain_skips_failed_middle_step_and_resumes(
-    tmp_path: Path, chain_case: ChainCase, broken: bool
+    tmp_path: Path, chain_case: ChainCase, chain_inputs: Path, broken: bool
 ) -> None:
     args, revel, _ = chain_case
-    gnomad = _vcf(
-        tmp_path / "gnomad.vcf.gz",
-        ["100 . C T . . AF=0.01 GT 0/1"],
-        contig="1",
-        length=1000,
-        info=("AF",),
-    )
+    gnomad = str(chain_inputs / "gnomad.vcf.gz")
     with (tmp_path / "config.toml").open("a", encoding="utf-8") as config:
         config.write(f"gnomad_vcf_path = {json.dumps(gnomad)}\n")
     if broken:

@@ -3,10 +3,15 @@
 from dataclasses import dataclass
 from pathlib import Path
 
+from wgsextract_cli.core._header_parsing import (
+    sequence_lengths as sequence_lengths,
+)
 from wgsextract_cli.core.builds import (
     CHR1_LENGTH_BUILDS,
+    build_from_chry_length,
     build_from_path,
     display_build,
+    has_contig_build_conflict,
 )
 from wgsextract_cli.core.chromosomes import MITOCHONDRIAL_ALIASES
 from wgsextract_cli.core.constants import (
@@ -47,26 +52,28 @@ class ReferenceModel:
         return f"{self.name}{tag}{naming}, {self.mito}, {self.contigs} SNs"
 
 
-def sequence_lengths(header: str) -> dict[str, int]:
-    """Contig lengths from BAM/CRAM @SQ lines, else from VCF ##contig lines."""
-    lengths: dict[str, int] = {}
+def declared_contig_names(header: str) -> tuple[str, ...]:
+    """All contig names declared in BAM/CRAM @SQ lines, else in VCF ##contig
+    lines (preserving contigs that omit ``length=``)."""
+    names: dict[str, None] = {}
     for line in header.splitlines():
         if not line.startswith("@SQ"):
             continue
-        fields = dict(
-            part.split(":", 1) for part in line.split("\t")[1:] if ":" in part
-        )
-        if "SN" in fields and fields.get("LN", "").isdigit():
-            lengths[fields["SN"]] = int(fields["LN"])
-    if lengths:
-        return lengths
+        for part in line.split("\t")[1:]:
+            if part.startswith("SN:"):
+                name = part[3:]
+                if name:
+                    names[name] = None
+                break
+    if names:
+        return tuple(names)
     for line in header.splitlines():
         if line.startswith(_VCF_CONTIG_PREFIX) and line.endswith(">"):
             metadata = attributes(line[len(_VCF_CONTIG_PREFIX) : -1])
-            name, length = metadata.get("ID"), metadata.get("length", "")
-            if name and length.isdecimal():
-                lengths[name] = int(length)
-    return lengths
+            contig_name = metadata.get("ID")
+            if contig_name:
+                names[contig_name] = None
+    return tuple(names)
 
 
 def _naming(lengths: dict[str, int]) -> str:
@@ -188,7 +195,11 @@ def identify_reference(
     count_build = str(count_entry[3]) if count_entry else ""
 
     chr1 = next((lengths[n] for n in ("chr1", "1", "CHR1") if n in lengths), None)
-    build = CHR1_LENGTH_BUILDS.get(chr1) if chr1 is not None else None
+    build = (
+        CHR1_LENGTH_BUILDS.get(chr1)
+        if chr1 is not None and not has_contig_build_conflict(lengths)
+        else None
+    )
     if build:
         # Name the matching catalog FASTA only when the count agrees on the build.
         fasta = count_fasta if count_build == build else ""
@@ -200,6 +211,20 @@ def identify_reference(
             naming,
             contigs,
             "chr1 length",
+        )
+
+    if chr1 is None and (
+        y_build := build_from_chry_length(lengths, allowed=("hg19", "hg38", "t2t"))
+    ):
+        fasta = count_fasta if count_build == y_build else ""
+        name = display_build(y_build) or y_build
+        return ReferenceModel(
+            name,
+            _mito(header, lengths, reference_fasta),
+            fasta,
+            naming,
+            contigs,
+            "chrY length",
         )
 
     # A chr1 of no known human length rules out the human references a contig

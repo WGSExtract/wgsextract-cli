@@ -1,6 +1,6 @@
 # Export genotypes for the HIrisPlex-S calculator
 
-`wgsextract extract hirisplex-s` writes a CSV for the [third-party HIrisPlex-S
+`wgsextract report hirisplex-s` writes a CSV for the [third-party HIrisPlex-S
 calculator](https://hirisplex.erasmusmc.nl/), run by Erasmus MC. **WGS Extract
 makes no eye, hair or skin colour prediction. It sends nothing and does not
 open the website.** If you choose to open the website and upload the CSV,
@@ -11,9 +11,9 @@ so rename the file before sharing it if needed. Share only the CSV, not the
 local result manifest.
 
 ```sh
-wgsextract extract hirisplex-s --input sample.vcf.gz
-wgsextract extract hirisplex-s --input sample.cram --ref GRCh38.fa --outdir export
-wgsextract extract hirisplex-s --input microarray.txt.gz --build GRCh37
+wgsextract report hirisplex-s --input sample.vcf.gz
+wgsextract report hirisplex-s --input sample.cram --ref GRCh38.fa --outdir export
+wgsextract report hirisplex-s --input microarray.txt.gz --build GRCh37
 ```
 
 The export reads one local BAM or CRAM (with its index and matching indexed
@@ -87,5 +87,5 @@ minimum depth are missing/unusable, not low coverage.
   genotype cannot identify which repeat allele was measured, so that marker
   is `NA` for microarray files.
 
-The Python API is `api.extract.hirisplex_s`; the local server advertises it
-as `extract/hirisplex-s`. Neither provides a prediction or an upload operation.
+The Python API is `api.report.hirisplex_s`; the local server advertises it
+as `report/hirisplex-s`. Neither provides a prediction or an upload operation.

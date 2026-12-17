@@ -77,11 +77,11 @@ function pickDfastaCompareFiles(selectedPeople: readonly Person[]): GenomeFile[]
   const picks = selectedPeople.map((person) => {
     const dfasta = bestFile(
       person,
-      (file) => dfastaTags.has(file.tag.toUpperCase()) && compatibleFile(file, "raw/compare", "input"),
+      (file) => dfastaTags.has(file.tag.toUpperCase()) && compatibleFile(file, "consensus/compare", "input"),
       false
     );
     if (dfasta) return { file: dfasta, isDfasta: true };
-    const raw = bestFile(person, (file) => compatibleFile(file, "raw/compare", "input2"), false);
+    const raw = bestFile(person, (file) => compatibleFile(file, "consensus/compare", "input2"), false);
     return raw ? { file: raw, isDfasta: false } : undefined;
   });
   if (!picks[0] || !picks[1] || (!picks[0].isDfasta && !picks[1].isDfasta)) return undefined;
@@ -127,7 +127,7 @@ export function multiPersonActions(selectedPeople: readonly Person[]): MultiPers
 
   if (selectedPeople.length <= 3) {
     const phaseFiles = selectedPeople.flatMap((person) => {
-      const picked = bestFile(person, (file) => compatibleFile(file, "raw/phase", "input"), false);
+      const picked = bestFile(person, (file) => compatibleFile(file, "consensus/phase", "input"), false);
       return picked ? [picked] : [];
     });
     if (phaseFiles.length === selectedPeople.length) {
@@ -209,7 +209,7 @@ function personNameKey(entry: LinkedEntry): string {
 }
 
 function assignTrioFields(
-  op: "vcf/trio" | "raw/phase",
+  op: "vcf/trio" | "consensus/phase",
   childField: "proband" | "input",
   linkedFiles: readonly string[],
   byId: ReadonlyMap<string, LinkedEntry>
@@ -358,9 +358,9 @@ export function linkedFieldDrafts(op: string, library: Library, linkedFiles: rea
   const byId = libraryEntryMap(library);
 
   if (op === "vcf/trio") return assignTrioFields("vcf/trio", "proband", linkedFiles, byId);
-  if (op === "raw/phase") return assignTrioFields("raw/phase", "input", linkedFiles, byId);
+  if (op === "consensus/phase") return assignTrioFields("consensus/phase", "input", linkedFiles, byId);
 
-  if (op === "raw/compare") {
+  if (op === "consensus/compare") {
     let hasMissing = linkedFiles.length > 2;
     const seen = new Set<string>();
     const slots: Array<LinkedEntry | undefined> = [];

@@ -164,6 +164,7 @@ func (s *Server) runActionPreferringServer(
 	}, runner.ActionOptions{
 		Manifest:             manifest,
 		ResultSpec:           resultSpec,
+		ExtraEnv:             s.classicCLIExtraEnv(ctx, nil),
 		UsersWorkspace:       s.activeWorkspaceDir(),
 		AppDataDir:           s.cfg.AppSupportDir,
 		ValidatePlaceholders: validatePlaceholders,

@@ -2,7 +2,7 @@ import type { CommandContext, MissingPrerequisite } from "../../../shared/types.
 import { api } from "./api.js";
 import { errorMessage, formatLabel } from "./model.js";
 import { streamCommand } from "./operations-actions.js";
-import { captureBundleToken, type BundleToken } from "./operations-state.js";
+import { captureBundleToken, isBundleTokenCurrent, type BundleToken } from "./operations-state.js";
 import { state } from "./state.js";
 
 export interface GenePageInputs {
@@ -62,7 +62,8 @@ export function createGenePrerequisitesController(callbacks: GenePrerequisitesCa
         return controller;
     };
 
-    const isCurrent = (controller: AbortController) => !disposed && !controller.signal.aborted && activeController === controller;
+    const isCurrent = (controller: AbortController) =>
+        !disposed && !controller.signal.aborted && activeController === controller && isBundleTokenCurrent(bundle);
 
     const checkMissing = async (inputs: GenePageInputs, controller: AbortController): Promise<{ missing: MissingPrerequisite[] } | GenePageProblem | null> => {
         callbacks.onChecking(true);
@@ -108,6 +109,9 @@ export function createGenePrerequisitesController(callbacks: GenePrerequisitesCa
         },
         async run(inputs: GenePageInputs) {
             setPending(null);
+            if (disposed || !isBundleTokenCurrent(bundle)) {
+                return;
+            }
             if (!state.manifest?.prerequisites) {
                 await callbacks.onReady(inputs);
                 return;
@@ -123,14 +127,14 @@ export function createGenePrerequisitesController(callbacks: GenePrerequisitesCa
         },
         async continue() {
             const current = pending;
-            if (!current) return;
+            if (!current || disposed || !isBundleTokenCurrent(bundle)) return;
             setPending(null);
             const controller = startRequest();
             await runIfInstalled(current.inputs, controller, true);
         },
         async install() {
             const current = pending;
-            if (!current) return;
+            if (!current || disposed || !isBundleTokenCurrent(bundle)) return;
             setPending(null);
             const controller = startRequest();
             const checked = await checkMissing(current.inputs, controller);

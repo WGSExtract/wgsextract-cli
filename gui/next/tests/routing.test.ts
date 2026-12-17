@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { resolveAppRoute } from "../src/app-routing.ts";
+import { fileHref } from "../src/routes/library/model.ts";
 import { toolTaskHref } from "../src/tasks/routes.ts";
 import { dependencyTarget } from "../src/settings/dependency-route.ts";
 import { sha256Hex } from "../src/sha256.ts";
@@ -568,6 +569,14 @@ test("#2190: routeHref, routeFromLocation and parseRoute handle all /next paths 
   assert.equal(parseRoute("jobs/550e8400").jobsRoute, true);
   assert.equal(parseRoute("states").statesRoute, true);
   assert.equal(parseRoute("settings/network").settings, true);
+  assert.equal(parseRoute("report-issue").reportIssue, true);
+  assert.equal(parseRoute("report-issue").settings, false);
+  assert.equal(routeHref("report-issue"), "/next/report-issue");
+  assert.equal(routeFromLocation("/next/report-issue"), "report-issue");
+  assert.equal(canonicalizeRoute("report-issue"), undefined);
+  assert.equal(parseRoute("viewer").access, "viewer");
+  assert.equal(parseRoute("phone").access, null);
+  assert.equal(routeHref("/next/settings#report-issue"), "/next/settings#report-issue");
   assert.equal(parseRoute("programs").task, undefined);
 
   const task = parseRoute("task/variants/minoo-8dsaf2/cram-4k9p2a?tool=deepvariant&op=call%2Fsmall");
@@ -685,4 +694,134 @@ test("#2279: multi-source lookups reuse one precomputed file-key map instead of 
     partialResults.map(({ lookup }) => (lookup.status === "matched" ? lookup.item.id : undefined)),
     [...targets.map((entry) => entry.id), added.id]
   );
+});
+
+test("#2751: file detail routes parse, canonicalize across privacy modes, hide titles, and fall back safely", (t) => {
+  t.after(() => {
+    setUseNamesInLinks(true);
+    syncRouteEntities([], []);
+  });
+  const person = {
+    id: "0652636882e74a1b9c5c2e2037aabb07",
+    name: "Minoo Bassari",
+    files: [
+      {
+        id: "9c5c2e2037aabb070652636882e74a1b9c5c2e2037aabb070652636882e74a1b",
+        name: "Minoo_30x.cram",
+        tag: "CRAM",
+      },
+    ],
+  };
+  const unassignedFile = {
+    id: "aaaa1111222233334444555566667777",
+    name: "Unassigned_Reads.fastq.gz",
+    tag: "FASTQ",
+  };
+  const personFile = person.files[0];
+  assert.ok(personFile);
+
+  syncRouteEntities([person], [unassignedFile]);
+  setUseNamesInLinks(true);
+
+  const namedPerson = personLinkSlug(person);
+  const namedFile = fileLinkSlug(personFile);
+  const namedUnassigned = fileLinkSlug(unassignedFile);
+
+  // parseRoute recognizes both assigned and unassigned file detail routes without disturbing /people/<slug>.
+  assert.deepEqual(parseRoute(`people/${namedPerson}/files/${namedFile}`).fileRoute, {
+    personSlug: namedPerson,
+    fileSlug: namedFile,
+  });
+  assert.equal(parseRoute(`people/${namedPerson}/files/${namedFile}`).personSlug, undefined);
+  assert.deepEqual(parseRoute(`files/${namedUnassigned}`).fileRoute, { fileSlug: namedUnassigned });
+  assert.equal(parseRoute(`people/${namedPerson}`).fileRoute, undefined);
+  assert.equal(parseRoute(`people/${namedPerson}`).personSlug, namedPerson);
+
+  // fileHref builds canonical named URLs and switches to opaque suffixes when names are off.
+  assert.equal(fileHref(person, personFile), `/next/people/${namedPerson}/files/${namedFile}`);
+  assert.equal(fileHref(undefined, unassignedFile), `/next/files/${namedUnassigned}`);
+
+  const entities = { people: [person], unassigned: [unassignedFile] };
+
+  // resolveAppRoute resolves assigned & unassigned files with clean breadcrumbs and titles.
+  const assignedResolved = resolveAppRoute({
+    route: `people/${namedPerson}/files/${namedFile}`,
+    parsed: parseRoute(`people/${namedPerson}/files/${namedFile}`),
+    people: [person as never],
+    unassigned: [unassignedFile as never],
+    jobs: [],
+    jobsUpdated: 1,
+    adding: false,
+    toolSettings: false,
+  });
+  assert.equal(assignedResolved.activeScreen, "file");
+  assert.equal(assignedResolved.filePerson?.id, person.id);
+  assert.equal(assignedResolved.file?.id, personFile.id);
+  assert.deepEqual(assignedResolved.back, { label: "Minoo Bassari", href: `/next/people/${namedPerson}` });
+  assert.equal(assignedResolved.title, "Minoo_30x.cram · WGS Extract");
+
+  const unassignedResolved = resolveAppRoute({
+    route: `files/${namedUnassigned}`,
+    parsed: parseRoute(`files/${namedUnassigned}`),
+    people: [person as never],
+    unassigned: [unassignedFile as never],
+    jobs: [],
+    jobsUpdated: 1,
+    adding: false,
+    toolSettings: false,
+  });
+  assert.equal(unassignedResolved.activeScreen, "file");
+  assert.equal(unassignedResolved.filePerson, undefined);
+  assert.equal(unassignedResolved.file?.id, unassignedFile.id);
+  assert.deepEqual(unassignedResolved.back, { label: "Library", href: "/next/" });
+  assert.equal(unassignedResolved.title, "Unassigned_Reads.fastq.gz · WGS Extract");
+
+  // Privacy-off mode strips both person and file names from URLs and hides them in document.title.
+  setUseNamesInLinks(false);
+  const opaquePerson = personLinkSlug(person);
+  const opaqueFile = fileLinkSlug(personFile);
+  const opaqueUnassigned = fileLinkSlug(unassignedFile);
+  assert.equal(fileHref(person, personFile), `/next/people/${opaquePerson}/files/${opaqueFile}`);
+  assert.equal(fileHref(undefined, unassignedFile), `/next/files/${opaqueUnassigned}`);
+  assert.equal(
+    canonicalizeRoute(`people/${namedPerson}/files/${namedFile}`, entities),
+    `people/${opaquePerson}/files/${opaqueFile}`
+  );
+  assert.equal(canonicalizeRoute(`files/${namedUnassigned}`, entities), `files/${opaqueUnassigned}`);
+  assert.equal(
+    canonicalizeRoute("people/deleted-person-abc123/files/deleted-file-def456", entities),
+    "people/abc123/files/def456"
+  );
+  assert.equal(canonicalizeRoute("files/deleted-file-def456", entities), "files/def456");
+
+  const privacyOffResolved = resolveAppRoute({
+    route: `people/${namedPerson}/files/${namedFile}`,
+    parsed: parseRoute(`people/${namedPerson}/files/${namedFile}`),
+    people: [person as never],
+    unassigned: [unassignedFile as never],
+    jobs: [],
+    jobsUpdated: 1,
+    adding: false,
+    toolSettings: false,
+  });
+  assert.equal(privacyOffResolved.canonicalHref, `/next/people/${opaquePerson}/files/${opaqueFile}`);
+  assert.equal(privacyOffResolved.title, "File · WGS Extract");
+  assert.equal(privacyOffResolved.title.includes("Minoo"), false);
+
+  // Missing file under a known person falls back cleanly with a back link to the person.
+  const missingFileResolved = resolveAppRoute({
+    route: `people/${opaquePerson}/files/missing-def456`,
+    parsed: parseRoute(`people/${opaquePerson}/files/missing-def456`),
+    people: [person as never],
+    unassigned: [unassignedFile as never],
+    jobs: [],
+    jobsUpdated: 1,
+    adding: false,
+    toolSettings: false,
+  });
+  assert.equal(missingFileResolved.file, undefined);
+  assert.equal(missingFileResolved.filePerson?.id, person.id);
+  assert.equal(missingFileResolved.fileAmbiguous, false);
+  assert.deepEqual(missingFileResolved.back, { label: "Minoo Bassari", href: `/next/people/${opaquePerson}` });
+  assert.equal(missingFileResolved.title, "File · WGS Extract");
 });

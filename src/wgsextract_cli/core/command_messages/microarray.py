@@ -13,7 +13,7 @@ Available formats:
     all, combined_v5 (CombinedKit v5: every chip's markers in one 23andMe-style
     file, e.g. for GEDmatch; always written, writes no vendor files alone)
     combined_v3 (CombinedKit v3: classic 14-template subset of CombinedKit v5,
-    written as <sample>_CombinedKit_v3.txt)
+    written as <sample>_CombinedKit_v3.zip)
   23andMe:
     23andme_v2 (also v1: same markers), 23andme_v3, 23andme_v4 (v4a-c),
     23andme_v5, 23andme_v3+v5, 23andme_api

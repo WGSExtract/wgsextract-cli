@@ -12,52 +12,66 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
-const (
+var (
+	defaultPolicySnapshot = policy.Default()
+	defaultRemotePolicy   = defaultPolicySnapshot.PrivacyRedaction.RemoteSession
+
 	// APITokenHeader is the desktop loopback header shared with Tauri.
-	APITokenHeader = "X-GFC-Token"
+	APITokenHeader = defaultPolicySnapshot.Limits.Auth.APITokenHeader
 	// RemoteSessionCookie is the port-agnostic remote session cookie name (#2647).
-	RemoteSessionCookie = "wgse_session"
+	RemoteSessionCookie = defaultPolicySnapshot.Limits.Auth.RemoteSessionCookie
 
-	minimumAPITokenLength = 32
+	minimumAPITokenLength = defaultPolicySnapshot.Limits.Auth.MinAPITokenLength
+
+	// ContentSecurityPolicy matches policy/defaults/limits.json.
+	ContentSecurityPolicy = defaultPolicySnapshot.Limits.CSP.App
 )
 
-// ContentSecurityPolicy matches gui/app/web/src/server/request-guard.ts.
-const ContentSecurityPolicy = "default-src 'none'; " +
-	"script-src 'self'; " +
-	"style-src 'self' 'unsafe-inline'; " +
-	"img-src 'self' data: blob:; " +
-	"font-src 'self'; " +
-	"frame-src 'self'; " +
-	"connect-src 'self' ipc: http://ipc.localhost; " +
-	"base-uri 'none'; " +
-	"form-action 'none'; " +
-	"frame-ancestors 'none'; " +
-	"object-src 'none'"
+func makeStringSet(items []string) map[string]struct{} {
+	out := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		out[item] = struct{}{}
+	}
+	return out
+}
+
+func compileRegexList(patterns []string) []*regexp.Regexp {
+	out := make([]*regexp.Regexp, 0, len(patterns))
+	for _, pattern := range patterns {
+		out = append(out, regexp.MustCompile(pattern))
+	}
+	return out
+}
+
+func matchesAnyRegex(patterns []*regexp.Regexp, value string) bool {
+	for _, re := range patterns {
+		if re.MatchString(value) {
+			return true
+		}
+	}
+	return false
+}
 
 var (
 	loopbackHostnames = []string{"127.0.0.1", "localhost", "[::1]"}
 
 	apiTokenFormatPattern    = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
-	personPhotoUploadPattern = regexp.MustCompile(`^/v1/library/people/(?:[a-f0-9]{32}|[a-f0-9]{64})/photo$`)
+	personPhotoUploadPattern = regexp.MustCompile(`^/(?:v1/library|api/next)/people/(?:[a-f0-9]{32}|[a-f0-9]{64})/photo$`)
 	forwardedProtoHTTPSRe    = regexp.MustCompile(`(?i)(?:^|[;,\s])proto="?https"?(?:$|[;,\s])`)
 	explicitPortV6Re         = regexp.MustCompile(`\]:\d+$`)
 	explicitPortV4Re         = regexp.MustCompile(`:\d+$`)
 
-	remoteJobReadPattern     = regexp.MustCompile(`^/api/next/jobs/[A-Za-z0-9-]+(?:/(?:events|outputs|relatedness|report|variants))?$`)
-	remoteFileRoutePattern   = regexp.MustCompile(`^/api/next/files/(?:jobs/[A-Za-z0-9-]+/[A-Za-z0-9_-]{43}|library/[a-f0-9]{64})/(?:view|download)$`)
-	remotePersonPhotoPattern = regexp.MustCompile(`^/api/next/people/(?:[a-f0-9]{32}|[a-f0-9]{64})/photo$`)
+	remoteAllowedGetExact     = makeStringSet(defaultRemotePolicy.AllowedGetExact)
+	remoteAllowedGetPatterns  = compileRegexList(defaultRemotePolicy.AllowedGetPatterns)
+	remoteAllowedHeadPatterns = compileRegexList(defaultRemotePolicy.AllowedHeadPatterns)
+	remoteAllowedPostExact    = makeStringSet(defaultRemotePolicy.AllowedPostExact)
+	remoteAllowedPostPatterns = compileRegexList(defaultRemotePolicy.AllowedPostPatterns)
 
-	allowedPhotoMediaTypes = map[string]struct{}{
-		"image/jpeg": {},
-		"image/png":  {},
-		"image/webp": {},
-		"image/gif":  {},
-		"image/avif": {},
-		"image/heic": {},
-		"image/heif": {},
-	}
+	allowedPhotoMediaTypes = makeStringSet(defaultPolicySnapshot.Limits.PersonPhoto.AllowedMediaTypes)
 )
 
 type contextKey int
@@ -315,24 +329,21 @@ func IsJobServerBridgePath(pathname string) bool {
 	return pathname == "/v1" || strings.HasPrefix(pathname, "/v1/")
 }
 
-// IsRemoteSessionAllowedRoute mirrors the strict read-only remote allow-list in remote-access.ts.
+// IsRemoteSessionAllowedRoute enforces the strict read-only remote allow-list from policy/defaults/privacy_redaction.json.
 func IsRemoteSessionAllowedRoute(method, pathname string) bool {
 	switch method {
 	case http.MethodGet:
-		return pathname == "/api/remote-access/status" ||
-			pathname == "/api/locales" ||
-			pathname == "/api/next/library" ||
-			pathname == "/api/next/jobs" ||
-			remoteJobReadPattern.MatchString(pathname) ||
-			remoteFileRoutePattern.MatchString(pathname) ||
-			remotePersonPhotoPattern.MatchString(pathname)
+		if _, ok := remoteAllowedGetExact[pathname]; ok {
+			return true
+		}
+		return matchesAnyRegex(remoteAllowedGetPatterns, pathname)
 	case http.MethodHead:
-		return remoteFileRoutePattern.MatchString(pathname) ||
-			remotePersonPhotoPattern.MatchString(pathname)
+		return matchesAnyRegex(remoteAllowedHeadPatterns, pathname)
 	case http.MethodPost:
-		return pathname == "/api/remote-access/logout" ||
-			pathname == "/api/next/settings" ||
-			remoteFileRoutePattern.MatchString(pathname)
+		if _, ok := remoteAllowedPostExact[pathname]; ok {
+			return true
+		}
+		return matchesAnyRegex(remoteAllowedPostPatterns, pathname)
 	default:
 		return false
 	}
@@ -342,8 +353,8 @@ func IsRemoteSessionAllowedRoute(method, pathname string) bool {
 func RemoteAccessSuppressedError() *HTTPError {
 	return &HTTPError{
 		Status:  http.StatusForbidden,
-		Message: "Remote access is paused until it is turned on again in Settings on the computer running WGS Extract.",
-		Code:    "remote_access_suppressed",
+		Message: defaultPolicySnapshot.ResolvedTexts[defaultRemotePolicy.SuppressedTextKey],
+		Code:    defaultRemotePolicy.SuppressedCode,
 	}
 }
 
@@ -400,7 +411,7 @@ func GuardRequest(r *http.Request, pathname string, opts GuardOptions) *HTTPErro
 		return &HTTPError{Status: http.StatusUnauthorized, Message: "Missing or invalid API token.", Code: "unauthorized"}
 	}
 
-	if r.Method == http.MethodPost {
+	if r.Method == http.MethodPost || (r.Method == http.MethodPut && personPhotoUploadPattern.MatchString(pathname)) {
 		mt := mediaType(r.Header.Get("Content-Type"))
 		if personPhotoUploadPattern.MatchString(pathname) {
 			if _, ok := allowedPhotoMediaTypes[mt]; mt == "" || (mt != "application/octet-stream" && !ok) {

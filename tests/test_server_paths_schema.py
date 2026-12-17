@@ -30,13 +30,13 @@ from tests.server_path_cases import (
     _RecordingFlavour,
 )
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.server.operations import (
-    PathGuard,
-    RequestError,
-    find,
-    find_tool,
-    params_from_json,
+from wgsextract_cli.server.operation_specs import (
+    find_spec as find,
 )
+from wgsextract_cli.server.operation_specs import (
+    find_tool_spec as find_tool,
+)
+from wgsextract_cli.server.path_guard import PathGuard, RequestError, params_from_json
 
 _WINDOWS_GUARD = PathGuard([_DATA], pathmod=_RecordingFlavour())
 _WINDOWS_DESTRUCTIVE_GUARD = PathGuard(
@@ -200,7 +200,7 @@ def test_fixed_track_checks_configured_unc_ref_before_library_lookup(monkeypatch
     "value", ["D:evil.fq", r"D:\evil.fq", r"\\host\share\evil.fq", "evil.fq"]
 )
 def test_path_guard_covers_every_pet_and_analyze_path(op, field, value):
-    # #346: pet-align and analyze became server operations; each file they
+    # #346: analyze became server operations; each file they
     # read or write must be inside an allowed folder, drive-relative included.
     guard = _WINDOWS_GUARD
     allowed = {**_PET_ANALYZE_REQUESTS[op], "outdir": r"C:\data"}
@@ -216,11 +216,10 @@ def test_path_guard_covers_every_pet_and_analyze_path(op, field, value):
 
 def test_pet_and_analyze_paths_cover_every_file():
     assert {(op, item.name) for op, item in _PET_ANALYZE_PATHS} == {
-        ("pet-align", "r1"), ("pet-align", "r2"), ("pet-align", "ref"),
-        ("pet-align", "outdir"), ("analyze/comprehensive", "vcf_inputs"),
-        ("analyze/comprehensive", "input"), ("analyze/comprehensive", "ref"),
-        ("analyze/comprehensive", "outdir"), ("analyze/batch-gen", "directory"),
-        ("analyze/batch-gen", "output"),
+        ("workflow/run", "vcf_inputs"),
+        ("workflow/run", "input"), ("workflow/run", "ref"),
+        ("workflow/run", "outdir"), ("workflow/batch", "directory"),
+        ("workflow/batch", "output"),
     }  # fmt: skip
 
 
@@ -376,9 +375,9 @@ def test_path_guard_covers_the_deps_check_tool(tool):
     # PR #495 review: shutil.which() probes a path-shaped tool name, which
     # could reach outside the allowed folders or a network share.
     guard = PathGuard([r"C:\data"], pathmod=_RecordingFlavour())
-    guard.check(params_from_json(find("deps/check"), {"tool": "samtools"}))
+    guard.check(params_from_json(find("tools/check"), {"tool": "samtools"}))
     with pytest.raises(RequestError) as refused:
-        guard.check(params_from_json(find("deps/check"), {"tool": tool}))
+        guard.check(params_from_json(find("tools/check"), {"tool": tool}))
     assert refused.value.code in ("usage", "path_not_allowed")
 
 
@@ -391,10 +390,12 @@ def test_path_guard_covers_the_deps_check_tool(tool):
     "value", ["D:evil", r"D:\evil", r"\\host\share\evil", r"sub\evil", "~/evil"]
 )
 def test_path_guard_covers_every_example_genome_path(op, field, value):
-    # #478: example-genome became server operations; the library a download
-    # writes into and the Aspera key it reads must be inside an allowed folder.
+    # #478: library examples is a server operation; the library a download
+    # writes into, the Aspera key it reads and --ref must be inside an allowed folder.
     guard = _WINDOWS_GUARD
-    allowed = {"target_root": r"C:\data"}
+    allowed: dict[str, object] = {"mygenomes_library": r"C:\data"}
+    if field == "aspera_key":
+        allowed["download"] = True
     _check_allowed_once(guard, op, allowed)
     with pytest.raises(RequestError) as refused:
         guard.check(params_from_json(find(op), {**allowed, field: value}))
@@ -403,12 +404,52 @@ def test_path_guard_covers_every_example_genome_path(op, field, value):
 
 def test_example_genome_paths_cover_every_file():
     assert {(op, item.name) for op, item in _EXAMPLE_PATHS} == {
-        ("example-genome/list", "target_root"),
-        ("example-genome/download", "target_root"),
-        ("example-genome/download", "aspera_key"),
+        ("library/examples", "mygenomes_library"),
+        ("library/examples", "aspera_key"),
+        ("library/examples", "ref"),
     }
-    assert find("example-genome/list").kind == "query"
-    assert find("example-genome/download").kind == "job"
+    assert find("library/examples").kind == "query"
+
+
+def test_library_examples_aspera_key_allowed_as_read_only_input_outside_destination(
+    tmp_path: Path,
+):
+    """#2181: aspera_key is a read-only input file, not a write destination."""
+    from wgsextract_cli.server import job_paths
+
+    dest = tmp_path / "library"
+    dest.mkdir()
+    key_dir = tmp_path / "keys"
+    key_dir.mkdir()
+    key_file = key_dir / "aspera.openssh"
+    key_file.write_text("PRIVATE KEY", encoding="utf-8")
+
+    # Allow destination folder and only the exact key file as a read-only file grant outside dest.
+    guard = PathGuard([dest], files=[key_file])
+    op = find("library/examples")
+    # aspera_key must NOT be marked writes=True.
+    aspera_field = next(f for f in op.fields() if f.name == "aspera_key")
+    assert aspera_field.spec.writes is False
+
+    sub = job_paths.prepare_submission(
+        op,
+        {
+            "download": True,
+            "example_ids": ["phase3-chrmt-vcf"],
+            "method": "aspera",
+            "aspera_key": str(key_file),
+            "mygenomes_library": str(dest),
+        },
+        guard,
+        allowed=[str(dest)],
+        allowed_files=[str(key_file)],
+        network="full",
+        allow_large_download=True,
+        rerun=False,
+        default_outdir=None,
+    )
+    assert sub.values["aspera_key"] == str(key_file)
+    assert sub.values["mygenomes_library"] == str(dest)
 
 
 @pytest.mark.parametrize(

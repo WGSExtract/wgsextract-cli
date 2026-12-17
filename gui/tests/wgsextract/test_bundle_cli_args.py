@@ -65,7 +65,7 @@ for arg in "$@"; do printf '%s\\0' "$arg"; done > "$(dirname "$0")/../calls"
 PARSE_CHECK = """
 import argparse, contextlib, io, json, sys
 from wgsextract_cli.api._params import from_namespace
-from wgsextract_cli.api.extract import ExtractRegionParams
+from wgsextract_cli.api.reads import ExtractRegionParams
 from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.core.utils import UsageError
 
@@ -99,7 +99,7 @@ for argv in json.load(sys.stdin):
     try:
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
             args, _ = parse_args(parser, base_parser, argv)
-        if getattr(args, "_command", None) == "extract region":
+        if getattr(args, "_command", None) == "reads region":
             from_namespace(ExtractRegionParams, args)
     except SystemExit as error:
         lines = stderr.getvalue().strip().splitlines()

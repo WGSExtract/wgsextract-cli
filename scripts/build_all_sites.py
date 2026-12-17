@@ -57,9 +57,9 @@ ROUTES: dict[tuple[str, str], tuple[str, ...]] = {
     ("GRCh38", "GRCh37"): ("GRCh38_to_GRCh37.chain.gz",),
     ("NCBI36", "GRCh38"): ("NCBI36_to_GRCh38.chain.gz",),
     ("GRCh37", "GRCh38"): ("GRCh37_to_GRCh38.chain.gz",),
-    ("GRCh37", "CHM13v2"): ("hg19-chm13v2.chain",),
-    ("GRCh38", "CHM13v2"): ("grch38-chm13v2.chain",),
-    ("NCBI36", "CHM13v2"): ("NCBI36_to_GRCh37.chain.gz", "hg19-chm13v2.chain"),
+    ("GRCh37", "CHM13v2"): ("hg19-chm13v2.chain.gz",),
+    ("GRCh38", "CHM13v2"): ("grch38-chm13v2.chain.gz",),
+    ("NCBI36", "CHM13v2"): ("NCBI36_to_GRCh37.chain.gz", "hg19-chm13v2.chain.gz"),
 }
 
 Site = tuple[str, int]
@@ -192,7 +192,7 @@ def write_tab(text: str, out: Path) -> None:
         plain.unlink(missing_ok=True)
 
 
-def chm13_mito() -> Callable[[int], int | None]:
+def chm13_mito(*, cache_dir: Path | None = None) -> Callable[[int], int | None]:
     """rCRS -> CHM13 chrM, as CHM13 microarray runs place them (#2609).
 
     A site in the packaged CHM13 site map takes the map's verdict. Any other
@@ -207,7 +207,7 @@ def chm13_mito() -> Callable[[int], int | None]:
         Path(chm13.__file__).resolve().parents[2]
         / "assets/microarray/chm13/v2/manifest.json"
     )
-    mapping = chm13.load_chm13_catalogue(manifest).mapping
+    mapping = chm13.load_chm13_catalogue(manifest, cache_dir=cache_dir).mapping
     bridge = json.loads(manifest.read_text(encoding="utf-8"))["provenance"][
         "mitochondria"
     ]

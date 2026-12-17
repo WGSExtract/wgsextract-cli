@@ -196,6 +196,18 @@ def dmg_lab(tmp_path, monkeypatch):
     return gui_build, gui, dmg, serve, resources, commands
 
 
+def test_tauri_dmg_uses_its_packaged_go_daemon_without_node_or_swift(dmg_lab):
+    build, gui, dmg, serve, resources, commands = dmg_lab
+    daemon = resources / "daemon/wgsextractd"
+    daemon.parent.mkdir(parents=True)
+    daemon.touch()
+
+    assert build.build_gui_artifacts(gui, dmg, serve) == (True, "tauri")
+    assert (serve / "WGSExtract.dmg").read_bytes() == dmg.read_bytes()
+    assert not (serve / "gui-runner.tar.gz").exists()
+    assert all(command[0] != "swift" for command in commands)
+
+
 def test_tauri_dmg_uses_its_packaged_runner_without_swift(dmg_lab):
     build, gui, dmg, serve, resources, commands = dmg_lab
     node = resources / "node/bin/node"

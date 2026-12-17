@@ -22,7 +22,7 @@ function Get-CimInstance {
 }
 $Pwsh = (Get-Process -Id $PID).Path
 function Get-ChildCommand([string]$PythonCode, [string]$PwshCode) {
-    if ($ChildPython) { return @($ChildPython, '-c', $PythonCode) }
+    if ($ChildPython) { return @($ChildPython, '-S', '-c', $PythonCode) }
     return @($Pwsh, '-NoProfile', '-Command', $PwshCode)
 }
 if ($UnavailableStartTime) {
@@ -44,7 +44,7 @@ elif mode == 'live':
     print('still running', file=sys.stderr, flush=True)
     time.sleep(10)
 '@ | Set-Content $Child
-        $MetaPrefix = @($ChildPython, '-u', $Child)
+        $MetaPrefix = @($ChildPython, '-S', '-u', $Child)
     } else {
         $Child = Join-Path $Root 'metadata-child.ps1'
         @'
@@ -112,7 +112,7 @@ import pathlib, sys
 pathlib.Path(sys.argv[1]).write_text('public fixture', encoding='utf-8')
 print(sys.argv[2])
 '@ | Set-Content $Child
-    Invoke-Step 'success' @($ChildPython, $Child, $Output, 'literal & "quotes"') @($Output)
+    Invoke-Step 'success' @($ChildPython, '-S', $Child, $Output, 'literal & "quotes"') @($Output)
 } else {
     $Code = '[IO.File]::WriteAllText($args[0], "public fixture"); [Console]::WriteLine($args[1])'
     $Child = Join-Path $Root 'child.ps1'

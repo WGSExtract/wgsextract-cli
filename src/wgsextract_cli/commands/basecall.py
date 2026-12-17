@@ -20,7 +20,6 @@ from wgsextract_cli.api._specs.reads import (
     ReadsBasecallParams,
     models_directory,
 )
-from wgsextract_cli.cli.registration.reads import register as register
 from wgsextract_cli.commands._extract_helpers import cleanup_files
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled, safe_output
@@ -37,6 +36,7 @@ from wgsextract_cli.core.utils import (
     run_command,
 )
 from wgsextract_cli.core.variant_files import resolve_reference
+from wgsextract_cli.policy import require_allowed_use
 
 DORADO = "dorado"
 # 1.0 dropped FAST5 and settled the model-complex and download options used here.
@@ -237,6 +237,7 @@ def _alignment_reference(params: ReadsBasecallParams, alignment: str) -> str | N
 
 
 def run_basecall(params: ReadsBasecallParams) -> None:
+    require_allowed_use("dorado", label="Dorado")
     source = Path(params.input).expanduser().absolute()
     codes = modification_codes(params.modified_bases)
     model_folder = check_model(params.model)
@@ -344,4 +345,4 @@ def run_basecall(params: ReadsBasecallParams) -> None:
     human_output(f"Unaligned BAM: {out_bam} ({reads:,} reads)")
 
 
-__all__ = ["models_directory", "register", "run_basecall"]
+__all__ = ["models_directory", "run_basecall"]

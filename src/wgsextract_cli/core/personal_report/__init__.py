@@ -321,11 +321,24 @@ from .variant_sections import (
 SCHEMA_ID: Final = "wgsextract.report/1"
 SCHEMA_RESOURCE = "assets/schemas/wgsextract.report.1.schema.json"
 GUIDE = "docs/personal-report.md"
-DISCLAIMER = (
+_REPORT_DISCLAIMER_PREFIX = (
     "This report summarises technical results of software run on this "
     "computer; it is not a diagnosis or medical advice. "
-    + variant_confidence.DISCLAIMER
 )
+DISCLAIMER = _REPORT_DISCLAIMER_PREFIX + variant_confidence.DISCLAIMER
+
+
+def report_disclaimer(
+    *,
+    region: str | None = None,
+    locale: str | None = "en",
+    os_locale: str | None = None,
+) -> str:
+    """Resolve the personal-report disclaimer with regional clinical-lab wording."""
+    return _REPORT_DISCLAIMER_PREFIX + variant_confidence.confidence_disclaimer(
+        region=region, locale=locale, os_locale=os_locale
+    )
+
 
 # The findings table (``--format``): one row per finding, for agents and
 # spreadsheets. The JSON document holds the same findings with their links.
@@ -564,7 +577,7 @@ def build_report(
     ctx = _Context(
         folder, sources, described, alignment, vcf, gene_list, sample, shared
     )
-    info = ctx.latest_vcf(_command("info"))
+    info = ctx.latest_vcf(_command("inspect"))
     name = (
         input_stem(alignment or vcf or "")
         or (
@@ -628,7 +641,7 @@ def build_report(
             vcf=vcf,
             workspace=WORKSPACE_FILE if described.get("exists") else None,
         ),
-        disclaimer=DISCLAIMER,
+        disclaimer=report_disclaimer(),
         guide=GUIDE,
         confidence_reasons=REASONS,
         sections=sections,

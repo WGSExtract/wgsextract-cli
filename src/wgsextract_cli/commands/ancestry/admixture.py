@@ -36,6 +36,7 @@ import subprocess
 import tempfile
 from collections import Counter
 from collections.abc import Iterable, Iterator
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, Final
@@ -59,7 +60,7 @@ from wgsextract_cli.core import (
 )
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_samples
 from wgsextract_cli.core.atomic_output import atomic_output
-from wgsextract_cli.core.builds import build_from_chr1_length, canonical_build
+from wgsextract_cli.core.builds import canonical_build, resolve_build
 from wgsextract_cli.core.chromosomes import chromosome_aliases, chromosome_name
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
@@ -77,7 +78,6 @@ from wgsextract_cli.core.result_card import set_card_html, set_card_title
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import (
-    UsageError,
     WGSExtractError,
     popen,
     run_command,
@@ -94,6 +94,13 @@ from wgsextract_cli.core.vcf_samples import (
     sample_file_args,
     vcf_sample_index,
 )
+from wgsextract_cli.core.working_copies import (
+    AccessPattern,
+    slow_source,
+    working_alignment,
+    working_cram_reference,
+)
+from wgsextract_cli.policy import default_clinical_disclaimer
 
 from ..health.common import open_alignment
 from . import _dfasta, _painting
@@ -238,13 +245,23 @@ def _alignment_genotypes(
     reference: ancestry_reference.SiteReference,
     work: Path,
     read_error: float | None = None,
+    *,
+    copies: ExitStack | None = None,
 ) -> tuple[Genotypes, str, str | None]:
     """The reads at the sites of ``reference``, as likelihoods at
     ``read_error``; without one it is fitted, which needs the K=7 view."""
     aln = open_alignment(params, purpose="ancestry admixture", any_build=True)
+    _require_one_sample(aln.path, aln.reference)
+    build = resolve_build(
+        params.build,
+        aln.lengths,
+        header=aln.header or None,
+        allowed=("hg19", "hg38", "t2t"),
+        source=Path(aln.path).name,
+        require=True,
+    )
+    assert build is not None
     fasta = aln.require_reference()
-    _require_one_sample(aln.path, fasta)
-    build = _given_build(params) or aln.build
     sites = reference.sites(build)
     verify_dependencies(["bcftools"])
     by_contig: dict[str, list[int]] = {}
@@ -267,30 +284,73 @@ def _alignment_genotypes(
     )
     available = sum(len(rows) for rows in by_contig.values())
     counts: dict[int, tuple[int, int]] = {}
-
-    def one(contig: str) -> list[tuple[int, int, int]]:
-        found = []
-        for pos, ref, alts, ad in _pileup(aln.path, fasta, regions[contig], contig):
-            names = alts.upper().split(",")
-            for i in lookup.get((contig, pos), ()):
-                if ref.upper() != sites.ref[i]:
-                    continue
-                alt = sites.alt[i]
-                alt_reads = ad[names.index(alt) + 1] if alt in names else 0
-                if ad[0] + alt_reads:
-                    found.append((i, ad[0], alt_reads))
-        return found
-
-    logging.info(
-        f"Reading {Path(aln.path).name} at {available:,} ancestry sites ({build})..."
+    requested_workers = max(1, min(int(aln.threads), len(by_contig)))
+    access: AccessPattern = (
+        "concurrent-regions" if requested_workers > 1 else "multi-pass"
     )
-    workers = max(1, min(int(aln.threads), len(by_contig)))
-    cancel = cancel_event()
-    with ContextThreadPoolExecutor(workers) as pool:
-        for found in pool.map(one, sorted(by_contig, key=lambda c: -len(by_contig[c]))):
-            if cancel is not None and cancel.is_set():
-                raise WGSExtractError("Cancelled.")
-            counts.update((i, (r, a)) for i, r, a in found)
+    disk = [
+        (str(work), max(4 * 1024 * 1024, available * 64)),
+        (aln.outdir, 4 * 1024 * 1024),
+    ]
+    with ExitStack() as local_copies:
+        held = copies if copies is not None else local_copies
+        reads = working_alignment(
+            held,
+            aln.path,
+            access=access,
+            scope_fraction=1.0,
+            disk=disk,
+            indexed=True,
+        )
+        tool_ref = (
+            working_cram_reference(
+                held,
+                reads,
+                fasta,
+                access=access,
+                scope_fraction=1.0,
+                disk=disk,
+            )
+            or fasta
+        )
+        workers = requested_workers
+        slow_inputs = [
+            Path(candidate).name
+            for candidate in dict.fromkeys((reads, tool_ref))
+            if slow_source(candidate)
+        ]
+        if workers > 1 and slow_inputs:
+            logging.info(
+                "Capping ancestry pileup workers to 1 while reading directly from "
+                "slow storage (%s) to avoid concurrent disk-head seeks.",
+                ", ".join(slow_inputs),
+            )
+            workers = 1
+
+        def one(contig: str) -> list[tuple[int, int, int]]:
+            found = []
+            for pos, ref, alts, ad in _pileup(reads, tool_ref, regions[contig], contig):
+                names = alts.upper().split(",")
+                for i in lookup.get((contig, pos), ()):
+                    if ref.upper() != sites.ref[i]:
+                        continue
+                    alt = sites.alt[i]
+                    alt_reads = ad[names.index(alt) + 1] if alt in names else 0
+                    if ad[0] + alt_reads:
+                        found.append((i, ad[0], alt_reads))
+            return found
+
+        logging.info(
+            f"Reading {Path(aln.path).name} at {available:,} ancestry sites ({build})..."
+        )
+        cancel = cancel_event()
+        with ContextThreadPoolExecutor(workers) as pool:
+            for found in pool.map(
+                one, sorted(by_contig, key=lambda c: -len(by_contig[c]))
+            ):
+                if cancel is not None and cancel.is_set():
+                    raise WGSExtractError("Cancelled.")
+                counts.update((i, (r, a)) for i, r, a in found)
     order = sorted(counts)
     ref_reads = np.array([counts[i][0] for i in order])
     alt_reads = np.array([counts[i][1] for i in order])
@@ -352,7 +412,7 @@ def _vcf_genotypes(
         reference,
         work,
         sample=sample,
-        build=_given_build(params),
+        build=params.build,
         evidence=read,
         reference_fasta=(
             ReferenceLibrary(params.ref, None, input_path=vcf).fasta
@@ -388,12 +448,15 @@ def vcf_genotypes(
         verify_dependencies(["samtools"])
     header = run_command(["bcftools", "view", "-h", vcf], capture_output=True).stdout
     lengths = header_contig_lengths(header)
-    build = build or build_from_chr1_length(lengths) or ""
-    if not build:
-        raise WGSExtractError(
-            f"{Path(vcf).name}'s header doesn't give chr1's length, so its build "
-            "is unknown; pass --build."
-        )
+    build = resolve_build(
+        build,
+        lengths,
+        header=header,
+        allowed=("hg19", "hg38", "t2t"),
+        source=Path(vcf).name,
+        require=True,
+    )
+    assert build is not None
     if evidence is None and is_gvcf(vcf, header):
         raise WGSExtractError(
             f"{Path(vcf).name} is a gVCF; its no-call blocks can't be told from "
@@ -581,12 +644,9 @@ def pca_projection(
     return pcs, float(have.mean())
 
 
-def _ploidy_ready_for_dfasta(path: str, ref: Path | None) -> str | None:
-    """None when alignment calling can resolve its ploidy policy, else the
-    reason it cannot (for example an unconfirmed build or T2T without a ploidy
-    table), so non-paint ``--build`` runs can fall back to read likelihoods."""
-    from wgsextract_cli.core.sample_ploidy import ploidy_args
-
+def _resolved_reference_fasta(path: str, ref: Path | None) -> Path | None:
+    """Resolve the alignment's reference FASTA from ``--ref`` (file or library folder)
+    or the configured reference library without downloading."""
     given = expand_path(ref) if ref else None
     library = ReferenceLibrary(
         given,
@@ -595,27 +655,32 @@ def _ploidy_ready_for_dfasta(path: str, ref: Path | None) -> str | None:
         input_path=path,
         verify_download=False,
     )
-    try:
-        ploidy_args(None, None, library)
-    except (UsageError, WGSExtractError) as err:
-        return str(err)
-    return None
+    if not library.fasta:
+        return None
+    return Path(library.fasta)
 
 
-def _too_shallow_to_call(path: str, outdir: Path, ref: Path | None) -> bool:
+def _too_shallow_to_call(
+    path: str,
+    outdir: Path,
+    ref: Path | None,
+    *,
+    resolved_fasta: Path | None = None,
+) -> bool:
     """Whether the alignment's autosomes are known to be below the depth that
     diploid calls need (qc_min_diploid_depth)."""
     # --ref may be omitted or a library folder; decoding a CRAM needs the FASTA.
     # Its download is checked by the route that reads it: reusing a dFASTA doesn't.
-    given = expand_path(ref) if ref else None
-    library = ReferenceLibrary(
-        given,
-        calculate_bam_md5(path),
-        skip_full_search=True,
-        input_path=path,
-        verify_download=False,
+    fasta = (
+        str(resolved_fasta)
+        if resolved_fasta is not None
+        else (
+            str(found_fasta)
+            if (found_fasta := _resolved_reference_fasta(path, ref)) is not None
+            else (expand_path(ref) if ref else None)
+        )
     )
-    found = genotype_qc.target_depths(path, str(outdir), library.fasta or given)
+    found = genotype_qc.target_depths(path, str(outdir), fasta)
     return bool(
         found and genotype_qc.low_depth_targets(found[0], [genotype_qc.AUTOSOMES])
     )
@@ -661,31 +726,47 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
     dfasta = path
     if kind == "alignment":
         _require_one_sample(path)
-    if kind == "alignment" and _too_shallow_to_call(path, outdir, params.ref):
+    if (
+        params.paint
+        and kind == "alignment"
+        and _too_shallow_to_call(path, outdir, params.ref)
+    ):
         logging.info(
-            "Running Ancestral Roots from the reads' genotype likelihoods: "
-            "the depth is too low for the diploid calls of a dFASTA."
+            "Painting from the reads' genotype likelihoods: the depth is too low "
+            "for the diploid calls of a dFASTA."
         )
-    elif kind == "alignment" or (params.paint and kind == "vcf" and is_gvcf(path)):
-        # BAM/CRAM (and gVCF when painting) route through the sample's dFASTA
+    elif params.paint and (kind == "alignment" or (kind == "vcf" and is_gvcf(path))):
+        # Painting reads a BAM/CRAM or gVCF through the sample's dFASTA
         # (creating <stem>_snp.indel.cnv.g.vcf.gz -> <stem>.dfna.gz when missing).
-        ploidy_reason = (
-            _ploidy_ready_for_dfasta(path, params.ref)
-            if kind == "alignment" and not params.paint and _given_build(params)
-            else None
-        )
-        if ploidy_reason is not None:
-            logging.warning(
-                f"Cannot call dFASTA for {Path(path).name} ({ploidy_reason}); "
-                "falling back to read genotype likelihoods."
+        dfasta = _dfasta.routed_dfasta(params, path, outdir)
+        kind = "dfasta"
+    elif kind == "alignment":
+        # Non-paint Ancestral Roots reuses a manifest-verified dFASTA for this
+        # exact alignment and resolved reference FASTA when one already exists,
+        # and otherwise runs fast targeted panel-site read likelihoods directly
+        # instead of calling a full-genome gVCF. Shallow (<15x) alignments and
+        # runs without a resolved reference FASTA stay on reads.
+        resolved_fasta = _resolved_reference_fasta(path, params.ref)
+        if resolved_fasta is not None and not _too_shallow_to_call(
+            path, outdir, params.ref, resolved_fasta=resolved_fasta
+        ):
+            existing = _dfasta.find_existing_dfasta(
+                path, outdir, ref=resolved_fasta, require_provenance=True
             )
-        else:
-            dfasta = _dfasta.routed_dfasta(params, path, outdir)
-            kind = "dfasta"
+            if existing is not None:
+                logging.info(
+                    f"Reading from the existing diploid FASTA {existing.name}."
+                )
+                result.add_input(existing, _dfasta.ROLE)
+                dfasta = str(existing)
+                kind = "dfasta"
     chip = None
-    with tempfile.TemporaryDirectory(
-        dir=scratch_parent(outdir), prefix=".wgse_ancestry_"
-    ) as tmp:
+    with (
+        tempfile.TemporaryDirectory(
+            dir=scratch_parent(outdir), prefix=".wgse_ancestry_"
+        ) as tmp,
+        ExitStack() as copies,
+    ):
         work = Path(tmp)
 
         def read(
@@ -693,12 +774,14 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
             read_error: float | None = None,
         ) -> tuple[Genotypes, str, str | None]:
             if kind == "alignment":
-                return _alignment_genotypes(params, sites, work, read_error)
+                return _alignment_genotypes(
+                    params, sites, work, read_error, copies=copies
+                )
             if kind == "vcf":
                 return _vcf_genotypes(params, sites, work)
             if kind == "dfasta":
                 order, dosages, rb, avail = extract_dfasta_admixture_dosages(
-                    dfasta, sites, build_override=_given_build(params)
+                    dfasta, sites, build_override=params.build
                 )
                 lks = ancestry.hard_call_likelihoods(np.array(dosages, dtype=np.int64))
                 method = f"diploid consensus FASTA calls (positions on {ancestry_reference.BUILDS[rb]})"
@@ -897,8 +980,8 @@ def _report(views: list[View], genotypes: Genotypes, n: int) -> None:
     )
     human_output(
         f"Ancestry proportions from {n:,} of {genotypes.sites_available:,} sites "
-        f"({genotypes.build}{depth}). These are shares of reference populations "
-        "(HGDP and 1000 Genomes), not an ethnicity."
+        f"({genotypes.build}{depth}). "
+        f"{default_clinical_disclaimer('admixture_populations')}"
     )
     for view, projection, components in views:
         human_output("\nRegions:" if view == REGIONS_VIEW else f"\nK={view}:")

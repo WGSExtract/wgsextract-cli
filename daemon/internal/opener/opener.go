@@ -13,15 +13,17 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
 const (
 	// DefaultImmediateFailureWindow matches system-browser.ts's 500ms grace window
 	// for catching immediate launcher spawn/exit errors without waiting for long-lived apps.
 	DefaultImmediateFailureWindow = 500 * time.Millisecond
-
-	maxRememberedPaths = 1000
 )
+
+var maxRememberedPaths = policy.Default().Limits.Library.MaxRememberedPaths
 
 var (
 	// ErrInvalidPath indicates a path failed safety validation (empty, control chars, or forbidden characters).

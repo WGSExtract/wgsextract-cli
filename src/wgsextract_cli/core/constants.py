@@ -51,6 +51,7 @@ SEQUENCERS = {
 }
 
 REFERENCE_MODELS = {
+    "3ae7fae7b08a57cbc0583beac2906169": ["hg18", "Yoruba", "hg18.fa.gz"],
     "ee4efe40ebd6f9468dab89963dcc5b65": ["hg19", "Yoruba", "hg19.fa.gz"],
     "eed540239f34de0b80734add1779cb5b": ["hg19p13", "Yoruba", "hg19.p13.plusMT.fa.gz"],
     "8ed6919c076595f09e1028325dc86fbe": [
@@ -173,6 +174,7 @@ REFERENCE_MODELS = {
 # Reference model classification tags (MinorClass + Build + SN naming, e.g. 1K38h,
 # hg19h, EBI37g; and T2T CHM13 / T2T PR1 / T2T HG002 for post-scheme T2T models).
 MODEL_TAGS_BY_CODE: dict[str, str] = {
+    "hg18": "hg18h",
     "hg19": "hg19h",
     "hg19p13": "hg19ht",
     "hg19p13a": "1K37ht",
@@ -313,6 +315,7 @@ REF_GENOME_FILENAMES = {
     "T2Tv09": "chm13.draft_v0.9.fasta.gz",
     "Dog_UU_GSD": "GCF_011100685.1_UU_Cfam_GSD_1.0_genomic.fna.gz",
     "Cat_Fca126": "GCF_018350175.1_F.catus_Fca126_mat1.0_genomic.fna.gz",
+    "hg18": "hg18.fa.gz",
 }
 
 # Reference library bootstrap, built by scripts/build_reference_bootstrap.py.
@@ -326,9 +329,10 @@ REF_GENOME_FILENAMES = {
 # version marks an incompatible change; BOOTSTRAP_MAJOR is what commands require.
 # v1.0.1 reads Ancestry's chromosome 25 and FTDNA's XY as X, adding 218 sites.
 # v1.0.2 places the CHM13 targets' chrM sites on CHM13's own chrM, not rCRS.
-BOOTSTRAP_VERSION = "1.0.2"
+# v1.0.3 compresses the four T2T CHM13 liftOver chains (.chain.gz) to match Ensembl (#2696).
+BOOTSTRAP_VERSION = "1.0.3"
 BOOTSTRAP_URL = f"https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-bootstrap-v{BOOTSTRAP_VERSION}/wgsextract-reference-bootstrap-{BOOTSTRAP_VERSION}.tar.gz"
-BOOTSTRAP_SHA256 = "586d4a2fe8e8943eeaaf76c821463419b7595bce4938ef2199f09d00bd52a958"
+BOOTSTRAP_SHA256 = "d46a75cca57392a19116ddde99d777b16e89d89615e319901873488b7c59d3fa"
 BOOTSTRAP_MAJOR = int(BOOTSTRAP_VERSION.split(".", 1)[0])
 BOOTSTRAP_FILENAME = "wgsextract-reference-bootstrap.tar.gz"
 

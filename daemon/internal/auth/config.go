@@ -8,12 +8,23 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 
 	toml "github.com/pelletier/go-toml/v2"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
-const credentialFileMode os.FileMode = 0o600
+func parsePolicyFileMode(octal string) os.FileMode {
+	parsed, err := strconv.ParseUint(octal, 8, 32)
+	if err != nil {
+		panic(fmt.Sprintf("invalid policy credential_file_mode_octal %q: %v", octal, err))
+	}
+	return os.FileMode(parsed)
+}
+
+var credentialFileMode = parsePolicyFileMode(policy.Default().Limits.Auth.CredentialFileModeOctal)
 
 // syncDirectoryFn is a package-internal hook so tests can deterministically
 // simulate directory fsync failures during durable revocation and marker writes.
@@ -53,8 +64,15 @@ func ParseRemoteAccessConfigTOML(text string) (RemoteAccessConfig, error) {
 			return RemoteAccessConfig{}, fmt.Errorf("parse config.toml: %w", err)
 		}
 	}
+	return RemoteAccessConfigFromDoc(doc), nil
+}
 
+// RemoteAccessConfigFromDoc extracts [remote_access] and [server] settings from an already-parsed TOML document.
+func RemoteAccessConfigFromDoc(doc map[string]any) RemoteAccessConfig {
 	var cfg RemoteAccessConfig
+	if len(doc) == 0 {
+		return cfg
+	}
 	if serverTable, ok := doc["server"].(map[string]any); ok {
 		if port, ok := extractPort(serverTable["remote_port"]); ok {
 			cfg.RemotePort = port
@@ -71,7 +89,7 @@ func ParseRemoteAccessConfigTOML(text string) (RemoteAccessConfig, error) {
 		}
 	}
 
-	return cfg, nil
+	return cfg
 }
 
 func extractPort(raw any) (int, bool) {

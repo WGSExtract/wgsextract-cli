@@ -21,33 +21,100 @@ import hashlib
 import math
 import struct
 import subprocess
-import sys
 from collections.abc import Callable, Sequence
+from importlib import import_module
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from tests.fakes.in_process_cli import (
+from tests.fakes._subprocess_shim import (
     _CompletedProcess as _CompletedProcess,
 )
-from tests.fakes.in_process_cli import (
+from tests.fakes._subprocess_shim import (
     _deliver_stream as _deliver_stream,
 )
-from tests.fakes.in_process_cli import (
-    _is_wgsextract_cli_command as _is_wgsextract_cli_command,
-)
-from tests.fakes.in_process_cli import (
-    in_process_cli_children as in_process_cli_children,
-)
-from tests.fakes.in_process_cli import (
-    install_in_process_cli_children as install_in_process_cli_children,
-)
-from tests.fakes.in_process_cli import (
-    run_cli_in_process as run_cli_in_process,
-)
 from tests.prepared_data import cacheable_tool, prepared_files
-from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
+
+_LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
+    "_is_wgsextract_cli_command": (
+        "tests.fakes.in_process_cli",
+        "_is_wgsextract_cli_command",
+    ),
+    "in_process_cli_children": (
+        "tests.fakes.in_process_cli",
+        "in_process_cli_children",
+    ),
+    "install_in_process_cli_children": (
+        "tests.fakes.in_process_cli",
+        "install_in_process_cli_children",
+    ),
+    "run_cli_in_process": ("tests.fakes.in_process_cli", "run_cli_in_process"),
+    "_settings_snapshot": ("tests._vcf_cli_helpers", "_settings_snapshot"),
+    "_command_names_snapshot": (
+        "tests._vcf_cli_helpers",
+        "_command_names_snapshot",
+    ),
+    "_cached_parser_for": ("tests._vcf_cli_helpers", "_cached_parser_for"),
+    "cached_lazy_parser": ("tests._vcf_cli_helpers", "cached_lazy_parser"),
+    "cached_eager_parser": ("tests._vcf_cli_helpers", "cached_eager_parser"),
+    "fast_run_wgsextract": ("tests._vcf_cli_helpers", "fast_run_wgsextract"),
+    "install_cached_build_parser": (
+        "tests._vcf_cli_helpers",
+        "install_cached_build_parser",
+    ),
+    "fast_parse_and_dispatch": (
+        "tests._vcf_cli_helpers",
+        "fast_parse_and_dispatch",
+    ),
+}
+if TYPE_CHECKING:
+    from tests._vcf_cli_helpers import (
+        _cached_parser_for as _cached_parser_for,
+    )
+    from tests._vcf_cli_helpers import (
+        _command_names_snapshot as _command_names_snapshot,
+    )
+    from tests._vcf_cli_helpers import (
+        _settings_snapshot as _settings_snapshot,
+    )
+    from tests._vcf_cli_helpers import (
+        cached_eager_parser as cached_eager_parser,
+    )
+    from tests._vcf_cli_helpers import (
+        cached_lazy_parser as cached_lazy_parser,
+    )
+    from tests._vcf_cli_helpers import (
+        fast_parse_and_dispatch as fast_parse_and_dispatch,
+    )
+    from tests._vcf_cli_helpers import (
+        fast_run_wgsextract as fast_run_wgsextract,
+    )
+    from tests._vcf_cli_helpers import (
+        install_cached_build_parser as install_cached_build_parser,
+    )
+    from tests.fakes.in_process_cli import (
+        _is_wgsextract_cli_command as _is_wgsextract_cli_command,
+    )
+    from tests.fakes.in_process_cli import (
+        in_process_cli_children as in_process_cli_children,
+    )
+    from tests.fakes.in_process_cli import (
+        install_in_process_cli_children as install_in_process_cli_children,
+    )
+    from tests.fakes.in_process_cli import (
+        run_cli_in_process as run_cli_in_process,
+    )
+else:
+
+    def __getattr__(name: str) -> Any:
+        target = _LAZY_EXPORTS.get(name)
+        if target is not None:
+            module_name, attr_name = target
+            module = import_module(module_name, __package__)
+            return module if attr_name is None else getattr(module, attr_name)
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 try:
     import pysam as _pysam
@@ -60,68 +127,6 @@ _HELPER_SOURCE = Path(__file__).read_bytes()
 @functools.cache
 def _file_digest(path: str) -> bytes:
     return hashlib.sha256(Path(path).read_bytes()).digest()
-
-
-def _settings_snapshot() -> tuple[tuple[str, str], ...]:
-    return tuple(sorted((key, repr(value)) for key, value in settings.items()))
-
-
-def _command_names_snapshot() -> tuple[tuple[str, str], ...]:
-    params_mod = sys.modules.get("wgsextract_cli.api._params")
-    if params_mod is None:
-        return ()
-    params_base = getattr(params_mod, "Params", None)
-    if not isinstance(params_base, type):
-        return ()
-    seen: list[tuple[str, str]] = []
-    stack = list(params_base.__subclasses__())
-    while stack:
-        cls = stack.pop()
-        stack.extend(cls.__subclasses__())
-        command = getattr(cls, "COMMAND", None)
-        if command:
-            seen.append((f"{cls.__module__}.{cls.__qualname__}", str(command)))
-    seen.sort()
-    return tuple(seen)
-
-
-@functools.lru_cache(maxsize=32)
-def _cached_parser_for(
-    snapshot: tuple[tuple[str, str], ...],
-    command_names: tuple[tuple[str, str], ...],
-    lazy: bool,
-) -> tuple[Any, Any]:
-    del snapshot, command_names
-    from wgsextract_cli.cli import parser as cli_parser
-
-    return cli_parser.build_parser(lazy=lazy)
-
-
-def cached_lazy_parser() -> tuple[Any, Any]:
-    """Return a cached lazy CLI parser matching live ``settings`` and commands."""
-    return _cached_parser_for(_settings_snapshot(), _command_names_snapshot(), True)
-
-
-def cached_eager_parser() -> tuple[Any, Any]:
-    """Return a cached full CLI parser matching live ``settings`` and commands."""
-    return _cached_parser_for(_settings_snapshot(), _command_names_snapshot(), False)
-
-
-def fast_run_wgsextract(*argv: str) -> None:
-    """Parse and run a CLI command using a settings-keyed cached lazy parser."""
-    from wgsextract_cli.cli.parser import parse_args
-
-    args, _ = parse_args(*cached_lazy_parser(), list(argv))
-    args.func(args)
-
-
-def fast_parse_and_dispatch(argv: Sequence[str]) -> None:
-    """Parse with the cached lazy parser and run through ``dispatch_command``."""
-    from wgsextract_cli.cli.dispatch import dispatch_command
-    from wgsextract_cli.cli.parser import parse_args
-
-    args, explicit = parse_args(*cached_lazy_parser(), list(argv))
-    dispatch_command(args, explicit)
 
 
 def fast_bgzip(path: str | Path, text: str) -> str:

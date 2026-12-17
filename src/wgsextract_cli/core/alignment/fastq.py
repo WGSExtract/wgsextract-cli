@@ -83,13 +83,18 @@ def stage_read_input(path: str, directory: str, cleanup: ExitStack) -> str:
                     selector.register(source, selectors.EVENT_READ)
                 with source, staged.open("wb") as target, selector:
                     eof = False
+                    saw_activity = False
                     while not eof:
                         checkpoint()
-                        if not selector.select(0.1):
+                        if selector.select(0.1):
+                            saw_activity = True
+                        elif not saw_activity:
                             continue
                         # Drain non-blocking reads until EAGAIN (None) or EOF (b"").
-                        # On macOS, kqueue/poll wake once when a FIFO writer writes and
-                        # closes; returning to select() before reading EOF hangs.
+                        # On macOS, kqueue/poll can miss a FIFO writer's close after
+                        # an earlier read wakeup; once activity has been observed,
+                        # polling non-blocking read() after a select() timeout still
+                        # yields None (EAGAIN) while open and b"" (EOF) once closed.
                         while True:
                             checkpoint()
                             chunk = source.read(1024 * 1024)

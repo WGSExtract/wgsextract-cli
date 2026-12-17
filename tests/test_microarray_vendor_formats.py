@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.microarray_helpers import microarray_params
+from tests.microarray_helpers import kit_text, microarray_params
 from wgsextract_cli.commands import microarray
 from wgsextract_cli.core.microarray.coordinates import project_coordinates
 from wgsextract_cli.core.microarray.templates import (
@@ -296,11 +296,11 @@ def test_vendor_files_are_named_after_the_input_and_template(tmp_path):
     outdir = _convert_outputs(tmp_path, "all,23andMe-V5,ftdna_v2")
 
     assert sorted(p.name for p in outdir.iterdir()) == [
-        "sample_23andMe_V5.txt",
+        "sample_23andMe_V5.zip",
         "sample_CombinedKit.txt",
-        "sample_FTDNA_V2.csv",
+        "sample_FTDNA_V2.zip",
     ]
-    assert (outdir / "sample_23andMe_V5.txt").read_text(encoding="utf-8") == (
+    assert kit_text(outdir / "sample_23andMe_V5.zip") == (
         "# h\nrs1\t1\t1000\tAC\nrsMT\tMT\t7000\tC\n"
     )
 
@@ -515,7 +515,7 @@ def test_issue_853_multiply_placed_sites_are_no_calls_not_first_hit(tmp_path):
             start_total=0.0,
         )
 
-    assert (outdir / "sample_23andMe_V5.txt").read_text(encoding="utf-8") == (
+    assert kit_text(outdir / "sample_23andMe_V5.zip") == (
         "# h\nrsAmb\t1\t201\t--\nrsAmbAlt\t1\t301\t--\nrsUniq\t1\t5001\tAG\n"
         "rsInv\t2\t1000\tGT\nrsCol\t3\t505\t--\nrsGone\t1\t9000\t--\n"
     )

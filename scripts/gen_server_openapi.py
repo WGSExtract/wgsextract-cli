@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
 from scripts.json_lines import dump_lines  # noqa: E402
-from wgsextract_cli.server.http_api import openapi_document  # noqa: E402
+from wgsextract_cli.server.openapi import openapi_document  # noqa: E402
 
 OPENAPI = ROOT / "out/contracts/wgsextract.server.openapi.json"
 GUI_TYPES = ROOT / "gui/app/shared/generated/server-transport.ts"

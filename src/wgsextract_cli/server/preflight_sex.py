@@ -10,7 +10,7 @@ from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.variant_files import is_vcf_path
 from wgsextract_cli.core.y_lineage_gate import Y_LINEAGE_COMMANDS, y_lineage_diagnostic
 
-from .operations import PathGuard
+from .path_guard import PathGuard
 from .transport import Diagnostic
 
 

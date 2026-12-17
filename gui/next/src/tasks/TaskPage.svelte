@@ -1,20 +1,32 @@
 <script lang="ts">
-  import { ChevronLeft } from "@lucide/svelte";
+  import { ChevronLeft, Users } from "@lucide/svelte";
+  import Avatar from "../components/Avatar.svelte";
+  import LibrarySourcePickerDialog from "../components/LibrarySourcePickerDialog.svelte";
+  import type { LibrarySourceChoice } from "../components/library-source-picker.ts";
+  import { desktopLocation } from "../desktop-location.ts";
   import AllOptions from "../guided/AllOptions.svelte";
   import WgseIcon from "../icons/WgseIcon.svelte";
   import { toolIcon } from "../icons/wgse-icons.ts";
   import { untrack, type Snippet } from "svelte";
-  import type { Person } from "../library.ts";
+  import type { GenomeFile, Person } from "../library.ts";
+  import {
+    provideTaskSourceNavigation,
+    useLibraryCatalog,
+    type PreservedToolManualDrafts,
+  } from "../library-catalog-context.ts";
   import { message } from "../locale.ts";
+  import { currentPath, navigate, routeHref } from "../router.ts";
   import { text } from "../strings.ts";
+  import { allOperationsDisallowed } from "../use-type.ts";
   import ToolPanel from "../tools/ToolPanel.svelte";
-  import { fileInferenceKey } from "../tools/context.ts";
+  import { describe } from "../tools/api.ts";
+  import { fileInferenceKey, primaryInputs, sourceFormats, sourcePath } from "../tools/context.ts";
   import type { TaskHeading } from "./guided-state.ts";
   import HealthGate from "./HealthGate.svelte";
   import { healthTasks } from "./health.svelte.ts";
   import { taskById, type TaskPageKind } from "./registry.ts";
   import { defaultTool, geneHref, taskHref, tasksHref } from "./routes.ts";
-  import { partForFiles, taskParts, type ToolContext } from "./task-tools.ts";
+  import { inferenceFilesForTask, partForFiles, taskParts, type ToolContext } from "./task-tools.ts";
   import { taskText as t } from "./text.ts";
 
   let {
@@ -48,10 +60,17 @@
     guided: Snippet<[Exclude<TaskPageKind, "tools">, TaskHeading]>;
   } = $props();
   const headingId = $props.id();
+  const { remote, useType } = desktopLocation();
   const task = $derived(taskById(id));
   const parts = $derived(task ? taskParts(task) : []);
   const requested = $derived(forcedTool ?? query.get("tool"));
   const preselected = $derived(person?.files.find((file) => file.id === fileId));
+  const catalog = useLibraryCatalog();
+  const unassignedFile = $derived(
+    !person && personSlug === "unassigned" && fileId
+      ? catalog.unassigned().find((file) => file.id === fileId)
+      : undefined
+  );
   const requestedOp = $derived(query.get("op"));
   const explicit = $derived(
     requested
@@ -78,9 +97,13 @@
       parts.length > 1 &&
       (!guidedKind || linkedTool) &&
       (!task?.health || healthTasks.acknowledged)
-      ? fileSlug
-        ? preselected && [preselected]
-        : person?.files
+      ? inferenceFilesForTask({
+          fileSlug,
+          fileId,
+          person,
+          personSlug,
+          unassigned: catalog.unassigned(),
+        })
       : undefined
   );
   const inferKey = $derived(infer?.length ? JSON.stringify(infer.map(fileInferenceKey)) : undefined);
@@ -105,6 +128,106 @@
   const missingPerson = $derived(
     Boolean(guidedKind) && ((Boolean(personSlug) && personSlug !== "unassigned" && !person) || ambiguous)
   );
+  let headerPickerOpen = $state(false);
+  let reportedFormats = $state<readonly string[] | undefined>(undefined);
+  let probedFormats = $state<readonly string[] | undefined>(undefined);
+  let manualDraftsGetter: (() => PreservedToolManualDrafts | undefined) | undefined;
+  let sameRoutePickHandler: ((choice: LibrarySourceChoice) => void) | undefined;
+  let pendingManualDrafts: PreservedToolManualDrafts | undefined;
+  let lastTaskId: string | undefined;
+
+  const headerOps = $derived(requestedOp ? [requestedOp] : active ? active.ops : []);
+
+  $effect(() => {
+    const currentTaskId = task?.id;
+    if (lastTaskId !== undefined && lastTaskId !== currentTaskId) {
+      pendingManualDrafts = undefined;
+    }
+    lastTaskId = currentTaskId;
+  });
+
+  $effect(() => {
+    const opsToProbe = headerOps;
+    const needed = (!guidedKind || linkedTool) && Boolean(person) && !remote() && reportedFormats === undefined;
+    if (!needed || opsToProbe.length === 0) {
+      if (!needed) probedFormats = undefined;
+      return;
+    }
+    const scope = new AbortController();
+    void Promise.allSettled(opsToProbe.map((op) => describe(op, scope.signal))).then((results) => {
+      if (scope.signal.aborted) return;
+      const formats: string[] = [];
+      for (const result of results) {
+        if (result.status !== "fulfilled") continue;
+        const desc = result.value;
+        for (const field of primaryInputs(desc.op, desc.params, active?.tool.slug)) {
+          formats.push(...sourceFormats(desc.op, field.name, active?.tool.slug));
+        }
+      }
+      probedFormats = formats;
+    });
+    return () => scope.abort();
+  });
+
+  const resolvedFormats = $derived(reportedFormats ?? probedFormats);
+  const taskAcceptedFormats = $derived(new Set((resolvedFormats ?? []).map((format) => format.toUpperCase())));
+  const canShowHeaderPicker = $derived(
+    !remote() &&
+      Boolean(person) &&
+      (catalog.people().length > 0 || catalog.unassigned().length > 0) &&
+      taskAcceptedFormats.size > 0
+  );
+
+  function acceptsForTask(file: GenomeFile) {
+    return taskAcceptedFormats.has(file.tag.toUpperCase());
+  }
+
+  function selectTaskSource(choice: LibrarySourceChoice) {
+    if (!task) return;
+    if (guidedKind && !linkedTool) {
+      navigate(taskHref(task.id, { person: choice.person, file: choice.file }));
+      return;
+    }
+    const nextOptions = { person: choice.person, file: choice.file };
+    const slug = active?.tool.slug;
+    const target =
+      forcedTool === "gene" && !requestedOp
+        ? geneHref(nextOptions)
+        : taskHref(task.id, {
+            ...nextOptions,
+            tool: slug && slug !== defaultTool(task, nextOptions) ? slug : undefined,
+            op: requestedOp ?? undefined,
+            selector: requestedSelector ?? undefined,
+            callers: query.get("callers") ?? undefined,
+          });
+    if (routeHref(target) === currentPath()) {
+      sameRoutePickHandler?.(choice);
+      return;
+    }
+    pendingManualDrafts = manualDraftsGetter?.();
+    navigate(target);
+  }
+
+  provideTaskSourceNavigation({
+    taskId: () => task?.id ?? id,
+    unassignedFilePath: () => (unassignedFile ? sourcePath(unassignedFile) : undefined),
+    selectSource: selectTaskSource,
+    setPrimaryFormats: (formats) => {
+      reportedFormats = formats;
+    },
+    registerManualDrafts: (getter) => {
+      manualDraftsGetter = getter;
+    },
+    consumeManualDrafts: (op, slug) => {
+      if (!pendingManualDrafts || pendingManualDrafts.op !== op || pendingManualDrafts.slug !== slug) return undefined;
+      const saved = { drafts: { ...pendingManualDrafts.drafts }, mode: pendingManualDrafts.mode };
+      pendingManualDrafts = undefined;
+      return saved;
+    },
+    registerSameRoutePick: (handler) => {
+      sameRoutePickHandler = handler;
+    },
+  });
 
   function partHref(slug: string, op?: string, matrix = false) {
     const segments = { personSegment: personSlug, fileSegment: fileSlug };
@@ -129,7 +252,10 @@
           <ChevronLeft size={16} aria-hidden="true" />{t.backToTasks}
         </a>
       {/if}
-      <h1 id={headingId} tabindex="-1">{heading}</h1>
+      <div class="task-heading-title">
+        {#if person}<Avatar {person} size={64} class="task-avatar" />{/if}
+        <h1 id={headingId} tabindex="-1">{heading}</h1>
+      </div>
       {#if description}<p>{description}</p>{/if}
       {@render actions?.()}
     </div>
@@ -140,14 +266,17 @@
   {#if parts.length > 1}
     <nav class="task-parts" aria-label={t.chooseTool}>
       <ul>
-        {#each parts as { tool } (tool.slug)}
+        {#each parts as { tool, ops } (tool.slug)}
           {@const icon = toolIcon(tool.slug)}
+          {@const restricted = allOperationsDisallowed(ops, useType())}
           <li>
             <a
               href={partHref(tool.slug)}
               aria-current={!waitingForPart && active?.tool.slug === tool.slug ? "page" : undefined}
             >
-              {#if icon}<WgseIcon name={icon} size={16} aria-hidden="true" />{/if}{tool.label}
+              {#if icon}<WgseIcon name={icon} size={16} aria-hidden="true" />{/if}{tool.label}{#if restricted}
+                <span class="tag" data-kind="plain">{message("next.policy.unavailableTag")}</span>
+              {/if}
             </a>
           </li>
         {/each}
@@ -178,6 +307,21 @@
   {/if}
 {/snippet}
 
+{#snippet toolPersonSwitcher()}
+  {#if person && canShowHeaderPicker}
+    <div class="task-person-bar">
+      <span class="task-person-identity">
+        <Avatar {person} size={64} class="task-person-avatar" />
+        <strong>{person.name}</strong>
+      </span>
+      <button type="button" class="ui-button" data-size="small" onclick={() => (headerPickerOpen = true)}>
+        <Users size={16} aria-hidden="true" />
+        {message("next.ui.guided.sourceField.change-person-or-file")}
+      </button>
+    </div>
+  {/if}
+{/snippet}
+
 {#if !task}
   {@render header(t.notFound, t.notFoundHelp)}
 {:else if task.health && !healthTasks.acknowledged}
@@ -194,7 +338,7 @@
 {:else if guidedKind}
   <!-- A link to one of the task's tools opens the full form on its own; the guided page is one click away. -->
   {#if linkedTool}
-    {@render header(task.name, task.about)}
+    {@render header(task.name, task.about, toolPersonSwitcher)}
     <a class="back" href={taskHref(task.id, { personSegment: personSlug, fileSegment: fileSlug })}>{t.fewerOptions}</a>
     <div class="linked-options">
       {#key route}<AllOptions open scrollOnMount>{@render toolArea()}</AllOptions>{/key}
@@ -203,11 +347,33 @@
     {@render guided(guidedKind, header)}
   {/if}
 {:else}
-  {@render header(task.name, task.about)}
+  {@render header(task.name, task.about, toolPersonSwitcher)}
   {@render toolArea()}
 {/if}
 
+{#if (!guidedKind || linkedTool) && person && canShowHeaderPicker}
+  <LibrarySourcePickerDialog
+    bind:open={headerPickerOpen}
+    accepts={acceptsForTask}
+    allowNeedsFix
+    selectedPersonId={person.id}
+    selectedPath={preselected ? sourcePath(preselected) : undefined}
+    onSelect={selectTaskSource}
+  />
+{/if}
+
 <style>
+  .task-heading-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .task-heading-title :global(.task-avatar) {
+    width: 28px;
+    height: 28px;
+    font-size: 12px;
+    font-weight: 650;
+  }
   .task-parts ul {
     display: flex;
     flex-wrap: wrap;
@@ -243,6 +409,23 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
+  }
+  .task-person-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sp-2) var(--sp-3);
+    margin-block-start: var(--sp-2);
+  }
+  .task-person-identity {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-2);
+  }
+  .task-person-identity :global(.task-person-avatar) {
+    width: 28px;
+    height: 28px;
+    font-size: 11px;
   }
   .linked-options {
     margin-block-start: var(--sp-4);

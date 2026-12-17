@@ -54,9 +54,20 @@ _LIMITATIONS = (
 )
 
 
-def _report(document: Mapping[str, Any]) -> Mapping[str, Any] | None:
+def _report(
+    document: Mapping[str, Any], path: Path | None = None
+) -> Mapping[str, Any] | None:
+    command = str(document.get("command") or "")
     details = document.get("details")
-    if str(document.get("command") or "") != "report":
+    if command == "report":
+        target = str(path) if path is not None else "PATH"
+        raise CodedError(
+            "unsupported_schema",
+            "This personal-report manifest still records the retired command "
+            f"'report'; run 'wgsextract library migrate {target}' first so "
+            "report diff can compare its findings.",
+        )
+    if command != "report make":
         return None
     if not isinstance(details, Mapping) or details.get("schema") != REPORT_SCHEMA:
         raise CodedError(
@@ -641,7 +652,9 @@ def _changes(
 def compare(before_path: Path, after_path: Path) -> DeltaDocument:
     """The semantic delta from the run in ``before_path`` to ``after_path``."""
     documents = [load_manifest(p) for p in (before_path, after_path)]
-    reports = [_report(d) for d in documents]
+    reports = [
+        _report(d, p) for p, d in zip((before_path, after_path), documents, strict=True)
+    ]
     (run_a, res_a), (run_b, res_b) = (
         _run(p, d, r)
         for p, d, r in zip((before_path, after_path), documents, reports, strict=True)
@@ -768,5 +781,5 @@ def delta_schema() -> dict[str, object]:
         schema_id="urn:wgsextract:schema:delta:1",
         title=SCHEMA,
         description="The semantic difference between two runs' result manifests "
-        "(report-delta's details). See docs/recheck-and-delta.md.",
+        "(report diff's details). See docs/recheck-and-delta.md.",
     )

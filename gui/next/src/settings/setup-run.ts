@@ -10,6 +10,7 @@ export type SetupRun = {
   revision: number;
   steps: SetupStep[];
   lastRun?: "ok" | "warning" | "failed";
+  cliRuntimeReady?: boolean;
 };
 export type SetupEvent =
   | { type: "output"; text: string }

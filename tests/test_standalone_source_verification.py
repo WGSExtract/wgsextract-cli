@@ -17,6 +17,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.vep_pgs_helpers import shared_basetemp_cache
+from wgsextract_cli.core.file_lock import build_lock
+
 ROOT = Path(__file__).resolve().parents[1]
 WINDOWS = sys.platform == "win32"
 TAG = "v999.0.0"
@@ -53,7 +56,9 @@ class _ReleaseServer(http.server.SimpleHTTPRequestHandler):
 def _serve(directory: Path) -> Iterator[str]:
     handler = functools.partial(_ReleaseServer, directory=str(directory))
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
-        worker = threading.Thread(target=server.serve_forever)
+        worker = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.01}
+        )
         worker.start()
         try:
             yield f"http://127.0.0.1:{server.server_port}"
@@ -84,7 +89,7 @@ def _fixture_project(path: Path, env: dict[str, str]) -> None:
     (path / "pixi.toml").write_text(
         f'[workspace]\nname = "installer-fixture"\nchannels = []\n'
         f'platforms = ["{os_name}-{arch}"]\nrequires-pixi = ">=0.82.0"\n'
-        '[tasks]\nwgsextract = "echo fixture"\n',
+        '[tasks]\nwgsextract = "echo fixture"\ndeps-check = "echo fixture deps-check"\n',
         encoding="utf-8",
     )
     subprocess.run([pixi, "lock"], cwd=path, env=env, check=True, timeout=30)
@@ -121,16 +126,83 @@ def _env(tmp_path: Path, install: Path) -> dict[str, str]:
     }
 
 
+@pytest.fixture(scope="session")
+def _cached_source_fixture(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, Path, str]:
+    cache_dir = shared_basetemp_cache(
+        tmp_path_factory, "standalone_source_verification"
+    )
+    archive_name = (
+        "wgsextract-cli-source.zip" if WINDOWS else "wgsextract-cli-source.tar.gz"
+    )
+    project = cache_dir / "source"
+    archive = cache_dir / archive_name
+    digest_file = cache_dir / "archive.sha256"
+    marker = cache_dir / "complete"
+
+    if (
+        marker.is_file()
+        and project.is_dir()
+        and archive.is_file()
+        and digest_file.is_file()
+    ):
+        return project, archive, digest_file.read_text(encoding="utf-8").strip()
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(cache_dir / "build.lock")):
+        if (
+            marker.is_file()
+            and project.is_dir()
+            and archive.is_file()
+            and digest_file.is_file()
+        ):
+            return project, archive, digest_file.read_text(encoding="utf-8").strip()
+        staging = cache_dir / f"staging.{os.getpid()}"
+        if staging.exists():
+            shutil.rmtree(staging)
+        staging.mkdir(parents=True)
+        try:
+            staged_project = staging / "source"
+            _fixture_project(staged_project, _env(staging, staging / "install"))
+            staged_archive = staging / archive_name
+            if WINDOWS:
+                with zipfile.ZipFile(staged_archive, "w") as bundle:
+                    for path in staged_project.rglob("*"):
+                        if path.is_file():
+                            bundle.write(
+                                path,
+                                f"source/{path.relative_to(staged_project).as_posix()}",
+                            )
+            else:
+                with tarfile.open(staged_archive, "w:gz") as bundle:
+                    bundle.add(staged_project, arcname="source")
+            digest = hashlib.sha256(staged_archive.read_bytes()).hexdigest()
+            if project.exists():
+                shutil.rmtree(project)
+            staged_project.rename(project)
+            os.replace(staged_archive, archive)
+            digest_tmp = staging / "archive.sha256"
+            digest_tmp.write_text(f"{digest}\n", encoding="utf-8")
+            os.replace(digest_tmp, digest_file)
+            marker.touch()
+        finally:
+            if staging.exists():
+                shutil.rmtree(staging, ignore_errors=True)
+    return project, archive, digest
+
+
 @pytest.mark.parametrize(
     "checksum", ["match", "mismatch", "malformed", "missing", "explicit"]
 )
 def test_1753_standalone_verifies_latest_release_without_a_flag(
-    tmp_path: Path, checksum: str
+    tmp_path: Path,
+    checksum: str,
+    _cached_source_fixture: tuple[Path, Path, str],
 ) -> None:
     install = tmp_path / "installed app"
-    project = tmp_path / "source"
+    project, cached_archive, digest = _cached_source_fixture
     env = _env(tmp_path, install)
-    _fixture_project(project, env)
     releases = tmp_path / "repo"
     tag_page = releases / "releases" / "tag" / TAG
     tag_page.parent.mkdir(parents=True)
@@ -142,18 +214,12 @@ def test_1753_standalone_verifies_latest_release_without_a_flag(
         shutil.copyfile(ROOT / "install_windows.bat", install / "install_windows.bat")
         command: str | list[str] = _windows_command(install)
         archive = release_dir / "wgsextract-cli-source.zip"
-        with zipfile.ZipFile(archive, "w") as bundle:
-            for path in project.rglob("*"):
-                if path.is_file():
-                    bundle.write(path, f"source/{path.relative_to(project).as_posix()}")
         manifest = install / "pixi.toml"
     else:
         command = ["sh", str(ROOT / "install.sh")]
         archive = release_dir / "wgsextract-cli-source.tar.gz"
-        with tarfile.open(archive, "w:gz") as bundle:
-            bundle.add(project, arcname="source")
         manifest = install / "app" / "pixi.toml"
-    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    shutil.copy2(cached_archive, archive)
     if checksum == "explicit":
         if WINDOWS:
             command = _windows_command(install, f"--archive-sha256 {digest}")
@@ -195,13 +261,15 @@ def test_1753_standalone_verifies_latest_release_without_a_flag(
 
 
 @pytest.mark.skipif(not WINDOWS, reason="kills a real Windows batch bootstrap process")
-def test_1753_windows_retry_rejects_replaced_files_after_a_kill(tmp_path: Path) -> None:
+def test_1753_windows_retry_rejects_replaced_files_after_a_kill(
+    tmp_path: Path,
+    _cached_source_fixture: tuple[Path, Path, str],
+) -> None:
     install = tmp_path / "installed app"
     install.mkdir()
     shutil.copyfile(ROOT / "install_windows.bat", install / "install_windows.bat")
-    project = tmp_path / "source"
+    project, _, _ = _cached_source_fixture
     env = _env(tmp_path, install)
-    _fixture_project(project, env)
     archive = tmp_path / "verified source.zip"
     with zipfile.ZipFile(archive, "w") as bundle:
         for path in project.rglob("*"):
@@ -252,7 +320,9 @@ def test_1753_windows_retry_rejects_replaced_files_after_a_kill(tmp_path: Path) 
             assert process.poll() is None, log.read_text(encoding="utf-8")
         finally:
             if publisher is not None and process.poll() is None:
-                os.kill(publisher, signal.SIGTERM)
+                from scripts.safe_kill import safe_kill_pid
+
+                safe_kill_pid(publisher, signal.SIGTERM)
             try:
                 process.wait(timeout=15)
             except subprocess.TimeoutExpired:

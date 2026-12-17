@@ -10,27 +10,35 @@ from __future__ import annotations
 
 import argparse
 import ast
+import configparser
+import importlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import tokenize
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from io import StringIO
 from pathlib import Path, PurePosixPath
+
+import tomllib
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.ci_bugfix_gui import (  # noqa: E402
-    GUI_TEST_ROOT,
+    GUI_TEST_ROOTS,
     GuiTestDiff,
     changed_gui_cases,
+    is_app_test_file,
     is_gui_test_file,
     prepare_gui,
+    prepare_gui_parser,
     run_gui_tests,
     select_gui_test_files,
 )
@@ -48,6 +56,7 @@ from scripts.ci_bugfix_verdict import (  # noqa: E402
     evaluate_red_green,
     no_supported_tests_verdict,
     parse_junit,
+    parse_junit_runner_errors,
 )
 from scripts.ci_select_tests import select_tests  # noqa: E402
 from scripts.ci_test_dependencies import is_test_filename  # noqa: E402
@@ -57,11 +66,31 @@ from scripts.maintainer_git import git_bytes, git_text  # noqa: E402
 # policy code after rollout. Keep it even if the policy's CLI changes.
 MAX_TARGETS = 50
 MAX_HELPER_MODULES = 5
+PARALLEL_MIN_FILES = 4
+MAX_PARALLEL_WORKERS = 4
 DEFAULT_TIMEOUT_SECONDS = 120.0
 BROWSER_TIMEOUT_PER_FILE_SECONDS = 90.0
 MAX_BROWSER_TIMEOUT_SECONDS = 420.0
 # Assertion reds in other modules must still run when one module fails to import.
 PARENT_PYTEST_ARGS = ("--continue-on-collection-errors",)
+# Strip outer runner/coverage/cache variables so child pytest runs only target `tree`.
+_BLOCKED_PYTEST_ENV_VARS = frozenset(
+    {
+        "PYTEST_ADDOPTS",
+        "PYTEST_CURRENT_TEST",
+        "PYTEST_XDIST_WORKER",
+        "PYTEST_XDIST_WORKER_COUNT",
+        "PYTEST_XDIST_TESTRUNUID",
+        "COVERAGE_PROCESS_START",
+        "COVERAGE_PROCESS_CONFIG",
+        "COV_CORE_SOURCE",
+        "COV_CORE_CONFIG",
+        "COV_CORE_DATAFILE",
+        "PYTHONPYCACHEPREFIX",
+        "PYTHONSAFEPATH",
+        "PYTHONSTARTUP",
+    }
+)
 OID_RE = re.compile(r"^[0-9a-f]{40}$")
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
@@ -91,14 +120,15 @@ def changed_paths(repo: Path, parent_sha: str, head_sha: str) -> list[str]:
 def _is_test_entry(rel_path: str) -> bool:
     parts = PurePosixPath(rel_path).parts
     return ".." not in parts and (
-        parts[:1] == ("tests",) or parts[:3] == GUI_TEST_ROOT.parts
+        parts[:1] == ("tests",)
+        or any(parts[: len(root.parts)] == root.parts for root in GUI_TEST_ROOTS)
     )
 
 
 def changed_tests_entries(
     repo: Path, parent_sha: str, head_sha: str
 ) -> list[tuple[str, str]]:
-    """Return changed files under the Python and New UI test directories."""
+    """Return changed files under the Python and GUI test directories."""
     raw = git_bytes(
         "diff",
         "--name-status",
@@ -108,7 +138,7 @@ def changed_tests_entries(
         head_sha,
         "--",
         "tests",
-        str(GUI_TEST_ROOT),
+        *(str(root) for root in GUI_TEST_ROOTS),
         cwd=repo,
     )
     if not raw:
@@ -330,18 +360,97 @@ def detached_worktree(repo: Path, commit: str, directory: Path) -> Iterator[Path
         capture_output=True,
         text=True,
         encoding="utf-8",
+        errors="replace",
     )
     try:
         yield directory
     finally:
-        subprocess.run(
+        removed = subprocess.run(
             ["git", "worktree", "remove", "--force", str(directory)],
             cwd=repo,
             check=False,
             capture_output=True,
             text=True,
             encoding="utf-8",
+            errors="replace",
         )
+        if removed.returncode != 0:
+            subprocess.run(
+                ["git", "worktree", "prune"],
+                cwd=repo,
+                check=False,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+
+
+def _has_pyproject_pytest_table(pyproject: Path) -> bool:
+    """Return whether `pyproject.toml` defines a pytest config table."""
+    try:
+        data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return True
+    tool = data.get("tool")
+    if not isinstance(tool, dict):
+        return False
+    tool_pytest = tool.get("pytest")
+    if not isinstance(tool_pytest, dict):
+        return False
+    if any(key != "ini_options" for key in tool_pytest):
+        return True
+    return isinstance(tool_pytest.get("ini_options"), dict)
+
+
+def _pytest_config_path(tree: Path, basetemp: Path) -> Path:
+    """Return `tree`'s own pytest config, or an empty ini that blocks ancestor lookup."""
+    # Match pytest 9.2's CONFIG_LOADERS_BY_NAME discovery precedence.
+    for name in ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini"):
+        candidate = tree / name
+        if candidate.is_file():
+            return candidate
+    pyproject = tree / "pyproject.toml"
+    if pyproject.is_file() and _has_pyproject_pytest_table(pyproject):
+        return pyproject
+    for filename, section in (("tox.ini", "pytest"), ("setup.cfg", "tool:pytest")):
+        candidate = tree / filename
+        if candidate.is_file():
+            parser = configparser.ConfigParser()
+            try:
+                parser.read(candidate, encoding="utf-8")
+            except (OSError, configparser.Error):
+                return candidate
+            if parser.has_section(section):
+                return candidate
+    basetemp.parent.mkdir(parents=True, exist_ok=True)
+    empty_ini = basetemp.parent / f"{basetemp.name}-empty.ini"
+    empty_ini.write_text("", encoding="utf-8")
+    return empty_ini
+
+
+def _is_windows_ntstatus_crash(exit_code: int) -> bool:
+    """Return whether `exit_code` is a Windows NTSTATUS crash code (0xC0000000..0xEFFFFFFF)."""
+    return (
+        0xC0000000 <= exit_code <= 0xEFFFFFFF or -0x40000000 <= exit_code <= -0x10000000
+    )
+
+
+def _pytest_env(tree: Path, pycache_prefix: Path) -> dict[str, str]:
+    env = dict(os.environ)
+    for key in list(env):
+        if (
+            key.upper() if sys.platform == "win32" else key
+        ) in _BLOCKED_PYTEST_ENV_VARS:
+            del env[key]
+    env["PYTHONPATH"] = os.pathsep.join(
+        (str(tree / "src"), str(tree), str(tree / "tests"))
+    )
+    # A private empty pycache prefix makes Python ignore any pre-existing stale
+    # in-tree `.pyc` files without mutating `<tree>/__pycache__`.
+    env["PYTHONPYCACHEPREFIX"] = str(pycache_prefix)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
 
 
 def run_pytest(
@@ -356,40 +465,129 @@ def run_pytest(
 ) -> ReplayRunResult:
     # Pytest builds node IDs relative to rootdir, but cwd follows symlinks.
     tree = tree.resolve()
-    env = dict(os.environ)
-    env["PYTHONPATH"] = os.pathsep.join(
-        (str(tree / "src"), str(tree), str(tree / "tests"))
-    )
-    command = [
+    basetemp_resolved = basetemp.resolve()
+    basetemp_resolved.parent.mkdir(parents=True, exist_ok=True)
+    config_path = _pytest_config_path(tree, basetemp_resolved)
+    parallel_args = _parallel_pytest_args(tree, targets, extra_args, python_executable)
+    base_command = [
         python_executable,
         "-m",
         "pytest",
         "-q",
         "--no-header",
+        "-p",
+        "no:cacheprovider",
+        "-c",
+        str(config_path),
         f"--rootdir={tree}",
         f"--basetemp={basetemp}",
         f"--junitxml={junit_path}",
-        *extra_args,
-        *targets,
     ]
+    command = [*base_command, *parallel_args, *extra_args, *targets]
+    exit_code = -1
+    timed_out = False
+    stdout = ""
+    stderr = ""
+    used_xdist = "-n" in parallel_args
+    deadline = time.monotonic() + timeout
+    with tempfile.TemporaryDirectory(
+        prefix=f"{basetemp_resolved.name}-pycache-",
+        dir=basetemp_resolved.parent,
+        ignore_cleanup_errors=True,
+    ) as pycache_dir:
+        env = _pytest_env(tree, Path(pycache_dir))
+        for attempt in range(2):
+            if attempt == 0:
+                attempt_timeout = timeout
+            else:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                attempt_timeout = remaining
+            junit_path.unlink(missing_ok=True)
+            exit_code, timed_out, stdout, stderr = _exec_pytest(
+                command, cwd=tree, env=env, timeout=attempt_timeout
+            )
+            if not (
+                attempt == 0
+                and sys.platform == "win32"
+                and not timed_out
+                and not junit_path.is_file()
+                and _is_windows_ntstatus_crash(exit_code)
+            ):
+                break
+        passed, failed, skipped, collection_errors = parse_junit(junit_path)
+        startup_error = (
+            used_xdist
+            and not timed_out
+            and _is_xdist_startup_error(exit_code, junit_path, stdout, stderr)
+        )
+        collection_mismatch = (
+            used_xdist
+            and not timed_out
+            and not startup_error
+            and _is_xdist_collection_mismatch(passed, failed, skipped, stdout, stderr)
+        )
+        if startup_error or collection_mismatch:
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                junit_path.unlink(missing_ok=True)
+                retry_prefix = _DISABLE_XDIST_ARGS if startup_error else ()
+                serial_command = [*base_command, *retry_prefix, *extra_args, *targets]
+                exit_code, timed_out, stdout, stderr = _exec_pytest(
+                    serial_command, cwd=tree, env=env, timeout=remaining
+                )
+                passed, failed, skipped, collection_errors = parse_junit(junit_path)
+                used_xdist = False
+    runner_errors = parse_junit_runner_errors(
+        junit_path,
+        stdout=stdout if used_xdist and exit_code != 0 else "",
+        stderr=stderr if used_xdist and exit_code != 0 else "",
+    )
+    return ReplayRunResult(
+        passed=passed,
+        failed=failed,
+        skipped=skipped,
+        collection_errors=collection_errors,
+        exit_code=exit_code,
+        timed_out=timed_out,
+        stdout=stdout,
+        stderr=stderr,
+        runner_errors=runner_errors,
+    )
+
+
+_XDIST_MODULES = ("xdist", "xdist.plugin", "xdist.newhooks", "execnet")
+_DISABLE_XDIST_ARGS = ("-p", "no:xdist", "-p", "no:xdist.looponfail")
+_XDIST_STARTUP_ERROR_RE = re.compile(
+    r'Error (?:importing|while loading) plugin "xdist[^"]*"'
+    r'|Error while loading plugin "pytest11"\.[\s\S]*(?:xdist[/\\]|No module named \'(?:xdist|execnet)\')'
+    r"|unrecognized arguments:[^\n]*(?:^|\s)(?:-n|--dist)\b",
+    re.MULTILINE,
+)
+
+
+def _exec_pytest(
+    command: Sequence[str],
+    *,
+    cwd: Path,
+    env: dict[str, str],
+    timeout: float,
+) -> tuple[int, bool, str, str]:
     try:
         completed = subprocess.run(
-            command,
-            cwd=tree,
+            list(command),
+            cwd=cwd,
             env=env,
             capture_output=True,
             text=True,
             encoding="utf-8",
+            errors="replace",
             timeout=timeout,
             check=False,
         )
-        exit_code = completed.returncode
-        timed_out = False
-        stdout = completed.stdout
-        stderr = completed.stderr
+        return completed.returncode, False, completed.stdout, completed.stderr
     except subprocess.TimeoutExpired as exc:
-        exit_code = -1
-        timed_out = True
         stdout = (
             exc.stdout.decode("utf-8", errors="replace")
             if isinstance(exc.stdout, bytes)
@@ -400,16 +598,195 @@ def run_pytest(
             if isinstance(exc.stderr, bytes)
             else (exc.stderr or "")
         )
-    passed, failed, skipped, collection_errors = parse_junit(junit_path)
-    return ReplayRunResult(
-        passed=passed,
-        failed=failed,
-        skipped=skipped,
-        collection_errors=collection_errors,
-        exit_code=exit_code,
-        timed_out=timed_out,
-        stdout=stdout,
-        stderr=stderr,
+        return -1, True, stdout, stderr
+
+
+def _is_xdist_startup_error(
+    exit_code: int,
+    junit_path: Path,
+    stdout: str,
+    stderr: str,
+) -> bool:
+    if exit_code not in (3, 4) or junit_path.is_file():
+        return False
+    return bool(_XDIST_STARTUP_ERROR_RE.search(f"{stdout}\n{stderr}"))
+
+
+def _is_xdist_collection_mismatch(
+    passed: frozenset[tuple[str, str]],
+    failed: frozenset[tuple[str, str]],
+    skipped: frozenset[tuple[str, str]],
+    stdout: str,
+    stderr: str,
+) -> bool:
+    return (
+        not passed
+        and not failed
+        and not skipped
+        and "Different tests were collected between" in f"{stdout}\n{stderr}"
+    )
+
+
+def _split_addopts(value: object) -> list[str]:
+    if isinstance(value, str):
+        try:
+            return shlex.split(value)
+        except ValueError:
+            return value.split()
+    if isinstance(value, list) and all(isinstance(item, str) for item in value):
+        return list(value)
+    return []
+
+
+def _ini_addopts(path: Path, section: str) -> list[str]:
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read(path, encoding="utf-8")
+    except (OSError, configparser.Error):
+        return []
+    if not parser.has_section(section):
+        return []
+    return _split_addopts(parser.get(section, "addopts", fallback=""))
+
+
+def _tree_pytest_addopts(tree: Path) -> list[str]:
+    """Return `addopts` tokens from `tree`'s active pytest config, if any."""
+    for name in ("pytest.toml", ".pytest.toml"):
+        candidate = tree / name
+        if candidate.is_file():
+            try:
+                data = tomllib.loads(candidate.read_text(encoding="utf-8"))
+            except (OSError, tomllib.TOMLDecodeError):
+                return []
+            table = data.get("pytest")
+            return (
+                _split_addopts(table.get("addopts")) if isinstance(table, dict) else []
+            )
+    for name in ("pytest.ini", ".pytest.ini"):
+        candidate = tree / name
+        if candidate.is_file():
+            return _ini_addopts(candidate, "pytest")
+    pyproject = tree / "pyproject.toml"
+    if pyproject.is_file():
+        try:
+            data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError):
+            return []
+        tool = data.get("tool")
+        if isinstance(tool, dict):
+            tool_pytest = tool.get("pytest")
+            if isinstance(tool_pytest, dict):
+                if "addopts" in tool_pytest:
+                    return _split_addopts(tool_pytest.get("addopts"))
+                ini_options = tool_pytest.get("ini_options")
+                if isinstance(ini_options, dict):
+                    return _split_addopts(ini_options.get("addopts"))
+                if any(key != "ini_options" for key in tool_pytest):
+                    return []
+    for filename, section in (("tox.ini", "pytest"), ("setup.cfg", "tool:pytest")):
+        candidate = tree / filename
+        if candidate.is_file():
+            parser = configparser.ConfigParser(interpolation=None)
+            try:
+                parser.read(candidate, encoding="utf-8")
+            except (OSError, configparser.Error):
+                return []
+            if parser.has_section(section):
+                return _split_addopts(parser.get(section, "addopts", fallback=""))
+    return []
+
+
+def _extra_args_control_xdist(extra_args: Sequence[str]) -> bool:
+    """Return whether caller-supplied pytest args already configure or disable xdist."""
+    for index, arg in enumerate(extra_args):
+        if (
+            arg.startswith("-n")
+            or arg == "--numprocesses"
+            or arg.startswith("--numprocesses=")
+            or arg == "--dist"
+            or arg.startswith("--dist=")
+            or arg == "--tx"
+            or arg.startswith("--tx=")
+            or arg == "-d"
+            or arg == "-pno:xdist"
+        ):
+            return True
+        if (
+            arg == "-p"
+            and index + 1 < len(extra_args)
+            and extra_args[index + 1] == "no:xdist"
+        ):
+            return True
+    return False
+
+
+def _python_has_xdist(python_executable: str) -> bool:
+    """Return whether `python_executable` can import the `pytest-xdist` plugin."""
+    if python_executable == sys.executable:
+        try:
+            importlib.import_module("xdist")
+            importlib.import_module("xdist.plugin")
+            importlib.import_module("xdist.newhooks")
+            importlib.import_module("execnet")
+        except Exception:
+            return False
+        return True
+    probe = "import xdist, xdist.plugin, xdist.newhooks, execnet"
+    try:
+        completed = subprocess.run(
+            [python_executable, "-c", probe],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=10.0,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return completed.returncode == 0
+
+
+def _args_override_config(args: Sequence[str]) -> bool:
+    """Return whether pytest args specify an explicit config file."""
+    return any(
+        arg.startswith("-c")
+        or arg == "--config-file"
+        or arg.startswith("--config-file=")
+        for arg in args
+    )
+
+
+def _parallel_pytest_args(
+    tree: Path,
+    targets: Sequence[str],
+    extra_args: Sequence[str],
+    python_executable: str,
+) -> tuple[str, ...]:
+    """Return pytest-xdist flags for multi-file replays, or serial/disable flags."""
+    env_addopts = _split_addopts(os.environ.get("PYTEST_ADDOPTS", ""))
+    if (
+        _extra_args_control_xdist(extra_args)
+        or _extra_args_control_xdist(env_addopts)
+        or _args_override_config(extra_args)
+        or _args_override_config(env_addopts)
+        or _extra_args_control_xdist(_tree_pytest_addopts(tree))
+    ):
+        return ()
+    distinct_files = {target.partition("::")[0] for target in targets if target}
+    if len(distinct_files) < PARALLEL_MIN_FILES:
+        return ()
+    workers = min(len(distinct_files), os.cpu_count() or 1, MAX_PARALLEL_WORKERS)
+    if workers < 2:
+        return ()
+    if not _python_has_xdist(python_executable):
+        return _DISABLE_XDIST_ARGS
+    return (
+        "-p",
+        "xdist",
+        "-n",
+        str(workers),
+        "--dist",
+        "loadgroup",
+        "--max-worker-restart=0",
     )
 
 
@@ -457,7 +834,7 @@ def _gui_rename_sources(
     head_sha: str,
     gui_targets: Sequence[str],
 ) -> list[str]:
-    """Return parent paths renamed into `gui_targets` (including from outside `gui/next/tests`)."""
+    """Return parent paths renamed into `gui_targets` (including from outside GUI test dirs)."""
     raw = git_bytes(
         "diff",
         "--name-status",
@@ -532,7 +909,9 @@ def verify_red_green(
     """Run the changed tests on head and on the parent, then classify the result."""
     head_sha = resolve_commit(repo, head)
     parent_sha = resolve_merge_base(repo, base, head_sha)
-    with tempfile.TemporaryDirectory(prefix="bugfix-red-green-") as tmp_name:
+    with tempfile.TemporaryDirectory(
+        prefix="bugfix-red-green-", ignore_cleanup_errors=True
+    ) as tmp_name:
         tmp = Path(tmp_name)
         if _is_clean_head(repo, head_sha):
             return _run_verification_with_head(
@@ -563,6 +942,7 @@ def _head_run_failed(run: ReplayRunResult) -> bool:
         run.timed_out
         or run.collection_errors
         or run.failed
+        or run.runner_errors
         or run.exit_code not in (0, 5)
     )
 
@@ -600,7 +980,7 @@ def _run_verification_with_head(
     if failure is not None:
         return failure
     python_targets = [path for path in targets if path.startswith("tests/")]
-    gui_targets = [path for path in targets if path.startswith(f"{GUI_TEST_ROOT}/")]
+    gui_targets = [path for path in targets if is_gui_test_file(path)]
 
     python_head: ReplayRunResult | None = None
     python_parent: ReplayRunResult | None = None
@@ -662,28 +1042,34 @@ def _run_verification_with_head(
                 bug_issues=bug_issues,
             )
 
-    prepare_gui(head_tree, gui_targets)
-    gui_cases = changed_gui_cases(
-        head_tree, _gui_test_diffs(repo, parent_sha, head_sha, entries, gui_targets)
-    )
-    active_gui_targets = [path for path, cases in gui_cases.items() if cases]
-    gui_timeout = gui_timeout_seconds(timeout, active_gui_targets)
-    gui_head = combine_test_runs(
-        run_gui_tests(head_tree, "head", gui_cases, gui_timeout)
-    )
-    combined_head = combine_test_runs(
-        [run for run in (python_head, gui_head) if run is not None]
-    )
-    if _head_run_failed(gui_head):
-        return evaluate_red_green(
-            combined_head,
-            None,
-            targets=targets,
-            parent_sha=parent_sha,
-            bug_issues=bug_issues,
+    # Compute changed GUI cases on the trusted parent tree before any PR-controlled
+    # build or dependency installation runs, and always replay GUI tests in a
+    # disposable head worktree so `--repo` is never mutated.
+    with detached_worktree(repo, parent_sha, tmp / "parent-gui") as parent_tree:
+        prepare_gui_parser(parent_tree)
+        gui_cases = changed_gui_cases(
+            parent_tree,
+            _gui_test_diffs(repo, parent_sha, head_sha, entries, gui_targets),
         )
-    if not gui_head.passed_cleanly:
-        if not combined_head.passed_cleanly:
+        active_gui_targets = [path for path, cases in gui_cases.items() if cases]
+        gui_timeout = gui_timeout_seconds(timeout, active_gui_targets)
+        if active_gui_targets:
+            gui_head_ctx = (
+                detached_worktree(repo, head_sha, tmp / "head-gui")
+                if head_tree == repo
+                else nullcontext(head_tree)
+            )
+            with gui_head_ctx as gui_head_tree:
+                prepare_gui(gui_head_tree, active_gui_targets)
+                gui_head = combine_test_runs(
+                    run_gui_tests(gui_head_tree, "head", gui_cases, gui_timeout)
+                )
+        else:
+            gui_head = combine_test_runs(())
+        combined_head = combine_test_runs(
+            [run for run in (python_head, gui_head) if run is not None]
+        )
+        if _head_run_failed(gui_head):
             return evaluate_red_green(
                 combined_head,
                 None,
@@ -691,21 +1077,29 @@ def _run_verification_with_head(
                 parent_sha=parent_sha,
                 bug_issues=bug_issues,
             )
-        return evaluate_red_green(
-            combined_head,
-            python_parent,
-            targets=targets,
-            parent_sha=parent_sha,
-            bug_issues=bug_issues,
-        )
-    with detached_worktree(repo, parent_sha, tmp / "parent-gui") as parent_tree:
+        if not gui_head.passed_cleanly:
+            if not combined_head.passed_cleanly:
+                return evaluate_red_green(
+                    combined_head,
+                    None,
+                    targets=targets,
+                    parent_sha=parent_sha,
+                    bug_issues=bug_issues,
+                )
+            return evaluate_red_green(
+                combined_head,
+                python_parent,
+                targets=targets,
+                parent_sha=parent_sha,
+                bug_issues=bug_issues,
+            )
         overlay_test_changes(
             repo,
             parent_tree,
             head_sha,
             [(status, path) for status, path in entries if _is_test_entry(path)],
         )
-        prepare_gui(parent_tree, gui_targets)
+        prepare_gui(parent_tree, active_gui_targets)
         gui_parent = combine_test_runs(
             run_gui_tests(parent_tree, "parent", gui_cases, gui_timeout)
         )
@@ -847,9 +1241,10 @@ def main(argv: list[str] | None = None) -> int:
                             any(path.startswith("tests/") for path in targets)
                         ).lower(),
                         "gui": str(
-                            any(
-                                path.startswith(f"{GUI_TEST_ROOT}/") for path in targets
-                            )
+                            any(is_gui_test_file(path) for path in targets)
+                        ).lower(),
+                        "app": str(
+                            any(is_app_test_file(path) for path in targets)
                         ).lower(),
                         "browser": str(
                             any(path.endswith(".browser.mjs") for path in targets)

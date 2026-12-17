@@ -1,16 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { cp, mkdir, readdir, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { loadLocalizedBundle } from "../dist/web/src/server/bundle-loader.js";
-import { createProcessManager } from "../dist/web/src/server/process-runner.js";
-import { createRequestHandler } from "../dist/web/src/server/routes.js";
-import { registerUsersWorkspace } from "../dist/web/src/server/users-workspace.js";
 import { offlineCliAppDir } from "./offline-cli-runtime.mjs";
 import { configureOfflineVerification } from "./offline-verification-settings.mjs";
 import { prepareViewerFixtures } from "./prepare-viewer-fixtures.mjs";
+import { defaultDesktopAssetArgs, ensureWgsextractd, startWgsextractd } from "./wgsextractd-bin.mjs";
 import { cytobandChromosomeLengths } from "../dist/shared/viewer-cytobands.js";
 
 const root = path.resolve(import.meta.dirname, "../../..");
@@ -29,7 +25,8 @@ const output = path.resolve(values.out);
 assert.ok(output.startsWith(`${path.join(root, "out")}${path.sep}`), "Evidence and fixtures must stay under this checkout's out/.");
 await mkdir(output, { recursive: true });
 const cli = path.resolve(values["cli-root"]);
-const fixtures = await prepareViewerFixtures(root, output, path.join(cli, ".pixi/envs/default", process.platform === "win32" ? "Library/bin" : "bin"), values.genes || values.cytobands, values.memory);
+const pixiEnvDir = path.join(cli, ".pixi/envs/default");
+const fixtures = await prepareViewerFixtures(root, output, path.join(pixiEnvDir, process.platform === "win32" ? "Library/bin" : "bin"), values.genes || values.cytobands, values.memory);
 if (values.cytobands) {
     await writeFile(path.join(output, "reference/ref/cytobands_hg38.tsv"),
         "chr1\t0\t121700000\tp11.1\tgneg\nchr1\t121700000\t123400000\tp11.2\tacen\n"
@@ -39,34 +36,31 @@ if (values.cytobands) {
         + "chr1\t125100000\t248956422\tq44\tgpos100\n");
 }
 const originalFiles = values["read-only"] ? (await readdir(fixtures.library, { recursive: true })).sort() : [];
-// Only the backend needs the disposable home. The browser driver must use the caller's Playwright cache.
+// Only the backend needs the disposable home. The browser driver and Go build cache must use the caller's environment.
 const browserEnvironment = { ...process.env };
-await configureOfflineVerification(output);
+const daemonBin = ensureWgsextractd();
+const { appSupportDir, settingsFile } = await configureOfflineVerification(output);
 const bundleRoot = path.join(output, "bundle");
 await cp(path.join(root, "gui/examples/WGSExtract"), bundleRoot, { recursive: true });
 const users = path.join(output, "users");
 await mkdir(users, { recursive: true });
-registerUsersWorkspace(bundleRoot, users);
-const config = path.join(output, "config.toml");
-await writeFile(config, `mygenomes_library = ${JSON.stringify(fixtures.library)}\nreference_library = ${JSON.stringify(path.dirname(fixtures.reference))}\nreference_genome_library = ${JSON.stringify(fixtures.reference)}\n`);
+const config = path.join(users, "config.toml");
+await writeFile(config, [
+    `mygenomes_library = ${JSON.stringify(fixtures.library)}`,
+    `reference_library = ${JSON.stringify(path.dirname(fixtures.reference))}`,
+    `reference_genome_library = ${JSON.stringify(fixtures.reference)}`,
+    `server_allowed_paths = [${JSON.stringify(output)}, ${JSON.stringify(fixtures.library)}]`,
+    "",
+].join("\n"));
 await writeFile(path.join(bundleRoot, "state.json"), JSON.stringify({
     configFilePaths: { wgs_settings: config }, fieldValues: { bam_path: fixtures.cram },
     uiMode: values["read-only"] ? "basic" : "advanced", setupExpanded: false, setupRun: { status: "succeeded", results: [] },
 }));
-const manager = createProcessManager({ maxOutputBytes: 1048576, maxErrorBytes: 65536 });
-const load = () => loadLocalizedBundle("en", path.join(root, "gui"), bundleRoot, bundleRoot);
-const loaded = await load();
-const handler = createRequestHandler({
-    ...loaded, apiToken: "offline-verification-only", bundleRoot, repoRoot: path.join(root, "gui"),
-    distRoot: path.join(root, "gui/app/dist"), webRoot: path.join(root, "gui/app/web"),
-    maxBodyBytes: 1048576, dynamicActions: new Map(),
-    runProcess: (script, args, options) => manager.runProcess(script, args, {
-        ...options, env: { ...options.env, WGSEXTRACT_APP_DIR: cliRuntime.appDir },
-    }),
-    localizedBundleLoader: { load }, enableDevReload: false, addDevReloadClient() {},
-});
-const server = createServer(handler);
-await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+
+const pythonExe = path.join(pixiEnvDir, process.platform === "win32" ? "python.exe" : "bin/python");
+// Created right before the try so its finally removes it (requests that use it start inside).
+const cliRuntime = await offlineCliAppDir(cli);
+let daemon;
 let child;
 let cancelled = false;
 const cancel = () => {
@@ -75,12 +69,28 @@ const cancel = () => {
 };
 process.on("SIGTERM", cancel);
 process.on("SIGINT", cancel);
-// Created right before the try so its finally removes it (requests that use it start inside).
-const cliRuntime = await offlineCliAppDir(cli);
 try {
+    daemon = await startWgsextractd({
+        binary: daemonBin,
+        args: [
+            "--host", "127.0.0.1",
+            "--port", "0",
+            "--bundle", bundleRoot,
+            "--workspace-dir", users,
+            "--config-file", config,
+            "--app-support-dir", appSupportDir,
+            "--app-settings-file", settingsFile,
+            "--native-jobs",
+            "--native-library",
+            "--viewer-files",
+            "--python", pythonExe,
+            ...defaultDesktopAssetArgs(),
+        ],
+        env: { ...process.env, WGSEXTRACT_APP_DIR: cliRuntime.appDir },
+    });
     child = spawn(process.execPath, [
         path.join(import.meta.dirname, values.memory ? "verify-viewer-memory.mjs" : "verify-viewer-library.mjs"),
-        "--url", `http://127.0.0.1:${server.address().port}`, "--fixtures", fixtures.library,
+        "--url", daemon.url, "--fixtures", fixtures.library,
         "--large-bam", fixtures.large, "--vcf", fixtures.vcf, "--out", output,
         ...(!values["read-only"] ? ["--config", config] : []),
         "--reference-name", "reference.fa", "--locus", "1:200-400", "--next-locus", "1:240-300",
@@ -103,9 +113,7 @@ try {
     try {
         process.off("SIGTERM", cancel);
         process.off("SIGINT", cancel);
-        await manager.terminateAllProcesses();
-        server.closeAllConnections();
-        await new Promise((resolve) => server.close(resolve));
+        await daemon?.close();
     } finally {
         await cliRuntime.dispose();
     }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import App from "./App.svelte";
+  import DevBuildBar from "./components/DevBuildBar.svelte";
   import StateLoading from "./components/StateLoading.svelte";
   import RemoteSignIn from "./routes/access/RemoteSignIn.svelte";
   import {
@@ -118,7 +119,7 @@
 {#if !remoteClient}
   <App />
 {:else if phase === "loading"}
-  <main id="main" tabindex="-1"><StateLoading label={text.loading} /></main>
+  <main id="main" class="remote-loading-shell" tabindex="-1"><StateLoading label={text.loading} /></main>
 {:else if phase === "ready" && session}
   <App
     remoteSession={session}
@@ -127,3 +128,13 @@
 {:else}
   <RemoteSignIn {hostName} {reason} onSignedIn={signedIn} />
 {/if}
+{#if __WGSE_DEV_BUILD__}
+  <DevBuildBar info={__WGSE_DEV_BUILD__} />
+{/if}
+
+<style>
+  .remote-loading-shell {
+    height: calc(100dvh - var(--dev-build-bar-height, 0px));
+    overflow-y: auto;
+  }
+</style>

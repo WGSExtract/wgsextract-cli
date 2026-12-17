@@ -51,27 +51,27 @@ PGS Catalog ID lists preserve the chosen order.
 | `tool-annotate-vcf.html`         | `annotate/custom`                                                                                                                       | On server |
 | `tool-annotation-chain.html`     | `annotate/chain`                                                                                                                        | On server |
 | `tool-basecall.html`             | `reads/basecall`                                                                                                                        | On server |
-| `tool-batch-file.html`           | `analyze/batch-gen`                                                                                                                     | On server |
+| `tool-batch-file.html`           | `workflow/batch`                                                                                                                        | On server |
 | `tool-call-variants.html`        | `call/all`                                                                                                                              | On server |
 | `tool-callability.html`          | `health/callability`                                                                                                                    | On server |
 | `tool-chip-info.html`            | `info/chip`                                                                                                                             | On server |
-| `tool-chromosome-set.html`       | `extract/region`                                                                                                                        | On server |
+| `tool-chromosome-set.html`       | `reads/region`                                                                                                                          | On server |
 | `tool-clair3.html`               | `call/small`                                                                                                                            | On server |
 | `tool-clinvar.html`              | `annotate/clinvar`                                                                                                                      | On server |
 | `tool-cnv.html`                  | `call/cnv`                                                                                                                              | On server |
-| `tool-comprehensive.html`        | `analyze/comprehensive`                                                                                                                 | On server |
+| `tool-comprehensive.html`        | `workflow/run`                                                                                                                          | On server |
 | `tool-consensus.html`            | `consensus/apply`                                                                                                                       | On server |
 | `tool-contamination.html`        | `qc/contamination`                                                                                                                      | On server |
-| `tool-convert-format.html`       | `bam/to-cram`, `bam/to-bam`, `bam/to-ubam`, `bam/unalign`                                                                               | On server |
-| `tool-coverage-sample.html`      | `info/coverage-sample`                                                                                                                  | On server |
-| `tool-coverage.html`             | `info/calculate-coverage`                                                                                                               | On server |
+| `tool-convert-format.html`       | `reads/convert`                                                                                                                         | On server |
+| `tool-coverage-sample.html`      | `qc/coverage`                                                                                                                           | On server |
+| `tool-coverage.html`             | `qc/coverage`                                                                                                                           | On server |
 | `tool-deepvariant.html`          | `call/small`                                                                                                                            | On server |
 | `tool-diploid-consensus.html`    | `consensus/dfasta`, `consensus/to-gvcf`                                                                                                 | On server |
-| `tool-file-info.html`            | `info`, `bam/identify`                                                                                                                  | On server |
+| `tool-file-info.html`            | `inspect`, `inspect/build`                                                                                                              | On server |
 | `tool-filter-vcf.html`           | `vcf/filter`                                                                                                                            | On server |
 | `tool-freebayes.html`            | `call/small`                                                                                                                            | On server |
 | `tool-gatk.html`                 | `call/small`                                                                                                                            | On server |
-| `tool-gene.html`                 | `info/gene`                                                                                                                             | On server |
+| `tool-gene.html`                 | `lookup/gene`                                                                                                                           | On server |
 | `tool-impute.html`               | `call/impute`                                                                                                                           | On server |
 | `tool-merge-reads.html`          | `reads/merge`                                                                                                                           | On server |
 | `tool-merge-vcf.html`            | `vcf/merge`                                                                                                                             | On server |
@@ -79,10 +79,10 @@ PGS Catalog ID lists preserve the chosen order.
 | `tool-microarray.html`           | `microarray`                                                                                                                            | On server |
 | `tool-mt-haplogroup.html`        | `lineage/mt`                                                                                                                            | On server |
 | `tool-mtdna.html`                | `consensus/mt`, `call/mt`, `reads/extract`                                                                                              | On server |
-| `tool-multiqc.html`              | `qc/multiqc`, `qc/multiqc-metrics`                                                                                                      | On server |
+| `tool-multiqc.html`              | `qc/multiqc`                                                                                                                            | On server |
 | `tool-panel-audit.html`          | `health/panel/audit`                                                                                                                    | On server |
 | `tool-panel-bed.html`            | `health/panel/bed`                                                                                                                      | On server |
-| `tool-pet-align.html`            | `pet-align`                                                                                                                             | On server |
+| `tool-pet-align.html`            | `reads/align`                                                                                                                           | On server |
 | `tool-pgs.html`                  | `health/pgs`                                                                                                                            | On server |
 | `tool-pharmacogenomics.html`     | `health/pgx`                                                                                                                            | On server |
 | `tool-pharmgkb.html`             | `annotate/pharmgkb`                                                                                                                     | On server |
@@ -92,9 +92,9 @@ PGS Catalog ID lists preserve the chosen order.
 | `tool-region.html`               | `reads/extract`                                                                                                                         | On server |
 | `tool-relatedness.html`          | `ancestry/relate`                                                                                                                       | On server |
 | `tool-repair-ftdna.html`         | `reads/repair`, `vcf/repair`                                                                                                            | On server |
-| `tool-report.html`               | `report`                                                                                                                                | On server |
+| `tool-report.html`               | `report/make`                                                                                                                           | On server |
 | `tool-research-acmg.html`        | `health/acmg`                                                                                                                           | On server |
-| `tool-sample-facts.html`         | `sample/show`, `sample/set`, `sample/unset`                                                                                             | On server |
+| `tool-sample-facts.html`         | `library/facts`, `library/facts/set`, `library/facts/unset`, `library/facts/detect-sex`                                                 | On server |
 | `tool-scores.html`               | `annotate/gnomad`, `annotate/revel`, `annotate/alphamissense`, `annotate/cadd`, `annotate/spliceai`, `annotate/gerp`, `annotate/phylop` | On server |
 | `tool-sign-verify.html`          | `sign/create`, `sign/verify`                                                                                                            | On server |
 | `tool-sort-index.html`           | `reads/sort`, `reads/unsort`, `reads/index`, `reads/unindex`                                                                            | On server |

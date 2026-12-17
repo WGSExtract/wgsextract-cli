@@ -2,21 +2,33 @@ import csv
 import gzip
 import json
 import os
+import shutil
 import stat
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
+from tests.fakes.in_process_cli import run_cli_in_process
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import bgzip_index, needs_htslib
-from tests.test_cohort import _binding, _vcf
-from tests.test_cohort import beacon_cohort as beacon_cohort
+from tests.test_cohort import (
+    _binding,
+    _ensure_beacon_cohort_template,
+    _vcf,
+)
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.api.cohort import CohortExportBurdenParams, export_burden
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.results import fingerprint
 from wgsextract_cli.core.utils import run_command
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
+
+
+@pytest.fixture(autouse=True)
+def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_fast_htslib_queries(monkeypatch)
 
 
 def _write_json(path, data):
@@ -24,104 +36,215 @@ def _write_json(path, data):
     return _binding(path)
 
 
-@pytest.fixture()
-def burden_cohort(beacon_cohort, tmp_path):
-    document = json.loads(beacon_cohort.read_text(encoding="utf-8"))
-    participants = document["participants"]
-    reference = tmp_path / document["reference"]["path"]
-    index = tmp_path / document["reference_index"]["path"]
-    with reference.open("a", encoding="ascii", newline="\n") as stream:
-        stream.write(">chr10\n" + "A" * 50 + "\n>chr2\n" + "A" * 50 + "\n")
-    index.unlink()
-    run_command(["samtools", "faidx", reference])
-    document["reference"], document["reference_index"] = (
-        _binding(reference),
-        _binding(index),
-    )
+@pytest.fixture(scope="module")
+def _burden_template_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "cohort-burden")
+    entry = cache_dir / "template"
+    marker = entry / "complete"
+    if marker.is_file():
+        return entry
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(entry) + ".lock"):
+        if marker.is_file():
+            return entry
+        staging = cache_dir / f"template-staging.{os.getpid()}"
+        shutil.rmtree(staging, ignore_errors=True)
+        staging.mkdir(parents=True)
+        try:
+            beacon_dir = _ensure_beacon_cohort_template(tmp_path_factory)
+            for item in beacon_dir.iterdir():
+                if item.is_file():
+                    shutil.copy2(item, staging / item.name)
+            beacon_manifest = staging / "secret-beacon.cohort.json"
+            document = json.loads(beacon_manifest.read_text(encoding="utf-8"))
+            participants = document["participants"]
+            reference = staging / document["reference"]["path"]
+            index = staging / document["reference_index"]["path"]
+            # Use binary LF write_bytes for .fai-indexed FASTA cross-platform safety.
+            reference.write_bytes(
+                reference.read_bytes()
+                + b">chr10\n"
+                + b"A" * 50
+                + b"\n>chr2\n"
+                + b"A" * 50
+                + b"\n"
+            )
+            index.unlink()
+            run_command(["samtools", "faidx", reference])
+            document["reference"], document["reference_index"] = (
+                _binding(reference),
+                _binding(index),
+            )
 
-    joint = tmp_path / participants[0]["variants"]["path"]
-    lookalike = f"{joint.stem}_{participants[0]['sample']}"
-    extra_contigs = "##contig=<ID=chr10,length=50>\n##contig=<ID=chr2,length=50>\n"
-    joint_text = joint.read_text(encoding="utf-8").replace(
-        "#CHROM", extra_contigs + "#CHROM"
+            joint = staging / participants[0]["variants"]["path"]
+            lookalike = f"{joint.stem}_{participants[0]['sample']}"
+            extra_contigs = (
+                "##contig=<ID=chr10,length=50>\n##contig=<ID=chr2,length=50>\n"
+            )
+            joint_text = joint.read_text(encoding="utf-8").replace(
+                "#CHROM", extra_contigs + "#CHROM"
+            )
+            joint.write_text(
+                joint_text.replace(participants[-1]["sample"], lookalike)
+                + "".join(
+                    f"{chrom}\t10\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t"
+                    "0/1:20:60\t0/0:20:60\t0/0:20:60\t0/0:20:60\t0/0:20:60\n"
+                    for chrom in ("chr10", "chr2")
+                ),
+                encoding="utf-8",
+                newline="\n",
+            )
+            with gzip.open(
+                staging / participants[0]["evidence"]["path"], "rt", encoding="utf-8"
+            ) as stream:
+                evidence = stream.read().replace("#CHROM", extra_contigs + "#CHROM")
+            all_evidence = staging / "secret-burden-evidence.g.vcf"
+            all_evidence.write_text(
+                evidence
+                + "".join(
+                    evidence.splitlines()[-1].replace("chr1\t", f"{chrom}\t", 1) + "\n"
+                    for chrom in ("chr10", "chr2")
+                ),
+                encoding="utf-8",
+                newline="\n",
+            )
+            evidence_binding = _binding(Path(bgzip_index(all_evidence)))
+            for participant in participants:
+                participant["variants"] = _binding(joint)
+                participant["evidence"] = evidence_binding
+            # A rejected explicit call must not fall back to reference evidence.
+            participants[-1]["variants"] = _binding(
+                _vcf(
+                    staging / "secret-individual.vcf",
+                    participants[-1]["sample"],
+                    "chr1\t11\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t0/0:1:60\n",
+                )
+            )
+            variant_digests: dict[str, str] = {}
+            for i, person in enumerate(participants):
+                rel = person["variants"]["path"]
+                source = staging / rel
+                sample = person["sample"]
+                digest = variant_digests.setdefault(rel, fingerprint(source))
+                person["ancestry"] = _write_json(
+                    staging / f"secret-ancestry-{i}.json",
+                    {
+                        "command": "ancestry admixture",
+                        "status": "ok",
+                        "provenance": {"params": {"sample": sample}},
+                        "inputs": [
+                            {"role": "input", "fingerprint": digest},
+                            {
+                                "role": "ancestry_reference",
+                                "fingerprint": "wgse-fp1:" + "a" * 64,
+                            },
+                        ],
+                        "metrics": {
+                            "ancestry_build": "hg38",
+                            "ancestry_reference_version": "v-test",
+                            "ancestry_pca_sites_fraction": 0.75,
+                            **{
+                                f"ancestry_pc{pc}": (i - 2) * pc / 10
+                                for pc in range(1, 11)
+                            },
+                        },
+                    },
+                )
+            pairs = staging / "secret-relate.pairs.tsv"
+            pairs.write_text(
+                "sample_a\tsample_b\trelationship\trelatedness\tflagged\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            masks = staging / "secret-masks.json"
+            _write_json(
+                masks,
+                {
+                    "schema": "wgsextract.burden_masks/1",
+                    "assembly": "GRCh38",
+                    "annotation_version": "fixture",
+                    "masks": {
+                        "Coding": ["LoF", "Missense", "Uncallable"],
+                        "Empty": ["Uncallable"],
+                    },
+                    "variants": [
+                        {
+                            "chrom": chrom,
+                            "pos": pos,
+                            "ref": "A",
+                            "alt": alt,
+                            "gene": gene,
+                            "category": category,
+                        }
+                        for chrom, pos, alt, gene, category in (
+                            ("chr1", 10, "C", "Gene1", "LoF"),
+                            ("chr1", 10, "G", "Gene1", "Missense"),
+                            ("chr1", 10, "G", "Gene2", "LoF"),
+                            ("chr1", 11, "G", "Gene2", "Uncallable"),
+                            ("chr1", 12, "T", "Gene2", "LoF"),
+                            ("chr1", 13, "T", "Gene2", "LoF"),
+                            ("chr1", 15, "G", "Gene1", "Missense"),
+                            ("chr1", 21, "T", "Gene3", "LoF"),
+                            ("chr10", 10, "G", "Gene10", "LoF"),
+                            ("chr2", 10, "G", "GeneChr2", "LoF"),
+                        )
+                    ],
+                },
+            )
+            (staging / "template_meta.json").write_text(
+                json.dumps(
+                    {
+                        "document": document,
+                        "lookalike": lookalike,
+                        "joint_rel": joint.name,
+                        "variant_digests": variant_digests,
+                        "pairs_fp": fingerprint(pairs),
+                        "pairs_binding": _binding(pairs),
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (staging / "complete").touch()
+            if entry.exists():
+                shutil.rmtree(entry)
+            staging.rename(entry)
+            return entry
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+
+
+@pytest.fixture()
+def burden_cohort(_burden_template_dir: Path, tmp_path: Path):
+    for item in _burden_template_dir.iterdir():
+        if item.is_file() and item.name not in {"complete", "template_meta.json"}:
+            shutil.copy2(item, tmp_path / item.name)
+    meta = json.loads(
+        (_burden_template_dir / "template_meta.json").read_text(encoding="utf-8")
     )
-    joint.write_text(
-        joint_text.replace(participants[-1]["sample"], lookalike)
-        + "".join(
-            f"{chrom}\t10\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t"
-            "0/1:20:60\t0/0:20:60\t0/0:20:60\t0/0:20:60\t0/0:20:60\n"
-            for chrom in ("chr10", "chr2")
-        ),
-        encoding="utf-8",
-    )
-    with gzip.open(
-        tmp_path / participants[0]["evidence"]["path"], "rt", encoding="utf-8"
-    ) as stream:
-        evidence = stream.read().replace("#CHROM", extra_contigs + "#CHROM")
-    all_evidence = tmp_path / "secret-burden-evidence.g.vcf"
-    all_evidence.write_text(
-        evidence
-        + "".join(
-            evidence.splitlines()[-1].replace("chr1\t", f"{chrom}\t", 1) + "\n"
-            for chrom in ("chr10", "chr2")
-        ),
-        encoding="utf-8",
-    )
-    evidence_binding = _binding(Path(bgzip_index(all_evidence)))
-    for participant in participants:
-        participant["variants"] = _binding(joint)
-        participant["evidence"] = evidence_binding
-    # A rejected explicit call must not fall back to reference evidence.
-    participants[-1]["variants"] = _binding(
-        _vcf(
-            tmp_path / "secret-individual.vcf",
-            participants[-1]["sample"],
-            "chr1\t11\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t0/0:1:60\n",
-        )
-    )
+    document = meta["document"]
+    participants = document["participants"]
+    variant_digests = meta["variant_digests"]
+    joint = tmp_path / meta["joint_rel"]
+    lookalike = meta["lookalike"]
+
     relate_inputs = {}
     sample_lines = [
         "input\tsample\tsex\tsex_confidence\tcalled_sites_only\tsuperpopulation\n"
     ]
     for i, person in enumerate(participants):
-        source = tmp_path / person["variants"]["path"]
+        rel = person["variants"]["path"]
+        source = tmp_path / rel
         sample = person["sample"]
-        digest = fingerprint(source)
         relate_inputs[source] = {
             "role": "input",
             "path": str(source),
-            "fingerprint": digest,
+            "fingerprint": variant_digests[rel],
         }
-        person["ancestry"] = _write_json(
-            tmp_path / f"secret-ancestry-{i}.json",
-            {
-                "command": "ancestry admixture",
-                "status": "ok",
-                "provenance": {"params": {"sample": sample}},
-                "inputs": [
-                    {"role": "input", "fingerprint": digest},
-                    {
-                        "role": "ancestry_reference",
-                        "fingerprint": "wgse-fp1:" + "a" * 64,
-                    },
-                ],
-                "metrics": {
-                    "ancestry_build": "hg38",
-                    "ancestry_reference_version": "v-test",
-                    "ancestry_pca_sites_fraction": 0.75,
-                    **{f"ancestry_pc{pc}": (i - 2) * pc / 10 for pc in range(1, 11)},
-                },
-            },
-        )
         population = ("AFR", "", "EUR", "", "")[i]
         sample_lines.append(f"{source}\t{sample}\tUnknown\tlow\tfalse\t{population}\n")
     sample_lines.append(f"{joint}\t{lookalike}\tUnknown\tlow\tfalse\tSAS\n")
     samples = tmp_path / "secret-relate.samples.tsv"
-    samples.write_text("".join(sample_lines), encoding="utf-8")
-    pairs = tmp_path / "secret-relate.pairs.tsv"
-    pairs.write_text(
-        "sample_a\tsample_b\trelationship\trelatedness\tflagged\n", encoding="utf-8"
-    )
+    samples.write_text("".join(sample_lines), encoding="utf-8", newline="\n")
     document["relatedness"] = {
         "result": _write_json(
             tmp_path / "secret-relate.json",
@@ -130,54 +253,17 @@ def burden_cohort(beacon_cohort, tmp_path):
                 "status": "ok",
                 "inputs": list(relate_inputs.values()),
                 "outputs": [
-                    {"role": role, "fingerprint": fingerprint(path)}
-                    for role, path in (
-                        ("relate_samples", samples),
-                        ("relate_pairs", pairs),
-                    )
+                    {"role": "relate_samples", "fingerprint": fingerprint(samples)},
+                    {"role": "relate_pairs", "fingerprint": meta["pairs_fp"]},
                 ],
             },
         ),
         "samples": _binding(samples),
-        "pairs": _binding(pairs),
+        "pairs": meta["pairs_binding"],
     }
-    _write_json(beacon_cohort, document)
-    masks = tmp_path / "secret-masks.json"
-    _write_json(
-        masks,
-        {
-            "schema": "wgsextract.burden_masks/1",
-            "assembly": "GRCh38",
-            "annotation_version": "fixture",
-            "masks": {
-                "Coding": ["LoF", "Missense", "Uncallable"],
-                "Empty": ["Uncallable"],
-            },
-            "variants": [
-                {
-                    "chrom": chrom,
-                    "pos": pos,
-                    "ref": "A",
-                    "alt": alt,
-                    "gene": gene,
-                    "category": category,
-                }
-                for chrom, pos, alt, gene, category in (
-                    ("chr1", 10, "C", "Gene1", "LoF"),
-                    ("chr1", 10, "G", "Gene1", "Missense"),
-                    ("chr1", 10, "G", "Gene2", "LoF"),
-                    ("chr1", 11, "G", "Gene2", "Uncallable"),
-                    ("chr1", 12, "T", "Gene2", "LoF"),
-                    ("chr1", 13, "T", "Gene2", "LoF"),
-                    ("chr1", 15, "G", "Gene1", "Missense"),
-                    ("chr1", 21, "T", "Gene3", "LoF"),
-                    ("chr10", 10, "G", "Gene10", "LoF"),
-                    ("chr2", 10, "G", "GeneChr2", "LoF"),
-                )
-            ],
-        },
-    )
-    return beacon_cohort, document, masks
+    manifest = tmp_path / "secret-beacon.cohort.json"
+    _write_json(manifest, document)
+    return manifest, document, tmp_path / "secret-masks.json"
 
 
 def test_1444_burden_keeps_dosage_masks_and_verified_ancestry_in_sync(
@@ -189,11 +275,8 @@ def test_1444_burden_keeps_dosage_masks_and_verified_ancestry_in_sync(
     dest.mkdir()
     stale_index = dest / "cohort.burden.vcf.csi"
     stale_index.write_bytes(b"stale")
-    proc = subprocess.run(
+    returncode, stdout, stderr = run_cli_in_process(
         [
-            sys.executable,
-            "-m",
-            "wgsextract_cli",
             "cohort",
             "export-burden",
             str(manifest),
@@ -203,13 +286,9 @@ def test_1444_burden_keeps_dosage_masks_and_verified_ancestry_in_sync(
             "--outdir",
             str(dest),
             "--json",
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
+        ]
     )
-    assert proc.returncode == 0, proc.stderr
+    assert returncode == 0, stderr
     assert not stale_index.exists()
     vcf = dest / "cohort.burden.vcf"
     samples = run_command(["bcftools", "query", "-l", vcf], capture_output=True)
@@ -260,7 +339,7 @@ def test_1444_burden_keeps_dosage_masks_and_verified_ancestry_in_sync(
         "2.0",
         "0.75",
     )
-    result = json.loads(proc.stdout)
+    result = json.loads(stdout)
     assert result["metrics"]["requested_variants"] == 9
     assert result["metrics"]["absent_or_out_of_scope"] == 1
     assert result["metrics"]["nonpolymorphic_or_incomplete"] == 2
@@ -268,9 +347,9 @@ def test_1444_burden_keeps_dosage_masks_and_verified_ancestry_in_sync(
         w for w in result["warnings"] if w["code"] == "cohort_burden_masks_pruned"
     )
     assert warning["details"] == {"omitted_categories": 1, "omitted_masks": 1}
-    assert "secret-" not in proc.stdout + proc.stderr + Path(
-        result["manifest"]
-    ).read_text(encoding="utf-8")
+    assert "secret-" not in stdout + stderr + Path(result["manifest"]).read_text(
+        encoding="utf-8"
+    )
     if os.name == "posix":
         assert all(
             stat.S_IMODE(path.stat().st_mode) & 0o077 == 0

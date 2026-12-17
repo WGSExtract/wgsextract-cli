@@ -199,7 +199,7 @@ individual PR's overrun.
 | Any draft PR | No validation; API-only review request for eligible collaborators | 0 validation minutes |
 | Hand-written Markdown, including `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, native READMEs | [Repository guards](#repository-guards) in the cheap docs lane, plus site-source validation if a site source changes | 1–2 (previously ~125) |
 | Generated API/command reference only | Its freshness check in the cheap docs lane | 1–3 |
-| CLI source/tests | Affected test files on four OSes (fast tier for broad fallback), input-selected freshness, CodeQL | Exact-head certification can replace hosted tests |
+| CLI source/tests | Affected test files on Ubuntu, macOS and Windows, plus Linux ARM64 for platform-relevant edits, proven moves or broad fallback (fast tier for broad fallback; full ARM64 runs nightly), input-selected freshness, CodeQL | Exact-head certification can replace hosted tests |
 | `.github/**`, `scripts/ci_*.py` | actionlint and CI policy/routing/readiness; one-OS smoke for changed matrix workflow | Small checks, not the full CLI matrix |
 | Installer, packaging, Pixi lock/manifest, CLI entry points | Affected OS suites include setup and bundle checks; Install Lab is release-only | Depends on graph reachability |
 | `pyproject.toml`, package build hooks (`scripts/build_package_artifacts.py`, `scripts/gen_server_openapi.py`, `scripts/package_smoke.py`), console entry point (`src/wgsextract_cli/main.py`), reached modules, or deleted/moved `src/wgsextract_cli/` or `scripts/` `.py` files | `package-smoke` job (`pixi run -e dev --no-install package-smoke`) on `ubuntu-latest` for ready PRs and routed merge groups (skipped on drafts), gated by `required` | ~1 warm (39–49 s); slower on `pixi.lock` cache miss |
@@ -278,8 +278,9 @@ contributor's branch.
 ### Bugfix red→green check (#2290, #2607)
 
 Ready PRs closing a `bug`-labelled issue in this repository must add or change a
-supported test (pytest under `tests/`, or a New UI unit/browser test directly
-under `gui/next/tests/`) that **fails** on the parent and **passes** on the PR
+supported test (pytest under `tests/`, a New UI unit/browser test directly
+under `gui/next/tests/`, or a desktop app `*.test.mjs` test directly under
+`gui/app/tests/`) that **fails** on the parent and **passes** on the PR
 head, or have an owner-approved exemption. This hosted check contributes to both
 `ready-gate` and `required`. A head-only writer certificate cannot substitute for
 it.
@@ -298,11 +299,15 @@ it.
 - **Replay:** in CI the parent is the merge commit's first parent (the base
   tip used to build the PR merge tree), not the tip of a queued stack.
   Locally, `verify --base origin/main` uses the merge-base of `--base` and
-  `--head`. Preflight selects changed Python targets under `tests/` and changed
+  `--head`. Preflight selects changed Python targets under `tests/`, changed
   New UI targets (`*.test.*` and `*.browser.mjs`) directly under
-  `gui/next/tests/` (up to 50 targets per suite), so CI skips Pixi setup for
-  New UI-only fixes, skips Node/GUI setup for Python-only fixes, and restores
-  the Chromium cache only when a `.browser.mjs` file changes.
+  `gui/next/tests/`, and changed desktop app targets (`*.test.mjs`, matching
+  `gui/app/scripts/run-node-tests.mjs`) directly under `gui/app/tests/` (up to
+  50 targets per suite), so CI skips Pixi setup for New UI-only fixes, enables
+  Pixi for Python or `gui/app` targets (because `gui/app` builds generate
+  server transport contracts with CLI Python), skips Node/GUI setup for
+  Python-only fixes, and restores the Chromium cache only when a
+  `.browser.mjs` file changes.
   - **Python (`tests/`):** AST diff hunks map changes to pytest targets.
     Executable module-level changes can select a whole module; imports,
     comments and docstrings alone don't. A changed helper under `tests/` can
@@ -333,27 +338,33 @@ it.
     reassignment dataflow analysis. Each replay tree installs its own locked
     `gui/next` dependencies (plus locked `gui/app` dependencies when
     `web-path-picker.browser.mjs` changes).
-  After running the selected tests on head, the job overlays head's `tests/`
-  and `gui/next/tests/` changes on a detached parent worktree and reruns the
-  same targets, with a shared 120 s test budget per side (across Python, New UI
-  unit and New UI browser invocations; dependency setup has a separate 180 s
-  timeout per command) and a 15-minute job timeout.
+  - **Desktop app (`gui/app/tests/*.test.mjs`):** shares the same static
+    top-level `node:test` AST case diffing (loaded from the trusted parent's
+    `gui/next` TypeScript 5 parser before running any head build), installs
+    locked `gui/app` dependencies and runs `npm run build` in disposable head
+    and parent worktrees, filters edited/added cases with
+    `--test-name-pattern`, and isolates `LOCALAPPDATA`/`XDG_DATA_HOME`.
+  After running the selected tests on head, the job overlays head's `tests/`,
+  `gui/next/tests/` and `gui/app/tests/` changes on a detached parent worktree
+  and reruns the same targets, with a shared 120 s test budget per side (across
+  Python, New UI unit, desktop app and New UI browser invocations; dependency
+  setup has a separate 180 s timeout per command) and a 15-minute job timeout.
   Policy code comes from the merge commit's base when it supports the required
   interface. The PR copy only bootstraps the rollout from the advisory base.
 - **Verdict:** `red-green` requires a passing head run and a matching test
   case that failed on the parent. A collection, import, hook, launch or preview
   error alone does not count, even in the matching module or file. No selected
   tests, all eligible tests passing on both sides, skipped tests without a
-  matching red, moved or cosmetically edited New UI cases, and unresolved New
-  UI declarations (such as dynamically named top-level tests, `describe`/`it`
+  matching red, moved or cosmetically edited GUI cases, and unresolved GUI
+  declarations (such as dynamically named top-level tests, `describe`/`it`
   wrappers, or edits outside static top-level `test(...)` calls) do not pass.
-  When a New UI fix only edits an unresolved test shape or an unsupported test
-  suite (for example `gui/app` tests outside `gui/next/tests/`), add a
-  qualifying Python or static top-level New UI regression test or request an
-  exemption. Test-only, docs-only and native-only fixes with no qualifying
-  regression test, as well as timeouts and infrastructure errors without
-  qualifying evidence, also block readiness.
-- **Exemption:** for an unsupported test harness (such as non-New-UI desktop
+  When a fix only edits an unresolved test shape or an unsupported test suite
+  (for example Go daemon, Rust/Tauri or Windows installer tests), add a
+  qualifying Python, New UI or `gui/app/tests/*.test.mjs` regression test or
+  request an exemption. Test-only, docs-only and native-only fixes with no
+  qualifying regression test, as well as timeouts and infrastructure errors
+  without qualifying evidence, also block readiness.
+- **Exemption:** for an unsupported test harness (such as Go daemon, Rust/Tauri
   or native-only fixes), unresolved dynamic tests that cannot be written as a
   supported regression case, unsupported-runner or otherwise untestable fixes,
   put `No-regression-test: <reason>` in the PR body and have the
@@ -624,7 +635,7 @@ Use the existing ready router, not a separate path allowlist:
 
 | Routed work | Local candidates beyond generic |
 |---|---|
-| CLI source/tests, shared runtime inputs, assets/native files read by CLI tests, or broad fallback | Non-empty CLI lanes: Ubuntu → Linux x64; macOS → macOS ARM64; Windows → Windows x64; ARM64 → Linux ARM64. Routed optional integrations add Linux x64 for CLI changes. |
+| CLI source/tests, shared runtime inputs, assets/native files read by CLI tests, or broad fallback | Non-empty CLI lanes: Ubuntu → Linux x64; macOS → macOS ARM64; Windows → Windows x64; ARM64 → Linux ARM64 (for platform-relevant paths, imputation selections, proven moves or broad fallback; full ARM64 runs nightly). Routed optional integrations add Linux x64 for CLI changes. |
 | Prose, docs, site or CI policy/workflows without CLI inputs | None. Keep routed docs, site, policy, OS smoke and optional-tool checks hosted if not covered. The owner prose fast path still applies. |
 | GUI/native-only without CLI inputs, or pure moves | Preserve the separate GUI/native gates and hosted move guards. |
 

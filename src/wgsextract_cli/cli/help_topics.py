@@ -2,7 +2,7 @@
 
 from wgsextract_cli.commands._help_topics import HELP_TOPICS
 
-from .help import HELP_SCHEMA, _heading, _name, dump_json
+from ._style import HELP_SCHEMA, _heading, _name, dump_json
 
 
 def topic_output(name: str, *, as_json: bool, color: bool) -> str | None:

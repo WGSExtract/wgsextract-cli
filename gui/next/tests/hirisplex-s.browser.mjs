@@ -5,15 +5,90 @@ import { assertMainFits, launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const title = "Eye, hair and skin colour (HIrisPlex-S)";
-const op = "extract/hirisplex-s";
+const op = "report/hirisplex-s";
+
+async function runConcurrent(promises) {
+  const results = await Promise.allSettled(promises);
+  const errors = results.filter((result) => result.status === "rejected").map((result) => result.reason);
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) throw new globalThis.AggregateError(errors, "Concurrent browser test flows failed");
+  return results.map((result) => result.value);
+}
+
+async function triggerDebouncedEstimate(
+  page,
+  url,
+  trigger = async () => undefined,
+  { matchRequest = () => true, waitForReady = async () => undefined, expectedDelayMs = 400 } = {}
+) {
+  const origin = new URL(url).origin;
+  const maxBudgetMs = expectedDelayMs + Math.min(1_000, expectedDelayMs);
+  const tickMs = Math.min(500, Math.max(100, Math.floor(expectedDelayMs / 2)));
+  const isMatch = (request) => {
+    const target = new URL(request.url());
+    return (
+      target.origin === origin &&
+      target.pathname === "/v1/estimate" &&
+      request.method() === "POST" &&
+      matchRequest(request)
+    );
+  };
+  let startedRequest = null;
+  const onRequest = (request) => {
+    if (!startedRequest && isMatch(request)) startedRequest = request;
+  };
+  page.on("request", onRequest);
+  let paused = false;
+  try {
+    let startTime;
+    for (let leadMs = 10; ; leadMs = Math.min(leadMs * 2, 50)) {
+      const now = await page.evaluate(() => Date.now());
+      try {
+        startTime = now + leadMs;
+        await page.clock.pauseAt(startTime);
+        paused = true;
+        break;
+      } catch (error) {
+        if (!/Cannot fast-forward to the past/i.test(String(error))) throw error;
+      }
+    }
+    await trigger();
+    await waitForReady();
+    await page.evaluate(
+      () => new Promise((resolve) => globalThis.queueMicrotask(() => globalThis.queueMicrotask(resolve)))
+    );
+    const deadlineTime = startTime + maxBudgetMs;
+    let currentTime = startTime;
+    while (!startedRequest && currentTime < deadlineTime) {
+      const step = Math.min(tickMs, deadlineTime - currentTime);
+      await page.clock.fastForward(step);
+      currentTime += step;
+      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+      if (startedRequest) break;
+    }
+    if (!startedRequest) {
+      startedRequest = await page.waitForRequest(isMatch, { timeout: 150 }).catch(() => null);
+    }
+    assert.ok(startedRequest, `Expected /v1/estimate to start within ${maxBudgetMs}ms of fake time`);
+    await page.clock.resume();
+    paused = false;
+    const settled = await startedRequest.response();
+    assert.ok(settled, "Expected response for /v1/estimate");
+    await settled.finished();
+    return { request: startedRequest, response: settled };
+  } finally {
+    if (paused) await page.clock.resume().catch(() => undefined);
+    page.off("request", onRequest);
+  }
+}
 
 test(
   "HIrisPlex-S on a person has one local export action and reloads saved coverage",
   { timeout: 45_000 },
   async (t) => {
-    const url = await startPreview(t, ["--mock-guided"]);
-    const browser = await launchBrowser(t);
+    const [url, browser] = await runConcurrent([startPreview(t, ["--mock-guided"]), launchBrowser(t)]);
     const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
+    await page.clock.install();
     const outbound = [];
     const external = [];
     await page.route(
@@ -86,14 +161,18 @@ test(
     await page.getByRole("link", { name: `More tasks for ${person.name}`, exact: true }).click();
     const main = page.getByRole("main");
     await main.getByRole("heading", { name: `Tasks for ${person.name}`, exact: true }).waitFor();
-    await main.getByRole("link", { name: title }).click();
-    await page.getByRole("heading", { name: title, exact: true }).waitFor();
+    const create = main.getByRole("button", { name: "Create CSV", exact: true });
+    await triggerDebouncedEstimate(page, url, () => main.getByRole("link", { name: title }).click(), {
+      waitForReady: async () => {
+        await page.getByRole("heading", { name: title, exact: true }).waitFor();
+        await create.waitFor();
+      },
+    });
     const sourceCard = page.getByRole("region", { name: "Source file", exact: true });
     await sourceCard.getByText(file.name, { exact: true }).waitFor(); // locator-guard: dynamic — mock fixture filename
     await sourceCard.getByText(/MIN_DP/).waitFor();
     await page.getByText(/upload the CSV yourself/).waitFor();
     await page.getByText(/predictions, not diagnoses/).waitFor();
-    const create = main.getByRole("button", { name: "Create CSV", exact: true });
     const options = main.getByText("All options", { exact: true });
     await create.click({ trial: true });
     assert.deepEqual(estimates.at(-1), { input: source, network: "off" });
@@ -104,7 +183,7 @@ test(
     await main.getByRole("textbox", { name: "Output folder" }).fill("/data/exports");
     await main.getByRole("combobox", { name: "Genome Build" }).selectOption({ label: "T2T CHM13 v2.0" });
     const minReads = main.getByRole("spinbutton", { name: "Minimum reads per marker" });
-    await minReads.fill("12");
+    await triggerDebouncedEstimate(page, url, () => minReads.fill("12"));
     assert.equal(await main.getByRole("textbox", { name: "Reference FASTA" }).count(), 0);
     await assertMainFits(page);
     await options.click();
@@ -131,6 +210,7 @@ test(
       globalThis.__GFC_API_TOKEN__ = "fixture-loopback-token";
     });
     const opened = page.waitForResponse(`${url}/api/docs/open`);
+    void opened.catch(() => undefined);
     await page.getByRole("button", { name: "Open Erasmus MC calculator" }).click();
     await opened;
     assert.deepEqual(external, [{ url: "https://hirisplex.erasmusmc.nl/" }]);
@@ -139,13 +219,13 @@ test(
 );
 
 test("HIrisPlex-S retries the original submission only after unknown_job", { timeout: 90_000 }, async (t) => {
-  const url = await startPreview(t, ["--mock-guided"]);
-  const browser = await launchBrowser(t);
+  const [url, browser] = await runConcurrent([startPreview(t, ["--mock-guided"]), launchBrowser(t)]);
   const page = await browser.newPage();
   page.setDefaultTimeout(25_000);
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
   });
+  await page.clock.install();
   await page.route(`${url}/v1/estimate`, (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
   const attempts = [];
   await page.route(`${url}/v1/ops/${op}`, (route) => {
@@ -195,7 +275,7 @@ test("HIrisPlex-S retries the original submission only after unknown_job", { tim
   const source = "/data/traits.gvcf.gz";
   await input.fill(source);
   await page.getByText("All options", { exact: true }).click();
-  await outdir.fill("/data/original");
+  await triggerDebouncedEstimate(page, url, () => outdir.fill("/data/original"));
   await create.click();
   await check.waitFor();
   assert.equal(await create.isDisabled(), true);

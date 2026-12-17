@@ -5,7 +5,9 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-from wgsextract_cli.core import runtime
+from wgsextract_cli.core import _managed_binary_paths, runtime
+from wgsextract_cli.core._context_state import active_settings
+from wgsextract_cli.core._managed_jar_dir import _managed_jar_dir_impl
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.pixi_tools import (
     _host_pixi_tool_command,
@@ -51,9 +53,7 @@ def get_tool_runtime(path: str | None) -> str:
 
 def get_jar_dir() -> str:
     """Returns the directory where JAR tools are expected to live."""
-    from wgsextract_cli.core.config import settings
-
-    configured = settings.get("jar_directory")
+    configured = active_settings().get("jar_directory")
     if configured and isinstance(configured, str):
         expanded_path = expand_path(configured)
         if Path(expanded_path).is_dir():
@@ -91,6 +91,10 @@ def get_tool_path(tool: str, *, fresh: bool = False) -> str | None:
         configured = _configured_file("granite_executable")
         if configured:
             return configured
+    if tool == "rgatk":
+        configured = _configured_file("rgatk_executable")
+        if configured:
+            return configured
     if tool == "discvrseq":
         return _path_tool(tool, fresh=fresh) or _discvrseq_command(fresh=fresh)
     return _host_or_managed_tool(tool, fresh=fresh)
@@ -117,51 +121,41 @@ def clear_tool_caches() -> None:
     _cached_host_fallback.cache_clear()
     tool_versions.clear()
     clear_pixi_caches()
-    if "wgsextract_cli.core.mimalloc" in sys.modules:
-        from wgsextract_cli.core.mimalloc import clear_allocator_caches
+    if (mimalloc_mod := sys.modules.get(f"{__package__}.mimalloc")) is not None:
+        clear_allocator = getattr(mimalloc_mod, "clear_allocator_caches", None)
+        if callable(clear_allocator):
+            clear_allocator()
+    if (remote_mod := sys.modules.get(f"{__package__}.remote_input")) is not None:
+        clear_remote = getattr(remote_mod, "clear_remote_input_cache", None)
+        if callable(clear_remote):
+            clear_remote()
 
-        clear_allocator_caches()
-    if "wgsextract_cli.core.remote_input" in sys.modules:
-        from wgsextract_cli.core.remote_input import clear_remote_input_cache
 
-        clear_remote_input_cache()
-
-
-def managed_jar_dir() -> Path:
-    """Writable directory where CLI-installed optional JAR tools are stored."""
-    from wgsextract_cli.core.config import settings
-
-    configured = settings.get("jar_directory")
-    if isinstance(configured, str) and configured.strip():
-        return Path(expand_path(configured.strip()))
-    # A machine install keeps them apart from its shared reference library,
-    # which every user may write to: jars are programs.
-    if install := runtime.machine_install():
-        return install.data_root / "jartools"
-    reflib = settings.get("reference_library")
-    if isinstance(reflib, str) and reflib.strip():
-        return Path(expand_path(reflib.strip()), "jartools")
-    return runtime.app_data_root() / "jartools"
+managed_jar_dir = _managed_jar_dir_impl
 
 
 def managed_executable(tool: str) -> str | None:
-    """``tool`` as ``deps install`` unpacked it from its official release."""
-    from wgsextract_cli.core.managed_binaries import (
-        MANAGED_BINARIES,
-        managed_executable,
-    )
-
-    return managed_executable(tool) if tool in MANAGED_BINARIES else None
+    """``tool`` as ``tools install`` unpacked it from its official release."""
+    catalog_mod = sys.modules.get(f"{__package__}.managed_binary_catalog")
+    if catalog_mod is not None:
+        catalog_fn = getattr(catalog_mod, "managed_executable", None)
+        catalog_map = getattr(catalog_mod, "MANAGED_BINARIES", None)
+        if callable(catalog_fn) and isinstance(catalog_map, dict):
+            if tool not in catalog_map:
+                return None
+            resolved = catalog_fn(tool)
+            return resolved if isinstance(resolved, str) else None
+    if not _managed_binary_paths.is_managed_binary_tool(tool):
+        return None
+    return _managed_binary_paths.managed_executable_in(tool, managed_jar_dir())
 
 
 def _configured_file(key: str) -> str | None:
-    from wgsextract_cli.core.config import settings
-
-    configured = settings.get(key)
+    configured = active_settings().get(key)
     if isinstance(configured, str) and configured.strip():
         resolved = Path(expand_path(configured.strip()))
         if resolved.is_file():
-            return str(resolved)
+            return str(resolved.resolve())
     return None
 
 

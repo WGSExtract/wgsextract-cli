@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import filecmp
+import hashlib
 import logging
 import os
 import shutil
@@ -12,7 +13,9 @@ from pathlib import Path
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME, BOOTSTRAP_VERSION
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.liftover_chains import CHAINS
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.ref_library.layout import DOWNLOAD_DIRS, LEGACY_DOWNLOADS_DIR
 from wgsextract_cli.core.results import manifest_path_for
@@ -25,6 +28,12 @@ BOOTSTRAP_MARKER_PREFIX = ".bootstrap-"
 LEGACY_BOOTSTRAP_SENTINELS = (
     "chm13v2-grch38.chain",
     "hg19-chm13v2.chain",
+    "microarray/raw_file_templates/head/MyHeritage_V2.csv",
+    "xgen_plus_spikein.GRCh38num.bed",
+)
+BOOTSTRAP_SUPPORT_SENTINELS = (
+    "chm13v2-grch38.chain.gz",
+    "hg19-chm13v2.chain.gz",
     "microarray/raw_file_templates/head/MyHeritage_V2.csv",
     "xgen_plus_spikein.GRCh38num.bed",
 )
@@ -67,8 +76,11 @@ def bootstrap_guarded_paths(library: Path) -> Iterator[Path]:
     yield library / "genomes"
     yield library / "manifests"
     yield manifest_path_for(library / "bootstrap")
-    for name in LEGACY_BOOTSTRAP_SENTINELS:
+    for name in (*LEGACY_BOOTSTRAP_SENTINELS, *BOOTSTRAP_SUPPORT_SENTINELS):
         yield library / name
+    for chain in CHAINS.values():
+        if chain.legacy_name is not None:
+            yield library / chain.legacy_name
 
     if not library.is_dir():
         return
@@ -124,6 +136,19 @@ def normalize_bootstrap_layout(reflib_dir: str) -> None:
         if nested.is_dir() and not os.listdir(nested):
             nested.rmdir()
     _remove_macos_metadata(reflib_dir)
+    for chain in CHAINS.values():
+        if chain.legacy_name is None:
+            continue
+        obsolete = Path(reflib_dir, chain.legacy_name)
+        replacement = Path(reflib_dir, chain.name)
+        if (
+            read_scope.may_follow(obsolete)
+            and obsolete.is_file()
+            and not obsolete.is_symlink()
+            and _matches_pinned_sha256(replacement, chain.sha256)
+        ):
+            with contextlib.suppress(OSError):
+                obsolete.unlink()
     # The archive still carries an empty ref/; downloads now go in downloads/.
     legacy = Path(reflib_dir, LEGACY_DOWNLOADS_DIR)
     if (
@@ -134,6 +159,17 @@ def normalize_bootstrap_layout(reflib_dir: str) -> None:
     ):
         with contextlib.suppress(OSError):  # something was just written there
             legacy.rmdir()
+
+
+def _matches_pinned_sha256(path: Path, expected_sha256: str) -> bool:
+    if not read_scope.may_follow(path) or path.is_symlink() or not path.is_file():
+        return False
+    try:
+        with reference_read(path), path.open("rb") as handle:
+            digest = hashlib.file_digest(handle, "sha256").hexdigest()
+    except (OSError, OnlineOnlyError):
+        return False
+    return digest == expected_sha256
 
 
 def _merge_directory(

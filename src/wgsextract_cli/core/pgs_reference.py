@@ -48,6 +48,7 @@ FOLDER = "pgs"
 NAME = "wgsextract-pgs-hgdp1kg-v2.npz"
 URL = f"https://github.com/WGSExtract/wgsextract-cli/releases/download/pgs-ref-2/{NAME}"
 SHA256 = "401be7fe9a66d925462f883a85d019210aa2e7e520a29dc8e7bf4c7381e93bf5"
+SIZE = 29_973_390
 BUILD = "GRCh38"
 # The Catalog scoring files the reference was built from, by SHA-256. Only
 # these get a percentile, so other scores never download the reference.
@@ -370,3 +371,80 @@ def load(
                 "delete it and run again."
             )
     return _load(str(file), file.stat().st_mtime)
+
+
+def select_pgs_ids(
+    *,
+    pgs_id: str | None,
+    pgs_ids: tuple[str, ...] | None,
+    trait: str | None,
+    strict: bool = True,
+) -> tuple[str, ...]:
+    """Resolve Catalog PGS IDs from ``--trait``, ``--pgs-id``, or ``--pgs-ids``."""
+    from wgsextract_cli.core import pgs
+    from wgsextract_cli.core.utils import UsageError
+
+    selected = pgs_id
+    if trait:
+        if trait not in pgs.CURATED:
+            if strict:
+                raise UsageError(
+                    f"Unknown trait {trait!r}. Choose: {', '.join(pgs.CURATED)}"
+                )
+            return ()
+        selected = pgs.CURATED[trait]
+    return tuple(pgs_ids) if pgs_ids else ((selected,) if selected else ())
+
+
+def needs_calibration_reference_for(
+    *,
+    build: str,
+    scoring_file: Path | None,
+    pgs_id: str | None,
+    pgs_ids: tuple[str, ...] | None,
+    trait: str | None,
+    outdir: Path | None,
+    input_path: Path,
+    will_refresh: bool = False,
+) -> bool | None:
+    """Whether ``health pgs`` will load the HGDP+1KG calibration and ancestry references."""
+    from wgsextract_cli.core import online_only, read_scope
+
+    with online_only.local_reads_only():
+        if build != BUILD:
+            return False
+        if scoring_file:
+            try:
+                if not (read_scope.may_follow(scoring_file) and scoring_file.is_file()):
+                    return False
+                if not online_only.may_read(scoring_file):
+                    return None
+                return calibrated_score_id(file_sha256(scoring_file), build) is not None
+            except OSError:
+                return False
+        ids = select_pgs_ids(pgs_id=pgs_id, pgs_ids=pgs_ids, trait=trait, strict=False)
+        if not ids:
+            return False
+        folder = (outdir or input_path.parent) / "pgs_catalog"
+        for item in ids:
+            if will_refresh and item in CALIBRATED_IDS:
+                return True
+            scoring_path = folder / f"{item}_{build}.txt.gz"
+            try:
+                # A cached online-only file falls back to the calibrated IDs.
+                if (
+                    read_scope.may_follow(scoring_path)
+                    and scoring_path.is_file()
+                    and online_only.may_read(scoring_path)
+                ):
+                    if (
+                        calibrated_score_id(file_sha256(scoring_path), build)
+                        is not None
+                    ):
+                        return True
+                    continue
+            except OSError:
+                continue
+            if item in CALIBRATED_IDS:
+                return True
+        return False

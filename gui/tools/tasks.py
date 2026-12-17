@@ -85,7 +85,8 @@ def lint(_: str) -> list[Command]:
         npm("run", "check"),
         [
             "node",
-            f"{APP_DIR}/dist/web/src/server/bundle-validate-cli.js",
+            f"{APP_DIR}/scripts/run-daemon.mjs",
+            "validate-bundle",
             "--quiet",
             *bundle_paths(),
         ],

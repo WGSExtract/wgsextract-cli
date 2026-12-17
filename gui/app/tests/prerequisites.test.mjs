@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -9,9 +8,7 @@ globalThis.localStorage = { getItem: () => null, setItem() {} };
 globalThis.window = { innerHeight: 900 };
 globalThis.document = { querySelector: () => null };
 
-const { missingPrerequisites, installPrerequisite } = await import("../dist/web/src/server/prerequisites.js");
-const { loadLocalizedBundle } = await import("../dist/web/src/server/bundle-loader.js");
-const { exampleBundleCopy } = await import("./example-bundle.mjs");
+const { loadLocalizedBundleFixture } = await import("./manifest-fixture.mjs");
 const { createInitialState, state } = await import("../dist/web/src/client/state.js");
 const { runAction } = await import("../dist/web/src/client/operations.js");
 const { cancelPendingPrerequisites, continuePendingPrerequisites, installPendingPrerequisites } = await import("../dist/web/src/client/operations-prerequisites-dialog.js");
@@ -21,7 +18,7 @@ const { localizationLabels, parseTomlStrings } = await import("../dist/shared/lo
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const englishLabels = localizationLabels(parseTomlStrings(await readFile(path.join(repoRoot, "resources/BuiltinStrings/strings.en.toml"), "utf8")));
 const cram = "/data/sample.cram";
-const hs37d5 = { id: "hs37d5", kind: "genome", name: "hs37d5", installArguments: ["ref", "library", "--install", "hs37d5"] };
+const hs37d5 = { id: "hs37d5", kind: "genome", name: "hs37d5", installArguments: ["ref", "get", "hs37d5"] };
 
 function manifest() {
   return {
@@ -38,113 +35,6 @@ function manifest() {
 
 const context = { fieldValues: { bam_path: cram }, checkedOptions: {}, configValues: {}, rowValues: {} };
 
-/** A runProcess whose check reports `missing` (the current value each time it runs), recording every command. */
-function fakeProcesses(missing) {
-  const calls = [];
-  const runProcess = async (executable, args) => {
-    calls.push([executable, ...args]);
-    const isCheck = args[0] === "needs" || (args[0] === "ref" && args[1] === "needs");
-    return { exitCode: 0, stdout: isCheck ? `log line\n${JSON.stringify({ missing: missing.current })}\n` : "", stderr: "" };
-  };
-  return { calls, runProcess };
-}
-
-test("the check is given the action's command line, after its executable's prefix", async () => {
-  const { calls, runProcess } = fakeProcesses({ current: [hs37d5] });
-  const action = { id: "snp", title: "SNPs", command: { executable: "tool-calls", arguments: ["snp", "--input", "{{bam_path}}"] } };
-
-  const missing = await missingPrerequisites(manifest(), action, context, tmpdir(), runProcess);
-
-  assert.deepEqual(missing, [hs37d5]);
-  assert.deepEqual(calls, [["tool", "needs", "--", "calls", "snp", "--input", cram]]);
-});
-
-test("an action of another executable, or a check that fails, needs nothing", async (t) => {
-  t.mock.method(console, "warn", () => {});
-  const { calls, runProcess } = fakeProcesses({ current: [hs37d5] });
-  const other = { id: "fastqc", title: "FastQC", command: { executable: "fastqc", arguments: ["{{bam_path}}"] } };
-  assert.deepEqual(await missingPrerequisites(manifest(), other, context, tmpdir(), runProcess), []);
-  assert.deepEqual(calls, []);
-
-  const action = { id: "info", title: "Info", command: { executable: "tool", arguments: ["info"] } };
-  const failing = async () => ({ exitCode: 1, stdout: "", stderr: "boom" });
-  assert.deepEqual(await missingPrerequisites(manifest(), action, context, tmpdir(), failing), []);
-  const garbled = async () => ({ exitCode: 0, stdout: "not json", stderr: "" });
-  assert.deepEqual(await missingPrerequisites(manifest(), action, context, tmpdir(), garbled), []);
-});
-
-test("an install runs the arguments the check reports now, never ones the page sends", async () => {
-  const missing = { current: [hs37d5] };
-  const { calls, runProcess } = fakeProcesses(missing);
-  const action = { id: "info", title: "Info", command: { executable: "tool", arguments: ["info", "--input", "{{bam_path}}"] } };
-
-  const result = await installPrerequisite(manifest(), action, "hs37d5", context, undefined, tmpdir(), runProcess, () => {}, () => undefined);
-
-  assert.equal(result.exitCode, 0);
-  assert.deepEqual(calls.at(-1), ["tool", "ref", "library", "--install", "hs37d5"]);
-});
-
-test("an item installed meanwhile completes at once; a failing check or an uninstallable item is an error", async () => {
-  const missing = { current: [] };
-  const { calls, runProcess } = fakeProcesses(missing);
-  const action = { id: "info", title: "Info", command: { executable: "tool", arguments: ["info", "--input", "{{bam_path}}"] } };
-  const events = [];
-
-  const result = await installPrerequisite(manifest(), action, "hs37d5", context, undefined, tmpdir(), runProcess, (event) => events.push(event), () => undefined);
-
-  assert.equal(result.exitCode, 0);
-  assert.deepEqual(events.map((event) => event.type), ["complete"]);
-  assert.equal(calls.length, 1, "only the check ran");
-  const failing = async () => ({ exitCode: 1, stdout: "", stderr: "boom" });
-  await assert.rejects(
-    installPrerequisite(manifest(), action, "hs37d5", context, undefined, tmpdir(), failing, () => {}, () => undefined),
-    /exited 1: boom/,
-  );
-  missing.current = [{ ...hs37d5, installArguments: null }];
-  await assert.rejects(
-    installPrerequisite(manifest(), action, "hs37d5", context, undefined, tmpdir(), runProcess, () => {}, () => undefined),
-    /can't install hs37d5/,
-  );
-});
-
-test("WGSExtract checks its wgsextract actions with `ref needs`, and Unalign through the command its wrapper runs", async (t) => {
-  const workspace = await exampleBundleCopy(t);
-  const bundle = await loadLocalizedBundle("en", repoRoot, workspace, workspace);
-  const actions = bundle.manifest.pages.flatMap((page) => page.sections ?? []).flatMap((section) => section.actions ?? []);
-  const basicInfo = actions.find((action) => action.id === "basic-info");
-  const unalign = actions.find((action) => action.id === "bam-unalign");
-  const wgsContext = { ...context, fieldValues: { bam_path: cram, out_dir: "/out" }, bundleRootPath: workspace };
-  const { calls, runProcess } = fakeProcesses({ current: [] });
-
-  await missingPrerequisites(bundle.manifest, basicInfo, wgsContext, workspace, runProcess);
-  await missingPrerequisites(bundle.manifest, unalign, wgsContext, workspace, runProcess);
-
-  const checked = calls.map((call) => call.slice(1));
-  assert.deepEqual(checked, [
-    ["ref", "needs", "--report-json", "--", "info", "--input", cram],
-    ["ref", "needs", "--report-json", "--", "bam", "unalign", "--input", cram],
-  ]);
-  assert.equal(bundle.manifest.prerequisites.kindLabels.genome, "%{name} reference genome");
-});
-
-test("WGSExtract's Microarray omits --ref so the CLI always resolves the reference genome from the BAM/CRAM", async (t) => {
-  const workspace = await exampleBundleCopy(t);
-  const bundle = await loadLocalizedBundle("en", repoRoot, workspace, workspace);
-  const actions = bundle.manifest.pages.flatMap((page) => page.sections ?? []).flatMap((section) => section.actions ?? []);
-  const generate = actions.find((action) => action.id === "microarray-generate");
-  const { calls, runProcess } = fakeProcesses({ current: [] });
-  const fields = { bam_path: cram, microarray_input_source: "bam_path", microarray_formats: "23andme_v5" };
-
-  await missingPrerequisites(bundle.manifest, generate, { ...context, fieldValues: { ...fields, ref_fasta: "/ref/hs37d5.fa.gz" }, bundleRootPath: workspace }, workspace, runProcess);
-
-  const [checked] = calls.map((call) => call.slice(1));
-  assert.deepEqual(checked, ["ref", "needs", "--report-json", "--", "microarray", "--input", cram, "--formats", "23andme_v5"]);
-});
-
-/**
- * Answers the client's requests: the check reports `missing.current` (after `onCheck`, which may change the
- * world meanwhile); an install installs everything; runs and installs finish with exit 0.
- */
 function fakeServer(t, missing, onCheck = () => {}) {
   const requests = [];
   const originalFetch = globalThis.fetch;
@@ -170,7 +60,7 @@ function fakeServer(t, missing, onCheck = () => {}) {
 function holdBack(t, missing, onCheck) {
   Object.assign(state, createInitialState(), { manifest: manifest(), labels: englishLabels });
   const requests = fakeServer(t, missing, onCheck);
-  const action = { id: "info", title: "Info", command: { executable: "tool", arguments: ["info", "--input", "{{bam_path}}"] } };
+  const action = { id: "inspect", title: "Inspect", command: { executable: "tool", arguments: ["inspect", "--input", "{{bam_path}}"] } };
   const reference = { pageID: "main", sectionID: "info", actionID: "info" };
   return { action, reference, requests, urls: () => requests.map((request) => request.url) };
 }
@@ -251,25 +141,13 @@ test("data the app can't install offers no Install button", async (t) => {
 });
 
 test("WGSExtract Viewer action checks its BAM/CRAM reference genome and offers Install and Continue, Continue, or Cancel", async (t) => {
-  const workspace = await exampleBundleCopy(t);
-  const bundle = await loadLocalizedBundle("en", repoRoot, workspace, workspace);
+  const bundle = await loadLocalizedBundleFixture("en", repoRoot, path.join(repoRoot, "examples", "WGSExtract"));
   const viewBam = bundle.manifest.pages
     .flatMap((page) => page.sections ?? [])
     .flatMap((section) => section.actions ?? [])
     .find((action) => action.id === "view-bam");
   assert.ok(viewBam, "view-bam action exists");
 
-  // Server check & install work for viewerInput actions via prerequisiteArguments.
-  const serverMissing = { current: [hs37d5] };
-  const { calls, runProcess } = fakeProcesses(serverMissing);
-  const wgsContext = { ...context, fieldValues: { bam_path: cram }, bundleRootPath: workspace };
-  assert.deepEqual(await missingPrerequisites(bundle.manifest, viewBam, wgsContext, workspace, runProcess), [hs37d5]);
-  assert.deepEqual(calls[0].slice(1), ["ref", "needs", "--report-json", "--", "bam", "to-cram", "--input", cram]);
-  const installed = await installPrerequisite(bundle.manifest, viewBam, "hs37d5", wgsContext, undefined, workspace, runProcess, () => {}, () => undefined);
-  assert.equal(installed.exitCode, 0);
-  assert.deepEqual(calls.at(-1).slice(1), ["ref", "library", "--install", "hs37d5"]);
-
-  // Client dialog: Cancel, Continue (still missing -> installed), and Install and Continue.
   const clientMissing = { current: [hs37d5] };
   Object.assign(state, createInitialState(), { manifest: bundle.manifest, labels: englishLabels, fieldValues: { bam_path: cram } });
   const requests = fakeServer(t, clientMissing);

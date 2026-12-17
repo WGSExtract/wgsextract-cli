@@ -1,4 +1,4 @@
-"""``qc``: quality reports for reads and variants, and fake test data.
+"""``qc``: quality reports for reads and variants.
 
 ``fastp`` trims reads; ``fastqc``, ``vcf`` and ``multiqc`` report on reads,
 variants and earlier results. Outputs go to ``outdir``, else beside the
@@ -28,14 +28,27 @@ from ._shared import outdir_param as outdir_param
 from ._shared import ref_param as ref_param
 from ._shared import threads_param as threads_param
 from ._specs.qc import SVD_PANEL_SUFFIXES as SVD_PANEL_SUFFIXES
-from ._specs.qc import FakeDataParams as FakeDataParams
 from ._specs.qc import FastpParams as FastpParams
 from ._specs.qc import FastqcParams as FastqcParams
-from ._specs.qc import MultiqcMetricsParams as MultiqcMetricsParams
 from ._specs.qc import MultiqcParams as MultiqcParams
 from ._specs.qc import QcContaminationParams as QcContaminationParams
+from ._specs.qc import QcCoverageParams as QcCoverageParams
 from ._specs.qc import QcVcfParams as QcVcfParams
 from ._specs.qc import _reports_input as _reports_input
+
+
+def coverage(
+    params: QcCoverageParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Exact coverage (or with ``quick=True``, a sampled estimate); outputs the
+    coverage table (or the depth-bins TSV)."""
+    from wgsextract_cli.commands.info.runner import run_info
+
+    return execute(params, run_info, progress=progress, cancel=cancel, check=check)
 
 
 def fastp(
@@ -72,25 +85,12 @@ def multiqc(
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Write the MultiQC report (output role ``multiqc_report``)."""
+    """Write the MultiQC report (output role ``multiqc_report``), or only the
+    custom-content files (``multiqc_custom_content``) when ``metrics_only`` is
+    set."""
     from wgsextract_cli.commands.qc.commands import run_multiqc
 
     return execute(params, run_multiqc, progress=progress, cancel=cancel, check=check)
-
-
-def multiqc_metrics(
-    params: MultiqcMetricsParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Write the custom-content files (output role ``multiqc_custom_content``)."""
-    from wgsextract_cli.commands.qc.commands import run_multiqc_metrics
-
-    return execute(
-        params, run_multiqc_metrics, progress=progress, cancel=cancel, check=check
-    )
 
 
 def vcf(
@@ -122,33 +122,17 @@ def contamination(
     )
 
 
-def fake_data(
-    params: FakeDataParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Generate the fake data (output roles ``reference``, ``alignment``,
-    ``variants``, ``fastq_r1`` and ``fastq_r2``, by type)."""
-    from wgsextract_cli.commands.qc import run_fake_data
-
-    return execute(params, run_fake_data, progress=progress, cancel=cancel, check=check)
-
-
 __all__ = [
-    "FakeDataParams",
     "FastpParams",
     "FastqcParams",
-    "MultiqcMetricsParams",
     "MultiqcParams",
     "QcContaminationParams",
+    "QcCoverageParams",
     "QcVcfParams",
     "contamination",
-    "fake_data",
+    "coverage",
     "fastp",
     "fastqc",
     "multiqc",
-    "multiqc_metrics",
     "vcf",
 ]

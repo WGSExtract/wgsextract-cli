@@ -32,6 +32,7 @@ type WorkerRequest struct {
 	ApprovedDownloadPlan *string        `json:"approved_download_plan"`
 	ApprovedOnlineOnly   []string       `json:"approved_online_only"`
 	Config               *string        `json:"config"`
+	WorkspaceDir         *string        `json:"workspace_dir,omitempty"`
 	WorkingCopyOverrides map[string]any `json:"working_copy_overrides"`
 	Debug                bool           `json:"debug"`
 	Allowed              []string       `json:"allowed"`
@@ -99,6 +100,7 @@ func ParseWorkerLine(line []byte) (WorkerEvent, bool) {
 		if err := json.Unmarshal(trimmed, &p); err != nil {
 			return WorkerEvent{}, false
 		}
+		p.BytesPerSecond = validBytesPerSecond(p.BytesPerSecond)
 		return WorkerEvent{
 			Event:    "progress",
 			Progress: &p,
@@ -109,8 +111,10 @@ func ParseWorkerLine(line []byte) (WorkerEvent, bool) {
 		if !ok || bytes.Equal(bytes.TrimSpace(rawRes), []byte("null")) {
 			return WorkerEvent{Event: "result"}, true
 		}
+		dec := json.NewDecoder(bytes.NewReader(rawRes))
+		dec.UseNumber()
 		var res map[string]any
-		if err := json.Unmarshal(rawRes, &res); err != nil {
+		if err := dec.Decode(&res); err != nil {
 			return WorkerEvent{}, false
 		}
 		return WorkerEvent{
@@ -242,10 +246,11 @@ type WorkerSpawner interface {
 // ExecWorkerSpawner spawns the real worker.py (or any configured executable/args)
 // isolated in its own OS process group via daemon/internal/runner.
 type ExecWorkerSpawner struct {
-	Executable string
-	Args       []string
-	Cwd        string
-	Env        []string
+	Executable    string
+	ResolvePython func() (executable string, extraEnv []string)
+	Args          []string
+	Cwd           string
+	Env           []string
 	// TerminateTree optionally overrides runner.TerminateProcessTree (for tests).
 	TerminateTree func(ctx context.Context, pid int, grace time.Duration) error
 }
@@ -257,10 +262,24 @@ func (s *ExecWorkerSpawner) Spawn(ctx context.Context, spec WorkerLaunchSpec) (W
 		return nil, ctx.Err()
 	}
 	executable := s.Executable
+	resolvedEnv := s.Env
 	args := s.Args
+	if executable == "" && s.ResolvePython != nil {
+		if dynExe, dynEnv := s.ResolvePython(); dynExe != "" {
+			executable = dynExe
+			if resolvedEnv == nil && dynEnv != nil {
+				resolvedEnv = dynEnv
+			}
+			if len(args) == 0 {
+				args = []string{"-m", "wgsextract_cli.server.worker"}
+			}
+		}
+	}
 	if executable == "" {
 		executable = "python3"
-		args = []string{"-m", "wgsextract_cli.server.worker"}
+		if len(args) == 0 {
+			args = []string{"-m", "wgsextract_cli.server.worker"}
+		}
 	}
 	resolved, err := runner.PlatformCommand(executable, args)
 	if err != nil {
@@ -274,11 +293,11 @@ func (s *ExecWorkerSpawner) Spawn(ctx context.Context, spec WorkerLaunchSpec) (W
 		cmd.Dir = s.Cwd
 	}
 	if spec.Env != nil {
-		cmd.Env = scrubBridgeEnv(spec.Env)
-	} else if s.Env != nil {
-		cmd.Env = scrubBridgeEnv(s.Env)
+		cmd.Env = pythonBridgeEnvWithDir(spec.Env, resolved.Executable, cmd.Dir)
+	} else if resolvedEnv != nil {
+		cmd.Env = pythonBridgeEnvWithDir(resolvedEnv, resolved.Executable, cmd.Dir)
 	} else {
-		cmd.Env = scrubBridgeEnv(nil)
+		cmd.Env = pythonBridgeEnvWithDir(nil, resolved.Executable, cmd.Dir)
 	}
 	runner.ConfigureProcessGroup(cmd, false)
 

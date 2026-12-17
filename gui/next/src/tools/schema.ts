@@ -59,12 +59,30 @@ export function pathPicker(op: string, field: Field) {
         (op === "health/callability" && field.name === "ref")));
   const mode = folder
     ? "folder"
-    : /^output(?:_file)?$/.test(field.name)
+    : /^output(?:_file|_r2)?$/.test(field.name)
       ? "output"
       : declared === "file_or_directory"
         ? "file-or-folder"
         : "file";
   return { mode, reference: !folder && ["ref", "input_ref"].includes(field.name) } as const;
+}
+
+export function effectiveToolSchema(
+  op: string,
+  schema: InputSchema,
+  drafts: Readonly<Record<string, Draft>>
+): InputSchema {
+  if (op !== "reads/convert" || drafts.to !== "ubam") return schema;
+  const properties = { ...schema.properties };
+  let changed = false;
+  for (const name of ["r1", "r2"] as const) {
+    const field = properties[name];
+    if (field && field.format !== "path") {
+      properties[name] = { ...field, format: "path", "x-ui-path-kind": "file" };
+      changed = true;
+    }
+  }
+  return changed ? { ...schema, properties } : schema;
 }
 
 export function groupedFields(schema: InputSchema, op?: string) {

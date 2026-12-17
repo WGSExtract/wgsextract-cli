@@ -10,6 +10,8 @@ import pytest
 from test_ci_failures import ReplayGitHub, ledger_comments, passed_job, recorded
 
 from scripts.ci_failures import Observer
+from scripts.ci_github import Evidence
+from scripts.ci_policy import classify
 from scripts.ci_quarantine import Quarantine
 
 
@@ -345,3 +347,66 @@ def test_pr_change_during_audit_blocks_retry_before_new_run_exists(
     Observer(api).process(api.run)
     assert api.retried == []
     assert any("not dispatched" in comment for comment in ledger_comments(api))
+
+
+def test_2776_indented_nested_subprocess_pytest_errors_are_not_reported_as_flaky() -> (
+    None
+):
+    real_log = "\n".join(
+        [
+            "2026-12-17T00:22:25.0466560Z E         =========================== short test summary info ============================",
+            "2026-12-17T00:22:25.0468230Z E         ERROR out/pytest-tmp/popen-gw1/test_2762_shared_monotonic_dea0/test_shared_budget.py::test_sum_exceeds_single_deadline - tests.timeout_guard.TestTimeoutError: Test setup timed out after 1.5s total budget (1.50s remaining in setup) (out/pytest-tmp/popen-gw1/test_2762_shared_monotonic_dea0/test_shared_budget.py::test_sum_exceeds_single_deadline)",
+            "2026-12-17T00:22:25.0469700Z E         1 passed, 1 error in 1.80s",
+            "2026-12-17T00:22:25.0708360Z =========================== short test summary info ============================",
+            "2026-12-17T00:22:25.3235900Z FAILED tests/test_ci_test_timeouts.py::test_2762_shared_monotonic_deadline_spans_setup_and_call - AssertionError: .E                                                                       [100%]",
+            "2026-12-17T00:22:25.3247750Z   =========================== short test summary info ============================",
+            "2026-12-17T00:22:25.3250110Z   ERROR out/pytest-tmp/popen-gw1/test_2762_shared_monotonic_dea0/test_shared_budget.py::test_sum_exceeds_single_deadline - tests.timeout_guard.TestTimeoutError: Test setup timed out after 1.5s total budget (1.50s remaining in setup) (out/pytest-tmp/popen-gw1/test_2762_shared_monotonic_dea0/test_shared_budget.py::test_sum_exceeds_single_deadline)",
+            "2026-12-17T00:22:25.3251530Z   1 passed, 1 error in 1.80s",
+        ]
+    )
+    expected_test = (
+        "tests/test_ci_test_timeouts.py::"
+        "test_2762_shared_monotonic_deadline_spans_setup_and_call"
+    )
+    failure = classify(recorded("test_failure"), Evidence("", real_log))
+    assert failure.tests == [expected_test]
+
+    api = ReplayGitHub()
+    api.evidence_text = real_log
+    api.run.update(run_attempt=2, conclusion="success")
+    api.jobs[2] = [passed_job()]
+    Observer(api).process(api.run)
+    titles = [issue["title"] for issue in api.issues]
+    assert titles == [f"Flaky: {expected_test}"]
+
+
+def test_2776_classify_ignores_indented_and_non_repository_test_paths() -> None:
+    log = "\n".join(
+        [
+            "2026-12-17T00:22:25.3235900Z   FAILED tests/test_indented.py::test_one - AssertionError",
+            "2026-12-17T00:22:25.3235900Z   ERROR tests/test_indented.py::test_two - RuntimeError",
+            "E   FAILED tests/test_indented.py::test_three - AssertionError",
+            "  FAILED tests/test_indented.py::test_four - AssertionError",
+            "2026-12-17T00:22:25.3235900Z ERROR out/pytest-tmp/popen-gw1/test_shared.py::test_temp - AssertionError",
+            r"2026-12-17T00:22:25.3235900Z ERROR out\pytest-tmp\popen-gw1\test_shared.py::test_win_temp - AssertionError",
+            "FAILED tmp/test_scratch.py::test_tmp - AssertionError",
+            "FAILED ./tmp/test_scratch.py::test_dot_tmp - AssertionError",
+            "FAILED /tmp/pytest-of-runner/test_abs.py::test_abs - AssertionError",
+            r"ERROR C:\Temp\pytest-tmp\test_win.py::test_drive_c - RuntimeError",
+            r"ERROR D:\temp\test_win.py::test_drive_d - RuntimeError",
+            "FAILED ../outside/test_escape.py::test_parent - AssertionError",
+            "2026-12-17T00:22:25.3235900Z FAILED tests/test_alpha.py::test_ok - AssertionError",
+            "2026-12-17T00:22:25.3235900Z \x1b[31mERROR\x1b[0m tests/test_beta.py::test_ansi - RuntimeError",
+            r"FAILED tests\test_win.py::test_path[one path] - AssertionError",
+            "ERROR packaging/windows-arm64/tests/test_pkg.py::test_nested\r",
+        ]
+    )
+    failure = classify(recorded("test_failure"), Evidence("", log))
+    assert failure.tests == sorted(
+        [
+            "tests/test_alpha.py::test_ok",
+            "tests/test_beta.py::test_ansi",
+            r"tests\test_win.py::test_path[one path]",
+            "packaging/windows-arm64/tests/test_pkg.py::test_nested",
+        ]
+    )

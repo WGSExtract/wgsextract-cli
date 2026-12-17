@@ -312,6 +312,22 @@ test("renders setup status for settings bundles with and without setup steps", a
   assert.equal(setupNeedsAttention(), false);
   assert.equal(renderSetupGlobalStatusBar(), "");
 
+  // When CLI runtime is ready without a recorded setupRun, suppress the Run Setup global banner
+  // without fabricating setup step completion.
+  state.setupRun = null;
+  state.cliRuntimeReady = true;
+  assert.equal(setupNeedsAttention(), false);
+  assert.equal(renderSetupGlobalStatusBar(), "");
+  html = renderSetupStatusSection();
+  assert.match(html, /Run Setup/);
+  assert.doesNotMatch(html, /Rerun Setup/);
+
+  // A real failed setupRun still demands attention even when cliRuntimeReady is true.
+  state.setupRun = { status: "failed", currentStepID: null, results: [] };
+  assert.equal(setupNeedsAttention(), true);
+  assert.match(renderSetupGlobalStatusBar(), /setup-global-banner/);
+  state.cliRuntimeReady = false;
+
   state.manifest.setup.steps = [];
   state.setupRun = null;
   html = renderSetupStatusSection();
@@ -551,12 +567,12 @@ test("a library list hides rows only Advanced uses in Basic, and tagged rows whi
     rowCommandsValue: "usedBy",
     hideRows: { label: "Hide built-in", tags: ["mandatory"] },
     rows: [
-      { id: "samtools", values: { usedBy: "vcf info" }, tags: [{ id: "mandatory" }] },
+      { id: "samtools", values: { usedBy: "inspect" }, tags: [{ id: "mandatory" }] },
       { id: "deepvariant", values: { usedBy: "call small --caller deepvariant" } },
       { id: "plain", values: { usedBy: "" } },
     ],
   };
-  const manifest = { pages: [{ id: "vcf", sections: [{ id: "s", actions: [{ id: "info", command: { executable: "x", arguments: ["vcf", "info"] } }] }] }] };
+  const manifest = { pages: [{ id: "vcf", sections: [{ id: "s", actions: [{ id: "inspect", command: { executable: "x", arguments: ["inspect"] } }] }] }] };
 
   assert.deepEqual(modeRows(control, manifest, "basic").map((row) => row.id), ["samtools", "plain"]);
   assert.deepEqual(modeRows(control, manifest, "advanced").map((row) => row.id), ["samtools", "deepvariant", "plain"]);
@@ -627,8 +643,8 @@ test("an action keeps other pages' library lists cached unless it is in their co
     Object.assign(state, createInitialState(), {
       manifest: {
         pages: [
-          { id: "tools", sections: [{ id: "s", controls: [list("tools", ["--json", "deps", "list"])] }] },
-          { id: "genomes", sections: [{ id: "s", controls: [list("genomes", ["--json", "ref", "library", "--list", "{{ref_path}}"])] }] },
+          { id: "tools", sections: [{ id: "s", controls: [list("tools", ["--json", "tools", "list"])] }] },
+          { id: "genomes", sections: [{ id: "s", controls: [list("genomes", ["--json", "ref", "list", "{{ref_path}}"])] }] },
           { id: "vcf", sections: [{ id: "s", controls: [{ id: "callers", kind: "dropdown", dataSource: { path: "x" } }] }] },
         ],
       },
@@ -637,12 +653,12 @@ test("an action keeps other pages' library lists cached unless it is in their co
   };
   const cached = () => [...state.dataSourcePayloads.keys()].sort();
 
-  assert.equal(commandFamily(["--json", "deps", "list"]), "deps");
+  assert.equal(commandFamily(["--json", "tools", "list"]), "tools");
   reset();
   invalidateAfterAction({ id: "call", command: { executable: "x", arguments: ["call", "all"] } }, "vcf");
   assert.deepEqual(cached(), ["control:genomes", "control:tools"]);
   reset();
-  invalidateAfterAction({ id: "install", command: { executable: "x", arguments: ["deps", "install", "gatk"] } }, "vcf");
+  invalidateAfterAction({ id: "install", command: { executable: "x", arguments: ["tools", "install", "gatk"] } }, "vcf");
   assert.deepEqual(cached(), ["control:genomes"]);
   reset();
   invalidateAfterAction({ id: "index", command: { executable: "x", arguments: ["ref", "index"] } }, "tools");
@@ -664,7 +680,7 @@ test("an action keeps other pages' library lists cached unless it is in their co
   // Placeholders are read as interpolation reads them: spaces and a config. prefix still name the field.
   for (const placeholder of ["{{ ref_path }}", "{{config.ref_path}}", "{{ref_path.all}}"]) {
     reset();
-    state.manifest.pages[1].sections[0].controls[0].dataSource.arguments = ["--json", "ref", "library", "--list", placeholder];
+    state.manifest.pages[1].sections[0].controls[0].dataSource.arguments = ["--json", "ref", "list", placeholder];
     invalidateAfterFieldChange(["ref_path"]);
     assert.deepEqual(cached(), ["control:tools"], placeholder);
   }

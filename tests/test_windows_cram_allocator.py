@@ -3,8 +3,11 @@
 import json
 import os
 import platform
+import shlex
 import shutil
+import subprocess
 import sys
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +15,7 @@ import pytest
 
 from tests.fake_tool_launchers import python_tool
 from tests.fakes.pixi import FakePixi
+from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
 from tests.htslib_helpers import needs_htslib
 from tests.test_bam_commands import genome as genome
 from tests.test_bam_commands import no_remote_refs as no_remote_refs
@@ -20,20 +24,106 @@ from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.core.variant_files import get_file_version
 
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+_SH = shutil.which("sh")
+
 pytestmark = needs_htslib
 
 
 def _body(output: Path, reference: str) -> str:
+    if _pysam is not None:
+        prev = _pysam.set_verbosity(0)
+        try:
+            with _pysam.AlignmentFile(
+                str(output), "rc", reference_filename=reference
+            ) as alignment:
+                return "".join(f"{read.to_string()}\n" for read in alignment)
+        finally:
+            _pysam.set_verbosity(prev)
     result = run_command(
         ["samtools", "view", "-T", reference, str(output)], capture_output=True
     )
     return str(result.stdout)
 
 
+@cache
+def _samtools_version_banner(real: str, mtime_ns: int, size: int) -> str:
+    del mtime_ns, size
+    version = subprocess.run(
+        [real, "--version"], capture_output=True, text=True, check=True
+    )
+    return version.stdout
+
+
 def _fixture_executable(
     directory: Path, name: str, real: str, mode: str, state: Path | None = None
 ) -> Path:
     # Mismatch the allocator's HTSlib, not the command's minimum samtools version.
+    if sys.platform != "win32" and _SH is not None:
+        resolved = Path(real).resolve()
+        stat = resolved.stat()
+        real_banner = _samtools_version_banner(
+            str(resolved), stat.st_mtime_ns, stat.st_size
+        )
+        mismatch_banner = (
+            "\n".join(
+                "Using htslib 0.1" if line.startswith("Using htslib ") else line
+                for line in real_banner.splitlines()
+            )
+            + "\n"
+        )
+        quoted_real = shlex.quote(real)
+        if state is None:
+            banner = mismatch_banner if mode == "mismatch" else real_banner
+            stats = (
+                ""
+                if mode == "missing_stats"
+                else "printf 'subproc 0\\nprocess: peak commit: fixture\\n' >&2\n"
+            )
+            exit_code = 7 if mode == "nonzero" else 0
+            script = (
+                f"#!{_SH}\n"
+                'if [ "$#" -eq 1 ] && [ "$1" = "--version" ]; then\n'
+                f"printf '%s' {shlex.quote(banner)}\n"
+                f"{stats}"
+                f"exit {exit_code}\n"
+                "fi\n"
+                f'exec {quoted_real} "$@"\n'
+                "#"
+            )
+        else:
+            quoted_state = shlex.quote(str(state))
+            script = (
+                f"#!{_SH}\n"
+                'if [ "$#" -eq 1 ] && [ "$1" = "--version" ]; then\n'
+                f'_state="$(cat {quoted_state})"\n'
+                'case "$_state" in\n'
+                '  *\'"mode": "mismatch"\'*|*\'"mode":"mismatch"\'*)'
+                f" printf '%s' {shlex.quote(mismatch_banner)} ;;\n"
+                f"  *) printf '%s' {shlex.quote(real_banner)} ;;\n"
+                "esac\n"
+                'case "$_state" in\n'
+                '  *\'"mode": "missing_stats"\'*|*\'"mode":"missing_stats"\'*) ;;\n'
+                "  *) printf 'subproc 0\\nprocess: peak commit: fixture\\n' >&2 ;;\n"
+                "esac\n"
+                'case "$_state" in\n'
+                '  *\'"mode": "nonzero"\'*|*\'"mode":"nonzero"\'*) exit 7 ;;\n'
+                "  *) exit 0 ;;\n"
+                "esac\n"
+                "fi\n"
+                f'exec {quoted_real} "$@"\n'
+                "#"
+            )
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / name
+        path.write_text(script, encoding="utf-8", newline="\n")
+        path.chmod(0o755)
+        return path
     source = f"""
 import json, os, subprocess, sys
 mode = {mode!r}
@@ -58,8 +148,9 @@ os.execv({real!r}, [{real!r}, *sys.argv[1:]])
 
 
 def _convert(genome: dict[str, Any], directory: Path, mode: str) -> tuple[str, str]:
-    result = api.bam.to_cram(
-        api.BamToCramParams(
+    result = api.reads.convert(
+        api.ReadsConvertParams(
+            to="cram",
             input=genome["bam"],
             ref=genome["ref"],
             outdir=directory,
@@ -115,12 +206,23 @@ def test_1195_changed_executable_invalidates_activation(
     assert real
     directory = tmp_path / "tools"
     directory.mkdir()
-    for name, mode in (
-        ("samtools", "missing_stats"),
-        ("samtools-mimalloc.exe", "valid"),
-    ):
-        fixture = _fixture_executable(directory, name, real, mode)
-        fixture.write_bytes(fixture.read_bytes().ljust(4096, b" "))
+    fixtures = [
+        _fixture_executable(directory, name, real, mode)
+        for name, mode in (
+            ("samtools", "missing_stats"),
+            ("samtools-mimalloc.exe", "valid"),
+        )
+    ]
+    replacement = _fixture_executable(
+        tmp_path / "replacement", changed, real, "mismatch"
+    )
+    padded_size = max(
+        4096,
+        *(len(path.read_bytes()) for path in (*fixtures, replacement)),
+    )
+    for fixture in fixtures:
+        fixture.write_bytes(fixture.read_bytes().ljust(padded_size, b" "))
+    replacement.write_bytes(replacement.read_bytes().ljust(padded_size, b" "))
     monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ.get('PATH', '')}")
     monkeypatch.setattr(platform, "system", lambda: "Windows")
     monkeypatch.setattr(platform, "machine", lambda: "AMD64")
@@ -128,10 +230,7 @@ def test_1195_changed_executable_invalidates_activation(
     allocator, body = _convert(genome, tmp_path / "first", "auto")
     assert allocator == "mimalloc"
     previous = (directory / changed).stat()
-    replacement = _fixture_executable(
-        tmp_path / "replacement", changed, real, "mismatch"
-    )
-    replacement.write_bytes(replacement.read_bytes().ljust(previous.st_size, b" "))
+    assert replacement.stat().st_size == previous.st_size
     os.utime(replacement, ns=(previous.st_atime_ns, previous.st_mtime_ns))
     os.replace(replacement, directory / changed)
     allocator, changed_body = _convert(genome, tmp_path / "changed", "auto")
@@ -171,19 +270,58 @@ def test_1195_pixi_only_samtools_uses_its_companion_without_installing(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     no_remote_refs: None,
+    request: pytest.FixtureRequest,
 ) -> None:
     real = shutil.which("samtools")
     assert real
-    manifest = Path(__file__).resolve().parents[1] / "pixi.toml"
-    pixi = FakePixi(tmp_path / "pixi", manifest)
+    pixi: FakePixi = request.getfixturevalue("fake_pixi")
     prefix = pixi.env("default", locked=("samtools",))
     (prefix / "bin/samtools").symlink_to(real)
     _fixture_executable(prefix / "bin", "samtools-mimalloc.exe", real, "valid")
     marker = prefix / "conda-meta/pixi"
     installed = marker.stat().st_mtime_ns
-    monkeypatch.setenv("PIXI_EXE", str(pixi.exe))
-    monkeypatch.setenv("PATH", str(pixi.host_bin))
-    monkeypatch.delenv("PIXI_ENVIRONMENT_NAME", raising=False)
+    if _SH is not None:
+        # Forward read-only `pixi run --no-install ... samtools` without Python
+        # startup while keeping install/mutating pixi subcommands on FakePixi.
+        real_pixi = pixi.exe.with_name("pixi-py")
+        pixi.exe.rename(real_pixi)
+        expected_manifest = str(Path(__file__).resolve().parents[1] / "pixi.toml")
+        pixi.exe.write_text(
+            f"#!{_SH}\n"
+            "_fast_run() {\n"
+            '  [ "${1:-}" = "run" ] || return 1\n'
+            "  shift\n"
+            "  _no_install=0\n"
+            "  _env=default\n"
+            "  _manifest=\n"
+            '  while [ "$#" -gt 0 ]; do\n'
+            '    case "$1" in\n'
+            "      --no-install) _no_install=1; shift ;;\n"
+            '      --manifest-path) [ "$#" -ge 2 ] || return 1; _manifest="$2"; shift 2 ;;\n'
+            '      --manifest-path=*) _manifest="${1#*=}"; shift ;;\n'
+            '      -e|--environment) [ "$#" -ge 2 ] || return 1; _env="$2"; shift 2 ;;\n'
+            '      --environment=*) _env="${1#*=}"; shift ;;\n'
+            "      --) shift; break ;;\n"
+            "      --*) shift ;;\n"
+            "      *) break ;;\n"
+            "    esac\n"
+            "  done\n"
+            f'  if [ -n "$_manifest" ] && [ "$_manifest" != {shlex.quote(expected_manifest)} ]; then\n'
+            "    return 1\n"
+            "  fi\n"
+            f'  if [ "$_no_install" = 1 ] && [ "$_env" = "default" ] && '
+            f'[ "${{1:-}}" = "samtools" ] && [ -f {shlex.quote(str(marker))} ]; then\n'
+            "    shift\n"
+            f'    exec {shlex.quote(str(prefix / "bin/samtools"))} "$@"\n'
+            "  fi\n"
+            "  return 1\n"
+            "}\n"
+            '_fast_run "$@"\n'
+            f'exec {shlex.quote(str(real_pixi))} "$@"\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+        pixi.exe.chmod(0o755)
     monkeypatch.setattr(platform, "system", lambda: "Windows")
     monkeypatch.setattr(platform, "machine", lambda: "AMD64")
     clear_tool_caches()
@@ -216,8 +354,9 @@ def test_1123_unusable_windows_cram_allocator_keeps_exact_records(
     bodies = []
     for allocator in ("off", "auto"):
         directory = tmp_path / allocator
-        result = api.bam.to_cram(
-            api.BamToCramParams(
+        result = api.reads.convert(
+            api.ReadsConvertParams(
+                to="cram",
                 input=genome["bam"],
                 ref=genome["ref"],
                 outdir=directory,
@@ -236,8 +375,9 @@ def test_1123_unusable_windows_cram_allocator_keeps_exact_records(
 def test_1123_compatibility_cram_retains_system_allocator(
     genome: dict[str, Any], tmp_path: Path, no_remote_refs: None
 ) -> None:
-    result = api.bam.to_cram(
-        api.BamToCramParams(
+    result = api.reads.convert(
+        api.ReadsConvertParams(
+            to="cram",
             input=genome["bam"],
             ref=genome["ref"],
             outdir=tmp_path,
@@ -263,8 +403,9 @@ def test_1123_native_windows_cram_allocator_preserves_all_records(
     bodies = []
     for allocator in ("off", "auto"):
         directory = tmp_path / allocator
-        result = api.bam.to_cram(
-            api.BamToCramParams(
+        result = api.reads.convert(
+            api.ReadsConvertParams(
+                to="cram",
                 input=genome["bam"],
                 ref=genome["ref"],
                 outdir=directory,

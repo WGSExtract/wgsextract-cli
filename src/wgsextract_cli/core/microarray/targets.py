@@ -212,9 +212,10 @@ def installed_chain_candidates(
     """Existing chain copies in search order, without reading their bytes."""
     for directory in directories:
         for sub in ("", *DOWNLOAD_DIRS, "microarray"):
-            path = Path(directory, sub, source.name)
-            if read_scope.may_follow(path) and path.is_file():
-                yield path
+            for filename in source.all_names():
+                path = Path(directory, sub, filename)
+                if read_scope.may_follow(path) and path.is_file():
+                    yield path
 
 
 def installed_chain_copy(
@@ -234,7 +235,8 @@ def installed_chain_copy(
     ]
     for path in copies:
         stat = path.stat()
-        if _chain_sha256(str(path), stat.st_size, stat.st_mtime_ns) == source.sha256:
+        expected = source.expected_sha256_for(path.name)
+        if _chain_sha256(str(path), stat.st_size, stat.st_mtime_ns) == expected:
             return path
     if copies:
         _warn_unpinned_chain(str(copies[0]), source.name)

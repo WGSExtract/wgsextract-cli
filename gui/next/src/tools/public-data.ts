@@ -4,15 +4,27 @@ import { ApiError, lookupJob, type Diagnostic, type PublicDownloadTarget } from 
 import type { Params } from "./schema.ts";
 
 const missingCodes = new Set(["analysis_data_missing", "public_data_missing"]);
+const referenceCodes = new Set(["reference_unconfirmed", "reference_missing"]);
 const validKinds = new Set<PublicDownloadTarget["kind"]>(["analysis", "resource", "reference"]);
 const networkKeys = new Set(["network", "download", "allow_large_download"]);
 const terminalStatuses = new Set(["succeeded", "failed", "cancelled", "interrupted"]);
 
 export function downloadTarget(diagnostic?: Partial<Diagnostic>): PublicDownloadTarget | undefined {
-  if (!diagnostic?.code || !missingCodes.has(diagnostic.code)) return;
-  const target = diagnostic.download;
-  if (!target || !validKinds.has(target.kind) || !target.id || !target.label) return;
-  return target;
+  if (!diagnostic?.code) return;
+  if (missingCodes.has(diagnostic.code)) {
+    const target = diagnostic.download;
+    if (target && validKinds.has(target.kind) && target.id && target.label) return target;
+    return;
+  }
+  if (
+    referenceCodes.has(diagnostic.code) &&
+    diagnostic.repair?.op === "ref/get" &&
+    diagnostic.repair.requires_consent === true &&
+    typeof diagnostic.repair.params?.genome === "string"
+  ) {
+    const id = diagnostic.repair.params.genome.trim();
+    if (id) return { kind: "reference", id, label: id };
+  }
 }
 
 export function blocksDownloadAndRun(target: PublicDownloadTarget, diagnostics: readonly Diagnostic[]): boolean {
@@ -131,6 +143,7 @@ export async function waitForDownload(
   while (true) {
     signal.throwIfAborted();
     const job = await api.get(id, signal);
+    signal.throwIfAborted();
     if (terminalStatuses.has(job.status)) {
       return job.status === "succeeded" ? "succeeded" : job.status === "cancelled" ? "cancelled" : "failed";
     }

@@ -1,8 +1,8 @@
-"""Installed components for ``deps ready``: each tool a command runs, with
+"""Installed components for ``tools ready``: each tool a command runs, with
 its path, version, Conda package and the licence that package records, and
 Docker images with the identity and labels the local engine reports.
 
-Everything is read locally: tools are found and probed as ``deps check``
+Everything is read locally: tools are found and probed as ``tools check``
 finds and probes them (a Pixi environment is never installed), and images
 are inspected (``docker image inspect``), never pulled.
 """
@@ -42,7 +42,7 @@ LICENCE_LABEL = "org.opencontainers.image.licenses"
 
 def tool_item(tool: str, *, required: bool = True, override: str | None = None) -> Item:
     """``tool`` as the command would find it: ``override`` when the user
-    named its executable, else where ``deps check`` finds it."""
+    named its executable, else where ``tools check`` finds it."""
     if override:
         named = Path(override).expanduser()
         resolved = str(named) if named.is_file() else shutil.which(override)
@@ -74,7 +74,7 @@ def tool_item(tool: str, *, required: bool = True, override: str | None = None) 
             required,
             detail=error.removeprefix("Error:").strip() or "not found",
             path=found,
-            fix_arguments=["deps", "install", tool] if info["can_install"] else None,
+            fix_arguments=["tools", "install", tool] if info["can_install"] else None,
             fix_text=None if info["can_install"] else info["note"] or _hint(version),
         )
     path = str(row["path"])
@@ -103,7 +103,7 @@ def tool_item(tool: str, *, required: bool = True, override: str | None = None) 
 
 
 def _hint(version: object) -> str | None:
-    """``deps check``'s install hint, which it reports as a missing tool's
+    """``tools check``'s install hint, which it reports as a missing tool's
     version."""
     return version if isinstance(version, str) and version else None
 

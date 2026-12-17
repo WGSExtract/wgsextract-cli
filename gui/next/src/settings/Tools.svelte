@@ -1,13 +1,27 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
+  import { SITE_BASE_URL } from "../../../app/shared/docs-links.ts";
   import SortableHeader from "../components/SortableHeader.svelte";
+  import StateSpinner from "../components/StateSpinner.svelte";
   import Status from "../components/Status.svelte";
   import TableControls from "../components/TableControls.svelte";
+  import UseTypeNotice from "../components/UseTypeNotice.svelte";
   import { nextTableSort, type SortOption, type TableSort } from "../components/table-sort.ts";
-  import { activeLocale } from "../locale.ts";
+  import { desktopLocation } from "../desktop-location.ts";
+  import { activeLocale, formatNumber, message } from "../locale.ts";
+  import { scrollIntoScrollParent } from "../scroll-into-view.ts";
   import ExternalLink from "../routes/learn/ExternalLink.svelte";
   import { text } from "../strings.ts";
-  import { desktop, type DesktopSettings, type Inventory, type Tool } from "./api.ts";
+  import { disallowedUse, resolveUseTypeState } from "../use-type.ts";
+  import {
+    cachedToolsInventory,
+    checkToolInventory,
+    rememberToolsInventory,
+    type DesktopSettings,
+    type Inventory,
+    type Tool,
+    type ToolCheckProgress,
+  } from "./api.ts";
   import SetupLog from "./SetupLog.svelte";
   import ToolAction from "./ToolAction.svelte";
   import ToolHealth from "./ToolHealth.svelte";
@@ -38,8 +52,10 @@
     returnTo?: string;
     changed: () => void;
   } = $props();
-  let inventory = $state<Inventory>();
+  let inventory = $state<Inventory | undefined>(untrack(() => (demo ? undefined : cachedToolsInventory())));
   let checking = $state(false);
+  let checkingForced = $state(false);
+  let checkProgress = $state<ToolCheckProgress>();
   let active = $state<AbortController>();
   let running = $state<{ tool: Tool; action: "install" | "remove" }>();
   let status = $state("");
@@ -50,6 +66,10 @@
   const cliVersion = $derived(inventory?.status === "ok" ? inventory.cliVersion : undefined);
   const optional = $derived(inventoryGroups(listed));
   const target = $derived(listed.find(({ name }) => name === requested));
+  const { installed, useType } = desktopLocation();
+  const currentUseType = $derived(
+    installed || !settings ? useType() : resolveUseTypeState({ installed: true, settings })
+  );
   const canDownload = $derived(installAllowed(settings?.network));
   let filter = $state<ToolFilter>("all");
   let query = $state("");
@@ -73,7 +93,7 @@
     const row = requested && table?.querySelector<HTMLElement>("[data-requested]");
     if (row) {
       row.focus({ preventScroll: true });
-      row.scrollIntoView({ block: "center", inline: "nearest" });
+      scrollIntoScrollParent(row, { block: "center" });
     }
   });
 
@@ -90,23 +110,34 @@
     query = "";
   }
 
-  async function check() {
+  async function check(force = false) {
     checking = true;
+    checkingForced = force;
+    checkProgress = undefined;
+    error = "";
     try {
-      inventory = await desktop<Inventory>(
-        "next/tools",
-        { diagnostics: true },
+      const result = await checkToolInventory(
+        true,
         controller.signal,
-        settings?.workspaceRevision
+        settings?.workspaceRevision,
+        (progress) => {
+          if (!controller.signal.aborted) checkProgress = progress;
+        },
+        force
       );
+      rememberToolsInventory(result);
+      inventory = result;
     } catch {
-      if (!controller.signal.aborted) inventory = { status: "check_failed" };
+      if (!controller.signal.aborted && !inventory) inventory = { status: "check_failed" };
+      else if (!controller.signal.aborted) error = t.checkFailures.check_failed;
     } finally {
       checking = false;
+      checkingForced = false;
+      checkProgress = undefined;
     }
   }
   onMount(() => {
-    if (!demo) void check();
+    if (!demo) void check(false);
     return () => {
       controller.abort();
       active?.abort();
@@ -114,7 +145,14 @@
   });
 
   async function changeTool(tool: Tool, action: "install" | "remove") {
-    if (!settings || active || checking || (action === "install" && (!canDownload || !downloadSource(tool)))) return;
+    if (
+      !settings ||
+      active ||
+      checking ||
+      (action === "install" && (!canDownload || !downloadSource(tool) || disallowedUse(tool.name, currentUseType)))
+    ) {
+      return;
+    }
     const request = (active = new AbortController());
     running = { tool, action };
     status = t.installRunning;
@@ -148,7 +186,7 @@
       if (!request.signal.aborted) error = cause instanceof Error ? cause.message : t.toolFailed;
     } finally {
       running = undefined;
-      if (!controller.signal.aborted) await check();
+      if (!controller.signal.aborted) await check(true);
       active = undefined;
     }
   }
@@ -162,27 +200,64 @@
       <p>{t.toolsHelp}</p>
     </div>
     {#if !demo}
-      <div class="utility-actions">
-        <a class="ui-button" data-kind="quiet" href="/next/setup">{t.setupLink}</a>
-        <button type="button" class="ui-button" disabled={checking || !!active} onclick={check}>
-          {t.check}
-        </button>
+      <div class="refresh-slot">
+        <div class="utility-actions">
+          <a class="ui-button" data-kind="quiet" href="/next/setup">{t.setupLink}</a>
+          <button type="button" class="ui-button" disabled={checking || !!active} onclick={() => void check(true)}>
+            {t.check}
+          </button>
+        </div>
+        <div class="refresh-status" role="status" aria-live="polite">
+          {#if checking && inventory && !checkingForced}
+            <StateSpinner />
+            <span>{t.checking}</span>
+          {/if}
+        </div>
       </div>
     {/if}
   </div>
   {#if demo}<p>{t.demo}</p>{/if}
-  {#if checking}<p role="status">{t.checking}</p>{/if}
+  {#if checking && (!inventory || checkingForced)}
+    {@const checkingLabel = checkProgress ? t.checkingProgress(checkProgress.checked, checkProgress.total) : t.checking}
+    <div class="sheet sheet-pad checking-panel" role="status">
+      <div class="checking-header">
+        <span class="checking-label">
+          <StateSpinner />
+          <span>{checkingLabel}</span>
+        </span>
+        {#if checkProgress}
+          <span class="checking-percent">
+            {formatNumber(checkProgress.checked / checkProgress.total, { style: "percent" })}
+          </span>
+        {/if}
+      </div>
+      {#if checkProgress}
+        <progress aria-label={t.checking} max={checkProgress.total} value={checkProgress.checked}></progress>
+      {:else}
+        <progress aria-label={t.checking}></progress>
+      {/if}
+      {#if !inventory}
+        <div class="checking-skeleton" aria-hidden="true">
+          <span></span>
+          <span></span>
+          <span></span>
+        </div>
+      {/if}
+    </div>
+  {/if}
   {#if status}<p role="status">{status}</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
   <SetupLog {log} />
   {#if inventory?.status === "ok"}
     {#snippet action(tool: Tool, kind: "install" | "remove", focused = false, members?: string[])}
+      {@const restriction = disallowedUse(tool.name, currentUseType, activeLocale())}
       <ToolAction
         {tool}
         action={kind}
         {focused}
         {members}
         {canDownload}
+        {restriction}
         busy={checking || !!active || !settings}
         working={running?.tool.name === tool.name && running.action === kind}
         cancel={() => active?.abort()}
@@ -191,6 +266,7 @@
     {/snippet}
     {#snippet row(tool: Tool, install?: Tool, remove?: Tool, managedByGroup = false, members?: string[])}
       {@const focused = tool.name === requested}
+      {@const restriction = disallowedUse(tool.name, currentUseType, activeLocale())}
       {@const showUpdate = tool.group === "mandatory" && (tool.status === "missing" || tool.status === "blocked")}
       {@const showCheck = !install && !remove && !showUpdate && !managedByGroup && tool.status !== "unavailable"}
       {@const hasAction = Boolean(install || remove || showUpdate || showCheck)}
@@ -198,8 +274,12 @@
         <th scope="row" aria-label={tool.name}>
           <div class="inventory-row-title">
             <span>{tool.name}</span>
+            {#if restriction?.status === "disallowed"}
+              <span class="tag" data-kind="plain">{message("next.policy.unavailableTag")}</span>
+            {/if}
           </div>
           {#if focused}<small class="requested-label">{t.dependencySetup(tool.name)}</small>{/if}
+          {#if restriction}<UseTypeNotice restrictions={[restriction]} compact />{/if}
           {#if tool.location || tool.note || tool.provenance || (tool.license && !install)}
             <details class="tool-details">
               <summary>{t.toolDiagnostic}</summary>
@@ -224,7 +304,11 @@
             {t.toolStatuses[tool.status]}
           </Status>
         </td>
-        <td class="tool-version" data-label={t.toolVersion}>
+        <td
+          class="tool-version"
+          class:tool-version-unknown={tool.version == null && tool.status === "installed"}
+          data-label={t.toolVersion}
+        >
           {tool.version ?? (tool.status === "installed" ? t.toolVersionUnknown : "—")}
         </td>
         <td data-actions data-empty={!hasAction || undefined}>
@@ -240,7 +324,7 @@
                 type="button"
                 disabled={checking || !!active}
                 aria-label={`${t.check}: ${tool.name}`}
-                onclick={check}
+                onclick={() => void check(true)}
               >
                 {t.check}
               </button>
@@ -252,7 +336,7 @@
     {/snippet}
     {#if requested && !target}<p role="status">{t.toolNotListed(requested)}</p>{/if}
     <div class="program-inventory-summary"><ToolHealth tools={listed} /></div>
-    <section class="utility-section" aria-labelledby="tool-inventory-title">
+    <section class="utility-section" aria-labelledby="tool-inventory-title" aria-busy={checking || undefined}>
       <TableControls
         bind:query
         searchLabel={t.searchTools}
@@ -290,7 +374,7 @@
                 <SortableHeader column="name" label={t.toolName} {sort} disabled={!!active} onSort={toggleSort} />
                 <SortableHeader column="status" label={t.toolStatus} {sort} disabled={!!active} onSort={toggleSort} />
                 <SortableHeader column="version" label={t.toolVersion} {sort} disabled={!!active} onSort={toggleSort} />
-                <th scope="col">{t.toolActions}</th>
+                <th scope="col" class="actions-col">{t.toolActions}</th>
               </tr>
             </thead>
             {#if sort}
@@ -355,7 +439,7 @@
   {/if}
   {#if docsAllowed}
     <p class="tools-docs-link">
-      <ExternalLink href="https://wgsextract.github.io/wgsextract-cli/installation.html">{t.installHelp}</ExternalLink>
+      <ExternalLink href={`${SITE_BASE_URL}/install.html`}>{t.installHelp}</ExternalLink>
     </p>
   {/if}
 </div>
@@ -364,8 +448,52 @@
   .return-link {
     margin-block-end: var(--sp-2);
   }
+  .checking-panel {
+    display: grid;
+    gap: 10px;
+    margin-block-end: var(--sp-3);
+  }
+  .checking-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    font-size: var(--fs-sm);
+    color: var(--c-text-2);
+  }
+  .checking-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .checking-percent {
+    font-variant-numeric: tabular-nums;
+    color: var(--c-text-3);
+  }
+  .checking-skeleton {
+    display: grid;
+    gap: 8px;
+    margin-top: 2px;
+  }
+  .checking-skeleton span {
+    display: block;
+    height: 10px;
+    width: 52%;
+    border-radius: 4px;
+    background: var(--c-surface-3);
+  }
+  .checking-skeleton span:nth-child(1) {
+    width: 60%;
+    height: 12px;
+  }
+  .checking-skeleton span:nth-child(3) {
+    width: 40%;
+  }
   .tool-version {
     font-variant-numeric: tabular-nums;
+  }
+  .tool-version-unknown {
+    color: var(--c-text-3);
   }
   .action-empty {
     color: var(--c-text-3);
@@ -380,13 +508,26 @@
       table-layout: fixed;
     }
     thead :global(th:nth-child(1)) {
-      width: 28%;
+      width: 56%;
     }
     thead :global(th:nth-child(2)) {
-      width: 20%;
+      width: 13%;
     }
     thead :global(th:nth-child(3)) {
-      width: 14%;
+      width: 15%;
+    }
+    thead :global(th:nth-child(4)) {
+      width: 16%;
+    }
+    .tool-version {
+      white-space: nowrap;
+      overflow-wrap: normal;
+    }
+    .inventory-row-actions {
+      gap: var(--sp-2);
+    }
+    .inventory-row-actions :global(:is(.utility-button, button, a)) {
+      white-space: nowrap;
     }
     .shared-group th[scope="row"] {
       padding-inline-start: var(--sp-6);
@@ -397,6 +538,11 @@
   }
   .tool-group {
     background: var(--c-surface-2);
+  }
+  .tool-group th[scope="rowgroup"] {
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    color: var(--c-text);
   }
   [data-requested] {
     background: var(--c-surface-2);

@@ -1,21 +1,197 @@
-"""Tests for Stage 7 of #2324: ``wgsextract raw phase`` (trio/duo Mendelian phasing)."""
+"""Tests for Stage 7 of #2324: ``wgsextract consensus phase`` (trio/duo Mendelian phasing)."""
 
 from __future__ import annotations
 
 import gzip
+import os
+import shutil
+import subprocess
+import sys
+import threading
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import needs_htslib
+from tests.prepared_data import cacheable_tool
+from tests.session_probe_cache import install_session_probe_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_bgzip_bytes
 from wgsextract_cli import api
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.fasta_index import build_fasta_indexes
 from wgsextract_cli.core.raw.diploid_codes import DIPLOID_FASTA_FORMAT_VERSION
 from wgsextract_cli.core.raw.reader import DiploidFastaReader
-from wgsextract_cli.core.utils import run_command
-from wgsextract_cli.main import main
 
-pytestmark = needs_htslib
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+_PYSAM_FAIDX_LOCK = threading.Lock()
+
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
+
+
+def _install_fast_samtools_faidx(monkeypatch: pytest.MonkeyPatch) -> Any | None:
+    """Serve exact ``samtools faidx`` indexing calls in-process via pysam."""
+    if _pysam is None:
+        return None
+    configured = get_tool_path("samtools")
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        samtools_expected = Path(configured).resolve()
+    except OSError:
+        return None
+    prev_spawn = process_registry.ProcessRegistry.spawn
+
+    def _parse_faidx_args(cmd: Sequence[Any]) -> tuple[str, list[str]] | None:
+        if len(cmd) == 3 and cmd[1] == "faidx":
+            target_arg = cmd[2]
+            if isinstance(target_arg, (str, os.PathLike)):
+                target = str(target_arg)
+                if target and not target.startswith("-"):
+                    return target, [target]
+            return None
+        if len(cmd) == 5 and cmd[1] == "faidx" and cmd[2] == "--fai-idx":
+            fai_arg, target_arg = cmd[3], cmd[4]
+            if isinstance(fai_arg, (str, os.PathLike)) and isinstance(
+                target_arg, (str, os.PathLike)
+            ):
+                fai, target = str(fai_arg), str(target_arg)
+                if (
+                    fai
+                    and target
+                    and not fai.startswith("-")
+                    and not target.startswith("-")
+                ):
+                    return target, ["--fai-idx", fai, target]
+            return None
+        if (
+            len(cmd) == 7
+            and cmd[1] == "faidx"
+            and cmd[2] == "--fai-idx"
+            and cmd[4] == "--gzi-idx"
+        ):
+            fai_arg, gzi_arg, target_arg = cmd[3], cmd[5], cmd[6]
+            if (
+                isinstance(fai_arg, (str, os.PathLike))
+                and isinstance(gzi_arg, (str, os.PathLike))
+                and isinstance(target_arg, (str, os.PathLike))
+            ):
+                fai, gzi, target = str(fai_arg), str(gzi_arg), str(target_arg)
+                if (
+                    fai
+                    and gzi
+                    and target
+                    and not fai.startswith("-")
+                    and not gzi.startswith("-")
+                    and not target.startswith("-")
+                ):
+                    return target, ["--fai-idx", fai, "--gzi-idx", gzi, target]
+            return None
+        return None
+
+    def _spawn(
+        self: Any,
+        name: str,
+        cmd: Any,
+        *,
+        factory: Any = subprocess.Popen,
+        **kwargs: Any,
+    ) -> Any:
+        if (
+            factory is subprocess.Popen
+            and isinstance(cmd, Sequence)
+            and not isinstance(cmd, (str, bytes))
+            and len(cmd) in (3, 5, 7)
+            and isinstance(cmd[0], str)
+        ):
+            exe = cmd[0]
+            cwd = kwargs.get("cwd")
+            stdin = kwargs.get("stdin")
+            env = kwargs.get("env")
+            same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+            compatible_stdin = stdin in (None, subprocess.DEVNULL)
+            parsed = _parse_faidx_args(cmd)
+            if (
+                parsed is not None
+                and same_cwd
+                and compatible_stdin
+                and isinstance(env, Mapping)
+                and isinstance(env.get("PATH"), str)
+            ):
+                target, faidx_args = parsed
+                path_env = env["PATH"]
+                try:
+                    candidate = (
+                        shutil.which(exe, path=path_env)
+                        if os.sep not in exe and "/" not in exe
+                        else exe
+                    )
+                    matches = bool(
+                        candidate and Path(candidate).resolve() == samtools_expected
+                    )
+                except OSError:
+                    matches = False
+                if matches and Path(target).is_file():
+                    with _PYSAM_FAIDX_LOCK:
+                        try:
+                            _pysam.faidx(*faidx_args)
+                        except (_pysam.SamtoolsError, OSError, ValueError):
+                            return prev_spawn(
+                                self, name, cmd, factory=factory, **kwargs
+                            )
+                    text_mode = bool(
+                        kwargs.get("text")
+                        or kwargs.get("universal_newlines")
+                        or kwargs.get("encoding") is not None
+                    )
+                    out_stream, out_data = _deliver_stream(
+                        kwargs.get("stdout"),
+                        "",
+                        text=text_mode,
+                        fallback_stream=sys.stdout,
+                    )
+                    err_stream, err_data = _deliver_stream(
+                        kwargs.get("stderr"),
+                        "",
+                        text=text_mode,
+                        fallback_stream=sys.stderr,
+                    )
+                    return _CompletedProcess(
+                        [str(item) for item in cmd],
+                        0,
+                        stdout=out_stream,
+                        stderr=err_stream,
+                        stdout_data=out_data,
+                        stderr_data=err_data,
+                    )
+        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+    return _spawn
+
+
+@pytest.fixture(autouse=True)
+def _fast_raw_phase_tools(
+    reuse_tool_versions: None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    hook = _install_fast_samtools_faidx(monkeypatch)
+    install_session_probe_cache(
+        monkeypatch,
+        tmp_path_factory,
+        trusted_spawns=(hook,) if hook is not None else (),
+    )
 
 
 def _write_dfna(
@@ -47,8 +223,7 @@ def _write_dfna(
                 f">{chrom}_{pos1} [anchor={chrom}:{pos1}] [LN={len(ins_seq)}]\n{ins_seq}\n"
             )
     if compress:
-        with path.open("wb") as dest:
-            run_command(["bgzip", "-c", str(plain)], stdout=dest)
+        fast_bgzip_bytes(path, plain.read_bytes())
         plain.unlink()
         build_fasta_indexes(path)
         return path
@@ -121,8 +296,8 @@ def test_raw_phase_full_trio_autosome_indels_and_sex_chromosomes(tmp_path: Path)
         insertions=[("chr1", 8, "VV"), ("chr1", 9, "GG")],
     )
 
-    res = api.raw.phase(
-        api.RawPhaseParams(
+    res = api.consensus.phase(
+        api.ConsensusPhaseParams(
             input=kid,
             mother=mom,
             father=dad,
@@ -195,8 +370,8 @@ def test_raw_phase_duo_mother_only_and_unphased_n_masking(tmp_path: Path):
     # pos 3: R (A/G), mom=R (A/G), no dad -> unphased -> 'N' with --unphased n!
     # pos 4: S (C/G), mom=G/G -> mat=G, pat=C (phased!)
     # pos 5: K (G/T), mom=C/C -> Mendelian violation -> 'N' with --unphased n!
-    res = api.raw.phase(
-        api.RawPhaseParams(
+    res = api.consensus.phase(
+        api.ConsensusPhaseParams(
             input=kid,
             mother=mom,
             unphased="n",
@@ -226,13 +401,14 @@ def test_raw_phase_indexes_outputs_under_parent_directory(
     kid = _write_dfna(work / "kid.dfna", {"chr1": "AR"}, sample="KID", compress=False)
     mom = _write_dfna(work / "mom.dfna", {"chr1": "AA"}, sample="MOM", compress=False)
 
-    main(
+    rc, _stdout, stderr = run_cli_in_process(
         [
-            "raw", "phase", "--input", str(kid), "--mother", str(mom),
+            "consensus", "phase", "--input", str(kid), "--mother", str(mom),
             "--outdir", "../results", "--no-html", "--threads", "1",
             "--compress" if compress else "--no-compress",
         ]
     )  # fmt: skip
+    assert rc == 0, stderr
 
     suffix = ".hfna.gz" if compress else ".hfna"
     for label, sequence in (("maternal", "AA"), ("paternal", "AG")):
@@ -244,12 +420,12 @@ def test_raw_phase_indexes_outputs_under_parent_directory(
 
 
 def test_raw_phase_requires_at_least_one_parent(tmp_path: Path):
-    """raw phase rejects invocations with neither --mother nor --father."""
+    """consensus phase rejects invocations with neither --mother nor --father."""
     kid = _write_dfna(
         tmp_path / "kid.dfna", {"chr1": "ACGT"}, sample="KID", compress=False
     )
     with pytest.raises(Exception, match="at least one parent"):
-        api.RawPhaseParams(input=kid)
+        api.ConsensusPhaseParams(input=kid)
 
 
 def test_raw_phase_review_regressions(tmp_path: Path):
@@ -295,8 +471,8 @@ def test_raw_phase_review_regressions(tmp_path: Path):
         encoding="utf-8",
     )
 
-    res = api.raw.phase(
-        api.RawPhaseParams(
+    res = api.consensus.phase(
+        api.ConsensusPhaseParams(
             input=kid_raw,
             mother=mom_raw,
             father=dad_raw,
@@ -360,8 +536,8 @@ def test_raw_phase_review_regressions(tmp_path: Path):
         compress=False,
     )
     with pytest.raises(CommandFailed, match="Build mismatch"):
-        api.raw.phase(
-            api.RawPhaseParams(
+        api.consensus.phase(
+            api.ConsensusPhaseParams(
                 input=no_build_kid,
                 mother=m37,
                 father=f38,
@@ -377,8 +553,8 @@ def test_raw_phase_review_regressions(tmp_path: Path):
         compress=False,
     )
     with pytest.raises(CommandFailed, match="length mismatch"):
-        api.raw.phase(
-            api.RawPhaseParams(
+        api.consensus.phase(
+            api.ConsensusPhaseParams(
                 input=kid_raw, mother=short_m, compress=False, outdir=tmp_path / "err2"
             )
         )
@@ -404,8 +580,8 @@ def test_raw_phase_review_regressions(tmp_path: Path):
         sample="UDAD",
         compress=False,
     )
-    res_mix = api.raw.phase(
-        api.RawPhaseParams(
+    res_mix = api.consensus.phase(
+        api.ConsensusPhaseParams(
             input=idx_kid,
             mother=unidx_mom,
             father=unidx_dad,
@@ -439,8 +615,8 @@ def test_raw_phase_review_regressions(tmp_path: Path):
         sample="RDAD",
         compress=True,
     )
-    api.raw.phase(
-        api.RawPhaseParams(
+    api.consensus.phase(
+        api.ConsensusPhaseParams(
             input=region_kid,
             mother=region_mom,
             father=region_dad,
@@ -470,8 +646,8 @@ def test_raw_phase_review_regressions(tmp_path: Path):
         ">chr1_1 [anchor=chr1:1] [anchor_alleles=AG,C] [LN=1]\nH\n",
         encoding="utf-8",
     )
-    res_iupac = api.raw.phase(
-        api.RawPhaseParams(
+    res_iupac = api.consensus.phase(
+        api.ConsensusPhaseParams(
             input=dn_kid,
             mother=dn_mom,
             father=dn_dad,
@@ -491,8 +667,8 @@ def test_raw_phase_review_regressions(tmp_path: Path):
         ins = r.fetch_insertion("chr1", 1)
         assert ins is not None and ins.anchor_alleles == ("AG", "C")
 
-    res_n = api.raw.phase(
-        api.RawPhaseParams(
+    res_n = api.consensus.phase(
+        api.ConsensusPhaseParams(
             input=dn_kid,
             mother=dn_mom,
             father=dn_dad,

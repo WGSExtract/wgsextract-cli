@@ -63,6 +63,7 @@
 
 .controls {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
 }
 
@@ -110,9 +111,15 @@
   line-height: 1.25;
 }
 
-:is(.row-label, .control-label, .checkbox-group legend, .option-group h4, .option-category h4, .option-row-title) > .tooltip {
+:is(.row-label, .control-label, .checkbox-group legend, .option-group h4, .option-category h4, .option-row-title) > .tooltip,
+.checkbox-group label > .tooltip,
+.checkbox-group label > span > .tooltip {
   margin-inline-start: 6px;
   vertical-align: text-bottom;
+}
+
+.checkbox-group legend {
+  margin-bottom: var(--space-1);
 }
 
 input[type="text"],
@@ -308,8 +315,12 @@ input[type="checkbox"] {
 .control-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-5);
+  align-items: flex-start;
+  gap: var(--space-3) 32px;
+}
+
+.control-row > .control {
+  flex: 0 1 auto;
 }
 
 .control-row-actions {
@@ -458,6 +469,10 @@ input[type="checkbox"] {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+.option-grid label > span > .tooltip {
+  margin-inline-start: 0;
 }
 
 .workspace-current-value {

@@ -51,7 +51,8 @@ def _run_heavy_reference_and_bam_steps(
             slug="12a-ref-count-ns",
             command_args=[
                 "ref",
-                "count-ns",
+                "check",
+                "--count-ns",
                 "--ref",
                 str(ref_path),
                 "--outdir",
@@ -71,11 +72,9 @@ def _run_heavy_reference_and_bam_steps(
             slug="12b-ref-verify",
             command_args=[
                 "ref",
-                "verify",
+                "check",
                 "--ref",
                 str(ref_path),
-                "--outdir",
-                str(ref_verify_dir),
             ],
             output_dir=ref_verify_dir,
             logs_dir=logs_dir,
@@ -90,8 +89,8 @@ def _run_heavy_reference_and_bam_steps(
             name="BAM reference identification",
             slug="12c-bam-identify",
             command_args=[
-                "bam",
-                "identify",
+                "inspect",
+                "build",
                 "--input",
                 str(analysis_bam),
                 "--ref",
@@ -378,7 +377,7 @@ def _run_heavy_vcf_analysis_and_repair_steps(
     batch_csv = steps_dir / "analyze-batch-gen" / "benchmark_batch.csv"
     record(
         _run_internal_step(
-            name="Prepare analyze batch-gen fixture",
+            name="Prepare workflow batch fixture",
             slug="17a-analyze-batch-fixture",
             output_dir=batch_fixture_dir,
             func=lambda: _prepare_analyze_batch_fixture(batch_fixture_dir),
@@ -391,11 +390,11 @@ def _run_heavy_vcf_analysis_and_repair_steps(
     record(
         _run_cli_step(
             job,
-            name="Analyze batch file generation",
+            name="Workflow batch file generation",
             slug="17b-analyze-batch-gen",
             command_args=[
-                "analyze",
-                "batch-gen",
+                "workflow",
+                "batch",
                 "--directory",
                 str(batch_fixture_dir),
                 "--output",

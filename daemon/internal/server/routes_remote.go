@@ -18,18 +18,50 @@ func (s *Server) isRemoteAccessSuppressed() bool {
 	return s.sessions.IsSuppressed()
 }
 
+func (s *Server) useInMemoryRemote() bool {
+	return s.cfg.ConfigFilePath == "" && (s.cfg.RemotePasswordHash != "" || s.cfg.RemotePort != 0)
+}
+
 func (s *Server) loadRemoteAccessState() (auth.RemoteAccessConfig, error) {
-	if s.cfg.ConfigFilePath != "" {
-		return auth.ReadRemoteAccessConfig(s.cfg.ConfigFilePath)
+	if s.useInMemoryRemote() {
+		s.inMemoryRemoteMu.RLock()
+		defer s.inMemoryRemoteMu.RUnlock()
+		return s.inMemoryRemote, nil
 	}
-	s.inMemoryRemoteMu.RLock()
-	defer s.inMemoryRemoteMu.RUnlock()
-	return s.inMemoryRemote, nil
+	target, err := s.resolveActiveConfigFilePath()
+	if err != nil {
+		return auth.RemoteAccessConfig{}, err
+	}
+	if target == "" {
+		s.inMemoryRemoteMu.RLock()
+		defer s.inMemoryRemoteMu.RUnlock()
+		return s.inMemoryRemote, nil
+	}
+	doc, err := s.readEffectiveConfigTOMLDoc(target)
+	if err != nil {
+		return auth.RemoteAccessConfig{}, err
+	}
+	return auth.RemoteAccessConfigFromDoc(doc), nil
 }
 
 func (s *Server) writeRemoteAccessState(enabled bool, passwordHash string) error {
-	if s.cfg.ConfigFilePath != "" {
-		return auth.WriteRemoteAccessConfig(s.cfg.ConfigFilePath, enabled, passwordHash)
+	if s.useInMemoryRemote() {
+		s.inMemoryRemoteMu.Lock()
+		s.inMemoryRemote.Enabled = enabled
+		if enabled {
+			s.inMemoryRemote.PasswordHash = passwordHash
+		} else {
+			s.inMemoryRemote.PasswordHash = ""
+		}
+		s.inMemoryRemoteMu.Unlock()
+		return nil
+	}
+	target, err := s.resolveActiveConfigFilePath()
+	if err != nil {
+		return err
+	}
+	if target != "" {
+		return auth.WriteRemoteAccessConfig(target, enabled, passwordHash)
 	}
 	s.inMemoryRemoteMu.Lock()
 	s.inMemoryRemote.Enabled = enabled
@@ -44,6 +76,9 @@ func (s *Server) writeRemoteAccessState(enabled bool, passwordHash string) error
 
 // SyncRemoteListenerFromConfig starts or stops the remote listener to match config.toml.
 func (s *Server) SyncRemoteListenerFromConfig() (RemoteListenerStatus, error) {
+	if s.cfg.CLIOnly || s.remoteListener == nil {
+		return RemoteListenerStatus{Listening: false, URLs: []RemoteAccessURL{}}, nil
+	}
 	s.remoteTransitionMu.Lock()
 	defer s.remoteTransitionMu.Unlock()
 	cfg, err := s.loadRemoteAccessState()
@@ -60,6 +95,9 @@ func (s *Server) SyncRemoteListenerFromConfig() (RemoteListenerStatus, error) {
 
 // RemoteListenerStatus returns the active remote listener's status snapshot.
 func (s *Server) RemoteListenerStatus() RemoteListenerStatus {
+	if s.cfg.CLIOnly || s.remoteListener == nil {
+		return RemoteListenerStatus{Listening: false, URLs: []RemoteAccessURL{}}
+	}
 	cfg, _ := s.loadRemoteAccessState()
 	return s.remoteListener.Status(cfg.AllowedHosts)
 }

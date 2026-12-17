@@ -1,5 +1,9 @@
+import { onlineOnlyPolicy, yDnaSexGatePolicy } from "../../../app/shared/policy.ts";
 import { formatList, message } from "../locale.ts";
 import type { Diagnostic } from "../tools/api.ts";
+
+const onlineOnly = onlineOnlyPolicy();
+const ySexGate = yDnaSexGatePolicy();
 
 export type FailureAdvice = {
   reason:
@@ -21,7 +25,7 @@ const reasons: Partial<Record<string, FailureAdvice["reason"]>> = {
   missing_dependency: "missing_tool",
   tool_missing: "missing_tool",
   reference_missing: "reference_missing",
-  reference_unconfirmed: "reference_missing",
+  [onlineOnly.reference_unconfirmed_code]: "reference_missing",
   reference_metadata_unavailable: "reference_missing",
   reference_mismatch: "reference_mismatch",
   input_unavailable: "input_unreadable",
@@ -29,7 +33,7 @@ const reasons: Partial<Record<string, FailureAdvice["reason"]>> = {
   missing_input: "input_unreadable",
   alignment_quickcheck_failed: "input_unreadable",
   roh_input_unreadable: "input_unreadable",
-  no_y_chromosome: "no_y_markers",
+  [ySexGate.block_code]: "no_y_markers",
   disk_full: "disk_full",
   output_disk_full: "disk_full",
   public_data_missing: "public_data",
@@ -96,6 +100,14 @@ export function diagnosticAdvice(diagnostic?: Partial<Diagnostic>, advice?: Fail
     return {
       title: message("next.jobs.failure.variantDamaged"),
       help: message("next.jobs.failure.variantDamagedHelp"),
+    };
+  }
+  if (code === "use_type_disallowed") {
+    return {
+      title: diagnostic?.message || message("next.jobs.failure.useTypeDisallowed"),
+      help: message("next.jobs.failure.useTypeHelp"),
+      href: "/next/settings",
+      label: message("next.policy.changeUseType"),
     };
   }
   if (code === "vep_cache_missing") {

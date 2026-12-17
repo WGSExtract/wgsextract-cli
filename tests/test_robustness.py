@@ -2,6 +2,7 @@
 and a non-zero exit code. Entry-point and stdin cases run as real subprocesses;
 argument and directory rejections run through the CLI entry point in-process."""
 
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -9,8 +10,30 @@ import pytest
 from tests.lineage_test_helpers import run_cli_in_process
 from tests.smoke_utils import run_cli
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import install_cached_build_parser
+from wgsextract_cli.core import dependencies
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _keep_pixi_caches(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Avoid re-running ``pixi info --json`` on every in-process config reload."""
+    real_clear = dependencies.clear_pixi_caches
+    pixi_cfg = tmp_path_factory.mktemp("robustness-pixi") / "config.toml"
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("PIXI_CONFIG_FILE", str(pixi_cfg))
+        mp.setattr(dependencies, "clear_pixi_caches", lambda: None)
+        try:
+            yield
+        finally:
+            real_clear()
+
+
+@pytest.fixture(autouse=True)
+def _reuse_lazy_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_cached_build_parser(monkeypatch)
+
 
 # Generous ceiling: the point is "exits instead of hanging", and a cold
 # interpreter start on Windows CI can take several seconds.
@@ -18,19 +41,19 @@ TIMEOUT = 60
 
 # Subcommands invoked without their required inputs.
 BARE_COMMANDS = [
-    ["info"],
-    ["info", "--detailed"],
-    ["info", "calculate-coverage"],
-    ["info", "coverage-sample"],
+    ["inspect"],
+    ["inspect", "--detailed"],
+    ["qc", "coverage"],
+    ["qc", "coverage", "--quick"],
     ["info", "chip"],
     ["reads", "sort"],
     ["reads", "index"],
     ["reads", "unindex"],
     ["reads", "unsort"],
-    ["bam", "to-cram"],
-    ["bam", "to-bam"],
-    ["bam", "unalign"],
-    ["bam", "identify"],
+    ["reads", "convert", "--to", "cram"],
+    ["reads", "convert", "--to", "bam"],
+    ["reads", "convert", "--to", "fastq"],
+    ["inspect", "build"],
     ["reads", "subset"],
     ["extract", "mito"],
     ["extract", "ydna"],
@@ -48,27 +71,37 @@ BARE_COMMANDS = [
     ["lineage", "mt"],
     ["lineage", "y"],
     ["lineage", "y-str"],
-    ["pet-align"],
-    ["ref", "download"],
+    ["ref", "get"],
     ["ref", "index"],
     ["reads", "align"],
 ]
 
 # Commands given a directory where a file is expected ("{dir}").
 DIRECTORY_INPUTS = [
-    ["--input", "{dir}", "info"],
-    ["--input", "{dir}", "info", "--detailed"],
-    ["--input", "{dir}", "info", "calculate-coverage"],
-    ["--input", "{dir}", "info", "coverage-sample"],
+    ["--input", "{dir}", "inspect"],
+    ["--input", "{dir}", "inspect", "--detailed"],
+    ["--input", "{dir}", "qc", "coverage"],
+    ["--input", "{dir}", "qc", "coverage", "--quick"],
     ["--input", "{dir}", "info", "chip"],
     ["--input", "{dir}", "reads", "sort"],
     ["--input", "{dir}", "reads", "index"],
     ["--input", "{dir}", "reads", "unindex"],
     ["--input", "{dir}", "reads", "unsort"],
-    ["--input", "{dir}", "bam", "to-cram"],
-    ["--input", "{dir}", "bam", "to-bam"],
-    ["--input", "{dir}", "bam", "unalign", "--r1", "r1", "--r2", "r2"],
-    ["--input", "{dir}", "bam", "identify"],
+    ["--input", "{dir}", "reads", "convert", "--to", "cram"],
+    ["--input", "{dir}", "reads", "convert", "--to", "bam"],
+    [
+        "--input",
+        "{dir}",
+        "reads",
+        "convert",
+        "--to",
+        "fastq",
+        "--r1",
+        "r1",
+        "--r2",
+        "r2",
+    ],
+    ["--input", "{dir}", "inspect", "build"],
     ["--input", "{dir}", "reads", "subset", "-f", "0.1"],
     ["--input", "{dir}", "extract", "mito"],
     ["--input", "{dir}", "extract", "ydna"],
@@ -99,8 +132,8 @@ DIRECTORY_INPUTS = [
     ["--input", "{dir}", "vcf", "repair", "--source", "ftdna"],
     ["qc", "fastp", "--r1", "{dir}"],
     ["qc", "fastqc", "--fastq", "{dir}"],
-    ["pet-align", "--r1", "{dir}", "--species", "dog", "--ref", "{dir}"],
-    ["ref", "download", "--url", "http://fake", "--out", "{dir}"],
+    ["reads", "align", "--r1", "{dir}", "--species", "dog", "--ref", "{dir}"],
+    ["ref", "get", "--url", "http://fake", "--out", "{dir}"],
     ["--ref", "{dir}", "ref", "index"],
     ["reads", "align", "--r1", "{dir}"],
 ]
@@ -148,7 +181,7 @@ def test_directory_inputs_fail_cleanly(args: list[str], tmp_path: Path) -> None:
     [
         ["reads", "align", "--ref", "{dir}"],
         ["qc", "fastp"],
-        ["pet-align", "--species", "dog", "--ref", "{dir}"],
+        ["reads", "align", "--species", "dog", "--ref", "{dir}"],
     ],
     ids=" ".join,
 )

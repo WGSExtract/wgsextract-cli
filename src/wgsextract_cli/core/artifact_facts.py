@@ -16,28 +16,28 @@ from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any, BinaryIO, Literal
+from typing import Any, BinaryIO
 
-from wgsextract_cli.core.output_schema import Constraints
+from wgsextract_cli.core.artifact_records import (
+    GENOMIC_KINDS as GENOMIC_KINDS,
+)
+from wgsextract_cli.core.artifact_records import (
+    ArtifactIndex as ArtifactIndex,
+)
+from wgsextract_cli.core.artifact_records import (
+    IndexState as IndexState,
+)
+from wgsextract_cli.core.artifact_records import (
+    candidate_index_paths as candidate_index_paths,
+)
+from wgsextract_cli.core.artifact_records import (
+    index_paths as index_paths,
+)
 from wgsextract_cli.core.paths import dataless_read_refused
 
-GENOMIC_KINDS = frozenset({"bam", "cram", "vcf", "bcf"})
-IndexState = Literal["ready", "missing", "stale", "mismatched"]
 _HEADER_LIMIT = 64 << 20
 # A VCF may declare a contig without its length (bcftools adds such lines).
 _CONTIG_ID = re.compile(r"^##contig=<ID=([^,>]+)", re.MULTILINE)
-
-
-@dataclass
-class ArtifactIndex:
-    path: str | None
-    state: Annotated[
-        IndexState,
-        Constraints(
-            description="ready; missing; stale (older than the file and pointing "
-            "at blocks it no longer has); mismatched (another file's index)."
-        ),
-    ]
 
 
 class HeaderLimit(ValueError):
@@ -118,7 +118,7 @@ def _packed_record_stream(
             return None
         text = header.decode("utf-8", "replace").rstrip("\0")
         if bam_sequences:
-            from wgsextract_cli.core.ref_library.assets import header_sequences
+            from wgsextract_cli.core._header_parsing import header_sequences
 
             if not header_sequences(text):
                 return _bam_sequence_header(stream, text, text_limit - length)
@@ -269,24 +269,26 @@ def read_header(
 
 
 def header_lengths(header: str) -> dict[str, int]:
-    from wgsextract_cli.core.ref_library.resolver import header_contig_lengths
+    from wgsextract_cli.core._header_parsing import (
+        sequence_lengths as header_contig_lengths,
+    )
 
     return header_contig_lengths(header)
 
 
 def header_samples(header: str, kind: str) -> list[str]:
     if kind in ("bam", "cram"):
-        from wgsextract_cli.core.alignment.metadata import read_group_samples
+        from wgsextract_cli.core._header_parsing import read_group_samples
 
         return sorted(read_group_samples(header))
-    from wgsextract_cli.core.vcf_samples import header_samples as vcf_header_samples
+    from wgsextract_cli.core._header_parsing import vcf_header_samples
 
     return vcf_header_samples(header)
 
 
 def alignment_samples_complete(header: str) -> bool:
     """Whether all read groups have an SM tag; independent of the known names."""
-    from wgsextract_cli.core.alignment.metadata import read_groups
+    from wgsextract_cli.core._header_parsing import read_groups
 
     groups = read_groups(header)
     return bool(groups) and all(group.get("SM", "").strip() for group in groups)
@@ -294,7 +296,7 @@ def alignment_samples_complete(header: str) -> bool:
 
 def alignment_samples(path: Path, *, require_complete: bool = True) -> list[str] | None:
     """Read alignment SMs offline. Whole-file evidence needs every group named."""
-    from wgsextract_cli.core.alignment.metadata import read_groups
+    from wgsextract_cli.core._header_parsing import read_groups
 
     if not path.is_file():
         return None
@@ -317,47 +319,6 @@ def assembly_of(lengths: Mapping[str, int]) -> str | None:
     from wgsextract_cli.core.builds import build_from_chr1_length
 
     return build_from_chr1_length(dict(lengths))
-
-
-def candidate_index_paths(path: str | os.PathLike[str], kind: str) -> tuple[Path, ...]:
-    """Candidate index paths a reader may probe, in htslib's order."""
-    file = Path(path)
-    if kind == "dfasta":
-        candidates = [Path(f"{file}.fai")]
-        if file.name.lower().endswith((".gz", ".bgz")):
-            candidates.append(Path(f"{file}.gzi"))
-        return tuple(candidates)
-    own = {"bam": ".bai", "cram": ".crai", "vcf": ".tbi"}.get(kind)
-    found: list[Path] = []
-    seen: set[str] = set()
-    for suffix in (".csi", *([own] if own else [])):
-        for candidate in (Path(f"{file}{suffix}"), file.with_suffix(suffix)):
-            key = str(candidate)
-            if candidate != file and key not in seen:
-                seen.add(key)
-                found.append(candidate)
-    return tuple(found)
-
-
-def index_paths(path: str | os.PathLike[str], kind: str) -> list[str]:
-    """Every index a reader may use, in htslib's order: a CSI before the
-    format's own (.bai, .crai or .tbi), each as ``<file><ext>`` or with the
-    file's extension replaced. One this run may not read (a link out of a
-    server job's folders, see :mod:`read_scope`) is neither inspected nor
-    listed."""
-    from wgsextract_cli.core import read_scope
-
-    file = Path(path)
-    if kind == "dfasta":
-        candidate = Path(f"{file}.fai")
-        if read_scope.may_follow(candidate) and candidate.is_file():
-            return [str(candidate)]
-        return []
-    found: list[str] = []
-    for candidate in candidate_index_paths(file, kind):
-        if read_scope.may_follow(candidate) and candidate.is_file():
-            found.append(str(candidate))
-    return found
 
 
 @dataclass

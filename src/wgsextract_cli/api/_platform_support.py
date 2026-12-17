@@ -3,16 +3,81 @@
 from __future__ import annotations
 
 import argparse
+import platform
 import sys
 
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.core.native_support import require_native_tool
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
+from wgsextract_cli.core.tool_catalog import (
+    clair3_host_supported,
+    imputation_host_supported,
+)
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.core.windows_arm64 import (
     assert_native_windows_python,
     unsupported_windows_arm64_tool,
 )
+
+PHASING_WINDOWS_UNSUPPORTED = (
+    "WhatsHap and LongPhase are not available on Windows (Bioconda builds them "
+    "for Linux and macOS only). Run `call phase` on Linux or macOS, for example "
+    "under WSL2."
+)
+CLAIR3_WINDOWS_UNSUPPORTED = (
+    "Clair3 is not available on Windows (Bioconda builds it for Linux and macOS "
+    "only). Run `call small --caller clair3` on Linux, for example under WSL2."
+)
+SOMALIER_WINDOWS_UNSUPPORTED = (
+    "somalier is not available on Windows (Bioconda builds it for Linux and "
+    "macOS only). Run `ancestry relate` on Linux or macOS, for example under WSL2."
+)
+MODKIT_WINDOWS_UNSUPPORTED = (
+    "modkit is not available on Windows (Bioconda and ONT build it for Linux "
+    "and macOS only). Run this methylation command on Linux or macOS, for example "
+    "under WSL2."
+)
+
+
+def require_gpu_host() -> None:
+    """Refuse --gpu where neither Parabricks nor Google's ULTIMA GPU image
+    runs: both are x86-64 Linux only."""
+    if not sys.platform.startswith("linux"):
+        raise UsageError(
+            "--gpu is not supported on this platform; use Linux with an NVIDIA GPU."
+        )
+    if platform.machine().lower() not in {"x86_64", "amd64"}:
+        raise UsageError(
+            "--gpu is not supported on Linux ARM64: Parabricks and Google's "
+            "ULTIMA GPU image are x86-64 only. Use the native CPU pipeline instead."
+        )
+
+
+def require_clair3_platform() -> None:
+    if sys.platform == "win32":
+        raise WGSExtractError(CLAIR3_WINDOWS_UNSUPPORTED)
+    if not clair3_host_supported():
+        raise WGSExtractError(
+            "Clair3 runs on Linux (x86-64, ARM64) and Apple Silicon macOS only; "
+            "Bioconda has no Clair3 2.x build for this host. Use `call small --caller deepvariant` "
+            "(the ONT default) here."
+        )
+
+
+def require_phasing_platform() -> None:
+    if sys.platform == "win32":
+        raise WGSExtractError(PHASING_WINDOWS_UNSUPPORTED)
+
+
+def require_somalier_platform() -> None:
+    if sys.platform == "win32":
+        raise WGSExtractError(SOMALIER_WINDOWS_UNSUPPORTED)
+
+
+def require_modkit_platform() -> None:
+    if sys.platform == "win32":
+        raise WGSExtractError(MODKIT_WINDOWS_UNSUPPORTED)
+
 
 _WINDOWS_SMALL_CALLERS = {
     "freebayes": "FreeBayes",
@@ -97,6 +162,30 @@ def _require_for_option(tool: str) -> None:
         raise UsageError(str(error)) from error
 
 
+def _rgatk_bypasses_java_gatk_block(args: Params | argparse.Namespace) -> bool:
+    """Whether a CPU GATK-backed command resolves to native Rust ``rgatk``."""
+    if (
+        getattr(args, "gpu", False)
+        or getattr(args, "pair_hmm_neon", None) is not None
+        or getattr(args, "pair_hmm_cuda", None) is not None
+    ):
+        return False
+    from wgsextract_cli.core.gatk_engines import configured_engine
+
+    engine = configured_engine()
+    if engine == "rgatk":
+        return True
+    if engine != "auto":
+        return False
+    from wgsextract_cli.core.dependencies import get_tool_path
+
+    try:
+        return get_tool_path("rgatk") is not None
+    except AttributeError:
+        # Simulated win32 on POSIX lacks shutil._winapi.
+        return False
+
+
 def verify_platform_support(args: Params | argparse.Namespace) -> None:
     """Refuse what this platform can't run: a usage error (exit 2) when only
     the chosen options are unsupported, a failure (exit 1) when the command or
@@ -106,51 +195,42 @@ def verify_platform_support(args: Params | argparse.Namespace) -> None:
     if is_align_cmd and getattr(args, "gpu", False):
         _require_for_option("parabricks")
     if is_align_cmd and getattr(args, "platform", None) == "ultima":
-        require_native_tool("gatk")
-    if command == "deps" and (deps_tool := getattr(args, "tool", None)):
-        require_native_tool(str(deps_tool))
+        require_native_tool(
+            "rgatk" if _rgatk_bypasses_java_gatk_block(args) else "gatk"
+        )
+    if command == "tools" and (tools_tool := getattr(args, "tool", None)):
+        require_native_tool(str(tools_tool))
     small_caller = _small_caller(args, command, subcommand)
     if small_caller:
         if small_caller in {"gatk", "deepvariant"}:
-            require_native_tool("gatk" if small_caller == "gatk" else "run_deepvariant")
+            if small_caller == "gatk":
+                require_native_tool(
+                    "rgatk" if _rgatk_bypasses_java_gatk_block(args) else "gatk"
+                )
+            else:
+                require_native_tool("run_deepvariant")
             if getattr(args, "gpu", False) and small_caller == "deepvariant":
-                from wgsextract_cli.commands.vcf.deepvariant import require_gpu_host
-
                 require_gpu_host()
             elif getattr(args, "gpu", False):
                 _require_for_option("parabricks")
         elif small_caller == "clair3":
-            from wgsextract_cli.commands.vcf.clair3 import require_supported_platform
-
-            require_supported_platform()
+            require_clair3_platform()
     if command == "call":
         if subcommand == "impute":
-            from wgsextract_cli.commands.call.imputation import (
-                require_supported_platform as require_imputation_platform,
-            )
-
-            require_imputation_platform()
+            if not imputation_host_supported():
+                raise WGSExtractError(
+                    "Imputation supports Linux and macOS (x86-64 and ARM64), "
+                    "and Windows x64. Windows ARM64 is not supported."
+                )
         elif subcommand == "phase":
-            from wgsextract_cli.commands.call.phasing import (
-                require_supported_platform as require_phasing_platform,
-            )
-
             require_phasing_platform()
     if command == "health" and subcommand == "acmg":
         from wgsextract_cli.core.acmg import require_opt_in
 
         require_opt_in(bool(getattr(args, "research_acmg", False)))
     if command == "ancestry" and subcommand == "relate":
-        from wgsextract_cli.commands.ancestry.relate import (
-            require_supported_platform as require_somalier_platform,
-        )
-
         require_somalier_platform()
     if command == "methylation" and subcommand == "pileup":
-        from wgsextract_cli.commands.methylation import (
-            require_supported_platform as require_modkit_platform,
-        )
-
         require_modkit_platform()
     if (
         not sys.platform.startswith("linux")
@@ -164,6 +244,8 @@ def verify_platform_support(args: Params | argparse.Namespace) -> None:
         return
     if small_caller:
         reason = unsupported_windows_arm64_tool(small_caller)
+        if reason and small_caller == "gatk" and _rgatk_bypasses_java_gatk_block(args):
+            reason = None
         if reason:
             raise WGSExtractError(reason)
     try:
@@ -196,7 +278,7 @@ def verify_platform_support(args: Params | argparse.Namespace) -> None:
         if subcommand == "cnv":
             tool = "delly"
         if subcommand == "all":
-            from wgsextract_cli.api.vcf_specs.calling import call_types
+            from wgsextract_cli.api._command_kinds import call_types
 
             types = call_types(getattr(args, "types", None) or "snp,indel")
             # SV and CNV are unsupported only because --types chose them.

@@ -46,6 +46,46 @@ from tests.ci_routing_helpers import run_router
 CI_POLICY = True
 
 
+@pytest.fixture(autouse=True)
+def _disable_child_pytest_plugin_autoload(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Skip third-party pytest plugin autoload in child `python -m pytest` checks."""
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+
+
+@pytest.fixture(scope="module")
+def _ready_certification_repo(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, str]:
+    repo = tmp_path_factory.mktemp("ready-certification-repo")
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(
+            ["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid", *args],
+            cwd=repo,
+            encoding="utf-8",
+        ).strip()
+
+    git("init", "-q")
+    policy_test = "tests/test_github_actions_policy.py"
+    (repo / "tests").mkdir()
+    for test in (
+        policy_test,
+        "tests/test_contamination.py",
+        "tests/test_table_writer.py",
+    ):
+        (repo / test).write_text("def test_case(): pass\n", encoding="utf-8")
+    git("add", "tests")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    workflows = repo / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    for name in ("optional_tools.yml", "windows_ci.yml"):
+        (workflows / name).write_text("name: CI\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-qm", "workflow diff")
+    return repo, base
+
+
 def test_1576_remote_host_lock_is_bound_to_controller_pid(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -140,36 +180,13 @@ def test_923_merge_group_never_uses_certifications() -> None:
 
 @pytest.mark.parametrize("missing", [None, "generic", "linux-x64", "windows-x64"])
 def test_ready_certification_requires_generic_and_every_routed_os(
-    tmp_path: Path, missing: str | None
+    _ready_certification_repo: tuple[Path, str], missing: str | None
 ) -> None:
-    def git(*args: str) -> str:
-        return subprocess.check_output(
-            ["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid", *args],
-            cwd=tmp_path,
-            encoding="utf-8",
-        ).strip()
-
-    git("init", "-q")
+    repo, base = _ready_certification_repo
     policy_test = "tests/test_github_actions_policy.py"
-    (tmp_path / "tests").mkdir()
-    for test in (
-        policy_test,
-        "tests/test_contamination.py",
-        "tests/test_table_writer.py",
-    ):
-        (tmp_path / test).write_text("def test_case(): pass\n", encoding="utf-8")
-    git("add", "tests")
-    git("commit", "-qm", "base")
-    base = git("rev-parse", "HEAD")
-    workflows = tmp_path / ".github" / "workflows"
-    workflows.mkdir(parents=True)
-    for name in ("optional_tools.yml", "windows_ci.yml"):
-        (workflows / name).write_text("name: CI\n", encoding="utf-8")
-    git("add", ".")
-    git("commit", "-qm", "workflow diff")
     layers = ["generic", "linux-x64", "windows-x64"]
     output = run_router(
-        tmp_path,
+        repo,
         base,
         "--ready",
         "--certified",
@@ -296,9 +313,9 @@ def test_1398_arm64_certification_uses_pinned_glimpse2_before_host_tools(
 
     run_layer(
         "macos-arm64",
-        [[sys.executable, "-m", "pytest", "tests/test_imputation.py"]],
+        [[sys.executable, "-m", "pytest", "-p", "xdist", "tests/test_imputation.py"]],
         "imputation",
-        1,
+        0,
     )
 
 
@@ -634,9 +651,21 @@ def test_951_only_executed_test_failures_post_failure(
     def operation() -> tuple[str, str]:
         return run_layer(
             "linux-x64",
-            [[sys.executable, "-m", "pytest", str(test), "-c", "pytest.ini", *extra]],
+            [
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    "-p",
+                    "xdist",
+                    str(test),
+                    "-c",
+                    "pytest.ini",
+                    *extra,
+                ]
+            ],
             "failed-tests",
-            1,
+            0,
         )
 
     with pytest.raises(subprocess.CalledProcessError) as caught:
@@ -694,9 +723,9 @@ def test_1874_host_pytest_selection_cannot_hide_a_release_failure(
     with pytest.raises(CertificationTestFailure):
         run_layer(
             "macos-arm64",
-            [[sys.executable, "-m", "pytest", "test_release.py"]],
+            [[sys.executable, "-m", "pytest", "-p", "xdist", "test_release.py"]],
             "release-sha",
-            1,
+            0,
             clean_pytest_env=True,
         )
 
@@ -769,6 +798,8 @@ def test_certify_keeps_windows_test_paths_under_the_tool_path_limit(
                 sys.executable,
                 "-m",
                 "pytest",
+                "-p",
+                "xdist",
                 "-q",
                 "-p",
                 "no:cacheprovider",
@@ -776,7 +807,7 @@ def test_certify_keeps_windows_test_paths_under_the_tool_path_limit(
             ]
         ],
         sha,
-        1,
+        0,
     )
     where = Path((tmp_path / "where.txt").read_text(encoding="utf-8"))
     layer = tmp_path / "out" / "certify" / sha / "windows-x64"
@@ -933,6 +964,8 @@ def test_2401_run_layer_isolates_pr_scripts_from_certifier_pythonpath(
                 sys.executable,
                 "-m",
                 "pytest",
+                "-p",
+                "xdist",
                 "-c",
                 "pyproject.toml",
                 "-p",
@@ -941,7 +974,7 @@ def test_2401_run_layer_isolates_pr_scripts_from_certifier_pythonpath(
             ]
         ],
         "pythonpath-isolation",
-        1,
+        0,
         stream_output=stream_output,
     )
     # The trusted certifier's own environment stays intact.
@@ -1185,9 +1218,9 @@ def test_2607_generic_certification_requires_node_prerequisites_and_no_skips(
             "generic",
             lambda: run_layer(
                 "generic",
-                [[sys.executable, "-m", "pytest", red_green_test]],
+                [[sys.executable, "-m", "pytest", "-p", "xdist", red_green_test]],
                 sha,
-                1,
+                0,
             ),
             post,
         )
@@ -1217,9 +1250,9 @@ def test_2607_no_skips_guard_strips_pytest_addopts_and_requires_junit_xml(
         with pytest.raises(ValueError, match="no-skips"):
             run_layer(
                 "generic",
-                [[sys.executable, "-m", "pytest", red_green_test]],
+                [[sys.executable, "-m", "pytest", "-p", "xdist", red_green_test]],
                 "addopts-sha",
-                1,
+                0,
             )
     monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
 

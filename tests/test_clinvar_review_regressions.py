@@ -1,31 +1,161 @@
 """Observable regressions from the ClinVar Copilot review round."""
 
 import json
+import os
+import shutil
+import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib, write_fasta
+from tests.prepared_data import cacheable_tool
 from tests.test_clinvar_matching import SEQ, annotate, records, report, vcf
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from tests.vep_pgs_helpers import bgzip_index_fast
+from tests.vep_pgs_helpers import (
+    BGZF_EOF,
+    bgzf_block,
+    bgzip_index_fast,
+    shared_basetemp_cache,
+)
 from wgsextract_cli.api.annotate import (
     AnnotateCaddParams,
     AnnotateChainParams,
     cadd,
     chain,
 )
-from wgsextract_cli.core import variant_table
+from wgsextract_cli.core import process_registry, variant_table
+from wgsextract_cli.core import utils as core_utils
+from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import WGSExtractError
 
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 MNV = "11 VCVmnv CC AA . PASS CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1"
 PARTS = ["11 . C A 99 PASS . GT:PS 0|1:11", "12 . C A 99 PASS . GT:PS 0|1:11"]
+_BGZF_CHUNK = 65_280
+
+
+def _resolve_tool_exe(tool_name: str) -> Path | None:
+    configured = get_tool_path(tool_name)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _resolve_cmd_exe(exe: str) -> Path | None:
+    located = (
+        exe if os.sep in exe or (os.altsep and os.altsep in exe) else shutil.which(exe)
+    )
+    if not located:
+        return None
+    try:
+        return Path(located).resolve()
+    except OSError:
+        return None
+
+
+@pytest.fixture(autouse=True)
+def _fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Guard ``install_fast_htslib_queries`` with pre-resolved paths, ``--version``
+    and non-htslib bypass, in-process ``bgzip -c <file>``, and ``pid <= 0`` filtering."""
+    bcftools_exe = _resolve_tool_exe("bcftools")
+    tabix_exe = _resolve_tool_exe("tabix")
+    bgzip_exe = _resolve_tool_exe("bgzip")
+    htslib_exes = {exe for exe in (bcftools_exe, tabix_exe) if exe is not None}
+    if not htslib_exes and bgzip_exe is None:
+        return
+
+    orig_spawn = process_registry.ProcessRegistry.spawn
+    real_terminate_trees = process_registry.terminate_trees
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+
+    def _safe_terminate_trees(processes: Any) -> None:
+        real = [p for p in processes if getattr(p, "pid", 0) > 0]
+        if real:
+            real_terminate_trees(real)
+
+    def _guarded_spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Any,
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        if not kwargs.get("shell") and isinstance(cmd, (list, tuple)) and len(cmd) >= 2:
+            cmd_list = [str(part) for part in cmd]
+            exe = cmd_list[0]
+            if kwargs.get("env") is not None and not os.path.isabs(exe):
+                return orig_spawn(self, name, cmd, factory=factory, **kwargs)
+            args = cmd_list[1:]
+            if args != ["--version"]:
+                resolved = _resolve_cmd_exe(exe)
+                if resolved is not None:
+                    cwd = kwargs.get("cwd")
+                    stdin = kwargs.get("stdin")
+                    same_cwd = (
+                        cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+                    )
+                    if (
+                        same_cwd
+                        and stdin in (None, subprocess.DEVNULL)
+                        and bgzip_exe is not None
+                        and resolved == bgzip_exe
+                        and len(args) == 2
+                        and args[0] == "-c"
+                        and args[1] != "-"
+                        and Path(args[1]).is_file()
+                        and hasattr(kwargs.get("stdout"), "write")
+                        and not kwargs.get("text")
+                        and not kwargs.get("encoding")
+                    ):
+                        try:
+                            stdout_target = kwargs["stdout"]
+                            raw = Path(args[1]).read_bytes()
+                            for off in range(0, len(raw), _BGZF_CHUNK):
+                                stdout_target.write(
+                                    bgzf_block(raw[off : off + _BGZF_CHUNK])
+                                )
+                            stdout_target.write(BGZF_EOF)
+                            stdout_target.flush()
+                            err_stream, err_data = _deliver_stream(
+                                kwargs.get("stderr"),
+                                "",
+                                text=False,
+                                fallback_stream=None,
+                            )
+                            return _CompletedProcess(
+                                cmd_list,
+                                0,
+                                None,
+                                err_stream,
+                                stdout_data=None,
+                                stderr_data=err_data,
+                            )
+                        except OSError:
+                            pass
+                    if resolved in htslib_exes:
+                        return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+        return orig_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate_trees)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate_trees)
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
 
 
 @pytest.fixture(scope="module")
 def _clinvar_review_cache_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return tmp_path_factory.mktemp("clinvar-review-xdg-cache")
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "clinvar-review-xdg")
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    return cache_dir
 
 
 @pytest.fixture(autouse=True)
@@ -44,26 +174,54 @@ def _share_clinvar_review_cache(
 
 @pytest.fixture(scope="module")
 def _shared_clinvar_inputs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
-    root = tmp_path_factory.mktemp("clinvar-review-inputs")
-    hg19_dir = root / "hg19_mito"
-    hg19_dir.mkdir()
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "clinvar-review-inputs")
+    root = cache_dir / "v1"
+    ready = root / "complete"
+    if not ready.is_file():
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        staging = cache_dir / f"v1.{os.getpid()}.staging"
+        with build_lock(str(root) + ".lock"):
+            if not ready.is_file():
+                shutil.rmtree(root, ignore_errors=True)
+                shutil.rmtree(staging, ignore_errors=True)
+                staging.mkdir(parents=True)
+                try:
+                    hg19_dir = staging / "hg19_mito"
+                    hg19_dir.mkdir()
+                    write_fasta(staging / "ref_chr1.fa", {"chr1": SEQ})
+                    write_fasta(staging / "ref_1.fa", {"1": SEQ})
+                    write_fasta(
+                        hg19_dir / "ref_chr1_chrM.fa",
+                        {"chr1": SEQ, "chrM": "A" * 16571},
+                    )
+                    bgzip_index_fast(vcf(staging / "res_mnv.vcf", [MNV], resource=True))
+                    bgzip_index_fast(
+                        vcf(
+                            staging / "res_mnv_snv.vcf",
+                            [
+                                MNV,
+                                "16 VCVsnv C T . PASS CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1",
+                            ],
+                            resource=True,
+                        )
+                    )
+                    bgzip_index_fast(vcf(staging / "sample_parts.vcf", PARTS))
+                    bgzip_index_fast(
+                        vcf(staging / "sample_c_a.vcf", ["11 . C A 99 PASS . GT 0/1"])
+                    )
+                    (staging / "complete").touch()
+                    staging.rename(root)
+                except BaseException:
+                    shutil.rmtree(staging, ignore_errors=True)
+                    raise
     return {
-        "ref_chr1": write_fasta(root / "ref_chr1.fa", {"chr1": SEQ}),
-        "ref_1": write_fasta(root / "ref_1.fa", {"1": SEQ}),
-        "ref_chr1_chrM": write_fasta(
-            hg19_dir / "ref_chr1_chrM.fa", {"chr1": SEQ, "chrM": "A" * 16571}
-        ),
-        "res_mnv": vcf(root / "res_mnv.vcf", [MNV], resource=True),
-        "res_mnv_snv": vcf(
-            root / "res_mnv_snv.vcf",
-            [
-                MNV,
-                "16 VCVsnv C T . PASS CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1",
-            ],
-            resource=True,
-        ),
-        "sample_parts": vcf(root / "sample_parts.vcf", PARTS),
-        "sample_c_a": vcf(root / "sample_c_a.vcf", ["11 . C A 99 PASS . GT 0/1"]),
+        "ref_chr1": root / "ref_chr1.fa",
+        "ref_1": root / "ref_1.fa",
+        "ref_chr1_chrM": root / "hg19_mito" / "ref_chr1_chrM.fa",
+        "res_mnv": root / "res_mnv.vcf.gz",
+        "res_mnv_snv": root / "res_mnv_snv.vcf.gz",
+        "sample_parts": root / "sample_parts.vcf.gz",
+        "sample_c_a": root / "sample_c_a.vcf.gz",
     }
 
 
@@ -414,7 +572,7 @@ def test_chain_skips_clinvar_without_fasta_and_keeps_other_annotations(tmp_path)
             resource=True,
         )
     )
-    from tests.test_vcf_annotations import _tsv
+    from tests.vcf_annotation_helpers import _tsv
 
     _tsv(
         library / "revel_hg38.tsv.gz",

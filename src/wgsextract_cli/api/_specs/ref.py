@@ -10,16 +10,12 @@ from pathlib import Path
 from .._params import Params, param, with_config_defaults
 from .._ref_acmg import RefAcmgDataParams as RefAcmgDataParams
 from .._ref_genomes import ALIGNER_INDEXES as ALIGNER_INDEXES
-from .._ref_genomes import RefCountNsParams as RefCountNsParams
-from .._ref_genomes import RefDenseSaParams as RefDenseSaParams
-from .._ref_genomes import RefDownloadParams as RefDownloadParams
+from .._ref_genomes import RefCheckParams as RefCheckParams
+from .._ref_genomes import RefGetParams as RefGetParams
 from .._ref_genomes import RefIndexParams as RefIndexParams
-from .._ref_genomes import RefLibraryDeleteParams as RefLibraryDeleteParams
-from .._ref_genomes import RefLibraryListParams as RefLibraryListParams
-from .._ref_genomes import RefLibraryParams as RefLibraryParams
+from .._ref_genomes import RefListParams as RefListParams
+from .._ref_genomes import RefRemoveParams as RefRemoveParams
 from .._ref_genomes import RefStatusParams as RefStatusParams
-from .._ref_genomes import RefTestGenomeParams as RefTestGenomeParams
-from .._ref_genomes import RefVerifyParams as RefVerifyParams
 from .._ref_library import _InLibrary, _library_named
 from .._ref_recheck import RefRecheckParams as RefRecheckParams
 from .._ref_resources import (
@@ -74,13 +70,12 @@ from .._shared import ref_param, threads_param
 
 @dataclass(frozen=True, kw_only=True)
 class RefAadrParams(_InLibrary, Params):
-    """Install the hash-pinned CC0 AADR v66.p1 2M SNP panel into the library,
-    or delete it. ``ref bootstrap`` does not install it: the Harvard Dataverse
-    server is slow, so the panel is only downloaded on request."""
+    """Install the CC0 AADR v66.p1 SNP panels (HO, 1240K, 2M; ~38 MB) into the
+    library, or delete them."""
 
     COMMAND = "ref aadr"
 
-    delete: bool = _delete_param("AADR 2M SNP panel")
+    delete: bool = _delete_param("AADR SNP panels")
     ref: Path | None = ref_param()
 
 
@@ -308,13 +303,19 @@ class RefGeneMapParams(_InLibrary, Params):
 
 @dataclass(frozen=True, kw_only=True)
 class RefBootstrapParams(_InLibrary, Params):
-    """Download reference bootstrap (liftover chains, chip templates, N counts,
-    support files); AADR 2M panel is separate (``ref aadr --install``). Sets
-    config.toml ``reference_library`` if unset (CLI only, not server)."""
+    """Download reference bootstrap (chains, templates, N counts, support);
+    AADR 2M is separate (``ref aadr --install``). Saves ``reference_library``
+    only with ``--save-config`` (CLI only)."""
 
     COMMAND = "ref bootstrap"
 
     ref: Path | None = ref_param()
+    save_config: bool = param(
+        False,
+        help="Save bootstrapped reference library path to config.toml.",
+        action="store_true",
+        local_only=True,
+    )
 
     def implied_paths(self) -> Iterator[tuple[str, Path]]:
         from wgsextract_cli.core.ref_library.bootstrap_scope import (

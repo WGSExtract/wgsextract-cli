@@ -17,13 +17,17 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from wgsextract_cli.api._cli import cli_handler as _cli_handler
+from wgsextract_cli.api._platform_support import (
+    SOMALIER_WINDOWS_UNSUPPORTED,
+    require_somalier_platform,
+)
 from wgsextract_cli.api._runtime import checkpoint
 from wgsextract_cli.api._specs.ancestry import AncestryRelateParams
 from wgsextract_cli.commands.ancestry import _relate_vcf
@@ -40,6 +44,30 @@ from wgsextract_cli.core.dependency_checks import (
     verify_dependencies,
 )
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
+from wgsextract_cli.core.kinship import (
+    CALLED_ONLY_MAX_HOM_REF as CALLED_ONLY_MAX_HOM_REF,
+)
+from wgsextract_cli.core.kinship import (
+    FIRST_DEGREE as FIRST_DEGREE,
+)
+from wgsextract_cli.core.kinship import (
+    MIN_SHARED_SITES as MIN_SHARED_SITES,
+)
+from wgsextract_cli.core.kinship import (
+    PARENT_CHILD_MAX_IBS0 as PARENT_CHILD_MAX_IBS0,
+)
+from wgsextract_cli.core.kinship import (
+    SAME_PERSON as SAME_PERSON,
+)
+from wgsextract_cli.core.kinship import (
+    SECOND_DEGREE as SECOND_DEGREE,
+)
+from wgsextract_cli.core.kinship import (
+    THIRD_DEGREE as THIRD_DEGREE,
+)
+from wgsextract_cli.core.kinship import (
+    relationship as relationship,
+)
 from wgsextract_cli.core.online_only import fasta_body_read, indexed_fasta_read
 from wgsextract_cli.core.paths import PathInput, absolute_path, expand_path
 from wgsextract_cli.core.pedigree import (
@@ -75,40 +103,22 @@ from wgsextract_cli.core.utils import (
 from wgsextract_cli.core.variant_files import verify_paths_exist
 
 SOMALIER = "somalier"
-WINDOWS_UNSUPPORTED = (
-    "somalier is not available on Windows (Bioconda builds it for Linux and "
-    "macOS only). Run `ancestry relate` on Linux or macOS, for example under WSL2."
-)
+WINDOWS_UNSUPPORTED = SOMALIER_WINDOWS_UNSUPPORTED
+require_supported_platform = require_somalier_platform
 SKETCH_SUFFIX = ".somalier"
 _ALIGNMENT = (".bam", ".cram")
 _VCF = (".vcf", ".vcf.gz", ".vcf.bgz", ".bcf")
 SEX_METHOD = "somalier: chrX heterozygosity and chrY depth at common SNPs"
 ANCESTRY_METHOD = "somalier ancestry against the 1000 Genomes superpopulations"
-# Relatedness (twice the kinship) halfway between 1, 1/2, 1/4 and 1/8.
-SAME_PERSON = 0.75
-FIRST_DEGREE = 0.375
-SECOND_DEGREE = 0.1875
-THIRD_DEGREE = 0.09
-# Parents and children share an allele at (nearly) every site; siblings don't.
-PARENT_CHILD_MAX_IBS0 = 0.01
 # A pair further than this from its pedigree's relatedness is flagged.
 PED_TOLERANCE = 0.1
-# Below this many sites genotyped in both, a pair's relatedness is noise.
-MIN_SHARED_SITES = 500
 UNCERTAIN = "uncertain: a VCF's called sites only"
 UNRELATED = ("unrelated", "too few shared sites", UNCERTAIN)
 # chrX calls (of somalier's 365) needed to call the sex at all, and for high
 # confidence; a 30x genome has ~350.
 MIN_X_CALLS = 30
 HIGH_X_CALLS = 100
-# A sketch with almost no hom-ref calls holds only a VCF's variant sites.
-CALLED_ONLY_MAX_HOM_REF = 0.05
 _SAFE_NAME = re.compile(r"[^/\\\x00-\x1f]+")
-
-
-def require_supported_platform() -> None:
-    if sys.platform == "win32":
-        raise WGSExtractError(WINDOWS_UNSUPPORTED)
 
 
 @dataclass
@@ -416,24 +426,6 @@ def infer_sex(stats: dict[str, str]) -> tuple[str, Confidence]:
     return "Unknown", "low"
 
 
-def relationship(relatedness: float, ibs0: int, shared: int) -> str:
-    """The closest degree of relationship to a relatedness (twice the
-    kinship); IBS0 tells a parent and child from full siblings."""
-    if shared < MIN_SHARED_SITES:
-        return "too few shared sites"
-    if relatedness >= SAME_PERSON:
-        return "same person"
-    if relatedness >= FIRST_DEGREE:
-        if ibs0 / shared < PARENT_CHILD_MAX_IBS0:
-            return "parent-child"
-        return "full siblings"
-    if relatedness >= SECOND_DEGREE:
-        return "second-degree"
-    if relatedness >= THIRD_DEGREE:
-        return "third-degree"
-    return "unrelated"
-
-
 SAMPLES_TABLE = (
     Column("sample", "TEXT", "Sample name in the sketch."),
     Column("input", "TEXT", "The input file it came from."),
@@ -608,7 +600,7 @@ def _check_sample(sample: Sample, ped_sex: str | None) -> None:
             "sex_mismatch",
             "Somalier's inferred sex disagrees with a sample's recorded sex. "
             "See the warning details in the result. Check that the input belongs "
-            "to the right person, or correct it with 'wgsextract sample set --sex'.",
+            "to the right person, or correct it with 'wgsextract library facts set --sex'.",
             sample=sample.name,
             file=sample.input.path,
             inferred=sample.sex,
@@ -877,3 +869,6 @@ def _print_summary(samples: list[Sample], pairs: list[Pair]) -> None:
             )
     elif len(samples) > 1:
         human_output("\nNo related pairs.")
+
+
+cmd_relate = _cli_handler(AncestryRelateParams, run_relate)

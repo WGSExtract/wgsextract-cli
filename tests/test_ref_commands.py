@@ -5,7 +5,9 @@ import hashlib
 import io
 import json
 import logging
+import os
 import random
+import shutil
 import socket
 import socketserver
 import subprocess
@@ -17,25 +19,28 @@ from argparse import Namespace
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
 
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import (
-    bgzip_index,
     needs_tools,
-    vcf_calls,
     write_fasta,
 )
 from tests.http_server import serving
+from tests.prepared_data import cacheable_tool
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_bgzip, fast_bgzip_index
 from wgsextract_cli import api
 from wgsextract_cli.api import (
-    RefCountNsParams,
+    RefCheckParams,
     RefGeneMapParams,
+    RefGetParams,
     RefIndexParams,
-    RefLibraryListParams,
-    RefLibraryParams,
-    RefVerifyParams,
+    RefListParams,
+    RefRemoveParams,
 )
 from wgsextract_cli.commands.ref import core_commands, library_commands
 from wgsextract_cli.core import (
@@ -45,7 +50,9 @@ from wgsextract_cli.core import (
     constants,
     gnomad_af,
     pharmgkb,
+    process_registry,
 )
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.annotation_resources import (
     ALPHAMISSENSE_URLS,
     CLINVAR_URLS,
@@ -57,23 +64,104 @@ from wgsextract_cli.core.bigwig_resources import GERP_URLS, PHYLOP_URLS
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.gene_map import GENE_MAP_URLS
+from wgsextract_cli.core.ref_library import catalog as ref_catalog
 from wgsextract_cli.core.ref_library import remote_sizes
 from wgsextract_cli.core.ref_library.assets import (
     read_fai_lengths,
     reference_dict_path,
     sequence_signature,
 )
-from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.main import main
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+class _FastPollTime:
+    """Module-local ``time`` proxy that caps poll sleeps without touching stdlib."""
+
+    @staticmethod
+    def sleep(seconds: float) -> None:
+        time.sleep(min(seconds, 0.002))
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(time, name)
+
+
+@pytest.fixture(autouse=True)
+def _fast_ref_polling(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(process_registry, "time", _FastPollTime())
+
+
+def _resolve_tool_exe(tool_name: str) -> Path | None:
+    configured = get_tool_path(tool_name)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _resolve_cmd_exe(exe: str) -> Path | None:
+    located = (
+        exe if os.sep in exe or (os.altsep and os.altsep in exe) else shutil.which(exe)
+    )
+    if not located:
+        return None
+    try:
+        return Path(located).resolve()
+    except OSError:
+        return None
+
+
+@pytest.fixture(autouse=True)
+def _fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+    htslib_exes = {
+        exe
+        for exe in (_resolve_tool_exe("bcftools"), _resolve_tool_exe("tabix"))
+        if exe is not None
+    }
+    if not htslib_exes:
+        return
+
+    orig_spawn = process_registry.ProcessRegistry.spawn
+    real_terminate_trees = process_registry.terminate_trees
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+
+    def _safe_terminate_trees(processes: Any) -> None:
+        real = [p for p in processes if getattr(p, "pid", 0) > 0]
+        if real:
+            real_terminate_trees(real)
+
+    def _guarded_spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Any,
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        if not kwargs.get("shell") and isinstance(cmd, (list, tuple)) and len(cmd) >= 2:
+            cmd_list = [str(part) for part in cmd]
+            exe = cmd_list[0]
+            if kwargs.get("env") is not None and not os.path.isabs(exe):
+                return orig_spawn(self, name, cmd, factory=factory, **kwargs)
+            if cmd_list[1:] != ["--version"]:
+                resolved = _resolve_cmd_exe(exe)
+                if resolved in htslib_exes:
+                    return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+        return orig_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate_trees)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate_trees)
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _guarded_spawn)
 
 
 def _bgzipped_fasta(tmp_path: Path, seqs: dict[str, str], name="ref.fa") -> Path:
-    plain = tmp_path / name
-    plain.write_text("".join(f">{n}\n{s}\n" for n, s in seqs.items()), encoding="utf-8")
     out = tmp_path / f"{name}.gz"
-    with open(out, "wb") as f:
-        run_command([get_tool_path("bgzip"), "-c", str(plain)], stdout=f)
-    plain.unlink()
+    fast_bgzip(out, "".join(f">{n}\n{s}\n" for n, s in seqs.items()))
     return out
 
 
@@ -157,7 +245,7 @@ def test_index_needs_an_existing_ref(tmp_path, ref, message):
         api.ref.index(RefIndexParams(ref=ref))
 
 
-# --- ref count-ns ------------------------------------------------------------
+# --- ref check --count-ns ----------------------------------------------------
 
 
 @needs_tools("bgzip")
@@ -168,9 +256,11 @@ def test_count_ns_counts_known_runs_beside_the_fasta(tmp_path, caplog):
     outdir = tmp_path / "configured-output"
 
     with caplog.at_level(logging.INFO):
-        core_commands.cmd_count_ns(
+        core_commands.cmd_check(
             # A configured output_directory, not --outdir, must not move the files.
-            Namespace(ref=str(ref), outdir=str(outdir), _explicit_dests=set())
+            Namespace(
+                ref=str(ref), count_ns=True, outdir=str(outdir), _explicit_dests=set()
+            )
         )
 
     assert not outdir.exists()
@@ -186,10 +276,29 @@ def test_count_ns_on_a_corrupt_fasta_suggests_outdir(tmp_path):
     ref = tmp_path / "ref.fa.gz"
     ref.write_bytes(b"not gzip at all")
     with pytest.raises(api.CommandFailed, match="N-counting failed: .*Pass --outdir"):
-        api.ref.count_ns(RefCountNsParams(ref=ref))
+        api.ref.check(RefCheckParams(ref=ref, count_ns=True))
 
 
-# --- ref verify --------------------------------------------------------------
+def test_check_rejects_outdir_without_count_ns(tmp_path):
+    with pytest.raises(UsageError, match="--outdir only applies with --count-ns"):
+        RefCheckParams(ref=tmp_path / "ref.fa", outdir=tmp_path / "out")
+
+
+def test_index_validates_dense_sa_compatibility(tmp_path):
+    fasta = tmp_path / "ref.fa"
+    with pytest.raises(UsageError, match="--list requires --dense-sa"):
+        RefIndexParams(ref=fasta, list_files=True)
+    with pytest.raises(UsageError, match="--delete requires --dense-sa"):
+        RefIndexParams(ref=fasta, delete=True)
+    with pytest.raises(UsageError, match="--interval requires --dense-sa"):
+        RefIndexParams(ref=fasta, interval=8)
+    with pytest.raises(UsageError, match="--dense-sa only applies with --aligner bwa"):
+        RefIndexParams(ref=fasta, dense_sa=True, aligner="bwa-mem2")
+    with pytest.raises(UsageError, match="--list and --delete can't be used together"):
+        RefIndexParams(ref=fasta, dense_sa=True, list_files=True, delete=True)
+
+
+# --- ref check ---------------------------------------------------------------
 
 
 @needs_tools("samtools", "bgzip")
@@ -200,7 +309,7 @@ def test_verify_passes_an_indexed_bgzipped_fasta(tmp_path, caplog):
     run_command(["samtools", "dict", str(ref), "-o", str(tmp_path / "ref.dict")])
 
     with caplog.at_level(logging.INFO):
-        api.ref.verify(RefVerifyParams(ref=ref))
+        api.ref.check(RefCheckParams(ref=ref))
 
     signature = sequence_signature({n: len(s) for n, s in seqs.items()})
     assert f"Sequence dictionary signature: {signature}" in caplog.text
@@ -214,7 +323,7 @@ def test_verify_fails_a_truncated_gzip(tmp_path):
     data = ref.read_bytes()
     ref.write_bytes(data[: len(data) // 2])
     with pytest.raises(api.CommandFailed, match="Gzip integrity check failed"):
-        api.ref.verify(RefVerifyParams(ref=ref))
+        api.ref.check(RefCheckParams(ref=ref))
 
 
 @needs_tools("samtools")
@@ -223,7 +332,7 @@ def test_verify_indexes_a_plain_fasta_and_warns_without_a_dict(tmp_path, caplog)
     ref.write_text(">chrM\nACGTNNACGT\n", encoding="utf-8")
 
     with caplog.at_level(logging.INFO):
-        api.ref.verify(RefVerifyParams(ref=ref))
+        api.ref.check(RefCheckParams(ref=ref))
 
     assert read_fai_lengths(ref) == {"chrM": 10}
     assert "Gzip" not in caplog.text
@@ -242,7 +351,7 @@ def test_verify_fails_a_stale_fai(tmp_path, fai):
     ref = write_fasta(tmp_path / "ref.fa", {"chr1": "ACGT" * 10})
     Path(f"{ref}.fai").write_text(fai, encoding="utf-8")
     with pytest.raises(api.CommandFailed, match="ref.fa.fai doesn't match ref.fa"):
-        api.ref.verify(RefVerifyParams(ref=ref))
+        api.ref.check(RefCheckParams(ref=ref))
     assert Path(f"{ref}.fai").read_text(encoding='utf-8') == fai  # fmt: skip  # left for the user to remove
     assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".")] == []
 
@@ -255,7 +364,7 @@ def test_verify_fails_a_gzi_from_another_file(tmp_path):
     run_command(["samtools", "faidx", str(other)])
     Path(f"{other}.gzi").replace(f"{ref}.gzi")
     with pytest.raises(api.CommandFailed, match="ref.fa.gz.gzi doesn't match"):
-        api.ref.verify(RefVerifyParams(ref=ref))
+        api.ref.check(RefCheckParams(ref=ref))
 
 
 @needs_tools("samtools", "bgzip")
@@ -265,7 +374,7 @@ def test_verify_writes_a_missing_index_and_fails_a_stale_dict(tmp_path):
         "@HD\tVN:1.0\n@SQ\tSN:chr1\tLN:3000\n@SQ\tSN:chr2\tLN:999\n", encoding="utf-8"
     )
     with pytest.raises(api.CommandFailed, match="ref.dict doesn't match"):
-        api.ref.verify(RefVerifyParams(ref=ref))
+        api.ref.check(RefCheckParams(ref=ref))
     assert read_fai_lengths(ref) == {"chr1": 3000, "chr2": 1200}
     assert Path(f"{ref}.gzi").is_file()
 
@@ -285,7 +394,7 @@ def test_verify_resolves_a_library_dir_and_matches_the_catalog(
     )
 
     with caplog.at_level(logging.INFO):
-        api.ref.verify(RefVerifyParams(ref=tmp_path))
+        api.ref.check(RefCheckParams(ref=tmp_path))
 
     assert f"Verifying integrity of {ref}..." in caplog.text
     assert "Sequence dictionary signature: OK" in caplog.text
@@ -294,12 +403,12 @@ def test_verify_resolves_a_library_dir_and_matches_the_catalog(
 @needs_tools("samtools")
 def test_verify_needs_an_existing_reference(tmp_path):
     with pytest.raises(api.CommandFailed, match="--ref is required"):
-        api.ref.verify(RefVerifyParams(ref=None))
+        api.ref.check(RefCheckParams(ref=None))
     with pytest.raises(api.CommandFailed, match="Reference file not found"):
-        api.ref.verify(RefVerifyParams(ref=tmp_path / "missing.fa.gz"))
+        api.ref.check(RefCheckParams(ref=tmp_path / "missing.fa.gz"))
 
 
-# --- ref library --list --------------------------------------------------------
+# --- ref list ------------------------------------------------------------------
 
 GENOMES = [
     {"code": "hg38", "final": "hg38.fa.gz", "label": "hg38 (YSEQ)"},
@@ -312,7 +421,7 @@ GENOMES = [
 
 @pytest.fixture
 def genomes(monkeypatch):
-    for module in (core_commands, library_commands):
+    for module in (core_commands, library_commands, ref_catalog):
         monkeypatch.setattr(module, "get_available_genomes", lambda: GENOMES)
     return GENOMES
 
@@ -352,7 +461,7 @@ def _fake_library(root: Path) -> Path:
 def test_library_list_reports_genome_status_and_resources(tmp_path, genomes, capsys):
     _fake_library(tmp_path)
 
-    library_commands.cmd_library(Namespace(ref=str(tmp_path), list=True))
+    core_commands.cmd_list(Namespace(ref=str(tmp_path)))
 
     out = capsys.readouterr().out
     assert f"REFERENCE LIBRARY: {tmp_path}" in out
@@ -380,9 +489,7 @@ def test_issue_947_api_library_list_gives_the_listing_as_details_and_text(
     index = lib / "genomes" / "hg38.fa.gz.fai"
     index.write_text("chr1\t1\n", encoding="utf-8", newline=newline)
 
-    result = api.ref.library_list(
-        RefLibraryListParams(ref=lib / "genomes" / "hg38.fa.gz")
-    )
+    result = api.ref.list(RefListParams(ref=lib / "genomes" / "hg38.fa.gz"))
 
     assert capsys.readouterr().out == ""
     details = result.details
@@ -432,7 +539,7 @@ def test_api_library_list_expands_home(tmp_path, genomes, monkeypatch):
         monkeypatch.setenv(name, str(tmp_path))
     _fake_library(tmp_path / "lib")
 
-    result = api.ref.library_list(RefLibraryListParams(ref=Path("~/lib")))
+    result = api.ref.list(RefListParams(ref=Path("~/lib")))
 
     assert result.details["library"] == str(tmp_path / "lib")
     assert {g["code"]: g["status"] for g in result.details["genomes"]}["hg38"] == (
@@ -454,7 +561,7 @@ def test_library_list_defaults_to_the_configured_fastas_library(
     monkeypatch.setitem(settings, "reference_library", str(lib))
     monkeypatch.setitem(settings, "reference_fasta", str(other / "hg38.fa.gz"))
 
-    result = api.ref.library_list(RefLibraryListParams())
+    result = api.ref.list(RefListParams())
 
     assert result.details["library"] == str(other.parent)
     assert f"REFERENCE LIBRARY: {other.parent}" in result.text
@@ -505,7 +612,7 @@ def test_library_list_looks_up_download_sizes_once_and_reports_them_offline(
     tmp_path, monkeypatch
 ):
     # #825: the GUI's catalog script probed download sizes (HTTP HEAD, FTP
-    # SIZE) and cached them in the library; ref library --list does now.
+    # SIZE) and cached them in the library; ref list does now.
     with (
         serving(data=None, files={"a.fa.gz": b"x" * 1000}) as http,
         _ftp_serving({"/pub/b.fa.gz": 4321}) as ftp,
@@ -518,29 +625,27 @@ def test_library_list_looks_up_download_sizes_once_and_reports_them_offline(
                 "gone": http.url_for("gone.fa.gz"),
             },
         )
-        params = RefLibraryListParams(ref=tmp_path, remote_sizes=True)
-        sizes = _remote_bytes(api.ref.library_list(params))
+        params = RefListParams(ref=tmp_path, remote_sizes=True)
+        sizes = _remote_bytes(api.ref.list(params))
         assert sizes == {"a": 1000, "b": 4321, "gone": None}
         asked = len(http.requests)
-        assert _remote_bytes(api.ref.library_list(params)) == sizes
+        assert _remote_bytes(api.ref.list(params)) == sizes
         assert len(http.requests) == asked + 1  # only the unknown size again
 
-    offline = api.ref.library_list(RefLibraryListParams(ref=tmp_path))
+    offline = api.ref.list(RefListParams(ref=tmp_path))
     assert _remote_bytes(offline) == sizes
     assert _rows(offline.text)["a"] == ["", "MISSING"]
 
 
 def test_download_sizes_give_up_on_a_server_that_never_answers(tmp_path, monkeypatch):
     # #825: a stalled network must not stall the listing or cache a guess.
-    monkeypatch.setattr(remote_sizes, "PROBE_TIMEOUT", 0.2)
-    monkeypatch.setattr(remote_sizes, "BUDGET_SECONDS", 0.5)
+    monkeypatch.setattr(remote_sizes, "PROBE_TIMEOUT", 0.05)
+    monkeypatch.setattr(remote_sizes, "BUDGET_SECONDS", 0.15)
     with socket.create_server(("127.0.0.1", 0)) as silent:
         port = silent.getsockname()[1]
         _catalog(monkeypatch, {"a": f"http://127.0.0.1:{port}/a.fa.gz"})
         start = time.monotonic()
-        result = api.ref.library_list(
-            RefLibraryListParams(ref=tmp_path, remote_sizes=True)
-        )
+        result = api.ref.list(RefListParams(ref=tmp_path, remote_sizes=True))
         assert time.monotonic() - start < 3
     assert _remote_bytes(result) == {"a": None}
     assert not (tmp_path / remote_sizes.CACHE_FILE).exists()
@@ -553,7 +658,7 @@ def test_download_size_lookup_does_not_hold_up_the_process_exit(tmp_path):
         "import sys\n"
         "from pathlib import Path\n"
         "from wgsextract_cli.core.ref_library import remote_sizes as r\n"
-        "r.PROBE_TIMEOUT, r.BUDGET_SECONDS = 30, 0.3\n"
+        "r.PROBE_TIMEOUT, r.BUDGET_SECONDS = 30, 0.1\n"
         "print(r.refresh_sizes(Path(sys.argv[1]), [sys.argv[2]]))\n"
     )
     with socket.create_server(("127.0.0.1", 0)) as silent:
@@ -571,21 +676,15 @@ def test_download_size_lookup_does_not_hold_up_the_process_exit(tmp_path):
     assert elapsed < 10
 
 
-def test_ref_library_remote_sizes_flag_goes_with_list(tmp_path, monkeypatch, capsys):
+def test_ref_list_remote_sizes_flag(tmp_path, monkeypatch, capsys):
     with serving(data=None, files={"a.fa.gz": b"x" * 10}) as http:
         _catalog(monkeypatch, {"a": http.url_for("a.fa.gz")})
-        main(["--json", "ref", "library", "--list", "--remote-sizes",
-              "--ref", str(tmp_path)])  # fmt: skip
+        main(["--json", "ref", "list", "--remote-sizes", "--ref", str(tmp_path)])
     details = json.loads(capsys.readouterr().out)["details"]
     assert [g["remote_bytes"] for g in details["genomes"]] == [10]
 
-    with pytest.raises(SystemExit) as exit_info:
-        main(["ref", "library", "--remote-sizes", "--ref", str(tmp_path)])
-    assert exit_info.value.code == 2
-    assert "--remote-sizes goes with --list" in capsys.readouterr().err
 
-
-# --- ref library --install / interactive menu -----------------------------------
+# --- ref get -------------------------------------------------------------------
 # Genomes, gene maps and ClinVar install for real from a local HTTP server; only
 # the catalogue and the resource URLs are pointed at it.
 
@@ -611,7 +710,7 @@ def server(monkeypatch):
 @pytest.fixture
 def catalog(monkeypatch):
     entries: list[dict[str, str]] = []
-    for module in (core_commands, library_commands):
+    for module in (core_commands, library_commands, ref_catalog):
         monkeypatch.setattr(module, "get_available_genomes", lambda: entries)
     return entries
 
@@ -633,7 +732,7 @@ def _genome(server, code, path=None, data=TINY_FA_GZ, final=None):
 
 
 def _install(lib, choice):
-    api.ref.library(RefLibraryParams(ref=lib, install=choice))
+    api.ref.get(RefGetParams(ref=lib, genome=choice))
 
 
 def _assert_installed(lib, final):
@@ -658,7 +757,7 @@ def test_library_install_by_code_or_number(tmp_path, server, catalog, choice, ca
     _assert_installed(lib, "tiny.fa.gz")
     assert server.paths == ["tiny/tiny.fa.gz"]
     capsys.readouterr()
-    library_commands.cmd_library(Namespace(ref=str(lib), list=True))
+    core_commands.cmd_list(Namespace(ref=str(lib)))
     rows = _rows(capsys.readouterr().out)
     assert rows["tiny (local)"][1] == "INSTALLED"
     assert rows["other (local)"] == ["", "MISSING"]
@@ -750,103 +849,27 @@ def test_a_later_mirror_replaces_a_corrupt_installed_genome(tmp_path, server, ca
     assert server.paths == ["second/hs38.fa.gz"]
 
 
-def _menu(monkeypatch, lib, answers):
-    replies = iter(answers)
-
-    def fake_input(_prompt=""):
-        try:
-            return next(replies)
-        except StopIteration:
-            raise EOFError from None
-
-    monkeypatch.setattr("builtins.input", fake_input)
-    library_commands.cmd_library(Namespace(ref=str(lib), list=False, install=None))
-
-
-@pytest.fixture
-def menu_library(tmp_path, server, catalog):
-    """1) tiny, installed but stale; 2) part, a third downloaded; 3) dog, missing."""
-    catalog += [_genome(server, name) for name in ("tiny", "part", "dog")]
-    genomes = tmp_path / "genomes"
-    genomes.mkdir()
-    (genomes / "tiny.fa.gz").write_bytes(b"stale")
-    (genomes / "tiny.fa.gz.fai").write_text("chrOld\t5\n", encoding="utf-8")
-    server.etags = True
-    server.leave_partial(
-        catalog[1]["url"], genomes / "part.fa.gz", TINY_FA_GZ[: len(TINY_FA_GZ) // 3]
-    )
-    return genomes
+def test_ref_get_validates_genome_and_url_modes(tmp_path):
+    with pytest.raises(UsageError, match="Give a catalog genome code or --url"):
+        RefGetParams(ref=tmp_path)
+    with pytest.raises(UsageError, match="not both"):
+        RefGetParams(
+            genome="hs38",
+            url="https://example.org/a.fa.gz",
+            out=tmp_path / "a.fa.gz",
+        )
+    with pytest.raises(UsageError, match="--out is required with --url"):
+        RefGetParams(url="https://example.org/a.fa.gz")
+    with pytest.raises(UsageError, match="--out requires --url"):
+        RefGetParams(genome="hs38", out=tmp_path / "a.fa.gz")
 
 
-@needs_library_tools
-def test_library_menu_shows_each_genomes_status(
-    tmp_path, monkeypatch, capsys, menu_library
-):
-    _menu(monkeypatch, tmp_path, ["0"])
-
-    out = capsys.readouterr().out
-    assert " 1) tiny (local) [Installed]" in out
-    assert " 2) part (local) [Incomplete]" in out
-    assert " 3) dog (local)\n" in out
-    assert " C) ClinVar (GRCh37/GRCh38)" in out
-    assert " P) PhyloP GRCh38 (~9.9 GB)\n" in out
-    assert " K) PharmGKB\n" in out
-
-
-@needs_library_tools
-@pytest.mark.parametrize(
-    "answers",
-    [["0"], [], ["9"], ["x"], ["1", "n"], ["2", "c"], ["2", ""], ["2", "typo"]],
-    ids=["exit", "eof", "range", "bad-id", "keep", "cancel", "1591-enter", "1591-typo"],
-)
-def test_library_menu_choices_that_change_nothing(
-    tmp_path, monkeypatch, server, menu_library, answers
-):
-    before = _files(menu_library)
-    _menu(monkeypatch, tmp_path, answers)
-    assert _files(menu_library) == before
-    assert server.requests == []
-
-
-@needs_library_tools
-def test_library_menu_redownloads_an_installed_genome(
-    tmp_path, monkeypatch, menu_library
-):
-    _menu(monkeypatch, tmp_path, ["1", "y"])
-    _assert_installed(tmp_path, "tiny.fa.gz")
-
-
-@needs_library_tools
-def test_library_menu_deletes_an_incomplete_download(
-    tmp_path, monkeypatch, server, menu_library
-):
-    _menu(monkeypatch, tmp_path, ["2", "d"])
-    assert sorted(_files(menu_library)) == ["tiny.fa.gz", "tiny.fa.gz.fai"]
-    assert server.requests == []
-
-
-@needs_library_tools
-def test_library_menu_resumes_an_incomplete_download(
-    tmp_path, monkeypatch, server, menu_library
-):
-    _menu(monkeypatch, tmp_path, ["2", "r"])
-    _assert_installed(tmp_path, "part.fa.gz")
-    assert server.gets() == [f"bytes={len(TINY_FA_GZ) // 3}-"]
-
-
-@needs_library_tools
-def test_library_menu_installs_a_missing_genome(tmp_path, monkeypatch, menu_library):
-    _menu(monkeypatch, tmp_path, ["3"])
-    _assert_installed(tmp_path, "dog.fa.gz")
-
-
-# --- ref library --delete --------------------------------------------------------
-# #825: the app's delete button runs `ref library --delete` instead of its own
-# script.
+# --- ref remove -----------------------------------------------------------------
+# #825: the app's delete button runs `ref remove` instead of its own script.
 
 
 def _delete(lib: Path, genome: str, capsys) -> dict:
-    main(["--json", "ref", "library", "--delete", genome, "--ref", str(lib)])
+    main(["--json", "ref", "remove", genome, "--ref", str(lib)])
     return json.loads(capsys.readouterr().out)
 
 
@@ -893,7 +916,7 @@ def test_issue_825_library_delete_takes_only_catalog_genomes(
         name = str(lib / "genomes" / "hg38.fa.gz")
 
     with pytest.raises(SystemExit) as exit_info:
-        main(["ref", "library", "--delete", name, "--ref", str(lib)])
+        main(["ref", "remove", name, "--ref", str(lib)])
 
     assert exit_info.value.code == 2
     assert "not a catalog genome" in capsys.readouterr().err
@@ -925,9 +948,7 @@ def test_issue_825_library_delete_refuses_a_folder_among_the_genomes_files(
     (lib / "genomes" / "hg38.fa.gz.bwt").mkdir()
     before = sorted(p.name for p in (lib / "genomes").iterdir())
 
-    result = api.ref.library_delete(
-        api.RefLibraryDeleteParams(ref=lib, genome="hg38"), check=False
-    )
+    result = api.ref.remove(RefRemoveParams(ref=lib, genome="hg38"), check=False)
 
     assert result.status == "failed" and "is a folder" in result.error.message
     assert sorted(p.name for p in (lib / "genomes").iterdir()) == before
@@ -936,10 +957,10 @@ def test_issue_825_library_delete_refuses_a_folder_among_the_genomes_files(
 def test_issue_825_library_delete_waits_for_no_index_build(tmp_path, genomes):
     lib = _fake_library(tmp_path / "lib")
     fasta = lib / "genomes" / "hg38.fa.gz"
-    params = api.RefLibraryDeleteParams(ref=lib, genome="hg38.fa.gz")
+    params = RefRemoveParams(ref=lib, genome="hg38.fa.gz")
 
     with build_lock(f"{fasta}.bwa-index.lock"):
-        result = api.ref.library_delete(params, check=False)
+        result = api.ref.remove(params, check=False)
     assert result.status == "failed" and "Another run" in result.error.message
     assert fasta.exists()
 
@@ -947,7 +968,7 @@ def test_issue_825_library_delete_waits_for_no_index_build(tmp_path, genomes):
     Path(f"{fasta}.dense-sa.lock").write_text(
         json.dumps({"pid": 2**22 + 1, "created": 0, "host": socket.gethostname()}), encoding='utf-8'
     )  # fmt: skip
-    result = api.ref.library_delete(params)
+    result = api.ref.remove(params)
     assert not fasta.exists()
     assert sorted(p.name for p in (lib / "genomes").iterdir()) == [
         "UU_Cfam_GSD_1.0_ncnt.csv",
@@ -1019,27 +1040,6 @@ def test_gene_map_command_reports_failures(tmp_path, ucsc):
         api.ref.gene_map(RefGeneMapParams(ref=tmp_path, delete=True))
 
 
-@needs_library_tools
-@pytest.mark.parametrize(
-    ("installed", "answers", "expected"),
-    [
-        (False, ["g"], ["genes_hg19.tsv", "genes_hg38.tsv"]),
-        (True, ["g", "y"], []),
-        (True, ["g", "n"], ["genes_hg19.tsv", "genes_hg38.tsv"]),
-    ],
-    ids=["install", "delete", "keep"],
-)
-def test_library_menu_gene_maps(
-    tmp_path, monkeypatch, catalog, ucsc, installed, answers, expected
-):
-    if installed:
-        api.ref.gene_map(RefGeneMapParams(ref=tmp_path, delete=False))
-    ucsc.requests.clear()
-    _menu(monkeypatch, tmp_path, answers)
-    assert _gene_maps(tmp_path) == expected
-    assert bool(ucsc.requests) == (not installed)
-
-
 VCF = (
     "##fileformat=VCFv4.2\n##contig=<ID=1,length=1000>\n"
     "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
@@ -1057,7 +1057,7 @@ def _bgzf(tmp_path: Path, text: str, index: bool) -> dict[str, bytes]:
     """A BGZF VCF as served, and with index its published .tbi."""
     vcf = tmp_path / "served.vcf"
     vcf.write_text(text, encoding="utf-8")
-    served = Path(bgzip_index(vcf))
+    served = Path(fast_bgzip_index(vcf))
     files = {"": served.read_bytes()}
     if index:
         files[".tbi"] = Path(f"{served}.tbi").read_bytes()
@@ -1127,21 +1127,6 @@ def test_resource_commands_install_indexed_files(
         path = str(lib / "downloads" / dest.format(build))
         listed = run_command([tabix, "-l", path], capture_output=True).stdout
         assert listed.split() == ["1"]
-
-
-@needs_library_tools
-def test_library_menu_installs_clinvar(tmp_path, monkeypatch, server, catalog):
-    for build in CLINVAR_URLS:
-        server.files[f"{build}/clinvar.vcf.gz"] = gzip.compress(VCF.encode())
-        monkeypatch.setitem(
-            CLINVAR_URLS, build, server.url_for(f"{build}/clinvar.vcf.gz")
-        )
-
-    _menu(monkeypatch, tmp_path, ["c"])
-
-    for build in ("hg19", "hg38"):
-        vcf = tmp_path / "downloads" / f"clinvar_{build}.vcf.gz"
-        assert vcf_calls(vcf) == [("1", "100", "A", "G")]
 
 
 @needs_tools("bgzip", "tabix", "bcftools")
@@ -1248,7 +1233,7 @@ def test_library_list_finds_the_build_of_a_genome_from_its_signature(
     (tmp_path / "genomes" / g1k["final"]).write_bytes(b"x" * 30_000)
     (tmp_path / "vep" / "homo_sapiens" / "113_GRCh37").mkdir(parents=True)
 
-    library_commands.cmd_library(Namespace(ref=str(tmp_path), list=True))
+    core_commands.cmd_list(Namespace(ref=str(tmp_path)))
 
     row = _rows(capsys.readouterr().out)["human_g1k_v37"]
     assert row == ["1K37g", "UNINDEXED", "N-counts, VEP-GRCh37"]

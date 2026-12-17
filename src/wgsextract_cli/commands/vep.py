@@ -4,7 +4,6 @@ from wgsextract_cli.api._specs.vep import (
     VepDownloadParams,
     VepVerifyParams,
 )
-from wgsextract_cli.cli.registration.vep import register as register
 
 from ._vep_resources import run_vep_delete, run_vep_download, run_vep_verify
 

@@ -36,11 +36,8 @@ def vep_cache_root(vep_cache: PathInput | None, ref: PathInput | None) -> str:
 def engine_param() -> Any:
     return param(
         None,
-        help="Engine: 'vep-rs' (default; fast Rust VEP, every platform) or "
-        "'ensembl' (Linux, macOS); each has its own cache",
-        doc="Engine, 'vep-rs' or 'ensembl' (default: config vep_engine, else "
-        "'vep-rs'; with only an Ensembl VEP cache, Ensembl VEP, warning "
-        "vep_engine_fallback).",
+        help="VEP engine: 'vep-rs' (default) or 'ensembl' (Linux/macOS); separate caches.",
+        doc="VEP engine ('vep-rs' or 'ensembl'; default: config vep_engine or 'vep-rs').",
         choices=("ensembl", "vep-rs"),
         config_key="vep_engine",
     )
@@ -67,9 +64,7 @@ class AnnotateVepParams(Params):
     vep_cache: Path | None = param(
         None,
         help="Path to VEP cache directory (e.g., $HOME/.vep)",
-        doc="VEP cache folder (default: config vep_cache_directory, else the "
-        "reference library's, else ~/.vep). VEP runs offline. If the cache is "
-        "missing, vep_cache_missing tells you how to fetch it with vep download.",
+        doc="VEP cache folder (default: vep_cache_directory, library vep/, or ~/.vep).",
         path="directory",
         config_key="vep_cache_directory",
     )

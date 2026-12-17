@@ -46,7 +46,12 @@
 .gene-scroll :is(th, td) {
   padding: 0.55rem;
   text-align: start;
+  vertical-align: top;
   border-bottom: 1px solid var(--c-border);
+}
+.gene-scroll .num {
+  text-align: end;
+  white-space: nowrap;
 }
 .gene-scroll th {
   font-weight: 600;

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Download, Ellipsis, ExternalLink, Eye, FolderOpen } from "@lucide/svelte";
-  import { tick } from "svelte";
+  import { tick, type Snippet } from "svelte";
   import PathPicker from "../tools/PathPicker.svelte";
   import type { Location } from "../library-edit.ts";
   import { isRecord } from "../json.ts";
@@ -8,8 +8,7 @@
   import { desktopLocation, desktopWebview } from "../desktop-location.ts";
   import { message } from "../locale.ts";
   import { text } from "../strings.ts";
-
-  type Action = "view" | "download" | "open" | "reveal" | "viewer" | "save";
+  import { extractFileActionError, resolveArtifactActions, type ArtifactAction as Action } from "./artifact-actions.ts";
   let {
     name,
     target,
@@ -21,6 +20,9 @@
     viewer,
     extra = [],
     downloadLabel,
+    buttonKind = "primary",
+    menuLabel,
+    extraMenu,
   }: {
     name: string;
     target: string;
@@ -32,20 +34,28 @@
     viewer?: (opener: HTMLButtonElement) => void;
     extra?: { name: string; target: string }[];
     downloadLabel?: string;
+    buttonKind?: "primary" | "default";
+    menuLabel?: string;
+    extraMenu?: Snippet<[close: () => void]>;
   } = $props();
-  const { remote, installed } = desktopLocation();
+  const { remote, localDesktop, installed } = desktopLocation();
   const local = $derived(!remote());
-  const nativeSave = $derived(local && desktopWebview());
-  const actions = $derived<Action[]>([
-    ...(local && nativeOpen && (openFirst || nativeSave) ? (["open"] as const) : []),
-    ...(nativeSave && !nativeOpen && reveal ? (["reveal"] as const) : []),
-    ...(read || (viewable && !nativeSave) ? (["view"] as const) : []),
-    "download",
-    ...(installed && local && !nativeSave ? (["save"] as const) : []),
-    ...(local && nativeOpen && !openFirst && !nativeSave ? (["open"] as const) : []),
-    ...(local && reveal && (!nativeSave || nativeOpen) ? (["reveal"] as const) : []),
-    ...(local && viewer ? (["viewer"] as const) : []),
-  ]);
+  const canHostShell = $derived(localDesktop());
+  const nativeSave = $derived(canHostShell && desktopWebview());
+  const actions = $derived<Action[]>(
+    resolveArtifactActions({
+      local,
+      localDesktop: canHostShell,
+      installed,
+      nativeSave,
+      nativeOpen,
+      openFirst,
+      reveal,
+      viewable,
+      hasRead: Boolean(read),
+      hasViewer: Boolean(viewer),
+    })
+  );
   const icons = { view: Eye, download: Download, open: ExternalLink, reveal: FolderOpen, viewer: Eye, save: Download };
   const labels = {
     view: "next.files.view",
@@ -60,6 +70,7 @@
   let primary = $state<HTMLButtonElement>();
   let working = $state(false);
   let error = $state(false);
+  let errorText = $state<string>();
   let conflict = $state<"save_destination_not_file" | "save_destination_exists">();
   let savePicker = $state<{ open: (filename?: string) => void }>();
   let saveFile = $state<{ name: string; target: string }>();
@@ -67,13 +78,16 @@
   async function saveToFolder(output: { folder: Location; filename: string }) {
     if (!saveFile || !local || working) return;
     working = true;
+    error = false;
+    errorText = undefined;
+    conflict = undefined;
     try {
       const response = await desktopFetch(`/api/next/files/${saveFile.target}/save`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(output),
       });
-      if (!response.ok) await saveProblem(response);
+      if (!response.ok) await readFailure(response, true);
       await response.body?.cancel();
     } catch {
       error = true;
@@ -82,31 +96,47 @@
     }
   }
 
-  async function saveProblem(response: Response) {
+  async function readFailure(response: Response, checkConflict: boolean) {
     const body: unknown = await response.json().catch(() => undefined);
-    if (isRecord(body) && (body.code === "save_destination_not_file" || body.code === "save_destination_exists")) {
+    if (
+      checkConflict &&
+      isRecord(body) &&
+      (body.code === "save_destination_not_file" || body.code === "save_destination_exists")
+    ) {
       conflict = body.code;
+    } else {
+      errorText = extractFileActionError(body);
     }
-    throw new Error("File save failed");
+    throw new Error("File action failed");
+  }
+
+  function closeMenu() {
+    if (!details?.open) return;
+    details.open = false;
+    details.querySelector("summary")?.focus();
   }
 
   function dismiss(event: KeyboardEvent | PointerEvent) {
     if (!details?.open) return;
     if (event instanceof KeyboardEvent) {
       if (event.key !== "Escape") return;
-      details.open = false;
-      details.querySelector("summary")?.focus();
+      closeMenu();
     } else if (event.target instanceof Node && !details.contains(event.target)) details.open = false;
   }
 
   async function act(action: Action, opener: HTMLButtonElement, file = { name, target }) {
-    if (working || (!local && (action === "open" || action === "reveal" || action === "viewer" || action === "save")))
+    if (
+      working ||
+      (!local && (action === "viewer" || action === "save")) ||
+      (!canHostShell && (action === "open" || action === "reveal"))
+    )
       return;
     if (details?.open) {
       details.open = false;
       details.querySelector("summary")?.focus();
     }
     error = false;
+    errorText = undefined;
     conflict = undefined;
     if (action === "viewer") return viewer?.(primary ?? opener);
     if (action === "view" && read) return read(primary ?? opener);
@@ -123,8 +153,7 @@
       const href = `/api/next/files/${file.target}/${save ? "save" : action}` as const;
       const response = await desktopFetch(href, { method: "POST", headers: { "content-type": "application/json" } });
       if (!response.ok) {
-        if (save && response.status === 409) await saveProblem(response);
-        throw new Error("File action failed");
+        await readFailure(response, save && response.status === 409);
       }
       if (save) {
         const body: unknown = await response.json();
@@ -163,7 +192,7 @@
       bind:this={primary}
       type="button"
       class="ui-button"
-      data-kind="primary"
+      data-kind={buttonKind === "primary" ? "primary" : undefined}
       data-size="small"
       disabled={working}
       aria-label={downloadLabel && action === "download"
@@ -174,43 +203,35 @@
       <Icon size={16} aria-hidden="true" />{label(action)}
     </button>
   {/if}
-  {#if actions.length > 1 || extra.length}
+  {#if actions.length > 1 || extra.length || extraMenu}
     <details class="file-overflow" bind:this={details}>
-      <summary aria-label={text.fileActions(name)}><Ellipsis size={16} aria-hidden="true" /></summary>
+      <summary aria-label={menuLabel ?? text.fileActions(name)}><Ellipsis size={16} aria-hidden="true" /></summary>
       <div class="file-overflow-menu">
         {#each actions.slice(1) as action (action)}
-          <button
-            type="button"
-            class="ui-button"
-            data-size="small"
-            disabled={working}
-            onclick={(event) => void act(action, event.currentTarget)}
-          >
+          <button type="button" disabled={working} onclick={(event) => void act(action, event.currentTarget)}>
             {label(action)}
           </button>
         {/each}
         {#each extra as file (file.target)}
-          <button
-            type="button"
-            class="ui-button"
-            data-size="small"
-            disabled={working}
-            onclick={(event) => void act("download", event.currentTarget, file)}
-          >
+          <button type="button" disabled={working} onclick={(event) => void act("download", event.currentTarget, file)}>
             {message("next.files.namedAction", { action: message(labels.download), name: file.name })}
           </button>
         {/each}
+        {#if (actions.length > 1 || extra.length) && extraMenu}
+          <hr class="file-overflow-sep" />
+        {/if}
+        {#if extraMenu}
+          {@render extraMenu(closeMenu)}
+        {/if}
       </div>
     </details>
   {/if}
   {#if error}<small role="alert">
-      {message(
-        conflict === "save_destination_exists"
-          ? "next.files.saveExists"
-          : conflict
-            ? "next.files.saveNotAFile"
-            : "next.files.actionFailed"
-      )}
+      {conflict === "save_destination_exists"
+        ? message("next.files.saveExists")
+        : conflict
+          ? message("next.files.saveNotAFile")
+          : (errorText ?? message("next.files.actionFailed"))}
     </small>{/if}
 </span>
 

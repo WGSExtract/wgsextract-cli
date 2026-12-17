@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.htslib_helpers import run_wgsextract
+from tests.cli_helpers import run_wgsextract
 from wgsextract_cli.commands.health.hla import index_folder
 from wgsextract_cli.core.gene_map import gene_coords
 from wgsextract_cli.core.ref_library.processing import normalize_bootstrap_layout

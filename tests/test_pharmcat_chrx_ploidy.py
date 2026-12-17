@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import struct
 import subprocess
+import zlib
+from functools import lru_cache
 from pathlib import Path
 
 import pytest
@@ -16,7 +20,6 @@ from tests.test_pharmcat import pharmcat_env as pharmcat_env
 from tests.test_pharmcat_resources import update_positions
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
-from wgsextract_cli.core.fasta_index import build_fasta_indexes
 from wgsextract_cli.core.pharmcat_resources import REFERENCE_FASTA
 from wgsextract_cli.core.raw.diploid_codes import DIPLOID_FASTA_FORMAT_VERSION
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
@@ -47,70 +50,223 @@ def _fast_caller_env(monkeypatch: pytest.MonkeyPatch) -> None:
     install_in_process_caller_fakes(monkeypatch)
 
 
+_BGZF_BLOCK_LINES = 800
+_BGZF_BLOCK_BYTES = _BGZF_BLOCK_LINES * 81
+
+
+def _bgzf_block(raw: bytes) -> bytes:
+    comp = zlib.compressobj(level=1, method=zlib.DEFLATED, wbits=-15)
+    cdata = comp.compress(raw) + comp.flush()
+    bsize = len(cdata) + 25
+    header = (
+        b"\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00BC\x02\x00"
+        + struct.pack("<H", bsize)
+    )
+    trailer = struct.pack("<II", zlib.crc32(raw) & 0xFFFFFFFF, len(raw))
+    return header + cdata + trailer
+
+
+_BGZF_EOF = _bgzf_block(b"")
+
+
+@lru_cache(maxsize=8)
+def _uniform_bgzf_block(fill_byte: bytes) -> bytes:
+    return _bgzf_block((fill_byte * 80 + b"\n") * _BGZF_BLOCK_LINES)
+
+
+def _write_fast_bgzf_fasta(
+    path: Path,
+    contigs: list[tuple[str, str, int, bytes, dict[int, bytes] | None]],
+) -> Path:
+    """Write a spec-compliant BGZF FASTA + exact .fai/.gzi without compressing uniform fill repeatedly."""
+    comp_off = 0
+    uncomp_off = 0
+    gzi_entries: list[tuple[int, int]] = []
+    fai_lines: list[str] = []
+
+    with path.open("wb") as out:
+
+        def emit_raw(raw: bytes) -> None:
+            nonlocal comp_off, uncomp_off
+            if not raw:
+                return
+            for off in range(0, len(raw), _BGZF_BLOCK_BYTES):
+                chunk = raw[off : off + _BGZF_BLOCK_BYTES]
+                if comp_off > 0:
+                    gzi_entries.append((comp_off, uncomp_off))
+                blk = _bgzf_block(chunk)
+                out.write(blk)
+                comp_off += len(blk)
+                uncomp_off += len(chunk)
+
+        def emit_fill_blocks(fill_byte: bytes, count: int) -> None:
+            nonlocal comp_off, uncomp_off
+            if count <= 0:
+                return
+            blk = _uniform_bgzf_block(fill_byte)
+            blen = len(blk)
+            start = 0
+            if comp_off == 0:
+                out.write(blk)
+                comp_off += blen
+                uncomp_off += _BGZF_BLOCK_BYTES
+                start = 1
+            rem = count - start
+            if rem > 0:
+                c0 = comp_off
+                u0 = uncomp_off
+                gzi_entries.extend(
+                    (c0 + i * blen, u0 + i * _BGZF_BLOCK_BYTES) for i in range(rem)
+                )
+                out.write(blk * rem)
+                comp_off += blen * rem
+                uncomp_off += _BGZF_BLOCK_BYTES * rem
+
+        def flush_pending(pending: bytearray) -> None:
+            if pending:
+                emit_raw(bytes(pending))
+                pending.clear()
+
+        def emit_gap(
+            pending: bytearray, fill_byte: bytes, line_fill: bytes, gap: int
+        ) -> None:
+            if gap >= _BGZF_BLOCK_LINES:
+                flush_pending(pending)
+                blocks, tail = divmod(gap, _BGZF_BLOCK_LINES)
+                emit_fill_blocks(fill_byte, blocks)
+                if tail:
+                    pending.extend(line_fill * tail)
+            elif gap > 0:
+                pending.extend(line_fill * gap)
+
+        for name, header_line, length, fill_byte, patches in contigs:
+            emit_raw(header_line.encode("ascii"))
+            seq_offset = uncomp_off
+            line_bases = min(80, length)
+            fai_lines.append(
+                f"{name}\t{length}\t{seq_offset}\t{line_bases}\t{line_bases + 1}\n"
+            )
+
+            patched_lines: dict[int, bytearray] = {}
+            if patches:
+                for pos1, data in patches.items():
+                    idx = pos1 - 1
+                    data_off = 0
+                    data_len = len(data)
+                    while data_off < data_len:
+                        line_idx, col = divmod(idx, 80)
+                        line_len = min(80, length - line_idx * 80)
+                        take = min(line_len - col, data_len - data_off)
+                        buf = patched_lines.get(line_idx)
+                        if buf is None:
+                            buf = bytearray(fill_byte * line_len)
+                            patched_lines[line_idx] = buf
+                        buf[col : col + take] = data[data_off : data_off + take]
+                        idx += take
+                        data_off += take
+
+            full_lines, rem = divmod(length, 80)
+            line_fill = fill_byte * 80 + b"\n"
+            cursor = 0
+            pending = bytearray()
+
+            for line_idx in sorted(patched_lines):
+                if line_idx > cursor:
+                    emit_gap(pending, fill_byte, line_fill, line_idx - cursor)
+                pending.extend(patched_lines[line_idx])
+                pending.append(10)
+                if len(pending) >= _BGZF_BLOCK_BYTES:
+                    flush_pending(pending)
+                cursor = line_idx + 1
+
+            if cursor < full_lines:
+                emit_gap(pending, fill_byte, line_fill, full_lines - cursor)
+            if rem and full_lines >= cursor:
+                pending.extend(fill_byte * rem + b"\n")
+            flush_pending(pending)
+
+        out.write(_BGZF_EOF)
+
+    Path(f"{path}.fai").write_text("".join(fai_lines), encoding="utf-8", newline="\n")
+    with Path(f"{path}.gzi").open("wb") as gzi:
+        gzi.write(struct.pack("<Q", len(gzi_entries)))
+        if gzi_entries:
+            buf = bytearray(len(gzi_entries) * 16)
+            for idx, (c_off, u_off) in enumerate(gzi_entries):
+                struct.pack_into("<QQ", buf, idx * 16, c_off, u_off)
+            gzi.write(buf)
+    return path
+
+
 @pytest.fixture(scope="module")
 def grch38_chrx_fasta(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """BGZF-compressed GRCh38-length chrX (+ short chr1) FASTA with .fai/.gzi."""
     folder = tmp_path_factory.mktemp("grch38_chrx_ref")
     fasta = folder / "reference.fna.bgz"
-    with fasta.open("wb") as out:
-        proc = popen(["bgzip", "-c"], stdin=subprocess.PIPE, stdout=out)
-        assert proc.stdin is not None
-        try:
-            proc.stdin.write(b">chr1\n")
-            chr1_seq = ("ACGT" * 100).encode("ascii")
-            for off in range(0, len(chr1_seq), 80):
-                proc.stdin.write(chr1_seq[off : off + 80] + b"\n")
-            proc.stdin.write(b">chrX\n")
-            line = b"A" * 80 + b"\n"
-            full_lines, rem = divmod(_GRCH38_LENGTHS["chrX"], 80)
-            block = line * 10_000
-            for _ in range(full_lines // 10_000):
-                proc.stdin.write(block)
-            for _ in range(full_lines % 10_000):
-                proc.stdin.write(line)
-            if rem:
-                proc.stdin.write(b"A" * rem + b"\n")
-        finally:
-            proc.stdin.close()
-        rc = proc.wait()
-        assert rc == 0
-    run_command(["samtools", "faidx", str(fasta)])
-    return fasta
+    chr1_seq = ("ACGT" * 100).encode("ascii")
+    return _write_fast_bgzf_fasta(
+        fasta,
+        [
+            ("chr1", ">chr1\n", len(chr1_seq), b"A", {1: chr1_seq}),
+            ("chrX", ">chrX\n", _GRCH38_LENGTHS["chrX"], b"A", None),
+        ],
+    )
+
+
+_CHRX_RELEASE_TEMPLATE: dict[Path, Path] = {}
+
+
+def _copy_or_link(src: Path, dst: Path) -> None:
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copyfile(src, dst)
 
 
 def _make_chrx_release(directory: Path, ref_bgz: Path) -> Path:
     """Create a stand-in PharmCAT release covering chr1, chrX PAR1, G6PD, and PAR2."""
+    template = _CHRX_RELEASE_TEMPLATE.get(ref_bgz)
+    if template is None or not template.is_dir():
+        template = ref_bgz.parent / "pharmcat_release_template"
+        template.mkdir(parents=True, exist_ok=True)
+        for suffix in ("", ".fai", ".gzi"):
+            _copy_or_link(
+                Path(f"{ref_bgz}{suffix}"),
+                Path(f"{template / REFERENCE_FASTA}{suffix}"),
+            )
+        (template / "pharmcat_regions.bed").write_text(
+            "chr1\t100\t200\tCYP2C19\n"
+            "chrX\t100000\t100200\tPAR1_TEST\n"
+            "chrX\t154531390\t154531600\tG6PD\n"
+            "chrX\t155800000\t155800200\tPAR2_TEST\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        update_positions(
+            template,
+            "##fileformat=VCFv4.2\n"
+            f"##contig=<ID=chr1,length={_GRCH38_LENGTHS['chr1']}>\n"
+            f"##contig=<ID=chrX,length={_GRCH38_LENGTHS['chrX']}>\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            "chr1\t110\t.\tC\tT\t.\t.\t.\n"
+            f"chrX\t{_PAR1_REF_POS}\t.\tA\tG\t.\t.\t.\n"
+            f"chrX\t{_PAR1_LOW_POS}\t.\tA\tG\t.\t.\t.\n"
+            f"chrX\t{_PAR1_HET_POS}\t.\tA\tG\t.\t.\t.\n"
+            f"chrX\t{_G6PD_LOW_HALF_POS}\t.\tA\tG\t.\t.\t.\n"
+            f"chrX\t{_G6PD_HIGH_POS}\t.\tA\tG\t.\t.\t.\n"
+            f"chrX\t{_G6PD_VERY_LOW_POS}\t.\tA\tG\t.\t.\t.\n"
+            f"chrX\t{_G6PD_VAR_POS}\t.\tA\tG\t.\t.\t.\n"
+            f"chrX\t{_PAR2_REF_POS}\t.\tA\tG\t.\t.\t.\n",
+        )
+        (template / "pharmcat.jar").write_bytes(b"")
+        (template / "pharmcat_pipeline").write_text(
+            FAKE_PIPELINE, encoding="utf-8", newline="\n"
+        )
+        _CHRX_RELEASE_TEMPLATE[ref_bgz] = template
+
     directory.mkdir(parents=True, exist_ok=True)
-    for suffix in ("", ".fai", ".gzi"):
-        shutil.copyfile(f"{ref_bgz}{suffix}", f"{directory / REFERENCE_FASTA}{suffix}")
-    (directory / "pharmcat_regions.bed").write_text(
-        "chr1\t100\t200\tCYP2C19\n"
-        "chrX\t100000\t100200\tPAR1_TEST\n"
-        "chrX\t154531390\t154531600\tG6PD\n"
-        "chrX\t155800000\t155800200\tPAR2_TEST\n",
-        encoding="utf-8",
-        newline="\n",
-    )
-    update_positions(
-        directory,
-        "##fileformat=VCFv4.2\n"
-        f"##contig=<ID=chr1,length={_GRCH38_LENGTHS['chr1']}>\n"
-        f"##contig=<ID=chrX,length={_GRCH38_LENGTHS['chrX']}>\n"
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-        "chr1\t110\t.\tC\tT\t.\t.\t.\n"
-        f"chrX\t{_PAR1_REF_POS}\t.\tA\tG\t.\t.\t.\n"
-        f"chrX\t{_PAR1_LOW_POS}\t.\tA\tG\t.\t.\t.\n"
-        f"chrX\t{_PAR1_HET_POS}\t.\tA\tG\t.\t.\t.\n"
-        f"chrX\t{_G6PD_LOW_HALF_POS}\t.\tA\tG\t.\t.\t.\n"
-        f"chrX\t{_G6PD_HIGH_POS}\t.\tA\tG\t.\t.\t.\n"
-        f"chrX\t{_G6PD_VERY_LOW_POS}\t.\tA\tG\t.\t.\t.\n"
-        f"chrX\t{_G6PD_VAR_POS}\t.\tA\tG\t.\t.\t.\n"
-        f"chrX\t{_PAR2_REF_POS}\t.\tA\tG\t.\t.\t.\n",
-    )
-    (directory / "pharmcat.jar").write_bytes(b"")
-    (directory / "pharmcat_pipeline").write_text(
-        FAKE_PIPELINE, encoding="utf-8", newline="\n"
-    )
+    for item in template.iterdir():
+        _copy_or_link(item, directory / item.name)
     return directory
 
 
@@ -254,60 +410,6 @@ def _seen_genotypes(release: Path) -> dict[tuple[str, int], str]:
     return {(row[0], int(row[1])): row[9] for row in rows}
 
 
-def _stream_wrapped_contig(
-    stream: subprocess.Popen[bytes],
-    header_line: str,
-    length: int,
-    fill_byte: bytes,
-    patches: dict[int, bytes] | None = None,
-) -> None:
-    """Stream an 80-char-wrapped contig with sparse 1-based patches into bgzip."""
-    assert stream.stdin is not None
-    stream.stdin.write(header_line.encode("ascii"))
-    line_fill = fill_byte * 80 + b"\n"
-    block_lines = 10_000
-    block_fill = line_fill * block_lines
-
-    # Map each 0-based line index touched by a patch to its patched bytes.
-    patched_lines: dict[int, bytearray] = {}
-    if patches:
-        for pos1, data in patches.items():
-            pos0 = pos1 - 1
-            for offset, byte in enumerate(data):
-                idx = pos0 + offset
-                line_idx, col = divmod(idx, 80)
-                line_len = min(80, length - line_idx * 80)
-                buf = patched_lines.get(line_idx)
-                if buf is None:
-                    buf = bytearray(fill_byte * line_len)
-                    patched_lines[line_idx] = buf
-                buf[col] = byte
-
-    total_lines, rem = divmod(length, 80)
-    full_lines = total_lines + (1 if rem else 0)
-    cursor = 0
-    for line_idx in sorted(patched_lines):
-        if line_idx > cursor:
-            gap = line_idx - cursor
-            for _ in range(gap // block_lines):
-                stream.stdin.write(block_fill)
-            for _ in range(gap % block_lines):
-                stream.stdin.write(line_fill)
-        stream.stdin.write(bytes(patched_lines[line_idx]) + b"\n")
-        cursor = line_idx + 1
-    if cursor < full_lines:
-        last_is_partial = rem > 0
-        end_full = total_lines
-        if cursor < end_full:
-            gap = end_full - cursor
-            for _ in range(gap // block_lines):
-                stream.stdin.write(block_fill)
-            for _ in range(gap % block_lines):
-                stream.stdin.write(line_fill)
-        if last_is_partial and total_lines >= cursor:
-            stream.stdin.write(fill_byte * rem + b"\n")
-
-
 def _write_indexed_dfna(
     path: Path,
     contigs: dict[str, str],
@@ -316,27 +418,23 @@ def _write_indexed_dfna(
     reference: str = "GRCh38",
     extra_tags: tuple[str, ...] = (),
 ) -> Path:
-    plain = path.with_suffix("") if path.name.endswith(".gz") else path
-    with plain.open("w", encoding="utf-8", newline="\n") as fh:
-        for idx, (name, seq) in enumerate(contigs.items()):
-            tags = [f"[LN={len(seq)}]"]
-            if idx == 0:
-                tags = [
-                    f"[format={DIPLOID_FASTA_FORMAT_VERSION}]",
-                    "[assembly_type=diploid]",
-                    f"[name={sample}]",
-                    f"[reference={reference}]",
-                    *extra_tags,
-                    *tags,
-                ]
-            fh.write(f">{name} {' '.join(tags)}\n")
-            for start in range(0, len(seq), 80):
-                fh.write(seq[start : start + 80] + "\n")
-    with path.open("wb") as dest:
-        run_command(["bgzip", "-c", str(plain)], stdout=dest)
-    plain.unlink()
-    build_fasta_indexes(path)
-    return path
+    entries: list[tuple[str, str, int, bytes, dict[int, bytes] | None]] = []
+    for idx, (name, seq) in enumerate(contigs.items()):
+        tags = [f"[LN={len(seq)}]"]
+        if idx == 0:
+            tags = [
+                f"[format={DIPLOID_FASTA_FORMAT_VERSION}]",
+                "[assembly_type=diploid]",
+                f"[name={sample}]",
+                f"[reference={reference}]",
+                *extra_tags,
+                *tags,
+            ]
+        seq_bytes = seq.encode("ascii")
+        entries.append(
+            (name, f">{name} {' '.join(tags)}\n", len(seq_bytes), b"A", {1: seq_bytes})
+        )
+    return _write_fast_bgzf_fasta(path, entries)
 
 
 def _write_full_grch38_dfna(
@@ -360,30 +458,22 @@ def _write_full_grch38_dfna(
         *extra_tags,
         f"[LN={len(chr1_bytes)}]",
     ]
-    with path.open("wb") as out:
-        proc = popen(["bgzip", "-c"], stdin=subprocess.PIPE, stdout=out)
-        assert proc.stdin is not None
-        try:
-            _stream_wrapped_contig(
-                proc,
-                f">chr1 {' '.join(first_tags)}\n",
-                len(chr1_bytes),
-                b"A",
-                {1: chr1_bytes},
-            )
-            x_len = _GRCH38_LENGTHS["chrX"]
-            _stream_wrapped_contig(
-                proc, f">chrX [LN={x_len}]\n", x_len, x_fill, x_patches
-            )
-            if y_fill is not None:
-                _stream_wrapped_contig(
-                    proc, f">chrY [LN={y_length}]\n", y_length, y_fill, y_patches
-                )
-        finally:
-            proc.stdin.close()
-        assert proc.wait() == 0
-    build_fasta_indexes(path)
-    return path
+    x_len = _GRCH38_LENGTHS["chrX"]
+    entries: list[tuple[str, str, int, bytes, dict[int, bytes] | None]] = [
+        (
+            "chr1",
+            f">chr1 {' '.join(first_tags)}\n",
+            len(chr1_bytes),
+            b"A",
+            {1: chr1_bytes},
+        ),
+        ("chrX", f">chrX [LN={x_len}]\n", x_len, x_fill, x_patches),
+    ]
+    if y_fill is not None:
+        entries.append(
+            ("chrY", f">chrY [LN={y_length}]\n", y_length, y_fill, y_patches)
+        )
+    return _write_fast_bgzf_fasta(path, entries)
 
 
 def test_2633_alignment_male_chrx_nonpar_haploid_and_par_diploid(

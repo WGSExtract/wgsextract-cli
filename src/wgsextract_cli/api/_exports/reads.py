@@ -2,6 +2,9 @@
 
 from .. import reads as reads
 from ..reads import (
+    ExtractRegionParams as ExtractRegionParams,
+)
+from ..reads import (
     ReadsAlignParams as ReadsAlignParams,
 )
 from ..reads import (
@@ -9,6 +12,9 @@ from ..reads import (
 )
 from ..reads import (
     ReadsBasecallParams as ReadsBasecallParams,
+)
+from ..reads import (
+    ReadsConvertParams as ReadsConvertParams,
 )
 from ..reads import ReadsExtractParams as ReadsExtractParams
 from ..reads import (

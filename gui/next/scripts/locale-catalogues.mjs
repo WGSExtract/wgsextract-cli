@@ -3,6 +3,8 @@ import { fileURLToPath } from "node:url";
 import { parse } from "smol-toml";
 
 const id = "virtual:next-catalogues";
+const localePrefix = "virtual:next-catalogue/";
+const supportedLocales = new Set(["en", "de", "fr", "pt-BR"]);
 const sharedKeys = new Set([
   "app.colorTheme.system",
   "app.colorTheme.light",
@@ -11,6 +13,7 @@ const sharedKeys = new Set([
   "app.next.switchHelp",
   "app.next.switchOnce",
   "app.next.switchSaveError",
+  "app.refreshing.title",
   "language.setting.label",
   "language.setting.systemDefault",
   "viewer.invalidLocus",
@@ -32,25 +35,24 @@ const sharedKeys = new Set([
   "viewer.remoteUnavailable",
 ]);
 
+export async function loadLocaleCatalogue(locale, watch = () => {}) {
+  const path = fileURLToPath(new URL(`../../resources/BuiltinStrings/strings.${locale}.toml`, import.meta.url));
+  watch(path);
+  const entries = Object.entries(parse(await readFile(path, "utf8")));
+  return Object.fromEntries(
+    entries.filter(
+      ([key]) =>
+        key.startsWith("next.") ||
+        key.startsWith("app.nextSetup.") ||
+        key.startsWith("app.desktop.picker.") ||
+        sharedKeys.has(key)
+    )
+  );
+}
+
 export async function loadCatalogues(watch = () => {}) {
   const catalogues = await Promise.all(
-    ["en", "de", "fr", "pt-BR"].map(async (locale) => {
-      const path = fileURLToPath(new URL(`../../resources/BuiltinStrings/strings.${locale}.toml`, import.meta.url));
-      watch(path);
-      const entries = Object.entries(parse(await readFile(path, "utf8")));
-      return [
-        locale,
-        Object.fromEntries(
-          entries.filter(
-            ([key]) =>
-              key.startsWith("next.") ||
-              key.startsWith("app.nextSetup.") ||
-              key.startsWith("app.desktop.picker.") ||
-              sharedKeys.has(key)
-          )
-        ),
-      ];
-    })
+    [...supportedLocales].map(async (locale) => [locale, await loadLocaleCatalogue(locale, watch)])
   );
   return Object.fromEntries(catalogues);
 }
@@ -60,10 +62,21 @@ export function localeCatalogues() {
     name: "next-catalogues",
     resolveId(source) {
       if (source === id) return `\0${id}`;
+      if (source.startsWith(localePrefix)) {
+        const locale = source.slice(localePrefix.length);
+        if (supportedLocales.has(locale)) return `\0${source}`;
+      }
     },
     async load(source) {
-      if (source !== `\0${id}`) return;
-      return `export default ${JSON.stringify(await loadCatalogues((path) => this.addWatchFile(path)))}`;
+      if (source === `\0${id}`) {
+        return `export default ${JSON.stringify(await loadCatalogues((path) => this.addWatchFile(path)))}`;
+      }
+      if (source.startsWith(`\0${localePrefix}`)) {
+        const locale = source.slice(localePrefix.length + 1);
+        if (supportedLocales.has(locale)) {
+          return `export default ${JSON.stringify(await loadLocaleCatalogue(locale, (path) => this.addWatchFile(path)))}`;
+        }
+      }
     },
   };
 }

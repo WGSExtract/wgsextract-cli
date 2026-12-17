@@ -77,6 +77,11 @@ def build_for_run(
     cancel: CancelEvent | None,
 ) -> list[SiteDatabase]:
     """Build the explicitly requested site data, caching it when writable."""
+    from wgsextract_cli.policy import require_allowed_use_if_listed
+
+    for source_key, contigs in wanted.items():
+        if contigs:
+            require_allowed_use_if_listed(source_key)
     assert lib.fasta
     cache = Path(sa_dir, CACHE)
     if not read_scope.may_follow(cache):

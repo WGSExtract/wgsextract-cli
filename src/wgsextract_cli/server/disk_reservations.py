@@ -5,7 +5,6 @@ from __future__ import annotations
 import sys
 import threading
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
@@ -20,81 +19,25 @@ from wgsextract_cli.core.vcf_repair import (
     sort_disk_components,
 )
 
+from .disk_volumes import (
+    DiskAmount as DiskAmount,
+)
+from .disk_volumes import (
+    DiskPlan as DiskPlan,
+)
+from .disk_volumes import (
+    VolumeKey as VolumeKey,
+)
+from .disk_volumes import (
+    VolumeLookup as VolumeLookup,
+)
 from .job_paths import output_folder
-from .operations import Operation, is_network_path
+from .path_guard import Operation, is_network_path
 
-VolumeKey = tuple[str, str | int]
-_INLINE_OUTPUT = frozenset({"reads/index", "bam/to-bam", "bam/to-cram", "vcf/compress"})
+_INLINE_OUTPUT = frozenset({"reads/index", "vcf/compress"})
 _LONG_READ_PLATFORMS = frozenset({"hifi", "pacbio", "clr", "ont", "nanopore"})
 _ALIGNMENT_PLANS = frozenset({"align", "realign"})
 _ALIGNMENT_OPS = frozenset({"reads/align", "reads/realign"})
-
-
-@dataclass(frozen=True)
-class DiskAmount:
-    known: int = 0
-    unknown_jobs: int = 0
-
-    @property
-    def total(self) -> int | None:
-        return None if self.unknown_jobs else self.known
-
-    def __add__(self, other: DiskAmount) -> DiskAmount:
-        return DiskAmount(
-            self.known + other.known, self.unknown_jobs + other.unknown_jobs
-        )
-
-
-@dataclass(frozen=True)
-class DiskPlan:
-    amounts: dict[VolumeKey, DiskAmount]
-    unknown_device: bool = False
-
-
-class VolumeLookup:
-    def __init__(self) -> None:
-        self.mounts: list[tuple[Path, str | None]] = []
-        if sys.platform == "linux":
-            import psutil
-
-            try:
-                self.mounts = sorted(
-                    (
-                        (
-                            Path(part.mountpoint),
-                            part.device if part.fstype == "btrfs" else None,
-                        )
-                        for part in psutil.disk_partitions(all=True)
-                    ),
-                    key=lambda mount: len(mount[0].parts),
-                    reverse=True,
-                )
-            except (OSError, psutil.Error):
-                pass
-
-    def of(self, path: str | Path) -> VolumeKey | None:
-        """Resolve not-yet-created output directories against their first ancestor."""
-        if not path or is_network_path(str(path)):
-            return None
-        try:
-            current = Path(path).resolve()
-            if is_network_path(str(current)):
-                return None
-            while True:
-                try:
-                    device = current.stat().st_dev
-                    break
-                except FileNotFoundError:
-                    if current.parent == current:
-                        return None
-                    current = current.parent
-        except (OSError, RuntimeError, ValueError):
-            return None
-        # Btrfs's st_dev and statfs FSID are per subvolume, not capacity pool.
-        source = next(
-            (name for mount, name in self.mounts if current.is_relative_to(mount)), None
-        )
-        return ("btrfs", source) if source else ("device", device)
 
 
 def _alignment_mode(params: Mapping[str, Any]) -> tuple[str, str | None] | None:
@@ -208,9 +151,9 @@ def _individual_plans(
         format_ = Path(paths[0]).suffix[1:].upper() if isinstance(paths[0], str) else ""
         if format_ not in {"BAM", "CRAM"}:
             return None
-    elif op.name == "bam/to-bam":
+    elif op.name == "reads/convert" and params.get("to") == "bam":
         name, format_, paths = "to-bam", "BAM", [params.get("input")]
-    elif op.name == "bam/to-cram":
+    elif op.name == "reads/convert" and params.get("to") == "cram":
         name, format_, paths = "to-cram", "CRAM", [params.get("input")]
     elif op.name in {"reads/align", "reads/realign"}:
         name = "align" if op.name == "reads/align" else "realign"
@@ -303,7 +246,10 @@ def estimate_job_disk(
 ) -> DiskPlan:
     if params.get("dry_run"):
         return DiskPlan({})
-    temp = None if op.name in _INLINE_OUTPUT else configured_temp_directory()
+    inline = op.name in _INLINE_OUTPUT or (
+        op.name == "reads/convert" and params.get("to") in {"bam", "cram"}
+    )
+    temp = None if inline else configured_temp_directory()
     if temp and is_network_path(temp):
         return DiskPlan({}, unknown_device=True)
     volumes = VolumeLookup()

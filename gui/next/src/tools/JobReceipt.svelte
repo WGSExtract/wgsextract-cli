@@ -11,7 +11,7 @@
   import ResultFiles from "../jobs/ResultFiles.svelte";
   import JobCoverage from "../coverage/JobCoverage.svelte";
   import RecipeOutcome from "./RecipeOutcome.svelte";
-  import { resultReader, verifiedReceipt } from "./result-readers.ts";
+  import { inspectionFacts, resultReader, verifiedReceipt } from "./result-readers.ts";
   import type { OpenViewer } from "../routes/access/viewer.ts";
 
   let {
@@ -27,11 +27,7 @@
   const scope = new AbortController();
   let timer: ReturnType<typeof setTimeout>;
   const outcome = $derived(resultReader(op));
-  const facts = $derived(
-    Object.entries({ ...job?.result?.metrics, ...job?.result?.details }).filter(
-      ([, value]) => value == null || ["string", "number", "boolean"].includes(typeof value)
-    )
-  );
+  const facts = $derived(inspectionFacts(job?.result?.metrics, job?.result?.details));
 
   async function load() {
     try {
@@ -104,7 +100,13 @@
     {:else if outcome.coverage}
       <JobCoverage {id} {api} />
     {:else if outcome.inspection}
-      <h4>{message(op.startsWith("sample/") ? "next.recipe.sampleFacts" : "next.recipe.fileFacts")}</h4>
+      <h4>
+        {message(
+          op === "library/facts" || op.startsWith("library/facts/")
+            ? "next.recipe.sampleFacts"
+            : "next.recipe.fileFacts"
+        )}
+      </h4>
       {#if facts.length}
         <dl>
           {#each facts as [key, value] (key)}<div>
@@ -159,6 +161,12 @@
     overflow-wrap: anywhere;
   }
   pre {
+    margin: 8px 0 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--c-border);
+    border-radius: var(--r-sm);
+    background: var(--c-surface-2);
+    color: var(--c-text);
     font-size: 12px;
     overflow: auto;
   }

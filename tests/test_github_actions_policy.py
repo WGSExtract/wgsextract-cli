@@ -813,3 +813,31 @@ def test_2007_required_gate_reads_every_needed_result_without_job_outputs() -> N
     )
     assert sorted(results) == sorted(needed)
     assert all(key == value for key, value in results.items())
+
+
+def test_weekly_pixi_refresh_sets_up_go_before_test_ci() -> None:
+    """Weekly Pixi refresh runs test-ci (including Go policy/daemon tests), so it
+    must install the Go toolchain pinned by daemon/go.mod before validation."""
+    workflow = yaml.safe_load(
+        (WORKFLOWS / "pixi_updates.yml").read_text(encoding="utf-8")
+    )
+    steps = workflow["jobs"]["refresh"]["steps"]
+    setup_idx = next(
+        (
+            idx
+            for idx, step in enumerate(steps)
+            if step.get("uses") == "./.github/actions/setup-wgsextractd"
+            and str((step.get("with") or {}).get("require-go", "")).lower() == "true"
+        ),
+        None,
+    )
+    validate_idx = next(
+        (
+            idx
+            for idx, step in enumerate(steps)
+            if "pixi run test-ci" in str(step.get("run", ""))
+        ),
+        None,
+    )
+    assert validate_idx is not None
+    assert setup_idx is not None and setup_idx < validate_idx

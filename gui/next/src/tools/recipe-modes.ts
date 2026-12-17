@@ -42,7 +42,73 @@ export function recipeDefaults(op: string, schema: InputSchema, slug: string): R
   return {};
 }
 
-export function inactiveFields(op: string, drafts: Record<string, Draft>) {
+export function inactiveFields(op: string, drafts: Record<string, Draft>, slug?: string) {
+  if (op === "reads/convert") {
+    const to = typeof drafts.to === "string" && drafts.to ? drafts.to : "cram";
+    const ubamFromFastq = to === "ubam" && typeof drafts.r1 === "string" && Boolean(drafts.r1.trim());
+    return [
+      ...(to === "cram" ? [] : ["cram_version", "mimalloc"]),
+      ...(to === "fastq" || to === "ubam" ? [] : ["memory", "r1", "r2"]),
+      ...(to === "fastq" ? [] : ["se"]),
+      ...(to === "ubam" ? ["region", "gene"] : ["sample", "library", "platform"]),
+      ...(ubamFromFastq ? ["ref"] : []),
+    ];
+  }
+  if (op === "ref/check") {
+    const countNs = slug === "reference-n-counts" || drafts.count_ns === true;
+    return countNs ? [] : ["outdir"];
+  }
+  if (op === "ref/index") {
+    if (drafts.dense_sa === true) {
+      return ["aligner", "download", ...(drafts.list_files === true || drafts.delete === true ? ["interval"] : [])];
+    }
+    return ["interval", "list_files", "delete", "threads"];
+  }
+  if (op === "inspect") {
+    const raw = typeof drafts.input === "string" ? drafts.input.trim().toLowerCase() : "";
+    if (/\.(?:fastq|fq)(?:\.(?:gz|bgz))?$/.test(raw)) {
+      return ["detailed", "table_format", "cache", "verify_md5", "html", "ref", "outdir"];
+    }
+    if (/\.(?:vcf(?:\.(?:gz|bgz))?|gvcf(?:\.gz)?|bcf)$/.test(raw)) {
+      return ["detailed", "table_format", "cache", "verify_md5", "html", "outdir"];
+    }
+    if (/\.dfna(?:\.(?:gz|bgz))?$/.test(raw)) {
+      return ["table_format", "cache"];
+    }
+    if (/\.(?:bam|cram|sam)$/.test(raw)) {
+      return ["verify_md5", "html"];
+    }
+    return [];
+  }
+  if (op === "reads/merge") {
+    const fastqMode =
+      slug === "merge-fastq" ||
+      (!slug && (drafts.merge_lanes === true || drafts.merge_runs === true || drafts.interleave === true));
+    return fastqMode
+      ? ["inputs", "output", "cram", "attach_rg", "sample", "ref"]
+      : ["input", "merge_lanes", "merge_runs", "interleave"];
+  }
+  if (op === "reads/align") {
+    if (slug === "pet-align" || drafts.species === "dog" || drafts.species === "cat") {
+      return [
+        "preset",
+        "platform",
+        "aligner",
+        "fast",
+        "native_aligners",
+        "prefer_native_gpu",
+        "dense_suffix_array",
+        "gpu",
+        "no_gpu_memory_check",
+        "sample",
+        "long_read",
+        "output_profile",
+        "input",
+        "input_ref",
+      ];
+    }
+    return slug === "align" ? ["species"] : [];
+  }
   if (op === "reads/extract") {
     return [
       ...(drafts.region === "unmapped" ? [] : ["fastq"]),
@@ -79,6 +145,9 @@ export function inactiveFields(op: string, drafts: Record<string, Draft>) {
       ...(caller === "freebayes" ? ["reference_evidence"] : []),
     ];
   }
+  if (op === "qc/coverage") {
+    return drafts.quick === true ? ["bins", "with_bins", "by", "wes", "min_depth", "status"] : [];
+  }
   if (op === "qc/vcf") {
     return [
       ...(drafts.engine === "variantqc" ? [] : ["extra_vcf", "ref", "memory"]),
@@ -86,7 +155,20 @@ export function inactiveFields(op: string, drafts: Record<string, Draft>) {
       ...(drafts.engine === "granite" || drafts.engine === "variantqc" ? [] : ["pedigree"]),
     ];
   }
-  if (op !== "extract/region") return [];
+  if (op === "qc/multiqc") {
+    return drafts.metrics_only === true ? ["force"] : [];
+  }
+  if (op === "vcf/compare") {
+    const mode = typeof drafts.mode === "string" && drafts.mode ? drafts.mode : "concordance";
+    return mode === "concordance" ? ["include", "exclude"] : ["emit_partition_vcfs", "emit_variants"];
+  }
+  if (op === "methylation/regions") {
+    return [
+      ...(drafts.preset === "promoters" ? [] : ["upstream", "downstream"]),
+      ...(drafts.partition_hp === true ? [] : ["phase_blocks"]),
+    ];
+  }
+  if (op !== "reads/region") return [];
   const target = drafts.target;
   const formats = typeof drafts.formats === "string" ? drafts.formats.split(",") : [];
   return [

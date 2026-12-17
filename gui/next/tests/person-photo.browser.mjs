@@ -60,38 +60,39 @@ function solidPng(size, [r, g, b]) {
   ]);
 }
 
-test(
-  "#2191: person photos render in sidebar and person page with upload, remove, and HEIC fallback",
-  { timeout: 60_000 },
-  async (t) => {
-    const url = await startPreview(t);
-    const browser = await openBrowser(t);
-    const initialPng = solidPng(48, [34, 118, 165]);
-    const largeUploadedPng = solidPng(320, [48, 152, 108]);
-    const fakeHeic = Buffer.from([
-      0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63, 0x00, 0x00, 0x00, 0x00, 0x6d, 0x69, 0x66,
-      0x31, 0x68, 0x65, 0x69, 0x63,
-    ]);
+async function runConcurrent(promises) {
+  const results = await Promise.allSettled(promises);
+  const errors = results.filter((result) => result.status === "rejected").map((result) => result.reason);
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) throw new globalThis.AggregateError(errors, "Concurrent browser test flows failed");
+  return results.map((result) => result.value);
+}
 
-    let currentAvatar = {
-      path: "Ada.png",
-      mtime: 1_760_000_000_000,
-      media_type: "image/png",
-      etag: "initial-etag",
-      removable: false,
-    };
-    let currentPhotoBytes = initialPng;
+async function withPhotoPage(
+  browser,
+  { initialAvatar, initialPhotoBytes, failInitialGet = false, failDeleteOnce = false },
+  fn
+) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  let page;
+  let pendingUploadGate = null;
+  let pendingDeleteGate = null;
+  let uploadStarted = null;
+  let deleteStarted = null;
+  const teardownErrors = [];
+  let primaryError;
+  let hasPrimaryError = false;
+  let result;
+  try {
+    let currentAvatar = initialAvatar ? { ...initialAvatar } : null;
+    let currentPhotoBytes = initialPhotoBytes;
     let uploadCalls = 0;
     let deleteCalls = 0;
+    let shouldFailDeleteOnce = failDeleteOnce;
     const failedInitialSizes = new Set();
     const requestedSizes = [];
-    let failDeleteOnce = true;
-    let pendingUploadGate = null;
-    let pendingDeleteGate = null;
-    let uploadStarted = null;
-    let deleteStarted = null;
 
-    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    page = await context.newPage();
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "test-shell";
     });
@@ -152,7 +153,7 @@ test(
         }
         const sizeParam = new URL(route.request().url()).searchParams.get("size") ?? "full";
         requestedSizes.push(sizeParam);
-        if (!failedInitialSizes.has(sizeParam)) {
+        if (failInitialGet && !failedInitialSizes.has(sizeParam)) {
           failedInitialSizes.add(sizeParam);
           await route.fulfill({ status: 503, json: { error: { code: "busy", message: "Temporary failure" } } });
           return;
@@ -175,10 +176,12 @@ test(
           pendingUploadGate = null;
           uploadStarted?.resolve();
           await gate.promise;
-          await route.fulfill({
-            status: 500,
-            json: { error: { code: "io_error", message: "Upload failed after navigation" } },
-          });
+          await route
+            .fulfill({
+              status: 500,
+              json: { error: { code: "io_error", message: "Upload failed after navigation" } },
+            })
+            .catch(() => undefined);
           return;
         }
         const body = route.request().postDataBuffer();
@@ -202,14 +205,16 @@ test(
           pendingDeleteGate = null;
           deleteStarted?.resolve();
           await gate.promise;
-          await route.fulfill({
-            status: 500,
-            json: { error: { code: "io_error", message: "Delete failed after navigation" } },
-          });
+          await route
+            .fulfill({
+              status: 500,
+              json: { error: { code: "io_error", message: "Delete failed after navigation" } },
+            })
+            .catch(() => undefined);
           return;
         }
-        if (failDeleteOnce) {
-          failDeleteOnce = false;
+        if (shouldFailDeleteOnce) {
+          shouldFailDeleteOnce = false;
           await route.fulfill({
             status: 500,
             json: { error: { code: "io_error", message: "Could not remove person photo" } },
@@ -223,142 +228,278 @@ test(
       await route.fulfill({ status: 405 });
     });
 
-    await page.goto(`${url}/next/people/ada-lovelace-${slugFor(adaId)}`);
-    await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor(); // locator-guard: dynamic — fixture person name
-
-    // First GET fails transiently (503) -> shows initials without locking out recovery.
-    const sidebarAda = page.locator("nav.sidebar a.person-nav", { hasText: "Ada Lovelace" });
-    const sidebarGrace = page.locator("nav.sidebar a.person-nav", { hasText: "Grace Hopper" });
-    const headerImg = page.locator("header.person-heading img.avatar-img.ready");
-    const sidebarImg = sidebarAda.locator("img.avatar-img.ready");
-    assert.equal((await page.locator("header.person-heading .avatar").textContent())?.trim(), "AL");
-    assert.equal(await page.locator("header.person-heading .person-photo-note").count(), 0);
-
-    // Navigating away and back re-renders the same avatar version on the same Avatar instance -> recovers and loads image.
-    await sidebarGrace.click();
-    await page.getByRole("heading", { name: "Grace Hopper" }).waitFor(); // locator-guard: dynamic — fixture person name
-    await sidebarAda.click();
-    await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor(); // locator-guard: dynamic — fixture person name
-    await headerImg.waitFor();
-    assert.equal(await headerImg.evaluate((img) => img.naturalWidth > 0), true);
-
-    // Grace has no photo -> fallback initials shown in sidebar.
-    assert.equal((await sidebarGrace.locator(".avatar").textContent())?.trim(), "GH");
-    assert.equal(await sidebarGrace.locator("img").count(), 0);
-
-    // Non-uploaded folder photo shows Choose photo… but NOT Remove photo.
-    await page.getByRole("button", { name: "Choose photo…" }).waitFor();
-    assert.equal(await page.getByRole("button", { name: "Remove photo" }).count(), 0);
-
-    // Upload a large 320x320 photo -> sends POST, updates avatar, reveals Remove photo,
-    // and requests 64 px (sidebar) and 256 px (header) thumbnails bounded by canvas fallback.
-    await page.locator("header.person-heading input[type=file]").setInputFiles({
-      name: "portrait.png",
-      mimeType: "image/png",
-      buffer: largeUploadedPng,
+    result = await fn({
+      page,
+      requestedSizes,
+      getUploadCalls: () => uploadCalls,
+      getDeleteCalls: () => deleteCalls,
+      armUploadGate: (gate, started) => {
+        pendingUploadGate = gate;
+        uploadStarted = started;
+      },
+      armDeleteGate: (gate, started) => {
+        pendingDeleteGate = gate;
+        deleteStarted = started;
+      },
     });
-    await page.getByRole("button", { name: "Remove photo" }).waitFor();
-    assert.equal(uploadCalls, 1);
-    await headerImg.waitFor();
-    await sidebarImg.waitFor();
-    assert.ok(requestedSizes.includes("64"), "sidebar avatar requests size=64");
-    assert.ok(requestedSizes.includes("256"), "header avatar requests size=256");
-    assert.equal(await sidebarImg.evaluate((img) => img.naturalWidth <= 64 && img.naturalHeight <= 64), true);
-    assert.equal(await headerImg.evaluate((img) => img.naturalWidth <= 256 && img.naturalHeight <= 256), true);
-
-    // Library summary rows and All files headers render Avatar photos for Ada and initials for Grace.
-    await page.locator('nav.sidebar a.nav[href="/next/"]').click();
-    const adaSummaryRow = page.locator("tr.person-summary-row", { hasText: "Ada Lovelace" });
-    const graceSummaryRow = page.locator("tr.person-summary-row", { hasText: "Grace Hopper" });
-    await adaSummaryRow.locator("img.avatar-img.ready").waitFor();
-    assert.equal(await adaSummaryRow.locator("img.avatar-img.ready").evaluate((img) => img.naturalWidth > 0), true);
-    assert.equal((await graceSummaryRow.locator(".avatar").textContent())?.trim(), "GH");
-    assert.equal(await graceSummaryRow.locator("img").count(), 0);
-    await page.getByText("All files", { exact: true }).click();
-    await page.locator("tr.person-row", { hasText: "Ada Lovelace" }).locator("img.avatar-img.ready").waitFor();
-    assert.equal(
-      (await page.locator("tr.person-row", { hasText: "Grace Hopper" }).locator(".avatar").textContent())?.trim(),
-      "GH"
-    );
-    await sidebarAda.click();
-    await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor(); // locator-guard: dynamic — fixture person name
-    await headerImg.waitFor();
-
-    if (browser.browserType().name() === "chromium") {
-      await mkdir(screenshotDir, { recursive: true });
-      await page.screenshot({ path: `${screenshotDir}person-photo.png`, fullPage: false });
+  } catch (error) {
+    primaryError = error;
+    hasPrimaryError = true;
+  } finally {
+    pendingUploadGate?.resolve();
+    pendingDeleteGate?.resolve();
+    uploadStarted?.resolve();
+    deleteStarted?.resolve();
+    if (page && !page.isClosed()) {
+      try {
+        await page.close();
+      } catch (error) {
+        teardownErrors.push(error);
+      }
     }
+    try {
+      await context.close();
+    } catch (error) {
+      teardownErrors.push(error);
+    }
+  }
+  if (hasPrimaryError) {
+    if (teardownErrors.length > 0) {
+      throw new globalThis.AggregateError(
+        [primaryError, ...teardownErrors],
+        "Person photo page failed during teardown"
+      );
+    }
+    throw primaryError;
+  }
+  if (teardownErrors.length === 1) throw teardownErrors[0];
+  if (teardownErrors.length > 1) {
+    throw new globalThis.AggregateError(teardownErrors, "Person photo page teardown failed");
+  }
+  return result;
+}
 
-    // Failed DELETE surfaces the removal-error alert and keeps the photo visible.
-    await page.getByRole("button", { name: "Remove photo" }).click();
-    await page.locator("header.person-heading .person-photo-error[role=alert]").waitFor();
-    assert.equal(deleteCalls, 1);
-    assert.equal(await headerImg.count(), 1);
+test(
+  "#2191: person photos render in sidebar and person page with upload, remove, and HEIC fallback",
+  { timeout: 60_000 },
+  async (t) => {
+    const initialPng = solidPng(48, [34, 118, 165]);
+    const largeUploadedPng = solidPng(320, [48, 152, 108]);
+    const fakeHeic = Buffer.from([
+      0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63, 0x00, 0x00, 0x00, 0x00, 0x6d, 0x69, 0x66,
+      0x31, 0x68, 0x65, 0x69, 0x63,
+    ]);
+    const [url, browser] = await runConcurrent([startPreview(t), openBrowser(t)]);
 
-    // Navigating to another person while an upload is pending must not disable the new person or leak Ada's error.
-    const uploadGate = Promise.withResolvers();
-    pendingUploadGate = uploadGate;
-    uploadStarted = Promise.withResolvers();
-    await page.locator("header.person-heading input[type=file]").setInputFiles({
-      name: "slow-fail.png",
-      mimeType: "image/png",
-      buffer: largeUploadedPng,
-    });
-    await uploadStarted.promise;
-    await page.getByRole("button", { name: "Saving photo…" }).waitFor();
-    await sidebarGrace.click();
-    await page.getByRole("heading", { name: "Grace Hopper" }).waitFor(); // locator-guard: dynamic — fixture person name
-    assert.equal(await page.getByRole("button", { name: "Choose photo…" }).isDisabled(), false);
-    const uploadFailureDone = page.waitForResponse(
-      (res) => res.url().includes(`/v1/library/people/${adaId}/photo`) && res.request().method() === "POST"
-    );
-    uploadGate.resolve();
-    await (await uploadFailureDone).finished();
-    await page.evaluate(
-      () => new Promise((resolve) => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve)))
-    );
-    assert.equal(await page.locator("header.person-heading .person-photo-error[role=alert]").count(), 0);
+    const initialFolderAvatar = {
+      path: "Ada.png",
+      mtime: 1_760_000_000_000,
+      media_type: "image/png",
+      etag: "initial-etag",
+      removable: false,
+    };
+    const removableAvatar = {
+      path: "person_photo.png",
+      mtime: 1_760_000_001_001,
+      media_type: "image/png",
+      etag: "uploaded-1",
+      removable: true,
+    };
+    const adaUrl = `${url}/next/people/ada-lovelace-${slugFor(adaId)}`;
 
-    // Navigating to another person while a removal is pending must not disable the new person or leak Ada's error.
-    await sidebarAda.click();
-    await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor(); // locator-guard: dynamic — fixture person name
-    const deleteGate = Promise.withResolvers();
-    pendingDeleteGate = deleteGate;
-    deleteStarted = Promise.withResolvers();
-    await page.getByRole("button", { name: "Remove photo" }).click();
-    await deleteStarted.promise;
-    await page.getByRole("button", { name: "Removing photo…" }).waitFor();
-    await sidebarGrace.click();
-    await page.getByRole("heading", { name: "Grace Hopper" }).waitFor(); // locator-guard: dynamic — fixture person name
-    assert.equal(await page.getByRole("button", { name: "Choose photo…" }).isDisabled(), false);
-    const deleteFailureDone = page.waitForResponse(
-      (res) => res.url().includes(`/v1/library/people/${adaId}/photo`) && res.request().method() === "DELETE"
-    );
-    deleteGate.resolve();
-    await (await deleteFailureDone).finished();
-    await page.evaluate(
-      () => new Promise((resolve) => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve)))
-    );
-    assert.equal(await page.locator("header.person-heading .person-photo-error[role=alert]").count(), 0);
+    await runConcurrent([
+      // 1. Main photo lifecycle: initial 503 recovery, upload + thumbnail sizing, Library views, screenshot, failed + succeeded DELETE.
+      withPhotoPage(
+        browser,
+        {
+          initialAvatar: initialFolderAvatar,
+          initialPhotoBytes: initialPng,
+          failInitialGet: true,
+          failDeleteOnce: true,
+        },
+        async ({ page, requestedSizes, getUploadCalls, getDeleteCalls }) => {
+          await page.goto(adaUrl, { waitUntil: "domcontentloaded" });
+          await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor(); // locator-guard: dynamic — fixture person name
 
-    // Return to Ada and retry remove photo -> succeeds, restores fallback initials, hides Remove photo.
-    await sidebarAda.click();
-    await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor(); // locator-guard: dynamic — fixture person name
-    await page.getByRole("button", { name: "Remove photo" }).click();
-    await page.waitForFunction(() => !document.querySelector("header.person-heading img"));
-    assert.equal(deleteCalls, 3);
-    assert.equal(await page.getByRole("button", { name: "Remove photo" }).count(), 0);
-    assert.equal((await page.locator("header.person-heading .avatar").textContent())?.trim(), "AL");
-    assert.equal((await sidebarAda.locator(".avatar").textContent())?.trim(), "AL");
+          // First GET fails transiently (503) -> shows initials without locking out recovery.
+          const sidebarAda = page.locator("nav.sidebar a.person-nav", { hasText: "Ada Lovelace" });
+          const sidebarGrace = page.locator("nav.sidebar a.person-nav", { hasText: "Grace Hopper" });
+          const headerImg = page.locator("header.person-heading img.avatar-img.ready");
+          const sidebarImg = sidebarAda.locator("img.avatar-img.ready");
+          assert.equal((await page.locator("header.person-heading .avatar").textContent())?.trim(), "AL");
+          assert.equal(await page.locator("header.person-heading .person-photo-note").count(), 0);
 
-    // HEIC upload that cannot be decoded falls back to initials and shows a clear note.
-    await page.locator("header.person-heading input[type=file]").setInputFiles({
-      name: "iphone.heic",
-      mimeType: "image/heic",
-      buffer: fakeHeic,
-    });
-    await page.locator("header.person-heading .person-photo-note").waitFor();
-    assert.match((await page.locator("header.person-heading .person-photo-note").textContent()) ?? "", /HEIC\/HEIF/);
-    assert.equal((await page.locator("header.person-heading .avatar").textContent())?.trim(), "AL");
+          // Navigating away and back re-renders the same avatar version on the same Avatar instance -> recovers and loads image.
+          await sidebarGrace.click();
+          await page.getByRole("heading", { name: "Grace Hopper" }).waitFor(); // locator-guard: dynamic — fixture person name
+          await sidebarAda.click();
+          await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor(); // locator-guard: dynamic — fixture person name
+          await headerImg.waitFor();
+          assert.equal(await headerImg.evaluate((img) => img.naturalWidth > 0), true);
+
+          // Grace has no photo -> fallback initials shown in sidebar.
+          assert.equal((await sidebarGrace.locator(".avatar").textContent())?.trim(), "GH");
+          assert.equal(await sidebarGrace.locator("img").count(), 0);
+
+          // Non-uploaded folder photo shows Choose photo… but NOT Remove photo.
+          await page.getByRole("button", { name: "Choose photo…" }).waitFor();
+          assert.equal(await page.getByRole("button", { name: "Remove photo" }).count(), 0);
+
+          // Upload a large 320x320 photo -> opens crop dialog, Save photo sends POST, updates avatar, reveals Remove photo,
+          // and requests 64 px (sidebar) and 256 px (header) thumbnails bounded by canvas fallback.
+          await page.locator("header.person-heading input[type=file]").setInputFiles({
+            name: "portrait.png",
+            mimeType: "image/png",
+            buffer: largeUploadedPng,
+          });
+          await page.getByRole("button", { name: "Save photo" }).click();
+          await page.getByRole("button", { name: "Remove photo" }).waitFor();
+          assert.equal(getUploadCalls(), 1);
+          await headerImg.waitFor();
+          await sidebarImg.waitFor();
+          assert.ok(requestedSizes.includes("64"), "sidebar avatar requests size=64");
+          assert.ok(requestedSizes.includes("256"), "header avatar requests size=256");
+          assert.equal(await sidebarImg.evaluate((img) => img.naturalWidth <= 64 && img.naturalHeight <= 64), true);
+          assert.equal(await headerImg.evaluate((img) => img.naturalWidth <= 256 && img.naturalHeight <= 256), true);
+
+          // Library summary rows and All files headers render Avatar photos for Ada and initials for Grace.
+          await page.locator('nav.sidebar a.nav[href="/next/"]').click();
+          const adaSummaryRow = page.locator("tr.person-summary-row", { hasText: "Ada Lovelace" });
+          const graceSummaryRow = page.locator("tr.person-summary-row", { hasText: "Grace Hopper" });
+          await adaSummaryRow.locator("img.avatar-img.ready").waitFor();
+          assert.equal(
+            await adaSummaryRow.locator("img.avatar-img.ready").evaluate((img) => img.naturalWidth > 0),
+            true
+          );
+          assert.equal((await graceSummaryRow.locator(".avatar").textContent())?.trim(), "GH");
+          assert.equal(await graceSummaryRow.locator("img").count(), 0);
+          await page.getByText("All files", { exact: true }).click();
+          await page.locator("tr.person-row", { hasText: "Ada Lovelace" }).locator("img.avatar-img.ready").waitFor();
+          assert.equal(
+            (await page.locator("tr.person-row", { hasText: "Grace Hopper" }).locator(".avatar").textContent())?.trim(),
+            "GH"
+          );
+          await sidebarAda.click();
+          await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor(); // locator-guard: dynamic — fixture person name
+          await headerImg.waitFor();
+
+          if (browser.browserType().name() === "chromium") {
+            await mkdir(screenshotDir, { recursive: true });
+            await page.screenshot({ path: `${screenshotDir}person-photo.png`, fullPage: false });
+          }
+
+          // Failed DELETE surfaces the removal-error alert and keeps the photo visible.
+          await page.getByRole("button", { name: "Remove photo" }).click();
+          await page.locator("header.person-heading .person-photo-error[role=alert]").waitFor();
+          assert.equal(getDeleteCalls(), 1);
+          assert.equal(await headerImg.count(), 1);
+
+          // Retry remove photo -> succeeds, restores fallback initials, hides Remove photo.
+          await page.getByRole("button", { name: "Remove photo" }).click();
+          await page.waitForFunction(() => !document.querySelector("header.person-heading img"));
+          assert.equal(getDeleteCalls(), 2);
+          assert.equal(await page.getByRole("button", { name: "Remove photo" }).count(), 0);
+          assert.equal((await page.locator("header.person-heading .avatar").textContent())?.trim(), "AL");
+          assert.equal((await sidebarAda.locator(".avatar").textContent())?.trim(), "AL");
+
+          // HEIC upload that cannot be decoded falls back to initials and shows a clear note.
+          await page.locator("header.person-heading input[type=file]").setInputFiles({
+            name: "iphone.heic",
+            mimeType: "image/heic",
+            buffer: fakeHeic,
+          });
+          await page.locator("header.person-heading .person-photo-note").waitFor();
+          assert.match(
+            (await page.locator("header.person-heading .person-photo-note").textContent()) ?? "",
+            /HEIC\/HEIF/
+          );
+          assert.equal((await page.locator("header.person-heading .avatar").textContent())?.trim(), "AL");
+        }
+      ),
+
+      // 2. Navigating to another person while an upload or removal is pending must not disable the new person or leak Ada's error.
+      withPhotoPage(
+        browser,
+        { initialAvatar: removableAvatar, initialPhotoBytes: largeUploadedPng },
+        async ({ page, getDeleteCalls, armUploadGate, armDeleteGate }) => {
+          await page.goto(adaUrl, { waitUntil: "domcontentloaded" });
+          await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor(); // locator-guard: dynamic — fixture person name
+          const sidebarAda = page.locator("nav.sidebar a.person-nav", { hasText: "Ada Lovelace" });
+          const sidebarGrace = page.locator("nav.sidebar a.person-nav", { hasText: "Grace Hopper" });
+
+          const uploadGate = Promise.withResolvers();
+          const uploadStarted = Promise.withResolvers();
+          armUploadGate(uploadGate, uploadStarted);
+          try {
+            // Undecodable HEIC uploads directly without opening the modal crop dialog, allowing navigation mid-upload.
+            await page.locator("header.person-heading input[type=file]").setInputFiles({
+              name: "slow-fail.heic",
+              mimeType: "image/heic",
+              buffer: fakeHeic,
+            });
+            await uploadStarted.promise;
+            await page.getByRole("button", { name: "Saving photo…" }).waitFor();
+            await sidebarGrace.click();
+            await page.getByRole("heading", { name: "Grace Hopper" }).waitFor(); // locator-guard: dynamic — fixture person name
+            assert.equal(await page.getByRole("button", { name: "Choose photo…" }).isDisabled(), false);
+            const uploadFailureDone = page.waitForResponse(
+              (res) => res.url().includes(`/v1/library/people/${adaId}/photo`) && res.request().method() === "POST"
+            );
+            void uploadFailureDone.catch(() => undefined);
+            uploadGate.resolve();
+            await (await uploadFailureDone).finished();
+            await page.evaluate(
+              () =>
+                new Promise((resolve) =>
+                  globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve))
+                )
+            );
+            assert.equal(await page.locator("header.person-heading .person-photo-error[role=alert]").count(), 0);
+          } finally {
+            uploadGate.resolve();
+          }
+
+          await sidebarAda.click();
+          await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor(); // locator-guard: dynamic — fixture person name
+          const deleteGate = Promise.withResolvers();
+          const deleteStarted = Promise.withResolvers();
+          armDeleteGate(deleteGate, deleteStarted);
+          try {
+            await page.getByRole("button", { name: "Remove photo" }).click();
+            await deleteStarted.promise;
+            await page.getByRole("button", { name: "Removing photo…" }).waitFor();
+            await sidebarGrace.click();
+            await page.getByRole("heading", { name: "Grace Hopper" }).waitFor(); // locator-guard: dynamic — fixture person name
+            assert.equal(await page.getByRole("button", { name: "Choose photo…" }).isDisabled(), false);
+            const deleteFailureDone = page.waitForResponse(
+              (res) => res.url().includes(`/v1/library/people/${adaId}/photo`) && res.request().method() === "DELETE"
+            );
+            void deleteFailureDone.catch(() => undefined);
+            deleteGate.resolve();
+            await (await deleteFailureDone).finished();
+            await page.evaluate(
+              () =>
+                new Promise((resolve) =>
+                  globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve))
+                )
+            );
+            assert.equal(getDeleteCalls(), 1);
+            assert.equal(await page.locator("header.person-heading .person-photo-error[role=alert]").count(), 0);
+          } finally {
+            deleteGate.resolve();
+          }
+
+          // Return to Ada and retry remove photo -> must not be stuck in "Removing photo…", succeeds and restores initials.
+          await sidebarAda.click();
+          await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor(); // locator-guard: dynamic — fixture person name
+          await page.getByRole("button", { name: "Remove photo" }).click();
+          await page.waitForFunction(() => !document.querySelector("header.person-heading img"));
+          assert.equal(getDeleteCalls(), 2);
+          assert.equal(await page.getByRole("button", { name: "Remove photo" }).count(), 0);
+          assert.equal((await page.locator("header.person-heading .avatar").textContent())?.trim(), "AL");
+          assert.equal((await sidebarAda.locator(".avatar").textContent())?.trim(), "AL");
+        }
+      ),
+    ]);
   }
 );

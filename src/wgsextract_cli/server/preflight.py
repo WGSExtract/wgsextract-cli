@@ -8,12 +8,13 @@ import shutil
 import stat
 import subprocess
 from argparse import Namespace
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
-from wgsextract_cli.api._params import param_fields
+from wgsextract_cli.api._params import effective_path_kind, param_fields
 from wgsextract_cli.commands._readiness_tools import command_tools
 from wgsextract_cli.core import execution_context, read_scope
 from wgsextract_cli.core.alignment.memory import total_memory
@@ -28,10 +29,10 @@ from wgsextract_cli.core.working_copies import working_copy_options, working_cop
 from .download_jobs import is_download
 from .job_origin import ORIGIN_HEADER
 from .job_paths import Submission, skips_reference_input
-from .jobs import JobManager
 from .library_variant_facts import VariantVerdicts
 from .online_only_approval import reference_names, reference_unconfirmed_message
-from .operations import PathGuard, RequestError, find
+from .operation_specs import find_spec as find
+from .path_guard import Operation, PathGuard, RequestError
 from .preflight_analysis_data import Asset
 from .preflight_callers import CALLER_OPERATIONS, caller_diagnostics
 from .preflight_downloads import estimate_downloads
@@ -182,7 +183,8 @@ def inspect_submission(
                 _diagnostic("missing_input", "vcf_input", "Choose an input VCF.")
             )
     for field in param_fields(type(params)):
-        if field.name not in _INPUTS or not field.spec.path or field.name in skipped:
+        path_kind = effective_path_kind(name, field, params)
+        if field.name not in _INPUTS or not path_kind or field.name in skipped:
             continue
         value = getattr(params, field.name)
         paths = value if isinstance(value, tuple) else (value,)
@@ -205,7 +207,7 @@ def inspect_submission(
                         "Choose an existing, accessible path.",
                         severity="error",
                         path=path,
-                        repair=repair_hint("ref/library-list", path)
+                        repair=repair_hint("ref/list", path)
                         if code == "reference_missing"
                         else None,
                     )
@@ -222,8 +224,8 @@ def inspect_submission(
                     )
                 )
                 continue
-            if (stat.S_ISDIR(mode) and field.spec.path != "file") or (
-                stat.S_ISREG(mode) and field.spec.path != "directory"
+            if (stat.S_ISDIR(mode) and path_kind != "file") or (
+                stat.S_ISREG(mode) and path_kind != "directory"
             ):
                 checked.setdefault(field.name, []).append(path)
             else:
@@ -343,11 +345,31 @@ def inspect_submission(
     )
 
 
+class SubmissionPreparer(Protocol):
+    """Minimal submission adapter required by :func:`estimate`."""
+
+    @property
+    def working_copy_overrides(self) -> Mapping[str, Any]: ...
+
+    def prepare_submission(
+        self,
+        op: Operation,
+        raw: object,
+        guard: PathGuard | None,
+        *,
+        rerun: bool = False,
+        allow_online_only: bool = False,
+        job_id: str | None = None,
+        origin: JobOrigin | None = None,
+        batch_job_id: str | None = None,
+    ) -> Submission: ...
+
+
 @local_reads_only()
 def estimate(
     payload: object,
     guard: PathGuard,
-    manager: JobManager,
+    manager: SubmissionPreparer,
     *,
     rerun: bool = False,
     variant_verdicts: VariantVerdicts | None = None,

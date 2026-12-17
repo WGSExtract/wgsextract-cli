@@ -1,10 +1,8 @@
 import hashlib
-import io
 import json
 import os
 import re
 import stat
-import sys
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from fnmatch import fnmatch
@@ -12,9 +10,15 @@ from glob import escape
 from itertools import islice
 from os import fspath
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, Literal
 
 from wgsextract_cli.core import execution_context, online_only, read_scope
+from wgsextract_cli.core._header_parsing import (
+    _parse_sq_line as _parse_sq_line,
+)
+from wgsextract_cli.core._header_parsing import (
+    header_sequences as header_sequences,
+)
 from wgsextract_cli.core.builds import (
     BUILD_PATH_TOKENS,
     build_from_chr1_length,
@@ -26,11 +30,34 @@ from wgsextract_cli.core.file_lock import shared_file_lock
 from wgsextract_cli.core.paths import (
     PathInput,
     absolute_path,
-    append_suffix,
-    dataless_read_refused,
     expand_path,
+    is_cloud_offline_path,
 )
 from wgsextract_cli.core.ref_library.layout import download_dirs
+from wgsextract_cli.core.ref_library.metadata_io import (
+    DISCLOSURE_PROBE as DISCLOSURE_PROBE,
+)
+from wgsextract_cli.core.ref_library.metadata_io import (
+    MAX_INDEX_BYTES as MAX_INDEX_BYTES,
+)
+from wgsextract_cli.core.ref_library.metadata_io import (
+    ReferenceProbe as ReferenceProbe,
+)
+from wgsextract_cli.core.ref_library.metadata_io import (
+    ReferenceProbeLimit as ReferenceProbeLimit,
+)
+from wgsextract_cli.core.ref_library.metadata_io import (
+    _open_pinned_regular_binary as _open_pinned_regular_binary,
+)
+from wgsextract_cli.core.ref_library.metadata_io import (
+    _open_reference_metadata as _open_reference_metadata,
+)
+from wgsextract_cli.core.ref_library.metadata_io import (
+    _raise_if_metadata_refused as _raise_if_metadata_refused,
+)
+from wgsextract_cli.core.ref_library.metadata_io import (
+    read_fai_lengths as read_fai_lengths,
+)
 
 FASTA_EXTENSIONS = (
     ".fa", ".fasta", ".fna", ".fa.gz", ".fasta.gz", ".fna.gz",
@@ -75,63 +102,6 @@ GENOME_SIDECARS = (
     ".amb", ".ann", ".bwt", ".pac", ".sa", ".bwa.pending", ".bwa.complete",
     ".0123", ".bwt.2bit.64", ".bwa-mem2.pending", ".bwa-mem2.complete",
 )  # fmt: skip
-
-
-MAX_INDEX_BYTES = 8 << 20
-
-
-class ReferenceProbe(NamedTuple):
-    """Metadata bounds: open no oversized or nonregular index or manifest,
-    and select only from complete listings of up to ``max_entries`` entries.
-    Raise :class:`ReferenceProbeLimit` rather than skipping a candidate.
-    ``max_index_bytes=None`` keeps execution's streaming metadata reads."""
-
-    max_index_bytes: int | None = MAX_INDEX_BYTES
-    max_entries: int = 256
-
-
-# Retry entry-limited searches with a complete listing (islice takes one more
-# than the bound), while still bounding metadata reads.
-DISCLOSURE_PROBE = ReferenceProbe(max_entries=sys.maxsize - 1)
-
-
-class ReferenceProbeLimit(Exception):
-    """A reference index or folder ``path`` beyond the probe's bounds, or an
-    input VCF whose build only its records tell."""
-
-    def __init__(self, path: Path) -> None:
-        super().__init__(f"{path} is beyond the reference probe's bounds")
-        self.path = path
-
-
-def _raise_if_metadata_refused(
-    error: OSError, path: Path, probe: ReferenceProbe | None
-) -> None:
-    if probe is not None and dataless_read_refused(error):
-        raise ReferenceProbeLimit(path) from error
-
-
-@contextmanager
-def _open_reference_metadata(
-    path: Path, probe: ReferenceProbe | None
-) -> Iterator[io.TextIOBase]:
-    max_bytes = probe.max_index_bytes if probe is not None else None
-    if max_bytes is None:
-        with path.open(encoding="utf-8") as stream:
-            yield stream
-        return
-    info = path.stat()
-    if stat.S_ISDIR(info.st_mode):
-        raise IsADirectoryError(path)
-    if not stat.S_ISREG(info.st_mode) or info.st_size > max_bytes:
-        raise ReferenceProbeLimit(path)
-    # The file may grow after stat(); bound the actual read too.
-    with path.open("rb") as stream:
-        raw = stream.read(max_bytes + 1)
-    if len(raw) > max_bytes:
-        raise ReferenceProbeLimit(path)
-    with io.StringIO(raw.decode("utf-8"), newline=None) as text:
-        yield text
 
 
 def genome_restart_dir(fasta: Path) -> Path:
@@ -186,15 +156,6 @@ def genome_asset_bytes(fasta: Path) -> int:
         if stat.S_ISREG(metadata.st_mode):
             sizes += metadata.st_size
     return sizes
-
-
-def header_sequences(header: str) -> list[dict[str, str]]:
-    """The tags (SN, LN, M5, ...) of each @SQ line in a SAM header or .dict."""
-    return [
-        dict(f.split(":", 1) for f in line.split("\t")[1:] if ":" in f)
-        for line in header.splitlines()
-        if line.startswith("@SQ")
-    ]
 
 
 def sequence_dictionary(fasta: PathInput) -> list[dict[str, str]] | None:
@@ -375,37 +336,14 @@ def resolve_reference_library(explicit: PathInput | None = None) -> str:
     return str(absolute_path(expand_path(reflib or default_reference_library())))
 
 
-def read_fai_lengths(
-    fasta: PathInput,
-    *,
-    allow_online_only: bool = False,
-    probe: ReferenceProbe | None = None,
-) -> dict[str, int]:
-    """Contig lengths from the FASTA's .fai index; empty if it is missing,
-    unreadable, or online-only without this job's approval (unless
-    ``allow_online_only``, a caller's own consent for this index)."""
-    lengths: dict[str, int] = {}
-    index = append_suffix(fasta, ".fai")
-    if (
-        not read_scope.may_follow(index)
-        or not online_only.may_read(index)
-        or (
-            not allow_online_only and execution_context.is_unapproved_online_only(index)
-        )
-    ):
-        return lengths
-    try:
-        with _open_reference_metadata(index, probe) as fai:
-            for line in fai:
-                cols = line.split("\t")
-                if len(cols) >= 2:
-                    lengths[cols[0]] = int(cols[1])
-    except OSError as error:
-        _raise_if_metadata_refused(error, Path(index), probe)
-        return {}
-    except ValueError:
-        return {}
-    return lengths
+def resolve_status_library(ref: Path | None) -> str:
+    """``ref``, else config reference_library, else reference_fasta's library,
+    else the default library."""
+    from wgsextract_cli.core.config import settings
+
+    if ref:
+        return reference_library_of(ref)
+    return configured_reference_library(settings)
 
 
 def online_only_fasta_candidates(
@@ -477,6 +415,33 @@ def fasta_build(fasta: PathInput, *, probe: ReferenceProbe | None = None) -> str
     )
 
 
+def read_dict_sequences(
+    fasta: PathInput, *, probe: ReferenceProbe | None = None
+) -> list[dict[str, str]]:
+    """@SQ tag rows from a FASTA's local .dict, respecting probe/online-only bounds."""
+    dict_path = Path(reference_dict_path(fasta))
+    try:
+        readable = (
+            read_scope.may_follow(dict_path)
+            and online_only.may_read(dict_path)
+            and not execution_context.is_unapproved_online_only(dict_path)
+            and dict_path.is_file()
+        )
+        if not readable:
+            return []
+        with _open_reference_metadata(dict_path, probe) as stream:
+            rows: list[dict[str, str]] = []
+            for line in stream:
+                if (row := _parse_sq_line(line)) is not None:
+                    rows.append(row)
+            return rows
+    except OSError as error:
+        _raise_if_metadata_refused(error, dict_path, probe)
+        return []
+    except UnicodeDecodeError:
+        return []
+
+
 def fasta_index_build(
     fasta: PathInput,
     *,
@@ -488,23 +453,7 @@ def fasta_index_build(
     lengths = lengths or read_fai_lengths(fasta, probe=probe)
     if build := build_from_chr1_length(lengths):
         return build
-    dict_path = Path(reference_dict_path(fasta))
-    try:
-        readable = (
-            read_scope.may_follow(dict_path)
-            and online_only.may_read(dict_path)
-            and not execution_context.is_unapproved_online_only(dict_path)
-            and dict_path.is_file()
-        )
-        dictionary = []
-        if readable:
-            with _open_reference_metadata(dict_path, probe) as stream:
-                dictionary = header_sequences(stream.read())
-    except OSError as error:
-        _raise_if_metadata_refused(error, dict_path, probe)
-        dictionary = []
-    except UnicodeDecodeError:
-        dictionary = []
+    dictionary = read_dict_sequences(fasta, probe=probe)
     lengths = lengths or {
         row["SN"]: int(row["LN"])
         for row in dictionary
@@ -559,12 +508,15 @@ def _fasta_description(fasta: PathInput, *, probe: ReferenceProbe | None = None)
 
 def sequence_signature(contig_lengths: dict[str, int]) -> str:
     """WGS Extract SN/LN signature, the same value calculate_bam_md5 gives a BAM header."""
-    from wgsextract_cli.core.variant_files import calculate_bam_md5
-
-    header = "".join(
-        f"@SQ\tSN:{name}\tLN:{length}\n" for name, length in contig_lengths.items()
+    if not contig_lengths:
+        return "00000000000000000000000000000000"
+    bamsq_header = {
+        name.upper(): str(length) for name, length in contig_lengths.items() if name
+    }
+    pseudo_header = "".join(
+        f"SN:{key}\tLN:{bamsq_header[key]}\n" for key in sorted(bamsq_header)
     )
-    return calculate_bam_md5("", header=header)
+    return hashlib.md5(pseudo_header.encode()).hexdigest()
 
 
 def verify_sequence_signature(
@@ -872,6 +824,81 @@ def input_stem(path: PathInput) -> str:
         if name.lower().endswith(extension):
             return name[: -len(extension)]
     return Path(name).stem
+
+
+def _parse_positive_int(token: str) -> int | None:
+    if not token.isascii() or not token.isdigit():
+        return None
+    value = int(token)
+    return value if value >= 1 else None
+
+
+def _is_valid_ploidy_row(line: str) -> bool:
+    fields = line.split()
+    if len(fields) != 5:
+        return False
+    chrom, start, end, _sex, ploidy = fields
+    if not (ploidy.isascii() and ploidy.isdigit()):
+        return False
+    if (chrom, start, end) == ("*", "*", "*"):
+        return True
+    if chrom == "*":
+        return False
+    start_pos = _parse_positive_int(start)
+    end_pos = _parse_positive_int(end)
+    return start_pos is not None and end_pos is not None and start_pos <= end_pos
+
+
+def has_ploidy_content(text: str) -> bool:
+    """Whether ``text`` holds at least one valid bcftools 5-field ploidy row
+    and no malformed data rows."""
+    has_rows = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if not _is_valid_ploidy_row(line):
+            return False
+        has_rows = True
+    return has_rows
+
+
+def _ploidy_file_state(path: PathInput) -> Literal["local", "placeholder", "missing"]:
+    """Classify a ploidy candidate without hydrating online-only placeholders."""
+    if not read_scope.may_follow(path):
+        return "missing"
+    file = Path(path)
+    try:
+        info = file.stat()
+    except OSError:
+        return "missing"
+    if not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
+        return "missing"
+    if not online_only.may_read(file) or is_cloud_offline_path(file):
+        return "placeholder"
+    try:
+        text = file.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return "missing"
+    return "local" if has_ploidy_content(text) else "missing"
+
+
+def is_installed_ploidy_file(path: PathInput) -> bool:
+    """Whether ``path`` is a readable, non-empty ploidy file within read scope."""
+    return _ploidy_file_state(path) != "missing"
+
+
+def first_installed_ploidy_file(paths: Iterable[PathInput]) -> str:
+    """Return the first validated local ploidy file, or else the first non-empty
+    online-only placeholder without hydrating it."""
+    placeholder = ""
+    for path in paths:
+        state = _ploidy_file_state(path)
+        if state == "local":
+            return fspath(path)
+        if state == "placeholder" and not placeholder:
+            placeholder = fspath(path)
+    return placeholder
 
 
 def first_existing_file(paths: Iterable[PathInput]) -> str:

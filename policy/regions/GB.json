@@ -1,0 +1,9 @@
+{
+  "$schema": "../schemas/policy.1.schema.json",
+  "schema_version": 1,
+  "kind": "region",
+  "region_code": "GB",
+  "clinical_lab_accreditation": "UKAS / ISO 15189-accredited",
+  "clinical_lab_example": "UKAS / ISO 15189-accredited",
+  "cohort_disclosure_floor": null
+}

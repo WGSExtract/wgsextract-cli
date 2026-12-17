@@ -76,6 +76,12 @@ def test_arm64_rejects_gatk_java_dispatch_before_process_start(
 ) -> None:
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0xAA64)
+    # Even when native Rust rgatk is installed and preferred, direct Java GATK
+    # launches must remain unconditionally blocked on Windows ARM64 (#2689).
+    monkeypatch.setattr(
+        "wgsextract_cli.core.dependencies.get_tool_path",
+        lambda name, **_: "C:\\rgatk.exe" if name == "rgatk" else None,
+    )
     with pytest.raises(WGSExtractError, match="pinned GKL"):
         utils.run_command(
             [

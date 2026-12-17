@@ -8,8 +8,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.fake_tool_launchers import python_tool
-from tests.htslib_helpers import run_wgsextract, vcf_calls
+from tests.htslib_helpers import vcf_calls
 from wgsextract_cli import api
 from wgsextract_cli.core.dependencies import clear_tool_caches
 
@@ -53,7 +54,7 @@ os.execve({str(LAUNCHER)!r}, [{str(LAUNCHER)!r}, *sys.argv[1:]],
     )
     clear_tool_caches()
     reads = work / "reads.bam"
-    run_wgsextract("sample", "set", "--input", str(reads), "--sex", sex)
+    run_wgsextract("library", "facts", "set", "--input", str(reads), "--sex", sex)
     output = tmp_path / "calls"
     result = api.call.small(
         api.CallSmallParams(

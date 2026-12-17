@@ -1,4 +1,4 @@
-"""`mygenomes list|show|scan|import|add|remove|set`: the My Genomes library."""
+"""`library list|show|scan|import|add|remove|set|migrate`: the My Genomes library."""
 
 from __future__ import annotations
 
@@ -6,17 +6,16 @@ import json
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.api._specs.mygenomes import (
-    MyGenomesAddParams,
-    MyGenomesImportParams,
-    MyGenomesListParams,
-    MyGenomesMigrateParams,
-    MyGenomesRemoveParams,
-    MyGenomesScanParams,
-    MyGenomesSetParams,
-    MyGenomesShowParams,
+from wgsextract_cli.api._specs.library import (
+    LibraryAddParams,
+    LibraryImportParams,
+    LibraryListParams,
+    LibraryMigrateParams,
+    LibraryRemoveParams,
+    LibraryScanParams,
+    LibrarySetParams,
+    LibraryShowParams,
 )
-from wgsextract_cli.cli.registration.mygenomes import register as register
 from wgsextract_cli.core.dataless_io import (
     OnlineOnlyError,
     without_dataless_materialization,
@@ -67,7 +66,7 @@ def _size(value: float) -> str:
     return f"{value:.1f} TB"
 
 
-def run_list(params: MyGenomesListParams) -> None:
+def run_list(params: LibraryListParams) -> None:
     found = entries(params.library)
     rows = [summary(e) for e in found if e.kind == "genome"]
     singlets = [summary(e) for e in found if e.kind == "microarray"]
@@ -82,9 +81,7 @@ def run_list(params: MyGenomesListParams) -> None:
     )
     human_output(f"My Genomes library: {params.library}")
     if not rows and not singlets:
-        human_output(
-            "  No entries yet; add some with 'wgsextract mygenomes add FOLDER'."
-        )
+        human_output("  No entries yet; add some with 'wgsextract library add FOLDER'.")
     for row in rows:
         marks = " ".join(label for role, label in _ROLE_MARKS if row["roles"][role])
         facts = ", ".join(x for x in (row["sample_id"], row["sex"], row["build"]) if x)
@@ -110,7 +107,7 @@ def _file_line(view: dict[str, Any]) -> str:
     return f"  {view['path']}  ({', '.join(notes)})"
 
 
-def run_show(params: MyGenomesShowParams) -> None:
+def run_show(params: LibraryShowParams) -> None:
     if params.entry.strip("/") == SINGLETS_FOLDER:
         _show_singlets(params)
         return
@@ -125,7 +122,7 @@ def run_show(params: MyGenomesShowParams) -> None:
         human_output(_file_line(view))
 
 
-def _show_singlets(params: MyGenomesShowParams) -> None:
+def _show_singlets(params: LibraryShowParams) -> None:
     testers = [e for e in entries(params.library) if e.kind == "microarray"]
     rows = []
     for tester in testers:
@@ -159,7 +156,7 @@ def _report_walk(plan: dict[str, Any]) -> None:
 
 
 @without_dataless_materialization()
-def run_scan(params: MyGenomesScanParams) -> None:
+def run_scan(params: LibraryScanParams) -> None:
     missing = [str(p) for p in params.paths if not p.exists()]
     if missing:
         raise WGSExtractError(f"Not found: {', '.join(missing)}")
@@ -197,7 +194,7 @@ def _report_changes(done: list[dict[str, Any]]) -> None:
 
 
 @without_dataless_materialization()
-def run_import(params: MyGenomesImportParams) -> None:
+def run_import(params: LibraryImportParams) -> None:
     if is_cloud_offline_path(params.plan):
         raise OnlineOnlyError(params.plan)
     try:
@@ -214,7 +211,7 @@ def run_import(params: MyGenomesImportParams) -> None:
 
 
 @without_dataless_materialization()
-def run_add(params: MyGenomesAddParams) -> None:
+def run_add(params: LibraryAddParams) -> None:
     if params.entry is not None:
         target = entry(params.entry, params.library)
         files = [
@@ -290,7 +287,7 @@ def _file_owners(
     return list(owners.values())
 
 
-def run_remove(params: MyGenomesRemoveParams) -> None:
+def run_remove(params: LibraryRemoveParams) -> None:
     if params.file:
         removed: list[Path] = []
         for target, paths in _file_owners(
@@ -313,7 +310,7 @@ def run_remove(params: MyGenomesRemoveParams) -> None:
     )
 
 
-def _set_origins(params: MyGenomesSetParams) -> list[Entry]:
+def _set_origins(params: LibrarySetParams) -> list[Entry]:
     """Mark the files ``--lab`` and ``--generated`` name on the entries that
     hold them, unsaved, so a single entry is saved once with its other
     changes."""
@@ -353,7 +350,7 @@ def _save_testers(testers: list[Entry]) -> None:
         saved.append(tester.id)
 
 
-def run_set(params: MyGenomesSetParams) -> None:
+def run_set(params: LibrarySetParams) -> None:
     changed = _set_origins(params)
     if params.entry.strip("/") == SINGLETS_FOLDER:
         _save_testers(changed)
@@ -380,7 +377,7 @@ def run_set(params: MyGenomesSetParams) -> None:
     human_output(f"Updated {target.id}: {details['name']}")
 
 
-def run_migrate(params: MyGenomesMigrateParams) -> None:
+def run_migrate(params: LibraryMigrateParams) -> None:
     from wgsextract_cli.core.command_migration import migrate_workspace
 
     summary_result = migrate_workspace(
@@ -405,7 +402,6 @@ def run_migrate(params: MyGenomesMigrateParams) -> None:
 
 
 __all__ = [
-    "register",
     "run_add",
     "run_import",
     "run_list",

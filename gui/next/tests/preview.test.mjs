@@ -1,21 +1,31 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { readFileSync, rmSync, statSync } from "node:fs";
-import { createServer as createHttpServer } from "node:http";
+import { EventEmitter, once } from "node:events";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer, request as httpRequest } from "node:http";
+import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { before } from "node:test";
 import { fileURLToPath } from "node:url";
-import { instrumentPage } from "./browser.mjs";
+import { createHostAllowlist } from "../scripts/allowed-hosts.mjs";
+import { createScopedBrowserHandle, instrumentPage } from "./browser.mjs";
+import { preparePreviewBundle, previewBundlePath, pruneStaleBundleDirs } from "./preview-bundle.mjs";
 import { describePreviewForUrl, startPreview } from "./preview.mjs";
-import { preparePreviewCache } from "./vite-cache.mjs";
+import { preparePreviewCache, rootCacheTag, writeOwnerJsonAtomic } from "./vite-cache.mjs";
 
 const nextRoot = fileURLToPath(new URL("..", import.meta.url));
 
+before(
+  async (t) => {
+    await preparePreviewBundle(nextRoot, t.signal);
+  },
+  { timeout: 120_000 }
+);
+
 async function stopsAnswering(url) {
-  for (let attempt = 0; attempt < 100; attempt++) {
+  for (let attempt = 0; attempt < 400; attempt++) {
     if (!(await fetch(`${url}/v1/library`).catch(() => null))) return true;
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise((resolve) => setTimeout(resolve, 25));
   }
   return false;
 }
@@ -97,7 +107,7 @@ test(
     };
     try {
       await assert.rejects(
-        startPreview(caller(), ["--mock-speed", "10"], { authorization: "Bearer deny" }),
+        startPreview(caller(), ["--mock-speed", "10"], { authorization: "Bearer deny" }, { attempts: 5 }),
         /Preview did not start:/
       );
     } finally {
@@ -144,40 +154,13 @@ test("exit hooks stop child previews before removing Vite cache run dirs (#2156)
 });
 
 test(
-  "concurrent previews isolate their Vite caches and serve optimized Svelte modules without 504s (#2156)",
-  { timeout: 60_000 },
-  async (t) => {
-    const [urlA, urlB] = await Promise.all([startPreview(t), startPreview(t)]);
-    const fetchOptimizedSvelte = async (baseUrl) => {
-      const mainRes = await fetch(`${baseUrl}/next/src/main.ts`);
-      assert.equal(mainRes.status, 200);
-      const mainCode = await mainRes.text();
-      const match = mainCode.match(/["'](\/next\/node_modules\/\.vite-test-run-[^"']+\/deps\/svelte\.js[^"']*)["']/);
-      assert.ok(match, `Expected isolated Vite cacheDir URL in main.ts:\n${mainCode.slice(0, 400)}`);
-      const depRes = await fetch(`${baseUrl}${match[1]}`);
-      assert.equal(depRes.status, 200, `Unexpected status ${depRes.status} for ${match[1]}`);
-      return match[1];
-    };
-    const [depUrlA, depUrlB] = await Promise.all([fetchOptimizedSvelte(urlA), fetchOptimizedSvelte(urlB)]);
-    const cacheDirA = depUrlA.match(/\/(\.vite-test-run-[^/]+)\//)?.[1];
-    const cacheDirB = depUrlB.match(/\/(\.vite-test-run-[^/]+)\//)?.[1];
-    assert.ok(cacheDirA && cacheDirB);
-    assert.notEqual(cacheDirA, cacheDirB, "Concurrent previews must not share a mutable Vite cacheDir");
-  }
-);
-
-test(
   "preview reuses the warmed Vite seed without re-optimizing dependencies (#2156)",
   { timeout: 60_000 },
   async (t) => {
-    const nodeModules = path.join(nextRoot, "node_modules");
-    const seedName = `.vite-test-reuse-seed-${process.pid}-${Date.now()}`;
-    const seedDir = path.join(nodeModules, seedName);
-    t.after(() => {
-      rmSync(seedDir, { recursive: true, force: true });
-    });
+    const { cacheSeedPath } = await import("./vite-cache.mjs");
+    const seedDir = cacheSeedPath(nextRoot);
 
-    const clone = await preparePreviewCache(nextRoot, t.signal, { seedDir });
+    const clone = await preparePreviewCache(nextRoot, t.signal);
     t.after(() => clone.cleanup());
 
     const seedMetaPath = path.join(seedDir, "deps", "_metadata.json");
@@ -224,6 +207,32 @@ test(
     assert.deepEqual(runSvelte, seedSvelte);
     assert.equal(logs.includes("Forced re-optimization"), false, `Unexpected forced re-optimization:\n${logs}`);
     assert.equal(logs.includes("Re-optimizing dependencies"), false, `Unexpected dependency re-optimization:\n${logs}`);
+  }
+);
+
+test(
+  "concurrent previews isolate their Vite caches and serve optimized Svelte modules without 504s (#2156)",
+  { timeout: 60_000 },
+  async (t) => {
+    const [urlA, urlB] = await Promise.all([
+      startPreview(t, ["--mock-speed", "10"], {}, { dev: true }),
+      startPreview(t, ["--mock-speed", "10"], {}, { dev: true }),
+    ]);
+    const fetchOptimizedSvelte = async (baseUrl) => {
+      const mainRes = await fetch(`${baseUrl}/next/src/main.ts`);
+      assert.equal(mainRes.status, 200);
+      const mainCode = await mainRes.text();
+      const match = mainCode.match(/["'](\/next\/node_modules\/\.vite-test-run-[^"']+\/deps\/svelte\.js[^"']*)["']/);
+      assert.ok(match, `Expected isolated Vite cacheDir URL in main.ts:\n${mainCode.slice(0, 400)}`);
+      const depRes = await fetch(`${baseUrl}${match[1]}`);
+      assert.equal(depRes.status, 200, `Unexpected status ${depRes.status} for ${match[1]}`);
+      return match[1];
+    };
+    const [depUrlA, depUrlB] = await Promise.all([fetchOptimizedSvelte(urlA), fetchOptimizedSvelte(urlB)]);
+    const cacheDirA = depUrlA.match(/\/(\.vite-test-run-[^/]+)\//)?.[1];
+    const cacheDirB = depUrlB.match(/\/(\.vite-test-run-[^/]+)\//)?.[1];
+    assert.ok(cacheDirA && cacheDirB);
+    assert.notEqual(cacheDirA, cacheDirB, "Concurrent previews must not share a mutable Vite cacheDir");
   }
 );
 
@@ -436,3 +445,661 @@ test(
     assert.deepEqual(nonCollisionAttempts, [0]);
   }
 );
+
+test(
+  "bundled mock previews reuse across tests and reset mock state between tests (#2297)",
+  { timeout: 45_000 },
+  async (t) => {
+    let firstUrl;
+    let initialJobCount;
+    await t.test("first test mutates mock jobs", async (sub) => {
+      firstUrl = await startPreview(sub, ["--mock-speed", "10", "--mock-tool-jobs"]);
+      const indexRes = await fetch(`${firstUrl}/next/`);
+      assert.equal(indexRes.status, 200);
+      const html = await indexRes.text();
+      assert.match(html, /__WGSE_PREVIEW_FLAGS__=\{"libraryEdits":false,"realPreview":false,"mockGuided":false\}/);
+
+      const beforeJobs = await (await fetch(`${firstUrl}/v1/jobs`)).json();
+      initialJobCount = beforeJobs.jobs.length;
+      const submitRes = await fetch(`${firstUrl}/v1/ops/qc/coverage`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ input: "/demo/alex.cram" }),
+      });
+      assert.ok(submitRes.status >= 200 && submitRes.status < 300, `Unexpected submit status ${submitRes.status}`);
+      const afterJobs = await (await fetch(`${firstUrl}/v1/jobs`)).json();
+      assert.equal(afterJobs.jobs.length, initialJobCount + 1);
+    });
+
+    await t.test("second test reuses the preview with reset mock state", async (sub) => {
+      const secondUrl = await startPreview(sub, ["--mock-speed", "10", "--mock-tool-jobs"]);
+      assert.equal(secondUrl, firstUrl, "Sequential tests with identical mock args should reuse the preview");
+      const resetJobs = await (await fetch(`${secondUrl}/v1/jobs`)).json();
+      assert.equal(resetJobs.jobs.length, initialJobCount, "Mock server state must reset between reused tests");
+    });
+
+    await t.test("distinct preview flags get distinct injected flags", async (sub) => {
+      const guidedUrl = await startPreview(sub, ["--mock-guided"]);
+      assert.notEqual(guidedUrl, firstUrl);
+      const html = await (await fetch(`${guidedUrl}/next/`)).text();
+      assert.match(html, /__WGSE_PREVIEW_FLAGS__=\{"libraryEdits":false,"realPreview":false,"mockGuided":true\}/);
+    });
+  }
+);
+
+test(
+  "bundled preview enforces allowedHosts before serving static assets or proxying real API (#2297)",
+  { timeout: 30_000 },
+  async (t) => {
+    const temp = mkdtempSync(path.join(os.tmpdir(), "wgse-preview-hosts-"));
+    t.after(() => rmSync(temp, { recursive: true, force: true }));
+    let libraryHits = 0;
+    const token = "fixture-real-token";
+    const upstream = createHttpServer((request, response) => {
+      if (request.headers.authorization !== `Bearer ${token}`) {
+        response.writeHead(401).end();
+        return;
+      }
+      if (request.url === "/v1/") {
+        response
+          .writeHead(200, { "Content-Type": "application/json" })
+          .end(JSON.stringify({ name: "wgsextract", version: "0.0.0-test" }));
+        return;
+      }
+      if (request.url === "/v1/library") {
+        libraryHits += 1;
+        response
+          .writeHead(200, { "Content-Type": "application/json" })
+          .end(JSON.stringify({ people: [], unassigned: [] }));
+        return;
+      }
+      response.writeHead(404).end();
+    });
+    upstream.listen(0, "127.0.0.1");
+    await once(upstream, "listening");
+    t.after(
+      () =>
+        new Promise((resolve) => {
+          upstream.closeAllConnections?.();
+          upstream.close(resolve);
+        })
+    );
+    const discoveryPath = path.join(temp, "server.json");
+    writeFileSync(
+      discoveryPath,
+      JSON.stringify({
+        url: `http://127.0.0.1:${upstream.address().port}/v1`,
+        token,
+        pid: process.pid,
+      }),
+      { mode: 0o600 }
+    );
+    const previewUrl = await startPreview(t, [
+      "--api",
+      "real",
+      "--server-json",
+      discoveryPath,
+      "--allowed-host",
+      "review.example",
+    ]);
+    const port = Number(new URL(previewUrl).port);
+    const rawGet = (reqPath, host) =>
+      new Promise((resolve, reject) => {
+        const req = httpRequest(
+          { hostname: "127.0.0.1", port, path: reqPath, method: "GET", headers: { host } },
+          (res) => {
+            res.resume();
+            res.once("end", () => resolve(res.statusCode));
+          }
+        );
+        req.once("error", reject);
+        req.end();
+      });
+
+    const hitsAfterReady = libraryHits;
+    assert.equal(await rawGet("/next/", `evil.example:${port}`), 403);
+    assert.equal(await rawGet("/v1/library", `evil.example:${port}`), 403);
+    assert.equal(libraryHits, hitsAfterReady, "Disallowed Host must be rejected before contacting real upstream");
+    assert.equal(await rawGet("/next/", `review.example:${port}`), 200);
+    assert.equal(await rawGet("/v1/library", `review.example:${port}`), 200);
+    assert.equal(libraryHits, hitsAfterReady + 1);
+  }
+);
+
+test(
+  "dev.mjs --build-test-bundle refuses a non-empty --bundle-dir without wiping existing files (#2297)",
+  { timeout: 30_000 },
+  async (t) => {
+    const temp = mkdtempSync(path.join(os.tmpdir(), "wgse-nonempty-bundle-"));
+    t.after(() => rmSync(temp, { recursive: true, force: true }));
+    const sentinel = path.join(temp, "keep.txt");
+    writeFileSync(sentinel, "preserve-me", "utf8");
+
+    const child = spawn(process.execPath, ["scripts/dev.mjs", "--build-test-bundle", "--bundle-dir", temp], {
+      cwd: nextRoot,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderr = "";
+    child.stderr.on("data", (chunk) => {
+      stderr += String(chunk);
+    });
+    const [code] = await once(child, "exit");
+    assert.notEqual(code, 0, "Expected non-zero exit for non-empty --bundle-dir");
+    assert.match(stderr, /must be nonexistent or empty/);
+    assert.equal(readFileSync(sentinel, "utf8"), "preserve-me");
+  }
+);
+
+test(
+  "abort stops the preview immediately while keeping #2344 diagnostics until final cleanup (#2297)",
+  { timeout: 30_000 },
+  async () => {
+    const controller = new AbortController();
+    const hooks = [];
+    let url;
+    try {
+      url = await startPreview({ signal: controller.signal, after: (hook) => hooks.push(hook) });
+      controller.abort();
+      assert.equal(await stopsAnswering(url), true);
+      // Even after the preview has fully exited, diagnostics must remain available until t.after runs.
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      const diagnostics = await describePreviewForUrl(url, { waitMs: 0 });
+      assert.ok(diagnostics, "Expected diagnostics to remain available after abort until teardown");
+      assert.match(diagnostics, /exited \(code=(?:\d+|null), signal=(?:null|\w+)\)/);
+      assert.match(diagnostics, /stoppedByHarness=false/);
+    } finally {
+      controller.abort();
+      await Promise.all(hooks.map((hook) => hook()));
+    }
+    assert.equal(await describePreviewForUrl(url, { waitMs: 0 }), null);
+  }
+);
+
+test(
+  "mock preview reset cancels pending ?wait= polls and aborts open SSE streams cleanly (#2297)",
+  { timeout: 30_000 },
+  async (t) => {
+    let previewUrl;
+    let waitOutcome;
+    let sseOutcome;
+    let initialJobCount;
+
+    await t.test("first test leaves an open ?wait= poll and an open SSE stream", async (sub) => {
+      previewUrl = await startPreview(sub, ["--mock-speed", "1", "--mock-tool-jobs"]);
+      const beforeJobs = await (await fetch(`${previewUrl}/v1/jobs`)).json();
+      initialJobCount = beforeJobs.jobs.length;
+      const submitRes = await fetch(`${previewUrl}/v1/ops/qc/coverage`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ input: "/demo/alex.cram" }),
+      });
+      assert.ok(submitRes.status >= 200 && submitRes.status < 300);
+      const created = await submitRes.json();
+      const jobId = created.id;
+      assert.ok(jobId);
+
+      // Start a long blocking ?wait=60 poll that would otherwise sit for 60s.
+      waitOutcome = fetch(`${previewUrl}/v1/jobs/${jobId}?wait=60`)
+        .then(async (res) => {
+          await res.text().catch(() => "");
+          return "ended";
+        })
+        .catch(() => "aborted");
+
+      // Open an unfinished SSE stream and wait until its initial event arrives.
+      const sseRes = await fetch(`${previewUrl}/v1/jobs/${jobId}/events`);
+      assert.equal(sseRes.status, 200);
+      const reader = sseRes.body.getReader();
+      const firstChunk = await reader.read();
+      assert.equal(firstChunk.done, false, "Expected initial SSE event");
+      sseOutcome = (async () => {
+        try {
+          while (true) {
+            const next = await reader.read();
+            if (next.done) return "ended";
+          }
+        } catch {
+          return "aborted";
+        }
+      })();
+    });
+
+    await t.test("second test resets and reuses the preview without hanging open requests", async (sub) => {
+      const reusedUrl = await startPreview(sub, ["--mock-speed", "1", "--mock-tool-jobs"]);
+      assert.equal(reusedUrl, previewUrl);
+      const settled = await Promise.race([
+        Promise.all([waitOutcome, sseOutcome]),
+        new Promise((resolve) => setTimeout(() => resolve("timed-out"), 3_000)),
+      ]);
+      assert.notEqual(settled, "timed-out", "Pending ?wait= and SSE streams must close promptly on reset");
+      const afterResetJobs = await (await fetch(`${reusedUrl}/v1/jobs`)).json();
+      assert.equal(afterResetJobs.jobs.length, initialJobCount);
+    });
+  }
+);
+
+test(
+  "preparePreviewBundle hashes tsconfig/public/patches and rebuilds on in-process input changes (#2297)",
+  { timeout: 30_000 },
+  async (t) => {
+    const temp = mkdtempSync(path.join(os.tmpdir(), "wgse-bundle-stamp-"));
+    t.after(() => rmSync(temp, { recursive: true, force: true }));
+    const fakeNext = path.join(temp, "next");
+    mkdirSync(path.join(fakeNext, "node_modules"), { recursive: true });
+    mkdirSync(path.join(fakeNext, "src"), { recursive: true });
+    mkdirSync(path.join(fakeNext, "public"), { recursive: true });
+    mkdirSync(path.join(fakeNext, "patches"), { recursive: true });
+    writeFileSync(path.join(fakeNext, "tsconfig.json"), '{"compilerOptions":{"strict":true}}', "utf8");
+    writeFileSync(path.join(fakeNext, "src", "main.ts"), "export const v = 1;\n", "utf8");
+    writeFileSync(path.join(fakeNext, "public", "logo.txt"), "v1", "utf8");
+    writeFileSync(path.join(fakeNext, "patches", "a.patch"), "p1", "utf8");
+
+    let buildCalls = 0;
+    const fakeBuild = async (_root, outDir) => {
+      buildCalls += 1;
+      mkdirSync(path.join(outDir, "assets"), { recursive: true });
+      writeFileSync(path.join(outDir, "index.html"), `<head></head><body>build-${buildCalls}</body>`, "utf8");
+    };
+
+    const dir1 = await preparePreviewBundle(fakeNext, t.signal, { buildBundle: fakeBuild });
+    assert.equal(buildCalls, 1);
+    assert.equal(await preparePreviewBundle(fakeNext, t.signal, { buildBundle: fakeBuild }), dir1);
+    assert.equal(buildCalls, 1, "Unchanged inputs should reuse ready bundle");
+
+    writeFileSync(path.join(fakeNext, "tsconfig.json"), '{"compilerOptions":{"strict":false}}', "utf8");
+    const dir2 = await preparePreviewBundle(fakeNext, t.signal, { buildBundle: fakeBuild });
+    assert.notEqual(dir2, dir1, "Changing tsconfig.json in the same process must produce a new bundle dir");
+    assert.equal(buildCalls, 2);
+
+    const beforePublic = previewBundlePath(fakeNext);
+    writeFileSync(path.join(fakeNext, "public", "logo.txt"), "v2", "utf8");
+    const afterPublic = previewBundlePath(fakeNext);
+    assert.notEqual(afterPublic, beforePublic, "Changing public/ must update the bundle stamp");
+
+    writeFileSync(path.join(fakeNext, "patches", "a.patch"), "p2", "utf8");
+    assert.notEqual(previewBundlePath(fakeNext), afterPublic, "Changing patches/ must update the bundle stamp");
+  }
+);
+
+test(
+  "pruneStaleBundleDirs preserves aged staging dirs owned by a live PID and removes dead ones (#2297)",
+  { timeout: 30_000 },
+  async (t) => {
+    const temp = mkdtempSync(path.join(os.tmpdir(), "wgse-bundle-prune-"));
+    t.after(() => rmSync(temp, { recursive: true, force: true }));
+    const fakeNext = path.join(temp, "next");
+    const nodeModules = path.join(fakeNext, "node_modules");
+    mkdirSync(nodeModules, { recursive: true });
+
+    const sleeper = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    t.after(async () => {
+      if (sleeper.exitCode === null && sleeper.signalCode === null) sleeper.kill("SIGKILL");
+      await once(sleeper, "exit").catch(() => undefined);
+    });
+
+    const tag = rootCacheTag(fakeNext);
+    const currentDir = path.join(nodeModules, `.vite-test-bundle-${tag}-current`);
+    const liveStaging = path.join(nodeModules, `.vite-test-bundle-${tag}-other.tmp-${sleeper.pid}-live`);
+    const deadStaging = path.join(nodeModules, `.vite-test-bundle-${tag}-other.tmp-999999-dead`);
+    mkdirSync(currentDir, { recursive: true });
+    mkdirSync(liveStaging, { recursive: true });
+    mkdirSync(deadStaging, { recursive: true });
+
+    const oldTime = new Date(Date.now() - 600_000);
+    writeOwnerJsonAtomic(liveStaging, {
+      token: "live-token",
+      hostname: os.hostname(),
+      pid: sleeper.pid,
+      startedAt: oldTime.getTime(),
+    });
+    writeOwnerJsonAtomic(deadStaging, {
+      token: "dead-token",
+      hostname: os.hostname(),
+      pid: 999_999,
+      startedAt: oldTime.getTime(),
+    });
+    utimesSync(liveStaging, oldTime, oldTime);
+    utimesSync(deadStaging, oldTime, oldTime);
+
+    pruneStaleBundleDirs(fakeNext, currentDir, { force: true });
+
+    assert.equal(statSync(liveStaging).isDirectory(), true, "Live worker staging dir must not be pruned by age");
+    assert.throws(() => statSync(deadStaging), /ENOENT/, "Dead worker staging dir should be pruned");
+  }
+);
+
+test("createHostAllowlist allows explicit non-wildcard --host while rejecting unrelated hosts (#2297)", () => {
+  const withExplicitHost = createHostAllowlist({ bindHost: "bind.example", allowedHosts: [".trusted.example"] });
+  assert.equal(withExplicitHost("bind.example:5173"), true);
+  assert.equal(withExplicitHost("sub.trusted.example:5173"), true);
+  assert.equal(withExplicitHost("localhost:5173"), true);
+  assert.equal(withExplicitHost("127.0.0.1:5173"), true);
+  assert.equal(withExplicitHost("[::1]:5173"), true);
+  assert.equal(withExplicitHost("evil.example:5173"), false);
+  assert.equal(withExplicitHost(""), false);
+
+  const withWildcardHost = createHostAllowlist({ bindHost: "0.0.0.0", allowedHosts: [] });
+  assert.equal(withWildcardHost("0.0.0.0:5173"), true);
+  assert.equal(withWildcardHost("evil.example:5173"), false);
+
+  const withIpv6Wildcard = createHostAllowlist({ bindHost: "::", allowedHosts: [] });
+  assert.equal(withIpv6Wildcard("evil.example:5173"), false);
+});
+
+test(
+  "preparePreviewBundle waiter abort rejects promptly without aborting the builder and coalesces retries (#2297)",
+  { timeout: 30_000 },
+  async (t) => {
+    const temp = mkdtempSync(path.join(os.tmpdir(), "wgse-bundle-waiter-"));
+    t.after(() => rmSync(temp, { recursive: true, force: true }));
+    const fakeNext = path.join(temp, "next");
+    mkdirSync(path.join(fakeNext, "node_modules"), { recursive: true });
+    mkdirSync(path.join(fakeNext, "src"), { recursive: true });
+    writeFileSync(path.join(fakeNext, "src", "main.ts"), "export const x = 1;\n", "utf8");
+
+    let releaseBuild;
+    let builderSignalAborted = false;
+    let buildStarted;
+    const startedPromise = new Promise((resolve) => {
+      buildStarted = resolve;
+    });
+    const slowBuild = async (_root, outDir, buildSignal) => {
+      buildStarted();
+      await new Promise((resolve) => {
+        releaseBuild = resolve;
+      });
+      builderSignalAborted = Boolean(buildSignal?.aborted);
+      mkdirSync(path.join(outDir, "assets"), { recursive: true });
+      writeFileSync(path.join(outDir, "index.html"), "<head></head><body>ok</body>", "utf8");
+    };
+
+    const builderController = new AbortController();
+    const waiterController = new AbortController();
+    const builderPromise = preparePreviewBundle(fakeNext, builderController.signal, { buildBundle: slowBuild });
+    await startedPromise;
+    const waiterPromise = preparePreviewBundle(fakeNext, waiterController.signal, { buildBundle: slowBuild });
+
+    waiterController.abort();
+    await assert.rejects(() => waiterPromise, /Preview bundle preparation aborted/);
+    releaseBuild();
+    const builtDir = await builderPromise;
+    assert.equal(builderSignalAborted, false, "Aborting a waiter must not abort the active builder");
+    assert.equal(statSync(path.join(builtDir, "index.html")).isFile(), true);
+
+    // Retry coalescing after a failed initial build: two waiters share one replacement build.
+    writeFileSync(path.join(fakeNext, "src", "main.ts"), "export const x = 2;\n", "utf8");
+    let attempts = 0;
+    let failFirst;
+    let firstStarted;
+    const firstStartedPromise = new Promise((resolve) => {
+      firstStarted = resolve;
+    });
+    const flakyBuild = async (_root, outDir) => {
+      attempts += 1;
+      if (attempts === 1) {
+        firstStarted();
+        await new Promise((_resolve, reject) => {
+          failFirst = () => reject(new Error("transient build failure"));
+        });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      mkdirSync(path.join(outDir, "assets"), { recursive: true });
+      writeFileSync(path.join(outDir, "index.html"), "<head></head><body>recovered</body>", "utf8");
+    };
+
+    const firstCaller = preparePreviewBundle(fakeNext, t.signal, { buildBundle: flakyBuild });
+    await firstStartedPromise;
+    const waiterA = preparePreviewBundle(fakeNext, t.signal, { buildBundle: flakyBuild });
+    const waiterB = preparePreviewBundle(fakeNext, t.signal, { buildBundle: flakyBuild });
+    failFirst();
+    await assert.rejects(() => firstCaller, /transient build failure/);
+    const [dirA, dirB] = await Promise.all([waiterA, waiterB]);
+    assert.equal(dirA, dirB);
+    assert.equal(attempts, 2, "Concurrent waiters after a failed build must coalesce onto one replacement build");
+  }
+);
+
+test("scoped Browser handle closes racing contexts, detaches listeners, and isolates context events (#2297)", async (t) => {
+  function createFakeSharedBrowser() {
+    const emitter = new EventEmitter();
+    let seq = 0;
+    const liveContexts = new Set();
+    let releasePendingContext = null;
+
+    const makeContext = () => {
+      const context = new EventEmitter();
+      context.id = ++seq;
+      context.closed = false;
+      context.close = async () => {
+        if (context.closed) return;
+        context.closed = true;
+        liveContexts.delete(context);
+        context.emit("close");
+      };
+      context.newPage = async () => {
+        const page = { context: () => context, addInitScript: async () => undefined, close: async () => undefined };
+        context.emit("page", page);
+        return page;
+      };
+      liveContexts.add(context);
+      return context;
+    };
+
+    return Object.assign(emitter, {
+      liveContexts,
+      isConnected: () => true,
+      async newContext(options = {}) {
+        if (options.defer) {
+          await new Promise((resolve) => {
+            releasePendingContext = resolve;
+          });
+        }
+        const ctx = makeContext();
+        emitter.emit("context", ctx);
+        return ctx;
+      },
+      async newPage() {
+        const ctx = makeContext();
+        emitter.emit("context", ctx);
+        return ctx.newPage();
+      },
+      releasePending() {
+        releasePendingContext?.();
+        releasePendingContext = null;
+      },
+    });
+  }
+
+  const shared = createFakeSharedBrowser();
+  const hooksA = [];
+  const hooksB = [];
+  const handleA = createScopedBrowserHandle({ after: (fn) => hooksA.push(fn) }, shared);
+  const handleB = createScopedBrowserHandle({ after: (fn) => hooksB.push(fn) }, shared);
+
+  // Two simultaneous handles isolate "context" events per handle.
+  const seenByA = [];
+  const seenByB = [];
+  handleA.on("context", (ctx) => seenByA.push(ctx.id));
+  handleB.on("context", (ctx) => seenByB.push(ctx.id));
+  const ctxA = await handleA.newContext();
+  const ctxB = await handleB.newContext();
+  assert.deepEqual(seenByA, [ctxA.id], "Handle A must only receive its own context events");
+  assert.deepEqual(seenByB, [ctxB.id], "Handle B must only receive its own context events");
+  assert.equal(shared.listenerCount("context"), 0, "Scoped context listeners must not attach to the shared browser");
+
+  // newPage() emits "context" before creating the first page so context.on("page") sees it.
+  const order = [];
+  handleB.once("context", (ctx) => {
+    order.push(`context:${ctx.id}`);
+    ctx.on("page", (page) => order.push(`page:${page.context().id}`));
+  });
+  const pageB = await handleB.newPage();
+  const pageBCtxId = pageB.context().id;
+  assert.deepEqual(order, [`context:${pageBCtxId}`, `page:${pageBCtxId}`]);
+  await pageB.close();
+  assert.equal(pageB.context().closed, true, "Closing a newPage() page should close its owned context");
+
+  // Closing handleA while a newContext() is in flight must close the late-arriving context and never leak it.
+  let disconnectedFired = 0;
+  handleA.on("disconnected", () => {
+    disconnectedFired += 1;
+  });
+  assert.equal(shared.listenerCount("disconnected"), 1);
+
+  const racingContext = handleA.newContext({ defer: true });
+  const closingA = handleA.close();
+  assert.equal(handleA.isConnected(), false);
+  shared.releasePending();
+  await assert.rejects(() => racingContext, /Browser has been closed/);
+  await closingA;
+
+  assert.equal(ctxA.closed, true);
+  assert.equal(shared.liveContexts.size, 1, "Only handle B's context should remain live");
+  assert.equal(shared.liveContexts.has(ctxB), true);
+  assert.equal(shared.listenerCount("disconnected"), 0, "Handle A's listeners must detach on close");
+  shared.emit("disconnected");
+  assert.equal(disconnectedFired, 0);
+  await assert.rejects(() => handleA.newPage(), /Browser has been closed/);
+  await assert.rejects(() => handleA.newContext(), /Browser has been closed/);
+
+  // Handle B remains live and closes cleanly on its own teardown.
+  assert.equal(handleB.isConnected(), true);
+  assert.deepEqual(handleB.contexts(), [ctxB]);
+  await Promise.all(hooksB.map((fn) => fn()));
+  assert.equal(ctxB.closed, true);
+  assert.equal(shared.liveContexts.size, 0);
+  assert.equal(t.signal.aborted, false);
+});
+
+test("safeKillProcessGroup and stopChildProcess reject invalid PIDs with RangeError without calling process.kill (#2711)", async (t) => {
+  const viewerMod = await import("../../app/scripts/viewer-process-groups.mjs");
+  const viteCacheMod = await import("./vite-cache.mjs");
+  const safeKillViewerGroup = viewerMod.safeKillProcessGroup;
+  const safeKillProcessGroup = viteCacheMod.safeKillProcessGroup;
+  const stopChildProcess = viteCacheMod.stopChildProcess;
+  assert.equal(typeof safeKillViewerGroup, "function", "viewer-process-groups.mjs must export safeKillProcessGroup");
+  assert.equal(typeof safeKillProcessGroup, "function", "vite-cache.mjs must export safeKillProcessGroup");
+  assert.equal(typeof stopChildProcess, "function", "vite-cache.mjs must export stopChildProcess");
+
+  const originalKill = process.kill;
+  const calls = [];
+  process.kill = (pid, sig) => {
+    calls.push([pid, sig]);
+    return true;
+  };
+  t.after(() => {
+    process.kill = originalKill;
+  });
+
+  const invalidPids = [
+    undefined,
+    null,
+    Number.NaN,
+    0,
+    1,
+    -1,
+    -5,
+    "1",
+    "42",
+    1.5,
+    true,
+    false,
+    Number.POSITIVE_INFINITY,
+    0x80000000,
+    0xffffffff,
+    0x100000001,
+    Number.MAX_SAFE_INTEGER,
+  ];
+  for (const badPid of invalidPids) {
+    assert.throws(() => safeKillProcessGroup(badPid, "SIGTERM"), RangeError);
+    assert.throws(() => safeKillViewerGroup(badPid, "SIGKILL"), RangeError);
+    assert.throws(() => stopChildProcess({ exitCode: null, signalCode: null, pid: badPid }, "SIGTERM"), RangeError);
+  }
+  assert.deepEqual(calls, [], "Invalid PIDs must never reach process.kill");
+
+  // Already-exited children skip signalling without throwing even if pid is missing.
+  stopChildProcess({ exitCode: 0, signalCode: null, pid: undefined }, "SIGKILL");
+  stopChildProcess({ exitCode: null, signalCode: "SIGTERM", pid: undefined }, "SIGKILL");
+  assert.deepEqual(calls, []);
+
+  // Valid integer PID in 2..0x7fffffff forwards -pid to process.kill.
+  safeKillProcessGroup(424242, "SIGTERM");
+  safeKillViewerGroup(0x7fffffff, "SIGKILL");
+  assert.deepEqual(calls, [
+    [-424242, "SIGTERM"],
+    [-0x7fffffff, "SIGKILL"],
+  ]);
+
+  if (process.platform !== "win32") {
+    // stopChildProcess suppresses only ESRCH and rethrows EPERM.
+    process.kill = () => {
+      const err = new Error("No such process");
+      err.code = "ESRCH";
+      throw err;
+    };
+    stopChildProcess({ exitCode: null, signalCode: null, pid: 424242 }, "SIGTERM");
+
+    process.kill = () => {
+      const err = new Error("Operation not permitted");
+      err.code = "EPERM";
+      throw err;
+    };
+    assert.throws(
+      () => stopChildProcess({ exitCode: null, signalCode: null, pid: 424242 }, "SIGTERM", { platform: "linux" }),
+      (err) => err?.code === "EPERM"
+    );
+
+    const darwinKills = [];
+    stopChildProcess(
+      {
+        exitCode: null,
+        signalCode: null,
+        pid: 424242,
+        kill: (sig) => {
+          darwinKills.push(sig);
+          return true;
+        },
+      },
+      "SIGTERM",
+      { platform: "darwin" }
+    );
+    assert.deepEqual(darwinKills, ["SIGTERM"]);
+  }
+
+  // Windows taskkill path passes a 5s timeout, ignores exit 128, and surfaces timeout/errors.
+  const winCalls = [];
+  stopChildProcess({ exitCode: null, signalCode: null, pid: 424242 }, "SIGTERM", {
+    platform: "win32",
+    runSpawnSync: (cmd, args, opts) => {
+      winCalls.push({ cmd, args, opts });
+      return { status: 128, stdout: "", stderr: "ERROR: The process was not found." };
+    },
+  });
+  assert.deepEqual(winCalls, [
+    {
+      cmd: "taskkill",
+      args: ["/PID", "424242", "/T", "/F"],
+      opts: { windowsHide: true, encoding: "utf8", timeout: 5_000 },
+    },
+  ]);
+
+  const timeoutErr = new Error("spawnSync taskkill ETIMEDOUT");
+  timeoutErr.code = "ETIMEDOUT";
+  assert.throws(
+    () =>
+      stopChildProcess({ exitCode: null, signalCode: null, pid: 424242 }, "SIGTERM", {
+        platform: "win32",
+        runSpawnSync: () => ({ status: null, error: timeoutErr, stdout: "", stderr: "" }),
+      }),
+    (err) => err === timeoutErr
+  );
+
+  assert.throws(
+    () =>
+      stopChildProcess({ exitCode: null, signalCode: null, pid: 424242 }, "SIGTERM", {
+        platform: "win32",
+        runSpawnSync: () => ({ status: 1, stdout: "", stderr: "ERROR: Access is denied." }),
+      }),
+    /taskkill \/PID 424242 \/T \/F failed \(status=1\)/
+  );
+});

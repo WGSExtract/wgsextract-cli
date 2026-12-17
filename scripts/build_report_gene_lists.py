@@ -306,7 +306,7 @@ def main() -> None:
         "RefSeq Select (GRCh37) transcript, from "
         f"{RELEASES['hg19'][0]}",
         f"# and {RELEASES['hg38'][0]}.",
-        "# `wgsextract report` lists ClinVar pathogenic/likely-pathogenic calls in "
+        "# `wgsextract report make` lists ClinVar pathogenic/likely-pathogenic calls in "
         "these genes.",
         "# The list is a technical filter, not a clinical test.",
     ]

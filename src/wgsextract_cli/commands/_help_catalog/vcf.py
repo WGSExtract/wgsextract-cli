@@ -3,11 +3,6 @@
 from . import _VCF_IN, CommandHelp, _h
 
 ENTRIES: dict[str, CommandHelp] = {
-    "vcf clair3-onnx": _h(
-        "Float32 Clair3 probabilities in NPY format at --output; no VCF.",
-        "wgsextract vcf clair3-onnx --stage pileup --model pileup.onnx "
-        "--tensors pileup.npy --output pileup.prediction",
-    ),
     # vcf: annotation, filtering and analysis
     "vcf filter": _h(
         "filtered.vcf.gz (+ .tbi).",
@@ -23,19 +18,12 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract vcf export --vcf-input clinvar_annotated.vcf.gz --format parquet",
     ),
     "vcf compare": _h(
-        "compare.summary.json and compare.summary.tsv (or .parquet); "
-        "optional per-allele table, indexed anchor VCF, and indexed two-callset VCF partitions.",
-        "wgsextract vcf compare --callset a=caller-a.vcf.gz --callset b=caller-b.vcf.gz --ref GRCh38.fa",
-        "wgsextract vcf compare --callset a=caller-a.vcf.gz --callset b=caller-b.vcf.gz --ref GRCh38.fa --atomize --emit-partition-vcfs --outdir comparison",
-        "wgsextract vcf compare --mode unique --callset child=child.vcf.gz --callset parent=parent.g.vcf.gz --include child --exclude parent --reference-evidence gvcf --emit-vcf",
-    ),
-    "vcf info": _h(
-        "Prints a VCF summary (reference model/build, samples, format, record counts); "
-        "writes no files unless --card is set.",
-        f"wgsextract vcf info {_VCF_IN}",
+        "compare.summary.json/.tsv (or .parquet) and optional per-allele/partition VCFs.",
+        "wgsextract vcf compare --callset a=a.vcf.gz --callset b=b.vcf.gz --ref GRCh38.fa",
+        "wgsextract vcf compare --mode unique --callset c=c.vcf.gz --callset p=p.g.vcf.gz --include c --exclude p --emit-vcf",
     ),
     "vcf index": _h(
-        "<input>.tbi (or .csi for a BCF or contigs over 512 Mb) beside the VCF.",
+        "<input>.tbi/.csi beside VCF (or verifies with --verify).",
         f"wgsextract vcf index {_VCF_IN}",
     ),
     "vcf unindex": _h(
@@ -51,11 +39,11 @@ ENTRIES: dict[str, CommandHelp] = {
         "<stem>_sorted.vcf.gz (+ .tbi, or .csi for contigs over 512 Mb).",
         f"wgsextract vcf sort {_VCF_IN}",
     ),
-    "vcf gvcf-to-vcf": _h(
-        "<stem>.vcf.gz (sample.g.vcf.gz gives sample.vcf.gz) + .tbi: the "
-        "gVCF's variant calls only. Drops reference blocks and no-calls and "
-        "trims symbolic <NON_REF> and <*> alleles.",
-        "wgsextract vcf gvcf-to-vcf --vcf-input sample.g.vcf.gz",
+    "vcf convert": _h(
+        "<stem>.vcf.gz (sample.g.vcf.gz gives sample.vcf.gz) + .tbi: with "
+        "--to vcf, writes the gVCF's variant calls only, dropping reference "
+        "blocks and no-calls and trimming symbolic <NON_REF> and <*> alleles.",
+        "wgsextract vcf convert --to vcf --vcf-input sample.g.vcf.gz",
     ),
     "vcf merge": _h(
         "<stem>_merged.vcf.gz + .tbi: every record of the VCFs, sorted by position.",

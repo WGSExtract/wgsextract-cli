@@ -51,6 +51,7 @@ from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.variant_confidence import Thresholds
 from wgsextract_cli.core.variant_files import chromosome_aliases
 from wgsextract_cli.core.variant_table import COLUMNS, INTEGER, REAL, Row
+from wgsextract_cli.policy import effective_cohort_minimums
 
 _SCHEMA = "wgsextract.cohort_variants/2"
 _EXPORT_SCHEMA = "wgsextract.cohort_export/1"
@@ -103,11 +104,17 @@ class Disclosure:
     @classmethod
     def from_params(cls, params: CohortDisclosureParams, cohort: Cohort) -> Disclosure:
         defaults = typed_settings()
+        minimums = effective_cohort_minimums(
+            min_samples=params.min_samples or defaults.cohort_min_samples,
+            min_allele_count=params.min_allele_count
+            or defaults.cohort_min_allele_count,
+            min_carriers=params.min_carriers or defaults.cohort_min_carriers,
+        )
         return cls(
             len(cohort.participants),
-            params.min_samples or defaults.cohort_min_samples,
-            params.min_allele_count or defaults.cohort_min_allele_count,
-            params.min_carriers or defaults.cohort_min_carriers,
+            minimums.min_samples,
+            minimums.min_allele_count,
+            minimums.min_carriers,
         )
 
     def allows(self, row: CohortRow) -> bool:
@@ -249,13 +256,17 @@ class CohortAnalysis:
 
     @classmethod
     def load(cls, params: CohortAnalysisParams) -> CohortAnalysis:
+        requested_relatedness = (
+            typed_settings().cohort_min_relatedness
+            if params.min_relatedness is None
+            else params.min_relatedness
+        )
+        minimums = effective_cohort_minimums(min_relatedness=requested_relatedness)
         return cls(
             params,
             read_cohort(params.cohort_manifest),
             local_path(Path.cwd(), str(params.outdir or Path.cwd())),
-            typed_settings().cohort_min_relatedness
-            if params.min_relatedness is None
-            else params.min_relatedness,
+            minimums.min_relatedness,
             Thresholds(
                 params.min_depth, params.min_depth, params.min_gq, params.min_gq
             ),

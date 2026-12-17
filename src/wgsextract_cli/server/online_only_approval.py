@@ -21,9 +21,12 @@ from pathlib import Path
 
 from wgsextract_cli.core import execution_context
 from wgsextract_cli.core.ref_library.bounded import unconfirmed_message
+from wgsextract_cli.policy import online_only_policy
 
-from .operations import RequestError, reject_parent_components
+from .request_errors import RequestError, reject_parent_components
 from .transport import Error
+
+_ONLINE_ONLY_POLICY = online_only_policy()
 
 QUERY = "online_only_digest"
 # Marks the folder or manifest that left a job's reference data unconfirmed,
@@ -117,7 +120,11 @@ class OnlineOnlyRefused(RequestError):
                 f"since they were approved; review them again. {message}"
             )
         super().__init__(
-            409, "file_online_only" if files else "reference_unconfirmed", message
+            _ONLINE_ONLY_POLICY.refusal_http_status,
+            _ONLINE_ONLY_POLICY.refusal_code
+            if files
+            else _ONLINE_ONLY_POLICY.reference_unconfirmed_code,
+            message,
         )
         self.files = [path.name for path in files]
         # The folders or manifests that left reference data unconfirmed, so a client

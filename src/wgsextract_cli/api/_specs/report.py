@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core import gene_lists
+from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.table_writer import FORMATS, table_format_type
 from wgsextract_cli.core.utils import UsageError
 
 from .._network import DownloadParams
 from .._params import Params, param
-from .._shared import optional_input_param, outdir_param
+from .._shared import input_param, optional_input_param, outdir_param, ref_param
 
 
 def _workspace_param() -> Any:
@@ -26,11 +28,11 @@ def _workspace_param() -> Any:
 
 
 @dataclass(frozen=True, kw_only=True)
-class ReportParams(DownloadParams):
+class ReportMakeParams(DownloadParams):
     """Summarise a sample's results as <sample>_personal_report.html, .md and .json
     plus a findings table, from the result manifests in its folder."""
 
-    COMMAND = "report"
+    COMMAND = "report make"
 
     input: Path | None = optional_input_param(
         "BAM, CRAM or VCF of the sample: only its runs (and runs on files made "
@@ -97,14 +99,14 @@ class ReportParams(DownloadParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class ReportDeltaParams(Params):
+class ReportDiffParams(Params):
     """Compare two runs' result manifests semantically: findings added,
     removed, reclassified or with changed review evidence, genotype,
     confidence or ambiguity; sections that failed or didn't run; changed
     resource releases and provenance. Timestamps and ordering are ignored.
     ``details`` is the ``wgsextract.delta/1`` document."""
 
-    COMMAND = "report-delta"
+    COMMAND = "report diff"
 
     before: Path = param(
         help="The earlier run's result manifest, e.g. <sample>_personal_report.manifest.json.",
@@ -118,3 +120,58 @@ class ReportDeltaParams(Params):
         metavar="MANIFEST",
         required_message="--after MANIFEST required.",
     )
+
+
+@dataclass(frozen=True, kw_only=True)
+class HirisPlexParams(Params):
+    """Export a CSV for Erasmus MC's third-party HIrisPlex-S calculator.
+    WGS Extract makes no prediction and sends nothing. Uploading the CSV
+    yourself sends these genotypes to Erasmus MC.
+    """
+
+    COMMAND = "report hirisplex-s"
+
+    input: Path = input_param("Local BAM, CRAM, VCF/BCF, .dfna or microarray file.")
+    outdir: Path | None = outdir_param()
+    ref: Path | None = ref_param()
+    build: str | None = param(
+        None,
+        help="Input assembly: GRCh37, GRCh38 or T2T CHM13 v2.0 (default: detect).",
+        metavar="BUILD",
+    )
+    sample: str | None = param(
+        None,
+        help="Select one sample from a multi-sample VCF/BCF.",
+        sample_role="input_selector",
+    )
+    min_dp: int = param(
+        10, help="Mark sites with known depth below this as NA (0 disables the cut)."
+    )
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.build is not None and canonical_build(self.build, exact=True) not in {
+            "hg19",
+            "hg38",
+            "t2t",
+        }:
+            raise UsageError("--build must be GRCh37, GRCh38 or T2T CHM13 v2.0.")
+        if self.min_dp < 0:
+            raise UsageError("--min-dp must be non-negative.")
+
+    def output_folder(self) -> Path:
+        if self.outdir is not None:
+            return self.outdir.expanduser().absolute()
+        from wgsextract_cli.core.config import output_directory
+
+        folder = output_directory([str(self.input)])
+        return (
+            Path(folder).expanduser().absolute()
+            if folder
+            else self.input.expanduser().absolute().parent / "WGSEv6"
+        )
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        yield from super().implied_paths()
+        if self.outdir is None:
+            yield "outdir", self.output_folder()

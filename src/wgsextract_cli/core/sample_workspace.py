@@ -5,7 +5,7 @@ entry, or any folder holding ``wgsextract.sample.toml`` or
 ``genome-config.toml``. Its ``wgsextract.sample.toml`` (schema
 ``wgsextract.sample/1``) records
 
-- ``[override]``: facts the user set (``wgsextract sample set``), which win
+- ``[override]``: facts the user set (``wgsextract library facts set``), which win
   over detection. A sex override is the person's, so it is folder-wide in a
   genome folder; elsewhere, and for the platform always, it belongs to one file
   (``[override."<file>"]``, under that file's fingerprint);
@@ -239,14 +239,14 @@ class SampleWorkspace:
             if name not in PERSON_FACTS:
                 _warn_once(
                     f"{self.path}: ignoring the folder-wide {name} override; a "
-                    f"{name} belongs to one file: 'wgsextract sample set --input "
+                    f"{name} belongs to one file: 'wgsextract library facts set --input "
                     f"FILE --{name} {valid}'."
                 )
             elif not self.is_genome_folder:
                 _warn_once(
                     f"{self.path}: ignoring the folder-wide {name} override: "
                     f"{self.folder} isn't a genome folder, so it may hold several "
-                    f"people's files. Set it per file: 'wgsextract sample set "
+                    f"people's files. Set it per file: 'wgsextract library facts set "
                     f"--input FILE --{name} {valid}'."
                 )
             else:
@@ -610,7 +610,7 @@ class SampleWorkspace:
         return "current" if current == entry.get("fingerprint") else "changed"
 
     def describe(self, file: PathInput | None = None) -> WorkspaceView:
-        """The workspace as JSON-ready data, for ``sample show`` and the API."""
+        """The workspace as JSON-ready data, for ``library facts`` and the API."""
         doc = self._load()
         files: dict[str, FileView] = {}
         for key, value in doc.section("detected").items():

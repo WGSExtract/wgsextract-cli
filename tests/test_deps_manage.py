@@ -1,18 +1,20 @@
-"""`deps list`, `deps install` and `deps uninstall`, behind the desktop app's
-Tools page, and the missing optional tools `ref needs` names so the app can
+"""`tools list`, `tools install` and `tools remove`, behind the desktop app's
+Tools page, and the missing optional tools `tools needs` names so the app can
 offer "Install and Continue" before a run, as it does for a missing genome."""
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from tests.fake_tool_launchers import python_tool
+from tests.fake_tool_launchers import HOST_IS_WINDOWS, python_tool
 from tests.fakes.pixi import _read_checkout_sizes
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
+from tests.vcf_pipeline_helpers import install_cached_build_parser
 from wgsextract_cli.core import pixi_lock, pixi_tools, runtime, windows_arm64
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.managed_binaries import MANAGED_BINARIES, managed_binary
@@ -25,6 +27,45 @@ from wgsextract_cli.core.tool_catalog import (
     platform_unavailable_tools,
 )
 from wgsextract_cli.main import main
+
+
+def _echo_tool(bindir: Path, name: str, output: str) -> Path:
+    """Fast POSIX shell stand-in for single-line version probes, Python on Windows."""
+    if not HOST_IS_WINDOWS:
+        bindir.mkdir(parents=True, exist_ok=True)
+        path = bindir / name
+        path.write_text(
+            f"#!/bin/sh\nprintf '%s\\n' {shlex.quote(output)}\n", encoding="utf-8"
+        )
+        path.chmod(0o755)
+        return path
+    return python_tool(bindir, name, f"print({output!r})")
+
+
+def _java_tool(bindir: Path, jar_output: str, version_output: str) -> Path:
+    """Fast POSIX shell stand-in for fake ``java`` probes, Python on Windows."""
+    if not HOST_IS_WINDOWS:
+        bindir.mkdir(parents=True, exist_ok=True)
+        path = bindir / "java"
+        path.write_text(
+            "#!/bin/sh\n"
+            'for arg in "$@"; do\n'
+            '  if [ "$arg" = "-jar" ]; then\n'
+            f"    printf '%s\\n' {shlex.quote(jar_output)}\n"
+            "    exit 0\n"
+            "  fi\n"
+            "done\n"
+            f"printf '%s\\n' {shlex.quote(version_output)}\n",
+            encoding="utf-8",
+        )
+        path.chmod(0o755)
+        return path
+    return python_tool(
+        bindir,
+        "java",
+        f"import sys; print({jar_output!r} if '-jar' in sys.argv else {version_output!r})",
+    )
+
 
 # Finding a tool in another environment sends pixi a multi-line `python -c`
 # argument, which a batch-file pixi stand-in can't pass on.
@@ -46,6 +87,7 @@ def _x64_host(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(pixi_lock, "read_locked_environment_sizes", load_sizes)
     monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0x8664)
+    install_cached_build_parser(monkeypatch)
 
 
 @pytest.fixture
@@ -62,7 +104,7 @@ def host(fake_pixi, monkeypatch):
 def multiqc_env(fake_pixi):
     """MultiQC's own environment, in the lockfile but not installed."""
     prefix = fake_pixi.env("multiqc", locked=("multiqc",), installed=False)
-    python_tool(prefix / "bin", "multiqc", "print('multiqc, version 1.33')")
+    _echo_tool(prefix / "bin", "multiqc", "multiqc, version 1.33")
     return prefix
 
 
@@ -82,17 +124,17 @@ def _row(document: dict, tool: str) -> dict:
 
 def test_list_names_the_commands_that_use_each_tool(host, capsys):
     """The desktop app hides, in Basic mode, tools only Advanced commands use."""
-    _, document = _json(capsys, "deps", "list")
+    _, document = _json(capsys, "tools", "list")
 
     assert "qc vcf" in _row(document, "discvrseq")["used_by"]
-    assert "vcf info" in _row(document, "bcftools")["used_by"]
+    assert "vcf index" in _row(document, "bcftools")["used_by"]
     assert all(isinstance(row["used_by"], list) for row in document["details"]["tools"])
 
 
 def test_list_succeeds_where_check_fails_on_a_missing_mandatory_tool(host, capsys):
     """The Tools page shows what's missing rather than an error."""
-    check, _ = _json(capsys, "deps", "check")
-    code, document = _json(capsys, "deps", "list")
+    check, _ = _json(capsys, "tools", "check")
+    code, document = _json(capsys, "tools", "list")
 
     assert check == 3
     assert code == 0
@@ -105,12 +147,12 @@ def test_tools_shipped_with_the_cli_are_preinstalled(host, monkeypatch, capsys):
     """fastp in the CLI's own environment can't be removed on its own, so the
     Tools page labels it pre-installed; the same kind of tool on PATH isn't."""
     shipped = Path(sys.prefix, "bin")
-    python_tool(shipped, "fastp", "print('fastp 1.4.0')")
-    python_tool(host, "fastqc", "print('FastQC v0.13.0')")
+    _echo_tool(shipped, "fastp", "fastp 1.4.0")
+    _echo_tool(host, "fastqc", "FastQC v0.13.0")
     monkeypatch.setenv("PATH", f"{shipped}{os.pathsep}{os.environ['PATH']}")
     clear_tool_caches()
 
-    _, document = _json(capsys, "deps", "list")
+    _, document = _json(capsys, "tools", "list")
 
     fastp, fastqc = _row(document, "fastp"), _row(document, "fastqc")
     assert fastp["status"] == "installed" and fastp["preinstalled"]
@@ -129,7 +171,7 @@ def test_list_tells_how_to_install_a_tool_the_app_cannot(host, capsys):
     ]
     if not manual:
         pytest.skip("WGS Extract installs every tool this host can have")
-    _, document = _json(capsys, "deps", "list")
+    _, document = _json(capsys, "tools", "list")
 
     row = _row(document, manual[0])
     assert row["status"] == "missing" and not row["can_install"]
@@ -141,11 +183,11 @@ def test_list_tells_how_to_install_a_tool_the_app_cannot(host, capsys):
     [
         ("samtools", 2, "mandatory"),
         ("fastp", 1, "default Pixi environment"),
-        ("no-such-tool", 2, "deps list"),
+        ("no-such-tool", 2, "tools list"),
     ],
 )
 def test_install_refuses_what_it_cannot_install(host, capsys, tool, code, fact):
-    exit_code, document = _json(capsys, "deps", "install", tool)
+    exit_code, document = _json(capsys, "tools", "install", tool)
 
     assert exit_code == code
     assert fact in document["error"]["message"]
@@ -157,7 +199,7 @@ def test_uninstall_never_removes_the_environment_the_cli_runs_in(
     fake_pixi.env("multiqc", locked=("multiqc",))
     monkeypatch.setenv("PIXI_ENVIRONMENT_NAME", "multiqc")
 
-    code, document = _json(capsys, "deps", "uninstall", "multiqc")
+    code, document = _json(capsys, "tools", "remove", "multiqc")
 
     assert code == 1
     assert "runs in the Pixi environment 'multiqc'" in document["error"]["message"]
@@ -166,31 +208,31 @@ def test_uninstall_never_removes_the_environment_the_cli_runs_in(
 
 @posix_pixi
 def test_install_then_uninstall_an_optional_tool(host, fake_pixi, multiqc_env, capsys):
-    _, before = _json(capsys, "deps", "list")
+    _, before = _json(capsys, "tools", "list")
     assert _row(before, "multiqc")["can_install"]
 
-    code, installed = _json(capsys, "deps", "install", "multiqc")
+    code, installed = _json(capsys, "tools", "install", "multiqc")
     assert code == 0 and fake_pixi.installed("multiqc")
     assert installed["details"]["environment"] == "multiqc"
     clear_tool_caches()  # as the app's next CLI process starts afresh
 
-    _, after = _json(capsys, "deps", "list")
+    _, after = _json(capsys, "tools", "list")
     row = _row(after, "multiqc")
     assert row["status"] == "installed" and row["can_uninstall"]
     assert row["environment_tools"] == ["multiqc"]
 
-    code, _ = _json(capsys, "deps", "uninstall", "multiqc")
+    code, _ = _json(capsys, "tools", "remove", "multiqc")
     assert code == 0 and not fake_pixi.installed("multiqc")
     clear_tool_caches()
-    assert _row(_json(capsys, "deps", "list")[1], "multiqc")["status"] == "missing"
+    assert _row(_json(capsys, "tools", "list")[1], "multiqc")["status"] == "missing"
 
 
 def test_a_tool_on_path_is_the_users_not_uninstallable(host, fake_pixi, capsys):
     """Only the copy in its own environment is the app's to remove."""
     fake_pixi.env("multiqc", locked=("multiqc",), installed=False)
-    python_tool(host, "multiqc", "print('multiqc, version 1.33')")
+    _echo_tool(host, "multiqc", "multiqc, version 1.33")
 
-    _, document = _json(capsys, "deps", "list")
+    _, document = _json(capsys, "tools", "list")
 
     row = _row(document, "multiqc")
     assert row["status"] == "installed"
@@ -199,7 +241,7 @@ def test_a_tool_on_path_is_the_users_not_uninstallable(host, fake_pixi, capsys):
 
 def _needs(capsys, *command: str) -> list[dict]:
     capsys.readouterr()
-    main(["--json", "ref", "needs", "--", *command])
+    main(["--json", "tools", "needs", "--", *command])
     return json.loads(capsys.readouterr().out)["details"]["missing"]
 
 
@@ -207,12 +249,13 @@ def test_needs_names_a_missing_tool_with_its_install(host, multiqc_env, capsys):
     (item,) = _needs(capsys, "qc", "multiqc", "-i", ".")
 
     assert item["kind"] == "tool" and item["name"] == "multiqc"
-    assert item["installArguments"] == ["deps", "install", "multiqc"]
+    assert item["installArguments"] == ["tools", "install", "multiqc"]
+    assert _needs(capsys, "qc", "multiqc", "--metrics-only", "-i", ".") == []
 
 
 def test_needs_names_a_tool_an_option_asks_for(host, multiqc_env, capsys):
     """`qc fastqc --multiqc` needs MultiQC too; without the flag it doesn't."""
-    python_tool(host, "fastqc", "print('FastQC v0.13.0')")
+    _echo_tool(host, "fastqc", "FastQC v0.13.0")
 
     with_flag = _needs(capsys, "qc", "fastqc", "--multiqc", "-i", "x.bam")
     without = _needs(capsys, "qc", "fastqc", "-i", "x.bam")
@@ -222,7 +265,7 @@ def test_needs_names_a_tool_an_option_asks_for(host, multiqc_env, capsys):
 
 
 def test_needs_leaves_a_tool_the_user_installs_to_them(host, capsys):
-    """Dorado's licence must be accepted, which ref needs never does for the
+    """Dorado's licence must be accepted, which tools needs never does for the
     user: the app asks the user to install it (the Tools page asks first)."""
     (item,) = _needs(capsys, "reads", "basecall", "--input", "pod5")
 
@@ -240,12 +283,12 @@ def test_plink2_installs_from_its_own_environment(host, fake_pixi, capsys):
     """health pgs --plink2-check offers plink2's Pixi environment (Linux, macOS)."""
     fake_pixi.env("plink2", locked=("plink2",), installed=False)
 
-    row = _row(_json(capsys, "deps", "list")[1], "plink2")
+    row = _row(_json(capsys, "tools", "list")[1], "plink2")
     (item,) = _needs(capsys, *_PLINK2_CHECK)
 
     assert row["status"] == "missing" and row["can_install"]
     assert row["environment"] == "plink2"
-    assert item["installArguments"] == ["deps", "install", "plink2"]
+    assert item["installArguments"] == ["tools", "install", "plink2"]
 
 
 @posix_pixi
@@ -259,7 +302,7 @@ def test_running_the_reported_install_satisfies_the_check(host, multiqc_env, cap
 
 
 # Review of the Tools page PR: uninstall must not remove what isn't the
-# app's, and `ref needs` must ask for what the run will really use.
+# app's, and `tools needs` must ask for what the run will really use.
 
 
 def test_uninstall_refuses_the_environment_running_the_cli_by_prefix(
@@ -271,7 +314,7 @@ def test_uninstall_refuses_the_environment_running_the_cli_by_prefix(
     monkeypatch.delenv("PIXI_ENVIRONMENT_NAME")
     monkeypatch.setattr(sys, "prefix", str(prefix))
 
-    code, document = _json(capsys, "deps", "uninstall", "multiqc")
+    code, document = _json(capsys, "tools", "remove", "multiqc")
 
     assert code == 1 and "runs in the Pixi environment" in document["error"]["message"]
     assert fake_pixi.installed("multiqc")
@@ -285,7 +328,7 @@ def test_management_needs_this_installations_own_manifest(
     fake_pixi.env("multiqc", locked=("multiqc",))
     monkeypatch.setattr(runtime, "source_checkout_root", lambda: None)
 
-    code, document = _json(capsys, "deps", "uninstall", "multiqc")
+    code, document = _json(capsys, "tools", "remove", "multiqc")
 
     assert code != 0 and "pixi.toml" in document["error"]["message"]
     assert fake_pixi.installed("multiqc")
@@ -297,10 +340,10 @@ def test_a_copy_in_another_environment_is_not_uninstallable(
     """MultiQC from the active (dev) environment is reported as Pixi's, but
     cleaning the multiqc environment wouldn't remove it."""
     fake_pixi.env("multiqc", locked=("multiqc",))
-    python_tool(host, "multiqc", "print('multiqc, version 1.33')")
+    _echo_tool(host, "multiqc", "multiqc, version 1.33")
     monkeypatch.setenv("PIXI_PREFIX", str(host.parent))
 
-    _, document = _json(capsys, "deps", "list")
+    _, document = _json(capsys, "tools", "list")
 
     row = _row(document, "multiqc")
     assert row["status"] == "installed" and not row["can_uninstall"]
@@ -312,7 +355,7 @@ def test_an_unanswered_lockfile_query_does_not_make_a_tool_unavailable(
     fake_pixi.env("multiqc", locked=("multiqc",), installed=False)
     fake_pixi.set(list_stdout="", list_returncode=1)
 
-    _, document = _json(capsys, "deps", "list")
+    _, document = _json(capsys, "tools", "list")
 
     row = _row(document, "multiqc")
     assert row["status"] == "missing" and row["can_install"]
@@ -354,7 +397,7 @@ def test_windows_java17_and_discvrseq_stay_installable_with_a_stale_lock_1725(
 
     monkeypatch.setattr(pixi_tools, "run_captured", stale_capture)
     monkeypatch.setenv("PIXI_EXE", str(pixi))
-    _, document = _json(capsys, "deps", "list")
+    _, document = _json(capsys, "tools", "list")
     for tool in ("java17", "discvrseq"):
         row = _row(document, tool)
         assert row["status"] == "missing" and row["can_install"]
@@ -373,10 +416,10 @@ def test_a_native_release_without_a_pixi_build_is_installed_by_hand(
     if tool not in optional_dependency_tools():
         pytest.skip(f"{tool} isn't supported on this host")
     if managed_binary(tool):
-        pytest.skip(f"deps install downloads {tool}'s release on this host")
+        pytest.skip(f"tools install downloads {tool}'s release on this host")
     fake_pixi.env(PIXI_TOOL_ENVS[tool], locked=(), installed=False)
 
-    _, document = _json(capsys, "deps", "list")
+    _, document = _json(capsys, "tools", "list")
 
     row = _row(document, tool)
     assert row["status"] == "missing" and not row["can_install"]
@@ -386,7 +429,7 @@ def test_a_native_release_without_a_pixi_build_is_installed_by_hand(
 def test_needs_ignores_a_path_named_like_a_tool(host, fake_pixi, capsys):
     """`qc multiqc --input fastqc` reads a folder called fastqc; it doesn't
     need FastQC."""
-    python_tool(host, "multiqc", "print('multiqc, version 1.33')")
+    _echo_tool(host, "multiqc", "multiqc, version 1.33")
 
     assert _needs(capsys, "qc", "multiqc", "--input", "fastqc") == []
 
@@ -443,7 +486,7 @@ def test_needs_pharmcats_own_environment(host, fake_pixi, capsys):
     missing = _needs(capsys, "health", "pgx", "--vcf-input", "x.vcf.gz")
 
     (item,) = [item for item in missing if item["name"] == "pharmcat_python"]
-    assert item["installArguments"] == ["deps", "install", "pharmcat_python"]
+    assert item["installArguments"] == ["tools", "install", "pharmcat_python"]
 
 
 def test_needs_trusts_an_executable_the_user_named(host, capsys):
@@ -465,7 +508,7 @@ def test_no_install_offer_where_the_cli_cannot_manage_pixi(
     fake_pixi.env("multiqc", locked=("multiqc",), installed=False)
     monkeypatch.setattr(runtime, "source_checkout_root", lambda: None)
 
-    _, document = _json(capsys, "deps", "list")
+    _, document = _json(capsys, "tools", "list")
     (item,) = _needs(capsys, "qc", "multiqc", "-i", ".")
 
     assert not _row(document, "multiqc")["can_install"]
@@ -489,7 +532,7 @@ def test_deleting_imputation_panels_needs_no_glimpse2(host, fake_pixi, capsys):
 def test_discvrseq_install_and_uninstall_managed_jar(
     host, fake_pixi, tmp_path, monkeypatch, capsys
 ):
-    """discvrseq installs as a managed JAR into jar_directory, ref needs offers
+    """discvrseq installs as a managed JAR into jar_directory, tools needs offers
     both java17 and discvrseq for Install and Continue, and discvrseq uninstalls cleanly."""
     from pathlib import Path
 
@@ -499,16 +542,12 @@ def test_discvrseq_install_and_uninstall_managed_jar(
     jar_dir = tmp_path / "jartools"
     cfg = tmp_path / "config.toml"
     cfg.write_text(f'jar_directory = "{jar_dir.as_posix()}"\n', encoding="utf-8")
-    python_tool(
-        host,
-        "java",
-        "import sys; print('Version: 1.3.92' if '-jar' in sys.argv else 'openjdk version \"25.0.2\"')",
-    )
+    _java_tool(host, "Version: 1.3.92", 'openjdk version "25.0.2"')
     clear_tool_caches()
 
     # Before install: both java17 and discvrseq are missing and installable, and
-    # ref needs asks for BOTH for VariantQC.
-    _, before = _json(capsys, "--config", str(cfg), "deps", "list")
+    # tools needs asks for BOTH for VariantQC.
+    _, before = _json(capsys, "--config", str(cfg), "tools", "list")
     row = _row(before, "discvrseq")
     assert (
         row["status"] == "missing" and row["can_install"] and not row["can_uninstall"]
@@ -529,9 +568,9 @@ def test_discvrseq_install_and_uninstall_managed_jar(
         "x.vcf.gz",
     )
     by_name = {item["name"]: item for item in missing}
-    assert by_name["java17"]["installArguments"][-3:] == ["deps", "install", "java17"]
+    assert by_name["java17"]["installArguments"][-3:] == ["tools", "install", "java17"]
     assert by_name["discvrseq"]["installArguments"][-3:] == [
-        "deps",
+        "tools",
         "install",
         "discvrseq",
     ]
@@ -547,15 +586,15 @@ def test_discvrseq_install_and_uninstall_managed_jar(
     )
 
     code, installed = _json(
-        capsys, "--config", str(cfg), "deps", "install", "discvrseq"
+        capsys, "--config", str(cfg), "tools", "install", "discvrseq"
     )
     assert code == 0
     jar_path = Path(installed["details"]["jar_path"])
     assert jar_path.is_file() and jar_path.parent == jar_dir
     clear_tool_caches()
 
-    # After install: installed, version probed, uninstallable, and ref needs satisfied.
-    _, after = _json(capsys, "--config", str(cfg), "deps", "list")
+    # After install: installed, version probed, uninstallable, and tools needs satisfied.
+    _, after = _json(capsys, "--config", str(cfg), "tools", "list")
     row = _row(after, "discvrseq")
     assert (
         row["status"] == "installed" and row["can_uninstall"] and not row["can_install"]
@@ -577,14 +616,12 @@ def test_discvrseq_install_and_uninstall_managed_jar(
     )
 
     # Uninstall removes only the managed JAR.
-    code, removed = _json(
-        capsys, "--config", str(cfg), "deps", "uninstall", "discvrseq"
-    )
+    code, removed = _json(capsys, "--config", str(cfg), "tools", "remove", "discvrseq")
     assert code == 0 and not jar_path.exists()
     assert removed["details"]["jar_path"] == str(jar_path)
     clear_tool_caches()
     assert (
-        _row(_json(capsys, "--config", str(cfg), "deps", "list")[1], "discvrseq")[
+        _row(_json(capsys, "--config", str(cfg), "tools", "list")[1], "discvrseq")[
             "status"
         ]
         == "missing"
@@ -603,19 +640,15 @@ def test_user_configured_discvrseq_jar_is_not_uninstallable(host, tmp_path, caps
         f'discvrseq_jar = "{custom.as_posix()}"\n',
         encoding="utf-8",
     )
-    python_tool(
-        host,
-        "java",
-        "import sys; print('Version: 1.3.92' if '-jar' in sys.argv else 'openjdk 25')",
-    )
+    _java_tool(host, "Version: 1.3.92", "openjdk 25")
     clear_tool_caches()
 
-    _, document = _json(capsys, "--config", str(cfg), "deps", "list")
+    _, document = _json(capsys, "--config", str(cfg), "tools", "list")
     row = _row(document, "discvrseq")
     assert row["status"] == "installed"
     assert not row["can_install"] and not row["can_uninstall"]
 
-    code, _ = _json(capsys, "--config", str(cfg), "deps", "uninstall", "discvrseq")
+    code, _ = _json(capsys, "--config", str(cfg), "tools", "remove", "discvrseq")
     assert code == 1 and custom.is_file()
 
 
@@ -625,7 +658,7 @@ def test_needs_offers_granite_install_for_vcf_granite_qc(host, fake_pixi, capsys
         pytest.skip("granite isn't built for this platform")
     fake_pixi.env("granite", locked=("granite_suite",), installed=False)
 
-    _, before = _json(capsys, "deps", "list")
+    _, before = _json(capsys, "tools", "list")
     row = _row(before, "granite")
     assert row["status"] == "missing" and row["can_install"]
     assert row["environment"] == "granite"
@@ -634,20 +667,20 @@ def test_needs_offers_granite_install_for_vcf_granite_qc(host, fake_pixi, capsys
         capsys, "qc", "vcf", "--engine", "granite", "--vcf-input", "x.vcf.gz"
     )
     assert item["name"] == "granite"
-    assert item["installArguments"] == ["deps", "install", "granite"]
+    assert item["installArguments"] == ["tools", "install", "granite"]
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="the Windows plink2 release")
 def test_plink2_installs_and_uninstalls_from_its_windows_release(
     host, fake_pixi, tmp_path, monkeypatch, capsys
 ):
-    """Bioconda has no win-64 plink2: deps install unpacks the official
+    """Bioconda has no win-64 plink2: tools install unpacks the official
     Windows build into the managed tools folder, and uninstall removes it."""
     import os
     import zipfile
     from pathlib import Path
 
-    # deps list runs what it finds: a Windows program that runs anywhere
+    # tools list runs what it finds: a Windows program that runs anywhere
     # stands in for plink2.exe.
     runnable = Path(os.environ["SystemRoot"], "System32", "whoami.exe").read_bytes()
 
@@ -657,18 +690,18 @@ def test_plink2_installs_and_uninstalls_from_its_windows_release(
     cfg.write_text(f'jar_directory = "{jar_dir.as_posix()}"\n', encoding="utf-8")
     release = MANAGED_BINARIES["plink2"]["win-64"]
 
-    _, before = _json(capsys, "--config", str(cfg), "deps", "list")
+    _, before = _json(capsys, "--config", str(cfg), "tools", "list")
     row = _row(before, "plink2")
     assert row["status"] == "missing" and row["can_install"]
     assert release.version in row["note"]
     (item,) = _needs(capsys, "--config", str(cfg), *_PLINK2_CHECK)
-    assert item["installArguments"][-3:] == ["deps", "install", "plink2"]
+    assert item["installArguments"][-3:] == ["tools", "install", "plink2"]
     # The repair hint offers the release, not a Pixi build Windows lacks.
     code, check = _json(
-        capsys, "--config", str(cfg), "deps", "check", "--tool", "plink2"
+        capsys, "--config", str(cfg), "tools", "check", "--tool", "plink2"
     )
     assert code != 0
-    assert "Run: wgsextract deps install plink2" in json.dumps(check)
+    assert "Run: wgsextract tools install plink2" in json.dumps(check)
 
     # Mock only the network download boundary: the release's zip holds more
     # programs than plink2, which alone is unpacked.
@@ -682,24 +715,24 @@ def test_plink2_installs_and_uninstalls_from_its_windows_release(
     monkeypatch.setattr(
         "wgsextract_cli.core.ref_library.downloads.download_file", fake_download
     )
-    code, installed = _json(capsys, "--config", str(cfg), "deps", "install", "plink2")
+    code, installed = _json(capsys, "--config", str(cfg), "tools", "install", "plink2")
     assert code == 0
     assert Path(installed["details"]["path"]).parent == jar_dir / "plink2"
     assert sorted(p.name for p in (jar_dir / "plink2").iterdir()) == ["plink2.exe"]
     clear_tool_caches()
 
-    row = _row(_json(capsys, "--config", str(cfg), "deps", "list")[1], "plink2")
+    row = _row(_json(capsys, "--config", str(cfg), "tools", "list")[1], "plink2")
     assert row["status"] == "installed" and row["can_uninstall"]
     assert _needs(capsys, "--config", str(cfg), *_PLINK2_CHECK) == []
 
     # Uninstall removes what it unpacked, never the user's files beside it.
     users = jar_dir / "plink2" / "scores.txt"
     users.write_text("mine", encoding="utf-8")
-    code, _ = _json(capsys, "--config", str(cfg), "deps", "uninstall", "plink2")
+    code, _ = _json(capsys, "--config", str(cfg), "tools", "remove", "plink2")
     assert code == 0 and users.is_file()
     assert not (jar_dir / "plink2" / "plink2.exe").exists()
     clear_tool_caches()
-    row = _row(_json(capsys, "--config", str(cfg), "deps", "list")[1], "plink2")
+    row = _row(_json(capsys, "--config", str(cfg), "tools", "list")[1], "plink2")
     assert row["status"] == "missing" and row["can_install"]
 
 
@@ -755,7 +788,7 @@ def test_dorado_installs_only_once_its_licence_is_accepted(
     host, tmp_path, monkeypatch, capsys
 ):
     """Dorado's research-only licence is shown and must be accepted before
-    deps install downloads it; uninstall removes only the release folder."""
+    tools install downloads it; uninstall removes only the release folder."""
     from pathlib import Path
 
     release = managed_binary("dorado")
@@ -776,17 +809,17 @@ def test_dorado_installs_only_once_its_licence_is_accepted(
         "wgsextract_cli.core.ref_library.downloads.download_file", fake_download
     )
 
-    row = _row(_json(capsys, "--config", str(cfg), "deps", "list")[1], "dorado")
+    row = _row(_json(capsys, "--config", str(cfg), "tools", "list")[1], "dorado")
     assert row["can_install"] and row["license_acceptance_required"]
     assert row["license"]["name"] == release.license.name
     assert "research" in row["note"] and release.license.name in row["note"]
 
-    code, refused = _json(capsys, "--config", str(cfg), "deps", "install", "dorado")
+    code, refused = _json(capsys, "--config", str(cfg), "tools", "install", "dorado")
     assert code == 2 and downloads == []
     assert "--accept-license" in refused["error"]["message"]
 
     code, installed = _json(
-        capsys, "--config", str(cfg), "deps", "install", "dorado", "--accept-license"
+        capsys, "--config", str(cfg), "tools", "install", "dorado", "--accept-license"
     )
     assert code == 0 and installed["details"]["license"]["url"] == release.license.url
     folder = jar_dir / "dorado"
@@ -798,17 +831,17 @@ def test_dorado_installs_only_once_its_licence_is_accepted(
         assert not (lib / "libcudnn.so").is_symlink()
     clear_tool_caches()
 
-    row = _row(_json(capsys, "--config", str(cfg), "deps", "list")[1], "dorado")
+    row = _row(_json(capsys, "--config", str(cfg), "tools", "list")[1], "dorado")
     assert row["status"] == "installed" and row["can_uninstall"]
 
     # A reinstall replaces the release in place.
     code, _ = _json(
-        capsys, "--config", str(cfg), "deps", "install", "dorado", "--accept-license"
+        capsys, "--config", str(cfg), "tools", "install", "dorado", "--accept-license"
     )
     assert code == 0 and sorted(p.name for p in folder.iterdir()) == ["release"]
 
     (folder / "my-models").mkdir()
-    code, _ = _json(capsys, "--config", str(cfg), "deps", "uninstall", "dorado")
+    code, _ = _json(capsys, "--config", str(cfg), "tools", "remove", "dorado")
     assert code == 0
     assert [p.name for p in folder.iterdir()] == ["my-models"]
 
@@ -847,9 +880,122 @@ def test_a_release_that_writes_outside_its_folder_is_refused(
         "wgsextract_cli.core.ref_library.downloads.download_file", fake_download
     )
     code, document = _json(
-        capsys, "--config", str(cfg), "deps", "install", "dorado", "--accept-license"
+        capsys, "--config", str(cfg), "tools", "install", "dorado", "--accept-license"
     )
 
     assert code != 0 and "unsafe path" in document["error"]["message"]
     assert not (tmp_path / "escaped.txt").exists()
     assert not (jar_dir / "escaped.txt").exists()
+
+
+def test_2682_parallel_check_all_dependencies_preserves_order_and_emits_progress(
+    host, tmp_path
+):
+    """Parallel tool probes preserve exact deterministic order even when later
+    tools complete first, and emit structured progress updates."""
+    from wgsextract_cli.core import dependency_checks, execution_context
+    from wgsextract_cli.core.operation_signals import ProgressEvent
+
+    mandatory = ["samtools", "bcftools", "bwa"]
+    optional = ["minimap2", "fastp", "fastqc", "delly"]
+    all_probed = [*mandatory, *optional]
+    samtools_started = tmp_path / "samtools.started"
+    delly_done = tmp_path / "delly.done"
+
+    # Real child processes prove concurrent execution across workers: samtools
+    # announces its start and waits for delly to finish, so delly completes
+    # before samtools yet output order remains deterministic.
+    python_tool(
+        host,
+        "samtools",
+        "import pathlib, time\n"
+        f"pathlib.Path({str(samtools_started)!r}).write_text('1', encoding='utf-8')\n"
+        f"marker = pathlib.Path({str(delly_done)!r})\n"
+        "deadline = time.monotonic() + 10\n"
+        "while not marker.exists() and time.monotonic() < deadline:\n"
+        "    time.sleep(0.005)\n"
+        "assert marker.exists(), 'delly did not run concurrently with samtools'\n"
+        "print('samtools 1.24')\n",
+    )
+    python_tool(
+        host,
+        "delly",
+        "import pathlib, time\n"
+        f"started = pathlib.Path({str(samtools_started)!r})\n"
+        "deadline = time.monotonic() + 10\n"
+        "while not started.exists() and time.monotonic() < deadline:\n"
+        "    time.sleep(0.005)\n"
+        f"pathlib.Path({str(delly_done)!r}).write_text('1', encoding='utf-8')\n"
+        "print('Delly version: v2.8.2')\n",
+    )
+    for tool in ("bcftools", "bwa", "minimap2", "fastp", "fastqc"):
+        _echo_tool(host, tool, f"{tool} 1.0")
+    clear_tool_caches()
+
+    events: list[ProgressEvent] = []
+    with execution_context.bound(progress=events.append):
+        results = dependency_checks.check_all_dependencies(mandatory, optional)
+
+    assert [row["name"] for row in results["mandatory"]] == [
+        "WGSExtract-cli",
+        "Python Runtime",
+        *mandatory,
+    ]
+    assert [row["name"] for row in results["optional"]] == optional
+    assert results["mandatory"][2]["version"] == "samtools 1.24"
+    assert results["optional"][-1]["version"] == "Delly version: v2.8.2"
+    assert events
+    assert all(event.stage == "probe" for event in events)
+    assert all(event.step in {"mandatory", "optional"} for event in events)
+    fractions = [event.fraction for event in events if event.fraction is not None]
+    assert fractions == sorted(fractions)
+    assert fractions[-1] == pytest.approx(1.0)
+    assert f"({len(all_probed)}/{len(all_probed)})" in events[-1].message
+
+
+def test_2682_parallel_check_all_dependencies_isolates_timeouts_and_errors(
+    host, monkeypatch
+):
+    """A single tool probe timeout or OSError marks only that tool as an error
+    without failing or reordering the remaining probes."""
+    from wgsextract_cli.core import dependency_checks, process_registry
+
+    for tool in ("samtools", "bcftools", "bwa", "minimap2"):
+        _echo_tool(host, tool, f"{tool} 1.24")
+    clear_tool_caches()
+
+    real_run = process_registry.run_captured_pipes
+
+    def flaky_probe(cmd, **kwargs):
+        exe = Path(cmd[0]).stem.lower()
+        if exe == "bcftools":
+            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout", 60))
+        if exe == "bwa":
+            raise OSError("permission denied")
+        return real_run(cmd, **kwargs)
+
+    monkeypatch.setattr(process_registry, "run_captured_pipes", flaky_probe)
+
+    results = dependency_checks.check_all_dependencies(
+        ["samtools", "bcftools", "bwa"], ["minimap2"]
+    )
+
+    by_name = {row["name"]: row for row in results["mandatory"] + results["optional"]}
+    assert list(by_name) == [
+        "WGSExtract-cli",
+        "Python Runtime",
+        "samtools",
+        "bcftools",
+        "bwa",
+        "minimap2",
+    ]
+    assert by_name["samtools"]["path"] is not None
+    assert by_name["samtools"]["version"] == "samtools 1.24"
+    assert by_name["bcftools"]["path"] is None
+    assert by_name["bcftools"]["runtime"] == "missing"
+    assert by_name["bcftools"]["version"].startswith("Error: bcftools")
+    assert by_name["bwa"]["path"] is None
+    assert by_name["bwa"]["runtime"] == "missing"
+    assert by_name["bwa"]["version"] == "Error: permission denied"
+    assert by_name["minimap2"]["path"] is not None
+    assert by_name["minimap2"]["version"] == "minimap2 1.24"

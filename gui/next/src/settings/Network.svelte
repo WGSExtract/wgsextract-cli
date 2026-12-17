@@ -1,6 +1,6 @@
 <script lang="ts">
   import { desktopLocation } from "../desktop-location.ts";
-  import { desktop, type Mode, type Network } from "./api.ts";
+  import { desktop, DesktopResponseError, type Mode, type Network } from "./api.ts";
   import { settingsText as t } from "./strings.ts";
   const { remote } = desktopLocation();
   let {
@@ -9,15 +9,15 @@
     firstRun = false,
   }: { network: Network; changed: (value: Network) => void; firstRun?: boolean } = $props();
   let busy = $state(false);
-  let error = $state(false);
+  let error = $state<string>();
   async function save(change: Partial<Pick<Network, "consent" | "mode" | "allowUpdateChecks">>) {
     if (busy) return;
     busy = true;
-    error = false;
+    error = undefined;
     try {
       changed(await desktop<Network>("network-settings", change));
-    } catch {
-      error = true;
+    } catch (err) {
+      error = err instanceof DesktopResponseError ? `${t.networkError} (${err.message})` : t.networkError;
     } finally {
       busy = false;
     }
@@ -25,7 +25,7 @@
   const modes: Mode[] = ["automatic", "full", "low", "off"];
 </script>
 
-<section class="utility-section" aria-labelledby="network-title">
+<section id="network" class="utility-section" aria-labelledby="network-title">
   <h2 id="network-title" tabindex="-1">{t.network}</h2>
   <div class="settings-rows">
     {#if network.consent === "pending"}
@@ -93,11 +93,14 @@
           </div>{/if}
       </div>
     {/if}
-    {#if error}<p role="alert">{t.networkError}</p>{/if}
+    {#if error}<p role="alert">{error}</p>{/if}
   </div>
 </section>
 
 <style>
+  #network {
+    scroll-margin-block-start: var(--sp-4);
+  }
   .network-consent p {
     margin-block: 0 var(--sp-2);
   }

@@ -39,8 +39,8 @@ func TestHelperWorkerProcess(t *testing.T) {
 	switch mode {
 	case "roundtrip":
 		fmt.Fprintln(os.Stderr, "helper worker stderr diagnostic line")
-		fmt.Fprintln(os.Stdout, `{"event":"invocation","invocation":{"argv":["wgsextract","info","coverage"],"shell":"posix","command":"wgsextract info coverage"}}`)
-		fmt.Fprintln(os.Stdout, `{"event":"progress","stage":"start","step":"info/coverage-sample","message":"starting","fraction":0.0,"fraction_scope":"job"}`)
+		fmt.Fprintln(os.Stdout, `{"event":"invocation","invocation":{"argv":["wgsextract","qc","coverage"],"shell":"posix","command":"wgsextract qc coverage"}}`)
+		fmt.Fprintln(os.Stdout, `{"event":"progress","stage":"start","step":"qc/coverage","message":"starting","fraction":0.0,"fraction_scope":"job"}`)
 		fmt.Fprintln(os.Stdout, "plain non-json tool output routed to job log")
 		fmt.Fprintln(os.Stdout, `{"event":"progress","stage":"scan","step":"depth","step_status":"running","message":"scanning","fraction":0.5,"fraction_scope":"step","working_copy":{"bytes":4096,"idle_hours":24}}`)
 		res := map[string]any{
@@ -193,6 +193,7 @@ func ptrBool(b bool) *bool { return &b }
 // --- Tests ---
 
 func TestRecordPersistencePermissionsAndProjection(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	rerunID := "20260101-000000-abcdef"
 	rec := &JobRecord{
@@ -317,6 +318,86 @@ func TestRecordPersistencePermissionsAndProjection(t *testing.T) {
 	if compactView.RecipeSelector != "deepvariant" {
 		t.Fatalf("compact view recipe_selector = %q, want deepvariant", compactView.RecipeSelector)
 	}
+	quickCov := NewJobSnapshot(&JobRecord{
+		ID:     "20260101-000000-quick1",
+		Op:     "qc/coverage",
+		Kind:   KindJob,
+		Params: map[string]any{"input": "/data/sample.cram", "quick": true},
+		Status: StatusSucceeded,
+	}, nil)
+	if got := quickCov.View(ViewOptions{}).RecipeSelector; got != "quick" {
+		t.Fatalf("compact view qc/coverage quick recipe_selector = %q, want quick", got)
+	}
+	for _, target := range []string{"cram", "bam", "fastq", "ubam"} {
+		if got := recipeSelector("reads/convert", map[string]any{"to": target}); got != target {
+			t.Fatalf("recipeSelector(reads/convert, %q) = %q, want %q", target, got, target)
+		}
+	}
+	if got := recipeSelector("reads/convert", map[string]any{"to": "/etc/passwd"}); got != "" {
+		t.Fatalf("recipeSelector(reads/convert, invalid) = %q, want empty", got)
+	}
+	ubamIn := DisplayInputs("reads/convert", map[string]any{
+		"to": "ubam",
+		"r1": "/data/reads_R1.fastq.gz",
+		"r2": "/data/reads_R2.fastq.gz",
+	})
+	if ubamIn == nil || len(ubamIn.Paths) != 2 {
+		t.Fatalf("DisplayInputs(reads/convert ubam) = %+v, want 2 FASTQ paths", ubamIn)
+	}
+	fastqIn := DisplayInputs("reads/convert", map[string]any{
+		"to":    "fastq",
+		"input": "/data/sample.bam",
+		"r1":    "/data/out_R1.fastq.gz",
+		"r2":    "/data/out_R2.fastq.gz",
+	})
+	if fastqIn == nil || len(fastqIn.Paths) != 1 || fastqIn.Paths[0] != "/data/sample.bam" {
+		t.Fatalf("DisplayInputs(reads/convert fastq) = %+v, want only input BAM", fastqIn)
+	}
+	if got := recipeSelector("qc/multiqc", map[string]any{"metrics_only": true}); got != "metrics" {
+		t.Fatalf("recipeSelector(qc/multiqc, metrics_only=true) = %q, want metrics", got)
+	}
+	if got := recipeSelector("qc/multiqc", map[string]any{"metrics_only": false}); got != "" {
+		t.Fatalf("recipeSelector(qc/multiqc, metrics_only=false) = %q, want empty", got)
+	}
+	for _, tc := range []struct {
+		op     string
+		params map[string]any
+		want   string
+	}{
+		{op: "ref/index", params: map[string]any{"aligner": "bwa"}, want: ""},
+		{op: "ref/index", params: map[string]any{"dense_sa": true}, want: "dense-sa"},
+		{op: "ref/check", params: map[string]any{}, want: ""},
+		{op: "ref/check", params: map[string]any{"count_ns": true}, want: "count-ns"},
+	} {
+		if got := recipeSelector(tc.op, tc.params); got != tc.want {
+			t.Fatalf("recipeSelector(%q, %v) = %q, want %q", tc.op, tc.params, got, tc.want)
+		}
+		rec := &JobRecord{
+			ID:      "sel-job",
+			Op:      tc.op,
+			Kind:    KindJob,
+			Params:  tc.params,
+			Status:  StatusSucceeded,
+			Created: "2026-12-16T00:00:00Z",
+		}
+		for label, detail := range map[string]JobDetail{
+			"Detail":       rec.Detail(nil, false),
+			"RemoteDetail": rec.RemoteDetail(nil),
+		} {
+			raw, merr := json.Marshal(detail)
+			if merr != nil {
+				t.Fatalf("%s marshal: %v", label, merr)
+			}
+			var decoded map[string]any
+			if uerr := json.Unmarshal(raw, &decoded); uerr != nil {
+				t.Fatalf("%s unmarshal: %v", label, uerr)
+			}
+			gotSel, _ := decoded["recipe_selector"].(string)
+			if gotSel != tc.want {
+				t.Fatalf("%s(%q, %v) recipe_selector = %q, want %q", label, tc.op, tc.params, gotSel, tc.want)
+			}
+		}
+	}
 	if _, hasProv := compactView.Result["provenance"]; hasProv {
 		t.Fatalf("compact view must strip provenance")
 	}
@@ -367,6 +448,7 @@ func TestRecordPersistencePermissionsAndProjection(t *testing.T) {
 }
 
 func TestStartupRecoveryMarksOrphanedRunningAndQueuedAsFailed(t *testing.T) {
+	t.Parallel()
 	stateDir := t.TempDir()
 	jobsDir := filepath.Join(stateDir, "jobs")
 	if err := os.MkdirAll(jobsDir, 0o700); err != nil {
@@ -376,7 +458,7 @@ func TestStartupRecoveryMarksOrphanedRunningAndQueuedAsFailed(t *testing.T) {
 	orphanRunning := &JobRecord{
 		Schema:    RecordSchema,
 		ID:        "20260101-010000-aaaa01",
-		Op:        "info/coverage-sample",
+		Op:        "qc/coverage",
 		Kind:      KindJob,
 		Params:    map[string]any{},
 		Status:    StatusRunning,
@@ -397,7 +479,7 @@ func TestStartupRecoveryMarksOrphanedRunningAndQueuedAsFailed(t *testing.T) {
 	doneSucceeded := &JobRecord{
 		Schema:    RecordSchema,
 		ID:        "20260101-010200-aaaa03",
-		Op:        "info/coverage-sample",
+		Op:        "qc/coverage",
 		Kind:      KindJob,
 		Params:    map[string]any{},
 		Status:    StatusSucceeded,
@@ -493,6 +575,7 @@ func TestStartupRecoveryMarksOrphanedRunningAndQueuedAsFailed(t *testing.T) {
 }
 
 func TestBoundedLogWriterAndTailReader(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "test.log")
 
@@ -548,9 +631,10 @@ func TestBoundedLogWriterAndTailReader(t *testing.T) {
 }
 
 func TestWorkerProtocolParserHandlesMalformedAndOversizedLines(t *testing.T) {
+	t.Parallel()
 	leaseStr := "lease-1"
 	req := WorkerRequest{
-		Op:             "info/coverage-sample",
+		Op:             "qc/coverage",
 		WorkspaceLease: &leaseStr,
 		Params:         map[string]any{"input": "/data/a.bam"},
 		Debug:          true,
@@ -617,6 +701,7 @@ func TestWorkerProtocolParserHandlesMalformedAndOversizedLines(t *testing.T) {
 }
 
 func TestExecWorkerProtocolRoundTrip(t *testing.T) {
+	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatalf("os.Executable: %v", err)
@@ -636,7 +721,7 @@ func TestExecWorkerProtocolRoundTrip(t *testing.T) {
 	defer mgr.Close(context.Background())
 
 	snap, err := mgr.Submit(SubmitRequest{
-		Op:     "info/coverage-sample",
+		Op:     "qc/coverage",
 		Kind:   KindJob,
 		Params: map[string]any{"input": "/tmp/demo.bam"},
 		Origin: &JobOrigin{Surface: "tools"},
@@ -653,7 +738,7 @@ func TestExecWorkerProtocolRoundTrip(t *testing.T) {
 		t.Fatalf("status = %s (err=%+v), want succeeded", finalSnap.Status(), finalSnap.Error())
 	}
 	view := finalSnap.View(ViewOptions{Full: true, IncludeInvocation: true})
-	if view.Invocation == nil || view.Invocation.Command != "wgsextract info coverage" {
+	if view.Invocation == nil || view.Invocation.Command != "wgsextract qc coverage" {
 		t.Fatalf("missing invocation from subprocess: %+v", view.Invocation)
 	}
 	if view.WorkingCopy == nil || view.WorkingCopy.Bytes != 4096 {
@@ -672,12 +757,14 @@ func TestExecWorkerProtocolRoundTrip(t *testing.T) {
 }
 
 func TestExecWorkerCancelAndTreeKill(t *testing.T) {
+	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatalf("os.Executable: %v", err)
 	}
 
 	t.Run("graceful_stdin_cancel", func(t *testing.T) {
+		t.Parallel()
 		mgr, err := NewManager(ManagerOptions{
 			StateDir:    t.TempDir(),
 			CancelGrace: 5 * time.Second,
@@ -726,6 +813,7 @@ func TestExecWorkerCancelAndTreeKill(t *testing.T) {
 	})
 
 	t.Run("stubborn_worker_killed_after_grace", func(t *testing.T) {
+		t.Parallel()
 		mgr, err := NewManager(ManagerOptions{
 			StateDir:    t.TempDir(),
 			CancelGrace: 150 * time.Millisecond,
@@ -766,6 +854,7 @@ func TestExecWorkerCancelAndTreeKill(t *testing.T) {
 }
 
 func TestManagerQueueLanesFolderOverlapAndConcurrentCancel(t *testing.T) {
+	t.Parallel()
 	blockCh := make(chan struct{})
 	runningCh := make(chan string, 16)
 
@@ -899,6 +988,7 @@ func TestManagerQueueLanesFolderOverlapAndConcurrentCancel(t *testing.T) {
 }
 
 func TestEventHubFanOutSlowClientDisconnectAndKeepalive(t *testing.T) {
+	t.Parallel()
 	hub := NewEventHub(EventHubOptions{
 		MaxHistoryPerJob: 64,
 		SubscriberBuffer: 4,
@@ -1004,6 +1094,7 @@ func TestEventHubFanOutSlowClientDisconnectAndKeepalive(t *testing.T) {
 }
 
 func TestHistoryPruningAndRemoval(t *testing.T) {
+	t.Parallel()
 	stateDir := t.TempDir()
 	jobsDir := filepath.Join(stateDir, "jobs")
 
@@ -1017,7 +1108,7 @@ func TestHistoryPruningAndRemoval(t *testing.T) {
 		rec := &JobRecord{
 			Schema:   RecordSchema,
 			ID:       id,
-			Op:       "info/coverage-sample",
+			Op:       "qc/coverage",
 			Kind:     KindJob,
 			Params:   map[string]any{"note": strings.Repeat("p", 120)},
 			Status:   StatusSucceeded,
@@ -1058,6 +1149,7 @@ func TestHistoryPruningAndRemoval(t *testing.T) {
 }
 
 func TestConcurrentSubmitCancelAndSSEUnderRace(t *testing.T) {
+	t.Parallel()
 	spawner := &fakeSpawner{
 		handler: func(spec WorkerLaunchSpec) *fakeWorker {
 			return newFakeWorker(spec, func(_ context.Context, _ WorkerRequest, stdin io.Reader, stdout io.Writer, _ io.Writer, termCh <-chan struct{}) (int, string) {
@@ -1178,5 +1270,59 @@ func waitForEvent(t *testing.T, sub *JobSubscription, match func(JobEvent) bool)
 		case <-timer.C:
 			t.Fatal("timed out waiting for matching event")
 		}
+	}
+}
+
+func TestRecipeSelectorLibraryExamplesModes(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		params map[string]any
+		want   string
+	}{
+		{"list", map[string]any{}, ""},
+		{"download", map[string]any{"download": true}, "download"},
+		{"test-genome-status", map[string]any{"test_genome": true}, "test-genome-status"},
+		{"test-genome-install", map[string]any{"test_genome": true, "install": true}, "test-genome-install"},
+		{"test-genome-delete", map[string]any{"test_genome": true, "delete": true}, "test-genome-delete"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := recipeSelector("library/examples", tc.params); got != tc.want {
+				t.Fatalf("recipeSelector(library/examples, %v) = %q, want %q", tc.params, got, tc.want)
+			}
+			rec := &JobRecord{
+				ID:      "job-" + tc.name,
+				Op:      "library/examples",
+				Kind:    KindJob,
+				Status:  StatusSucceeded,
+				Created: "2026-12-16T00:00:00+00:00",
+				Params:  tc.params,
+			}
+			for _, pair := range []struct {
+				label  string
+				detail JobDetail
+			}{
+				{"desktop", rec.Detail(nil, true)},
+				{"remote", rec.RemoteDetail(nil)},
+			} {
+				raw, err := json.Marshal(pair.detail)
+				if err != nil {
+					t.Fatalf("marshal %s JobDetail: %v", pair.label, err)
+				}
+				var obj map[string]any
+				if err := json.Unmarshal(raw, &obj); err != nil {
+					t.Fatalf("unmarshal %s JobDetail: %v", pair.label, err)
+				}
+				got, exists := obj["recipe_selector"]
+				if tc.want == "" {
+					if exists {
+						t.Fatalf("%s JobDetail unexpectedly included recipe_selector=%v", pair.label, got)
+					}
+				} else if got != tc.want {
+					t.Fatalf("%s JobDetail recipe_selector = %v, want %q", pair.label, got, tc.want)
+				}
+			}
+		})
 	}
 }

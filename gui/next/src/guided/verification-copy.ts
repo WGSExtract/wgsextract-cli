@@ -1,5 +1,6 @@
+import { conversionRequiredCode, destructiveDisabledCode, labFileProtectedCode } from "../../../app/shared/policy.ts";
 import { message } from "../locale.ts";
-import type { Conversion } from "./convert.ts";
+import type { ConversionId } from "./convert.ts";
 import { moveOp, type FollowUpOp } from "./verification.ts";
 
 export const verificationText = {
@@ -7,19 +8,19 @@ export const verificationText = {
     return message("next.verify.keep");
   },
   ineligible: {
-    get "reads/sort"() {
+    get sort() {
       return message("next.verify.ineligible.bam-sort");
     },
-    get "bam/unalign"() {
+    get fastq() {
       return message("next.verify.ineligible.bam-unalign");
     },
-    get "bam/to-ubam"() {
+    get ubam() {
       return message("next.verify.ineligible.bam-to-ubam");
     },
-    get "reads/subset"() {
+    get subset() {
       return message("next.verify.ineligible.extract-bam-subset");
     },
-  } as Partial<Record<Conversion, string>>,
+  } as Partial<Record<ConversionId, string>>,
   get heading() {
     return message("next.verify.heading");
   },
@@ -107,13 +108,13 @@ export const verificationText = {
 
 export function followUpError(op: FollowUpOp, code?: string) {
   switch (code) {
-    case "conversion_required":
+    case conversionRequiredCode():
       return message("next.verify.errors.this-conversion-receipt-is-no-longer-available-run");
     case "verification_required":
       return message("next.verify.errors.this-verification-receipt-is-no-longer-current-verify");
-    case "destructive":
+    case destructiveDisabledCode():
       return verificationText.optIn;
-    case "lab_file_protected":
+    case labFileProtectedCode():
       return message("next.libraryMeta.deleteOutputsLabBlocked");
     case "busy":
       return message("next.verify.errors.the-server-could-not-check-job-activity-and");

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ChevronRight } from "@lucide/svelte";
   import { onMount, type Snippet } from "svelte";
+  import { scrollIntoScrollParent } from "../scroll-into-view.ts";
   import { taskText } from "../tasks/text.ts";
 
   let {
@@ -11,7 +12,7 @@
   let opened = $state(false);
   let disclosure: HTMLDetailsElement;
   onMount(() => {
-    if (scrollOnMount) disclosure.scrollIntoView({ block: "start" });
+    if (scrollOnMount) scrollIntoScrollParent(disclosure, { block: "start" });
   });
 </script>
 

@@ -2,8 +2,11 @@
 
 from .. import report as report
 from ..report import (
-    ReportDeltaParams as ReportDeltaParams,
+    HirisPlexParams as HirisPlexParams,
 )
 from ..report import (
-    ReportParams as ReportParams,
+    ReportDiffParams as ReportDiffParams,
+)
+from ..report import (
+    ReportMakeParams as ReportMakeParams,
 )

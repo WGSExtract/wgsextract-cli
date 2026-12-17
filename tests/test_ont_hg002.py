@@ -17,8 +17,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.fake_tool_launchers import python_tool
-from tests.htslib_helpers import needs_htslib, needs_tools, run_wgsextract
+from tests.htslib_helpers import needs_htslib, needs_tools
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 
 FIXTURE = Path(__file__).parent / "fixtures" / "ont_hg002"

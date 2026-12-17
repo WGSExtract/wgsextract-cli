@@ -2,26 +2,46 @@
 
 import argparse
 import dataclasses
+import functools
+import hashlib
 import json
 import os
+import platform
 import random
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
 from jsonschema import Draft202012Validator
 
+from tests.fakes.fast_collate import install_fast_samtools_collate
+from tests.fakes.in_process_cli import install_spawn_hooks
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_tools, write_fasta, write_read_pairs
-from tests.smoke_utils import ensure_fake_data, run_cli
-from tests.tool_version_cache import install_tool_version_cache
+from tests.prepared_data import cacheable_tool
+from tests.smoke_utils import ensure_fake_data
+from tests.tool_version_cache import cached_tool_version, install_tool_version_cache
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.api._params import from_namespace
-from wgsextract_cli.core import execution_context, results
+from wgsextract_cli.core import (
+    dependency_checks,
+    execution_context,
+    operation_signals,
+    results,
+)
 from wgsextract_cli.core.config import get_config_path, settings
+from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.process_registry import proc_registry
 from wgsextract_cli.core.utils import child_stdout_to_stderr, popen, run_command
+
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
 
 pytestmark = pytest.mark.shared_fake_data
 CLI_ROOT = Path(__file__).resolve().parents[1]
@@ -35,15 +55,100 @@ PARAMS_CLASSES = [
 ]
 
 
+_TOOL_VERSION_MEM: dict[str, str] = {}
+
+
+@functools.cache
+def _sha256_file(path_str: str, stamp: object) -> str:
+    del stamp
+    with open(path_str, "rb") as stream:
+        return hashlib.sha256(stream.read()).hexdigest()
+
+
+def _make_disk_cached_tool_version(cache_dir: Path):
+    def _disk_cached_tool_version(
+        tool: str, *, full_banner: bool = False
+    ) -> str | None:
+        if reason := (
+            dependency_checks.unsupported_windows_arm64_tool(tool)
+            or dependency_checks.tool_unsupported_reason(tool)
+        ):
+            return f"Error: {reason}"
+        cmd_base = dependency_checks.get_tool_path(tool)
+        if not cmd_base or not cacheable_tool(cmd_base):
+            return cached_tool_version(tool, full_banner=full_banner)
+        try:
+            dependency_checks.assert_native_windows_command([cmd_base])
+        except (OSError, ValueError) as error:
+            return f"Error: {error}"
+        resolved = Path(cmd_base).resolve()
+        exe_stamp = file_stamp(resolved)
+        lock_path = CLI_ROOT / "pixi.lock"
+        key = hashlib.sha256(
+            json.dumps(
+                [
+                    tool,
+                    str(resolved),
+                    exe_stamp,
+                    _sha256_file(str(resolved), exe_stamp),
+                    _sha256_file(str(lock_path), file_stamp(lock_path)),
+                    dependency_checks.sys.platform,
+                    platform.machine(),
+                ],
+                default=str,
+            ).encode("utf-8")
+        ).hexdigest()
+        version = _TOOL_VERSION_MEM.get(key)
+        if version is None:
+            cache_file = cache_dir / f"{key}.txt"
+            if cache_file.is_file():
+                with open(cache_file, encoding="utf-8") as stream:
+                    version = stream.read()
+                _TOOL_VERSION_MEM[key] = version
+        if version is not None:
+            operation_signals.checkpoint()
+            return version if full_banner else version.partition("\n")[0]
+        version = cached_tool_version(tool, full_banner=True)
+        if version is None or version.startswith("Error:"):
+            return version
+        _TOOL_VERSION_MEM[key] = version
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        tmp_file = cache_dir / f"{key}.{os.getpid()}.{threading.get_ident()}.tmp"
+        try:
+            with open(tmp_file, "w", encoding="utf-8") as stream:
+                stream.write(version)
+            os.replace(tmp_file, cache_dir / f"{key}.txt")
+        except OSError:
+            tmp_file.unlink(missing_ok=True)
+        return version if full_banner else version.partition("\n")[0]
+
+    return _disk_cached_tool_version
+
+
+@pytest.fixture(scope="module")
+def _api_session_tool_version_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return shared_basetemp_cache(tmp_path_factory, "api-tool-versions")
+
+
 @pytest.fixture(autouse=True)
 def _reuse_tool_versions(
-    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    _api_session_tool_version_dir: Path,
 ) -> None:
     if (
         request.node.name
         != "test_entering_a_scoped_config_keeps_the_tool_versions_found"
     ):
         install_tool_version_cache(monkeypatch)
+        monkeypatch.setattr(
+            dependency_checks,
+            "get_tool_version",
+            _make_disk_cached_tool_version(_api_session_tool_version_dir),
+        )
+        install_fast_htslib_queries(monkeypatch)
+        install_fast_samtools_collate(monkeypatch)
+        install_spawn_hooks(monkeypatch, in_process_cli=True)
 
 
 @pytest.fixture
@@ -55,17 +160,21 @@ def fake_data() -> tuple[Path, Path]:
 
 
 def test_params_coerce_paths_and_validate():
-    params = api.InfoParams(input="a.bam", ref="")  # type: ignore[arg-type]
+    params = api.InspectParams(input="a.bam", ref="")  # type: ignore[arg-type]
     assert params.input == Path("a.bam")
     assert params.ref is None
     with pytest.raises(api.UsageError, match="--input required"):
-        api.InfoParams(input=None)  # type: ignore[arg-type]
+        api.InspectParams(input=None)  # type: ignore[arg-type]
     with pytest.raises(api.UsageError, match="panel"):
         api.YStrParams(input=Path("a.bam"), panel="nope")
     with pytest.raises(api.UsageError):
         api.CallSmallParams(input=Path("a.bam"), ploidy="1", ploidy_file=Path("p.txt"))
     with pytest.raises(api.UsageError, match="microarray raw-data file"):
         api.ChipParams()
+    with pytest.raises(api.UsageError, match="--input required with --detailed"):
+        api.ChipParams(detailed=True)
+    with pytest.raises(api.UsageError, match="--input required with --detailed"):
+        api.ChipParams(detailed=True, list_revisions=True)
     assert api.ChipParams(list_revisions=True).input is None
     with pytest.raises(AttributeError):
         params.detailed = True  # type: ignore[misc]
@@ -80,18 +189,20 @@ def test_from_namespace_reads_cli_values_and_defaults_the_rest():
     )
     # Attributes the namespace lacks take the field defaults.
     assert from_namespace(
-        api.InfoParams, argparse.Namespace(input="a.bam")
-    ) == api.InfoParams(input=Path("a.bam"))
+        api.InspectParams, argparse.Namespace(input="a.bam")
+    ) == api.InspectParams(input=Path("a.bam"))
 
 
 def test_config_fills_unset_fields_only(fake_data):
+    from wgsextract_cli.api import _runtime
+
     bam, ref = fake_data
     settings["reference_fasta"] = str(ref)
-    seen: list[api.InfoParams] = []
-    api._runtime.run_inline(api.InfoParams(input=bam), seen.append)
+    seen: list[api.InspectParams] = []
+    _runtime.run_inline(api.InspectParams(input=bam), seen.append)
     assert seen[0].ref == ref
     seen.clear()
-    api._runtime.run_inline(api.InfoParams(input=bam, ref=Path("x.fa")), seen.append)
+    _runtime.run_inline(api.InspectParams(input=bam, ref=Path("x.fa")), seen.append)
     assert seen[0].ref == Path("x.fa")
 
 
@@ -137,6 +248,48 @@ def test_chip_list_saves_html_page(tmp_path, given):
     assert (page.parent / "manifests" / "known_chips.manifest.json").is_file()
 
 
+def test_chip_detailed_and_list_default_implied_paths_and_outputs(tmp_path):
+    raw = tmp_path / "sample.txt"
+    raw.write_text(
+        "# 23andMe raw data\n"
+        "# build 37\n"
+        "# rsid\tchromosome\tposition\tgenotype\n"
+        "rs1\t1\t1000\tAA\n"
+        "rs2\t1\t2000\tAG\n",
+        encoding="utf-8",
+    )
+    params = api.ChipParams(input=raw, detailed=True, list_revisions=True)
+    detailed_folder = params.detailed_page_folder()
+    list_folder = params.list_page_folder()
+    assert detailed_folder is not None and list_folder is not None
+    implied = list(params.implied_paths())
+    implied_folders = {
+        p.expanduser().absolute() for name, p in implied if name == "outdir"
+    }
+    assert detailed_folder.expanduser().absolute() in implied_folders
+    assert list_folder.expanduser().absolute() in implied_folders
+
+    result = api.info.chip(params)
+    assert result.status == "ok"
+    assert result.details["totals"]["num_probes"] == 2
+    assert result.details["revisions"]
+    assert result.metrics["probes"] == 2
+    assert result.metrics["revisions"] == len(result.details["revisions"])
+    expected_raw_page = (
+        (detailed_folder / "sample_raw_info.html").expanduser().absolute()
+    )
+    # with_config_defaults fills outdir from input (WGSEv6/ beside sample), so both
+    # HTML reports land together in detailed_folder.
+    expected_list_page = (detailed_folder / "known_chips.html").expanduser().absolute()
+    assert {o.role: Path(o.path) for o in result.outputs} == {
+        "raw_info_html": expected_raw_page,
+        "chip_list_html": expected_list_page,
+    }
+    assert expected_raw_page.is_file()
+    assert expected_list_page.is_file()
+    assert_valid(result)
+
+
 def test_cancelled_before_start():
     token = api.CancelToken()
     token.cancel()
@@ -167,7 +320,9 @@ def test_cancel_token_callbacks():
 
 def test_failure_raises_with_the_result(tmp_path):
     with pytest.raises(api.CommandFailed) as raised:
-        api.info.info(api.InfoParams(input=tmp_path / "missing.bam", outdir=tmp_path))
+        api.inspect.inspect(
+            api.InspectParams(input=tmp_path / "missing.bam", outdir=tmp_path)
+        )
     result = raised.value.result
     assert result.status == "failed" and result.exit_code == raised.value.exit_code
     assert result.error is not None and "missing.bam" in result.error.message
@@ -177,22 +332,32 @@ def test_failure_raises_with_the_result(tmp_path):
 def test_info_matches_the_cli(fake_data, tmp_path, capsys):
     bam, ref = fake_data
     events: list[api.ProgressEvent] = []
-    result = api.info.info(
-        api.InfoParams(input=bam, ref=ref, outdir=tmp_path / "api"),
+    result = api.inspect.inspect(
+        api.InspectParams(input=bam, ref=ref, outdir=tmp_path / "api"),
         progress=events.append,
     )
     assert capsys.readouterr().out == ""
     assert_valid(result)
     assert events[0].stage == "start" and events[-1] == api.ProgressEvent(
-        "finish", "info", 1.0
+        "finish", "inspect", 1.0
     )
     assert any(e.stage == "tool" and "samtools" in e.message for e in events)
     assert result.metrics["reference_model"]
 
-    rc, stdout, stderr = run_cli(
-        ["info", "--input", str(bam), "--ref", str(ref)]
-        + ["--outdir", str(tmp_path / "cli"), "--json"]
-    )
+    (rc, stdout, stderr) = _run_cli_batch(
+        [
+            [
+                "inspect",
+                "--input",
+                str(bam),
+                "--ref",
+                str(ref),
+                "--outdir",
+                str(tmp_path / "cli"),
+                "--json",
+            ]
+        ]
+    )[0]
     assert rc == 0, stderr
     cli = json.loads(stdout)
     assert cli["command"] == result.command
@@ -369,8 +534,8 @@ def test_cancel_while_tools_run(fake_data, tmp_path):
         if event.stage == "tool":
             token.cancel()
 
-    result = api.info.info(
-        api.InfoParams(input=bam, ref=ref, outdir=tmp_path),
+    result = api.inspect.inspect(
+        api.InspectParams(input=bam, ref=ref, outdir=tmp_path),
         progress=cancel_at_first_tool,
         cancel=token,
         check=False,
@@ -384,8 +549,8 @@ def test_progress_output_reaches_stdout_but_tools_do_not(fake_data, tmp_path, ca
     """The caller's own writes during a call stay on stdout (a stdio JSON-RPC
     server's channel); only the human text and external tools' stdout do not."""
     bam, ref = fake_data
-    api.info.info(
-        api.InfoParams(input=bam, ref=ref, outdir=tmp_path),
+    api.inspect.inspect(
+        api.InspectParams(input=bam, ref=ref, outdir=tmp_path),
         progress=lambda event: print(f"progress:{event.stage}", flush=True),
     )
     out = capfd.readouterr().out
@@ -404,7 +569,7 @@ def test_runs_without_stdout_or_stderr(fake_data, tmp_path, monkeypatch):
     bam, ref = fake_data
     monkeypatch.setattr(sys, "stdout", None)
     monkeypatch.setattr(sys, "stderr", None)
-    result = api.info.info(api.InfoParams(input=bam, ref=ref, outdir=tmp_path))
+    result = api.inspect.inspect(api.InspectParams(input=bam, ref=ref, outdir=tmp_path))
     assert result.status == "ok"
     with results.stdout_reserved() as real:
         print("dropped")
@@ -486,11 +651,11 @@ def test_read_only_calls_run_at_once_on_threads_without_cross_talk(fake_data, tm
     bam, ref = fake_data
     configs = {name: _library_config(tmp_path, name) for name in ("a", "b", "c")}
     calls = {
-        "a": lambda **kw: api.info.info(
-            api.InfoParams(input=bam, ref=ref, outdir=tmp_path / "info"), **kw
+        "a": lambda **kw: api.inspect.inspect(
+            api.InspectParams(input=bam, ref=ref, outdir=tmp_path / "info"), **kw
         ),
         "b": lambda **kw: api.ref.status(api.RefStatusParams(), **kw),
-        "c": lambda **kw: api.deps.check(api.DepsCheckParams(tool="samtools"), **kw),
+        "c": lambda **kw: api.tools.check(api.ToolsCheckParams(tool="samtools"), **kw),
     }
     together = threading.Barrier(len(calls), timeout=60)
     met: set[str] = set()
@@ -596,7 +761,7 @@ def test_done_callbacks_run_in_the_context_they_were_added_in(tmp_path):
 def test_read_only_calls_asked_to_save_files_run_one_at_a_time(
     variant, overlaps, fake_data, tmp_path, monkeypatch
 ):
-    """#824 review: info --detailed/--format and ref library-list
+    """#824 review: inspect --detailed/--format and ref list
     --remote-sizes ran beside each other like plain reads, racing on their
     tables and the library's size cache."""
     import threading
@@ -613,12 +778,12 @@ def test_read_only_calls_asked_to_save_files_run_one_at_a_time(
 
     def call(progress, cancel):
         if variant == "sizes":
-            params = api.RefLibraryListParams(ref=tmp_path, remote_sizes=True)
-            return api.ref.library_list(
-                params, progress=progress, cancel=cancel, check=False
-            )
-        params = api.InfoParams(input=bam, ref=ref, outdir=tmp_path, **info[variant])
-        return api.info.info(params, progress=progress, cancel=cancel, check=False)
+            params = api.RefListParams(ref=tmp_path, remote_sizes=True)
+            return api.ref.list(params, progress=progress, cancel=cancel, check=False)
+        params = api.InspectParams(input=bam, ref=ref, outdir=tmp_path, **info[variant])
+        return api.inspect.inspect(
+            params, progress=progress, cancel=cancel, check=False
+        )
 
     second_calling = threading.Event()
     second_started = threading.Event()
@@ -770,7 +935,7 @@ def test_use_config_inside_a_scope_selects_the_process_config(tmp_path):
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell script tool")
 def test_entering_a_scoped_config_keeps_the_tool_versions_found(tmp_path, monkeypatch):
     """#824 review: entering scoped_config cleared the process's tool caches
-    while other calls read them (a KeyError in deps check). A scope with the
+    while other calls read them (a KeyError in tools check). A scope with the
     same tool command can reuse its version probe."""
     from wgsextract_cli.core.dependency_checks import get_tool_version
 
@@ -834,6 +999,13 @@ def test_vcf_snp_on_chrm(fake_data, tmp_path):
 
 
 def _samtools_view(*args: str) -> list[str]:
+    if _pysam is not None:
+        if len(args) == 1 and not args[0].startswith("-"):
+            with _pysam.AlignmentFile(args[0], "rb", check_sq=False) as bam:
+                return [rec.to_string() for rec in bam.fetch(until_eof=True)]
+        if len(args) == 2 and args[0] == "-H":
+            with _pysam.AlignmentFile(args[1], "rb", check_sq=False) as bam:
+                return str(bam.header).splitlines()
     out = subprocess.run(["samtools", "view", *args], capture_output=True, encoding="utf-8")  # fmt: skip
     return out.stdout.splitlines()
 
@@ -843,9 +1015,18 @@ def test_bam_merge_takes_its_inputs_as_a_tuple_of_paths(fake_data, tmp_path):
     pieces = []
     for contig in ("chrM", "chrY"):
         piece = tmp_path / f"{contig}.bam"
-        subprocess.run(
-            ["samtools", "view", "-b", "-o", str(piece), str(bam), contig], check=True
-        )
+        if _pysam is not None:
+            with (
+                _pysam.AlignmentFile(str(bam), "rb") as src,
+                _pysam.AlignmentFile(str(piece), "wb", template=src) as dst,
+            ):
+                for rec in src.fetch(contig):
+                    dst.write(rec)
+        else:
+            subprocess.run(
+                ["samtools", "view", "-b", "-o", str(piece), str(bam), contig],
+                check=True,
+            )
         pieces.append(str(piece))
     params = api.ReadsMergeParams(inputs=pieces, output="merged.bam", outdir=tmp_path)  # type: ignore[arg-type]
     assert params.inputs == tuple(Path(p) for p in pieces)
@@ -874,15 +1055,17 @@ def test_bam_sort_region_and_to_ubam(fake_data, tmp_path):
     contigs = {line.split("\t")[2] for line in _samtools_view(str(sorted_bam))}
     assert contigs == {"chrM"}
 
-    ubam = api.bam.to_ubam(
-        api.BamToUbamParams(input=sorted_bam, outdir=tmp_path / "u", sample="S1")
+    ubam = api.reads.convert(
+        api.ReadsConvertParams(
+            to="ubam", input=sorted_bam, outdir=tmp_path / "u", sample="S1"
+        )
     )
     assert_valid(ubam)
     out = Path(next(o.path for o in ubam.outputs if o.role == "unaligned_bam"))
     records = _samtools_view(str(out))
     assert records and all(line.split("\t")[2] == "*" for line in records)
     with pytest.raises(api.UsageError, match="--input .* or --r1"):
-        api.BamToUbamParams()
+        api.ReadsConvertParams(to="ubam")
 
 
 def test_qc_vcf_reports_bcftools_stats(fake_data, tmp_path):
@@ -906,6 +1089,15 @@ def test_qc_vcf_reports_bcftools_stats(fake_data, tmp_path):
 
 
 def _vcf_records(vcf: Path, *args: str) -> list[str]:
+    if not args and str(vcf).endswith((".gz", ".bgz")):
+        import gzip
+
+        with gzip.open(vcf, "rt", encoding="utf-8") as stream:
+            return [
+                line.rstrip("\r\n")
+                for line in stream
+                if line and not line.startswith("#")
+            ]
     out = subprocess.run(
         ["bcftools", "view", "-H", *args, str(vcf)],
         capture_output=True,
@@ -1007,14 +1199,12 @@ def test_analyze_batch_gen_then_a_quiet_dry_run_of_the_batch(
             shutil.copy(FAKE_DIR / f"{name}{suffix}", scan / f"{copy}{suffix}")
     batch = tmp_path / "batch.csv"
 
-    made = api.analyze.batch_gen(
-        api.AnalyzeBatchGenParams(directory=scan, output=batch)
-    )
+    made = api.workflow.batch(api.WorkflowBatchParams(directory=scan, output=batch))
     assert _output(made, "batch_file") == batch and made.metrics["samples"] == 1
-    params = api.AnalyzeComprehensiveParams(
+    params = api.WorkflowRunParams(
         batch=batch, ref=ref, outdir=tmp_path / "out", dry_run=True
     )
-    result = api.analyze.comprehensive(params)
+    result = api.workflow.run(params)
 
     assert_valid(result)
     assert (result.metrics["samples"], result.metrics["failed_samples"]) == (1, 0)
@@ -1023,7 +1213,7 @@ def test_analyze_batch_gen_then_a_quiet_dry_run_of_the_batch(
     assert capfd.readouterr().out == ""
     # PR #463 review: with no stdout at all (pythonw) it failed on the first.
     monkeypatch.setattr(sys, "stdout", None)
-    assert api.analyze.comprehensive(params).status == "ok"
+    assert api.workflow.run(params).status == "ok"
 
 
 def test_analyze_rejects_crossed_config_thresholds_before_any_work(
@@ -1032,13 +1222,13 @@ def test_analyze_rejects_crossed_config_thresholds_before_any_work(
     # PR #463 review: Params built before config.toml set crossed thresholds
     # were caught only after the workflow's expensive steps.
     _bam, ref = fake_data
-    params = api.AnalyzeComprehensiveParams(
+    params = api.WorkflowRunParams(
         vcf_inputs=(FAKE_DIR / "fake.vcf.gz",), ref=ref, outdir=tmp_path / "out"
     )
     monkeypatch.setitem(settings, "confidence_min_depth", 30)
     monkeypatch.setitem(settings, "confidence_high_depth", 20)
     with pytest.raises(api.CommandFailed, match="depth 30/20") as failed:
-        api.analyze.comprehensive(params)
+        api.workflow.run(params)
     assert failed.value.result.exit_code == 2  # a usage error
     assert not (tmp_path / "out" / "analyze.steps.json").exists()  # no step ran
 
@@ -1056,6 +1246,26 @@ def test_align_without_reads_is_refused_before_it_runs():
     # PR #445 review: a server job without r1 was accepted and then failed late.
     with pytest.raises(api.UsageError, match="--r1 is required"):
         api.ReadsAlignParams(ref=Path("ref.fa"))
+
+
+def test_2606_api_lazy_exports_match_public_stub_and_stay_lazy() -> None:
+    from wgsextract_cli.api import _public
+
+    expected = sorted(_public._exported_names())
+    assert api.__all__ == expected
+    assert sorted(api._LAZY_EXPORTS) == expected
+    for name in expected:
+        assert getattr(api, name) is getattr(_public, name)
+    probe = (
+        "import sys; "
+        "from wgsextract_cli.api import Result; "
+        "assert 'wgsextract_cli.api._public' not in sys.modules; "
+        "assert 'wgsextract_cli.api.reads' not in sys.modules; "
+        "assert Result is not None"
+    )
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(Path(api.__file__).resolve().parents[2])
+    subprocess.run([sys.executable, "-c", probe], check=True, env=env)
 
 
 def assert_valid(result: api.Result) -> None:

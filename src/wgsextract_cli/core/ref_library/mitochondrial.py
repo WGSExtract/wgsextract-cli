@@ -13,6 +13,7 @@ import json
 from collections.abc import Iterable
 from functools import cache
 from pathlib import Path
+from typing import NamedTuple
 
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
@@ -42,7 +43,7 @@ def header_md5(header: str, contig: str) -> str | None:
 
 def fasta_mito(fasta: str, chr_m: str) -> str | None:
     """The FASTA's mitochondrial sequence under any of its names, or None."""
-    from wgsextract_cli.core.variant_files import chromosome_aliases
+    from wgsextract_cli.core.chromosomes import chromosome_aliases
 
     for name in dict.fromkeys((chr_m, *chromosome_aliases(chr_m))):
         result = run_command(
@@ -197,13 +198,49 @@ def _ends_at(variant: tuple[int, str, str], position: int) -> bool:
     return variant[0] + len(variant[1]) - 1 == position
 
 
+class RefMismatch(NamedTuple):
+    """First VCF record whose REF allele disagrees with a pinned mtDNA reference."""
+
+    pos: int
+    observed: str
+    expected: str
+
+
+def ref_mismatches(
+    records: Iterable[tuple[int, str]],
+) -> tuple[RefMismatch | None, RefMismatch | None]:
+    """First (rCRS, CHM13v2.0 chrM) REF-allele mismatch for ``(1-based pos, REF)``
+    records, or ``None`` for each reference all records agree with."""
+    rcrs, chm13 = pinned_sequences()
+    rcrs_mismatch: RefMismatch | None = None
+    chm13_mismatch: RefMismatch | None = None
+    for pos, ref in records:
+        if not ref:
+            continue
+        upper = ref.upper()
+        if pos < 1:
+            if rcrs_mismatch is None:
+                rcrs_mismatch = RefMismatch(pos, upper, "")
+            if chm13_mismatch is None:
+                chm13_mismatch = RefMismatch(pos, upper, "")
+            break
+        i = pos - 1
+        end = i + len(upper)
+        if rcrs_mismatch is None:
+            expected = rcrs[i:end]
+            if expected != upper:
+                rcrs_mismatch = RefMismatch(pos, upper, expected)
+        if chm13_mismatch is None:
+            expected = chm13[i:end]
+            if expected != upper:
+                chm13_mismatch = RefMismatch(pos, upper, expected)
+        if rcrs_mismatch is not None and chm13_mismatch is not None:
+            break
+    return rcrs_mismatch, chm13_mismatch
+
+
 def ref_agreement(records: Iterable[tuple[int, str]]) -> tuple[bool, bool]:
     """Whether VCF REF alleles, as (1-based position, REF), all agree with the
     rCRS, and whether they all agree with CHM13v2.0's chrM."""
-    rcrs, chm13 = pinned_sequences()
-    rows = [(pos - 1, ref.upper()) for pos, ref in records if pos >= 1 and ref]
-
-    def agree(sequence: str) -> bool:
-        return all(sequence[i : i + len(ref)] == ref for i, ref in rows)
-
-    return agree(rcrs), agree(chm13)
+    rcrs_mismatch, chm13_mismatch = ref_mismatches(records)
+    return rcrs_mismatch is None, chm13_mismatch is None

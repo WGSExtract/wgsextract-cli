@@ -701,6 +701,10 @@ def build(
     then the per-chromosome databases ``workers`` at a time. A failed step
     leaves the others to finish; the run then fails, naming it. Stopped
     (Ctrl-C, SIGTERM), it starts nothing more and stops what is running."""
+    from wgsextract_cli.policy import require_allowed_use_if_listed
+
+    for source_key in dict.fromkeys(step.source for step in plan.steps):
+        require_allowed_use_if_listed(source_key)
     plan.sa_dir.mkdir(parents=True, exist_ok=True)
     run = _Build(plan, cancel, on_output, workers)
     failed: dict[str, str] = {}

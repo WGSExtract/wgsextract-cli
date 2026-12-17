@@ -1,9 +1,12 @@
+import { Buffer } from "node:buffer";
 import { spawn, spawnSync } from "node:child_process";
-import { utimesSync, watch } from "node:fs";
+import { createHash } from "node:crypto";
+import { closeSync, lstatSync, openSync, readdirSync, readlinkSync, readSync, statSync, watch } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { watchStyles } from "./web-styles.mjs";
+import { defaultDesktopDaemonArgs, ensureWgsextractd } from "./wgsextractd-bin.mjs";
 
 /** The folder `--bundle PATH` (or `--bundle=PATH`) names, resolved against `cwd`; null without one. */
 export function bundleArgument(argv, cwd = process.cwd()) {
@@ -26,21 +29,174 @@ export function uiArgument(argv) {
   return { ui, args };
 }
 
+const SNAPSHOT_CHUNK_BYTES = 64 * 1024;
+const TRANSIENT_SNAPSHOT_ERRORS = new Set(["EBUSY", "EACCES", "EPERM"]);
+const ROOT_MISSING_ERRORS = new Set(["ENOENT", "ENOTDIR"]);
+const MID_SCAN_INCONSISTENT_ERRORS = new Set(["ENOENT", "ENOTDIR", "EISDIR"]);
+const MAX_SNAPSHOT_RETRIES = 5;
+
+function isIgnoredBundlePart(part) {
+  return part.startsWith(".") || part === "__pycache__";
+}
+
+function isIgnoredBundlePath(name) {
+  if (!name) return false;
+  return String(name).split(/[\\/]/).some(isIgnoredBundlePart);
+}
+
+function classifyEntryError(error) {
+  if (error && (MID_SCAN_INCONSISTENT_ERRORS.has(error.code) || TRANSIENT_SNAPSHOT_ERRORS.has(error.code))) {
+    return "retry";
+  }
+  return "error";
+}
+
+function hashFileInto(hash, relPath, fullPath, chunk) {
+  const fileHash = createHash("sha256");
+  let totalBytes = 0;
+  const fd = openSync(fullPath, "r");
+  try {
+    for (;;) {
+      const bytesRead = readSync(fd, chunk, 0, chunk.length, null);
+      if (bytesRead === 0) break;
+      totalBytes += bytesRead;
+      fileHash.update(bytesRead === chunk.length ? chunk : chunk.subarray(0, bytesRead));
+    }
+  } finally {
+    closeSync(fd);
+  }
+  hash.update(`f\0${relPath}\0${totalBytes}\0${fileHash.digest("hex")}\n`);
+}
+
 /**
- * Call `onChange` once a burst of edits under the bundle folder settles. The
- * server copies the bundle into its workspace only when it starts, so a page,
- * string or script edit is invisible until it restarts. Dotfiles and Python
- * caches are not the bundle's content. Returns the watcher, to close.
+ * Digest the bundle's non-ignored directory entries and file contents so delayed
+ * duplicate or metadata-only fs.watch notifications do not trigger extra reloads.
  */
-export function watchBundle(bundleDir, onChange, { debounceMs = 300 } = {}) {
+function trySnapshotBundle(bundleDir) {
+  const hash = createHash("sha256");
+  const chunk = Buffer.allocUnsafe(SNAPSHOT_CHUNK_BYTES);
+
+  const walk = (dir, relDir, isRoot) => {
+    let names;
+    try {
+      names = readdirSync(dir).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    } catch (error) {
+      if (isRoot && error && ROOT_MISSING_ERRORS.has(error.code)) return "missing";
+      return classifyEntryError(error);
+    }
+    if (!isRoot) hash.update(`d\0${relDir}\n`);
+    for (const name of names) {
+      if (isIgnoredBundlePart(name)) continue;
+      const relPath = relDir ? `${relDir}/${name}` : name;
+      const fullPath = path.join(dir, name);
+      let stat;
+      try {
+        stat = lstatSync(fullPath);
+      } catch (error) {
+        return classifyEntryError(error);
+      }
+      if (stat.isDirectory()) {
+        const childStatus = walk(fullPath, relPath, false);
+        if (childStatus !== "ok") return childStatus;
+      } else if (stat.isSymbolicLink()) {
+        try {
+          hash.update(`l\0${relPath}\0${readlinkSync(fullPath)}\n`);
+        } catch (error) {
+          return classifyEntryError(error);
+        }
+        try {
+          const targetStat = statSync(fullPath);
+          if (targetStat.isFile()) {
+            hashFileInto(hash, `lt:${relPath}`, fullPath, chunk);
+          }
+        } catch (error) {
+          if (error && (error.code === "ENOENT" || error.code === "ELOOP" || error.code === "ENOTDIR")) {
+            hash.update(`lb\0${relPath}\0${error.code}\n`);
+          } else {
+            return classifyEntryError(error);
+          }
+        }
+      } else if (stat.isFile()) {
+        try {
+          hashFileInto(hash, relPath, fullPath, chunk);
+        } catch (error) {
+          return classifyEntryError(error);
+        }
+      }
+    }
+    return "ok";
+  };
+
+  const status = walk(bundleDir, "", true);
+  return status === "ok" ? { status, digest: hash.digest("hex") } : { status };
+}
+
+/**
+ * Call `onChange` once a burst of edits under the bundle folder settles. Dotfiles
+ * and Python caches are not the bundle's content. Returns the watcher, to close.
+ */
+export function watchBundle(
+  bundleDir,
+  onChange,
+  { debounceMs = 300, watchImpl = watch, snapshotImpl = trySnapshotBundle } = {},
+) {
   let timer;
-  const watcher = watch(bundleDir, { recursive: true }, (_event, name) => {
-    const parts = String(name ?? "").split(/[\\/]/);
-    if (parts.some((part) => part.startsWith(".") || part === "__pycache__")) return;
+  let closed = false;
+  let retries = 0;
+  let lastSnapshot = null;
+
+  const flush = () => {
+    timer = undefined;
+    if (closed) return;
+    const result = snapshotImpl(bundleDir);
+    if (result.status === "retry") {
+      if (retries < MAX_SNAPSHOT_RETRIES) {
+        retries += 1;
+        timer = setTimeout(flush, debounceMs);
+        return;
+      }
+      retries = 0;
+      lastSnapshot = null;
+      onChange();
+      return;
+    }
+    retries = 0;
+    if (result.status === "missing") return;
+    if (result.status === "ok") {
+      if (result.digest === lastSnapshot) return;
+      lastSnapshot = result.digest;
+    } else {
+      lastSnapshot = null;
+    }
+    onChange();
+  };
+
+  const schedule = () => {
+    if (closed) return;
     clearTimeout(timer);
-    timer = setTimeout(onChange, debounceMs);
+    retries = 0;
+    timer = setTimeout(flush, debounceMs);
+  };
+
+  const watcher = watchImpl(bundleDir, { recursive: true }, (_event, name) => {
+    if (isIgnoredBundlePath(name)) return;
+    schedule();
   });
-  watcher.on("close", () => clearTimeout(timer));
+
+  const initial = snapshotImpl(bundleDir);
+  if (initial.status === "ok") lastSnapshot = initial.digest;
+
+  const stopTimer = () => {
+    closed = true;
+    clearTimeout(timer);
+    timer = undefined;
+  };
+  watcher.on("close", stopTimer);
+  const closeWatcher = watcher.close.bind(watcher);
+  watcher.close = () => {
+    stopTimer();
+    return closeWatcher();
+  };
   return watcher;
 }
 
@@ -71,10 +227,20 @@ export async function openWhenReady(output, openBrowser) {
   if (match) await openBrowser(browserUrlFor(match[1]));
 }
 
+function openSystemBrowser(url) {
+  const target = String(url);
+  if (process.platform === "darwin") {
+    spawn("open", [target], { stdio: "ignore", detached: true }).unref();
+  } else if (process.platform === "win32") {
+    spawn("cmd.exe", ["/c", "start", "", target], { stdio: "ignore", detached: true, windowsHide: true }).unref();
+  } else {
+    spawn("xdg-open", [target], { stdio: "ignore", detached: true }).unref();
+  }
+}
+
 function terminateChild(child) {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
   if (process.platform === "win32") {
-    // Node's watch server has its own child; terminate the entire owned tree.
     spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
   } else {
     child.kill("SIGTERM");
@@ -151,50 +317,31 @@ async function runClassic(appRoot, argv) {
     "--watch", "--preserveWatchOutput",
   ], { cwd: appRoot, stdio: ["inherit", "pipe", "inherit"] });
   compiler.stdout.pipe(process.stdout);
-  // Wait for tsc --watch's initial emit before starting node --watch so it
-  // does not immediately restart the server with a new API token after launch.
   const initialCompile = await waitForCompilerReady(compiler);
   if (!initialCompile.ready) {
     styles.close();
     process.exitCode = initialCompile.exitCode;
   } else {
-    const server = spawn(process.execPath, [
-      "--watch", ...(process.platform === "linux" ? [] : ["--watch-path=dist/web/src/server"]),
-      "dist/web/src/server/main.js", ...serverArgs,
-    ], { cwd: appRoot, stdio: ["inherit", openBrowser ? "pipe" : "inherit", "inherit"], env: { ...process.env, WEBUI_DEV_RELOAD: "1" } });
+    const daemonBin = ensureWgsextractd();
+    const daemonArgs = defaultDesktopDaemonArgs(serverArgs);
+    const server = spawn(daemonBin, daemonArgs, {
+      cwd: appRoot,
+      stdio: ["inherit", openBrowser ? "pipe" : "inherit", "inherit"],
+    });
     const runner = supervise([compiler, server]);
     if (openBrowser) {
       server.stdout.pipe(process.stdout);
       void openWhenReady(server.stdout, async (url) => {
-        const { openSystemBrowser } = await import("../dist/web/src/server/system-browser.js");
-        await openSystemBrowser(url);
+        openSystemBrowser(url);
       }).catch((error) => {
         console.error(`Could not open development browser: ${error.message}`);
         runner.stop(1);
       });
     }
 
-    // A bundle edit restarts the server, as a server edit does: touching its
-    // entry point trips node --watch, and the restart re-copies the bundle and
-    // reloads the browser.
-    // The server runs in appRoot and resolves a relative --bundle there too.
-    const bundleDir = bundleArgument(serverArgs, appRoot);
-    const entry = path.join(appRoot, "dist", "web", "src", "server", "main.js");
-    const bundleWatcher = bundleDir
-      ? watchBundle(bundleDir, () => {
-        console.log(`Bundle changed in ${bundleDir}; restarting the server.`);
-        const now = new Date();
-        try {
-          utimesSync(entry, now, now);
-        } catch (error) {
-          console.error(`Could not restart the server for the bundle change: ${error.message}`);
-        }
-      })
-      : null;
     try {
       process.exitCode = await runner.done;
     } finally {
-      bundleWatcher?.close();
       styles.close();
     }
   }
@@ -208,6 +355,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const child = spawn(process.execPath, ["scripts/dev.mjs", ...args], { cwd: nextRoot, stdio: "inherit" });
     process.exitCode = await supervise([child]).done;
   } else {
-    await runClassic(appRoot, ui === "classic" ? ["--ui", "classic", ...args] : args);
+    await runClassic(appRoot, args);
   }
 }

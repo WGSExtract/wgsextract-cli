@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from tests.consent_disclosure import record_consent_access
-from tests.test_online_only_files import (
+from tests.online_only_helpers import (
     _CLOUD_REPARSE_TAG,
     _cloud_stat_key,
     _CloudStatKey,
@@ -24,11 +24,11 @@ from tests.test_online_only_files import (
     _patch_cloud_stats,
     _write_minimal_bam,
 )
+from tests.server_preflight_helpers import estimate_adapter
 from tests.test_online_only_files_jobs import _write_bam_with_m5
 from wgsextract_cli.core import (
     calling_reference,
     execution_context,
-    quick_sex,
     vcf_reference,
 )
 from wgsextract_cli.core.config import settings
@@ -44,12 +44,9 @@ from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.server import worker as server_worker
-from wgsextract_cli.server.jobs import JobManager
-from wgsextract_cli.server.library import file_stamp
-from wgsextract_cli.server.library_sex import LibrarySexScreen, LibrarySexSnapshot
+from wgsextract_cli.server.job_record import Job
 from wgsextract_cli.server.operations import PathGuard, RequestError, find
 from wgsextract_cli.server.preflight import estimate
-from wgsextract_cli.server.transport import LibraryFile
 
 
 def _load_viewer_script_module(script_name: str, module_name: str) -> Any:
@@ -378,7 +375,7 @@ def test_2253_viewer_reference_defers_manifest_verification_until_available(
 
 
 # ---------------------------------------------------------------------------
-# Item 5: job_paths.py:144 bam/to-cram metadata-resolved online-only FASTA
+# Item 5: job_paths.py:144 reads/convert (cram) metadata-resolved online-only FASTA
 # ---------------------------------------------------------------------------
 
 
@@ -386,7 +383,7 @@ def test_2253_viewer_reference_defers_manifest_verification_until_available(
 def test_2253_bam_to_cram_blocks_metadata_resolved_online_only_fasta(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ref_mode: str
 ) -> None:
-    """#2253: bam/to-cram with ref as a library directory or omitted must catch
+    """#2253: reads/convert (cram) with ref as a library directory or omitted must catch
     a metadata-resolved online-only FASTA during preflight and submission admission."""
     bam = _write_minimal_bam(tmp_path / "sample.bam")
     (tmp_path / "sample.bam.bai").write_bytes(b"BAI\x01")
@@ -411,131 +408,40 @@ def test_2253_bam_to_cram_blocks_metadata_resolved_online_only_fasta(
     )
     attempts = _forbid_reads(monkeypatch, {fasta})
 
-    params: dict[str, Any] = {"input": str(bam), "outdir": str(outdir)}
+    params: dict[str, Any] = {"to": "cram", "input": str(bam), "outdir": str(outdir)}
     if ref_mode == "directory":
         params["ref"] = str(reflib)
 
     guard = PathGuard([tmp_path])
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        est = estimate(
-            {"op": "bam/to-cram", "params": params},
-            guard,
-            manager,
-        )
-        matching = [
-            d
-            for d in est["diagnostics"]
-            if d["code"] == "input_online_only" and d.get("path") == str(fasta)
-        ]
-        assert len(matching) == 1
-        assert matching[0]["field"] == "ref"
-        assert matching[0]["severity"] == "warning"
-
-        op = find("bam/to-cram")
-        with pytest.raises(RequestError) as exc_info:
-            manager.submit(op, params, guard=guard)
-        assert exc_info.value.status == 409
-        assert exc_info.value.code == "file_online_only"
-        assert fasta.name in str(exc_info.value)
-
-        submission = manager.prepare_submission(op, params, guard)
-        assert fasta in submission.online_only
-        submission.require_admissible(
-            allow_online_only=True,
-            online_only_digest=submission.online_only_digest,
-        )
-    finally:
-        manager.shutdown()
-
-    assert attempts == []
-
-
-# ---------------------------------------------------------------------------
-# Item 6: library_sex.py:113 CRAM @SQ UR online-only reference in read-scope
-# ---------------------------------------------------------------------------
-
-
-def test_2253_library_sex_excludes_online_only_cram_ur_reference(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """#2253: library sex screening must exclude online-only paths from the read_scope
-    predicate so a local CRAM's @SQ UR reference cannot reach samtools coverage."""
-    cram = tmp_path / "local.cram"
-    cram.write_bytes(b"CRAM\x03\x00" + b"\0" * 32)
-    crai = tmp_path / "local.cram.crai"
-    crai.write_bytes(b"\x1f\x8b\x08\x00")
-    ref = tmp_path / "cloud_ref.fa"
-    ref.write_text(">chr1\nACGT\n", encoding="utf-8")
-    fai = tmp_path / "cloud_ref.fa.fai"
-    fai.write_text("chr1\t1000\t6\t4\t5\n", encoding="utf-8")
-
-    _patch_cloud_stats(
-        monkeypatch,
-        {
-            _cloud_stat_key(ref.stat()): (
-                FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
-                _CLOUD_REPARSE_TAG,
-            )
-        },
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    est = estimate(
+        {"op": "reads/convert", "params": params},
+        guard,
+        manager,
     )
-    attempts = _forbid_reads(monkeypatch, {ref})
+    matching = [
+        d
+        for d in est["diagnostics"]
+        if d["code"] == "input_online_only" and d.get("path") == str(fasta)
+    ]
+    assert len(matching) == 1
+    assert matching[0]["field"] == "ref"
+    assert matching[0]["severity"] == "warning"
 
-    coverage_called: list[list[str]] = []
+    op = find("reads/convert")
+    submission = manager.prepare_submission(op, params, guard)
+    with pytest.raises(RequestError) as exc_info:
+        submission.require_admissible()
+    assert exc_info.value.status == 409
+    assert exc_info.value.code == "file_online_only"
+    assert fasta.name in str(exc_info.value)
 
-    def fake_run_captured(
-        command: list[str], **_kwargs: Any
-    ) -> subprocess.CompletedProcess[str]:
-        if command[:2] == ["samtools", "view"]:
-            return subprocess.CompletedProcess(
-                command,
-                0,
-                stdout=(
-                    "@HD\tVN:1.6\tSO:coordinate\n"
-                    f"@SQ\tSN:chr1\tLN:1000\tUR:file://{ref.as_posix()}\n"
-                    f"@SQ\tSN:chrX\tLN:1000\tUR:file://{ref.as_posix()}\n"
-                    f"@SQ\tSN:chrY\tLN:1000\tUR:file://{ref.as_posix()}\n"
-                ),
-                stderr="",
-            )
-        if command[:2] == ["samtools", "coverage"]:
-            coverage_called.append(command)
-            raise AssertionError(
-                f"samtools coverage must not run with online-only UR reference: {command}"
-            )
-        raise AssertionError(f"Unexpected samtools command: {command}")
+    assert fasta in submission.online_only
+    submission.require_admissible(
+        allow_online_only=True,
+        online_only_digest=submission.online_only_digest,
+    )
 
-    monkeypatch.setattr(quick_sex, "get_tool_path", lambda name: name)
-    monkeypatch.setattr(quick_sex, "run_captured", fake_run_captured)
-
-    screen = LibrarySexScreen(tmp_path / "sex_cache")
-    try:
-        file_entry: LibraryFile = {
-            "id": "a" * 64,
-            "name": cram.name,
-            "kind": "CRAM",
-            "status": "ready",
-            "size_bytes": cram.stat().st_size,
-        }
-        snapshot = LibrarySexSnapshot()
-        guard = PathGuard([tmp_path])
-        screen.add(
-            file_entry,
-            cram,
-            file_stamp(cram.lstat()),
-            guard,
-            snapshot=snapshot,
-            scanned_workspace=None,
-        )
-        # Wait for the background _inspect future to finish and collect its verdict.
-        for future in list(screen._pending.values()):
-            evidence = future.result(timeout=5)
-            assert not evidence.supported
-            assert "outside the allowed folders" in evidence.method
-    finally:
-        screen.close()
-
-    assert coverage_called == []
     assert attempts == []
 
 
@@ -573,30 +479,28 @@ def test_2253_preflight_does_not_open_online_only_fa_gz_before_warning(
     attempts = _forbid_reads(monkeypatch, {ref_gz})
 
     guard = PathGuard([tmp_path])
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        result = estimate(
-            {
-                "op": "bam/to-cram",
-                "params": {
-                    "input": str(bam),
-                    "ref": str(ref_gz if explicit_ref else reflib),
-                    "outdir": str(outdir),
-                },
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    result = estimate(
+        {
+            "op": "reads/convert",
+            "params": {
+                "to": "cram",
+                "input": str(bam),
+                "ref": str(ref_gz if explicit_ref else reflib),
+                "outdir": str(outdir),
             },
-            guard,
-            manager,
-        )
-        matching = [
-            d
-            for d in result["diagnostics"]
-            if d["code"] == "input_online_only" and d.get("path") == str(ref_gz)
-        ]
-        assert len(matching) == 1
-        assert matching[0]["severity"] == "warning"
-        assert matching[0]["field"] == "ref"
-    finally:
-        manager.shutdown()
+        },
+        guard,
+        manager,
+    )
+    matching = [
+        d
+        for d in result["diagnostics"]
+        if d["code"] == "input_online_only" and d.get("path") == str(ref_gz)
+    ]
+    assert len(matching) == 1
+    assert matching[0]["severity"] == "warning"
+    assert matching[0]["field"] == "ref"
 
     assert attempts == []
 
@@ -645,43 +549,41 @@ def test_2253_confirmed_run_propagates_allow_online_only_to_fai_reader_and_worke
     # 3. Job worker_request propagates the approved paths transiently (never
     # persisted in job.record()), and worker._run binds them into execution_context.
     guard = PathGuard([tmp_path])
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        op = find("bam/to-cram")
-        params = {
-            "input": str(bam),
-            "ref": str(fasta),
-            "outdir": str(tmp_path / "out"),
-        }
-        submission = manager.prepare_submission(op, params, guard)
-        assert fai in submission.online_only
-        with pytest.raises(RequestError) as exc_info:
-            submission.require_admissible(allow_online_only=False)
-        assert exc_info.value.status == 409
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    op = find("reads/convert")
+    params = {
+        "to": "cram",
+        "input": str(bam),
+        "ref": str(fasta),
+        "outdir": str(tmp_path / "out"),
+    }
+    submission = manager.prepare_submission(op, params, guard)
+    assert fai in submission.online_only
+    with pytest.raises(RequestError) as exc_info:
+        submission.require_admissible(allow_online_only=False)
+    assert exc_info.value.status == 409
 
-        # Prevent spawning a real subprocess so we can inspect the queued Job record.
-        monkeypatch.setattr(manager, "_pump", lambda: None)
-        snap = manager.submit_prepared(
-            op,
-            submission,
-            approved_online_only=submission.require_admissible(
-                allow_online_only=True,
-                online_only_digest=submission.online_only_digest,
-            ),
-        )
-        job = manager._jobs[snap.id]
-        worker_req = job.worker_request(
-            "lease",
-            tmp_path / "config.toml",
-            False,
-            [str(tmp_path)],
-            None,
-            working_copy_overrides={},
-        )
-        assert worker_req["approved_online_only"] == sorted(approved)
-        assert "approved_online_only" not in job.record()
-    finally:
-        manager.shutdown()
+    approved_set = submission.require_admissible(
+        allow_online_only=True,
+        online_only_digest=submission.online_only_digest,
+    )
+    job = Job(
+        id="approved-job",
+        op=op.name,
+        kind=op.kind,
+        params=submission.values,
+        approved_online_only=tuple(sorted(approved_set)),
+    )
+    worker_req = job.worker_request(
+        "lease",
+        tmp_path / "config.toml",
+        False,
+        [str(tmp_path)],
+        None,
+        working_copy_overrides={},
+    )
+    assert worker_req["approved_online_only"] == sorted(approved)
+    assert "approved_online_only" not in job.record()
 
     # Verify worker._run binds the approved paths into execution_context for op.run().
     observed: dict[str, Any] = {}
@@ -694,8 +596,8 @@ def test_2253_confirmed_run_propagates_allow_online_only_to_fai_reader_and_worke
             return {"status": "ok"}
 
     class _FakeOp:
-        name = "bam/to-cram"
-        command = "bam to-cram"
+        name = "reads/convert"
+        command = "reads convert"
 
         def run(self, *_args: Any, **_kwargs: Any) -> _FakeOutcome:
             observed["approved_online_only"] = (
@@ -770,40 +672,35 @@ def test_2253_ancestry_roh_online_only_af_file_gets_preflight_warning_and_dedup(
     attempts = _forbid_reads(monkeypatch, {af_file, af_tbi})
 
     guard = PathGuard([tmp_path])
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        params = {
-            "input": str(vcf),
-            "af_file": str(af_file),
-            "outdir": str(outdir),
-        }
-        est = estimate({"op": "ancestry/roh", "params": params}, guard, manager)
-        online_diags = [
-            d for d in est["diagnostics"] if d["code"] == "input_online_only"
-        ]
-        paths = [d.get("path") for d in online_diags]
-        assert str(af_file) in paths
-        assert str(af_tbi) in paths
-        assert len(paths) == len(set(paths)), f"Duplicate online-only warnings: {paths}"
-        for d in online_diags:
-            if d.get("path") in {str(af_file), str(af_tbi)}:
-                assert d["field"] == "af_file"
-                assert d["severity"] == "warning"
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    params = {
+        "input": str(vcf),
+        "af_file": str(af_file),
+        "outdir": str(outdir),
+    }
+    est = estimate({"op": "ancestry/roh", "params": params}, guard, manager)
+    online_diags = [d for d in est["diagnostics"] if d["code"] == "input_online_only"]
+    paths = [d.get("path") for d in online_diags]
+    assert str(af_file) in paths
+    assert str(af_tbi) in paths
+    assert len(paths) == len(set(paths)), f"Duplicate online-only warnings: {paths}"
+    for d in online_diags:
+        if d.get("path") in {str(af_file), str(af_tbi)}:
+            assert d["field"] == "af_file"
+            assert d["severity"] == "warning"
 
-        op = find("ancestry/roh")
-        with pytest.raises(RequestError) as exc_info:
-            manager.submit(op, params, guard=guard)
-        assert exc_info.value.status == 409
-        assert exc_info.value.code == "file_online_only"
-        assert af_file.name in str(exc_info.value)
+    op = find("ancestry/roh")
+    submission = manager.prepare_submission(op, params, guard)
+    with pytest.raises(RequestError) as exc_info:
+        submission.require_admissible()
+    assert exc_info.value.status == 409
+    assert exc_info.value.code == "file_online_only"
+    assert af_file.name in str(exc_info.value)
 
-        submission = manager.prepare_submission(op, params, guard)
-        submission.require_admissible(
-            allow_online_only=True,
-            online_only_digest=submission.online_only_digest,
-        )
-    finally:
-        manager.shutdown()
+    submission.require_admissible(
+        allow_online_only=True,
+        online_only_digest=submission.online_only_digest,
+    )
 
     assert attempts == []
 
@@ -1046,32 +943,29 @@ def test_2253_admission_and_preflight_prefer_library_reference_over_beside_input
     assert worker_lib.fasta == str(library_fasta)
 
     guard = PathGuard([tmp_path])
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        params = {"input": str(bam), "outdir": str(outdir)}
-        est = estimate({"op": "bam/to-cram", "params": params}, guard, manager)
-        matching = [
-            d
-            for d in est["diagnostics"]
-            if d["code"] == "input_online_only" and d.get("path") == str(library_fasta)
-        ]
-        assert len(matching) == 1
-        assert matching[0]["field"] == "ref"
-        assert matching[0]["severity"] == "warning"
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    params = {"to": "cram", "input": str(bam), "outdir": str(outdir)}
+    est = estimate({"op": "reads/convert", "params": params}, guard, manager)
+    matching = [
+        d
+        for d in est["diagnostics"]
+        if d["code"] == "input_online_only" and d.get("path") == str(library_fasta)
+    ]
+    assert len(matching) == 1
+    assert matching[0]["field"] == "ref"
+    assert matching[0]["severity"] == "warning"
 
-        op = find("bam/to-cram")
-        with pytest.raises(RequestError) as exc_info:
-            manager.submit(op, params, guard=guard)
-        assert exc_info.value.status == 409
-        assert exc_info.value.code == "file_online_only"
-        assert library_fasta.name in str(exc_info.value)
+    op = find("reads/convert")
+    submission = manager.prepare_submission(op, params, guard)
+    with pytest.raises(RequestError) as exc_info:
+        submission.require_admissible()
+    assert exc_info.value.status == 409
+    assert exc_info.value.code == "file_online_only"
+    assert library_fasta.name in str(exc_info.value)
 
-        submission = manager.prepare_submission(op, params, guard)
-        assert library_fasta in submission.online_only
-        if fai_online_only:
-            assert library_fai in submission.online_only
-    finally:
-        manager.shutdown()
+    assert library_fasta in submission.online_only
+    if fai_online_only:
+        assert library_fai in submission.online_only
 
     assert attempts == []
 

@@ -12,12 +12,12 @@ import re
 import subprocess
 import sys
 import time
+import zipfile
 from pathlib import Path
 
 import psutil
 
 from wgsextract_cli.commands.benchmark.chip import CONSUMER_FORMATS
-from wgsextract_cli.core.microarray.templates import get_template_format
 from wgsextract_cli.core.paths import absolute_path
 
 
@@ -88,12 +88,20 @@ def export_hashes(directory: Path) -> dict[str, str]:
             ".geno",
             ".snp",
             ".ind",
+            ".zip",
         }:
             continue
         digest = hashlib.sha256()
-        with path.open("rb") as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(chunk)
+        if path.suffix == ".zip":
+            # A zipped vendor file: hash its contents, not the archive, whose
+            # member timestamps differ between otherwise identical runs.
+            with zipfile.ZipFile(path) as archive:
+                for member in sorted(archive.namelist()):
+                    digest.update(member.encode() + b"\0" + archive.read(member))
+        else:
+            with path.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
         hashes[path.name] = digest.hexdigest()
     if not hashes:
         raise ValueError(f"No final exports found in {directory}")
@@ -178,8 +186,8 @@ def main() -> None:
                     )
             hashes = export_hashes(run / "kit")
             for name in ("CombinedKit", *CONSUMER_FORMATS):
-                info = get_template_format(name)
-                suffix = info["suffix"] if info else ".txt"
+                # Vendor files are zipped; the CombinedKit stays plain.
+                suffix = ".txt" if name == "CombinedKit" else ".zip"
                 if not any(path.endswith(f"_{name}{suffix}") for path in hashes):
                     raise RuntimeError(f"Missing requested final export: {name}")
             if reference_hashes is None:

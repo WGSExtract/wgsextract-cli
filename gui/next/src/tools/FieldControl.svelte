@@ -1,5 +1,9 @@
 <script lang="ts">
-  import { message } from "../locale.ts";
+  import type { LibrarySourceChoice } from "../components/library-source-picker.ts";
+  import UseTypeNotice from "../components/UseTypeNotice.svelte";
+  import { desktopLocation } from "../desktop-location.ts";
+  import { activeLocale, message } from "../locale.ts";
+  import { disallowedForChoice, uniqueRestrictions, type UseTypeRestrictionInfo } from "../use-type.ts";
   import PathPicker from "./PathPicker.svelte";
   import RecipeChoice from "./RecipeChoice.svelte";
   import OrderValues from "./OrderValues.svelte";
@@ -12,21 +16,28 @@
     field,
     idPrefix = "",
     op,
+    slug,
     value,
     retainsCombinedKit,
+    restriction,
     error,
     disabled,
     update,
+    onChooseLibrary,
   }: {
     field: PresentedField;
     idPrefix?: string;
     op: string;
+    slug?: string;
     value?: Draft;
     retainsCombinedKit?: boolean;
+    restriction?: UseTypeRestrictionInfo;
     error?: string;
     disabled: boolean;
     update: (value: Draft) => void;
+    onChooseLibrary?: (choice: LibrarySourceChoice) => void;
   } = $props();
+  const { useType } = desktopLocation();
   const id = $derived(`${idPrefix}tool-field-${field.name}`);
   const schema = $derived(field.schema);
   const type = $derived(fieldType(schema));
@@ -52,11 +63,22 @@
     isScalar(schema.default) && schema.default !== ""
       ? String(schema.default)
       : schema.format === "path"
-        ? "Absolute path on this computer"
+        ? message("next.ui.tools.fieldControl.absolute-path")
         : ""
   );
   const describedBy = $derived([help && `${id}-help`, error && `${id}-error`].filter(Boolean).join(" ") || undefined);
   const lines = $derived(typeof value === "string" ? value.split(/\r?\n/).filter((line) => line.trim()) : []);
+  const enumOptions = $derived(
+    (schema.enum ?? (type === "array" ? schema.items?.enum : undefined) ?? []).filter(isScalar)
+  );
+  const enumRestrictions = $derived(
+    custom || !enumOptions.length
+      ? []
+      : uniqueRestrictions(
+          enumOptions.map((option) => disallowedForChoice(op, field.name, String(option), useType(), activeLocale()))
+        )
+  );
+  const fieldRestrictions = $derived(uniqueRestrictions([restriction, ...enumRestrictions]));
   function choose(path: string) {
     if (type !== "array") update(path);
     else if (!lines.includes(path)) update([...lines, path].join("\n"));
@@ -137,7 +159,10 @@
               : message("next.ui.tools.fieldControl.use-default")}
         </option>
         {#each schema.enum.filter(isScalar) as option (option)}
-          <option value={String(option)}>{choiceLabel(String(option), { op, field: field.name })}</option>
+          {@const optionBlocked = disallowedForChoice(op, field.name, String(option), useType(), activeLocale())}
+          <option value={String(option)} disabled={Boolean(optionBlocked)}>
+            {choiceLabel(String(option), { op, field: field.name })}
+          </option>
         {/each}
       </select>
     {:else if type === "array" && schema.items?.enum?.length}
@@ -153,7 +178,10 @@
         onchange={(event) => update([...event.currentTarget.selectedOptions].map((option) => option.value).join("\n"))}
       >
         {#each schema.items.enum.filter(isScalar) as option (option)}
-          <option value={String(option)}>{choiceLabel(String(option), { op, field: field.name })}</option>
+          {@const optionBlocked = disallowedForChoice(op, field.name, String(option), useType(), activeLocale())}
+          <option value={String(option)} disabled={Boolean(optionBlocked)}>
+            {choiceLabel(String(option), { op, field: field.name })}
+          </option>
         {/each}
       </select>
     {:else if type === "array"}
@@ -188,13 +216,20 @@
       <PathPicker
         label={field.label}
         {...pathPicker(op, field)}
-        formats={sourceFormats(op, field.name)}
+        selectedPath={typeof value === "string" && type !== "array" ? value : undefined}
+        formats={sourceFormats(op, field.name, slug)}
         disabled={disabled || (type === "array" && lines.length >= (schema.maxItems ?? Infinity))}
         {choose}
+        {onChooseLibrary}
       />
     {/if}
     {#if field.presentation?.reorder && type === "array" && schema.items?.type === "string" && !custom}
       <OrderValues values={lines} {disabled} change={(values: string[]) => update(values.join("\n"))} />
+    {/if}
+    {#if fieldRestrictions.length}
+      <div class="field-restriction">
+        <UseTypeNotice restrictions={fieldRestrictions} compact />
+      </div>
     {/if}
     {#if error}<small class="error" id={`${id}-error`}>{error}</small>{/if}
   </div>
@@ -219,7 +254,8 @@
     gap: 5px 8px;
     min-width: 0;
   }
-  .control small {
+  .control small,
+  .field-restriction {
     width: 100%;
   }
   .checklist {

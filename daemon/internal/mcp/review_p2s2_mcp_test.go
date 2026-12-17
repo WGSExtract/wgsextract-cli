@@ -23,6 +23,7 @@ import (
 // P1-2: Read-only MCP lookups refuse cloud placeholders before opening or reading them,
 // including report_section when given a directory containing multiple *_personal_report.json files.
 func TestMCPLookupsRefuseCloudPlaceholdersWithoutOpening(t *testing.T) {
+	t.Parallel()
 	allowedDir := t.TempDir()
 	manifestFile := filepath.Join(allowedDir, "sample.manifest.json")
 	variantsFile := filepath.Join(allowedDir, "sample_variants.sqlite")
@@ -147,6 +148,7 @@ func (c *countingLookupPreflight) RunLookup(_ context.Context, name string, args
 // hides guarded removal/receipt ops even when AllowDestructive=true, and streams notifications/progress
 // when a query call includes _meta.progressToken.
 func TestMCPReadOnlyForcesCardFalseHidesGuardedOpsAndStreamsProgress(t *testing.T) {
+	t.Parallel()
 	allowedDir := t.TempDir()
 	inFile := filepath.Join(allowedDir, "sample.bam")
 	if err := os.WriteFile(inFile, []byte("bam"), 0o600); err != nil {
@@ -188,10 +190,10 @@ func TestMCPReadOnlyForcesCardFalseHidesGuardedOpsAndStreamsProgress(t *testing.
 
 	pf := &fakePreflight{
 		ops: []jobs.OperationSpec{
-			{Op: "info/coverage-sample", ToolName: "info_coverage_sample", Kind: jobs.KindQuery, Summary: "Quick coverage", Certification: "tested"},
+			{Op: "qc/coverage", ToolName: "qc_coverage", Kind: jobs.KindQuery, Summary: "Quick coverage", Certification: "tested"},
 			{Op: jobs.VerifyConversionOp, ToolName: "bam_verify_conversion", Kind: jobs.KindJob, Summary: "Verify", Certification: "tested"},
 			{Op: jobs.RemoveSourceOp, ToolName: "bam_remove_source", Kind: jobs.KindJob, Summary: "Remove", Certification: "tested", Destructive: true, Deletes: true},
-			{Op: jobs.ReferenceRemovalOp, ToolName: "ref_library_delete", Kind: jobs.KindJob, Summary: "Ref delete", Certification: "tested", Destructive: true, Deletes: true},
+			{Op: jobs.ReferenceRemovalOp, ToolName: "ref_remove", Kind: jobs.KindJob, Summary: "Ref delete", Certification: "tested", Destructive: true, Deletes: true},
 		},
 		prepare: func(_ context.Context, req jobs.PrepareRequest) (*jobs.PreparedSubmission, error) {
 			return &jobs.PreparedSubmission{Op: req.Op, Kind: jobs.KindQuery, Params: req.Params}, nil
@@ -209,7 +211,7 @@ func TestMCPReadOnlyForcesCardFalseHidesGuardedOpsAndStreamsProgress(t *testing.
 	rwInit := postMCP(t, rwHandler, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`)
 	rwSID := rwInit.Header().Get(HeaderSessionID)
 	rwList := postMCP(t, rwHandler, rwSID, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
-	for _, forbidden := range []string{"bam_verify_conversion", "bam_remove_source", "ref_library_delete"} {
+	for _, forbidden := range []string{"bam_verify_conversion", "bam_remove_source", "ref_remove"} {
 		if strings.Contains(rwList.Body.String(), forbidden) {
 			t.Fatalf("guarded op %q must not be offered in tools/list: %s", forbidden, rwList.Body.String())
 		}
@@ -227,7 +229,7 @@ func TestMCPReadOnlyForcesCardFalseHidesGuardedOpsAndStreamsProgress(t *testing.
 	sid := initRec.Header().Get(HeaderSessionID)
 
 	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(fmt.Sprintf(
-		`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"info_coverage_sample","arguments":{"input":%q},"_meta":{"progressToken":"tok-42"}}}`,
+		`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"qc_coverage","arguments":{"input":%q},"_meta":{"progressToken":"tok-42"}}}`,
 		inFile,
 	)))
 	req.Header.Set("Content-Type", "application/json")
@@ -299,6 +301,7 @@ func TestMCPReadOnlyForcesCardFalseHidesGuardedOpsAndStreamsProgress(t *testing.
 
 // P1-6: Verify stalled/incomplete MCP POST body reads time out cleanly via InputTimeout.
 func TestMCPBodyReadTimeoutClosesSlowIncompleteRequest(t *testing.T) {
+	t.Parallel()
 	handler := NewHandler(Config{
 		InputTimeout: 120 * time.Millisecond,
 	})
@@ -325,9 +328,17 @@ func TestMCPBodyReadTimeoutClosesSlowIncompleteRequest(t *testing.T) {
 	}
 
 	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	rawResp, _ := io.ReadAll(conn)
-	respStr := string(rawResp)
-	if !strings.Contains(respStr, "408 Request Timeout") || !strings.Contains(respStr, `"timeout"`) {
-		t.Fatalf("expected 408 Request Timeout for stalled MCP body read, got: %q", respStr)
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("read 408 response: %v", err)
+	}
+	bodyBytes, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	_ = conn.Close()
+	if err != nil {
+		t.Fatalf("read 408 body: %v", err)
+	}
+	if resp.StatusCode != http.StatusRequestTimeout || !resp.Close || !strings.Contains(string(bodyBytes), `"timeout"`) {
+		t.Fatalf("expected 408 Request Timeout with Connection: close for stalled MCP body read, got status=%d close=%v body=%q", resp.StatusCode, resp.Close, string(bodyBytes))
 	}
 }

@@ -102,6 +102,9 @@ def configure_logging(*, debug: bool = False, quiet: bool = False) -> None:
         logging.getLogger().setLevel(logging.ERROR)
 
 
+PARENT_MONITOR_INTERVAL_SECONDS = 2.0
+
+
 def start_parent_monitor(parent_pid: int | None) -> None:
     if not parent_pid:
         return
@@ -117,7 +120,7 @@ def start_parent_monitor(parent_pid: int | None) -> None:
                 logging.warning(f"Parent process {parent_pid} disappeared, exiting...")
                 cleanup_processes()
                 os._exit(1)
-            time.sleep(2)
+            time.sleep(PARENT_MONITOR_INTERVAL_SECONDS)
 
     monitor_thread = threading.Thread(target=monitor_parent, daemon=True)
     monitor_thread.start()

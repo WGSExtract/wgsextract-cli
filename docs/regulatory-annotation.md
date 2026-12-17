@@ -34,7 +34,7 @@ local track; they are recorded as local, not verified upstream releases.
 
 The reference library's `downloads/` folder holds the BGZF BED, tabix index
 and JSON provenance (assembly, release, source and installed hashes). `ref
-status` reports the track, `ref needs` identifies a missing install, and `ref
+status` reports the track, `tools needs` identifies a missing install, and `ref
 regulatory` alone verifies the local files. Annotation checks the files and
 never fetches a missing or damaged track.
 

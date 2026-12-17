@@ -19,13 +19,13 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.test_mygenomes import _cli, _mg, _raw, _vcf
-from tests.test_online_only_files import (
+from tests.online_only_helpers import (
     _CLOUD_REPARSE_TAG,
     _cloud_stat_key,
     _forbid_reads,
     _patch_cloud_stats,
 )
+from tests.test_mygenomes import _cli, _mg, _raw, _vcf
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.mygenomes import scan as scan_module
@@ -270,14 +270,14 @@ def test_cli_scan_never_follows_links_and_flags_online_only_without_opening(
     attempts = _forbid_reads(monkeypatch, {cloud})
 
     code, result = _cli(
-        "--json", "mygenomes", "scan", str(root), "--mygenomes-library", str(library)
+        "--json", "library", "scan", str(root), "--mygenomes-library", str(library)
     )
     assert code == 0, result
     plan = result["details"]
     assert attempts == []
     assert "limited" not in plan
     assert plan["skipped_links"] == 2
-    human = _human("mygenomes", "scan", str(root), "--mygenomes-library", str(library))
+    human = _human("library", "scan", str(root), "--mygenomes-library", str(library))
     assert "Skipped 2 symbolic links" in human
     assert "SECRET" not in str(plan)
     files = {Path(f["path"]).name: f for e in plan["entries"] for f in e["files"]}
@@ -410,7 +410,7 @@ def test_cli_add_refuses_a_file_swapped_after_scanning(
 
     monkeypatch.setattr("wgsextract_cli.commands.mygenomes.scan", scan_then_swap)
     code, result = _cli(
-        "--json", "mygenomes", "add", str(root), "--mygenomes-library", str(library)
+        "--json", "library", "add", str(root), "--mygenomes-library", str(library)
     )
     assert code != 0, result
     assert "the file changed or is unsafe" in str(result)

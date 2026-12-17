@@ -29,7 +29,7 @@ wgsextract \
   --ref /refs/hs38.fa \
   --threads auto \
   --memory 2G \
-  info --detailed
+  inspect --detailed
 ```
 :::
 :::
@@ -47,14 +47,14 @@ These examples are intentionally small and explicit. Replace paths and reference
 ::: code-panel title=recipes.sh subtitle="copy, edit, run"
 ```
 # Identify a BAM/CRAM and inspect metadata
-wgsextract --input sample.cram info --detailed
+wgsextract --input sample.cram inspect --detailed
 
 # Sort and index an alignment (sample.bam -> out/sample/sample_sorted.bam)
 wgsextract --input sample.bam --outdir out/sample reads sort
 wgsextract --input out/sample/sample_sorted.bam reads index
 
 # Convert BAM to CRAM for storage
-wgsextract --input sample.bam --ref /refs/hs38.fa bam to-cram
+wgsextract --input sample.bam --ref /refs/hs38.fa reads convert --to cram
 
 # Generate consumer microarray-style outputs
 wgsextract --input sample.bam microarray --formats 23andme_v5,ancestry_v2
@@ -87,7 +87,7 @@ Some specialized tools live in dedicated Pixi environments. Install them explici
 General CLI, samtools/bcftools, bwa/minimap2, fastp/fastqc, Delly where supported, native Yleaf-derived analysis, Haplogrep, and common workflows. Yleaf tables are verified on-demand data assets, not an external tool or bundle dependency. GATK and FreeBayes are separate.
 
 ```
-pixi run wgsextract deps check
+pixi run wgsextract tools check
 ```
 :::
 

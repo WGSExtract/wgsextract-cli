@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 
-from wgsextract_cli.api._cli import add_arguments
+from wgsextract_cli.api._cli_args import add_arguments
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._specs.health import (
     HealthAcmgParams,
@@ -22,114 +22,8 @@ from wgsextract_cli.api._specs.health import (
 )
 from wgsextract_cli.api.vcf_specs.shared import _VcfFileParams
 from wgsextract_cli.cli._lazy import command_handler
-from wgsextract_cli.commands._certification import REPO, experimental, tested, validated
-from wgsextract_cli.commands._command_needs import (
-    INSTANT,
-    MINUTES,
-    SECONDS,
-    _n,
-)
 from wgsextract_cli.commands._messages.health import CLI_HELP
 from wgsextract_cli.core.config import settings
-
-_REVIEWED = "2026-11-25"
-_TESTS = f"{REPO}/blob/main/tests"
-
-CERTIFICATION = {
-    "health acmg": experimental(
-        _REVIEWED,
-        "Research-only interpretation; no clinical classification is certified.",
-        f"{REPO}/blob/main/docs/acmg.md",
-    ),
-    "health pgx": experimental(
-        _REVIEWED,
-        "Research pharmacogenomics; fixture workflow tests do not qualify medical recommendations.",
-        f"{_TESTS}/test_pharmcat.py",
-    ),
-    "health callability": tested(
-        _REVIEWED,
-        "test_reference_evidence.py",
-        "Reference and no-call evidence checked on fixture gVCFs.",
-    ),
-    "health cyp2d6": experimental(
-        _REVIEWED,
-        "Caller integration fixtures do not qualify CYP2D6 results.",
-        f"{_TESTS}/test_genotyping.py",
-    ),
-    "health hla": experimental(
-        _REVIEWED,
-        "Caller integration fixtures do not qualify HLA results.",
-        f"{_TESTS}/test_genotyping.py",
-    ),
-    "health paralogs": experimental(
-        _REVIEWED,
-        "Integration fixtures do not qualify Paraphase calls.",
-        f"{_TESTS}/test_typing_paraphase.py",
-    ),
-    "health smn": experimental(
-        _REVIEWED,
-        "Caller integration fixtures do not qualify SMN results.",
-        f"{_TESTS}/test_genotyping.py",
-    ),
-    "health repeats": validated(
-        _REVIEWED,
-        "HG002 ONT repeats compared with GIAB and PacBio PureTarget expansions; long or weakly supported alleles remain uncertain.",
-        ("Linux",),
-        f"{REPO}/blob/main/docs/ont.md#repeat-expansions",
-        f"{_TESTS}/test_typing_str_long_reads.py",
-    ),
-    "health target-cnv": tested(
-        _REVIEWED,
-        "test_typing_target_cnv.py",
-        "Target-depth and callability checks on fixture alignments; not a clinical validation.",
-    ),
-    "health pgs": experimental(
-        _REVIEWED,
-        "Research-only polygenic scores; fixture checks are not clinical calibration.",
-        f"{_TESTS}/test_pgs.py",
-    ),
-    "health panel bed": tested(
-        _REVIEWED,
-        "test_panel.py",
-        "Panel coordinates, aliases and clipping checked on fixture references.",
-    ),
-    "health panel check": tested(
-        _REVIEWED,
-        "test_panel_spec.py",
-        "Panel inputs and interpretation checked against fixtures.",
-    ),
-    "health panel audit": experimental(
-        _REVIEWED,
-        "Capability checks are not a validation of diagnostic completeness.",
-        f"{_TESTS}/test_panel_expected_counts.py",
-    ),
-}
-
-NEEDS = {
-    "health acmg": _n(
-        MINUTES, "bcftools", "bgzip", "tabix", "fastvep", optional="samtools"
-    ),
-    "health pgx": _n(
-        MINUTES, "bcftools", "pharmcat", "samtools", "tabix", optional="bgzip"
-    ),
-    "health callability": _n(SECONDS, "bcftools"),
-    "health cyp2d6": _n(MINUTES, "cyrius", "minimap2", "samtools", optional="bcftools"),
-    "health paralogs": _n(MINUTES, "samtools", optional="paraphase minimap2 bcftools"),
-    "health smn": _n(MINUTES, "smn_caller.py", "samtools", optional="bcftools"),
-    "health target-cnv": _n(SECONDS, "samtools", optional="bcftools"),
-    "health hla": _n(
-        MINUTES, "run-t1k", "samtools", "t1k-build.pl", optional="bcftools"
-    ),
-    "health repeats": _n(
-        MINUTES,
-        "samtools",
-        optional="ExpansionHunter LongTR strkit bcftools",
-    ),
-    "health pgs": _n(MINUTES, "bcftools", optional="plink2"),
-    "health panel bed": _n(INSTANT),
-    "health panel check": _n(INSTANT),
-    "health panel audit": _n(SECONDS, "bcftools"),
-}
 
 cmd_acmg = command_handler("wgsextract_cli.commands.health.acmg", "cmd_acmg")
 cmd_pgx = command_handler("wgsextract_cli.commands.health.pharmcat", "cmd_pharmcat")

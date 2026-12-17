@@ -7,13 +7,46 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [ main ]
     paths:
-      - "gui/**"
+      - "gui/scripts/dev_setup.*"
+      - "gui/scripts/smoke-dev.py"
+      - "gui/scripts/check-new-shell.ps1"
+      - "gui/Makefile"
+      - "gui/make.ps1"
+      - "gui/pyproject.toml"
+      - "gui/uv.lock"
+      - "gui/.python-version"
+      - "gui/tools/precheck.py"
+      - "gui/tools/tasks.py"
+      - "gui/app/package.json"
+      - "gui/app/package-lock.json"
+      - "gui/app/tsconfig.json"
+      - "gui/next/package.json"
+      - "gui/next/package-lock.json"
+      - "gui/next/vite.config.js"
+      - "gui/next/scripts/dev.mjs"
+      - "gui/next/scripts/locale-catalogues.mjs"
+      - "gui/app/scripts/build-policy-bundle.mjs"
+      - "gui/app/scripts/build-server-contracts.mjs"
+      - "gui/app/scripts/build-web-assets.mjs"
+      - "gui/app/scripts/build-wgse-icons.mjs"
+      - "gui/app/scripts/bundle-metadata.mjs"
+      - "gui/app/scripts/dev.mjs"
+      - "gui/app/scripts/prepare-tauri-daemon.mjs"
+      - "gui/app/scripts/run-daemon.mjs"
+      - "gui/app/scripts/run-tauri.mjs"
+      - "gui/app/scripts/web-styles.mjs"
+      - "gui/app/scripts/wgsextractd-bin.mjs"
+      - "gui/app/web/packagers/tauri/**"
+      - "gui/examples/GitHelper/**"
+      - "gui/examples/WGSExtract/manifest.json"
+      - "gui/resources/BuiltinStrings/strings.en.toml"
+      - "scripts/gen_server_openapi.py"
+      - "daemon/go.mod"
+      - "daemon/go.sum"
       - ".github/workflows/gui-dev-setup.yml"
+      - ".github/actions/setup-gui/**"
+      - ".github/actions/rust-cache/**"
       - ".github/actions/apt-install/**"
-      - "!gui/mockups/**"
-      - "!gui/site_src/**"
-      - "!gui/site/**"
-      - "!gui/scripts/*site*.py"
       - "!**/*.md"
   schedule:
     - cron: "31 6 * * *"
@@ -45,6 +78,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Set up Go toolchain for wgsextractd
+        uses: ./.github/actions/setup-gui
+        with:
+          npm-install: none
+          go: "true"
       - name: Supply Linux system prerequisites (administrator step, not setup)
         if: runner.os == 'Linux'
         timeout-minutes: 30
@@ -56,16 +94,17 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           hosted_node=$(command -v node || true)
+          hosted_go_dir=$(dirname "$(command -v go)")
           mkdir -p tmp/bootstrap-bin tmp/fresh-home tmp/dev-setup
           # A fresh user and system-only PATH: do not accidentally test hosted Node/Rust/uv.
           for file in /usr/bin/* /bin/*; do
             [ -f "$file" ] || continue
             name=${file##*/}
-            case "$name" in node|nodejs|npm|npx|uv|uvx|cargo|rustc|rustup|python*) continue ;; esac
+            case "$name" in node|nodejs|npm|npx|uv|uvx|cargo|rustc|rustup|python*|go|gofmt) continue ;; esac
             ln -sfn "$file" "tmp/bootstrap-bin/$name"
           done
           export HOME="$PWD/tmp/fresh-home"
-          export PATH="$PWD/tmp/bootstrap-bin"
+          export PATH="$hosted_go_dir:$PWD/tmp/bootstrap-bin"
           sh scripts/dev_setup.sh > tmp/dev-setup/first.log 2>&1
           cat tmp/dev-setup/first.log
           grep -q "Open a new terminal" tmp/dev-setup/first.log
@@ -81,8 +120,6 @@ jobs:
             # shellcheck disable=SC2016
             "$SHELL" -ic 'uv run --locked python scripts/smoke-dev.py --node "$1"' _ "$hosted_node"
           fi
-          # Compile the real desktop shell on CI, not on the busy developer host.
-          "$SHELL" -ic 'npm --prefix app run tauri:prepare-node && node app/scripts/run-tauri.mjs build --debug --no-bundle'
       - name: Bootstrap with system-only PATH (Windows PowerShell 5.1)
         if: runner.os == 'Windows'
         shell: powershell
@@ -97,7 +134,8 @@ jobs:
               Move-Item $source $destination
             }
           }
-          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0;C:\Program Files\Git\cmd"
+          $goDir = Split-Path (Get-Command go.exe).Source -Parent
+          $env:Path = "$goDir;$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0;C:\Program Files\Git\cmd"
           powershell -NoProfile -ExecutionPolicy Bypass -File .\make.ps1 setup -RetryNpmCrash > tmp\dev-setup\first.log
           $status = $LASTEXITCODE
           Get-Content tmp\dev-setup\first.log
@@ -132,11 +170,47 @@ jobs:
             [Environment]::SetEnvironmentVariable("Path", $oldUserPath, "User")
           }
           exit 0
+      - name: Point Cargo cache at bootstrapped Rust toolchain (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: |
+          echo "$PWD/tmp/fresh-home/.cargo/bin" >> "$GITHUB_PATH"
+          echo "CARGO_HOME=$PWD/tmp/fresh-home/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$PWD/tmp/fresh-home/.rustup" >> "$GITHUB_ENV"
+      - name: Point Cargo cache at bootstrapped Rust toolchain (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $cargoBin = Join-Path ([Environment]::GetFolderPath("UserProfile")) ".cargo\bin"
+          Add-Content -Path $env:GITHUB_PATH -Value $cargoBin
+      - name: Verify exact main ref for Rust cache writer
+        id: rust-cache-writer
+        shell: bash
+        run: |
+          # Actions expression comparisons ignore case; require exact refs/heads/main
+          # and do not allow non-main measurement dispatches to write from setup runs.
+          if [ "$GITHUB_REF" = "refs/heads/main" ] && [ "$GITHUB_EVENT_NAME" != "pull_request" ] && [ "$GITHUB_EVENT_NAME" != "pull_request_target" ]; then
+            echo "trusted=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "trusted=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Restore trusted Rust cache for desktop shell compile
+        uses: ./.github/actions/rust-cache
+        with:
+          writer: ${{ steps.rust-cache-writer.outputs.trusted }}
+      - name: Compile the real desktop shell (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: |
+          hosted_go_dir=$(dirname "$(command -v go)")
+          export HOME="$PWD/tmp/fresh-home"
+          export PATH="$hosted_go_dir:$PWD/tmp/bootstrap-bin"
+          # Compile the real desktop shell on CI, not on the busy developer host.
+          "$SHELL" -ic 'npm --prefix app run tauri:prepare-daemon && node app/scripts/run-tauri.mjs build --debug --no-bundle'
       - name: Check persisted PATH in a new Windows shell
         if: runner.os == 'Windows'
         shell: powershell
         run: |
-          $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
+          $goDir = Split-Path (Get-Command go.exe).Source -Parent
+          $env:Path = "$goDir;" + [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
           $nodeRoot = Join-Path ([Environment]::GetFolderPath("UserProfile")) ".local\share\wgsextract-gui-dev\node"
           $winner = Get-Command node.exe
           $needsWarning = ([version]((& $winner.Source --version).TrimStart("v"))) -lt ([version]((& "$nodeRoot\node.exe" --version).TrimStart("v")))
@@ -150,7 +224,7 @@ jobs:
           if ($needsWarning -and -not (Select-String -Quiet "New-terminal PATH conflict" tmp\dev-setup\new-shell-rerun.log)) { throw "Older machine Node was silently preferred." }
           # Full machine PATH above is only the conflict probe, not bootstrap validation.
           # Validate the persisted user paths without manually injecting the Node directory.
-          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0;C:\Program Files\Git\cmd;" + [Environment]::GetEnvironmentVariable("Path", "User")
+          $env:Path = "$goDir;$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0;C:\Program Files\Git\cmd;" + [Environment]::GetEnvironmentVariable("Path", "User")
           powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check-new-shell.ps1
           exit $LASTEXITCODE
       - name: Upload setup smoke evidence

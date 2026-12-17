@@ -1,0 +1,148 @@
+{
+  "$schema": "../schemas/policy.1.schema.json",
+  "schema_version": 1,
+  "kind": "network_links",
+  "docs": {
+    "app_devdocs_base_url": "https://wgse.bio/wgsextract-cli/app/devdocs",
+    "app_docs_base_url": "https://wgse.bio/wgsextract-cli/app/docs",
+    "cli_docs_base_url": "https://wgse.bio/wgsextract-cli/docs",
+    "diagnostic_doc": "error-codes.md",
+    "documented_warnings": [
+      "annotation_ref_mismatch_excluded",
+      "imputed_vcf",
+      "low_coverage",
+      "no_call",
+      "no_variants",
+      "no_variants_phased",
+      "panel_research_only",
+      "roh_variants_only"
+    ],
+    "site_base_url": "https://wgse.bio/wgsextract-cli"
+  },
+  "external_tools": {
+    "certification_base_url": "https://wgse.bio/wgsextract-cli/certification.html",
+    "gene_iobio_builds": {
+      "hg19": "GRCh37",
+      "hg38": "GRCh38"
+    },
+    "gene_iobio_consent_version": 2,
+    "gene_iobio_url": "https://gene.iobio.io/",
+    "hirisplex_calculator_url": "https://hirisplex.erasmusmc.nl/",
+    "hirisplex_disclosure_key": "network.hirisplex_disclosure",
+    "project_repository_url": "https://github.com/WGSExtract/wgsextract-cli"
+  },
+  "learn_doc_allowlist": [
+    "https://github.com/WGSExtract/wgsextract-cli",
+    "https://github.com/marbl/CHM13",
+    "https://gnomad.broadinstitute.org/",
+    "https://h600.org/wiki/Dante+Labs",
+    "https://h600.org/wiki/Full+Genomes",
+    "https://h600.org/wiki/Genome+Build",
+    "https://h600.org/wiki/HomePage",
+    "https://h600.org/wiki/Microarray+Test+Companies",
+    "https://h600.org/wiki/Nebula+Genomics",
+    "https://h600.org/wiki/Sequencing+File+Formats",
+    "https://h600.org/wiki/WGS+Extract",
+    "https://h600.org/wiki/Waves",
+    "https://hirisplex.erasmusmc.nl/",
+    "https://isogg.org/wiki/Haplogroup",
+    "https://samtools.github.io/hts-specs/CRAMv3.pdf",
+    "https://samtools.github.io/hts-specs/VCFv4.5.pdf",
+    "https://wgse.bio/wgsextract-cli/app/docs/advanced-analysis.html",
+    "https://wgse.bio/wgsextract-cli/app/docs/genome-viewer.html",
+    "https://wgse.bio/wgsextract-cli/app/docs/genome-viewer.html#add-panels-regions-or-coverage",
+    "https://wgse.bio/wgsextract-cli/app/docs/privacy.html",
+    "https://wgse.bio/wgsextract-cli/app/docs/reference-data.html",
+    "https://wgse.bio/wgsextract-cli/docs/ancestry.html",
+    "https://wgse.bio/wgsextract-cli/docs/fastq-archive.html",
+    "https://wgse.bio/wgsextract-cli/docs/personal-report.html",
+    "https://wgse.bio/wgsextract-cli/docs/variant-confidence.html",
+    "https://wgse.bio/wgsextract-cli/docs/variant-confidence.html#clinvar-review-evidence-is-not-sequencing-confidence",
+    "https://wgse.bio/wgsextract-cli/docs/variant-confidence.html#inspect-the-reads",
+    "https://wgse.bio/wgsextract-cli/docs/variant-table.html",
+    "https://wgse.bio/wgsextract-cli/docs/variants.html",
+    "https://wgse.bio/wgsextract-cli/docs/variants.html#one-gene",
+    "https://wgse.bio/wgsextract-cli/install.html",
+    "https://wiki.h600.org/STR+Extraction+from+BAM+files",
+    "https://wiki.h600.org/WGS+Test+Companies",
+    "https://www.ensembl.org/info/docs/tools/vep/index.html",
+    "https://www.h600.org/wiki/Characterizing+an+FTDNA+BigY+file",
+    "https://www.ncbi.nlm.nih.gov/clinvar/",
+    "https://www.ncbi.nlm.nih.gov/grc/human",
+    "https://www.yfull.com/faq/"
+  ],
+  "lineage_links": {
+    "max_haplogroup_length": 128,
+    "mt_templates": [
+      {
+        "id": "yfull",
+        "label": "YFull mtDNA",
+        "url_template": "https://www.yfull.com/mtree/{haplogroup}/"
+      },
+      {
+        "id": "hras",
+        "label": "HRAS mtDNA",
+        "url_template": "https://hras.yseq.net/?dna_type=mt&hg={haplogroup}"
+      },
+      {
+        "id": "ftdna",
+        "label": "FTDNA mtDNA",
+        "url_template": "https://discover.familytreedna.com/mtdna/{haplogroup}/tree"
+      }
+    ],
+    "tree_link_ids_mt": {
+      "default": ["yfull", "hras", "ftdna"],
+      "mitotree-rcrs": ["ftdna"],
+      "phylotree": ["yfull", "hras"],
+      "yfull-mtree-rcrs": ["yfull"]
+    },
+    "tree_link_ids_y": {
+      "default": ["yfull", "hras", "ftdna"],
+      "ftdna": ["ftdna"],
+      "isogg": ["hras"],
+      "yfull": ["yfull", "hras"]
+    },
+    "unknown_haplogroups": [
+      "-",
+      ".",
+      "..",
+      "?",
+      "n/a",
+      "na",
+      "none",
+      "unclassified",
+      "undetermined",
+      "unknown"
+    ],
+    "y_templates": [
+      {
+        "id": "yfull",
+        "label": "YFull",
+        "url_template": "https://www.yfull.com/tree/{haplogroup}/"
+      },
+      {
+        "id": "hras",
+        "label": "HRAS",
+        "url_template": "https://hras.yseq.net/?dna_type=y&hg={haplogroup}"
+      },
+      {
+        "id": "ftdna",
+        "label": "FTDNA",
+        "url_template": "https://discover.familytreedna.com/y-dna/{haplogroup}/tree"
+      }
+    ]
+  },
+  "network_modes": {
+    "default_cli_mode": "full",
+    "default_desktop_consent": "pending",
+    "ordered_modes": ["off", "low", "full"],
+    "pending_effective_mode": "off"
+  },
+  "transport": {
+    "allow_host_wildcards": false,
+    "allow_https_to_http_downgrade": false,
+    "allow_remote_input_query_or_credentials": false,
+    "allowed_http_schemes": ["http", "https"],
+    "allowed_remote_input_suffixes": [".bam", ".cram"]
+  }
+}

@@ -1,4 +1,4 @@
-"""Version probes, dependency verification and the `deps check` report, run
+"""Version probes, dependency verification and the `tools check` report, run
 against small fake tools on the host's PATH and the fake pixi from
 tests/fakes/pixi.py."""
 
@@ -7,8 +7,11 @@ import json
 import logging
 import os
 import platform
+import shlex
+import shutil
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -16,8 +19,9 @@ import pytest
 from tests.fake_tool_launchers import python_tool
 from tests.fakes.pixi import FakePixi
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import cached_lazy_parser
 from wgsextract_cli import api
-from wgsextract_cli.cli.parser import build_parser
 from wgsextract_cli.core import (
     dependency_checks,
     pixi_tools,
@@ -93,6 +97,59 @@ def _tool(host: Path, name: str, body: str) -> str:
     return str(python_tool(host, name, _PRELUDE + body + "\n"))
 
 
+def _sh_tool(host: Path, name: str, script: str) -> str:
+    """Write a fast POSIX shell stand-in executable."""
+    host.mkdir(parents=True, exist_ok=True)
+    path = host / name
+    path.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
+    path.chmod(0o755)
+    return str(path)
+
+
+def _echo_tool(
+    host: Path,
+    name: str,
+    *,
+    out: tuple[str, ...] = (),
+    err: tuple[str, ...] = (),
+    code: int = 0,
+) -> str:
+    """A lightweight stand-in tool printing fixed stdout/stderr lines and exiting."""
+    if sys.platform != "win32":
+        lines = [f"printf '%s\\n' {shlex.quote(line)}" for line in out]
+        lines.extend(f"printf '%s\\n' {shlex.quote(line)} >&2" for line in err)
+        if code:
+            lines.append(f"exit {code}")
+        return _sh_tool(host, name, "\n".join(lines))
+    if not err and code == 0 and len(out) == 1 and out[0].isascii():
+        host.mkdir(parents=True, exist_ok=True)
+        launcher = host / f"{name}.cmd"
+        launcher.write_bytes(f"@echo {out[0]}\r\n".encode("ascii"))
+        return str(launcher)
+    body_lines = [f"print({line!r})" for line in out]
+    body_lines.extend(f"err({line!r})" for line in err)
+    if code:
+        body_lines.append(f"sys.exit({code})")
+    return _tool(host, name, "; ".join(body_lines))
+
+
+_POSIX_SLEEP = shutil.which("sleep") if sys.platform != "win32" else None
+
+
+def _sleep_tool(host: Path, name: str) -> str:
+    """A stand-in tool that blocks until killed."""
+    if _POSIX_SLEEP is not None:
+        return _sh_tool(host, name, f"exec {shlex.quote(_POSIX_SLEEP)} 60")
+    return _tool(host, name, "time.sleep(60)")
+
+
+def _crash_tool(host: Path, name: str, sig: str) -> str:
+    """A stand-in tool that terminates with a crash signal or NTSTATUS."""
+    if sys.platform != "win32":
+        return _sh_tool(host, name, f"ulimit -c 0\nkill -{sig.removeprefix('SIG')} $$")
+    return _tool(host, name, f"crash({sig!r})")
+
+
 def _same_path(a: str | None, b: str) -> bool:
     return a is not None and os.path.normcase(a) == os.path.normcase(b)
 
@@ -108,12 +165,13 @@ def _logging_runs(log: Path) -> str:
 
 def _expire_captures(capture, blocked, *timeouts):
     attempts = []
+    short_limit = 0.05 if sys.platform != "win32" else 0.25
 
     def run(command, *, timeout, **kwargs):
         attempts.append((list(command), timeout))
         if timeout in timeouts:
             # Keep real polling and cleanup without waiting out the full budget.
-            return capture([str(blocked), *command[1:]], timeout=0.25, **kwargs)
+            return capture([str(blocked), *command[1:]], timeout=short_limit, **kwargs)
         return capture(command, timeout=timeout, **kwargs)
 
     return run, attempts
@@ -123,17 +181,19 @@ def _expire_captures(capture, blocked, *timeouts):
 
 
 @pytest.mark.parametrize(
-    ("tool", "body", "expected"),
+    ("tool", "body", "sh_body", "expected"),
     [
         (
             "bcftools",
             'print("bcftools 1.21"); print("Using htslib 1.21")',
+            "printf '%s\\n' 'bcftools 1.21' 'Using htslib 1.21'",
             "bcftools 1.21",
         ),
         # bwa has no --version: it prints its usage and fails, bare or not.
         (
             "bwa",
             'err("Program: bwa (alignment)"); err("Version: 0.7.18-r1243"); sys.exit(1)',
+            "printf '%s\\n' 'Program: bwa (alignment)' 'Version: 0.7.18-r1243' >&2; exit 1",
             "Version: 0.7.18-r1243",
         ),
         # bwa-mem2 prints its usage for --version; `version` prints the version.
@@ -141,29 +201,43 @@ def _expire_captures(capture, blocked, *timeouts):
             "bwa-mem2",
             'if args != ["version"]: print("Usage: bwa-mem2 <command>"); sys.exit(1)\n'
             'err("Launching executable bwa-mem2.avx2"); print("2.3")',
+            'if [ "$#" -ne 1 ] || [ "$1" != "version" ]; then '
+            "printf '%s\\n' 'Usage: bwa-mem2 <command>'; exit 1; fi\n"
+            "printf '%s\\n' 'Launching executable bwa-mem2.avx2' >&2\n"
+            "printf '%s\\n' '2.3'",
             "2.3",
         ),
         (
             "delly",
             'print("DEBUG: probing"); print("Delly version: v1.2.6")',
+            "printf '%s\\n' 'DEBUG: probing' 'Delly version: v1.2.6'",
             "Delly version: v1.2.6",
         ),
         (
             "vep",
             "if args: sys.exit(2)\n"
             'print("#----#"); print("Versions:"); print("  ensembl-vep : 113.0")',
+            'if [ "$#" -gt 0 ]; then exit 2; fi\n'
+            "printf '%s\\n' '#----#' 'Versions:' '  ensembl-vep : 113.0'",
             "ensembl-vep : 113.0",
         ),
-        ("sniffles", "sys.exit(1)", "Available"),
+        ("sniffles", "sys.exit(1)", "exit 1", "Available"),
         (
             "pbsv",
             'if args: sys.exit(2)\nprint("Usage: pbsv <tool>"); print("Tools: discover call")',
+            'if [ "$#" -gt 0 ]; then exit 2; fi\n'
+            "printf '%s\\n' 'Usage: pbsv <tool>' 'Tools: discover call'",
             "Available",
         ),
     ],
 )
-def test_version_probe_reads_each_tools_way_of_reporting(host, tool, body, expected):
-    _tool(host, tool, body)
+def test_version_probe_reads_each_tools_way_of_reporting(
+    host, tool, body, sh_body, expected
+):
+    if sys.platform != "win32":
+        _sh_tool(host, tool, sh_body)
+    else:
+        _tool(host, tool, body)
 
     assert get_tool_version(tool) == expected
     if tool == "bcftools":
@@ -178,10 +252,11 @@ def test_version_probe_without_the_tool(host):
 
 @posix_only
 def test_a_loader_abort_is_a_crash(host):
-    _tool(
+    _echo_tool(
         host,
         "samtools",
-        'err("dyld[1]: Library not loaded: @rpath/libhts.3.dylib"); sys.exit(134)',
+        err=("dyld[1]: Library not loaded: @rpath/libhts.3.dylib",),
+        code=134,
     )
 
     # macOS' loader aborts the process: SIGABRT, reported as a crash.
@@ -189,42 +264,55 @@ def test_a_loader_abort_is_a_crash(host):
 
 
 @pytest.mark.parametrize(
-    ("body", "crashed"),
+    ("body", "sh_body", "crashed"),
     [
         pytest.param(
-            "os.kill(os.getpid(), signal.SIGABRT)", "SIGABRT", marks=posix_only
+            "os.kill(os.getpid(), signal.SIGABRT)",
+            "ulimit -c 0\nkill -ABRT $$",
+            "SIGABRT",
+            marks=posix_only,
         ),
         # A wrapper shell reports its child's death by signal N as 128 + N.
-        pytest.param("sys.exit(132)", "SIGILL", marks=posix_only),
+        pytest.param("sys.exit(132)", "exit 132", "SIGILL", marks=posix_only),
         pytest.param(
             "os.kill(os.getpid(), 35)",
+            "kill -35 $$",
             "signal 35",
             marks=pytest.mark.skipif(
                 not sys.platform.startswith("linux"), reason="Linux's real-time signals"
             ),
         ),
-        ('crash("SIGSEGV")', CRASHED["SIGSEGV"].removeprefix("crashed (")[:-1]),
+        (
+            'crash("SIGSEGV")',
+            "ulimit -c 0\nkill -SEGV $$",
+            CRASHED["SIGSEGV"].removeprefix("crashed (")[:-1],
+        ),
         pytest.param(
             "os._exit(0xC0000135 - (1 << 32))",
+            None,
             "a DLL it needs was not found",
             marks=windows_only,
         ),
         pytest.param(
             "os._exit(0xC0000417 - (1 << 32))",
+            None,
             "NTSTATUS 0xC0000417",
             marks=windows_only,
         ),
     ],
 )
-def test_a_tool_that_dies_is_reported_crashed(host, body, crashed):
-    _tool(host, "samtools", body)
+def test_a_tool_that_dies_is_reported_crashed(host, body, sh_body, crashed):
+    if sys.platform != "win32" and sh_body is not None:
+        _sh_tool(host, "samtools", sh_body)
+    else:
+        _tool(host, "samtools", body)
 
     assert get_tool_version("samtools") == f"Error: samtools crashed ({crashed})"
 
 
 @pytest.mark.parametrize("code", [0, 1, 127, 128, 160, 255])
 def test_ordinary_exit_codes_are_not_crashes(host, code):
-    _tool(host, "samtools", f'print("samtools 1.21"); sys.exit({code})')
+    _echo_tool(host, "samtools", out=("samtools 1.21",), code=code)
 
     version = get_tool_version("samtools")
 
@@ -232,8 +320,12 @@ def test_ordinary_exit_codes_are_not_crashes(host, code):
 
 
 def test_version_probe_reports_a_missing_library(host):
-    body = 'err("dyld[1]: Library not loaded: @rpath/libhts.3.dylib"); sys.exit(1)'
-    _tool(host, "samtools", body)
+    _echo_tool(
+        host,
+        "samtools",
+        err=("dyld[1]: Library not loaded: @rpath/libhts.3.dylib",),
+        code=1,
+    )
 
     assert get_tool_version("samtools") == (
         "Error: dyld[1]: Library not loaded: @rpath/libhts.3.dylib"
@@ -241,11 +333,15 @@ def test_version_probe_reports_a_missing_library(host):
 
 
 def test_version_probe_reports_a_missing_shared_library_on_linux(host):
-    body = (
-        'err("samtools: error while loading shared libraries: libhts.so.3: '
-        'cannot open shared object file: No such file or directory"); sys.exit(127)'
+    _echo_tool(
+        host,
+        "samtools",
+        err=(
+            "samtools: error while loading shared libraries: libhts.so.3: "
+            "cannot open shared object file: No such file or directory",
+        ),
+        code=127,
     )
-    _tool(host, "samtools", body)
 
     version = get_tool_version("samtools")
 
@@ -253,8 +349,12 @@ def test_version_probe_reports_a_missing_shared_library_on_linux(host):
 
 
 def test_a_wrapper_whose_target_is_not_found_is_an_error(host):
-    body = 'err("/env/bin/tabix: 2: exec: tabix.real: not found"); sys.exit(127)'
-    _tool(host, "tabix", body)
+    _echo_tool(
+        host,
+        "tabix",
+        err=("/env/bin/tabix: 2: exec: tabix.real: not found",),
+        code=127,
+    )
 
     assert get_tool_version("tabix") == (
         "Error: /env/bin/tabix: 2: exec: tabix.real: not found"
@@ -262,15 +362,19 @@ def test_a_wrapper_whose_target_is_not_found_is_an_error(host):
 
 
 def test_not_found_in_help_text_is_no_error(host):
-    help_text = 'print("usage: fastp"); print("  exits 3 if the adapter is not found")'
-    _tool(host, "fastp", f"{help_text}; sys.exit(1)")
+    _echo_tool(
+        host,
+        "fastp",
+        out=("usage: fastp", "  exits 3 if the adapter is not found"),
+        code=1,
+    )
 
     assert get_tool_version("fastp") == "Available"
 
 
 def test_a_timed_out_probe_is_retried_with_a_longer_limit(host, monkeypatch):
-    samtools = _tool(host, "samtools", 'print("samtools 1.21")')
-    blocked = _tool(host, "blocked", "time.sleep(60)")
+    samtools = _echo_tool(host, "samtools", out=("samtools 1.21",))
+    blocked = _sleep_tool(host, "blocked")
     run, attempts = _expire_captures(process_registry.run_captured_pipes, blocked, 2)
     monkeypatch.setattr(process_registry, "run_captured_pipes", run)
     monkeypatch.setattr(dependency_checks, "VERSION_PROBE_TIMEOUT", 2)
@@ -287,7 +391,7 @@ def test_a_timed_out_probe_is_retried_with_a_longer_limit(host, monkeypatch):
 
 
 def test_a_probe_that_times_out_twice_is_slow_to_start(host, monkeypatch):
-    blocked = _tool(host, "samtools", "time.sleep(60)")
+    blocked = _sleep_tool(host, "samtools")
     with monkeypatch.context() as patch:
         run, attempts = _expire_captures(
             process_registry.run_captured_pipes, blocked, 1, 2
@@ -302,7 +406,7 @@ def test_a_probe_that_times_out_twice_is_slow_to_start(host, monkeypatch):
     assert str(error.value).endswith("did not finish in 1 seconds, nor in 2 on a retry")
     assert [timeout for _, timeout in attempts] == [1, 2]
     # Not cached: once the tool starts promptly, the same process finds it.
-    _tool(host, "samtools", 'print("samtools 1.21")')
+    _echo_tool(host, "samtools", out=("samtools 1.21",))
     assert get_tool_version("samtools") == "samtools 1.21"
 
 
@@ -310,7 +414,11 @@ def test_a_probe_that_times_out_twice_is_slow_to_start(host, monkeypatch):
 def test_a_probe_gives_the_tool_no_input(host, monkeypatch):
     """A tool that reads its input must not wait on the user's terminal: here,
     a pipe that never closes."""
-    _tool(host, "samtools", 'sys.stdin.read(); print("samtools 1.21")')
+    _sh_tool(
+        host,
+        "samtools",
+        "while IFS= read -r _; do :; done\nprintf '%s\\n' 'samtools 1.21'",
+    )
     monkeypatch.setattr(dependency_checks, "VERSION_PROBE_TIMEOUT", 2)
     monkeypatch.setattr(dependency_checks, "VERSION_PROBE_RETRY_TIMEOUT", 2)
     read_end, write_end = os.pipe()
@@ -332,7 +440,7 @@ def test_a_probe_gives_the_tool_no_input(host, monkeypatch):
 @posix_pixi
 def test_a_tool_in_another_installed_environment_is_probed_there(host, fake_pixi):
     prefix = fake_pixi.env("pacbio", locked=("sniffles",))
-    python_tool(prefix / "bin", "sniffles", 'print("Sniffles2 2.6.3")')
+    _echo_tool(prefix / "bin", "sniffles", out=("Sniffles2 2.6.3",))
 
     assert get_tool_version("sniffles") == "Sniffles2 2.6.3"
 
@@ -367,11 +475,11 @@ def test_1723_probe_version_changes_after_optional_environment_reinstall(
     host, fake_pixi
 ):
     prefix = fake_pixi.env("pacbio", locked=("sniffles",))
-    python_tool(prefix / "bin", "sniffles", 'print("Sniffles2 2.6.3")')
+    _echo_tool(prefix / "bin", "sniffles", out=("Sniffles2 2.6.3",))
     assert get_tool_version("sniffles") == "Sniffles2 2.6.3"
 
     fake_pixi.uninstall("pacbio")
-    python_tool(prefix / "bin", "sniffles", 'print("Sniffles2 2.7.0")')
+    _echo_tool(prefix / "bin", "sniffles", out=("Sniffles2 2.7.0",))
     fake_pixi.install("pacbio")
 
     assert get_tool_version("sniffles") == "Sniffles2 2.7.0"
@@ -383,20 +491,27 @@ def test_1723_parallel_probes_preserve_order_and_scoped_config(host, tmp_path):
         host,
         "samtools",
         f"""
-for _ in range(500):
+for _ in range(2000):
     if os.path.isfile({str(marker)!r}):
         break
-    time.sleep(0.02)
+    time.sleep(0.005)
 else:
     sys.exit(127)
 print("samtools 1.21")
 """,
     )
-    granite = _tool(
-        tmp_path / "configured",
-        "granite",
-        f'open({str(marker)!r}, "w").close(); print("granite (0.5.0)")',
-    )
+    if sys.platform != "win32":
+        granite = _sh_tool(
+            tmp_path / "configured",
+            "granite",
+            f": > {shlex.quote(str(marker))}\nprintf '%s\\n' 'granite (0.5.0)'",
+        )
+    else:
+        granite = _tool(
+            tmp_path / "configured",
+            "granite",
+            f'open({str(marker)!r}, "w").close(); print("granite (0.5.0)")',
+        )
     config = tmp_path / "config.toml"
     config.write_text(f"granite_executable = {json.dumps(granite)}\n", encoding="utf-8")
 
@@ -420,9 +535,13 @@ print("samtools 1.21")
 
 
 def test_verify_rejects_a_pre_1_0_samtools(host):
-    old = 'print("Program: samtools"); print("Version: 0.1.19-44428cd"); sys.exit(1)'
-    _tool(host, "samtools", old)
-    _tool(host, "bcftools", 'print("bcftools 1.21")')
+    _echo_tool(
+        host,
+        "samtools",
+        out=("Program: samtools", "Version: 0.1.19-44428cd"),
+        code=1,
+    )
+    _echo_tool(host, "bcftools", out=("bcftools 1.21",))
 
     verify_dependencies(["bcftools"])
     with pytest.raises(WGSExtractError, match=r"samtools version Version: 0\.1\.19"):
@@ -432,7 +551,7 @@ def test_verify_rejects_a_pre_1_0_samtools(host):
 @pytest.mark.parametrize("version, accepted", [("1.9", False), ("1.10", True)])
 def test_verify_requires_a_samtools_with_write_index(host, version, accepted):
     """#545 review: align writes its index with samtools 1.10's --write-index."""
-    _tool(host, "samtools", f'print("samtools {version}")')
+    _echo_tool(host, "samtools", out=(f"samtools {version}",))
 
     if accepted:
         verify_dependencies(["samtools"])
@@ -442,7 +561,7 @@ def test_verify_requires_a_samtools_with_write_index(host, version, accepted):
 
 
 def test_verify_rejects_a_samtools_that_crashes(host):
-    _tool(host, "samtools", 'crash("SIGILL")')
+    _crash_tool(host, "samtools", "SIGILL")
 
     with pytest.raises(WGSExtractError) as error:
         verify_dependencies(["samtools"])
@@ -450,9 +569,9 @@ def test_verify_rejects_a_samtools_that_crashes(host):
 
 
 def test_check_all_dependencies_marks_crashing_tools_missing(host):
-    samtools = _tool(host, "samtools", 'print("samtools 1.21")')
-    _tool(host, "bcftools", 'crash("SIGSEGV")')
-    _tool(host, "sniffles", 'print("Sniffles2 2.6.3")')
+    samtools = _echo_tool(host, "samtools", out=("samtools 1.21",))
+    _crash_tool(host, "bcftools", "SIGSEGV")
+    _echo_tool(host, "sniffles", out=("Sniffles2 2.6.3",))
 
     results = check_all_dependencies(
         ["python3", "samtools", "bcftools"], ["sniffles", "minimap2"]
@@ -495,7 +614,7 @@ def test_deps_check_follows_wgse_deepvariant_into_its_pixi_environment_719(
     prefix = fake_pixi.env("deepvariant", locked=("wgse-deepvariant",), installed=False)
     (prefix / "bin" / "python").unlink()
     fake_pixi.set(host_python=False)
-    python_tool(prefix / "bin", "wgse-deepvariant", 'print("deepvariant 0.2.0")')
+    _echo_tool(prefix / "bin", "wgse-deepvariant", out=("deepvariant 0.2.0",))
 
     (missing,) = check_all_dependencies([], ["wgse-deepvariant"])["optional"]
     assert missing["path"] is None
@@ -514,8 +633,8 @@ def test_a_slow_lockfile_query_still_gives_the_install_hint(
     host, tmp_path, monkeypatch
 ):
     """#518: a pixi query that stalled past its limit on a cold Windows start
-    dropped minimap2's install hint from `deps check`; it is retried."""
-    blocked = _tool(tmp_path, "blocked-pixi", "time.sleep(60)")
+    dropped minimap2's install hint from `tools check`; it is retried."""
+    blocked = _sleep_tool(tmp_path, "blocked-pixi")
     first, retry = pixi_tools.PIXI_QUERY_TIMEOUTS
     run, attempts = _expire_captures(process_registry.run_captured, blocked, first)
     monkeypatch.setattr(pixi_tools, "run_captured", run)
@@ -534,7 +653,7 @@ def test_a_slow_lockfile_query_still_gives_the_install_hint(
 
 
 def test_log_dependency_info(host, caplog):
-    samtools = _tool(host, "samtools", 'print("samtools 1.21")')
+    samtools = _echo_tool(host, "samtools", out=("samtools 1.21",))
     caplog.set_level(logging.DEBUG)
 
     dependency_checks.log_dependency_info(["samtools", "bwa"])
@@ -547,7 +666,7 @@ def test_log_dependency_info(host, caplog):
 def test_2644_log_dependency_info_skips_probes_when_debug_disabled(
     host, caplog, monkeypatch
 ):
-    _tool(host, "samtools", 'print("samtools 1.21")')
+    _echo_tool(host, "samtools", out=("samtools 1.21",))
     caplog.set_level(logging.INFO)
     monkeypatch.setattr(
         dependency_checks,
@@ -560,28 +679,28 @@ def test_2644_log_dependency_info_skips_probes_when_debug_disabled(
     assert caplog.text == ""
 
 
-# `deps check`
+# `tools check`
 
 
 def test_deps_check_tool_prints_its_path(host, capsys):
-    samtools = _tool(host, "samtools", "")
+    samtools = _echo_tool(host, "samtools")
 
-    found = api.deps.check(api.DepsCheckParams(tool="samtools"))
+    found = api.tools.check(api.ToolsCheckParams(tool="samtools"))
     assert _same_path(found.text.removesuffix("\n"), samtools)
     assert _same_path(found.details["path"], samtools)
 
     with pytest.raises(api.CommandFailed) as error:
-        api.deps.check(api.DepsCheckParams(tool="bwa"))
+        api.tools.check(api.ToolsCheckParams(tool="bwa"))
     assert error.value.exit_code == 3
     assert str(error.value).startswith("Tool not found: bwa. Run: ")
 
 
 def test_deps_check_tool_with_debug_logs_its_path_instead(host, capsys):
-    samtools = _tool(host, "samtools", "")
+    samtools = _echo_tool(host, "samtools")
 
-    parser, _ = build_parser()
+    parser, _ = cached_lazy_parser()
     for argv, printed in (([], True), (["--debug"], False)):
-        args = parser.parse_args(["deps", "check", "--tool", "samtools", *argv])
+        args = parser.parse_args(["tools", "check", "--tool", "samtools", *argv])
         args.func(args)
         out = capsys.readouterr().out.removesuffix("\n")
         assert _same_path(out, samtools) if printed else out == ""
@@ -589,7 +708,7 @@ def test_deps_check_tool_with_debug_logs_its_path_instead(host, capsys):
 
 def test_1356_deps_check_and_launch_explain_smart_app_control(host, monkeypatch):
     _mandatory_tools(host, without=("bwa",))
-    executable = _tool(host, "bwa", "")
+    executable = _echo_tool(host, "bwa")
     real_popen = subprocess.Popen
 
     def launch(argv, *args, **kwargs):
@@ -600,7 +719,7 @@ def test_1356_deps_check_and_launch_explain_smart_app_control(host, monkeypatch)
         return real_popen(argv, *args, **kwargs)
 
     monkeypatch.setattr(subprocess, "Popen", launch)
-    result = api.deps.check(api.DepsCheckParams(), check=False)
+    result = api.tools.check(api.ToolsCheckParams(), check=False)
     assert result.exit_code == 3
     assert "bwa" in result.error.message and "Smart App Control" in result.error.message
     assert "[blocked]" in next(
@@ -637,7 +756,7 @@ def test_1356_version_probe_names_blocked_children_with_apostrophes(
     host, tool, child_name, diagnostic
 ):
     child = rf"C:\O'Brien Tools\{child_name}"
-    _tool(host, tool, f"err({diagnostic.format(child)!r}); sys.exit(1)")
+    _echo_tool(host, tool, err=(diagnostic.format(child),), code=1)
 
     version = get_tool_version(tool)
     assert version is not None and version.startswith("Error:")
@@ -649,14 +768,43 @@ def test_1356_version_probe_names_blocked_children_with_apostrophes(
 OPTIONAL_TOOLS = ("fastqc", "fastp", "curl")
 
 
-def _mandatory_tools(host: Path, *, without: tuple[str, ...] = ()) -> None:
+@pytest.fixture(scope="module")
+def _shared_mandatory_bin(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[Path]:
+    bindir = tmp_path_factory.mktemp("mandatory-tools")
+    created: list[Path] = []
+    for tool in required_dependency_tools():
+        if tool not in OPTIONAL_TOOLS:
+            path = Path(_echo_tool(bindir, tool, out=(f"{tool} 1.21",)))
+            if sys.platform != "win32":
+                path.chmod(0o555)
+            created.append(path)
+    try:
+        yield bindir
+    finally:
+        if sys.platform != "win32":
+            for path in created:
+                if path.exists():
+                    path.chmod(0o755)
+
+
+def _mandatory_tools(
+    host: Path,
+    *,
+    without: tuple[str, ...] = (),
+    shared_bin: Path | None = None,
+) -> None:
     for tool in required_dependency_tools():
         if tool not in without + OPTIONAL_TOOLS:
-            _tool(host, tool, f'print("{tool} 1.21")')
+            if shared_bin is not None and sys.platform != "win32":
+                os.symlink(shared_bin / tool, host / tool)
+            else:
+                _echo_tool(host, tool, out=(f"{tool} 1.21",))
 
 
 def _report(monkeypatch, encoding: str | None) -> tuple[dict[str, str], str | None]:
-    """Run `deps check` with stdout in this encoding (None: a StringIO, which
+    """Run `tools check` with stdout in this encoding (None: a StringIO, which
     has none). Returns its rows by tool name, and the error it ends with."""
     stdout = (
         io.StringIO()
@@ -664,7 +812,7 @@ def _report(monkeypatch, encoding: str | None) -> tuple[dict[str, str], str | No
         else io.TextIOWrapper(io.BytesIO(), encoding=encoding)
     )
     monkeypatch.setattr(sys, "stdout", stdout)
-    result = api.deps.check(api.DepsCheckParams(), check=False)
+    result = api.tools.check(api.ToolsCheckParams(), check=False)
     error = result.error.message if result.error else None
     rows = {line.split()[1]: line for line in result.text.splitlines() if " " in line}
     return rows, error
@@ -680,9 +828,18 @@ def _report(monkeypatch, encoding: str | None) -> tuple[dict[str, str], str | No
     ],
     ids=["utf-8", "no encoding", "ascii"],
 )
-def test_deps_check_report(host, monkeypatch, encoding, found, warning, missing):
-    _mandatory_tools(host, without=("bwa",))
-    _tool(host, "fastp", 'print("fastp 0.24.0")')
+def test_deps_check_report(
+    host,
+    monkeypatch,
+    _shared_mandatory_bin,
+    reuse_tool_versions,
+    encoding,
+    found,
+    warning,
+    missing,
+):
+    _mandatory_tools(host, without=("bwa",), shared_bin=_shared_mandatory_bin)
+    _echo_tool(host, "fastp", out=("fastp 0.24.0",))
 
     rows, error = _report(monkeypatch, encoding)
 
@@ -703,11 +860,13 @@ def test_deps_check_report(host, monkeypatch, encoding, found, warning, missing)
 @pytest.mark.parametrize(
     ("machine", "listed"), [("x86_64", False), ("arm64", True)], ids=["intel", "arm"]
 )
-def test_deps_check_lists_clair3_only_where_it_runs(host, monkeypatch, machine, listed):
+def test_deps_check_lists_clair3_only_where_it_runs(
+    host, monkeypatch, _shared_mandatory_bin, reuse_tool_versions, machine, listed
+):
     """#640: Bioconda has no Clair3 2.x for Intel macOS and `call small --caller clair3`
-    refuses it there, so `deps check` names it unavailable, not an old one on PATH."""
-    _mandatory_tools(host)
-    _tool(host, "run_clair3.sh", 'print("Clair3 v1.0.10")')
+    refuses it there, so `tools check` names it unavailable, not an old one on PATH."""
+    _mandatory_tools(host, shared_bin=_shared_mandatory_bin)
+    _echo_tool(host, "run_clair3.sh", out=("Clair3 v1.0.10",))
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(platform, "machine", lambda: machine)
 
@@ -728,12 +887,18 @@ def test_deps_check_lists_clair3_only_where_it_runs(host, monkeypatch, machine, 
     ids=["linux-x86", "apple-silicon", "linux-arm"],
 )
 def test_deps_check_lists_run_deepvariant_only_where_it_is_used(
-    host, monkeypatch, system, machine, listed
+    host,
+    monkeypatch,
+    _shared_mandatory_bin,
+    reuse_tool_versions,
+    system,
+    machine,
+    listed,
 ):
     """#665: ARM64 hosts, Apple Silicon too, run only the native image, never
-    Google's x86-64 run_deepvariant, so `deps check` names it unavailable."""
-    _mandatory_tools(host)
-    _tool(host, "run_deepvariant", 'print("1.10.0")')
+    Google's x86-64 run_deepvariant, so `tools check` names it unavailable."""
+    _mandatory_tools(host, shared_bin=_shared_mandatory_bin)
+    _echo_tool(host, "run_deepvariant", out=("1.10.0",))
     monkeypatch.setattr(sys, "platform", system)
     monkeypatch.setattr(platform, "machine", lambda: machine)
 
@@ -748,11 +913,17 @@ def test_deps_check_lists_run_deepvariant_only_where_it_is_used(
     ("encoding", "marker"), [("utf-8", "🔵"), ("ascii", "ALT")], ids=["utf-8", "ascii"]
 )
 def test_deps_check_report_marks_a_tool_from_another_environment(
-    host, fake_pixi, monkeypatch, encoding, marker
+    host,
+    fake_pixi,
+    monkeypatch,
+    _shared_mandatory_bin,
+    reuse_tool_versions,
+    encoding,
+    marker,
 ):
-    _mandatory_tools(host)
+    _mandatory_tools(host, shared_bin=_shared_mandatory_bin)
     prefix = fake_pixi.env("pacbio", locked=("sniffles",))
-    python_tool(prefix / "bin", "sniffles", 'print("Sniffles2 2.6.3")')
+    _echo_tool(prefix / "bin", "sniffles", out=("Sniffles2 2.6.3",))
 
     rows, error = _report(monkeypatch, encoding)
 
@@ -782,7 +953,7 @@ def test_is_pixi_tool_command(command, expected):
 
 def test_pixi_installed_in_a_folder_with_spaces_is_the_tools_runtime(monkeypatch):
     """A Windows install outside the default folders (here D:\\WGSE App) quotes
-    Pixi's path; deps check reported those tools as native, not from Pixi."""
+    Pixi's path; tools check reported those tools as native, not from Pixi."""
     from wgsextract_cli.core import runtime
     from wgsextract_cli.core.dependencies import get_tool_runtime
 

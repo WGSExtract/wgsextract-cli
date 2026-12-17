@@ -68,8 +68,12 @@ def build_gui_artifacts(
     )
     try:
         resources = mount / "WGSExtract.app" / "Contents" / "Resources"
-        tauri = (resources / "node" / "bin" / "node").is_file()
-        if tauri:
+        has_daemon = (resources / "daemon" / "wgsextractd").is_file()
+        has_legacy_node = (resources / "node" / "bin" / "node").is_file()
+        tauri = has_daemon or has_legacy_node
+        if has_daemon:
+            pass  # wgsextractd ships its own `test-bundle` subcommand.
+        elif has_legacy_node:
             runner = resources / "app/dist/web/src/server/bundle-test-cli.js"
             if not runner.is_file():
                 raise FileNotFoundError(
@@ -143,8 +147,19 @@ cargo xwin --version 2>/dev/null || cargo install --locked cargo-xwin
 curl -fsSL https://nodejs.org/dist/v24.22.0/node-v24.22.0-linux-x64.tar.xz | tar -xJ -C /opt
 export PATH=/opt/node-v24.22.0-linux-x64/bin:$PATH
 mkdir -p /build/src && tar -xzf /out/src.tar.gz -C /build/src
-cd /build/src
-npm ci --prefix platform/typescript --no-audit --no-fund >/dev/null
+if [ -f /build/src/daemon/go.mod ]; then
+  GO_VER="$(awk '/^go / {print $2; exit}' /build/src/daemon/go.mod)"
+  curl -fsSL "https://go.dev/dl/go${GO_VER}.linux-amd64.tar.gz" | tar -xz -C /opt
+  export PATH=/opt/go/bin:$PATH
+  cd /build/src/gui
+else
+  cd /build/src
+fi
+if [ -f app/package.json ]; then
+  npm ci --prefix app --no-audit --no-fund >/dev/null
+else
+  npm ci --prefix platform/typescript --no-audit --no-fund >/dev/null
+fi
 make package PLATFORM=tauri-windows-cross PYTHON=python3
 cp out/release/tauri-windows/*-setup.exe /out/
 chown -R "$HOST_UID:$HOST_GID" /out
@@ -161,7 +176,14 @@ set -eu
 curl -fsSL https://nodejs.org/dist/v24.22.0/node-v24.22.0-linux-x64.tar.xz | tar -xJ -C /opt
 export PATH=/opt/node-v24.22.0-linux-x64/bin:$PATH
 mkdir -p /build/src && tar -xzf /out/src.tar.gz -C /build/src
-cd /build/src/platform/typescript
+if [ -f /build/src/daemon/go.mod ]; then
+  GO_VER="$(awk '/^go / {print $2; exit}' /build/src/daemon/go.mod)"
+  curl -fsSL "https://go.dev/dl/go${GO_VER}.linux-amd64.tar.gz" | tar -xz -C /opt
+  export PATH=/opt/go/bin:$PATH
+  cd /build/src/gui/app
+else
+  cd /build/src/platform/typescript
+fi
 npm ci --no-audit --no-fund >/dev/null
 # The target volume persists between builds (for speed); an earlier version's
 # .deb would still be in the bundle dir.
@@ -207,14 +229,27 @@ def in_container(
     checkout's files (at /out/src.tar.gz); it leaves its products in out."""
     if sys.platform == "win32":
         raise OSError("Building the Linux GUI in a container requires a Unix host")
-    listed = run(
-        ["git", "ls-files", "-co", "--exclude-standard", "-z"],
-        cwd=gui_repo, capture_output=True,
-    ).stdout.split("\0")  # fmt: skip
+    repo_parent = gui_repo.parent
+    has_monorepo_daemon = (repo_parent / "daemon" / "go.mod").is_file()
+    if has_monorepo_daemon:
+        subtrees = [gui_repo.name, "daemon"]
+        if (repo_parent / "src" / "wgsextract_cli" / "policy").is_dir():
+            subtrees.append("src/wgsextract_cli/policy")
+        listed = run(
+            ["git", "ls-files", "-co", "--exclude-standard", "-z", "--", *subtrees],
+            cwd=repo_parent, capture_output=True,
+        ).stdout.split("\0")  # fmt: skip
+        archive_root = repo_parent
+    else:
+        listed = run(
+            ["git", "ls-files", "-co", "--exclude-standard", "-z"],
+            cwd=gui_repo, capture_output=True,
+        ).stdout.split("\0")  # fmt: skip
+        archive_root = gui_repo
     with tarfile.open(out / "src.tar.gz", "w:gz") as tar:
         for rel in filter(None, listed):
-            if (gui_repo / rel).exists():
-                tar.add(gui_repo / rel, arcname=rel, recursive=False)
+            if (archive_root / rel).exists():
+                tar.add(archive_root / rel, arcname=rel, recursive=False)
     for used in ("docker:gui-build", f"docker:{apt_cache.UBUNTU_IMAGE}"):
         mark_used(used)
     apt_cache.run_with_apt(

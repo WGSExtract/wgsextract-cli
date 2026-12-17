@@ -11,13 +11,16 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from wgsextract_cli.core.artifact_facts import (
-    assembly_of,
     header_lengths,
     header_samples,
     read_header,
     read_header_stream,
 )
-from wgsextract_cli.core.builds import build_from_reference_header
+from wgsextract_cli.core.builds import (
+    build_from_contig_lengths,
+    build_from_reference_header,
+    has_contig_build_conflict,
+)
 from wgsextract_cli.core.mygenomes.files import (
     Role,
     microarray_vendor,
@@ -29,34 +32,30 @@ from wgsextract_cli.core.paths import (
     is_cloud_offline_path,
 )
 
-# A Y-only or mtDNA-only file has no chr1 to tell its build by; its one
-# chromosome's length does. chrY differs in each assembly. The mitochondrion
-# is the rCRS (16,569 bp) in GRCh38, T2T and most GRCh37 releases, so it reads
-# as hg38; only UCSC hg19 kept the Yoruba sequence (16,571 bp).
-_CHRY_LENGTH_BUILDS = {59373566: "hg19", 57227415: "hg38", 62460029: "t2t"}
+# A mtDNA-only file has no chr1 or chrY to tell its build by; the
+# mitochondrion is the rCRS (16,569 bp) in GRCh38, T2T and most GRCh37
+# releases, so it reads as hg38; only UCSC hg19 kept the Yoruba sequence
+# (16,571 bp).
 _MT_LENGTH_BUILDS = {16569: "hg38", 16571: "hg19"}
-_CHRY_NAMES = ("chrY", "Y")
 _MT_NAMES = ("chrM", "chrMT", "MT", "M")
 # An mtDNA FASTA is about 17 KB; a bigger one is a genome, not worth reading here.
 _MT_FASTA_LIMIT = 64 << 10
 _REFERENCE_LINE = re.compile(r"^##reference=(.+)$", re.MULTILINE)
 
 
-def _partial_build(lengths: Mapping[str, int]) -> str | None:
-    """The build of a file that holds only chrY or only the mitochondrion."""
-    for names, builds in (
-        (_CHRY_NAMES, _CHRY_LENGTH_BUILDS),
-        (_MT_NAMES, _MT_LENGTH_BUILDS),
-    ):
-        for name in names:
-            if name in lengths and (build := builds.get(lengths[name])):
-                return build
+def _mt_only_build(lengths: Mapping[str, int]) -> str | None:
+    """The build of a file that holds only the mitochondrion."""
+    for name in _MT_NAMES:
+        if name in lengths and (build := _MT_LENGTH_BUILDS.get(lengths[name])):
+            return build
     return None
 
 
 def _header_build(header: str) -> str | None:
     lengths = header_lengths(header)
-    if build := assembly_of(lengths) or _partial_build(lengths):
+    if has_contig_build_conflict(lengths):
+        return None
+    if build := build_from_contig_lengths(lengths) or _mt_only_build(lengths):
         return build
     # A VCF may name its contigs without lengths; its reference line may say.
     reference = _REFERENCE_LINE.search(header)

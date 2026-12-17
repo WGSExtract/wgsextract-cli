@@ -89,7 +89,7 @@ test("#2287: navigation, workspace, setup and starter-reference names are user-f
   assert.equal(message("next.settings.next"), "New interface");
   assert.equal(message("next.references.bootstrap"), "Starter reference files");
   assert.equal(message("app.nextSetup.coreRuntime"), "Bundled programs");
-  assert.equal(message("next.access.phone.signInTitle"), "Sign in from other devices");
+  assert.equal(message("next.shell.reportIssue"), "Report issue");
 
   const sidebarKeys = [
     "next.shell.library",
@@ -101,7 +101,7 @@ test("#2287: navigation, workspace, setup and starter-reference names are user-f
     "next.shell.references",
     "next.shell.programTools",
     "next.shell.learn",
-    "next.access.phone.title",
+    "next.shell.reportIssue",
     "next.shell.settings",
     "next.shell.switchClassic",
   ];
@@ -119,9 +119,7 @@ test("#2287: navigation, workspace, setup and starter-reference names are user-f
     "next.settings.next",
     "next.references.bootstrap",
     "app.nextSetup.coreRuntime",
-    "next.access.phone.signInTitle",
-    "next.access.phone.signInBody",
-    "next.access.phone.openSettings",
+    "next.shell.reportIssue",
   ];
   const noStaleAnalysisTools = [
     "next.jobs.failure.analysisTools",
@@ -173,7 +171,7 @@ test("#2287: navigation, workspace, setup and starter-reference names are user-f
   }
   setLocale("fr");
   assert.equal(message("next.jobs.failure.analysisTools"), "Ouvrir les programmes installés");
-  assert.equal(message("next.access.phone.openSettings"), "Ouvrir l’accès à distance dans les paramètres");
+  assert.equal(message("next.shell.reportIssue"), "Signaler un problème");
   assert.equal(message("next.references.jobs"), "Ouvrir les travaux");
 });
 
@@ -205,4 +203,42 @@ test("#2283: action labels omit offline across locales while Library privacy and
   assert.equal(message("next.settings.stayOffline"), "Stay offline");
   assert.match(message("next.shell.libraryHelp"), /nothing is copied or uploaded/i);
   assert.match(message("next.data.recipe.per-run-lookups-are-unavailable-in"), /without network access/i);
+});
+
+test("lazy locale loader loads non-English catalogues once and falls back cleanly on error", async (t) => {
+  const {
+    activeLocale,
+    ensureLocaleLoaded,
+    installCatalogues,
+    message,
+    registerCatalogueLoaders,
+    setLocale,
+    snapshotCatalogues,
+  } = await import("../src/locale.ts");
+  const full = snapshotCatalogues();
+  const previous = activeLocale();
+  t.after(() => {
+    registerCatalogueLoaders({});
+    if (full) installCatalogues(full);
+    setLocale(previous);
+  });
+
+  installCatalogues({ en: { "test.hello": "Hello" } });
+  let deLoads = 0;
+  registerCatalogueLoaders({
+    de: () => {
+      deLoads += 1;
+      return Promise.resolve({ default: { "test.hello": "Hallo" } });
+    },
+    fr: () => Promise.reject(new Error("chunk unavailable")),
+  });
+
+  setLocale("de");
+  await Promise.all([ensureLocaleLoaded("de"), ensureLocaleLoaded("de")]);
+  assert.equal(deLoads, 1, "concurrent locale loads must be deduplicated");
+  assert.equal(message("test.hello"), "Hallo");
+
+  setLocale("fr");
+  await ensureLocaleLoaded("fr");
+  assert.equal(message("test.hello"), "Hello", "failed chunk load falls back to English");
 });

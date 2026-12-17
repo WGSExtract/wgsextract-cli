@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { message } from "../locale.ts";
+  import { desktopLocation } from "../desktop-location.ts";
+  import { formatList, message } from "../locale.ts";
   import { onMount, untrack } from "svelte";
+  import { disallowedForOperation } from "../use-type.ts";
   import ToolForm from "./ToolForm.svelte";
   import JobReceipt from "./JobReceipt.svelte";
   import { readOperations, type Operation } from "./api.ts";
@@ -68,6 +70,7 @@
   let operations = $state<Operation[]>();
   let failure = $state(false);
   const scope = new AbortController();
+  const { useType } = desktopLocation();
   const available = $derived(new Map(operations?.map((op) => [op.op, op])));
   const toolOps = $derived(tool.slug === "scores" ? [scoresOp, ...ops] : ops);
   const offered = $derived(toolOps.filter((op) => available.has(op)));
@@ -133,7 +136,7 @@
     if (key === undefined || !file) return;
     const ops = offered;
     const inference = new AbortController();
-    void opForFiles(ops, [file], inference.signal).then((op) => {
+    void opForFiles(ops, [file], inference.signal, tool.slug).then((op) => {
       if (!inference.signal.aborted) inferred = { key, ops, op };
     });
     return () => inference.abort();
@@ -157,7 +160,7 @@
 {#if linkAmbiguous}
   <p role="alert">{text.linkAmbiguous}</p>
   <a class="back" href={href()}>{message("next.ui.tools.toolsPage.back-to-tool-options")}</a>
-{:else if tool.slug === "gene" && openViewer && receiptSlug === null && (!preferred || preferred === "info/gene")}
+{:else if tool.slug === "gene" && openViewer && receiptSlug === null && (!preferred || preferred === "lookup/gene")}
   {#if (!personSlug && !fileSlug) || library !== undefined}
     {#key `${route}:${person ?? ""}:${file ?? ""}`}<GenePage {library} {person} {file} {openViewer} />{/key}
   {:else}
@@ -179,8 +182,19 @@
 {:else if !selected}
   <p>
     {preferred
-      ? message("next.ui.tools.toolsPage.the-connected-server-does-not-offer", { preferred: preferred })
-      : message("next.ui.tools.toolsPage.the-connected-server-does-not-offer-2", { value1: ops.join(" or ") })}
+      ? message("next.ui.tools.toolsPage.the-connected-server-does-not-offer", {
+          preferred: operationLabel(
+            preferred,
+            preferred === "qc/coverage" && tool.slug === "coverage-sample" ? "quick" : undefined
+          ),
+        })
+      : message("next.ui.tools.toolsPage.the-connected-server-does-not-offer-2", {
+          value1: formatList(
+            ops.map((op) =>
+              operationLabel(op, op === "qc/coverage" && tool.slug === "coverage-sample" ? "quick" : undefined)
+            )
+          ),
+        })}
   </p>
   {#if offered.length}<a class="ui-button" data-size="small" href={href()}>
       {message("next.ui.tools.toolsPage.choose-an-available-operation")}
@@ -205,14 +219,18 @@
             ? message("next.recipe.outputMode")
             : message("next.recipe.operation")}
         value={selected}
-        options={toolOps.map((op) => ({
-          value: op,
-          label:
+        options={toolOps.map((op) => {
+          const baseLabel =
             tool.slug === "scores" && op === scoresOp
               ? message("next.recipe.combineScores")
-              : (operationLabels[op] ?? recipeFor(op, tool.slug)?.action ?? operationLabel(op)),
-          disabled: !available.has(op),
-        }))}
+              : (operationLabels[op] ?? recipeFor(op, tool.slug)?.action ?? operationLabel(op));
+          const restricted = disallowedForOperation(op, useType()).some((item) => item.status === "disallowed");
+          return {
+            value: op,
+            label: restricted ? `${baseLabel} · ${message("next.policy.unavailableTag")}` : baseLabel,
+            disabled: !available.has(op),
+          };
+        })}
         change={(op: string) => navigate(href(op))}
       />
     </div>

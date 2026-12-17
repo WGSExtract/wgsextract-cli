@@ -6,20 +6,28 @@
   import { batchText as batchCopy } from "../../batch/strings.ts";
   import type { BatchPlan } from "../../batch/plan.ts";
   import type { BatchOutcome, createBatchRun } from "../../batch/run.svelte.ts";
+  import { desktopLocation } from "../../desktop-location.ts";
   import GenomeTable from "../../GenomeTable.svelte";
   import { ancestrySource, lineageOptions, supportsLineage } from "../../guided/ancestry.ts";
+  import { localPath } from "../../guided/operations.ts";
   import { useSavedResults, type SavedResult } from "../../guided/saved-results.svelte.ts";
-  import type { Job, Progress } from "../../jobs/api.ts";
+  import type { Job, JobsApi, Progress } from "../../jobs/api.ts";
   import { bytes, jobHref } from "../../jobs/format.ts";
   import type { ActiveWork } from "../../jobs/rail.ts";
+  import { sharedJobsStore } from "../../jobs/store.svelte.ts";
   import { historicYResultNotice, yResultForceNote } from "../../sample-sex.ts";
   import { preferredLineage, type LineageSummary } from "../../y-result.ts";
   import { diskSize, volumeName, type Disk, type GenomeFile, type JobUpdate, type Person } from "../../library.ts";
   import { text } from "../../strings.ts";
   import type { OpenViewer } from "../access/viewer.ts";
+  import TermLink from "../learn/TermLink.svelte";
   import LibraryEmpty from "./LibraryEmpty.svelte";
-  import { fileIssue } from "./model.ts";
+  import StorageBreakdown from "./StorageBreakdown.svelte";
+  import { latestMicroarrayStatsJob, type MicroarrayStatsRowAction } from "./microarray-stats.ts";
+  import { fileIssue, isMicroarray } from "./model.ts";
+  import { createPersonCalcRunner } from "./person-calc.svelte.ts";
   import { repairKey, type QuickFix } from "./repair-plan.ts";
+  import { summarizeStorageBreakdown } from "./storage-breakdown.ts";
 
   let {
     people,
@@ -27,6 +35,9 @@
     unlisted,
     files,
     jobs,
+    api,
+    onSubmitted,
+    refreshLibrary,
     rail,
     jobProgress,
     progress,
@@ -43,12 +54,16 @@
     batch,
     openViewer,
     confirmAnalysis,
+    disconnected,
   }: {
     people: Person[];
     unassigned: GenomeFile[];
     unlisted: GenomeFile[];
     files: GenomeFile[];
     jobs: ReadonlyMap<string, Job>;
+    api?: JobsApi;
+    onSubmitted?: (id: string) => void;
+    refreshLibrary?: () => void;
     rail: ActiveWork;
     jobProgress: (job: Job) => Progress | undefined;
     progress: Record<string, JobUpdate>;
@@ -65,9 +80,24 @@
     batch: ReturnType<typeof createBatchRun>;
     openViewer?: OpenViewer;
     confirmAnalysis?: (plan: BatchPlan, opener: HTMLElement) => void;
+    disconnected?: boolean;
   } = $props();
+  const { remote } = desktopLocation();
   const needsFix = $derived(files.filter(fileIssue));
   const singleFix = $derived(needsFix.length === 1 ? needsFix[0] : undefined);
+  const storage = $derived(summarizeStorageBreakdown(files));
+  const lineageOps = new Set(["lineage/y", "lineage/mt"]);
+  const chipOps = new Set(["info/chip"]);
+  const lineageFilesRevision = $derived(
+    people
+      .flatMap(({ files }) =>
+        files
+          .filter((file) => file.path && ancestrySource(file.path) && supportsLineage(file.path, "y"))
+          .map((file) => `${file.id}:${file.generation ?? ""}:${file.status}:${file.size_gb}`)
+      )
+      .sort()
+      .join("|")
+  );
   const history = useSavedResults(
     () =>
       people.flatMap(({ files }) =>
@@ -77,8 +107,55 @@
             : []
         )
       ),
-    () => historyRevision,
-    () => installed
+    () => `${historyRevision}|${lineageFilesRevision}`,
+    () => installed,
+    lineageOps
+  );
+  const rawFiles = $derived(
+    files.filter(
+      (file) => isMicroarray(file) && file.status === "ready" && !fileIssue(file) && file.path && localPath(file.path)
+    )
+  );
+  const rawFilesRevision = $derived(
+    rawFiles
+      .map((file) => `${file.id}:${file.generation ?? ""}:${file.status}:${file.size_gb}`)
+      .sort()
+      .join("|")
+  );
+  const chipHistory = useSavedResults(
+    () => (remote() ? [] : rawFiles.flatMap(({ path }) => (path ? [path] : []))),
+    () => `${historyRevision}|${rawFilesRevision}`,
+    () => installed && !remote(),
+    chipOps
+  );
+  const chipSaved = $derived(
+    rawFiles.flatMap((file) => {
+      if (!file.path) return [];
+      const lookup = chipHistory.forSource(file.path);
+      return lookup.state === "ready"
+        ? lookup.jobs.filter((job) => job.op === "info/chip").map((job) => ({ file, job }))
+        : [];
+    })
+  );
+  const jobsStore = sharedJobsStore();
+  const calc = jobsStore
+    ? createPersonCalcRunner({
+        jobs: () => jobsStore,
+        onSubmitted: (id) => onSubmitted?.(id),
+        onSucceeded: () => chipHistory.retry(),
+      })
+    : undefined;
+  const microarrayStats = $derived.by((): MicroarrayStatsRowAction | undefined =>
+    calc && installed && !remote()
+      ? {
+          calc,
+          api,
+          scopeKey: (file: GenomeFile, owner?: Person) => `${owner?.id ?? "unassigned"}:${file.id}`,
+          origin: (owner?: Person) => ({ surface: "library", ...(owner ? { people: [owner.name] } : {}) }),
+          latestJob: (file: GenomeFile) => latestMicroarrayStatsJob(file, chipSaved),
+          onSubmitted,
+        }
+      : undefined
   );
   let details = $state(false);
 
@@ -121,7 +198,9 @@
   <aside class="notice library-notice">
     <ListTodo size={18} aria-hidden="true" />
     <div><strong>{message("next.intake.attentionCount", { count: rail.attention })}</strong></div>
-    <a class="ui-button" data-size="small" href="/next/jobs">{message("next.intake.reviewJobs")}</a>
+    <div class="library-notice-actions">
+      <a class="ui-button" data-size="small" href="/next/jobs">{message("next.intake.reviewJobs")}</a>
+    </div>
   </aside>
 {/if}
 {#if !people.length && !files.length}
@@ -141,46 +220,52 @@
           <span>{singleFix ? `${singleFix.name} · ${fileIssue(singleFix)}` : text.reviewFixHelp}</span>
         {/if}
       </div>
-      {#if batch.progress}
-        <button
-          type="button"
-          class="ui-button"
-          data-size="small"
-          disabled={batch.stopping && !batch.cancelError}
-          onclick={batch.cancel}
-        >
-          {batchCopy.cancelRemaining}
-        </button>
-      {/if}
-      {#if quickFix && quickFix.count() && !batch.busy}
-        <button
-          type="button"
-          class="ui-button"
-          data-kind="primary"
-          data-size="small"
-          onclick={(event) => quickFix?.open(event.currentTarget)}
-        >
-          {text.quickFix(quickFix.count())}
-        </button>
+      {#if batch.progress || (quickFix && quickFix.count() && !batch.busy) || needsFix.length}
+        <div class="library-notice-actions">
+          {#if batch.progress}
+            <button
+              type="button"
+              class="ui-button"
+              data-size="small"
+              disabled={batch.stopping && !batch.cancelError}
+              onclick={batch.cancel}
+            >
+              {batchCopy.cancelRemaining}
+            </button>
+          {/if}
+          {#if quickFix && quickFix.count() && !batch.busy}
+            <button
+              type="button"
+              class="ui-button"
+              data-kind="primary"
+              data-size="small"
+              onclick={(event) => quickFix?.open(event.currentTarget)}
+            >
+              {text.quickFix(quickFix.count())}
+            </button>
+          {/if}
+          {#if needsFix.length}
+            <button type="button" class="ui-button" data-size="small" onclick={() => review(needsFix)}>
+              {text.reviewFix}
+            </button>
+            <button
+              type="button"
+              class="ui-button"
+              data-kind="quiet"
+              data-size="small"
+              aria-expanded={details}
+              aria-controls="library-repair-details"
+              onclick={() => {
+                details = !details;
+              }}
+            >
+              {text.details}
+            </button>
+          {/if}
+        </div>
       {/if}
       {#if batch.cancelError}<p role="alert">{batch.cancelError}</p>{/if}
       {#if needsFix.length}
-        <button type="button" class="ui-button" data-size="small" onclick={() => review(needsFix)}>
-          {text.reviewFix}
-        </button>
-        <button
-          type="button"
-          class="ui-button"
-          data-kind="quiet"
-          data-size="small"
-          aria-expanded={details}
-          aria-controls="library-repair-details"
-          onclick={() => {
-            details = !details;
-          }}
-        >
-          {text.details}
-        </button>
         <p id="library-repair-details" hidden={!details}>{text.repairDetails}</p>
       {/if}
     </aside>
@@ -211,6 +296,7 @@
       </button>
     </div>
   {/if}
+  <StorageBreakdown {files} />
   <GenomeTable
     {people}
     {unassigned}
@@ -225,13 +311,18 @@
     {unlist}
     {lineage}
     {quickFix}
+    {microarrayStats}
     {openViewer}
+    {disconnected}
+    {api}
+    onRepairSubmitted={onSubmitted}
+    {refreshLibrary}
   />
 {/if}
-{#if disks.length || files.length}
+{#if disks.length || storage.totalBytes > 0}
   <ul class="disk-note library-storage" aria-label={text.diskSpace}>
-    {#if files.length}<li>
-        {bytes(files.reduce((sum, file) => sum + file.size_gb, 0) * 1e9)}
+    {#if storage.totalBytes > 0}<li>
+        {bytes(storage.totalBytes)}
         {message("next.ui.routes.libraryPage.of-genome-files")}
       </li>{/if}
     {#each disks as disk (disk.id)}
@@ -243,8 +334,20 @@
 {/if}
 {#if files.length}
   <p class="disk-note library-file-help">
-    <a href="/next/learn/files">{message("next.ui.routes.libraryPage.bam-and-cram")}</a>
-    {message("next.ui.routes.libraryPage.hold-reads-fastq-holds-reads-not")}
+    <TermLink mode="tooltip" term="bam" /><span class="term-sep" aria-hidden="true">·</span><TermLink
+      mode="tooltip"
+      term="cram"
+    /><span class="term-sep" aria-hidden="true">·</span><TermLink mode="tooltip" term="fastq" /><span
+      class="term-sep"
+      aria-hidden="true"
+    >
+      ·
+    </span><TermLink mode="tooltip" term="vcf" /><span class="term-sep" aria-hidden="true">·</span><TermLink
+      mode="tooltip"
+      term="kit"
+    /><span class="term-sep" aria-hidden="true">·</span><a href="/next/learn/files">
+      {message("next.learn.lesson.files.title")}
+    </a>
   </p>
 {/if}
 {#if restore && unlisted.length}

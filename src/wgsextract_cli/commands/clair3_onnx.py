@@ -5,7 +5,10 @@ import platform
 import sys
 from pathlib import Path
 
-from wgsextract_cli.api._clair3_onnx import RefClair3OnnxParams, VcfClair3OnnxParams
+from wgsextract_cli.api._clair3_onnx import (
+    CallClair3OnnxParams,
+    ToolsModelClair3OnnxParams,
+)
 from wgsextract_cli.commands.vcf.clair3_models import pinned_models
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.paths import expand_path
@@ -81,7 +84,7 @@ def _worker(argv: list[str], *args: str | Path) -> None:
         raise WGSExtractError(f"Clair3 ONNX failed: {error}")
 
 
-def run_export(params: RefClair3OnnxParams) -> None:
+def run_export(params: ToolsModelClair3OnnxParams) -> None:
     checkpoint = Path(expand_path(params.checkpoint)).absolute()
     output = Path(expand_path(params.output)).absolute()
     _validate(params.stage, output, (checkpoint,), export=True)
@@ -104,13 +107,13 @@ def run_export(params: RefClair3OnnxParams) -> None:
     result.add_metrics(checkpoint_sha256=checkpoint_digest, onnx_sha256=digest)
 
 
-def run_inference(params: VcfClair3OnnxParams) -> None:
+def run_inference(params: CallClair3OnnxParams) -> None:
     if params.stage not in _ONNX_PINS:
         raise UsageError("Choose --stage pileup or full_alignment.")
     run_tensor_inference(params, graph_sha256=_ONNX_PINS[params.stage])
 
 
-def run_tensor_inference(params: VcfClair3OnnxParams, *, graph_sha256: str) -> None:
+def run_tensor_inference(params: CallClair3OnnxParams, *, graph_sha256: str) -> None:
     """Run the isolated CPU worker using a caller-supplied trusted graph pin."""
     model = Path(expand_path(params.model)).absolute()
     tensors = Path(expand_path(params.tensors)).absolute()

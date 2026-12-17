@@ -68,6 +68,7 @@ export function createInitialState(): WebUIState {
         loadingActionPrechecks: new Set(),
         exitCodeReference: new Map(),
         setupRun: null,
+        cliRuntimeReady: false,
         setupPreflight: null,
         setupPreflightError: "",
         setupPreflightKey: "",

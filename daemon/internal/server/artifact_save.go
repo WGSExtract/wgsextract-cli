@@ -117,21 +117,34 @@ func (s *Server) resolveBrowseSaveFolder(ctx context.Context, ws workspaceSnapsh
 		return "", &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid picker selection.", Code: "usage"}
 	}
 
-	browseQ := url.Values{
-		"root":  {rootID},
-		"path":  {relPath},
-		"files": {"all"},
-	}
-	var listing struct {
-		Entries   []browseEntry `json:"entries"`
-		Truncated bool          `json:"truncated"`
-	}
-	if herr := s.readUpstreamJSONWithSnapshot(ctx, ws, "/v1/browse", browseQ.Encode(), &listing); herr != nil {
-		return "", herr
-	}
-	allowedRoots, herr := s.fetchUpstreamAllowedPathsWithSnapshot(ctx, ws)
-	if herr != nil {
-		return "", herr
+	var allowedRoots []string
+	if ws.nativeLibrary != nil {
+		if _, err := ws.nativeLibrary.Browse(ctx, rootID, relPath, true); err != nil {
+			return "", &auth.HTTPError{Status: http.StatusForbidden, Message: "This selection is not available in the allowed folders.", Code: "path_not_allowed"}
+		}
+		var herr *auth.HTTPError
+		allowedRoots, herr = s.allowedPathsWithSnapshot(ctx, ws)
+		if herr != nil {
+			return "", herr
+		}
+	} else {
+		browseQ := url.Values{
+			"root":  {rootID},
+			"path":  {relPath},
+			"files": {"all"},
+		}
+		var listing struct {
+			Entries   []browseEntry `json:"entries"`
+			Truncated bool          `json:"truncated"`
+		}
+		if herr := s.readUpstreamJSONWithSnapshot(ctx, ws, "/v1/browse", browseQ.Encode(), &listing); herr != nil {
+			return "", herr
+		}
+		var herr *auth.HTTPError
+		allowedRoots, herr = s.fetchUpstreamAllowedPathsWithSnapshot(ctx, ws)
+		if herr != nil {
+			return "", herr
+		}
 	}
 
 	resolved, ok := resolveBrowsePathFromRoots(allowedRoots, rootID, relPath)

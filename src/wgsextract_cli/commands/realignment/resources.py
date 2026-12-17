@@ -20,6 +20,7 @@ from wgsextract_cli.core.chunked_alignment import (
     chunked_disk_phases,
     contigs,
 )
+from wgsextract_cli.core.gatk_engines import resolve_gatk_tool
 from wgsextract_cli.core.native_aligners import AlignerCommand
 from wgsextract_cli.core.remote_input import (
     input_size,
@@ -43,6 +44,11 @@ from .. import align as align_cmd
 from .preparation import (
     RealignJob,
 )
+
+
+def _ultima_gatk_available() -> bool:
+    tool, _ = resolve_gatk_tool()
+    return align_cmd.get_tool_path(tool) is not None
 
 
 class _ShortReadDisk(NamedTuple):
@@ -428,8 +434,7 @@ def _report_resource_estimates(
             fastq_dir=outdir if job.keep_fastq else configured_temp_directory(),
             duplicate_marking=(
                 "gatk-flow"
-                if job.platform == "ultima"
-                and align_cmd.get_tool_path("gatk") is not None
+                if job.platform == "ultima" and _ultima_gatk_available()
                 else None
             ),
         )

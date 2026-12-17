@@ -6,33 +6,70 @@ templates), so the genome-wide target is built from the templates. Every marker
 is an A in the reference.
 """
 
+from __future__ import annotations
+
 import gzip
+import hashlib
+import os
 import random
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from tests.htslib_helpers import (
-    bgzip_index,
-    needs_htslib,
-    run_wgsextract,
-    sam_to_bam,
-    write_fasta,
-)
-from tests.microarray_helpers import install_all_sites
+from tests._vcf_cli_helpers import install_cached_build_parser
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam, write_fasta
+from tests.microarray_helpers import install_all_sites, kit_text
+from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
-try:
-    import pysam as _pysam
-except ImportError:
-    _pysam = None
+_PYSAM_LOCK = threading.Lock()
+_PYSAM_SENTINEL = object()
+_PYSAM_MOD: Any = _PYSAM_SENTINEL
+
+
+def _get_pysam() -> Any | None:
+    global _PYSAM_MOD
+    if "pysam" in sys.modules and sys.modules["pysam"] is None:
+        return None
+    if _PYSAM_MOD is _PYSAM_SENTINEL:
+        try:
+            import pysam as mod
+        except ImportError:  # pragma: no cover - Windows/minimal fallback
+            _PYSAM_MOD = None
+        else:
+            _PYSAM_MOD = mod
+    return _PYSAM_MOD
+
+
+def _shared_basetemp_cache(
+    tmp_path_factory: pytest.TempPathFactory, namespace: str
+) -> Path:
+    basetemp = tmp_path_factory.getbasetemp()
+    root = basetemp.parent if os.environ.get("PYTEST_XDIST_WORKER") else basetemp
+    return root / f".wgse-{namespace}-cache"
+
+
+@pytest.fixture(autouse=True)
+def _fast_microarray_simulation_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+    reuse_tool_versions: None,
+) -> None:
+    del reuse_tool_versions
+    install_cached_build_parser(monkeypatch)
+    install_session_probe_cache(monkeypatch, tmp_path_factory)
+
 
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
@@ -79,14 +116,18 @@ def _templates(root: Path) -> None:
     templates = root / "microarray" / "raw_file_templates"
     (templates / "head").mkdir(parents=True)
     (templates / "body").mkdir()
-    (templates / "head" / "23andMe_V3.txt").write_text("# rsid\tchromosome\n", encoding="utf-8")  # fmt: skip
-    (templates / "body" / "23andMe_V3.txt").write_text(
-        "".join(f"{r}\t{CHROM_23ANDME[c]}\t{p}\t\n" for r, c, p in MARKERS), encoding="utf-8"
-    )  # fmt: skip
-    (templates / "head" / "FTDNA_V2.csv").write_text("RSID,CHROMOSOME\n", encoding="utf-8")  # fmt: skip
-    (templates / "body" / "FTDNA_V2.csv").write_text(
-        "".join(f'"{r}","{CHROM_23ANDME[c]}","{p}",\n' for r, c, p in MARKERS), encoding="utf-8"
-    )  # fmt: skip
+    (templates / "head" / "23andMe_V3.txt").write_bytes(b"# rsid\tchromosome\n")
+    (templates / "body" / "23andMe_V3.txt").write_bytes(
+        "".join(f"{r}\t{CHROM_23ANDME[c]}\t{p}\t\n" for r, c, p in MARKERS).encode(
+            "utf-8"
+        )
+    )
+    (templates / "head" / "FTDNA_V2.csv").write_bytes(b"RSID,CHROMOSOME\n")
+    (templates / "body" / "FTDNA_V2.csv").write_bytes(
+        "".join(f'"{r}","{CHROM_23ANDME[c]}","{p}",\n' for r, c, p in MARKERS).encode(
+            "utf-8"
+        )
+    )
 
 
 def _library(
@@ -129,13 +170,13 @@ def _bam(
                 f"{''.join(read)}\t{'I' * 100}\tRG:Z:s"
             )
     bam = sam_to_bam(lines, path)
-    run_wgsextract("sample", "set", "--input", bam, "--sex", sex)
+    run_wgsextract("library", "facts", "set", "--input", bam, "--sex", sex)
     return bam
 
 
 def _rows(path: Path, sep: str = "\t") -> dict[str, list[str]]:
     rows = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in kit_text(path).splitlines():
         if line.startswith("#") or not line.strip():
             continue
         parts = [p.strip('"') for p in line.split(sep)]
@@ -153,18 +194,43 @@ _BASE_LIBRARY_CACHE: dict[Path, tuple[Path, dict[str, str]]] = {}
 def _ensure_base_library(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[Path, dict[str, str]]:
-    """Build the hg19 reference, templates, and genome-wide target once per session."""
-    basetemp = tmp_path_factory.getbasetemp()
-    cached = _BASE_LIBRARY_CACHE.get(basetemp)
-    if cached is not None and cached[0].is_dir():
+    """Build the hg19 reference, templates, and genome-wide target once per run."""
+    cache_root = _shared_basetemp_cache(tmp_path_factory, "microarray-sim-library")
+    cached = _BASE_LIBRARY_CACHE.get(cache_root)
+    if cached is not None and (cached[0].parent / ".ready").is_file():
         return cached
 
-    base = tmp_path_factory.mktemp("sim_library_base")
-    ref_root = base / "reference"
-    _, seqs = _library(ref_root)
-    entry = (ref_root, seqs)
-    _BASE_LIBRARY_CACHE[basetemp] = entry
-    return entry
+    key = hashlib.sha256(repr((LENGTH, CONTIGS, MARKERS)).encode("utf-8")).hexdigest()[
+        :16
+    ]
+    entry = cache_root / key
+    ref_root = entry / "reference"
+    ready = entry / ".ready"
+    seqs = _genome()
+    if not (ready.is_file() and ref_root.is_dir()):
+        cache_root.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(entry) + ".lock"):
+            if not (ready.is_file() and ref_root.is_dir()):
+                staging = (
+                    cache_root / f"{key}.staging.{os.getpid()}.{threading.get_ident()}"
+                )
+                if staging.exists():
+                    shutil.rmtree(staging)
+                staging.mkdir(parents=True)
+                try:
+                    _library(staging / "reference")
+                    tmp_ready = staging / ".ready.tmp"
+                    tmp_ready.write_bytes(b"ok\n")
+                    tmp_ready.replace(staging / ".ready")
+                    if entry.exists():
+                        shutil.rmtree(entry)
+                    staging.rename(entry)
+                finally:
+                    if staging.exists():
+                        shutil.rmtree(staging)
+    result = (ref_root, seqs)
+    _BASE_LIBRARY_CACHE[cache_root] = result
+    return result
 
 
 @pytest.fixture(scope="module")
@@ -180,11 +246,41 @@ def _base_male_bam(
     tmp_path_factory: pytest.TempPathFactory,
     _base_library: tuple[Path, dict[str, str]],
 ) -> Path:
-    """Build the default Male BAM and its sample workspace once per module."""
+    """Build the default Male BAM and its sample workspace once per run."""
     _, seqs = _base_library
-    directory = tmp_path_factory.mktemp("sim_male_bam_base")
-    _bam(directory / "male.bam", seqs, MALE)
-    return directory
+    cache_root = _shared_basetemp_cache(tmp_path_factory, "microarray-sim-male-bam")
+    key = hashlib.sha256(
+        repr((LENGTH, CONTIGS, MARKERS, sorted(MALE.items()))).encode("utf-8")
+    ).hexdigest()[:16]
+    entry = cache_root / key
+    ready = entry / ".ready"
+    required = ("male.bam", "male.bam.bai", "wgsextract.sample.toml")
+
+    def _is_ready() -> bool:
+        return ready.is_file() and all((entry / name).is_file() for name in required)
+
+    if not _is_ready():
+        cache_root.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(entry) + ".lock"):
+            if not _is_ready():
+                staging = (
+                    cache_root / f"{key}.staging.{os.getpid()}.{threading.get_ident()}"
+                )
+                if staging.exists():
+                    shutil.rmtree(staging)
+                staging.mkdir(parents=True)
+                try:
+                    _bam(staging / "male.bam", seqs, MALE)
+                    tmp_ready = staging / ".ready.tmp"
+                    tmp_ready.write_bytes(b"ok\n")
+                    tmp_ready.replace(staging / ".ready")
+                    if entry.exists():
+                        shutil.rmtree(entry)
+                    staging.rename(entry)
+                finally:
+                    if staging.exists():
+                        shutil.rmtree(staging)
+    return entry
 
 
 @pytest.fixture(scope="module")
@@ -197,18 +293,64 @@ def _base_male_default_output(
     from wgsextract_cli.core.microarray import targets as microarray_targets
 
     ref_root, _ = _base_library
-    outdir = tmp_path_factory.mktemp("sim_male_default_out")
-    saved_formats = microarray_targets._FORMATS
-    microarray_targets._FORMATS = ["23andMe_V3", "FTDNA_V2"]
-    try:
-        _microarray(
-            str(_base_male_bam / "male.bam"),
-            str(ref_root / "genomes" / "hg19.fa"),
-            outdir,
-            "--no-parallel",
+    cache_root = _shared_basetemp_cache(
+        tmp_path_factory, "microarray-sim-male-default-out"
+    )
+    key = hashlib.sha256(
+        repr((LENGTH, CONTIGS, MARKERS, sorted(MALE.items()), "no-parallel")).encode(
+            "utf-8"
         )
-    finally:
-        microarray_targets._FORMATS = saved_formats
+    ).hexdigest()[:16]
+    entry = cache_root / key
+    outdir = entry / "out"
+    ready = entry / ".ready"
+    expected_outputs = (
+        "male_23andMe_V3.zip",
+        "male_FTDNA_V2.zip",
+        "male_CombinedKit.txt",
+    )
+
+    def _is_ready() -> bool:
+        return ready.is_file() and all(
+            (outdir / name).is_file() for name in expected_outputs
+        )
+
+    if not _is_ready():
+        cache_root.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(entry) + ".lock"):
+            if not _is_ready():
+                staging = (
+                    cache_root / f"{key}.staging.{os.getpid()}.{threading.get_ident()}"
+                )
+                if staging.exists():
+                    shutil.rmtree(staging)
+                work_input = staging / "input"
+                staged_out = staging / "out"
+                work_input.mkdir(parents=True)
+                staged_out.mkdir(parents=True)
+                saved_formats = microarray_targets._FORMATS
+                microarray_targets._FORMATS = ["23andMe_V3", "FTDNA_V2"]
+                try:
+                    # Copy the shared Male BAM into a worker-private directory so
+                    # workspace metadata writes never mutate the published BAM cache.
+                    bam = _copy_male_bam(_base_male_bam, work_input)
+                    _microarray(
+                        bam,
+                        str(ref_root / "genomes" / "hg19.fa"),
+                        staged_out,
+                        "--no-parallel",
+                    )
+                    shutil.rmtree(work_input)
+                    tmp_ready = staging / ".ready.tmp"
+                    tmp_ready.write_bytes(b"ok\n")
+                    tmp_ready.replace(staging / ".ready")
+                    if entry.exists():
+                        shutil.rmtree(entry)
+                    staging.rename(entry)
+                finally:
+                    microarray_targets._FORMATS = saved_formats
+                    if staging.exists():
+                        shutil.rmtree(staging)
     return outdir
 
 
@@ -283,7 +425,7 @@ def test_male_kit_genotypes_and_no_calls(tmp_path, library, _base_male_bam):
 
     _microarray(bam, fasta, tmp_path / "out")
 
-    kit = _genotypes(tmp_path / "out" / "male_23andMe_V3.txt")
+    kit = _genotypes(tmp_path / "out" / "male_23andMe_V3.zip")
     assert {k: v for k, v in kit.items() if k != "rsY"} == {
         "rsHet": "AC",
         "rsAlt": "CC",
@@ -293,15 +435,15 @@ def test_male_kit_genotypes_and_no_calls(tmp_path, library, _base_male_bam):
         "rsX": "GG",  # too few X markers to infer a male kit
         "rsMT": "C",  # 23andMe writes haploid calls as one letter
     }
-    assert _rows(tmp_path / "out" / "male_23andMe_V3.txt")["rsMT"] == [
+    assert _rows(tmp_path / "out" / "male_23andMe_V3.zip")["rsMT"] == [
         "MT",
         "1000",
         "C",
     ]
-    ftdna = _genotypes(tmp_path / "out" / "male_FTDNA_V2.csv", ",")
+    ftdna = _genotypes(tmp_path / "out" / "male_FTDNA_V2.zip", ",")
     assert ftdna == {"RSID": "CHROMOSOME", **kit, "rsMT": "CC", "rsY": "TT"}
     # Positions and chromosome names follow the template, in its order.
-    lines = (tmp_path / "out" / "male_FTDNA_V2.csv").read_text(encoding="utf-8").splitlines()  # fmt: skip
+    lines = kit_text(tmp_path / "out" / "male_FTDNA_V2.zip").splitlines()  # fmt: skip
     assert lines[0] == "RSID,CHROMOSOME"
     assert [line.split(",")[0].strip('"') for line in lines[1:]] == [
         r for r, _, _ in MARKERS
@@ -313,11 +455,24 @@ def test_male_kit_genotypes_and_no_calls(tmp_path, library, _base_male_bam):
 
 
 def test_male_y_markers_are_called(_base_male_default_output):
-    assert _genotypes(_base_male_default_output / "male_23andMe_V3.txt")["rsY"] == "T"
+    assert _genotypes(_base_male_default_output / "male_23andMe_V3.zip")["rsY"] == "T"
 
 
 def _target_tab(path: Path) -> str:
-    path.write_text("".join(f"{c}\t{p}\t{r}\n" for r, c, p in MARKERS), encoding='utf-8')  # fmt: skip
+    payload = "".join(f"{c}\t{p}\t{r}\n" for r, c, p in MARKERS).encode("utf-8")
+    pysam = _get_pysam()
+    if pysam is not None:
+        out = f"{path}.gz"
+        with _PYSAM_LOCK:
+            prev = pysam.set_verbosity(0)
+            try:
+                with pysam.BGZFile(out, "wb") as sink:
+                    sink.write(payload)
+                pysam.tabix_index(out, seq_col=0, start_col=1, end_col=1, force=True)
+            finally:
+                pysam.set_verbosity(prev)
+        return out
+    path.write_bytes(payload)
     run_command([get_tool_path("bgzip"), "-f", str(path)])
     run_command([get_tool_path("tabix"), "-s1", "-b2", "-e2", f"{path}.gz"])
     return f"{path}.gz"
@@ -331,7 +486,7 @@ def test_reference_model_alias_genome_calls_male_x_haploid(tmp_path):
 
     _microarray(bam, fasta, tmp_path / "out", "--min-gq", "0")
 
-    assert _genotypes(tmp_path / "out" / "male_23andMe_V3.txt")["rsX"] in ("AA", "GG")
+    assert _genotypes(tmp_path / "out" / "male_23andMe_V3.zip")["rsX"] in ("AA", "GG")
 
 
 def test_1334_unknown_build_is_refused_not_called_all_diploid(tmp_path):
@@ -361,7 +516,7 @@ def test_female_x_is_diploid_and_y_is_a_no_call(tmp_path, library):
 
     _microarray(bam, fasta, tmp_path / "out")
 
-    kit = _genotypes(tmp_path / "out" / "female_23andMe_V3.txt")
+    kit = _genotypes(tmp_path / "out" / "female_23andMe_V3.zip")
     assert kit["rsX"] == "AG"
     assert kit["rsY"] == "--"
 
@@ -373,7 +528,7 @@ def test_library_ploidy_file_calls_male_y(tmp_path, library, _base_male_bam):
 
     _microarray(bam, fasta, tmp_path / "out")
 
-    assert _genotypes(tmp_path / "out" / "male_23andMe_V3.txt")["rsY"] == "T"
+    assert _genotypes(tmp_path / "out" / "male_23andMe_V3.zip")["rsY"] == "T"
 
 
 def test_parallel_calling_writes_the_same_kit_in_natural_order(
@@ -413,7 +568,7 @@ def test_no_reads_at_any_marker_warns_and_writes_no_calls(tmp_path, library, cap
     _microarray(bam, fasta, tmp_path / "out")
 
     assert "No target genotypes were produced" in caplog.text
-    kit = _genotypes(tmp_path / "out" / "empty_23andMe_V3.txt")
+    kit = _genotypes(tmp_path / "out" / "empty_23andMe_V3.zip")
     assert set(kit.values()) == {"--"}
 
 
@@ -423,10 +578,10 @@ def test_reason_report_distinguishes_low_mapq_and_no_reads_without_changing_kits
     fasta, _ = quality_library
     bam = _copy_male_bam(_base_male_bam, tmp_path)
     _microarray(bam, fasta, tmp_path / "reasons", "--call-reasons")
-    for suffix in ("23andMe_V3.txt", "FTDNA_V2.csv", "CombinedKit.txt"):
-        assert (_base_male_default_output / f"male_{suffix}").read_bytes() == (
+    for suffix in ("23andMe_V3.zip", "FTDNA_V2.zip", "CombinedKit.txt"):
+        assert kit_text(_base_male_default_output / f"male_{suffix}") == kit_text(
             tmp_path / "reasons" / f"male_{suffix}"
-        ).read_bytes()
+        )
     report = _rows(tmp_path / "reasons/male_CombinedKit_reasons.tsv")
     assert report["rsLowMapq"][-2:] == ["--", "low_mapq"]
     assert report["rsNoReads"][-2:] == ["--", "no_reads"]
@@ -445,10 +600,10 @@ def test_vcf_reason_only_preserves_unsupported_records_and_existing_calls(
     vcf = _vcf(tmp_path / "unsupported.vcf", ("1",), records)
     _microarray(vcf, fasta, tmp_path / "legacy")
     _microarray(vcf, fasta, tmp_path / "reasons", "--call-reasons")
-    for suffix in ("23andMe_V3.txt", "FTDNA_V2.csv", "CombinedKit.txt"):
-        assert (tmp_path / "legacy" / f"unsupported_{suffix}").read_bytes() == (
+    for suffix in ("23andMe_V3.zip", "FTDNA_V2.zip", "CombinedKit.txt"):
+        assert kit_text(tmp_path / "legacy" / f"unsupported_{suffix}") == kit_text(
             tmp_path / "reasons" / f"unsupported_{suffix}"
-        ).read_bytes()
+        )
     report = _rows(tmp_path / "reasons/unsupported_CombinedKit_reasons.tsv")
     assert report["rsHet"][-2:] == ["--", "unsupported_allele"]
     assert report["rsAlt"][-2:] == ["--", "unsupported_allele"]
@@ -503,7 +658,7 @@ def test_quality_thresholds_suppress_alignment_calls(
     _microarray(bam, fasta, tmp_path / "out", *flags, "--call-reasons")
     report = _rows(tmp_path / "out/male_CombinedKit_reasons.tsv")
     assert report["rsHet"][-2:] == ["--", reason]
-    assert _genotypes(tmp_path / "out/male_23andMe_V3.txt")["rsHet"] == "--"
+    assert _genotypes(tmp_path / "out/male_23andMe_V3.zip")["rsHet"] == "--"
     assert "target genotypes are no-calls" in caplog.text
     assert "configured quality/FILTER gates" in caplog.text
     assert "the input has no reads at the kit's positions" not in caplog.text
@@ -580,13 +735,19 @@ def _vcf(
         + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
         + "".join(r.replace(" ", "\t") + "\n" for r in records)
     )
-    if _pysam is not None:
+    pysam = _get_pysam()
+    if pysam is not None:
         out = f"{path}.gz"
-        with _pysam.BGZFile(out, "wb") as sink:
-            sink.write(text.encode("utf-8"))
-        _pysam.tabix_index(out, preset="vcf", force=True)
+        with _PYSAM_LOCK:
+            prev = pysam.set_verbosity(0)
+            try:
+                with pysam.BGZFile(out, "wb") as sink:
+                    sink.write(text.encode("utf-8"))
+                pysam.tabix_index(out, preset="vcf", force=True)
+            finally:
+                pysam.set_verbosity(prev)
         return out
-    path.write_text(text, encoding="utf-8")
+    path.write_bytes(text.encode("utf-8"))
     return bgzip_index(path)
 
 
@@ -607,7 +768,7 @@ def test_vcf_legacy_opt_in_fills_absent_targets_with_the_reference(tmp_path, lib
         "--min-gq", "0",
     )  # fmt: skip
 
-    kit = _genotypes(tmp_path / "out" / "female_23andMe_V3.txt")
+    kit = _genotypes(tmp_path / "out" / "female_23andMe_V3.zip")
     assert {k: v for k, v in kit.items() if k != "rsY"} == {
         "rsHet": "AC",
         "rsAlt": "CC",
@@ -633,7 +794,7 @@ def test_vcf_with_no_variant_at_any_target_warns(
 
     # Issue #373: it said "written as the reference allele" over a kit of no-calls.
     assert "absent markers are written as no-calls" in caplog.text
-    kit = _genotypes(tmp_path / "out" / "elsewhere_23andMe_V3.txt")
+    kit = _genotypes(tmp_path / "out" / "elsewhere_23andMe_V3.zip")
     assert set(kit.values()) == {"--"}
 
 
@@ -643,7 +804,7 @@ def test_vcf_input_without_chry_calls_writes_y_no_calls(tmp_path, library):
 
     _microarray(vcf, fasta, tmp_path / "out")
 
-    assert _genotypes(tmp_path / "out" / "female_23andMe_V3.txt")["rsY"] == "--"
+    assert _genotypes(tmp_path / "out" / "female_23andMe_V3.zip")["rsY"] == "--"
 
 
 def test_vcf_absent_reference_assumption_can_be_disabled(tmp_path, quality_library):
@@ -737,7 +898,7 @@ def test_absent_sites_and_weak_exports_are_no_calls_by_default(tmp_path, library
     counts = result.metrics
     assert counts["call_reason_filtered"] == counts["call_reason_low_dp"] == 1
     assert counts["call_reason_low_gq"] == counts["call_reason_absent_from_vcf"] == 1
-    exported = _genotypes(tmp_path / "out/weak_23andMe_V3.txt")
+    exported = _genotypes(tmp_path / "out/weak_23andMe_V3.zip")
     assert exported["rsLowMapq"] == "AA"
     assert all(
         exported[rsid] == "--" for rsid in ("rsHet", "rsAlt", "rsRef", "rsNoReads")
@@ -914,7 +1075,7 @@ def test_duplicate_vcf_record_cannot_restore_a_strand_mask(
     )
     report = _rows(tmp_path / "out/duplicate_CombinedKit_reasons.tsv")
     assert report["rsHet"][-2:] == ["--", "strand_ambiguous"]
-    assert _genotypes(tmp_path / "out/duplicate_FTDNA_V2.csv", ",")["rsHet"] == "--"
+    assert _genotypes(tmp_path / "out/duplicate_FTDNA_V2.zip", ",")["rsHet"] == "--"
 
 
 @pytest.mark.parametrize("kind", ["bam", "vcf"])
@@ -945,8 +1106,8 @@ def test_retired_identity_is_reported_and_cannot_reappear_in_vendor_output(
     _microarray(source, fasta, tmp_path / "out", "--resolve-rsids", "--call-reasons")
     report = _rows(tmp_path / "out/male_CombinedKit_reasons.tsv")
     assert report["rs20"][-2:] == ["--", "retired_rsid"]
-    assert _genotypes(tmp_path / "out/male_23andMe_V3.txt")["rs20"] == "--"
-    assert _genotypes(tmp_path / "out/male_FTDNA_V2.csv", ",")["rs20"] == "--"
+    assert _genotypes(tmp_path / "out/male_23andMe_V3.zip")["rs20"] == "--"
+    assert _genotypes(tmp_path / "out/male_FTDNA_V2.zip", ",")["rs20"] == "--"
 
 
 def test_vcf_input_region_in_the_vcfs_naming_style(tmp_path, library):
@@ -999,7 +1160,7 @@ def test_hg38_input_is_lifted_to_the_hg19_templates(tmp_path, monkeypatch):
                     f"{''.join(read)}\t{'I' * 100}\tRG:Z:s"
                 )
     bam = sam_to_bam(lines, tmp_path / "sample.bam")
-    run_wgsextract("sample", "set", "--input", bam, "--sex", "Male")
+    run_wgsextract("library", "facts", "set", "--input", bam, "--sex", "Male")
     library = tmp_path / "configured-library"
     monkeypatch.setitem(settings, "reference_library", str(library))
 
@@ -1012,7 +1173,7 @@ def test_hg38_input_is_lifted_to_the_hg19_templates(tmp_path, monkeypatch):
     out = tmp_path / "out"
     assert _rows(out / "sample_CombinedKit.txt")["rsHet"] == ["1", "1100", "AC"]
     assert _rows(out / "sample_CombinedKit_hg19.txt")["rsHet"] == ["1", "1000", "AC"]
-    kit = _rows(out / "sample_23andMe_V3.txt")
+    kit = _rows(out / "sample_23andMe_V3.zip")
     assert kit["rsHet"] == ["1", "1000", "AC"]
     assert kit["rsAlt"] == ["1", "2000", "CC"]
     assert kit["rsRef"] == ["1", "3000", "--"]
@@ -1036,7 +1197,7 @@ def _deep_bam(path: Path, seqs: dict[str, str]) -> str:
                 f"{''.join(read)}\t{quals}\tRG:Z:s"
             )
     bam = sam_to_bam(lines, path)
-    run_wgsextract("sample", "set", "--input", bam, "--sex", "Male")
+    run_wgsextract("library", "facts", "set", "--input", bam, "--sex", "Male")
     return bam
 
 
@@ -1062,10 +1223,10 @@ def test_parallel_default_calls_deep_sites_as_one_stream_does(tmp_path, library)
     serial = _records(tmp_path / "serial")
     assert [line.split("\t")[2] for line in serial] == ["rsHet", "rsX", "rsMT"]
     assert _records(tmp_path / "parallel") == serial
-    for name in ("CombinedKit.txt", "23andMe_V3.txt", "FTDNA_V2.csv"):
-        assert (tmp_path / "parallel" / f"deep_{name}").read_bytes() == (
+    for name in ("CombinedKit.txt", "23andMe_V3.zip", "FTDNA_V2.zip"):
+        assert kit_text(tmp_path / "parallel" / f"deep_{name}") == kit_text(
             tmp_path / "serial" / f"deep_{name}"
-        ).read_bytes()
+        )
 
 
 def test_library_default_runs_from_an_unguarded_spawn_script(
@@ -1092,7 +1253,7 @@ def test_library_default_runs_from_an_unguarded_spawn_script(
     )  # fmt: skip
     assert done.returncode == 0, done.stderr[-2000:]
     assert "chromosomes in parallel" in done.stderr
-    for name in ("CombinedKit.txt", "23andMe_V3.txt", "FTDNA_V2.csv"):
-        assert (tmp_path / "api" / f"male_{name}").read_bytes() == (
+    for name in ("CombinedKit.txt", "23andMe_V3.zip", "FTDNA_V2.zip"):
+        assert kit_text(tmp_path / "api" / f"male_{name}") == kit_text(
             _base_male_default_output / f"male_{name}"
-        ).read_bytes()
+        )

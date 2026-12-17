@@ -8,6 +8,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.microarray_template_cache import (
+    packaged_templates as packaged_templates,
+)
 from wgsextract_cli.api import microarray
 from wgsextract_cli.api.microarray import MicroarrayLiftoverParams
 from wgsextract_cli.commands import microarray_liftover
@@ -208,7 +211,7 @@ def test_liftover_two_chain_route_and_source_override(tmp_path, lift):
 def test_liftover_puts_known_reverse_strand_calls_on_the_plus_strand(tmp_path):
     # Review of #1866: a marker the chip reported on the reverse strand (as
     # 23andMe V2 did rs1799883: AG reported, CT forward) is corrected before
-    # the chain's own inversion, as raw merge and raw compare correct it.
+    # the chain's own inversion, as microarray merge and microarray compare correct it.
     lib = tmp_path / "lib"
     _write_chain(lib, "GRCh37_to_GRCh38.chain.gz", _HG19_TO_HG38)
     raw = tmp_path / "genome.txt"
@@ -253,7 +256,7 @@ def test_liftover_puts_known_reverse_strand_calls_on_the_plus_strand(tmp_path):
     [
         ("37", None, "already on Build 37"),
         ("36", None, "GRCh37_to_NCBI36.chain.gz"),
-        ("t2t", None, "hg19-chm13v2.chain"),
+        ("t2t", None, "hg19-chm13v2.chain.gz"),
         ("38", "hg002", "not a supported build"),
     ],
 )

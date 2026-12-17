@@ -1,39 +1,66 @@
 import assert from "node:assert/strict";
 import path from "node:path";
-import test from "node:test";
+import test, { before, describe } from "node:test";
 import { fileURLToPath } from "node:url";
-import { readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { parseJsonWithComments } from "../dist/shared/json-comments.js";
 import { conditionMatches, disabledReason, displayCommand, hydrateRows, isActionVisible, isSectionVisible, missingPlaceholders } from "../dist/shared/rendering.js";
 import { readsLastResultDocument } from "../dist/shared/last-result-documents.js";
 import { commandContextFromState } from "../dist/shared/rendering-context.js";
 import { currentSetupPlatform } from "../dist/shared/setup-platforms.js";
-import { loadLocalizedBundle } from "../dist/web/src/server/bundle-loader.js";
-import { loadBundleTestPlan, runBundleTest } from "../dist/web/src/server/bundle-test-runner.js";
+import { ensureWgsextractd } from "../scripts/wgsextractd-bin.mjs";
+import { loadLocalizedBundleFixture as loadLocalizedBundle } from "./manifest-fixture.mjs";
 import { exampleBundleCopy } from "./example-bundle.mjs";
+import { runTestBundle } from "./support/test-bundle-runner.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const conformanceBundleRoot = path.join(repoRoot, "tests/conformance/basic-bundle");
 const wgsExtractBundleRoot = path.join(repoRoot, "examples/WGSExtract");
+let cachedDaemon;
+let cachedWgsExtractBundle;
 
-for (const planPath of [
-  path.join(repoRoot, "../scripts/installlab/gui/wgsextract-plan.json"),
-  path.join(wgsExtractBundleRoot, "test-plans/fresh-install-default-hg19-test-genome.json"),
-]) {
-  test(`#1680: ${path.basename(planPath)} data sources resolve against the current app`, async (t) => {
-    const bundleRoot = await exampleBundleCopy(t);
-    const workspaceURL = path.join(path.dirname(bundleRoot), "workspace");
-    const plan = await loadBundleTestPlan(planPath);
-    const steps = plan.steps.filter((step) => step.kind === "dataSource");
-    const report = await runBundleTest(bundleRoot, { ...plan, steps }, {
-      workspaceURL,
-      dryRun: true,
-      bootstrapConfig: false,
-    });
-    const failed = report.steps.find((step) => step.status === "failed");
-    assert.equal(report.status, "passed", failed && `${failed.id}: ${failed.error}`);
-  });
+function loadReadOnlyWgsExtractBundle() {
+  cachedWgsExtractBundle ??= loadLocalizedBundle("en", repoRoot, wgsExtractBundleRoot);
+  return cachedWgsExtractBundle;
 }
+
+describe("#1680 data source plans", { concurrency: true }, () => {
+  before(() => {
+    cachedDaemon = ensureWgsextractd();
+  });
+
+  for (const planPath of [
+    path.join(repoRoot, "../scripts/installlab/gui/wgsextract-plan.json"),
+    path.join(wgsExtractBundleRoot, "test-plans/fresh-install-default-hg19-test-genome.json"),
+  ]) {
+    test(`#1680: ${path.basename(planPath)} data sources resolve against the current app`, async (t) => {
+      const daemonPath = cachedDaemon ?? (cachedDaemon = ensureWgsextractd());
+      const bundleRoot = await exampleBundleCopy(t);
+      const dir = path.dirname(bundleRoot);
+      const workspaceURL = path.join(dir, "workspace");
+      const plan = parseJsonWithComments(await readFile(planPath, "utf8"));
+      const dsPlanPath = path.join(dir, "ds-plan.json");
+      const reportPath = path.join(dir, "ds-report.json");
+      const logPath = path.join(dir, "ds.log");
+      await writeFile(dsPlanPath, JSON.stringify({ ...plan, steps: plan.steps.filter((step) => step.kind === "dataSource") }));
+      const { status, report } = await runTestBundle({
+        daemonPath,
+        args: [
+          "test-bundle", "--dry-run", "--quiet",
+          "--plan", dsPlanPath, "--workspace", workspaceURL,
+          "--report", reportPath, "--log", logPath,
+          bundleRoot,
+        ],
+        reportPath,
+        logPath,
+      });
+      const failed = report.steps.find((step) => step.status === "failed");
+      assert.equal(status, 0, failed && `${failed.id}: ${failed.error}`);
+      assert.equal(report.status, "passed", failed && `${failed.id}: ${failed.error}`);
+    });
+  }
+});
 
 function assertWgsExtractReleaseCompatible(tag, pages) {
   const match = /^v(\d+)\.(\d+)\.(\d+)$/.exec(tag);
@@ -82,9 +109,8 @@ test("WGSExtract release conformance rejects unsupported features without blocki
   assert.doesNotThrow(() => assertWgsExtractReleaseCompatible("v0.7.0", pages));
 });
 
-test("WGSExtract v0.16.1 controls start unset and platform-limited sections hide on Windows", async (t) => {
-  const copy = await exampleBundleCopy(t);
-  const bundle = await loadLocalizedBundle("en", repoRoot, copy, copy);
+test("WGSExtract v0.16.1 controls start unset and platform-limited sections hide on Windows", async () => {
+  const bundle = await loadReadOnlyWgsExtractBundle();
   const pages = bundle.manifest.pages;
   const sections = pages.flatMap((page) => page.sections ?? []);
   const controls = sections.flatMap((section) => section.controls ?? []);
@@ -125,9 +151,8 @@ test("WGSExtract v0.16.1 controls start unset and platform-limited sections hide
   assert.equal(conditionMatches({ placeholder: "hostPlatform", equals: currentSetupPlatform() }, context), true);
 });
 
-test("#629: ACMG classes run only once research use is ticked and confirmed", async (t) => {
-  const copy = await exampleBundleCopy(t);
-  const bundle = await loadLocalizedBundle("en", repoRoot, copy, copy);
+test("#629: ACMG classes run only once research use is ticked and confirmed", async () => {
+  const bundle = await loadReadOnlyWgsExtractBundle();
   const sections = bundle.manifest.pages.flatMap((page) => page.sections ?? []);
   const annotations = sections.find((section) => section.id === "more-annotations");
   const action = annotations.actions.find((candidate) => candidate.id === "vcf-acmg");
@@ -145,9 +170,8 @@ test("#629: ACMG classes run only once research use is ticked and confirmed", as
   assert.equal(isActionVisible(action, context(true)), currentSetupPlatform() !== "windows");
 });
 
-test("PR #530 review and #528: WGSExtract's bug report preview and GitHub report target the app's last run, never themselves", async (t) => {
-  const copy = await exampleBundleCopy(t);
-  const bundle = await loadLocalizedBundle("en", repoRoot, copy, copy);
+test("PR #530 review and #528: WGSExtract's bug report preview and GitHub report target the app's last run, never themselves", async () => {
+  const bundle = await loadReadOnlyWgsExtractBundle();
   const section = bundle.manifest.pages.flatMap((page) => page.sections ?? []).find((candidate) => candidate.id === "report-issue");
   const paths = { last: "/w/.last-results/last.json", lastFailed: "/w/.last-results/last-failed.json" };
   const shown = (lastFailedChecked, lastResultDocumentPaths) => {
@@ -171,9 +195,8 @@ test("PR #530 review and #528: WGSExtract's bug report preview and GitHub report
   assert.equal(shown(true, {}), "report-issue --print --last-failed --description Crashed");
 });
 
-test("#1138: CLI bug reports are disabled until setup succeeds, pointing to Setup's own Report a Problem", async (t) => {
-  const copy = await exampleBundleCopy(t);
-  const bundle = await loadLocalizedBundle("en", repoRoot, copy, copy);
+test("#1138: CLI bug reports are disabled until setup succeeds, pointing to Setup's own Report a Problem", async () => {
+  const bundle = await loadReadOnlyWgsExtractBundle();
   const section = bundle.manifest.pages.flatMap((page) => page.sections ?? []).find((candidate) => candidate.id === "report-issue");
   for (const status of [undefined, "running", "failed", "ok", "warning"]) {
     for (const lastFailed of [false, true]) {
@@ -197,9 +220,8 @@ test("#1138: CLI bug reports are disabled until setup succeeds, pointing to Setu
   }
 });
 
-test("#1138: bug reports remain available when setup targets only other platforms", async (t) => {
-  const copy = await exampleBundleCopy(t);
-  const bundle = await loadLocalizedBundle("en", repoRoot, copy, copy);
+test("#1138: bug reports remain available when setup targets only other platforms", async () => {
+  const bundle = structuredClone(await loadReadOnlyWgsExtractBundle());
   const otherPlatform = currentSetupPlatform() === "windows" ? "linux" : "windows";
   bundle.manifest.setup.steps = bundle.manifest.setup.steps.map((step) => ({ ...step, platforms: [otherPlatform] }));
   const section = bundle.manifest.pages.flatMap((page) => page.sections ?? []).find((candidate) => candidate.id === "report-issue");
@@ -284,9 +306,8 @@ test("conformance bundle applies requested localization overlays in TypeScript",
   assert.equal(bundle.manifest.summary, "Ejercita semánticas comunes de ejecución de paquetes.");
 });
 
-test("WGSExtract exposes My Genomes and reference genome library controls in TypeScript", async (t) => {
-  const copy = await exampleBundleCopy(t);
-  const bundle = await loadLocalizedBundle("en", repoRoot, copy, copy);
+test("WGSExtract exposes My Genomes and reference genome library controls in TypeScript", async () => {
+  const bundle = await loadReadOnlyWgsExtractBundle();
   const library = bundle.manifest.pages.find((page) => page.id === "library");
   const settingsPage = bundle.manifest.pages.find((page) => page.id === "settings");
 
@@ -326,10 +347,15 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
     ["VCF / gVCF", "Analyze & Report"], ["VCF / gVCF", "Extract & Transform"],
     ["RAW", "Analyze & Report"], ["RAW", "Extract & Transform"],
   ]);
-  // Each Analyze & Report page leads with the CLI's `info`, which describes every kind of sample file.
-  for (const [id, input] of [["fastq", "{{fastq_r1}}"], ["info-bam", "{{bam_path}}"], ["vcf", "{{vcf_path}}"], ["raw", "{{chip_file}}"]]) {
+  // Each Analyze & Report page leads with `inspect` (or `info chip` for microarray RAW).
+  for (const [id, expected] of [
+    ["fastq", ["inspect", "--input", "{{fastq_r1}}"]],
+    ["info-bam", ["inspect", "--input", "{{bam_path}}"]],
+    ["vcf", ["inspect", "--input", "{{vcf_path}}"]],
+    ["raw", ["info", "chip", "--input", "{{chip_file}}"]],
+  ]) {
     const first = bundle.manifest.pages.find((page) => page.id === id).sections.flatMap((section) => section.actions ?? [])[0];
-    assert.deepEqual(first.command.arguments.slice(0, 3), ["info", "--input", input], id);
+    assert.deepEqual(first.command.arguments.slice(0, expected.length), expected, id);
   }
   // Basecalling reads POD5 signal and writes reads: it is FASTQ work, not microarray RAW.
   const sectionIds = (id) => bundle.manifest.pages.find((page) => page.id === id).sections.map((section) => section.id);
@@ -396,11 +422,11 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   const downloadAction = testDataset.actions.find((action) => action.id === "test-dataset-download");
   assert.ok(downloadAction, "test genome download action exists");
   const libraryArguments = [["--ref", "{{ref_path}}"], ["--mygenomes-library", "{{mygenomes_library}}"]];
-  assert.deepEqual(downloadAction.command.arguments, ["ref", "test-genome", "--install"]);
+  assert.deepEqual(downloadAction.command.arguments, ["library", "examples", "--test-genome", "--install"]);
   assert.deepEqual(downloadAction.command.optionalArguments, libraryArguments);
   const deleteAction = testDataset.actions.find((action) => action.id === "test-dataset-delete");
   assert.ok(deleteAction, "test genome delete action exists");
-  assert.deepEqual(deleteAction.command.arguments, ["ref", "test-genome", "--delete"]);
+  assert.deepEqual(deleteAction.command.arguments, ["library", "examples", "--test-genome", "--delete"]);
   assert.deepEqual(deleteAction.command.optionalArguments, libraryArguments);
   assert.ok(deleteAction.confirm);
 
@@ -563,7 +589,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
     vcfInfo.actions.map((action) => action.id),
     ["vcf-basic-info", "vcf-qc", "view-vcf", "vcf-variantqc", "vcf-granite-qc"],
   );
-  assert.deepEqual(vcfInfo.actions[0].command.arguments, ["info", "--input", "{{vcf_path}}"]);
+  assert.deepEqual(vcfInfo.actions[0].command.arguments, ["inspect", "--input", "{{vcf_path}}"]);
   assert.deepEqual(vcfInfo.actions[1].command.arguments, ["qc", "vcf", "--vcf-input", "{{vcf_path}}"]);
   assert.equal(vcfInfo.actions[2].viewerInput, "vcf_path");
   assert.deepEqual(vcfInfo.actions[2].prerequisiteArguments, ["consensus", "apply", "--vcf-input", "{{vcf_path}}"]);
@@ -586,7 +612,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
     bundleRootPath: wgsExtractBundleRoot,
   });
   const basicCmd = displayCommand(vcfInfo.actions[0].command, multiVcfContext);
-  assert.match(basicCmd, / info --input \/data\/first\.vcf\.gz$/);
+  assert.match(basicCmd, / inspect --input \/data\/first\.vcf\.gz$/);
   const graniteCmd = displayCommand(vcfInfo.actions[4].command, multiVcfContext);
   assert.match(graniteCmd, /qc vcf --engine granite --vcf-input \/data\/first\.vcf\.gz$/);
   const variantqcCmd = displayCommand(vcfInfo.actions[3].command, multiVcfContext);
@@ -606,9 +632,8 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   assert.equal(multilineTextCmd, "curl --data 'line1\nline2'");
 });
 
-test("WGSExtract DNA-test files links to RAW tools and owns the #1107 consumer formats (#1984)", async (t) => {
-  const copy = await exampleBundleCopy(t);
-  const bundle = await loadLocalizedBundle("en", repoRoot, copy, copy);
+test("WGSExtract DNA-test files links to RAW tools and owns the #1107 consumer formats (#1984)", async () => {
+  const bundle = await loadReadOnlyWgsExtractBundle();
   const extract = bundle.manifest.pages.find((page) => page.id === "extract");
   const microarray = bundle.manifest.pages.find((page) => page.id === "dna-test-files");
   assert.equal(microarray.title, "Generate Microarray files");
@@ -641,12 +666,13 @@ test("WGSExtract DNA-test files links to RAW tools and owns the #1107 consumer f
     assert.ok(byId.has(id), `missing CombinedKit v5 format option: ${id}`);
     assert.notEqual(byId.get(id)?.advancedOnly, true, `${id} should be visible in Basic mode`);
   }
-  // 23andMe v1/v2 sits first on the 23andMe row; FTDNA v1 (Affy) sits first on
+  // 23andMe v2 sits first on the 23andMe row; FTDNA v1 (Affy) sits first on
   // the FamilyTreeDNA row; FTDNA Y files sit on their own Build 38 row.
   const idsInGroup = (group) => formats.options.filter((o) => o.group === group).map((o) => o.id);
   assert.deepEqual(idsInGroup("23andMe"), [
     "23andme_v2", "23andme_v3", "23andme_v4", "23andme_v5", "23andme_v35", "23andme_api",
   ]);
+  assert.equal(byId.get("23andme_v2")?.title, "v2");
   assert.deepEqual(idsInGroup("AncestryDNA"), [
     "ancestry_v1", "ancestry_v2ab", "ancestry_v2cd", "ancestry_v2e",
   ]);
@@ -656,9 +682,25 @@ test("WGSExtract DNA-test files links to RAW tools and owns the #1107 consumer f
   assert.deepEqual(idsInGroup("FTDNA (Y only)"), [
     "ftdna_v2y", "ftdna_v3y", "ftdna_v4y",
   ]);
-  // Formats not in Build 37 carry their build's footnote.
+  // Formats not in Build 37 carry their build's footnote, derived from CLI formats.py.
+  const cliFormats = await readFile(path.join(repoRoot, "../src/wgsextract_cli/core/microarray/formats.py"), "utf8");
+  const buildFootnote = { NCBI36: "build36", GRCh38: "build38" };
+  const templateBuilds = new Map(
+    [...cliFormats.matchAll(/"([^"]+)":\s*\{[^}]*"build":\s*"(NCBI36|GRCh38)"/g)].map(([, name, build]) => [name, buildFootnote[build]]),
+  );
+  const aliasSection = cliFormats.match(/FORMAT_ALIASES\s*=\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
+  const aliases = new Map([...aliasSection.matchAll(/"([^"]+)":\s*"([^"]+)"/g)].map(([, alias, target]) => [alias, target]));
+  assert.ok(templateBuilds.size > 0 && aliases.size > 0, "failed to parse CLI microarray formats.py");
+  const expectedFootnotes = Object.fromEntries(
+    formats.options.flatMap((option) => {
+      const footnote = templateBuilds.get(aliases.get(option.id) ?? "");
+      return footnote ? [[option.id, footnote]] : [];
+    }),
+  );
   const footnoted = Object.fromEntries(formats.options.filter((option) => option.footnote).map((option) => [option.id, option.footnote]));
-  assert.deepEqual(footnoted, { ftdna_v1_affy: "build36", ftdna_v2y: "build38", ftdna_v3y: "build38", ftdna_v4y: "build38" });
+  assert.deepEqual(footnoted, expectedFootnotes);
+  assert.equal(footnoted["23andme_v2"], "build36");
+  assert.equal(footnoted.selfdecode, "build38");
   assert.deepEqual(idsInGroup("MyHeritage"), [
     "myheritage_v1", "myheritage_v2", "myheritage_v3",
   ]);
@@ -668,4 +710,34 @@ test("WGSExtract DNA-test files links to RAW tools and owns the #1107 consumer f
   ]) {
     assert.ok(!byId.has(dropped), `dropped format should not appear in GUI: ${dropped}`);
   }
+});
+
+test("manifest-fixture TOML cache reloads a same-size, same-timestamp edit", async (t) => {
+  const bundleRoot = await mkdtemp(path.join(tmpdir(), "wgsextract-gui-toml-cache-"));
+  t.after(() => rm(bundleRoot, { recursive: true, force: true }));
+  const stringsDir = path.join(bundleRoot, "strings");
+  await mkdir(stringsDir, { recursive: true });
+  await writeFile(path.join(bundleRoot, "manifest.json"), JSON.stringify({
+    id: "toml-cache-regression",
+    displayName: "bundle.title",
+    summary: "Fixture",
+    pages: [],
+  }));
+  const fixed = new Date("2025-01-01T00:00:00Z");
+  const stringsFile = path.join(stringsDir, "strings.en.toml");
+  await writeFile(stringsFile, '"bundle.title" = "Old"\n', "utf8");
+  await utimes(stringsFile, fixed, fixed);
+  const beforeStat = await stat(stringsFile);
+
+  const first = await loadLocalizedBundle("en", repoRoot, bundleRoot);
+  assert.equal(first.manifest.displayName, "Old");
+
+  await writeFile(stringsFile, '"bundle.title" = "New"\n', "utf8");
+  await utimes(stringsFile, fixed, fixed);
+  const afterStat = await stat(stringsFile);
+  assert.equal(afterStat.size, beforeStat.size);
+  assert.equal(afterStat.mtimeMs, beforeStat.mtimeMs);
+
+  const second = await loadLocalizedBundle("en", repoRoot, bundleRoot);
+  assert.equal(second.manifest.displayName, "New");
 });

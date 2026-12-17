@@ -1,0 +1,79 @@
+"""Assembled command help catalog across all command groups."""
+
+from __future__ import annotations
+
+from . import CommandHelp
+
+
+def _build_catalog() -> dict[str, CommandHelp]:
+    from . import (
+        ancestry,
+        annotate,
+        call,
+        cohort,
+        config,
+        consensus,
+        dev,
+        health,
+        help,
+        info,
+        inspect,
+        library,
+        lineage,
+        lookup,
+        methylation,
+        microarray,
+        qc,
+        reads,
+        ref,
+        report,
+        report_issue,
+        serve,
+        sign,
+        tools,
+        vcf,
+        vep,
+        workflow,
+    )
+
+    catalog: dict[str, CommandHelp] = {}
+    # Keep the existing command and group order.
+    for group in (
+        help,
+        config,
+        inspect,
+        info,
+        library,
+        microarray,
+        lineage,
+        ancestry,
+        health,
+        reads,
+        call,
+        consensus,
+        vcf,
+        annotate,
+        cohort,
+        vep,
+        ref,
+        tools,
+        report,
+        lookup,
+        report_issue,
+        serve,
+        qc,
+        workflow,
+        methylation,
+        sign,
+        dev,
+    ):
+        for key, entry in group.ENTRIES.items():
+            if key in catalog:
+                raise ValueError(
+                    f"Duplicate command help key {key!r} in {group.__name__}"
+                )
+            catalog[key] = entry
+    return catalog
+
+
+COMMAND_HELP = _build_catalog()

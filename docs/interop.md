@@ -16,7 +16,7 @@ Oxford Nanopore. This page covers three things:
 | Output | Format and conventions |
 | :--- | :--- |
 | `reads align`, `reads realign` | Coordinate-sorted, indexed BAM or CRAM (`--format`). There is one read group: `ID` is the reads' file stem, `SM`/`LB` come from `--sample`, and `PL` comes from `--platform`. Duplicates are marked with samblaster on short reads. There is no base quality recalibration. |
-| CRAM | Decodes only with the exact FASTA it was written against, which is the one in your reference library (`ref library --list`). Pass the same file to every downstream tool. A different "GRCh38" (for example GATK's `Homo_sapiens_assembly38.fasta` against our `hs38DH`) has different extra contigs and cannot decode it. When in doubt, convert with `bam to-bam`. Tools we run never fetch a CRAM's reference over the network: while a command runs, htslib's `REF_PATH` keeps only your local entries (http, https and ftp entries are dropped), or is htslib's local `hts-ref` cache folder when you have none, so a missing reference fails instead of being looked up on EBI's server. |
+| CRAM | Decodes only with the exact FASTA it was written against, which is the one in your reference library (`ref list`). Pass the same file to every downstream tool. A different "GRCh38" (for example GATK's `Homo_sapiens_assembly38.fasta` against our `hs38DH`) has different extra contigs and cannot decode it. When in doubt, convert with `reads convert --to bam`. Tools we run never fetch a CRAM's reference over the network: while a command runs, htslib's `REF_PATH` keeps only your local entries (http, https and ftp entries are dropped), or is htslib's local `hts-ref` cache folder when you have none, so a missing reference fails instead of being looked up on EBI's server. |
 | `call small`/`indel`/`gatk`/`deepvariant`/... | bgzipped, tabix-indexed, single-sample VCF named after the input, with chromosome names as in the reference. |
 | `vcf export` | `<stem>_variants.tsv` and `<stem>_variants.sqlite`: one row per carried ALT allele with fixed, typed columns (position, gene, consequence, HGVS, ClinVar, gnomAD AF, genotype, depth, ...). See [Variant table](variant-table.md). |
 | `--format parquet` | Typed, zstd-compressed Parquet copies of our tables (variant table, methylation, `info`, microarray genotypes) with provenance in the footer, for DuckDB, Polars, Spark or pandas. See [Parquet output](parquet.md). |
@@ -24,7 +24,7 @@ Oxford Nanopore. This page covers three things:
 | `wgsextract.sample.toml` | The [sample workspace](sample-workspace.md) of a genome folder: detected sex, platform, build and depth per input, and your overrides. |
 | `*.steps.json` | The [step journal](step-resume.md) of a resumable workflow: each completed step's settings key and input and output fingerprints. |
 
-Run `wgsextract info --detailed` on a BAM/CRAM before handing it off. It
+Run `wgsextract inspect --detailed` on a BAM/CRAM before handing it off. It
 reports the reference build and model, read length, insert size, duplicate
 rate and inferred sex, which are what the pipelines below ask for.
 
@@ -34,7 +34,7 @@ Sarek takes a CSV samplesheet. Our CRAM is already aligned and duplicate-marked,
 so start at the step after duplicate marking:
 
 ```bash
-wgsextract info --detailed --input sample.cram     # build, sex (XX/XY)
+wgsextract inspect --detailed --input sample.cram     # build, sex (XX/XY)
 printf 'patient,sex,status,sample,cram,crai\n' > samplesheet.csv
 printf 'P1,XY,0,P1_N,%s,%s\n' "$PWD/sample.cram" "$PWD/sample.cram.crai" >> samplesheet.csv
 
@@ -74,7 +74,7 @@ Sarek's germline outputs, and what to do with them here:
 ## wf-human-variation (Oxford Nanopore)
 
 ```bash
-wgsextract bam to-bam --input sample.cram --outdir handoff    # if you have a CRAM
+wgsextract reads convert --to bam --input sample.cram --outdir handoff    # if you have a CRAM
 nextflow run epi2me-labs/wf-human-variation -profile standard \
   --bam handoff/sample.bam --ref /path/to/reference/genomes/hs38DH.fa \
   --sample_name SAMPLE --snp --sv --out_dir wf-hv
@@ -104,7 +104,7 @@ For example:
 gatk HaplotypeCaller -R hs38DH.fa -I sample.cram -O sample.g.vcf.gz -ERC GVCF
 ```
 
-`wgsextract call small --caller gatk` runs HaplotypeCaller for you. `bam to-ubam` writes the unaligned BAM
+`wgsextract call small --caller gatk` runs HaplotypeCaller for you. `reads convert --to ubam` writes the unaligned BAM
 that GATK's Best Practices preprocessing starts from.
 
 ## Bringing VCFs back
@@ -146,13 +146,13 @@ of the above) summarise a run. Our metrics can join that report in two ways.
 manifests and hand them to any MultiQC run, such as sarek's own:
 
 ```bash
-wgsextract info --detailed --json --input sample.cram > runs/sample.info.json
+wgsextract inspect --detailed --json --input sample.cram > runs/sample.info.json
 wgsextract lineage mt --input sample.cram --outdir runs
-wgsextract qc multiqc-metrics --input runs --outdir runs/multiqc
+wgsextract qc multiqc --metrics-only --input runs --outdir runs/multiqc
 multiqc sarek/ runs/multiqc            # our sections join sarek's report
 ```
 
-`qc multiqc-metrics` reads every `*.manifest.json`, plus saved `--json` output,
+`qc multiqc --metrics-only` reads every `*.manifest.json`, plus saved `--json` output,
 under `--input`. `info` writes no manifest, so save its `--json`. It writes:
 
 | File | Content |

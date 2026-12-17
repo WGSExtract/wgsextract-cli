@@ -106,6 +106,9 @@ class AlignJob:
         )
         if params.COMMAND not in ("reads align", "reads realign"):
             return job
+        if getattr(params, "species", "human") != "human":
+            job.format = job.format or "BAM"
+            return job
         configured = job.output_profile or typed_settings().output_profile
         job.format, job.output_profile = resolve_alignment_output(
             job.format,

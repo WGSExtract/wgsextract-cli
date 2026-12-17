@@ -281,7 +281,7 @@ somalier = ">=0.3.7,<0.4"
 # PLINK 2 cross-checks a PGS Catalog score's matched-set sum
 # (`health pgs --plink2-check`). Opt-in environment (`pixi install -e plink2`);
 # Bioconda builds it for Linux and macOS, not Windows, where
-# `wgsextract deps install plink2` downloads the official build instead.
+# `wgsextract tools install plink2` downloads the official build instead.
 [feature.plink2]
 platforms = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64"]
 
@@ -499,12 +499,8 @@ types-pyyaml = ">=6.0.12,<7"
 
 [feature.lint.tasks]
 # Longrun and the resource-usage benchmarks require Unix. Check the real
-# system APIs where each tool can run.
-typecheck-platforms = """
-mypy --platform linux --cache-dir .mypy_cache/linux &&
-mypy --platform darwin --cache-dir .mypy_cache/darwin &&
-mypy --platform win32 --cache-dir .mypy_cache/win32 --exclude '^scripts/(longrun|fastq_archive_bench|benchmark_microarray_parallel)[.]py$'
-"""
+# system APIs where each tool can run; run the three isolated caches in parallel.
+typecheck-platforms = "python scripts/ci_typecheck_platforms.py"
 
 [feature.ci-policy.dependencies]
 pytest = ">=9.1.1,<10"
@@ -525,6 +521,7 @@ hypothesis = ">=6.150,<7"
 pre-commit = ">=4.6.2,<5"
 uv = ">=0.13.1,<0.14"
 nodejs = ">=24"
+go-nocgo = ">=1.27.0,<2"
 
 [feature.dev.tasks]
 pytest = "pytest"
@@ -605,6 +602,6 @@ granite = { features = ["standard-platforms", "granite"], no-default-feature = t
 wgsextract-cli = { path = ".", editable = true }
 
 [tasks]
-deps-check = "wgsextract deps check"
+deps-check = "wgsextract tools check"
 clean = { cmd = "python scripts/clean_outputs.py", description = "Remove gitignored scratch dirs (out/, tmp/)." }
 gc = { cmd = "python scripts/installlab/lab.py gc", description = "Remove expired install-lab runs, images and leftovers (--dry-run to preview)." }

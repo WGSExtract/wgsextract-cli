@@ -18,18 +18,17 @@ import pytest
 from tests.disk_volumes import GIB, Volumes, fake_mountinfo
 from tests.htslib_helpers import needs_htslib, needs_tools, snp_sample, vcf_calls
 from tests.lineage_test_helpers import snp_bam_sample
-from tests.server_helpers import Client, _serve
+from tests.server_helpers import Client, _serve, ensure_wgsextractd_binary
 from tests.test_chunked_realign import ont as ont
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api import call as call_api
-from wgsextract_cli.api import info, mygenomes, reads
-from wgsextract_cli.api import sample as sample_api
+from wgsextract_cli.api import library, qc, reads
+from wgsextract_cli.api import library as sample_api
 from wgsextract_cli.core import drive_speed as drives
 from wgsextract_cli.core import (
     execution_context,
     storage_placement,
     working_copies,
-    working_copy_space,
 )
 from wgsextract_cli.core.config import scoped_config
 from wgsextract_cli.core.operation_signals import Cancelled, CancelToken
@@ -37,8 +36,6 @@ from wgsextract_cli.core.result_files import fingerprint
 from wgsextract_cli.core.settings_schema import StorageSettings
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.main import main
-from wgsextract_cli.server.jobs import JobManager
-from wgsextract_cli.server.operations import find
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
@@ -436,6 +433,8 @@ def _mount_line(number: int, target: Path, fs: str, source: str) -> str:
     "layout", ["btrfs", "btrfs-source", "zfs", "distinct-zfs", "malformed"]
 )
 def test_2116_linux_shared_pools_count_other_subvolumes(disks, monkeypatch, layout):
+    from wgsextract_cli.core import working_copy_space
+
     archive, ssd, volumes, _ = disks
     data, other = _sample(archive), _sample(archive, "other")
     root_a, root_b = ssd / "root A", ssd / "rootB"
@@ -549,6 +548,8 @@ def test_2116_fallback_cache_does_not_bypass_a_pool_space_refusal(
     cap = ""
     disk = [(str(ssd / "job-output"), 3 * GIB // 4)]
     if layout == "same-btrfs":
+        from wgsextract_cli.core import working_copy_space
+
         if os.name == "nt":
             pytest.skip("Linux mount table uses POSIX paths")
         monkeypatch.setattr(
@@ -707,9 +708,7 @@ def test_2082_cli_override_and_library_keep_original_cram_and_fasta(
     out = tmp_path / "calls"
     source_hash = fingerprint(sample.cram)
     with scoped_config(config):
-        created = mygenomes.add(
-            mygenomes.MyGenomesAddParams(paths=(Path(sample.cram),))
-        )
+        created = library.add(library.LibraryAddParams(paths=(Path(sample.cram),)))
         entry = created.details["changed"][0]["id"]
         capsys.readouterr()
         main(
@@ -762,7 +761,7 @@ def test_2082_cli_override_and_library_keep_original_cram_and_fasta(
     cache_files = {item.name for item in ssd.rglob("*") if item.is_file()}
     assert {"s.cram", "s.cram.crai", "ref.fa", "ref.fa.fai", "ref.dict"} <= cache_files
     with scoped_config(config):
-        shown = mygenomes.show(mygenomes.MyGenomesShowParams(entry=entry))
+        shown = library.show(library.LibraryShowParams(entry=entry))
     files = {item["path"]: item["origin"] for item in shown.details["file_list"]}
     assert files[sample.cram] == "lab"
     assert files[str(called)] == "generated"
@@ -795,16 +794,10 @@ with MonkeyPatch.context() as patch:
     patch.setattr(working_copies, "drive_speed", lambda path: "fast" if path.is_relative_to(ssd) else "unknown")
     raise SystemExit(main())
 """
-    manager = JobManager(
-        tmp_path / "jobs",
-        config_path=_config(tmp_path, ssd, "always"),
-        allowed=[archive, out],
-        worker_command=[sys.executable, "-c", worker, str(archive), str(ssd)],
-    )
-    try:
-        job = manager.submit(
-            find("call/small"),
-            {
+    worker_req = json.dumps(
+        {
+            "op": "call/small",
+            "params": {
                 "input": sample.bam,
                 "ref": sample.ref,
                 "outdir": str(out),
@@ -813,33 +806,59 @@ with MonkeyPatch.context() as patch:
                 "ploidy_file": str(ploidy),
                 "reference_evidence": "gvcf",
             },
+            "config": str(_config(tmp_path, ssd, "always")),
+            "allowed": [str(archive), str(out)],
+        }
+    )
+    proc = subprocess.Popen(
+        [sys.executable, "-c", worker, str(archive), str(ssd)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+    )
+    try:
+        assert (
+            proc.stdin is not None
+            and proc.stdout is not None
+            and proc.stderr is not None
         )
-        done = manager.wait(job.id, 30)
-        assert done is not None and done.status == "succeeded", done and done.error
+        proc.stdin.write(worker_req + "\n")
+        proc.stdin.flush()
+        stdout_lines = list(proc.stdout)
+        proc.stdin.close()
+        stderr_text = proc.stderr.read()
+        rc = proc.wait(timeout=30)
     finally:
-        manager.shutdown()
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            if stream is not None:
+                stream.close()
+    assert rc == 0, stderr_text
+    messages = [json.loads(line) for line in stdout_lines if line.strip()]
+    result_msg = next(msg for msg in messages if msg.get("event") == "result")
     assert list(ssd.rglob(Path(sample.ref).name))
     assert vcf_calls(out / f"{Path(sample.bam).stem}_snp.vcf.gz") == sample.calls
     gvcf = next(
         output
-        for output in done.view(full=True)["result"]["outputs"]
+        for output in result_msg["result"]["outputs"]
         if output["role"] == "reference_evidence"
     )
     assert gvcf["metrics"]["ploidy_zero"] == f"{contig}:1300-1400"
     assert Path(gvcf["path"]).is_file()
-    # #2083: job storage keeps path-free usage after the last progress event and a restart.
+    # #2083: worker reports path-free working-copy usage in progress events.
     expected_size = sum(path.stat().st_size for path in ssd.glob("*/**/data/*"))
     assert expected_size > Path(sample.bam).stat().st_size
-    recovered = JobManager(tmp_path / "jobs", config_path=None, allowed=[archive, out])
-    try:
-        saved = recovered.get(job.id)
-        assert saved is not None
-        details = saved.view()
-        assert details["progress"]["stage"] == "finish"
-        assert details["working_copy"] == {"bytes": expected_size, "idle_hours": 24}
-        assert ".wgse-working-copies" not in json.dumps(details)
-    finally:
-        recovered.shutdown()
+    progress_msgs = [msg for msg in messages if msg.get("event") == "progress"]
+    assert progress_msgs[-1]["stage"] == "finish"
+    wc_usages = [
+        msg["working_copy"] for msg in progress_msgs if msg.get("working_copy")
+    ]
+    assert wc_usages and wc_usages[-1] == {"bytes": expected_size, "idle_hours": 24}
+    assert ".wgse-working-copies" not in json.dumps(wc_usages[-1])
 
 
 @needs_htslib
@@ -862,8 +881,8 @@ def test_2082_bcftools_path_sample_keeps_original_name_and_ploidy(
     )
     with scoped_config(_config(tmp_path, ssd, "always")):
         if male:
-            sample_api.set_overrides(
-                sample_api.SampleSetParams(input=reads, sex="Male")
+            sample_api.facts_set(
+                sample_api.LibraryFactsSetParams(input=reads, sex="Male")
             )
         result = call_api.small(
             call_api.CallSmallParams(
@@ -926,14 +945,17 @@ def test_2082_single_read_plans_do_not_create_cold_copies(disks, tmp_path, opera
     sample = snp_bam_sample(archive)
     with scoped_config(_config(tmp_path, ssd)):
         if operation == "sampled":
-            results = info.coverage_sample(
-                info.CoverageSampleParams(
-                    input=Path(sample.bam), outdir=tmp_path / "coverage", region="chr1"
+            results = qc.coverage(
+                qc.QcCoverageParams(
+                    input=Path(sample.bam),
+                    outdir=tmp_path / "coverage",
+                    region="chr1",
+                    quick=True,
                 )
             )
         else:
-            results = info.calculate_coverage(
-                info.CalculateCoverageParams(
+            results = qc.coverage(
+                qc.QcCoverageParams(
                     input=Path(sample.bam),
                     outdir=tmp_path / "coverage",
                     region="chr1:700-1800" if operation == "regional" else None,
@@ -985,7 +1007,7 @@ def test_2082_server_lists_and_removes_only_allowed_idle_copies(disks, tmp_path)
     original = visible / original.name
     with (
         scoped_config(_config(tmp_path, ssd, "always")),
-        _serve(tmp_path, [visible]) as client,
+        _serve(tmp_path, [visible], in_process=True) as client,
     ):
         with ExitStack() as held:
             for path in (original, hidden):
@@ -1051,8 +1073,12 @@ patch.setattr(working_copies, "drive_speed", lambda path: "fast" if path.is_rela
 """,
         encoding="utf-8",
     )
+    daemon_bin = ensure_wgsextractd_binary()
     env = {
         **os.environ,
+        "PATH": os.pathsep.join(
+            filter(None, (str(daemon_bin.parent), os.environ.get("PATH")))
+        ),
         "PYTHONPATH": os.pathsep.join(
             filter(
                 None,
@@ -1119,7 +1145,7 @@ patch.setattr(working_copies, "drive_speed", lambda path: "fast" if path.is_rela
 
             status, job = client.request(
                 "POST",
-                "/ops/info/calculate-coverage?wait=30",
+                "/ops/qc/coverage?wait=30",
                 {"input": reads, "outdir": str(out), "region": "chr1:700-1800"},
                 **auth,
             )
@@ -1212,3 +1238,17 @@ def test_2082_cloud_sync_folder_is_not_a_confirmed_local_or_slow_volume(tmp_path
     folder = tmp_path / "OneDrive"
     folder.mkdir()
     assert drives.drive_speed(folder) == "unknown"
+
+
+def test_2606_config_args_honors_patched_working_copies_working_copy_args(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Patching working_copies.working_copy_args still intercepts config.config_args()."""
+    from wgsextract_cli.core import config as core_config
+
+    monkeypatch.setattr(
+        working_copies, "working_copy_args", lambda: ["--working-copies", "never"]
+    )
+    args = core_config.config_args()
+    assert "--working-copies" in args
+    assert args[args.index("--working-copies") + 1] == "never"

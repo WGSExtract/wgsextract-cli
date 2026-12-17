@@ -12,65 +12,49 @@ import os
 import platform
 import re
 import threading
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
 from wgsextract_cli import __version__
-from wgsextract_cli.core import execution_context
-from wgsextract_cli.core.results import redact_argv
+from wgsextract_cli.core._run_log_state import (
+    _active_run_log_impl,
+    _record_command_impl,
+    set_active_run_log,
+)
+from wgsextract_cli.core._run_log_state import (
+    active_log_path as active_log_path,
+)
+from wgsextract_cli.core._run_log_state import (
+    is_run_log_path as is_run_log_path,
+)
+from wgsextract_cli.core._run_log_state import (
+    tool_hook as tool_hook,
+)
+from wgsextract_cli.core.errors import WGSExtractError
+from wgsextract_cli.core.result_context import redact_argv
+from wgsextract_cli.policy import load_default_policy
 
+active_run_log = _active_run_log_impl
+record_command = _record_command_impl
+
+_STORAGE_LIMITS = load_default_policy().limits.storage
 # A log_dir keeps the newest runs' logs; only names it generated are ever removed.
-LOG_DIR_KEPT_RUNS = 100
+LOG_DIR_KEPT_RUNS = _STORAGE_LIMITS.run_log_kept_runs
 # Commands that never get a log_dir log (an explicit --log-file still writes).
-UNLOGGED_COMMANDS = frozenset({"ref needs"})
+UNLOGGED_COMMANDS = frozenset({"tools needs"})
 _GENERATED_LOG_NAME = re.compile(r"run-\d{8}T\d{6}-[0-9a-f]{32}\.log")
 # A run whose provenance still says "running" counts as going on while its log changed this recently;
 # after that it counts as a run that was killed before it could finish.
-_RUNNING_LOG_IDLE_SECONDS = 7 * 24 * 60 * 60
+_RUNNING_LOG_IDLE_SECONDS = _STORAGE_LIMITS.running_log_idle_seconds
 
 _active: "RunLog | None" = None
 
 
 class RunLogError(OSError):
     """A failure creating or finalizing an explicitly requested run log."""
-
-
-def active_run_log() -> bool:
-    return _active is not None
-
-
-def active_log_path() -> Path | None:
-    """The persistent run log being written, if any."""
-    return _active.path if _active else None
-
-
-def is_run_log_path(path: Path) -> bool:
-    return bool(
-        _active
-        and path.resolve() in {_active.path.resolve(), _active.provenance.resolve()}
-    )
-
-
-@contextmanager
-def tool_hook(hook: Callable[[Sequence[str]], None]) -> Iterator[None]:
-    """Call ``hook`` with each external command just before it starts; the
-    hook may raise to stop it starting."""
-    with execution_context.bound(tool_hook=hook):
-        yield
-
-
-def record_command(command: Sequence[str]) -> None:
-    from wgsextract_cli.core.results import record_tool_command
-
-    hook = execution_context.current().tool_hook
-    if hook is not None:
-        hook(command)
-    record_tool_command(command)
-    if _active:
-        _active.record(command)
 
 
 class RunLog:
@@ -99,8 +83,6 @@ class RunLog:
         )
 
     def record(self, command: Sequence[str]) -> None:
-        from wgsextract_cli.core.utils import WGSExtractError
-
         reserved = {self.path.resolve(), self.provenance.resolve()}
         for arg in command[1:]:
             if arg == "-":
@@ -113,8 +95,13 @@ class RunLog:
                 raise WGSExtractError(
                     "Persistent run log collides with a tool input/output; choose a separate log path."
                 )
+        from wgsextract_cli.core.working_copies import normalize_provenance_command
+
+        normalized = normalize_provenance_command(command)
+        if normalized is None:
+            return
         with self._lock:
-            self.commands.append(list(command))
+            self.commands.append(normalized)
 
     def write_metadata(self, data: dict[str, object]) -> None:
         temporary = self.provenance.with_name(
@@ -238,6 +225,7 @@ def run_logging(args: argparse.Namespace, argv: Sequence[str]) -> Iterator[None]
     logger.addHandler(session.handler)
     logger.setLevel(logging.DEBUG)
     _active = session
+    set_active_run_log(session)
     status = "failed"
     try:
         try:
@@ -258,6 +246,7 @@ def run_logging(args: argparse.Namespace, argv: Sequence[str]) -> Iterator[None]
         status = "success"
     finally:
         _active = None
+        set_active_run_log(None)
         try:
             data = session.metadata(args, argv, status)
             session.write_metadata(data)

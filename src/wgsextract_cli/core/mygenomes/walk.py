@@ -146,10 +146,15 @@ class FolderWalk:
     """
 
     def __init__(
-        self, limits: ScanLimits, *, cancel: threading.Event | None = None
+        self,
+        limits: ScanLimits,
+        *,
+        cancel: threading.Event | None = None,
+        resolve_roots: bool = True,
     ) -> None:
         self.limits = limits
         self.cancel = cancel
+        self.resolve_roots = resolve_roots
         self.folders = 0
         self.entries = 0
         self.files = 0
@@ -185,24 +190,32 @@ class FolderWalk:
         ``skip`` found beneath them, anything in a reference folder (one of
         ``references`` or laid out like one), hidden folders and links.
 
-        A folder named through a link is walked as the folder it resolves
-        to: its subfolders are compared to ``skip`` and ``references`` by
-        their resolved paths, so the alias leaves out what the real folder
-        does. Files keep the path the folder was named by."""
+        With ``self.resolve_roots`` true (CLI default), a folder named through
+        a link is walked as the folder it resolves to. With it false (server
+        scans), any symlink in the root or its ancestors is refused."""
+        resolve_roots = self.resolve_roots
         skip_keys = frozenset(
             key
             for p in (*skip, *references)
-            for key in (path_key(p), path_key(p.resolve()))
+            for key in (
+                (path_key(p), path_key(p.resolve()))
+                if resolve_roots
+                else (path_key(p),)
+            )
         )
         for path in paths:
             if self._stopped:
                 return
-            recurse = not path.is_file()
+            recurse = not path.is_file() if resolve_roots else True
             folder_path = path if recurse else path.parent
             if in_reference_folder(folder_path, references):
                 continue
             try:
-                folder = pin_folder(folder_path)
+                folder = pin_folder(folder_path, resolve=resolve_roots)
+            except StagedPathError:
+                if not resolve_roots:
+                    raise
+                continue
             except OSError:
                 continue
             with folder:

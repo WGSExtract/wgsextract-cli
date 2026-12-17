@@ -11,12 +11,10 @@ from wgsextract_cli.api._specs.extract import (
     CallMtParams,
     CallYParams,
     ConsensusMtParams,
-    ExtractRegionParams,
     ReadsExtractParams,
     _ExtractParams,
 )
-from wgsextract_cli.api._specs.reads import ReadsSubsetParams
-from wgsextract_cli.cli.registration.extract import register as register
+from wgsextract_cli.api._specs.reads import ExtractRegionParams, ReadsSubsetParams
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.alignment.publication import (
     guard_alignment_output,
@@ -166,9 +164,9 @@ def require_reference(
             signature = calculate_bam_md5(input_path, header=header)
             genome = catalog_genome_for(header, signature)
             if genome:
-                hint = f" Install the matching reference explicitly: wgsextract ref library --install {genome['code']}"
+                hint = f" Install the matching reference explicitly: wgsextract ref get {genome['code']}"
         if not hint:
-            hint = " Select the matching reference with wgsextract ref library, then pass its FASTA with --ref."
+            hint = " Select the matching reference with wgsextract ref list, then pass its FASTA with --ref."
         raise UsageError(
             SHARED_LOG_MESSAGES["ref_required_for"].format(task=task) + hint
         )
@@ -295,16 +293,19 @@ def _warn_if_female(input_path: str, outdir: str, reference: str | None = None) 
     """A female sample's chrY reads are mismapped (PAR, X-transposed regions):
     the extraction succeeds but holds no Y DNA, so say so. Say too when the
     depth check couldn't run (#1249), rather than passing over it silently."""
+    from wgsextract_cli.policy import y_dna_sex_gate_policy
+
     from .info.metrics import (
         SEX_MEASUREMENT_UNAVAILABLE,
         SEX_SAMPLING_INCOMPLETE,
         sample_sex_evidence,
     )
 
+    sex_gate = y_dna_sex_gate_policy()
     sex, call, declared = sample_sex_evidence(input_path, outdir, reference=reference)
     if sex == "Female":
         warn(
-            "sample_female",
+            sex_gate.extract_female_warning_code,
             f"{input_path} appears female from sampled non-PAR depth, so "
             "its chrY reads are mismapped ones: this output holds no Y-DNA.",
         )
@@ -318,9 +319,9 @@ def _warn_if_female(input_path: str, outdir: str, reference: str | None = None) 
             else "Sampling needs supported GRCh37/38 X and Y contigs and an autosomal baseline."
         )
         warn(
-            "sex_check_skipped",
+            sex_gate.extract_skipped_warning_code,
             f"Could not complete the female-sample check for {input_path}. "
-            f"{hint} You can declare the sex with 'wgsextract sample set --sex'.",
+            f"{hint} You can declare the sex with 'wgsextract library facts set --sex'.",
         )
 
 

@@ -9,13 +9,23 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strings"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
-const photoMaxBodyBytes = 20 << 20 // 20 MiB
+var photoMaxBodyBytes = policy.Default().Limits.PersonPhoto.MaxBytes
+
+func makePhotoTypeSet(items []string) map[string]struct{} {
+	out := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		out[item] = struct{}{}
+	}
+	return out
+}
 
 var (
 	// Strict /api/next/* subset directly backed by shipped Python /v1 routes.
@@ -31,7 +41,8 @@ var (
 	v1JobRe                     = regexp.MustCompile(`^/v1/jobs/[A-Za-z0-9-]+$`)
 	v1JobEventsRe               = regexp.MustCompile(`^/v1/jobs/[A-Za-z0-9-]+/events$`)
 	v1JobLogRe                  = regexp.MustCompile(`^/v1/jobs/[A-Za-z0-9-]+/log$`)
-	v1AlternateOutputRe         = regexp.MustCompile(`^/v1/jobs/[A-Za-z0-9-]+/alternate-output$`)
+	v1JobCoverageRe             = regexp.MustCompile(`^/v1/jobs/([A-Za-z0-9-]+)/coverage$`)
+	v1AlternateOutputRe         = regexp.MustCompile(`^/v1/jobs/([A-Za-z0-9-]+)/alternate-output$`)
 	v1WorkingCopyRe             = regexp.MustCompile(`^/v1/working-copies/[a-f0-9]{64}$`)
 	v1JobHistoryEntryRe         = regexp.MustCompile(`^/v1/job-history/[A-Za-z0-9-]+$`)
 	v1LibraryPersonEditRe       = regexp.MustCompile(`^/v1/library/people/(?:[a-f0-9]{32}|[a-f0-9]{64})(?:/(?:remove|primary))?$`)
@@ -68,15 +79,7 @@ var (
 		"text/event-stream": {},
 		"text/plain":        {},
 	}
-	allowedProxyPhotoTypes = map[string]struct{}{
-		"image/jpeg": {},
-		"image/png":  {},
-		"image/webp": {},
-		"image/gif":  {},
-		"image/avif": {},
-		"image/heic": {},
-		"image/heif": {},
-	}
+	allowedProxyPhotoTypes = makePhotoTypeSet(policy.Default().Limits.PersonPhoto.AllowedMediaTypes)
 )
 
 func isNextProxyPath(pathname string) bool {
@@ -108,7 +111,7 @@ func isAllowedV1Route(method, pathname string) bool {
 		return method == http.MethodGet || method == http.MethodPost
 	}
 	if v1LibraryPersonPhotoRe.MatchString(pathname) {
-		return method == http.MethodGet || method == http.MethodHead || method == http.MethodPost || method == http.MethodDelete
+		return method == http.MethodGet || method == http.MethodHead || method == http.MethodPost || method == http.MethodPut || method == http.MethodDelete
 	}
 	switch method {
 	case http.MethodGet:
@@ -119,6 +122,7 @@ func isAllowedV1Route(method, pathname string) bool {
 			v1JobRe.MatchString(pathname) ||
 			v1JobEventsRe.MatchString(pathname) ||
 			v1JobLogRe.MatchString(pathname) ||
+			v1JobCoverageRe.MatchString(pathname) ||
 			v1LibraryRemovableOutputsRe.MatchString(pathname) ||
 			v1LibraryDeepScanRe.MatchString(pathname)
 	case http.MethodPost:
@@ -235,11 +239,20 @@ func (s *Server) handleV1Proxy(w http.ResponseWriter, r *http.Request, info requ
 		s.handleViewerFile(w, r, info)
 		return
 	}
-	if method == http.MethodPost && v1JobRerunRe.MatchString(pathname) {
-		s.handleV1JobRerun(w, r, info)
-		return
+	if v1JobRerunRe.MatchString(pathname) {
+		if method == http.MethodPost {
+			s.handleV1JobRerun(w, r, info)
+			return
+		}
+		if method == http.MethodGet {
+			ws := s.snapshotWorkspace()
+			if ws.upstream == nil && ws.nativeJobs != nil && s.preflight != nil {
+				s.handleV1JobRerunGet(w, r, info, ws)
+				return
+			}
+		}
 	}
-	if method == http.MethodGet && pathname == "/v1/browse" && r.URL.Query().Has("picker") {
+	if !s.cfg.CLIOnly && method == http.MethodGet && pathname == "/v1/browse" && r.URL.Query().Has("picker") {
 		s.handleV1BrowsePicker(w, r, info)
 		return
 	}
@@ -252,6 +265,14 @@ func (s *Server) handleV1Proxy(w http.ResponseWriter, r *http.Request, info requ
 			s.handleSavedArtifactRoute(w, r, m[1], m[2], true, true)
 			return
 		}
+		if m := v1JobCoverageRe.FindStringSubmatch(pathname); m != nil {
+			if hasRequestBody(r) {
+				writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "This route does not accept a request body.", Code: "bad_length"}, true)
+				return
+			}
+			s.handleJobCoverage(w, r, m[1], true, true)
+			return
+		}
 	}
 
 	// Phase 2 native Go job manager, SSE hub, and operations/preflight routes (when configured).
@@ -261,19 +282,23 @@ func (s *Server) handleV1Proxy(w http.ResponseWriter, r *http.Request, info requ
 	if s.handleNativeV1Ops(w, r, info) {
 		return
 	}
+	// Phase 3 native Go library scanner route (when configured).
+	if s.handleNativeV1Library(w, r, info) {
+		return
+	}
 
 	if !isAllowedV1Route(method, pathname) {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "No matching desktop job route.", Code: "not_found"}, true)
 		return
 	}
-	if method != http.MethodPost && hasRequestBody(r) {
+	if method != http.MethodPost && method != http.MethodPut && hasRequestBody(r) {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "This route does not accept a request body.", Code: "bad_length"}, true)
 		return
 	}
 
 	rawQuery := r.URL.RawQuery
 	photoRoute := v1LibraryPersonPhotoRe.MatchString(pathname)
-	photoUpload := method == http.MethodPost && photoRoute
+	photoUpload := (method == http.MethodPost || method == http.MethodPut) && photoRoute
 	photoRead := (method == http.MethodGet || method == http.MethodHead) && photoRoute
 
 	// Enforce per-route query restrictions matching job-server.ts.
@@ -321,6 +346,12 @@ func (s *Server) handleV1Proxy(w http.ResponseWriter, r *http.Request, info requ
 		upstreamQuery = "check_dependencies=1"
 		if r.URL.Query().Get("caller_checks") == "1" {
 			upstreamQuery += "&caller_checks=1"
+		}
+	} else if pathname == "/v1/library" && method == http.MethodGet && r.URL.Query().Has("stale_ok") {
+		q := r.URL.Query()
+		if vals := q["stale_ok"]; len(vals) == 1 && vals[0] == "1" {
+			q.Del("stale_ok")
+			upstreamQuery = q.Encode()
 		}
 	} else if photoRead {
 		q := url.Values{}
@@ -422,6 +453,11 @@ func (s *Server) handleNextProxy(w http.ResponseWriter, r *http.Request, info re
 	}
 	if hasRequestBody(r) {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "This route does not accept a request body.", Code: "bad_length"}, false)
+		return
+	}
+
+	// Phase 3 native Go library route with desktop + redacted remote views (when configured).
+	if s.handleNativeNextLibrary(w, r, info) {
 		return
 	}
 
@@ -568,8 +604,16 @@ func (s *Server) forwardToUpstream(w http.ResponseWriter, r *http.Request, spec 
 	}
 
 	if spec.photoRead {
+		if ws.nativeLibrary != nil && (spec.method == http.MethodPost || spec.method == http.MethodDelete) && status >= 200 && status < 300 {
+			ws.nativeLibrary.Invalidate()
+		}
 		s.writePhotoProxyResponse(w, spec.method, resp)
 		return
+	}
+
+	if ws.nativeLibrary != nil && (spec.method == http.MethodPost || spec.method == http.MethodDelete) &&
+		strings.HasPrefix(spec.upstreamPath, "/v1/library/") && status >= 200 && status < 300 {
+		ws.nativeLibrary.Invalidate()
 	}
 
 	contentType := normalizeMediaType(resp.Header.Get("Content-Type"))
@@ -670,20 +714,138 @@ func (s *Server) writePhotoProxyResponse(w http.ResponseWriter, method string, r
 }
 
 type pathPickRequest struct {
-	Kind        string `json:"kind"`
-	Title       string `json:"title,omitempty"`
-	DefaultPath string `json:"defaultPath,omitempty"`
-	Filename    string `json:"filename,omitempty"`
-	Multiple    bool   `json:"multiple,omitempty"`
+	Kind        string          `json:"kind"`
+	Title       string          `json:"title,omitempty"`
+	DefaultPath string          `json:"defaultPath,omitempty"`
+	Filename    string          `json:"filename,omitempty"`
+	Multiple    bool            `json:"multiple,omitempty"`
+	ManualOnly  bool            `json:"manualOnly,omitempty"`
+	NewRoot     bool            `json:"newRoot,omitempty"`
+	Selection   json.RawMessage `json:"selection,omitempty"`
+}
+
+func isPickedBundleFile(p string) bool {
+	base := filepath.Base(p)
+	if base == "manifest.json" {
+		return true
+	}
+	lower := strings.ToLower(base)
+	for _, ext := range []string{".zip", ".tar", ".tgz", ".gz", ".gzip"} {
+		if strings.HasSuffix(lower, ext) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) handleBrowserPathPickSelection(
+	w http.ResponseWriter,
+	r *http.Request,
+	kind string,
+	reqBody pathPickRequest,
+) {
+	trimmed := bytes.TrimSpace(reqBody.Selection)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid picker selection.", Code: "usage"}, false)
+		return
+	}
+
+	var rawItems []json.RawMessage
+	if trimmed[0] == '[' {
+		if err := json.Unmarshal(trimmed, &rawItems); err != nil {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid picker selection.", Code: "usage"}, false)
+			return
+		}
+	} else {
+		rawItems = []json.RawMessage{trimmed}
+	}
+	if len(rawItems) == 0 || len(rawItems) > 100 || (len(rawItems) > 1 && (kind != "file" || !reqBody.Multiple)) {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid number of picker selections.", Code: "usage"}, false)
+		return
+	}
+
+	ws := s.snapshotWorkspace()
+	var allowedRoots []string
+	if ws.nativeLibrary != nil {
+		for _, raw := range ws.nativeLibrary.BrowseRoots() {
+			if raw == "" {
+				continue
+			}
+			if abs, err := filepath.Abs(raw); err == nil && isLocalAbsolutePath(abs) {
+				allowedRoots = append(allowedRoots, filepath.Clean(abs))
+			}
+		}
+	}
+	if len(allowedRoots) == 0 {
+		roots, herr := s.allowedPathsWithSnapshot(r.Context(), ws)
+		if herr != nil {
+			writeHTTPError(w, herr, false)
+			return
+		}
+		allowedRoots = roots
+	}
+
+	resolvedPaths := make([]string, 0, len(rawItems))
+	for _, item := range rawItems {
+		item = bytes.TrimSpace(item)
+		if len(item) == 0 {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid picker selection.", Code: "usage"}, false)
+			return
+		}
+		if reqBody.ManualOnly || (reqBody.NewRoot && kind == "directory") {
+			var typed string
+			if err := json.Unmarshal(item, &typed); err != nil || strings.TrimSpace(typed) == "" || !isLocalAbsolutePath(typed) {
+				writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Enter an absolute local path.", Code: "usage"}, false)
+				return
+			}
+			resolvedPaths = append(resolvedPaths, filepath.Clean(typed))
+			continue
+		}
+		var loc struct {
+			Root string `json:"root"`
+			Path string `json:"path"`
+		}
+		if err := json.Unmarshal(item, &loc); err != nil || loc.Root == "" {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid picker selection.", Code: "usage"}, false)
+			return
+		}
+		abs, ok := resolveBrowsePathFromRoots(allowedRoots, loc.Root, loc.Path)
+		if !ok {
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "Selected path is outside allowed folders.", Code: "forbidden"}, false)
+			return
+		}
+		resolvedPaths = append(resolvedPaths, abs)
+	}
+
+	selected := strings.Join(resolvedPaths, "\n")
+	if kind == "bundle" && !isPickedBundleFile(selected) {
+		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Choose a bundle manifest or archive.", Code: "usage"}, false)
+		return
+	}
+	if kind == "bundle" {
+		s.RememberPickedBundle(selected)
+	}
+	resp := map[string]any{
+		"kind":      kind,
+		"path":      selected,
+		"cancelled": false,
+	}
+	if reqBody.Multiple {
+		resp["paths"] = resolvedPaths
+	}
+	if reqBody.NewRoot && kind == "directory" {
+		if canon, err := filepath.EvalSymlinks(selected); err == nil && canon != "" {
+			resp["canonicalPath"] = canon
+		} else {
+			resp["canonicalPath"] = selected
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handlePathPick(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
 	if !auth.IsLocalDesktopRequest(r, info.listenPort) || !info.desktopAuthenticated {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "This action is only available on this computer.", Code: "desktop_only"}, false)
-		return
-	}
-	if s.cfg.NativePickerPort <= 0 {
-		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Native picker not configured.", Code: "picker_unavailable"}, false)
 		return
 	}
 
@@ -700,6 +862,26 @@ func (s *Server) handlePathPick(w http.ResponseWriter, r *http.Request, info req
 	case "file", "directory", "folder", "save", "bundle":
 	default:
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusBadRequest, Message: "Invalid path picker kind.", Code: "invalid_picker_kind"}, false)
+		return
+	}
+
+	if s.cfg.NativePickerPort <= 0 {
+		normalizedKind := kind
+		if normalizedKind == "folder" {
+			normalizedKind = "directory"
+		}
+		if len(bytes.TrimSpace(reqBody.Selection)) > 0 {
+			s.handleBrowserPathPickSelection(w, r, normalizedKind, reqBody)
+			return
+		}
+		pickerMode := "browse"
+		if reqBody.ManualOnly || (reqBody.NewRoot && normalizedKind == "directory") {
+			pickerMode = "manual"
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"kind":   normalizedKind,
+			"picker": pickerMode,
+		})
 		return
 	}
 

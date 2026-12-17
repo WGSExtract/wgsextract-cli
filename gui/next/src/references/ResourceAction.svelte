@@ -13,6 +13,7 @@
     changed,
     checkLabel,
     buttonLabel,
+    variant = "default",
     copy,
   }: {
     action: "remove" | "verify";
@@ -22,6 +23,7 @@
     changed: () => void;
     checkLabel?: string;
     buttonLabel?: string;
+    variant?: "default" | "quiet";
     copy: ReturnType<typeof resourceText>;
   } = $props();
   const controller = new AbortController();
@@ -74,14 +76,20 @@
   }
 </script>
 
-<button class="utility-button" type="button" disabled={disabled || busy} aria-label={name} onclick={open}>
+<button
+  class={variant === "quiet" ? (action === "remove" ? "action-quiet action-danger" : "action-quiet") : "utility-button"}
+  type="button"
+  disabled={disabled || busy}
+  aria-label={name}
+  onclick={open}
+>
   {buttonLabel ?? name}
 </button>
-{#if message}<small role="status">
+{#if message}<small class="resource-feedback" role="status">
     {message}
     {#if job}<a class="ui-button" data-size="small" href={jobHref(job)}>{copy.result}</a>{/if}
   </small>{/if}
-{#if error}<small role="alert">{error}</small>{/if}
+{#if error}<small class="resource-feedback" role="alert">{error}</small>{/if}
 {#if action === "remove"}
   <dialog class="job-dialog" bind:this={dialog} aria-label={copy.confirm(label)}>
     {#if confirming}
@@ -104,3 +112,15 @@
     {/if}
   </dialog>
 {/if}
+
+<style>
+  .resource-feedback {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  dialog {
+    text-align: start;
+  }
+</style>

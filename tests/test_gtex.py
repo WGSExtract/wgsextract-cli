@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import signal
 import sqlite3
 import stat
@@ -15,11 +16,20 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
-from smoke_utils import run_cli
 
+try:
+    import pysam as _pysam
+except ImportError:
+    _pysam = None
+
+from tests.cli_helpers import run_cli
+from tests.fakes.in_process_cli import (
+    install_in_process_cli_children,
+    run_cli_in_process,
+)
 from tests.http_server import RangeServer, serving
 from tests.server_helpers import _serve
-from tests.test_vcf_annotations import REVEL_HEADER, _query, _tsv
+from tests.vcf_annotation_helpers import REVEL_HEADER, _query, _tsv
 from wgsextract_cli import api
 from wgsextract_cli.commands.annotate.gtex import grch38_reference
 from wgsextract_cli.commands.ref.needs import check_command
@@ -38,8 +48,24 @@ from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.utils import popen, run_command
 
 
-@pytest.fixture
-def gtex_bundle(monkeypatch):
+@pytest.fixture(autouse=True)
+def _in_process_cli_children(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_in_process_cli_children(monkeypatch)
+
+
+def _reset_server(server: RangeServer, name: str, payload: bytes) -> None:
+    server.drain()
+    server.files = {name: payload}
+    server.etags = False
+    server.requests.clear()
+    server.raw_requests.clear()
+    server.client_ports.clear()
+    server.get_paths.clear()
+    server.paths.clear()
+
+
+@pytest.fixture(scope="module")
+def _gtex_bundle_server():
     pa = pytest.importorskip("pyarrow")
     pq = pytest.importorskip("pyarrow.parquet")
     schema = pa.schema(
@@ -86,11 +112,61 @@ def gtex_bundle(monkeypatch):
             tar.addfile(member, sink)
     payload = archive.getvalue()
     name = "GTEx_v10_SuSiE_eQTL.tar"
+    digest = hashlib.sha256(payload).hexdigest()
     with serving(data=None, files={name: payload}) as server:
-        entry = resource_releases.pinned_resource("gtex", "hg38")
-        monkeypatch.setitem(entry, "upstream_url", server.url_for(name))
-        monkeypatch.setitem(entry, "sha256", hashlib.sha256(payload).hexdigest())
+        yield server, name, payload, digest
+
+
+@pytest.fixture
+def gtex_bundle(_gtex_bundle_server, monkeypatch):
+    server, name, payload, digest = _gtex_bundle_server
+    _reset_server(server, name, payload)
+    entry = resource_releases.pinned_resource("gtex", "hg38")
+    monkeypatch.setitem(entry, "upstream_url", server.url_for(name))
+    monkeypatch.setitem(entry, "sha256", digest)
+    try:
         yield server, name
+    finally:
+        _reset_server(server, name, payload)
+
+
+@pytest.fixture(scope="module")
+def _installed_gtex_template(tmp_path_factory, _gtex_bundle_server):
+    server, name, payload, digest = _gtex_bundle_server
+    _reset_server(server, name, payload)
+    template = tmp_path_factory.mktemp("gtex_installed_template") / "library"
+    entry = resource_releases.pinned_resource("gtex", "hg38")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setitem(entry, "upstream_url", server.url_for(name))
+        mp.setitem(entry, "sha256", digest)
+        result = api.ref.gtex(api.RefGtexParams(ref=template, download=True))
+    (track,) = (file.path for file in result.outputs if file.role == "gtex_track")
+    assert Path(track) == gtex_data.path(str(template))
+    _reset_server(server, name, payload)
+    return template
+
+
+@pytest.fixture
+def installed_gtex_library(tmp_path, gtex_bundle, _installed_gtex_template):
+    del gtex_bundle
+    library = tmp_path / "library"
+    shutil.copytree(_installed_gtex_template, library)
+    return library
+
+
+def _vcf_pos_ref_alt(vcf_path: Path) -> list[str]:
+    if _pysam is not None:
+        with _pysam.VariantFile(str(vcf_path)) as vf:
+            assert len(vf.header.samples) == 0
+            return [
+                f"{record.pos}\t{record.ref}\t"
+                f"{','.join(record.alts) if record.alts else '.'}"
+                for record in vf
+            ]
+    return run_command(
+        ["bcftools", "query", "-f", r"%POS\t%REF\t%ALT\n", vcf_path],
+        capture_output=True,
+    ).stdout.splitlines()
 
 
 @pytest.fixture
@@ -111,8 +187,8 @@ def sample(tmp_path: Path) -> Path:
     return input_vcf
 
 
-@pytest.fixture
-def pairs_bundle(monkeypatch):
+@pytest.fixture(scope="module")
+def _pairs_bundle_server():
     pa = pytest.importorskip("pyarrow")
     pq = pytest.importorskip("pyarrow.parquet")
     sink = io.BytesIO()
@@ -156,11 +232,22 @@ def pairs_bundle(monkeypatch):
                 tar.addfile(member, io.BytesIO(payload))
     payload = archive.getvalue()
     name = "GTEx_Analysis_v10_eQTL.tar"
+    digest = hashlib.sha256(payload).hexdigest()
     with serving(data=None, files={name: payload}) as server:
-        entry = resource_releases.pinned_resource("gtex-pairs", "hg38")
-        monkeypatch.setitem(entry, "upstream_url", server.url_for(name))
-        monkeypatch.setitem(entry, "sha256", hashlib.sha256(payload).hexdigest())
+        yield server, name, payload, digest
+
+
+@pytest.fixture
+def pairs_bundle(_pairs_bundle_server, monkeypatch):
+    server, name, payload, digest = _pairs_bundle_server
+    _reset_server(server, name, payload)
+    entry = resource_releases.pinned_resource("gtex-pairs", "hg38")
+    monkeypatch.setitem(entry, "upstream_url", server.url_for(name))
+    monkeypatch.setitem(entry, "sha256", digest)
+    try:
         yield server, name
+    finally:
+        _reset_server(server, name, payload)
 
 
 def test_1669_pair_install_and_ref_needs_are_tissue_specific(
@@ -271,9 +358,9 @@ def test_1662_ref_gtex_needs_explicit_download(
     with pytest.raises(api.CommandFailed, match=r"ref gtex.*--download"):
         api.annotate.gtex(api.AnnotateGtexParams(input=sample, ref=library))
     for operation in (["gtex"], ["chain", "--annotations", "gtex"]):
-        rc, stdout, err = run_cli(
+        rc, stdout, err = run_cli_in_process(
             [
-                "--json", "ref", "needs", "--", "annotate", *operation,
+                "--json", "tools", "needs", "--", "annotate", *operation,
                 "--input", str(sample), "--ref", str(library),
             ]
         )  # fmt: skip
@@ -314,7 +401,7 @@ def test_2128_gtex_estimate_only_sizes_a_missing_track(tmp_path, gtex_bundle):
         "op": "ref/gtex",
         "params": {"ref": str(tmp_path), "download": True},
     }
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
         status, missing = client.request("POST", "/estimate", request)
         assert status == 200 and missing["download_bytes"] == size
         assert not source.requests
@@ -345,12 +432,10 @@ def test_2002_gtex_install_reuses_a_partial_from_the_same_source(tmp_path, gtex_
 
 @pytest.mark.parametrize("mode", ["standalone", "chain", "scoped-screen-chain"])
 def test_1662_exact_alt_retains_tissue_gene_set_and_effect(
-    tmp_path, sample, gtex_bundle, mode
+    tmp_path, sample, gtex_bundle, installed_gtex_library, mode
 ):
     server, _ = gtex_bundle
-    library = tmp_path / "library"
-    api.ref.gtex(api.RefGtexParams(ref=library, download=True))
-    server.requests.clear()
+    library = installed_gtex_library
     output = tmp_path / "annotation"
     original = sample.read_bytes()
     common = {"input": sample, "ref": library, "outdir": output, "network": "off"}
@@ -368,17 +453,7 @@ def test_1662_exact_alt_retains_tissue_gene_set_and_effect(
         result = api.annotate.chain(
             api.AnnotateChainParams(**common, annotations=annotations, region=region)
         )
-        variants = run_command(
-            [
-                "bcftools",
-                "query",
-                "-f",
-                r"%POS\t%REF\t%ALT\n",
-                output / "chain_annotated.vcf.gz",
-            ],
-            capture_output=True,
-        )
-        variants_seen = variants.stdout.splitlines()
+        variants_seen = _vcf_pos_ref_alt(output / "chain_annotated.vcf.gz")
         assert variants_seen[:2] == ["10\tA\tG,*,C,T", "10\tC\tA"]
         if mode == "scoped-screen-chain":
             assert len(variants_seen) == 2
@@ -469,10 +544,9 @@ def test_1662_exact_alt_retains_tissue_gene_set_and_effect(
 
 @pytest.mark.parametrize("linked", [False, True], ids=["direct", "hardlink"])
 def test_1662_chain_refuses_to_delete_a_configured_phylop_input(
-    tmp_path, sample, gtex_bundle, monkeypatch, linked
+    tmp_path, sample, installed_gtex_library, monkeypatch, linked
 ):
-    library = tmp_path / "library"
-    api.ref.gtex(api.RefGtexParams(ref=library, download=True))
+    library = installed_gtex_library
     common = {"input": sample, "ref": library, "outdir": tmp_path, "network": "off"}
     api.annotate.chain(api.AnnotateChainParams(**common, annotations="gtex"))
     sidecar = tmp_path / "chain_gtex_eqtl.tsv"
@@ -495,11 +569,10 @@ def test_1662_chain_refuses_to_delete_a_configured_phylop_input(
 
 
 def test_1662_failed_gtex_chain_rebuild_keeps_sidecar_and_can_retry(
-    tmp_path, sample, gtex_bundle
+    tmp_path, sample, installed_gtex_library
 ):
-    library = tmp_path / "library"
+    library = installed_gtex_library
     install = api.RefGtexParams(ref=library, download=True)
-    api.ref.gtex(install)
     out = tmp_path / "chain"
     common = {
         "input": sample, "ref": library, "outdir": out, "annotations": "gtex",
@@ -528,11 +601,10 @@ def test_1662_failed_gtex_chain_rebuild_keeps_sidecar_and_can_retry(
 
 @pytest.mark.parametrize("failure", ["wrong-build", "corrupt-track"])
 def test_1887_failed_gtex_does_not_block_completed_vcf_steps(
-    tmp_path, sample, gtex_bundle, monkeypatch, failure
+    tmp_path, sample, gtex_bundle, installed_gtex_library, monkeypatch, failure
 ):
     server, _ = gtex_bundle
-    library = tmp_path / "library"
-    api.ref.gtex(api.RefGtexParams(ref=library, download=True))
+    library = installed_gtex_library
     revel = _tsv(tmp_path / "revel.tsv.gz", REVEL_HEADER, ["1 10 10 A G 0.9"])
     monkeypatch.setitem(settings, "revel_tsv_path", revel)
     out = tmp_path / "chain"
@@ -587,10 +659,9 @@ def test_1887_denied_track_is_fatal_in_best_effort_mode(tmp_path, sample):
 
 
 def test_1887_stopped_gtex_query_cancels_the_chain(
-    tmp_path, sample, gtex_bundle, monkeypatch
+    tmp_path, sample, installed_gtex_library, monkeypatch
 ):
-    library = tmp_path / "library"
-    api.ref.gtex(api.RefGtexParams(ref=library, download=True))
+    library = installed_gtex_library
     revel = _tsv(tmp_path / "revel.tsv.gz", REVEL_HEADER, ["1 10 10 A G 0.9"])
     monkeypatch.setitem(settings, "revel_tsv_path", revel)
     if os.name == "nt":
@@ -618,10 +689,9 @@ def test_1887_stopped_gtex_query_cancels_the_chain(
 @pytest.mark.skipif(os.name == "nt", reason="requires POSIX file modes")
 @pytest.mark.parametrize("chain", [False, True], ids=["standalone", "chain"])
 def test_1662_gtex_rebuild_keeps_private_sidecar_mode(
-    tmp_path, sample, gtex_bundle, chain
+    tmp_path, sample, installed_gtex_library, chain
 ):
-    library = tmp_path / "library"
-    api.ref.gtex(api.RefGtexParams(ref=library, download=True))
+    library = installed_gtex_library
     common = {"input": sample, "ref": library, "outdir": tmp_path, "network": "off"}
     sidecar = tmp_path / ("chain_gtex_eqtl.tsv" if chain else "gtex_eqtl.tsv")
     previous_umask = os.umask(0o022)
@@ -646,10 +716,9 @@ def test_1662_gtex_rebuild_keeps_private_sidecar_mode(
 
 
 def test_1662_failed_sidecar_rename_rolls_back_the_chain_vcf(
-    tmp_path, sample, gtex_bundle, monkeypatch
+    tmp_path, sample, installed_gtex_library, monkeypatch
 ):
-    library = tmp_path / "library"
-    api.ref.gtex(api.RefGtexParams(ref=library, download=True))
+    library = installed_gtex_library
     out = tmp_path / "chain"
     common = {
         "input": sample, "ref": library, "outdir": out, "annotations": "gtex",
@@ -691,11 +760,10 @@ def test_1662_gtex_bad_checksum_does_not_install(tmp_path, gtex_bundle):
     "corruption", ["missing-association", "changed-pip", "missing-checksum"]
 )
 def test_1662_ref_gtex_rejects_and_repairs_corruption(
-    tmp_path, sample, gtex_bundle, corruption
+    tmp_path, sample, installed_gtex_library, corruption
 ):
-    library = tmp_path / "library"
+    library = installed_gtex_library
     install = api.RefGtexParams(ref=library, download=True)
-    api.ref.gtex(install)
     status = api.ref.status(api.RefStatusParams(ref=library))
     track = Path(status.details["gtex"]["file"])
     if corruption == "missing-checksum":
@@ -725,11 +793,10 @@ def test_1662_ref_gtex_rejects_and_repairs_corruption(
 
 
 def test_1682_ref_needs_agrees_with_gtex_when_an_association_is_deleted(
-    tmp_path: Path, sample: Path, gtex_bundle: tuple[RangeServer, str]
+    sample: Path, installed_gtex_library: Path
 ) -> None:
-    library = tmp_path / "library"
-    result = api.ref.gtex(api.RefGtexParams(ref=library, download=True))
-    (track,) = (file.path for file in result.outputs if file.role == "gtex_track")
+    library = installed_gtex_library
+    track = gtex_data.path(str(library))
     args = [
         "annotate", "gtex", "--input", str(sample), "--ref", str(library),
     ]  # fmt: skip
@@ -764,9 +831,8 @@ def test_1662_gtex_refuses_grch37_without_replacing_sidecar(tmp_path, sample):
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires named pipes")
-def test_1662_ref_status_refuses_a_non_file_receipt(tmp_path, gtex_bundle):
-    library = tmp_path / "library"
-    api.ref.gtex(api.RefGtexParams(ref=library, download=True))
+def test_1662_ref_status_refuses_a_non_file_receipt(installed_gtex_library):
+    library = installed_gtex_library
     status = api.ref.status(api.RefStatusParams(ref=library))
     receipt = Path(status.details["gtex"]["file"]).with_suffix(".sqlite.json")
     receipt.unlink()
@@ -1273,3 +1339,21 @@ def test_2639_gtex_compressed_cache_shares_forward_window(
         metrics = gtex_matches.write_matches(str(vcf), out, out, db, reference=bgzf_fa)
     assert metrics["gtex_associations"] == len(sites)
     assert faidx_calls == 1
+
+
+def test_2606_resolver_honors_patched_gtex_data_installed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Patching gtex_data.installed still intercepts ReferenceLibrary.gtex_file."""
+    from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
+
+    called: list[Path] = []
+
+    def fake_installed(table: Path, **_kwargs: object) -> bool:
+        called.append(table)
+        return True
+
+    monkeypatch.setattr(gtex_data, "installed", fake_installed)
+    lib = ReferenceLibrary(str(tmp_path))
+    assert lib.gtex_file == str(gtex_data.path(str(tmp_path)))
+    assert called == [gtex_data.path(str(tmp_path))]

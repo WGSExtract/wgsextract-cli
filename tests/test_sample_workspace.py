@@ -2,11 +2,14 @@
 file is detected again, the user's override wins downstream, and a corrupt,
 older or newer wgsextract.sample.toml degrades gracefully."""
 
+import hashlib
 import io
 import json
+import os
 import subprocess
 import sys
-from contextlib import redirect_stdout
+import tempfile
+from contextlib import redirect_stdout, suppress
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,12 +17,17 @@ import jsonschema
 import pytest
 import tomli_w
 
-from tests.htslib_helpers import needs_htslib, write_fasta
+from tests.htslib_helpers import needs_htslib
+from tests.session_probe_cache import install_session_probe_cache
 from tests.sex_fixtures import distributed_alignment
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import install_cached_build_parser
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands.info import metrics
-from wgsextract_cli.core import genotype_qc, sample_workspace
+from wgsextract_cli.core import genotype_qc, sample_workspace, sex_inference
 from wgsextract_cli.core.alignment.sequencing import input_platform
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.sample_ploidy import sex_samples_args
 from wgsextract_cli.core.sample_workspace import (
     WORKSPACE_FILE,
@@ -28,22 +36,97 @@ from wgsextract_cli.core.sample_workspace import (
 )
 from wgsextract_cli.main import main
 
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
 LENGTHS = {"chr1": 1000, "chr7": 1000, "chrX": 1000, "chrY": 1000}
 MALE = {"chr1": 20, "chr7": 20, "chrX": 10, "chrY": 4}
 FEMALE = {"chr1": 20, "chr7": 20, "chrX": 20}
 QUAL = "I" * 50
 
+_SAMPLED_DEPTH_MEM: dict[str, dict[str, tuple[float, float]]] = {}
+
+
+def _atomic_write_json(path: Path, payload: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump(payload, handle)
+        os.replace(tmp_name, path)
+    except BaseException:
+        with suppress(OSError):
+            os.unlink(tmp_name)
+        raise
+
+
+@pytest.fixture(autouse=True)
+def _fast_workspace_hooks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    install_cached_build_parser(monkeypatch)
+    install_session_probe_cache(monkeypatch, tmp_path_factory)
+
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "sample-workspace-sex-depth")
+    real_sampled_depth = sex_inference.sampled_depth
+
+    def cached_sampled_depth(
+        alignment: str,
+        contigs: dict[str, tuple[str, int]],
+        *,
+        reference: str | None = None,
+        output=None,
+    ) -> dict[str, tuple[float, float]]:
+        bam_path = Path(alignment)
+        bai_path = Path(f"{alignment}.bai")
+        if (
+            output is not None
+            or reference is not None
+            or not bam_path.is_file()
+            or not bai_path.is_file()
+        ):
+            return real_sampled_depth(
+                alignment, contigs, reference=reference, output=output
+            )
+        bam_bytes = bam_path.read_bytes()
+        bai_bytes = bai_path.read_bytes()
+        hasher = hashlib.sha256()
+        hasher.update(f"{len(bam_bytes)}:".encode("ascii"))
+        hasher.update(bam_bytes)
+        hasher.update(f":{len(bai_bytes)}:".encode("ascii"))
+        hasher.update(bai_bytes)
+        hasher.update(b":")
+        hasher.update(
+            json.dumps(sorted(contigs.items()), separators=(",", ":")).encode("utf-8")
+        )
+        key = hasher.hexdigest()
+        hit = _SAMPLED_DEPTH_MEM.get(key)
+        if hit is not None:
+            return dict(hit)
+        entry = cache_dir / f"{key}.json"
+        if entry.is_file():
+            try:
+                raw = json.loads(entry.read_text(encoding="utf-8"))
+                hit = {k: (float(v[0]), float(v[1])) for k, v in raw.items()}
+                _SAMPLED_DEPTH_MEM[key] = hit
+                return dict(hit)
+            except (OSError, ValueError, TypeError):
+                pass
+        result = real_sampled_depth(
+            alignment, contigs, reference=reference, output=output
+        )
+        _SAMPLED_DEPTH_MEM[key] = dict(result)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(entry) + ".lock"):
+            if not entry.is_file():
+                _atomic_write_json(entry, {k: [v[0], v[1]] for k, v in result.items()})
+        return dict(result)
+
+    monkeypatch.setattr(sex_inference, "sampled_depth", cached_sampled_depth)
+
 
 @pytest.fixture(scope="module")
-def seqs(tmp_path_factory):
-    import random
-
-    rng = random.Random(7)
-    seqs = {
-        c: "".join(rng.choice("ACGT") for _ in range(n)) for c, n in LENGTHS.items()
-    }
-    write_fasta(tmp_path_factory.mktemp("ref") / "ref.fa", seqs)
-    return seqs
+def seqs():
+    return {}
 
 
 def _bam(seqs, path: Path, counts: dict[str, int]) -> str:
@@ -121,14 +204,14 @@ def test_override_wins_and_changes_the_ploidy_bcftools_gets(seqs, folder):
     with sex_samples_args(bam, str(folder), ["--ploidy", "GRCh38"]) as args:
         assert args == []
 
-    code, _ = _cli("sample", "set", "--input", bam, "--sex", "m")
+    code, _ = _cli("library", "facts", "set", "--input", bam, "--sex", "m")
     assert code == 0
     Path(bam + ".bai").unlink()
     with sex_samples_args(bam, str(folder), ["--ploidy", "GRCh38"]) as args:
         assert args[0] == "--samples-file"
         assert Path(args[1]).read_text(encoding="utf-8").endswith("\tM\n")
 
-    code, out = _cli("--json", "sample", "show", "--input", bam)
+    code, out = _cli("--json", "library", "facts", "--input", bam)
     shown = json.loads(out)["details"]
     assert shown["effective"]["sex"] == {
         "name": "sex",
@@ -138,7 +221,9 @@ def test_override_wins_and_changes_the_ploidy_bcftools_gets(seqs, folder):
     # The detected call is still on record, for comparison.
     assert shown["files"]["s.bam"]["facts"]["sex"]["value"] == "Female"
 
-    assert _cli("sample", "unset", "--workspace", str(folder), "--sex")[0] == 0
+    assert (
+        _cli("library", "facts", "unset", "--workspace", str(folder), "--sex")[0] == 0
+    )
     assert metrics.sample_sex(bam) == "Female"
 
 
@@ -148,21 +233,25 @@ def test_platform_override(seqs, folder):
     assert input_platform(bam) == "illumina"
     recorded = SampleWorkspace(folder).detected("platform", bam)
     assert recorded.method == "first read name pattern"
-    api.sample.set_overrides(api.SampleSetParams(input=Path(bam), platform="nanopore"))
+    api.library.facts_set(
+        api.LibraryFactsSetParams(input=Path(bam), platform="nanopore")
+    )
     assert input_platform(bam) == "ont"
     # A platform is a file's: setting one without the file is refused.
     with pytest.raises(api.CommandFailed, match="--input"):
-        api.sample.set_overrides(api.SampleSetParams(workspace=folder, platform="ont"))
+        api.library.facts_set(
+            api.LibraryFactsSetParams(workspace=folder, platform="ont")
+        )
 
 
 @needs_htslib
 def test_info_records_what_later_commands_read(seqs, folder):
     bam = _bam(seqs, folder / "s.bam", MALE)
-    assert _cli("info", "--detailed", "--input", bam)[0] == 0
+    assert _cli("inspect", "--detailed", "--input", bam)[0] == 0
     workspace = SampleWorkspace(folder)
     facts = workspace.describe(bam)["files"]["s.bam"]["facts"]
     assert {"sex", "platform", "read_length", "mean_coverage"} <= set(facts)
-    assert facts["sex"]["by"].endswith(" info")
+    assert facts["sex"]["by"].endswith(" inspect")
 
     # Without info's own cache, the sex comes from the workspace alone.
     (folder / "WGSEv6" / "manifests" / "s.bam.wgse_info.json").unlink()
@@ -200,7 +289,7 @@ def test_a_report_on_another_thread_does_not_pause_info_recording(seqs, folder):
     other.start()
     try:
         assert paused.wait(60)
-        api.info.info(api.InfoParams(input=Path(bam), outdir=folder))
+        api.inspect.inspect(api.InspectParams(input=Path(bam), outdir=folder))
     finally:
         done.set()
         other.join()
@@ -258,15 +347,14 @@ def test_typed_sample_schema_preserves_version_one_extensions(folder):
 
 
 def test_typed_sample_schema_does_not_ship_stale_contracts():
-    root = Path(__file__).resolve().parents[1]
-    result = subprocess.run(
-        [sys.executable, "scripts/gen_output_schemas.py", "--check"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    )
-    assert result.returncode == 0, result.stderr
+    prev_sys_path = list(sys.path)
+    try:
+        from scripts import gen_output_schemas
+    finally:
+        sys.path[:] = prev_sys_path
+
+    with patch.object(sys, "argv", ["gen_output_schemas.py", "--check"]):
+        gen_output_schemas.main()
 
 
 def test_depths_missing_a_target_are_estimated_again(folder):
@@ -288,7 +376,8 @@ def test_sample_commands_need_neither_the_reads_nor_the_output_folder(folder):
     blocked = folder / "a-file"
     blocked.write_text("", encoding="utf-8")
     code, out = _cli(
-        "sample",
+        "library",
+        "facts",
         "set",
         "--input",
         str(reads),
@@ -298,15 +387,15 @@ def test_sample_commands_need_neither_the_reads_nor_the_output_folder(folder):
         "female",
     )
     assert code == 0, out
-    shown = api.sample.show(api.SampleShowParams(input=reads))
+    shown = api.library.facts(api.LibraryFactsParams(input=reads))
     assert shown.details["overrides"] == {"sex": "Female"}
 
 
 def test_api_set_show_unset(folder):
     reads = folder / "s.bam"
     reads.write_bytes(b"reads")
-    res = api.sample.set_overrides(
-        api.SampleSetParams(input=reads, sex="f", platform="hifi")
+    res = api.library.facts_set(
+        api.LibraryFactsSetParams(input=reads, sex="f", platform="hifi")
     )
     assert res.details["overrides"] == {"sex": "Female"}
     assert res.details["files"]["s.bam"]["overrides"]["values"] == {
@@ -316,21 +405,21 @@ def test_api_set_show_unset(folder):
         "sex": "Female",
         "platform": "pacbio",
     }
-    api.sample.unset_overrides(api.SampleUnsetParams(workspace=folder, sex=True))
-    shown = api.sample.show(api.SampleShowParams(input=reads)).details
+    api.library.facts_unset(api.LibraryFactsUnsetParams(workspace=folder, sex=True))
+    shown = api.library.facts(api.LibraryFactsParams(input=reads)).details
     assert shown["overrides"] == {}
     assert {k: v["value"] for k, v in shown["effective"].items()} == {
         "platform": "pacbio"
     }
-    api.sample.unset_overrides(api.SampleUnsetParams(input=reads, platform=True))
+    api.library.facts_unset(api.LibraryFactsUnsetParams(input=reads, platform=True))
     raw = sample_workspace.tomllib.loads(
         (folder / WORKSPACE_FILE).read_text(encoding="utf-8")
     )
     assert "override" not in raw
     with pytest.raises(api.UsageError):
-        api.SampleSetParams(workspace=folder, sex="unknown")
+        api.LibraryFactsSetParams(workspace=folder, sex="unknown")
     with pytest.raises(api.UsageError):
-        api.SampleShowParams()
+        api.LibraryFactsParams()
 
 
 @pytest.mark.parametrize(
@@ -352,7 +441,9 @@ def test_unusable_workspace_is_ignored_and_left_alone(seqs, folder, text, caplog
     assert metrics.sample_sex(bam) == "Female"
     assert (folder / WORKSPACE_FILE).read_text(encoding="utf-8") == text
     assert f"Ignoring {folder / WORKSPACE_FILE}" in caplog.text
-    code, _ = _cli("sample", "set", "--workspace", str(folder), "--sex", "Male")
+    code, _ = _cli(
+        "library", "facts", "set", "--workspace", str(folder), "--sex", "Male"
+    )
     assert code == 1
     assert (folder / WORKSPACE_FILE).read_text(encoding="utf-8") == text
 
@@ -388,7 +479,7 @@ def test_a_fact_from_an_older_detector_is_shown_but_not_used(seqs, folder):
         'at = "2020-01-01T00:00:00+00:00"\n',
         encoding="utf-8",
     )
-    details = api.sample.show(api.SampleShowParams(input=Path(bam))).details
+    details = api.library.facts(api.LibraryFactsParams(input=Path(bam))).details
     assert "sex" not in details["effective"]
     assert details["files"]["s.bam"]["facts"]["sex"]["value"] == "Male"
     assert metrics.sample_sex(bam) == "Female"
@@ -431,7 +522,9 @@ def test_an_override_in_a_shared_folder_is_for_that_file_alone(seqs, tmp_path):
     # Downloads: two people's BAMs side by side.
     dad = _bam(seqs, tmp_path / "dad.bam", MALE)
     mom = _bam(seqs, tmp_path / "mom.bam", FEMALE)
-    code, out = _cli("sample", "set", "--input", mom, "--sex", "f", "--platform", "ont")
+    code, out = _cli(
+        "library", "facts", "set", "--input", mom, "--sex", "f", "--platform", "ont"
+    )
     assert code == 0, out
     assert (metrics.sample_sex(mom), input_platform(mom)) == ("Female", "ont")
     assert (metrics.sample_sex(dad), input_platform(dad)) == ("Male", "illumina")
@@ -454,15 +547,15 @@ def test_an_override_in_a_shared_folder_is_for_that_file_alone(seqs, tmp_path):
 
 def test_a_sex_override_outside_a_genome_folder_needs_the_file(tmp_path):
     with pytest.raises(api.CommandFailed, match="isn't a genome folder"):
-        api.sample.set_overrides(api.SampleSetParams(workspace=tmp_path, sex="m"))
+        api.library.facts_set(api.LibraryFactsSetParams(workspace=tmp_path, sex="m"))
 
 
 @needs_htslib
 def test_an_override_the_reads_contradict_is_warned_about(seqs, folder):
     """#1726: the override and detected sex stay out of the warning log."""
     bam = _bam(seqs, folder / "s.bam", FEMALE)
-    api.sample.set_overrides(
-        api.SampleSetParams(input=Path(bam), sex="male", platform="ont")
+    api.library.facts_set(
+        api.LibraryFactsSetParams(input=Path(bam), sex="male", platform="ont")
     )
     out = folder / "out"
     code, text = _cli(
@@ -522,5 +615,104 @@ print(json.dumps([sex, platform, [w.code for w in result.warnings]]))
         "sex_override_differs",
         "platform_override_differs",
     }
-    res = api.sample.show(api.SampleShowParams(input=Path(bam)))
+    res = api.library.facts(api.LibraryFactsParams(input=Path(bam)))
     assert res.details["files"]["s.bam"]["facts"]["sex"]["value"] == "Female"
+
+
+def test_library_facts_genome_vcf_only_and_external_bam(tmp_path: Path):
+    """#2181: `library facts [--genome ID]` resolves the genome folder as the
+    workspace for both VCF-only and external-BAM entries."""
+    library = tmp_path / "mygenomes"
+    vcf_entry = library / "VCFOnly"
+    vcf_entry.mkdir(parents=True)
+    (vcf_entry / "sample.vcf.gz").write_bytes(b"vcf")
+    (vcf_entry / "genome-config.toml").write_text(
+        'vcf = "sample.vcf.gz"\n', encoding="utf-8"
+    )
+
+    ext_dir = tmp_path / "external_lab"
+    ext_dir.mkdir()
+    ext_bam = ext_dir / "ext.bam"
+    ext_bam.write_bytes(b"not a real bam")
+    ext_entry = library / "ExtBam"
+    ext_entry.mkdir(parents=True)
+    (ext_entry / "genome-config.toml").write_text(
+        f'alignment = "{ext_bam.as_posix()}"\n', encoding="utf-8"
+    )
+
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(f'mygenomes_library = "{library.as_posix()}"\n', encoding="utf-8")
+
+    # VCF-only entry: `library facts --genome VCFOnly` succeeds without needing an alignment.
+    code, out = _cli(
+        "--config", str(cfg), "--json", "library", "facts", "--genome", "VCFOnly"
+    )
+    assert code == 0, out
+    details = json.loads(out)["details"]
+    assert details["genome_folder"] is True
+    assert Path(details["path"]).parent.resolve() == vcf_entry.resolve()
+
+    # External-BAM entry: `library facts set --genome ExtBam --sex Female` writes
+    # folder-wide override inside the genome folder, never beside the external BAM,
+    # while resolving `alignment` as the entry's effective input file.
+    code, out = _cli(
+        "--config",
+        str(cfg),
+        "--json",
+        "library",
+        "facts",
+        "set",
+        "--genome",
+        "ExtBam",
+        "--sex",
+        "Female",
+    )
+    assert code == 0, out
+    details = json.loads(out)["details"]
+    assert details["genome_folder"] is True
+    assert Path(details["path"]).parent.resolve() == ext_entry.resolve()
+    assert Path(details["file"]).resolve() == ext_bam.resolve()
+    assert details["overrides"]["sex"] == "Female"
+    assert (ext_entry / WORKSPACE_FILE).is_file()
+    assert not (ext_dir / WORKSPACE_FILE).exists()
+
+
+def test_library_facts_parent_workspace_preserved_for_subcommands(tmp_path: Path):
+    """#2181: `--workspace` placed before `set`/`unset` is not clobbered by the
+    subcommand parser's default."""
+    ws_a = tmp_path / "ws_a"
+    ws_b = tmp_path / "ws_b"
+    ws_a.mkdir()
+    ws_b.mkdir()
+    bam = ws_b / "file.bam"
+    bam.write_bytes(b"not a real bam")
+
+    code, out = _cli(
+        "--json",
+        "library",
+        "facts",
+        "--workspace",
+        str(ws_a),
+        "set",
+        "--input",
+        str(bam),
+        "--sex",
+        "Female",
+    )
+    assert code == 0, out
+    assert (ws_a / WORKSPACE_FILE).is_file()
+    assert not (ws_b / WORKSPACE_FILE).exists()
+
+    code, out = _cli(
+        "--json",
+        "library",
+        "facts",
+        "--workspace",
+        str(ws_a),
+        "unset",
+        "--input",
+        str(bam),
+        "--sex",
+    )
+    assert code == 0, out
+    assert json.loads(out)["details"]["overrides"] == {}

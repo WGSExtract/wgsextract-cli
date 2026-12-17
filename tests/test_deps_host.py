@@ -1,4 +1,4 @@
-"""`deps list`'s account of the computer it runs on, for the desktop app's
+"""`tools list`'s account of the computer it runs on, for the desktop app's
 Tools page: the OS and CPU named as people say them, why a tool can't be had
 here, and the computer's memory and disks."""
 
@@ -53,7 +53,7 @@ def _row(document: dict, tool: str) -> dict:
 
 def test_list_describes_the_computer(host, capsys):
     """The Tools page shows the computer the CLI runs on."""
-    _, document = _json(capsys, "deps", "list")
+    _, document = _json(capsys, "tools", "list")
 
     computer = document["details"]["host"]
     assert computer["architecture"] in {"x64", "ARM64"}
@@ -70,7 +70,7 @@ def test_list_reports_the_disks_holding_the_genome_libraries(host, capsys, tmp_p
     cfg = tmp_path / "config.toml"
     genomes = (tmp_path / "g").as_posix()
     cfg.write_text(f'reference_genome_library = "{genomes}"\n', encoding="utf-8")
-    _, document = _json(capsys, "--config", str(cfg), "deps", "list")
+    _, document = _json(capsys, "--config", str(cfg), "tools", "list")
 
     disks = document["details"]["host"]["disks"]
     places = [p for disk in disks for p in disk["used_for"]]
@@ -87,7 +87,7 @@ def test_list_still_lists_tools_when_the_computer_wont_describe_itself(
         raise psutil.AccessDenied()
 
     monkeypatch.setattr(psutil, "virtual_memory", refuse)
-    code, document = _json(capsys, "deps", "list")
+    code, document = _json(capsys, "tools", "list")
 
     assert code == 0
     assert document["details"]["host"] == {}
@@ -99,7 +99,7 @@ def test_list_marks_tools_this_platform_cannot_have(host, fake_pixi, capsys):
     here (PacBio ships pbmm2 for Linux only), is "unavailable", with why."""
     fake_pixi.env("pacbio", locked=("sniffles",), installed=False)
 
-    _, document = _json(capsys, "deps", "list")
+    _, document = _json(capsys, "tools", "list")
 
     pbmm2 = _row(document, "pbmm2")
     assert pbmm2["status"] == "unavailable" and not pbmm2["can_install"]
@@ -163,7 +163,7 @@ def test_list_includes_wgsextract_cli_first_as_mandatory(host, capsys):
     """WGSExtract-cli appears as the first mandatory tool with its version."""
     from wgsextract_cli import __version__
 
-    code, document = _json(capsys, "deps", "list")
+    code, document = _json(capsys, "tools", "list")
 
     assert code == 0
     first = document["details"]["tools"][0]
@@ -264,7 +264,10 @@ def test_deps_list_reports_offline_download_sizes_from_pixi_lock_and_catalog(
     )
     assert discvr["download_size"] == "~419 MB"
 
+    from wgsextract_cli.core import managed_binary_catalog
+
     monkeypatch.setattr(managed_binaries, "host_platform", lambda: "osx-arm64")
+    monkeypatch.setattr(managed_binary_catalog, "host_platform", lambda: "osx-arm64")
     dorado = optional_tools.tool_row(
         {
             "name": "dorado",
@@ -290,3 +293,47 @@ def test_deps_list_reports_offline_download_sizes_from_pixi_lock_and_catalog(
     unavail = optional_tools.unavailable_row("sambamba")
     assert unavail["download_size"] is None
     pixi_tools.clear_pixi_caches()
+
+
+def test_2682_lockfile_summary_parses_once_for_packages_and_sizes(
+    tmp_path, monkeypatch
+):
+    """Reading both locked packages and environment download sizes parses a
+    Pixi v7 lockfile only once per file stamp."""
+    import yaml
+
+    from wgsextract_cli.core import pixi_lock
+
+    lock = tmp_path / "pixi.lock"
+    lock.write_text(
+        "version: 7\n"
+        "environments:\n"
+        "  gatk:\n"
+        "    packages:\n"
+        "      linux-64:\n"
+        "      - conda: https://example.invalid/noarch/gatk4-4.6.2.0-0.conda\n"
+        "packages:\n"
+        "- conda: https://example.invalid/noarch/gatk4-4.6.2.0-0.conda\n"
+        "  size: 123456789\n",
+        encoding="utf-8",
+    )
+    load_calls = 0
+    real_yaml_load = yaml.load
+
+    def counting_yaml_load(stream, *args, **kwargs):
+        nonlocal load_calls
+        if getattr(stream, "name", None) == str(lock):
+            load_calls += 1
+        return real_yaml_load(stream, *args, **kwargs)
+
+    monkeypatch.setattr(yaml, "load", counting_yaml_load)
+    pixi_lock.clear_lock_caches()
+    stamp = pixi_lock.file_stamp(lock)
+    assert stamp is not None
+
+    packages = pixi_lock.cached_locked_packages(lock, stamp)
+    sizes = pixi_lock.cached_locked_environment_sizes(lock, stamp)
+
+    assert packages[("gatk", "linux-64")] == frozenset({"gatk4"})
+    assert sizes[("gatk", "linux-64")] == 123456789
+    assert load_calls == 1

@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import needs_htslib, run_wgsextract, sam_to_bam, write_fasta
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
 from tests.yleaf_helpers import native_tables as native_tables
 from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.core.utils import run_command
@@ -46,20 +47,22 @@ def regional_cram(tmp_path):
     return cram, reference
 
 
-@pytest.mark.parametrize("command", ["calculate-coverage", "coverage-sample"])
+@pytest.mark.parametrize("mode", ["exact", "quick"])
 @pytest.mark.parametrize("table_format", ["tsv", "parquet"])
 def test_854_regional_cram_coverage_never_scans_other_contigs(
-    regional_cram, tmp_path, caplog, command, table_format
+    regional_cram, tmp_path, caplog, mode, table_format
 ):
     if table_format == "parquet":
         parquet = pytest.importorskip("pyarrow.parquet")
     cram, reference = regional_cram
     caplog.set_level(logging.DEBUG)
-    result = CommandResult(command=f"info {command}")
+    result = CommandResult(command="qc coverage")
+    args = ["qc", "coverage"]
+    if mode == "quick":
+        args.append("--quick")
     with collecting(result):
         run_wgsextract(
-            "info",
-            command,
+            *args,
             "--input",
             str(cram),
             "--ref",
@@ -67,27 +70,25 @@ def test_854_regional_cram_coverage_never_scans_other_contigs(
             "--region",
             "chrY:80-179",
             "--outdir",
-            str(tmp_path / command),
+            str(tmp_path / mode),
             "--format",
             table_format,
         )
-    assert result.details["breadth"] == {
-        "Y": "~100 %" if command == "coverage-sample" else "100 %"
-    }
+    assert result.details["breadth"] == {"Y": "~100 %" if mode == "quick" else "100 %"}
     assert "gender" not in result.details
     # contract: regional CRAM work may not invoke idxstats, even if a decoder
     # happens to find another chromosome's reference in a machine-wide cache.
     assert "idxstats" not in caplog.text
-    assert not list((tmp_path / command).glob("*.wgse_info.json"))
-    table = next((tmp_path / command).glob(f"*_breadth.{table_format}"))
+    assert not list((tmp_path / mode).glob("*.wgse_info.json"))
+    table = next((tmp_path / mode).glob(f"*_breadth.{table_format}"))
     if table_format == "parquet":
         typed = parquet.read_table(table)
         assert typed.to_pylist() == [{"seq_name": "Y", "breadth_pct": 100.0}]
         assert str(typed.schema.field("breadth_pct").type) == "double"
         assert typed.schema.metadata[b"breadth"] == (
-            b"sampled estimate (coverage-sample)"
-            if command == "coverage-sample"
-            else b"exact (calculate-coverage)"
+            b"sampled estimate (qc coverage --quick)"
+            if mode == "quick"
+            else b"exact (qc coverage)"
         )
     else:
         with table.open(encoding="utf-8") as stream:
@@ -95,15 +96,14 @@ def test_854_regional_cram_coverage_never_scans_other_contigs(
         assert rows == [{"seq_name": "Y", "breadth_pct": "100"}]
 
 
-@pytest.mark.parametrize("command", ["calculate-coverage", "coverage-sample"])
-def test_854_regional_coverage_csv_has_no_prose(
-    regional_cram, tmp_path, capsys, command
-):
+@pytest.mark.parametrize("mode", ["exact", "quick"])
+def test_854_regional_coverage_csv_has_no_prose(regional_cram, tmp_path, capsys, mode):
     cram, reference = regional_cram
+    args = ["qc", "coverage", "--csv"]
+    if mode == "quick":
+        args.append("--quick")
     run_wgsextract(
-        "info",
-        "--csv",
-        command,
+        *args,
         "--input",
         str(cram),
         "--ref",
@@ -111,12 +111,12 @@ def test_854_regional_coverage_csv_has_no_prose(
         "--region",
         "chrY:80-179",
         "--outdir",
-        str(tmp_path / command),
+        str(tmp_path / mode),
     )
     rows = list(csv.reader(capsys.readouterr().out.splitlines()))
     assert rows == [
         ["Seq Name", "Breadth Coverage"],
-        ["Y", "~100 %" if command == "coverage-sample" else "100 %"],
+        ["Y", "~100 %" if mode == "quick" else "100 %"],
     ]
 
 

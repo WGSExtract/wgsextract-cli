@@ -9,23 +9,24 @@ import hashlib
 import json
 import os
 import shutil
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextvars import Context
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
-import jsonschema
 import numpy as np
 import pytest
-import tomli_w
 
-from tests.ancestry_helpers import build, calls_vcf, raw_23andme, reads_bam
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.htslib_helpers import needs_htslib
+from tests.microarray_template_cache import (
+    packaged_templates as packaged_templates,
+)
 from tests.server_helpers import _serve
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.commands.ancestry.admixture import _confidence
-from wgsextract_cli.commands.microarray_compare import _template_roots
 from wgsextract_cli.core import (
     ancestry,
     ancestry_reference,
@@ -33,20 +34,124 @@ from wgsextract_cli.core import (
     sample_workspace,
 )
 from wgsextract_cli.core.config import read_toml
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.microarray import revisions
 from wgsextract_cli.core.result_card import render_card
 from wgsextract_cli.core.result_files import FileRecord
 from wgsextract_cli.core.results import CommandResult
-from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.job_record import Job, save_record
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions", "_fast_htslib")
 
 TRUTH = [0.6, 0.3, 0.1, 0.0, 0.0, 0.0, 0.0]
 
 
+def _session_cache_entry(
+    tmp_path_factory: pytest.TempPathFactory,
+    namespace: str,
+    key: str,
+    names: tuple[str, ...],
+    build: Callable[[Path], None],
+) -> Path:
+    """Build or reuse a session-local fixture directory atomically across workers."""
+    from tests.vep_pgs_helpers import shared_basetemp_cache
+
+    cache_dir = shared_basetemp_cache(tmp_path_factory, namespace)
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
+    entry = cache_dir / digest
+    ready_marker = entry / ".ready"
+
+    def _ready() -> bool:
+        return ready_marker.is_file() and all((entry / name).exists() for name in names)
+
+    if _ready():
+        return entry
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(entry) + ".lock"):
+        if not _ready():
+            if entry.exists():
+                shutil.rmtree(entry)
+            entry.mkdir(parents=True)
+            try:
+                build(entry)
+                tmp_marker = entry / f".ready.{os.getpid()}.tmp"
+                tmp_marker.write_bytes(b"ok\n")
+                os.replace(tmp_marker, ready_marker)
+            except BaseException:
+                if entry.exists():
+                    shutil.rmtree(entry, ignore_errors=True)
+                raise
+    return entry
+
+
+def _write_bgzip_vcf(dest: Path, text: str) -> Path:
+    from tests.vcf_pipeline_helpers import fast_bgzip_index_text
+
+    return Path(fast_bgzip_index_text(dest, text))
+
+
+@pytest.fixture
+def _fast_htslib(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    from tests._vcf_cli_helpers import install_cached_build_parser
+    from tests.fast_htslib_queries import install_fast_htslib_queries
+    from tests.session_probe_cache import install_session_probe_cache
+
+    install_fast_htslib_queries(monkeypatch)
+    install_cached_build_parser(monkeypatch)
+    install_session_probe_cache(monkeypatch, tmp_path_factory)
+
+
 @pytest.fixture(scope="module")
-def sample(tmp_path_factory):
+def sample(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
     # Leave enough sites for RAW projection after dropping palindromic probes.
-    return build(tmp_path_factory.mktemp("ancestry"), TRUTH, sites_per_contig=1100)
+    def _build(root: Path) -> None:
+        from tests.ancestry_helpers import build
+
+        built = build(root, TRUTH, sites_per_contig=1100)
+        meta = {
+            "contigs": list(built["contigs"]),
+            "length": built["length"],
+            "sha256": built["sha256"],
+            "sites": [list(s) for s in built["sites"]],
+            "genotypes": built["genotypes"].tolist(),
+            "seqs": built["seqs"],
+        }
+        (root / "meta.json").write_bytes(json.dumps(meta).encode("utf-8"))
+
+    cached = _session_cache_entry(
+        tmp_path_factory,
+        "qc-ancestry-sample",
+        json.dumps([TRUTH, 1100]),
+        (
+            "ref.fa",
+            "ref.fa.fai",
+            f"ancestry/{ancestry_reference.NAME}",
+            "meta.json",
+        ),
+        _build,
+    )
+    private = tmp_path_factory.mktemp("ancestry")
+    (private / "ancestry").mkdir()
+    shutil.copy2(cached / "ref.fa", private / "ref.fa")
+    shutil.copy2(cached / "ref.fa.fai", private / "ref.fa.fai")
+    shutil.copy2(
+        cached / "ancestry" / ancestry_reference.NAME,
+        private / "ancestry" / ancestry_reference.NAME,
+    )
+    meta = json.loads((cached / "meta.json").read_text(encoding="utf-8"))
+    return {
+        "fasta": private / "ref.fa",
+        "seqs": meta["seqs"],
+        "contigs": tuple(meta["contigs"]),
+        "length": meta["length"],
+        "reflib": private,
+        "sha256": meta["sha256"],
+        "sites": [tuple(s) for s in meta["sites"]],
+        "genotypes": np.array(meta["genotypes"], dtype=np.int64),
+    }
 
 
 @pytest.fixture(autouse=True)
@@ -56,16 +161,175 @@ def pinned(sample, monkeypatch):
 
 
 @pytest.fixture(scope="module", autouse=True)
-def _reuse_template_ids() -> Iterator[None]:
-    """Parse packaged microarray templates at most once across RAW tests."""
-    with revisions.template_id_cache(_template_roots(None)):
+def _reuse_template_ids(packaged_templates: Context) -> Iterator[None]:
+    """Reuse packaged microarray template IDs from the cross-worker disk cache."""
+    cache_map = packaged_templates.get(revisions._TEMPLATE_ID_CACHE)
+    assert cache_map is not None
+    token = revisions._TEMPLATE_ID_CACHE.set(cache_map)
+    try:
         yield
+    finally:
+        revisions._TEMPLATE_ID_CACHE.reset(token)
 
 
 @pytest.fixture(scope="module")
 def deep_reads(sample, tmp_path_factory: pytest.TempPathFactory) -> Path:
-    folder = tmp_path_factory.mktemp("ancestry-reads")
-    return reads_bam(sample, folder / "deep.bam", depth=10)
+    def _build(root: Path) -> None:
+        from tests.ancestry_helpers import reads_bam
+
+        reads_bam(sample, root / "deep.bam", depth=10)
+
+    cached = _session_cache_entry(
+        tmp_path_factory,
+        "qc-ancestry-deep-bam",
+        sample["sha256"],
+        ("deep.bam", "deep.bam.bai"),
+        _build,
+    )
+    return cached / "deep.bam"
+
+
+@pytest.fixture(scope="module")
+def shallow_reads(sample, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    def _build(root: Path) -> None:
+        from tests.ancestry_helpers import reads_bam
+
+        reads_bam(sample, root / "shallow.bam", depth=2)
+
+    cached = _session_cache_entry(
+        tmp_path_factory,
+        "qc-ancestry-shallow-bam",
+        sample["sha256"],
+        ("shallow.bam", "shallow.bam.bai"),
+        _build,
+    )
+    return cached / "shallow.bam"
+
+
+@pytest.fixture(scope="module")
+def all_sites_vcf(sample, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    def _build(root: Path) -> None:
+        lines = [
+            "##fileformat=VCFv4.2",
+            *(
+                f"##contig=<ID={c},length={sample['length']}>"
+                for c in sample["contigs"]
+            ),
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">',
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS",
+        ]
+        for (c, pos, ref, alt), g in zip(
+            sample["sites"], sample["genotypes"], strict=True
+        ):
+            gt = ("0/0", "0/1", "1/1")[g]
+            lines.append(
+                f"{sample['contigs'][c - 1]}\t{pos}\t.\t{ref}\t{alt}\t50\tPASS\t.\tGT\t{gt}"
+            )
+        _write_bgzip_vcf(root / "s.vcf.gz", "\n".join(lines) + "\n")
+
+    cached = _session_cache_entry(
+        tmp_path_factory,
+        "qc-ancestry-all-sites-vcf",
+        sample["sha256"],
+        ("s.vcf.gz", "s.vcf.gz.tbi"),
+        _build,
+    )
+    return cached / "s.vcf.gz"
+
+
+@pytest.fixture(scope="module")
+def raw_kit(sample, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    def _build(root: Path) -> None:
+        from tests.ancestry_helpers import raw_23andme
+
+        kit = raw_23andme(sample, root / "kit.txt")
+        kit.write_bytes(kit.read_bytes().replace(b"\r\n", b"\n"))
+
+    cached = _session_cache_entry(
+        tmp_path_factory,
+        "qc-ancestry-raw-kit",
+        sample["sha256"],
+        ("kit.txt",),
+        _build,
+    )
+    return cached / "kit.txt"
+
+
+@pytest.fixture(scope="module")
+def _ftdna_v2_inputs(
+    sample: dict[str, Any], tmp_path_factory: pytest.TempPathFactory
+) -> dict[bool, tuple[Path, Path, str]]:
+    """Build unquoted FTDNA_V2 raw exports and modified panels once across workers."""
+
+    def _build(root: Path) -> None:
+        from wgsextract_cli.core.microarray.templates import _PACKAGED_TEMPLATES
+
+        template = _PACKAGED_TEMPLATES / "body" / "FTDNA_V2.csv.gz"
+        lines = gzip.decompress(template.read_bytes()).decode("utf-8").splitlines()
+        with np.load(ancestry_reference.path(str(sample["reflib"]))) as original:
+            base_arrays = dict(original)
+
+        meta: dict[str, str] = {}
+        for shifted in (False, True):
+            tag = "shifted" if shifted else "exact"
+            header_prefix = (
+                "" if shifted else "# genome build 38\n"
+            ) + "RSID,CHROMOSOME,POSITION,RESULT\n"
+            if not shifted:
+                body_text = (
+                    ",--\n".join(line.replace("\t", ",") for line in lines) + ",--\n"
+                ).replace("rs2754471,1,242453226,--", "rs2754471,1,242453226,AA")
+            else:
+                rows_out = []
+                for line in lines:
+                    rsid, chrom, pos = line.split("\t")
+                    gt = "TT" if rsid == "rs2754471" else "--"
+                    rows_out.append(f"{rsid},{chrom},{int(pos) + 1},{gt}\n")
+                body_text = "".join(rows_out)
+            (root / f"{tag}.csv").write_bytes(
+                (header_prefix + body_text).encode("utf-8")
+            )
+
+            arrays = {k: v.copy() for k, v in base_arrays.items()}
+            arrays["pos_GRCh38"][:] = 0
+            target_build = "GRCh38" if shifted else "GRCh37"
+            arrays[f"chrom_{target_build}"][0] = 1
+            arrays[f"pos_{target_build}"][0] = 242453226 + shifted
+            arrays["ref"][0], arrays["alt"][0] = b"C", b"T"
+            panel_path = root / f"{tag}.npz"
+            np.savez(panel_path, **arrays)
+            meta[tag] = hashlib.sha256(panel_path.read_bytes()).hexdigest()
+        (root / "meta.json").write_bytes(json.dumps(meta).encode("utf-8"))
+
+    cached = _session_cache_entry(
+        tmp_path_factory,
+        "qc-ancestry-ftdna-v2",
+        f"unquoted-v1:{sample['sha256']}",
+        ("exact.csv", "exact.npz", "shifted.csv", "shifted.npz", "meta.json"),
+        _build,
+    )
+    meta = json.loads((cached / "meta.json").read_text(encoding="utf-8"))
+    return {
+        False: (cached / "exact.csv", cached / "exact.npz", meta["exact"]),
+        True: (cached / "shifted.csv", cached / "shifted.npz", meta["shifted"]),
+    }
+
+
+@pytest.fixture(scope="module")
+def _read_error_base() -> tuple[
+    np.ndarray, np.ndarray, np.ndarray, np.ndarray, dict[str, Any]
+]:
+    """Shared deterministic base arrays for ``test_2257`` error-rate cases."""
+    rng = np.random.default_rng(2257)
+    shared = rng.beta(0.4, 1.6, size=60_000)
+    p = np.stack(
+        [rng.beta(shared * s + 0.01, (1 - shared) * s + 0.01) for s in (6, 20, 8)],
+        axis=1,
+    )
+    q = np.array([0.8, 0.2, 0.0])
+    g = rng.binomial(2, p @ q)
+    depth = rng.poisson(2, g.size)
+    return p, q, g, depth, rng.bit_generator.state
 
 
 @pytest.fixture(scope="module")
@@ -92,15 +356,15 @@ def deep_ancestry(
 
 
 def _copy_bam(source: Path, dest: Path) -> Path:
-    shutil.copyfile(source, dest)
-    shutil.copyfile(f"{source}.bai", f"{dest}.bai")
+    shutil.copy2(source, dest)
+    shutil.copy2(f"{source}.bai", f"{dest}.bai")
     return dest
 
 
 def _genome(tmp_path: Path) -> Path:
     folder = tmp_path / "genome"
     folder.mkdir()
-    (folder / "genome-config.toml").write_text("", encoding="utf-8")
+    (folder / "genome-config.toml").write_bytes(b"")
     return folder
 
 
@@ -147,17 +411,13 @@ def test_projection_recovers_known_proportions_from_calls():
 
 
 @pytest.mark.parametrize("error", [0.0005, 0.005])
-def test_2257_read_error_is_fitted_so_low_depth_does_not_shift_shares(error):
+def test_2257_read_error_is_fitted_so_low_depth_does_not_shift_shares(
+    _read_error_base, error
+):
     # Mostly rare alt alleles, as in the panel, and two related components.
-    rng = np.random.default_rng(2257)
-    shared = rng.beta(0.4, 1.6, size=60_000)
-    p = np.stack(
-        [rng.beta(shared * s + 0.01, (1 - shared) * s + 0.01) for s in (6, 20, 8)],
-        axis=1,
-    )
-    q = np.array([0.8, 0.2, 0.0])
-    g = rng.binomial(2, p @ q)
-    depth = rng.poisson(2, g.size)
+    p, q, g, depth, rng_state = _read_error_base
+    rng = np.random.default_rng()
+    rng.bit_generator.state = rng_state
     alt = rng.binomial(depth, np.array([error, 0.5, 1 - error])[g])
     read = depth > 0
     ref, alt, p = (depth - alt)[read], alt[read], p[read]
@@ -201,7 +461,9 @@ def test_bam_reads_give_the_proportions_and_record_a_fact(sample, deep_ancestry)
     assert "ancestry_few_sites" in {w.code for w in result.warnings}
 
     # The personal report shows both views, worded as reference proportions.
-    report = api.report.build(api.ReportParams(workspace=folder))
+    import jsonschema
+
+    report = api.report.make(api.ReportMakeParams(workspace=folder))
     section = report.details["sections"]["ancestry"]
     jsonschema.validate(report.details, personal_report.load_schema())
     shown = {(c["k"], c["name"]): c["proportion"] for c in section["components"]}
@@ -214,12 +476,12 @@ def test_bam_reads_give_the_proportions_and_record_a_fact(sample, deep_ancestry)
 @needs_htslib
 @pytest.mark.parametrize("query_fails", [False, True])
 def test_1247_ancestry_finishes_when_tools_fill_stderr(
-    tmp_path, sample, deep_reads, monkeypatch, query_fails
+    tmp_path, sample, shallow_reads, monkeypatch, query_fails
 ):
     require_bare_name_fakes()
     bcftools = shutil.which("bcftools")
     assert bcftools is not None
-    bam = _copy_bam(deep_reads, tmp_path / "noisy.bam")
+    bam = _copy_bam(shallow_reads, tmp_path / "noisy.bam")
     bindir = tmp_path / "bin"
     python_tool(
         bindir,
@@ -250,10 +512,11 @@ def test_1247_ancestry_finishes_when_tools_fill_stderr(
 
 @needs_htslib
 def test_low_coverage_widens_the_intervals_without_bias(
-    tmp_path, sample, deep_ancestry
+    tmp_path, sample, deep_ancestry, shallow_reads
 ):
     _, _, deep, deep_table = deep_ancestry
-    shallow = _run(sample, reads_bam(sample, tmp_path / "shallow.bam", depth=2))
+    bam = _copy_bam(shallow_reads, tmp_path / "shallow.bam")
+    shallow = _run(sample, bam)
     k_deep = _k7(deep_table)
     k_shallow = _k7(tmp_path / "WGSEv6" / "shallow.ancestry.tsv")
     assert deep.exit_code == shallow.exit_code == 0
@@ -266,9 +529,11 @@ def test_low_coverage_widens_the_intervals_without_bias(
 
 
 @needs_htslib
-def test_all_sites_vcf_and_microarray_file(tmp_path, sample):
-    vcf = calls_vcf(sample, tmp_path / "s.vcf.gz", variants_only=False)
-    result = _run(sample, vcf)
+def test_all_sites_vcf_and_microarray_file(tmp_path, sample, all_sites_vcf, raw_kit):
+    vcf = tmp_path / "s.vcf.gz"
+    shutil.copy2(all_sites_vcf, vcf)
+    shutil.copy2(f"{all_sites_vcf}.tbi", f"{vcf}.tbi")
+    result = _run(sample, vcf, bootstrap=4)
     assert result.exit_code == 0, result.error
     _close_to_truth(_k7(tmp_path / "WGSEv6" / "s.ancestry.tsv"), 0.05)
     # #617: the PCA projection polygenic scores use, from every site.
@@ -287,7 +552,8 @@ def test_all_sites_vcf_and_microarray_file(tmp_path, sample):
     assert card.count("background:var(--accent)") >= 2
     assert "95% interval" in card
 
-    raw = raw_23andme(sample, tmp_path / "kit.txt")
+    raw = tmp_path / "kit.txt"
+    shutil.copy2(raw_kit, raw)
     # The build of a microarray file is found from its positions.
     result = _run(sample, raw, build=None, ref=sample["reflib"], bootstrap=0)
     assert result.exit_code == 0, result.error
@@ -297,7 +563,7 @@ def test_all_sites_vcf_and_microarray_file(tmp_path, sample):
 
 @needs_htslib
 def test_2066_saved_ancestry_does_not_follow_shared_vcf_between_people(
-    tmp_path: Path, sample: dict[str, Any]
+    tmp_path: Path, sample: dict[str, Any], all_sites_vcf: Path
 ) -> None:
     data = tmp_path / "data"
     people = data / "mygenomes"
@@ -305,22 +571,21 @@ def test_2066_saved_ancestry_does_not_follow_shared_vcf_between_people(
     bob = people / "Bob"
     alice.mkdir(parents=True)
     bob.mkdir()
-    single = calls_vcf(sample, bob / "bob.vcf.gz", variants_only=False)
-    plain = alice / "shared.vcf"
-    with (
-        gzip.open(single, "rt", encoding="utf-8") as lines,
-        plain.open("w", encoding="utf-8") as stream,
-    ):
+    single = bob / "bob.vcf.gz"
+    shutil.copy2(all_sites_vcf, single)
+    shutil.copy2(f"{all_sites_vcf}.tbi", f"{single}.tbi")
+    shared_lines: list[str] = []
+    with gzip.open(single, "rt", encoding="utf-8") as lines:
         for line in lines:
             if line.startswith("#CHROM"):
-                stream.write(line.rstrip().removesuffix("\tS") + "\tAlice\tBob\n")
+                shared_lines.append(
+                    line.rstrip().removesuffix("\tS") + "\tAlice\tBob\n"
+                )
             elif line.startswith("#"):
-                stream.write(line)
+                shared_lines.append(line)
             else:
-                stream.write(line.rstrip() + "\t0/0\n")
-    run_command(["bgzip", "-f", plain])
-    shared = plain.with_suffix(".vcf.gz")
-    run_command(["tabix", "-p", "vcf", shared])
+                shared_lines.append(line.rstrip() + "\t0/0\n")
+    shared = _write_bgzip_vcf(alice / "shared.vcf.gz", "".join(shared_lines))
 
     saved = tmp_path / "state" / "jobs"
     saved.mkdir(parents=True)
@@ -348,7 +613,7 @@ def test_2066_saved_ancestry_does_not_follow_shared_vcf_between_people(
         save_record(saved, job.record())
 
     report = data / "legacy-mt.tsv"
-    report.write_text("Sample\tHaplogroup\nAlice\tH1\nBob\tJ1\n", encoding="utf-8")
+    report.write_bytes(b"Sample\tHaplogroup\nAlice\tH1\nBob\tJ1\n")
     legacy = Job(
         "legacy-mt",
         "lineage/mt",
@@ -412,9 +677,10 @@ def test_2066_saved_ancestry_does_not_follow_shared_vcf_between_people(
 
 @needs_htslib
 def test_1992_guided_ancestry_job_exposes_an_unusable_local_panel(
-    tmp_path: Path, sample: dict[str, Any]
+    tmp_path: Path, sample: dict[str, Any], raw_kit: Path
 ) -> None:
-    raw = raw_23andme(sample, tmp_path / "kit.txt")
+    raw = tmp_path / "kit.txt"
+    shutil.copy2(raw_kit, raw)
     with _serve(tmp_path, [tmp_path, sample["reflib"]]) as client:
         status, queued = client.request(
             "POST",
@@ -434,12 +700,9 @@ def test_1992_guided_ancestry_job_exposes_an_unusable_local_panel(
 
 
 @needs_htslib
-def test_1903_raw_ancestry_uses_declared_build(tmp_path, sample):
-    raw = raw_23andme(sample, tmp_path / "kit.txt")
-    raw.write_text(
-        "# reference genome build 36\n" + raw.read_text(encoding="utf-8"),
-        encoding="utf-8",
-    )
+def test_1903_raw_ancestry_uses_declared_build(tmp_path, sample, raw_kit):
+    raw = tmp_path / "kit.txt"
+    raw.write_bytes(b"# reference genome build 36\n" + raw_kit.read_bytes())
 
     result = _run(sample, raw, build=None, bootstrap=0)
 
@@ -455,9 +718,14 @@ def test_1903_raw_ancestry_uses_declared_build(tmp_path, sample):
 
 
 @needs_htslib
-def test_1903_raw_ancestry_facts_from_before_the_fix_are_not_reused(tmp_path, sample):
+def test_1903_raw_ancestry_facts_from_before_the_fix_are_not_reused(
+    tmp_path, sample, raw_kit
+):
+    import tomli_w
+
     folder = _genome(tmp_path)
-    raw = raw_23andme(sample, folder / "kit.txt")
+    raw = folder / "kit.txt"
+    shutil.copy2(raw_kit, raw)
     assert _run(sample, raw, build=None, bootstrap=0).exit_code == 0
     workspace = sample_workspace.SampleWorkspace(folder)
     assert workspace.detected("ancestry", raw) is not None
@@ -465,7 +733,7 @@ def test_1903_raw_ancestry_facts_from_before_the_fix_are_not_reused(tmp_path, sa
     toml = folder / sample_workspace.WORKSPACE_FILE
     document = read_toml(toml)
     document["detected"][workspace.key(raw)]["ancestry"]["version"] = 1
-    toml.write_text(tomli_w.dumps(document), encoding="utf-8")
+    toml.write_bytes(tomli_w.dumps(document).encode("utf-8"))
 
     assert workspace.detected("ancestry", raw) is None
 
@@ -484,7 +752,7 @@ def test_1903_raw_ancestry_masks_all_palindromic_sites_and_n(tmp_path, sample):
         elif {ref, alt} not in ({"A", "T"}, {"C", "G"}):
             expected_sites += 1
         lines.append(f"rs{i}\t{chrom}\t{pos}\t{gt}")
-    raw.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    raw.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
 
     result = _run(sample, raw, build=None, bootstrap=0)
 
@@ -496,44 +764,21 @@ def test_1903_raw_ancestry_masks_all_palindromic_sites_and_n(tmp_path, sample):
 @needs_htslib
 @pytest.mark.parametrize("shifted", [False, True], ids=["exact", "marker-only"])
 def test_1903_raw_ancestry_matches_chip_coordinates_not_just_marker_ids(
-    tmp_path, sample, monkeypatch, shifted
+    tmp_path, sample, monkeypatch, _ftdna_v2_inputs, shifted
 ):
-    from wgsextract_cli.core.microarray.templates import _PACKAGED_TEMPLATES
-
     # Real template coordinates identify the revision without relying on a
     # guessed chip label or mocking the strand-quirk lookup.
     # FTDNA_V2 is a packaged GRCh37 template whose vendor reported rs2754471
     # on the reverse strand (strand.tsv).
-    template = _PACKAGED_TEMPLATES / "body" / "FTDNA_V2.csv.gz"
+    cached_csv, cached_panel, panel_sha256 = _ftdna_v2_inputs[shifted]
     raw = tmp_path / "v2.csv"
-    with (
-        gzip.open(template, "rt", encoding="utf-8") as body,
-        raw.open("w", encoding="utf-8") as out,
-    ):
-        if not shifted:
-            # A stale header must not override an exact coordinate fingerprint.
-            out.write("# genome build 38\n")
-        out.write("RSID,CHROMOSOME,POSITION,RESULT\n")
-        for line in body:
-            rsid, chrom, pos = line.rstrip().split("\t")
-            call = "TT" if shifted else "AA"
-            gt = call if rsid == "rs2754471" else "--"
-            out.write(f'"{rsid}","{chrom}","{int(pos) + shifted}","{gt}"\n')
+    shutil.copy2(cached_csv, raw)
 
     library = tmp_path / "reference"
     panel = ancestry_reference.path(str(library))
     panel.parent.mkdir(parents=True)
-    with np.load(ancestry_reference.path(str(sample["reflib"]))) as original:
-        arrays = dict(original)
-    arrays["pos_GRCh38"][:] = 0
-    target_build = "GRCh38" if shifted else "GRCh37"
-    arrays[f"chrom_{target_build}"][0] = 1
-    arrays[f"pos_{target_build}"][0] = 242453226 + shifted
-    arrays["ref"][0], arrays["alt"][0] = b"C", b"T"
-    np.savez_compressed(panel, **arrays)
-    monkeypatch.setattr(
-        ancestry_reference, "SHA256", hashlib.sha256(panel.read_bytes()).hexdigest()
-    )
+    shutil.copy2(cached_panel, panel)
+    monkeypatch.setattr(ancestry_reference, "SHA256", panel_sha256)
 
     result = _run(sample, raw, ref=library, build=None, bootstrap=0)
 
@@ -548,7 +793,20 @@ def test_1903_raw_ancestry_matches_chip_coordinates_not_just_marker_ids(
 def test_partial_variants_only_vcf_is_refused(tmp_path, sample):
     """A variants-only VCF of part of the genome: its missing sites can't be
     told hom-ref, and its variants alone would bias the proportions."""
-    vcf = calls_vcf(sample, tmp_path / "v.vcf.gz", variants_only=True)
+    lines = [
+        "##fileformat=VCFv4.2",
+        *(f"##contig=<ID={c},length={sample['length']}>" for c in sample["contigs"]),
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">',
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS",
+    ]
+    for (c, pos, ref, alt), g in zip(sample["sites"], sample["genotypes"], strict=True):
+        if g == 0:
+            continue
+        gt = ("0/0", "0/1", "1/1")[g]
+        lines.append(
+            f"{sample['contigs'][c - 1]}\t{pos}\t.\t{ref}\t{alt}\t50\tPASS\t.\tGT\t{gt}"
+        )
+    vcf = _write_bgzip_vcf(tmp_path / "v.vcf.gz", "\n".join(lines) + "\n")
     result = _run(sample, vcf)
     assert result.exit_code == 1
     assert "lists only variants" in result.error.message
@@ -558,7 +816,9 @@ def test_partial_variants_only_vcf_is_refused(tmp_path, sample):
 
 @needs_htslib
 def test_too_few_sites_are_refused(tmp_path, sample):
-    bam = reads_bam(sample, tmp_path / "few.bam", depth=10, sites=1500)
+    from tests.ancestry_helpers import reads_bam
+
+    bam = reads_bam(sample, tmp_path / "few.bam", depth=2, sites=1500)
     result = _run(sample, bam)
     assert result.exit_code == 1
     assert "1,500" in result.error.message
@@ -567,9 +827,11 @@ def test_too_few_sites_are_refused(tmp_path, sample):
 
 
 @needs_htslib
-def test_reference_not_matching_its_pin_is_refused(tmp_path, sample, monkeypatch):
+def test_reference_not_matching_its_pin_is_refused(
+    tmp_path, sample, shallow_reads, monkeypatch
+):
     monkeypatch.setattr(ancestry_reference, "SHA256", "0" * 64)
-    bam = reads_bam(sample, tmp_path / "s.bam", depth=2, sites=10)
+    bam = _copy_bam(shallow_reads, tmp_path / "s.bam")
     result = _run(sample, bam)
     assert result.exit_code == 1
     assert "SHA-256" in result.error.message
@@ -578,7 +840,7 @@ def test_reference_not_matching_its_pin_is_refused(tmp_path, sample, monkeypatch
 @needs_htslib
 @pytest.mark.parametrize("consent", ["flag", "config"])
 def test_1052_reference_download_needs_consent_then_cached_runs_stay_offline(
-    tmp_path, sample, monkeypatch, consent
+    tmp_path, sample, monkeypatch, raw_kit, consent
 ):
     library = tmp_path / "library"
     published = sample["reflib"] / "ancestry" / ancestry_reference.NAME
@@ -594,7 +856,8 @@ def test_1052_reference_download_needs_consent_then_cached_runs_stay_offline(
         return True
 
     monkeypatch.setattr(ancestry_reference, "download_file", download)
-    raw = raw_23andme(sample, tmp_path / "kit.txt")
+    raw = tmp_path / "kit.txt"
+    shutil.copy2(raw_kit, raw)
     refused = _run(sample, raw, build=None, ref=library)
     assert refused.exit_code == 2
     assert refused.error and "--download" in refused.error.message
@@ -632,14 +895,20 @@ def test_863_partial_variants_only_vcf_uses_its_gvcf_for_reference_sites(
     a site it lacks may be hom-ref or never looked at. With the gVCF its
     caller published beside it, a missing site is hom-ref only where the gVCF
     calls it callable reference; the sites no read covered stay missing."""
+    from tests.ancestry_helpers import reads_bam
+
     covered = 2400
     bam = reads_bam(sample, tmp_path / "s.bam", depth=20, sites=covered)
     called = api.call.small(
         api.CallSmallParams(
-            input=bam, ref=sample["fasta"], outdir=tmp_path / "calls", threads=2,
-            ploidy="GRCh38", reference_evidence="gvcf",
+            input=bam,
+            ref=sample["fasta"],
+            outdir=tmp_path / "calls",
+            threads=min(3, os.cpu_count() or 2),
+            ploidy="GRCh38",
+            reference_evidence="gvcf",
         )
-    )  # fmt: skip
+    )
     assert called.status == "ok", called.error
     vcf = tmp_path / "calls" / "s_snp.vcf.gz"
     result = _run(sample, vcf, bootstrap=0)

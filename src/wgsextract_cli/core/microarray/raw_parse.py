@@ -37,6 +37,7 @@ from wgsextract_cli.core.microarray.revisions import (
     read_raw_bytes,
 )
 from wgsextract_cli.core.microarray.templates import sort_alleles, vendor_chrom
+from wgsextract_cli.core.par_regions import PAR_REGIONS, is_par_x
 from wgsextract_cli.core.utils import WGSExtractError
 
 NOCALL_CHARS = frozenset("-0?N.")
@@ -66,10 +67,10 @@ _NON_FORWARD_STRAND_CUE = re.compile(
     re.I,
 )
 X_PAR_RANGES: dict[str, tuple[tuple[int, int], ...]] = {
-    "hg18": ((1, 2709520), (154584238, 154913754)),
-    "hg19": ((60001, 2699520), (154931044, 155260560)),
-    "hg38": ((10001, 2781479), (155701383, 156030895)),
-    "t2t": ((1, 2394410), (153925835, 154259566)),
+    "hg18": PAR_REGIONS["NCBI36"].x_pars,
+    "hg19": PAR_REGIONS["GRCh37"].x_pars,
+    "hg38": PAR_REGIONS["GRCh38"].x_pars,
+    "t2t": PAR_REGIONS["T2T-CHM13v2.0"].x_pars,
 }
 
 
@@ -136,15 +137,19 @@ def is_par_raw_chrom(raw_chrom: str) -> bool:
     )
 
 
-def is_x_par(raw_chrom: str, pos: int, build: str | None) -> bool:
-    """Return True if a probe lies in the pseudoautosomal region (PAR1/PAR2)."""
+def is_x_par(raw_chrom: str, pos: int, build: str | None) -> bool | None:
+    """Return whether a probe lies in a pseudoautosomal region (PAR1/PAR2).
+
+    Returns ``True`` for explicit PAR chromosomes or coordinates inside the
+    build's chrX PAR1/PAR2 intervals, ``False`` for non-X chromosomes or
+    confirmed non-PAR chrX coordinates, and ``None`` (unclassified) when
+    ``raw_chrom`` is chrX and ``build`` is unknown.
+    """
     if is_par_raw_chrom(raw_chrom):
         return True
     if normalize_chrom(raw_chrom) != "X":
         return False
-    key = build_key(build) or ""
-    ranges = X_PAR_RANGES.get(key, X_PAR_RANGES["hg19"])
-    return any(start <= pos <= end for start, end in ranges)
+    return is_par_x(pos, build)
 
 
 def normalize_genotype(raw: str) -> tuple[str, bool]:
@@ -304,6 +309,13 @@ def select_build(detection: Detection) -> tuple[str | None, str]:
     if best is not None and best.score >= 0.5:
         return best.revision.build, "closest detected revision"
     return "GRCh37", "assumed default (no build detected or declared)"
+
+
+def known_build_for_par(parsed: ParsedRawFile) -> str | None:
+    """Return the parsed file's build for PAR classification, or ``None`` if only assumed."""
+    if not parsed.build or parsed.build_source.startswith("assumed default"):
+        return None
+    return parsed.build
 
 
 def strand_quirk_map(detection: Detection) -> StrandQuirkMap:

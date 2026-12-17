@@ -38,8 +38,9 @@ export async function connectRealApi(values, root) {
     !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/.test(url) ||
     typeof token !== "string" ||
     !/^[A-Za-z0-9_-]+$/.test(token) ||
-    !Number.isSafeInteger(pid) ||
-    pid <= 0
+    !Number.isInteger(pid) ||
+    pid <= 1 ||
+    pid > 0x7fffffff
   ) {
     throw new Error("Expected discovery for a numeric IPv4 loopback server");
   }
@@ -97,6 +98,14 @@ export async function connectRealApi(values, root) {
         request.removeHeader("x-wgse-job-inputs");
         request.setHeader("Authorization", authorization);
       });
+    },
+    proxyHeaders(headers) {
+      const next = { ...headers };
+      delete next.origin;
+      delete next["x-wgse-job-invocation"];
+      delete next["x-wgse-job-inputs"];
+      next.authorization = authorization;
+      return next;
     },
   };
 }

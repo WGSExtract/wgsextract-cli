@@ -4,6 +4,7 @@ import sys
 import threading
 from pathlib import Path
 
+from tests.aadr_fixtures import fake_aadr_download as fake_aadr_download
 from tests.http_server import serving
 from wgsextract_cli import api
 from wgsextract_cli.core import config, constants
@@ -48,7 +49,7 @@ def test_1213_cancelled_bootstrap_does_not_retry(tmp_path, monkeypatch):
             worker.join(5)
 
 
-def test_bootstrap_saves_reference_library_when_unconfigured(
+def test_bootstrap_saves_reference_library_only_when_opted_in(
     tmp_path, monkeypatch, fake_aadr_download
 ):
     config_path = tmp_path / "config.toml"
@@ -61,6 +62,12 @@ def test_bootstrap_saves_reference_library_when_unconfigured(
     )
 
     api.ref.bootstrap(api.RefBootstrapParams(ref=reflib))
+
+    assert not config_path.exists()
+    config.reload_settings()
+    assert "reference_library" not in config.settings
+
+    api.ref.bootstrap(api.RefBootstrapParams(ref=reflib, save_config=True))
 
     config.reload_settings()
     assert config.settings["reference_library"] == str(reflib)
@@ -101,7 +108,7 @@ def test_2194_bootstrap_under_server_job_never_saves_config(
     )
 
     with execution_context.bound(server_job=True):
-        api.ref.bootstrap(api.RefBootstrapParams(ref=reflib))
+        api.ref.bootstrap(api.RefBootstrapParams(ref=reflib, save_config=True))
 
     assert not config_path.exists()
 
@@ -205,7 +212,7 @@ def test_2194_bootstrap_server_and_runtime_refuse_symlinked_ploidy_and_layout(
     from tests.server_helpers import _serve
     from wgsextract_cli.core import read_scope
     from wgsextract_cli.core.utils import WGSExtractError
-    from wgsextract_cli.server.operations import PathGuard, RequestError
+    from wgsextract_cli.server.path_guard import PathGuard, RequestError
 
     library = tmp_path / "library"
     outside = tmp_path / "outside"

@@ -96,7 +96,7 @@ wgsextract --input sample.bam lineage y-str --panel Y-37
 
 Native Yleaf-derived results go to `<outdir>/yleaf/`: prediction TSV, marker tables and `run.json` record the upstream/data tag, build, tree and QC settings. No external Yleaf installation is needed. Tables download on demand, with pinned SHA-256 verification, into the configured reference library. CRAM and variant-only VCF inference require the matching `--ref`; targeted VCF panels should use `--no-ref-inference`. Choose `--tree yfull|ftdna|isogg` (comma-separate several to call them in one run); the default `yfull` is a pinned YFull YTree release (14.06.0), whose tree (CC-BY-4.0) and YBrowse-derived marker tables (CC-BY-SA) are separate [data modules](reference.html#licences){.inline-link}, and results and `run.json` record the tree's name, version, date and license. Register your own trees in config.toml `[y_trees.<id>]` tables (local files, or URLs pinned by SHA-256), or pass a one-off `--tree-file` with `--pos-file`; the `y_tree` setting picks the default tree (see the native Yleaf README). A missing or `NA` haplogroup is an error, not a successful prediction. Credits: Yleaf authors at Erasmus MC; Ralf et al., *Mol Biol Evol* (2018), [doi:10.1093/molbev/msy032](https://doi.org/10.1093/molbev/msy032). Use `lineage mt` for the maternal haplogroup with Haplogrep 3 (version 3 or later is required).
 
-`lineage mt` classifies against `--tree phylotree-fu-rcrs` (PhyloTree 17 Forensic Update 1.3, the default), `phylotree-rcrs` (PhyloTree 17.3) or `mitotree-rcrs` (Mitotree 2026.05.06); set the default with the `haplogrep_tree` setting. Trees download on first use from their upstream GitHub releases, with pinned SHA-256 verification of the archive and every file, into `<reference library>/haplogrep3/trees/`. `haplogrep_results.txt` and the result manifest record the tree and the Haplogrep version. `--contamination` also runs haplocheck (Weissensteiner et al., *Genome Research* 2021): from a BAM/CRAM it calls heteroplasmies with mutserve first; a VCF must carry heteroplasmy levels (FORMAT/AF). Its report, `haplocheck_contamination.txt`, gives the contamination status and level, and a `YES` adds an `mt_contamination` warning. Haplogrep 3 and haplocheck are Java tools from Bioconda; native Windows ARM64 runs restricted builds of them that accept VCF and BAM/CRAM input but not FASTA.
+`lineage mt` classifies against `--tree phylotree-fu-rcrs` (PhyloTree 17 Forensic Update 1.3, the default), `phylotree-rcrs` (PhyloTree 17.3), `mitotree-rcrs` (Mitotree 2026.05.06) or `yfull-mtree-rcrs` (YFull MTree 1.02.24222); set the default with the `haplogrep_tree` setting. Every run also calls the YFull tree and reports its haplogroup beside the selected trees'. Trees download on first use from their upstream GitHub releases, with pinned SHA-256 verification of the archive and every file, into `<reference library>/haplogrep3/trees/`. `haplogrep_results.txt` and the result manifest record the tree and the Haplogrep version. `--contamination` also runs haplocheck (Weissensteiner et al., *Genome Research* 2021): from a BAM/CRAM it calls heteroplasmies with mutserve first; a VCF must carry heteroplasmy levels (FORMAT/AF). Its report, `haplocheck_contamination.txt`, gives the contamination status and level, and a `YES` adds an `mt_contamination` warning. Haplogrep 3 and haplocheck are Java tools from Bioconda; native Windows ARM64 runs restricted builds of them that accept VCF and BAM/CRAM input but not FASTA.
 
 `lineage y-str` writes FamilyTreeDNA Y-12 to Y-111, PowerPlex Y23 or Yfiler Plus repeat counts to `<outdir>/ystr/`, including an FTDNA-ordered CSV. Markers that short reads cannot span are reported as no-calls rather than guessed. 99.9% of calls on 30x 1000 Genomes samples match their published PowerPlex Y23 typings.
 :::
@@ -247,7 +247,7 @@ Creates `.bai` or `.crai` random-access indexes. Keep indexes beside the primary
 ::: card
 ### Compress to CRAM
 ```
-wgsextract --input sample_sorted.bam --ref /refs/hs38.fa bam to-cram
+wgsextract --input sample_sorted.bam --ref /refs/hs38.fa reads convert --to cram
 ```
 Smaller storage if the reference is preserved. Record the reference path, build, and checksum when possible.
 :::
@@ -271,10 +271,10 @@ Fake BAMs come from a fast streaming generator by default, for both scaled and `
 
 ::: code-panel title=fake-data.sh subtitle="test artifacts"
 ```
-wgsextract qc fake-data --type bam --coverage 1 --outdir out/fake-fast
-wgsextract qc fake-data --type bam,vcf,fastq --coverage 0.1 --outdir out/fake-all
-wgsextract qc fake-data --type bam --coverage 0.1 --full-size --outdir out/fake-full
-wgsextract qc fake-data --type bam --coverage 1 --legacy-bam --outdir out/fake-legacy
+wgsextract dev fake-data --type bam --coverage 1 --outdir out/fake-fast
+wgsextract dev fake-data --type bam,vcf,fastq --coverage 0.1 --outdir out/fake-all
+wgsextract dev fake-data --type bam --coverage 0.1 --full-size --outdir out/fake-full
+wgsextract dev fake-data --type bam --coverage 1 --legacy-bam --outdir out/fake-legacy
 ```
 :::
 :::
@@ -284,15 +284,15 @@ wgsextract qc fake-data --type bam --coverage 1 --legacy-bam --outdir out/fake-l
 ::: split
 ::: block
 ## Benchmark a reproducible workflow
-Start with the smoke profile, then choose a larger profile or release-backed dataset with `benchmark --help`. The default is synthetic; `--dataset real` uses the mini-genome, while `real-1x` and `real-30x` use public WGS data. Reports record tool versions, machine details, timings and per-step logs. Compare matched inputs, references and resources; a tiny smoke result is not a full-genome speed claim.
+Start with the smoke profile, then choose a larger profile or release-backed dataset with `dev benchmark --help`. The default is synthetic; `--dataset real` uses the mini-genome, while `real-1x` and `real-30x` use public WGS data. Reports record tool versions, machine details, timings and per-step logs. Compare matched inputs, references and resources; a tiny smoke result is not a full-genome speed claim.
 
 The [microarray benchmarks](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/microarray-benchmarks.md){.inline-link} document vendor concordance and parallel measurements.
 :::
 
 ::: code-panel title=benchmark.sh subtitle="small first"
 ```
-wgsextract benchmark --profile smoke --suite core --outdir out/benchmark-smoke
-wgsextract benchmark --help
+wgsextract dev benchmark --profile smoke --suite core --outdir out/benchmark-smoke
+wgsextract dev benchmark --help
 ```
 :::
 :::

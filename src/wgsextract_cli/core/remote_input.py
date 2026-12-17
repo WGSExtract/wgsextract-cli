@@ -29,11 +29,13 @@ from wgsextract_cli.core.download_progress import redact_urls
 from wgsextract_cli.core.network_policy import require_network
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
+from wgsextract_cli.policy import load_default_policy
 
-_TIMEOUT = 60
+_STORAGE_LIMITS = load_default_policy().limits.storage
+_TIMEOUT = _STORAGE_LIMITS.download_timeout_seconds
 _INDEX_SUFFIXES = {".cram": (".crai",), ".bam": (".bai", ".csi")}
 # An index is a few MB even for a whole genome; more is the wrong file.
-_MAX_INDEX_BYTES = 256 * 1024**2
+_MAX_INDEX_BYTES = _STORAGE_LIMITS.remote_max_index_bytes
 _COPY_BUFFER = 8 * 1024 * 1024
 
 

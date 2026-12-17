@@ -372,7 +372,13 @@ def _records_role(producer: Mapping[str, Any], document: Mapping[str, Any]) -> b
     if document.get("command") != command:
         if document.get("command") != RENAMED_COMMANDS.get(command, command):
             return False
-        expected = {**expected, **RENAMED_COMMAND_ARGUMENTS.get(command, {})}
+        expected = {
+            **expected,
+            **{
+                k: (True if v == "true" else v)
+                for k, v in RENAMED_COMMAND_ARGUMENTS.get(command, {}).items()
+            },
+        }
     return all(params.get(name) == value for name, value in expected.items()) and (
         "when" not in producer or bool(params.get(producer["when"]))
     )

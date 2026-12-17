@@ -11,6 +11,7 @@ import os
 import re
 import shlex
 import string
+import subprocess
 from collections import defaultdict
 from pathlib import Path
 
@@ -45,7 +46,7 @@ from wgsextract_cli.core.command_migration import (
 from wgsextract_cli.core.last_run import SCHEMA_ID as LAST_RUN_SCHEMA
 from wgsextract_cli.core.personal_report import SCHEMA_ID as REPORT_SCHEMA
 from wgsextract_cli.core.results import SCHEMA_ID as RESULT_SCHEMA
-from wgsextract_cli.server import job_record, operations, queries
+from wgsextract_cli.server import job_record, operation_specs, path_guard, queries
 
 REPOSITORY_GUARD = True
 
@@ -90,9 +91,26 @@ _ALLOWED_EXACT = frozenset(
         "src/wgsextract_cli/core/command_migration.py",
         "tests/test_command_renames.py",
         "gui/docs/CHANGELOG.md",
+        "docs/improvement-audit-2026-12.md",
         "docs/release-notes/unreleased/2181-cli-reorganisation.md",
         "docs/release-notes/unreleased/2181-phase-3-command-renames.md",
+        "docs/release-notes/unreleased/2181-qc-multiqc-metrics-only.md",
+        "docs/release-notes/unreleased/2181-report-lookup-workflow.md",
+        "docs/release-notes/unreleased/2181-tools-and-dev-groups.md",
+        "docs/release-notes/unreleased/2181-qc-coverage-vcf-convert.md",
+        "docs/release-notes/unreleased/2181-library-group.md",
+        "docs/release-notes/unreleased/2181-ref-genome-verbs.md",
+        "docs/release-notes/unreleased/2626-t2t-maskedy-catalog.md",
+        "docs/release-notes/unreleased/2720-offline-download-sizes.md",
+        "docs/release-notes/unreleased/2721-download-network-speed.md",
+        "docs/release-notes/unreleased/2733-ftp-genome-downloads.md",
+        "docs/release-notes/unreleased/2181-inspect-group.md",
+        "docs/release-notes/unreleased/2181-consensus-compare-phase.md",
+        "docs/release-notes/unreleased/2181-retire-extract-and-clair3-onnx.md",
         "gui/docs/changelog/unreleased/2181-cli-reorganisation.md",
+        "gui/docs/changelog/unreleased/2181-qc-multiqc-metrics-only.md",
+        "gui/docs/changelog/unreleased/2181-consensus-compare-phase.md",
+        "gui/docs/changelog/unreleased/2181-retire-extract-and-clair3-onnx.md",
         # Guard test listing retired op names so humanised labels never show them.
         "gui/next/tests/humanised-labels.test.ts",
     }
@@ -101,8 +119,17 @@ _ALLOWED_PREFIXES = ("docs/release-notes/v", "contracts/baselines/")
 
 # Command paths that are also ordinary English words or noun phrases; only match
 # them in command/code/op/identifier contexts rather than bare prose.
-_ENGLISH_PHRASE_COMMANDS = frozenset({"panel audit"})
-_SINGLE_WORD_COMMANDS = frozenset({"align", "realign", "basecall"})
+_ENGLISH_PHRASE_COMMANDS = frozenset({"panel audit", "sample set", "mygenomes import"})
+_SINGLE_WORD_COMMANDS = frozenset(
+    {"align", "realign", "basecall", "benchmark", "pet-align"}
+)
+# Bare-root commands that became command groups (e.g. ``report`` -> ``report make``,
+# ``lookup`` -> ``lookup variant``); valid when followed by a subcommand or help.
+_BARE_GROUP_COMMANDS: dict[str, tuple[str, ...]] = {
+    "report": ("make", "diff", "hirisplex-s"),
+    "lookup": ("variant", "gene"),
+    "info": ("calculate-coverage", "coverage-sample", "chip"),
+}
 _HEALTH_PREFIX_RX = re.compile(r'["\']health["\']\s*,\s*$')
 
 
@@ -187,6 +214,13 @@ def test_rename_table_targets_exist_and_sources_are_retired(
         ["align", "--help"],
         ["realign", "--help"],
         ["basecall", "--help"],
+        ["ref", "dense-sa", "--help"],
+        ["ref", "verify", "--help"],
+        ["ref", "count-ns", "--help"],
+        ["ref", "download", "--help"],
+        ["ref", "library", "--help"],
+        ["ref", "library-list", "--help"],
+        ["ref", "library-delete", "--help"],
         ["bam", "sort", "--help"],
         ["bam", "unsort", "--help"],
         ["bam", "index", "--help"],
@@ -198,6 +232,58 @@ def test_rename_table_targets_exist_and_sources_are_retired(
         ["repair", "ftdna-vcf", "--help"],
         ["fastq", "archive", "--help"],
         ["fastq", "restore", "--help"],
+        ["report", "--workspace", "/tmp/sample"],
+        ["report-delta", "--help"],
+        ["lookup", "--input", "/tmp/sample.vcf.gz", "--rsid", "rs429358"],
+        ["info", "gene", "--help"],
+        ["analyze", "comprehensive", "--help"],
+        ["analyze", "batch-gen", "--help"],
+        ["deps", "list", "--help"],
+        ["deps", "check", "--help"],
+        ["deps", "ready", "--help"],
+        ["deps", "install", "--help"],
+        ["deps", "uninstall", "--help"],
+        ["ref", "needs", "--help"],
+        ["ref", "clair3-onnx", "--help"],
+        ["qc", "fake-data", "--help"],
+        ["benchmark", "--help"],
+        ["fastq", "merge", "--help"],
+        ["pet-align", "--help"],
+        ["info", "calculate-coverage", "--help"],
+        ["info", "coverage-sample", "--help"],
+        ["vcf", "gvcf-to-vcf", "--help"],
+        ["bam", "to-cram", "--help"],
+        ["bam", "to-bam", "--help"],
+        ["bam", "unalign", "--help"],
+        ["bam", "to-ubam", "--help"],
+        ["qc", "multiqc-metrics", "--help"],
+        ["mygenomes", "list", "--help"],
+        ["mygenomes", "show", "--help"],
+        ["mygenomes", "scan", "--help"],
+        ["mygenomes", "import", "--help"],
+        ["mygenomes", "add", "--help"],
+        ["mygenomes", "remove", "--help"],
+        ["mygenomes", "set", "--help"],
+        ["mygenomes", "migrate", "--help"],
+        ["sample", "show", "--help"],
+        ["sample", "set", "--help"],
+        ["sample", "unset", "--help"],
+        ["sample", "detect-sex", "--help"],
+        ["example-genome", "list", "--help"],
+        ["example-genome", "download", "--help"],
+        ["ref", "test-genome", "--help"],
+        ["info", "--input", "/tmp/sample.bam"],
+        ["vcf", "info", "--help"],
+        ["fastq", "info", "--help"],
+        ["raw", "info", "--help"],
+        ["bam", "identify", "--help"],
+        ["extract", "--help"],
+        ["extract", "region", "--help"],
+        ["extract", "hirisplex-s", "--help"],
+        ["vcf", "clair3-onnx", "--help"],
+        ["raw", "--help"],
+        ["raw", "compare", "--help"],
+        ["raw", "phase", "--help"],
     ],
 )
 def test_retired_cli_commands_are_rejected_without_aliases(
@@ -212,10 +298,41 @@ def test_retired_cli_commands_are_rejected_without_aliases(
     assert capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("old_cmd", "expected_to"),
+    [
+        ("bam to-cram", "cram"),
+        ("bam to-bam", "bam"),
+        ("bam unalign", "fastq"),
+        ("bam to-ubam", "ubam"),
+    ],
+)
+def test_reads_convert_migration_injects_to_selector_and_compact_recipe_selector(
+    tmp_path: Path, old_cmd: str, expected_to: str
+) -> None:
+    old_op = old_cmd.replace(" ", "/")
+    job_file = tmp_path / "conv-job.json"
+    job_file.write_text(
+        json.dumps(_job_doc("conv-job", old_op, old_cmd)),
+        encoding="utf-8",
+    )
+    summary = migrate_paths([tmp_path])
+    assert summary.rewritten == 1
+    migrated = json.loads(job_file.read_text(encoding="utf-8"))
+    assert migrated["op"] == "reads/convert"
+    assert migrated["params"]["to"] == expected_to
+    assert migrated["result"]["command"] == "reads convert"
+
+    loaded = job_record.read_record(job_file)
+    assert loaded is not None
+    compact = loaded.view(full=False)
+    assert compact["recipe_selector"] == expected_to
+
+
 @pytest.mark.parametrize("old_op", sorted(RENAMED_OPS))
 def test_retired_server_ops_are_not_registered(old_op: str) -> None:
-    with pytest.raises(operations.RequestError) as exc:
-        operations.find(old_op)
+    with pytest.raises(path_guard.RequestError) as exc:
+        operation_specs.find_spec(old_op)
     assert exc.value.status == 404
     assert exc.value.code == "unknown_op"
 
@@ -236,7 +353,7 @@ def test_readers_have_no_read_time_fallback(tmp_path: Path) -> None:
     assert docs[0][1]["command"] == "lineage mt-haplogroup"
     assert not multiqc.build_sections([docs[0][1]])
 
-    guard = operations.PathGuard([tmp_path])
+    guard = path_guard.PathGuard([tmp_path])
     served = queries.read_manifest(
         guard, queries.ManifestInputs(path=str(old_manifest), full=False)
     )
@@ -495,7 +612,7 @@ def test_migrate_paths_rewrites_analyze_journal_command_metadata(
 
     assert migrate_paths([tmp_path]).rewritten == 1
     updated_params = {"command": ["annotate", "chain", "--input", input_path]}
-    with StepJournal(path, workflow, ResumePolicy()) as journal:
+    with StepJournal(path, "workflow run", ResumePolicy()) as journal:
         decision = journal.check(Step("annotate:snp", params=updated_params))
         assert not decision.run
         assert decision.metrics["result_runs"] == [
@@ -625,8 +742,8 @@ def test_mygenomes_migrate_command_rewrites_explicit_paths(
         lambda: tmp_path / "workspace",
     )
 
-    result = api.mygenomes.migrate(
-        api.mygenomes.MyGenomesMigrateParams(mygenomes_library=lib, paths=(extra,))
+    result = api.library.migrate(
+        api.library.LibraryMigrateParams(mygenomes_library=lib, paths=(extra,))
     )
     assert result.status == "ok"
     assert result.details is not None
@@ -876,7 +993,16 @@ _RIGHT_CMD = frozenset(string.ascii_letters + string.digits + "_/-")
 _IDENT_CHARS = frozenset(string.ascii_letters + string.digits + "_")
 _QUOTE_CHARS = frozenset("\"'`")
 _OP_SEPARATORS = ("/", "%2F", "%2f")
-_IDENT_ANCHORS = ("api.align", "AlignParams", "RealignParams", "BasecallParams")
+_IDENT_ANCHORS = (
+    "api.align",
+    "AlignParams",
+    "RealignParams",
+    "BasecallParams",
+    "api.pet",
+    "PetAlignParams",
+    "api.fastq.merge",
+    "FastqMergeParams",
+)
 
 
 def _find_literal_bounded(
@@ -918,19 +1044,28 @@ def _retired_scanner_tables() -> tuple[
         (
             k
             for k in RENAMED_COMMANDS
-            if k not in _ENGLISH_PHRASE_COMMANDS and k not in _SINGLE_WORD_COMMANDS
+            if k not in _ENGLISH_PHRASE_COMMANDS
+            and k not in _SINGLE_WORD_COMMANDS
+            and k not in _BARE_GROUP_COMMANDS
         ),
         key=len,
         reverse=True,
     )
     unambiguous_ops = sorted(
-        (k for k in RENAMED_OPS if k not in _SINGLE_WORD_COMMANDS),
+        (
+            k
+            for k in RENAMED_OPS
+            if "/" in k
+            and k not in _SINGLE_WORD_COMMANDS
+            and k not in _BARE_GROUP_COMMANDS
+        ),
         key=len,
         reverse=True,
     )
     cmd_groups: dict[str, list[str]] = defaultdict(list)
     for k in unambiguous:
-        cmd_groups[k.split()[0] + " "].append(k)
+        parts = k.split()
+        cmd_groups[parts[0] + " " if len(parts) > 1 else k].append(k)
     op_groups: dict[str, list[str]] = defaultdict(list)
     for k in unambiguous_ops:
         group = k.split("/", 1)[0]
@@ -939,18 +1074,24 @@ def _retired_scanner_tables() -> tuple[
 
     english_phrases = tuple(sorted(_ENGLISH_PHRASE_COMMANDS, key=len, reverse=True))
     single_words = tuple(sorted(_SINGLE_WORD_COMMANDS, key=len, reverse=True))
-    wgse_rx = re.compile(
-        r"wgsextract ("
-        + "|".join(
-            re.escape(w)
+    bare_group_patterns = tuple(
+        rf"{re.escape(group)}(?![A-Za-z0-9_/-])"
+        rf"(?!\s+(?:{'|'.join(re.escape(sub) for sub in subs)}|--help|-h)(?![A-Za-z0-9_-]))"
+        for group, subs in sorted(_BARE_GROUP_COMMANDS.items())
+    )
+    wgse_alternatives = [
+        *(
+            rf"{re.escape(w)}(?![A-Za-z0-9_/-])"
             for w in sorted((*english_phrases, *single_words), key=len, reverse=True)
-        )
-        + r")(?![A-Za-z0-9_/-])"
+        ),
+        *bare_group_patterns,
+    ]
+    wgse_rx = re.compile(r"wgsextract (" + "|".join(wgse_alternatives) + r")")
+    ops_single = tuple(
+        sorted((*single_words, *_BARE_GROUP_COMMANDS), key=len, reverse=True)
     )
     ops_rx = re.compile(
-        r"/ops/("
-        + "|".join(re.escape(w) for w in single_words)
-        + r")(?![A-Za-z0-9_/-])"
+        r"/ops/(" + "|".join(re.escape(w) for w in ops_single) + r")(?![A-Za-z0-9_/-])"
     )
 
     pair_groups: dict[str, list[tuple[str, str, str, re.Pattern[str]]]] = defaultdict(
@@ -979,6 +1120,139 @@ def _retired_scanner_tables() -> tuple[
         ops_rx,
         tuple(((f'"{a}"', f"'{a}'"), tuple(items)) for a, items in pair_groups.items()),
     )
+
+
+@functools.cache
+def _retired_word_tables() -> tuple[
+    tuple[
+        tuple[
+            bytes,
+            tuple[tuple[bytes, str | None, tuple[tuple[bytes, str], ...]], ...],
+            tuple[tuple[bytes, str | None, tuple[tuple[bytes, str], ...]], ...],
+            tuple[
+                tuple[
+                    bytes,
+                    bytes,
+                    tuple[tuple[str, bytes, bytes, re.Pattern[str]], ...],
+                ],
+                ...,
+            ],
+        ],
+        ...,
+    ],
+    tuple[tuple[bytes, str, str | None], ...],
+    tuple[tuple[bytes, str], ...],
+    re.Pattern[str],
+    re.Pattern[str],
+]:
+    """Group cmd, op and argv-pair tables by shared first word for byte prefiltering."""
+    (
+        cmd_groups,
+        op_groups,
+        english_phrases,
+        wgse_rx,
+        ops_rx,
+        pair_groups,
+    ) = _retired_scanner_tables()
+    by_word: dict[
+        str,
+        tuple[
+            list[tuple[bytes, str | None, tuple[tuple[bytes, str], ...]]],
+            list[tuple[bytes, str | None, tuple[tuple[bytes, str], ...]]],
+            list[
+                tuple[
+                    bytes,
+                    bytes,
+                    tuple[tuple[str, bytes, bytes, re.Pattern[str]], ...],
+                ]
+            ],
+        ],
+    ] = {}
+
+    def _bucket(word: str):
+        bucket = by_word.get(word)
+        if bucket is None:
+            bucket = ([], [], [])
+            by_word[word] = bucket
+        return bucket
+
+    for pfx, toks in cmd_groups:
+        word = pfx[:-1] if pfx.endswith(" ") else pfx
+        # In `tabix -p vcf gnomad.vcf.gz`, `vcf` is the format preset.
+        guard = {"panel ": "health ", "vcf ": "tabix -p "}.get(pfx)
+        _bucket(word)[0].append(
+            (pfx.encode("utf-8"), guard, tuple((t.encode("utf-8"), t) for t in toks))
+        )
+    for pfx, toks in op_groups:
+        for sep in _OP_SEPARATORS:
+            if pfx.endswith(sep):
+                word = pfx[: -len(sep)]
+                if word == "panel":
+                    guard = "health" + sep
+                elif pfx == "vcf/":
+                    # Real Python source paths live under src/wgsextract_cli/commands/vcf/*.py.
+                    guard = "commands/"
+                else:
+                    guard = None
+                _bucket(word)[1].append(
+                    (
+                        pfx.encode("utf-8"),
+                        guard,
+                        tuple((t.encode("utf-8"), t) for t in toks),
+                    )
+                )
+                break
+    for (dq_a, sq_a), items in pair_groups:
+        word = dq_a[1:-1]
+        _bucket(word)[2].append(
+            (
+                dq_a.encode("utf-8"),
+                sq_a.encode("utf-8"),
+                tuple(
+                    (label, dq_b.encode("utf-8"), sq_b.encode("utf-8"), rx)
+                    for label, dq_b, sq_b, rx in items
+                ),
+            )
+        )
+    word_tables = tuple(
+        (w.encode("utf-8"), tuple(cmds), tuple(ops), tuple(pairs))
+        for w, (cmds, ops, pairs) in by_word.items()
+    )
+    english_entries = tuple(
+        (tok.encode("utf-8"), tok, "health " if tok.startswith("panel ") else None)
+        for tok in english_phrases
+    )
+    ident_entries = tuple((tok.encode("utf-8"), tok) for tok in _IDENT_ANCHORS)
+    return word_tables, english_entries, ident_entries, wgse_rx, ops_rx
+
+
+@functools.cache
+def _git_grep_prefilter_args() -> tuple[str, ...]:
+    """Return exact POSIX-ERE alternation for multi-threaded git grep prefiltering."""
+    (
+        cmd_groups,
+        op_groups,
+        english_phrases,
+        _wgse_rx,
+        _ops_rx,
+        pair_groups,
+    ) = _retired_scanner_tables()
+    needles = sorted(
+        {
+            *(tok for _, toks in cmd_groups for tok in toks),
+            *(tok for _, toks in op_groups for tok in toks),
+            *english_phrases,
+            *_IDENT_ANCHORS,
+            "wgsextract ",
+            "/ops/",
+            *(dq_a for (dq_a, _), _ in pair_groups),
+            *(sq_a for (_, sq_a), _ in pair_groups),
+        }
+    )
+    ere_pat = "|".join(
+        re.sub(r"([.^$*+?{}\[\]\\|()])", r"\\\1", needle) for needle in needles
+    )
+    return ("grep", "--text", "-l", "-z", "-E", ere_pat)
 
 
 _CLI_ENTRY_RX = re.compile(
@@ -1031,6 +1305,10 @@ def _check_cli_argv(
             continue
         if tok in retired_top:
             hits.add(f"cli:{tok}")
+        elif tok in _BARE_GROUP_COMMANDS:
+            nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
+            if nxt not in (*_BARE_GROUP_COMMANDS[tok], "-h", "--help"):
+                hits.add(f"cli:{tok}")
         elif i + 1 < len(tokens) and f"{tok} {tokens[i + 1]}" in RENAMED_COMMANDS:
             hits.add(f"cli:{tok} {tokens[i + 1]}")
         break
@@ -1126,106 +1404,231 @@ def _scan_cli_caller_text(
 
 def _find_retired_command_references(root: Path) -> list[str]:
     (
-        cmd_groups,
-        op_groups,
-        english_phrases,
+        word_tables,
+        english_entries,
+        ident_entries,
         wgse_rx,
         ops_rx,
-        pair_groups,
-    ) = _retired_scanner_tables()
+    ) = _retired_word_tables()
     retired_top, global_val_opts = _cli_caller_metadata()
     findings: list[str] = []
+    root_str = str(root)
+
+    all_rels = [
+        os.fsdecode(name)
+        for name in git_bytes("ls-files", "-z", cwd=root).split(b"\0")
+        if name
+    ]
+    # Multi-threaded C git grep filters large tracked trees to files containing
+    # at least one exact needle; CLI caller files are always scanned too.
+    if len(all_rels) > 50:
+        grep_res = subprocess.run(
+            ["git", *_git_grep_prefilter_args()],
+            cwd=root,
+            capture_output=True,
+            check=False,
+        )
+        if grep_res.returncode in (0, 1):
+            candidates: set[str] = {
+                os.fsdecode(name) for name in grep_res.stdout.split(b"\0") if name
+            }
+            for rel in all_rels:
+                if _is_cli_caller_file(rel):
+                    candidates.add(rel)
+            tracked_rels = sorted(candidates)
+        else:
+            tracked_rels = all_rels
+    else:
+        tracked_rels = all_rels
 
     # Downloaded reference bundles can contain historical command examples.
-    for name in git_bytes("ls-files", "-z", cwd=root).split(b"\0"):
-        if not name:
-            continue
-        rel = os.fsdecode(name)
-        path = root / rel
+    for rel in tracked_rels:
         if (
             _is_allowed(rel)
-            or "vendor" in Path(rel).parts[:-1]
-            or path.suffix.lower() in _BINARY_SUFFIXES
-            or path.is_symlink()
+            or "vendor" in rel.split("/")[:-1]
+            or Path(rel).suffix.lower() in _BINARY_SUFFIXES
         ):
             continue
+        full = os.path.join(root_str, rel)
+        if os.path.islink(full):
+            continue
         try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+            with open(full, "rb") as handle:
+                raw = handle.read()
+        except OSError:
             continue
         if rel == "contracts/output-contracts.json":
             # Keep this exact stable field meaning from the shipped baseline.
-            text = text.replace("The subcommand path that ran, e.g. 'vcf snp'.", "")
+            raw = raw.replace(b"The subcommand path that ran, e.g. 'vcf snp'.", b"")
         hits: set[str] = set()
-        n = len(text)
-        for pfx, toks in cmd_groups:
-            if pfx in text:
-                # In `tabix -p vcf gnomad.vcf.gz`, `vcf` is the format preset.
-                guard = {"panel ": "health ", "vcf ": "tabix -p "}.get(pfx)
-                for tok in toks:
-                    if tok in text and _find_literal_bounded(
-                        text, tok, _LEFT_CMD, _RIGHT_CMD, guard
-                    ):
-                        hits.add(tok)
-        for pfx, toks in op_groups:
-            if pfx in text:
-                sep = pfx.removeprefix("panel")
-                guard = "health" + sep if sep in _OP_SEPARATORS else None
-                for tok in toks:
-                    if tok in text and _find_literal_bounded(
-                        text, tok, _LEFT_CMD, _RIGHT_CMD, guard
-                    ):
-                        hits.add(tok)
-        if "wgsextract " in text:
-            for m in wgse_rx.finditer(text):
+        text: str | None = None
+        invalid_utf8 = False
+
+        def _ensure_text(payload: bytes = raw) -> str | None:
+            nonlocal text, invalid_utf8
+            if text is not None:
+                return text
+            if invalid_utf8:
+                return None
+            try:
+                text = payload.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+            except UnicodeDecodeError:
+                invalid_utf8 = True
+                return None
+            return text
+
+        is_schema_json = rel.endswith(".schema.json")
+        for w_bytes, cmd_entries, op_entries, pair_entries in word_tables:
+            if w_bytes not in raw:
+                continue
+            for pfx_b, guard, toks in cmd_entries:
+                if pfx_b in raw:
+                    for tok_b, tok in toks:
+                        if tok_b in raw:
+                            decoded = _ensure_text()
+                            if decoded is None:
+                                break
+                            if _find_literal_bounded(
+                                decoded, tok, _LEFT_CMD, _RIGHT_CMD, guard
+                            ):
+                                hits.add(tok)
+                    if invalid_utf8:
+                        break
+            if invalid_utf8:
+                break
+            for pfx_b, guard, toks in op_entries:
+                if pfx_b in raw:
+                    for tok_b, tok in toks:
+                        if tok_b in raw:
+                            decoded = _ensure_text()
+                            if decoded is None:
+                                break
+                            if _find_literal_bounded(
+                                decoded, tok, _LEFT_CMD, _RIGHT_CMD, guard
+                            ):
+                                hits.add(tok)
+                    if invalid_utf8:
+                        break
+            if invalid_utf8:
+                break
+            for dq_a_b, sq_a_b, items in pair_entries:
+                if dq_a_b not in raw and sq_a_b not in raw:
+                    continue
+                for label, dq_b_b, sq_b_b, rx in items:
+                    if dq_b_b not in raw and sq_b_b not in raw:
+                        continue
+                    decoded = _ensure_text()
+                    if decoded is None:
+                        break
+                    for m in rx.finditer(decoded):
+                        before = decoded[max(0, m.start() - 40) : m.start()]
+                        if label.startswith("panel ") and _HEALTH_PREFIX_RX.search(
+                            before
+                        ):
+                            continue
+                        # JSON Schema enums, like Literal types, are not argv lists.
+                        if is_schema_json and re.search(r'"enum"\s*:\s*\[\s*$', before):
+                            continue
+                        hits.add(f"argv:{label}")
+                        break
+                if invalid_utf8:
+                    break
+            if invalid_utf8:
+                break
+        if invalid_utf8:
+            continue
+        if b"wgsextract " in raw:
+            decoded = _ensure_text()
+            if decoded is None:
+                continue
+            for m in wgse_rx.finditer(decoded):
                 hits.add(m.group(1))
-        if "/ops/" in text:
-            for m in ops_rx.finditer(text):
+        if b"/ops/" in raw:
+            decoded = _ensure_text()
+            if decoded is None:
+                continue
+            for m in ops_rx.finditer(decoded):
                 hits.add(m.group(1))
-        for tok in english_phrases:
-            if tok in text:
-                guard = "health " if tok.startswith("panel ") else None
-                pos = text.find(tok)
+        if _BARE_GROUP_COMMANDS and any(
+            bare.encode("utf-8") in raw for bare in _BARE_GROUP_COMMANDS
+        ):
+            decoded = _ensure_text()
+            if decoded is not None:
+                for bare, kept in _BARE_GROUP_COMMANDS.items():
+                    if bare not in decoded:
+                        continue
+                    # Catch bare group invocations in Python/JS callers and help text:
+                    # `["info", "--input", ...]`, `["wgsextract-cli", "info", "--..."]`,
+                    # `("info", {"input": ...})`, `"op": "info"`, `find("info")`,
+                    # `"info --detailed"` (unless followed by a retained subcommand).
+                    kept_alt = "|".join(re.escape(sub) for sub in kept)
+                    bare_rx = re.compile(
+                        rf"""(?:(?:\[|\()\s*(?:["']wgsextract(?:-cli)?["']\s*,\s*)?["']{re.escape(bare)}["']\s*,\s*(?:\{{|["']--(?!help\b)))"""
+                        rf"""|(?:\b{re.escape(bare)}\s+--(?!help\b)(?:detailed|input|json|no-cache)\b)"""
+                        rf"""|(?:["']?op["']?\s*:\s*["']{re.escape(bare)}["'])"""
+                        rf"""|(?:\b(?:find|inspect_submission)\(\s*["']{re.escape(bare)}["']\s*[\),])"""
+                    )
+                    for m in bare_rx.finditer(decoded):
+                        line_start = decoded.rfind("\n", 0, m.start()) + 1
+                        line_end = decoded.find("\n", m.end())
+                        line = decoded[
+                            line_start : line_end if line_end != -1 else len(decoded)
+                        ]
+                        before = decoded[line_start : m.start()]
+                        if bare == "info" and (
+                            before.endswith("pixi ")
+                            or "pixi" in line.lower()
+                            or "cmd[1:3]" in before
+                            or "command[1:3]" in before
+                        ):
+                            continue
+                        rest = decoded[
+                            m.end() : line_end if line_end != -1 else len(decoded)
+                        ]
+                        if not re.search(rf"""["'](?:{kept_alt})["']""", rest):
+                            hits.add(f"bare:{bare}")
+                            break
+        for tok_b, tok, guard in english_entries:
+            if tok_b in raw:
+                decoded = _ensure_text()
+                if decoded is None:
+                    break
+                n = len(decoded)
+                pos = decoded.find(tok)
                 tlen = len(tok)
                 while pos != -1:
                     end = pos + tlen
                     if (
                         pos > 0
                         and end < n
-                        and text[pos - 1] in _QUOTE_CHARS
-                        and text[end] in _QUOTE_CHARS
+                        and decoded[pos - 1] in _QUOTE_CHARS
+                        and decoded[end] in _QUOTE_CHARS
                     ):
                         if (
                             guard is None
-                            or text[max(0, pos - len(guard)) : pos] != guard
+                            or decoded[max(0, pos - len(guard)) : pos] != guard
                         ):
                             hits.add(tok)
                             break
-                    pos = text.find(tok, pos + 1)
-        for tok in _IDENT_ANCHORS:
-            if tok in text and _find_literal_bounded(
-                text, tok, _IDENT_CHARS, _IDENT_CHARS
-            ):
-                hits.add(tok)
-        for (dq_a, sq_a), items in pair_groups:
-            if dq_a not in text and sq_a not in text:
-                continue
-            for label, dq_b, sq_b, rx in items:
-                if dq_b not in text and sq_b not in text:
-                    continue
-                for m in rx.finditer(text):
-                    before = text[max(0, m.start() - 40) : m.start()]
-                    if label.startswith("panel ") and _HEALTH_PREFIX_RX.search(before):
-                        continue
-                    # JSON Schema enums, like Literal types, are not argv lists.
-                    if path.name.endswith(".schema.json") and re.search(
-                        r'"enum"\s*:\s*\[\s*$', before
-                    ):
-                        continue
-                    hits.add(f"argv:{label}")
+                    pos = decoded.find(tok, pos + 1)
+        if invalid_utf8:
+            continue
+        for tok_b, tok in ident_entries:
+            if tok_b in raw:
+                decoded = _ensure_text()
+                if decoded is None:
                     break
+                if _find_literal_bounded(decoded, tok, _IDENT_CHARS, _IDENT_CHARS):
+                    hits.add(tok)
+        if invalid_utf8:
+            continue
         if _is_cli_caller_file(rel):
-            hits.update(_scan_cli_caller_text(rel, text, retired_top, global_val_opts))
+            decoded = _ensure_text()
+            if decoded is None:
+                continue
+            hits.update(
+                _scan_cli_caller_text(rel, decoded, retired_top, global_val_opts)
+            )
         if hits:
             findings.append(f"{rel}: {', '.join(sorted(hits))}")
     return findings
@@ -1314,6 +1717,23 @@ def test_retired_name_scan_catches_synthetic_cli_caller_violations(
     assert "cli:realign" in by_file[".github/workflows/smoke.yml"]
     assert "cli:realign" in by_file["pixi.toml"]
     assert "cli:basecall" in by_file["pixi.toml"]
+
+    # Exercise the large-tree (>50 files) git-grep prefilter branch and confirm
+    # Path.suffix filtering still scans dotfiles like `.lock` while skipping `*.lock`.
+    pad_dir = bad / "docs"
+    pad_dir.mkdir()
+    for idx in range(51):
+        (pad_dir / f"note_{idx}.txt").write_text("clean text\n", encoding="utf-8")
+    (bad / ".lock").write_text("wgsextract extract ydna-vcf\n", encoding="utf-8")
+    (bad / "skip.lock").write_text("wgsextract extract ydna-vcf\n", encoding="utf-8")
+    git_bytes("add", "-f", "--", ".", cwd=bad)
+    large_by_file = {
+        entry.split(": ", 1)[0]: entry.split(": ", 1)[1]
+        for entry in _find_retired_command_references(bad)
+    }
+    assert set(large_by_file) == {*by_file, ".lock"}
+    assert "extract ydna-vcf" in large_by_file[".lock"]
+    assert "skip.lock" not in large_by_file
 
     # Control tree with current command paths passes cleanly.
     good = tmp_path / "good"
@@ -1491,32 +1911,1314 @@ def test_consolidated_small_call_migrates_the_caller(
     assert migrate_paths([job]).rewritten == 0
 
 
-@pytest.mark.parametrize(
-    ("leaf", "group", "params", "selector"),
-    [
-        ("y-mt-extract", "extract", {}, "ymt"),
-        ("custom", "extract", {"region": "y"}, None),
-        ("custom", "extract", {"region": "/tmp/private.bed"}, None),
-        ("deepvariant", "vcf", {}, "deepvariant"),
-        ("indel", "vcf", {}, "indel"),
-        ("variantqc", "vcf", {}, "variantqc"),
-        ("ftdna-vcf", "repair", {}, "ftdna"),
-    ],
+def test_consolidated_fastq_merge_and_pet_align_migrate_saved_jobs(
+    tmp_path: Path,
+) -> None:
+    fq_job = tmp_path / "job-fastq-merge.json"
+    fq_doc = _job_doc("job-fastq-merge", "fastq/merge", "fastq merge")
+    fq_doc["params"] = {"input": "/tmp/sample_L001_R1.fastq.gz", "merge_lanes": True}
+    fq_job.write_text(json.dumps(fq_doc), encoding="utf-8")
+
+    pet_job = tmp_path / "job-pet-align.json"
+    pet_doc = _job_doc("job-pet-align", "pet-align", "pet-align")
+    pet_doc["params"] = {"r1": "/tmp/dog_R1.fastq.gz", "species": "dog"}
+    pet_job.write_text(json.dumps(pet_doc), encoding="utf-8")
+
+    assert migrate_paths([fq_job, pet_job]).rewritten == 2
+    saved_fq = json.loads(fq_job.read_text(encoding="utf-8"))
+    assert saved_fq["op"] == "reads/merge"
+    assert saved_fq["params"] == {
+        "input": "/tmp/sample_L001_R1.fastq.gz",
+        "merge_lanes": True,
+    }
+    assert saved_fq["result"]["command"] == "reads merge"
+
+    saved_pet = json.loads(pet_job.read_text(encoding="utf-8"))
+    assert saved_pet["op"] == "reads/align"
+    assert saved_pet["params"] == {"r1": "/tmp/dog_R1.fastq.gz", "species": "dog"}
+    assert saved_pet["result"]["command"] == "reads align"
+
+    assert migrate_paths([fq_job, pet_job]).rewritten == 0
+
+
+_MIGRATED_JOB_VIEW_CASES: tuple[tuple[str, str, dict[str, object], str | None], ...] = (
+    ("y-mt-extract", "extract", {}, "ymt"),
+    ("custom", "extract", {"region": "y"}, None),
+    ("custom", "extract", {"region": "/tmp/private.bed"}, None),
+    ("deepvariant", "vcf", {}, "deepvariant"),
+    ("indel", "vcf", {}, "indel"),
+    ("variantqc", "vcf", {}, "variantqc"),
+    ("ftdna-vcf", "repair", {}, "ftdna"),
+    ("merge", "fastq", {"merge_lanes": True}, "fastq"),
+    ("pet-align", "", {"r1": "/tmp/dog_R1.fastq.gz", "species": "dog"}, "dog"),
+    ("calculate-coverage", "info", {}, None),
+    ("coverage-sample", "info", {}, "quick"),
+    ("gvcf-to-vcf", "vcf", {}, None),
+    ("multiqc-metrics", "qc", {}, "metrics"),
 )
-def test_migrated_job_http_view_discloses_only_known_recipe_selectors(
-    tmp_path, leaf, group, params, selector
-):
+
+
+def _migrated_op_and_cmd(group: str, leaf: str) -> tuple[str, str]:
+    return (f"{group}/{leaf}", f"{group} {leaf}") if group else (leaf, leaf)
+
+
+def test_consolidated_qc_coverage_and_vcf_convert_migrate_jobs_and_journals(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.core.steps import ResumePolicy, Step, StepJournal
+
+    exact_job = tmp_path / "job-exact.json"
+    exact_job.write_text(
+        json.dumps(
+            _job_doc(
+                "job-exact",
+                "info/calculate-coverage",
+                "info calculate-coverage",
+            )
+        ),
+        encoding="utf-8",
+    )
+    quick_job = tmp_path / "job-quick.json"
+    quick_doc = _job_doc("job-quick", "info/coverage-sample", "info coverage-sample")
+    quick_doc["result"] = _manifest(
+        "info coverage-sample", provenance={"params": {"input": "/tmp/sample.cram"}}
+    )
+    quick_job.write_text(json.dumps(quick_doc), encoding="utf-8")
+
+    convert_job = tmp_path / "job-convert.json"
+    convert_doc = _job_doc("job-convert", "vcf/gvcf-to-vcf", "vcf gvcf-to-vcf")
+    convert_doc["result"] = _manifest(
+        "vcf gvcf-to-vcf", provenance={"params": {"vcf_input": "/tmp/sample.g.vcf.gz"}}
+    )
+    convert_job.write_text(json.dumps(convert_doc), encoding="utf-8")
+
+    journal_path = tmp_path / "analyze.steps.json"
+    with StepJournal(journal_path, "analyze comprehensive", ResumePolicy()) as journal:
+        for name, argv in (
+            ("cov_quick", ["info", "coverage-sample", "--input", "s.cram"]),
+            ("cov_exact", ["info", "calculate-coverage", "--input", "s.cram"]),
+            ("gvcf", ["vcf", "gvcf-to-vcf", "--vcf-input", "s.g.vcf.gz"]),
+        ):
+            step = Step(name, params={"command": argv})
+            with journal.running(journal.decide(step)):
+                pass
+
+    assert migrate_paths([tmp_path]).rewritten == 4
+
+    exact_saved = json.loads(exact_job.read_text(encoding="utf-8"))
+    assert exact_saved["op"] == "qc/coverage"
+    assert exact_saved["params"] == {"input": "/tmp/sample.cram"}
+    assert exact_saved["result"]["command"] == "qc coverage"
+
+    quick_saved = json.loads(quick_job.read_text(encoding="utf-8"))
+    assert quick_saved["op"] == "qc/coverage"
+    assert quick_saved["params"] == {"input": "/tmp/sample.cram", "quick": True}
+    assert quick_saved["result"]["command"] == "qc coverage"
+    assert quick_saved["result"]["provenance"]["params"]["quick"] is True
+
+    convert_saved = json.loads(convert_job.read_text(encoding="utf-8"))
+    assert convert_saved["op"] == "vcf/convert"
+    assert convert_saved["params"] == {"input": "/tmp/sample.cram", "to": "vcf"}
+    assert convert_saved["result"]["command"] == "vcf convert"
+    assert convert_saved["result"]["provenance"]["params"]["to"] == "vcf"
+
+    steps = json.loads(journal_path.read_text(encoding="utf-8"))["steps"]
+    assert steps["cov_quick"]["params"]["command"] == [
+        "qc",
+        "coverage",
+        "--quick",
+        "--input",
+        "s.cram",
+    ]
+    assert steps["cov_exact"]["params"]["command"] == [
+        "qc",
+        "coverage",
+        "--input",
+        "s.cram",
+    ]
+    assert steps["gvcf"]["params"]["command"] == [
+        "vcf",
+        "convert",
+        "--to",
+        "vcf",
+        "--vcf-input",
+        "s.g.vcf.gz",
+    ]
+    assert migrate_paths([tmp_path]).rewritten == 0
+
+
+@pytest.fixture(scope="module")
+def _migrated_job_http_server(tmp_path_factory: pytest.TempPathFactory):
     from tests.server_helpers import _serve
 
+    base = tmp_path_factory.mktemp("migrated-job-http-view")
+    directory = base / "state" / "jobs"
+    directory.mkdir(parents=True)
+    for idx, (leaf, group, params, _selector) in enumerate(_MIGRATED_JOB_VIEW_CASES):
+        job_id = f"saved-job-{idx}"
+        op, cmd = _migrated_op_and_cmd(group, leaf)
+        doc = _job_doc(job_id, op, cmd)
+        doc["params"] = {"input": "/tmp/sample.cram", **params}
+        (directory / f"{job_id}.json").write_text(json.dumps(doc), encoding="utf-8")
+    assert migrate_paths([directory]).rewritten == len(_MIGRATED_JOB_VIEW_CASES)
+    with _serve(base, [base]) as client:
+        yield client
+
+
+@pytest.mark.parametrize(
+    ("leaf", "group", "params", "selector"),
+    list(_MIGRATED_JOB_VIEW_CASES),
+)
+def test_migrated_job_http_view_discloses_only_known_recipe_selectors(
+    tmp_path, _migrated_job_http_server, leaf, group, params, selector
+):
     directory = tmp_path / "state" / "jobs"
     directory.mkdir(parents=True)
     path = directory / "saved-job.json"
-    doc = _job_doc("saved-job", f"{group}/{leaf}", f"{group} {leaf}")
+    op, cmd = _migrated_op_and_cmd(group, leaf)
+    doc = _job_doc("saved-job", op, cmd)
     doc["params"] = {"input": "/tmp/sample.cram", **params}
     path.write_text(json.dumps(doc), encoding="utf-8")
     assert migrate_paths([directory]).rewritten == 1
-    with _serve(tmp_path, [tmp_path]) as client:
-        status, saved = client.request("GET", "/jobs/saved-job")
+    idx = _MIGRATED_JOB_VIEW_CASES.index((leaf, group, params, selector))
+    status, saved = _migrated_job_http_server.request("GET", f"/jobs/saved-job-{idx}")
     assert status == 200
     assert saved.get("recipe_selector") == selector
     assert "params" not in saved
+
+
+@pytest.mark.parametrize(
+    ("old_cmd", "new_cmd"),
+    [
+        ("report", "report make"),
+        ("report-delta", "report diff"),
+        ("lookup", "lookup variant"),
+        ("info gene", "lookup gene"),
+        ("analyze comprehensive", "workflow run"),
+        ("analyze batch-gen", "workflow batch"),
+    ],
+)
+def test_report_lookup_workflow_renames_migrate_jobs_manifests_and_are_idempotent(
+    tmp_path: Path, old_cmd: str, new_cmd: str
+) -> None:
+    old_op = old_cmd.replace(" ", "/")
+    new_op = new_cmd.replace(" ", "/")
+    job_path = tmp_path / f"job-{old_op.replace('/', '_')}.json"
+    job_path.write_text(
+        json.dumps(_job_doc("job-rlw", old_op, old_cmd)), encoding="utf-8"
+    )
+    manifest_path = tmp_path / f"manifest-{old_op.replace('/', '_')}.manifest.json"
+    manifest_path.write_text(json.dumps(_manifest(old_cmd)), encoding="utf-8")
+
+    assert migrate_paths([tmp_path]).rewritten == 2
+    saved_job = json.loads(job_path.read_text(encoding="utf-8"))
+    assert saved_job["op"] == new_op
+    assert saved_job["result"]["command"] == new_cmd
+    saved_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert saved_manifest["command"] == new_cmd
+
+    # Second pass must be a no-op (bare-root commands must not double-rewrite).
+    assert migrate_paths([tmp_path]).rewritten == 0
+    assert json.loads(job_path.read_text(encoding="utf-8"))["op"] == new_op
+
+
+def test_bare_group_report_recommendations_migrate_once_and_stay_idempotent(
+    tmp_path: Path,
+) -> None:
+    report_path = tmp_path / "sample_personal_report.json"
+    report_doc = {
+        "schema": REPORT_SCHEMA,
+        "sections": {
+            "clinvar": {
+                "sources": [{"command": "report"}],
+                "missing": [
+                    {
+                        "what": "personal report",
+                        "command": "wgsextract report --input sample.cram",
+                    },
+                    {
+                        "what": "variant lookup",
+                        "command": "wgsextract lookup --input sample.vcf.gz --rsid rs429358",
+                    },
+                    {
+                        "what": "gene summary",
+                        "command": "wgsextract info gene --gene BRCA1",
+                    },
+                    {
+                        "what": "report diff",
+                        "command": "wgsextract report-delta --before a.json --after b.json",
+                    },
+                ],
+            }
+        },
+    }
+    report_path.write_text(json.dumps(report_doc), encoding="utf-8")
+
+    assert migrate_paths([report_path]).rewritten == 1
+    migrated = json.loads(report_path.read_text(encoding="utf-8"))
+    clinvar = migrated["sections"]["clinvar"]
+    assert clinvar["sources"][0]["command"] == "report make"
+    assert [item["command"] for item in clinvar["missing"]] == [
+        "wgsextract report make --input sample.cram",
+        "wgsextract lookup variant --input sample.vcf.gz --rsid rs429358",
+        "wgsextract lookup gene --gene BRCA1",
+        "wgsextract report diff --before a.json --after b.json",
+    ]
+    assert migrate_paths([report_path]).rewritten == 0
+
+
+def test_lookup_interpretation_command_migrates_once_and_is_idempotent(
+    tmp_path: Path,
+) -> None:
+    lookup_details = {
+        "schema": "wgsextract.lookup/1",
+        "interpretation": {
+            "status": "no_report",
+            "command": "wgsextract report --input /tmp/sample.vcf.gz",
+        },
+    }
+    manifest_path = tmp_path / "lookup.manifest.json"
+    manifest_path.write_text(
+        json.dumps(_manifest("lookup", details=lookup_details)), encoding="utf-8"
+    )
+    job_doc = _job_doc("job-lookup", "lookup", "lookup")
+    job_doc["result"] = _manifest("lookup", details=lookup_details)
+    job_path = tmp_path / "job-lookup.json"
+    job_path.write_text(json.dumps(job_doc), encoding="utf-8")
+
+    assert migrate_paths([tmp_path]).rewritten == 2
+    migrated_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert migrated_manifest["command"] == "lookup variant"
+    assert (
+        migrated_manifest["details"]["interpretation"]["command"]
+        == "wgsextract report make --input /tmp/sample.vcf.gz"
+    )
+    migrated_job = json.loads(job_path.read_text(encoding="utf-8"))
+    assert migrated_job["op"] == "lookup/variant"
+    assert migrated_job["result"]["command"] == "lookup variant"
+    assert (
+        migrated_job["result"]["details"]["interpretation"]["command"]
+        == "wgsextract report make --input /tmp/sample.vcf.gz"
+    )
+
+    # Second pass must be a no-op.
+    assert migrate_paths([tmp_path]).rewritten == 0
+    assert (
+        json.loads(manifest_path.read_text(encoding="utf-8"))["details"][
+            "interpretation"
+        ]["command"]
+        == "wgsextract report make --input /tmp/sample.vcf.gz"
+    )
+
+
+def test_v10_migrates_tools_and_dev_commands_and_jobs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Phase 4 migration rewrites retired deps/ref/qc/benchmark manifests and jobs."""
+    cases = [
+        ("deps list", "tools list", "deps/list", "tools/list"),
+        ("deps check", "tools check", "deps/check", "tools/check"),
+        ("deps ready", "tools ready", "deps/ready", "tools/ready"),
+        ("deps install", "tools install", "deps/install", "tools/install"),
+        ("deps uninstall", "tools remove", "deps/uninstall", "tools/remove"),
+        ("ref needs", "tools needs", "ref/needs", "tools/needs"),
+        (
+            "ref clair3-onnx",
+            "tools model clair3-onnx",
+            "ref/clair3-onnx",
+            "tools/model/clair3-onnx",
+        ),
+        ("qc fake-data", "dev fake-data", "qc/fake-data", "dev/fake-data"),
+        ("benchmark", "dev benchmark", "benchmark", "dev/benchmark"),
+        ("qc multiqc-metrics", "qc multiqc", "qc/multiqc-metrics", "qc/multiqc"),
+    ]
+    library = tmp_path / "mygenomes"
+    state_dir = tmp_path / "state"
+    jobs_dir = state_dir / "server" / "jobs"
+    library.mkdir()
+    jobs_dir.mkdir(parents=True)
+    for idx, (old_cmd, _new_cmd, old_op, _new_op) in enumerate(cases):
+        (library / f"case-{idx}.manifest.json").write_text(
+            json.dumps(_manifest(old_cmd)), encoding="utf-8"
+        )
+        (jobs_dir / f"job-{idx}.json").write_text(
+            json.dumps(_job_doc(f"job-{idx}", old_op, old_cmd)), encoding="utf-8"
+        )
+
+    marker = state_dir / MARKER_FILENAME
+    marker.write_text(
+        json.dumps(
+            {
+                "schema": MARKER_SCHEMA,
+                "version": MIGRATION_VERSION - 1,
+                "migrated_roots": [str(library.resolve()), str(jobs_dir.resolve())],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace",
+        lambda: tmp_path / "workspace",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings", {"mygenomes_library": str(library)}
+    )
+
+    summary = ensure_migrated(state_dir=state_dir)
+    assert summary is not None
+    assert summary.rewritten == len(cases) * 2
+    assert (
+        json.loads(marker.read_text(encoding="utf-8"))["version"] == MIGRATION_VERSION
+    )
+
+    for idx, (_old_cmd, new_cmd, _old_op, new_op) in enumerate(cases):
+        manifest = json.loads(
+            (library / f"case-{idx}.manifest.json").read_text(encoding="utf-8")
+        )
+        assert manifest["command"] == new_cmd
+        job = json.loads((jobs_dir / f"job-{idx}.json").read_text(encoding="utf-8"))
+        assert job["op"] == new_op
+        assert job["result"]["command"] == new_cmd
+
+
+def test_qc_multiqc_metrics_migration_sets_bool_param_and_flag(tmp_path: Path) -> None:
+    """`qc multiqc-metrics` migrates to `qc multiqc --metrics-only` with bool param."""
+    job_path = tmp_path / "job-mqc.json"
+    doc = _job_doc("job-mqc", "qc/multiqc-metrics", "qc multiqc-metrics")
+    doc["params"] = {"input": "/tmp/runs"}
+    job_path.write_text(json.dumps(doc), encoding="utf-8")
+
+    report_path = tmp_path / "sample_personal_report.json"
+    report_doc = {
+        "schema": REPORT_SCHEMA,
+        "sections": {
+            "qc": {
+                "sources": [{"command": "qc multiqc-metrics"}],
+                "missing": [
+                    {
+                        "what": "MultiQC metrics",
+                        "command": "wgsextract qc multiqc-metrics --input runs/",
+                    }
+                ],
+            }
+        },
+    }
+    report_path.write_text(json.dumps(report_doc), encoding="utf-8")
+
+    assert migrate_paths([tmp_path]).rewritten == 2
+    saved_job = json.loads(job_path.read_text(encoding="utf-8"))
+    assert saved_job["op"] == "qc/multiqc"
+    assert saved_job["params"] == {"input": "/tmp/runs", "metrics_only": True}
+    assert saved_job["result"]["command"] == "qc multiqc"
+
+    saved_report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert saved_report["sections"]["qc"]["sources"][0]["command"] == "qc multiqc"
+    assert (
+        saved_report["sections"]["qc"]["missing"][0]["command"]
+        == "wgsextract qc multiqc --metrics-only --input runs/"
+    )
+    assert migrate_paths([tmp_path]).rewritten == 0
+
+
+def test_v11_migrates_library_group_commands_and_jobs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Phase 5 migration rewrites retired mygenomes, sample, example-genome and
+    ref test-genome manifests and jobs, preserving selector flags."""
+    cases: list[tuple[str, str, str, str, dict[str, object], dict[str, object]]] = [
+        ("mygenomes list", "library list", "mygenomes/list", "library/list", {}, {}),
+        ("mygenomes show", "library show", "mygenomes/show", "library/show", {}, {}),
+        ("mygenomes scan", "library scan", "mygenomes/scan", "library/scan", {}, {}),
+        (
+            "mygenomes import",
+            "library import",
+            "mygenomes/import",
+            "library/import",
+            {},
+            {},
+        ),
+        ("mygenomes add", "library add", "mygenomes/add", "library/add", {}, {}),
+        (
+            "mygenomes remove",
+            "library remove",
+            "mygenomes/remove",
+            "library/remove",
+            {},
+            {},
+        ),
+        ("mygenomes set", "library set", "mygenomes/set", "library/set", {}, {}),
+        (
+            "mygenomes migrate",
+            "library migrate",
+            "mygenomes/migrate",
+            "library/migrate",
+            {},
+            {},
+        ),
+        ("sample show", "library facts", "sample/show", "library/facts", {}, {}),
+        (
+            "sample set",
+            "library facts set",
+            "sample/set",
+            "library/facts/set",
+            {},
+            {},
+        ),
+        (
+            "sample unset",
+            "library facts unset",
+            "sample/unset",
+            "library/facts/unset",
+            {},
+            {},
+        ),
+        (
+            "sample detect-sex",
+            "library facts detect-sex",
+            "sample/detect-sex",
+            "library/facts/detect-sex",
+            {},
+            {},
+        ),
+        (
+            "example-genome list",
+            "library examples",
+            "example-genome/list",
+            "library/examples",
+            {},
+            {},
+        ),
+        (
+            "example-genome download",
+            "library examples",
+            "example-genome/download",
+            "library/examples",
+            {"example_ids": ["phase3-chrmt-vcf"]},
+            {"example_ids": ["phase3-chrmt-vcf"], "download": True},
+        ),
+        (
+            "ref test-genome",
+            "library examples",
+            "ref/test-genome",
+            "library/examples",
+            {"install": True},
+            {"install": True, "test_genome": True},
+        ),
+    ]
+    library = tmp_path / "mygenomes"
+    state_dir = tmp_path / "state"
+    jobs_dir = state_dir / "server" / "jobs"
+    library.mkdir()
+    jobs_dir.mkdir(parents=True)
+    for idx, (
+        old_cmd,
+        _new_cmd,
+        old_op,
+        _new_op,
+        params,
+        _expected_params,
+    ) in enumerate(cases):
+        (library / f"case-{idx}.manifest.json").write_text(
+            json.dumps(_manifest(old_cmd)), encoding="utf-8"
+        )
+        doc = _job_doc(f"job-{idx}", old_op, old_cmd)
+        if params:
+            doc["params"] = dict(params)
+        (jobs_dir / f"job-{idx}.json").write_text(json.dumps(doc), encoding="utf-8")
+
+    marker = state_dir / MARKER_FILENAME
+    marker.write_text(
+        json.dumps(
+            {
+                "schema": MARKER_SCHEMA,
+                "version": MIGRATION_VERSION - 1,
+                "migrated_roots": [str(library.resolve()), str(jobs_dir.resolve())],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace",
+        lambda: tmp_path / "workspace",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings", {"mygenomes_library": str(library)}
+    )
+
+    summary = ensure_migrated(state_dir=state_dir)
+    assert summary is not None
+    assert summary.rewritten == len(cases) * 2
+    assert (
+        json.loads(marker.read_text(encoding="utf-8"))["version"] == MIGRATION_VERSION
+    )
+
+    for idx, (
+        _old_cmd,
+        new_cmd,
+        _old_op,
+        new_op,
+        _params,
+        expected_params,
+    ) in enumerate(cases):
+        manifest = json.loads(
+            (library / f"case-{idx}.manifest.json").read_text(encoding="utf-8")
+        )
+        assert manifest["command"] == new_cmd
+        job = json.loads((jobs_dir / f"job-{idx}.json").read_text(encoding="utf-8"))
+        assert job["op"] == new_op
+        assert job["result"]["command"] == new_cmd
+        for key, value in expected_params.items():
+            assert job["params"][key] == value
+
+    # Second pass must be idempotent.
+    assert migrate_paths([library, jobs_dir]).rewritten == 0
+
+
+def test_library_examples_rejects_legacy_aliases_and_migrates_them_on_disk(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    _cli_parser_pair: tuple[argparse.ArgumentParser, argparse.ArgumentParser],
+) -> None:
+    """#2181: no live --target-root/target_root aliases; legacy names migrate on disk."""
+    root, base = _cli_parser_pair
+    for bad_argv in (
+        ["library", "examples", "--target-root", str(tmp_path)],
+        ["library", "list", "--dataset-library", str(tmp_path)],
+        ["library", "list", "--genome-library", str(tmp_path)],
+    ):
+        with pytest.raises(SystemExit) as exc:
+            cli_parser.parse_args(root, base, bad_argv)
+        assert exc.value.code == 2
+        assert capsys.readouterr().err
+
+    op_spec = operation_specs.find_spec("library/examples")
+    for bad_field in ("target_root", "dataset_library"):
+        with pytest.raises(path_guard.RequestError) as refused:
+            path_guard.params_from_json(op_spec, {bad_field: str(tmp_path)})
+        assert refused.value.status == 400
+
+    # On-disk migration rewrites legacy target_root / dataset_library params
+    # and --target-root argv flags to mygenomes_library / --mygenomes-library.
+    job_file = tmp_path / "legacy-example-job.json"
+    doc = _job_doc(
+        "legacy-ex",
+        "example-genome/download",
+        "example-genome download",
+    )
+    doc["params"] = {"example_ids": ["phase3-chrmt-vcf"], "target_root": str(tmp_path)}
+    job_file.write_text(json.dumps(doc), encoding="utf-8")
+
+    tg_job_file = tmp_path / "legacy-tg-job.json"
+    tg_doc = _job_doc("legacy-tg", "ref/test-genome", "ref test-genome")
+    tg_doc["params"] = {"install": True, "dataset_library": str(tmp_path)}
+    tg_job_file.write_text(json.dumps(tg_doc), encoding="utf-8")
+
+    assert migrate_paths([tmp_path]).rewritten == 2
+    migrated_ex = json.loads(job_file.read_text(encoding="utf-8"))
+    assert migrated_ex["op"] == "library/examples"
+    assert migrated_ex["params"]["download"] is True
+    assert migrated_ex["params"]["mygenomes_library"] == str(tmp_path)
+    assert "target_root" not in migrated_ex["params"]
+
+    migrated_tg = json.loads(tg_job_file.read_text(encoding="utf-8"))
+    assert migrated_tg["op"] == "library/examples"
+    assert migrated_tg["params"]["test_genome"] is True
+    assert migrated_tg["params"]["install"] is True
+    assert migrated_tg["params"]["mygenomes_library"] == str(tmp_path)
+    assert "dataset_library" not in migrated_tg["params"]
+
+    # Python compact view recipe_selector differentiates every library/examples mode.
+    assert job_record._recipe_selector("library/examples", {}) is None
+    assert (
+        job_record._recipe_selector("library/examples", {"download": True})
+        == "download"
+    )
+    assert (
+        job_record._recipe_selector("library/examples", {"test_genome": True})
+        == "test-genome-status"
+    )
+    assert (
+        job_record._recipe_selector(
+            "library/examples", {"test_genome": True, "install": True}
+        )
+        == "test-genome-install"
+    )
+    assert (
+        job_record._recipe_selector(
+            "library/examples", {"test_genome": True, "delete": True}
+        )
+        == "test-genome-delete"
+    )
+
+
+def test_v11_migrates_ref_genome_verbs_and_selectors(tmp_path: Path) -> None:
+    """Phase 4 migration rewrites retired ref genome verbs, params, and selectors."""
+    jobs_dir = tmp_path / "jobs"
+    jobs_dir.mkdir()
+
+    dense_job = _job_doc("job-dense", "ref/dense-sa", "ref dense-sa")
+    dense_job["params"] = {"ref": "/tmp/hs38.fa", "interval": 8}
+    (jobs_dir / "job-dense.json").write_text(json.dumps(dense_job), encoding="utf-8")
+
+    count_job = _job_doc("job-count", "ref/count-ns", "ref count-ns")
+    count_job["params"] = {"ref": "/tmp/hs38.fa"}
+    (jobs_dir / "job-count.json").write_text(json.dumps(count_job), encoding="utf-8")
+
+    verify_job = _job_doc("job-verify", "ref/verify", "ref verify")
+    verify_job["params"] = {"ref": "/tmp/hs38.fa"}
+    (jobs_dir / "job-verify.json").write_text(json.dumps(verify_job), encoding="utf-8")
+
+    lib_job = _job_doc("job-lib", "ref/library", "ref library")
+    lib_job["params"] = {"install": "hs38", "ref": "/tmp/lib"}
+    (jobs_dir / "job-lib.json").write_text(json.dumps(lib_job), encoding="utf-8")
+
+    list_job = _job_doc("job-list", "ref/library-list", "ref library-list")
+    list_job["params"] = {"ref": "/tmp/lib"}
+    (jobs_dir / "job-list.json").write_text(json.dumps(list_job), encoding="utf-8")
+
+    del_job = _job_doc("job-del", "ref/library-delete", "ref library-delete")
+    del_job["params"] = {"genome": "hs38", "ref": "/tmp/lib"}
+    (jobs_dir / "job-del.json").write_text(json.dumps(del_job), encoding="utf-8")
+
+    dl_manifest = _manifest("ref download")
+    (tmp_path / "dl.manifest.json").write_text(
+        json.dumps(dl_manifest), encoding="utf-8"
+    )
+
+    summary = migrate_paths([tmp_path])
+    assert summary.rewritten == 7
+
+    dense = json.loads((jobs_dir / "job-dense.json").read_text(encoding="utf-8"))
+    assert dense["op"] == "ref/index"
+    assert dense["params"] == {"ref": "/tmp/hs38.fa", "interval": 8, "dense_sa": True}
+    assert dense["result"]["command"] == "ref index"
+
+    count = json.loads((jobs_dir / "job-count.json").read_text(encoding="utf-8"))
+    assert count["op"] == "ref/check"
+    assert count["params"] == {"ref": "/tmp/hs38.fa", "count_ns": True}
+    assert count["result"]["command"] == "ref check"
+
+    verify = json.loads((jobs_dir / "job-verify.json").read_text(encoding="utf-8"))
+    assert verify["op"] == "ref/check"
+    assert verify["params"] == {"ref": "/tmp/hs38.fa"}
+    assert verify["result"]["command"] == "ref check"
+
+    lib = json.loads((jobs_dir / "job-lib.json").read_text(encoding="utf-8"))
+    assert lib["op"] == "ref/get"
+    assert lib["params"] == {"genome": "hs38", "ref": "/tmp/lib"}
+    assert lib["result"]["command"] == "ref get"
+
+    listed = json.loads((jobs_dir / "job-list.json").read_text(encoding="utf-8"))
+    assert listed["op"] == "ref/list"
+    assert listed["result"]["command"] == "ref list"
+
+    deleted = json.loads((jobs_dir / "job-del.json").read_text(encoding="utf-8"))
+    assert deleted["op"] == "ref/remove"
+    assert deleted["result"]["command"] == "ref remove"
+
+    dl = json.loads((tmp_path / "dl.manifest.json").read_text(encoding="utf-8"))
+    assert dl["command"] == "ref get"
+
+    # Second pass is idempotent.
+    assert migrate_paths([tmp_path]).rewritten == 0
+
+
+def test_v11_migrates_cli_ref_library_modes_and_dense_sa_list_delete(
+    tmp_path: Path,
+) -> None:
+    """CLI manifests/last-runs for ref library --list/--delete/--install and
+    ref dense-sa list/delete jobs with default interval migrate cleanly."""
+    from wgsextract_cli.core._command_migration_rewrite import _rewrite_step_argv
+
+    jobs_dir = tmp_path / "jobs"
+    jobs_dir.mkdir()
+
+    # 1. Real CLI-shaped manifests and last-run records for `ref library` modes.
+    list_manifest = _manifest(
+        "ref library",
+        details={"library": "/tmp/lib", "genomes": []},
+        provenance={
+            "version": "0.15.0",
+            "argv": ["ref", "library", "--list", "--ref", "/tmp/lib"],
+            "params": {"list": True, "ref": "/tmp/lib", "remote_sizes": False},
+            "finished": "2026-12-01T00:00:00+00:00",
+        },
+    )
+    del_manifest = _manifest(
+        "ref library",
+        details={"deleted": ["/tmp/lib/genomes/hs38.fa.gz"], "bytes_freed": 100},
+        provenance={
+            "version": "0.15.0",
+            "argv": ["ref", "library", "--delete", "hs38", "--ref", "/tmp/lib"],
+            "params": {"genome": None, "delete": "hs38", "ref": "/tmp/lib"},
+            "finished": "2026-12-01T00:00:00+00:00",
+        },
+    )
+    install_lastrun = {
+        "schema": LAST_RUN_SCHEMA,
+        "result": _manifest(
+            "ref library",
+            provenance={
+                "version": "0.15.0",
+                "argv": ["ref", "library", "--install", "hs38", "--ref", "/tmp/lib"],
+                "params": {"genome": None, "install": "hs38", "ref": "/tmp/lib"},
+                "finished": "2026-12-01T00:00:00+00:00",
+            },
+        ),
+    }
+    list_lastrun = {
+        "schema": LAST_RUN_SCHEMA,
+        "result": _manifest(
+            "ref library",
+            provenance={
+                "version": "0.15.0",
+                "argv": ["ref", "library", "--list"],
+                "finished": "2026-12-01T00:00:00+00:00",
+            },
+        ),
+    }
+    api_install_manifest = _manifest(
+        "ref library",
+        provenance={
+            "version": "0.15.0",
+            "argv": [],
+            "params": {"install": "hs38"},
+            "finished": "2026-12-01T00:00:00+00:00",
+        },
+    )
+    (tmp_path / "list.manifest.json").write_text(
+        json.dumps(list_manifest), encoding="utf-8"
+    )
+    (tmp_path / "del.manifest.json").write_text(
+        json.dumps(del_manifest), encoding="utf-8"
+    )
+    (tmp_path / "install.last-run.json").write_text(
+        json.dumps(install_lastrun), encoding="utf-8"
+    )
+    (tmp_path / "list.last-run.json").write_text(
+        json.dumps(list_lastrun), encoding="utf-8"
+    )
+    (tmp_path / "api-install.manifest.json").write_text(
+        json.dumps(api_install_manifest), encoding="utf-8"
+    )
+
+    # 2. ref/dense-sa jobs with formerly-default interval=16 in list/delete modes.
+    dense_list = _job_doc("job-dense-list", "ref/dense-sa", "ref dense-sa")
+    dense_list["params"] = {"ref": "/tmp/hs38.fa", "list_files": True, "interval": 16}
+    dense_del = _job_doc("job-dense-del", "ref/dense-sa", "ref dense-sa")
+    dense_del["params"] = {"ref": "/tmp/hs38.fa", "delete": True, "interval": 16}
+    dense_build = _job_doc("job-dense-build", "ref/dense-sa", "ref dense-sa")
+    dense_build["params"] = {"ref": "/tmp/hs38.fa", "interval": 8}
+    (jobs_dir / "job-dense-list.json").write_text(
+        json.dumps(dense_list), encoding="utf-8"
+    )
+    (jobs_dir / "job-dense-del.json").write_text(
+        json.dumps(dense_del), encoding="utf-8"
+    )
+    (jobs_dir / "job-dense-build.json").write_text(
+        json.dumps(dense_build), encoding="utf-8"
+    )
+
+    summary = migrate_paths([tmp_path])
+    assert summary.rewritten == 8
+
+    got_list = json.loads((tmp_path / "list.manifest.json").read_text(encoding="utf-8"))
+    assert got_list["command"] == "ref list"
+    assert "list" not in got_list["provenance"]["params"]
+
+    got_del = json.loads((tmp_path / "del.manifest.json").read_text(encoding="utf-8"))
+    assert got_del["command"] == "ref remove"
+    assert got_del["provenance"]["params"]["genome"] is None
+    assert got_del["provenance"]["params"]["ref_genome"] == "hs38"
+    assert "delete" not in got_del["provenance"]["params"]
+
+    got_install_lr = json.loads(
+        (tmp_path / "install.last-run.json").read_text(encoding="utf-8")
+    )
+    assert got_install_lr["result"]["command"] == "ref get"
+    assert got_install_lr["result"]["provenance"]["params"]["genome"] is None
+    assert got_install_lr["result"]["provenance"]["params"]["ref_genome"] == "hs38"
+    assert "install" not in got_install_lr["result"]["provenance"]["params"]
+
+    got_list_lr = json.loads(
+        (tmp_path / "list.last-run.json").read_text(encoding="utf-8")
+    )
+    assert got_list_lr["result"]["command"] == "ref list"
+
+    got_api_install = json.loads(
+        (tmp_path / "api-install.manifest.json").read_text(encoding="utf-8")
+    )
+    assert got_api_install["command"] == "ref get"
+    assert got_api_install["provenance"]["params"] == {"genome": "hs38"}
+
+    # Every migrated ref/index job must validate cleanly against RefIndexParams.
+    ref_index_op = operation_specs.find_spec("ref/index")
+    for name, expect_interval in (
+        ("job-dense-list.json", None),
+        ("job-dense-del.json", None),
+        ("job-dense-build.json", 8),
+    ):
+        job = json.loads((jobs_dir / name).read_text(encoding="utf-8"))
+        assert job["op"] == "ref/index"
+        parsed = path_guard.params_from_json(ref_index_op, job["params"])
+        assert isinstance(parsed, api.RefIndexParams)
+        assert parsed.dense_sa is True
+        assert parsed.interval == expect_interval
+
+    assert _rewrite_step_argv(
+        ["ref", "dense-sa", "--ref", "/tmp/hs38.fa", "--interval", "16", "--list"],
+        RENAMED_COMMANDS,
+    ) == ["ref", "index", "--dense-sa", "--ref", "/tmp/hs38.fa", "--list"]
+
+    # Idempotent second pass.
+    assert migrate_paths([tmp_path]).rewritten == 0
+
+
+def test_v11_migrates_inspect_group_and_preserves_retained_info_subcommands(
+    tmp_path: Path,
+) -> None:
+    """Phase 5 migration rewrites info/vcf info/fastq info/raw info/bam identify
+    (including vcf_input -> input) while leaving info chip untouched and migrating
+    info calculate-coverage/coverage-sample to qc coverage."""
+    cases = [
+        ("info", "inspect", "info", "inspect", {"input": "/tmp/s.bam"}),
+        ("vcf info", "inspect", "vcf/info", "inspect", {"vcf_input": "/tmp/s.vcf.gz"}),
+        (
+            "fastq info",
+            "inspect",
+            "fastq/info",
+            "inspect",
+            {"input": "/tmp/s_R1.fq.gz"},
+        ),
+        ("raw info", "inspect", "raw/info", "inspect", {"input": "/tmp/s.dfna.gz"}),
+        (
+            "bam identify",
+            "inspect build",
+            "bam/identify",
+            "inspect/build",
+            {"input": "/tmp/s.bam"},
+        ),
+    ]
+    for idx, (old_cmd, _new_cmd, old_op, _new_op, params) in enumerate(cases):
+        (tmp_path / f"case-{idx}.manifest.json").write_text(
+            json.dumps(_manifest(old_cmd, provenance={"params": dict(params)})),
+            encoding="utf-8",
+        )
+        job = _job_doc(f"job-{idx}", old_op, old_cmd)
+        job["params"] = dict(params)
+        (tmp_path / f"job-{idx}.json").write_text(json.dumps(job), encoding="utf-8")
+
+    # Retained `info chip` in report recommendations (including after flags)
+    # must NOT be rewritten, and `vcf info` with both `--input` and `--vcf-input`
+    # must keep only the VCF override in either argument order.
+    report_path = tmp_path / "report.manifest.json"
+    report_path.write_text(
+        json.dumps(
+            {
+                "schema": REPORT_SCHEMA,
+                "sections": {
+                    "overview": {
+                        "missing": [
+                            {"command": "wgsextract info --input /tmp/s.bam"},
+                            {
+                                "command": "wgsextract vcf info --vcf-input /tmp/s.vcf.gz"
+                            },
+                            {
+                                "command": "wgsextract vcf info --input /tmp/old.bam --vcf-input /tmp/s.vcf.gz --outdir /tmp/out"
+                            },
+                            {
+                                "command": "wgsextract vcf info --vcf-input=/tmp/s.vcf.gz -i /tmp/old.bam -o /tmp/out"
+                            },
+                            {
+                                "command": "wgsextract vcf info --input /tmp/s.vcf.gz --outdir=/tmp/out"
+                            },
+                            {"command": "wgsextract info chip --input /tmp/raw.txt"},
+                            {"command": "wgsextract info --input /tmp/raw.txt chip"},
+                            {
+                                "command": "wgsextract info --allow-online-only /data/ref.fa chip"
+                            },
+                            {
+                                "command": "wgsextract info calculate-coverage --input /tmp/s.bam"
+                            },
+                            {
+                                "command": "wgsextract info coverage-sample --input /tmp/s.bam"
+                            },
+                        ]
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # Saved `vcf/info` job with both vcf_input and outdir strips obsolete outdir on
+    # the runnable job params while keeping historical provenance outdir intact.
+    vcf_job_path = tmp_path / "job-vcf-outdir.json"
+    vcf_job = _job_doc("job-vcf-outdir", "vcf/info", "vcf info")
+    vcf_job["params"] = {
+        "input": "/tmp/old.bam",
+        "vcf_input": "/tmp/s.vcf.gz",
+        "outdir": "/tmp/legacy_out",
+    }
+    vcf_job["result"] = _manifest(
+        "vcf info",
+        provenance={
+            "params": {
+                "input": "/tmp/old.bam",
+                "vcf_input": "/tmp/s.vcf.gz",
+                "outdir": "/tmp/legacy_out",
+            }
+        },
+    )
+    vcf_job_path.write_text(json.dumps(vcf_job), encoding="utf-8")
+
+    # Step journal with retained `info --input ... chip` vs `vcf info`
+    # with both --input and --vcf-input.
+    journal_path = tmp_path / "workflow.steps.json"
+    journal_path.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.steps/1",
+                "workflow": "workflow run",
+                "steps": {
+                    "s_chip": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "info",
+                                "--input",
+                                "/tmp/raw.txt",
+                                "chip",
+                            ]
+                        },
+                    },
+                    "s_vcf": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "vcf",
+                                "info",
+                                "--input",
+                                "/tmp/old.bam",
+                                "--vcf-input",
+                                "/tmp/s.vcf.gz",
+                                "--outdir",
+                                "/tmp/out",
+                            ]
+                        },
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    summary = migrate_paths([tmp_path])
+    assert summary.rewritten == len(cases) * 2 + 3
+
+    for idx, (_old_cmd, new_cmd, _old_op, new_op, _params) in enumerate(cases):
+        manifest = json.loads(
+            (tmp_path / f"case-{idx}.manifest.json").read_text(encoding="utf-8")
+        )
+        assert manifest["command"] == new_cmd
+        job = json.loads((tmp_path / f"job-{idx}.json").read_text(encoding="utf-8"))
+        assert job["op"] == new_op
+        assert job["result"]["command"] == new_cmd
+        if idx == 1:
+            assert job["params"] == {"input": "/tmp/s.vcf.gz"}
+            assert manifest["provenance"]["params"] == {"input": "/tmp/s.vcf.gz"}
+
+    migrated_vcf_job = json.loads(vcf_job_path.read_text(encoding="utf-8"))
+    assert migrated_vcf_job["op"] == "inspect"
+    assert migrated_vcf_job["params"] == {"input": "/tmp/s.vcf.gz"}
+    assert migrated_vcf_job["result"]["provenance"]["params"] == {
+        "input": "/tmp/s.vcf.gz",
+        "outdir": "/tmp/legacy_out",
+    }
+    from wgsextract_cli.server.operations import find as find_op
+
+    path_guard.params_from_json(
+        find_op("inspect"), migrated_vcf_job["params"]
+    ).preflight()
+
+    migrated_journal = json.loads(journal_path.read_text(encoding="utf-8"))
+    assert migrated_journal["steps"]["s_chip"]["params"]["command"] == [
+        "info",
+        "--input",
+        "/tmp/raw.txt",
+        "chip",
+    ]
+    assert migrated_journal["steps"]["s_vcf"]["params"]["command"] == [
+        "inspect",
+        "--input",
+        "/tmp/s.vcf.gz",
+    ]
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    commands = [item["command"] for item in report["sections"]["overview"]["missing"]]
+    assert commands == [
+        "wgsextract inspect --input /tmp/s.bam",
+        "wgsextract inspect --input /tmp/s.vcf.gz",
+        "wgsextract inspect --input /tmp/s.vcf.gz",
+        "wgsextract inspect --input=/tmp/s.vcf.gz",
+        "wgsextract inspect --input /tmp/s.vcf.gz",
+        "wgsextract info chip --input /tmp/raw.txt",
+        "wgsextract info --input /tmp/raw.txt chip",
+        "wgsextract info --allow-online-only /data/ref.fa chip",
+        "wgsextract qc coverage --input /tmp/s.bam",
+        "wgsextract qc coverage --quick --input /tmp/s.bam",
+    ]
+    assert migrate_paths([tmp_path]).rewritten == 0
+
+
+def test_v13_migrates_retired_extract_group_and_clair3_onnx(tmp_path: Path) -> None:
+    cases = [
+        (
+            "extract region",
+            "reads region",
+            "extract/region",
+            "reads/region",
+            {"input": "/tmp/sample.cram", "target": "ymt", "formats": "bam,vcf"},
+        ),
+        (
+            "extract hirisplex-s",
+            "report hirisplex-s",
+            "extract/hirisplex-s",
+            "report/hirisplex-s",
+            {"input": "/tmp/sample.vcf.gz"},
+        ),
+        (
+            "vcf clair3-onnx",
+            "call clair3-onnx",
+            "vcf/clair3-onnx",
+            "call/clair3-onnx",
+            {
+                "stage": "pileup",
+                "model": "/tmp/pileup.onnx",
+                "tensors": "/tmp/pileup.npy",
+                "output": "/tmp/pileup.prediction",
+            },
+        ),
+    ]
+    for idx, (old_cmd, _new_cmd, old_op, _new_op, params) in enumerate(cases):
+        (tmp_path / f"case-{idx}.manifest.json").write_text(
+            json.dumps(_manifest(old_cmd, provenance={"params": params})),
+            encoding="utf-8",
+        )
+        job_doc = _job_doc(f"job-{idx}", old_op, old_cmd)
+        job_doc["params"] = params
+        (tmp_path / f"job-{idx}.json").write_text(json.dumps(job_doc), encoding="utf-8")
+
+    journal_path = tmp_path / "run.steps.json"
+    journal_path.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.steps/1",
+                "workflow": "workflow run",
+                "steps": {
+                    "s_region": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "extract",
+                                "region",
+                                "--input",
+                                "/tmp/sample.cram",
+                                "--target",
+                                "mt",
+                                "--formats",
+                                "fasta",
+                            ]
+                        },
+                        "outputs": [],
+                    },
+                    "s_hirisplex": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "extract",
+                                "hirisplex-s",
+                                "--input",
+                                "/tmp/sample.vcf.gz",
+                            ]
+                        },
+                        "outputs": [],
+                    },
+                    "s_clair3": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "vcf",
+                                "clair3-onnx",
+                                "--stage",
+                                "pileup",
+                            ]
+                        },
+                        "outputs": [],
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    summary = migrate_paths([tmp_path])
+    assert summary.rewritten == len(cases) * 2 + 1
+
+    for idx, (_old_cmd, new_cmd, _old_op, new_op, _params) in enumerate(cases):
+        manifest = json.loads(
+            (tmp_path / f"case-{idx}.manifest.json").read_text(encoding="utf-8")
+        )
+        assert manifest["command"] == new_cmd
+        job = json.loads((tmp_path / f"job-{idx}.json").read_text(encoding="utf-8"))
+        assert job["op"] == new_op
+        assert job["result"]["command"] == new_cmd
+
+    journal = json.loads(journal_path.read_text(encoding="utf-8"))
+    assert journal["steps"]["s_region"]["params"]["command"][:2] == ["reads", "region"]
+    assert journal["steps"]["s_hirisplex"]["params"]["command"][:2] == [
+        "report",
+        "hirisplex-s",
+    ]
+    assert journal["steps"]["s_clair3"]["params"]["command"][:2] == [
+        "call",
+        "clair3-onnx",
+    ]
+    assert migrate_paths([tmp_path]).rewritten == 0
+    assert not hasattr(api, "extract")
+
+
+def test_v13_migrates_raw_compare_and_phase_into_consensus(tmp_path: Path) -> None:
+    """MIGRATION_VERSION 13 rewrites raw compare/phase into consensus compare/phase
+    and retires the raw CLI group and api.raw module."""
+    assert not hasattr(api, "raw")
+    assert not hasattr(api, "RawCompareParams")
+    assert not hasattr(api, "RawPhaseParams")
+    assert hasattr(api.consensus, "compare")
+    assert hasattr(api.consensus, "phase")
+    assert hasattr(api, "ConsensusCompareParams")
+    assert hasattr(api, "ConsensusPhaseParams")
+
+    cases = [
+        (
+            "raw compare",
+            "consensus compare",
+            "raw/compare",
+            "consensus/compare",
+            {"input": "/tmp/a.dfna.gz", "input2": "/tmp/b.dfna.gz"},
+        ),
+        (
+            "raw phase",
+            "consensus phase",
+            "raw/phase",
+            "consensus/phase",
+            {
+                "input": "/tmp/child.dfna.gz",
+                "mother": "/tmp/mom.dfna.gz",
+                "father": "/tmp/dad.dfna.gz",
+            },
+        ),
+    ]
+    for idx, (old_cmd, _new_cmd, old_op, _new_op, params) in enumerate(cases):
+        (tmp_path / f"case-{idx}.manifest.json").write_text(
+            json.dumps(_manifest(old_cmd, provenance={"params": dict(params)})),
+            encoding="utf-8",
+        )
+        job = _job_doc(f"job-{idx}", old_op, old_cmd)
+        job["params"] = dict(params)
+        (tmp_path / f"job-{idx}.json").write_text(json.dumps(job), encoding="utf-8")
+
+    journal_path = tmp_path / "workflow.steps.json"
+    journal_path.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.steps/1",
+                "workflow": "workflow run",
+                "steps": {
+                    "s_cmp": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "raw",
+                                "compare",
+                                "--input",
+                                "/tmp/a.dfna.gz",
+                                "--input2",
+                                "/tmp/b.dfna.gz",
+                            ]
+                        },
+                    },
+                    "s_phase": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "raw",
+                                "phase",
+                                "--input",
+                                "/tmp/child.dfna.gz",
+                                "--mother",
+                                "/tmp/mom.dfna.gz",
+                            ]
+                        },
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    report_path = tmp_path / "report.manifest.json"
+    report_path.write_text(
+        json.dumps(
+            {
+                "schema": REPORT_SCHEMA,
+                "sections": {
+                    "overview": {
+                        "missing": [
+                            {
+                                "command": "wgsextract raw compare --input /tmp/a.dfna.gz --input2 /tmp/b.dfna.gz"
+                            },
+                            {
+                                "command": "wgsextract raw phase --input /tmp/child.dfna.gz --mother /tmp/mom.dfna.gz"
+                            },
+                        ]
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    summary = migrate_paths([tmp_path])
+    assert summary.rewritten == len(cases) * 2 + 2
+
+    from wgsextract_cli.server.operations import find as find_op
+
+    for idx, (_old_cmd, new_cmd, _old_op, new_op, params) in enumerate(cases):
+        manifest = json.loads(
+            (tmp_path / f"case-{idx}.manifest.json").read_text(encoding="utf-8")
+        )
+        assert manifest["command"] == new_cmd
+        job = json.loads((tmp_path / f"job-{idx}.json").read_text(encoding="utf-8"))
+        assert job["op"] == new_op
+        assert job["result"]["command"] == new_cmd
+        assert job["params"] == params
+        path_guard.params_from_json(find_op(new_op), job["params"]).preflight()
+
+    migrated_journal = json.loads(journal_path.read_text(encoding="utf-8"))
+    assert migrated_journal["steps"]["s_cmp"]["params"]["command"][:2] == [
+        "consensus",
+        "compare",
+    ]
+    assert migrated_journal["steps"]["s_phase"]["params"]["command"][:2] == [
+        "consensus",
+        "phase",
+    ]
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    commands = [item["command"] for item in report["sections"]["overview"]["missing"]]
+    assert commands == [
+        "wgsextract consensus compare --input /tmp/a.dfna.gz --input2 /tmp/b.dfna.gz",
+        "wgsextract consensus phase --input /tmp/child.dfna.gz --mother /tmp/mom.dfna.gz",
+    ]
+    assert migrate_paths([tmp_path]).rewritten == 0

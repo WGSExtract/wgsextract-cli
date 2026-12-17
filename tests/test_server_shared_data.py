@@ -1,6 +1,7 @@
 """Shared-data serialization for server and E2E fixture users."""
 
 import ast
+import sys
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ pytest_plugins = ["pytester"]
 
 def test_1709_server_and_e2e_fixtures_keep_shared_data_on_one_worker(
     pytester: pytest.Pytester,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     test = """
 from pathlib import Path
@@ -24,11 +26,6 @@ def test_worker(request):
         output.write(f"{__name__} {request.config.workerinput['workerid']}\\n")
 """
     module_paths = (
-        "tests/test_server_jobs.py",
-        "tests/test_server_jobs_output_locks.py",
-        "tests/test_server_lifecycle.py",
-        "tests/test_server_mcp.py",
-        "tests/test_server_mcp_http.py",
         "tests/test_server_fastq.py",
         "tests/test_e2e_fast_chrM.py",
         "tests/test_e2e_full_genome.py",
@@ -52,11 +49,12 @@ def test_worker(request):
     )
     pytester.makeconftest(
         """
+import os
 import sys
 
-from tests.conftest import pytest_xdist_make_scheduler
-
 sys.modules["mcp"] = None
+if not os.environ.get("PYTEST_XDIST_WORKER"):
+    from tests.conftest import pytest_xdist_make_scheduler
 """
     )
     pytester.makepyfile(
@@ -64,7 +62,10 @@ sys.modules["mcp"] = None
         test_smoke="import pytest\npytestmark = pytest.mark.shared_fake_data\n" + test,
     )
     (pytester.path / "out").mkdir()
-    result = pytester.runpytest_subprocess(
+    monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
+    monkeypatch.delenv("PYTEST_XDIST_WORKER_COUNT", raising=False)
+    monkeypatch.setitem(sys.modules, "mcp", None)
+    result = pytester.runpytest_inprocess(
         "-p",
         "xdist.plugin",
         "-n",

@@ -1,5 +1,5 @@
 {
-  "src/wgsextract_cli/cli/help.py": {
+  "src/wgsextract_cli/cli/_style.py": {
     "environ.get() 'NO_COLOR'": 1,
     "environ.get() 'TERM'": 1
   },
@@ -13,7 +13,7 @@
   "src/wgsextract_cli/commands/annotate/vep.py": {
     "environ.items()": 1
   },
-  "src/wgsextract_cli/commands/benchmark/execution.py": {
+  "src/wgsextract_cli/commands/benchmark/_subprocess.py": {
     "environ.copy()": 1
   },
   "src/wgsextract_cli/commands/benchmark/reports.py": {
@@ -109,5 +109,10 @@
   },
   "src/wgsextract_cli/main.py": {
     "getenv() 'WGSEXTRACT_GUI_APP_DATA'": 1
+  },
+  "src/wgsextract_cli/policy/loader.py": {
+    "environ.get() 'LANG'": 1,
+    "environ.get() 'LC_ALL'": 1,
+    "environ.get() 'LC_MESSAGES'": 1
   }
 }

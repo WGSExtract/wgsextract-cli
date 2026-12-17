@@ -20,15 +20,42 @@ type BundleManifest struct {
 	DefaultUsersWorkspace   string              `json:"defaultUsersWorkspace,omitempty"`
 	DisplayName             string              `json:"displayName,omitempty"`
 	Summary                 string              `json:"summary,omitempty"`
+	IconPath                string              `json:"iconPath,omitempty"`
+	TextIcon                string              `json:"textIcon,omitempty"`
 	DefaultLocalizationCode string              `json:"defaultLocalizationCode,omitempty"`
 	HideBundleLoader        bool                `json:"hideBundleLoader,omitempty"`
 	Setup                   *SetupSection       `json:"setup,omitempty"`
 	Uninstall               *UninstallSection   `json:"uninstall,omitempty"`
 	ResultDocument          *ResultDocumentSpec `json:"resultDocument,omitempty"`
 	JobServer               *JobServerSpec      `json:"jobServer,omitempty"`
+	Prerequisites           *PrerequisitesSpec  `json:"prerequisites,omitempty"`
+	Selection               *SelectionSpec      `json:"selection,omitempty"`
+	ExitCodeReference       []ExitCodeReference `json:"exitCodeReference,omitempty"`
 	Pages                   []BundlePage        `json:"pages,omitempty"`
 	PageFiles               []string            `json:"pageFiles,omitempty"`
 	Raw                     map[string]any      `json:"-"`
+}
+
+// PrerequisitesSpec describes manifest.prerequisites.
+type PrerequisitesSpec struct {
+	Command     CommandSpec         `json:"command"`
+	Executables map[string][]string `json:"executables"`
+	KindLabels  map[string]string   `json:"kindLabels,omitempty"`
+}
+
+// SelectionSpec describes manifest.selection.
+type SelectionSpec struct {
+	Field       string   `json:"field"`
+	Page        string   `json:"page,omitempty"`
+	ClearFields []string `json:"clearFields,omitempty"`
+}
+
+// ExitCodeReference describes an entry in manifest.exitCodeReference.
+type ExitCodeReference struct {
+	Code     int    `json:"code"`
+	Title    string `json:"title"`
+	Summary  string `json:"summary"`
+	Severity string `json:"severity,omitempty"`
 }
 
 // SetupSection describes manifest.setup.
@@ -72,28 +99,82 @@ type PageSection struct {
 	Actions    []ActionSpec    `json:"actions,omitempty"`
 }
 
+// ConditionSpec mirrors a Classic UI manifest visibility/enablement condition.
+type ConditionSpec struct {
+	Placeholder        string   `json:"placeholder"`
+	Exists             *bool    `json:"exists,omitempty"`
+	Equals             *string  `json:"equals,omitempty"`
+	NotEquals          *string  `json:"notEquals,omitempty"`
+	In                 []string `json:"in,omitempty"`
+	NotIn              []string `json:"notIn,omitempty"`
+	LessThan           *string  `json:"lessThan,omitempty"`
+	LessThanOrEqual    *string  `json:"lessThanOrEqual,omitempty"`
+	GreaterThan        *string  `json:"greaterThan,omitempty"`
+	GreaterThanOrEqual *string  `json:"greaterThanOrEqual,omitempty"`
+}
+
 // ControlOption represents a manifest-declared option on a checkboxGroup, picker, or config setting.
 type ControlOption struct {
+	ID       string `json:"id"`
+	Selected bool   `json:"selected,omitempty"`
+}
+
+// RowColumnSpec represents a column declaration on a table control.
+type RowColumnSpec struct {
 	ID string `json:"id"`
+}
+
+// RowSpec represents a static or hydrated row in a Classic UI list/table control.
+type RowSpec struct {
+	ID     string            `json:"id"`
+	Title  string            `json:"title,omitempty"`
+	Values map[string]string `json:"values,omitempty"`
+	Status string            `json:"status,omitempty"`
+}
+
+// RowTemplateSpec describes how items on a table control hydrate into rows.
+type RowTemplateSpec struct {
+	ID     string            `json:"id,omitempty"`
+	Title  string            `json:"title,omitempty"`
+	Values map[string]string `json:"values,omitempty"`
+	Status string            `json:"status,omitempty"`
+}
+
+// ConfigBootstrapScriptSpec describes a script that emits a default config file.
+type ConfigBootstrapScriptSpec struct {
+	Path      string   `json:"path"`
+	Arguments []string `json:"arguments,omitempty"`
+}
+
+// ConfigBootstrapSpec describes control.configFile.bootstrap.
+type ConfigBootstrapSpec struct {
+	Mode   string                     `json:"mode,omitempty"`
+	Script *ConfigBootstrapScriptSpec `json:"script,omitempty"`
 }
 
 // ControlSpec represents a UI control in a PageSection.
 type ControlSpec struct {
-	ID         string          `json:"id"`
-	Kind       string          `json:"kind,omitempty"`
-	Label      string          `json:"label,omitempty"`
-	Multiple   bool            `json:"multiple,omitempty"`
-	Options    []ControlOption `json:"options,omitempty"`
-	ConfigFile *ConfigFileSpec `json:"configFile,omitempty"`
-	Settings   []ConfigSetting `json:"settings,omitempty"`
-	DataSource *DataSourceSpec `json:"dataSource,omitempty"`
-	RowActions []ActionSpec    `json:"rowActions,omitempty"`
+	ID          string            `json:"id"`
+	Kind        string            `json:"kind,omitempty"`
+	Label       string            `json:"label,omitempty"`
+	Value       json.RawMessage   `json:"value,omitempty"`
+	Multiple    bool              `json:"multiple,omitempty"`
+	Options     []ControlOption   `json:"options,omitempty"`
+	Columns     []RowColumnSpec   `json:"columns,omitempty"`
+	Rows        []RowSpec         `json:"rows,omitempty"`
+	Items       []json.RawMessage `json:"items,omitempty"`
+	RowTemplate *RowTemplateSpec  `json:"rowTemplate,omitempty"`
+	ConfigFile  *ConfigFileSpec   `json:"configFile,omitempty"`
+	Settings    []ConfigSetting   `json:"settings,omitempty"`
+	DataSource  *DataSourceSpec   `json:"dataSource,omitempty"`
+	RowActions  []ActionSpec      `json:"rowActions,omitempty"`
 }
 
 // ConfigFileSpec describes control.configFile.
 type ConfigFileSpec struct {
-	Path          string   `json:"path"`
-	PreviousPaths []string `json:"previousPaths,omitempty"`
+	Path          string               `json:"path"`
+	PreviousPaths []string             `json:"previousPaths,omitempty"`
+	Bootstrap     *ConfigBootstrapSpec `json:"bootstrap,omitempty"`
 }
 
 // ConfigSetting represents a setting within a configEditor control.
@@ -298,6 +379,11 @@ func ValidateManifestCommands(manifest *BundleManifest) error {
 	if manifest.JobServer != nil && strings.TrimSpace(manifest.JobServer.Command.Executable) != "" {
 		if err := ValidateCommandExecutable(manifest.JobServer.Command.Executable); err != nil {
 			return fmt.Errorf("jobServer command: %w", err)
+		}
+	}
+	if manifest.Prerequisites != nil && strings.TrimSpace(manifest.Prerequisites.Command.Executable) != "" {
+		if err := ValidateCommandExecutable(manifest.Prerequisites.Command.Executable); err != nil {
+			return fmt.Errorf("prerequisites command: %w", err)
 		}
 	}
 	for _, page := range manifest.Pages {

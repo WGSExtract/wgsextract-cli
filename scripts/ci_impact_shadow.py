@@ -35,12 +35,25 @@ from scripts.ci_impact_symbols import SYMBOL_CONTRACTS, symbol_delta
 from scripts.ci_run_tests import test_targets
 from scripts.ci_select_tests import ci_path, ci_policy_tests
 from scripts.ci_test_dependencies import (
+    EXPLICIT_TEST_INPUTS,
+    TOOL_CONFIG_READERS,
     docs_test_targets,
+    gui_python_readers,
     is_test_filename,
     test_inputs,
 )
 
 LOCKS = {"pixi.toml", "pixi.lock", "pyproject.toml"}
+NON_CLI_AREAS = ("gui/", "native/", "site/", "site_src/")
+
+
+def _modeled_non_cli_path(path: str) -> bool:
+    """Paths handled outside Python symbol coverage when no root test reads them."""
+    if path.endswith(".md") or path in TOOL_CONFIG_READERS:
+        return True
+    if path.startswith("gui/"):
+        return True
+    return not path.endswith(".py") and path.startswith(NON_CLI_AREAS)
 
 
 class GateDecision(TypedDict):
@@ -150,6 +163,20 @@ def compute(
     module_users = {}
     symbol_users = {}
     unmodeled = []
+    old_users: StaticUsers | None = None
+    new_users: StaticUsers | None = None
+
+    def static_users() -> tuple[StaticUsers, StaticUsers]:
+        nonlocal old_users, new_users
+        if old_users is None:
+            old_users = StaticUsers(root, diff.base)
+            new_users = (
+                old_users if diff.head == diff.base else StaticUsers(root, diff.head)
+            )
+        assert new_users is not None
+        return old_users, new_users
+
+    policy_tests = ci_policy_tests(root)
     for path in sorted(paths):
         if path in LOCKS or path in {"conftest.py", "tests/conftest.py"}:
             reasons[path].add("universal-interpreter-or-root-pytest")
@@ -161,39 +188,62 @@ def compute(
         if path in tests:
             shared.add(path)
             reasons[path].add("changed-test")
-        if ci_path(path, repository=root):
-            shared.update(ci_policy_tests(root))
+        is_ci = ci_path(path, repository=root)
+        if is_ci:
+            shared.update(policy_tests)
             reasons[path].add("ci-policy")
         readers = {
             test
             for pattern, owners in resources.items()
-            if fnmatch.fnmatchcase(path, pattern)
+            if path == pattern or fnmatch.fnmatchcase(path, pattern)
             for test in owners
+            if is_ci
+            or test not in policy_tests
+            or test in EXPLICIT_TEST_INPUTS.get(path, ())
+            or test in TOOL_CONFIG_READERS.get(path, ())
         }
+        tracked_python_path = path.endswith(".py") and path.startswith(
+            (SOURCE, "tests/")
+        )
+        if path.startswith("gui/") and path.endswith(".py"):
+            readers.update(
+                test
+                for test in gui_python_readers(path, resources)
+                if is_ci or test not in policy_tests
+            )
         if readers:
             shared.update(readers)
+            if not tracked_python_path:
+                old_index, new_index = static_users()
+                for reader in readers:
+                    shared.update(old_index.reader_importers(reader, tests))
+                    shared.update(new_index.reader_importers(reader, tests))
             reasons[path].add("declared-or-static-input-readers")
     if any("universal-interpreter-or-root-pytest" in r for r in reasons.values()):
         return {"symbol": sorted(tests)}, reasons, []
-    old_users = new_users = None
     modules: dict[str, list[str]] = evidence.get("modules", {})
     functions: dict[str, dict[str, list[str]]] = evidence.get("functions", {})
     readers_by_symbol: dict[str, dict[str, list[str]]] = evidence.get(
         "symbol_reads", {}
     )
     for change in diff.changes:
+        sides = tuple(dict.fromkeys(p for p in (change.before, change.after) if p))
+        tracked_side = any(
+            p.endswith(".py") and p.startswith((SOURCE, "tests/")) for p in sides
+        )
+        if not tracked_side:
+            for side in sides:
+                if not reasons[side]:
+                    if _modeled_non_cli_path(side):
+                        reasons[side].add("non-cli-area")
+                    else:
+                        unmodeled.append(side)
+            continue
         source = change.after or change.before
         assert source is not None
-        if not source.endswith(".py") or not source.startswith((SOURCE, "tests/")):
-            if not reasons[source] and not source.endswith(".md"):
-                unmodeled.append(source)
+        if source in tests and (change.before is None or change.before == source):
             continue
-        if source in tests:
-            continue
-        if old_users is None:
-            old_users = StaticUsers(root, diff.base)
-            new_users = StaticUsers(root, diff.head)
-        assert new_users is not None
+        old_users, new_users = static_users()
         trees = [
             (p, sha, index)
             for p, sha, index in (

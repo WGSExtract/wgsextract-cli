@@ -6,11 +6,25 @@ from pathlib import Path
 
 import pytest
 
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools
-from tests.smoke_utils import run_cli
 from tests.test_trio_vcfs import _vcf
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(scope="module")
+def _shared_vcfs(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, list[Path]]:
+    root = tmp_path_factory.mktemp("api-input-roles")
+    child = Path(_vcf(root / "child.vcf.gz", ["500 . T A 1/1:50"]))
+    parents = [
+        Path(_vcf(root / f"{name}.vcf.gz", ["500 . T A 0/1:50"], sample=name))
+        for name in ("mother", "father")
+    ]
+    return child, parents
 
 
 def _input_manifest(manifest: dict) -> tuple[set[tuple[str, str]], dict]:
@@ -51,17 +65,13 @@ def _input_manifest(manifest: dict) -> tuple[set[tuple[str, str]], dict]:
     ids=["vcf-filter", "qc-vcf", "vcf-trio"],
 )
 def test_1367_api_records_the_vcf_input_as_the_cli_does(
-    tmp_path, argv, make_params, operation, role
+    tmp_path, _shared_vcfs, argv, make_params, operation, role
 ):
     # Issue #1367: the API recorded --vcf-input's VCF as role "input" with
     # params.vcf_input null, unlike the CLI's "vcf_input".
-    child = Path(_vcf(tmp_path / "child.vcf.gz", ["500 . T A 1/1:50"]))
-    parents = [
-        Path(_vcf(tmp_path / f"{name}.vcf.gz", ["500 . T A 0/1:50"], sample=name))
-        for name in ("mother", "father")
-    ]
+    child, parents = _shared_vcfs
     paths = {"child": child, "mother": parents[0], "father": parents[1]}
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = run_cli_in_process(
         [arg.format(**{k: str(v) for k, v in paths.items()}) for arg in argv]
         + ["--outdir", str(tmp_path / "cli"), "--json"]
     )
@@ -79,12 +89,12 @@ def test_1367_api_records_the_vcf_input_as_the_cli_does(
 
 @needs_tools("bcftools", "bgzip", "tabix")
 def test_1367_api_vcf_input_keeps_a_configured_resource_named_by_its_setting(
-    tmp_path,
+    tmp_path, _shared_vcfs
 ):
     # PR #1370 review: choosing vcf_input over input dropped which fields
     # config.toml filled, so a missing configured ClinVar file was blamed on
     # --clinvar-file instead of naming its config setting.
-    child = Path(_vcf(tmp_path / "child.vcf.gz", ["500 . T A 1/1:50"]))
+    child, _ = _shared_vcfs
     missing = tmp_path / "missing.vcf.gz"
     config = tmp_path / "config.toml"
     config.write_text(

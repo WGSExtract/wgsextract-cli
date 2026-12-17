@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import random
+import shutil
 import ssl
 import subprocess
 from collections.abc import Iterator
@@ -16,9 +17,11 @@ import pytest
 from tests.htslib_helpers import needs_tools
 from tests.http_server import RangeServer, serving
 from tests.test_online_only_reference_checksums import _verify_with_consent
-from wgsextract_cli.core import execution_context
+from tests.vep_pgs_helpers import shared_basetemp_cache
+from wgsextract_cli.core import download_progress, execution_context
 from wgsextract_cli.core.bgzf import ensure_bgzf, is_bgzf
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.ref_library import downloads, segmented
 from wgsextract_cli.core.ref_library.bgzf_repair import repair_bgzf
 from wgsextract_cli.core.ref_library.segmented import ranged_revision
@@ -29,18 +32,34 @@ pytestmark = needs_tools("bgzip")
 Panel = tuple[bytes, list[tuple[int, int]]]
 
 
-@needs_tools("samtools")
-@pytest.mark.parametrize("compressed", [False, True], ids=["plain", "gzip"])
-def test_1722_threaded_bgzf_preserves_bytes_and_fasta_index(
-    tmp_path: Path, compressed: bool
-) -> None:
+@pytest.fixture(scope="module")
+def _threaded_bgzf_fasta() -> tuple[str, bytes]:
     bases = "".join(random.Random(1722).choices("ACGT", k=200_000))
     fasta = (
         ">chrA\n"
         + "\n".join(bases[i : i + 80] for i in range(0, len(bases), 80))
         + "\n"
     ).encode()
-    payload = gzip.compress(fasta) if compressed else fasta
+    return bases, fasta
+
+
+def _parse_bgzf_blocks(data: bytes) -> list[tuple[int, int]]:
+    blocks: list[tuple[int, int]] = []
+    start = 0
+    while start < len(data):
+        end = start + int.from_bytes(data[start + 16 : start + 18], "little") + 1
+        blocks.append((start, end))
+        start = end
+    return blocks
+
+
+@needs_tools("samtools")
+@pytest.mark.parametrize("compressed", [False, True], ids=["plain", "gzip"])
+def test_1722_threaded_bgzf_preserves_bytes_and_fasta_index(
+    tmp_path: Path, compressed: bool, _threaded_bgzf_fasta: tuple[str, bytes]
+) -> None:
+    bases, fasta = _threaded_bgzf_fasta
+    payload = gzip.compress(fasta, compresslevel=1) if compressed else fasta
     extension = ".fa.gz" if compressed else ".fa"
     outputs = []
     for threads in (1, 2):
@@ -61,20 +80,37 @@ def test_1722_threaded_bgzf_preserves_bytes_and_fasta_index(
     assert "".join(region.stdout.splitlines()[1:]) == bases[64_999:66_000]
 
 
+@pytest.fixture(scope="module")
+def _shared_bgzf_panel(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "bgzf_download_repair")
+    panel_path = cache_dir / "panel.bgz"
+    if not panel_path.is_file():
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        with build_lock(str(panel_path) + ".lock"):
+            if not panel_path.is_file():
+                bgzip = get_tool_path("bgzip")
+                assert bgzip
+                built = subprocess.run(
+                    [bgzip, "-c"],
+                    input=os.urandom(160_000),
+                    capture_output=True,
+                    check=True,
+                ).stdout
+                staging = panel_path.with_name(f"panel.{os.getpid()}.tmp")
+                try:
+                    staging.write_bytes(built)
+                    staging.replace(panel_path)
+                finally:
+                    staging.unlink(missing_ok=True)
+    return panel_path
+
+
 @pytest.fixture
-def bgzf_panel() -> Panel:
-    bgzip = get_tool_path("bgzip")
-    assert bgzip
-    data = subprocess.run(
-        [bgzip, "-c"], input=os.urandom(160_000), capture_output=True, check=True
-    ).stdout
-    blocks = []
-    start = 0
-    while start < len(data):
-        end = start + int.from_bytes(data[start + 16 : start + 18], "little") + 1
-        blocks.append((start, end))
-        start = end
-    return data, blocks
+def bgzf_panel(_shared_bgzf_panel: Path, tmp_path: Path) -> Panel:
+    local_panel = tmp_path / "bgzf-panel.bgz"
+    shutil.copy2(_shared_bgzf_panel, local_panel)
+    data = local_panel.read_bytes()
+    return data, _parse_bgzf_blocks(data)
 
 
 @pytest.fixture
@@ -102,6 +138,7 @@ def test_1619_repairs_only_damaged_bgzf_blocks(
 ) -> None:
     segment = 100_000
     if kind == "segmented":
+        monkeypatch.setattr(download_progress, "SEGMENTED_SIZE_PROBES_ENABLED", True)
         monkeypatch.setattr(segmented, "ranged_revision", ranged_revision)
         monkeypatch.setattr(segmented, "SEGMENTED_MIN_SIZE", 1)
         monkeypatch.setattr(segmented, "SEGMENT_SIZE", segment)
@@ -396,6 +433,7 @@ def test_2364_a_complete_linked_partial_is_neither_repaired_nor_published(
     dest = tmp_path / "panel.vcf.gz"
     partial = Path(f"{dest}.partial")
     if finish == "segmented all received":
+        monkeypatch.setattr(download_progress, "SEGMENTED_SIZE_PROBES_ENABLED", True)
         monkeypatch.setattr(segmented, "ranged_revision", ranged_revision)
         monkeypatch.setattr(segmented, "SEGMENTED_MIN_SIZE", 1)
         remote = ranged_revision(server.url)

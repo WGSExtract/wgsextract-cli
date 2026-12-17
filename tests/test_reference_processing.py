@@ -12,16 +12,23 @@ import struct
 import subprocess
 import tarfile
 import threading
+import time
 import zipfile
 import zlib
+from functools import cache
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
 
+from tests.aadr_fixtures import fake_aadr_download as fake_aadr_download
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib, needs_tools
 from tests.http_server import serving
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli.commands.ref import library_commands
+from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.bgzf import ensure_bgzf, is_bgzf
 from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -30,6 +37,31 @@ from wgsextract_cli.core.ref_library import processing as rp
 from wgsextract_cli.core.ref_library import removal as library_removal
 from wgsextract_cli.core.ref_library.catalog import get_genome_status
 from wgsextract_cli.core.utils import WGSExtractError, run_command
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+
+class _FastPollTime:
+    """Module-local ``time`` proxy that caps poll sleeps without touching stdlib."""
+
+    @staticmethod
+    def sleep(seconds: float) -> None:
+        time.sleep(min(seconds, 0.002))
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(time, name)
+
+
+@pytest.fixture(autouse=True)
+def _fast_reference_processing_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_tool_version_cache(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+    monkeypatch.setattr(process_registry, "time", _FastPollTime())
+
 
 _rng = random.Random(11)
 CHR_A = "N" * 60 + "".join(_rng.choice("ACGT") for _ in range(3000)) + "N" * 40
@@ -41,11 +73,13 @@ def _genome(final="hs38.fa.gz", url="https://example.org/hs38.fa.gz"):
     return {"final": final, "url": url, "label": final, "source": "test"}
 
 
+@cache
 def _bgzip(data: bytes) -> bytes:
     bgzip = [get_tool_path("bgzip"), "-c"]
     return subprocess.run(bgzip, input=data, capture_output=True, check=True).stdout
 
 
+@cache
 def _razf(data: bytes) -> bytes:
     """data as RAZF, laid out as NIH serves hs37d5: a gzip header whose extra
     field is "RAZF" and a block size, then the deflate data and gzip trailer,
@@ -59,6 +93,7 @@ def _razf(data: bytes) -> bytes:
     return header + extra + body + trailer + index
 
 
+@cache
 def _compress(kind: str, data: bytes) -> bytes:
     if kind == "razf":
         return _razf(data)
@@ -82,6 +117,12 @@ def _fake_download(monkeypatch, payloads, calls=None):
 
 
 def _region(fasta: Path, region: str) -> str:
+    if _pysam is not None:
+        contig, _, span = region.partition(":")
+        start_s, _, end_s = span.partition("-")
+        if start_s and end_s:
+            with _pysam.FastaFile(str(fasta)) as fa:
+                return str(fa.fetch(contig, int(start_s) - 1, int(end_s)))
     out = run_command(
         [get_tool_path("samtools"), "faidx", str(fasta), region], capture_output=True
     ).stdout
@@ -368,7 +409,7 @@ def _touch(*paths: Path) -> None:
 
 def test_remove_genome_removes_every_sidecar_and_nothing_else(tmp_path):
     g = tmp_path / "genomes"
-    # PR #1581 review: `ref dense-sa`'s manifest in manifests/ was left behind.
+    # PR #1581 review: `ref index --dense-sa`'s manifest in manifests/ was left behind.
     names = ["hs38.fa.gz", "hs38.fa.gz.partial", "hs38.fa.gz.fai", "hs38.fa.gz.gzi",
              "hs38.fa.gz.dict", "hs38.dict", "hs38.fa.manifest.json",
              "hs38.dict.manifest.json", "manifests/hs38.fa.manifest.json",
@@ -504,8 +545,8 @@ def test_flattening_keeps_conflicting_duplicates_in_place(tmp_path, caplog):
 # Library paths of files spread across the bootstrap (in archive order, the
 # chains come first).
 _BOOTSTRAP = {
-    "chm13v2-grch38.chain": b"chain",
-    "hg19-chm13v2.chain": b"chain",
+    "chm13v2-grch38.chain.gz": b"chain",
+    "hg19-chm13v2.chain.gz": b"chain",
     "microarray/raw_file_templates/head/MyHeritage_V2.csv": b"template",
     "xgen_plus_spikein.GRCh38num.bed": b"bed",
 }
@@ -525,6 +566,18 @@ def test_an_old_bootstrap_is_recognized_only_when_complete(tmp_path):
         _touch(tmp_path / f"{BOOTSTRAP_FILENAME}{leftover}")  # interrupted run
         assert not rp.bootstrap_has_support_assets(str(tmp_path)), leftover
         (tmp_path / f"{BOOTSTRAP_FILENAME}{leftover}").unlink()
+
+
+def test_a_legacy_uncompressed_pre_marker_bootstrap_is_still_recognized(tmp_path):
+    """Pre-marker libraries shipped uncompressed T2T chains; keep recognizing them."""
+    for name in (
+        "chm13v2-grch38.chain",
+        "hg19-chm13v2.chain",
+        "microarray/raw_file_templates/head/MyHeritage_V2.csv",
+        "xgen_plus_spikein.GRCh38num.bed",
+    ):
+        _touch(tmp_path / name)
+    assert rp.bootstrap_has_support_assets(str(tmp_path))
 
 
 def test_deleting_a_genome_keeps_an_old_bootstrap_installed_review_514(tmp_path):
@@ -627,9 +680,10 @@ def _ploidy_rules(path: Path) -> list[list[str]]:
 
 @needs_tools("bcftools")
 def test_ploidy_files_make_male_x_haploid_and_keep_existing(tmp_path):
-    (tmp_path / "ploidy_hg19.txt").write_text("custom\n", encoding="utf-8")
+    custom_rules = "chrX 10001 2781479 M 2\n* * * M 2\n"
+    (tmp_path / "ploidy_hg19.txt").write_text(custom_rules, encoding="utf-8")
     assert rp.install_ploidy_files(str(tmp_path))
-    assert (tmp_path / "ploidy_hg19.txt").read_text(encoding="utf-8") == "custom\n"
+    assert (tmp_path / "ploidy_hg19.txt").read_text(encoding="utf-8") == custom_rules
     rules = _ploidy_rules(tmp_path / "ploidy_hg38.txt")
     assert ["X", "2781480"] == rules[1][:2] and rules[1][3:] == ["M", "1"]
     assert ["*", "*", "*", "M", "2"] in rules
@@ -652,12 +706,226 @@ def test_ploidy_write_failure_is_reported(tmp_path):
     assert (tmp_path / "ploidy_hg19.txt").is_file()
 
 
+def test_2758_empty_ploidy_file_is_not_installed_and_is_regenerated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.commands.ref.status import _ploidy_status
+    from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
+
+    def no_bcftools(*args, **kwargs):
+        raise FileNotFoundError("bcftools")
+
+    monkeypatch.setattr(rp, "run_command", no_bcftools)
+
+    hg19 = tmp_path / "ploidy_hg19.txt"
+    hg38 = tmp_path / "ploidy_hg38.txt"
+    hg19.write_text("", encoding="utf-8")
+    hg38.write_text("  \n\t\n", encoding="utf-8")
+
+    status_before = _ploidy_status(str(tmp_path))
+    assert not status_before["installed"]
+    assert status_before["files"] == {"hg19": "", "hg38": ""}
+
+    generic = tmp_path / "ploidy.txt"
+    generic.write_text("", encoding="utf-8")
+    lib = ReferenceLibrary(str(tmp_path))
+    assert lib.ploidy_file is None
+    generic.unlink()
+
+    assert rp.install_ploidy_files(str(tmp_path))
+    assert hg19.read_text(encoding="utf-8") == rp._PLOIDY_TEMPLATES["GRCh37"]
+    assert hg38.read_text(encoding="utf-8") == rp._PLOIDY_TEMPLATES["GRCh38"]
+    status_after = _ploidy_status(str(tmp_path))
+    assert status_after["installed"]
+    assert status_after["files"] == {"hg19": str(hg19), "hg38": str(hg38)}
+    assert set(tmp_path.iterdir()) == {hg19, hg38}
+
+
+def test_2758_ploidy_write_failure_leaves_no_empty_or_temp_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_bcftools(*args, **kwargs):
+        raise FileNotFoundError("bcftools")
+
+    def interrupted_replace(*args, **kwargs):
+        raise OSError("simulated crash before publish")
+
+    monkeypatch.setattr(rp, "run_command", no_bcftools)
+    monkeypatch.setattr(
+        "wgsextract_cli.core.atomic_output.os.replace", interrupted_replace
+    )
+
+    assert not rp.install_ploidy_files(str(tmp_path))
+    assert not (tmp_path / "ploidy_hg19.txt").exists()
+    assert not (tmp_path / "ploidy_hg38.txt").exists()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_2758_unreadable_ploidy_file_is_not_overwritten_and_reports_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    from wgsextract_cli.core.dataless_io import OnlineOnlyError
+
+    def no_bcftools(*args, **kwargs):
+        raise FileNotFoundError("bcftools")
+
+    monkeypatch.setattr(rp, "run_command", no_bcftools)
+
+    hg19 = tmp_path / "ploidy_hg19.txt"
+    hg19.write_text("* * * M 2\n", encoding="utf-8")
+    original_inode = hg19.stat().st_ino
+    use_chmod = os.name == "posix" and os.geteuid() != 0
+    if use_chmod:
+        hg19.chmod(0o000)
+        try:
+            assert not rp.install_ploidy_files(str(tmp_path))
+        finally:
+            hg19.chmod(0o644)
+    else:
+        real_read_text = Path.read_text
+
+        def denied_read_text(self, *args, **kwargs):
+            if self == hg19:
+                raise PermissionError(errno.EACCES, "Permission denied", str(self))
+            return real_read_text(self, *args, **kwargs)
+
+        with monkeypatch.context() as scoped:
+            scoped.setattr(Path, "read_text", denied_read_text)
+            assert not rp.install_ploidy_files(str(tmp_path))
+
+    assert hg19.read_text(encoding="utf-8") == "* * * M 2\n"
+    assert hg19.stat().st_ino == original_inode
+    assert (tmp_path / "ploidy_hg38.txt").read_text(
+        encoding="utf-8"
+    ) == rp._PLOIDY_TEMPLATES["GRCh38"]
+
+    # Online-only placeholder (even 0-byte) is detected before opening/size check and never overwritten.
+    with monkeypatch.context() as scoped:
+        scoped.setattr(rp, "is_cloud_offline_path", lambda path: Path(path) == hg19)
+        if use_chmod:
+            hg19.chmod(0o000)
+        try:
+            with pytest.raises(OnlineOnlyError):
+                rp.install_ploidy_files(str(tmp_path))
+        finally:
+            if use_chmod:
+                hg19.chmod(0o644)
+        assert hg19.read_text(encoding="utf-8") == "* * * M 2\n"
+        assert hg19.stat().st_ino == original_inode
+
+        hg19.write_bytes(b"")
+        zero_inode = hg19.stat().st_ino
+        with pytest.raises(OnlineOnlyError):
+            rp.install_ploidy_files(str(tmp_path))
+        assert hg19.stat().st_ino == zero_inode
+        assert hg19.read_bytes() == b""
+
+    # An ordinary local 0-byte ploidy file still regenerates cleanly.
+    assert rp.install_ploidy_files(str(tmp_path))
+    assert hg19.read_text(encoding="utf-8") == rp._PLOIDY_TEMPLATES["GRCh37"]
+
+
+def test_2758_online_only_ploidy_placeholder_falls_back_to_valid_local_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    from wgsextract_cli.commands.ref.status import _ploidy_status
+    from wgsextract_cli.core.ref_library import assets
+    from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
+
+    downloads = tmp_path / "downloads"
+    downloads.mkdir()
+    root_hg38 = tmp_path / "ploidy_hg38.txt"
+    local_hg38 = downloads / "ploidy_hg38.txt"
+    root_generic = tmp_path / "ploidy.txt"
+    local_generic = downloads / "ploidy.txt"
+    root_hg38.write_text("placeholder bytes\n", encoding="utf-8")
+    local_hg38.write_text("* * * M 2\n", encoding="utf-8")
+    root_generic.write_text("placeholder bytes\n", encoding="utf-8")
+    local_generic.write_text("* * * M 2\n", encoding="utf-8")
+
+    placeholders = {root_hg38, root_generic}
+    monkeypatch.setattr(
+        assets, "is_cloud_offline_path", lambda path: Path(path) in placeholders
+    )
+    use_chmod = os.name == "posix" and os.geteuid() != 0
+    if use_chmod:
+        for path in placeholders:
+            path.chmod(0o000)
+    try:
+        assert assets.first_installed_ploidy_file([root_hg38, local_hg38]) == str(
+            local_hg38
+        )
+        assert _ploidy_status(str(tmp_path))["files"]["hg38"] == str(local_hg38)
+        assert ReferenceLibrary(str(tmp_path)).ploidy_file == str(local_generic)
+
+        # When no local file exists, the placeholder is still returned without opening it.
+        local_hg38.unlink()
+        assert assets.first_installed_ploidy_file([root_hg38, local_hg38]) == str(
+            root_hg38
+        )
+    finally:
+        if use_chmod:
+            for path in placeholders:
+                path.chmod(0o644)
+
+
 @needs_tools("bcftools")
 def test_ploidy_files_cover_chr_named_references(tmp_path):
     assert rp.install_ploidy_files(str(tmp_path))
     for build in ("hg19", "hg38"):
         chroms = {r[0] for r in _ploidy_rules(tmp_path / f"ploidy_{build}.txt")}
         assert {"chrX", "chrY", "chrM"} <= chroms
+
+
+@pytest.mark.parametrize(
+    "content, expected",
+    [
+        ("* * * M 2\n", True),
+        ("chrX 10001 2781479 M 2\n", True),
+        ("# comment\nY 1 57227415 F 0\n* * * * 2\n", True),
+        ("X 1 60000 M\n", False),  # truncated 4-field row
+        ("X 1 60000 M 1\nX 2699521 154931043 M\n", False),  # valid row + truncated row
+        ("X 1 60000 M two\n", False),  # non-integer ploidy
+        ("X 1 60000 M -1\n", False),  # negative ploidy
+        ("chrX 2781479 10001 M 2\n", False),  # inverted coordinates
+        ("chrX 0 2781479 M 2\n", False),  # zero FROM coordinate
+        ("chrX * 100 M 1\n", False),  # mixed wildcard FROM
+        ("chrX 1 * M 1\n", False),  # mixed wildcard TO
+        ("chrX * * M 1\n", False),  # named chrom with wildcard coords
+        ("* 1 100 M 1\n", False),  # wildcard chrom with numeric coords
+        ("chrX 1 100 M 2 extra\n", False),  # too many fields
+        ("# only comments\n\n", False),
+    ],
+)
+def test_2764_has_ploidy_content_validates_bcftools_five_field_rows(
+    content: str, expected: bool
+) -> None:
+    from wgsextract_cli.core.ref_library.assets import has_ploidy_content
+
+    assert has_ploidy_content(content) is expected
+
+
+def test_2764_install_ploidy_files_regenerates_truncated_ploidy_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_bcftools(*args, **kwargs):
+        raise FileNotFoundError("bcftools")
+
+    monkeypatch.setattr(rp, "run_command", no_bcftools)
+
+    hg19 = tmp_path / "ploidy_hg19.txt"
+    hg38 = tmp_path / "ploidy_hg38.txt"
+    hg19.write_text("X 1 60000 M\n", encoding="utf-8")
+    custom_hg38 = "chrX 10001 2781479 M 2\n* * * M 2\n"
+    hg38.write_text(custom_hg38, encoding="utf-8")
+
+    assert rp.install_ploidy_files(str(tmp_path))
+    assert hg19.read_text(encoding="utf-8") == rp._PLOIDY_TEMPLATES["GRCh37"]
+    assert hg38.read_text(encoding="utf-8") == custom_hg38
 
 
 # --- gnomAD -------------------------------------------------------------------
@@ -774,7 +1042,7 @@ def test_an_interrupted_bootstrap_extraction_is_resumed_review_514(
         monkeypatch.setattr(shutil, "copyfileobj", disk_fills_after_the_chains)
         failed = api.ref.bootstrap(api.RefBootstrapParams(ref=lib), check=False)
         assert failed.exit_code != 0
-        assert (lib / "reference" / "chm13v2-grch38.chain").is_file()
+        assert (lib / "reference" / "chm13v2-grch38.chain.gz").is_file()
         assert not installed()
 
         monkeypatch.setattr(shutil, "copyfileobj", copy)

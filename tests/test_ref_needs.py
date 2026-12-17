@@ -1,14 +1,24 @@
-"""`wgsextract ref needs -- COMMAND`: the reference data a command line needs
+"""`wgsextract tools needs -- COMMAND`: the reference data a command line needs
 and the library lacks, so the desktop app can offer to install it before the
 run (a CRAM whose hs37d5 wasn't installed ran `info` and reported "Could not
 compute" for every read-based field)."""
 
 import json
+import shutil
+import subprocess
+from collections.abc import Iterator
+from functools import cache, lru_cache
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.htslib_helpers import sam_to_bam
+from tests.prepared_data import sparse_truncate
+from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_pipeline_helpers import _command_names_snapshot
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.main import main
 
@@ -19,6 +29,72 @@ pytestmark = pytest.mark.skipif(
 # 86 sequences with hs37d5's chr1 length: the catalog's hs37d5 by contig count.
 HS37D5_LIKE = [("1", 249250621)] + [(f"c{i}", 1000 + i) for i in range(85)]
 READ = "r1\t0\tc0\t1\t60\t4M\t*\t0\t0\tACGT\tIIII"
+
+_PARSER_IGNORED_SETTINGS = frozenset(
+    {"state_directory", "reference_library", "genome_library"}
+)
+_FIXTURE_CACHE_DIR: Path | None = None
+
+
+@cache
+def _real_build_parser() -> Any:
+    from wgsextract_cli.cli import parser as cli_parser
+
+    return cli_parser.build_parser
+
+
+def _parser_settings_snapshot() -> tuple[tuple[str, str], ...]:
+    return tuple(
+        sorted(
+            (key, repr(value))
+            for key, value in settings.items()
+            if key not in _PARSER_IGNORED_SETTINGS
+        )
+    )
+
+
+@lru_cache(maxsize=16)
+def _cached_parser_for(
+    settings_snapshot: tuple[tuple[str, str], ...],
+    command_names: tuple[tuple[str, str], ...],
+    lazy: bool,
+) -> tuple[Any, Any]:
+    del settings_snapshot, command_names
+    return _real_build_parser()(lazy=lazy)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _ref_needs_cache_dir(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[Path]:
+    global _FIXTURE_CACHE_DIR
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "ref-needs")
+    prev = _FIXTURE_CACHE_DIR
+    _FIXTURE_CACHE_DIR = cache_dir
+    try:
+        yield cache_dir
+    finally:
+        _FIXTURE_CACHE_DIR = prev
+
+
+@pytest.fixture(autouse=True)
+def _fast_ref_needs_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    from wgsextract_cli.cli import parser as cli_parser
+
+    _real_build_parser()
+
+    def _cached_build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
+        return _cached_parser_for(
+            _parser_settings_snapshot(), _command_names_snapshot(), lazy
+        )
+
+    monkeypatch.setattr(cli_parser, "build_parser", _cached_build_parser)
+    install_tool_version_cache(monkeypatch)
+
+
+def _write_sized_placeholder(path: Path, size: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    sparse_truncate(path, size)
 
 
 def _header(contigs):
@@ -72,8 +148,6 @@ def _install_fasta(
 def _cram(tmp_path: Path, contigs) -> str:
     """A real CRAM with this sequence dictionary (written against a throwaway
     FASTA so the library under test doesn't hold its reference)."""
-    import subprocess
-
     work = tmp_path / "writer"
     work.mkdir()
     ref = work / "ref.fa"
@@ -81,6 +155,7 @@ def _cram(tmp_path: Path, contigs) -> str:
         "".join(f">{n}\n{'A' * min(ln, 50)}\n" for n, ln in contigs), encoding="utf-8"
     )
     samtools = get_tool_path("samtools")
+    assert samtools is not None
     subprocess.run([samtools, "faidx", str(ref)], check=True)
     sam = work / "in.sam"
     sam.write_text(
@@ -95,13 +170,32 @@ def _cram(tmp_path: Path, contigs) -> str:
     return str(cram)
 
 
+def _hs37d5_bam(tmp_path: Path) -> str:
+    lines = tuple(_header(HS37D5_LIKE) + [READ])
+    samtools = get_tool_path("samtools")
+    dest = tmp_path / "sample.bam"
+    if _FIXTURE_CACHE_DIR is not None and samtools is not None:
+        cached = atomic_fixture_cache(
+            _FIXTURE_CACHE_DIR,
+            json.dumps(("bam", lines)).encode("utf-8"),
+            source_files=(Path(__file__),),
+            tools=(samtools,),
+            names=("sample.bam", "sample.bam.bai"),
+            build=lambda root: sam_to_bam(list(lines), root / "sample.bam"),
+        )
+        shutil.copy2(cached / "sample.bam", dest)
+        shutil.copy2(cached / "sample.bam.bai", Path(f"{dest}.bai"))
+        return str(dest)
+    return sam_to_bam(list(lines), dest)
+
+
 def _needs(capsys, library: Path, *command: str) -> list[dict]:
     config = library.parent / "config.toml"
     config.write_text(
         f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
     )
     capsys.readouterr()
-    main(["--config", str(config), "--json", "ref", "needs", "--", *command])
+    main(["--config", str(config), "--json", "tools", "needs", "--", *command])
     return json.loads(capsys.readouterr().out)["details"]["missing"]
 
 
@@ -110,17 +204,17 @@ def test_info_on_a_cram_whose_reference_is_missing_names_its_install(
 ):
     cram = _cram(tmp_path, HS37D5_LIKE)
 
-    missing = _needs(capsys, library, "info", "--input", cram)
+    missing = _needs(capsys, library, "inspect", "--input", cram)
 
     assert [(m["kind"], m["name"]) for m in missing] == [("genome", "hs37d5")]
-    assert missing[0]["installArguments"] == ["ref", "library", "--install", "hs37d5"]
+    assert missing[0]["installArguments"] == ["ref", "get", "hs37d5"]
 
 
 def test_the_installed_reference_satisfies_a_cram(tmp_path, library, capsys):
     cram = _cram(tmp_path, HS37D5_LIKE)
     _install_fasta(library, "hs37d5.fa.gz", HS37D5_LIKE, like=cram)
 
-    assert _needs(capsys, library, "info", "--input", cram) == []
+    assert _needs(capsys, library, "inspect", "--input", cram) == []
 
 
 def test_same_names_and_lengths_with_other_sequences_cannot_decode_a_cram(
@@ -129,13 +223,13 @@ def test_same_names_and_lengths_with_other_sequences_cannot_decode_a_cram(
     cram = _cram(tmp_path, HS37D5_LIKE)
     _install_fasta(library, "hs37d5.fa.gz", HS37D5_LIKE, m5="f" * 32)
 
-    assert [m["id"] for m in _needs(capsys, library, "info", "--input", cram)] == [
+    assert [m["id"] for m in _needs(capsys, library, "inspect", "--input", cram)] == [
         "hs37d5"
     ]
 
 
 def test_a_bam_needs_a_reference_holding_its_contigs(tmp_path, library, capsys):
-    bam = sam_to_bam(_header(HS37D5_LIKE) + [READ], tmp_path / "sample.bam")
+    bam = _hs37d5_bam(tmp_path)
     # Same build, other contig names: bcftools can't call this BAM against it.
     _install_fasta(library, "hg19.fa.gz", [("chr1", 249250621), ("chrM", 16571)])
 
@@ -145,7 +239,7 @@ def test_a_bam_needs_a_reference_holding_its_contigs(tmp_path, library, capsys):
 
 
 def test_mt_haplogroup_on_a_bam_needs_the_reference(tmp_path, library, capsys):
-    bam = sam_to_bam(_header(HS37D5_LIKE) + [READ], tmp_path / "sample.bam")
+    bam = _hs37d5_bam(tmp_path)
 
     missing = _needs(capsys, library, "lineage", "mt", "--input", bam)
 
@@ -167,12 +261,11 @@ def test_a_new_library_folder_is_where_the_install_goes(tmp_path, library, capsy
     cram = _cram(tmp_path, HS37D5_LIKE)
     new = tmp_path / "new-library"
 
-    missing = _needs(capsys, library, "info", "--input", cram, "--ref", str(new))
+    missing = _needs(capsys, library, "inspect", "--input", cram, "--ref", str(new))
 
     assert missing[0]["installArguments"] == [
         "ref",
-        "library",
-        "--install",
+        "get",
         "hs37d5",
         "--ref",
         str(new),
@@ -190,19 +283,18 @@ def test_the_commands_own_config_chooses_the_library(tmp_path, library, capsys):
     )
 
     missing = _needs(
-        capsys, library, "info", "--config", str(other_config), "--input", cram
+        capsys, library, "inspect", "--config", str(other_config), "--input", cram
     )
 
     assert missing[0]["installArguments"] == [
         "--config",
         str(other_config.resolve()),
         "ref",
-        "library",
-        "--install",
+        "get",
         "hs37d5",
     ]
     # The outer settings are back once the check is done.
-    assert _needs(capsys, library, "info", "--input", cram) == []
+    assert _needs(capsys, library, "inspect", "--input", cram) == []
 
 
 def test_another_genome_of_the_same_build_cannot_decode_a_cram(
@@ -211,7 +303,7 @@ def test_another_genome_of_the_same_build_cannot_decode_a_cram(
     cram = _cram(tmp_path, HS37D5_LIKE)
     _install_fasta(library, "hg19.fa.gz", [("chr1", 249250621), ("chrM", 16571)])
 
-    missing = _needs(capsys, library, "info", "--input", cram)
+    missing = _needs(capsys, library, "inspect", "--input", cram)
 
     assert [m["id"] for m in missing] == ["hs37d5"]
 
@@ -219,9 +311,9 @@ def test_another_genome_of_the_same_build_cannot_decode_a_cram(
 def test_a_bam_needs_no_reference_to_read_but_one_to_call_variants(
     tmp_path, library, capsys
 ):
-    bam = sam_to_bam(_header(HS37D5_LIKE) + [READ], tmp_path / "sample.bam")
+    bam = _hs37d5_bam(tmp_path)
 
-    assert _needs(capsys, library, "info", "--input", bam) == []
+    assert _needs(capsys, library, "inspect", "--input", bam) == []
     calls = _needs(capsys, library, "call", "small", "--input", bam)
     assert [m["id"] for m in calls] == ["hs37d5"]
     # The GUI's Default calling button runs call all (PR 1060 review).
@@ -234,17 +326,19 @@ def test_an_explicit_fasta_is_trusted(tmp_path, library, capsys):
     fasta = tmp_path / "mine.fa"
     fasta.write_text(">1\nA\n", encoding="utf-8")
 
-    assert _needs(capsys, library, "info", "--input", cram, "--ref", str(fasta)) == []
+    assert (
+        _needs(capsys, library, "inspect", "--input", cram, "--ref", str(fasta)) == []
+    )
 
 
 def test_a_header_only_command_needs_nothing(tmp_path, library, capsys):
     cram = _cram(tmp_path, HS37D5_LIKE)
 
-    assert _needs(capsys, library, "bam", "identify", "--input", cram) == []
+    assert _needs(capsys, library, "inspect", "build", "--input", cram) == []
 
 
 def test_a_command_line_that_does_not_parse_needs_nothing(library, capsys):
-    assert _needs(capsys, library, "info", "--no-such-option") == []
+    assert _needs(capsys, library, "inspect", "--no-such-option") == []
 
 
 def test_missing_annotation_data_names_its_download(tmp_path, library, capsys):
@@ -319,7 +413,9 @@ def test_the_check_is_not_recorded_as_the_last_run(tmp_path, library, capsys):
         f"log_dir = {json.dumps(str(logs))}\n",
         encoding="utf-8",
     )
-    main(["--config", str(config), "ref", "needs", "--", "info", "--input", "x.bam"])
+    main(
+        ["--config", str(config), "tools", "needs", "--", "inspect", "--input", "x.bam"]
+    )
 
     assert not last_run_path().exists()
     assert not logs.exists() or not any(logs.iterdir())
@@ -337,11 +433,11 @@ def test_report_json_prints_only_the_missing_list(tmp_path, library, capsys):
         [
             "--config",
             str(config),
-            "ref",
+            "tools",
             "needs",
             "--report-json",
             "--",
-            "info",
+            "inspect",
             "--input",
             cram,
         ]
@@ -362,34 +458,34 @@ def test_info_gene_reports_missing_gene_map_and_cram_reference_only(
     tmp_path, library, capsys
 ):
     # Default hg38 gene query needs the RefSeq gene map transcripts in reference data.
-    missing = _needs(capsys, library, "info", "gene", "--gene", "BRCA1")
+    missing = _needs(capsys, library, "lookup", "gene", "--gene", "BRCA1")
     assert [(m["kind"], m["id"]) for m in missing] == [("annotation", "gene-map")]
     assert missing[0]["installArguments"] == ["ref", "gene-map"]
 
     # T2T has no refGene transcript models, so gene-map is not required.
     assert (
-        _needs(capsys, library, "info", "gene", "--gene", "BRCA1", "--build", "t2t")
+        _needs(capsys, library, "lookup", "gene", "--gene", "BRCA1", "--build", "t2t")
         == []
     )
 
     # Unannotated VCF does not trigger VCF-annotation prerequisites (only gene-map).
     vcf = _vcf(tmp_path)
     vcf_missing = _needs(
-        capsys, library, "info", "gene", "--gene", "BRCA1", "--vcf-input", vcf
+        capsys, library, "lookup", "gene", "--gene", "BRCA1", "--vcf-input", vcf
     )
     assert [m["id"] for m in vcf_missing] == ["gene-map"]
 
-    # Once hg38 transcript models exist, info gene with the VCF needs nothing.
+    # Once hg38 transcript models exist, lookup gene with the VCF needs nothing.
     _install_transcripts(library, "hg38")
     assert (
-        _needs(capsys, library, "info", "gene", "--gene", "BRCA1", "--vcf-input", vcf)
+        _needs(capsys, library, "lookup", "gene", "--gene", "BRCA1", "--vcf-input", vcf)
         == []
     )
 
     # A CRAM input needs both its reference genome and its build's gene map.
     cram = _cram(tmp_path, HS37D5_LIKE)
     cram_missing = _needs(
-        capsys, library, "info", "gene", "--gene", "BRCA1", "--input", cram
+        capsys, library, "lookup", "gene", "--gene", "BRCA1", "--input", cram
     )
     assert [(m["kind"], m["id"]) for m in cram_missing] == [
         ("genome", "hs37d5"),
@@ -399,7 +495,7 @@ def test_info_gene_reports_missing_gene_map_and_cram_reference_only(
     _install_fasta(library, "hs37d5.fa.gz", HS37D5_LIKE, like=cram)
     _install_transcripts(library, "hg19")
     assert (
-        _needs(capsys, library, "info", "gene", "--gene", "BRCA1", "--input", cram)
+        _needs(capsys, library, "lookup", "gene", "--gene", "BRCA1", "--input", cram)
         == []
     )
 
@@ -432,7 +528,7 @@ def test_ancestral_roots_needs_its_reference_unless_it_may_download(
 def test_lineage_y_needs_yleaf_tables_unless_installed_or_download(
     tmp_path, library, capsys
 ):
-    bam = sam_to_bam(_header(HS37D5_LIKE) + [READ], tmp_path / "sample.bam")
+    bam = _hs37d5_bam(tmp_path)
     command = ["lineage", "y", "--input", str(bam)]
 
     missing = _needs(capsys, library, *command)
@@ -452,9 +548,7 @@ def test_lineage_y_needs_yleaf_tables_unless_installed_or_download(
 
     for asset in trees.tree_download_assets("yfull", "hg38", library, use_panel=True):
         for rel, meta in asset.files.items():
-            path = asset.extract_root / rel
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(b"\0" * meta["size"])
+            _write_sized_placeholder(asset.extract_root / rel, meta["size"])
     assert _needs(capsys, library, *command) == []
 
 
@@ -476,13 +570,15 @@ def test_lineage_mt_needs_selected_haplogrep_tree_unless_installed_or_download(
     # Once cached with expected sizes, nothing is missing.
     from wgsextract_cli.core import haplogrep_trees
 
-    tree = haplogrep_trees.tree_location("mitotree-rcrs", library)
-    for rel, meta in haplogrep_trees.MANIFEST["trees"]["mitotree-rcrs"][
-        "files"
-    ].items():
-        path = tree.path.parent / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"\0" * meta["size"])
+    def install(tree_id: str) -> None:
+        tree = haplogrep_trees.tree_location(tree_id, library)
+        for rel, meta in haplogrep_trees.MANIFEST["trees"][tree_id]["files"].items():
+            _write_sized_placeholder(tree.path.parent / rel, meta["size"])
+
+    install("mitotree-rcrs")
+    # #2768: every run also calls the YFull tree.
+    assert [m["id"] for m in _needs(capsys, library, *command)] == ["haplogrep-trees"]
+    install("yfull-mtree-rcrs")
     assert _needs(capsys, library, *command) == []
 
     # A multi-tree run still needs the trees not yet installed.
@@ -516,9 +612,8 @@ def test_ref_status_reports_all_tree_installs(tmp_path, library):
             for asset in trees.tree_download_assets(tree_id, build, library):
                 for rel, meta in asset.files.items():
                     path = asset.extract_root / rel
-                    path.parent.mkdir(parents=True, exist_ok=True)
                     if not path.exists():
-                        path.write_bytes(b"\0" * meta["size"])
+                        _write_sized_placeholder(path, meta["size"])
     yleaf = _yleaf_status(str(library))
     assert yleaf["installed"] is True
     assert yleaf["installedTrees"] == list(trees.TREE_IDS)
@@ -526,7 +621,12 @@ def test_ref_status_reports_all_tree_installs(tmp_path, library):
     for tree_id in haplogrep_trees.TREE_IDS:
         tree = haplogrep_trees.tree_location(tree_id, library)
         for rel, meta in haplogrep_trees.MANIFEST["trees"][tree_id]["files"].items():
-            path = tree.path.parent / rel
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(b"\0" * meta["size"])
+            _write_sized_placeholder(tree.path.parent / rel, meta["size"])
     assert _haplogrep_status(str(library))["installed"] is True
+
+
+def test_2181_tools_list_with_cram_input_reports_no_missing_reference(
+    tmp_path, library, capsys
+):
+    cram = _cram(tmp_path, HS37D5_LIKE)
+    assert _needs(capsys, library, "tools", "list", "--input", cram) == []

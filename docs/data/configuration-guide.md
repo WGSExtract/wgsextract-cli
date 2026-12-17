@@ -54,7 +54,7 @@ memory = "auto"   # sort memory per thread; see hardware guide
 
 # Optional external-tool overrides (otherwise use PATH)
 haplogrep_path = "/path/to/haplogrep3"
-haplogrep_tree = "phylotree-fu-rcrs"  # or phylotree-rcrs, mitotree-rcrs
+haplogrep_tree = "phylotree-fu-rcrs"  # or phylotree-rcrs, mitotree-rcrs, yfull-mtree-rcrs
 y_tree = "yfull"                    # or ftdna, isogg, [y_trees] id
 vep_cache = "~/.vep"
 ```
@@ -127,12 +127,15 @@ do not block the run or guarantee that an unflagged path is local.
 ### SSD working copies
 
 Sampled, regional and target coverage, indexed or multi-pass bcftools
-SNP/indel calling, and chunked long-read realignment can read a verified
-copy on a local SSD. The cache keeps
-the original input and sidecar indexes untouched. Results, reference
-provenance and My Genomes still use the original paths. Whole-file streaming
-coverage and one-pass alignment extraction do not trigger a cold copy in
-`auto`.
+SNP/indel calling, whole-genome ancestry admixture (`ancestry admixture`) and
+contamination estimation (`qc contamination`), targeted lineage/forensic
+callers (`lineage mt`, `lineage y`, `lineage y-private`, `lineage y-str`,
+`report hirisplex-s`), and chunked long-read realignment can read a verified
+copy or bounded temporary slice on a local SSD. The cache keeps
+the original input and sidecar indexes untouched. Results, VCF headers,
+run provenance, and My Genomes still record the original archive paths.
+Whole-file streaming coverage and one-pass alignment extraction do not
+trigger a cold copy in `auto`.
 
 ```toml
 [storage]
@@ -142,13 +145,28 @@ working_copy_max_size = 250    # GiB per cache; 0 prevents new copies
 working_copy_idle_hours = 24   # since the last job released its copy
 ```
 
-`auto` keeps sampled and single-pass readers on the original. It can reuse
-a verified copy for concurrent-region or multi-pass reads. To make a new
-copy in `auto`, that reader must plan to cover the full input (100% of its
-addressable bases) and the original must be on a known rotational, USB/removable
-or network volume. Overlapping regions count once; an unknown scope cannot
-trigger a cold copy. Realignment mapper threads do not qualify on their own:
-the current chunk reader reads one chunk at a time.
+For full-file copies, `auto` keeps sampled and single-pass readers on the
+original and reuses a verified copy for concurrent-region or multi-pass reads.
+To make a new full copy in `auto`, that reader must plan to cover the full
+input (100% of its addressable bases) and the original must be on a known
+rotational, USB/removable or network volume. Overlapping regions count once;
+an unknown scope cannot trigger a cold full copy. When a whole-genome parallel
+reader (`ancestry admixture`, `qc contamination`) falls back to reading
+directly from slow storage (for example under `working_copies = "never"`, or
+when the alignment or reference FASTA exceeds the SSD budget), its worker
+concurrency is capped to 1 to avoid multi-way disk-head seeks. Realignment
+mapper threads do not qualify on their own: the current chunk reader reads
+one chunk at a time.
+
+For narrow targeted operations covering at most 15% of the genome (such as
+`chrY`, `chrM`, or bounded marker loci), WGSE first reuses an already-cached
+full SSD copy if present (zero copy cost). Otherwise, when reading from slow
+storage under `auto` (or any source under `always`), it admits a volume-locked
+byte budget and streams a disposable indexed BAM slice onto SSD, enforcing the
+admitted byte cap during extraction and indexing and removing the slice as
+soon as the job finishes. Wider partial scopes (> 15% and < 100%) do not
+extract a disposable slice and instead follow the full-copy policy (reusing an
+existing full copy when present, or reading the original directly in `auto`).
 
 A cold copy reads the entire input before analysis starts, so small jobs
 may take longer even with several readers. On one public 30× BAM, four-worker

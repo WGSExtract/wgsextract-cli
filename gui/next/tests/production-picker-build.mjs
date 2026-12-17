@@ -22,7 +22,6 @@ export async function buildProductionPicker(t) {
     ...[
       "package.json",
       "scripts",
-      "tests/workspace-fixture.mjs",
       "web/index.html",
       "web/styles",
       "web/vendor/bootstrap-icons",
@@ -43,5 +42,5 @@ export async function buildProductionPicker(t) {
   node(["scripts/build-web-assets.mjs"], appRoot);
   node(["scripts/build-wgse-icons.mjs"], appRoot);
   await build({ root: next, build: { outDir: path.join(distRoot, "next"), emptyOutDir: true } });
-  return { appRoot, repoRoot, webRoot, distRoot };
+  return { appRoot, sourceAppRoot: app, repoRoot, webRoot, distRoot };
 }

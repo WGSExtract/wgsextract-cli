@@ -72,6 +72,8 @@ def uppercase_vcf(
         options = ["--threads", threads, "-Oz", "-o", output]
         if check_ref is not None:
             return [[*command, "-c", check_ref + "C", *options, *inputs]]
+        if len(command) >= 2 and command[0] == "bcftools" and command[1] == "norm":
+            return [[*command, "-c", "C", *options, *inputs]]
         return [
             [*command, "-Ou", *inputs],
             ["bcftools", "norm", "--no-version", "-c", "C", *options],

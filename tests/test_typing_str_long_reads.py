@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam, write_fasta
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.test_genotyping_commands import FAKE_EH, HG38, bam, fake_tools, pair
 from tests.test_genotyping_commands import eh as eh
 from wgsextract_cli import api

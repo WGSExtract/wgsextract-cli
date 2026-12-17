@@ -406,7 +406,7 @@ def test_the_harness_notes_a_crashed_apps_events_then_stops_what_it_left(oracle)
     (root / "app").mkdir()
     (root / "ws").mkdir()
     (root / "ws" / "install.sh").write_text(
-        "trap 'exit 143' TERM\nwhile :; do sleep 0.2; done\n", encoding="utf-8"
+        "trap 'exit 143' TERM\nwhile :; do sleep 0.05; done\n", encoding="utf-8"
     )
     done = {"type": "step-complete", "result": {"id": "install-wgsextract"}}
     done["result"].update(status="failed", exitCode=143, stderr="Terminated\n")
@@ -414,7 +414,7 @@ def test_the_harness_notes_a_crashed_apps_events_then_stops_what_it_left(oracle)
     app.write_text(
         f'sh "{root}/ws/install.sh" &\n'
         f"printf '%s\\n' '{json.dumps({'type': 'step-start'})}' >> \"{events}\"\n"
-        "sleep 3\n"
+        'while ! grep -q "setup-events 1" "$R/timeline.tsv" 2>/dev/null; do sleep 0.02; done\n'
         f"printf '%s\\n' '{json.dumps(done)}' >> \"{events}\"\n"
         "exit 3\n",
         encoding="utf-8",
@@ -422,6 +422,7 @@ def test_the_harness_notes_a_crashed_apps_events_then_stops_what_it_left(oracle)
     driver = root / "driver.sh"
     driver.write_text(
         f'. "{LAB_SCRIPTS}/guest/app-lifecycle.sh"\n'
+        "sleep() { command sleep 0.05; }\n"
         'sh "$APP_MAIN" & app_pid=$!\n'
         "app_launched\n"
         "await_setup 60\n",

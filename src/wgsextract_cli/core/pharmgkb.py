@@ -48,18 +48,17 @@ from wgsextract_cli.core.ref_library.download_manifest import (
 )
 from wgsextract_cli.core.ref_library.layout import download_dirs, downloads_dir
 from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.policy import require_allowed_use, resource_license
 
 from .ref_library import download_file
 
 CLINICAL_URL = "https://api.clinpgx.org/v1/download/file/data/clinicalAnnotations.zip"
 VARIANTS_URL = "https://api.clinpgx.org/v1/download/file/data/variants.zip"
 DEST_NAME = "pharmgkb_hg38.tsv.gz"
-POLICY_URL = "https://www.clinpgx.org/page/dataUsagePolicy"
-LICENSE = (
-    "CC-BY-SA-4.0 (https://creativecommons.org/licenses/by-sa/4.0/) with "
-    f"ClinPGx's data usage policy: research use, no sale of the data ({POLICY_URL})"
-)
-ATTRIBUTION = "ClinPGx (PharmGKB), https://www.clinpgx.org/page/citingClinpgx"
+_PHARMGKB_LICENSE = resource_license("pharmgkb")
+POLICY_URL = _PHARMGKB_LICENSE.license_url
+LICENSE = f"{_PHARMGKB_LICENSE.license} ({POLICY_URL})"
+ATTRIBUTION = _PHARMGKB_LICENSE.attribution
 CHANGES = (
     "WGS Extract placed each clinical annotation's rsID on its GRCh38 SNV "
     "alleles from variants.tsv, keeping rsID, gene, level of evidence, "
@@ -244,6 +243,7 @@ def download_pharmgkb(
 ) -> bool:
     """Download ClinPGx's clinical annotations and variant locations and build
     downloads/pharmgkb_hg38.tsv.gz from them."""
+    require_allowed_use("pharmgkb", label="PharmGKB")
     target_dir = downloads_dir(reflib_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
     dest = target_dir / DEST_NAME

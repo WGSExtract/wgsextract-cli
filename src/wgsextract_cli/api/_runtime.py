@@ -47,6 +47,15 @@ from wgsextract_cli.core.results import (
     redact_params,
 )
 
+from ._command_kinds import (
+    CLI_READ_ONLY_COMMANDS as CLI_READ_ONLY_COMMANDS,
+)
+from ._command_kinds import (
+    READ_ONLY_COMMANDS as READ_ONLY_COMMANDS,
+)
+from ._command_kinds import (
+    is_cli_read_only as is_cli_read_only,
+)
 from ._params import Params, param_fields, with_config_defaults
 
 P = TypeVar("P", bound=Params)
@@ -65,46 +74,15 @@ class CommandFailed(Exception):
         return self.result.exit_code
 
 
-# Quick reads that describe a sample, the reference library or the tools and
-# change nothing, so library calls of them run concurrently unless a ``writes``
-# field asks them to save files (see ``_runs_concurrently``); other operations
-# run one at a time per process (see ``_LOCK``). The server offers these
-# without --allow-jobs.
-READ_ONLY_COMMANDS = frozenset(
-    {
-        "info",
-        "info chip",
-        "fastq info",
-        "lookup",
-        "sample show",
-        "mygenomes list",
-        "mygenomes show",
-        "mygenomes scan",
-        "ref status",
-        "ref recheck",
-        "ref library-list",
-        "report-delta",
-        "example-genome list",
-        "deps check",
-        "deps list",
-    }
-)
-
 # Serializes the operations that write files or run long, and config changes.
 _LOCK = threading.RLock()
 
-# Commands that only report: they mustn't create the configured output folder
-# (it may be on a drive that isn't mounted), check inputs or need a temp dir.
-# `sample` only reads and edits the small workspace file; `mygenomes` only
-# its library's catalogs.
-CLI_READ_ONLY_COMMANDS = frozenset(
-    {"help", "config", "deps", "report-issue", "sample", "mygenomes", "serve"}
-)
-
 _NO_ALIGNMENT_PREFLIGHT = {
     *CLI_READ_ONLY_COMMANDS,
+    "library",
+    "tools",
     "ref",
-    "benchmark",
+    "dev",
     "sign",
     "report",
     "fastq",
@@ -112,7 +90,6 @@ _NO_ALIGNMENT_PREFLIGHT = {
 
 _NO_ALIGNMENT_PREFLIGHT_SUBCOMMANDS = frozenset(
     {
-        ("qc", "fake-data"),
         ("reads", "archive"),
         ("reads", "restore"),
         ("reads", "split"),
@@ -175,7 +152,7 @@ def card_wanted(command: str, requested: bool | None) -> bool:
     (--card/--no-card), else as config.toml's result_card. Help and settings
     commands never do, so a config that asks for cards doesn't litter the
     output folder with one per `config` run."""
-    if command.split()[:1] and command.split()[0] in CLI_READ_ONLY_COMMANDS:
+    if is_cli_read_only(command):
         return False
     if requested is None:
         from wgsextract_cli.core.config import settings
@@ -187,8 +164,7 @@ def card_wanted(command: str, requested: bool | None) -> bool:
 def record_in_library(result: CommandResult) -> None:
     """Catalogue the run's outputs, and what it measured, in the My Genomes
     entry its input belongs to."""
-    first = result.command.split()[:1]
-    if result.status != "ok" or not first or first[0] in CLI_READ_ONLY_COMMANDS:
+    if result.status != "ok" or not result.command or is_cli_read_only(result.command):
         return
     from wgsextract_cli.core.mygenomes.outputs import record_result
 
@@ -207,12 +183,16 @@ def workspace_scope(
     files = tuple(
         value
         for dest in INPUT_ARGS
+        if not (
+            command == "reads convert"
+            and getattr(target, "to", None) == "fastq"
+            and dest in {"r1", "r2"}
+        )
         if (value := getattr(target, dest, None))
         and not (isinstance(value, str) and is_url(value))
     )
     folder = getattr(target, "genome_dir", None)
-    first = command.split()[0] if command.split() else ""
-    if folder is None and files and first not in CLI_READ_ONLY_COMMANDS:
+    if folder is None and files and not is_cli_read_only(command):
         from wgsextract_cli.core.mygenomes.catalog import library_root
         from wgsextract_cli.core.mygenomes.outputs import owning_entry
         from wgsextract_cli.core.output_location import primary_input
@@ -349,9 +329,7 @@ def _allows_downloads(params: Params) -> bool:
             "ref haplogrep",
             "ref gnomad-sv",
             "ref ybrowse",
-            "ref download",
-            "ref library",
-            "ref test-genome",
+            "ref get",
             "ref gene-map",
             "ref clinvar",
             "ref dbsnp",
@@ -365,21 +343,29 @@ def _allows_downloads(params: Params) -> bool:
             "ref gerp",
             "ref acmg-data",
             "ref bootstrap",
-            "deps install",
+            "tools install",
             "vep download",
-            "example-genome download",
         }
         or (
-            params.COMMAND == "benchmark"
+            params.COMMAND == "library examples"
+            and bool(getattr(params, "install", False))
+        )
+        or (
+            params.COMMAND == "dev benchmark"
             and getattr(params, "dataset", "fake") in {"real", "real-1x", "real-30x"}
         )
         or bool(getattr(params, "download", False))
     )
 
 
-def use_config(path: str | os.PathLike[str] | None = None) -> None:
-    """Read settings for later calls from ``path``, or from the user's
-    config.toml when None. Raises ``WGSExtractError`` for an invalid file.
+def use_config(
+    path: str | os.PathLike[str] | None = None,
+    *,
+    workspace_dir: str | os.PathLike[str] | None = None,
+) -> None:
+    """Read settings for later calls from ``path``, or from default layered
+    discovery when None (optionally anchored at ``workspace_dir``). Raises
+    ``WGSExtractError`` for an invalid file.
 
     This sets the process's configuration, even when called inside a
     ``scoped_config`` block or a progress callback; ``scoped_config`` gives one
@@ -387,17 +373,22 @@ def use_config(path: str | os.PathLike[str] | None = None) -> None:
     from wgsextract_cli.core.config import select_process_config
 
     with _LOCK:
-        select_process_config(path)
+        select_process_config(path, workspace_dir=workspace_dir)
 
 
 @contextlib.contextmanager
-def scoped_config(path: str | os.PathLike[str] | None = None) -> Iterator[None]:
+def scoped_config(
+    path: str | os.PathLike[str] | None = None,
+    *,
+    workspace_dir: str | os.PathLike[str] | None = None,
+) -> Iterator[None]:
     """Run the calls made in the block, and the worker threads they start,
-    with settings read from ``path`` (the user's config.toml when None), while
-    other threads keep theirs. Raises ``WGSExtractError`` for an invalid file."""
+    with settings read from ``path`` (default layered discovery when None,
+    optionally anchored at ``workspace_dir``), while other threads keep theirs.
+    Raises ``WGSExtractError`` for an invalid file."""
     from wgsextract_cli.core.config import scoped_config as config_scope
 
-    with config_scope(path):
+    with config_scope(path, workspace_dir=workspace_dir):
         yield
 
 
@@ -533,7 +524,12 @@ def _run(
         local_reference_lookup(),
         network_options(params.network, params.allow_large_download),
     ):
-        record_certification(result, params.certification_path())
+        record_certification(
+            result,
+            params.certification_path(),
+            species=getattr(params, "species", None),
+            dense_sa=bool(getattr(params, "dense_sa", False)),
+        )
         default_outdir = getattr(params, "outdir", None) is None and not settings.get(
             "output_directory"
         )
@@ -663,7 +659,11 @@ def _prepare(params: Params, result: CommandResult) -> Path | None:
         dry_run=bool(getattr(params, "dry_run", False)),
     )
     outdir = getattr(params, "outdir", None)
-    if not params.PRIVATE_PROVENANCE and isinstance(outdir, Path):
+    if (
+        not params.PRIVATE_PROVENANCE
+        and not execution_context.current().read_only
+        and isinstance(outdir, Path)
+    ):
         from wgsextract_cli.core.output_location import make_output_folder
 
         return make_output_folder(outdir)

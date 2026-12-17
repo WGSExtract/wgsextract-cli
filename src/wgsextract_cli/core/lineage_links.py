@@ -1,22 +1,39 @@
 """Public haplogroup tree and frequency-map links."""
 
+from collections.abc import Mapping, Sequence
 from urllib.parse import quote
 
+from wgsextract_cli.policy import LineageLinkTemplate, load_default_policy
+
+_LINEAGE_POLICY = load_default_policy().network_links.lineage_links
+
 _UNKNOWN_HAPLOGROUPS = frozenset(
-    {
-        "na",
-        "n/a",
-        "unknown",
-        "none",
-        "unclassified",
-        "undetermined",
-        "-",
-        ".",
-        "..",
-        "?",
-    }
+    item.casefold() for item in _LINEAGE_POLICY.unknown_haplogroups
 )
-_MAX_HAPLOGROUP_LENGTH = 128
+_MAX_HAPLOGROUP_LENGTH = _LINEAGE_POLICY.max_haplogroup_length
+_Y_TEMPLATES: Mapping[str, LineageLinkTemplate] = {
+    tpl.id: tpl for tpl in _LINEAGE_POLICY.y_templates
+}
+_MT_TEMPLATES: Mapping[str, LineageLinkTemplate] = {
+    tpl.id: tpl for tpl in _LINEAGE_POLICY.mt_templates
+}
+_Y_TREE_LINK_IDS = _LINEAGE_POLICY.tree_link_ids_y
+_MT_TREE_LINK_IDS = _LINEAGE_POLICY.tree_link_ids_mt
+
+
+def _render_links(
+    ids: Sequence[str],
+    templates: Mapping[str, LineageLinkTemplate],
+    encoded_haplogroup: str,
+) -> list[tuple[str, str]]:
+    return [
+        (
+            templates[link_id].label,
+            templates[link_id].url_template.replace("{haplogroup}", encoded_haplogroup),
+        )
+        for link_id in ids
+        if link_id in templates
+    ]
 
 
 def _has_unsafe_code_points(value: str) -> bool:
@@ -93,16 +110,8 @@ def tree_links(
         return []
     value = quote(cleaned, safe="")
     if mitochondrial:
-        return [
-            ("YFull mtDNA", f"https://www.yfull.com/mtree/{value}/"),
-            ("HRAS mtDNA", f"https://hras.yseq.net/?dna_type=mt&hg={value}"),
-            ("FTDNA mtDNA", f"https://discover.familytreedna.com/mtdna/{value}/tree"),
-        ]
-    return [
-        ("YFull", f"https://www.yfull.com/tree/{value}/"),
-        ("HRAS", f"https://hras.yseq.net/?dna_type=y&hg={value}"),
-        ("FTDNA", f"https://discover.familytreedna.com/y-dna/{value}/tree"),
-    ]
+        return _render_links(_MT_TREE_LINK_IDS["default"], _MT_TEMPLATES, value)
+    return _render_links(_Y_TREE_LINK_IDS["default"], _Y_TEMPLATES, value)
 
 
 def tree_links_for(
@@ -118,30 +127,11 @@ def tree_links_for(
             # Per-haplogroup MT URL pattern awaits confirmation from TheYtree;
             # link to the verified MT tree landing page until confirmed.
             return [("TheYtree mtDNA", "https://www.theytree.com/mttree/")]
-        if tree_id == "mitotree-rcrs":
-            return [
-                (
-                    "FTDNA mtDNA",
-                    f"https://discover.familytreedna.com/mtdna/{value}/tree",
-                ),
-            ]
-        return [
-            ("YFull mtDNA", f"https://www.yfull.com/mtree/{value}/"),
-            ("HRAS mtDNA", f"https://hras.yseq.net/?dna_type=mt&hg={value}"),
-        ]
+        ids = _MT_TREE_LINK_IDS.get(tree_id)
+        if ids is None:
+            ids = _MT_TREE_LINK_IDS.get("phylotree", _MT_TREE_LINK_IDS["default"])
+        return _render_links(ids, _MT_TEMPLATES, value)
     if _is_theytree_id(tree_id):
         return [("TheYtree", f"https://www.theytree.com/tree/{value}")]
-    if tree_id == "ftdna":
-        return [
-            ("FTDNA", f"https://discover.familytreedna.com/y-dna/{value}/tree"),
-        ]
-    if tree_id == "isogg":
-        return [
-            ("HRAS", f"https://hras.yseq.net/?dna_type=y&hg={value}"),
-        ]
-    if tree_id == "yfull":
-        return [
-            ("YFull", f"https://www.yfull.com/tree/{value}/"),
-            ("HRAS", f"https://hras.yseq.net/?dna_type=y&hg={value}"),
-        ]
-    return tree_links(cleaned, mitochondrial=False)
+    ids = _Y_TREE_LINK_IDS.get(tree_id, _Y_TREE_LINK_IDS["default"])
+    return _render_links(ids, _Y_TEMPLATES, value)

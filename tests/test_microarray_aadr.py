@@ -1,37 +1,161 @@
 import argparse
 import gzip
 import hashlib
+import io
+import shutil
+import tarfile
+import tempfile
 import time
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from pyliftover import LiftOver
 
 from scripts.microarray_aadr_markers import build_markers
-from tests.htslib_helpers import needs_tools, run_wgsextract
+from tests.fakes._subprocess_shim import _CompletedProcess
+from tests.fast_htslib_queries import (
+    _configured_cacheable_path,
+    _matches_resolved_tool,
+    install_fast_htslib_queries,
+)
+from tests.htslib_helpers import needs_tools
 from tests.microarray_helpers import install_all_sites, microarray_params
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_bgzip_index_text, fast_run_wgsextract
 from wgsextract_cli.commands import microarray
-from wgsextract_cli.core import aadr_resources
+from wgsextract_cli.core import aadr_resources, process_registry
 from wgsextract_cli.core.microarray import aadr
 from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover
+    _pysam = None
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+def _try_in_process_bgzip_file(
+    cmd: list[str],
+    stdout: Any,
+    *,
+    bgzip_expected: Path | None,
+    path_env: str | None = None,
+) -> bool:
+    """Handle exact ``bgzip [-@ N] -c <file>`` to a binary writable stream via libhts."""
+    if _pysam is None or stdout is None or not hasattr(stdout, "write"):
+        return False
+    if "b" not in getattr(stdout, "mode", ""):
+        return False
+    if (
+        not cmd
+        or _matches_resolved_tool(cmd[0], bgzip_expected, path_env=path_env) is None
+    ):
+        return False
+    args = cmd[1:]
+    if len(args) == 4 and args[0] == "-@" and args[2] == "-c":
+        source = Path(args[3])
+    elif len(args) == 2 and args[0] == "-c":
+        source = Path(args[1])
+    else:
+        return False
+    if not source.is_file():
+        return False
+    with tempfile.TemporaryDirectory(prefix="wgse_test_bgzip_") as tmpdir:
+        tmp_bgz = Path(tmpdir) / "out.bgz"
+        with _pysam.BGZFile(str(tmp_bgz), "wb") as sink:
+            sink.write(source.read_bytes())
+        stdout.write(tmp_bgz.read_bytes())
+        stdout.flush()
+    return True
+
+
+@pytest.fixture(autouse=True)
+def _fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+    bcftools_expected = _configured_cacheable_path("bcftools")
+    bgzip_expected = _configured_cacheable_path("bgzip")
+    install_fast_htslib_queries(monkeypatch)
+    if bcftools_expected is None and bgzip_expected is None:
+        return
+    prev_spawn = process_registry.ProcessRegistry.spawn
+
+    def _spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        **kwargs: Any,
+    ) -> Any:
+        cmd_list = [str(part) for part in cmd]
+        cwd = kwargs.get("cwd")
+        same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+        env = kwargs.get("env")
+        path_env = env.get("PATH") if isinstance(env, Mapping) else None
+        if (
+            same_cwd
+            and len(cmd_list) == 5
+            and cmd_list[1:4] == ["view", "-h", "--no-version"]
+            and _matches_resolved_tool(
+                cmd_list[0], bcftools_expected, path_env=path_env
+            )
+            is not None
+        ):
+            cmd_list = [cmd_list[0], "view", "--no-version", "-h", cmd_list[4]]
+            return prev_spawn(self, name, cmd_list, **kwargs)
+        if (
+            same_cwd
+            and kwargs.get("factory") is None
+            and kwargs.get("stdin") is None
+            and _try_in_process_bgzip_file(
+                cmd_list,
+                kwargs.get("stdout"),
+                bgzip_expected=bgzip_expected,
+                path_env=path_env,
+            )
+        ):
+            return _CompletedProcess(cmd_list, 0)
+        return prev_spawn(self, name, cmd, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+
+
+@pytest.fixture(scope="module")
+def _cached_fastas(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("aadr-fastas")
+
+
+def _copy_cached_fasta(cache_dir: Path, key: str, dest: Path, build_text: str) -> Path:
+    src = cache_dir / f"{key}.fa"
+    src_fai = Path(f"{src}.fai")
+    if not src_fai.is_file():
+        src.write_text(build_text, encoding="utf-8")
+        run_command(["samtools", "faidx", str(src)])
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(src, dest)
+    shutil.copyfile(src_fai, Path(f"{dest}.fai"))
+    return dest
+
 
 @needs_tools("bcftools", "samtools", "bgzip", "tabix")
-def test_issue_1043_aadr_forward_chain_edit_recomputes_genotypes(tmp_path, markers):
-    from tests.htslib_helpers import bgzip_index, write_fasta
+def test_issue_1043_aadr_forward_chain_edit_recomputes_genotypes(
+    tmp_path, markers, _cached_fastas
+):
     from wgsextract_cli import api
 
     library = tmp_path / "library"
     library.mkdir()
-    ref = write_fasta(library / "hs38.fa", {"chr1": "A" * 1000})
+    ref = _copy_cached_fasta(
+        _cached_fastas, "hs38_1000", library / "hs38.fa", ">chr1\n" + "A" * 1000 + "\n"
+    )
     chain = library / "GRCh37_to_GRCh38.chain.gz"
     chain.write_bytes(
         gzip.compress(b"chain 1 chr1 1000 + 0 900 chr1 1000 + 0 900 1\n900\n\n")
     )
-    plain = tmp_path / "sample.vcf"
-    plain.write_text(
+    source = fast_bgzip_index_text(
+        tmp_path / "sample.vcf.gz",
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000>\n"
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
         '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
@@ -39,12 +163,10 @@ def test_issue_1043_aadr_forward_chain_edit_recomputes_genotypes(tmp_path, marke
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
         "chr1\t100\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t0/0:30:60\n"
         "chr1\t200\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t1/1:30:60\n",
-        encoding="utf-8",
     )
-    source = bgzip_index(plain)
     out = tmp_path / "out"
     params = api.MicroarrayParams(
-        input=Path(source), ref=ref, outdir=out, formats="aadr_ho"
+        input=Path(source), ref=ref, outdir=out, formats="aadr_ho", threads=1
     )
     api.microarray.generate(params)
     genotype = out / "sample_AADR_ho.geno"
@@ -89,7 +211,12 @@ def markers(tmp_path, monkeypatch):
             "rs4\t1\t0.04\t400\tA\tC\t0\n"
             "rs5\t23\t0.05\t500\tA\tG\t1\n"
         )
-    monkeypatch.setattr(aadr, "_MARKERS", source)
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    monkeypatch.setattr(aadr_resources, "AADR_HO_1240K_SHA256", digest)
+    monkeypatch.setattr(
+        aadr_resources, "aadr_ho_1240k_path", lambda _reflib=None: source
+    )
+    monkeypatch.setattr(aadr, "aadr_ho_1240k_path", lambda _reflib=None: source)
     return source
 
 
@@ -98,19 +225,22 @@ def installed_2m(tmp_path, markers, monkeypatch):
     library = tmp_path / "library"
     source = aadr_resources.aadr_2m_path(str(library))
     source.parent.mkdir(parents=True)
-    source.write_text(
-        "rs1 1 0.001 100 A G\n"
-        "new_probe 1 0.0015 150 T C\n"
-        "rs2 1 0.002 200 C T\n"
-        "rs3 1 0.003 300 G A\n"
-        "rs4 1 0.004 400 A C\n"
-        "rs5 23 0.005 500 A G\n"
-        "new_probe_x 23 0.0055 550 T C\n",
-        encoding="utf-8",
+    source.write_bytes(
+        gzip.compress(
+            (
+                "rs1 1 0.001 100 A G\n"
+                "new_probe 1 0.0015 150 T C\n"
+                "rs2 1 0.002 200 C T\n"
+                "rs3 1 0.003 300 G A\n"
+                "rs4 1 0.004 400 A C\n"
+                "rs5 23 0.005 500 A G\n"
+                "new_probe_x 23 0.0055 550 T C\n"
+            ).encode("ascii")
+        )
     )
     monkeypatch.setattr(
         aadr_resources,
-        "AADR_2M_SHA256",
+        "AADR_2M_GZ_SHA256",
         hashlib.sha256(source.read_bytes()).hexdigest(),
     )
     return library
@@ -201,23 +331,41 @@ def test_missing_or_corrupt_2m_never_downloads_or_repairs_at_runtime(
 def test_explicit_install_uses_verified_shared_fetch_and_is_idempotent(
     tmp_path, monkeypatch
 ):
-    data = b"rs1 1 0.001 100 A G\n"
+    ho_bytes = gzip.compress(b"# AADR\nrs1\t1\t0.01\t100\tA\tG\t1\n")
+    two_m_bytes = gzip.compress(b"rs1 1 0.001 100 A G\n")
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, payload in (
+            (f"aadr/{aadr_resources.AADR_HO_1240K_FILENAME}", ho_bytes),
+            (f"aadr/{aadr_resources.AADR_2M_GZ_FILENAME}", two_m_bytes),
+            (f"aadr/{aadr_resources.AADR_README_FILENAME}", b"CC0\n"),
+        ):
+            info = tarfile.TarInfo(name=name)
+            info.size = len(payload)
+            tar.addfile(info, io.BytesIO(payload))
+    archive_bytes = buf.getvalue()
+    archive_sha = hashlib.sha256(archive_bytes).hexdigest()
+    monkeypatch.setattr(aadr_resources, "AADR_ARCHIVE_SHA256", archive_sha)
     monkeypatch.setattr(
-        aadr_resources, "AADR_2M_SHA256", hashlib.sha256(data).hexdigest()
+        aadr_resources, "AADR_HO_1240K_SHA256", hashlib.sha256(ho_bytes).hexdigest()
+    )
+    monkeypatch.setattr(
+        aadr_resources, "AADR_2M_GZ_SHA256", hashlib.sha256(two_m_bytes).hexdigest()
     )
     fetched = []
 
     def fetch(url, dest, **kwargs):
         fetched.append((url, kwargs))
-        Path(dest).write_bytes(data)
+        Path(dest).write_bytes(archive_bytes)
         return True
 
     monkeypatch.setattr(aadr_resources, "download_file", fetch)
-    installed = aadr_resources.install_aadr_2m(str(tmp_path))
-    assert installed.read_bytes() == data
-    assert aadr_resources.install_aadr_2m(str(tmp_path)) == installed
+    ho_path, two_m_path = aadr_resources.install_aadr_panels(str(tmp_path))
+    assert ho_path.read_bytes() == ho_bytes
+    assert two_m_path.read_bytes() == two_m_bytes
+    assert aadr_resources.install_aadr_panels(str(tmp_path)) == (ho_path, two_m_path)
     assert len(fetched) == 1
-    assert fetched[0][1]["expected_sha256"] == hashlib.sha256(data).hexdigest()
+    assert fetched[0][1]["expected_sha256"] == archive_sha
 
 
 def test_2m_grch38_reads_the_library_chain(tmp_path):
@@ -231,13 +379,10 @@ def test_2m_grch38_reads_the_library_chain(tmp_path):
     assert lifter.convert_coordinate("chr1", 10)[0][:2] == ("chr1", 110)
 
 
-def _fasta(path: Path, chroms=("chr1",), length=600) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        "".join(f">{chrom}\n{'A' * length}\n" for chrom in chroms), encoding="utf-8"
-    )
-    run_command(["samtools", "faidx", str(path)])
-    return path
+def _fasta(path: Path, cache_dir: Path, chroms=("chr1",), length=600) -> Path:
+    key = f"plain_{'_'.join(chroms)}_{length}"
+    text = "".join(f">{chrom}\n{'A' * length}\n" for chrom in chroms)
+    return _copy_cached_fasta(cache_dir, key, path, text)
 
 
 def _plain_vcf(path: Path) -> Path:
@@ -253,9 +398,9 @@ def _plain_vcf(path: Path) -> Path:
 
 @needs_tools("bcftools", "bgzip", "tabix", "samtools")
 def test_mixed_2m_vendor_preflights_chain_before_consumer_target_build(
-    tmp_path, installed_2m, monkeypatch
+    tmp_path, installed_2m, monkeypatch, _cached_fastas
 ):
-    fasta = _fasta(installed_2m / "genomes" / "hg38.fa")
+    fasta = _fasta(installed_2m / "genomes" / "hg38.fa", _cached_fastas)
     vcf = _plain_vcf(tmp_path / "input.vcf")
     from wgsextract_cli.core.ref_library import downloads
 
@@ -264,7 +409,7 @@ def test_mixed_2m_vendor_preflights_chain_before_consumer_target_build(
     )
     output = tmp_path / "not_created"
     with pytest.raises(WGSExtractError, match="GRCh37_to_GRCh38.*ref bootstrap"):
-        run_wgsextract(
+        fast_run_wgsextract(
             "microarray", "--input", str(vcf), "--ref", str(fasta),
             "--formats", "aadr_2m,23andme_v5", "--outdir", str(output),
         )  # fmt: skip
@@ -279,19 +424,24 @@ def test_mixed_2m_vendor_preflights_chain_before_consumer_target_build(
     ids=["default", "reference-fill", "issue-1249-indel-only"],
 )
 def test_sparse_vcf_2m_only_hit_does_not_reference_fill_legacy_panels(
-    tmp_path, installed_2m, chroms, legacy_fill, legacy_alt, legacy_gt
+    tmp_path,
+    installed_2m,
+    _cached_fastas,
+    chroms,
+    legacy_fill,
+    legacy_alt,
+    legacy_gt,
 ):
-    fasta = installed_2m / "genomes" / "hg19.fa"
-    fasta.parent.mkdir()
     sequence = list("A" * 600)
     sequence[199], sequence[299], sequence[549] = "C", "G", "T"
-    fasta.write_text(
+    fasta = _copy_cached_fasta(
+        _cached_fastas,
+        f"sparse_{'_'.join(chroms)}",
+        installed_2m / "genomes" / "hg19.fa",
         "".join(f">{chrom}\n{''.join(sequence)}\n" for chrom in chroms),
-        encoding="utf-8",
     )
-    run_command(["samtools", "faidx", str(fasta)])
-    plain = tmp_path / "input.vcf"
-    plain.write_text(
+    compressed = fast_bgzip_index_text(
+        tmp_path / "input.vcf.gz",
         "##fileformat=VCFv4.2\n"
         + "".join(f"##contig=<ID={chrom},length=600>\n" for chrom in chroms)
         + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
@@ -300,12 +450,7 @@ def test_sparse_vcf_2m_only_hit_does_not_reference_fill_legacy_panels(
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n"
         f"{chroms[0]}\t100\trs1\tA\t{legacy_alt}\t.\tPASS\t.\tGT:DP:GQ\t{legacy_gt}:30:60\n"
         f"{chroms[1]}\t550\tnew_probe_x\tT\tC\t.\tPASS\t.\tGT:DP:GQ\t0/1:30:60\n",
-        encoding="utf-8",
     )
-    compressed = str(plain) + ".gz"
-    with open(compressed, "wb") as stream:
-        run_command(["bgzip", "-c", str(plain)], stdout=stream)
-    run_command(["tabix", "-p", "vcf", compressed])
     args = argparse.Namespace(
         input=compressed,
         ref=str(fasta),
@@ -371,13 +516,15 @@ def test_sparse_vcf_2m_only_hit_does_not_reference_fill_legacy_panels(
 
 @needs_tools("bcftools", "bgzip", "tabix", "samtools")
 @pytest.mark.parametrize("genome", ["chm13v2.0.fa", "custom.fa"])
-def test_unsupported_2m_build_fails_before_data_fetch_or_calling(tmp_path, genome):
-    fasta = _fasta(tmp_path / "library" / "genomes" / genome)
+def test_unsupported_2m_build_fails_before_data_fetch_or_calling(
+    tmp_path, genome, _cached_fastas
+):
+    fasta = _fasta(tmp_path / "library" / "genomes" / genome, _cached_fastas)
     vcf = _plain_vcf(tmp_path / "input.vcf")
     output = tmp_path / "not_created"
     # 2M isn't installed either: the build must be rejected first.
     with pytest.raises(WGSExtractError, match="2M requires GRCh37 or GRCh38"):
-        run_wgsextract(
+        fast_run_wgsextract(
             "microarray", "--input", str(vcf), "--ref", str(fasta),
             "--formats", "aadr_2m", "--outdir", str(output),
         )  # fmt: skip
@@ -584,11 +731,16 @@ def test_aadr_requires_a_known_supported_build(tmp_path, build):
         aadr.aadr_lifter(build, str(tmp_path))
 
 
-def test_a_bad_marker_table_leaves_no_partial_outputs(tmp_path, markers):
+def test_a_bad_marker_table_leaves_no_partial_outputs(tmp_path, markers, monkeypatch):
     calls = tmp_path / "calls.txt"
     calls.write_text("", encoding="utf-8")
     with gzip.open(markers, "at", encoding="utf-8") as stream:
         stream.write("malformed\n")
+    monkeypatch.setattr(
+        aadr_resources,
+        "AADR_HO_1240K_SHA256",
+        hashlib.sha256(markers.read_bytes()).hexdigest(),
+    )
     with pytest.raises(ValueError):
         aadr.write_aadr_outputs("ho", str(calls), str(tmp_path / "broken"))
     assert not list(tmp_path.glob("broken*"))
@@ -632,33 +784,31 @@ def test_a_bad_marker_table_leaves_no_partial_outputs(tmp_path, markers):
     ],
 )
 def test_cli_vcf_rejected_calls_cannot_be_reference_filled(
-    tmp_path, markers, records, expected, policy
+    tmp_path, markers, _cached_fastas, records, expected, policy
 ):
-    fasta = tmp_path / "hg19.fa"
     sequence = list("A" * 500)
     sequence[299] = "G"
-    fasta.write_text(">chr1\n" + "".join(sequence) + "\n", encoding="utf-8")
-    run_command(["samtools", "faidx", str(fasta)])
-    plain = tmp_path / "input.vcf"
+    fasta = _copy_cached_fasta(
+        _cached_fastas,
+        "rejected_hg19_500",
+        tmp_path / "hg19.fa",
+        ">chr1\n" + "".join(sequence) + "\n",
+    )
     records = "".join(
         line.replace("\tGT\t", "\tGT:DP:GQ\t") + ":30:60\n"
         if "\tGT\t" in line
         else line + "\n"
         for line in records.splitlines()
     )
-    plain.write_text(
+    compressed = fast_bgzip_index_text(
+        tmp_path / "input.vcf.gz",
         "##fileformat=VCFv4.2\n"
         "##contig=<ID=chr1,length=500>\n"
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
         '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">\n'
         '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n" + records,
-        encoding="utf-8",
     )
-    compressed = str(plain) + ".gz"
-    with open(compressed, "wb") as stream:
-        run_command(["bgzip", "-c", str(plain)], stdout=stream)
-    run_command(["tabix", "-p", "vcf", compressed])
     out = tmp_path / "output"
     args = argparse.Namespace(
         input=compressed,
@@ -691,12 +841,14 @@ def test_cli_vcf_rejected_calls_cannot_be_reference_filled(
 
 
 @needs_tools("bcftools", "bgzip", "tabix", "samtools")
-def test_issue_853_changing_aadr_panels_regenerates_vendor_kits(tmp_path, markers):
+def test_issue_853_changing_aadr_panels_regenerates_vendor_kits(
+    tmp_path, markers, _cached_fastas
+):
     """Issue 853: AADR panel sites join the CombinedKit and so can change which
     vendor positions liftover rejects as collisions; a vendor kit made with
     other panels must not be reused."""
     library = tmp_path / "library"
-    fasta = _fasta(library / "genomes" / "hg19.fa")
+    fasta = _fasta(library / "genomes" / "hg19.fa", _cached_fastas)
     (library / "NCBI36_to_GRCh37.chain.gz").write_bytes(
         gzip.compress(b"chain 1 chr1 600 + 0 600 chr1 600 + 0 600 1\n600\n\n")
     )
@@ -711,10 +863,10 @@ def test_issue_853_changing_aadr_panels_regenerates_vendor_kits(tmp_path, marker
     def vendor_kit_reused(formats: str) -> bool:
         result = CommandResult(command="microarray")
         with collecting(result):
-            run_wgsextract(
+            fast_run_wgsextract(
                 "microarray", "--input", str(vcf), "--ref", str(fasta),
                 "--formats", formats, "--outdir", str(outdir),
-                "--ref-vcf-tab", target,
+                "--ref-vcf-tab", target, "--threads", "1",
             )  # fmt: skip
         [kit] = [o for o in result.outputs if o.role == "vendor_kit"]
         return bool(kit.metrics.get("reused"))
@@ -722,3 +874,36 @@ def test_issue_853_changing_aadr_panels_regenerates_vendor_kits(tmp_path, marker
     assert not vendor_kit_reused("23andme_v3")
     assert vendor_kit_reused("23andme_v3")
     assert not vendor_kit_reused("23andme_v3,aadr_1240k")
+
+
+def test_2696_microarray_aadr_reference_files_discovered_for_offline_approval(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.api import MicroarrayParams
+    from wgsextract_cli.server.analysis_downloads import analysis_reference_files
+
+    beside = tmp_path / "beside"
+    (beside / "aadr").mkdir(parents=True)
+    ho_file = beside / "aadr" / aadr_resources.AADR_HO_1240K_FILENAME
+    ho_file.write_bytes(b"")
+    fasta = beside / "hs37d5.fa"
+    fasta.write_text(">1\nACGT\n", encoding="utf-8")
+
+    files = analysis_reference_files(
+        MicroarrayParams(
+            input=tmp_path / "sample.vcf.gz",
+            ref=fasta,
+            formats="aadr_1240k",
+        )
+    )
+    assert [path for _, path in files] == [ho_file]
+    assert (
+        analysis_reference_files(
+            MicroarrayParams(
+                input=tmp_path / "sample.vcf.gz",
+                ref=fasta,
+                formats="23andme_v5",
+            )
+        )
+        == []
+    )

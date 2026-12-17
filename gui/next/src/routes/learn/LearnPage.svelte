@@ -15,6 +15,7 @@
   import { exampleDisclosures, learnHref, lessonPage, type ExampleDisclosures } from "./routes.ts";
   import { learnHistory, type ReadingPosition } from "./history.ts";
   import { currentPath, isInternalNextHref } from "../../router.ts";
+  import { scrollIntoScrollParent } from "../../scroll-into-view.ts";
   import { text } from "./text.ts";
   import "./learn.css";
   import "./diagrams.css";
@@ -29,7 +30,7 @@
     page: string;
     anchor?: string;
     restoreScroll: boolean;
-    scroller: () => HTMLElement;
+    scroller: () => HTMLElement | undefined;
     backLink: () => HTMLAnchorElement | undefined;
   } = $props();
   const bodies = import.meta.glob<Component>("./content/lessons/*.svelte", { import: "default", eager: true });
@@ -49,8 +50,10 @@
   let previousPage: string | undefined;
 
   $effect.pre(() => {
-    const viewport = scroller();
-    const id = targetFor(page, anchor);
+    let viewport: HTMLElement | undefined;
+    const effectiveAnchor =
+      anchor || (typeof location !== "undefined" ? location.hash.replace(/^#/, "") || undefined : undefined);
+    const id = targetFor(page, effectiveAnchor);
     const path = currentPath();
     const { learnVisit: knownVisit, learnPosition: savedPosition, ...otherState } = learnHistory();
     const visit =
@@ -80,6 +83,7 @@
     openExamples = visit.openExamples ?? [];
     previousPage = page;
     const rememberScroll = (event?: Event) => {
+      if (!viewport) return;
       const { learnVisit: currentVisit } = learnHistory();
       // On popstate the URL has changed, but native scroll restoration has not run yet.
       if (currentVisit?.id === visit.id || (event?.type === "popstate" && currentVisit?.path === currentPath())) {
@@ -90,6 +94,8 @@
     let ready = false;
     void tick().then(() => {
       if (!active) return;
+      // Read after mount so parent <main bind:this={main}> is bound on preloaded initial visits.
+      viewport = scroller();
       if (position) {
         const origin = position.fromShell ? backLink() : linksTo(position.href, position.entryId)[position.linkIndex];
         (origin ?? target(id))?.focus({ preventScroll: true });
@@ -97,16 +103,16 @@
         focusTarget(id, !restoring);
       }
       // Native restoration may have been clamped by the outgoing page's height.
-      if (lastTop !== undefined) viewport.scrollTop = lastTop;
+      if (viewport && lastTop !== undefined) viewport.scrollTop = lastTop;
       ready = true;
       rememberScroll();
-      viewport.addEventListener("scroll", rememberScroll, { passive: true });
+      viewport?.addEventListener("scroll", rememberScroll, { passive: true });
       window.addEventListener("popstate", rememberScroll, true);
     });
     return () => {
       active = false;
-      if (ready) scrollPositions.set(visit.id, viewport.scrollTop);
-      viewport.removeEventListener("scroll", rememberScroll);
+      if (ready && viewport) scrollPositions.set(visit.id, viewport.scrollTop);
+      viewport?.removeEventListener("scroll", rememberScroll);
       window.removeEventListener("popstate", rememberScroll, true);
     };
   });
@@ -127,8 +133,11 @@
     const element = target(id);
     element?.focus({ preventScroll: true });
     if (!scroll) return;
-    if (element?.id) element.scrollIntoView();
-    else scroller().scrollTop = 0;
+    if (element?.id) scrollIntoScrollParent(element, { block: "start" });
+    else {
+      const viewport = scroller();
+      if (viewport) viewport.scrollTop = 0;
+    }
   }
 
   function linksTo(href: string, entryId?: string) {
@@ -168,7 +177,7 @@
       focusTarget(targetFor(page, anchor));
     } else if (fromShell || root.contains(link)) {
       // The article may no longer be mounted when native history restores scrolling.
-      const top = scroller().scrollTop;
+      const top = scroller()?.scrollTop ?? 0;
       const entryId = link.closest("article[id]")?.id;
       const position: ReadingPosition = {
         path: here,

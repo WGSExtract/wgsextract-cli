@@ -18,6 +18,7 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
@@ -294,6 +295,7 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request, info req
 		writeHTTPError(w, stateErr, false)
 		return
 	}
+	cliRuntimeReady := s.cliRuntimeReadyForManifest(r.Context(), snap.manifest)
 	stateWarning := s.takeBundleStateWarning(snap.bundleRoot)
 
 	defaultCode, rawOptions := s.collectLocaleOptions(r.Context(), snap.manifest, snap.bundleRoot)
@@ -417,6 +419,7 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request, info req
 		"workspaceMoveRevision": snap.moveRevision,
 		"setupRevision":         snap.setupRevision,
 		"bundleGeneration":      snap.generation,
+		"cliRuntimeReady":       cliRuntimeReady,
 	}
 	if stateWarning != "" {
 		payload["stateWarning"] = stateWarning
@@ -510,6 +513,16 @@ func (s *Server) detectNetworkCost() string {
 func (s *Server) readNetworkSettingsState() networkSettingsState {
 	m := s.readAppSettingsMap()
 	return networkSettingsFromMap(m, s.detectNetworkCost())
+}
+
+func (s *Server) policyNetworkSettings() policy.NetworkSettings {
+	st := s.readNetworkSettingsState()
+	return policy.NetworkSettings{
+		Consent:           policy.DesktopConsentState(st.Consent),
+		AllowUpdateChecks: st.AllowUpdateChecks,
+		Mode:              policy.NetworkPreference(st.Mode),
+		DetectedCost:      policy.NetworkCost(st.DetectedCost),
+	}
 }
 
 func (s *Server) readNetworkSettingsPayload() map[string]any {
@@ -742,17 +755,37 @@ func (s *Server) handleBundleLoad(w http.ResponseWriter, r *http.Request, info r
 		}
 	}
 
-	// Wait for already-admitted state.json writes to finish committing on disk.
-	stateDone := make(chan struct{})
-	go func() {
-		s.admittedStateWritesWg.Wait()
-		close(stateDone)
-	}()
-	select {
-	case <-stateDone:
-	case <-stopCtx.Done():
+	// Wait for already-admitted state.json writes to finish committing on disk without
+	// abandoning a WaitGroup goroutine if the request context is cancelled or times out.
+	s.bundleMu.Lock()
+	var stateIdle <-chan struct{}
+	if s.admittedStateWrites > 0 {
+		if s.admittedStateWritesIdle == nil {
+			s.admittedStateWritesIdle = make(chan struct{})
+		}
+		stateIdle = s.admittedStateWritesIdle
+	}
+	beforeWaitHook := s.onBeforeStateWriteWait
+	afterWaitHook := s.onAfterStateWriteWait
+	s.bundleMu.Unlock()
+
+	if beforeWaitHook != nil {
+		beforeWaitHook()
+	}
+	if stateIdle != nil {
+		select {
+		case <-stateIdle:
+		case <-stopCtx.Done():
+			writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Timed out waiting for saved state writes before switching bundles.", Code: "bundle_switch_failed"}, false)
+			return
+		}
+	}
+	if err := stopCtx.Err(); err != nil {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Timed out waiting for saved state writes before switching bundles.", Code: "bundle_switch_failed"}, false)
 		return
+	}
+	if afterWaitHook != nil {
+		afterWaitHook()
 	}
 
 	// Replace the managed job server spec with the new bundle's jobServer spec (if managed).
@@ -858,23 +891,42 @@ func (s *Server) handleStateSave(w http.ResponseWriter, r *http.Request, info re
 
 func defaultBundleState() map[string]any {
 	return map[string]any{
-		"localizationCode":        nil,
-		"configFilePaths":         map[string]any{},
-		"fieldValues":             map[string]any{},
-		"autoFilledFieldIDs":      []any{},
-		"checkedOptions":          map[string]any{},
-		"selectedPageID":          nil,
-		"sectionExpansion":        map[string]any{},
-		"setupRun":                nil,
-		"jobHistory":              []any{},
-		"dismissedJobIDs":         []any{},
-		"iconSet":                 "platform",
-		"colorTheme":              "system",
-		"useNamesInLinks":         true,
-		"healthTasksAcknowledged": false,
-		"webUIFont":               "system",
-		"uiMode":                  "basic",
+		"localizationCode":          nil,
+		"configFilePaths":           map[string]any{},
+		"fieldValues":               map[string]any{},
+		"autoFilledFieldIDs":        []any{},
+		"checkedOptions":            map[string]any{},
+		"selectedPageID":            nil,
+		"sectionExpansion":          map[string]any{},
+		"setupRun":                  nil,
+		"jobHistory":                []any{},
+		"dismissedJobIDs":           []any{},
+		"iconSet":                   "platform",
+		"colorTheme":                "system",
+		"useNamesInLinks":           true,
+		"healthTasksAcknowledged":   false,
+		"healthTasksConsentVersion": 0,
+		"webUIFont":                 "system",
+		"uiMode":                    "basic",
 	}
+}
+
+func parseHealthGateConsentVersion(raw any) int {
+	if v, ok := jsonInt64Value(raw); ok && v > 0 {
+		return int(v)
+	}
+	return 0
+}
+
+func normalizeBundleStateHealthGate(state map[string]any) {
+	ver := parseHealthGateConsentVersion(state["healthTasksConsentVersion"])
+	if ver == 0 {
+		if ack, ok := state["healthTasksAcknowledged"].(bool); ok && ack {
+			ver = 1
+		}
+	}
+	state["healthTasksConsentVersion"] = ver
+	state["healthTasksAcknowledged"] = policy.Default().HealthGateAcknowledged(ver)
 }
 
 func (s *Server) recordBundleStateWarning(bundleRoot, warning string) {
@@ -933,6 +985,7 @@ func (s *Server) readBundleStateConfined(ctx context.Context, bundleRoot string)
 	for k, v := range obj {
 		base[k] = v
 	}
+	normalizeBundleStateHealthGate(base)
 	return base, bundleStateOK, nil
 }
 
@@ -1100,9 +1153,34 @@ func applyBundleStatePatch(current, patch map[string]any) {
 				}
 				current["dismissedJobIDs"] = dismissed
 			}
+		case "healthTasksAcknowledged", "healthTasksConsentVersion":
+			// Handled monotonically below after the loop so a lower version or false
+			// can never withdraw or downgrade a recorded consent_version.
 		default:
 			current[k] = v
 		}
+	}
+	if _, hasVer := patch["healthTasksConsentVersion"]; hasVer || patch["healthTasksAcknowledged"] != nil {
+		curVer := parseHealthGateConsentVersion(current["healthTasksConsentVersion"])
+		if curVer == 0 {
+			if ack, ok := current["healthTasksAcknowledged"].(bool); ok && ack {
+				curVer = 1
+			}
+		}
+		explicitVer := parseHealthGateConsentVersion(patch["healthTasksConsentVersion"])
+		legacyVer := 0
+		if ack, ok := patch["healthTasksAcknowledged"].(bool); ok && ack {
+			legacyVer = policy.Default().HealthGateConsentVersion()
+		}
+		nextVer := curVer
+		if explicitVer > nextVer {
+			nextVer = explicitVer
+		}
+		if legacyVer > nextVer {
+			nextVer = legacyVer
+		}
+		current["healthTasksConsentVersion"] = nextVer
+		current["healthTasksAcknowledged"] = policy.Default().HealthGateAcknowledged(nextVer)
 	}
 }
 
@@ -1124,8 +1202,28 @@ func (s *Server) saveBundleStatePatch(bundleRoot string, patch map[string]any, v
 		return nil, mapBundleStateError(serr)
 	}
 
-	s.admittedStateWritesWg.Add(1)
-	defer s.admittedStateWritesWg.Done()
+	s.bundleMu.RLock()
+	admitHook := s.onBeforeStateWriteAdmit
+	s.bundleMu.RUnlock()
+	if admitHook != nil {
+		admitHook()
+	}
+	s.bundleMu.Lock()
+	if s.setupContextChanging {
+		s.bundleMu.Unlock()
+		return nil, &auth.HTTPError{Status: http.StatusPreconditionFailed, Message: "bundleStateStale", Code: "stale_bundle_generation"}
+	}
+	s.admittedStateWrites++
+	s.bundleMu.Unlock()
+	defer func() {
+		s.bundleMu.Lock()
+		s.admittedStateWrites--
+		if s.admittedStateWrites == 0 && s.admittedStateWritesIdle != nil {
+			close(s.admittedStateWritesIdle)
+			s.admittedStateWritesIdle = nil
+		}
+		s.bundleMu.Unlock()
+	}()
 
 	statePath := filepath.Join(canonicalRoot, bundleStateFileName)
 	var result map[string]any

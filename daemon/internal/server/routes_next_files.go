@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -20,12 +21,14 @@ import (
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
-const (
-	fileNavigationCookieName = "wgse_file"
-	fileNavigationLifetime   = 3600 // seconds, matching next-files.ts
+var (
+	fileNavigationCookieName = policy.Default().Limits.Auth.FileNavigationCookie
+	fileNavigationLifetime   = policy.Default().Limits.Auth.FileNavigationLifetimeSeconds
 )
 
 var (
@@ -113,13 +116,16 @@ type libraryFileEntry struct {
 	Status    string `json:"status"`
 }
 
+type libraryPersonEntry struct {
+	Removed           bool               `json:"removed"`
+	CatalogUnreadable bool               `json:"catalog_unreadable,omitempty"`
+	Files             []libraryFileEntry `json:"files"`
+}
+
 type librarySnapshot struct {
-	People []struct {
-		Removed bool               `json:"removed"`
-		Files   []libraryFileEntry `json:"files"`
-	} `json:"people"`
-	Unassigned []libraryFileEntry `json:"unassigned"`
-	Unlisted   []libraryFileEntry `json:"unlisted,omitempty"`
+	People     []libraryPersonEntry `json:"people"`
+	Unassigned []libraryFileEntry   `json:"unassigned"`
+	Unlisted   []libraryFileEntry   `json:"unlisted,omitempty"`
 }
 
 func (s *Server) checkPlatformOnlineOnly(ctx context.Context, filePath string) (bool, error) {
@@ -147,10 +153,11 @@ func (s *Server) isOnlineOnlyArtifact(ctx context.Context, ws workspaceSnapshot,
 	if !checkLibrary {
 		return false
 	}
-	var snap librarySnapshot
-	if herr := s.readUpstreamJSONWithSnapshot(ctx, ws, "/v1/library", "include_unlisted=1", &snap); herr != nil {
+	snapPtr, herr := s.readLibrarySnapshotWithSnapshot(ctx, ws)
+	if herr != nil {
 		return false
 	}
+	snap := *snapPtr
 	matchesEntry := func(entry libraryFileEntry) bool {
 		if entry.Status != "online_only" || entry.Location == "" {
 			return false
@@ -250,6 +257,20 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Not found.", Code: "not_found"}, false)
 			return
 		}
+		ws := s.snapshotWorkspace()
+		if ws.upstream == nil && ws.nativeLibrary != nil {
+			switch method {
+			case http.MethodGet, http.MethodHead:
+				s.handleNativePersonPhotoRead(w, r, ws, ws.nativeLibrary, pm[1], local, false)
+			case http.MethodPost, http.MethodPut:
+				s.handleNativePersonPhotoUpload(w, r, ws, ws.nativeLibrary, pm[1], local, false)
+			case http.MethodDelete:
+				s.handleNativePersonPhotoDelete(w, r, ws, ws.nativeLibrary, pm[1], local, false)
+			default:
+				writeHTTPError(w, &auth.HTTPError{Status: http.StatusMethodNotAllowed, Message: "Method not allowed.", Code: "method_not_allowed"}, false)
+			}
+			return
+		}
 		if method != http.MethodGet && method != http.MethodHead {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusMethodNotAllowed, Message: "Method not allowed.", Code: "method_not_allowed"}, false)
 			return
@@ -284,6 +305,7 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 			headers:             headers,
 			jobServerErrorShape: false,
 			photoRead:           true,
+			workspace:           &ws,
 		})
 		return
 	}
@@ -367,7 +389,13 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 
 	// Pin ONE workspace snapshot for the full file/log authorization + save/stream operation.
 	ws := s.snapshotWorkspace()
-	if ws.upstream == nil || ws.upstreamToken == "" {
+	hasBackend := ws.upstream != nil && ws.upstreamToken != ""
+	if logID != "" || jobID != "" {
+		hasBackend = hasBackend || ws.nativeJobs != nil
+	} else if libraryID != "" {
+		hasBackend = hasBackend || ws.nativeLibrary != nil
+	}
+	if !hasBackend {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusServiceUnavailable, Message: "Job server unavailable.", Code: "upstream_unavailable"}, false)
 		return
 	}
@@ -406,6 +434,66 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 
 	// 3. Log file route: /api/next/files/logs/{logId}/(download|save)
 	if logID != "" {
+		if ws.nativeJobs != nil {
+			if isSave {
+				probe, _, err := ws.nativeJobs.OpenLogFile(logID)
+				if err != nil {
+					writeJobsError(w, err, false)
+					return
+				}
+				if probe != nil {
+					_ = probe.Close()
+				}
+
+				dest, handled, cerr := chooseSaveDestination(logID + ".log")
+				if cerr != nil {
+					writeHTTPError(w, cerr, false)
+					return
+				}
+				if handled {
+					return
+				}
+				if !s.isCurrentWorkspace(ws.generation) {
+					writeHTTPError(w, &auth.HTTPError{Status: http.StatusConflict, Message: "The job server changed. Refresh and try again.", Code: "workspace_changed"}, false)
+					return
+				}
+				logFile, _, err := ws.nativeJobs.OpenLogFile(logID)
+				if err != nil {
+					writeJobsError(w, err, false)
+					return
+				}
+				var reader io.Reader = bytes.NewReader(nil)
+				if logFile != nil {
+					defer logFile.Close()
+					reader = logFile
+				}
+				if serr := saveArtifactStream(r.Context(), dest, reader, browserSave); serr != nil {
+					writeHTTPError(w, serr, false)
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+				return
+			}
+
+			if prepare {
+				logFile, _, err := ws.nativeJobs.OpenLogFile(logID)
+				if err != nil {
+					writeJobsError(w, err, false)
+					return
+				}
+				if logFile != nil {
+					_ = logFile.Close()
+				}
+				s.writeFileNavigationGrant(w, r, pathname, nil)
+				return
+			}
+			if _, ok := singleRangeHeader(r.Header); !ok {
+				writeHTTPError(w, &auth.HTTPError{Status: http.StatusRequestedRangeNotSatisfiable, Message: "Multiple Range headers are not supported.", Code: "range_not_satisfiable"}, false)
+				return
+			}
+			s.serveNativeRawLog(w, r, ws.nativeJobs, logID, true, false)
+			return
+		}
 		if isSave {
 			probe, herr := s.openUpstreamRawLog(r.Context(), ws, logID, r, false)
 			if herr != nil {
@@ -472,31 +560,57 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 	// 4. Library or job-output file artifact route
 	var fileRec *jobFileRecord
 	if libraryID != "" {
-		var snap librarySnapshot
-		if herr := s.readUpstreamJSONWithSnapshot(r.Context(), ws, "/v1/library", "include_unlisted=1", &snap); herr != nil {
-			writeHTTPError(w, herr, false)
-			return
-		}
 		var found *libraryFileEntry
-		for i := range snap.Unassigned {
-			if snap.Unassigned[i].ID == libraryID {
-				found = &snap.Unassigned[i]
-				break
+		if ws.nativeLibrary != nil {
+			var jobEpoch uint64
+			if ws.nativeJobs != nil {
+				jobEpoch = ws.nativeJobs.FinishedGeneration()
 			}
-		}
-		if found == nil {
-			for i := range snap.People {
-				if snap.People[i].Removed {
-					continue
+			resolved, rerr := ws.nativeLibrary.ResolveFileLocation(r.Context(), libraryID, library.SnapshotOptions{
+				RedactRemote: !local,
+				JobEpoch:     jobEpoch,
+			})
+			if rerr != nil {
+				s.writeNativeLibraryError(w, r, rerr, false)
+				return
+			}
+			if resolved != nil {
+				sz := resolved.SizeBytes
+				found = &libraryFileEntry{
+					ID:        resolved.ID,
+					Name:      resolved.Name,
+					Location:  resolved.Location,
+					SizeBytes: &sz,
+					Status:    string(resolved.Status),
 				}
-				for j := range snap.People[i].Files {
-					if snap.People[i].Files[j].ID == libraryID {
-						found = &snap.People[i].Files[j]
+			}
+		} else {
+			snapPtr, herr := s.readLibrarySnapshotWithSnapshot(r.Context(), ws)
+			if herr != nil {
+				writeHTTPError(w, herr, false)
+				return
+			}
+			snap := *snapPtr
+			for i := range snap.Unassigned {
+				if snap.Unassigned[i].ID == libraryID {
+					found = &snap.Unassigned[i]
+					break
+				}
+			}
+			if found == nil {
+				for i := range snap.People {
+					if snap.People[i].Removed || (!local && snap.People[i].CatalogUnreadable) {
+						continue
+					}
+					for j := range snap.People[i].Files {
+						if snap.People[i].Files[j].ID == libraryID {
+							found = &snap.People[i].Files[j]
+							break
+						}
+					}
+					if found != nil {
 						break
 					}
-				}
-				if found != nil {
-					break
 				}
 			}
 		}
@@ -505,9 +619,9 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 			if hex.EncodeToString(sum[:]) == libraryID {
 				if found.Status == "online_only" {
 					writeHTTPError(w, &auth.HTTPError{
-						Status:  http.StatusConflict,
+						Status:  defaultDesktopPolicy.OnlineOnlyRefusalHTTPStatus(),
 						Message: fmt.Sprintf("Make %s available on this device first.", baseFileName(found.Location)),
-						Code:    "file_online_only",
+						Code:    defaultDesktopPolicy.OnlineOnlyRefusalCode(),
 					}, false)
 					return
 				}
@@ -518,11 +632,12 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 			}
 		}
 	} else {
-		var job jobSnapshot
-		if herr := s.readUpstreamJSONWithSnapshot(r.Context(), ws, "/v1/jobs/"+jobID, "", &job); herr != nil {
+		jobPtr, herr := s.readJobSnapshotWithSnapshot(r.Context(), ws, jobID, false)
+		if herr != nil {
 			writeHTTPError(w, herr, false)
 			return
 		}
+		job := *jobPtr
 		if job.ID == jobID && job.Status != "queued" && job.Status != "running" && job.Result != nil {
 			for i := range job.Result.Outputs {
 				if s.receiptFor(jobID, job.Result.Outputs[i], "output") == receipt {
@@ -539,7 +654,7 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 		return
 	}
 
-	roots, herr := s.fetchUpstreamAllowedPathsWithSnapshot(r.Context(), ws)
+	roots, herr := s.allowedPathsWithSnapshot(r.Context(), ws)
 	if herr != nil {
 		writeHTTPError(w, herr, false)
 		return
@@ -563,9 +678,9 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 	// save, or streaming (never opening or recalling file data).
 	if checked.onlineOnly || s.isOnlineOnlyArtifact(r.Context(), ws, checked.resolved, libraryID == "") {
 		writeHTTPError(w, &auth.HTTPError{
-			Status:  http.StatusConflict,
+			Status:  defaultDesktopPolicy.OnlineOnlyRefusalHTTPStatus(),
 			Message: fmt.Sprintf("Make %s available on this device first.", baseFileName(checked.resolved)),
-			Code:    "file_online_only",
+			Code:    defaultDesktopPolicy.OnlineOnlyRefusalCode(),
 		}, false)
 		return
 	}
@@ -591,9 +706,9 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 		// Picker may have stayed open long enough for another cloud eviction.
 		if rechecked.onlineOnly || s.isOnlineOnlyArtifact(r.Context(), ws, rechecked.resolved, true) {
 			writeHTTPError(w, &auth.HTTPError{
-				Status:  http.StatusConflict,
+				Status:  defaultDesktopPolicy.OnlineOnlyRefusalHTTPStatus(),
 				Message: fmt.Sprintf("Make %s available on this device first.", baseFileName(rechecked.resolved)),
-				Code:    "file_online_only",
+				Code:    defaultDesktopPolicy.OnlineOnlyRefusalCode(),
 			}, false)
 			return
 		}
@@ -604,9 +719,9 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 			}
 			if errors.Is(err, errFileOnlineOnly) {
 				writeHTTPError(w, &auth.HTTPError{
-					Status:  http.StatusConflict,
+					Status:  defaultDesktopPolicy.OnlineOnlyRefusalHTTPStatus(),
 					Message: fmt.Sprintf("Make %s available on this device first.", baseFileName(rechecked.resolved)),
-					Code:    "file_online_only",
+					Code:    defaultDesktopPolicy.OnlineOnlyRefusalCode(),
 				}, false)
 				return
 			}
@@ -667,9 +782,9 @@ func (s *Server) handleNextFiles(w http.ResponseWriter, r *http.Request, info re
 		}
 		if errors.Is(err, errFileOnlineOnly) {
 			writeHTTPError(w, &auth.HTTPError{
-				Status:  http.StatusConflict,
+				Status:  defaultDesktopPolicy.OnlineOnlyRefusalHTTPStatus(),
 				Message: fmt.Sprintf("Make %s available on this device first.", baseFileName(checked.resolved)),
-				Code:    "file_online_only",
+				Code:    defaultDesktopPolicy.OnlineOnlyRefusalCode(),
 			}, false)
 			return
 		}

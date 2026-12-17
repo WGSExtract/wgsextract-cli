@@ -8,7 +8,7 @@ import re
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.health import HealthParalogsParams
@@ -45,15 +45,18 @@ from wgsextract_cli.core.utils import (
     run_command,
 )
 from wgsextract_cli.core.variant_files import get_bam_header
+from wgsextract_cli.policy import paraphase_license_policy
 
 from .common import Alignment, open_alignment
 
 Genome = Literal["19", "37", "38", "chm13"]
 Platform = Literal["pacbio", "ont"]
 EngineLicense = Literal["BSD-3-Clause-Clear", "PacBio Software License Agreement"]
-BSD_LICENSE: EngineLicense = "BSD-3-Clause-Clear"
-PACBIO_LICENSE: EngineLicense = "PacBio Software License Agreement"
-PINNED_VERSION = "3.3.1"
+_PARAPHASE_LICENSE = paraphase_license_policy()
+BSD_LICENSE: EngineLicense = cast(EngineLicense, _PARAPHASE_LICENSE.bsd_license)
+PACBIO_LICENSE: EngineLicense = cast(EngineLicense, _PARAPHASE_LICENSE.pacbio_license)
+PACBIO_REQUIRED_PLATFORM_TAG: str = _PARAPHASE_LICENSE.pacbio_required_platform_tag
+PINNED_VERSION: str = _PARAPHASE_LICENSE.pinned_bsd_version
 INSTALL = "pixi install --locked -e paraphase"
 BUILD_37_LOCI = "smn1 pms2 rccx strc cfc1 ikbkg ncf1 neb f8 opn1lw hba".split()
 # Region identifiers from Paraphase v3.3.1's data/38/config.yaml.
@@ -98,12 +101,14 @@ def _platform(header: str, licensed: bool) -> Platform:
         not groups
         or platforms != ["pacbio"]
         or any(
-            not group.get("ID") or group.get("PL", "").upper() != "PACBIO"
+            not group.get("ID")
+            or group.get("PL", "").upper() != PACBIO_REQUIRED_PLATFORM_TAG
             for group in groups
         )
     ):
         raise UsageError(
-            f"The {PACBIO_LICENSE} requires PL:PACBIO on every input read group."
+            f"The {PACBIO_LICENSE} requires PL:{PACBIO_REQUIRED_PLATFORM_TAG} "
+            "on every input read group."
         )
     if len({group["SM"] for group in groups if group.get("SM")}) > 1:
         raise UsageError("Paraphase needs an alignment for a single sample.")
@@ -141,7 +146,7 @@ def _require_pacbio_reads(aln: Alignment, header: str, work: Path) -> None:
     if unassigned:
         raise UsageError(
             f"The {PACBIO_LICENSE} requires PacBio reads: {unassigned} records lack "
-            "a declared PL:PACBIO read group."
+            f"a declared PL:{PACBIO_REQUIRED_PLATFORM_TAG} read group."
         )
 
 

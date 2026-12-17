@@ -2,9 +2,21 @@
   box-sizing: border-box;
 }
 
+:root:has([data-testid="dev-build-bar"]) {
+  --dev-build-bar-height: 22px;
+}
+
+html {
+  height: 100%;
+  overflow: clip;
+}
+
 body {
+  position: relative;
+  height: 100%;
   margin: 0;
-  overflow: hidden;
+  padding-bottom: var(--dev-build-bar-height, 0px);
+  overflow: clip;
   background: var(--c-bg);
   color: var(--c-text);
   font: 14px/1.45 var(--font-sans);
@@ -49,10 +61,11 @@ button:disabled {
   display: grid;
   grid-template: 48px minmax(0, 1fr) / 236px minmax(0, 1fr);
   grid-template-areas: "side top" "side content";
-  height: 100dvh;
+  height: calc(100dvh - var(--dev-build-bar-height, 0px));
 }
 
 .sidebar {
+  position: relative;
   grid-area: side;
   padding: 12px 10px;
   display: flex;
@@ -247,10 +260,12 @@ select {
   border-radius: var(--r-sm);
 }
 main {
+  position: relative;
   grid-area: content;
   container: main / inline-size;
   min-width: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   overscroll-behavior: contain;
 }
 main:focus {
@@ -258,7 +273,7 @@ main:focus {
 }
 .page {
   --page-width: var(--page-standard);
-  --page-outset: calc(var(--v2-pad) + (100cqw - min(var(--page-width), 100cqw)) / 2);
+  --page-outset: calc(var(--v2-pad) + round(down, max(0px, (100cqw - min(var(--page-width), 100cqw)) / 2), 1px));
   min-height: 100%;
   max-width: var(--page-width);
   margin-inline: auto;
@@ -267,9 +282,15 @@ main:focus {
 .page[data-width="narrow"] {
   --page-width: var(--page-narrow);
 }
+.page[data-width="inventory"] {
+  --page-width: var(--page-inventory);
+}
 .page[data-width="wide"] {
   --page-width: 100%;
   padding-block-start: 14px;
+}
+.page:has(.person-body.with-tasks) {
+  --page-width: 1240px;
 }
 h1 {
   margin: 0;
@@ -287,7 +308,6 @@ h2 {
   text-wrap: balance;
 }
 p {
-  max-width: 72ch;
   color: var(--c-text-2);
   text-wrap: pretty;
 }
@@ -299,9 +319,12 @@ p {
   gap: 12px 20px;
   margin-bottom: var(--section-gap);
 }
+.heading > div:first-child {
+  flex: 1 1 16rem;
+  min-inline-size: 0;
+}
 .heading p {
   margin: 4px 0 0;
-  max-width: 64ch;
 }
 .heading .person-folder {
   display: flex;
@@ -451,7 +474,7 @@ ul.disk-note {
   inset: 0;
   inline-size: min(21rem, calc(100% - var(--sp-6)));
   max-inline-size: none;
-  block-size: 100%;
+  block-size: calc(100% - var(--dev-build-bar-height, 0px));
   max-block-size: none;
   margin: 0;
   padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);

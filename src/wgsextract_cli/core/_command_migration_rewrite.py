@@ -12,9 +12,9 @@ import shlex
 import stat
 import sys
 import tempfile
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePath
 from types import MappingProxyType
 from typing import Any
 
@@ -100,7 +100,7 @@ def _rewrite_name_field(
     return False
 
 
-def _renamed_arguments(command: str) -> Mapping[str, str]:
+def _renamed_arguments(command: str) -> Mapping[str, str | bool]:
     from .command_migration import RENAMED_COMMAND_ARGUMENTS
 
     return RENAMED_COMMAND_ARGUMENTS.get(command, {})
@@ -112,15 +112,263 @@ def _is_legacy_custom_extract(command: str) -> bool:
     return command == LEGACY_CUSTOM_EXTRACT
 
 
-def _rewritten_params(old: str, current: object) -> dict[str, Any] | None:
+def _param_value(value: str | bool) -> str | bool:
+    return True if value == "true" else value
+
+
+_LEGACY_LIBRARY_PARAM_NAMES = ("target_root", "dataset_library", "genome_library")
+_LEGACY_LIBRARY_FLAGS = ("--target-root", "--dataset-library", "--genome-library")
+
+
+def _is_legacy_library_command(command: str) -> bool:
+    from .command_migration import LEGACY_LIBRARY_COMMANDS
+
+    return command in LEGACY_LIBRARY_COMMANDS
+
+
+def _is_legacy_ref_library(command: str) -> bool:
+    from .command_migration import LEGACY_REF_LIBRARY
+
+    return command == LEGACY_REF_LIBRARY
+
+
+def _is_legacy_ref_dense_sa(command: str) -> bool:
+    from .command_migration import LEGACY_REF_DENSE_SA
+
+    return command == LEGACY_REF_DENSE_SA
+
+
+def _resolved_ref_library_command(document: Mapping[str, Any]) -> str:
+    """Choose ``ref list``, ``ref remove``, or ``ref get`` from saved CLI provenance."""
+    provenance = document.get("provenance")
+    if isinstance(provenance, Mapping):
+        params = provenance.get("params")
+        if isinstance(params, Mapping):
+            if params.get("list") is True:
+                return "ref list"
+            if params.get("delete"):
+                return "ref remove"
+            if params.get("install"):
+                return "ref get"
+        argv = provenance.get("argv")
+        if isinstance(argv, list) and all(isinstance(arg, str) for arg in argv):
+            if "--list" in argv:
+                return "ref list"
+            if any(arg == "--delete" or arg.startswith("--delete=") for arg in argv):
+                return "ref remove"
+            if any(arg == "--install" or arg.startswith("--install=") for arg in argv):
+                return "ref get"
+    details = document.get("details")
+    if isinstance(details, Mapping):
+        if "genomes" in details:
+            return "ref list"
+        if "deleted" in details and "bytes_freed" in details:
+            return "ref remove"
+    return "ref get"
+
+
+def _strip_interval_argv(args: list[str]) -> list[str]:
+    """Drop ``--interval N`` from dense-SA list/delete argv where it is invalid."""
+    if not any(arg in ("--list", "--delete") for arg in args):
+        return args
+    cleaned: list[str] = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--":
+            cleaned.extend(args[index:])
+            break
+        if arg == "--interval":
+            index += 2
+            continue
+        if arg.startswith("--interval="):
+            index += 1
+            continue
+        cleaned.append(arg)
+        index += 1
+    return cleaned
+
+
+_RETAINED_SUBCOMMANDS: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        "info": frozenset({"chip"}),
+    }
+)
+
+_VALUE_OPTIONS = frozenset(
+    {
+        "--input",
+        "-i",
+        "--outdir",
+        "-o",
+        "--ref",
+        "--genome",
+        "--threads",
+        "-t",
+        "--memory",
+        "-m",
+        "--tmp-dir",
+        "--config",
+        "--log-file",
+        "--log-dir",
+        "--result-file",
+        "--parent-pid",
+        "--parent-run",
+        "--root-run",
+        "--run-step",
+        "--read-scope",
+        "--allow-online-only",
+        "--network",
+        "--working-copies",
+        "--working-copy-dir",
+        "--working-copy-max-size",
+        "--working-copy-idle-hours",
+        "--format",
+    }
+)
+
+
+def _has_retained_subcommand(old: str, args: Sequence[str]) -> bool:
+    retained = _RETAINED_SUBCOMMANDS.get(old)
+    if not retained:
+        return False
+    index = 0
+    while index < len(args):
+        token = args[index]
+        if token == "--":
+            return False
+        if token in _VALUE_OPTIONS:
+            index += 2
+            continue
+        if token.startswith("-"):
+            index += 1
+            continue
+        return token in retained
+    return False
+
+
+def _vcf_info_argv(args: list[str]) -> list[str]:
+    has_vcf_input = any(
+        arg == "--vcf-input" or arg.startswith("--vcf-input=") for arg in args
+    )
+    rewritten: list[str] = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--":
+            rewritten.extend(args[index:])
+            break
+        if arg in ("--outdir", "-o"):
+            index += 2
+            continue
+        if arg.startswith("--outdir=") or (arg.startswith("-o") and len(arg) > 2):
+            index += 1
+            continue
+        if has_vcf_input:
+            if arg in ("--input", "-i"):
+                index += 2
+                continue
+            if arg.startswith("--input=") or (arg.startswith("-i") and len(arg) > 2):
+                index += 1
+                continue
+        if arg == "--vcf-input":
+            rewritten.append("--input")
+        elif arg.startswith("--vcf-input="):
+            rewritten.append("--input=" + arg.partition("=")[2])
+        else:
+            rewritten.append(arg)
+        index += 1
+    return rewritten
+
+
+def _is_legacy_vcf_info(command: str) -> bool:
+    from .command_migration import LEGACY_VCF_INFO
+
+    return command == LEGACY_VCF_INFO
+
+
+def _rewritten_params(
+    old: str, current: object, *, for_job: bool = False
+) -> dict[str, Any] | None:
     params = current if isinstance(current, dict) else {}
-    if _is_legacy_custom_extract(old) and params.get("region") in READS_EXTRACT_PRESETS:
-        params = dict(params)
-        params["literal_region"] = params.pop("region")
-        return params
+    updated = dict(params)
+    changed = False
+    if (
+        _is_legacy_custom_extract(old)
+        and updated.get("region") in READS_EXTRACT_PRESETS
+    ):
+        updated["literal_region"] = updated.pop("region")
+        changed = True
+    if _is_legacy_library_command(old):
+        for legacy_key in _LEGACY_LIBRARY_PARAM_NAMES:
+            if legacy_key in updated:
+                value = updated.pop(legacy_key)
+                if updated.get("mygenomes_library") is None:
+                    updated["mygenomes_library"] = value
+                changed = True
+    if _is_legacy_ref_library(old):
+        if "install" in updated and "genome" not in updated:
+            updated["genome"] = updated.pop("install")
+            changed = True
+    if _is_legacy_ref_dense_sa(old):
+        if updated.get("list_files") or updated.get("list") or updated.get("delete"):
+            if "interval" in updated:
+                updated.pop("interval", None)
+                changed = True
+    if _is_legacy_vcf_info(old):
+        if "vcf_input" in updated:
+            vcf_input = updated.pop("vcf_input")
+            if vcf_input:
+                updated["input"] = vcf_input
+            changed = True
+        if for_job and "outdir" in updated:
+            updated.pop("outdir")
+            changed = True
     if added := _renamed_arguments(old):
-        return {**params, **added}
-    return None
+        updated.update({k: _param_value(v) for k, v in added.items()})
+        changed = True
+    return updated if changed else None
+
+
+def _canonicalize_library_argv(args: list[str]) -> list[str] | None:
+    """Rewrite retired library-folder flags to ``--mygenomes-library``."""
+    rewritten = args.copy()
+    changed = False
+    for index, arg in enumerate(args):
+        if arg == "--":
+            break
+        if arg in _LEGACY_LIBRARY_FLAGS:
+            rewritten[index] = "--mygenomes-library"
+            changed = True
+            continue
+        for flag in _LEGACY_LIBRARY_FLAGS:
+            if arg.startswith(f"{flag}="):
+                rewritten[index] = "--mygenomes-library=" + arg.partition("=")[2]
+                changed = True
+                break
+    return rewritten if changed else None
+
+
+def _rewrite_ref_library_argv(args: list[str]) -> list[str] | None:
+    """Rewrite legacy reference-library mode flags to ``ref list|get|remove``."""
+    rest: list[str] = []
+    verb: str | None = None
+    for arg in args:
+        if arg == "--list":
+            verb = "list"
+        elif arg == "--delete":
+            verb = "remove"
+        elif arg.startswith("--delete="):
+            verb = "remove"
+            rest.append(arg.partition("=")[2])
+        elif arg == "--install":
+            verb = "get"
+        elif arg.startswith("--install="):
+            verb = "get"
+            rest.append(arg.partition("=")[2])
+        else:
+            rest.append(arg)
+    return ["ref", verb, *rest] if verb else None
 
 
 def _custom_region_argv(args: list[str]) -> list[str] | None:
@@ -148,21 +396,26 @@ def _custom_region_argv(args: list[str]) -> list[str] | None:
 
 
 def _renamed_argv(old: str, new: str) -> list[str]:
-    return [
-        *new.split(),
-        *(
-            arg
-            for key, value in _renamed_arguments(old).items()
-            for arg in ("--" + key.replace("_", "-"), value)
-        ),
-    ]
+    argv = new.split()
+    for key, value in _renamed_arguments(old).items():
+        flag = "--" + key.replace("_", "-")
+        if isinstance(value, bool):
+            if value:
+                argv.append(flag)
+        elif value == "true":
+            argv.append(flag)
+        else:
+            argv.extend((flag, value))
+    return argv
 
 
 def _rewrite_op(mapping: dict[str, Any], renamed_ops: Mapping[str, str]) -> bool:
     old = mapping.get("op")
     if not isinstance(old, str) or not _rewrite_name_field(mapping, renamed_ops, "op"):
         return False
-    params = _rewritten_params(old.replace("/", " "), mapping.get("params"))
+    params = _rewritten_params(
+        old.replace("/", " "), mapping.get("params"), for_job=True
+    )
     if params is not None:
         mapping["params"] = params
     return True
@@ -173,15 +426,47 @@ def _rewrite_command_prefix(
 ) -> str | None:
     prefix = "wgsextract " if value.startswith("wgsextract ") else ""
     body = value[len(prefix) :]
+    # Bare-root commands that became groups (e.g. ``report`` -> ``report make``,
+    # ``lookup`` -> ``lookup variant``) must not re-match their own targets.
+    for target in set(renamed_commands.values()):
+        if body == target or (body.startswith(target) and body[len(target)].isspace()):
+            return None
     for old, new in sorted(
         renamed_commands.items(), key=lambda item: len(item[0]), reverse=True
     ):
         if body == old or (body.startswith(old) and body[len(old)].isspace()):
             args = body[len(old) :]
+            if old in _RETAINED_SUBCOMMANDS:
+                try:
+                    tokens = shlex.split(args)
+                except ValueError:
+                    tokens = args.split()
+                if _has_retained_subcommand(old, tokens):
+                    return None
+            if _is_legacy_ref_library(old):
+                with contextlib.suppress(ValueError):
+                    if (
+                        lib := _rewrite_ref_library_argv(shlex.split(args))
+                    ) is not None:
+                        return f"{prefix}{shlex.join(lib)}"
+            if _is_legacy_ref_dense_sa(old):
+                with contextlib.suppress(ValueError):
+                    stripped = _strip_interval_argv(shlex.split(args))
+                    args = (" " + shlex.join(stripped)) if stripped else ""
             if _is_legacy_custom_extract(old):
                 with contextlib.suppress(ValueError):
                     if (literal := _custom_region_argv(shlex.split(args))) is not None:
                         args = " " + shlex.join(literal)
+            elif _is_legacy_library_command(old) and args:
+                with contextlib.suppress(ValueError):
+                    if (
+                        canonical := _canonicalize_library_argv(shlex.split(args))
+                    ) is not None:
+                        args = " " + shlex.join(canonical)
+            elif _is_legacy_vcf_info(old) and args.strip():
+                with contextlib.suppress(ValueError):
+                    cleaned = _vcf_info_argv(shlex.split(args))
+                    args = (" " + shlex.join(cleaned)) if cleaned else ""
             return f"{prefix}{shlex.join(_renamed_argv(old, new))}{args}"
     return None
 
@@ -261,12 +546,26 @@ def _rewrite_step_argv(
 ) -> list[str] | None:
     if not isinstance(argv, list) or not all(isinstance(arg, str) for arg in argv):
         return None
+    for target in set(renamed_commands.values()):
+        target_words = target.split()
+        if argv[: len(target_words)] == target_words:
+            return None
     for old in sorted(renamed_commands, key=len, reverse=True):
         words = old.split()
         if argv[: len(words)] == words:
             args = argv[len(words) :]
+            if _has_retained_subcommand(old, args):
+                return None
+            if _is_legacy_ref_library(old) and (lib := _rewrite_ref_library_argv(args)):
+                return lib
+            if _is_legacy_ref_dense_sa(old):
+                args = _strip_interval_argv(args)
             if _is_legacy_custom_extract(old):
                 args = _custom_region_argv(args) or args
+            elif _is_legacy_library_command(old):
+                args = _canonicalize_library_argv(args) or args
+            elif _is_legacy_vcf_info(old):
+                args = _vcf_info_argv(args)
             return [*_renamed_argv(old, renamed_commands[old]), *args]
     return None
 
@@ -278,10 +577,10 @@ def _rewrite_step_journal(
     if not isinstance(workflow, str) or not isinstance(steps, dict):
         return False
     # Some workflow identifiers (e.g. the reads realignment workflow) were
-    # not renamed with their commands. Only change the one tied to its path.
+    # not renamed with their commands. Only change the ones tied to their path.
     current = (
-        "annotate chain"
-        if renamed_commands.get(workflow) == "annotate chain"
+        renamed_commands[workflow]
+        if renamed_commands.get(workflow) in {"annotate chain", "workflow run"}
         else workflow
     )
     changed = current != workflow
@@ -291,7 +590,7 @@ def _rewrite_step_journal(
             continue
         old_params = record.get("params")
         new_params = old_params
-        if workflow == "analyze comprehensive" and isinstance(old_params, dict):
+        if current == "workflow run" and isinstance(old_params, dict):
             if (
                 argv := _rewrite_step_argv(old_params.get("command"), renamed_commands)
             ) is not None:
@@ -327,13 +626,40 @@ def _rewrite_result_dict(
     document: dict[str, Any], renamed_commands: Mapping[str, str]
 ) -> bool:
     old = document.get("command")
-    changed = _rewrite_name_field(document, renamed_commands)
-    if changed and isinstance(old, str):
+    if isinstance(old, str) and _is_legacy_ref_library(old):
+        target = _resolved_ref_library_command(document)
+        document["command"] = target
+        changed = True
         provenance = document.get("provenance")
-        if isinstance(provenance, dict):
-            params = _rewritten_params(old, provenance.get("params"))
-            if params is not None:
-                provenance["params"] = params
+        if isinstance(provenance, dict) and isinstance(
+            prov_params := provenance.get("params"), dict
+        ):
+            updated = dict(prov_params)
+            if target == "ref list":
+                updated.pop("list", None)
+            elif target == "ref remove":
+                if "delete" in updated:
+                    value = updated.pop("delete")
+                    if bool(provenance.get("argv")) or "genome" in updated:
+                        updated.setdefault("ref_genome", value)
+                    else:
+                        updated["genome"] = value
+            elif target == "ref get":
+                if "install" in updated:
+                    value = updated.pop("install")
+                    if bool(provenance.get("argv")) or "genome" in updated:
+                        updated.setdefault("ref_genome", value)
+                    else:
+                        updated["genome"] = value
+            provenance["params"] = updated
+    else:
+        changed = _rewrite_name_field(document, renamed_commands)
+        if changed and isinstance(old, str):
+            provenance = document.get("provenance")
+            if isinstance(provenance, dict):
+                params = _rewritten_params(old, provenance.get("params"))
+                if params is not None:
+                    provenance["params"] = params
 
     run = document.get("run")
     children = run.get("children") if isinstance(run, dict) else None
@@ -357,10 +683,19 @@ def _rewrite_result_dict(
     changed |= _rewrite_result_runs(document.get("metrics"), renamed_commands)
 
     details = document.get("details")
-    if isinstance(details, dict) and _rewrite_report_sections(
-        details.get("sections"), renamed_commands
-    ):
-        changed = True
+    if isinstance(details, dict):
+        if _rewrite_report_sections(details.get("sections"), renamed_commands):
+            changed = True
+        interpretation = details.get("interpretation")
+        if isinstance(interpretation, dict):
+            command = interpretation.get("command")
+            if (
+                isinstance(command, str)
+                and (rewritten := _rewrite_command_prefix(command, renamed_commands))
+                is not None
+            ):
+                interpretation["command"] = rewritten
+                changed = True
     return changed
 
 
@@ -444,17 +779,23 @@ def _is_remote_cohort_path(value: str) -> bool:
     )
 
 
-def _file_sha256(path: Path) -> str | None:
+def _file_sha256_checked(path: Path) -> tuple[str | None, bool]:
+    """Return ``(sha256, unreadable_or_error)`` for ``path``."""
     try:
         if not path.is_file():
-            return None
+            return None, True
         digest = hashlib.sha256()
         with path.open("rb") as stream:
             while chunk := stream.read(1 << 20):
                 digest.update(chunk)
-        return digest.hexdigest()
+        return digest.hexdigest(), False
     except OSError:
-        return None
+        return None, True
+
+
+def _file_sha256(path: Path) -> str | None:
+    digest, _ = _file_sha256_checked(path)
+    return digest
 
 
 def _cohort_result_bindings(document: dict[str, Any]) -> Iterator[dict[str, Any]]:
@@ -476,11 +817,17 @@ def _cohort_result_bindings(document: dict[str, Any]) -> Iterator[dict[str, Any]
 def _rewrite_cohort_bindings(
     cohort_path: Path,
     document: dict[str, Any],
-    rewritten_by_path: Mapping[Path, tuple[str, str]],
+    rewritten_by_path: Mapping[tuple[str, ...], tuple[str, str]],
     prior_digests: Mapping[str, str],
-) -> bool:
-    """Update ``wgsextract.cohort/1`` SHA-256 bindings only when original hash matched."""
+) -> tuple[bool, bool]:
+    """Update ``wgsextract.cohort/1`` SHA-256 bindings only when original hash matched.
+
+    Returns ``(changed, had_unreadable_target)`` where ``had_unreadable_target``
+    is ``True`` when a binding matching ``prior_digests`` could not resolve or
+    read its referenced result file.
+    """
     changed = False
+    had_unreadable_target = False
     base = cohort_path.parent
     for binding in _cohort_result_bindings(document):
         raw_path, raw_sha = binding.get("path"), binding.get("sha256")
@@ -497,21 +844,27 @@ def _rewrite_cohort_bindings(
         try:
             target = (base / Path(raw_path).expanduser()).resolve()
         except (OSError, ValueError, RuntimeError):
+            if recorded_sha in prior_digests:
+                had_unreadable_target = True
             continue
         if _is_remote_cohort_path(str(target)):
             continue
 
-        if target in rewritten_by_path:
-            old_sha, new_sha = rewritten_by_path[target]
+        target_key = _path_parts(target)
+        if target_key in rewritten_by_path:
+            old_sha, new_sha = rewritten_by_path[target_key]
             if recorded_sha == old_sha:
                 binding["sha256"] = new_sha
                 changed = True
         elif recorded_sha in prior_digests:
             expected_new = prior_digests[recorded_sha]
-            if _file_sha256(target) == expected_new:
+            actual_sha, unreadable = _file_sha256_checked(target)
+            if unreadable:
+                had_unreadable_target = True
+            elif actual_sha == expected_new:
                 binding["sha256"] = expected_new
                 changed = True
-    return changed
+    return changed, had_unreadable_target
 
 
 def _is_network_root(raw: str | os.PathLike[str]) -> bool:
@@ -554,14 +907,23 @@ def _atomic_rewrite_text(path: Path, text: str, *, mode: int | None = None) -> N
         raise
 
 
-def _is_excluded(path: Path, excluded: frozenset[Path]) -> bool:
-    return bool(excluded) and (
-        path in excluded or any(parent in excluded for parent in path.parents)
-    )
+def _path_parts(path: PurePath) -> tuple[str, ...]:
+    return tuple(str(part) for part in path.parts)
+
+
+def _is_excluded(path: PurePath, excluded: Collection[PurePath]) -> bool:
+    if not excluded:
+        return False
+    path_parts = _path_parts(path)
+    for ex in excluded:
+        ex_parts = _path_parts(ex)
+        if len(path_parts) >= len(ex_parts) and path_parts[: len(ex_parts)] == ex_parts:
+            return True
+    return False
 
 
 def _resolve_root(
-    root: Path, excluded: frozenset[Path], *, check_network: bool = True
+    root: Path, excluded: Collection[PurePath], *, check_network: bool = True
 ) -> Path | None:
     """Resolve an existing non-excluded root, following top-level directory symlinks only."""
     if check_network and _is_network_root(root):
@@ -575,15 +937,69 @@ def _resolve_root(
     return None if _is_excluded(resolved, excluded) else resolved
 
 
-def _resolved_excludes(exclude_dirs: Sequence[Path]) -> frozenset[Path]:
-    excluded: set[Path] = set()
-    for folder in exclude_dirs:
-        if _is_network_root(folder):
+def _resolve_exclude_path(folder: Path, *, keep_missing: bool = False) -> Path | None:
+    if _is_network_root(folder):
+        return None
+    expanded = Path(os.path.expanduser(os.fspath(folder)))
+    if _is_network_root(expanded):
+        return None
+    try:
+        if keep_missing:
+            return expanded.resolve(strict=False)
+        if expanded.exists():
+            return expanded.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    return None
+
+
+def _resolved_excludes(
+    exclude_dirs: Sequence[Path],
+    *,
+    reserved_exclude_dirs: Sequence[Path] = (),
+    keep_missing: bool = False,
+) -> tuple[Path, ...]:
+    excluded: list[Path] = []
+    seen: set[tuple[str, ...]] = set()
+    for folder, allow_missing in (
+        *((f, keep_missing) for f in exclude_dirs),
+        *((f, True) for f in reserved_exclude_dirs),
+    ):
+        resolved = _resolve_exclude_path(folder, keep_missing=allow_missing)
+        if resolved is None:
             continue
-        with contextlib.suppress(OSError):
-            if folder.exists():
-                excluded.add(folder.resolve())
-    return frozenset(excluded)
+        key = _path_parts(resolved)
+        if key not in seen:
+            seen.add(key)
+            excluded.append(resolved)
+    return tuple(excluded)
+
+
+def _has_owner_guard(directory: Path) -> bool:
+    try:
+        return os.path.lexists(directory / "owner.guard")
+    except OSError:
+        return True
+
+
+def _is_guarded_top_level_target(
+    resolved: Path, allowed_guarded: Collection[tuple[str, ...]]
+) -> bool:
+    """Return True if ``resolved`` is a guarded directory (or file inside one)
+    not explicitly exempted via ``allowed_guarded``."""
+    if _path_parts(resolved) in allowed_guarded:
+        return False
+    try:
+        if resolved.is_dir():
+            return _has_owner_guard(resolved)
+        if resolved.is_file():
+            parent = resolved.parent
+            if _path_parts(parent) in allowed_guarded:
+                return False
+            return _has_owner_guard(parent)
+    except OSError:
+        return True
+    return False
 
 
 def _read_checksum_manifest_targets(manifest: Path) -> set[Path]:
@@ -626,13 +1042,17 @@ def _read_checksum_manifest_targets(manifest: Path) -> set[Path]:
 def _collect_walk_targets(
     roots: Sequence[Path],
     *,
-    exclude_dirs: frozenset[Path] = frozenset(),
+    exclude_dirs: Collection[PurePath] = (),
     check_network: bool = True,
+    skip_guarded_subdirs: bool = False,
+    allow_guarded_roots: Collection[PurePath] = (),
+    on_walk_error: Callable[[OSError], None] | None = None,
 ) -> tuple[list[Path], dict[Path, Path]]:
     """Collect candidate records and any paths protected by ``SHA256SUMS`` manifests."""
-    seen_dirs: set[Path] = set()
-    seen_files: set[Path] = set()
-    seen_manifests: set[Path] = set()
+    seen_dirs: set[tuple[str, ...]] = set()
+    seen_files: set[tuple[str, ...]] = set()
+    seen_manifests: set[tuple[str, ...]] = set()
+    allowed_guarded = {_path_parts(p) for p in allow_guarded_roots}
     record_files: list[Path] = []
     manifest_files: list[Path] = []
 
@@ -643,20 +1063,26 @@ def _collect_walk_targets(
             resolved = candidate.resolve()
         except OSError:
             return
-        if resolved not in seen_manifests:
-            seen_manifests.add(resolved)
+        key = _path_parts(resolved)
+        if key not in seen_manifests:
+            seen_manifests.add(key)
             manifest_files.append(candidate)
 
     for root in roots:
         resolved_root = _resolve_root(root, exclude_dirs, check_network=check_network)
         if resolved_root is None:
             continue
+        if skip_guarded_subdirs and _is_guarded_top_level_target(
+            resolved_root, allowed_guarded
+        ):
+            continue
         for parent in resolved_root.parents:
             _record_manifest(parent / _CHECKSUM_MANIFEST_NAME)
+        resolved_root_key = _path_parts(resolved_root)
         try:
             if root.is_file():
-                if resolved_root not in seen_files:
-                    seen_files.add(resolved_root)
+                if resolved_root_key not in seen_files:
+                    seen_files.add(resolved_root_key)
                     record_files.append(root)
                 continue
             if not root.is_dir():
@@ -664,19 +1090,24 @@ def _collect_walk_targets(
         except OSError:
             continue
 
-        if resolved_root in seen_dirs:
+        if resolved_root_key in seen_dirs:
             continue
-        for dirpath, dirnames, filenames in os.walk(resolved_root, followlinks=False):
+        for dirpath, dirnames, filenames in os.walk(
+            resolved_root, followlinks=False, onerror=on_walk_error
+        ):
             current = Path(dirpath)
             try:
                 resolved_dir = current.resolve()
             except OSError:
                 dirnames[:] = []
                 continue
-            if resolved_dir in seen_dirs or resolved_dir in exclude_dirs:
+            resolved_dir_key = _path_parts(resolved_dir)
+            if resolved_dir_key in seen_dirs or _is_excluded(
+                resolved_dir, exclude_dirs
+            ):
                 dirnames[:] = []
                 continue
-            seen_dirs.add(resolved_dir)
+            seen_dirs.add(resolved_dir_key)
 
             kept: list[str] = []
             for name in sorted(dirnames):
@@ -684,9 +1115,13 @@ def _collect_walk_targets(
                     continue
                 child = current / name
                 try:
-                    if child.is_symlink() or child.resolve() in exclude_dirs:
+                    if child.is_symlink() or _is_excluded(
+                        child.resolve(), exclude_dirs
+                    ):
                         continue
                 except OSError:
+                    continue
+                if skip_guarded_subdirs and _has_owner_guard(child):
                     continue
                 kept.append(name)
             dirnames[:] = kept
@@ -706,8 +1141,9 @@ def _collect_walk_targets(
                     resolved_file = candidate.resolve()
                 except OSError:
                     continue
-                if resolved_file not in seen_files:
-                    seen_files.add(resolved_file)
+                resolved_file_key = _path_parts(resolved_file)
+                if resolved_file_key not in seen_files:
+                    seen_files.add(resolved_file_key)
                     record_files.append(candidate)
 
     protected: dict[Path, Path] = {}
@@ -724,25 +1160,51 @@ def _migrate_paths_with_digests(
     renamed_commands: Mapping[str, str],
     renamed_ops: Mapping[str, str],
     exclude_dirs: Sequence[Path] = (),
+    reserved_exclude_dirs: Sequence[Path] = (),
+    skip_guarded_subdirs: bool = False,
+    allow_guarded_roots: Collection[PurePath] = (),
     prior_digests: Mapping[str, str] = MappingProxyType({}),
     missing_roots: tuple[str, ...] = (),
     on_before_rewrite: Callable[[str, str], None] | None = None,
-) -> tuple[MigrationSummary, dict[str, str], dict[Path, tuple[str, str]]]:
-    excluded = _resolved_excludes(exclude_dirs)
+) -> tuple[
+    MigrationSummary,
+    dict[str, str],
+    dict[tuple[str, ...], tuple[str, str]],
+    tuple[Path, ...],
+]:
+    excluded = _resolved_excludes(
+        exclude_dirs, reserved_exclude_dirs=reserved_exclude_dirs
+    )
+    allowed_guarded = {_path_parts(p) for p in allow_guarded_roots}
     scanned = rewritten = unchanged = skipped = 0
     skipped_files: list[str] = []
+    skipped_roots: list[str] = []
     existing_roots: list[str] = []
-    seen_roots: set[Path] = set()
+    seen_roots: set[tuple[str, ...]] = set()
     for root in roots:
         resolved = _resolve_root(root, excluded)
-        if resolved is not None and resolved not in seen_roots:
-            seen_roots.add(resolved)
-            existing_roots.append(str(resolved))
+        if resolved is not None:
+            key = _path_parts(resolved)
+            if skip_guarded_subdirs and _is_guarded_top_level_target(
+                resolved, allowed_guarded
+            ):
+                resolved_str = str(resolved)
+                if resolved_str not in skipped_roots:
+                    skipped_roots.append(resolved_str)
+                continue
+            if key not in seen_roots:
+                seen_roots.add(key)
+                existing_roots.append(str(resolved))
 
-    rewritten_by_path: dict[Path, tuple[str, str]] = {}
+    rewritten_by_path: dict[tuple[str, ...], tuple[str, str]] = {}
     rewritten_digests: dict[str, str] = {}
     cohort_docs: list[tuple[Path, dict[str, Any]]] = []
-    record_files, protected = _collect_walk_targets(roots, exclude_dirs=excluded)
+    record_files, protected = _collect_walk_targets(
+        roots,
+        exclude_dirs=excluded,
+        skip_guarded_subdirs=skip_guarded_subdirs,
+        allow_guarded_roots=allow_guarded_roots,
+    )
 
     for path in record_files:
         scanned += 1
@@ -830,7 +1292,7 @@ def _migrate_paths_with_digests(
             logging.warning(
                 "Skipping checksum-protected file %s during migration (covered by %s); "
                 "copy it outside the signed bundle before running "
-                "'wgsextract mygenomes migrate'.",
+                "'wgsextract library migrate'.",
                 path,
                 protected[resolved_path],
             )
@@ -870,7 +1332,7 @@ def _migrate_paths_with_digests(
             skipped_files.append(str(path))
             continue
         if resolved_path is not None:
-            rewritten_by_path[resolved_path] = (old_sha, new_sha)
+            rewritten_by_path[_path_parts(resolved_path)] = (old_sha, new_sha)
         rewritten_digests[old_sha] = new_sha
         rewritten += 1
 
@@ -897,9 +1359,11 @@ def _migrate_paths_with_digests(
             roots=tuple(existing_roots),
             skipped_files=tuple(skipped_files),
             missing_roots=missing_roots,
+            skipped_roots=tuple(skipped_roots),
         ),
         rewritten_digests,
         rewritten_by_path,
+        tuple(Path(p) for p in cohort_skipped_files),
     )
 
 
@@ -907,7 +1371,7 @@ def _write_cohort_updates(
     cohort_docs: Sequence[tuple[Path, dict[str, Any]]],
     *,
     protected: Mapping[Path, Path],
-    rewritten_by_path: Mapping[Path, tuple[str, str]],
+    rewritten_by_path: Mapping[tuple[str, ...], tuple[str, str]],
     prior_digests: Mapping[str, str],
 ) -> tuple[int, int, int, list[str]]:
     """Rewrite cohort manifests whose referenced result SHA-256 digests changed."""
@@ -915,10 +1379,23 @@ def _write_cohort_updates(
     skipped_files: list[str] = []
     has_digests = bool(rewritten_by_path or prior_digests)
     for cohort_path, document in cohort_docs:
-        if not has_digests or not _rewrite_cohort_bindings(
-            cohort_path, document, rewritten_by_path, prior_digests
-        ):
+        if not has_digests:
             unchanged += 1
+            continue
+        changed, had_unreadable_target = _rewrite_cohort_bindings(
+            cohort_path, document, rewritten_by_path, prior_digests
+        )
+        if not changed:
+            if had_unreadable_target:
+                logging.warning(
+                    "Could not verify referenced result file(s) for cohort manifest %s "
+                    "during migration; retaining pending cohort repair.",
+                    cohort_path,
+                )
+                skipped += 1
+                skipped_files.append(str(cohort_path))
+            else:
+                unchanged += 1
             continue
         resolved_cohort: Path | None = None
         with contextlib.suppress(OSError):
@@ -927,7 +1404,7 @@ def _write_cohort_updates(
             logging.warning(
                 "Skipping checksum-protected cohort manifest %s during migration "
                 "(covered by %s); copy it outside the signed bundle before running "
-                "'wgsextract mygenomes migrate'.",
+                "'wgsextract library migrate'.",
                 cohort_path,
                 protected[resolved_cohort],
             )
@@ -947,6 +1424,14 @@ def _write_cohort_updates(
             skipped_files.append(str(cohort_path))
             continue
         rewritten += 1
+        if had_unreadable_target:
+            logging.warning(
+                "Could not verify all referenced result file(s) for cohort manifest %s "
+                "during migration; retaining pending cohort repair.",
+                cohort_path,
+            )
+            skipped += 1
+            skipped_files.append(str(cohort_path))
     return rewritten, unchanged, skipped, skipped_files
 
 
@@ -955,48 +1440,124 @@ def _repair_cohorts_in_roots(
     *,
     version: int,
     exclude_dirs: Sequence[Path],
-    rewritten_by_path: Mapping[Path, tuple[str, str]],
+    reserved_exclude_dirs: Sequence[Path] = (),
+    skip_guarded_subdirs: bool = False,
+    rewritten_by_path: Mapping[tuple[str, ...], tuple[str, str]],
     prior_digests: Mapping[str, str],
-) -> MigrationSummary:
-    """Rescan cohort files in already-migrated roots when new digests were produced."""
-    excluded = _resolved_excludes(exclude_dirs)
-    json_files, protected = _collect_walk_targets(
-        roots, exclude_dirs=excluded, check_network=False
-    )
+) -> tuple[MigrationSummary, set[str]]:
+    """Rescan cohort files in already-migrated roots when new digests were produced.
 
-    cohort_docs: list[tuple[Path, dict[str, Any]]] = []
-    for path in json_files:
-        try:
-            info = path.lstat()
-            if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_JSON_BYTES:
+    Returns ``(summary, failed_roots)`` where ``failed_roots`` names every input
+    root whose cohort repair could not complete cleanly (inaccessible or guarded
+    root, directory walk error, unreadable JSON file, or skipped/failed cohort
+    rewrite).
+    """
+    excluded = _resolved_excludes(
+        exclude_dirs, reserved_exclude_dirs=reserved_exclude_dirs
+    )
+    total_scanned = 0
+    total_rewritten = 0
+    total_unchanged = 0
+    total_skipped = 0
+    all_skipped_files: list[str] = []
+    all_skipped_roots: list[str] = []
+    failed_roots: set[str] = set()
+
+    for root in roots:
+        root_str = str(root)
+        resolved_root = _resolve_root(root, excluded, check_network=False)
+        if resolved_root is None:
+            failed_roots.add(root_str)
+            continue
+        if skip_guarded_subdirs and _is_guarded_top_level_target(resolved_root, ()):
+            failed_roots.add(root_str)
+            resolved_str = str(resolved_root)
+            if resolved_str not in all_skipped_roots:
+                all_skipped_roots.append(resolved_str)
+            continue
+
+        walk_failed = False
+
+        def _on_walk_error(exc: OSError, *, _root: str = root_str) -> None:
+            nonlocal walk_failed
+            walk_failed = True
+            logging.warning(
+                "Could not scan directory during cohort repair under %s: %s",
+                _root,
+                exc,
+            )
+
+        json_files, protected = _collect_walk_targets(
+            [root],
+            exclude_dirs=excluded,
+            check_network=False,
+            skip_guarded_subdirs=skip_guarded_subdirs,
+            on_walk_error=_on_walk_error,
+        )
+
+        cohort_docs: list[tuple[Path, dict[str, Any]]] = []
+        read_skipped = 0
+        for path in json_files:
+            if not path.name.lower().endswith(".json"):
                 continue
-            raw_bytes = path.read_bytes()
-        except OSError:
-            continue
+            try:
+                info = path.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_JSON_BYTES:
+                    continue
+                raw_bytes = path.read_bytes()
+            except OSError as exc:
+                logging.warning(
+                    "Skipping unreadable file during cohort repair %s: %s",
+                    path,
+                    exc,
+                )
+                read_skipped += 1
+                all_skipped_files.append(str(path))
+                continue
 
-        if _COHORT_SCHEMA_BYTES not in raw_bytes:
-            continue
+            if _COHORT_SCHEMA_BYTES not in raw_bytes:
+                continue
 
-        try:
-            document = json.loads(raw_bytes.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError, RecursionError):
-            continue
+            try:
+                document = json.loads(raw_bytes.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+                logging.warning(
+                    "Skipping corrupt cohort manifest during cohort repair %s: %s",
+                    path,
+                    exc,
+                )
+                read_skipped += 1
+                all_skipped_files.append(str(path))
+                continue
 
-        if isinstance(document, dict) and document.get("schema") == _COHORT_SCHEMA:
-            cohort_docs.append((path, document))
+            if isinstance(document, dict) and document.get("schema") == _COHORT_SCHEMA:
+                cohort_docs.append((path, document))
 
-    rewritten, unchanged, skipped, skipped_files = _write_cohort_updates(
-        cohort_docs,
-        protected=protected,
-        rewritten_by_path=rewritten_by_path,
-        prior_digests=prior_digests,
-    )
-    return MigrationSummary(
-        version=version,
-        scanned=len(cohort_docs),
-        rewritten=rewritten,
-        unchanged=unchanged,
-        skipped=skipped,
-        roots=(),
-        skipped_files=tuple(skipped_files),
+        rewritten, unchanged, write_skipped, skipped_files = _write_cohort_updates(
+            cohort_docs,
+            protected=protected,
+            rewritten_by_path=rewritten_by_path,
+            prior_digests=prior_digests,
+        )
+        total_scanned += len(cohort_docs) + read_skipped
+        total_rewritten += rewritten
+        total_unchanged += unchanged
+        total_skipped += read_skipped + write_skipped
+        all_skipped_files.extend(skipped_files)
+
+        if walk_failed or read_skipped > 0 or write_skipped > 0:
+            failed_roots.add(root_str)
+
+    return (
+        MigrationSummary(
+            version=version,
+            scanned=total_scanned,
+            rewritten=total_rewritten,
+            unchanged=total_unchanged,
+            skipped=total_skipped,
+            roots=(),
+            skipped_files=tuple(dict.fromkeys(all_skipped_files)),
+            skipped_roots=tuple(all_skipped_roots),
+        ),
+        failed_roots,
     )

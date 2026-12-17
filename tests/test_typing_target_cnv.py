@@ -13,12 +13,8 @@ from typing import Any
 
 import pytest
 
-from tests.htslib_helpers import (
-    needs_htslib,
-    needs_tools,
-    run_wgsextract,
-    sam_to_bam,
-)
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vep_pgs_helpers import BGZF_EOF, bgzf_block, bgzip_index_fast
 from wgsextract_cli import api
@@ -317,7 +313,7 @@ def test_1285_masked_y_in_declared_female_is_not_applicable(cnv_fixture, tmp_pat
     female = tmp_path / "female.bam"
     copyfile(bam, female)
     copyfile(f"{bam}.bai", f"{female}.bai")
-    api.sample.set_overrides(api.SampleSetParams(input=female, sex="female"))
+    api.library.facts_set(api.LibraryFactsSetParams(input=female, sex="female"))
     result = api.health.target_cnv(
         api.HealthTargetCnvParams(
             input=female, bed=bed, ref=ref, outdir=tmp_path, threads=1

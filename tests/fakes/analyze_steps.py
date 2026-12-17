@@ -1,4 +1,4 @@
-"""Fake child `wgsextract` step runner for `analyze comprehensive` tests."""
+"""Fake child `wgsextract` step runner for `workflow run` tests."""
 
 from __future__ import annotations
 
@@ -20,8 +20,8 @@ from typing import Any
 import pytest
 
 from tests.fake_tool_launchers import python_tool
-from tests.htslib_helpers import bgzip_index
 from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_pipeline_helpers import fast_bgzip_index_text
 from wgsextract_cli.cli.parser import build_parser
 from wgsextract_cli.commands import _analyze_workflows as wf
 from wgsextract_cli.core.config import get_config_path
@@ -51,9 +51,7 @@ def write_vcf(
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO",
         *(f"chr1\t{p}\t{i}\tA\tG\t{q}\tPASS\t{inf}" for p, i, q, inf in records),
     ]
-    plain = Path(str(path).removesuffix(".gz"))
-    plain.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return bgzip_index(plain, path)
+    return fast_bgzip_index_text(path, "\n".join(lines) + "\n")
 
 
 def ids(vcf: str | Path) -> list[str]:
@@ -125,7 +123,7 @@ if name == state["die"]:
                                 stderr=subprocess.DEVNULL)
         (home / "writer.pid").write_text(str(tool.pid))
     os._exit(9)
-if name == "info":
+if name == "inspect":
     cache = outdir / (Path(opt["--input"]).name + ".wgse_info.json")
     if not state["leave_info_cache"]:
         cache.write_text(json.dumps({{"gender": state["gender"]}}))
@@ -148,7 +146,7 @@ Path(opt["--result-file"]).write_text(json.dumps(document))
 
 @dataclass
 class Run:
-    """One `analyze comprehensive` run: its exit code, result document and the
+    """One `workflow run` run: its exit code, result document and the
     steps it ran (rather than skipped)."""
 
     code: int
@@ -187,7 +185,13 @@ def _shared_fake_assets() -> _FakeStepAssets:
             ),
         }
     tools_dir = root / "tools"
-    python_tool(tools_dir, "vep", 'print("vep 112.0")')
+    if sys.platform != "win32":
+        tools_dir.mkdir(parents=True, exist_ok=True)
+        vep = tools_dir / "vep"
+        vep.write_text("#!/bin/sh\nprintf 'vep 112.0\\n'\n", encoding="utf-8")
+        vep.chmod(0o755)
+    else:
+        python_tool(tools_dir, "vep", 'print("vep 112.0")')
     return _FakeStepAssets(outputs=outputs, tools_dir=tools_dir)
 
 
@@ -207,7 +211,7 @@ def _step_name_and_options(argv: list[str]) -> tuple[str, dict[str, str]]:
 
 
 class FakeSteps:
-    """The child `wgsextract` processes of `analyze comprehensive`."""
+    """The child `wgsextract` processes of `workflow run`."""
 
     def __init__(self, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.home = home
@@ -252,7 +256,8 @@ class FakeSteps:
         (home / "library").mkdir()
         genomes = home / "library" / "genomes"
         genomes.mkdir()
-        (genomes / "hg38.fa").write_text(">chr1\n" + "A" * 1000 + "\n", encoding="utf-8")  # fmt: skip
+        (genomes / "hg38.fa").write_bytes(b">chr1\n" + b"A" * 1000 + b"\n")
+        (genomes / "hg38.fa.fai").write_bytes(b"chr1\t1000\t6\t1000\t1001\n")
         self.settings: dict[str, object] = {"reference_library": str(home / "library")}
         for ann, key in _ANNOTATION_DATA.items():
             (data / ann).write_text(f"{ann} release 1", encoding="utf-8")
@@ -287,7 +292,7 @@ class FakeSteps:
         document: dict[str, Any] = {"command": name}
         if name in self.fail:
             raise subprocess.CalledProcessError(1, command, stderr=f"{name} failed\n")
-        if name == "info":
+        if name == "inspect":
             cache = outdir / (Path(opt["--input"]).name + ".wgse_info.json")
             if not self.leave_info_cache:
                 cache.write_text(json.dumps({"gender": self.gender}), encoding="utf-8")
@@ -362,7 +367,7 @@ class FakeSteps:
         document = self.home / f"result-{self.runs}.json"
         code = 0
         try:
-            main(["analyze", "comprehensive", *argv, "--result-file", str(document)])
+            main(["workflow", "run", *argv, "--result-file", str(document)])
         except SystemExit as error:
             code = int(error.code or 0)
         result = json.loads(document.read_text(encoding="utf-8")) if document.exists() else {}  # fmt: skip

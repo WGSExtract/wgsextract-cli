@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_helpers import run_cli
 from tests.real_smoke_data import (
     RealDataset,
     dataset_from_benchmark_cache,
@@ -17,7 +18,6 @@ from tests.real_smoke_data import (
 )
 from tests.smoke_utils import (
     check_tool,
-    run_cli,
     vep_cache_dir,
     verify_bam,
     verify_fastq,
@@ -288,8 +288,8 @@ def test_real_vcf_microarray(real_dataset: RealDataset, tmp_path: Path) -> None:
 
     combined_kit = _single_file(tmp_path, "*_CombinedKit.txt")
     _assert_combined_kit_has_calls(combined_kit)
-    assert _single_file(tmp_path, "*_23andMe_V5.txt").exists()
-    assert _single_file(tmp_path, "*_Ancestry_V2ab.txt").exists()
+    assert _single_file(tmp_path, "*_23andMe_V5.zip").exists()
+    assert _single_file(tmp_path, "*_Ancestry_V2ab.zip").exists()
 
 
 def test_real_bam_microarray(real_dataset: RealDataset, tmp_path: Path) -> None:
@@ -630,16 +630,14 @@ def test_real_reference_library_robustness(
     if not real_dataset.ref.is_dir():
         pytest.skip("standard reference robustness checks require a reference library")
 
-    stdout, stderr = _run_ok(
-        ["ref", "library", "--list", "--ref", str(real_dataset.ref)]
-    )
+    stdout, stderr = _run_ok(["ref", "list", "--ref", str(real_dataset.ref)])
     assert any(
         build in stdout + stderr for build in ("hg19", "hg38", "GRCh37", "GRCh38")
     )
 
     stdout, stderr = _run_ok(
         [
-            "info",
+            "inspect",
             "--input",
             str(real_dataset.bam),
             "--ref",

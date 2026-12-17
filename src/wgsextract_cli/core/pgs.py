@@ -20,17 +20,19 @@ import time
 import zlib
 from collections import Counter
 from collections.abc import Iterable, Iterator
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from http.client import HTTPException
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO
 
-from wgsextract_cli.core import pgs_sites
+from wgsextract_cli.core import execution_context, pgs_sites
 from wgsextract_cli.core import reference_evidence as evidence
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.cancellable_http import http_response
 from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.download_progress import redact_urls
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.operation_signals import checkpoint
 from wgsextract_cli.core.pgs_inputs import Reference as Reference
 from wgsextract_cli.core.pgs_inputs import check_build
@@ -39,6 +41,14 @@ from wgsextract_cli.core.raw.reader import is_dfasta_path
 from wgsextract_cli.core.reference_resolver import header_contig_lengths
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, popen, run_command
 from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS, Thresholds
+from wgsextract_cli.policy import (
+    default_clinical_disclaimer,
+    is_pgs_author_license,
+    pgs_attribution_license_pattern,
+    pgs_catalog_policy,
+    require_allowed_pgs_license_text,
+    require_allowed_pgs_score,
+)
 
 if TYPE_CHECKING:
     from wgsextract_cli.core.pgs_reference import Accumulator
@@ -47,48 +57,26 @@ if TYPE_CHECKING:
 MATCHED = ("called", "confident_reference", "callable_reference")
 REFERENCE_ALTS = {".", *SYMBOLIC_REFERENCE_ALTS}
 AUTOSOMES = frozenset(str(n) for n in range(1, 23))
-DISCLAIMER = (
-    "Research use only; not a diagnosis. A polygenic score is not absolute "
-    "disease risk, and must not guide treatment or screening."
-)
+DISCLAIMER = default_clinical_disclaimer("pgs")
+_PGS_CATALOG = pgs_catalog_policy()
 # The PGS Catalog's licence for a score whose authors set no terms of their own.
-CATALOG_DEFAULT_LICENSE = "PGS obtained from the Catalog should be cited appropriately"
-CATALOG_ORIGIN = "https://www.pgscatalog.org"
-WEIGHTS_ROOT = "https://ftp.ebi.ac.uk/pub/databases/spot/pgs/scores"
+CATALOG_DEFAULT_LICENSE = _PGS_CATALOG.default_license
+CATALOG_ORIGIN = _PGS_CATALOG.catalog_origin
+WEIGHTS_ROOT = _PGS_CATALOG.weights_root
 # An authors' licence that is CC BY 4.0 alone, however it is spelled, only
 # asks for attribution (the citation `health pgs` reports), so it restricts no
 # use. Licences with NC, ND or SA terms, or any further text, don't match.
-ATTRIBUTION_LICENSE = re.compile(
-    r"(creative commons attribution 4\.0( international)?( license)?"
-    r"( \(cc[ -]by[ -]4\.0\))?|cc[ -]by[ -]4\.0( international)?)"
-)
+ATTRIBUTION_LICENSE = pgs_attribution_license_pattern()
 # IDs and trait labels only: scoring files are never redistributed. `bmi` is
 # PGS005198 (Smit et al. 2025, CC BY 4.0), not PGS000027, which only academic
 # research may use (#1165).
-CURATED = {
-    "cad": "PGS000018",
-    "breast-cancer": "PGS000004",
-    "height": "PGS000297",
-    "t2d": "PGS000020",
-    "bmi": "PGS005198",
-    "stroke": "PGS000038",
-    "triglycerides": "PGS000063",
-    "ldl-cholesterol": "PGS000065",
-    "prostate-cancer": "PGS000067",
-    "lung-cancer": "PGS000070",
-    "thyroid-cancer": "PGS000087",
-}
+CURATED: dict[str, str] = dict(_PGS_CATALOG.curated_scores)
 
 
 def author_license(license: str | None) -> bool:
     """Whether a Catalog score's licence is its authors' own terms, other than
     attribution, rather than the Catalog's default."""
-    text = " ".join(str(license or "").split())
-    return (
-        bool(text)
-        and not text.startswith(CATALOG_DEFAULT_LICENSE)
-        and not ATTRIBUTION_LICENSE.fullmatch(text.casefold().rstrip("."))
-    )
+    return is_pgs_author_license(license)
 
 
 def text_file(path: Path) -> TextIO:
@@ -106,6 +94,7 @@ def catalog_file(pgs_id: str, build: str, folder: Path) -> Path:
 
     if not re.fullmatch(r"PGS[0-9]{6}", pgs_id):
         raise UsageError("A PGS ID has the form PGS000018.")
+    require_allowed_pgs_score(pgs_id)
     folder.mkdir(parents=True, exist_ok=True)
     metadata = folder / f"{pgs_id}.json"
     refresh = current().allow_downloads is True
@@ -113,7 +102,8 @@ def catalog_file(pgs_id: str, build: str, folder: Path) -> Path:
         require_download(f"PGS Catalog metadata for {pgs_id}")
         _download(f"{CATALOG_ORIGIN}/rest/score/{pgs_id}/", metadata, large=False)
     try:
-        info = json.loads(metadata.read_text(encoding="utf-8"))
+        with reference_read(metadata):
+            info = json.loads(metadata.read_text(encoding="utf-8"))
         url = info["ftp_harmonized_scoring_files"][build]["positions"]
         expected = f"{WEIGHTS_ROOT}/{pgs_id}/"
         if not isinstance(url, str) or not url.startswith(expected):
@@ -122,6 +112,12 @@ def catalog_file(pgs_id: str, build: str, folder: Path) -> Path:
         raise WGSExtractError(
             f"The Catalog has no harmonized {build} scoring file for {pgs_id}."
         ) from exc
+    meta_license = info.get("license")
+    require_allowed_pgs_license_text(
+        meta_license if isinstance(meta_license, str) else None,
+        score_id=pgs_id,
+        license_url=f"{CATALOG_ORIGIN}/score/{pgs_id}/",
+    )
     path = folder / f"{pgs_id}_{build}.txt.gz"
     if refresh or not path.is_file():
         require_download(f"PGS Catalog scoring file for {pgs_id} ({build})")
@@ -195,7 +191,7 @@ class ScoringFile:
         self.path = path
         self.catalog_metadata = catalog_metadata
         self.metadata: dict[str, str] = {}
-        with text_file(path) as source:
+        with self._scoring_read(), text_file(path) as source:
             for line in source:
                 if not line.startswith("#"):
                     self.columns = line.rstrip("\n").split("\t")
@@ -245,8 +241,13 @@ class ScoringFile:
                 "Only additive, single-variant scoring files are supported."
             )
 
+    def _scoring_read(self) -> AbstractContextManager[None]:
+        if self.catalog_metadata is not None or execution_context.current().server_job:
+            return reference_read(self.path)
+        return nullcontext()
+
     def variants(self) -> Iterator[Variant]:
-        with text_file(self.path) as source:
+        with self._scoring_read(), text_file(self.path) as source:
             reader = csv.DictReader(
                 (line for line in source if not line.startswith("#")), delimiter="\t"
             )
@@ -280,15 +281,15 @@ class ScoringFile:
                 yield Variant(chrom, pos, effect, other, weight, supported)
 
     def provenance(self) -> dict[str, Any]:
-        with self.path.open("rb") as stream:
+        with self._scoring_read(), self.path.open("rb") as stream:
             sha = hashlib.sha256()
             for data in iter(lambda: stream.read(1024 * 1024), b""):
                 sha.update(data)
-        info = (
-            json.loads(self.catalog_metadata.read_text(encoding="utf-8"))
-            if self.catalog_metadata is not None
-            else {}
-        )
+        if self.catalog_metadata is not None:
+            with reference_read(self.catalog_metadata):
+                info = json.loads(self.catalog_metadata.read_text(encoding="utf-8"))
+        else:
+            info = {}
         return {
             "pgs_id": self.metadata.get("pgs_id", "custom"),
             "trait": self.metadata.get("trait_reported", "custom"),

@@ -14,6 +14,11 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from wgsextract_cli.core.aadr_resources import (
+    AADR_HO_1240K_FILENAME,
+    aadr_ho_1240k_path,
+    require_aadr_ho_1240k,
+)
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.chromosomes import aadr_chrom, chromosome_name
 from wgsextract_cli.core.config import settings
@@ -76,6 +81,7 @@ from .combined import (
     record_aadr,
     record_kit,
     record_microarray_run,
+    zip_kit,
 )
 from .vcf import _expand_gvcf_targets, _prepare_microarray_vcf
 
@@ -121,12 +127,22 @@ def _selected(site: SiteProjection, regions: list[tuple[str, int, int]]) -> bool
     )
 
 
+def _aadr_root(lib: ReferenceLibrary) -> str | None:
+    resolver = getattr(lib, "resource_root", None)
+    if callable(resolver):
+        resolved = resolver("aadr/" + AADR_HO_1240K_FILENAME)
+        return str(resolved) if resolved is not None else None
+    root = getattr(lib, "root", None)
+    return str(root) if root is not None else None
+
+
 def _marker_ids(
-    catalogue: CHM13Catalogue, lib: ReferenceLibrary
+    catalogue: CHM13Catalogue, lib: ReferenceLibrary, *, include_aadr: bool = True
 ) -> dict[tuple[str, int], str]:
     """Marker IDs for the site map's GRCh37 source sites, from the reference
-    bootstrap's GRCh37 all-sites target and the AADR 1240K panel (#2609).
-    A map site neither names is left out of the run."""
+    bootstrap's GRCh37 all-sites target and, when an AADR panel is requested,
+    the AADR 1240K panel (#2609). A map site neither names is left out of the
+    run."""
     import gzip
 
     all_sites = all_sites_target(lib.root, "GRCh37", None)
@@ -140,11 +156,16 @@ def _marker_ids(
                 continue
             chrom, pos, rsid = line.rstrip("\n").split("\t", 2)
             markers[(canonical_chromosome(chrom), int(pos))] = rsid
-    for aadr_marker in aadr_markers("1240k"):
-        markers.setdefault(
-            (canonical_chromosome(aadr_chrom(aadr_marker.chrom)), aadr_marker.position),
-            aadr_marker.snp_id,
-        )
+    aadr_root = _aadr_root(lib)
+    if include_aadr and aadr_ho_1240k_path(aadr_root).is_file():
+        for aadr_marker in aadr_markers("1240k", aadr_root):
+            markers.setdefault(
+                (
+                    canonical_chromosome(aadr_chrom(aadr_marker.chrom)),
+                    aadr_marker.position,
+                ),
+                aadr_marker.snp_id,
+            )
     sites = {
         (site.source_chrom, site.source_pos)
         for site in catalogue.mapping.source_sites()
@@ -313,8 +334,12 @@ def run_chm13(
         input_chroms = validate_chm13_alignment_header(
             get_bam_header(str(params.input), ref_fasta), catalogue, names
         )
+    aadr_root = _aadr_root(lib)
+    needs_aadr = any(aadr_panel(fmt_key) for fmt_key in params.formats.split(","))
+    if needs_aadr:
+        require_aadr_ho_1240k(aadr_root)
     roots = _template_search_roots(ref_fasta, lib)
-    markers = _marker_ids(catalogue, lib)
+    markers = _marker_ids(catalogue, lib, include_aadr=needs_aadr)
     manifest_ids, marker_rejections = manifest_exclusions(indel_bindings or {})
     rejected_ids = manifest_ids | set(catalogue.non_snv_ids)
     marker_rejections.update(
@@ -326,15 +351,16 @@ def run_chm13(
         for key, marker in markers.items():
             if marker in rejected_ids:
                 marker_rejections.setdefault(key, "unsupported_indel_marker")
-        for aadr_marker in aadr_markers("1240k"):
-            if aadr_marker.snp_id in rejected_ids:
-                marker_rejections.setdefault(
-                    (
-                        canonical_chromosome(aadr_chrom(aadr_marker.chrom)),
-                        aadr_marker.position,
-                    ),
-                    "unsupported_indel_marker",
-                )
+        if needs_aadr and aadr_ho_1240k_path(aadr_root).is_file():
+            for aadr_marker in aadr_markers("1240k", aadr_root):
+                if aadr_marker.snp_id in rejected_ids:
+                    marker_rejections.setdefault(
+                        (
+                            canonical_chromosome(aadr_chrom(aadr_marker.chrom)),
+                            aadr_marker.position,
+                        ),
+                        "unsupported_indel_marker",
+                    )
     asset_summary = {
         "sites": len(markers),
         "source_non_snv_sites": len(catalogue.non_snv_sites),
@@ -524,6 +550,7 @@ def run_chm13(
                 str(Path(outdir, f"{base}_AADR_{panel}")),
                 sample_id=params.aadr_sample_id,
                 sex=params.aadr_sex,
+                reflib_dir=aadr_root,
             )
             record_aadr(outdir, base, panel)
             continue
@@ -547,7 +574,7 @@ def run_chm13(
                 identity=identity,
                 rejected_ids=rejected_ids,
             )
-            record_kit(kit, real_format, tallies[real_format])
+            record_kit(zip_kit(kit), real_format, tallies[real_format])
             continue
         build = info.get("build") if info else None
         # Found in the library or fetched (with consent); else matched by ID.
@@ -565,7 +592,7 @@ def run_chm13(
                 **indel_calls.get(real_format, {}),
             },
         )
-        record_kit(kit, real_format, tallies[real_format])
+        record_kit(zip_kit(kit), real_format, tallies[real_format])
     report = Path(outdir, f"{base}_CHM13_report.json")
     report.write_text(
         json.dumps(

@@ -7,8 +7,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from wgsextract_cli.api._params import Params, with_config_defaults
-from wgsextract_cli.api._specs.examples import ExampleGenomeDownloadParams
-from wgsextract_cli.api._specs.ref import RefLibraryParams
+from wgsextract_cli.api._specs.library import LibraryExamplesParams
+from wgsextract_cli.api._specs.ref import RefGetParams
+from wgsextract_cli.core.download_progress import parse_ftp_url
 from wgsextract_cli.core.online_only import local_reads_only
 from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
 from wgsextract_cli.core.resource_mirrors import (
@@ -28,11 +29,11 @@ from .catalog_sizes import catalog_sizes, transfer_bytes
 from .job_paths import online_only_input_entries
 from .job_record import JobSnapshot
 from .online_only_approval import require_online_only_approval
-from .operations import (
+from .operation_specs import find_spec as find
+from .operation_specs import job_deletes_data
+from .path_guard import (
     PathGuard,
     RequestError,
-    find,
-    job_deletes_data,
     params_from_json,
 )
 from .reference_checksum_paths import CHECKSUM_OPERATIONS
@@ -114,6 +115,36 @@ def _check_online_only(
     )
 
 
+# Known HTTPS origins that an approved download host redirects to (or queries
+# for release checksums). Keyed by canonical HTTPS hostname on port 443.
+_APPROVED_REDIRECT_ORIGINS: dict[str, tuple[str, ...]] = {
+    # GitHub Releases queries the API for release digests and redirects asset
+    # downloads to GitHub's release-asset CDNs.
+    "github.com": (
+        "https://api.github.com",
+        "https://release-assets.githubusercontent.com",
+        "https://objects.githubusercontent.com",
+    ),
+    # Harvard Dataverse redirects datafile downloads (HTTP 303) to its IQSS S3
+    # buckets.
+    "dataverse.harvard.edu": (
+        "https://dvn-cloud-iqss.s3.amazonaws.com",
+        "https://dvn-cloud.s3.amazonaws.com",
+    ),
+    # ClinPGx (PharmGKB) redirects archive downloads (HTTP 303) to its S3 bucket.
+    "api.clinpgx.org": ("https://s3.pgkb.org",),
+}
+
+
+def _expand_redirect_origins(origins: set[str]) -> set[str]:
+    expanded = set(origins)
+    for origin in origins:
+        url = urlsplit(origin)
+        if url.scheme == "https" and url.hostname and url.port in {None, 443}:
+            expanded.update(_APPROVED_REDIRECT_ORIGINS.get(url.hostname.lower(), ()))
+    return expanded
+
+
 @local_reads_only()
 def public_download_plan(
     params: Params,
@@ -144,20 +175,11 @@ def public_download_plan(
             }
         )
         sources = [[source, *_mirror_sources(source)] for source, _ in files]
-        origins = {_origin(source) for group in sources for source in group}
-        github = any(
-            url.scheme == "https"
-            and url.hostname == "github.com"
-            and url.port in {None, 443}
-            for url in map(urlsplit, origins)
+        origins = _expand_redirect_origins(
+            {_origin(source) for group in sources for source in group}
         )
     except (WGSExtractError, ValueError):
         raise on_unavailable() from None
-    if github:
-        # The release downloader verifies metadata and follows the release CDN.
-        origins.update(
-            ["https://api.github.com", "https://release-assets.githubusercontent.com"]
-        )
     # Use only offline metadata. A reference can fall back to another mirror.
     if analysis:
         ref_root = getattr(params, "ref", None)
@@ -171,12 +193,12 @@ def public_download_plan(
         size = resource_transfer_size(params, files)
         licences = resource_licences(params, files)
     selection: object = None
-    if isinstance(params, RefLibraryParams):
-        selection = params.install
+    if isinstance(params, RefGetParams):
+        selection = params.genome
         size = transfer_bytes(
             [source for source, _ in files], catalog_sizes(params.library(), guard)
         )
-    if isinstance(params, ExampleGenomeDownloadParams):
+    if isinstance(params, LibraryExamplesParams) and params.download:
         selection = (
             params.example_ids,
             params.tag,
@@ -238,15 +260,15 @@ def check_finished(job: JobSnapshot) -> None:
 
 
 def catalog_files(params: Params) -> list[tuple[str, Path]]:
-    if isinstance(params, RefLibraryParams) and params.install:
-        from wgsextract_cli.commands.ref.library_commands import library_mirrors
+    if isinstance(params, RefGetParams) and params.genome:
+        from wgsextract_cli.core.ref_library.catalog import library_mirrors
 
         destination = Path(reference_genomes_dir(params.library()))
         return [
             (mirror["url"], destination / mirror["final"])
-            for mirror in library_mirrors(params.install)
+            for mirror in library_mirrors(params.genome)
         ]
-    if isinstance(params, ExampleGenomeDownloadParams):
+    if isinstance(params, LibraryExamplesParams) and params.download:
         from wgsextract_cli.commands.examples import catalog_download_plan
 
         return catalog_download_plan(params)
@@ -260,6 +282,8 @@ def _mirror_sources(source: str) -> list[str]:
 
 def _origin(source: str) -> str:
     url = urlsplit(source)
+    if url.scheme == "ftp":
+        return parse_ftp_url(source, allow_credentials=False).origin
     if (
         url.scheme not in {"http", "https", "fasp"}
         or not url.netloc
@@ -268,7 +292,7 @@ def _origin(source: str) -> str:
         or url.query
         or url.fragment
     ):
-        raise ValueError("Not a public HTTP resource URL")
+        raise ValueError("Not a public download resource URL")
     return f"{url.scheme}://{url.netloc.lower()}"
 
 

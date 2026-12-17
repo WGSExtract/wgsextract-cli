@@ -12,7 +12,7 @@ The sidebar includes both file-type groups and task pages:
   - **Analyze & Report** describes and reports on a file: quality reports,
     file information, breadth of coverage, haplogroups, annotation, and
     identifying a microarray RAW file's chip. Its first button runs the CLI's
-    `info`, which describes any of these files (`info --input <file>`).
+    `inspect`, which describes any of these files (`inspect --input <file>`).
   - **Extract & Transform** makes other files from it: merging, splitting,
     aligning and basecalling reads; managing, subsetting and realigning
     BAM/CRAMs; calling variants; repairing VCFs, variant tables and consensus genomes; merging RAW files or

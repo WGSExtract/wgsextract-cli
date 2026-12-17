@@ -14,7 +14,7 @@ from wgsextract_cli.core.ref_library.assets import is_fasta_path, reference_dict
 from wgsextract_cli.core.variant_integrity import variant_end_stamp
 
 from .index_access import index_access_problem
-from .operations import PathGuard
+from .path_guard import PathGuard
 from .transport import ReadinessRepair, RepairHint
 
 
@@ -76,7 +76,7 @@ def vcf_sort_hint(path: Path, *, quick: bool = False) -> RepairHint:
 
 
 def reference_download_hint(path: Path, code: str) -> RepairHint:
-    return {**repair_hint("ref/library", path, install=code), "requires_consent": True}
+    return {**repair_hint("ref/get", path, genome=code), "requires_consent": True}
 
 
 def fasta_sidecars(path: Path) -> tuple[Path, ...]:
@@ -138,5 +138,5 @@ def failed_job_hint(
     if code in {"index_missing", "index_stale", "index_mismatch"}:
         return index_hint(path, problem.kind, guard, problem.sidecar)
     if code in {"reference_missing", "reference_mismatch", "assembly_mismatch"}:
-        return repair_hint("ref/library-list", path)
+        return repair_hint("ref/list", path)
     return None

@@ -75,14 +75,14 @@ you start yourself:
   samtools and tabix after `--`.
 - **Deleting needs an opt-in.** Requests that delete data a command didn't
   make are refused (403 `destructive`) unless the server was started with
-  `--allow-destructive`: `reads unindex`, `sample unset`,
-  `bam remove-source`, `ref library-delete` (`ref library --delete`), and `ref gene-map`,
-  `ref dense-sa` and `ref test-genome` with `delete`. Over MCP, `bam_unindex`, `sample_unset` and
-  `bam_remove_source` and `ref_library_delete` are offered only then, and their tools carry
+  `--allow-destructive`: `reads unindex`, `library facts unset`,
+  `bam remove-source`, `ref remove`, and `ref gene-map`,
+  `ref index --dense-sa` and `library examples --test-genome` with `delete`. Over MCP, `reads_unindex`, `library_facts_unset`,
+  `bam_remove_source` and `ref_remove` are offered only then, and their tools carry
   `destructiveHint`.
   Regenerating a command's own outputs (`restart`, `force_*`) isn't
   deleting in this sense. For loopback HTTP only, the narrower
-  `server.allow_reference_removal = true` also allows `ref/library-delete`
+  `server.allow_reference_removal = true` also allows `ref/remove`
   without enabling any other deletion. This setting does not opt in for
   MCP or a non-loopback listener.
 - Parameters that name programs to run, such as `haplogrep_path`, or that
@@ -97,7 +97,7 @@ you start yourself:
   outputs elsewhere. See the [output location rules](standards/output-locations.md).
   Other host-only config defaults stay trusted execution settings;
   they do not become client-supplied paths.
-- `ref download`, which fetches any URL, and `ref bootstrap`, which saves
+- `ref get --url`, which fetches any URL, and `ref bootstrap`, which saves
   config.toml, aren't offered.
 - Request bodies are limited to 1 MB and must be `application/json`. Unknown
   parameters are rejected rather than ignored.
@@ -210,7 +210,7 @@ external locations or replace config values.
 | `GET` / `HEAD` `/v1/viewer-file?path=` | Read a guarded file or byte range, only with `server.viewer_files = true` |
 
 Review a download with `{"kind":"reference","id":"hs38"}` or with
-`kind: "example"` and an ID from `example-genome/list`. The review reports
+`kind: "example"` and an ID from `library/examples`. The review reports
 possible source origins, files, destination folders, and a cached byte estimate
 or `null`. It sends no requests to those sources. To start, send the same
 selection with the returned `plan`, `network: "low"` or `"full"`,
@@ -235,7 +235,7 @@ with `rerun_of`; a partial file with no matching job uses the standalone
 catalog consent flow.
 
 Operation names are the CLI command with `/` between words: `info`,
-`info/chip`, `call/small`, `lineage/mt`, `sample/show`. Parameters
+`info/chip`, `call/small`, `lineage/mt`, `library/facts`. Parameters
 are the API's Params fields, for example:
 
 ```sh
@@ -395,10 +395,10 @@ For example:
 | `alignment_not_coordinate_sorted` | `reads/sort` with the mapped alignment. |
 | `variant_not_indexable` | `vcf/compress` with the non-BGZF VCF. Ask for a new output file unless the hint sets `new_copy: true` to queue a BGZF copy and index beside the original without overwriting. |
 | `reference_metadata_unavailable` | `ref/index` with the local FASTA and `download: false` when a required `.fai`, `.dict`, or `.gzi` is missing and can be created beside it. This operation also makes an aligner index. |
-| `reference_unconfirmed` | `ref/library` with the catalog `install` code for an identifiable, missing public FASTA; `ref/index` for an identifiable local FASTA that needs indexing; otherwise `ref/library-list` to choose a reference. |
-| `reference_missing`, `reference_mismatch`, `assembly_mismatch` against a selected FASTA | `ref/library-list` to choose a compatible reference. An assembly mismatch between input files has no automated repair. |
+| `reference_unconfirmed` | `ref/get` with the catalog `genome` code for an identifiable, missing public FASTA; `ref/index` for an identifiable local FASTA that needs indexing; otherwise `ref/list` to choose a reference. |
+| `reference_missing`, `reference_mismatch`, `assembly_mismatch` against a selected FASTA | `ref/list` to choose a compatible reference. An assembly mismatch between input files has no automated repair. |
 
-`ref/library` hints set `requires_consent: true`. They name what to review,
+`ref/get` hints set `requires_consent: true`. They name what to review,
 not permission to download: clients must use the public-download consent
 flow and its `network` and `allow_large_download` flags before submitting. Preflight never runs repairs,
 creates sidecars, or follows reference URIs in headers.
@@ -490,7 +490,7 @@ library and local assets in `result.details`. `genomes` includes the FASTA,
 BGZF, dictionary and aligner index flags and marks the configured FASTA and
 any active aligner index build.
 `annotations` distinguishes missing resources from files that exist but
-still need an index. Then call `POST /v1/ops/ref/library-list`, passing
+still need an index. Then call `POST /v1/ops/ref/list`, passing
 `details.referenceLibrary.path` as `ref` and leaving `remote_sizes` off, to
 get catalog entries with `installed`, `unindexed`, `incomplete` or `missing`
 status. An installed compressed FASTA has both `.fai` and `.gzi`. Local
@@ -507,11 +507,11 @@ is absent for ambiguous or build-only evidence. Next uses it to list the
 references known to be needed by Library files, without guessing from a build.
 
 The HTTP discovery record advertises `"reference_removal": true` only when
-the listener allows `ref/library-delete`. On a local desktop, set
+the listener allows `ref/remove`. On a local desktop, set
 `allow_reference_removal = true` in the `[server]` section of `config.toml`
 and restart the app to opt in. Send the catalog `genome` code, explicit
 library `ref`, and the selected entry's `removal_token` as `expected` to
-`POST /v1/ops/ref/library-delete` only after confirming the user wants to
+`POST /v1/ops/ref/remove` only after confirming the user wants to
 delete the FASTA, indexes and any partial download. The narrower opt-in
 requires this token. If the file, genomes folder or active library changed, refresh the
 inventory and ask for confirmation again.
@@ -857,7 +857,7 @@ responses may reveal private names and metadata.
 
 On loopback only, `POST /v1/library/scan` scans one local folder in an
 allowed folder (`path`), grouped by `layout` and `origin_mode` as
-`mygenomes scan` groups it, and changes nothing. The plan it returns goes to
+`library scan` groups it, and changes nothing. The plan it returns goes to
 `POST /v1/library/import` once the user has reviewed it. A scan never follows
 a symbolic link or junction and counts the ones it skips in `skipped_links`.
 The scanned folder must still resolve into an allowed folder once the scan
@@ -1027,18 +1027,18 @@ curl -H "Authorization: ******" \
   the resend is refused, changing folders still uses the same ID, so a late
   original attempt cannot create two jobs.
 
-- **Queries and jobs.** Quick queries (`info`, `info/chip`, `sample/show`,
-  `ref/status`, `ref/library-list`) start at once. Analysis jobs and dedicated
+- **Queries and jobs.** Quick queries (`info`, `info/chip`, `library/facts`,
+  `ref/status`, `ref/list`) start at once. Analysis jobs and dedicated
   downloads have independent limits (`--max-jobs`, default 1, and
   `--max-downloads`, default 3). The job response and both job listings mark
   dedicated downloads with `"lane": "download"`. These include explicit catalog
-  installs (`ref/library`, `vep/download`, `example-genome/download`) and
+  installs (`ref/get`, `vep/download`, `library/examples`) and
   dedicated resource fetches (for example `ref/cytobands` with `download: true`).
   Local indexing, imports, deletion and analysis that may fetch prerequisites
   stay in the analysis lane. An install can still verify and prepare its own
   download locally. Jobs that save to the same folder run one after another
   across both lanes because commands use fixed file names there. `ref/index`,
-  `ref/count-ns` and `ref/verify` save beside their FASTA; given a library folder
+  `ref/check` saves beside its FASTA; given a library folder
   they also hold its `genomes` folder. Library installers hold both folders.
 - **Resuming downloads.** `POST /v1/jobs/{id}/rerun?resume=1&download=1`
   explicitly starts a new attempt for a cancelled, failed or interrupted
@@ -1134,9 +1134,9 @@ The verification job reports `result.details.verification`:
 
 | Conversion | What the server verifies | Can remove source? |
 | --- | --- | --- |
-| Whole BAM → CRAM or CRAM → BAM (`bam/to-cram`, `bam/to-bam`) | Both files pass `samtools quickcheck`. Their ordered sequence dictionaries, coordinate sort metadata and read groups (including sample names) agree. Both headers must carry matching contig MD5s (`M5`) verified against the actual local FASTA. The full ordered decoded alignment records must agree, including flags, names, coordinates, CIGARs, bases, qualities and typed tags. Auxiliary tag order, program history (`@PG`), reference URI and the derived BAM bin are not compared. The converted index must byte-match a fresh sambamba or samtools rebuild and have no competing sidecar. | Yes, only if all checks pass. |
-| `bam/unalign` (FASTQ export) | Checks file identity, not equivalence: FASTQ cannot retain coordinates, all alignment records, or read groups. | No |
-| `bam/to-ubam` | Checks file identity only. uBAM discards mapped positions when the input is aligned; FASTQ lines also have fields a uBAM need not retain. | No |
+| Whole BAM → CRAM or CRAM → BAM (`reads/convert` with `to="cram"` or `to="bam"`) | Both files pass `samtools quickcheck`. Their ordered sequence dictionaries, coordinate sort metadata and read groups (including sample names) agree. Both headers must carry matching contig MD5s (`M5`) verified against the actual local FASTA. The full ordered decoded alignment records must agree, including flags, names, coordinates, CIGARs, bases, qualities and typed tags. Auxiliary tag order, program history (`@PG`), reference URI and the derived BAM bin are not compared. The converted index must byte-match a fresh sambamba or samtools rebuild and have no competing sidecar. | Yes, only if all checks pass. |
+| `reads/convert` with `to="fastq"` (FASTQ export) | Checks file identity, not equivalence: FASTQ cannot retain coordinates, all alignment records, or read groups. | No |
+| `reads/convert` with `to="ubam"` | Checks file identity only. uBAM discards mapped positions when the input is aligned; FASTQ lines also have fields a uBAM need not retain. | No |
 | `reads/subset`, or conversion restricted to a region or gene | Checks file identity only. A subset never qualifies, even if it happens to contain every record. | No |
 
 An equivalent job reports `status: "equivalent"`, `removable: true`, the
@@ -1353,8 +1353,8 @@ example:
 ```
 
 Tools are named after the operations, with `_` between words: `info`,
-`info_chip`, `lookup`, `sample_show`, and with `--allow-jobs` also `call_small`,
-`lineage_mt_haplogroup` and the others. Each tool's input schema is its
+`info_chip`, `lookup_variant`, `library_facts`, and with `--allow-jobs` also `call_small`,
+`lineage_mt` and the others. Each tool's input schema is its
 Params' JSON Schema. These tools are always offered:
 
 - `read_manifest`, `query_variants` and `report_section`: the
@@ -1435,8 +1435,7 @@ running ones and removes the job records, as on stdio.
 | Setting | Option | Default |
 | --- | --- | --- |
 | `server_port` | `--port` | 0: any free port |
-| `server.listen` | `--listen ADDRESS[:PORT]` (HTTP/JSON only) | 127.0.0.1 |
-| `server.public_url` | `--public-url ORIGIN` | unset; required for non-loopback |
+| `server.listen` | `--listen ADDRESS[:PORT]` (HTTP/JSON loopback only) | 127.0.0.1 |
 | `server.max_connections` | | 32 |
 | `server.header_timeout_seconds` | | 10 seconds, headers and keep-alive idle only |
 | `server.allow_reference_removal` | | `false`; opt in to catalog reference removal on loopback HTTP |
@@ -1449,10 +1448,14 @@ running ones and removes the job records, as on stdio.
 | `server_max_downloads` | `--max-downloads` | 3 |
 | `server_job_history_min_jobs` | `--job-history-min-jobs COUNT` | 100 |
 | `server_job_history_max_bytes` | `--job-history-max-bytes BYTES` | 67108864 (64 MiB, soft limit) |
-| `server_mcp_transport` | `--mcp-transport stdio\|http` (implies `--mcp`) | stdio |
+| `server_mcp_transport` | `--mcp-transport http` (implies `--mcp`) | http |
 | `server_mcp_port` | `--port`, for MCP over HTTP | 0: any free port |
 | | `--allow-destructive` | off: requests that delete data are refused |
 | | `--ready-json` | off: the address is only printed to stderr and saved |
+
+`wgsextract serve` always launches the native `wgsextractd` daemon (discovered
+via the active Python environment, `PATH`, or a built `daemon/` binary in a
+source checkout).
 
 Workers use the same config.toml as the server (`--config`). A request
 parameter that is left out takes its setting, as on the CLI.

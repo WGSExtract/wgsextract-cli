@@ -1,9 +1,9 @@
 import json
 import logging
 import os
+import shutil
 import subprocess
 import tempfile
-from functools import lru_cache
 from os import fspath
 from pathlib import Path
 
@@ -11,7 +11,6 @@ from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.qc import (
     FastpParams,
     FastqcParams,
-    MultiqcMetricsParams,
     MultiqcParams,
     QcVcfParams,
 )
@@ -19,12 +18,15 @@ from wgsextract_cli.commands._messages.qc import LOG_MESSAGES
 from wgsextract_cli.commands.vcf.qc_tools import run_granite_qc, run_variantqc
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import (
+    _optional_pixi_env,
     log_dependency_info,
     verify_dependencies,
 )
 from wgsextract_cli.core.genome_library import pair_stem
 from wgsextract_cli.core.imputed_vcf import describe, imputation_info
 from wgsextract_cli.core.paths import absolute_path, java_local_path
+from wgsextract_cli.core.pixi_lock import file_stamp
+from wgsextract_cli.core.pixi_tools import pixi_run_install_stamp
 from wgsextract_cli.core.results import Scalar, current_result, warn
 from wgsextract_cli.core.temp_directory import (
     link_new_file,
@@ -46,9 +48,27 @@ from ..vcf.basic import vcf_input_handler
 # `qc vcf`, and custom content (the WGS Extract metrics).
 MULTIQC_MODULES = ("fastqc", "bcftools", "custom_content")
 _OPTIONAL_MULTIQC_FLAGS = ("--no-version-check", "--no-ai")
+_MULTIQC_FLAGS_CACHE: dict[
+    tuple[str, ...], tuple[tuple[object, ...], tuple[str, ...]]
+] = {}
 
 
-@lru_cache(maxsize=8)
+def _multiqc_fingerprint(parts: list[str]) -> tuple[object, ...] | None:
+    executable = Path(shutil.which(parts[0]) or parts[0])
+    optional_env = _optional_pixi_env(parts)
+    install_stamp = None
+    if optional_env:
+        install_stamp = pixi_run_install_stamp(parts, optional_env)
+        if install_stamp is None:
+            return None
+    return (
+        executable,
+        file_stamp(executable),
+        install_stamp,
+        *((arg, file_stamp(Path(arg))) for arg in parts[1:] if Path(arg).is_absolute()),
+    )
+
+
 def _supported_multiqc_flags(tool_cmd: str | None) -> tuple[str, ...]:
     """Return optional offline flags accepted by the resolved MultiQC binary.
 
@@ -59,9 +79,16 @@ def _supported_multiqc_flags(tool_cmd: str | None) -> tuple[str, ...]:
     """
     if not tool_cmd:
         return _OPTIONAL_MULTIQC_FLAGS
+    parts = _tool_command_parts(tool_cmd)
+    key = tuple(parts)
+    fingerprint = _multiqc_fingerprint(parts)
+    if fingerprint is not None:
+        cached = _MULTIQC_FLAGS_CACHE.get(key)
+        if cached is not None and cached[0] == fingerprint:
+            return cached[1]
     try:
         res = subprocess.run(
-            [*_tool_command_parts(tool_cmd), "--help"],
+            [*parts, "--help"],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -75,7 +102,10 @@ def _supported_multiqc_flags(tool_cmd: str | None) -> tuple[str, ...]:
     combined = f"{res.stdout}\n{res.stderr}"
     if res.returncode != 0 or "--no-megaqc-upload" not in combined:
         return _OPTIONAL_MULTIQC_FLAGS
-    return tuple(flag for flag in _OPTIONAL_MULTIQC_FLAGS if flag in combined)
+    supported = tuple(flag for flag in _OPTIONAL_MULTIQC_FLAGS if flag in combined)
+    if fingerprint is not None:
+        _MULTIQC_FLAGS_CACHE[key] = (fingerprint, supported)
+    return supported
 
 
 def run_fastp(params: FastpParams) -> None:
@@ -175,6 +205,20 @@ def _fastp_summary(report: str) -> dict[str, int | float]:
         return {}
 
 
+def _check_fastqc_report_collisions(input_paths: list[str], outdir: str) -> None:
+    seen_reports: dict[str, str] = {}
+    for path in input_paths:
+        stem = fastqc_stem(path)
+        for name in (stem + ".html", stem + ".zip"):
+            key = name.casefold()
+            if key in seen_reports:
+                raise WGSExtractError(
+                    f"FastQC inputs {seen_reports[key]} and {path} would both write "
+                    f"{name} in {outdir}; rename one input or run FastQC separately."
+                )
+            seen_reports[key] = path
+
+
 def run_fastqc(params: FastqcParams) -> None:
     input_path = fspath(params.input)
     r2 = fspath(params.r2) if params.r2 else None
@@ -182,38 +226,47 @@ def run_fastqc(params: FastqcParams) -> None:
     from wgsextract_cli.core.variant_files import verify_paths_exist
 
     verify_paths_exist({"--input": input_path, **({"--r2": r2} if r2 else {})})
+    outdir = (
+        fspath(params.outdir)
+        if params.outdir
+        else str(absolute_path(input_path).parent)
+    )
+    inputs = [input_path, r2] if r2 else [input_path]
+    _check_fastqc_report_collisions(inputs, outdir)
     multiqc = bool(r2 and params.multiqc)
     tools = ["fastqc", *(["multiqc"] if multiqc else [])]
     verify_dependencies(tools)
     log_dependency_info(tools)
 
     threads = get_resource_threads(params.threads)
-    outdir = (
-        fspath(params.outdir)
-        if params.outdir
-        else str(absolute_path(input_path).parent)
-    )
 
     logging.debug(f"Input file: {str(absolute_path(input_path))}")
     logging.debug(f"Output directory: {str(absolute_path(outdir))}")
     Path(outdir).mkdir(parents=True, exist_ok=True)
 
-    current_result().add_metrics(**_fastqc_report(input_path, outdir, threads))
     if r2:
         current_result().add_input(r2, "fastq_r2")
-        summary = _fastqc_report(r2, outdir, threads)
-        current_result().add_metrics(**{f"r2_{k}": v for k, v in summary.items()})
+    summaries = _fastqc_reports(inputs, outdir, threads)
+    current_result().add_metrics(**summaries[0])
+    if r2:
+        current_result().add_metrics(**{f"r2_{k}": v for k, v in summaries[1].items()})
     if multiqc:
         _multiqc_report(
             MultiqcParams(input=Path(outdir), outdir=Path(outdir), force=True)
         )
 
 
-def _fastqc_report(input_path: str, outdir: str, threads: str) -> dict[str, int]:
-    """Run FastQC on one file into outdir; its summary metrics."""
-    logging.info(LOG_MESSAGES["running_fastqc"].format(input=input_path))
-    stem = fastqc_stem(input_path)
-    names = (stem + ".html", stem + ".zip")
+def _fastqc_reports(
+    input_paths: list[str], outdir: str, threads: str
+) -> list[dict[str, int]]:
+    """Run FastQC on one or more files in a single JVM into outdir."""
+    _check_fastqc_report_collisions(input_paths, outdir)
+    for path in input_paths:
+        logging.info(LOG_MESSAGES["running_fastqc"].format(input=path))
+    expected = [
+        (path, (fastqc_stem(path) + ".html", fastqc_stem(path) + ".zip"))
+        for path in input_paths
+    ]
     # Staged so a run that writes nothing can't pass with a previous run's reports.
     with tempfile.TemporaryDirectory(
         prefix=".fastqc_", dir=scratch_parent(outdir)
@@ -226,27 +279,32 @@ def _fastqc_report(input_path: str, outdir: str, threads: str) -> dict[str, int]
                     threads,
                     "--outdir",
                     java_local_path(work),
-                    java_local_path(input_path),
+                    *(java_local_path(path) for path in input_paths),
                 ]
             )
         except (OSError, subprocess.SubprocessError) as e:
             raise WGSExtractError(f"FastQC failed: {e}") from e
-        if not all(Path(work, name).is_file() for name in names):
-            raise WGSExtractError(f"FastQC wrote no report for {input_path}.")
-        for name in names:
-            move_file(Path(work, name), Path(outdir, name))
-    report_html, report_zip = (Path(outdir, name) for name in names)
+        for path, names in expected:
+            if not all(Path(work, name).is_file() for name in names):
+                raise WGSExtractError(f"FastQC wrote no report for {path}.")
+        for _path, names in expected:
+            for name in names:
+                move_file(Path(work, name), Path(outdir, name))
     result = current_result()
-    result.add_output(report_html, "fastqc_report_html")
-    result.add_output(report_zip, "fastqc_report_zip")
-    summary = _fastqc_summary(report_zip)
-    if summary.get("total_sequences") == 0:
-        warn(
-            "no_reads",
-            f"{input_path} has no reads, so the FastQC report is empty.",
-            path=input_path,
-        )
-    return summary
+    summaries: list[dict[str, int]] = []
+    for path, names in expected:
+        report_html, report_zip = (Path(outdir, name) for name in names)
+        result.add_output(report_html, "fastqc_report_html")
+        result.add_output(report_zip, "fastqc_report_zip")
+        summary = _fastqc_summary(report_zip)
+        if summary.get("total_sequences") == 0:
+            warn(
+                "no_reads",
+                f"{path} has no reads, so the FastQC report is empty.",
+                path=path,
+            )
+        summaries.append(summary)
+    return summaries
 
 
 def fastqc_stem(path: str) -> str:
@@ -281,7 +339,7 @@ def _fastqc_summary(report_zip: Path) -> dict[str, int]:
     return metrics
 
 
-def run_multiqc_metrics(params: MultiqcMetricsParams) -> None:
+def _multiqc_metrics(params: MultiqcParams) -> None:
     """Write MultiQC custom-content files from result manifests (no MultiQC
     needed)."""
     from wgsextract_cli.core import multiqc
@@ -333,6 +391,10 @@ def run_multiqc_metrics(params: MultiqcMetricsParams) -> None:
 
 
 def run_multiqc(params: MultiqcParams) -> None:
+    if params.metrics_only:
+        # --metrics-only always refreshes wgsextract_*_mqc.json; --force is a no-op.
+        _multiqc_metrics(params)
+        return
     current_result().add_metrics(manifests=_multiqc_report(params))
 
 
@@ -519,5 +581,4 @@ def bcftools_stats_summary(path: str) -> dict[str, int | float]:
 cmd_fastp = cli_handler(FastpParams, run_fastp)
 cmd_fastqc = cli_handler(FastqcParams, run_fastqc)
 cmd_multiqc = cli_handler(MultiqcParams, run_multiqc)
-cmd_multiqc_metrics = cli_handler(MultiqcMetricsParams, run_multiqc_metrics)
 cmd_vcf_qc = vcf_input_handler(QcVcfParams, run_vcf_qc)

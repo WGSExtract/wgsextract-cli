@@ -5,16 +5,26 @@ synthetic stand-ins for the pinned YBrowse snapshot and YFull module."""
 
 import copy
 import hashlib
+import shutil
 from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib, run_wgsextract, sam_to_bam
+from tests.cli_helpers import run_wgsextract
+from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.htslib_helpers import needs_htslib, sam_to_bam
 from tests.test_ybrowse import mini_snapshot
+from tests.tool_version_cache import install_tool_version_cache
+from tests.vep_pgs_helpers import (
+    atomic_fixture_cache,
+    bgzip_index_fast,
+    shared_basetemp_cache,
+)
 from wgsextract_cli import api
 from wgsextract_cli.api import CommandFailed
 from wgsextract_cli.core import ybrowse
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.ydna.yleaf_native import trees
 
@@ -26,16 +36,32 @@ NOVEL, OTHER_ALLELE, YBROWSE_KNOWN, YFULL_KNOWN, LOW_AF, FEW_READS, COMPETING = 
     7_000_011 + 100 * i for i in range(7)
 )
 OUTSIDE_MASK = 100_011  # PAR1 on GRCh38
+_YBROWSE_ROWS = (
+    f"chrY\t{OTHER_ALLELE}\tSYN_OTHER\tA\tC\t.\t.\tHG=R-O;AA=A\tGT\t0",
+    f"chrY\t{YBROWSE_KNOWN}\tSYN_KNOWN\tA\tC\t.\t.\tHG=R-K;AA=A\tGT\t0",
+)
+_YFULL_ROW = f"Y\tYF1\tR-YF1\t{YFULL_KNOWN}\tA->G\tA\tG\n"
 
 
-def _install_yfull(library: Path, monkeypatch, rows: str) -> None:
-    """Pre-install the YFull positions module under test pins (no download)."""
+@pytest.fixture(autouse=True)
+def _fast_y_private_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_tool_version_cache(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+
+
+def _yfull_files_and_meta(rows: str) -> tuple[dict[str, bytes], dict]:
     files = {f"{build}/new_positions.txt": rows.encode() for build in ("hg38", "t2t")}
     meta = copy.deepcopy(trees.MANIFEST["trees"]["yfull"])
     meta["modules"]["positions"]["files"] = {
         name: {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
         for name, data in files.items()
     }
+    return files, meta
+
+
+def _install_yfull(library: Path, monkeypatch, rows: str) -> None:
+    """Pre-install the YFull positions module under test pins (no download)."""
+    files, meta = _yfull_files_and_meta(rows)
     monkeypatch.setitem(trees.MANIFEST["trees"], "yfull", meta)
     root = trees.module_root("yfull", "positions", library)
     for name, data in files.items():
@@ -43,21 +69,42 @@ def _install_yfull(library: Path, monkeypatch, rows: str) -> None:
         (root / name).write_bytes(data)
 
 
-@pytest.fixture
-def library(tmp_path, monkeypatch) -> Path:
-    library = tmp_path / "library"
-    monkeypatch.setitem(settings, "reference_library", str(library))
-    ybrowse.install_snapshot(
-        library,
-        mini_snapshot(
-            tmp_path / "ybrowse.vcf",
-            [
-                f"chrY\t{OTHER_ALLELE}\tSYN_OTHER\tA\tC\t.\t.\tHG=R-O;AA=A\tGT\t0",
-                f"chrY\t{YBROWSE_KNOWN}\tSYN_KNOWN\tA\tC\t.\t.\tHG=R-K;AA=A\tGT\t0",
-            ],
-        ),
+@pytest.fixture(scope="session")
+def _library_cache(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict]:
+    files, meta = _yfull_files_and_meta(_YFULL_ROW)
+    tools = [
+        tool for name in ("bcftools", "bgzip", "tabix") if (tool := get_tool_path(name))
+    ]
+
+    def build(root: Path) -> None:
+        lib = root / "library"
+        ybrowse.install_snapshot(
+            lib,
+            mini_snapshot(root / "ybrowse.vcf", list(_YBROWSE_ROWS)),
+        )
+        yfull_root = trees.module_root("yfull", "positions", lib)
+        for name, data in files.items():
+            (yfull_root / name).parent.mkdir(parents=True, exist_ok=True)
+            (yfull_root / name).write_bytes(data)
+
+    cached = atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "y-private-library"),
+        ("\n".join(_YBROWSE_ROWS) + "\n" + _YFULL_ROW).encode(),
+        source_files=[Path(__file__)],
+        tools=tools,
+        names=("library",),
+        build=build,
     )
-    _install_yfull(library, monkeypatch, f"Y\tYF1\tR-YF1\t{YFULL_KNOWN}\tA->G\tA\tG\n")
+    return cached / "library", meta
+
+
+@pytest.fixture
+def library(tmp_path, monkeypatch, _library_cache: tuple[Path, dict]) -> Path:
+    cached_lib, meta = _library_cache
+    library = tmp_path / "library"
+    shutil.copytree(cached_lib, library, copy_function=shutil.copy2)
+    monkeypatch.setitem(settings, "reference_library", str(library))
+    monkeypatch.setitem(trees.MANIFEST["trees"], "yfull", copy.deepcopy(meta))
     return library
 
 
@@ -78,10 +125,14 @@ def _hg38_sample(tmp_path) -> tuple[str, str]:
     reference = tmp_path / "other-library/genomes/ref.fa"
     reference.parent.mkdir(parents=True)
     (tmp_path / "other-library/yleaf/v4.1.6/hg_prediction_tables").mkdir(parents=True)
-    with reference.open("w", encoding="utf-8", newline="\n") as stream:
-        stream.write(">chrY\n")
-        for start in range(0, ybrowse.Y_LENGTH, 100_000):
-            stream.write("A" * min(100_000, ybrowse.Y_LENGTH - start) + "\n")
+    full_chunks, remainder = divmod(ybrowse.Y_LENGTH, 100_000)
+    chunk = b"A" * 100_000 + b"\n"
+    with reference.open("wb") as stream:
+        stream.write(b">chrY\n")
+        for _ in range(full_chunks):
+            stream.write(chunk)
+        if remainder:
+            stream.write(b"A" * remainder + b"\n")
     run_command(["samtools", "faidx", str(reference)])
     lines = [f"@SQ\tSN:chrY\tLN:{ybrowse.Y_LENGTH}"]
     for pos, alt, alt_reads, other, others in (
@@ -111,7 +162,7 @@ def _vcf(
         + "".join(f"{row}\n" for row in body),
         encoding="utf-8",
     )
-    return bgzip_index(path)
+    return bgzip_index_fast(path)
 
 
 def _private(**params):
@@ -285,7 +336,7 @@ def test_vcf_without_allele_depths_is_refused(tmp_path, library):
         encoding="utf-8",
     )
     with pytest.raises(CommandFailed, match="FORMAT/AD"):
-        _private(input=Path(bgzip_index(plain)), outdir=tmp_path / "out")
+        _private(input=Path(bgzip_index_fast(plain)), outdir=tmp_path / "out")
 
 
 def test_missing_yfull_markers_need_download_consent(tmp_path, monkeypatch):
@@ -324,7 +375,7 @@ def test_marker_sets_come_from_the_ref_library(tmp_path, library, monkeypatch):
 
 def test_a_sample_recorded_as_female_is_refused(tmp_path, library):
     vcf = _vcf(tmp_path / "kit.vcf", T2T_Y, [])
-    run_wgsextract("sample", "set", "--input", vcf, "--sex", "Female")
+    run_wgsextract("library", "facts", "set", "--input", vcf, "--sex", "Female")
     with pytest.raises(CommandFailed, match="female"):
         _private(input=Path(vcf), outdir=tmp_path / "out")
 

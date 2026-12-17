@@ -11,16 +11,18 @@ import contextlib
 import gzip
 import logging
 import subprocess
-import sys
 import tempfile
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from wgsextract_cli.api._platform_support import (
+    MODKIT_WINDOWS_UNSUPPORTED,
+    require_modkit_platform,
+)
 from wgsextract_cli.api._runtime import checkpoint
 from wgsextract_cli.api._specs.methylation import MethylationPileupParams
-from wgsextract_cli.cli.registration.methylation import register as register
 from wgsextract_cli.commands._extract_helpers import cleanup_files
 from wgsextract_cli.commands.vcf.basic import plain_reference
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
@@ -66,11 +68,8 @@ from wgsextract_cli.core.variant_files import calculate_bam_md5, verify_paths_ex
 
 MODKIT = "modkit"
 CONTEXTS = ("cpg", "all")
-WINDOWS_UNSUPPORTED = (
-    "modkit is not available on Windows (Bioconda and ONT build it for Linux "
-    "and macOS only). Run this methylation command on Linux or macOS, for example "
-    "under WSL2."
-)
+WINDOWS_UNSUPPORTED = MODKIT_WINDOWS_UNSUPPORTED
+require_supported_platform = require_modkit_platform
 # Long-read platforms whose basecallers write MM/ML tags.
 MODIFICATION_PLATFORMS = ("ont", "pacbio")
 # Reads sampled to decide whether the input carries modification tags.
@@ -80,11 +79,6 @@ MIN_TAGGED_SHARE = 0.5
 # Sites with fewer valid calls than this are left out of the summary.
 SUMMARY_MIN_COVERAGE = 5
 MOD_NAMES = {"m": "5mC", "h": "5hmC"}
-
-
-def require_supported_platform() -> None:
-    if sys.platform == "win32":
-        raise WGSExtractError(WINDOWS_UNSUPPORTED)
 
 
 def _setting(value: object, key: str, default: object) -> object:
@@ -582,12 +576,12 @@ def modkit_failure(error: OSError | subprocess.SubprocessError, reads: str) -> s
         if tail := "\n".join(str(output).strip().splitlines()[-8:]):
             message += f"\nmodkit's {stream}:\n{tail}"
     if reads.lower().endswith(".cram"):
-        from wgsextract_cli.cli.hints import quote
+        from wgsextract_cli.commands._next_steps import quote
 
         # modkit itself warns that its CRAM reading "may be unstable".
         message += (
             f"\nmodkit reads CRAM less reliably than BAM. Convert the input with "
-            f"`wgsextract bam to-bam -i {quote(reads)}` and run on the BAM."
+            f"`wgsextract reads convert --to bam -i {quote(reads)}` and run on the BAM."
         )
     return message
 

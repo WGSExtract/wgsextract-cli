@@ -22,6 +22,12 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = ROOT.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.safe_kill import safe_killpg  # noqa: E402
+
 LOOPBACK_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 # Windows NTSTATUS STATUS_STACK_BUFFER_OVERRUN (0xC0000409), surfaced as
 # unsigned 3221226505 or signed -1073740791 by Windows/Python.
@@ -500,7 +506,7 @@ def smoke(command: list[str] | None = None) -> None:
             command
             or [
                 shutil.which("node") or "node",
-                "app/dist/web/src/server/main.js",
+                "app/scripts/run-daemon.mjs",
                 "--bundle",
                 "examples/GitHelper",
                 "--port",
@@ -545,14 +551,14 @@ def smoke(command: list[str] | None = None) -> None:
                 )
             else:
                 try:
-                    os.killpg(process.pid, signal.SIGTERM)
+                    safe_killpg(process.pid, signal.SIGTERM)
                 except ProcessLookupError:
                     pass
             try:
                 process.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 if sys.platform != "win32":
-                    os.killpg(process.pid, signal.SIGKILL)
+                    safe_killpg(process.pid, signal.SIGKILL)
                 else:
                     process.kill()
                 process.wait()
@@ -589,6 +595,221 @@ def smoke(command: list[str] | None = None) -> None:
                     )
 
 
+DAEMON_GO_MOD = REPO_ROOT / "daemon" / "go.mod"
+
+GoVersionTuple = tuple[int, int, int, int, int, int]
+_GO_PRERELEASE_RANK = {"alpha": 1, "beta": 2, "rc": 3}
+_GO_VERSION_CORE = r"(\d+)\.(\d+)(?:\.(\d+))?(?:-?(alpha|beta|rc)(\d+))?"
+_GO_VERSION_TUPLE_RE = re.compile(rf"^(?:go)?{_GO_VERSION_CORE}$", re.IGNORECASE)
+_GO_VERSION_OUTPUT_RE = re.compile(rf"\bgo({_GO_VERSION_CORE})(?=\s|$)", re.IGNORECASE)
+
+
+def _build_go_version_tuple(
+    major: str,
+    minor: str,
+    patch: str | None,
+    prerelease_tag: str | None,
+    prerelease_num: str | None,
+) -> GoVersionTuple:
+    if prerelease_tag is None:
+        return (int(major), int(minor), int(patch or 0), 1, 0, 0)
+    return (
+        int(major),
+        int(minor),
+        int(patch or 0),
+        0,
+        _GO_PRERELEASE_RANK[prerelease_tag.lower()],
+        int(prerelease_num or 0),
+    )
+
+
+def parse_go_version_tuple(text: str) -> GoVersionTuple | None:
+    """Parse a Go version string into (major, minor, patch, is_final, prerelease_rank, prerelease_num).
+
+    Final releases have is_final=1; prereleases have is_final=0 with alpha < beta < rc,
+    matching go.dev/doc/toolchain#version ordering (e.g. go1.27beta1 < go1.27rc1 < go1.27.0).
+    """
+    match = _GO_VERSION_TUPLE_RE.match(text.strip())
+    if not match:
+        return None
+    return _build_go_version_tuple(
+        match.group(1),
+        match.group(2),
+        match.group(3),
+        match.group(4),
+        match.group(5),
+    )
+
+
+def read_required_go_version(
+    go_mod_path: Path = DAEMON_GO_MOD,
+) -> tuple[str, GoVersionTuple] | None:
+    """Return (raw_version, version_tuple) declared in daemon/go.mod."""
+    try:
+        content = go_mod_path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    match = re.search(r"^go\s+(\S+)", content, re.MULTILINE)
+    if not match:
+        return None
+    raw_version = match.group(1)
+    parsed = parse_go_version_tuple(raw_version)
+    if parsed is None:
+        return None
+    return (raw_version, parsed)
+
+
+def parse_go_version(output: str) -> tuple[str, GoVersionTuple] | None:
+    """Parse `go version` output into (raw_version, version_tuple)."""
+    match = _GO_VERSION_OUTPUT_RE.search(output)
+    if not match:
+        return None
+    return (
+        match.group(1),
+        _build_go_version_tuple(
+            match.group(2),
+            match.group(3),
+            match.group(4),
+            match.group(5),
+            match.group(6),
+        ),
+    )
+
+
+def pixi_dev_go_path(
+    repo_root: Path = REPO_ROOT,
+    platform_name: str | None = None,
+) -> Path | None:
+    """Return the repo-local Pixi dev Go executable if installed."""
+    plat = sys.platform if platform_name is None else platform_name
+    pixi_env = repo_root / ".pixi" / "envs" / "dev"
+    candidates = (
+        (
+            pixi_env / "Library" / "bin" / "go.exe",
+            pixi_env / "bin" / "go.exe",
+            pixi_env / "go" / "bin" / "go.exe",
+        )
+        if plat == "win32"
+        else (pixi_env / "bin" / "go",)
+    )
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def probe_go_version(
+    executable: str,
+    *,
+    clear_goroot: bool = False,
+) -> tuple[str, GoVersionTuple, str] | None:
+    """Run `<executable> version` and parse its Go version tuple."""
+    env: dict[str, str] | None = None
+    if clear_goroot:
+        env = {
+            key: value for key, value in os.environ.items() if key.lower() != "goroot"
+        }
+    try:
+        result = subprocess.run(
+            [executable, "version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=15,
+            env=env,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    output = result.stdout.strip()
+    parsed = parse_go_version(output)
+    if parsed is None:
+        return None
+    return parsed[0], parsed[1], output
+
+
+def prebuilt_daemon_path() -> Path | None:
+    configured = os.environ.get("WGSEXTRACTD_BIN", "").strip()
+    if configured:
+        candidate = Path(configured)
+        return candidate if candidate.is_file() else None
+    exe = "wgsextractd.exe" if sys.platform == "win32" else "wgsextractd"
+    for candidate in (
+        ROOT.parent / "daemon" / exe,
+        ROOT.parent / "out" / exe,
+    ):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def ensure_daemon_runtime(
+    *,
+    repo_root: Path = REPO_ROOT,
+    go_mod_path: Path | None = None,
+) -> None:
+    """Verify either Go (matching daemon/go.mod) or a prebuilt wgsextractd binary is available."""
+    resolved_go_mod = (
+        go_mod_path if go_mod_path is not None else repo_root / "daemon" / "go.mod"
+    )
+    required = read_required_go_version(resolved_go_mod)
+
+    candidates: list[tuple[str, bool]] = []
+    path_go = shutil.which("go")
+    if path_go:
+        candidates.append((path_go, False))
+    pixi_go = pixi_dev_go_path(repo_root)
+    if pixi_go is not None:
+        pixi_str = str(pixi_go)
+        same_as_path = False
+        if path_go:
+            try:
+                same_as_path = Path(path_go).resolve() == pixi_go.resolve()
+            except OSError:
+                same_as_path = path_go == pixi_str
+        if not same_as_path:
+            candidates.append((pixi_str, True))
+
+    too_old: list[tuple[str, str]] = []
+    for executable, clear_goroot in candidates:
+        probed = probe_go_version(executable, clear_goroot=clear_goroot)
+        if probed is None:
+            continue
+        found_str, found_tuple, output = probed
+        if required is None or found_tuple >= required[1]:
+            print(f"+ {executable} version", flush=True)
+            print(output, flush=True)
+            return
+        too_old.append((executable, found_str))
+
+    if prebuilt_daemon_path() is not None:
+        return
+
+    requirement = (
+        f"Go {required[0]} or newer (per daemon/go.mod)"
+        if required is not None
+        else "Go"
+    )
+    remediation = (
+        "Run `pixi install -e dev` at the repository root (detected automatically), "
+        "install Go from https://go.dev/dl/, or set WGSEXTRACTD_BIN to a prebuilt "
+        "wgsextractd binary, then rerun setup."
+    )
+    if too_old:
+        found_desc = ", ".join(f"Go {version} ({exe})" for exe, version in too_old)
+        raise RuntimeError(
+            f"{found_desc} is too old to build wgsextractd; "
+            f"{requirement} is required. {remediation}"
+        )
+    raise RuntimeError(
+        f"{requirement} is required to build wgsextractd for the dev server and "
+        f"smoke test. {remediation}"
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--skip-smoke", action="store_true")
@@ -610,6 +831,8 @@ def main() -> int:
     for tool in ("uv", "node", "npm", "cargo", "rustc"):
         run(tool, "--version")
     run(sys.executable, "--version")
+    if not args.skip_smoke:
+        ensure_daemon_runtime()
     missing = desktop_prerequisites()
     for instruction in missing:
         print(f"Manual prerequisite (setup never elevates): {instruction}", flush=True)

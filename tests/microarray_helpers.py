@@ -6,6 +6,23 @@ from typing import Any
 from wgsextract_cli.api.microarray import MicroarrayParams
 
 
+def kit_text(path: str | Path) -> str:
+    """The text of a microarray output: a vendor kit's ``<base>_<format>.zip``
+    holds the one ``<base>_<format>.txt`` or ``.csv`` a vendor would export;
+    the CombinedKit and reports are plain."""
+    import io
+    import zipfile
+
+    if Path(path).suffix != ".zip":
+        return Path(path).read_text(encoding="utf-8")
+    with zipfile.ZipFile(path) as archive:
+        (member,) = archive.namelist()
+        assert member.startswith(Path(path).stem + "."), member
+        # Universal newlines, as Path.read_text gives a plain file.
+        with io.TextIOWrapper(archive.open(member), encoding="utf-8") as text:
+            return text.read()
+
+
 def microarray_params(
     input: str | Path = "sample.bam", **values: Any
 ) -> MicroarrayParams:

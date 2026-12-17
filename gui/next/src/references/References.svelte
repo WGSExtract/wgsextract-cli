@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
+  import StateLoading from "../components/StateLoading.svelte";
   import DownloadConsent from "../jobs/DownloadConsent.svelte";
   import { active, jobMayHaveStarted, JobRequestError, type Job, type JobsApi } from "../jobs/api.ts";
   import { jobTitle } from "../jobs/details.ts";
@@ -10,6 +11,7 @@
   import type { GenomeFile, Person } from "../library.ts";
   import { text } from "../strings.ts";
   import {
+    cachedReferences,
     checkReference,
     createReferenceFolders,
     downloadReference,
@@ -59,7 +61,12 @@
 
   const controller = new AbortController();
   let reloadQueued = false;
-  let inventory = $state<Inventory>();
+  let queuedForce = false;
+  let revisionBaselineSet = false;
+  let lastSeenRevision = "";
+  let inventory = $state<Inventory | undefined>(
+    untrack(() => (demo || section === "examples" ? undefined : cachedReferences()))
+  );
   let loading = $state(false);
   let loadError = $state(false);
   let removalStatus = $state("");
@@ -89,7 +96,7 @@
   const byFile = $derived(referenceCatalog(inventory?.listing.genomes ?? []));
   const local = $derived(new Map(inventory?.status.genomes.map((row) => [row.name, row]) ?? []));
   const needed = $derived(referenceUsage(people, unassigned, inventory?.listing.genomes ?? [], local));
-  const unmatched = $derived(unmatchedReferences(people, unassigned, needed));
+  const unmatched = $derived(unmatchedReferences(people, unassigned, needed, inventory?.listing.genomes ?? [], local));
   const genomeRows = $derived(inventory ? buildGenomeRows(inventory, needed, store.snapshot, requested) : []);
   const dataRows = $derived(inventory ? buildDataRows(inventory, store.snapshot) : []);
   const inlineTransferIds = $derived(
@@ -112,7 +119,14 @@
       .filter(
         (job) =>
           job.status === "succeeded" &&
-          /^(?:ref\/(?!status$|library-list$)|vep\/|example-genome\/download$)/.test(job.op)
+          /^(?:ref\/(?!status$|list$)|vep\/|library\/examples$)/.test(job.op) &&
+          (job.op !== "library/examples" ||
+            job.lane === "download" ||
+            job.destructive === true ||
+            job.kind === "job" ||
+            job.recipe_selector === "download" ||
+            job.recipe_selector === "test-genome-install" ||
+            job.recipe_selector === "test-genome-delete")
       )
       .map(({ id }) => id)
       .sort()
@@ -126,39 +140,55 @@
   );
 
   onMount(() => {
+    if (!demo) {
+      if (examples) void loadExamples();
+      else void load(false);
+    }
     return () => controller.abort();
   });
 
   $effect(() => {
-    void revision;
-    void resourceRevision;
-    void section;
-    if (!demo && !examples) untrack(() => void load());
-    if (examples && !demo) untrack(() => void loadExamples());
+    if (demo || store.updated === undefined) return;
+    const combined = `${revision}|${resourceRevision}`;
+    if (!revisionBaselineSet) {
+      revisionBaselineSet = true;
+      lastSeenRevision = combined;
+      return;
+    }
+    if (combined !== lastSeenRevision) {
+      lastSeenRevision = combined;
+      untrack(() => {
+        if (examples) void loadExamples();
+        else void load(true);
+      });
+    }
   });
 
   function resourceChanged() {
     void store.refresh();
     if (examples) void loadExamples();
-    else void load();
+    else void load(true);
   }
 
-  async function load() {
+  async function load(force = false) {
     if (loading) {
       reloadQueued = true;
+      queuedForce = queuedForce || force;
       return;
     }
     loading = true;
     loadError = false;
     try {
-      inventory = await readReferences(controller.signal);
+      inventory = await readReferences(controller.signal, force ? { force: true } : undefined);
     } catch {
       if (!controller.signal.aborted) loadError = true;
     } finally {
       loading = false;
       if (reloadQueued && !controller.signal.aborted) {
+        const nextForce = queuedForce;
         reloadQueued = false;
-        void load();
+        queuedForce = false;
+        void load(nextForce);
       }
     }
   }
@@ -261,7 +291,7 @@
       return;
     }
     if (previous?.status === "succeeded") {
-      await load();
+      await load(true);
       if (controller.signal.aborted || loading || loadError || byFile.get(row.file)?.status !== "incomplete") return;
     }
     return review(item, undefined, previous?.started && previous.status !== "succeeded" ? previous : undefined);
@@ -275,7 +305,7 @@
     try {
       await createReferenceFolders(inventory.folders.missing, controller.signal);
       folderStatus = t.createdFolders;
-      await load();
+      await load(true);
     } catch {
       if (!controller.signal.aborted) folderError = true;
     } finally {
@@ -319,7 +349,7 @@
         removalError = error instanceof ReferenceRequestError && error.status === 409 ? t.inUse : t.removeFailed;
       }
     } finally {
-      if (!controller.signal.aborted) await load();
+      if (!controller.signal.aborted) await load(true);
       removing = false;
     }
   }
@@ -366,7 +396,7 @@
       {#if section === "data"}
         <a class="ui-button" href="/next/references/examples">{t.examplesLink}</a>
       {/if}
-      <button type="button" class="ui-button" disabled={loading || removing} onclick={load}>
+      <button type="button" class="ui-button" disabled={loading || removing} onclick={() => void load(true)}>
         {t.refresh}
       </button>
     {/if}
@@ -376,7 +406,6 @@
 {#if demo}
   <p>{t.demo}</p>
 {:else}
-  {#if loading}<p role="status">{t.loading}</p>{/if}
   {#if loadError}<p role="alert">{t.unavailable}</p>{/if}
   {#if removing}<p role="status">{t.removing}</p>{/if}
   {#if removalStatus}<p role="status">{removalStatus}</p>{/if}
@@ -439,6 +468,8 @@
         stopTransfer={askStop}
       />
     {/if}
+  {:else if loading}
+    <StateLoading label={t.loading} />
   {/if}
 {/if}
 

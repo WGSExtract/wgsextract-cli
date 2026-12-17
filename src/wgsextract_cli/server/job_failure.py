@@ -6,7 +6,12 @@ import re
 import signal
 from typing import TYPE_CHECKING
 
+from wgsextract_cli.policy import online_only_policy, y_dna_sex_gate_policy
+
 from .job_origin import log_line
+
+_ONLINE_ONLY_POLICY = online_only_policy()
+_Y_SEX_GATE = y_dna_sex_gate_policy()
 
 if TYPE_CHECKING:
     from .transport import FailureAdvice, JobError, Status
@@ -43,7 +48,7 @@ def advice_for(
         return {"reason": "missing_tool"}
     if code in {
         "reference_missing",
-        "reference_unconfirmed",
+        _ONLINE_ONLY_POLICY.reference_unconfirmed_code,
         "reference_metadata_unavailable",
         "vep_cache_missing",
     }:
@@ -66,7 +71,7 @@ def advice_for(
         )
     ):
         return {"reason": "input_unreadable"}
-    if code == "no_y_chromosome" or (
+    if code == _Y_SEX_GATE.block_code or (
         op == "lineage/y" and "no y-chromosome markers" in lower
     ):
         return {"reason": "no_y_markers"}

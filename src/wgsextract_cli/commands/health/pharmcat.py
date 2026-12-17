@@ -35,6 +35,9 @@ from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.pharmcat_calls import GeneCall as GeneCall
 from wgsextract_cli.core.pharmcat_calls import summarize as summarize
+from wgsextract_cli.core.pharmcat_resources import (
+    PIPELINE_FILES as PIPELINE_FILES,
+)
 from wgsextract_cli.core.pharmcat_resources import REFERENCE_FASTA as REFERENCE_FASTA
 from wgsextract_cli.core.pharmcat_resources import ensure_reference
 from wgsextract_cli.core.pixi_tools import pixi_env_tool
@@ -59,12 +62,6 @@ from .pharmcat_alignment import MAX_PILEUP_DEPTH, MIN_BASE_QUALITY, AlignmentPil
 from .pharmcat_evidence import EvidenceReport, expand
 
 RELEASES_URL = "https://github.com/PharmGKB/PharmCAT/releases"
-PIPELINE_FILES = (
-    "pharmcat_pipeline",
-    "pharmcat.jar",
-    "pharmcat_positions.vcf.bgz",
-    "pharmcat_regions.bed",
-)
 
 
 def pharmcat_directory(

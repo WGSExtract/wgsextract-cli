@@ -4,20 +4,75 @@ from __future__ import annotations
 
 import gzip
 import json
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib, write_fasta
+from tests.fast_htslib_queries import (
+    _PYSAM_LOCK,
+    _pysam,
+    install_fast_htslib_queries,
+)
+from tests.htslib_helpers import needs_htslib, write_fasta
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_bgzip_bytes, fast_bgzip_index
 from wgsextract_cli import api
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.fasta_index import build_fasta_indexes
-from wgsextract_cli.core.panel import load_annotations
 from wgsextract_cli.core.raw.dfasta_evidence import extract_dfasta_pgx_gvcf
 from wgsextract_cli.core.raw.diploid_codes import DIPLOID_FASTA_FORMAT_VERSION
 from wgsextract_cli.core.ref_library.mitochondrial import RCRS_MD5, pinned_sequences
-from wgsextract_cli.core.utils import run_command
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
+
+_GRCH38_CHR1_LEN = 248_956_422
+
+
+def _install_safe_terminate_trees(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_registry_terminate = process_registry.terminate_trees
+    real_utils_terminate = core_utils.terminate_trees
+
+    def _real_processes(processes: Sequence[Any]) -> list[Any]:
+        return [
+            proc
+            for proc in processes
+            if isinstance(pid := getattr(proc, "pid", None), int) and pid > 0
+        ]
+
+    def _safe_registry_terminate(processes: Sequence[Any]) -> None:
+        if real := _real_processes(processes):
+            real_registry_terminate(real)
+
+    def _safe_utils_terminate(processes: Sequence[Any]) -> None:
+        if real := _real_processes(processes):
+            real_utils_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_registry_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_utils_terminate)
+
+
+@pytest.fixture(autouse=True)
+def _fast_dfasta_lookup_health_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_safe_terminate_trees(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+
+
+def _fast_write_fasta(path: Path, contigs: dict[str, str]) -> Path:
+    if _pysam is None:
+        return write_fasta(path, contigs)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines: list[str] = []
+    for name, seq in contigs.items():
+        lines.append(f">{name}\n")
+        for start in range(0, len(seq), 80):
+            lines.append(seq[start : start + 80] + "\n")
+    path.write_bytes("".join(lines).encode("utf-8"))
+    with _PYSAM_LOCK:
+        _pysam.faidx(str(path))
+    return path
 
 
 def _write_indexed_dfna(
@@ -30,40 +85,48 @@ def _write_indexed_dfna(
     insertions: list[tuple[str, int, str]] | None = None,
     compress: bool = True,
 ) -> Path:
-    plain = path.with_suffix("") if compress and path.name.endswith(".gz") else path
-    with plain.open("w", encoding="utf-8", newline="\n") as fh:
-        for idx, (name, seq) in enumerate(contigs.items()):
-            tags = [f"[LN={len(seq)}]"]
-            if md5s and name in md5s:
-                tags.append(f"[M5={md5s[name]}]")
-            if idx == 0:
-                tags.insert(0, f"[format={DIPLOID_FASTA_FORMAT_VERSION}]")
-                tags.insert(1, "[assembly_type=diploid]")
-                tags.insert(2, f"[name={sample}]")
-                if reference:
-                    tags.insert(3, f"[reference={reference}]")
-            fh.write(f">{name} {' '.join(tags)}\n")
-            for start in range(0, len(seq), 80):
-                fh.write(seq[start : start + 80] + "\n")
-        for chrom, pos1, ins_seq in insertions or ():
-            fh.write(
-                f">{chrom}_{pos1} [anchor={chrom}:{pos1}] [LN={len(ins_seq)}]\n{ins_seq}\n"
-            )
+    chunks: list[str] = []
+    for idx, (name, seq) in enumerate(contigs.items()):
+        tags = [f"[LN={len(seq)}]"]
+        if md5s and name in md5s:
+            tags.append(f"[M5={md5s[name]}]")
+        if idx == 0:
+            tags.insert(0, f"[format={DIPLOID_FASTA_FORMAT_VERSION}]")
+            tags.insert(1, "[assembly_type=diploid]")
+            tags.insert(2, f"[name={sample}]")
+            if reference:
+                tags.insert(3, f"[reference={reference}]")
+        chunks.append(f">{name} {' '.join(tags)}\n")
+        for start in range(0, len(seq), 80):
+            chunks.append(seq[start : start + 80] + "\n")
+    for chrom, pos1, ins_seq in insertions or ():
+        chunks.append(
+            f">{chrom}_{pos1} [anchor={chrom}:{pos1}] [LN={len(ins_seq)}]\n{ins_seq}\n"
+        )
+    raw = "".join(chunks).encode("utf-8")
     if compress:
-        with path.open("wb") as dest:
-            run_command(["bgzip", "-c", str(plain)], stdout=dest)
-        plain.unlink()
-        build_fasta_indexes(path)
+        fast_bgzip_bytes(path, raw)
+        if _pysam is not None:
+            with _PYSAM_LOCK:
+                _pysam.faidx(str(path))
+        else:
+            build_fasta_indexes(path)
         return path
-    build_fasta_indexes(plain)
-    return plain
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(raw)
+    if _pysam is not None:
+        with _PYSAM_LOCK:
+            _pysam.faidx(str(path))
+    else:
+        build_fasta_indexes(path)
+    return path
 
 
 def test_lookup_dfasta_site_insertion_and_region(tmp_path: Path):
     """lookup reads indexed .dfna.gz sites, insertions, unread N, and ranges."""
     ref_seq = "A" * 100
     ref_fa = tmp_path / "ref.fa"
-    write_fasta(ref_fa, {"chr1": ref_seq})
+    _fast_write_fasta(ref_fa, {"chr1": ref_seq})
 
     cons = list(ref_seq)
     cons[10 - 1] = "A"  # hom-ref
@@ -80,8 +143,8 @@ def test_lookup_dfasta_site_insertion_and_region(tmp_path: Path):
     )
 
     # Hom-ref allele-qualified locus
-    r_ref = api.lookup.lookup(
-        api.LookupParams(input=dfna, locus="GRCh38:chr1:10:A>G", build="GRCh38")
+    r_ref = api.lookup.variant(
+        api.LookupVariantParams(input=dfna, locus="GRCh38:chr1:10:A>G", build="GRCh38")
     )
     assert r_ref.details["input"]["kind"] == "dfasta"
     assert r_ref.details["site"]["status"] == "confident_reference"
@@ -89,36 +152,38 @@ def test_lookup_dfasta_site_insertion_and_region(tmp_path: Path):
     assert not any(w.code == "lookup_no_reference_evidence" for w in r_ref.warnings)
 
     # Het allele-qualified locus
-    r_het = api.lookup.lookup(
-        api.LookupParams(input=dfna, locus="GRCh38:chr1:20:A>G", build="GRCh38")
+    r_het = api.lookup.variant(
+        api.LookupVariantParams(input=dfna, locus="GRCh38:chr1:20:A>G", build="GRCh38")
     )
     assert r_het.details["site"]["status"] == "confident_call"
     assert r_het.details["site"]["genotype"] == "0/1"
     assert r_het.details["site"]["query_allele_copies"] == 1
 
     # Hom-alt
-    r_alt = api.lookup.lookup(
-        api.LookupParams(input=dfna, locus="GRCh38:chr1:30:A>G", build="GRCh38")
+    r_alt = api.lookup.variant(
+        api.LookupVariantParams(input=dfna, locus="GRCh38:chr1:30:A>G", build="GRCh38")
     )
     assert r_alt.details["site"]["genotype"] == "1/1"
     assert r_alt.details["site"]["query_allele_copies"] == 2
 
     # Unread N -> no_call
-    r_nc = api.lookup.lookup(
-        api.LookupParams(input=dfna, locus="GRCh38:chr1:40:A>G", build="GRCh38")
+    r_nc = api.lookup.variant(
+        api.LookupVariantParams(input=dfna, locus="GRCh38:chr1:40:A>G", build="GRCh38")
     )
     assert r_nc.details["site"]["status"] == "no_call"
     assert r_nc.details["site"]["query_allele_copies"] is None
 
     # Insertion anchor expanded
-    r_ins = api.lookup.lookup(
-        api.LookupParams(input=dfna, locus="GRCh38:chr1:50", build="GRCh38", ref=ref_fa)
+    r_ins = api.lookup.variant(
+        api.LookupVariantParams(
+            input=dfna, locus="GRCh38:chr1:50", build="GRCh38", ref=ref_fa
+        )
     )
     assert r_ins.details["site"]["alleles"] == ["ATT", "ATT"]
 
     # Range lookup with --ref reports SNVs + het + insertion + exact base counts
-    r_reg = api.lookup.lookup(
-        api.LookupParams(
+    r_reg = api.lookup.variant(
+        api.LookupVariantParams(
             input=dfna, locus="GRCh38:chr1:1-60", build="GRCh38", ref=ref_fa
         )
     )
@@ -129,7 +194,7 @@ def test_lookup_dfasta_site_insertion_and_region(tmp_path: Path):
 
 
 def test_extract_mito_and_region_from_dfasta(tmp_path: Path):
-    """consensus mt, mito-vcf, and extract region work directly on .dfna.gz."""
+    """consensus mt, mito-vcf, and reads region work directly on .dfna.gz."""
     rcrs, _ = pinned_sequences()
     mt = list(rcrs)
     mt[73 - 1] = "G"  # SNP
@@ -148,7 +213,7 @@ def test_extract_mito_and_region_from_dfasta(tmp_path: Path):
         insertions=[("chrM", 310, "C")],
     )
     ref_fa = tmp_path / "ref.fa"
-    write_fasta(ref_fa, {"chrM": rcrs, "chrY": ref_y})
+    _fast_write_fasta(ref_fa, {"chrM": rcrs, "chrY": ref_y})
 
     # 1. consensus mt without --ref
     res_mt_fa = api.consensus.mt(
@@ -172,8 +237,8 @@ def test_extract_mito_and_region_from_dfasta(tmp_path: Path):
         ]
     assert 73 in mt_positions
 
-    # 3. extract region --target y --formats fasta,vcf
-    res_y = api.extract.region(
+    # 3. reads region --target y --formats fasta,vcf
+    res_y = api.reads.region(
         api.ExtractRegionParams(
             input=dfna,
             target="y",
@@ -185,9 +250,9 @@ def test_extract_mito_and_region_from_dfasta(tmp_path: Path):
     roles = {o.role for o in res_y.outputs}
     assert roles == {"y_fasta", "y_vcf"}
 
-    # 4. extract region --formats bam cleanly refused on dFASTA
+    # 4. reads region --formats bam cleanly refused on dFASTA
     with pytest.raises(api.CommandFailed, match="consensus sequences"):
-        api.extract.region(
+        api.reads.region(
             api.ExtractRegionParams(
                 input=dfna, target="mt", formats="bam", outdir=tmp_path / "reg_bam"
             )
@@ -196,7 +261,6 @@ def test_extract_mito_and_region_from_dfasta(tmp_path: Path):
 
 def test_health_callability_dfasta_base_by_base(tmp_path: Path):
     """health callability classifies callable, partial, and specialist genes directly from .dfna.gz."""
-    chr1_len = load_annotations("hg38").contigs["chr1"]
     # Write a compact custom exon model matching our test contig lengths.
     exons_tsv = tmp_path / "exons.tsv"
     exons_tsv.write_text(
@@ -209,7 +273,6 @@ def test_health_callability_dfasta_base_by_base(tmp_path: Path):
         "GENE_SPEC\tNM_0003.1\tMANE Select\t+\t1\t1\tchr1\t700\t800\t700\t800\tlow_mappability:720-750\n",
         encoding="utf-8",
     )
-    del chr1_len
 
     seq = list("A" * 2000)
     # Mark exon 2 of GENE_PART (500-600) unread ('N').
@@ -260,11 +323,10 @@ def test_health_pgs_dfasta_exact_parity_with_vcf(tmp_path: Path):
         encoding="utf-8",
     )
 
-    chr1_len = load_annotations("hg38").contigs["chr1"]
     vcf = tmp_path / "pgs.vcf"
     vcf.write_text(
         "##fileformat=VCFv4.2\n"
-        f"##contig=<ID=chr1,length={chr1_len}>\n"
+        f"##contig=<ID=chr1,length={_GRCH38_CHR1_LEN}>\n"
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tPGS1\n"
         "chr1\t10\t.\tA\t.\t.\tPASS\t.\tGT\t0/0\n"
@@ -273,10 +335,10 @@ def test_health_pgs_dfasta_exact_parity_with_vcf(tmp_path: Path):
         "chr1\t50\t.\tA\tT\t.\tPASS\t.\tGT\t0/1\n",
         encoding="utf-8",
     )
-    vcf_gz = bgzip_index(vcf)
+    vcf_gz = fast_bgzip_index(vcf)
 
-    # Sparse chr1 consensus with exact matching genotypes (BGZF compresses tiny).
-    seq = bytearray(b"N" * chr1_len)
+    # Compact chr1 consensus covering all scoring positions (10..50).
+    seq = bytearray(b"N" * 100)
     seq[10 - 1] = ord("A")
     seq[20 - 1] = ord("R")
     seq[30 - 1] = ord("G")
@@ -317,7 +379,7 @@ def test_health_pgs_dfasta_exact_parity_with_vcf(tmp_path: Path):
 def test_health_pgx_dfasta_region_gvcf_extraction(tmp_path: Path):
     """extract_dfasta_pgx_gvcf converts only PharmCAT BED regions into an indexed gVCF."""
     ref_fa = tmp_path / "ref.fa"
-    write_fasta(ref_fa, {"chr10": "A" * 500, "chr22": "C" * 500})
+    _fast_write_fasta(ref_fa, {"chr10": "A" * 500, "chr22": "C" * 500})
 
     c10 = list("A" * 500)
     c10[150 - 1] = "R"  # het A/G inside BED
@@ -353,7 +415,7 @@ def test_health_pgx_dfasta_region_gvcf_extraction(tmp_path: Path):
 
 
 def test_personal_report_discovers_dfasta_sample_and_runs(tmp_path: Path):
-    """report discovers a .dfna.gz sample's manifests (raw info + lineage y) cleanly."""
+    """report discovers a .dfna.gz sample's manifests (inspect + lineage y) cleanly."""
     folder = tmp_path / "sample_folder"
     folder.mkdir()
 
@@ -384,7 +446,7 @@ def test_personal_report_discovers_dfasta_sample_and_runs(tmp_path: Path):
         reference="GRCh38",
     )
 
-    api.raw.info(api.RawInfoParams(input=dfna, outdir=folder))
+    api.inspect.inspect(api.InspectParams(input=dfna, outdir=folder))
     api.lineage.y(
         api.LineageYParams(
             input=dfna,
@@ -394,8 +456,8 @@ def test_personal_report_discovers_dfasta_sample_and_runs(tmp_path: Path):
             outdir=folder,
         )
     )
-    rep = api.report.build(
-        api.ReportParams(workspace=folder, input=dfna, outdir=folder)
+    rep = api.report.make(
+        api.ReportMakeParams(workspace=folder, input=dfna, outdir=folder)
     )
     assert rep.details["sample"]["name"] == "sample_folder"
     assert rep.details["sections"]["lineage"]["status"] == "ok"
@@ -416,7 +478,7 @@ def test_stage6_review_regressions(tmp_path: Path) -> None:
     from wgsextract_cli.core.variant_confidence import Thresholds
 
     # 1. PGx: prepare_input(..., require_depth_gq=False) keeps dFASTA 0/0 reference sites in expanded.vcf.
-    ref_pgx = write_fasta(tmp_path / "pgx_ref.fa", {"chr10": "ACGT" * 25})
+    ref_pgx = _fast_write_fasta(tmp_path / "pgx_ref.fa", {"chr10": "ACGT" * 25})
     seq_pgx = list("ACGT" * 25)
     seq_pgx[19] = "N"  # explicit unread N at chr10:20
     dfna_pgx = _write_indexed_dfna(
@@ -436,13 +498,7 @@ def test_stage6_review_regressions(tmp_path: Path) -> None:
         "chr10\t20\t.\tT\tA\t.\t.\t.\n",
         encoding="utf-8",
     )
-    run_command(
-        ["bgzip", "-c", str(def_vcf)],
-        stdout=(pgx_dir / "pharmcat_positions.vcf.bgz").open("wb"),
-    )
-    run_command(
-        ["tabix", "-f", "-p", "vcf", str(pgx_dir / "pharmcat_positions.vcf.bgz")]
-    )
+    fast_bgzip_index(def_vcf, pgx_dir / "pharmcat_positions.vcf.bgz")
 
     pgx_gvcf, _ = extract_dfasta_pgx_gvcf(
         dfna_pgx,
@@ -490,8 +546,10 @@ def test_stage6_review_regressions(tmp_path: Path) -> None:
         sample="LU",
         reference="GRCh38",
     )
-    lu_homref = api.lookup.lookup(
-        api.LookupParams(input=dfna_lu, locus="GRCh38:chr1:10:ATG>A", build="GRCh38")
+    lu_homref = api.lookup.variant(
+        api.LookupVariantParams(
+            input=dfna_lu, locus="GRCh38:chr1:10:ATG>A", build="GRCh38"
+        )
     )
     assert lu_homref.details["site"]["status"] == "confident_reference"
     assert lu_homref.details["site"]["genotype"] == "0/0"
@@ -499,26 +557,32 @@ def test_stage6_review_regressions(tmp_path: Path) -> None:
     doc0 = lu_homref.details["site"]["calls"][0]
     assert "zygosity" in doc0 and "variants" in doc0 and "types" not in doc0
 
-    lu_hetdel = api.lookup.lookup(
-        api.LookupParams(input=dfna_lu, locus="GRCh38:chr1:20:ATG>A", build="GRCh38")
+    lu_hetdel = api.lookup.variant(
+        api.LookupVariantParams(
+            input=dfna_lu, locus="GRCh38:chr1:20:ATG>A", build="GRCh38"
+        )
     )
     assert lu_hetdel.details["site"]["genotype"] == "0/1"
     assert lu_hetdel.details["site"]["query_allele_copies"] == 1
 
-    lu_homdel = api.lookup.lookup(
-        api.LookupParams(input=dfna_lu, locus="GRCh38:chr1:30:ATG>A", build="GRCh38")
+    lu_homdel = api.lookup.variant(
+        api.LookupVariantParams(
+            input=dfna_lu, locus="GRCh38:chr1:30:ATG>A", build="GRCh38"
+        )
     )
     assert lu_homdel.details["site"]["genotype"] == "1/1"
     assert lu_homdel.details["site"]["query_allele_copies"] == 2
 
-    lu_n = api.lookup.lookup(
-        api.LookupParams(input=dfna_lu, locus="GRCh38:chr1:40:ATG>A", build="GRCh38")
+    lu_n = api.lookup.variant(
+        api.LookupVariantParams(
+            input=dfna_lu, locus="GRCh38:chr1:40:ATG>A", build="GRCh38"
+        )
     )
     assert lu_n.details["site"]["status"] == "no_call"
     assert lu_n.details["site"]["query_allele_copies"] is None
 
-    lu_span = api.lookup.lookup(
-        api.LookupParams(input=dfna_lu, locus="GRCh38:chr1:50", build="GRCh38")
+    lu_span = api.lookup.variant(
+        api.LookupVariantParams(input=dfna_lu, locus="GRCh38:chr1:50", build="GRCh38")
     )
     span_doc = lu_span.details["site"]["calls"][0]
     assert span_doc["alts"] == ["*"]
@@ -547,7 +611,7 @@ def test_stage6_review_regressions(tmp_path: Path) -> None:
     )
     bed_conf = tmp_path / "conf.bed"
     bed_conf.write_text("chr1\t0\t50\n", encoding="utf-8")
-    ref_pgs = write_fasta(tmp_path / "pgs_ref.fa", {"chr1": "A" * 50})
+    ref_pgs = _fast_write_fasta(tmp_path / "pgs_ref.fa", {"chr1": "A" * 50})
     seq_pgs = list("A" * 50)
     seq_pgs[9] = "G"
     seq_pgs[19] = "N"

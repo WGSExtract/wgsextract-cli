@@ -44,8 +44,8 @@ def _run_heavy_coverage_extract_and_qc_steps(
 ) -> None:
     full_coverage_dir = steps_dir / "coverage-full"
     full_coverage_cmd = [
-        "info",
-        "calculate-coverage",
+        "qc",
+        "coverage",
         "--input",
         str(analysis_bam),
         "--ref",
@@ -59,7 +59,7 @@ def _run_heavy_coverage_extract_and_qc_steps(
         _run_cli_step(
             job,
             name="BAM full coverage calculation",
-            slug="13a-info-calculate-coverage",
+            slug="13a-qc-coverage",
             command_args=full_coverage_cmd,
             output_dir=full_coverage_dir,
             logs_dir=logs_dir,
@@ -70,10 +70,11 @@ def _run_heavy_coverage_extract_and_qc_steps(
         )
     )
 
-    sampled_coverage_dir = steps_dir / "coverage-sample"
+    sampled_coverage_dir = steps_dir / "coverage-quick"
     sampled_coverage_cmd = [
-        "info",
-        "coverage-sample",
+        "qc",
+        "coverage",
+        "--quick",
         "--input",
         str(analysis_bam),
         "--ref",
@@ -87,7 +88,7 @@ def _run_heavy_coverage_extract_and_qc_steps(
         _run_cli_step(
             job,
             name="BAM sampled coverage calculation",
-            slug="13b-info-coverage-sample",
+            slug="13b-qc-coverage-quick",
             command_args=sampled_coverage_cmd,
             output_dir=sampled_coverage_dir,
             logs_dir=logs_dir,

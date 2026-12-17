@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from tests import vcf_pipeline_helpers
-from tests.smoke_utils import run_cli
+from tests.cli_helpers import run_cli
 from tests.vcf_pipeline_helpers import (
     _deliver_stream,
     _is_wgsextract_cli_command,
@@ -480,3 +480,31 @@ def test_cached_lazy_parser_isolates_monkeypatched_command_names(
         ],
     )
     assert args.annotate_cmd == "chain"
+
+
+def test_cached_build_parser_reuses_across_state_dir_and_tracks_parser_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from wgsextract_cli.cli import parser as cli_parser
+    from wgsextract_cli.core.config import settings
+
+    vcf_pipeline_helpers._cached_parser_for.cache_clear()
+    vcf_pipeline_helpers.install_cached_build_parser(monkeypatch)
+
+    monkeypatch.setitem(settings, "state_directory", "/tmp/state-a")
+    first = cli_parser.build_parser(lazy=True)
+    monkeypatch.setitem(settings, "state_directory", "/tmp/state-b")
+    second = cli_parser.build_parser(lazy=True)
+    assert second is first
+
+    monkeypatch.setitem(settings, "cpu_threads", 6)
+    third = cli_parser.build_parser(lazy=True)
+    assert third is not first
+    threads_args, _ = cli_parser.parse_args(*third, ["tools", "list"])
+    assert threads_args.threads == 6
+
+    monkeypatch.setitem(settings, "vep_cache_directory", "/tmp/custom-vep-cache")
+    fourth = cli_parser.build_parser(lazy=True)
+    assert fourth is not third
+    vep_args, _ = cli_parser.parse_args(*fourth, ["vep", "verify"])
+    assert str(vep_args.vep_cache) == "/tmp/custom-vep-cache"

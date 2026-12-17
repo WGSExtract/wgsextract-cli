@@ -3,52 +3,37 @@
 from __future__ import annotations
 
 import gzip
-import json
 import os
 import sys
-import time
 import zipfile
 from pathlib import Path
-from typing import Any
 
-import jsonschema
 import pytest
 
-from tests.server_helpers import _serve
-from tests.test_online_only_files import (
+from tests.online_only_helpers import (
     _CLOUD_REPARSE_TAG,
     _cloud_stat_key,
     _forbid_reads,
     _patch_cloud_stats,
     _write_minimal_bam,
 )
+from tests.server_preflight_helpers import estimate_adapter
 from wgsextract_cli.core import windows_no_reparse
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.mygenomes import plan as mygenomes_plan
+from wgsextract_cli.core.mygenomes import scan as mygenomes_scan
 from wgsextract_cli.core.mygenomes import walk as mygenomes_walk
+from wgsextract_cli.core.mygenomes.walk import DEEP_LIMITS, QUICK_LIMITS, FolderWalk
 from wgsextract_cli.core.paths import (
     FILE_ATTRIBUTE_OFFLINE,
     FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
 )
 from wgsextract_cli.core.pinned_folder import PinnedFolder
-from wgsextract_cli.server import job_paths
-from wgsextract_cli.server.jobs import JobManager
-from wgsextract_cli.server.library import _id
-from wgsextract_cli.server.operations import (
-    PathGuard,
-    RequestError,
-    find,
-    params_from_json,
-)
+from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.server import online_only_inputs
+from wgsextract_cli.server.operation_specs import find_spec as find
+from wgsextract_cli.server.path_guard import PathGuard, RequestError, params_from_json
 from wgsextract_cli.server.preflight import estimate
-
-_SCHEMA_PATH = (
-    Path(__file__).resolve().parents[1]
-    / "src"
-    / "wgsextract_cli"
-    / "assets"
-    / "schemas"
-    / "wgsextract.server.responses.1.schema.json"
-)
 
 
 def _write_vcf(path: Path, *, sample: str = "SAMPLE1") -> Path:
@@ -88,20 +73,6 @@ def _write_panel_with_calibration(path: Path) -> Path:
     return path
 
 
-def _validate_scan_response(payload: dict[str, Any]) -> None:
-    schema_doc = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
-    validator = jsonschema.Draft202012Validator(
-        {
-            "$schema": schema_doc["$schema"],
-            "$defs": schema_doc["$defs"],
-            "$ref": "#/$defs/LibraryQuickScan"
-            if "scan_id" in payload
-            else "#/$defs/LibraryScanResult",
-        }
-    )
-    validator.validate(payload)
-
-
 def test_2253_panel_audit_submission_and_estimate_check_online_only_before_implied_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -117,39 +88,35 @@ def test_2253_panel_audit_submission_and_estimate_check_online_only_before_impli
 
     panel_resolved = panel.resolve()
     monkeypatch.setattr(
-        job_paths,
+        online_only_inputs,
         "is_cloud_offline_path",
         lambda candidate: Path(candidate).resolve() == panel_resolved,
     )
     attempts = _forbid_reads(monkeypatch, {panel})
 
     guard = PathGuard([allowed])
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
     payload = {
         "vcf_input": str(vcf),
         "panel": str(panel),
         "research_panel": True,
         "outdir": str(outdir),
     }
-    try:
-        result = estimate(
-            {"op": "health/panel/audit", "params": payload}, guard, manager
-        )
-        assert any(
-            d["code"] == "input_online_only"
-            and d["field"] == "panel"
-            and d["severity"] == "warning"
-            and d.get("path") == str(panel)
-            for d in result["diagnostics"]
-        )
+    result = estimate({"op": "health/panel/audit", "params": payload}, guard, manager)
+    assert any(
+        d["code"] == "input_online_only"
+        and d["field"] == "panel"
+        and d["severity"] == "warning"
+        and d.get("path") == str(panel)
+        for d in result["diagnostics"]
+    )
 
-        with pytest.raises(RequestError) as exc_info:
-            manager.submit(find("health/panel/audit"), payload, guard=guard)
-        assert exc_info.value.status == 409
-        assert exc_info.value.code == "file_online_only"
-        assert panel.name in str(exc_info.value)
-    finally:
-        manager.shutdown()
+    sub = manager.prepare_submission(find("health/panel/audit"), payload, guard)
+    with pytest.raises(RequestError) as exc_info:
+        sub.require_admissible()
+    assert exc_info.value.status == 409
+    assert exc_info.value.code == "file_online_only"
+    assert panel.name in str(exc_info.value)
 
     assert attempts == []
 
@@ -199,22 +166,19 @@ def test_2253_panel_audit_approved_submission_and_guard_do_not_read_online_only_
     assert ref_err.value.code == "path_not_allowed"
 
     # Disallowed explicit online-only panel is rejected with 403 before cloud checks.
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        with pytest.raises(RequestError) as denied_err:
-            manager.prepare_submission(
-                op, {**base_request, "panel": str(outside_panel)}, guard
-            )
-        assert denied_err.value.status == 403
-        assert denied_err.value.code == "path_not_allowed"
-
-        # Approved submission checks implied paths without opening the online-only panel.
-        prepared = manager.prepare_submission(
-            op, base_request, guard, allow_online_only=True
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    with pytest.raises(RequestError) as denied_err:
+        manager.prepare_submission(
+            op, {**base_request, "panel": str(outside_panel)}, guard
         )
-        assert panel in prepared.online_only
-    finally:
-        manager.shutdown()
+    assert denied_err.value.status == 403
+    assert denied_err.value.code == "path_not_allowed"
+
+    # Approved submission checks implied paths without opening the online-only panel.
+    prepared = manager.prepare_submission(
+        op, base_request, guard, allow_online_only=True
+    )
+    assert panel in prepared.online_only
 
     assert attempts == []
 
@@ -271,35 +235,26 @@ def test_2253_library_scan_lists_online_only_genomic_files_without_opening(
             ),
         )
 
-    with _serve(
-        tmp_path, [mygenomes], browse_roots=[intake], mygenomes_root=mygenomes
-    ) as client:
-        status, quick = client.request("POST", "/library/scan", {"path": str(intake)})
-        assert status == 200, quick
-        status, started = client.request(
-            "POST", "/library/scan", {"path": str(intake), "depth": "deep"}
-        )
-        assert status == 202, started
-        deep = _deep_scan_plan(client, started["scan_id"])
+    quick = mygenomes_scan.scan([intake], [], mygenomes, walk=FolderWalk(QUICK_LIMITS))
+    deep = mygenomes_scan.scan([intake], [], mygenomes, walk=FolderWalk(DEEP_LIMITS))
 
-        for result in (quick, deep):
-            _validate_scan_response(result)
-            assert "limited" not in result
-            listed = {
-                item["name"]: item
-                for p in [*result["entries"], *result["singlets"]]
-                for item in p["files"]
-            }
-            assert set(listed) == {path.name for path in online_files}
-            assert listed[bam.name]["role"] == "alignment"
-            assert listed[cram.name]["role"] == "alignment"
-            assert listed[vcf.name]["role"] == "vcf"
-            assert listed[gvcf.name]["role"] == "vcf"
-            assert listed[fq1.name]["role"] == "fastq"
-            assert listed[fq2.name]["role"] == "fastq"
-            for item in listed.values():
-                assert item["online_only"] is True
-                assert item["include"] is False
+    for result in (quick, deep):
+        assert "limited" not in result
+        listed = {
+            item["name"]: item
+            for p in [*result["entries"], *result["singlets"]]
+            for item in p["files"]
+        }
+        assert set(listed) == {path.name for path in online_files}
+        assert listed[bam.name]["role"] == "alignment"
+        assert listed[cram.name]["role"] == "alignment"
+        assert listed[vcf.name]["role"] == "vcf"
+        assert listed[gvcf.name]["role"] == "vcf"
+        assert listed[fq1.name]["role"] == "fastq"
+        assert listed[fq2.name]["role"] == "fastq"
+        for item in listed.values():
+            assert item["online_only"] is True
+            assert item["include"] is False
 
     assert attempts == []
 
@@ -317,34 +272,15 @@ def test_2253_library_import_refuses_online_only_file_by_scan_id(
     )
     attempts = _forbid_reads(monkeypatch, {vcf})
 
-    with _serve(
-        tmp_path, [mygenomes], browse_roots=[intake], mygenomes_root=mygenomes
-    ) as client:
-        status, started = client.request(
-            "POST", "/library/scan", {"path": str(intake), "depth": "deep"}
-        )
-        assert status == 202, started
-        deep = _deep_scan_plan(client, started["scan_id"])
-        # An online-only file's ID, sent though unticked, is refused.
-        status, library = client.request("GET", "/library")
-        assert status == 200, library
-        [proposal] = deep["entries"]
-        status, refused = client.request(
-            "POST",
-            "/library/import",
-            {
-                "version": library["version"],
-                "scan_id": started["scan_id"],
-                "decisions": [
-                    {
-                        "key": proposal["key"],
-                        "name": "Alice",
-                        "lab": [f["id"] for f in proposal["files"]],
-                    }
-                ],
-            },
-        )
-        assert (status, refused["error"]["code"]) == (409, "online_only")
+    deep = mygenomes_scan.scan([intake], [], mygenomes, walk=FolderWalk(DEEP_LIMITS))
+    [proposal] = deep["entries"]
+    assert proposal["files"][0]["online_only"] is True
+    assert proposal["files"][0]["include"] is False
+    # Re-selecting an online-only file in the plan is refused before import.
+    proposal["include"] = True
+    proposal["files"][0]["include"] = True
+    with pytest.raises(UsageError, match="online-only"):
+        mygenomes_plan.apply_plan(deep, mygenomes)
 
     assert attempts == []
 
@@ -367,7 +303,7 @@ def test_2253_library_scan_never_opens_online_only_text_and_zip_candidates(
     )
     csv_kit = kits_dir / "export.csv"
     csv_kit.write_text(
-        "rsid,chromosome,position,genotype\nrs1,1,100,AA\n", encoding="utf-8"
+        "rsid,chromosome,position,genotype\nrs1\t1\t100\tAA\n", encoding="utf-8"
     )
     zip_kit = kits_dir / "23andme_Carol.zip"
     with zipfile.ZipFile(zip_kit, "w") as archive:
@@ -388,32 +324,27 @@ def test_2253_library_scan_never_opens_online_only_text_and_zip_candidates(
     )
     attempts = _forbid_reads(monkeypatch, online_candidates)
 
-    with _serve(
-        tmp_path, [mygenomes], browse_roots=[intake], mygenomes_root=mygenomes
-    ) as client:
-        status, result = client.request("POST", "/library/scan", {"path": str(intake)})
-        assert status == 200, result
-        _validate_scan_response(result)
-        assert result["singlets"] == []
+    result = mygenomes_scan.scan([intake], [], mygenomes, walk=FolderWalk(QUICK_LIMITS))
+    assert result["singlets"] == []
 
-        listed = {
-            item["name"]: item
-            for p in [*result["entries"], *result["singlets"]]
-            for item in p["files"]
-        }
-        # Online-only candidates are never classified as microarray data: the
-        # kits make no proposal, and the TSV joins Alice's test as an unticked
-        # other file.
-        assert set(listed) == {local_vcf.name, tsv_candidate.name}
-        assert listed[tsv_candidate.name]["role"] == "other"
-        assert listed[tsv_candidate.name]["online_only"] is True
-        assert listed[tsv_candidate.name]["include"] is False
+    listed = {
+        item["name"]: item
+        for p in [*result["entries"], *result["singlets"]]
+        for item in p["files"]
+    }
+    # Online-only candidates are never classified as microarray data: the
+    # kits make no proposal, and the TSV joins Alice's test as an unticked
+    # other file.
+    assert set(listed) == {local_vcf.name, tsv_candidate.name}
+    assert listed[tsv_candidate.name]["role"] == "other"
+    assert listed[tsv_candidate.name]["online_only"] is True
+    assert listed[tsv_candidate.name]["include"] is False
 
-        # Local files in the same scan are still read and proposed.
-        local_item = listed[local_vcf.name]
-        assert local_item["role"] == "vcf"
-        assert "online_only" not in local_item
-        assert local_item["include"] is True
+    # Local files in the same scan are still read and proposed.
+    local_item = listed[local_vcf.name]
+    assert local_item["role"] == "vcf"
+    assert "online_only" not in local_item
+    assert local_item.get("include", True) is True
 
     assert attempts == []
 
@@ -421,65 +352,43 @@ def test_2253_library_scan_never_opens_online_only_text_and_zip_candidates(
 def test_2309_library_scan_with_origin_marks_never_opens_online_only_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """#2309: with origin marks in library.json, which a scan looks every file
+    """#2309: with origin marks provided, which a scan looks every file
     up in, online-only files are still listed without being opened."""
     mygenomes = tmp_path / "mygenomes"
     mygenomes.mkdir()
     intake = tmp_path / "intake"
     marked = _write_vcf(intake / "Alice" / "LAB1234_local.vcf", sample="LAB1234")
     cloud = _write_vcf(intake / "Alice" / "LAB1234_calls.vcf", sample="LAB1234")
-    state = tmp_path / "state"
-    state.mkdir()
-    (state / "library.json").write_text(
-        json.dumps(
-            {
-                "revision": "r1",
-                "assignments": {},
-                "people": {},
-                "visibility": {},
-                "origins": {_id(marked.resolve()): "generated"},
-            }
-        ),
-        encoding="utf-8",
-    )
+    marked_resolved = marked.resolve()
     _patch_cloud_stats(
         monkeypatch,
         {_cloud_stat_key(cloud.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
     )
     attempts = _forbid_reads(monkeypatch, {cloud})
 
-    with _serve(
-        tmp_path, [mygenomes], browse_roots=[intake], mygenomes_root=mygenomes
-    ) as client:
-        status, quick = client.request("POST", "/library/scan", {"path": str(intake)})
-        assert status == 200, quick
-        status, started = client.request(
-            "POST", "/library/scan", {"path": str(intake), "depth": "deep"}
-        )
-        assert status == 202, started
-        deep = _deep_scan_plan(client, started["scan_id"])
+    quick = mygenomes_scan.scan(
+        [intake],
+        [],
+        mygenomes,
+        marked=lambda p: "generated" if p.resolve() == marked_resolved else None,
+        walk=FolderWalk(QUICK_LIMITS),
+    )
+    deep = mygenomes_scan.scan(
+        [intake],
+        [],
+        mygenomes,
+        marked=lambda p: "generated" if p.resolve() == marked_resolved else None,
+        walk=FolderWalk(DEEP_LIMITS),
+    )
 
-        for result in (quick, deep):
-            _validate_scan_response(result)
-            listed = {
-                item["name"]: item
-                for p in [*result["entries"], *result["singlets"]]
-                for item in p["files"]
-            }
-            assert listed[marked.name]["origin"] == "generated"
-            assert listed[cloud.name]["online_only"] is True
-            assert listed[cloud.name]["include"] is False
+    for result in (quick, deep):
+        listed = {
+            item["name"]: item
+            for p in [*result["entries"], *result["singlets"]]
+            for item in p["files"]
+        }
+        assert listed[marked.name]["origin"] == "generated"
+        assert listed[cloud.name]["online_only"] is True
+        assert listed[cloud.name]["include"] is False
 
     assert attempts == []
-
-
-def _deep_scan_plan(client: Any, scan_id: str) -> dict[str, Any]:
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        status, view = client.request("GET", f"/library/scan/{scan_id}")
-        assert status == 200, view
-        if view["state"] != "running":
-            assert view["state"] == "done", view
-            return dict(view["plan"])
-        time.sleep(0.02)
-    raise AssertionError("the deep scan did not finish")

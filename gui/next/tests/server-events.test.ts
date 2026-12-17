@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createBeingMadeWatchers } from "../src/being-made-watchers.ts";
 import { watchJob, type JobUpdate, type Library } from "../src/library.ts";
 import { watchServerEvents } from "../src/server-events.ts";
 import * as formValidation from "../src/tools/form-validation.ts";
+import { exploreSchedules, installControlledTimers } from "./schedule.ts";
 
 function installMockEnvironment(
   t: test.TestContext,
@@ -643,4 +645,225 @@ test("#2648: readSavedResults preserves body-read timeout errors while toleratin
   });
 
   assert.deepEqual(await readSavedResults("/data/sample.bam", controller.signal, ops, 5_000), []);
+});
+
+test("readSavedResults always queries server-validated /v1/jobs?source= before fetching job records", async (t) => {
+  const { readSavedResults } = await import("../src/guided/saved-results-fetch.ts");
+  const requested: string[] = [];
+  installMockEnvironment(t, (url) => {
+    requested.push(url);
+    if (url.startsWith("/v1/jobs?source=")) {
+      return new Response(
+        JSON.stringify({
+          jobs: [
+            { id: "job-y-ok", op: "lineage/y", status: "succeeded" },
+            { id: "job-failed", op: "lineage/y", status: "failed" },
+            { id: "job-other-op", op: "ancestry/admixture", status: "succeeded" },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    if (url === "/v1/jobs/job-y-ok") {
+      return new Response(
+        JSON.stringify({
+          id: "job-y-ok",
+          op: "lineage/y",
+          status: "succeeded",
+          result: { metrics: { haplogroup: "R-M269" } },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    return new Response("not found", { status: 404 });
+  });
+
+  const controller = new AbortController();
+  const ops = new Set(["lineage/y", "lineage/mt"]);
+  const found = await readSavedResults("/data/sample.bam", controller.signal, ops, 5_000);
+  assert.deepEqual(requested, ["/v1/jobs?source=%2Fdata%2Fsample.bam", "/v1/jobs/job-y-ok"]);
+  assert.equal(found.length, 1);
+  assert.equal(found[0]?.id, "job-y-ok");
+});
+
+test("#2648: watchJob + createBeingMadeWatchers interleaving never emits stale progress after terminal status or removal", async (t) => {
+  const timers = installControlledTimers(t);
+  let handler: (path: string, init?: RequestInit) => Response | Promise<Response> = () =>
+    new Response("not found", { status: 404 });
+  installMockEnvironment(t, (path, init) => handler(path, init));
+
+  const schedules = await exploreSchedules(({ hold }) => {
+    timers.clearAll();
+    const progressMap = new Map<string, JobUpdate>();
+    let clearedCount = 0;
+    let progressAfterClear = 0;
+    let sseAttempt = 0;
+
+    const makeLibrary = (present: boolean): Pick<Library, "people" | "unassigned" | "version"> => ({
+      version: present ? "v1" : "v2",
+      people: [
+        {
+          id: "p1",
+          name: "Pat",
+          files: present
+            ? [{ id: "f1", name: "sample.bam", tag: "BAM", size_gb: 1, status: "being_made", job: "j-race" }]
+            : [],
+        },
+      ],
+      unassigned: [],
+    });
+
+    handler = async (path) => {
+      if (path === "/v1/jobs/j-race/events") {
+        sseAttempt += 1;
+        if (sseAttempt === 1) {
+          // First attempt hits 503 to trigger reconcile(false) + backoff timer.
+          return new Response("busy", { status: 503 });
+        }
+        await hold("sse:terminal");
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('id: 1\nevent: status\ndata: {"status":"succeeded"}\n\n'));
+              controller.close();
+            },
+          }),
+          { status: 200, headers: { "content-type": "text/event-stream" } }
+        );
+      }
+      if (path === "/v1/jobs/j-race") {
+        // Response headers arrive immediately; body json() resolves at a separate await boundary.
+        return {
+          ok: true,
+          status: 200,
+          json: async () => {
+            await hold("reconcile:json");
+            return { id: "j-race", status: "running", progress: { stage: "align", fraction: 0.4 } };
+          },
+        } as unknown as Response;
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const manager = createBeingMadeWatchers({
+      onProgress: (id, update) => {
+        if (clearedCount > 0) progressAfterClear += 1;
+        progressMap.set(id, update);
+      },
+      onClearProgress: (id) => {
+        clearedCount += 1;
+        progressMap.delete(id);
+      },
+      onRefresh: () => {},
+      watch: (id, update, finished, onStoppedOrOptions) =>
+        watchJob(
+          id,
+          update,
+          finished,
+          typeof onStoppedOrOptions === "function"
+            ? { onStopped: onStoppedOrOptions, maxAttempts: 2 }
+            : { ...onStoppedOrOptions, maxAttempts: 2 }
+        ),
+    });
+    manager.sync(makeLibrary(true), { remote: false });
+
+    return {
+      operations: {
+        reconnect: () => {
+          timers.fireAll();
+        },
+        removeRow: () => {
+          manager.sync(makeLibrary(false), { remote: false });
+        },
+      },
+      check() {
+        manager.dispose();
+        assert.equal(
+          progressAfterClear,
+          0,
+          "stale reconcile JSON must never emit progress after job finishes or clears"
+        );
+        assert.equal(progressMap.size, 0, "cleared job must not retain stale progress");
+        assert.equal(manager.activeCount(), 0);
+      },
+    };
+  });
+  assert.ok(schedules > 1);
+});
+
+test("#2648: watchJob SSE 503 exhaustion, fallback status polling, and teardown interleave without leaks or post-stop callbacks", async (t) => {
+  const timers = installControlledTimers(t);
+  let handler: (path: string, init?: RequestInit) => Response | Promise<Response> = () =>
+    new Response("not found", { status: 404 });
+  installMockEnvironment(t, (path, init) => handler(path, init));
+
+  const schedules = await exploreSchedules(({ hold }) => {
+    timers.clearAll();
+    let stopped = false;
+    let callbacksAfterStop = 0;
+    let finishes = 0;
+    let onStoppedCalls = 0;
+    let statusCalls = 0;
+
+    handler = async (path, init) => {
+      if (path === "/v1/jobs/j-fb/events") {
+        await hold("sse:reply");
+        return new Response("busy", { status: 503 });
+      }
+      if (path === "/v1/jobs/j-fb") {
+        const call = ++statusCalls;
+        await hold(`status:${call}`);
+        if (init?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+        if (call === 1) {
+          return new Response(
+            JSON.stringify({ id: "j-fb", status: "running", progress: { stage: "sort", fraction: 0.5 } }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          );
+        }
+        return new Response(JSON.stringify({ id: "j-fb", status: "succeeded" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const stop = watchJob(
+      "j-fb",
+      () => {
+        if (stopped) callbacksAfterStop += 1;
+      },
+      () => {
+        if (stopped) callbacksAfterStop += 1;
+        finishes += 1;
+      },
+      {
+        maxAttempts: 0,
+        pollIntervalMs: 5_000,
+        onStopped: () => {
+          if (stopped) callbacksAfterStop += 1;
+          onStoppedCalls += 1;
+        },
+      }
+    );
+
+    return {
+      operations: {
+        firePoll: () => {
+          timers.fireAll();
+        },
+        teardown: () => {
+          stopped = true;
+          stop();
+        },
+      },
+      check() {
+        assert.equal(callbacksAfterStop, 0, "no callbacks may fire after teardown");
+        assert.ok(finishes <= 1, "finished may fire at most once");
+        assert.equal(onStoppedCalls, 0, "running/succeeded job must not invoke onStopped");
+        assert.equal(timers.pending().length, 0, "teardown must clear all pending SSE and poll timers");
+      },
+    };
+  });
+  assert.ok(schedules > 1);
 });

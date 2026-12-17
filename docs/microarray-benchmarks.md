@@ -60,8 +60,8 @@ Run from the repository root in the existing development environment:
 ```sh
 pixi run python scripts/benchmark_microarray_chip.py \
   --truth out/approved-chip.txt --truth-format Ancestry_V2cd \
-  --kit 23andMe_V5=out/generated/sample_23andMe_V5.txt \
-  --kit MyHeritage_V3=out/generated/sample_MyHeritage_V3.csv \
+  --kit 23andMe_V5=out/generated/sample_23andMe_V5.zip \
+  --kit MyHeritage_V3=out/generated/sample_MyHeritage_V3.zip \
   --output out/chip-concordance.json
 ```
 

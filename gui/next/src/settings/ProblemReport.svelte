@@ -1,11 +1,23 @@
 <script lang="ts">
   import { tick } from "svelte";
+  import { desktopLocation } from "../desktop-location.ts";
   import { message } from "../locale.ts";
   import { desktop, type DesktopSettings } from "./api.ts";
   import { parityText } from "./parity-text.ts";
+  import {
+    classifyProblemReportOpenError,
+    openProblemReportDraftInBrowserTab,
+    PROBLEM_REPORT_NEW_ISSUE_URL,
+    shouldOpenDraftInBrowserTab,
+    validatedProblemReportDraftUrl,
+    type ProblemReportOpenFailure,
+  } from "./problem-report-open.ts";
   import { settingsText as t } from "./strings.ts";
+
   let { settings }: { settings: DesktopSettings } = $props();
   type Draft = { id: string; title: string; description: string | null; diagnostics: string; shortened: boolean };
+
+  const { localDesktop, remote } = desktopLocation();
   const labels = $derived(parityText(settings.parityLabels));
   const consentId = $props.id();
   let lastFailed = $state(false);
@@ -23,7 +35,9 @@
   let consent = $state(false);
   let opening = $state(false);
   let opened = $state(false);
-  let openError = $state(false);
+  let openedDraftUrl = $state<string>();
+  let openedUnconfirmed = $state(false);
+  let openFailure = $state<ProblemReportOpenFailure>();
   let openButton: HTMLButtonElement | undefined = $state();
   let previewButton: HTMLButtonElement | undefined = $state();
   let previewField: HTMLTextAreaElement | undefined = $state();
@@ -31,7 +45,9 @@
 
   function clear() {
     draft = undefined;
-    consent = opened = openError = previewError = false;
+    consent = opened = openedUnconfirmed = previewError = false;
+    openedDraftUrl = undefined;
+    openFailure = undefined;
     copy = undefined;
   }
 
@@ -82,7 +98,7 @@
 
   async function ask() {
     consent = true;
-    openError = false;
+    openFailure = undefined;
     await tick();
     confirmBox?.focus();
   }
@@ -96,25 +112,44 @@
   async function openDraft() {
     if (!draft || !consent || opening) return;
     opening = true;
+    openFailure = undefined;
+    openedDraftUrl = undefined;
+    openedUnconfirmed = false;
+    const openInBrowserTab = shouldOpenDraftInBrowserTab({ localDesktop: localDesktop(), remote: remote() });
     try {
-      await desktop(
+      const result = await desktop<{ ok?: boolean; url?: string }>(
         "next/problem-report/open",
-        { id: draft.id, confirmed: true },
+        {
+          id: draft.id,
+          confirmed: true,
+          ...(openInBrowserTab ? { returnUrl: true } : {}),
+        },
         undefined,
         settings.workspaceRevision
       );
+      if (openInBrowserTab) {
+        const targetUrl = validatedProblemReportDraftUrl(result?.url);
+        if (!targetUrl) {
+          consent = false;
+          openFailure = { kind: "unknown", fallbackUrl: PROBLEM_REPORT_NEW_ISSUE_URL };
+          return;
+        }
+        const confirmed = openProblemReportDraftInBrowserTab(targetUrl);
+        openedDraftUrl = targetUrl;
+        openedUnconfirmed = !confirmed;
+      }
       consent = false;
       opened = true;
-    } catch {
-      openError = true;
+    } catch (err) {
+      consent = false;
+      openFailure = classifyProblemReportOpenError(err);
     } finally {
       opening = false;
     }
   }
 </script>
 
-<details class="utility-disclosure">
-  <summary>{t.report}</summary>
+<div id="report-issue" class="problem-report">
   {#if settings.remote}
     <p>{message("next.settings.problemReportOnDesktop")}</p>
   {:else}
@@ -128,16 +163,16 @@
             <option value={true}>{labels.reportFailed}</option>
           </select>
         </label>
+        <label class="utility-field" for="report-title">
+          <span>{labels.reportTitle}</span>
+          <input id="report-title" bind:value={title} maxlength="250" />
+        </label>
+        <label class="utility-field report-description-field" for="report-description">
+          <span>{labels.reportDescription}</span>
+          <textarea id="report-description" bind:value={description} maxlength="5000" rows="3"></textarea>
+        </label>
         <details class="report-options">
           <summary>{labels.reportOptions}</summary>
-          <label class="utility-field" for="report-title">
-            <span>{labels.reportTitle}</span>
-            <input id="report-title" bind:value={title} maxlength="250" />
-          </label>
-          <label class="utility-field" for="report-description">
-            <span>{labels.reportDescription}</span>
-            <textarea id="report-description" bind:value={description} maxlength="5000" rows="2"></textarea>
-          </label>
           <label class="utility-field" for="report-log-lines">
             <span>{labels.reportLogLines}</span>
             <input id="report-log-lines" type="number" min="0" max="500" placeholder="40" bind:value={logLines} />
@@ -155,12 +190,19 @@
           </label>
         </details>
       </fieldset>
-      <button bind:this={previewButton} class="utility-button" type="submit" disabled={busy || opening}>
-        {draft ? t.refreshReport : t.previewReport}
-      </button>
+      <div class="utility-actions">
+        <button bind:this={previewButton} class="primary" type="submit" disabled={busy || opening}>
+          {draft ? t.refreshReport : t.previewReport}
+        </button>
+      </div>
     </form>
     {#if busy}<p role="status">{labels.reportBusy}</p>{/if}
-    {#if previewError}<p role="alert">{labels.reportUnavailable}</p>{/if}
+    {#if previewError}
+      <p role="alert">
+        {labels.reportUnavailable}
+        <a class="v2-link" href="/next/setup">{t.setupLink}</a>
+      </p>
+    {/if}
     {#if draft}
       <div class="report-preview">
         <label for="report-preview">{t.reportPreview}</label>
@@ -195,9 +237,77 @@
             </div>
           </div>
         {/if}
-        {#if opened}<p role="status">{labels.reportOpened}</p>{/if}
-        {#if openError}<p role="alert">{labels.reportOpenError}</p>{/if}
+        {#if opened}
+          <p role="status">
+            {openedUnconfirmed ? t.reportOpenNewTabFallback : labels.reportOpened}
+            {#if openedDraftUrl}
+              <a class="v2-link" href={openedDraftUrl} target="_blank" rel="noopener noreferrer">
+                {t.reportOpenDraftLink}
+              </a>
+            {/if}
+          </p>
+        {/if}
+        {#if openFailure}
+          <div class="report-open-recovery" role="alert">
+            <p>
+              {#if openFailure.kind === "network"}
+                {t.reportOpenNetworkBlocked}
+              {:else if openFailure.kind === "expired"}
+                {t.reportOpenExpired}
+              {:else if openFailure.kind === "host"}
+                {t.reportOpenHostFailed}
+              {:else}
+                {openFailure.detail || t.reportOpenFallback}
+              {/if}
+            </p>
+            <div class="utility-actions">
+              <button class="utility-button" type="button" onclick={copyPreview}>{t.copyReportText}</button>
+              {#if openFailure.kind === "network"}
+                <a class="ui-button" data-size="small" href="/next/settings/network">{t.reportOpenNetworkLink}</a>
+              {:else}
+                <a
+                  class="ui-button"
+                  data-size="small"
+                  href={openFailure.fallbackUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {t.reportOpenNewIssueLink}
+                </a>
+              {/if}
+            </div>
+          </div>
+        {/if}
       </div>
     {/if}
   {/if}
-</details>
+</div>
+
+<style>
+  .problem-report p {
+    max-width: none;
+    max-inline-size: none;
+  }
+  .report-description-field {
+    align-items: start;
+  }
+  .report-description-field #report-description {
+    margin: 0;
+  }
+  .report-options > summary {
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .report-open-recovery {
+    display: grid;
+    gap: var(--sp-2);
+    padding: var(--sp-3);
+    margin-top: var(--sp-3);
+    border: 1px solid var(--c-border);
+    border-radius: var(--v2-r);
+    background: var(--c-surface);
+  }
+  .report-open-recovery p {
+    margin: 0;
+  }
+</style>

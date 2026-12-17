@@ -8,12 +8,13 @@ from contextvars import ContextVar
 from pathlib import Path
 
 from . import execution_context, read_scope
-from .bgzf import is_bgzf_stream
+from ._bgzf_magic import is_bgzf_stream
 from .dataless_io import (
     OnlineOnlyError,
     with_dataless_materialization,
     without_dataless_materialization,
 )
+from .errors import UsageError
 from .folder_scope import is_network_path
 from .paths import (
     ONLINE_ONLY_APPROVAL_FLAG,
@@ -23,7 +24,6 @@ from .paths import (
     is_cloud_offline,
     is_cloud_offline_path,
 )
-from .utils import UsageError
 
 _LOCAL_READS_ONLY: ContextVar[bool] = ContextVar("local_reads_only", default=False)
 
@@ -37,6 +37,11 @@ def local_reads_only() -> Iterator[None]:
             yield
     finally:
         _LOCAL_READS_ONLY.reset(token)
+
+
+def is_local_reads_only() -> bool:
+    """Whether the current planning/preflight scope forbids online-only reads."""
+    return _LOCAL_READS_ONLY.get()
 
 
 def may_read(path: PathInput) -> bool:

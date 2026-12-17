@@ -3,21 +3,31 @@
 import csv
 import json
 import os
+import shlex
 import shutil
 import subprocess
 from importlib.resources import files
 from pathlib import Path
+from typing import Any
 
 import pytest
 from jsonschema import Draft202012Validator
 
-from tests.fake_tool_launchers import python_tool
+from tests.cli_helpers import run_wgsextract
 from tests.fakes.pixi import FakePixi
-from tests.fakes.pixi import fake_pixi as fake_pixi
-from tests.htslib_helpers import needs_htslib, needs_tools, run_wgsextract, sam_to_bam
+from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
+from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam
 from tests.test_pharmcat import SNPS, _release, _vcf
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli.api import HealthParalogsParams, health
 from wgsextract_cli.core.results import CommandResult
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - minimal fallback
+    _pysam = None
 
 pytestmark = [
     needs_tools("samtools"),
@@ -32,47 +42,143 @@ PHARMCAT_TOOLS = {tool: shutil.which(tool) for tool in ("bcftools", "bgzip", "ta
 HG002 = Path(__file__).with_name("fixtures") / "paraphase_hg002.json"
 # Synthetic extensions to the recorded JSON shape, including v4's nested fields.
 OUTSIDE_CASES = HG002.with_name("paraphase_outside_calls.json")
+_HG002_DATA = json.loads(HG002.read_text(encoding="utf-8"))
+_OUTSIDE_DATA = json.loads(OUTSIDE_CASES.read_text(encoding="utf-8"))
+_PARAPHASE_SCHEMA = Draft202012Validator(
+    json.loads(
+        files("wgsextract_cli")
+        .joinpath("assets/schemas/wgsextract.paraphase.1.schema.json")
+        .read_text(encoding="utf-8")
+    )
+)
+_ALIGNMENT_CACHE: dict[
+    tuple[tuple[str, ...], int, bool, str | None, str | None], tuple[Path, Path]
+] = {}
+
+
+@pytest.fixture(autouse=True)
+def _fast_paraphase_probes(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_tool_version_cache(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+
+
+_PMS2_VCF = (
+    "##fileformat=VCFv4.2\n"
+    "##contig=<ID=chr1,length=248956422>\n"
+    '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype per haplotype">\n'
+    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT"
+    "\tpms2_pms2hap1\tpms2_pms2hap2\tpms2_pms2clhap1\n"
+    "chr1\t101\t.\tA\tG\t.\tPASS\t.\tGT\t0\t1\t0\n"
+    "chr1\t102\t.\tA\tC\t.\tPASS\t.\tGT\t0\t1\t1\n"
+)
+_EMPTY_VCF = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+
+_MKDIR = shutil.which("mkdir") or "/bin/mkdir"
+_TR = shutil.which("tr") or "/usr/bin/tr"
+_CAT = shutil.which("cat") or "/bin/cat"
+_CP = shutil.which("cp") or "/bin/cp"
+_TOUCH = shutil.which("touch") or "/usr/bin/touch"
 
 # Only the external caller is substituted. Use samtools to open the indexed
 # alignment the wrapper actually supplied, and retain valid BAM/VCF outputs.
-FAKE_ENGINE = """
-import argparse, json, pathlib, shutil, subprocess
-
-p = argparse.ArgumentParser()
-p.add_argument("--version", action="version", version={version!r})
-for flag in ("-b", "-r", "-o", "-p", "-t", "--genome", "-g", "--samtools", "--minimap2"):
-    p.add_argument(flag)
-a = p.parse_args()
-samtools = a.samtools or {samtools!r}
-subprocess.run(
-    [samtools, "view", "-c", "-T", a.r, a.b, "chr1:1-300"], check=True,
-)
-out = pathlib.Path(a.o)
-out.mkdir()
-prefix = out / (a.p + ".paraphase")
-reports = json.loads(pathlib.Path({fixture!r}).read_text())
-if a.g:
-    reports = {{gene: reports[gene] for gene in a.g.split(",")}}
-pathlib.Path(str(prefix) + ".json").write_text(json.dumps(reports))
-bam = pathlib.Path(str(prefix) + ".bam")
-subprocess.run([samtools, "view", "-b", "-T", a.r, "-o", bam, a.b], check=True)
-subprocess.run([samtools, "index", bam], check=True)
-vcfs = out / (a.p + "_paraphase_vcfs")
-vcfs.mkdir()
-for gene in reports:
-    header = "##fileformat=VCFv4.2\\n#CHROM\\tPOS\\tID\\tREF\\tALT\\tQUAL\\tFILTER\\tINFO\\n"
-    if gene == "pms2":
-        # Upstream expresses phase with one haploid sample column per haplotype.
-        header = (
-            '##fileformat=VCFv4.2\\n##contig=<ID=chr1,length=248956422>\\n'
-            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype per haplotype">\\n'
-            '#CHROM\\tPOS\\tID\\tREF\\tALT\\tQUAL\\tFILTER\\tINFO\\tFORMAT'
-            '\\tpms2_pms2hap1\\tpms2_pms2hap2\\tpms2_pms2clhap1\\n'
-            'chr1\\t101\\t.\\tA\\tG\\t.\\tPASS\\t.\\tGT\\t0\\t1\\t0\\n'
-            'chr1\\t102\\t.\\tA\\tC\\t.\\tPASS\\t.\\tGT\\t0\\t1\\t1\\n'
-        )
-    (vcfs / (a.p + "_" + gene + ".vcf")).write_text(header)
+_FAKE_ENGINE_SH = """#!/bin/sh
+set -eu
+if [ "${{1:-}}" = "--version" ]; then
+    printf '%s\\n' {version}
+    exit 0
+fi
+b="" r="" o="" p="" g="" st={samtools}
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -b) b="$2"; shift 2 ;;
+        -r) r="$2"; shift 2 ;;
+        -o) o="$2"; shift 2 ;;
+        -p) p="$2"; shift 2 ;;
+        -g) g="$2"; shift 2 ;;
+        --samtools) st="$2"; shift 2 ;;
+        -t|--genome|--minimap2) shift 2 ;;
+        *)
+            printf 'paraphase: error: unrecognized arguments: %s\\n' "$1" >&2
+            exit 2
+            ;;
+    esac
+done
+"$st" view -c -T "$r" "$b" chr1:1-300 >/dev/null
+{mkdir} "$o"
+prefix="$o/$p.paraphase"
+genes_dir={genes_dir}
+if [ -n "$g" ]; then
+    genes=$(printf '%s' "$g" | {tr} ',' ' ')
+else
+    genes=$({cat} "$genes_dir/_all.list")
+fi
+{{
+    printf '{{'
+    first=1
+    for gene in $genes; do
+        if [ "$first" -eq 0 ]; then printf ','; fi
+        first=0
+        printf '"%s":' "$gene"
+        {cat} "$genes_dir/$gene.json"
+    done
+    printf '}}'
+}} > "$prefix.json"
+bam="$prefix.bam"
+"$st" view -b -T "$r" -o "$bam" "$b"
+"$st" index "$bam"
+vcfs="$o/${{p}}_paraphase_vcfs"
+{mkdir} "$vcfs"
+for gene in $genes; do
+    if [ "$gene" = "pms2" ]; then
+        {cp} "$genes_dir/_pms2.vcf" "$vcfs/${{p}}_${{gene}}.vcf"
+    else
+        {cp} "$genes_dir/_empty.vcf" "$vcfs/${{p}}_${{gene}}.vcf"
+    fi
+done
 """
+
+
+def _write_fake_engine(
+    bindir: Path, name: str, *, version: str, reports: dict[str, Any]
+) -> Path:
+    assert SAMTOOLS is not None
+    bindir.mkdir(parents=True, exist_ok=True)
+    genes_dir = bindir / f".{name}_genes"
+    if genes_dir.exists():
+        shutil.rmtree(genes_dir)
+    genes_dir.mkdir(parents=True)
+    for gene, payload in reports.items():
+        (genes_dir / f"{gene}.json").write_bytes(json.dumps(payload).encode("utf-8"))
+    (genes_dir / "_all.list").write_bytes(" ".join(reports).encode("utf-8"))
+    (genes_dir / "_pms2.vcf").write_bytes(_PMS2_VCF.encode("utf-8"))
+    (genes_dir / "_empty.vcf").write_bytes(_EMPTY_VCF.encode("utf-8"))
+    tool = bindir / name
+    tool.write_bytes(
+        _FAKE_ENGINE_SH.format(
+            version=shlex.quote(version),
+            samtools=shlex.quote(SAMTOOLS),
+            genes_dir=shlex.quote(str(genes_dir)),
+            mkdir=shlex.quote(_MKDIR),
+            tr=shlex.quote(_TR),
+            cat=shlex.quote(_CAT),
+            cp=shlex.quote(_CP),
+        ).encode("utf-8")
+    )
+    tool.chmod(0o755)
+    return tool
+
+
+def _write_sh_tool(bindir: Path, name: str, body: str) -> Path:
+    bindir.mkdir(parents=True, exist_ok=True)
+    tool = bindir / name
+    tool.write_bytes(("#!/bin/sh\n" + body).encode("utf-8"))
+    tool.chmod(0o755)
+    return tool
+
+
+@pytest.fixture(scope="module")
+def _alignment_cache_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("paraphase_aln_cache")
 
 
 @pytest.fixture
@@ -83,22 +189,25 @@ def paraphase_env(fake_pixi: FakePixi) -> Path:
     bindir = prefix / "bin"
     for tool in ("samtools", "minimap2"):
         (bindir / tool).symlink_to(SAMTOOLS)
-    _paraphase_output(prefix, HG002)
+    _write_fake_engine(bindir, "paraphase", version="3.3.1", reports=_HG002_DATA)
     return prefix
 
 
-def _paraphase_output(prefix: Path, fixture: Path) -> None:
-    python_tool(
-        prefix / "bin", "paraphase",
-        FAKE_ENGINE.format(version="3.3.1", samtools=SAMTOOLS, fixture=str(fixture)),
-    )  # fmt: skip
-
-
 def _outside_case(prefix: Path, directory: Path, case: str) -> None:
-    report = json.loads(OUTSIDE_CASES.read_text(encoding="utf-8"))[case]
-    fixture = directory / "paraphase-input.json"
-    fixture.write_text(json.dumps(report), encoding="utf-8")
-    _paraphase_output(prefix, fixture)
+    del directory
+    _write_fake_engine(
+        prefix / "bin", "paraphase", version="3.3.1", reports=_OUTSIDE_DATA[case]
+    )
+
+
+def _build_bam(lines: list[str], bam_path: Path) -> Path:
+    if _pysam is None:
+        return Path(sam_to_bam(lines, bam_path))
+    sam = bam_path.with_suffix(".sam")
+    sam.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
+    _pysam.sort("-o", str(bam_path), str(sam))
+    _pysam.index(str(bam_path))
+    return bam_path
 
 
 def _alignment(
@@ -109,6 +218,7 @@ def _alignment(
     decoy: bool = False,
     read_group: str | None = "rg0",
     chr1_md5: str | None = None,
+    cache_root: Path | None = None,
 ) -> tuple[Path, Path]:
     # Only the tiny prefix of chr1 is read by this fixture. A sparse FASTA
     # lets its index declare the real assembly length without writing 249 MB.
@@ -116,9 +226,16 @@ def _alignment(
     with ref.open("wb") as stream:
         stream.write(b">chr1\n" + b"A" * 300)
         stream.truncate(6 + chr1_length)
-    Path(f"{ref}.fai").write_text(
-        f"chr1\t{chr1_length}\t6\t{chr1_length}\t{chr1_length}\n", encoding="utf-8"
+    Path(f"{ref}.fai").write_bytes(
+        f"chr1\t{chr1_length}\t6\t{chr1_length}\t{chr1_length}\n".encode()
     )
+    key = (platforms, chr1_length, decoy, read_group, chr1_md5)
+    bam = folder / "sample with spaces.bam"
+    cached = _ALIGNMENT_CACHE.get(key)
+    if cached is not None and cached[0].is_file() and cached[1].is_file():
+        shutil.copy2(cached[0], bam)
+        shutil.copy2(cached[1], Path(f"{bam}.bai"))
+        return bam, ref
     header = ["@HD\tVN:1.6\tSO:coordinate", f"@SQ\tSN:chr1\tLN:{chr1_length}"]
     if chr1_md5:
         header[1] += f"\tM5:{chr1_md5}"
@@ -131,7 +248,15 @@ def _alignment(
     read = "read1\t0\tchr1\t101\t60\t50M\t*\t0\t0\t" + "A" * 50 + "\t" + "I" * 50
     if read_group is not None:
         read += f"\tRG:Z:{read_group}"
-    bam = Path(sam_to_bam([*header, read], folder / "sample with spaces.bam"))
+    _build_bam([*header, read], bam)
+    if cache_root is not None:
+        slot = cache_root / f"aln_{len(_ALIGNMENT_CACHE)}"
+        slot.mkdir(parents=True, exist_ok=True)
+        cached_bam = slot / "sample.bam"
+        cached_bai = slot / "sample.bam.bai"
+        shutil.copy2(bam, cached_bam)
+        shutil.copy2(Path(f"{bam}.bai"), cached_bai)
+        _ALIGNMENT_CACHE[key] = (cached_bam, cached_bai)
     return bam, ref
 
 
@@ -157,29 +282,50 @@ def _run(
 def test_paraphase_preserves_gene_counts_null_strc_and_phased_alleles(
     paraphase_env: Path,
     tmp_path: Path,
+    _alignment_cache_root: Path,
     platform: str,
     cram: bool,
 ) -> None:
     """#1285: Null STRC CN is not a deletion, and VCFs retain phase by haplotype."""
-    bam, ref = _alignment(tmp_path, (platform,), decoy=not cram)
+    bam, ref = _alignment(
+        tmp_path, (platform,), decoy=not cram, cache_root=_alignment_cache_root
+    )
     if cram:
         assert SAMTOOLS is not None
         src = bam
         bam = src.with_suffix(".cram")
         # A tiny CRAM with data embedded avoids hashing the chromosome fixture.
-        subprocess.run(
-            [SAMTOOLS, "view", "-C", "--output-fmt-option", "no_ref", "-o", bam, src],
-            check=True,
-        )
-        subprocess.run([SAMTOOLS, "index", bam], check=True)
+        if _pysam is not None:
+            _pysam.view(
+                "-C",
+                "--output-fmt-option",
+                "no_ref",
+                "-o",
+                str(bam),
+                str(src),
+                catch_stdout=False,
+            )
+            _pysam.index(str(bam))
+        else:
+            subprocess.run(
+                [
+                    SAMTOOLS,
+                    "view",
+                    "-C",
+                    "--output-fmt-option",
+                    "no_ref",
+                    "-o",
+                    bam,
+                    src,
+                ],
+                check=True,
+            )
+            subprocess.run([SAMTOOLS, "index", bam], check=True)
     result = _run(bam, ref, tmp_path / "output with spaces", genes="SMN1,PMS2,STRC,HBA")
     assert result.status == "ok", result.error
     artifacts = {f.role: Path(f.path) for f in result.outputs}
     calls = json.loads(artifacts["paraphase_calls_json"].read_text(encoding="utf-8"))
-    schema = files("wgsextract_cli").joinpath(
-        "assets/schemas/wgsextract.paraphase.1.schema.json"
-    )
-    Draft202012Validator(json.loads(schema.read_text(encoding="utf-8"))).validate(calls)
+    _PARAPHASE_SCHEMA.validate(calls)
     by_gene = {c["gene"]: c for c in calls["loci"]}
     assert by_gene["smn1"]["call_status"] == "called"
     assert by_gene["smn1"]["gene_fields"] == {
@@ -235,10 +381,13 @@ def test_paraphase_preserves_gene_counts_null_strc_and_phased_alleles(
 
 @needs_htslib
 def test_1883_paraphase_outside_call_reaches_pharmcat(
-    paraphase_env: Path, fake_pixi: FakePixi, tmp_path: Path
+    paraphase_env: Path,
+    fake_pixi: FakePixi,
+    tmp_path: Path,
+    _alignment_cache_root: Path,
 ) -> None:
     _outside_case(paraphase_env, tmp_path, "resolved")
-    bam, ref = _alignment(tmp_path, ("PACBIO",))
+    bam, ref = _alignment(tmp_path, ("PACBIO",), cache_root=_alignment_cache_root)
     result = _run(bam, ref, tmp_path / "out", genes="CYP2D6,RCCX")
     assert result.status == "ok", result.error
     artifacts = {f.role: Path(f.path) for f in result.outputs}
@@ -249,10 +398,7 @@ def test_1883_paraphase_outside_call_reaches_pharmcat(
     assert [row for row in outside_rows if not row.startswith(b"#")] == [expected]
 
     calls = json.loads(artifacts["paraphase_calls_json"].read_text(encoding="utf-8"))
-    schema = files("wgsextract_cli").joinpath(
-        "assets/schemas/wgsextract.paraphase.1.schema.json"
-    )
-    Draft202012Validator(json.loads(schema.read_text(encoding="utf-8"))).validate(calls)
+    _PARAPHASE_SCHEMA.validate(calls)
     rccx = next(call for call in calls["loci"] if call["gene"] == "rccx")
     assert rccx["gene_copy_numbers"] == {"CYP21A2": 1, "CYP21A1P": 1}
     assert rccx["structural_events"] == [
@@ -294,9 +440,13 @@ def test_1883_paraphase_outside_call_reaches_pharmcat(
     ],
 )
 def test_1883_paraphase_unusable_outside_call_is_omitted(
-    paraphase_env: Path, tmp_path: Path, case: str, platform: str
+    paraphase_env: Path,
+    tmp_path: Path,
+    _alignment_cache_root: Path,
+    case: str,
+    platform: str,
 ) -> None:
-    bam, ref = _alignment(tmp_path, (platform,))
+    bam, ref = _alignment(tmp_path, (platform,), cache_root=_alignment_cache_root)
     out = tmp_path / "out"
     if case == "ambiguous":
         _outside_case(paraphase_env, tmp_path, "resolved")
@@ -345,15 +495,16 @@ def test_1883_paraphase_unusable_outside_call_is_omitted(
 @pytest.mark.parametrize("platforms", [("ONT",), ("PACBIO", "ONT"), ("PACBIO", ""), ()])
 def test_pacbio_licensed_engine_is_not_even_probed_for_unqualified_read_groups(
     tmp_path: Path,
+    _alignment_cache_root: Path,
     platforms: tuple[str, ...],
 ) -> None:
     """#1285: the SLA is not for ONT, mixed input or a missing @RG PL."""
-    bam, ref = _alignment(tmp_path, platforms)
+    bam, ref = _alignment(tmp_path, platforms, cache_root=_alignment_cache_root)
     executed = tmp_path / "executed"
-    executable = python_tool(
+    executable = _write_sh_tool(
         tmp_path,
         "licensed",
-        f"from pathlib import Path\nPath({str(executed)!r}).touch()\n",
+        f"{shlex.quote(_TOUCH)} {shlex.quote(str(executed))}\n",
     )
     result = _run(bam, ref, tmp_path / "out", executable=executable)
     assert result.exit_code == 2
@@ -363,13 +514,16 @@ def test_pacbio_licensed_engine_is_not_even_probed_for_unqualified_read_groups(
     assert not executed.exists()
 
 
-def test_opt_in_records_licensed_engine_version(tmp_path: Path) -> None:
+def test_opt_in_records_licensed_engine_version(
+    tmp_path: Path, _alignment_cache_root: Path
+) -> None:
     """#1285: legitimate PacBio input can select the separate licensed engine."""
-    bam, ref = _alignment(tmp_path, ("PACBIO", "PACBIO"))
-    executable = python_tool(
-        tmp_path, "licensed",
-        FAKE_ENGINE.format(version="paraphase 4.1.0", samtools=SAMTOOLS, fixture=str(HG002)),
-    )  # fmt: skip
+    bam, ref = _alignment(
+        tmp_path, ("PACBIO", "PACBIO"), cache_root=_alignment_cache_root
+    )
+    executable = _write_fake_engine(
+        tmp_path, "licensed", version="paraphase 4.1.0", reports=_HG002_DATA
+    )
     result = _run(bam, ref, tmp_path / "out", executable=executable)
     assert result.status == "ok", result.error
     assert result.metrics["paraphase_engine_version"] == "4.1.0"
@@ -382,15 +536,18 @@ def test_opt_in_records_licensed_engine_version(tmp_path: Path) -> None:
 @pytest.mark.parametrize("read_group", [None, "not-declared"])
 def test_pacbio_header_is_not_enough_when_read_group_is_unverified(
     tmp_path: Path,
+    _alignment_cache_root: Path,
     read_group: str | None,
 ) -> None:
     """#1285: a PacBio-only header does not make an unassigned read PacBio."""
-    bam, ref = _alignment(tmp_path, ("PACBIO",), read_group=read_group)
+    bam, ref = _alignment(
+        tmp_path, ("PACBIO",), read_group=read_group, cache_root=_alignment_cache_root
+    )
     executed = tmp_path / "executed"
-    executable = python_tool(
+    executable = _write_sh_tool(
         tmp_path,
         "licensed",
-        f"from pathlib import Path\nPath({str(executed)!r}).touch()\n",
+        f"{shlex.quote(_TOUCH)} {shlex.quote(str(executed))}\n",
     )
     result = _run(bam, ref, tmp_path / "out", executable=executable)
     assert result.exit_code == 2
@@ -400,10 +557,15 @@ def test_pacbio_header_is_not_enough_when_read_group_is_unverified(
 
 
 def test_paraphase_refuses_same_length_reference_with_different_md5(
-    paraphase_env: Path, tmp_path: Path
+    paraphase_env: Path, tmp_path: Path, _alignment_cache_root: Path
 ) -> None:
     """#1285: matching contig lengths alone do not ensure the bases match."""
-    bam, ref = _alignment(tmp_path, ("PACBIO",), chr1_md5="a" * 32)
+    bam, ref = _alignment(
+        tmp_path,
+        ("PACBIO",),
+        chr1_md5="a" * 32,
+        cache_root=_alignment_cache_root,
+    )
     ref.with_suffix(".dict").write_text(
         "@SQ\tSN:chr1\tLN:248956422\tM5:" + "b" * 32 + "\n", encoding="utf-8"
     )
@@ -414,13 +576,13 @@ def test_paraphase_refuses_same_length_reference_with_different_md5(
 
 
 def test_missing_paraphase_environment_does_not_install(
-    fake_pixi: FakePixi, tmp_path: Path
+    fake_pixi: FakePixi, tmp_path: Path, _alignment_cache_root: Path
 ) -> None:
     """#1285: no implicit package install, or fallback to another Paraphase."""
     assert SAMTOOLS is not None
     (fake_pixi.host_bin / "samtools").symlink_to(SAMTOOLS)
     fake_pixi.env("paraphase", locked=("paraphase",), installed=False)
-    bam, ref = _alignment(tmp_path, ("PACBIO",))
+    bam, ref = _alignment(tmp_path, ("PACBIO",), cache_root=_alignment_cache_root)
     result = _run(bam, ref, tmp_path / "out")
     assert result.exit_code == 3
     assert result.error is not None
@@ -429,14 +591,14 @@ def test_missing_paraphase_environment_does_not_install(
 
 
 def test_paraphase_version_error_identifies_broken_executable(
-    paraphase_env: Path, tmp_path: Path
+    paraphase_env: Path, tmp_path: Path, _alignment_cache_root: Path
 ) -> None:
     """A broken opt-in environment reports the executable's version error."""
-    bam, ref = _alignment(tmp_path, ("PACBIO",))
-    executable = python_tool(
+    bam, ref = _alignment(tmp_path, ("PACBIO",), cache_root=_alignment_cache_root)
+    executable = _write_sh_tool(
         paraphase_env / "bin",
         "paraphase",
-        "import sys\nsys.exit('Paraphase could not load a required library')\n",
+        "printf 'Paraphase could not load a required library\\n' >&2\nexit 1\n",
     )
     result = _run(bam, ref, tmp_path / "out")
     assert result.status == "failed"
@@ -447,10 +609,15 @@ def test_paraphase_version_error_identifies_broken_executable(
 
 
 def test_chm13_rejects_locus_not_in_pinned_catalog(
-    paraphase_env: Path, tmp_path: Path
+    paraphase_env: Path, tmp_path: Path, _alignment_cache_root: Path
 ) -> None:
     """#1285: PMS2 isn't available on CHM13 in Paraphase 3.3.1."""
-    bam, ref = _alignment(tmp_path, ("PACBIO",), chr1_length=248_387_328)
+    bam, ref = _alignment(
+        tmp_path,
+        ("PACBIO",),
+        chr1_length=248_387_328,
+        cache_root=_alignment_cache_root,
+    )
     result = _run(bam, ref, tmp_path / "out", genes="SMN1,PMS2")
     assert result.exit_code == 2
     assert result.error is not None

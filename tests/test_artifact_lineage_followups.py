@@ -16,12 +16,15 @@ from typing import Any
 
 import pytest
 
+from tests.fakes.in_process_cli import install_in_process_cli_children
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib, sam_to_bam
 from tests.lineage_test_helpers import (
     prepared_called_snps,
     run_cli_in_process,
     snp_bam_sample,
 )
+from tests.prepared_data import copy_prepared
 from tests.test_artifact_lineage import (
     _VALIDATOR,
     _bam,
@@ -34,9 +37,31 @@ from tests.test_artifact_lineage import (
     _output,
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import install_cached_build_parser
 from wgsextract_cli.core.utils import run_command
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _fast_lineage_followups(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_in_process_cli_children(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+    install_cached_build_parser(monkeypatch)
+
+
+@pytest.fixture(scope="module")
+def _other_bam_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    root = tmp_path_factory.mktemp("lineage-other-bam")
+    return Path(_bam(root / "other.bam", 3000, sample="NA12878"))
+
+
+def _copy_other_bam(template: Path, dest: Path) -> str:
+    copy_prepared(template, dest)
+    bai = Path(f"{template}.bai")
+    if bai.is_file():
+        copy_prepared(bai, Path(f"{dest}.bai"))
+    return str(dest)
 
 
 def _filter(vcf: Path, outdir: Path) -> Path:
@@ -51,7 +76,7 @@ def _filter(vcf: Path, outdir: Path) -> Path:
 @needs_htslib
 @pytest.mark.parametrize("called_here", [True, False])
 def test_1379_filtered_calls_of_another_person_are_refused_like_the_calls(
-    tmp_path: Path, called_here: bool
+    tmp_path: Path, called_here: bool, _other_bam_template: Path
 ) -> None:
     # #1379: a VCF filtered from wgsextract's calls keeps the reads' sample,
     # so another person's reads are refused, not only warned about. Filtered
@@ -66,9 +91,9 @@ def test_1379_filtered_calls_of_another_person_are_refused_like_the_calls(
     assert [Path(r["path"]).name for r in artifact["called_from"]] == (
         ["s.bam"] if called_here else []
     )
-    other = _bam(tmp_path / "other.bam", 3000, sample="NA12878")
+    other = _copy_other_bam(_other_bam_template, tmp_path / "other.bam")
     code, stdout, _ = run_cli_in_process([
-        "--json", "analyze", "comprehensive", "--dry-run", "--input", other,
+        "--json", "workflow", "run", "--dry-run", "--input", other,
         "--vcf-inputs", str(filtered), "--outdir", str(tmp_path / "a"),
     ])  # fmt: skip
     document = json.loads(stdout)
@@ -113,24 +138,23 @@ def test_1379_a_server_jobs_steps_never_read_a_manifest_outside_its_folders(
 ) -> None:
     # #1379: analyze's steps run as subprocesses, which kept no read scope
     # and followed the input's manifest link out of the server's folders.
-    from wgsextract_cli.server.jobs import JobManager
-    from wgsextract_cli.server.operations import find
+    from tests.server_helpers import _serve
+    from wgsextract_cli.core.config import get_config_path, reload_settings
 
     sample, calls = prepared_called_snps(tmp_path)
     allowed = tmp_path / "allowed"
     vcf = _calls_with_manifest_outside(tmp_path, sample, allowed, calls=calls)
     config = _clinvar_config(allowed, sample)
+    get_config_path().write_text(config.read_text(encoding="utf-8"), encoding="utf-8")
+    reload_settings()
     analysis = allowed / "analysis"
-    manager = JobManager(tmp_path / "jobs", config_path=config, allowed=[allowed])
-    try:
-        job = manager.submit(
-            find("analyze/comprehensive"),
+    with _serve(tmp_path, [allowed]) as client:
+        status, job = client.request(
+            "POST",
+            "/ops/workflow/run?wait=600",
             {"vcf_inputs": [str(vcf)], "outdir": str(analysis), "threads": 1},
         )
-        done = manager.wait(job.id, 600)
-    finally:
-        manager.shutdown()
-    assert done is not None and done.status == "succeeded", done
+    assert status == 200 and job["status"] == "succeeded", job
     documents = [_manifest(p) for p in analysis.rglob("*.manifest.json")]
     steps = [d for d in documents if d["run"]["parent"]]
     assert {d["command"] for d in steps} >= {"annotate chain"}
@@ -196,7 +220,7 @@ def test_1379_an_index_with_a_negative_count_is_refused(
     else:
         _sample, calls = prepared_called_snps(tmp_path)
         _negative_bin_count(calls / "s_snp.vcf.gz.tbi")
-        argv = ["analyze", "comprehensive", "--vcf-inputs",
+        argv = ["workflow", "run", "--vcf-inputs",
                 str(calls / "s_snp.vcf.gz")]  # fmt: skip
     code, stdout, _ = run_cli_in_process(
         ["--json", *argv, "--outdir", str(tmp_path / "out")]
@@ -258,7 +282,7 @@ def test_1379_a_cancelled_analysis_lists_its_interrupted_step_as_cancelled(
     # #1379: a step interrupted before its command left a result was listed
     # as failed, though the run itself was cancelled.
     from wgsextract_cli import api
-    from wgsextract_cli.api.analyze import AnalyzeComprehensiveParams
+    from wgsextract_cli.api.workflow import WorkflowRunParams
 
     sample, calls = prepared_called_snps(tmp_path)
     config = _clinvar_config(tmp_path, sample)
@@ -269,8 +293,8 @@ def test_1379_a_cancelled_analysis_lists_its_interrupted_step_as_cancelled(
             token.cancel()  # before the step's command starts
 
     with api.scoped_config(config):
-        result = api.analyze.comprehensive(
-            AnalyzeComprehensiveParams(
+        result = api.workflow.run(
+            WorkflowRunParams(
                 vcf_inputs=(calls / "s_snp.vcf.gz",), outdir=tmp_path / "a", threads=1
             ),
             progress=cancel_as_a_step_starts,
@@ -343,7 +367,7 @@ def test_1379_reads_vouch_only_for_vcfs_named_by_their_sample(tmp_path: Path) ->
 
 @needs_htslib
 def test_1379_a_malformed_manifest_beside_calls_only_loses_their_producer(
-    tmp_path: Path,
+    tmp_path: Path, _other_bam_template: Path
 ) -> None:
     # Review of #1427: a manifest whose outputs isn't a list crashed the
     # producer lookup, and with it analyze's sample check.
@@ -351,9 +375,9 @@ def test_1379_a_malformed_manifest_beside_calls_only_loses_their_producer(
     (calls / "manifests" / "s_snp.vcf.manifest.json").write_text(
         json.dumps({"schema": "wgsextract.result/1", "outputs": 1}), encoding="utf-8"
     )
-    other = _bam(tmp_path / "other.bam", 3000, sample="NA12878")
+    other = _copy_other_bam(_other_bam_template, tmp_path / "other.bam")
     code, stdout, _ = run_cli_in_process([
-        "--json", "analyze", "comprehensive", "--dry-run", "--input", other,
+        "--json", "workflow", "run", "--dry-run", "--input", other,
         "--vcf-inputs", str(calls / "s_snp.vcf.gz"), "--outdir", str(tmp_path / "a"),
     ])  # fmt: skip
     assert code == 0, stdout
@@ -398,7 +422,11 @@ def test_1379_an_external_vcf_annotated_from_recorded_calls_stays_external(
     ],
 )
 def test_1379_a_neighbouring_manifest_is_trusted_only_when_well_formed(
-    tmp_path: Path, field: str, value: Any, origin: str
+    tmp_path: Path,
+    field: str,
+    value: Any,
+    origin: str,
+    _other_bam_template: Path,
 ) -> None:
     # Review of #1427: malformed producers and ancestry were copied into the
     # next result (breaking its schema) or turned a warning into a refusal,
@@ -408,9 +436,9 @@ def test_1379_a_neighbouring_manifest_is_trusted_only_when_well_formed(
     document = json.loads(path.read_text(encoding="utf-8"))
     _output(document, "snps")["artifact"][field] = value
     path.write_text(json.dumps(document), encoding="utf-8")
-    other = _bam(tmp_path / "other.bam", 3000, sample="NA12878")
+    other = _copy_other_bam(_other_bam_template, tmp_path / "other.bam")
     code, stdout, _ = run_cli_in_process([
-        "--json", "analyze", "comprehensive", "--dry-run", "--input", other,
+        "--json", "workflow", "run", "--dry-run", "--input", other,
         "--vcf-inputs", str(calls / "s_snp.vcf.gz"), "--outdir", str(tmp_path / "a"),
     ])  # fmt: skip
     assert code == 0, stdout
@@ -430,7 +458,7 @@ def test_1379_a_workflows_filtered_calls_keep_their_steps_reads(
     from wgsextract_cli.core.artifacts import artifact_from_dict
     from wgsextract_cli.core.results import CommandResult
 
-    result = CommandResult(command="analyze comprehensive")
+    result = CommandResult(command="workflow run")
     sample = snp_bam_sample(tmp_path / "in")
     calls = tmp_path / "calls"
     lineage = ["--parent-run", result.run.id, "--root-run", result.run.id]

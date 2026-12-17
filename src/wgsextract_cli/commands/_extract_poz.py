@@ -4,21 +4,17 @@ from contextlib import contextmanager
 from importlib.resources import files
 from pathlib import Path
 
-from wgsextract_cli.core.builds import build_from_chr1_length
+from wgsextract_cli.core.builds import build_from_chry_length
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import WGSExtractError
 
-_Y_BUILDS = {59_373_566: "hg19", 57_227_415: "hg38", 62_460_029: "t2t"}
+_POZ_BUILDS = ("hg19", "hg38", "t2t")
 _BEDS = files("wgsextract_cli").joinpath("assets").joinpath("reference").joinpath("poz")
 
 
 def y_build(contigs: dict[str, int], chromosome: str) -> str | None:
     """hg19, hg38 or t2t from an exact chrY length that chr1 (if any) agrees with."""
-    build = _Y_BUILDS.get(contigs.get(chromosome, 0))
-    chr1_build = build_from_chr1_length(contigs)
-    if not build or (chr1_build is not None and chr1_build != build):
-        return None
-    return build
+    return build_from_chry_length(contigs, chromosome=chromosome, allowed=_POZ_BUILDS)
 
 
 def poz_intervals(build: str) -> list[tuple[int, int]]:

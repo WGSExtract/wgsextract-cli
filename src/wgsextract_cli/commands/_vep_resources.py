@@ -29,7 +29,12 @@ from wgsextract_cli.core.utils import (
     WGSExtractError,
     run_command,
 )
-from wgsextract_cli.core.vep_engines import require_assembly
+from wgsextract_cli.core.vep_engines import (
+    VEP_MIRRORS as VEP_MIRRORS,
+)
+from wgsextract_cli.core.vep_engines import (
+    require_assembly,
+)
 
 from ._vep_rs_cache import build_vep_rs_cache, verify_vep_rs_cache
 
@@ -39,12 +44,6 @@ if TYPE_CHECKING:
         VepDownloadParams,
         VepVerifyParams,
     )
-
-# Ensembl's useast/asia web mirrors do not serve /pub (HTTP 403).
-VEP_MIRRORS = {
-    "uk": "https://ftp.ensembl.org/pub",
-    "ebi": "https://ftp.ebi.ac.uk/ensemblorg/pub",
-}
 
 
 def _python_bsd_sum(file_path: str) -> int:

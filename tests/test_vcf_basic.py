@@ -8,22 +8,30 @@ import logging
 import os
 import random
 import shlex
+import shutil
 import stat
 import subprocess
-import sys
+import threading
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.htslib_helpers import (
     needs_htslib,
     sam_to_bam,
     vcf_body,
     write_fasta,
 )
+from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
     cached_lazy_parser,
+    fast_bgzip_bytes,
+    install_cached_build_parser,
 )
 from tests.vcf_pipeline_helpers import (
     fast_bgzip_index as bgzip_index,
@@ -34,16 +42,344 @@ from tests.vcf_pipeline_helpers import (
 from tests.vcf_pipeline_helpers import (
     read_vcf_calls as vcf_calls,
 )
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import basic
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.sample_ploidy import ploidy_args
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
 from wgsextract_cli.core.variant_files import ensure_vcf_indexed
 from wgsextract_cli.main import main
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+_PYSAM_LOCK = threading.Lock()
+
+
+def _resolve_regular_tool(tool_name: str) -> Path | None:
+    configured = get_tool_path(tool_name)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _matches_resolved(
+    exe: str, expected: Path | None, env: Mapping[str, str] | None = None
+) -> bool:
+    if expected is None:
+        return False
+    if env is not None and not os.path.isabs(exe):
+        return False
+    try:
+        has_sep = os.sep in exe or (os.altsep is not None and os.altsep in exe)
+        candidate = exe if has_sep else shutil.which(exe)
+        return bool(candidate) and Path(candidate).resolve() == expected
+    except OSError:
+        return False
+
+
+def _run_pysam_tool(
+    cmd: list[str],
+    *,
+    samtools_path: Path | None,
+    bcftools_path: Path | None,
+    tabix_path: Path | None,
+    env: Mapping[str, str] | None = None,
+) -> tuple[int, str, str] | None:
+    if _pysam is None or len(cmd) < 2:
+        return None
+    args = cmd[1:]
+    if args[0] == "--version":
+        return None
+
+    if _matches_resolved(cmd[0], samtools_path, env):
+        if len(args) == 3 and args[0] == "view" and args[1] == "-H":
+            target = args[2]
+            if target == "-" or not Path(target).is_file():
+                return None
+            mode = "rc" if target.lower().endswith(".cram") else "rb"
+            with _PYSAM_LOCK:
+                prev = _pysam.set_verbosity(0)
+                try:
+                    with _pysam.AlignmentFile(target, mode, check_sq=False) as af:
+                        return (0, str(af.header), "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    _pysam.set_verbosity(prev)
+        if len(args) == 2 and args[0] == "idxstats":
+            target = args[1]
+            if (
+                target == "-"
+                or not Path(target).is_file()
+                or not (
+                    Path(f"{target}.bai").is_file()
+                    or Path(target).with_suffix(".bai").is_file()
+                )
+            ):
+                return None
+            with _PYSAM_LOCK:
+                prev = _pysam.set_verbosity(0)
+                try:
+                    with _pysam.AlignmentFile(target, "rb") as af:
+                        stats = af.get_index_statistics()
+                        lines = [
+                            f"{s.contig}\t{af.get_reference_length(s.contig)}"
+                            f"\t{s.mapped}\t{s.unmapped}\n"
+                            for s in stats
+                        ]
+                        lines.append(f"*\t0\t0\t{af.nocoordinate}\n")
+                        return (0, "".join(lines), "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    _pysam.set_verbosity(prev)
+        if len(args) == 2 and args[0] == "quickcheck":
+            target = args[1]
+            if target == "-" or not Path(target).is_file():
+                return None
+            mode = "rc" if target.lower().endswith(".cram") else "rb"
+            with _PYSAM_LOCK:
+                prev = _pysam.set_verbosity(0)
+                try:
+                    with _pysam.AlignmentFile(target, mode, check_sq=False):
+                        return (0, "", "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    _pysam.set_verbosity(prev)
+        return None
+
+    if _matches_resolved(cmd[0], bcftools_path, env):
+        if (len(args) == 3 and args[0] == "view" and args[1] == "-h") or (
+            len(args) == 4
+            and args[0] == "view"
+            and args[1] == "--no-version"
+            and args[2] == "-h"
+        ):
+            target = args[-1]
+            if target == "-" or not Path(target).is_file():
+                return None
+            with _PYSAM_LOCK:
+                prev = _pysam.set_verbosity(0)
+                try:
+                    with _pysam.VariantFile(target) as vf:
+                        return (0, str(vf.header), "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    _pysam.set_verbosity(prev)
+        if len(args) == 3 and args[0] == "query" and args[1] == "-l":
+            target = args[2]
+            if target == "-" or not Path(target).is_file():
+                return None
+            with _PYSAM_LOCK:
+                prev = _pysam.set_verbosity(0)
+                try:
+                    with _pysam.VariantFile(target) as vf:
+                        samples = list(vf.header.samples)
+                    out = "\n".join(samples) + "\n" if samples else ""
+                    return (0, out, "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    _pysam.set_verbosity(prev)
+        if len(args) == 3 and args[0] == "index" and args[1] in ("-s", "--nrecords"):
+            target = args[2]
+            if (
+                target == "-"
+                or not Path(target).is_file()
+                or not Path(f"{target}.tbi").is_file()
+                or Path(f"{target}.csi").is_file()
+            ):
+                return None
+            with _PYSAM_LOCK:
+                prev = _pysam.set_verbosity(0)
+                try:
+                    if args[1] == "--nrecords":
+                        with _pysam.TabixFile(target) as tbx:
+                            total = sum(
+                                sum(1 for _ in tbx.fetch(chrom))
+                                for chrom in tbx.contigs
+                            )
+                        return (0, f"{total}\n", "")
+                    with (
+                        _pysam.VariantFile(target) as vf,
+                        _pysam.TabixFile(target) as tbx,
+                    ):
+                        lines = []
+                        for chrom in tbx.contigs:
+                            count = sum(1 for _ in tbx.fetch(chrom))
+                            if count <= 0:
+                                continue
+                            contig = vf.header.contigs.get(chrom)
+                            length = (
+                                str(contig.length)
+                                if contig is not None and contig.length is not None
+                                else "."
+                            )
+                            lines.append(f"{chrom}\t{length}\t{count}\n")
+                        return (0, "".join(lines), "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    _pysam.set_verbosity(prev)
+        return None
+
+    if _matches_resolved(cmd[0], tabix_path, env):
+        if args in (["-f", "-p", "vcf", args[-1]], ["-p", "vcf", args[-1]]):
+            target = args[-1]
+            if not Path(target).is_file():
+                return None
+            with _PYSAM_LOCK:
+                prev = _pysam.set_verbosity(0)
+                try:
+                    _pysam.tabix_index(target, preset="vcf", force=args[0] == "-f")
+                    return (0, "", "")
+                except (OSError, ValueError):
+                    return None
+                finally:
+                    _pysam.set_verbosity(prev)
+    return None
+
+
+@pytest.fixture(autouse=True)
+def _fast_vcf_basic_runtime(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reuse lazy parser and accelerate read-only htslib/samtools queries."""
+    install_cached_build_parser(monkeypatch)
+
+    if _pysam is None:
+        return
+    # Keep real tabix execution for all index-refresh tests.
+    test_name = request.node.name
+    allow_tabix = not any(tag in test_name for tag in ("1231", "1243", "1519"))
+    samtools_path = _resolve_regular_tool("samtools")
+    bcftools_path = _resolve_regular_tool("bcftools")
+    tabix_path = _resolve_regular_tool("tabix") if allow_tabix else None
+    if samtools_path is None and bcftools_path is None and tabix_path is None:
+        return
+
+    prev_spawn = process_registry.ProcessRegistry.spawn
+    prev_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[subprocess.Popen[Any]]) -> None:
+        real = [proc for proc in processes if getattr(proc, "pid", 0) > 0]
+        if real:
+            prev_terminate(real)
+
+    def _spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        cmd_list = [str(part) for part in cmd]
+        cwd = kwargs.get("cwd")
+        stdin = kwargs.get("stdin")
+        same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+        if same_cwd and stdin in (None, subprocess.DEVNULL):
+            result = _run_pysam_tool(
+                cmd_list,
+                samtools_path=samtools_path,
+                bcftools_path=bcftools_path,
+                tabix_path=tabix_path,
+                env=kwargs.get("env"),
+            )
+            if result is not None:
+                code, stdout_text, stderr_text = result
+                text = bool(kwargs.get("text") or kwargs.get("encoding"))
+                stdout_target = kwargs.get("stdout")
+                stderr_target = kwargs.get("stderr")
+                if stderr_target == subprocess.STDOUT:
+                    stdout_text += stderr_text
+                    stderr_text = ""
+                    stderr_target = None
+                out_stream, out_data = _deliver_stream(
+                    stdout_target, stdout_text, text=text, fallback_stream=None
+                )
+                err_stream, err_data = _deliver_stream(
+                    stderr_target, stderr_text, text=text, fallback_stream=None
+                )
+                proc = _CompletedProcess(
+                    cmd_list,
+                    code,
+                    out_stream,
+                    err_stream,
+                    stdout_data=out_data,
+                    stderr_data=err_data,
+                )
+                proc.pid = -1
+                return proc
+        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+
+
+def _write_indexed_fasta(path: Path, ref_seq: str) -> Path:
+    if _pysam is not None:
+        path.write_text(f">chr1\n{ref_seq}\n", encoding="utf-8")
+        with _PYSAM_LOCK:
+            _pysam.faidx(str(path))
+        return path
+    return write_fasta(path, {"chr1": ref_seq})
+
+
+def _write_sorted_bam(
+    records: list[tuple[str, int, int, str, str]],
+    bam_path: Path,
+    contig_len: int = 1000,
+) -> str:
+    """Write a coordinate-sorted, indexed chr1 BAM in-process via pysam when available."""
+    ordered = sorted(records, key=lambda rec: rec[2])
+    if _pysam is not None:
+        header = {
+            "HD": {"VN": "1.6", "SO": "coordinate"},
+            "SQ": [{"SN": "chr1", "LN": contig_len}],
+        }
+        with _PYSAM_LOCK:
+            with _pysam.AlignmentFile(str(bam_path), "wb", header=header) as sink:
+                for qname, flag, start, cigar, bases in ordered:
+                    seg = _pysam.AlignedSegment(sink.header)
+                    seg.query_name = qname
+                    seg.flag = flag
+                    seg.reference_id = 0
+                    seg.reference_start = start - 1
+                    seg.mapping_quality = 60
+                    seg.cigarstring = cigar
+                    seg.query_sequence = bases
+                    seg.query_qualities = _pysam.qualitystring_to_array(
+                        "I" * len(bases)
+                    )
+                    sink.write(seg)
+            _pysam.index(str(bam_path))
+        return str(bam_path)
+    lines = [f"@SQ\tSN:chr1\tLN:{contig_len}"]
+    for qname, flag, start, cigar, bases in ordered:
+        lines.append(
+            f"{qname}\t{flag}\tchr1\t{start}\t60\t{cigar}\t*\t0\t0\t"
+            f"{bases}\t{'I' * len(bases)}"
+        )
+    return sam_to_bam(lines, bam_path)
+
 
 # A het SNP (A>G) at 500 and a het 2 bp deletion (CGT>C) at 700, each carried by
 # half of 24 reads; the deletion's flanks differ, so it can't be left-shifted.
@@ -52,43 +388,67 @@ SNP_POS, DEL_POS = 500, 700
 
 @pytest.fixture(scope="module")
 def sample(tmp_path_factory):
-    root = tmp_path_factory.mktemp("calls")
-    rng = random.Random(11)
-    seq = list("".join(rng.choice("ACGT") for _ in range(1000)))
-    seq[SNP_POS - 1] = "A"
-    seq[DEL_POS - 2 : DEL_POS + 4] = "ACGTCA"  # 699..704
-    ref_seq = "".join(seq)
-    ref = write_fasta(root / "ref.fa", {"chr1": ref_seq})
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "vcf-basic-sample")
+    root = cache_dir / "calls"
+    ref = root / "ref.fa"
+    bam = root / "sample.bam"
+    marker = root / "complete"
+    if not (
+        marker.is_file()
+        and ref.is_file()
+        and Path(f"{ref}.fai").is_file()
+        and bam.is_file()
+        and Path(f"{bam}.bai").is_file()
+    ):
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        staging = cache_dir / f"calls.{os.getpid()}.staging"
+        with build_lock(str(root) + ".lock"):
+            if not (
+                marker.is_file()
+                and ref.is_file()
+                and Path(f"{ref}.fai").is_file()
+                and bam.is_file()
+                and Path(f"{bam}.bai").is_file()
+            ):
+                shutil.rmtree(root, ignore_errors=True)
+                shutil.rmtree(staging, ignore_errors=True)
+                staging.mkdir(parents=True)
+                rng = random.Random(11)
+                seq = list("".join(rng.choice("ACGT") for _ in range(1000)))
+                seq[SNP_POS - 1] = "A"
+                seq[DEL_POS - 2 : DEL_POS + 4] = "ACGTCA"  # 699..704
+                ref_seq = "".join(seq)
+                _write_indexed_fasta(staging / "ref.fa", ref_seq)
 
-    def read(start, alt):
-        """(CIGAR, bases) of a 100 bp read at ``start``, carrying its variant if alt."""
-        s, cigar, bases = start - 1, "100M", ref_seq[start - 1 : start + 99]
-        if alt and start < SNP_POS:
-            k = SNP_POS - start
-            bases = bases[:k] + "G" + bases[k + 1 :]
-        elif alt:
-            left = DEL_POS - start + 1  # bases up to and including POS
-            cigar = f"{left}M2D{100 - left}M"
-            bases = ref_seq[s:DEL_POS] + ref_seq[DEL_POS + 2 : s + 102]
-        return cigar, bases
+                def read(start, alt):
+                    """(CIGAR, bases) of a 100 bp read at ``start``, carrying its variant if alt."""
+                    s, cigar, bases = start - 1, "100M", ref_seq[start - 1 : start + 99]
+                    if alt and start < SNP_POS:
+                        k = SNP_POS - start
+                        bases = bases[:k] + "G" + bases[k + 1 :]
+                    elif alt:
+                        left = DEL_POS - start + 1  # bases up to and including POS
+                        cigar = f"{left}M2D{100 - left}M"
+                        bases = ref_seq[s:DEL_POS] + ref_seq[DEL_POS + 2 : s + 102]
+                    return cigar, bases
 
-    lines = ["@SQ\tSN:chr1\tLN:1000"]
-    for group, first in (("snp", 440), ("del", 650)):
-        for i in range(24):
-            start = first + 2 * i
-            cigar, bases = read(start, alt=i % 2 == 0)
-            lines.append(
-                f"{group}{i}\t0\tchr1\t{start}\t60\t{cigar}\t*\t0\t0\t"
-                f"{bases}\t{'I' * len(bases)}"
-            )
-    bam = sam_to_bam(lines, root / "sample.bam")
-    return {"ref": str(ref), "bam": bam}
+                records = []
+                for group, first in (("snp", 440), ("del", 650)):
+                    for i in range(24):
+                        start = first + 2 * i
+                        cigar, bases = read(start, alt=i % 2 == 0)
+                        records.append((f"{group}{i}", 0, start, cigar, bases))
+                _write_sorted_bam(records, staging / "sample.bam")
+                (staging / "complete").touch()
+                staging.rename(root)
+    return {"ref": str(ref), "bam": str(bam)}
 
 
 def _call(cmd, sample, outdir, *extra):
+    threads_args = () if "--threads" in extra else ("--threads", "1")
     run_wgsextract(
         "call", "small", "--variants", cmd, "--input", sample["bam"], "--ref", sample["ref"],
-        "--outdir", str(outdir), "--ploidy", "GRCh38", *extra,
+        "--outdir", str(outdir), "--ploidy", "GRCh38", *threads_args, *extra,
     )  # fmt: skip
 
 
@@ -190,20 +550,51 @@ def test_982_cli_baq_overrides_persistent_choice(sample, tmp_path, monkeypatch, 
 
 @pytest.fixture(scope="module")
 def _ultima_sample(sample, tmp_path_factory):
-    root = tmp_path_factory.mktemp("ultima")
-    header = run_command(
-        ["samtools", "view", "-H", sample["bam"]], capture_output=True
-    ).stdout
-    header_path = root / "ultima.sam"
-    header_path.write_text(
-        header + "@RG\tID:ultima\tPL:ULTIMA\tSM:sample\n", encoding="utf-8"
-    )
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "vcf-basic-ultima")
+    root = cache_dir / "ultima"
     bam = root / "ultima.bam"
-    with bam.open("wb") as target:
-        run_command(
-            ["samtools", "reheader", str(header_path), sample["bam"]], stdout=target
-        )
-    run_command(["samtools", "index", str(bam)])
+    marker = root / "complete"
+    if not (marker.is_file() and bam.is_file() and Path(f"{bam}.bai").is_file()):
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        staging = cache_dir / f"ultima.{os.getpid()}.staging"
+        with build_lock(str(root) + ".lock"):
+            if not (
+                marker.is_file() and bam.is_file() and Path(f"{bam}.bai").is_file()
+            ):
+                shutil.rmtree(root, ignore_errors=True)
+                shutil.rmtree(staging, ignore_errors=True)
+                staging.mkdir(parents=True)
+                staged_bam = staging / "ultima.bam"
+                if _pysam is not None:
+                    with _PYSAM_LOCK:
+                        with _pysam.AlignmentFile(sample["bam"], "rb") as reader:
+                            header_dict = reader.header.to_dict()
+                            header_dict.setdefault("RG", []).append(
+                                {"ID": "ultima", "PL": "ULTIMA", "SM": "sample"}
+                            )
+                            with _pysam.AlignmentFile(
+                                str(staged_bam), "wb", header=header_dict
+                            ) as writer:
+                                for rec in reader:
+                                    writer.write(rec)
+                        _pysam.index(str(staged_bam))
+                else:
+                    header = run_command(
+                        ["samtools", "view", "-H", sample["bam"]], capture_output=True
+                    ).stdout
+                    header_path = staging / "ultima.sam"
+                    header_path.write_text(
+                        header + "@RG\tID:ultima\tPL:ULTIMA\tSM:sample\n",
+                        encoding="utf-8",
+                    )
+                    with staged_bam.open("wb") as target:
+                        run_command(
+                            ["samtools", "reheader", str(header_path), sample["bam"]],
+                            stdout=target,
+                        )
+                    run_command(["samtools", "index", str(staged_bam)])
+                (staging / "complete").touch()
+                staging.rename(root)
     return {"bam": str(bam), "ref": sample["ref"]}
 
 
@@ -262,7 +653,7 @@ def test_caller_applies_the_ploidy_file(sample, tmp_path):
     ploidy.write_text("chr1 1 1000 M 1\nchr1 1 1000 F 1\n", encoding="utf-8")
     run_wgsextract(
         "call", "small", "--input", sample["bam"], "--ref", sample["ref"],
-        "--outdir", str(tmp_path), "--ploidy-file", str(ploidy),
+        "--outdir", str(tmp_path), "--ploidy-file", str(ploidy), "--threads", "1",
     )  # fmt: skip
     # Diploid, the site is a 0/1 het; haploid, half the reads carrying G is no call.
     assert vcf_calls(tmp_path / "sample_snp.vcf.gz") == []
@@ -277,8 +668,8 @@ def test_vcf_indel_default_prior_keeps_low_support_het_indel_issue_860(tmp_path)
     seq = list("".join(rng.choice("ACGT") for _ in range(1000)))
     seq[DEL_POS - 2 : DEL_POS + 4] = "ACGTCA"
     ref_seq = "".join(seq)
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": ref_seq})
-    lines = ["@SQ\tSN:chr1\tLN:1000"]
+    ref = _write_indexed_fasta(tmp_path / "ref.fa", ref_seq)
+    records = []
     for i in range(30):
         start, cigar = 640 + 2 * i % 50, "100M"
         bases = ref_seq[start - 1 : start + 99]
@@ -286,11 +677,8 @@ def test_vcf_indel_default_prior_keeps_low_support_het_indel_issue_860(tmp_path)
             left = DEL_POS - start + 1
             cigar = f"{left}M2D{100 - left}M"
             bases = ref_seq[start - 1 : DEL_POS] + ref_seq[DEL_POS + 2 : start + 101]
-        lines.append(
-            f"r{i}\t{16 * (i % 2)}\tchr1\t{start}\t60\t{cigar}\t*\t0\t0\t"
-            f"{bases}\t{'I' * len(bases)}"
-        )
-    bam = sam_to_bam(lines, tmp_path / "low.bam")
+        records.append((f"r{i}", 16 * (i % 2), start, cigar, bases))
+    bam = _write_sorted_bam(records, tmp_path / "low.bam")
 
     _call("indel", {"bam": bam, "ref": str(ref)}, tmp_path)
     assert vcf_calls(tmp_path / "low_indel.vcf.gz") == [
@@ -460,31 +848,72 @@ def test_annotate_requires_input():
 
 def _write_index_test_vcf(vcf: Path, *positions: int, length: int = 100000) -> None:
     plain = vcf.with_suffix("")
-    plain.write_text(
+    text = (
         f"##fileformat=VCFv4.2\n##contig=<ID=chr1,length={length}>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-        + "".join(f"chr1\t{pos}\trs{pos}\tA\tG\t50\tPASS\t.\n" for pos in positions),
-        encoding="utf-8",
+        + "".join(f"chr1\t{pos}\trs{pos}\tA\tG\t50\tPASS\t.\n" for pos in positions)
     )
-    with vcf.open("wb") as output:
-        run_command(["bgzip", "-c", plain], stdout=output)
+    plain.write_text(text, encoding="utf-8")
+    fast_bgzip_bytes(vcf, text.encode("utf-8"))
+
+
+@pytest.fixture(scope="module")
+def _rewritten_vcf_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Build the stale-indexed rewritten VCF once per session across xdist workers."""
+    cache_dir = shared_basetemp_cache(tmp_path_factory, "vcf-basic-rewritten")
+    root = cache_dir / "template"
+    marker = root / "complete"
+    needed = ("sample.vcf.gz", "sample.vcf.gz.tbi", "sample.vcf.gz.csi")
+    if not (marker.is_file() and all((root / name).is_file() for name in needed)):
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        staging = cache_dir / f"template.{os.getpid()}.staging"
+        with build_lock(str(root) + ".lock"):
+            if not (
+                marker.is_file() and all((root / name).is_file() for name in needed)
+            ):
+                shutil.rmtree(root, ignore_errors=True)
+                shutil.rmtree(staging, ignore_errors=True)
+                staging.mkdir(parents=True)
+                vcf = staging / "sample.vcf.gz"
+                _write_index_test_vcf(vcf, 100)
+                run_command(["tabix", "-p", "vcf", vcf])
+                run_command(["tabix", "-C", "-p", "vcf", vcf])
+                _write_index_test_vcf(vcf, 50000)
+                (staging / "complete").touch()
+                staging.rename(root)
+    return root
 
 
 @pytest.fixture
-def rewritten_vcf(tmp_path):
+def rewritten_vcf(tmp_path, _rewritten_vcf_template):
     folder = tmp_path / "input"
     folder.mkdir()
     vcf = folder / "sample.vcf.gz"
-    _write_index_test_vcf(vcf, 100)
-    run_command(["tabix", "-p", "vcf", vcf])
-    run_command(["tabix", "-C", "-p", "vcf", vcf])
-    _write_index_test_vcf(vcf, 50000)
+    for name in ("sample.vcf.gz", "sample.vcf.gz.tbi", "sample.vcf.gz.csi"):
+        shutil.copyfile(_rewritten_vcf_template / name, folder / name)
     for ext in ("tbi", "csi"):
         os.utime(f"{vcf}.{ext}", (1_000_000, 1_000_000))
     return vcf
 
 
 def _index_test_query(vcf: str, position: int = 50000) -> str:
+    if _pysam is not None and "##idx##" in vcf:
+        vcf_path, idx_path = vcf.split("##idx##", 1)
+        if idx_path and Path(vcf_path).is_file() and Path(idx_path).is_file():
+            with _PYSAM_LOCK:
+                prev = _pysam.set_verbosity(0)
+                try:
+                    with _pysam.TabixFile(vcf_path, index=idx_path) as tbx:
+                        if "chr1" not in tbx.contigs:
+                            return ""
+                        return "".join(
+                            line.split("\t")[2] + "\n"
+                            for line in tbx.fetch("chr1", position - 1, position)
+                        )
+                except (OSError, ValueError):
+                    pass
+                finally:
+                    _pysam.set_verbosity(prev)
     return run_command(
         ["bcftools", "query", "-r", f"chr1:{position}-{position}", "-f", "%ID\n", vcf],
         capture_output=True,
@@ -561,15 +990,22 @@ def test_1231_index_refresh_fails_when_source_changes_mid_build(
     )
     wrapper.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+    clear_tool_caches()
 
-    result = subprocess.run(
+    returncode, _stdout, stderr = run_cli_in_process(
         [
-            sys.executable, "-m", "wgsextract_cli.main", "annotate", "custom",
-            "--input", str(vcf), "--ann-vcf", ann, "--outdir", str(tmp_path),
-        ], capture_output=True, text=True, encoding="utf-8", check=False,
-    )  # fmt: skip
-    assert result.returncode == 1
-    assert "changed while indexing" in result.stderr
+            "annotate",
+            "custom",
+            "--input",
+            str(vcf),
+            "--ann-vcf",
+            ann,
+            "--outdir",
+            str(tmp_path),
+        ]
+    )
+    assert returncode == 1
+    assert "changed while indexing" in stderr
     assert not (tmp_path / "annotated.vcf.gz").exists()
     assert _index_test_query(str(vcf), 60000) == ""
 
@@ -676,8 +1112,7 @@ def test_1231_refresh_preserves_compressed_annotation_table_support(tmp_path):
         encoding="utf-8",
     )
     compressed = tmp_path / "annotation.tab.gz"
-    with compressed.open("wb") as output:
-        run_command(["bgzip", "-c", table], stdout=output)
+    fast_bgzip_bytes(compressed, table.read_bytes())
 
     run_wgsextract(
         "annotate", "custom", "--input", sample, "--ann-vcf", str(compressed),

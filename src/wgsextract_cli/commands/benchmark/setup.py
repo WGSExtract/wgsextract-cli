@@ -54,7 +54,7 @@ def _run_core_benchmark_setup_steps(
                 name="Generate deterministic BAM foundation",
                 slug="00-generate-bam",
                 command_args=[
-                    "qc",
+                    "dev",
                     "fake-data",
                     "--outdir",
                     str(dataset_dir),
@@ -86,7 +86,7 @@ def _run_core_benchmark_setup_steps(
             name="BAM metadata and sequencing metrics",
             slug="00a-info-detailed",
             command_args=[
-                "info",
+                "inspect",
                 "--detailed",
                 "--input",
                 str(generated_bam),
@@ -98,7 +98,7 @@ def _run_core_benchmark_setup_steps(
             output_dir=steps_dir / "info",
             logs_dir=logs_dir,
             expected_outputs=[],
-            command_label="info --detailed",
+            command_label="inspect --detailed",
         )
     )
 
@@ -147,8 +147,10 @@ def _run_core_benchmark_setup_steps(
     unalign_r1 = unalign_dir / "benchmark_R1.fastq.gz"
     unalign_r2 = unalign_dir / "benchmark_R2.fastq.gz"
     unalign_cmd = [
-        "bam",
-        "unalign",
+        "reads",
+        "convert",
+        "--to",
+        "fastq",
         "--input",
         str(generated_bam),
         "--ref",

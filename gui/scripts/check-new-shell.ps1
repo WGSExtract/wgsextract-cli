@@ -28,7 +28,7 @@ foreach ($tool in @("uv", "node", "npm.cmd", "cargo")) {
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & uv run --locked python scripts/smoke-dev.py
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& npm.cmd --prefix app run tauri:prepare-node
+& npm.cmd --prefix app run tauri:prepare-daemon
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & node app/scripts/run-tauri.mjs build --debug --no-bundle
 exit $LASTEXITCODE

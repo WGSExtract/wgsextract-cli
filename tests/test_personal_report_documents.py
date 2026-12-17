@@ -1,5 +1,6 @@
 """Focused personal_report documents regressions."""
 
+import hashlib
 import json
 import shutil
 import socket
@@ -41,13 +42,28 @@ from tests.test_personal_report import (
 from wgsextract_cli import api
 from wgsextract_cli.core import personal_report as pr
 
+_CHECKED_SCHEMAS: set[str] = set()
+
+
+def _validate_report(document: object) -> None:
+    schema = pr.load_schema()
+    assert (
+        jsonschema.validators.validator_for(schema) is jsonschema.Draft202012Validator
+    )
+    digest = hashlib.sha256(
+        json.dumps(schema, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    if digest not in _CHECKED_SCHEMAS:
+        jsonschema.Draft202012Validator.check_schema(schema)
+        _CHECKED_SCHEMAS.add(digest)
+    jsonschema.Draft202012Validator(schema).validate(document)
+
 
 def test_every_finding_carries_evidence_and_the_disclaimer_and_json_is_valid(
     sample,
 ):
     report = pr.build_report(sample)
-    jsonschema.Draft202012Validator.check_schema(pr.load_schema())
-    jsonschema.validate(json.loads(json.dumps(report)), pr.load_schema())
+    _validate_report(json.loads(json.dumps(report)))
     findings = pr.findings(report)
     assert len(findings) == 4
     for finding in findings:
@@ -140,7 +156,7 @@ def test_cli_writes_offline_self_contained_documents(sample, monkeypatch):
     monkeypatch.setattr(socket, "socket", no_network)
     monkeypatch.setattr(socket, "create_connection", no_network)
     monkeypatch.setattr(socket, "getaddrinfo", no_network)
-    code, out = _cli("report", "--workspace", str(sample))
+    code, out = _cli("report", "make", "--workspace", str(sample))
     assert code == 0, out
     assert "Technical result, not diagnosis." in out
 
@@ -149,7 +165,7 @@ def test_cli_writes_offline_self_contained_documents(sample, monkeypatch):
     document = json.loads(
         (sample / "HG002_personal_report.json").read_text(encoding="utf-8")
     )
-    jsonschema.validate(document, pr.load_schema())
+    _validate_report(document)
     for remote in ("<script", "<link", "src=", "@import", "url("):
         assert remote not in html
     assert 'href="clinvar_pathogenic.vcf.gz"' in html
@@ -182,10 +198,10 @@ def test_cli_writes_offline_self_contained_documents(sample, monkeypatch):
 
 def test_api_report_to_another_folder_links_back(sample, tmp_path):
     outdir = tmp_path / "reports"
-    result = api.report.build(api.ReportParams(workspace=sample, outdir=outdir))
+    result = api.report.make(api.ReportMakeParams(workspace=sample, outdir=outdir))
     assert result.details["schema"] == "wgsextract.report/1"
     html = (outdir / "HG002_personal_report.html").read_text(encoding="utf-8")
     assert 'href="../HG002/clinvar_pathogenic.vcf.gz"' in html
     # A second report does not read the first one as a source.
-    again = api.report.build(api.ReportParams(workspace=sample, outdir=outdir))
+    again = api.report.make(api.ReportMakeParams(workspace=sample, outdir=outdir))
     assert len(pr.findings(again.details)) == len(pr.findings(result.details))

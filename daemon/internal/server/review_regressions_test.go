@@ -32,6 +32,7 @@ func testServerPort(ts *httptest.Server) int {
 // P0 #1: Replacing an allowed root itself with a symlink (or swapping a pinned ViewerAllowedRoots
 // directory) must NEVER widen file access to the symlink's target.
 func TestReplacedAllowedRootSymlinkRefused(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX symlink replacement test")
 	}
@@ -71,7 +72,7 @@ func TestReplacedAllowedRootSymlinkRefused(t *testing.T) {
 		case "/v1/jobs/job-root":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id":     "job-root",
-				"op":     "report",
+				"op":     "report/make",
 				"status": "succeeded",
 				"result": map[string]any{
 					"outputs": []map[string]any{{
@@ -129,7 +130,9 @@ func TestReplacedAllowedRootSymlinkRefused(t *testing.T) {
 	receipt := outDoc.Files[0].Receipt
 
 	// Replace allowedRoot itself with a symlink to outsideDir!
-	if err := os.RemoveAll(allowedRoot); err != nil {
+	// Move the original directory aside (instead of unlinking it) so its inode stays
+	// allocated and step 4's freshly created replacement directory cannot reuse it on ext4/tmpfs.
+	if err := os.Rename(allowedRoot, filepath.Join(base, "allowed-old")); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(outsideDir, allowedRoot); err != nil {
@@ -196,6 +199,7 @@ func (w *chunkHookWriter) Write(p []byte) (int, error) {
 
 // P0 #2: Revoking a remote session must abort an active artifact download after chunk 1.
 func TestRemoteSessionRevocationAbortsActiveDownloadAfterChunk1(t *testing.T) {
+	t.Parallel()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -341,6 +345,7 @@ func TestRemoteSessionRevocationAbortsActiveDownloadAfterChunk1(t *testing.T) {
 // P0 #3: Removing a folder in Settings must apply/defer/fail the job-server restart contract
 // and never report a removal as active before the running server's effective roots change.
 func TestAllowedRootsRemovalRestartContract(t *testing.T) {
+	t.Parallel()
 	wsDir, _ := filepath.EvalSymlinks(t.TempDir())
 	rootA, _ := filepath.EvalSymlinks(t.TempDir())
 	rootB, _ := filepath.EvalSymlinks(t.TempDir())
@@ -467,13 +472,12 @@ func TestAllowedRootsRemovalRestartContract(t *testing.T) {
 					return nil, "", false, rerr
 				}
 				nextRoots := extractAllowedRoots(doc)
-				allowRem := extractEditableSettings(doc)["allow_removals"] == true
 				n := restartSeq.Add(1)
 				tok := "tok-restarted-" + string(rune('0'+n))
 				up := makeUpstream(tok, nextRoots)
 				spawned = append(spawned, up)
 				u, _ := url.Parse(up.URL)
-				return u, tok, allowRem, nil
+				return u, tok, true, nil
 			},
 		},
 	})
@@ -566,6 +570,7 @@ func TestAllowedRootsRemovalRestartContract(t *testing.T) {
 // P1 #4: Online-only (evicted) job outputs must fail closed with 409 before opening data,
 // native launch, save, or streaming.
 func TestOnlineOnlyJobOutputBlockedBeforeOpenOrLaunch(t *testing.T) {
+	t.Parallel()
 	root, _ := filepath.EvalSymlinks(t.TempDir())
 	evictedFile := filepath.Join(root, "evicted.html")
 	if err := os.WriteFile(evictedFile, []byte("<html>evicted</html>"), 0o600); err != nil {
@@ -589,7 +594,7 @@ func TestOnlineOnlyJobOutputBlockedBeforeOpenOrLaunch(t *testing.T) {
 			// Receipt claims exists=true with NO online_only field (evicted after job ran).
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id":     "job-evict",
-				"op":     "report",
+				"op":     "report/make",
 				"status": "succeeded",
 				"result": map[string]any{
 					"outputs": []map[string]any{{
@@ -712,6 +717,7 @@ func TestOnlineOnlyJobOutputBlockedBeforeOpenOrLaunch(t *testing.T) {
 // P1 #7: Workspace swaps between validation/authorization and dispatch must fail closed
 // and never start a job or forward a log ticket to the replacement server.
 func TestWorkspaceSwapSeparatesAuthFromDispatch(t *testing.T) {
+	t.Parallel()
 	var (
 		srv             *Server
 		replacementHits atomic.Int32
@@ -811,6 +817,7 @@ func TestWorkspaceSwapSeparatesAuthFromDispatch(t *testing.T) {
 
 // P1 #8: Network mode check and approved download POST must be serialized with settings writes.
 func TestRerunNetworkModeSerializedWithSettingsWrite(t *testing.T) {
+	t.Parallel()
 	appDir := t.TempDir()
 	appSettings := filepath.Join(appDir, "settings.json")
 	if err := os.WriteFile(appSettings, []byte(`{"networkConsent":"accepted","networkMode":"full"}`+"\n"), 0o600); err != nil {
@@ -952,6 +959,7 @@ func TestDatalessPolicyFailureFailsClosed(t *testing.T) {
 
 // P1 #10: Desktop Save As (native picker + browser fallback) and logs/{id}/(download|save) routes.
 func TestDesktopSaveAsAndLogFileRoutes(t *testing.T) {
+	t.Parallel()
 	root, _ := filepath.EvalSymlinks(t.TempDir())
 	saveDir, _ := filepath.EvalSymlinks(t.TempDir())
 	artifactPath := filepath.Join(root, "result.txt")
@@ -979,7 +987,7 @@ func TestDesktopSaveAsAndLogFileRoutes(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id":     "job-save",
-				"op":     "report",
+				"op":     "report/make",
 				"status": "succeeded",
 				"result": map[string]any{
 					"outputs": []map[string]any{{
@@ -1188,6 +1196,7 @@ func TestDesktopSaveAsAndLogFileRoutes(t *testing.T) {
 // P1 #11: /next-job-log/{id}/{ticket} must work on ordinary desktop browser navigation (no X-GFC-Token),
 // while refusing remote/forwarded requests and tampered tickets.
 func TestFullLogLinkWorksInOrdinaryBrowserNavigation(t *testing.T) {
+	t.Parallel()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/jobs/job-nav/log" {
 			w.Header().Set("Content-Type", "text/plain")
@@ -1250,6 +1259,7 @@ func TestFullLogLinkWorksInOrdinaryBrowserNavigation(t *testing.T) {
 // P1 #12: /api/result/open must authorize paths from trusted job responses and
 // BundleRoot/.last-results/*.json without manual test RememberResultPaths calls.
 func TestResultOpenPopulatedFromTrustedProductionSources(t *testing.T) {
+	t.Parallel()
 	bundleDir, _ := filepath.EvalSymlinks(t.TempDir())
 	outDir, _ := filepath.EvalSymlinks(t.TempDir())
 	jobOutputFile := filepath.Join(outDir, "from-job.html")
@@ -1347,6 +1357,7 @@ func TestResultOpenPopulatedFromTrustedProductionSources(t *testing.T) {
 // P1 #14: Saving a UI preference must preserve malformed or non-object (e.g. `null`, `[]`)
 // settings.json beside the new file and refuse IO-unreadable targets.
 func TestAppSettingsPreservesUnreadableAndMalformedFiles(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		content string
@@ -1426,6 +1437,7 @@ func TestAppSettingsPreservesUnreadableAndMalformedFiles(t *testing.T) {
 
 // P2 #16: Multiple separate Range header fields must return 416 rather than selecting the first.
 func TestMultipleRangeHeadersRejected(t *testing.T) {
+	t.Parallel()
 	root, _ := filepath.EvalSymlinks(t.TempDir())
 	filePath := filepath.Join(root, "data.bin")
 	if err := os.WriteFile(filePath, bytes.Repeat([]byte("X"), 1024), 0o600); err != nil {
@@ -1443,7 +1455,7 @@ func TestMultipleRangeHeadersRejected(t *testing.T) {
 		case "/v1/jobs/job-rng":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id":     "job-rng",
-				"op":     "report",
+				"op":     "report/make",
 				"status": "succeeded",
 				"result": map[string]any{
 					"outputs": []map[string]any{{
@@ -1519,6 +1531,7 @@ func TestMultipleRangeHeadersRejected(t *testing.T) {
 // P2 #18: Explicit "classic" UI preference must be honored even when Next UI is installed,
 // and two settings pointing to the same external folder must not double-count totalBytes.
 func TestExplicitClassicUIPreferenceAndExternalFolderDeduplication(t *testing.T) {
+	t.Parallel()
 	nextDir := t.TempDir()
 	classicDir := t.TempDir()
 	wsDir := t.TempDir()

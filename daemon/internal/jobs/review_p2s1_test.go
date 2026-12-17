@@ -60,6 +60,7 @@ func TestHelperStderrFlushWorker(t *testing.T) {
 
 // P0 #1: Explicit remote field allowlist across RemoteDetail, View(RedactRemote), and SSE frames.
 func TestRemoteAllowlistRedactsPathsAndWorkerText(t *testing.T) {
+	t.Parallel()
 	secrets := []string{
 		"/data/private/secret_genome.bam",
 		"/data/private/secret_dest.cram",
@@ -224,6 +225,7 @@ func TestRemoteAllowlistRedactsPathsAndWorkerText(t *testing.T) {
 
 // P0 #2: Preserve nil vs non-nil empty []string{} vs populated Allowed in worker JSONL request.
 func TestWorkerRequestAllowedNilEmptyPopulated(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		allowed  []string
@@ -274,6 +276,7 @@ func TestWorkerRequestAllowedNilEmptyPopulated(t *testing.T) {
 
 // P0 #3: Persistent owner.guard kernel lock excludes concurrent processes and survives release.
 func TestOwnerGuardKernelLockExclusion(t *testing.T) {
+	t.Parallel()
 	jobsDir := filepath.Join(t.TempDir(), "jobs")
 
 	mgr1, err := NewManager(ManagerOptions{JobsDir: jobsDir})
@@ -341,6 +344,7 @@ func TestOwnerGuardKernelLockExclusion(t *testing.T) {
 
 // P1 #4: Cancellation grace timer starts independently of stalled stdin write and stdout drains concurrently.
 func TestCancelStalledLargeRequestDoesNotBlockGraceTimer(t *testing.T) {
+	t.Parallel()
 	stalled := &stalledStdinWorker{
 		termCh: make(chan struct{}),
 		doneCh: make(chan struct{}),
@@ -454,6 +458,7 @@ func (w *stalledStdinWorker) Terminate(_ context.Context, _ time.Duration) error
 // P1 #5: Startup abort uses concurrent reaper (never deadlocks Terminate waiting for Wait)
 // and ExecWorkerSpawner flushes final stderr diagnostics before closing the log.
 func TestStartupAbortReapsChildAndFlushesStderr(t *testing.T) {
+	t.Parallel()
 	// Part A: Terminate waits until Wait() has actually been entered (simulating Linux zombie leader).
 	waitEntered := make(chan struct{})
 	releaseWait := make(chan struct{})
@@ -571,6 +576,7 @@ func (w *reapDependentWorker) Terminate(ctx context.Context, _ time.Duration) er
 
 // P1 #7: History removal waits for terminal save and never resurrects removed records/logs.
 func TestRemoveHistoryCoordinatesWithFinishSaveAndUnsavedRetry(t *testing.T) {
+	t.Parallel()
 	mgr, err := NewManager(ManagerOptions{
 		StateDir: t.TempDir(),
 		Spawner: funcSpawner(func(spec WorkerLaunchSpec) WorkerProcess {
@@ -611,6 +617,7 @@ func TestRemoveHistoryCoordinatesWithFinishSaveAndUnsavedRetry(t *testing.T) {
 
 // P1 #8: Close refuses new mutations and waits for admitted mutations before releasing owner.guard.
 func TestCloseWaitsForInFlightMutationsAndRefusesNewOnes(t *testing.T) {
+	t.Parallel()
 	jobsDir := filepath.Join(t.TempDir(), "jobs")
 	mgr, err := NewManager(ManagerOptions{
 		JobsDir: jobsDir,
@@ -663,6 +670,7 @@ func TestCloseWaitsForInFlightMutationsAndRefusesNewOnes(t *testing.T) {
 
 // P1 #9: Persistence boundary validates IDs and refuses traversal.
 func TestStoreConfinementRejectsTraversalIDs(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for _, badID := range []string{"", "../escape", "sub/dir", `sub\dir`, "a..b", "bad id", strings.Repeat("a", MaxJobIDLength+1)} {
 		err := SaveRecord(dir, &JobRecord{
@@ -680,6 +688,7 @@ func TestStoreConfinementRejectsTraversalIDs(t *testing.T) {
 
 // P1 #10: Scheduler derives complete canonical write folders (beside-input, output file, symlink alias, unknown sentinel).
 func TestSchedulerCanonicalWriteFoldersOverlap(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	realDir := filepath.Join(base, "real_out")
 	if err := os.MkdirAll(realDir, 0o700); err != nil {
@@ -762,6 +771,7 @@ func TestSchedulerCanonicalWriteFoldersOverlap(t *testing.T) {
 
 // P1 #11: Global SSE never misses a terminal transition between snapshot and registration.
 func TestSubscribeGlobalDoesNotMissTerminalTransition(t *testing.T) {
+	t.Parallel()
 	mgr, err := NewManager(ManagerOptions{
 		StateDir: t.TempDir(),
 		MaxJobs:  4,
@@ -813,6 +823,7 @@ func TestSubscribeGlobalDoesNotMissTerminalTransition(t *testing.T) {
 
 // P1 #12: Eviction and pruning call ForgetJob so EventHub memory stays bounded and reused IDs start fresh.
 func TestEvictionAndPruneForgetHubHistoryAndAllowIDReuse(t *testing.T) {
+	t.Parallel()
 	mgr, err := NewManager(ManagerOptions{
 		StateDir:      t.TempDir(),
 		HistoryPolicy: HistoryPolicy{MinJobs: 2, MaxBytes: 1500},
@@ -881,6 +892,7 @@ func TestEvictionAndPruneForgetHubHistoryAndAllowIDReuse(t *testing.T) {
 // P1 #14 (write cap + streaming): BoundedLogWriter reserves marker space and caps completion notes;
 // StreamJobLogInRoot handles >128 KiB split UTF-8 and split CRLF across chunks cleanly.
 func TestBoundedLogReservesMarkerAndCapsCompletionNotes(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	root, err := openConfinedJobsRoot(dir)
 	if err != nil {
@@ -952,6 +964,7 @@ func TestBoundedLogReservesMarkerAndCapsCompletionNotes(t *testing.T) {
 
 // P1 #16: Orphan recovery, shutdown, and SIGTERM exits all record StatusInterrupted and survive pruning.
 func TestInterruptedJobsPreservedThroughPruning(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	jobsDir := filepath.Join(base, "jobs")
 
@@ -1048,7 +1061,7 @@ func TestInterruptedJobsPreservedThroughPruning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	close(release)
+	defer close(release)
 	if err := mgr.Close(context.Background()); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
@@ -1066,6 +1079,7 @@ func TestInterruptedJobsPreservedThroughPruning(t *testing.T) {
 
 // P2: Desktop detail parity for analysis_key and guarded reference_download (omitted remotely).
 func TestDesktopDetailAnalysisKeyAndGuardedReferenceDownload(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	allowedDir := filepath.Join(base, "allowed")
 	outsideDir := filepath.Join(base, "outside")
@@ -1130,11 +1144,11 @@ func TestDesktopDetailAnalysisKeyAndGuardedReferenceDownload(t *testing.T) {
 
 	// Reference library download inside Allowed vs outside Allowed.
 	dlAllowed, err := mgr.Submit(SubmitRequest{
-		Op:   "ref/library",
+		Op:   "ref/get",
 		Kind: KindJob,
 		Params: map[string]any{
-			"install": "hs38",
-			"ref":     refLibDir,
+			"genome": "hs38",
+			"ref":    refLibDir,
 		},
 	})
 	if err != nil {
@@ -1143,11 +1157,11 @@ func TestDesktopDetailAnalysisKeyAndGuardedReferenceDownload(t *testing.T) {
 	_, _ = mgr.Wait(context.Background(), dlAllowed.ID(), 5*time.Second)
 
 	dlOutside, err := mgr.Submit(SubmitRequest{
-		Op:   "ref/library",
+		Op:   "ref/get",
 		Kind: KindJob,
 		Params: map[string]any{
-			"install": "hs38",
-			"ref":     outsideDir,
+			"genome": "hs38",
+			"ref":    outsideDir,
 		},
 	})
 	if err != nil {

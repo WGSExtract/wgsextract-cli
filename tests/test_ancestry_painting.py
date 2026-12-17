@@ -4,6 +4,7 @@ phasing, read from a diploid FASTA, a VCF or a microarray file (#2353)."""
 from __future__ import annotations
 
 import csv
+import functools
 import json
 import shutil
 import subprocess
@@ -24,6 +25,9 @@ from tests.ancestry_helpers import (
 )
 from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import needs_htslib
+from tests.microarray_template_cache import (
+    packaged_templates as packaged_templates,
+)
 from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands.ancestry import _dfasta, _painting, admixture
@@ -59,6 +63,7 @@ def _tracts(rng, chrom, pos, q, generations):
     return out
 
 
+@functools.lru_cache(maxsize=8)
 def _admixed(seed=3, sites=6000, k=3, chromosomes=2, generations=6.0):
     """Sites 20 kb apart on ``chromosomes`` autosomes, well-separated
     component frequencies, and a 50/50 admixed person of components 0 and 1."""
@@ -74,7 +79,10 @@ def _admixed(seed=3, sites=6000, k=3, chromosomes=2, generations=6.0):
     g = (rng.random(len(pos)) < p[rows, a]).astype(int) + (
         rng.random(len(pos)) < p[rows, b]
     ).astype(int)
-    return p, chrom, pos, g, np.sort(np.stack([a, b], axis=1), axis=1)
+    truth = np.sort(np.stack([a, b], axis=1), axis=1)
+    for arr in (p, chrom, pos, g, truth):
+        arr.flags.writeable = False
+    return p, chrom, pos, g, truth
 
 
 def _called(result, chrom, pos):
@@ -372,13 +380,82 @@ def test_dfasta_deletions_are_unread_and_insertion_flags_are_read(tmp_path, samp
     ]
 
 
-@needs_htslib
-def test_paint_writes_segments_metrics_and_a_karyogram(
-    tmp_path, sample, person_dfasta, run_admixture
+@pytest.fixture(scope="module")
+def _painted_dfasta_run(
+    sample, _prebuilt_groups, person_dfasta, packaged_templates: Context
 ):
-    result = run_admixture(sample, person_dfasta, tmp_path / "out", paint="continental")
+    outdir = sample["reflib"].parent / "_painted_dfasta_out"
+    folder = sample["reflib"] / "ancestry"
+    dest = folder / ancestry_reference.PAINTING_NAME
+    v2 = folder / ancestry_reference.REGIONS_NAME
+    with pytest.MonkeyPatch.context() as patch:
+        install_tool_version_cache(patch)
+        install_fast_htslib_queries(patch)
+        patch.setattr(ancestry_reference, "SHA256", sample["sha256"])
+        shutil.copyfile(_prebuilt_groups["paint"], dest)
+        patch.setattr(
+            ancestry_reference, "PAINTING_SHA256", _prebuilt_groups["paint_sha"]
+        )
+        shutil.copyfile(_prebuilt_groups["v2"], v2)
+        patch.setattr(ancestry_reference, "REGIONS_SHA256", _prebuilt_groups["v2_sha"])
+        params = api.AncestryAdmixtureParams(
+            input=person_dfasta,
+            ref=sample["fasta"],
+            build="hg38",
+            bootstrap=0,
+            threads=2,
+            outdir=outdir,
+            paint="continental",
+        )
+        result = packaged_templates.copy().run(
+            api.ancestry.admixture, params, check=False
+        )
+    dest.unlink(missing_ok=True)
+    v2.unlink(missing_ok=True)
+    return result, outdir
+
+
+@pytest.fixture(scope="module")
+def _shallow_plain_run(
+    sample, _prebuilt_groups, shallow_bam, packaged_templates: Context
+):
+    root = sample["reflib"].parent / "_shallow_plain"
+    bam = _copy_bam(shallow_bam, root / "shallow.bam")
+    outdir = root / "out"
+    folder = sample["reflib"] / "ancestry"
+    dest = folder / ancestry_reference.PAINTING_NAME
+    v2 = folder / ancestry_reference.REGIONS_NAME
+    with pytest.MonkeyPatch.context() as patch:
+        install_tool_version_cache(patch)
+        install_fast_htslib_queries(patch)
+        patch.setattr(ancestry_reference, "SHA256", sample["sha256"])
+        shutil.copyfile(_prebuilt_groups["paint"], dest)
+        patch.setattr(
+            ancestry_reference, "PAINTING_SHA256", _prebuilt_groups["paint_sha"]
+        )
+        shutil.copyfile(_prebuilt_groups["v2"], v2)
+        patch.setattr(ancestry_reference, "REGIONS_SHA256", _prebuilt_groups["v2_sha"])
+        params = api.AncestryAdmixtureParams(
+            input=bam,
+            ref=sample["fasta"],
+            build="hg38",
+            bootstrap=0,
+            threads=2,
+            outdir=outdir,
+        )
+        result = packaged_templates.copy().run(
+            api.ancestry.admixture, params, check=False
+        )
+    dest.unlink(missing_ok=True)
+    v2.unlink(missing_ok=True)
+    return result, outdir
+
+
+@needs_htslib
+def test_paint_writes_segments_metrics_and_a_karyogram(_painted_dfasta_run):
+    result, outdir = _painted_dfasta_run
     assert result.exit_code == 0, result.error
-    table = tmp_path / "out" / "person.ancestry.painting.tsv"
+    table = outdir / "person.ancestry.painting.tsv"
     rows = _segments(table)
     assert rows and {r["chromosome"] for r in rows} == {"1", "2", "3"}
     painted = {r["copy_1"] for r in rows} | {r["copy_2"] for r in rows}
@@ -482,10 +559,10 @@ def test_bam_is_painted_through_a_dfasta_made_once_and_reused(
 
 @needs_htslib
 def test_2257_shallow_bam_is_painted_from_its_reads_not_diploid_calls(
-    tmp_path, sample, shallow_bam, run_admixture
+    tmp_path, sample, shallow_bam, _shallow_plain_run, run_admixture
 ):
+    plain, _ = _shallow_plain_run
     bam = _copy_bam(shallow_bam, tmp_path / "shallow.bam")
-    plain = run_admixture(sample, bam, tmp_path / "plain")
     painted = run_admixture(sample, bam, tmp_path / "painted", paint="continental")
     assert plain.exit_code == painted.exit_code == 0, painted.error
     assert not (tmp_path / "painted" / "shallow.dfna.gz").exists()
@@ -549,12 +626,98 @@ def test_2257_reused_dfasta_does_not_need_a_verified_fasta(
 
 
 @needs_htslib
-def test_without_paint_a_bam_is_read_directly(tmp_path, sample, run_admixture):
-    bam = reads_bam(sample, tmp_path / "person.bam", depth=8, sites=2500)
-    result = run_admixture(sample, bam, tmp_path / "out")
+def test_without_paint_a_bam_is_read_directly(
+    tmp_path, sample, deep_bam, person_dfasta, run_admixture
+):
+    from wgsextract_cli.core import read_scope
+
+    # A deep (>=15x) alignment without --paint runs targeted read likelihoods
+    # directly instead of calling a full-genome gVCF to create a dFASTA.
+    out_direct = tmp_path / "out-direct"
+    result = run_admixture(sample, deep_bam, out_direct)
     assert result.exit_code == 0, result.error
-    assert not (tmp_path / "out" / "person.dfna.gz").exists()
+    assert not (out_direct / f"{deep_bam.stem}.dfna.gz").exists()
     assert "ancestry_painting_sites" not in result.metrics
+
+    # An untracked <stem>.dfna.gz (e.g. from another sample in a shared output
+    # folder) must NEVER be auto-reused by stem+mtime alone without provenance.
+    out_untracked = tmp_path / "out-untracked"
+    out_untracked.mkdir()
+    _copy_dfasta(person_dfasta, out_untracked / f"{deep_bam.stem}.dfna.gz")
+    untracked_run = run_admixture(sample, deep_bam, out_untracked)
+    assert untracked_run.exit_code == 0, untracked_run.error
+    assert not any(i.role == _dfasta.ROLE for i in untracked_run.inputs)
+
+    # A manifest-verified dFASTA produced from this exact BAM and reference IS
+    # reused on non-paint admixture, while a different same-named BAM in the
+    # same shared output folder or a changed reference declines reuse.
+    from dataclasses import asdict
+
+    from wgsextract_cli.core.result_files import FileRecord
+    from wgsextract_cli.core.results import MANIFEST_SUFFIX, MANIFESTS_DIR
+
+    out_shared = tmp_path / "out-shared"
+    out_shared.mkdir()
+    tracked_dfasta = out_shared / f"{deep_bam.stem}.dfna.gz"
+    _copy_dfasta(person_dfasta, tracked_dfasta)
+    manifests_dir = out_shared / MANIFESTS_DIR
+    manifests_dir.mkdir()
+    ref_desc = FileRecord.describe(sample["fasta"], role="reference")
+    (manifests_dir / f"consensus_dfasta{MANIFEST_SUFFIX}").write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "inputs": [asdict(FileRecord.describe(deep_bam, role="input"))],
+                "outputs": [asdict(FileRecord.describe(tracked_dfasta, role="output"))],
+                "provenance": {
+                    "reference": {
+                        "path": str(sample["fasta"]),
+                        "fingerprint": ref_desc.fingerprint,
+                    },
+                    "params": {"uncalled": "n"},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    reused = run_admixture(sample, deep_bam, out_shared)
+    assert reused.exit_code == 0, reused.error
+    assert any(i.role == _dfasta.ROLE for i in reused.inputs)
+
+    # Second same-named BAM at a different path sharing out_shared must NOT
+    # misattribute the first BAM's dFASTA.
+    other_dir = tmp_path / "other_person"
+    other_dir.mkdir()
+    other_bam = other_dir / deep_bam.name
+    shutil.copy2(deep_bam, other_bam)
+    shutil.copy2(Path(f"{deep_bam}.bai"), Path(f"{other_bam}.bai"))
+    other_run = run_admixture(sample, other_bam, out_shared)
+    assert other_run.exit_code == 0, other_run.error
+    assert not any(i.role == _dfasta.ROLE for i in other_run.inputs)
+
+    # A changed reference path declines manifest reuse.
+    alt_ref = tmp_path / "alt_ref.fa"
+    alt_ref.write_bytes(sample["fasta"].read_bytes())
+    assert (
+        _dfasta.find_existing_dfasta(
+            str(deep_bam), out_shared, ref=str(alt_ref), require_provenance=True
+        )
+        is None
+    )
+
+    # If the BGZF .gzi sidecar falls outside read_scope, decline reuse cleanly.
+    gzi = out_shared / f"{deep_bam.stem}.dfna.gz.gzi"
+    with read_scope.limited_to(lambda p: Path(p).resolve() != gzi.resolve()):
+        assert (
+            _dfasta.find_existing_dfasta(
+                str(deep_bam),
+                out_shared,
+                ref=str(sample["fasta"]),
+                require_provenance=True,
+            )
+            is None
+        )
 
 
 @needs_htslib
@@ -576,10 +739,8 @@ def test_chip_kit_is_painted_at_the_chip_sites(
 
 
 @needs_htslib
-def test_whole_genome_density_paints_the_base_sites(
-    tmp_path, sample, person_dfasta, run_admixture
-):
-    result = run_admixture(sample, person_dfasta, tmp_path / "out", paint="continental")
+def test_whole_genome_density_paints_the_base_sites(_painted_dfasta_run):
+    result, _ = _painted_dfasta_run
     assert result.exit_code == 0, result.error
     assert result.metrics["ancestry_painting_reference"] == "base"
 

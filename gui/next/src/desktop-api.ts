@@ -22,12 +22,56 @@ export function desktopJson<T>(response: Response): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+let cachedManifest: { promise: Promise<unknown>; expiresAt: number } | undefined;
+const MANIFEST_CACHE_TTL_MS = 10_000;
+
+export function invalidateDesktopManifest() {
+  cachedManifest = undefined;
+}
+
+/** Shared `/api/manifest` read so language, viewer labels, and state saves avoid duplicate fetches. */
+export async function readDesktopManifest<T>(signal?: AbortSignal, options: { fresh?: boolean } = {}): Promise<T> {
+  if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
+  const now = Date.now();
+  if (options.fresh || !cachedManifest || cachedManifest.expiresAt <= now) {
+    const promise: Promise<unknown> = desktopFetch("/api/manifest").then(async (response) => {
+      if (!response.ok) {
+        if (cachedManifest?.promise === promise) cachedManifest = undefined;
+        throw new Error(`Manifest unavailable (${response.status})`);
+      }
+      return (await response.json()) as unknown;
+    });
+    promise.catch(() => {
+      if (cachedManifest?.promise === promise) cachedManifest = undefined;
+    });
+    cachedManifest = { promise, expiresAt: now + MANIFEST_CACHE_TTL_MS };
+  }
+  const active = cachedManifest.promise as Promise<T>;
+  if (!signal) return active;
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () =>
+      reject(signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    active.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    );
+  });
+}
+
 export async function desktopProblem(response: Response) {
   const body: unknown = await response.json().catch(() => undefined);
   const error = isRecord(body) && isRecord(body.error) ? body.error : undefined;
   return {
     code: typeof error?.code === "string" ? error.code : undefined,
     message: typeof error?.message === "string" ? error.message : undefined,
+    onlineOnly: isRecord(body) ? (body.online_only ?? error?.online_only) : undefined,
   };
 }
 

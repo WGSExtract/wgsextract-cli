@@ -1,0 +1,596 @@
+package server
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
+)
+
+// pathStatStamp is a comparable filesystem stat fingerprint for a file or directory.
+type pathStatStamp struct {
+	Path      string
+	Exists    bool
+	IsDir     bool
+	Size      int64
+	ModTimeNS int64
+	Mode      os.FileMode
+}
+
+func statPathStamp(path string) pathStatStamp {
+	cleaned := strings.TrimSpace(path)
+	if cleaned == "" {
+		return pathStatStamp{}
+	}
+	info, err := os.Stat(cleaned)
+	if err != nil {
+		return pathStatStamp{Path: cleaned, Exists: false}
+	}
+	return pathStatStamp{
+		Path:      cleaned,
+		Exists:    true,
+		IsDir:     info.IsDir(),
+		Size:      info.Size(),
+		ModTimeNS: info.ModTime().UnixNano(),
+		Mode:      info.Mode(),
+	}
+}
+
+func writeStampToHash(h interface{ Write([]byte) (int, error) }, st pathStatStamp) {
+	var buf [32]byte
+	_, _ = h.Write([]byte(st.Path))
+	buf[0] = 0
+	if st.Exists {
+		buf[1] = 1
+	}
+	if st.IsDir {
+		buf[2] = 1
+	}
+	binary.LittleEndian.PutUint64(buf[4:12], uint64(st.Size))
+	binary.LittleEndian.PutUint64(buf[12:20], uint64(st.ModTimeNS))
+	binary.LittleEndian.PutUint32(buf[20:24], uint32(st.Mode))
+	_, _ = h.Write(buf[:24])
+}
+
+// --- Reference probe cache (POST /api/next/references) ---
+
+type nextReferencesRequest struct {
+	Force bool `json:"force"`
+}
+
+type referenceFoldersPayload struct {
+	State         string   `json:"state"`
+	CanCreate     bool     `json:"canCreate"`
+	Missing       []string `json:"missing"`
+	MissingLabels []string `json:"missingLabels"`
+	Disk          string   `json:"disk,omitempty"`
+}
+
+type nextReferencesResponse struct {
+	Status                 json.RawMessage         `json:"status"`
+	Listing                json.RawMessage         `json:"listing"`
+	RemovalAllowed         bool                    `json:"removalAllowed"`
+	ResourceRemovalAllowed bool                    `json:"resourceRemovalAllowed"`
+	DownloadsAvailable     bool                    `json:"downloadsAvailable"`
+	Folders                referenceFoldersPayload `json:"folders"`
+}
+
+type referenceWatchedPaths struct {
+	ConfigPath   string
+	ConfigLayers []string
+	RefLibDir    string
+	GenomesDir   string
+	AncestryDir  string
+	VEPDir       string
+	DownloadsDir string
+	RefDir       string
+	YBrowseDir   string
+}
+
+type referenceCacheKey struct {
+	WorkspaceGen uint64
+	Epoch        uint64
+	ConfigLayers string
+	RefLib       pathStatStamp
+	Genomes      pathStatStamp
+	Ancestry     pathStatStamp
+	VEP          pathStatStamp
+	Downloads    pathStatStamp
+	Ref          pathStatStamp
+	YBrowse      pathStatStamp
+}
+
+type referenceProbeSnapshot struct {
+	StatusJSON  json.RawMessage
+	ListingJSON json.RawMessage
+	LibAvail    bool
+	Folders     referenceFoldersPayload
+	Paths       referenceWatchedPaths
+}
+
+type referenceProbeFlight struct {
+	done  chan struct{}
+	wsGen uint64
+	epoch uint64
+	snap  referenceProbeSnapshot
+	herr  *auth.HTTPError
+}
+
+type referenceProbeCache struct {
+	mu      sync.Mutex
+	epoch   uint64
+	hasSnap bool
+	key     referenceCacheKey
+	snap    referenceProbeSnapshot
+	flight  *referenceProbeFlight
+}
+
+func newReferenceProbeCache() *referenceProbeCache {
+	return &referenceProbeCache{}
+}
+
+func normalizeWatchedConfigLayers(layers []string, fallbackSingle string) []string {
+	raw := layers
+	if len(raw) == 0 && strings.TrimSpace(fallbackSingle) != "" {
+		raw = []string{fallbackSingle}
+	}
+	var out []string
+	seen := make(map[string]struct{}, len(raw))
+	for _, item := range raw {
+		cleaned := strings.TrimSpace(item)
+		if cleaned == "" {
+			continue
+		}
+		if _, dup := seen[cleaned]; dup {
+			continue
+		}
+		seen[cleaned] = struct{}{}
+		out = append(out, cleaned)
+	}
+	return out
+}
+
+func configLayersStamp(layers []string) string {
+	var b strings.Builder
+	for _, layer := range layers {
+		st := statPathStamp(layer)
+		fmt.Fprintf(&b, "%s=%t:%d:%d:%d;", layer, st.Exists, st.Size, st.ModTimeNS, st.Mode)
+	}
+	return b.String()
+}
+
+func equalStringSlices(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func computeReferenceCacheKey(wsGen, epoch uint64, paths referenceWatchedPaths) referenceCacheKey {
+	layers := normalizeWatchedConfigLayers(paths.ConfigLayers, paths.ConfigPath)
+	return referenceCacheKey{
+		WorkspaceGen: wsGen,
+		Epoch:        epoch,
+		ConfigLayers: configLayersStamp(layers),
+		RefLib:       statPathStamp(paths.RefLibDir),
+		Genomes:      statPathStamp(paths.GenomesDir),
+		Ancestry:     statPathStamp(paths.AncestryDir),
+		VEP:          statPathStamp(paths.VEPDir),
+		Downloads:    statPathStamp(paths.DownloadsDir),
+		Ref:          statPathStamp(paths.RefDir),
+		YBrowse:      statPathStamp(paths.YBrowseDir),
+	}
+}
+
+type referenceStatusPathsDoc struct {
+	ReferenceLibrary struct {
+		Path string `json:"path"`
+	} `json:"referenceLibrary"`
+	ReferenceGenomeLibrary struct {
+		Path string `json:"path"`
+	} `json:"referenceGenomeLibrary"`
+	Ancestry struct {
+		File string `json:"file"`
+	} `json:"ancestry"`
+	VEPCache struct {
+		Path string `json:"path"`
+	} `json:"vepCache"`
+}
+
+func extractReferenceWatchedPaths(configPath string, statusJSON json.RawMessage) referenceWatchedPaths {
+	return extractReferenceWatchedPathsWithLayers([]string{configPath}, statusJSON)
+}
+
+func extractReferenceWatchedPathsWithLayers(configLayers []string, statusJSON json.RawMessage) referenceWatchedPaths {
+	normalizedLayers := normalizeWatchedConfigLayers(configLayers, "")
+	primaryCfg := ""
+	if len(normalizedLayers) > 0 {
+		primaryCfg = normalizedLayers[len(normalizedLayers)-1]
+	}
+	var doc referenceStatusPathsDoc
+	_ = json.Unmarshal(statusJSON, &doc)
+	refLib := strings.TrimSpace(doc.ReferenceLibrary.Path)
+	genomesDir := strings.TrimSpace(doc.ReferenceGenomeLibrary.Path)
+	if genomesDir == "" && refLib != "" {
+		genomesDir = filepath.Join(refLib, "genomes")
+	}
+	ancestryDir := ""
+	if ancFile := strings.TrimSpace(doc.Ancestry.File); ancFile != "" {
+		ancestryDir = filepath.Dir(ancFile)
+	} else if refLib != "" {
+		ancestryDir = filepath.Join(refLib, "ancestry")
+	}
+	vepDir := strings.TrimSpace(doc.VEPCache.Path)
+	if vepDir == "" && refLib != "" {
+		vepDir = filepath.Join(refLib, "vep")
+	}
+	downloadsDir := ""
+	refDir := ""
+	ybrowseDir := ""
+	if refLib != "" {
+		downloadsDir = filepath.Join(refLib, "downloads")
+		refDir = filepath.Join(refLib, "ref")
+		ybrowseDir = filepath.Join(refLib, "ybrowse")
+	}
+	return referenceWatchedPaths{
+		ConfigPath:   primaryCfg,
+		ConfigLayers: normalizedLayers,
+		RefLibDir:    refLib,
+		GenomesDir:   genomesDir,
+		AncestryDir:  ancestryDir,
+		VEPDir:       vepDir,
+		DownloadsDir: downloadsDir,
+		RefDir:       refDir,
+		YBrowseDir:   ybrowseDir,
+	}
+}
+
+func (c *referenceProbeCache) invalidate() {
+	c.mu.Lock()
+	c.epoch++
+	c.hasSnap = false
+	c.flight = nil
+	c.mu.Unlock()
+}
+
+func (c *referenceProbeCache) getOrProbe(
+	ctx context.Context,
+	ws workspaceSnapshot,
+	configPath string,
+	force bool,
+	probe func(probeCtx context.Context) (referenceProbeSnapshot, *auth.HTTPError),
+) (referenceProbeSnapshot, *auth.HTTPError) {
+	return c.getOrProbeLayers(ctx, ws, []string{configPath}, force, probe)
+}
+
+func (c *referenceProbeCache) getOrProbeLayers(
+	ctx context.Context,
+	ws workspaceSnapshot,
+	configLayers []string,
+	force bool,
+	probe func(probeCtx context.Context) (referenceProbeSnapshot, *auth.HTTPError),
+) (referenceProbeSnapshot, *auth.HTTPError) {
+	cleanedLayers := normalizeWatchedConfigLayers(configLayers, "")
+
+	c.mu.Lock()
+	startEpoch := c.epoch
+	snapLayers := normalizeWatchedConfigLayers(c.snap.Paths.ConfigLayers, c.snap.Paths.ConfigPath)
+	if !force && c.hasSnap &&
+		c.key.WorkspaceGen == ws.generation &&
+		c.key.Epoch == startEpoch &&
+		equalStringSlices(snapLayers, cleanedLayers) {
+		curKey := computeReferenceCacheKey(ws.generation, startEpoch, c.snap.Paths)
+		if curKey == c.key {
+			snap := c.snap
+			c.mu.Unlock()
+			return snap, nil
+		}
+	}
+	if !force && c.flight != nil && c.flight.wsGen == ws.generation && c.flight.epoch == startEpoch {
+		fl := c.flight
+		c.mu.Unlock()
+		return waitReferenceFlight(ctx, fl)
+	}
+
+	fl := &referenceProbeFlight{
+		done:  make(chan struct{}),
+		wsGen: ws.generation,
+		epoch: startEpoch,
+	}
+	c.flight = fl
+	c.mu.Unlock()
+
+	go func() {
+		probeCtx := ws.ctx
+		if probeCtx == nil {
+			probeCtx = context.Background()
+		}
+		snap, herr := probe(probeCtx)
+		fl.snap = snap
+		fl.herr = herr
+
+		c.mu.Lock()
+		isLatest := c.flight == fl
+		if isLatest {
+			c.flight = nil
+		}
+		if isLatest && herr == nil && c.epoch == startEpoch {
+			postKey := computeReferenceCacheKey(ws.generation, startEpoch, snap.Paths)
+			c.hasSnap = true
+			c.key = postKey
+			c.snap = snap
+		}
+		c.mu.Unlock()
+		close(fl.done)
+	}()
+
+	return waitReferenceFlight(ctx, fl)
+}
+
+func waitReferenceFlight(ctx context.Context, fl *referenceProbeFlight) (referenceProbeSnapshot, *auth.HTTPError) {
+	select {
+	case <-fl.done:
+		return fl.snap, fl.herr
+	case <-ctx.Done():
+		return referenceProbeSnapshot{}, &auth.HTTPError{
+			Status:  http.StatusServiceUnavailable,
+			Message: "Request cancelled.",
+			Code:    "cancelled",
+		}
+	}
+}
+
+// --- Tools probe cache (POST /api/next/tools) ---
+
+type nextToolsRequest struct {
+	Diagnostics bool `json:"diagnostics"`
+	Force       bool `json:"force"`
+}
+
+type toolsWatchedPaths struct {
+	PythonBin      string
+	PythonBinDir   string
+	RuntimeDir     string
+	PixiEnvsDir    string
+	ActivationFile string
+}
+
+type toolsCacheKey struct {
+	WorkspaceGen   uint64
+	Epoch          uint64
+	Diagnostics    bool
+	PythonBin      pathStatStamp
+	PythonBinDir   pathStatStamp
+	RuntimeDir     pathStatStamp
+	PixiEnvsDir    pathStatStamp
+	ActivationFile pathStatStamp
+	PathDirsHash   [32]byte
+}
+
+type toolsProbeFlight struct {
+	done  chan struct{}
+	wsGen uint64
+	epoch uint64
+	key   toolsCacheKey
+	raw   json.RawMessage
+	ok    bool
+	err   error
+}
+
+type toolsProbeSlot struct {
+	hasSnap bool
+	key     toolsCacheKey
+	raw     json.RawMessage
+	flight  *toolsProbeFlight
+}
+
+type toolsProbeCache struct {
+	mu    sync.Mutex
+	epoch uint64
+	slots [2]toolsProbeSlot
+}
+
+type toolLicenseInfo struct {
+	Name  string `json:"name"`
+	Terms string `json:"terms"`
+	URL   string `json:"url"`
+}
+
+type toolEligibilityEntry struct {
+	Name                      string           `json:"name"`
+	Group                     string           `json:"group"`
+	CanInstall                bool             `json:"canInstall"`
+	CanUninstall              bool             `json:"canUninstall"`
+	LicenseAcceptanceRequired bool             `json:"licenseAcceptanceRequired"`
+	License                   *toolLicenseInfo `json:"license,omitempty"`
+}
+
+type toolInventorySummary struct {
+	Status string                 `json:"status"`
+	Tools  []toolEligibilityEntry `json:"tools"`
+}
+
+func newToolsProbeCache() *toolsProbeCache {
+	return &toolsProbeCache{}
+}
+
+func hashPathDirs(pathEnv string) [32]byte {
+	h := sha256.New()
+	seen := make(map[string]struct{}, 16)
+	for _, entry := range filepath.SplitList(pathEnv) {
+		dir := strings.TrimSpace(entry)
+		if dir == "" {
+			continue
+		}
+		if _, dup := seen[dir]; dup {
+			continue
+		}
+		seen[dir] = struct{}{}
+		writeStampToHash(h, statPathStamp(dir))
+	}
+	var sum [32]byte
+	copy(sum[:], h.Sum(nil))
+	return sum
+}
+
+func (s *Server) currentToolsWatchedPaths() toolsWatchedPaths {
+	pyBin := strings.TrimSpace(s.cfg.PythonExecutable)
+	if pyBin == "" && strings.TrimSpace(s.cfg.AppSupportDir) != "" {
+		pyBin, _ = jobs.ResolveInstalledRuntimePython(s.cfg.AppSupportDir)
+	}
+	pyBinDir := ""
+	if pyBin != "" {
+		pyBinDir = filepath.Dir(pyBin)
+	}
+	runtimeDir := ""
+	appDir := strings.TrimSpace(os.Getenv("WGSEXTRACT_APP_DIR"))
+	if strings.TrimSpace(s.cfg.AppSupportDir) != "" {
+		runtimeDir = filepath.Join(s.cfg.AppSupportDir, "runtime")
+		if appDir == "" {
+			appDir = filepath.Join(runtimeDir, "wgsextract-cli", "app")
+		}
+	}
+	pixiEnvsDir := ""
+	activationFile := ""
+	if appDir != "" {
+		pixiEnvsDir = filepath.Join(appDir, ".pixi", "envs")
+		activationFile = filepath.Join(appDir, ".pixi", "wgsextract-activation.json")
+	}
+	return toolsWatchedPaths{
+		PythonBin:      pyBin,
+		PythonBinDir:   pyBinDir,
+		RuntimeDir:     runtimeDir,
+		PixiEnvsDir:    pixiEnvsDir,
+		ActivationFile: activationFile,
+	}
+}
+
+func computeToolsCacheKey(wsGen, epoch uint64, diagnostics bool, paths toolsWatchedPaths) toolsCacheKey {
+	return toolsCacheKey{
+		WorkspaceGen:   wsGen,
+		Epoch:          epoch,
+		Diagnostics:    diagnostics,
+		PythonBin:      statPathStamp(paths.PythonBin),
+		PythonBinDir:   statPathStamp(paths.PythonBinDir),
+		RuntimeDir:     statPathStamp(paths.RuntimeDir),
+		PixiEnvsDir:    statPathStamp(paths.PixiEnvsDir),
+		ActivationFile: statPathStamp(paths.ActivationFile),
+		PathDirsHash:   hashPathDirs(os.Getenv("PATH")),
+	}
+}
+
+func toolsSlotIndex(diagnostics bool) int {
+	if diagnostics {
+		return 1
+	}
+	return 0
+}
+
+func (c *toolsProbeCache) invalidate() {
+	c.mu.Lock()
+	c.epoch++
+	c.slots[0] = toolsProbeSlot{}
+	c.slots[1] = toolsProbeSlot{}
+	c.mu.Unlock()
+}
+
+func (c *toolsProbeCache) getOrProbe(
+	ctx context.Context,
+	ws workspaceSnapshot,
+	diagnostics bool,
+	force bool,
+	keyFn func(epoch uint64) toolsCacheKey,
+	probe func(probeCtx context.Context) (json.RawMessage, bool, error),
+) (json.RawMessage, error) {
+	idx := toolsSlotIndex(diagnostics)
+
+	c.mu.Lock()
+	startEpoch := c.epoch
+	curKey := keyFn(startEpoch)
+	slot := &c.slots[idx]
+	if !force && slot.hasSnap && slot.key == curKey {
+		raw := slot.raw
+		c.mu.Unlock()
+		return raw, nil
+	}
+	if !force && slot.flight != nil && slot.flight.key == curKey {
+		fl := slot.flight
+		c.mu.Unlock()
+		return waitToolsFlight(ctx, fl)
+	}
+
+	fl := &toolsProbeFlight{
+		done:  make(chan struct{}),
+		wsGen: ws.generation,
+		epoch: startEpoch,
+		key:   curKey,
+	}
+	slot.flight = fl
+	c.mu.Unlock()
+
+	go func() {
+		probeCtx := ws.ctx
+		if probeCtx == nil {
+			probeCtx = context.Background()
+		}
+		raw, ok, err := probe(probeCtx)
+		fl.raw = raw
+		fl.ok = ok
+		fl.err = err
+
+		c.mu.Lock()
+		sl := &c.slots[idx]
+		isLatest := sl.flight == fl
+		if isLatest {
+			sl.flight = nil
+		}
+		if isLatest && err == nil && ok && c.epoch == startEpoch {
+			sl.hasSnap = true
+			sl.key = keyFn(startEpoch)
+			sl.raw = raw
+		}
+		c.mu.Unlock()
+		close(fl.done)
+	}()
+
+	return waitToolsFlight(ctx, fl)
+}
+
+func waitToolsFlight(ctx context.Context, fl *toolsProbeFlight) (json.RawMessage, error) {
+	select {
+	case <-fl.done:
+		return fl.raw, fl.err
+	case <-ctx.Done():
+		return nil, &auth.HTTPError{
+			Status:  http.StatusServiceUnavailable,
+			Message: "Request cancelled.",
+			Code:    "cancelled",
+		}
+	}
+}
+
+func (s *Server) invalidateReferencesCache() {
+	if s.refProbeCache != nil {
+		s.refProbeCache.invalidate()
+	}
+}
+
+func (s *Server) invalidateToolsCache() {
+	if s.toolsProbeCache != nil {
+		s.toolsProbeCache.invalidate()
+	}
+}

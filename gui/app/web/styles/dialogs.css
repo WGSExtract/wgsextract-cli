@@ -90,7 +90,7 @@
 
 .prerequisites-checking {
   position: fixed;
-  inset-block-end: 16px;
+  inset-block-end: calc(16px + var(--dev-build-bar-height, 0px));
   inset-inline-end: 16px;
   z-index: 40;
   padding: 8px 12px;

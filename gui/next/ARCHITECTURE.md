@@ -174,7 +174,7 @@ The native update menu reuses the shell’s consent-checked updater; Classic
 and Next use the same consent store. Next opens a standalone welcome screen
 when network consent is pending. Choosing to stay offline opens the Library
 and Add actions without starting a download or installing any tools.
-Tool inventory checks run the CLI server's `deps/list` operation in Off mode.
+Tool inventory checks run the CLI server's `tools/list` operation in Off mode.
 Only the on-device inventory requests diagnostic locations and environment
 metadata. Setup and the copyable problem report use the redacted summary.
 Settings show home-relative workspace labels and local free space; the workspace
@@ -290,8 +290,8 @@ the Phase 0 scaffold.
 
 ### Guided conversion
 
-Convert submits existing typed operations (`bam/to-cram`, `bam/to-bam`,
-`reads/sort`, `bam/unalign`, `bam/to-ubam`, `reads/subset`) with networking
+Convert submits existing typed operations (`reads/convert`, `reads/sort`,
+`reads/subset`) with networking
 off. Each run writes into a separate `convert-*` directory under the selected
 folder or the source's `WGSEv6` output area. Person-scoped forms use only ready
 BAM/CRAM files assigned to that person. The task leaves the source in place
@@ -309,21 +309,21 @@ These are capabilities, not commitments to the mock’s exact payloads. The
 also defines review-only controls (clock, scenarios, generated demo files);
 none belong in the real server.
 
-| Gap                                                                                                                                                                       | CLI issue                                                                                        |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Library index, guarded registration, people CRUD, file assignment and unlisting (`/v1/library` family)                                                                    | [#1994 · People and genome library](https://github.com/WGSExtract/wgsextract-cli/issues/1994)    |
-| Local same-person suggestion when adding a file                                                                                                                           | [#1995 · Same-person suggestion](https://github.com/WGSExtract/wgsextract-cli/issues/1995)       |
-| Compute capabilities (`GET /v1/system`)                                                                                                                                   | [#1996 · System capabilities](https://github.com/WGSExtract/wgsextract-cli/issues/1996)          |
-| Disk free space and reservations (`GET /v1/disks`)                                                                                                                        | [#1997 · Disk inventory](https://github.com/WGSExtract/wgsextract-cli/issues/1997)               |
-| Typed preflight (`POST /v1/estimate` or structured dry-run)                                                                                                               | [#1998 · Structured preflight](https://github.com/WGSExtract/wgsextract-cli/issues/1998)         |
-| Reference/index inventory and guarded removal reuse the typed `ref/status`, `ref/library-list` and `ref/library-delete` operations; in-app downloads use a separate flow. | [#1999 · Reference inventory](https://github.com/WGSExtract/wgsextract-cli/issues/1999)          |
-| Detailed aggregate job views (`GET /v1/jobs?detail=1` and data behind the mock `ui` field)                                                                                | [#2000 · Detailed job list](https://github.com/WGSExtract/wgsextract-cli/issues/2000)            |
-| Stable steps and measured/indeterminate SSE progress                                                                                                                      | [#2001 · Structured job progress](https://github.com/WGSExtract/wgsextract-cli/issues/2001)      |
-| Separate download lane with bytes, ETA, cancellation and partial resume                                                                                                   | [#2002 · Download scheduler](https://github.com/WGSExtract/wgsextract-cli/issues/2002)           |
-| Stable readiness/repair diagnostics                                                                                                                                       | [#2003 · Repair hints](https://github.com/WGSExtract/wgsextract-cli/issues/2003)                 |
-| Allowed-folder browsing for remote file selection                                                                                                                         | [#2004 · Guarded directory browser](https://github.com/WGSExtract/wgsextract-cli/issues/2004)    |
-| Verified conversion and separate guarded source removal                                                                                                                   | [#2005 · Conversion verification](https://github.com/WGSExtract/wgsextract-cli/issues/2005)      |
-| Form grouping, advanced fields and localization metadata                                                                                                                  | [#2006 · Operation schema annotations](https://github.com/WGSExtract/wgsextract-cli/issues/2006) |
+| Gap                                                                                                                                                       | CLI issue                                                                                        |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Library index, guarded registration, people CRUD, file assignment and unlisting (`/v1/library` family)                                                    | [#1994 · People and genome library](https://github.com/WGSExtract/wgsextract-cli/issues/1994)    |
+| Local same-person suggestion when adding a file                                                                                                           | [#1995 · Same-person suggestion](https://github.com/WGSExtract/wgsextract-cli/issues/1995)       |
+| Compute capabilities (`GET /v1/system`)                                                                                                                   | [#1996 · System capabilities](https://github.com/WGSExtract/wgsextract-cli/issues/1996)          |
+| Disk free space and reservations (`GET /v1/disks`)                                                                                                        | [#1997 · Disk inventory](https://github.com/WGSExtract/wgsextract-cli/issues/1997)               |
+| Typed preflight (`POST /v1/estimate` or structured dry-run)                                                                                               | [#1998 · Structured preflight](https://github.com/WGSExtract/wgsextract-cli/issues/1998)         |
+| Reference/index inventory and guarded removal reuse the typed `ref/status`, `ref/list` and `ref/remove` operations; in-app downloads use a separate flow. | [#1999 · Reference inventory](https://github.com/WGSExtract/wgsextract-cli/issues/1999)          |
+| Detailed aggregate job views (`GET /v1/jobs?detail=1` and data behind the mock `ui` field)                                                                | [#2000 · Detailed job list](https://github.com/WGSExtract/wgsextract-cli/issues/2000)            |
+| Stable steps and measured/indeterminate SSE progress                                                                                                      | [#2001 · Structured job progress](https://github.com/WGSExtract/wgsextract-cli/issues/2001)      |
+| Separate download lane with bytes, ETA, cancellation and partial resume                                                                                   | [#2002 · Download scheduler](https://github.com/WGSExtract/wgsextract-cli/issues/2002)           |
+| Stable readiness/repair diagnostics                                                                                                                       | [#2003 · Repair hints](https://github.com/WGSExtract/wgsextract-cli/issues/2003)                 |
+| Allowed-folder browsing for remote file selection                                                                                                         | [#2004 · Guarded directory browser](https://github.com/WGSExtract/wgsextract-cli/issues/2004)    |
+| Verified conversion and separate guarded source removal                                                                                                   | [#2005 · Conversion verification](https://github.com/WGSExtract/wgsextract-cli/issues/2005)      |
+| Form grouping, advanced fields and localization metadata                                                                                                  | [#2006 · Operation schema annotations](https://github.com/WGSExtract/wgsextract-cli/issues/2006) |
 
 The mock design notes’ older “remote listener” gap is closed: the real
 server can already opt into non-loopback with exact host/origin restrictions.

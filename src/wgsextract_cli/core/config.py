@@ -8,7 +8,13 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, cast, overload
 
-from wgsextract_cli.core._context_state import ConfigState, execution
+from wgsextract_cli.core._context_state import (
+    PROCESS_CONFIG,
+    ConfigState,
+)
+from wgsextract_cli.core._context_state import (
+    active_config_state as _state,
+)
 from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.workspace_activity import relocated_config_path, workspace_use
 
@@ -191,32 +197,37 @@ def get_config_dir() -> Path:
 
 
 # The process's configuration: what the CLI's --config selects and library
-# calls use unless they run inside ``scoped_config``. Its path is set from
-# --config by a caller (such as the GUI) keeping its own settings file.
-_PROCESS_CONFIG = ConfigState()
+# calls use unless they run inside ``scoped_config``.
+_PROCESS_CONFIG = PROCESS_CONFIG
 # Held while a configuration's path is chosen or its settings are loaded, so a
 # load publishes the settings of the path it read, never another's.
 _load_lock = threading.RLock()
-
-
-def _state() -> ConfigState:
-    """The configuration of the running operation."""
-    context = execution.get()
-    return (
-        context.config
-        if context is not None and context.config is not None
-        else _PROCESS_CONFIG
-    )
 
 
 def _resolve(path: str | os.PathLike[str] | None) -> Path | None:
     return relocated_config_path(Path(path).expanduser().resolve()) if path else None
 
 
-def set_config_path(path: str | os.PathLike[str] | None) -> None:
-    """Use this config.toml instead of the per-user one (None restores it)."""
+def _resolve_workspace_dir(
+    workspace_dir: str | os.PathLike[str] | None,
+) -> Path | None:
+    return Path(workspace_dir).expanduser().resolve() if workspace_dir else None
+
+
+def set_config_path(
+    path: str | os.PathLike[str] | None,
+    *,
+    workspace_dir: str | os.PathLike[str] | None = None,
+) -> None:
+    """Use this config.toml instead of the per-user one (None restores default
+    layered discovery, optionally anchored at ``workspace_dir``)."""
     with _load_lock:
-        _state().path = _resolve(path)
+        resolved = _resolve(path)
+        state = _state()
+        state.path = resolved
+        state.workspace_dir = (
+            None if resolved is not None else _resolve_workspace_dir(workspace_dir)
+        )
 
 
 def config_args(*, keep_awake: bool | None = None) -> list[str]:
@@ -238,13 +249,30 @@ def config_args(*, keep_awake: bool | None = None) -> list[str]:
     # An internal step's card would describe the step; its caller writes its own.
     if settings.get("result_card", False):
         args.append("--no-card")
-    from wgsextract_cli.core.temp_directory import configured_temp_directory
-    from wgsextract_cli.core.working_copies import working_copy_args
+    wc_mod = sys.modules.get(f"{__package__}.working_copies")
+    patched_wc_args = getattr(wc_mod, "working_copy_args", None)
+    if callable(patched_wc_args):
+        wc_args: list[str] = list(patched_wc_args())
+    else:
+        from wgsextract_cli.core.working_copy_options import working_copy_args
 
-    temporary = configured_temp_directory()
+        wc_args = working_copy_args()
+
+    temp_mod = sys.modules.get(f"{__package__}.temp_directory")
+    configured_tmp_fn = getattr(temp_mod, "configured_temp_directory", None)
+    if callable(configured_tmp_fn):
+        raw_temporary = configured_tmp_fn()
+        temporary = str(raw_temporary) if raw_temporary else None
+    else:
+        from wgsextract_cli.core.paths import absolute_path, expand_path
+
+        configured = settings.get("temp_directory")
+        temporary = (
+            str(absolute_path(expand_path(str(configured)))) if configured else None
+        )
     if temporary:
         args += ["--tmp-dir", temporary]
-    return args + working_copy_args() + read_scope.child_args()
+    return args + wc_args + read_scope.child_args()
 
 
 def legacy_config_paths() -> list[Path]:
@@ -255,22 +283,103 @@ def legacy_config_paths() -> list[Path]:
     return paths
 
 
-def default_config_path() -> Path:
-    """config.toml in the users workspace, unless an older install already
-    keeps one where the CLI used to (it stays there)."""
-    from wgsextract_cli.core.users_workspace import users_workspace
+def active_legacy_config_path() -> Path | None:
+    """Return the single active legacy config file, if one exists.
 
-    workspace_config = users_workspace() / "config.toml"
+    On platforms with multiple legacy candidates (macOS checks
+    ``~/.config/wgsextract/config.toml`` before Application Support), only the
+    highest-precedence existing candidate is active; an inactive fallback file
+    is never loaded.
+    """
     for legacy in legacy_config_paths():
         if legacy.is_file():
             return legacy
+    return None
+
+
+def workspace_config_path() -> Path:
+    """config.toml in the active users workspace (or scoped workspace_dir)."""
+    ws_override = _state().workspace_dir
+    if ws_override is not None:
+        return ws_override / "config.toml"
+    from wgsextract_cli.core.users_workspace import users_workspace
+
+    return users_workspace() / "config.toml"
+
+
+def default_config_path() -> Path:
+    """Primary config.toml path (and where ``save_config`` writes by default):
+    the users workspace config when it exists or when no legacy config exists,
+    otherwise the active legacy config for an older install."""
+    workspace_config = workspace_config_path()
+    if workspace_config.is_file():
+        return workspace_config
+    if legacy := active_legacy_config_path():
+        return legacy
     return workspace_config
+
+
+def explicit_config_path() -> Path | None:
+    """Return the explicitly selected ``--config`` path, or None when using
+    default layered discovery."""
+    return _state().path
 
 
 def get_config_path() -> Path:
     """Get the path to the config.toml file."""
     selected = _state().path
     return selected if selected is not None else default_config_path()
+
+
+def _machine_config_path() -> Path | None:
+    """Path to a machine-wide install's config.toml, if one is installed."""
+    # Not core.runtime: this runs on every start, even --version (#1506).
+    from wgsextract_cli.core.install_record import machine_install
+
+    install = machine_install()
+    return install.config_path if install else None
+
+
+def config_layer_paths() -> list[Path]:
+    """Ordered config files from lowest to highest precedence.
+
+    When an explicit ``--config`` path is selected, only that file is read.
+    Otherwise, machine-wide defaults (when installed) sit beneath the single
+    active legacy per-user config file (if any), which sits beneath the
+    users-workspace config.
+    """
+    selected = _state().path
+    if selected is not None:
+        return [selected]
+
+    primary = get_config_path()
+    layers: list[Path] = []
+    seen: set[Path] = set()
+
+    def _add(path: Path) -> None:
+        resolved = path.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            layers.append(path)
+
+    machine_path = _machine_config_path()
+    if machine_path is not None and machine_path.is_file():
+        _add(machine_path)
+
+    workspace_config = workspace_config_path()
+    legacy_paths = legacy_config_paths()
+    standard_targets = {
+        workspace_config.resolve(),
+        *(path.resolve() for path in legacy_paths),
+    }
+    if primary.resolve() in standard_targets:
+        legacy = active_legacy_config_path()
+        if legacy is not None and legacy.resolve() != primary.resolve():
+            _add(legacy)
+
+    if primary.is_file() or not layers:
+        _add(primary)
+    return layers
 
 
 def read_toml(path: Path) -> dict[str, Any]:
@@ -299,50 +408,69 @@ def _read_toml(path: Path, *, settings_errors: bool) -> dict[str, Any]:
         raise WGSExtractError(f"Invalid UTF-8 in {path} at byte {e.start + 1}") from e
 
 
+def _record_origins(
+    origins: dict[str, Path],
+    mapping: Mapping[str, Any],
+    layer_path: Path,
+    prefix: str = "",
+) -> None:
+    """Record ``layer_path`` for each key and nested mapping key in ``mapping``."""
+    for key, value in mapping.items():
+        dotted = f"{prefix}.{key}" if prefix else key
+        origins[dotted] = layer_path
+        if isinstance(value, Mapping):
+            _record_origins(origins, value, layer_path, dotted)
+
+
+def load_config_with_origins() -> tuple[dict[str, Any], dict[str, Path]]:
+    """Load effective settings along with the config file that supplied each key.
+
+    Nested mapping entries are keyed by their dotted path (e.g.
+    ``"storage.working_copies"``, ``"y_trees.mytree.tree"``). Later layers
+    override earlier layers recursively key-by-key.
+    """
+    merged: dict[str, Any] = {}
+    origins: dict[str, Path] = {}
+    for layer_path in config_layer_paths():
+        layer = _settings_file(layer_path)
+        if not layer:
+            continue
+        merged = _layered(merged, layer)
+        _record_origins(origins, layer, layer_path)
+    return merged, origins
+
+
 def load_config() -> dict[str, Any]:
-    """
-    Load configuration from the standard config file.
-    """
-    config_path = get_config_path()
-    if _state().path is None:
-        from wgsextract_cli.core.users_workspace import users_workspace
+    """Load effective configuration across active config layers."""
+    return load_config_with_origins()[0]
 
-        workspace_config = users_workspace() / "config.toml"
-        if (
-            config_path.is_file()
-            and workspace_config.is_file()
-            and config_path.resolve() != workspace_config.resolve()
-        ):
-            import logging
 
-            logging.warning(
-                "Multiple configuration files exist: using existing CLI config %s; "
-                "ignoring workspace config %s. Use --config PATH to choose explicitly.",
-                config_path,
-                workspace_config,
-            )
-    return _layered(_machine_defaults(), _settings_file(config_path))
+def setting_origins() -> dict[str, Path]:
+    """Return the config file that supplied each effective setting."""
+    with _load_lock:
+        state = _state()
+        if state.loaded:
+            return dict(state.origins)
+    return load_config_with_origins()[1]
 
 
 def _machine_defaults() -> dict[str, Any]:
     """A machine-wide install's config.toml (in its shared data folder): the
     defaults every user's own config.toml overrides. ``save_config`` never
     writes it; the install does."""
-    # Not core.runtime: this runs on every start, even --version (#1506).
-    from wgsextract_cli.core.install_record import machine_install
-
-    install = machine_install()
-    return _settings_file(install.config_path) if install else {}
+    machine_path = _machine_config_path()
+    return _settings_file(machine_path) if machine_path else {}
 
 
 def _layered(defaults: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
-    """``config`` over ``defaults``, merging the tables both have."""
+    """``config`` over ``defaults``, recursively merging nested tables."""
     if not defaults:
-        return config
+        return dict(config)
     merged = {**defaults, **config}
     for key, value in defaults.items():
-        if isinstance(value, dict) and isinstance(config.get(key), dict):
-            merged[key] = {**value, **config[key]}
+        overlay = config.get(key)
+        if isinstance(value, dict) and isinstance(overlay, dict):
+            merged[key] = _layered(value, overlay)
     return merged
 
 
@@ -446,21 +574,31 @@ def reload_settings() -> None:
     """Re-load configuration from disk and drop results derived from it."""
     _load()
     # There is nothing to invalidate in a subsystem we haven't used yet.
-    if "wgsextract_cli.core.dependencies" in sys.modules:
-        from wgsextract_cli.core.dependencies import clear_tool_caches
-
-        clear_tool_caches()
-    elif "wgsextract_cli.core.remote_input" in sys.modules:
-        from wgsextract_cli.core.remote_input import clear_remote_input_cache
-
-        clear_remote_input_cache()
+    # Guard against partial import of core.dependencies (clear_tool_caches is
+    # defined above _cached_host_fallback) and still invalidate an already
+    # loaded core.remote_input whenever clear_tool_caches did not run.
+    cleared_via_dependencies = False
+    if (deps_mod := sys.modules.get(f"{__package__}.dependencies")) is not None:
+        clear_tool_caches = getattr(deps_mod, "clear_tool_caches", None)
+        if callable(clear_tool_caches) and hasattr(deps_mod, "_cached_host_fallback"):
+            clear_tool_caches()
+            cleared_via_dependencies = True
+    if (
+        not cleared_via_dependencies
+        and (remote_mod := sys.modules.get(f"{__package__}.remote_input")) is not None
+    ):
+        clear_remote_input = getattr(remote_mod, "clear_remote_input_cache", None)
+        if callable(clear_remote_input):
+            clear_remote_input()
 
 
 def _load() -> None:
     """Load the running operation's config.toml into its settings."""
     with _load_lock:
         state = _state()
-        state.values = load_config()
+        values, origins = load_config_with_origins()
+        state.values = values
+        state.origins = origins
         state.loaded = True
 
 
@@ -480,28 +618,47 @@ def snapshot_config() -> ConfigState:
     with _load_lock:
         ensure_settings_loaded()
         state = _state()
-        return ConfigState(path=state.path, values=dict(state.values), loaded=True)
+        return ConfigState(
+            path=state.path,
+            values=dict(state.values),
+            loaded=True,
+            origins=dict(state.origins),
+            workspace_dir=state.workspace_dir,
+        )
 
 
-def select_process_config(path: str | os.PathLike[str] | None) -> None:
-    """Select and load the process's config.toml (the user's when None), even
+def select_process_config(
+    path: str | os.PathLike[str] | None,
+    *,
+    workspace_dir: str | os.PathLike[str] | None = None,
+) -> None:
+    """Select and load the process's config.toml (the user's when None,
+    optionally using ``workspace_dir`` as the top discovery workspace), even
     from inside a ``scoped_config`` or a call running on its own snapshot."""
     from wgsextract_cli.core.execution_context import bound
 
     with _load_lock, bound(config=None):
-        set_config_path(path)
+        set_config_path(path, workspace_dir=workspace_dir)
         reload_settings()
 
 
 @contextmanager
-def scoped_config(path: str | os.PathLike[str] | None = None) -> Iterator[None]:
+def scoped_config(
+    path: str | os.PathLike[str] | None = None,
+    *,
+    workspace_dir: str | os.PathLike[str] | None = None,
+) -> Iterator[None]:
     """Run the block, and the worker threads it starts, with settings read
-    from ``path`` (the user's config.toml when None), leaving the process's
-    and other threads' settings alone. Raises ``WGSExtractError`` for an
-    invalid file."""
+    from ``path`` (default layered discovery when None, optionally anchored at
+    ``workspace_dir``), leaving the process's and other threads' settings
+    alone. Raises ``WGSExtractError`` for an invalid file."""
     from wgsextract_cli.core.execution_context import bound
 
-    with bound(config=ConfigState(path=_resolve(path))):
+    resolved = _resolve(path)
+    resolved_ws = (
+        None if resolved is not None else _resolve_workspace_dir(workspace_dir)
+    )
+    with bound(config=ConfigState(path=resolved, workspace_dir=resolved_ws)):
         _load()
         yield
 
@@ -702,24 +859,25 @@ def save_config(updates: dict[str, Any]) -> None:
     """Save configuration updates to the config.toml file."""
     import tomli_w
 
-    from wgsextract_cli.core.atomic_output import atomic_write
-    from wgsextract_cli.core.file_lock import shared_file_lock
-    from wgsextract_cli.core.users_workspace import (
-        claim_users_workspace,
-        users_workspace,
-    )
+    from wgsextract_cli.core._atomic_write import atomic_write
+    from wgsextract_cli.core.file_lock import shared_file_lock_at
+    from wgsextract_cli.core.users_workspace import claim_users_workspace
 
     with _load_lock:
         state = _state()
         selected = state.path
         config_path = get_config_path()
     config_path = relocated_config_path(config_path)
-    if config_path == users_workspace() / "config.toml":
+    if config_path == workspace_config_path():
         claim_users_workspace(config_path.parent)
     # The app and other commands save this file too: merge into what is there
     # now. Take the workspace lease before the file lock so the target cannot
-    # move between resolution and publication.
-    with shared_file_lock(config_path) as target:
+    # move between resolution and publication, and confirm the lock is still
+    # held right before replacing config.toml so a lost lock never publishes
+    # stale settings over a concurrent save.
+    target = config_path.resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with shared_file_lock_at(target) as confirm_held:
         current_config = {}
         if target.exists():
             # Refuse to overwrite a config we cannot parse; that would drop the
@@ -728,7 +886,11 @@ def save_config(updates: dict[str, Any]) -> None:
 
         _apply_config_updates(current_config, updates)
         _validate_config_types(current_config, config_path)
-        atomic_write(target, tomli_w.dumps(current_config).encode("utf-8"))
+        atomic_write(
+            target,
+            tomli_w.dumps(current_config).encode("utf-8"),
+            before_replace=confirm_held,
+        )
     with _load_lock:
         if selected is not None and state.path == selected:
             state.path = config_path

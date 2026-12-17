@@ -57,6 +57,33 @@ def _split_windows_argv(command_line: str) -> list[str]:
     return args
 
 
+def windows_gatk_java_options(command: list[str]) -> list[str]:
+    """Move launcher-only options before Main for direct Windows Java launches."""
+    main = "org.broadinstitute.hellbender.Main"
+    if (
+        not runtime.is_windows_host()
+        or main not in command
+        or "--java-options" not in command
+    ):
+        return command
+    index = command.index(main)
+    arguments = command[index + 1 :]
+    options: list[str] = []
+    remaining: list[str] = []
+    i = 0
+    while i < len(arguments):
+        if arguments[i] == "--java-options":
+            if i + 1 == len(arguments):
+                raise ValueError("GATK --java-options requires an option string.")
+            # Match the upstream gatk Python launcher's whitespace splitting.
+            options.extend(arguments[i + 1].split())
+            i += 2
+        else:
+            remaining.append(arguments[i])
+            i += 1
+    return [*command[:index], *options, main, *remaining]
+
+
 def _windows_command_line_split(command_line: str) -> list[str]:
     loader = getattr(ctypes, "WinDLL", None)
     if loader is None:

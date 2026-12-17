@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { ScanLine, Smartphone } from "@lucide/svelte";
+  import { ScanLine } from "@lucide/svelte";
+  import Avatar from "../../components/Avatar.svelte";
   import OnlineOnlyDialog from "../../components/OnlineOnlyDialog.svelte";
   import { desktopLocation } from "../../desktop-location.ts";
   import { message } from "../../locale.ts";
@@ -27,13 +28,13 @@
     unassigned: GenomeFile[];
     open?: OpenViewer;
   } = $props();
-  const { viewer, phone } = accessText;
+  const { viewer } = accessText;
   const { remote } = desktopLocation();
   let remoteOpening = $state(false);
   const launchDisabled = $derived(remoteOpening && !remote());
   const tracks = $derived(
     [
-      ...people.flatMap((person) => person.files.map((file) => ({ file, person: person.name }))),
+      ...people.flatMap((person) => person.files.map((file) => ({ file, person }))),
       ...unassigned.map((file) => ({ file, person: undefined })),
     ].filter(({ file }) => file.status !== "being_made" && viewerFormat(file.name))
   );
@@ -76,13 +77,18 @@
                   class="track-choice"
                   disabled={launchDisabled}
                   aria-label={viewer.viewFile(file.name)}
-                  onclick={(event) => chooseTrack(file, person, event.currentTarget)}
+                  onclick={(event) => chooseTrack(file, person?.name, event.currentTarget)}
                 >
                   <ScanLine size={16} aria-hidden="true" />
                   <span class="filename">{file.name}</span>
                   {#if person || file.status === "online_only"}
-                    <small>
-                      {[person, file.status === "online_only" ? text.onlineOnly : ""].filter(Boolean).join(" · ")}
+                    <small class="track-owner">
+                      {#if person}<Avatar {person} size={64} class="track-avatar" />{/if}
+                      <span>
+                        {[person?.name, file.status === "online_only" ? text.onlineOnly : ""]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
                     </small>
                   {/if}
                 </button>
@@ -106,20 +112,6 @@
       <p>{viewer.read}</p>
       <p>{viewer.controls}</p>
     </section>
-  {:else}
-    <header class="heading">
-      <div>
-        <h1 class="heading-title"><Smartphone size={18} aria-hidden="true" />{phone.title}</h1>
-        <p>{phone.intro}</p>
-      </div>
-    </header>
-    <aside class="notice">
-      <Smartphone size={18} aria-hidden="true" />
-      <div><strong>{phone.signInTitle}</strong><span>{phone.signInBody}</span></div>
-    </aside>
-    <p class="access-action">
-      <a class="ui-button" href="/next/settings">{phone.openSettings}</a>
-    </p>
   {/if}
 </div>
 
@@ -127,19 +119,11 @@
   .access-page {
     max-width: 860px;
   }
-  .access-action {
-    margin-block: 16px 0;
+  .access-page p {
+    max-width: none;
   }
   .heading {
     flex-wrap: wrap;
-  }
-  .heading-title {
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-  }
-  .heading-title :global(svg) {
-    flex: none;
   }
   .access-notes {
     margin-block: var(--section-gap);
@@ -155,7 +139,7 @@
   }
   .access-notes :is(p, ul) {
     margin: 0;
-    max-width: 68ch;
+    max-width: none;
     color: var(--c-text-2);
   }
   .access-notes p + p {
@@ -204,7 +188,16 @@
     outline-offset: -2px;
   }
   .track-choice small {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     margin-inline-start: auto;
     color: var(--c-text-2);
+  }
+  .track-owner :global(.track-avatar) {
+    width: 20px;
+    height: 20px;
+    font-size: 10px;
+    font-weight: 650;
   }
 </style>

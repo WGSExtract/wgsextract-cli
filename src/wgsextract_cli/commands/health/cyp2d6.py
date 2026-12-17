@@ -39,6 +39,7 @@ from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.temp_directory import move_file, scratch_parent
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
+from wgsextract_cli.policy import cyrius_license_policy, require_allowed_use
 
 from .common import (
     Alignment,
@@ -49,10 +50,8 @@ from .common import (
     write_outside_calls,
 )
 
-LICENSE_NOTE = (
-    " (Cyrius's PolyForm Strict license allows noncommercial use only, "
-    "and no distribution or modification)"
-)
+_CYRIUS_POLICY = cyrius_license_policy()
+LICENSE_NOTE = f" ({_CYRIUS_POLICY.note.rstrip('.')})"
 # CYP2D6 through CYP2D7 (GRCh38 chr22:42123192-42145745) with 40 kb either side,
 # so reads pair up within it. No Cyrius normalization region is within 0.1 Mb.
 RESCUE_WINDOW = (42_080_000, 42_180_000)
@@ -233,6 +232,7 @@ def rescue_alt_reads(
 
 
 def run_cyp2d6(params: HealthCyp2d6Params) -> None:
+    require_allowed_use("cyrius", label="Cyrius")
     aln = open_alignment(params, purpose="health cyp2d6")
     genome = cyrius_genome(aln)
     cyrius = env_tool("cyrius", "cyrius", LICENSE_NOTE)

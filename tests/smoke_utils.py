@@ -5,6 +5,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from tests.cli_helpers import run_cli
 from tests.home_isolation import isolated_home_env, state_directory_setting
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import run_command
@@ -38,7 +39,7 @@ def check_tool(tool_name: str) -> bool:
 
 def vep_cache_dir(ref: str | Path | None) -> Path:
     """Where the CLI looks for the VEP cache when --vep-cache isn't given."""
-    from wgsextract_cli.api.vep import VepVerifyParams
+    from wgsextract_cli.api._specs.vep import VepVerifyParams
 
     return VepVerifyParams(ref=ref and Path(ref)).cache_root()
 
@@ -149,35 +150,6 @@ def assert_file_contains(file_path: str, pattern: str) -> bool:
         return False
 
 
-def get_cli_command() -> list[str]:
-    """Returns the base command for running the CLI as a subprocess."""
-    return [sys.executable, "-m", "wgsextract_cli.main"]
-
-
-def run_cli(
-    args: list[str],
-    env: dict | None = None,
-    stdin_str: str | None = None,
-    timeout: float | None = None,
-) -> tuple[int, str, str]:
-    """Runs the CLI as a subprocess and returns (returncode, stdout, stderr).
-
-    The subprocess inherits the test's environment, whose home/config dirs the
-    autouse fixture in conftest.py points at an empty per-test home.
-    """
-    result = subprocess.run(
-        get_cli_command() + args,
-        input=stdin_str,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env={**os.environ, **env} if env else None,
-        timeout=timeout,
-    )
-    return result.returncode, result.stdout, result.stderr
-
-
 def assert_log_contains(stderr: str, pattern: str) -> None:
     """Asserts that the CLI log (stderr) contains a specific message."""
     assert pattern in stderr
@@ -255,12 +227,12 @@ def _generate_fake_data(directory: Path, coverage: float) -> None:
         config.write_text(state_directory_setting(Path(scratch)), encoding="utf-8")
         fake_dir = str(directory)
         rc, stdout, stderr = run_cli(
-            ["--config", str(config), "qc", "fake-data", "--outdir", fake_dir]
+            ["--config", str(config), "dev", "fake-data", "--outdir", fake_dir]
             + ["--build", "hg38", "--seed", "42", "--coverage", str(coverage)]
             + ["--type", "all", "--ref", fake_dir]
         )
     if rc != 0:
-        raise RuntimeError(f"qc fake-data failed ({rc}):\n{stdout}\n{stderr}")
+        raise RuntimeError(f"dev fake-data failed ({rc}):\n{stdout}\n{stderr}")
 
 
 def _repair_fake_cram(cram: Path, bam: Path, ref: Path, staging: Path) -> None:

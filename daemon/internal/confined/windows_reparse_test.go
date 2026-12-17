@@ -1,6 +1,10 @@
 package confined
 
-import "testing"
+import (
+	"errors"
+	"slices"
+	"testing"
+)
 
 func TestIsWindowsCloudReparseTag(t *testing.T) {
 	// All 16 IO_REPARSE_TAG_CLOUD .. IO_REPARSE_TAG_CLOUD_F tags must be allowed.
@@ -182,5 +186,63 @@ func TestClassifyWindowsFileMeta(t *testing.T) {
 				)
 			}
 		})
+	}
+}
+
+func TestWindowsDirReadAccessIncludesRequiredRights(t *testing.T) {
+	required := []struct {
+		name string
+		bit  uint32
+	}{
+		{"SYNCHRONIZE", winNtSynchronize},
+		{"FILE_LIST_DIRECTORY", winNtFileListDirectory},
+		{"FILE_TRAVERSE", winNtFileTraverse},
+		{"FILE_READ_ATTRIBUTES", winNtFileReadAttributes},
+	}
+	for _, req := range required {
+		if (winNtDirReadAccess & req.bit) == 0 {
+			t.Errorf("winNtDirReadAccess (0x%08x) missing required right %s (0x%08x)", winNtDirReadAccess, req.name, req.bit)
+		}
+	}
+}
+
+func TestParseWindowsLocalDirPath(t *testing.T) {
+	valid := []struct {
+		raw        string
+		wantAnchor string
+		wantSegs   []string
+	}{
+		{`D:\a\wgsextract-cli\lib`, `D:\`, []string{"a", "wgsextract-cli", "lib"}},
+		{`d:/a/wgsextract-cli/mygenomes`, `d:\`, []string{"a", "wgsextract-cli", "mygenomes"}},
+		{`\\?\D:\a\lib\Alice`, `D:\`, []string{"a", "lib", "Alice"}},
+		{`C:\`, `C:\`, nil},
+		{`C:/`, `C:\`, nil},
+	}
+	for _, tc := range valid {
+		anchor, segs, err := parseWindowsLocalDirPath(tc.raw)
+		if err != nil {
+			t.Fatalf("parseWindowsLocalDirPath(%q) unexpected error: %v", tc.raw, err)
+		}
+		if anchor != tc.wantAnchor || !slices.Equal(segs, tc.wantSegs) {
+			t.Fatalf("parseWindowsLocalDirPath(%q) = (%q, %v), want (%q, %v)", tc.raw, anchor, segs, tc.wantAnchor, tc.wantSegs)
+		}
+	}
+
+	invalid := []string{
+		"",
+		`\\server\share\lib`,
+		`\\.\PhysicalDrive0`,
+		`relative\path`,
+		`D:relative`,
+		`D:\a\..\b`,
+		`D:\a\.\b`,
+		`D:\a\stream:ads`,
+		"D:\\a\\bad\x00name",
+		`1:\bad-drive`,
+	}
+	for _, raw := range invalid {
+		if _, _, err := parseWindowsLocalDirPath(raw); !errors.Is(err, ErrOutsideRoot) {
+			t.Fatalf("parseWindowsLocalDirPath(%q) err = %v, want ErrOutsideRoot", raw, err)
+		}
 	}
 }

@@ -1,6 +1,6 @@
 ## Changed
 
-- `consensus to-gvcf`, `consensus dfasta`, and `raw phase` now vectorize
+- `consensus to-gvcf`, `consensus dfasta`, and `consensus phase` now vectorize
   per-base sequence conversion, contig statistics, and phasing lookups with
   NumPy and sweep insertion contigs in linear time instead of scanning every
   insertion per window, keeping identical output with measured speedups on the

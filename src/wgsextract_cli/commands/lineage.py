@@ -1,15 +1,16 @@
 import csv
 import logging
+import os
 import re
 import shutil
 import subprocess
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.lineage import LineageMtParams
-from wgsextract_cli.cli.registration.lineage import register as register
 from wgsextract_cli.core.alignment.metadata import read_group_samples
 from wgsextract_cli.core.command_messages.lineage import LOG_MESSAGES, SYSTEM_MESSAGES
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -19,23 +20,26 @@ from wgsextract_cli.core.dependency_checks import (
 )
 from wgsextract_cli.core.genotype_qc import MTDNA, warn_low_depth
 from wgsextract_cli.core.haplogrep_trees import (
-    DEFAULT_TREE,
+    TREE_IDS,
     available_tree_ids,
     ensure_tree,
     file_tree,
     reference_library_for,
+    selected_tree_ids,
     write_config,
 )
 from wgsextract_cli.core.paths import absolute_path, java_local_path
+from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.raw.reader import is_dfasta_path
 from wgsextract_cli.core.ref_library.mitochondrial import (
     CHM13_CHRM,
     CHM13_CHRM_MD5,
     RCRS_MD5,
+    RefMismatch,
     fasta_mito,
     header_md5,
     mito_origin,
-    ref_agreement,
+    ref_mismatches,
 )
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
@@ -62,6 +66,11 @@ from wgsextract_cli.core.variant_files import (
     is_vcf_path,
     verify_paths_exist,
 )
+from wgsextract_cli.core.working_copies import (
+    working_alignment_slice,
+    working_cram_reference,
+)
+from wgsextract_cli.policy import require_allowed_haplogrep_tree
 
 from ._lineage import heteroplasmy
 from ._lineage.chm13 import (
@@ -136,12 +145,61 @@ def _mutserve_command(haplocheck_cmd: list[str]) -> list[str]:
     )
 
 
+_REAL_RUN_COMMAND = run_command
+_BANNER_VERSION_CACHE: dict[tuple[tuple[str, ...], str, tuple[object, ...]], str] = {}
+
+
+def _banner_cache_key(
+    cmd: list[str], pattern: re.Pattern[str]
+) -> tuple[tuple[str, ...], str, tuple[object, ...]] | None:
+    """Return a cache key only for directly fingerprintable ``java -jar`` calls.
+
+    Opaque wrapper scripts or launchers can delegate to a target JAR whose
+    contents change without modifying the wrapper's own stamp, so they must
+    always be probed freshly.
+    """
+    if len(cmd) < 3 or "-jar" not in cmd:
+        return None
+    jar_index = cmd.index("-jar") + 1
+    if jar_index >= len(cmd):
+        return None
+    jar_path = Path(cmd[jar_index])
+    if jar_path.suffix.lower() != ".jar" or not jar_path.is_file():
+        return None
+    executable = Path(shutil.which(cmd[0]) or cmd[0])
+    if executable.name.lower() not in {"java", "java.exe"} or not executable.is_file():
+        return None
+    resolved_exe = executable.resolve()
+    resolved_jar = jar_path.resolve()
+    stamps: tuple[object, ...] = (
+        executable,
+        file_stamp(executable),
+        resolved_exe,
+        file_stamp(resolved_exe),
+        jar_path,
+        file_stamp(jar_path),
+        resolved_jar,
+        file_stamp(resolved_jar),
+    )
+    return (tuple(cmd), pattern.pattern, stamps)
+
+
 def _banner_version(cmd: list[str], pattern: re.Pattern[str], home: str) -> str | None:
     """The version a Java tool prints in its banner, before parsing arguments.
     A tool that can't start raises ToolLaunchError (a missing dependency)."""
+    cache_key: tuple[tuple[str, ...], str, tuple[object, ...]] | None = None
+    if run_command is _REAL_RUN_COMMAND and cmd:
+        cache_key = _banner_cache_key(cmd, pattern)
+        if cache_key is not None:
+            cached = _BANNER_VERSION_CACHE.get(cache_key)
+            if cached is not None:
+                return cached
     probe = run_command(cmd, capture_output=True, check=False, cwd=home)
     match = pattern.search(f"{probe.stdout}\n{probe.stderr}")
-    return match.group(1) if match else None
+    version = match.group(1) if match else None
+    if version is not None and cache_key is not None:
+        _BANNER_VERSION_CACHE[cache_key] = version
+    return version
 
 
 def _record_banner_version(
@@ -191,13 +249,7 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
     )
     tree_ids: list[str] = []
     if custom_file_tree is None:
-        raw_trees = params.tree or DEFAULT_TREE
-        tree_ids = list(
-            dict.fromkeys(part.strip() for part in raw_trees.split(",") if part.strip())
-        ) or [DEFAULT_TREE]
-        # Keep DEFAULT_TREE primary even when multi-select UI sorts options alphabetically.
-        if DEFAULT_TREE in tree_ids and tree_ids[0] != DEFAULT_TREE:
-            tree_ids = [DEFAULT_TREE, *[tid for tid in tree_ids if tid != DEFAULT_TREE]]
+        tree_ids = selected_tree_ids(params.tree)
         known_ids = available_tree_ids()
         for tid in tree_ids:
             if tid not in known_ids:
@@ -205,6 +257,8 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
                     f"Unknown Haplogrep tree {tid!r}; choose one of {', '.join(known_ids)}, "
                     f"or add a [mt_trees.{tid}] table in config.toml."
                 )
+            if tid in TREE_IDS:
+                require_allowed_haplogrep_tree(tid)
 
     logging.info("Running mtDNA haplogroup analysis...")
 
@@ -290,40 +344,64 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
             # CHM13's chrM is mapped onto the rCRS, which needs calls at every
             # site: one matching CHM13 at 10208 carries 10208C against the rCRS.
             calls = str(Path(tmp, "chm13_sites.vcf.gz")) if mapped else temp_vcf
-            run_pipeline(
-                [
-                    ["bcftools", "mpileup", "-Ou", "-r", chr_m, "-f", lib.fasta]
-                    + [input_file],
-                    ["bcftools", "call", "--ploidy", "1", "-m"]
-                    + ([] if mapped else ["-v"])
-                    + ["-Oz", "-o", calls],
-                ],
-                stdout=subprocess.DEVNULL,
-                description="Mitochondrial variant calling",
-            )
-            if mapped:
-                bases = map_to_rcrs(calls, chr_m, temp_vcf)
-            if haplocheck_cmd:
-                contamination_vcf, mutserve_version = _call_heteroplasmies(
-                    haplocheck_cmd, params, input_file, lib.fasta, chr_m, Path(tmp)
+            slice_disk = [(tmp, 32 * 1024 * 1024), (outdir, 4 * 1024 * 1024)]
+            with ExitStack() as copies:
+                reads = working_alignment_slice(
+                    copies,
+                    input_file,
+                    [chr_m],
+                    reference=lib.fasta,
+                    access="sampled",
+                    scope_fraction=0.001,
+                    disk=slice_disk,
+                    indexed=True,
                 )
-                mutserve_calls = (
-                    contamination_vcf,
-                    chr_m,
-                    lib.fasta,
-                    origin,
-                    mutserve_version,
+                tool_ref = (
+                    working_cram_reference(
+                        copies,
+                        reads,
+                        lib.fasta,
+                        access="sampled",
+                        scope_fraction=0.001,
+                        disk=slice_disk,
+                    )
+                    or lib.fasta
                 )
+                run_pipeline(
+                    [
+                        ["bcftools", "mpileup", "-Ou", "-r", chr_m, "-f", tool_ref]
+                        + [reads],
+                        ["bcftools", "call", "--ploidy", "1", "-m"]
+                        + ([] if mapped else ["-v"])
+                        + ["-Oz", "-o", calls],
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    description="Mitochondrial variant calling",
+                )
+                _restore_staged_vcf_sample(calls, reads, input_file, Path(tmp))
                 if mapped:
-                    contamination_vcf = Path(
-                        lift_heteroplasmies(
-                            str(Path(tmp, contamination_vcf)),
-                            bases,
-                            site_depths(calls),
-                            chr_m,
-                            str(Path(tmp, "heteroplasmies.rcrs.vcf.gz")),
-                        )
-                    ).name
+                    bases = map_to_rcrs(calls, chr_m, temp_vcf)
+                if haplocheck_cmd:
+                    contamination_vcf, mutserve_version = _call_heteroplasmies(
+                        haplocheck_cmd, params, reads, tool_ref, chr_m, Path(tmp)
+                    )
+                    mutserve_calls = (
+                        contamination_vcf,
+                        chr_m,
+                        lib.fasta,
+                        origin,
+                        mutserve_version,
+                    )
+                    if mapped:
+                        contamination_vcf = Path(
+                            lift_heteroplasmies(
+                                str(Path(tmp, contamination_vcf)),
+                                bases,
+                                site_depths(calls),
+                                chr_m,
+                                str(Path(tmp, "heteroplasmies.rcrs.vcf.gz")),
+                            )
+                        ).name
             input_file = temp_vcf
         elif is_dfasta:
             input_file, mapped = dfasta_mt_vcf(
@@ -436,6 +514,29 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
 
 
 cmd_mtdna = cli_handler(LineageMtParams, run_mt_haplogroup, tree_links="tree_links")
+
+
+def _restore_staged_vcf_sample(
+    vcf_path: str, staged_reads: str, archive_input: str, work_dir: Path
+) -> None:
+    """Restore archive-backed VCF sample identity when an alignment lacks @RG SM."""
+    if staged_reads == archive_input:
+        return
+    from wgsextract_cli.core.vcf_samples import list_samples
+
+    samples = list_samples(vcf_path)
+    if len(samples) != 1 or samples[0] not in {
+        staged_reads,
+        str(absolute_path(staged_reads)),
+    }:
+        return
+    sample_file = work_dir / "archive_sample.txt"
+    sample_file.write_text(f"{archive_input}\n", encoding="utf-8", newline="\n")
+    reheadered = str(work_dir / "reheadered_mt.vcf.gz")
+    run_command(
+        ["bcftools", "reheader", "-s", str(sample_file), "-o", reheadered, vcf_path]
+    )
+    os.replace(reheadered, vcf_path)
 
 
 def _call_heteroplasmies(
@@ -569,15 +670,104 @@ def alignment_mito_problem(alignment: str, ref: str | None) -> str | None:
     """Why ``lineage mt`` would refuse this BAM/CRAM's chrM, or None
     (also when that can't be told here: the command reports it then)."""
     try:
+        header = get_bam_header(alignment) or None
         lib = ReferenceLibrary(
-            ref, calculate_bam_md5(alignment, None), input_path=alignment
+            ref,
+            calculate_bam_md5(alignment, None, header=header),
+            input_path=alignment,
         )
         cram = alignment.lower().endswith(".cram")
         cram_opt = ["-T", lib.fasta] if cram and lib.fasta else []
-        chr_m = get_chr_name(alignment, "MT", cram_opt)
-        return _mito_check(alignment, chr_m, cram_opt, lib.fasta)[0]
+        if header is None and cram_opt:
+            header = get_bam_header(alignment, cram_opt) or None
+        chr_m = get_chr_name(alignment, "MT", cram_opt, header=header)
+        return _mito_check(alignment, chr_m, cram_opt, lib.fasta, header=header)[0]
     except (WGSExtractError, OSError, subprocess.SubprocessError):
         return None
+
+
+def _format_ref_allele(allele: str, limit: int = 20) -> str:
+    if len(allele) <= limit:
+        return allele
+    return f"{allele[:limit]}... ({len(allele)} bp)"
+
+
+def _first_base_diff(observed: str, expected: str) -> int | None:
+    for offset, (obs, exp) in enumerate(zip(observed, expected, strict=False)):
+        if obs != exp:
+            return offset
+    return None
+
+
+def _describe_ref_expected(
+    mismatch: RefMismatch, ref_name: str, seq_len: int = 16569, limit: int = 20
+) -> str:
+    if mismatch.pos < 1:
+        return f"before position 1 of {ref_name}"
+    if not mismatch.expected:
+        return f"past {seq_len} bp in {ref_name}"
+    diff = _first_base_diff(mismatch.observed, mismatch.expected)
+    if len(mismatch.expected) < len(mismatch.observed):
+        if diff is not None and diff >= limit:
+            return (
+                f"first differs from {ref_name} at position {mismatch.pos + diff} "
+                f"(REF {mismatch.observed[diff]} vs {ref_name} {mismatch.expected[diff]}) "
+                f"and ends at {seq_len} bp"
+            )
+        return (
+            f"{ref_name} ends at {seq_len} bp with "
+            f"{_format_ref_allele(mismatch.expected, limit)}"
+        )
+    if len(mismatch.observed) > limit and diff is not None and diff >= limit:
+        return (
+            f"first differs from {ref_name} at position {mismatch.pos + diff} "
+            f"(REF {mismatch.observed[diff]} vs {ref_name} {mismatch.expected[diff]})"
+        )
+    return f"{ref_name} has {_format_ref_allele(mismatch.expected, limit)}"
+
+
+def _ref_mismatch_message(
+    chr_m: str,
+    rcrs_mismatch: RefMismatch,
+    chm13_mismatch: RefMismatch,
+    seq_len: int = 16569,
+) -> str:
+    if (
+        rcrs_mismatch.pos == chm13_mismatch.pos
+        and rcrs_mismatch.observed == chm13_mismatch.observed
+    ):
+        observed = _format_ref_allele(rcrs_mismatch.observed)
+        if rcrs_mismatch.pos < 1:
+            detail = (
+                f"position {rcrs_mismatch.pos} has REF {observed} (before position 1)"
+            )
+        elif not rcrs_mismatch.expected and not chm13_mismatch.expected:
+            detail = (
+                f"position {rcrs_mismatch.pos} has REF {observed} "
+                f"(past {seq_len} bp in both references)"
+            )
+        else:
+            rcrs_desc = _describe_ref_expected(rcrs_mismatch, "rCRS", seq_len)
+            chm13_desc = _describe_ref_expected(chm13_mismatch, CHM13_CHRM, seq_len)
+            detail = (
+                f"position {rcrs_mismatch.pos} has REF {observed} "
+                f"({rcrs_desc}; {chm13_desc})"
+            )
+    else:
+        rcrs_obs = _format_ref_allele(rcrs_mismatch.observed)
+        chm13_obs = _format_ref_allele(chm13_mismatch.observed)
+        rcrs_desc = _describe_ref_expected(rcrs_mismatch, "rCRS", seq_len)
+        chm13_desc = _describe_ref_expected(chm13_mismatch, CHM13_CHRM, seq_len)
+        detail = (
+            f"position {rcrs_mismatch.pos} has REF {rcrs_obs} ({rcrs_desc}); "
+            f"position {chm13_mismatch.pos} has REF {chm13_obs} ({chm13_desc})"
+        )
+    return (
+        f"{chr_m} REF alleles match neither the rCRS nor {CHM13_CHRM}: "
+        f"{detail}. Use a VCF called against a reference whose chrM is the "
+        "rCRS (hg38, hs37d5, or CHM13v2.0's rCRS analysis set), or "
+        "CHM13v2.0's own chrM."
+    )
 
 
 def _mito_check(
@@ -585,6 +775,8 @@ def _mito_check(
     chr_m: str,
     cram_opt: list[str] | None = None,
     fasta: str | None = None,
+    *,
+    header: str | None = None,
 ) -> tuple[str | None, str | None]:
     """Why Haplogrep can't use ``path``'s chrM (or None), and its origin:
     "rCRS", CHM13_CHRM (mapped onto the rCRS, #832), or None when nothing
@@ -592,7 +784,8 @@ def _mito_check(
 
     Length alone can't tell (#827): CHM13v2.0's chrM is as long as the rCRS but
     rotated. A CHM13 MD5 in the header settles it; otherwise an alignment's
-    reference or a VCF's REF alleles decide, ahead of an rCRS MD5.
+    reference or a VCF's REF alleles decide, ahead of an rCRS MD5. A VCF whose
+    REF alleles match neither the rCRS nor CHM13v2.0's chrM is refused (#2757).
     """
     rows: list[list[str]] = []
     if is_vcf_path(path, bcf=False):
@@ -604,7 +797,8 @@ def _mito_check(
             return f"{path} has mtDNA records on {', '.join(names)}; use one.", None
         # A plain VCF's chromosome name is a guess: its records have the real one.
         chr_m = names[0] if names else chr_m
-    header = get_bam_header(path, cram_opt)
+    if not header:
+        header = get_bam_header(path, cram_opt)
     length = sequence_lengths(header).get(chr_m)
     if length is not None and length != 16569:
         if length == 16571:
@@ -631,11 +825,16 @@ def _mito_check(
                 None,
             )
         origin = called_on or origin
-    elif rows and origin != CHM13_CHRM:
-        # The VCF's REFs outrank an rCRS md5 its header may carry over.
-        rcrs, chm13 = ref_agreement((int(row[1]), row[2]) for row in rows)
-        if rcrs != chm13:  # REFs both references share prove nothing
-            origin = "rCRS" if rcrs else CHM13_CHRM
+    elif rows:
+        rcrs_mismatch, chm13_mismatch = ref_mismatches(
+            (int(row[1]), row[2]) for row in rows
+        )
+        if rcrs_mismatch is not None and chm13_mismatch is not None:
+            return _ref_mismatch_message(chr_m, rcrs_mismatch, chm13_mismatch), None
+        if origin != CHM13_CHRM and (rcrs_mismatch is None) != (chm13_mismatch is None):
+            # The VCF's REFs outrank an rCRS md5 its header may carry over;
+            # REFs both references share prove nothing.
+            origin = "rCRS" if rcrs_mismatch is None else CHM13_CHRM
     if origin in (None, "rCRS"):
         return None, origin
     if origin == CHM13_CHRM and (fasta or not rows or has_reference_calls(path)):

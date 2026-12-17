@@ -1,12 +1,16 @@
 """Focused native aligners mem3 regressions."""
 
 import json
+import os
+import shlex
+import sys
 from argparse import Namespace
 from pathlib import Path
 
 import psutil
 import pytest
 
+from tests.alignment_test_helpers import _old_alignment
 from tests.fakes.fast_collate import install_fast_samtools_collate
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
 from tests.test_alignment_commands import _samtools
@@ -16,9 +20,6 @@ from tests.test_native_aligners import (
     _align,
     _bloat_0123,
     _capabilities,
-    _install_build,
-    _install_bwa_mem3,
-    _install_wgse_bwa_mem2,
     _mapper,
     _mem3_needed,
     _mem3_reads,
@@ -26,6 +27,12 @@ from tests.test_native_aligners import (
     _native,
     _prepared_short_reads,
     _run_realign,
+)
+from tests.test_native_aligners import (
+    _install_build as _base_install_build,
+)
+from tests.test_native_aligners import (
+    _install_bwa_mem3 as _base_install_bwa_mem3,
 )
 from tests.test_native_aligners import (
     apple_silicon as apple_silicon,
@@ -45,42 +52,139 @@ from tests.test_native_aligners import (
 from tests.test_native_aligners import (
     mem3_bin as mem3_bin,
 )
-from tests.test_realign import _old_alignment
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from wgsextract_cli.core import native_aligners
+from tests.vcf_pipeline_helpers import install_cached_build_parser
+from wgsextract_cli.core import native_aligners, progress, utils
 from wgsextract_cli.core.alignment.memory import (
     estimate_mapping_memory,
 )
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 
+def _wrap_fast_probes(
+    path: Path, *, capabilities: str, status: int = 0, version: str | None = None
+) -> Path:
+    """Answer ``capabilities`` / ``version`` directly in ``/bin/sh`` on POSIX.
+
+    Spawning Python solely to print a fixed JSON capability document or version
+    string costs ~35 ms per probe across dozens of tests; delegating alignment
+    invocations to the original Python script keeps ``mem`` identical.
+    """
+    if os.name == "nt":
+        return path
+    first_line = path.read_bytes().splitlines()[:1]
+    if not first_line or not (
+        first_line[0] == f"#!{sys.executable}".encode()
+        or (first_line[0].startswith(b"#!") and b"python" in first_line[0].lower())
+    ):
+        return path
+    impl = path.with_name(f".{path.name}.impl.py")
+    path.rename(impl)
+    version_case = (
+        f"  version) printf '%s\\n' {shlex.quote(version)}; exit 0 ;;\n"
+        if version is not None
+        else ""
+    )
+    script = (
+        "#!/bin/sh\n"
+        'case "$1" in\n'
+        f"  capabilities) printf '%s' {shlex.quote(capabilities)}; exit {status} ;;\n"
+        f"{version_case}"
+        "esac\n"
+        f'exec {shlex.quote(sys.executable)} {shlex.quote(str(impl))} "$@"\n'
+    )
+    path.write_text(script, encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def _install_bwa_mem3(
+    bindir, name="wgse-bwa-mem3", capabilities=None, mem2="bwa-mem2", real_bin=None
+):
+    caps = capabilities or _capabilities("bwa-mem3")
+    path = _base_install_bwa_mem3(
+        bindir, name=name, capabilities=caps, mem2=mem2, real_bin=real_bin
+    )
+    return _wrap_fast_probes(path, capabilities=caps, version="0.16.0")
+
+
+def _install_build(bindir, engine, capabilities=None, status=0, real=None):
+    caps = _capabilities(engine) if capabilities is None else capabilities
+    path = _base_install_build(
+        bindir, engine, capabilities=caps, status=status, real=real
+    )
+    return _wrap_fast_probes(path, capabilities=caps, status=status)
+
+
+def _install_wgse_bwa_mem2(bindir, version):
+    caps = _capabilities("bwa-mem2", version=version, metal_available=False)
+    return _install_build(bindir, "bwa-mem2", capabilities=caps, real="bwa")
+
+
 @pytest.fixture(autouse=True)
 def _fast_collate(monkeypatch: pytest.MonkeyPatch) -> None:
     install_fast_samtools_collate(monkeypatch)
+    # Heartbeat stall detection is tested in test_progress.py; skip per-poll
+    # /proc tree scans in these aligner-selection regressions.
+    monkeypatch.setattr(progress, "process_cpu_seconds", lambda *_pids: None)
+    monkeypatch.setattr(utils, "process_cpu_seconds", lambda *_pids: None)
+    install_cached_build_parser(monkeypatch)
 
 
 @pytest.fixture(scope="module")
 def _upstream_baselines(tmp_path_factory):
-    """Build each upstream ``--native-aligners off`` baseline once per module."""
+    """Build each upstream ``--native-aligners off`` baseline once per session."""
     root = tmp_path_factory.mktemp("mem3-aligner-baselines")
+    base = tmp_path_factory.getbasetemp()
+    shared = (
+        base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
+    ) / "mem3-aligner-baselines-shared"
     cache: dict[str, Namespace] = {}
 
     def get(aligner: str) -> Namespace:
         if aligner in cache:
             return cache[aligner]
-        slot = root / aligner
-        reads = _mem3_reads(slot)
-        memory = psutil.virtual_memory()._replace(total=64 * GIB, available=64 * GIB)
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(psutil, "virtual_memory", lambda: memory)
-            bam, _ = _align(
-                reads, slot / "off", "--aligner", aligner, "--native-aligners", "off"
+        shared.mkdir(parents=True, exist_ok=True)
+        record_file = shared / f"{aligner}.json"
+        lock_file = shared / f"{aligner}.lock"
+        if record_file.is_file():
+            data = json.loads(record_file.read_text(encoding="utf-8"))
+            entry = Namespace(bam=data["bam"], records=data["records"])
+            cache[aligner] = entry
+            return entry
+        with build_lock(str(lock_file)):
+            if record_file.is_file():
+                data = json.loads(record_file.read_text(encoding="utf-8"))
+                entry = Namespace(bam=data["bam"], records=data["records"])
+                cache[aligner] = entry
+                return entry
+            slot = root / aligner
+            reads = _mem3_reads(slot)
+            memory = psutil.virtual_memory()._replace(
+                total=64 * GIB, available=64 * GIB
             )
-        entry = Namespace(bam=bam, records=_samtools("view", bam))
-        cache[aligner] = entry
-        return entry
+            with pytest.MonkeyPatch.context() as mp:
+                mp.setattr(psutil, "virtual_memory", lambda: memory)
+                bam, _ = _align(
+                    reads,
+                    slot / "off",
+                    "--aligner",
+                    aligner,
+                    "--native-aligners",
+                    "off",
+                )
+            records = _samtools("view", bam)
+            staged = record_file.with_suffix(f".{os.getpid()}.tmp")
+            staged.write_text(
+                json.dumps({"bam": bam, "records": records}), encoding="utf-8"
+            )
+            staged.replace(record_file)
+            entry = Namespace(bam=bam, records=records)
+            cache[aligner] = entry
+            return entry
 
     return get
 

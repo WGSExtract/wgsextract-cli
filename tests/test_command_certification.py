@@ -25,7 +25,7 @@ def test_1596_compact_help_matches_the_approved_certification_inventory(
     # https://github.com/WGSExtract/wgsextract-cli/issues/1596#issuecomment-7183272426
     rows = APPROVED_INVENTORY.read_text(encoding="utf-8").splitlines()
     expected = {path: level for path, _, level in (row.partition("\t") for row in rows)}
-    assert len(rows) == len(expected) == 143
+    assert len(rows) == len(expected) == 133
     main(["help", "--all", "--json"])
     commands = json.loads(capsys.readouterr().out)["commands"]
     actual = {command["path"]: command["certification"] for command in commands}
@@ -71,7 +71,18 @@ def test_1596_certification_notice_is_configurable_but_manifest_keeps_level(
     )
     ref = tmp_path / "sample.fa"
     ref.write_text(">chr1\nACGTNNACGT\n", encoding="utf-8")
-    main(["--config", str(config), "--json", "ref", "count-ns", "--ref", str(ref)])
+    main(
+        [
+            "--config",
+            str(config),
+            "--json",
+            "ref",
+            "check",
+            "--count-ns",
+            "--ref",
+            str(ref),
+        ]
+    )
     captured = capsys.readouterr()
     doc = json.loads(captured.out)
     Draft202012Validator(load_schema()).validate(doc)
@@ -83,3 +94,33 @@ def test_1596_certification_notice_is_configurable_but_manifest_keeps_level(
         line for line in captured.err.splitlines() if "Tested certification" in line
     ]
     assert len(notices) == (0 if suppress else 1)
+
+
+def test_2181_ref_index_dense_sa_keeps_tested_certification_and_mode_tools() -> None:
+    from argparse import Namespace
+
+    from wgsextract_cli.commands._certification import record_certification
+    from wgsextract_cli.commands._command_needs import COMMAND_NEEDS
+    from wgsextract_cli.core.optional_tools import command_tools
+    from wgsextract_cli.core.results import CommandResult
+
+    normal = CommandResult("ref index")
+    record_certification(normal, "ref index", dense_sa=False)
+    assert normal.certification == "Validated"
+
+    dense = CommandResult("ref index")
+    record_certification(dense, "ref index", dense_sa=True)
+    assert dense.certification == "Tested"
+
+    # Mode-specific tool resolution omits tools unused by the selected mode.
+    for cmd, ns, expect_empty in (
+        ("ref get", Namespace(url="https://example.org/a.fa.gz", out="a.fa.gz"), True),
+        ("ref get", Namespace(url=None, ref_genome="hs38"), False),
+        ("ref check", Namespace(count_ns=True), True),
+        ("ref check", Namespace(count_ns=False), False),
+        ("ref index", Namespace(dense_sa=True, list=True, delete=False), True),
+        ("ref index", Namespace(dense_sa=False, aligner="bwa"), False),
+    ):
+        need = COMMAND_NEEDS[cmd]
+        tools = command_tools(cmd, ns, need.tools, need.optional)
+        assert (tools == []) is expect_empty, (cmd, ns, tools)

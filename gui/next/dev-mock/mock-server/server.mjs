@@ -172,10 +172,12 @@ export function createMockServer({ state, speed = null, prepareOperation, format
   const storage = state ? fileStorage(state) : memory;
   const mock = M.createMock(config, { storage, realNow: Date.now });
   if (speed !== null) mock.clock.setSpeed(speed);
+  let resetController = new AbortController();
 
   const server = http.createServer(async (req, res) => {
     const headers = cors(req);
     const send = (status, body, type = "application/json") => {
+      if (res.destroyed || res.writableEnded) return;
       const text = typeof body === "string" ? body : JSON.stringify(body);
       res.writeHead(status, { ...headers, "Content-Type": type, "Cache-Control": "no-store" });
       res.end(text);
@@ -200,13 +202,39 @@ export function createMockServer({ state, speed = null, prepareOperation, format
     if (req.method === "POST" && url.pathname.startsWith("/v1/ops/") && prepareOperation) {
       body = prepareOperation(url.pathname, body);
     }
-    const result = await M.request(mock, req.method, url.pathname + url.search, body, req.headers["x-wgse-job-id"]);
+    const reqAbort = new AbortController();
+    const cycleSignal = resetController.signal;
+    const onCycleAbort = () => reqAbort.abort();
+    const onResponseClose = () => {
+      if (!res.writableEnded) reqAbort.abort();
+    };
+    if (cycleSignal.aborted) reqAbort.abort();
+    else cycleSignal.addEventListener("abort", onCycleAbort, { once: true });
+    res.once("close", onResponseClose);
+    let result;
+    try {
+      result = await M.request(mock, req.method, url.pathname + url.search, body, req.headers["x-wgse-job-id"], reqAbort.signal);
+    } finally {
+      cycleSignal.removeEventListener("abort", onCycleAbort);
+      res.off("close", onResponseClose);
+    }
+    if (reqAbort.signal.aborted || res.destroyed || res.writableEnded) return;
     const out = formatResponse ? formatResponse(req.method, url.pathname, result) : result;
     if (req.method !== "GET") console.log(`${new Date().toISOString()} ${req.method} ${url.pathname} ${out.status}`);
     send(out.status, out.body, out.type || "application/json");
   });
 
-  return { server, storage };
+  const reset = () => {
+    const previous = resetController;
+    resetController = new AbortController();
+    previous.abort();
+    server.closeAllConnections();
+    if (!state) memory.clear();
+    mock.reset();
+    if (speed !== null) mock.clock.setSpeed(speed);
+  };
+
+  return { server, storage, mock, reset };
 }
 
 function main() {

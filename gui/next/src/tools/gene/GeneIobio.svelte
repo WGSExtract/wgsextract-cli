@@ -1,6 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { geneIobioConsentVersion } from "../../../../app/shared/gene-iobio.js";
+  import UseTypeNotice from "../../components/UseTypeNotice.svelte";
+  import { desktopLocation } from "../../desktop-location.ts";
+  import { activeLocale } from "../../locale.ts";
+  import { disallowedUse } from "../../use-type.ts";
   import { geneRequest, type GeneText } from "./gene.ts";
 
   let {
@@ -18,6 +22,8 @@
     t: GeneText;
     onClose: () => void;
   } = $props();
+  const { useType } = desktopLocation();
+  const restriction = $derived(disallowedUse("gene_iobio", useType(), activeLocale()));
   let dialog: HTMLDialogElement;
   let cancel: HTMLButtonElement;
   let allow: HTMLButtonElement;
@@ -30,7 +36,7 @@
   });
 
   async function confirm() {
-    if (busy) return;
+    if (busy || restriction) return;
     busy = true;
     failed = false;
     try {
@@ -67,12 +73,20 @@
         </li>{/each}
     </ul>
   {/if}
+  {#if restriction}<UseTypeNotice restrictions={[restriction]} compact />{/if}
   {#if failed}<p role="alert">{t("iobio.error")}</p>{/if}
   <div class="gene-actions">
     <button class="ui-button" type="button" bind:this={cancel} disabled={busy} onclick={() => dialog.close()}>
       {t("iobio.cancel")}
     </button>
-    <button class="ui-button" data-kind="primary" type="button" bind:this={allow} disabled={busy} onclick={confirm}>
+    <button
+      class="ui-button"
+      data-kind="primary"
+      type="button"
+      bind:this={allow}
+      disabled={busy || Boolean(restriction)}
+      onclick={confirm}
+    >
       {t("iobio.open")}
     </button>
   </div>

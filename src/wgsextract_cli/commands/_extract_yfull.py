@@ -10,60 +10,34 @@ whole-genome T2T alignment."""
 import logging
 import os
 import subprocess
-from collections.abc import Callable
 from os import fspath
 from pathlib import Path
 
-from wgsextract_cli.core import execution_context, read_scope
+from wgsextract_cli.core import execution_context
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.builds import build_from_chr1_length
 from wgsextract_cli.core.paths import PathInput
-from wgsextract_cli.core.ref_library.assets import (
-    reference_genomes_dir,
-    resolve_reference_library,
-)
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.results import CommandResult, current_result
 from wgsextract_cli.core.temp_directory import scratch_directory
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.core.y_contigs import select_contigs
+from wgsextract_cli.core.yfull_realign import (
+    T2T_CODE as T2T_CODE,
+)
+from wgsextract_cli.core.yfull_realign import (
+    T2T_FALLBACK_FASTAS as T2T_FALLBACK_FASTAS,
+)
+from wgsextract_cli.core.yfull_realign import (
+    T2T_FASTA as T2T_FASTA,
+)
+from wgsextract_cli.core.yfull_realign import (
+    find_t2t_reference as find_t2t_reference,
+)
 
 from ._extract_helpers import BaseArgs, derive_output_path
 
-# The catalog's T2T CHM13 v2.0 (install code T2Tv20), the build yFull reads.
-T2T_CODE = "T2Tv20"
-T2T_FASTA = "chm13v2.0_maskedY.fa.gz"
-T2T_FALLBACK_FASTAS = ("chm13v2.0.fa.gz",)
 SUFFIX = "_Y_MT_T2T.bam"
-
-
-def find_t2t_reference(
-    ref: PathInput | None,
-    *,
-    allowed: Callable[[Path], bool] | None = None,
-) -> Path | None:
-    """Installed T2T CHM13 v2.0 FASTA in the genomes folder of the reference
-    library (``ref``'s, when it names a directory), or ``None`` when absent.
-    Never returns another build."""
-    may_read = allowed or read_scope.may_follow
-    ref_path = Path(os.path.expanduser(fspath(ref))) if ref else None
-    ref_dir = (
-        ref_path
-        if ref_path is not None and may_read(ref_path) and ref_path.is_dir()
-        else None
-    )
-    libraries = [resolve_reference_library()]
-    if ref_dir is not None:
-        libraries.insert(0, str(ref_dir))
-    folders = [Path(reference_genomes_dir(lib)) for lib in libraries]
-    if ref_dir is not None:
-        folders.insert(0, ref_dir)
-    for folder in dict.fromkeys(folders):
-        for name in (T2T_FASTA, *T2T_FALLBACK_FASTAS):
-            candidate = folder / name
-            if may_read(candidate) and candidate.is_file():
-                return candidate
-    return None
 
 
 def t2t_reference(ref: PathInput | None) -> str:
@@ -74,7 +48,7 @@ def t2t_reference(ref: PathInput | None) -> str:
         return str(fasta)
     raise UsageError(
         f"--t2t realigns to T2T CHM13 v2.0 ({T2T_FASTA}), which is not installed. "
-        f"Install it from Reference Data (wgsextract ref library --install "
+        f"Install it from Reference Data (wgsextract ref get "
         f"{T2T_CODE})."
     )
 

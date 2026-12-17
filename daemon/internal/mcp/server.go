@@ -94,10 +94,11 @@ type Handler struct {
 	cfg Config
 	now func() time.Time
 
-	mu          sync.Mutex
-	closing     bool
-	sessions    map[string]*session
-	activeCount int
+	mu              sync.Mutex
+	closing         bool
+	sessions        map[string]*session
+	activeCount     int
+	onAfterSetJobID func(jobID string)
 }
 
 // NewHandler creates a new MCP JSON-RPC handler.
@@ -858,6 +859,9 @@ func (h *Handler) handleToolsCall(w http.ResponseWriter, r *http.Request, sessio
 
 	res, err := h.dispatchTool(callCtx, name, args, func(jobID string) {
 		call.setJobID(jobID, h.currentManager())
+		if h.onAfterSetJobID != nil {
+			h.onAfterSetJobID(jobID)
+		}
 	}, onProgress)
 
 	sseMu.Lock()
@@ -1144,9 +1148,20 @@ func (h *Handler) runTool(
 				}
 			}()
 
+			var jobID string
+			if jobs.IsAlwaysIsolatedRunOp(matched.Op) {
+				genID, gerr := jobs.GenerateUUIDv4()
+				if gerr != nil {
+					return nil, true, gerr
+				}
+				jobID = genID
+			}
+			origin := &jobs.JobOrigin{Surface: "api"}
 			sub, err := h.cfg.Preflight.PrepareSubmission(ctx, jobs.PrepareRequest{
 				Op:       matched.Op,
 				Params:   args,
+				JobID:    jobID,
+				Origin:   origin,
 				ReadOnly: !h.cfg.AllowJobs,
 				Context:  pctx,
 			})
@@ -1170,21 +1185,23 @@ func (h *Handler) runTool(
 			}
 			leaseTransferred = true
 			snap, err := mgr.Submit(jobs.SubmitRequest{
+				ID:                   jobID,
 				Op:                   sub.Op,
 				Kind:                 sub.Kind,
 				Params:               sub.Params,
 				WriteFolders:         sub.WriteFolders,
+				IsolatedOutdir:       sub.IsolatedOutdir,
 				Card:                 card,
 				ApprovedDownloadPlan: sub.ApprovedDownloadPlan,
 				ApprovedOnlineOnly:   approvedKeys,
 				ConversionEvidence:   sub.ConversionEvidence,
-				Origin:               &jobs.JobOrigin{Surface: "api"},
+				Origin:               origin,
 				HeldWorkspaceLease:   wsLease,
 			})
 			if err != nil {
 				return nil, true, err
 			}
-			if matched.Kind != jobs.KindQuery {
+			if sub.Kind != jobs.KindQuery {
 				return snap.View(jobs.ViewOptions{}), false, nil
 			}
 			if onStarted != nil {

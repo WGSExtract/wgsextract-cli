@@ -1,13 +1,13 @@
 // Photographs an unpacked release of the desktop app for the user docs (gui/docs/readme-screenshot.png).
 // pages.yml runs it for the newest published release; see docs/site_generation.md to run it by hand.
-import { spawn } from "node:child_process";
-import { once } from "node:events";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright";
+import { appSupportDirectoryFor } from "./offline-verification-settings.mjs";
+import { daemonBinaryName, startWgsextractd } from "./wgsextractd-bin.mjs";
 
 const { values } = parseArgs({
   options: {
@@ -20,7 +20,7 @@ if (!values.app || !values.out) {
   throw new Error("Usage: node gui/app/scripts/capture-docs-screenshot.mjs --app <unpacked>/usr/lib/WGSExtract --out FILE.png [--chromium PATH]");
 }
 const appRoot = path.resolve(values.app);
-const serverRoot = path.join(appRoot, "app", "dist", "web", "src", "server");
+const daemonBin = path.join(appRoot, "daemon", daemonBinaryName());
 const output = path.resolve(values.out);
 const bundle = path.join(appRoot, "examples", "EmbeddedBundle");
 // The server shows the version its launcher names, so take it from the package itself.
@@ -31,7 +31,8 @@ const version = tag.slice(1);
 // A throwaway home, so the picture never shows (and the app never touches) this computer's own app data.
 const scratch = await mkdtemp(path.join(tmpdir(), "wgse-docs-screenshot-"));
 const home = path.join(scratch, "home");
-const portFile = path.join(scratch, "server-port");
+const appSupportDir = appSupportDirectoryFor(home, "docs-screenshot");
+const settingsFile = path.join(appSupportDir, "settings.json");
 Object.assign(process.env, {
   HOME: home,
   USERPROFILE: home,
@@ -43,32 +44,35 @@ Object.assign(process.env, {
   WGSEXTRACT_GUI_AUTO_RUN_SETUP: "0",
 });
 
-async function serverAddress(server) {
-  for (let attempt = 0; attempt < 600; attempt++) {
-    if (server.exitCode !== null) throw new Error(`The app's server stopped with exit code ${server.exitCode}.`);
-    const port = Number(await readFile(portFile, "utf8").catch(() => ""));
-    if (port > 0) return `http://127.0.0.1:${port}`;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  throw new Error("The app's server did not report its port within 30 seconds.");
-}
-
 let browser;
-let server;
-let serverStopped;
+let daemon;
 try {
-  const { appSettingsPath } = await import(pathToFileURL(path.join(serverRoot, "workspace-location.js")).href);
-  await mkdir(path.dirname(appSettingsPath()), { recursive: true });
-  await writeFile(appSettingsPath(), '{"networkConsent":"deferred"}\n');
+  await mkdir(appSupportDir, { recursive: true });
+  await writeFile(settingsFile, '{"networkConsent":"deferred"}\n');
 
   browser = await chromium.launch({ executablePath: values.chromium });
-  server = spawn(
-    process.execPath,
-    [path.join(serverRoot, "main.js"), "--port", "0", "--bundle", bundle],
-    { env: { ...process.env, GFC_PORT_FILE: portFile }, stdio: "inherit" },
-  );
-  serverStopped = once(server, "exit");
-  const base = await serverAddress(server);
+  const daemonArgs = [
+    "--host", "127.0.0.1",
+    "--port", "0",
+    "--bundle", bundle,
+    "--workspace-dir", path.join(scratch, "workspace"),
+    "--app-support-dir", appSupportDir,
+    "--app-settings-file", settingsFile,
+    "--native-jobs",
+    "--native-library",
+    "--viewer-files",
+  ];
+  for (const [flag, rel] of [
+    ["--next-dir", "app/dist/next"],
+    ["--classic-web-dir", "app/web"],
+    ["--classic-dist-dir", "app/dist"],
+    ["--resources-dir", "resources"],
+  ]) {
+    const dir = path.join(appRoot, rel);
+    if (existsSync(dir)) daemonArgs.push(flag, dir);
+  }
+  daemon = await startWgsextractd({ binary: daemonBin, args: daemonArgs, cwd: appRoot });
+  const base = daemon.url;
 
   const page = await browser.newPage({
     viewport: { width: 1165, height: 860 },
@@ -110,9 +114,6 @@ try {
   console.log(`Saved the ${tag} screenshot to ${output}`);
 } finally {
   await browser?.close();
-  if (server && server.exitCode === null) {
-    server.kill();
-    await serverStopped;
-  }
+  await daemon?.close();
   await rm(scratch, { recursive: true, force: true, maxRetries: 5 });
 }

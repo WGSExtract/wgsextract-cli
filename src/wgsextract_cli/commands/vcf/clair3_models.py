@@ -1,6 +1,6 @@
 """Clair3's ONT models: choosing one for the reads' basecaller, finding it,
 and checking it against its pinned SHA-256 digests (``call small --caller clair3`` and
-``deps ready``)."""
+``tools ready``)."""
 
 import json
 import logging
@@ -17,6 +17,10 @@ from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.pixi_tools import pixi_env_prefix
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
+from wgsextract_cli.policy import (
+    is_rerio_clair3_source_url,
+    require_allowed_clair3_model,
+)
 
 from .clair3_runtime import CLAIR3
 
@@ -214,10 +218,34 @@ def model_evidence(model: Path) -> dict[str, object]:
     }
 
 
+def _matched_source_url(model: Path, evidence: dict[str, object]) -> str | None:
+    """Resolve the pinned source URL for ``model`` by name or by matching pinned digests."""
+    source = evidence.get("source")
+    if isinstance(source, str) and source:
+        return source
+    found = evidence.get("sha256")
+    if not isinstance(found, dict) or not found:
+        return None
+    for pin in pinned_models().values():
+        files = pin.get("files")
+        url = pin.get("url")
+        if (
+            isinstance(files, dict)
+            and isinstance(url, str)
+            and is_rerio_clair3_source_url(url)
+            and any(found.get(name) == digest for name, digest in files.items())
+        ):
+            return url
+    return None
+
+
 def verify_model(model: Path) -> dict[str, object]:
     """Check a known model against its pinned SHA-256 digests; the run's
     result records the model and whether its digests were verified."""
     evidence = model_evidence(model)
+    require_allowed_clair3_model(
+        model.name, source_url=_matched_source_url(model, evidence)
+    )
     verified = evidence["verified"]
     if verified is None:
         logging.warning(

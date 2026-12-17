@@ -1,23 +1,27 @@
 """Focused deepvariant execution regressions."""
 
+import argparse
 import json
 import os
 import re
+import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from tests.disk_volumes import GIB
-from tests.htslib_helpers import (
-    run_wgsextract,
-    vcf_calls,
-)
+from tests.fake_tool_launchers import require_bare_name_fakes
+from tests.fakes.deepvariant import FakeDeepVariant
+from tests.fakes.docker import FakeDocker
+from tests.fakes.in_process_dv import enable_in_process_dv, uses_in_process_dv
+from tests.htslib_helpers import snp_sample, vcf_calls
 from tests.test_deepvariant import (
+    CORE_TOOLS,
     STAGES,
-    call,
+    _require_core_tools,
     dv_flags,
     postprocess,
-    rerun,
     stage_runs,
     visible,
 )
@@ -29,12 +33,6 @@ from tests.test_deepvariant import (
 )
 from tests.test_deepvariant import (
     big_cram as big_cram,
-)
-from tests.test_deepvariant import (
-    dv as dv,
-)
-from tests.test_deepvariant import (
-    genome_fai as genome_fai,
 )
 from tests.test_deepvariant import (
     linux_native as linux_native,
@@ -51,9 +49,16 @@ from tests.test_deepvariant import (
 from tests.test_deepvariant import (
     ultima_gpu as ultima_gpu,
 )
+from tests.test_deepvariant_staging import (
+    _install_fast_samtools_queries,
+    _install_safe_fast_htslib_queries,
+    _install_safe_terminate,
+)
+from tests.vcf_pipeline_helpers import fast_run_wgsextract
 from wgsextract_cli.commands.vcf import deepvariant
 from wgsextract_cli.core import containers
 from wgsextract_cli.core.alignment import memory as alignment_memory
+from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
@@ -61,10 +66,82 @@ from wgsextract_cli.core.utils import (
 )
 
 
+@pytest.fixture(scope="module")
+def _shared_sample(tmp_path_factory: pytest.TempPathFactory) -> argparse.Namespace:
+    _require_core_tools()
+    return snp_sample(tmp_path_factory.mktemp("dv-exec-sample"))
+
+
+@pytest.fixture(scope="module")
+def _shared_sample_genome_fai(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> argparse.Namespace:
+    _require_core_tools()
+    sample = snp_sample(tmp_path_factory.mktemp("dv-exec-genome-fai"))
+    fai = Path(f"{sample.ref}.fai")
+    fai.write_text(
+        fai.read_text(encoding="utf-8") + "unobserved\t2999997000\t0\t60\t61\n",
+        encoding="utf-8",
+    )
+    return sample
+
+
+@pytest.fixture
+def dv(request, tmp_path, monkeypatch, linux_x86, ram, _shared_sample):
+    """Per-test FakeDocker/FakeDeepVariant backed by the read-only module sample."""
+    ram(64 * GIB)
+    require_bare_name_fakes()
+    _require_core_tools()
+    fake = FakeDeepVariant(
+        tmp_path / "deepvariant", CORE_TOOLS["samtools"], CORE_TOOLS["bcftools"]
+    )
+    docker = FakeDocker(tmp_path / "docker" / "bin", fake.bin)
+    docker.add_image(deepvariant.DEFAULT_IMAGE)
+    monkeypatch.setenv(
+        "PATH", f"{docker.root.parent / 'bin'}{os.pathsep}{os.environ['PATH']}"
+    )
+    monkeypatch.setattr(alignment_memory, "available_memory", lambda: 64 * GIB)
+    monkeypatch.setattr(containers, "OOM_EVENT_GRACE", 0)
+    _install_safe_fast_htslib_queries(monkeypatch)
+    _install_fast_samtools_queries(monkeypatch)
+    if uses_in_process_dv(request.node):
+        enable_in_process_dv(monkeypatch, docker, fake)
+    _install_safe_terminate(monkeypatch)
+    clear_tool_caches()
+    return SimpleNamespace(
+        sample=_shared_sample,
+        deepvariant=fake,
+        docker=docker,
+        out=tmp_path / "out",
+        tmp=tmp_path,
+    )
+
+
+@pytest.fixture
+def genome_fai(dv, _shared_sample_genome_fai):
+    """Use a separate read-only sample with the extra whole-genome contig."""
+    dv.sample = _shared_sample_genome_fai
+
+
+def call(dv, *options, reads=None, out=None, threads="4"):
+    fast_run_wgsextract(
+        "call", "small", "--caller", "deepvariant", "--input", str(reads or dv.sample.bam),
+        "--ref", dv.sample.ref, "--outdir", str(out or dv.out), "--threads", threads,
+        *options,
+    )  # fmt: skip
+
+
+def rerun(dv, *options, **kwargs):
+    dv.deepvariant.fail(None)
+    dv.deepvariant.clear()
+    dv.docker.clear()
+    call(dv, *options, **kwargs)
+
+
 @pytest.mark.parametrize("batch_size", ["0", "-1"])
 def test_invalid_batch_size_is_refused(batch_size):
     with pytest.raises(WGSExtractError, match="must be positive"):
-        run_wgsextract(
+        fast_run_wgsextract(
             "call",
             "small",
             "--caller",
@@ -250,6 +327,15 @@ def test_killed_make_examples_keeps_finished_shards_only_for_the_same_run(dv):
 
 
 def test_truncated_or_changed_stage_outputs_and_inputs_are_redone(dv):
+    # This test replaces dv.sample.bam in place, so copy the BAM into dv.tmp.
+    reads_dir = dv.tmp / "reads"
+    reads_dir.mkdir()
+    writable_bam = str(reads_dir / Path(dv.sample.bam).name)
+    shutil.copyfile(dv.sample.bam, writable_bam)
+    shutil.copyfile(f"{dv.sample.bam}.bai", f"{writable_bam}.bai")
+    dv.sample = SimpleNamespace(
+        ref=dv.sample.ref, bam=writable_bam, calls=dv.sample.calls
+    )
     dv.deepvariant.fail("postprocess_variants", write=False)
     with pytest.raises(WGSExtractError):
         call(dv)

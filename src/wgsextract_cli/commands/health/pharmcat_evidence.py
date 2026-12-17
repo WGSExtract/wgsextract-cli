@@ -451,7 +451,7 @@ def _external_reference_evidence(
                 "pgx_chrx_sex_unknown",
                 "Sample sex could not be determined for non-PAR chrX; withholding "
                 "chrX reference evidence rather than assuming diploid ploidy. "
-                "Declare sex with `wgsextract sample set --input FILE --sex Male|Female`.",
+                "Declare sex with `wgsextract library facts set --input FILE --sex Male|Female`.",
             )
         pileup = alignment.collect(
             assessable_loci, sequence, thresholds, work, loci_ploidy=loci_ploidy

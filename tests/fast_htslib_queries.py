@@ -12,17 +12,16 @@ import os
 import shutil
 import subprocess
 import threading
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tests.fakes.in_process_cli import _CompletedProcess, _deliver_stream
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.prepared_data import cacheable_tool
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.dependencies import get_tool_path
-from wgsextract_cli.core.pixi_lock import file_stamp
 
 _pysam: Any
 try:
@@ -31,60 +30,70 @@ except ImportError:  # pragma: no cover - Windows/minimal fallback
     _pysam = None
 
 _PYSAM_LOCK = threading.Lock()
-_VERSION_CACHE: dict[tuple[Path, object], tuple[int, str, str]] = {}
-_RESOLVED_TOOL_CACHE: dict[tuple[str, str], Path | None] = {}
+_INTERCEPTED_TOOLS = frozenset({"bcftools", "tabix"})
 
 
-def _resolved_tool(exe: str, tool_name: str) -> Path | None:
+def _configured_cacheable_path(tool_name: str) -> Path | None:
     configured = get_tool_path(tool_name)
-    if not configured:
+    if not configured or not cacheable_tool(configured):
         return None
-    cache_key = (exe, configured)
-    if cache_key in _RESOLVED_TOOL_CACHE:
-        return _RESOLVED_TOOL_CACHE[cache_key]
-    result: Path | None = None
-    if cacheable_tool(configured):
-        try:
-            resolved_cfg = Path(configured).resolve()
-            candidate = (
-                shutil.which(exe) if os.sep not in exe and "/" not in exe else exe
-            )
-            if candidate:
-                resolved = Path(candidate).resolve()
-                if resolved == resolved_cfg:
-                    result = resolved
-        except OSError:
-            result = None
-    _RESOLVED_TOOL_CACHE[cache_key] = result
-    return result
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
 
 
-def _run_pysam_query(cmd: list[str]) -> tuple[int, str, str] | None:
+def _matches_resolved_tool(
+    exe: str,
+    expected: Path | None,
+    *,
+    path_env: str | None = None,
+) -> Path | None:
+    if expected is None:
+        return None
+    try:
+        candidate = (
+            shutil.which(exe, path=path_env)
+            if os.sep not in exe and "/" not in exe
+            else exe
+        )
+        if candidate and Path(candidate).resolve() == expected:
+            return expected
+    except OSError:
+        return None
+    return None
+
+
+def _run_pysam_query(
+    cmd: list[str],
+    *,
+    bcftools_expected: Path | None = None,
+    tabix_expected: Path | None = None,
+    pre_resolved: bool = False,
+    path_env: str | None = None,
+) -> tuple[int, str, str] | None:
     """Execute a strictly matched libhts query via pysam, or return ``None``."""
     if _pysam is None or len(cmd) < 2:
         return None
 
-    bcftools_path = _resolved_tool(cmd[0], "bcftools")
+    exe = cmd[0]
+    exe_stem = Path(exe).stem.lower()
+    if exe_stem not in _INTERCEPTED_TOOLS:
+        return None
+
+    bcftools_path = (
+        _matches_resolved_tool(
+            exe,
+            bcftools_expected
+            if pre_resolved
+            else _configured_cacheable_path("bcftools"),
+            path_env=path_env,
+        )
+        if exe_stem == "bcftools"
+        else None
+    )
     if bcftools_path is not None:
         args = cmd[1:]
-        if args == ["--version"]:
-            key = (bcftools_path, file_stamp(bcftools_path))
-            cached = _VERSION_CACHE.get(key)
-            if cached is not None:
-                return cached
-            proc = subprocess.run(
-                [str(bcftools_path), "--version"],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                check=False,
-            )
-            if proc.returncode == 0:
-                result = (0, proc.stdout, proc.stderr)
-                _VERSION_CACHE[key] = result
-                return result
-            return None
-
         # bcftools view [-h | --no-version -h] <path>
         if (len(args) == 3 and args[0] == "view" and args[1] == "-h") or (
             len(args) == 4
@@ -168,7 +177,15 @@ def _run_pysam_query(cmd: list[str]) -> tuple[int, str, str] | None:
 
         return None
 
-    tabix_path = _resolved_tool(cmd[0], "tabix")
+    tabix_path = (
+        _matches_resolved_tool(
+            exe,
+            tabix_expected if pre_resolved else _configured_cacheable_path("tabix"),
+            path_env=path_env,
+        )
+        if exe_stem == "tabix"
+        else None
+    )
     if tabix_path is not None:
         args = cmd[1:]
         # tabix -l <path>
@@ -234,6 +251,13 @@ def install_fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
     """Route strictly matched read-only bcftools/tabix queries through pysam."""
     if _pysam is None:
         return
+    # Resolve direct cacheable binaries once before patching spawn so the hook
+    # never calls get_tool_path() inside ProcessRegistry.spawn (avoiding
+    # pixi_tools._metadata_lock re-entrancy on unrelated subprocesses).
+    bcftools_expected = _configured_cacheable_path("bcftools")
+    tabix_expected = _configured_cacheable_path("tabix")
+    if bcftools_expected is None and tabix_expected is None:
+        return
     prev_spawn = process_registry.ProcessRegistry.spawn
 
     def _spawn(
@@ -250,7 +274,15 @@ def install_fast_htslib_queries(monkeypatch: pytest.MonkeyPatch) -> None:
         same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
         compatible_stdin = stdin in (None, subprocess.DEVNULL)
         if same_cwd and compatible_stdin:
-            result = _run_pysam_query(cmd_list)
+            env = kwargs.get("env")
+            path_env = env.get("PATH") if isinstance(env, Mapping) else None
+            result = _run_pysam_query(
+                cmd_list,
+                bcftools_expected=bcftools_expected,
+                tabix_expected=tabix_expected,
+                pre_resolved=True,
+                path_env=path_env,
+            )
             if result is not None:
                 code, stdout_text, stderr_text = result
                 text = bool(kwargs.get("text") or kwargs.get("encoding"))

@@ -1,18 +1,23 @@
-const inlineTypes = new Map([
-    [".html", "text/html; charset=utf-8"], [".htm", "text/html; charset=utf-8"],
-    [".svg", "image/svg+xml"], [".png", "image/png"],
-    [".jpg", "image/jpeg"], [".jpeg", "image/jpeg"],
-    [".gif", "image/gif"], [".webp", "image/webp"], [".pdf", "application/pdf"],
-    ...[".txt", ".log", ".json", ".tsv", ".csv", ".vcf", ".bed", ".md"].map(
-        (extension): [string, string] => [extension, "text/plain; charset=utf-8"],
-    ),
-]);
+import { defaultPolicy } from "./policy.js";
+
+const artifactLimits = defaultPolicy().limits.artifacts;
+const inlineTypes = new Map(Object.entries(artifactLimits.inline_content_types));
+const maxInlineBytes = artifactLimits.max_inline_bytes;
+const systemOpenableExtraExtensions = new Set(
+    artifactLimits.system_openable_extra_extensions.map((ext) => ext.toLowerCase()),
+);
+
+function lowercaseExtension(name: string): string | undefined {
+    return /\.[a-z0-9]+$/i.exec(name)?.[0].toLowerCase();
+}
 
 export function inlineType(name: string, size: number) {
-    const extension = /\.[a-z0-9]+$/i.exec(name)?.[0].toLowerCase();
-    return extension && size <= 16 * 1024 ** 2 ? inlineTypes.get(extension) : undefined;
+    const extension = lowercaseExtension(name);
+    return extension && size <= maxInlineBytes ? inlineTypes.get(extension) : undefined;
 }
 
 export function systemOpenable(name: string) {
-    return !!inlineType(name, 0) || /\.(?:bam|cram|vcf|bed|gz|zip|parquet)$/i.test(name);
+    if (inlineType(name, 0)) return true;
+    const extension = lowercaseExtension(name);
+    return extension !== undefined && systemOpenableExtraExtensions.has(extension);
 }

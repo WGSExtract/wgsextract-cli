@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ChevronRight, Search, Users } from "@lucide/svelte";
+  import Avatar from "../components/Avatar.svelte";
   import type { Person } from "../library.ts";
   import { text } from "../strings.ts";
   import HealthGate from "./HealthGate.svelte";
@@ -21,7 +22,10 @@
 
 <header class="heading">
   <div>
-    <h1>{person ? t.forPerson(person.name) : text.allTools}</h1>
+    <div class="tasks-heading-title">
+      {#if person}<Avatar {person} size={64} class="tasks-avatar" />{/if}
+      <h1>{person ? t.forPerson(person.name) : text.allTools}</h1>
+    </div>
     <p>{person ? t.personIntro : t.intro}</p>
   </div>
 </header>
@@ -80,11 +84,22 @@
 {/if}
 
 <style>
+  .tasks-heading-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .tasks-heading-title :global(.tasks-avatar) {
+    width: 28px;
+    height: 28px;
+    font-size: 12px;
+    font-weight: 650;
+  }
   .task-search {
     display: flex;
     align-items: center;
     gap: 6px;
-    max-inline-size: 480px;
+    max-inline-size: 560px;
     margin-block: 0 var(--sp-4);
     background: var(--c-surface);
     border: 1px solid var(--c-border-strong);
@@ -151,6 +166,46 @@
   }
   .task-others {
     color: var(--c-text-2);
+  }
+  @container main (min-width: 900px) {
+    .task-list {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--sp-3);
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+    }
+    .task-list > li {
+      display: flex;
+      border-block-start: 0;
+    }
+    .task-list .task-row {
+      flex: 1;
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-rows: 1fr auto;
+      align-items: start;
+      align-content: space-between;
+      gap: var(--sp-2) var(--sp-3);
+      padding: var(--sp-4);
+      border: 1px solid var(--c-border);
+      border-radius: var(--v2-r-lg);
+      background: var(--c-surface);
+    }
+    .task-list .task-row:hover {
+      border-color: var(--c-border-strong);
+      background: var(--c-surface-2);
+    }
+    .task-list .task-kinds {
+      grid-column: 1;
+      grid-row: 2;
+      justify-content: start;
+    }
+    .task-list .task-row > :global(svg) {
+      grid-column: 2;
+      grid-row: 1 / span 2;
+      align-self: center;
+    }
   }
   @media (max-width: 640px) {
     .task-row {

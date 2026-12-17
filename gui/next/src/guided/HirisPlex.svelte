@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { untrack } from "svelte";
+  import { findLibrarySourceByPath } from "../components/library-source-picker.ts";
   import FailureNotice from "../jobs/FailureNotice.svelte";
-  import { watchJob, type Person } from "../library.ts";
+  import { watchJob, type GenomeFile, type Person } from "../library.ts";
+  import { useLibraryCatalog } from "../library-catalog-context.ts";
   import { message } from "../locale.ts";
   import { navigate } from "../router.ts";
   import { fileIssue } from "../routes/library/model.ts";
@@ -10,6 +13,7 @@
   import { choiceLabel } from "../tools/choice-labels.ts";
   import { sourcePath } from "../tools/context.ts";
   import type { InputSchema } from "../tools/schema.ts";
+  import { inferFileBuild, matchBuildChoice } from "../tools/source-properties.ts";
   import AllOptions from "./AllOptions.svelte";
   import { readJob } from "./convert-jobs.ts";
   import { isDfasta } from "./dna-test.ts";
@@ -71,6 +75,9 @@
   let outdir = $state("");
   let ref = $state("");
   let build = $state("");
+  let buildManual = false;
+  let buildAutoFilled = false;
+  const catalog = useLibraryCatalog();
   let sample = $state("");
   let minDepth = $state("");
   let schema = $state.raw<InputSchema>();
@@ -103,6 +110,23 @@
   const lookup = $derived(history.forSource(input));
   const saved = $derived(resultFor(lookup, hirisplexOp));
   const exported = $derived(saved?.result?.outputs?.find(({ role }) => role === "hirisplex_s_csv"));
+
+  $effect(() => {
+    const file =
+      assigned ?? (input ? findLibrarySourceByPath(catalog.people(), catalog.unassigned(), input)?.file : undefined);
+    const inferred = input ? inferFileBuild(file, input) : undefined;
+    const matched = inferred ? matchBuildChoice(inferred, hirisplexBuilds) : undefined;
+    untrack(() => {
+      if (buildManual) return;
+      if (matched && (!build || buildAutoFilled)) {
+        build = matched;
+        buildAutoFilled = true;
+      } else if (!matched && buildAutoFilled) {
+        build = "";
+        buildAutoFilled = false;
+      }
+    });
+  });
 
   function chooseSource(path: string) {
     if (!person) {
@@ -181,7 +205,12 @@
       submissions.set(
         key,
         rejected
-          ? { state: "rejected", code: error.code }
+          ? {
+              state: "rejected",
+              code: error.code,
+              ...(error.field ? { field: error.field } : {}),
+              ...(error.path ? { path: error.path } : {}),
+            }
           : { state: "uncertain", id: attempt.id, params: attempt.params, origin: attempt.origin }
       );
     }
@@ -214,6 +243,10 @@
     person={sourcePerson}
     bind:input={() => source, chooseSource}
     accepts={acceptsHirisPlex}
+    acceptsFile={(file: GenomeFile) => {
+      const path = sourcePath(file);
+      return Boolean(path && !file.compressed_copy_id && localPath(path) && acceptsHirisPlex(path));
+    }}
     hint={message("next.guided.hirisplex.sourceHint")}
     manualHref={taskHref(hirisplexTask)}
   >
@@ -264,7 +297,13 @@
         {#if fields?.build}
           <label>
             {message("next.ui.routes.reference.genome-build")}
-            <select bind:value={build}>
+            <select
+              bind:value={build}
+              onchange={() => {
+                buildManual = true;
+                buildAutoFilled = false;
+              }}
+            >
               <option value="">{message("next.data.recipe.use-detected-build")}</option>
               {#each hirisplexBuilds as assembly (assembly)}<option value={assembly}>
                   {choiceLabel(assembly)}
@@ -336,38 +375,48 @@
       <p role="status">{message("next.ui.guided.dnaTest.the-server-hasn-t-recorded-this")}</p>
     {:else if submission?.state === "rejected"}
       <FailureNotice
-        diagnostic={submission.code ? { code: submission.code } : undefined}
+        diagnostic={submission.code
+          ? {
+              code: submission.code,
+              ...(submission.field && submission.path ? { field: submission.field, path: submission.path } : {}),
+            }
+          : undefined}
         fallback={message("next.ui.guided.guidedRun.the-server-rejected-these-settings-check")}
         op={hirisplexOp}
         announce="alert"
         inline
+        onFolderAllowed={() => checks.recheck()}
       />
     {/if}
     <Preflight check={checks} op={hirisplexOp} part="notices" allowDownloads={false} />
     <section class="guided-action sticky-actions" aria-label={message("next.guided.hirisplex.action")}>
       <div class="guided-action-copy">
-        <strong>{message("next.guided.hirisplex.localOutput")}</strong>
-        {#if availability === "checking"}
-          <small role="status">{message("next.ui.guided.guidedRun.checking-availability")}</small>
-        {:else if availability === "missing"}
-          <small role="status">{message("next.ui.guided.guidedRun.this-operation-isn-t-available-on")}</small>
-        {:else if availability === "error"}
-          <small role="alert">{message("next.ui.guided.guidedRun.couldn-t-check-whether-this-operation")}</small>
-          <button
-            class="ui-button"
-            data-size="small"
-            type="button"
-            onclick={() => {
-              check += 1;
-            }}
-          >
-            {message("next.ui.guided.guidedRun.try-again")}
-          </button>
-        {:else if !locked && !params && input}
-          <small>{message("next.ui.guided.dnaTest.check-the-source-and-settings-before")}</small>
-        {:else}
-          <Preflight check={checks} op={hirisplexOp} part="summary" compact />
-        {/if}
+        <div class="guided-action-header">
+          <strong>{message("next.guided.hirisplex.localOutput")}</strong>
+        </div>
+        <div class="guided-action-meta">
+          {#if availability === "checking"}
+            <small role="status">{message("next.ui.guided.guidedRun.checking-availability")}</small>
+          {:else if availability === "missing"}
+            <small role="status">{message("next.ui.guided.guidedRun.this-operation-isn-t-available-on")}</small>
+          {:else if availability === "error"}
+            <small role="alert">{message("next.ui.guided.guidedRun.couldn-t-check-whether-this-operation")}</small>
+            <button
+              class="ui-button"
+              data-size="small"
+              type="button"
+              onclick={() => {
+                check += 1;
+              }}
+            >
+              {message("next.ui.guided.guidedRun.try-again")}
+            </button>
+          {:else if !locked && !params && input}
+            <small>{message("next.ui.guided.dnaTest.check-the-source-and-settings-before")}</small>
+          {:else}
+            <Preflight check={checks} op={hirisplexOp} part="summary" compact />
+          {/if}
+        </div>
       </div>
       {#if jobId && saved?.id !== jobId}<a class="ui-button" data-size="small" href={jobLink(jobId)}>
           {message("next.ui.guided.guidedRun.view-job")}

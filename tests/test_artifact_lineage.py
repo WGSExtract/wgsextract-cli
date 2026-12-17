@@ -9,14 +9,15 @@ import json
 import os
 import shutil
 import threading
+from argparse import Namespace
 from pathlib import Path
 from typing import Any
 
 import pytest
 from jsonschema import Draft202012Validator
 
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import (
-    bgzip_index,
     needs_htslib,
     reference_for_vcf,
     sam_to_bam,
@@ -24,17 +25,128 @@ from tests.htslib_helpers import (
     write_fasta,
 )
 from tests.lineage_test_helpers import (
+    _rebase_strings,
     prepared_called_snps,
     prepared_clinvar_vcf,
     run_cli_in_process,
     snp_bam_sample,
 )
+from tests.session_probe_cache import install_session_probe_cache
 from tests.smoke_utils import state_directory_setting
-from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.tool_version_cache import (
+    install_tool_version_cache,
+)
+from tests.tool_version_cache import (
+    reuse_tool_versions as reuse_tool_versions,
+)
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index_text,
+    install_in_process_cli_children,
+)
 from wgsextract_cli.core.results import load_schema
 from wgsextract_cli.core.utils import run_command
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _fast_lineage_runtime(
+    reuse_tool_versions: None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    del reuse_tool_versions
+    install_session_probe_cache(monkeypatch, tmp_path_factory)
+    install_in_process_cli_children(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+
+
+@pytest.fixture(scope="module")
+def _base_snp_bam_sample(tmp_path_factory: pytest.TempPathFactory) -> Namespace:
+    return snp_bam_sample(tmp_path_factory.mktemp("lineage-snp-bam") / "in")
+
+
+def _copy_snp_bam_sample(base: Namespace, dest: Path) -> Namespace:
+    dest.mkdir(parents=True, exist_ok=True)
+    ref = dest / "ref.fa"
+    bam = dest / "s.bam"
+    shutil.copyfile(base.ref, ref)
+    shutil.copyfile(f"{base.ref}.fai", f"{ref}.fai")
+    shutil.copyfile(base.bam, bam)
+    shutil.copyfile(f"{base.bam}.bai", f"{bam}.bai")
+    return Namespace(ref=str(ref), bam=str(bam), calls=list(base.calls))
+
+
+@pytest.fixture(scope="module")
+def _base_clinvar_ref(
+    tmp_path_factory: pytest.TempPathFactory, _base_snp_bam_sample: Namespace
+) -> tuple[Path, Path]:
+    root = tmp_path_factory.mktemp("lineage-clinvar-ref")
+    clinvar = Path(prepared_clinvar_vcf(root, _base_snp_bam_sample.calls))
+    lib = root / "lib"
+    reference_for_vcf(lib / "genomes" / "hg38.fa.gz", str(clinvar))
+    return clinvar, lib
+
+
+@pytest.fixture(scope="module")
+def _base_na12878_bam(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    root = tmp_path_factory.mktemp("lineage-na12878")
+    return Path(_bam(root / "other.bam", 3000, sample="NA12878"))
+
+
+def _copy_bam(src: Path, dest: Path) -> str:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(src, dest)
+    shutil.copyfile(f"{src}.bai", f"{dest}.bai")
+    return str(dest)
+
+
+@pytest.fixture(scope="module")
+def _base_merged_calls(
+    tmp_path_factory: pytest.TempPathFactory, _base_snp_bam_sample: Namespace
+) -> tuple[Path, str]:
+    root = tmp_path_factory.mktemp("lineage-merged-calls").resolve()
+    sample = _copy_snp_bam_sample(_base_snp_bam_sample, root / "in")
+    out = root / "out"
+    with pytest.MonkeyPatch.context() as mp:
+        install_tool_version_cache(mp)
+        install_fast_htslib_queries(mp)
+        code, _, stderr = run_cli_in_process(
+            [
+                "call",
+                "all",
+                "--types",
+                "snp,indel",
+                "--merge",
+                "--input",
+                sample.bam,
+                "--ref",
+                sample.ref,
+                "--outdir",
+                str(out),
+                "--ploidy",
+                "2",
+                "--threads",
+                "1",
+            ]
+        )
+    assert code == 0, stderr
+    return root, str(root)
+
+
+def _copy_merged_calls(base: tuple[Path, str], dest: Path) -> Path:
+    src_root, old_root = base
+    dest_resolved = dest.resolve()
+    shutil.copytree(src_root / "in", dest_resolved / "in")
+    shutil.copytree(src_root / "out", dest_resolved / "out")
+    for manifest_path in (dest_resolved / "out" / "manifests").glob("*.manifest.json"):
+        doc = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest_path.write_text(
+            json.dumps(_rebase_strings(doc, old_root, str(dest_resolved))),
+            encoding="utf-8",
+        )
+    return dest_resolved / "out"
+
 
 HG38_CHR1 = 248956422
 HG19_CHR1 = 249250621
@@ -59,11 +171,21 @@ def _call_snps(sample: Any, outdir: Path, *extra: str) -> tuple[int, str]:
     return code, stderr
 
 
-def _clinvar_config(tmp_path: Path, sample: Any) -> Path:
+def _clinvar_config(
+    tmp_path: Path, sample_or_base: Namespace | tuple[Path, Path]
+) -> Path:
     """A reference library and a ClinVar VCF naming the sample's SNPs."""
-    clinvar = prepared_clinvar_vcf(tmp_path, sample.calls)
+    tmp_path.mkdir(parents=True, exist_ok=True)
     lib = tmp_path / "lib"
-    reference_for_vcf(lib / "genomes" / "hg38.fa.gz", clinvar)
+    if isinstance(sample_or_base, tuple):
+        src_clinvar, src_lib = sample_or_base
+        clinvar = tmp_path / "clinvar.vcf.gz"
+        shutil.copy2(src_clinvar, clinvar)
+        shutil.copy2(f"{src_clinvar}.tbi", f"{clinvar}.tbi")
+        shutil.copytree(src_lib, lib)
+    else:
+        clinvar = Path(prepared_clinvar_vcf(tmp_path, sample_or_base.calls))
+        reference_for_vcf(lib / "genomes" / "hg38.fa.gz", str(clinvar))
     config = tmp_path / "config.toml"
     config.write_text(
         f"reference_library = '{lib}'\nclinvar_vcf_path = '{clinvar}'\n"
@@ -74,15 +196,17 @@ def _clinvar_config(tmp_path: Path, sample: Any) -> Path:
 
 
 def _analyze(config: Path, vcf: Path, outdir: Path) -> list[str]:
-    return ["--config", str(config), "analyze", "comprehensive", "--threads", "1",
+    return ["--config", str(config), "workflow", "run", "--threads", "1",
             "--vcf-inputs", str(vcf), "--outdir", str(outdir)]  # fmt: skip
 
 
 @needs_htslib
 def test_1182_bam_to_vcf_to_analyze_links_runs_sources_and_indexes(
     tmp_path: Path,
+    _base_snp_bam_sample: Namespace,
+    _base_clinvar_ref: tuple[Path, Path],
 ) -> None:
-    sample = snp_bam_sample(tmp_path / "in")
+    sample = _copy_snp_bam_sample(_base_snp_bam_sample, tmp_path / "in")
     calls = tmp_path / "out" / "calls"
     code, stderr = _call_snps(sample, calls)
     assert code == 0, stderr
@@ -104,7 +228,7 @@ def test_1182_bam_to_vcf_to_analyze_links_runs_sources_and_indexes(
         (bam["path"], bam["fingerprint"])
     ]
 
-    config = _clinvar_config(tmp_path, sample)
+    config = _clinvar_config(tmp_path, _base_clinvar_ref)
     analysis = tmp_path / "out" / "analysis"
     argv = _analyze(config, calls / "s_snp.vcf.gz", analysis)
     code, _, stderr = run_cli_in_process(argv)
@@ -118,7 +242,7 @@ def test_1182_bam_to_vcf_to_analyze_links_runs_sources_and_indexes(
     assert children and all(c["status"] == "ok" for c in children)
     annotate = next(c for c in children if c["command"] == "annotate chain")
     # A step done in this process names this run.
-    assert {c["run"] for c in children if c["command"] == "analyze comprehensive"} == {
+    assert {c["run"] for c in children if c["command"] == "workflow run"} == {
         parent["run"]["id"]
     }
     child = next(
@@ -158,10 +282,10 @@ def test_1182_bam_to_vcf_to_analyze_links_runs_sources_and_indexes(
 
 @needs_htslib
 def test_1182_resuming_a_journal_without_lineage_never_credits_the_resuming_run(
-    tmp_path: Path,
+    tmp_path: Path, _base_clinvar_ref: tuple[Path, Path]
 ) -> None:
-    sample, calls = prepared_called_snps(tmp_path)
-    config = _clinvar_config(tmp_path, sample)
+    _sample, calls = prepared_called_snps(tmp_path)
+    config = _clinvar_config(tmp_path, _base_clinvar_ref)
     analysis = tmp_path / "analysis"
     argv = _analyze(config, calls / "s_snp.vcf.gz", analysis)
     code, _, stderr = run_cli_in_process(argv)
@@ -190,10 +314,10 @@ def test_1182_resuming_a_journal_without_lineage_never_credits_the_resuming_run(
 
 @needs_htslib
 def test_1182_failed_child_run_is_attributed_in_both_manifests(
-    tmp_path: Path,
+    tmp_path: Path, _base_clinvar_ref: tuple[Path, Path]
 ) -> None:
-    sample, calls = prepared_called_snps(tmp_path)
-    config = _clinvar_config(tmp_path, sample)
+    _sample, calls = prepared_called_snps(tmp_path)
+    config = _clinvar_config(tmp_path, _base_clinvar_ref)
     clinvar = tmp_path / "clinvar.vcf.gz"
     clinvar.write_bytes(gzip.compress(b"not a vcf\n"))  # the annotation fails
     analysis = tmp_path / "analysis"
@@ -213,15 +337,9 @@ def test_1182_failed_child_run_is_attributed_in_both_manifests(
 
 @needs_htslib
 def test_1182_merge_keeps_discarded_parts_as_temp_sources_not_outputs(
-    tmp_path: Path,
+    tmp_path: Path, _base_merged_calls: tuple[Path, str]
 ) -> None:
-    sample = snp_bam_sample(tmp_path / "in")
-    out = tmp_path / "out"
-    code, _, stderr = run_cli_in_process([
-        "call", "all", "--types", "snp,indel", "--merge", "--input", sample.bam,
-        "--ref", sample.ref, "--outdir", str(out), "--ploidy", "2", "--threads", "1",
-    ])  # fmt: skip
-    assert code == 0, stderr
+    out = _copy_merged_calls(_base_merged_calls, tmp_path)
     document = _manifest(out / "manifests" / "s_snp.indel.vcf.manifest.json")
     assert not (out / "s_snp.vcf.gz").exists()
     assert {r["role"] for r in document["outputs"] if r.get("artifact")} == {
@@ -275,9 +393,9 @@ def test_1182_caller_refuses_another_assembly_or_reference_before_calling(
 @needs_htslib
 @pytest.mark.parametrize("problem", ["stale", "mismatched", "missing"])
 def test_1182_caller_refuses_an_unusable_bam_index_before_calling(
-    tmp_path: Path, problem: str
+    tmp_path: Path, problem: str, _base_snp_bam_sample: Namespace
 ) -> None:
-    sample = snp_bam_sample(tmp_path / "in")
+    sample = _copy_snp_bam_sample(_base_snp_bam_sample, tmp_path / "in")
     bam = Path(sample.bam)
     index = Path(f"{bam}.bai")
     extra: list[str] = []
@@ -309,11 +427,11 @@ def test_1182_caller_refuses_an_unusable_bam_index_before_calling(
 
 @needs_htslib
 def test_1182_an_index_older_than_its_downloaded_bam_is_still_used(
-    tmp_path: Path,
+    tmp_path: Path, _base_snp_bam_sample: Namespace
 ) -> None:
     # Downloads and copies often leave the index older than the BAM; its
     # blocks are still the BAM's, so it is not stale.
-    sample = snp_bam_sample(tmp_path / "in")
+    sample = _copy_snp_bam_sample(_base_snp_bam_sample, tmp_path / "in")
     index = Path(f"{sample.bam}.bai")
     os.utime(sample.bam, (index.stat().st_mtime + 10,) * 2)
     code, stderr = _call_snps(sample, tmp_path / "out", "--region", "chr1:500-2500")
@@ -323,8 +441,10 @@ def test_1182_an_index_older_than_its_downloaded_bam_is_still_used(
 
 
 @needs_htslib
-def test_1182_unindexed_bam_still_calls_the_whole_file(tmp_path: Path) -> None:
-    sample = snp_bam_sample(tmp_path / "in")
+def test_1182_unindexed_bam_still_calls_the_whole_file(
+    tmp_path: Path, _base_snp_bam_sample: Namespace
+) -> None:
+    sample = _copy_snp_bam_sample(_base_snp_bam_sample, tmp_path / "in")
     Path(f"{sample.bam}.bai").unlink()
     code, stderr = _call_snps(sample, tmp_path / "out")
     assert code == 0, stderr
@@ -337,13 +457,13 @@ def test_1182_unindexed_bam_still_calls_the_whole_file(tmp_path: Path) -> None:
 
 @needs_htslib
 def test_1182_analyze_refuses_another_persons_calls_before_any_step(
-    tmp_path: Path,
+    tmp_path: Path, _base_na12878_bam: Path
 ) -> None:
     _sample, calls = prepared_called_snps(tmp_path)
-    other = _bam(tmp_path / "other.bam", 3000, sample="NA12878")
+    other = _copy_bam(_base_na12878_bam, tmp_path / "other.bam")
     analysis = tmp_path / "analysis"
     code, stdout, _ = run_cli_in_process([
-        "--json", "analyze", "comprehensive", "--input", other,
+        "--json", "workflow", "run", "--input", other,
         "--vcf-inputs", str(calls / "s_snp.vcf.gz"), "--outdir", str(analysis),
     ])  # fmt: skip
     assert code == 1
@@ -354,16 +474,14 @@ def test_1182_analyze_refuses_another_persons_calls_before_any_step(
 @needs_htslib
 def test_1182_analyze_refuses_a_vcf_index_of_another_file(tmp_path: Path) -> None:
     _sample, calls = prepared_called_snps(tmp_path)
-    plain = tmp_path / "other.vcf"
-    plain.write_text(
+    other = fast_bgzip_index_text(
+        tmp_path / "other.vcf.gz",
         "##fileformat=VCFv4.2\n##contig=<ID=chrX,length=3000>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchrX\t5\t.\tA\tG\t.\t.\t.\n",
-        encoding="utf-8",
     )
-    other = bgzip_index(plain)
     shutil.copyfile(f"{other}.tbi", calls / "s_snp.vcf.gz.tbi")
     code, stdout, _ = run_cli_in_process([
-        "--json", "analyze", "comprehensive",
+        "--json", "workflow", "run",
         "--vcf-inputs", str(calls / "s_snp.vcf.gz"), "--outdir", str(tmp_path / "a"),
     ])  # fmt: skip
     assert code == 1
@@ -372,12 +490,12 @@ def test_1182_analyze_refuses_a_vcf_index_of_another_file(tmp_path: Path) -> Non
 
 @needs_htslib
 def test_1182_api_result_carries_the_run_and_artifacts_of_its_manifest(
-    tmp_path: Path,
+    tmp_path: Path, _base_snp_bam_sample: Namespace
 ) -> None:
     from wgsextract_cli import api
     from wgsextract_cli.api import CallSmallParams
 
-    sample = snp_bam_sample(tmp_path / "in")
+    sample = _copy_snp_bam_sample(_base_snp_bam_sample, tmp_path / "in")
     out = tmp_path / "out"
     result = api.call.small(
         CallSmallParams(
@@ -415,7 +533,7 @@ def test_1182_bcf_index_refusal_names_the_bcftools_fix(tmp_path: Path) -> None:
     calls, other = bcf("calls", "chr1"), bcf("other", "chr1", "chrX")
     shutil.copyfile(f"{other}.csi", f"{calls}.csi")  # another BCF's index
     code, stdout, _ = run_cli_in_process([
-        "--json", "analyze", "comprehensive", "--vcf-inputs", str(calls),
+        "--json", "workflow", "run", "--vcf-inputs", str(calls),
         "--outdir", str(tmp_path / "out"),
     ])  # fmt: skip
     assert code == 1
@@ -431,16 +549,14 @@ def test_1182_vcf_contigs_declared_without_length_keep_their_index(
 ) -> None:
     # bcftools declares a contig it meets without a header line as
     # ##contig=<ID=chrM>; the index naming it is still the VCF's own.
-    plain = tmp_path / "calls.vcf"
-    plain.write_text(
+    vcf = fast_bgzip_index_text(
+        tmp_path / "calls.vcf.gz",
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=3000>\n##contig=<ID=chrM>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
         "chr1\t5\t.\tA\tG\t.\t.\t.\nchrM\t5\t.\tA\tG\t.\t.\t.\n",
-        encoding="utf-8",
     )
-    vcf = bgzip_index(plain)
     code, stdout, _ = run_cli_in_process([
-        "--json", "analyze", "comprehensive", "--dry-run", "--vcf-inputs", vcf,
+        "--json", "workflow", "run", "--dry-run", "--vcf-inputs", vcf,
         "--outdir", str(tmp_path / "out"),
     ])  # fmt: skip
     assert code == 0, stdout
@@ -455,7 +571,7 @@ def test_1182_a_damaged_index_is_refused_not_a_crash(tmp_path: Path) -> None:
     data[20:40] = b"\xff" * 20  # a partial download's garbage
     index.write_bytes(bytes(data))
     code, stdout, _ = run_cli_in_process([
-        "--json", "analyze", "comprehensive",
+        "--json", "workflow", "run",
         "--vcf-inputs", str(calls / "s_snp.vcf.gz"), "--outdir", str(tmp_path / "a"),
     ])  # fmt: skip
     assert code == 1
@@ -483,13 +599,11 @@ def test_1182_a_piped_vcf_input_is_never_opened_for_its_artifact(
 
 
 def _other_vcf(tmp_path: Path) -> str:
-    plain = tmp_path / "other.vcf"
-    plain.write_text(
+    vcf = fast_bgzip_index_text(
+        tmp_path / "other.vcf.gz",
         "##fileformat=VCFv4.2\n##contig=<ID=chrX,length=3000>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchrX\t5\t.\tA\tG\t.\t.\t.\n",
-        encoding="utf-8",
     )
-    vcf = bgzip_index(plain)
     run_command(["tabix", "-C", "-p", "vcf", vcf])
     return vcf
 
@@ -510,7 +624,7 @@ def test_1182_every_index_a_reader_may_pick_is_checked(
         index = f"{vcf}.tbi"
         Path(index).write_bytes(gzip.compress(b"not an index"))
     code, stdout, _ = run_cli_in_process([
-        "--json", "analyze", "comprehensive", "--vcf-inputs", str(vcf),
+        "--json", "workflow", "run", "--vcf-inputs", str(vcf),
         "--outdir", str(tmp_path / "a"),
     ])  # fmt: skip
     assert code == 1
@@ -522,10 +636,12 @@ def test_1182_every_index_a_reader_may_pick_is_checked(
 @needs_htslib
 def test_1182_vcf_call_outputs_share_one_manifest_but_keep_their_producer(
     tmp_path: Path,
+    _base_snp_bam_sample: Namespace,
+    _base_na12878_bam: Path,
 ) -> None:
     # Review of #1372: indels.vcf.gz is listed in snps.vcf.manifest.json, so
     # another person's reads must still refuse it rather than only warn.
-    sample = snp_bam_sample(tmp_path / "in")
+    sample = _copy_snp_bam_sample(_base_snp_bam_sample, tmp_path / "in")
     calls = tmp_path / "calls"
     code, _, stderr = run_cli_in_process([
         "call", "all", "--types", "snp,indel", "--input", sample.bam,
@@ -534,9 +650,9 @@ def test_1182_vcf_call_outputs_share_one_manifest_but_keep_their_producer(
     ])  # fmt: skip
     assert code == 0, stderr
     assert not (calls / "manifests" / "s_indel.vcf.manifest.json").exists()
-    other = _bam(tmp_path / "other.bam", 3000, sample="NA12878")
+    other = _copy_bam(_base_na12878_bam, tmp_path / "other.bam")
     code, stdout, _ = run_cli_in_process([
-        "--json", "analyze", "comprehensive", "--input", other,
+        "--json", "workflow", "run", "--input", other,
         "--vcf-inputs", str(calls / "s_indel.vcf.gz"),
         "--outdir", str(tmp_path / "a"),
     ])  # fmt: skip
@@ -558,17 +674,15 @@ def test_2061_unnamed_read_group_does_not_hide_a_known_sample_mismatch(
         ],
         tmp_path / "mixed.bam",
     )
-    joint = tmp_path / "joint.vcf"
-    joint.write_text(
+    vcf = fast_bgzip_index_text(
+        tmp_path / "joint.vcf.gz",
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=3000>\n"
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tAlice\tBob\n"
         "chr1\t5\t.\tA\tG\t.\tPASS\t.\tGT\t0/0\t0/1\n",
-        encoding="ascii",
     )
-    vcf = bgzip_index(joint)
     code, stdout, _ = run_cli_in_process([
-        "--json", "analyze", "comprehensive", "--dry-run", "--input", bam,
+        "--json", "workflow", "run", "--dry-run", "--input", bam,
         "--vcf-inputs", vcf, "--sample", "Bob", "--outdir", str(tmp_path / "out"),
     ])  # fmt: skip
     assert code == 1, stdout
@@ -591,7 +705,7 @@ def test_1182_bcf_contigs_declared_without_length_keep_their_index(
     run_command(["bcftools", "view", "-Ob", "-o", str(bcf), str(plain)])
     run_command(["bcftools", "index", str(bcf)])
     code, stdout, _ = run_cli_in_process([
-        "--json", "analyze", "comprehensive", "--dry-run", "--vcf-inputs", str(bcf),
+        "--json", "workflow", "run", "--dry-run", "--vcf-inputs", str(bcf),
         "--outdir", str(tmp_path / "out"),
     ])  # fmt: skip
     assert code == 0, stdout
@@ -648,18 +762,16 @@ def test_1182_a_server_job_never_reads_a_manifest_outside_its_folders(
 
 
 @needs_htslib
-def test_1182_merged_calls_of_another_person_are_refused(tmp_path: Path) -> None:
+def test_1182_merged_calls_of_another_person_are_refused(
+    tmp_path: Path,
+    _base_merged_calls: tuple[Path, str],
+    _base_na12878_bam: Path,
+) -> None:
     # Review of #1372: the merge is called from the reads, through its parts.
-    sample = snp_bam_sample(tmp_path / "in")
-    out = tmp_path / "out"
-    code, _, stderr = run_cli_in_process([
-        "call", "all", "--types", "snp,indel", "--merge", "--input", sample.bam,
-        "--ref", sample.ref, "--outdir", str(out), "--ploidy", "2", "--threads", "1",
-    ])  # fmt: skip
-    assert code == 0, stderr
-    other = _bam(tmp_path / "other.bam", 3000, sample="NA12878")
+    out = _copy_merged_calls(_base_merged_calls, tmp_path)
+    other = _copy_bam(_base_na12878_bam, tmp_path / "other.bam")
     code, stdout, _ = run_cli_in_process([
-        "--json", "analyze", "comprehensive", "--input", other,
+        "--json", "workflow", "run", "--input", other,
         "--vcf-inputs", str(out / "s_snp.indel.vcf.gz"), "--outdir", str(tmp_path / "a"),
     ])  # fmt: skip
     assert code == 1

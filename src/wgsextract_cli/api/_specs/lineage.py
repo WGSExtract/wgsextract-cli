@@ -69,10 +69,11 @@ class LineageMtParams(DownloadParams):
     outdir: Path | None = outdir_param()
     tree: str | None = param(
         None,
-        help=f"Haplogrep 3 tree or comma-separated trees (default: config haplogrep_tree, "
+        help=f"Haplogrep 3 tree(s), comma-separated (default: config haplogrep_tree, "
         f"else {DEFAULT_TREE}, PhyloTree 17 Forensic Update). Built-in: {', '.join(TREE_IDS)}, "
         "or a config.toml [mt_trees.<id>] tree. "
-        "mitotree-rcrs is FamilyTreeDNA Mitotree (non-commercial use only).",
+        "mitotree-rcrs is FamilyTreeDNA Mitotree (non-commercial use only). "
+        "yfull-mtree-rcrs (YFull) always runs.",
         config_key="haplogrep_tree",
         exclusive="tree",
     )

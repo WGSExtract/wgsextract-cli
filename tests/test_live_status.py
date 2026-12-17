@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -48,7 +49,7 @@ def _wait_for(predicate, timeout: float = 5.0) -> None:
     deadline = time.monotonic() + timeout
     while not predicate():
         assert time.monotonic() < deadline, "timed out"
-        time.sleep(0.01)
+        time.sleep(0.005)
 
 
 @contextlib.contextmanager
@@ -87,9 +88,36 @@ def test_the_line_shows_the_step_and_clears_before_other_output():
 
 
 def test_the_line_names_the_running_tool():
-    with _terminal() as tty:
-        with live_status.LiveStatus("call small", tty, delay=0, interval=0.01):
-            run_command([sys.executable, "-c", "import time; time.sleep(0.3)"])
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(5.0)
+        port = listener.getsockname()[1]
+
+        def _release_when_named(tty: _Tty) -> None:
+            with contextlib.suppress(OSError):
+                peer, _ = listener.accept()
+                with peer:
+                    _wait_for(lambda: "call small: python" in tty.getvalue())
+
+        with _terminal() as tty:
+            releaser = threading.Thread(
+                target=_release_when_named, args=(tty,), daemon=True
+            )
+            releaser.start()
+            with live_status.LiveStatus("call small", tty, delay=0, interval=0.01):
+                run_command(
+                    [
+                        sys.executable,
+                        "-c",
+                        (
+                            "import socket; "
+                            f"s = socket.create_connection(('127.0.0.1', {port}), 5); "
+                            "s.recv(1); s.close()"
+                        ),
+                    ]
+                )
+            releaser.join(timeout=5.0)
     assert "call small: python" in tty.getvalue()
 
 
@@ -157,10 +185,10 @@ def test_a_started_tool_has_written_everything_once_it_has_finished(
 ):
     """Once wait() or poll() says a popen'd tool is done, its relayed output
     is on the terminal, ahead of whatever is written next."""
-    _slow_relays(monkeypatch, 0.3)
+    _slow_relays(monkeypatch, 0.05)
     with _pty_terminal() as (terminal, _side, received):
         with live_status.LiveStatus("call small", terminal, delay=0, interval=0.01):
-            finish(popen([sys.executable, "-c", "print('done')"]))
+            finish(popen(["sh", "-c", "printf 'done\\n'"]))
             sys.stdout.write("next\n")
         _wait_for(lambda: b"next" in received and b"done" in received)
     assert _screen(received.decode()) == ["done", "next"]
@@ -170,13 +198,13 @@ def test_a_started_tool_has_written_everything_once_it_has_finished(
 def test_a_timed_wait_counts_relaying_against_its_timeout(monkeypatch):
     """The tool exits within the timeout, its relay only after it: the
     timeout covers both, not each in turn."""
-    _slow_relays(monkeypatch, 1.4)
-    tool = [sys.executable, "-c", "import time; time.sleep(0.6); print('done')"]
+    _slow_relays(monkeypatch, 0.35)
+    tool = ["sh", "-c", "sleep 0.15; printf 'done\\n'"]
     with _pty_terminal() as (terminal, _side, _received):
         with live_status.LiveStatus("call small", terminal, delay=0, interval=0.01):
             process = popen(tool)
             with pytest.raises(subprocess.TimeoutExpired):
-                process.wait(timeout=1.0)
+                process.wait(timeout=0.25)
             assert process.poll() is None
             assert process.wait(timeout=5) == 0
 
@@ -194,7 +222,9 @@ def test_1213_cancellation_stops_relay_after_launcher_exits():
                 assert process.wait(timeout=1) == 0
             finally:
                 with contextlib.suppress(ProcessLookupError):
-                    os.killpg(process.pid, signal.SIGKILL)
+                    from wgsextract_cli.core.process_registry import safe_killpg
+
+                    safe_killpg(process.pid, signal.SIGKILL)
 
 
 def _read(fd: int) -> bytes:
@@ -224,7 +254,7 @@ def test_only_long_commands_at_a_terminal_without_json_or_quiet_get_it(
     assert not shown(_namespace(json=True), "microarray")
     assert not shown(_namespace(quiet=True), "microarray")
     assert not shown(_namespace(), "info")  # seconds
-    assert not shown(_namespace(), "ref download")  # curl draws its own bar
+    assert shown(_namespace(), "ref get")  # Python HTTP download shows live speed
     monkeypatch.setenv("TERM", "dumb")
     assert not shown(_namespace(), "microarray")
     monkeypatch.delenv("TERM")
@@ -260,4 +290,20 @@ def test_heartbeat_counts_reach_the_line_through_progress_events():
                 heartbeat.advance(2)
                 heartbeat.report()
                 _wait_for(lambda: re.search(r"align, \d+s, 2/4 reads", tty.getvalue()))
+    assert _screen(tty.getvalue()) == []
+
+
+def test_download_progress_and_speed_reach_the_line_through_progress_events():
+    from wgsextract_cli.core.download_progress import report_transfer
+
+    with _terminal() as tty:
+        line = live_status.LiveStatus("ref get", tty, delay=0, interval=0.01)
+        with line, dispatch._rendering_progress(line):
+            report_transfer(
+                "hs38.fa.gz",
+                128 * 1024 * 1024,
+                1024 * 1024 * 1024,
+                42_300_000.0,
+            )
+            _wait_for(lambda: "128.0 MiB / 1.0 GiB · 42.3 MB/s" in tty.getvalue())
     assert _screen(tty.getvalue()) == []

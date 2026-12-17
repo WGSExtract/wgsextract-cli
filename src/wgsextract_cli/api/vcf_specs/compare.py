@@ -1,9 +1,10 @@
 """Parameters for local comparisons across labelled VCF samples."""
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from wgsextract_cli.api._params import Params, param
 from wgsextract_cli.api._shared import outdir_param
@@ -44,6 +45,15 @@ class VcfCompareParams(Params):
     """Compare normalized small alleles across two or more local callsets."""
 
     COMMAND = "vcf compare"
+
+    @classmethod
+    def output_directory_inputs(cls, values: Mapping[str, Any]) -> list[Any]:
+        entries = values.get("callset") or ()
+        return (
+            [local_path(entries[0].partition("=")[2])]
+            if entries and "=" in entries[0]
+            else []
+        )
 
     callset: tuple[str, ...] = param(
         help="Local VCF, gVCF or BCF (repeat for at least two labels).",

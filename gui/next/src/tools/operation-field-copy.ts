@@ -54,11 +54,11 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   bed: {
     ...forOps(["annotate/chain", "vcf/compare"], ["next.data.field.bed"]),
     ...forOps(["vcf/filter", "vcf/export"], ["next.data.field.bed", "next.data.field.filter-bed-help"]),
-    "health/target-cnv": ["next.data.field.target-intervals-bed"],
+    "health/target-cnv": ["next.data.field.target-intervals-bed", "next.data.field.target-intervals-bed-help"],
     "ref/regulatory": ["next.data.field.regulatory-bed", "next.data.field.regulatory-bed-help"],
   },
   build: {
-    ...forOps(["ancestry/admixture", "ancestry/roh", "extract/hirisplex-s", "lookup"], inputBuild),
+    ...forOps(["ancestry/admixture", "ancestry/roh", "report/hirisplex-s", "lookup/variant"], inputBuild),
     ...forOps(
       ["health/panel/audit", "health/panel/check"],
       ["next.data.recipe.reference-build", "next.data.field.panel-build-help"]
@@ -68,10 +68,10 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     ...forOps(["ref/dbsnp", "ref/gnomad-sv", "ref/yleaf"], onlyThisBuild),
     "health/panel/bed": ["next.data.recipe.reference-build", "next.data.recipe.choose-the-build-used-by-your"],
     "health/pgs": ["next.data.recipe.reference-build", "next.data.recipe.the-build-of-the-variant-file"],
-    "info/gene": ["next.data.field.gene-annotation-build", "next.data.field.gene-annotation-build-help"],
+    "lookup/gene": ["next.data.field.gene-annotation-build", "next.data.field.gene-annotation-build-help"],
     "lineage/y-private": ["next.data.recipe.reference-build", "next.data.field.y-private-build-help"],
     "methylation/regions": ["next.data.recipe.reference-build", "next.data.field.methylation-build-help"],
-    "qc/fake-data": ["next.data.field.naming-build"],
+    "dev/fake-data": ["next.data.field.naming-build"],
     "ref/cadd": ["next.data.field.download-build", "next.data.field.cadd-build-help"],
     "ref/regulatory": ["next.data.field.bed-build"],
   },
@@ -89,12 +89,12 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   },
   force: {
     ...forOps(["lineage/y", "lineage/y-private", "lineage/y-str"], yForce),
-    "example-genome/download": ["next.data.field.redownload", "next.data.field.redownload-help"],
+    "library/examples": ["next.data.field.redownload", "next.data.field.redownload-help"],
     "qc/multiqc": ["next.data.recipe.replace-an-existing-report", "next.data.recipe.allow-the-new-multiqc-report-to"],
     "annotate/vep": ["next.data.field.rerun-existing-output"],
   },
   formats: {
-    "extract/region": ["next.data.recipe.output-formats", "next.data.recipe.choose-whether-to-save-aligned-reads"],
+    "reads/region": ["next.data.recipe.output-formats", "next.data.recipe.choose-whether-to-save-aligned-reads"],
     microarray: ["next.data.recipe.output-formats", "next.data.field.microarray-formats-help"],
     "microarray/merge": ["next.data.field.export-formats", "next.data.field.export-formats-help"],
   },
@@ -114,27 +114,23 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "methylation/regions": ["next.data.recipe.include-hydroxymethylation", "next.data.field.regions-5hmc-help"],
   },
   install: {
-    "ref/library": ["next.data.field.install"],
-    "ref/test-genome": ["next.data.field.install-test-genome", "next.data.field.install-test-genome-help"],
+    "library/examples": ["next.data.field.install-test-genome", "next.data.field.install-test-genome-help"],
   },
   long_read: {
     ...forOps(["reads/align", "reads/realign"], ["next.data.field.long-read"]),
     ...forOps(["call/all", "call/sv"], svLongRead),
   },
   mimalloc: {
-    "bam/to-cram": ["next.data.field.mimalloc", "next.data.field.mimalloc-help"],
+    "reads/convert": ["next.data.field.mimalloc", "next.data.field.mimalloc-help"],
     ...forOps(["call/small"], ["next.data.field.mimalloc-bcftools", "next.data.field.mimalloc-bcftools-help"]),
   },
   min_depth: {
-    "info/calculate-coverage": [
-      "next.data.field.low-coverage-threshold",
-      "next.data.field.low-coverage-threshold-help",
-    ],
-    "info/gene": ["next.data.recipe.minimum-depth", "next.data.field.callable-depth-help"],
+    "qc/coverage": ["next.data.field.low-coverage-threshold", "next.data.field.low-coverage-threshold-help"],
+    "lookup/gene": ["next.data.recipe.minimum-depth", "next.data.field.callable-depth-help"],
     "vcf/trio": ["next.data.recipe.minimum-depth", "next.data.recipe.when-using-bam-or-cram-require"],
   },
   min_dp: {
-    "extract/hirisplex-s": ["next.guided.hirisplex.minReads", "next.guided.hirisplex.minReadsHelp"],
+    "report/hirisplex-s": ["next.guided.hirisplex.minReads", "next.guided.hirisplex.minReadsHelp"],
     microarray: ["next.data.recipe.minimum-read-depth", "next.data.recipe.leave-a-marker-blank-when-it"],
     "consensus/dfasta": ["next.data.recipe.minimum-read-depth", "next.data.field.unread-depth-help"],
   },
@@ -159,9 +155,9 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   },
   platform: {
     ...forOps(["reads/align", "reads/realign"], readsPlatform),
-    "bam/to-ubam": ["next.data.recipe.sequencing-platform", "next.data.field.new-read-group-platform-help"],
-    "sample/set": ["next.data.recipe.sequencing-platform", "next.data.field.sample-platform-help"],
-    "sample/unset": [
+    "reads/convert": ["next.data.recipe.sequencing-platform", "next.data.field.new-read-group-platform-help"],
+    "library/facts/set": ["next.data.recipe.sequencing-platform", "next.data.field.sample-platform-help"],
+    "library/facts/unset": [
       "next.data.recipe.clear-the-saved-sequencing-platform-override",
       "next.data.recipe.remove-the-saved-platform-without-changing",
     ],
@@ -180,37 +176,32 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "annotate/vep": ["next.data.field.annotation-preset", "next.data.field.annotation-preset-help"],
   },
   r1: {
-    ...forOps(["bam/to-ubam", "pet-align", "qc/fastp", "reads/archive"], read1),
-    "bam/unalign": ["next.data.recipe.read-fastq-filename", "next.data.recipe.a-bare-name-goes-in-the"],
+    ...forOps(["reads/convert", "qc/fastp", "reads/archive"], read1),
     "reads/align": ["next.data.recipe.read", "next.data.recipe.choose-the-first-fastq-or-a"],
     "reads/realign": ["next.data.recipe.read", "next.data.field.extracted-read-1-help"],
   },
   r2: {
-    ...forOps(
-      ["bam/to-ubam", "pet-align", "qc/fastp", "qc/fastqc", "reads/align", "reads/archive", "reads/realign"],
-      read2
-    ),
-    "bam/unalign": ["next.data.recipe.read-fastq-filename-2", "next.data.recipe.a-bare-name-goes-in-the"],
+    ...forOps(["reads/convert", "qc/fastp", "qc/fastqc", "reads/align", "reads/archive", "reads/realign"], read2),
   },
   sample: {
     ...forOps(
       [
-        "analyze/comprehensive",
+        "workflow/run",
         "ancestry/admixture",
         "ancestry/roh",
-        "extract/hirisplex-s",
+        "report/hirisplex-s",
         "health/callability",
         "health/panel/audit",
         "health/pgs",
         "health/pgx",
-        "info/gene",
+        "lookup/gene",
         "lineage/mt",
         "lineage/y",
         "lineage/y-private",
-        "lookup",
+        "lookup/variant",
         "microarray",
         "consensus/dfasta",
-        "report",
+        "report/make",
         "annotate/chain",
         "annotate/clinvar",
         "vcf/compare",
@@ -228,7 +219,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
       ["reads/align", "reads/realign"],
       ["next.data.recipe.sample-name", "next.data.recipe.written-to-the-read-group-of"]
     ),
-    "bam/to-ubam": readGroupSample,
+    "reads/convert": readGroupSample,
     "consensus/to-gvcf": [
       "next.data.recipe.output-vcf-sample-name",
       "next.data.recipe.name-the-genotype-column-written-to",
@@ -238,9 +229,9 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   sex: {
     "health/panel/audit": ["next.data.field.calibration-sex", "next.data.field.calibration-sex-help"],
     "health/repeats": ["next.data.recipe.sex-for-ploidy", "next.data.field.repeat-sex-help"],
-    "mygenomes/set": ["next.data.field.tester-sex"],
-    "sample/set": ["next.data.recipe.sample-sex", "next.data.recipe.set-this-fact-for-the-sample"],
-    "sample/unset": [
+    "library/set": ["next.data.field.tester-sex"],
+    "library/facts/set": ["next.data.recipe.sample-sex", "next.data.recipe.set-this-fact-for-the-sample"],
+    "library/facts/unset": [
       "next.data.recipe.clear-the-saved-sex-override",
       "next.data.recipe.remove-the-saved-sex-without-changing",
     ],
@@ -251,14 +242,14 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   },
   species: {
     ...forOps(["vep/delete", "vep/download", "vep/verify"], ["next.data.recipe.species"]),
-    "pet-align": ["next.data.recipe.species", "next.data.recipe.choose-the-species-whose-reference-should"],
+    "reads/align": ["next.data.recipe.species", "next.data.recipe.choose-the-species-whose-reference-should"],
   },
   target: {
-    "extract/region": ["next.data.recipe.chromosomes", "next.data.recipe.choose-the-chromosome-set-to-extract"],
+    "reads/region": ["next.data.recipe.chromosomes", "next.data.recipe.choose-the-chromosome-set-to-extract"],
     "microarray/liftover": ["next.data.recipe.target-build", "next.data.recipe.choose-the-build-to-write-the"],
   },
   types: {
-    "qc/fake-data": ["next.data.field.fake-data-types"],
+    "dev/fake-data": ["next.data.field.fake-data-types"],
     "call/all": ["next.data.recipe.what-to-call"],
   },
   vcf_input: {
@@ -278,9 +269,8 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
         "annotate/gerp",
         "annotate/gnomad",
         "annotate/gtex",
-        "vcf/gvcf-to-vcf",
+        "vcf/convert",
         "vcf/index",
-        "vcf/info",
         "vcf/merge",
         "annotate/pharmgkb",
         "annotate/phylop",
@@ -298,12 +288,12 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
       variantFileOverride
     ),
     "health/panel/audit": ["next.data.recipe.variant-file", "next.data.field.panel-audit-vcf-help"],
-    "info/gene": ["next.data.recipe.variant-file", "next.data.field.gene-vcf-help"],
+    "lookup/gene": ["next.data.recipe.variant-file", "next.data.field.gene-vcf-help"],
     "call/impute": ["next.data.recipe.genotype-vcf", "next.data.recipe.use-a-genotype-only-vcf-such"],
     "call/phase": ["next.data.recipe.variant-file", "next.data.recipe.choose-calls-to-phase-together-with"],
   },
   wes: {
-    "info/calculate-coverage": ["next.data.field.wes", "next.data.field.coverage-wes-help"],
+    "qc/coverage": ["next.data.field.wes", "next.data.field.coverage-wes-help"],
     "reads/subset": ["next.data.field.wes", "next.data.field.subset-wes-help"],
     "call/small": ["next.data.field.wes-model", "next.data.field.wes-model-help"],
   },
@@ -316,27 +306,31 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
     t2t: ["next.yfull.t2tLabel", "next.yfull.t2tHelp"],
     y_scope: ["next.data.recipe.y-chromosome-scope", "next.data.recipe.associated-contigs-depend-on-the-verified"],
   },
-  ...Object.fromEntries(
-    ["bam/to-bam", "bam/to-cram", "bam/unalign", "reads/sort", "reads/subset"].map((op) => [op, { gene: geneMap }])
-  ),
+  ...Object.fromEntries(["reads/convert", "reads/sort", "reads/subset"].map((op) => [op, { gene: geneMap }])),
   ...Object.fromEntries(
     ["health/cyp2d6", "health/hla", "health/repeats", "health/smn", "qc/contamination"].map((op) => [
       op,
       { input: grch37Or38Alignment },
     ])
   ),
-  "bam/to-ubam": {
-    input: ["next.data.recipe.input-file", "next.data.recipe.choose-an-aligned-bam-or-cram"],
+  "ancestry/roh": {
+    input: ["next.data.recipe.input-file", "next.data.field.roh-input-help"],
+    min_gq: ["next.data.recipe.minimum-genotype-quality", "next.data.field.roh-min-gq-help"],
+  },
+  "report/hirisplex-s": {
+    input: ["next.data.recipe.input-file", "next.guided.hirisplex.sourceHint"],
   },
   "health/callability": {
     ref: ["next.data.field.reference-library"],
   },
+  "health/paralogs": {
+    input: ["next.data.recipe.input-file", "next.data.field.paralogs-input-help"],
+  },
   "health/pgs": {
     input: ["next.data.recipe.input-file", "next.data.recipe.choose-a-vcf-or-gvcf-if"],
   },
-  "info/calculate-coverage": {
-    status: ["next.data.field.status", "next.data.field.status-help"],
-    table_format: ["next.data.recipe.table-format", "next.data.recipe.choose-the-format-of-the-depth"],
+  "health/target-cnv": {
+    input: ["next.data.recipe.input-file", "next.data.field.target-cnv-input-help"],
   },
   "info/chip": {
     detailed: [
@@ -344,8 +338,9 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
       "next.data.recipe.summarize-calls-by-chromosome-and-save",
     ],
   },
-  "info/coverage-sample": {
-    table_format: ["next.data.recipe.table-format", "next.data.recipe.choose-a-format-to-also-save"],
+  "qc/coverage": {
+    status: ["next.data.field.status", "next.data.field.status-help"],
+    table_format: ["next.data.recipe.table-format", "next.data.recipe.choose-the-format-of-the-depth"],
   },
   "lineage/mt": {
     tree: ["next.data.recipe.reference-tree", "next.data.field.mt-tree-help"],
@@ -354,13 +349,23 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
     base_quality: ["next.data.field.base-quality", "next.data.field.y-base-quality-help"],
     min_reads: ["next.data.recipe.minimum-supporting-reads", "next.data.field.y-min-reads-help"],
   },
+  "lineage/y-private": {
+    input: ["next.data.recipe.input-file", "next.data.field.y-private-input-help"],
+  },
   "lineage/y-str": {
     min_mapq: ["next.data.field.min-mapq", "next.data.field.ystr-min-mapq-help"],
+  },
+  "lookup/variant": {
+    input: ["next.data.recipe.input-file", "next.data.field.lookup-input-help"],
   },
   "methylation/pileup": {
     input: ["next.data.recipe.input-file", "next.data.recipe.choose-a-coordinate-sorted-indexed-bam"],
     context: ["next.data.recipe.target-cytosines", "next.data.recipe.choose-cpg-sites-or-all-cytosines"],
     table_format: ["next.data.recipe.table-format", "next.data.recipe.parquet-also-saves-the-individual-sites"],
+  },
+  "methylation/regions": {
+    input: ["next.data.recipe.input-file", "next.data.field.methylation-regions-input-help"],
+    ref: ["next.data.recipe.reference", "next.data.field.methylation-regions-ref-help"],
   },
   microarray: {
     min_gq: ["next.data.recipe.minimum-genotype-quality", "next.data.field.microarray-min-gq-help"],
@@ -370,18 +375,14 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
   "qc/multiqc": {
     input: ["next.data.recipe.report-manifest-or-folder", "next.data.recipe.choose-a-report-or-result-manifest"],
   },
-  "qc/multiqc-metrics": {
-    input: ["next.data.recipe.result-manifest-or-folder", "next.data.recipe.choose-a-result-manifest-or-a"],
-  },
-  "raw/compare": {
+  "consensus/compare": {
     input: ["next.data.recipe.raw-compare-input", "next.data.recipe.raw-compare-input-help"],
     input2: ["next.data.recipe.raw-compare-input2", "next.data.recipe.raw-compare-input2-help"],
   },
-  "raw/info": {
-    detailed: ["next.data.recipe.include-detailed-file-facts", "next.data.recipe.raw-info-detailed-help"],
+  inspect: {
     verify_md5: ["next.data.recipe.raw-info-verify-md5", "next.data.recipe.raw-info-verify-md5-help"],
   },
-  "raw/phase": {
+  "consensus/phase": {
     input: ["next.data.recipe.child", "next.data.recipe.raw-phase-child-help"],
     mother: ["next.data.recipe.mother", "next.data.recipe.raw-phase-mother-help"],
     father: ["next.data.recipe.father", "next.data.recipe.raw-phase-father-help"],
@@ -390,19 +391,23 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
     input: ["next.data.field.reference-alignment", "next.data.field.reference-alignment-help"],
   },
   "reads/archive": {
-    output: ["next.data.field.archive-output"],
+    output: ["next.data.field.archive-output", "next.data.field.archive-output-help"],
   },
   "reads/basecall": {
     input: ["next.data.recipe.input-file", "next.data.recipe.choose-a-pod5-file-or-a"],
+  },
+  "reads/convert": {
+    input: ["next.data.recipe.input-file", "next.data.field.reads-convert-input-help"],
   },
   "reads/merge": {
     inputs: ["next.data.recipe.input-files", "next.data.recipe.choose-two-or-more-coordinate-sorted"],
   },
   "reads/restore": {
+    input: ["next.data.recipe.input-file", "next.data.field.restore-input-help"],
     output: ["next.data.field.restored-read-1", "next.data.field.restored-read-1-help"],
   },
   "ref/index": { ref: ["next.data.recipe.reference-fasta", "next.data.recipe.choose-the-fasta-file-to-index"] },
-  report: { input: ["next.data.recipe.input-file", "next.data.field.report-input-help"] },
+  "report/make": { input: ["next.data.recipe.input-file", "next.data.field.report-input-help"] },
   "annotate/chain": {
     table_format: ["next.data.recipe.table-format", "next.data.recipe.choose-the-format-used-when-you"],
   },
@@ -414,6 +419,10 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
   "call/impute": { input: ["next.data.recipe.input-file", "next.data.field.impute-input-help"] },
   "call/sv": {
     caller: ["next.data.recipe.caller", "next.data.field.sv-caller-help"],
+  },
+  "vcf/compare": {
+    ref: ["next.data.recipe.reference", "next.data.field.compare-ref-help"],
+    reference_evidence: ["next.data.field.reference-evidence", "next.data.field.compare-reference-evidence-help"],
   },
   "vcf/trio": {
     proband: ["next.data.recipe.child", "next.data.recipe.choose-the-child-s-vcf-or"],

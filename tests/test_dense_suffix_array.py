@@ -1,4 +1,4 @@
-"""wgse-bwa's optional dense suffix-array file (#543): `ref dense-sa` builds,
+"""wgse-bwa's optional dense suffix-array file (#543): `ref index --dense-sa` builds,
 lists and deletes it, and `align`/`realign` have wgse-bwa read it only when
 asked (--dense-suffix-array or config dense_suffix_array).
 
@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.alignment_test_helpers import _old_alignment
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
 from tests.htslib_helpers import write_fasta
 from tests.prepared_data import copy_prepared, sparse_truncate
@@ -34,7 +35,6 @@ from tests.test_native_aligners import (  # noqa: F401 (fixtures)
     apple_silicon,
     linux_x86_64,
 )
-from tests.test_realign import _old_alignment
 from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core import dense_suffix_array
@@ -438,7 +438,7 @@ def test_the_estimate_counts_the_file_as_index_memory(tmp_path):
 
 
 def _ref_dense_sa(*options):
-    return _run("ref", "dense-sa", *options)
+    return _run("ref", "index", "--dense-sa", *options)
 
 
 def test_ref_dense_sa_builds_lists_and_deletes_the_file(tmp_path, bwa_bin):

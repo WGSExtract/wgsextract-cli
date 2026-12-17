@@ -6,12 +6,19 @@ import random
 import re
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.disk_volumes import GIB, Volumes
 from tests.fake_tool_launchers import python_tool
-from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam, write_fasta
+from tests.fakes.in_process_cli import run_cli_in_process
+from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
+from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_pipeline_helpers import cached_lazy_parser
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands import align
 from wgsextract_cli.commands.align import AlignJob
 from wgsextract_cli.commands.info.metrics import determine_sequencer
@@ -19,10 +26,24 @@ from wgsextract_cli.core import results
 from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.alignment import sequencing as sequencing
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.core.dependencies import clear_tool_caches
+from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 UUID = "a18d071b-8bb9-42fe-b929-1f24cfe1d052"
+
+
+@pytest.fixture(autouse=True)
+def _fast_ont_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_tool_version_cache(monkeypatch)
+    cached_lazy_parser()
+    orig_build_parser = cli_parser.build_parser
+
+    def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
+        if lazy:
+            return cached_lazy_parser()
+        return orig_build_parser(lazy=False)
+
+    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
 
 
 @pytest.mark.parametrize(
@@ -67,10 +88,74 @@ def test_ont_gpu_refuses_to_drop_modification_tags():
         align.select_aligner(AlignJob(platform="ont", gpu=True))
 
 
-@pytest.fixture
-def genome_ref(tmp_path):
+@pytest.fixture(scope="session")
+def _genome_ref_cache(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[str, Path, bool]:
     genome = "".join(random.Random(3).choices("ACGT", k=3000))
-    return genome, write_fasta(tmp_path / "ref.fa", {"chr1": genome})
+    samtools = get_tool_path("samtools")
+    if not samtools:
+        return genome, shared_basetemp_cache(tmp_path_factory, "ont-genome-ref"), False
+    seq = genome[500:2500]
+
+    def build(root: Path) -> None:
+        write_fasta(root / "ref.fa", {"chr1": genome})
+        sam_to_bam(
+            [
+                "@RG\tID:r\tPL:ONT\tSM:s",
+                f"{UUID}\t4\t*\t0\t0\t*\t*\t0\t0\t{seq}\t{'I' * len(seq)}",
+            ],
+            root / "ont.bam",
+        )
+        sam_to_bam(
+            [f"{UUID}\t4\t*\t0\t0\t*\t*\t0\t0\t{seq}\t{'I' * len(seq)}"],
+            root / "ont_norg.bam",
+        )
+
+    cached = atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "ont-genome-ref"),
+        f"v2:{UUID}:3000".encode(),
+        source_files=[Path(__file__)],
+        tools=[samtools],
+        names=(
+            "ref.fa",
+            "ref.fa.fai",
+            "ont.bam",
+            "ont.bam.bai",
+            "ont_norg.bam",
+            "ont_norg.bam.bai",
+        ),
+        build=build,
+    )
+    return genome, cached, True
+
+
+@pytest.fixture
+def genome_ref(tmp_path: Path, _genome_ref_cache: tuple[str, Path, bool]):
+    genome, cached, ready = _genome_ref_cache
+    if not ready:
+        return genome, write_fasta(tmp_path / "ref.fa", {"chr1": genome})
+    ref = tmp_path / "ref.fa"
+    shutil.copy2(cached / "ref.fa", ref)
+    shutil.copy2(cached / "ref.fa.fai", tmp_path / "ref.fa.fai")
+    return genome, ref
+
+
+def _copy_ont_bam(
+    tmp_path: Path, _genome_ref_cache: tuple[str, Path, bool], *, with_rg: bool = True
+) -> str:
+    genome, cached, ready = _genome_ref_cache
+    dest = tmp_path / "ont.bam"
+    if ready:
+        src_name = "ont.bam" if with_rg else "ont_norg.bam"
+        shutil.copy2(cached / src_name, dest)
+        shutil.copy2(cached / f"{src_name}.bai", tmp_path / "ont.bam.bai")
+        return str(dest)
+    seq = genome[500:2500]
+    lines = [f"{UUID}\t4\t*\t0\t0\t*\t*\t0\t0\t{seq}\t{'I' * len(seq)}"]
+    if with_rg:
+        lines.insert(0, "@RG\tID:r\tPL:ONT\tSM:s")
+    return sam_to_bam(lines, dest)
 
 
 def _onto(genome: str, qname: str) -> str:
@@ -192,17 +277,10 @@ def test_platform_follows_an_input_replaced_in_place(tmp_path):
 @needs_tools("samtools", "minimap2")
 @pytest.mark.parametrize("skip_preflight", [False, True])
 def test_ont_realign_honors_disk_space_preflight(
-    tmp_path, monkeypatch, genome_ref, skip_preflight
+    tmp_path, monkeypatch, genome_ref, _genome_ref_cache, skip_preflight
 ):
-    genome, ref = genome_ref
-    seq = genome[500:2500]
-    bam = sam_to_bam(
-        [
-            "@RG\tID:r\tPL:ONT\tSM:s",
-            f"{UUID}\t4\t*\t0\t0\t*\t*\t0\t0\t{seq}\t{'I' * len(seq)}",
-        ],
-        tmp_path / "ont.bam",
-    )
+    _, ref = genome_ref
+    bam = _copy_ont_bam(tmp_path, _genome_ref_cache, with_rg=True)
     out = tmp_path / "out"
     out.mkdir()
     volumes = Volumes(monkeypatch)
@@ -225,19 +303,12 @@ def test_ont_realign_honors_disk_space_preflight(
 
 @needs_tools("samtools", "minimap2")
 def test_ont_realign_reports_ample_disk_space_without_a_warning(
-    tmp_path, genome_ref, caplog
+    tmp_path, genome_ref, _genome_ref_cache, caplog
 ):
     """Issue #549: long-read realigns warned "~N GB free space required"
     with room to spare; only a shortfall is worth a warning."""
-    genome, ref = genome_ref
-    seq = genome[500:2500]
-    bam = sam_to_bam(
-        [
-            "@RG\tID:r\tPL:ONT\tSM:s",
-            f"{UUID}\t4\t*\t0\t0\t*\t*\t0\t0\t{seq}\t{'I' * len(seq)}",
-        ],
-        tmp_path / "ont.bam",
-    )
+    _, ref = genome_ref
+    bam = _copy_ont_bam(tmp_path, _genome_ref_cache, with_rg=True)
     caplog.set_level(logging.INFO)
     run_wgsextract("reads", "realign", "--input", bam, "--ref", str(ref), "--outdir",
                    str(tmp_path / "out"), "--threads", "1", "--memory", "256M")  # fmt: skip
@@ -245,35 +316,21 @@ def test_ont_realign_reports_ample_disk_space_without_a_warning(
     assert disk and all(r.levelno < logging.WARNING for r in disk)
 
 
-def _main_json(capsys, *argv: str) -> tuple[int, dict, str]:
+def _main_json(_capsys, *argv: str) -> tuple[int, dict, str]:
     """Run the CLI with --json: its exit status, result document and log."""
-    from wgsextract_cli.main import main
-
-    try:
-        main([*argv, "--json"])
-        code = 0
-    except SystemExit as exit:
-        code = int(exit.code or 0)
-    printed = capsys.readouterr()
-    return code, json.loads(printed.out), printed.err
+    code, out, err = run_cli_in_process([*argv, "--json"])
+    return code, json.loads(out), err
 
 
 @needs_tools("samtools", "minimap2")
 def test_realign_states_its_host_requirement_and_refuses_what_this_computer_lacks(
-    tmp_path, monkeypatch, genome_ref, ram, capsys
+    tmp_path, monkeypatch, genome_ref, _genome_ref_cache, ram, capsys
 ):
     """#690: the whole-genome ONT realign of #431 found its disk and RAM
     needs by running into them. realign now states them in one line before
     it starts and refuses a computer without them, unless --no-preflight."""
-    genome, ref = genome_ref
-    seq = genome[500:2500]
-    bam = sam_to_bam(
-        [
-            "@RG\tID:r\tPL:ONT\tSM:s",
-            f"{UUID}\t4\t*\t0\t0\t*\t*\t0\t0\t{seq}\t{'I' * len(seq)}",
-        ],
-        tmp_path / "ont.bam",
-    )
+    _, ref = genome_ref
+    bam = _copy_ont_bam(tmp_path, _genome_ref_cache, with_rg=True)
     out = tmp_path / "out"
     out.mkdir()
     volumes = Volumes(monkeypatch)
@@ -312,16 +369,12 @@ def test_realign_states_its_host_requirement_and_refuses_what_this_computer_lack
 
 @needs_tools("samtools", "minimap2")
 def test_ont_realign_warns_before_minimap2_outgrows_memory(
-    tmp_path, monkeypatch, genome_ref
+    tmp_path, monkeypatch, genome_ref, _genome_ref_cache
 ):
     """#428: minimap2 realignments were OOM-killed with no warning; now the
     preflight names settings that fit, and the run continues."""
-    genome, ref = genome_ref
-    seq = genome[500:2500]
-    bam = sam_to_bam(
-        [f"{UUID}\t4\t*\t0\t0\t*\t*\t0\t0\t{seq}\t{'I' * len(seq)}"],
-        tmp_path / "ont.bam",
-    )
+    _, ref = genome_ref
+    bam = _copy_ont_bam(tmp_path, _genome_ref_cache, with_rg=False)
     # Even a tiny input needs minimap2's thread buffers and the pipeline.
     monkeypatch.setattr(alignment_memory, "available_memory", lambda: 3 * GIB // 4)
     out = tmp_path / "out"
@@ -346,6 +399,80 @@ def test_bam_without_read_group_uses_read_name(tmp_path):
     assert sequencing.input_platform(bam) == "ont"
 
 
+@pytest.fixture(scope="session")
+def _mod_tags_cache(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Path]:
+    rng = random.Random(24)
+    genome = "".join(rng.choices("ACGT", k=8000))
+    samtools = get_tool_path("samtools")
+    assert samtools is not None
+    seqs = [
+        genome[500:2500],
+        genome[4000:6000].translate(str.maketrans("ACGT", "TGCA"))[::-1],
+    ]
+    records = [
+        f"{UUID[:-1]}{i}\t4\t*\t0\t0\t*\t*\t0\t0\t{seq}\t{'I' * len(seq)}"
+        "\tMM:Z:C+m,0,1;\tML:B:C,255,128\tMN:i:2000"
+        for i, seq in enumerate(seqs)
+    ]
+
+    def build(root: Path) -> None:
+        write_fasta(root / "ref.fa", {"chr1": genome})
+        write_fasta(
+            root / "masked.fa",
+            {"chr1": genome[:1000] + "N" * 200 + genome[1200:]},
+        )
+        bam = sam_to_bam(
+            ["@SQ\tSN:chr1\tLN:8000", "@RG\tID:r\tPL:ONT\tSM:HG002", *records],
+            root / "ont.bam",
+        )
+        (root / "ont.fq").write_text(
+            "".join(
+                f"@{UUID[:-1]}{i} runid=abc ch=5\tMM:Z:C+m,0,1;"
+                f"\tML:B:C,255,128\tMN:i:2000\n{seq}\n+\n{'I' * len(seq)}\n"
+                for i, seq in enumerate(seqs)
+            ),
+            encoding="utf-8",
+        )
+        mapped = []
+        for i, record in enumerate(records):
+            fields = record.split("\t")
+            fields[1:6] = [
+                str(16 if i else 0),
+                "chr1",
+                str(4001 if i else 501),
+                "60",
+                "2000M",
+            ]
+            fields[9] = genome[4000:6000] if i else genome[500:2500]
+            mapped.append("\t".join(fields))
+        sam_to_bam(["@SQ\tSN:chr1\tLN:8000", *mapped], root / "mapped.bam")
+        original = run_command(
+            [samtools, "fastq", "-T", "MM,ML,MN", bam], capture_output=True
+        ).stdout
+        (root / "original.fq").write_text(original, encoding="utf-8")
+
+    cached = atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "ont-mod-tags"),
+        f"v2:{UUID}:8000".encode(),
+        source_files=[Path(__file__)],
+        tools=[samtools],
+        names=(
+            "ref.fa",
+            "ref.fa.fai",
+            "masked.fa",
+            "masked.fa.fai",
+            "ont.bam",
+            "ont.bam.bai",
+            "ont.fq",
+            "mapped.bam",
+            "mapped.bam.bai",
+            "original.fq",
+        ),
+        build=build,
+    )
+    return genome, cached
+
+
 @needs_tools("samtools", "minimap2")
 @pytest.mark.parametrize(
     ("command", "source_kind"),
@@ -365,57 +492,32 @@ def test_bam_without_read_group_uses_read_name(tmp_path):
     ],
 )
 def test_ont_modification_tags_survive_alignment_and_sort(
-    tmp_path, monkeypatch, command, source_kind
+    tmp_path, monkeypatch, _mod_tags_cache, command, source_kind
 ):
-    rng = random.Random(24)
-    genome = "".join(rng.choices("ACGT", k=8000))
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": genome})
-    seqs = [
-        genome[500:2500],
-        genome[4000:6000].translate(str.maketrans("ACGT", "TGCA"))[::-1],
-    ]
-    records = [
-        f"{UUID[:-1]}{i}\t4\t*\t0\t0\t*\t*\t0\t0\t{seq}\t{'I' * len(seq)}"
-        "\tMM:Z:C+m,0,1;\tML:B:C,255,128\tMN:i:2000"
-        for i, seq in enumerate(seqs)
-    ]
-    bam = sam_to_bam(
-        ["@SQ\tSN:chr1\tLN:8000", "@RG\tID:r\tPL:ONT\tSM:HG002", *records],
-        tmp_path / "ont.bam",
-    )
+    genome, cached = _mod_tags_cache
+    ref = tmp_path / "ref.fa"
+    shutil.copy2(cached / "ref.fa", ref)
+    shutil.copy2(cached / "ref.fa.fai", tmp_path / "ref.fa.fai")
+    bam_path = tmp_path / "ont.bam"
+    shutil.copy2(cached / "ont.bam", bam_path)
+    shutil.copy2(cached / "ont.bam.bai", tmp_path / "ont.bam.bai")
+    bam = str(bam_path)
     assert sequencing.input_platform(bam) == "ont"
     reads = bam
     if source_kind == "fastq":
         path = tmp_path / "ont.fq"
-        path.write_text(
-            "".join(
-                f"@{UUID[:-1]}{i} runid=abc ch=5\tMM:Z:C+m,0,1;"
-                f"\tML:B:C,255,128\tMN:i:2000\n{seq}\n+\n{'I' * len(seq)}\n"
-                for i, seq in enumerate(seqs)
-            ),
-            encoding="utf-8",
-        )
+        shutil.copy2(cached / "ont.fq", path)
         reads = str(path)
     elif source_kind.startswith("cram"):
-        mapped = []
-        for i, record in enumerate(records):
-            fields = record.split("\t")
-            fields[1:6] = [
-                str(16 if i else 0),
-                "chr1",
-                str(4001 if i else 501),
-                "60",
-                "2000M",
-            ]
-            fields[9] = genome[4000:6000] if i else genome[500:2500]
-            mapped.append("\t".join(fields))
-        mapped_bam = sam_to_bam(
-            ["@SQ\tSN:chr1\tLN:8000", *mapped], tmp_path / "mapped.bam"
-        )
+        mapped_bam = tmp_path / "mapped.bam"
+        shutil.copy2(cached / "mapped.bam", mapped_bam)
+        shutil.copy2(cached / "mapped.bam.bai", tmp_path / "mapped.bam.bai")
         cram = tmp_path / "ont.cram"
         encoded_with = ref
         if source_kind in {"cram-library", "cram-masked-target"}:
-            encoded_with = write_fasta(tmp_path / "encoding.fa", {"chr1": genome})
+            encoded_with = tmp_path / "encoding.fa"
+            shutil.copy2(cached / "ref.fa", encoded_with)
+            shutil.copy2(cached / "ref.fa.fai", tmp_path / "encoding.fa.fai")
         run_command(
             ["samtools", "view", "-C", "-T", encoded_with, "-o", cram, mapped_bam]
         )
@@ -425,7 +527,8 @@ def test_ont_modification_tags_survive_alignment_and_sort(
                 path.unlink()
             library = tmp_path / "library"
             (library / "genomes").mkdir(parents=True)
-            write_fasta(library / "genomes" / "original.fa", {"chr1": genome})
+            shutil.copy2(cached / "ref.fa", library / "genomes" / "original.fa")
+            shutil.copy2(cached / "ref.fa.fai", library / "genomes" / "original.fa.fai")
             monkeypatch.setitem(settings, "reference_library", str(library))
         else:
             # #299: re-mapping to the encoding build needs no --input-ref.
@@ -438,10 +541,9 @@ def test_ont_modification_tags_survive_alignment_and_sort(
         if source_kind == "cram-masked-target":
             # Same names and lengths as the encoding FASTA, different bases:
             # the CRAM must still decode with the library copy.
-            ref = write_fasta(
-                tmp_path / "masked.fa",
-                {"chr1": genome[:1000] + "N" * 200 + genome[1200:]},
-            )
+            ref = tmp_path / "masked.fa"
+            shutil.copy2(cached / "masked.fa", ref)
+            shutil.copy2(cached / "masked.fa.fai", tmp_path / "masked.fa.fai")
         reads = str(cram)
     out = tmp_path / "result"
     opts = ["--r1", reads] if command == "align" else ["--input", reads]
@@ -481,8 +583,6 @@ def test_ont_modification_tags_survive_alignment_and_sort(
     recovered = run_command(
         ["samtools", "fastq", "-T", "MM,ML,MN", result], capture_output=True
     ).stdout
-    original = run_command(
-        ["samtools", "fastq", "-T", "MM,ML,MN", bam], capture_output=True
-    ).stdout
+    original = (cached / "original.fq").read_text(encoding="utf-8")
     assert recovered == original
     assert result.with_suffix(".bam.bai").exists()

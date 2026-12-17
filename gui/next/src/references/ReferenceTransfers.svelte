@@ -3,7 +3,7 @@
   import { active, fraction, type Job, type JobsApi } from "../jobs/api.ts";
   import { getProgressClaims } from "../jobs/progress-claims.svelte.ts";
   import { jobTitle, numberReported } from "../jobs/details.ts";
-  import { bytes, duration, jobHref } from "../jobs/format.ts";
+  import { bytes, duration, jobHref, transferRate } from "../jobs/format.ts";
   import type { JobsStore } from "../jobs/store.svelte.ts";
   import { jobsText as j, statusLabel } from "../jobs/text.ts";
   import type { ReferenceSection } from "./routes.ts";
@@ -33,11 +33,11 @@
         job.lane === "download" &&
         !excludeIds?.has(job.id) &&
         (section === "examples"
-          ? ["example-genome/download", "ref/test-genome"].includes(job.op)
+          ? job.op === "library/examples"
           : section === "genomes"
             ? job.reference_download?.library === library
             : !job.reference_download &&
-              job.op !== "ref/test-genome" &&
+              job.op !== "library/examples" &&
               (job.op.startsWith("ref/") || job.op.startsWith("vep/")))
     )
   );
@@ -91,6 +91,9 @@
                       bytes(progress.bytes_done),
                       numberReported(progress.bytes_total) ? bytes(progress.bytes_total) : undefined
                     )
+                  : "",
+                numberReported(progress?.bytes_per_second) && progress.bytes_per_second > 0 && !store.disconnected
+                  ? transferRate(progress.bytes_per_second)
                   : "",
                 numberReported(progress?.eta_s) && !store.disconnected
                   ? j.estimate(duration(progress.eta_s), progress.fraction_scope === "job")

@@ -3,23 +3,16 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import {
-  WGSE_ICON_NAMES,
-  fileTagIcon,
-  parseWgseSvg,
-  toolGroupIcon,
-  toolIcon,
-  type WgseIconName,
-} from "../src/icons/wgse-icons.ts";
+import { WGSE_ICON_NAMES, fileTagIcon, parseWgseSvg, toolIcon, type WgseIconName } from "../src/icons/wgse-icons.ts";
 import { jobIcon } from "../src/jobs/details.ts";
-import { catalog, groupOrder } from "../src/tools/catalog.ts";
+import { catalog } from "../src/tools/catalog.ts";
 
 const srcDir = fileURLToPath(new URL("../src/", import.meta.url));
 const svgDir = fileURLToPath(new URL("../src/icons/wgse/", import.meta.url));
 const allowedRoot =
   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">';
 
-test("wgse icon directory matches the finalized 14-icon set and grammar", () => {
+test("wgse icon directory matches the finalized 15-icon set and grammar", () => {
   const files = readdirSync(svgDir)
     .filter((entry) => entry.endsWith(".svg"))
     .sort();
@@ -47,7 +40,7 @@ test("wgse icon directory matches the finalized 14-icon set and grammar", () => 
   }
 });
 
-test("fileTagIcon maps genome, variant, and microarray tags and leaves FASTQ on Lucide", () => {
+test("fileTagIcon maps genome, variant, microarray, dFASTA, and FASTQ tags", () => {
   assert.equal(fileTagIcon("BAM"), "genome");
   assert.equal(fileTagIcon("cram"), "genome");
   assert.equal(fileTagIcon("VCF"), "vcf");
@@ -55,24 +48,15 @@ test("fileTagIcon maps genome, variant, and microarray tags and leaves FASTQ on 
   assert.equal(fileTagIcon("BCF"), "vcf");
   assert.equal(fileTagIcon("RAW"), "microarray");
   assert.equal(fileTagIcon("KIT"), "microarray");
-  assert.equal(fileTagIcon("FASTQ"), undefined);
+  assert.equal(fileTagIcon("dFASTA"), "dfasta");
+  assert.equal(fileTagIcon("FASTQ"), "fastq");
+  assert.equal(fileTagIcon("fastq"), "fastq");
   assert.equal(fileTagIcon("UNKNOWN"), undefined);
 });
 
-test("tool and category icon mappings cover real catalog entries and finalized icon names", () => {
+test("tool icon mappings cover real catalog entries and finalized icon names", () => {
   const validNames = new Set<string>(WGSE_ICON_NAMES);
   const catalogSlugs = new Set(catalog.map((entry) => entry.slug));
-
-  for (const group of groupOrder) {
-    const icon = toolGroupIcon(group);
-    if (icon !== undefined) assert.ok(validNames.has(icon), `Invalid group icon ${icon} for ${group}`);
-  }
-  assert.equal(toolGroupIcon("Align"), "reference-genome");
-  assert.equal(toolGroupIcon("Call variants"), "vcf");
-  assert.equal(toolGroupIcon("Quality"), "coverage");
-  assert.equal(toolGroupIcon("Extract"), "chromosome");
-  assert.equal(toolGroupIcon("Lineage"), "haplogroup");
-  assert.equal(toolGroupIcon("Files"), undefined);
 
   const expectedToolIcons: ReadonlyArray<readonly [string, WgseIconName | undefined]> = [
     ["realign", "reference-genome"],

@@ -2,16 +2,20 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import { defaultPolicy, isHealthGatedTask, isUngatedAdvancedTask } from "../../app/shared/policy.ts";
 import type { GenomeFile, Person } from "../src/library.ts";
 import { activeLocale, setLocale, type Locale } from "../src/locale.ts";
 import { setUseNamesInLinks, syncRouteEntities } from "../src/router.ts";
 import { maternalTool } from "../src/sample-sex.ts";
+import { searchEntries } from "../src/search.ts";
 import { personTaskHref, topTasks } from "../src/tasks/person.ts";
 import { taskById, taskForTool, taskGroups, taskOnlyTools, tasks } from "../src/tasks/registry.ts";
 import { geneHref, taskHref, tasksHref, toolTaskHref } from "../src/tasks/routes.ts";
 import { partOps, taskSearchText, wrappedTool } from "../src/tasks/task-tools.ts";
 import { entrySlugs } from "../src/caller-batch/matrix.ts";
 import { catalog, toolForOperation } from "../src/tools/catalog.ts";
+import { compactRecipes } from "../src/tools/compatibility.ts";
+import { fileRecipeHidden } from "../src/tools/file-recipes.ts";
 import { recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
 import type { FieldSchema } from "../src/tools/schema.ts";
 import { conversionJobParams } from "../src/guided/convert-jobs.ts";
@@ -55,10 +59,11 @@ test("#2301: every operation reachable from the old tool catalog maps to a task"
 
 test("#2301: nothing is command-line only; every API operation has a task or its own page", () => {
   // Reference, program and example data stay on their own pages; the caller matrix runs the bcftools callers.
-  const ownPage = /^(?:ref|deps|example-genome)\/|^vep\/(?:download|delete|verify)$/;
+  const ownPage =
+    /^(?:ref|tools)\/|^library\/(?:examples|list|show|scan|add|remove|set)$|^vep\/(?:download|delete|verify)$/;
   const callerMatrix = new Set(["call/small"]);
   // A generator of small fake genomes for tests, not a person's task.
-  const developerOnly = new Set(["qc/fake-data"]);
+  const developerOnly = new Set(["dev/fake-data"]);
   const reachable = new Set(tasks.flatMap((task) => task.parts.flatMap(partOps)));
   const missing = Object.keys(apiSchema()).filter(
     (op) => !reachable.has(op) && !ownPage.test(op) && !callerMatrix.has(op) && !developerOnly.has(op)
@@ -104,7 +109,7 @@ test("#2301: inline guided options cover the schema without duplicating a curate
     { op: "microarray", curated: microarrayControls },
     { op: "reads/extract", slug: "yfull", curated: genomeExportControls("reads/extract") },
     { op: "consensus/dfasta", slug: "diploid-consensus", curated: genomeExportControls("consensus/dfasta") },
-    ...conversions.map(({ op }) => ({ op, curated: conversionControls(op) })),
+    ...conversions.map(({ op, to }) => ({ op, curated: conversionControls(op, to) })),
     ...ancestry.parts.flatMap((part) => partOps(part).map((op) => ({ op, curated: ancestryControls(op, false) }))),
     { op: "ancestry/admixture", curated: ancestryControls("ancestry/admixture", true) },
   ];
@@ -131,22 +136,23 @@ test("#2301: inline guided options cover the schema without duplicating a curate
 
 test("guided Convert and Microarray payloads use only fields in the CLI catalog", () => {
   const api = apiSchema();
-  for (const { op, for: source } of conversions) {
+  for (const choice of conversions) {
+    const { id, op, for: source } = choice;
     const inputs = [];
     if (source !== "CRAM") inputs.push("/fixture/source.bam");
     if (source !== "BAM") inputs.push("/fixture/source.cram");
-    if (op === "bam/to-ubam") inputs.push("/fixture/source.fq.gz");
+    if (id === "ubam") inputs.push("/fixture/source.fq.gz");
     for (const input of inputs) {
       const request = convertRequest({
         input,
-        op,
+        choice,
         reference: "/fixture/ref.fa",
         outdir: "/fixture/results",
         version: "3.1",
         threads: 4,
         percent: 10,
       });
-      assert.ok(request, `${op}: ${input}`);
+      assert.ok(request, `${op} (${id}): ${input}`);
       const params = conversionJobParams(op, request, "one");
       const opSpec = api[op];
       assert.ok(opSpec, op);
@@ -199,7 +205,6 @@ test("#2301: expert actions and capabilities that were CLI-only have tasks", () 
     ["annotate/custom", "copy-annotations"],
     ["annotate/chain", "annotation-chain"],
     ["health/panel/audit", "panel-audit"],
-    ["qc/multiqc-metrics", "multiqc-metrics"],
   ]);
   for (const [op, id] of advanced) {
     const tool = toolForOperation(op);
@@ -209,11 +214,11 @@ test("#2301: expert actions and capabilities that were CLI-only have tasks", () 
     assert.equal(match?.task.group, "advanced", op);
   }
   const formerlyCliOnly = new Map([
-    ["lookup", "gene"],
+    ["lookup/variant", "gene"],
     ["reads/archive", "save-space"],
     ["lineage/y-private", "private-y"],
     ["ancestry/roh", "roh"],
-    ["report-delta", "report-changes"],
+    ["report/diff", "report-changes"],
   ]);
   for (const [op, id] of formerlyCliOnly) {
     const tool = toolForOperation(op);
@@ -236,6 +241,11 @@ test("#2301: the registry is consistent: unique ids, known groups, known tools a
   for (const task of tasks) {
     assert.ok(taskGroups.includes(task.group), task.id);
     assert.equal(Boolean(task.health), task.group === "health", `${task.id}: health tasks are the health group`);
+    assert.equal(
+      Boolean(task.health),
+      isHealthGatedTask(task.id),
+      `${task.id}: health flag must come from policy clinical.health_gate.gated_tasks`
+    );
     assert.ok(task.parts.length, task.id);
     for (const part of task.parts) {
       const tool = wrappedTool(part.tool);
@@ -263,6 +273,13 @@ test("#2301: the registry is consistent: unique ids, known groups, known tools a
     tasks.filter(({ multiPerson }) => multiPerson).map(({ id }) => id),
     ["relatives", "trio", "several-people"]
   );
+  // Owner-approved #2: panel-audit & roh remain ungated in advanced group.
+  const policyHealthGate = defaultPolicy().clinical.health_gate;
+  assert.ok(policyHealthGate.consent_version >= 1);
+  for (const ungatedId of ["panel-audit", "roh"]) {
+    assert.equal(Boolean(taskById(ungatedId)?.health), false, `${ungatedId} must stay ungated`);
+    assert.equal(isUngatedAdvancedTask(ungatedId), true);
+  }
 });
 
 test("#2301: task names, descriptions and groups resolve in every locale, with Classic names in search", (t) => {
@@ -320,13 +337,13 @@ test("#2301: task routes carry the person, file and wrapped tool", (t) => {
   assert.equal(toolTaskHref("sort-index", { op: "reads/index" }), "/next/task/check?tool=sort-index&op=reads%2Findex");
   assert.equal(toolTaskHref("sort-index", { op: "vcf/compress" }), "/next/task/indexes?op=vcf%2Fcompress");
   assert.equal(
-    toolTaskHref("convert-format", { op: "bam/to-cram" }),
-    "/next/task/convert?tool=convert-format&op=bam%2Fto-cram"
+    toolTaskHref("convert-format", { op: "reads/convert" }),
+    "/next/task/convert?tool=convert-format&op=reads%2Fconvert"
   );
   assert.equal(toolTaskHref("gene", { person }), `/next/gene/${p}`);
   assert.equal(
-    toolTaskHref("gene", { op: "info/gene", receipt: "job-1" }),
-    "/next/task/gene?op=info%2Fgene&receipt=job-1"
+    toolTaskHref("gene", { op: "lookup/gene", receipt: "job-1" }),
+    "/next/task/gene?op=lookup%2Fgene&receipt=job-1"
   );
   assert.equal(geneHref(), "/next/gene");
   assert.equal(taskHref("check", { fileSegment: "reads-def456" }), "/next/task/check/unassigned/reads-def456");
@@ -407,4 +424,82 @@ test("#2324: dFASTA inputs unlock microarray, ancestry, check, health and dFASTA
     const entry = taskById(id);
     assert.ok(entry?.kinds.includes("DFASTA"), `${id} must support DFASTA`);
   }
+});
+
+test("#2301: every reachable task operation has a curated recipe in all locales and keeps every schema field", (t) => {
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+  const api = apiSchema();
+  const managed = new Set(["network", "allow_large_download", "download"]);
+  const seen = new Map<string, { op: string; slug: string }>();
+  for (const entry of tasks) {
+    for (const part of entry.parts) {
+      const tool = wrappedTool(part.tool);
+      assert.ok(tool, `${entry.id}: missing tool ${part.tool}`);
+      const ops = tool.slug === "scores" ? [scoresOp, ...partOps(part)] : partOps(part);
+      for (const op of ops) seen.set(`${tool.slug}:${op}`, { op, slug: tool.slug });
+    }
+  }
+  for (const locale of LOCALES) {
+    setLocale(locale);
+    for (const { op, slug } of seen.values()) {
+      const curated = recipeFor(op, slug);
+      assert.ok(curated, `${slug} / ${op} must have a curated recipe`);
+      for (const [key, value] of [
+        ["action", curated.action],
+        ["output", curated.output],
+        ["summary", curated.summary],
+        ["lesson", curated.lesson],
+      ] as const) {
+        assert.ok(value.trim() && !value.startsWith("next."), `${slug}/${op} ${key} [${locale}]: ${value}`);
+      }
+    }
+  }
+  setLocale("en");
+  for (const { op, slug } of seen.values()) {
+    const spec = api[op];
+    if (!spec) continue;
+    const curated = recipeFor(op, slug);
+    assert.ok(curated);
+    const resolved = resolveRows({ properties: spec.fields, required: spec.required }, curated, op);
+    const hidden = new Set(fileRecipeHidden(op));
+    assert.deepEqual(
+      resolved.map(({ name }) => name).sort(),
+      Object.keys(spec.fields)
+        .filter((name) => !managed.has(name) && !hidden.has(name))
+        .sort(),
+      `${slug}/${op}: curated form must keep every schema field accessible`
+    );
+  }
+});
+
+test("#2301: Phase 3 i18n leaves no #2301 i18n-ignore placeholders in de, fr, or pt-BR", () => {
+  for (const locale of ["de", "fr", "pt-BR"] as const) {
+    const raw = readFileSync(new URL(`../../resources/BuiltinStrings/strings.${locale}.toml`, import.meta.url), "utf8");
+    const placeholders = raw
+      .split(/\r?\n/)
+      .filter((line) => /#2301/.test(line) || (line.startsWith('"next.tasks.') && /i18n-ignore/.test(line)));
+    assert.deepEqual(placeholders, [], `${locale} still has #2301 or next.tasks.* i18n-ignore placeholders`);
+  }
+});
+
+test("#2301: Phase 3 cleanup removes legacy CLI-catalog group metadata while keeping search and compact ops", (t) => {
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+  setLocale("en");
+
+  for (const entry of catalog) {
+    assert.equal("group" in entry, false, `${entry.slug} must not carry legacy CLI-catalog group metadata`);
+  }
+  assert.equal(compactRecipes.size, 54);
+  assert.equal(compactRecipes.has("reads/sort"), true);
+  assert.equal(compactRecipes.has("lineage/y"), true);
+  assert.equal(compactRecipes.has("call/small"), false);
+
+  const vep = searchEntries("vep", [], [], true).find(({ key }) => key === "tool:vep");
+  assert.equal(vep?.detail, taskById("annotate")?.name);
+  assert.equal(vep?.href, "/next/task/annotate?tool=vep");
+  const deepvariant = searchEntries("deepvariant", [], [], true).find(({ key }) => key === "tool:deepvariant");
+  assert.equal(deepvariant?.detail, taskById("variants")?.name);
+  assert.equal(deepvariant?.href, "/next/task/variants?tool=deepvariant");
 });

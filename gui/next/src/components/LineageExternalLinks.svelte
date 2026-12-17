@@ -16,11 +16,18 @@
   const links = $derived(resultLineageLinks(op, metrics));
 
   function linkLabel(id: LineageExternalLinkId) {
-    return id === "yfull" ? message("next.lineage.links.yfull") : message("next.lineage.links.hras");
+    if (id === "yfull") return message("next.lineage.links.yfull");
+    if (id === "ftdna") return message("next.lineage.links.ftdna");
+    return message("next.lineage.links.hras");
   }
 
   function linkDescription(id: LineageExternalLinkId, value: string) {
     if (id === "hras") return message("next.lineage.links.hrasTitle", { haplogroup: value });
+    if (id === "ftdna") {
+      return kind === "mt"
+        ? message("next.lineage.links.ftdnaMtTitle", { haplogroup: value })
+        : message("next.lineage.links.ftdnaYTitle", { haplogroup: value });
+    }
     return kind === "mt"
       ? message("next.lineage.links.yfullMtTitle", { haplogroup: value })
       : message("next.lineage.links.yfullYTitle", { haplogroup: value });
@@ -44,7 +51,36 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--sp-2);
-    margin-block-start: var(--sp-2);
+    gap: 5px;
+    margin-block-start: var(--sp-1);
+  }
+  .lineage-external-links :global(.ui-button) {
+    gap: 5px;
+    min-height: 26px;
+    padding: 3px 8px;
+    border: 1px solid var(--c-border);
+    border-radius: var(--r-pill);
+    background: var(--c-surface-2);
+    color: var(--c-text-2);
+    font-size: var(--fs-xs);
+    font-weight: 550;
+    line-height: 1.2;
+    white-space: nowrap;
+    transition:
+      background var(--dur-fast) var(--ease),
+      border-color var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease);
+  }
+  .lineage-external-links :global(.ui-button:not(:disabled, [aria-disabled="true"]):hover) {
+    border-color: var(--c-border-strong);
+    background: var(--c-surface-3);
+    color: var(--c-text);
+  }
+  @media (max-width: 800px), (pointer: coarse) {
+    .lineage-external-links :global(.ui-button) {
+      min-height: var(--touch-target);
+      min-block-size: var(--touch-target);
+      padding: 6px 10px;
+    }
   }
 </style>

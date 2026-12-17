@@ -53,6 +53,7 @@ func findRepoPythonForServerTest(t *testing.T) string {
 // P0-2 + P1-7: Verify server.New rejects identical MCPToken/APIToken, never embeds MCPToken in HTML,
 // enforces mutual credential rejection, and lexically rejects network/device PreflightAllowed roots.
 func TestMCPCredentialIsolationFromStandaloneHTMLAndRootValidation(t *testing.T) {
+	t.Parallel()
 	// Identical MCPToken and APIToken must be rejected by server.New.
 	if _, err := New(Config{
 		APIToken:   testDesktopToken,
@@ -145,6 +146,7 @@ func TestMCPCredentialIsolationFromStandaloneHTMLAndRootValidation(t *testing.T)
 // P1-1: MCP submissions MUST inherit the desktop's actual effective network-consent ceiling ("off"
 // when consent is pending) with NO injected EffectiveNetworkMode callback.
 func TestMCPInheritsDesktopNetworkConsentCeilingWithoutInjectedCallback(t *testing.T) {
+	t.Parallel()
 	allowedDir := t.TempDir()
 	outDir := filepath.Join(allowedDir, "out")
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
@@ -162,8 +164,8 @@ func TestMCPInheritsDesktopNetworkConsentCeilingWithoutInjectedCallback(t *testi
 	pf := &stubPreflightEvaluator{
 		ops: []jobs.OperationSpec{
 			{
-				Op:            "ref/library",
-				ToolName:      "ref_library",
+				Op:            "ref/get",
+				ToolName:      "ref_get",
 				Kind:          jobs.KindJob,
 				Summary:       "Download reference genome",
 				Certification: "tested",
@@ -232,7 +234,7 @@ func TestMCPInheritsDesktopNetworkConsentCeilingWithoutInjectedCallback(t *testi
 
 	// Client attempts to request network="full" on a download operation while desktop consent is pending.
 	callResp, callBody := doMCP(sid, fmt.Sprintf(
-		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ref_library","arguments":{"install":"hs38","network":"full","outdir":%q}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ref_get","arguments":{"genome":"hs38","network":"full","outdir":%q}}}`,
 		outDir,
 	))
 	if callResp.StatusCode != http.StatusOK || !strings.Contains(callBody, `"isError":true`) || !strings.Contains(callBody, `"network_off"`) {
@@ -268,8 +270,8 @@ func TestMCPInheritsDesktopNetworkConsentCeilingWithoutInjectedCallback(t *testi
 		t.Fatalf("expected buildPreflightContext Network=off, got %q", pctx.Network)
 	}
 	sub, pyErr := pyPF.PrepareSubmission(context.Background(), jobs.PrepareRequest{
-		Op:      "example-genome/download",
-		Params:  map[string]any{"name": "chrM", "outdir": outDir, "network": "full"},
+		Op:      "library/examples",
+		Params:  map[string]any{"download": true, "example_ids": []string{"phase3-chrmt-vcf"}, "network": "full"},
 		Context: pctx,
 	})
 	if pyErr == nil && sub != nil {
@@ -282,6 +284,7 @@ func TestMCPInheritsDesktopNetworkConsentCeilingWithoutInjectedCallback(t *testi
 // P1-3: MCP MUST use a separate ephemeral JobManager/history isolated from persistent desktop jobs,
 // never expose or cancel desktop jobs, force Card=false in read-only mode, and remove its temp dir on Close.
 func TestMCPEphemeralManagerIsolationFromDesktopHistoryAndCardOff(t *testing.T) {
+	t.Parallel()
 	allowedDir := t.TempDir()
 	inFile := filepath.Join(allowedDir, "sample.bam")
 	if err := os.WriteFile(inFile, []byte("bam"), 0o600); err != nil {
@@ -340,7 +343,7 @@ func TestMCPEphemeralManagerIsolationFromDesktopHistoryAndCardOff(t *testing.T) 
 	seedRec := &jobs.JobRecord{
 		Schema:  jobs.RecordSchema,
 		ID:      "20261212-120000-desk01",
-		Op:      "info/coverage-sample",
+		Op:      "qc/coverage",
 		Kind:    jobs.KindQuery,
 		Params:  map[string]any{"input": inFile},
 		Status:  jobs.StatusSucceeded,
@@ -361,7 +364,7 @@ func TestMCPEphemeralManagerIsolationFromDesktopHistoryAndCardOff(t *testing.T) 
 
 	pf := &stubPreflightEvaluator{
 		ops: []jobs.OperationSpec{
-			{Op: "info/coverage-sample", ToolName: "info_coverage_sample", Kind: jobs.KindQuery, Summary: "Coverage", Certification: "tested"},
+			{Op: "qc/coverage", ToolName: "qc_coverage", Kind: jobs.KindQuery, Summary: "Coverage", Certification: "tested"},
 			{Op: "call/small", ToolName: "call_small", Kind: jobs.KindJob, Summary: "Call small", Certification: "tested"},
 		},
 	}
@@ -469,7 +472,7 @@ func TestMCPEphemeralManagerIsolationFromDesktopHistoryAndCardOff(t *testing.T) 
 	sidRO := initRespRO.Header.Get(mcp.HeaderSessionID)
 
 	qReq, _ := http.NewRequest(http.MethodPost, tsRO.URL+"/mcp", strings.NewReader(fmt.Sprintf(
-		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"info_coverage_sample","arguments":{"input":%q}}}`, inFile,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"qc_coverage","arguments":{"input":%q}}}`, inFile,
 	)))
 	qReq.Header.Set("Content-Type", "application/json")
 	qReq.Header.Set("Authorization", "Bearer "+srvRO.MCPToken())
@@ -493,6 +496,7 @@ func TestMCPEphemeralManagerIsolationFromDesktopHistoryAndCardOff(t *testing.T) 
 
 // P1-5: Workspace move MUST be refused while native job-manager or MCP mode is active.
 func TestWorkspaceMoveRefusedWhileNativeJobsOrMCPActive(t *testing.T) {
+	t.Parallel()
 	wsDir := t.TempDir()
 	destDir := filepath.Join(t.TempDir(), "new-workspace")
 	if err := os.WriteFile(filepath.Join(wsDir, "config.toml"), []byte("# test\n"), 0o600); err != nil {
@@ -509,59 +513,98 @@ func TestWorkspaceMoveRefusedWhileNativeJobsOrMCPActive(t *testing.T) {
 	}
 	defer mgr.Close(context.Background())
 
-	for _, tc := range []struct {
-		name string
-		cfg  Config
-	}{
-		{
-			name: "native_jobs_active",
-			cfg: Config{
-				APIToken:         testDesktopToken,
-				WorkspaceDir:     wsDir,
-				ConfigFilePath:   filepath.Join(wsDir, "config.toml"),
-				NativeJobManager: mgr,
-			},
-		},
-		{
-			name: "mcp_active",
-			cfg: Config{
-				APIToken:       testDesktopToken,
-				WorkspaceDir:   wsDir,
-				ConfigFilePath: filepath.Join(wsDir, "config.toml"),
-				MCPEnabled:     true,
-			},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			srv, err := New(tc.cfg)
-			if err != nil {
-				t.Fatalf("New: %v", err)
-			}
-			defer srv.Close()
-
-			ts := httptest.NewServer(srv.Handler())
-			defer ts.Close()
-			parsed, _ := url.Parse(ts.URL)
-			srv.SetListenPort(mustParsePort(t, parsed.Port()))
-			client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
-
-			resp, body := doJSONString(t, client, http.MethodPost, ts.URL+"/api/workspace-location/move",
-				map[string]any{"folder": destDir},
-				map[string]string{auth.APITokenHeader: testDesktopToken},
-			)
-			if resp.StatusCode != http.StatusConflict || !strings.Contains(body, `"workspace_move_unsupported"`) {
-				t.Fatalf("expected 409 workspace_move_unsupported, got %d: %s", resp.StatusCode, body)
-			}
-			// Workspace directory must remain untouched at original path.
-			if _, err := os.Stat(filepath.Join(wsDir, "config.toml")); err != nil {
-				t.Fatalf("expected original workspace untouched: %v", err)
-			}
+	t.Run("mcp_active_refused", func(t *testing.T) {
+		srv, err := New(Config{
+			APIToken:       testDesktopToken,
+			WorkspaceDir:   wsDir,
+			ConfigFilePath: filepath.Join(wsDir, "config.toml"),
+			MCPEnabled:     true,
 		})
-	}
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		defer srv.Close()
+
+		ts := httptest.NewServer(srv.Handler())
+		defer ts.Close()
+		parsed, _ := url.Parse(ts.URL)
+		srv.SetListenPort(mustParsePort(t, parsed.Port()))
+		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+
+		resp, body := doJSONString(t, client, http.MethodPost, ts.URL+"/api/workspace-location/move",
+			map[string]any{"folder": destDir},
+			map[string]string{auth.APITokenHeader: testDesktopToken},
+		)
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(body, `"workspace_move_unsupported"`) {
+			t.Fatalf("expected 409 workspace_move_unsupported, got %d: %s", resp.StatusCode, body)
+		}
+		if _, err := os.Stat(filepath.Join(wsDir, "config.toml")); err != nil {
+			t.Fatalf("expected original workspace untouched: %v", err)
+		}
+	})
+
+	t.Run("native_jobs_idle_relocates_and_rebinds", func(t *testing.T) {
+		moveWS := filepath.Join(t.TempDir(), "ws-src")
+		moveDest := filepath.Join(t.TempDir(), "ws-dest")
+		jobsInWS := filepath.Join(moveWS, "server", "jobs")
+		if err := os.MkdirAll(jobsInWS, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(moveWS, "config.toml"), []byte("output_directory = '"+filepath.Join(moveWS, "output")+"'\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		relocMgr, err := jobs.NewManager(jobs.ManagerOptions{
+			JobsDir:        jobsInWS,
+			ConfigPath:     filepath.Join(moveWS, "config.toml"),
+			Allowed:        []string{moveWS},
+			DesktopDataDir: filepath.Join(t.TempDir(), "no-gui"),
+		})
+		if err != nil {
+			t.Fatalf("NewManager: %v", err)
+		}
+		defer relocMgr.Close(context.Background())
+
+		srv, err := New(Config{
+			APIToken:         testDesktopToken,
+			WorkspaceDir:     moveWS,
+			ConfigFilePath:   filepath.Join(moveWS, "config.toml"),
+			NativeJobManager: relocMgr,
+		})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		defer srv.Close()
+
+		ts := httptest.NewServer(srv.Handler())
+		defer ts.Close()
+		parsed, _ := url.Parse(ts.URL)
+		srv.SetListenPort(mustParsePort(t, parsed.Port()))
+		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+
+		resp, body := doJSONString(t, client, http.MethodPost, ts.URL+"/api/workspace-location/move",
+			map[string]any{"folder": moveDest},
+			map[string]string{auth.APITokenHeader: testDesktopToken},
+		)
+		if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"type":"complete"`) {
+			t.Fatalf("expected 200 SSE complete for idle native workspace move, got %d: %s", resp.StatusCode, body)
+		}
+		if _, err := os.Stat(filepath.Join(moveDest, "config.toml")); err != nil {
+			t.Fatalf("expected relocated config.toml at %s: %v", moveDest, err)
+		}
+		// Rebound native job manager must serve /v1/jobs cleanly from the new location.
+		jResp, jBody := doJSONString(t, client, http.MethodGet, ts.URL+"/v1/jobs", nil, map[string]string{auth.APITokenHeader: testDesktopToken})
+		if jResp.StatusCode != http.StatusOK || !strings.Contains(jBody, `"jobs"`) {
+			t.Fatalf("expected rebound /v1/jobs 200 after move, got %d: %s", jResp.StatusCode, jBody)
+		}
+		if gotDir := srv.snapshotWorkspace().nativeJobs.JobsDir(); gotDir != filepath.Join(moveDest, "server", "jobs") {
+			t.Fatalf("expected rebound JobsDir=%s, got %s", filepath.Join(moveDest, "server", "jobs"), gotDir)
+		}
+	})
 }
 
 // P1-6: Shared preflight semaphore bounds BOTH HTTP /v1/estimate and MCP tools/list.
 func TestSharedPreflightSemaphoreBoundsHTTPAndMCPTogether(t *testing.T) {
+	t.Parallel()
 	allowedDir := t.TempDir()
 	mgr, err := jobs.NewManager(jobs.ManagerOptions{
 		StateDir:       t.TempDir(),
@@ -576,7 +619,7 @@ func TestSharedPreflightSemaphoreBoundsHTTPAndMCPTogether(t *testing.T) {
 	estEntered := make(chan struct{}, 1)
 	estRelease := make(chan struct{})
 	pf := &stubPreflightEvaluator{
-		ops: []jobs.OperationSpec{{Op: "deps/list", ToolName: "deps_list", Kind: jobs.KindQuery}},
+		ops: []jobs.OperationSpec{{Op: "tools/list", ToolName: "tools_list", Kind: jobs.KindQuery}},
 		estimate: func(context.Context, jobs.EstimateRequest) (map[string]any, error) {
 			select {
 			case estEntered <- struct{}{}:
@@ -621,7 +664,7 @@ func TestSharedPreflightSemaphoreBoundsHTTPAndMCPTogether(t *testing.T) {
 	estDone := make(chan int, 1)
 	go func() {
 		resp, _ := doJSONString(t, client, http.MethodPost, ts.URL+"/v1/estimate",
-			map[string]any{"op": "deps/list", "params": map[string]any{}},
+			map[string]any{"op": "tools/list", "params": map[string]any{}},
 			map[string]string{auth.APITokenHeader: testDesktopToken},
 		)
 		estDone <- resp.StatusCode
@@ -649,7 +692,7 @@ func TestSharedPreflightSemaphoreBoundsHTTPAndMCPTogether(t *testing.T) {
 
 	// And a second HTTP POST /v1/estimate MUST immediately return HTTP 429 busy!
 	busyResp, busyBody := doJSONString(t, client, http.MethodPost, ts.URL+"/v1/estimate",
-		map[string]any{"op": "deps/list", "params": map[string]any{}},
+		map[string]any{"op": "tools/list", "params": map[string]any{}},
 		map[string]string{auth.APITokenHeader: testDesktopToken},
 	)
 	if busyResp.StatusCode != http.StatusTooManyRequests || !strings.Contains(busyBody, `"busy"`) {

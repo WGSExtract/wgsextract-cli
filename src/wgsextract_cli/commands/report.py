@@ -3,8 +3,7 @@
 import json
 from pathlib import Path
 
-from wgsextract_cli.api._specs.report import ReportParams
-from wgsextract_cli.cli.registration.report import register as register
+from wgsextract_cli.api._specs.report import ReportMakeParams
 from wgsextract_cli.core import cpic_data, pgx_context, resource_releases
 from wgsextract_cli.core import personal_report as pr
 from wgsextract_cli.core.atomic_output import safe_output
@@ -26,7 +25,7 @@ def _write_text(path: Path, text: str) -> None:
         stream.write(text)
 
 
-def run_report(params: ReportParams) -> None:
+def run_report(params: ReportMakeParams) -> None:
     folder = params.folder
     if not folder.is_dir():
         raise UsageError(f"Sample folder not found: {folder}")
@@ -127,4 +126,4 @@ def run_report(params: ReportParams) -> None:
     human_output(f"Also: {md_path.name}, {json_path.name}, {table.name}")
 
 
-__all__ = ["register", "run_report"]
+__all__ = ["run_report"]

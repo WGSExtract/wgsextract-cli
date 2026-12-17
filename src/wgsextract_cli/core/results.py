@@ -22,7 +22,6 @@ import json
 import logging
 import os
 import platform as _platform
-import re
 import stat
 import sys
 import threading
@@ -31,7 +30,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
-from typing import Annotated, Any, Final, Literal, TextIO, overload
+from typing import Annotated, Any, Literal, TextIO
 
 from wgsextract_cli import __version__
 from wgsextract_cli.core import execution_context
@@ -44,9 +43,13 @@ from wgsextract_cli.core.artifacts import (
 )
 from wgsextract_cli.core.certification import CertificationLabel
 from wgsextract_cli.core.docs_links import (
-    DOCUMENTED_WARNINGS,
+    DOCUMENTED_WARNINGS as DOCUMENTED_WARNINGS,
+)
+from wgsextract_cli.core.docs_links import (
     diagnostic_url,
-    with_doc_url,
+)
+from wgsextract_cli.core.docs_links import (
+    with_doc_url as with_doc_url,
 )
 from wgsextract_cli.core.errors import ERROR_CODES, ArtifactProblem, CodedError
 from wgsextract_cli.core.output_schema import Constraints
@@ -57,8 +60,41 @@ from wgsextract_cli.core.provenance_records import (
     ReferenceRecord,
     ResourceRecord,
 )
+from wgsextract_cli.core.result_context import (
+    _SECRET_NAME as _SECRET_NAME,
+)
+from wgsextract_cli.core.result_context import (
+    _json_safe as _json_safe,
+)
+from wgsextract_cli.core.result_context import (
+    _redact_strings as _redact_strings,
+)
+from wgsextract_cli.core.result_context import (
+    record_tool_command as record_tool_command,
+)
+from wgsextract_cli.core.result_context import (
+    redact_argv as redact_argv,
+)
+from wgsextract_cli.core.result_context import (
+    redact_params as redact_params,
+)
+from wgsextract_cli.core.result_context import (
+    warn as warn,
+)
+from wgsextract_cli.core.result_files import (
+    _COMPRESSION_SUFFIXES as _COMPRESSION_SUFFIXES,
+)
 from wgsextract_cli.core.result_files import (
     FINGERPRINT_PREFIX as FINGERPRINT_PREFIX,
+)
+from wgsextract_cli.core.result_files import (
+    MANIFEST_SUFFIX as MANIFEST_SUFFIX,
+)
+from wgsextract_cli.core.result_files import (
+    MANIFESTS_DIR as MANIFESTS_DIR,
+)
+from wgsextract_cli.core.result_files import (
+    SCHEMA_ID as SCHEMA_ID,
 )
 from wgsextract_cli.core.result_files import (
     FileRecord as FileRecord,
@@ -72,15 +108,21 @@ from wgsextract_cli.core.result_files import (
 from wgsextract_cli.core.result_files import (
     fingerprint as fingerprint,
 )
+from wgsextract_cli.core.result_files import (
+    manifest_base_dir as manifest_base_dir,
+)
+from wgsextract_cli.core.result_files import (
+    manifest_dir_for as manifest_dir_for,
+)
+from wgsextract_cli.core.result_files import (
+    manifest_path_for as manifest_path_for,
+)
 from wgsextract_cli.core.result_warnings import ResultWarning as ResultWarning
 from wgsextract_cli.core.result_warnings import Scalar as Scalar
 from wgsextract_cli.core.result_warnings import add_warning
 from wgsextract_cli.core.tool_versions import tool_version, tools_in_command
 
-SCHEMA_ID: Final = "wgsextract.result/1"
 SCHEMA_RESOURCE = "assets/schemas/wgsextract.result.1.schema.json"
-MANIFEST_SUFFIX = ".manifest.json"
-MANIFESTS_DIR: Final = "manifests"
 
 EXIT_OK = 0
 EXIT_FAILURE = 1
@@ -89,38 +131,6 @@ EXIT_MISSING_DEPENDENCY = 3
 
 Status = Literal["ok", "failed", "cancelled"]
 ErrorKind = Literal["failure", "usage", "missing_dependency", "cancelled"]
-_COMPRESSION_SUFFIXES = (".gz", ".bgz", ".zst", ".bz2", ".xz")
-_SECRET_NAME = re.compile(r"token|secret|password|passwd|credential|api[_-]?key", re.I)
-
-
-def manifest_dir_for(folder: str | os.PathLike[str]) -> Path:
-    """The ``manifests/`` folder inside the output folder ``folder``. It nests
-    even when ``folder`` is itself named ``manifests``: that is then a folder
-    the user chose for outputs, and its manifests go in its own subfolder."""
-    return Path(folder) / MANIFESTS_DIR
-
-
-def manifest_base_dir(manifest: str | os.PathLike[str]) -> Path:
-    """The output folder a manifest describes: its parent's parent when it
-    lives in a ``manifests/`` subfolder, otherwise its parent."""
-    parent = Path(manifest).parent
-    return parent.parent if parent.name == MANIFESTS_DIR else parent
-
-
-def manifest_path_for(
-    output: str | os.PathLike[str],
-    outdir: str | os.PathLike[str] | None = None,
-) -> Path:
-    """``<outdir>/manifests/<output>.manifest.json`` minus a compression suffix:
-    ``out/s_MT.vcf.gz`` -> ``out/manifests/s_MT.vcf.manifest.json``. The type
-    extension stays, so outputs differing only in type (``s_MT.fasta``) get
-    their own manifest."""
-    path = Path(output)
-    name = path.name
-    if path.suffix.lower() in _COMPRESSION_SUFFIXES:
-        name = name[: -len(path.suffix)]
-    base = Path(outdir) if outdir is not None else path.parent
-    return manifest_dir_for(base) / (name + MANIFEST_SUFFIX)
 
 
 @dataclass
@@ -149,40 +159,6 @@ class Provenance:
     elapsed_s: Annotated[float, Constraints(minimum=0)] = 0.0
 
 
-def _json_safe(value: object) -> object:
-    if value is None or isinstance(value, (str, bool, int, float)):
-        return value
-    if isinstance(value, os.PathLike):
-        return os.fspath(value)
-    if isinstance(value, Mapping):
-        return {str(k): _json_safe(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple, set, frozenset)):
-        items = [_json_safe(v) for v in value]
-        return sorted(items, key=str) if isinstance(value, (set, frozenset)) else items
-    return str(value)
-
-
-@overload
-def _redact_strings(value: str) -> str: ...
-
-
-@overload
-def _redact_strings(value: object) -> object: ...
-
-
-def _redact_strings(value: object) -> object:
-    """Strip URL credentials and query strings from every string in ``value``."""
-    from wgsextract_cli.core.download_progress import redact_urls
-
-    if isinstance(value, str):
-        return redact_urls(value) if "://" in value else value
-    if isinstance(value, dict):
-        return {k: _redact_strings(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_redact_strings(v) for v in value]
-    return value
-
-
 def params_from_args(args: argparse.Namespace) -> dict[str, object]:
     """The effective options of a run, minus internals and secrets."""
     return redact_params(
@@ -194,36 +170,6 @@ def params_from_args(args: argparse.Namespace) -> dict[str, object]:
             and not callable(value)
         }
     )
-
-
-def redact_params(values: Mapping[str, object]) -> dict[str, object]:
-    """Parameters safe to record: secret ones and URL credentials and
-    queries hidden."""
-    return {
-        key: "<redacted>"
-        if _SECRET_NAME.search(key)
-        else _redact_strings(_json_safe(value))
-        for key, value in sorted(values.items())
-    }
-
-
-def redact_argv(argv: Sequence[str]) -> list[str]:
-    """A command line safe to record: secret options and URL credentials hidden."""
-    redacted: list[str] = []
-    hide_next = False
-    for arg in argv:
-        if hide_next:
-            redacted.append("<redacted>")
-            hide_next = False
-            continue
-        name, eq, _value = arg.partition("=")
-        secret = name.startswith("-") and bool(_SECRET_NAME.search(name))
-        if secret and eq:
-            redacted.append(f"{name}=<redacted>")
-            continue
-        hide_next = secret
-        redacted.append(_redact_strings(arg))
-    return redacted
 
 
 @dataclass
@@ -697,19 +643,6 @@ def json_mode() -> bool:
 def collecting(result: CommandResult, *, as_json: bool = False) -> Iterator[None]:
     with execution_context.bound(result=result, json_mode=as_json):
         yield
-
-
-def record_tool_command(command: Sequence[str]) -> None:
-    active = execution_context.current().result
-    if active is not None:
-        active.record_tool_command(command)
-
-
-def warn(code: str, message: str, **details: Scalar) -> None:
-    """Log a warning and record it on the running command's result."""
-    if current_result().warn(code, message, **details):
-        url = diagnostic_url(code) if code in DOCUMENTED_WARNINGS else None
-        logging.warning(with_doc_url(message, url))
 
 
 def human_output(*values: object, sep: str = " ", end: str = "\n") -> None:

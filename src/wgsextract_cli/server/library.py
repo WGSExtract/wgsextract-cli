@@ -9,7 +9,7 @@ import stat
 import sys
 import time
 import zlib
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -48,29 +48,38 @@ if sys.platform == "win32":
         open_windows_viewer,
         windows_directory,
     )
-from wgsextract_cli.core.quick_sex import SexEvidence
+from wgsextract_cli.core.quick_sex import SexEvidence, combine_sex
 from wgsextract_cli.core.sample_state import WorkspaceState
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE, read_workspace
+from wgsextract_cli.policy import load_default_policy
 
-from .disk_reservations import DiskAmount, VolumeKey, VolumeLookup
+from .disk_volumes import DiskAmount, VolumeKey, VolumeLookup
 from .library_people import (
     display_name,
     is_people_container,
     person_folder,
     unowned_processing_folder,
 )
-from .operations import PathGuard
-from .transport import LibraryDisk, LibraryDisks, LibraryFile, LibraryPerson
+from .path_guard import PathGuard
+from .transport import (
+    CoverageSummary,
+    LibraryDisk,
+    LibraryDisks,
+    LibraryFile,
+    LibraryPerson,
+    LibrarySex,
+)
 
+_LIBRARY_LIMITS = load_default_policy().limits.library
 FileKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW", "dFASTA", "unknown"]
-MAX_DEPTH = 8
-MAX_ENTRIES = 20_000
-MAX_FILES = 2_000
-MAX_WORKSPACE_BYTES = 1 << 20
+MAX_DEPTH = _LIBRARY_LIMITS.max_depth
+MAX_ENTRIES = _LIBRARY_LIMITS.max_entries
+MAX_FILES = _LIBRARY_LIMITS.max_files
+MAX_WORKSPACE_BYTES = _LIBRARY_LIMITS.max_workspace_bytes
 _RACY_MTIME_NS = 50_000_000 if os.name == "nt" else 10_000_000
 _MAX_WATCHED_NON_GENOME = 256
-_SNIFFED_SUFFIXES = (".txt", ".csv", ".tsv", ".txt.gz", ".csv.gz", ".tsv.gz")
+_SNIFFED_SUFFIXES = (".txt", ".csv", ".tsv", ".txt.gz", ".csv.gz", ".tsv.gz", ".zip")
 _SUFFIXES: tuple[tuple[FileKind, tuple[str, ...]], ...] = (
     ("BAM", (".bam",)),
     ("CRAM", (".cram",)),
@@ -102,6 +111,29 @@ def _read_head(path: Path) -> bytes:
         return stream.read(4096)
 
 
+def _zip_text_head(head: bytes) -> bytes | None:
+    """The start of a ZIP's first member when it is a .txt, .csv or .tsv,
+    from the archive's first bytes alone (its local header and the data after
+    it; the central directory at the end is never read)."""
+    if len(head) < 30 or head[:4] != b"PK\x03\x04":
+        return None
+    method = int.from_bytes(head[8:10], "little")
+    name_len = int.from_bytes(head[26:28], "little")
+    extra_len = int.from_bytes(head[28:30], "little")
+    member = head[30 : 30 + name_len].decode("utf-8", "replace").lower()
+    if not member.endswith((".txt", ".csv", ".tsv")):
+        return None
+    data = head[30 + name_len + extra_len :]
+    if method == 0:
+        return data
+    if method != 8:
+        return None
+    try:
+        return zlib.decompressobj(-zlib.MAX_WBITS).decompress(data, 4096)
+    except zlib.error:
+        return None
+
+
 def _kind(
     path: Path,
     read_head: Callable[[Path], bytes] = _read_head,
@@ -118,21 +150,17 @@ def _kind(
     if not allow_read:
         return "unknown"
     if name.endswith(".zip"):
-        return (
-            "RAW"
-            if name.startswith(
-                (
-                    "genome_",
-                    "23andme",
-                    "ancestrydna",
-                    "myheritage",
-                    "ftdna",
-                    "livingdna",
-                )
-            )
-            else None
-        )
-    raw_head = read_head(path)
+        if name.startswith(
+            ("genome_", "23andme", "ancestrydna", "myheritage", "ftdna", "livingdna")
+        ):
+            return "RAW"
+        # A kit WGS Extract zipped: <base>_23andMe_V3.zip holds <base>_23andMe_V3.txt.
+        member_head = _zip_text_head(read_head(path))
+        if member_head is None:
+            return None
+        raw_head = member_head
+    else:
+        raw_head = read_head(path)
     if gz_raw and raw_head[:2] == b"\x1f\x8b":
         try:
             raw_head = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(
@@ -148,8 +176,11 @@ def _kind(
         return "RAW"
     for line in head.splitlines():
         columns = line.replace(b'"', b"").lstrip(b"# ").replace(b",", b"\t").split()
+        # FTDNA, MyHeritage, Genera and meuDNA label the genotype RESULT.
         if {b"rsid", b"chromosome", b"position"}.issubset(columns) and (
-            b"genotype" in columns or {b"allele1", b"allele2"}.issubset(columns)
+            b"genotype" in columns
+            or b"result" in columns
+            or {b"allele1", b"allele2"}.issubset(columns)
         ):
             return "RAW"
     return None
@@ -249,6 +280,120 @@ def _add_facts(
             "confidence": observed.confidence,
             "declared": False,
         }
+
+
+def _sex_evidence_supported(evidence: LibrarySex | None) -> bool:
+    if evidence is None:
+        return False
+    return evidence["value"] in {"Male", "Female"} and (
+        evidence["declared"] or evidence["confidence"] != "low"
+    )
+
+
+def apply_observed_sex(
+    file: LibraryFile,
+    observed: LibrarySex | None,
+    *,
+    overwrite_observed: bool = False,
+) -> bool:
+    """Attach verified observed sex to ``file`` without overriding a manual declaration."""
+    if observed is None or not _sex_evidence_supported(observed):
+        return False
+    if not overwrite_observed and _sex_evidence_supported(file.get("observed_sex")):
+        return False
+    normalized: LibrarySex = {
+        "value": observed["value"],
+        "method": observed["method"],
+        "confidence": observed["confidence"],
+        "declared": False,
+    }
+    file["observed_sex"] = normalized
+    existing = file.get("sex_evidence")
+    if existing is None or not existing["declared"]:
+        if overwrite_observed or not _sex_evidence_supported(existing):
+            file["sex"] = normalized["value"]
+            file["sex_evidence"] = LibrarySex(
+                value=normalized["value"],
+                method=normalized["method"],
+                confidence=normalized["confidence"],
+                declared=False,
+            )
+    return True
+
+
+def summarize_person_sex(person: LibraryPerson) -> None:
+    """Compute person-level sex evidence across ``person['files']``, matching Go's SummarizePersonSex."""
+    facts = [
+        SexEvidence(
+            value=ev["value"],
+            method=ev["method"],
+            confidence=ev["confidence"],
+            declared=ev["declared"],
+        )
+        for file in person["files"]
+        if (ev := file.get("sex_evidence")) is not None
+    ]
+    combined = combine_sex(facts)
+    person["sex_evidence"] = {
+        "value": combined.value,
+        "method": combined.method,
+        "confidence": combined.confidence,
+        "declared": combined.declared,
+    }
+
+
+def apply_coverage_enrichment(
+    people: list[LibraryPerson],
+    unassigned: list[LibraryFile],
+    summaries: Mapping[str, CoverageSummary],
+) -> None:
+    """Attach verified whole-file coverage summaries and hydrate observed sex."""
+    if not summaries:
+        return
+
+    def enrich(files: list[LibraryFile]) -> bool:
+        sex_changed = False
+        for file in files:
+            summary = summaries.get(file["id"])
+            if summary is None:
+                continue
+            file["coverage"] = summary
+            if "mean_depth" in summary:
+                file["depth"] = summary["mean_depth"]
+            file["depth_estimated"] = summary.get("depth_method") == "sampled_windows"
+            if apply_observed_sex(file, summary.get("sex_evidence")):
+                sex_changed = True
+        return sex_changed
+
+    enrich(unassigned)
+    for person in people:
+        if enrich(person["files"]):
+            summarize_person_sex(person)
+
+
+def apply_sex_enrichment(
+    people: list[LibraryPerson],
+    unassigned: list[LibraryFile],
+    evidences: Mapping[str, LibrarySex],
+) -> None:
+    """Attach verified observed-sex job receipts without overriding declarations."""
+    if not evidences:
+        return
+
+    def enrich(files: list[LibraryFile]) -> bool:
+        sex_changed = False
+        for file in files:
+            if file["status"] == "online_only" or file["kind"] in {"FASTQ", "unknown"}:
+                continue
+            ev = evidences.get(file["id"])
+            if ev is not None and apply_observed_sex(file, ev, overwrite_observed=True):
+                sex_changed = True
+        return sex_changed
+
+    enrich(unassigned)
+    for person in people:
+        if enrich(person["files"]):
+            summarize_person_sex(person)
 
 
 @dataclass
@@ -477,6 +622,26 @@ def scan_library(
     preview: bool = False,
     preview_allowed: Callable[[Path], bool] | None = None,
     preview_exclude: Path | None = None,
+    coverage_lookup: Callable[
+        [
+            list[LibraryPerson],
+            list[LibraryFile],
+            dict[str, Path],
+            dict[str, tuple[int, ...]],
+        ],
+        Mapping[str, CoverageSummary],
+    ]
+    | None = None,
+    sex_lookup: Callable[
+        [
+            list[LibraryPerson],
+            list[LibraryFile],
+            dict[str, Path],
+            dict[str, tuple[int, ...]],
+        ],
+        Mapping[str, LibrarySex],
+    ]
+    | None = None,
 ) -> LibraryScan:
     entry_limit = 1_000 if preview else MAX_ENTRIES
     track_cache = not preview and stat_ctime_reliable()
@@ -818,13 +983,29 @@ def scan_library(
                 cacheable = False
             else:
                 racy_dir_names[folder] = frozenset(dir_names)
-    for person in people.values():
+    people_list = list(people.values())
+    for person in people_list:
         person["files"].sort(key=file_order)
+        if not preview:
+            summarize_person_sex(person)
+    if not preview:
+        if coverage_lookup is not None:
+            apply_coverage_enrichment(
+                people_list,
+                unassigned,
+                coverage_lookup(people_list, unassigned, locations, stamps),
+            )
+        if sex_lookup is not None:
+            apply_sex_enrichment(
+                people_list,
+                unassigned,
+                sex_lookup(people_list, unassigned, locations, stamps),
+            )
     scan_truncated = truncated or bool(pending_real) or bool(pending_linked)
     if scan_truncated:
         cacheable = False
     return LibraryScan(
-        people=list(people.values()),
+        people=people_list,
         unassigned=unassigned,
         stamps=stamps,
         locations=locations,

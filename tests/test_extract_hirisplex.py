@@ -4,18 +4,31 @@ from __future__ import annotations
 
 import csv
 import gzip
+import os
 import random
+import shutil
 import struct
+import subprocess
+import threading
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlencode
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib, write_fasta
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+from tests.fast_htslib_queries import install_fast_htslib_queries
+from tests.htslib_helpers import needs_htslib, write_fasta
+from tests.prepared_data import cacheable_tool
 from tests.server_helpers import _serve
 from tests.server_helpers import work as work
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import bgzip_index_fast
 from wgsextract_cli import api
 from wgsextract_cli.commands import _extract_hirisplex as export
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.hirisplex_panel import PANEL, Marker
 from wgsextract_cli.core.microarray import raw_parse
 from wgsextract_cli.core.microarray.revisions import (
@@ -25,29 +38,146 @@ from wgsextract_cli.core.microarray.revisions import (
 )
 from wgsextract_cli.core.raw.diploid_codes import encode_diploid_pair
 from wgsextract_cli.core.utils import run_command
-from wgsextract_cli.server.operations import find
+from wgsextract_cli.server.operation_specs import find_spec as find
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+_PYSAM_LOCK = threading.Lock()
 
 TEMPLATE = Path(__file__).parent / "fixtures/hirisplex/erasmus-template.csv"
+with TEMPLATE.open(newline="", encoding="ascii") as _official_template:
+    _EXPECTED_HEADER = next(csv.reader(_official_template))
 DOSAGES = [str(i % 3) for i in range(1, 42)]
 CHR1_LENGTHS = {"hg19": 249250621, "hg38": 248956422, "t2t": 248387328}
+
+
+def _install_fast_samtools_header(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Route strictly matched read-only ``samtools view -H <bam>`` through libhts."""
+    if _pysam is None:
+        return
+    configured = get_tool_path("samtools")
+    if not configured or not cacheable_tool(configured):
+        return
+    try:
+        samtools_expected = Path(configured).resolve()
+    except OSError:
+        return
+
+    prev_spawn = process_registry.ProcessRegistry.spawn
+
+    def _spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        exe = cmd[0] if cmd else None
+        env = kwargs.get("env")
+        cwd = kwargs.get("cwd")
+        stdin = kwargs.get("stdin")
+        same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+        compatible_stdin = stdin in (None, subprocess.DEVNULL)
+        if (
+            isinstance(exe, str)
+            and isinstance(env, Mapping)
+            and isinstance(env.get("PATH"), str)
+            and Path(exe).stem.lower() == "samtools"
+            and len(cmd) == 4
+            and str(cmd[1]) == "view"
+            and str(cmd[2]) == "-H"
+            and same_cwd
+            and compatible_stdin
+        ):
+            target = str(cmd[3])
+            path_env = env["PATH"]
+            try:
+                located = (
+                    shutil.which(exe, path=path_env)
+                    if os.sep not in exe and "/" not in exe
+                    else exe
+                )
+                matched = bool(located and Path(located).resolve() == samtools_expected)
+            except OSError:
+                matched = False
+            if (
+                matched
+                and target != "-"
+                and target.lower().endswith(".bam")
+                and Path(target).is_file()
+            ):
+                stdout_text: str | None = None
+                with _PYSAM_LOCK:
+                    prev = _pysam.set_verbosity(0)
+                    try:
+                        with _pysam.AlignmentFile(target, "rb") as aln:
+                            stdout_text = str(aln.header)
+                    except (OSError, ValueError):
+                        stdout_text = None
+                    finally:
+                        _pysam.set_verbosity(prev)
+                if stdout_text is not None:
+                    cmd_list = [str(part) for part in cmd]
+                    text = bool(kwargs.get("text") or kwargs.get("encoding"))
+                    stdout_target = kwargs.get("stdout")
+                    stderr_target = kwargs.get("stderr")
+                    if stderr_target == subprocess.STDOUT:
+                        stderr_target = None
+                    out_stream, out_data = _deliver_stream(
+                        stdout_target,
+                        stdout_text,
+                        text=text,
+                        fallback_stream=None,
+                    )
+                    err_stream, err_data = _deliver_stream(
+                        stderr_target,
+                        "",
+                        text=text,
+                        fallback_stream=None,
+                    )
+                    return _CompletedProcess(
+                        cmd_list,
+                        0,
+                        out_stream,
+                        err_stream,
+                        stdout_data=out_data,
+                        stderr_data=err_data,
+                    )
+        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+
+
+@pytest.fixture(autouse=True)
+def _fast_htslib_queries(
+    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    if request.node.name != "test_vcf_accepts_legacy_tabix_index_without_record_counts":
+        install_fast_htslib_queries(monkeypatch)
+    _install_fast_samtools_header(monkeypatch)
 
 
 def _rows(result):
     assert result.status == "ok", result.to_dict()
     (output,) = result.outputs
     assert output.role == "hirisplex_s_csv"
-    with TEMPLATE.open(newline="", encoding="ascii") as official:
-        expected_header = next(csv.reader(official))
     with Path(output.path).open(newline="", encoding="ascii") as written:
         header, values = list(csv.reader(written))
-    assert header == expected_header
+    assert header == _EXPECTED_HEADER
     assert len(values) == 42
     assert values[0] == "sample"
     return values[1:]
 
 
 def _run(source, outdir, **kwargs):
-    return api.extract.hirisplex_s(
+    return api.report.hirisplex_s(
         api.HirisPlexParams(input=source, outdir=outdir, **kwargs)
     )
 
@@ -110,7 +240,7 @@ def _vcf(source: Path, build: str, *, missing: bool = False, joint: bool = True)
 def test_vcf_exports_all_41_on_each_assembly(tmp_path, build):
     plain = _vcf(tmp_path / "personal-name.vcf", build)
     source = (
-        Path(bgzip_index(plain, tmp_path / "personal-name.vcf.gz"))
+        Path(bgzip_index_fast(plain, tmp_path / "personal-name.vcf.gz"))
         if build == "t2t"
         else plain
     )
@@ -129,7 +259,7 @@ def test_hirisplex_guided_history_keeps_only_unambiguous_source_results(
     with _serve(tmp_path, [work], network="off") as http:
         status, queued = http.request(
             "POST",
-            "/ops/extract/hirisplex-s",
+            "/ops/report/hirisplex-s",
             {"input": str(source), **({"sample": "personal-name"} if selected else {})},
         )
         assert status == 202, queued
@@ -173,7 +303,7 @@ def _remove_tabix_record_counts(index: Path) -> None:
 @needs_htslib
 def test_vcf_accepts_legacy_tabix_index_without_record_counts(tmp_path):
     plain = _vcf(tmp_path / "source.vcf", "hg19")
-    vcf = Path(bgzip_index(plain))
+    vcf = Path(bgzip_index_fast(plain))
     index = tmp_path / "source.vcf.gz.tbi"
     _remove_tabix_record_counts(index)
     recorded = index.read_bytes()
@@ -261,7 +391,7 @@ def test_vcf_insertion_zero_requires_matching_alleles_or_explicit_span(
         '##FORMAT=<ID=MIN_DP,Number=1,Type=Integer,Description="Minimum depth">',
     )
     if evidence == "gvcf-block":
-        source = Path(bgzip_index(source))
+        source = Path(bgzip_index_fast(source))
     assert _rows(_run(source, tmp_path, sample="selected"))[0] == expected
 
 
@@ -536,8 +666,8 @@ def test_microarray_palindromic_markers_require_known_forward_strand(
         )
 
 
-@pytest.fixture
-def mini_panel(monkeypatch):
+@pytest.fixture(scope="module")
+def _mini_panel_data() -> tuple[tuple[Marker, ...], str]:
     # Keep all allele pairs and the non-SNV context; move the sites close
     # enough together to use a tiny FASTA and real BAM/CRAM/FAIDX tools.
     rng = random.Random(2169)
@@ -548,8 +678,40 @@ def mini_panel(monkeypatch):
         ref = m.reference("hg38")
         sequence[pos - 1 : pos - 1 + len(ref)] = ref
         projected.append(m._replace(chrom="16", grch38=pos))
-    monkeypatch.setattr(export, "PANEL", tuple(projected))
-    return projected, "".join(sequence)
+    return tuple(projected), "".join(sequence)
+
+
+@pytest.fixture
+def mini_panel(
+    monkeypatch: pytest.MonkeyPatch,
+    _mini_panel_data: tuple[tuple[Marker, ...], str],
+) -> tuple[list[Marker], str]:
+    projected, sequence = _mini_panel_data
+    monkeypatch.setattr(export, "PANEL", projected)
+    return list(projected), sequence
+
+
+@pytest.fixture(scope="module")
+def _mini_panel_ref_template(
+    tmp_path_factory: pytest.TempPathFactory,
+    _mini_panel_data: tuple[tuple[Marker, ...], str],
+) -> Path:
+    _, reference = _mini_panel_data
+    root = tmp_path_factory.mktemp("hirisplex-mini-ref")
+    fasta = root / "reference.fa"
+    if _pysam is not None:
+        fasta.write_bytes(f">chr16\n{reference}\n".encode("ascii"))
+        _pysam.faidx(str(fasta))
+        return fasta
+    return write_fasta(fasta, {"chr16": reference})
+
+
+@pytest.fixture
+def mini_panel_ref(tmp_path: Path, _mini_panel_ref_template: Path) -> Path:
+    dest = tmp_path / "reference.fa"
+    shutil.copy2(_mini_panel_ref_template, dest)
+    shutil.copy2(f"{_mini_panel_ref_template}.fai", f"{dest}.fai")
+    return dest
 
 
 @pytest.mark.parametrize(
@@ -594,10 +756,17 @@ def test_dfasta_exports_snvs_and_sequence_defined_insertion(
 
 
 def _write_alignment(tmp_path, fmt, ref, reference, lines):
-    sam = tmp_path / "personal-name.sam"
     header = ["@HD\tVN:1.6\tSO:coordinate", f"@SQ\tSN:chr16\tLN:{len(reference)}"]
-    sam.write_text("\n".join(header + lines) + "\n", encoding="ascii", newline="\n")
     source = tmp_path / f"personal-name.{fmt}"
+    if fmt == "bam" and _pysam is not None:
+        aln_header = _pysam.AlignmentHeader.from_text("\n".join(header) + "\n")
+        with _pysam.AlignmentFile(str(source), "wb", header=aln_header) as out:
+            for line in lines:
+                out.write(_pysam.AlignedSegment.fromstring(line, out.header))
+        _pysam.index(str(source))
+        return source
+    sam = tmp_path / "personal-name.sam"
+    sam.write_text("\n".join(header + lines) + "\n", encoding="ascii", newline="\n")
     run_command(
         [
             "samtools",
@@ -614,11 +783,31 @@ def _write_alignment(tmp_path, fmt, ref, reference, lines):
     return source
 
 
+@pytest.fixture(scope="module")
+def _min_dp_cap_bam_template(
+    tmp_path_factory: pytest.TempPathFactory,
+    _mini_panel_data: tuple[tuple[Marker, ...], str],
+    _mini_panel_ref_template: Path,
+) -> Path:
+    panel, reference = _mini_panel_data
+    root = tmp_path_factory.mktemp("hirisplex-min-dp-cap")
+    pos = panel[1].grch38
+    start = pos - 10
+    read = reference[start - 1 : start + 20]
+    lines = [
+        f"read_{i}\t0\tchr16\t{start}\t60\t21M\t*\t0\t0\t{read}\t{'I' * 21}"
+        for i in range(260)
+    ]
+    return _write_alignment(root, "bam", _mini_panel_ref_template, reference, lines)
+
+
 @needs_htslib
 @pytest.mark.parametrize("fmt", ["bam", "cram"])
-def test_alignment_calls_all_41_at_target_sites(tmp_path, mini_panel, fmt):
+def test_alignment_calls_all_41_at_target_sites(
+    tmp_path, mini_panel, mini_panel_ref, fmt
+):
     panel, reference = mini_panel
-    ref = write_fasta(tmp_path / "reference.fa", {"chr16": reference})
+    ref = mini_panel_ref
     lines = []
     for m, copies in zip(panel, DOSAGES, strict=True):
         pos = m.grch38
@@ -646,10 +835,10 @@ def test_alignment_calls_all_41_at_target_sites(tmp_path, mini_panel, fmt):
 @needs_htslib
 @pytest.mark.parametrize("span", [False, True])
 def test_alignment_insertion_reference_needs_usable_spanning_reads(
-    tmp_path, mini_panel, span
+    tmp_path, mini_panel, mini_panel_ref, span
 ):
     panel, reference = mini_panel
-    ref = write_fasta(tmp_path / "ref.fa", {"chr16": reference})
+    ref = mini_panel_ref
     pos = panel[0].grch38
     # Both halves have ample depth. Half-read pairs alone cannot determine
     # the length of the repeat, even at high per-base DP and GQ.
@@ -666,17 +855,19 @@ def test_alignment_insertion_reference_needs_usable_spanning_reads(
 
 @needs_htslib
 @pytest.mark.parametrize(("min_dp", "expected"), [(250, "0"), (251, None)])
-def test_alignment_min_dp_cap(tmp_path, mini_panel, min_dp, expected):
-    panel, reference = mini_panel
-    ref = write_fasta(tmp_path / "ref.fa", {"chr16": reference})
-    pos = panel[1].grch38
-    start = pos - 10
-    read = reference[start - 1 : start + 20]
-    lines = [
-        f"read_{i}\t0\tchr16\t{start}\t60\t21M\t*\t0\t0\t{read}\t{'I' * 21}"
-        for i in range(260)
-    ]
-    bam = _write_alignment(tmp_path, "bam", ref, reference, lines)
+def test_alignment_min_dp_cap(
+    tmp_path,
+    mini_panel,
+    mini_panel_ref,
+    _min_dp_cap_bam_template,
+    min_dp,
+    expected,
+):
+    del mini_panel
+    ref = mini_panel_ref
+    bam = tmp_path / "personal-name.bam"
+    shutil.copy2(_min_dp_cap_bam_template, bam)
+    shutil.copy2(f"{_min_dp_cap_bam_template}.bai", f"{bam}.bai")
     if expected is None:
         with pytest.raises(
             api.CommandFailed, match="--min-dp cannot exceed 250 for BAM/CRAM"
@@ -695,10 +886,10 @@ def test_alignment_min_dp_cap(tmp_path, mini_panel, min_dp, expected):
     [(8, 20, "NA"), (8, 40, "1"), (1, 13, "NA")],
 )
 def test_alignment_filters_genotype_quality_even_at_sufficient_depth(
-    tmp_path, mini_panel, alt_reads, base_quality, expected
+    tmp_path, mini_panel, mini_panel_ref, alt_reads, base_quality, expected
 ):
     panel, reference = mini_panel
-    ref = write_fasta(tmp_path / "ref.fa", {"chr16": reference})
+    ref = mini_panel_ref
     marker = panel[1]
     start = marker.grch38 - 10
     read = reference[start - 1 : start + 20]
@@ -717,7 +908,7 @@ def test_alignment_filters_genotype_quality_even_at_sufficient_depth(
 
 
 def test_server_exposes_the_local_operation_and_disclosure():
-    op = find("extract/hirisplex-s")
+    op = find("report/hirisplex-s")
     assert op.kind == "job"
     assert op.params is api.HirisPlexParams
     assert op.schema()["required"] == ["input"]

@@ -1,3 +1,4 @@
+import { defaultPolicy } from "./policy.js";
 import { contextValue, firstPathValue } from "./rendering-context.js";
 import { allControls } from "./rendering-controls.js";
 import { placeholdersIn } from "./rendering-placeholders.js";
@@ -25,8 +26,9 @@ export interface JobSummary {
 }
 
 // Classic shell action recall and terminal caps, not CLI job history retention.
-export const maxClassicRecentActions = 50;
-export const maxClassicSessionEntries = 200;
+const jobLimits = defaultPolicy().limits.jobs;
+export const maxClassicRecentActions = jobLimits.classic_max_recent_actions;
+export const maxClassicSessionEntries = jobLimits.classic_max_session_entries;
 
 export function actionOutcome(exitCode: number | null, result: ResultDocument | null | undefined, nonzero: "warning" | "error" = "error"): JobOutcome {
     if (exitCode !== 0) return nonzero;

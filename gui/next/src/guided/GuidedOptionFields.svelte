@@ -1,4 +1,5 @@
 <script lang="ts">
+  import UseTypeNotice from "../components/UseTypeNotice.svelte";
   import { message } from "../locale.ts";
   import FieldControl from "../tools/FieldControl.svelte";
   import { formText } from "../tools/form-text.ts";
@@ -27,6 +28,9 @@
 {:else if options.status === "missing"}
   <p role="status">{message("next.ui.guided.guidedRun.this-operation-isn-t-available-on")}</p>
 {:else if options.fields.length}
+  {#if options.opRestrictions?.length}
+    <UseTypeNotice restrictions={options.opRestrictions} />
+  {/if}
   <div class="sheet sheet-pad sheet-rows guided-option-fields">
     {#each options.fields as field (field.name)}
       <FieldControl
@@ -34,6 +38,7 @@
         idPrefix={`${id}-`}
         op={options.op}
         value={drafts[field.name]}
+        restriction={options.restrictions?.[field.name]}
         error={options.errors?.[field.name]}
         {disabled}
         update={(value: Draft) => update(field.name, value)}

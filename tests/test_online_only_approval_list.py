@@ -14,8 +14,7 @@ from uuid import uuid4
 import pytest
 
 from tests.htslib_helpers import needs_tools
-from tests.server_helpers import _serve
-from tests.test_online_only_files import (
+from tests.online_only_helpers import (
     _CLOUD_REPARSE_TAG,
     _cloud_stat_key,
     _CloudStatKey,
@@ -23,6 +22,7 @@ from tests.test_online_only_files import (
     _patch_cloud_stats,
     _write_minimal_bam,
 )
+from tests.server_helpers import _serve, estimate_adapter
 from tests.test_reference_probe_bounds import _admission_library
 from wgsextract_cli.core import execution_context, online_only
 from wgsextract_cli.core import paths as core_paths
@@ -30,13 +30,18 @@ from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.paths import FILE_ATTRIBUTE_OFFLINE
 from wgsextract_cli.core.ref_library.assets import MAX_INDEX_BYTES
 from wgsextract_cli.server.job_paths import prepare_submission
-from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.online_only_approval import (
     OnlineOnlyRefused,
     online_only_digest,
     require_online_only_approval,
 )
-from wgsextract_cli.server.operations import PathGuard, RequestError, find, operations
+from wgsextract_cli.server.operation_specs import (
+    find_spec as find,
+)
+from wgsextract_cli.server.operation_specs import (
+    spec_operations as operations,
+)
+from wgsextract_cli.server.path_guard import PathGuard, RequestError
 
 _WORKER = """
 import json, sys
@@ -128,39 +133,41 @@ def test_2375_submission_refuses_a_list_that_changed_after_the_refusal(
     with _serve(
         tmp_path, [tmp_path], worker_command=[sys.executable, "-c", _WORKER]
     ) as client:
-        shown = _refused(*client.request("POST", "/ops/info", params))
+        shown = _refused(*client.request("POST", "/ops/inspect", params))
         assert shown["files"] == ["sample.bam.bai"]
 
         # The BAM goes online-only before the person approves the list above.
         cloud.evict(bam)
         attempts = _forbid_reads(monkeypatch, {bam, bai})
         status, body = client.request(
-            "POST", f"/ops/info?{_approve(shown['digest'])}", params
+            "POST", f"/ops/inspect?{_approve(shown['digest'])}", params
         )
         current = _refused(status, body)
         assert sorted(current["files"]) == ["sample.bam", "sample.bam.bai"]
         assert current["digest"] != shown["digest"]
         assert "changed" in body["error"]["message"]
         # Allowing online-only files without a digest approves nothing.
-        assert _refused(*client.request("POST", f"/ops/info?{_approve(None)}", params))
+        assert _refused(
+            *client.request("POST", f"/ops/inspect?{_approve(None)}", params)
+        )
         assert client.request("GET", "/jobs")[1]["jobs"] == []
         assert attempts == []
 
         # The estimate names the same list; approving it admits the job.
         status, plan = client.request(
-            "POST", "/estimate", {"op": "info", "params": params}
+            "POST", "/estimate", {"op": "inspect", "params": params}
         )
         assert status == 200 and plan["online_only_digest"] == current["digest"]
         # A parent component is invalid even when it names the same file.
         (tmp_path / "x").mkdir()
         respelled = {**params, "input": str(tmp_path / "x" / ".." / "sample.bam")}
         status, body = client.request(
-            "POST", f"/ops/info?{_approve(current['digest'])}", respelled
+            "POST", f"/ops/inspect?{_approve(current['digest'])}", respelled
         )
         assert (status, body.get("error", {}).get("code")) == (400, "usage")
         assert body["error"]["message"] == "'input' must not contain a '..' component."
         status, job = client.request(
-            "POST", f"/ops/info?{_approve(plan['online_only_digest'])}", params
+            "POST", f"/ops/inspect?{_approve(plan['online_only_digest'])}", params
         )
         assert status in (200, 202), job
 
@@ -174,7 +181,7 @@ def test_estimate_lists_both_online_only_paths_with_the_same_basename(
     other = _write_minimal_bam(directory / bam.name)
     inputs = sorted((str(bam), str(other)))
     _Cloud(monkeypatch).evict(bam, other)
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
         params = {"inputs": inputs, "outdir": str(tmp_path / "out")}
         status, report = client.request(
             "POST", "/estimate", {"op": "ancestry/relate", "params": params}
@@ -222,11 +229,16 @@ def test_2552_submission_rejects_approval_across_symlink_parent(
 ) -> None:
     approved, through_link = online_only_symlink_parent
     bam, _ = _sample(tmp_path)
-    params = {"input": str(bam), "outdir": str(tmp_path / "out"), "ref": str(approved)}
+    params = {
+        "to": "cram",
+        "input": str(bam),
+        "outdir": str(tmp_path / "out"),
+        "ref": str(approved),
+    }
     with _serve(
         tmp_path, [tmp_path], worker_command=[sys.executable, "-c", _WORKER]
     ) as client:
-        submit = "/ops/bam/to-cram"
+        submit = "/ops/reads/convert"
         shown = _refused(*client.request("POST", submit, params))
         assert shown["files"] == ["ref.fa"]
         respelled = {**params, "ref": str(through_link)}
@@ -236,7 +248,7 @@ def test_2552_submission_rejects_approval_across_symlink_parent(
         assert (status, body.get("error", {}).get("code")) == (400, "usage")
         assert body["error"]["message"] == "'ref' must not contain a '..' component."
         status, body = client.request(
-            "POST", "/estimate", {"op": "bam/to-cram", "params": respelled}
+            "POST", "/estimate", {"op": "reads/convert", "params": respelled}
         )
         assert (status, body.get("error", {}).get("code")) == (400, "usage")
         assert body["error"]["message"] == "'ref' must not contain a '..' component."
@@ -274,7 +286,7 @@ def test_2375_rerun_and_alternate_output_check_the_approved_list(
             assert status == 200 and done["status"] in {"succeeded", "failed"}
             return str(job["id"])
 
-        info = finished("/ops/info", params)
+        info = finished("/ops/inspect", params)
         microarray = finished("/ops/microarray", params)
         cloud.evict(bam)
         rerun = f"/jobs/{info}/rerun?offline=1"
@@ -358,11 +370,11 @@ def test_2411_an_unconfirmed_reference_needs_the_digest_that_disclosed_it(
     bam, _ = _admission_library(
         tmp_path, monkeypatch, {"a.fa": "oversized", "b.fa": "online"}
     )
-    params = {"input": str(bam), "outdir": str(tmp_path / "out")}
+    params = {"to": "cram", "input": str(bam), "outdir": str(tmp_path / "out")}
     with _serve(
         tmp_path, [tmp_path], worker_command=[sys.executable, "-c", _WORKER]
     ) as client:
-        submit = "/ops/bam/to-cram"
+        submit = "/ops/reads/convert"
         shown = _refused(*client.request("POST", submit, params))
         assert shown["files"] == ["b.fa"]
 
@@ -381,7 +393,7 @@ def test_2411_an_unconfirmed_reference_needs_the_digest_that_disclosed_it(
         assert client.request("GET", "/jobs")[1]["jobs"] == []
 
         status, plan = client.request(
-            "POST", "/estimate", {"op": "bam/to-cram", "params": params}
+            "POST", "/estimate", {"op": "reads/convert", "params": params}
         )
         assert status == 200 and plan["online_only_digest"] == current["digest"]
         status, job = client.request(
@@ -409,30 +421,26 @@ def test_2411_a_prepared_submission_runs_only_on_what_its_request_approved(
     first, _ = _sample(tmp_path, "first")
     second, _ = _sample(tmp_path, "second")
     cloud.evict(first, second)
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    monkeypatch.setattr(manager, "_pump", lambda: None)
-    try:
-        op = find("info")
-        one, two = (
-            manager.prepare_submission(
-                op,
-                {"input": str(path), "outdir": str(tmp_path / "out")},
-                PathGuard([tmp_path]),
-            )
-            for path in (first, second)
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    op = find("inspect")
+    one, two = (
+        manager.prepare_submission(
+            op,
+            {"input": str(path), "outdir": str(tmp_path / "out")},
+            PathGuard([tmp_path]),
         )
-        approved = require_online_only_approval(
-            one.online_only, allow_online_only=True, digest=one.online_only_digest
-        )
-        # Approving one job's files doesn't let another job read its own.
-        with pytest.raises(OnlineOnlyRefused) as refused:
-            manager.submit_prepared(op, two, approved_online_only=approved)
-        assert refused.value.files == ["second.bam"]
-        with pytest.raises(OnlineOnlyRefused):
-            manager.submit_prepared(op, one)
-        manager.submit_prepared(op, one, approved_online_only=approved)
-    finally:
-        manager.shutdown()
+        for path in (first, second)
+    )
+    approved = require_online_only_approval(
+        one.online_only, allow_online_only=True, digest=one.online_only_digest
+    )
+    # Approving one job's files doesn't let another job read its own.
+    with pytest.raises(OnlineOnlyRefused) as refused:
+        two.require_approved(approved)
+    assert refused.value.files == ["second.bam"]
+    with pytest.raises(OnlineOnlyRefused):
+        one.require_approved(frozenset())
+    one.require_approved(approved)
 
 
 @needs_tools("samtools")
@@ -451,11 +459,11 @@ def test_2411_a_reference_unconfirmed_after_the_files_were_approved_is_shown(
         "is_cloud_offline",
         lambda info: library_offline(info) or (info.st_dev, info.st_ino) == evicted,
     )
-    params = {"input": str(bam), "outdir": str(tmp_path / "out")}
+    params = {"to": "cram", "input": str(bam), "outdir": str(tmp_path / "out")}
     with _serve(
         tmp_path, [tmp_path], worker_command=[sys.executable, "-c", _WORKER]
     ) as client:
-        submit = "/ops/bam/to-cram"
+        submit = "/ops/reads/convert"
         shown = _refused(*client.request("POST", submit, params))
         assert (shown["files"], shown["references"]) == (["sample.bam.bai"], [])
 
@@ -473,7 +481,7 @@ def test_2411_a_reference_unconfirmed_after_the_files_were_approved_is_shown(
 
         # The estimate names the references its digest binds.
         status, plan = client.request(
-            "POST", "/estimate", {"op": "bam/to-cram", "params": params}
+            "POST", "/estimate", {"op": "reads/convert", "params": params}
         )
         assert status == 200
         assert plan["online_only_digest"] == current["digest"]

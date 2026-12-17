@@ -97,7 +97,7 @@ func TestValidateSubmissionAdmissionOptionBPathAndWritability(t *testing.T) {
 
 	// 1. Non-nil empty Allowed: []string{} MUST fail closed with 403 path_not_allowed.
 	_, err := ValidateSubmissionAdmission(&PreparedSubmission{
-		Op:           "info/coverage-sample",
+		Op:           "qc/coverage",
 		Kind:         KindJob,
 		Params:       map[string]any{"input": inFile, "outdir": allowedDir},
 		Outdir:       allowedDir,
@@ -107,7 +107,7 @@ func TestValidateSubmissionAdmissionOptionBPathAndWritability(t *testing.T) {
 
 	// 2. Input or output outside Allowed -> 403 path_not_allowed.
 	_, err = ValidateSubmissionAdmission(&PreparedSubmission{
-		Op:           "info/coverage-sample",
+		Op:           "qc/coverage",
 		Kind:         KindJob,
 		Params:       map[string]any{"input": filepath.Join(outsideDir, "other.bam"), "outdir": allowedDir},
 		Outdir:       allowedDir,
@@ -116,7 +116,7 @@ func TestValidateSubmissionAdmissionOptionBPathAndWritability(t *testing.T) {
 	assertRequestError(t, err, http.StatusForbidden, "path_not_allowed")
 
 	_, err = ValidateSubmissionAdmission(&PreparedSubmission{
-		Op:           "info/coverage-sample",
+		Op:           "qc/coverage",
 		Kind:         KindJob,
 		Params:       map[string]any{"input": inFile, "outdir": outsideDir},
 		Outdir:       outsideDir,
@@ -126,14 +126,14 @@ func TestValidateSubmissionAdmissionOptionBPathAndWritability(t *testing.T) {
 
 	// 3. Relative path or parent traversal -> 400 usage.
 	_, err = ValidateSubmissionAdmission(&PreparedSubmission{
-		Op:     "info/coverage-sample",
+		Op:     "qc/coverage",
 		Kind:   KindQuery,
 		Params: map[string]any{"input": "relative.bam"},
 	}, PreflightContext{Allowed: []string{allowedDir}}, false, "")
 	assertRequestError(t, err, http.StatusBadRequest, "usage")
 
 	_, err = ValidateSubmissionAdmission(&PreparedSubmission{
-		Op:     "info/coverage-sample",
+		Op:     "qc/coverage",
 		Kind:   KindQuery,
 		Params: map[string]any{"input": allowedDir + string(os.PathSeparator) + ".." + string(os.PathSeparator) + "outside" + string(os.PathSeparator) + "x.bam"},
 	}, PreflightContext{Allowed: []string{allowedDir}}, false, "")
@@ -210,7 +210,7 @@ func TestValidateSubmissionAdmissionOnlineOnly409DisclosureAndDigest(t *testing.
 	outDir := filepath.Join(allowedDir, "out")
 
 	sub := &PreparedSubmission{
-		Op:              "info/coverage-sample",
+		Op:              "qc/coverage",
 		Kind:            KindJob,
 		Params:          map[string]any{"input": inFile, "outdir": outDir},
 		Outdir:          outDir,
@@ -286,8 +286,8 @@ func TestPythonPreflightEvaluatorSubprocessProtocolAndEnvScrubbing(t *testing.T)
 	// Inline mock bridge script verifies stdin JSON ("allowed":[]), secret env scrubbing, and structured responses.
 	mockScript := `import json, os, sys
 req = json.loads(sys.stdin.read())
-assert "GFC_API_TOKEN" not in os.environ, "GFC_API_TOKEN leaked"
-assert "GFC_UPSTREAM_TOKEN" not in os.environ, "GFC_UPSTREAM_TOKEN leaked"
+leaked = [k for k in os.environ if k.upper().startswith("GFC_")]
+assert not leaked, f"GFC_* env leaked: {leaked!r}"
 action = req["action"]
 if action == "list_ops":
     allowed = req["context"]["allowed"]
@@ -297,12 +297,15 @@ elif action == "prepare" and req["op"] == "bad/path":
     print(json.dumps({"ok": False, "error": {"status": 403, "code": "path_not_allowed", "message": "outside allowed"}}))
 elif action == "estimate":
     print(json.dumps({"ok": True, "data": {"ready": True, "params": req["params"], "diagnostics": []}}))
+elif action == "lookup" and req["name"] == "read_manifest":
+    print(json.dumps({"ok": True, "data": {"schema": "wgsextract.result.v1", "status": "ok"}}))
 else:
     print(json.dumps({"ok": False, "error": {"status": 404, "code": "unknown_op", "message": "not found"}}))
 `
 
 	t.Setenv("GFC_API_TOKEN", "secret-api-token-must-be-scrubbed")
 	t.Setenv("GFC_UPSTREAM_TOKEN", "secret-upstream-token-must-be-scrubbed")
+	t.Setenv("GFC_PORT_FILE", "/tmp/secret-port-file-must-be-scrubbed")
 
 	eval := &PythonPreflightEvaluator{
 		Executable: py,
@@ -336,6 +339,258 @@ else:
 	if ready, _ := est["ready"].(bool); !ready {
 		t.Fatalf("expected ready=true, got %+v", est)
 	}
+
+	lookupRes, err := eval.RunLookup(context.Background(), "read_manifest", map[string]any{"path": "/safe/a.manifest.json"}, PreflightContext{Allowed: []string{}})
+	if err != nil {
+		t.Fatalf("RunLookup: %v", err)
+	}
+	if lookupRes["status"] != "ok" {
+		t.Fatalf("unexpected lookup result: %+v", lookupRes)
+	}
+}
+
+func TestPythonPreflightEvaluatorRealPlanHelperModule(t *testing.T) {
+	pyExec := findRepoPython(t)
+	if pyExec == "" {
+		t.Skip("repo Python environment unavailable; skipping real plan_helper check")
+	}
+
+	eval := &PythonPreflightEvaluator{
+		Executable: pyExec,
+		Timeout:    15 * time.Second,
+	}
+	pctx := PreflightContext{Allowed: []string{}}
+
+	ops, err := eval.ListOperations(context.Background(), pctx)
+	if err != nil {
+		t.Fatalf("ListOperations via plan_helper: %v", err)
+	}
+	if len(ops) == 0 {
+		t.Fatal("expected non-empty operations list from plan_helper")
+	}
+
+	desc, err := eval.DescribeOperation(context.Background(), "tools/list", pctx)
+	if err != nil {
+		t.Fatalf("DescribeOperation via plan_helper: %v", err)
+	}
+	if desc["op"] != "tools/list" {
+		t.Fatalf("unexpected DescribeOperation result: %+v", desc)
+	}
+
+	lookups, err := eval.ListLookups(context.Background(), pctx)
+	if err != nil {
+		t.Fatalf("ListLookups via plan_helper: %v", err)
+	}
+	if len(lookups) < 3 {
+		t.Fatalf("expected at least 3 lookups, got %d", len(lookups))
+	}
+
+	// Fail-closed non-nil empty Allowed MUST refuse lookup paths with 403 path_not_allowed.
+	outside := filepath.Join(t.TempDir(), "sample.manifest.json")
+	_, err = eval.RunLookup(context.Background(), "read_manifest", map[string]any{"path": outside}, pctx)
+	assertRequestError(t, err, http.StatusForbidden, "path_not_allowed")
+
+	// Capabilities and working copies actions via real plan_helper.
+	caps, err := eval.Capabilities(context.Background(), pctx)
+	if err != nil {
+		t.Fatalf("Capabilities via plan_helper: %v", err)
+	}
+	if _, ok := caps["logical_cpus"]; !ok {
+		t.Fatalf("expected logical_cpus in capabilities: %+v", caps)
+	}
+	wc, err := eval.ListWorkingCopies(context.Background(), pctx)
+	if err != nil {
+		t.Fatalf("ListWorkingCopies via plan_helper: %v", err)
+	}
+	if _, ok := wc["copies"]; !ok {
+		t.Fatalf("expected copies in ListWorkingCopies: %+v", wc)
+	}
+}
+
+func TestPythonBridgeEnvPrependsExplicitPythonBinAndScrubsGFC(t *testing.T) {
+	binDir := t.TempDir()
+	pyExe := filepath.Join(binDir, "python")
+
+	env := pythonBridgeEnv([]string{
+		"GFC_API_TOKEN=secret",
+		"gfc_upstream_token=secret2",
+		"KEEP=1",
+		"PATH=/usr/bin",
+	}, pyExe)
+
+	var gotPath string
+	var gotKeep bool
+	for _, kv := range env {
+		if strings.HasPrefix(strings.ToUpper(kv), "GFC_") {
+			t.Fatalf("expected GFC_* env scrubbed, found %q", kv)
+		}
+		if kv == "KEEP=1" {
+			gotKeep = true
+		}
+		if k, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "PATH") {
+			gotPath = v
+		}
+	}
+	if !gotKeep {
+		t.Fatal("expected KEEP=1 preserved")
+	}
+	parts := filepath.SplitList(gotPath)
+	if len(parts) < 2 || filepath.Clean(parts[0]) != filepath.Clean(binDir) {
+		t.Fatalf("expected %q prepended to PATH, got %q", binDir, gotPath)
+	}
+
+	// Already present on PATH must not be duplicated.
+	sep := string(os.PathListSeparator)
+	envDup := pythonBridgeEnv([]string{"PATH=" + binDir + sep + "/usr/bin"}, pyExe)
+	for _, kv := range envDup {
+		if k, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "PATH") {
+			if len(filepath.SplitList(v)) != 2 {
+				t.Fatalf("expected no duplicate PATH entry, got %q", v)
+			}
+		}
+	}
+
+	// Already present later in PATH must be promoted to index 0 without duplication.
+	envLater := pythonBridgeEnv([]string{"PATH=/usr/bin" + sep + binDir + sep + "/bin"}, pyExe)
+	for _, kv := range envLater {
+		if k, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "PATH") {
+			laterParts := filepath.SplitList(v)
+			if len(laterParts) != 3 || filepath.Clean(laterParts[0]) != filepath.Clean(binDir) || laterParts[1] != "/usr/bin" || laterParts[2] != "/bin" {
+				t.Fatalf("expected %q promoted to front without duplication, got %q", binDir, v)
+			}
+		}
+	}
+
+	// Non-promoted empty PATH components (POSIX current-dir entries) must be preserved.
+	envEmptySeg := pythonBridgeEnv([]string{"PATH=/a" + sep + sep + binDir}, pyExe)
+	wantEmptySeg := binDir + sep + "/a" + sep
+	for _, kv := range envEmptySeg {
+		if k, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "PATH") {
+			if v != wantEmptySeg {
+				t.Fatalf("expected empty PATH component preserved (%q), got %q", wantEmptySeg, v)
+			}
+		}
+	}
+
+	// Bare executable name ("python3") must NOT prepend "." to PATH.
+	envBare := pythonBridgeEnv([]string{"PATH=/usr/bin"}, "python3")
+	for _, kv := range envBare {
+		if k, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "PATH") {
+			if v != "/usr/bin" {
+				t.Fatalf("bare executable mutated PATH to %q", v)
+			}
+		}
+	}
+}
+
+func TestPythonBridgeEnvResolvesRelativeExecutableAndSkipsSeparatorDirs(t *testing.T) {
+	launchDir := t.TempDir()
+	binDir := filepath.Join(launchDir, "venv", "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	relPy := filepath.Join("venv", "bin", "python")
+	env := pythonBridgeEnvWithDir([]string{"PATH=/usr/bin"}, relPy, launchDir)
+	var gotPath string
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "PATH") {
+			gotPath = v
+		}
+	}
+	parts := filepath.SplitList(gotPath)
+	if len(parts) < 2 || !filepath.IsAbs(parts[0]) || filepath.Clean(parts[0]) != filepath.Clean(binDir) {
+		t.Fatalf("expected absolute %q prepended to PATH, got %q", binDir, gotPath)
+	}
+
+	// Candidate directory containing the platform PATH list separator must be skipped
+	// so it can never split into multiple PATH search entries.
+	sep := string(os.PathListSeparator)
+	sepDir := filepath.Join(launchDir, "env"+sep+"evil", "bin")
+	if err := os.MkdirAll(sepDir, 0o755); err == nil {
+		envSep := pythonBridgeEnvWithDir([]string{"PATH=/usr/bin"}, filepath.Join(sepDir, "python"), launchDir)
+		for _, kv := range envSep {
+			if k, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "PATH") {
+				if v != "/usr/bin" {
+					t.Fatalf("expected separator-bearing dir to be skipped, got PATH=%q", v)
+				}
+			}
+		}
+	}
+}
+
+func TestLimitPreflightEvaluatorPreservesServerQueryEvaluator(t *testing.T) {
+	eval := LimitPreflightEvaluator(&PythonPreflightEvaluator{}, 2)
+	if _, ok := eval.(LookupEvaluator); !ok {
+		t.Fatal("expected LimitPreflightEvaluator to preserve LookupEvaluator")
+	}
+	if _, ok := eval.(ServerQueryEvaluator); !ok {
+		t.Fatal("expected LimitPreflightEvaluator to preserve ServerQueryEvaluator")
+	}
+}
+
+func TestReadsConvertFastqBareOutputNamesAllowedAndEscapesRejected(t *testing.T) {
+	allowedRoot := t.TempDir()
+	outsideRoot := t.TempDir()
+	inBAM := filepath.Join(allowedRoot, "sample.bam")
+	outDir := filepath.Join(allowedRoot, "out")
+
+	// Bare mate filenames (r1/r2/se) resolve inside outdir and are admitted.
+	validSub := &PreparedSubmission{
+		Op:     "reads/convert",
+		Outdir: outDir,
+		Params: map[string]any{
+			"to":     "fastq",
+			"input":  inBAM,
+			"outdir": outDir,
+			"r1":     "mate1.fq.gz",
+			"r2":     "mate2.fq.gz",
+			"se":     "unpaired.fq.gz",
+		},
+	}
+	if err := validateSubmissionPathsAllowed(validSub, []string{allowedRoot}, ""); err != nil {
+		t.Fatalf("expected bare FASTQ output names under allowed outdir to pass, got: %v", err)
+	}
+
+	// Absolute output path outside allowed roots must be rejected (403 path_not_allowed),
+	// even if the file were catalogued as a read input.
+	outsideSub := &PreparedSubmission{
+		Op:     "reads/convert",
+		Outdir: outDir,
+		Params: map[string]any{
+			"to":     "fastq",
+			"input":  inBAM,
+			"outdir": outDir,
+			"r1":     filepath.Join(outsideRoot, "escape.fq.gz"),
+		},
+	}
+	assertRequestError(t, validateSubmissionPathsAllowed(outsideSub, []string{allowedRoot}, ""), http.StatusForbidden, "path_not_allowed")
+
+	// Home-relative (~) and drive-relative output names must be rejected (400 usage).
+	for _, bad := range []string{"~/escape.fq.gz", "D:evil.fq.gz", ".."} {
+		badSub := &PreparedSubmission{
+			Op:     "reads/convert",
+			Outdir: outDir,
+			Params: map[string]any{
+				"to":     "fastq",
+				"input":  inBAM,
+				"outdir": outDir,
+				"r1":     bad,
+			},
+		}
+		assertRequestError(t, validateSubmissionPathsAllowed(badSub, []string{allowedRoot}, ""), http.StatusBadRequest, "usage")
+	}
+
+	// uBAM mode keeps r1 as an input path, so a bare filename is rejected (400 usage).
+	bareUbam := &PreparedSubmission{
+		Op:     "reads/convert",
+		Outdir: outDir,
+		Params: map[string]any{
+			"to":     "ubam",
+			"outdir": outDir,
+			"r1":     "mate1.fq.gz",
+		},
+	}
+	assertRequestError(t, validateSubmissionPathsAllowed(bareUbam, []string{allowedRoot}, ""), http.StatusBadRequest, "usage")
 }
 
 func assertRequestError(t *testing.T, err error, wantStatus int, wantCode string) {

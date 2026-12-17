@@ -8,9 +8,10 @@ from wgsextract_cli.core.report_documents import (
     ReportAncestryDocument,
     ReportAncestryRegionDocument,
 )
+from wgsextract_cli.policy import load_default_policy
 
 # A share whose whole 95% interval is below this is left out of the tables.
-_SHOWN = 0.005
+_SHOWN = load_default_policy().limits.quality_thresholds.ancestry_min_shown_fraction
 
 View = tuple[int | None, Sequence[ReportAncestryRegionDocument]]
 

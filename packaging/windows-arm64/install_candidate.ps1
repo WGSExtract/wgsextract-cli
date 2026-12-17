@@ -132,7 +132,7 @@ if ($LASTEXITCODE) { throw "Installed interpreter is not qualified native Python
 if ($LASTEXITCODE) { throw "Windows certificate trust/HTTPS preflight failed" }
 & $pixi run --manifest-path $manifestPath --locked python -c "from urllib.request import urlopen; r=urlopen('https://ftp.ensembl.org/pub/assembly_mapping/homo_sapiens/GRCh37_to_GRCh38.chain.gz', timeout=30); assert r.status == 200; r.close()"
 if ($LASTEXITCODE) { throw "Installed Python certificate verification failed" }
-& $pixi run --manifest-path $manifestPath --locked wgsextract deps check
+& $pixi run --manifest-path $manifestPath --locked wgsextract tools check
 if ($LASTEXITCODE) { throw "Native default tool dependency check failed" }
 & $pixi run --manifest-path $manifestPath --locked wgsextract help --all --json | Out-Null
 if ($LASTEXITCODE) { throw "Native CLI discovery check failed" }

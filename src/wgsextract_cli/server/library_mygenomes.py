@@ -1,6 +1,6 @@
 """Shared My Genomes catalog reads for the local HTTP server library.
 
-Classic My Genomes (`wgsextract mygenomes`) and New UI Library (`/v1/library`)
+Classic My Genomes (`wgsextract library`) and New UI Library (`/v1/library`)
 share `<mygenomes_library>/<Entry>/genome-config.toml` as their single source
 of truth so entries, renames, file assignments, removals, and visibility edits
 carry over immediately when switching between views. Writes to those
@@ -16,7 +16,7 @@ import threading
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core.dataless_io import (
     OnlineOnlyError,
@@ -50,7 +50,7 @@ from .library import (
     file_stamp,
 )
 from .library_browse import _apple_path, canonical_library_scope
-from .operations import PathGuard, RequestError
+from .path_guard import PathGuard, RequestError
 from .transport import LibraryFile
 
 if sys.platform == "win32":
@@ -58,7 +58,6 @@ if sys.platform == "win32":
 
 if TYPE_CHECKING:
     from .library import FileKind, LibraryScan
-    from .library_registry import Registry
 
 
 def canonical_dir(path: Path) -> Path:
@@ -286,6 +285,12 @@ _ALLOWED_CACHE: dict[
     Path,
     tuple[tuple[tuple[str, int, int], ...], frozenset[str], frozenset[str]],
 ] = {}
+
+
+def clear_allowed_cache() -> None:
+    """Clear the process-global catalog allowlist cache between served requests."""
+    with _ALLOWED_CACHE_LOCK:
+        _ALLOWED_CACHE.clear()
 
 
 def _catalog_stamp(canon_root: Path) -> tuple[tuple[str, int, int], ...]:
@@ -573,7 +578,7 @@ def add_catalog_person_folders(
 def overlay_mygenomes(
     mygenomes_root: Path,
     scanned: LibraryScan,
-    registry: Registry,
+    registry: Any,
     guard: PathGuard,
     names: dict[str, str],
     files: dict[str, tuple[LibraryFile, str | None]],

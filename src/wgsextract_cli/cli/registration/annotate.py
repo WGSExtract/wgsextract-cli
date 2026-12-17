@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-from wgsextract_cli.api._cli import add_typed_subcommand
+from wgsextract_cli.api._cli_args import add_typed_subcommand
 from wgsextract_cli.api._specs.vep import AnnotateVepParams
 from wgsextract_cli.api.vcf_specs.annotations import (
     AnnotateAlphamissenseParams,
@@ -22,113 +22,8 @@ from wgsextract_cli.api.vcf_specs.annotations import (
 from wgsextract_cli.api.vcf_specs.files import AnnotateCustomParams
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.cli.registration._vcf_input import add_vcf_command
-from wgsextract_cli.commands._certification import REPO, tested
-from wgsextract_cli.commands._command_needs import (
-    _VCF,
-    MINUTES,
-    _n,
-)
 from wgsextract_cli.commands._messages.vep import CLI_HELP as VEP_HELP
 from wgsextract_cli.core.command_messages.vcf import CLI_HELP
-
-_REVIEWED = "2026-11-25"
-
-CERTIFICATION = {
-    "annotate chain": tested(
-        _REVIEWED,
-        "test_vcf_chain.py",
-        "Local annotation chains checked against fixture variants and artifacts.",
-    ),
-    "annotate alphamissense": tested(
-        _REVIEWED,
-        "test_vcf_annotations.py",
-        "AlphaMissense scores checked on fixture variants.",
-    ),
-    "annotate spliceai": tested(
-        _REVIEWED,
-        "test_vcf_annotations.py",
-        "SpliceAI scores checked on fixture variants.",
-    ),
-    "annotate gerp": tested(
-        _REVIEWED,
-        "test_vcf_bigwig_scores.py",
-        "GERP annotation checked on fixture score tracks.",
-    ),
-    "annotate cadd": tested(
-        _REVIEWED,
-        "test_vcf_annotations.py",
-        "CADD score annotation checked on fixture alleles.",
-    ),
-    "annotate phylop": tested(
-        _REVIEWED,
-        "test_vcf_bigwig_scores.py",
-        "phyloP annotation checked on fixture score tracks.",
-    ),
-    "annotate gtex": tested(
-        "2026-11-27",
-        "test_gtex.py",
-        "Exact-ALT GTEx associations checked on fixtures and HG002 GRCh38.",
-        f"{REPO}/issues/1662#issuecomment-7234989350",
-    ),
-    "annotate regulatory": tested(
-        _REVIEWED, "test_regulatory.py", "Per-ALT SCREEN overlap checked on fixtures."
-    ),
-    "annotate pharmgkb": tested(
-        _REVIEWED,
-        "test_pharmgkb.py",
-        "PharmGKB annotations checked on fixture variants.",
-    ),
-    "annotate gnomad-sv": tested(
-        _REVIEWED,
-        "test_sv_frequency.py",
-        "Structural-variant frequency matching checked on fixtures.",
-    ),
-    "annotate gnomad": tested(
-        _REVIEWED,
-        "test_gnomad_af.py",
-        "Frequency annotation checked on fixture alleles.",
-    ),
-    "annotate revel": tested(
-        _REVIEWED,
-        "test_vcf_annotations.py",
-        "REVEL score annotation checked on fixture alleles.",
-    ),
-    "annotate clinvar": tested(
-        _REVIEWED,
-        "test_clinvar_matching.py",
-        "Allele matching checked against local ClinVar fixtures.",
-    ),
-    "annotate custom": tested(
-        _REVIEWED,
-        "test_vcf_basic.py",
-        "Annotation field copying checked with real bcftools.",
-    ),
-    "annotate vep": tested(
-        _REVIEWED,
-        "test_vep_rs.py",
-        "Fixture annotation output checked; not all engines and options are qualified.",
-    ),
-}
-
-NEEDS = {
-    "annotate chain": _n(MINUTES, *_VCF, optional="bgzip samtools vep vep-rs"),
-    "annotate alphamissense": _n(MINUTES, *_VCF, optional="bgzip samtools"),
-    "annotate spliceai": _n(MINUTES, *_VCF, optional="bgzip samtools"),
-    "annotate gerp": _n(MINUTES, "bcftools", "bgzip", "tabix", optional="samtools"),
-    "annotate cadd": _n(MINUTES, *_VCF, optional="bgzip samtools"),
-    "annotate phylop": _n(MINUTES, "bcftools", "bgzip", "tabix", optional="samtools"),
-    "annotate gtex": _n(MINUTES, "bcftools", optional="samtools"),
-    "annotate regulatory": _n(MINUTES, *_VCF, "bgzip", optional="samtools"),
-    "annotate pharmgkb": _n(MINUTES, *_VCF, optional="bgzip samtools"),
-    "annotate gnomad-sv": _n(
-        MINUTES, "bcftools", "bgzip", "tabix", optional="samtools"
-    ),
-    "annotate gnomad": _n(MINUTES, *_VCF, optional="bgzip samtools"),
-    "annotate revel": _n(MINUTES, *_VCF, optional="bgzip samtools"),
-    "annotate clinvar": _n(MINUTES, *_VCF, optional="bgzip samtools"),
-    "annotate custom": _n(MINUTES, *_VCF, optional="bgzip samtools"),
-    "annotate vep": _n(MINUTES, "bcftools", "tabix", "vep-rs", optional="samtools vep"),
-}
 
 cmd_annotate = command_handler("wgsextract_cli.commands.vcf.basic", "cmd_annotate")
 cmd_clinvar = command_handler(

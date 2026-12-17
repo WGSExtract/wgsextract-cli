@@ -11,21 +11,27 @@ import shutil
 import sys
 import tempfile
 import textwrap
+import threading
 from argparse import Namespace
+from collections.abc import Mapping, Sequence
 from functools import cache
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.fakes.in_process_callers import install_in_process_scripts
-from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
+from tests.htslib_helpers import needs_tools, sam_to_bam
+from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.commands.health import common, hla, repeats
 from wgsextract_cli.commands.info.cache import input_signature
 from wgsextract_cli.commands.info.metrics import SEX_INFERENCE_VERSION
+from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.personal_report import build_report
 from wgsextract_cli.core.pixi_tools import _join_command, pixi_env_prefix
 from wgsextract_cli.core.run_log import active_run_log
@@ -33,7 +39,164 @@ from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import calculate_bam_md5
 from wgsextract_cli.main import main
 
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+_PYSAM_LOCK = threading.Lock()
+_REAL_SAMTOOLS = (
+    Path(p).resolve() if (p := shutil.which("samtools")) is not None else None
+)
+
 pytestmark = [needs_tools("samtools"), pytest.mark.usefixtures("reuse_tool_versions")]
+
+
+def _is_real_samtools(exe: str, env: Mapping[str, str] | None) -> bool:
+    if _REAL_SAMTOOLS is None:
+        return False
+    configured = get_tool_path("samtools")
+    if not configured or not cacheable_tool(configured):
+        return False
+    path_env = env.get("PATH") if env is not None else None
+    resolved = shutil.which(exe, path=path_env) if Path(exe).name == exe else exe
+    if not resolved:
+        return False
+    try:
+        target = Path(resolved).resolve()
+        return target == _REAL_SAMTOOLS and target == Path(configured).resolve()
+    except OSError:
+        return False
+
+
+def _rewrite_collate_threads(
+    command: Sequence[str], env: Mapping[str, str] | None
+) -> list[str] | None:
+    cmd = [str(part) for part in command]
+    if len(cmd) < 5 or cmd[1] != "collate" or "-u" not in cmd or "-O" not in cmd:
+        return None
+    if not _is_real_samtools(cmd[0], env):
+        return None
+    for idx in range(2, len(cmd) - 1):
+        if cmd[idx] == "-@" and cmd[idx + 1] != "0":
+            rewritten = list(cmd)
+            rewritten[idx + 1] = "0"
+            return rewritten
+    return None
+
+
+def _run_pysam_samtools_query(
+    cmd: list[str], env: Mapping[str, str] | None
+) -> tuple[int, str, str] | None:
+    if _pysam is None or len(cmd) < 3 or not _is_real_samtools(cmd[0], env):
+        return None
+    sub = cmd[1]
+    args = cmd[2:]
+    if sub == "view" and len(args) == 2 and args[0] == "-H":
+        target = args[1]
+        if target == "-" or not Path(target).is_file():
+            return None
+        with _PYSAM_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                with _pysam.AlignmentFile(target, "rb") as af:
+                    return (0, str(af.header), "")
+            except (OSError, ValueError):
+                return None
+            finally:
+                _pysam.set_verbosity(prev)
+    if sub == "coverage" and "-H" in args and args[-1] != "-":
+        target = args[-1]
+        if not Path(target).is_file() or not target.endswith(".bam"):
+            return None
+        with _PYSAM_LOCK:
+            prev = _pysam.set_verbosity(0)
+            try:
+                out = _pysam.coverage(*args)
+                return (0, str(out), "")
+            except (OSError, ValueError, _pysam.SamtoolsError):
+                return None
+            finally:
+                _pysam.set_verbosity(prev)
+    return None
+
+
+@pytest.fixture(autouse=True)
+def _fast_samtools_ops(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Avoid htslib's 64-bucket thread-pool churn on tiny `samtools collate`
+    pipelines and run read-only `samtools view -H` / `coverage` via pysam."""
+    current_spawn = process_registry.ProcessRegistry.spawn
+
+    def spawn(
+        self: process_registry.ProcessRegistry,
+        key: str,
+        command: Sequence[str],
+        **kwargs: Any,
+    ) -> Any:
+        env = kwargs.get("env")
+        env_map = env if isinstance(env, Mapping) else None
+        cmd = [str(part) for part in command]
+        if kwargs.get("stdin") is None and kwargs.get("cwd") is None:
+            result = _run_pysam_samtools_query(cmd, env_map)
+            if result is not None:
+                rc, stdout_text, stderr_text = result
+                text_mode = bool(
+                    kwargs.get("text")
+                    or kwargs.get("universal_newlines")
+                    or kwargs.get("encoding")
+                )
+                stdout_stream, stdout_data = _deliver_stream(
+                    kwargs.get("stdout"),
+                    stdout_text,
+                    text=text_mode,
+                    fallback_stream=sys.stdout,
+                )
+                stderr_stream, stderr_data = _deliver_stream(
+                    kwargs.get("stderr"),
+                    stderr_text,
+                    text=text_mode,
+                    fallback_stream=sys.stderr,
+                )
+                return _CompletedProcess(
+                    cmd,
+                    rc,
+                    stdout=stdout_stream,
+                    stderr=stderr_stream,
+                    stdout_data=stdout_data,
+                    stderr_data=stderr_data,
+                )
+        rewritten = _rewrite_collate_threads(cmd, env_map)
+        return current_spawn(
+            self, key, rewritten if rewritten is not None else command, **kwargs
+        )
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", spawn)
+
+
+def _fast_sam_to_bam(sam_lines: list[str], bam_path: Path) -> str:
+    """Write a sorted, indexed BAM (and companion .sam) using in-process pysam."""
+    if _pysam is None:
+        return sam_to_bam(sam_lines, bam_path)
+    bam_path.parent.mkdir(parents=True, exist_ok=True)
+    sam_path = bam_path.with_suffix(".sam")
+    sam_path.write_text("\n".join(sam_lines) + "\n", encoding="utf-8")
+    unsorted = bam_path.with_suffix(".unsorted.bam")
+    with _PYSAM_LOCK:
+        prev = _pysam.set_verbosity(0)
+        try:
+            with (
+                _pysam.AlignmentFile(str(sam_path), "r") as src,
+                _pysam.AlignmentFile(str(unsorted), "wb", template=src) as dst,
+            ):
+                for rec in src:
+                    dst.write(rec)
+            _pysam.sort("-o", str(bam_path), str(unsorted))
+            _pysam.index(str(bam_path))
+        finally:
+            _pysam.set_verbosity(prev)
+            unsorted.unlink(missing_ok=True)
+    return str(bam_path)
 
 
 @cache
@@ -148,7 +311,7 @@ def bam(path: Path, reads, contigs=HG38) -> str:
         slot.mkdir(parents=True, exist_ok=True)
         header = ["@HD\tVN:1.6\tSO:unsorted"]
         header += [f"@SQ\tSN:{name}\tLN:{length}" for name, length in contig_tuple]
-        built = Path(sam_to_bam(header + list(read_tuple), slot / "s.bam"))
+        built = Path(_fast_sam_to_bam(header + list(read_tuple), slot / "s.bam"))
         cached = (built, Path(f"{built}.bai"), built.with_suffix(".sam"))
         _BAM_CACHE[key] = cached
     shutil.copyfile(cached[0], path)
@@ -913,9 +1076,16 @@ def test_cyp2d6_realigns_alt_contig_reads_to_primary_chr22(tmp_path, cyrius):
     lo, hi = 42_080_000, 42_180_000
     locus = "".join(rng.choice("ACGT") for _ in range(hi - lo))
     (tmp_path / "ref").mkdir()
-    ref = write_fasta(
-        tmp_path / "ref" / "hs38DH.fa",
-        {"chr22": "N" * lo + locus + "N" * (HG38["chr22"] - hi)},
+    ref = tmp_path / "ref" / "hs38DH.fa"
+    chr22_len = HG38["chr22"]
+    with ref.open("wb") as sink:
+        sink.write(b">chr22\n")
+        sink.write(b"N" * lo)
+        sink.write(locus.encode("ascii"))
+        sink.write(b"N" * (chr22_len - hi))
+        sink.write(b"\n")
+    Path(f"{ref}.fai").write_text(
+        f"chr22\t{chr22_len}\t7\t{chr22_len}\t{chr22_len + 1}\n", encoding="utf-8"
     )
 
     def piece(pos):  # 100 bp of chr22 at 1-based pos
@@ -1057,7 +1227,7 @@ def eh(tmp_path, monkeypatch):
     return Namespace(calls=calls, catalog=catalog, ref=ref, result=result)
 
 
-def _sex_reads(x, y):
+def _xy_contig_reads(x, y):
     reads = []
     for i in range(x):
         reads += pair(f"x{i}", "chrX", 5_000_000 + 1000 * i)
@@ -1070,7 +1240,7 @@ def test_str_sizes_repeats_and_flags_those_outside_the_normal_range(
     tmp_path, eh, caplog
 ):
     caplog.set_level(logging.INFO)
-    path = bam(tmp_path / "in" / "NA12878.bam", _sex_reads(10, 2))
+    path = bam(tmp_path / "in" / "NA12878.bam", _xy_contig_reads(10, 2))
     out = tmp_path / "out"
     result = api.health.repeats(
         api.HealthRepeatsParams(
@@ -1134,7 +1304,7 @@ def test_str_all_normal_has_no_warnings(tmp_path, eh, caplog):
                 "HTT", "CAG", "chr4:3074876-3074933", "17/19", "17-17/19-19"))}
         ), encoding="utf-8"
     )  # fmt: skip
-    path = bam(tmp_path / "s.bam", _sex_reads(4, 0))
+    path = bam(tmp_path / "s.bam", _xy_contig_reads(4, 0))
     run_wgsextract("health", "repeats", "-i", path, "--ref", str(eh.ref),
                    "--catalog", str(eh.catalog), "--sex", "female")  # fmt: skip
     assert "1 of 1 disease repeats are in the normal range." in caplog.text
@@ -1332,7 +1502,7 @@ def test_str_on_hg19_says_notch2nlc_is_unavailable(tmp_path, eh):
     """#643 review: ExpansionHunter's hg19 catalog (and the bundled long-read
     one) lack NOTCH2NLC, which GRCh37 doesn't hold."""
     hg19 = {**HG38, "chr1": 249_250_621}
-    path = bam(tmp_path / "in" / "s.bam", _sex_reads(4, 0), contigs=hg19)
+    path = bam(tmp_path / "in" / "s.bam", _xy_contig_reads(4, 0), contigs=hg19)
     result = api.health.repeats(
         api.HealthRepeatsParams(input=Path(path), ref=eh.ref, sex="female",
                             outdir=tmp_path / "out", threads=1)
@@ -1357,7 +1527,7 @@ def test_str_on_hg19_says_notch2nlc_is_unavailable(tmp_path, eh):
     ],
 )
 def test_issue_856_str_refuses_unknown_sex_from_sparse_capture(tmp_path, eh, x, y):
-    path = bam(tmp_path / "s.bam", _sex_reads(x, y) or pair("p", "chr1", 1000))
+    path = bam(tmp_path / "s.bam", _xy_contig_reads(x, y) or pair("p", "chr1", 1000))
     with pytest.raises(WGSExtractError, match="Unknown sample sex"):
         run_wgsextract("health", "repeats", "-i", path, "--ref", str(eh.ref),
                        "--catalog", str(eh.catalog))  # fmt: skip
@@ -1365,7 +1535,7 @@ def test_issue_856_str_refuses_unknown_sex_from_sparse_capture(tmp_path, eh, x, 
 
 
 def test_str_prefers_info_cached_sex_and_an_explicit_sex(tmp_path, eh):
-    path = bam(tmp_path / "s.bam", _sex_reads(10, 0))
+    path = bam(tmp_path / "s.bam", _xy_contig_reads(10, 0))
     (tmp_path / "s.bam.wgse_info.json").write_text(
         json.dumps({
             "md5_signature": calculate_bam_md5(path, None), "gender": "Male",
@@ -1387,7 +1557,7 @@ def test_str_reports_expansionhunter_failure(tmp_path, eh, monkeypatch):
         tmp_path,
         {"ExpansionHunter": FAKE_EH.format(fail=True, result=str(eh.result))},
     )
-    path = bam(tmp_path / "s.bam", _sex_reads(2, 0))
+    path = bam(tmp_path / "s.bam", _xy_contig_reads(2, 0))
     with pytest.raises(
         WGSExtractError,
         match=r"ExpansionHunter failed \(exit 1\): .*Reference contig chr4 is missing$",
@@ -1397,7 +1567,7 @@ def test_str_reports_expansionhunter_failure(tmp_path, eh, monkeypatch):
 
 
 def test_str_needs_the_reference_and_a_catalog(tmp_path, eh):
-    path = bam(tmp_path / "s.bam", _sex_reads(2, 0))
+    path = bam(tmp_path / "s.bam", _xy_contig_reads(2, 0))
     with pytest.raises(WGSExtractError, match="--ref is required"):
         run_wgsextract("health", "repeats", "-i", path, "--catalog", str(eh.catalog))
     with pytest.raises(WGSExtractError, match="Variant catalog not found"):
@@ -1621,7 +1791,9 @@ def test_smn_refuses_non_short_read_wgs_before_running_the_caller(tmp_path, smn,
         header += ["@RG\tID:a\tPL:ILLUMINA", "@RG\tID:b\tPL:ONT"]
     else:
         pos = 1_000_000
-    path = sam_to_bam(header + pair("p", "chr5", pos, seq=seq), tmp_path / "s.bam")
+    path = _fast_sam_to_bam(
+        header + pair("p", "chr5", pos, seq=seq), tmp_path / "s.bam"
+    )
     with pytest.raises(WGSExtractError, match="short-read|no reads at SMN"):
         run_wgsextract("health", "smn", "-i", path)
     assert smn.calls("smn_caller.py") == []
@@ -1663,7 +1835,7 @@ def test_smn_warns_when_the_aligner_is_not_bwa_like(tmp_path, smn, program, warn
     header += [f"@SQ\tSN:{n}\tLN:{length}" for n, length in SMN_CONTIGS.items()]
     if program:
         header.append(f"@PG\tID:{program.split()[0]}\tPN:{program}")
-    path = sam_to_bam(header + pair("p", "chr5", SMN1_EXON7), tmp_path / "s.bam")
+    path = _fast_sam_to_bam(header + pair("p", "chr5", SMN1_EXON7), tmp_path / "s.bam")
     out = tmp_path / "out"
     result = api.health.smn(api.HealthSmnParams(input=Path(path), outdir=out))
     assert ("aligner_not_calibrated" in manifest_warnings(result)) is warned

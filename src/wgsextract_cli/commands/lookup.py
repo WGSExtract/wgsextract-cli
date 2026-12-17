@@ -6,8 +6,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from wgsextract_cli.api._specs.lookup import LookupParams
-from wgsextract_cli.cli.registration.lookup import register as register
+from wgsextract_cli.api._specs.lookup import LookupVariantParams
 from wgsextract_cli.core.lookup import Request
 from wgsextract_cli.core.lookup import lookup as run_query
 from wgsextract_cli.core.lookup.interpretation import report_age_days
@@ -102,7 +101,7 @@ def _print(document: Mapping[str, Any]) -> None:
     human_output(f"\n{document['disclaimer']}")
 
 
-def _warnings(document: Mapping[str, Any], params: LookupParams) -> None:
+def _warnings(document: Mapping[str, Any], params: LookupVariantParams) -> None:
     resolution = document["resolution"]
     if resolution["status"] == "ambiguous":
         warn(
@@ -126,7 +125,7 @@ def _warnings(document: Mapping[str, Any], params: LookupParams) -> None:
         warn(
             "lookup_report_older_than_input",
             f"The joined report is {age:.1f} days older than {params.input}; "
-            "rerun 'wgsextract report' for current results.",
+            "rerun 'wgsextract report make' for current results.",
             days=round(age, 1),
         )
 
@@ -145,7 +144,7 @@ def _record_inputs(document: Mapping[str, Any]) -> None:
             result.add_input(resource["path"], str(resource["name"]))
 
 
-def run_lookup(params: LookupParams) -> None:
+def run_lookup(params: LookupVariantParams) -> None:
     library = resolve_reference_library(
         reference_library_of(params.ref) if params.ref else None
     )
@@ -175,4 +174,4 @@ def run_lookup(params: LookupParams) -> None:
     _print(document)
 
 
-__all__ = ["register", "run_lookup"]
+__all__ = ["run_lookup"]

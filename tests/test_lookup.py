@@ -2,7 +2,6 @@
 findings at an rsID, locus or gene, from local files only."""
 
 import gzip
-import io
 import json
 import shutil
 from pathlib import Path
@@ -11,7 +10,8 @@ from typing import Any
 import pytest
 
 from tests.htslib_helpers import needs_htslib, snp_sample
-from tests.test_1052_offline_defaults import blocked_network as blocked_network
+from tests.network_helpers import blocked_network as blocked_network
+from tests.server_helpers import Mcp
 from tests.test_personal_report import _cli
 from tests.test_personal_report import _phased_mutyh_report as _phased_mutyh_report
 from tests.test_personal_report import served_lists as served_lists
@@ -20,9 +20,6 @@ from tests.vep_pgs_helpers import bgzip_index_fast
 from wgsextract_cli import api
 from wgsextract_cli.core import gene_lists, read_scope
 from wgsextract_cli.core.reference_evidence import POLICY_HEADER_KEY, Provenance
-from wgsextract_cli.server.jobs import JobManager
-from wgsextract_cli.server.mcp_server import McpServer
-from wgsextract_cli.server.operations import PathGuard
 
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
@@ -81,7 +78,7 @@ def sample(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
 
 
 def _lookup(**values: Any) -> api.Result:
-    return api.lookup.lookup(api.LookupParams(**values))
+    return api.lookup.variant(api.LookupVariantParams(**values))
 
 
 @pytest.mark.parametrize(
@@ -251,7 +248,7 @@ def test_1178_missing_rsid_placements_is_an_actionable_offline_error(
     sample, tmp_path, blocked_network
 ):
     code, _ = _cli(
-        "lookup", "--input", str(sample["vcf"]), "--rsid", "rs429358",
+        "lookup", "variant", "--input", str(sample["vcf"]), "--rsid", "rs429358",
         "--ref", str(tmp_path), "--json",
     )  # fmt: skip
     assert code == 1
@@ -448,7 +445,7 @@ def test_1178_without_a_report_says_how_to_make_one(sample):
         "interpretation"
     ]
     assert found["status"] == "no_report"
-    assert found["command"].startswith("wgsextract report --input")
+    assert found["command"].startswith("wgsextract report make --input")
 
 
 def test_1178_cli_json_api_and_mcp_agree(reported, tmp_path):
@@ -456,51 +453,17 @@ def test_1178_cli_json_api_and_mcp_agree(reported, tmp_path):
     query = {"input": str(vcf), "report": str(report), "locus": "GRCh38:1:45329439"}
     from_api = _lookup(**{k: Path(v) if k != "locus" else v for k, v in query.items()})
     code, out = _cli(
-        "lookup", "--input", query["input"], "--report", query["report"],
+        "lookup", "variant", "--input", query["input"], "--report", query["report"],
         "--locus", query["locus"], "--json",
     )  # fmt: skip
     assert code == 0
-    requests = [
-        {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {"protocolVersion": "2025-06-18", "capabilities": {}},
-        },
-        {"jsonrpc": "2.0", "method": "notifications/initialized"},
-        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
-        {
-            "jsonrpc": "2.0",
-            "id": 3,
-            "method": "tools/call",
-            "params": {"name": "lookup", "arguments": query},
-        },
-    ]
-    mcp_out = io.StringIO()
-    from wgsextract_cli.core.config import get_config_path
-
-    server = McpServer(
-        JobManager(tmp_path / "jobs", config_path=get_config_path()),
-        PathGuard([tmp_path]),
-        allow_jobs=False,
-        stdout=mcp_out,
-    )
+    mcp = Mcp("--allow", str(tmp_path))
     try:
-        for req in requests:
-            server.handle_line(json.dumps(req))
-        for thread in list(server._threads):
-            thread.join(timeout=60)
+        tools = {t["name"]: t for t in mcp.request("tools/list", {})["result"]["tools"]}
+        assert tools["lookup_variant"]["annotations"]["readOnlyHint"] is True
+        reply = mcp.call("lookup_variant", **query)
     finally:
-        server.shutdown()
-    replies = {
-        msg["id"]: msg
-        for line in mcp_out.getvalue().splitlines()
-        if (msg := json.loads(line)).get("id") is not None
-    }
-    assert replies[1]["result"]["protocolVersion"] == "2025-06-18"
-    tools = {t["name"]: t for t in replies[2]["result"]["tools"]}
-    assert tools["lookup"]["annotations"]["readOnlyHint"] is True
-    reply = replies[3]["result"]
+        assert mcp.close() == 0
     from_mcp = reply["structuredContent"]["result"]["details"]
     assert json.loads(out)["details"] == from_api.details == from_mcp
     assert from_api.details["site"]["status"] == "confident_call"

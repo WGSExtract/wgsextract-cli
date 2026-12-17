@@ -1,4 +1,4 @@
-"""What ``deps ready`` reports: one item per prerequisite of a command line,
+"""What ``tools ready`` reports: one item per prerequisite of a command line,
 and whether the command can run on this computer without the network.
 
 An item's ``status`` says how far it was checked:
@@ -26,6 +26,7 @@ from typing import Any
 
 from wgsextract_cli.core.download_progress import redact_urls
 from wgsextract_cli.core.utils import MissingDependencyError, UsageError
+from wgsextract_cli.policy import readiness_terms_notice
 
 RUNNABLE = "runnable"
 INSTALLED = "installed"
@@ -46,11 +47,7 @@ NOT_READY = "not_ready"
 # local does. Neither is a grant to redistribute it.
 TERMS_RECORDED = "recorded"
 TERMS_UNKNOWN = "unknown"
-TERMS_NOTICE = (
-    "Licences are as each installed component's own metadata records them; "
-    "unknown means nothing installed here records them. Installing, verifying "
-    "or signing a component doesn't grant a right to redistribute it."
-)
+TERMS_NOTICE = readiness_terms_notice()
 
 
 def status_of(error: Exception) -> str:

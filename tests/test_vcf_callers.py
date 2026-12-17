@@ -2,6 +2,7 @@
 
 import ctypes
 import gzip
+import hashlib
 import json
 import logging
 import os
@@ -12,30 +13,58 @@ import sys
 import tempfile
 from argparse import Namespace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.fake_tool_launchers import require_bare_name_fakes
 from tests.fakes.gatk import FakeGatk
+from tests.fakes.in_process_cli import run_cli_in_process
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.htslib_helpers import (
     caller_output_names,
     needs_tools,
     require_runnable,
-    run_wgsextract,
     snp_sample,
     soft_mask_reference,
     vcf_body,
     vcf_calls,
     write_fasta,
 )
+from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_pipeline_helpers import cached_lazy_parser
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands.vcf import callers
 from wgsextract_cli.core import paths
-from wgsextract_cli.core.dependencies import clear_tool_caches
+from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.utils import UsageError, run_command
-from wgsextract_cli.main import main
 
 SNP = 1000  # 1-based position of the sample's homozygous SNP
 SNP2 = 1550  # and of a second one, so two regions each hold a call
+_REF_COPY_CACHE_DIR: Path | None = None
+
+
+@pytest.fixture(autouse=True)
+def _fast_vcf_callers_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_tool_version_cache(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+    cached_lazy_parser()
+    orig_build_parser = cli_parser.build_parser
+
+    def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
+        if lazy:
+            return cached_lazy_parser()
+        return orig_build_parser(lazy=False)
+
+    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _init_ref_copy_cache(tmp_path_factory: pytest.TempPathFactory) -> None:
+    global _REF_COPY_CACHE_DIR
+    _REF_COPY_CACHE_DIR = shared_basetemp_cache(tmp_path_factory, "vcf-callers-ref")
 
 
 @pytest.fixture(scope="module")
@@ -145,7 +174,16 @@ def test_1247_freebayes_region_bed_keeps_grouped_coordinates_and_colons(
 # --- GATK HaplotypeCaller --------------------------------------------------------
 
 
-@pytest.mark.parametrize("caller", ["freebayes", "gatk"])
+@pytest.mark.parametrize(
+    "caller",
+    [
+        pytest.param("freebayes", marks=needs_freebayes),
+        pytest.param(
+            "gatk",
+            marks=needs_tools("gatk", "samtools", "bcftools", "bgzip", "tabix"),
+        ),
+    ],
+)
 def test_1654_native_callers_preserve_records_on_soft_masked_reference(
     caller, genome, tmp_path
 ):
@@ -373,8 +411,44 @@ def gatk(tmp_path, monkeypatch) -> FakeGatk:
 
 def _reference_copy(genome: Namespace, folder: Path, *, gzip: bool = False) -> str:
     folder.mkdir(parents=True)
+    samtools = get_tool_path("samtools")
+    bgzip = get_tool_path("bgzip")
+    if _REF_COPY_CACHE_DIR is not None and samtools and (not gzip or bgzip):
+        key = hashlib.sha256(Path(genome.ref).read_bytes()).digest() + (
+            b":gz" if gzip else b":plain"
+        )
+        names = (
+            ("ref.fa.gz", "ref.fa.gz.fai", "ref.fa.gz.gzi")
+            if gzip
+            else ("ref.fa", "ref.fa.fai")
+        )
+        tools = [samtools, bgzip] if gzip and bgzip else [samtools]
+
+        def build(root: Path) -> None:
+            ref = root / "ref.fa"
+            shutil.copy2(genome.ref, ref)
+            if gzip:
+                assert bgzip is not None
+                with open(f"{ref}.gz", "wb") as f:
+                    run_command([bgzip, "-c", str(ref)], stdout=f)
+                ref.unlink()
+                ref = root / "ref.fa.gz"
+            run_command([samtools, "faidx", str(ref)])
+
+        cached = atomic_fixture_cache(
+            _REF_COPY_CACHE_DIR,
+            key,
+            source_files=[Path(__file__)],
+            tools=tools,
+            names=names,
+            build=build,
+        )
+        for name in names:
+            shutil.copy2(cached / name, folder / name)
+        return str(folder / ("ref.fa.gz" if gzip else "ref.fa"))
+
     ref = folder / "ref.fa"
-    shutil.copy(genome.ref, ref)
+    shutil.copy2(genome.ref, ref)
     if gzip:
         with open(f"{ref}.gz", "wb") as f:
             run_command(["bgzip", "-c", str(ref)], stdout=f)
@@ -384,20 +458,18 @@ def _reference_copy(genome: Namespace, folder: Path, *, gzip: bool = False) -> s
     return str(ref)
 
 
-def _gatk(capsys, genome: Namespace, input_path: str, ref: str, outdir: Path,
+def _gatk(_capsys, genome: Namespace, input_path: str, ref: str, outdir: Path,
           scratch: Path | None, *extra: str) -> tuple[dict, str]:  # fmt: skip
     """`call small --caller gatk` through the CLI: its --json result manifest and its log.
     Without a scratch folder the temporary BAM goes beside the output."""
     if scratch:
         scratch.mkdir(exist_ok=True)
         extra = ("--tmp-dir", str(scratch), *extra)
-    try:
-        main(["call", "small", "--caller", "gatk", "--input", input_path, "--ref", ref,
-              "--outdir", str(outdir), *extra, "--json"])  # fmt: skip
-    except SystemExit:
-        pass
-    captured = capsys.readouterr()
-    return json.loads(captured.out), captured.err
+    _rc, out, err = run_cli_in_process(
+        ["call", "small", "--caller", "gatk", "--input", input_path, "--ref", ref,
+         "--outdir", str(outdir), *extra, "--json"]
+    )  # fmt: skip
+    return json.loads(out), err
 
 
 def test_1895_gatk_keeps_grouped_coordinates_during_cram_staging(

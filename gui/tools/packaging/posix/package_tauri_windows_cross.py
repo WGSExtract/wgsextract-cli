@@ -2,7 +2,7 @@
 
 The same installer `package_tauri.ps1` builds on Windows, cross-compiled with
 cargo-xwin (Microsoft's CRT and SDK, fetched by cargo-xwin) and NSIS's makensis,
-as Tauri documents for non-Windows hosts. The bundled Node runtime is the
+as Tauri documents for non-Windows hosts. The bundled wgsextractd binary is the
 Windows x64 one. The installer is not Authenticode-signed (signing needs a
 Windows host or a configured sign command).
 """
@@ -81,7 +81,7 @@ def stage_tauri_windows_cross_release(release_dir: Path) -> Path:
     subprocess.run(["npm", "run", "build"], cwd=typescript, check=True)
     subprocess.run(["npm", "run", "build:next"], cwd=typescript, check=True)
     subprocess.run(
-        ["node", "scripts/prepare-tauri-node.mjs", "--target", "win32-x64"],
+        ["node", "scripts/prepare-tauri-daemon.mjs", "--target", "win32-x64"],
         cwd=typescript,
         check=True,
     )

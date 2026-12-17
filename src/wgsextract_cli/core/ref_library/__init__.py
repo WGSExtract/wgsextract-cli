@@ -10,10 +10,16 @@ Retained ``core.reference_processing`` and ``core.reference_resolver``
 interfaces re-export the same objects.
 """
 
-from typing import TYPE_CHECKING
+from importlib import import_module
+from typing import TYPE_CHECKING, Any
 
 __all__ = ["download_file", "get_available_genomes"]
-_SUBMODULES = {"catalog", "downloads"}
+_LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
+    "catalog": (".catalog", None),
+    "downloads": (".downloads", None),
+    "download_file": (".downloads", "download_file"),
+    "get_available_genomes": (".catalog", "get_available_genomes"),
+}
 
 if TYPE_CHECKING:
     from . import catalog as catalog
@@ -22,24 +28,13 @@ if TYPE_CHECKING:
     from .downloads import download_file
 else:
 
-    def __getattr__(name: str) -> object:
-        if name == "get_available_genomes":
-            from .catalog import get_available_genomes
-
-            return get_available_genomes
-        if name == "download_file":
-            from .downloads import download_file
-
-            return download_file
-        if name == "catalog":
-            import wgsextract_cli.core.ref_library.catalog as catalog
-
-            return catalog
-        if name == "downloads":
-            import wgsextract_cli.core.ref_library.downloads as downloads
-
-            return downloads
+    def __getattr__(name: str) -> Any:
+        target = _LAZY_EXPORTS.get(name)
+        if target is not None:
+            module_name, attr_name = target
+            module = import_module(module_name, __package__)
+            return module if attr_name is None else getattr(module, attr_name)
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
     def __dir__() -> list[str]:
-        return sorted(globals().keys() | set(__all__) | _SUBMODULES)
+        return sorted(globals().keys() | set(__all__) | set(_LAZY_EXPORTS))

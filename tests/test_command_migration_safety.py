@@ -637,8 +637,8 @@ def test_explicit_job_file_path_respects_server_owner_lock_and_excludes_descenda
         assert job_file.read_bytes() == job_orig_bytes
         assert nested_temp_manifest.read_bytes() == temp_orig_bytes
 
-        cli_result = api.mygenomes.migrate(
-            api.mygenomes.MyGenomesMigrateParams(paths=(job_file,))
+        cli_result = api.library.migrate(
+            api.library.LibraryMigrateParams(paths=(job_file,))
         )
         assert cli_result.status == "ok"
         assert cli_result.details is not None
@@ -755,7 +755,7 @@ def test_migrate_rewrites_report_missing_command_prefixes_in_all_locations(
                             },
                             {
                                 "what": "Non-renamed command",
-                                "command": "wgsextract info --detailed -i sample.cram",
+                                "command": "wgsextract inspect --detailed -i sample.cram",
                             },
                             {
                                 "what": "Non-boundary prefix",
@@ -773,7 +773,7 @@ def test_migrate_rewrites_report_missing_command_prefixes_in_all_locations(
     result_manifest.write_text(
         json.dumps(
             {
-                **_manifest("report"),
+                **_manifest("report make"),
                 "details": {
                     "schema": REPORT_SCHEMA,
                     "sections": {
@@ -794,23 +794,23 @@ def test_migrate_rewrites_report_missing_command_prefixes_in_all_locations(
 
     saved_job = tmp_path / "job-report.json"
     job_invocation = {
-        "argv": ["wgsextract", "report", "--workspace", "/tmp/sample"],
+        "argv": ["wgsextract", "report", "make", "--workspace", "/tmp/sample"],
         "shell": "posix",
-        "command": "wgsextract report --workspace /tmp/sample",
+        "command": "wgsextract report make --workspace /tmp/sample",
     }
     saved_job.write_text(
         json.dumps(
             {
                 "schema": job_record.RECORD_SCHEMA,
                 "id": "job-report",
-                "op": "report",
+                "op": "report/make",
                 "kind": "job",
                 "params": {"workspace": "/tmp/sample"},
                 "status": "succeeded",
                 "created": "2026-12-01T00:00:00+00:00",
                 "invocation": job_invocation,
                 "result": {
-                    **_manifest("report"),
+                    **_manifest("report make"),
                     "details": {
                         "schema": REPORT_SCHEMA,
                         "sections": {
@@ -842,7 +842,7 @@ def test_migrate_rewrites_report_missing_command_prefixes_in_all_locations(
         'wgsextract health callability --vcf-input "my sample.vcf.gz" --panel acmg',
         "wgsextract health acmg",
         "health cyp2d6 -i sample.cram",
-        "wgsextract info --detailed -i sample.cram",
+        "wgsextract inspect --detailed -i sample.cram",
         f"wgsextract {retired_acmg}-extra --vcf-input a.vcf.gz",
     ]
 
@@ -856,7 +856,7 @@ def test_migrate_rewrites_report_missing_command_prefixes_in_all_locations(
 
     loaded_job = job_record.read_record(saved_job)
     assert loaded_job is not None
-    assert loaded_job.op == "report"
+    assert loaded_job.op == "report/make"
     assert loaded_job.invocation == job_invocation
     assert loaded_job.result is not None
     job_missing = loaded_job.result["details"]["sections"]["pharmacogenomics"][

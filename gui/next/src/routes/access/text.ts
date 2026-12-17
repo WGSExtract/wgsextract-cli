@@ -220,23 +220,6 @@ export const accessText = {
       },
     },
   },
-  phone: {
-    get title() {
-      return message("next.access.phone.title");
-    },
-    get intro() {
-      return message("next.access.phone.intro");
-    },
-    get signInTitle() {
-      return message("next.access.phone.signInTitle");
-    },
-    get signInBody() {
-      return message("next.access.phone.signInBody");
-    },
-    get openSettings() {
-      return message("next.access.phone.openSettings");
-    },
-  },
 };
 
 export type DesktopAccessPage = keyof typeof accessText;

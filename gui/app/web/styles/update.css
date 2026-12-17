@@ -59,10 +59,10 @@
   --update-popover-width: min(360px, max(240px, calc(100vw - var(--sidebar-width, 220px) - 40px)), calc(100vw - 32px));
   position: fixed;
   inset-inline-start: min(calc(var(--sidebar-width, 220px) + 20px), calc(100vw - var(--update-popover-width) - 16px));
-  bottom: 16px;
+  bottom: calc(16px + var(--dev-build-bar-height, 0px));
   z-index: 70;
   width: var(--update-popover-width);
-  max-height: calc(100vh - 32px);
+  max-height: calc(100vh - 32px - var(--dev-build-bar-height, 0px));
   overflow: auto;
   display: grid;
   gap: 12px;

@@ -1,12 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import path from "node:path";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { exonNumbers, filteredVariants, GeneDocumentError, geneDocument, geneExportName } from "../dist/shared/gene-page.js";
 import { parseIconMapToml } from "../dist/shared/icon-map.js";
-import { genePagePrerequisites, installGenePagePrerequisite, openGenePage } from "../dist/web/src/server/gene-page.js";
-import { ResultPaths } from "../dist/web/src/server/result-paths.js";
-import { registerUsersWorkspace } from "../dist/web/src/server/users-workspace.js";
 
 globalThis.localStorage ??= { getItem: () => null, setItem() {} };
 globalThis.window ??= { innerHeight: 900 };
@@ -16,9 +12,9 @@ const { createInitialState, state } = await import("../dist/web/src/client/state
 const { createGenePrerequisitesController } = await import("../dist/web/src/client/gene-page-prerequisites.js");
 const { renderNavigation } = await import("../dist/web/src/client/view/shell.js");
 
-/** What `wgsextract info gene --json` prints: a result document whose details are the gene page. */
+/** What `wgsextract lookup gene --json` prints: a result document whose details are the gene page. */
 function cliResult(details, outputs = []) {
-    return { schema: "wgsextract.result/1", command: "info gene", status: "ok", exit_code: 0, outputs, metrics: {}, warnings: [], details };
+    return { schema: "wgsextract.result/1", command: "lookup gene", status: "ok", exit_code: 0, outputs, metrics: {}, warnings: [], details };
 }
 
 const page = {
@@ -91,74 +87,6 @@ async function context(t, cli) {
     };
 }
 
-test("#1166: the gene page runs the local CLI with the selected settings and lets exports be revealed", async (t) => {
-    const filename = "s_BRCA1_clinvar-plp_variants.tsv";
-    const f = await context(t, (args) => ({
-        exitCode: 0, stderr: "",
-        stdout: JSON.stringify(cliResult(page, args.includes("--export")
-            ? [{ path: table, role: "variant_table", kind: "tsv", metrics: { rows: 1 } }] : [])),
-    }));
-    const table = path.join(path.dirname(f.vcf), "WGSEv6", filename);
-    const paths = new ResultPaths();
-    const signal = new AbortController().signal;
-    const shown = await openGenePage({ gene: "brca1", vcf: "{{usersWorkspace}}/mygenomes/s.vcf.gz", minDepth: 20 }, f.context, paths, signal);
-    assert.equal(shown.document.gene.symbol, "BRCA1");
-    assert.equal(f.calls[0].config, f.config, "The CLI reads the settings file the app shows.");
-    // contract: info gene's flags and --json are the app's interface to the CLI.
-    assert.deepEqual(f.calls[0].args, ["info", "gene", "--gene", "brca1", "--vcf-input", f.vcf, "--min-depth", "20", "--json"]);
-    assert.equal(paths.has(table), false);
-
-    const exported = await openGenePage({ gene: "BRCA1", vcf: f.vcf, export: "clinvar-plp" }, f.context, paths, signal);
-    assert.equal(exported.exportPath, table);
-    assert.equal(exported.exportRows, 1);
-    assert.equal(paths.has(table), true, "Show in folder may reveal only the table the CLI reported.");
-    assert.equal(paths.has(path.join(path.dirname(f.vcf), filename)), false, "A matching filename in another folder cannot be revealed.");
-});
-
-test("#1166: bad input and CLI failures are problems the page can explain", async (t) => {
-    const f = await context(t, () => ({
-        exitCode: 2, stderr: "",
-        stdout: JSON.stringify({ ...cliResult(null), status: "failed", exit_code: 2, error: { kind: "usage", message: "Unknown genes:\n  BRCAX: not a gene" } }),
-    }));
-    const signal = new AbortController().signal;
-    const paths = new ResultPaths();
-    assert.deepEqual(await openGenePage({ gene: "BR CA1" }, f.context, paths, signal), { problem: "invalidGene" });
-    assert.deepEqual(await openGenePage({ gene: "BRCA1", vcf: "s.vcf.gz" }, f.context, paths, signal), { problem: "pathNotAbsolute", fileName: "s.vcf.gz" });
-    assert.deepEqual(await openGenePage({ gene: "BRCA1", alignment: f.vcf }, f.context, paths, signal), { problem: "unsupportedAlignment", fileName: "s.vcf.gz" });
-    assert.deepEqual(await openGenePage({ gene: "BRCA1", vcf: `${f.vcf}.missing.vcf.gz` }, f.context, paths, signal), { problem: "fileMissing", fileName: "s.vcf.gz.missing.vcf.gz" });
-    assert.deepEqual(await openGenePage({ gene: "BRCA1", export: "all" }, f.context, paths, signal), { problem: "exportNeedsVcf" });
-    assert.equal(f.calls.length, 0, "Nothing runs until the inputs are valid.");
-    const failed = await openGenePage({ gene: "BRCAX", vcf: f.vcf }, f.context, paths, signal);
-    assert.equal(failed.problem, "geneUsage");
-    assert.match(failed.message, /BRCAX: not a gene/);
-});
-
-test("gene page server checks ref needs with the selected settings and installs only server-checked items", async (t) => {
-    const geneMap = { id: "gene-map", kind: "annotation", name: "Gene Maps", installArguments: ["ref", "gene-map"] };
-    const f = await context(t, (args) => ({
-        exitCode: 0, stderr: "",
-        stdout: args[0] === "ref" && args[1] === "needs" ? `${JSON.stringify({ missing: [geneMap] })}\n` : "",
-    }));
-    f.context.manifest.prerequisites = {
-        command: { executable: "{{bundleRoot}}/scripts/run-wgsextract.sh", arguments: ["ref", "needs", "--report-json", "--"] },
-        executables: { "{{bundleRoot}}/scripts/run-wgsextract.sh": [] },
-        kindLabels: { genome: "%{name} reference genome", annotation: "%{name} annotation data" },
-    };
-
-    assert.deepEqual(await genePagePrerequisites({ gene: "BR CA1" }, f.context), { problem: "invalidGene" });
-    assert.equal(f.calls.length, 0);
-
-    const check = await genePagePrerequisites({ gene: "BRCA1", vcf: f.vcf }, f.context);
-    assert.deepEqual(check, { missing: [geneMap] });
-    assert.equal(f.calls[0].config, f.config);
-    assert.deepEqual(f.calls[0].args, ["ref", "needs", "--report-json", "--", "info", "gene", "--gene", "BRCA1", "--vcf-input", f.vcf]);
-
-    const installed = await installGenePagePrerequisite({ gene: "BRCA1", vcf: f.vcf }, "gene-map", f.context, undefined, () => {}, () => undefined);
-    assert.equal(installed.exitCode, 0);
-    assert.equal(f.calls.at(-1).config, f.config);
-    assert.deepEqual(f.calls.at(-1).args, ["ref", "gene-map"]);
-});
-
 test("gene page prerequisites controller supports Cancel, Continue (after external install), and Install and Continue", async (t) => {
     const geneMap = { id: "gene-map", kind: "annotation", name: "Gene Maps", installArguments: ["ref", "gene-map"] };
     const missing = { current: [geneMap] };
@@ -187,7 +115,7 @@ test("gene page prerequisites controller supports Cancel, Continue (after extern
         manifest: {
             id: "wgs-extract", displayName: "WGS Extract", pages: [],
             prerequisites: {
-                command: { executable: "wgsextract", arguments: ["ref", "needs", "--report-json", "--"] },
+                command: { executable: "wgsextract", arguments: ["tools", "needs", "--report-json", "--"] },
                 executables: { wgsextract: [] },
                 kindLabels: { annotation: "%{name} annotation data" },
             },

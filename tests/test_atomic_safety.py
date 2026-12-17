@@ -18,6 +18,7 @@ import pytest
 
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.htslib_helpers import bgzip_index, needs_htslib, needs_tools, sam_to_bam
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core import config
 from wgsextract_cli.core.alignment import bwa_index as bwa_index
 from wgsextract_cli.core.atomic_output import atomic_output, publish_output_set
@@ -25,6 +26,8 @@ from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.file_lock import build_lock, exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.main import main
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 
 @pytest.mark.skipif(
@@ -60,6 +63,88 @@ def test_2009_inherited_acl_cannot_widen_who_reads_a_genomic_copy(
     assert "#effective:---" in nobody, acl
 
 
+_REPO_ROOT = str(Path(__file__).resolve().parents[1])
+
+_RUN_1993_CLI_BATCH = """\
+import stat
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+from tests.fakes.in_process_cli import run_cli_in_process
+
+plain, copy, tabix, large, bam, cram, fasta, reference = (
+    Path(p) for p in sys.argv[2:10]
+)
+expected = int(sys.argv[10])
+
+
+def run_step(argv: list[str]) -> None:
+    rc, _, stderr = run_cli_in_process(argv)
+    if rc != 0:
+        raise SystemExit(f"{argv!r} failed (exit {rc}): {stderr}")
+
+
+run_step(["vcf", "compress", "--input", str(plain), "--new-copy"])
+actual_tabix = stat.S_IMODE(tabix.stat().st_mode)
+if actual_tabix != expected:
+    raise SystemExit(f"tabix mode {oct(actual_tabix)} != {oct(expected)}")
+tabix.unlink()
+for argv in (
+    ["vcf", "index", "--input", str(copy)],
+    ["vcf", "index", "--input", str(large)],
+    ["reads", "index", "--input", str(bam)],
+    ["reads", "index", "--input", str(cram)],
+):
+    run_step(argv)
+fasta.unlink()
+run_step(["ref", "check", "--ref", str(reference)])
+"""
+
+
+def _permission_vcf_text(length: int, pos: int) -> str:
+    return (
+        f"##fileformat=VCFv4.2\n##contig=<ID=1,length={length}>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        f"1\t{pos}\t.\tA\tG\t.\tPASS\t.\n"
+    )
+
+
+@pytest.fixture(scope="module")
+def _permission_source_templates(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> dict[str, Path]:
+    root = tmp_path_factory.mktemp("perm-1993-templates")
+    plain_large = root / "large-position.vcf"
+    plain_large.write_text(
+        _permission_vcf_text(600_000_000, 550_000_000), encoding="utf-8"
+    )
+    run_command(["bgzip", plain_large])
+    bam = root / "reads.bam"
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:1\tLN:1000",
+            "read\t0\t1\t10\t60\t4M\t*\t0\t0\tAAAA\tIIII",
+        ],
+        bam,
+    )
+    fasta = root / "ref.fa"
+    fasta.write_bytes(b">1\n" + b"A" * 1000 + b"\n")
+    fasta_for_gz = root / "ref-gz.fa"
+    shutil.copy2(fasta, fasta_for_gz)
+    run_command(["bgzip", fasta_for_gz])
+    ref_gz = root / "ref.fa.gz"
+    Path(f"{fasta_for_gz}.gz").rename(ref_gz)
+    return {
+        "large_vcf_gz": root / "large-position.vcf.gz",
+        "bam": bam,
+        "bai": Path(f"{bam}.bai"),
+        "fasta": fasta,
+        "ref_gz": ref_gz,
+    }
+
+
 @needs_htslib
 @pytest.mark.skipif(os.name == "nt", reason="POSIX read permissions and umask")
 @pytest.mark.parametrize(
@@ -72,59 +157,61 @@ def test_2009_inherited_acl_cannot_widen_who_reads_a_genomic_copy(
     ],
 )
 def test_1993_new_indexes_and_bgzf_copies_keep_source_read_permissions(
-    tmp_path: Path, source_mode: int, mask: int, expected: int
+    tmp_path: Path,
+    _permission_source_templates: dict[str, Path],
+    source_mode: int,
+    mask: int,
+    expected: int,
 ) -> None:
-    def vcf(length: int, pos: int) -> str:
-        return (
-            f"##fileformat=VCFv4.2\n##contig=<ID=1,length={length}>\n"
-            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-            f"1\t{pos}\t.\tA\tG\t.\tPASS\t.\n"
-        )
-
     plain = tmp_path / "calls.vcf"
-    plain.write_text(vcf(1_000, 2), encoding="utf-8")
+    plain.write_text(_permission_vcf_text(1_000, 2), encoding="utf-8")
     plain.chmod(source_mode)
-    cli = [sys.executable, "-m", "wgsextract_cli.main"]
-
-    def run(*args: str | Path) -> None:
-        subprocess.run([*cli, *args], check=True, umask=mask)
-
-    run("vcf", "compress", "--input", plain, "--new-copy")
     copy = tmp_path / "calls.vcf.gz"
     tabix = tmp_path / "calls.vcf.gz.tbi"
-    assert stat.S_IMODE(tabix.stat().st_mode) == expected
-    tabix.unlink()
-    run("vcf", "index", "--input", copy)
 
     large = tmp_path / "large-position.vcf.gz"
-    plain_large = tmp_path / "large-position.vcf"
-    plain_large.write_text(vcf(600_000_000, 550_000_000), encoding="utf-8")
-    run_command(["bgzip", plain_large])
+    shutil.copy2(_permission_source_templates["large_vcf_gz"], large)
     large.chmod(source_mode)
-    run("vcf", "index", "--input", large)
 
     bam = tmp_path / "reads.bam"
-    sam_to_bam(
-        [
-            "@HD\tVN:1.6\tSO:coordinate",
-            "@SQ\tSN:1\tLN:1000",
-            "read\t0\t1\t10\t60\t4M\t*\t0\t0\tAAAA\tIIII",
-        ],
-        bam,
-    )
-    Path(f"{bam}.bai").unlink()
+    shutil.copy2(_permission_source_templates["bam"], bam)
+    bam_bai = Path(f"{bam}.bai")
+    shutil.copy2(_permission_source_templates["bai"], bam_bai)
+    bam_bai.unlink()
     bam.chmod(source_mode)
-    run("reads", "index", "--input", bam)
+
     fasta = tmp_path / "ref.fa"
-    fasta.write_text(">1\n" + "A" * 1000 + "\n", encoding="utf-8")
+    shutil.copy2(_permission_source_templates["fasta"], fasta)
     cram = tmp_path / "reads.cram"
     run_command(["samtools", "view", "-C", "-T", fasta, "-o", cram, bam])
     cram.chmod(source_mode)
-    run("reads", "index", "--input", cram)
-    run_command(["bgzip", fasta])
+
     reference = tmp_path / "ref.fa.gz"
+    shutil.copy2(_permission_source_templates["ref_gz"], reference)
     reference.chmod(source_mode)
-    run("ref", "verify", "--ref", reference)
+
+    # Run all six CLI invocations in one child process under the requested umask
+    # via run_cli_in_process so each step has isolated CLI state under the real
+    # POSIX umask without paying 6x interpreter startup.
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            _RUN_1993_CLI_BATCH,
+            _REPO_ROOT,
+            str(plain),
+            str(copy),
+            str(tabix),
+            str(large),
+            str(bam),
+            str(cram),
+            str(fasta),
+            str(reference),
+            str(expected),
+        ],
+        check=True,
+        umask=mask,
+    )
     for artifact in (
         copy,
         tabix,
@@ -186,7 +273,7 @@ def test_alternative_input_does_not_validate_unmounted_configured_bam(
     if command == "to-ubam":
         reads = tmp_path / "reads.fq"
         reads.write_text("@r1\nACGTACGT\n+\nIIIIIIII\n", encoding="utf-8")
-        argv = ["bam", "to-ubam", "--r1", str(reads), "--sample", "S"]
+        argv = ["reads", "convert", "--to", "ubam", "--r1", str(reads), "--sample", "S"]
     else:
         vcf = tmp_path / "calls.vcf"
         vcf.write_text(
@@ -625,10 +712,13 @@ def test_1065_shared_guard_in_sticky_directory_keeps_locking(
     assert guard.stat().st_ino == inode
 
 
-def test_concurrent_stale_lock_reclaimers_never_evict_a_new_owner(tmp_path):
+def test_concurrent_stale_lock_reclaimers_never_evict_a_new_owner(
+    tmp_path, monkeypatch
+):
     from wgsextract_cli.core.file_lock import exclusive_lock
 
     lock = tmp_path / "index.lock"
+    guard = tmp_path / "index.lock.guard"
     lock.write_text(
         json.dumps({"pid": 2147483647, "created": 0, "host": socket.gethostname()}),
         encoding="utf-8",
@@ -641,10 +731,26 @@ def test_concurrent_stale_lock_reclaimers_never_evict_a_new_owner(tmp_path):
         }
     )
     errors = []
+    second_waiting = threading.Event()
+    second_tid: list[int] = []
+    real_open = os.open
+
+    def notice_second_guard_open(path, flags, mode=0o777, **kwargs):
+        fd = real_open(path, flags, mode, **kwargs)
+        if (
+            second_tid
+            and threading.get_ident() == second_tid[0]
+            and Path(path) == guard
+        ):
+            second_waiting.set()
+        return fd
+
+    monkeypatch.setattr(os, "open", notice_second_guard_open)
 
     def second_reclaimer():
+        second_tid.append(threading.get_ident())
         try:
-            with build_lock(str(lock), timeout=1):
+            with build_lock(str(lock), timeout=0.2):
                 pass
         except WGSExtractError as error:
             errors.append(error)
@@ -654,7 +760,7 @@ def test_concurrent_stale_lock_reclaimers_never_evict_a_new_owner(tmp_path):
     with exclusive_lock(lock):
         second = threading.Thread(target=second_reclaimer)
         second.start()
-        time.sleep(0.2)
+        assert second_waiting.wait(5)
         lock.write_text(owner, encoding="utf-8")
     second.join(5)
     assert not second.is_alive()
@@ -698,7 +804,7 @@ def test_interrupted_bwa_build_is_not_trusted_and_next_run_rebuilds(
     assert not list(tmp_path.glob(".tiny.fa.bwa-index-*"))
 
 
-@pytest.mark.parametrize("command", [["info"], ["call", "small"], ["microarray"]])
+@pytest.mark.parametrize("command", [["inspect"], ["call", "small"], ["microarray"]])
 def test_bad_alignment_fails_cleanly_before_inference(tmp_path, command, capsys):
     bad = tmp_path / "bad.bam"
     bad.write_bytes(b"not a BAM")
@@ -771,6 +877,268 @@ def test_failed_atomic_alignment_index_never_publishes_partial_sidecar(
         align._index_output(str(output))
     assert index.read_bytes() == b"previous valid index"
     assert set(tmp_path.iterdir()) == {output, index}
+
+
+@needs_tools("samtools")
+def test_2758_reheader_bam_indexing_failure_keeps_published_bam_and_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.commands.alignment import output as alignment_output
+
+    bam = tmp_path / "sample_aligned.bam"
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:1000",
+            "@RG\tID:rg1\tPL:PACBIO",
+            "r1\t0\tchr1\t10\t60\t10M\t*\t0\t0\tACGTACGTAC\tIIIIIIIIII\tRG:Z:rg1",
+        ],
+        bam,
+    )
+    bam.with_suffix(".sam").unlink()
+    bai = Path(f"{bam}.bai")
+    original_bam = bam.read_bytes()
+    original_bai = bai.read_bytes()
+
+    def interrupted_index(file_path, threads="1", *, index=None, prefer_sambamba=True):
+        target = Path(index) if index is not None else Path(f"{file_path}.bai")
+        target.write_bytes(b"corrupt partial index")
+        raise RuntimeError("interrupted reheader indexing")
+
+    monkeypatch.setattr(alignment_output, "run_sam_index", interrupted_index)
+    with pytest.raises(RuntimeError, match="interrupted reheader indexing"):
+        alignment_output._ensure_read_group_sample(
+            str(bam), "NA12878", str(tmp_path / "ref.fa")
+        )
+    assert bam.read_bytes() == original_bam
+    assert bai.read_bytes() == original_bai
+    assert set(tmp_path.iterdir()) == {bam, bai}
+
+
+def test_2758_reheader_bam_rewrite_failure_keeps_published_bam_and_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from wgsextract_cli.commands.alignment import output as alignment_output
+
+    bam = tmp_path / "sample_aligned.bam"
+    bai = Path(f"{bam}.bai")
+    bam.write_bytes(b"original bam bytes")
+    bai.write_bytes(b"original bai bytes")
+
+    def fake_run_command(cmd, **kwargs):
+        if cmd[:2] == ["samtools", "view"]:
+            return SimpleNamespace(stdout="@HD\tVN:1.6\n@RG\tID:rg1\tPL:PACBIO\n")
+        if cmd[:2] == ["samtools", "reheader"]:
+            kwargs["stdout"].write(b"truncated reheadered bam")
+            raise RuntimeError("interrupted reheader")
+        raise AssertionError(f"unexpected command: {cmd}")
+
+    monkeypatch.setattr(alignment_output, "run_command", fake_run_command)
+    with pytest.raises(RuntimeError, match="interrupted reheader"):
+        alignment_output._ensure_read_group_sample(
+            str(bam), "NA12878", str(tmp_path / "ref.fa")
+        )
+    assert bam.read_bytes() == b"original bam bytes"
+    assert bai.read_bytes() == b"original bai bytes"
+    assert set(tmp_path.iterdir()) == {bam, bai}
+
+
+@needs_tools("samtools")
+def test_2758_reheader_bam_replaces_bam_and_index_atomically(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.commands.alignment import output as alignment_output
+
+    bam = tmp_path / "sample_aligned.bam"
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:1000",
+            "@RG\tID:rg1\tPL:PACBIO",
+            "r1\t0\tchr1\t10\t60\t10M\t*\t0\t0\tACGTACGTAC\tIIIIIIIIII\tRG:Z:rg1",
+        ],
+        bam,
+    )
+    bam.with_suffix(".sam").unlink()
+    bai = Path(f"{bam}.bai")
+    original_bam = bam.read_bytes()
+    original_bai = bai.read_bytes()
+    real_run_sam_index = alignment_output.run_sam_index
+    indexed_paths: list[Path] = []
+
+    def observe_index(file_path, *args, **kwargs):
+        indexed_paths.append(Path(file_path))
+        assert Path(file_path) != bam
+        assert bam.read_bytes() == original_bam
+        assert bai.read_bytes() == original_bai
+        return real_run_sam_index(file_path, *args, **kwargs)
+
+    monkeypatch.setattr(alignment_output, "run_sam_index", observe_index)
+    alignment_output._ensure_read_group_sample(
+        str(bam), "NA12878", str(tmp_path / "ref.fa")
+    )
+    assert len(indexed_paths) == 1
+    header = run_command(
+        ["samtools", "view", "-H", str(bam)], capture_output=True
+    ).stdout
+    assert "SM:NA12878" in header
+    assert bam.read_bytes() != original_bam
+    assert bai.read_bytes() != original_bai
+    idxstats = run_command(
+        ["samtools", "idxstats", str(bam)], capture_output=True
+    ).stdout
+    assert "chr1\t1000\t1\t0" in idxstats
+    assert set(tmp_path.iterdir()) == {bam, bai}
+
+
+@needs_tools("samtools")
+@pytest.mark.parametrize("target_kind", ["bam", "bai"])
+def test_2758_reheader_interrupt_right_after_bam_rename_restores_pair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target_kind: str
+) -> None:
+    from wgsextract_cli.commands.alignment import output as alignment_output
+
+    bam = tmp_path / "sample_aligned.bam"
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:1000",
+            "@RG\tID:rg1\tPL:PACBIO",
+            "r1\t0\tchr1\t10\t60\t10M\t*\t0\t0\tACGTACGTAC\tIIIIIIIIII\tRG:Z:rg1",
+        ],
+        bam,
+    )
+    bam.with_suffix(".sam").unlink()
+    bai = Path(f"{bam}.bai")
+    original_bam = bam.read_bytes()
+    original_bai = bai.read_bytes()
+    real_replace = os.replace
+    interrupted = False
+    watched = bam if target_kind == "bam" else bai
+
+    def interrupted_replace(source, target):
+        nonlocal interrupted
+        real_replace(source, target)
+        if Path(target) == watched and not interrupted:
+            interrupted = True
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(os, "replace", interrupted_replace)
+    with pytest.raises(KeyboardInterrupt):
+        alignment_output._ensure_read_group_sample(
+            str(bam), "NA12878", str(tmp_path / "ref.fa")
+        )
+    assert interrupted
+    assert bam.read_bytes() == original_bam
+    assert bai.read_bytes() == original_bai
+    assert set(tmp_path.iterdir()) == {bam, bai}
+
+
+@needs_tools("samtools")
+def test_2758_reheader_without_hardlinks_restores_pair_on_index_publish_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.commands.alignment import output as alignment_output
+
+    bam = tmp_path / "sample_aligned.bam"
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:1000",
+            "@RG\tID:rg1\tPL:PACBIO",
+            "r1\t0\tchr1\t10\t60\t10M\t*\t0\t0\tACGTACGTAC\tIIIIIIIIII\tRG:Z:rg1",
+        ],
+        bam,
+    )
+    bam.with_suffix(".sam").unlink()
+    bai = Path(f"{bam}.bai")
+    original_bam = bam.read_bytes()
+    original_bai = bai.read_bytes()
+    if os.name == "posix":
+        bam.chmod(0o600)
+        bai.chmod(0o600)
+    real_replace = os.replace
+
+    def refused_link(src, dst):
+        raise OSError(errno.EOPNOTSUPP, "hard links unsupported")
+
+    saw_primary_replace = False
+
+    def failing_index_replace(source, target):
+        nonlocal saw_primary_replace
+        assert Path(source) != bam
+        if Path(target) == bam and not Path(source).name.endswith(".previous"):
+            saw_primary_replace = True
+            backup = Path(f"{source}.previous")
+            assert backup.is_file()
+            if os.name == "posix":
+                assert stat.S_IMODE(backup.stat().st_mode) == 0o600
+            assert bam.is_file()
+            assert bam.read_bytes() == original_bam
+        if Path(target) == bai and Path(source).suffix == ".bai":
+            if ".previous-" not in Path(source).name:
+                raise OSError("index publish failed")
+        real_replace(source, target)
+
+    monkeypatch.setattr(os, "link", refused_link)
+    monkeypatch.setattr(os, "replace", failing_index_replace)
+    with pytest.raises(OSError, match="index publish failed"):
+        alignment_output._ensure_read_group_sample(
+            str(bam), "NA12878", str(tmp_path / "ref.fa")
+        )
+    assert saw_primary_replace
+    assert bam.read_bytes() == original_bam
+    assert bai.read_bytes() == original_bai
+    if os.name == "posix":
+        assert stat.S_IMODE(bam.stat().st_mode) == 0o600
+        assert stat.S_IMODE(bai.stat().st_mode) == 0o600
+    assert set(tmp_path.iterdir()) == {bam, bai}
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file permissions")
+@needs_tools("samtools")
+def test_2758_reheader_keeps_private_bam_private_during_indexing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.commands.alignment import output as alignment_output
+
+    bam = tmp_path / "sample_aligned.bam"
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:1000",
+            "@RG\tID:rg1\tPL:PACBIO",
+            "r1\t0\tchr1\t10\t60\t10M\t*\t0\t0\tACGTACGTAC\tIIIIIIIIII\tRG:Z:rg1",
+        ],
+        bam,
+    )
+    bam.with_suffix(".sam").unlink()
+    bai = Path(f"{bam}.bai")
+    bam.chmod(0o600)
+    bai.chmod(0o600)
+    real_run_sam_index = alignment_output.run_sam_index
+    observed: list[tuple[int, int]] = []
+
+    def observe_private_staging(file_path, *args, **kwargs):
+        staged = Path(file_path)
+        staged_index = Path(kwargs["index"])
+        assert staged.parent != tmp_path
+        assert staged_index.parent == staged.parent
+        dir_mode = stat.S_IMODE(staged.parent.stat().st_mode)
+        file_mode = stat.S_IMODE(staged.stat().st_mode)
+        observed.append((dir_mode, file_mode))
+        return real_run_sam_index(file_path, *args, **kwargs)
+
+    monkeypatch.setattr(alignment_output, "run_sam_index", observe_private_staging)
+    alignment_output._ensure_read_group_sample(
+        str(bam), "NA12878", str(tmp_path / "ref.fa")
+    )
+    assert observed == [(0o700, 0o600)]
+    assert stat.S_IMODE(bam.stat().st_mode) == 0o600
+    assert stat.S_IMODE(bai.stat().st_mode) == 0o600
+    assert set(tmp_path.iterdir()) == {bam, bai}
 
 
 def test_tool_failure_is_clean_and_keeps_recovery_attributes():

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -299,3 +300,25 @@ def classify(
 
     label = LOW if low else MODERATE if moderate else HIGH
     return CallConfidence(label, low + moderate, zygosity, depth, gq, fraction)
+
+
+GENOTYPE_DEPTH_HELP = (
+    "Warn below mean depth (0 disables; default: config qc_min_*_depth)."
+)
+DEPTH_HELP = (
+    "LOW/HIGH depth thresholds for call confidence "
+    "(default: config confidence_*_depth; halved if haploid)."
+)
+GQ_HELP = (
+    "LOW/HIGH GQ thresholds for call confidence (default: config confidence_*_gq)."
+)
+
+
+def _non_negative(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        value = -1.0
+    if not value >= 0:
+        raise argparse.ArgumentTypeError(f"must be a non-negative number: {text!r}")
+    return value

@@ -33,30 +33,42 @@ from scripts.ci_impact_shadow import GateDecision
 CI_POLICY = True
 
 
+@pytest.fixture(scope="module")
+def _git_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Empty initialized git repo template reused to skip repeated git init/config."""
+    root = tmp_path_factory.mktemp("ci-impact-gate-git-template")
+    for args in (
+        ("init", "-qb", "main"),
+        ("config", "user.email", "test@example.test"),
+        ("config", "user.name", "Test"),
+        ("config", "commit.gpgsign", "false"),
+    ):
+        subprocess.check_output(
+            ["git", "-c", "core.hooksPath=", *args],
+            cwd=root,
+            text=True,
+            encoding="utf-8",
+        )
+    return root / ".git"
+
+
+def _init_repo(dest: Path, git_template: Path) -> None:
+    shutil.copytree(git_template, dest / ".git")
+
+
 @pytest.mark.parametrize("full_dispatch", [False, True])
 def test_1464_replay_uses_only_comparable_full_main_passes(
-    tmp_path: Path, full_dispatch: bool
+    tmp_path: Path, _git_template: Path, full_dispatch: bool
 ) -> None:
     def git(*args: str) -> str:
         return subprocess.check_output(
-            [
-                "git",
-                "-c",
-                "core.hooksPath=",
-                "-c",
-                "commit.gpgsign=false",
-                "-c",
-                "user.name=Test",
-                "-c",
-                "user.email=test@example.test",
-                *args,
-            ],
+            ["git", "-c", "core.hooksPath=", *args],
             cwd=tmp_path,
             text=True,
             encoding="utf-8",
         ).strip()
 
-    git("init", "-qb", "main")
+    _init_repo(tmp_path, _git_template)
     for label in ("scheduled", "manual", "failed"):
         git("commit", "--allow-empty", "-qm", label)
     head, manual, scheduled = git("rev-list", "HEAD").splitlines()
@@ -137,7 +149,11 @@ def test_1464_replay_uses_only_comparable_full_main_passes(
     ],
 )
 def test_symbol_gate_preserves_historical_contracts_and_fallback(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str, expected: set[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _git_template: Path,
+    path: str,
+    expected: set[str],
 ) -> None:
     monkeypatch.chdir(tmp_path)
 
@@ -148,10 +164,7 @@ def test_symbol_gate_preserves_historical_contracts_and_fallback(
             encoding="utf-8",
         ).strip()
 
-    git("init", "-qb", "main")
-    git("config", "user.email", "test@example.test")
-    git("config", "user.name", "Test")
-    git("config", "commit.gpgsign", "false")
+    _init_repo(tmp_path, _git_template)
     test_files = expected | {"tests/test_legacy.py"}
     Path("tests").mkdir()
     for test in test_files:
@@ -294,7 +307,11 @@ def test_symbol_gate_preserves_historical_contracts_and_fallback(
     ],
 )
 def test_1482_symbol_gate_resolves_importable_drift_but_fails_closed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drift: str, mode: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _git_template: Path,
+    drift: str,
+    mode: str,
 ) -> None:
     # Run 45252205057 tested e69ea2587 (PR #1470) against 64c2c6924,
     # with a 7f81a036c map exported by nightly run 45233258080. Model its PR
@@ -317,10 +334,7 @@ def test_1482_symbol_gate_resolves_importable_drift_but_fails_closed(
         git("commit", "-qm", "Tree under test")
         return git("rev-parse", "HEAD")
 
-    git("init", "-qb", "main")
-    git("config", "user.email", "test@example.test")
-    git("config", "user.name", "Test")
-    git("config", "commit.gpgsign", "false")
+    _init_repo(tmp_path, _git_template)
     source = "src/wgsextract_cli/core"
     module = f"{source}/native_aligners.py"
     launcher = "tests/fake_tool_launchers.py"
@@ -492,7 +506,9 @@ def test_backstop_replays_only_the_failed_parameter_and_collection_module(
     }
 
 
-def test_replay_reuses_tools_and_runs_historical_source(tmp_path: Path) -> None:
+def test_replay_reuses_tools_and_runs_historical_source(
+    tmp_path: Path, _git_template: Path
+) -> None:
     def git(*args: str) -> str:
         return subprocess.check_output(
             ["git", "-c", "core.hooksPath=/dev/null", *args],
@@ -501,10 +517,7 @@ def test_replay_reuses_tools_and_runs_historical_source(tmp_path: Path) -> None:
             encoding="utf-8",
         ).strip()
 
-    git("init", "-qb", "main")
-    git("config", "user.email", "test@example.test")
-    git("config", "user.name", "Test")
-    git("config", "commit.gpgsign", "false")
+    _init_repo(tmp_path, _git_template)
     for filename in ("pixi.lock", "pixi.toml", "pyproject.toml"):
         (tmp_path / filename).touch()
     workspace = tmp_path / "out"
@@ -640,7 +653,7 @@ def test_1929_nightly_accepts_linux_receipt_after_a_failed_windows_job_rerun(
 
 
 def test_2649_subprocess_and_zygote_coverage_reach_symbol_gate(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _git_template: Path
 ) -> None:
     repo_root = Path(__file__).resolve().parents[1]
 
@@ -652,10 +665,7 @@ def test_2649_subprocess_and_zygote_coverage_reach_symbol_gate(
             encoding="utf-8",
         ).strip()
 
-    git("init", "-qb", "main")
-    git("config", "user.email", "test@example.test")
-    git("config", "user.name", "Test")
-    git("config", "commit.gpgsign", "false")
+    _init_repo(tmp_path, _git_template)
 
     (tmp_path / ".github").mkdir()
     shutil.copy2(
@@ -722,15 +732,50 @@ def test_2649_subprocess_and_zygote_coverage_reach_symbol_gate(
     compute_tests = ["tests/test_inproc.py", "tests/test_subprocess_cli.py"]
     run_tests = [*compute_tests, "tests/test_subprocess_os_exit.py"]
     if sys.platform != "win32":
+        (tmp_path / "child_cov_helper.py").write_text(
+            "import contextlib, multiprocessing.forkserver as mp_fs, os\n"
+            "import coverage\n\n"
+            "_STRIP = ('COVERAGE_PROCESS_START', 'COVERAGE_PROCESS_CONFIG', 'PYTEST_CURRENT_TEST')\n"
+            "_PASS = (*_STRIP, 'COVERAGE_FILE')\n\n"
+            "def start_child_coverage():\n"
+            "    cfg = os.environ.get('COVERAGE_PROCESS_START')\n"
+            "    if not cfg or coverage.Coverage.current() is not None:\n"
+            "        return None\n"
+            "    cov = coverage.Coverage(config_file=cfg)\n"
+            "    cov._warn_no_data = False\n"
+            "    cov._warn_unimported_source = False\n"
+            "    cov._warn_preimported_source = False\n"
+            "    cov.start()\n"
+            "    return cov\n\n"
+            "def child_coverage_env():\n"
+            "    return {k: os.environ[k] for k in _PASS if k in os.environ}\n\n"
+            "def ensure_untraced_forkserver():\n"
+            "    saved = {k: os.environ.pop(k) for k in _STRIP if k in os.environ}\n"
+            "    try:\n"
+            "        mp_fs.ensure_running()\n"
+            "    finally:\n"
+            "        os.environ.update(saved)\n\n"
+            "@contextlib.contextmanager\n"
+            "def child_coverage(env):\n"
+            "    os.environ.update(env)\n"
+            "    cov = start_child_coverage()\n"
+            "    try:\n"
+            "        yield\n"
+            "    finally:\n"
+            "        if cov is not None:\n"
+            "            cov.stop()\n"
+            "            cov.save()\n",
+            encoding="utf-8",
+        )
         (tests_dir / "test_zygote_child.py").write_text(
             "import os\n"
             "import sample_target as preloaded\n"
-            "from tests.server_fast_runtime import _start_child_coverage\n\n"
+            "from child_cov_helper import start_child_coverage\n\n"
             "def test_forked_worker(tmp_path):\n"
             "    pid = os.fork()\n"
             "    if pid == 0:\n"
             "        os.chdir(tmp_path)\n"
-            "        cov = _start_child_coverage()\n"
+            "        cov = start_child_coverage()\n"
             "        try:\n"
             "            assert preloaded.compute() == 'before'\n"
             "        finally:\n"
@@ -744,7 +789,7 @@ def test_2649_subprocess_and_zygote_coverage_reach_symbol_gate(
         )
         (tmp_path / "forkserver_target.py").write_text(
             "import sample_target\n"
-            "from tests.job_server_model_runner import child_coverage\n\n"
+            "from child_cov_helper import child_coverage\n\n"
             "def run_target(func_name, env):\n"
             "    with child_coverage(env):\n"
             "        getattr(sample_target, func_name)()\n",
@@ -753,7 +798,7 @@ def test_2649_subprocess_and_zygote_coverage_reach_symbol_gate(
         (tests_dir / "test_forkserver_first.py").write_text(
             "import multiprocessing\n"
             "import forkserver_target\n"
-            "from tests.job_server_model_runner import (\n"
+            "from child_cov_helper import (\n"
             "    child_coverage_env,\n"
             "    ensure_untraced_forkserver,\n"
             ")\n\n"
@@ -773,7 +818,7 @@ def test_2649_subprocess_and_zygote_coverage_reach_symbol_gate(
         (tests_dir / "test_forkserver_second.py").write_text(
             "import multiprocessing\n"
             "import forkserver_target\n"
-            "from tests.job_server_model_runner import (\n"
+            "from child_cov_helper import (\n"
             "    child_coverage_env,\n"
             "    ensure_untraced_forkserver,\n"
             ")\n\n"
@@ -817,6 +862,7 @@ def test_2649_subprocess_and_zygote_coverage_reach_symbol_gate(
     clean_env["PYTHONPATH"] = os.pathsep.join(
         [str(tmp_path / "src" / "wgsextract_cli"), str(repo_root), str(tmp_path)]
     )
+    clean_env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
     # The lean ci-policy env installs coverage without pytest-cov, so drive
     # coverage contexts in-process while loading scripts.ci_impact_observations.
     runner = """
@@ -939,3 +985,132 @@ sys.exit(status)
     if sys.platform != "win32":
         assert "tests/test_forkserver_first.py" not in decision["selection"]
     assert "tests/test_legacy.py" not in decision["selection"]
+
+
+def test_2292_symbol_gate_activates_for_gui_plus_src_pr_and_keeps_gui_contracts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _git_template: Path
+) -> None:
+    def git(*args: str) -> str:
+        return subprocess.check_output(
+            ["git", "-c", "core.hooksPath=/dev/null", *args],
+            cwd=tmp_path,
+            text=True,
+            encoding="utf-8",
+        ).strip()
+
+    def write(relative: str, text: str) -> None:
+        file = tmp_path / relative
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text, encoding="utf-8")
+
+    _init_repo(tmp_path, _git_template)
+
+    def repo_path(*parts: str) -> str:
+        return "/".join(parts)
+
+    feature = repo_path("src", "wgsextract_cli", "core", "feature.py")
+    gui_context = repo_path("gui", "next", "src", "tools", "context.ts")
+    gui_contract = repo_path("gui", "app", "shared", "generated", "result-records.ts")
+    gui_tasks = repo_path("gui", "tools", "tasks.py")
+    gui_precheck = repo_path("gui", "tools", "precheck.py")
+    native_py = repo_path("native", "clair3", "finalize.py")
+
+    write("pixi.lock", "lock")
+    write(feature, "def run():\n    return 'before'\n")
+    write(gui_context, "export const mode = 'before';\n")
+    write(gui_contract, "export type R = 1;\n")
+    write(gui_tasks, "from precheck import check\n")
+    write(gui_precheck, "def check():\n    return 1\n")
+    write(native_py, "def run():\n    return 1\n")
+
+    write("tests/test_feature.py", "def test_feature():\n    pass\n")
+    write(
+        "tests/test_server_contracts.py",
+        f'CONTRACT = "{gui_contract}"\ndef test_contract():\n    pass\n',
+    )
+    write(
+        "tests/test_server_jobs.py",
+        "from test_server_contracts import CONTRACT\ndef test_jobs():\n    pass\n",
+    )
+    write(
+        "tests/test_tasks.py",
+        f'TASKS = "{gui_tasks}"\ndef test_tasks():\n    pass\n',
+    )
+    write(
+        "tests/test_desktop_output_defaults.py",
+        "REPOSITORY_GUARD = True\ndef test_guard():\n    pass\n",
+    )
+    write("tests/test_legacy.py", "def test_unrelated():\n    pass\n")
+
+    git("add", ".")
+    git("commit", "-qm", "Base")
+    base = git("rev-parse", "HEAD")
+
+    map_path = tmp_path / "out" / "map.json.gz"
+    map_path.parent.mkdir()
+    with gzip.open(map_path, "wt", encoding="utf-8") as stream:
+        json.dump(
+            {
+                "manifest": {
+                    "source_sha": base,
+                    "schema": SCHEMA,
+                    "platform": "Linux",
+                    "machine": "x86_64",
+                    "python": platform.python_version(),
+                    "profile": "ubuntu-x64/all/skip-independent=false",
+                    "run_id": 1,
+                    "attempt": 1,
+                    "lock_sha256": hashlib.sha256(b"lock").hexdigest(),
+                    "recorded_at": datetime.now(timezone.utc).isoformat(),
+                },
+                "observed_tests": ["tests/test_feature.py", "tests/test_legacy.py"],
+                "modules": {feature: ["tests/test_feature.py", "tests/test_legacy.py"]},
+                "functions": {feature: {"run": ["tests/test_feature.py"]}},
+                "symbol_reads": {},
+                "seconds": {},
+            },
+            stream,
+        )
+
+    # Combined src/ + gui/ PR activates symbol selection instead of falling back.
+    write(feature, "def run():\n    return 'after'\n")
+    write(gui_context, "export const mode = 'after';\n")
+    write(gui_contract, "export type R = 2;\n")
+    write(gui_precheck, "def check():\n    return 2\n")
+    git("commit", "-qam", "Edit CLI feature and GUI files")
+
+    monkeypatch.chdir(tmp_path)
+    decision = plan(
+        tmp_path,
+        event="pull_request",
+        base=base,
+        observations=map_path,
+        legacy='["tests/test_legacy.py"]',
+        disabled=False,
+    )
+    assert decision == {
+        "mode": "symbol",
+        "selection": [
+            "tests/test_desktop_output_defaults.py",
+            "tests/test_feature.py",
+            "tests/test_server_contracts.py",
+            "tests/test_server_jobs.py",
+            "tests/test_tasks.py",
+        ],
+    }
+
+    # Touching an unreferenced native Python script still fails closed to legacy.
+    write(native_py, "def run():\n    return 2\n")
+    git("commit", "-qam", "Also edit unreferenced native Python script")
+    fallback = plan(
+        tmp_path,
+        event="pull_request",
+        base=base,
+        observations=map_path,
+        legacy='["tests/test_legacy.py"]',
+        disabled=False,
+    )
+    assert fallback == {
+        "mode": "legacy-unmatched-or-empty",
+        "selection": ["tests/test_legacy.py"],
+    }

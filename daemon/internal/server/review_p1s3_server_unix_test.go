@@ -28,6 +28,7 @@ import (
 )
 
 func TestLocaleAndStateSymlinkRefusedAndCorruptStatePreserved(t *testing.T) {
+	t.Parallel()
 	outside := t.TempDir()
 	outsideState := filepath.Join(outside, "victim.txt")
 	if err := os.WriteFile(outsideState, []byte("DO NOT OVERWRITE"), 0o600); err != nil {
@@ -136,6 +137,7 @@ func TestLocaleAndStateSymlinkRefusedAndCorruptStatePreserved(t *testing.T) {
 }
 
 func TestConfigExtensionGuardCanonicalAndExtensionless(t *testing.T) {
+	t.Parallel()
 	bundleDir := t.TempDir()
 	wsDir := t.TempDir()
 	manifestJSON := `{
@@ -233,6 +235,7 @@ func TestConfigExtensionGuardCanonicalAndExtensionless(t *testing.T) {
 }
 
 func TestResultCardEnforcesSuffixRegularAndSizeCap(t *testing.T) {
+	t.Parallel()
 	bundleDir := writeTestClassicBundle(t)
 	outDir := t.TempDir()
 
@@ -323,6 +326,7 @@ func TestResultCardEnforcesSuffixRegularAndSizeCap(t *testing.T) {
 }
 
 func TestSlowStreamReaderDoesNotBlockStopCancellation(t *testing.T) {
+	t.Parallel()
 	bundleDir := t.TempDir()
 	scriptsDir := filepath.Join(bundleDir, "scripts", "posix")
 	if err := os.MkdirAll(scriptsDir, 0o755); err != nil {
@@ -413,12 +417,13 @@ func TestSlowStreamReaderDoesNotBlockStopCancellation(t *testing.T) {
 		if pm.ActiveCount() == 0 {
 			return
 		}
-		time.Sleep(25 * time.Millisecond)
+		time.Sleep(2 * time.Millisecond)
 	}
 	t.Fatalf("slow stream reader prevented stop cancellation from completing (ActiveCount=%d)", pm.ActiveCount())
 }
 
 func TestManagedChildExitInvalidatesProxyBearerImmediately(t *testing.T) {
+	t.Parallel()
 	bundleDir := t.TempDir()
 	scriptsDir := filepath.Join(bundleDir, "scripts", "posix")
 	if err := os.MkdirAll(scriptsDir, 0o755); err != nil {
@@ -498,7 +503,7 @@ func TestManagedChildExitInvalidatesProxyBearerImmediately(t *testing.T) {
 	}
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) && mgr.ActiveAddress() != nil {
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(2 * time.Millisecond)
 	}
 	// Allow OnExit callback to finish.
 	time.Sleep(50 * time.Millisecond)
@@ -521,6 +526,7 @@ func TestManagedChildExitInvalidatesProxyBearerImmediately(t *testing.T) {
 }
 
 func TestBundleSwitchDrainsAdmittedRunsAtomically(t *testing.T) {
+	t.Parallel()
 	bundle1 := writeTestClassicBundle(t)
 	bundle2 := writeTestClassicBundle(t)
 
@@ -546,7 +552,7 @@ func TestBundleSwitchDrainsAdmittedRunsAtomically(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		body := `{"action":{"pageID":"info-bam","sectionID":"info","actionID":"slow-run"},"runID":"switch-test-1"}`
+		body := `{"action":{"pageID":"tools","sectionID":"tool-management","actionID":"slow-run"},"runID":"switch-test-1"}`
 		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/run/stream", strings.NewReader(body))
 		req.Header.Set(auth.APITokenHeader, apiToken)
 		req.Header.Set("Content-Type", "application/json")
@@ -561,7 +567,10 @@ func TestBundleSwitchDrainsAdmittedRunsAtomically(t *testing.T) {
 	// Wait until slow-run is active.
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) && pm.ActiveCount() == 0 {
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(2 * time.Millisecond)
+	}
+	if pm.ActiveCount() == 0 {
+		t.Fatal("timed out waiting for slow-run to become active before bundle switch")
 	}
 
 	// Switch to bundle2 -> MUST revoke & drain slow-run before returning 200!
@@ -584,7 +593,7 @@ func TestBundleSwitchDrainsAdmittedRunsAtomically(t *testing.T) {
 
 	// Stale generation 0 request MUST now be rejected with 412!
 	staleReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/run/stream",
-		strings.NewReader(`{"action":{"pageID":"info-bam","sectionID":"info","actionID":"quick-run"}}`))
+		strings.NewReader(`{"action":{"pageID":"tools","sectionID":"tool-management","actionID":"quick-run"}}`))
 	staleReq.Header.Set(auth.APITokenHeader, apiToken)
 	staleReq.Header.Set("Content-Type", "application/json")
 	staleReq.Header.Set("X-WGSE-Bundle-Generation", "0")

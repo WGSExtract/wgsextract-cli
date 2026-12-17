@@ -9,13 +9,14 @@
   import TableControls from "./components/TableControls.svelte";
   import { nextTableSort, type SortOption, type TableSort } from "./components/table-sort.ts";
   import YHaplogroup from "./components/YHaplogroup.svelte";
-  import { active, fraction, type Job, type Progress } from "./jobs/api.ts";
+  import { active, fraction, type Job, type JobsApi, type Progress } from "./jobs/api.ts";
   import { activeInputPaths } from "./jobs/rail.ts";
   import type { GenomeFile, JobUpdate, Person } from "./library.ts";
   import { activeLocale, message, plural } from "./locale.ts";
   import type { OpenViewer } from "./routes/access/viewer.ts";
   import FileRow from "./routes/library/FileRow.svelte";
   import JobProgress from "./routes/library/JobProgress.svelte";
+  import type { MicroarrayStatsRowAction } from "./routes/library/microarray-stats.ts";
   import PersonAction from "./routes/library/PersonAction.svelte";
   import { assignHref, fileIssue, listedFileGroups, personHref } from "./routes/library/model.ts";
   import { navigate } from "./router.ts";
@@ -50,7 +51,12 @@
     unlist,
     lineage,
     quickFix,
+    microarrayStats,
     openViewer,
+    disconnected,
+    api,
+    onRepairSubmitted,
+    refreshLibrary,
   }: {
     people: Person[];
     unassigned?: GenomeFile[];
@@ -65,7 +71,12 @@
     unlist?: (file: GenomeFile) => void;
     lineage?: (person: Person, line: "y" | "mt") => LineageSummary | undefined;
     quickFix?: QuickFix;
+    microarrayStats?: MicroarrayStatsRowAction;
     openViewer?: OpenViewer;
+    disconnected?: boolean;
+    api?: JobsApi;
+    onRepairSubmitted?: (id: string) => void;
+    refreshLibrary?: () => void;
   } = $props();
 
   const filterId = $props.id();
@@ -175,6 +186,17 @@
     }
     return { people: peopleOwners, files: fileOwners };
   });
+  const fileMicroarrayStats = $derived.by((): MicroarrayStatsRowAction | undefined =>
+    microarrayStats
+      ? {
+          ...microarrayStats,
+          showProgressFor: (targetFile: GenomeFile, runningJob?: Job) =>
+            !runningJob ||
+            (!progressOwners.people.has(runningJob.id) &&
+              (!progressOwners.files.has(runningJob.id) || progressOwners.files.get(runningJob.id) === targetFile.id)),
+        }
+      : undefined
+  );
   const firstAssignable = $derived(visibleUnassigned.find((file) => file.selection));
   const filtering = $derived(filter !== "all" || query.trim().length > 0);
   const hasVisibleResults = $derived(
@@ -287,9 +309,13 @@
           fraction={liveProgress?.fraction_scope === "step" ? undefined : fraction(liveProgress)}
           showProgress={!job || progressOwners.files.get(job.id) === group.files[0].id}
           assign={!person && !group.files.some(({ id }) => id === firstAssignable?.id)}
+          microarrayStats={fileMicroarrayStats}
           {openViewer}
           {review}
           {unlist}
+          {api}
+          {onRepairSubmitted}
+          {refreshLibrary}
         />
       </td>
     </tr>
@@ -370,7 +396,7 @@
 
 {#if hasVisibleResults || !filtering}
   {#if activeView === "people" && sortedPeople.length}
-    <div class="sheet genome-sheet library-people-sheet">
+    <div class="sheet table-scroll genome-sheet library-people-sheet">
       <table class="data-table library-people-table" aria-label={text.library}>
         <thead>
           <tr>
@@ -450,12 +476,13 @@
                       job={row.work}
                       person={person.name}
                       showProgress={progressOwners.people.get(row.work.id) === person.id}
+                      {disconnected}
                     />
                   {/if}
                   {#if row.attentionJob}
                     <div class="person-failed-job">
                       <Status tone="failed">{message("next.library.summary.jobAttention")}</Status>
-                      <JobProgress job={row.attentionJob} person={person.name} />
+                      <JobProgress job={row.attentionJob} person={person.name} {disconnected} />
                     </div>
                   {/if}
                   {#if row.fixes.length > 0}
@@ -474,6 +501,7 @@
                       canEdit={!!unlist}
                       showWork={false}
                       showDna={false}
+                      {disconnected}
                     />
                   </div>
                 </div>
@@ -511,7 +539,7 @@
                   {@render lineageBadges(person)}
                   <div class="person-action">
                     {#if summary.work && summary.attentionJob}
-                      <JobProgress job={summary.attentionJob} person={person.name} />
+                      <JobProgress job={summary.attentionJob} person={person.name} {disconnected} />
                     {/if}
                     <PersonAction
                       {person}
@@ -522,6 +550,7 @@
                       {review}
                       {quickFix}
                       canEdit={!!unlist}
+                      {disconnected}
                     />
                   </div>
                 </div>
@@ -571,9 +600,13 @@
                 fraction={liveProgress?.fraction_scope === "step" ? undefined : fraction(liveProgress)}
                 showProgress={!job || progressOwners.files.get(job.id) === group.files[0].id}
                 assign={!group.files.some(({ id }) => id === firstAssignable?.id)}
+                microarrayStats={fileMicroarrayStats}
                 {openViewer}
                 {review}
                 {unlist}
+                {api}
+                {onRepairSubmitted}
+                {refreshLibrary}
               />
             </li>
           {/each}

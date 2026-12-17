@@ -13,7 +13,6 @@ import shutil
 import tempfile
 import threading
 import time
-from dataclasses import dataclass
 from http.client import IncompleteRead
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -32,7 +31,7 @@ from wgsextract_cli.core.download_progress import (
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.online_only import reference_read, reference_sha256
 from wgsextract_cli.core.ref_library import download_file
-from wgsextract_cli.core.ref_library.download_manifest import file_digest, manifest_path
+from wgsextract_cli.core.ref_library.download_manifest import file_digest
 from wgsextract_cli.core.ref_library.download_resume import partial_paths
 from wgsextract_cli.core.resource_estimates import (
     GIB,
@@ -41,7 +40,47 @@ from wgsextract_cli.core.resource_estimates import (
 )
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.utils import WGSExtractError, run_command
-from wgsextract_cli.core.vep_engines import CHM13
+from wgsextract_cli.core.vep_rs_sources import (
+    _CHM13_GENESET as _CHM13_GENESET,
+)
+from wgsextract_cli.core.vep_rs_sources import (
+    _CHM13_ROOT as _CHM13_ROOT,
+)
+from wgsextract_cli.core.vep_rs_sources import (
+    _CHM13_STEM as _CHM13_STEM,
+)
+from wgsextract_cli.core.vep_rs_sources import (
+    _CHROMOSOMES as _CHROMOSOMES,
+)
+from wgsextract_cli.core.vep_rs_sources import (
+    _CORE_TABLES as _CORE_TABLES,
+)
+from wgsextract_cli.core.vep_rs_sources import (
+    _GENOME_WIDE_VCFS as _GENOME_WIDE_VCFS,
+)
+from wgsextract_cli.core.vep_rs_sources import (
+    _VARIATION_TABLES as _VARIATION_TABLES,
+)
+from wgsextract_cli.core.vep_rs_sources import (
+    _chromosomes as _chromosomes,
+)
+from wgsextract_cli.core.vep_rs_sources import (
+    _Source as _Source,
+)
+from wgsextract_cli.core.vep_rs_sources import (
+    _staged_candidates as _staged_candidates,
+)
+from wgsextract_cli.core.vep_rs_sources import (
+    _staged_marker as _staged_marker,
+)
+from wgsextract_cli.core.vep_rs_sources import (
+    checksum_entries as checksum_entries,
+)
+from wgsextract_cli.core.vep_rs_sources import (
+    staged_verification_paths_for,
+    staging_dir_for,
+    vep_rs_sources,
+)
 
 if TYPE_CHECKING:
     from wgsextract_cli.api._specs.vep import (
@@ -49,146 +88,18 @@ if TYPE_CHECKING:
         VepVerifyParams,
     )
 
-_CHROMOSOMES = [str(c) for c in range(1, 23)] + ["X", "Y", "MT"]
-
-# Ensembl's T2T-CHM13v2.0 gene set (GCA_009914755.4) is a rapid release, not
-# part of its numbered releases: a GFF3, GTF and proteins, and the genome, each
-# folder with an md5sum.txt. It has no table dumps or variation files, and no
-# mitochondrial genes (CHM13's own chrM isn't annotated).
-_CHM13_ROOT = "rapid-release/species/Homo_sapiens/GCA_009914755.4/ensembl"
-_CHM13_GENESET = "2022_07"
-_CHM13_STEM = "Homo_sapiens-GCA_009914755.4"
-
-
-def _chromosomes(assembly: str) -> list[str]:
-    """The chromosomes a cache of ``assembly`` has transcripts on."""
-    return _CHROMOSOMES[:-1] if assembly == CHM13 else _CHROMOSOMES
-
-
-# Ensembl's MySQL table dumps the builder reads: the core tables for MANE,
-# xrefs, protein domains and flags, and the variation tables for GENE_PHENO
-# and the ClinVar allele columns of known variants.
-_CORE_TABLES = (
-    "analysis_description", "attrib_type", "external_db", "gene", "meta",
-    "object_xref", "protein_feature", "seq_region", "seq_region_attrib",
-    "seq_region_synonym", "transcript", "transcript_attrib", "translation",
-    "translation_attrib", "xref",
-)  # fmt: skip
-_VARIATION_TABLES = (
-    "attrib_type", "phenotype", "phenotype_feature", "phenotype_feature_attrib",
-    "seq_region", "source",
-)  # fmt: skip
-_GENOME_WIDE_VCFS = (
-    "1000GENOMES-phase_3.vcf.gz",
-    "{species}_somatic.vcf.gz",
-    "{species}_phenotype_associated.vcf.gz",
-    "{species}_clinically_associated.vcf.gz",
-)
-
-
-@dataclass(frozen=True)
-class _Source:
-    """One Ensembl file: where it is and where it goes."""
-
-    url: str
-    dest: Path
-    # Optional files (absent for some releases or assemblies) only warn.
-    optional: bool = False
-    # A table dump Ensembl may publish uncompressed (some GRCh37 ones).
-    table: bool = False
-    # The folder's checksum listing: BSD sums, or md5sum's output.
-    listing: str = "CHECKSUMS"
-
 
 def _sources(
     mirror_root: str, params: VepDownloadParams, work: Path
 ) -> tuple[dict[str, Path], list[_Source]]:
-    """The Ensembl files a vep-rs cache is built from, and the builder's
-    inputs among them. GRCh37's files live under pub/grch37, with the
-    release-87 gene set Ensembl keeps for it."""
-    species, release, assembly = params.species, params.vep_version, params.assembly
-    if assembly == CHM13:
-        return _chm13_sources(mirror_root, params, work)
-    name = species[0].upper() + species[1:]
-    grch37 = assembly == "GRCh37"
-    base = f"{mirror_root}/{'grch37/' if grch37 else ''}release-{release}"
-    genes = "87" if grch37 else release
-    db = f"{release}_{'37' if grch37 else '38'}"
-    gff3 = work / f"{name}.{assembly}.{genes}.gff3.gz"
-    pep = work / f"{name}.{assembly}.pep.all.fa.gz"
-    genome = work / f"{name}.{assembly}.dna.primary_assembly.fa.gz"
-    sources = [
-        _Source(f"{base}/gff3/{species}/{gff3.name}", gff3),
-        _Source(f"{base}/fasta/{species}/pep/{pep.name}", pep),
-        _Source(f"{base}/fasta/{species}/dna/{genome.name}", genome),
-    ]
-    core, variation = work / "core_dumps", work / "variation_dumps"
-    sources += [
-        _Source(
-            f"{base}/mysql/{species}_core_{db}/{t}.txt.gz",
-            core / f"{t}.txt.gz",
-            table=True,
-        )
-        for t in _CORE_TABLES
-    ]
-    # The gene phenotype counts (GENE_PHENO) come from the variation tables.
-    sources += [
-        _Source(
-            f"{base}/mysql/{species}_variation_{db}/{t}.txt.gz",
-            core / f"{t}.txt.gz",
-            table=True,
-        )
-        for t in ("phenotype", "phenotype_feature")
-    ]
-    inputs = {"gff3": gff3, "pep": pep, "genome": genome, "core": core}
-    if params.variations:
-        sources += [
-            _Source(
-                f"{base}/mysql/{species}_variation_{db}/{t}.txt.gz",
-                variation / f"{t}.txt.gz",
-                table=True,
-            )
-            for t in _VARIATION_TABLES
-        ]
-        vcfs = work / "variation_vcfs"
-        names = [f"{species}-chr{c}.vcf.gz" for c in _CHROMOSOMES]
-        names += [n.format(species=species) for n in _GENOME_WIDE_VCFS]
-        for vcf in names:
-            # A chromosome's VCF is required; the builder reads it without
-            # its index, and the genome-wide files are extras.
-            required = vcf.startswith(f"{species}-chr")
-            for file, optional in ((vcf, not required), (vcf + ".csi", True)):
-                url = f"{base}/variation/vcf/{species}/{file}"
-                sources.append(_Source(url, vcfs / file, optional))
-        inputs |= {"variation": variation, "vcfs": vcfs}
-    return inputs, sources
-
-
-def _chm13_sources(
-    mirror_root: str, params: VepDownloadParams, work: Path
-) -> tuple[dict[str, Path], list[_Source]]:
-    """The rapid-release files of Ensembl's T2T-CHM13v2.0 gene set."""
-    if params.species != "homo_sapiens":
-        raise WGSExtractError(f"{CHM13} is a homo_sapiens assembly.")
-    if params.variations:
-        warn(
-            "vep_variations_unavailable",
-            f"Ensembl publishes no known-variant files for {CHM13} to build "
-            "from; the cache has transcripts only.",
-        )
-    base = f"{mirror_root}/{_CHM13_ROOT}"
-    geneset = f"{base}/geneset/{_CHM13_GENESET}"
-    files = {
-        "gff3": f"{geneset}/{_CHM13_STEM}-{_CHM13_GENESET}-genes.gff3.gz",
-        "gtf": f"{geneset}/{_CHM13_STEM}-{_CHM13_GENESET}-genes.gtf.gz",
-        "pep": f"{geneset}/{_CHM13_STEM}-{_CHM13_GENESET}-pep.fa.gz",
-        "genome": f"{base}/genome/{_CHM13_STEM}-unmasked.fa.gz",
-    }
-    inputs = {key: work / url.rsplit("/", 1)[1] for key, url in files.items()}
-    sources = [
-        _Source(url, inputs[key], listing="md5sum.txt") for key, url in files.items()
-    ]
-    return inputs, sources
+    return vep_rs_sources(
+        mirror_root,
+        species=params.species,
+        vep_version=params.vep_version,
+        assembly=params.assembly,
+        variations=params.variations,
+        work=work,
+    )
 
 
 # Files fetched at once: Ensembl's FTP serves each connection at about
@@ -280,16 +191,6 @@ def _fetch(sources: list[_Source]) -> None:
         raise first_error[0]
     for future in futures:
         future.result()
-
-
-def _staged_candidates(source: _Source) -> tuple[Path, ...]:
-    return (
-        (source.dest, source.dest.with_suffix("")) if source.table else (source.dest,)
-    )
-
-
-def _staged_marker(dest: Path) -> Path:
-    return Path(f"{dest}.ok")
 
 
 def _reuse_staged(dest: Path) -> bool:
@@ -409,21 +310,19 @@ def _gunzip(src: Path, dest: Path) -> None:
 
 
 def staging_dir(params: VepDownloadParams) -> Path:
-    version = params.version_dir()
-    return version.parent.parent / f".download-{params.species}-{version.name}"
+    return staging_dir_for(params.species, params.version_dir())
 
 
 def staged_verification_paths(params: VepDownloadParams, mirror: str) -> list[Path]:
     """The installer's completed files and possible resume files."""
-    _, sources = _sources(mirror, params, staging_dir(params))
-    paths: list[Path] = []
-    for source in sources:
-        for path in _staged_candidates(source):
-            marker = _staged_marker(path)
-            if path.is_file() and marker.is_file():
-                paths.extend((path, marker))
-            paths.extend((manifest_path(path), *partial_paths(path)))
-    return paths
+    return staged_verification_paths_for(
+        species=params.species,
+        vep_version=params.vep_version,
+        assembly=params.assembly,
+        variations=params.variations,
+        version_dir=params.version_dir(),
+        mirror=mirror,
+    )
 
 
 def build_vep_rs_cache(params: VepDownloadParams, mirror_root: str) -> None:
@@ -592,30 +491,3 @@ def _checksum_failures(version_dir: Path) -> list[str]:
             pass
         bad.append(name)
     return bad
-
-
-def checksum_entries(
-    manifest: Path, *, max_bytes: int | None = None
-) -> list[tuple[str, str]]:
-    entries = []
-    with reference_read(manifest), manifest.open("rb") as stream:
-        data = stream.read() if max_bytes is None else stream.read(max_bytes + 1)
-    if max_bytes is not None and len(data) > max_bytes:
-        raise ValueError(f"{manifest} exceeds the offline planning limit.")
-    for line in data.decode("utf-8").splitlines():
-        if not line.strip():
-            continue
-        expected, sep, name = line.partition("  ")
-        rel = Path(name)
-        if (
-            not sep
-            or len(expected) != 64
-            or rel.is_absolute()
-            or rel.drive
-            or ".." in rel.parts
-        ):
-            raise WGSExtractError(f"{manifest} has a malformed entry: {line!r}.")
-        entries.append((expected, name))
-    if not entries:
-        raise WGSExtractError(f"{manifest} lists no files; build the cache again.")
-    return entries

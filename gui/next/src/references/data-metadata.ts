@@ -1,4 +1,5 @@
-import { message } from "../locale.ts";
+import { resourceLicenseSummary } from "../../../app/shared/policy.ts";
+import { activeLocale, message } from "../locale.ts";
 
 export type DatasetMetadata = {
   purpose: string;
@@ -12,7 +13,7 @@ export type DatasetMetadata = {
 
 type StaticMeta = {
   purposeKey: string;
-  licenseKey: string;
+  policyLicenseId: string;
   noteKey?: string;
   source: string;
   version: string;
@@ -23,7 +24,7 @@ type StaticMeta = {
 const CATALOG: Record<string, StaticMeta> = {
   bootstrap: {
     purposeKey: "next.references.meta.bootstrap.purpose",
-    licenseKey: "next.references.meta.bootstrap.license",
+    policyLicenseId: "bootstrap",
     source: "WGS Extract (github.com/WGSExtract/wgsextract-cli)",
     version: "",
     estimatedSize: "~193 MB",
@@ -31,7 +32,7 @@ const CATALOG: Record<string, StaticMeta> = {
   },
   "gene-map": {
     purposeKey: "next.references.meta.geneMap.purpose",
-    licenseKey: "next.references.meta.geneMap.license",
+    policyLicenseId: "gene_map",
     source: "NCBI RefSeq / UCSC (genome.ucsc.edu)",
     version: "RefSeq",
     estimatedSize: "~2 MB",
@@ -39,7 +40,7 @@ const CATALOG: Record<string, StaticMeta> = {
   },
   dbsnp: {
     purposeKey: "next.references.meta.dbsnp.purpose",
-    licenseKey: "next.references.meta.dbsnp.license",
+    policyLicenseId: "dbsnp",
     source: "NCBI / NIH (ncbi.nlm.nih.gov/snp)",
     version: "b151 (~37M SNPs)",
     estimatedSize: "~1.5 GB",
@@ -47,7 +48,7 @@ const CATALOG: Record<string, StaticMeta> = {
   },
   cytobands: {
     purposeKey: "next.references.meta.cytobands.purpose",
-    licenseKey: "next.references.meta.cytobands.license",
+    policyLicenseId: "cytobands",
     source: "UCSC Genomics Institute (genome.ucsc.edu)",
     version: "UCSC",
     estimatedSize: "~40 KB",
@@ -55,7 +56,7 @@ const CATALOG: Record<string, StaticMeta> = {
   },
   "microarray-targets": {
     purposeKey: "next.references.meta.microarray.purpose",
-    licenseKey: "next.references.meta.microarray.license",
+    policyLicenseId: "microarray",
     source: "WGS Extract reference bootstrap",
     version: "Chip targets",
     estimatedSize: "~25 MB",
@@ -63,15 +64,15 @@ const CATALOG: Record<string, StaticMeta> = {
   },
   aadr: {
     purposeKey: "next.references.meta.aadr.purpose",
-    licenseKey: "next.references.meta.aadr.license",
-    source: "David Reich Lab, Harvard Dataverse",
-    version: "v66.p1 (2M SNPs)",
-    estimatedSize: "~105 MB",
-    estimatedBytes: 105_000_000,
+    policyLicenseId: "aadr",
+    source: "WGS Extract (David Reich Lab AADR v66.p1)",
+    version: "v66.p1 (HO, 1240K, 2M)",
+    estimatedSize: "~38 MB",
+    estimatedBytes: 38_200_000,
   },
   ancestry: {
     purposeKey: "next.references.meta.ancestry.purpose",
-    licenseKey: "next.references.meta.ancestry.license",
+    policyLicenseId: "ancestry",
     source: "gnomAD v3.1 HGDP + 1KG (Broad Institute)",
     version: "v1 (K=7, K=12)",
     estimatedSize: "~16 MB",
@@ -79,7 +80,7 @@ const CATALOG: Record<string, StaticMeta> = {
   },
   ybrowse: {
     purposeKey: "next.references.meta.ybrowse.purpose",
-    licenseKey: "next.references.meta.ybrowse.license",
+    policyLicenseId: "ybrowse",
     source: "Thomas Krahn / YSEQ (ybrowse.org)",
     version: "GRCh38 snapshot",
     estimatedSize: "~25 MB",
@@ -87,7 +88,7 @@ const CATALOG: Record<string, StaticMeta> = {
   },
   vep: {
     purposeKey: "next.references.meta.vep.purpose",
-    licenseKey: "next.references.meta.vep.license",
+    policyLicenseId: "vep",
     source: "EMBL-EBI / Ensembl (ensembl.org)",
     version: "v116",
     estimatedSize: "~12–20 GB",
@@ -95,7 +96,7 @@ const CATALOG: Record<string, StaticMeta> = {
   },
   clinvar: {
     purposeKey: "next.references.meta.clinvar.purpose",
-    licenseKey: "next.references.meta.clinvar.license",
+    policyLicenseId: "clinvar",
     source: "NCBI / NIH (ncbi.nlm.nih.gov/clinvar)",
     version: "Latest (NCBI)",
     estimatedSize: "~403 MB",
@@ -103,7 +104,7 @@ const CATALOG: Record<string, StaticMeta> = {
   },
   revel: {
     purposeKey: "next.references.meta.revel.purpose",
-    licenseKey: "next.references.meta.revel.license",
+    policyLicenseId: "revel",
     source: "Stanford University / ANNOVAR (Ioannidis et al.)",
     version: "v1.3",
     estimatedSize: "~830 MB",
@@ -111,7 +112,7 @@ const CATALOG: Record<string, StaticMeta> = {
   },
   gnomad: {
     purposeKey: "next.references.meta.gnomad.purpose",
-    licenseKey: "next.references.meta.gnomad.license",
+    policyLicenseId: "gnomad",
     source: "Broad Institute / gnomAD Consortium (gnomad.broadinstitute.org)",
     version: "v2.1.1 / v4.1",
     estimatedSize: "~155 GB / ~900 GB",
@@ -119,7 +120,7 @@ const CATALOG: Record<string, StaticMeta> = {
   },
   cadd: {
     purposeKey: "next.references.meta.cadd.purpose",
-    licenseKey: "next.references.meta.cadd.license",
+    policyLicenseId: "cadd",
     source: "University of Washington / BIH (cadd.gs.washington.edu)",
     version: "v1.7",
     estimatedSize: "~88 GB / build",
@@ -127,7 +128,7 @@ const CATALOG: Record<string, StaticMeta> = {
   },
   gerp: {
     purposeKey: "next.references.meta.gerp.purpose",
-    licenseKey: "next.references.meta.gerp.license",
+    policyLicenseId: "gerp",
     source: "EMBL-EBI Ensembl (GRCh38) · UCSC / Sidow Lab (GRCh37)",
     version: "RS (bigWig)",
     estimatedSize: "~8–10 GB / build",
@@ -135,7 +136,7 @@ const CATALOG: Record<string, StaticMeta> = {
   },
   phylop: {
     purposeKey: "next.references.meta.phylop.purpose",
-    licenseKey: "next.references.meta.phylop.license",
+    policyLicenseId: "phylop",
     source: "UCSC Genomics Institute · Pollard & Siepel Labs",
     version: "100-way (bigWig)",
     estimatedSize: "~10 GB / build",
@@ -143,7 +144,7 @@ const CATALOG: Record<string, StaticMeta> = {
   },
   spliceai: {
     purposeKey: "next.references.meta.spliceai.purpose",
-    licenseKey: "next.references.meta.spliceai.license",
+    policyLicenseId: "spliceai",
     noteKey: "next.references.meta.spliceai.note",
     source: "Illumina / Ensembl MANE (ftp.ensembl.org)",
     version: "v1.4 MANE",
@@ -152,7 +153,7 @@ const CATALOG: Record<string, StaticMeta> = {
   },
   alphamissense: {
     purposeKey: "next.references.meta.alphamissense.purpose",
-    licenseKey: "next.references.meta.alphamissense.license",
+    policyLicenseId: "alphamissense",
     source: "Google DeepMind (github.com/google-deepmind/alphamissense)",
     version: "v1",
     estimatedSize: "~1.3 GB",
@@ -160,7 +161,7 @@ const CATALOG: Record<string, StaticMeta> = {
   },
   pharmgkb: {
     purposeKey: "next.references.meta.pharmgkb.purpose",
-    licenseKey: "next.references.meta.pharmgkb.license",
+    policyLicenseId: "pharmgkb",
     source: "ClinPGx / PharmGKB (clinpgx.org)",
     version: "Latest",
     estimatedSize: "~15 MB",
@@ -168,15 +169,34 @@ const CATALOG: Record<string, StaticMeta> = {
   },
 };
 
-export function datasetMetadata(id: string): DatasetMetadata {
+export type DatasetPolicyOptions = {
+  release?: string;
+  build?: string;
+};
+
+/** Resolve the central policy resource_licenses key for a desktop dataset and optional release/build. */
+export function datasetPolicyLicenseId(id: string, options?: DatasetPolicyOptions): string {
+  if (id === "gnomad") {
+    if (options?.release === "4.1") return "gnomad_v4";
+    if (options?.release === "2.1.1") return "gnomad_v2";
+  }
+  if (id === "gerp") {
+    if (options?.build === "hg38") return "gerp_hg38";
+    if (options?.build === "hg19") return "gerp_hg19";
+  }
+  return CATALOG[id]?.policyLicenseId ?? id;
+}
+
+export function datasetMetadata(id: string, options?: DatasetPolicyOptions): DatasetMetadata {
   const entry = CATALOG[id];
   if (!entry) {
     return { purpose: "", source: "", license: "", version: "", estimatedSize: "" };
   }
+  const policyId = datasetPolicyLicenseId(id, options);
   return {
     purpose: message(entry.purposeKey),
     source: entry.source,
-    license: message(entry.licenseKey),
+    license: resourceLicenseSummary(policyId, { locale: activeLocale() }),
     version: entry.version,
     estimatedSize: entry.estimatedSize,
     estimatedBytes: entry.estimatedBytes,

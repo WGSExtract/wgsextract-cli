@@ -7,22 +7,61 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import zipfile
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
 
+from tests.fakes._subprocess_shim import _CompletedProcess
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools, reference_for_vcf
 from tests.http_server import serving
+from tests.prepared_data import cacheable_tool
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_annotation_helpers import (
+    AM_HEADER as AM_HEADER,
+)
+from tests.vcf_annotation_helpers import (
+    HG19_CHR1 as HG19_CHR1,
+)
+from tests.vcf_annotation_helpers import (
+    HG38_CHR1 as HG38_CHR1,
+)
+from tests.vcf_annotation_helpers import (
+    INFO_HEADERS as INFO_HEADERS,
+)
+from tests.vcf_annotation_helpers import (
+    REVEL_HEADER as REVEL_HEADER,
+)
+from tests.vcf_annotation_helpers import (
+    SAMPLE_ROWS as SAMPLE_ROWS,
+)
+from tests.vcf_annotation_helpers import (
+    _bgzip as _bgzip,
+)
+from tests.vcf_annotation_helpers import (
+    _query as _query,
+)
+from tests.vcf_annotation_helpers import (
+    _sample as _sample,
+)
+from tests.vcf_annotation_helpers import (
+    _tsv as _tsv,
+)
+from tests.vcf_annotation_helpers import (
+    _vcf as _vcf,
+)
 from tests.vcf_pipeline_helpers import (
-    fast_bgzip,
+    fast_bgzip_bytes,
     fast_bgzip_index_text,
     fast_tabix_tsv,
-    query_vcf_colon_format,
+    install_cached_build_parser,
 )
 from tests.vcf_pipeline_helpers import (
     fast_run_wgsextract as run_wgsextract,
@@ -33,6 +72,8 @@ from tests.vcf_pipeline_helpers import (
 from tests.vcf_pipeline_helpers import (
     run_cli_in_process as run_cli,
 )
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -40,82 +81,134 @@ pytestmark = pytest.mark.usefixtures("reuse_tool_versions", "in_process_cli_chil
 needs_bcftools = needs_tools("bcftools", "bgzip", "tabix")
 
 
+def _resolve_cacheable_tool(tool: str) -> Path | None:
+    configured = get_tool_path(tool)
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        return Path(configured).resolve()
+    except OSError:
+        return None
+
+
+def _matches_resolved_tool(
+    exe: str, expected: Path | None, env: Mapping[str, str] | None = None
+) -> bool:
+    if expected is None:
+        return False
+    path_env = env.get("PATH") if isinstance(env, Mapping) else None
+    candidate = (
+        shutil.which(exe, path=path_env)
+        if os.sep not in exe and "/" not in exe
+        else exe
+    )
+    if not candidate:
+        return False
+    try:
+        return Path(candidate).resolve() == expected
+    except OSError:
+        return False
+
+
+def _install_safe_terminate(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [
+            proc
+            for proc in processes
+            if not isinstance(proc, _CompletedProcess)
+            and isinstance(getattr(proc, "pid", None), int)
+            and proc.pid > 0
+        ]
+        if real:
+            real_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(core_utils, "terminate_trees", _safe_terminate)
+
+
+def _install_guarded_fast_htslib(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Pre-resolve before installing any ProcessRegistry.spawn hook so tool
+    # discovery never re-enters _pixi_environments' lock during spawn.
+    bcftools_path = _resolve_cacheable_tool("bcftools")
+    tabix_path = _resolve_cacheable_tool("tabix")
+    if bcftools_path is None and tabix_path is None:
+        return
+    _install_safe_terminate(monkeypatch)
+    real_spawn = process_registry.ProcessRegistry.spawn
+    install_fast_htslib_queries(monkeypatch)
+    fast_spawn = process_registry.ProcessRegistry.spawn
+    if fast_spawn is real_spawn:
+        return
+
+    def _spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        cmd_list = [str(part) for part in cmd]
+        env = kwargs.get("env")
+        if (
+            len(cmd_list) >= 2
+            and cmd_list[1:] != ["--version"]
+            and kwargs.get("stdin") in (None, subprocess.DEVNULL)
+            and (
+                kwargs.get("cwd") is None
+                or Path(kwargs["cwd"]).resolve() == Path.cwd().resolve()
+            )
+            and (
+                _matches_resolved_tool(cmd_list[0], bcftools_path, env)
+                or _matches_resolved_tool(cmd_list[0], tabix_path, env)
+            )
+        ):
+            return fast_spawn(self, name, cmd, factory=factory, **kwargs)
+        return real_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+
+
 @pytest.fixture(scope="module")
 def _ann_xdg_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return tmp_path_factory.mktemp("vcf-annotations-xdg-cache")
+    base = tmp_path_factory.getbasetemp()
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        base = base.parent
+    cache = base / "vcf-annotations-xdg-cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    return cache
 
 
 @pytest.fixture(autouse=True)
 def _share_ann_xdg_cache(monkeypatch: pytest.MonkeyPatch, _ann_xdg_cache: Path) -> None:
     monkeypatch.setenv("XDG_CACHE_HOME", str(_ann_xdg_cache))
+    _install_guarded_fast_htslib(monkeypatch)
+    install_cached_build_parser(monkeypatch)
 
 
-# chr1's length identifies the build of a VCF to the reference library.
-HG38_CHR1 = 248956422
-HG19_CHR1 = 249250621
-
-INFO_HEADERS = {
-    "CLNSIG": '##INFO=<ID=CLNSIG,Number=.,Type=String,Description="s">',
-    "OLD_MULTIALLELIC": '##INFO=<ID=OLD_MULTIALLELIC,Number=1,Type=String,Description="Original record">',
-    "CLNDN": '##INFO=<ID=CLNDN,Number=.,Type=String,Description="d">',
-    "SpliceAI": '##INFO=<ID=SpliceAI,Number=.,Type=String,Description="s">',
-    "AF": '##INFO=<ID=AF,Number=A,Type=Float,Description="f">',
-    "PHARMGKB": '##INFO=<ID=PHARMGKB,Number=.,Type=String,Description="p">',
-    "REVEL": '##INFO=<ID=REVEL,Number=1,Type=Float,Description="r">',
-    "PHYLOP": '##INFO=<ID=PHYLOP,Number=1,Type=Float,Description="p">',
-    "am_pathogenicity": '##INFO=<ID=am_pathogenicity,Number=1,Type=Float,Description="a">',
-    "am_class": '##INFO=<ID=am_class,Number=1,Type=String,Description="c">',
-}
+def _copy_reference(source: Path, dest: Path) -> Path:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    for suffix in ("", ".fai", ".gzi"):
+        src = Path(f"{source}{suffix}")
+        if src.is_file():
+            shutil.copyfile(src, Path(f"{dest}{suffix}"))
+    return dest
 
 
-def _bgzip(path: Path, text: str) -> str:
-    """bgzip text to path (no index)."""
-    return fast_bgzip(path, text)
+@pytest.fixture(scope="module")
+def _sample_hg38_ref(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    root = tmp_path_factory.mktemp("sample-hg38-ref")
+    sample = _sample(root, SAMPLE_ROWS)
+    return reference_for_vcf(root / "hg38.fa.gz", sample)
 
 
-def _vcf(
-    path: Path,
-    rows: list[str],
-    contig: str = "chr1",
-    length: int = HG38_CHR1,
-    info: tuple[str, ...] = (),
-) -> str:
-    """A bgzipped, indexed one-sample VCF; rows are tab-joined from spaces."""
-    text = (
-        "##fileformat=VCFv4.2\n"
-        f"##contig=<ID={contig},length={length}>\n"
-        '##INFO=<ID=END,Number=1,Type=Integer,Description="e">\n'
-        + "".join(INFO_HEADERS[tag] + "\n" for tag in info)
-        + '##FORMAT=<ID=GT,Number=1,Type=String,Description="g">\n'
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
-        + "".join(f"{contig}\t" + "\t".join(r.split()) + "\n" for r in rows)
-    )
-    return fast_bgzip_index_text(path, text)
-
-
-def _tsv(path: Path, header: str, rows: list[str]) -> str:
-    """A bgzipped (not indexed) TSV; rows are tab-joined from spaces."""
-    lines = [header, *("\t".join(r.split()) for r in rows)]
-    return _bgzip(path, "\n".join(lines) + "\n")
-
-
-def _query(vcf: str | Path, fmt: str = "%ID:%INFO\n") -> list[str]:
-    return query_vcf_colon_format(vcf, fmt)
-
-
-def _sample(tmp_path: Path, rows: list[str], **kwargs) -> str:
-    sample_dir = tmp_path / "in"
-    sample_dir.mkdir(exist_ok=True)
-    return _vcf(sample_dir / "sample.vcf.gz", rows, **kwargs)
-
-
-# A SNV, a multiallelic site, a gVCF reference block and an indel.
-SAMPLE_ROWS = [
-    "100 snv C T . PASS . GT 0/1",
-    "200 diffalt A G . PASS . GT 0/1",
-    "300 block G <NON_REF> . PASS END=310 GT 0/0",
-    "400 del CA C . PASS . GT 1/1",
-]
+@pytest.fixture(scope="module")
+def _multi_hg38_ref(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    root = tmp_path_factory.mktemp("multi-hg38-ref")
+    sample = _sample(root, ["200 multi A G,T . PASS . GT 1/2"])
+    return reference_for_vcf(root / "hg38.fa.gz", sample)
 
 
 # --- SpliceAI / PharmGKB / AlphaMissense (vcf/splicing.py) ------------------------
@@ -204,13 +297,6 @@ def test_spliceai_without_scores_names_the_ref_command(tmp_path):
         run_wgsextract("annotate", "spliceai", "--input", sample,
                        "--ref", str(tmp_path / "lib"))  # fmt: skip
     assert sorted(os.listdir(tmp_path / "in")) == ["sample.vcf.gz", "sample.vcf.gz.tbi"]
-
-
-AM_HEADER = (
-    "# Copyright 2023 DeepMind Technologies Limited\n"
-    "#CHROM\tPOS\tREF\tALT\tgenome\tuniprot_id\ttranscript_id\tprotein_variant\t"
-    "am_pathogenicity\tam_class"
-)
 
 
 @needs_bcftools
@@ -317,9 +403,6 @@ def test_clinvar_picks_the_builds_file_and_filters_pathogenic_classes(tmp_path):
         "%ID:%CLNSIG:%CLNDN:%WGSE_CLINVAR_GERMLINE\n",
     ) == [f"v{i}:{sig}:D{i}:{sig if i != 5 else '.'}" for i, sig in enumerate(sigs)]
     assert _query(outdir / "clinvar_pathogenic.vcf.gz", "%ID\n") == ["v0", "v1", "v2"]
-
-
-REVEL_HEADER = "#Chr\tStart\tEnd\tRef\tAlt\tREVEL"
 
 
 @needs_bcftools
@@ -484,7 +567,7 @@ def test_gerp_scores_gvcf_and_multiallelic_variant_records(tmp_path):
 @needs_bcftools
 @pytest.mark.parametrize("reference_location", ["library", "adjacent", "manifest"])
 def test_chain_annotate_runs_each_installed_step_on_the_last_output(
-    tmp_path, reference_location
+    tmp_path, reference_location, _sample_hg38_ref
 ):
     library = tmp_path / "lib" / "downloads"
     library.mkdir(parents=True)
@@ -503,7 +586,7 @@ def test_chain_annotate_runs_each_installed_step_on_the_last_output(
         "adjacent": Path(sample).parent / "hg38.fa.gz",
         "manifest": tmp_path / "reference" / "hg38.fa.gz",
     }[reference_location]
-    reference_for_vcf(reference, sample)
+    _copy_reference(_sample_hg38_ref, reference)
     if reference_location != "library":
         plain = Path(sample).with_suffix("")
         with gzip.open(sample, "rb") as stream:
@@ -529,7 +612,7 @@ def test_chain_annotate_runs_each_installed_step_on_the_last_output(
 
 @needs_bcftools
 def test_chain_annotate_resumes_migrated_journal_outside_configured_roots(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, _sample_hg38_ref
 ):
     from wgsextract_cli.api import AnnotateChainParams
     from wgsextract_cli.commands.annotate import chain
@@ -541,10 +624,12 @@ def test_chain_annotate_resumes_migrated_journal_outside_configured_roots(
     _vcf(library / "clinvar_hg38.vcf.gz",
          ["100 c1 C T . . CLNSIG=Pathogenic;CLNDN=X GT 0/1"],
          contig="1", info=("CLNSIG", "CLNDN"))  # fmt: skip
-    table = _tsv(library / "revel_hg38.tsv.gz", REVEL_HEADER, ["1 100 100 C T 0.9"])
-    subprocess.run([get_tool_path("tabix"), "-s1", "-b2", "-e2", table], check=True)
+    fast_tabix_tsv(
+        library / "revel_hg38.tsv.gz",
+        "\n".join([REVEL_HEADER, "\t".join("1 100 100 C T 0.9".split())]) + "\n",
+    )
     sample = _sample(tmp_path, SAMPLE_ROWS)
-    reference_for_vcf(tmp_path / "lib" / "genomes" / "hg38.fa.gz", sample)
+    _copy_reference(_sample_hg38_ref, tmp_path / "lib" / "genomes" / "hg38.fa.gz")
     outdir = tmp_path / "external-output"
     journal_path = outdir / "chain_annotate.steps.json"
     args = (
@@ -749,15 +834,11 @@ def test_published_index_check_rejects_bad_pairs(tmp_path, problem, message):
 
     vcf = tmp_path / "s.vcf.gz"
     text = CLINVAR_SOURCE.replace("##contig=<ID=1>", "##contig=<ID=1>\n##contig=<ID=2>")
-    _bgzip(vcf, text)
-    subprocess.run([get_tool_path("tabix"), "-p", "vcf", str(vcf)], check=True)
+    fast_bgzip_index_text(vcf, text)
     if problem == "no_records":
         # An index listing a contig whose records were cut from the data.
         two = text + "2\t5\t.\tA\tG\t.\t.\t.\n"
-        _bgzip(vcf, two)
-        subprocess.run(
-            [get_tool_path("tabix"), "-f", "-p", "vcf", str(vcf)], check=True
-        )
+        fast_bgzip_index_text(vcf, two)
         _bgzip(vcf, text)
         message_re = "no records on 2|reading 2 failed"
     else:
@@ -863,7 +944,9 @@ def test_pharmgkb_download_fails_without_placeable_annotations(
 
 @needs_bcftools
 @pytest.mark.parametrize("command", ["clinvar", "spliceai", "gnomad"])
-def test_multiallelic_site_gets_each_alleles_vcf_annotation(tmp_path, command):
+def test_multiallelic_site_gets_each_alleles_vcf_annotation(
+    tmp_path, command, _multi_hg38_ref
+):
     # A 1/2 genotype at a site ClinVar (gnomAD, SpliceAI) lists as two records.
     sample = _sample(tmp_path, ["200 multi A G,T . PASS . GT 1/2"])
     values = {
@@ -878,7 +961,7 @@ def test_multiallelic_site_gets_each_alleles_vcf_annotation(tmp_path, command):
                   [f"200 . A G . . {g_value} GT 0/1", f"200 . A T . . {t_value} GT 0/1"],
                   contig="1", info=info)  # fmt: skip
     outdir = tmp_path / "out"
-    reference = reference_for_vcf(tmp_path / "ref.fa.gz", sample)
+    reference = _copy_reference(_multi_hg38_ref, tmp_path / "ref.fa.gz")
     run_wgsextract("annotate", command, "--input", sample, f"--{command}-file", source,
                    "--outdir", str(outdir), "--ref", str(reference))  # fmt: skip
     # Split into one record per ALT, each with its own allele's value.
@@ -939,13 +1022,13 @@ def test_failed_annotation_leaves_no_partial_output(tmp_path):
 
 
 @needs_bcftools
-def test_annotating_an_output_onto_itself_is_refused(tmp_path):
+def test_annotating_an_output_onto_itself_is_refused(tmp_path, _sample_hg38_ref):
     previous = _vcf(tmp_path / "clinvar_annotated.vcf.gz", SAMPLE_ROWS)
     before = Path(previous).read_bytes()
     clinvar = _vcf(tmp_path / "clinvar_new.vcf.gz",
                    ["100 c1 C T . . CLNSIG=Benign;CLNDN=x GT 0/1"],
                    info=("CLNSIG", "CLNDN"))  # fmt: skip
-    reference = reference_for_vcf(tmp_path / "ref.fa.gz", previous)
+    reference = _copy_reference(_sample_hg38_ref, tmp_path / "ref.fa.gz")
     with pytest.raises(WGSExtractError, match="would overwrite its input.*--outdir"):
         run_wgsextract(
             "annotate",
@@ -974,9 +1057,11 @@ def test_interrupted_table_compression_is_redone(tmp_path):
     def killed_bgzip(cmd, stdout=None, **_kwargs):
         # bgzip had written the first rows when it was killed.
         head = "\n".join([REVEL_HEADER, *rows[:10]]) + "\n"
-        done = subprocess.run([get_tool_path("bgzip"), "-c"], input=head.encode(),
-                              capture_output=True, check=True)  # fmt: skip
-        stdout.write(done.stdout)
+        partial = Path(fast_bgzip_bytes(tmp_path / ".killed.bgz", head.encode()))
+        try:
+            stdout.write(partial.read_bytes())
+        finally:
+            partial.unlink(missing_ok=True)
         raise subprocess.CalledProcessError(-9, cmd)
 
     with (
@@ -1029,7 +1114,9 @@ def test_issue_894_missing_resource_is_a_usage_error_with_a_failed_manifest(
 
 
 @needs_bcftools
-def test_issue_894_failed_attempt_keeps_the_earlier_result_until_a_rerun(tmp_path):
+def test_issue_894_failed_attempt_keeps_the_earlier_result_until_a_rerun(
+    tmp_path, _sample_hg38_ref
+):
     sample = _sample(tmp_path, SAMPLE_ROWS)
     clinvar = _vcf(tmp_path / "clinvar.vcf.gz",
                    ["100 c1 C T . . CLNSIG=Pathogenic;CLNDN=x GT 0/1"],
@@ -1037,7 +1124,7 @@ def test_issue_894_failed_attempt_keeps_the_earlier_result_until_a_rerun(tmp_pat
     outdir = tmp_path / "out"
     ok = outdir / "manifests" / "clinvar_pathogenic.vcf.manifest.json"
     failed = outdir / "manifests" / "clinvar_pathogenic.vcf.failed.manifest.json"
-    reference = reference_for_vcf(tmp_path / "ref.fa.gz", sample)
+    reference = _copy_reference(_sample_hg38_ref, tmp_path / "ref.fa.gz")
 
     def run(resource: Path | str) -> int:
         argv = ["annotate", "clinvar", "--clinvar-file", str(resource),

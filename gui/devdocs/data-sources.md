@@ -9,11 +9,11 @@ A control, config setting or section can fill itself from a `dataSource`: a bund
   "optionalArguments": [["--ref", "{{ref_path}}"]], // optional; a group is left out when a placeholder in it is empty
   "environment": { "LIBRARY": "{{ref_path}}" }, // optional
   "workingDirectory": "data",                   // optional, in the bundle; the bundle root by default
-  "timeoutSeconds": 120                         // optional; 15 by default
+  "timeoutSeconds": 120                         // optional; 15 by default (60 on Windows)
 }
 ```
 
-It must exit 0 within 15 seconds, or the `timeoutSeconds` it declares. It runs with `WGSEXTRACT_GUI_DATA_SOURCE=1`, and each field and config value as `WGSEXTRACT_GUI_FIELD_<ID>` and `WGSEXTRACT_GUI_CONFIG_<ID>`.
+It must exit 0 within 15 seconds (60 on Windows, where starting a bundle script through PowerShell takes longer), or the `timeoutSeconds` it declares. It runs with `WGSEXTRACT_GUI_DATA_SOURCE=1`, and each field and config value as `WGSEXTRACT_GUI_FIELD_<ID>` and `WGSEXTRACT_GUI_CONFIG_<ID>`.
 
 ## Transforms
 
@@ -39,4 +39,4 @@ export function options(output) {
 - An edited module is loaded again on the next run.
 - Bundle test plans' `dataSource` steps run the transform too, and their output checks (`requiredOutput`, `forbiddenOutput`) see the payload it returned as indented JSON rather than the command's output.
 
-WGSExtract's reference genome dropdowns and Reference Genomes table run `wgsextract --json ref library --list` through `transforms/reference-genomes.mjs`.
+WGSExtract's reference genome dropdowns and Reference Genomes table run `wgsextract --json ref list` through `transforms/reference-genomes.mjs`.

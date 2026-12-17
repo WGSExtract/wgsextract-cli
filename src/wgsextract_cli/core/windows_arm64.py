@@ -49,10 +49,11 @@ def unsupported_windows_arm64_tool(tool: str) -> str | None:
         return None
     if tool == "gatk":
         return (
-            "GATK is not supported on native Windows ARM64 (win-arm64) in phase 1: "
+            "Java GATK is not supported on native Windows ARM64 (win-arm64): "
             "the pinned GKL PairHMM and Smith-Waterman kernels are x86-only. "
             "Java fallback, Prism and ARM64EC are not supported. "
-            "Use `call small` or `call small --variants indel` with native bcftools."
+            "Install native Rust rgatk (`wgsextract tools install rgatk`) or "
+            "use `call small` with native bcftools."
         )
     return (
         "DeepVariant is not supported on native Windows ARM64 (win-arm64): "

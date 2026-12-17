@@ -22,6 +22,7 @@ from typing import Any
 
 from wgsextract_cli import __version__
 from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.policy import load_default_policy
 
 from .environment import environment_lines, settings_lines, tool_versions
 from .redaction import Redactor, file_stems
@@ -63,25 +64,23 @@ __all__ = [
 ]
 
 
-ISSUES_URL = "https://github.com/WGSExtract/wgsextract-cli/issues/new"
+_PROBLEM_REPORT_POLICY = load_default_policy().privacy_redaction.problem_report
+
+ISSUES_URL = _PROBLEM_REPORT_POLICY.issues_url
 # .github/ISSUE_TEMPLATE/bug_report.yml; its field ids are the query keys below.
-TEMPLATE = "bug_report.yml"
-DESCRIPTION_FIELD = "what-happened"
-DIAGNOSTICS_FIELD = "diagnostics"
-LABELS = ("bug",)
+TEMPLATE = _PROBLEM_REPORT_POLICY.template
+DESCRIPTION_FIELD = _PROBLEM_REPORT_POLICY.description_field
+DIAGNOSTICS_FIELD = _PROBLEM_REPORT_POLICY.diagnostics_field
+LABELS = _PROBLEM_REPORT_POLICY.labels
 # Browsers and GitHub accept longer links, but ~8 KB is safe everywhere.
-MAX_URL_LENGTH = 8000
+MAX_URL_LENGTH = _PROBLEM_REPORT_POLICY.max_url_length
 # Below this, even the title and the form's own fields may not fit.
-MIN_URL_LENGTH = 1000
-DEFAULT_LOG_LINES = 40
+MIN_URL_LENGTH = _PROBLEM_REPORT_POLICY.min_url_length
+DEFAULT_LOG_LINES = _PROBLEM_REPORT_POLICY.default_log_lines
 
 # Metrics safe to share: what kind of data it is, never what it says about
 # the person (sex, haplogroups and calls are left out).
-_SHAREABLE_METRICS = re.compile(
-    r"^(reference_model|sequencer|avg_read_len|is_paired|avg_insert_size|size_gb"
-    r"|sorted|indexed|duplicates_marked|duplicate_pct|alt_aware)$"
-    r"|coverage|depth|read_len"
-)
+_SHAREABLE_METRICS = re.compile(_PROBLEM_REPORT_POLICY.shareable_metrics_regex)
 
 
 @dataclass(frozen=True)
@@ -146,7 +145,7 @@ class IssueReport:
 
 STEPS_PLACEHOLDER = (
     "1. Run `wgsextract ...`\n2. ...\n\nIf you can, reproduce it on public or "
-    "fake data (`wgsextract example-genome list`, `wgsextract qc fake-data`) "
+    "fake data (`wgsextract library examples`, `wgsextract dev fake-data`) "
     "so the steps can be shared."
 )
 

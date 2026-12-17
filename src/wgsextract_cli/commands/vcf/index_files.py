@@ -1,5 +1,5 @@
-"""``vcf index``, ``vcf unindex``, ``vcf compress``, ``vcf sort`` and ``vcf gvcf-to-vcf``:
-a VCF's index, compression and sort order, and a regular VCF of a gVCF's variant calls."""
+"""``vcf index``, ``vcf unindex``, ``vcf compress``, ``vcf sort`` and ``vcf convert``:
+a VCF's index, compression and sort order, and converting a gVCF's variant calls to VCF."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from pathlib import Path
 from wgsextract_cli.api._runtime import cancel_event
 from wgsextract_cli.api.vcf_specs.files import (
     VcfCompressParams,
-    VcfGvcfToVcfParams,
+    VcfConvertParams,
     VcfIndexParams,
     VcfSortParams,
     VcfUnindexParams,
@@ -90,7 +90,7 @@ def _input(
         | VcfUnindexParams
         | VcfCompressParams
         | VcfSortParams
-        | VcfGvcfToVcfParams
+        | VcfConvertParams
     ),
 ) -> Path:
     vcf = require_vcf_input(params)
@@ -102,6 +102,47 @@ def run_vcf_index(params: VcfIndexParams) -> None:
     verify_dependencies(["bcftools"])
     vcf = _input(params)
     compression = input_compression(str(vcf))
+    if params.verify:
+        from wgsextract_cli.core.verify_index import verify_variant_index
+
+        outcome = verify_variant_index(vcf, compression=compression, touch=params.touch)
+        metrics: dict[str, str | int | float | bool | None] = {
+            "index_valid": outcome.valid,
+            "inconclusive": outcome.inconclusive,
+            "contigs_sampled": outcome.contigs_sampled,
+            "timestamp_refreshed": outcome.timestamp_refreshed,
+        }
+        if outcome.index_path is not None:
+            metrics["index_path"] = str(outcome.index_path)
+        if outcome.reason:
+            metrics["reason"] = outcome.reason
+        current_result().add_metrics(**metrics)
+        if outcome.inconclusive or outcome.valid is None:
+            raise WGSExtractError(
+                f"Index verification was inconclusive for {vcf.name}: {outcome.reason}"
+            )
+        if not outcome.valid:
+            raise WGSExtractError(
+                f"Index verification failed for {vcf.name}: {outcome.reason}"
+            )
+        assert outcome.index_path is not None
+        if outcome.timestamp_refreshed:
+            human_output(
+                f"Verified {vcf.name} ({outcome.index_path.name}; "
+                f"{outcome.contigs_sampled} contigs sampled): index is valid and "
+                "timestamp refreshed."
+            )
+        elif outcome.reason:
+            human_output(
+                f"Verified {vcf.name} ({outcome.index_path.name}; "
+                f"{outcome.contigs_sampled} contigs sampled): {outcome.reason}"
+            )
+        else:
+            human_output(
+                f"Verified {vcf.name} ({outcome.index_path.name}; "
+                f"{outcome.contigs_sampled} contigs sampled): index is valid."
+            )
+        return
     if compression in ("plain", "gzip"):
         kind = "uncompressed" if compression == "plain" else "gzip, not BGZF"
         raise UsageError(
@@ -535,7 +576,9 @@ def _has_symbolic_call(vcf: Path) -> bool:
         proc.wait()
 
 
-def run_gvcf_to_vcf(params: VcfGvcfToVcfParams) -> None:
+def run_vcf_convert(params: VcfConvertParams) -> None:
+    if params.to != "vcf":
+        raise UsageError(f"Unsupported --to format: {params.to}")
     verify_dependencies(["bcftools", "tabix"])
     vcf = _input(params)
     header = run_command(
@@ -554,7 +597,7 @@ def run_gvcf_to_vcf(params: VcfGvcfToVcfParams) -> None:
     result.expect_output(output)
 
     with (
-        scratch_directory(final.parent, ".wgse_gvcf_to_vcf_") as work_dir,
+        scratch_directory(final.parent, ".wgse_vcf_convert_") as work_dir,
         tempfile.TemporaryDirectory(
             dir=final.parent, prefix=".wgse_publish_"
         ) as staging,
@@ -617,4 +660,4 @@ cmd_vcf_index = vcf_input_handler(VcfIndexParams, run_vcf_index)
 cmd_vcf_unindex = vcf_input_handler(VcfUnindexParams, run_vcf_unindex)
 cmd_vcf_bgzf = vcf_input_handler(VcfCompressParams, run_vcf_bgzf)
 cmd_vcf_sort = vcf_input_handler(VcfSortParams, run_vcf_sort)
-cmd_gvcf_to_vcf = vcf_input_handler(VcfGvcfToVcfParams, run_gvcf_to_vcf)
+cmd_vcf_convert = vcf_input_handler(VcfConvertParams, run_vcf_convert)

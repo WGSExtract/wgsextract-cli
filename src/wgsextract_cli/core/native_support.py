@@ -5,8 +5,8 @@ import shutil
 import subprocess
 import sys
 
+from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.process_registry import run_captured
-from wgsextract_cli.core.utils import WGSExtractError
 
 
 def is_linux_arm64() -> bool:

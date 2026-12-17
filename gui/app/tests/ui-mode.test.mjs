@@ -46,7 +46,7 @@ const sample = {
 };
 
 test("an action's command words run from its first word to its first option, or stay open at a placeholder", () => {
-  assert.deepEqual(commandPrefix(["--json", "deps", "list"]), { words: ["deps", "list"], open: false });
+  assert.deepEqual(commandPrefix(["--json", "tools", "list"]), { words: ["tools", "list"], open: false });
   assert.deepEqual(commandPrefix(["qc", "vcf", "--engine", "variantqc", "--vcf", "{{input}}"]), { words: ["qc", "vcf"], open: false });
   assert.deepEqual(commandPrefix(["vcf", "{{caller}}", "--ref"]), { words: ["vcf"], open: true });
 
@@ -64,8 +64,8 @@ test("WGS Extract's Basic mode runs VariantQC but not DeepVariant, and the Tools
 
   assert.ok(commandRunBy("qc vcf", prefixes));
   assert.ok(!commandRunBy("call small", prefixes));
-  assert.ok(!commandRunBy("deps install", prefixes));
-  assert.ok(commandRunBy("deps install", basicCommandPrefixes(manifest)));
+  assert.ok(!commandRunBy("tools install", prefixes));
+  assert.ok(commandRunBy("tools install", basicCommandPrefixes(manifest)));
 });
 
 test("Basic hides advancedOnly pages, sections, controls and options, and pages or sections it leaves empty", () => {
@@ -292,7 +292,7 @@ test("WGS Extract asks before an Example Datasets download over 25 GB", async ()
   const { isActionVisible } = await import("../dist/shared/rendering-conditions.js");
   const datasets = wgsExtractManifest().pages.find((page) => page.id === "datasets");
   const actions = datasets.sections.find((section) => section.id === "example-datasets").actions
-    .filter((action) => action.command?.arguments?.includes("download"));
+    .filter((action) => action.command?.arguments?.includes("--download"));
   const shown = (example_all, example_tag) => actions.filter((action) => isActionVisible(action, {
     fieldValues: { example_tag }, checkedOptions: { example_all },
   }));
@@ -316,7 +316,7 @@ test("Extract: FASTQ's FASTQ Management offers Merge and Split in Basic, merging
   assert.deepEqual(sections.slice(0, 2).map((section) => section.id), ["fastq-inputs", "fastq-management"]);
   const management = sections[1];
   assert.deepEqual(visibleActions(management.actions, "basic").map((action) => action.command.arguments.slice(0, 2)), [
-    ["fastq", "merge"],
+    ["reads", "merge"],
     ["reads", "split"],
   ]);
   const flags = Object.fromEntries(visibleControls(management, "basic").map((control) => [control.options[0].id, Boolean(control.options[0].selected)]));

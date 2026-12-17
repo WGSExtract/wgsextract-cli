@@ -2,21 +2,24 @@
 
 import json
 import random
+import shutil
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from tests.home_isolation import state_directory_setting
-from tests.htslib_helpers import (
-    bgzip_index,
-    needs_htslib,
-    run_wgsextract,
-    sam_to_bam,
-    write_fasta,
+from tests.cli_helpers import run_wgsextract
+from tests.fakes.in_process_cli import (
+    in_process_cli_children as in_process_cli_children,
 )
+from tests.home_isolation import state_directory_setting
+from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam, write_fasta
 from tests.test_pharmcat import FAKE_PIPELINE
 from tests.test_pharmcat_resources import update_positions
+from tests.tool_version_cache import install_tool_version_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands.health import pharmcat
 from wgsextract_cli.core.reference_evidence import (
@@ -27,13 +30,116 @@ from wgsextract_cli.core.reference_evidence import (
     Span,
     State,
 )
+from wgsextract_cli.core.results import manifest_base_dir
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.core.variant_confidence import Thresholds
 from wgsextract_cli.main import main
 
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+_THIS_FILE = Path(__file__).resolve()
+
 # The woman's chr20 SNP at 500 (her reference base there is never T).
 SNP_ALT = "T"
 THRESHOLDS = Thresholds(min_depth=10, high_depth=20, min_gq=20, high_gq=30)
+
+
+def _bgzip_index(plain: Path, target: Path | None = None) -> str:
+    if _pysam is not None:
+        dest = target or Path(f"{plain}.gz")
+        _pysam.tabix_compress(str(plain), str(dest), force=True)
+        _pysam.tabix_index(str(dest), preset="vcf", force=True)
+        return str(dest)
+    return bgzip_index(plain, target)
+
+
+def _write_bam(lines: list[str], bam_path: Path) -> str:
+    if _pysam is not None:
+        header_lines = [line for line in lines if line.startswith("@")]
+        body_lines = [line for line in lines if not line.startswith("@")]
+        header = _pysam.AlignmentHeader.from_text("\n".join(header_lines) + "\n")
+        with _pysam.AlignmentFile(str(bam_path), "wb", header=header) as out:
+            for line in body_lines:
+                out.write(_pysam.AlignedSegment.fromstring(line, out.header))
+        _pysam.index(str(bam_path))
+        return str(bam_path)
+    return sam_to_bam(lines, bam_path)
+
+
+def _rewrite_paths(value: Any, old_prefixes: tuple[str, ...], new_prefix: str) -> Any:
+    if isinstance(value, str):
+        for old_prefix in old_prefixes:
+            if value == old_prefix:
+                return new_prefix
+            if value.startswith(old_prefix) and value[len(old_prefix)] in ("/", "\\"):
+                return new_prefix + value[len(old_prefix) :]
+        return value
+    if isinstance(value, list):
+        return [_rewrite_paths(item, old_prefixes, new_prefix) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: _rewrite_paths(val, old_prefixes, new_prefix)
+            for key, val in value.items()
+        }
+    return value
+
+
+def _copy_woman_gvcf(src_dir: Path, dst_dir: Path) -> None:
+    """Copy a cached gVCF call output directory with isolated manifest paths."""
+    meta = json.loads((src_dir / "_result_roles.json").read_text(encoding="utf-8"))
+    base_prefixes = {
+        str(src_dir),
+        str(src_dir.resolve()),
+        *(
+            str(p)
+            for p in (meta.get("build_root"), meta.get("build_root_resolved"))
+            if p
+        ),
+    }
+    new_prefix = str(dst_dir)
+    dst_resolved = dst_dir.resolve()
+    copied_manifests: list[Path] = []
+    for src in src_dir.rglob("*"):
+        rel = src.relative_to(src_dir)
+        if rel.name in {"complete", "_result_roles.json"}:
+            continue
+        dst = dst_dir / rel
+        if src.is_dir():
+            dst.mkdir(parents=True, exist_ok=True)
+            continue
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if src.name.endswith(".manifest.json"):
+            doc = json.loads(src.read_text(encoding="utf-8"))
+            prefixes = set(base_prefixes)
+            if isinstance(recorded_manifest := doc.get("manifest"), str):
+                recorded_root = manifest_base_dir(recorded_manifest)
+                prefixes.add(str(recorded_root))
+            ordered = tuple(sorted(prefixes, key=len, reverse=True))
+            doc = _rewrite_paths(doc, ordered, new_prefix)
+            dst.write_text(json.dumps(doc), encoding="utf-8")
+            copied_manifests.append(dst)
+        elif src.suffix == ".toml":
+            text = src.read_text(encoding="utf-8")
+            for old_prefix in sorted(base_prefixes, key=len, reverse=True):
+                text = text.replace(old_prefix, new_prefix)
+            dst.write_text(text, encoding="utf-8")
+        else:
+            shutil.copy2(src, dst)
+    assert copied_manifests
+    for manifest_path in copied_manifests:
+        doc = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if isinstance(doc.get("manifest"), str):
+            assert Path(doc["manifest"]).resolve() == manifest_path.resolve()
+        for output in doc.get("outputs") or []:
+            out_path = Path(output["path"]).resolve()
+            assert out_path.is_file()
+            assert out_path.is_relative_to(dst_resolved)
 
 
 def _read(name: str, chrom: str, start: int, mapq: int, cigar: str, bases: str) -> str:
@@ -48,33 +154,87 @@ def woman(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
     """chr20: 1-1000 at 30x with a homozygous SNP at 500 and a homozygous
     2 bp deletion after 700, no reads over 1001-1500, then 1501-2000 mostly at MAPQ 0 (30x) with 3x
     unique; chrY has reads but ploidy 0 for a woman."""
-    root = tmp_path_factory.mktemp("reference evidence")
-    rng = random.Random(863)
-    seq = "".join(rng.choice("ACGT") for _ in range(3000))
-    seq = seq[:499] + "G" + seq[500:]
-    ref = write_fasta(root / "ref.fa", {"chr20": seq, "chrY": seq})
-    reads = []
-    for chrom in ("chr20", "chrY"):
-        for i in range(300):
-            start = 1 + i * 3
-            bases, cigar = seq[start - 1 : start + 99], "100M"
-            if chrom == "chr20" and start <= 500 < start + 100:
-                bases = bases[: 500 - start] + SNP_ALT + bases[501 - start :]
-            if start < 700 < start + 97:
-                left = 700 - start + 1
-                cigar = f"{left}M2D{100 - left}M"
-                bases = seq[start - 1 : 700] + seq[702 : start + 101]
-            reads.append((chrom, start, 60, cigar, bases))
-        for i in range(330):
-            start = 1501 + (i * 400) // 330
-            reads.append((chrom, start, 0 if i % 10 else 60, "100M", seq[start - 1 : start + 99]))  # fmt: skip
-    reads.sort(key=lambda read: (read[0] != "chr20", read[1]))
-    lines = ["@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr20\tLN:3000"]
-    lines += ["@SQ\tSN:chrY\tLN:3000", "@RG\tID:r\tSM:s"]
-    lines += [_read(f"r{n}", *read) for n, read in enumerate(reads)]
-    bam = sam_to_bam(lines, root / "woman.bam")
-    run_wgsextract("sample", "set", "--input", bam, "--sex", "Female")
-    return bam, str(ref)
+
+    def build(root: Path) -> None:
+        sample_dir = root / "reference evidence"
+        sample_dir.mkdir(parents=True, exist_ok=True)
+        rng = random.Random(863)
+        seq = "".join(rng.choice("ACGT") for _ in range(3000))
+        seq = seq[:499] + "G" + seq[500:]
+        ref = write_fasta(sample_dir / "ref.fa", {"chr20": seq, "chrY": seq})
+        reads = []
+        for chrom in ("chr20", "chrY"):
+            for i in range(300):
+                start = 1 + i * 3
+                bases, cigar = seq[start - 1 : start + 99], "100M"
+                if chrom == "chr20" and start <= 500 < start + 100:
+                    bases = bases[: 500 - start] + SNP_ALT + bases[501 - start :]
+                if start < 700 < start + 97:
+                    left = 700 - start + 1
+                    cigar = f"{left}M2D{100 - left}M"
+                    bases = seq[start - 1 : 700] + seq[702 : start + 101]
+                reads.append((chrom, start, 60, cigar, bases))
+            for i in range(330):
+                start = 1501 + (i * 400) // 330
+                reads.append((chrom, start, 0 if i % 10 else 60, "100M", seq[start - 1 : start + 99]))  # fmt: skip
+        reads.sort(key=lambda read: (read[0] != "chr20", read[1]))
+        lines = ["@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr20\tLN:3000"]
+        lines += ["@SQ\tSN:chrY\tLN:3000", "@RG\tID:r\tSM:s"]
+        lines += [_read(f"r{n}", *read) for n, read in enumerate(reads)]
+        bam = _write_bam(lines, sample_dir / "woman.bam")
+        run_wgsextract("library", "facts", "set", "--input", bam, "--sex", "Female")
+        assert ref.is_file()
+
+    cached = atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "reference-evidence-woman"),
+        b"woman-bam-v2-spaces",
+        source_files=(_THIS_FILE,),
+        tools=("samtools",),
+        names=(
+            "reference evidence/ref.fa",
+            "reference evidence/ref.fa.fai",
+            "reference evidence/woman.bam",
+            "reference evidence/woman.bam.bai",
+            "reference evidence/wgsextract.sample.toml",
+        ),
+        build=build,
+    )
+    sample_dir = cached / "reference evidence"
+    return str(sample_dir / "woman.bam"), str(sample_dir / "ref.fa")
+
+
+@pytest.fixture(scope="module")
+def woman_gvcf(
+    tmp_path_factory: pytest.TempPathFactory, woman: tuple[str, str]
+) -> Path:
+    """Session-cached `_snp(woman, ..., 'gvcf')` output copied per test."""
+
+    def build(root: Path) -> None:
+        with pytest.MonkeyPatch.context() as mp:
+            install_tool_version_cache(mp)
+            result = _snp(woman, root, "gvcf")
+        meta = {
+            "roles": {Path(o.path).name: o.role for o in result.outputs},
+            "build_root": str(root),
+            "build_root_resolved": str(root.resolve()),
+        }
+        (root / "_result_roles.json").write_text(json.dumps(meta), encoding="utf-8")
+
+    return atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "reference-evidence-gvcf"),
+        f"woman-gvcf-v3:{woman[0]}:{woman[1]}".encode(),
+        source_files=(_THIS_FILE,),
+        tools=("samtools", "bcftools", "tabix"),
+        names=(
+            "woman_snp.vcf.gz",
+            "woman_snp.vcf.gz.tbi",
+            "woman_snp.indel.g.vcf.gz",
+            "woman_snp.indel.g.vcf.gz.tbi",
+            "manifests",
+            "_result_roles.json",
+        ),
+        build=build,
+    )
 
 
 def _snp(sample: tuple[str, str], outdir: Path, evidence: str) -> api.Result:
@@ -88,6 +248,9 @@ def _snp(sample: tuple[str, str], outdir: Path, evidence: str) -> api.Result:
 
 
 def _records(vcf: Path) -> list[str]:
+    if _pysam is not None:
+        with _pysam.VariantFile(str(vcf)) as vf:
+            return [str(record).rstrip("\n") for record in vf]
     return run_command(["bcftools", "view", "-H", str(vcf)], capture_output=True).stdout.splitlines()  # fmt: skip
 
 
@@ -110,7 +273,7 @@ def test_issue_1044_real_gatk_block_loses_depth_evidence_when_min_dp_is_removed(
         + "20\t10100000\t.\tC\t<NON_REF>\t.\t.\tEND=10100467"
         "\tGT:DP:GQ:MIN_DP\t0/0:68:99:56\n", encoding="utf-8"
     )  # fmt: skip
-    original = bgzip_index(plain)
+    original = _bgzip_index(plain)
     stripped = tmp_path / "without-minimum.g.vcf.gz"
     run_command(
         [
@@ -149,7 +312,7 @@ def test_issue_1044_clipped_single_base_block_does_not_inherit_start_dp(
         + "chr1\t150\t.\tA\t.\t.\tPASS\t.\tGT:DP:GQ\t0/0:30:60\n",
         encoding="utf-8",
     )
-    source = bgzip_index(plain)
+    source = _bgzip_index(plain)
     clipped = tmp_path / "clipped.g.vcf.gz"
     clip_gvcf(source, [PloidyInterval("chr1", 49, 50, 2)], str(ref), str(clipped))
     assert list(
@@ -162,24 +325,24 @@ def test_issue_1044_clipped_single_base_block_does_not_inherit_start_dp(
 
 @needs_htslib
 def test_reference_evidence_gap_keeps_callable_uncovered_and_failed_distinct(
-    woman: tuple[str, str], tmp_path: Path
+    woman: tuple[str, str], woman_gvcf: Path, tmp_path: Path
 ) -> None:
     """Issue #863: a variant-only VCF can't tell confident reference from a
     coverage gap or reads that map anywhere; the gVCF must keep them apart,
     and never claim the bases of an indel as reference."""
-    result = _snp(woman, tmp_path / "gvcf", "gvcf")
-    roles = {Path(o.path).name: o.role for o in result.outputs}
+    meta = json.loads((woman_gvcf / "_result_roles.json").read_text(encoding="utf-8"))
+    roles = meta["roles"]
     assert roles["woman_snp.indel.g.vcf.gz"] == ROLE
     assert roles["woman_snp.indel.g.vcf.gz.tbi"] == INDEX_ROLE
     plain = _snp(woman, tmp_path / "plain", "none")
     assert all(o.role not in (ROLE, INDEX_ROLE) for o in plain.outputs)
     # The variant VCF is the same with or without the gVCF.
-    assert _records(tmp_path / "gvcf" / "woman_snp.vcf.gz") == _records(
+    assert _records(woman_gvcf / "woman_snp.vcf.gz") == _records(
         tmp_path / "plain" / "woman_snp.vcf.gz"
     )
 
     spans = list(
-        ReferenceEvidence(str(tmp_path / "gvcf" / "woman_snp.indel.g.vcf.gz")).spans(
+        ReferenceEvidence(str(woman_gvcf / "woman_snp.indel.g.vcf.gz")).spans(
             THRESHOLDS
         )
     )
@@ -223,7 +386,7 @@ def test_1103_native_diploid_encoded_haploid_blocks_use_policy_depth(tmp_path, e
         encoding="utf-8",
     )
     assert list(
-        ReferenceEvidence(bgzip_index(plain)).spans(THRESHOLDS, [("chrX", 1, 100)])
+        ReferenceEvidence(_bgzip_index(plain)).spans(THRESHOLDS, [("chrX", 1, 100)])
     ) == [
         Span("chrX", 1, 40, State.CALLABLE_REFERENCE),
         Span("chrX", 41, 60, State.LOW_QUALITY_REFERENCE),
@@ -249,7 +412,7 @@ def test_1103_normalized_haploid_evidence_preserves_policy_and_quality(tmp_path)
     reference = write_fasta(tmp_path / "ref.fa", {"X": "A" * 100})
     work = tmp_path / "normalized"
     work.mkdir()
-    evidence = ReferenceEvidence(bgzip_index(plain)).normalized(reference, work)
+    evidence = ReferenceEvidence(_bgzip_index(plain)).normalized(reference, work)
     assert list(evidence.spans(THRESHOLDS, [("X", 1, 100)])) == [
         Span("X", 1, 40, State.CALLABLE_REFERENCE),
         Span("X", 41, 80, State.LOW_QUALITY_REFERENCE),
@@ -274,7 +437,7 @@ def test_gq_gvcf_blocks_read_by_genotype_quality_and_minimum_depth(
     ]
     plain = tmp_path / "dv.g.vcf"
     plain.write_text(_DV_HEADER + "\n".join(rows) + "\n", encoding="utf-8")
-    evidence = ReferenceEvidence(bgzip_index(plain))
+    evidence = ReferenceEvidence(_bgzip_index(plain))
     assert list(evidence.spans(THRESHOLDS)) == [
         Span("chr1", 1, 100, State.CALLABLE_REFERENCE),
         Span("chr1", 101, 150, State.UNCOVERED),
@@ -320,7 +483,7 @@ def test_clair3_deletion_shadow_keeps_overlapping_calls_1028(
         + "\n",
         encoding="utf-8",
     )
-    evidence = ReferenceEvidence(bgzip_index(plain))
+    evidence = ReferenceEvidence(_bgzip_index(plain))
     assert list(evidence.spans(THRESHOLDS, [("chr1", 10, 40)])) == [
         Span("chr1", 10, 10, State.NO_CALL),
         Span("chr1", 11, 14, State.LOW_QUALITY_REFERENCE),
@@ -346,7 +509,7 @@ def test_clair3_long_anchor_chain_point_query_matches_full_region_1028(
         + "\n".join(rows)
         + "\n", encoding="utf-8"
     )  # fmt: skip
-    evidence = ReferenceEvidence(bgzip_index(plain))
+    evidence = ReferenceEvidence(_bgzip_index(plain))
     expected = [
         Span("chr1", 100, 130, State.NO_CALL),
         Span("chr1", 131, 140, State.LOW_QUALITY_REFERENCE),
@@ -390,7 +553,7 @@ def test_clair3_anchor_demotes_preceding_reference_block_tail_1028(
         + "\n",
         encoding="utf-8",
     )
-    evidence = ReferenceEvidence(bgzip_index(plain))
+    evidence = ReferenceEvidence(_bgzip_index(plain))
     assert list(evidence.spans(THRESHOLDS, [("chr1", 1, 30)])) == [
         Span("chr1", 1, 9, State.CALLABLE_REFERENCE),
         Span("chr1", 10, 10, State.NO_CALL),
@@ -410,7 +573,7 @@ def test_clair3_separated_anchors_do_not_inherit_depth_1028(tmp_path: Path) -> N
         + "chr1\t111\t.\tA\t<*>\t0\tPASS\tEND=130\tGT:GQ:MIN_DP\t0/0:50:25\n",
         encoding="utf-8",
     )
-    evidence = ReferenceEvidence(bgzip_index(plain))
+    evidence = ReferenceEvidence(_bgzip_index(plain))
     assert list(evidence.spans(THRESHOLDS, [("chr1", 100, 130)])) == [
         Span("chr1", 100, 100, State.NO_CALL),
         Span("chr1", 101, 109, State.LOW_QUALITY_REFERENCE),
@@ -429,7 +592,7 @@ def test_clair3_nested_anchor_preserves_furthest_end_1028(tmp_path: Path) -> Non
         + "chr1\t14\t.\tA\t<*>\t0\tPASS\tEND=30\tGT:GQ:MIN_DP\t0/0:50:25\n",
         encoding="utf-8",
     )
-    evidence = ReferenceEvidence(bgzip_index(plain))
+    evidence = ReferenceEvidence(_bgzip_index(plain))
     assert list(evidence.spans(THRESHOLDS, [("chr1", 10, 30)])) == [
         Span("chr1", 10, 13, State.FILTERED),
         Span("chr1", 14, 23, State.LOW_QUALITY_REFERENCE),
@@ -455,7 +618,7 @@ def test_clair3_deletion_shadow_stops_at_gap_or_depth_recovery_1028(
         + "chr1\t105\t.\tA\t<*>\t0\tPASS\tEND=110\tGT:GQ:MIN_DP\t0/0:50:20\n",
         encoding="utf-8",
     )
-    evidence = ReferenceEvidence(bgzip_index(plain))
+    evidence = ReferenceEvidence(_bgzip_index(plain))
     expected = [
         Span("chr1", 100, 100, State.NO_CALL),
         Span("chr1", 101, 103, State.LOW_QUALITY_REFERENCE),
@@ -493,7 +656,7 @@ def test_other_engines_do_not_inherit_clair3_deletion_rule_1028(
         encoding="utf-8",
     )
     assert list(
-        ReferenceEvidence(bgzip_index(plain)).spans(THRESHOLDS, [("chr1", 10, 30)])
+        ReferenceEvidence(_bgzip_index(plain)).spans(THRESHOLDS, [("chr1", 10, 30)])
     ) == [
         Span("chr1", 10, 10, State.NO_CALL),
         Span("chr1", 11, 30, State.CALLABLE_REFERENCE),
@@ -506,13 +669,13 @@ def _seq(ref: str) -> str:
 
 @needs_htslib
 def test_863_pgs_counts_callable_reference_but_never_uncovered_sites(
-    woman: tuple[str, str], tmp_path: Path
+    woman: tuple[str, str], woman_gvcf: Path, tmp_path: Path
 ) -> None:
     """Issue #863: `health pgs` on a variant-only VCF reads the gVCF its caller
     published beside it, so a site the reads covered well is homozygous
     reference while a coverage gap or MAPQ-0 stretch stays missing."""
     _, ref = woman
-    _snp(woman, tmp_path, "gvcf")
+    _copy_woman_gvcf(woman_gvcf, tmp_path)
     seq = _seq(ref)
     scoring = tmp_path / "score.txt"
     rows = "".join(
@@ -563,14 +726,17 @@ def test_863_pgs_counts_callable_reference_but_never_uncovered_sites(
 
 @needs_htslib
 def test_863_pharmcat_fills_absent_sites_only_where_the_gvcf_read_reference(
-    woman: tuple[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    woman: tuple[str, str],
+    woman_gvcf: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Issue #863: PharmCAT definition sites a variant-only VCF doesn't list
     are reference only where the caller's gVCF read them well; a coverage gap
     or MAPQ-0 stretch is a no-call, so --absent-to-ref can't make it 0/0."""
     monkeypatch.setattr(pharmcat, "pixi_env_tool", lambda _tool: sys.executable)
     _, ref = woman
-    _snp(woman, tmp_path, "gvcf")
+    _copy_woman_gvcf(woman_gvcf, tmp_path)
     seq = _seq(ref)
     release = tmp_path / "pharmcat"
     release.mkdir()
@@ -588,9 +754,14 @@ def test_863_pharmcat_fills_absent_sites_only_where_the_gvcf_read_reference(
         ),
     )
     plain = write_fasta(release / "reference.fna", {"chr20": seq})
-    with open(release / pharmcat.REFERENCE_FASTA, "wb") as stream:
-        run_command(["bgzip", "-c", str(plain)], stdout=stream)
-    run_command(["samtools", "faidx", str(release / pharmcat.REFERENCE_FASTA)])
+    ref_bgz = release / pharmcat.REFERENCE_FASTA
+    if _pysam is not None:
+        _pysam.tabix_compress(str(plain), str(ref_bgz), force=True)
+        _pysam.faidx(str(ref_bgz))
+    else:
+        with open(ref_bgz, "wb") as stream:
+            run_command(["bgzip", "-c", str(plain)], stdout=stream)
+        run_command(["samtools", "faidx", str(ref_bgz)])
 
     def run() -> tuple[dict[int, str], dict[str, str]]:
         result = api.health.pgx(
@@ -675,7 +846,7 @@ def _evidence_of(result: api.Result, role: str) -> dict | None:
 
 @needs_htslib
 def test_863_clinvar_reports_the_gvcf_state_of_pathogenic_sites_not_carried(
-    woman: tuple[str, str], tmp_path: Path
+    woman: tuple[str, str], woman_gvcf: Path, tmp_path: Path
 ) -> None:
     """Issue #863: `annotate clinvar` on a variant-only VCF listed only the
     pathogenic calls, so a site it doesn't list read as "not carried" even
@@ -683,7 +854,7 @@ def test_863_clinvar_reports_the_gvcf_state_of_pathogenic_sites_not_carried(
     ClinVar pathogenic site's state and warns about those neither called nor
     confident reference; without the gVCF the result is as before."""
     _, ref = woman
-    _snp(woman, tmp_path, "gvcf")
+    _copy_woman_gvcf(woman_gvcf, tmp_path)
     clinvar = _clinvar(tmp_path / "clinvar.vcf", _seq(ref))
 
     def run() -> api.Result:
@@ -716,12 +887,12 @@ def test_863_clinvar_reports_the_gvcf_state_of_pathogenic_sites_not_carried(
 
 @needs_htslib
 def test_863_gnomad_rare_calls_report_their_gvcf_state(
-    woman: tuple[str, str], tmp_path: Path
+    woman: tuple[str, str], woman_gvcf: Path, tmp_path: Path
 ) -> None:
     """Issue #863: `annotate gnomad --max-af` reports the gVCF's state at the rare
     calls it labelled, when the caller published one beside the VCF."""
     _, ref = woman
-    _snp(woman, tmp_path, "gvcf")
+    _copy_woman_gvcf(woman_gvcf, tmp_path)
     gnomad = tmp_path / "gnomad.vcf"
     gnomad.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chr20,length=3000>\n"
@@ -742,13 +913,17 @@ def test_863_gnomad_rare_calls_report_their_gvcf_state(
 
 @needs_htslib
 def test_863_analyze_reports_the_gvcf_state_of_clinvar_pathogenic_sites(
-    woman: tuple[str, str], tmp_path: Path
+    woman: tuple[str, str],
+    woman_gvcf: Path,
+    tmp_path: Path,
+    in_process_cli_children: None,
 ) -> None:
     """Issue #863: `analyze` on a caller's VCF reports, with the gVCF beside
     it, the state of the ClinVar pathogenic sites its discovery filter looked
     for, not only of the significant calls it found."""
+    del in_process_cli_children
     _, ref = woman
-    _snp(woman, tmp_path, "gvcf")
+    _copy_woman_gvcf(woman_gvcf, tmp_path)
     clinvar = _clinvar(tmp_path / "clinvar.vcf", _seq(ref))
     config = tmp_path / "config.toml"
     config.write_text(
@@ -757,7 +932,7 @@ def test_863_analyze_reports_the_gvcf_state_of_clinvar_pathogenic_sites(
     )  # fmt: skip
     out = tmp_path / "out"
     args = [
-        "--config", str(config), "analyze", "comprehensive", "--vcf-inputs",
+        "--config", str(config), "workflow", "run", "--vcf-inputs",
         str(tmp_path / "woman_snp.vcf.gz"), "--ref", ref, "--outdir", str(out),
         "--threads", "1",
     ]  # fmt: skip

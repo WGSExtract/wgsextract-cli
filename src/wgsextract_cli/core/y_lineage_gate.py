@@ -2,11 +2,11 @@
 
 import stat
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, cast
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.artifact_facts import header_samples, read_header
-from wgsextract_cli.core.errors import CodedError
+from wgsextract_cli.core.errors import CodedError, ErrorCode
 from wgsextract_cli.core.paths import is_cloud_offline, is_reparse_link
 from wgsextract_cli.core.quick_sex import (
     MULTISAMPLE_REASON,
@@ -23,8 +23,10 @@ from wgsextract_cli.core.sample_workspace import SampleWorkspace, workspace_for
 from wgsextract_cli.core.sample_workspace_format import read_workspace
 from wgsextract_cli.core.variant_files import calculate_bam_md5, is_vcf_path
 from wgsextract_cli.core.vcf_samples import vcf_sample_index
+from wgsextract_cli.policy import y_dna_sex_gate_policy
 
-Y_LINEAGE_COMMANDS = frozenset({"lineage y", "lineage y-str", "lineage y-private"})
+_Y_SEX_GATE = y_dna_sex_gate_policy()
+Y_LINEAGE_COMMANDS = frozenset(_Y_SEX_GATE.block_unless_forced_commands)
 MAX_INHERITED_WORKSPACE_BYTES = 1 << 20
 
 
@@ -163,7 +165,7 @@ def y_lineage_diagnostic(
     evidence = workspace_y_evidence(path, evidence, workspace, doc=doc)
     if not evidence.supported:
         return YLineageDiagnostic(
-            "y_sex_unknown",
+            _Y_SEX_GATE.unknown_warning_code,
             f"Sample sex is unknown ({evidence.method}). Continuing with Y-DNA analysis; "
             "a Y chromosome is required for a meaningful result.",
         )
@@ -176,9 +178,10 @@ def y_lineage_diagnostic(
     )
     if force:
         return YLineageDiagnostic(
-            "y_sex_forced", f"{message} Continuing because --force was set."
+            _Y_SEX_GATE.forced_warning_code,
+            f"{message} Continuing because --force was set.",
         )
-    return YLineageDiagnostic("no_y_chromosome", message, True)
+    return YLineageDiagnostic(_Y_SEX_GATE.block_code, message, True)
 
 
 def check_y_lineage(
@@ -200,5 +203,5 @@ def check_y_lineage(
     if diagnostic is None:
         return
     if diagnostic.blocked:
-        raise CodedError("no_y_chromosome", diagnostic.message)
+        raise CodedError(cast(ErrorCode, _Y_SEX_GATE.block_code), diagnostic.message)
     warn(diagnostic.code, diagnostic.message)

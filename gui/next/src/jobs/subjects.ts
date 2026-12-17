@@ -51,8 +51,9 @@ export function jobSubjects(people: readonly Person[], inventory: readonly Genom
   for (const person of people) {
     for (const file of person.files) {
       files.set(file.id, file);
-      if (!file.path) continue;
-      const key = pathKey(file.path);
+      const path = file.location ?? file.path;
+      if (!path) continue;
+      const key = pathKey(path);
       if (!byPath.has(key)) byPath.set(key, person);
       else if (byPath.get(key)?.id !== person.id) byPath.set(key, undefined);
     }
@@ -62,7 +63,8 @@ export function jobSubjects(people: readonly Person[], inventory: readonly Genom
     const job = file.active_job ?? (file.person_sources_complete ? file.job : undefined);
     if (!job || !owners.get(job)) continue;
     for (const id of file.active_job ? [file.id] : (file.source_ids ?? [])) {
-      const path = files.get(id)?.path;
+      const target = files.get(id);
+      const path = target?.location ?? target?.path;
       if (path) {
         const paths = legacyPaths.get(job) ?? new Set<string>();
         paths.add(path);
@@ -75,14 +77,18 @@ export function jobSubjects(people: readonly Person[], inventory: readonly Genom
       const owner = owners.get(job.id);
       return { people: owner ? [owner] : [], paths: [...(legacyPaths.get(job.id) ?? [])] };
     }
-    const people = new Map<string, Person>();
+    const matched = new Map<string, Person>();
     if (!job.inputs.sample_selected) {
       for (const path of job.inputs.paths) {
         const person = byPath.get(pathKey(path));
-        if (person) people.set(person.id, person);
+        if (person) matched.set(person.id, person);
+      }
+      if (!matched.size) {
+        const owner = owners.get(job.id);
+        if (owner) matched.set(owner.id, owner);
       }
     }
-    return { people: [...people.values()], paths: job.inputs.paths };
+    return { people: [...matched.values()], paths: job.inputs.paths };
   };
 }
 

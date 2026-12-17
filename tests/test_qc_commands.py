@@ -11,10 +11,12 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_tools, run_wgsextract
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_tools
 from tests.tool_version_cache import (
     reuse_tool_versions as reuse_tool_versions,
 )
+from tests.vcf_pipeline_helpers import fast_bgzip_index_text
 from wgsextract_cli.core import dependency_checks
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.main import main
@@ -47,7 +49,9 @@ def test_fastp_filters_a_pair_and_reports(tmp_path):
     r1 = _fastq(tmp_path / "sample_R1.fastq", NAMES, 1)
     r2 = _fastq(tmp_path / "sample_R2.fastq", NAMES, 2)
     outdir = tmp_path / "out"
-    run_wgsextract("qc", "fastp", "--r1", r1, "--r2", r2, "--outdir", str(outdir))
+    run_wgsextract(
+        "qc", "fastp", "--r1", r1, "--r2", r2, "--threads", "1", "--outdir", str(outdir)
+    )
 
     # Clean, adapter-free reads all pass, in order.
     assert _names(outdir / "sample_fp_1.fastq.gz") == NAMES
@@ -64,14 +68,14 @@ def test_fastp_rejects_a_file_with_no_reads(tmp_path):
     r1 = tmp_path / "notes.fastq"
     r1.write_text("this is not a FASTQ file\n", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="no reads in .*notes.fastq"):
-        run_wgsextract("qc", "fastp", "--r1", str(r1))
+        run_wgsextract("qc", "fastp", "--r1", str(r1), "--threads", "1")
     assert sorted(p.name for p in tmp_path.iterdir()) == ["notes.fastq"]
 
 
 @needs_tools("fastp")
 def test_fastp_single_end_writes_to_wgse_beside_its_input(tmp_path):
     r1 = _fastq(tmp_path / "sample.fq", NAMES, 1)
-    run_wgsextract("qc", "fastp", "--r1", r1)
+    run_wgsextract("qc", "fastp", "--r1", r1, "--threads", "1")
     out = tmp_path / "WGSEv6"
     assert _names(out / "sample_fp_1.fastq.gz") == NAMES
     assert not (out / "sample_fp_2.fastq.gz").exists()
@@ -119,7 +123,7 @@ def test_fastp_failure_is_reported(tmp_path):
         parents=True
     )  # fastp can't open its output
     with pytest.raises(WGSExtractError, match="fastp failed"):
-        run_wgsextract("qc", "fastp", "--r1", r1)
+        run_wgsextract("qc", "fastp", "--r1", r1, "--threads", "1")
 
 
 @pytest.mark.parametrize(
@@ -152,7 +156,9 @@ def test_qc_checks_its_tool_before_running(tmp_path, monkeypatch, argv, tool):
 def test_fastqc_writes_its_report(tmp_path):
     reads = _fastq(tmp_path / "sample.fastq", NAMES, 1)
     outdir = tmp_path / "out"
-    run_wgsextract("qc", "fastqc", "--input", reads, "--outdir", str(outdir))
+    run_wgsextract(
+        "qc", "fastqc", "--input", reads, "--threads", "1", "--outdir", str(outdir)
+    )
     assert sorted(p.name for p in outdir.iterdir()) == [
         "sample_fastqc.html",
         "sample_fastqc.zip",
@@ -164,7 +170,7 @@ def test_fastqc_failure_is_reported(tmp_path):
     bad = tmp_path / "bad.fastq"
     bad.write_text("this is not a FASTQ\n", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="FastQC failed"):
-        run_wgsextract("qc", "fastqc", "--input", str(bad))
+        run_wgsextract("qc", "fastqc", "--input", str(bad), "--threads", "1")
 
 
 def test_fastqc_requires_input():
@@ -195,7 +201,7 @@ def paired_fastqc(
         r1 = _fastq(root / "sample_R1.fastq", NAMES, 1)
         r2 = _fastq(root / "sample_R2.fastq", NAMES, 2)
         reports = root / "reports"
-        args = ["--json", "qc", "fastqc", "--input", r1, "--r2", r2, "--threads", "1"]
+        args = ["--json", "qc", "fastqc", "--input", r1, "--r2", r2, "--threads", "2"]
         stdout = io.StringIO()
         with contextlib.redirect_stdout(stdout):
             main([*args, "--outdir", str(reports)])
@@ -349,7 +355,6 @@ def test_multiqc_legacy_v1_15_omits_unsupported_flags_and_disables_version_check
         encoding="utf-8",
     )
     launcher = _join_command([sys.executable, str(legacy_multiqc)])
-    commands._supported_multiqc_flags.cache_clear()
     monkeypatch.setattr(commands, "verify_dependencies", lambda _tools: None)
     monkeypatch.setattr(commands, "log_dependency_info", lambda _tools: None)
     monkeypatch.setattr(commands, "get_tool_path", lambda _tool: launcher)
@@ -371,7 +376,101 @@ def test_multiqc_legacy_v1_15_omits_unsupported_flags_and_disables_version_check
     cfg = json.loads(seen[0][seen[0].index("--cl-config") + 1])
     assert cfg["no_version_check"] is True
     assert cfg["ai_summary"] is False
-    commands._supported_multiqc_flags.cache_clear()
+
+
+def test_multiqc_flags_reprobe_when_binary_at_same_path_changes(tmp_path, monkeypatch):
+    """Replacing a MultiQC launcher at the same path must invalidate the cached
+    ``--help`` capability probe instead of reusing stale flags."""
+    import sys
+
+    from wgsextract_cli.commands.qc import commands
+    from wgsextract_cli.core.pixi_tools import _join_command
+
+    script = tmp_path / "fake_multiqc.py"
+    modern_body = (
+        "import pathlib, sys\n"
+        "if '--help' in sys.argv:\n"
+        "    print('Usage: multiqc\\n--no-megaqc-upload\\n--no-version-check\\n--no-ai\\n--cl-config')\n"
+        "    raise SystemExit(0)\n"
+        "outdir = pathlib.Path(sys.argv[sys.argv.index('--outdir') + 1])\n"
+        "name = sys.argv[sys.argv.index('--filename') + 1]\n"
+        "(outdir / name).write_text('modern-report', encoding='utf-8')\n"
+    )
+    legacy_body = (
+        "import pathlib, sys\n"
+        "if '--help' in sys.argv:\n"
+        "    print('Usage: multiqc\\n--no-megaqc-upload\\n--cl-config')\n"
+        "    raise SystemExit(0)\n"
+        "for bad in ('--no-version-check', '--no-ai'):\n"
+        "    if bad in sys.argv:\n"
+        "        raise SystemExit(2)\n"
+        "outdir = pathlib.Path(sys.argv[sys.argv.index('--outdir') + 1])\n"
+        "name = sys.argv[sys.argv.index('--filename') + 1]\n"
+        "(outdir / name).write_text('legacy-report', encoding='utf-8')\n"
+    )
+    script.write_text(modern_body, encoding="utf-8")
+    launcher = _join_command([sys.executable, str(script)])
+    monkeypatch.setattr(commands, "verify_dependencies", lambda _tools: None)
+    monkeypatch.setattr(commands, "log_dependency_info", lambda _tools: None)
+    monkeypatch.setattr(commands, "get_tool_path", lambda _tool: launcher)
+    seen: list[list[str]] = []
+    real_run = commands.run_command
+
+    def intercept(cmd, **kwargs):
+        seen.append(list(cmd))
+        return real_run(cmd, **kwargs)
+
+    monkeypatch.setattr(commands, "run_command", intercept)
+    out1 = tmp_path / "out1"
+    run_wgsextract("qc", "multiqc", "--input", str(tmp_path), "--outdir", str(out1))
+    assert (out1 / "multiqc_report.html").read_text(encoding="utf-8") == "modern-report"
+    assert {"--no-version-check", "--no-ai"} <= set(seen[0])
+
+    # Replace the binary at the exact same path with a legacy v1.15-like script.
+    script.write_text(legacy_body, encoding="utf-8")
+    out2 = tmp_path / "out2"
+    run_wgsextract("qc", "multiqc", "--input", str(tmp_path), "--outdir", str(out2))
+    assert (out2 / "multiqc_report.html").read_text(encoding="utf-8") == "legacy-report"
+    assert "--no-version-check" not in seen[1]
+    assert "--no-ai" not in seen[1]
+
+
+def test_multiqc_flags_bypass_cache_when_pixi_install_stamp_is_missing(
+    tmp_path, monkeypatch
+):
+    """When a Pixi optional-env run command has no install stamp, capability
+    probes must neither read from nor write to the cache."""
+    from wgsextract_cli.commands.qc import commands
+    from wgsextract_cli.core.pixi_tools import _join_command
+
+    fake_pixi = tmp_path / "pixi"
+    fake_pixi.write_text("#!/bin/sh\n", encoding="utf-8")
+    tool_cmd = _join_command(
+        [str(fake_pixi), "run", "--no-install", "-e", "missing-env", "multiqc"]
+    )
+    responses = iter(
+        [
+            "--no-megaqc-upload\n--no-version-check\n--no-ai\n",
+            "--no-megaqc-upload\n",
+        ]
+    )
+    probes: list[list[str]] = []
+
+    def fake_probe(cmd, **_kwargs):
+        probes.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, 0, stdout=next(responses), stderr="")
+
+    monkeypatch.setattr(commands.subprocess, "run", fake_probe)
+    assert commands._supported_multiqc_flags(tool_cmd) == (
+        "--no-version-check",
+        "--no-ai",
+    )
+    assert commands._supported_multiqc_flags(tool_cmd) == ()
+    assert len(probes) == 2
+    assert (
+        tuple(commands._tool_command_parts(tool_cmd))
+        not in commands._MULTIQC_FLAGS_CACHE
+    )
 
 
 def test_multiqc_failed_force_preserves_previous_report(tmp_path, multiqc_stub):
@@ -436,16 +535,65 @@ def test_fastqc_zero_exit_without_report_does_not_reuse_old_reports(
     ]
 
 
+@pytest.mark.parametrize(
+    ("first_rel", "second_rel"),
+    [
+        ("lane1/sample.fastq", "lane2/sample.fastq"),
+        ("lane1/Sample.fastq", "lane2/sample.fastq"),
+    ],
+)
+def test_fastqc_rejects_colliding_paired_report_names_without_touching_existing_report(
+    tmp_path, monkeypatch, first_rel, second_rel
+):
+    from wgsextract_cli.commands.qc import commands
+
+    first = tmp_path / first_rel
+    second = tmp_path / second_rel
+    first.parent.mkdir(parents=True, exist_ok=True)
+    second.parent.mkdir(parents=True, exist_ok=True)
+    r1 = _fastq(first, NAMES, 1)
+    r2 = _fastq(second, NAMES, 2)
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+    existing = outdir / "sample_fastqc.html"
+    existing.write_text("existing-report", encoding="utf-8")
+    dep_calls: list[list[str]] = []
+    invoked: list[list[str]] = []
+    monkeypatch.setattr(
+        commands, "log_dependency_info", lambda tools: dep_calls.append(list(tools))
+    )
+    monkeypatch.setattr(
+        commands, "run_command", lambda cmd, **_kwargs: invoked.append(list(cmd))
+    )
+
+    with pytest.raises(WGSExtractError, match="would both write"):
+        run_wgsextract(
+            "qc",
+            "fastqc",
+            "--input",
+            r1,
+            "--r2",
+            r2,
+            "--threads",
+            "1",
+            "--outdir",
+            str(outdir),
+        )
+
+    assert dep_calls == []
+    assert invoked == []
+    assert existing.read_text(encoding="utf-8") == "existing-report"
+
+
 def _vcf(path: Path) -> str:
-    path.write_text(
+    text = (
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
         "chr1\t100\t.\tA\tG\t50\tPASS\t.\n"
         "chr1\t200\t.\tC\tT\t50\tPASS\t.\n"
-        "chr1\t300\t.\tGTT\tG\t50\tPASS\t.\n",
-        encoding="utf-8",
+        "chr1\t300\t.\tGTT\tG\t50\tPASS\t.\n"
     )
-    return bgzip_index(path)
+    return fast_bgzip_index_text(path.with_suffix(".vcf.gz"), text)
 
 
 @needs_tools("bcftools", "bgzip", "tabix")
@@ -486,7 +634,19 @@ def test_fastqc_warns_when_the_input_has_no_reads(tmp_path, capsys):
     # #352: FastQC exits 0 on an empty FASTQ, which looked like a good report.
     empty = tmp_path / "empty.fastq"
     empty.write_text("", encoding="utf-8")
-    main(["--json", "qc", "fastqc", "--input", str(empty), "--outdir", str(tmp_path)])
+    main(
+        [
+            "--json",
+            "qc",
+            "fastqc",
+            "--input",
+            str(empty),
+            "--threads",
+            "1",
+            "--outdir",
+            str(tmp_path),
+        ]
+    )
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "ok"
     assert [w["code"] for w in result["warnings"]] == ["no_reads"]
@@ -498,3 +658,33 @@ def test_vcf_qc_rejects_an_option_for_a_different_engine(tmp_path):
 
     with pytest.raises(UsageError, match="--extra-vcf requires --engine variantqc"):
         QcVcfParams(input=tmp_path / "sample.vcf", extra_vcf=(tmp_path / "other.vcf",))
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"bins": True},
+        {"with_bins": True},
+        {"wes": True},
+        {"status": True},
+        {"by": "panel.bed"},
+    ],
+)
+def test_qc_coverage_quick_rejects_incompatible_flags(tmp_path, kwargs):
+    from wgsextract_cli.api import QcCoverageParams
+    from wgsextract_cli.core.utils import UsageError
+
+    if "by" in kwargs:
+        kwargs = {"by": tmp_path / "panel.bed"}
+    with pytest.raises(UsageError, match="--quick can't be combined"):
+        QcCoverageParams(input=tmp_path / "sample.bam", quick=True, **kwargs)
+
+
+def test_vcf_convert_params_defaults_and_rejects_unknown_format(tmp_path):
+    from wgsextract_cli.api import VcfConvertParams
+    from wgsextract_cli.core.utils import UsageError
+
+    params = VcfConvertParams(vcf_input=tmp_path / "sample.g.vcf.gz")
+    assert params.to == "vcf"
+    with pytest.raises(UsageError, match="to"):
+        VcfConvertParams(vcf_input=tmp_path / "sample.g.vcf.gz", to="bcf")  # type: ignore[arg-type]

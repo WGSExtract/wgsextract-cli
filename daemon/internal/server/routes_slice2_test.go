@@ -86,6 +86,7 @@ func makeRemoteSessionCookie(t *testing.T, ts *httptest.Server, client *http.Cli
 }
 
 func TestParseByteRangeLimitsAndEdgeCases(t *testing.T) {
+	t.Parallel()
 	// Whole file <= 32 MiB succeeds; > 32 MiB fails on GET, succeeds on HEAD.
 	if s, e, p, ok := ParseByteRange("", 100, false, viewerMaxFallbackBytes, viewerMaxClosedRangeBytes); !ok || s != 0 || e != 99 || p {
 		t.Fatalf("unexpected whole-file range: %d %d %v %v", s, e, p, ok)
@@ -129,8 +130,9 @@ func TestParseByteRangeLimitsAndEdgeCases(t *testing.T) {
 }
 
 func TestViewerFileRangeStreamingAndConfinement(t *testing.T) {
-	allowedRoot := t.TempDir()
-	outsideRoot := t.TempDir()
+	t.Parallel()
+	allowedRoot := realServerTempDir(t)
+	outsideRoot := realServerTempDir(t)
 
 	sampleContent := []byte("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 	samplePath := filepath.Join(allowedRoot, "sample.bam")
@@ -295,6 +297,7 @@ func TestViewerFileRangeStreamingAndConfinement(t *testing.T) {
 }
 
 func TestV1JobRerunAndBrowsePicker(t *testing.T) {
+	t.Parallel()
 	allowedRoot := t.TempDir()
 	allowedRootCanon, _ := filepath.EvalSymlinks(allowedRoot)
 	rootHashBytes := sha256.Sum256([]byte(allowedRootCanon))
@@ -504,6 +507,7 @@ func TestV1JobRerunAndBrowsePicker(t *testing.T) {
 }
 
 func TestNextJobResultsFilesAndPhotoAdapters(t *testing.T) {
+	t.Parallel()
 	wsDir := t.TempDir()
 	allowedRoot := filepath.Join(wsDir, "outputs")
 	if err := os.MkdirAll(allowedRoot, 0o755); err != nil {
@@ -606,7 +610,7 @@ func TestNextJobResultsFilesAndPhotoAdapters(t *testing.T) {
 		case "/v1/jobs/job-report":
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"id": "job-report", "op": "report", "status": "succeeded",
+				"id": "job-report", "op": "report/make", "status": "succeeded",
 				"result": map[string]any{
 					"outputs": []map[string]any{{
 						"path": reportFile, "canonical_path": reportFile, "role": "report_json",
@@ -889,6 +893,7 @@ func TestNextJobResultsFilesAndPhotoAdapters(t *testing.T) {
 }
 
 func TestDesktopSettingsStorageResultOpenAndUIPreference(t *testing.T) {
+	t.Parallel()
 	wsDir := t.TempDir()
 	bundleDir := t.TempDir()
 	appSupportDir := t.TempDir()
@@ -1000,25 +1005,46 @@ func TestDesktopSettingsStorageResultOpenAndUIPreference(t *testing.T) {
 		"values": map[string]any{
 			"keep_awake":     true,
 			"working_copies": "always",
-			"allow_removals": true,
 		},
 	}, map[string]string{auth.APITokenHeader: testDesktopToken})
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"keep_awake":true`) || !strings.Contains(string(body), `"working_copies":"always"`) {
 		t.Fatalf("settings save failed: %d %s", resp.StatusCode, string(body))
+	}
+	if strings.Contains(string(body), `"allow_removals"`) || strings.Contains(string(body), `"removalsRestartRequired"`) {
+		t.Fatalf("#2652: settings save must not expose removed allow_removals toggle or restart notice: %s", string(body))
 	}
 	// Verify [remote_access] survived intact!
 	rc, err := auth.ReadRemoteAccessConfig(cfgPath)
 	if err != nil || !rc.Enabled || rc.PasswordHash != hash {
 		t.Fatalf("[remote_access] corrupted after settings save: %+v err=%v", rc, err)
 	}
-	// Invalid setting key -> 400
-	resp, _ = doRawJSON(t, client, http.MethodPost, ts.URL+"/api/next/settings/save", map[string]any{
-		"path":   settingsResp.Path,
-		"target": settingsResp.Target,
-		"values": map[string]any{"evil_key": "nope"},
+	// Invalid setting key (including removed allow_removals toggle, #2652) -> 400
+	type saveSettingsReq struct {
+		Path   string `json:"path"`
+		Target string `json:"target"`
+		Values any    `json:"values"`
+	}
+	type evilSetting struct {
+		EvilKey string `json:"evil_key"`
+	}
+	type removedRemovalsSetting struct {
+		AllowRemovals bool `json:"allow_removals"`
+	}
+	resp, _ = doRawJSON(t, client, http.MethodPost, ts.URL+"/api/next/settings/save", saveSettingsReq{
+		Path:   settingsResp.Path,
+		Target: settingsResp.Target,
+		Values: evilSetting{EvilKey: "nope"},
 	}, map[string]string{auth.APITokenHeader: testDesktopToken})
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("invalid setting key must return 400, got %d", resp.StatusCode)
+	}
+	resp, _ = doRawJSON(t, client, http.MethodPost, ts.URL+"/api/next/settings/save", saveSettingsReq{
+		Path:   settingsResp.Path,
+		Target: settingsResp.Target,
+		Values: removedRemovalsSetting{AllowRemovals: true},
+	}, map[string]string{auth.APITokenHeader: testDesktopToken})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("#2652: removed allow_removals setting must return 400, got %d", resp.StatusCode)
 	}
 
 	// 4. POST /api/next/settings/allowed-roots: add, reject stale expected, reject root /, remove

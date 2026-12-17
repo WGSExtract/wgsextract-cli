@@ -1,4 +1,4 @@
-"""``raw info``: inspect a diploid consensus FASTA (``.dfna`` / ``.dfna.gz``) file."""
+"""dFASTA inspection for ``inspect``: diploid consensus FASTA (``.dfna`` / ``.dfna.gz``)."""
 
 from __future__ import annotations
 
@@ -6,8 +6,7 @@ import tempfile
 from pathlib import Path
 
 from wgsextract_cli import __version__
-from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._specs.raw import RawInfoParams
+from wgsextract_cli.api._specs.inspect import InspectParams
 from wgsextract_cli.commands.consensus.dfasta import _strip_raw_suffixes
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.raw.dfasta_info import analyze_dfasta_file
@@ -21,7 +20,7 @@ from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.variant_files import verify_paths_exist
 
 
-def run_raw_info(params: RawInfoParams) -> None:
+def run_raw_info(params: InspectParams) -> None:
     """Inspect a diploid consensus FASTA in fast or detailed mode."""
     result = current_result()
     input_path = Path(params.input).expanduser().absolute()
@@ -34,7 +33,7 @@ def run_raw_info(params: RawInfoParams) -> None:
         verify_md5=params.verify_md5,
     )
 
-    if summary.detailed and params.html:
+    if summary.detailed and params.html is not False:
         folder = params.detailed_html_folder()
         folder.mkdir(parents=True, exist_ok=True)
         stem = _strip_raw_suffixes(input_path)
@@ -78,6 +77,3 @@ def run_raw_info(params: RawInfoParams) -> None:
     result.add_metrics(**metrics)
     set_card_html(result, render_dfasta_info_body_html(summary))
     human_output(render_dfasta_info_text(summary))
-
-
-cmd_info = cli_handler(RawInfoParams, run_raw_info)

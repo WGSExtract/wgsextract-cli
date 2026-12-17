@@ -1,17 +1,52 @@
 """Focused server_paths regions regressions."""
 
+import contextlib
+import shutil
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
 import pytest
 
-from tests.server_helpers import client as client
+from tests.server_helpers import _serve
 from tests.server_helpers import work as work
 from tests.server_path_cases import _REGION_LISTS, _RecordingFlavour
+from wgsextract_cli.core import config
 from wgsextract_cli.core.utils import UsageError
-from wgsextract_cli.server.operations import (
-    PathGuard,
-    RequestError,
-    find,
-    params_from_json,
-)
+from wgsextract_cli.server.operation_specs import find_spec as find
+from wgsextract_cli.server.path_guard import PathGuard, RequestError, params_from_json
+
+
+@pytest.fixture(scope="module")
+def _regions_daemon(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[tuple[Any, Path]]:
+    """Module-scoped native ``wgsextractd`` shared across refused-region checks."""
+    shared_root = tmp_path_factory.mktemp("server_paths_regions_daemon")
+    shared_config = shared_root / "config.toml"
+    shared_config.write_text("", encoding="utf-8")
+    with contextlib.ExitStack() as stack:
+        with config.scoped_config(shared_config):
+            server = stack.enter_context(_serve(shared_root, [shared_root]))
+        yield server, shared_root
+
+
+@contextlib.contextmanager
+def _daemon_case(daemon: tuple[Any, Path]) -> Iterator[tuple[Any, Path]]:
+    server, shared_root = daemon
+    case_dir = shared_root / f"case_{uuid4().hex}"
+    with contextlib.ExitStack() as stack:
+        case_dir.mkdir()
+
+        def _cleanup() -> None:
+            try:
+                shutil.rmtree(case_dir)
+            except FileNotFoundError:
+                pass
+
+        stack.callback(_cleanup)
+        yield server, case_dir
 
 
 @pytest.mark.parametrize(
@@ -147,19 +182,23 @@ def test_1250_windows_path_guard_accepts_structural_region_lists(op):
     guard.check(params_from_json(find(op), {**body, "region": "1:1-1,000, X:-300"}))
 
 
+@pytest.mark.xdist_group("server_paths_regions_daemon")
 @pytest.mark.parametrize(
     "region", ["chr1,-U/x/leak.bam", "-o/x/leak.bam", "chr1 --output=/x/leak.bam"]
 )
-def test_a_region_item_that_looks_like_an_option_is_refused(client, work, region):
+def test_a_region_item_that_looks_like_an_option_is_refused(_regions_daemon, region):
     # #351 phase 2 security review: call phase --haplotag passed each region
     # item to `samtools view`, so `-U/any/file` wrote outside the allowed
     # folders, on the CLI too.
-    with pytest.raises(UsageError, match="isn't a region"):
-        find("call/phase").params(input=work / "a.bam", region=region, haplotag=True)
-    body = {"input": str(work / "a.bam"), "region": region, "haplotag": True}
-    status, response = client.request("POST", "/ops/call/phase", body)
-    assert (status, response["error"]["code"]) == (400, "usage")
-    assert client.request("GET", "/jobs")[1]["jobs"] == []
+    with _daemon_case(_regions_daemon) as (client, case_work):
+        with pytest.raises(UsageError, match="isn't a region"):
+            find("call/phase").params(
+                input=case_work / "a.bam", region=region, haplotag=True
+            )
+        body = {"input": str(case_work / "a.bam"), "region": region, "haplotag": True}
+        status, response = client.request("POST", "/ops/call/phase", body)
+        assert (status, response["error"]["code"]) == (400, "usage")
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
 
 
 @pytest.mark.parametrize(

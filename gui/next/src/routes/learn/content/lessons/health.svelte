@@ -4,6 +4,7 @@
   import ExternalLink from "../../ExternalLink.svelte";
   import ExamplePanel from "../../ExamplePanel.svelte";
   import SectionHeading from "../../SectionHeading.svelte";
+  import TermLink from "../../TermLink.svelte";
 </script>
 
 <aside class="v2-section">
@@ -15,42 +16,30 @@
 <section class="v2-section" id="annotation" tabindex="-1">
   <SectionHeading anchor="annotation" title={message("next.ui.routes.health.how-annotation-labels-a-raw-variant")} />
   <p>
-    <a class="v2-term" href="/next/learn/glossary/annotation">{message("next.ui.routes.health.annotation")}</a>
-    {message("next.ui.routes.health.tools-such-as-ensembl-s-variant")}<a
-      class="v2-term"
-      href="/next/learn/glossary/vep"
-    >
+    <TermLink term="annotation">{message("next.ui.routes.health.annotation")}</TermLink>
+    {message("next.ui.routes.health.tools-such-as-ensembl-s-variant")}<TermLink term="vep">
       {message("next.ui.routes.health.vep")}
-    </a>{message("next.ui.routes.health.compare-each-variant-in-a-vcf")}
-    <a class="v2-term" href="/next/learn/glossary/missense">{message("next.ui.routes.health.missense")}</a>
+    </TermLink>{message("next.ui.routes.health.compare-each-variant-in-a-vcf")}
+    <TermLink term="missense">{message("next.ui.routes.health.missense")}</TermLink>
     {message("next.ui.routes.health.variant-swaps-one-amino-acid-in")}
   </p>
 </section>
 <section class="v2-section" id="clinvar" tabindex="-1">
   <SectionHeading anchor="clinvar" title={message("next.ui.routes.health.reading-clinvar-entries-and-review-stars")} />
   <p>
-    <a class="v2-term" href="/next/learn/glossary/clinvar">{message("next.ui.routes.health.clinvar")}</a>
+    <TermLink term="clinvar">{message("next.ui.routes.health.clinvar")}</TermLink>
     {message("next.ui.routes.health.clinical-variation-database-gathers-lab-interpretations")}<code>0/1</code>{message(
       "next.ui.routes.health.usually-indicates-carrier-status-and-many"
     )}
   </p>
   <p>
-    {message("next.ui.routes.health.sparse-or-divided-evidence-earns-a")}<a
-      class="v2-term"
-      href="/next/learn/glossary/vus"
-    >
+    {message("next.ui.routes.health.sparse-or-divided-evidence-earns-a")}<TermLink term="vus">
       {message("next.ui.routes.health.vus")}
-    </a>{message("next.ui.routes.health.label-which-guidelines-treat-as-unactionable")}<a
-      class="v2-term"
-      href="/next/learn/glossary/acmg"
-    >
+    </TermLink>{message("next.ui.routes.health.label-which-guidelines-treat-as-unactionable")}<TermLink term="acmg">
       {message("next.ui.routes.health.acmg")}
-    </a>{message("next.ui.routes.health.in-two-ways-the-acmg-secondary")}<a
-      class="v2-term"
-      href="/next/learn/glossary/amp"
-    >
+    </TermLink>{message("next.ui.routes.health.in-two-ways-the-acmg-secondary")}<TermLink term="amp">
       {message("next.ui.routes.health.amp")}
-    </a>{message("next.ui.routes.health.evidence-rules-labs-use-to-classify")}
+    </TermLink>{message("next.ui.routes.health.evidence-rules-labs-use-to-classify")}
   </p>
   <figure data-diagram="evidence-ladder" class="v2-diagram">
     <svg
@@ -160,13 +149,10 @@
 <section class="v2-section" id="frequency" tabindex="-1">
   <SectionHeading anchor="frequency" title={message("next.ui.routes.health.checking-how-common-a-variant-is")} />
   <p>
-    {message("next.ui.routes.health.the-genome-aggregation-database")}<a
-      class="v2-term"
-      href="/next/learn/glossary/gnomad"
-    >
+    {message("next.ui.routes.health.the-genome-aggregation-database")}<TermLink term="gnomad">
       {message("next.ui.routes.health.gnomad")}
-    </a>{message("next.ui.routes.health.reports")}
-    <a class="v2-term" href="/next/learn/glossary/af">{message("next.ui.routes.health.allele-frequency-af")}</a>
+    </TermLink>{message("next.ui.routes.health.reports")}
+    <TermLink term="af">{message("next.ui.routes.health.allele-frequency-af")}</TermLink>
     {message("next.ui.routes.health.across-hundreds-of-thousands-of-people")}
   </p>
 </section>
@@ -174,23 +160,17 @@
   <SectionHeading anchor="scores" title={message("next.ui.routes.health.computational-scores-rank-candidates")} />
   <ul>
     <li>
-      {message("next.ui.routes.health.combined-annotation-dependent-depletion")}<a
-        class="v2-term"
-        href="/next/learn/glossary/cadd"
-      >
+      {message("next.ui.routes.health.combined-annotation-dependent-depletion")}<TermLink term="cadd">
         {message("next.ui.routes.health.cadd")}
-      </a>{message("next.ui.routes.health.scores-genome-wide-changes-a-scaled")}
+      </TermLink>{message("next.ui.routes.health.scores-genome-wide-changes-a-scaled")}
     </li>
     <li>
-      {message("next.ui.routes.health.rare-exome-variant-ensemble-learner")}<a
-        class="v2-term"
-        href="/next/learn/glossary/revel"
-      >
+      {message("next.ui.routes.health.rare-exome-variant-ensemble-learner")}<TermLink term="revel">
         {message("next.ui.routes.health.revel")}
-      </a>{message("next.ui.routes.health.scores-missense-changes-from-to-protein")}
+      </TermLink>{message("next.ui.routes.health.scores-missense-changes-from-to-protein")}
     </li>
     <li>
-      <a class="v2-term" href="/next/learn/glossary/spliceai">{message("next.ui.routes.health.spliceai")}</a>{message(
+      <TermLink term="spliceai">{message("next.ui.routes.health.spliceai")}</TermLink>{message(
         "next.ui.routes.health.a-deep-learning-model-from-illumina"
       )}
     </li>
@@ -202,25 +182,19 @@
 <section class="v2-section" id="medicines" tabindex="-1">
   <SectionHeading anchor="medicines" title={message("next.ui.routes.health.genes-that-influence-how-medicines-work")} />
   <p>
-    <a class="v2-term" href="/next/learn/glossary/pgx">{message("next.ui.routes.health.pharmacogenomics-pgx")}</a>
-    {message("next.ui.routes.health.studies-genes-affecting-drug-metabolism-the")}<a
-      class="v2-term"
-      href="/next/learn/glossary/pharmcat"
-    >
+    <TermLink term="pgx">{message("next.ui.routes.health.pharmacogenomics-pgx")}</TermLink>
+    {message("next.ui.routes.health.studies-genes-affecting-drug-metabolism-the")}<TermLink term="pharmcat">
       {message("next.ui.routes.health.pharmcat")}
-    </a>{message("next.ui.routes.health.links-genotypes-to-clinical-pharmacogenetics-implementation")}
-    <a class="v2-term" href="/next/learn/glossary/staralleles">{message("next.ui.routes.health.star-alleles")}</a>
+    </TermLink>{message("next.ui.routes.health.links-genotypes-to-clinical-pharmacogenetics-implementation")}
+    <TermLink term="staralleles">{message("next.ui.routes.health.star-alleles")}</TermLink>
     {message("next.ui.routes.health.like")} <code>CYP2C19*2</code>.
   </p>
   <p>
     {message("next.ui.routes.health.unread-sites-in-a-variant-only")}
-    <a class="v2-term" href="/next/learn/glossary/cyp2d6">{message("next.ui.routes.health.cyp2d6")}</a>
-    {message("next.ui.routes.health.cytochrome-p450-d6-and-human-leukocyte")}<a
-      class="v2-term"
-      href="/next/learn/glossary/hla"
-    >
+    <TermLink term="cyp2d6">{message("next.ui.routes.health.cyp2d6")}</TermLink>
+    {message("next.ui.routes.health.cytochrome-p450-d6-and-human-leukocyte")}<TermLink term="hla">
       {message("next.ui.routes.health.hla")}
-    </a>{message("next.ui.routes.health.loci-require-specialized-callers-and-clinical")}
+    </TermLink>{message("next.ui.routes.health.loci-require-specialized-callers-and-clinical")}
   </p>
 </section>
 <section class="v2-section" id="polygenic" tabindex="-1">
@@ -230,10 +204,10 @@
   />
   <p>
     {message("next.ui.routes.health.a")}
-    <a class="v2-term" href="/next/learn/glossary/pgs">
+    <TermLink term="pgs">
       {message("next.ui.routes.health.polygenic-score-pgs")}
-    </a>{message("next.ui.routes.health.called-a")}
-    <a class="v2-term" href="/next/learn/glossary/prs">{message("next.ui.routes.health.polygenic-risk-score-prs")}</a>
+    </TermLink>{message("next.ui.routes.health.called-a")}
+    <TermLink term="prs">{message("next.ui.routes.health.polygenic-risk-score-prs")}</TermLink>
     {message("next.ui.routes.health.when-applied-to-disease-sums-small")}
   </p>
 </section>
@@ -250,17 +224,11 @@
   </p>
   <h2>{message("next.ui.routes.health.key-terms")}</h2>
   <div class="v2-lesson__terms">
-    <a class="v2-link" href="/next/learn/glossary/annotation">{message("next.ui.routes.health.annotation")}</a><a
-      class="v2-link"
-      href="/next/learn/glossary/vus"
-    >
+    <TermLink term="annotation">{message("next.ui.routes.health.annotation")}</TermLink><TermLink term="vus">
       {message("next.ui.routes.health.vus")}
-    </a><a class="v2-link" href="/next/learn/glossary/gnomad">{message("next.ui.routes.health.gnomad")}</a><a
-      class="v2-link"
-      href="/next/learn/glossary/acmg"
-    >
+    </TermLink><TermLink term="gnomad">{message("next.ui.routes.health.gnomad")}</TermLink><TermLink term="acmg">
       {message("next.ui.routes.health.acmg")}
-    </a><a class="v2-link" href="/next/learn/glossary/pgs">PGS</a>
+    </TermLink><TermLink term="pgs">PGS</TermLink>
   </div>
   <h2>{message("next.ui.routes.health.further-reading")}</h2>
   <p>

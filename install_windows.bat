@@ -253,7 +253,7 @@ if "%SKIP_CHECKS%"=="0" (
     if errorlevel 1 goto fail
     pixi run wgsextract help --all --json >nul
     if errorlevel 1 goto fail
-    pixi run wgsextract deps check
+    pixi run --manifest-path "%SCRIPT_DIR%pixi.toml" deps-check
     if errorlevel 1 goto fail
 ) else (
     echo Skipping final tool checks.
@@ -314,7 +314,7 @@ echo.
 echo Options:
 echo   --skip-pixi-install       Do not run pixi install.
 echo   --skip-pixi-bootstrap     Do not install Pixi if it is missing.
-echo   --skip-checks             Do not run the final wgsextract deps check.
+echo   --skip-checks             Do not run the final wgsextract tools check.
 echo   --allow-nonempty-bootstrap-dir
 echo                           Allow standalone source bootstrap without overwriting existing files.
 echo   --archive-sha256 HASH    Verify the standalone ZIP against a trusted SHA-256 digest.

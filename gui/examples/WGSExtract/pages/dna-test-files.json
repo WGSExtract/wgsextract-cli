@@ -135,10 +135,11 @@
             },
             {
               "id": "23andme_v2",
-              "title": "options.microarray.formats.v1-v2.title",
+              "title": "options.microarray.formats.v2.title",
               "group": "23andMe",
               "category": "options.microarray.formats.category.consumer",
-              "categoryTooltip": "options.microarray.formats.category.consumer.tooltip"
+              "categoryTooltip": "options.microarray.formats.category.consumer.tooltip",
+              "footnote": "build36"
             },
             {
               "id": "23andme_v3",
@@ -306,7 +307,8 @@
               "id": "selfdecode",
               "title": "options.microarray.formats.v1.title",
               "group": "SelfDecode",
-              "category": "options.microarray.formats.category.consumer"
+              "category": "options.microarray.formats.category.consumer",
+              "footnote": "build38"
             },
             {
               "id": "nucleus",
@@ -321,13 +323,27 @@
               "group": "options.microarray.formats.group.aadr",
               "category": "options.microarray.formats.category.reich",
               "groupTooltip": "options.microarray.formats.group.aadr.tooltip",
-              "categoryTooltip": "options.microarray.formats.category.reich.tooltip"
+              "categoryTooltip": "options.microarray.formats.category.reich.tooltip",
+              "disabledWhen": [
+                {
+                  "placeholder": "library.aadrInstalled",
+                  "notEquals": "true"
+                }
+              ],
+              "disabledTooltip": "options.microarray.formats.2m.disabledTooltip"
             },
             {
               "id": "aadr_1240k",
               "title": "options.microarray.formats.1240k.title",
               "group": "options.microarray.formats.group.aadr",
-              "category": "options.microarray.formats.category.reich"
+              "category": "options.microarray.formats.category.reich",
+              "disabledWhen": [
+                {
+                  "placeholder": "library.aadrInstalled",
+                  "notEquals": "true"
+                }
+              ],
+              "disabledTooltip": "options.microarray.formats.2m.disabledTooltip"
             },
             {
               "id": "aadr_2m",

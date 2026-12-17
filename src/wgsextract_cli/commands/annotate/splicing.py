@@ -29,6 +29,7 @@ from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import ensure_vcf_prepared, is_vcf_path
 from wgsextract_cli.core.variant_scores import SPLICEAI_MATCH
+from wgsextract_cli.policy import require_allowed_use
 
 SPLICEAI_ANNOTATED = "spliceai_annotated.vcf.gz"
 ALPHAMISSENSE_ANNOTATED = "alphamissense_annotated.vcf.gz"
@@ -36,6 +37,7 @@ PHARMGKB_ANNOTATED = "pharmgkb_annotated.vcf.gz"
 
 
 def run_spliceai(params: AnnotateSpliceaiParams) -> None:
+    require_allowed_use("spliceai", label="SpliceAI")
     verify_dependencies(["bcftools", "tabix"])
     log_dependency_info(["bcftools", "tabix"])
     input_file, outdir, lib = annotation_context(params, SPLICEAI_ANNOTATED)
@@ -121,6 +123,7 @@ def run_alphamissense(params: AnnotateAlphamissenseParams) -> None:
 
 
 def run_pharmgkb(params: AnnotatePharmgkbParams) -> None:
+    require_allowed_use("pharmgkb", label="PharmGKB")
     verify_dependencies(["bcftools", "tabix"])
     log_dependency_info(["bcftools", "tabix"])
     input_file, outdir, lib = annotation_context(params, PHARMGKB_ANNOTATED)

@@ -1,0 +1,64 @@
+import { parseRoute } from "./router.ts";
+import { learnLocation } from "./routes/learn/routes.ts";
+import { referenceSection } from "./references/routes.ts";
+import * as toolSettingsRoutes from "./settings/dependency-route.ts";
+
+export interface LazyComponent<T> {
+  readonly current: T | undefined;
+  load(): Promise<T>;
+}
+
+function makeLazy<T>(factory: () => Promise<{ default: T }>): LazyComponent<T> {
+  let cached: T | undefined;
+  let pending: Promise<T> | undefined;
+  return {
+    get current() {
+      return cached;
+    },
+    load() {
+      if (cached) return Promise.resolve(cached);
+      pending ??= factory()
+        .then((mod) => {
+          cached = mod.default;
+          return cached;
+        })
+        .catch((error) => {
+          pending = undefined;
+          throw error;
+        });
+      return pending;
+    },
+  };
+}
+
+export const AddGenomeRoute = makeLazy(() => import("./AddGenome.svelte"));
+export const DesktopAccessRoute = makeLazy(() => import("./routes/access/DesktopAccess.svelte"));
+export const JobResultRoute = makeLazy(() => import("./jobs/JobResult.svelte"));
+export const JobsPageRoute = makeLazy(() => import("./jobs/JobsPage.svelte"));
+export const LearnPageRoute = makeLazy(() => import("./routes/learn/LearnPage.svelte"));
+export const ReferencesRoute = makeLazy(() => import("./references/References.svelte"));
+export const ReportIssuePageRoute = makeLazy(() => import("./settings/ReportIssuePage.svelte"));
+export const SettingsPageRoute = makeLazy(() => import("./settings/SettingsPage.svelte"));
+export const StatesPageRoute = makeLazy(() => import("./jobs/StatesPage.svelte"));
+export const TaskRouteView = makeLazy(() => import("./tasks/TaskRoute.svelte"));
+export const ToolsRoute = makeLazy(() => import("./settings/Tools.svelte"));
+export const ViewerViewRoute = makeLazy(() => import("./routes/access/ViewerView.svelte"));
+
+export function preloadRoute(fragment: string): Promise<unknown> {
+  const parsed = parseRoute(fragment);
+  if (parsed.isLibrary) return Promise.resolve();
+  if (referenceSection(parsed.path)) return ReferencesRoute.load();
+  if (toolSettingsRoutes.isToolSettingsRoute(fragment) || toolSettingsRoutes.dependencyLocation(fragment)) {
+    return ToolsRoute.load();
+  }
+  if (parsed.reportIssue) return ReportIssuePageRoute.load();
+  if (parsed.settings) return SettingsPageRoute.load();
+  if (parsed.statesRoute) return StatesPageRoute.load();
+  if (parsed.jobSlug) return JobResultRoute.load();
+  if (parsed.jobsRoute) return JobsPageRoute.load();
+  if (parsed.tasks || parsed.task || parsed.gene) return TaskRouteView.load();
+  if (parsed.access) return DesktopAccessRoute.load();
+  if (learnLocation(fragment)) return LearnPageRoute.load();
+  if (parsed.isAdding) return AddGenomeRoute.load();
+  return Promise.resolve();
+}

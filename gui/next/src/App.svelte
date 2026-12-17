@@ -8,27 +8,31 @@
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { Plus } from "@lucide/svelte";
   import Sidebar from "./Sidebar.svelte";
-  import AddGenome from "./AddGenome.svelte";
   import { createConversionTracker } from "./guided/convert-jobs.ts";
   import { resultRevision } from "./guided/saved-results.svelte.ts";
-  import References from "./references/References.svelte";
   import { referenceRevisionFromJobs } from "./references/routes.ts";
-  import JobResult from "./jobs/JobResult.svelte";
-  import JobsPage from "./jobs/JobsPage.svelte";
-  import StatesPage from "./jobs/StatesPage.svelte";
   import { active, createJobsApi, type Job } from "./jobs/api.ts";
   import { createJobsStore, provideJobsStore } from "./jobs/store.svelte.ts";
   import { provideProgressClaims } from "./jobs/progress-claims.svelte.ts";
   import FixReview from "./routes/library/FixReview.svelte";
+  import FileDetailPage from "./routes/library/FileDetailPage.svelte";
   import LibraryPage from "./routes/library/LibraryPage.svelte";
   import PersonPage from "./routes/library/PersonPage.svelte";
-  import { repairKey, repairPlan, type QuickFix } from "./routes/library/repair-plan.ts";
+  import { personHref } from "./routes/library/model.ts";
+  import {
+    repairKey,
+    repairPlan,
+    resolveLiveFixes,
+    type QuickFix,
+    type ReviewFixEntry,
+  } from "./routes/library/repair-plan.ts";
   import Shell from "./components/Shell.svelte";
   import StateEmpty from "./components/StateEmpty.svelte";
   import StateLoading from "./components/StateLoading.svelte";
   import StateNotice from "./components/StateNotice.svelte";
   import { activeWork, sidebarLiveWork } from "./jobs/rail.ts";
   import { createStateSaver, readThemePreference, resolveAppRoute, writeThemePreference } from "./app-routing.ts";
+  import { scrollIntoScrollParent } from "./scroll-into-view.ts";
   import {
     currentPath,
     currentRoute,
@@ -44,7 +48,6 @@
     syncRouteJobs,
     writeLinkNamesPreference,
   } from "./router.ts";
-  import TaskRoute from "./tasks/TaskRoute.svelte";
   import { createGuidedState } from "./tasks/guided-state.ts";
   import { healthTasks } from "./tasks/health.svelte.ts";
   import { acceptsDna, dnaSourcePath } from "./guided/dna-test.ts";
@@ -60,18 +63,16 @@
     type Disk,
     type GenomeFile,
     type JobUpdate,
+    type LibraryReadResult,
     type Person,
   } from "./library.ts";
   import { text } from "./strings.ts";
-  import DesktopAccess from "./routes/access/DesktopAccess.svelte";
-  import ViewerView from "./routes/access/ViewerView.svelte";
+  import { message } from "./locale.ts";
   import type { OpenViewer, ViewerEntry } from "./routes/access/viewer.ts";
   import { learnLocation } from "./routes/learn/routes.ts";
   import { learnHistory } from "./routes/learn/history.ts";
   import { text as learnText } from "./routes/learn/text.ts";
   import AboutDialog from "./AboutDialog.svelte";
-  import SettingsPage from "./settings/SettingsPage.svelte";
-  import Tools from "./settings/Tools.svelte";
   import { useLanguage } from "./settings/language.svelte.ts";
   import ServerRecovery from "./settings/ServerRecovery.svelte";
   import * as toolSettingsRoutes from "./settings/dependency-route.ts";
@@ -80,7 +81,23 @@
   import { desktop, desktopToken, isAuthStatusError, type DesktopSettings, type Theme } from "./settings/api.ts";
   import type { RemoteSessionInfo, RemoteSignOutControl } from "./settings/remote-access-api.ts";
   import { setDesktopLocation, startDesktopReads } from "./desktop-location.ts";
+  import { provideLibraryCatalog } from "./library-catalog-context.ts";
   import { setSetupLabels } from "./settings/setup-labels.ts";
+  import LazyView from "./LazyView.svelte";
+  import {
+    AddGenomeRoute,
+    DesktopAccessRoute,
+    JobResultRoute,
+    JobsPageRoute,
+    LearnPageRoute,
+    ReferencesRoute,
+    ReportIssuePageRoute,
+    SettingsPageRoute,
+    StatesPageRoute,
+    TaskRouteView,
+    ToolsRoute,
+    ViewerViewRoute,
+  } from "./route-loaders.ts";
   import "./settings/utility.css";
   let { remoteSession, remoteSignOut }: { remoteSession?: RemoteSessionInfo; remoteSignOut?: RemoteSignOutControl } =
     $props();
@@ -114,7 +131,7 @@
   let loadId = 0;
   let libraryReadStartedAt: number | undefined;
   let editor = $state<{ action: LibraryAction; version: string }>();
-  let fixes = $state<GenomeFile[]>();
+  let fixes = $state<ReviewFixEntry[]>();
   let feedback = $state("");
   let undo = $state<{ fileId: string; version: string }>();
   let undoBusy = $state(false);
@@ -123,9 +140,12 @@
   let disksStale = $state(false);
   let progress: Record<string, JobUpdate> = $state({});
   let loadState: "loading" | "error" | "unavailable" | "ready" = $state("loading");
+  let refreshing = $state(false);
+  let refreshError = $state(false);
   let desktopSettings = $state<DesktopSettings>();
   const remote = $derived(Boolean(remoteSession) || desktopSettings?.remote === true);
   let desktopError = $state(false);
+  let desktopSettingsStatus = $state<"loading" | "ready" | "error">("loading");
   useLanguage(hasDesktopToken, () => void loadDesktop());
   const updates = useUpdates(hasDesktopToken, () => desktopSettings?.network);
   let main: HTMLElement;
@@ -164,6 +184,7 @@
   const canEdit = $derived.by(() => !remote && libraryEdits && loadState === "ready" && Boolean(version));
   const adding = $derived(!remote && libraryEdits && parsed.isAdding);
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
+  const liveFixes = $derived(resolveLiveFixes(fixes, files));
   const jobsApi = createJobsApi(demo, desktopToken, () => {
     if (remoteSession) remoteSignOut?.signOut(true);
   });
@@ -216,9 +237,17 @@
 
   setDesktopLocation({
     installed: hasDesktopToken || Boolean(untrack(() => remoteSession)),
+    remote: () => remote,
     settings: () => desktopSettings,
+    settingsStatus: () => desktopSettingsStatus,
+    settingsError: () => desktopError,
     patchSettings: patchDesktop,
     jobs,
+  });
+  provideLibraryCatalog({
+    people: () => orderedPeople,
+    unassigned: () => unassigned,
+    loading: () => loadState === "loading",
   });
   const batch = createBatchRun(
     () => jobs.jobs,
@@ -280,7 +309,7 @@
     sidebarLiveWork(rail, jobs, resolved, loadState, people, unassigned, batch.progress, progressClaims.ids)
   );
   const referenceRevision = $derived(referenceRevisionFromJobs(jobs.snapshot));
-  const referenceDownloadsActive = $derived(jobs.snapshot.some((job) => job.op === "ref/library" && active(job)));
+  const referenceDownloadsActive = $derived(jobs.snapshot.some((job) => job.op === "ref/get" && active(job)));
   const activeRealigns = $derived(
     jobs.disconnected
       ? ""
@@ -323,8 +352,11 @@
     });
   });
 
-  function review(files: GenomeFile[]) {
-    fixes = files;
+  function review(selected: GenomeFile[], options?: { syntheticMissing?: true }) {
+    fixes = selected.map((file) => ({
+      file,
+      ...(options?.syntheticMissing ? { syntheticMissing: true } : {}),
+    }));
   }
 
   const openViewer: OpenViewer = (entry, opener) => {
@@ -349,7 +381,7 @@
 
   async function repairViewerIndex(file: GenomeFile) {
     await returnFromViewer();
-    review([{ ...file, readiness: { ...file.readiness, index: "missing" } }]);
+    review([{ ...file, readiness: { ...file.readiness, index: "missing" } }], { syntheticMissing: true });
   }
 
   function watchLibraryJob(id: string) {
@@ -365,7 +397,10 @@
       () => {},
       (status) => {
         remove();
-        if (status === "succeeded") refreshAfterConversion(id);
+        if (status === "succeeded") {
+          refreshAfterConversion(id);
+          void jobs.refresh();
+        }
       },
       remove
     );
@@ -409,12 +444,17 @@
 
   async function loadDesktop(initial = false) {
     desktopError = false;
+    desktopSettingsStatus = "loading";
     try {
       desktopSettings = await desktop<DesktopSettings>("next/settings", {}, scope.signal);
+      desktopSettingsStatus = "ready";
       setSetupLabels(desktopSettings.setupLabels);
-      healthTasks.connect(desktopSettings.healthTasksAcknowledged, () => {
-        if (!remote) persistState({ healthTasksAcknowledged: true });
-      });
+      healthTasks.connect(
+        desktopSettings.healthTasksConsentVersion ?? desktopSettings.healthTasksAcknowledged,
+        (version) => {
+          if (!remote) persistState({ healthTasksAcknowledged: true, healthTasksConsentVersion: version });
+        }
+      );
       jobs.restoreDismissals(desktopSettings.dismissedJobIDs, desktopSettings.bundleGeneration);
       if (initial && !themeChosen && desktopSettings.colorTheme) theme = desktopSettings.colorTheme;
       if (initial && !linkNamesChosen && typeof desktopSettings.useNamesInLinks === "boolean") {
@@ -426,7 +466,10 @@
       }
     } catch (reason) {
       if (remoteSession && isAuthStatusError(reason)) remoteSignOut?.signOut(true);
-      else if (!scope.signal.aborted) desktopError = true;
+      else if (!scope.signal.aborted) {
+        desktopError = true;
+        desktopSettingsStatus = "error";
+      }
     }
   }
 
@@ -441,33 +484,85 @@
 
   let sexRefresh: ReturnType<typeof setTimeout> | undefined;
 
-  async function load(showLoading = true) {
+  function applyLibrarySnapshot(library: LibraryReadResult, startedAt: number, retryStopped: boolean) {
+    const previousDisks = disks;
+    ({ people, unassigned, unlisted, version } = library);
+    disks = library.stale && previousDisks.length > 0 ? previousDisks : library.disks;
+    const sexWork = (file: GenomeFile) => file.sex_pending || file.sex_refreshing;
+    if (!library.stale && (people.some(({ files }) => files.some(sexWork)) || unassigned.some(sexWork))) {
+      sexRefresh = setTimeout(() => {
+        if (!scope.signal.aborted) void load(false);
+      }, 3_000);
+    }
+    libraryReadStartedAt = startedAt;
+    if (!library.stale) disksStale = false;
+    refreshError = false;
+    loadState = "ready";
+    beingMadeWatchers.sync(library, { remote, retryStopped });
+  }
+
+  function markRefreshFailed() {
+    refreshing = false;
+    refreshError = true;
+  }
+
+  async function revalidateLibrary(requestId: number, retryStopped: boolean) {
+    const startedAt = Date.now();
+    try {
+      const fresh = await readLibrary(scope.signal, libraryEdits && !remote, remote, { staleOk: false });
+      if (requestId !== loadId) return;
+      if (!fresh) {
+        markRefreshFailed();
+        return;
+      }
+      applyLibrarySnapshot(fresh, startedAt, retryStopped);
+      refreshing = false;
+    } catch (reason) {
+      if (remoteSession && isAuthStatusError(reason)) remoteSignOut?.signOut(true);
+      else if (requestId === loadId && !scope.signal.aborted) markRefreshFailed();
+    }
+  }
+
+  async function load(showLoading = true, options?: { staleOk?: boolean; retryStopped?: boolean }) {
     clearTimeout(sexRefresh);
     const requestId = ++loadId;
     const startedAt = Date.now();
-    if (showLoading) loadState = "loading";
+    const hadData = loadState === "ready";
+    const showFullLoading = showLoading && !hadData;
+    const retryStopped = options?.retryStopped ?? showLoading;
+    refreshError = false;
+    if (showFullLoading) loadState = "loading";
+    else if (hadData) refreshing = true;
     try {
-      const library = await readLibrary(scope.signal, libraryEdits && !remote, remote);
+      const library = await readLibrary(scope.signal, libraryEdits && !remote, remote, {
+        staleOk: options?.staleOk,
+      });
       if (requestId !== loadId) return;
       if (!library) {
-        loadState = "unavailable";
+        if (hadData) markRefreshFailed();
+        else {
+          refreshing = false;
+          loadState = "unavailable";
+        }
         return;
       }
-      ({ people, unassigned, unlisted, version, disks } = library);
-      const sexWork = (file: GenomeFile) => file.sex_pending || file.sex_refreshing;
-      if (people.some(({ files }) => files.some(sexWork)) || unassigned.some(sexWork)) {
-        sexRefresh = setTimeout(() => {
-          if (!scope.signal.aborted) void load(false);
-        }, 3_000);
+      applyLibrarySnapshot(library, startedAt, retryStopped);
+      if (library.stale) {
+        refreshing = true;
+        void revalidateLibrary(requestId, retryStopped);
+        return library;
       }
-      libraryReadStartedAt = startedAt;
-      disksStale = false;
-      loadState = "ready";
-      beingMadeWatchers.sync(library, { remote, retryStopped: showLoading });
+      refreshing = false;
       return library;
     } catch (reason) {
       if (remoteSession && isAuthStatusError(reason)) remoteSignOut?.signOut(true);
-      else if (requestId === loadId && !scope.signal.aborted) loadState = "error";
+      else if (requestId === loadId && !scope.signal.aborted) {
+        if (hadData) markRefreshFailed();
+        else {
+          refreshing = false;
+          loadState = "error";
+        }
+      }
     }
   }
 
@@ -481,7 +576,7 @@
   function refreshLibrary() {
     dismissEditor();
     if (adding) navigate("");
-    void load();
+    void load(false, { retryStopped: true });
   }
 
   async function edited(message: string, options?: { removed?: boolean; undo?: typeof undo }) {
@@ -528,10 +623,42 @@
     }
   }
 
+  function decodeHashId(hash: string): string | undefined {
+    if (hash.length <= 1) return undefined;
+    try {
+      return decodeURIComponent(hash.slice(1));
+    } catch {
+      return undefined;
+    }
+  }
+
+  function redirectLegacyReportIssueHash(): boolean {
+    if (
+      typeof location !== "undefined" &&
+      parseRoute(routeFromLocation(location.pathname, location.search)).path === "settings" &&
+      location.hash === "#report-issue" &&
+      installed &&
+      !remote
+    ) {
+      navigate("report-issue", { replace: true });
+      return true;
+    }
+    return false;
+  }
+
+  $effect(() => {
+    if (parsed.reportIssue && (!installed || remote)) {
+      navigate(installed ? "settings" : "", { replace: true });
+    }
+  });
+
   onMount(() => {
     theme = readThemePreference();
     const changeTheme = () => {
       systemDark = systemTheme.matches;
+    };
+    const onHashChange = () => {
+      redirectLegacyReportIssueHash();
     };
     const stopRouter = installRouter(({ route: next, fromPopState, state }) => {
       if (parsed.isLibrary && !viewerEntry) libraryScroll = main.scrollTop;
@@ -539,22 +666,44 @@
       viewerOpener = undefined;
       dismissEditor();
       fixes = undefined;
+      if (redirectLegacyReportIssueHash()) return;
       learnTraversal = fromPopState && learnHistory(state).learnVisit?.path === currentPath();
       const returning = dependency?.from === next || resolved.canonicalDependencyFrom === next;
       fragment = next;
       if (!learnLocation(next))
         void tick().then(() => {
-          main.focus({ preventScroll: true });
-          main.scrollTop = parseRoute(next).isLibrary ? libraryScroll : 0;
+          const hashId = decodeHashId(location.hash);
+          const hashTarget = hashId ? document.getElementById(hashId) : null;
+          if (hashTarget && main.contains(hashTarget)) {
+            scrollIntoScrollParent(hashTarget, { block: "start" });
+            const focusTarget = hashTarget.querySelector<HTMLElement>("[tabindex='-1']") ?? hashTarget;
+            focusTarget.focus({ preventScroll: true });
+          } else {
+            const requestedTarget =
+              document.activeElement instanceof HTMLElement &&
+              main.contains(document.activeElement) &&
+              document.activeElement.hasAttribute("data-requested");
+            if (!requestedTarget) {
+              main.focus({ preventScroll: true });
+              main.scrollTop = parseRoute(next).isLibrary ? libraryScroll : 0;
+            }
+          }
           if (returning) window.dispatchEvent(new Event(toolSettingsRoutes.dependencyRecheck));
         });
     });
     fragment = routeFromLocation(location.pathname, location.search);
+    redirectLegacyReportIssueHash();
+    window.addEventListener("hashchange", onHashChange);
     systemTheme.addEventListener("change", changeTheme);
     const aboutEvent = "wgsextract-gui-show-about";
     window.addEventListener(aboutEvent, showAbout);
     // The Library starts the CLI. Passive Jobs snapshots must not race that startup.
-    void startDesktopReads(demo ? undefined : () => loadDesktop(true), load, () => jobs.start(), scope.signal);
+    void startDesktopReads(
+      demo ? undefined : () => loadDesktop(true),
+      () => load(true, { staleOk: installed }),
+      () => jobs.start(),
+      scope.signal
+    );
     const diskTimer = setInterval(() => void refreshDisks(), 5_000);
     return () => {
       clearInterval(diskTimer);
@@ -565,6 +714,7 @@
       beingMadeWatchers.dispose();
       for (const stop of libraryJobWatchers.values()) stop();
       for (const stop of conversionWatchers.values()) stop();
+      window.removeEventListener("hashchange", onHashChange);
       systemTheme.removeEventListener("change", changeTheme);
       stopRouter();
       window.removeEventListener(aboutEvent, showAbout);
@@ -574,35 +724,43 @@
 
 {#snippet programToolsPage()}
   {#key dependency?.tool}
-    <Tools
-      {demo}
-      settings={desktopSettings}
-      docsAllowed={installAllowed(desktopSettings?.network)}
-      requested={dependency?.tool}
-      returnTo={resolved.canonicalDependencyFrom && routeHref(resolved.canonicalDependencyFrom)}
-      changed={() => afterSetup(false)}
-    />
+    <LazyView loader={ToolsRoute} loadingLabel={text.loading}>
+      {#snippet children(Tools)}
+        <Tools
+          {demo}
+          settings={desktopSettings}
+          docsAllowed={installAllowed(desktopSettings?.network)}
+          requested={dependency?.tool}
+          returnTo={resolved.canonicalDependencyFrom && routeHref(resolved.canonicalDependencyFrom)}
+          changed={() => afterSetup(false)}
+        />
+      {/snippet}
+    </LazyView>
   {/key}
 {/snippet}
 
 {#snippet settingsPage(path: string)}
-  <SettingsPage
-    route={path}
-    {demo}
-    state={desktopSettings}
-    failed={desktopError}
-    retry={() => void loadDesktop()}
-    patch={patchDesktop}
-    {theme}
-    {saveTheme}
-    {linkNames}
-    {saveLinkNames}
-    {showAbout}
-    recovered={afterSetup}
-    canAdd={canEdit}
-    hasAlignment={files.some((file) => ["BAM", "CRAM"].includes(file.tag.toUpperCase()))}
-    {remoteSignOut}
-  />
+  <LazyView loader={SettingsPageRoute} loadingLabel={text.loading}>
+    {#snippet children(SettingsPage)}
+      <SettingsPage
+        route={path}
+        {demo}
+        state={desktopSettings}
+        failed={desktopError}
+        retry={() => void loadDesktop()}
+        patch={patchDesktop}
+        {theme}
+        {saveTheme}
+        {linkNames}
+        {saveLinkNames}
+        update={updates.visible}
+        checkUpdate={updates.checkManual}
+        recovered={afterSetup}
+        canAdd={canEdit}
+        {remoteSignOut}
+      />
+    {/snippet}
+  </LazyView>
 {/snippet}
 
 <Shell
@@ -623,8 +781,9 @@
     <Sidebar
       people={orderedPeople}
       route={viewerEntry ? "viewer" : route}
-      selection={viewerEntry ? null : (resolved.selection?.id ?? null)}
+      selection={viewerEntry ? null : (resolved.selection?.id ?? resolved.filePerson?.id ?? null)}
       settings={parsed.settings && !toolSettings}
+      reportIssue={parsed.reportIssue && installed && !remote && !toolSettings}
       referenceSection={toolSettings ? null : resolved.refSection}
       tasks={Boolean(parsed.tasks || parsed.task || parsed.gene) && !toolSettings}
       programTools={toolSettings}
@@ -642,22 +801,28 @@
       updateVersion={updates.visible?.availableVersion ?? undefined}
       {showAbout}
       {remote}
+      disconnected={loadState === "error" || loadState === "unavailable" || jobs.disconnected}
       {remoteSignOut}
     />
   {/snippet}
   <main id="main" tabindex="-1" bind:this={main}>
     {#if viewerEntry}
-      {@const file = viewerEntry.file}
+      {@const activeEntry = viewerEntry}
+      {@const file = activeEntry.file}
       <div class="page" data-width="wide">
-        <ViewerView
-          entry={viewerEntry}
-          theme={theme === "system" ? (systemDark ? "dark" : "light") : theme}
-          repair={file?.location && canEdit ? () => repairViewerIndex(file) : undefined}
-        />
+        <LazyView loader={ViewerViewRoute} loadingLabel={text.loading}>
+          {#snippet children(ViewerView)}
+            <ViewerView
+              entry={activeEntry}
+              theme={theme === "system" ? (systemDark ? "dark" : "light") : theme}
+              repair={file?.location && canEdit ? () => repairViewerIndex(file) : undefined}
+            />
+          {/snippet}
+        </LazyView>
       </div>
     {/if}
     {#if dependency?.from}
-      <div class="page" data-width="standard">{@render programToolsPage()}</div>
+      <div class="page" data-width="inventory">{@render programToolsPage()}</div>
     {/if}
     <div class="page" data-width={resolved.pageWidth} hidden={!!viewerEntry || !!dependency?.from}>
       {#if updates.failed}<p role="alert">{text.updateFailed}</p>{/if}
@@ -665,18 +830,23 @@
         <ServerRecovery retry={() => void load()} />
       {/if}
       {#if resolved.refSection}
-        {#key resolved.refSection}
-          <References
-            {demo}
-            section={resolved.refSection}
-            {people}
-            {unassigned}
-            downloadsActive={referenceDownloadsActive}
-            requested={parsed.query.get("genome")}
-            revision={referenceRevision}
-            store={jobs}
-            {jobsApi}
-          />
+        {@const refSection = resolved.refSection}
+        {#key refSection}
+          <LazyView loader={ReferencesRoute} loadingLabel={text.loading}>
+            {#snippet children(References)}
+              <References
+                {demo}
+                section={refSection}
+                {people}
+                {unassigned}
+                downloadsActive={referenceDownloadsActive}
+                requested={parsed.query.get("genome")}
+                revision={referenceRevision}
+                store={jobs}
+                {jobsApi}
+              />
+            {/snippet}
+          </LazyView>
         {/key}
       {:else if toolSettings && !dependency?.from}
         {@render programToolsPage()}
@@ -688,87 +858,126 @@
         <StateLoading label={text.loading} />
       {:else if activeJobId}
         {#key activeJobId}
-          <JobResult
-            id={activeJobId}
-            api={jobsApi}
-            store={jobs}
-            {people}
-            inventory={files}
-            {demo}
-            workingCopyLabels={desktopSettings?.workingCopyLabels}
-            onConversionChanged={refreshAfterConversion}
-            onNewExport={prepareNewExport}
-            openViewer={installed && !remote ? openViewer : undefined}
-          />
+          <LazyView loader={JobResultRoute} loadingLabel={text.loading}>
+            {#snippet children(JobResult)}
+              <JobResult
+                id={activeJobId}
+                api={jobsApi}
+                store={jobs}
+                {people}
+                inventory={files}
+                {demo}
+                workingCopyLabels={desktopSettings?.workingCopyLabels}
+                onConversionChanged={refreshAfterConversion}
+                onNewExport={prepareNewExport}
+                openViewer={installed && !remote ? openViewer : undefined}
+              />
+            {/snippet}
+          </LazyView>
         {/key}
       {:else if parsed.statesRoute}
-        <StatesPage canAdd={canEdit} />
+        <LazyView loader={StatesPageRoute} loadingLabel={text.loading}>
+          {#snippet children(StatesPage)}
+            <StatesPage canAdd={canEdit} />
+          {/snippet}
+        </LazyView>
       {:else if parsed.jobsRoute}
-        <JobsPage store={jobs} api={jobsApi} {people} inventory={files} {demo} />
+        <LazyView loader={JobsPageRoute} loadingLabel={text.loading}>
+          {#snippet children(JobsPage)}
+            <JobsPage store={jobs} api={jobsApi} {people} inventory={files} {demo} />
+          {/snippet}
+        </LazyView>
       {:else if parsed.tasks || parsed.task || parsed.gene}
-        <TaskRoute
-          {route}
-          {parsed}
-          {resolved}
-          loading={loadState === "loading"}
-          tools={{
-            jobsApi,
-            jobs: jobs.jobs,
-            jobsReady: jobs.updated !== undefined,
-            library: loadState === "ready" ? { people, unassigned, unlisted, version } : undefined,
-            onSubmitted: watchLibraryJob,
-            openViewer: installed && !remote ? openViewer : undefined,
-            batch: callerBatch,
-            confirmBatch: batchReview.open,
-          }}
-          guided={{ ...guided, trackConversion, api: jobsApi, demo, installed, historyRevision }}
-        />
+        <LazyView loader={TaskRouteView} loadingLabel={text.loading}>
+          {#snippet children(TaskRoute)}
+            <TaskRoute
+              {route}
+              {parsed}
+              {resolved}
+              loading={loadState === "loading"}
+              tools={{
+                jobsApi,
+                jobs: jobs.jobs,
+                jobsReady: jobs.updated !== undefined,
+                library: loadState === "ready" ? { people, unassigned, unlisted, version } : undefined,
+                onSubmitted: watchLibraryJob,
+                openViewer: installed && !remote ? openViewer : undefined,
+                batch: callerBatch,
+                confirmBatch: batchReview.open,
+              }}
+              guided={{ ...guided, trackConversion, api: jobsApi, demo, installed, historyRevision }}
+            />
+          {/snippet}
+        </LazyView>
       {:else if parsed.access}
-        <DesktopAccess
-          page={parsed.access}
-          {people}
-          {unassigned}
-          open={installed && !remote ? openViewer : undefined}
-        />
+        {@const accessPage = parsed.access}
+        <LazyView loader={DesktopAccessRoute} loadingLabel={text.loading}>
+          {#snippet children(DesktopAccess)}
+            <DesktopAccess
+              page={accessPage}
+              {people}
+              {unassigned}
+              open={installed && !remote ? openViewer : undefined}
+            />
+          {/snippet}
+        </LazyView>
       {:else if learnRoute}
         <!-- An import with no reactive input: an {#await} that reruns remounts the lesson and moves focus (#2381). -->
-        {#await import("./routes/learn/LearnPage.svelte")}
-          <p role="status">{learnText.loading}</p>
-        {:then { default: LearnPage }}
-          <LearnPage {...learnRoute} restoreScroll={learnTraversal} scroller={() => main} backLink={() => parentLink} />
-        {:catch}
-          <p role="alert">{learnText.loadFailed}</p>
-        {/await}
+        <LazyView loader={LearnPageRoute}>
+          {#snippet fallback()}<p role="status">{learnText.loading}</p>{/snippet}
+          {#snippet failed()}<p role="alert">{learnText.loadFailed}</p>{/snippet}
+          {#snippet children(LearnPage)}
+            <LearnPage
+              {...learnRoute}
+              restoreScroll={learnTraversal}
+              scroller={() => main}
+              backLink={() => parentLink}
+            />
+          {/snippet}
+        </LazyView>
+      {:else if parsed.reportIssue && installed && !remote}
+        <LazyView loader={ReportIssuePageRoute} loadingLabel={text.loading}>
+          {#snippet children(ReportIssuePage)}
+            <ReportIssuePage state={desktopSettings} failed={desktopError} retry={() => void loadDesktop()} />
+          {/snippet}
+        </LazyView>
+      {:else if parsed.reportIssue && installed}
+        {@render settingsPage("settings")}
       {:else if parsed.settings}
         {@render settingsPage(route)}
       {:else if adding && resolved.addAmbiguous}
         <p role="alert">{text.linkAmbiguous}</p>
         <a class="back" href="/next/add">{text.add}</a>
       {:else if adding && version}
+        {@const addVersion = version}
         {#key parsed.path}
-          <AddGenome
-            people={orderedPeople}
-            initialPerson={resolved.initialPerson}
-            initialFiles={resolved.initialFiles}
-            inventory={files}
-            assignment={Boolean(parsed.assignFileSlug)}
-            {version}
-            {installed}
-            refresh={() => load(false)}
-          />
+          <LazyView loader={AddGenomeRoute} loadingLabel={text.loading}>
+            {#snippet children(AddGenome)}
+              <AddGenome
+                people={orderedPeople}
+                initialPerson={resolved.initialPerson}
+                initialFiles={resolved.initialFiles}
+                inventory={files}
+                assignment={Boolean(parsed.assignFileSlug)}
+                version={addVersion}
+                {installed}
+                refresh={() => load(false)}
+              />
+            {/snippet}
+          </LazyView>
         {/key}
       {:else}
-        {#if !resolved.selection || loadState !== "ready"}
+        {#if (!resolved.selection && !resolved.file) || loadState !== "ready"}
           <div class="heading library-heading">
             <div>
               <h1>{text.library}</h1>
-              {#if loadState === "ready" && !parsed.personSlug}
+              {#if loadState === "ready" && !parsed.personSlug && !parsed.fileRoute}
                 <p>{text.counts(people.length, files.length)} {text.libraryHelp}</p>
               {/if}
             </div>
-            {#if canEdit && !parsed.personSlug}
+            {#if canEdit && !parsed.personSlug && !parsed.fileRoute}
               <a class="primary" href="/next/add"><Plus size={16} aria-hidden="true" />{text.add}</a>
-            {:else if demo && loadState === "ready" && !parsed.personSlug}
+            {:else if demo && loadState === "ready" && !parsed.personSlug && !parsed.fileRoute}
               <button class="primary" type="button" disabled title={text.addLater}>
                 <Plus size={16} aria-hidden="true" />{text.add}
               </button>
@@ -797,6 +1006,20 @@
           </div>
         {/if}
         {#if undoError}<p class="library-edit-error" role="alert">{undoError}</p>{/if}
+        {#if loadState === "ready" && refreshError}
+          <div class="library-feedback" role="alert">
+            <span>{text.failed}</span>
+            <button type="button" class="quiet" onclick={() => void load(false, { retryStopped: true })}>
+              {text.retry}
+            </button>
+            <button type="button" class="quiet" onclick={() => (refreshError = false)}>
+              {text.dismiss}
+            </button>
+          </div>
+        {/if}
+        {#if loadState === "ready" && refreshing}
+          <p class="library-refreshing" role="status" aria-live="polite">{text.refreshing}</p>
+        {/if}
         {#if loadState === "loading"}
           <StateLoading label={text.loading} />
         {:else if serverFailed}
@@ -812,8 +1035,33 @@
         {:else if parsed.personSlug && !resolved.selection}
           <p>{resolved.personAmbiguous ? text.linkAmbiguous : text.personUnavailable}</p>
           <a class="back" href="/next/">{text.allPeople}</a>
+        {:else if parsed.fileRoute && !resolved.file}
+          <p>{resolved.fileAmbiguous ? text.linkAmbiguous : message("next.fileDetail.unavailable")}</p>
+          <a class="back" href={resolved.filePerson ? personHref(resolved.filePerson) : "/next/"}>
+            {resolved.filePerson ? resolved.filePerson.name : text.library}
+          </a>
         {:else}
-          {#if resolved.selection}
+          {#if resolved.file}
+            {@const activeFile = resolved.file}
+            {#key activeFile.id}
+              <FileDetailPage
+                file={activeFile}
+                person={resolved.filePerson}
+                {unassigned}
+                inventory={files}
+                {jobs}
+                api={installed ? jobsApi : undefined}
+                {review}
+                libraryEdit={canEdit ? { version, open: openEditor, changed: edited } : undefined}
+                refreshLibrary={canEdit ? () => void load(false) : undefined}
+                onSubmitted={watchLibraryJob}
+                {installed}
+                {historyRevision}
+                libraryManage={canEdit && version ? { version, edited, reload: refreshLibrary } : undefined}
+                openViewer={installed && !remote ? openViewer : undefined}
+              />
+            {/key}
+          {:else if resolved.selection}
             {@const person = resolved.selection}
             {@const work = rail.byPerson.get(person.id)}
             <PersonPage
@@ -825,6 +1073,7 @@
               {review}
               libraryEdit={canEdit ? { version, open: openEditor, changed: edited } : undefined}
               refreshLibrary={canEdit ? () => void load(false) : undefined}
+              onSubmitted={watchLibraryJob}
               {installed}
               {historyRevision}
               {quickFix}
@@ -838,6 +1087,9 @@
               {unlisted}
               {files}
               jobs={jobs.jobs}
+              api={installed ? jobsApi : undefined}
+              onSubmitted={watchLibraryJob}
+              refreshLibrary={canEdit ? () => void load(false) : undefined}
               {rail}
               jobProgress={jobs.progress}
               {progress}
@@ -854,6 +1106,7 @@
               unlist={canEdit ? unlist : undefined}
               restore={canEdit ? (file: GenomeFile) => openEditor({ kind: "file", file, listed: true }) : undefined}
               createPerson={canEdit ? () => openEditor({ kind: "new_person" }) : undefined}
+              disconnected={jobs.disconnected}
             />
           {/if}
           {#if editor}
@@ -868,9 +1121,10 @@
         {/if}
       {/if}
     </div>
-    {#if fixes}<FixReview
-        files={fixes}
+    {#if liveFixes}<FixReview
+        files={liveFixes}
         canEdit={installed && canEdit}
+        api={installed ? jobsApi : undefined}
         close={() => (fixes = undefined)}
         submitted={watchLibraryJob}
         unlist={canEdit ? unlist : undefined}
@@ -881,6 +1135,7 @@
       />{/if}
     {#if batchReview.plan}<BatchSheet
         plan={batchReview.plan}
+        {people}
         close={batchReview.close}
         submit={batchReview.submit}
       />{/if}

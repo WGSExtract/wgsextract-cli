@@ -439,10 +439,10 @@ def test_2615_reference_genomes_and_chains_completely_covered() -> None:
         "GRCh38_to_GRCh37.chain.gz": "chain:ensembl-assembly-mapping",
         "NCBI36_to_GRCh38.chain.gz": "chain:ensembl-assembly-mapping",
         "GRCh38_to_NCBI36.chain.gz": "chain:ensembl-assembly-mapping",
-        "hg19-chm13v2.chain": "chain:t2t-chm13",
-        "chm13v2-hg19.chain": "chain:t2t-chm13",
-        "grch38-chm13v2.chain": "chain:t2t-chm13",
-        "chm13v2-grch38.chain": "chain:t2t-chm13",
+        "hg19-chm13v2.chain.gz": "chain:t2t-chm13",
+        "chm13v2-hg19.chain.gz": "chain:t2t-chm13",
+        "grch38-chm13v2.chain.gz": "chain:t2t-chm13",
+        "chm13v2-grch38.chain.gz": "chain:t2t-chm13",
         ybrowse_grch37.CHAIN_NAME: "chain:ensembl-assembly-mapping",
     }
     registered_chains = {

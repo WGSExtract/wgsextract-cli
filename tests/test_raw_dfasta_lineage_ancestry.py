@@ -6,22 +6,29 @@ import csv
 import gzip
 import json
 import random
+import struct
+import zlib
 from pathlib import Path
+from typing import Any
 
 import jsonschema
 import pytest
 
 from tests.ancestry_helpers import build as build_ancestry_fixture
 from tests.ancestry_helpers import calls_vcf as ancestry_calls_vcf
+from tests.fast_htslib_queries import install_fast_htslib_queries
 from tests.haplogrep_helpers import mini_tree as mini_tree
-from tests.htslib_helpers import bgzip_index, needs_htslib, write_fasta
+from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.test_lineage_haplogroups import _calls as haplogrep_calls
 from tests.test_lineage_haplogroups import _haplogrep as fake_haplogrep
+from tests.tool_version_cache import install_tool_version_cache
+from tests.vcf_pipeline_helpers import cached_lazy_parser
+from tests.vep_pgs_helpers import bgzip_index_fast as bgzip_index
 from wgsextract_cli import api
+from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.commands.ancestry import relate as relate_cmd
 from wgsextract_cli.commands.ancestry._dfasta_relate import prepare_dfasta_somalier_vcf
 from wgsextract_cli.core import ancestry_reference
-from wgsextract_cli.core.fasta_index import build_fasta_indexes
 from wgsextract_cli.core.panel import load_annotations
 from wgsextract_cli.core.quick_sex import detect_sex
 from wgsextract_cli.core.raw.diploid_codes import DIPLOID_FASTA_FORMAT_VERSION
@@ -30,7 +37,6 @@ from wgsextract_cli.core.ref_library.mitochondrial import (
     RCRS_MD5,
     pinned_sequences,
 )
-from wgsextract_cli.core.utils import run_command
 
 pytestmark = needs_htslib
 
@@ -40,9 +46,47 @@ ROH_SCHEMA = (
 )
 
 
+@pytest.fixture(autouse=True)
+def _fast_dfasta_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_tool_version_cache(monkeypatch)
+    install_fast_htslib_queries(monkeypatch)
+    cached_lazy_parser()
+    orig_build_parser = cli_parser.build_parser
+
+    def _build_parser(*, lazy: bool = False) -> tuple[Any, Any]:
+        if lazy:
+            return cached_lazy_parser()
+        return orig_build_parser(lazy=False)
+
+    monkeypatch.setattr(cli_parser, "build_parser", _build_parser)
+
+
+def _bgzf_block(data: bytes) -> bytes:
+    """Encode a single RFC 1952 BGZF block (<= 65,280 uncompressed bytes)."""
+    comp = zlib.compressobj(level=1, method=zlib.DEFLATED, wbits=-zlib.MAX_WBITS)
+    cdata = comp.compress(data) + comp.flush()
+    bsize = 18 + len(cdata) + 8
+    header = (
+        b"\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00BC\x02\x00"
+        + struct.pack("<H", bsize - 1)
+    )
+    trailer = struct.pack("<II", zlib.crc32(data) & 0xFFFFFFFF, len(data) & 0xFFFFFFFF)
+    return header + cdata + trailer
+
+
+_BGZF_EOF = _bgzf_block(b"")
+
+
+def _wrap80(chunk: bytes) -> bytes:
+    n = len(chunk)
+    if n <= 80:
+        return chunk + b"\n"
+    return b"\n".join(chunk[i : i + 80] for i in range(0, n, 80)) + b"\n"
+
+
 def _write_indexed_dfna(
     path: Path,
-    contigs: dict[str, str],
+    contigs: dict[str, str | bytes | bytearray],
     *,
     sample: str = "SAMPLE1",
     reference: str | None = None,
@@ -50,10 +94,84 @@ def _write_indexed_dfna(
     compress: bool = True,
 ) -> Path:
     """Write a compliant ``.dfna`` or bgzipped ``.dfna.gz`` with ``.fai`` (+ ``.gzi``)."""
-    plain = path.with_suffix("") if compress and path.name.endswith(".gz") else path
-    with plain.open("w", encoding="utf-8", newline="\n") as fh:
-        for idx, (name, seq) in enumerate(contigs.items()):
-            tags = [f"[LN={len(seq)}]"]
+    target = (
+        path
+        if compress
+        else (path.with_suffix("") if path.name.endswith(".gz") else path)
+    )
+    fai_lines: list[str] = []
+    if not compress:
+        uncomp_off = 0
+        with target.open("wb") as fh:
+            for idx, (name, raw_seq) in enumerate(contigs.items()):
+                seq = (
+                    raw_seq.encode("ascii")
+                    if isinstance(raw_seq, str)
+                    else bytes(raw_seq)
+                )
+                tags = [f"[LN={len(seq)}]"]
+                if md5s and name in md5s:
+                    tags.append(f"[M5={md5s[name]}]")
+                if idx == 0:
+                    tags.insert(0, f"[format={DIPLOID_FASTA_FORMAT_VERSION}]")
+                    tags.insert(1, "[assembly_type=diploid]")
+                    tags.insert(2, f"[name={sample}]")
+                    if reference:
+                        tags.insert(3, f"[reference={reference}]")
+                hdr = f">{name} {' '.join(tags)}\n".encode("ascii")
+                fh.write(hdr)
+                uncomp_off += len(hdr)
+                lb = min(80, len(seq))
+                fai_lines.append(f"{name}\t{len(seq)}\t{uncomp_off}\t{lb}\t{lb + 1}\n")
+                for start in range(0, len(seq), 64_000):
+                    wrapped = _wrap80(seq[start : start + 64_000])
+                    fh.write(wrapped)
+                    uncomp_off += len(wrapped)
+        Path(f"{target}.fai").write_bytes("".join(fai_lines).encode("ascii"))
+        return target
+
+    gzi_entries: list[tuple[int, int]] = []
+    block_cache: dict[bytes, tuple[bytes, int]] = {}
+    comp_off = 0
+    uncomp_off = 0
+    first_block = True
+
+    with target.open("wb") as fh:
+
+        def _emit_raw(raw: bytes) -> None:
+            nonlocal comp_off, uncomp_off, first_block
+            if not raw:
+                return
+            if not first_block:
+                gzi_entries.append((comp_off, uncomp_off))
+            first_block = False
+            blk = _bgzf_block(raw)
+            fh.write(blk)
+            comp_off += len(blk)
+            uncomp_off += len(raw)
+
+        def _emit_seq_chunk(chunk: bytes) -> None:
+            nonlocal comp_off, uncomp_off, first_block
+            cached = block_cache.get(chunk)
+            if cached is None:
+                raw = _wrap80(chunk)
+                blk = _bgzf_block(raw)
+                cached = (blk, len(raw))
+                if len(block_cache) < 64:
+                    block_cache[chunk] = cached
+            blk, raw_len = cached
+            if not first_block:
+                gzi_entries.append((comp_off, uncomp_off))
+            first_block = False
+            fh.write(blk)
+            comp_off += len(blk)
+            uncomp_off += raw_len
+
+        for idx, (name, raw_seq) in enumerate(contigs.items()):
+            seq_mv = memoryview(
+                raw_seq.encode("ascii") if isinstance(raw_seq, str) else raw_seq
+            )
+            tags = [f"[LN={len(seq_mv)}]"]
             if md5s and name in md5s:
                 tags.append(f"[M5={md5s[name]}]")
             if idx == 0:
@@ -62,17 +180,21 @@ def _write_indexed_dfna(
                 tags.insert(2, f"[name={sample}]")
                 if reference:
                     tags.insert(3, f"[reference={reference}]")
-            fh.write(f">{name} {' '.join(tags)}\n")
-            for start in range(0, len(seq), 80):
-                fh.write(seq[start : start + 80] + "\n")
-    if compress:
-        with path.open("wb") as dest:
-            run_command(["bgzip", "-c", str(plain)], stdout=dest)
-        plain.unlink()
-        build_fasta_indexes(path)
-        return path
-    build_fasta_indexes(plain)
-    return plain
+            hdr = f">{name} {' '.join(tags)}\n".encode("ascii")
+            _emit_raw(hdr)
+            lb = min(80, len(seq_mv))
+            fai_lines.append(f"{name}\t{len(seq_mv)}\t{uncomp_off}\t{lb}\t{lb + 1}\n")
+            for start in range(0, len(seq_mv), 64_000):
+                _emit_seq_chunk(bytes(seq_mv[start : start + 64_000]))
+
+        fh.write(_BGZF_EOF)
+
+    Path(f"{target}.fai").write_bytes("".join(fai_lines).encode("ascii"))
+    with Path(f"{target}.gzi").open("wb") as gfh:
+        gfh.write(struct.pack("<Q", len(gzi_entries)))
+        for co, uo in gzi_entries:
+            gfh.write(struct.pack("<QQ", co, uo))
+    return target
 
 
 def test_quick_sex_detects_male_and_female_dfasta(tmp_path: Path):
@@ -152,7 +274,8 @@ def test_lineage_mt_dfasta_matches_vcf_rcrs_and_chm13(tmp_path: Path):
         )
     )
     assert res_dfna.metrics["haplogroup"] == res_vcf.metrics["haplogroup"]
-    vcf_call, dfna_call = haplogrep_calls(tmp_path)
+    # Each run calls the default tree, then YFull's, on the same records.
+    vcf_call, _, dfna_call, _ = haplogrep_calls(tmp_path)
     # Every variant position, REF, and ALT sent to Haplogrep matches identically.
     # (fake_haplogrep records [CHROM, POS, REF, ALT, GT]).
     assert [(r[0], r[1], r[2], r[3]) for r in dfna_call["records"]] == [
@@ -532,7 +655,7 @@ def test_ancestry_roh_dfasta_exact_parity_with_vcf(tmp_path: Path):
 
     dfna = _write_indexed_dfna(
         tmp_path / "roh.dfna.gz",
-        {"chr20": seq.decode("ascii")},
+        {"chr20": seq},
         sample="ROH1",
         reference="GRCh38",
     )
@@ -598,16 +721,14 @@ def test_stage5_review_regressions(tmp_path: Path) -> None:
 
     # 1b. Real GRCh38 female with 100 bp chrY noise (>=50 bp, <1%) still detects Female.
     x_len, y_len = 156_040_895, 57_227_415
-    x_seq = bytearray(b"A" * x_len)
-    for pos in range(3_000_000, 150_000_000, 1_000):
-        x_seq[pos] = ord("R")
-    y_seq = bytearray(b"N" * y_len)
+    x_seq = (
+        b"A" * 3_000_000 + (b"R" + b"A" * 999) * 147_000 + b"A" * (x_len - 150_000_000)
+    )
     # 100 called bp inside nonpar chrY window (~18.5 Mb region) -> <0.01 fraction
-    for offset in range(100):
-        y_seq[20_000_000 + offset] = ord("A")
+    y_seq = b"N" * 20_000_000 + b"A" * 100 + b"N" * (y_len - 20_000_100)
     grch38_female = _write_indexed_dfna(
         tmp_path / "female38.dfna.gz",
-        {"chrX": x_seq.decode("ascii"), "chrY": y_seq.decode("ascii")},
+        {"chrX": x_seq, "chrY": y_seq},
         sample="F38",
         reference="GRCh38",
     )

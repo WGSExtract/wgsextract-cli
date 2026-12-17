@@ -132,6 +132,7 @@ func doJSON(t *testing.T, client *http.Client, method, rawURL string, body any, 
 }
 
 func TestStaticAssetsClassicAndNextConfinementCSPAndTokenInjection(t *testing.T) {
+	t.Parallel()
 	nextDir, classicWebDir, classicDistDir := setupUIFixtures(t)
 
 	outsideFile := filepath.Join(t.TempDir(), "outside.txt")
@@ -284,6 +285,7 @@ func TestStaticAssetsClassicAndNextConfinementCSPAndTokenInjection(t *testing.T)
 }
 
 func TestDualListenerRemoteLoginDesktopLogoutRevocationAndSSEClosure2647(t *testing.T) {
+	t.Parallel()
 	// Authenticated upstream mock requiring daemon-held Bearer token, serving /v1/library and /v1/jobs/qc1/events (SSE).
 	var upstreamCanceled atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -552,7 +554,7 @@ func TestDualListenerRemoteLoginDesktopLogoutRevocationAndSSEClosure2647(t *test
 	// All three upstream SSE handlers should have observed context cancellation promptly.
 	deadline := time.Now().Add(time.Second)
 	for upstreamCanceled.Load() < 3 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(2 * time.Millisecond)
 	}
 	if got := upstreamCanceled.Load(); got < 3 {
 		t.Fatalf("expected >=3 canceled upstream SSE handlers, got %d", got)
@@ -560,6 +562,7 @@ func TestDualListenerRemoteLoginDesktopLogoutRevocationAndSSEClosure2647(t *test
 }
 
 func TestRemotePortConflictRollsBackConfig(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	cfgPath := filepath.Join(tmpDir, "config.toml")
 	fastCrypto := fastTestPasswordCrypto()
@@ -602,6 +605,7 @@ func TestRemotePortConflictRollsBackConfig(t *testing.T) {
 }
 
 func TestRemoteAccessRateLimitAndCorruptStoreFailClosed(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	sessionsPath := filepath.Join(tmpDir, "remote-sessions.json")
 	fastCrypto := fastTestPasswordCrypto()
@@ -691,6 +695,7 @@ func TestRemoteAccessRateLimitAndCorruptStoreFailClosed(t *testing.T) {
 }
 
 func TestNativePickerEndpointIntegration(t *testing.T) {
+	t.Parallel()
 	pickedPath := filepath.Join(t.TempDir(), "sample.cram")
 	mockPicker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/pick" {
@@ -740,6 +745,7 @@ func TestNativePickerEndpointIntegration(t *testing.T) {
 }
 
 func TestV1ProxyKeepAliveLockFreeSSEAndClientDisconnectCleanup(t *testing.T) {
+	t.Parallel()
 	var upstreamConns atomic.Int64
 	sseReady := make(chan struct{})
 	sseRelease := make(chan struct{})
@@ -895,6 +901,7 @@ func TestV1ProxyKeepAliveLockFreeSSEAndClientDisconnectCleanup(t *testing.T) {
 }
 
 func TestBuildRemoteAddressesPrioritizationAndFiltering(t *testing.T) {
+	t.Parallel()
 	disc := BuildRemoteAddresses(AddressDiscoveryInput{
 		IPs: []netip.Addr{
 			netip.MustParseAddr("127.0.0.1"),
@@ -938,6 +945,7 @@ func TestBuildRemoteAddressesPrioritizationAndFiltering(t *testing.T) {
 }
 
 func TestUpstreamProxyIdentityHeaderAllowlistOfflinePolicyAndURLValidation(t *testing.T) {
+	t.Parallel()
 	// P0-2: Upstream URL validation on New and UpdateWorkspace.
 	for _, bad := range []string{
 		"http://localhost:8000",
@@ -1235,6 +1243,7 @@ func TestUpstreamProxyIdentityHeaderAllowlistOfflinePolicyAndURLValidation(t *te
 }
 
 func TestWildcardPrimaryListenerRejectsNonLoopbackDesktopToken(t *testing.T) {
+	t.Parallel()
 	var upstreamHits atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upstreamHits.Add(1)
@@ -1281,6 +1290,9 @@ func TestWildcardPrimaryListenerRejectsNonLoopbackDesktopToken(t *testing.T) {
 }
 
 func TestOpenSSEStreamClosesOnSessionExpiry(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+
 	upstreamCanceled := make(chan struct{}, 1)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+testUpstreamToken {
@@ -1295,10 +1307,9 @@ func TestOpenSSEStreamClosesOnSessionExpiry(t *testing.T) {
 		<-r.Context().Done()
 		upstreamCanceled <- struct{}{}
 	}))
-	defer upstream.Close()
+	t.Cleanup(upstream.Close)
 	upURL, _ := url.Parse(upstream.URL)
 
-	tmpDir := t.TempDir()
 	fastCrypto := fastTestPasswordCrypto()
 	srv, err := New(Config{
 		APIToken:         testDesktopToken,
@@ -1315,7 +1326,7 @@ func TestOpenSSEStreamClosesOnSessionExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	defer srv.Close()
+	t.Cleanup(func() { _ = srv.Close() })
 
 	ts, _ := startDesktopTestServer(t, srv)
 	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
@@ -1368,6 +1379,7 @@ func TestOpenSSEStreamClosesOnSessionExpiry(t *testing.T) {
 }
 
 func TestStreamRegistrationOverlappingSuppressionOnPrimaryListener(t *testing.T) {
+	t.Parallel()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"entries":[]}`))
@@ -1430,6 +1442,7 @@ func TestStreamRegistrationOverlappingSuppressionOnPrimaryListener(t *testing.T)
 }
 
 func TestLogoutRevokesSessionAfterStoreRecoveryAndMultiHeaderCookie(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	sessionsPath := filepath.Join(tmpDir, "sessions.json")
 	cfgPath := filepath.Join(tmpDir, "config.toml")
@@ -1534,6 +1547,7 @@ func TestLogoutRevokesSessionAfterStoreRecoveryAndMultiHeaderCookie(t *testing.T
 }
 
 func TestLoginSlowBodyReleasesLimiterAndUpstreamHeaderTimeout(t *testing.T) {
+	t.Parallel()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+testUpstreamToken {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -1647,6 +1661,7 @@ func TestLoginSlowBodyReleasesLimiterAndUpstreamHeaderTimeout(t *testing.T) {
 }
 
 func TestServerCloseCancelsDesktopStreamRetainedAcrossWorkspaceSwitch(t *testing.T) {
+	t.Parallel()
 	sseStarted := make(chan struct{}, 1)
 	upstreamCanceled := make(chan struct{}, 1)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

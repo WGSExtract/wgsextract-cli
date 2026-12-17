@@ -1,6 +1,9 @@
 <script lang="ts">
-  import { message } from "../locale.ts";
+  import { activeLocale, message } from "../locale.ts";
   import Status from "../components/Status.svelte";
+  import UseTypeNotice from "../components/UseTypeNotice.svelte";
+  import { desktopLocation } from "../desktop-location.ts";
+  import { disallowedUse } from "../use-type.ts";
   import { canRemoveReferenceResource, type DatasetInventory, type DownloadSelection } from "./api.ts";
   import ResourceAction from "./ResourceAction.svelte";
   import { resourceText } from "./resource-text.ts";
@@ -17,6 +20,7 @@
     review: (item: DownloadSelection) => void;
     changed: () => void;
   } = $props();
+  const { useType } = desktopLocation();
   let tag = $state("");
   let method = $state("auto");
   let asperaKey = $state("");
@@ -132,17 +136,19 @@
         </thead>
         <tbody>
           {#each visible as row (row.id)}
+            {@const restriction = disallowedUse(row.id, useType(), activeLocale())}
             <tr>
               <th scope="row">
                 {row.label}
                 <small>{[row.size, t.exampleFiles(row.files), ...(row.tags ?? [])].filter(Boolean).join(" · ")}</small>
+                {#if restriction}<UseTypeNotice restrictions={[restriction]} compact />{/if}
               </th>
               <td>{row.type}</td>
               <td class="example-action">
                 <button
                   class="utility-button"
                   type="button"
-                  disabled={!canDownload}
+                  disabled={!canDownload || Boolean(restriction)}
                   aria-label={t.review(row.label)}
                   onclick={() => examplesDownload("example", row.id, row.label)}
                 >
@@ -194,6 +200,9 @@
   }
   .example-table {
     border-block-start: 1px solid var(--c-border);
+  }
+  .example-table :global(.data-table :is(th, td)) {
+    vertical-align: top;
   }
   .example-table .example-action {
     text-align: end;

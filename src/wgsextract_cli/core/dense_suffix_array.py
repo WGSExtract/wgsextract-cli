@@ -4,7 +4,7 @@
 the suffix-array position of every ``interval``-th row (0.8 GB for hs38 at
 16). ``wgse-bwa mem`` then locates seeds with shorter walks, with identical
 alignments, and holds the file in RAM. WGS Extract never builds or uses it
-unless asked: ``ref dense-sa`` builds it, and ``align``/``realign`` read it
+unless asked: ``ref index --dense-sa`` builds it, and ``align``/``realign`` read it
 only with ``--dense-suffix-array`` or config ``dense_suffix_array = true``;
 otherwise they tell supported builds ``--dense-sa off``. Production 0.11.0
 and 0.12.0 cannot disable automatic reading, so alignment refuses those
@@ -18,11 +18,13 @@ import math
 import re
 import struct
 import subprocess
+from collections.abc import Iterator
 from functools import lru_cache
 from glob import escape
 from pathlib import Path
 from shlex import quote
 
+from wgsextract_cli.core.errors import UsageError
 from wgsextract_cli.core.native_aligners import (
     DENSE_SA_OPTION_VERSION,
     DENSE_SA_VERSION,
@@ -33,8 +35,7 @@ from wgsextract_cli.core.native_aligners import (
 )
 from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.process_registry import run_captured
-from wgsextract_cli.core.results import current_result, warn
-from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.core.result_context import active_result, warn
 
 DEFAULT_INTERVAL = 16
 # Powers of two below BWA's default sample interval (32).
@@ -158,7 +159,8 @@ def index_argument(ref: str) -> str:
 def _warn_once(
     reason: str, message: str, *, quiet: bool = False, **details: str | int
 ) -> None:
-    if quiet or any(w.code == UNUSED for w in current_result().warnings):
+    active = active_result()
+    if quiet or (active is not None and any(w.code == UNUSED for w in active.warnings)):
         return
     warn(UNUSED, message, reason=reason, **details)
 
@@ -196,12 +198,12 @@ def for_alignment(
             f"wgse-bwa {native.version} cannot disable automatic dense suffix-array "
             f"loading, but {present[0]} is present. Upgrade wgse-bwa to {minimum} "
             "or later, or remove the side files with "
-            f"`wgsextract ref dense-sa --ref {quote(ref)} --delete`; otherwise their "
+            f"`wgsextract ref index --dense-sa --ref {quote(ref)} --delete`; otherwise their "
             "memory use cannot follow this run's dense-suffix-array setting."
         )
     if not enabled:
         return None
-    command = f"wgsextract ref dense-sa --ref {ref}"
+    command = f"wgsextract ref index --dense-sa --ref {ref}"
     if native is None:
         _warn_once(
             "no_wgse_bwa",
@@ -243,3 +245,40 @@ def for_alignment(
         )
         return None
     return chosen
+
+
+def _native_inputs(ref: str, *, probe: bool) -> Iterator[Path]:
+    # BWA tries opening .64.bwt before .bwt to choose the index prefix.
+    for prefix in (f"{ref}.64", ref):
+        bwt = Path(f"{prefix}.bwt")
+        yield bwt
+        if bwt.exists():
+            yield sampling_index(prefix)
+            if probe:
+                yield from side_files(prefix)
+
+
+def dense_sa_read_paths(
+    fasta: Path,
+    *,
+    delete: bool = False,
+    list_files: bool = False,
+    interval: int = DEFAULT_INTERVAL,
+) -> Iterator[Path]:
+    """References dense-SA may open, excluding the FASTA used as a prefix."""
+    if delete:
+        return
+    ref = str(fasta)
+    files = side_files(ref)
+    if list_files and files:
+        try:
+            build()
+        except NativeAlignerUnusable:
+            return
+        yield from _native_inputs(ref, probe=True)
+        return
+    yield sampling_index(ref)
+    if not list_files:
+        target = side_file(ref, interval)
+        # Building replaces the target; the subsequent probe can read the others.
+        yield from (path for path in _native_inputs(ref, probe=True) if path != target)

@@ -4,14 +4,23 @@ import {
   microarrayResourceError,
   recommendedMicroarrayFormats,
 } from "../guided/microarray-formats.ts";
-import { readExtractRecipes, recipes, smallCallerRecipes } from "./recipe-data.ts";
+import {
+  multiqcMetricsRecipe,
+  petAlignRecipe,
+  quickCoverageRecipe,
+  readExtractRecipes,
+  readsConvertRecipes,
+  recipes,
+  smallCallerRecipes,
+} from "./recipe-data.ts";
 import { combinedScores } from "./recipe-shared.ts";
 import type { Recipe, RecipeField } from "./recipe-types.ts";
 import { localizedCopy, message } from "../locale.ts";
 import { fieldType, groupedFields, type Draft, type Field, type InputSchema, type Params } from "./schema.ts";
 import { choiceLabel, withRecipeCopy } from "./recipe-copy.ts";
 import { primaryInputs } from "./context.ts";
-import { fileRecipeErrors, fileRecipeHidden, fileRecipes } from "./file-recipes.ts";
+import { fileRecipeErrors, fileRecipeHidden, fileRecipes, mergeFastqRecipe } from "./file-recipes.ts";
+import { taskRecipeErrors, taskRecipes } from "./task-recipes.ts";
 import { yfullRecipe } from "./yfull-recipe.ts";
 import { validPgsIds } from "./ordered-values.ts";
 
@@ -19,21 +28,48 @@ export const scoresOp = "annotate/chain";
 const registry: Readonly<Record<string, Recipe | undefined>> = {
   ...recipes,
   ...fileRecipes,
+  ...taskRecipes,
 };
-export const recipeFor = (op: string, slug: string): Recipe | undefined =>
-  localizedCopy(
-    op === scoresOp && slug === "scores"
-      ? combinedScores
-      : op === "reads/extract" && slug === "yfull"
-        ? yfullRecipe
-        : op === "reads/extract" && Object.hasOwn(readExtractRecipes, slug)
-          ? readExtractRecipes[slug]
-          : op === "call/small" && Object.hasOwn(smallCallerRecipes, slug)
-            ? smallCallerRecipes[slug]
-            : Object.hasOwn(registry, op)
-              ? registry[op]
-              : undefined
+const isConvertMode = (mode?: string): mode is keyof typeof readsConvertRecipes =>
+  Boolean(mode && Object.hasOwn(readsConvertRecipes, mode));
+
+export const recipeFor = (
+  op: string,
+  slug: string,
+  modeOrDrafts?: string | Readonly<Record<string, Draft>>
+): Recipe | undefined => {
+  const mode =
+    typeof modeOrDrafts === "string"
+      ? modeOrDrafts
+      : op === "reads/convert" && typeof modeOrDrafts?.to === "string"
+        ? modeOrDrafts.to
+        : undefined;
+  const metricsOnly =
+    modeOrDrafts === "metrics" || (typeof modeOrDrafts === "object" && modeOrDrafts?.metrics_only === true);
+  return localizedCopy(
+    op === "qc/multiqc" && metricsOnly
+      ? multiqcMetricsRecipe
+      : op === scoresOp && slug === "scores"
+        ? combinedScores
+        : op === "reads/convert" && isConvertMode(mode)
+          ? readsConvertRecipes[mode]
+          : op === "reads/merge" && slug === "merge-fastq"
+            ? mergeFastqRecipe
+            : op === "reads/align" && slug === "pet-align"
+              ? petAlignRecipe
+              : op === "qc/coverage" && slug === "coverage-sample"
+                ? quickCoverageRecipe
+                : op === "reads/extract" && slug === "yfull"
+                  ? yfullRecipe
+                  : op === "reads/extract" && Object.hasOwn(readExtractRecipes, slug)
+                    ? readExtractRecipes[slug]
+                    : op === "call/small" && Object.hasOwn(smallCallerRecipes, slug)
+                      ? smallCallerRecipes[slug]
+                      : Object.hasOwn(registry, op)
+                        ? registry[op]
+                        : undefined
   );
+};
 
 export const offlineFields = new Set(["network", "allow_large_download", "download"]);
 const sourceNames = new Set(["input", "inputs", "vcf_input", "vcf_inputs", "r1", "r2", "paths"]);
@@ -193,11 +229,19 @@ export function initialRecipeDrafts(op: string, slug: string, selector?: string 
     if (selector === "indel") return { variants: selector };
   }
   if (op === "qc/vcf" && (selector === "variantqc" || selector === "granite")) return { engine: selector };
+  if (op === "qc/coverage" && (slug === "coverage-sample" || selector === "quick")) return { quick: true };
+  if (op === "reads/convert") {
+    return { to: selector && Object.hasOwn(readsConvertRecipes, selector) ? selector : "cram" };
+  }
+  if (op === "qc/multiqc" && selector === "metrics") return { metrics_only: true };
   if (op === "reads/extract") {
     const region = readExtractPreset(slug);
     if (region) return { region };
   }
   if (op === "vcf/repair" && slug === "repair-ftdna") return { source: "ftdna" };
+  if (op === "reads/align" && slug === "pet-align") return { species: selector === "cat" ? "cat" : "dog" };
+  if (op === "ref/check" && (slug === "reference-n-counts" || selector === "count-ns")) return { count_ns: true };
+  if (op === "ref/index" && selector === "dense-sa") return { dense_sa: true };
   return {};
 }
 
@@ -238,7 +282,7 @@ export function recipeErrors(
   drafts: Record<string, Draft>,
   options?: { aadr2mInstalled?: boolean; checkFailed?: boolean }
 ) {
-  const errors = fileRecipeErrors(op, drafts);
+  const errors = { ...fileRecipeErrors(op, drafts, slug), ...taskRecipeErrors(op, drafts) };
   const recipe = recipeFor(op, slug);
   const rows = resolveRows(schema, recipe, op);
   for (const field of rows) {
@@ -271,5 +315,11 @@ export function recipeErrors(
     )
   )
     errors.pgs_ids = message("next.recipe.invalidPgsIds");
+  if (op === "info/chip" && !filled(drafts.input) && (drafts.detailed === true || drafts.list_revisions !== true)) {
+    errors.input = message("next.tools.errors.chooseDnaFile");
+  }
+  if (op === "qc/coverage" && !filled(drafts.input) && (drafts.quick === true || drafts.status !== true)) {
+    errors.input = message("next.tools.errors.chooseAlignment");
+  }
   return errors;
 }

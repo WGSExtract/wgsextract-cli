@@ -1,17 +1,26 @@
+import concurrent.futures
 import gzip
 import io
 import json
 import logging
 import zipfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import psutil
 import pytest
 
+from tests._vcf_cli_helpers import install_cached_build_parser
+from tests.cli_helpers import run_cli
 from tests.htslib_helpers import write_fasta
 from tests.microarray_cli_helpers import cached_cli as cached_cli
-from tests.microarray_template_cache import cached_packaged_raw_export
-from tests.smoke_utils import run_cli
+from tests.microarray_template_cache import (
+    cached_packaged_raw_export,
+)
+from tests.microarray_template_cache import (
+    packaged_templates as packaged_templates,
+)
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core import config
 from wgsextract_cli.core.microarray import revisions as revisions
 from wgsextract_cli.core.microarray.templates import (
@@ -20,6 +29,14 @@ from wgsextract_cli.core.microarray.templates import (
     template_rows,
 )
 from wgsextract_cli.core.utils import WGSExtractError
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _fast_microarray_revisions_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_cached_build_parser(monkeypatch)
+
 
 BASE = [(f"rs{i}", str(1 + i % 22), str(1000 + i)) for i in range(3000)]
 # A silent same-version revision: 40 markers dropped and 25 added.
@@ -358,6 +375,75 @@ def test_template_id_cache_streams_under_tight_cgroup_budget(
     assert "config memory_limit=" in caplog.text
 
 
+def test_template_id_cache_low_memory_streams_base_and_delta_bodies(
+    tmp_path, monkeypatch, ram
+):
+    body_dir = tmp_path / "raw_file_templates" / "body"
+    body_dir.mkdir(parents=True)
+    roots = [str(body_dir.parent)]
+
+    base_path = body_dir / "LDNA_V1.txt.gz"
+    with gzip.open(base_path, "wt", encoding="utf-8") as fh:
+        fh.writelines(f"{m}\t{c}\t{p}\n" for m, c, p in REVISED)
+
+    # Delta against LDNA_V1: keep first row, skip second, insert one, keep rest.
+    delta_path = body_dir / "LDNA_V2.txt.delta.gz"
+    inserted = ("rs_delta_added", "1", "999999")
+    tail = len(REVISED) - 2
+    with gzip.open(delta_path, "wt", encoding="utf-8") as fh:
+        fh.write("#base\tLDNA_V1\n")
+        fh.write("=1\n-1\n")
+        fh.write(f"+{inserted[0]}\t{inserted[1]}\t{inserted[2]}\n")
+        fh.write(f"={tail}\n")
+
+    expected_base = {m for m, _, _ in REVISED}
+    expected_delta = {m for m, _, _ in (REVISED[0], inserted, *REVISED[2:])}
+
+    monkeypatch.delitem(config.settings, "memory_limit", raising=False)
+    revisions.load_catalogue.cache_clear()
+    rows = revisions.selected_template_rows(roots)
+    required = revisions.template_cache_required_bytes(rows)
+
+    bulk_decompress_calls = 0
+    real_decompress = gzip.decompress
+
+    def tracking_decompress(data: bytes) -> bytes:
+        nonlocal bulk_decompress_calls
+        bulk_decompress_calls += 1
+        return real_decompress(data)
+
+    monkeypatch.setattr(gzip, "decompress", tracking_decompress)
+
+    # Low memory: template_id_cache selects streaming; neither base nor delta
+    # may bulk-decompress the whole template body into memory.
+    ram(required - 1)
+    with revisions.template_id_cache(roots) as enabled:
+        assert enabled is False
+        assert revisions.template_ids("LDNA_V1", roots) == expected_base
+        assert revisions.template_ids("LDNA_V2", roots) == expected_delta
+    assert bulk_decompress_calls == 0
+
+    # Sufficient memory: fast bulk path is used and returns identical rows.
+    ram(required)
+    with revisions.template_id_cache(roots) as enabled:
+        assert enabled is True
+        assert revisions.template_ids("LDNA_V1", roots) == expected_base
+        assert revisions.template_ids("LDNA_V2", roots) == expected_delta
+    assert bulk_decompress_calls >= 2
+
+    # Direct stream=True / stream=False parity and overrun guard.
+    assert list(template_rows("LDNA_V2", str(delta_path), stream=True)) == list(
+        template_rows("LDNA_V2", str(delta_path), stream=False)
+    )
+    overrun_path = body_dir / "Ancestry_V1.txt.delta.gz"
+    with gzip.open(overrun_path, "wt", encoding="utf-8") as fh:
+        fh.write("#base\tLDNA_V1\n")
+        fh.write(f"={len(REVISED) + 5}\n")
+    for mode in (True, False):
+        with pytest.raises(WGSExtractError, match="overruns its base"):
+            list(template_rows("Ancestry_V1", str(overrun_path), stream=mode))
+
+
 def test_estimated_runner_up_keeps_an_exact_best_ambiguous(tmp_path):
     root = tmp_path / "raw_file_templates"
     (root / "body").mkdir(parents=True)
@@ -403,14 +489,24 @@ def test_packaged_catalogue_matches_packaged_templates():
     revisions.load_catalogue.cache_clear()
     catalogue = revisions.load_catalogue()
     linked = {r.template: r for r in catalogue if r.template_relation == "exact"}
+    bodies: list[tuple[str, Path]] = []
     for body in sorted((_PACKAGED_TEMPLATES / "body").glob("*.gz")):
         name = body.name.split(".")[0]
         if name in _INTERNAL_ONLY_FORMATS:
             continue
         assert name in linked, name
         assert body in template_resource_paths(str(_PACKAGED_TEMPLATES), name)
-        rows = sum(1 for _ in template_rows(name, str(body)))
-        assert rows == linked[name].markers, name
+        bodies.append((name, body))
+
+    def _count_rows(item: tuple[str, Path]) -> tuple[str, int]:
+        name, body = item
+        return name, sum(1 for _ in template_rows(name, str(body)))
+
+    with concurrent.futures.ThreadPoolExecutor(
+        max_workers=min(2, len(bodies) or 1)
+    ) as pool:
+        for name, rows in pool.map(_count_rows, bodies):
+            assert rows == linked[name].markers, name
 
 
 def test_info_chip_cli(cached_cli):
@@ -644,9 +740,102 @@ def test_info_chip_detailed_writes_card_and_html_with_reference_rates(
     assert "Microarray RAW File Summary" in card_text
     assert "50.000%" in card_text
 
-    # --detailed and --list cannot be combined.
-    bad_rc, _, _ = cached_cli(["info", "chip", "--detailed", "--list"])
+    # --detailed with --list still requires --input.
+    bad_rc, _, bad_err = cached_cli(["info", "chip", "--detailed", "--list"])
     assert bad_rc == 2
+    assert "--input required with --detailed" in bad_err
+
+
+def test_info_chip_detailed_combined_with_list(tmp_path, cached_cli):
+    raw = tmp_path / "combined_sample.txt"
+    raw.write_text(
+        "# 23andMe raw data\n"
+        "# build 37\n"
+        "# rsid\tchromosome\tposition\tgenotype\n"
+        "rs1\t1\t1000\tAA\n"
+        "rs2\t1\t2000\tAG\n"
+        "rs3\t1\t3000\t--\n",
+        encoding="utf-8",
+    )
+
+    # 1. Combined --detailed --list with --outdir writes both HTML pages and merges details/metrics.
+    outdir = tmp_path / "out_both"
+    rc, stdout, stderr = cached_cli(
+        [
+            "info",
+            "chip",
+            "--input",
+            str(raw),
+            "--detailed",
+            "--list",
+            "--outdir",
+            str(outdir),
+            "--json",
+        ]
+    )
+    assert rc == 0, stderr
+    payload = json.loads(stdout)
+    details = payload["details"]
+    metrics = payload["metrics"]
+    assert details["totals"]["num_probes"] == 3
+    assert details["totals"]["nocalls"] == 1
+    assert details["detection"]["file"]["markers"] == 3
+    assert isinstance(details["revisions"], list) and len(details["revisions"]) > 0
+    assert metrics["probes"] == 3
+    assert metrics["revisions"] == len(details["revisions"])
+
+    raw_html = outdir / "combined_sample_raw_info.html"
+    list_html = outdir / "known_chips.html"
+    assert raw_html.is_file()
+    assert list_html.is_file()
+    outputs_by_role = {o["role"]: Path(o["path"]) for o in payload["outputs"]}
+    assert outputs_by_role == {
+        "raw_info_html": raw_html,
+        "chip_list_html": list_html,
+    }
+    assert (outdir / "manifests" / "combined_sample_raw_info.manifest.json").is_file()
+
+    # 2. Human text mode emits both detailed summary and known-chip catalogue.
+    rc_txt, stdout_txt, stderr_txt = cached_cli(
+        [
+            "info",
+            "chip",
+            "--input",
+            str(raw),
+            "--detailed",
+            "--list",
+            "--no-html",
+        ]
+    )
+    assert rc_txt == 0, stderr_txt
+    assert "MICROARRAY RAW RESULT FILE SUMMARY" in stdout_txt
+    assert "File: combined_sample.txt" in stdout_txt
+    assert "Known microarray chips (" in stdout_txt
+    assert not (tmp_path / "WGSEv6").exists()
+
+    # 3. Combined --detailed --list with --no-html and --outdir writes no HTML files.
+    no_html_dir = tmp_path / "out_no_html"
+    rc_nh, stdout_nh, stderr_nh = cached_cli(
+        [
+            "info",
+            "chip",
+            "--input",
+            str(raw),
+            "--detailed",
+            "--list",
+            "--no-html",
+            "--outdir",
+            str(no_html_dir),
+            "--json",
+        ]
+    )
+    assert rc_nh == 0, stderr_nh
+    nh_payload = json.loads(stdout_nh)
+    assert nh_payload["outputs"] == []
+    assert nh_payload["details"]["totals"]["num_probes"] == 3
+    assert nh_payload["metrics"]["revisions"] == len(nh_payload["details"]["revisions"])
+    assert not (no_html_dir / "combined_sample_raw_info.html").exists()
+    assert not (no_html_dir / "known_chips.html").exists()
 
 
 def test_info_chip_detailed_fasta_fallback_and_ancestry_format(tmp_path, cached_cli):
@@ -964,3 +1153,42 @@ def test_packaged_raw_export_cache_invalidates_on_corrections_only_change(
     )
     assert set(mtc._load_packaged_template_ids("23andMe_V3")) == {"rs1", "rs2"}
     assert calls == id_calls_before + 2
+
+
+def test_2606_packaged_templates_shares_one_context_across_modules(tmp_path) -> None:
+    """Importing packaged_templates in multiple modules must share one session Context."""
+    import subprocess
+    import sys
+
+    record = tmp_path / "context_ids.txt"
+    for name in ("test_mod_a.py", "test_mod_b.py"):
+        (tmp_path / name).write_text(
+            "from pathlib import Path\n"
+            "from tests.microarray_template_cache import (\n"
+            "    packaged_templates as packaged_templates,\n"
+            ")\n\n"
+            "def test_record(packaged_templates):\n"
+            f"    with Path({str(record)!r}).open('a', encoding='utf-8') as fh:\n"
+            "        fh.write(f'{id(packaged_templates)}\\n')\n",
+            encoding="utf-8",
+        )
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "--no-header",
+            "-o",
+            "addopts=",
+            str(tmp_path / "test_mod_a.py"),
+            str(tmp_path / "test_mod_b.py"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    ids = record.read_text(encoding="utf-8").splitlines()
+    assert len(ids) == 2
+    assert ids[0] == ids[1]

@@ -1,4 +1,4 @@
-"""Tests for Stage 4 of #2324: ``wgsextract raw compare`` (dFASTA-vs-dFASTA & dFASTA-vs-microarray)."""
+"""Tests for Stage 4 of #2324: ``wgsextract consensus compare`` (dFASTA-vs-dFASTA & dFASTA-vs-microarray)."""
 
 from __future__ import annotations
 
@@ -8,15 +8,18 @@ from pathlib import Path
 import pytest
 
 from tests.htslib_helpers import needs_htslib
+from tests.microarray_template_cache import (
+    packaged_templates as packaged_templates,
+)
 from wgsextract_cli import api
-from wgsextract_cli.api._specs.raw import RawCompareParams
+from wgsextract_cli.api._specs.consensus import ConsensusCompareParams
 from wgsextract_cli.core.utils import run_command
 
 
 @pytest.fixture
 def compare(packaged_templates: Context):
-    def run(params: RawCompareParams, **kwargs: object):
-        return packaged_templates.copy().run(api.raw.compare, params, **kwargs)
+    def run(params: ConsensusCompareParams, **kwargs: object):
+        return packaged_templates.copy().run(api.consensus.compare, params, **kwargs)
 
     return run
 
@@ -69,7 +72,9 @@ def test_raw_compare_dfasta_vs_dfasta_indexed_region_and_insertions(
     f2 = _bgzip_faidx(p2, tmp_path / "b.dfna.gz")
 
     outdir = tmp_path / "cmp_out"
-    res = api.raw.compare(RawCompareParams(input=f1, input2=f2, outdir=outdir))
+    res = api.consensus.compare(
+        ConsensusCompareParams(input=f1, input2=f2, outdir=outdir)
+    )
     assert res.exit_code == 0
     assert res.details["mode"] == "dfasta_vs_dfasta"
     totals = res.details["totals"]
@@ -95,8 +100,8 @@ def test_raw_compare_dfasta_vs_dfasta_indexed_region_and_insertions(
 
     # Regional slice chr1:1-5.
     reg_out = tmp_path / "reg_out"
-    reg = api.raw.compare(
-        RawCompareParams(
+    reg = api.consensus.compare(
+        ConsensusCompareParams(
             input=f1, input2=f2, region="chr1:1-5", outdir=reg_out, html=False
         )
     )
@@ -107,8 +112,8 @@ def test_raw_compare_dfasta_vs_dfasta_indexed_region_and_insertions(
 
     # Unindexed plain .dfna comparison matches indexed totals.
     plain_out = tmp_path / "plain_out"
-    plain_res = api.raw.compare(
-        RawCompareParams(input=p1, input2=p2, outdir=plain_out, html=False)
+    plain_res = api.consensus.compare(
+        ConsensusCompareParams(input=p1, input2=p2, outdir=plain_out, html=False)
     )
     assert plain_res.exit_code == 0
     assert plain_res.details["totals"] == totals
@@ -158,7 +163,9 @@ def test_raw_compare_dfasta_vs_microarray_both_orders(tmp_path: Path, compare) -
     )
 
     out1 = tmp_path / "order1"
-    r1 = api.raw.compare(RawCompareParams(input=dfna, input2=chip, outdir=out1))
+    r1 = api.consensus.compare(
+        ConsensusCompareParams(input=dfna, input2=chip, outdir=out1)
+    )
     assert r1.exit_code == 0
     assert r1.details["mode"] == "dfasta_vs_microarray"
     assert r1.details["build_mismatch"] is False
@@ -174,7 +181,9 @@ def test_raw_compare_dfasta_vs_microarray_both_orders(tmp_path: Path, compare) -
 
     # Reverse argument order: microarray first, dFASTA second.
     out2 = tmp_path / "order2"
-    r2 = compare(RawCompareParams(input=chip, input2=dfna, outdir=out2, html=False))
+    r2 = compare(
+        ConsensusCompareParams(input=chip, input2=dfna, outdir=out2, html=False)
+    )
     assert r2.exit_code == 0
     t2 = r2.details["totals"]
     assert t2["exact_matches"] == t1["exact_matches"]
@@ -193,7 +202,9 @@ def test_raw_compare_rejects_two_non_dfasta_files(tmp_path: Path) -> None:
     c2.write_text(
         "# rsid\tchromosome\tposition\tgenotype\nrs1\t1\t1\tAA\n", encoding="utf-8"
     )
-    res = api.raw.compare(RawCompareParams(input=c1, input2=c2), check=False)
+    res = api.consensus.compare(
+        ConsensusCompareParams(input=c1, input2=c2), check=False
+    )
     assert res.exit_code != 0
     assert res.error is not None
     assert "microarray compare" in res.error.message
@@ -224,8 +235,8 @@ def test_raw_compare_review_regressions(tmp_path: Path, compare) -> None:
     # 2. Mixed indexed + unindexed --region.
     f1 = _bgzip_faidx(p1, tmp_path / "f1.dfna.gz")
     out_mixed = tmp_path / "mixed_out"
-    res_mixed = api.raw.compare(
-        RawCompareParams(
+    res_mixed = api.consensus.compare(
+        ConsensusCompareParams(
             input=f1, input2=p2, region="chr1:1-3", outdir=out_mixed, html=False
         )
     )
@@ -237,11 +248,11 @@ def test_raw_compare_review_regressions(tmp_path: Path, compare) -> None:
         tm["insertion_matches"] == 1
     )  # pos 2 only; missing pos 3 ins contig not counted!
 
-    # 3. RawCompareParams default outdir -> WGSEv6/ beside --input + implied_paths.
-    default_params = RawCompareParams(input=f1, input2=p2, html=False)
+    # 3. ConsensusCompareParams default outdir -> WGSEv6/ beside --input + implied_paths.
+    default_params = ConsensusCompareParams(input=f1, input2=p2, html=False)
     assert default_params.output_folder() == f1.parent / "WGSEv6"
     assert ("outdir", f1.parent / "WGSEv6") in list(default_params.implied_paths())
-    res_default = api.raw.compare(default_params)
+    res_default = api.consensus.compare(default_params)
     assert res_default.exit_code == 0
     assert (f1.parent / "WGSEv6" / "f1_vs_f2_mismatches.tsv").is_file()
 
@@ -258,7 +269,7 @@ def test_raw_compare_review_regressions(tmp_path: Path, compare) -> None:
         newline="\n",
     )
     bad_reg = compare(
-        RawCompareParams(
+        ConsensusCompareParams(
             input=f1, input2=chip, region="chr99:1-5", outdir=tmp_path / "bad"
         ),
         check=False,
@@ -267,7 +278,7 @@ def test_raw_compare_review_regressions(tmp_path: Path, compare) -> None:
 
     chip_out = tmp_path / "chip_out"
     res_chip = compare(
-        RawCompareParams(input=f1, input2=chip, outdir=chip_out, html=False)
+        ConsensusCompareParams(input=f1, input2=chip, outdir=chip_out, html=False)
     )
     assert res_chip.exit_code == 0
     assert res_chip.details["build_mismatch"] is True

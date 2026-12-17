@@ -25,7 +25,6 @@ from wgsextract_cli.core.alignment.sequencing import (
     warn_mixed_platforms,
 )
 from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
-from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependency_checks import (
     get_tool_version,
     log_dependency_info,
@@ -71,7 +70,12 @@ from wgsextract_cli.core.variant_files import (
     ensure_vcf_prepared,
     verify_paths_exist,
 )
-from wgsextract_cli.core.vcf_input import select_vcf_input, vcf_input_option
+from wgsextract_cli.core.vcf_input import (
+    resolve_vcf_input as resolve_vcf_input,
+)
+from wgsextract_cli.core.vcf_input import (
+    select_vcf_input,
+)
 from wgsextract_cli.core.vcf_repair import ftdna_pipe_mode as ftdna_pipe_mode
 from wgsextract_cli.core.warnings import indexed_read_count, print_warning
 
@@ -93,24 +97,6 @@ def require_vcf_input(params: _VcfFileParams) -> str:
     if not chosen:
         raise UsageError(SHARED_LOG_MESSAGES["input_required"])
     return os.fspath(chosen)
-
-
-def resolve_vcf_input(args: argparse.Namespace) -> None:
-    """Leave set only the option naming the VCF the command reads, so that
-    only it is checked and recorded as an input: ``vcf_input`` (config
-    default_input_vcf when not given) or ``input``, as ``select_vcf_input``
-    picks; neither when ``vcf trio --proband`` names it. Idempotent."""
-    explicit: set[str] = getattr(args, "_explicit_dests", set())
-    if getattr(args, "vcf_input", None) is None and "vcf_input" not in explicit:
-        args.vcf_input = settings.get("default_input_vcf")
-    if getattr(args, "proband", None) or ftdna_pipe_mode(args):
-        args.input = args.vcf_input = None
-        return
-    option = vcf_input_option(args)
-    if option != "vcf_input":
-        args.vcf_input = None
-    if option != "input":
-        args.input = None
 
 
 def vcf_input_handler(
@@ -167,8 +153,12 @@ def caller_setup(
     Path(outdir).mkdir(parents=True, exist_ok=True)
     logging.debug(f"Output directory: {str(absolute_path(outdir))}")
 
+    header = get_bam_header(input_file)
     lib = ReferenceLibrary(
-        ref, calculate_bam_md5(input_file, None), input_path=input_file
+        ref,
+        calculate_bam_md5(input_file, header=header),
+        input_path=input_file,
+        header=header,
     )
     resolved_ref = lib.fasta
     logging.debug(f"Resolved reference: {resolved_ref}")

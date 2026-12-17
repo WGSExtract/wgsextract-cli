@@ -9,20 +9,24 @@ from unittest.mock import Mock
 import pytest
 import tomllib
 
+from tests._vcf_cli_helpers import cached_eager_parser, cached_lazy_parser
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.home_isolation import state_directory_setting
 from wgsextract_cli import api
 from wgsextract_cli.cli import bootstrap, parser
+from wgsextract_cli.cli.registration import serve as serve_registration
 from wgsextract_cli.commands import (
     _deps_status,
     examples,
     methylation,
-    serve,
 )
 from wgsextract_cli.core import (
     config,
+    gatk_engines,
     mimalloc,
     native_aligners,
     native_deepvariant,
+    optional_tools,
     process_registry,
     vep_engines,
 )
@@ -57,26 +61,26 @@ def test_parse_thread_count_rejects_invalid(value):
 def test_config_threads_auto_becomes_none_default(temp_config):
     temp_config.write_text('threads = "auto"\n', encoding="utf-8")
     config.reload_settings()
-    cli_parser, base_parser = parser.build_parser()
+    cli_parser, base_parser = cached_lazy_parser()
 
-    args, _ = parser.parse_args(cli_parser, base_parser, ["info"])
+    args, _ = parser.parse_args(cli_parser, base_parser, ["inspect"])
     assert args.threads is None
 
     args, explicit = parser.parse_args(
-        cli_parser, base_parser, ["--threads", "auto", "info"]
+        cli_parser, base_parser, ["--threads", "auto", "inspect"]
     )
     assert args.threads is None
     assert "threads" in explicit
 
-    args, _ = parser.parse_args(cli_parser, base_parser, ["info", "-t", "3"])
+    args, _ = parser.parse_args(cli_parser, base_parser, ["inspect", "-t", "3"])
     assert args.threads == 3
 
 
 def test_invalid_threads_flag_is_a_usage_error(temp_config):
     config.reload_settings()
-    cli_parser, base_parser = parser.build_parser()
+    cli_parser, base_parser = cached_lazy_parser()
     with pytest.raises(SystemExit) as exc:
-        parser.parse_args(cli_parser, base_parser, ["info", "--threads", "0"])
+        parser.parse_args(cli_parser, base_parser, ["inspect", "--threads", "0"])
     assert exc.value.code == 2
 
 
@@ -87,13 +91,13 @@ def test_invalid_config_threads_warns_and_allows_cli_override(
     temp_config.write_text(f"threads = {value}\n", encoding="utf-8")
     config.set_config_path(temp_config)
     config.reload_settings()
-    cli_parser, base_parser = parser.build_parser()
+    cli_parser, base_parser = parser.build_parser(lazy=True)
     assert "Ignoring invalid cpu_threads" in caplog.text
     assert str(temp_config) in caplog.text
-    args, _ = parser.parse_args(cli_parser, base_parser, ["info"])
+    args, _ = parser.parse_args(cli_parser, base_parser, ["inspect"])
     assert args.threads is None
     args, explicit = parser.parse_args(
-        cli_parser, base_parser, ["info", "--threads", "4"]
+        cli_parser, base_parser, ["inspect", "--threads", "4"]
     )
     assert args.threads == 4 and "threads" in explicit
 
@@ -124,7 +128,7 @@ def test_boolean_config_settings_require_toml_booleans(temp_config, key, value):
         ("server_port", "70000", "TOML integer from 0 to 65535"),
         ("server_max_jobs", "0", "TOML integer of at least 1"),
         ("server_max_downloads", "0", "TOML integer of at least 1"),
-        ("server_mcp_transport", '"tcp"', "one of stdio, http"),
+        ("server_mcp_transport", '"tcp"', "one of http"),
         ("microarray_quirks", '"Vendor"', "one of corrected, vendor"),
         ("dev", "true", r"\[dev\] table"),
         ("dev", "{ download_cache_ttl_seconds = 1.5 }", "non-negative TOML integer"),
@@ -163,9 +167,10 @@ def test_valid_config_types_preserve_values_and_defaults(temp_config):
 @pytest.mark.parametrize(
     ("key", "values"),
     [
-        ("server_mcp_transport", serve.MCP_TRANSPORTS),
+        ("server_mcp_transport", serve_registration.MCP_TRANSPORTS),
         ("methylation_context", methylation.CONTEXTS),
         ("vep_engine", vep_engines.ENGINE_NAMES),
+        ("gatk_engine", gatk_engines.ENGINE_NAMES),
         ("native_aligners", native_aligners.SETTINGS),
         ("mimalloc", mimalloc.SETTINGS),
         ("deepvariant_native", native_deepvariant.ENGINE_CHOICES),
@@ -276,8 +281,8 @@ def test_config_threads_retains_supported_numeric_string(temp_config):
     temp_config.write_text('cpu_threads = "4"\n', encoding="utf-8")
     config.reload_settings()
     assert config.settings["cpu_threads"] == "4"
-    cli_parser, base_parser = parser.build_parser()
-    args, _ = parser.parse_args(cli_parser, base_parser, ["info"])
+    cli_parser, base_parser = cached_lazy_parser()
+    args, _ = parser.parse_args(cli_parser, base_parser, ["inspect"])
     assert args.threads == 4
 
 
@@ -297,7 +302,7 @@ def test_save_config_rejects_invalid_threads_before_publication(temp_config):
     assert temp_config.read_text(encoding="utf-8") == "threads = 4\n"
 
 
-@pytest.mark.parametrize("command", [["--version"], ["help"], ["config"], ["info"]])
+@pytest.mark.parametrize("command", [["--version"], ["help"], ["config"], ["inspect"]])
 def test_config_load_errors_are_one_line_without_traceback(tmp_path, capsys, command):
     from wgsextract_cli.main import main
 
@@ -374,19 +379,13 @@ def test_1214_cli_rejects_malformed_toml(
     path.write_bytes(content)
     options = ["--config", str(path)] if explicit else []
 
-    result = subprocess.run(
-        [sys.executable, "-m", "wgsextract_cli.main", *options, "help"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-    )
+    returncode, _stdout, stderr = run_cli_in_process([*options, "help"])
 
-    assert result.returncode == 1
-    assert "Configuration error:" in result.stderr
-    assert str(path) in result.stderr
-    assert location in result.stderr
-    assert "Traceback" not in result.stderr
+    assert returncode == 1
+    assert "Configuration error:" in stderr
+    assert str(path) in stderr
+    assert location in stderr
+    assert "Traceback" not in stderr
 
 
 def test_save_config_clears_aliases_of_cleared_key(temp_config):
@@ -487,11 +486,11 @@ def test_config_with_utf8_bom_is_read_and_updated(temp_config):
 
 
 def test_full_help_unescapes_percent_signs(capsys):
-    cli_parser, _ = parser.build_parser()
+    cli_parser, _ = cached_eager_parser()
     parser.print_full_help(cli_parser)
     out = capsys.readouterr().out
     assert "%%" not in out
-    assert "smaller than BAM" in out
+    assert "(e.g. 0.1 for 10%)" in out
 
 
 def test_emoji_formatter_does_not_mutate_record():
@@ -539,7 +538,7 @@ def test_command_echo_and_streamed_stderr_redact_urls_but_execute_original(
 def test_windows_cleanup_terminates_tree_before_launcher_exits(monkeypatch):
     registry = process_registry.ProcessRegistry()
     proc = Mock(pid=1234)
-    proc.poll.side_effect = [None, 0]
+    proc.poll.side_effect = [None, 0, 0]
     registry.register_process("gatk", proc)
     run = Mock(return_value=subprocess.CompletedProcess([], 0))
     monkeypatch.setattr(process_registry, "uses_windows_processes", lambda: True)
@@ -564,6 +563,7 @@ def test_windows_cleanup_falls_back_when_taskkill_times_out(monkeypatch, caplog)
     registry = process_registry.ProcessRegistry()
     proc = Mock(pid=1234)
     proc.poll.return_value = None
+    proc.kill.side_effect = lambda: setattr(proc.poll, "return_value", -9)
     registry.register_process("gatk", proc)
     monkeypatch.setattr(process_registry, "uses_windows_processes", lambda: True)
     monkeypatch.setattr(
@@ -582,6 +582,11 @@ def test_windows_cleanup_falls_back_when_taskkill_times_out(monkeypatch, caplog)
 
 def test_deps_check_exits_nonzero_when_mandatory_missing(monkeypatch, capsys):
     monkeypatch.setattr(
+        optional_tools,
+        "locked_environment_download_bytes",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
         _deps_status,
         "check_all_dependencies",
         lambda: {
@@ -597,16 +602,17 @@ def test_deps_check_exits_nonzero_when_mandatory_missing(monkeypatch, capsys):
         },
     )
     with pytest.raises(api.CommandFailed, match="samtools") as failed:
-        api.deps.check(api.DepsCheckParams())
+        api.tools.check(api.ToolsCheckParams())
     assert failed.value.exit_code == 3
 
 
 def _download(root: Path, force: bool) -> None:
-    api.examples.download(
-        api.ExampleGenomeDownloadParams(
+    api.library.examples(
+        api.LibraryExamplesParams(
+            download=True,
             example_ids=("phase3-chrmt-vcf",),
             method="https",
-            target_root=root,
+            mygenomes_library=root,
             force=force,
         )
     )
@@ -691,14 +697,14 @@ def test_example_download_says_how_to_select_it_with_genome(
 @pytest.mark.parametrize(
     ("argv", "expected"),
     [
-        (["info", "--input", "a.cram", "coverage-sample"], "a.cram"),
-        (["--input", "a.cram", "info", "coverage-sample"], "a.cram"),
-        (["info", "coverage-sample", "--input", "a.cram"], "a.cram"),
-        (["--input", "a.cram", "info", "coverage-sample", "-i", "a.cram"], "a.cram"),
+        (["info", "--input", "a.cram", "chip"], "a.cram"),
+        (["--input", "a.cram", "qc", "coverage", "--quick"], "a.cram"),
+        (["qc", "coverage", "--quick", "--input", "a.cram"], "a.cram"),
+        (["--input", "a.cram", "qc", "coverage", "--quick", "-i", "a.cram"], "a.cram"),
     ],
 )
 def test_shared_options_apply_at_every_subcommand_level(argv, expected):
-    cli_parser, base_parser = parser.build_parser()
+    cli_parser, base_parser = cached_lazy_parser()
     args, explicit = parser.parse_args(cli_parser, base_parser, argv)
     assert args.input == expected
     assert "input" in explicit
@@ -707,11 +713,11 @@ def test_shared_options_apply_at_every_subcommand_level(argv, expected):
 @pytest.mark.parametrize(
     ("argv", "expected"),
     [
-        (["info", "--input", "x.bam"], None),
+        (["inspect", "--input", "x.bam"], None),
         (["--config", "a.toml", "info"], "a.toml"),
-        (["info", "--config=b.toml"], "b.toml"),
+        (["inspect", "--config=b.toml"], "b.toml"),
         (["--config", "a.toml", "info", "--config", "c.toml"], "c.toml"),
-        (["info", "--", "--config", "d.toml"], None),
+        (["inspect", "--", "--config", "d.toml"], None),
     ],
 )
 def test_config_path_from_argv(argv, expected):
@@ -743,15 +749,10 @@ def test_config_flag_reaches_the_cli(tmp_path):
         state_directory_setting(tmp_path) + f"output_directory = '{outdir}'\n",
         encoding="utf-8",
     )
-    result = subprocess.run(
-        [sys.executable, "-m", "wgsextract_cli.main", "--config", str(own), "config"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-    )
-    assert f"Config File:      {own.resolve()}" in result.stdout
-    assert "from-own-config" in result.stdout
+    returncode, stdout, stderr = run_cli_in_process(["--config", str(own), "config"])
+    assert returncode == 0, stderr
+    assert f"Config File:      {own.resolve()}" in stdout
+    assert "from-own-config" in stdout
 
 
 def test_version_flag(capsys):

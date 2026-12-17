@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { conversionRequiredCode } from "../../../app/shared/policy.ts";
   import { formatNumber, message } from "../locale.ts";
   import { getProgressClaims } from "../jobs/progress-claims.svelte.ts";
   import { isActive, makeJobId } from "./convert-jobs.ts";
@@ -39,7 +40,7 @@
   const staleReceipt = $derived(move?.state === "refused" && move.code === "verification_required");
   const unusableConversion = $derived(
     [
-      "conversion_required",
+      conversionRequiredCode(),
       "conversion_changed",
       "conversion_mismatch",
       "index_mismatch",

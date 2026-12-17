@@ -1,17 +1,20 @@
 """Offline disclosures for analysis runs and retries with a bounded public-data scope."""
 
+from __future__ import annotations
+
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 from wgsextract_cli.api._params import Params, with_config_defaults
-from wgsextract_cli.api._specs.ancestry import AncestryAdmixtureParams
-from wgsextract_cli.api._specs.health import HealthPgsParams
-from wgsextract_cli.api._specs.lineage import LineageMtParams, LineageYParams
 from wgsextract_cli.core import online_only
 
-from .catalog_sizes import transfer_bytes
+from .catalog_sizes import MAX_SAFE_INT, transfer_bytes
 
 if TYPE_CHECKING:
+    from wgsextract_cli.api._specs.ancestry import AncestryAdmixtureParams
+    from wgsextract_cli.api._specs.health import HealthPgsParams
+    from wgsextract_cli.api._specs.lineage import LineageMtParams, LineageYParams
+    from wgsextract_cli.api._specs.microarray import MicroarrayParams
     from wgsextract_cli.ydna.yleaf_native.trees import TreeDownloadAsset
 
 _PGS_SCORE_TERMS = "Individual scores may set their own terms; shown in the result"
@@ -50,11 +53,15 @@ def can_review(op: str, values: dict[str, object]) -> bool:
     if op == "lineage/mt":
         from wgsextract_cli.core import haplogrep_trees
 
-        tree_ids = _split_trees(values.get("tree"), haplogrep_trees.DEFAULT_TREE)
+        tree = values.get("tree")
+        if values.get("tree_file") is not None or not (
+            tree is None or isinstance(tree, str)
+        ):
+            return False
+        tree_ids = haplogrep_trees.selected_tree_ids(tree)
         known = set(haplogrep_trees.available_tree_ids())
         return (
-            values.get("tree_file") is None
-            and bool(tree_ids)
+            bool(tree_ids)
             and all(tid in known for tid in tree_ids)
             and any(tid in haplogrep_trees.TREE_IDS for tid in tree_ids)
         )
@@ -111,7 +118,7 @@ def input_header_build(path: Path) -> str | None:
         return assembly_of(header_lengths(header))
 
 
-def _yleaf_assets(params: LineageYParams) -> list["TreeDownloadAsset"]:
+def _yleaf_assets(params: LineageYParams) -> list[TreeDownloadAsset]:
     from wgsextract_cli.core import read_scope
     from wgsextract_cli.core.builds import build_from_path, canonical_build
     from wgsextract_cli.core.ref_library.assets import (
@@ -169,7 +176,7 @@ def _mt_files(params: LineageMtParams) -> list[tuple[str, Path]]:
         return []
     library = haplogrep_trees.reference_library_for(params.ref)
     files: list[tuple[str, Path]] = []
-    for tid in _split_trees(params.tree, haplogrep_trees.DEFAULT_TREE):
+    for tid in haplogrep_trees.selected_tree_ids(params.tree):
         if tid not in haplogrep_trees.MANIFEST["trees"]:
             continue
         tree = haplogrep_trees.tree_location(tid, library)
@@ -211,43 +218,100 @@ def _pgs_reference_files(params: HealthPgsParams) -> list[tuple[str, Path]]:
     ]
 
 
-def analysis_reference_files(params: Params) -> list[tuple[str, Path]]:
-    """Resolve the ancestry and PGS reference files an analysis may read."""
-    if isinstance(params, AncestryAdmixtureParams):
-        return _ancestry_reference_files(params)
-    if isinstance(params, HealthPgsParams):
-        from wgsextract_cli.commands.health.pgs import needs_calibration_reference
+def _pgs_needs_calibration(
+    params: HealthPgsParams, *, will_refresh: bool = False
+) -> bool | None:
+    from wgsextract_cli.core.pgs_reference import needs_calibration_reference_for
 
+    return needs_calibration_reference_for(
+        build=params.build,
+        scoring_file=params.scoring_file,
+        pgs_id=params.pgs_id,
+        pgs_ids=params.pgs_ids,
+        trait=params.trait,
+        outdir=params.outdir,
+        input_path=params.input,
+        will_refresh=will_refresh,
+    )
+
+
+def _microarray_reference_files(
+    params: MicroarrayParams,
+) -> list[tuple[str, Path]]:
+    from wgsextract_cli.core import aadr_resources
+    from wgsextract_cli.core.microarray.aadr import aadr_panel
+    from wgsextract_cli.core.ref_library.resolver import library_roots
+
+    raw_formats = params.formats
+    if not raw_formats:
+        return []
+    keys = [key.strip() for key in raw_formats.split(",") if key.strip()]
+    aadr_panels = [panel for key in keys if (panel := aadr_panel(key))]
+    if not aadr_panels:
+        return []
+    roots = library_roots(params.ref)
+    files: list[tuple[str, Path]] = []
+    if any(panel != "2m" for panel in aadr_panels):
+        ho_root = aadr_resources.resolve_aadr_resource_root(roots, "1240k")
+        if ho_root:
+            files.append(
+                (
+                    aadr_resources.AADR_ARCHIVE_URL,
+                    aadr_resources.aadr_ho_1240k_path(ho_root),
+                )
+            )
+    if "2m" in aadr_panels:
+        two_m_root = aadr_resources.resolve_aadr_resource_root(roots, "2m")
+        if two_m_root:
+            gz = aadr_resources.aadr_2m_path(two_m_root)
+            legacy = aadr_resources.aadr_legacy_2m_path(two_m_root)
+            target = gz if gz.is_file() or not legacy.is_file() else legacy
+            files.append((aadr_resources.AADR_ARCHIVE_URL, target))
+    return files
+
+
+def analysis_reference_files(params: Params) -> list[tuple[str, Path]]:
+    """Resolve the ancestry, PGS, and microarray AADR reference files an analysis may read."""
+    if params.COMMAND == "ancestry admixture":
+        return _ancestry_reference_files(cast("AncestryAdmixtureParams", params))
+    if params.COMMAND == "health pgs":
+        pgs_params = cast("HealthPgsParams", params)
         if (
-            needs_calibration_reference(params, will_refresh=params.download is True)
+            _pgs_needs_calibration(pgs_params, will_refresh=pgs_params.download is True)
             is not False
         ):
-            return _pgs_reference_files(params)
+            return _pgs_reference_files(pgs_params)
+    if params.COMMAND == "microarray":
+        return _microarray_reference_files(cast("MicroarrayParams", params))
     return []
 
 
 def analysis_files(params: Params) -> list[tuple[str, Path]]:
-    if isinstance(params, AncestryAdmixtureParams):
-        return _ancestry_reference_files(with_config_defaults(params))
-    if isinstance(params, LineageMtParams):
-        return _mt_files(params)
-    if isinstance(params, LineageYParams):
-        return _yleaf_files(params)
-    if not isinstance(params, HealthPgsParams):
+    if params.COMMAND == "ancestry admixture":
+        return _ancestry_reference_files(
+            with_config_defaults(cast("AncestryAdmixtureParams", params))
+        )
+    if params.COMMAND == "lineage mt":
+        return _mt_files(cast("LineageMtParams", params))
+    if params.COMMAND == "lineage y":
+        return _yleaf_files(cast("LineageYParams", params))
+    if params.COMMAND != "health pgs":
         return []
-    from wgsextract_cli.commands.health.pgs import (
-        needs_calibration_reference,
-        selected_pgs_ids,
-    )
     from wgsextract_cli.core import pgs
+    from wgsextract_cli.core.pgs_reference import select_pgs_ids
 
-    params = with_config_defaults(params)
+    pgs_params = with_config_defaults(cast("HealthPgsParams", params))
     files = []
-    if not params.scoring_file:
-        ids = selected_pgs_ids(params, strict=False)
+    if not pgs_params.scoring_file:
+        ids = select_pgs_ids(
+            pgs_id=pgs_params.pgs_id,
+            pgs_ids=pgs_params.pgs_ids,
+            trait=pgs_params.trait,
+            strict=False,
+        )
         if not ids:
             return []
-        folder = (params.outdir or params.input.parent) / "pgs_catalog"
+        folder = (pgs_params.outdir or pgs_params.input.parent) / "pgs_catalog"
         for id in ids:
             files.extend(
                 [
@@ -255,25 +319,25 @@ def analysis_files(params: Params) -> list[tuple[str, Path]]:
                     # The Catalog supplies the actual weights filename at run time.
                     (
                         f"{pgs.WEIGHTS_ROOT}/{id}/",
-                        folder / f"{id}_{params.build}.txt.gz",
+                        folder / f"{id}_{pgs_params.build}.txt.gz",
                     ),
                 ]
             )
-    if needs_calibration_reference(params, will_refresh=True) is not False:
-        files.extend(_pgs_reference_files(params))
+    if _pgs_needs_calibration(pgs_params, will_refresh=True) is not False:
+        files.extend(_pgs_reference_files(pgs_params))
     return files
 
 
 def analysis_transfer_size(
     params: Params, files: list[tuple[str, Path]], sizes: dict[str, int]
 ) -> int | None:
-    if isinstance(params, LineageMtParams):
+    if params.COMMAND == "lineage mt":
         from wgsextract_cli.core import haplogrep_trees
 
-        params = with_config_defaults(params)
-        if params.tree_file is not None:
+        mt_params = with_config_defaults(cast("LineageMtParams", params))
+        if mt_params.tree_file is not None:
             return None
-        tree_ids = _split_trees(params.tree, haplogrep_trees.DEFAULT_TREE)
+        tree_ids = haplogrep_trees.selected_tree_ids(mt_params.tree)
         total = 0
         for tree_id in tree_ids:
             if tree_id not in haplogrep_trees.MANIFEST["trees"]:
@@ -282,11 +346,11 @@ def analysis_transfer_size(
             if type(size) is not int or size <= 0:
                 return None
             total += size
-        return total or None
-    if isinstance(params, LineageYParams):
+        return total if 0 < total <= MAX_SAFE_INT else None
+    if params.COMMAND == "lineage y":
         known: dict[str, int] = {
             asset.url: asset.size
-            for asset in _yleaf_assets(params)
+            for asset in _yleaf_assets(cast("LineageYParams", params))
             if asset.size is not None
         }
         total = 0
@@ -295,7 +359,7 @@ def analysis_transfer_size(
             if type(value) is not int or value <= 0:
                 return None
             total += value
-        return total or None
+        return total if 0 < total <= MAX_SAFE_INT else None
     candidates: dict[Path, set[str]] = {}
     for source, target in files:
         candidates.setdefault(target, set()).add(source)
@@ -306,52 +370,57 @@ def analysis_transfer_size(
         if size is None:
             return None
         total += size
-    return total or None
+    return total if 0 < total <= MAX_SAFE_INT else None
 
 
 def _pinned_sizes() -> dict[str, int]:
     """Sizes the code pins for analysis downloads the mirror manifest lacks."""
-    from wgsextract_cli.core import ancestry_reference
+    from wgsextract_cli.core import ancestry_reference, pgs_reference
 
-    return dict(ancestry_reference.APPROX_DOWNLOAD_SIZES)
+    return {
+        **ancestry_reference.APPROX_DOWNLOAD_SIZES,
+        pgs_reference.URL: pgs_reference.SIZE,
+    }
 
 
 def analysis_licences(params: Params) -> list[str]:
-    if isinstance(params, AncestryAdmixtureParams):
+    if params.COMMAND == "ancestry admixture":
         from wgsextract_cli.core import ancestry_reference
 
         return [ancestry_reference.SOURCE]
-    if isinstance(params, HealthPgsParams):
-        from wgsextract_cli.commands.health.pgs import needs_calibration_reference
+    if params.COMMAND == "health pgs":
         from wgsextract_cli.core import ancestry_reference, pgs
 
-        params = with_config_defaults(params)
+        pgs_params = with_config_defaults(cast("HealthPgsParams", params))
         terms = (
             []
-            if params.scoring_file
+            if pgs_params.scoring_file
             else [pgs.CATALOG_DEFAULT_LICENSE, _PGS_SCORE_TERMS]
         )
-        if needs_calibration_reference(params, will_refresh=True) is not False:
+        if _pgs_needs_calibration(pgs_params, will_refresh=True) is not False:
             terms.append(ancestry_reference.SOURCE)
         return terms
-    if isinstance(params, LineageMtParams):
+    if params.COMMAND == "lineage mt":
         from wgsextract_cli.core import haplogrep_trees
 
-        params = with_config_defaults(params)
-        if params.tree_file is not None:
+        mt_params = with_config_defaults(cast("LineageMtParams", params))
+        if mt_params.tree_file is not None:
             return []
         licences: list[str] = []
-        for tree_id in _split_trees(params.tree, haplogrep_trees.DEFAULT_TREE):
+        for tree_id in haplogrep_trees.selected_tree_ids(mt_params.tree):
             if tree_id not in haplogrep_trees.MANIFEST["trees"]:
                 continue
             entry = haplogrep_trees.MANIFEST["trees"].get(tree_id, {})
             licence = entry.get("license")
             licences.append(str(licence) if licence else "licence: see source")
         return list(dict.fromkeys(licences))
-    if isinstance(params, LineageYParams):
+    if params.COMMAND == "lineage y":
+        y_params: Any = params
         return list(
             dict.fromkeys(
-                licence for asset in _yleaf_assets(params) for licence in asset.licenses
+                licence
+                for asset in _yleaf_assets(y_params)
+                for licence in asset.licenses
             )
         )
     return []

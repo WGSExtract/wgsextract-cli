@@ -7,9 +7,10 @@ import os
 import platform
 import random
 import shutil
+import threading
 import time
 from argparse import Namespace
-from functools import cache
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ import pytest
 
 from tests.disk_volumes import GIB, Volumes
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.fakes.gatk import FakeGatk
 from tests.fakes.in_process_callers import install_in_process_caller_fakes
 from tests.htslib_helpers import (
@@ -29,29 +31,42 @@ from tests.htslib_helpers import (
     write_fasta,
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from wgsextract_cli.cli.parser import build_parser, parse_args
+from tests.vcf_pipeline_helpers import (
+    fast_run_wgsextract as run_wgsextract,
+)
+from tests.vcf_pipeline_helpers import (
+    install_cached_build_parser,
+)
 from wgsextract_cli.commands.vcf import callers, gatk_scatter
-from wgsextract_cli.core import paths, resource_estimates
+from wgsextract_cli.core import paths, process_registry, resource_estimates, utils
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.main import main
 
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+_PYSAM_LOCK = threading.Lock()
 
 
 @pytest.fixture(autouse=True)
 def _fast_caller_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    prev_terminate = process_registry.terminate_trees
+
+    def _safe_terminate(processes: Sequence[Any]) -> None:
+        real = [proc for proc in processes if getattr(proc, "pid", 0) > 0]
+        if real:
+            prev_terminate(real)
+
+    monkeypatch.setattr(process_registry, "terminate_trees", _safe_terminate)
+    monkeypatch.setattr(utils, "terminate_trees", _safe_terminate)
     install_in_process_caller_fakes(monkeypatch)
-
-
-@cache
-def _cli_parser() -> tuple[Any, Any]:
-    return build_parser(lazy=True)
-
-
-def run_wgsextract(*argv: str) -> None:
-    args, _ = parse_args(*_cli_parser(), list(argv))
-    args.func(args)
+    install_cached_build_parser(monkeypatch)
 
 
 def _reference(tmp_path):
@@ -311,7 +326,37 @@ def test_worker_failure_stops_peers_and_preserves_existing_output(
 ):
     """chr1's worker and its Java child are stopped when chr2's fails; the
     previous VCF and index stay, and nothing is gathered."""
+    # Real two-process launcher+child tree where the launcher reaps its child
+    # (as GATK's Python wrapper does) and then stays alive so _stop_worker must
+    # genuinely terminate both child and launcher without stalling 4s on a zombie.
     gatk.set(on_contig={"chr2": "fail", "chr1": "hang"})
+    python_tool(
+        gatk.pids.parent,
+        "gatk",
+        f"""\
+import os, subprocess, sys, time
+
+args = sys.argv[1:]
+if args[:1] == ["--version"]:
+    print("The Genome Analysis Toolkit (GATK) v4.6.2.0")
+    sys.exit(0)
+if args[:1] == ["--java-options"]:
+    args = args[2:]
+opts = dict(zip(args[1::2], args[2::2]))
+intervals = open(opts["-L"], encoding="utf-8").read().split()
+pids_path = {str(gatk.pids)!r}
+if any(i.split(":")[0] == "chr1" for i in intervals):
+    java = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    with open(pids_path, "a", encoding="utf-8") as pids:
+        pids.write(f"{{os.getpid()}} {{java.pid}}\\n")
+    java.wait(timeout=60)
+    time.sleep(60)
+if any(i.split(":")[0] == "chr2" for i in intervals):
+    while not os.path.exists(pids_path):
+        time.sleep(0.01)
+    sys.exit("chr2 failed")
+""",
+    )
     output = tmp_path / "out" / "ultima_snp.indel.gatk.vcf.gz"
     output.parent.mkdir()
     output.write_text("existing output", encoding="utf-8")
@@ -442,7 +487,7 @@ def test_scatter_preflight_charges_staging_to_output_not_java_volume(
     ],
 )
 def test_2638_scatter_clips_boundary_spanning_indels_without_duplicates_or_sort_crash(
-    tmp_path, shards, shard_rows, expected
+    tmp_path, monkeypatch, shards, shard_rows, expected
 ):
     """Mid-contig scatter shards overlap on boundary-spanning deletions; each
     shard must keep only POS values it owns before `bcftools concat`."""
@@ -468,6 +513,49 @@ vcf = header + "".join(r + "\\n" for r in rows)
 subprocess.run([{bcftools!r}, "view", "-Oz", "-o", out], input=vcf, text=True, check=True)
 """,
     )
+    launcher_resolved = launcher.resolve()
+    header = (
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=3000>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+    )
+    if _pysam is not None:
+        prev_spawn = process_registry.ProcessRegistry.spawn
+
+        def _spawn(
+            self: process_registry.ProcessRegistry,
+            name: str,
+            cmd: Sequence[str],
+            *,
+            factory: Any = None,
+            **kwargs: Any,
+        ) -> Any:
+            if _pysam is None:
+                return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+            cmd_list = [str(part) for part in cmd]
+            if cmd_list and os.path.isabs(cmd_list[0]):
+                try:
+                    matched = Path(cmd_list[0]).resolve() == launcher_resolved
+                except OSError:
+                    matched = False
+                if matched and "-O" in cmd_list:
+                    out = cmd_list[cmd_list.index("-O") + 1]
+                    prefix = Path(out).name.split(".", 1)[0]
+                    rows = shard_rows[prefix]
+                    vcf = header + "".join(r + "\n" for r in rows)
+                    with _PYSAM_LOCK:
+                        with _pysam.BGZFile(out, "wb") as sink:
+                            sink.write(vcf.encode("utf-8"))
+                    out_stream, out_data = _deliver_stream(
+                        kwargs.get("stdout"), "", text=False, fallback_stream=None
+                    )
+                    return _CompletedProcess(
+                        cmd_list, 0, out_stream, None, stdout_data=out_data
+                    )
+            return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
+        monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
     work = tmp_path / "work"
     gatk_tmp = tmp_path / "gatk-tmp"
     out_dir = tmp_path / "out"

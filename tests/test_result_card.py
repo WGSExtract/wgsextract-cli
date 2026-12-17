@@ -1,43 +1,163 @@
 """Shareable result cards written by --card (<name>.card.html)."""
 
 import argparse
+import concurrent.futures
 import json
+import os
 import re
 import shutil
+import sys
 import threading
+import time as _real_time
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from jsonschema import Draft202012Validator
 
+from tests import smoke_utils
+from tests.fakes.in_process_cli import run_cli_in_process
 from tests.home_isolation import state_directory_setting
-from tests.server_fast_runtime import install_fast_server_workers, run_cli_process
-from tests.server_helpers import Mcp, _serve
-from tests.smoke_utils import ensure_fake_data
+from tests.server_helpers import Mcp, _serve, ensure_wgsextractd_binary
 from tests.tool_version_cache import install_tool_version_cache
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli import __version__
 from wgsextract_cli.cli.dispatch import dispatch_command
-from wgsextract_cli.core import read_scope, result_card, results
-from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.core import file_lock, read_scope, result_card, results
+from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.utils import WGSExtractError, run_command
 
-pytestmark = pytest.mark.shared_fake_data
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
 
 
 @pytest.fixture(autouse=True)
 def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    install_fast_server_workers(monkeypatch)
     install_tool_version_cache(monkeypatch)
     yield
 
 
+def _build_tiny_bam_fixture(root: Path) -> None:
+    """Create a tiny real indexed GRCh38-like BAM+FASTA with chr1 and chrM reads."""
+    ref = root / "fake_ref.fa"
+    bam = root / "fake.bam"
+    chr1_len = 1000
+    chrm_len = 16569
+    ref.write_text(
+        f">chr1\n{'ACGT' * (chr1_len // 4)}\n>chrM\n{'ACGT' * (chrm_len // 4)}A\n",
+        encoding="utf-8",
+    )
+    if _pysam is not None:
+        _pysam.faidx(str(ref))
+        header = {
+            "HD": {"VN": "1.6", "SO": "coordinate"},
+            "SQ": [
+                {"SN": "chr1", "LN": chr1_len},
+                {"SN": "chrM", "LN": chrm_len},
+            ],
+            "RG": [{"ID": "rg1", "SM": "fake", "PL": "ILLUMINA"}],
+        }
+        read_seq = "ACGT" * 25
+        qual = _pysam.qualitystring_to_array("I" * len(read_seq))
+        with _pysam.AlignmentFile(str(bam), "wb", header=header) as out:
+            for ref_id, name_prefix in ((0, "r_chr1"), (1, "r_chrM")):
+                for idx, pos in enumerate((100, 300)):
+                    seg = _pysam.AlignedSegment(out.header)
+                    seg.query_name = f"{name_prefix}_{idx}"
+                    seg.query_sequence = read_seq
+                    seg.flag = 0x1 | 0x2 | (0x40 if idx == 0 else 0x80)
+                    seg.reference_id = ref_id
+                    seg.reference_start = pos
+                    seg.mapping_quality = 60
+                    seg.cigar = [(0, len(read_seq))]
+                    seg.next_reference_id = ref_id
+                    seg.next_reference_start = 300 if idx == 0 else 100
+                    seg.template_length = 300 if idx == 0 else -300
+                    seg.query_qualities = qual
+                    seg.set_tag("RG", "rg1")
+                    out.write(seg)
+        _pysam.index(str(bam))
+        return
+    run_command(["samtools", "faidx", str(ref)])
+    read_seq = "ACGT" * 25
+    qual = "I" * len(read_seq)
+    sam = root / "fake.sam"
+    sam.write_text(
+        "@HD\tVN:1.6\tSO:coordinate\n"
+        f"@SQ\tSN:chr1\tLN:{chr1_len}\n"
+        f"@SQ\tSN:chrM\tLN:{chrm_len}\n"
+        "@RG\tID:rg1\tSM:fake\tPL:ILLUMINA\n"
+        f"r_chr1_0\t67\tchr1\t101\t60\t100M\t=\t301\t300\t{read_seq}\t{qual}\tRG:Z:rg1\n"
+        f"r_chr1_1\t131\tchr1\t301\t60\t100M\t=\t101\t-300\t{read_seq}\t{qual}\tRG:Z:rg1\n"
+        f"r_chrM_0\t67\tchrM\t101\t60\t100M\t=\t301\t300\t{read_seq}\t{qual}\tRG:Z:rg1\n"
+        f"r_chrM_1\t131\tchrM\t301\t60\t100M\t=\t101\t-300\t{read_seq}\t{qual}\tRG:Z:rg1\n",
+        encoding="utf-8",
+    )
+    run_command(["samtools", "view", "-b", "-o", str(bam), str(sam)])
+    sam.unlink()
+    run_command(["samtools", "index", str(bam)])
+
+
+@pytest.fixture(scope="session")
+def sample_bam_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Session-local xdist-shared read-only indexed BAM+FASTA for card tests."""
+    if not shutil.which("samtools"):
+        pytest.skip("samtools not found in PATH")
+    cache_root = shared_basetemp_cache(tmp_path_factory, "result-card-bam")
+    slot = cache_root / "v1"
+    required = ("fake.bam", "fake.bam.bai", "fake_ref.fa", "fake_ref.fa.fai")
+    if (slot / "complete").is_file() and all((slot / n).is_file() for n in required):
+        return slot
+    cache_root.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(slot) + ".lock"):
+        if not (
+            (slot / "complete").is_file()
+            and all((slot / n).is_file() for n in required)
+        ):
+            staging = cache_root / f"v1.{os.getpid()}.staging"
+            if staging.exists():
+                shutil.rmtree(staging)
+            staging.mkdir(parents=True)
+            try:
+                _build_tiny_bam_fixture(staging)
+                (staging / "complete").touch()
+                if slot.exists():
+                    shutil.rmtree(slot)
+                staging.replace(slot)
+            except BaseException:
+                shutil.rmtree(staging, ignore_errors=True)
+                raise
+    return slot
+
+
+@pytest.fixture(scope="session")
+def _shared_daemon_bin(tmp_path_factory: pytest.TempPathFactory) -> Path | None:
+    """Share one compiled wgsextractd binary across xdist workers in this run."""
+    if os.environ.get("WGSE_DAEMON_BIN") or os.environ.get("WGSEXTRACTD_BIN"):
+        return None
+    cache_root = shared_basetemp_cache(tmp_path_factory, "result-card-daemon")
+    binary_name = "wgsextractd.exe" if sys.platform == "win32" else "wgsextractd"
+    dest = cache_root / binary_name
+    if (cache_root / "complete").is_file() and dest.is_file():
+        return dest
+    cache_root.mkdir(parents=True, exist_ok=True)
+    with build_lock(str(dest) + ".lock"):
+        if not ((cache_root / "complete").is_file() and dest.is_file()):
+            built = ensure_wgsextractd_binary()
+            staging = cache_root / f"{binary_name}.{os.getpid()}.staging"
+            shutil.copy2(built, staging)
+            staging.replace(dest)
+            (cache_root / "complete").touch()
+    return dest
+
+
 def run_cli(args: list[str]) -> tuple[int, str, str]:
-    result = run_cli_process(args, timeout=120)
-    return result.returncode, result.stdout, result.stderr
+    return run_cli_in_process(args)
 
 
-CLI_ROOT = Path(__file__).resolve().parents[1]
-FAKE_DIR = CLI_ROOT / "out" / "fake_30x"
 VALIDATOR = Draft202012Validator(results.load_schema())
 
 
@@ -238,117 +358,146 @@ def test_settings_commands_write_no_card_even_when_asked(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
-def test_cli_report_only_info_gets_a_card_and_manifest(tmp_path):
+def test_cli_report_only_info_gets_a_card_and_manifest(tmp_path, sample_bam_dir):
     """`info` writes no manifest of its own; with --card it gets both, named
     after the input, so the card's full-path record sits beside it."""
-    if not shutil.which("samtools"):
-        pytest.skip("samtools not found in PATH")
-    ensure_fake_data(str(FAKE_DIR))
     rc, stdout, stderr = run_cli(
         [
-            "info",
+            "inspect",
             "--input",
-            str(FAKE_DIR / "fake.bam"),
+            str(sample_bam_dir / "fake.bam"),
             "--ref",
-            str(FAKE_DIR / "fake_ref.fa"),
+            str(sample_bam_dir / "fake_ref.fa"),
             "--outdir",
             str(tmp_path),
             "--card",
         ]
     )
     assert rc == 0, stderr
-    html = (tmp_path / "fake.bam_info.card.html").read_text(encoding="utf-8")
+    html = (tmp_path / "fake.bam_inspect.card.html").read_text(encoding="utf-8")
     assert_self_contained(html)
     # The printed summary is on the card, and so is the tool that made it.
     first_line = stdout.strip().splitlines()[0]
     assert first_line.split()[0] in html
-    assert "samtools" in html and str(FAKE_DIR) not in html
+    assert "samtools" in html and str(sample_bam_dir) not in html
     manifest = json.loads(
-        (tmp_path / "manifests" / "fake.bam_info.manifest.json").read_text(
+        (tmp_path / "manifests" / "fake.bam_inspect.manifest.json").read_text(
             encoding="utf-8"
         )
     )
     assert [o["role"] for o in manifest["outputs"]] == ["result_card"]
 
 
-def test_cli_result_card_setting_and_no_card_override(tmp_path):
-    if not shutil.which("samtools"):
-        pytest.skip("samtools not found in PATH")
-    ensure_fake_data(str(FAKE_DIR))
+def test_cli_result_card_setting_and_no_card_override(tmp_path, sample_bam_dir):
     config = tmp_path / "config.toml"
     config.write_text(
         state_directory_setting(tmp_path) + "result_card = true\n",
         encoding="utf-8",
     )
     base = ["--config", str(config), "reads", "extract", "--region", "mt", "--input"]
-    base += [str(FAKE_DIR / "fake.bam"), "--ref", str(FAKE_DIR / "fake_ref.fa")]
+    base += [
+        str(sample_bam_dir / "fake.bam"),
+        "--ref",
+        str(sample_bam_dir / "fake_ref.fa"),
+    ]
 
-    rc, _, stderr = run_cli([*base, "--outdir", str(tmp_path / "on")])
+    rc, _, stderr = smoke_utils.run_cli(
+        [*base, "--outdir", str(tmp_path / "on")], timeout=120
+    )
     assert rc == 0, stderr
     assert (tmp_path / "on" / "fake_mtDNA.bam.card.html").is_file()
 
-    rc, _, stderr = run_cli([*base, "--outdir", str(tmp_path / "off"), "--no-card"])
+    rc, _, stderr = smoke_utils.run_cli(
+        [*base, "--outdir", str(tmp_path / "off"), "--no-card"], timeout=120
+    )
     assert rc == 0, stderr
     assert not list((tmp_path / "off").glob("*.card.html"))
 
 
-def test_serve_jobs_write_a_card_when_the_request_asks(tmp_path):
+def test_serve_jobs_write_a_card_when_the_request_asks(
+    tmp_path, sample_bam_dir, _shared_daemon_bin, monkeypatch
+):
     """The desktop app runs Detailed Coverage as a `wgsextract serve` job,
     which skips CLI dispatch, and asks for a card per job (`?card=1`): only
     that job gets one, and a rerun asks again; `?card=0` overrides
     `serve --card`."""
-    if not shutil.which("samtools"):
-        pytest.skip("samtools not found in PATH")
-    ensure_fake_data(str(FAKE_DIR))
-    work, other = tmp_path / "work", tmp_path / "other"
+    if _shared_daemon_bin is not None:
+        monkeypatch.setenv("WGSE_DAEMON_BIN", str(_shared_daemon_bin))
+    ensure_wgsextractd_binary()
+    work, other, other2 = tmp_path / "work", tmp_path / "other", tmp_path / "other2"
     work.mkdir()
     other.mkdir()
-    card = work / "fake.bam_info.card.html"
-    with _serve(tmp_path, [work, other, FAKE_DIR]) as client:
-        status, plain = client.request(
-            "POST",
-            "/ops/info?wait=120",
-            {"input": str(FAKE_DIR / "fake.bam"), "outdir": str(other)},
-        )
-        assert (status, plain["status"]) == (200, "succeeded"), plain
-        assert not list(other.glob("*.card.html"))
-        params = {"input": str(FAKE_DIR / "fake.bam"), "outdir": str(work)}
-        status, job = client.request("POST", "/ops/info?wait=120&card=1", params)
-        assert (status, job["status"]) == (200, "succeeded"), job
-        card.unlink()
-        _, rerun = client.request("POST", f"/jobs/{job['id']}/rerun")
-        client.events(rerun["id"])
+    other2.mkdir()
+    card = work / "fake.bam_inspect.card.html"
+
+    def run_default_server():
+        with _serve(tmp_path, [work, other, sample_bam_dir], max_jobs=2) as client:
+            plain_params = {
+                "input": str(sample_bam_dir / "fake.bam"),
+                "outdir": str(other),
+            }
+            card_params = {
+                "input": str(sample_bam_dir / "fake.bam"),
+                "outdir": str(work),
+            }
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as inner:
+                plain_fut = inner.submit(
+                    client.request, "POST", "/ops/inspect?wait=120", plain_params
+                )
+                card_fut = inner.submit(
+                    client.request, "POST", "/ops/inspect?wait=120&card=1", card_params
+                )
+                status, plain = plain_fut.result()
+                assert (status, plain["status"]) == (200, "succeeded"), plain
+                assert not list(other.glob("*.card.html"))
+                status, job = card_fut.result()
+                assert (status, job["status"]) == (200, "succeeded"), job
+            card.unlink()
+            _, rerun = client.request("POST", f"/jobs/{job['id']}/rerun")
+            client.events(rerun["id"])
+            return job
+
+    def run_card_default_server():
+        with _serve(tmp_path / "s2", [other2, sample_bam_dir], card=True) as client:
+            params = {
+                "input": str(sample_bam_dir / "fake.bam"),
+                "outdir": str(other2),
+            }
+            return client.request("POST", "/ops/inspect?wait=120&card=0", params)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        default_fut = pool.submit(run_default_server)
+        override_fut = pool.submit(run_card_default_server)
+        job = default_fut.result()
+        override_status, override_job = override_fut.result()
+
     roles = {o["path"]: o["role"] for o in job["result"]["outputs"]}
     assert roles == {str(card): "result_card"}
     html = card.read_text(encoding="utf-8")
     assert_self_contained(html)
-    assert "Avg Read Length" in html and str(FAKE_DIR) not in html
+    assert "Avg Read Length" in html and str(sample_bam_dir) not in html
 
-    with _serve(tmp_path / "s2", [other, FAKE_DIR], card=True) as client:
-        params = {"input": str(FAKE_DIR / "fake.bam"), "outdir": str(other)}
-        status, job = client.request("POST", "/ops/info?wait=120&card=0", params)
-    assert (status, job["status"]) == (200, "succeeded"), job
-    assert not list(other.glob("*.card.html"))
+    assert (override_status, override_job["status"]) == (200, "succeeded"), override_job
+    assert not list(other2.glob("*.card.html"))
 
 
-def test_cli_info_without_outdir_puts_its_card_in_the_default_wgse_folder(tmp_path):
+def test_cli_info_without_outdir_puts_its_card_in_the_default_wgse_folder(
+    tmp_path, sample_bam_dir
+):
     """The desktop app runs `info --card` without --outdir; the card was
     skipped ("this run has no output folder") instead of going where outputs
     go by default, wgse/ beside the input."""
-    if not shutil.which("samtools"):
-        pytest.skip("samtools not found in PATH")
-    ensure_fake_data(str(FAKE_DIR))
     lab = tmp_path / "lab"
     lab.mkdir()
     for name in ("fake.bam", "fake.bam.bai"):
-        shutil.copy(FAKE_DIR / name, lab / name)
-    rc, _, stderr = run_cli(["info", "--input", str(lab / "fake.bam"), "--card"])
+        shutil.copy2(sample_bam_dir / name, lab / name)
+    rc, _, stderr = run_cli(["inspect", "--input", str(lab / "fake.bam"), "--card"])
     assert rc == 0, stderr
     assert "No result card written" not in stderr
-    card = lab / "WGSEv6" / "fake.bam_info.card.html"
+    card = lab / "WGSEv6" / "fake.bam_inspect.card.html"
     assert "Avg Read Length" in card.read_text(encoding="utf-8")
     manifest = json.loads(
-        (lab / "WGSEv6" / "manifests" / "fake.bam_info.manifest.json").read_text(
+        (lab / "WGSEv6" / "manifests" / "fake.bam_inspect.manifest.json").read_text(
             encoding="utf-8"
         )
     )
@@ -382,9 +531,17 @@ def test_analyze_does_not_take_its_steps_cards(tmp_path):
     assert [o.role for o in result.outputs] == ["mt_bam"]
 
 
-def test_concurrent_runs_never_pair_a_card_with_another_runs_manifest(tmp_path):
+def test_concurrent_runs_never_pair_a_card_with_another_runs_manifest(
+    tmp_path, monkeypatch
+):
     """PR #1143 review: concurrent `info` calls on one sample write the same
     card and manifest; interleaved, the card described another run."""
+    fast_time = SimpleNamespace(
+        monotonic=_real_time.monotonic,
+        time=_real_time.time,
+        sleep=lambda seconds: _real_time.sleep(min(seconds, 0.001)),
+    )
+    monkeypatch.setattr(file_lock, "time", fast_time)
     card = tmp_path / "s_info.card.html"
     barrier = threading.Barrier(2)
 
@@ -416,45 +573,43 @@ def test_server_job_card_stays_inside_the_allowed_folders(tmp_path):
     allowed, outside = tmp_path / "data", tmp_path / "outside"
     allowed.mkdir()
     (allowed / "s.bam").write_bytes(b"x")
-    result = results.CommandResult(command="info")
+    result = results.CommandResult(command="inspect")
     result.add_input(allowed / "s.bam")
     with read_scope.limited_to(lambda p: Path(p).is_relative_to(allowed)):
         assert result_card.card_path(result, outside) is None
         assert result.manifest_path() is None
         assert (
             result_card.card_path(result, allowed / "WGSEv6")
-            == allowed / "WGSEv6" / "s.bam_info.card.html"
+            == allowed / "WGSEv6" / "s.bam_inspect.card.html"
         )
 
 
-def test_read_only_mcp_with_card_still_saves_nothing(tmp_path):
+def test_read_only_mcp_with_card_still_saves_nothing(
+    tmp_path, sample_bam_dir, _shared_daemon_bin, monkeypatch
+):
     """PR #1143 review: `serve --mcp --card` without --allow-jobs promised to
     save nothing but wrote an `info` card and manifest."""
-    if not shutil.which("samtools"):
-        pytest.skip("samtools not found in PATH")
-    ensure_fake_data(str(FAKE_DIR))
+    if _shared_daemon_bin is not None:
+        monkeypatch.setenv("WGSE_DAEMON_BIN", str(_shared_daemon_bin))
     data = tmp_path / "data"
     data.mkdir()
     for name in ("fake.bam", "fake.bam.bai"):
-        shutil.copy2(FAKE_DIR / name, data / name)
+        shutil.copy2(sample_bam_dir / name, data / name)
     mcp = Mcp("--card", "--allow", str(data))
-    assert mcp.call("info", input=str(data / "fake.bam"))["isError"] is False
+    assert mcp.call("inspect", input=str(data / "fake.bam"))["isError"] is False
     assert mcp.close() == 0
     assert sorted(p.name for p in data.rglob("*")) == ["fake.bam", "fake.bam.bai"]
 
 
-def test_cli_card_never_replaces_the_run_log(tmp_path):
+def test_cli_card_never_replaces_the_run_log(tmp_path, sample_bam_dir):
     """PR #1143 review: a --log-file named like the card was replaced by the
     card while the run still wrote to it."""
-    if not shutil.which("samtools"):
-        pytest.skip("samtools not found in PATH")
-    ensure_fake_data(str(FAKE_DIR))
-    log = tmp_path / "fake.bam_info.card.html"
+    log = tmp_path / "fake.bam_inspect.card.html"
     rc, _, stderr = run_cli(
         [
-            "info",
+            "inspect",
             "--input",
-            str(FAKE_DIR / "fake.bam"),
+            str(sample_bam_dir / "fake.bam"),
             "--outdir",
             str(tmp_path),
             "--log-file",
@@ -500,28 +655,25 @@ def test_bam_and_cram_of_one_sample_get_cards_of_their_own(tmp_path):
     names = []
     for name in ("s.bam", "s.cram"):
         (tmp_path / name).write_bytes(b"x")
-        result = results.CommandResult(command="info")
+        result = results.CommandResult(command="inspect")
         result.add_input(tmp_path / name)
         card = result_card.card_path(result, tmp_path / "WGSEv6")
         assert card is not None
         names.append(card.name)
-    assert names == ["s.bam_info.card.html", "s.cram_info.card.html"]
+    assert names == ["s.bam_inspect.card.html", "s.cram_inspect.card.html"]
 
 
-def test_cli_status_runs_write_no_card(tmp_path):
-    """PR #1143 review: `info calculate-coverage --status` promises to write
+def test_cli_status_runs_write_no_card(tmp_path, sample_bam_dir):
+    """PR #1143 review: `qc coverage --status` promises to write
     nothing, but --card wrote a card and manifest."""
-    if not shutil.which("samtools"):
-        pytest.skip("samtools not found in PATH")
-    ensure_fake_data(str(FAKE_DIR))
     outdir = tmp_path / "out"
     run_cli(
         [
-            "info",
-            "calculate-coverage",
+            "qc",
+            "coverage",
             "--status",
             "--input",
-            str(FAKE_DIR / "fake.bam"),
+            str(sample_bam_dir / "fake.bam"),
             "--outdir",
             str(outdir),
             "--card",
@@ -536,7 +688,7 @@ def test_cli_missing_input_still_gets_a_failed_card(tmp_path):
     outdir = tmp_path / "results"
     rc, _, _ = run_cli(
         [
-            "info",
+            "inspect",
             "--input",
             str(tmp_path / "missing.bam"),
             "--outdir",
@@ -545,7 +697,7 @@ def test_cli_missing_input_still_gets_a_failed_card(tmp_path):
         ]
     )
     assert rc != 0
-    html = (outdir / "missing.bam_info.card.html").read_text(encoding="utf-8")
+    html = (outdir / "missing.bam_inspect.card.html").read_text(encoding="utf-8")
     assert "Failed" in html and str(tmp_path) not in html
 
 
@@ -707,7 +859,7 @@ def test_card_shows_model_tag_or_major_build_for_reference(
 ):
     ref = tmp_path / fasta_name
     ref.write_text(">chr1\nA\n", encoding="utf-8")
-    result = results.CommandResult("info")
+    result = results.CommandResult("inspect")
     result.set_reference(ref, build)
     html = result_card.render_card(result)
     assert f"Reference</th><td>{fasta_name}" in html

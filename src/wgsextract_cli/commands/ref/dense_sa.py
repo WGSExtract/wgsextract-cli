@@ -1,4 +1,4 @@
-"""``ref dense-sa``: build, list or delete wgse-bwa's optional dense
+"""``ref index --dense-sa``: build, list or delete wgse-bwa's optional dense
 suffix-array files beside a FASTA's BWA index (core/dense_suffix_array.py)."""
 
 import logging
@@ -7,10 +7,10 @@ from collections.abc import Iterator
 from os import fspath
 from pathlib import Path
 
-from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._ref_genomes import RefDenseSaParams
+from wgsextract_cli.api._ref_genomes import RefIndexParams
 from wgsextract_cli.core import dense_suffix_array, execution_context, online_only
 from wgsextract_cli.core.alignment.bwa_index import INDEX_SUFFIXES, has_index
+from wgsextract_cli.core.dense_suffix_array import _native_inputs
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.native_aligners import NativeAligner, NativeAlignerUnusable
 from wgsextract_cli.core.ref_library import removal as library_removal
@@ -34,7 +34,7 @@ def _size(size: int) -> str:
 _DISK_MARGIN_BYTES = 1 << 30
 
 
-def _fasta(params: RefDenseSaParams) -> str:
+def _fasta(params: RefIndexParams) -> str:
     if not params.ref:
         raise UsageError("--ref is required.")
     ref = fspath(params.ref)
@@ -50,32 +50,18 @@ def _build_or_none() -> NativeAligner | None:
         return None
 
 
-def _native_inputs(ref: str, *, probe: bool) -> Iterator[Path]:
-    # BWA tries opening .64.bwt before .bwt to choose the index prefix.
-    for prefix in (f"{ref}.64", ref):
-        bwt = Path(f"{prefix}.bwt")
-        yield bwt
-        if bwt.exists():
-            yield dense_suffix_array.sampling_index(prefix)
-            if probe:
-                yield from dense_suffix_array.side_files(prefix)
-
-
-def reference_read_paths(params: RefDenseSaParams, fasta: Path) -> Iterator[Path]:
+def reference_read_paths(params: RefIndexParams, fasta: Path) -> Iterator[Path]:
     """References dense-SA may open, excluding the FASTA used as a prefix."""
-    if params.delete:
-        return
-    ref = str(fasta)
-    files = dense_suffix_array.side_files(ref)
-    if params.list_files and files:
-        if _build_or_none() is not None:
-            yield from _native_inputs(ref, probe=True)
-        return
-    yield dense_suffix_array.sampling_index(ref)
-    if not params.list_files:
-        target = dense_suffix_array.side_file(ref, params.interval)
-        # Building replaces the target; the subsequent probe can read the others.
-        yield from (path for path in _native_inputs(ref, probe=True) if path != target)
+    return dense_suffix_array.dense_sa_read_paths(
+        fasta,
+        delete=params.delete,
+        list_files=params.list_files,
+        interval=(
+            params.interval
+            if params.interval is not None
+            else dense_suffix_array.DEFAULT_INTERVAL
+        ),
+    )
 
 
 def _readable_interval(native: NativeAligner, ref: str) -> int | None:
@@ -84,14 +70,19 @@ def _readable_interval(native: NativeAligner, ref: str) -> int | None:
     return dense_suffix_array.readable_interval(native, ref)
 
 
-def run_dense_sa(params: RefDenseSaParams) -> None:
+def run_dense_sa(params: RefIndexParams) -> None:
     ref = _fasta(params)
     if params.delete:
         _delete(ref)
     elif params.list_files:
         _list(ref)
     else:
-        _build(ref, params.interval, params.threads)
+        interval = (
+            params.interval
+            if params.interval is not None
+            else dense_suffix_array.DEFAULT_INTERVAL
+        )
+        _build(ref, interval, params.threads)
 
 
 def _delete(ref: str) -> None:
@@ -128,8 +119,8 @@ def _list(ref: str) -> None:
         )
         cost = f" ({_size(planned)})" if planned else ""
         human_output(
-            f"{ref} has no dense suffix-array files; `wgsextract ref dense-sa "
-            f"--ref {ref}` builds one{cost}."
+            f"{ref} has no dense suffix-array files; `wgsextract ref index "
+            f"--dense-sa --ref {ref}` builds one{cost}."
         )
     elif native is None:
         human_output("wgse-bwa 0.11.0 or later isn't installed, so none is read.")
@@ -154,7 +145,9 @@ def _build(ref: str, interval: int, threads: int | None) -> None:
     try:
         native = dense_suffix_array.build()
     except NativeAlignerUnusable as error:
-        raise MissingDependencyError(f"`ref dense-sa` needs {error}.") from error
+        raise MissingDependencyError(
+            f"`ref index --dense-sa` needs {error}."
+        ) from error
     planned = dense_suffix_array.planned_bytes(ref, interval)
     if planned is None:
         raise UsageError(
@@ -212,6 +205,3 @@ def _build(ref: str, interval: int, threads: int | None) -> None:
             reason="unusable",
             path=str(target),
         )
-
-
-cmd_dense_sa = cli_handler(RefDenseSaParams, run_dense_sa)

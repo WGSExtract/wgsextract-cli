@@ -22,13 +22,14 @@ from wgsextract_cli.core.ref_library.assets import reference_library_of
 from wgsextract_cli.core.region_selection import READS_EXTRACT_PRESETS
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.y_lineage_gate import Y_LINEAGE_COMMANDS
+from wgsextract_cli.policy import load_default_policy
 
 from .analysis_downloads import can_review
 from .download_jobs import is_download
 from .job_failure import advice_for, closing_notes
 from .job_identity import analysis_key
 from .job_paths import display_inputs
-from .operations import job_deletes_data
+from .operation_specs import job_deletes_data
 from .transport import Job as JobView
 from .transport import (
     JobDetail,
@@ -48,12 +49,11 @@ from .transport import (
 if TYPE_CHECKING:
     from wgsextract_cli.core.working_copies import WorkingCopyOverrides
 
-    from .job_queue import AnalysisBatch
     from .library_lineage import PathResolver
 
 FINISHED = frozenset({"succeeded", "failed", "cancelled", "interrupted"})
 RECORD_SCHEMA = "wgsextract.job/1"
-MAX_JOB_EVENTS = 1024
+MAX_JOB_EVENTS = load_default_policy().limits.jobs.max_job_events
 _VERBOSE_RESULT_FIELDS = ("provenance", "schema")
 
 
@@ -108,7 +108,6 @@ class Job:
     # The disclosed online-only files the user approved: the worker's
     # execution_context.approved_online_only.
     approved_online_only: tuple[str, ...] = field(default=(), repr=False)
-    batch: AnalysisBatch | None = field(default=None, repr=False)
     batch_member: bool = False
     invocation: JobInvocation | None = field(default=None, repr=False)
     origin: JobOrigin | None = None
@@ -195,7 +194,6 @@ class Job:
                 "approved_download_plan",
                 "approved_online_only",
                 "read_only",
-                "batch",
                 "_reference_identity",
             }
         }
@@ -271,7 +269,7 @@ class Job:
 
     def prepare_reference_identity(self, resolve: PathResolver) -> None:
         """Resolve guarded identity before publishing or indexing this record."""
-        if self.op == "ref/library" and self.is_download:
+        if self.op == "ref/get" and self.is_download:
             self._reference_identity = _reference_download(self.params, resolve)
 
     def detail(self) -> JobDetail:
@@ -316,6 +314,8 @@ class Job:
             data["origin"] = deepcopy(self.origin)
         if job_deletes_data(self.op, self.params):
             data["destructive"] = True
+        if selector := _recipe_selector(self.op, self.params):
+            data["recipe_selector"] = selector
         if advice := advice_for(self.status, self.error, self.exit_code, self.op):
             data["failure"] = advice
         return data
@@ -334,7 +334,7 @@ def supports_step_resume(params: Mapping[str, object]) -> bool:
 def _reference_download(
     params: Mapping[str, object], resolve: PathResolver
 ) -> ReferenceDownload | None:
-    selector, ref = params.get("install"), params.get("ref")
+    selector, ref = params.get("genome"), params.get("ref")
     if (
         not isinstance(selector, str)
         or not isinstance(ref, str)
@@ -386,7 +386,7 @@ def _missing_directory_target(path: Path) -> Path | None:
 def _reference_download_code(selector: str) -> str | None:
     if not selector.isdigit():
         return selector
-    from wgsextract_cli.commands.ref.library_commands import library_mirrors
+    from wgsextract_cli.core.ref_library.catalog import library_mirrors
 
     # Resolve only the display identity; retry must keep the numeric mirror selector.
     try:
@@ -463,6 +463,10 @@ def _recipe_selector(op: str, params: Mapping[str, object]) -> str | None:
         region = params.get("region")
         if isinstance(region, str) and region in READS_EXTRACT_PRESETS:
             return region
+    if op == "reads/convert":
+        to = params.get("to")
+        if isinstance(to, str) and to in ("cram", "bam", "fastq", "ubam"):
+            return to
     if op == "call/small":
         caller = params.get("caller")
         if isinstance(caller, str) and caller in (
@@ -480,6 +484,34 @@ def _recipe_selector(op: str, params: Mapping[str, object]) -> str | None:
         engine = params.get("engine")
         if isinstance(engine, str) and engine in ("variantqc", "granite"):
             return engine
+    if op == "qc/multiqc" and params.get("metrics_only") is True:
+        return "metrics"
+    if op == "reads/merge":
+        if (
+            params.get("merge_lanes")
+            or params.get("merge_runs")
+            or params.get("interleave")
+        ):
+            return "fastq"
+    if op == "reads/align":
+        species = params.get("species")
+        if isinstance(species, str) and species in ("dog", "cat"):
+            return species
+    if op == "qc/coverage" and params.get("quick") is True:
+        return "quick"
+    if op == "library/examples":
+        if params.get("test_genome") is True:
+            if params.get("delete") is True:
+                return "test-genome-delete"
+            if params.get("install") is True:
+                return "test-genome-install"
+            return "test-genome-status"
+        if params.get("download") is True:
+            return "download"
+    if op == "ref/index" and params.get("dense_sa"):
+        return "dense-sa"
+    if op == "ref/check" and params.get("count_ns"):
+        return "count-ns"
     return None
 
 

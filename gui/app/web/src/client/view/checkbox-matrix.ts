@@ -6,7 +6,7 @@ import { formatLabel, renderTooltip } from "../model.js";
 import { state } from "../state.js";
 import { renderActions } from "./actions.js";
 
-/** One tool's state as the matrix's data source reports it (the bundle's `deps list` transform). */
+/** One tool's state as the matrix's data source reports it (the bundle's `tools list` transform). */
 interface ToolState {
     status?: string;
     canInstall?: boolean;
@@ -37,7 +37,7 @@ function matrixRowIDs(matrix: ControlSpec): string[] {
  * A table of checkbox groups: one row per group (a tool), its action's button first, then one column per option id
  * (a variant type). A group without an option for a column leaves that cell empty, so only what the tool can do
  * is offered. A row whose `tools` are none of them installed is greyed out, its checkboxes and button disabled, and
- * says why: the CLI's `deps list` decides whether the tool can be installed here.
+ * says why: the CLI's `tools list` decides whether the tool can be installed here.
  */
 export function renderCheckboxMatrix(
     matrix: ControlSpec,
@@ -111,8 +111,8 @@ function toolStates(payload: DataSourcePayload | undefined): Map<string, ToolSta
 
 /**
  * Why a row can't run here, or undefined when one of its tools is installed (or it names none). Of its missing
- * tools, one deps install can install wins, then the CLI's reason one can't run on this computer. A row with
- * containerFallback (a caller the CLI can also run in Docker or Parabricks, which deps list doesn't report) is
+ * tools, one tools install can install wins, then the CLI's reason one can't run on this computer. A row with
+ * containerFallback (a caller the CLI can also run in Docker or Parabricks, which tools list doesn't report) is
  * greyed out only when every tool can't run on this computer.
  */
 export function unavailableReason(matrix: ControlSpec, row: ControlSpec, tools: Map<string, ToolState>): string | undefined {

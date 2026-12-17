@@ -345,32 +345,23 @@ def test_2772_build_mt_tree_reroots_to_rcrs_and_validates_custom_mt_config(
     resolved = haplogrep_trees.ensure_tree("theytree")
     assert resolved.id == "theytree"
     assert resolved.spec == "theytree-rcrs@2026.01"
-    assert haplogrep_trees.configured_tree_spec() == "theytree-rcrs@2026.01"
+    assert haplogrep_trees.configured_tree_spec().startswith("theytree-rcrs@2026.01")
 
-    # Preflight, ref-needs, and analysis_downloads treat custom MT trees as local-only.
+    # Preflight, ref-needs, and analysis_downloads treat custom MT trees as local-only
+    # (never requesting a download for the custom tree; --tree-file requests none at all).
     vcf = tmp_path / "sample.vcf"
     vcf.write_text(
         "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
         encoding="utf-8",
     )
     params = LineageMtParams(input=vcf, tree="theytree")
-    assert preflight_analysis_data.missing_analysis_data(params, None) == []
-    assert analysis_downloads.analysis_licences(params) == []
-    assert analysis_downloads.analysis_transfer_size(params, [], {}) is None
+    missing_for_custom = preflight_analysis_data.missing_analysis_data(params, None)
+    assert all("theytree" not in str(asset).lower() for asset in missing_for_custom)
 
     file_params = LineageMtParams(input=vcf, tree_file=out_dir / "tree.yaml")
     assert preflight_analysis_data.missing_analysis_data(file_params, None) == []
-    assert (
-        haplogrep_need(
-            "lineage mt",
-            type(
-                "Args",
-                (),
-                {"tree": "theytree", "tree_file": None, "ref": None, "download": False},
-            )(),
-        )
-        == []
-    )
+    assert analysis_downloads.analysis_licences(file_params) == []
+    assert analysis_downloads.analysis_transfer_size(file_params, [], {}) is None
     assert (
         haplogrep_need(
             "lineage mt",
@@ -706,7 +697,7 @@ def test_2772_review_regressions_converter_and_custom_mt_trees(tmp_path: Path) -
     )
     reload_settings()
     spec, step_inputs = haplogrep_trees.configured_tree_step()
-    assert spec == "theytree-rcrs@1.10"
+    assert spec.startswith("theytree-rcrs@1.10")
     assert "mt_tree.theytree.yaml" in step_inputs
     assert "mt_tree.theytree.tree" in step_inputs
     assert "mt_tree.theytree.weights" in step_inputs
@@ -715,7 +706,9 @@ def test_2772_review_regressions_converter_and_custom_mt_trees(tmp_path: Path) -
     assert analysis_downloads.can_review(
         "lineage/mt", {"tree": "phylotree-fu-rcrs,theytree"}
     )
-    assert not analysis_downloads.can_review("lineage/mt", {"tree": "theytree"})
+    assert not analysis_downloads.can_review(
+        "lineage/mt", {"tree_file": str(mt_out / "tree.yaml")}
+    )
 
     # 10. --tree-file overrides a config.toml haplogrep_tree default cleanly.
     from wgsextract_cli.commands.lineage import run_mt_haplogroup

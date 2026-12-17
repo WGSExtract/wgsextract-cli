@@ -219,10 +219,10 @@ def test_microarray_format_names_formats(capsys):
 @pytest.mark.parametrize(
     ("argv", "expected"),
     [
-        (["info"], None),
-        (["info", "--format", "parquet", "calculate-coverage"], "parquet"),
-        (["info", "calculate-coverage", "--format", "tsv"], "tsv"),
-        (["info", "coverage-sample"], None),
+        (["inspect"], None),
+        (["inspect", "--format", "parquet"], "parquet"),
+        (["qc", "coverage", "--format", "tsv"], "tsv"),
+        (["qc", "coverage", "--quick"], None),
     ],
 )
 def test_info_format_is_read_before_or_after_the_subcommand(argv, expected):

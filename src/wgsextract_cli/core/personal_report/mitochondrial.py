@@ -27,6 +27,7 @@ from wgsextract_cli.core.report_mitochondrial_documents import (
     ReportMitoTechnicalDocument,
     ReportMitoThresholdsDocument,
 )
+from wgsextract_cli.policy import clinical_disclaimer, default_clinical_disclaimer
 
 from .context import (
     NOT_ASSESSED,
@@ -41,23 +42,25 @@ from .context import (
 )
 
 MT_COMMAND = "lineage mt"
-ADVISORY = (
-    "Educational, for review with a clinician; not a prescribing instruction. "
-    "Confirm any detected variant in an accredited clinical laboratory before "
-    "acting on it. Heteroplasmy levels are measured in the sequenced sample "
-    "(usually blood) and can differ in other tissues and over time. 'Not "
-    "detected' rules out heteroplasmy of 10% or more only; 'not assessed' is "
-    "unknown, not a negative result."
-)
+ADVISORY = default_clinical_disclaimer("mitochondrial_advisory")
 _NOTES = {
-    "aminoglycoside": "CPIC knows no heteroplasmy level at which aminoglycosides "
-    "are safe, and treats a detected MT-RNR1 increased-risk variant at any level "
-    "like a homoplasmic one. Share with a clinician before aminoglycoside "
-    "antibiotics are considered.",
-    "disease": "Whether and how a pathogenic mtDNA variant causes disease depends "
-    "on its heteroplasmy level and the tissue; a level in blood need not match "
-    "affected tissues.",
+    "aminoglycoside": default_clinical_disclaimer("mitochondrial_aminoglycoside"),
+    "disease": default_clinical_disclaimer("mitochondrial_disease"),
 }
+
+
+def mitochondrial_advisory(
+    *,
+    region: str | None = None,
+    locale: str | None = "en",
+    os_locale: str | None = None,
+) -> str:
+    """Resolve the mitochondrial advisory through the offline (region, locale) cascade."""
+    return clinical_disclaimer(
+        "mitochondrial_advisory", region=region, locale=locale, os_locale=os_locale
+    )
+
+
 _BASIS = "mutserve level, depth and strand support at the reviewed variant"
 
 
@@ -288,7 +291,7 @@ def mitochondrial(ctx: _Context) -> ReportMitochondrialDocument:
             )
         )
     counts = {state: sum(s["state"] == state for s in sites) for state in mt.STATES}
-    section["advisory"] = ADVISORY
+    section["advisory"] = mitochondrial_advisory()
     section["technical"] = technical
     section["thresholds"] = ReportMitoThresholdsDocument(
         homoplasmic=mt.HOMOPLASMIC_LEVEL,

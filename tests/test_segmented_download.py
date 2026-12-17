@@ -9,9 +9,8 @@ from http.server import BaseHTTPRequestHandler
 import pytest
 
 from tests.http_server import DownloadHTTPServer, serving
-from tests.test_online_only_approvals import _offline
-from tests.test_online_only_files import _forbid_reads
-from wgsextract_cli.core import execution_context
+from tests.online_only_helpers import _forbid_reads, _offline
+from wgsextract_cli.core import download_progress, execution_context
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.download_progress import DownloadCancelled
 from wgsextract_cli.core.ref_library import downloads, segmented
@@ -28,6 +27,7 @@ class _Server:
     def __init__(self):
         self.drop = {}  # piece start -> times left to cut a response in it short
         self.busy = {}  # piece start -> times left to answer it with a status
+        self.stall_gate: dict[int, threading.Event] = {}
         self.ignore_ranges = False
         # (start, end) of each GET, logged before answering it: the client
         # can't finish a request before its entry exists, whereas a byte count
@@ -90,16 +90,27 @@ class _Server:
                     self.wfile.write(body[: len(body) // 2])
                     self.close_connection = True
                     return
+                if code == 206 and (gate := server.stall_gate.get(piece)) is not None:
+                    self.wfile.write(body[: len(body) // 2])
+                    self.wfile.flush()
+                    gate.wait(timeout=5.0)
+                    self.wfile.write(body[len(body) // 2 :])
+                    return
                 self.wfile.write(body)
 
         self.httpd = DownloadHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.httpd.server_port}{self.path}"
-        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        threading.Thread(
+            target=self.httpd.serve_forever,
+            kwargs={"poll_interval": 0.01},
+            daemon=True,
+        ).start()
 
 
 @pytest.fixture
 def server(monkeypatch):
     srv = _Server()
+    monkeypatch.setattr(download_progress, "SEGMENTED_SIZE_PROBES_ENABLED", True)
     monkeypatch.setattr(segmented, "ranged_revision", ranged_revision)
     monkeypatch.setattr(segmented, "SEGMENTED_MIN_SIZE", 1)
     monkeypatch.setattr(segmented, "SEGMENT_SIZE", 1000)
@@ -217,6 +228,7 @@ def test_download_file_reports_online_only_segment_checkpoint(
 def test_2471_resumed_segment_does_not_retry_refused_redirect(
     tmp_path, monkeypatch, caplog
 ):
+    monkeypatch.setattr(download_progress, "SEGMENTED_SIZE_PROBES_ENABLED", True)
     monkeypatch.setattr(segmented, "ranged_revision", ranged_revision)
     monkeypatch.setattr(segmented, "ATTEMPTS", 2)
     dest = tmp_path / "big.bin"
@@ -262,8 +274,10 @@ def test_a_server_that_ignores_ranges_gets_one_connection(server, tmp_path):
 
 
 def test_1210_segment_state_and_retry_log_do_not_keep_signed_url(
-    tmp_path, monkeypatch, caplog
+    server, tmp_path, monkeypatch, caplog
 ):
+    del server
+    monkeypatch.setattr(segmented, "SEGMENT_SIZE", len(DATA))
     with serving(DATA) as srv:
         srv.etags = True
         srv.get_errors["hs38.fa.gz"] = [503, 503]
@@ -300,6 +314,7 @@ def test_1210_segment_state_and_retry_log_do_not_keep_signed_url(
     ],
 )
 def test_1210_unusable_segment_state_restarts_download(tmp_path, damage, monkeypatch):
+    monkeypatch.setattr(download_progress, "SEGMENTED_SIZE_PROBES_ENABLED", True)
     monkeypatch.setattr(segmented, "ranged_revision", ranged_revision)
     monkeypatch.setattr(segmented, "SEGMENT_SIZE", 1000)
     dest = tmp_path / "hs38.fa.gz"
@@ -371,6 +386,7 @@ def test_1210_state_write_failure_preserves_segmented_error(
 def test_1210_failed_segment_checkpoint_cannot_resume_sparse_file_as_single(
     tmp_path, monkeypatch
 ):
+    monkeypatch.setattr(download_progress, "SEGMENTED_SIZE_PROBES_ENABLED", True)
     monkeypatch.setattr(segmented, "ranged_revision", ranged_revision)
     monkeypatch.setattr(segmented, "SEGMENTED_MIN_SIZE", 1)
     monkeypatch.setattr(segmented, "SEGMENT_SIZE", 1000)
@@ -452,3 +468,42 @@ def test_2364_segmented_download_never_writes_through_a_linked_partial(
 
     assert outside.read_bytes() == b"external data"
     assert not downloaded and not dest.exists()
+
+
+def test_segmented_download_expires_rate_and_eta_on_stall(
+    server, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(download_progress, "RATE_MIN_ELAPSED_SECONDS", 0.01)
+    monkeypatch.setattr(download_progress, "RATE_WINDOW_SECONDS", 0.08)
+    monkeypatch.setattr(segmented, "PROGRESS_POLL_SECONDS", 0.02)
+
+    gate = threading.Event()
+    server.stall_gate = {9000: gate}
+    saw_measured = threading.Event()
+    saw_expired = threading.Event()
+    events = []
+
+    def on_progress(event):
+        events.append(event)
+        if event.bytes_per_second is not None and event.eta_s is not None:
+            saw_measured.set()
+        elif (
+            saw_measured.is_set()
+            and event.bytes_done is not None
+            and event.bytes_done < len(DATA)
+            and event.bytes_per_second is None
+            and event.eta_s is None
+        ):
+            saw_expired.set()
+            gate.set()
+
+    dest = tmp_path / "big.bin"
+    try:
+        with execution_context.bound(progress=on_progress):
+            assert downloads.download_file(server.url, str(dest))
+    finally:
+        gate.set()
+
+    assert dest.read_bytes() == DATA
+    assert saw_measured.is_set()
+    assert saw_expired.is_set()

@@ -43,11 +43,13 @@ def test_master_switch_alone_does_not_prove_normal_policy(
 
 _FAKE_SSH = """
 import json, sys
-replies = json.load(open(sys.argv[1]))
-calls = sys.argv[1] + ".calls"
-with open(calls, "a") as log:
+from pathlib import Path
+replies = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+calls = Path(sys.argv[1] + ".calls")
+with calls.open("a", encoding="utf-8") as log:
     log.write(json.dumps({"command": sys.argv[2:], "stdin": sys.stdin.read()}) + "\\n")
-code, out, err = replies[min(len(open(calls).readlines()), len(replies)) - 1]
+line_count = len(calls.read_text(encoding="utf-8").splitlines())
+code, out, err = replies[min(line_count, len(replies)) - 1]
 sys.stdout.write(out)
 sys.stderr.write(err)
 sys.exit(code)

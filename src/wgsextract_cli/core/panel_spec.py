@@ -40,6 +40,7 @@ from typing import (
 
 from wgsextract_cli.core.output_schema import Constraints, Shape, output_schema
 from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.policy import default_clinical_disclaimer
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -48,13 +49,7 @@ else:  # pragma: no cover - Python 3.10
 
 SCHEMA_ID = "wgsextract.panel/1"
 SCHEMA_URN = "urn:wgsextract:schema:panel:1"
-DISCLAIMER = (
-    "Research use only; not a diagnosis. A research panel holds the genes, "
-    "sites and allele combinations its author chose to examine; a variant "
-    "that qualifies only passes the panel's filters, and nothing here says "
-    "that it causes or predicts any condition. Don't act on panel results "
-    "without a clinical genetics professional."
-)
+DISCLAIMER = default_clinical_disclaimer("panel")
 
 # The panel's coordinates, and the bundled annotation build each names.
 PANEL_BUILDS = {"GRCh38": "hg38", "GRCh37": "hg19", "CHM13v2.0": "t2t"}

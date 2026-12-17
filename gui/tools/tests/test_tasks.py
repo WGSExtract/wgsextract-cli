@@ -36,9 +36,7 @@ class TaskResolutionTests(unittest.TestCase):
 
     def test_lint_validates_every_example_bundle(self) -> None:
         validate = next(
-            command
-            for command in tasks.lint("")
-            if "bundle-validate-cli.js" in " ".join(command)
+            command for command in tasks.lint("") if "validate-bundle" in command
         )
         self.assertIn("examples/WGSExtract", validate)
         self.assertIn("tests/conformance/basic-bundle", validate)

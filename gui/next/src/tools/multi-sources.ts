@@ -75,7 +75,7 @@ const rules: Readonly<Record<string, SourceRule | undefined>> = {
     priorityOrder: true,
     guidance: "Choose two to ten files from one person on the same reference build, in priority order.",
   },
-  "analyze/comprehensive": {
+  "workflow/run": {
     field: "vcf_inputs",
     title: "Existing variant calls (optional)",
     accepts: "a VCF, gVCF or BCF",

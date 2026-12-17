@@ -54,6 +54,7 @@ export function createJobsStore(api: JobsApi) {
   const scope = new AbortController();
   let snapshot = $state.raw<readonly Job[]>([]);
   let loading = $state(true);
+  let complete = $state(false);
   let disconnected = $state(false);
   let updated = $state<number>();
   let snapshotRevision = $state(0);
@@ -229,6 +230,7 @@ export function createJobsStore(api: JobsApi) {
       try {
         const listed = await api.list(scope.signal, connect);
         if (scope.signal.aborted) return;
+        complete = api.lastListComplete?.() === true;
         let changed = updated === undefined || disconnected;
         const current = new SvelteSet(listed.map((job) => job.id));
         for (const id of jobs.keys()) {
@@ -359,6 +361,9 @@ export function createJobsStore(api: JobsApi) {
     },
     get loading() {
       return loading;
+    },
+    get complete() {
+      return complete;
     },
     get snapshot() {
       return snapshot;

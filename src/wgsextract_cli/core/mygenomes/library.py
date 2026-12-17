@@ -18,6 +18,7 @@ from wgsextract_cli.core.mygenomes.catalog import (
     Entry,
     library_root,
     load_entry,
+    load_entry_confined,
     path_key,
 )
 from wgsextract_cli.core.mygenomes.files import (
@@ -26,18 +27,28 @@ from wgsextract_cli.core.mygenomes.files import (
     ROLES,
     Origin,
     classify,
+    classify_stream,
     generated_origin,
     indexes_of,
     is_hidden,
     is_index,
+    needs_contents,
+    suffix_role,
 )
 from wgsextract_cli.core.mygenomes.outputs import RECORD_FOLDERS
-from wgsextract_cli.core.paths import is_cloud_offline, is_cloud_offline_path
+from wgsextract_cli.core.paths import (
+    is_cloud_offline,
+    is_cloud_offline_path,
+    is_reparse_link,
+    same_stat_file,
+)
 from wgsextract_cli.core.person_photo import detect_person_photo
+from wgsextract_cli.core.pinned_folder import PinnedFolder, StagedPathError, pin_folder
 from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE, SampleWorkspace
 from wgsextract_cli.core.utils import WGSExtractError
 
 _MAX_DEPTH = 3
+_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 
 
 def _has_data(folder: Path) -> bool:
@@ -56,19 +67,135 @@ def _has_data(folder: Path) -> bool:
         return False
 
 
+def _is_regular_non_link_child(folder: PinnedFolder, name: str) -> bool:
+    try:
+        info = folder.lstat(name)
+    except OSError:
+        return False
+    return not is_reparse_link(info) and stat.S_ISREG(info.st_mode)
+
+
+def _has_data_confined(folder: PinnedFolder) -> bool:
+    """No-follow equivalent of ``_has_data`` for an already-pinned directory."""
+    try:
+        for name in folder.iter_names():
+            if name.startswith("."):
+                continue
+            try:
+                info = folder.lstat(name)
+            except OSError:
+                continue
+            if is_reparse_link(info) or not stat.S_ISREG(info.st_mode):
+                continue
+            role = suffix_role(name)
+            if role in MAIN_ROLES:
+                return True
+            if needs_contents(name) and not is_cloud_offline(info):
+                try:
+                    fd = folder.open(name, os.O_RDONLY | _NONBLOCK)
+                except OSError:
+                    continue
+                try:
+                    opened = os.fstat(fd)
+                    if not stat.S_ISREG(opened.st_mode) or not same_stat_file(
+                        info, opened
+                    ):
+                        os.close(fd)
+                        continue
+                    with os.fdopen(fd, "rb") as stream:
+                        role, _ = classify_stream(stream, name)
+                except OSError:
+                    continue
+                except BaseException:
+                    os.close(fd)
+                    raise
+                if role in MAIN_ROLES:
+                    return True
+    except OSError:
+        return False
+    return False
+
+
 def entries(
     root: Path | None = None,
     *,
     include_removed: bool = False,
     unreadable: list[Path] | None = None,
+    no_follow: bool = False,
 ) -> list[Entry]:
     """Every entry: a folder with a catalog (or sample workspace), or an older
     --genome folder holding results, at most three folders deep.
 
     An entry whose catalog can't be read raises, unless ``unreadable`` is
-    given: then its folder is added there and the other entries are listed."""
+    given: then its folder is added there and the other entries are listed.
+    With ``no_follow`` true, root and child directories as well as catalog files
+    are traversed strictly without following symbolic links."""
     root = root or library_root()
     found: list[Entry] = []
+
+    if no_follow:
+        try:
+            root_pinned = pin_folder(root, resolve=False)
+        except FileNotFoundError:
+            return []
+        except StagedPathError:
+            raise
+        except OSError:
+            return []
+
+        def visit_confined(folder: PinnedFolder, prefix: str, depth: int) -> None:
+            try:
+                names = sorted(
+                    name for name in folder.iter_names() if not name.startswith(".")
+                )
+            except OSError:
+                return
+            for name in names:
+                try:
+                    info = folder.lstat(name)
+                except OSError:
+                    continue
+                if is_reparse_link(info) or not stat.S_ISDIR(info.st_mode):
+                    continue
+                try:
+                    child = folder.child(name)
+                except OSError:
+                    continue
+                with child:
+                    entry_id = f"{prefix}/{name}" if prefix else name
+                    has_cfg = _is_regular_non_link_child(child, GENOME_CONFIG_NAME)
+                    has_ws = _is_regular_non_link_child(child, WORKSPACE_FILE)
+                    # Refuse to read a symlinked genome-config.toml without following it.
+                    linked_cfg = False
+                    if not has_cfg:
+                        try:
+                            cfg_info = child.lstat(GENOME_CONFIG_NAME)
+                            linked_cfg = is_reparse_link(cfg_info) or not stat.S_ISREG(
+                                cfg_info.st_mode
+                            )
+                        except OSError:
+                            pass
+                    if linked_cfg:
+                        continue
+                    marked = has_cfg or has_ws
+                    if marked or (
+                        name != SINGLETS_FOLDER and _has_data_confined(child)
+                    ):
+                        try:
+                            loaded = load_entry_confined(child, entry_id)
+                        except (WGSExtractError, StagedPathError):
+                            if unreadable is None:
+                                raise
+                            unreadable.append(child.path)
+                            continue
+                        if include_removed or not loaded.removed:
+                            found.append(loaded)
+                    elif depth < _MAX_DEPTH:
+                        visit_confined(child, entry_id, depth + 1)
+
+        with root_pinned:
+            visit_confined(root_pinned, "", 1)
+        return found
 
     def visit(folder: Path, depth: int) -> None:
         if not read_scope.may_follow(folder):

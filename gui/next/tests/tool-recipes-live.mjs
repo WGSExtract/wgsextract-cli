@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
+import { taskOnlyTools } from "../src/tasks/registry.ts";
 import { catalog } from "../src/tools/catalog.ts";
 import { aadrSampleIdError, microarrayOutputPreview } from "../src/guided/microarray-formats.ts";
 import { hasOperationLabel, jobTitle } from "../src/jobs/details.ts";
@@ -38,14 +39,14 @@ const panelRegion = { help: [/panel/i, /restricts/i] };
 const variantInputOverride = { help: [/input file/i, /takes precedence/i] };
 const requiredCopy = {
   "reads/merge.sample": outputSample,
-  "bam/to-ubam.sample": outputSample,
-  "bam/unalign.se": { label: [/unpaired/i, /file name/i], help: [/output file/i, /without a mate/i] },
+  "reads/convert.sample": outputSample,
+  "reads/convert.se": { label: [/unpaired/i, /file name/i], help: [/output file/i, /without a mate/i] },
   "reads/extract.fastq": { label: [/also write fastq/i], help: [/also write/i, /singletons/i] },
   "reads/extract.poz": {
     label: [/restrict.*built-in y marker/i],
     help: [/only y reads/i, /combbed/i, /mcdonald/i, /poznik/i],
   },
-  "info/gene.export": { help: [/also write/i, /tsv/i, /filter/i] },
+  "lookup/gene.export": { help: [/also write/i, /tsv/i, /filter/i] },
   "lineage/mt.tree": { help: [/non-commercial/i] },
   "lineage/y.ancient": { help: [/ancient.dna marker tables/i, /low-pass/i] },
   "lineage/y.assume_reference": { help: [/bias/i, /unsafe/i] },
@@ -56,8 +57,8 @@ const requiredCopy = {
   "microarray.call_reasons": { help: [/also write/i, /why markers were left blank/i] },
   "consensus/to-gvcf.sample": { label: [/output vcf sample/i], help: [/genotype column/i, /output vcf/i] },
   "ref/index.ref": { label: [/reference fasta/i], help: [/index files.*alongside/i] },
-  "sample/unset.platform": { label: [/clear.*platform override/i], help: [/remove/i] },
-  "sample/unset.sex": { label: [/clear.*sex override/i], help: [/remove/i] },
+  "library/facts/unset.platform": { label: [/clear.*platform override/i], help: [/remove/i] },
+  "library/facts/unset.sex": { label: [/clear.*sex override/i], help: [/remove/i] },
   "health/pgs.scoring_file": { help: [/instead of a catalog score/i, /selected build/i] },
   "health/pgs.pgs_ids": { label: [/multiple catalog ids/i], help: [/one pgs catalog id per line/i, /order/i] },
   "health/pgs.keep_ambiguous": { help: [/forward strand was independently verified/i] },
@@ -98,7 +99,7 @@ import json
 import sys
 sys.path.insert(0, "src")
 from pathlib import Path
-from wgsextract_cli.api._specs.extract import REGION_FORMATS
+from wgsextract_cli.api._specs.reads import REGION_FORMATS
 from wgsextract_cli.api._params import param_fields
 from wgsextract_cli.api._specs.microarray import MicroarrayLiftoverParams, MicroarrayParams
 from wgsextract_cli.api.vcf_specs.calling import CALL_TYPES
@@ -162,9 +163,10 @@ build_choices = {
 }
 tokens = {
     **build_choices,
-    "extract/region.formats": REGION_FORMATS,
+    "report/hirisplex-s.build": ["GRCh37", "GRCh38", "CHM13v2.0"],
+    "reads/region.formats": REGION_FORMATS,
     "microarray.formats": list(microarray_formats(set(FORMAT_ALIASES) | set(requested))),
-    "report.gene_list": list(builtin_ids()),
+    "report/make.gene_list": list(builtin_ids()),
     "health/pgs.trait": list(CURATED),
     "call/all.types": CALL_TYPES,
     "annotate/chain.annotations": [*_VCF_STEPS, "vep", "gtex"],
@@ -255,7 +257,8 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
   const unindex = await describe("vcf/unindex");
   assert.equal(unindex.destructive, true, "Removing a variant index must remain a destructive operation");
   const expectedCopy = new Set(Object.keys(requiredCopy));
-  for (const { slug, ops } of catalog) {
+  const allTools = [...catalog, ...taskOnlyTools];
+  for (const { slug, ops } of allTools) {
     for (const op of slug === "scores" ? [scoresOp, ...ops] : ops) {
       const recipe = recipeFor(op, slug);
       assert.ok(recipe, `${slug} / ${op} has no presentation recipe`);
@@ -337,7 +340,7 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
     ].filter(Boolean)
   );
   const unusedDrops = new Set(Object.keys(caveatHelpDrops));
-  for (const { slug, ops } of catalog) {
+  for (const { slug, ops } of allTools) {
     for (const op of slug === "scores" ? [scoresOp, ...ops] : ops) {
       const { params } = await describe(op);
       for (const { name, schema, presentation, help } of resolveRows(params, recipeFor(op, slug), op)) {
@@ -386,7 +389,7 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
   for (const [name, byOp] of Object.entries(perOperationCopy))
     assert.deepEqual(Object.keys(byOp).sort(), [...(fieldUsers.get(name) ?? [])].sort(), `${name} operations`);
   for (const [op, description] of Object.entries(operations)) {
-    const slug = catalog.find(({ ops }) => ops.includes(op))?.slug;
+    const slug = allTools.find(({ ops }) => ops.includes(op))?.slug;
     for (const field of resolveRows(description.params, slug && recipeFor(op, slug), op)) {
       if (!strongCaution.test(`${field.schema["x-ui-help"] ?? field.schema.description ?? ""}`)) continue;
       assert.match(

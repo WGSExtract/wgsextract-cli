@@ -11,16 +11,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, TypedDict
 
-from wgsextract_cli.commands.ancestry.relate import (
+from wgsextract_cli.core.builds import build_from_chr1_length, canonical_build
+from wgsextract_cli.core.kinship import (
     CALLED_ONLY_MAX_HOM_REF,
     MIN_SHARED_SITES,
     relationship,
 )
-from wgsextract_cli.core.builds import build_from_chr1_length, canonical_build
 from wgsextract_cli.core.vcf_header import attributes
 
 from .library_browse import open_library_resource
-from .operations import RequestError
+from .request_errors import RequestError
 
 MAX_FILE_BYTES = 4 << 20
 MAX_TEXT_BYTES = 8 << 20

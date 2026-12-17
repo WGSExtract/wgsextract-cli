@@ -37,6 +37,7 @@ from wgsextract_cli.core.execution_context import (
 )
 from wgsextract_cli.core.gnomad_fields import GNOMAD_JOINT_FAF95
 from wgsextract_cli.core.network_policy import NetworkRestricted, require_network
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.pinned_folder import StagedPathError, open_staged
 from wgsextract_cli.core.process_registry import terminate_trees
@@ -117,7 +118,7 @@ def gnomad_table_header(path: str) -> GnomadTableHeader:
     """Read the column names and joint v4.1 build metadata."""
     joint = False
     schema = ""
-    with gzip.open(path, "rt", encoding="utf-8") as table:
+    with reference_read(path), gzip.open(path, "rt", encoding="utf-8") as table:
         for line in table:
             line = line.rstrip("\r\n")
             if line.startswith("#CHROM\t"):
@@ -133,6 +134,8 @@ def gnomad_table_header(path: str) -> GnomadTableHeader:
 def _installed_table_header(path: str) -> GnomadTableHeader:
     try:
         return gnomad_table_header(path)
+    except OnlineOnlyError:
+        raise
     except (OSError, EOFError, UnicodeError):
         return GnomadTableHeader((), False, "")
 

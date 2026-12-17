@@ -1,4 +1,4 @@
-"""`info gene` (#1166, the desktop app's offline gene page): one gene's span,
+"""`lookup gene` (#1166, the desktop app's offline gene page): one gene's span,
 transcripts, variants and exon coverage, from local files only."""
 
 from __future__ import annotations
@@ -7,7 +7,10 @@ import csv
 import gzip
 import json
 import shutil
+from collections.abc import Iterator
+from importlib import resources
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -17,9 +20,74 @@ from tests.smoke_utils import state_directory_setting
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vep_pgs_helpers import bgzip_index_fast, run_cli_in_process
 from wgsextract_cli.core import gene_map as gm
+from wgsextract_cli.core import panel
 from wgsextract_cli.core.gene_map import download_gene_maps
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+_ANNOTATIONS_CACHE: dict[str, panel.Annotations] = {}
+
+
+class _FilteredBytesResource:
+    def __init__(self, payload: bytes) -> None:
+        self._payload = payload
+
+    def read_bytes(self) -> bytes:
+        return self._payload
+
+
+class _FilteredFilesRoot:
+    def __init__(self, real_root: Any, target: str, payload: bytes) -> None:
+        self._real_root = real_root
+        self._target = target
+        self._payload = payload
+
+    def joinpath(self, *descendants: str) -> Any:
+        if len(descendants) == 1 and descendants[0] == self._target:
+            return _FilteredBytesResource(self._payload)
+        return self._real_root.joinpath(*descendants)
+
+
+_ORIG_LOAD_ANNOTATIONS = panel.load_annotations.__wrapped__
+
+
+def _load_brca_annotations(build: str) -> panel.Annotations:
+    """Invoke the real production ``panel.load_annotations`` parser on the
+    shipped gene table filtered to contigs, headers, and BRCA* rows."""
+    cached = _ANNOTATIONS_CACHE.get(build)
+    if cached is not None:
+        return cached
+    target = f"assets/panel/genes_{build}.tsv.gz"
+    real_files = resources.files
+    real_root = real_files("wgsextract_cli")
+    raw = gzip.decompress(real_root.joinpath(target).read_bytes())
+    filtered = b"".join(
+        line
+        for line in raw.splitlines(keepends=True)
+        if line.startswith((b"#", b"chrom\t")) or b"\tBRCA" in line
+    )
+    payload = gzip.compress(filtered, compresslevel=1)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(
+            panel.resources,
+            "files",
+            lambda pkg: (
+                _FilteredFilesRoot(real_root, target, payload)
+                if pkg == "wgsextract_cli"
+                else real_files(pkg)
+            ),
+        )
+        result = _ORIG_LOAD_ANNOTATIONS(build)
+    _ANNOTATIONS_CACHE[build] = result
+    return result
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _fast_brca_annotations() -> Iterator[None]:
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(panel, "load_annotations", _load_brca_annotations)
+        yield
+
 
 # BRCA1 in hg38 (minus strand); the bundled annotation spans 43044295-43170327.
 EXONS = ((43044294, 43045802), (43047642, 43047703), (43124016, 43125483))
@@ -136,7 +204,7 @@ def _vcf(tmp_path: Path, *, annotated: bool = True, second: str | None = None) -
 
 def _gene(config: Path, *args: str) -> dict:
     code, stdout, stderr = run_cli_in_process(
-        ["info", "gene", "--config", str(config), "--json", *args]
+        ["lookup", "gene", "--config", str(config), "--json", *args]
     )
     assert code == 0, stderr
     return json.loads(stdout)
@@ -179,7 +247,7 @@ def test_1900_multi_sample_commands_select_the_person_not_the_first_column(
     if selection == "explicit":
         args += ["--sample", sample]
     if command == "gene":
-        argv = ["info", "gene", "--gene", "BRCA1", "--json"]
+        argv = ["lookup", "gene", "--gene", "BRCA1", "--json"]
     else:
         argv = ["vcf", "export", "--no-sqlite", "--outdir", str(tmp_path / "tables")]
     code, stdout, stderr = run_cli_in_process([*argv, *args])
@@ -289,7 +357,7 @@ def test_1166_export_writes_one_filter_as_tsv(
 def test_1166_unknown_gene_is_a_usage_error(tmp_path: Path) -> None:
     code, _, stderr = run_cli_in_process(
         [
-            "info",
+            "lookup",
             "gene",
             "--config",
             str(_config(tmp_path, tmp_path)),

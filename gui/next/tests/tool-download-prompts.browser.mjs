@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { jobHref } from "../src/jobs/format.ts";
-import { taskHref, tasksHref, toolTaskHref } from "../src/tasks/routes.ts";
 import { launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
+
+const { taskHref, tasksHref, toolTaskHref } = await import("../src/tasks/routes.ts");
 
 const vcfLibrary = {
   people: [
@@ -51,12 +52,105 @@ async function routePgsMissing(page, op, extraDiagnostics = () => []) {
   );
 }
 
+const GUIDED_PREVIEW_ARGS = ["--mock-guided"];
+
+async function runConcurrent(promises) {
+  const results = await Promise.allSettled(promises);
+  const errors = results.filter((result) => result.status === "rejected").map((result) => result.reason);
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) throw new globalThis.AggregateError(errors, "Concurrent browser test flows failed");
+  return results.map((result) => result.value);
+}
+
+async function advancePoll(page, getCount, matchResponse, expectedIntervalMs) {
+  const before = getCount();
+  const maxBudgetMs = expectedIntervalMs + Math.min(1_000, expectedIntervalMs);
+  const tickMs = Math.min(500, Math.max(100, Math.floor(expectedIntervalMs / 2)));
+  const response = page.waitForResponse(matchResponse, { timeout: 5_000 });
+  void response.catch(() => undefined);
+  let advanced = 0;
+  while (getCount() === before && advanced < maxBudgetMs) {
+    await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+    if (getCount() > before) break;
+    const step = Math.min(tickMs, maxBudgetMs - advanced);
+    await page.clock.fastForward(step);
+    advanced += step;
+  }
+  assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
+  const settled = await response;
+  await settled.finished();
+  return settled;
+}
+
+async function triggerDebouncedEstimate(page, trigger, expectedDelayMs = 400, matchRequest = () => true) {
+  const maxBudgetMs = expectedDelayMs + Math.min(1_000, expectedDelayMs);
+  const tickMs = Math.min(200, Math.max(75, Math.floor(expectedDelayMs / 2)));
+  const isMatch = (request) =>
+    new URL(request.url()).pathname === "/v1/estimate" && request.method() === "POST" && matchRequest(request);
+  let startedRequest = null;
+  const onRequest = (request) => {
+    if (!startedRequest && isMatch(request)) startedRequest = request;
+  };
+  page.on("request", onRequest);
+  const response = page.waitForResponse(
+    (res) => (startedRequest ? res.request() === startedRequest : isMatch(res.request())),
+    { timeout: 5_000 }
+  );
+  void response.catch(() => undefined);
+  let paused = false;
+  try {
+    await trigger();
+    await page.evaluate(
+      () => new Promise((resolve) => globalThis.queueMicrotask(() => globalThis.queueMicrotask(resolve)))
+    );
+    if (!startedRequest) {
+      const startTime = await page.evaluate(() => Date.now());
+      const deadlineTime = startTime + maxBudgetMs;
+      let currentTime = startTime;
+      while (!startedRequest && currentTime < deadlineTime) {
+        const nextTime = Math.min(deadlineTime, currentTime + tickMs);
+        if (!paused) {
+          try {
+            await page.clock.pauseAt(nextTime);
+            paused = true;
+            currentTime = nextTime;
+          } catch (error) {
+            if (!/Cannot fast-forward to the past/i.test(String(error))) throw error;
+            currentTime = await page.evaluate(() => Date.now());
+            continue;
+          }
+        } else {
+          await page.clock.fastForward(nextTime - currentTime);
+          currentTime = nextTime;
+        }
+        await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+        if (startedRequest) break;
+      }
+      if (!startedRequest && paused) {
+        startedRequest = await page.waitForRequest(isMatch, { timeout: 150 }).catch(() => null);
+      }
+    }
+    assert.ok(startedRequest, `Expected /v1/estimate to start within ${maxBudgetMs}ms of fake time`);
+    if (paused) {
+      await page.clock.resume();
+      paused = false;
+    }
+    const settled = await response;
+    await settled.finished();
+    return settled;
+  } finally {
+    if (paused) await page.clock.resume().catch(() => undefined);
+    page.off("request", onRequest);
+  }
+}
+
 test(
   "#2202: annotation tool shows disclosure on missing data, decline sends nothing, accept downloads and enables Start",
   { timeout: 60_000 },
   async (t) => {
-    const url = await startPreview(t);
+    const url = await startPreview(t, GUIDED_PREVIEW_ARGS);
     const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1440, height: 900 } });
+    await page.clock.install();
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
@@ -128,7 +222,10 @@ test(
       route.fulfill({ json: { id: "clinvar-dl-1", op: "ref/clinvar", status: "succeeded", created: "2026-01-01" } })
     );
 
-    await page.goto(`${url}${fixtureToolHref("clinvar")}`);
+    await triggerDebouncedEstimate(page, async () => {
+      await page.goto(`${url}${fixtureToolHref("clinvar")}`);
+      await page.getByRole("region", { name: "Tool actions" }).waitFor();
+    });
     const actions = page.getByRole("region", { name: "Tool actions" });
     const review = actions.getByRole("button", { name: "Review download…" });
     await review.waitFor();
@@ -160,7 +257,7 @@ test(
     // Accept downloads ClinVar, rechecks preflight, and enables Start.
     mode = "full";
     await review.click();
-    await dialog.getByRole("button", { name: "Allow and download" }).click();
+    await triggerDebouncedEstimate(page, () => dialog.getByRole("button", { name: "Allow and download" }).click());
     await dialog.waitFor({ state: "hidden" });
     assert.equal(approvedCalls.length, 1);
     assert.equal(approvedCalls[0].approval, "clinvar-ticket-1");
@@ -176,8 +273,9 @@ test(
   "#2177 and #2463: first PGS run offers download and run only after unrelated errors clear",
   { timeout: 60_000 },
   async (t) => {
-    const url = await startPreview(t);
+    const url = await startPreview(t, GUIDED_PREVIEW_ARGS);
     const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1440, height: 900 } });
+    await page.clock.install();
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
@@ -241,7 +339,7 @@ test(
 
     await page.goto(`${url}${fixtureToolHref("pgs")}`);
     await page.getByLabel("Trait", { exact: true }).selectOption("height"); // locator-guard: dynamic — field label supplied by the PGS recipe
-    await page.getByText("GRCh37", { exact: true }).click();
+    await triggerDebouncedEstimate(page, () => page.getByText("GRCh37", { exact: true }).click());
 
     const actions = page.getByRole("region", { name: "Tool actions" });
     const review = actions.getByRole("button", { name: "Review download and run…" });
@@ -294,11 +392,8 @@ test(
   "#2202: lineage Y-DNA and microarray tools offer consent-gated download prompts",
   { timeout: 60_000 },
   async (t) => {
-    const url = await startPreview(t);
-    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1440, height: 900 } });
-    await page.addInitScript(() => {
-      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
-    });
+    const url = await startPreview(t, GUIDED_PREVIEW_ARGS);
+    const browser = await launchBrowser(t);
     const ops = {
       "lineage/y": {
         op: "lineage/y",
@@ -311,81 +406,101 @@ test(
         params: { properties: { input: { type: "string", format: "path" }, formats: { type: "string" } } },
       },
     };
-    const launches = [];
-    await page.route("**/v1/library*", (route) => route.fulfill({ json: vcfLibrary }));
-    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: Object.values(ops) } }));
-    await page.route("**/v1/ops/**", (route) => {
-      const key = route.request().url().split("/v1/ops/")[1];
-      return route.fulfill({ json: ops[key] });
-    });
-    await page.route("**/v1/system", (route) => route.fulfill({ json: { logical_cpus: 4 } }));
-    await page.route("**/v1/estimate*", (route) => {
-      const { op } = route.request().postDataJSON();
-      return route.fulfill({
-        json: {
-          ready: false,
-          diagnostics: [
-            {
-              code: "analysis_data_missing",
-              field: "input",
-              severity: "error",
-              message: `Missing local analysis data for ${op}.`,
-              download: { kind: "analysis", id: op, label: op },
-            },
-          ],
-          steps: [],
-          uncertainty: [],
-        },
-      });
-    });
-    await page.route("**/api/next/references/download", async (route) => {
-      const body = route.request().postDataJSON();
-      if (body.approval) {
-        launches.push(body);
-        await route.fulfill({ json: { job: { id: `job-${body.id.replace("/", "-")}` } } });
-        return;
-      }
-      await route.fulfill({
-        json: {
-          consent: {
-            mode: "low",
-            approval: `ticket-${body.id}`,
-            origins:
-              body.id === "microarray"
-                ? ["https://ftp.ncbi.nlm.nih.gov"]
-                : ["https://github.com", "https://release-assets.githubusercontent.com"],
-            folders: ["/fixtures/references"],
-            files:
-              body.id === "microarray" ? ["GCF_000001405.40_GRCh38.p14_genomic.fna.gz"] : ["yfull-tree-14.06.0.tar.gz"],
-            downloadBytes: 25_000_000,
-            licences:
-              body.id === "microarray" ? ["NCBI: public domain"] : ["CC-BY-4.0 tree; CC-BY-SA YBrowse positions"],
-          },
-        },
-      });
-    });
-    await page.route("**/api/next/jobs/job-*", (route) => {
-      const id = route.request().url().split("/api/next/jobs/")[1].split("?")[0];
-      const op = id.includes("microarray") ? "microarray" : "lineage/y";
-      return route.fulfill({ json: { id, op, status: "succeeded", created: "2026-01-01", finished: "2026-01-01" } });
-    });
-
-    for (const [slug, opId, host, licence] of [
+    const cases = [
       ["y-haplogroup", "lineage/y", "https://github.com", "CC-BY-4.0 tree; CC-BY-SA YBrowse positions"],
       ["microarray", "microarray", "https://ftp.ncbi.nlm.nih.gov", "NCBI: public domain"],
-    ]) {
-      await page.goto(`${url}${fixtureToolHref(slug)}`);
-      const actions = page.getByRole("region", { name: "Tool actions" });
-      await actions.getByRole("button", { name: "Review download and run…" }).click();
-      const dialog = page.getByRole("dialog", { name: "Review download and run" });
-      await dialog.getByText(host, { exact: true }).waitFor();
-      await dialog.getByText(licence, { exact: true }).waitFor();
-      await dialog.getByRole("button", { name: "Allow download and run" }).click();
-      await dialog.waitFor({ state: "hidden" });
-      await actions.getByRole("link", { name: "View result" }).waitFor();
-      assert.equal(launches.at(-1).id, opId);
-    }
-    assert.equal(launches.length, 2);
+    ];
+    const launches = await runConcurrent(
+      cases.map(async ([slug, opId, host, licence]) => {
+        const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+        try {
+          await page.clock.install();
+          await page.addInitScript(() => {
+            globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+          });
+          const pageLaunches = [];
+          await page.route("**/v1/library*", (route) => route.fulfill({ json: vcfLibrary }));
+          await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: Object.values(ops) } }));
+          await page.route("**/v1/ops/**", (route) => {
+            const key = route.request().url().split("/v1/ops/")[1];
+            return route.fulfill({ json: ops[key] });
+          });
+          await page.route("**/v1/system", (route) => route.fulfill({ json: { logical_cpus: 4 } }));
+          await page.route("**/v1/estimate*", (route) => {
+            const { op } = route.request().postDataJSON();
+            return route.fulfill({
+              json: {
+                ready: false,
+                diagnostics: [
+                  {
+                    code: "analysis_data_missing",
+                    field: "input",
+                    severity: "error",
+                    message: `Missing local analysis data for ${op}.`,
+                    download: { kind: "analysis", id: op, label: op },
+                  },
+                ],
+                steps: [],
+                uncertainty: [],
+              },
+            });
+          });
+          await page.route("**/api/next/references/download", async (route) => {
+            const body = route.request().postDataJSON();
+            if (body.approval) {
+              pageLaunches.push(body);
+              await route.fulfill({ json: { job: { id: `job-${body.id.replace("/", "-")}` } } });
+              return;
+            }
+            await route.fulfill({
+              json: {
+                consent: {
+                  mode: "low",
+                  approval: `ticket-${body.id}`,
+                  origins:
+                    body.id === "microarray"
+                      ? ["https://ftp.ncbi.nlm.nih.gov"]
+                      : ["https://github.com", "https://release-assets.githubusercontent.com"],
+                  folders: ["/fixtures/references"],
+                  files:
+                    body.id === "microarray"
+                      ? ["GCF_000001405.40_GRCh38.p14_genomic.fna.gz"]
+                      : ["yfull-tree-14.06.0.tar.gz"],
+                  downloadBytes: 25_000_000,
+                  licences:
+                    body.id === "microarray" ? ["NCBI: public domain"] : ["CC-BY-4.0 tree; CC-BY-SA YBrowse positions"],
+                },
+              },
+            });
+          });
+          await page.route("**/api/next/jobs/job-*", (route) => {
+            const id = route.request().url().split("/api/next/jobs/")[1].split("?")[0];
+            const op = id.includes("microarray") ? "microarray" : "lineage/y";
+            return route.fulfill({
+              json: { id, op, status: "succeeded", created: "2026-01-01", finished: "2026-01-01" },
+            });
+          });
+
+          await triggerDebouncedEstimate(page, async () => {
+            await page.goto(`${url}${fixtureToolHref(slug)}`);
+            await page.getByRole("region", { name: "Tool actions" }).waitFor();
+          });
+          const actions = page.getByRole("region", { name: "Tool actions" });
+          await actions.getByRole("button", { name: "Review download and run…" }).click();
+          const dialog = page.getByRole("dialog", { name: "Review download and run" });
+          await dialog.getByText(host, { exact: true }).waitFor();
+          await dialog.getByText(licence, { exact: true }).waitFor();
+          await dialog.getByRole("button", { name: "Allow download and run" }).click();
+          await dialog.waitFor({ state: "hidden" });
+          await actions.getByRole("link", { name: "View result" }).waitFor();
+          assert.equal(pageLaunches.at(-1).id, opId);
+          return pageLaunches;
+        } finally {
+          await page.close();
+        }
+      })
+    );
+    assert.equal(launches.flat().length, 2);
   }
 );
 
@@ -393,8 +508,9 @@ test(
   "#2224: uncertain download approval retains approval UUID and blocks new submissions until recovery confirms",
   { timeout: 60_000 },
   async (t) => {
-    const url = await startPreview(t);
+    const url = await startPreview(t, GUIDED_PREVIEW_ARGS);
     const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1440, height: 900 } });
+    await page.clock.install();
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
@@ -466,7 +582,7 @@ test(
 
     await page.goto(`${url}${fixtureToolHref("pgs")}`);
     await page.getByLabel("Trait", { exact: true }).selectOption("height"); // locator-guard: dynamic — field label supplied by the PGS recipe
-    await page.getByText("GRCh37", { exact: true }).click();
+    await triggerDebouncedEstimate(page, () => page.getByText("GRCh37", { exact: true }).click());
 
     const actions = page.getByRole("region", { name: "Tool actions" });
     const review = actions.getByRole("button", { name: "Review download and run…" });
@@ -508,8 +624,9 @@ test(
   "#2224: returning during an approved download POST offers recovery for its UUID",
   { timeout: 60_000 },
   async (t) => {
-    const url = await startPreview(t);
+    const url = await startPreview(t, GUIDED_PREVIEW_ARGS);
     const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1440, height: 900 } });
+    await page.clock.install();
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
@@ -565,7 +682,7 @@ test(
     await page.goto(`${url}${tool}`);
     async function selectRun() {
       await page.getByLabel("Trait", { exact: true }).selectOption("height"); // locator-guard: dynamic — field label supplied by the PGS recipe
-      await page.getByText("GRCh37", { exact: true }).click();
+      await triggerDebouncedEstimate(page, () => page.getByText("GRCh37", { exact: true }).click());
     }
     await selectRun();
     const actions = page.getByRole("region", { name: "Tool actions" });
@@ -606,8 +723,9 @@ test(
   "#2224: an accepted resource download keeps Recheck disabled until its job finishes",
   { timeout: 60_000 },
   async (t) => {
-    const url = await startPreview(t);
+    const url = await startPreview(t, GUIDED_PREVIEW_ARGS);
     const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1440, height: 900 } });
+    await page.clock.install();
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
@@ -620,6 +738,7 @@ test(
       },
     };
     let finished = false;
+    let jobPolls = 0;
 
     await page.route("**/v1/library*", (route) => route.fulfill({ json: vcfLibrary }));
     await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [op] } }));
@@ -664,18 +783,22 @@ test(
         },
       });
     });
-    await page.route("**/api/next/jobs/clinvar-slow-1*", (route) =>
-      route.fulfill({
+    await page.route("**/api/next/jobs/clinvar-slow-1*", (route) => {
+      jobPolls += 1;
+      return route.fulfill({
         json: {
           id: "clinvar-slow-1",
           op: "ref/clinvar",
           status: finished ? "succeeded" : "running",
           created: "2026-01-01",
         },
-      })
-    );
+      });
+    });
 
-    await page.goto(`${url}${fixtureToolHref("clinvar")}`);
+    await triggerDebouncedEstimate(page, async () => {
+      await page.goto(`${url}${fixtureToolHref("clinvar")}`);
+      await page.getByRole("region", { name: "Tool actions" }).waitFor();
+    });
     const actions = page.getByRole("region", { name: "Tool actions" });
     await actions.getByRole("button", { name: "Review download…" }).click();
     const dialog = page.getByRole("dialog", { name: "Download NCBI ClinVar?" });
@@ -687,6 +810,13 @@ test(
     assert.equal(await actions.getByRole("button", { name: "Recheck" }).isDisabled(), true);
 
     finished = true;
+    await advancePoll(
+      page,
+      () => jobPolls,
+      (response) =>
+        new URL(response.url()).pathname === "/api/next/jobs/clinvar-slow-1" && response.request().method() === "GET",
+      600
+    );
     await page.waitForFunction(() => {
       const buttons = [...document.querySelectorAll("button")];
       const start = buttons.find((b) => b.textContent?.trim() === "Annotate with ClinVar");
@@ -696,8 +826,9 @@ test(
 );
 
 test("#2463: DNA-test gates analysis downloads and keeps the review open", { timeout: 60_000 }, async (t) => {
-  const url = await startPreview(t, ["--mock-guided"]);
+  const url = await startPreview(t, GUIDED_PREVIEW_ARGS);
   const page = await (await launchBrowser(t)).newPage();
+  await page.clock.install();
   let inputBlocked = true;
   await page.route("**/v1/estimate", (route) =>
     route.fulfill({
@@ -732,12 +863,20 @@ test("#2463: DNA-test gates analysis downloads and keeps the review open", { tim
   );
 
   await page.goto(`${url}${taskHref("microarray")}`);
-  await page.getByRole("textbox", { name: "Made from" }).fill("/data/calls.vcf.bgz");
+  await triggerDebouncedEstimate(
+    page,
+    () => page.getByRole("textbox", { name: "Made from" }).fill("/data/calls.vcf.bgz"),
+    250
+  );
   const review = page.getByRole("button", { name: "Review download and run…" });
   await review.waitFor();
   assert.equal(await review.isDisabled(), true);
   inputBlocked = false;
-  await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("wgse:dependency-recheck")));
+  await triggerDebouncedEstimate(
+    page,
+    () => page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("wgse:dependency-recheck"))),
+    250
+  );
   await review.click();
   const dialog = page.getByRole("dialog", { name: "Review download and run" });
   await dialog.waitFor();
@@ -753,8 +892,9 @@ test(
   "#2463: returning to Guided ancestry recovers the approved run even after preflight clears",
   { timeout: 60_000 },
   async (t) => {
-    const url = await startPreview(t, ["--mock-guided"]);
+    const url = await startPreview(t, GUIDED_PREVIEW_ARGS);
     const page = await (await launchBrowser(t)).newPage();
+    await page.clock.install();
     page.setDefaultTimeout(12_000);
     const id = "7e80215c-ff08-47dd-8bb8-80cb36413d8b";
     const posted = Promise.withResolvers();
@@ -808,7 +948,7 @@ test(
     const path = taskHref("haplogroups");
     await page.goto(`${url}${path}`);
     const source = page.getByLabel("Made from");
-    await source.fill("/data/fixture.txt");
+    await triggerDebouncedEstimate(page, () => source.fill("/data/fixture.txt"), 250);
     const start = page.getByRole("button", { name: "Estimate Mixture" });
     await page.getByRole("button", { name: "Review download and run…" }).click();
     await page.getByRole("button", { name: "Allow download and run" }).click();

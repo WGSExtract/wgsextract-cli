@@ -5,7 +5,7 @@ public domain) and, beside the gene map, keeps every transcript on a primary
 contig as ``transcripts_<build>.bed.gz``: a BGZF BED12 with its tabix index,
 named ``SYMBOL|ACCESSION`` (igv splits BED columns on any white space), whose
 thickStart/thickEnd mark the CDS. The genome viewer draws it as a track and
-``info gene`` reads one gene's transcripts from it by region; nothing is
+``lookup gene`` reads one gene's transcripts from it by region; nothing is
 fetched when it is read.
 """
 

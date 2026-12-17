@@ -15,9 +15,9 @@ from typing import Any
 import psutil
 import pytest
 
-from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam, write_fasta
-from tests.server_fast_runtime import install_pixi_lock_cache
-from tests.server_helpers import _serve
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
+from tests.server_preflight_client import _serve
 from tests.test_server_preflight_yfull import (
     _HG38_HEADER,
     _cram_from_bam,
@@ -52,7 +52,6 @@ from wgsextract_cli.server import preflight_yfull
 
 @pytest.fixture(autouse=True)
 def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    install_pixi_lock_cache(monkeypatch)
     install_tool_version_cache(monkeypatch)
     yield
 
@@ -166,7 +165,7 @@ def test_2188_yfull_t2t_preflight_does_not_decode_cram_without_confirmed_ref(
     hidden = _tool_hider(monkeypatch)
     hidden.add("pbmm2")
 
-    # deps ready / command_tools preserves header-PL decisions without decoding records.
+    # tools ready / command_tools preserves header-PL decisions without decoding records.
     assert yfull_realign.yfull_realign_mapper(ont_cram) == "minimap2"
     assert yfull_realign.yfull_realign_mapper(pb_cram) == "minimap2"
     assert yfull_realign.yfull_realign_mapper(no_pl_cram) == "bwa"
@@ -178,7 +177,9 @@ def test_2188_yfull_t2t_preflight_does_not_decode_cram_without_confirmed_ref(
     assert decode_commands == []
 
     # Server preflight blocks on missing CRAM decoding reference without decoding records.
-    with _serve(tmp_path, [cram_dir, tmp_path / "refs"], network="off") as client:
+    with _serve(
+        tmp_path, [cram_dir, tmp_path / "refs"], network="off", in_process=True
+    ) as client:
         hidden.add("minimap2")
         for route in ("/estimate", "/estimate?check_dependencies=1"):
             status, ont_report = client.request(
@@ -257,7 +258,7 @@ def test_2188_yfull_t2t_preflight_does_not_decode_cram_without_confirmed_ref(
 def test_2188_yfull_deps_ready_resolves_cram_source_ref_from_library(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``deps ready`` resolves a paired PacBio CRAM's source FASTA from --ref <library> or default library."""
+    """``tools ready`` resolves a paired PacBio CRAM's source FASTA from --ref <library> or default library."""
     ref_lib = _install_t2t_library(tmp_path, monkeypatch)
     genomes = ref_lib / "genomes"
     source_fasta = write_fasta(
@@ -374,7 +375,7 @@ def test_2188_yfull_server_check_dependencies_does_not_resample_or_escape_scope(
     monkeypatch.setattr(subprocess, "Popen", _counting_popen)
     monkeypatch.setattr(server_preflight, "command_tools", _checking_command_tools)
 
-    with _serve(tmp_path, [allowed], network="off") as client:
+    with _serve(tmp_path, [allowed], network="off", in_process=True) as client:
         status, report = client.request(
             "POST",
             "/estimate?check_dependencies=1",
@@ -448,7 +449,7 @@ def test_2188_yfull_t2t_requires_minimap2_and_bwa_not_pbmm2_or_bwa_mem2(
     assert "minimap2" in pb_tools and "pbmm2" not in pb_tools
     assert "minimap2" in missing_tools(pb_opts, pb_tools, fresh=True)
 
-    with _serve(tmp_path, [allowed], network="off") as client:
+    with _serve(tmp_path, [allowed], network="off", in_process=True) as client:
         for route in ("/estimate", "/estimate?check_dependencies=1"):
             status, pb_blocked = client.request(
                 "POST",
@@ -675,7 +676,7 @@ def test_2188_yfull_estimate_kills_wrapped_samtools_grandchild_at_deadline(
 
     monkeypatch.setattr(preflight_yfull, "plan_yfull_realign", bounded_plan)
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         start = time.monotonic()
         status, report = client.request(
             "POST",
@@ -736,7 +737,7 @@ def test_2188_yfull_t2t_ultima_read_name_without_rg_pl_matches_runtime(
         "wgsextract_cli.server.preflight_yfull.tool_unsupported_reason",
         lambda tool: "GATK unsupported on Linux ARM64" if tool == "gatk" else None,
     )
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         status, se_blocked = client.request(
             "POST",
             "/estimate?check_dependencies=1",
@@ -806,7 +807,7 @@ def test_2188_yfull_t2t_unknown_rg_pl_does_not_probe_read_name(
 
     hidden = _tool_hider(monkeypatch)
     hidden.add("bwa")
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         status, blocked = client.request(
             "POST",
             "/estimate?check_dependencies=1",
@@ -881,7 +882,7 @@ def test_2228_yfull_pacbio_over_256_se_passes_without_bwa_and_mixed_still_blocks
     assert "minimap2" in tools and "bwa" not in tools
 
     hidden = _tool_hider(monkeypatch)
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         hidden.add("bwa")
         for route in ("/estimate", "/estimate?check_dependencies=1"):
             status, ready = client.request(
@@ -1080,7 +1081,7 @@ def test_2228_yfull_short_reads_over_256_paired_passes_and_mixed_past_256_blocks
     hidden = _tool_hider(monkeypatch)
     hidden.add("minimap2")
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         status, report = client.request(
             "POST",
             "/estimate?check_dependencies=1",
@@ -1182,7 +1183,7 @@ def test_2228_yfull_t2t_preflight_skips_qname_probe_for_mismatching_explicit_cra
     hidden = _tool_hider(monkeypatch)
     hidden.add("bwa")
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         for route in ("/estimate", "/estimate?check_dependencies=1"):
             status, report = client.request(
                 "POST",

@@ -2,7 +2,7 @@
 
 Each engine names its executable, where its cache lives under the VEP cache
 folder, and the VEP options it can't honour. ``annotate vep``, ``vep download``,
-``vep verify`` and ``deps check`` look the engine up here, so another engine
+``vep verify`` and ``tools check`` look the engine up here, so another engine
 (fastVEP, say) is one more entry plus its command and cache builder.
 """
 
@@ -21,6 +21,12 @@ ENGINE_NAMES = ("ensembl", "vep-rs")
 # publishes as a rapid release rather than in its numbered releases.
 CHM13 = "T2T-CHM13v2.0"
 ASSEMBLIES = ("GRCh37", "GRCh38", CHM13)
+
+# Ensembl's useast/asia web mirrors do not serve /pub (HTTP 403).
+VEP_MIRRORS = {
+    "uk": "https://ftp.ensembl.org/pub",
+    "ebi": "https://ftp.ebi.ac.uk/ensemblorg/pub",
+}
 
 
 @dataclass(frozen=True)

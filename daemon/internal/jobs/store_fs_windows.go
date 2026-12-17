@@ -36,3 +36,7 @@ func openRegularNoFollowInRoot(root *os.Root, name string, flag int, perm os.Fil
 	}
 	return f, info, nil
 }
+
+func openRegularFileReadOnly(path string, _ bool) (*os.File, error) {
+	return os.Open(path)
+}

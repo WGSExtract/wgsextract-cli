@@ -25,7 +25,7 @@ from wgsextract_cli.core.variant_files import (
     match_chromosome_name,
 )
 
-from .operations import PathGuard
+from .path_guard import PathGuard
 from .preflight_analysis_data import Asset
 from .repair_hints import fasta_index_hint, fasta_sidecars, reference_download_hint
 from .transport import Diagnostic
@@ -75,14 +75,12 @@ _VCF_SIGNATURE_OPERATIONS = frozenset({"microarray"})
 # from its header or name.
 _BASE_ARGS_OPERATIONS = frozenset(
     {
-        "bam/to-bam",
-        "bam/to-cram",
-        "bam/unalign",
+        "reads/convert",
         "reads/sort",
         "reads/subset",
         "reads/extract",
         "reads/unsort",
-        "extract/region",
+        "reads/region",
         "call/mt",
         "call/y",
         "consensus/mt",
@@ -99,6 +97,7 @@ def local_reference(
     operation: str,
     alignment: bool = True,
     dfasta: bool = False,
+    search_beside_input: bool | None = None,
 ) -> ProbedReference:
     """The FASTA ``operation``'s worker selects with ``ReferenceLibrary`` for
     ``input_path`` (or ``specified`` itself, as ``resolve_reference()`` falls
@@ -126,11 +125,16 @@ def local_reference(
                     resolved = None
                 if resolved:
                     ref_spec = Path(resolved)
+        beside = (
+            search_beside_input
+            if search_beside_input is not None
+            else operation not in _BASE_ARGS_OPERATIONS
+        )
         fasta, unconfirmed, needs_records, build = resolve_metadata_reference(
             ref_spec,
             md5_sig=md5_sig,
             header=header,
-            input_path=None if operation in _BASE_ARGS_OPERATIONS else input_path,
+            input_path=input_path if beside else None,
             probe=probe,
         )
         if unconfirmed is not None:
@@ -181,12 +185,12 @@ def t2t_diagnostics(
     prerequisites: set[Asset],
 ) -> list[Diagnostic]:
     """Check that T2T CHM13 v2.0 is installed and indexed for YFull realignment."""
-    from wgsextract_cli.commands._extract_yfull import (
+    from wgsextract_cli.core.ref_library.catalog import get_available_genomes
+    from wgsextract_cli.core.yfull_realign import (
         T2T_CODE,
         T2T_FASTA,
         find_t2t_reference,
     )
-    from wgsextract_cli.core.ref_library.catalog import get_available_genomes
 
     fasta = find_t2t_reference(specified, allowed=guard.allows)
     if fasta is None:

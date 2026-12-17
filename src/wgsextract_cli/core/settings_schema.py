@@ -22,6 +22,17 @@ from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.storage_options import WORKING_COPY_MODES
 from wgsextract_cli.core.thread_count import parse_thread_count
+from wgsextract_cli.policy import SUPPORTED_REGIONS, load_default_policy
+
+_POLICY = load_default_policy()
+_POLICY_LICENSES = _POLICY.licenses
+_POLICY_LIMITS = _POLICY.limits
+_POLICY_NETWORK_MODES = _POLICY.network_links.network_modes
+_POLICY_PROTECTION = _POLICY.protection
+_POLICY_USE_TYPES = _POLICY_LICENSES.use_types
+POLICY_REGION_CHOICES: tuple[str, ...] = tuple(
+    code.lower() for code in SUPPORTED_REGIONS
+)
 
 Kind = Literal["bool", "int", "float", "str", "paths", "table", "threads"]
 
@@ -79,7 +90,7 @@ class DevSettings:
         False, "Cache downloads under $XDG_CACHE_HOME/wgsextract for reuse"
     )
     download_cache_ttl_seconds: int = setting(
-        7 * 24 * 60 * 60,
+        _POLICY_LIMITS.storage.download_cache_ttl_seconds,
         "Seconds before an unused download cache item is pruned",
         minimum=0,
     )
@@ -103,10 +114,11 @@ class ServerSettings:
         False, "Enable authenticated, guarded viewer byte ranges"
     )
     allow_reference_removal: bool = setting(
-        False, "Allow authenticated catalog reference removal on loopback HTTP only"
+        _POLICY_PROTECTION.destructive.default_allow_reference_removal,
+        "Allow authenticated catalog reference removal on loopback HTTP only",
     )
     allow_removals: bool = setting(
-        False,
+        _POLICY_PROTECTION.destructive.default_allow_removals,
         "Desktop opt-in to launch the local loopback job server with --allow-destructive "
         "for confirmed removals (indexes, sample overrides, reference genomes and data, "
         "VEP caches, test genome); standalone CLI serve still requires --allow-destructive",
@@ -116,16 +128,16 @@ class ServerSettings:
         "Advertised HTTP/HTTPS client origin; required for non-loopback listening, with its authority in allowed_hosts",
     )
     max_connections: int = setting(
-        32,
+        _POLICY_LIMITS.http.max_connections_default,
         "Maximum accepted HTTP connections, including unauthenticated peers",
         minimum=1,
-        maximum=256,
+        maximum=_POLICY_LIMITS.http.max_connections_max,
     )
     header_timeout_seconds: float = setting(
-        10.0,
+        float(_POLICY_LIMITS.http.header_timeout_seconds),
         "Absolute request-header and keep-alive idle deadline; does not limit authenticated responses",
-        minimum=0.1,
-        maximum=60,
+        minimum=_POLICY_LIMITS.http.header_timeout_min_seconds,
+        maximum=_POLICY_LIMITS.http.header_timeout_max_seconds,
     )
     remote_port: int = setting(
         0,
@@ -136,8 +148,8 @@ class ServerSettings:
     )
 
 
-DEFAULT_JOB_HISTORY_MIN_JOBS = 100
-DEFAULT_JOB_HISTORY_MAX_BYTES = 64 * 1024**2
+DEFAULT_JOB_HISTORY_MIN_JOBS = _POLICY_LIMITS.jobs.history_min_jobs
+DEFAULT_JOB_HISTORY_MAX_BYTES = _POLICY_LIMITS.jobs.history_max_bytes
 MAX_JOB_HISTORY_VALUE = 2**53 - 1
 
 
@@ -167,10 +179,14 @@ class StorageSettings:
         None, "Local SSD directory for the private working-copy cache", path=True
     )
     working_copy_max_size: float = setting(
-        250.0, "Maximum cache size in GiB (0 disables new copies)", minimum=0
+        float(_POLICY_LIMITS.storage.working_copy_max_size_gib),
+        "Maximum cache size in GiB (0 disables new copies)",
+        minimum=0,
     )
     working_copy_idle_hours: float = setting(
-        24.0, "Hours to retain a working copy after its last use", minimum=0.0
+        float(_POLICY_LIMITS.storage.working_copy_idle_hours),
+        "Hours to retain a working copy after its last use",
+        minimum=0.0,
     )
 
 
@@ -187,26 +203,44 @@ class Settings:
         "--download (hosts and request data: docs/privacy.md); no sample uploads",
     )
     network_mode: str = setting(
-        "full",
+        _POLICY_NETWORK_MODES.default_cli_mode,
         "Outbound network mode: full keeps existing opt-ins, low also requires "
         "--allow-large-download for bulk transfers, off refuses network access",
         choices=NETWORK_MODES,
     )
+    use_type: str = setting(
+        _POLICY_USE_TYPES.default_use_type,
+        "Self-certified use type: personal (individual, non-commercial), "
+        "academic (academic or non-profit research), or commercial; "
+        "resources and features whose licences restrict this use type are refused",
+        choices=_POLICY_USE_TYPES.ordered_use_types,
+        fold_case=True,
+    )
+    policy_region: str | None = setting(
+        None,
+        "Optional offline regional policy overlay for clinical-laboratory wording "
+        "(default, US, EU, GB); unset derives offline from the OS locale tag "
+        "(never GeoIP)",
+        choices=POLICY_REGION_CHOICES,
+        fold_case=True,
+    )
     cohort_min_samples: int = setting(
-        21,
+        _POLICY_PROTECTION.cohort_disclosure.min_samples,
         "Cohort disclosure minimum for cohort size and callable participants",
         minimum=1,
     )
     cohort_min_allele_count: int = setting(
-        10, "Cohort disclosure minimum for called ALT copies", minimum=1
+        _POLICY_PROTECTION.cohort_disclosure.min_allele_count,
+        "Cohort disclosure minimum for called ALT copies",
+        minimum=1,
     )
     cohort_min_carriers: int = setting(
-        10,
+        _POLICY_PROTECTION.cohort_disclosure.min_carriers,
         "Cohort disclosure minimum for both carriers and callable non-carriers",
         minimum=1,
     )
     cohort_min_relatedness: float = setting(
-        0.09,
+        _POLICY_PROTECTION.cohort_disclosure.min_relatedness,
         "Cohort warning cutoff on the ancestry relate scale (twice kinship)",
         minimum=0.0,
         maximum=1.0,
@@ -287,11 +321,10 @@ class Settings:
         path=True,
     )
     server_mcp_transport: str = setting(
-        "stdio",
-        "How `wgsextract serve --mcp` speaks MCP: stdio, or http (streamable "
-        "HTTP on 127.0.0.1 with a per-launch token; needs the optional 'mcp' "
-        "package)",
-        choices=("stdio", "http"),
+        "http",
+        "How `wgsextract serve --mcp` speaks MCP: http (native streamable HTTP "
+        "on 127.0.0.1 with a per-launch token via wgsextractd)",
+        choices=("http",),
     )
     server_mcp_port: int = setting(
         0,
@@ -301,12 +334,12 @@ class Settings:
         maximum=65535,
     )
     server_max_jobs: int = setting(
-        1,
+        _POLICY_LIMITS.jobs.server_max_jobs,
         "Long `wgsextract serve` analysis jobs that run at once",
         minimum=1,
     )
     server_max_downloads: int = setting(
-        3,
+        _POLICY_LIMITS.jobs.server_max_downloads,
         "Dedicated downloads that `wgsextract serve` runs at once",
         minimum=1,
     )
@@ -347,6 +380,18 @@ class Settings:
     granite_executable: str | None = setting(
         None, "Path to the granite executable for `qc vcf --engine granite`", path=True
     )
+    gatk_engine: str = setting(
+        "auto",
+        "GATK engine for `call small --caller gatk` and Ultima MarkDuplicates: "
+        "`auto` (prefer installed `rgatk`, else Java `gatk`), `rgatk`, or `gatk`",
+        choices=("auto", "gatk", "rgatk"),
+        fold_case=True,
+    )
+    rgatk_executable: str | None = setting(
+        None,
+        "Path to the rgatk executable (Rust replacement for GATK/Picard tools)",
+        path=True,
+    )
     native_aligners: str | None = setting(
         None,
         "Apple Silicon: `align`/`realign` use wgse-bwa, wgse-bwa-mem2, "
@@ -377,7 +422,7 @@ class Settings:
     dense_suffix_array: bool = setting(
         False,
         "`align`/`realign`: wgse-bwa reads the reference's dense suffix-array "
-        "file from `ref dense-sa` (opt-in; used only when wgse-bwa aligns; "
+        "file from `ref index --dense-sa` (opt-in; used only when wgse-bwa aligns; "
         "holds it in RAM, 0.8 GB for hs38)",
     )
     dorado_models_directory: str | None = setting(
@@ -389,7 +434,7 @@ class Settings:
     mimalloc: str | None = setting(
         None,
         "Apple Silicon: `call small`/`call small --variants indel` run bcftools with WGS Extract's "
-        "wgse-mimalloc allocator. Native Windows: `bam to-cram --cram-version 3.1` "
+        "wgse-mimalloc allocator. Native Windows: `reads convert --to cram --cram-version 3.1` "
         "with a local reference uses the matching samtools-mimalloc encoder. "
         "Only validated installed variants run (auto, default), or never (off)",
         choices=AUTO_OFF,
@@ -421,7 +466,8 @@ class Settings:
     haplogrep_tree: str | None = setting(
         None,
         "Haplogrep 3 tree for mtDNA haplogroups: phylotree-fu-rcrs "
-        "(default), phylotree-rcrs, mitotree-rcrs or a [mt_trees] id",
+        "(default), phylotree-rcrs, mitotree-rcrs, yfull-mtree-rcrs "
+        "(YFull, also called on every run) or a [mt_trees] id",
     )
     # Each tree's own fields are checked when the tree is used.
     mt_trees: Mapping[str, Mapping[str, Any]] | None = setting(
@@ -541,13 +587,13 @@ class Settings:
         choices=("corrected", "vendor"),
     )
     qc_min_diploid_depth: float = setting(
-        15.0,
+        float(_POLICY_LIMITS.quality_thresholds.qc_min_diploid_depth),
         "Warn before microarray/VCF genotypes, and paint ancestry directly from "
         "the reads, below this mean autosomal depth (0 disables both)",
         minimum=0,
     )
     qc_min_haploid_depth: float = setting(
-        3.0,
+        float(_POLICY_LIMITS.quality_thresholds.qc_min_haploid_depth),
         "Warn before chrY/mtDNA haplogroups below this mean depth (0 disables)",
         minimum=0,
     )
@@ -571,31 +617,31 @@ class Settings:
         maximum=1,
     )
     qc_max_contamination: float = setting(
-        0.03,
+        _POLICY_LIMITS.quality_thresholds.qc_max_contamination,
         "Warn, and cap confidence labels at moderate, when `qc contamination` "
         "estimates more of the reads (FREEMIX) come from another person",
         minimum=0,
         maximum=1,
     )
     confidence_min_depth: float = setting(
-        10.0,
+        float(_POLICY_LIMITS.quality_thresholds.confidence_min_depth),
         "Label rare/clinical variant calls below this read depth low confidence "
         "(halved for haploid calls)",
         minimum=0,
     )
     confidence_high_depth: float = setting(
-        20.0,
+        float(_POLICY_LIMITS.quality_thresholds.confidence_high_depth),
         "Label rare/clinical variant calls below this read depth (and at least "
         "confidence_min_depth) moderate confidence",
         minimum=0,
     )
     confidence_min_gq: float = setting(
-        20.0,
+        float(_POLICY_LIMITS.quality_thresholds.confidence_min_gq),
         "Label rare/clinical variant calls below this genotype quality low confidence",
         minimum=0,
     )
     confidence_high_gq: float = setting(
-        30.0,
+        float(_POLICY_LIMITS.quality_thresholds.confidence_high_gq),
         "Label rare/clinical variant calls below this genotype quality (and at "
         "least confidence_min_gq) moderate confidence",
         minimum=0,
@@ -655,13 +701,13 @@ class Settings:
         None, "Custom scoring TSV[.gz], overriding Catalog weights", path=True
     )
     pgs_min_match: float = setting(
-        0.75,
+        _POLICY_LIMITS.quality_thresholds.pgs_min_match,
         "Minimum PGS match fraction for percentile eligibility",
         minimum=0,
         maximum=1,
     )
     pgs_keep_ambiguous: bool = setting(
-        False,
+        _POLICY_LIMITS.quality_thresholds.pgs_keep_ambiguous,
         "Keep palindromic SNPs only with independently verified forward-strand alleles",
     )
     dev: DevSettings = field(default_factory=DevSettings)
@@ -891,6 +937,7 @@ _DEFAULT_CONFIG_SECTIONS: Final[
         "Analysis Settings",
         None,
         (
+            ("use_type", None),
             ("cpu_threads", None),
             ("memory_limit", "2G"),
             ("keep_awake", None),

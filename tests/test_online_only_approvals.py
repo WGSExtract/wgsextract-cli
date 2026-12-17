@@ -11,23 +11,29 @@ import struct
 import subprocess
 import sys
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from tests.consent_disclosure import record_consent_access
-from tests.consent_worker import read_worker_access, recorded_worker
+from tests.consent_worker import (
+    read_worker_access,
+    recorded_worker,
+)
+from tests.consent_worker import (
+    recorded_worker as recorded_worker_command,
+)
 from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import bgzip_index, needs_tools, sam_to_bam, write_fasta
-from tests.server_helpers import _serve
-from tests.test_online_only_files import (
-    _CLOUD_REPARSE_TAG,
-    _cloud_stat_key,
+from tests.online_only_helpers import (
     _forbid_reads,
-    _patch_cloud_stats,
 )
+from tests.online_only_helpers import (
+    _offline as _offline,
+)
+from tests.server_helpers import _serve, estimate_adapter
 from tests.test_online_only_files_jobs import _write_bam_with_m5
 from tests.test_online_only_files_remaining import _write_download_manifest
 from tests.test_y_private import (
@@ -44,6 +50,7 @@ from tests.test_ybrowse import mini_snapshot, y_reference
 from tests.test_ybrowse_grch37 import CHAIN as _GRCH37_CHAIN
 from tests.test_ybrowse_grch37 import ROWS as _GRCH37_ROWS
 from tests.test_ybrowse_grch37 import grch37_y
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli import api
 from wgsextract_cli.api import (
     AncestryRelateParams,
@@ -68,8 +75,11 @@ from wgsextract_cli.core import (
     execution_context,
     gene_map,
     gene_models,
+    gnomad_af,
     haplogrep_trees,
+    mini_genome,
     online_only,
+    pgs,
     pgs_reference,
     somalier_resources,
     vcf_reference,
@@ -80,10 +90,6 @@ from wgsextract_cli.core.config import scoped_config, settings
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.microarray import targets, templates
 from wgsextract_cli.core.microarray.ref_bases import find_local_fasta_for_build
-from wgsextract_cli.core.paths import (
-    FILE_ATTRIBUTE_OFFLINE,
-    FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
-)
 from wgsextract_cli.core.ref_library import download_manifest
 from wgsextract_cli.core.ref_library.assets import (
     refuse_unapproved_online_only_reference,
@@ -94,8 +100,8 @@ from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.server import worker as server_worker
 from wgsextract_cli.server.job_record import Job, save_record
 from wgsextract_cli.server.job_rerun_plan import describe_rerun
-from wgsextract_cli.server.jobs import JobManager
-from wgsextract_cli.server.operations import PathGuard, RequestError, find
+from wgsextract_cli.server.operation_specs import find_spec as find
+from wgsextract_cli.server.path_guard import PathGuard, RequestError
 from wgsextract_cli.server.preflight import estimate
 from wgsextract_cli.server.reference_probe import y_mt_reference
 
@@ -103,17 +109,10 @@ _HG38_CHR1 = 248_956_422
 _HG19_CHR1 = 249_250_621
 
 
-def _offline(monkeypatch: pytest.MonkeyPatch, *paths: Path) -> None:
-    _patch_cloud_stats(
-        monkeypatch,
-        {
-            _cloud_stat_key(path.stat()): (
-                FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
-                _CLOUD_REPARSE_TAG,
-            )
-            for path in paths
-        },
-    )
+@pytest.fixture(autouse=True)
+def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    install_tool_version_cache(monkeypatch)
+    yield
 
 
 @pytest.mark.skipif(os.open not in os.supports_dir_fd, reason="os.open needs dir_fd")
@@ -179,29 +178,28 @@ def run_approved_job(
     result."""
     with record_consent_access() as admission_access:
         guard = PathGuard([tmp_path])
-        manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-        try:
-            op = find(op_name)
-            submission = manager.prepare_submission(op, params, guard)
-            monkeypatch.setattr(manager, "_pump", lambda: None)
-            snapshot = manager.submit_prepared(
-                op,
-                submission,
-                approved_online_only=submission.require_admissible(
-                    allow_online_only=True,
-                    online_only_digest=submission.online_only_digest,
-                ),
-            )
-            request = manager._jobs[snapshot.id].worker_request(
-                "lease",
-                tmp_path / "config.toml",
-                False,
-                [str(tmp_path)],
-                None,
-                working_copy_overrides={},
-            )
-        finally:
-            manager.shutdown()
+        manager = estimate_adapter(config_path=tmp_path / "config.toml")
+        op = find(op_name)
+        submission = manager.prepare_submission(op, params, guard)
+        approved = submission.require_admissible(
+            allow_online_only=True,
+            online_only_digest=submission.online_only_digest,
+        )
+        job = Job(
+            id="approved-job",
+            op=op.name,
+            kind=op.kind,
+            params=submission.values,
+            approved_online_only=tuple(sorted(approved)),
+        )
+        request = job.worker_request(
+            "lease",
+            tmp_path / "config.toml",
+            False,
+            [str(tmp_path)],
+            None,
+            working_copy_overrides={},
+        )
     admission_access.assert_disclosed(paths=submission.online_only)
     observed: list[object] = []
 
@@ -243,22 +241,10 @@ def run_approved_job(
 
 
 def _dense_sa_listing_worker(placeholder: Path) -> list[str]:
-    return [
-        sys.executable,
-        "-c",
-        """
-import sys
-from pathlib import Path
-from pytest import MonkeyPatch
-from tests.test_online_only_approvals import _offline
-from wgsextract_cli.server.worker import main
-
-with MonkeyPatch.context() as patch:
-    _offline(patch, Path(sys.argv[1]))
-    raise SystemExit(main())
-""",
-        str(placeholder),
-    ]
+    return recorded_worker_command(
+        placeholder.parent / f".dense-sa-trace-{placeholder.name}.json",
+        online_only=[placeholder],
+    )
 
 
 def test_2536_dense_sa_listing_discloses_and_guards_online_only_sampling_index(
@@ -268,8 +254,8 @@ def test_2536_dense_sa_listing_discloses_and_guards_online_only_sampling_index(
     fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
     sa = Path(f"{fasta}.sa")
     sa.write_bytes(struct.pack("<7Q", 0, 0, 0, 0, 0, 32, 800_000))
-    route = "/ops/ref/dense-sa"
-    params = {"ref": str(fasta), "list_files": True, "network": "off"}
+    route = "/ops/ref/index"
+    params = {"ref": str(fasta), "dense_sa": True, "list_files": True, "network": "off"}
     with _serve(
         tmp_path, [tmp_path], worker_command=_dense_sa_listing_worker(sa)
     ) as client:
@@ -312,8 +298,8 @@ def test_2536_dense_sa_listing_needs_no_approval_for_online_only_locator(
     ) as client:
         status, job = client.request(
             "POST",
-            "/ops/ref/dense-sa",
-            {"ref": str(fasta), "list_files": True, "network": "off"},
+            "/ops/ref/index",
+            {"ref": str(fasta), "dense_sa": True, "list_files": True, "network": "off"},
         )
         assert status == 202, job
         status, done = client.request("GET", f"/jobs/{job['id']}?wait=20")
@@ -350,33 +336,23 @@ def test_2516_offline_ancestry_rerun_discloses_and_guards_the_reference(
     )
     save_record(records, job.record())
     opened = tmp_path / "reference-opened.txt"
-    worker = [
-        sys.executable,
-        "-c",
-        """
-import os, sys
-from pathlib import Path
-from pytest import MonkeyPatch
-from tests.test_online_only_approvals import _offline
-from wgsextract_cli.server.worker import main
-
-reference = Path(sys.argv[1])
-opened = Path(sys.argv[2])
-
-def audit(event, args):
-    if event == 'open' and isinstance(args[0], (str, bytes)):
-        if Path(os.fsdecode(args[0])) == reference:
-            with opened.open('a', encoding='utf-8') as log:
-                log.write('open\\n')
-
-with MonkeyPatch.context() as patch:
-    _offline(patch, reference)
-    sys.addaudithook(audit)
-    raise SystemExit(main())
-""",
-        str(reference),
-        str(opened),
-    ]
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker_command(
+        trace,
+        setup=(
+            "import os, sys\n"
+            "from pathlib import Path\n"
+            f"_ref_path = Path({str(reference)!r}).resolve()\n"
+            f"_opened_log = Path({str(opened)!r})\n"
+            "def _audit_open(event, args):\n"
+            "    if event == 'open' and isinstance(args[0], (str, bytes)):\n"
+            "        if Path(os.fsdecode(args[0])).resolve() == _ref_path:\n"
+            "            with _opened_log.open('a', encoding='utf-8') as log:\n"
+            "                log.write('open\\n')\n"
+            "sys.addaudithook(_audit_open)\n"
+        ),
+        online_only=[reference],
+    )
     with _serve(tmp_path, [tmp_path], worker_command=worker) as client:
         route = f"/jobs/{job.id}/rerun"
         # Only the worker sees the placeholder: it can go online-only after
@@ -444,7 +420,7 @@ def test_2516_offline_pgs_rerun_discloses_only_possible_calibration_inputs(
         },
     )
     save_record(records, job.record())
-    with _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], in_process=True) as client:
         route = f"/jobs/{job.id}/rerun"
         with monkeypatch.context() as patch:
             _offline(patch, reference)
@@ -592,8 +568,8 @@ def test_2274_approved_bam_index_does_not_let_signature_search_read_other_fai(
     disclosed, selected = run_approved_job(
         tmp_path,
         monkeypatch,
-        "bam/to-cram",
-        {"input": str(bam), "outdir": str(tmp_path / "out")},
+        "reads/convert",
+        {"to": "cram", "input": str(bam), "outdir": str(tmp_path / "out")},
         select,
     )
 
@@ -739,14 +715,11 @@ def test_2351_y_mt_extract_t2t_discloses_the_online_only_t2t_reference(
         "outdir": str(tmp_path / "out"),
     }
     guard = PathGuard([tmp_path])
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        submission = manager.prepare_submission(find("reads/extract"), params, guard)
-        rows = estimate({"op": "reads/extract", "params": params}, guard, manager)[
-            "diagnostics"
-        ]
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    submission = manager.prepare_submission(find("reads/extract"), params, guard)
+    rows = estimate({"op": "reads/extract", "params": params}, guard, manager)[
+        "diagnostics"
+    ]
 
     assert set(submission.online_only_fields) == {("ref", t2t), ("ref", bwt)}
     warned = {row["path"] for row in rows if row["code"] == "input_online_only"}
@@ -950,7 +923,7 @@ def test_2351_online_only_bam_discloses_every_online_only_library_fasta(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An online-only BAM's header can't be read at admission, so the FASTA
-    bam to-cram's worker selects for it is unknown: the 409 names every
+    reads convert --to cram's worker selects for it is unknown: the 409 names every
     online-only FASTA it may use, and an approval covers them."""
     genomes = tmp_path / "reflib" / "genomes"
     genomes.mkdir(parents=True)
@@ -966,14 +939,11 @@ def test_2351_online_only_bam_discloses_every_online_only_library_fasta(
     _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
     _offline(monkeypatch, bam, fasta)
     attempts = _forbid_reads(monkeypatch, {bam, fasta})
-    params = {"input": str(bam), "outdir": str(tmp_path / "out")}
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        submission = manager.prepare_submission(
-            find("bam/to-cram"), params, PathGuard([tmp_path])
-        )
-    finally:
-        manager.shutdown()
+    params = {"to": "cram", "input": str(bam), "outdir": str(tmp_path / "out")}
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    submission = manager.prepare_submission(
+        find("reads/convert"), params, PathGuard([tmp_path])
+    )
 
     assert submission.online_only == (bam, fasta)
     with pytest.raises(RequestError) as refused:
@@ -997,13 +967,10 @@ def test_2351_alignment_discloses_and_refuses_an_online_only_dense_suffix_array(
     reads.write_text("@r1\nACGT\n+\nIIII\n", encoding="utf-8")
     _offline(monkeypatch, dense)
     params = {"r1": str(reads), "ref": str(fasta), "outdir": str(tmp_path / "out")}
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        submission = manager.prepare_submission(
-            find("reads/align"), params, PathGuard([tmp_path])
-        )
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    submission = manager.prepare_submission(
+        find("reads/align"), params, PathGuard([tmp_path])
+    )
 
     assert submission.online_only == (dense,)
     with (
@@ -1026,13 +993,10 @@ def test_2351_alignment_ignores_an_online_only_partial_download(
     reads.write_text("@r1\nACGT\n+\nIIII\n", encoding="utf-8")
     _offline(monkeypatch, *partials)
     params = {"r1": str(reads), "ref": str(fasta), "outdir": str(tmp_path / "out")}
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        submission = manager.prepare_submission(
-            find("reads/align"), params, PathGuard([tmp_path])
-        )
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    submission = manager.prepare_submission(
+        find("reads/align"), params, PathGuard([tmp_path])
+    )
 
     assert submission.online_only == ()
     with execution_context.bound(server_job=True):
@@ -1065,7 +1029,7 @@ def test_2351_vcf_annotate_job_does_not_hash_an_online_only_library_fasta(
     _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
     _offline(monkeypatch, fasta)
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=[fasta])
+    worker = recorded_worker_command(trace, online_only=[fasta])
     request_path = "/ops/annotate/custom?wait=30"
     with (
         scoped_config(tmp_path / "config.toml"),
@@ -1104,13 +1068,10 @@ def test_2351_vep_run_discloses_the_library_fasta_it_passes_for_a_vcf(
     _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
     _offline(monkeypatch, fasta)
     params = {"input": str(vcf), "outdir": str(tmp_path / "out")}
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        submission = manager.prepare_submission(
-            find("annotate/vep"), params, PathGuard([tmp_path])
-        )
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    submission = manager.prepare_submission(
+        find("annotate/vep"), params, PathGuard([tmp_path])
+    )
 
     assert submission.online_only == (fasta,)
 
@@ -1131,7 +1092,7 @@ def test_2351_server_job_does_not_open_an_online_only_download_manifest(
     _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
     _offline(monkeypatch, manifest)
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=[manifest])
+    worker = recorded_worker_command(trace, online_only=[manifest])
     request_path = "/ops/reads/align?wait=30&full=1"
     with (
         scoped_config(tmp_path / "config.toml"),
@@ -1279,16 +1240,13 @@ def test_2630_lineage_y_private_discloses_and_guards_online_only_ybrowse(
         "outdir": str(outdir),
         "force": True,
     }
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        with record_consent_access() as estimate_access:
-            est = estimate(
-                {"op": "lineage/y-private", "params": params},
-                PathGuard([tmp_path]),
-                manager,
-            )
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    with record_consent_access() as estimate_access:
+        est = estimate(
+            {"op": "lineage/y-private", "params": params},
+            PathGuard([tmp_path]),
+            manager,
+        )
     estimate_access.assert_disclosed()
     disclosed_est = {
         Path(item["path"]).resolve()
@@ -1315,7 +1273,7 @@ def test_2630_lineage_y_private_discloses_and_guards_online_only_ybrowse(
         assert attempts == []
 
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=list(ybrowse_files))
+    worker = recorded_worker_command(trace, online_only=list(ybrowse_files))
     with (
         scoped_config(tmp_path / "config.toml"),
         _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
@@ -1358,7 +1316,7 @@ def test_2630_lineage_y_private_discloses_and_guards_online_only_ybrowse(
 def test_2630_call_y_and_extract_region_ybrowse_disclose_and_guard_online_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """call/y --ybrowse and extract/region --ybrowse disclose online-only
+    """call/y --ybrowse and reads/region --ybrowse disclose online-only
     yBrowse files with 409, guard worker reads, and succeed once approved (#2630)."""
     reflib = tmp_path / "reflib"
     installed = ybrowse.install_snapshot(
@@ -1408,7 +1366,7 @@ def test_2630_call_y_and_extract_region_ybrowse_disclose_and_guard_online_only(
         assert attempts == []
 
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=list(ybrowse_files))
+    worker = recorded_worker_command(trace, online_only=list(ybrowse_files))
     with (
         scoped_config(tmp_path / "config.toml"),
         _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
@@ -1420,9 +1378,9 @@ def test_2630_call_y_and_extract_region_ybrowse_disclose_and_guard_online_only(
 
         with record_consent_access() as region_access:
             r_status, r_refused = client.request(
-                "POST", "/ops/extract/region", region_params
+                "POST", "/ops/reads/region", region_params
             )
-        region_access.assert_disclosed(urls=[client.url + "/ops/extract/region"])
+        region_access.assert_disclosed(urls=[client.url + "/ops/reads/region"])
         _assert_online_only_409(r_status, r_refused, ybrowse_files)
 
         approved_path = (
@@ -1478,7 +1436,7 @@ def test_2630_ref_ybrowse_grch37_discloses_and_guards_online_only_ybrowse(
         assert attempts == []
 
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=list(ybrowse_files))
+    worker = recorded_worker_command(trace, online_only=list(ybrowse_files))
     with (
         scoped_config(tmp_path / "config.toml"),
         _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
@@ -1533,21 +1491,18 @@ def test_2630_call_y_ybrowse_grch37_discloses_hg19_and_hg38_pointer(
     _use_library(tmp_path, monkeypatch, reflib)
     _offline(monkeypatch, *expected, hg38_manifest)
 
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        with record_consent_access() as admission_access:
-            submission = manager.prepare_submission(
-                find("call/y"),
-                {
-                    "input": str(bam),
-                    "ref": str(fasta),
-                    "outdir": str(tmp_path / "out"),
-                    "ybrowse": True,
-                },
-                PathGuard([tmp_path]),
-            )
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    with record_consent_access() as admission_access:
+        submission = manager.prepare_submission(
+            find("call/y"),
+            {
+                "input": str(bam),
+                "ref": str(fasta),
+                "outdir": str(tmp_path / "out"),
+                "ybrowse": True,
+            },
+            PathGuard([tmp_path]),
+        )
     admission_access.assert_disclosed()
     assert {path.resolve() for path in submission.online_only} == {
         path.resolve() for path in expected
@@ -1649,14 +1604,9 @@ def test_2631_health_acmg_discloses_and_guards_online_only_manifest_and_data(
     guard = PathGuard([tmp_path])
 
     # 1. /v1/estimate discloses all online-only ACMG files without opening any.
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        with record_consent_access() as est_access:
-            report = estimate(
-                {"op": "health/acmg", "params": raw_params}, guard, manager
-            )
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    with record_consent_access() as est_access:
+        report = estimate({"op": "health/acmg", "params": raw_params}, guard, manager)
     est_access.assert_disclosed()
     disclosed_est = {
         Path(item["path"]).resolve()
@@ -1716,7 +1666,7 @@ def test_2631_health_acmg_discloses_and_guards_online_only_manifest_and_data(
     # 4. HTTP /ops/health/acmg refuses with 409 without approval and reads nothing.
     with (
         scoped_config(tmp_path / "config.toml"),
-        _serve(tmp_path, [tmp_path], network="off") as client,
+        _serve(tmp_path, [tmp_path], network="off", in_process=True) as client,
         monkeypatch.context() as patch,
     ):
         attempts = _forbid_reads(patch, set(clouds))
@@ -1862,22 +1812,19 @@ def test_2631_ancestry_relate_discloses_and_guards_online_only_somalier_manifest
     guard = PathGuard([tmp_path])
 
     # 1. /v1/estimate discloses .installed.json and companion online-only resources.
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        with record_consent_access() as est_access:
-            report = estimate(
-                {"op": "ancestry/relate", "params": raw_params}, guard, manager
-            )
-            no_ancestry_report = estimate(
-                {
-                    "op": "ancestry/relate",
-                    "params": {**raw_params, "ancestry": False},
-                },
-                guard,
-                manager,
-            )
-    finally:
-        manager.shutdown()
+    manager = estimate_adapter(config_path=tmp_path / "config.toml")
+    with record_consent_access() as est_access:
+        report = estimate(
+            {"op": "ancestry/relate", "params": raw_params}, guard, manager
+        )
+        no_ancestry_report = estimate(
+            {
+                "op": "ancestry/relate",
+                "params": {**raw_params, "ancestry": False},
+            },
+            guard,
+            manager,
+        )
     est_access.assert_disclosed()
     disclosed_est = {
         Path(item["path"]).resolve()
@@ -1938,7 +1885,7 @@ def test_2631_ancestry_relate_discloses_and_guards_online_only_somalier_manifest
     # 4. HTTP /ops/ancestry/relate refuses with 409 without approval and reads nothing.
     with (
         scoped_config(tmp_path / "config.toml"),
-        _serve(tmp_path, [tmp_path], network="off") as client,
+        _serve(tmp_path, [tmp_path], network="off", in_process=True) as client,
         monkeypatch.context() as patch,
     ):
         attempts = _forbid_reads(patch, set(clouds))
@@ -2052,9 +1999,9 @@ def test_2629_gene_operations_disclose_and_guard_online_only_gene_map(
     cases: tuple[tuple[str, dict[str, Any]], ...] = (
         ("reads/subset", {"input": str(bam), "outdir": str(outdir), "fraction": 1.0, "gene": "BRCA1"}),
         ("reads/extract", {"input": str(bam), "outdir": str(outdir), "gene": "BRCA1"}),
-        ("bam/to-cram", {"input": str(bam), "outdir": str(outdir), "gene": "BRCA1"}),
-        ("bam/to-bam", {"input": str(bam), "outdir": str(outdir), "gene": "BRCA1"}),
-        ("bam/unalign", {"input": str(bam), "outdir": str(outdir), "gene": "BRCA1"}),
+        ("reads/convert", {"to": "cram", "input": str(bam), "outdir": str(outdir), "gene": "BRCA1"}),
+        ("reads/convert", {"to": "bam", "input": str(bam), "outdir": str(outdir), "gene": "BRCA1"}),
+        ("reads/convert", {"to": "fastq", "input": str(bam), "outdir": str(outdir), "gene": "BRCA1"}),
         ("reads/sort", {"input": str(bam), "outdir": str(outdir), "gene": "BRCA1"}),
     )  # fmt: skip
 
@@ -2066,7 +2013,7 @@ def test_2629_gene_operations_disclose_and_guard_online_only_gene_map(
         assert attempts == []
 
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=[genes_tsv])
+    worker = recorded_worker_command(trace, online_only=[genes_tsv])
     with (
         scoped_config(tmp_path / "config.toml"),
         _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
@@ -2143,7 +2090,7 @@ def test_2629_gene_operation_discloses_gene_maps_when_input_is_online_only(
 
     with (
         scoped_config(tmp_path / "config.toml"),
-        _serve(tmp_path, [tmp_path], network="off") as client,
+        _serve(tmp_path, [tmp_path], network="off", in_process=True) as client,
         record_consent_access() as admission_access,
     ):
         status, refusal = client.request(
@@ -2164,8 +2111,8 @@ def test_2629_gene_operation_discloses_gene_maps_when_input_is_online_only(
 def test_2629_info_gene_discloses_and_guards_online_only_transcripts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """#2629 Class B: info/gene discloses online-only transcripts_<build>.bed.gz
-    and .tbi at /v1/estimate and /v1/ops/info/gene, refuses in the worker without
+    """#2629 Class B: lookup/gene discloses online-only transcripts_<build>.bed.gz
+    and .tbi at /v1/estimate and /v1/ops/lookup/gene, refuses in the worker without
     approval (including before invoking tabix), and succeeds once approved."""
     reflib = tmp_path / "reflib"
     bed, tbi = _write_brca1_transcripts(reflib, "hg38")
@@ -2201,18 +2148,18 @@ def test_2629_info_gene_discloses_and_guards_online_only_transcripts(
 
     params = {"gene": "BRCA1", "outdir": str(tmp_path / "out")}
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=[bed, tbi])
+    worker = recorded_worker_command(trace, online_only=[bed, tbi])
     with (
         scoped_config(tmp_path / "config.toml"),
         _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
     ):
         with record_consent_access() as admission_access:
             est_status, est = client.request(
-                "POST", "/estimate", {"op": "info/gene", "params": params}
+                "POST", "/estimate", {"op": "lookup/gene", "params": params}
             )
-            op_status, refusal = client.request("POST", "/ops/info/gene", params)
+            op_status, refusal = client.request("POST", "/ops/lookup/gene", params)
         admission_access.assert_disclosed(
-            urls=[client.url + "/estimate", client.url + "/ops/info/gene"]
+            urls=[client.url + "/estimate", client.url + "/ops/lookup/gene"]
         )
         assert est_status == 200, est
         online_paths = {
@@ -2231,7 +2178,7 @@ def test_2629_info_gene_discloses_and_guards_online_only_transcripts(
 
         ok_status, job = client.request(
             "POST",
-            f"/ops/info/gene?wait=30&full=1&allow_online_only=1&online_only_digest={digest}",
+            f"/ops/lookup/gene?wait=30&full=1&allow_online_only=1&online_only_digest={digest}",
             params,
         )
 
@@ -2248,7 +2195,7 @@ def test_2629_info_gene_discloses_and_guards_online_only_transcript_tbi_only(
 ) -> None:
     """#2629 Class B: when only transcripts_<build>.bed.gz.tbi is online-only,
     admission discloses the .tbi, read_transcripts refuses before calling tabix,
-    and approving the .tbi lets info/gene succeed."""
+    and approving the .tbi lets lookup/gene succeed."""
     reflib = tmp_path / "reflib"
     bed, tbi = _write_brca1_transcripts(reflib, "hg38")
     _use_library(tmp_path, monkeypatch, reflib)
@@ -2269,19 +2216,19 @@ def test_2629_info_gene_discloses_and_guards_online_only_transcript_tbi_only(
 
     params = {"gene": "BRCA1", "outdir": str(tmp_path / "out")}
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=[tbi])
+    worker = recorded_worker_command(trace, online_only=[tbi])
     with (
         scoped_config(tmp_path / "config.toml"),
         _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
     ):
-        op_status, refusal = client.request("POST", "/ops/info/gene", params)
+        op_status, refusal = client.request("POST", "/ops/lookup/gene", params)
         assert op_status == 409 and refusal["error"]["code"] == "file_online_only"
         assert refusal["online_only"]["files"] == ["transcripts_hg38.bed.gz.tbi"]
         digest = refusal["online_only"]["digest"]
 
         ok_status, job = client.request(
             "POST",
-            f"/ops/info/gene?wait=30&full=1&allow_online_only=1&online_only_digest={digest}",
+            f"/ops/lookup/gene?wait=30&full=1&allow_online_only=1&online_only_digest={digest}",
             params,
         )
 
@@ -2296,7 +2243,7 @@ def test_2629_info_gene_discloses_and_guards_online_only_transcript_tbi_only(
 def test_2629_info_gene_discloses_transcripts_when_input_is_online_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """#2629 Class B: when info/gene's BAM input is online-only, admission does
+    """#2629 Class B: when lookup/gene's BAM input is online-only, admission does
     not open the BAM header and discloses candidate build transcripts."""
     reflib = tmp_path / "reflib"
     bed38, tbi38 = _write_brca1_transcripts(reflib, "hg38")
@@ -2307,15 +2254,15 @@ def test_2629_info_gene_discloses_transcripts_when_input_is_online_only(
 
     with (
         scoped_config(tmp_path / "config.toml"),
-        _serve(tmp_path, [tmp_path], network="off") as client,
+        _serve(tmp_path, [tmp_path], network="off", in_process=True) as client,
         record_consent_access() as admission_access,
     ):
         status, refusal = client.request(
             "POST",
-            "/ops/info/gene",
+            "/ops/lookup/gene",
             {"gene": "BRCA1", "input": str(bam), "outdir": str(tmp_path / "out")},
         )
-    admission_access.assert_disclosed(urls=[client.url + "/ops/info/gene"])
+    admission_access.assert_disclosed(urls=[client.url + "/ops/lookup/gene"])
     assert status == 409 and refusal["error"]["code"] == "file_online_only"
     assert set(refusal["online_only"]["files"]) >= {
         "sample.bam",
@@ -2324,3 +2271,206 @@ def test_2629_info_gene_discloses_transcripts_when_input_is_online_only(
         "transcripts_hg19.bed.gz",
         "transcripts_hg19.bed.gz.tbi",
     }
+
+
+@needs_tools("bgzip", "tabix")
+def test_2293_health_pgs_discloses_and_guards_cached_catalog_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2293: health/pgs discloses cached PGS Catalog metadata and scoring files
+    at admission, refuses unapproved worker reads, and succeeds once approved."""
+    vcf_plain = tmp_path / "sample.vcf"
+    vcf_plain.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=248956422>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
+        "chr1\t1000\t.\tA\tG\t60\tPASS\t.\tGT\t0/1\n",
+        encoding="utf-8",
+    )
+    vcf_gz = bgzip_index(vcf_plain)
+
+    outdir = tmp_path / "out"
+    catalog_dir = outdir / "pgs_catalog"
+    catalog_dir.mkdir(parents=True)
+    pgs_id = "PGS000018"
+    meta = catalog_dir / f"{pgs_id}.json"
+    meta.write_text(
+        json.dumps(
+            {
+                "id": pgs_id,
+                "license": "CC BY 4.0",
+                "ftp_harmonized_scoring_files": {
+                    "GRCh38": {
+                        "positions": (
+                            "https://ftp.ebi.ac.uk/pub/databases/spot/pgs/scores/"
+                            f"{pgs_id}/ScoringFiles/Harmonized/{pgs_id}_hmPOS_GRCh38.txt.gz"
+                        )
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    scoring = catalog_dir / f"{pgs_id}_GRCh38.txt.gz"
+    with gzip.open(scoring, "wt", encoding="utf-8") as fh:
+        fh.write(
+            f"#pgs_id={pgs_id}\n"
+            "#trait_reported=CAD\n"
+            "#genome_build=GRCh38\n"
+            "chr_name\tchr_position\teffect_allele\tother_allele\teffect_weight\n"
+            "1\t1000\tG\tA\t0.5\n"
+        )
+
+    _offline(monkeypatch, meta, scoring)
+    with execution_context.bound(server_job=True):
+        with pytest.raises(OnlineOnlyError, match=r"PGS000018\.json"):
+            pgs.catalog_file(pgs_id, "GRCh38", catalog_dir)
+        with pytest.raises(OnlineOnlyError, match=r"PGS000018_GRCh38\.txt\.gz"):
+            pgs.ScoringFile(scoring, "GRCh38", catalog_metadata=meta)
+
+    params = {
+        "input": str(vcf_gz),
+        "pgs_id": pgs_id,
+        "build": "GRCh38",
+        "outdir": str(outdir),
+        "network": "off",
+    }
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[meta, scoring])
+    with (
+        scoped_config(tmp_path / "config.toml"),
+        _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
+    ):
+        with record_consent_access() as admission_access:
+            op_status, refusal = client.request("POST", "/ops/health/pgs", params)
+        admission_access.assert_disclosed(urls=[client.url + "/ops/health/pgs"])
+        assert op_status == 409 and refusal["error"]["code"] == "file_online_only"
+        assert set(refusal["online_only"]["files"]) >= {
+            f"{pgs_id}.json",
+            f"{pgs_id}_GRCh38.txt.gz",
+        }
+        digest = refusal["online_only"]["digest"]
+
+        ok_status, job = client.request(
+            "POST",
+            f"/ops/health/pgs?wait=30&allow_online_only=1&online_only_digest={digest}",
+            params,
+        )
+
+    read_worker_access(trace).assert_disclosed(paths=[meta, scoring])
+    assert ok_status == 200 and job["status"] == "succeeded", job
+
+
+def test_2293_ref_test_genome_discloses_and_guards_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2293: library/examples (--test-genome) discloses an online-only manifest.json at
+    admission, refuses unapproved worker reads, and succeeds once approved."""
+    datasets = tmp_path / "mygenomes"
+    folder = datasets / mini_genome.DATASET_ID
+    folder.mkdir(parents=True)
+    (folder / "genome-config.toml").write_text('name = "mini"\n', encoding="utf-8")
+    manifest = folder / "manifest.json"
+    manifest.write_text(json.dumps({"files": {}}), encoding="utf-8")
+
+    _offline(monkeypatch, manifest)
+    with execution_context.bound(server_job=True):
+        with pytest.raises(OnlineOnlyError, match=r"manifest\.json"):
+            mini_genome.missing_files(folder)
+
+    params = {"test_genome": True, "mygenomes_library": str(datasets)}
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[manifest])
+    with (
+        scoped_config(tmp_path / "config.toml"),
+        _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
+    ):
+        with record_consent_access() as admission_access:
+            op_status, refusal = client.request("POST", "/ops/library/examples", params)
+        admission_access.assert_disclosed(urls=[client.url + "/ops/library/examples"])
+        assert op_status == 409 and refusal["error"]["code"] == "file_online_only"
+        assert refusal["online_only"]["files"] == ["manifest.json"]
+        digest = refusal["online_only"]["digest"]
+
+        ok_status, job = client.request(
+            "POST",
+            f"/ops/library/examples?wait=30&allow_online_only=1&online_only_digest={digest}",
+            params,
+        )
+
+    read_worker_access(trace).assert_disclosed(paths=[manifest])
+    assert ok_status == 200 and job["status"] == "succeeded", job
+
+
+def test_2293_ref_gnomad_v4_discloses_and_guards_installed_table(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2293: ref/gnomad --release 4.1 without --download discloses an
+    online-only gnomad_hg38.tsv.gz and refuses unapproved header reads."""
+    reflib = tmp_path / "reflib"
+    downloads = reflib / "downloads"
+    downloads.mkdir(parents=True)
+    table = downloads / gnomad_af.GNOMAD_AF_TABLE
+    with gzip.open(table, "wt", encoding="utf-8") as fh:
+        fh.write(gnomad_af._GNOMAD_V4_HEADER)
+    tbi = Path(f"{table}.tbi")
+    tbi.write_bytes(b"idx")
+
+    _offline(monkeypatch, table, tbi)
+    with execution_context.bound(server_job=True):
+        with pytest.raises(OnlineOnlyError, match=r"gnomad_hg38\.tsv\.gz"):
+            gnomad_af._installed_table_header(str(table))
+
+    params = {"ref": str(reflib), "release": "4.1", "network": "off"}
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[table, tbi])
+    with (
+        scoped_config(tmp_path / "config.toml"),
+        _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
+    ):
+        with record_consent_access() as admission_access:
+            op_status, refusal = client.request("POST", "/ops/ref/gnomad", params)
+        admission_access.assert_disclosed(urls=[client.url + "/ops/ref/gnomad"])
+        assert op_status == 409 and refusal["error"]["code"] == "file_online_only"
+        assert refusal["online_only"]["files"] == ["gnomad_hg38.tsv.gz"]
+        digest = refusal["online_only"]["digest"]
+
+        ok_status, job = client.request(
+            "POST",
+            f"/ops/ref/gnomad?wait=30&allow_online_only=1&online_only_digest={digest}",
+            params,
+        )
+
+    read_worker_access(trace).assert_disclosed(paths=[table])
+    assert ok_status == 200 and job["status"] == "succeeded", job
+
+
+def test_2293_ref_gnomad_v4_no_download_skips_consent_for_online_only_tbi(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2293: ref/gnomad --release 4.1 without --download only stats .tbi, so
+    an online-only .tbi beside a local table succeeds without consent."""
+    reflib = tmp_path / "reflib"
+    downloads = reflib / "downloads"
+    downloads.mkdir(parents=True)
+    table = downloads / gnomad_af.GNOMAD_AF_TABLE
+    with gzip.open(table, "wt", encoding="utf-8") as fh:
+        fh.write(gnomad_af._GNOMAD_V4_HEADER)
+    tbi = Path(f"{table}.tbi")
+    tbi.write_bytes(b"idx")
+
+    _offline(monkeypatch, tbi)
+    params = {"ref": str(reflib), "release": "4.1", "network": "off"}
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[tbi])
+    with (
+        scoped_config(tmp_path / "config.toml"),
+        _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
+    ):
+        with record_consent_access() as admission_access:
+            ok_status, job = client.request("POST", "/ops/ref/gnomad?wait=30", params)
+        admission_access.assert_disclosed(urls=[client.url + "/ops/ref/gnomad?wait=30"])
+
+    read_worker_access(trace).assert_disclosed(paths=[])
+    assert ok_status == 200 and job["status"] == "succeeded", job

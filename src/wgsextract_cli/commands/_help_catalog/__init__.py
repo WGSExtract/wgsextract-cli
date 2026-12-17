@@ -10,7 +10,11 @@ text says otherwise. A run that registers outputs also writes one
 ``.manifest.json`` beside its main output; that isn't repeated here.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass
+from importlib import import_module
+from typing import TYPE_CHECKING, Any
 
 
 @dataclass(frozen=True)
@@ -23,8 +27,8 @@ def _h(outputs: str, *examples: str) -> CommandHelp:
     return CommandHelp(examples, outputs)
 
 
-# From the curated example-genome catalog (_examples_catalog.EXAMPLES); a test
-# checks the 'example-genome' examples name real IDs and tags.
+# From the curated examples catalog (_examples_catalog.EXAMPLES); a test
+# checks the 'library examples' examples name real IDs and tags.
 _STARTER_EXAMPLE = "na12878-lowcov-bam"
 _PACBIO_TAG = "pacbio"
 
@@ -33,91 +37,24 @@ _ANNOTATED = "{name}_annotated.vcf.gz (+ .tbi)"
 _SCORED = _ANNOTATED + "; with --min-score N, also {name}_gt_N.vcf.gz."
 _LIBRARY = "Into the reference library (reflib)"
 
+__all__ = ["COMMAND_HELP", "CommandHelp"]
+_LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
+    "COMMAND_HELP": ("._catalog", "COMMAND_HELP"),
+    "_build_catalog": ("._catalog", "_build_catalog"),
+}
 
-def _build_catalog() -> dict[str, CommandHelp]:
-    # Group modules import the helpers and constants defined above.
-    from . import (
-        analyze,
-        ancestry,
-        annotate,
-        bam,
-        benchmark,
-        call,
-        cohort,
-        config,
-        consensus,
-        deps,
-        example_genome,
-        extract,
-        fastq,
-        health,
-        help,
-        info,
-        lineage,
-        lookup,
-        methylation,
-        microarray,
-        mygenomes,
-        pet_align,
-        qc,
-        raw,
-        reads,
-        ref,
-        report,
-        report_delta,
-        report_issue,
-        sample,
-        serve,
-        sign,
-        vcf,
-        vep,
-    )
+if TYPE_CHECKING:
+    from ._catalog import COMMAND_HELP as COMMAND_HELP
+    from ._catalog import _build_catalog as _build_catalog
+else:
 
-    catalog: dict[str, CommandHelp] = {}
-    # Keep the existing command and group order.
-    for group in (
-        help,
-        config,
-        info,
-        sample,
-        mygenomes,
-        microarray,
-        raw,
-        lineage,
-        ancestry,
-        health,
-        extract,
-        reads,
-        call,
-        consensus,
-        vcf,
-        annotate,
-        cohort,
-        vep,
-        ref,
-        deps,
-        report,
-        lookup,
-        report_delta,
-        report_issue,
-        serve,
-        example_genome,
-        bam,
-        qc,
-        fastq,
-        analyze,
-        methylation,
-        pet_align,
-        sign,
-        benchmark,
-    ):
-        for key, entry in group.ENTRIES.items():
-            if key in catalog:
-                raise ValueError(
-                    f"Duplicate command help key {key!r} in {group.__name__}"
-                )
-            catalog[key] = entry
-    return catalog
+    def __getattr__(name: str) -> Any:
+        target = _LAZY_EXPORTS.get(name)
+        if target is not None:
+            module_name, attr_name = target
+            module = import_module(module_name, __package__)
+            return module if attr_name is None else getattr(module, attr_name)
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
-
-COMMAND_HELP = _build_catalog()
+    def __dir__() -> list[str]:
+        return sorted(globals().keys() | set(__all__) | set(_LAZY_EXPORTS))

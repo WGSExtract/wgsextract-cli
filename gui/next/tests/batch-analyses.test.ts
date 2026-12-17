@@ -55,7 +55,7 @@ test("#1993: Y batches refuse female Library evidence and show the unknown-sex w
 test("#1993: batch recipes prefer usable higher-information files and explain a missing index", () => {
   const reads = file("reads.bam", { readiness: { index: "missing" } });
   const kit = file("raw.txt", { tag: "RAW" });
-  const [unindexed] = analysisPeople(analysis("info/coverage-sample"), [person("Fixture", reads, kit)]);
+  const [unindexed] = analysisPeople(analysis("qc/coverage"), [person("Fixture", reads, kit)]);
   assert.ok(unindexed);
   assert.equal(unindexed.source, undefined);
   assert.match(unindexed.reason, /index/);
@@ -115,9 +115,9 @@ test("#2110: an uninstalled catalog FASTA doesn't block BAM coverage or Y, or re
     download_bytes: null,
   };
   for (const [op, format, needs] of [
-    ["info/coverage-sample", "bam", false],
+    ["qc/coverage", "bam", false],
     ["lineage/y", "bam", false],
-    ["info/coverage-sample", "cram", true],
+    ["qc/coverage", "cram", true],
     ["lineage/y", "vcf", true],
     ["ancestry/admixture", "bam", true],
   ] as const) {
@@ -209,8 +209,8 @@ test("#2110: shared outcome headlines report measured values and leave absent re
     headline("ancestry/admixture", { ancestry_k7_a: 0.21, ancestry_k7_b: 0.64, ancestry_k7_a_upper: 0.75 }),
     "Top component: b (64%)"
   );
-  assert.equal(headline("info/coverage-sample", { ard_mapped: 27.1 }), "27.1× mean depth");
-  assert.equal(headline("info/calculate-coverage", { ard_mapped: 0.0083 }), "<0.1× mean depth");
+  assert.equal(headline("qc/coverage", { ard_mapped: 27.1 }), "27.1× mean depth");
+  assert.equal(headline("qc/coverage", { ard_mapped: 0.0083 }), "<0.1× mean depth");
   assert.equal(headline("lineage/y", {}), undefined);
 });
 
@@ -223,7 +223,7 @@ test("#2223: batch analyses skip online-only files with a make-available-first r
       file("local.bam", { status: "ready", readiness: { index: "present" } })
     ),
   ];
-  const rows = new Map(analysisPeople(analysis("info/coverage-sample"), people).map((row) => [row.person.name, row]));
+  const rows = new Map(analysisPeople(analysis("qc/coverage"), people).map((row) => [row.person.name, row]));
   assert.equal(rows.get("Cloud only")?.source, undefined);
   assert.equal(rows.get("Cloud only")?.reason, "Make cloud.bam available on this device first.");
   assert.equal(rows.get("Mixed")?.source?.name, "local.bam");

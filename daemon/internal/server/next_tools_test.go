@@ -1,0 +1,117 @@
+package server
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+)
+
+func TestParseToolProbeProgress(t *testing.T) {
+	raw := []byte(`{"type":"progress","stage":"probe","step":"optional","message":"Checking optional tools (14/55)","fraction":0.2545}`)
+	progress, ok := parseToolProbeProgress(raw)
+	if !ok {
+		t.Fatal("expected probe progress to parse")
+	}
+	if progress.Checked != 14 || progress.Total != 55 || progress.Group != "optional" {
+		t.Fatalf("unexpected progress: %+v", progress)
+	}
+	if progress.Fraction < 0.25 || progress.Fraction > 0.26 {
+		t.Fatalf("unexpected fraction: %v", progress.Fraction)
+	}
+
+	if _, ok := parseToolProbeProgress([]byte(`{"type":"progress","stage":"start","message":"tools list"}`)); ok {
+		t.Fatal("non-probe progress stage should be ignored")
+	}
+	if _, ok := parseToolProbeProgress([]byte(`{"type":"progress","stage":"probe","message":"Checking optional tools (60/55)"}`)); ok {
+		t.Fatal("out-of-range progress count should be rejected")
+	}
+}
+
+func TestHandleNextToolsStreamsNDJSONProgress(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/ops/tools/list":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{"id":"deps-job-1"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/jobs/deps-job-1/events":
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("event: progress\ndata: {\"type\":\"progress\",\"stage\":\"probe\",\"step\":\"mandatory\",\"message\":\"Checking mandatory tools (3/6)\",\"fraction\":0.5}\n\n"))
+			_, _ = w.Write([]byte("event: progress\ndata: {\"type\":\"progress\",\"stage\":\"probe\",\"step\":\"optional\",\"message\":\"Checking optional tools (6/6)\",\"fraction\":1.0}\n\n"))
+			_, _ = w.Write([]byte("event: status\ndata: {\"type\":\"status\",\"status\":\"succeeded\"}\n\n"))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/jobs/deps-job-1":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"deps-job-1","status":"succeeded","result":{"details":{"tools":[{"name":"samtools","group":"mandatory","path":"/usr/bin/samtools","version":"samtools 1.24"}]}}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	upURL, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatalf("parse upstream url: %v", err)
+	}
+	srv, err := New(Config{
+		APIToken:      testDesktopToken,
+		UpstreamURL:   upURL,
+		UpstreamToken: "upstream-secret",
+	})
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	defer srv.Close()
+	ts, _ := startDesktopTestServer(t, srv)
+
+	req, err := http.NewRequest(http.MethodPost, ts.URL+"/api/next/tools", bytes.NewReader([]byte(`{"diagnostics":true}`)))
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/x-ndjson, application/json")
+	req.Header.Set(auth.APITokenHeader, testDesktopToken)
+
+	resp, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatalf("do request: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200, got %d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "application/x-ndjson") {
+		t.Fatalf("expected application/x-ndjson content-type, got %q", ct)
+	}
+
+	var buf bytes.Buffer
+	_, _ = buf.ReadFrom(resp.Body)
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("expected 3 NDJSON events (2 progress + 1 complete), got %d:\n%s", len(lines), buf.String())
+	}
+	var first, last map[string]any
+	if err := json.Unmarshal([]byte(lines[0]), &first); err != nil {
+		t.Fatalf("unmarshal progress: %v", err)
+	}
+	if first["type"] != "progress" || first["checked"] != float64(3) || first["total"] != float64(6) {
+		t.Fatalf("unexpected first event: %+v", first)
+	}
+	if err := json.Unmarshal([]byte(lines[2]), &last); err != nil {
+		t.Fatalf("unmarshal complete: %v", err)
+	}
+	if last["type"] != "complete" {
+		t.Fatalf("expected complete event, got %+v", last)
+	}
+	inv, ok := last["inventory"].(map[string]any)
+	if !ok || inv["status"] != "ok" {
+		t.Fatalf("unexpected inventory in complete event: %+v", last["inventory"])
+	}
+}

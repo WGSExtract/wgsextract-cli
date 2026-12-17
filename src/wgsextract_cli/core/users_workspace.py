@@ -33,7 +33,11 @@ def _desktop_data_dirs() -> Iterator[Path]:
     if override is not None:
         yield override
     local = os.environ.get("LOCALAPPDATA") if os.name == "nt" else None
-    for app in ("WGSExtract-gui", "dev.guiforcli.web.embed.wgsextract"):
+    for app in (
+        "WGSExtract-gui",
+        "WGSExtract-gui-dev",
+        "dev.guiforcli.web.embed.wgsextract",
+    ):
         if local and Path(local).is_absolute():
             # The desktop uses LOCALAPPDATA; retain the Windows known-folder
             # lookup for installs whose inherited environment has changed.
@@ -108,7 +112,7 @@ def claim_users_workspace(folder: Path) -> None:
 def write_initial_config(config_path: Path, contents: str) -> bool:
     """Claim the default workspace before a CLI-first bootstrap populates it.
     False when the app or another command created the file first."""
-    from wgsextract_cli.core.atomic_output import atomic_write
+    from wgsextract_cli.core._atomic_write import atomic_write
     from wgsextract_cli.core.file_lock import shared_file_lock
 
     config_path = relocated_config_path(config_path)

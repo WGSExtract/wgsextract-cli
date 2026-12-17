@@ -15,7 +15,6 @@ laboratory confirms it.
 
 from __future__ import annotations
 
-import argparse
 import contextlib
 import logging
 import re
@@ -61,7 +60,16 @@ from ._confidence_reporting import (
     Finding as Finding,
 )
 from ._confidence_reporting import (
+    confidence_disclaimer as confidence_disclaimer,
+)
+from ._confidence_reporting import (
     write_table as write_table,
+)
+from ._confidence_rules import (
+    DEPTH_HELP as DEPTH_HELP,
+)
+from ._confidence_rules import (
+    GQ_HELP as GQ_HELP,
 )
 from ._confidence_rules import (
     HET_HIGH_FRACTION as HET_HIGH_FRACTION,
@@ -117,6 +125,9 @@ from ._confidence_rules import (
     _numbers,
 )
 from ._confidence_rules import (
+    _non_negative as _non_negative,
+)
+from ._confidence_rules import (
     classify as classify,
 )
 from ._confidence_rules import (
@@ -163,28 +174,6 @@ MODERATE_REASONS = {
     "in the sample (FREEMIX at or above qc_max_contamination)",
 }
 REASONS = {**LOW_REASONS, **MODERATE_REASONS}
-
-
-def _non_negative(text: str) -> float:
-    try:
-        value = float(text)
-    except ValueError:
-        value = -1.0
-    if not value >= 0:
-        raise argparse.ArgumentTypeError(f"must be a non-negative number: {text!r}")
-    return value
-
-
-DEPTH_HELP = (
-    "Read depth below LOW labels a call low confidence, below HIGH "
-    "moderate (default: config confidence_min_depth 10, "
-    "confidence_high_depth 20; halved for haploid calls)"
-)
-GQ_HELP = (
-    "Genotype quality below LOW labels a call low confidence, below "
-    "HIGH moderate (default: config confidence_min_gq 20, "
-    "confidence_high_gq 30)"
-)
 
 
 def rare_imputed(info: Mapping[str, str], alt: int) -> bool:
@@ -665,7 +654,7 @@ def record(
         warn(
             "unconfirmed_clinical_findings",
             f"ClinVar lists {clinical} of the sample's calls as pathogenic or "
-            f"likely pathogenic{where}. {DISCLAIMER}",
+            f"likely pathogenic{where}. {confidence_disclaimer()}",
             count=clinical,
             output=None if output is None else str(output),
         )

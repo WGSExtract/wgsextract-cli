@@ -5,20 +5,18 @@ import os
 import random
 import re
 import shutil
+import subprocess
 import sys
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.fake_tool_launchers import python_tool
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
 from tests.fakes.fast_collate import install_fast_samtools_collate
-from tests.htslib_helpers import (
-    needs_tools,
-    run_wgsextract,
-    sam_to_bam,
-    write_fasta,
-    write_read_pairs,
-)
+from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta, write_read_pairs
 from tests.http_server import serving
 from tests.prepared_data import (
     cacheable_tool,
@@ -28,21 +26,98 @@ from tests.prepared_data import (
 )
 from tests.test_native_aligners import _copy_reference_index
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import (
+    fast_run_wgsextract as run_wgsextract,
+)
+from tests.vcf_pipeline_helpers import (
+    install_cached_build_parser,
+)
 from wgsextract_cli.commands import align
 from wgsextract_cli.commands.alignment import short_reads
-from wgsextract_cli.core import bwa_mem2
+from wgsextract_cli.core import bwa_mem2, process_registry
 from wgsextract_cli.core.alignment import bwa_index
 from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.alignment.read_counts import fastq_input_reads
+from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.warnings import warn_alignment_sort_space
 
 pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 
+def _install_cached_mem2_index(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_mem2 = shutil.which("bwa-mem2")
+    if real_mem2 is None or not cacheable_tool(real_mem2):
+        return
+    resolved_mem2 = Path(real_mem2).resolve()
+    prev_spawn = process_registry.ProcessRegistry.spawn
+
+    def _spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        command: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        cmd = [os.fspath(part) for part in command]
+        env = kwargs.get("env")
+        cwd = kwargs.get("cwd")
+        if (
+            len(cmd) == 5
+            and cmd[1] == "index"
+            and cmd[2] == "-p"
+            and kwargs.get("stdin") in (None, subprocess.DEVNULL)
+        ):
+            effective_env = env if isinstance(env, Mapping) else os.environ
+            exe = cmd[0]
+            candidate = (
+                shutil.which(exe, path=effective_env.get("PATH"))
+                if not os.path.isabs(exe) and os.sep not in exe and "/" not in exe
+                else exe
+            )
+            current_mem2 = shutil.which("bwa-mem2")
+            try:
+                matches_real = bool(
+                    candidate
+                    and current_mem2
+                    and Path(candidate).resolve() == resolved_mem2
+                    and Path(current_mem2).resolve() == resolved_mem2
+                )
+            except OSError:
+                matches_real = False
+            if matches_real:
+                base = Path(cwd) if cwd is not None else Path.cwd()
+                prefix = Path(cmd[3]) if os.path.isabs(cmd[3]) else base / cmd[3]
+                fasta = Path(cmd[4]) if os.path.isabs(cmd[4]) else base / cmd[4]
+                if fasta.is_file():
+                    _copy_reference_index(
+                        prefix, fasta.read_bytes(), "bwa-mem2", bwa_mem2.INDEX_SUFFIXES
+                    )
+                    text = bool(kwargs.get("text") or kwargs.get("encoding"))
+                    out_stream, out_data = _deliver_stream(
+                        kwargs.get("stdout"), "", text=text, fallback_stream=None
+                    )
+                    err_stream, err_data = _deliver_stream(
+                        kwargs.get("stderr"), "", text=text, fallback_stream=None
+                    )
+                    return _CompletedProcess(
+                        cmd,
+                        0,
+                        out_stream,
+                        err_stream,
+                        stdout_data=out_data,
+                        stderr_data=err_data,
+                    )
+        return prev_spawn(self, name, command, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+
+
 @pytest.fixture(autouse=True)
 def _fast_collate(monkeypatch: pytest.MonkeyPatch) -> None:
     install_fast_samtools_collate(monkeypatch)
+    install_cached_build_parser(monkeypatch)
 
 
 GB = 1024**3
@@ -217,8 +292,7 @@ def test_mem2_sorts_in_256m_per_thread_and_budgets_ram_for_that(
 
 @needs_tools("bwa", "bwa-mem2", "samtools")
 def test_realign_budgets_mem2_ram_for_its_256m_sort(tmp_path, ram, caplog):
-    ref, r1, r2 = _prepared_genome(tmp_path)
-    run_wgsextract("ref", "index", "--ref", ref, "--aligner", "bwa-mem2")
+    ref, r1, r2 = _prepared_genome(tmp_path, index_bwa=True, index_mem2=True)
     ram(64 * GB)
     # An explicit --memory: the default would size the real sort from the fake
     # 64 GB, more than a CI runner can allocate (#774, flaky bam_mem
@@ -288,7 +362,7 @@ def test_samblaster_allowance_only_applies_when_that_stage_runs(tmp_path, ram):
 def test_low_available_memory_refuses_mem2_but_bwa_warns_and_runs(
     tmp_path, ram, caplog, tool
 ):
-    ref, r1, r2 = _genome(tmp_path)
+    ref, r1, r2 = _prepared_genome(tmp_path, index_bwa=(tool == "bwa"))
     before = _mem2_index(ref)
     ram(64 * GB, 1024**2)
     out = tmp_path / "out"
@@ -372,6 +446,20 @@ def _bam_on(ref, path, length):
     )
 
 
+@pytest.fixture(scope="module")
+def _big_bam_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    root = tmp_path_factory.mktemp("bwa-mem2-big-bam")
+    return Path(_bam_on(None, root / "source.bam", 2_000_000_000))
+
+
+def _copy_bam(template: Path, dest: Path) -> str:
+    copy_prepared(template, dest)
+    bai = Path(f"{template}.bai")
+    if bai.is_file():
+        copy_prepared(bai, Path(f"{dest}.bai"))
+    return str(dest)
+
+
 def _fastqs(folder):
     return [p for p in folder.rglob("*") if re.search(r"\.f(ast)?q(\.gz)?$", p.name)]
 
@@ -379,9 +467,8 @@ def _fastqs(folder):
 @needs_tools("samtools")
 @pytest.mark.parametrize("reference_source", ["fasta", "library", "configured"])
 def test_realign_refuses_mem2_memory_before_extracting(
-    tmp_path, monkeypatch, ram, reference_source
+    tmp_path, monkeypatch, ram, reference_source, _big_bam_template
 ):
-    from wgsextract_cli.core.config import settings
 
     library = tmp_path / "library"
     library.mkdir()
@@ -397,7 +484,7 @@ def test_realign_refuses_mem2_memory_before_extracting(
     ram(64 * GB, small.total + GB)
     monkeypatch.setitem(settings, "reference_library", str(library))
     out = tmp_path / "out"
-    source = _bam_on(ref, tmp_path / "source.bam", 2_000_000_000)
+    source = _copy_bam(_big_bam_template, tmp_path / "source.bam")
     where = {"fasta": ["--ref", ref], "library": ["--ref", str(library)]}
 
     with pytest.raises(WGSExtractError, match="bwa-mem2 alignment is estimated") as e:
@@ -529,8 +616,9 @@ def test_missing_index_without_memory_to_build_says_what_to_do(
 
 
 @needs_tools("samtools", "bwa-mem2")
-def test_align_indexes_a_bare_fasta_for_mem2(tmp_path, ram):
-    ref, r1, r2 = _genome(tmp_path)
+def test_align_indexes_a_bare_fasta_for_mem2(tmp_path, monkeypatch, ram):
+    ref, r1, r2 = _prepared_genome(tmp_path)
+    _install_cached_mem2_index(monkeypatch)
     ram(64 * GB)
     Path(ref + ".fai").unlink()
 
@@ -682,10 +770,12 @@ def test_bwa_mem2_aligns_like_bwa(tmp_path, ram, memory):
 
 
 @needs_tools("samtools")
-def test_realign_checks_the_bwa_mem2_index_before_extracting(tmp_path, ram):
+def test_realign_checks_the_bwa_mem2_index_before_extracting(
+    tmp_path, ram, _big_bam_template
+):
     # BAM holds contigs below 2**31 bases.
     ref = _reference(tmp_path, bases=2_000_000_000)
-    source = _bam_on(ref, tmp_path / "x.bam", 2_000_000_000)
+    source = _copy_bam(_big_bam_template, tmp_path / "x.bam")
     ram(32 * GB)
     with pytest.raises(WGSExtractError, match="no bwa-mem2 index"):
         run_wgsextract(

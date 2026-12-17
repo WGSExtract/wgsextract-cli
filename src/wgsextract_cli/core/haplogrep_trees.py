@@ -13,24 +13,32 @@ import re
 import shutil
 import tempfile
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from wgsextract_cli.core.dev_download_cache import process_umask
 from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.haplogrep_config import (
+    CONFIG_FILENAME as CONFIG_FILENAME,
+)
+from wgsextract_cli.core.haplogrep_config import (
+    write_config as write_config,
+)
 from wgsextract_cli.core.online_only import reference_sha256
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.policy import require_allowed_haplogrep_tree
 
 MANIFEST: dict[str, Any] = json.loads(
     Path(__file__).with_name("haplogrep_trees.json").read_text(encoding="utf-8")
 )
 TREE_IDS: tuple[str, ...] = tuple(MANIFEST["trees"])
 DEFAULT_TREE: str = MANIFEST["default"]
-CONFIG_FILENAME = "haplogrep3.yaml"
 _TREE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+# Called on every run, after the selected trees.
+ALWAYS_TREES: tuple[str, ...] = tuple(MANIFEST["always"])
 
 
 @dataclass(frozen=True)
@@ -242,18 +250,26 @@ def file_tree(path: Path) -> HaplogrepTree:
     return _load_tree_yaml(path.expanduser(), where="--tree-file")
 
 
+def selected_tree_ids(raw: str | None) -> list[str]:
+    """The trees a run calls for a comma-separated ``raw`` selection (empty: the
+    default tree), primary first. Unknown IDs are kept for the caller to refuse.
+
+    The default tree, when selected, is primary: multi-select UIs sort options
+    alphabetically. ``ALWAYS_TREES`` follow the selection they aren't part of."""
+    selected = [part.strip() for part in (raw or "").split(",") if part.strip()]
+    selected = selected or [DEFAULT_TREE]
+    if DEFAULT_TREE in selected:
+        selected.insert(0, DEFAULT_TREE)
+    return list(dict.fromkeys([*selected, *ALWAYS_TREES]))
+
+
 def configured_tree_step() -> tuple[str, dict[str, str]]:
     """``(spec, inputs)`` for the tree(s) a run without ``--tree`` uses,
     fingerprinting every local custom bundle file in ``inputs`` so edits or
     same-version bundle swaps invalidate cached workflow steps."""
     from wgsextract_cli.core.config import settings
 
-    raw = str(settings.get("haplogrep_tree") or DEFAULT_TREE)
-    tree_ids = list(
-        dict.fromkeys(part.strip() for part in raw.split(",") if part.strip())
-    ) or [DEFAULT_TREE]
-    if DEFAULT_TREE in tree_ids and tree_ids[0] != DEFAULT_TREE:
-        tree_ids = [DEFAULT_TREE, *[tid for tid in tree_ids if tid != DEFAULT_TREE]]
+    tree_ids = selected_tree_ids(str(settings.get("haplogrep_tree") or ""))
     specs: list[str] = []
     inputs: dict[str, str] = {}
     custom = configured_mt_trees()
@@ -275,8 +291,9 @@ def configured_tree_step() -> tuple[str, dict[str, str]]:
 
 
 def configured_tree_spec() -> str:
-    """``id@version`` of the tree(s) a run without --tree uses: config.toml's
-    haplogrep_tree, else the default, at each tree's pinned version."""
+    """``id@version`` of the trees a run without --tree calls: config.toml's
+    haplogrep_tree, else the default, and those every run calls, at each tree's
+    pinned version."""
     spec, _ = configured_tree_step()
     return spec
 
@@ -307,11 +324,23 @@ def tree_archive_path(tree: HaplogrepTree) -> Path:
     return tree.path.parent.parent / f"{tree.id}-{tree.version}.zip"
 
 
+def ensure_trees(
+    tree_ids: Sequence[str], library: str | Path | None = None
+) -> list[HaplogrepTree]:
+    """Validate and preflight all requested trees atomically before downloading any."""
+    unique_ids = list(dict.fromkeys(tree_ids))
+    for tree_id in unique_ids:
+        tree_location(tree_id, library)
+        require_allowed_haplogrep_tree(tree_id)
+    return [ensure_tree(tree_id, library) for tree_id in unique_ids]
+
+
 def ensure_tree(tree_id: str, library: str | Path | None = None) -> HaplogrepTree:
     """The pinned or custom tree, downloaded into the reference library if built-in and missing."""
     if tree_id not in MANIFEST["trees"]:
         return custom_tree_spec(tree_id)
     tree = tree_location(tree_id, library)
+    require_allowed_haplogrep_tree(tree_id)
     root = tree.path.parent
     version = tree.version
     meta = MANIFEST["trees"][tree_id]
@@ -357,19 +386,3 @@ def ensure_tree(tree_id: str, library: str | Path | None = None) -> HaplogrepTre
         finally:
             archive.unlink(missing_ok=True)
     return tree
-
-
-def write_config(tree: HaplogrepTree | None, home: Path) -> None:
-    """Write a Haplogrep 3 configuration that loads only ``tree`` (or, for a
-    version probe, no tree and no tree repository) into ``home``.
-
-    Haplogrep reads ``haplogrep3.yaml`` from its working directory, else the
-    one beside its jar, whose trees it downloads at startup; it loads a tree
-    listed by the path of its tree.yaml.
-    """
-    trees = f"\n  - {json.dumps(tree.path.absolute().as_posix())}" if tree else " []"
-    (home / CONFIG_FILENAME).write_text(
-        f"repositories: []\nphylotrees:{trees}\n",
-        encoding="utf-8",
-        newline="\n",
-    )

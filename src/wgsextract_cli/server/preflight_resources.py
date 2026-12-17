@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api.vcf_specs.calling import (
@@ -57,7 +57,7 @@ from wgsextract_cli.core.vcf_repair import (
 )
 from wgsextract_cli.core.warnings import expected_seconds
 
-from .operations import PathGuard
+from .path_guard import PathGuard
 from .transport import DiskEstimate, Estimate
 
 _STEPS = {
@@ -69,8 +69,6 @@ _STEPS = {
         "Index alignment",
     ],
     "reads/sort": ["Sort reads", "Write sorted alignment", "Index alignment"],
-    "bam/to-bam": ["Convert alignment to BAM", "Index alignment"],
-    "bam/to-cram": ["Convert alignment to CRAM", "Index alignment"],
     "reads/index": ["Index alignment"],
     "vcf/index": ["Index variants"],
     "vcf/compress": ["Compress variants", "Index variants"],
@@ -91,18 +89,22 @@ _SMALL_STEPS = {
     "clair3": ["Call variants with Clair3", "Index variants"],
     "freebayes": ["Call variants with FreeBayes", "Index variants"],
 }
+_CONVERT_STEPS = {
+    "to-bam": ["Convert alignment to BAM", "Index alignment"],
+    "to-cram": ["Convert alignment to CRAM", "Index alignment"],
+}
+_CONVERT_DURATIONS = {
+    "to-bam": "CRAMtoBAM",
+    "to-cram": "BAMtoCRAM",
+}
 _MODELED: dict[str, Operation] = {
     "reads/align": "align",
     "reads/realign": "realign",
     "reads/sort": "sort",
-    "bam/to-bam": "to-bam",
-    "bam/to-cram": "to-cram",
 }
 _DURATIONS = {
     "reads/align": "ButtonAlignBAM",
     "reads/sort": "GenSortedBAM",
-    "bam/to-bam": "CRAMtoBAM",
-    "bam/to-cram": "BAMtoCRAM",
     "reads/index": "GenBAMIndex",
     "microarray": "ButtonMicroarrayDNA",
 }
@@ -110,8 +112,6 @@ _MAX_FAI_BYTES = 8 << 20
 _NO_DOWNLOADS = frozenset(
     {
         "reads/sort",
-        "bam/to-bam",
-        "bam/to-cram",
         "reads/index",
         "vcf/index",
         "vcf/compress",
@@ -136,12 +136,41 @@ def plan_resources(
     if isinstance(params, CallSmallParams):
         small_kind = params.caller_kind
         params = params.backend_params()
-    if small_kind is None and name not in _STEPS and name != "call/all":
+    convert_kind: Literal["to-bam", "to-cram"] | None = None
+    if name == "reads/convert":
+        target = getattr(params, "to", None)
+        if target == "bam":
+            convert_kind = "to-bam"
+        elif target == "cram":
+            convert_kind = "to-cram"
+    if (
+        small_kind is None
+        and convert_kind is None
+        and name not in _STEPS
+        and name != "call/all"
+    ):
         return
-    if name in _NO_DOWNLOADS or small_kind in {"snp", "indel"}:
+    if (
+        name in _NO_DOWNLOADS
+        or small_kind in {"snp", "indel"}
+        or convert_kind is not None
+    ):
         result["download_bytes"] = 0
+    if name in {"reads/index", "vcf/index"} and getattr(params, "verify", False):
+        result["steps"] = [
+            "Verify alignment index"
+            if name == "reads/index"
+            else "Verify variant index"
+        ]
+        result["threads"] = 1
+        result["output_bytes"] = 0
+        return
     result["steps"] = list(
-        _SMALL_STEPS[small_kind] if small_kind else _STEPS.get(name, ())
+        _SMALL_STEPS[small_kind]
+        if small_kind
+        else _CONVERT_STEPS[convert_kind]
+        if convert_kind
+        else _STEPS.get(name, ())
     )
     thread_plan = stage_thread_plan(getattr(params, "threads", None))
     paths = checked.get("input") or checked.get("vcf_input") or []
@@ -187,7 +216,7 @@ def plan_resources(
             "annotate/chain",
         }
         else thread_plan.compression
-        if name in {"bam/to-bam", "bam/to-cram"}
+        if convert_kind is not None
         else thread_plan.sort
     )
     if name in {"reads/index", "vcf/index", "annotate/custom", "annotate/chain"}:
@@ -201,9 +230,13 @@ def plan_resources(
         result["threads"] = threads
     if small_kind in {"snp", "indel"}:
         _duration(result, _small_call_hours(small_kind, params, threads), legacy=True)
-    elif (action := _DURATIONS.get(name)) and (
-        name != "microarray" or _is_alignment(path)
-    ):
+    elif (
+        action := (
+            _CONVERT_DURATIONS[convert_kind]
+            if convert_kind is not None
+            else _DURATIONS.get(name)
+        )
+    ) and (name != "microarray" or _is_alignment(path)):
         _duration(result, _legacy_hours(action, threads), legacy=True)
 
     if not outdir or is_network_path(outdir):
@@ -232,7 +265,7 @@ def plan_resources(
             result["uncertainty"].append(
                 "VEP's effective engine and any upstream variant calling are not sized."
             )
-    elif (operation := _modeled_operation(name, small_kind)) and (
+    elif (operation := _modeled_operation(name, small_kind, convert_kind)) and (
         _is_alignment(path) or name in {"reads/align", "reads/realign"}
     ):
         plan = _single(
@@ -354,7 +387,11 @@ def _legacy_hours(action: str, threads: int) -> float | None:
     return seconds / 3600 if seconds is not None else None
 
 
-def _modeled_operation(name: str, small_kind: str | None) -> Operation | None:
+def _modeled_operation(
+    name: str,
+    small_kind: str | None,
+    convert_kind: Literal["to-bam", "to-cram"] | None = None,
+) -> Operation | None:
     if small_kind == "snp":
         return "snp"
     if small_kind == "indel":
@@ -363,6 +400,8 @@ def _modeled_operation(name: str, small_kind: str | None) -> Operation | None:
         return "gatk"
     if small_kind == "deepvariant":
         return "deepvariant"
+    if convert_kind is not None:
+        return convert_kind
     return _MODELED.get(name)
 
 

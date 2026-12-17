@@ -12,6 +12,7 @@
     allowBed,
     mode,
     allowWhole,
+    singleRegion = false,
     error,
     disabled,
     update,
@@ -24,6 +25,7 @@
     allowBed: boolean;
     mode: RegionMode;
     allowWhole: boolean;
+    singleRegion?: boolean;
     error?: string;
     disabled: boolean;
     choose: (mode: RegionMode) => void;
@@ -32,11 +34,16 @@
   const inputId = $derived(mode === "gene" ? "tool-field-gene" : id);
   const help = $derived([description, error ? `${id}-error` : undefined].filter(Boolean).join(" ") || undefined);
   const options = $derived([
-    ...(allowWhole ? [{ value: "whole" as const, label: "Whole genome" }] : []),
-    { value: "chromosomes" as const, label: "Chromosomes" },
-    ...(allowGene ? [{ value: "gene" as const, label: "A gene" }] : []),
-    { value: "coordinates" as const, label: "Type it" },
-    ...(allowBed ? [{ value: "bed" as const, label: "BED panel" }] : []),
+    ...(allowWhole ? [{ value: "whole" as const, label: message("next.ui.tools.regionChoice.whole-genome") }] : []),
+    {
+      value: "chromosomes" as const,
+      label: singleRegion
+        ? message("next.ui.tools.regionChoice.chromosome")
+        : message("next.ui.tools.regionChoice.chromosomes"),
+    },
+    ...(allowGene ? [{ value: "gene" as const, label: message("next.ui.tools.regionChoice.a-gene") }] : []),
+    { value: "coordinates" as const, label: message("next.ui.tools.regionChoice.type-it") },
+    ...(allowBed ? [{ value: "bed" as const, label: message("next.ui.tools.regionChoice.bed-panel") }] : []),
   ]);
 </script>
 
@@ -47,7 +54,9 @@
       {mode === "gene"
         ? message("next.ui.tools.regionChoice.gene-symbol")
         : mode === "chromosomes"
-          ? message("next.ui.tools.regionChoice.chromosome-names")
+          ? singleRegion
+            ? message("next.ui.tools.regionChoice.chromosome-name")
+            : message("next.ui.tools.regionChoice.chromosome-names")
           : message("next.ui.tools.regionChoice.region-coordinates")}
     </label>
     <input

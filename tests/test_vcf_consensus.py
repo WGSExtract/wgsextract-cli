@@ -3,12 +3,18 @@
 import gzip
 import logging
 import os
+import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
-from tests.htslib_helpers import bgzip_index, needs_htslib, run_wgsextract
+from tests.htslib_helpers import bgzip_index, needs_htslib
+from tests.tool_version_cache import install_tool_version_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_run_wgsextract
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.commands.consensus import apply as consensus
 from wgsextract_cli.core import file_lock
@@ -16,7 +22,56 @@ from wgsextract_cli.core.atomic_output import atomic_output_mode
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
+
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+_THIS_FILE = Path(__file__).resolve()
+
+
+def _bgzip_index(plain: Path, target: Path | None = None) -> str:
+    if _pysam is not None:
+        dest = target or Path(f"{plain}.gz")
+        _pysam.tabix_compress(str(plain), str(dest), force=True)
+        _pysam.tabix_index(str(dest), preset="vcf", force=True)
+        return str(dest)
+    return bgzip_index(plain, target)
+
+
+def _faidx(ref: Path) -> None:
+    if _pysam is not None:
+        _pysam.faidx(str(ref))
+    else:
+        run_command(["samtools", "faidx", str(ref)])
+
+
+def _vcf_body(vcf: str) -> str:
+    if _pysam is not None:
+        with _pysam.VariantFile(vcf) as vf:
+            return "".join(str(rec) for rec in vf)
+    return run_command(["bcftools", "view", "-H", vcf], capture_output=True).stdout
+
+
+def _write_ref_with_fai(ref_path: Path, contigs: tuple[str, ...], seq: str) -> None:
+    chunks: list[bytes] = []
+    fai_lines: list[str] = []
+    offset = 0
+    seq_bytes = seq.encode()
+    seq_len = len(seq_bytes)
+    for contig in contigs:
+        header_bytes = f">{contig}\n".encode()
+        chunks.append(header_bytes)
+        offset += len(header_bytes)
+        fai_lines.append(f"{contig}\t{seq_len}\t{offset}\t{seq_len}\t{seq_len + 1}\n")
+        chunks.append(seq_bytes + b"\n")
+        offset += seq_len + 1
+    ref_path.write_bytes(b"".join(chunks))
+    Path(f"{ref_path}.fai").write_bytes("".join(fai_lines).encode("ascii"))
+
 
 # 1-based position p holds "ACGT"[(p - 1) % 4]: T at 12 and 16, C at 10.
 REF = "ACGT" * 50
@@ -41,7 +96,7 @@ def _vcf(
     )
     plain = path.with_suffix("")
     plain.write_text(text, encoding="utf-8")
-    return bgzip_index(plain, path)
+    return _bgzip_index(plain, path)
 
 
 def _to_fasta(
@@ -52,15 +107,20 @@ def _to_fasta(
     ref=None,
     header="",
     seq=REF,
+    index_ref: bool = True,
 ):
     """Run `consensus apply` and return {header: sequence} of the consensus."""
     ref_path = tmp_path / "ref.fa"
-    ref_path.write_text(
-        "".join(f">{c}\n{seq}\n" for c in ref or ("chr1",)), encoding="utf-8"
-    )
+    ref_contigs = tuple(ref or ("chr1",))
+    if index_ref:
+        _write_ref_with_fai(ref_path, ref_contigs, seq)
+    else:
+        ref_path.write_text(
+            "".join(f">{c}\n{seq}\n" for c in ref_contigs), encoding="utf-8"
+        )
     vcf = _vcf(tmp_path / "v.vcf.gz", body, contigs, header=header, length=len(seq))
     out = tmp_path / "out"
-    run_wgsextract(
+    fast_run_wgsextract(
         "consensus", "apply", "--input", vcf, "--ref", str(ref_path),
         "--outdir", str(out), *argv,
     )  # fmt: skip
@@ -75,6 +135,37 @@ def _to_fasta(
     return seqs
 
 
+@pytest.fixture(scope="module")
+def _cached_prior_chain_run(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    def build(root: Path) -> None:
+        with pytest.MonkeyPatch.context() as mp:
+            install_tool_version_cache(mp)
+            _to_fasta(root, _rec(12, "TA", "T", "1/1"), "--chain")
+
+    return atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "vcf-consensus"),
+        b"prior-chain-run-v1",
+        source_files=(_THIS_FILE,),
+        tools=("samtools", "bcftools", "tabix"),
+        names=(
+            "ref.fa",
+            "ref.fa.fai",
+            "out",
+        ),
+        build=build,
+    )
+
+
+def _seed_prior_chain_run(cached: Path, dst: Path) -> None:
+    shutil.copy2(cached / "ref.fa", dst / "ref.fa")
+    shutil.copy2(cached / "ref.fa.fai", dst / "ref.fa.fai")
+    out = dst / "out"
+    out.mkdir(parents=True, exist_ok=True)
+    for src in (cached / "out").iterdir():
+        if src.is_file():
+            shutil.copy2(src, out / src.name)
+
+
 def _rec(pos, ref, alt, gt, flt="PASS", chrom="chr1", info="."):
     return f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t50\t{flt}\t{info}\tGT\t{gt}\n"
 
@@ -85,7 +176,7 @@ def _with(pos: int, bases: str, drop: int = 1, seq: str = REF) -> str:
 
 
 def test_multiallelic_het_becomes_two_alt_iupac_code(tmp_path):
-    seqs = _to_fasta(tmp_path, _rec(12, "T", "C,G", "1/2"))
+    seqs = _to_fasta(tmp_path, _rec(12, "T", "C,G", "1/2"), index_ref=False)
     assert seqs == {"chr1": _with(12, "S")}
 
 
@@ -257,10 +348,10 @@ def test_vcf_without_reference_contigs_is_rejected(tmp_path):
 def test_issue_1243_bgz_named_vcf_still_has_its_contig_lengths_checked(tmp_path):
     # Narrowing VCF names to .vcf.bgz sent sample.bgz headers to samtools.
     ref = tmp_path / "ref.fa"
-    ref.write_text(f">chr1\n{REF}\n", encoding="utf-8")
+    _write_ref_with_fai(ref, ("chr1",), REF)
     vcf = _vcf(tmp_path / "v.bgz", _rec(12, "T", "C", "1/1"), length=300)
     with pytest.raises(WGSExtractError, match="different reference"):
-        run_wgsextract(
+        fast_run_wgsextract(
             "consensus", "apply", "--input", vcf, "--ref", str(ref),
             "--outdir", str(tmp_path / "out"),
         )  # fmt: skip
@@ -282,13 +373,15 @@ def test_unknown_sample_and_sites_only_vcf_are_rejected(tmp_path):
     ref = tmp_path / "ref.fa"
     vcf = _vcf(tmp_path / "s.vcf.gz", "chr1\t12\t.\tT\tC\t50\tPASS\t.\n", samples=())
     with pytest.raises(WGSExtractError, match="no samples"):
-        run_wgsextract("consensus", "apply", "--input", vcf, "--ref", str(ref))
+        fast_run_wgsextract("consensus", "apply", "--input", vcf, "--ref", str(ref))
 
 
 def test_missing_reference_fails_before_writing(tmp_path):
     vcf = _vcf(tmp_path / "v.vcf.gz", _rec(12, "T", "C", "1/1"))
     with pytest.raises(WGSExtractError, match="consensus generation"):
-        run_wgsextract("consensus", "apply", "--input", vcf, "--outdir", str(tmp_path))
+        fast_run_wgsextract(
+            "consensus", "apply", "--input", vcf, "--outdir", str(tmp_path)
+        )
     assert not list(tmp_path.glob("*consensus*"))
 
 
@@ -326,10 +419,12 @@ def test_1236_ref_mismatch_leaves_consensus_outputs_untouched(
     assert _consensus_outputs(out) == expected
 
 
-def test_1236_failed_faidx_retry_preserves_consensus(tmp_path, monkeypatch):
+def test_1236_failed_faidx_retry_preserves_consensus(
+    tmp_path, monkeypatch, _cached_prior_chain_run
+):
     require_bare_name_fakes()
     out = tmp_path / "out"
-    _to_fasta(tmp_path, _rec(12, "TA", "T", "1/1"), "--chain")
+    _seed_prior_chain_run(_cached_prior_chain_run, tmp_path)
     previous = _consensus_outputs(out)
     samtools = get_tool_path("samtools")
     bindir = tmp_path / "bin"
@@ -354,10 +449,10 @@ def test_1236_failed_faidx_retry_preserves_consensus(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("publishing", [False, True], ids=["retiring", "publishing"])
 def test_1236_interrupt_after_rename_restores_prior_consensus(
-    tmp_path, monkeypatch, publishing
+    tmp_path, monkeypatch, _cached_prior_chain_run, publishing
 ):
     out = tmp_path / "out"
-    _to_fasta(tmp_path, _rec(12, "TA", "T", "1/1"), "--chain")
+    _seed_prior_chain_run(_cached_prior_chain_run, tmp_path)
     previous = _consensus_outputs(out)
     replace = Path.replace
     interrupted = False
@@ -397,8 +492,10 @@ def test_1236_blocked_index_destination_leaves_no_partial_consensus(tmp_path):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX file permissions")
-def test_1236_successful_retry_keeps_private_consensus_permissions(tmp_path):
-    _to_fasta(tmp_path, _rec(12, "TA", "T", "1/1"), "--chain")
+def test_1236_successful_retry_keeps_private_consensus_permissions(
+    tmp_path, _cached_prior_chain_run
+):
+    _seed_prior_chain_run(_cached_prior_chain_run, tmp_path)
     fasta = tmp_path / "out" / "v_consensus.fa.gz"
     fasta.chmod(0o600)
 
@@ -409,12 +506,12 @@ def test_1236_successful_retry_keeps_private_consensus_permissions(tmp_path):
 
 
 def test_1236_cancelled_api_retry_waiting_to_publish_preserves_outputs(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, _cached_prior_chain_run
 ):
     out = tmp_path / "out"
     ref = tmp_path / "ref.fa"
     vcf = tmp_path / "v.vcf.gz"
-    _to_fasta(tmp_path, _rec(12, "TA", "T", "1/1"), "--chain", "--threads", "1")
+    _seed_prior_chain_run(_cached_prior_chain_run, tmp_path)
     expected = _consensus_outputs(out)
     _vcf(vcf, _rec(12, "T", "C", "1/1"))
     params = api.ConsensusApplyParams(
@@ -560,7 +657,7 @@ def test_compatible_indel_lookup_crosses_batch_boundary(tmp_path):
     sequence = sequence[:8193] + "Y" + sequence[8194:]
     ref = tmp_path / "ref.fa"
     ref.write_text(f">chr1\n{sequence}\n", encoding="utf-8")
-    run_command(["samtools", "faidx", str(ref)])
+    _faidx(ref)
     plain = tmp_path / "many.vcf"
     original = "".join(_rec(4 * i + 1, "AC", "A", "1/1") for i in range(count))
     plain.write_text(
@@ -570,17 +667,14 @@ def test_compatible_indel_lookup_crosses_batch_boundary(tmp_path):
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n" + original,
         encoding="utf-8",
     )
-    vcf = bgzip_index(plain, tmp_path / "many.vcf.gz")
+    vcf = _bgzip_index(plain, tmp_path / "many.vcf.gz")
     work = tmp_path / "work"
     work.mkdir()
     prepared = consensus._match_ambiguous_ref_bases(vcf, str(ref), "1", str(work))
-    body = run_command(["bcftools", "view", "-H", prepared], capture_output=True).stdout
+    body = _vcf_body(prepared)
     expected = original.replace("\t8193\t.\tAC\tA\t", "\t8193\t.\tAY\tA\t")
     assert body == expected
-    assert (
-        run_command(["bcftools", "view", "-H", vcf], capture_output=True).stdout
-        == original
-    )
+    assert _vcf_body(vcf) == original
 
 
 def test_region_with_thousands_separators_applies_variants(tmp_path):
@@ -611,7 +705,7 @@ def test_2642_match_ambiguous_uses_fai_and_preserves_colocated_records(
     seq = seq[:13] + "Y" + seq[14:]  # 1-based pos 14 is Y (matches C)
     ref = tmp_path / "ref.fa"
     ref.write_text(f">chr1\n{seq}\n", encoding="utf-8")
-    run_command(["samtools", "faidx", str(ref)])
+    _faidx(ref)
     body = (
         _rec(13, "AC", "A", "1/1")
         + _rec(13, "A", "G", "0/1")  # co-located non-indel at same POS
@@ -630,9 +724,7 @@ def test_2642_match_ambiguous_uses_fai_and_preserves_colocated_records(
 
     monkeypatch.setattr(consensus, "run_command", spy_run)
     prepared = consensus._match_ambiguous_ref_bases(vcf, str(ref), "4", str(work))
-    result = run_command(
-        ["bcftools", "view", "-H", prepared], capture_output=True
-    ).stdout
+    result = _vcf_body(prepared)
     assert faidx_calls == []
     assert result == (
         _rec(13, "AY", "A", "1/1")
@@ -642,14 +734,11 @@ def test_2642_match_ambiguous_uses_fai_and_preserves_colocated_records(
 
 
 def test_2642_match_ambiguous_preserves_records_with_stale_index(tmp_path):
-    import os
-    import shutil
-
     seq = "ACGT" * 20
     seq = seq[:13] + "Y" + seq[14:]  # 1-based pos 14 is Y (matches C)
     ref = tmp_path / "ref.fa"
     ref.write_text(f">chr1\n{seq}\n", encoding="utf-8")
-    run_command(["samtools", "faidx", str(ref)])
+    _faidx(ref)
 
     # Build a stale index from a version missing the pos-13 records.
     stale_source = _vcf(
@@ -670,9 +759,7 @@ def test_2642_match_ambiguous_preserves_records_with_stale_index(tmp_path):
     work = tmp_path / "work"
     work.mkdir()
     prepared = consensus._match_ambiguous_ref_bases(vcf, str(ref), "4", str(work))
-    result = run_command(
-        ["bcftools", "view", "-H", prepared], capture_output=True
-    ).stdout
+    result = _vcf_body(prepared)
     assert result == (
         _rec(13, "AY", "A", "1/1")
         + _rec(13, "A", "G", "0/1")

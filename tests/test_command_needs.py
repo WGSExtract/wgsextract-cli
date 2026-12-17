@@ -1,11 +1,13 @@
 """The per-command tools and runtime classes that help publishes stay true to the code."""
 
 import json
+import os
 import re
 
 import pytest
 
 from tests.dependency_scan import Scan, scan_handlers, tool_vocabulary
+from tests.vep_pgs_helpers import shared_basetemp_cache
 from wgsextract_cli.cli import help as cli_help
 from wgsextract_cli.cli import parser
 from wgsextract_cli.cli.dispatch import checks_alignment_input
@@ -26,10 +28,46 @@ def entries() -> list[cli_help.CommandEntry]:
 
 
 @pytest.fixture(scope="module")
-def scans(entries: list[cli_help.CommandEntry]) -> dict[str, Scan]:
-    return scan_handlers(
+def scans(
+    entries: list[cli_help.CommandEntry], tmp_path_factory: pytest.TempPathFactory
+) -> dict[str, Scan]:
+    cache_file = shared_basetemp_cache(tmp_path_factory, "command-needs") / "scans.json"
+    if cache_file.is_file():
+        try:
+            payload = json.loads(cache_file.read_text(encoding="utf-8"))
+            return {
+                path: Scan(
+                    set(row["checked"]),
+                    set(row["optional"]),
+                    set(row["mentioned"]),
+                    set(row["warning_keys"]),
+                )
+                for path, row in payload.items()
+            }
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    computed = scan_handlers(
         {entry.path: entry.parser._defaults["func"] for entry in entries}
     )
+    cache_file.parent.mkdir(parents=True, exist_ok=True)
+    tmp = cache_file.with_name(f"{cache_file.name}.{os.getpid()}.tmp")
+    tmp.write_text(
+        json.dumps(
+            {
+                path: {
+                    "checked": sorted(s.checked),
+                    "optional": sorted(s.optional),
+                    "mentioned": sorted(s.mentioned),
+                    "warning_keys": sorted(s.warning_keys),
+                }
+                for path, s in computed.items()
+            },
+            separators=(",", ":"),
+        ),
+        encoding="utf-8",
+    )
+    os.replace(tmp, cache_file)
+    return computed
 
 
 def test_every_runnable_command_declares_its_needs(entries):
@@ -45,11 +83,18 @@ def test_every_runnable_command_declares_its_needs(entries):
 
 
 def _preflight(path: str) -> set[str]:
-    """samtools, when the documented examples give the BAM/CRAM ``--input``
-    that the CLI checks with ``samtools quickcheck`` before the handler runs."""
-    examples = " ".join(COMMAND_HELP[path].examples)
-    alignment = re.search(r"(--input|-i) \S+\.(bam|cram)\b", examples)
-    return {"samtools"} if alignment and checks_alignment_input(path) else set()
+    """samtools, when the documented examples give only BAM/CRAM ``--input``
+    (not polymorphic non-alignment inputs) that the CLI checks with
+    ``samtools quickcheck`` before the handler runs."""
+    examples = COMMAND_HELP[path].examples
+    if not checks_alignment_input(path):
+        return set()
+    has_non_alignment = any(
+        re.search(r"(--input|-i) \S+\.(fastq|fq|vcf|gvcf|bcf|dfna)\b", ex)
+        for ex in examples
+    )
+    alignment = any(re.search(r"(--input|-i) \S+\.(bam|cram)\b", ex) for ex in examples)
+    return {"samtools"} if alignment and not has_non_alignment else set()
 
 
 def test_declared_tools_are_those_the_command_uses(scans):
@@ -80,18 +125,21 @@ def test_declared_tools_are_those_the_command_uses(scans):
 
 
 def test_runtime_classes_agree_with_the_gui_time_estimates(scans):
-    """A command that warns with a GUI time estimate is in that estimate's class."""
+    """A command that warns with GUI time estimates matches its worst-case class."""
     mismatched = {}
     for path, found in scans.items():
         needs = COMMAND_NEEDS[path]
-        for key in found.warning_keys & set(EXPECTED_TIME):
-            seconds = EXPECTED_TIME[key]
-            expected = next(
-                (cls for cls, limit in RUNTIME_LIMITS.items() if seconds < limit),
-                HOURS,
-            )
-            if needs.runtime != expected:
-                mismatched[path] = (key, seconds, needs.runtime)
+        matched = found.warning_keys & set(EXPECTED_TIME)
+        if not matched:
+            continue
+        key = max(matched, key=lambda k: EXPECTED_TIME[k])
+        seconds = EXPECTED_TIME[key]
+        expected = next(
+            (cls for cls, limit in RUNTIME_LIMITS.items() if seconds < limit),
+            HOURS,
+        )
+        if needs.runtime != expected:
+            mismatched[path] = (key, seconds, needs.runtime)
     assert mismatched == {}
 
 

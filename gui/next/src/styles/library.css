@@ -1,7 +1,10 @@
-.library-heading p {
-  max-inline-size: 63ch;
+.library-refreshing {
+  margin: 0 0 var(--sp-2);
+  color: var(--c-text-3);
+  font-size: var(--fs-sm);
 }
 .library-notice {
+  flex-wrap: wrap;
   align-items: center;
   padding: 12px 14px;
   margin-bottom: var(--section-gap);
@@ -9,23 +12,32 @@
   background: color-mix(in srgb, var(--c-warn-soft) 26%, var(--c-surface));
 }
 .library-notice > svg {
-  align-self: center;
+  align-self: flex-start;
+  margin-top: 3px;
   color: var(--c-warn);
 }
-.library-notice > div {
-  flex: 1;
-  min-inline-size: 0;
+.library-notice > div:not(.library-notice-actions) {
+  flex: 1 1 16rem;
+  min-inline-size: min(16rem, calc(100% - 28px));
   overflow-wrap: anywhere;
+}
+.library-notice > .library-notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 auto;
+  min-inline-size: 0;
 }
 .library-notice span {
   margin-top: 2px;
 }
-.library-notice:has(p:not([hidden])) {
-  flex-wrap: wrap;
-}
 .library-notice p {
   flex: 1 0 100%;
   margin: 0;
+}
+.page > .library-actions {
+  margin-block-end: var(--sp-2);
 }
 .library-toolbar {
   margin-block-end: var(--sp-3);
@@ -85,6 +97,12 @@
 }
 .genome-sheet th {
   padding: var(--sp-2) var(--sp-4);
+}
+.genome-sheet .genome-row {
+  transition: background var(--dur-fast) var(--ease);
+}
+.genome-sheet .genome-row:hover {
+  background: color-mix(in srgb, var(--c-surface-2) 45%, var(--c-surface));
 }
 .genome-sheet .genome-row td {
   padding: 0;
@@ -187,6 +205,17 @@
   color: var(--c-text-2);
   font-variant-numeric: tabular-nums;
 }
+@media (min-width: 721px) {
+  .library-people-table {
+    min-inline-size: 46rem;
+  }
+  .person-files-cell {
+    min-inline-size: 13ch;
+  }
+  .person-build-cell {
+    white-space: nowrap;
+  }
+}
 .person-coverage-cell {
   color: var(--c-text);
 }
@@ -281,7 +310,9 @@
   place-items: center;
   inline-size: calc(var(--v2-h) - 6px);
   min-block-size: calc(var(--v2-h) - 6px);
-  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  border-radius: var(--v2-r);
+  color: var(--c-text-2);
   cursor: pointer;
   list-style: none;
 }
@@ -289,10 +320,14 @@
   display: none;
 }
 .file-overflow summary:hover {
-  background: var(--c-surface-3);
+  background: var(--c-surface-2);
+  border-color: var(--c-border);
+  color: var(--c-text);
 }
 .file-overflow[open] summary {
   background: var(--c-surface-3);
+  border-color: var(--c-border-strong);
+  color: var(--c-text);
 }
 /* A floating menu, so opening it never reflows the file row around it. */
 .file-overflow-menu {
@@ -303,8 +338,8 @@
   display: flex;
   flex-direction: column;
   inline-size: max-content;
-  min-inline-size: 11rem;
-  max-inline-size: 16rem;
+  min-inline-size: 12rem;
+  max-inline-size: 17rem;
   padding: 4px;
   border: 1px solid var(--c-border);
   border-radius: var(--r-md);
@@ -319,13 +354,26 @@
   background: none;
   color: var(--c-text);
   font: inherit;
+  font-size: var(--fs-sm);
   text-align: start;
   text-decoration: none;
   overflow-wrap: anywhere;
   cursor: pointer;
 }
 .file-overflow-menu button:is(:hover, :focus-visible) {
-  background: var(--c-surface-3);
+  background: var(--c-surface-2);
+}
+.file-overflow-menu button.file-overflow-danger {
+  color: var(--c-danger);
+}
+.file-overflow-menu button.file-overflow-danger:is(:hover, :focus-visible) {
+  background: var(--c-danger-soft);
+}
+.file-overflow-sep {
+  inline-size: 100%;
+  margin: 4px 0;
+  border: 0;
+  border-block-start: 1px solid var(--c-border);
 }
 .library-storage {
   display: flex;
@@ -355,11 +403,6 @@
   margin: 0;
 }
 
-@media (max-width: 740px) {
-  .library-notice {
-    flex-wrap: wrap;
-  }
-}
 @media (max-width: 720px) {
   .library-toolbar {
     align-items: stretch;
@@ -372,6 +415,7 @@
     inline-size: 100%;
   }
   .library-people-sheet {
+    overflow-x: visible;
     border: 0;
     background: transparent;
     border-radius: 0;

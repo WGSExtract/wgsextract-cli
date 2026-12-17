@@ -36,6 +36,7 @@ OPTIONAL_TOOLS = [
     "vep-cache-builder",
     "fastvep",
     "gatk",
+    "rgatk",
     "run_deepvariant",
     "wgse-deepvariant",
     "run_clair3.sh",
@@ -79,7 +80,7 @@ INSTALL_HINTS = {
     "dorado": "Dorado is ONT's basecaller, licensed under the Oxford Nanopore "
     "Technologies PLC. Public License Version 2.0 for research use only. "
     "On Linux x64 or ARM64, Apple silicon Macs and Windows x64, install it "
-    "from the Tools page or with 'wgsextract deps install dorado "
+    "from the Tools page or with 'wgsextract tools install dorado "
     "--accept-license'. Elsewhere, download the release for your system from "
     "https://github.com/nanoporetech/dorado#installation, unpack it and put its "
     "bin folder on PATH, or set dorado_executable in config.toml (or pass "
@@ -88,18 +89,23 @@ INSTALL_HINTS = {
     "Linux `pixi install -e deepvariant` (NVIDIA driver) or the CPU-only "
     "linux-deepvariant package on PATH, on a Mac a macos-deepvariant release on "
     "PATH; set deepvariant_weights in config.toml (native/deepvariant/README.md).",
-    "java17": "Install Java 17 with 'wgsextract deps install java17' (or "
+    "java17": "Install Java 17 with 'wgsextract tools install java17' (or "
     "install OpenJDK 17 yourself and put it on PATH or set java17_executable "
     "in config.toml). Required by DISCVRSeq VariantQC.",
-    "discvrseq": "Install with 'wgsextract deps install discvrseq' (or download "
+    "discvrseq": "Install with 'wgsextract tools install discvrseq' (or download "
     "DISCVRSeq.jar from https://github.com/BimberLab/DISCVRSeq/releases into "
     "jartools, set discvrseq_jar in config.toml, or pass qc vcf --engine variantqc "
     "--discvrseq-jar). Requires Java 17 (java17); optional, used by qc vcf --engine variantqc.",
-    "granite": "Install with 'wgsextract deps install granite' (or install "
+    "granite": "Install with 'wgsextract tools install granite' (or install "
     "granite-suite from https://github.com/dbmi-bgm/granite with "
     "'pip install granite-suite' and put granite on PATH, or set "
     "granite_executable in config.toml / pass qc vcf --engine granite --granite-path). "
     "Optional, used by qc vcf --engine granite.",
+    "rgatk": "rgatk is a fast, Java-free Rust replacement for the GATK/Picard "
+    "tools WGS Extract uses (MarkDuplicates, HaplotypeCaller, GenotypeGVCFs), "
+    "licensed under GPL-3.0-or-later. Install with 'wgsextract tools install "
+    "rgatk', or download a release from https://github.com/teepean/rgatk/releases "
+    "and put it on PATH or set rgatk_executable in config.toml.",
 }
 # What a tool still needs after its Pixi environment is installed.
 PIXI_SETUP_HINTS = {
@@ -159,7 +165,7 @@ _NEEDS_PYSAM = (
 _GLIMPSE2 = "GLIMPSE2 is built for x64 computers and for Linux and macOS on ARM64"
 
 # Why an optional tool has no build for some computers, shown after "isn't
-# available on <computer>" in `deps list` and the GUI's Tools page.
+# available on <computer>" in `tools list` and the GUI's Tools page.
 UNAVAILABLE_WHY = {
     "bwa-mem3": f"{_BIOCONDA_ONLY}; bwa-mem2 aligns instead",
     "sambamba": "only Linux uses it, since its Apple silicon build crashes on "
@@ -236,7 +242,7 @@ CLAIR3_HOSTS = {("linux", "x86_64"), ("linux", "aarch64"), ("darwin", "arm64")}
 
 
 def clair3_host_supported() -> bool:
-    """Whether this OS and CPU can run Clair3 (`call small --caller clair3`, `deps check`)."""
+    """Whether this OS and CPU can run Clair3 (`call small --caller clair3`, `tools check`)."""
     system = "linux" if sys.platform.startswith("linux") else sys.platform
     machine = platform.machine().lower()
     machine = {"amd64": "x86_64"}.get(machine, machine)
@@ -256,7 +262,7 @@ def imputation_host_supported() -> bool:
 
 def _x86_deepvariant_host() -> bool:
     """Whether Google's run_deepvariant (x86-64) can be used: ARM64 hosts
-    run the native image instead (`call small --caller deepvariant`, `deps check`)."""
+    run the native image instead (`call small --caller deepvariant`, `tools check`)."""
     from wgsextract_cli.core.native_support import is_arm64_docker_host
 
     return not is_arm64_docker_host()

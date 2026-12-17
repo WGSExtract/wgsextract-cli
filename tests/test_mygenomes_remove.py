@@ -1,4 +1,4 @@
-"""`mygenomes remove` deletes an entry folder only when everything in it is
+"""`library remove` deletes an entry folder only when everything in it is
 listed for that entry: never another entry nested in it, a file removed from
 the entry, an unlisted lab record, or anything behind a malformed catalog
 (#2304)."""
@@ -29,9 +29,9 @@ def library(tmp_path: Path) -> Path:
 
 
 def _refused_removal(library: Path, entry_id: str) -> str:
-    """Run ``mygenomes remove --delete-outputs``; return its refusal."""
+    """Run ``library remove --delete-outputs``; return its refusal."""
     code, result = _cli(
-        "--json", "mygenomes", "remove", entry_id, "--delete-outputs",
+        "--json", "library", "remove", entry_id, "--delete-outputs",
         "--mygenomes-library", str(library),
     )  # fmt: skip
     assert code != 0, result

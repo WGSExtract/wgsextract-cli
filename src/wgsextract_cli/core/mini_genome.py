@@ -17,8 +17,9 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core import read_scope
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME, write_genome_config
-from wgsextract_cli.core.online_only import reference_sha256
+from wgsextract_cli.core.online_only import reference_read, reference_sha256
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -28,6 +29,7 @@ URL = (
     f"{DATASET_ID}.zip"
 )
 SHA256 = "ad0f8070dc5ca35c4a6de540493a81df082d160417f747ae68d9c098c110a9f6"
+SIZE = 84_191_741
 
 # Manifest file roles that become genome-config.toml keys.
 _CONFIG_ROLES = {
@@ -72,10 +74,12 @@ def status(datasets: Path) -> dict[str, Any]:
 
 def missing_files(path: Path) -> list[str]:
     """The files the installed dataset's manifest lists that aren't there."""
+    manifest = path / "manifest.json"
     try:
-        files = json.loads((path / "manifest.json").read_text(encoding="utf-8"))[
-            "files"
-        ]
+        with reference_read(manifest):
+            files = json.loads(manifest.read_text(encoding="utf-8"))["files"]
+    except OnlineOnlyError:
+        raise
     except (OSError, ValueError, KeyError, TypeError):
         return ["manifest.json"]
     if not isinstance(files, dict):

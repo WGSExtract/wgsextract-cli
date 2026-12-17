@@ -23,7 +23,7 @@ from wgsextract_cli.core.yfull_realign import (
     resolve_yfull_mappers,
 )
 
-from .operations import PathGuard
+from .path_guard import PathGuard
 from .preflight_analysis_data import Asset
 from .reference_probe import t2t_diagnostics
 from .repair_hints import repair_hint
@@ -38,7 +38,7 @@ def _source_reference_diagnostic(
 ) -> Diagnostic | None:
     fasta = source.reference.fasta
     if source.explicit and source.clash is not None and fasta is not None:
-        repair = repair_hint("ref/library-list", path)
+        repair = repair_hint("ref/list", path)
         return {
             "code": "reference_mismatch",
             "field": "ref",
@@ -106,16 +106,38 @@ def _realign_diagnostics(
         ]
 
     rows: list[Diagnostic] = []
-    if plan.platform == "ultima" and (reason := tool_unsupported_reason("gatk")):
-        rows.append(
-            {
-                "code": "platform_unsupported",
-                "field": field,
-                "severity": "error",
-                "message": reason,
-                "path": str(path),
-            }
+    if plan.platform == "ultima":
+        from wgsextract_cli.core.dependencies import get_tool_path
+        from wgsextract_cli.core.gatk_engines import (
+            configured_engine,
+            resolve_gatk_tool,
         )
+
+        gatk_tool, _ = resolve_gatk_tool()
+        if reason := tool_unsupported_reason(gatk_tool):
+            rows.append(
+                {
+                    "code": "platform_unsupported",
+                    "field": field,
+                    "severity": "error",
+                    "message": reason,
+                    "path": str(path),
+                }
+            )
+        elif (
+            configured_engine() == "rgatk"
+            and get_tool_path("rgatk", fresh=True) is None
+        ):
+            rows.append(
+                {
+                    "code": "tool_missing",
+                    "field": "tool",
+                    "severity": "error",
+                    "message": "rgatk is required (gatk_engine = 'rgatk'), but is not installed.",
+                    "tool": "rgatk",
+                    "path": str(path),
+                }
+            )
 
     if plan.platform == "illumina" and plan.unpaired_count:
         example = f" (e.g. {plan.unpaired_example})" if plan.unpaired_example else ""

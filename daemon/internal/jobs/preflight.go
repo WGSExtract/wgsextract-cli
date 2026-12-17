@@ -9,10 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -21,35 +19,53 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobserver"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
 )
 
 const (
+	// PlanHelperModule is the Python module invoked by PythonPreflightEvaluator.
+	PlanHelperModule = "wgsextract_cli.server.plan_helper"
 	// UnconfirmedReferencePrefix matches UNCONFIRMED_REFERENCE in online_only_approval.py.
 	UnconfirmedReferencePrefix = "reference-unconfirmed:"
 	// DefaultPreflightTimeout bounds a single Python preflight delegation call.
 	DefaultPreflightTimeout = 30 * time.Second
 	// DefaultMaxConcurrentPreflight bounds simultaneous preflight/catalog/estimate/lookup evaluations.
 	DefaultMaxConcurrentPreflight = 8
-	maxPreflightStdoutBytes       = 16 << 20 // 16 MiB
+	maxPreflightStdoutBytes       = 16 << 20  // 16 MiB
+	maxLibraryImportStdoutBytes   = 128 << 20 // 128 MiB (up to 50,000 imported paths)
+	defaultLibraryImportTimeout   = 5 * time.Minute
 	maxPreflightStderrBytes       = 64 << 10 // 64 KiB
 )
+
+// ArtifactIdentity pins a saved-artifact lookup to the exact file identity verified
+// against a job receipt before delegating format reading to Python.
+type ArtifactIdentity struct {
+	Dev     uint64 `json:"dev"`
+	Ino     uint64 `json:"ino"`
+	Size    int64  `json:"size"`
+	MtimeNs int64  `json:"mtime_ns"`
+}
 
 // PreflightContext carries authorization and path-scope settings for preflight and catalog queries.
 // Allowed preserves nil (unrestricted) vs non-nil empty []string{} (deny all) across JSON encoding.
 type PreflightContext struct {
-	Allowed               []string       `json:"allowed"`
-	AllowDestructive      bool           `json:"allow_destructive"`
-	AllowReferenceRemoval bool           `json:"allow_reference_removal"`
-	ConfigPath            string         `json:"config_path,omitempty"`
-	DefaultOutdir         string         `json:"default_outdir,omitempty"`
-	CatalogRoot           string         `json:"catalog_root,omitempty"`
-	JobsDir               string         `json:"jobs_dir,omitempty"`
-	Network               string         `json:"network,omitempty"`
-	AllowLargeDownload    bool           `json:"allow_large_download,omitempty"`
-	WorkingCopyOverrides  map[string]any `json:"working_copy_overrides,omitempty"`
-	Local                 bool           `json:"local,omitempty"`
+	Allowed               []string          `json:"allowed"`
+	AllowDestructive      bool              `json:"allow_destructive"`
+	AllowReferenceRemoval bool              `json:"allow_reference_removal"`
+	ConfigPath            string            `json:"config_path,omitempty"`
+	WorkspaceDir          string            `json:"workspace_dir,omitempty"`
+	DefaultOutdir         string            `json:"default_outdir,omitempty"`
+	CatalogRoot           string            `json:"catalog_root,omitempty"`
+	JobsDir               string            `json:"jobs_dir,omitempty"`
+	Network               string            `json:"network,omitempty"`
+	AllowLargeDownload    bool              `json:"allow_large_download,omitempty"`
+	WorkingCopyOverrides  map[string]any    `json:"working_copy_overrides,omitempty"`
+	Local                 bool              `json:"local,omitempty"`
+	ExpectedIdentity      *ArtifactIdentity `json:"expected_identity,omitempty"`
+	VariantVerdictsPath   string            `json:"variant_verdicts_path,omitempty"`
 }
 
 // Clone returns a defensive copy of pctx preserving nil vs non-nil empty Allowed.
@@ -60,6 +76,10 @@ func (pctx PreflightContext) Clone() PreflightContext {
 		copy(cp.Allowed, pctx.Allowed)
 	}
 	cp.WorkingCopyOverrides = cloneMap(pctx.WorkingCopyOverrides)
+	if pctx.ExpectedIdentity != nil {
+		id := *pctx.ExpectedIdentity
+		cp.ExpectedIdentity = &id
+	}
 	return cp
 }
 
@@ -110,6 +130,8 @@ type LookupSpec struct {
 type EstimateRequest struct {
 	Op                string           `json:"op"`
 	Params            map[string]any   `json:"params"`
+	JobID             string           `json:"job_id,omitempty"`
+	Origin            *JobOrigin       `json:"origin,omitempty"`
 	CheckDependencies bool             `json:"check_dependencies"`
 	CallerChecks      bool             `json:"caller_checks"`
 	Rerun             bool             `json:"rerun,omitempty"`
@@ -120,6 +142,8 @@ type EstimateRequest struct {
 type PrepareRequest struct {
 	Op               string           `json:"op"`
 	Params           map[string]any   `json:"params"`
+	JobID            string           `json:"job_id,omitempty"`
+	Origin           *JobOrigin       `json:"origin,omitempty"`
 	ReadOnly         bool             `json:"read_only,omitempty"`
 	Rerun            bool             `json:"rerun,omitempty"`
 	AllowOnlineOnly  bool             `json:"allow_online_only,omitempty"`
@@ -142,6 +166,7 @@ type PreparedSubmission struct {
 	Kind                     Kind                 `json:"kind"`
 	Params                   map[string]any       `json:"params"`
 	Outdir                   string               `json:"outdir"`
+	IsolatedOutdir           bool                 `json:"isolated_outdir,omitempty"`
 	WriteFolders             []string             `json:"write_folders"`
 	Diagnostic               *PreflightDiagnostic `json:"diagnostic,omitempty"`
 	OnlineOnlyFiles          []string             `json:"online_only_files,omitempty"`
@@ -169,6 +194,292 @@ type PreflightEvaluator interface {
 type LookupEvaluator interface {
 	ListLookups(ctx context.Context, pctx PreflightContext) ([]LookupSpec, error)
 	RunLookup(ctx context.Context, name string, args map[string]any, pctx PreflightContext) (map[string]any, error)
+}
+
+// QueryLookupEvaluator is an optional interface for HTTP query-string lookups
+// (/v1/manifest, /v1/variants, /v1/report) delegating query parsing to Python.
+type QueryLookupEvaluator interface {
+	RunLookupQuery(ctx context.Context, name string, query map[string][]string, pctx PreflightContext) (map[string]any, error)
+}
+
+// ServerQueryEvaluator is an optional interface implemented alongside PreflightEvaluator
+// for host capability and working-copy cache routes (/v1/system, /v1/working-copies).
+type ServerQueryEvaluator interface {
+	Capabilities(ctx context.Context, pctx PreflightContext) (map[string]any, error)
+	ListWorkingCopies(ctx context.Context, pctx PreflightContext) (map[string]any, error)
+	RemoveWorkingCopy(ctx context.Context, id string, pctx PreflightContext) (map[string]any, error)
+}
+
+// PreparedBatchMember is one validated job inside a PreparedAnalysisBatch.
+type PreparedBatchMember struct {
+	ID string `json:"id"`
+	PreparedSubmission
+}
+
+// PreparedAnalysisBatch is the validated output of prepare_analysis_batch.
+type PreparedAnalysisBatch struct {
+	Members                  []PreparedBatchMember `json:"members"`
+	OnlineOnlyFiles          []string              `json:"online_only_files,omitempty"`
+	OnlineOnlyKeys           []string              `json:"online_only_keys,omitempty"`
+	UnconfirmedReferences    []string              `json:"unconfirmed_references,omitempty"`
+	UnconfirmedReferenceKeys []string              `json:"unconfirmed_reference_keys,omitempty"`
+	UnconfirmedAnnotations   []string              `json:"unconfirmed_annotations,omitempty"`
+	OnlineOnlyDigest         string                `json:"online_only_digest,omitempty"`
+}
+
+// JobCoverageRequest carries inputs for job_coverage.
+type JobCoverageRequest struct {
+	Job          map[string]any    `json:"job"`
+	BinsIdentity *ArtifactIdentity `json:"bins_identity,omitempty"`
+	Context      PreflightContext  `json:"context"`
+}
+
+// RerunPlanRequest carries inputs for describe_rerun.
+type RerunPlanRequest struct {
+	Job              map[string]any   `json:"job"`
+	Review           bool             `json:"review,omitempty"`
+	AllowOnlineOnly  bool             `json:"allow_online_only,omitempty"`
+	OnlineOnlyDigest string           `json:"online_only_digest,omitempty"`
+	Context          PreflightContext `json:"context"`
+}
+
+// PrepareRerunRequest carries inputs for prepare_rerun.
+type PrepareRerunRequest struct {
+	Job                map[string]any   `json:"job"`
+	JobID              string           `json:"job_id,omitempty"`
+	Resume             bool             `json:"resume,omitempty"`
+	Offline            bool             `json:"offline,omitempty"`
+	Download           bool             `json:"download,omitempty"`
+	Network            string           `json:"network,omitempty"`
+	Plan               string           `json:"plan,omitempty"`
+	AllowLargeDownload bool             `json:"allow_large_download,omitempty"`
+	AllowOnlineOnly    bool             `json:"allow_online_only,omitempty"`
+	OnlineOnlyDigest   string           `json:"online_only_digest,omitempty"`
+	Context            PreflightContext `json:"context"`
+}
+
+// AlternateOutputRequest carries inputs for prepare_alternate_output.
+type AlternateOutputRequest struct {
+	Job              map[string]any   `json:"job"`
+	Outdir           string           `json:"outdir"`
+	Check            bool             `json:"check,omitempty"`
+	AllowOnlineOnly  bool             `json:"allow_online_only,omitempty"`
+	OnlineOnlyDigest string           `json:"online_only_digest,omitempty"`
+	Context          PreflightContext `json:"context"`
+}
+
+// AlternateOutputResult is the typed response from prepare_alternate_output.
+type AlternateOutputResult struct {
+	Check      bool                `json:"check"`
+	Estimate   map[string]any      `json:"estimate,omitempty"`
+	Submission *PreparedSubmission `json:"submission,omitempty"`
+}
+
+// PublicDownloadResult is the typed response from prepare_public_download.
+type PublicDownloadResult struct {
+	Review     bool                `json:"review"`
+	Plan       map[string]any      `json:"plan,omitempty"`
+	Submission *PreparedSubmission `json:"submission,omitempty"`
+}
+
+// PublicDownloadEvaluator is an optional interface implemented alongside PreflightEvaluator
+// for guarded public download review and consented launch (POST /v1/downloads).
+type PublicDownloadEvaluator interface {
+	PreparePublicDownload(ctx context.Context, body map[string]any, jobID string, pctx PreflightContext) (*PublicDownloadResult, error)
+}
+
+type preflightUnwrapper interface {
+	unwrapPreflight() (*limitedPreflightEvaluator, PreflightEvaluator)
+}
+
+// SupportsPublicDownload reports whether eval (unwrapping any LimitPreflightEvaluator)
+// implements PublicDownloadEvaluator.
+func SupportsPublicDownload(eval PreflightEvaluator) bool {
+	if eval == nil {
+		return false
+	}
+	if u, ok := eval.(preflightUnwrapper); ok {
+		_, inner := u.unwrapPreflight()
+		_, ok = inner.(PublicDownloadEvaluator)
+		return ok
+	}
+	_, ok := eval.(PublicDownloadEvaluator)
+	return ok
+}
+
+// PreparePublicDownload invokes PreparePublicDownload on eval (honoring any LimitPreflightEvaluator semaphore).
+// Returns (nil, nil) if eval does not implement PublicDownloadEvaluator.
+func PreparePublicDownload(
+	ctx context.Context,
+	eval PreflightEvaluator,
+	body map[string]any,
+	jobID string,
+	pctx PreflightContext,
+) (*PublicDownloadResult, bool, error) {
+	if eval == nil {
+		return nil, false, nil
+	}
+	if u, ok := eval.(preflightUnwrapper); ok {
+		lim, inner := u.unwrapPreflight()
+		dl, ok := inner.(PublicDownloadEvaluator)
+		if !ok {
+			return nil, false, nil
+		}
+		release, err := lim.acquire()
+		if err != nil {
+			return nil, true, err
+		}
+		defer release()
+		res, err := dl.PreparePublicDownload(ctx, body, jobID, pctx)
+		return res, true, err
+	}
+	dl, ok := eval.(PublicDownloadEvaluator)
+	if !ok {
+		return nil, false, nil
+	}
+	res, err := dl.PreparePublicDownload(ctx, body, jobID, pctx)
+	return res, true, err
+}
+
+// UnwrapPythonPreflight returns the underlying *PythonPreflightEvaluator when present.
+func UnwrapPythonPreflight(eval PreflightEvaluator) *PythonPreflightEvaluator {
+	if eval == nil {
+		return nil
+	}
+	if u, ok := eval.(preflightUnwrapper); ok {
+		_, inner := u.unwrapPreflight()
+		if py, ok := inner.(*PythonPreflightEvaluator); ok {
+			return py
+		}
+	}
+	if py, ok := eval.(*PythonPreflightEvaluator); ok {
+		return py
+	}
+	return nil
+}
+
+// LibraryScanRequest carries inputs for quick/deep folder scanning via plan_helper.py.
+type LibraryScanRequest struct {
+	Path            string            `json:"path"`
+	Layout          string            `json:"layout"`
+	OriginMode      string            `json:"origin_mode"`
+	Depth           string            `json:"depth"`
+	MyGenomesRoot   string            `json:"mygenomes_root"`
+	ScanRoots       []string          `json:"scan_roots"`
+	RegistryOrigins map[string]string `json:"registry_origins,omitempty"`
+	Context         PreflightContext  `json:"context"`
+}
+
+// LibraryScanQuickResult is returned by RunLibraryScanQuick.
+type LibraryScanQuickResult struct {
+	Plan     map[string]any `json:"plan"`
+	Progress map[string]any `json:"progress"`
+}
+
+// LibraryImportRequest carries inputs for applying a reviewed scan plan via plan_helper.py.
+type LibraryImportRequest struct {
+	Plan            map[string]any    `json:"plan"`
+	Retained        bool              `json:"retained"`
+	MyGenomesRoot   string            `json:"mygenomes_root"`
+	ScanRoots       []string          `json:"scan_roots"`
+	RegistryOrigins map[string]string `json:"registry_origins,omitempty"`
+	Context         PreflightContext  `json:"context"`
+}
+
+// LibraryScanEvaluator is an optional interface for native /v1/library/scan and /v1/library/import.
+type LibraryScanEvaluator interface {
+	LibraryScanQuick(ctx context.Context, req LibraryScanRequest) (*LibraryScanQuickResult, error)
+	LibraryScanValidate(ctx context.Context, req LibraryScanRequest) error
+	LibraryImport(ctx context.Context, req LibraryImportRequest) (map[string]any, error)
+}
+
+// RunLibraryScanQuick invokes LibraryScanQuick on eval (honoring LimitPreflightEvaluator).
+func RunLibraryScanQuick(ctx context.Context, eval PreflightEvaluator, req LibraryScanRequest) (*LibraryScanQuickResult, bool, error) {
+	if eval == nil {
+		return nil, false, nil
+	}
+	if u, ok := eval.(preflightUnwrapper); ok {
+		lim, inner := u.unwrapPreflight()
+		se, ok := inner.(LibraryScanEvaluator)
+		if !ok {
+			return nil, false, nil
+		}
+		release, err := lim.acquire()
+		if err != nil {
+			return nil, true, err
+		}
+		defer release()
+		res, err := se.LibraryScanQuick(ctx, req)
+		return res, true, err
+	}
+	se, ok := eval.(LibraryScanEvaluator)
+	if !ok {
+		return nil, false, nil
+	}
+	res, err := se.LibraryScanQuick(ctx, req)
+	return res, true, err
+}
+
+// RunLibraryScanValidate invokes LibraryScanValidate on eval (honoring LimitPreflightEvaluator).
+func RunLibraryScanValidate(ctx context.Context, eval PreflightEvaluator, req LibraryScanRequest) (bool, error) {
+	if eval == nil {
+		return false, nil
+	}
+	if u, ok := eval.(preflightUnwrapper); ok {
+		lim, inner := u.unwrapPreflight()
+		se, ok := inner.(LibraryScanEvaluator)
+		if !ok {
+			return false, nil
+		}
+		release, err := lim.acquire()
+		if err != nil {
+			return true, err
+		}
+		defer release()
+		return true, se.LibraryScanValidate(ctx, req)
+	}
+	se, ok := eval.(LibraryScanEvaluator)
+	if !ok {
+		return false, nil
+	}
+	return true, se.LibraryScanValidate(ctx, req)
+}
+
+// RunLibraryImport invokes LibraryImport on eval (honoring LimitPreflightEvaluator).
+func RunLibraryImport(ctx context.Context, eval PreflightEvaluator, req LibraryImportRequest) (map[string]any, bool, error) {
+	if eval == nil {
+		return nil, false, nil
+	}
+	if u, ok := eval.(preflightUnwrapper); ok {
+		lim, inner := u.unwrapPreflight()
+		se, ok := inner.(LibraryScanEvaluator)
+		if !ok {
+			return nil, false, nil
+		}
+		release, err := lim.acquire()
+		if err != nil {
+			return nil, true, err
+		}
+		defer release()
+		res, err := se.LibraryImport(ctx, req)
+		return res, true, err
+	}
+	se, ok := eval.(LibraryScanEvaluator)
+	if !ok {
+		return nil, false, nil
+	}
+	res, err := se.LibraryImport(ctx, req)
+	return res, true, err
+}
+
+// JobWorkflowEvaluator is an optional interface implemented alongside PreflightEvaluator
+// for native job coverage, analysis-batch preflight, guarded rerun, and alternate-output routes.
+type JobWorkflowEvaluator interface {
+	JobCoverage(ctx context.Context, req JobCoverageRequest) (map[string]any, error)
+	PrepareAnalysisBatch(ctx context.Context, body map[string]any, allowOnlineOnly bool, onlineOnlyDigest string, pctx PreflightContext) (*PreparedAnalysisBatch, error)
+	DescribeRerun(ctx context.Context, req RerunPlanRequest) (map[string]any, error)
+	PrepareRerun(ctx context.Context, req PrepareRerunRequest) (*PreparedSubmission, error)
+	PrepareAlternateOutput(ctx context.Context, req AlternateOutputRequest) (*AlternateOutputResult, error)
 }
 
 // ComputeOnlineOnlyDigest computes the exact SHA-256 digest matching
@@ -262,6 +573,23 @@ var knownPathParamFields = map[string]struct{}{
 	"paths":        {},
 }
 
+var knownReadInputParamFields = map[string]struct{}{
+	"input":      {},
+	"input2":     {},
+	"inputs":     {},
+	"r1":         {},
+	"r2":         {},
+	"vcf_input":  {},
+	"vcf_inputs": {},
+	"proband":    {},
+	"mother":     {},
+	"father":     {},
+	"ann_vcf":    {},
+	"extra_vcf":  {},
+	"alignment":  {},
+	"gvcf":       {},
+}
+
 var refLikeParamFields = map[string]struct{}{
 	"ref":       {},
 	"input_ref": {},
@@ -289,13 +617,6 @@ func ValidateSubmissionAdmission(
 			Message: "Preflight returned an empty submission.",
 		}
 	}
-	if IsGuardedRemovalOrReceiptOp(sub.Op) {
-		return nil, &RequestError{
-			Status:  http.StatusNotImplemented,
-			Code:    "not_supported",
-			Message: fmt.Sprintf("Guarded operation %q is not yet available in native job-manager mode.", sub.Op),
-		}
-	}
 	// Keep destructive authorization completely independent of path scope (pctx.Allowed == nil
 	// must NEVER bypass AllowDestructive).
 	if sub.Deletes && !pctx.AllowDestructive {
@@ -307,13 +628,27 @@ func ValidateSubmissionAdmission(
 			}
 		}
 	}
+	if sub.Op == ReferenceRemovalOp && !pctx.AllowDestructive {
+		expected, _ := sub.Params["expected"].(string)
+		if strings.TrimSpace(expected) == "" {
+			return nil, &RequestError{
+				Status:  http.StatusBadRequest,
+				Code:    "usage",
+				Message: "Confirm the current catalog entry with its removal token.",
+			}
+		}
+	}
 	if sub.Diagnostic != nil && strings.EqualFold(sub.Diagnostic.Severity, "error") {
 		code := sub.Diagnostic.Code
 		if code == "" {
 			code = "usage"
 		}
+		status := http.StatusBadRequest
+		if code == "path_not_allowed" || code == "output_not_writable" {
+			status = http.StatusForbidden
+		}
 		return nil, &RequestError{
-			Status:  http.StatusBadRequest,
+			Status:  status,
 			Code:    code,
 			Message: sub.Diagnostic.Message,
 		}
@@ -325,7 +660,7 @@ func ValidateSubmissionAdmission(
 		if err := ValidateAllowedRoots(pctx.Allowed); err != nil {
 			return nil, err
 		}
-		if err := validateSubmissionPathsAllowed(sub, pctx.Allowed); err != nil {
+		if err := validateSubmissionPathsAllowed(sub, pctx.Allowed, pctx.CatalogRoot); err != nil {
 			return nil, err
 		}
 	}
@@ -382,9 +717,9 @@ func ValidateSubmissionAdmission(
 	refs := make([]string, len(sub.UnconfirmedReferences))
 	copy(refs, sub.UnconfirmedReferences)
 
-	code := "reference_unconfirmed"
+	code := defaultJobsPolicy.ReferenceUnconfirmedCode()
 	if len(files) > 0 {
-		code = "file_online_only"
+		code = defaultJobsPolicy.OnlineOnlyRefusalCode()
 	}
 	var msgParts []string
 	if len(files) > 0 {
@@ -412,7 +747,7 @@ func ValidateSubmissionAdmission(
 	}
 
 	return nil, &RequestError{
-		Status:  http.StatusConflict,
+		Status:  defaultJobsPolicy.OnlineOnlyRefusalHTTPStatus(),
 		Code:    code,
 		Message: msg,
 		OnlineOnly: &OnlineOnlyDisclosure{
@@ -421,6 +756,175 @@ func ValidateSubmissionAdmission(
 			Digest:     expectedDigest,
 		},
 	}
+}
+
+// ValidateBatchAdmission enforces Go-side admission invariants for every member of an
+// analysis batch plus the batch-wide union online-only/unconfirmed-reference digest check.
+// It returns one per-member slice of approved online-only keys so each worker receives
+// only its own member's online-only paths rather than the batch-wide union.
+func ValidateBatchAdmission(
+	batch *PreparedAnalysisBatch,
+	pctx PreflightContext,
+	allowOnlineOnly bool,
+	providedDigest string,
+) ([][]string, error) {
+	if batch == nil || len(batch.Members) == 0 {
+		return nil, &RequestError{
+			Status:  http.StatusBadRequest,
+			Code:    "usage",
+			Message: "Choose an analysis and 1–128 distinct jobs.",
+		}
+	}
+	if pctx.Allowed != nil {
+		if err := ValidateAllowedRoots(pctx.Allowed); err != nil {
+			return nil, err
+		}
+	}
+	seenIDs := make(map[string]struct{}, len(batch.Members))
+	for i := range batch.Members {
+		member := &batch.Members[i]
+		if err := RequireUUIDv4(member.ID); err != nil {
+			return nil, err
+		}
+		if _, dup := seenIDs[member.ID]; dup {
+			return nil, &RequestError{
+				Status:  http.StatusBadRequest,
+				Code:    "usage",
+				Message: "Choose an analysis and 1–128 distinct jobs.",
+			}
+		}
+		seenIDs[member.ID] = struct{}{}
+
+		sub := &member.PreparedSubmission
+		if IsGuardedRemovalOrReceiptOp(sub.Op) {
+			return nil, &RequestError{
+				Status:  http.StatusNotImplemented,
+				Code:    "not_supported",
+				Message: fmt.Sprintf("Guarded operation %q is not yet available in native job-manager mode.", sub.Op),
+			}
+		}
+		if sub.Deletes && !pctx.AllowDestructive {
+			return nil, &RequestError{
+				Status:  http.StatusForbidden,
+				Code:    "destructive",
+				Message: fmt.Sprintf("%s would delete data; the server does that only when started with --allow-destructive.", sub.Op),
+			}
+		}
+		if sub.Diagnostic != nil && strings.EqualFold(sub.Diagnostic.Severity, "error") {
+			code := sub.Diagnostic.Code
+			if code == "" {
+				code = "usage"
+			}
+			status := http.StatusBadRequest
+			if code == "path_not_allowed" || code == "output_not_writable" {
+				status = http.StatusForbidden
+			}
+			return nil, &RequestError{
+				Status:  status,
+				Code:    code,
+				Message: sub.Diagnostic.Message,
+			}
+		}
+		if pctx.Allowed != nil {
+			if err := validateSubmissionPathsAllowed(sub, pctx.Allowed, pctx.CatalogRoot); err != nil {
+				return nil, err
+			}
+		}
+		kind := sub.Kind
+		if kind == "" {
+			kind = KindJob
+		}
+		if kind == KindJob {
+			if err := validateOutputFoldersWritable(sub, pctx.Allowed); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	// Enforce the batch-wide union online-only / unconfirmed-reference approval.
+	unionSub := &PreparedSubmission{
+		Op:                       "batch",
+		Kind:                     KindQuery,
+		OnlineOnlyFiles:          batch.OnlineOnlyFiles,
+		OnlineOnlyKeys:           batch.OnlineOnlyKeys,
+		UnconfirmedReferences:    batch.UnconfirmedReferences,
+		UnconfirmedReferenceKeys: batch.UnconfirmedReferenceKeys,
+		UnconfirmedAnnotations:   batch.UnconfirmedAnnotations,
+		OnlineOnlyDigest:         batch.OnlineOnlyDigest,
+	}
+	if _, err := ValidateSubmissionAdmission(unionSub, PreflightContext{}, allowOnlineOnly, providedDigest); err != nil {
+		return nil, err
+	}
+
+	approvedUnion := make(map[string]struct{}, len(batch.OnlineOnlyKeys)+len(batch.UnconfirmedReferenceKeys))
+	for _, k := range batch.OnlineOnlyKeys {
+		approvedUnion[k] = struct{}{}
+	}
+	for _, k := range batch.UnconfirmedReferenceKeys {
+		if strings.HasPrefix(k, UnconfirmedReferencePrefix) {
+			approvedUnion[k] = struct{}{}
+		} else {
+			approvedUnion[UnconfirmedReferencePrefix+k] = struct{}{}
+		}
+	}
+
+	perMember := make([][]string, len(batch.Members))
+	for i := range batch.Members {
+		sub := &batch.Members[i].PreparedSubmission
+		memberNeeds := len(sub.OnlineOnlyFiles) > 0 ||
+			len(sub.OnlineOnlyKeys) > 0 ||
+			len(sub.UnconfirmedReferences) > 0 ||
+			len(sub.UnconfirmedReferenceKeys) > 0 ||
+			strings.TrimSpace(sub.OnlineOnlyDigest) != ""
+		if !memberNeeds {
+			continue
+		}
+		covered := len(sub.OnlineOnlyKeys)+len(sub.UnconfirmedReferenceKeys) > 0
+		if covered {
+			for _, k := range sub.OnlineOnlyKeys {
+				if _, ok := approvedUnion[k]; !ok {
+					covered = false
+					break
+				}
+			}
+		}
+		if covered {
+			for _, k := range sub.UnconfirmedReferenceKeys {
+				norm := k
+				if !strings.HasPrefix(norm, UnconfirmedReferencePrefix) {
+					norm = UnconfirmedReferencePrefix + norm
+				}
+				if _, ok := approvedUnion[norm]; !ok {
+					covered = false
+					break
+				}
+			}
+		}
+		if !covered {
+			// Refuse any member whose online-only or unconfirmed-reference keys are not
+			// covered by the approved batch union (matching Submission.require_approved).
+			checkAllow := len(approvedUnion) > 0
+			checkDigest := ""
+			if checkAllow {
+				checkDigest = "uncovered"
+			}
+			_, err := ValidateSubmissionAdmission(sub, PreflightContext{}, checkAllow, checkDigest)
+			if err != nil {
+				return nil, err
+			}
+			return nil, &RequestError{
+				Status:  defaultJobsPolicy.OnlineOnlyRefusalHTTPStatus(),
+				Code:    defaultJobsPolicy.OnlineOnlyRefusalCode(),
+				Message: "Approve online-only inputs before running this job.",
+			}
+		}
+		if len(sub.OnlineOnlyKeys) > 0 {
+			cp := make([]string, len(sub.OnlineOnlyKeys))
+			copy(cp, sub.OnlineOnlyKeys)
+			perMember[i] = cp
+		}
+	}
+	return perMember, nil
 }
 
 // IsNetworkOrDevicePath reports whether raw would reach the network or a device path
@@ -584,7 +1088,48 @@ func resolvePathWithNearestAncestor(target string) (string, error) {
 	}
 }
 
-func validateSubmissionPathsAllowed(sub *PreparedSubmission, allowed []string) error {
+func isBareOutputName(raw string) bool {
+	if raw == "" || raw == "." || raw == ".." || strings.HasPrefix(raw, "~") {
+		return false
+	}
+	if strings.ContainsAny(raw, `/\`) || filepath.IsAbs(raw) {
+		return false
+	}
+	// Reject Windows drive-relative paths like "D:evil.fq".
+	if len(raw) >= 2 && raw[1] == ':' && ((raw[0] >= 'a' && raw[0] <= 'z') || (raw[0] >= 'A' && raw[0] <= 'Z')) {
+		return false
+	}
+	return true
+}
+
+func checkOutputNameAllowed(field, raw, outdir string, allowed []string) error {
+	if raw == "" {
+		return nil
+	}
+	if strings.HasPrefix(raw, "~") {
+		return &RequestError{
+			Status:  http.StatusBadRequest,
+			Code:    "usage",
+			Message: fmt.Sprintf("%q: name a file by its absolute path, not ~.", field),
+		}
+	}
+	if raw == "." || raw == ".." {
+		return &RequestError{
+			Status:  http.StatusBadRequest,
+			Code:    "usage",
+			Message: fmt.Sprintf("%q: name a file, not %q.", field, raw),
+		}
+	}
+	if isBareOutputName(raw) {
+		if outdir == "" {
+			return nil
+		}
+		return checkPathAllowed(field, filepath.Join(outdir, raw), allowed)
+	}
+	return checkPathAllowed(field, raw, allowed)
+}
+
+func validateSubmissionPathsAllowed(sub *PreparedSubmission, allowed []string, catalogRoot string) error {
 	if sub.Outdir != "" {
 		if err := checkPathAllowed("outdir", sub.Outdir, allowed); err != nil {
 			return err
@@ -598,11 +1143,74 @@ func validateSubmissionPathsAllowed(sub *PreparedSubmission, allowed []string) e
 			return err
 		}
 	}
+	var catalogFiles map[string]struct{}
+	catalogLoaded := false
+	isCatalogAllowed := func(raw string) bool {
+		// Never override non-nil empty deny-all allowed roots, lexical rejections,
+		// network/UNC paths, non-absolute paths, or ".." traversal components.
+		if len(allowed) == 0 || strings.TrimSpace(catalogRoot) == "" {
+			return false
+		}
+		if raw == "" || strings.ContainsRune(raw, 0) || isNetworkOrUNCPath(raw) || !filepath.IsAbs(raw) {
+			return false
+		}
+		for _, seg := range strings.FieldsFunc(raw, func(r rune) bool { return r == '/' || r == '\\' }) {
+			if seg == ".." {
+				return false
+			}
+		}
+		if !catalogLoaded {
+			catalogFiles = library.CatalogAllowedInputPaths(context.Background(), catalogRoot)
+			catalogLoaded = true
+		}
+		if len(catalogFiles) == 0 {
+			return false
+		}
+		cleaned := filepath.Clean(raw)
+		if _, ok := catalogFiles[library.PathKey(cleaned)]; !ok {
+			return false
+		}
+		// Verify the exact path is a non-symlink regular file under a non-symlink parent chain.
+		parentFD, err := confined.OpenDirNoFollow(filepath.Dir(cleaned))
+		if err != nil {
+			return false
+		}
+		defer parentFD.Close()
+		meta, merr := confined.StatChildNoFollow(parentFD, filepath.Base(cleaned))
+		return merr == nil && !meta.IsSymlink && meta.IsRegular
+	}
+	checkInputPath := func(field, raw string) error {
+		if err := checkPathAllowed(field, raw, allowed); err != nil {
+			if isCatalogAllowed(raw) {
+				return nil
+			}
+			return err
+		}
+		return nil
+	}
+	fastqConvert := sub.Op == "reads/convert" && strParam(sub.Params, "to") == "fastq"
 	for key, val := range sub.Params {
+		fastqOutputField := fastqConvert && (key == "r1" || key == "r2" || key == "se")
 		_, isPathField := knownPathParamFields[key]
 		_, isRefField := refLikeParamFields[key]
-		if !isPathField && !isRefField {
+		if !isPathField && !isRefField && !fastqOutputField {
 			continue
+		}
+		_, isReadInput := knownReadInputParamFields[key]
+		if key == "paths" && sub.Op == "sign/create" {
+			isReadInput = true
+		}
+		if fastqOutputField {
+			isReadInput = false
+		}
+		checkFn := func(field, raw string) error {
+			if fastqOutputField {
+				return checkOutputNameAllowed(field, raw, sub.Outdir, allowed)
+			}
+			return checkPathAllowed(field, raw, allowed)
+		}
+		if isReadInput {
+			checkFn = checkInputPath
 		}
 		switch typed := val.(type) {
 		case string:
@@ -612,7 +1220,7 @@ func validateSubmissionPathsAllowed(sub *PreparedSubmission, allowed []string) e
 			if isRefField && !filepath.IsAbs(typed) && !strings.ContainsAny(typed, `/\`) {
 				continue
 			}
-			if err := checkPathAllowed(key, typed, allowed); err != nil {
+			if err := checkFn(key, typed); err != nil {
 				return err
 			}
 		case []string:
@@ -620,7 +1228,7 @@ func validateSubmissionPathsAllowed(sub *PreparedSubmission, allowed []string) e
 				if item == "" {
 					continue
 				}
-				if err := checkPathAllowed(key, item, allowed); err != nil {
+				if err := checkFn(key, item); err != nil {
 					return err
 				}
 			}
@@ -630,7 +1238,7 @@ func validateSubmissionPathsAllowed(sub *PreparedSubmission, allowed []string) e
 				if !ok || item == "" {
 					continue
 				}
-				if err := checkPathAllowed(key, item, allowed); err != nil {
+				if err := checkFn(key, item); err != nil {
 					return err
 				}
 			}
@@ -675,24 +1283,30 @@ func checkDirectoryWritable(target string, allowed []string) error {
 	if err != nil {
 		return err
 	}
+	existingWithinAllowed := true
 	if allowed != nil {
-		resolved, rerr := filepath.EvalSymlinks(existingDir)
-		if rerr != nil || !isPathWithinAllowed(filepath.Clean(resolved), allowed) {
+		resolvedTarget, rerr := resolvePathWithNearestAncestor(cleaned)
+		if rerr != nil || !isPathWithinAllowed(filepath.Clean(resolvedTarget), allowed) {
 			return &RequestError{
 				Status:  http.StatusForbidden,
 				Code:    "path_not_allowed",
 				Message: fmt.Sprintf("Output folder %s resolves outside allowed folders.", target),
 			}
 		}
+		resolvedExisting, eerr := filepath.EvalSymlinks(existingDir)
+		existingWithinAllowed = eerr == nil && isPathWithinAllowed(filepath.Clean(resolvedExisting), allowed)
 	}
-	if runtime.GOOS != "windows" && os.Geteuid() == 0 {
-		if info, serr := os.Stat(existingDir); serr == nil && info.Mode().Perm()&0o222 == 0 {
-			return &RequestError{
-				Status:  http.StatusForbidden,
-				Code:    "output_not_writable",
-				Message: fmt.Sprintf("Output folder is not writable: %s", target),
-			}
+	if !dirEffectiveWritable(existingDir) {
+		return &RequestError{
+			Status:  http.StatusForbidden,
+			Code:    "output_not_writable",
+			Message: fmt.Sprintf("Output folder is not writable: %s", target),
 		}
+	}
+	if !existingWithinAllowed {
+		// Target is a not-yet-created allowed root whose parent lies outside allowed;
+		// effective write/search access was verified without creating probe files outside allowed.
+		return nil
 	}
 	probe, err := os.CreateTemp(existingDir, ".wgse-write-probe-*")
 	if err != nil {
@@ -755,14 +1369,114 @@ type limitedPreflightEvaluator struct {
 	sem   chan struct{}
 }
 
-type limitedPreflightLookupEvaluator struct {
-	*limitedPreflightEvaluator
+type limitedLookupMixin struct {
+	base    *limitedPreflightEvaluator
 	lookups LookupEvaluator
 }
 
+type limitedQueryMixin struct {
+	base    *limitedPreflightEvaluator
+	queries ServerQueryEvaluator
+}
+
+type limitedWorkflowMixin struct {
+	base     *limitedPreflightEvaluator
+	workflow JobWorkflowEvaluator
+}
+
+func (m *limitedLookupMixin) ListLookups(ctx context.Context, pctx PreflightContext) ([]LookupSpec, error) {
+	release, err := m.base.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return m.lookups.ListLookups(ctx, pctx)
+}
+
+func (m *limitedLookupMixin) RunLookup(ctx context.Context, name string, args map[string]any, pctx PreflightContext) (map[string]any, error) {
+	release, err := m.base.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return m.lookups.RunLookup(ctx, name, args, pctx)
+}
+
+func (m *limitedQueryMixin) Capabilities(ctx context.Context, pctx PreflightContext) (map[string]any, error) {
+	release, err := m.base.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return m.queries.Capabilities(ctx, pctx)
+}
+
+func (m *limitedQueryMixin) ListWorkingCopies(ctx context.Context, pctx PreflightContext) (map[string]any, error) {
+	release, err := m.base.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return m.queries.ListWorkingCopies(ctx, pctx)
+}
+
+func (m *limitedQueryMixin) RemoveWorkingCopy(ctx context.Context, id string, pctx PreflightContext) (map[string]any, error) {
+	release, err := m.base.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return m.queries.RemoveWorkingCopy(ctx, id, pctx)
+}
+
+func (m *limitedWorkflowMixin) JobCoverage(ctx context.Context, req JobCoverageRequest) (map[string]any, error) {
+	release, err := m.base.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return m.workflow.JobCoverage(ctx, req)
+}
+
+func (m *limitedWorkflowMixin) PrepareAnalysisBatch(ctx context.Context, body map[string]any, allowOnlineOnly bool, onlineOnlyDigest string, pctx PreflightContext) (*PreparedAnalysisBatch, error) {
+	release, err := m.base.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return m.workflow.PrepareAnalysisBatch(ctx, body, allowOnlineOnly, onlineOnlyDigest, pctx)
+}
+
+func (m *limitedWorkflowMixin) DescribeRerun(ctx context.Context, req RerunPlanRequest) (map[string]any, error) {
+	release, err := m.base.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return m.workflow.DescribeRerun(ctx, req)
+}
+
+func (m *limitedWorkflowMixin) PrepareRerun(ctx context.Context, req PrepareRerunRequest) (*PreparedSubmission, error) {
+	release, err := m.base.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return m.workflow.PrepareRerun(ctx, req)
+}
+
+func (m *limitedWorkflowMixin) PrepareAlternateOutput(ctx context.Context, req AlternateOutputRequest) (*AlternateOutputResult, error) {
+	release, err := m.base.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return m.workflow.PrepareAlternateOutput(ctx, req)
+}
+
 // LimitPreflightEvaluator wraps inner with a shared non-blocking concurrency semaphore
-// bounding catalog, estimate, prepare, and lookup calls across HTTP and MCP.
-// Preserves LookupEvaluator if inner implements it.
+// bounding catalog, estimate, prepare, lookup, server-query, and job-workflow calls across HTTP and MCP.
+// Preserves LookupEvaluator, ServerQueryEvaluator, and JobWorkflowEvaluator when inner implements them.
 func LimitPreflightEvaluator(inner PreflightEvaluator, maxConcurrent int) PreflightEvaluator {
 	if inner == nil {
 		return nil
@@ -774,13 +1488,61 @@ func LimitPreflightEvaluator(inner PreflightEvaluator, maxConcurrent int) Prefli
 		inner: inner,
 		sem:   make(chan struct{}, maxConcurrent),
 	}
-	if le, ok := inner.(LookupEvaluator); ok {
-		return &limitedPreflightLookupEvaluator{
-			limitedPreflightEvaluator: base,
-			lookups:                   le,
-		}
+	le, hasL := inner.(LookupEvaluator)
+	qe, hasQ := inner.(ServerQueryEvaluator)
+	we, hasW := inner.(JobWorkflowEvaluator)
+	lm := &limitedLookupMixin{base: base, lookups: le}
+	qm := &limitedQueryMixin{base: base, queries: qe}
+	wm := &limitedWorkflowMixin{base: base, workflow: we}
+
+	switch {
+	case hasL && hasQ && hasW:
+		return struct {
+			*limitedPreflightEvaluator
+			*limitedLookupMixin
+			*limitedQueryMixin
+			*limitedWorkflowMixin
+		}{base, lm, qm, wm}
+	case hasL && hasQ:
+		return struct {
+			*limitedPreflightEvaluator
+			*limitedLookupMixin
+			*limitedQueryMixin
+		}{base, lm, qm}
+	case hasL && hasW:
+		return struct {
+			*limitedPreflightEvaluator
+			*limitedLookupMixin
+			*limitedWorkflowMixin
+		}{base, lm, wm}
+	case hasQ && hasW:
+		return struct {
+			*limitedPreflightEvaluator
+			*limitedQueryMixin
+			*limitedWorkflowMixin
+		}{base, qm, wm}
+	case hasL:
+		return struct {
+			*limitedPreflightEvaluator
+			*limitedLookupMixin
+		}{base, lm}
+	case hasQ:
+		return struct {
+			*limitedPreflightEvaluator
+			*limitedQueryMixin
+		}{base, qm}
+	case hasW:
+		return struct {
+			*limitedPreflightEvaluator
+			*limitedWorkflowMixin
+		}{base, wm}
+	default:
+		return base
 	}
-	return base
+}
+
+func (l *limitedPreflightEvaluator) unwrapPreflight() (*limitedPreflightEvaluator, PreflightEvaluator) {
+	return l, l.inner
 }
 
 func (l *limitedPreflightEvaluator) acquire() (func(), error) {
@@ -828,37 +1590,23 @@ func (l *limitedPreflightEvaluator) PrepareSubmission(ctx context.Context, req P
 	return l.inner.PrepareSubmission(ctx, req)
 }
 
-func (l *limitedPreflightLookupEvaluator) ListLookups(ctx context.Context, pctx PreflightContext) ([]LookupSpec, error) {
-	release, err := l.acquire()
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	return l.lookups.ListLookups(ctx, pctx)
-}
-
-func (l *limitedPreflightLookupEvaluator) RunLookup(ctx context.Context, name string, args map[string]any, pctx PreflightContext) (map[string]any, error) {
-	release, err := l.acquire()
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	return l.lookups.RunLookup(ctx, name, args, pctx)
-}
-
 // PythonPreflightEvaluator delegates operation cataloging, resource estimation, domain
 // bioinformatics preflight, and read-only lookups to the shipped Python wgsextract_cli.server
 // modules over bounded stdin/stdout JSON without touching the jobs owner.guard lock.
 type PythonPreflightEvaluator struct {
 	Executable    string
+	ResolvePython func() (executable string, extraEnv []string)
 	Args          []string
 	Cwd           string
 	Env           []string
 	Timeout       time.Duration
 	MaxConcurrent int
 
-	semOnce sync.Once
-	sem     chan struct{}
+	semOnce   sync.Once
+	sem       chan struct{}
+	openapiMu sync.Mutex
+	openapi   map[string]any
+	pool      preflightWorkerPool
 }
 
 func (e *PythonPreflightEvaluator) acquireSlot() (func(), error) {
@@ -878,18 +1626,43 @@ func (e *PythonPreflightEvaluator) acquireSlot() (func(), error) {
 }
 
 type preflightBridgeRequest struct {
-	Action            string           `json:"action"`
-	Op                string           `json:"op,omitempty"`
-	Name              string           `json:"name,omitempty"`
-	Params            map[string]any   `json:"params"`
-	Args              map[string]any   `json:"args"`
-	ReadOnly          bool             `json:"read_only,omitempty"`
-	Rerun             bool             `json:"rerun,omitempty"`
-	CheckDependencies bool             `json:"check_dependencies,omitempty"`
-	CallerChecks      bool             `json:"caller_checks,omitempty"`
-	AllowOnlineOnly   bool             `json:"allow_online_only,omitempty"`
-	OnlineOnlyDigest  string           `json:"online_only_digest,omitempty"`
-	Context           PreflightContext `json:"context"`
+	Action             string              `json:"action"`
+	ID                 string              `json:"id,omitempty"`
+	JobID              string              `json:"job_id,omitempty"`
+	Origin             *JobOrigin          `json:"origin,omitempty"`
+	Op                 string              `json:"op,omitempty"`
+	Name               string              `json:"name,omitempty"`
+	Params             map[string]any      `json:"params,omitempty"`
+	Args               map[string]any      `json:"args,omitempty"`
+	Query              map[string][]string `json:"query,omitempty"`
+	Body               map[string]any      `json:"body,omitempty"`
+	Job                map[string]any      `json:"job,omitempty"`
+	BinsIdentity       *ArtifactIdentity   `json:"bins_identity,omitempty"`
+	Outdir             string              `json:"outdir,omitempty"`
+	Check              bool                `json:"check,omitempty"`
+	Review             bool                `json:"review,omitempty"`
+	Resume             bool                `json:"resume,omitempty"`
+	Offline            bool                `json:"offline,omitempty"`
+	Download           bool                `json:"download,omitempty"`
+	Network            string              `json:"network,omitempty"`
+	Plan               string              `json:"plan,omitempty"`
+	AllowLargeDownload bool                `json:"allow_large_download,omitempty"`
+	ReadOnly           bool                `json:"read_only,omitempty"`
+	Rerun              bool                `json:"rerun,omitempty"`
+	CheckDependencies  bool                `json:"check_dependencies,omitempty"`
+	CallerChecks       bool                `json:"caller_checks,omitempty"`
+	AllowOnlineOnly    bool                `json:"allow_online_only,omitempty"`
+	OnlineOnlyDigest   string              `json:"online_only_digest,omitempty"`
+	Path               string              `json:"path,omitempty"`
+	Layout             string              `json:"layout,omitempty"`
+	OriginMode         string              `json:"origin_mode,omitempty"`
+	Depth              string              `json:"depth,omitempty"`
+	MyGenomesRoot      string              `json:"mygenomes_root,omitempty"`
+	ScanRoots          []string            `json:"scan_roots,omitempty"`
+	RegistryOrigins    map[string]string   `json:"registry_origins,omitempty"`
+	ImportPlan         map[string]any      `json:"-"`
+	Retained           bool                `json:"retained,omitempty"`
+	Context            PreflightContext    `json:"context"`
 }
 
 type preflightBridgeError struct {
@@ -942,6 +1715,33 @@ func (e *PythonPreflightEvaluator) DescribeOperation(ctx context.Context, opName
 }
 
 // Estimate delegates POST /v1/estimate to Python preflight.estimate().
+// OpenAPI returns the server OpenAPI 3.1 document from plan_helper, cached per evaluator.
+func (e *PythonPreflightEvaluator) OpenAPI(ctx context.Context) (map[string]any, error) {
+	e.openapiMu.Lock()
+	if e.openapi != nil {
+		cached := e.openapi
+		e.openapiMu.Unlock()
+		return cached, nil
+	}
+	e.openapiMu.Unlock()
+
+	raw, err := e.invoke(ctx, preflightBridgeRequest{Action: "openapi"})
+	if err != nil {
+		return nil, err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid openapi response from preflight."}
+	}
+	e.openapiMu.Lock()
+	if e.openapi == nil {
+		e.openapi = doc
+	}
+	cached := e.openapi
+	e.openapiMu.Unlock()
+	return cached, nil
+}
+
 func (e *PythonPreflightEvaluator) Estimate(ctx context.Context, req EstimateRequest) (map[string]any, error) {
 	params := req.Params
 	if params == nil {
@@ -951,6 +1751,8 @@ func (e *PythonPreflightEvaluator) Estimate(ctx context.Context, req EstimateReq
 		Action:            "estimate",
 		Op:                req.Op,
 		Params:            params,
+		JobID:             req.JobID,
+		Origin:            req.Origin,
 		CheckDependencies: req.CheckDependencies,
 		CallerChecks:      req.CallerChecks,
 		Rerun:             req.Rerun,
@@ -976,6 +1778,8 @@ func (e *PythonPreflightEvaluator) PrepareSubmission(ctx context.Context, req Pr
 		Action:           "prepare",
 		Op:               req.Op,
 		Params:           params,
+		JobID:            req.JobID,
+		Origin:           req.Origin,
 		ReadOnly:         req.ReadOnly,
 		Rerun:            req.Rerun,
 		AllowOnlineOnly:  req.AllowOnlineOnly,
@@ -1020,7 +1824,7 @@ func (e *PythonPreflightEvaluator) RunLookup(ctx context.Context, name string, a
 		args = map[string]any{}
 	}
 	raw, err := e.invoke(ctx, preflightBridgeRequest{
-		Action:  "run_lookup",
+		Action:  "lookup",
 		Name:    name,
 		Args:    args,
 		Context: pctx,
@@ -1035,12 +1839,339 @@ func (e *PythonPreflightEvaluator) RunLookup(ctx context.Context, name string, a
 	return out, nil
 }
 
+// RunLookupQuery delegates an HTTP query-string read-only lookup to Python's from_query_string().
+func (e *PythonPreflightEvaluator) RunLookupQuery(ctx context.Context, name string, query map[string][]string, pctx PreflightContext) (map[string]any, error) {
+	if query == nil {
+		query = map[string][]string{}
+	}
+	raw, err := e.invoke(ctx, preflightBridgeRequest{
+		Action:  "lookup",
+		Name:    name,
+		Query:   query,
+		Context: pctx,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid lookup result from preflight."}
+	}
+	return out, nil
+}
+
+// Capabilities delegates GET /v1/system host capability inspection to Python preflight.capabilities().
+func (e *PythonPreflightEvaluator) Capabilities(ctx context.Context, pctx PreflightContext) (map[string]any, error) {
+	raw, err := e.invoke(ctx, preflightBridgeRequest{
+		Action:  "capabilities",
+		Context: pctx,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid capabilities response from preflight."}
+	}
+	return out, nil
+}
+
+// ListWorkingCopies delegates GET /v1/working-copies to Python working_copies.inventory().
+func (e *PythonPreflightEvaluator) ListWorkingCopies(ctx context.Context, pctx PreflightContext) (map[string]any, error) {
+	raw, err := e.invoke(ctx, preflightBridgeRequest{
+		Action:  "list_working_copies",
+		Context: pctx,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid working-copies response from preflight."}
+	}
+	return out, nil
+}
+
+// RemoveWorkingCopy delegates DELETE /v1/working-copies/{id} to Python working_copies.remove().
+func (e *PythonPreflightEvaluator) RemoveWorkingCopy(ctx context.Context, id string, pctx PreflightContext) (map[string]any, error) {
+	raw, err := e.invoke(ctx, preflightBridgeRequest{
+		Action:  "remove_working_copy",
+		ID:      id,
+		Context: pctx,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid working-copy removal response from preflight."}
+	}
+	return out, nil
+}
+
+// JobCoverage delegates GET /v1/jobs/{id}/coverage verification and band parsing to Python.
+func (e *PythonPreflightEvaluator) JobCoverage(ctx context.Context, req JobCoverageRequest) (map[string]any, error) {
+	raw, err := e.invoke(ctx, preflightBridgeRequest{
+		Action:       "job_coverage",
+		Job:          req.Job,
+		BinsIdentity: req.BinsIdentity,
+		Context:      req.Context,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid coverage response from preflight."}
+	}
+	return out, nil
+}
+
+// PrepareAnalysisBatch delegates POST /v1/jobs/analysis-batch validation and union approval computation to Python.
+func (e *PythonPreflightEvaluator) PrepareAnalysisBatch(
+	ctx context.Context,
+	body map[string]any,
+	allowOnlineOnly bool,
+	onlineOnlyDigest string,
+	pctx PreflightContext,
+) (*PreparedAnalysisBatch, error) {
+	raw, err := e.invoke(ctx, preflightBridgeRequest{
+		Action:           "prepare_analysis_batch",
+		Body:             body,
+		AllowOnlineOnly:  allowOnlineOnly,
+		OnlineOnlyDigest: onlineOnlyDigest,
+		Context:          pctx,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out PreparedAnalysisBatch
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid analysis-batch response from preflight."}
+	}
+	for i := range out.Members {
+		if out.Members[i].Params == nil {
+			out.Members[i].Params = map[string]any{}
+		}
+	}
+	return &out, nil
+}
+
+// DescribeRerun delegates GET /v1/jobs/{id}/rerun plan computation to Python job_rerun_plan.describe_rerun().
+func (e *PythonPreflightEvaluator) DescribeRerun(ctx context.Context, req RerunPlanRequest) (map[string]any, error) {
+	raw, err := e.invoke(ctx, preflightBridgeRequest{
+		Action:           "describe_rerun",
+		Job:              req.Job,
+		Review:           req.Review,
+		AllowOnlineOnly:  req.AllowOnlineOnly,
+		OnlineOnlyDigest: req.OnlineOnlyDigest,
+		Context:          req.Context,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid rerun plan response from preflight."}
+	}
+	return out, nil
+}
+
+// PrepareRerun delegates guarded rerun parameter preparation to Python without calling JobManager.
+func (e *PythonPreflightEvaluator) PrepareRerun(ctx context.Context, req PrepareRerunRequest) (*PreparedSubmission, error) {
+	raw, err := e.invoke(ctx, preflightBridgeRequest{
+		Action:             "prepare_rerun",
+		Job:                req.Job,
+		JobID:              req.JobID,
+		Resume:             req.Resume,
+		Offline:            req.Offline,
+		Download:           req.Download,
+		Network:            req.Network,
+		Plan:               req.Plan,
+		AllowLargeDownload: req.AllowLargeDownload,
+		AllowOnlineOnly:    req.AllowOnlineOnly,
+		OnlineOnlyDigest:   req.OnlineOnlyDigest,
+		Context:            req.Context,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out PreparedSubmission
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid prepared rerun response from preflight."}
+	}
+	if out.Params == nil {
+		out.Params = map[string]any{}
+	}
+	return &out, nil
+}
+
+// PrepareAlternateOutput delegates POST /v1/jobs/{id}/alternate-output checks and offline submission prep to Python.
+func (e *PythonPreflightEvaluator) PrepareAlternateOutput(ctx context.Context, req AlternateOutputRequest) (*AlternateOutputResult, error) {
+	raw, err := e.invoke(ctx, preflightBridgeRequest{
+		Action:           "prepare_alternate_output",
+		Job:              req.Job,
+		Outdir:           req.Outdir,
+		Check:            req.Check,
+		AllowOnlineOnly:  req.AllowOnlineOnly,
+		OnlineOnlyDigest: req.OnlineOnlyDigest,
+		Context:          req.Context,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out AlternateOutputResult
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid alternate-output response from preflight."}
+	}
+	if out.Submission != nil && out.Submission.Params == nil {
+		out.Submission.Params = map[string]any{}
+	}
+	return &out, nil
+}
+
+// PreparePublicDownload delegates POST /v1/downloads review and consented submission prep to Python.
+func (e *PythonPreflightEvaluator) PreparePublicDownload(
+	ctx context.Context,
+	body map[string]any,
+	jobID string,
+	pctx PreflightContext,
+) (*PublicDownloadResult, error) {
+	raw, err := e.invoke(ctx, preflightBridgeRequest{
+		Action:  "prepare_public_download",
+		Body:    body,
+		JobID:   jobID,
+		Context: pctx,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out PublicDownloadResult
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid public download response from preflight."}
+	}
+	if out.Submission != nil && out.Submission.Params == nil {
+		out.Submission.Params = map[string]any{}
+	}
+	return &out, nil
+}
+
+// ResolvePythonRuntime returns the effective Python executable, base environment,
+// and working directory configured on the evaluator (falling back to ResolvePython
+// and the platform default interpreter name when Executable is empty).
+func (e *PythonPreflightEvaluator) ResolvePythonRuntime() (executable string, env []string, cwd string) {
+	if e != nil {
+		executable = strings.TrimSpace(e.Executable)
+		env = e.Env
+		cwd = e.Cwd
+		if executable == "" && e.ResolvePython != nil {
+			if resolvedExe, resolvedEnv := e.ResolvePython(); strings.TrimSpace(resolvedExe) != "" {
+				executable = strings.TrimSpace(resolvedExe)
+				if env == nil && resolvedEnv != nil {
+					env = resolvedEnv
+				}
+			}
+		}
+	}
+	if executable == "" {
+		if runtime.GOOS == "windows" {
+			executable = "python"
+		} else {
+			executable = "python3"
+		}
+	}
+	return executable, env, cwd
+}
+
+// PythonExecutable returns the configured Python executable path (defaulting to python3/python).
+func (e *PythonPreflightEvaluator) PythonExecutable() string {
+	exe, _, _ := e.ResolvePythonRuntime()
+	return exe
+}
+
+// LibraryScanQuick delegates a synchronous bounded quick folder scan to plan_helper.py.
+func (e *PythonPreflightEvaluator) LibraryScanQuick(ctx context.Context, req LibraryScanRequest) (*LibraryScanQuickResult, error) {
+	raw, err := e.invoke(ctx, preflightBridgeRequest{
+		Action:          "library_scan",
+		Path:            req.Path,
+		Layout:          req.Layout,
+		OriginMode:      req.OriginMode,
+		Depth:           req.Depth,
+		MyGenomesRoot:   req.MyGenomesRoot,
+		ScanRoots:       req.ScanRoots,
+		RegistryOrigins: req.RegistryOrigins,
+		Context:         req.Context,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out LibraryScanQuickResult
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid library scan response from preflight."}
+	}
+	return &out, nil
+}
+
+// LibraryScanValidate synchronously validates a deep scan's path and options before starting background work.
+func (e *PythonPreflightEvaluator) LibraryScanValidate(ctx context.Context, req LibraryScanRequest) error {
+	_, err := e.invoke(ctx, preflightBridgeRequest{
+		Action:          "library_scan_validate",
+		Path:            req.Path,
+		Layout:          req.Layout,
+		OriginMode:      req.OriginMode,
+		Depth:           req.Depth,
+		MyGenomesRoot:   req.MyGenomesRoot,
+		ScanRoots:       req.ScanRoots,
+		RegistryOrigins: req.RegistryOrigins,
+		Context:         req.Context,
+	})
+	return err
+}
+
+// LibraryImport delegates validated scan-plan import to plan_helper.py.
+// Uses --library-import so retained imports up to 50,000 files are not blocked by
+// the 4 MiB default preflight stdin cap.
+func (e *PythonPreflightEvaluator) LibraryImport(ctx context.Context, req LibraryImportRequest) (map[string]any, error) {
+	payload := map[string]any{
+		"action":           "library_import",
+		"plan":             req.Plan,
+		"retained":         req.Retained,
+		"mygenomes_root":   req.MyGenomesRoot,
+		"scan_roots":       req.ScanRoots,
+		"registry_origins": req.RegistryOrigins,
+		"context":          req.Context,
+	}
+	raw, err := e.invokeAnyWithOptions(ctx, payload, req.Context, invokeOptions{
+		extraArgs:  []string{"--library-import"},
+		maxStdout:  maxLibraryImportStdoutBytes,
+		minTimeout: defaultLibraryImportTimeout,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Invalid library import response from preflight."}
+	}
+	return out, nil
+}
+
+type invokeOptions struct {
+	extraArgs  []string
+	maxStdout  int
+	minTimeout time.Duration
+}
+
 func (e *PythonPreflightEvaluator) invoke(ctx context.Context, req preflightBridgeRequest) (json.RawMessage, error) {
+	return e.invokeAnyWithOptions(ctx, req, req.Context, invokeOptions{})
+}
+
+func (e *PythonPreflightEvaluator) invokeAnyWithOptions(ctx context.Context, req any, pctx PreflightContext, iopts invokeOptions) (json.RawMessage, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if req.Context.Allowed != nil {
-		if err := ValidateAllowedRoots(req.Context.Allowed); err != nil {
+	if pctx.Allowed != nil {
+		if err := ValidateAllowedRoots(pctx.Allowed); err != nil {
 			return nil, err
 		}
 	}
@@ -1053,17 +2184,38 @@ func (e *PythonPreflightEvaluator) invoke(ctx context.Context, req preflightBrid
 	timeout := e.Timeout
 	if timeout <= 0 {
 		timeout = DefaultPreflightTimeout
+		if iopts.minTimeout > timeout {
+			timeout = iopts.minTimeout
+		}
+	}
+	maxStdout := iopts.maxStdout
+	if maxStdout <= 0 {
+		maxStdout = maxPreflightStdoutBytes
 	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	executable := e.Executable
-	args := e.Args
+	effectiveEnv := e.Env
+	if executable == "" && e.ResolvePython != nil {
+		if resolvedExe, resolvedEnv := e.ResolvePython(); resolvedExe != "" {
+			executable = resolvedExe
+			if effectiveEnv == nil && resolvedEnv != nil {
+				effectiveEnv = resolvedEnv
+			}
+		}
+	}
+	args := append([]string(nil), e.Args...)
 	if executable == "" {
 		executable = "python3"
-		args = []string{"-c", pythonPreflightBridgeScript}
+		if len(args) == 0 {
+			args = []string{"-m", PlanHelperModule}
+		}
 	} else if len(args) == 0 {
-		args = []string{"-c", pythonPreflightBridgeScript}
+		args = []string{"-m", PlanHelperModule}
+	}
+	if len(iopts.extraArgs) > 0 && len(e.Args) == 0 {
+		args = append(args, iopts.extraArgs...)
 	}
 
 	resolved, err := runner.PlatformCommand(executable, args)
@@ -1081,72 +2233,71 @@ func (e *PythonPreflightEvaluator) invoke(ctx context.Context, req preflightBrid
 	}
 	payload = append(payload, '\n')
 
-	cmd := exec.Command(resolved.Executable, resolved.Args...)
-	if e.Cwd != "" {
-		cmd.Dir = e.Cwd
+	if len(e.Args) == 0 && len(iopts.extraArgs) == 0 {
+		action := ""
+		if br, ok := req.(preflightBridgeRequest); ok {
+			action = br.Action
+		} else if m, ok := req.(map[string]any); ok {
+			if s, ok := m["action"].(string); ok {
+				action = s
+			}
+		}
+		bridgeEnv := pythonBridgeEnvWithDir(effectiveEnv, resolved.Executable, e.Cwd)
+		data, werr := e.invokeWarm(runCtx, resolved.Executable, resolved.Args, e.Cwd, bridgeEnv, action, payload, maxStdout)
+		if !errors.Is(werr, errServeUnsupported) {
+			return data, werr
+		}
+		if e.pool.isClosed() {
+			return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
+		}
 	}
-	cmd.Env = scrubBridgeEnv(e.Env)
-	runner.ConfigureProcessGroup(cmd, false)
 
-	cmd.Stdin = bytes.NewReader(payload)
-	stdoutPipe, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Could not create preflight stdout pipe."}
-	}
-	stderrPipe, err := cmd.StderrPipe()
-	if err != nil {
-		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Could not create preflight stderr pipe."}
-	}
-
-	if err := cmd.Start(); err != nil {
+	res, startErr := RunHardenedPython(runCtx, PythonRunOptions{
+		Executable:     resolved.Executable,
+		Args:           resolved.Args,
+		Cwd:            e.Cwd,
+		Env:            effectiveEnv,
+		Stdin:          payload,
+		MaxStdoutBytes: maxStdout,
+		MaxStderrBytes: maxPreflightStderrBytes,
+	})
+	if startErr != nil {
+		if runCtx.Err() != nil {
+			if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+				return nil, &RequestError{Status: http.StatusGatewayTimeout, Code: "preflight_timeout", Message: "Operation preflight timed out."}
+			}
+			return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "cancelled", Message: "Operation preflight was cancelled."}
+		}
 		return nil, &RequestError{
 			Status:  http.StatusServiceUnavailable,
 			Code:    "preflight_unavailable",
-			Message: fmt.Sprintf("Could not start Python preflight: %v", err),
+			Message: fmt.Sprintf("Could not start Python preflight: %v", startErr),
 		}
 	}
 
-	// Terminate the child process group cleanly if runCtx expires or is cancelled.
-	watchDone := make(chan struct{})
-	go func() {
-		select {
-		case <-runCtx.Done():
-			if cmd.Process != nil {
-				termCtx, termCancel := context.WithTimeout(context.Background(), 2*time.Second)
-				_ = runner.TerminateProcessTree(termCtx, cmd.Process.Pid, 500*time.Millisecond)
-				termCancel()
-			}
-		case <-watchDone:
-		}
-	}()
-
-	var (
-		stdoutBuf []byte
-		stderrBuf []byte
-		outErr    error
-		errCh     = make(chan struct{})
-	)
-	go func() {
-		defer close(errCh)
-		stderrBuf, _ = io.ReadAll(io.LimitReader(stderrPipe, maxPreflightStderrBytes))
-	}()
-	stdoutBuf, outErr = io.ReadAll(io.LimitReader(stdoutPipe, maxPreflightStdoutBytes+1))
-	<-errCh
-	waitErr := cmd.Wait()
-	close(watchDone)
-
+	if res.StdoutTruncated {
+		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Preflight response exceeded size limit."}
+	}
 	if runCtx.Err() != nil {
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 			return nil, &RequestError{Status: http.StatusGatewayTimeout, Code: "preflight_timeout", Message: "Operation preflight timed out."}
 		}
 		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "cancelled", Message: "Operation preflight was cancelled."}
 	}
-	if outErr != nil {
+	if res.StdoutErr != nil {
 		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Could not read preflight response."}
 	}
-	if len(stdoutBuf) > maxPreflightStdoutBytes {
-		return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Preflight response exceeded size limit."}
+	if res.TerminateErr != nil {
+		return nil, &RequestError{
+			Status:  http.StatusServiceUnavailable,
+			Code:    "preflight_unavailable",
+			Message: "Python preflight failed to terminate cleanly.",
+		}
 	}
+
+	stdoutBuf := res.Stdout
+	stderrBuf := res.Stderr
+	waitErr := res.WaitErr
 
 	var resp preflightBridgeResponse
 	if err := json.Unmarshal(bytes.TrimSpace(stdoutBuf), &resp); err != nil {
@@ -1198,8 +2349,7 @@ func scrubBridgeEnv(custom []string) []string {
 	out := make([]string, 0, len(base))
 	for _, kv := range base {
 		k, _, _ := strings.Cut(kv, "=")
-		upper := strings.ToUpper(k)
-		if upper == "GFC_API_TOKEN" || upper == "GFC_UPSTREAM_TOKEN" {
+		if strings.HasPrefix(strings.ToUpper(k), "GFC_") {
 			continue
 		}
 		out = append(out, kv)
@@ -1207,218 +2357,126 @@ func scrubBridgeEnv(custom []string) []string {
 	return out
 }
 
-// pythonPreflightBridgeScript delegates domain bioinformatics preflight and catalog queries
-// directly to the shipped Python wgsextract_cli.server modules via stdin/stdout JSON, without
-// instantiating JobManager (so Go's NativeJobManager keeps exclusive ownership of owner.guard).
-const pythonPreflightBridgeScript = `import json, sys
-from dataclasses import replace
-from pathlib import Path
+// PythonBridgeEnv scrubs daemon-internal GFC_* credentials and, when executable
+// is an explicit path (such as a Pixi/conda/venv Python binary), prepends its
+// absolute environment bin directories to PATH so bundled CLI tools like samtools and
+// bcftools are discovered even when wgsextractd was started outside that env.
+func PythonBridgeEnv(custom []string, executable string) []string {
+	return pythonBridgeEnvWithDir(custom, executable, "")
+}
 
-def _respond(payload):
-    sys.stdout.write(json.dumps(payload, separators=(",", ":"), default=str) + "\n")
-    sys.stdout.flush()
+func pythonBridgeEnv(custom []string, executable string) []string {
+	return PythonBridgeEnv(custom, executable)
+}
 
-def _make_guard(ctx):
-    from wgsextract_cli.core.folder_scope import is_network_path
-    from wgsextract_cli.server.operations import PathGuard, RequestError
-    allowed = ctx.get("allowed")
-    if allowed is None:
-        return None
-    for root in allowed:
-        text = str(root)
-        if "\0" in text or is_network_path(text):
-            raise RequestError(400, "usage", "Allowed folders must be local paths, not network or device paths.")
-    catalog_root = Path(ctx["catalog_root"]) if ctx.get("catalog_root") else None
-    return PathGuard(
-        allowed,
-        allow_destructive=bool(ctx.get("allow_destructive")),
-        allow_reference_removal=bool(ctx.get("allow_reference_removal")),
-        catalog_root=catalog_root,
-    )
+func pythonBridgeEnvWithDir(custom []string, executable, launchDir string) []string {
+	out := scrubBridgeEnv(custom)
+	dirs := pythonEnvBinDirs(executable, launchDir)
+	if len(dirs) == 0 {
+		return out
+	}
 
-def _check_destructive_independent(params, ctx):
-    from wgsextract_cli.server.operations import REFERENCE_REMOVAL, RequestError
-    allow_destructive = bool(ctx.get("allow_destructive"))
-    allow_ref_removal = bool(ctx.get("allow_reference_removal"))
-    if params.deletes_data() and not (
-        allow_destructive
-        or (allow_ref_removal and params.COMMAND.replace(" ", "/") == REFERENCE_REMOVAL)
-    ):
-        raise RequestError(
-            403,
-            "destructive",
-            f"{params.COMMAND} would delete data; the server does that only when started with serve --allow-destructive.",
-        )
-    if (
-        params.COMMAND.replace(" ", "/") == REFERENCE_REMOVAL
-        and not allow_destructive
-        and not getattr(params, "expected", None)
-    ):
-        raise RequestError(400, "usage", "Confirm the current catalog entry with its removal token.")
+	pathIdx := -1
+	pathKey := "PATH"
+	existingVal := ""
+	for i, kv := range out {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		if (runtime.GOOS == "windows" && strings.EqualFold(k, "PATH")) || k == "PATH" {
+			pathIdx = i
+			pathKey = k
+			existingVal = v
+			break
+		}
+	}
 
-def main():
-    from wgsextract_cli.api._runtime import use_config
-    from wgsextract_cli.core.paths import is_cloud_offline_path
-    from wgsextract_cli.server import job_paths, online_only_approval, preflight, queries
-    from wgsextract_cli.server.operations import RequestError, find, operations, params_from_json
-    from wgsextract_cli.server.queries import QUERIES
+	normKey := func(p string) string {
+		cleaned := filepath.Clean(p)
+		if runtime.GOOS == "windows" {
+			return strings.ToLower(cleaned)
+		}
+		return cleaned
+	}
 
-    req = json.loads(sys.stdin.read() or "{}")
-    action = req.get("action")
-    ctx = req.get("context") or {}
-    if ctx.get("config_path"):
-        use_config(ctx["config_path"])
-    allowed = ctx.get("allowed")
+	existingEntries := filepath.SplitList(existingVal)
+	dirSet := make(map[string]struct{}, len(dirs))
+	rebuilt := make([]string, 0, len(dirs)+len(existingEntries))
+	for _, dir := range dirs {
+		k := normKey(dir)
+		if _, dup := dirSet[k]; dup {
+			continue
+		}
+		dirSet[k] = struct{}{}
+		rebuilt = append(rebuilt, dir)
+	}
+	for _, entry := range existingEntries {
+		if entry != "" {
+			if _, promoted := dirSet[normKey(entry)]; promoted {
+				continue
+			}
+		}
+		rebuilt = append(rebuilt, entry)
+	}
 
-    try:
-        guard = _make_guard(ctx)
-        if action == "list_ops":
-            items = []
-            for op in operations().values():
-                desc = (
-                    f"{op.summary} ("
-                    + (f"\x60wgsextract {op.command}\x60" if op.params.certification_path() else "server-only operation")
-                    + ("; waits for the result)" if op.kind == "query" else "; starts a background job, follow it with job_status)")
-                    + " "
-                    + op.certification.describe()
-                )
-                items.append({
-                    "op": op.name,
-                    "tool_name": op.tool_name,
-                    "command": op.command,
-                    "kind": op.kind,
-                    "summary": op.summary,
-                    "description": desc,
-                    "certification": op.certification.level.value,
-                    "destructive": bool(op.may_delete),
-                    "deletes": bool(op.deletes),
-                    "input_schema": op.schema(read_only=False),
-                    "read_only_schema": op.schema(read_only=True),
-                })
-            _respond({"ok": True, "data": items})
-            return
+	sep := string(os.PathListSeparator)
+	newVal := strings.Join(rebuilt, sep)
+	if pathIdx >= 0 {
+		out[pathIdx] = pathKey + "=" + newVal
+	} else {
+		out = append(out, pathKey+"="+newVal)
+	}
+	return out
+}
 
-        if action == "describe_op":
-            op = find(str(req.get("op") or ""))
-            _respond({"ok": True, "data": op.describe_http(bool(ctx.get("allow_destructive")))})
-            return
-
-        if action == "estimate":
-            class _EstimateAdapter:
-                def __init__(self):
-                    self.working_copy_overrides = ctx.get("working_copy_overrides") or {}
-                def prepare_submission(self, op, raw, g, *, rerun=False, allow_online_only=False):
-                    return job_paths.prepare_submission(
-                        op, raw, g,
-                        allowed=allowed,
-                        network=ctx.get("network"),
-                        allow_large_download=bool(ctx.get("allow_large_download")),
-                        rerun=rerun,
-                        default_outdir=ctx.get("default_outdir"),
-                        allow_online_only=allow_online_only,
-                    )
-            est_guard = guard if guard is not None else _make_guard({"allowed": []})
-            payload = {"op": req.get("op"), "params": req.get("params") or {}}
-            result = preflight.estimate(
-                payload,
-                est_guard,
-                _EstimateAdapter(),
-                rerun=bool(req.get("rerun")),
-                check_dependencies=bool(req.get("check_dependencies")),
-                caller_checks=bool(req.get("caller_checks")),
-            )
-            _respond({"ok": True, "data": result})
-            return
-
-        if action == "prepare":
-            op = find(str(req.get("op") or ""))
-            raw_params = req.get("params")
-            if raw_params is None:
-                raw_params = {}
-            if req.get("read_only"):
-                typed = params_from_json(op, raw_params, read_only=True)
-                typed = replace(typed, **op.read_only_values())
-                raw_params = op.request_values(typed)
-            original = params_from_json(op, raw_params)
-            if guard is None:
-                _check_destructive_independent(original, ctx)
-            sub = job_paths.prepare_submission(
-                op,
-                raw_params,
-                guard,
-                allowed=allowed,
-                network=ctx.get("network"),
-                allow_large_download=bool(ctx.get("allow_large_download")),
-                rerun=bool(req.get("rerun")),
-                default_outdir=ctx.get("default_outdir"),
-                allow_online_only=bool(req.get("allow_online_only")),
-            )
-            if guard is None:
-                _check_destructive_independent(sub.params, ctx)
-            write_folders = sorted(job_paths.write_folders(op, sub.values, ctx.get("default_outdir")))
-            out = {
-                "op": op.name,
-                "kind": op.kind,
-                "params": sub.values,
-                "outdir": sub.outdir,
-                "write_folders": write_folders,
-                "diagnostic": sub.diagnostic,
-                "online_only_files": [p.name for p in sub.online_only],
-                "online_only_keys": [online_only_approval.approval_path_key(p) for p in sub.online_only],
-                "unconfirmed_references": online_only_approval.reference_names(sub.unconfirmed_references),
-                "unconfirmed_reference_keys": [online_only_approval.approval_path_key(p) for p in sub.unconfirmed_references],
-                "unconfirmed_annotations": [p.name for p in sub.unconfirmed_annotations],
-                "online_only_digest": sub.online_only_digest or "",
-                "deletes": bool(original.deletes_data() or sub.params.deletes_data()),
-            }
-            _respond({"ok": True, "data": out})
-            return
-
-        if action == "list_lookups":
-            items = [
-                {
-                    "name": q.name,
-                    "route": q.route,
-                    "summary": q.summary,
-                    "input_schema": q.schema,
-                }
-                for q in QUERIES.values()
-            ]
-            _respond({"ok": True, "data": items})
-            return
-
-        if action == "run_lookup":
-            from wgsextract_cli.core.dataless_io import without_dataless_materialization
-            name = str(req.get("name") or "")
-            if name not in QUERIES:
-                raise RequestError(404, "unknown_op", f"Unknown lookup {name!r}.")
-            lookup_guard = guard if guard is not None else _make_guard({"allowed": []})
-            q = QUERIES[name]
-            args = req.get("args") or {}
-            parsed = q.inputs.parse(args)
-            target = queries._path(lookup_guard, parsed)
-            if name == "report_section":
-                target = queries._report_file(lookup_guard, target)
-            if is_cloud_offline_path(target):
-                raise online_only_approval.OnlineOnlyRefused([target], changed=False)
-            with without_dataless_materialization():
-                data = q.run(lookup_guard, args)
-            _respond({"ok": True, "data": data})
-            return
-
-        raise RequestError(400, "usage", f"Unknown preflight action {action!r}.")
-    except RequestError as err:
-        err_obj = {"status": err.status, "code": err.code, "message": str(err)}
-        if isinstance(err, online_only_approval.OnlineOnlyRefused):
-            err_obj["online_only"] = {
-                "files": err.files,
-                "references": err.references,
-                "digest": err.digest,
-            }
-        _respond({"ok": False, "error": err_obj})
-    except Exception as exc:
-        _respond({"ok": False, "error": {"status": 500, "code": "internal", "message": f"Preflight failed: {exc}"}})
-
-if __name__ == "__main__":
-    main()
-`
+func pythonEnvBinDirs(executable, launchDir string) []string {
+	if executable == "" {
+		return nil
+	}
+	if !filepath.IsAbs(executable) && !strings.ContainsAny(executable, `/\`) {
+		return nil
+	}
+	resolvedExec := executable
+	if !filepath.IsAbs(resolvedExec) {
+		if launchDir != "" {
+			absLaunch, err := filepath.Abs(launchDir)
+			if err != nil {
+				return nil
+			}
+			resolvedExec = filepath.Join(absLaunch, resolvedExec)
+		} else {
+			absExec, err := filepath.Abs(resolvedExec)
+			if err != nil {
+				return nil
+			}
+			resolvedExec = absExec
+		}
+	}
+	dir := filepath.Clean(filepath.Dir(resolvedExec))
+	if dir == "" || !filepath.IsAbs(dir) {
+		return nil
+	}
+	candidates := []string{dir}
+	if runtime.GOOS == "windows" {
+		base := strings.ToLower(filepath.Base(dir))
+		if base == "scripts" || base == "bin" {
+			parent := filepath.Dir(dir)
+			candidates = append(candidates, parent, filepath.Join(parent, "Library", "bin"))
+		} else {
+			candidates = append(candidates, filepath.Join(dir, "Scripts"), filepath.Join(dir, "Library", "bin"))
+		}
+	}
+	sep := string(os.PathListSeparator)
+	out := make([]string, 0, len(candidates))
+	for _, cand := range candidates {
+		cand = filepath.Clean(cand)
+		if cand == "" || !filepath.IsAbs(cand) || strings.Contains(cand, sep) || strings.ContainsRune(cand, 0) {
+			continue
+		}
+		if info, err := os.Stat(cand); err == nil && info.IsDir() {
+			out = append(out, cand)
+		}
+	}
+	return out
+}

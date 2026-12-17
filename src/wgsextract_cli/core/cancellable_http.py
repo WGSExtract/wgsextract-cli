@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import errno
 import io
+import ipaddress
 import json
+import re
 import selectors
 import socket
 import ssl
@@ -31,8 +33,8 @@ from urllib.request import (
 )
 
 from wgsextract_cli.core.download_progress import CancelEvent, DownloadCancelled
+from wgsextract_cli.core.errors import NetworkRestricted
 from wgsextract_cli.core.execution_context import context_thread, current
-from wgsextract_cli.core.network_policy import NetworkRestricted
 from wgsextract_cli.core.runtime import is_windows_host
 
 _POLL = 0.1
@@ -223,21 +225,74 @@ class _RedirectPolicy(HTTPRedirectHandler):
         return redirected
 
 
+_SAFE_SCHEME_RE = re.compile(r"^[a-z][a-z0-9+.-]*$")
+_SAFE_HOSTNAME_RE = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.?$"
+)
+
+
+def _safe_origin(url: str) -> str:
+    """Return ``scheme://host[:port]`` with no userinfo, path, or query."""
+    try:
+        parts = urlsplit(url)
+        scheme = parts.scheme.lower()
+        hostname = (parts.hostname or "").lower()
+        if (
+            not _SAFE_SCHEME_RE.fullmatch(scheme)
+            or not hostname
+            or "%" in hostname
+            or parts.username is not None
+            or parts.password is not None
+        ):
+            return "<invalid-url>"
+        try:
+            addr = ipaddress.ip_address(hostname)
+            host = f"[{addr.compressed}]" if addr.version == 6 else addr.compressed
+            expected_raw_host = f"[{hostname}]" if addr.version == 6 else hostname
+        except ValueError:
+            if len(hostname) > 253 or not _SAFE_HOSTNAME_RE.fullmatch(hostname):
+                return "<invalid-url>"
+            host = hostname
+            expected_raw_host = hostname
+        port = f":{parts.port}" if parts.port is not None else ""
+        if parts.netloc.lower() != f"{expected_raw_host}{port}":
+            return "<invalid-url>"
+        return f"{scheme}://{host}{port}"
+    except ValueError:
+        return "<invalid-url>"
+
+
 class _PublicDownloadPolicy(BaseHandler):
     def http_request(self, request: Request) -> Request:
         parts = urlsplit(request.full_url)
-        if (
-            f"{parts.scheme}://{parts.netloc.lower()}"
-            not in (current().public_http_origins or ())
-            or request.get_method() not in {"GET", "HEAD"}
-            or request.data is not None
-            or any(
-                request.has_header(key)
-                for key in ("Authorization", "Proxy-authorization", "Cookie")
+        if parts.username is not None or parts.password is not None:
+            raise NetworkRestricted(
+                "This request with embedded URL credentials is outside the "
+                "approved public download."
             )
+        origin = f"{parts.scheme}://{parts.netloc.lower()}"
+        if origin not in (current().public_http_origins or ()):
+            raise NetworkRestricted(
+                f"This request to {_safe_origin(request.full_url)} is outside "
+                "the approved public download."
+            )
+        method = request.get_method()
+        if method not in {"GET", "HEAD"}:
+            raise NetworkRestricted(
+                f"This {method} request is outside the approved public "
+                "download; only GET and HEAD are allowed."
+            )
+        if request.data is not None:
+            raise NetworkRestricted(
+                "This request with a body is outside the approved public download."
+            )
+        if any(
+            request.has_header(key)
+            for key in ("Authorization", "Proxy-authorization", "Cookie")
         ):
             raise NetworkRestricted(
-                "This request is outside the approved public download."
+                "This request with authentication or cookie headers is outside "
+                "the approved public download."
             )
         return request
 

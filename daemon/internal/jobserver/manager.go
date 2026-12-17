@@ -152,6 +152,11 @@ type Manager struct {
 	lastError      string
 	lastStderr     string
 	onExit         func(addr *Address)
+
+	// Optional white-box test hooks (nil in production).
+	onBeforeHandleReady     func(run *serverRun)
+	onJoinInFlightStart     func()
+	onStdoutRefusalObserved func(line string)
 }
 
 // NewManager constructs a managed job server Manager.
@@ -295,7 +300,11 @@ func (m *Manager) EnsureStarted(ctx context.Context) (*Address, error) {
 
 	if m.starting != nil {
 		attempt := m.starting
+		hook := m.onJoinInFlightStart
 		m.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
 		select {
 		case <-attempt.done:
 			return cloneAddress(attempt.addr), attempt.err
@@ -513,6 +522,12 @@ func (m *Manager) launch(callerCtx, procCtx context.Context, procCancel context.
 	var announceOnce sync.Once
 	announce := func(res readyResult) {
 		announceOnce.Do(func() {
+			if res.err != nil || res.addr == nil {
+				// Record terminal startup failure only for the winning startup announcement so
+				// a refusal beats a fast child exit completing handle.Wait(), while an error
+				// emitted on stdout AFTER readiness can never corrupt a healthy running server.
+				m.recordTerminalStartupFailure(run, res.entry, res.err)
+			}
 			readyCh <- res
 		})
 	}
@@ -555,7 +570,14 @@ func (m *Manager) launch(callerCtx, procCtx context.Context, procCancel context.
 			}
 			if refusal := parseStartupError(line); refusal != "" {
 				scrubbed := m.scrubForRun(run, refusal)
-				announce(readyResult{entry: "refused", err: fmt.Errorf("%w: refused to start: %s", ErrJobServerUnavailable, scrubbed)})
+				refusalErr := fmt.Errorf("%w: refused to start: %s", ErrJobServerUnavailable, scrubbed)
+				announce(readyResult{entry: "refused", err: refusalErr})
+				m.mu.Lock()
+				hook := m.onStdoutRefusalObserved
+				m.mu.Unlock()
+				if hook != nil {
+					hook(line)
+				}
 				return
 			}
 			if addr := parseReadyAddress(line, handoffToken); addr != nil {
@@ -648,6 +670,12 @@ func (m *Manager) launch(callerCtx, procCtx context.Context, procCancel context.
 
 	select {
 	case res := <-readyCh:
+		m.mu.Lock()
+		hook := m.onBeforeHandleReady
+		m.mu.Unlock()
+		if hook != nil {
+			hook(run)
+		}
 		if res.err != nil || res.addr == nil {
 			m.failAndAbort(run, res.entry, res.err)
 			if res.err != nil {
@@ -798,10 +826,11 @@ func (m *Manager) recordFailure(run *serverRun, entry, msg string) {
 	}
 }
 
-func (m *Manager) failAndAbort(run *serverRun, entry string, err error) {
+func (m *Manager) recordTerminalStartupFailure(run *serverRun, entry string, err error) {
 	m.mu.Lock()
-	if m.activeRun == run {
-		if !run.stopping && entry != "" {
+	defer m.mu.Unlock()
+	if m.activeRun == run && !run.stopping {
+		if entry != "" {
 			m.recordLogLocked(entry)
 		}
 		if err != nil {
@@ -810,6 +839,11 @@ func (m *Manager) failAndAbort(run *serverRun, entry string, err error) {
 		run.stopping = true
 		m.currentAddress = nil
 	}
+}
+
+func (m *Manager) failAndAbort(run *serverRun, entry string, err error) {
+	m.recordTerminalStartupFailure(run, entry, err)
+	m.mu.Lock()
 	cancel := run.cancel
 	m.mu.Unlock()
 	if cancel != nil {

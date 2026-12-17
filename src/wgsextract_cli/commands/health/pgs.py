@@ -13,11 +13,9 @@ from wgsextract_cli.api._runtime import cancel_event, report
 from wgsextract_cli.api._specs.health import HealthPgsParams
 from wgsextract_cli.core import (
     ancestry_reference,
-    online_only,
     pgs,
     pgs_plink,
     pgs_reference,
-    read_scope,
     variant_confidence,
 )
 from wgsextract_cli.core import reference_evidence as evidence
@@ -30,6 +28,10 @@ from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
+from wgsextract_cli.policy import (
+    require_allowed_pgs_license_text,
+    require_allowed_pgs_score,
+)
 
 
 def run_pgs(params: HealthPgsParams) -> None:
@@ -144,21 +146,14 @@ def selected_pgs_ids(
     params: HealthPgsParams, *, strict: bool = True
 ) -> tuple[str, ...]:
     """Resolve Catalog PGS IDs from ``--trait``, ``--pgs-id``, or ``--pgs-ids``."""
-    selected = params.pgs_id
-    if params.trait:
-        if params.trait not in pgs.CURATED:
-            if strict:
-                raise UsageError(
-                    f"Unknown trait {params.trait!r}. Choose: {', '.join(pgs.CURATED)}"
-                )
-            return ()
-        selected = pgs.CURATED[params.trait]
-    return (
-        tuple(params.pgs_ids) if params.pgs_ids else ((selected,) if selected else ())
+    return pgs_reference.select_pgs_ids(
+        pgs_id=params.pgs_id,
+        pgs_ids=params.pgs_ids,
+        trait=params.trait,
+        strict=strict,
     )
 
 
-@online_only.local_reads_only()
 def needs_calibration_reference(
     params: HealthPgsParams, *, will_refresh: bool = False
 ) -> bool | None:
@@ -172,53 +167,16 @@ def needs_calibration_reference(
     without treating them as required in estimates. A cached online-only
     Catalog file falls back to its ID.
     """
-    if params.build != pgs_reference.BUILD:
-        return False
-    if params.scoring_file:
-        try:
-            if not (
-                read_scope.may_follow(params.scoring_file)
-                and params.scoring_file.is_file()
-            ):
-                return False
-            if not online_only.may_read(params.scoring_file):
-                return None
-            return (
-                pgs_reference.calibrated_score_id(
-                    pgs_reference.file_sha256(params.scoring_file), params.build
-                )
-                is not None
-            )
-        except OSError:
-            return False
-    ids = selected_pgs_ids(params, strict=False)
-    if not ids:
-        return False
-    folder = (params.outdir or params.input.parent) / "pgs_catalog"
-    for pgs_id in ids:
-        if will_refresh and pgs_id in pgs_reference.CALIBRATED_IDS:
-            return True
-        scoring_path = folder / f"{pgs_id}_{params.build}.txt.gz"
-        try:
-            # A cached online-only file falls back to the calibrated IDs.
-            if (
-                read_scope.may_follow(scoring_path)
-                and scoring_path.is_file()
-                and online_only.may_read(scoring_path)
-            ):
-                if (
-                    pgs_reference.calibrated_score_id(
-                        pgs_reference.file_sha256(scoring_path), params.build
-                    )
-                    is not None
-                ):
-                    return True
-                continue
-        except OSError:
-            continue
-        if pgs_id in pgs_reference.CALIBRATED_IDS:
-            return True
-    return False
+    return pgs_reference.needs_calibration_reference_for(
+        build=params.build,
+        scoring_file=params.scoring_file,
+        pgs_id=params.pgs_id,
+        pgs_ids=params.pgs_ids,
+        trait=params.trait,
+        outdir=params.outdir,
+        input_path=params.input,
+        will_refresh=will_refresh,
+    )
 
 
 def _scoring_files(params: HealthPgsParams, outdir: Path) -> list[pgs.ScoringFile]:
@@ -228,9 +186,18 @@ def _scoring_files(params: HealthPgsParams, outdir: Path) -> list[pgs.ScoringFil
     warn("pgs_research_only", pgs.DISCLAIMER)
     report("pgs", "Reading scoring files")
     if params.scoring_file:
-        return [pgs.ScoringFile(params.scoring_file, params.build)]
+        scoring = pgs.ScoringFile(params.scoring_file, params.build)
+        if score_id := scoring.metadata.get("pgs_id"):
+            require_allowed_pgs_score(score_id)
+        if license_header := scoring.metadata.get("license"):
+            require_allowed_pgs_license_text(
+                license_header,
+                score_id=scoring.metadata.get("pgs_id") or params.scoring_file.name,
+            )
+        return [scoring]
     scorings = []
     for pgs_id in ids:
+        require_allowed_pgs_score(pgs_id)
         if pgs_id not in pgs.CURATED.values():
             warn(
                 "pgs_uncurated_score",
@@ -244,6 +211,12 @@ def _scoring_files(params: HealthPgsParams, outdir: Path) -> list[pgs.ScoringFil
         if scoring.metadata.get("pgs_id") != pgs_id:
             raise UsageError(
                 "Downloaded scoring file does not match the requested PGS ID."
+            )
+        if license_header := scoring.metadata.get("license"):
+            require_allowed_pgs_license_text(
+                license_header,
+                score_id=pgs_id,
+                license_url=f"{pgs.CATALOG_ORIGIN}/score/{pgs_id}/",
             )
         scorings.append(scoring)
     return scorings

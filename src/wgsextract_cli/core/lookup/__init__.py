@@ -379,7 +379,7 @@ def lookup(request: Request) -> dict[str, object]:
         "min_gq": request.thresholds.min_gq,
         "high_gq": request.thresholds.high_gq,
     }
-    document["disclaimer"] = vc.DISCLAIMER
+    document["disclaimer"] = vc.confidence_disclaimer()
     document["privacy"] = PRIVACY
     document["guide"] = GUIDE
     return document
@@ -453,7 +453,7 @@ def _lookup_dfasta(
         "min_gq": request.thresholds.min_gq,
         "high_gq": request.thresholds.high_gq,
     }
-    document["disclaimer"] = vc.DISCLAIMER
+    document["disclaimer"] = vc.confidence_disclaimer()
     document["privacy"] = PRIVACY
     document["guide"] = GUIDE
     return document

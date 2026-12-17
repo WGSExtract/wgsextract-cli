@@ -13,7 +13,19 @@ authorizes their public-data downloads; omit it once the needed resources
 are cached in the reference library to run offline. No sample data is uploaded.
 
 Maternal prediction uses Haplogrep 3, with optional haplocheck contamination
-testing. `lineage mt --tree-links` adds links to the YFull MTree
+testing. `--tree` (or the `haplogrep_tree` setting) selects the trees,
+PhyloTree 17 Forensic Update by default. Every run also calls the pinned
+[YFull MTree](https://github.com/YFullTeam/MTree) 1.02.24222 (CC BY 4.0). The first
+selected tree is the main result, in `haplogrep_results.txt` and the
+`haplogroup` metric; PhyloTree 17 Forensic Update is always first when
+selected. `details.tree_calls` in the result lists the haplogroup from every
+tree. To make YFull the main result, use `--tree yfull-mtree-rcrs`.
+
+A library set up before the YFull tree was added lacks it. Run `lineage mt`
+once with `--download`, or install every tree with
+`wgsextract ref haplogrep --install`.
+
+`lineage mt --tree-links` adds links to the YFull MTree
 branch, HRAS (`hras.yseq.net`), and FTDNA's public mtDNA tree (use its branch
 search); the corresponding Y command adds YFull YTree, HRAS, and FTDNA links.
 Clicking a link sends only the sample's inferred haplogroup (the terminal
@@ -57,7 +69,7 @@ variant positions would lose sample alleles at reference-difference sites.
 
 On a BAM or CRAM, `--contamination` calls chrM with mutserve (bundled with
 haplocheck; level 1%, mapping quality 30, base quality 20, deletions) and keeps
-its output for `wgsextract report`:
+its output for `wgsextract report make`:
 
 - `mutserve_heteroplasmies.vcf.gz` (role `heteroplasmy_calls`): each call with
   its heteroplasmy level (`FORMAT/AF`) and depth. A mixture is written as
@@ -249,7 +261,7 @@ no download. Without `--poz`, whole-Y extraction is unchanged.
 ### Y-associated contigs (`--y-scope`)
 
 `reads extract --region y`, `call y`, `reads extract --region ymt` and
-`extract region --target y|ymt` read only the primary chrY (and chrM for Y+MT)
+`reads region --target y|ymt` read only the primary chrY (and chrM for Y+MT)
 by default: `--y-scope primary`.
 `--y-scope associated` adds the reference's Y-associated contigs, writing
 an `_associated` suffix before the extension. Of GRCh37, GRCh38 and

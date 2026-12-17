@@ -28,9 +28,12 @@ from wgsextract_cli.core.mygenomes.catalog import (
     CatalogFile,
     Entry,
     create_entry,
+    create_entry_confined,
     entry,
+    entry_confined,
     now,
     path_key,
+    save_entry_confined,
 )
 from wgsextract_cli.core.mygenomes.facts import file_facts, file_facts_from_stream
 from wgsextract_cli.core.mygenomes.files import (
@@ -122,6 +125,7 @@ def catalog_file(
     origin: str = "",
     user: bool = False,
     fingerprint: str | None = None,
+    resolve_parent: bool = True,
 ) -> CatalogFile:
     """Role, origin, size and quick facts. A plan passes its fingerprint
     (empty for legacy plans) and all reads use the verified descriptor."""
@@ -140,7 +144,11 @@ def catalog_file(
             facts = file_facts(path, chosen, archive)
             info = path.stat()
         else:
-            with open_plan_file(path, fingerprint) as (stream, info, _checked):
+            with open_plan_file(path, fingerprint, resolve_parent=resolve_parent) as (
+                stream,
+                info,
+                _checked,
+            ):
                 found, archive = classify_stream(stream, path.name)
                 chosen = next((r for r in ROLES if r == role), found)
                 stream.seek(0)
@@ -249,7 +257,11 @@ def _included_plan_files(item: dict[str, Any]) -> Iterator[tuple[Path, dict[str,
 
 
 def _plan_files(
-    item: dict[str, Any], library: Path, origins: LibraryOrigins
+    item: dict[str, Any],
+    library: Path,
+    origins: LibraryOrigins,
+    *,
+    resolve_parent: bool = True,
 ) -> list[tuple[CatalogFile, str]]:
     """The files a plan item adds, each with the fingerprint it was verified
     against. A file the plan gives no origin keeps the one the library gives
@@ -266,7 +278,11 @@ def _plan_files(
                 continue
             # A legacy plan has no fingerprint: take the one seen now, so the
             # file can be checked again just before it is saved.
-            with open_plan_file(path) as (_stream, _info, fingerprint):
+            with open_plan_file(path, resolve_parent=resolve_parent) as (
+                _stream,
+                _info,
+                fingerprint,
+            ):
                 pass
         origin = str(listed.get("origin", ""))
         if origin not in ("lab", "generated"):
@@ -281,6 +297,7 @@ def _plan_files(
                     role=str(listed.get("role", "")),
                     origin=origin,
                     fingerprint=fingerprint,
+                    resolve_parent=resolve_parent,
                 ),
                 fingerprint,
             )
@@ -288,11 +305,13 @@ def _plan_files(
     return files
 
 
-def _recheck(files: list[tuple[CatalogFile, str]]) -> list[CatalogFile]:
+def _recheck(
+    files: list[tuple[CatalogFile, str]], *, resolve_parent: bool = True
+) -> list[CatalogFile]:
     """Check each file is still the one verified when the plan was read, just
     before an entry is saved with it."""
     for checked, fingerprint in files:
-        with open_plan_file(checked.path, fingerprint):
+        with open_plan_file(checked.path, fingerprint, resolve_parent=resolve_parent):
             pass
     return [checked for checked, _ in files]
 
@@ -302,11 +321,14 @@ def apply_plan(
     library: Path,
     *,
     marked: Callable[[Path], Origin | None] | None = None,
+    confined: bool = False,
 ) -> list[dict[str, Any]]:
     """Add what a (possibly edited) scan plan proposes. Each entry or singlet
     with ``include`` not false is added to ``existing`` (or ``merge_into``)
     when given, else made as a new entry named ``name``. ``marked`` is as for
-    ``LibraryOrigins``: a file the plan gives no origin keeps such a mark."""
+    ``LibraryOrigins``: a file the plan gives no origin keeps such a mark.
+    With ``confined`` true, catalog discovery, creation, saving, and input
+    parent checks never follow symbolic links."""
     if plan.get("schema") != PLAN_SCHEMA:
         raise UsageError(f"Not a My Genomes plan ({PLAN_SCHEMA}).")
     items = [
@@ -329,14 +351,21 @@ def apply_plan(
             "Nothing imported. Make these online-only files available on this device "
             f"first, or unselect them in the plan:\n  {listed}"
         )
+    resolve_parent = not confined
     origins = LibraryOrigins.of(
-        library_entries(library, include_removed=True), marked=marked
+        library_entries(library, include_removed=True, no_follow=confined),
+        marked=marked,
     )
     # Verify every selected file before saving anything, so a file that
     # changed since the scan refuses the whole import instead of leaving the
     # earlier entries saved (and duplicated on retry).
     planned = [
-        (item, kind, _plan_files(item, library, origins)) for item, kind in items
+        (
+            item,
+            kind,
+            _plan_files(item, library, origins, resolve_parent=resolve_parent),
+        )
+        for item, kind in items
     ]
     done: list[dict[str, Any]] = []
     for item, kind, verified in planned:
@@ -345,9 +374,18 @@ def apply_plan(
         into = str(item.get("merge_into") or item.get("existing") or "")
         made: Entry | None = None
         try:
-            files = _recheck(verified)
+            files = _recheck(verified, resolve_parent=resolve_parent)
             if into:
-                target = entry(into, library)
+                target = (
+                    entry_confined(into, library) if confined else entry(into, library)
+                )
+            elif confined:
+                target = made = create_entry_confined(
+                    str(item.get("name") or item.get("sample_id") or "Genome"),
+                    kind,  # type: ignore[arg-type]
+                    library,
+                    sample_id=str(item.get("sample_id") or ""),
+                )
             else:
                 target = made = create_entry(
                     str(item.get("name") or item.get("sample_id") or "Genome"),
@@ -356,7 +394,10 @@ def apply_plan(
                     sample_id=str(item.get("sample_id") or ""),
                 )
             added = add_files(target, files)
-            target.save()
+            if confined:
+                save_entry_confined(target, library)
+            else:
+                target.save()
         except (GenomeConfigChanged, PlanFileChanged, OnlineOnlyError) as error:
             saved = _saved_changes(done, made)
             if not saved:

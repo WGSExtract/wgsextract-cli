@@ -1,4 +1,4 @@
-"""Tests for `analyze comprehensive` and `analyze batch-gen`.
+"""Tests for `workflow run` and `workflow batch`.
 
 The subcommands the pipeline runs as child `wgsextract` processes (info,
 lineage, bcftools SNP and indel calling, chain-annotate) need samtools, Haplogrep, Yleaf and
@@ -11,6 +11,7 @@ import csv
 import json
 import os
 import re
+import shutil
 import sys
 from contextlib import suppress
 from pathlib import Path
@@ -18,6 +19,7 @@ from pathlib import Path
 import psutil
 import pytest
 
+from tests.cli_helpers import run_wgsextract
 from tests.fakes.analyze_steps import (
     _INFO_HEADERS,
     FakeSteps,
@@ -25,16 +27,19 @@ from tests.fakes.analyze_steps import (
     write_vcf,
 )
 from tests.home_isolation import state_directory_setting
-from tests.htslib_helpers import bgzip_index, needs_tools, run_wgsextract, sam_to_bam
+from tests.htslib_helpers import needs_tools, sam_to_bam
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_bgzip_index_text
 from wgsextract_cli.commands import _analyze_workflows as wf
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.ref_library.mitochondrial import (
     CHM13_CHRM_MD5,
     pinned_sequences,
 )
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.main import main
 
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 needs_bcftools = needs_tools("bcftools", "bgzip", "tabix", "samtools")
 
 
@@ -54,10 +59,26 @@ def _bam(path: Path, sample: str = "S", *sq: str) -> str:
     )  # fmt: skip
 
 
+def _copy_bam(source: str, target: Path) -> str:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, target)
+    bai = Path(f"{source}.bai")
+    if bai.is_file():
+        shutil.copy2(bai, Path(f"{target}.bai"))
+    return str(target)
+
+
+_SHARED_BAM_CACHE: list[str] = []
+
+
 @pytest.fixture
-def bam(tmp_path: Path) -> str:
+def bam(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> str:
     """A header-only BAM; the fake steps never read its reads."""
-    return _bam(tmp_path / "in" / "sample.bam")
+    if not _SHARED_BAM_CACHE or not Path(_SHARED_BAM_CACHE[0]).is_file():
+        _SHARED_BAM_CACHE[:] = [
+            _bam(tmp_path_factory.mktemp("analyze-bam") / "sample.bam")
+        ]
+    return _copy_bam(_SHARED_BAM_CACHE[0], tmp_path / "in" / "sample.bam")
 
 
 _ALL_STEPS = [
@@ -67,7 +88,7 @@ _ALL_STEPS = [
 ]  # fmt: skip
 
 
-# --- analyze comprehensive: orchestration ---------------------------------------
+# --- workflow run: orchestration ---------------------------------------
 
 
 @needs_bcftools
@@ -248,8 +269,8 @@ def test_annotation_that_writes_nothing_is_left_out_of_the_report(
 def test_confidence_thresholds_given_on_the_command_line_judge_discovery(
     fake: FakeSteps, tmp_path: Path
 ) -> None:
-    plain = tmp_path / "annotated.vcf"
-    plain.write_text(
+    fake.outputs["annotate chain"] = fast_bgzip_index_text(
+        tmp_path / "ann.vcf.gz",
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=10000>\n"
         f"{_INFO_HEADERS['CLNSIG']}\n"
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="g">\n'
@@ -258,9 +279,8 @@ def test_confidence_thresholds_given_on_the_command_line_judge_discovery(
         '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="q">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
         "chr1\t100\tp\tA\tG\t50\tPASS\tCLNSIG=Pathogenic\t"
-        "GT:AD:DP:GQ\t0/1:7,7:14:99\n", encoding="utf-8"
-    )  # fmt: skip
-    fake.outputs["annotate chain"] = bgzip_index(plain, tmp_path / "ann.vcf.gz")
+        "GT:AD:DP:GQ\t0/1:7,7:14:99\n",
+    )
     vcf = write_vcf(tmp_path / "s.vcf.gz", [(100, "x", "50", ".")])
     out = tmp_path / "out"
     # 14 reads: moderate at the default depth thresholds (10, 20).
@@ -273,7 +293,7 @@ def test_confidence_thresholds_given_on_the_command_line_judge_discovery(
 
 @pytest.mark.parametrize(
     ("failing", "step"),
-    [("info", "info"), ("lineage mt", "mt-haplogroup"),
+    [("inspect", "info"), ("lineage mt", "mt-haplogroup"),
      ("call small", "snp")],
 )  # fmt: skip
 def test_failing_step_stops_the_pipeline_and_names_the_command(
@@ -331,7 +351,7 @@ def test_chm13_chrm_runs_the_mt_haplogroup_on_its_reference_832(
     assert ("mt_haplogroup_skipped" in codes) is skipped
 
 
-# --- analyze comprehensive: resuming ---------------------------------------------
+# --- workflow run: resuming ---------------------------------------------
 
 
 def _significant(out: Path) -> dict[str, list[str]]:
@@ -464,7 +484,7 @@ def test_982_default_baq_resumes_pre_baq_caller_journal_without_rerunning(
     initial = fake.run("--input", bam, "--outdir", str(out))
     assert initial.code == 0
     with StepJournal(
-        out / "analyze.steps.json", "analyze comprehensive", ResumePolicy()
+        out / "analyze.steps.json", "workflow run", ResumePolicy()
     ) as journal:
         for name in ("snp", "indel"):
             old_command = [
@@ -578,7 +598,7 @@ def test_missing_inputs_are_reported_before_anything_runs(
     out = tmp_path / "out"
     missing = str(tmp_path / "nope.bam")
     with pytest.raises(WGSExtractError, match="nope.bam") as err:
-        run_wgsextract("analyze", "comprehensive", "--input", missing,
+        run_wgsextract("workflow", "run", "--input", missing,
                        "--vcf-inputs", str(tmp_path), "--outdir", str(out))  # fmt: skip
     assert "directory" in str(err.value)
     assert fake.calls == [] and not out.exists()
@@ -715,14 +735,14 @@ def test_subcommand_forwards_ref_threads_debug_and_config(
     own.write_text(f"keep_awake = {str(configured).lower()}\n", encoding="utf-8")
     sleep = {None: [], True: ["--keep-awake"], False: ["--no-keep-awake"]}[keep_awake]
     fake.prepare()
-    main(["--config", str(own), *sleep, "analyze", "comprehensive", "--input", bam,
+    main(["--config", str(own), *sleep, "workflow", "run", "--input", bam,
           "--outdir", str(tmp_path / "out"), "--ref", str(tmp_path), "--threads", "2",
           "--debug", "--force", "--skip-calling"])  # fmt: skip
     info = fake.calls[0]
     # contract: each step runs with the run's config, sleep override,
     # reference, threads and debug. --force reruns the steps; the steps
     # themselves have no --force, so it is not passed on.
-    assert info[: info.index("info")] == [
+    assert info[: info.index("inspect")] == [
         "--config",
         str(own),
         *([flag] if flag else []),
@@ -785,7 +805,7 @@ def test_vcf_input_end_to_end_with_clinvar(
 
     reference_for_vcf(lib / "genomes" / "hg38.fa.gz", calls)
     out = tmp_path / "out"
-    main(["--config", str(cfg), "analyze", "comprehensive", "--vcf-inputs", calls,
+    main(["--config", str(cfg), "workflow", "run", "--vcf-inputs", calls,
           "--outdir", str(out), "--threads", "1"])  # fmt: skip
 
     sig = out / "significant_snp-indel_me.vcf.gz"
@@ -810,7 +830,7 @@ def analysed(out: Path) -> set[str]:
 def test_batch_runs_each_sample_in_its_own_directory(
     fake: FakeSteps, bam: str, tmp_path: Path
 ) -> None:
-    other = _bam(tmp_path / "other.bam")
+    other = _copy_bam(bam, tmp_path / "other.bam")
     batch = write_batch(
         tmp_path / "b.csv",
         [["name", "input", "vcf"], ["A", bam, ""], ["B", other, ""]],
@@ -863,10 +883,11 @@ def test_batch_file_must_exist(fake: FakeSteps, tmp_path: Path) -> None:
 
 
 @needs_bcftools
-def test_batch_gen_output_drives_a_batch_run(fake: FakeSteps, tmp_path: Path) -> None:
+def test_batch_gen_output_drives_a_batch_run(
+    fake: FakeSteps, bam: str, tmp_path: Path
+) -> None:
     scan = tmp_path / "scan"
-    alice = _bam(scan / "a" / "alice.bam")
-    run_command([get_tool_path("samtools"), "index", alice])
+    alice = _copy_bam(bam, scan / "a" / "alice.bam")
     write_vcf(scan / "a" / "alice.snp.vcf.gz", [(100, "x", "50", ".")])
     write_vcf(scan / "a" / "alice_SV.vcf.gz", [(100, "x", "50", ".")])
     (scan / "b").mkdir()
@@ -875,7 +896,7 @@ def test_batch_gen_output_drives_a_batch_run(fake: FakeSteps, tmp_path: Path) ->
     batch = tmp_path / "batch.csv"
 
     run_wgsextract(
-        "analyze", "batch-gen", "--directory", str(scan), "--output", str(batch)
+        "workflow", "batch", "--directory", str(scan), "--output", str(batch)
     )
     rows = list(csv.DictReader(batch.open(encoding="utf-8")))
     assert [r["name"] for r in rows] == ["alice", "bob"]
@@ -903,7 +924,7 @@ def test_batch_gen_output_drives_a_batch_run(fake: FakeSteps, tmp_path: Path) ->
 
 def test_batch_gen_requires_an_existing_directory(tmp_path: Path) -> None:
     with pytest.raises(WGSExtractError, match="Directory not found"):
-        run_wgsextract("analyze", "batch-gen", "--directory", str(tmp_path / "x"))
+        run_wgsextract("workflow", "batch", "--directory", str(tmp_path / "x"))
 
 
 def test_configured_batch_file_runs_each_sample_once(
@@ -915,7 +936,7 @@ def test_configured_batch_file_runs_each_sample_once(
     out = tmp_path / "out"
     fake.run("--outdir", str(out), "--skip-calling")
     assert analysed(out) == {"A"}
-    assert [c[0] for c in fake.calls].count("info") == 1
+    assert [c[0] for c in fake.calls].count("inspect") == 1
 
 
 @needs_bcftools
@@ -952,10 +973,143 @@ def test_batch_gen_refuses_two_alignments_with_one_sample_name(tmp_path: Path) -
     (tmp_path / "d1" / "significant_snp-indel_child.vcf.gz").write_text("x", encoding="utf-8")  # fmt: skip
     with pytest.raises(WGSExtractError, match="would both be sample child"):
         run_wgsextract(
-            "analyze",
-            "batch-gen",
+            "workflow",
+            "batch",
             "--directory",
             str(tmp_path),
             "--output",
             str(tmp_path / "b.csv"),
         )
+
+
+def test_2606_p7_analyze_results_honors_workflows_monkeypatches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from wgsextract_cli.commands import _analyze_results
+
+    seen: list[list[str]] = []
+    captured: dict[str, object] = {}
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> object:
+        seen.append(cmd)
+        if cmd[:3] == ["bcftools", "view", "-h"]:
+            return SimpleNamespace(
+                stdout=(
+                    '##INFO=<ID=CLNSIG,Number=.,Type=String,Description="c">\n'
+                    '##INFO=<ID=SpliceAI,Number=.,Type=String,Description="s">\n'
+                    '##INFO=<ID=CUSTOM_COL,Number=.,Type=String,Description="x">\n'
+                )
+            )
+        return SimpleNamespace(stdout="")
+
+    def fake_label_vcf(
+        _ann: str,
+        _out: str,
+        _thresholds: object,
+        *,
+        include: str,
+        summary_columns: tuple[str, ...],
+        **_kwargs: object,
+    ) -> object:
+        captured["include"] = include
+        captured["summary_columns"] = summary_columns
+        return SimpleNamespace(records=0, carried=0, counts={"high": 0})
+
+    fake_vc = SimpleNamespace(
+        LABELS=("high",),
+        thresholds_from=lambda: SimpleNamespace(),
+        label_vcf=fake_label_vcf,
+        write_table=lambda *_args, **_kwargs: None,
+        record=lambda *_args, **_kwargs: None,
+        clinical_count=lambda _s: 0,
+    )
+
+    monkeypatch.setattr(wf, "run_command", fake_run)
+    monkeypatch.setattr(wf, "variant_confidence", fake_vc)
+    monkeypatch.setattr(wf, "SPLICEAI_HIGH_EXPR", 'INFO/SpliceAI ~ "CUSTOM_SPLICE"')
+    monkeypatch.setattr(wf, "CLINVAR_PATHOGENIC_EXPR", 'INFO/CLNSIG ~ "CUSTOM_CLIN"')
+    monkeypatch.setattr(wf, "DISCOVERY_COLUMNS", ("CLNSIG", "CUSTOM_COL"))
+
+    out_vcf = str(tmp_path / "out.vcf.gz")
+    count = _analyze_results.run_discovery_filter(
+        str(tmp_path / "in.vcf.gz"), "snp-indel", out_vcf
+    )
+    assert count == 0
+    assert seen and seen[0][0] == "bcftools" and "view" in seen[0] and "-h" in seen[0]
+    assert captured["include"] == (
+        'INFO/CLNSIG ~ "CUSTOM_CLIN" || INFO/SpliceAI ~ "CUSTOM_SPLICE"'
+    )
+    assert captured["summary_columns"] == ("CLNSIG", "CUSTOM_COL")
+
+
+def test_2606_p7_run_vcf_workflow_honors_chain_monkeypatches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from wgsextract_cli.commands.annotate import chain
+    from wgsextract_cli.core.steps import ResumePolicy, StepJournal
+
+    vcf = tmp_path / "sample.vcf.gz"
+    vcf.write_text("", encoding="utf-8")
+    out = tmp_path / "out"
+    out.mkdir()
+    job = wf.AnalyzeJob(
+        input=str(vcf),
+        outdir=str(out),
+        ref=None,
+        threads=1,
+        keep_awake=False,
+    )
+
+    # 1. Patching chain.skip_reason skips all annotations cleanly.
+    skip_calls: list[str] = []
+
+    def all_skipped(ann: str, _lib: object) -> str:
+        skip_calls.append(ann)
+        return "patched skip"
+
+    monkeypatch.setattr(chain, "skip_reason", all_skipped)
+    with StepJournal(out / "skip.steps.json", "analyze", ResumePolicy()) as journal:
+        result = wf.run_vcf_workflow(job, str(vcf), "snp-indel", str(out), journal)
+    assert result is None
+    assert "clinvar" in skip_calls
+
+    # 2. Patching chain.skip_reason, chain.dataset, and chain.vep_step_engine
+    #    reaches the annotate Step inputs and tools built by run_vcf_workflow.
+    fake_vep_cache = str(tmp_path / "patched-vep-cache")
+    dataset_calls: list[str] = []
+    engine_calls: list[object] = []
+    recorded_steps: list[object] = []
+
+    monkeypatch.setattr(
+        chain, "skip_reason", lambda ann, _lib: None if ann == "vep" else "skip"
+    )
+    monkeypatch.setattr(
+        chain,
+        "dataset",
+        lambda ann, _lib: (dataset_calls.append(ann), fake_vep_cache)[1],
+    )
+    monkeypatch.setattr(
+        chain,
+        "vep_step_engine",
+        lambda lib: (engine_calls.append(lib), SimpleNamespace(tool="patched-vep"))[1],
+    )
+    monkeypatch.setattr(
+        wf,
+        "run_step",
+        lambda _j, step, _action, **_kw: (
+            recorded_steps.append(step),
+            (SimpleNamespace(), {}),
+        )[1],
+    )
+    with StepJournal(
+        out / "plan.steps.json", "analyze", ResumePolicy(dry_run=True)
+    ) as journal:
+        wf.run_vcf_workflow(job, str(vcf), "snp-indel", str(out), journal)
+    assert dataset_calls == ["vep"]
+    assert len(engine_calls) == 1
+    assert recorded_steps and recorded_steps[0].inputs["dataset:vep"] == fake_vep_cache
+    assert "patched-vep" in recorded_steps[0].tools

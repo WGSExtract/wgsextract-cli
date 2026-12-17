@@ -5,8 +5,22 @@ from __future__ import annotations
 import json
 import zipfile
 
+import pytest
+
+from tests._vcf_cli_helpers import install_cached_build_parser
 from tests.microarray_cli_helpers import cached_cli as cached_cli
 from tests.microarray_cli_helpers import merge_cli as merge_cli
+from tests.microarray_template_cache import (
+    packaged_templates as packaged_templates,
+)
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _fast_microarray_merge_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_cached_build_parser(monkeypatch)
 
 
 def _parse_superkit(path) -> dict[tuple[str, int, str], tuple[str, str]]:
@@ -222,18 +236,34 @@ def test_microarray_merge_bounds_and_mixed_build_rejection(tmp_path, merge_cli):
 def test_microarray_merge_vendor_exports_retire_html_and_build_guard(
     tmp_path, merge_cli
 ):
-    # Real GRCh37 marker present in packaged 23andMe_V4 and Ancestry_V2ab templates:
-    # rs3131972 at chr1:752721, PLUS a colliding InDel at the same position to
-    # verify vendor template export keeps the SNV call (AG) instead of II.
+    # Real GRCh37 markers in packaged 23andMe_V4 and Ancestry_V2ab templates,
+    # covering SNV/InDel collisions and PR #1849 regressions in one export pass:
+    # - rs3131972 (1:752721): called SNV + colliding InDel keeps SNV call (AG).
+    # - rs12564807 (1:734462): all-no-call SNV + colliding called InDel stays --
+    #   and the InDel never fills the SNV template probe.
+    # - i_alias_a + i6019299 (1:871267): all contributing InDel alias IDs are
+    #   carried into template export (not just the surviving display rsID).
+    # - rs147226614 + i6052728 (1:878697): colliding no-call InDel sharing a
+    #   coordinate with a called SNV stays -- instead of inheriting AG.
     k1 = tmp_path / "k1.txt"
     k2 = tmp_path / "k2.txt"
-    k1.write_text(
-        "# build 37\nrs3131972\t1\t752721\tAG\ni_indel_col\t1\t752721\tII\n",
-        encoding="utf-8",
+    k1.write_bytes(
+        b"# build 37\n"
+        b"rs12564807\t1\t734462\t--\n"
+        b"i_indel_nc\t1\t734462\tII\n"
+        b"rs3131972\t1\t752721\tAG\n"
+        b"i_indel_col\t1\t752721\tII\n"
+        b"i_alias_a\t1\t871267\tII\n"
+        b"rs147226614\t1\t878697\tAG\n"
+        b"i6052728\t1\t878697\t--\n"
     )
-    k2.write_text(
-        "# build 37\nrs3131972\t1\t752721\tGA\nrs9999999\t2\t50000\tTT\n",
-        encoding="utf-8",
+    k2.write_bytes(
+        b"# build 37\n"
+        b"rs12564807\t1\t734462\t--\n"
+        b"rs3131972\t1\t752721\tGA\n"
+        b"i6019299\t1\t871267\tII\n"
+        b"rs147226614\t1\t878697\tGA\n"
+        b"rs9999999\t2\t50000\tTT\n"
     )
 
     outdir = tmp_path / "out_vendor"
@@ -246,11 +276,21 @@ def test_microarray_merge_vendor_exports_retire_html_and_build_guard(
     assert set(exports) == {"23andMe_V4", "Ancestry_V2ab"}
     assert exports["23andMe_V4"]["autosomal_called"] >= 1
     assert exports["Ancestry_V2ab"]["autosomal_called"] >= 1
+    merged_rows = _parse_superkit(outdir / "k1_merged.txt")
+    assert merged_rows[("1", 734462, "snv")] == ("rs12564807", "--")
+    assert merged_rows[("1", 734462, "indel")] == ("i_indel_nc", "II")
     v4_path = outdir / "k1_merged_23andMe_V4.txt"
     anc_path = outdir / "k1_merged_Ancestry_V2ab.txt"
     assert v4_path.is_file()
     assert anc_path.is_file()
-    assert "rs3131972\t1\t752721\tAG" in v4_path.read_text(encoding="utf-8")
+    v4_text = v4_path.read_text(encoding="utf-8")
+    assert "rs3131972\t1\t752721\tAG" in v4_text
+    assert "rs12564807\t1\t734462\t--" in v4_text
+    assert "rs12564807\t1\t734462\tII" not in v4_text
+    assert "i6019299\t1\t871267\tII" in v4_text
+    assert "rs147226614\t1\t878697\tAG" in v4_text
+    assert "i6052728\t1\t878697\t--" in v4_text
+    assert "i6052728\t1\t878697\tAG" not in v4_text
     assert "rs3131972\t1\t752721\tA\tG" in anc_path.read_text(encoding="utf-8")
     html_text = (outdir / "k1_merged_merge.html").read_text(encoding="utf-8")
     assert "(<0.01%)" not in html_text  # escaped as (&lt;0.01%)
@@ -296,51 +336,6 @@ def test_microarray_merge_vendor_exports_retire_html_and_build_guard(
         assert rc == 2
         assert "overwrite an input file" in stderr
         assert k1.is_file()
-
-    # PR #1849 regressions:
-    # 1. All-no-call SNV sharing a coordinate with a called InDel is preserved as
-    #    -- and the colliding InDel never fills the SNV template probe.
-    # 2. All contributing InDel alias IDs (not just the surviving display rsID)
-    #    are carried into template export (i_alias_a + i6019299 at chr1:871267).
-    # 3. Reverse direction: a colliding no-call InDel probe sharing a coordinate
-    #    with a called SNV in the same file (rs147226614 + i6052728 at chr1:878697)
-    #    stays -- in 23andMe_V4 export instead of inheriting the SNV's AG call.
-    nc1 = tmp_path / "nc1.txt"
-    nc2 = tmp_path / "nc2.txt"
-    nc1.write_text(
-        "# build 37\n"
-        "rs3131972\t1\t752721\t--\n"
-        "i_indel_col\t1\t752721\tII\n"
-        "i_alias_a\t1\t871267\tII\n"
-        "rs147226614\t1\t878697\tAG\n"
-        "i6052728\t1\t878697\t--\n",
-        encoding="utf-8",
-    )
-    nc2.write_text(
-        "# build 37\n"
-        "rs3131972\t1\t752721\t--\n"
-        "i6019299\t1\t871267\tII\n"
-        "rs147226614\t1\t878697\tGA\n"
-        "rs9999999\t2\t50000\tTT\n",
-        encoding="utf-8",
-    )
-    out_nc_indel = tmp_path / "out_nc_indel"
-    rc, _, stderr = merge_cli(
-        nc1, nc2, "--formats", "23andme_v4", "--no-html", "--outdir", out_nc_indel
-    )
-    assert rc == 0, stderr
-    nc_rows = _parse_superkit(out_nc_indel / "nc1_merged.txt")
-    assert nc_rows[("1", 752721, "snv")] == ("rs3131972", "--")
-    assert nc_rows[("1", 752721, "indel")] == ("i_indel_col", "II")
-    v4_nc_text = (out_nc_indel / "nc1_merged_23andMe_V4.txt").read_text(
-        encoding="utf-8"
-    )
-    assert "rs3131972\t1\t752721\t--" in v4_nc_text
-    assert "rs3131972\t1\t752721\tII" not in v4_nc_text
-    assert "i6019299\t1\t871267\tII" in v4_nc_text
-    assert "rs147226614\t1\t878697\tAG" in v4_nc_text
-    assert "i6052728\t1\t878697\t--" in v4_nc_text
-    assert "i6052728\t1\t878697\tAG" not in v4_nc_text
 
     # Exporting GRCh37 vendor template from GRCh38 inputs is rejected cleanly.
     g1 = tmp_path / "g38_1.txt"

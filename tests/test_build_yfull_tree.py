@@ -1,8 +1,10 @@
 """scripts/build_yfull_tree.py turns a YTree release into Yleaf data modules: the
 YFull tree and its YBrowse-derived marker tables (#359, #503)."""
 
+import contextlib
 import gzip
 import hashlib
+import io
 import json
 import shutil
 import subprocess
@@ -13,6 +15,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
+from wgsextract_cli.core.liftover_chains import ChainSource
 
 ROOT = Path(__file__).resolve().parents[1]
 SIZE = 100
@@ -53,8 +58,22 @@ def _fasta(path: Path, bases: dict[int, str], length: int) -> Path:
     return path
 
 
-def _inputs(tmp_path: Path) -> list[str]:
-    ytree = tmp_path / "YTree"
+_TEMPLATE_NAMES = (
+    "YTree",
+    "snps_hg38.csv",
+    "chains",
+    "hg38.fa",
+    "hg38.fa.fai",
+    "hg19.fa",
+    "hg19.fa.fai",
+    "t2t.fa",
+    "t2t.fa.fai",
+    "major_tables",
+)
+
+
+def _populate_inputs(root: Path) -> None:
+    ytree = root / "YTree"
     (ytree / "ytree").mkdir(parents=True)
     with zipfile.ZipFile(ytree / "ytree/tree_1.0.0.zip", "w") as archive:
         archive.writestr("tree_1.0.0.json", json.dumps(YTREE))
@@ -63,7 +82,7 @@ def _inputs(tmp_path: Path) -> list[str]:
     subprocess.run([*git, "init", "-q"], check=True)
     subprocess.run([*git, "add", "."], check=True)
     subprocess.run([*git, "commit", "-q", "-m", "tree"], check=True)
-    ybrowse = tmp_path / "snps_hg38.csv"
+    ybrowse = root / "snps_hg38.csv"
     ybrowse.write_text(
         "seqid,source,type,start,end,Name,allele_anc,allele_der\n"
         + "".join(
@@ -73,7 +92,7 @@ def _inputs(tmp_path: Path) -> list[str]:
         encoding="utf-8",
     )
     # hg19 is GRCh38 shifted by 10; T2T is GRCh38 reverse-complemented.
-    chains = tmp_path / "chains"
+    chains = root / "chains"
     chains.mkdir()
     hg19_chain = chains / "to-hg19.chain"
     hg19_chain.write_text(
@@ -85,47 +104,101 @@ def _inputs(tmp_path: Path) -> list[str]:
         f"chain 1 chrY {SIZE} + 0 {SIZE} chrY {SIZE} - 0 {SIZE} 2\n{SIZE}\n\n",
         encoding="utf-8",
     )
-    hg38 = _fasta(tmp_path / "hg38.fa", {10: "A", 30: "C", 50: "G"}, SIZE)
+    _fasta(root / "hg38.fa", {10: "A", 30: "C", 50: "G"}, SIZE)
     # M4's hg19 reference base is neither allele, so hg19 drops it.
-    hg19 = _fasta(tmp_path / "hg19.fa", {20: "A", 40: "C", 60: "T"}, SIZE + 10)
-    t2t = _fasta(tmp_path / "t2t.fa", {91: "T", 71: "G", 51: "C"}, SIZE)
-    tables = tmp_path / "major_tables"
+    _fasta(root / "hg19.fa", {20: "A", 40: "C", 60: "T"}, SIZE + 10)
+    _fasta(root / "t2t.fa", {91: "T", 71: "G", 51: "C"}, SIZE)
+    tables = root / "major_tables"
     tables.mkdir()
     (tables / "Intermediates.txt").write_text("R\nR~\n", encoding="utf-8")
+
+
+def _args_for(root: Path) -> list[str]:
     return [
-        "--ytree", str(ytree), "--version", "1.0.0", "--ybrowse", str(ybrowse),
-        "--ybrowse-date", "2026-11-05", "--chains", str(chains),
-        "--ref-hg38", str(hg38),
-        "--ref-hg19", str(hg19), "--ref-t2t", str(t2t), "--major-tables", str(tables),
+        "--ytree", str(root / "YTree"), "--version", "1.0.0",
+        "--ybrowse", str(root / "snps_hg38.csv"),
+        "--ybrowse-date", "2026-11-05", "--chains", str(root / "chains"),
+        "--ref-hg38", str(root / "hg38.fa"),
+        "--ref-hg19", str(root / "hg19.fa"), "--ref-t2t", str(root / "t2t.fa"),
+        "--major-tables", str(root / "major_tables"),
     ]  # fmt: skip
+
+
+def _inputs(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory | None = None
+) -> list[str]:
+    if tmp_path_factory is None:
+        _populate_inputs(tmp_path)
+        return _args_for(tmp_path)
+    template = atomic_fixture_cache(
+        shared_basetemp_cache(tmp_path_factory, "build-yfull-tree"),
+        json.dumps({"size": SIZE, "ytree": YTREE, "ybrowse": YBROWSE}).encode(),
+        source_files=(Path(__file__),),
+        tools=("git", "samtools"),
+        names=_TEMPLATE_NAMES,
+        build=_populate_inputs,
+    )
+    for name in _TEMPLATE_NAMES:
+        src = template / name
+        dst = tmp_path / name
+        if src.is_dir():
+            shutil.copytree(src, dst, copy_function=shutil.copy2)
+        else:
+            shutil.copy2(src, dst)
+    return _args_for(tmp_path)
 
 
 MODULES = {"tree": "yfull-tree", "positions": "yfull-ybrowse-positions"}
 
 
-# Runs the builder with its pinned bootstrap chains swapped for the toy chains
-# in --chains, pinned by their own SHA-256.
-RUN_WITH_TOY_CHAINS = """
-import hashlib, sys
-from pathlib import Path
-import scripts.build_yfull_tree as builder
-from wgsextract_cli.core.liftover_chains import ChainSource
-folder = Path(sys.argv[sys.argv.index("--chains") + 1])
-builder.CHAINS = {
-    build: ChainSource(name, (), hashlib.sha256((folder / name).read_bytes()).hexdigest())
-    for build, name in (("hg19", "to-hg19.chain"), ("t2t", "to-t2t.chain"))
-}
-builder.main()
-"""
+def _run(
+    args: list[object], *, toy_chains: bool = True
+) -> subprocess.CompletedProcess[str]:
+    import scripts.build_yfull_tree as builder
 
-
-def _run(args: list[object]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, "-c", RUN_WITH_TOY_CHAINS, *map(str, args)],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
+    str_args = [str(arg) for arg in args]
+    orig_argv = sys.argv
+    orig_chains = builder.CHAINS
+    stdout_buf = io.StringIO()
+    stderr_buf = io.StringIO()
+    returncode = 0
+    try:
+        sys.argv = ["scripts/build_yfull_tree.py", *str_args]
+        if toy_chains:
+            folder = Path(str_args[str_args.index("--chains") + 1])
+            builder.CHAINS = {
+                build: ChainSource(
+                    name,
+                    (),
+                    hashlib.sha256((folder / name).read_bytes()).hexdigest(),
+                )
+                for build, name in (
+                    ("hg19", "to-hg19.chain"),
+                    ("t2t", "to-t2t.chain"),
+                )
+            }
+        with (
+            contextlib.redirect_stdout(stdout_buf),
+            contextlib.redirect_stderr(stderr_buf),
+        ):
+            try:
+                builder.main()
+            except SystemExit as exc:
+                if exc.code is None or exc.code == 0:
+                    returncode = 0
+                elif isinstance(exc.code, int):
+                    returncode = exc.code
+                else:
+                    stderr_buf.write(f"{exc.code}\n")
+                    returncode = 1
+    finally:
+        builder.CHAINS = orig_chains
+        sys.argv = orig_argv
+    return subprocess.CompletedProcess(
+        [sys.executable, "scripts/build_yfull_tree.py", *str_args],
+        returncode,
+        stdout_buf.getvalue(),
+        stderr_buf.getvalue(),
     )
 
 
@@ -144,9 +217,9 @@ def _build(args: list[str], output: Path) -> dict[str, dict[str, bytes]]:
 
 @pytest.mark.skipif(not shutil.which("samtools"), reason="samtools required")
 def test_issue1168_reference_filter_does_not_hide_recurrence_in_build_audit(
-    tmp_path: Path,
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
-    args = _inputs(tmp_path)
+    args = _inputs(tmp_path, tmp_path_factory)
     with (tmp_path / "snps_hg38.csv").open("a", encoding="utf-8") as stream:
         stream.write("chrY,point,snp,10,10,M9,C,T\n")
     args += ["--ref-haplogroup-hg38", "R1"]
@@ -161,9 +234,9 @@ def test_issue1168_reference_filter_does_not_hide_recurrence_in_build_audit(
 
 @pytest.mark.skipif(not shutil.which("samtools"), reason="samtools required")
 def test_modules_hold_tree_and_build_marker_tables_reproducibly(
-    tmp_path: Path,
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
-    args = _inputs(tmp_path)
+    args = _inputs(tmp_path, tmp_path_factory)
     built = _build(args, tmp_path / "a")
     tree, files = built["tree"], built["positions"]
 
@@ -289,9 +362,12 @@ def _untracked_tree(tmp_path: Path) -> None:
     ],
 )
 def test_unverifiable_inputs_are_rejected(
-    tmp_path: Path, breakage: Callable[[Path], object], message: str
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    breakage: Callable[[Path], object],
+    message: str,
 ) -> None:
-    args = _inputs(tmp_path)
+    args = _inputs(tmp_path, tmp_path_factory)
     breakage(tmp_path)
     result = _run([*args, "--output", tmp_path / "out"])
     assert result.returncode != 0 and message in result.stderr
@@ -299,20 +375,20 @@ def test_unverifiable_inputs_are_rejected(
 
 
 @pytest.mark.skipif(not shutil.which("samtools"), reason="samtools required")
-def test_2609_a_chain_other_than_the_bootstrap_pin_is_refused(tmp_path: Path) -> None:
+def test_2609_a_chain_other_than_the_bootstrap_pin_is_refused(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
     """Only the chains reference bootstrap v1 ships (by SHA-256) lift markers."""
     from wgsextract_cli.core.liftover_chains import GRCH38_TO_GRCH37_CHAIN
 
-    args = _inputs(tmp_path)
+    args = _inputs(tmp_path, tmp_path_factory)
 
-    def run() -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [sys.executable, ROOT / "scripts/build_yfull_tree.py", *args,
-             "--output", tmp_path / "out"],
-            capture_output=True, text=True, encoding="utf-8",
-        )  # fmt: skip
-
-    result = run()
+    # Keep one real standalone-script invocation to verify __main__ entrypoint.
+    result = subprocess.run(
+        [sys.executable, ROOT / "scripts/build_yfull_tree.py", *args,
+         "--output", tmp_path / "out"],
+        capture_output=True, text=True, encoding="utf-8",
+    )  # fmt: skip
     assert result.returncode != 0
     assert "GRCh38_to_GRCh37.chain.gz is missing" in result.stderr
     assert not (tmp_path / "out").exists()
@@ -322,16 +398,18 @@ def test_2609_a_chain_other_than_the_bootstrap_pin_is_refused(tmp_path: Path) ->
     chains = tmp_path / "chains"
     impostor = chains / GRCH38_TO_GRCH37_CHAIN.name
     impostor.write_bytes((chains / "to-hg19.chain").read_bytes())
-    result = run()
+    result = _run([*args, "--output", tmp_path / "out"], toy_chains=False)
     assert result.returncode != 0
     assert f"expected {GRCH38_TO_GRCH37_CHAIN.sha256}" in result.stderr
     assert not (tmp_path / "out").exists()
 
 
 @pytest.mark.skipif(not shutil.which("samtools"), reason="samtools required")
-def test_tree_is_read_as_committed_not_from_the_working_copy(tmp_path: Path) -> None:
+def test_tree_is_read_as_committed_not_from_the_working_copy(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
     # PR #451 review: an edited working-copy ZIP must not ship under the commit's URL.
-    args = _inputs(tmp_path)
+    args = _inputs(tmp_path, tmp_path_factory)
     committed = _build(args, tmp_path / "a")["tree"]["tree.json"]
     with zipfile.ZipFile(tmp_path / "YTree/ytree/tree_1.0.0.zip", "w") as archive:
         archive.writestr("tree_1.0.0.json", json.dumps({"id": "", "children": []}))

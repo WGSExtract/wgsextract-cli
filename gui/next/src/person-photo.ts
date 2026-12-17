@@ -48,13 +48,15 @@ interface InflightPhoto {
   promise: Promise<CachedPhoto | null>;
 }
 
+interface SiblingWaiter {
+  personId: string;
+  baseKey: string;
+  invalidated: boolean;
+}
+
 const photoCache = new Map<string, CachedPhoto>();
 const inflight = new Map<string, InflightPhoto>();
-const photoGeneration = new Map<string, number>();
-
-function bumpGeneration(personId: string): void {
-  photoGeneration.set(personId, (photoGeneration.get(personId) ?? 0) + 1);
-}
+const siblingWaiters = new Set<SiblingWaiter>();
 
 function slotKey(personId: string, size?: PhotoThumbSize): string {
   return `${personId}:${size ?? "full"}`;
@@ -227,7 +229,9 @@ export async function downscalePhotoBlob(blob: Blob, maxSize: PhotoThumbSize): P
 }
 
 export function invalidatePersonPhoto(personId: string): void {
-  bumpGeneration(personId);
+  for (const waiter of siblingWaiters) {
+    if (waiter.personId === personId) waiter.invalidated = true;
+  }
   for (const [slot, entry] of [...photoCache.entries()]) {
     if (entry.personId === personId) {
       evictEntry(slot, entry);
@@ -246,22 +250,21 @@ export function syncPersonPhotoCache(people: readonly Pick<Person, "id" | "avata
   for (const person of people) {
     activeKeys.set(person.id, person.avatar ? basePhotoKey(person.id, person.avatar) : null);
   }
-  const invalidated = new Set<string>();
+  for (const waiter of siblingWaiters) {
+    if (!activeKeys.has(waiter.personId) || activeKeys.get(waiter.personId) !== waiter.baseKey) {
+      waiter.invalidated = true;
+    }
+  }
   for (const [slot, entry] of [...photoCache.entries()]) {
     if (!activeKeys.has(entry.personId) || activeKeys.get(entry.personId) !== entry.baseKey) {
-      invalidated.add(entry.personId);
       evictEntry(slot, entry);
     }
   }
   for (const [requestKey, entry] of [...inflight.entries()]) {
     if (!activeKeys.has(entry.personId) || activeKeys.get(entry.personId) !== entry.baseKey) {
-      invalidated.add(entry.personId);
       inflight.delete(requestKey);
       entry.controller.abort();
     }
-  }
-  for (const personId of invalidated) {
-    bumpGeneration(personId);
   }
 }
 
@@ -395,13 +398,14 @@ async function loadPersonPhotoEntry(
     // Another size may already be downloading an original that fills this slot too.
     const sibling = siblingInflight(remote, baseKey, size);
     if (sibling) {
-      const generation = photoGeneration.get(personId) ?? 0;
-      await subscribeInflight(sibling.entry, sibling.requestKey, signal).catch(() => null);
-      if (
-        signal.aborted ||
-        sibling.entry.controller.signal.aborted ||
-        (photoGeneration.get(personId) ?? 0) !== generation
-      ) {
+      const waiter: SiblingWaiter = { personId, baseKey, invalidated: false };
+      siblingWaiters.add(waiter);
+      try {
+        await subscribeInflight(sibling.entry, sibling.requestKey, signal).catch(() => null);
+      } finally {
+        siblingWaiters.delete(waiter);
+      }
+      if (signal.aborted || waiter.invalidated || sibling.entry.controller.signal.aborted) {
         return null;
       }
       const derived = liveEntry(personId, avatar, size);
@@ -489,6 +493,58 @@ export async function loadPersonPhoto(
   const entry = await loadPersonPhotoEntry(personId, avatar, remote, signal, size);
   if (!entry || entry.evicted || entry.revoked || signal.aborted) return null;
   return entry.url;
+}
+
+/** Combine an optional caller `AbortSignal` with a timeout, preserving cancellation without `AbortSignal.any`. */
+export function createLinkedTimeoutSignal(
+  signal: AbortSignal | undefined,
+  timeoutMs: number
+): { readonly signal: AbortSignal; readonly cleanup: () => void } {
+  if (!signal) {
+    return { signal: AbortSignal.timeout(timeoutMs), cleanup: () => {} };
+  }
+  if (typeof AbortSignal.any === "function") {
+    return { signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]), cleanup: () => {} };
+  }
+  const controller = new AbortController();
+  const abortFromParent = () => controller.abort(signal.reason);
+  if (signal.aborted) {
+    abortFromParent();
+    return { signal: controller.signal, cleanup: () => {} };
+  }
+  const timer = setTimeout(() => {
+    controller.abort(new DOMException("The operation timed out.", "TimeoutError"));
+  }, timeoutMs);
+  signal.addEventListener("abort", abortFromParent, { once: true });
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", abortFromParent);
+    },
+  };
+}
+
+export async function fetchPersonPhotoBlob(
+  personId: string,
+  avatar: PersonAvatar,
+  remote: boolean,
+  signal: AbortSignal
+): Promise<Blob> {
+  const response = await desktopFetch(photoEndpoint(personId, avatar, remote), {
+    credentials: "same-origin",
+    signal,
+    cache: "no-cache",
+  });
+  if (!response.ok) {
+    const { code } = await desktopProblem(response);
+    throw new LibraryError(response.status, code);
+  }
+  const blob = await response.blob();
+  if (blob.size === 0) {
+    throw new LibraryError(404, "not_found");
+  }
+  return blob;
 }
 
 export async function uploadPersonPhoto(personId: string, file: File, signal: AbortSignal): Promise<PersonAvatar> {

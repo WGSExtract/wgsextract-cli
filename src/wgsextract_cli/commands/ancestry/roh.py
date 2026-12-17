@@ -33,7 +33,7 @@ from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.ancestry import AncestryRohParams
 from wgsextract_cli.core import roh_af, roh_document, roh_regions
 from wgsextract_cli.core.atomic_output import atomic_output
-from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.builds import resolve_build
 from wgsextract_cli.core.chromosomes import has_chr_prefix
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.errors import CodedError
@@ -56,6 +56,9 @@ from wgsextract_cli.core.vcf_samples import (
     sample_file_args,
     vcf_sample_index,
 )
+from wgsextract_cli.policy import load_default_policy
+
+_QUALITY_THRESHOLDS = load_default_policy().limits.quality_thresholds
 
 GUIDE = roh_af.GUIDE
 # bcftools roh's model: genotype error rate as a phred score for --GTs-only,
@@ -65,16 +68,16 @@ GT_ERROR_PHRED = 30
 HW_TO_AZ = 6.7e-8
 AZ_TO_HW = 5e-9
 # Evidence a run needs before it can be flagged.
-FLAG_MIN_MARKERS = 100
-FLAG_MIN_QUALITY = 30.0
+FLAG_MIN_MARKERS = _QUALITY_THRESHOLDS.roh_flag_min_markers
+FLAG_MIN_QUALITY = float(_QUALITY_THRESHOLDS.roh_flag_min_quality)
 # Runs counted in F_ROH (McQuillan et al. 2008), and "long" runs.
-FROH_MIN_BP = 1_500_000
+FROH_MIN_BP = _QUALITY_THRESHOLDS.roh_froh_min_bp
 # A run ends where consecutive markers are further apart than this (as PLINK's
 # --homozyg-gap): a centromere or an uncalled stretch carries no evidence.
 MAX_GAP_BP = 1_000_000
 # A run is terminal only if it reaches a marker this close to the end.
 TERMINAL_MARGIN_BP = 1_000_000
-LONG_BP = 5_000_000
+LONG_BP = _QUALITY_THRESHOLDS.roh_long_bp
 VARIANTS_ONLY = (
     "The VCF has no hom-ref calls, so runs are found from heterozygous and "
     "hom-alt calls only; their ends are less precise."
@@ -127,20 +130,36 @@ def _chr_prefix(vcf: str, header_contigs: list[str]) -> bool:
     return False
 
 
-def _build(params: AncestryRohParams, lengths: dict[str, int], vcf: str) -> str:
-    declared = canonical_build(params.build) if params.build else None
+def _build(
+    params: AncestryRohParams,
+    lengths: dict[str, int],
+    vcf: str,
+    *,
+    header: str | None = None,
+    metadata_build: str | None = None,
+) -> str:
     found = roh_af.build_of_lengths(lengths)
-    if declared and found and declared != found:
+    if found is None and (conflict := roh_af.autosome_build_conflict(lengths)):
         raise UsageError(
-            f"--build says {params.build}, but {Path(vcf).name}'s contig lengths "
-            f"are {found}."
+            f"{Path(vcf).name} has inconsistent autosome contig lengths "
+            f"({conflict[0]} and {conflict[1]})."
         )
-    build = found or declared
-    if build is None:
+    if found is None and roh_af.has_inconsistent_autosomes(lengths):
         raise UsageError(
-            f"Can't tell which build {Path(vcf).name} is on (its header has no "
-            "autosome lengths); pass --build."
+            f"{Path(vcf).name} has inconsistent autosome contig lengths; "
+            "autosomes do not match a single reference build."
         )
+    build = resolve_build(
+        params.build,
+        lengths,
+        header=header,
+        detected=found,
+        metadata_build=metadata_build,
+        allowed=("hg19", "hg38", "t2t"),
+        source=Path(vcf).name,
+        require=True,
+    )
+    assert build is not None
     return build
 
 
@@ -424,24 +443,18 @@ def run_roh(params: AncestryRohParams) -> None:
             raise UsageError("--sample requires VCF input.")
         with DiploidFastaReader(vcf) as reader:
             sample = reader.sample
-            if reader.indexed:
+            if reader.contig_lengths:
                 lengths = dict(reader.contig_lengths)
             else:
-                lengths = {h.name: len(seq) for h, seq, _ins in reader.iter_contigs()}
+                lengths = {
+                    h.name: int(h.modifiers["LN"])
+                    if h.modifiers.get("LN", "").isdigit()
+                    else len(seq)
+                    for h, seq, _ins in reader.iter_contigs()
+                }
             contigs = list(lengths)
-            inferred_dfasta_build = (
-                canonical_build(reader.build) if reader.build else None
-            )
-        build = (
-            _build(params, lengths, vcf)
-            if roh_af.build_of_lengths(lengths) or params.build
-            else inferred_dfasta_build
-        )
-        if build is None:
-            raise UsageError(
-                f"Can't tell which build {Path(vcf).name} is on (no autosome lengths "
-                "or reference tag); pass --build."
-            )
+            inferred_dfasta_build = reader.build
+        build = _build(params, lengths, vcf, metadata_build=inferred_dfasta_build)
         chr_prefix = any(
             has_chr_prefix(c, ignore_case=True)
             for c in contigs
@@ -462,7 +475,7 @@ def run_roh(params: AncestryRohParams) -> None:
         sample = samples[vcf_sample_index(samples, params.sample, path=vcf)]
         lengths = header_contig_lengths(header)
         contigs = roh_af.header_contig_ids(header)
-        build = _build(params, lengths, vcf)
+        build = _build(params, lengths, vcf, header=header)
         chr_prefix = _chr_prefix(vcf, contigs)
         has_gq = "##FORMAT=<ID=GQ," in header
     scope = parse_scope(params.regions, contigs, build)

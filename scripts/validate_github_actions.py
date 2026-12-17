@@ -17,6 +17,7 @@ WORKFLOW_GLOBS = (".github/workflows/*.y*ml", ".github/actions/**/action.y*ml")
 # and inputs (such as the Pixi version and cache policy) live in one place.
 WRAPPED_ACTIONS = {
     "swatinem/rust-cache": ".github/actions/rust-cache/action.yml",
+    "actions/setup-go": ".github/actions/setup-gui/action.yml",
     "actions/setup-node": ".github/actions/setup-gui/action.yml",
     "prefix-dev/setup-pixi": ".github/actions/setup-pixi/action.yml",
 }
@@ -43,6 +44,7 @@ ALLOWED_ACTIONS = {
     "actions/configure-pages",
     "actions/deploy-pages",
     "actions/download-artifact",
+    "actions/setup-go",
     "actions/setup-node",
     "actions/setup-python",
     "actions/upload-artifact",

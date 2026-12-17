@@ -1,23 +1,27 @@
 import errno
 import logging
+import os
 import re
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import time
+from concurrent.futures import as_completed
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core.errors import MissingDependencyError, WGSExtractError
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.native_support import (
     is_arm64_docker_host,
     require_native_tool,
     tool_unsupported_reason,
 )
+from wgsextract_cli.core.operation_signals import report as report_progress
 from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.pixi_tools import pixi_install_command, pixi_run_install_stamp
-from wgsextract_cli.core.utils import MissingDependencyError, WGSExtractError
 from wgsextract_cli.core.windows_app_control import blocked_child, blocked_launch
 from wgsextract_cli.core.windows_arm64 import (
     assert_native_windows_command,
@@ -25,6 +29,7 @@ from wgsextract_cli.core.windows_arm64 import (
 )
 
 from .dependencies import (
+    _which_tool,
     check_dependencies,
     get_tool_path,
     get_tool_runtime,
@@ -241,7 +246,7 @@ def _tool_version_at(tool: str, cmd_base: str, *, full_banner: bool = False) -> 
 def _probe_version(tool: str, full_cmd: list[str]) -> str:
     if tool != "haplogrep3":
         return _probe_version_in(tool, full_cmd, None)
-    from wgsextract_cli.core.haplogrep_trees import write_config
+    from wgsextract_cli.core.haplogrep_config import write_config
 
     # Without a configuration in its working directory, Haplogrep 3 loads the
     # one beside its jar and downloads that file's trees into the install.
@@ -397,7 +402,7 @@ def verify_dependencies(
                 continue
             if version_str.startswith("Error:"):
                 # Found but unable to run (a crash, a missing library): as
-                # good as missing, as `deps check` reports it.
+                # good as missing, as `tools check` reports it.
                 problem = version_str.removeprefix("Error: ")
                 if SLOW_TO_START in problem:
                     logging.error(f"{tool} at {get_tool_path(tool)} {SLOW_TO_START}.")
@@ -436,18 +441,45 @@ def _missing_tool_hint(tool: str) -> str | None:
     return INSTALL_HINTS.get(tool)
 
 
+def _probe_workers(tool_count: int) -> int:
+    return max(1, min(8, os.cpu_count() or 4, tool_count))
+
+
+def _submission_order(tools: list[str]) -> list[int]:
+    """Start locally installed tools alongside one Pixi-resolved tool so slow
+    binary/JVM version probes overlap with the one-time Pixi metadata load
+    instead of queuing behind ``_metadata_lock``."""
+    local: list[int] = []
+    other: list[int] = []
+    for index, tool in enumerate(tools):
+        if _which_tool(tool):
+            local.append(index)
+        else:
+            other.append(index)
+    if not local or not other:
+        return list(range(len(tools)))
+    return [other[0], *local, *other[1:]]
+
+
 def _dependency_row(tool: str) -> dict[str, Any]:
-    path = get_tool_path(tool, fresh=True)
-    version: str | None
-    if path:
-        unsupported = unsupported_windows_arm64_tool(tool) or tool_unsupported_reason(
-            tool
-        )
-        version = (
-            f"Error: {unsupported}" if unsupported else _tool_version_at(tool, path)
-        )
-    else:
-        version = _missing_tool_hint(tool)
+    try:
+        path = get_tool_path(tool, fresh=True)
+        version: str | None
+        if path:
+            unsupported = unsupported_windows_arm64_tool(
+                tool
+            ) or tool_unsupported_reason(tool)
+            version = (
+                f"Error: {unsupported}" if unsupported else _tool_version_at(tool, path)
+            )
+        else:
+            version = _missing_tool_hint(tool)
+    except subprocess.TimeoutExpired as exc:
+        path = None
+        version = f"Error: {tool} probe timed out after {exc.timeout} seconds"
+    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as exc:
+        path = None
+        version = f"Error: {exc}"
     present_path = None if version and version.startswith("Error:") else path
     return {
         "name": tool,
@@ -508,11 +540,54 @@ def check_all_dependencies(
 
     required = [tool for tool in mandatory if tool != "python3"]
     tools = [*required, *optional]
-    if len(tools) < 2:
-        rows = list(map(_dependency_row, tools))
+    total = len(tools)
+    groups = ["mandatory"] * len(required) + ["optional"] * len(optional)
+    last_reported = 0
+    last_report_time = 0.0
+
+    def _emit_progress(checked: int, group: str, *, force: bool = False) -> None:
+        nonlocal last_reported, last_report_time
+        now = time.monotonic()
+        if not force and checked - last_reported < 4 and now - last_report_time < 0.08:
+            return
+        last_reported = checked
+        last_report_time = now
+        report_progress(
+            "probe",
+            f"Checking {group} tools ({checked}/{total})",
+            fraction=checked / total,
+            step=group,
+        )
+
+    if total == 0:
+        rows: list[dict[str, Any]] = []
+    elif total == 1:
+        rows = [_dependency_row(tools[0])]
+        _emit_progress(1, groups[0], force=True)
     else:
-        with ContextThreadPoolExecutor(max_workers=4) as executor:
-            rows = list(executor.map(_dependency_row, tools))
+        ordered: list[dict[str, Any] | None] = [None] * total
+        submit_order = _submission_order(tools)
+        with ContextThreadPoolExecutor(max_workers=_probe_workers(total)) as executor:
+            futures = {
+                executor.submit(_dependency_row, tools[idx]): idx
+                for idx in submit_order
+            }
+            checked = 0
+            try:
+                for future in as_completed(futures):
+                    idx = futures[future]
+                    ordered[idx] = future.result()
+                    checked += 1
+                    _emit_progress(
+                        checked,
+                        groups[idx],
+                        force=(checked == 1 or checked == total),
+                    )
+            except BaseException:
+                for pending in futures:
+                    pending.cancel()
+                raise
+        rows = [row for row in ordered if row is not None]
     results["mandatory"].extend(rows[: len(required)])
     results["optional"].extend(rows[len(required) :])
 

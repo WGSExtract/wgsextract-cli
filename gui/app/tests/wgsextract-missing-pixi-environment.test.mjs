@@ -46,8 +46,8 @@ async function installEnvironment(envsDir, project, manifest) {
   return prefix;
 }
 
-function runInEnvironment(workspace, args, { dataSource, explicitPixi = true }) {
-  const env = { ...process.env, PIXI: workspace.pixi, WGSEXTRACT_APP_DIR: workspace.appDir };
+function runInEnvironment(workspace, args, { dataSource, explicitPixi = true, extraEnv = {} }) {
+  const env = { ...process.env, PIXI: workspace.pixi, WGSEXTRACT_APP_DIR: workspace.appDir, ...extraEnv };
   if (!explicitPixi) {
     delete env.PIXI;
     for (const key of Object.keys(env)) {
@@ -151,12 +151,33 @@ test("data sources run in the environment setup installed for this workspace", {
   assert.deepEqual(await pixiCalls(workspace), ["run --no-install --frozen wgsextract ref list"]);
 });
 
+test("an environment set up from a packaged (MSIX) app counts for the AppData\\Local path that app saw", { skip }, async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "wgsextract-envs-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const workspace = await setUpWorkspace(root);
+  // Windows keeps a packaged app's %LOCALAPPDATA%\X in Packages\<package>\LocalCache\Local\X, and Pixi
+  // records that path. Another folder in the package doesn't count.
+  const packaged = path.join(root, "Packages", "Claude_pzs8sxrjxfjjc", "LocalCache", "Local");
+  await installEnvironment(workspace.envsDir, "wgsextract-cli-4", path.join(packaged, "other checkout", "pixi.toml"));
+  const options = { dataSource: true, explicitPixi: false, extraEnv: { LOCALAPPDATA: root } };
+
+  const missing = await runInEnvironment(workspace, ["wgsextract", "ref", "list"], options);
+  assert.equal(missing.exitCode, 127);
+  assert.match(missing.stderr, /Run Setup again/);
+
+  await installEnvironment(workspace.envsDir, "wgsextract-cli-1", path.join(packaged, path.relative(root, workspace.appDir), "pixi.toml"));
+  const result = await runInEnvironment(workspace, ["wgsextract", "ref", "list"], options);
+
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.deepEqual(await pixiCalls(workspace), ["run --no-install --frozen wgsextract ref list"]);
+});
+
 test("#1052 actions refuse missing environments instead of running host programs", { skip }, async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "wgsextract-envs-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const workspace = await setUpWorkspace(root);
 
-  const result = await runInEnvironment(workspace, ["wgsextract", "info"], { dataSource: false });
+  const result = await runInEnvironment(workspace, ["wgsextract", "inspect"], { dataSource: false });
 
   assert.equal(result.exitCode, 127);
   assert.match(result.stderr, /Run Setup again/);

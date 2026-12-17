@@ -16,15 +16,18 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/policy"
 )
 
-const (
-	sessionLifetime          = 30 * 24 * time.Hour
-	defaultRateLimitWindow   = 15 * time.Minute
-	defaultMaxAttemptsPerIP  = 5
-	defaultMaxGlobalAttempts = 20
-	maxActiveSessions        = 64
-	lastSeenPersistInterval  = 30 * time.Second
+var (
+	defaultSessionLimits     = policy.Default().Limits.Auth
+	sessionLifetime          = time.Duration(defaultSessionLimits.SessionLifetimeSeconds) * time.Second
+	defaultRateLimitWindow   = time.Duration(defaultSessionLimits.RateLimitWindowSeconds) * time.Second
+	defaultMaxAttemptsPerIP  = defaultSessionLimits.MaxAttemptsPerIP
+	defaultMaxGlobalAttempts = defaultSessionLimits.MaxGlobalAttempts
+	maxActiveSessions        = defaultSessionLimits.MaxActiveSessions
+	lastSeenPersistInterval  = time.Duration(defaultSessionLimits.LastSeenPersistIntervalSeconds) * time.Second
 )
 
 var (
@@ -137,12 +140,15 @@ type SessionStore struct {
 
 	nextStreamID  uint64
 	activeStreams map[string]map[uint64]trackedStream
+	closed        bool
+	timerWG       sync.WaitGroup
 
-	nextAttemptID  uint64
-	failedByClient map[string][]time.Time
-	failedGlobal   []time.Time
-	inFlightClient map[string]map[uint64]struct{}
-	inFlightGlobal map[uint64]struct{}
+	nextAttemptID         uint64
+	failedByClient        map[string][]time.Time
+	failedGlobal          []time.Time
+	inFlightClient        map[string]map[uint64]struct{}
+	inFlightGlobal        map[uint64]struct{}
+	onBeforeRevokeAllLock func()
 }
 
 // NewSessionStore constructs a SessionStore with optional persistence and rate limiting.
@@ -438,7 +444,11 @@ func (s *SessionStore) flushTargetWithLock(target string) ([]func(), error) {
 			_, intent = s.signOutAllIntents[canonical]
 		}
 		if intent {
-			return s.replaceUnreadableStoreFileLocked(target, canonical)
+			rerr := s.replaceUnreadableStoreFileLocked(target, canonical)
+			if s.loadedPath == target || s.loadedPath == canonical {
+				cancels = append(cancels, s.collectAllStreamsLocked()...)
+			}
+			return rerr
 		}
 
 		stored, exists, rerr := readStoredSessions(canonical)
@@ -580,6 +590,12 @@ func (s *SessionStore) removeSessionLocked(id string) bool {
 	return true
 }
 
+func (s *SessionStore) stopStreamTimerLocked(ts trackedStream) {
+	if ts.timer != nil && ts.timer.Stop() {
+		s.timerWG.Done()
+	}
+}
+
 func (s *SessionStore) collectSessionStreamsLocked(id string) []func() {
 	streams, ok := s.activeStreams[id]
 	if !ok {
@@ -588,9 +604,7 @@ func (s *SessionStore) collectSessionStreamsLocked(id string) []func() {
 	delete(s.activeStreams, id)
 	cancels := make([]func(), 0, len(streams))
 	for _, ts := range streams {
-		if ts.timer != nil {
-			ts.timer.Stop()
-		}
+		s.stopStreamTimerLocked(ts)
 		cancels = append(cancels, ts.cancel)
 	}
 	return cancels
@@ -604,9 +618,7 @@ func (s *SessionStore) collectAllStreamsLocked() []func() {
 	for id, streams := range s.activeStreams {
 		delete(s.activeStreams, id)
 		for _, ts := range streams {
-			if ts.timer != nil {
-				ts.timer.Stop()
-			}
+			s.stopStreamTimerLocked(ts)
 			cancels = append(cancels, ts.cancel)
 		}
 	}
@@ -732,13 +744,15 @@ func (s *SessionStore) CreateSession(currentPasswordFingerprint, userAgent strin
 		return summary, id + "." + secret, nil
 	}
 
-	s.ioMu.Lock()
-	defer s.ioMu.Unlock()
-
 	var (
 		summary SessionSummary
 		cancels []func()
 	)
+	defer func() { invokeCancels(cancels) }()
+
+	s.ioMu.Lock()
+	defer s.ioMu.Unlock()
+
 	err := WithSettingsFileLock(target, func(canonical string) error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -794,7 +808,6 @@ func (s *SessionStore) CreateSession(currentPasswordFingerprint, userAgent strin
 		summary = stored.summary()
 		return nil
 	})
-	invokeCancels(cancels)
 	if err != nil {
 		return SessionSummary{}, "", err
 	}
@@ -818,10 +831,12 @@ func (s *SessionStore) persistLastSeen(target, id string, seenAt time.Time) {
 	if target == "" {
 		return
 	}
+	var cancels []func()
+	defer func() { invokeCancels(cancels) }()
+
 	s.ioMu.Lock()
 	defer s.ioMu.Unlock()
 
-	var cancels []func()
 	_ = WithSettingsFileLock(target, func(canonical string) error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -849,7 +864,6 @@ func (s *SessionStore) persistLastSeen(target, id string, seenAt time.Time) {
 		s.lastPersistedSeen[id] = seenAt
 		return nil
 	})
-	invokeCancels(cancels)
 }
 
 // AuthenticateCookieHeader validates a Cookie header against the live store and currentPasswordFingerprint.
@@ -915,9 +929,10 @@ func (s *SessionStore) AuthenticateCookieHeader(cookieHeader, currentPasswordFin
 func (s *SessionStore) TrackStream(sessionID, currentPasswordFingerprint string, cancel func()) (release func(), suppressed bool, ok bool) {
 	target := s.currentStorePath()
 	s.mu.Lock()
-	if s.suppressed {
+	if s.closed || s.suppressed {
+		suppressed := s.suppressed
 		s.mu.Unlock()
-		return nil, true, false
+		return nil, suppressed, false
 	}
 	cancels := s.reloadFromDiskLocked(target)
 	sess, exists := s.sessions[sessionID]
@@ -964,9 +979,7 @@ func (s *SessionStore) TrackStream(sessionID, currentPasswordFingerprint string,
 			s.mu.Lock()
 			if current, exists := s.activeStreams[sessionID]; exists {
 				if ts, has := current[streamID]; has {
-					if ts.timer != nil {
-						ts.timer.Stop()
-					}
+					s.stopStreamTimerLocked(ts)
 					delete(current, streamID)
 				}
 				if len(current) == 0 {
@@ -986,7 +999,21 @@ func (s *SessionStore) DestroyActiveStreams() {
 	invokeCancels(cancels)
 }
 
+// Close cancels all active streams, prevents new expiry timers from being armed,
+// and waits for any in-flight expiry sweep callbacks to finish before returning.
+func (s *SessionStore) Close() {
+	s.mu.Lock()
+	s.closed = true
+	cancels := s.collectAllStreamsLocked()
+	s.mu.Unlock()
+	invokeCancels(cancels)
+	s.timerWG.Wait()
+}
+
 func (s *SessionStore) armStreamExpiryTimerLocked(sessionID string, streamID uint64, exp time.Time, delay time.Duration) {
+	if s.closed {
+		return
+	}
 	if delay < time.Millisecond {
 		delay = time.Millisecond
 	}
@@ -995,8 +1022,14 @@ func (s *SessionStore) armStreamExpiryTimerLocked(sessionID string, streamID uin
 	if !exists {
 		return
 	}
+	s.timerWG.Add(1)
 	ts.timer = time.AfterFunc(delay, func() {
+		defer s.timerWG.Done()
 		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			return
+		}
 		curStreams, ok := s.activeStreams[sessionID]
 		if !ok {
 			s.mu.Unlock()
@@ -1049,11 +1082,14 @@ func (s *SessionStore) SweepExpired() {
 // RevokeSession revokes one session across all store files it appeared in and cancels its active streams.
 func (s *SessionStore) RevokeSession(id string) (bool, error) {
 	target := s.currentStorePath()
+	var allCancels []func()
+	defer func() { invokeCancels(allCancels) }()
+
 	s.ioMu.Lock()
 	defer s.ioMu.Unlock()
 
 	s.mu.Lock()
-	cancels := s.collectSessionStreamsLocked(id)
+	allCancels = append(allCancels, s.collectSessionStreamsLocked(id)...)
 	var storeFiles []string
 	for f := range s.sessionStoreFiles[id] {
 		storeFiles = append(storeFiles, f)
@@ -1065,12 +1101,11 @@ func (s *SessionStore) RevokeSession(id string) (bool, error) {
 	if target != "" {
 		s.addPendingRevocationLocked(target, id)
 	}
-	cancels = append(cancels, s.collectSessionStreamsLocked(id)...)
+	allCancels = append(allCancels, s.collectSessionStreamsLocked(id)...)
 	s.mu.Unlock()
-	invokeCancels(cancels)
 
 	moreCancels, err := s.flushAllPendingWithLock()
-	invokeCancels(moreCancels)
+	allCancels = append(allCancels, moreCancels...)
 	return removed, err
 }
 
@@ -1104,21 +1139,23 @@ func (s *SessionStore) RevokeFromCookieHeader(cookieHeader, currentPasswordFinge
 		return nil
 	}
 
+	var allCancels []func()
+	defer func() { invokeCancels(allCancels) }()
+
 	s.ioMu.Lock()
 	defer s.ioMu.Unlock()
 
 	flushedCancels, flushErr := s.flushAllPendingWithLock()
-	invokeCancels(flushedCancels)
+	allCancels = append(allCancels, flushedCancels...)
 	if flushErr != nil {
 		return flushErr
 	}
 
-	var cancels []func()
 	err := WithSettingsFileLock(target, func(canonical string) error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 
-		cancels = append(cancels, s.reloadFromDiskLocked(canonical)...)
+		allCancels = append(allCancels, s.reloadFromDiskLocked(canonical)...)
 		if s.loadedStoreReadErr != nil {
 			return s.loadedStoreReadErr
 		}
@@ -1138,7 +1175,7 @@ func (s *SessionStore) RevokeFromCookieHeader(cookieHeader, currentPasswordFinge
 		}
 
 		s.removeSessionLocked(id)
-		cancels = append(cancels, s.collectSessionStreamsLocked(id)...)
+		allCancels = append(allCancels, s.collectSessionStreamsLocked(id)...)
 		flushed := s.pendingRevocationIDsLocked(canonical)
 		data, merr := serializeSessions(s.sessions)
 		if merr != nil {
@@ -1150,20 +1187,24 @@ func (s *SessionStore) RevokeFromCookieHeader(cookieHeader, currentPasswordFinge
 		s.clearPendingRevocationsLocked(canonical, flushed)
 		return nil
 	})
-	invokeCancels(cancels)
 	return err
 }
 
 // RevokeAll revokes every session and replaces any unreadable store file with an empty list (#2377, #2398).
 func (s *SessionStore) RevokeAll() error {
 	target := s.currentStorePath()
+	// Invoke all stream cancel callbacks AFTER s.ioMu is released (LIFO defer order) so a
+	// re-entrant callback calling FlushPendingRevocations or another store op cannot deadlock.
+	var allCancels []func()
+	defer func() { invokeCancels(allCancels) }()
+
 	s.ioMu.Lock()
 	defer s.ioMu.Unlock()
 
 	s.mu.Lock()
-	cancels := s.collectAllStreamsLocked()
+	allCancels = append(allCancels, s.collectAllStreamsLocked()...)
 	if target != "" {
-		cancels = append(cancels, s.reloadFromDiskLocked(target)...)
+		allCancels = append(allCancels, s.reloadFromDiskLocked(target)...)
 		// Always record a sign-out-all intent when the store is unreadable or has a marker,
 		// AND revoke all sessions across current + previously tracked files.
 		if s.loadedStoreReadErr != nil {
@@ -1178,9 +1219,8 @@ func (s *SessionStore) RevokeAll() error {
 			s.addPendingRevocationLocked(sf, id)
 		}
 	}
-	cancels = append(cancels, s.collectAllStreamsLocked()...)
+	allCancels = append(allCancels, s.collectAllStreamsLocked()...)
 	s.mu.Unlock()
-	invokeCancels(cancels)
 
 	// For a readable target with zero sessions in memory (e.g. another daemon created sessions),
 	// still replace target with [] under lock so RevokeAll revokes all sessions across instances!
@@ -1190,9 +1230,17 @@ func (s *SessionStore) RevokeAll() error {
 		_, hasIntent := s.signOutAllIntents[target]
 		s.mu.Unlock()
 		if !hasIntent {
+			if s.onBeforeRevokeAllLock != nil {
+				s.onBeforeRevokeAllLock()
+			}
 			err := WithSettingsFileLock(target, func(canonical string) error {
 				s.mu.Lock()
-				defer s.mu.Unlock()
+				// Always collect any late streams registered before the wipe even if a
+				// durability/dir-sync error is returned after replacing sessions.json.
+				defer func() {
+					allCancels = append(allCancels, s.collectAllStreamsLocked()...)
+					s.mu.Unlock()
+				}()
 				if _, _, rerr := readStoredSessions(canonical); rerr != nil {
 					s.signOutAllIntents[target] = struct{}{}
 					return s.replaceUnreadableStoreFileLocked(target, canonical)
@@ -1217,7 +1265,7 @@ func (s *SessionStore) RevokeAll() error {
 	}
 
 	moreCancels, flushErr := s.flushAllPendingWithLock()
-	invokeCancels(moreCancels)
+	allCancels = append(allCancels, moreCancels...)
 	if firstErr != nil {
 		return firstErr
 	}
@@ -1226,10 +1274,12 @@ func (s *SessionStore) RevokeAll() error {
 
 // FlushPendingRevocations retries any pending session revocations or Sign out all replacements.
 func (s *SessionStore) FlushPendingRevocations() error {
+	var cancels []func()
+	defer func() { invokeCancels(cancels) }()
 	s.ioMu.Lock()
 	defer s.ioMu.Unlock()
-	cancels, err := s.flushAllPendingWithLock()
-	invokeCancels(cancels)
+	var err error
+	cancels, err = s.flushAllPendingWithLock()
 	return err
 }
 

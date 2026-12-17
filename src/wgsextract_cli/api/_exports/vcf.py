@@ -2,13 +2,13 @@
 
 from .. import vcf as vcf
 from ..vcf import (
-    VcfClair3OnnxParams as VcfClair3OnnxParams,
-)
-from ..vcf import (
     VcfCompareParams as VcfCompareParams,
 )
 from ..vcf import (
     VcfCompressParams as VcfCompressParams,
+)
+from ..vcf import (
+    VcfConvertParams as VcfConvertParams,
 )
 from ..vcf import (
     VcfExportParams as VcfExportParams,
@@ -17,13 +17,7 @@ from ..vcf import (
     VcfFilterParams as VcfFilterParams,
 )
 from ..vcf import (
-    VcfGvcfToVcfParams as VcfGvcfToVcfParams,
-)
-from ..vcf import (
     VcfIndexParams as VcfIndexParams,
-)
-from ..vcf import (
-    VcfInfoParams as VcfInfoParams,
 )
 from ..vcf import (
     VcfMergeParams as VcfMergeParams,

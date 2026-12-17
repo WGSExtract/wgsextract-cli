@@ -1,12 +1,11 @@
-import argparse
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._ref_genomes import (
-    RefLibraryDeleteParams,
-    RefLibraryParams,
+    RefGetParams,
+    RefRemoveParams,
 )
 from wgsextract_cli.api._ref_resources import (
     RefAlphamissenseParams,
@@ -43,7 +42,7 @@ from wgsextract_cli.core import (
     read_scope,
     somalier_resources,
 )
-from wgsextract_cli.core.aadr_resources import install_aadr_2m
+from wgsextract_cli.core.aadr_resources import install_aadr_panels
 from wgsextract_cli.core.annotation_resources import (
     GNOMAD_URLS,
     build_gnomad_af,
@@ -62,7 +61,6 @@ from wgsextract_cli.core.dependency_checks import (
 )
 from wgsextract_cli.core.download_progress import format_bytes
 from wgsextract_cli.core.gene_map import (
-    are_gene_maps_installed,
     delete_gene_maps,
     download_gene_maps,
 )
@@ -77,7 +75,9 @@ from wgsextract_cli.core.ref_library.assets import (
 )
 from wgsextract_cli.core.ref_library.catalog import (
     get_available_genomes,
-    get_genome_status,
+)
+from wgsextract_cli.core.ref_library.catalog import (
+    library_mirrors as library_mirrors,
 )
 from wgsextract_cli.core.ref_library.layout import download_path
 from wgsextract_cli.core.reference_processing import (
@@ -94,25 +94,7 @@ from wgsextract_cli.core.results import (
 )
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, get_resource_threads
 
-from .core_commands import (
-    cmd_library_list,
-)
-
-_MENU_DOWNLOADS: dict[str, tuple[str, Callable[[str], bool]]] = {
-    "C": ("ClinVar", download_clinvar),
-    "R": ("REVEL", download_revel),
-    "P": ("PhyloP GRCh38 (~9.9 GB)", download_phylop),
-    "N": ("gnomAD", download_gnomad),
-    "S": ("SpliceAI", download_spliceai),
-    "A": ("AlphaMissense", download_alphamissense),
-    "K": ("PharmGKB", download_pharmgkb),
-    "D": ("CADD GRCh38 (~88 GB)", download_cadd),
-    "E": ("GERP GRCh38 (~9.6 GB)", download_gerp),
-    "F": (
-        "gnomAD v4.1 frequencies GRCh38 (streams ~900 GB)",
-        lambda reflib: build_gnomad_af(reflib, download=True),
-    ),
-}
+from .core_commands import download_url_fasta
 
 
 def _library(ref: Path | None) -> str:
@@ -120,18 +102,39 @@ def _library(ref: Path | None) -> str:
 
 
 def run_aadr(params: RefAadrParams) -> None:
+    from wgsextract_cli.core.aadr_resources import aadr_dir, aadr_install_lock_path
+    from wgsextract_cli.core.file_lock import exclusive_lock
+
     reflib = _library(params.ref)
     if params.delete:
-        _delete(
-            "AADR 2M SNP metadata",
-            library_removal.aadr_paths(reflib),
-            [Path(reflib, "aadr")],
-        )
+        paths = library_removal.aadr_paths(reflib)
+        lock_path = aadr_install_lock_path(reflib)
+        guard_path = lock_path.with_name(f"{lock_path.name}.guard")
+        if (
+            aadr_dir(reflib).exists()
+            or guard_path.exists()
+            or any(p.exists() or p.is_symlink() for p in paths)
+        ):
+            with exclusive_lock(lock_path):
+                _delete(
+                    "AADR SNP panels (HO, 1240K, 2M)",
+                    paths,
+                    [Path(reflib, "aadr")],
+                )
+        else:
+            _delete(
+                "AADR SNP panels (HO, 1240K, 2M)",
+                paths,
+                [Path(reflib, "aadr")],
+            )
         return
     # The GRCh37_to_GRCh38 chain that places it on GRCh38 ships with the bootstrap.
-    installed = install_aadr_2m(reflib)
-    current_result().add_output(installed, "reference_resource")
-    logging.info("Installed CC0 AADR v66.p1 2M SNP metadata: %s", installed)
+    for installed in install_aadr_panels(reflib):
+        current_result().add_output(installed, "reference_resource")
+    logging.info(
+        "Installed CC0 AADR v66.p1 SNP panels (HO, 1240K, 2M) in %s",
+        Path(reflib, "aadr"),
+    )
 
 
 def run_somalier(params: RefSomalierParams) -> None:
@@ -188,8 +191,7 @@ def run_haplogrep_reference(params: RefHaplogrepParams) -> None:
     if params.delete:
         _delete(name, [reflib / "haplogrep3"])
         return
-    for tree_id in haplogrep_trees.TREE_IDS:
-        installed = haplogrep_trees.ensure_tree(tree_id, reflib)
+    for installed in haplogrep_trees.ensure_trees(haplogrep_trees.TREE_IDS, reflib):
         current_result().add_output(installed.path, "reference_resource")
     logging.info(f"Installed {name}: {', '.join(haplogrep_trees.TREE_IDS)}")
 
@@ -321,28 +323,24 @@ def _record_genome(final_path: str, before: dict[str, tuple[int, int]]) -> None:
 _LIBRARY_DEPS = ["samtools", "bcftools", "tabix", "bgzip", "htsfile"]
 
 
-def run_library(params: RefLibraryParams) -> None:
-    """Install ``params.install`` from the first of its mirrors that works."""
+def run_get(params: RefGetParams) -> None:
+    """Download a catalog genome from its mirrors, or a FASTA from ``--url``."""
+    if params.url:
+        if not params.out:
+            raise UsageError("--out is required with --url.")
+        download_url_fasta(params.url, params.out)
+        return
     verify_dependencies(_LIBRARY_DEPS)
     log_dependency_info(_LIBRARY_DEPS)
-    if not params.install:
-        raise UsageError("--install is required.")
-    _install_from_mirrors(library_mirrors(params.install), _library(params.ref))
+    if not params.genome:
+        raise UsageError(
+            "Give a catalog genome code or --url and --out; "
+            "`wgsextract ref list` lists them."
+        )
+    _install_from_mirrors(library_mirrors(params.genome), _library(params.ref))
 
 
-def library_mirrors(install: str) -> Sequence[Mapping[str, str]]:
-    genomes = get_available_genomes()
-    choice = install.upper()
-    # A code names the genome on every mirror that hosts it, in catalog order.
-    targets = [g for g in genomes if g["code"].upper() == choice]
-    if not targets and choice.isdigit() and 0 < int(choice) <= len(genomes):
-        targets = [genomes[int(choice) - 1]]
-    if not targets:
-        raise WGSExtractError(f"Genome '{install}' not found in library.")
-    return targets
-
-
-def run_library_delete(params: RefLibraryDeleteParams) -> None:
+def run_remove(params: RefRemoveParams) -> None:
     """Delete a catalog genome and what it left beside it in the genomes folder."""
     genome = _catalog_genome(str(params.genome))
     reflib = str(params.library())
@@ -356,7 +354,7 @@ def _catalog_genome(name: str) -> Mapping[str, str]:
             return genome
     raise UsageError(
         f"{name!r} is not a catalog genome's code or file name; "
-        "`wgsextract ref library --list` lists them."
+        "`wgsextract ref list` lists them."
     )
 
 
@@ -390,101 +388,6 @@ def _delete_genome(
     )
 
 
-def cmd_library(args: argparse.Namespace) -> None:
-    """Interactive or non-interactive library manager."""
-    modes = {
-        "--list": args.list,
-        "--install": getattr(args, "install", None),
-        "--delete": getattr(args, "delete", None),
-    }
-    if len(chosen := [flag for flag, value in modes.items() if value]) > 1:
-        raise UsageError(f"{' and '.join(chosen)} can't be used together.")
-    if args.list:
-        return cmd_library_list(args)
-    if getattr(args, "remote_sizes", False):
-        raise UsageError("--remote-sizes goes with --list.")
-    if modes["--install"]:
-        return _cli_library(args)
-    if modes["--delete"]:
-        return _cli_library_delete(args)
-
-    verify_dependencies(_LIBRARY_DEPS)
-    log_dependency_info(_LIBRARY_DEPS)
-    genomes = get_available_genomes()
-    reflib_dir = _library(args.ref)
-
-    # Interactive menu
-    print("\n" + "=" * 80)
-    print("WGS Extract Reference Library Manager")
-    print(f"Library Path: {reflib_dir}")
-    print("=" * 80)
-    print("Choose a genome or resource to download:")
-    print(" 0) Exit")
-    print(" G) Gene Map (GRCh37/GRCh38; delete prompt if installed)")
-    for key, (name, _) in _MENU_DOWNLOADS.items():
-        suffix = "" if key == "K" or "GRCh38" in name else " (GRCh37/GRCh38)"
-        print(f" {key}) {name}{suffix}")
-
-    for i, g in enumerate(genomes, 1):
-        s = get_genome_status(g["final"], reflib_dir)
-        status = {"installed": " [Installed]", "incomplete": " [Incomplete]"}.get(s, "")
-        print(f" {i:2}) {g['label']}{status}")
-    print("=" * 80)
-
-    from wgsextract_cli.core._interruptible_pipe import Prompt
-
-    try:
-        with Prompt() as prompt:
-            _choose_library_item(genomes, reflib_dir, prompt)
-    except (ValueError, EOFError, KeyboardInterrupt):
-        print("\nExiting library manager.")
-
-
-def _choose_library_item(
-    genomes: Sequence[dict[str, str]], reflib_dir: str, prompt: Callable[[str], str]
-) -> None:
-    choice = prompt("\nEnter choice (number or G): ").strip().upper()
-    if not choice or choice == "0":
-        print("Exiting library manager.")
-        return
-
-    if choice == "G":
-        if are_gene_maps_installed(reflib_dir):
-            confirm = prompt("Gene maps already installed. Delete? (y/n): ").lower()
-            if confirm == "y":
-                _delete_gene_maps(reflib_dir)
-        else:
-            _download_gene_maps(reflib_dir)
-        return
-
-    if choice in _MENU_DOWNLOADS:
-        name, downloader = _MENU_DOWNLOADS[choice]
-        _run_downloader(reflib_dir, name, downloader)
-        return
-
-    idx = int(choice) - 1
-    if not 0 <= idx < len(genomes):
-        print("Invalid choice.")
-        return
-    genome = genomes[idx]
-    status = get_genome_status(genome["final"], reflib_dir)
-    restart = False
-    if status == "installed":
-        print(f"\n{genome['final']} is already installed.")
-        if prompt("Re-download anyway? [y/N]: ").strip().lower() != "y":
-            return
-        restart = True
-    elif status == "incomplete":
-        print(f"\n{genome['final']} is incomplete.")
-        action = prompt("[R]esume, [D]elete, or [C]ancel? ").strip().lower()
-        if action == "d":
-            _delete_genome(genome, reflib_dir)
-            return
-        if action not in ("r", "resume"):
-            return
-    _install_genome(genome, reflib_dir, restart=restart)
-
-
 def _install_from_mirrors(
     mirrors: Sequence[Mapping[str, str]], reflib_dir: str
 ) -> None:
@@ -503,17 +406,6 @@ def _install_from_mirrors(
             return
     tried = f" from any of its {len(mirrors)} mirrors" if len(mirrors) > 1 else ""
     raise WGSExtractError(f"Failed to install genome {mirrors[0]['final']}{tried}.")
-
-
-def _install_genome(
-    genome: Mapping[str, str], reflib_dir: str, restart: bool = False
-) -> None:
-    Path(reflib_dir).mkdir(parents=True, exist_ok=True)
-    genomes_dir = reference_genomes_dir(reflib_dir)
-    before = file_snapshot(Path(genomes_dir))
-    if not download_and_process_genome(genome, reflib_dir, restart=restart):
-        raise WGSExtractError(f"Failed to install genome {genome['final']}.")
-    _record_genome(str(Path(genomes_dir, genome["final"])), before)
 
 
 def run_gene_map(params: RefGeneMapParams) -> None:
@@ -701,13 +593,11 @@ def run_gerp(params: RefGerpParams) -> None:
 
 
 def run_bootstrap(params: RefBootstrapParams) -> None:
-    from wgsextract_cli.core.config import save_config, settings
+    from wgsextract_cli.core.config import save_config
     from wgsextract_cli.core.execution_context import current
     from wgsextract_cli.core.reference_processing import download_bootstrap
 
-    should_save_reflib = not current().server_job and not settings.get(
-        "reference_library"
-    )
+    should_save_reflib = params.save_config and not current().server_job
     reflib = _library(params.ref)
 
     logging.info("Starting reference library bootstrap...")
@@ -722,7 +612,7 @@ def run_bootstrap(params: RefBootstrapParams) -> None:
         save_config({"reference_library": reflib})
         logging.info(f"Saved reference library path to config.toml: {reflib}")
     logging.info(
-        "Bootstrap complete. You can now install genomes via 'wgsextract ref library'."
+        "Bootstrap complete. You can now install genomes via 'wgsextract ref get'."
     )
 
 
@@ -749,8 +639,8 @@ cmd_yleaf_reference = cli_handler(RefYleafParams, run_yleaf_reference)
 cmd_haplogrep_reference = cli_handler(RefHaplogrepParams, run_haplogrep_reference)
 cmd_gnomad_sv = cli_handler(RefGnomadSvParams, run_gnomad_sv)
 cmd_imputation = cli_handler(RefImputationParams, run_imputation)
-_cli_library = cli_handler(RefLibraryParams, run_library)
-_cli_library_delete = cli_handler(RefLibraryDeleteParams, run_library_delete)
+cmd_get = cli_handler(RefGetParams, run_get)
+cmd_remove = cli_handler(RefRemoveParams, run_remove)
 cmd_gene_map = cli_handler(RefGeneMapParams, run_gene_map)
 cmd_bootstrap = cli_handler(RefBootstrapParams, run_bootstrap)
 cmd_microarray_targets = cli_handler(RefMicroarrayTargetsParams, run_microarray_targets)

@@ -1,4 +1,4 @@
-"""``extract region``: one region (chrM, chrY, both, or autosomes and X) as any
+"""``reads region``: one region (chrM, chrY, both, or autosomes and X) as any
 of a BAM, a VCF and a consensus FASTA."""
 
 import logging
@@ -7,7 +7,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from wgsextract_cli.api._specs.extract import ExtractRegionParams
+from wgsextract_cli.api._specs.reads import ExtractRegionParams
 from wgsextract_cli.core import ultima
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled, safe_output
@@ -167,7 +167,7 @@ def run_region(params: ExtractRegionParams) -> None:
 def _run_dfasta_region(
     params: ExtractRegionParams, target: _Target, input_path: str
 ) -> None:
-    """``extract region`` on a ``.dfna`` / ``.dfna.gz`` file (FASTA and/or VCF)."""
+    """``reads region`` on a ``.dfna`` / ``.dfna.gz`` file (FASTA and/or VCF)."""
     from wgsextract_cli.core.chromosomes import match_chromosome_name
     from wgsextract_cli.core.dependency_checks import (
         log_dependency_info,

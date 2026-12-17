@@ -128,39 +128,92 @@ def dfasta_genotypes(
     )
 
 
-def routed_dfasta(params: AncestryAdmixtureParams, path: str, outdir: Path) -> str:
-    """The dFASTA of the BAM/CRAM or gVCF at ``path``: one already in
-    ``outdir`` or beside the input, else made with ``consensus dfasta`` (which
-    calls a BAM/CRAM's gVCF first)."""
-    from wgsextract_cli.api._params import with_config_defaults
-    from wgsextract_cli.api._specs.raw import ConsensusDfastaParams
+def _sidecar_indexes_allowed(path: Path) -> bool:
+    """Every index file the dFASTA reader will open must stay inside ``read_scope``."""
+    from wgsextract_cli.core import read_scope
+
+    fai = Path(f"{path}.fai")
+    if not read_scope.may_follow(fai):
+        return False
+    gzi = Path(f"{path}.gzi")
+    if (
+        str(path).lower().endswith((".gz", ".bgz")) or gzi.exists() or gzi.is_symlink()
+    ) and not read_scope.may_follow(gzi):
+        return False
+    return True
+
+
+def find_existing_dfasta(
+    path: str,
+    outdir: Path,
+    *,
+    ref: str | Path | None = None,
+    require_provenance: bool = False,
+) -> Path | None:
+    """Return an up-to-date whole-genome ``<stem>.dfna.gz`` in ``outdir`` or
+    beside ``path`` when one already exists within read_scope, else ``None``.
+
+    When ``require_provenance`` is True (automatic non-paint reuse), only a
+    manifest-verified ``"match"`` against ``path`` and ``ref`` is accepted so
+    an untracked file from another same-named alignment in a shared output
+    folder can never be misattributed.
+    """
     from wgsextract_cli.commands.consensus.dfasta import (
         _manifest_status_for_source,
         _strip_raw_suffixes,
-        run_to_fasta,
     )
     from wgsextract_cli.core import read_scope
 
     stem = _strip_raw_suffixes(path)
     source = Path(path)
+    ref_path = Path(ref) if ref else None
+    if require_provenance and (ref_path is None or not ref_path.is_file()):
+        return None
     for folder in dict.fromkeys((outdir, source.parent)):
         found = folder / f"{stem}.dfna.gz"
         if not (
-            read_scope.may_follow(found) and found.is_file() and read_fai_lengths(found)
+            read_scope.may_follow(found)
+            and _sidecar_indexes_allowed(found)
+            and found.is_file()
+            and read_fai_lengths(found)
         ):
             continue
         status = _manifest_status_for_source(
-            found, source, require_whole_genome_uncalled_n=True
+            found,
+            source,
+            ref=ref_path,
+            require_whole_genome_uncalled_n=True,
         )
-        if status == "match" or (
-            status == "untracked"
+        if status == "match":
+            return found
+        if (
+            not require_provenance
+            and status == "untracked"
             and int(found.stat().st_mtime) >= int(source.stat().st_mtime)
         ):
-            logging.info(f"Reading from the existing diploid FASTA {found.name}.")
-            current_result().add_input(found, ROLE)
-            return str(found)
+            return found
+    return None
+
+
+def routed_dfasta(params: AncestryAdmixtureParams, path: str, outdir: Path) -> str:
+    """The dFASTA of the BAM/CRAM or gVCF at ``path``: one already in
+    ``outdir`` or beside the input, else made with ``consensus dfasta`` (which
+    calls a BAM/CRAM's gVCF first)."""
+    from wgsextract_cli.api._params import with_config_defaults
+    from wgsextract_cli.api._specs.consensus import ConsensusDfastaParams
+    from wgsextract_cli.commands.consensus.dfasta import (
+        _strip_raw_suffixes,
+        run_to_fasta,
+    )
+
+    found = find_existing_dfasta(path, outdir, ref=params.ref)
+    if found is not None:
+        logging.info(f"Reading from the existing diploid FASTA {found.name}.")
+        current_result().add_input(found, ROLE)
+        return str(found)
+    stem = _strip_raw_suffixes(path)
     logging.info(
-        f"Ancestral Roots reads the sample's diploid FASTA; making {stem}.dfna.gz "
+        f"Painting reads the sample's diploid FASTA; making {stem}.dfna.gz "
         f"from {Path(path).name} first (BAM/CRAM -> snp.indel.cnv.g.vcf -> dFASTA). "
         "This is kept and reused by later runs."
     )

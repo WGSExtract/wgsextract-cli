@@ -1,3 +1,4 @@
+import argparse
 import logging
 import os
 import shutil
@@ -7,6 +8,7 @@ from urllib.parse import urlparse
 
 import tomli_w
 
+from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._runtime import cancel_event, checkpoint
 from wgsextract_cli.api._specs._examples_catalog import (
     ASPERA_MAX_BANDWIDTH,
@@ -23,17 +25,19 @@ from wgsextract_cli.api._specs._examples_catalog import (
     _select_examples,
     _target_root,
 )
-from wgsextract_cli.api._specs.examples import (
-    ExampleGenomeDownloadParams,
-    ExampleGenomeListParams,
+from wgsextract_cli.api._specs.library import (
+    LibraryExamplesParams,
     _download_paths,
     _filename,
     _partial_path,
 )
-from wgsextract_cli.cli.registration.examples import register as register
 from wgsextract_cli.core.atomic_output import publication_lock
 from wgsextract_cli.core.config import configured_mygenomes_library
-from wgsextract_cli.core.download_progress import redact_urls, report_transfer
+from wgsextract_cli.core.download_progress import (
+    redact_url,
+    redact_urls,
+    report_transfer,
+)
 from wgsextract_cli.core.genome_library import (
     GENOME_CONFIG_NAME,
     genome_config_stamp,
@@ -95,10 +99,10 @@ def _planned_downloads(
 
 
 def catalog_download_plan(
-    params: ExampleGenomeDownloadParams,
+    params: LibraryExamplesParams,
 ) -> list[tuple[str, Path]]:
     """Local-only plan; no Aspera authentication or connection checks."""
-    collection = _target_root(params.target_root) / COLLECTION_DIR
+    collection = _target_root(params.mygenomes_library) / COLLECTION_DIR
     files = []
     for example in _select_examples(params.example_ids, params.all, params.tag):
         for source, destination, _, method in _planned_downloads(
@@ -160,7 +164,8 @@ def _download_file(
         for path in _download_paths(destination):
             path.unlink(missing_ok=True)
     partial = _partial_path(destination)
-    logging.info("Downloading %s", redact_urls(source))
+    display_source = redact_url(source) if "://" in source else redact_urls(source)
+    logging.info("Downloading %s", display_source)
     if shared_http:
         if not download_file(
             source, str(destination), cancel_event=cancel_event(), use_cache=not force
@@ -175,7 +180,7 @@ def _download_file(
         _aspera_transfer(source, partial, key, destination)
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
         raise WGSExtractError(
-            f"Download failed for {redact_urls(source)}: "
+            f"Download failed for {display_source}: "
             f"{redact_urls(str(e), sources=(source,))}. "
             f"Re-run to resume from {partial}."
         ) from e
@@ -210,17 +215,16 @@ def _print_plan(
     human_output(f"{example.example_id}: {example.label}")
     files = []
     for source, destination, role, _transfer_method in planned:
-        human_output(f"  {role}: {redact_urls(source)}")
+        display_source = redact_url(source) if "://" in source else redact_urls(source)
+        human_output(f"  {role}: {display_source}")
         human_output(f"        -> {destination}")
-        files.append(
-            {"role": role, "source": redact_urls(source), "path": str(destination)}
-        )
+        files.append({"role": role, "source": display_source, "path": str(destination)})
     return {"id": example.example_id, "label": example.label, "files": files}
 
 
-def run_list(params: ExampleGenomeListParams) -> None:
+def run_list(params: LibraryExamplesParams) -> None:
     """List available example genomes with metadata and usage instructions."""
-    collection = _target_root(params.target_root) / COLLECTION_DIR
+    collection = _target_root(params.mygenomes_library) / COLLECTION_DIR
     listed = []
     human_output(f"Target collection: {collection}")
     human_output()
@@ -249,12 +253,12 @@ def run_list(params: ExampleGenomeListParams) -> None:
     current_result().set_details({"collection": str(collection), "examples": listed})
 
 
-def run_download(params: ExampleGenomeDownloadParams) -> None:
+def run_download(params: LibraryExamplesParams) -> None:
     """Download selected example genomes and generate genome config files."""
     selected = _select_examples(params.example_ids, params.all, params.tag)
     aspera_key = os.fspath(params.aspera_key) if params.aspera_key else None
     method = _resolve_method(params.method, aspera_key)
-    root = _target_root(params.target_root)
+    root = _target_root(params.mygenomes_library)
     collection_dir = root / COLLECTION_DIR
 
     logging.info(f"Downloading examples into {collection_dir}")
@@ -303,3 +307,25 @@ def run_download(params: ExampleGenomeDownloadParams) -> None:
         current_result().set_details(
             {"collection": str(collection_dir), "examples": plan}
         )
+
+
+def run_examples(params: LibraryExamplesParams) -> None:
+    """Dispatch ``library examples`` to test-genome, download or catalog listing."""
+    if params.test_genome:
+        from wgsextract_cli.commands.ref.mini_genome import run_test_genome
+
+        run_test_genome(params)
+    elif params.download:
+        run_download(params)
+    else:
+        run_list(params)
+
+
+def cmd_examples(args: argparse.Namespace) -> None:
+    # As `ref status`: only an explicit --ref outranks config reference_library.
+    if "ref" not in getattr(args, "_explicit_dests", set()):
+        args.ref = None
+    _cli_examples(args)
+
+
+_cli_examples = cli_handler(LibraryExamplesParams, run_examples)

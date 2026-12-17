@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from tests.htslib_helpers import run_wgsextract
+from tests.cli_helpers import run_wgsextract
 from wgsextract_cli import api
 from wgsextract_cli.core import panel
 from wgsextract_cli.core.panel_presets import PRESETS
@@ -226,3 +226,19 @@ def test_list_presets_reports_them_as_details(tmp_path):
     assert set(presets) == set(PRESETS)
     assert "CYP2D6" in presets["pharmacogenes"]["loci"]
     assert not list(tmp_path.iterdir())
+
+
+def test_panel_annotations_and_bed_reject_hg18_with_usage_error(tmp_path):
+    from wgsextract_cli.core.utils import UsageError
+
+    with pytest.raises(UsageError, match="not available for build 'NCBI36'"):
+        panel.load_annotations("hg18")
+
+    ref = tmp_path / "hg18.fa"
+    ref.touch()
+    Path(f"{ref}.fai").write_text("chr1\t247249719\t0\t60\t61\n", encoding="utf-8")
+    with pytest.raises(api.CommandFailed, match="not available for build 'NCBI36'"):
+        api.health.panel_bed(
+            api.HealthPanelBedParams(genes=("CYP2D6",), ref=ref, outdir=tmp_path)
+        )
+    assert not list(tmp_path.glob("*.bed"))

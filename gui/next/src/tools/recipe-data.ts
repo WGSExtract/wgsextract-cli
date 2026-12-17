@@ -10,6 +10,7 @@ import { choice, field, segments, toggle, type Recipe } from "./recipe-types.ts"
 
 import {
   evidence,
+  html,
   alignmentFormat,
   tableFormat,
   region,
@@ -26,6 +27,70 @@ import {
   chainOptions,
   recipe,
 } from "./recipe-shared.ts";
+
+const convertTarget = (help: string) =>
+  segments(
+    "to",
+    "next.ui.guided.convert.convert-to",
+    [
+      choice("cram", "next.data.convert.cram"),
+      choice("bam", "next.data.convert.bam"),
+      choice("fastq", "next.data.convert.fastq"),
+      choice("ubam", "next.data.convert.unaligned-bam"),
+    ],
+    help
+  );
+
+export const readsConvertRecipes = {
+  cram: recipe(
+    "next.data.run.bam-to-cram.action",
+    "next.data.run.bam-to-cram.output",
+    "next.data.run.bam-to-cram.lesson",
+    convertTarget("next.data.run.bam-to-cram.lesson"),
+    segments(
+      "cram_version",
+      "next.data.recipe.cram-version",
+      undefined,
+      "next.data.recipe.version-is-the-compatibility-default"
+    ),
+    ref,
+    region,
+    "gene"
+  ),
+  bam: recipe(
+    "next.data.run.bam-to-bam.action",
+    "next.data.run.bam-to-bam.output",
+    "next.data.run.bam-to-bam.lesson",
+    convertTarget("next.data.run.bam-to-bam.lesson"),
+    ref,
+    region,
+    "gene"
+  ),
+  fastq: recipe(
+    "next.data.run.bam-unalign.action",
+    "next.data.run.bam-unalign.output",
+    "next.data.run.bam-unalign.lesson",
+    convertTarget("next.data.run.bam-unalign.lesson"),
+    field("r1", "next.data.recipe.read-fastq-filename", "next.data.recipe.a-bare-name-goes-in-the"),
+    field("r2", "next.data.recipe.read-fastq-filename-2", "next.data.recipe.a-bare-name-goes-in-the"),
+    "se",
+    ref,
+    region,
+    "gene"
+  ),
+  ubam: recipe(
+    "next.data.run.bam-to-ubam.action",
+    "next.data.run.bam-to-ubam.output",
+    "next.data.run.bam-to-ubam.lesson",
+    convertTarget("next.data.run.bam-to-ubam.lesson"),
+    "r1",
+    "r2",
+    "sample",
+    "library",
+    "platform",
+    ref
+  ),
+} as const satisfies Readonly<Record<"cram" | "bam" | "fastq" | "ubam", Recipe>>;
 
 // Layout and explanation only. The live operation remains the authority for accepted values and defaults.
 export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
@@ -136,11 +201,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
           return message("next.recipe.vepAssembly");
         },
       },
-      field(
-        "vep_cache",
-        "Local annotation cache",
-        "Check inputs to resolve and validate the cache for the selected engine and assembly."
-      ),
+      field("vep_cache", "next.data.field.vep-cache", "next.data.recipe.vep-cache-help"),
     ],
   },
   "vcf/export": {
@@ -157,7 +218,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
       field("gene", "next.data.recipe.gene"),
     ],
   },
-  report: {
+  "report/make": {
     action: "next.data.recipe.make-the-report",
     output: "next.data.recipe.personal-report-and-evidence-tables",
     topic: "health",
@@ -271,7 +332,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "modified_bases",
     "device"
   ),
-  "analyze/batch-gen": recipe(
+  "workflow/batch": recipe(
     "next.data.run.analyze-batch-gen.action",
     "next.data.run.analyze-batch-gen.output",
     "next.data.run.analyze-batch-gen.lesson",
@@ -294,7 +355,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "detailed",
     "list_revisions"
   ),
-  "extract/region": recipe(
+  "reads/region": recipe(
     "next.data.run.extract-region.action",
     "next.data.run.extract-region.output",
     "next.data.run.extract-region.lesson",
@@ -336,7 +397,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     region,
     field("ploidy", "next.data.recipe.baseline-copies")
   ),
-  "analyze/comprehensive": {
+  "workflow/run": {
     ...recipe(
       "next.data.run.analyze-comprehensive.action",
       "next.data.run.analyze-comprehensive.output",
@@ -378,54 +439,8 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
       "next.data.recipe.the-smaller-panel-is-faster-but"
     )
   ),
-  "bam/to-cram": recipe(
-    "next.data.run.bam-to-cram.action",
-    "next.data.run.bam-to-cram.output",
-    "next.data.run.bam-to-cram.lesson",
-    segments(
-      "cram_version",
-      "next.data.recipe.cram-version",
-      undefined,
-      "next.data.recipe.version-is-the-compatibility-default"
-    ),
-    ref,
-    region,
-    "gene"
-  ),
-  "bam/to-bam": recipe(
-    "next.data.run.bam-to-bam.action",
-    "next.data.run.bam-to-bam.output",
-    "next.data.run.bam-to-bam.lesson",
-    ref,
-    region,
-    "gene"
-  ),
-  "bam/to-ubam": recipe(
-    "next.data.run.bam-to-ubam.action",
-    "next.data.run.bam-to-ubam.output",
-    "next.data.run.bam-to-ubam.lesson",
-    "r1",
-    "r2",
-    "sample",
-    "library",
-    "platform"
-  ),
-  "bam/unalign": recipe(
-    "next.data.run.bam-unalign.action",
-    "next.data.run.bam-unalign.output",
-    "next.data.run.bam-unalign.lesson",
-    "se",
-    region,
-    "gene"
-  ),
-  "info/coverage-sample": recipe(
-    "next.data.run.info-coverage-sample.action",
-    "next.data.run.info-coverage-sample.output",
-    "next.data.run.info-coverage-sample.lesson",
-    region,
-    tableFormat
-  ),
-  "info/calculate-coverage": {
+  "reads/convert": readsConvertRecipes.cram,
+  "qc/coverage": {
     ...recipe(
       "next.data.run.info-calculate-coverage.action",
       "next.data.run.info-calculate-coverage.output",
@@ -443,24 +458,20 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     summary: "next.data.recipe.measure-how-deeply-and-how-evenly",
   },
   ...rawRecipes,
-  info: recipe(
+  inspect: recipe(
     "next.data.run.info.action",
     "next.data.run.info.output",
     "next.data.run.info.lesson",
     "detailed",
-    "cache"
+    "cache",
+    "verify_md5",
+    html
   ),
-  "bam/identify": recipe(
+  "inspect/build": recipe(
     "next.data.run.bam-identify.action",
     "next.data.run.bam-identify.output",
     "next.data.run.bam-identify.lesson"
   ),
-  "fastq/info": recipe(
-    "next.data.run.fastq-info.action",
-    "next.data.run.fastq-info.output",
-    "next.data.run.fastq-info.lesson"
-  ),
-  "vcf/info": recipe("next.data.run.vcf-info.action", "next.data.run.vcf-info.output", "next.data.run.vcf-info.lesson"),
   "vcf/filter": recipe(
     "next.data.run.vcf-filter.action",
     "next.data.run.vcf-filter.output",
@@ -470,7 +481,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     field("expr", "next.data.recipe.include-expression"),
     "exclude_near_gaps"
   ),
-  "info/gene": recipe(
+  "lookup/gene": recipe(
     "next.data.run.info-gene.action",
     "next.data.run.info-gene.output",
     "next.data.run.info-gene.lesson",
@@ -575,13 +586,8 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "next.data.run.qc-multiqc.output",
     "next.data.run.qc-multiqc.lesson",
     field("input", "next.data.recipe.report-manifest-or-folder"),
+    "metrics_only",
     "force"
-  ),
-  "qc/multiqc-metrics": recipe(
-    "next.data.run.qc-multiqc-metrics.action",
-    "next.data.run.qc-multiqc-metrics.output",
-    "next.data.run.qc-multiqc-metrics.lesson",
-    field("input", "next.data.recipe.result-manifest-or-folder")
   ),
   "health/panel/audit": recipe(
     "next.data.run.panel-audit.action",
@@ -604,15 +610,6 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "presets",
     "build",
     "pad_kb"
-  ),
-  "pet-align": recipe(
-    "next.data.run.pet-align.action",
-    "next.data.run.pet-align.output",
-    "next.data.run.pet-align.lesson",
-    "species",
-    "r1",
-    "r2",
-    alignmentFormat
   ),
   "health/pgs": pgsRecipe,
   "health/pgx": recipe(
@@ -701,13 +698,13 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     ),
     "output"
   ),
-  "sample/show": recipe(
+  "library/facts": recipe(
     "next.data.run.sample-show.action",
     "next.data.run.sample-show.output",
     "next.data.run.sample-show.lesson",
     "workspace"
   ),
-  "sample/set": recipe(
+  "library/facts/set": recipe(
     "next.data.run.sample-set.action",
     "next.data.run.sample-set.output",
     "next.data.run.sample-set.lesson",
@@ -715,13 +712,19 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "sex",
     "platform"
   ),
-  "sample/unset": recipe(
+  "library/facts/unset": recipe(
     "next.data.run.sample-unset.action",
     "next.data.run.sample-unset.output",
     "next.data.run.sample-unset.lesson",
     "workspace",
     "sex",
     "platform"
+  ),
+  "library/facts/detect-sex": recipe(
+    "next.data.run.sample-detect-sex.action",
+    "next.data.run.sample-detect-sex.output",
+    "next.data.run.sample-detect-sex.lesson",
+    field("raw", "next.data.field.microarray-raw", "next.data.field.microarray-raw-help")
   ),
   "sign/create": recipe(
     "next.data.run.sign-create.action",
@@ -869,6 +872,14 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
   ),
 };
 
+export const quickCoverageRecipe: Recipe = recipe(
+  "next.data.run.info-coverage-sample.action",
+  "next.data.run.info-coverage-sample.output",
+  "next.data.run.info-coverage-sample.lesson",
+  region,
+  tableFormat
+);
+
 export const readExtractRecipes: Readonly<Record<string, Recipe>> = {
   mtdna: recipe(
     "next.data.run.extract-mt-bam.action",
@@ -889,6 +900,28 @@ export const readExtractRecipes: Readonly<Record<string, Recipe>> = {
     "fastq"
   ),
 };
+
+export const multiqcMetricsRecipe: Recipe = recipe(
+  "next.data.run.qc-multiqc.metrics-action",
+  "next.data.run.qc-multiqc.metrics-output",
+  "next.data.run.qc-multiqc.metrics-lesson",
+  field("input", "next.data.recipe.result-manifest-or-folder", "next.data.recipe.choose-a-result-manifest-or-a"),
+  "metrics_only",
+  "force"
+);
+
+export const petAlignRecipe: Recipe = recipe(
+  "next.data.run.pet-align.action",
+  "next.data.run.pet-align.output",
+  "next.data.run.pet-align.lesson",
+  segments("species", "next.data.recipe.species", [
+    choice("dog", "next.data.choice.dog"),
+    choice("cat", "next.data.choice.cat"),
+  ]),
+  "r1",
+  "r2",
+  alignmentFormat
+);
 
 export const smallCallerRecipes: Readonly<Record<string, Recipe>> = {
   deepvariant: {

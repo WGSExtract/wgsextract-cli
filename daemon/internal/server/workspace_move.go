@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
@@ -43,29 +45,209 @@ func relocatePathPrefix(value, from, to string) string {
 }
 
 func relocateAnyStrings(v any, from, to string) any {
+	out, _ := relocateAnyStringsChanged(v, from, to)
+	return out
+}
+
+func relocateAnyStringsChanged(v any, from, to string) (any, bool) {
 	switch x := v.(type) {
 	case string:
 		if x == "" {
-			return x
+			return x, false
 		}
 		if filepath.IsAbs(x) && isSameOrInsidePath(from, x) {
-			return relocatePathPrefix(x, from, to)
+			next := relocatePathPrefix(x, from, to)
+			return next, next != x
 		}
-		return x
+		return x, false
 	case []any:
 		out := make([]any, len(x))
+		changed := false
 		for i, item := range x {
-			out[i] = relocateAnyStrings(item, from, to)
+			next, ch := relocateAnyStringsChanged(item, from, to)
+			out[i] = next
+			if ch {
+				changed = true
+			}
 		}
-		return out
+		return out, changed
 	case map[string]any:
 		out := make(map[string]any, len(x))
+		changed := false
 		for k, val := range x {
-			out[k] = relocateAnyStrings(val, from, to)
+			next, ch := relocateAnyStringsChanged(val, from, to)
+			out[k] = next
+			if ch {
+				changed = true
+			}
 		}
-		return out
+		return out, changed
 	default:
-		return v
+		return v, false
+	}
+}
+
+func slicePrefixEqual(prefix, full []any) bool {
+	if len(full) < len(prefix) {
+		return false
+	}
+	for i := range prefix {
+		if !reflect.DeepEqual(prefix[i], full[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// revertRelocatedValue performs a 3-way rollback merge of (orig, written, cur) for config.toml
+// when another writer modified the file between forward relocation and rollback. Only values
+// that our forward move rewrote (orig != written) and that still hold our rewritten value
+// (cur == written) are reverted to orig; all concurrent edits, added keys/elements, and
+// pre-existing destination paths are preserved.
+func revertRelocatedValue(orig, written, cur any) (any, bool) {
+	switch c := cur.(type) {
+	case string:
+		o, oOK := orig.(string)
+		w, wOK := written.(string)
+		if oOK && wOK && o != w && c == w {
+			return o, true
+		}
+		return cur, false
+	case map[string]any:
+		oMap, oOK := orig.(map[string]any)
+		wMap, wOK := written.(map[string]any)
+		if !oOK || !wOK {
+			return cur, false
+		}
+		out := make(map[string]any, len(c))
+		changed := false
+		for k, cv := range c {
+			ov, hasO := oMap[k]
+			wv, hasW := wMap[k]
+			if hasO && hasW {
+				rv, ch := revertRelocatedValue(ov, wv, cv)
+				out[k] = rv
+				if ch {
+					changed = true
+				}
+			} else {
+				out[k] = cv
+			}
+		}
+		if !changed {
+			return cur, false
+		}
+		return out, true
+	case []any:
+		oSlice, oOK := orig.([]any)
+		wSlice, wOK := written.([]any)
+		if !oOK || !wOK || len(oSlice) != len(wSlice) {
+			return cur, false
+		}
+		out := make([]any, len(c))
+		copy(out, c)
+		changed := false
+
+		// Match by position when the slice has an unchanged prefix (including pure appends),
+		// recursing into nested maps/tables and slices while leaving any appended suffix untouched.
+		if len(c) >= len(wSlice) && slicePrefixEqual(wSlice, c) {
+			for i := range wSlice {
+				rv, ch := revertRelocatedValue(oSlice[i], wSlice[i], c[i])
+				out[i] = rv
+				if ch {
+					changed = true
+				}
+			}
+			if !changed {
+				return cur, false
+			}
+			return out, true
+		}
+
+		// For modified same-length slices, apply positional matching to exact matches and
+		// non-string elements (such as nested tables/slices), leaving unmatched string slots
+		// (e.g. swapped/reordered paths) for the unambiguous string-value fallback below.
+		matchedIdx := make([]bool, len(c))
+		consumedWritten := make(map[string]int)
+		if len(c) == len(wSlice) {
+			for i := range wSlice {
+				_, isStr := c[i].(string)
+				if !isStr || reflect.DeepEqual(c[i], wSlice[i]) {
+					rv, ch := revertRelocatedValue(oSlice[i], wSlice[i], c[i])
+					out[i] = rv
+					if ch {
+						changed = true
+						if ws, ok := wSlice[i].(string); ok {
+							consumedWritten[ws]++
+						}
+					}
+					matchedIdx[i] = true
+				}
+			}
+		}
+
+		// Unambiguous string-value fallback for unmatched slots (swapped same-length slices,
+		// removals, or prepends): revert only where every occurrence of the written string
+		// came from the same orig != written rewrite and unmatched cur copies do not exceed
+		// remaining unconsumed rewrites. Ambiguous cases are preserved conservatively.
+		type rewriteMapping struct {
+			orig      string
+			count     int
+			ambiguous bool
+		}
+		mappings := make(map[string]*rewriteMapping)
+		for i := range wSlice {
+			ws, wStr := wSlice[i].(string)
+			os, oStr := oSlice[i].(string)
+			if !wStr || !oStr {
+				continue
+			}
+			m := mappings[ws]
+			if os == ws {
+				if m == nil {
+					mappings[ws] = &rewriteMapping{ambiguous: true}
+				} else {
+					m.ambiguous = true
+				}
+				continue
+			}
+			if m == nil {
+				mappings[ws] = &rewriteMapping{orig: os, count: 1}
+			} else if m.ambiguous || m.orig != os {
+				m.ambiguous = true
+			} else {
+				m.count++
+			}
+		}
+		curCounts := make(map[string]int)
+		for i, item := range out {
+			if matchedIdx[i] {
+				continue
+			}
+			if cs, ok := item.(string); ok {
+				curCounts[cs]++
+			}
+		}
+		for i, item := range out {
+			if matchedIdx[i] {
+				continue
+			}
+			if cs, ok := item.(string); ok {
+				if m := mappings[cs]; m != nil && !m.ambiguous {
+					remaining := m.count - consumedWritten[cs]
+					if remaining > 0 && curCounts[cs] <= remaining {
+						out[i] = m.orig
+						changed = true
+					}
+				}
+			}
+		}
+		if !changed {
+			return cur, false
+		}
+		return out, true
+	default:
+		return cur, false
 	}
 }
 
@@ -264,11 +446,19 @@ func (s *Server) defaultMoveWorkspace(
 	if !empty {
 		return "", "", &auth.HTTPError{Status: http.StatusConflict, Message: "Target folder must be empty.", Code: "target_not_empty"}
 	}
-	if s.snapshotWorkspace().nativeJobs != nil || s.mcpHandler != nil {
+	if s.mcpHandler != nil {
 		return "", "", &auth.HTTPError{
 			Status:  http.StatusConflict,
 			Code:    "workspace_move_unsupported",
-			Message: "Workspace moves are not available while native job-manager or MCP mode is active.",
+			Message: "Workspace moves are not available while MCP mode is active.",
+		}
+	}
+
+	// Preflight bundle state.json confinement/readability BEFORE moving any workspace files
+	// so symlinked, non-regular, or online-only state files fail cleanly with zero disk churn.
+	if bundleRoot != "" {
+		if _, _, serr := s.readBundleStateConfined(ctx, bundleRoot); serr != nil {
+			return "", "", mapBundleStateError(serr)
 		}
 	}
 
@@ -286,16 +476,25 @@ func (s *Server) defaultMoveWorkspace(
 		}
 	}
 
+	// Check whether from itself is a real directory (not a symlink) BEFORE moving so
+	// rollback knows whether directory contents moved with the rename or stayed in place.
+	linfo, lerr := os.Lstat(from)
+	movedDirItself := lerr == nil && linfo.Mode()&os.ModeSymlink == 0 && linfo.IsDir()
+
 	// Move workspace directory if it exists on disk, else create the target directory.
+	movedFromDisk := false
+	createdDestOnly := false
 	if _, serr := os.Stat(from); serr == nil {
 		remainingSource, err = moveDirectoryTree(ctx, from, dest, emit)
 		if err != nil {
 			return "", "", err
 		}
+		movedFromDisk = true
 	} else if errors.Is(serr, os.ErrNotExist) {
 		if err := os.MkdirAll(dest, 0o755); err != nil {
 			return "", "", err
 		}
+		createdDestOnly = true
 		if emit != nil {
 			emit(map[string]any{"type": "progress", "percent": 100})
 		}
@@ -303,39 +502,182 @@ func (s *Server) defaultMoveWorkspace(
 		return "", "", serr
 	}
 
-	// Rewrite path references inside the moved config.toml (if it exists).
+	var (
+		origCfgBytes        []byte
+		writtenCfgBytes     []byte
+		haveWrittenCfgBytes bool
+		origCfgDoc          map[string]any
+		writtenCfgDoc       map[string]any
+		origCfgMode         os.FileMode = 0o600
+		origCfgTarget       string
+		rewroteCfg          bool
+	)
+
+	canonFrom, ferr := auth.RealPathAllowingMissing(from)
+	if ferr != nil || canonFrom == "" {
+		canonFrom = filepath.Clean(from)
+	}
+	canonDest, derr := auth.RealPathAllowingMissing(dest)
+	if derr != nil || canonDest == "" {
+		canonDest = filepath.Clean(dest)
+	}
+
+	// Rewrite path references inside the moved config.toml (if it exists), snapshotting
+	// the exact canonical target, original bytes/doc, and written bytes/doc first so
+	// rollback restores verbatim when untouched and preserves concurrent edits otherwise.
 	movedCfg := filepath.Join(dest, "config.toml")
-	if _, serr := os.Stat(movedCfg); serr == nil {
+	if info, serr := os.Stat(movedCfg); serr == nil {
+		if perm := info.Mode().Perm(); perm != 0 {
+			origCfgMode = perm
+		}
 		_ = auth.WithSettingsFileLock(movedCfg, func(lockedTarget string) error {
-			doc, rerr := readConfigTOMLDoc(lockedTarget)
+			raw, rerr := os.ReadFile(lockedTarget)
 			if rerr != nil {
 				return rerr
 			}
-			relocated, _ := relocateAnyStrings(doc, from, dest).(map[string]any)
+			doc, derr := readConfigTOMLDoc(lockedTarget)
+			if derr != nil {
+				return derr
+			}
+			relocatedVal, changed := relocateAnyStringsChanged(doc, from, dest)
+			if !changed {
+				return nil
+			}
+			relocated, _ := relocatedVal.(map[string]any)
 			if relocated == nil {
 				relocated = doc
 			}
-			return writeConfigTOMLDocAtomically(lockedTarget, relocated)
+			if werr := writeConfigTOMLDocAtomically(lockedTarget, relocated); werr != nil {
+				return werr
+			}
+			writtenRaw, wrerr := os.ReadFile(lockedTarget)
+			origCfgBytes = raw
+			if wrerr == nil {
+				writtenCfgBytes = writtenRaw
+				haveWrittenCfgBytes = true
+			}
+			origCfgDoc = doc
+			writtenCfgDoc = relocated
+			origCfgTarget = filepath.Clean(lockedTarget)
+			rewroteCfg = true
+			return nil
 		})
+	}
+
+	restoreConfig := func(target string) error {
+		return auth.WithSettingsFileLock(target, func(lockedTarget string) error {
+			curBytes, rerr := os.ReadFile(lockedTarget)
+			if rerr != nil {
+				return rerr
+			}
+			if haveWrittenCfgBytes && bytes.Equal(curBytes, writtenCfgBytes) {
+				return writeFileAtomic(lockedTarget, origCfgBytes, origCfgMode)
+			}
+			// Another writer modified config.toml between our forward rewrite and rollback.
+			// Preserve their save and revert only the path references our forward move rewrote
+			// that still hold our rewritten values.
+			curDoc, derr := readConfigTOMLDoc(lockedTarget)
+			if derr != nil {
+				return fmt.Errorf("preserved concurrent edit to config.toml (could not parse to revert paths: %w)", derr)
+			}
+			reverted, changed := revertRelocatedValue(origCfgDoc, writtenCfgDoc, curDoc)
+			if !changed {
+				return nil
+			}
+			revertedDoc, ok := reverted.(map[string]any)
+			if !ok {
+				return nil
+			}
+			return writeConfigTOMLDocAtomically(lockedTarget, revertedDoc)
+		})
+	}
+
+	rollbackMove := func() (bool, error) {
+		if createdDestOnly {
+			return os.Remove(dest) == nil, nil
+		}
+		if !movedFromDisk {
+			return true, nil
+		}
+		if remainingSource == "" {
+			if rerr := os.Rename(dest, from); rerr == nil {
+				if rewroteCfg {
+					restoreTarget := origCfgTarget
+					if movedDirItself && isSameOrInsidePath(canonDest, origCfgTarget) {
+						restoreTarget = relocatePathPrefix(origCfgTarget, canonDest, canonFrom)
+					}
+					if cerr := restoreConfig(restoreTarget); cerr != nil {
+						return true, cerr
+					}
+				}
+				return true, nil
+			}
+			return false, nil
+		}
+		if rerr := os.Rename(remainingSource, from); rerr == nil {
+			_ = os.RemoveAll(dest)
+			remainingSource = ""
+			if rewroteCfg && !(movedDirItself && isSameOrInsidePath(canonDest, origCfgTarget)) {
+				if cerr := restoreConfig(origCfgTarget); cerr != nil {
+					return true, cerr
+				}
+			}
+			return true, nil
+		}
+		return false, nil
 	}
 
 	// Rewrite path references in bundle state.json (confined inside bundleRoot).
 	if bundleRoot != "" {
 		state, status, serr := s.readBundleStateConfined(ctx, bundleRoot)
-		if serr == nil && status == bundleStateOK {
+		if serr != nil {
+			mapped := mapBundleStateError(serr)
+			if rolledBack, restoreErr := rollbackMove(); rolledBack {
+				if restoreErr != nil {
+					return "", "", fmt.Errorf("%w (also failed to restore config.toml: %v)", mapped, restoreErr)
+				}
+				return "", "", mapped
+			}
+			return dest, remainingSource, mapped
+		}
+		if status == bundleStateOK {
 			relocated, _ := relocateAnyStrings(state, from, dest).(map[string]any)
 			if relocated != nil {
-				_, _ = s.saveBundleStatePatch(bundleRoot, relocated, nil)
+				if _, perr := s.saveBundleStatePatch(bundleRoot, relocated, func() error {
+					s.bundleMu.RLock()
+					defer s.bundleMu.RUnlock()
+					if s.setupContextChanging || (s.bundleRoot != "" && s.bundleRoot != bundleRoot) {
+						return &auth.HTTPError{Status: http.StatusPreconditionFailed, Message: "bundleStateStale", Code: "stale_bundle_generation"}
+					}
+					return nil
+				}); perr != nil {
+					if rolledBack, restoreErr := rollbackMove(); rolledBack {
+						if restoreErr != nil {
+							return "", "", fmt.Errorf("%w (also failed to restore config.toml: %v)", perr, restoreErr)
+						}
+						return "", "", perr
+					}
+					return dest, remainingSource, perr
+				}
 			}
 		}
 	}
 
 	// Persist the relocated workspace path in app settings.
+	_ = s.persistUsersWorkspace(bundleRoot, manifest, dest)
+
+	return dest, remainingSource, nil
+}
+
+func (s *Server) persistUsersWorkspace(bundleRoot string, manifest *runner.BundleManifest, dest string) error {
 	bundleKey := bundleRoot
 	if manifest != nil && manifest.ID != "" {
-		bundleKey = manifest.ID
+		bundleKey = runner.SafePathComponent(manifest.ID)
 	}
-	_ = s.updateAppSettingsMap(func(m map[string]any) {
+	if bundleKey == "" || dest == "" {
+		return nil
+	}
+	return s.updateAppSettingsMap(func(m map[string]any) {
 		wsMap, _ := m["usersWorkspaces"].(map[string]any)
 		if wsMap == nil {
 			wsMap = make(map[string]any)
@@ -343,8 +685,6 @@ func (s *Server) defaultMoveWorkspace(
 		wsMap[bundleKey] = dest
 		m["usersWorkspaces"] = wsMap
 	})
-
-	return dest, remainingSource, nil
 }
 
 func (s *Server) defaultMoveSettingFolder(

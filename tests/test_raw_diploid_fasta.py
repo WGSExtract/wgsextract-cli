@@ -4,12 +4,31 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import os
+import shutil
+import subprocess
+import threading
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib, run_wgsextract
+from tests.fakes._subprocess_shim import _CompletedProcess, _deliver_stream
+from tests.fakes.in_process_cli import run_cli_in_process
+from tests.htslib_helpers import needs_htslib
+from tests.prepared_data import cacheable_tool
+from tests.session_probe_cache import install_session_probe_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index as bgzip_index,
+)
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index_text,
+)
 from wgsextract_cli import api
+from wgsextract_cli.core import process_registry
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.raw.diploid_codes import (
     decode_diploid_base,
     encode_diploid_pair,
@@ -19,16 +38,135 @@ from wgsextract_cli.core.raw.diploid_codes import (
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.core.vcf_input import is_gvcf
 
-pytestmark = needs_htslib
+_pysam: Any
+try:
+    import pysam as _pysam
+except ImportError:  # pragma: no cover - Windows/minimal fallback
+    _pysam = None
+
+_PYSAM_FAIDX_LOCK = threading.Lock()
+
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
+
+
+def _install_fast_samtools_faidx(monkeypatch: pytest.MonkeyPatch) -> Any | None:
+    """Serve exact 3-arg ``samtools faidx <fasta>`` indexing calls via pysam."""
+    if _pysam is None:
+        return None
+    configured = get_tool_path("samtools")
+    if not configured or not cacheable_tool(configured):
+        return None
+    try:
+        samtools_expected = Path(configured).resolve()
+    except OSError:
+        return None
+    prev_spawn = process_registry.ProcessRegistry.spawn
+
+    def _spawn(
+        self: process_registry.ProcessRegistry,
+        name: str,
+        cmd: Sequence[str],
+        *,
+        factory: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        if len(cmd) == 3 and isinstance(cmd[0], str):
+            exe = cmd[0]
+            sub, target_arg = cmd[1], cmd[2]
+            cwd = kwargs.get("cwd")
+            stdin = kwargs.get("stdin")
+            env = kwargs.get("env")
+            same_cwd = cwd is None or Path(cwd).resolve() == Path.cwd().resolve()
+            compatible_stdin = stdin in (None, subprocess.DEVNULL)
+            if (
+                same_cwd
+                and compatible_stdin
+                and isinstance(env, Mapping)
+                and isinstance(env.get("PATH"), str)
+                and sub == "faidx"
+                and isinstance(target_arg, (str, os.PathLike))
+            ):
+                path_env = env["PATH"]
+                target = str(target_arg)
+                if target and not target.startswith("-"):
+                    try:
+                        candidate = (
+                            shutil.which(exe, path=path_env)
+                            if os.sep not in exe and "/" not in exe
+                            else exe
+                        )
+                        matches = bool(
+                            candidate and Path(candidate).resolve() == samtools_expected
+                        )
+                    except OSError:
+                        matches = False
+                    if matches:
+                        ok = False
+                        try:
+                            with _PYSAM_FAIDX_LOCK:
+                                _pysam.faidx(target)
+                            ok = True
+                        except Exception:
+                            ok = False
+                        if ok:
+                            cmd_list = [str(part) for part in cmd]
+                            text = bool(kwargs.get("text") or kwargs.get("encoding"))
+                            stdout_target = kwargs.get("stdout")
+                            stderr_target = kwargs.get("stderr")
+                            if stderr_target == subprocess.STDOUT:
+                                stderr_target = None
+                            out_stream, out_data = _deliver_stream(
+                                stdout_target,
+                                "",
+                                text=text,
+                                fallback_stream=None,
+                            )
+                            err_stream, err_data = _deliver_stream(
+                                stderr_target,
+                                "",
+                                text=text,
+                                fallback_stream=None,
+                            )
+                            return _CompletedProcess(
+                                cmd_list,
+                                0,
+                                out_stream,
+                                err_stream,
+                                stdout_data=out_data,
+                                stderr_data=err_data,
+                            )
+        return prev_spawn(self, name, cmd, factory=factory, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", _spawn)
+    return _spawn
+
+
+@pytest.fixture(autouse=True)
+def _fast_dfasta_tools(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    hook = _install_fast_samtools_faidx(monkeypatch)
+    install_session_probe_cache(
+        monkeypatch,
+        tmp_path_factory,
+        trusted_spawns=(hook,) if hook is not None else (),
+    )
+
+
+def _run_cli(*args: str) -> None:
+    code, stdout, stderr = run_cli_in_process(list(args))
+    assert code == 0, f"wgsextract {' '.join(args)} failed ({code}): {stdout}{stderr}"
 
 
 def _write_ref(path: Path, contigs: dict[str, str]) -> Path:
-    path.write_text(
-        "".join(f">{name}\n{seq}\n" for name, seq in contigs.items()),
-        encoding="ascii",
-        newline="\n",
+    path.write_bytes(
+        "".join(f">{name}\n{seq}\n" for name, seq in contigs.items()).encode("ascii")
     )
-    run_command(["samtools", "faidx", str(path)], capture_output=True)
+    if _pysam is not None:
+        with _PYSAM_FAIDX_LOCK:
+            _pysam.faidx(str(path))
+    else:
+        run_command(["samtools", "faidx", str(path)], capture_output=True)
     return path
 
 
@@ -58,9 +196,7 @@ def _write_gvcf(
         + ("".join(f"\t{s}" for s in ("FORMAT", *samples)) if samples else "")
         + "\n"
     )
-    plain = path.with_suffix("")
-    plain.write_text(header + body, encoding="utf-8", newline="\n")
-    return Path(bgzip_index(plain, path))
+    return Path(fast_bgzip_index_text(path, header + body))
 
 
 def _read_dfna(path: Path) -> tuple[list[tuple[str, dict[str, str]]], dict[str, str]]:
@@ -181,7 +317,7 @@ def test_gvcf_to_dfna_encodes_all_variant_classes_and_headers(tmp_path: Path) ->
     gvcf = _write_gvcf(tmp_path / "sample.g.vcf.gz", body, {"chr1": len(ref_seq)})
     outdir = tmp_path / "out"
 
-    run_wgsextract(
+    _run_cli(
         "consensus",
         "dfasta",
         "--input",
@@ -267,7 +403,7 @@ def test_spanning_deletion_star_and_symbolic_del(tmp_path: Path) -> None:
     gvcf = _write_gvcf(tmp_path / "span.g.vcf.gz", body, {"chr1": len(ref_seq)})
     outdir = tmp_path / "out"
 
-    run_wgsextract(
+    _run_cli(
         "consensus",
         "dfasta",
         "--input",

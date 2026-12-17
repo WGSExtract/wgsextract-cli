@@ -25,7 +25,6 @@ from wgsextract_cli.commands.benchmark.chip import (
 )
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.liftover_chains import GRCH37_TO_GRCH38_CHAIN
-from wgsextract_cli.core.microarray.templates import get_template_format
 from wgsextract_cli.core.network_policy import network_options
 from wgsextract_cli.core.utils import run_command
 
@@ -83,8 +82,8 @@ def _score_all_exports(
     control_chip = read_chip_export(control_file, "CombinedKit")
     reports = {}
     for name in ("CombinedKit", *CONSUMER_FORMATS):
-        info = get_template_format(name)
-        suffix = info["suffix"] if info else ".txt"
+        # Vendor files are zipped (<stem>_<format>.zip); the CombinedKit stays plain.
+        suffix = ".txt" if name == "CombinedKit" else ".zip"
         paths = list(outdir.rglob(f"{stem}_{name}{suffix}"))
         assert len(paths) == 1, (name, paths)
         calls = read_chip_export(paths[0], name)

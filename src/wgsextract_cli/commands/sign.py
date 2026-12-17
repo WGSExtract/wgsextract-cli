@@ -18,7 +18,6 @@ from wgsextract_cli.api._specs.sign import (
     SignVerifyParams,
     manifest_path,
 )
-from wgsextract_cli.cli.registration.sign import register as register
 from wgsextract_cli.commands._sign_keygen import (
     WINDOWS_VERIFIER_HINT,
     keygen_description,

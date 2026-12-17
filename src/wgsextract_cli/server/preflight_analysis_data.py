@@ -167,7 +167,7 @@ def _yleaf_missing(params: LineageYParams, build: str | None) -> list[Asset]:
             for asset in trees.tree_download_assets(
                 tree, build, library, use_panel=use_panel
             )
-            if not _cached(asset.extract_root, asset.files)
+            if not trees.asset_cached(asset)
         )
     return list(dict.fromkeys(missing))
 
@@ -377,11 +377,11 @@ def _track_missing(
     build: str | None,
     *,
     pairs: str | None = None,
-) -> Asset | None:
+) -> list[Asset]:
     resolved_build = canonical_build(build) if build else None
     if track == "regulatory":
         if resolved_build not in (None, "hg38"):
-            return None
+            return []
         from wgsextract_cli.core import regulatory_data
 
         table = regulatory_data.path(root)
@@ -391,19 +391,21 @@ def _track_missing(
             and _present(regulatory_data.marker(table))
             and regulatory_data.provenance(table) is not None
         ):
-            return None
-        return Asset(
-            regulatory_data.LABEL,
-            (regulatory_data.URL,),
-            root,
-            "resource",
-            "regulatory",
-            regulatory_data.LABEL,
-            _resource_options(root),
-        )
+            return []
+        return [
+            Asset(
+                regulatory_data.LABEL,
+                (regulatory_data.URL,),
+                root,
+                "resource",
+                "regulatory",
+                regulatory_data.LABEL,
+                _resource_options(root),
+            )
+        ]
     if track == "gtex":
         if resolved_build not in (None, "hg38"):
-            return None
+            return []
         from wgsextract_cli.core import gtex_data
         from wgsextract_cli.core.resource_releases import pinned_resource
 
@@ -412,27 +414,29 @@ def _track_missing(
         if _present(table) and _present(receipt):
             try:
                 if gtex_data.installed(table, pairs=pairs):
-                    return None
+                    return []
             except OnlineOnlyError:
                 pass  # Offline readiness cannot confirm the track; admission is separate.
         release = pinned_resource(gtex_data.resource(pairs), gtex_data.BUILD)
         label = gtex_data.label(pairs)
         options = _resource_options(root, (("pairs", pairs),) if pairs else ())
-        return Asset(
-            label,
-            (release["upstream_url"],),
-            root,
-            "resource",
-            "gtex",
-            label,
-            options,
-        )
+        return [
+            Asset(
+                label,
+                (release["upstream_url"],),
+                root,
+                "resource",
+                "gtex",
+                label,
+                options,
+            )
+        ]
     spec = _ANNOTATION_TRACKS.get(track)
     if spec is None:
-        return None
+        return []
     label, builds, per_build = spec
     if resolved_build is not None and resolved_build not in builds:
-        return None
+        return []
     target_build = resolved_build or ("hg38" if "hg38" in builds else builds[0])
 
     def present(path: Path) -> bool:
@@ -440,25 +444,51 @@ def _track_missing(
         return read_scope.may_follow(path) and path.is_file()
 
     if resolve_annotation_track(track, resource_roots, resolved_build, exists=present):
-        return None
+        return []
     options = _resource_options(root, (("build", target_build),) if per_build else ())
-    return Asset(
-        label,
-        _annotation_urls(track, target_build),
-        root,
-        "resource",
-        track,
-        label,
-        options,
-    )
+    if track == "pharmgkb":
+        from wgsextract_cli.core import pharmgkb
+
+        # PharmGKB needs both archives (not alternative mirrors); size them separately.
+        return [
+            Asset(
+                f"{label} clinical annotations",
+                (pharmgkb.CLINICAL_URL,),
+                root,
+                "resource",
+                track,
+                label,
+                options,
+            ),
+            Asset(
+                f"{label} variants",
+                (pharmgkb.VARIANTS_URL,),
+                root,
+                "resource",
+                track,
+                label,
+                options,
+            ),
+        ]
+    return [
+        Asset(
+            label,
+            _annotation_urls(track, target_build),
+            root,
+            "resource",
+            track,
+            label,
+            options,
+        )
+    ]
 
 
 def _annotation_missing(params: Params, build: str | None) -> list[Asset]:
     single = next(
         (
             (track, option)
-            for kind, track, option in INDEXED_ANNOTATIONS
-            if isinstance(params, kind)
+            for cmd, track, option in INDEXED_ANNOTATIONS
+            if params.COMMAND == cmd
         ),
         None,
     )
@@ -479,13 +509,11 @@ def _annotation_missing(params: Params, build: str | None) -> list[Asset]:
             pass  # This is only a hint for choosing annotation download assets.
         effective_build = effective_build or build_from_path(roots.fasta)
     if isinstance(filled_params, AnnotateRegulatoryParams):
-        asset = _track_missing("regulatory", root, resource_roots, effective_build)
-        return [asset] if asset else []
+        return _track_missing("regulatory", root, resource_roots, effective_build)
     if isinstance(filled_params, AnnotateGtexParams):
-        asset = _track_missing(
+        return _track_missing(
             "gtex", root, resource_roots, effective_build, pairs=filled_params.pairs
         )
-        return [asset] if asset else []
     if isinstance(filled_params, AnnotateChainParams):
         found: list[Asset] = []
         for track in dict.fromkeys(
@@ -493,22 +521,21 @@ def _annotation_missing(params: Params, build: str | None) -> list[Asset]:
             for raw in filled_params.annotations.split(",")
             if raw.strip()
         ):
-            asset = _track_missing(
-                track,
-                root,
-                resource_roots,
-                effective_build,
-                pairs=filled_params.pairs if track == "gtex" else None,
+            found.extend(
+                _track_missing(
+                    track,
+                    root,
+                    resource_roots,
+                    effective_build,
+                    pairs=filled_params.pairs if track == "gtex" else None,
+                )
             )
-            if asset:
-                found.append(asset)
         return found
     if single is not None:
         track, option = single
         if getattr(filled_params, option) is not None:
             return []
-        asset = _track_missing(track, root, resource_roots, effective_build)
-        return [asset] if asset else []
+        return _track_missing(track, root, resource_roots, effective_build)
     return []
 
 
@@ -524,13 +551,9 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
                 return [Asset(str(error))]
             return []
         library = haplogrep_trees.reference_library_for(filled_mt.ref)
-        raw_trees = filled_mt.tree or haplogrep_trees.DEFAULT_TREE
-        tree_ids = list(
-            dict.fromkeys(part.strip() for part in raw_trees.split(",") if part.strip())
-        ) or [haplogrep_trees.DEFAULT_TREE]
         missing_mt: list[Asset] = []
         try:
-            for tid in tree_ids:
+            for tid in haplogrep_trees.selected_tree_ids(filled_mt.tree):
                 if tid not in haplogrep_trees.MANIFEST["trees"]:
                     haplogrep_trees.custom_tree_spec(tid)
                     continue
@@ -585,10 +608,11 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
     elif isinstance(params, MicroarrayLiftoverParams):
         return _liftover_missing(params)
     elif isinstance(params, MicroarrayParams):
-        from wgsextract_cli.core.aadr_resources import AADR_2M_URL
+        from wgsextract_cli.core.aadr_resources import AADR_ARCHIVE_URL
         from wgsextract_cli.core.microarray.aadr import (
             aadr_panel,
             find_installed_aadr_2m,
+            find_installed_aadr_ho_1240k,
         )
 
         filled_micro = with_config_defaults(params)
@@ -597,7 +621,7 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
         root = str(resolve_reference_library(roots.root))
         resource_roots = list(dict.fromkeys(d for d in (roots.beside_fasta, root) if d))
         # LiftOver chains and all-sites targets ship with reference bootstrap
-        # v1 (#2609): they block without a download; AADR 2M downloads.
+        # v1 (#2609): they block without a download; AADR panels download together.
         missing.extend(
             _microarray_bootstrap_missing(filled_micro, root, resource_roots, build)
         )
@@ -605,17 +629,21 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
         aadr_panels = [panel for key in keys if (panel := aadr_panel(key))]
         if aadr_panels:
             aadr_options = _resource_options(root)
-            if "2m" in aadr_panels and (
+            needs_2m = "2m" in aadr_panels and (
                 find_installed_aadr_2m(resource_roots, exists=_present) is None
-            ):
+            )
+            needs_ho_1240k = any(panel != "2m" for panel in aadr_panels) and (
+                find_installed_aadr_ho_1240k(resource_roots, exists=_present) is None
+            )
+            if needs_2m or needs_ho_1240k:
                 missing.append(
                     Asset(
-                        "AADR 2M SNP metadata",
-                        (AADR_2M_URL,),
+                        "AADR SNP panels (HO, 1240K, 2M)",
+                        (AADR_ARCHIVE_URL,),
                         root,
                         "resource",
                         "aadr",
-                        "AADR 2M SNP metadata",
+                        "AADR SNP panels (HO, 1240K, 2M)",
                         aadr_options,
                     )
                 )
@@ -669,7 +697,7 @@ def analysis_data_diagnostics(
                 f"Install {target['label']} first with 'wgsextract ref {target['id']}'."
             )
             if name == "annotate/chain":
-                from wgsextract_cli.commands.annotate.chain import (
+                from wgsextract_cli.api.vcf_specs.annotations import (
                     MANDATORY_CHAIN_TRACKS,
                 )
 

@@ -3,13 +3,14 @@
   import { message } from "../../../../locale.ts";
   import ExternalLink from "../../ExternalLink.svelte";
   import SectionHeading from "../../SectionHeading.svelte";
+  import TermLink from "../../TermLink.svelte";
 </script>
 
 <section class="v2-section" id="reference" tabindex="-1">
   <SectionHeading anchor="reference" title={message("next.ui.routes.reference.a-shared-coordinate-grid-for-human")} />
   <p>
     {message("next.ui.routes.reference.a")}
-    <a class="v2-term" href="/next/learn/glossary/reference">{message("next.ui.routes.reference.reference-genome")}</a>
+    <TermLink term="reference">{message("next.ui.routes.reference.reference-genome")}</TermLink>
     {message("next.ui.routes.reference.stores-standard-chromosome-sequences-in-a")}
   </p>
 </section>
@@ -20,18 +21,18 @@
   />
   <ul>
     <li>
-      <a class="v2-term" href="/next/learn/glossary/grch37">{message("next.ui.routes.reference.grch37")}</a>
+      <TermLink term="grch37">{message("next.ui.routes.reference.grch37")}</TermLink>
       {message("next.ui.routes.reference.genome-reference-consortium-human-build-is")} <code>hg19</code>
       {message("next.ui.routes.reference.build-uses-the-same-autosomal-coordinates")}
       <code>chr</code>
       {message("next.ui.routes.reference.prefixes-and-uses-a-different-mitochondrial")}
     </li>
     <li>
-      <a class="v2-term" href="/next/learn/glossary/grch38">{message("next.ui.routes.reference.grch38")}</a>
+      <TermLink term="grch38">{message("next.ui.routes.reference.grch38")}</TermLink>
       {message("next.ui.routes.reference.build-closed-hundreds-of-gaps-added")}
     </li>
     <li>
-      <a class="v2-term" href="/next/learn/glossary/t2t">{message("next.ui.routes.reference.t2t-chm13")}</a>
+      <TermLink term="t2t">{message("next.ui.routes.reference.t2t-chm13")}</TermLink>
       {message("next.ui.routes.reference.telomere-to-telomere-chm13-finished-centromeres")}
     </li>
   </ul>
@@ -51,12 +52,9 @@
     {message("next.ui.routes.reference.closing-gaps-between-grch37-and-grch38")}
   </p>
   <p>
-    {message("next.ui.routes.reference.formats-also-count-differently-inside-one")}<a
-      class="v2-term"
-      href="/next/learn/glossary/bed"
-    >
+    {message("next.ui.routes.reference.formats-also-count-differently-inside-one")}<TermLink term="bed">
       {message("next.ui.routes.reference.bed")}
-    </a>{message("next.ui.routes.reference.starts-at-and-stops-before-the")} <code>0 100</code>
+    </TermLink>{message("next.ui.routes.reference.starts-at-and-stops-before-the")} <code>0 100</code>
     {message("next.ui.routes.reference.equals-vcf-bases")}
   </p>
   <figure data-diagram="reference-builds" class="v2-diagram">
@@ -162,9 +160,9 @@
     title={message("next.ui.routes.reference.coordinate-liftover-versus-realigning-the-reads")}
   />
   <p>
-    <a class="v2-term" href="/next/learn/glossary/liftover">{message("next.ui.routes.reference.liftover")}</a>
+    <TermLink term="liftover">{message("next.ui.routes.reference.liftover")}</TermLink>
     {message("next.ui.routes.reference.translates-vcf-or-chip-coordinates-between")}
-    <a class="v2-term" href="/next/learn/glossary/chain">{message("next.ui.routes.reference.chain-file")}</a>{message(
+    <TermLink term="chain">{message("next.ui.routes.reference.chain-file")}</TermLink>{message(
       "next.ui.routes.reference.but-sites-in-reworked-patches-can"
     )}
   </p>
@@ -178,19 +176,19 @@
 <section class="v2-section" id="cram" tabindex="-1">
   <SectionHeading anchor="cram" title={message("next.ui.routes.reference.why-cram-needs-the-exact-reference")} />
   <p>
-    <a class="v2-term" href="/next/learn/glossary/cram">{message("next.ui.routes.reference.cram")}</a>
+    <TermLink term="cram">{message("next.ui.routes.reference.cram")}</TermLink>
     {message("next.ui.routes.reference.omits-bases-matching-the-reference-and")}
   </p>
   <p>
     {message("next.ui.routes.reference.several-distinct-bundles-share-the-grch38")}
-    <a class="v2-term" href="/next/learn/glossary/hs38">{message("next.ui.routes.reference.hs38")}</a>,
+    <TermLink term="hs38">{message("next.ui.routes.reference.hs38")}</TermLink>,
     <code>hs38d1</code>
     {message("next.ui.routes.reference.needed-by-alex-s-bam-and")} <code>hs38DH</code>{message(
       "next.ui.routes.reference.just-as-grch37-pipelines-use"
     )}
-    <a class="v2-term" href="/next/learn/glossary/hs37d5">{message("next.ui.routes.reference.hs37d5")}</a>
+    <TermLink term="hs37d5">{message("next.ui.routes.reference.hs37d5")}</TermLink>
     {message("next.ui.routes.reference.gordon-s-bam-each-bundle-adds")}
-    <a class="v2-term" href="/next/learn/glossary/decoy">{message("next.ui.routes.reference.decoy")}</a>
+    <TermLink term="decoy">{message("next.ui.routes.reference.decoy")}</TermLink>
     {message("next.ui.routes.reference.contigs-to-catch-stray-reads-record")}
   </p>
 </section>
@@ -209,14 +207,11 @@
   </p>
   <h2>{message("next.ui.routes.reference.key-terms")}</h2>
   <div class="v2-lesson__terms">
-    <a class="v2-link" href="/next/learn/glossary/build">{message("next.ui.routes.reference.build")}</a><a
-      class="v2-link"
-      href="/next/learn/glossary/t2t"
-    >
+    <TermLink term="build">{message("next.ui.routes.reference.build")}</TermLink><TermLink term="t2t">
       {message("next.ui.routes.reference.t2t")}
-    </a><a class="v2-link" href="/next/learn/glossary/liftover">
+    </TermLink><TermLink term="liftover">
       {message("next.ui.routes.reference.liftover")}
-    </a><a class="v2-link" href="/next/learn/glossary/chain">{message("next.ui.routes.reference.chain-file-2")}</a>
+    </TermLink><TermLink term="chain">{message("next.ui.routes.reference.chain-file-2")}</TermLink>
   </div>
   <h2>{message("next.ui.routes.reference.further-reading")}</h2>
   <p>

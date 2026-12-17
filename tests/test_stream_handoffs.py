@@ -7,12 +7,27 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.htslib_helpers import needs_tools, sam_to_bam, vcf_calls
+from tests.fakes.in_process_callers import install_in_process_caller_fakes
+from tests.htslib_helpers import needs_tools, sam_to_bam
+from tests.test_clair3 import (
+    _install_guarded_fast_htslib,
+    _vcf_calls_fast,
+    gpu_call,
+    make_model,
+)
 from tests.test_clair3 import clair3_gpu as clair3_gpu
-from tests.test_clair3 import gpu_call, make_model
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.commands.alignment.output import run_streamed_alignment
 from wgsextract_cli.core.atomic_output import atomic_output_mode
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _fast_caller_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_in_process_caller_fakes(monkeypatch)
+    _install_guarded_fast_htslib(monkeypatch)
 
 
 @needs_tools("samtools")
@@ -173,8 +188,8 @@ def test_1125_failed_gpu_call_preserves_the_entire_callset(
     assert {path: path.read_bytes() for path in paths if path.is_file()} == before
     assert set(clair3_gpu.out.iterdir()) == entries
     if existing:
-        assert vcf_calls(paths[0], region) == clair3_gpu.reads.calls[:1]
-        assert vcf_calls(paths[2], region)
+        assert _vcf_calls_fast(paths[0], region) == clair3_gpu.reads.calls[:1]
+        assert _vcf_calls_fast(paths[2], region)
 
 
 @needs_tools("samtools", "bcftools", "tabix")

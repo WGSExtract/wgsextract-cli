@@ -60,9 +60,21 @@ func normCaseID(id string) string {
 type HistoryPolicy struct {
 	MinJobs  int
 	MaxBytes int64
+	// Explicit preserves caller-supplied zero values (e.g. MinJobs=0 or MaxBytes=0)
+	// instead of substituting package defaults.
+	Explicit bool
 }
 
 func normalizeHistoryPolicy(p HistoryPolicy) HistoryPolicy {
+	if p.Explicit {
+		if p.MinJobs < 0 {
+			p.MinJobs = 0
+		}
+		if p.MaxBytes < 0 {
+			p.MaxBytes = 0
+		}
+		return p
+	}
 	if p.MinJobs < 0 {
 		p.MinJobs = 0
 	}
@@ -83,10 +95,39 @@ type historyEntry struct {
 	detailPlain  JobDetail
 	detailRemote JobDetail
 	finished     string
+	finishedNs   int64
+	finishedSeq  uint64
 	recordMtime  int64
 	recordBytes  int64
 	logBytes     int64
 	keepRecord   bool
+	coverage     *CoverageReceipt
+	sex          *SexReceipt
+}
+
+type coverageIndexKey struct {
+	path      string
+	sizeBytes int64
+}
+
+func coverageReceiptIndexKey(r *CoverageReceipt) (coverageIndexKey, bool) {
+	if r == nil || r.Summary.Scope != "whole_file" || r.Summary.MeanDepth == nil {
+		return coverageIndexKey{}, false
+	}
+	if !isLocalAbsCoveragePath(r.InputPath) || !isLocalAbsCoveragePath(r.RequestedInput) {
+		return coverageIndexKey{}, false
+	}
+	if r.CanonicalPath != "" && !isLocalAbsCoveragePath(r.CanonicalPath) {
+		return coverageIndexKey{}, false
+	}
+	expected := r.InputPath
+	if r.CanonicalPath != "" {
+		expected = r.CanonicalPath
+	}
+	return coverageIndexKey{
+		path:      normCoveragePath(expected),
+		sizeBytes: r.SizeBytes,
+	}, true
 }
 
 // HistoryStore manages durable 0600 job records in <stateDir>/jobs/ through a pinned
@@ -102,7 +143,10 @@ type HistoryStore struct {
 
 	mu             sync.Mutex
 	entries        map[string]*historyEntry
+	coverageIndex  map[coverageIndexKey]map[string]*historyEntry
+	sexIndex       map[coverageIndexKey]map[string]*historyEntry
 	totalBytes     int64
+	maxSeq         uint64
 	rerunOrigins   map[string]struct{}
 	pendingCleanup map[string]struct{}
 	recoveredIDs   []string
@@ -125,7 +169,7 @@ func newHistoryStore(directory string, policy HistoryPolicy, allowed []string, m
 	if maxLogBytes <= 0 {
 		maxLogBytes = DefaultMaxLogBytes
 	}
-	if policy.MinJobs == 0 && policy.MaxBytes == 0 {
+	if !policy.Explicit && policy.MinJobs == 0 && policy.MaxBytes == 0 {
 		policy = HistoryPolicy{
 			MinJobs:  DefaultHistoryMinJobs,
 			MaxBytes: DefaultHistoryMaxBytes,
@@ -153,6 +197,8 @@ func newHistoryStore(directory string, policy HistoryPolicy, allowed []string, m
 		maxLogBytes:    maxLogBytes,
 		now:            nowFn,
 		entries:        make(map[string]*historyEntry),
+		coverageIndex:  make(map[coverageIndexKey]map[string]*historyEntry),
+		sexIndex:       make(map[coverageIndexKey]map[string]*historyEntry),
 		rerunOrigins:   make(map[string]struct{}),
 		pendingCleanup: make(map[string]struct{}),
 	}
@@ -189,6 +235,15 @@ func (h *HistoryStore) RecoveredIDs() []string {
 	return append([]string(nil), h.recoveredIDs...)
 }
 
+// MaxSeq returns the highest persisted monotonic job sequence observed across surviving
+// loaded, admitted, and saved records. Cross-restart monotonicity is relative to surviving
+// persisted records on disk, which suffices for a strict total order over all surviving jobs.
+func (h *HistoryStore) MaxSeq() uint64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.maxSeq
+}
+
 func (h *HistoryStore) recoverAndIndex() error {
 	dirFile, err := h.root.Open(".")
 	if err != nil {
@@ -212,9 +267,10 @@ func (h *HistoryStore) recoverAndIndex() error {
 		}
 	}
 
-	// Phase 2: load durable *.json records, recovering orphaned active jobs as interrupted
-	// (preserving retention protection matching src/wgsextract_cli/server/job_history.py).
-	now := h.now().UTC()
+	// Phase 2a: stream durable *.json records, indexing finished jobs immediately so full
+	// JobRecords are not retained in memory while still tracking the global maxSeq across
+	// all records before recovering orphaned active jobs.
+	var orphans []*JobRecord
 	for _, de := range dirEntries {
 		name := de.Name()
 		if !strings.HasSuffix(name, ".json") {
@@ -228,14 +284,41 @@ func (h *HistoryStore) recoverAndIndex() error {
 		if rerr != nil || rec == nil || rec.ID != jobID {
 			continue
 		}
+		if rec.CreatedSeq > h.maxSeq {
+			h.maxSeq = rec.CreatedSeq
+		}
+		if rec.FinishedSeq > h.maxSeq {
+			h.maxSeq = rec.FinishedSeq
+		}
 		if rec.RerunOf != nil && *rec.RerunOf != "" {
 			h.rerunOrigins[*rec.RerunOf] = struct{}{}
 		}
 		if !rec.Done() {
+			orphans = append(orphans, rec)
+			continue
+		}
+		rec.PrepareReferenceIdentity(h.allowed)
+		h.indexLocked(rec)
+	}
+
+	// Phase 2b: recover orphaned active jobs as interrupted in deterministic creation order
+	// with strictly monotonic FinishedSeq > maxSeq (preserving retention protection matching
+	// src/wgsextract_cli/server/job_history.py).
+	if len(orphans) > 0 {
+		sort.Slice(orphans, func(i, j int) bool {
+			return compareRecordCreatedAsc(orphans[i], orphans[j])
+		})
+		now := h.now().UTC()
+		for _, rec := range orphans {
 			rec.Status = StatusInterrupted
 			if rec.Finished == nil || *rec.Finished == "" {
 				ts := JobTimestamp(now)
 				rec.Finished = &ts
+				rec.FinishedNs = now.UnixNano()
+			}
+			if rec.FinishedSeq == 0 {
+				h.maxSeq++
+				rec.FinishedSeq = h.maxSeq
 			}
 			code := "server_restarted"
 			msg := "The server stopped before the job finished; rerun it to resume from its completed steps."
@@ -252,11 +335,11 @@ func (h *HistoryStore) recoverAndIndex() error {
 				return serr
 			}
 			h.recoveredIDs = append(h.recoveredIDs, rec.ID)
+			rec.PrepareReferenceIdentity(h.allowed)
+			h.indexLocked(rec)
 		}
-		rec.PrepareReferenceIdentity(h.allowed)
-		h.indexLocked(rec)
+		sort.Strings(h.recoveredIDs)
 	}
-	sort.Strings(h.recoveredIDs)
 
 	for originID := range h.rerunOrigins {
 		if entry, ok := h.entries[originID]; ok {
@@ -287,9 +370,18 @@ func (h *HistoryStore) SaveAdmitted(rec *JobRecord) error {
 		if entry, ok := h.entries[origin]; ok {
 			entry.keepRecord = true
 		}
+		if rec.CreatedSeq > h.maxSeq {
+			h.maxSeq = rec.CreatedSeq
+		}
 		return nil
 	}
-	return saveRecordInRoot(h.root, rec)
+	if err := saveRecordInRoot(h.root, rec); err != nil {
+		return err
+	}
+	if rec.CreatedSeq > h.maxSeq {
+		h.maxSeq = rec.CreatedSeq
+	}
+	return nil
 }
 
 // RemoveUnadmittedRecord removes a newly admitted record if admission rolls back before publication.
@@ -383,10 +475,7 @@ func (h *HistoryStore) Summaries(status string) []JobSummary {
 		out = append(out, entry.summary)
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].Created != out[j].Created {
-			return out[i].Created < out[j].Created
-		}
-		return out[i].ID < out[j].ID
+		return compareSummaryCreatedAsc(out[i], out[j])
 	})
 	return out
 }
@@ -407,10 +496,7 @@ func (h *HistoryStore) Details(status string, includeInputs bool) []JobDetail {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].Created != out[j].Created {
-			return out[i].Created < out[j].Created
-		}
-		return out[i].ID < out[j].ID
+		return compareDetailCreatedAsc(out[i], out[j])
 	})
 	return out
 }
@@ -427,10 +513,7 @@ func (h *HistoryStore) RemoteDetails(status string) []JobDetail {
 		out = append(out, cloneJobDetail(entry.detailRemote))
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].Created != out[j].Created {
-			return out[i].Created < out[j].Created
-		}
-		return out[i].ID < out[j].ID
+		return compareDetailCreatedAsc(out[i], out[j])
 	})
 	return out
 }
@@ -458,6 +541,136 @@ func (h *HistoryStore) FinishedIDs() []string {
 		}
 	}
 	sort.Strings(out)
+	return out
+}
+
+// MatchWholeFileCoverageCandidates queries the path+size coverage index for only the
+// requested visible targets, retaining at most maxDigests newest distinct digest
+// candidates per target without cloning CoverageSummary or Chromosomes.
+func (h *HistoryStore) MatchWholeFileCoverageCandidates(
+	targets []CoverageQueryTarget,
+	mtimeMatches func(fileMtimeNs, receiptMtimeNs int64) bool,
+	maxDigests int,
+) map[string][]CoverageCandidate {
+	if h == nil || len(targets) == 0 || maxDigests <= 0 {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.coverageIndex) == 0 {
+		return nil
+	}
+	var out map[string][]CoverageCandidate
+	for _, t := range targets {
+		authPaths := targetAuthorizedPaths(t)
+		if len(authPaths) == 0 {
+			continue
+		}
+		sel := coverageTopDigests{limit: maxDigests}
+		for p := range authPaths {
+			bucket := h.coverageIndex[coverageIndexKey{path: p, sizeBytes: t.SizeBytes}]
+			for _, entry := range bucket {
+				if coverageReceiptMatchesTarget(entry.coverage, t, authPaths, mtimeMatches) {
+					sel.consider(entry.coverage.candidate())
+				}
+			}
+		}
+		if len(sel.items) > 0 {
+			if out == nil {
+				out = make(map[string][]CoverageCandidate)
+			}
+			out[t.Key] = sel.items
+		}
+	}
+	return out
+}
+
+// WholeFileCoverageSummaries clones CoverageSummary only for the requested winning job IDs.
+func (h *HistoryStore) WholeFileCoverageSummaries(jobIDs []string) map[string]CoverageSummary {
+	if h == nil || len(jobIDs) == 0 {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make(map[string]CoverageSummary, len(jobIDs))
+	for _, id := range jobIDs {
+		if _, dup := out[id]; dup {
+			continue
+		}
+		entry := h.entries[id]
+		if entry == nil || entry.coverage == nil {
+			continue
+		}
+		if entry.coverage.Summary.Scope != "whole_file" || entry.coverage.Summary.MeanDepth == nil {
+			continue
+		}
+		out[id] = entry.coverage.Summary.Clone()
+	}
+	return out
+}
+
+// MatchSexCandidates queries the path+size observed-sex index for only the
+// requested visible targets, retaining at most maxDigests newest distinct digest
+// candidates per target.
+func (h *HistoryStore) MatchSexCandidates(
+	targets []CoverageQueryTarget,
+	mtimeMatches func(fileMtimeNs, receiptMtimeNs int64) bool,
+	maxDigests int,
+) map[string][]SexCandidate {
+	if h == nil || len(targets) == 0 || maxDigests <= 0 {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.sexIndex) == 0 {
+		return nil
+	}
+	var out map[string][]SexCandidate
+	for _, t := range targets {
+		authPaths := targetAuthorizedPaths(t)
+		if len(authPaths) == 0 {
+			continue
+		}
+		sel := sexTopDigests{limit: maxDigests}
+		for p := range authPaths {
+			bucket := h.sexIndex[coverageIndexKey{path: p, sizeBytes: t.SizeBytes}]
+			for _, entry := range bucket {
+				if sexReceiptMatchesTarget(entry.sex, t, authPaths, mtimeMatches) {
+					sel.consider(entry.sex.candidate())
+				}
+			}
+		}
+		if len(sel.items) > 0 {
+			if out == nil {
+				out = make(map[string][]SexCandidate)
+			}
+			out[t.Key] = sel.items
+		}
+	}
+	return out
+}
+
+// SexEvidences returns verified observed SexEvidence only for the requested winning job IDs.
+func (h *HistoryStore) SexEvidences(jobIDs []string) map[string]SexEvidence {
+	if h == nil || len(jobIDs) == 0 {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make(map[string]SexEvidence, len(jobIDs))
+	for _, id := range jobIDs {
+		if _, dup := out[id]; dup {
+			continue
+		}
+		entry := h.entries[id]
+		if entry == nil || entry.sex == nil {
+			continue
+		}
+		if !entry.sex.Evidence.Supported() || entry.sex.Evidence.Declared {
+			continue
+		}
+		out[id] = entry.sex.Evidence
+	}
 	return out
 }
 
@@ -611,8 +824,11 @@ func (h *HistoryStore) Prune(release func(jobID string, removeRecord bool) bool)
 }
 
 func entryBefore(a, b *historyEntry) bool {
-	if a.finished != b.finished {
-		return a.finished < b.finished
+	if cmp := compareOrderKey(
+		orderKey{seq: a.finishedSeq, ns: a.finishedNs, ts: a.finished},
+		orderKey{seq: b.finishedSeq, ns: b.finishedNs, ts: b.finished},
+	); cmp != 0 {
+		return cmp < 0
 	}
 	if a.recordMtime != b.recordMtime {
 		return a.recordMtime < b.recordMtime
@@ -640,14 +856,28 @@ func (h *HistoryStore) indexLocked(rec *JobRecord) {
 	_, pinned := h.rerunOrigins[rec.ID]
 	keep := rerunInfo != nil || pinned || rec.BatchMember || keepResultRecord(rec)
 
+	if rec.CreatedSeq > h.maxSeq {
+		h.maxSeq = rec.CreatedSeq
+	}
+	if rec.FinishedSeq > h.maxSeq {
+		h.maxSeq = rec.FinishedSeq
+	}
+
 	finished := rec.Created
+	finishedNs := rec.CreatedNs
+	finishedSeq := rec.CreatedSeq
 	if rec.Finished != nil && *rec.Finished != "" {
 		finished = *rec.Finished
+		finishedNs = rec.FinishedNs
+		finishedSeq = rec.FinishedSeq
 	}
 
 	if prev, ok := h.entries[rec.ID]; ok {
 		h.totalBytes -= prev.recordBytes + prev.logBytes
+		h.unindexCoverageLocked(prev)
+		h.unindexSexLocked(prev)
 	}
+	recMtime := recInfo.ModTime().UnixNano()
 	entry := &historyEntry{
 		id:           rec.ID,
 		status:       rec.Status,
@@ -656,13 +886,83 @@ func (h *HistoryStore) indexLocked(rec *JobRecord) {
 		detailPlain:  rec.Detail(nil, false),
 		detailRemote: rec.RemoteDetail(nil),
 		finished:     finished,
-		recordMtime:  recInfo.ModTime().UnixNano(),
+		finishedNs:   finishedNs,
+		finishedSeq:  finishedSeq,
+		recordMtime:  recMtime,
 		recordBytes:  recBytes,
 		logBytes:     logBytes,
 		keepRecord:   keep,
+		coverage:     ExtractCoverageReceipt(rec, recMtime, false),
+		sex:          ExtractSexReceipt(rec, recMtime, false),
 	}
 	h.entries[rec.ID] = entry
+	h.indexCoverageLocked(entry)
+	h.indexSexLocked(entry)
 	h.totalBytes += entry.recordBytes + entry.logBytes
+}
+
+func (h *HistoryStore) indexSexLocked(entry *historyEntry) {
+	if entry == nil || entry.sex == nil {
+		return
+	}
+	key, ok := sexReceiptIndexKey(entry.sex)
+	if !ok {
+		return
+	}
+	bucket := h.sexIndex[key]
+	if bucket == nil {
+		bucket = make(map[string]*historyEntry)
+		h.sexIndex[key] = bucket
+	}
+	bucket[entry.id] = entry
+}
+
+func (h *HistoryStore) unindexSexLocked(entry *historyEntry) {
+	if entry == nil || entry.sex == nil {
+		return
+	}
+	key, ok := sexReceiptIndexKey(entry.sex)
+	if !ok {
+		return
+	}
+	if bucket := h.sexIndex[key]; bucket != nil {
+		delete(bucket, entry.id)
+		if len(bucket) == 0 {
+			delete(h.sexIndex, key)
+		}
+	}
+}
+
+func (h *HistoryStore) indexCoverageLocked(entry *historyEntry) {
+	if entry == nil || entry.coverage == nil {
+		return
+	}
+	key, ok := coverageReceiptIndexKey(entry.coverage)
+	if !ok {
+		return
+	}
+	bucket := h.coverageIndex[key]
+	if bucket == nil {
+		bucket = make(map[string]*historyEntry)
+		h.coverageIndex[key] = bucket
+	}
+	bucket[entry.id] = entry
+}
+
+func (h *HistoryStore) unindexCoverageLocked(entry *historyEntry) {
+	if entry == nil || entry.coverage == nil {
+		return
+	}
+	key, ok := coverageReceiptIndexKey(entry.coverage)
+	if !ok {
+		return
+	}
+	if bucket := h.coverageIndex[key]; bucket != nil {
+		delete(bucket, entry.id)
+		if len(bucket) == 0 {
+			delete(h.coverageIndex, key)
+		}
+	}
 }
 
 func (h *HistoryStore) deleteIndexLocked(jobID string) {
@@ -671,6 +971,8 @@ func (h *HistoryStore) deleteIndexLocked(jobID string) {
 		if h.totalBytes < 0 {
 			h.totalBytes = 0
 		}
+		h.unindexCoverageLocked(prev)
+		h.unindexSexLocked(prev)
 		delete(h.entries, jobID)
 	}
 }
@@ -789,10 +1091,7 @@ func MergeSummaries(live, saved []JobSummary, status string) []JobSummary {
 		out = append(out, s)
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].Created != out[j].Created {
-			return out[i].Created < out[j].Created
-		}
-		return out[i].ID < out[j].ID
+		return compareSummaryCreatedAsc(out[i], out[j])
 	})
 	return out
 }
@@ -817,10 +1116,7 @@ func MergeDetails(live, saved []JobDetail, status string) []JobDetail {
 		out = append(out, d)
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].Created != out[j].Created {
-			return out[i].Created < out[j].Created
-		}
-		return out[i].ID < out[j].ID
+		return compareDetailCreatedAsc(out[i], out[j])
 	})
 	return out
 }

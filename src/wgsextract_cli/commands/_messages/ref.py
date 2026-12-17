@@ -3,12 +3,12 @@
 CLI_HELP = {
     "cmd_ref-cadd": "Download CADD deleteriousness scores. Includes v1.7 scores for all possible SNVs and gnomAD indels, plus tabix indexes (~85 GB per build).",
     "cmd_ref-gerp": "Download GERP++ conservation bigWigs. Sources are Ensembl for hg38 (~9.6 GB) and UCSC for hg19 (~7.6 GB).",
-    "cmd_ref-index": "Prepare a FASTA file for use by indexing it. This is required before you can align reads or call variants against it.",
-    "cmd_ref-download": "Download a reference FASTA from a URL (--url) to a path (--out). For curated hg19/hg38/T2T genomes use 'ref library --install'.",
-    "cmd_ref-verify": "Ensure your reference genome file isn't corrupted and has all the necessary companion files (indexes, dicts).",
-    "cmd_ref-count-ns": "Calculate the percentage of 'N' (unknown) bases in a genome. Useful for understanding the 'mappability' of different reference builds.",
-    "cmd_ref-gene-map": "Download or delete hg19/hg38 gene maps. They enable VCF filters by gene name and supply RefSeq transcript and exon models to the genome viewer and info gene.",
-    "cmd_ref-library": "Manage catalog reference genomes. See docs/reference-genomes.md.",
+    "cmd_ref-index": "Index a FASTA (.fai, .dict, aligner index), or manage --dense-sa files.",
+    "cmd_ref-list": "List catalog reference genomes and their local library status.",
+    "cmd_ref-get": "Download a catalog reference genome, or a FASTA from --url to --out.",
+    "cmd_ref-remove": "Delete a catalog reference genome and its indexes from the library.",
+    "cmd_ref-check": "Verify a reference FASTA and indexes, or count N bases (--count-ns).",
+    "cmd_ref-gene-map": "Download or delete hg19/hg38 gene maps. They enable VCF filters by gene name and supply RefSeq transcript and exon models to the genome viewer and lookup gene.",
 }
 
 LOG_MESSAGES = {

@@ -21,6 +21,9 @@ from tests.ancestry_helpers import (
     regions_file,
 )
 from tests.htslib_helpers import needs_htslib
+from tests.microarray_template_cache import (
+    packaged_templates as packaged_templates,
+)
 from wgsextract_cli import api
 from wgsextract_cli.core import ancestry_reference, personal_report
 from wgsextract_cli.core.result_card import render_card
@@ -336,7 +339,7 @@ def test_personal_report_shows_the_regions_largest_first(
     result = run_admixture(sample, bam, bootstrap=20, outdir=None)
     assert result.exit_code == 0, result.error
 
-    report = api.report.build(api.ReportParams(workspace=folder))
+    report = api.report.make(api.ReportMakeParams(workspace=folder))
     jsonschema.validate(report.details, personal_report.load_schema())
     section = report.details["sections"]["ancestry"]
     assert {c["k"] for c in section["components"]} == {7, 12}

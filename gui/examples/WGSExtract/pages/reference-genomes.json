@@ -33,8 +33,7 @@
             "arguments": [
               "--json",
               "ref",
-              "library",
-              "--list"
+              "list"
             ],
             "optionalArguments": [
               [
@@ -42,6 +41,7 @@
                 "{{ref_path}}"
               ]
             ],
+            "timeoutSeconds": 120,
             "transform": {
               "module": "transforms/reference-genomes.mjs",
               "export": "items"
@@ -87,8 +87,7 @@
                 "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
                 "arguments": [
                   "ref",
-                  "library",
-                  "--install",
+                  "get",
                   "{{row.code}}",
                   "--ref",
                   "{{ref_path}}"
@@ -143,7 +142,7 @@
                 "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
                 "arguments": [
                   "ref",
-                  "verify",
+                  "check",
                   "--ref",
                   "{{row.ref}}"
                 ]
@@ -170,7 +169,8 @@
                 "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
                 "arguments": [
                   "ref",
-                  "count-ns",
+                  "check",
+                  "--count-ns",
                   "--ref",
                   "{{row.ref}}"
                 ]
@@ -198,8 +198,7 @@
                 "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
                 "arguments": [
                   "ref",
-                  "library",
-                  "--delete",
+                  "remove",
                   "{{row.final}}"
                 ],
                 "optionalArguments": [
@@ -237,8 +236,7 @@
                 "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
                 "arguments": [
                   "ref",
-                  "library",
-                  "--install",
+                  "get",
                   "{{row.code}}",
                   "--ref",
                   "{{ref_path}}"

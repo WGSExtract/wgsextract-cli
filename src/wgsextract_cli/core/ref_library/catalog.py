@@ -3,12 +3,15 @@ from __future__ import annotations
 import csv
 import json
 import logging
+from collections.abc import Mapping, Sequence
 from functools import cache
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from wgsextract_cli.core.constants import MODEL_TAGS_BY_CODE
 from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.utils import WGSExtractError
 
 _ASSETS = absolute_path(__file__).parents[2] / "assets"
 _REFERENCE_TERMS_ALIASES = {
@@ -53,6 +56,55 @@ def _bool_or_none(text: str | None) -> bool | None:
     return None
 
 
+_REF_GENOMES_1 = (
+    "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1"
+)
+_REF_GENOMES_V010 = (
+    "https://github.com/WGSExtract/wgsextract-cli/releases/download/v0.1.0"
+)
+
+# Exact byte sizes of pinned catalog genome assets, used to disclose
+# offline transfer sizes before consent without probing upstream.
+PINNED_GENOME_SIZES: Mapping[str, int] = MappingProxyType(
+    {
+        # reference-genomes-1 (all 20 genome assets)
+        f"{_REF_GENOMES_1}/chm13.draft_v0.9.fasta.gz": 805_798_714,
+        f"{_REF_GENOMES_1}/chm13.draft_v1.0.fasta.gz": 805_800_240,
+        f"{_REF_GENOMES_1}/chm13.draft_v1.1.fasta.gz": 808_068_928,
+        f"{_REF_GENOMES_1}/CHM13v11Y.fa.gz": 814_515_928,
+        f"{_REF_GENOMES_1}/chm13v2.0.fa.gz": 981_185_361,
+        f"{_REF_GENOMES_1}/chm13v2.0_maskedY.fa.gz": 980_387_317,
+        f"{_REF_GENOMES_1}/GCA_009914755.4.fna.gz": 959_871_058,
+        f"{_REF_GENOMES_1}/GCF_011100685.1_UU_Cfam_GSD_1.0_genomic.fna.gz": 797_803_745,
+        f"{_REF_GENOMES_1}/GCF_018350175.1_F.catus_Fca126_mat1.0_genomic.fna.gz": 787_220_705,
+        f"{_REF_GENOMES_1}/GRCh37.primary_assembly.genome.fa.gz": 787_368_397,
+        f"{_REF_GENOMES_1}/GRCh38.primary_assembly.genome.fa.gz": 798_578_621,
+        f"{_REF_GENOMES_1}/hg002xy_v2.7.fasta.gz": 767_708_226,
+        f"{_REF_GENOMES_1}/hg002xy_v2.fasta.gz": 817_919_622,
+        f"{_REF_GENOMES_1}/hg19.fa.gz": 951_822_138,
+        f"{_REF_GENOMES_1}/hg38.fa.gz": 986_299_547,
+        f"{_REF_GENOMES_1}/Homo_sapiens.GRCh37.dna.toplevel.fa.gz": 928_902_106,
+        f"{_REF_GENOMES_1}/Homo_sapiens.GRCh38.dna.toplevel.fa.gz": 847_661_306,
+        f"{_REF_GENOMES_1}/hs37d5.fa.gz": 796_478_636,
+        f"{_REF_GENOMES_1}/hs38a.fna.gz": 818_517_951,
+        f"{_REF_GENOMES_1}/human_g1k_v37.fasta.gz": 787_384_761,
+        # v0.1.0 (all 10 genome assets referenced in seed_genomes.csv)
+        f"{_REF_GENOMES_V010}/GRCh38_Verily_v1.genome.fa.gz": 887_918_831,
+        f"{_REF_GENOMES_V010}/hg19_WGSE.fa.gz": 881_223_138,
+        f"{_REF_GENOMES_V010}/hs37.fa.gz": 883_046_796,
+        f"{_REF_GENOMES_V010}/hs38.fa.gz": 791_434_568,
+        f"{_REF_GENOMES_V010}/hs38d1.fna.gz": 793_091_743,
+        f"{_REF_GENOMES_V010}/hs38d1a.fna.gz": 918_571_700,
+        f"{_REF_GENOMES_V010}/hs38d1c.fa.gz": 888_743_565,
+        f"{_REF_GENOMES_V010}/hs38d1s.fa.gz": 888_163_850,
+        f"{_REF_GENOMES_V010}/hs38d1t.fa.gz": 838_594_016,
+        f"{_REF_GENOMES_V010}/hs38DH.fa.gz": 820_495_369,
+        # JHU CCB T2T PR1 (THG1243v3; upstream-only passive FTP)
+        "ftp://ftp.ccb.jhu.edu/pub/data/Homo_sapiens/PR1/v3.0/Assembly/PR1.fa.gz": 894_597_914,
+    }
+)
+
+
 def load_genomes_from_csv(csv_path: str) -> list[dict[str, Any]]:
     if not Path(csv_path).exists():
         return []
@@ -64,19 +116,21 @@ def load_genomes_from_csv(csv_path: str) -> list[dict[str, Any]]:
                 # Stray spaces in cells (hs38d1a's URL had one) aren't data.
                 row = {k: (v or "").strip() for k, v in raw.items() if k}
                 code = row.get("Pyth Code") or ""
+                url = row.get("URL")
                 genomes.append(
                     {
                         "code": code,
                         "tag": row.get("Model Tag") or MODEL_TAGS_BY_CODE.get(code, ""),
                         "source": row.get("Source"),
                         "final": row.get("Final File Name"),
-                        "url": row.get("URL"),
+                        "url": url,
                         "label": row.get("Library Menu Label"),
                         "description": row.get("Description", ""),
                         "sn_count": _int_or_none(row.get("SN Count")),
                         "md5": row.get("Signature") or "",
                         # SHA-256 of the file at url, when pinned (our mirrors).
                         "sha256": row.get("SHA256", "").lower(),
+                        "size": PINNED_GENOME_SIZES.get(url or ""),
                         # True = Y PARs hard-masked with N; False = Y present & unmasked; None = no Y.
                         "y_par_masked": _bool_or_none(row.get("Y PAR Masked")),
                     }
@@ -96,11 +150,12 @@ FALLBACK_GENOMES: list[dict[str, Any]] = [
         "tag": "hg38h",
         "source": "GitHub",
         "final": "hg38.fa.gz",
-        "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/hg38.fa.gz",
+        "url": f"{_REF_GENOMES_1}/hg38.fa.gz",
         "label": "hg38 (YSEQ)",
         "description": "hg38 (@UCSC; used by YSEQ)",
         "md5": "bd894134bddba260df88a90123a2ee9c",
         "sha256": "362592f9bfeda5e761db0ccf6d8fca9988e2a6a4e22071985e4c86e1a53f7b75",
+        "size": 986_299_547,
         "y_par_masked": False,
     },
     {
@@ -108,11 +163,12 @@ FALLBACK_GENOMES: list[dict[str, Any]] = [
         "tag": "hg19h",
         "source": "GitHub",
         "final": "hg19.fa.gz",
-        "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/hg19.fa.gz",
+        "url": f"{_REF_GENOMES_1}/hg19.fa.gz",
         "label": "hg19 (Yoruba; early Dante)",
         "description": "hg19 Yoruba (@UCSC; used by Dante in 2018)",
         "md5": "ee4efe40ebd6f9468dab89963dcc5b65",
         "sha256": "88c00cae833c581536889748a9eb66f20a3ca6fac0323aec68304a6b3a13adff",
+        "size": 951_822_138,
         "y_par_masked": False,
     },
     {
@@ -120,11 +176,12 @@ FALLBACK_GENOMES: list[dict[str, Any]] = [
         "tag": "T2T CHM13",
         "source": "GitHub",
         "final": "chm13v2.0_maskedY.fa.gz",
-        "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/chm13v2.0_maskedY.fa.gz",
+        "url": f"{_REF_GENOMES_1}/chm13v2.0_maskedY.fa.gz",
         "label": "T2T CHM13 v2.0 (masked Y PAR) (Rec)",
         "description": "T2T CHM13 v2.0 (chm13 v1.1; HG002 Y v2.7 with masked PAR; UCSC SN; @AWS)",
         "md5": "ed9f80c8e04c461cba35dd1b85a2e2e8",
         "sha256": "36b83c984efe3db0ad05065e875e72fdcc56ade32b5c61cbffc14698453125a3",
+        "size": 980_387_317,
         "y_par_masked": True,
     },
     {
@@ -132,11 +189,12 @@ FALLBACK_GENOMES: list[dict[str, Any]] = [
         "tag": "1K37g",
         "source": "GitHub",
         "final": "hs37d5.fa.gz",
-        "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/hs37d5.fa.gz",
+        "url": f"{_REF_GENOMES_1}/hs37d5.fa.gz",
         "label": "hs37d5 (Dante) (Rec)",
         "description": "hs37d5 (1K Genome; @US NIH)",
         "md5": "92c90b84dac3d9d8402bf2f2dbe95961",
         "sha256": "97aaa5476c28aec58c4f0e1f561a76cb47fb2157c4e9d5848cdc9700e08f8159",
+        "size": 796_478_636,
         "y_par_masked": True,
     },
 ]
@@ -149,11 +207,12 @@ PET_GENOMES: list[dict[str, Any]] = [
         "tag": "Dog",
         "source": "GitHub",
         "final": "GCF_011100685.1_UU_Cfam_GSD_1.0_genomic.fna.gz",
-        "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/GCF_011100685.1_UU_Cfam_GSD_1.0_genomic.fna.gz",
+        "url": f"{_REF_GENOMES_1}/GCF_011100685.1_UU_Cfam_GSD_1.0_genomic.fna.gz",
         "label": "Dog (Canis lupus familiaris) UU_Cfam_GSD_1.0 (NCBI)",
         "description": "Dog reference genome (Canis lupus familiaris; @NCBI UU_Cfam_GSD_1.0)",
         "md5": "567b0b7efc021c69f64fe63d85dbc797",
         "sha256": "a0155bdf0166d4ef89d1f013ed300e79d4e2b26db5c9eee942a14b72e408b98a",
+        "size": 797_803_745,
         "y_par_masked": None,
     },
     {
@@ -161,11 +220,12 @@ PET_GENOMES: list[dict[str, Any]] = [
         "tag": "Cat",
         "source": "GitHub",
         "final": "GCF_018350175.1_F.catus_Fca126_mat1.0_genomic.fna.gz",
-        "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-genomes-1/GCF_018350175.1_F.catus_Fca126_mat1.0_genomic.fna.gz",
+        "url": f"{_REF_GENOMES_1}/GCF_018350175.1_F.catus_Fca126_mat1.0_genomic.fna.gz",
         "label": "Cat (Felis catus) Fca126_mat1.0 (NCBI)",
         "description": "Cat reference genome (Felis catus; @NCBI Fca126_mat1.0)",
         "md5": "492b4726909f048464fdd00232f63f47",
         "sha256": "757c1dacf231e7cf0b4b11ef48988fcab1c25e68352a3c5f36a1d4424c23ab98",
+        "size": 787_220_705,
         "y_par_masked": None,
     },
 ]
@@ -258,3 +318,15 @@ def is_y_par_masked(code_or_file: str) -> bool | None:
         if genome["final"] == key or genome["code"] == code_or_file:
             return genome.get("y_par_masked")
     return None
+
+
+def library_mirrors(install: str) -> Sequence[Mapping[str, str]]:
+    genomes = get_available_genomes()
+    choice = install.upper()
+    # A code names the genome on every mirror that hosts it, in catalog order.
+    targets = [g for g in genomes if g["code"].upper() == choice]
+    if not targets and choice.isdigit() and 0 < int(choice) <= len(genomes):
+        targets = [genomes[int(choice) - 1]]
+    if not targets:
+        raise WGSExtractError(f"Genome '{install}' not found in library.")
+    return targets

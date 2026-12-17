@@ -3,6 +3,7 @@ export const WGSE_ICON_NAMES = [
   "chromosome",
   "coverage",
   "dfasta",
+  "fastq",
   "genome",
   "haplogroup",
   "microarray",
@@ -61,30 +62,18 @@ export function fileTagIcon(tag: string): WgseIconName | undefined {
     case "DFASTA":
     case "DFNA":
       return "dfasta";
+    case "FASTQ":
+      return "fastq";
     default:
       return undefined;
   }
 }
 
-const groupIcons: Readonly<Record<string, WgseIconName>> = {
-  Align: "reference-genome",
-  "Long reads": "genome",
-  "Call variants": "vcf",
-  Quality: "coverage",
-  Annotate: "vcf",
-  Extract: "chromosome",
-  Lineage: "haplogroup",
-};
-
-export function toolGroupIcon(group: string): WgseIconName | undefined {
-  return groupIcons[group];
-}
-
 const slugIcons: Readonly<Record<string, WgseIconName>> = {
   // Files
   "merge-reads": "genome",
-  "merge-vcf": "vcf",
   "gvcf-to-vcf": "vcf",
+  "merge-vcf": "vcf",
   "unindex-vcf": "vcf",
   "liftover-raw": "microarray",
   "merge-raw": "microarray",

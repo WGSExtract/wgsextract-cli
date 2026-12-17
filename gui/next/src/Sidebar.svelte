@@ -3,6 +3,7 @@
   import {
     ArrowRightLeft,
     BookOpen,
+    Bug,
     CircleArrowUp,
     Database,
     Eye,
@@ -13,9 +14,9 @@
     Plus,
     Settings,
     SlidersHorizontal,
-    Smartphone,
   } from "@lucide/svelte";
   import Avatar from "./components/Avatar.svelte";
+  import { desktopLocation } from "./desktop-location.ts";
   import WgseIcon from "./icons/WgseIcon.svelte";
   import type { Job } from "./jobs/api.ts";
   import type { RailJob } from "./jobs/rail.ts";
@@ -39,6 +40,7 @@
     route,
     selection,
     settings,
+    reportIssue = false,
     referenceSection,
     tasks,
     programTools,
@@ -56,12 +58,14 @@
     showAbout,
     compact = false,
     remote = false,
+    disconnected = false,
     remoteSignOut,
   }: {
     people: Person[];
     route: string;
     selection: string | null;
     settings: boolean;
+    reportIssue?: boolean;
     referenceSection: ReferenceSection | null;
     tasks: boolean;
     programTools: boolean;
@@ -79,9 +83,12 @@
     showAbout: () => void;
     compact?: boolean;
     remote?: boolean;
+    disconnected?: boolean;
     remoteSignOut?: RemoteSignOutControl;
   } = $props();
 
+  const { installed, remote: locationRemote } = desktopLocation();
+  const canReportIssue = $derived(installed && !remote && !locationRemote());
   const canSwitchUI = Boolean(desktopToken());
   let switching = $state(false);
   let switchError = $state(false);
@@ -160,7 +167,7 @@
       <strong>{batchProgress.label}</strong>
       <progress aria-label={batchProgress.label} max={batchProgress.total} value={batchProgress.complete}></progress>
     </a>
-  {:else if running}<JobProgress {...running} side />{/if}
+  {:else if running}<JobProgress {...running} side {disconnected} />{/if}
 {/snippet}
 
 <nav class="sidebar" aria-label={text.title}>
@@ -228,9 +235,9 @@
     <a class="nav" href="/next/learn" aria-current={learn ? "page" : undefined}>
       <BookOpen size={18} aria-hidden="true" />{text.learn}
     </a>
-    {#if !remote}
-      <a class="nav" href="/next/phone" aria-current={access === "phone" ? "page" : undefined}>
-        <Smartphone size={18} aria-hidden="true" />{accessText.phone.title}
+    {#if canReportIssue}
+      <a class="nav" href="/next/report-issue" aria-current={reportIssue ? "page" : undefined}>
+        <Bug size={18} aria-hidden="true" />{text.reportIssue}
       </a>
     {/if}
     <a class="nav" href="/next/settings" aria-current={settings ? "page" : undefined}>

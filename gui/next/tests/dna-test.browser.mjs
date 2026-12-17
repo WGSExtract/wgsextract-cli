@@ -12,12 +12,56 @@ async function openPage(t) {
   return browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
 }
 
+const installedAadrReferences = () => ({
+  status: {
+    referenceLibrary: { path: "/fixtures/ref", exists: true },
+    referenceGenomeLibrary: { available: true },
+    genomes: [],
+    annotations: {},
+    managedResources: {
+      hg38: { "microarray-targets": "installed" },
+      hg19: { "microarray-targets": "installed" },
+      shared: { aadr: "installed" },
+    },
+    vepCache: { versions: [] },
+  },
+  listing: { genomes: [] },
+  removalAllowed: false,
+  downloadsAvailable: true,
+});
+
+async function triggerJobsPoll(
+  page,
+  getPollCount,
+  urlPattern = /\/(?:v1|api\/next)\/jobs(?:\?.*)?$/,
+  maxBudgetMs = 6_000
+) {
+  const before = getPollCount();
+  const response = page.waitForResponse(urlPattern, { timeout: 5_000 });
+  try {
+    let advanced = 0;
+    while (getPollCount() === before && advanced < maxBudgetMs) {
+      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+      if (getPollCount() > before) break;
+      const step = Math.min(1_000, maxBudgetMs - advanced);
+      await page.clock.fastForward(step);
+      advanced += step;
+    }
+    assert.ok(getPollCount() > before, `Expected jobs poll within ${maxBudgetMs}ms of fake time`);
+    await response;
+  } catch (error) {
+    void response.catch(() => undefined);
+    throw error;
+  }
+}
+
 test(
   "DNA-test restores a non-first library source and submitted formats after navigation",
   { timeout: 45_000 },
   async (t) => {
     const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
     const page = await openPage(t);
+    await page.route("**/api/next/references", (route) => route.fulfill({ json: installedAadrReferences() }));
     const outbound = [];
     page.on("request", (request) => {
       if (!request.url().startsWith(`${url}/`)) outbound.push(request.url());
@@ -126,7 +170,9 @@ test(
     assert.equal(await jobLink.getAttribute("href"), `/next/jobs/${job.id}`);
     await page.getByRole("banner").getByRole("link", { name: person.name, exact: true }).click();
     await page.getByRole("heading", { name: person.name, exact: true }).waitFor();
-    const exportLink = page.getByRole("main").getByRole("link", { name: /^(Microarray files|Make another export)$/ });
+    const exportLink = page
+      .getByRole("main")
+      .getByRole("link", { name: /^(Make microarray files|Make another export)$/ });
     assert.equal(await exportLink.count(), 1, await page.locator("main").innerText());
     // A person-only link restores the earlier source; a file-specific link can override it.
     await page.evaluate(
@@ -160,12 +206,14 @@ test(
     const combinedV5 = page.getByRole("checkbox", { name: "CombinedKit v5", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     const t23v5 = page.getByRole("checkbox", { name: "23andMe · v5", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     const t23v35 = page.getByRole("checkbox", { name: "23andMe · v3+v5", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
+    const aadrHo = page.getByRole("checkbox", { name: "AADR · HOv1", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     const aadr1240k = page.getByRole("checkbox", { name: "AADR · 1240K", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     assert.equal(await combinedV5.isChecked(), true);
     assert.equal(await t23v5.isChecked(), true);
     assert.equal(await t23v35.isChecked(), true);
-    assert.equal(await aadr1240k.isChecked(), false);
+    assert.equal(await aadrHo.isDisabled(), true);
+    assert.equal(await aadr1240k.isDisabled(), true);
     assert.equal(await aadr2m.isDisabled(), true);
 
     const matrix = page.getByRole("group", { name: "Which formats do you need?" });
@@ -187,7 +235,10 @@ test(
           ["FamilyTreeDNA · v1", "Build 36 (NCBI36)"],
           ["FTDNA (Y only) · v4y", "Build 38 (GRCh38)"],
           ["SelfDecode · v1", "Build 38 (GRCh38)"],
-          ["AADR · 2M", "AADR 2M is unavailable until the AADR v66.p1 2M SNP panel (~135 MB) is installed locally."],
+          [
+            "AADR · 2M",
+            "AADR formats (HO, 1240K, 2M) are unavailable until the AADR v66.p1 SNP panels (~38 MB) are installed locally.",
+          ],
         ]) {
           assert.equal(await matrix.getByRole("checkbox", { name, exact: true }).count(), 1);
           const checkbox = nodes.find(
@@ -206,17 +257,27 @@ test(
     });
     assert.equal(await omittedNote.count(), 0);
 
-    // Select all checks all 33 enabled formats and leaves uninstalled AADR 2M unchecked/disabled.
+    // Select all checks all 31 enabled formats and leaves uninstalled AADR panels unchecked/disabled.
     await page.getByRole("button", { name: "Select all" }).click();
-    assert.equal(await matrix.getByRole("checkbox", { checked: true }).count(), 33);
-    await omittedNote.waitFor();
+    assert.equal(await matrix.getByRole("checkbox", { checked: true }).count(), 31);
+    assert.equal(await aadrHo.isChecked(), false);
+    assert.equal(await aadr1240k.isChecked(), false);
     assert.equal(await aadr2m.isChecked(), false);
     assert.equal(await aadr2m.isDisabled(), true);
     const preview = page.getByRole("region", { name: "Output preview" });
     await preview
-      .getByText("30 microarray files · 2 AADR panels (12 PLINK/EIGENSTRAT files)", { exact: true }) // locator-guard: dynamic — composed fixture counts
+      .getByText("31 microarray files", { exact: true }) // locator-guard: dynamic — composed fixture counts
       .waitFor();
     await assertMainFits(page);
+
+    // Once the unified AADR package is installed, HO, 1240K, and 2M all unlock together.
+    await page.route("**/api/next/references", (route) => route.fulfill({ json: installedAadrReferences() }));
+    await page.reload();
+    await page.getByRole("textbox", { name: "Made from" }).fill("/data/matrix.vcf.gz");
+    await aadr1240k.waitFor();
+    assert.equal(await aadrHo.isDisabled(), false);
+    assert.equal(await aadr1240k.isDisabled(), false);
+    assert.equal(await aadr2m.isDisabled(), false);
 
     // Select none clears everything and disables Make the files.
     await page.getByRole("button", { name: "Select none" }).click();
@@ -229,7 +290,7 @@ test(
     await preview.getByText("1 AADR panel (6 PLINK/EIGENSTRAT files)", { exact: true }).waitFor();
     assert.equal(await preview.getByText(/CombinedKit/).count(), 0);
     assert.equal(await omittedNote.count(), 0);
-    await page.getByRole("checkbox", { name: "AADR · HOv1", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
+    await aadrHo.check();
     await preview.getByText("2 AADR panels (12 PLINK/EIGENSTRAT files)", { exact: true }).waitFor();
     assert.equal(await preview.getByText(/CombinedKit/).count(), 0);
 
@@ -389,9 +450,9 @@ test(
     const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     assert.equal(await aadr2m.isDisabled(), true);
 
-    const install = page.getByRole("button", { name: "Install AADR 2M SNP panel…" });
+    const install = page.getByRole("button", { name: "Install AADR SNP panels…" });
     await install.click();
-    const dialog = page.getByRole("dialog", { name: "Download AADR v66.p1 2M SNP panel?" });
+    const dialog = page.getByRole("dialog", { name: "Download AADR v66.p1 SNP panels (HO, 1240K, 2M)?" });
     await dialog.getByText("https://dataverse.harvard.edu", { exact: true }).waitFor(); // locator-guard: dynamic — runtime URL
     await dialog.getByRole("link", { name: "Open Settings" }).waitFor();
     assert.equal(await dialog.getByRole("button", { name: "Allow and download" }).count(), 0);
@@ -407,7 +468,7 @@ test(
     // Once the install job finishes and inventory refreshes, AADR 2M unlocks.
     await aadr2m.and(page.locator(":enabled")).waitFor();
     assert.equal(await aadr2m.getAttribute("aria-describedby"), null);
-    await page.getByText("AADR 2M SNP panel is installed locally.").waitFor();
+    await page.getByText("AADR SNP panels (HO, 1240K, 2M) are installed locally.").waitFor();
 
     await page.getByRole("button", { name: "Select all" }).click();
     const matrix = page.getByRole("group", { name: "Which formats do you need?" });
@@ -492,14 +553,14 @@ test(
 
     await page.goto(`${url}/next/task/microarray`);
     const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
-    const install = page.getByRole("button", { name: "Install AADR 2M SNP panel…" });
+    const install = page.getByRole("button", { name: "Install AADR SNP panels…" });
     const bar = page.locator(".aadr-panel-bar");
 
     for (let i = 0; i < cases.length; i++) {
       index = i;
       const current = cases[i];
       await install.click();
-      const dialog = page.getByRole("dialog", { name: "Download AADR v66.p1 2M SNP panel?" });
+      const dialog = page.getByRole("dialog", { name: "Download AADR v66.p1 SNP panels (HO, 1240K, 2M)?" });
       await dialog.getByRole("button", { name: "Allow and download" }).click();
       await dialog.waitFor({ state: "hidden" });
 
@@ -519,11 +580,13 @@ test(
   async (t) => {
     const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
     const page = await openPage(t);
+    await page.clock.install();
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
     let aadrState = "missing";
     let targetsState = "missing";
+    let jobsPolls = 0;
     const jobList = [];
     const releaseEventStream = Promise.withResolvers();
     t.after(() => releaseEventStream.resolve());
@@ -549,7 +612,10 @@ test(
         },
       })
     );
-    await page.route(/\/api\/next\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route(/\/api\/next\/jobs(?:\?.*)?$/, (route) => {
+      jobsPolls += 1;
+      return route.fulfill({ json: { jobs: jobList } });
+    });
     await page.route("**/api/next/jobs/aadr-return-job*", (route) => {
       const current = jobList.find((item) => item.id === "aadr-return-job");
       return route.fulfill({
@@ -617,8 +683,8 @@ test(
     assert.equal(await run.isDisabled(), true);
 
     // Start AADR install, follow "View job", and return before it finishes.
-    await page.getByRole("button", { name: "Install AADR 2M SNP panel…" }).click();
-    const dialog = page.getByRole("dialog", { name: "Download AADR v66.p1 2M SNP panel?" });
+    await page.getByRole("button", { name: "Install AADR SNP panels…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Download AADR v66.p1 SNP panels (HO, 1240K, 2M)?" });
     await dialog.getByRole("button", { name: "Allow and download" }).click();
     await dialog.waitFor({ state: "hidden" });
 
@@ -635,8 +701,9 @@ test(
     // Complete the AADR install; JobsStore observes ref/aadr succeeding and refreshes inventory without reopening.
     jobList[0] = { ...jobList[0], status: "succeeded", finished: "2026-01-01T00:01:00Z" };
     aadrState = "installed";
+    await triggerJobsPoll(page, () => jobsPolls);
     await aadr2m.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
-    await page.getByText("AADR 2M SNP panel is installed locally.").waitFor();
+    await page.getByText("AADR SNP panels (HO, 1240K, 2M) are installed locally.").waitFor();
 
     // A microarray-targets install started elsewhere finishes in JobsStore, clearing the missing notice and rechecking preflight.
     targetsState = "installed";
@@ -648,6 +715,7 @@ test(
       created: "2026-01-01T00:02:00Z",
       finished: "2026-01-01T00:03:00Z",
     });
+    await triggerJobsPoll(page, () => jobsPolls);
     await missingTargets.waitFor({ state: "hidden", timeout: 12_000 });
     await run.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
   }
@@ -679,17 +747,22 @@ test(
   async (t) => {
     const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
     const page = await openPage(t);
+    await page.clock.install();
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
     let aadrState = "installed";
+    let jobsPolls = 0;
     const jobList = [];
     const estimates = [];
 
     await page.route("**/api/next/references", (route) =>
       route.fulfill({ json: microarrayReferenceInventory(aadrState) })
     );
-    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => {
+      jobsPolls += 1;
+      return route.fulfill({ json: { jobs: jobList } });
+    });
     await page.route("**/v1/ops/microarray", (route) =>
       route.fulfill({ json: { op: "microarray", params: { properties: {} } } })
     );
@@ -715,15 +788,16 @@ test(
     aadrState = "missing";
     jobList.push({
       id: "aadr-uninstall-1",
-      op: "ref/library-delete",
+      op: "ref/remove",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:01:00Z",
       finished: "2026-01-01T00:01:05Z",
     });
+    await triggerJobsPoll(page, () => jobsPolls);
     const formatsError = page.locator("#dna-test-formats-error");
     await formatsError.waitFor({ timeout: 12_000 });
-    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.match(await formatsError.innerText(), /Needs the AADR SNP panels/);
     assert.equal(await aadr2m.isDisabled(), true);
     assert.equal(await aadr2m.isChecked(), false);
     assert.equal(await run.isDisabled(), true);
@@ -740,6 +814,7 @@ test(
       created: "2026-01-01T00:02:00Z",
       finished: "2026-01-01T00:02:05Z",
     });
+    await triggerJobsPoll(page, () => jobsPolls);
     await aadr2m.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
     await formatsError.waitFor({ state: "hidden", timeout: 12_000 });
     await run.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
@@ -753,7 +828,7 @@ test(
   "DNA-test can start a new export after a failed manual submission, but not while it is active",
   { timeout: 45_000 },
   async (t) => {
-    const url = await startPreview(t, ["--mock-guided"]);
+    const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
     const page = await openPage(t);
     let release;
     const finish = new Promise((resolve) => {
@@ -787,7 +862,7 @@ test(
   "#1992: the DNA-test action stays in view and directs blocked estimates to the local repair",
   { timeout: 30_000 },
   async (t) => {
-    const url = await startPreview(t, ["--mock-guided"]);
+    const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
     const page = await openPage(t);
     await page.setViewportSize({ width: 1100, height: 620 });
     const input = "/data/unindexed.bam";
@@ -825,7 +900,7 @@ test(
 );
 
 test("#1992: an unconfirmed export only resends the same job ID and settings", { timeout: 30_000 }, async (t) => {
-  const url = await startPreview(t, ["--mock-guided"]);
+  const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
   const page = await openPage(t);
   page.setDefaultTimeout(12_000);
   await page.addInitScript(() => {
@@ -862,11 +937,13 @@ test(
   async (t) => {
     const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
     const page = await openPage(t);
+    await page.clock.install();
     page.setDefaultTimeout(12_000);
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
     let aadrState = "installed";
+    let jobsPolls = 0;
     const jobList = [];
     const attempts = [];
     const estimates = [];
@@ -874,7 +951,10 @@ test(
     await page.route("**/api/next/references", (route) =>
       route.fulfill({ json: microarrayReferenceInventory(aadrState) })
     );
-    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => {
+      jobsPolls += 1;
+      return route.fulfill({ json: { jobs: jobList } });
+    });
     await page.route("**/api/next/jobs/*?connect=1", (route) =>
       route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
     );
@@ -912,24 +992,25 @@ test(
     aadrState = "missing";
     jobList.push({
       id: "aadr-delete-2238",
-      op: "ref/library-delete",
+      op: "ref/remove",
       lane: "download",
       status: "succeeded",
       created: "2026-01-01T00:01:00Z",
       finished: "2026-01-01T00:01:05Z",
     });
-    await page.getByText(/AADR 2M is unavailable until/).waitFor();
+    await triggerJobsPoll(page, () => jobsPolls);
+    await page.getByText(/AADR formats \(HO, 1240K, 2M\) are unavailable until/).waitFor();
     await findJob.click();
 
     const resend = page.getByRole("button", { name: "Resend export" });
     await resend.waitFor();
     const formatsError = page.locator("#dna-test-formats-error");
     await formatsError.waitFor();
-    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.match(await formatsError.innerText(), /Needs the AADR SNP panels/);
     assert.equal(await resend.isDisabled(), true);
     assert.equal(await findJob.isVisible(), true);
     assert.equal(await findJob.isDisabled(), false);
-    assert.equal(await page.getByRole("button", { name: "Install AADR 2M SNP panel…" }).isDisabled(), false);
+    assert.equal(await page.getByRole("button", { name: "Install AADR SNP panels…" }).isDisabled(), false);
     assert.equal(await page.getByRole("checkbox", { name: "23andMe · v5", exact: true }).isDisabled(), true); // locator-guard: dynamic — runtime DNA-test format label
     assert.equal(await sourceInput.inputValue(), "/data/aadr-uncertain.vcf.gz");
     assert.equal(attempts.length, 1);
@@ -945,6 +1026,7 @@ test(
       created: "2026-01-01T00:02:00Z",
       finished: "2026-01-01T00:02:05Z",
     });
+    await triggerJobsPoll(page, () => jobsPolls);
     await formatsError.waitFor({ state: "hidden" });
     await resend.and(page.locator(":enabled")).waitFor();
 
@@ -965,6 +1047,7 @@ test(
       created: "2026-01-01T00:03:00Z",
       finished: "2026-01-01T00:03:05Z",
     });
+    await triggerJobsPoll(page, () => jobsPolls);
     await formatsError.waitFor({ state: "hidden" });
     await resend.and(page.locator(":enabled")).click();
     const link = page.getByRole("link", { name: "View job" });
@@ -1075,11 +1158,13 @@ test(
   async (t) => {
     const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
     const page = await openPage(t);
+    await page.clock.install();
     page.setDefaultTimeout(12_000);
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
     let aadrState = "installed";
+    let jobsPolls = 0;
     let holdSlowRead = false;
     let slowReadStartedResolve;
     const slowReadStarted = new Promise((resolve) => {
@@ -1103,7 +1188,10 @@ test(
       }
       return route.fulfill({ json: microarrayReferenceInventory(aadrState) });
     });
-    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => {
+      jobsPolls += 1;
+      return route.fulfill({ json: { jobs: jobList } });
+    });
     await page.route("**/api/next/jobs/*?connect=1", (route) =>
       route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
     );
@@ -1143,6 +1231,7 @@ test(
       created: "2026-01-01T00:01:00Z",
       finished: "2026-01-01T00:01:05Z",
     });
+    await triggerJobsPoll(page, () => jobsPolls);
     await slowReadStarted;
     aadrState = "missing";
     const countAtClick = referencesCount;
@@ -1153,7 +1242,7 @@ test(
     releaseSlowRead();
     const formatsError = page.locator("#dna-test-formats-error");
     await formatsError.waitFor();
-    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.match(await formatsError.innerText(), /Needs the AADR SNP panels/);
     assert.equal(await resend.isDisabled(), true);
     assert.equal(attempts.length, 1);
     assert.ok(referencesCount >= countAtClick + 1);
@@ -1166,12 +1255,14 @@ test(
   async (t) => {
     const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
     const page = await openPage(t);
+    await page.clock.install();
     page.setDefaultTimeout(12_000);
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
     let aadrState = "installed";
     let failReferences = false;
+    let jobsPolls = 0;
     const jobList = [];
     const attempts = [];
     const estimates = [];
@@ -1180,7 +1271,10 @@ test(
       if (failReferences) return route.fulfill({ status: 503, json: { error: "inventory unavailable" } });
       return route.fulfill({ json: microarrayReferenceInventory(aadrState) });
     });
-    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => {
+      jobsPolls += 1;
+      return route.fulfill({ json: { jobs: jobList } });
+    });
     await page.route("**/api/next/jobs/*?connect=1", (route) =>
       route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
     );
@@ -1238,8 +1332,8 @@ test(
     // Retrying once inventory is reachable reveals the removed panel and keeps Resend blocked.
     failReferences = false;
     await retry.click();
-    await formats.getByRole("button", { name: "Install AADR 2M SNP panel…" }).and(page.locator(":enabled")).waitFor();
-    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    await formats.getByRole("button", { name: "Install AADR SNP panels…" }).and(page.locator(":enabled")).waitFor();
+    assert.match(await formatsError.innerText(), /Needs the AADR SNP panels/);
     assert.equal(await retry.count(), 0);
     assert.equal(await resend.isDisabled(), true);
     assert.equal(attempts.length, 1);
@@ -1254,6 +1348,7 @@ test(
       created: "2026-01-01T00:02:00Z",
       finished: "2026-01-01T00:02:05Z",
     });
+    await triggerJobsPoll(page, () => jobsPolls);
     await formatsError.waitFor({ state: "hidden" });
     await resend.and(page.locator(":enabled")).click();
     const link = page.getByRole("link", { name: "View job" });

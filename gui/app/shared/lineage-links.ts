@@ -1,34 +1,62 @@
+import { defaultPolicy, type LineageLinkTemplate } from "./policy.js";
+
 /**
- * Public external links for Y-DNA and mtDNA haplogroup results (YFull YTree/MTree and HRAS).
+ * Public external links for Y-DNA and mtDNA haplogroup results (YFull YTree/MTree, HRAS, and FTDNA).
  *
  * Single mapping from lineage operation IDs to links, and strict server-side URL validation
- * so only canonical YFull/HRAS destinations containing only the URL-encoded haplogroup name
+ * so only canonical policy-configured destinations containing only the URL-encoded haplogroup name
  * can be opened after network consent.
  */
 
 export type LineageKind = "y" | "mt";
-export type LineageExternalLinkId = "yfull" | "hras";
+export type LineageExternalLinkId = "yfull" | "hras" | "ftdna";
 export type LineageExternalLink = { id: LineageExternalLinkId; href: string };
+
+const lineagePolicy = defaultPolicy().network_links.lineage_links;
 
 const LINEAGE_OP_KIND: Readonly<Record<string, LineageKind>> = {
     "lineage/y": "y",
     "lineage/mt": "mt",
 };
 
-const UNKNOWN_HAPLOGROUPS = new Set([
-    "na",
-    "n/a",
-    "unknown",
-    "none",
-    "unclassified",
-    "undetermined",
-    "-",
-    ".",
-    "..",
-    "?",
-]);
+const UNKNOWN_HAPLOGROUPS: ReadonlySet<string> = new Set(
+    lineagePolicy.unknown_haplogroups.map((item) => item.toLowerCase()),
+);
 
-const MAX_HAPLOGROUP_LENGTH = 128;
+const MAX_HAPLOGROUP_LENGTH = lineagePolicy.max_haplogroup_length;
+
+const yTemplatesById: ReadonlyMap<string, LineageLinkTemplate> = new Map(
+    lineagePolicy.y_templates.map((tpl) => [tpl.id, tpl]),
+);
+const mtTemplatesById: ReadonlyMap<string, LineageLinkTemplate> = new Map(
+    lineagePolicy.mt_templates.map((tpl) => [tpl.id, tpl]),
+);
+
+const ALLOWED_LINK_ID_SET: ReadonlySet<string> = new Set<LineageExternalLinkId>(["yfull", "hras", "ftdna"]);
+
+function isLineageExternalLinkId(id: string): id is LineageExternalLinkId {
+    return ALLOWED_LINK_ID_SET.has(id);
+}
+
+interface CompiledLineageTemplate {
+    readonly prefix: string;
+    readonly suffix: string;
+}
+
+const COMPILED_TEMPLATES: readonly CompiledLineageTemplate[] = [
+    ...lineagePolicy.y_templates,
+    ...lineagePolicy.mt_templates,
+].map((tpl) => {
+    const marker = "{haplogroup}";
+    const idx = tpl.url_template.indexOf(marker);
+    if (idx < 0) {
+        throw new Error(`Lineage link template ${tpl.id} is missing ${marker}`);
+    }
+    return {
+        prefix: tpl.url_template.slice(0, idx),
+        suffix: tpl.url_template.slice(idx + marker.length),
+    };
+});
 
 function hasControlChar(value: string): boolean {
     for (let index = 0; index < value.length; index += 1) {
@@ -82,21 +110,23 @@ export function lineageKindForOp(op: string | undefined): LineageKind | undefine
     return LINEAGE_OP_KIND[op];
 }
 
-/** Build YFull and HRAS links containing only the URL-encoded haplogroup name. */
+/** Build YFull, HRAS, and FTDNA links containing only the URL-encoded haplogroup name. */
 export function lineageExternalLinks(kind: LineageKind, haplogroup: unknown): LineageExternalLink[] {
     const cleaned = normalizeHaplogroup(haplogroup);
     if (!cleaned) return [];
     const encoded = encodeHaplogroup(cleaned);
-    if (kind === "mt") {
-        return [
-            { id: "yfull", href: `https://www.yfull.com/mtree/${encoded}/` },
-            { id: "hras", href: `https://hras.yseq.net/?dna_type=mt&hg=${encoded}` },
-        ];
+    const ids = kind === "mt"
+        ? (lineagePolicy.tree_link_ids_mt["default"] ?? [])
+        : (lineagePolicy.tree_link_ids_y["default"] ?? []);
+    const templates = kind === "mt" ? mtTemplatesById : yTemplatesById;
+    const links: LineageExternalLink[] = [];
+    for (const id of ids) {
+        if (!isLineageExternalLinkId(id)) continue;
+        const tpl = templates.get(id);
+        if (!tpl) continue;
+        links.push({ id, href: tpl.url_template.replace("{haplogroup}", encoded) });
     }
-    return [
-        { id: "yfull", href: `https://www.yfull.com/tree/${encoded}/` },
-        { id: "hras", href: `https://hras.yseq.net/?dna_type=y&hg=${encoded}` },
-    ];
+    return links;
 }
 
 /** Return the normalized haplogroup identifier used for external links, preferring
@@ -124,9 +154,6 @@ export function resultLineageLinks(
     return lineageExternalLinks(kind, target);
 }
 
-const yfullPathPattern = /^\/(tree|mtree)\/([^/]+)\/$/;
-const hrasSearchPattern = /^\?dna_type=(y|mt)&hg=([^&]+)$/;
-const ftdnaPathPattern = /^\/(y-dna|mtdna)\/([^/]+)\/tree$/;
 const theytreePathPattern = /^\/tree\/([^/]+)$/;
 
 function canonicalHaplogroupSegment(encoded: string): string | undefined {
@@ -142,7 +169,7 @@ function canonicalHaplogroupSegment(encoded: string): string | undefined {
     return canonical === encoded ? canonical : undefined;
 }
 
-/** Accept only canonical YFull YTree/MTree, HRAS, FamilyTreeDNA Discover, or TheYtree haplogroup URLs with no extra parameters. */
+/** Accept only canonical policy-configured YFull, HRAS, FamilyTreeDNA Discover, or TheYtree haplogroup URLs with no extra parameters. */
 export function lineageLinkUrl(value: unknown): URL | undefined {
     if (typeof value !== "string") return undefined;
     let parsed: URL;
@@ -161,23 +188,14 @@ export function lineageLinkUrl(value: unknown): URL | undefined {
     ) {
         return undefined;
     }
-    if (parsed.hostname === "www.yfull.com" && parsed.search === "") {
-        const match = yfullPathPattern.exec(parsed.pathname);
-        if (!match?.[1] || !match[2]) return undefined;
-        const canonical = canonicalHaplogroupSegment(match[2]);
-        return canonical ? new URL(`https://www.yfull.com/${match[1]}/${canonical}/`) : undefined;
-    }
-    if (parsed.hostname === "hras.yseq.net" && parsed.pathname === "/") {
-        const match = hrasSearchPattern.exec(parsed.search);
-        if (!match?.[1] || !match[2]) return undefined;
-        const canonical = canonicalHaplogroupSegment(match[2]);
-        return canonical ? new URL(`https://hras.yseq.net/?dna_type=${match[1]}&hg=${canonical}`) : undefined;
-    }
-    if (parsed.hostname === "discover.familytreedna.com" && parsed.search === "") {
-        const match = ftdnaPathPattern.exec(parsed.pathname);
-        if (!match?.[1] || !match[2]) return undefined;
-        const canonical = canonicalHaplogroupSegment(match[2]);
-        return canonical ? new URL(`https://discover.familytreedna.com/${match[1]}/${canonical}/tree`) : undefined;
+    for (const { prefix, suffix } of COMPILED_TEMPLATES) {
+        if (!value.startsWith(prefix) || !value.endsWith(suffix)) continue;
+        if (value.length <= prefix.length + suffix.length) continue;
+        const encoded = suffix.length > 0
+            ? value.slice(prefix.length, -suffix.length)
+            : value.slice(prefix.length);
+        const canonical = canonicalHaplogroupSegment(encoded);
+        if (canonical) return new URL(`${prefix}${canonical}${suffix}`);
     }
     if (parsed.hostname === "www.theytree.com" && parsed.search === "") {
         if (parsed.pathname === "/mttree/") {

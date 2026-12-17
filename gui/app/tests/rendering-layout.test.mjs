@@ -6,24 +6,70 @@ import { parseIconMapToml } from "../dist/shared/icon-map.js";
 import { parseJsonWithComments } from "../dist/shared/json-comments.js";
 import { localizationLabels, localizeManifest, parseTomlStrings } from "../dist/shared/localization.js";
 import { visibleActions } from "../dist/shared/ui-mode.js";
-import { loadManifestFromRoot } from "../dist/web/src/server/bundle-loader.js";
+import { loadManifestFromRoot } from "./manifest-fixture.mjs";
+
+let cachedClientView;
+const wgsExtractRoot = new URL("../../examples/WGSExtract/", import.meta.url);
+let cachedWgsExtractManifest;
+const cachedLocaleLabels = new Map();
+
+function loadWgsExtractManifest() {
+  cachedWgsExtractManifest ??= loadManifestFromRoot(fileURLToPath(wgsExtractRoot));
+  return cachedWgsExtractManifest;
+}
+
+function loadBuiltinLabels(locale) {
+  let labels = cachedLocaleLabels.get(locale);
+  if (!labels) {
+    const table = parseTomlStrings(readFileSync(new URL(`../../resources/BuiltinStrings/strings.${locale}.toml`, import.meta.url), "utf8"));
+    labels = localizationLabels(table);
+    cachedLocaleLabels.set(locale, labels);
+  }
+  return labels;
+}
 
 async function clientView() {
   globalThis.localStorage = { getItem() { return null; }, setItem() {} };
   globalThis.window = { innerHeight: 900 };
-  const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-  Object.assign(state, createInitialState(), { labels: { chooseButtonTitle: "Choose..." } });
-  return {
-    state,
-    ...(await import("../dist/web/src/client/view/actions.js")),
-    ...(await import("../dist/web/src/client/view/checkbox-group.js")),
-    ...(await import("../dist/web/src/client/view/controls.js")),
-    ...(await import("../dist/web/src/client/view/library-list.js")),
-    ...(await import("../dist/web/src/client/view/page.js")),
-    ...(await import("../dist/web/src/client/view/settings.js")),
-    ...(await import("../dist/web/src/client/view/shell.js")),
-    ...(await import("../dist/web/src/client/terminal.js")),
-  };
+  if (!cachedClientView) {
+    const [
+      { createInitialState, state },
+      actions,
+      checkboxGroup,
+      controls,
+      libraryList,
+      page,
+      settings,
+      shell,
+      terminal,
+    ] = await Promise.all([
+      import("../dist/web/src/client/state.js"),
+      import("../dist/web/src/client/view/actions.js"),
+      import("../dist/web/src/client/view/checkbox-group.js"),
+      import("../dist/web/src/client/view/controls.js"),
+      import("../dist/web/src/client/view/library-list.js"),
+      import("../dist/web/src/client/view/page.js"),
+      import("../dist/web/src/client/view/settings.js"),
+      import("../dist/web/src/client/view/shell.js"),
+      import("../dist/web/src/client/terminal.js"),
+    ]);
+    cachedClientView = {
+      createInitialState,
+      view: {
+        state,
+        ...actions,
+        ...checkboxGroup,
+        ...controls,
+        ...libraryList,
+        ...page,
+        ...settings,
+        ...shell,
+        ...terminal,
+      },
+    };
+  }
+  Object.assign(cachedClientView.view.state, cachedClientView.createInitialState(), { labels: { chooseButtonTitle: "Choose..." } });
+  return cachedClientView.view;
 }
 
 test("every WGSExtract page and titled section has a platform-mode icon", () => {
@@ -114,7 +160,7 @@ test("#1974: action estimates show units and speak the approximate duration in t
     ["fr", 90, "≈ 1 h 30 min", "Durée estimée : environ 1 heure et 30 minutes"],
   ]) {
     state.localizationCode = locale;
-    state.labels = localizationLabels(parseTomlStrings(readFileSync(new URL(`../../resources/BuiltinStrings/strings.${locale}.toml`, import.meta.url), "utf8")));
+    state.labels = loadBuiltinLabels(locale);
     const html = renderActions([{ id: "run", title: "Run", estimatedDurationMinutes: minutes }], {}, { pageID: "page", sectionID: "commands" });
     assert.ok(html.replaceAll(/\u00a0|\u202f/g, " ").includes(`aria-label="${spoken}"`), html);
     assert.ok(html.includes(`<span>${visible}</span>`), html);
@@ -123,9 +169,8 @@ test("#1974: action estimates show units and speak the approximate duration in t
 
 test("#1974: Basic names goals, Advanced names tools, and Haplogroup Analysis has one primary button", async () => {
   const { renderActions } = await clientView();
-  const root = new URL("../../examples/WGSExtract/", import.meta.url);
-  const table = parseTomlStrings(readFileSync(new URL("strings/strings.en.toml", root), "utf8"));
-  const manifest = localizeManifest(await loadManifestFromRoot(fileURLToPath(root)), table);
+  const table = parseTomlStrings(readFileSync(new URL("strings/strings.en.toml", wgsExtractRoot), "utf8"));
+  const manifest = localizeManifest(await loadWgsExtractManifest(), table);
   const haplogroups = manifest.pages.find(({ id }) => id === "info-bam").sections.find(({ id }) => id === "haplogroup-analysis");
   const microarray = manifest.pages.find(({ id }) => id === "dna-test-files").sections.find(({ id }) => id === "microarray-formats");
   for (const [mode, admixture, y, mt, dnaFiles] of [
@@ -148,8 +193,7 @@ test("#1974: Basic names goals, Advanced names tools, and Haplogroup Analysis ha
 
 test("#1984 DNA-test files shows only the chosen input and keeps the output override in Advanced", async () => {
   const { state, renderSection } = await clientView();
-  const root = new URL("../../examples/WGSExtract/", import.meta.url);
-  state.manifest = await loadManifestFromRoot(fileURLToPath(root));
+  state.manifest = await loadWgsExtractManifest();
   const page = state.manifest.pages.find(({ id }) => id === "dna-test-files");
   const inputs = page.sections.find(({ id }) => id === "inputs");
 
@@ -174,8 +218,7 @@ test("#1984 DNA-test files shows only the chosen input and keeps the output over
 
 test("#1974: the primary Example Datasets button follows the requested download", async () => {
   const { renderActions } = await clientView();
-  const root = new URL("../../examples/WGSExtract/", import.meta.url);
-  const manifest = await loadManifestFromRoot(fileURLToPath(root));
+  const manifest = await loadWgsExtractManifest();
   const section = manifest.pages.find(({ id }) => id === "datasets").sections.find(({ id }) => id === "example-datasets");
   const actions = visibleActions(section.actions, "advanced");
   for (const [tag, all, expected] of [
@@ -335,11 +378,9 @@ test("Reference Data Path shows the resolved folder without rewriting its worksp
 test("setup steps name their kind in words, never the manifest id", async () => {
   // Owner request: Settings showed internal step kinds such as "setupScript" and "pathTool".
   const { setupStepKinds } = await import("../dist/shared/setup-step-kinds.js");
-  const { localizationLabels, parseTomlStrings } = await import("../dist/shared/localization.js");
   const { state, renderSetupStatusSection } = await clientView();
   for (const locale of ["en", "de"]) {
-    const table = parseTomlStrings(readFileSync(new URL(`../../resources/BuiltinStrings/strings.${locale}.toml`, import.meta.url), "utf8"));
-    state.labels = localizationLabels(table);
+    state.labels = loadBuiltinLabels(locale);
     state.manifest = {
       id: "demo", pages: [],
       setup: { steps: [...setupStepKinds, "futureKind"].map((kind) => ({ id: kind, kind, label: kind, value: "x" })) },
@@ -905,108 +946,12 @@ test("library list row actions keep disabled notes in tooltips instead of duplic
   assert.match(html, /<span id="action-status-[^"]+" hidden>Linux only\.<\/span>/);
 });
 
-test("Settings renders storage summary and per-folder size badges next to movable workspace folders", async (t) => {
+test("Settings renders storage summary and per-folder size badges next to movable workspace folders", async () => {
   const { state } = await clientView();
   const { renderSettingsStorageSection } = await import("../dist/web/src/client/view/settings.js");
   const { renderWorkspaceLocationRows } = await import("../dist/web/src/client/view/workspace-location.js");
   const { renderConfigSetting } = await import("../dist/web/src/client/view/config-editor.js");
   const { clearStorageSummaryCache, ensureStorageSummary } = await import("../dist/web/src/client/operations-data.js");
-  const { linkSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync, rmSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const path = await import("node:path");
-  const { computeStorageSummary, directorySizeBytes } = await import("../dist/web/src/server/storage-usage.js");
-  const { registerUsersWorkspace } = await import("../dist/web/src/server/users-workspace.js");
-
-  const tempRoot = mkdtempSync(path.join(tmpdir(), "wgse-storage-"));
-  t.after(() => rmSync(tempRoot, { recursive: true, force: true }));
-
-  // Verify hardlink deduplication, exclusions, and following a symlinked root directory.
-  const scanDir = path.join(tempRoot, "scan");
-  const subDir = path.join(scanDir, "sub");
-  mkdirSync(subDir, { recursive: true });
-  writeFileSync(path.join(scanDir, "a.bin"), Buffer.alloc(2048));
-  linkSync(path.join(scanDir, "a.bin"), path.join(scanDir, "a-hardlink.bin"));
-  writeFileSync(path.join(subDir, "b.bin"), Buffer.alloc(1024));
-  assert.equal(await directorySizeBytes(scanDir), 3072);
-  assert.equal(await directorySizeBytes(scanDir, [subDir]), 2048);
-  const linkDir = path.join(tempRoot, "scan-link");
-  symlinkSync(scanDir, linkDir, "junction");
-  assert.equal(await directorySizeBytes(linkDir), 3072);
-
-  // Verify computeStorageSummary derives movable folders server-side, expands {{usersWorkspace}},
-  // respects WGSEXTRACT_APP_DIR, and avoids double-counting nested roots or external folders.
-  const appSupport = path.join(tempRoot, "app-support");
-  const bundleRoot = path.join(appSupport, "bundle");
-  const usersWs = path.join(tempRoot, "users-ws");
-  const appDir = path.join(tempRoot, "checkout");
-  const externalRef = path.join(tempRoot, "external-ref");
-  mkdirSync(path.join(appSupport, "runtime"), { recursive: true });
-  mkdirSync(bundleRoot, { recursive: true });
-  mkdirSync(path.join(usersWs, "output"), { recursive: true });
-  mkdirSync(path.join(appDir, ".pixi"), { recursive: true });
-  mkdirSync(externalRef, { recursive: true });
-  writeFileSync(path.join(appSupport, "settings.json"), Buffer.alloc(500));
-  writeFileSync(path.join(appDir, ".pixi", "env.bin"), Buffer.alloc(4000));
-  writeFileSync(path.join(usersWs, "output", "out.bin"), Buffer.alloc(3000));
-  writeFileSync(path.join(externalRef, "ref.bin"), Buffer.alloc(7000));
-  writeFileSync(
-    path.join(usersWs, "config.toml"),
-    `output_dir = "{{usersWorkspace}}/output"\nreference_library = ${JSON.stringify(externalRef)}\n`,
-    "utf8",
-  );
-  registerUsersWorkspace(bundleRoot, usersWs);
-  const manifest = {
-    id: "demo",
-    pages: [{
-      id: "settings",
-      sections: [{
-        id: "paths",
-        controls: [{
-          id: "wgs_settings",
-          kind: "configEditor",
-          configFile: { path: "{{usersWorkspace}}/config.toml", format: "toml" },
-          settings: [
-            { id: "out", key: "output_dir", kind: "path", moveContents: true },
-            { id: "ref", key: "reference_library", kind: "path", moveContents: true },
-          ],
-        }],
-      }],
-    }],
-  };
-  const prevAppDir = process.env.WGSEXTRACT_APP_DIR;
-  process.env.WGSEXTRACT_APP_DIR = appDir;
-  try {
-    const computed = await computeStorageSummary(manifest, bundleRoot, appSupport);
-    assert.equal(computed.appData.bytes, 500);
-    assert.equal(computed.runtime.bytes, 4000);
-    assert.equal(computed.workspace.path, usersWs);
-    assert.equal(computed.folders.output_dir.path, path.join(usersWs, "output"));
-    assert.equal(computed.folders.output_dir.bytes, 3000);
-    assert.equal(computed.folders.reference_library.path, externalRef);
-    assert.equal(computed.folders.reference_library.bytes, 7000);
-    // totalBytes = appData (500) + runtime (4000) + workspace (output + config.toml) + externalRef (7000).
-    assert.equal(computed.totalBytes, computed.appData.bytes + computed.runtime.bytes + computed.workspace.bytes + 7000);
-  } finally {
-    if (prevAppDir === undefined) delete process.env.WGSEXTRACT_APP_DIR;
-    else process.env.WGSEXTRACT_APP_DIR = prevAppDir;
-  }
-
-  // Genomes kept inside the reference data (the WGSE v4 layout) are sized as genomes, not again as reference data.
-  const nestedGenomes = path.join(externalRef, "genomes");
-  mkdirSync(nestedGenomes, { recursive: true });
-  writeFileSync(path.join(nestedGenomes, "hs38.fa.gz"), Buffer.alloc(9000));
-  writeFileSync(
-    path.join(usersWs, "config.toml"),
-    `reference_library = ${JSON.stringify(externalRef)}
-reference_genome_library = ${JSON.stringify(nestedGenomes)}
-`,
-    "utf8",
-  );
-  manifest.pages[0].sections[0].controls[0].settings.push({ id: "genomes", key: "reference_genome_library", kind: "path", moveContents: true });
-  const nested = await computeStorageSummary(manifest, bundleRoot, appSupport);
-  assert.equal(nested.folders.reference_library.bytes, 7000);
-  assert.equal(nested.folders.reference_genome_library.bytes, 9000);
-  assert.equal(nested.totalBytes, nested.appData.bytes + nested.runtime.bytes + nested.workspace.bytes + 7000 + 9000);
 
   // Verify ensureStorageSummary invokes its targeted in-place callback instead of full re-render,
   // does not infinite-loop on error, and clears cleanly for retry.
@@ -1022,16 +967,16 @@ reference_genome_library = ${JSON.stringify(nestedGenomes)}
     state.setupRun = null;
     state.workspaceMove = null;
     ensureStorageSummary("k1", () => { settledCalls += 1; });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(fetchCalls, 1);
     assert.equal(settledCalls, 1);
     ensureStorageSummary("k1", () => { settledCalls += 1; });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(fetchCalls, 1, "a failed key must not re-fetch on re-render");
     assert.equal(settledCalls, 1);
     clearStorageSummaryCache();
     ensureStorageSummary("k1", () => { settledCalls += 1; });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(fetchCalls, 2, "clearing the cache allows retrying");
     assert.equal(settledCalls, 2);
   } finally {

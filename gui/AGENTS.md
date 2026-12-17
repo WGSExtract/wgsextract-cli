@@ -30,6 +30,10 @@ logic in shared TypeScript or the Node backend, not the Tauri shell.
 - For Next UI changes, run `npm --prefix gui/next run format` from the root
   before committing; `just gui-lint` runs the
   [Next UI quality checks](devdocs/developer_setup.md#next-ui-quality-checks).
+- For responsive layout and UI performance audits against a live `/next/` server,
+  run `npm --prefix gui/next run audit:ui -- --url http://127.0.0.1:<port>`
+  instead of writing one-off Playwright scripts; use `npm --prefix gui/next run test:browser:fast`
+  (or `node --test --test-concurrency=2` on targeted `*.browser.mjs` files) for faster local browser checks.
 - After changing the Tauri shell or packaging, run `just gui-ci` from the
   root and `make build-tauri` from `gui/` to verify the desktop build.
   For packaging changes, also run `make package` from `gui/` to verify

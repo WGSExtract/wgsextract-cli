@@ -1,6 +1,6 @@
 """Bounded platform, read-pairing and mapper planning for T2T YFull realignment.
 
-Shared between ``core.optional_tools`` (``deps ready``) and
+Shared between ``core.optional_tools`` (``tools ready``) and
 ``server.preflight_yfull`` (``/estimate``) so both agree with ``run_realign()``
 without importing from ``wgsextract_cli.commands``.
 """
@@ -13,11 +13,11 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import IO, Literal, NamedTuple
 
-from wgsextract_cli.core import dependencies, execution_context
+from wgsextract_cli.core import dependencies, execution_context, read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
 from wgsextract_cli.core.alignment.read_counts import (
     UNPAIRED_SAMPLE_LIMIT,
@@ -39,7 +39,11 @@ from wgsextract_cli.core.artifact_facts import (
 )
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.process_registry import managed_process, run_captured
-from wgsextract_cli.core.ref_library.assets import MAX_INDEX_BYTES
+from wgsextract_cli.core.ref_library.assets import (
+    MAX_INDEX_BYTES,
+    reference_genomes_dir,
+    resolve_reference_library,
+)
 from wgsextract_cli.core.ref_library.bounded import resolve_bounded_cram_source
 from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
 from wgsextract_cli.core.tool_commands import _tool_command_parts
@@ -561,6 +565,41 @@ def yfull_realign_mappers(
         path, header, contigs=contigs, reference=source_ref, can_sample=can_sample
     )
     return resolve_yfull_mappers(plan)
+
+
+# The catalog's T2T CHM13 v2.0 (install code T2Tv20), the build yFull reads.
+T2T_CODE = "T2Tv20"
+T2T_FASTA = "chm13v2.0_maskedY.fa.gz"
+T2T_FALLBACK_FASTAS = ("chm13v2.0.fa.gz",)
+
+
+def find_t2t_reference(
+    ref: PathInput | None,
+    *,
+    allowed: Callable[[Path], bool] | None = None,
+) -> Path | None:
+    """Installed T2T CHM13 v2.0 FASTA in the genomes folder of the reference
+    library (``ref``'s, when it names a directory), or ``None`` when absent.
+    Never returns another build."""
+    may_read = allowed or read_scope.may_follow
+    ref_path = Path(os.path.expanduser(os.fspath(ref))) if ref else None
+    ref_dir = (
+        ref_path
+        if ref_path is not None and may_read(ref_path) and ref_path.is_dir()
+        else None
+    )
+    libraries = [resolve_reference_library()]
+    if ref_dir is not None:
+        libraries.insert(0, str(ref_dir))
+    folders = [Path(reference_genomes_dir(lib)) for lib in libraries]
+    if ref_dir is not None:
+        folders.insert(0, ref_dir)
+    for folder in dict.fromkeys(folders):
+        for name in (T2T_FASTA, *T2T_FALLBACK_FASTAS):
+            candidate = folder / name
+            if may_read(candidate) and candidate.is_file():
+                return candidate
+    return None
 
 
 def yfull_realign_mapper(

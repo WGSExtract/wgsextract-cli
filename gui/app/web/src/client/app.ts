@@ -23,7 +23,7 @@ import { renderAlreadyRunDialog } from "./view/already-run.js";
 import { renderPrerequisitesDialog } from "./view/prerequisites.js";
 import { bindConfirmationFocus, renderConfirmationDialog } from "./view/confirmation.js";
 import { renderPage, renderPagePreview } from "./view/page.js";
-import { bindSetupPromptFocus, renderSetupGlobalStatusBar, renderSetupPromptDialog, setupHasNeverRun, setupNeedsAttention, setupPageID } from "./view/setup.js";
+import { bindSetupPromptFocus, renderSetupGlobalStatusBar, renderSetupPromptDialog, setupHasNeverRun, setupPageID } from "./view/setup.js";
 import { renderBundleHeader, renderNavigation, renderUIModeSwitch } from "./view/shell.js";
 import { renderSelectionBadge } from "./view/selection-badge.js";
 import { renderAboutDialog } from "./view/about.js";
@@ -42,6 +42,7 @@ import { bindTerminalEvents } from "./terminal-events.js";
 import { bindUpdateEvents } from "./update-events.js";
 import { bindWorkspaceLocationControls } from "./workspace-location.js";
 import { bindResultEvents } from "./result-events.js";
+import { mountBuildBanner } from "./build-banner.js";
 const app: HTMLElement = (() => {
     const el = document.querySelector<HTMLElement>("#app");
     if (!el) {
@@ -89,6 +90,7 @@ const initialDevReloadId = document.querySelector<HTMLMetaElement>('meta[name="g
 if (initialDevReloadId) {
     installDevReload(initialDevReloadId);
 }
+mountBuildBanner();
 await bootstrap();
 async function bootstrap(locale?: string): Promise<boolean> {
     const serial = ++bootstrapSerial;
@@ -118,6 +120,7 @@ async function bootstrap(locale?: string): Promise<boolean> {
         // At launch, or when a loaded bundle changes the mode; a reload in the same mode (a language change, say) keeps the pane as it was.
         applyUIModeTerminalVisibilityIfChanged();
         state.setupRun = bundle.bundleState?.setupRun ?? null;
+        state.cliRuntimeReady = bundle.cliRuntimeReady === true;
         state.appVersion = bundle.appVersion ?? "";
         state.appVersionDev = bundle.appVersionDev === true;
         state.workspaceLocation = bundle.workspaceLocation ?? null;
@@ -233,12 +236,17 @@ function render() {
     app.classList.toggle("sidebar-hidden", !state.isSidebarVisible);
     const showBundleLoader = shouldRenderInPageBundleLoader(manifest.hideBundleLoader);
     app.classList.toggle("bundle-action-visible", showBundleLoader);
-    app.classList.toggle("setup-needed", setupNeedsAttention());
     const activeTerminalID = activeTerminalEntryID();
     hideFloatingTooltip();
     const invocations: ActionInvocations = new Map();
     beginActionPrecheckRender();
     try {
+        const pageHTML = activePage
+            ? networkAllowed(state.networkSettings, "explicit") ? renderPage(activePage, invocations) : renderPagePreview(activePage)
+            : "";
+        const pagePromptsSetup = pageHTML.includes("data-page-setup-required") || pageHTML.includes("data-run-setup");
+        const globalSetupBanner = renderSetupGlobalStatusBar(pagePromptsSetup);
+        app.classList.toggle("setup-needed", Boolean(globalSetupBanner));
         app.innerHTML = `
     ${state.isSidebarVisible
         ? `<aside class="sidebar">
@@ -253,10 +261,8 @@ function render() {
     <div class="detail-shell">
       ${showBundleLoader ? renderBundleActionBar() : ""}
       ${renderBundleStateStaleBanner()}
-      ${renderSetupGlobalStatusBar()}
-      <main class="page-panel" data-page-panel-id="${escapeAttribute(activePage?.id ?? "")}">${activePage
-          ? networkAllowed(state.networkSettings, "explicit") ? renderPage(activePage, invocations) : renderPagePreview(activePage)
-          : ""}</main>
+      ${globalSetupBanner}
+      <main class="page-panel" data-page-panel-id="${escapeAttribute(activePage?.id ?? "")}">${pageHTML}</main>
       ${state.isTerminalVisible ? `<div class="terminal-resizer" data-terminal-resizer role="separator" aria-orientation="horizontal" aria-label="${escapeAttribute(desktopText("desktop.resizeTerminal"))}" tabindex="0"></div>` : ""}
       ${renderTerminalPane()}
     </div>

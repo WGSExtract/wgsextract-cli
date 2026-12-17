@@ -10,6 +10,7 @@ import (
 )
 
 func TestTailBufferTruncationAndUTF8Boundary(t *testing.T) {
+	t.Parallel()
 	buf := NewTailBuffer(5)
 	if buf.Truncated() {
 		t.Fatal("expected initial Truncated() == false")
@@ -37,6 +38,7 @@ func TestTailBufferTruncationAndUTF8Boundary(t *testing.T) {
 }
 
 func TestTemplateInterpolationAndValidation(t *testing.T) {
+	t.Parallel()
 	ctx := CommandContext{
 		BundleRootPath: "/bundle",
 		FieldValues: map[string]any{
@@ -99,6 +101,7 @@ func TestTemplateInterpolationAndValidation(t *testing.T) {
 }
 
 func TestResolveBundlePathRejectsTraversal(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if _, err := ResolveBundlePath("../outside.sh", root); err == nil {
 		t.Fatal("expected traversal path to be rejected")
@@ -117,6 +120,7 @@ func TestResolveBundlePathRejectsTraversal(t *testing.T) {
 }
 
 func TestLoadRealWGSExtractManifest(t *testing.T) {
+	t.Parallel()
 	bundleDir := filepath.Clean(filepath.Join("..", "..", "..", "gui", "examples", "WGSExtract"))
 	if _, err := os.Stat(filepath.Join(bundleDir, "manifest.json")); err != nil {
 		t.Skipf("WGSExtract example bundle not present at %s: %v", bundleDir, err)
@@ -159,6 +163,7 @@ func TestLoadRealWGSExtractManifest(t *testing.T) {
 }
 
 func TestFileStateChecksOnlineOnlyBeforeOpening(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	// Create a file with an invalid/unreadable header or valid VCF text; if online-only returns true,
 	// FileStateValues MUST NOT open the file or parse its gVCF content.

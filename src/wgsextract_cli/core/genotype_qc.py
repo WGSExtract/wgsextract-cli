@@ -16,6 +16,12 @@ from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
 
 from wgsextract_cli.core import sample_workspace
+from wgsextract_cli.core._confidence_rules import (
+    GENOTYPE_DEPTH_HELP as DEPTH_HELP,
+)
+from wgsextract_cli.core._confidence_rules import (
+    _non_negative as _non_negative,
+)
 from wgsextract_cli.core.alignment.cram_counts import (
     cram_container_totals,
     multi_ref_contigs,
@@ -52,22 +58,6 @@ def _depth_thresholds(min_depth: float | None) -> tuple[float, float]:
         return min_depth, min_depth
     configured = typed_settings()
     return configured.qc_min_diploid_depth, configured.qc_min_haploid_depth
-
-
-DEPTH_HELP = (
-    "Warn below this mean depth for this run; 0 disables (default: config "
-    "qc_min_diploid_depth 15, or qc_min_haploid_depth 3 for chrY/mtDNA)"
-)
-
-
-def _non_negative(text: str) -> float:
-    try:
-        value = float(text)
-    except ValueError:
-        value = -1.0
-    if not value >= 0:
-        raise argparse.ArgumentTypeError(f"must be a non-negative number: {text!r}")
-    return value
 
 
 def add_depth_argument(parser: argparse.ArgumentParser) -> None:
@@ -330,7 +320,7 @@ def target_depths(
     try:
         found = _cached_depths(alignment, outdir, n_basis or "")
         if found is not None:
-            depths, source = found, "cached `info --detailed` metrics"
+            depths, source = found, "cached `inspect --detailed` metrics"
         else:
             counted = _counted_depths(alignment, outdir, ref, n_lengths or {})
             if counted is None:
@@ -563,7 +553,7 @@ def warn_low_depth(
     if found is None or not any(t in found[0] for t in targets):
         logging.info(
             f"Mean depth of {Path(alignment).name} isn't known without reading it; "
-            "`wgsextract info --detailed` caches it for the low-coverage check."
+            "`wgsextract inspect --detailed` caches it for the low-coverage check."
         )
         return None
     depths, source, male = found

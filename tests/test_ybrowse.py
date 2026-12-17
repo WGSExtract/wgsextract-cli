@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import needs_htslib, run_wgsextract, sam_to_bam
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_htslib, sam_to_bam
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core import ybrowse
 from wgsextract_cli.core.config import settings
@@ -248,7 +249,7 @@ def synthetic_y(_synthetic_y_by_name, request):
     [
         ["call", "y", "--ybrowse"],
         # With a FASTA too, its calls stay temporary: the yBrowse VCF is the VCF.
-        ["extract", "region", "--target", "y", "--formats", "vcf,fasta", "--ybrowse"],
+        ["reads", "region", "--target", "y", "--formats", "vcf,fasta", "--ybrowse"],
     ],
 )
 def test_actual_targeted_call_preserves_called_gt_and_allele_specific_names(

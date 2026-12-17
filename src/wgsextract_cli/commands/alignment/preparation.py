@@ -30,6 +30,7 @@ from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
 )
+from wgsextract_cli.core.gatk_engines import resolve_gatk_tool
 from wgsextract_cli.core.genome_library import pair_stem
 from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.native_aligners import (
@@ -352,7 +353,8 @@ def _bwa_setup(
             output_profile=job.output_profile or "default",
             duplicate_marking=(
                 "gatk-flow"
-                if job.platform == "ultima" and get_tool_path("gatk") is not None
+                if job.platform == "ultima"
+                and get_tool_path(resolve_gatk_tool()[0]) is not None
                 else None
             ),
         )

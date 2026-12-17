@@ -36,7 +36,7 @@ test("#2201: format matrix and Recommended preset match Classic dna-test-files.j
     readFileSync(new URL("../../examples/WGSExtract/pages/dna-test-files.json", import.meta.url), "utf8")
   ) as {
     sections: Array<{
-      controls?: Array<{ id: string; options?: Array<{ id: string; selected?: boolean }> }>;
+      controls?: Array<{ id: string; options?: Array<{ id: string; selected?: boolean; footnote?: string }> }>;
     }>;
   };
   const control = classic.sections
@@ -48,11 +48,55 @@ test("#2201: format matrix and Recommended preset match Classic dna-test-files.j
     control.options.map((option) => option.id)
   );
   assert.deepEqual(
+    Object.fromEntries(
+      microarrayFormatSpecs.flatMap((spec) => ("footnote" in spec && spec.footnote ? [[spec.id, spec.footnote]] : []))
+    ),
+    Object.fromEntries(
+      control.options.filter((option) => option.footnote).map((option) => [option.id, option.footnote])
+    )
+  );
+  assert.deepEqual(
     recommendedMicroarrayFormats,
     control.options.filter((option) => option.selected).map((option) => option.id)
   );
   assert.deepEqual(recommendedMicroarrayFormats, ["all", "23andme_v5", "23andme_v35"]);
   assert.deepEqual(defaultDnaOptions.selected, ["all", "23andme_v5", "23andme_v35"]);
+});
+
+test("#2692: 23andMe v2 is labeled v2 (Build 36) and non-GRCh37 footnotes match CLI formats.py", () => {
+  const byId = new Map(microarrayFormatSpecs.map((spec) => [spec.id, spec]));
+  assert.equal(byId.get("23andme_v2")?.version, "v2");
+
+  const cliSource = readFileSync(
+    new URL("../../../src/wgsextract_cli/core/microarray/formats.py", import.meta.url),
+    "utf8"
+  );
+  const buildToFootnote: Record<string, string> = { NCBI36: "build36", GRCh38: "build38" };
+  const templateBuildByName = new Map<string, string>();
+  for (const [, templateName, build] of cliSource.matchAll(/"([^"]+)":\s*\{[^}]*"build":\s*"(NCBI36|GRCh38)"/g)) {
+    const mapped = build ? buildToFootnote[build] : undefined;
+    if (templateName && mapped) templateBuildByName.set(templateName, mapped);
+  }
+  const aliasBlock = cliSource.match(/FORMAT_ALIASES\s*=\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
+  const templateByCliId = new Map<string, string>();
+  for (const [, cliId, templateName] of aliasBlock.matchAll(/"([^"]+)":\s*"([^"]+)"/g)) {
+    if (cliId && templateName) templateByCliId.set(cliId, templateName);
+  }
+  assert.ok(templateBuildByName.size > 0 && templateByCliId.size > 0);
+
+  const expectedFromCli = Object.fromEntries(
+    microarrayFormatSpecs.flatMap((spec) => {
+      const target = templateByCliId.get(spec.id);
+      const footnote = target ? templateBuildByName.get(target) : undefined;
+      return footnote ? [[spec.id, footnote]] : [];
+    })
+  );
+  const actualFootnotes = Object.fromEntries(
+    microarrayFormatSpecs.flatMap((spec) => ("footnote" in spec && spec.footnote ? [[spec.id, spec.footnote]] : []))
+  );
+  assert.deepEqual(actualFootnotes, expectedFromCli);
+  assert.equal(actualFootnotes["23andme_v2"], "build36");
+  assert.equal(actualFootnotes.selfdecode, "build38");
 });
 
 test("recommendedMicroarraySummary names the recommended formats in preset order", () => {
@@ -87,13 +131,15 @@ test("#2201: presets select Recommended, All (excluding uninstalled AADR 2M), an
   assert.deepEqual(presetSelection("none", { aadr2mInstalled: true }), []);
 
   const without2m = presetSelection("all", { aadr2mInstalled: false });
-  assert.equal(without2m.length, 33);
-  assert.ok(without2m.includes("aadr_ho"));
-  assert.ok(without2m.includes("aadr_1240k"));
+  assert.equal(without2m.length, 31);
+  assert.ok(!without2m.includes("aadr_ho"));
+  assert.ok(!without2m.includes("aadr_1240k"));
   assert.ok(!without2m.includes("aadr_2m"));
 
   const with2m = presetSelection("all", { aadr2mInstalled: true });
   assert.equal(with2m.length, 34);
+  assert.ok(with2m.includes("aadr_ho"));
+  assert.ok(with2m.includes("aadr_1240k"));
   assert.ok(with2m.includes("aadr_2m"));
 });
 
@@ -133,8 +179,8 @@ test("DNA-test export uses canonical format order and never opts into downloads"
   }
 });
 
-test("#2201: AADR opt-in emits bundled panels offline, gates AADR 2M, and includes AADR metadata only when selected", () => {
-  assert.deepEqual(
+test("#2201: AADR opt-in gates all AADR panels (HO, 1240K, 2M) and includes AADR metadata only when selected", () => {
+  assert.equal(
     dnaRequest({
       ...options,
       selected: ["aadr_1240k", "aadr_ho", "aadr_2m"],
@@ -142,9 +188,19 @@ test("#2201: AADR opt-in emits bundled panels offline, gates AADR 2M, and includ
       aadrSex: "F",
       aadr2mInstalled: false,
     }),
+    undefined
+  );
+  assert.deepEqual(
+    dnaRequest({
+      ...options,
+      selected: ["aadr_1240k", "aadr_ho", "aadr_2m"],
+      aadrSampleId: "sample_01",
+      aadrSex: "F",
+      aadr2mInstalled: true,
+    }),
     {
       input: "/samples/input.vcf.gz",
-      formats: "aadr_ho,aadr_1240k",
+      formats: "aadr_ho,aadr_1240k,aadr_2m",
       call_reasons: false,
       sample: "S2",
       aadr_sample_id: "sample_01",
@@ -159,14 +215,19 @@ test("#2201: AADR opt-in emits bundled panels offline, gates AADR 2M, and includ
     sample: "S2",
   });
   assert.deepEqual(filterEnabledFormats(["aadr_2m", "23andme_v5"], { aadr2mInstalled: false }), ["23andme_v5"]);
-  assert.deepEqual(filterEnabledFormats(["AADR_2M", "aadr-2m", "23andme_v5"], { aadr2mInstalled: false }), [
-    "23andme_v5",
-  ]);
-  assert.deepEqual(unavailableFormats(["23andme_v5", "aadr_2m", "AADR-2M"], { aadr2mInstalled: false }), [
-    "aadr_2m",
-    "AADR-2M",
-  ]);
-  assert.deepEqual(unavailableFormats(["aadr_2m"], { aadr2mInstalled: true }), []);
+  assert.deepEqual(
+    filterEnabledFormats(["AADR_2M", "aadr-2m", "aadr_1240k+ho", "aadr_1240k_ho", "23andme_v5"], {
+      aadr2mInstalled: false,
+    }),
+    ["23andme_v5"]
+  );
+  assert.deepEqual(
+    unavailableFormats(["23andme_v5", "aadr_2m", "AADR-2M", "aadr_1240k+ho", "aadr_1240k_ho"], {
+      aadr2mInstalled: false,
+    }),
+    ["aadr_2m", "AADR-2M", "aadr_1240k+ho", "aadr_1240k_ho"]
+  );
+  assert.deepEqual(unavailableFormats(["aadr_2m", "aadr_1240k+ho", "aadr_1240k_ho"], { aadr2mInstalled: true }), []);
   const nonAadr = dnaRequest({ ...options, aadrSampleId: "ignored", aadrSex: "M" });
   assert.equal(nonAadr?.aadr_sample_id, undefined);
   assert.equal(nonAadr?.aadr_sex, undefined);
@@ -180,17 +241,32 @@ test("#2201: AADR sample label validation matches CLI rule and blocks invalid la
   for (const invalid of ["research 01", "-sample", "_sample", ".sample", "a" + "0".repeat(39), "sample/1", "café"]) {
     assert.match(aadrSampleIdError(invalid) ?? "", /1–39 ASCII letters, digits, dots, underscores, or hyphens/);
   }
-  assert.equal(dnaRequest({ ...options, selected: ["aadr_1240k"], aadrSampleId: "research 01" }), undefined);
-  assert.equal(dnaRequest({ ...options, selected: ["aadr_1240k"], aadrSampleId: "-bad" }), undefined);
-  assert.equal(dnaRequest({ ...options, selected: ["aadr_1240k"], aadrSampleId: "a".repeat(40) }), undefined);
-  assert.deepEqual(dnaRequest({ ...options, selected: ["aadr_1240k"], aadrSampleId: "  research_01  " }), {
-    input: "/samples/input.vcf.gz",
-    formats: "aadr_1240k",
-    call_reasons: false,
-    sample: "S2",
-    aadr_sample_id: "research_01",
-  });
-  assert.equal(dnaRequest({ ...options, selected: ["aadr_1240k"], aadrSampleId: "   " })?.aadr_sample_id, undefined);
+  assert.equal(
+    dnaRequest({ ...options, selected: ["aadr_1240k"], aadrSampleId: "research 01", aadr2mInstalled: true }),
+    undefined
+  );
+  assert.equal(
+    dnaRequest({ ...options, selected: ["aadr_1240k"], aadrSampleId: "-bad", aadr2mInstalled: true }),
+    undefined
+  );
+  assert.equal(
+    dnaRequest({ ...options, selected: ["aadr_1240k"], aadrSampleId: "a".repeat(40), aadr2mInstalled: true }),
+    undefined
+  );
+  assert.deepEqual(
+    dnaRequest({ ...options, selected: ["aadr_1240k"], aadrSampleId: "  research_01  ", aadr2mInstalled: true }),
+    {
+      input: "/samples/input.vcf.gz",
+      formats: "aadr_1240k",
+      call_reasons: false,
+      sample: "S2",
+      aadr_sample_id: "research_01",
+    }
+  );
+  assert.equal(
+    dnaRequest({ ...options, selected: ["aadr_1240k"], aadrSampleId: "   ", aadr2mInstalled: true })?.aadr_sample_id,
+    undefined
+  );
   // Invalid AADR sample label does not block consumer-only exports where AADR metadata is omitted.
   assert.deepEqual(dnaRequest({ ...options, selected: ["23andme_v5"], aadrSampleId: "research 01" }), {
     input: "/samples/input.vcf.gz",
@@ -205,7 +281,7 @@ test("#2201: referenceResourceRevision tracks succeeded reference jobs and ignor
   assert.equal(
     referenceResourceRevision([
       { id: "probe-1", op: "ref/status", status: "succeeded" },
-      { id: "probe-2", op: "ref/library-list", status: "succeeded" },
+      { id: "probe-2", op: "ref/list", status: "succeeded" },
       { id: "running-aadr", op: "ref/aadr", status: "running" },
       { id: "failed-targets", op: "ref/microarray-targets", status: "failed" },
       { id: "export-1", op: "microarray", status: "succeeded" },
@@ -215,14 +291,14 @@ test("#2201: referenceResourceRevision tracks succeeded reference jobs and ignor
   const rev = referenceResourceRevision([
     { id: "targets-1", op: "ref/microarray-targets", status: "succeeded" },
     { id: "aadr-2", op: "ref/aadr", status: "succeeded" },
-    { id: "lib-3", op: "ref/library", status: "succeeded" },
+    { id: "lib-3", op: "ref/get", status: "succeeded" },
     { id: "probe-3", op: "ref/status", status: "succeeded" },
   ]);
   assert.equal(rev, "aadr-2,lib-3,targets-1");
   // Order-independent.
   assert.equal(
     referenceResourceRevision([
-      { id: "lib-3", op: "ref/library", status: "succeeded" },
+      { id: "lib-3", op: "ref/get", status: "succeeded" },
       { id: "targets-1", op: "ref/microarray-targets", status: "succeeded" },
       { id: "aadr-2", op: "ref/aadr", status: "succeeded" },
     ]),
@@ -324,14 +400,23 @@ test("DNA-test export accepts the backend's BGZF VCF extension", () => {
 });
 
 test("#2238: microarrayResourceError validates saved format strings and arrays against AADR 2M availability", () => {
-  assert.match(microarrayResourceError("23andme_v5,aadr_2m", { aadr2mInstalled: false }) ?? "", /AADR 2M/);
-  assert.match(microarrayResourceError(["23andme_v5", "AADR-2M"], { aadr2mInstalled: false }) ?? "", /AADR 2M/);
+  assert.match(microarrayResourceError("23andme_v5,aadr_2m", { aadr2mInstalled: false }) ?? "", /AADR SNP panels/);
+  assert.match(microarrayResourceError(["23andme_v5", "AADR-2M"], { aadr2mInstalled: false }) ?? "", /AADR SNP panels/);
+  assert.match(
+    microarrayResourceError(["23andme_v5", "aadr_1240k+ho"], { aadr2mInstalled: false }) ?? "",
+    /AADR SNP panels/
+  );
+  assert.match(
+    microarrayResourceError(["23andme_v5", "aadr_1240k_ho"], { aadr2mInstalled: false }) ?? "",
+    /AADR SNP panels/
+  );
   assert.match(
     microarrayResourceError("23andme_v5,aadr_2m", { aadr2mInstalled: true, checkFailed: true }) ?? "",
     /Couldn’t check installed data/
   );
   assert.equal(microarrayResourceError("23andme_v5", { aadr2mInstalled: true, checkFailed: true }), undefined);
   assert.equal(microarrayResourceError("23andme_v5,aadr_2m", { aadr2mInstalled: true }), undefined);
-  assert.equal(microarrayResourceError("23andme_v5,aadr_1240k", { aadr2mInstalled: false }), undefined);
+  assert.match(microarrayResourceError("23andme_v5,aadr_1240k", { aadr2mInstalled: false }) ?? "", /AADR/);
+  assert.equal(microarrayResourceError("23andme_v5,aadr_1240k", { aadr2mInstalled: true }), undefined);
   assert.equal(microarrayResourceError(undefined, { aadr2mInstalled: false }), undefined);
 });

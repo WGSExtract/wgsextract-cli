@@ -15,17 +15,21 @@ minimap2 cases live in the sibling test_native_aligners_* modules.
 
 import json
 import random
+import shlex
 import shutil
 from argparse import Namespace
 from functools import cache
 from pathlib import Path
 
+import psutil
 import pytest
 
-from tests.fake_tool_launchers import only_tools, python_tool
+from tests.alignment_test_helpers import _args as _realign_args
+from tests.alignment_test_helpers import _old_alignment
+from tests.fake_tool_launchers import HOST_IS_WINDOWS, only_tools, python_tool
 from tests.fakes.fast_collate import install_fast_samtools_collate
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
-from tests.htslib_helpers import run_wgsextract, write_fasta
+from tests.htslib_helpers import write_fasta
 from tests.prepared_data import (
     cacheable_tool,
     copy_prepared,
@@ -33,9 +37,8 @@ from tests.prepared_data import (
     sparse_truncate,
 )
 from tests.test_alignment_commands import _programs, _samtools, _short_reads
-from tests.test_realign import _args as _realign_args
-from tests.test_realign import _old_alignment
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_run_wgsextract
 from wgsextract_cli.commands import realign
 from wgsextract_cli.core import bwa_mem2, native_aligners, results
 from wgsextract_cli.core.alignment import bwa_index
@@ -47,6 +50,9 @@ from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.utils import UsageError
 
 GIB = 1024**3
+_BASH = None if HOST_IS_WINDOWS else shutil.which("bash")
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 
 @pytest.fixture(autouse=True)
@@ -94,10 +100,31 @@ def _capabilities(tool, **overrides):
 def _install_build(bindir, engine, capabilities=None, status=0, real=None):
     """A wgse-<engine> in bindir running the real ``real`` (else ``engine``)."""
     name = f"wgse-{engine}"
+    caps = _capabilities(engine) if capabilities is None else capabilities
+    real_path = str((bindir / (real or engine)).resolve())
+    if _BASH is not None:
+        bindir.mkdir(parents=True, exist_ok=True)
+        path = bindir / name
+        path.write_text(
+            f"#!{_BASH}\n"
+            'if [ "${1-}" = "capabilities" ]; then\n'
+            f"  printf '%s' {shlex.quote(caps)}\n"
+            f"  exit {int(status)}\n"
+            "fi\n"
+            f"argv0={shlex.quote(name)}\n"
+            'if [ "${1-}" = "--backend" ]; then\n'
+            '  argv0="$argv0 $1 $2"\n'
+            "  shift 2\n"
+            "fi\n"
+            f'exec -a "$argv0" {shlex.quote(real_path)} "$@"\n',
+            encoding="utf-8",
+        )
+        path.chmod(0o755)
+        return path
     source = _FAKE_BUILD.format(
-        capabilities=_capabilities(engine) if capabilities is None else capabilities,
+        capabilities=caps,
         status=status,
-        real=str((bindir / (real or engine)).resolve()),
+        real=real_path,
         name=name,
     )
     return python_tool(bindir, name, source)
@@ -147,7 +174,7 @@ def _run(*argv):
     cmd = " ".join(argv[:2]) if argv[:1] == ("reads",) else argv[0]
     result = results.CommandResult(command=cmd)
     with results.collecting(result):
-        run_wgsextract(*argv)
+        fast_run_wgsextract(*argv)
     result.finalize()
     return result
 
@@ -186,9 +213,33 @@ def _native(result):
     return {k: v for k, v in result.metrics.items() if k.startswith("native_")}
 
 
+@pytest.fixture(scope="module")
+def _upstream_bwa_records(tmp_path_factory):
+    """Upstream ``bwa mem`` records on the prepared short-read dataset
+    without ``samblaster`` (matching ``bwa_bin``)."""
+    from wgsextract_cli.commands.alignment import common, preparation
+
+    if not shutil.which("bwa") or not shutil.which("samtools"):
+        pytest.skip("bwa/samtools missing")
+    root = tmp_path_factory.mktemp("native-aligners-bwa-baseline")
+    reads = _prepared_short_reads(root, index_bwa=True)
+    memory = psutil.virtual_memory()._replace(total=64 * GIB, available=64 * GIB)
+    resolve = common.get_tool_path
+
+    def no_samblaster(tool):
+        return None if tool == "samblaster" else resolve(tool)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(psutil, "virtual_memory", lambda: memory)
+        mp.setattr(common, "get_tool_path", no_samblaster)
+        mp.setattr(preparation, "get_tool_path", no_samblaster)
+        bam, _ = _align(reads, root / "off", "--native-aligners", "off")
+    return _samtools("view", bam)
+
+
 @pytest.mark.usefixtures("apple_silicon")
 def test_auto_aligns_with_wgse_bwa_on_metal_and_names_it(tmp_path, bwa_bin):
-    reads = _short_reads(tmp_path)
+    reads = _prepared_short_reads(tmp_path, index_bwa=True)
     _install_build(bwa_bin, "bwa")
 
     native_bam, native = _align(reads, tmp_path / "auto")
@@ -209,16 +260,17 @@ def test_auto_aligns_with_wgse_bwa_on_metal_and_names_it(tmp_path, bwa_bin):
 
 
 @pytest.mark.usefixtures("linux_x86_64")
-def test_linux_aligns_with_wgse_bwa_on_cuda_and_names_it(tmp_path, bwa_bin):
+def test_linux_aligns_with_wgse_bwa_on_cuda_and_names_it(
+    tmp_path, bwa_bin, _upstream_bwa_records
+):
     # #674: wgse-bwa's CUDA backend, used as the Metal one is.
-    reads = _short_reads(tmp_path)
+    reads = _prepared_short_reads(tmp_path, index_bwa=True)
     _install_build(bwa_bin, "bwa", _cuda_capabilities("bwa"))
 
     native_bam, native = _align(reads, tmp_path / "auto")
-    upstream_bam, _ = _align(reads, tmp_path / "off", "--native-aligners", "off")
 
     assert _mapper(native_bam).startswith("wgse-bwa --backend auto mem ")
-    assert _samtools("view", native_bam) == _samtools("view", upstream_bam)
+    assert _samtools("view", native_bam) == _upstream_bwa_records
     assert _native(native) == {
         "native_aligner": "wgse-bwa",
         "native_aligner_version": "0.10.0",
@@ -229,7 +281,7 @@ def test_linux_aligns_with_wgse_bwa_on_cuda_and_names_it(tmp_path, bwa_bin):
 
 @pytest.mark.usefixtures("linux_x86_64")
 def test_linux_without_a_usable_nvidia_gpu_runs_wgse_bwa_on_the_cpu(tmp_path, bwa_bin):
-    reads = _short_reads(tmp_path)
+    reads = _prepared_short_reads(tmp_path, index_bwa=True)
     _install_build(bwa_bin, "bwa", _cuda_capabilities("bwa", cuda_available=False))
 
     bam, result = _align(reads, tmp_path / "out")
@@ -239,7 +291,7 @@ def test_linux_without_a_usable_nvidia_gpu_runs_wgse_bwa_on_the_cpu(tmp_path, bw
 
 
 def test_linux_arm64_aligns_with_wgse_bwa_on_the_cpu(
-    tmp_path, bwa_bin, monkeypatch, ram
+    tmp_path, bwa_bin, monkeypatch, ram, _upstream_bwa_records
 ):
     # #672: the linux-aarch64 build has no CUDA backend; its CPU backend's NEON
     # steps write bwa's exact records.
@@ -249,14 +301,13 @@ def test_linux_arm64_aligns_with_wgse_bwa_on_the_cpu(
         Namespace(system=lambda: "Linux", machine=lambda: "aarch64"),
     )
     ram(64 * GIB)
-    reads = _short_reads(tmp_path)
+    reads = _prepared_short_reads(tmp_path, index_bwa=True)
     _install_build(bwa_bin, "bwa", _cuda_capabilities("bwa", cuda_available=False))
 
     native_bam, native = _align(reads, tmp_path / "auto")
-    upstream_bam, _ = _align(reads, tmp_path / "off", "--native-aligners", "off")
 
     assert _mapper(native_bam).startswith("wgse-bwa mem ")
-    assert _samtools("view", native_bam) == _samtools("view", upstream_bam)
+    assert _samtools("view", native_bam) == _upstream_bwa_records
     assert _native(native) == {
         "native_aligner": "wgse-bwa",
         "native_aligner_version": "0.10.0",
@@ -275,7 +326,7 @@ def test_linux_uses_no_apple_silicon_only_build(bwa_bin):
 
 @pytest.mark.usefixtures("apple_silicon")
 def test_config_turns_native_aligners_off(tmp_path, bwa_bin, monkeypatch):
-    reads = _short_reads(tmp_path)
+    reads = _prepared_short_reads(tmp_path, index_bwa=True)
     _install_build(bwa_bin, "bwa")
     monkeypatch.setitem(settings, "native_aligners", "off")
 
@@ -286,7 +337,7 @@ def test_config_turns_native_aligners_off(tmp_path, bwa_bin, monkeypatch):
 
 
 def test_a_bad_native_aligners_setting_is_refused(tmp_path, monkeypatch):
-    reads = _short_reads(tmp_path)
+    reads = _prepared_short_reads(tmp_path)
     monkeypatch.setitem(settings, "native_aligners", "always")
 
     with pytest.raises(UsageError, match="must be one of auto, off"):
@@ -297,7 +348,7 @@ def test_a_bad_native_aligners_setting_is_refused(tmp_path, monkeypatch):
 def test_other_computers_align_with_upstream_bwa(
     tmp_path, bwa_bin, monkeypatch, machine
 ):
-    reads = _short_reads(tmp_path)
+    reads = _prepared_short_reads(tmp_path, index_bwa=True)
     system, arch = machine
     # Intel Macs ignore the native build, but Windows x64 uses it when installed.
     if system == "Darwin":
@@ -315,7 +366,7 @@ def test_other_computers_align_with_upstream_bwa(
 
 
 def test_issue1119_windows_aligns_with_wgse_bwa_on_path(tmp_path, bwa_bin, monkeypatch):
-    reads = _short_reads(tmp_path)
+    reads = _prepared_short_reads(tmp_path, index_bwa=True)
     _install_build(bwa_bin, "bwa", _cuda_capabilities("bwa"))
     monkeypatch.setattr(
         native_aligners,
@@ -348,7 +399,7 @@ def test_issue1119_windows_aligns_with_wgse_bwa_on_path(tmp_path, bwa_bin, monke
 def test_an_unusable_build_warns_and_upstream_bwa_aligns(
     tmp_path, bwa_bin, capabilities, status, reason
 ):
-    reads = _short_reads(tmp_path)
+    reads = _prepared_short_reads(tmp_path, index_bwa=True)
     build = _install_build(bwa_bin, "bwa", capabilities, status)
 
     bam, result = _align(reads, tmp_path / "out")
@@ -368,7 +419,7 @@ def test_an_unusable_build_warns_and_upstream_bwa_aligns(
 def test_a_broken_build_is_asked_once_per_process_until_replaced(tmp_path, bwa_bin):
     # #541 review: a hung or broken build was probed again on every run in a
     # long-lived process (the app), each time up to the 30 s timeout.
-    reads = _short_reads(tmp_path)
+    reads = _prepared_short_reads(tmp_path, index_bwa=True)
     asked = tmp_path / "asked"
     broken = f"import sys\nopen({str(asked)!r}, 'a').write('x')\nsys.exit(1)\n"
     python_tool(bwa_bin, "wgse-bwa", broken)
@@ -386,7 +437,7 @@ def test_a_broken_build_is_asked_once_per_process_until_replaced(tmp_path, bwa_b
 
 @pytest.mark.usefixtures("apple_silicon")
 def test_wgse_bwa_without_metal_aligns_on_the_cpu(tmp_path, bwa_bin):
-    reads = _short_reads(tmp_path)
+    reads = _prepared_short_reads(tmp_path, index_bwa=True)
     _install_build(bwa_bin, "bwa", _capabilities("bwa", metal_available=False))
 
     bam, result = _align(reads, tmp_path / "out")
@@ -417,9 +468,11 @@ def _needed(reads, sort_memory):
 def test_realign_streams_into_wgse_bwa_and_a_resumed_run_still_names_it(
     tmp_path, bwa_bin
 ):
-    genome = _short_reads(tmp_path / "reads").genome[:6_000]
+    genome = _short_reads_genome()[:6_000]
     (tmp_path / "old").mkdir()
-    ref = str(write_fasta(tmp_path / "ref.fa", {"chr1": genome}))
+    fasta = write_fasta(tmp_path / "ref.fa", {"chr1": genome})
+    _copy_reference_index(fasta, fasta.read_bytes(), "bwa", bwa_index.INDEX_SUFFIXES)
+    ref = str(fasta)
     source, _ = _old_alignment(tmp_path, genome)
     _install_build(bwa_bin, "bwa")
     outdir = tmp_path / "out"

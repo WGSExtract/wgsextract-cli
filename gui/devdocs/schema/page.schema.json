@@ -183,15 +183,15 @@
           "description": "checkboxMatrix: the ids of the section's checkboxGroup controls shown as its rows, in order. Each row's options are its cells, by column id; the matrix shows them in place of the groups."
         },
         "rowHeader": { "type": "string", "description": "checkboxMatrix: the heading of the row-name column." },
-        "installTooltip": { "type": "string", "description": "checkboxMatrix: why a row is greyed out when its tool isn't installed and deps install can install it; %{tool} is the row label, %{note} the CLI's note." },
+        "installTooltip": { "type": "string", "description": "checkboxMatrix: why a row is greyed out when its tool isn't installed and tools install can install it; %{tool} is the row label, %{note} the CLI's note." },
         "missingTooltip": { "type": "string", "description": "checkboxMatrix: why a row is greyed out when its tool isn't installed and must be installed by hand; %{tool} and %{note} as for installTooltip." },
         "unavailableTooltip": { "type": "string", "description": "checkboxMatrix: why a row is greyed out when its tool can't run on this computer; %{tool} and %{note} as for installTooltip." },
         "tools": {
           "type": "array",
           "items": { "type": "string", "minLength": 1 },
-          "description": "checkboxGroup shown as a checkboxMatrix row: the deps list tools that run it, any one of which is enough. The row is greyed out, and its action disabled, unless one is installed."
+          "description": "checkboxGroup shown as a checkboxMatrix row: the tools list tools that run it, any one of which is enough. The row is greyed out, and its action disabled, unless one is installed."
         },
-        "containerFallback": { "type": "boolean", "description": "checkboxGroup shown as a checkboxMatrix row: the CLI can also run the row's caller in Docker (or Parabricks), which deps list doesn't report, so a missing tool doesn't grey the row out; only tools that can't run on this computer do." },
+        "containerFallback": { "type": "boolean", "description": "checkboxGroup shown as a checkboxMatrix row: the CLI can also run the row's caller in Docker (or Parabricks), which tools list doesn't report, so a missing tool doesn't grey the row out; only tools that can't run on this computer do." },
         "action": { "type": "string", "description": "checkboxGroup shown as a checkboxMatrix row: the id of the section action its row button runs; the section shows that action only in the row." },
         "footnotes": {
           "type": "array",
@@ -404,7 +404,7 @@
         "timeoutSeconds": {
           "type": "number",
           "exclusiveMinimum": 0,
-          "description": "How long the script may run before it fails; 15 seconds by default."
+          "description": "How long the script may run before it fails; 15 seconds by default (60 on Windows)."
         },
         "transform": {
           "type": "object",

@@ -18,17 +18,17 @@ maxima nor the aggregate speedup size an unpartitioned full genome.
 
 ## Pipeline benchmarks
 
-`wgsextract benchmark --help` lists datasets and profiles. Start with
+`wgsextract dev benchmark --help` lists datasets and profiles. Start with
 generated chrM and the lighter core operation suite:
 
 ```bash
-pixi run wgsextract benchmark --profile smoke --suite core --outdir out/benchmark-smoke
+pixi run wgsextract dev benchmark --profile smoke --suite core --outdir out/benchmark-smoke
 ```
 
 The default is synthetic; `--dataset real` is the release-backed mini-genome,
 while `real-1x`/`real-30x` use public WGS data. HTTP downloads resume
 `.partial` files and publish only after completion and available checksum
-verification. `example-genome download` shares this downloader; FTP/Aspera
+verification. `library examples --download` shares this downloader; FTP/Aspera
 keep their specialized transports. See [download safety](reference-genomes.md#download-safety).
 Keep larger runs last and budget CPU, RAM and disk first.
 
@@ -262,8 +262,8 @@ BAM-to-CRAM pass with both files on disk.
 
 ## Other pipelines
 
-Native `reads align` (BWA/BWA-MEM2 and minimap2), `reads realign`, `reads sort`, `bam to-bam`,
-`bam to-cram`, `call small`/`indel`/`gatk`/`deepvariant` (CPU, every platform) and
+Native `reads align` (BWA/BWA-MEM2 and minimap2), `reads realign`, `reads sort`, `reads convert --to bam`,
+`reads convert --to cram`, `call small`/`indel`/`gatk`/`deepvariant` (CPU, every platform) and
 `call small --caller clair3` report estimates before starting their heavy pipelines. For example:
 
 ```text
@@ -426,7 +426,7 @@ sort fails with `couldn't allocate memory for bam_mem` and the aligner then dies
 of a broken pipe (#781). An explicit `--memory` can ask for more. Automatic
 memory budgets start at 25% of effective RAM (host RAM capped by the Linux
 cgroup v2 limit), divided across threads and rounded down. `reads align`, `reads realign`,
-`pet`, `reads sort` and `bam to-ubam` give each sort the smallest of:
+`reads sort` and `reads convert --to ubam` give each sort the smallest of:
 
 - `--memory` per thread;
 - what its read files can fill: 96 bytes of records per byte of input (the

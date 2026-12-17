@@ -1,10 +1,12 @@
 import { commandCertifications } from "./generated/command-certifications.js";
-import { SITE_BASE_URL } from "./docs-links.js";
+import { defaultPolicy } from "./policy.js";
 import type { ActionSpec } from "./types.js";
+
+const certificationBaseUrl = defaultPolicy().network_links.external_tools.certification_base_url;
 
 export function certificationEvidenceUrl(path: string): URL | undefined {
     if (!Object.hasOwn(commandCertifications, path)) return undefined;
-    return new URL(`${SITE_BASE_URL}/certification.html#command-${encodeURIComponent(path.replaceAll(" ", "-"))}`);
+    return new URL(`${certificationBaseUrl}#command-${encodeURIComponent(path.replaceAll(" ", "-"))}`);
 }
 
 export function actionCertification(action: ActionSpec) {
@@ -23,7 +25,7 @@ export function actionCertification(action: ActionSpec) {
     }
     // Tools page buttons install, remove or check one tool: a badge there reads
     // as that tool's rating, not the dependency manager's.
-    if (path?.startsWith("deps ")) return undefined;
+    if (path?.startsWith("tools ")) return undefined;
     const level = path && Object.hasOwn(commandCertifications, path) ? commandCertifications[path] : undefined;
     return path && level ? { path, level } : undefined;
 }

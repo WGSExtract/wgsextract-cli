@@ -50,7 +50,7 @@ const recipes: Readonly<Record<string, Reader>> = {
       ["reference_build", "text"],
     ],
   },
-  report: { artifact: "report", metrics: [["findings", "count"]] },
+  "report/make": { artifact: "report", metrics: [["findings", "count"]] },
   "vcf/trio": {
     metrics: [
       ["denovo_variants", "count"],
@@ -75,11 +75,8 @@ const recipes: Readonly<Record<string, Reader>> = {
   "annotate/gerp": variants,
   "annotate/phylop": variants,
   microarray: { metrics: [["vcf_sample", "text"]] },
-  info: { inspection: true },
-  "bam/identify": { inspection: true },
-  "fastq/info": { inspection: true },
-  "vcf/info": { inspection: true },
-  "raw/info": { inspection: true },
+  inspect: { inspection: true },
+  "inspect/build": { inspection: true },
   "info/chip": { inspection: true },
   "qc/fastqc": {
     metrics: [
@@ -119,15 +116,14 @@ const recipes: Readonly<Record<string, Reader>> = {
       ["indels", "count"],
     ],
   },
-  "qc/multiqc": { metrics: [["manifests", "count"]] },
-  "qc/multiqc-metrics": {
+  "qc/multiqc": {
     metrics: [
       ["manifests", "count"],
       ["samples", "count"],
+      ["files", "count"],
     ],
   },
-  "bam/to-cram": alignment,
-  "bam/to-bam": alignment,
+  "reads/convert": alignment,
   "reads/sort": alignment,
   "reads/unsort": alignment,
   "reads/unindex": { metrics: [["removed_indexes", "count"]] },
@@ -141,9 +137,17 @@ const recipes: Readonly<Record<string, Reader>> = {
       ["changed_files", "count"],
     ],
   },
-  "sample/show": { inspection: true },
-  "sample/set": { inspection: true },
-  "sample/unset": { inspection: true },
+  "library/facts": { inspection: true },
+  "library/facts/set": { inspection: true },
+  "library/facts/unset": { inspection: true },
+  "library/facts/detect-sex": {
+    inspection: true,
+    metrics: [
+      ["sex", "text"],
+      ["sex_method", "text"],
+      ["sex_confidence", "text"],
+    ],
+  },
   "lineage/mt": {
     metrics: [
       ["haplogroup", "text"],
@@ -201,6 +205,23 @@ function typedFacts(fields: Reader["metrics"], data: unknown): Fact[] {
 
 export function resultFacts(op: string, metrics: unknown) {
   return typedFacts(resultReader(op)?.metrics, metrics);
+}
+
+const isScalarFact = (value: unknown): value is string | number | boolean | null | undefined =>
+  value == null || ["string", "number", "boolean"].includes(typeof value);
+
+export function inspectionFacts(
+  metrics?: Record<string, unknown>,
+  details?: Record<string, unknown>
+): [string, string | number | boolean | null | undefined][] {
+  const merged: Record<string, string | number | boolean | null | undefined> = {};
+  for (const source of [metrics, details]) {
+    if (!source) continue;
+    for (const [key, value] of Object.entries(source)) {
+      if (isScalarFact(value)) merged[key] = value;
+    }
+  }
+  return Object.entries(merged);
 }
 
 export function scoreRows(details: unknown) {

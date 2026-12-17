@@ -3,17 +3,22 @@
   import { onMount } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import AddIndex from "../../AddIndex.svelte";
+  import type { JobsApi } from "../../jobs/api.ts";
   import FailureNotice from "../../jobs/FailureNotice.svelte";
   import type { GenomeFile } from "../../library.ts";
   import { text } from "../../strings.ts";
+  import { toolTaskHref } from "../../tasks/routes.ts";
   import { estimate, type Diagnostic } from "../../tools/api.ts";
   import { repairTarget } from "../../tools/context.ts";
-  import { fileIssue } from "./model.ts";
-  import { possibleSources } from "./repair-plan.ts";
+  import InlineRepairAction from "../../tools/InlineRepairAction.svelte";
+  import { canInlineRepair, repairKey, type VerifyRepairOutcome } from "../../tools/inline-repair.ts";
+  import { fileIssue, isAlignment, isVariant } from "./model.ts";
+  import { fixReviewRepairs, possibleSources, showReviewAddIndex, verifyIndexRepair } from "./repair-plan.ts";
 
   let {
     files,
     canEdit,
+    api,
     close,
     submitted,
     unlist,
@@ -24,6 +29,7 @@
   }: {
     files: GenomeFile[];
     canEdit: boolean;
+    api?: JobsApi;
     close: () => void;
     submitted: (id: string) => void;
     unlist?: (file: GenomeFile) => void;
@@ -36,6 +42,27 @@
   let hide: GenomeFile | undefined;
   const checking = new SvelteSet<string>();
   const diagnoses = new SvelteMap<string, Partial<Diagnostic>>();
+  const verifyFailures = new SvelteMap<string, string>();
+  const verifyNotes = new SvelteMap<string, string>();
+
+  function handleVerified(fileId: string, outcome: VerifyRepairOutcome) {
+    verifyFailures.delete(fileId);
+    if (outcome.refreshed === false) {
+      verifyNotes.set(fileId, outcome.note || message("next.library.repair.verifyReadonly"));
+    } else {
+      verifyNotes.delete(fileId);
+    }
+    checked();
+  }
+
+  function handleVerifyCancelled(fileId: string) {
+    verifyFailures.delete(fileId);
+  }
+
+  function handleVerifyFailed(fileId: string, detail?: string) {
+    verifyNotes.delete(fileId);
+    verifyFailures.set(fileId, detail || message("next.library.repair.verifyFailed"));
+  }
 
   async function checkVariants(signal: AbortSignal) {
     const pending = files.filter((file) => file.location && file.readiness?.variant_check_pending);
@@ -82,15 +109,45 @@
   <div class="library-dialog-body">
     <ul class="fix-list">
       {#each files as file (file.id)}
-        {@const sources = possibleSources(file, owner(file.id))}
+        {@const fileOwner = owner(file.id)}
+        {@const sources = possibleSources(file, fileOwner)}
+        {@const showAddIndex = showReviewAddIndex(file)}
+        {@const verifyRepair = verifyIndexRepair(file)}
+        {@const verifyFailure = verifyFailures.get(file.id)}
+        {@const verifyNote = verifyNotes.get(file.id)}
+        {@const issueMessage = file.readiness?.variant_problem ?? file.readiness?.index_blocker ?? fileIssue(file)}
+        {@const resolved = !issueMessage && !diagnoses.has(file.id)}
+        {@const directRepairs = fixReviewRepairs(file)}
+        {@const repairOrigin = fileOwner
+          ? { surface: "library" as const, people: [fileOwner] }
+          : { surface: "library" as const }}
+        {@const showBlockerTool =
+          !showAddIndex &&
+          directRepairs.length === 0 &&
+          Boolean(file.readiness?.index_blocker) &&
+          !file.readiness?.variant_problem &&
+          (isAlignment(file) || isVariant(file))}
         <li>
           <strong class="filename">{file.name}</strong>
-          <FailureNotice
-            inline
-            diagnostic={diagnoses.get(file.id) ?? {
-              message: file.readiness?.variant_problem ?? file.readiness?.index_blocker ?? fileIssue(file),
-            }}
-          />
+          {#if resolved}
+            <p class="verify-status" role="status">{message("next.library.repair.verifyValid")}</p>
+          {:else}
+            <FailureNotice
+              inline
+              diagnostic={diagnoses.get(file.id) ?? {
+                message: issueMessage,
+              }}
+            />
+            {#if verifyRepair && !verifyFailure && !verifyNote}
+              <p class="verify-hint">{message("next.library.repair.staleIndexHint")}</p>
+            {/if}
+            {#if verifyNote}
+              <p class="verify-status" role="status">{verifyNote}</p>
+            {/if}
+            {#if verifyFailure}
+              <FailureNotice inline announce="alert" diagnostic={{ message: verifyFailure }} />
+            {/if}
+          {/if}
           {#if checking.has(file.id)}<p role="status">
               {message("next.ui.routes.fixReview.checking-the-last-record-locally")}
             </p>{/if}
@@ -99,39 +156,85 @@
           {#if sources}
             <p>{sources}</p>
           {/if}
-          {#if unlist && (sources || file.readiness?.variant_problem)}
-            <button
-              type="button"
-              class="ui-button"
-              onclick={() => {
-                hide = file;
-                dialog.close();
-              }}
-            >
-              {message("next.ui.routes.fixReview.hide-from-library")}
-            </button>
-          {/if}
-          {#if canEdit && !reserved(file.id)}
-            {#each file.readiness?.repairs?.filter(({ op, params }) => op === "reads/sort" || op === "ref/index" || ((op === "vcf/compress" || op === "vcf/sort") && !params.new_copy)) ?? [] as repair (repair.op)}
-              {@const action = repairTarget({ repair }, "")}
-              {#if action}
+          <div class="fix-actions">
+            {#if canEdit && !reserved(file.id)}
+              {#each directRepairs as repair (repairKey(repair))}
+                {@const action = repairTarget({ repair }, "")}
+                {#if canInlineRepair(repair)}
+                  <InlineRepairAction {repair} origin={repairOrigin} primary onSubmitted={submitted} />
+                {/if}
+                {#if action}
+                  <a
+                    class="ui-button"
+                    data-size="small"
+                    href={action.href}
+                    onclick={() => {
+                      action.remember?.();
+                      dialog.close();
+                    }}
+                  >
+                    {action.label}
+                  </a>
+                {/if}
+              {/each}
+              {#if verifyRepair && !resolved && !verifyFailure}
+                <InlineRepairAction
+                  repair={verifyRepair}
+                  {api}
+                  origin={repairOrigin}
+                  primary
+                  onSubmitted={submitted}
+                  onVerified={(outcome: VerifyRepairOutcome) => handleVerified(file.id, outcome)}
+                  onCancelled={() => handleVerifyCancelled(file.id)}
+                  onFailed={(detail: string | undefined) => handleVerifyFailed(file.id, detail)}
+                />
+              {/if}
+              {#if showAddIndex && !resolved}
+                <AddIndex {file} primary={Boolean(verifyFailure)} onSubmitted={submitted} />
+              {/if}
+              {#if file.readiness?.fastq_uncompressed}
                 <a
                   class="ui-button"
                   data-size="small"
-                  href={action.href}
-                  onclick={() => {
-                    action.remember?.();
-                    dialog.close();
-                  }}
+                  href={toolTaskHref("merge-fastq", { op: "reads/merge", file })}
+                  onclick={() => dialog.close()}
                 >
-                  {action.label}
+                  {message("next.data.file-catalog.merge-fastq-files")}
+                </a>
+                <a
+                  class="ui-button"
+                  data-size="small"
+                  href={toolTaskHref("align", { op: "reads/align", file })}
+                  onclick={() => dialog.close()}
+                >
+                  {message("next.data.catalog.align-fastq")}
                 </a>
               {/if}
-            {/each}
-            {#if (file.readiness?.index === "missing" || file.readiness?.quick_compress || file.readiness?.quick_sort) && !file.readiness.variant_problem && !file.readiness.index_blocker && !file.readiness.repairs?.some(({ op }) => op === "reads/sort")}
-              <AddIndex {file} onSubmitted={submitted} />
+              {#if showBlockerTool}
+                <a
+                  class="ui-button"
+                  data-size="small"
+                  href={toolTaskHref("sort-index", { file })}
+                  onclick={() => dialog.close()}
+                >
+                  {message("next.data.catalog.sort-index")}
+                </a>
+              {/if}
             {/if}
-          {/if}
+            {#if unlist && (sources || file.readiness?.variant_problem || file.readiness?.fastq_uncompressed || file.readiness?.index_blocker || (!showAddIndex && directRepairs.length === 0))}
+              <button
+                type="button"
+                class="ui-button"
+                data-size="small"
+                onclick={() => {
+                  hide = file;
+                  dialog.close();
+                }}
+              >
+                {message("next.ui.routes.fixReview.hide-from-library")}
+              </button>
+            {/if}
+          </div>
         </li>
       {/each}
     </ul>
@@ -152,5 +255,21 @@
   }
   p {
     margin: 4px 0 8px;
+  }
+  .verify-hint,
+  .verify-status {
+    color: var(--c-text-2);
+    font-size: var(--fs-xs);
+    line-height: 1.4;
+  }
+  .fix-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-block-start: 6px;
+  }
+  .fix-actions:empty {
+    display: none;
   }
 </style>

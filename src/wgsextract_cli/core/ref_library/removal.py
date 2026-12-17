@@ -1,5 +1,5 @@
 """Deleting what the ``ref`` and ``vep`` installers put in a reference library,
-and the test genome ``ref test-genome`` puts in the dataset library.
+and the test genome ``library examples --test-genome`` puts in the dataset library.
 
 Each ``*_paths`` function lists what one installer leaves: its files, their
 indexes and an interrupted download's leftovers. ``remove`` deletes them, and
@@ -18,7 +18,13 @@ from glob import escape
 from pathlib import Path, PureWindowsPath
 
 from wgsextract_cli.core import mini_genome, read_scope
-from wgsextract_cli.core.aadr_resources import aadr_2m_path
+from wgsextract_cli.core.aadr_resources import (
+    aadr_2m_path,
+    aadr_archive_path,
+    aadr_ho_1240k_path,
+    aadr_legacy_2m_path,
+    aadr_readme_path,
+)
 from wgsextract_cli.core.config import get_config_path, read_toml, settings
 from wgsextract_cli.core.file_lock import exclusive_lock, held, shared_file_lock
 from wgsextract_cli.core.ref_library.assets import (
@@ -91,7 +97,16 @@ def _discovery_dirs(reflib: str) -> list[Path]:
 
 
 def aadr_paths(reflib: str) -> list[Path]:
-    return list(_with_sidecars(aadr_2m_path(reflib)))
+    paths: list[Path] = []
+    for target in (
+        aadr_ho_1240k_path(reflib),
+        aadr_2m_path(reflib),
+        aadr_legacy_2m_path(reflib),
+        aadr_archive_path(reflib),
+        aadr_readme_path(reflib),
+    ):
+        paths.extend(_with_sidecars(target))
+    return paths
 
 
 def ybrowse_paths(reflib: str) -> list[Path]:

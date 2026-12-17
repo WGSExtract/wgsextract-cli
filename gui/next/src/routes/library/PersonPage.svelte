@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import { message } from "../../locale.ts";
   import { desktopLocation } from "../../desktop-location.ts";
@@ -7,14 +7,24 @@
   import Avatar from "../../components/Avatar.svelte";
   import { ancestrySource } from "../../guided/ancestry.ts";
   import { localPath } from "../../guided/operations.ts";
-  import { useSavedResults } from "../../guided/saved-results.svelte.ts";
+  import { guidedResultOps, useSavedResults } from "../../guided/saved-results.svelte.ts";
   import { active, type Job, type JobsApi } from "../../jobs/api.ts";
   import { jobHref } from "../../jobs/format.ts";
   import type { JobsStore } from "../../jobs/store.svelte.ts";
   import { LibraryError, setFileOrigin, type LibraryAction } from "../../library-edit.ts";
   import type { GenomeFile, Person } from "../../library.ts";
-  import { isHeicMediaType, PHOTO_ACCEPT, removePersonPhoto, uploadPersonPhoto } from "../../person-photo.ts";
+  import {
+    createLinkedTimeoutSignal,
+    fetchPersonPhotoBlob,
+    isHeicMediaType,
+    MAX_PHOTO_BYTES,
+    PHOTO_ACCEPT,
+    photoCacheKey,
+    removePersonPhoto,
+    uploadPersonPhoto,
+  } from "../../person-photo.ts";
   import { text } from "../../strings.ts";
+  import { scrollIntoScrollParent } from "../../scroll-into-view.ts";
   import type { OpenViewer } from "../access/viewer.ts";
   import { learnHref } from "../learn/routes.ts";
   import JobProgress from "./JobProgress.svelte";
@@ -33,11 +43,16 @@
   import PersonAncestry from "./PersonAncestry.svelte";
   import PersonCoverage from "./PersonCoverage.svelte";
   import PersonJobFailure from "./PersonJobFailure.svelte";
+  import PersonPhotoCropDialog from "./PersonPhotoCropDialog.svelte";
   import PersonResults from "./PersonResults.svelte";
   import PersonSex from "./PersonSex.svelte";
   import PersonSources from "./PersonSources.svelte";
   import PersonTasks from "./PersonTasks.svelte";
+  import StorageBreakdown from "./StorageBreakdown.svelte";
   import { metaText, personSummaryLine, preferredAlignment, type LibraryManage } from "./metadata-text.ts";
+  import { latestMicroarrayStatsJob, type MicroarrayStatsRowAction } from "./microarray-stats.ts";
+  import { createPersonCalcRunner } from "./person-calc.svelte.ts";
+  import { decodePhotoForCrop, isLikelySvgFile, type DecodedCropPhoto } from "./photo-crop.ts";
   import type { QuickFix } from "./repair-plan.ts";
 
   let {
@@ -49,6 +64,7 @@
     libraryEdit,
     review,
     refreshLibrary,
+    onSubmitted,
     installed,
     historyRevision,
     openViewer,
@@ -63,6 +79,7 @@
     libraryEdit?: { version?: string; open: (action: LibraryAction) => void; changed: (feedback: string) => void };
     review: (files: GenomeFile[]) => void;
     refreshLibrary?: () => void;
+    onSubmitted?: (id: string) => void;
     openViewer?: OpenViewer;
     installed: boolean;
     historyRevision: string;
@@ -136,17 +153,38 @@
   const sources = $derived(
     files.filter((file) => !file.compressed_copy_id && savedSources.includes(file) && !fileIssue(file))
   );
-  const history = useSavedResults(
-    () => savedSources.flatMap(({ path }) => (path ? [path] : [])),
-    () => historyRevision,
-    () => installed
+  const savedSourceRevision = $derived(
+    person.files
+      .filter((file) => file.path && localPath(file.path))
+      .map((file) => `${file.id}:${file.generation ?? ""}:${file.status}:${file.size_gb}`)
+      .sort()
+      .join("|")
   );
+  const history = useSavedResults(
+    () => (remote() ? [] : savedSources.flatMap(({ path }) => (path ? [path] : []))),
+    () => `${historyRevision}|${savedSourceRevision}`,
+    () => installed && !remote(),
+    guidedResultOps
+  );
+  const calc = createPersonCalcRunner({
+    person: () => person,
+    jobs: () => store,
+    onSubmitted: (id) => onSubmitted?.(id),
+    onSucceeded: (op) => {
+      if (op === "qc/coverage") refreshLibrary?.();
+      else history.retry();
+    },
+  });
   const lookups = $derived(
     savedSources.flatMap((file) => (file.path ? [{ file, lookup: history.forSource(file.path) }] : []))
   );
   const saved = $derived(
     lookups
-      .flatMap(({ file, lookup }) => (lookup.state === "ready" ? lookup.jobs.map((job) => ({ file, job })) : []))
+      .flatMap(({ file, lookup }) =>
+        lookup.state === "ready"
+          ? lookup.jobs.filter((job) => guidedResultOps.has(job.op)).map((job) => ({ file, job }))
+          : []
+      )
       .sort((a, b) => (b.job.finished ?? "").localeCompare(a.job.finished ?? ""))
   );
   const kinds = $derived(new Set(files.map((file) => file.tag)));
@@ -192,28 +230,91 @@
   function showCoverage(file: string) {
     selectCoverage(file);
     coverageHeading?.focus({ preventScroll: true });
-    coverageHeading?.scrollIntoView({ block: "start" });
+    scrollIntoScrollParent(coverageHeading, { block: "start" });
   }
+  const microarrayRowAction = $derived.by((): MicroarrayStatsRowAction | undefined =>
+    installed && !remote()
+      ? {
+          calc,
+          api,
+          scopeKey: (file: GenomeFile, owner?: Person) => `${owner?.id ?? person.id}:${file.id}`,
+          origin: (owner?: Person) => ({ surface: "person", people: [owner?.name ?? person.name] }),
+          expectedPersonId: (owner?: Person) => owner?.id ?? person.id,
+          latestJob: (file: GenomeFile) => latestMicroarrayStatsJob(file, saved),
+          onSubmitted,
+        }
+      : undefined
+  );
   const olderAlignments = $derived(
     sources.filter((file) => (file.tag === "BAM" || file.tag === "CRAM") && buildName(file.build) === "GRCh37")
   );
   const realignHelp = $derived(!realign && !alignment && olderAlignments.length > 0);
   const readsOnly = $derived(files.length > 0 && files.every((file) => file.tag === "FASTQ"));
+  interface PhotoCropSession {
+    readonly id: number;
+    readonly personId: string;
+    readonly personName: string;
+    readonly photo: DecodedCropPhoto;
+    readonly avatarKey?: string;
+    readonly opener?: HTMLElement;
+  }
+
   let photoInput = $state<HTMLInputElement>();
-  const photoBusyByPerson = new SvelteMap<string, "upload" | "remove">();
+  let choosePhotoButton = $state<HTMLButtonElement>();
+  const photoBusyByPerson = new SvelteMap<string, "upload" | "remove" | "load">();
   const photoBusy = $derived(photoBusyByPerson.get(person.id) ?? null);
   let photoError = $state("");
   let photoDecodeFailed = $state(false);
+  let photoDisplayed = $state(false);
+  let cropSession = $state<PhotoCropSession | null>(null);
   let mounted = true;
+  let photoRequestGeneration = 0;
+  let nextCropSessionId = 0;
+  let activeLoadController: AbortController | null = null;
+  const photoEditable = $derived(Boolean(edit) && !remote());
+  const currentAvatarKey = $derived(person.avatar ? photoCacheKey(person.id, person.avatar) : null);
   const heicUndisplayable = $derived(photoDecodeFailed && isHeicMediaType(person.avatar?.media_type));
+  const canAdjustPhoto = $derived(photoEditable && Boolean(person.avatar) && photoDisplayed);
+
+  function closeCropSession(target?: PhotoCropSession) {
+    if (target && cropSession?.id !== target.id) {
+      target.photo.revoke();
+      return;
+    }
+    const active = cropSession;
+    cropSession = null;
+    active?.photo.revoke();
+  }
 
   onDestroy(() => {
     mounted = false;
+    photoRequestGeneration += 1;
+    activeLoadController?.abort();
+    activeLoadController = null;
+    closeCropSession();
   });
 
   $effect(() => {
-    void person.id;
+    const currentId = person.id;
+    const editable = photoEditable;
+    photoRequestGeneration += 1;
+    activeLoadController?.abort();
+    activeLoadController = null;
     photoError = "";
+    untrack(() => {
+      if (cropSession && (cropSession.personId !== currentId || !editable)) {
+        closeCropSession();
+      }
+    });
+  });
+
+  $effect(() => {
+    const liveKey = currentAvatarKey;
+    untrack(() => {
+      if (cropSession?.avatarKey && cropSession.avatarKey !== liveKey) {
+        closeCropSession();
+      }
+    });
   });
 
   function photoErrorMessage(error: unknown, action: "upload" | "remove"): string {
@@ -227,11 +328,7 @@
     return action === "upload" ? message("next.personPhoto.saveFailed") : message("next.personPhoto.removeFailed");
   }
 
-  async function onPhotoChosen(event: Event & { currentTarget: HTMLInputElement }) {
-    const file = event.currentTarget.files?.[0];
-    event.currentTarget.value = "";
-    const personId = person.id;
-    if (!file || photoBusyByPerson.has(personId)) return;
+  async function uploadPhotoDirectly(personId: string, file: File) {
     photoBusyByPerson.set(personId, "upload");
     photoError = "";
     try {
@@ -240,6 +337,128 @@
     } catch (error) {
       if (mounted && person.id === personId) photoError = photoErrorMessage(error, "upload");
     } finally {
+      photoBusyByPerson.delete(personId);
+    }
+  }
+
+  async function onPhotoChosen(event: Event & { currentTarget: HTMLInputElement }) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    const personId = person.id;
+    const personName = person.name;
+    if (!file || !photoEditable || photoBusyByPerson.has(personId)) return;
+    photoError = "";
+    if (file.size > MAX_PHOTO_BYTES) {
+      photoError = message("next.personPhoto.tooLarge");
+      return;
+    }
+    if (isLikelySvgFile(file) || file.size === 0) {
+      await uploadPhotoDirectly(personId, file);
+      return;
+    }
+    const opener = choosePhotoButton;
+    const generation = ++photoRequestGeneration;
+    photoBusyByPerson.set(personId, "load");
+    let decoded: DecodedCropPhoto | null;
+    try {
+      decoded = await decodePhotoForCrop(file, file.name);
+    } finally {
+      photoBusyByPerson.delete(personId);
+    }
+    if (!mounted || generation !== photoRequestGeneration || !photoEditable || person.id !== personId) {
+      decoded?.revoke();
+      return;
+    }
+    if (decoded) {
+      closeCropSession();
+      cropSession = { id: ++nextCropSessionId, personId, personName, photo: decoded, opener };
+      return;
+    }
+    // Fall back to direct upload when the browser cannot decode the image (e.g. HEIC on Linux/Chromium).
+    await uploadPhotoDirectly(personId, file);
+  }
+
+  async function onAdjustPhoto(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
+    const avatar = person.avatar;
+    const personId = person.id;
+    const personName = person.name;
+    if (!avatar || !photoEditable || photoBusyByPerson.has(personId)) return;
+    const opener = event.currentTarget;
+    const expectedAvatarKey = photoCacheKey(personId, avatar);
+    const generation = ++photoRequestGeneration;
+    activeLoadController?.abort();
+    const controller = new AbortController();
+    activeLoadController = controller;
+    const linked = createLinkedTimeoutSignal(controller.signal, 15_000);
+    photoBusyByPerson.set(personId, "load");
+    photoError = "";
+    try {
+      const blob = await fetchPersonPhotoBlob(personId, avatar, false, linked.signal);
+      if (
+        !mounted ||
+        generation !== photoRequestGeneration ||
+        !photoEditable ||
+        person.id !== personId ||
+        currentAvatarKey !== expectedAvatarKey
+      ) {
+        return;
+      }
+      const decoded = await decodePhotoForCrop(blob, avatar.path || "person_photo.png");
+      if (
+        !mounted ||
+        generation !== photoRequestGeneration ||
+        !photoEditable ||
+        person.id !== personId ||
+        currentAvatarKey !== expectedAvatarKey
+      ) {
+        decoded?.revoke();
+        return;
+      }
+      if (!decoded) {
+        photoError = message("next.personPhoto.loadFailed");
+        return;
+      }
+      closeCropSession();
+      cropSession = {
+        id: ++nextCropSessionId,
+        personId,
+        personName,
+        photo: decoded,
+        avatarKey: expectedAvatarKey,
+        opener,
+      };
+    } catch {
+      if (mounted && generation === photoRequestGeneration && person.id === personId && !controller.signal.aborted) {
+        photoError = message("next.personPhoto.loadFailed");
+      }
+    } finally {
+      linked.cleanup();
+      if (activeLoadController === controller) activeLoadController = null;
+      photoBusyByPerson.delete(personId);
+    }
+  }
+
+  async function onSaveCroppedPhoto(session: PhotoCropSession, file: File, signal: AbortSignal) {
+    if (
+      !mounted ||
+      !photoEditable ||
+      person.id !== session.personId ||
+      cropSession?.id !== session.id ||
+      (session.avatarKey !== undefined && currentAvatarKey !== session.avatarKey)
+    ) {
+      closeCropSession(session);
+      throw new LibraryError(409, "stale_photo");
+    }
+    const personId = session.personId;
+    const linked = createLinkedTimeoutSignal(signal, 30_000);
+    photoBusyByPerson.set(personId, "upload");
+    photoError = "";
+    try {
+      await uploadPersonPhoto(personId, file, linked.signal);
+      closeCropSession(session);
+      refreshLibrary?.();
+    } finally {
+      linked.cleanup();
       photoBusyByPerson.delete(personId);
     }
   }
@@ -261,36 +480,48 @@
 </script>
 
 <header class="person-heading">
-  <Avatar
-    {person}
-    size={256}
-    class="person-avatar"
-    onDecodeError={(failed: boolean) => {
-      photoDecodeFailed = failed;
-    }}
-  />
-  <div class="person-summary">
-    <h1>{person.name}</h1>
-    <p>{personSummaryLine(person, text.fileCount(files.length), sourceTypes)}</p>
-    {#if person.catalog_unreadable}<p class="person-warning" role="status">{metaText.catalogUnreadable}</p>{/if}
-    {#if person.note}<p>{person.note}</p>{/if}
-    <PersonSex {person} editable={Boolean(edit)} />
+  <div class="person-avatar-block">
+    <Avatar
+      {person}
+      size={256}
+      class="person-avatar"
+      onDecodeError={(failed: boolean) => {
+        photoDecodeFailed = failed;
+      }}
+      onImageReady={(ready: boolean) => {
+        photoDisplayed = ready;
+      }}
+    />
     {#if edit}
       <div class="person-photo-actions">
         <input bind:this={photoInput} hidden type="file" accept={PHOTO_ACCEPT} onchange={onPhotoChosen} />
         <button
+          bind:this={choosePhotoButton}
           type="button"
-          class="ui-button"
+          class="ui-button person-photo-trigger"
+          data-kind="quiet"
           data-size="small"
           disabled={photoBusy !== null}
           onclick={() => photoInput?.click()}
         >
           {photoBusy === "upload" ? message("next.personPhoto.uploading") : message("next.personPhoto.choose")}
         </button>
+        {#if canAdjustPhoto}
+          <button
+            type="button"
+            class="ui-button person-photo-trigger"
+            data-kind="quiet"
+            data-size="small"
+            disabled={photoBusy !== null}
+            onclick={onAdjustPhoto}
+          >
+            {photoBusy === "load" ? message("next.personPhoto.loading") : message("next.personPhoto.adjust")}
+          </button>
+        {/if}
         {#if person.avatar?.removable}
           <button
             type="button"
-            class="ui-button"
+            class="ui-button person-photo-trigger person-photo-remove"
             data-kind="quiet"
             data-size="small"
             disabled={photoBusy !== null}
@@ -301,6 +532,20 @@
         {/if}
       </div>
     {/if}
+  </div>
+  <div class="person-summary">
+    <h1>{person.name}</h1>
+    <p class="person-meta-line">{personSummaryLine(person, text.fileCount(files.length), sourceTypes)}</p>
+    {#if person.catalog_unreadable}<p class="person-warning" role="status">{metaText.catalogUnreadable}</p>{/if}
+    {#if person.note}<p>{person.note}</p>{/if}
+    <PersonSex
+      {person}
+      editable={Boolean(edit)}
+      canDetect={installed && !remote()}
+      jobs={store}
+      {refreshLibrary}
+      {onSubmitted}
+    />
     {#if heicUndisplayable}
       <p class="person-photo-note" role="status">{message("next.personPhoto.heicUnsupported")}</p>
     {/if}
@@ -344,18 +589,20 @@
           {message("next.ui.routes.personPage.the-dna-test-kit-can-still")}{/if}
       </span>
     </div>
-    {#if quickFix && !quickFix.busy && quickFix.count(person.id)}
-      <button
-        class="ui-button"
-        type="button"
-        data-kind="primary"
-        data-size="small"
-        onclick={(event) => quickFix?.open(event.currentTarget, person.id)}
-      >
-        {text.quickFix(quickFix.count(person.id))}
-      </button>
-    {/if}
-    <button class="ui-button" type="button" data-size="small" onclick={() => review(fixes)}>{text.reviewFix}</button>
+    <div class="library-notice-actions">
+      {#if quickFix && !quickFix.busy && quickFix.count(person.id)}
+        <button
+          class="ui-button"
+          type="button"
+          data-kind="primary"
+          data-size="small"
+          onclick={(event) => quickFix?.open(event.currentTarget, person.id)}
+        >
+          {text.quickFix(quickFix.count(person.id))}
+        </button>
+      {/if}
+      <button class="ui-button" type="button" data-size="small" onclick={() => review(fixes)}>{text.reviewFix}</button>
+    </div>
   </aside>
 {/if}
 
@@ -365,10 +612,14 @@
       <PersonAncestry
         {person}
         {sources}
+        preferred={alignment}
         results={saved}
         loading={lookups.some(({ lookup }) => lookup.state === "checking")}
         unavailable={lookups.some(({ lookup }) => lookup.state === "unavailable")}
         retry={() => history.retry()}
+        {calc}
+        {api}
+        {onSubmitted}
       />
     {/if}
     {#if coverageFile}
@@ -377,6 +628,11 @@
         files={coverageFiles}
         file={coverageFile}
         select={selectCoverage}
+        {installed}
+        linkFile
+        {calc}
+        {api}
+        {onSubmitted}
         bind:heading={coverageHeading}
       />
     {/if}
@@ -395,6 +651,7 @@
       </div>
       {#if originError}<p class="library-edit-error" role="alert">{originError}</p>{/if}
       {#if visibleFiles.length}
+        <StorageBreakdown files={visibleFiles} />
         <PersonSources
           {person}
           files={visibleFiles}
@@ -407,7 +664,11 @@
           {work}
           suppressProgressJobId={realign?.id}
           {showCoverage}
+          microarrayStats={microarrayRowAction}
           manage={libraryManage}
+          {api}
+          onRepairSubmitted={onSubmitted}
+          {refreshLibrary}
           preferred={alignment}
         />
       {:else}
@@ -468,31 +729,114 @@
   {/if}
 </div>
 
+{#if cropSession && cropSession.personId === person.id && photoEditable}
+  {@const activeSession = cropSession}
+  {#key activeSession.id}
+    <PersonPhotoCropDialog
+      photo={activeSession.photo}
+      personName={activeSession.personName}
+      returnFocusTo={activeSession.opener}
+      onSave={(file: File, signal: AbortSignal) => onSaveCroppedPhoto(activeSession, file, signal)}
+      onCancel={() => closeCropSession(activeSession)}
+      formatError={(error) => photoErrorMessage(error, "upload")}
+    />
+  {/key}
+{/if}
+
 <style>
   .person-heading {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 12px 20px;
+  }
+  .person-avatar-block {
     display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    gap: 14px;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    inline-size: max-content;
+    max-inline-size: 9.5rem;
   }
   .person-summary {
-    flex: 1;
-    min-inline-size: 14ch;
+    min-inline-size: 0;
+    overflow-wrap: break-word;
+  }
+  .person-summary h1 {
+    margin: 0;
+    line-height: 1.2;
     overflow-wrap: anywhere;
   }
-  .person-summary :global(.person-avatar),
-  .person-heading > :global(.person-avatar) {
-    inline-size: 44px;
-    block-size: 44px;
-    font-size: 15px;
-    margin-block-start: 5px;
+  .person-meta-line {
+    margin: 4px 0 0;
+    color: var(--c-text-2);
+    line-height: 1.45;
+    text-wrap: pretty;
+    max-width: none;
+  }
+  @container main (max-width: 560px) {
+    .person-heading {
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 10px 12px;
+    }
+    .person-avatar-block {
+      flex-direction: row;
+      align-items: center;
+      gap: 10px;
+      inline-size: auto;
+      max-inline-size: none;
+    }
+    .person-photo-actions {
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 2px 4px;
+    }
+    .person-summary {
+      grid-column: 1 / -1;
+      order: 3;
+    }
+  }
+  .person-avatar-block :global(.person-avatar) {
+    inline-size: 64px;
+    block-size: 64px;
+    font-size: 20px;
+    margin-block-start: 2px;
+  }
+  @container main (max-width: 560px) {
+    .person-avatar-block :global(.person-avatar) {
+      inline-size: 56px;
+      block-size: 56px;
+      font-size: 18px;
+      margin-block-start: 0;
+    }
   }
   .person-photo-actions {
     display: flex;
-    flex-wrap: wrap;
+    flex-direction: column;
     align-items: center;
-    gap: 8px;
-    margin-block-start: 8px;
+    gap: 1px;
+  }
+  .person-photo-trigger {
+    color: var(--c-text-2);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .person-photo-trigger:hover:not(:disabled) {
+    color: var(--c-text);
+  }
+  .person-photo-remove:hover:not(:disabled) {
+    color: var(--c-danger);
+  }
+  @media (min-width: 801px) and (pointer: fine) {
+    .person-photo-trigger {
+      min-height: 22px;
+      padding: 1px 6px;
+      font-size: var(--fs-xs, 12px);
+      line-height: 1.3;
+    }
   }
   .person-photo-note {
     color: var(--c-text-2);
@@ -502,9 +846,8 @@
     color: var(--c-danger);
     font-size: var(--fs-sm, 13px);
   }
-  .person-summary p {
-    margin: 3px 0 0;
-    max-width: 62ch;
+  .person-summary > p {
+    margin: 4px 0 0;
   }
   .person-summary .person-warning {
     color: var(--c-warn);
@@ -512,11 +855,16 @@
   .person-body {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 0 32px;
+    gap: 0 28px;
   }
   @container main (min-width: 950px) {
     .person-body.with-tasks {
-      grid-template-columns: minmax(0, 1fr) 320px;
+      grid-template-columns: minmax(0, 1fr) 300px;
+    }
+  }
+  @container main (min-width: 1200px) {
+    .person-body.with-tasks {
+      grid-template-columns: minmax(0, 1fr) 352px;
     }
   }
   .person-empty {

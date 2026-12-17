@@ -13,9 +13,17 @@ from uuid import uuid4
 import tomli_w
 
 from wgsextract_cli.core.config import mygenomes_library, read_toml
+from wgsextract_cli.core.dataless_io import without_dataless_materialization
 from wgsextract_cli.core.file_lock import shared_file_lock_at
-from wgsextract_cli.core.paths import retry_windows_file_in_use
-from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.core.paths import (
+    is_cloud_offline,
+    is_reparse_link,
+    online_only_message,
+    retry_windows_file_in_use,
+    same_stat_file,
+)
+from wgsextract_cli.core.pinned_folder import PinnedFolder, StagedPathError
+from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -78,7 +86,9 @@ def apply_genome_selection(
     args.genome_dir = str(genome_dir)
 
     command = getattr(args, "command", None)
-    if command in ("sample", "report"):
+    if (command == "library" and getattr(args, "library_cmd", None) == "facts") or (
+        command == "report" and getattr(args, "report_cmd", None) == "make"
+    ):
         # The genome folder is the workspace (and the folder reported on);
         # its alignment, if there is just one, is the file whose facts are shown.
         if "workspace" not in explicit_dests:
@@ -95,10 +105,8 @@ def apply_genome_selection(
     ):
         _set_vcf_input(args, genome_dir, config, explicit_dests)
     elif (
-        (command == "reads" and getattr(args, "reads_cmd", None) == "align")
-        or command == "pet-align"
-        or getattr(args, "qc_cmd", None) == "fastp"
-    ):
+        command == "reads" and getattr(args, "reads_cmd", None) == "align"
+    ) or getattr(args, "qc_cmd", None) == "fastp":
         _set_fastq_inputs(args, genome_dir, config, explicit_dests)
     else:
         _set_alignment_input(args, genome_dir, config, explicit_dests)
@@ -204,6 +212,72 @@ def read_genome_config(config_path: Path) -> dict[str, Any]:
         raise WGSExtractError(f"Failed to read {config_path}: {e}") from e
 
 
+GenomeConfigStamp = tuple[int, int, int, int]
+
+
+def _stamp_from_stat(info: os.stat_result) -> GenomeConfigStamp:
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+
+
+def read_genome_config_confined(
+    folder: PinnedFolder, config_name: str = GENOME_CONFIG_NAME
+) -> tuple[dict[str, Any], GenomeConfigStamp | None, bool]:
+    """Read ``genome-config.toml`` inside a pinned folder without following links
+    or recalling online-only files.
+
+    Returns ``(raw, stamp, config_online_only)``. Raises ``StagedPathError`` when
+    the config path is a symlink or non-regular file.
+    """
+    config_path = folder.path / config_name
+    with without_dataless_materialization():
+        try:
+            info = folder.lstat(config_name)
+        except FileNotFoundError:
+            return {}, None, False
+        except OSError as e:
+            raise WGSExtractError(f"Failed to read {config_path}: {e}") from e
+        if is_reparse_link(info) or not stat.S_ISREG(info.st_mode):
+            raise StagedPathError(
+                f"{config_path} must not be a symbolic link or non-regular file"
+            )
+        stamp = _stamp_from_stat(info)
+        if is_cloud_offline(info):
+            return {}, stamp, True
+        nonblock = getattr(os, "O_NONBLOCK", 0)
+        try:
+            fd = folder.open(config_name, os.O_RDONLY | nonblock)
+        except StagedPathError:
+            raise
+        except OSError as e:
+            raise WGSExtractError(f"Failed to read {config_path}: {e}") from e
+        try:
+            opened = os.fstat(fd)
+            if (
+                not stat.S_ISREG(opened.st_mode)
+                or not same_stat_file(info, opened)
+                or is_cloud_offline(opened)
+            ):
+                os.close(fd)
+                if is_cloud_offline(opened):
+                    return {}, stamp, True
+                raise StagedPathError(f"{config_path} changed while reading")
+            with os.fdopen(fd, "rb") as stream:
+                raw_bytes = stream.read()
+        except StagedPathError:
+            raise
+        except (OSError, tomllib.TOMLDecodeError) as e:
+            raise WGSExtractError(f"Failed to read {config_path}: {e}") from e
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+            raise
+        try:
+            parsed = tomllib.loads(raw_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
+            raise WGSExtractError(f"Failed to read {config_path}: {e}") from e
+        return dict(parsed), stamp, False
+
+
 def _discover_genome_files(
     genome_dir: Path, config: dict[str, Any], *, discover_vcf: bool
 ) -> dict[str, str]:
@@ -251,7 +325,6 @@ def format_genome_config(config: dict[str, Any]) -> str:
     return text
 
 
-GenomeConfigStamp = tuple[int, int, int, int]
 # A catalog save holds its lock for one stamp check and rename, so a wait
 # longer than this means another writer stopped while holding it.
 # Its owner may still be alive (on another computer, say), so the wait ends
@@ -373,6 +446,109 @@ def write_genome_config(
         # Saved: only removing the lock failed, which the next save reclaims.
         # Reporting a failure would leave the caller's stamp stale.
         logging.warning(f"Saved {config_path}, but couldn't remove its lock: {error}")
+    return written
+
+
+def write_genome_config_confined(
+    folder: PinnedFolder,
+    config_name: str,
+    config: dict[str, Any],
+    *,
+    expected_stamp: GenomeConfigStamp | None = None,
+    check_stamp: bool = False,
+) -> GenomeConfigStamp | None:
+    """Write ``genome-config.toml`` inside a pinned folder without following links.
+
+    Refuses symbolic links, non-regular files, and online-only catalogs, and
+    confines the staged temp file, interprocess lock, and atomic rename to
+    ``folder``.
+    """
+    config_path = folder.path / config_name
+    payload = format_genome_config(config).encode("utf-8")
+    mode: int | None = None
+    with without_dataless_materialization():
+        try:
+            existing = folder.lstat(config_name)
+        except FileNotFoundError:
+            existing = None
+        if existing is not None:
+            if is_reparse_link(existing) or not stat.S_ISREG(existing.st_mode):
+                raise StagedPathError(
+                    f"{config_path} must not be a symbolic link or non-regular file"
+                )
+            if is_cloud_offline(existing):
+                raise UsageError(online_only_message(config_path))
+            mode = stat.S_IMODE(existing.st_mode)
+
+        temp_name = f".{config_name}.{uuid4().hex}.tmp"
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+        descriptor = folder.open(
+            temp_name, flags, 0o666 if mode is None else mode & 0o777
+        )
+        committed = False
+        written: GenomeConfigStamp | None = None
+        verified_parent: int | Path = (
+            folder.fd if folder.fd is not None else folder.path
+        )
+        try:
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if mode is not None:
+                if folder.fd is not None and os.chmod in os.supports_dir_fd:
+                    os.chmod(temp_name, mode, dir_fd=folder.fd)
+                else:
+                    os.chmod(folder.path / temp_name, mode)
+
+            def publish() -> None:
+                nonlocal committed, written
+                if committed:
+                    return
+                with genome_config_lock(
+                    config_path, verified_parent=verified_parent
+                ) as confirm_held:
+                    try:
+                        cur = folder.lstat(config_name)
+                    except FileNotFoundError:
+                        cur = None
+                    if cur is not None:
+                        if is_reparse_link(cur) or not stat.S_ISREG(cur.st_mode):
+                            raise StagedPathError(
+                                f"{config_path} must not be a symbolic link or non-regular file"
+                            )
+                        if is_cloud_offline(cur):
+                            raise UsageError(online_only_message(config_path))
+                    cur_stamp = _stamp_from_stat(cur) if cur is not None else None
+                    if check_stamp and cur_stamp != expected_stamp:
+                        raise GenomeConfigChanged(
+                            f"{config_path} changed on disk while saving; reload and try again."
+                        )
+                    confirm_held()
+                    folder.replace(temp_name, config_name)
+                    committed = True
+                    try:
+                        written = _stamp_from_stat(folder.lstat(config_name))
+                    except OSError:
+                        written = None
+
+            retry_windows_file_in_use(publish)
+        except BaseException as error:
+            if not committed:
+                try:
+                    folder.unlink(temp_name)
+                except PermissionError:
+                    with contextlib.suppress(OSError):
+                        os.chmod(folder.path / temp_name, stat.S_IREAD | stat.S_IWRITE)
+                        folder.unlink(temp_name)
+                except OSError:
+                    pass
+                raise
+            if not isinstance(error, Exception):
+                raise
+            logging.warning(
+                f"Saved {config_path}, but couldn't remove its lock: {error}"
+            )
     return written
 
 

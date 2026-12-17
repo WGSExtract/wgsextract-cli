@@ -12,6 +12,12 @@ inputs:
       or "none" (skip Node and npm setup).
     required: false
     default: ci
+  go:
+    description: >-
+      Install the Go toolchain pinned by daemon/go.mod ("true", "false", or
+      "auto" to install whenever npm-install is not "none").
+    required: false
+    default: auto
   rust:
     description: Install the current stable Rust toolchain ("true" or "false").
     required: false
@@ -41,6 +47,12 @@ inputs:
 runs:
   using: composite
   steps:
+    - uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c # v6.1.0
+      if: inputs.go == 'true' || (inputs.go == 'auto' && inputs.npm-install != 'none')
+      with:
+        go-version-file: daemon/go.mod
+        cache: false
+
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       if: inputs.npm-install != 'none'
       with:

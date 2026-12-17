@@ -11,7 +11,8 @@ from pathlib import Path
 import jsonschema
 import pytest
 
-from tests.htslib_helpers import needs_htslib, run_wgsextract, sam_to_bam
+from tests.cli_helpers import run_wgsextract
+from tests.htslib_helpers import needs_htslib, sam_to_bam
 from wgsextract_cli import api
 from wgsextract_cli.core.results import SCHEMA_RESOURCE
 from wgsextract_cli.core.utils import WGSExtractError

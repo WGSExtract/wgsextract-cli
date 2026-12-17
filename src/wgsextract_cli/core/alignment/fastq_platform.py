@@ -15,6 +15,10 @@ from wgsextract_cli.core.alignment.read_counts import (
 from wgsextract_cli.core.constants import SEQUENCERS
 
 LONG_READ_MIN_MEDIAN = 1000
+_ASCII_SPACE = frozenset(b" \t\n\r\x0b\x0c")
+_ONT_TAGS = frozenset({b"runid", b"ch", b"start_time", b"basecall_model_version_id"})
+_PACBIO_TAGS = frozenset({b"np", b"rq"})
+_MAX_TAG_LEN = max(len(tag) for tag in (_ONT_TAGS | _PACBIO_TAGS))
 
 
 class FastqPlatform(NamedTuple):
@@ -50,14 +54,17 @@ def fastq_sequencer(path: str, size: int, mtime: int, ctime: int) -> str | None:
     lines = data.splitlines()
     if lines and lines[0].startswith(b"@") and (fields := lines[0][1:].split()):
         qname = fields[0].decode("utf-8", errors="replace")
-        return next(
-            (
-                name
-                for name, pattern in SEQUENCERS.items()
-                if name != "Unknown" and re.search(pattern, qname)
-            ),
-            None,
-        )
+        candidates = (qname, qname[:-2]) if qname.endswith(("/1", "/2")) else (qname,)
+        for candidate in candidates:
+            if match := next(
+                (
+                    name
+                    for name, pattern in SEQUENCERS.items()
+                    if name != "Unknown" and re.search(pattern, candidate)
+                ),
+                None,
+            ):
+                return match
     return None
 
 
@@ -113,19 +120,42 @@ def fastq_platform(path: str, size: int, mtime: int, ctime: int) -> FastqPlatfor
         bases += len(quality)
         high_quality += sum(q >= 63 for q in quality)
         max_q = max(max_q, max(quality) - 33)
-        tags = set(re.findall(rb"(?:^|\s)([a-z_]+)=", name))
-        ont += bool(
-            tags & {b"runid", b"ch", b"start_time", b"basecall_model_version_id"}
-        )
-        pacbio += bool(tags & {b"np", b"rq"})
-        values = dict(re.findall(rb"(?:^|\s)(np|rq)=([^\s]+)", name))
-        try:
-            if b"rq" in values:
-                pacbio_hifi += float(values[b"rq"]) >= 0.99
-            elif b"np" in values:
-                pacbio_hifi += int(values[b"np"]) >= 2
-        except ValueError:
-            pass
+        if b"=" in name:
+            has_ont = False
+            has_pacbio = False
+            rq_raw: bytes | None = None
+            np_raw: bytes | None = None
+            name_len = len(name)
+            pos = name.find(b"=")
+            while pos != -1:
+                start = pos
+                while start > 0 and name[start - 1] not in _ASCII_SPACE:
+                    start -= 1
+                end = pos + 1
+                while end < name_len and name[end] not in _ASCII_SPACE:
+                    end += 1
+                key_len = pos - start
+                if 0 < key_len <= _MAX_TAG_LEN:
+                    key = name[start:pos]
+                    if key in _ONT_TAGS:
+                        has_ont = True
+                    elif key in _PACBIO_TAGS:
+                        has_pacbio = True
+                        if end > pos + 1:
+                            if key == b"rq":
+                                rq_raw = name[pos + 1 : end]
+                            else:
+                                np_raw = name[pos + 1 : end]
+                pos = name.find(b"=", end)
+            ont += has_ont
+            pacbio += has_pacbio
+            try:
+                if rq_raw is not None:
+                    pacbio_hifi += float(rq_raw) >= 0.99
+                elif np_raw is not None:
+                    pacbio_hifi += int(np_raw) >= 2
+            except ValueError:
+                pass
     if not lengths:
         if not exact:
             raise FastqSampleLimit("no complete record within the FASTQ sample budget")

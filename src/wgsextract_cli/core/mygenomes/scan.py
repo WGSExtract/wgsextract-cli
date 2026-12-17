@@ -549,6 +549,7 @@ def scan(
     origin_mode: OriginMode = "auto",
     marked: Callable[[Path], Origin | None] | None = None,
     walk: FolderWalk | None = None,
+    resolve_roots: bool = True,
 ) -> dict[str, Any]:
     """Proposed entries and Microarray Singlets for the files under ``paths``
     (a file stands for its folder, and only its own entry is proposed; one
@@ -558,10 +559,13 @@ def scan(
     (``DEEP_LIMITS`` if not given); the plan's ``limited`` says which limit
     stopped it."""
     library = library or library_root()
-    walk = walk or FolderWalk(DEEP_LIMITS)
-    # The walk skips links, so a file the user named through one is resolved.
-    paths = [p.resolve() if p.is_symlink() and p.is_file() else p for p in paths]
-    focus = {path_key(p.parent.resolve() / p.name) for p in paths if p.is_file()}
+    walk = walk or FolderWalk(DEEP_LIMITS, resolve_roots=resolve_roots)
+    if resolve_roots:
+        # The walk skips links, so a file the user named through one is resolved.
+        paths = [p.resolve() if p.is_symlink() and p.is_file() else p for p in paths]
+        focus = {path_key(p.parent.resolve() / p.name) for p in paths if p.is_file()}
+    else:
+        focus = set()
     catalogued = {path_key(f.path): e.id for e in known for f in e.files}
     origins = LibraryOrigins.of(known, marked=marked)
 
@@ -649,7 +653,7 @@ def _tester_folder(path: Path, root: Path) -> Path:
 
 
 def _keys(proposals: list[Proposal]) -> None:
-    """A key per proposal, unique in the plan, that ``mygenomes add --only``
+    """A key per proposal, unique in the plan, that ``library add --only``
     picks it by: its sample ID, else its name."""
     used: set[str] = set()
     tried: dict[str, int] = {}

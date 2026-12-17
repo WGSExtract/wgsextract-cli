@@ -5,31 +5,76 @@ against real tools on synthetic data is covered by tests/test_smoke_real_*.py.
 """
 
 import argparse
+import functools
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+from wgsextract_cli.cli import parser as cli_parser
 from wgsextract_cli.cli.parser import build_parser
+from wgsextract_cli.core.config import settings
 from wgsextract_cli.main import main
 
+_REAL_BUILD_PARSER = cli_parser.build_parser
+
+
+@functools.lru_cache(maxsize=16)
+def _cached_parser(
+    snapshot: tuple[tuple[str, str], ...], lazy: bool
+) -> tuple[argparse.ArgumentParser, argparse.ArgumentParser]:
+    del snapshot
+    return _REAL_BUILD_PARSER(lazy=lazy)
+
+
+def _fast_build_parser(
+    *, lazy: bool = False
+) -> tuple[argparse.ArgumentParser, argparse.ArgumentParser]:
+    snapshot = tuple(
+        sorted(
+            (key, repr(value))
+            for key, value in settings.items()
+            if key != "state_directory"
+        )
+    )
+    return _cached_parser(snapshot, lazy)
+
+
+@pytest.fixture(autouse=True)
+def _reuse_cli_parser(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli_parser, "build_parser", _fast_build_parser)
+    monkeypatch.setattr(sys.modules[__name__], "build_parser", _fast_build_parser)
+
+
 COMMANDS: list[tuple[str, list[str]]] = [
-    ("info", ["info", "--input", "{bam}"]),
-    ("info --detailed", ["info", "--input", "{bam}", "--detailed"]),
-    ("info calculate-coverage", ["info", "calculate-coverage", "--input", "{bam}"]),
-    ("info coverage-sample", ["info", "coverage-sample", "--input", "{bam}"]),
+    ("inspect", ["inspect", "--input", "{bam}"]),
+    ("inspect --detailed", ["inspect", "--input", "{bam}", "--detailed"]),
+    ("qc coverage", ["qc", "coverage", "--input", "{bam}"]),
+    ("qc coverage --quick", ["qc", "coverage", "--quick", "--input", "{bam}"]),
     ("reads sort", ["reads", "sort", "--input", "{bam}"]),
     ("reads index", ["reads", "index", "--input", "{bam}"]),
     ("reads unindex", ["reads", "unindex", "--input", "{bam}"]),
     ("reads unsort", ["reads", "unsort", "--input", "{bam}"]),
-    ("bam to-cram", ["bam", "to-cram", "--input", "{bam}"]),
-    ("bam to-bam", ["bam", "to-bam", "--input", "{bam}"]),
+    ("reads convert cram", ["reads", "convert", "--to", "cram", "--input", "{bam}"]),
+    ("reads convert bam", ["reads", "convert", "--to", "bam", "--input", "{bam}"]),
     (
-        "bam unalign",
-        ["bam", "unalign", "--input", "{bam}", "--r1", "out.r1", "--r2", "out.r2"],
+        "reads convert fastq",
+        [
+            "reads",
+            "convert",
+            "--to",
+            "fastq",
+            "--input",
+            "{bam}",
+            "--r1",
+            "out.r1",
+            "--r2",
+            "out.r2",
+        ],
     ),
-    ("bam identify", ["bam", "identify", "--input", "{bam}"]),
+    ("inspect build", ["inspect", "build", "--input", "{bam}"]),
     ("reads subset", ["reads", "subset", "--input", "{bam}", "-f", "0.1"]),
     (
         "consensus mt",
@@ -123,12 +168,12 @@ COMMANDS: list[tuple[str, list[str]]] = [
     ("qc fastqc", ["qc", "fastqc", "--input", "{bam}"]),
     ("qc vcf", ["qc", "vcf", "--input", "{vcf}"]),
     (
-        "pet-align",
-        ["pet-align", "--r1", "{fastq}", "--species", "dog", "--ref", "{ref}"],
+        "reads align dog",
+        ["reads", "align", "--r1", "{fastq}", "--species", "dog", "--ref", "{ref}"],
     ),
-    ("ref download", ["ref", "download", "--url", "http://fake", "--out", "out.fa"]),
+    ("ref get url", ["ref", "get", "--url", "http://fake", "--out", "out.fa"]),
     ("ref index", ["ref", "index", "--ref", "fake.fa"]),
-    ("ref library", ["ref", "library"]),
+    ("ref list", ["ref", "list"]),
     ("ref gene-map", ["ref", "gene-map"]),
     (
         "reads align",

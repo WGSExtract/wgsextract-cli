@@ -24,6 +24,12 @@ REFERENCE_URL = "https://zenodo.org/records/7288118/files/GRCh38_reference_fasta
 REFERENCE_SHA256 = "7aeb9c9b7ddb262aab32fe97a48317a4a54d97680dea27b81af4561cf502f839"
 REFERENCE_ARCHIVE = ".pharmcat-reference.tar"
 REFERENCE_FILES = (REFERENCE_FASTA + ".fai", REFERENCE_FASTA + ".gzi", REFERENCE_FASTA)
+PIPELINE_FILES = (
+    "pharmcat_pipeline",
+    "pharmcat.jar",
+    "pharmcat_positions.vcf.bgz",
+    "pharmcat_regions.bed",
+)
 
 
 def _complete_reference(root: Path) -> bool:

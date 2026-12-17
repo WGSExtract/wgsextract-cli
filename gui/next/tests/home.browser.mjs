@@ -5,10 +5,11 @@ import { once } from "node:events";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { fileURLToPath } from "node:url";
-import test from "node:test";
+import test, { after } from "node:test";
 import { assertMainFits, launchBrowser as openBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
-import { toolTaskHref } from "../src/tasks/routes.ts";
+
+const { toolTaskHref } = await import("../src/tasks/routes.ts");
 
 const output = fileURLToPath(new URL("../../../out/next-home/", import.meta.url));
 const editOutput = fileURLToPath(new URL("../../../out/w1/", import.meta.url));
@@ -19,189 +20,248 @@ const fileId = "b".repeat(64);
 const personPage = `/next/people/${slugFor(personId)}`;
 const fixtureLocation = "/fixture/sample/fixture.cram";
 
-test("#2009: the New UI fits touch viewports and keeps navigation keyboard accessible", async (t) => {
-  const url = await startPreview(t);
-  const browser = await openBrowser(t);
-  const alignment = {
-    id: fileId,
-    name: "fixture.cram",
-    location: fixtureLocation,
-    kind: "CRAM",
-    size_bytes: 4096,
-    status: "ready",
-    build: "GRCh38",
-    coverage: {
-      job_id: "mobile-coverage",
-      scope: "whole_file",
-      sampled: true,
-      mean_depth: 32,
-      chromosomes: [
-        ...Array.from({ length: 22 }, (_, index) => ({ name: `chr${index + 1}`, depth: 23 + index })),
-        { name: "chrM", depth: 1150 },
-      ],
-    },
-  };
-  const job = {
-    id: "mobile-running",
-    op: "info/coverage-sample",
-    status: "running",
-    created: "2026-12-05T15:00:00Z",
-    started: "2026-12-05T15:02:00Z",
-  };
-  const coverageJob = {
-    ...job,
-    id: alignment.coverage.job_id,
-    status: "succeeded",
-    result: { metrics: {}, outputs: [] },
-  };
-  const routes = [
-    ["", "Library"],
-    [`people/${slugFor(personId)}`, "Ada Lovelace"],
-    ["add", "Add files"],
-    ["jobs", "Jobs"],
-    [`jobs/${coverageJob.id}`, /^Quick coverage estimate/],
-    ["tasks", "Tasks"],
-    [`task/check/${slugFor(personId)}/${slugFor(fileId)}?tool=coverage`, "Check a genome file"],
-    [`task/haplogroups/${slugFor(personId)}`, /^Ancestry and lineage/],
-    [`task/microarray/${slugFor(personId)}`, /^Microarray files/],
-    [`task/convert/${slugFor(personId)}`, /^Convert/],
-    ["references/genomes", "Reference genomes"],
-    ["references/data", "Reference data"],
-    ["references/examples", /datasets/i],
-    ["settings", "Settings"],
-    ["programs", "Installed programs"],
-    ["setup", "Welcome to WGS Extract"],
-    ["learn", "Understand your genome"],
-    ["learn/glossary", "Glossary", 2],
-    ["viewer", "Genome viewer"],
-    ["phone", "Phone access"],
-  ];
-
-  async function assertTapTarget(locator) {
-    await locator.waitFor();
-    assert.ok((await locator.boundingBox())?.height >= 44, `${await locator.textContent()} needs a 44px tap target`);
+async function advancePoll(
+  page,
+  getCount,
+  urlPattern,
+  expectedIntervalMs = 5_000,
+  maxBudgetMs = expectedIntervalMs + 1_000
+) {
+  const before = getCount();
+  const response = page.waitForResponse(urlPattern, { timeout: 5_000 });
+  try {
+    let advanced = 0;
+    while (getCount() === before && advanced < maxBudgetMs) {
+      await page.evaluate(() => new Promise((resolve) => globalThis.queueMicrotask(resolve)));
+      if (getCount() > before) break;
+      const step = Math.min(1_000, maxBudgetMs - advanced);
+      await page.clock.fastForward(step);
+      advanced += step;
+    }
+    assert.ok(getCount() > before, `Expected poll within ${maxBudgetMs}ms of fake time`);
+    await response;
+  } catch (error) {
+    void response.catch(() => undefined);
+    throw error;
   }
+}
 
-  for (const [width, height] of [
-    [375, 812],
-    [414, 896],
-    [768, 1024],
-  ]) {
-    await t.test(`${width} × ${height}`, { timeout: 60_000 }, async () => {
-      const page = await browser.newPage({
-        viewport: { width, height },
-        isMobile: true,
-        hasTouch: true,
-        deviceScaleFactor: 2,
-      });
-      try {
-        await page.addInitScript(() => {
-          globalThis.__GFC_API_TOKEN__ = "test-shell";
-        });
-        await page.route("**/v1/library?include_unlisted=1", (route) =>
-          route.fulfill({
-            json: {
-              version: "mobile",
-              people: [{ id: personId, name: "Ada Lovelace", files: [alignment] }],
-              unassigned: [],
-            },
-          })
-        );
-        await page.route("**/api/next/settings", (route) =>
-          route.fulfill({ json: { remote: false, network: { consent: "deferred" }, values: {} } })
-        );
-        await page.route("**/api/next/jobs?detail=1*", (route) =>
-          route.fulfill({ json: { jobs: [job, coverageJob] } })
-        );
-        await page.route(`**/api/next/jobs/${coverageJob.id}?connect=1`, (route) =>
-          route.fulfill({ json: coverageJob })
-        );
-        await page.route(`**/api/next/jobs/${coverageJob.id}/coverage`, (route) =>
-          route.fulfill({ json: { summary: alignment.coverage } })
-        );
-        await page.route(/\/v1\/ops(?:\/[^?]+)?$/, async (route) =>
-          route.fulfill({ response: await page.request.get(route.request().url()) })
-        );
-
-        await page.goto(`${url}/next/`);
-        const menu = page.getByRole("button", { name: "Menu", exact: true, includeHidden: true });
-        await assertTapTarget(menu);
-        assert.equal(await menu.getAttribute("aria-expanded"), "false");
-        await menu.press("Enter");
-        const drawer = page.getByRole("dialog", { name: "Menu", exact: true });
-        const close = drawer.getByRole("button", { name: "Close", exact: true });
-        await assertTapTarget(close);
-        assert.equal(await menu.getAttribute("aria-expanded"), "true");
-        await drawer.getByRole("link", { name: /^Jobs/ }).waitFor();
-        await drawer.getByRole("link", { name: /^Quick coverage estimate/ }).waitFor();
-        assert.equal(await close.evaluate((element) => element === document.activeElement), true);
-        await page.keyboard.press("Shift+Tab");
-        assert.equal(await drawer.evaluate((element) => element.contains(document.activeElement)), true);
-        await page.keyboard.press("Tab");
-        assert.equal(await close.evaluate((element) => element === document.activeElement), true);
-        await page.keyboard.press("Escape");
-        await drawer.waitFor({ state: "hidden" });
-        await page.waitForFunction(() => document.activeElement?.getAttribute("aria-expanded") === "false");
-
-        await menu.tap();
-        await drawer.getByRole("link", { name: /^Jobs/ }).tap();
-        await page.waitForURL(/\/next\/jobs$/);
-        await drawer.waitFor({ state: "hidden" });
-
-        const search = page.getByRole("button", { name: "Search", exact: true });
-        await assertTapTarget(search);
-        await search.tap();
-        const searchDialog = page.getByRole("dialog", { name: "Search people, files and tools" });
-        const field = searchDialog.getByRole("searchbox");
-        await field.waitFor();
-        assert.ok(await field.evaluate((input) => parseFloat(globalThis.getComputedStyle(input).fontSize) >= 16));
-        await searchDialog.getByRole("button", { name: "Close", exact: true }).tap();
-
-        const main = page.getByRole("main");
-        for (const [hash, title, level = 1] of routes) {
-          await page.goto(`${url}/next/${hash}`);
-          await main.getByRole("heading", { level, name: title }).waitFor();
-          if (hash === "") await assertTapTarget(main.getByRole("link", { name: "Add files", exact: true }));
-          if (hash.startsWith("people/")) {
-            await main.getByText("Mitochondrial DNA (MT)", { exact: true }).waitFor();
-            const files = main.getByRole("heading", { name: "Files", exact: true });
-            const tasks = main.getByRole("heading", { name: "Do with this genome", exact: true });
-            assert.ok((await files.boundingBox()).y < (await tasks.boundingBox()).y);
-            const actions = main
-              .getByRole("group")
-              .filter({ hasText: "Unlist…" })
-              .getByLabel("Actions for fixture.cram", { exact: true });
-            await assertTapTarget(actions);
-            await actions.tap();
-            await assertTapTarget(main.getByRole("button", { name: /^Unlist fixture\.cram/ }));
-            await page.keyboard.press("Escape");
-          }
-          if (hash.startsWith("task/check/")) {
-            await main.getByRole("heading", { name: "Before you run" }).waitFor();
-            await main
-              .getByRole("region", { name: "Source" })
-              .getByRole("button", { name: "Change", exact: true })
-              .tap();
-            const input = main.getByRole("textbox", { name: "Input file", exact: true });
-            assert.ok(await input.evaluate((field) => parseFloat(globalThis.getComputedStyle(field).fontSize) >= 16));
-          }
-          if (hash === `jobs/${coverageJob.id}`) {
-            await main.getByRole("region", { name: "Chromosome coverage", exact: true }).waitFor();
-          }
-          assert.ok(
-            await page.evaluate(() => document.documentElement.scrollWidth <= globalThis.innerWidth),
-            `${hash} overflows at ${width}px`
-          );
-          await assertMainFits(page).catch((error) => {
-            throw new Error(`${hash} overflows at ${width}px`, { cause: error });
-          });
-        }
-      } finally {
-        await page.close();
+test(
+  "#2009: the New UI fits touch viewports and keeps navigation keyboard accessible",
+  { concurrency: 3 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await openBrowser(t);
+    const opsCache = new Map();
+    const fetchOp = (opUrl) => {
+      let entry = opsCache.get(opUrl);
+      if (!entry) {
+        entry = fetch(opUrl).then(async (response) => ({
+          status: response.status,
+          contentType: response.headers.get("content-type") ?? "application/json",
+          body: await response.text(),
+        }));
+        opsCache.set(opUrl, entry);
       }
-    });
+      return entry;
+    };
+    const alignment = {
+      id: fileId,
+      name: "fixture.cram",
+      location: fixtureLocation,
+      kind: "CRAM",
+      size_bytes: 4096,
+      status: "ready",
+      build: "GRCh38",
+      coverage: {
+        job_id: "mobile-coverage",
+        scope: "whole_file",
+        sampled: true,
+        mean_depth: 32,
+        chromosomes: [
+          ...Array.from({ length: 22 }, (_, index) => ({ name: `chr${index + 1}`, depth: 23 + index })),
+          { name: "chrM", depth: 1150 },
+        ],
+      },
+    };
+    const job = {
+      id: "mobile-running",
+      op: "qc/coverage",
+      status: "running",
+      created: "2026-12-05T15:00:00Z",
+      started: "2026-12-05T15:02:00Z",
+    };
+    const coverageJob = {
+      ...job,
+      id: alignment.coverage.job_id,
+      status: "succeeded",
+      result: { metrics: {}, outputs: [] },
+    };
+    const routes = [
+      ["", "Library"],
+      [`people/${slugFor(personId)}`, "Ada Lovelace"],
+      ["add", "Add files"],
+      ["jobs", "Jobs"],
+      [`jobs/${coverageJob.id}`, /^Detailed Coverage/],
+      ["tasks", "Tasks"],
+      [`task/check/${slugFor(personId)}/${slugFor(fileId)}?tool=coverage`, "Check a genome file"],
+      [`task/haplogroups/${slugFor(personId)}`, /^Ancestry and lineage/],
+      [`task/microarray/${slugFor(personId)}`, /^Microarray files/],
+      [`task/convert/${slugFor(personId)}`, /^Convert/],
+      ["references/genomes", "Reference genomes"],
+      ["references/data", "Reference data"],
+      ["references/examples", /datasets/i],
+      ["settings", "Settings"],
+      ["programs", "Installed programs"],
+      ["setup", "Welcome to WGS Extract"],
+      ["learn", "Understand your genome"],
+      ["learn/glossary", "Glossary", 2],
+      ["viewer", "Genome viewer"],
+    ];
+
+    async function assertTapTarget(locator) {
+      await locator.waitFor();
+      assert.ok((await locator.boundingBox())?.height >= 44, `${await locator.textContent()} needs a 44px tap target`);
+    }
+
+    await Promise.all(
+      [
+        [375, 812],
+        [414, 896],
+        [768, 1024],
+      ].map(([width, height]) =>
+        t.test(`${width} × ${height}`, { timeout: 60_000 }, async () => {
+          const page = await browser.newPage({
+            viewport: { width, height },
+            isMobile: true,
+            hasTouch: true,
+            deviceScaleFactor: 2,
+          });
+          try {
+            await page.addInitScript(() => {
+              globalThis.__GFC_API_TOKEN__ = "test-shell";
+            });
+            await page.route("**/v1/library?include_unlisted=1", (route) =>
+              route.fulfill({
+                json: {
+                  version: "mobile",
+                  people: [{ id: personId, name: "Ada Lovelace", files: [alignment] }],
+                  unassigned: [],
+                },
+              })
+            );
+            await page.route("**/api/next/settings", (route) =>
+              route.fulfill({ json: { remote: false, network: { consent: "deferred" }, values: {} } })
+            );
+            await page.route("**/api/next/jobs?detail=1*", (route) =>
+              route.fulfill({ json: { jobs: [job, coverageJob] } })
+            );
+            await page.route(`**/api/next/jobs/${coverageJob.id}?connect=1`, (route) =>
+              route.fulfill({ json: coverageJob })
+            );
+            await page.route(`**/api/next/jobs/${coverageJob.id}/coverage`, (route) =>
+              route.fulfill({ json: { summary: alignment.coverage } })
+            );
+            await page.route(/\/v1\/ops(?:\/[^?]+)?$/, async (route) => {
+              const cached = await fetchOp(route.request().url());
+              await route.fulfill({ status: cached.status, contentType: cached.contentType, body: cached.body });
+            });
+
+            await page.goto(`${url}/next/`);
+            const menu = page.getByRole("button", { name: "Menu", exact: true, includeHidden: true });
+            await assertTapTarget(menu);
+            assert.equal(await menu.getAttribute("aria-expanded"), "false");
+            await menu.press("Enter");
+            const drawer = page.getByRole("dialog", { name: "Menu", exact: true });
+            const close = drawer.getByRole("button", { name: "Close", exact: true });
+            await assertTapTarget(close);
+            assert.equal(await menu.getAttribute("aria-expanded"), "true");
+            await drawer.getByRole("link", { name: /^Jobs/ }).waitFor();
+            const railJob = drawer.getByRole("link", { name: /^Detailed Coverage/ });
+            await railJob.waitFor();
+            const railJobBox = await railJob.boundingBox();
+            const nextNavBox = await drawer.getByRole("link", { name: "Tasks", exact: true }).boundingBox();
+            assert.ok(railJobBox && nextNavBox, "Expected compact drawer .rail-job and following Tasks nav link boxes");
+            assert.ok(
+              railJobBox.height < 120,
+              `Expected compact drawer .rail-job to stay compact vertically (< 120px), got ${railJobBox.height}px`
+            );
+            assert.ok(
+              nextNavBox.y - (railJobBox.y + railJobBox.height) < 24,
+              `Expected .rail-job not to push following nav link down (gap ${nextNavBox.y - (railJobBox.y + railJobBox.height)}px)`
+            );
+            assert.equal(await close.evaluate((element) => element === document.activeElement), true);
+            await page.keyboard.press("Shift+Tab");
+            assert.equal(await drawer.evaluate((element) => element.contains(document.activeElement)), true);
+            await page.keyboard.press("Tab");
+            assert.equal(await close.evaluate((element) => element === document.activeElement), true);
+            await page.keyboard.press("Escape");
+            await drawer.waitFor({ state: "hidden" });
+            await page.waitForFunction(() => document.activeElement?.getAttribute("aria-expanded") === "false");
+
+            await menu.tap();
+            await drawer.getByRole("link", { name: /^Jobs/ }).tap();
+            await page.waitForURL(/\/next\/jobs$/);
+            await drawer.waitFor({ state: "hidden" });
+
+            const search = page.getByRole("button", { name: "Search", exact: true });
+            await assertTapTarget(search);
+            await search.tap();
+            const searchDialog = page.getByRole("dialog", { name: "Search people, files and tools" });
+            const field = searchDialog.getByRole("searchbox");
+            await field.waitFor();
+            assert.ok(await field.evaluate((input) => parseFloat(globalThis.getComputedStyle(input).fontSize) >= 16));
+            await searchDialog.getByRole("button", { name: "Close", exact: true }).tap();
+
+            const main = page.getByRole("main");
+            for (const [hash, title, level = 1] of routes) {
+              await page.goto(`${url}/next/${hash}`);
+              await main.getByRole("heading", { level, name: title }).waitFor();
+              if (hash === "") await assertTapTarget(main.getByRole("link", { name: "Add files", exact: true }));
+              if (hash.startsWith("people/")) {
+                await main.getByText("Mitochondrial DNA (MT)", { exact: true }).waitFor();
+                const files = main.getByRole("heading", { name: "Files", exact: true });
+                const tasks = main.getByRole("heading", { name: "Do with this genome", exact: true });
+                assert.ok((await files.boundingBox()).y < (await tasks.boundingBox()).y);
+                const actions = main
+                  .getByRole("group")
+                  .filter({ hasText: "Unlist…" })
+                  .getByLabel("Actions for fixture.cram", { exact: true });
+                await assertTapTarget(actions);
+                await actions.tap();
+                await assertTapTarget(main.getByRole("button", { name: /^Unlist fixture\.cram/ }));
+                await page.keyboard.press("Escape");
+              }
+              if (hash.startsWith("task/check/")) {
+                await main.getByRole("heading", { name: "Before you run" }).waitFor();
+                await main
+                  .getByRole("region", { name: "Source" })
+                  .getByRole("button", { name: "Change", exact: true })
+                  .tap();
+                const input = main.getByRole("textbox", { name: "Input file", exact: true });
+                assert.ok(
+                  await input.evaluate((field) => parseFloat(globalThis.getComputedStyle(field).fontSize) >= 16)
+                );
+              }
+              if (hash === `jobs/${coverageJob.id}`) {
+                await main.getByRole("region", { name: "Chromosome coverage", exact: true }).waitFor();
+              }
+              assert.ok(
+                await page.evaluate(() => document.documentElement.scrollWidth <= globalThis.innerWidth),
+                `${hash} overflows at ${width}px`
+              );
+              await assertMainFits(page).catch((error) => {
+                throw new Error(`${hash} overflows at ${width}px`, { cause: error });
+              });
+            }
+          } finally {
+            await page.close();
+          }
+        })
+      )
+    );
   }
-});
+);
 
 test(
   "#2102: Library batch analysis shares Y eligibility, checks the best files, and links outcomes",
@@ -214,7 +274,7 @@ test(
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "test-shell";
     });
-    const op = "info/coverage-sample";
+    const op = "qc/coverage";
     const file = (id, kind, index = "present", sex) => ({
       id,
       name: `${id}.${kind.toLowerCase()}`,
@@ -307,7 +367,7 @@ test(
     await opener.press("Enter");
     await analysis.selectOption("lineage/y");
     assert.equal(await batchRegion.getByRole("checkbox", { name: "Helen" }).isDisabled(), true);
-    await page.getByText(/No Y chromosome detected \(female, declared\)/).waitFor();
+    await page.getByText(/Sample sex is recorded as female \(declared\)/).waitFor();
     await page
       .getByText(/Sex is unknown/)
       .first()
@@ -495,7 +555,7 @@ test(
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "test-shell";
     });
-    const op = "info/coverage-sample";
+    const op = "qc/coverage";
     const jobs = [];
     const thirdCheck = Promise.withResolvers();
     const finishCheck = Promise.withResolvers();
@@ -701,12 +761,14 @@ test("#1993: Library batch indexes take one confirmation and preserve failures",
   const url = await startPreview(t);
   const browser = await openBrowser(t);
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  await page.clock.install();
   page.setDefaultTimeout(20_000);
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "test-shell";
   });
   const missing = { index: "missing" };
   let diagnoses = 0;
+  let jobsPolls = 0;
   const file = (id, name, readiness = missing) => ({
     id,
     name,
@@ -753,7 +815,10 @@ test("#1993: Library batch indexes take one confirmation and preserve failures",
       },
     })
   );
-  await page.route(`${url}/api/next/jobs?detail=1`, (route) => route.fulfill({ json: { jobs } }));
+  await page.route(`${url}/api/next/jobs?detail=1`, (route) => {
+    jobsPolls += 1;
+    return route.fulfill({ json: { jobs } });
+  });
   await page.route(`${url}/v1/estimate`, (route) => {
     if (route.request().postDataJSON().params.input.endsWith("/cut.vcf.gz")) {
       diagnoses++;
@@ -807,6 +872,7 @@ test("#1993: Library batch indexes take one confirmation and preserve failures",
   jobs[0].status = "succeeded";
   jobs[1].status = "failed";
   jobs[1].error = { message: "Positions are out of order." };
+  await advancePoll(page, () => jobsPolls, `${url}/api/next/jobs?detail=1`);
   await page.getByText("Batch results · 1 of 2 finished").waitFor(); // locator-guard: dynamic — fixture batch count
   const failure = page.getByRole("listitem").filter({ hasText: "Positions are out of order." });
   await failure.getByRole("button", { name: "Review fix" }).click();
@@ -913,6 +979,7 @@ test(
     const url = await startPreview(t);
     const browser = await openBrowser(t);
     const page = await browser.newPage();
+    await page.clock.install();
     page.setDefaultTimeout(20_000);
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "test-shell";
@@ -922,6 +989,7 @@ test(
     let another = false;
     let replaced = false;
     let streams = 0;
+    let jobsPolls = 0;
     page.on("request", (request) => {
       if (/\/v1\/jobs\/[^/]+\/events/.test(request.url())) streams++;
     });
@@ -953,7 +1021,10 @@ test(
         },
       })
     );
-    await page.route(`${url}/api/next/jobs?detail=1`, (route) => route.fulfill({ json: { jobs } }));
+    await page.route(`${url}/api/next/jobs?detail=1`, (route) => {
+      jobsPolls += 1;
+      return route.fulfill({ json: { jobs } });
+    });
     await page.route(`${url}/v1/jobs/*`, (route) =>
       route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
     );
@@ -984,6 +1055,7 @@ test(
       created: "2026-01-01",
       finished: "2099-01-01",
     });
+    await advancePoll(page, () => jobsPolls, `${url}/api/next/jobs?detail=1`);
     await quick.click();
     await sheet.getByText("second.vcf.gz").waitFor(); // locator-guard: dynamic — fixture filename
     await sheet.getByRole("button", { name: "Start 1 job" }).click(); // locator-guard: dynamic — fixture batch count
@@ -1003,12 +1075,14 @@ test(
 
     replaced = true;
     jobs.find(({ id }) => id === attempts[1].id).status = "succeeded";
+    await advancePoll(page, () => jobsPolls, `${url}/api/next/jobs?detail=1`);
     await page.getByText("All files", { exact: true }).click();
     await page.getByRole("row").filter({ hasText: "replacement.vcf.gz" }).waitFor();
     await page.getByText("People", { exact: true }).click();
     const original = jobs.find(({ id }) => id === attempts[0].id);
     original.status = "failed";
     original.error = { message: "The old copy had unsorted positions." };
+    await advancePoll(page, () => jobsPolls, `${url}/api/next/jobs?detail=1`);
     await page.getByText("The old copy had unsorted positions.").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
     await quick.waitFor();
     assert.equal(streams, 0);
@@ -1269,6 +1343,7 @@ test(
     const main = page.getByRole("main");
     await page.getByRole("link", { name: "Tasks", exact: true }).click();
     await main.and(page.locator(":focus")).waitFor();
+    await main.getByRole("heading", { name: "Tasks" }).waitFor();
     assert.equal(await main.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle), "none");
 
     const skip = page.getByRole("link", { name: "Skip to content" });
@@ -1448,7 +1523,7 @@ test(
       });
     });
     for (const [slug, op, field, label] of [
-      ["batch-file", "analyze/batch-gen", "directory", "Sample folder"],
+      ["batch-file", "workflow/batch", "directory", "Sample folder"],
       ["callability", "health/callability", "ref", "Reference library"],
     ]) {
       await page.route(`**/v1/ops/${op}`, (route) =>
@@ -1668,10 +1743,10 @@ test(
   async (t) => {
     const url = await startPreview(t);
     const page = await (await openBrowser(t)).newPage();
-    await page.route("**/v1/ops/info/calculate-coverage", (route) =>
+    await page.route("**/v1/ops/qc/coverage", (route) =>
       route.fulfill({
         json: {
-          op: "info/calculate-coverage",
+          op: "qc/coverage",
           params: {
             "x-ui-input-alternatives": [[["with_bins"], ["bins"], ["by"]]],
             required: ["input"],
@@ -2053,12 +2128,35 @@ test(
   }
 );
 
-async function realFixture(
-  t,
-  { withResult = false, batch = false, overlapping = false, assignable = false, paired = false } = {}
-) {
-  const token = randomBytes(32).toString("hex");
-  const password = randomBytes(32).toString("hex");
+const fileCleanups = [];
+const fileAbort = new AbortController();
+let sharedRealEditsHarnessPromise;
+let activeRealEditsState = null;
+
+after(async () => {
+  fileAbort.abort();
+  if (sharedRealEditsHarnessPromise) {
+    await sharedRealEditsHarnessPromise.catch(() => undefined);
+  }
+  const errors = [];
+  for (const cleanup of fileCleanups.splice(0).reverse()) {
+    try {
+      await cleanup();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) throw new globalThis.AggregateError(errors, "Shared real-edits test harness cleanup failed");
+});
+
+function createRealFixtureState({
+  withResult = false,
+  batch = false,
+  overlapping = false,
+  assignable = false,
+  paired = false,
+} = {}) {
   const people = [
     {
       id: personId,
@@ -2152,114 +2250,226 @@ async function realFixture(
     location: file.id === fileId ? fixtureLocation : `/fixture/sample/${file.name}`,
   });
   const disk = { id: "d1", name: "Fixture disk", free_bytes: 3e9, reserved_bytes: 1e9, known_reserved_bytes: 1e9 };
-  const fake = createHttpServer(async (request, response) => {
-    if (request.headers.authorization !== `Bearer ${token}`) {
-      response.writeHead(401).end();
+  let diskReads = 0;
+  return {
+    people,
+    unassigned,
+    unlisted,
+    disk,
+    directory,
+    candidate,
+    nested,
+    nestedRoot,
+    blockCalls,
+    files,
+    overlapping,
+    withLocation,
+    version,
+    nextGeneration: () => ++generation,
+    recordDiskRead: () => {
+      diskReads += 1;
+    },
+    getDiskReads: () => diskReads,
+  };
+}
+
+async function handleRealFixtureRequest(state, token, request, response) {
+  const {
+    people,
+    unassigned,
+    unlisted,
+    disk,
+    directory,
+    candidate,
+    nested,
+    nestedRoot,
+    blockCalls,
+    files,
+    overlapping,
+    withLocation,
+    version,
+    nextGeneration,
+    recordDiskRead,
+  } = state;
+  if (request.headers.authorization !== `Bearer ${token}`) {
+    response.writeHead(401).end();
+    return;
+  }
+  if (request.url === "/v1/jobs/example/events") {
+    response
+      .writeHead(200, { "Content-Type": "text/event-stream" })
+      .end('event: status\ndata: {"status":"succeeded"}\n\n');
+    return;
+  }
+  if (request.url === "/v1/disks") recordDiskRead();
+  let body = {
+    "/v1/": { name: "wgsextract", version: "fixture" },
+    "/v1/library": { people, unassigned, unlisted: [], version: version(), truncated: false },
+    "/v1/library?include_unlisted=1": {
+      people: people.map((person) => ({ ...person, files: person.files.map(withLocation) })),
+      unassigned: unassigned.map(withLocation),
+      unlisted: unlisted.map(withLocation),
+      version: version(),
+      truncated: false,
+    },
+    "/v1/disks": { disks: [disk] },
+    "/v1/browse": { entries: overlapping ? [directory, nestedRoot] : [directory], truncated: false },
+    "/v1/browse?root=root1&path=": { entries: overlapping ? [nested] : files, truncated: false },
+    "/v1/browse?root=root1&path=nested": { entries: [{ ...candidate, path: "nested/new.vcf" }], truncated: false },
+    "/v1/browse?root=root2&path=": {
+      entries: [{ ...candidate, root: nestedRoot.root }, blockCalls],
+      truncated: false,
+    },
+  }[request.url];
+  if (request.method === "POST" && request.url !== "/v1/library/suggest") {
+    let payload = "";
+    for await (const chunk of request) payload += chunk;
+    const data = JSON.parse(payload);
+    if (data.version !== version()) {
+      response.writeHead(409, { "Content-Type": "application/json" }).end('{"error":{"code":"library_changed"}}');
       return;
     }
-    if (request.url === "/v1/jobs/example/events") {
-      response
-        .writeHead(200, { "Content-Type": "text/event-stream" })
-        .end('event: status\ndata: {"status":"succeeded"}\n\n');
-      return;
-    }
-    let body = {
-      "/v1/": { name: "wgsextract", version: "fixture" },
-      "/v1/library": { people, unassigned, unlisted: [], version: version(), truncated: false },
-      "/v1/library?include_unlisted=1": {
-        people: people.map((person) => ({ ...person, files: person.files.map(withLocation) })),
-        unassigned: unassigned.map(withLocation),
-        unlisted: unlisted.map(withLocation),
-        version: version(),
-        truncated: false,
-      },
-      "/v1/disks": { disks: [disk] },
-      "/v1/browse": { entries: overlapping ? [directory, nestedRoot] : [directory], truncated: false },
-      "/v1/browse?root=root1&path=": { entries: overlapping ? [nested] : files, truncated: false },
-      "/v1/browse?root=root1&path=nested": { entries: [{ ...candidate, path: "nested/new.vcf" }], truncated: false },
-      "/v1/browse?root=root2&path=": {
-        entries: [{ ...candidate, root: nestedRoot.root }, blockCalls],
-        truncated: false,
-      },
-    }[request.url];
-    if (request.method === "POST" && request.url !== "/v1/library/suggest") {
-      let payload = "";
-      for await (const chunk of request) payload += chunk;
-      const data = JSON.parse(payload);
-      if (data.version !== version()) {
-        response.writeHead(409, { "Content-Type": "application/json" }).end('{"error":{"code":"library_changed"}}');
+    const generation = nextGeneration();
+    body = { version: version() };
+    if (request.url === "/v1/library/register") {
+      const selected = files.find(
+        (file) => file.path === data.path && file.root === data.root && file.file_version === data.file_version
+      );
+      const person =
+        people.find(({ id }) => id === data.person_id) ??
+        (data.name ? { id: generation.toString(16).padStart(32, "f"), name: data.name, files: [] } : undefined);
+      if (!selected || !person) {
+        response.writeHead(400).end();
         return;
       }
-      generation++;
-      body = { version: version() };
-      if (request.url === "/v1/library/register") {
-        const selected = files.find(
-          (file) => file.path === data.path && file.root === data.root && file.file_version === data.file_version
-        );
-        const person =
-          people.find(({ id }) => id === data.person_id) ??
-          (data.name ? { id: generation.toString(16).padStart(32, "f"), name: data.name, files: [] } : undefined);
-        if (!selected || !person) {
-          response.writeHead(400).end();
+      if (!people.includes(person)) people.push(person);
+      const id = selected.file_version;
+      const unassignedIndex = unassigned.findIndex((file) => file.id === id);
+      const assigned = unassignedIndex >= 0 ? unassigned.splice(unassignedIndex, 1)[0] : undefined;
+      person.files.push(
+        assigned
+          ? { ...assigned, selection: undefined }
+          : { id, name: selected.name, kind: selected.kind, size_bytes: 123, status: "ready" }
+      );
+      body = { person_id: person.id, file_id: id, version: version() };
+    } else if (request.url === `/v1/library/people/${personId}`) {
+      Object.assign(people[0], { name: data.name, note: data.note, relationship: data.relationship });
+    } else if (data.confirmed && request.url === `/v1/library/people/${personId}/remove`) {
+      unassigned.push(...people.pop().files);
+    } else if (data.confirmed && request.url === `/v1/library/files/${fileId}/visibility`) {
+      const from = data.listed ? unlisted : (people[0]?.files ?? unassigned);
+      const to = data.listed ? (people[0]?.files ?? unassigned) : unlisted;
+      to.push(from.pop());
+    } else {
+      response.writeHead(400).end();
+      return;
+    }
+  }
+  if (request.method === "POST" && request.url === "/v1/library/suggest") {
+    let payload = "";
+    for await (const chunk of request) payload += chunk;
+    const { root, path } = JSON.parse(payload);
+    if (root !== candidate.root || path !== candidate.path) {
+      response.writeHead(400).end();
+      return;
+    }
+    body = {
+      status: "match",
+      reason: null,
+      compared: 1,
+      incomplete: false,
+      matches: [
+        {
+          person_id: people[0].id,
+          confidence: "strong_similarity",
+          shared_sites: 875,
+          chromosomes: 12,
+          relatedness: 0.99,
+          opposing_genotypes: 2,
+        },
+      ],
+    };
+  }
+  if (request.method === "DELETE" && request.url.startsWith("/v1/library/suggest?id=")) {
+    body = { ok: true };
+  }
+  if (!body) {
+    response.writeHead(500).end();
+    return;
+  }
+  response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(body));
+}
+
+async function ensureSharedRealEditsHarness() {
+  if (fileAbort.signal.aborted) throw new Error("Shared real-edits test harness teardown in progress");
+  if (!sharedRealEditsHarnessPromise) {
+    sharedRealEditsHarnessPromise = (async () => {
+      const token = randomBytes(32).toString("hex");
+      const fake = createHttpServer((request, response) => {
+        if (!activeRealEditsState) {
+          response.writeHead(503).end();
           return;
         }
-        if (!people.includes(person)) people.push(person);
-        const id = selected.file_version;
-        const unassignedIndex = unassigned.findIndex((file) => file.id === id);
-        const assigned = unassignedIndex >= 0 ? unassigned.splice(unassignedIndex, 1)[0] : undefined;
-        person.files.push(
-          assigned
-            ? { ...assigned, selection: undefined }
-            : { id, name: selected.name, kind: selected.kind, size_bytes: 123, status: "ready" }
-        );
-        body = { person_id: person.id, file_id: id, version: version() };
-      } else if (request.url === `/v1/library/people/${personId}`) {
-        Object.assign(people[0], { name: data.name, note: data.note, relationship: data.relationship });
-      } else if (data.confirmed && request.url === `/v1/library/people/${personId}/remove`) {
-        unassigned.push(...people.pop().files);
-      } else if (data.confirmed && request.url === `/v1/library/files/${fileId}/visibility`) {
-        const from = data.listed ? unlisted : (people[0]?.files ?? unassigned);
-        const to = data.listed ? (people[0]?.files ?? unassigned) : unlisted;
-        to.push(from.pop());
-      } else {
-        response.writeHead(400).end();
-        return;
-      }
-    }
-    if (request.method === "POST" && request.url === "/v1/library/suggest") {
-      let payload = "";
-      for await (const chunk of request) payload += chunk;
-      const { root, path } = JSON.parse(payload);
-      if (root !== candidate.root || path !== candidate.path) {
-        response.writeHead(400).end();
-        return;
-      }
-      body = {
-        status: "match",
-        reason: null,
-        compared: 1,
-        incomplete: false,
-        matches: [
-          {
-            person_id: people[0].id,
-            confidence: "strong_similarity",
-            shared_sites: 875,
-            chromosomes: 12,
-            relatedness: 0.99,
-            opposing_genotypes: 2,
-          },
-        ],
+        void handleRealFixtureRequest(activeRealEditsState, token, request, response);
+      });
+      fake.listen(0, "127.0.0.1");
+      await once(fake, "listening");
+      fileCleanups.push(
+        () =>
+          new Promise((resolve) => {
+            fake.closeAllConnections?.();
+            fake.close(resolve);
+          })
+      );
+      const privateDir = `${output}real-shared-${randomBytes(8).toString("hex")}`;
+      await mkdir(privateDir, { recursive: true, mode: 0o700 });
+      fileCleanups.push(() => rm(privateDir, { recursive: true, force: true }));
+      const discovery = `${privateDir}/server.json`;
+      await writeFile(
+        discovery,
+        JSON.stringify({
+          url: `http://127.0.0.1:${fake.address().port}/v1`,
+          pid: process.pid,
+          token,
+        }),
+        { mode: 0o600 }
+      );
+      activeRealEditsState = createRealFixtureState();
+      const fileScope = {
+        signal: fileAbort.signal,
+        after: (fn) => fileCleanups.push(fn),
       };
-    }
-    if (request.method === "DELETE" && request.url.startsWith("/v1/library/suggest?id=")) {
-      body = { ok: true };
-    }
-    if (!body) {
-      response.writeHead(500).end();
-      return;
-    }
-    response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(body));
+      try {
+        const url = await startPreview(
+          fileScope,
+          ["--api", "real", "--server-json", discovery, "--library-edits"],
+          {},
+          { reuse: false }
+        );
+        return { url };
+      } finally {
+        activeRealEditsState = null;
+      }
+    })();
+  }
+  return sharedRealEditsHarnessPromise;
+}
+
+async function sharedRealEditsPreview(t, options = {}) {
+  const { url } = await ensureSharedRealEditsHarness();
+  const state = createRealFixtureState(options);
+  activeRealEditsState = state;
+  t.after(() => {
+    if (activeRealEditsState === state) activeRealEditsState = null;
   });
+  return { url, disk: state.disk, people: state.people };
+}
+
+async function realFixture(t, options = {}) {
+  const token = randomBytes(32).toString("hex");
+  const password = randomBytes(32).toString("hex");
+  const state = createRealFixtureState(options);
+  const fake = createHttpServer((request, response) => void handleRealFixtureRequest(state, token, request, response));
   fake.listen(0, "127.0.0.1");
   await once(fake, "listening");
   t.after(() => fake.close());
@@ -2278,14 +2488,22 @@ async function realFixture(
     { mode: 0o600 }
   );
   await writeFile(review, password, { mode: 0o600 });
-  return { token, password, discovery, review, disk, people };
+  return {
+    token,
+    password,
+    discovery,
+    review,
+    disk: state.disk,
+    people: state.people,
+    getDiskReads: state.getDiskReads,
+  };
 }
 
 test(
   "Real preview authorizes LAN review without exposing the CLI bearer or mutating jobs",
   { timeout: 45_000 },
   async (t) => {
-    const { token, password, discovery, review, disk, people } = await realFixture(t);
+    const { token, password, discovery, review, disk, people, getDiskReads } = await realFixture(t);
     const credentials = { authorization: `Basic ${Buffer.from(`review:${password}`).toString("base64")}` };
     const url = await startPreview(
       t,
@@ -2322,6 +2540,7 @@ test(
 
     const browser = await openBrowser(t);
     const page = await browser.newPage({ httpCredentials: { username: "review", password } });
+    await page.clock.install();
     const exposed = [];
     page.on("request", (request) => {
       if (JSON.stringify(request.headers()).includes(token)) exposed.push(request.url());
@@ -2333,6 +2552,7 @@ test(
     await page.getByText("3 GB free on Fixture disk · 1 GB budgeted for running jobs", { exact: true }).waitFor(); // locator-guard: dynamic — composed fixture disk measurements
     disk.free_bytes = 2e9;
     disk.reserved_bytes = null;
+    await advancePoll(page, getDiskReads, `${url}/v1/disks`, 5_000);
     await page
       .getByText("2 GB free on Fixture disk · 1 GB budgeted, with other estimates unavailable", { exact: true }) // locator-guard: dynamic — composed fixture disk measurements
       .waitFor();
@@ -2355,8 +2575,7 @@ test(
   "Add files browses behind the loopback opt-in and returns to the selected person (#2004)",
   { timeout: 45_000 },
   async (t) => {
-    const { discovery } = await realFixture(t);
-    const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+    const { url } = await sharedRealEditsPreview(t);
     const post = { method: "POST", headers: { "content-type": "application/json" }, body: "{}" };
     assert.equal((await fetch(`${url}/v1/library/register`, post)).status, 404);
     assert.equal(
@@ -2440,13 +2659,12 @@ test(
     await page.getByRole("button", { name: "Add file", exact: true }).click();
     await page.getByRole("link", { name: "Open Example Sample" }).click();
     await page.getByRole("heading", { name: "Example Sample" }).waitFor();
-    await page.locator("main").getByText("new.vcf", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
+    await page.getByRole("listitem").getByText("new.vcf", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
   }
 );
 
 test("#1992: Add keeps saved files visible when the next registration is stale", { timeout: 45_000 }, async (t) => {
-  const { discovery } = await realFixture(t, { batch: true });
-  const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const { url } = await sharedRealEditsPreview(t, { batch: true });
   const browser = await openBrowser(t);
   const page = await browser.newPage();
   await page.goto(`${url}/next/`);
@@ -2479,8 +2697,7 @@ test("#1992: Add keeps saved files visible when the next registration is stale",
 });
 
 test("#2051: Add counts overlapping roots once and does not offer gVCF comparison", { timeout: 45_000 }, async (t) => {
-  const { discovery } = await realFixture(t, { overlapping: true });
-  const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const { url } = await sharedRealEditsPreview(t, { overlapping: true });
   const browser = await openBrowser(t);
   const page = await browser.newPage();
   await page.goto(`${url}/next/`);
@@ -2512,8 +2729,7 @@ test(
   "#2061: a flagged file assigned to Bob keeps its receipt and placement after reload",
   { timeout: 45_000 },
   async (t) => {
-    const { discovery } = await realFixture(t, { assignable: true });
-    const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+    const { url } = await sharedRealEditsPreview(t, { assignable: true });
     const browser = await openBrowser(t);
     const page = await browser.newPage();
     await page.goto(`${url}/next/`);
@@ -2523,17 +2739,16 @@ test(
     await page.getByRole("button", { name: "Add file", exact: true }).click();
     assert.deepEqual((await (await inventory).json()).unassigned, []);
     await page.getByRole("link", { name: "Open Bob", exact: true }).click();
-    await page.locator("main").getByText("new.vcf", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
+    await page.getByRole("listitem").getByText("new.vcf", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
     await page.reload();
     await page.getByRole("heading", { name: "Bob", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
-    await page.locator("main").getByText("new.vcf", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
+    await page.getByRole("listitem").getByText("new.vcf", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
   }
 );
 
 test("#1992: a FASTQ pair is reviewed once and registers both files", { timeout: 45_000 }, async (t) => {
-  const { discovery, disk } = await realFixture(t, { paired: true });
+  const { url, disk } = await sharedRealEditsPreview(t, { paired: true });
   disk.name = "/private/review/genomes";
-  const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
   const page = await (await openBrowser(t)).newPage();
   await page.goto(`${url}/next/`);
   const pairName = "reads_R1/R2_001.fastq.gz";
@@ -2577,8 +2792,7 @@ test("#1992: a FASTQ pair is reviewed once and registers both files", { timeout:
 });
 
 test("#2091: Add gives a later FASTQ mate the person from the first mate’s receipt", { timeout: 45_000 }, async (t) => {
-  const { discovery } = await realFixture(t, { paired: true });
-  const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const { url } = await sharedRealEditsPreview(t, { paired: true });
   const page = await (await openBrowser(t)).newPage();
   await page.goto(`${url}/next/add`);
   const button = (name) => page.getByRole("button", { name, exact: true });
@@ -2654,7 +2868,7 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   };
   await page.route("**/v1/library", (route) => route.fulfill({ json: inventory }));
   const ops = [
-    { op: "info/coverage-sample", kind: "query", summary: "Coverage" },
+    { op: "qc/coverage", kind: "query", summary: "Coverage" },
     { op: "reads/align", kind: "job", summary: "Align FASTQ" },
     { op: "lineage/y-str", kind: "job", summary: "Y-STR" },
     { op: "ancestry/relate", kind: "job", summary: "Relatedness" },
@@ -2911,7 +3125,7 @@ test(
     for (const name of ["Alice", "Bob"]) {
       await navigation.getByRole("link", { name: new RegExp(`^${name}\\b`) }).click();
       await page.getByRole("heading", { name, exact: true }).waitFor();
-      if (name === "Alice") await page.locator("main").getByText(kit, { exact: true }).waitFor();
+      if (name === "Alice") await page.locator("main").getByRole("list").getByText(kit, { exact: true }).waitFor();
       else assert.equal(await page.locator("main").getByText(kit, { exact: true }).count(), 0);
       await page.getByText("No results linked to these files yet.").waitFor();
       assert.equal(await page.getByRole("link", { name: "Microarray files ready" }).count(), 0);
@@ -3043,7 +3257,7 @@ test(
       assert.equal(await menu.evaluate((element) => element === document.activeElement), true);
       await menu.click();
       await merged.getByRole("button", { name: "Review fix" }).waitFor();
-      await merged.getByText("merged.vcf.gz", { exact: true }).click(); // locator-guard: dynamic — fixture filename
+      await merged.getByText("Needs a fix", { exact: true }).click();
       await merged.getByRole("button", { name: "Review fix" }).waitFor({ state: "hidden" });
       await assertMainFits(page);
 
@@ -3092,7 +3306,13 @@ test(
       },
       "ada"
     );
-    await page.getByText(/^What’s a VCF/).press("Enter");
+    const vcfTerm = page.getByRole("button", { name: "VCF", exact: true });
+    await vcfTerm.click();
+    const vcfTooltip = page.getByRole("tooltip");
+    await vcfTooltip.waitFor();
+    assert.match(await vcfTooltip.innerText(), /chromosome positions where a sample differs/);
+    await page.keyboard.press("Escape");
+    await vcfTooltip.waitFor({ state: "hidden" });
     await page.getByRole("link", { name: "Why missing from a VCF is not a reference call" }).click();
     await page
       .locator("#missing:focus")
@@ -3126,7 +3346,13 @@ test(
         ],
         jobs: [
           { id: "shared-export", op: "microarray", status: "succeeded", created: "2026-01-01T10:00:00Z" },
-          { id: "shared-reads", op: "bam/unalign", status: "succeeded", created: "2026-01-01T10:00:00Z" },
+          {
+            id: "shared-reads",
+            op: "reads/convert",
+            recipe_selector: "fastq",
+            status: "succeeded",
+            created: "2026-01-01T10:00:00Z",
+          },
         ],
       },
       "bob"
@@ -3286,7 +3512,7 @@ test(
       "/next/jobs/original-coverage"
     );
     const height = async (label) =>
-      (await coverage.getByRole("img", { name: label }).locator(".depth-bar").boundingBox())?.height ?? 0;
+      (await coverage.getByRole("button", { name: label }).locator(".depth-bar").boundingBox())?.height ?? 0;
     const autosome = await height("chr5: ≈ 37×");
     const x = await height("chrX: ≈ 17×");
     const y = await height("chrY: ≈ 16×");
@@ -3306,13 +3532,12 @@ test(
     assert.ok(await axis.evaluate((plot) => plot.scrollWidth <= plot.clientWidth));
     await file.selectOption("aligned");
     await coverage.getByText("Run Detailed coverage to see depth by chromosome for this file.").waitFor();
-    assert.equal(await coverage.getByRole("img", { name: "chrX: ≈ 17×" }).count(), 0); // locator-guard: dynamic — formatted fixture measurement or count
+    assert.equal(await coverage.getByRole("button", { name: "chrX: ≈ 17×" }).count(), 0); // locator-guard: dynamic — formatted fixture measurement or count
   }
 );
 
 test("Person edits use the version opened, and removing needs confirmation (#1994)", { timeout: 45_000 }, async (t) => {
-  const { discovery } = await realFixture(t);
-  const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const { url } = await sharedRealEditsPreview(t);
   const browser = await openBrowser(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
   const second = await browser.newPage();
@@ -3358,8 +3583,7 @@ test("Person edits use the version opened, and removing needs confirmation (#199
 });
 
 test("Unlisting can be cancelled, undone, or reversed from Unlisted files (#1994)", { timeout: 45_000 }, async (t) => {
-  const { discovery } = await realFixture(t);
-  const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const { url } = await sharedRealEditsPreview(t);
   const browser = await openBrowser(t);
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   await page.goto(`${url}${personPage}`);
@@ -3369,8 +3593,31 @@ test("Unlisting can be cancelled, undone, or reversed from Unlisted files (#1994
     await page.getByRole("button", { name: "Unlist fixture.cram (sample)", exact: true }).click();
   };
   const dialog = page.getByRole("dialog");
+  await page.route(`**/api/next/files/library/${fileId}/reveal`, (route) =>
+    route.fulfill({ status: 200, json: { ok: true } })
+  );
   await openUnlist();
   await dialog.getByText(fixtureLocation, { exact: true }).waitFor();
+  await dialog
+    .getByText(
+      "As a safety precaution so irreplaceable genome and sequencing files are never deleted from disk by mistake, WGS Extract only hides this file from your Library and leaves the file on disk untouched. You can show it in the library again from Unlisted files.",
+      { exact: true }
+    )
+    .waitFor();
+  await dialog
+    .getByText(
+      "To delete this file yourself and free disk space, remove it manually in your file manager (Finder, File Explorer, or your system file manager).",
+      { exact: true }
+    )
+    .waitFor();
+  const showInFolder = dialog.getByRole("button", { name: "Show in folder", exact: true });
+  await showInFolder.waitFor();
+  const revealReq = page.waitForRequest(
+    (request) =>
+      new URL(request.url()).pathname === `/api/next/files/library/${fileId}/reveal` && request.method() === "POST"
+  );
+  await showInFolder.click();
+  await revealReq;
   await assertMainFits(page);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await row.waitFor();
@@ -3510,7 +3757,9 @@ test("#2061: a job first listed as succeeded refreshes Library readiness", { tim
   const url = await startPreview(t);
   const browser = await openBrowser(t);
   const page = await browser.newPage();
+  await page.clock.install();
   let indexed = false;
+  let jobsPolls = 0;
   await page.route("**/v1/library", (route) =>
     route.fulfill({
       json: {
@@ -3534,8 +3783,9 @@ test("#2061: a job first listed as succeeded refreshes Library readiness", { tim
       },
     })
   );
-  await page.route("**/v1/jobs?detail=1", (route) =>
-    route.fulfill({
+  await page.route("**/v1/jobs?detail=1", (route) => {
+    jobsPolls += 1;
+    return route.fulfill({
       json: {
         jobs: indexed
           ? [
@@ -3548,14 +3798,15 @@ test("#2061: a job first listed as succeeded refreshes Library readiness", { tim
             ]
           : [],
       },
-    })
-  );
+    });
+  });
   const firstSnapshot = page.waitForResponse((response) => response.url().endsWith("/v1/jobs?detail=1"));
   await page.goto(`${url}/next/`);
   const row = page.getByRole("row").filter({ hasText: "Example Sample" });
   await row.getByText("1 file needs a fix", { exact: true }).waitFor();
   assert.deepEqual((await (await firstSnapshot).json()).jobs, []);
   indexed = true;
+  await advancePoll(page, () => jobsPolls, /\/v1\/jobs\?detail=1$/);
   await row.getByText("Ready", { exact: true }).waitFor();
 });
 
@@ -3568,7 +3819,7 @@ test(
     const page = await browser.newPage();
     const job = {
       id: "reference-job",
-      op: "ref/library",
+      op: "ref/get",
       status: "running",
       lane: "download",
       created: "2026-01-01T10:00:00Z",
@@ -3601,7 +3852,7 @@ test(
         json: {
           jobs: [
             { id: "reference-probe", op: "ref/status", kind: "query", status: "running", created },
-            { id: "dependency-probe", op: "deps/list", kind: "query", status: "running", created },
+            { id: "dependency-probe", op: "tools/list", kind: "query", status: "running", created },
             { id: "other-job", op: "reads/align", kind: "job", status: "running", created },
             {
               id: "known-job",
@@ -3752,7 +4003,7 @@ test(
     await palette.waitFor({ state: "hidden" });
     await page.keyboard.press("Control+k");
     await search.fill("DeepVariant");
-    await palette.getByRole("link", { name: /DeepVariant.*Call variants/i }).click();
+    await palette.getByRole("link", { name: /DeepVariant.*Find variants/i }).click();
     await page.waitForURL(/\/next\/task\/variants\?tool=deepvariant$/);
     assert.deepEqual(outbound, []);
     assert.equal((await fetch(`${url}/v1/mock/state`)).status, 404);
@@ -3987,9 +4238,32 @@ test(
     await page.getByText("People", { exact: true }).click();
     assert.equal(await library.locator("tbody tr").count(), 6);
 
-    // Narrow viewport (390px): person cards fit without horizontal overflow and keep 44px tap targets.
-    await page.setViewportSize({ width: 390, height: 844 });
-    await assertMainFits(page);
+    // Narrow viewports (320px, 390px, 402px): repair notice keeps readable text width and wraps actions cleanly below.
+    for (const width of [320, 402, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await assertMainFits(page);
+      const notice = page.locator(".library-notice").filter({ hasText: "Review fix" }).first();
+      const noticeText = await notice.locator(":scope > div:not(.library-notice-actions)").first().boundingBox();
+      const noticeTitle = await notice.locator("strong").boundingBox();
+      const noticeBody = await notice.locator("span").first().boundingBox();
+      const noticeActions = await notice.locator(".library-notice-actions").boundingBox();
+      assert.ok(
+        noticeText && noticeText.width >= 200,
+        `Notice text column squished at ${width}px: ${noticeText?.width}`
+      );
+      assert.ok(
+        noticeTitle && noticeTitle.height <= 48,
+        `Notice heading wrapped vertically at ${width}px: ${noticeTitle?.height}`
+      );
+      assert.ok(
+        noticeBody && noticeBody.height <= 96,
+        `Notice body wrapped too tall at ${width}px: ${noticeBody?.height}`
+      );
+      assert.ok(
+        noticeActions && noticeActions.y >= noticeText.y + noticeText.height - 2,
+        `Notice actions should wrap cleanly below text at ${width}px`
+      );
+    }
     const adaCardLink = library.getByRole("link", { name: "Ada Lovelace", exact: true }); // locator-guard: dynamic — fixture person name
     assert.ok((await adaCardLink.boundingBox()).height >= 44, "Person card link needs a 44px tap target");
     await page.locator(".library-toolbar").scrollIntoViewIfNeeded();
@@ -4110,7 +4384,7 @@ test(
             },
             {
               id: "job-ada-cov",
-              op: "info/coverage-sample",
+              op: "qc/coverage",
               status: "running",
               created: "2026-12-06T09:02:00Z",
               started: "2026-12-06T09:02:10Z",
@@ -4184,223 +4458,212 @@ test(
   }
 );
 
-test(
-  "#2192: sidebar, Library rows, person tasks, and Phone access render finalized icons",
-  { timeout: 60_000 },
-  async (t) => {
-    const url = await startPreview(t);
-    const page = await (await openBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
-    await page.addInitScript(() => {
-      globalThis.__GFC_API_TOKEN__ = "test-shell";
-    });
-    const adaId = "1".repeat(32);
-    const vcfPersonId = "2".repeat(32);
-    await page.route("**/v1/library?include_unlisted=1", (route) =>
-      route.fulfill({
-        json: {
-          version: "icons",
-          people: [
-            {
-              id: adaId,
-              name: "Ada Lovelace",
-              sex_evidence: { value: "Female", method: "declared", declared: true, confidence: "high" },
-              files: [
-                {
-                  id: "a".repeat(64),
-                  name: "ada.cram",
-                  location: "/fixture/ada.cram",
-                  kind: "CRAM",
-                  size_bytes: 1_000_000_000,
-                  status: "ready",
-                  build: "GRCh38",
-                  sex_evidence: { value: "Female", method: "declared", declared: true, confidence: "high" },
-                },
-                {
-                  id: "b".repeat(64),
-                  name: "ada.vcf.gz",
-                  location: "/fixture/ada.vcf.gz",
-                  kind: "VCF",
-                  size_bytes: 100_000_000,
-                  status: "ready",
-                  build: "GRCh38",
-                },
-                {
-                  id: "c".repeat(64),
-                  name: "ada-kit.txt",
-                  location: "/fixture/ada-kit.txt",
-                  kind: "RAW",
-                  size_bytes: 15_000_000,
-                  status: "ready",
-                  build: "GRCh37",
-                },
-                {
-                  id: "d".repeat(64),
-                  name: "ada_R1.fastq.gz",
-                  location: "/fixture/ada_R1.fastq.gz",
-                  kind: "FASTQ",
-                  size_bytes: 500_000_000,
-                  status: "ready",
-                },
-              ],
-            },
-            {
-              id: vcfPersonId,
-              name: "Charles Babbage",
-              files: [
-                {
-                  id: "e".repeat(64),
-                  name: "charles.vcf.gz",
-                  location: "/fixture/charles.vcf.gz",
-                  kind: "VCF",
-                  size_bytes: 90_000_000,
-                  status: "ready",
-                  build: "GRCh38",
-                },
-              ],
-            },
-          ],
-          unassigned: [
-            {
-              id: "f".repeat(64),
-              name: "incoming.bam",
-              location: "/fixture/incoming.bam",
-              kind: "BAM",
-              size_bytes: 800_000_000,
-              status: "ready",
-              selection: { root: "/fixture", path: "/fixture/incoming.bam", file_version: "1" },
-            },
-          ],
-        },
-      })
+test("#2192: sidebar, Library rows, and person tasks render finalized icons", { timeout: 60_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await openBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
+  const adaId = "1".repeat(32);
+  const vcfPersonId = "2".repeat(32);
+  await page.route("**/v1/library?include_unlisted=1", (route) =>
+    route.fulfill({
+      json: {
+        version: "icons",
+        people: [
+          {
+            id: adaId,
+            name: "Ada Lovelace",
+            sex_evidence: { value: "Female", method: "declared", declared: true, confidence: "high" },
+            files: [
+              {
+                id: "a".repeat(64),
+                name: "ada.cram",
+                location: "/fixture/ada.cram",
+                kind: "CRAM",
+                size_bytes: 1_000_000_000,
+                status: "ready",
+                build: "GRCh38",
+                sex_evidence: { value: "Female", method: "declared", declared: true, confidence: "high" },
+              },
+              {
+                id: "b".repeat(64),
+                name: "ada.vcf.gz",
+                location: "/fixture/ada.vcf.gz",
+                kind: "VCF",
+                size_bytes: 100_000_000,
+                status: "ready",
+                build: "GRCh38",
+              },
+              {
+                id: "c".repeat(64),
+                name: "ada-kit.txt",
+                location: "/fixture/ada-kit.txt",
+                kind: "RAW",
+                size_bytes: 15_000_000,
+                status: "ready",
+                build: "GRCh37",
+              },
+              {
+                id: "d".repeat(64),
+                name: "ada_R1.fastq.gz",
+                location: "/fixture/ada_R1.fastq.gz",
+                kind: "FASTQ",
+                size_bytes: 500_000_000,
+                status: "ready",
+              },
+            ],
+          },
+          {
+            id: vcfPersonId,
+            name: "Charles Babbage",
+            files: [
+              {
+                id: "e".repeat(64),
+                name: "charles.vcf.gz",
+                location: "/fixture/charles.vcf.gz",
+                kind: "VCF",
+                size_bytes: 90_000_000,
+                status: "ready",
+                build: "GRCh38",
+              },
+            ],
+          },
+        ],
+        unassigned: [
+          {
+            id: "f".repeat(64),
+            name: "incoming.bam",
+            location: "/fixture/incoming.bam",
+            kind: "BAM",
+            size_bytes: 800_000_000,
+            status: "ready",
+            selection: { root: "/fixture", path: "/fixture/incoming.bam", file_version: "1" },
+          },
+        ],
+      },
+    })
+  );
+  await page.route("**/api/next/jobs?detail=1*", (route) => route.fulfill({ json: { jobs: [] } }));
+  await page.route("**/api/next/settings", (route) =>
+    route.fulfill({ json: { remote: false, network: { consent: "deferred" }, values: {} } })
+  );
+  await page.route("**/v1/results**", (route) => route.fulfill({ json: { results: [] } }));
+
+  await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+  const nav = page.getByRole("navigation", { name: "WGS Extract", exact: true });
+  await nav.waitFor();
+
+  // Sidebar icons: WGSE reference-genome, Lucide Database, ListTodo (Jobs), Package (Installed programs), Bug (Report issue).
+  assert.equal(
+    await nav
+      .getByRole("link", { name: "Jobs", exact: true })
+      .locator('svg.lucide-list-todo[aria-hidden="true"]')
+      .count(),
+    1
+  );
+  assert.equal(
+    await nav
+      .getByRole("link", { name: "Installed programs", exact: true })
+      .locator('svg.lucide-package[aria-hidden="true"]')
+      .count(),
+    1
+  );
+  assert.equal(
+    await nav
+      .getByRole("link", { name: "Reference genomes", exact: true })
+      .locator('svg[data-wgse-icon="reference-genome"][aria-hidden="true"]')
+      .count(),
+    1
+  );
+  assert.equal(
+    await nav
+      .getByRole("link", { name: "Reference data", exact: true })
+      .locator('svg.lucide-database[aria-hidden="true"]')
+      .count(),
+    1
+  );
+  assert.equal(
+    await nav
+      .getByRole("link", { name: "Report issue", exact: true })
+      .locator('svg.lucide-bug[aria-hidden="true"]')
+      .count(),
+    1
+  );
+  assert.equal(await nav.locator('a[href="/next/phone"]').count(), 0);
+  assert.equal(await nav.locator("svg.lucide-server").count(), 0);
+  assert.equal(await nav.locator("svg.lucide-terminal").count(), 0);
+  assert.equal(await nav.locator("svg.lucide-wrench").count(), 0);
+  const navIconWidths = await nav
+    .locator("a.nav svg, button.nav svg")
+    .evaluateAll((svgs) => svgs.map((svg) => svg.getAttribute("width")));
+  assert.ok(navIconWidths.length > 0);
+  assert.deepEqual([...new Set(navIconWidths)], ["18"]);
+
+  // Person avatars stay initials rather than person-genome icons.
+  assert.equal(await nav.locator(".avatar svg").count(), 0);
+
+  // Library All files rows and unassigned "Choose person" action.
+  await page.getByText("All files", { exact: true }).click();
+  const fileRow = (name) => page.locator(".file-row").filter({ has: page.locator("bdi.filename", { hasText: name }) });
+  await fileRow("ada.cram").locator('svg[data-wgse-icon="genome"][aria-hidden="true"]').waitFor();
+  await fileRow("ada.vcf.gz").locator('svg[data-wgse-icon="vcf"][aria-hidden="true"]').waitFor();
+  await fileRow("ada-kit.txt").locator('svg[data-wgse-icon="microarray"][aria-hidden="true"]').waitFor();
+  await fileRow("ada_R1.fastq.gz").locator('svg[data-wgse-icon="fastq"][aria-hidden="true"]').waitFor();
+
+  const unassigned = page.getByRole("region", { name: "Not assigned", exact: true });
+  await unassigned
+    .getByRole("link", { name: "Choose a person", exact: true })
+    .locator('svg[data-wgse-icon="person-genome"][aria-hidden="true"]')
+    .waitFor();
+  assert.equal(await page.locator("svg.lucide-user").count(), 0);
+
+  // Person page short task list (alignment + female sex -> microarray, vcf, coverage, ancestry, y-chromosome, mtdna).
+  await page.goto(`${url}/next/people/${slugFor(adaId)}`, { waitUntil: "domcontentloaded" });
+  const tasks = page.locator(".person-section");
+  await tasks.locator(".person-options").first().waitFor();
+  for (const icon of ["microarray", "vcf", "coverage", "ancestry", "y-chromosome", "mtdna"]) {
+    assert.ok(
+      (await tasks.locator(`svg[data-wgse-icon="${icon}"][aria-hidden="true"]`).count()) >= 1,
+      `Person tasks should render ${icon}`
     );
-    await page.route("**/api/next/jobs?detail=1*", (route) => route.fulfill({ json: { jobs: [] } }));
-    await page.route("**/api/next/settings", (route) =>
-      route.fulfill({ json: { remote: false, network: { consent: "deferred" }, values: {} } })
-    );
-    await page.route("**/v1/results**", (route) => route.fulfill({ json: { results: [] } }));
-
-    await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
-    const nav = page.getByRole("navigation", { name: "WGS Extract", exact: true });
-    await nav.waitFor();
-
-    // Sidebar icons: WGSE reference-genome, Lucide Database, ListTodo (Jobs), Package (Installed programs), Smartphone (Phone).
-    assert.equal(
-      await nav
-        .getByRole("link", { name: "Jobs", exact: true })
-        .locator('svg.lucide-list-todo[aria-hidden="true"]')
-        .count(),
-      1
-    );
-    assert.equal(
-      await nav
-        .getByRole("link", { name: "Installed programs", exact: true })
-        .locator('svg.lucide-package[aria-hidden="true"]')
-        .count(),
-      1
-    );
-    assert.equal(
-      await nav
-        .getByRole("link", { name: "Reference genomes", exact: true })
-        .locator('svg[data-wgse-icon="reference-genome"][aria-hidden="true"]')
-        .count(),
-      1
-    );
-    assert.equal(
-      await nav
-        .getByRole("link", { name: "Reference data", exact: true })
-        .locator('svg.lucide-database[aria-hidden="true"]')
-        .count(),
-      1
-    );
-    assert.equal(
-      await nav
-        .getByRole("link", { name: "Phone access", exact: true })
-        .locator('svg.lucide-smartphone[aria-hidden="true"]')
-        .count(),
-      1
-    );
-    assert.equal(await nav.locator("svg.lucide-server").count(), 0);
-    assert.equal(await nav.locator("svg.lucide-terminal").count(), 0);
-    assert.equal(await nav.locator("svg.lucide-wrench").count(), 0);
-    const navIconWidths = await nav
-      .locator("a.nav svg, button.nav svg")
-      .evaluateAll((svgs) => svgs.map((svg) => svg.getAttribute("width")));
-    assert.ok(navIconWidths.length > 0);
-    assert.deepEqual([...new Set(navIconWidths)], ["18"]);
-
-    // Person avatars stay initials rather than person-genome icons.
-    assert.equal(await nav.locator(".avatar svg").count(), 0);
-
-    // Library All files rows and unassigned "Choose person" action.
-    await page.getByText("All files", { exact: true }).click();
-    const fileRow = (name) =>
-      page.locator(".file-row").filter({ has: page.locator("bdi.filename", { hasText: name }) });
-    await fileRow("ada.cram").locator('svg[data-wgse-icon="genome"][aria-hidden="true"]').waitFor();
-    await fileRow("ada.vcf.gz").locator('svg[data-wgse-icon="vcf"][aria-hidden="true"]').waitFor();
-    await fileRow("ada-kit.txt").locator('svg[data-wgse-icon="microarray"][aria-hidden="true"]').waitFor();
-    assert.equal(await fileRow("ada_R1.fastq.gz").locator("svg[data-wgse-icon]").count(), 0);
-
-    const unassigned = page.getByRole("region", { name: "Not assigned", exact: true });
-    await unassigned
-      .getByRole("link", { name: "Choose a person", exact: true })
-      .locator('svg[data-wgse-icon="person-genome"][aria-hidden="true"]')
-      .waitFor();
-    assert.equal(await page.locator("svg.lucide-user").count(), 0);
-
-    // Person page short task list (alignment + female sex -> microarray, vcf, coverage, ancestry, y-chromosome, mtdna).
-    await page.goto(`${url}/next/people/${slugFor(adaId)}`, { waitUntil: "domcontentloaded" });
-    const tasks = page.locator(".person-options");
-    await tasks.waitFor();
-    for (const icon of ["microarray", "vcf", "coverage", "ancestry", "y-chromosome", "mtdna"]) {
-      assert.ok(
-        (await tasks.locator(`svg[data-wgse-icon="${icon}"][aria-hidden="true"]`).count()) >= 1,
-        `Person tasks should render ${icon}`
-      );
-    }
-    assert.equal(
-      await fileRow("ada.cram").locator('button svg[data-wgse-icon="coverage"][aria-hidden="true"]').count(),
-      1
-    );
-
-    // VCF-only person renders the dfasta icon for "Generate dFASTA".
-    await page.goto(`${url}/next/people/${slugFor(vcfPersonId)}`, { waitUntil: "domcontentloaded" });
-    await page.locator('.person-options svg[data-wgse-icon="dfasta"][aria-hidden="true"]').waitFor();
-
-    // Verify icons stay consistent in dark theme too (currentColor, SVG namespace, non-zero size).
-    await page.evaluate(() => {
-      document.documentElement.dataset.theme = "dark";
-    });
-    const darkCheck = await page.evaluate(() => {
-      const icons = [...document.querySelectorAll("svg[data-wgse-icon]")];
-      return icons.map((svg) => {
-        const box = svg.getBoundingClientRect();
-        return {
-          name: svg.getAttribute("data-wgse-icon"),
-          hidden: svg.getAttribute("aria-hidden"),
-          stroke: svg.getAttribute("stroke"),
-          size: Number(svg.getAttribute("width")),
-          primitives: svg.querySelectorAll("path, rect, circle, ellipse").length,
-          visible: box.width >= 16 && box.height >= 16,
-        };
-      });
-    });
-    assert.ok(darkCheck.length > 0);
-    for (const item of darkCheck) {
-      assert.equal(item.hidden, "true", `${item.name} must be aria-hidden`);
-      assert.equal(item.stroke, "currentColor", `${item.name} must use currentColor`);
-      assert.ok(item.size >= 16 && item.size <= 20, `${item.name} size ${item.size} outside 16–20px`);
-      assert.ok(item.primitives > 0, `${item.name} missing SVG primitives`);
-      assert.equal(item.visible, true, `${item.name} rendered box too small`);
-    }
-
-    // Phone access page header and notice card both use Lucide Smartphone.
-    await page.goto(`${url}/next/phone`, { waitUntil: "domcontentloaded" });
-    await page
-      .getByRole("heading", { name: "Phone access", exact: true })
-      .locator('svg.lucide-smartphone[aria-hidden="true"]')
-      .waitFor();
-    await page.locator('aside.notice svg.lucide-smartphone[aria-hidden="true"]').waitFor();
-    assert.equal(await page.locator("svg.lucide-server").count(), 0);
-    await assertMainFits(page);
   }
-);
+  assert.equal(
+    await fileRow("ada.cram").locator('button svg[data-wgse-icon="coverage"][aria-hidden="true"]').count(),
+    1
+  );
+
+  // VCF-only person renders the dfasta icon for "Generate dFASTA".
+  await page.goto(`${url}/next/people/${slugFor(vcfPersonId)}`, { waitUntil: "domcontentloaded" });
+  await page.locator('.person-options svg[data-wgse-icon="dfasta"][aria-hidden="true"]').waitFor();
+
+  // Verify icons stay consistent in dark theme too (currentColor, SVG namespace, non-zero size).
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = "dark";
+  });
+  const darkCheck = await page.evaluate(() => {
+    const icons = [...document.querySelectorAll("svg[data-wgse-icon]")];
+    return icons.map((svg) => {
+      const box = svg.getBoundingClientRect();
+      return {
+        name: svg.getAttribute("data-wgse-icon"),
+        hidden: svg.getAttribute("aria-hidden"),
+        stroke: svg.getAttribute("stroke"),
+        size: Number(svg.getAttribute("width")),
+        primitives: svg.querySelectorAll("path, rect, circle, ellipse").length,
+        visible: box.width >= 16 && box.height >= 16,
+      };
+    });
+  });
+  assert.ok(darkCheck.length > 0);
+  for (const item of darkCheck) {
+    assert.equal(item.hidden, "true", `${item.name} must be aria-hidden`);
+    assert.equal(item.stroke, "currentColor", `${item.name} must use currentColor`);
+    assert.ok(item.size >= 16 && item.size <= 20, `${item.name} size ${item.size} outside 16–20px`);
+    assert.ok(item.primitives > 0, `${item.name} missing SVG primitives`);
+    assert.equal(item.visible, true, `${item.name} rendered box too small`);
+  }
+
+  assert.equal(await page.locator("svg.lucide-server").count(), 0);
+  await assertMainFits(page);
+});

@@ -1,0 +1,457 @@
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
+)
+
+func setupNativeLibraryHTTPServer(t *testing.T, allowDestructive bool) (*Server, *http.Client, string, string, string, string, string) {
+	t.Helper()
+	base := realServerTempDir(t)
+	libRoot := filepath.Join(base, "genomes")
+	wsDir := filepath.Join(base, "workspace")
+	if err := os.MkdirAll(libRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(wsDir, "server"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	libSvc := library.NewService(library.Options{
+		AllowedRoots:     []string{libRoot},
+		MyGenomesRoot:    libRoot,
+		RegistryPath:     filepath.Join(wsDir, "server", "library.json"),
+		AllowDestructive: allowDestructive,
+	})
+
+	cfgPath := filepath.Join(wsDir, "config.toml")
+	sessionsPath := filepath.Join(wsDir, "remote-sessions.json")
+	fastCrypto := fastTestPasswordCrypto()
+
+	srv, err := New(Config{
+		APIToken:         testDesktopToken,
+		WorkspaceDir:     wsDir,
+		ConfigFilePath:   cfgPath,
+		SessionsFilePath: sessionsPath,
+		RemoteBindHosts:  []string{"127.0.0.1"},
+		PasswordCrypto:   &fastCrypto,
+		AllowDestructive: allowDestructive,
+		DiscoverAddresses: func(extra []string) (DiscoveredRemoteAddresses, error) {
+			return BuildRemoteAddresses(AddressDiscoveryInput{
+				IPs:               []netip.Addr{netip.MustParseAddr("192.0.2.10")},
+				HostName:          "example.test",
+				ExtraAllowedHosts: extra,
+			}), nil
+		},
+		NativeLibrary: libSvc,
+	})
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+
+	ts, _ := startDesktopTestServer(t, srv)
+	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+
+	// Enable remote access and sign in to obtain a valid remote session cookie.
+	enableResp, enableData := doJSON(t, client, http.MethodPost, ts.URL+"/api/remote-access/config",
+		map[string]any{"action": "enable", "password": "correct horse battery staple"},
+		map[string]string{auth.APITokenHeader: testDesktopToken, "Origin": ts.URL},
+	)
+	if enableResp.StatusCode != http.StatusOK {
+		t.Fatalf("enable remote access: %d %+v", enableResp.StatusCode, enableData)
+	}
+	remotePort := int(enableData["remotePort"].(float64))
+	remoteBase := fmt.Sprintf("http://127.0.0.1:%d", remotePort)
+	loginResp, loginData := doJSON(t, client, http.MethodPost, remoteBase+"/api/remote-access/login",
+		map[string]any{"password": "correct horse battery staple"},
+		map[string]string{"Origin": remoteBase},
+	)
+	if loginResp.StatusCode != http.StatusOK {
+		t.Fatalf("remote login: %d %+v", loginResp.StatusCode, loginData)
+	}
+	var remoteCookie string
+	for _, c := range loginResp.Cookies() {
+		if c.Name == auth.RemoteSessionCookie {
+			remoteCookie = c.Name + "=" + c.Value
+		}
+	}
+	if remoteCookie == "" {
+		t.Fatal("missing remote session cookie")
+	}
+
+	return srv, client, ts.URL, remoteBase, remoteCookie, libRoot, wsDir
+}
+
+func TestNativeLibrarySlice2MutationsBrowseDisksAndDeleteHTTP(t *testing.T) {
+	t.Parallel()
+	_, client, desktopBase, remoteBase, remoteCookie, libRoot, _ := setupNativeLibraryHTTPServer(t, true)
+	desktopHdr := map[string]string{auth.APITokenHeader: testDesktopToken}
+	remoteHdr := map[string]string{"Cookie": remoteCookie}
+
+	// Seed a loose BAM and a generated VCF inside libRoot/inbox.
+	inbox := filepath.Join(libRoot, "inbox")
+	if err := os.MkdirAll(inbox, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	labBAM := filepath.Join(inbox, "sample.bam")
+	genVCF := filepath.Join(inbox, "sample_called.vcf.gz")
+	genTBI := genVCF + ".tbi"
+	if err := os.WriteFile(labBAM, buildServerTestBAM(t, "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:248956422\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(genVCF, buildServerTestBGZF(t, []byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(genTBI, []byte("TBI\x01"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Desktop GET /v1/disks returns deduplicated local disk.
+	resp, raw := doJSONString(t, client, http.MethodGet, desktopBase+"/v1/disks", nil, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/disks: %d %s", resp.StatusCode, raw)
+	}
+	var disksOut library.LibraryDisks
+	if err := json.Unmarshal([]byte(raw), &disksOut); err != nil {
+		t.Fatal(err)
+	}
+	if len(disksOut.Disks) != 1 || disksOut.Disks[0].TotalBytes <= 0 {
+		t.Fatalf("unexpected /v1/disks output: %+v", disksOut)
+	}
+
+	// 2. Desktop GET /v1/browse (roots -> inbox) and GET /v1/browse?picker=1 work natively without Python upstream!
+	resp, raw = doJSONString(t, client, http.MethodGet, desktopBase+"/v1/browse", nil, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/browse: %d %s", resp.StatusCode, raw)
+	}
+	var rootsOut library.LibraryBrowse
+	if err := json.Unmarshal([]byte(raw), &rootsOut); err != nil || len(rootsOut.Entries) != 1 {
+		t.Fatalf("unexpected /v1/browse roots: %s (%v)", raw, err)
+	}
+	rootID := rootsOut.Entries[0].Root
+
+	resp, raw = doJSONString(t, client, http.MethodGet, desktopBase+"/v1/browse?root="+rootID+"&path=inbox", nil, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/browse inbox: %d %s", resp.StatusCode, raw)
+	}
+	var inboxOut library.LibraryBrowse
+	if err := json.Unmarshal([]byte(raw), &inboxOut); err != nil {
+		t.Fatal(err)
+	}
+	var bamEntry, vcfEntry *library.BrowseEntry
+	for i := range inboxOut.Entries {
+		e := &inboxOut.Entries[i]
+		if e.Name == "sample.bam" {
+			bamEntry = e
+		}
+		if e.Name == "sample_called.vcf.gz" {
+			vcfEntry = e
+		}
+	}
+	if bamEntry == nil || vcfEntry == nil || bamEntry.FileVersion == "" || vcfEntry.FileVersion == "" {
+		t.Fatalf("missing browse entries: %+v", inboxOut.Entries)
+	}
+
+	// Native picker mode (?picker=1) resolves absolute paths without upstream.
+	resp, raw = doJSONString(t, client, http.MethodGet, desktopBase+"/v1/browse?picker=1&root="+rootID+"&path=inbox&files=all", nil, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/browse?picker=1: %d %s", resp.StatusCode, raw)
+	}
+	var pickerOut struct {
+		Entries []browseEntry `json:"entries"`
+		Folder  string        `json:"folder"`
+	}
+	if err := json.Unmarshal([]byte(raw), &pickerOut); err != nil {
+		t.Fatal(err)
+	}
+	if pickerOut.Folder != inbox || len(pickerOut.Entries) < 2 || pickerOut.Entries[0].Absolute == "" {
+		t.Fatalf("unexpected picker output: %+v", pickerOut)
+	}
+
+	// Traversal on /v1/browse -> 403 path_not_allowed.
+	resp, raw = doJSONString(t, client, http.MethodGet, desktopBase+"/v1/browse?root="+rootID+"&path=../outside", nil, desktopHdr)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 on traversal browse, got %d %s", resp.StatusCode, raw)
+	}
+
+	// 3. Initial GET /v1/library to obtain version + ETag.
+	resp, raw = doJSONString(t, client, http.MethodGet, desktopBase+"/v1/library?include_unlisted=1", nil, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/library: %d %s", resp.StatusCode, raw)
+	}
+	initialETag := resp.Header.Get("ETag")
+	var lib0 library.Library
+	if err := json.Unmarshal([]byte(raw), &lib0); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4. POST /v1/library/people -> create person; stale version -> 409 library_changed.
+	resp, raw = doJSONString(t, client, http.MethodPost, desktopBase+"/v1/library/people", map[string]any{
+		"version":      lib0.Version,
+		"name":         "Ada Lovelace",
+		"note":         "Initial WGS",
+		"relationship": "Self",
+	}, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/library/people: %d %s", resp.StatusCode, raw)
+	}
+	var created library.LibraryPersonCreated
+	if err := json.Unmarshal([]byte(raw), &created); err != nil {
+		t.Fatal(err)
+	}
+
+	// Cache invalidated immediately: GET /v1/library with old ETag returns 200 (not 304) with updated person.
+	etagHdr := map[string]string{
+		auth.APITokenHeader: testDesktopToken,
+		"If-None-Match":     initialETag,
+	}
+	resp, raw = doJSONString(t, client, http.MethodGet, desktopBase+"/v1/library?include_unlisted=1", nil, etagHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 after mutation cache invalidation, got %d", resp.StatusCode)
+	}
+
+	// Stale version returns 409 library_changed.
+	resp, raw = doJSONString(t, client, http.MethodPost, desktopBase+"/v1/library/people", map[string]any{
+		"version": lib0.Version,
+		"name":    "Stale",
+	}, desktopHdr)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("expected 409 library_changed, got %d %s", resp.StatusCode, raw)
+	}
+	var errEnvelope struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(raw), &errEnvelope); err != nil || errEnvelope.Error.Code != "library_changed" {
+		t.Fatalf("expected code=library_changed, got %s", raw)
+	}
+
+	// 5. PATCH /v1/library/people/{id} updates name and first_tested.
+	resp, raw = doJSONString(t, client, http.MethodPatch, desktopBase+"/v1/library/people/"+created.PersonID, map[string]any{
+		"version":      created.Version,
+		"name":         "Ada King",
+		"first_tested": "2024-01-15",
+	}, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PATCH /v1/library/people/{id}: %d %s", resp.StatusCode, raw)
+	}
+	var rev library.LibraryRevision
+	if err := json.Unmarshal([]byte(raw), &rev); err != nil {
+		t.Fatal(err)
+	}
+
+	// 6. POST /v1/library/register for BAM (lab) and VCF (mark generated).
+	resp, raw = doJSONString(t, client, http.MethodPost, desktopBase+"/v1/library/register", map[string]any{
+		"version":      rev.Version,
+		"file_version": bamEntry.FileVersion,
+		"root":         bamEntry.Root,
+		"path":         bamEntry.Path,
+		"person_id":    created.PersonID,
+	}, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/library/register BAM: %d %s", resp.StatusCode, raw)
+	}
+	var regBAM library.LibraryRegistration
+	if err := json.Unmarshal([]byte(raw), &regBAM); err != nil {
+		t.Fatal(err)
+	}
+
+	resp, raw = doJSONString(t, client, http.MethodPost, desktopBase+"/v1/library/register", map[string]any{
+		"version":      regBAM.Version,
+		"file_version": vcfEntry.FileVersion,
+		"root":         vcfEntry.Root,
+		"path":         vcfEntry.Path,
+		"person_id":    created.PersonID,
+	}, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/library/register VCF: %d %s", resp.StatusCode, raw)
+	}
+	var regVCF library.LibraryRegistration
+	if err := json.Unmarshal([]byte(raw), &regVCF); err != nil {
+		t.Fatal(err)
+	}
+
+	// Mark VCF origin = generated via POST /v1/library/files/{id}/origin.
+	resp, raw = doJSONString(t, client, http.MethodPost, desktopBase+"/v1/library/files/"+regVCF.FileID+"/origin", map[string]any{
+		"version": regVCF.Version,
+		"origin":  "generated",
+	}, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/library/files/{id}/origin: %d %s", resp.StatusCode, raw)
+	}
+	if err := json.Unmarshal([]byte(raw), &rev); err != nil {
+		t.Fatal(err)
+	}
+
+	// 7. POST /v1/library/outputs/delete refuses lab original with 403 lab_file_protected!
+	resp, raw = doJSONString(t, client, http.MethodPost, desktopBase+"/v1/library/outputs/delete", map[string]any{
+		"version":   rev.Version,
+		"confirmed": true,
+		"file_ids":  []string{regBAM.FileID},
+	}, desktopHdr)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 lab_file_protected on lab BAM, got %d %s", resp.StatusCode, raw)
+	}
+	if err := json.Unmarshal([]byte(raw), &errEnvelope); err != nil || errEnvelope.Error.Code != "lab_file_protected" {
+		t.Fatalf("expected lab_file_protected, got %s", raw)
+	}
+
+	// 8. Preview removable outputs, then POST /api/next/library/outputs/delete with the reviewed plan token
+	// unlinks generated VCF + reviewed .tbi sidecar!
+	resp, raw = doJSONString(t, client, http.MethodGet, desktopBase+"/v1/library/people/"+created.PersonID+"/removable-outputs", nil, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET removable-outputs: %d %s", resp.StatusCode, raw)
+	}
+	var preview library.LibraryRemovableOutputs
+	if err := json.Unmarshal([]byte(raw), &preview); err != nil {
+		t.Fatal(err)
+	}
+	resp, raw = doJSONString(t, client, http.MethodPost, desktopBase+"/api/next/library/outputs/delete", map[string]any{
+		"version":   preview.Version,
+		"confirmed": true,
+		"person_id": created.PersonID,
+		"file_ids":  []string{regVCF.FileID},
+	}, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/next/library/outputs/delete: %d %s", resp.StatusCode, raw)
+	}
+	var delOut library.DeleteOutputsResult
+	if err := json.Unmarshal([]byte(raw), &delOut); err != nil {
+		t.Fatal(err)
+	}
+	if len(delOut.Deleted) != 2 {
+		t.Fatalf("expected 2 deleted files (vcf + tbi), got %+v", delOut)
+	}
+	if _, err := os.Stat(genVCF); !os.IsNotExist(err) {
+		t.Fatalf("expected genVCF removed, err=%v", err)
+	}
+	if _, err := os.Stat(genTBI); !os.IsNotExist(err) {
+		t.Fatalf("expected genTBI removed, err=%v", err)
+	}
+	if _, err := os.Stat(labBAM); err != nil {
+		t.Fatalf("lab BAM must remain intact: %v", err)
+	}
+
+	// 9. DELETE /v1/library/people/{id} removes person cleanly.
+	resp, raw = doJSONString(t, client, http.MethodDelete, desktopBase+"/v1/library/people/"+created.PersonID, map[string]any{
+		"version":   delOut.Version,
+		"confirmed": true,
+	}, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("DELETE /v1/library/people/{id}: %d %s", resp.StatusCode, raw)
+	}
+
+	// 10. Remote session MUST be refused (403) on ALL desktop-only browse, disks, mutation, and delete routes!
+	remoteRefusalCases := []struct {
+		method string
+		path   string
+		body   any
+	}{
+		{http.MethodGet, "/v1/browse", nil},
+		{http.MethodGet, "/v1/disks", nil},
+		{http.MethodPost, "/v1/library/people", map[string]any{"version": delOut.Version, "name": "Remote"}},
+		{http.MethodPost, "/v1/library/register", map[string]any{"version": delOut.Version, "file_version": bamEntry.FileVersion, "root": rootID, "path": "inbox/sample.bam", "name": "R"}},
+		{http.MethodPost, "/v1/library/outputs/delete", map[string]any{"version": delOut.Version, "confirmed": true, "file_ids": []string{regBAM.FileID}}},
+		{http.MethodPost, "/api/next/library/outputs/delete", map[string]any{"version": delOut.Version, "confirmed": true, "file_ids": []string{regBAM.FileID}}},
+	}
+	for _, tc := range remoteRefusalCases {
+		r, rbody := doJSONString(t, client, tc.method, remoteBase+tc.path, tc.body, remoteHdr)
+		if r.StatusCode != http.StatusForbidden {
+			t.Fatalf("remote %s %s: expected 403, got %d %s", tc.method, tc.path, r.StatusCode, rbody)
+		}
+	}
+
+	// Remote session CAN still read redacted GET /api/next/library (200).
+	r, rbody := doJSONString(t, client, http.MethodGet, remoteBase+"/api/next/library", nil, remoteHdr)
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("remote GET /api/next/library: expected 200, got %d %s", r.StatusCode, rbody)
+	}
+}
+
+func TestNativeLibraryRemovePersonWithDeleteOutputsAndSymlinkRefusalHTTP(t *testing.T) {
+	t.Parallel()
+	_, client, desktopBase, _, _, libRoot, _ := setupNativeLibraryHTTPServer(t, true)
+	desktopHdr := map[string]string{auth.APITokenHeader: testDesktopToken}
+
+	bobDir := filepath.Join(libRoot, "Bob")
+	genVCF := filepath.Join(bobDir, "wgse", "bob_var.vcf.gz")
+	if err := os.MkdirAll(filepath.Dir(genVCF), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(genVCF, buildServerTestBGZF(t, []byte("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bobDir, library.GenomeConfigFileName), []byte(`
+[entry]
+name = "Bob"
+kind = "genome"
+
+[[files]]
+path = "wgse/bob_var.vcf.gz"
+role = "vcf"
+origin = "generated"
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	bobID := library.PathID(bobDir)
+	genID := library.PathID(genVCF)
+
+	// Preview removable outputs -> get version bound to exact sidecar stamps.
+	resp, raw := doJSONString(t, client, http.MethodGet, desktopBase+"/v1/library/people/"+bobID+"/removable-outputs", nil, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET removable-outputs: %d %s", resp.StatusCode, raw)
+	}
+	var preview library.LibraryRemovableOutputs
+	if err := json.Unmarshal([]byte(raw), &preview); err != nil {
+		t.Fatal(err)
+	}
+	if !preview.DestructiveAllowed || len(preview.Files) != 1 || preview.Files[0].ID != genID {
+		t.Fatalf("unexpected preview: %+v", preview)
+	}
+
+	// Remove person + delete confirmed generated output via POST /v1/library/people/{id}/remove.
+	resp, raw = doJSONString(t, client, http.MethodPost, desktopBase+"/v1/library/people/"+bobID+"/remove", map[string]any{
+		"version":         preview.Version,
+		"confirmed":       true,
+		"delete_outputs":  true,
+		"delete_file_ids": []string{genID},
+	}, desktopHdr)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/library/people/{id}/remove: %d %s", resp.StatusCode, raw)
+	}
+	var rmOut library.LibraryPersonRemoved
+	if err := json.Unmarshal([]byte(raw), &rmOut); err != nil {
+		t.Fatal(err)
+	}
+	if len(rmOut.Deleted) != 1 || rmOut.Deleted[0] != genVCF {
+		t.Fatalf("unexpected deleted list: %+v", rmOut)
+	}
+	if _, err := os.Stat(genVCF); !os.IsNotExist(err) {
+		t.Fatalf("expected genVCF unlinked, err=%v", err)
+	}
+
+	// On Unix, also verify browsing a symlink directory returns 403 path_not_allowed over HTTP.
+	if runtime.GOOS != "windows" {
+		outside := realServerTempDir(t)
+		if err := os.Symlink(outside, filepath.Join(libRoot, "sym_escape")); err != nil {
+			t.Fatal(err)
+		}
+		resp, raw = doJSONString(t, client, http.MethodGet, desktopBase+"/v1/browse?root="+library.PathID(libRoot)+"&path=sym_escape", nil, desktopHdr)
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("expected 403 path_not_allowed on symlink browse, got %d %s", resp.StatusCode, raw)
+		}
+	}
+}

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -11,6 +12,7 @@ import signal
 import subprocess
 import sys
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -24,20 +26,130 @@ from scripts.ci_certify_ssh import CANCEL, PROBE, RESULT, SUPERVISOR, program_li
 CI_POLICY = True
 
 
-@pytest.fixture
-def remote_pr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    monkeypatch.chdir(tmp_path)
-    subprocess.run(["git", "init", "-q", "--bare", "origin.git"], check=True)
+class _FakePopen:
+    """In-process ``subprocess.Popen`` stand-in for mock SSH/gh/agent-coord calls."""
+
+    def __init__(
+        self,
+        args: list[str],
+        *,
+        stdout_text: str = "",
+        returncode: int = 0,
+        responder: Callable[[str], tuple[str, int]] | None = None,
+        stdout: Any = None,
+        stderr: Any = None,
+        stdin: Any = None,
+        text: bool = False,
+        encoding: str | None = None,
+        **kwargs: Any,
+    ) -> None:
+        del kwargs
+        self.args = args
+        self._text = bool(text or encoding)
+        self._encoding = encoding or "utf-8"
+        self._stdout_pipe = stdout == subprocess.PIPE
+        self._stderr_pipe = stderr == subprocess.PIPE
+        self._responder = responder
+        self._stdout_text = stdout_text
+        self._exit_code = returncode
+        self.returncode: int | None = None
+        self.stdin: io.StringIO | io.BytesIO | None = (
+            (io.StringIO() if self._text else io.BytesIO())
+            if stdin == subprocess.PIPE
+            else None
+        )
+        self.stdout: io.StringIO | io.BytesIO | None = (
+            self._make_stream(stdout_text) if self._stdout_pipe else None
+        )
+        self.stderr: io.StringIO | io.BytesIO | None = (
+            self._make_stream("") if self._stderr_pipe else None
+        )
+
+    def _make_stream(self, content: str) -> io.StringIO | io.BytesIO:
+        if self._text:
+            return io.StringIO(content)
+        return io.BytesIO(content.encode(self._encoding))
+
+    def _resolve(self, input_data: str | bytes | None = None) -> tuple[str, int]:
+        if self._responder is None:
+            return self._stdout_text, self._exit_code
+        if input_data is None and self.stdin is not None and not self.stdin.closed:
+            raw = self.stdin.getvalue()
+            text = raw if isinstance(raw, str) else raw.decode(self._encoding)
+        elif isinstance(input_data, bytes):
+            text = input_data.decode(self._encoding)
+        else:
+            text = input_data or ""
+        return self._responder(text)
+
+    def communicate(
+        self,
+        input: str | bytes | None = None,
+        timeout: float | None = None,
+    ) -> tuple[Any, Any]:
+        del timeout
+        out_text, code = self._resolve(input)
+        self.returncode = code
+        if self.stdin is not None:
+            self.stdin.close()
+        if self.stdout is not None:
+            self.stdout.close()
+        if self.stderr is not None:
+            self.stderr.close()
+        out_val: Any = None
+        if self._stdout_pipe:
+            out_val = out_text if self._text else out_text.encode(self._encoding)
+        err_val: Any = None
+        if self._stderr_pipe:
+            err_val = "" if self._text else b""
+        return out_val, err_val
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        del timeout
+        if self.returncode is None:
+            _, self.returncode = self._resolve()
+        return self.returncode
+
+    def terminate(self) -> None:
+        if self.returncode is None:
+            self.returncode = -signal.SIGTERM
+
+    def kill(self) -> None:
+        if self.returncode is None:
+            self.returncode = -signal.SIGKILL
+
+    def __enter__(self) -> _FakePopen:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.wait()
+        if self.stdin is not None:
+            self.stdin.close()
+        if self.stdout is not None:
+            self.stdout.close()
+        if self.stderr is not None:
+            self.stderr.close()
+
+
+@pytest.fixture(scope="module")
+def _remote_pr_template(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, str]:
+    base = tmp_path_factory.mktemp("remote-pr-template")
+    subprocess.run(["git", "init", "-q", "--bare", "origin.git"], cwd=base, check=True)
     subprocess.run(
-        ["git", "init", "-q", "-b", "ci/evil;echo-owned", "repo"], check=True
+        ["git", "init", "-q", "-b", "ci/evil;echo-owned", "repo"],
+        cwd=base,
+        check=True,
     )
-    monkeypatch.chdir(tmp_path / "repo")
-    Path("config.toml").write_text(
+    repo = base / "repo"
+    (repo / "config.toml").write_text(
         '[[certification.hosts]]\nalias = "mac-fixture"\nplatform = "macos-arm64"\n',
         encoding="utf-8",
     )
-    Path(".gitignore").write_text("out/\nconfig.toml\n", encoding="utf-8")
-    subprocess.run(["git", "add", ".gitignore"], check=True)
+    (repo / ".gitignore").write_text("out/\nconfig.toml\n", encoding="utf-8")
+    subprocess.run(["git", "add", ".gitignore"], cwd=repo, check=True)
     subprocess.run(
         [
             "git",
@@ -50,13 +162,29 @@ def remote_pr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]
             "-qm",
             "Remote certification regression",
         ],
+        cwd=repo,
         check=True,
     )
-    subprocess.run(["git", "remote", "add", "origin", "../origin.git"], check=True)
-    subprocess.run(["git", "push", "-q", "origin", "HEAD"], check=True)
+    subprocess.run(
+        ["git", "remote", "add", "origin", "../origin.git"], cwd=repo, check=True
+    )
+    subprocess.run(["git", "push", "-q", "origin", "HEAD"], cwd=repo, check=True)
     sha = subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], text=True, encoding="utf-8"
+        ["git", "rev-parse", "HEAD"], cwd=repo, text=True, encoding="utf-8"
     ).strip()
+    return base, sha
+
+
+@pytest.fixture
+def remote_pr(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _remote_pr_template: tuple[Path, str],
+) -> dict[str, Any]:
+    template_dir, sha = _remote_pr_template
+    shutil.copytree(template_dir / "origin.git", tmp_path / "origin.git")
+    shutil.copytree(template_dir / "repo", tmp_path / "repo")
+    monkeypatch.chdir(tmp_path / "repo")
     return {
         "number": 972,
         "state": "open",
@@ -102,10 +230,8 @@ def transport(
         exit_code = 0
         if command[0] == "ssh":
             if "-G" in command:
-                return popen(
-                    [sys.executable, "-c", f"print({forwarded_environment!r}, end='')"],
-                    *args,
-                    **kwargs,
+                return _FakePopen(
+                    command, stdout_text=forwarded_environment, returncode=0, **kwargs
                 )
             alias = command[-2]
             streaming = kwargs.get("errors") == "replace"
@@ -148,21 +274,26 @@ def transport(
             output = "live remote test output\n"
             if not disconnect:
                 output += RESULT + json.dumps(result) + "\n"
-            return popen(
-                [
-                    sys.executable,
-                    "-c",
-                    "import sys; first = sys.stdin.readline(); "
-                    f"probe = first.rstrip() == {program_line(PROBE).rstrip()!r}; "
-                    f"cancel = first.rstrip() == {program_line(CANCEL).rstrip()!r}; "
-                    f"ready = {alias != unavailable!r}; "
-                    "sys.stdin.readline() if not probe else None; "
-                    f"print('WGSE_READY {probe_platform}' if ready else 'offline') if probe "
-                    "else print('stopped') if cancel "
-                    f"else sys.stdout.write({output!r}); "
-                    f"sys.exit(int(not ready) if probe else {int(cleanup_refused)} if cancel else {code})",
-                ],
-                *args,
+            probe_line = program_line(PROBE).rstrip()
+            cancel_line = program_line(CANCEL).rstrip()
+            ready = alias != unavailable
+
+            def ssh_responder(stdin_text: str) -> tuple[str, int]:
+                first = stdin_text.splitlines()[0].rstrip() if stdin_text else ""
+                if first == probe_line:
+                    return (
+                        f"WGSE_READY {probe_platform}\n" if ready else "offline\n",
+                        int(not ready),
+                    )
+                if first == cancel_line:
+                    return "stopped\n", int(cleanup_refused)
+                return output, code
+
+            return _FakePopen(
+                command,
+                stdout_text=output,
+                returncode=code,
+                responder=ssh_responder,
                 **kwargs,
             )
         elif command[0] == "gh":
@@ -187,16 +318,7 @@ def transport(
                 signal.raise_signal(signal.SIGTERM)
         else:
             return popen(command, *args, **kwargs)
-        # A real pipe/process preserves streaming, EOF and exit-code behavior.
-        return popen(
-            [
-                sys.executable,
-                "-c",
-                f"import sys; sys.stdout.write({output!r}); sys.exit({exit_code})",
-            ],
-            *args,
-            **kwargs,
-        )
+        return _FakePopen(command, stdout_text=output, returncode=exit_code, **kwargs)
 
     monkeypatch.setattr(subprocess, "Popen", boundary)
     return statuses, locks
