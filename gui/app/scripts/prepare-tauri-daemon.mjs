@@ -59,25 +59,37 @@ export function detectRustHostTriple() {
   return null;
 }
 
-export function resolveTauriDaemonTarget(
-  argv,
-  {
-    platform = os.platform(),
-    arch = os.arch(),
-    rustHostTriple = detectRustHostTriple,
-  } = {},
-) {
-  const index = argv.indexOf("--target");
-  if (index < 0) {
-    const hostTriple = typeof rustHostTriple === "function" ? rustHostTriple() : rustHostTriple;
-    if (hostTriple) {
-      const [resolvedPlatform, resolvedArch] = platformArchFromTriple(hostTriple);
-      return { platform: resolvedPlatform, arch: resolvedArch, targetTriple: hostTriple };
+export function extractCliTarget(argv) {
+  const end = argv.indexOf("--");
+  const limit = end === -1 ? argv.length : end;
+  let found = null;
+  for (let i = 0; i < limit; i += 1) {
+    const arg = argv[i];
+    if (arg === "--target") {
+      const next = argv[i + 1];
+      if (i + 1 >= limit || !next || next.startsWith("-")) {
+        throw new Error(
+          `--target must be <darwin|linux|win32>-<arm64|x64> or a Rust target triple, got ${next || "nothing"}`
+        );
+      }
+      found = next;
+      i += 1;
+    } else if (arg.startsWith("--target=")) {
+      const val = arg.slice("--target=".length);
+      if (!val) {
+        throw new Error(
+          "--target must be <darwin|linux|win32>-<arm64|x64> or a Rust target triple, got nothing"
+        );
+      }
+      found = val;
     }
-    return { platform, arch, targetTriple: rustTargetTripleFor(platform, arch) };
   }
-  const raw = argv[index + 1] ?? "";
-  const shortMatch = /^(darwin|linux|win32)-(arm64|x64)$/.exec(raw);
+  return found;
+}
+
+function parseTargetSpec(raw, sourceLabel = "--target") {
+  const trimmed = String(raw ?? "").trim();
+  const shortMatch = /^(darwin|linux|win32)-(arm64|x64)$/.exec(trimmed);
   if (shortMatch) {
     const [, targetPlatform, targetArch] = shortMatch;
     return {
@@ -86,13 +98,68 @@ export function resolveTauriDaemonTarget(
       targetTriple: rustTargetTripleFor(targetPlatform, targetArch),
     };
   }
-  if (/^(x86_64|aarch64)-[a-z0-9_]+-[a-z0-9_]+(?:-[a-z0-9_]+)?$/.test(raw)) {
-    const [targetPlatform, targetArch] = platformArchFromTriple(raw);
-    return { platform: targetPlatform, arch: targetArch, targetTriple: raw };
+  if (/^(x86_64|aarch64)-[a-z0-9_]+-[a-z0-9_]+(?:-[a-z0-9_]+)?$/.test(trimmed)) {
+    const [targetPlatform, targetArch] = platformArchFromTriple(trimmed);
+    return { platform: targetPlatform, arch: targetArch, targetTriple: trimmed };
   }
   throw new Error(
-    `--target must be <darwin|linux|win32>-<arm64|x64> or a Rust target triple, got ${raw || "nothing"}`
+    `${sourceLabel} must be <darwin|linux|win32>-<arm64|x64> or a Rust target triple, got ${trimmed || "nothing"}`
   );
+}
+
+export function resolveExplicitTauriTarget(argv, env = process.env) {
+  const cliRaw = extractCliTarget(argv);
+  if (cliRaw !== null) {
+    return parseTargetSpec(cliRaw, "--target");
+  }
+  const envRaw = env?.TAURI_TARGET?.trim();
+  if (envRaw) {
+    return parseTargetSpec(envRaw, "TAURI_TARGET");
+  }
+  return null;
+}
+
+export function withTauriTargetArg(argv, targetTriple) {
+  if (!targetTriple) {
+    return [...argv];
+  }
+  const end = argv.indexOf("--");
+  const tauriArgs = end === -1 ? argv : argv.slice(0, end);
+  const launchArgs = end === -1 ? [] : argv.slice(end);
+  const filtered = [];
+  for (let i = 0; i < tauriArgs.length; i += 1) {
+    const arg = tauriArgs[i];
+    if (arg === "--target") {
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith("--target=")) {
+      continue;
+    }
+    filtered.push(arg);
+  }
+  return [...filtered, "--target", targetTriple, ...launchArgs];
+}
+
+export function resolveTauriDaemonTarget(
+  argv,
+  {
+    platform = os.platform(),
+    arch = os.arch(),
+    rustHostTriple = detectRustHostTriple,
+    env = process.env,
+  } = {},
+) {
+  const explicit = resolveExplicitTauriTarget(argv, env);
+  if (explicit) {
+    return explicit;
+  }
+  const hostTriple = typeof rustHostTriple === "function" ? rustHostTriple() : rustHostTriple;
+  if (hostTriple) {
+    const [resolvedPlatform, resolvedArch] = platformArchFromTriple(hostTriple);
+    return { platform: resolvedPlatform, arch: resolvedArch, targetTriple: hostTriple };
+  }
+  return { platform, arch, targetTriple: rustTargetTripleFor(platform, arch) };
 }
 
 export function sidecarBinaryName(targetTriple, platform) {
@@ -100,23 +167,26 @@ export function sidecarBinaryName(targetTriple, platform) {
   return `wgsextractd-${targetTriple}${ext}`;
 }
 
-function isMainModule() {
-  return Boolean(process.argv[1]) && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-}
-
-if (isMainModule()) {
-  const { platform, arch, targetTriple } = resolveTauriDaemonTarget(process.argv.slice(2));
-  const tauriRoot = path.join(appRoot, "web", "packagers", "tauri");
+export function prepareTauriDaemon({
+  argv = process.argv.slice(2),
+  env = process.env,
+  platform = os.platform(),
+  arch = os.arch(),
+  rustHostTriple = detectRustHostTriple,
+  tauriRoot = path.join(appRoot, "web", "packagers", "tauri"),
+  buildDaemon = buildWgsextractd,
+} = {}) {
+  const target = resolveTauriDaemonTarget(argv, { platform, arch, rustHostTriple, env });
   const binariesDir = path.join(tauriRoot, "binaries");
   const legacyResourcesDaemonDir = path.join(tauriRoot, "resources", "daemon");
-  const outputPath = path.join(binariesDir, sidecarBinaryName(targetTriple, platform));
+  const outputPath = path.join(binariesDir, sidecarBinaryName(target.targetTriple, target.platform));
 
   rmSync(binariesDir, { recursive: true, force: true });
   rmSync(legacyResourcesDaemonDir, { recursive: true, force: true });
   mkdirSync(binariesDir, { recursive: true });
 
-  const override = process.env.WGSEXTRACTD_BIN?.trim();
-  if (override && platform === os.platform() && arch === os.arch()) {
+  const override = env?.WGSEXTRACTD_BIN?.trim();
+  if (override && target.platform === platform && target.arch === arch) {
     const resolved = path.resolve(override);
     if (!existsSync(resolved)) {
       throw new Error(`WGSEXTRACTD_BIN does not exist: ${resolved}`);
@@ -124,8 +194,17 @@ if (isMainModule()) {
     cpSync(resolved, outputPath);
     console.log(`Staged prebuilt Tauri wgsextractd sidecar: ${outputPath}`);
   } else {
-    console.log(`Building Tauri wgsextractd sidecar for ${platform}-${arch} (${targetTriple})...`);
-    buildWgsextractd(outputPath, { platform, arch, release: true });
+    console.log(`Building Tauri wgsextractd sidecar for ${target.platform}-${target.arch} (${target.targetTriple})...`);
+    buildDaemon(outputPath, { platform: target.platform, arch: target.arch, release: true });
     console.log(`Prepared Tauri wgsextractd sidecar: ${outputPath}`);
   }
+  return { ...target, outputPath };
+}
+
+function isMainModule() {
+  return Boolean(process.argv[1]) && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+}
+
+if (isMainModule()) {
+  prepareTauriDaemon();
 }

@@ -5,6 +5,20 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version 2.0
 
+function Write-ExitCodeAtomically {
+    param(
+        [string]$ExitCodePath,
+        [int]$ExitCode
+    )
+
+    if (-not $ExitCodePath) {
+        return
+    }
+    $tmpPath = "$ExitCodePath.tmp"
+    [System.IO.File]::WriteAllText($tmpPath, ([string]$ExitCode), [System.Text.Encoding]::ASCII)
+    Move-Item -LiteralPath $tmpPath -Destination $ExitCodePath -Force
+}
+
 function Write-BrokerFailure {
     param(
         [object]$Request,
@@ -18,7 +32,7 @@ function Write-BrokerFailure {
     }
     $exitCodePath = if ($Request -and $Request.PSObject.Properties["exitCodePath"]) { [string]$Request.exitCodePath } else { "" }
     if ($exitCodePath -and -not (Test-Path -LiteralPath $exitCodePath)) {
-        Set-Content -LiteralPath $exitCodePath -Value 1 -Encoding ascii
+        Write-ExitCodeAtomically -ExitCodePath $exitCodePath -ExitCode 1
     }
 }
 
@@ -30,6 +44,14 @@ function Invoke-AdminRequest {
         $request = Get-Content -LiteralPath $RequestPath -Raw | ConvertFrom-Json
         if (-not $request.PSObject.Properties["launcherPath"] -or -not $request.launcherPath) {
             throw "Admin broker request is missing launcherPath."
+        }
+        $exitCodePath = if ($request.PSObject.Properties["exitCodePath"] -and $request.exitCodePath) { [string]$request.exitCodePath } else { "" }
+        $cancelPath = if ($request.PSObject.Properties["cancelPath"] -and $request.cancelPath) { [string]$request.cancelPath } else { "" }
+        if ($cancelPath -and (Test-Path -LiteralPath $cancelPath)) {
+            if ($exitCodePath -and -not (Test-Path -LiteralPath $exitCodePath)) {
+                Write-ExitCodeAtomically -ExitCodePath $exitCodePath -ExitCode 125
+            }
+            return
         }
         $pushedLocation = $false
         if ($request.PSObject.Properties["workingDirectory"] -and $request.workingDirectory) {
@@ -43,8 +65,8 @@ function Invoke-AdminRequest {
                 -ExecutionPolicy Bypass `
                 -File ([string]$request.launcherPath)
             $exitCode = if ($LASTEXITCODE -is [int]) { $LASTEXITCODE } else { 0 }
-            if ($request.PSObject.Properties["exitCodePath"] -and $request.exitCodePath -and -not (Test-Path -LiteralPath ([string]$request.exitCodePath))) {
-                Set-Content -LiteralPath ([string]$request.exitCodePath) -Value $exitCode -Encoding ascii
+            if ($exitCodePath -and -not (Test-Path -LiteralPath $exitCodePath)) {
+                Write-ExitCodeAtomically -ExitCodePath $exitCodePath -ExitCode $exitCode
             }
         }
         finally {

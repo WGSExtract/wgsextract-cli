@@ -238,6 +238,211 @@ func TestSetupEventsLogWritesNDJSONForSetupAndUninstall(t *testing.T) {
 	if !strings.Contains(string(afterLog), "setup-line-1") || !strings.Contains(string(afterLog), "uninstall-line-1") {
 		t.Fatalf("expected setup event log to retain setup events and append uninstall events, got:\n%s", string(afterLog))
 	}
+
+	allLines := strings.Split(strings.TrimSpace(string(afterLog)), "\n")
+	if len(allLines) <= len(lines) {
+		t.Fatalf("expected uninstall events to be appended to log (before=%d, after=%d)", len(lines), len(allLines))
+	}
+	uninstallLines := allLines[len(lines):]
+	var (
+		uninstallTypes    []string
+		sawUninstallOut   bool
+		uninstallComplete map[string]any
+	)
+	for _, line := range uninstallLines {
+		var ev map[string]any
+		if err := json.Unmarshal([]byte(line), &ev); err != nil {
+			t.Fatalf("invalid uninstall NDJSON line %q: %v", line, err)
+		}
+		typ, _ := ev["type"].(string)
+		uninstallTypes = append(uninstallTypes, typ)
+		if typ == "output" {
+			if txt, _ := ev["text"].(string); strings.Contains(txt, "uninstall-line-1") {
+				sawUninstallOut = true
+			}
+		}
+		if typ == "complete" {
+			uninstallComplete, _ = ev["result"].(map[string]any)
+		}
+	}
+	if !sawUninstallOut || len(uninstallTypes) < 3 || uninstallTypes[0] != "step-start" || uninstallTypes[len(uninstallTypes)-1] != "complete" {
+		t.Fatalf("unexpected uninstall NDJSON event sequence (sawOut=%v types=%v):\n%s", sawUninstallOut, uninstallTypes, string(afterLog))
+	}
+	if uninstallComplete == nil || uninstallComplete["status"] != "ok" {
+		t.Fatalf("expected uninstall complete.result.status=ok, got %#v", uninstallComplete)
+	}
+	uninstallResults, _ := uninstallComplete["results"].([]any)
+	if len(uninstallResults) != 1 {
+		t.Fatalf("expected 1 uninstall step result in complete.result.results, got %#v", uninstallComplete["results"])
+	}
+	firstRes, _ := uninstallResults[0].(map[string]any)
+	if firstRes["id"] != "cleanup-1" || firstRes["status"] != "ok" {
+		t.Fatalf("unexpected uninstall step result: %#v", firstRes)
+	}
+}
+
+func TestSetupEventsLogWritesTerminalFailureEvent(t *testing.T) {
+	t.Run("failing step script records terminal failed complete result", func(t *testing.T) {
+		bundleDir := t.TempDir()
+		wsDir := t.TempDir()
+		appSupportDir := t.TempDir()
+		scriptsDir := filepath.Join(bundleDir, "scripts")
+		if err := os.MkdirAll(scriptsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		failScript := "scripts/fail.sh"
+		if runtime.GOOS == "windows" {
+			failScript = "scripts/fail.ps1"
+			if err := os.WriteFile(filepath.Join(scriptsDir, "fail.ps1"), []byte("Write-Error 'boom'\nexit 7\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			if err := os.WriteFile(filepath.Join(scriptsDir, "fail.sh"), []byte("#!/bin/sh\necho boom >&2\nexit 7\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		manifest := map[string]any{
+			"id":          "wgs-extract",
+			"displayName": "WGS Extract",
+			"setup": map[string]any{
+				"steps": []any{
+					map[string]any{
+						"id":    "fail-step",
+						"kind":  "setupScript",
+						"label": "Failing step",
+						"value": failScript,
+					},
+				},
+			},
+			"pages": []any{
+				map[string]any{"id": "main", "title": "Main", "sections": []any{}},
+			},
+		}
+		rawManifest, _ := json.Marshal(manifest)
+		if err := os.WriteFile(filepath.Join(bundleDir, "manifest.json"), rawManifest, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		settingsPath := filepath.Join(appSupportDir, "settings.json")
+		if err := os.WriteFile(settingsPath, []byte(`{"networkConsent":"accepted","networkMode":"full","checkForUpdatesAtLaunch":false}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		logPath := filepath.Join(t.TempDir(), "failed-step.ndjson")
+		t.Setenv("WGSEXTRACT_GUI_SETUP_EVENTS_LOG", logPath)
+
+		srv := newBundleAssetTestServer(t, Config{
+			BundleRoot:          bundleDir,
+			WorkspaceDir:        wsDir,
+			AppSupportDir:       appSupportDir,
+			AppSettingsFilePath: settingsPath,
+			ListenPort:          48201,
+			APIToken:            "tok-fail-step",
+		})
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:48201/api/setup/stream", strings.NewReader(`{"setupRevision":0,"automatic":true,"persistResult":false}`))
+		req.Host = "127.0.0.1:48201"
+		req.RemoteAddr = "127.0.0.1:54321"
+		req.Header.Set(auth.APITokenHeader, "tok-fail-step")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("POST /api/setup/stream status=%d body=%s", rec.Code, rec.Body.String())
+		}
+
+		rawLog, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatalf("read failed step log: %v", err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(rawLog)), "\n")
+		var last map[string]any
+		if err := json.Unmarshal([]byte(lines[len(lines)-1]), &last); err != nil {
+			t.Fatalf("decode last NDJSON line: %v", err)
+		}
+		if last["type"] != "complete" {
+			t.Fatalf("expected terminal complete event, got %#v", last)
+		}
+		res, _ := last["result"].(map[string]any)
+		if res["status"] != "failed" {
+			t.Fatalf("expected complete.result.status=failed, got %#v", res)
+		}
+	})
+
+	t.Run("runner execution error writes terminal failure complete event with error message", func(t *testing.T) {
+		bundleDir := t.TempDir()
+		wsDir := t.TempDir()
+		appSupportDir := t.TempDir()
+		manifest := map[string]any{
+			"id":          "wgs-extract",
+			"displayName": "WGS Extract",
+			"setup": map[string]any{
+				"steps": []any{
+					map[string]any{
+						"id":    "broken-step",
+						"kind":  "unsupportedKind",
+						"label": "Broken step",
+						"value": "scripts/does-not-exist.sh",
+					},
+				},
+			},
+			"pages": []any{
+				map[string]any{"id": "main", "title": "Main", "sections": []any{}},
+			},
+		}
+		rawManifest, _ := json.Marshal(manifest)
+		if err := os.WriteFile(filepath.Join(bundleDir, "manifest.json"), rawManifest, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		settingsPath := filepath.Join(appSupportDir, "settings.json")
+		if err := os.WriteFile(settingsPath, []byte(`{"networkConsent":"accepted","networkMode":"full","checkForUpdatesAtLaunch":false}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		logPath := filepath.Join(t.TempDir(), "runner-error.ndjson")
+		t.Setenv("WGSEXTRACT_GUI_SETUP_EVENTS_LOG", logPath)
+
+		srv := newBundleAssetTestServer(t, Config{
+			BundleRoot:          bundleDir,
+			WorkspaceDir:        wsDir,
+			AppSupportDir:       appSupportDir,
+			AppSettingsFilePath: settingsPath,
+			ListenPort:          48201,
+			APIToken:            "tok-fail-runner",
+		})
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:48201/api/setup/stream", strings.NewReader(`{"setupRevision":0,"automatic":true,"persistResult":false}`))
+		req.Host = "127.0.0.1:48201"
+		req.RemoteAddr = "127.0.0.1:54321"
+		req.Header.Set(auth.APITokenHeader, "tok-fail-runner")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("POST /api/setup/stream status=%d body=%s", rec.Code, rec.Body.String())
+		}
+
+		rawLog, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatalf("read runner error log: %v", err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(rawLog)), "\n")
+		if len(lines) == 0 {
+			t.Fatalf("expected terminal failure event in NDJSON log")
+		}
+		var terminal map[string]any
+		if err := json.Unmarshal([]byte(lines[len(lines)-1]), &terminal); err != nil {
+			t.Fatalf("decode terminal failure line: %v", err)
+		}
+		if terminal["type"] != "complete" {
+			t.Fatalf("expected type=complete, got %#v", terminal)
+		}
+		res, _ := terminal["result"].(map[string]any)
+		if res["status"] != "failed" {
+			t.Fatalf("expected status=failed, got %#v", res)
+		}
+		errMsg, _ := res["error"].(string)
+		if strings.TrimSpace(errMsg) == "" {
+			t.Fatalf("expected non-empty error message in terminal failure result, got %#v", res)
+		}
+	})
 }
 
 func TestStaleInstalledRuntimeClearsReadyAndSetupRun(t *testing.T) {
@@ -363,5 +568,114 @@ func TestStaleInstalledRuntimeClearsReadyAndSetupRun(t *testing.T) {
 	}
 	if !manResp.CLIRuntimeReady {
 		t.Fatalf("expected cliRuntimeReady=true once installed version matches v0.17.0")
+	}
+}
+
+func TestForgetStaleSetupRunPreservesConcurrentNewerSetupResult(t *testing.T) {
+	t.Setenv("WGSEXTRACT_APP_DIR", "")
+
+	bundleDir := t.TempDir()
+	wsDir := t.TempDir()
+	appSupportDir := t.TempDir()
+
+	scriptsDir := filepath.Join(bundleDir, "scripts")
+	if err := os.MkdirAll(scriptsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(scriptsDir, "release-tag.txt"), []byte("v0.17.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manifest := map[string]any{
+		"id":          "wgs-extract",
+		"displayName": "WGS Extract",
+		"setup": map[string]any{
+			"steps": []any{
+				map[string]any{
+					"id":                   "install-wgsextract",
+					"kind":                 "setupScript",
+					"label":                "Install CLI",
+					"value":                "scripts/setup.sh",
+					"toolVersionFile":      "scripts/release-tag.txt",
+					"installedVersionFile": "{{appData}}/runtime/wgsextract-cli/app/.wgsextract-release-tag",
+				},
+			},
+		},
+		"pages": []any{
+			map[string]any{"id": "main", "title": "Main", "sections": []any{}},
+		},
+	}
+	rawManifest, _ := json.Marshal(manifest)
+	if err := os.WriteFile(filepath.Join(bundleDir, "manifest.json"), rawManifest, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	appDir := filepath.Join(appSupportDir, "runtime", "wgsextract-cli", "app")
+	if err := os.MkdirAll(appDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(appDir, ".wgsextract-release-tag"), []byte("v0.14.2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	statePath := filepath.Join(bundleDir, "state.json")
+	if err := os.WriteFile(statePath, []byte(`{"setupRun":{"status":"ok","results":[],"completedAt":"2026-01-01T00:00:00Z"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := newBundleAssetTestServer(t, Config{
+		BundleRoot:    bundleDir,
+		WorkspaceDir:  wsDir,
+		AppSupportDir: appSupportDir,
+		ListenPort:    48201,
+		APIToken:      "tok-race",
+	})
+
+	// Simulate a newer setup run persisting its result right before forgetStaleSetupRun acquires the lock.
+	const newerCompletedAt = "2026-12-17T12:00:00Z"
+	hookFired := false
+	srv.bundleMu.Lock()
+	srv.onBeforeStateWriteAdmit = func() {
+		if hookFired {
+			return
+		}
+		hookFired = true
+		newer := `{"setupRun":{"status":"ok","results":[{"id":"install-wgsextract","status":"ok"}],"completedAt":"` + newerCompletedAt + `"}}`
+		if err := os.WriteFile(statePath, []byte(newer), 0o600); err != nil {
+			t.Errorf("write concurrent newer setupRun: %v", err)
+		}
+	}
+	srv.bundleMu.Unlock()
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, desktopAssetRequest(http.MethodGet, "/api/manifest", 48201, "tok-race"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/manifest status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if !hookFired {
+		t.Fatalf("expected onBeforeStateWriteAdmit hook to fire during forgetStaleSetupRun")
+	}
+
+	// Verify state.json on disk still holds the concurrent newer setupRun (NOT cleared to null).
+	rawState, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatalf("read state.json: %v", err)
+	}
+	var diskState map[string]any
+	if err := json.Unmarshal(rawState, &diskState); err != nil {
+		t.Fatalf("unmarshal state.json: %v", err)
+	}
+	diskSetupRun, _ := diskState["setupRun"].(map[string]any)
+	if diskSetupRun == nil || diskSetupRun["completedAt"] != newerCompletedAt {
+		t.Fatalf("concurrent newer setupRun was overwritten on disk: %s", string(rawState))
+	}
+
+	// Verify the HTTP response also reflects the newer setupRun rather than returning stale nil.
+	var manResp map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &manResp); err != nil {
+		t.Fatalf("decode /api/manifest: %v", err)
+	}
+	bs, _ := manResp["bundleState"].(map[string]any)
+	respSetupRun, _ := bs["setupRun"].(map[string]any)
+	if respSetupRun == nil || respSetupRun["completedAt"] != newerCompletedAt {
+		t.Fatalf("expected /api/manifest response bundleState.setupRun to reflect newer result, got %#v", bs["setupRun"])
 	}
 }

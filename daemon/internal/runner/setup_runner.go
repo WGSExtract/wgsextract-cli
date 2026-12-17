@@ -15,6 +15,12 @@ import (
 	toml "github.com/pelletier/go-toml/v2"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
+)
+
+const (
+	maxVersionMarkerBytes int64 = 64 * 1024 // 64 KiB
+	maxLegacyPixiBytes    int64 = 1 << 20   // 1 MiB
 )
 
 // ErrSetupAlreadyRunning indicates another setup or uninstall is already active for the bundle workspace.
@@ -446,27 +452,115 @@ func envSliceToMap(env []string) map[string]string {
 // ExpectedToolVersion resolves the bundle's pinned version for a setup step from
 // step.ToolVersion or step.ToolVersionFile inside bundleRoot.
 func ExpectedToolVersion(step SetupStep, bundleRoot string) string {
+	return ExpectedToolVersionWithOptions(context.Background(), step, bundleRoot, nil)
+}
+
+// ExpectedToolVersionWithOptions resolves the bundle's pinned version using an offline-aware bounded read.
+func ExpectedToolVersionWithOptions(
+	ctx context.Context,
+	step SetupStep,
+	bundleRoot string,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) string {
 	if v := strings.TrimSpace(step.ToolVersion); v != "" {
 		return v
 	}
 	if step.ToolVersionFile == "" || bundleRoot == "" {
 		return ""
 	}
-	data, err := confined.ReadRegularInRootNoFollow(context.Background(), bundleRoot, step.ToolVersionFile, 64*1024, nil)
+	data, err := confined.ReadRegularInRootNoFollow(ctx, bundleRoot, step.ToolVersionFile, maxVersionMarkerBytes, isOnlineOnly)
 	if err != nil {
 		return ""
 	}
 	return strings.TrimSpace(string(data))
 }
 
+func resolveVersionProbeRootAndRel(targetPath, bundleRoot, usersWorkspace, appDataDir string) (rootDir, relSlash string, ok bool) {
+	if strings.TrimSpace(targetPath) == "" {
+		return "", "", false
+	}
+	if !filepath.IsAbs(targetPath) {
+		if bundleRoot == "" {
+			return "", "", false
+		}
+		return bundleRoot, filepath.ToSlash(targetPath), true
+	}
+	absTarget, err := filepath.Abs(targetPath)
+	if err != nil {
+		return "", "", false
+	}
+
+	effectiveAppData := appDataDir
+	if effectiveAppData == "" {
+		effectiveAppData = AppSupportDirectory()
+	}
+	effectiveWorkspace := usersWorkspace
+	if effectiveWorkspace == "" {
+		effectiveWorkspace = bundleRoot
+	}
+	home, _ := os.UserHomeDir()
+	configHome := os.Getenv("XDG_CONFIG_HOME")
+	if configHome == "" && home != "" {
+		configHome = filepath.Join(home, ".config")
+	}
+	appSupport := ApplicationSupportDirectory()
+
+	for _, candidate := range []string{effectiveAppData, bundleRoot, effectiveWorkspace, appSupport, configHome, home} {
+		if strings.TrimSpace(candidate) == "" {
+			continue
+		}
+		absRoot, aerr := filepath.Abs(candidate)
+		if aerr != nil {
+			continue
+		}
+		rel, rerr := filepath.Rel(absRoot, absTarget)
+		if rerr == nil && rel != "." && rel != ".." &&
+			!strings.HasPrefix(rel, ".."+string(filepath.Separator)) &&
+			!filepath.IsAbs(rel) {
+			return absRoot, filepath.ToSlash(rel), true
+		}
+	}
+
+	parent := filepath.Dir(absTarget)
+	base := filepath.Base(absTarget)
+	if parent == "" || parent == absTarget || base == "" || base == "." || base == ".." {
+		return "", "", false
+	}
+	return parent, base, true
+}
+
+func readVersionProbeFile(
+	ctx context.Context,
+	targetPath, bundleRoot, usersWorkspace, appDataDir string,
+	maxBytes int64,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) ([]byte, error) {
+	rootDir, relSlash, ok := resolveVersionProbeRootAndRel(targetPath, bundleRoot, usersWorkspace, appDataDir)
+	if !ok {
+		return nil, os.ErrNotExist
+	}
+	return confined.ReadRegularInRootNoFollow(ctx, rootDir, relSlash, maxBytes, isOnlineOnly)
+}
+
 // InstalledToolVersion reads the installed version marker for a setup step, falling back to
 // LegacyPixiVersionFile (pixi.toml workspace/project version) for pre-0.8.11 installs.
 func InstalledToolVersion(step SetupStep, bundleRoot, usersWorkspace, appDataDir string) string {
+	return InstalledToolVersionWithOptions(context.Background(), step, bundleRoot, usersWorkspace, appDataDir, nil)
+}
+
+// InstalledToolVersionWithOptions reads the installed version marker (and optional legacy pixi.toml fallback)
+// using bounded, symlink-refusing, offline-aware reads.
+func InstalledToolVersionWithOptions(
+	ctx context.Context,
+	step SetupStep,
+	bundleRoot, usersWorkspace, appDataDir string,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) string {
 	if step.InstalledVersionFile == "" {
 		return ""
 	}
 	markerPath := ExpandPathTokens(step.InstalledVersionFile, bundleRoot, usersWorkspace, appDataDir, "")
-	data, err := os.ReadFile(markerPath)
+	data, err := readVersionProbeFile(ctx, markerPath, bundleRoot, usersWorkspace, appDataDir, maxVersionMarkerBytes, isOnlineOnly)
 	if err == nil {
 		return strings.TrimSpace(string(data))
 	}
@@ -474,7 +568,7 @@ func InstalledToolVersion(step SetupStep, bundleRoot, usersWorkspace, appDataDir
 		return ""
 	}
 	pixiPath := ExpandPathTokens(step.LegacyPixiVersionFile, bundleRoot, usersWorkspace, appDataDir, "")
-	raw, perr := os.ReadFile(pixiPath)
+	raw, perr := readVersionProbeFile(ctx, pixiPath, bundleRoot, usersWorkspace, appDataDir, maxLegacyPixiBytes, isOnlineOnly)
 	if perr != nil {
 		return ""
 	}
@@ -495,8 +589,26 @@ func InstalledToolVersion(step SetupStep, bundleRoot, usersWorkspace, appDataDir
 // HasStaleSetupTools reports whether any platform setup step's managed tool is missing
 // or no longer matches the bundle's pinned version (matching forgetSetupWithStaleTools in setup-runner.ts).
 func HasStaleSetupTools(manifest *BundleManifest, bundleRoot, usersWorkspace, appDataDir string) bool {
+	return HasStaleSetupToolsWithOptions(context.Background(), manifest, bundleRoot, usersWorkspace, appDataDir, nil)
+}
+
+// HasStaleSetupToolsWithOptions reports whether any platform setup step's managed tool is missing,
+// online-only/unreadable, or no longer matches the bundle's pinned version.
+func HasStaleSetupToolsWithOptions(
+	ctx context.Context,
+	manifest *BundleManifest,
+	bundleRoot, usersWorkspace, appDataDir string,
+	isOnlineOnly func(context.Context, string) (bool, error),
+) bool {
 	if manifest == nil || manifest.Setup == nil {
 		return false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	checkOnline := isOnlineOnly
+	if checkOnline == nil {
+		checkOnline = dataless.IsOnlineOnlyPath
 	}
 	for _, step := range SetupStepsForPlatform(manifest.Setup.Steps, "") {
 		if step.Kind == "pathTool" {
@@ -505,11 +617,14 @@ func HasStaleSetupTools(manifest *BundleManifest, bundleRoot, usersWorkspace, ap
 				if _, err := os.Stat(tool); err != nil {
 					return true
 				}
+				if online, oerr := checkOnline(ctx, tool); oerr != nil || online {
+					return true
+				}
 			}
 		}
 		if step.InstalledVersionFile != "" {
-			expected := ExpectedToolVersion(step, bundleRoot)
-			if expected != "" && InstalledToolVersion(step, bundleRoot, usersWorkspace, appDataDir) != expected {
+			expected := ExpectedToolVersionWithOptions(ctx, step, bundleRoot, isOnlineOnly)
+			if expected != "" && InstalledToolVersionWithOptions(ctx, step, bundleRoot, usersWorkspace, appDataDir, isOnlineOnly) != expected {
 				return true
 			}
 		}

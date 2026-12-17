@@ -2,9 +2,15 @@ package runner
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -50,25 +56,72 @@ func TestResolveWindowsAdminSettings(t *testing.T) {
 }
 
 func TestWindowsCommandLineQuoting(t *testing.T) {
+	if got := WindowsCommandLineArgument(""); got != `""` {
+		t.Fatalf("WindowsCommandLineArgument(%q) = %q, want %q", "", got, `""`)
+	}
 	got := WindowsCommandLine([]string{
 		"simple",
+		"",
 		`C:\Program Files\WGSExtract\app`,
 		`say "hello"`,
 		`trailing\`,
 		`spaces and trailing\`,
+		"",
 	})
-	want := `simple "C:\Program Files\WGSExtract\app" "say \"hello\"" trailing\ "spaces and trailing\\"`
+	want := `simple "" "C:\Program Files\WGSExtract\app" "say \"hello\"" trailing\ "spaces and trailing\\" ""`
 	if got != want {
 		t.Fatalf("WindowsCommandLine = %q, want %q", got, want)
 	}
 }
 
+func TestParseAdminExitCodeStrictValidation(t *testing.T) {
+	invalid := []string{"", "   ", "\r\n", "-", "abc", "12abc", "0 1", "+1", "999999999999"}
+	for _, raw := range invalid {
+		if code, ok := ParseAdminExitCodeText(raw); ok {
+			t.Fatalf("ParseAdminExitCodeText(%q) unexpectedly succeeded with %d", raw, code)
+		}
+	}
+
+	valid := []struct {
+		raw  string
+		want int
+	}{
+		{"0", 0},
+		{" 0\r\n", 0},
+		{"1", 1},
+		{"125\n", 125},
+		{"-1", -1},
+	}
+	for _, tc := range valid {
+		code, ok := ParseAdminExitCodeText(tc.raw)
+		if !ok || code != tc.want {
+			t.Fatalf("ParseAdminExitCodeText(%q) = (%d, %v), want (%d, true)", tc.raw, code, ok, tc.want)
+		}
+	}
+
+	dir := t.TempDir()
+	emptyPath := filepath.Join(dir, "empty.txt")
+	if err := os.WriteFile(emptyPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, ok := ParseAdminExitCodeFile(emptyPath); ok {
+		t.Fatalf("empty exit-code file must not parse as %d", code)
+	}
+	nonzeroPath := filepath.Join(dir, "nonzero.txt")
+	if err := os.WriteFile(nonzeroPath, []byte("42\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, ok := ParseAdminExitCodeFile(nonzeroPath); !ok || code != 42 {
+		t.Fatalf("ParseAdminExitCodeFile(nonzero) = (%d, %v), want (42, true)", code, ok)
+	}
+}
+
 func TestWindowsAdminScriptsAndPrepare(t *testing.T) {
-	t.Run("launcher script quotes args and sets elevated env", func(t *testing.T) {
+	t.Run("launcher script quotes args, sets elevated env, publishes PID/exit atomically, and handles cancel", func(t *testing.T) {
 		script := WindowsAdminLauncherScript(
 			ResolvedCommand{
 				Executable: `C:\Windows\System32\powershell.exe`,
-				Args:       []string{"-File", `C:\Work\O'Brien\setup.ps1`, "--flag=1"},
+				Args:       []string{"-File", `C:\Work\O'Brien\setup.ps1`, "", "--flag=1"},
 			},
 			map[string]string{
 				"WGSEXTRACT_GUI_APP_DATA": `C:\Work\O'Brien\AppData\WGSExtract-gui`,
@@ -77,28 +130,46 @@ func TestWindowsAdminScriptsAndPrepare(t *testing.T) {
 			`C:\tmp\stdout.txt`,
 			`C:\tmp\stderr.txt`,
 			`C:\tmp\exit-code.txt`,
+			`C:\tmp\req1.cancel`,
+			`C:\tmp\req1.pid`,
 		)
 		for _, needle := range []string{
+			"function Write-AtomicAsciiFile",
+			`$tmpPath = "$Path.tmp"`,
+			"Move-Item -LiteralPath $tmpPath -Destination $Path -Force",
 			"Set-Item -LiteralPath 'Env:\\FOO' -Value 'bar'",
 			"Set-Item -LiteralPath 'Env:\\WGSEXTRACT_GUI_APP_DATA' -Value 'C:\\Work\\O''Brien\\AppData\\WGSExtract-gui'",
 			"-FilePath 'C:\\Windows\\System32\\powershell.exe'",
-			"-ArgumentList '-File C:\\Work\\O''Brien\\setup.ps1 --flag=1'",
+			`-ArgumentList '-File C:\Work\O''Brien\setup.ps1 "" --flag=1'`,
 			"-RedirectStandardOutput 'C:\\tmp\\stdout.txt'",
 			"-RedirectStandardError 'C:\\tmp\\stderr.txt'",
-			"Set-Content -LiteralPath 'C:\\tmp\\exit-code.txt' -Value $exitCode -Encoding ascii",
+			"$cancelPath = 'C:\\tmp\\req1.cancel'",
+			"$pidPath = 'C:\\tmp\\req1.pid'",
+			"$childPid -is [int] -and $childPid -ge 2 -and $childPid -le 0x7fffffff",
+			"Write-AtomicAsciiFile -Path $pidPath -Value ([string]$childPid)",
+			"while (-not $process.WaitForExit(200))",
+			"& taskkill.exe /PID $childPid /T /F",
+			"Stop-Process -Id $childPid -Force",
+			"Write-AtomicAsciiFile -Path 'C:\\tmp\\exit-code.txt' -Value ([string]$exitCode)",
 		} {
 			if !strings.Contains(script, needle) {
 				t.Fatalf("launcher script missing %q:\n%s", needle, script)
 			}
 		}
+		if strings.Contains(script, "Set-Content -LiteralPath 'C:\\tmp\\exit-code.txt'") {
+			t.Fatalf("launcher script must publish exit code atomically, not with Set-Content:\n%s", script)
+		}
 	})
 
-	t.Run("wrapper script scheduled-task mode enqueues pending json and triggers schtasks", func(t *testing.T) {
+	t.Run("wrapper script scheduled-task mode uses strict exit code, stateful UTF-8 decoder, and cancel/pid JSON fields", func(t *testing.T) {
 		wrapper, err := WindowsAdminWrapperScript(
 			`C:\tmp\launch.ps1`,
 			`C:\tmp\stdout.txt`,
 			`C:\tmp\stderr.txt`,
 			`C:\tmp\exit-code.txt`,
+			`C:\tmp\req123.cancel`,
+			`C:\tmp\req123.pid`,
+			"req123",
 			`C:\Program Files\WGSExtract`,
 			WindowsAdminSettings{
 				Mode:           "scheduled-task",
@@ -112,14 +183,27 @@ func TestWindowsAdminScriptsAndPrepare(t *testing.T) {
 		}
 		for _, needle := range []string{
 			"$deadline = (Get-Date).AddSeconds(2)",
+			"$stdoutDecoder = $fileEncoding.GetDecoder()",
+			"$stderrDecoder = $fileEncoding.GetDecoder()",
+			"$Decoder.GetCharCount($buffer, $offset, $byteCount, $false)",
+			"$Decoder.GetChars($buffer, $offset, $byteCount, $chars, 0, $false)",
+			"$Decoder.GetCharCount($empty, 0, 0, $true)",
+			"function Try-ReadExitCode",
+			`$trimmed -notmatch '^-?\d+$'`,
+			"[int]::TryParse($trimmed",
 			"$requestDirectory = 'C:\\tmp\\admin-queue'",
+			"$requestId = 'req123'",
 			"($requestId + '.pending.json')",
 			"launcherPath = 'C:\\tmp\\launch.ps1'",
 			"stderrPath = 'C:\\tmp\\stderr.txt'",
 			"exitCodePath = 'C:\\tmp\\exit-code.txt'",
+			"cancelPath = 'C:\\tmp\\req123.cancel'",
+			"pidPath = 'C:\\tmp\\req123.pid'",
 			"workingDirectory = 'C:\\Program Files\\WGSExtract'",
 			"& schtasks.exe /Run /TN 'WGSExtractGUIWindowsAdminBroker' | Out-Null",
-			"$adminCommandCompleted = Test-Path -LiteralPath 'C:\\tmp\\exit-code.txt'",
+			"$adminCommandCompleted = Try-ReadExitCode -Path 'C:\\tmp\\exit-code.txt' -Code ([ref]$parsedExitCode)",
+			"Write-AtomicAsciiFile -Path $cancelPath -Value 'timeout'",
+			"-Flush $true",
 		} {
 			if !strings.Contains(wrapper, needle) {
 				t.Fatalf("scheduled-task wrapper missing %q:\n%s", needle, wrapper)
@@ -127,6 +211,9 @@ func TestWindowsAdminScriptsAndPrepare(t *testing.T) {
 		}
 		if strings.Contains(wrapper, "-Verb RunAs") {
 			t.Fatalf("scheduled-task wrapper must not invoke UAC RunAs:\n%s", wrapper)
+		}
+		if strings.Contains(wrapper, "$fileEncoding.GetString(") {
+			t.Fatalf("wrapper must use stateful Decoder instead of stateless GetString:\n%s", wrapper)
 		}
 	})
 
@@ -136,6 +223,9 @@ func TestWindowsAdminScriptsAndPrepare(t *testing.T) {
 			`C:\tmp\stdout.txt`,
 			`C:\tmp\stderr.txt`,
 			`C:\tmp\exit-code.txt`,
+			`C:\tmp\uac.cancel`,
+			`C:\tmp\uac.pid`,
+			"uac1",
 			"",
 			WindowsAdminSettings{Mode: "uac"},
 			0,
@@ -151,10 +241,10 @@ func TestWindowsAdminScriptsAndPrepare(t *testing.T) {
 		}
 	})
 
-	t.Run("PrepareWindowsAdminCommand writes UTF-8 BOM launcher and cleans up temp dir", func(t *testing.T) {
+	t.Run("PrepareWindowsAdminCommandWithArtifacts stages BOM launcher, cancel/pid paths, and cleans up temp dir", func(t *testing.T) {
 		queueDir := filepath.Join(t.TempDir(), "queue")
-		cmd, cleanup, err := PrepareWindowsAdminCommand(
-			ResolvedCommand{Executable: "tool.exe", Args: []string{"--check"}},
+		cmd, artifacts, err := PrepareWindowsAdminCommandWithArtifacts(
+			ResolvedCommand{Executable: "tool.exe", Args: []string{"--check", ""}},
 			RunOptions{
 				Cwd: t.TempDir(),
 				Env: []string{
@@ -166,24 +256,15 @@ func TestWindowsAdminScriptsAndPrepare(t *testing.T) {
 			},
 		)
 		if err != nil {
-			t.Fatalf("PrepareWindowsAdminCommand: %v", err)
+			t.Fatalf("PrepareWindowsAdminCommandWithArtifacts: %v", err)
 		}
 		if cmd.Executable != "powershell.exe" || len(cmd.Args) < 5 || cmd.Args[3] != "-Command" {
 			t.Fatalf("unexpected wrapper command: %+v", cmd)
 		}
-		wrapper := cmd.Args[4]
-		marker := "launcherPath = '"
-		idx := strings.Index(wrapper, marker)
-		if idx < 0 {
-			t.Fatalf("could not find launcherPath in wrapper:\n%s", wrapper)
+		if artifacts.RequestID == "" || !strings.HasSuffix(artifacts.CancelPath, ".cancel") || !strings.HasSuffix(artifacts.PIDPath, ".pid") {
+			t.Fatalf("unexpected artifacts: %+v", artifacts)
 		}
-		rest := wrapper[idx+len(marker):]
-		end := strings.IndexByte(rest, '\'')
-		if end < 0 {
-			t.Fatalf("unterminated launcherPath in wrapper")
-		}
-		launcherPath := rest[:end]
-		raw, err := os.ReadFile(launcherPath)
+		raw, err := os.ReadFile(artifacts.LauncherPath)
 		if err != nil {
 			t.Fatalf("read staged launch.ps1: %v", err)
 		}
@@ -193,11 +274,434 @@ func TestWindowsAdminScriptsAndPrepare(t *testing.T) {
 		if !strings.Contains(string(raw), "Set-Item -LiteralPath 'Env:\\WGSEXTRACT_GUI_APP_DATA'") {
 			t.Fatalf("launch.ps1 missing elevated env: %s", string(raw))
 		}
+		if !strings.Contains(string(raw), `--check ""`) {
+			t.Fatalf("launch.ps1 must preserve empty argument quoting: %s", string(raw))
+		}
 
-		tempDir := filepath.Dir(launcherPath)
-		cleanup()
+		if err := artifacts.SignalCancel(); err != nil {
+			t.Fatalf("SignalCancel: %v", err)
+		}
+		if _, err := os.Stat(artifacts.CancelPath); err != nil {
+			t.Fatalf("expected cancel file to exist after SignalCancel: %v", err)
+		}
+
+		artifacts.Cleanup()
+		if _, err := os.Stat(artifacts.TempDir); !os.IsNotExist(err) {
+			t.Fatalf("expected tempDir %q to be removed by cleanup, stat err=%v", artifacts.TempDir, err)
+		}
+	})
+
+	t.Run("broker script publishes exit codes atomically and checks cancelPath before launching", func(t *testing.T) {
+		brokerPath := filepath.Join("..", "..", "..", "gui", "scripts", "windows-admin-task-broker.ps1")
+		raw, err := os.ReadFile(brokerPath)
+		if err != nil {
+			t.Fatalf("read broker script: %v", err)
+		}
+		content := string(raw)
+		for _, needle := range []string{
+			"function Write-ExitCodeAtomically",
+			`$tmpPath = "$ExitCodePath.tmp"`,
+			"Move-Item -LiteralPath $tmpPath -Destination $ExitCodePath -Force",
+			`$request.PSObject.Properties["cancelPath"]`,
+			"Write-ExitCodeAtomically -ExitCodePath $exitCodePath -ExitCode 125",
+		} {
+			if !strings.Contains(content, needle) {
+				t.Fatalf("broker script missing %q:\n%s", needle, content)
+			}
+		}
+		if strings.Contains(content, "Set-Content -LiteralPath $exitCodePath") ||
+			strings.Contains(content, "Set-Content -LiteralPath ([string]$request.exitCodePath)") {
+			t.Fatalf("broker script must not write exitCodePath non-atomically with Set-Content")
+		}
+	})
+}
+
+func TestWindowsAdminPowerShellHelpersLive(t *testing.T) {
+	pwsh, err := exec.LookPath("pwsh")
+	if err != nil {
+		t.Skip("pwsh not available on PATH")
+	}
+
+	wrapper, err := WindowsAdminWrapperScript(
+		"/tmp/launch.ps1",
+		"/tmp/stdout.txt",
+		"/tmp/stderr.txt",
+		"/tmp/exit-code.txt",
+		"/tmp/req.cancel",
+		"/tmp/req.pid",
+		"req1",
+		"",
+		WindowsAdminSettings{Mode: "uac"},
+		0,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Extract the helper function definitions (Write-AtomicAsciiFile, Try-ReadExitCode, Write-NewFileContent)
+	// directly from the generated wrapper script so this tests the exact emitted PowerShell code.
+	fnStart := strings.Index(wrapper, "function Write-AtomicAsciiFile {")
+	fnEnd := strings.Index(wrapper, "\ntry {\n")
+	if fnStart < 0 || fnEnd <= fnStart {
+		t.Fatalf("could not locate helper functions in generated wrapper script")
+	}
+	helpers := wrapper[fnStart:fnEnd]
+
+	t.Run("atomic publication and strict exit code parsing", func(t *testing.T) {
+		dir := t.TempDir()
+		script := strings.Join([]string{
+			"$ErrorActionPreference = 'Stop'",
+			helpers,
+			"$dir = " + PowerShellSingleQuotedString(dir),
+			"$emptyPath = Join-Path $dir 'empty.txt'",
+			"[IO.File]::WriteAllText($emptyPath, '', [Text.Encoding]::ASCII)",
+			"$code = 99",
+			"if (Try-ReadExitCode -Path $emptyPath -Code ([ref]$code)) { throw 'empty file parsed as valid exit code' }",
+			"$badPath = Join-Path $dir 'bad.txt'",
+			"[IO.File]::WriteAllText($badPath, '12abc', [Text.Encoding]::ASCII)",
+			"if (Try-ReadExitCode -Path $badPath -Code ([ref]$code)) { throw 'non-integer parsed as valid exit code' }",
+			"$okPath = Join-Path $dir 'exit.txt'",
+			"Write-AtomicAsciiFile -Path $okPath -Value '125'",
+			"if (Test-Path -LiteralPath \"$okPath.tmp\") { throw 'temp file leaked after atomic move' }",
+			"if (-not (Try-ReadExitCode -Path $okPath -Code ([ref]$code))) { throw 'valid exit code rejected' }",
+			"if ($code -ne 125) { throw \"unexpected code $code\" }",
+			"Write-AtomicAsciiFile -Path $okPath -Value '0'",
+			"if (-not (Try-ReadExitCode -Path $okPath -Code ([ref]$code)) -or $code -ne 0) { throw \"expected 0, got $code\" }",
+		}, "\n")
+
+		out, err := exec.Command(pwsh, "-NoProfile", "-Command", script).CombinedOutput()
+		if err != nil {
+			t.Fatalf("pwsh exit-code test failed: %v\n%s", err, string(out))
+		}
+	})
+
+	t.Run("stateful UTF-8 decoder handles split multi-byte sequences without U+FFFD", func(t *testing.T) {
+		dir := t.TempDir()
+		streamPath := filepath.Join(dir, "stdout.txt")
+		script := strings.Join([]string{
+			"$ErrorActionPreference = 'Stop'",
+			helpers,
+			"$fileEncoding = [System.Text.UTF8Encoding]::new($false)",
+			"$decoder = $fileEncoding.GetDecoder()",
+			"[long]$pos = 0",
+			"$path = " + PowerShellSingleQuotedString(streamPath),
+			// Write "hi " + first 2 bytes of 4-byte emoji U+1F9EC (F0 9F A7 AC)
+			"$chunk1 = [byte[]]@(0x68, 0x69, 0x20, 0xF0, 0x9F)",
+			"[IO.File]::WriteAllBytes($path, $chunk1)",
+			"Write-NewFileContent -Path $path -Position ([ref]$pos) -Decoder $decoder -IsError $false",
+			// Append remaining 2 bytes of emoji + first byte of 3-byte checkmark U+2713 (E2 9C 93)
+			"$fs = [IO.File]::Open($path, [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)",
+			"try { $chunk2 = [byte[]]@(0xA7, 0xAC, 0xE2); $fs.Write($chunk2, 0, $chunk2.Length) } finally { $fs.Dispose() }",
+			"Write-NewFileContent -Path $path -Position ([ref]$pos) -Decoder $decoder -IsError $false",
+			// Append final 2 bytes of checkmark + newline
+			"$fs = [IO.File]::Open($path, [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)",
+			"try { $chunk3 = [byte[]]@(0x9C, 0x93, 0x0A); $fs.Write($chunk3, 0, $chunk3.Length) } finally { $fs.Dispose() }",
+			"Write-NewFileContent -Path $path -Position ([ref]$pos) -Decoder $decoder -IsError $false -Flush $true",
+		}, "\n")
+
+		cmd := exec.Command(pwsh, "-NoProfile", "-Command", script)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("pwsh utf-8 decoder test failed: %v\nstderr=%s", err, stderr.String())
+		}
+		want := "hi \U0001F9EC\u2713\n"
+		if got := stdout.String(); got != want {
+			t.Fatalf("decoded stdout = %q (bytes %x), want %q (bytes %x)", got, []byte(got), want, []byte(want))
+		}
+		if strings.ContainsRune(stdout.String(), '\uFFFD') {
+			t.Fatalf("decoded output contains replacement character U+FFFD: %q", stdout.String())
+		}
+	})
+
+	t.Run("generated launcher and wrapper scripts parse cleanly with PowerShell parser", func(t *testing.T) {
+		launcher := WindowsAdminLauncherScript(
+			ResolvedCommand{Executable: `C:\Tools\setup.exe`, Args: []string{"--label", "", "O'Brien"}},
+			map[string]string{"FOO": "bar"},
+			`C:\tmp\stdout.txt`,
+			`C:\tmp\stderr.txt`,
+			`C:\tmp\exit-code.txt`,
+			`C:\tmp\req.cancel`,
+			`C:\tmp\req.pid`,
+		)
+		schedWrapper, err := WindowsAdminWrapperScript(
+			`C:\tmp\launch.ps1`,
+			`C:\tmp\stdout.txt`,
+			`C:\tmp\stderr.txt`,
+			`C:\tmp\exit-code.txt`,
+			`C:\tmp\req.cancel`,
+			`C:\tmp\req.pid`,
+			"req1",
+			`C:\Program Files\WGSExtract`,
+			WindowsAdminSettings{Mode: "scheduled-task", TaskName: "Task", QueueDirectory: `C:\Queue`},
+			5*time.Second,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		files := map[string]string{
+			"launch.ps1":        launcher,
+			"wrapper-sched.ps1": schedWrapper,
+			"wrapper-uac.ps1":   wrapper,
+		}
+		for name, content := range files {
+			p := filepath.Join(dir, name)
+			if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			check := "$errors = $null; $tokens = $null; [void][System.Management.Automation.Language.Parser]::ParseFile(" +
+				PowerShellSingleQuotedString(p) +
+				", [ref]$tokens, [ref]$errors); if ($errors.Count -gt 0) { throw ($errors | Out-String) }"
+			if out, err := exec.Command(pwsh, "-NoProfile", "-Command", check).CombinedOutput(); err != nil {
+				t.Fatalf("PowerShell syntax error in %s: %v\n%s", name, err, string(out))
+			}
+		}
+	})
+
+	t.Run("broker skips pre-cancelled queued request and atomically publishes exit code 125", func(t *testing.T) {
+		brokerPath, err := filepath.Abs(filepath.Join("..", "..", "..", "gui", "scripts", "windows-admin-task-broker.ps1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		queueDir := filepath.Join(dir, "queue")
+		if err := os.MkdirAll(queueDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cancelPath := filepath.Join(dir, "req1.cancel")
+		exitCodePath := filepath.Join(dir, "exit-code.txt")
+		stderrPath := filepath.Join(dir, "stderr.txt")
+		if err := os.WriteFile(cancelPath, []byte("cancelled\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		reqObj := map[string]string{
+			"launcherPath": filepath.Join(dir, "must-not-run.ps1"),
+			"stderrPath":   stderrPath,
+			"exitCodePath": exitCodePath,
+			"cancelPath":   cancelPath,
+			"pidPath":      filepath.Join(dir, "req1.pid"),
+		}
+		rawReq, _ := json.Marshal(reqObj)
+		if err := os.WriteFile(filepath.Join(queueDir, "req1.pending.json"), rawReq, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		out, err := exec.Command(pwsh, "-NoProfile", "-File", brokerPath, "-QueueDirectory", queueDir).CombinedOutput()
+		if err != nil {
+			t.Fatalf("broker failed on cancelled request: %v\n%s", err, string(out))
+		}
+		code, ok := ParseAdminExitCodeFile(exitCodePath)
+		if !ok || code != 125 {
+			raw, _ := os.ReadFile(exitCodePath)
+			t.Fatalf("expected exitCodePath=125, got (%d, %v, raw=%q)", code, ok, string(raw))
+		}
+		if _, err := os.Stat(exitCodePath + ".tmp"); !os.IsNotExist(err) {
+			t.Fatalf("expected no leaked .tmp file after broker atomic write")
+		}
+	})
+}
+
+func TestProcessManagerElevatedCancellationOrdering(t *testing.T) {
+	sleepCmd := func() ResolvedCommand {
+		if runtime.GOOS == "windows" {
+			return ResolvedCommand{Executable: "cmd.exe", Args: []string{"/c", "ping -n 30 127.0.0.1 >nul"}}
+		}
+		return ResolvedCommand{Executable: "/bin/sh", Args: []string{"-c", "sleep 30"}}
+	}
+
+	t.Run("signals cancelPath FIRST and waits for elevated exit-code confirmation before terminating wrapper and cleanup", func(t *testing.T) {
+		var (
+			mu         sync.Mutex
+			events     []string
+			cleanupRan bool
+			termCalled bool
+		)
+		record := func(ev string) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+		}
+
+		tempDir := t.TempDir()
+		cancelPath := filepath.Join(tempDir, "req-cancel.cancel")
+		exitCodePath := filepath.Join(tempDir, "exit-code.txt")
+
+		pm := NewProcessManager(ProcessManagerOptions{
+			TerminationGrace: 500 * time.Millisecond,
+			TerminateTree: func(ctx context.Context, pid int, grace time.Duration) error {
+				mu.Lock()
+				termCalled = true
+				cleanedBeforeTerm := cleanupRan
+				mu.Unlock()
+				record("terminate-tree")
+				if cleanedBeforeTerm {
+					t.Errorf("cleanup ran before TerminateTree")
+				}
+				return TerminateProcessTree(ctx, pid, grace)
+			},
+			PrepareWindowsAdmin: func(cmd ResolvedCommand, opts RunOptions) (ResolvedCommand, *WindowsAdminArtifacts, error) {
+				return sleepCmd(), &WindowsAdminArtifacts{
+					Mode:         windowsAdminScheduledTaskMode,
+					RequestID:    "req-cancel",
+					TempDir:      tempDir,
+					ExitCodePath: exitCodePath,
+					CancelPath:   cancelPath,
+					CancelGrace:  2 * time.Second,
+					Cleanup: func() {
+						mu.Lock()
+						cleanupRan = true
+						mu.Unlock()
+						record("cleanup")
+						_ = os.RemoveAll(tempDir)
+					},
+				}, nil
+			},
+		})
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		// Simulate elevated broker/launcher observing cancelPath and publishing exit code atomically.
+		brokerDone := make(chan struct{})
+		go func() {
+			defer close(brokerDone)
+			deadline := time.Now().Add(3 * time.Second)
+			for time.Now().Before(deadline) {
+				if _, err := os.Stat(cancelPath); err == nil {
+					mu.Lock()
+					if termCalled {
+						t.Errorf("TerminateTree ran BEFORE elevated launcher observed cancelPath")
+					}
+					if cleanupRan {
+						t.Errorf("cleanup ran BEFORE elevated launcher observed cancelPath")
+					}
+					mu.Unlock()
+					record("cancel-observed")
+					time.Sleep(100 * time.Millisecond)
+					tmp := exitCodePath + ".tmp"
+					_ = os.WriteFile(tmp, []byte("125\n"), 0o600)
+					_ = os.Rename(tmp, exitCodePath)
+					record("exit-code-published")
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}()
+
+		handle, err := pm.Start(ctx, "ignored-tool", nil, RunOptions{RequiresAdmin: true})
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		cancel()
+
+		_, waitErr := handle.Wait()
+		if !errors.Is(waitErr, ErrProcessCancelled) {
+			t.Fatalf("expected ErrProcessCancelled, got %v", waitErr)
+		}
+		<-handle.Exited()
+		<-brokerDone
+
+		mu.Lock()
+		gotEvents := append([]string(nil), events...)
+		mu.Unlock()
+
+		idxOf := func(name string) int {
+			for i, ev := range gotEvents {
+				if ev == name {
+					return i
+				}
+			}
+			return -1
+		}
+		iCancel := idxOf("cancel-observed")
+		iExit := idxOf("exit-code-published")
+		iTerm := idxOf("terminate-tree")
+		iClean := idxOf("cleanup")
+		if iCancel < 0 || iExit < 0 || iTerm < 0 || iClean < 0 {
+			t.Fatalf("missing lifecycle events, got %v", gotEvents)
+		}
+		if !(iCancel < iExit && iExit < iTerm && iTerm < iClean) {
+			t.Fatalf("expected order cancel-observed < exit-code-published < terminate-tree < cleanup, got %v", gotEvents)
+		}
 		if _, err := os.Stat(tempDir); !os.IsNotExist(err) {
-			t.Fatalf("expected tempDir %q to be removed by cleanup, stat err=%v", tempDir, err)
+			t.Fatalf("expected tempDir removed after confirmation, stat err=%v", err)
+		}
+	})
+
+	t.Run("timeout creates cancelPath and honors bounded grace before terminating wrapper and cleanup", func(t *testing.T) {
+		tempDir := t.TempDir()
+		cancelPath := filepath.Join(tempDir, "req-timeout.cancel")
+		exitCodePath := filepath.Join(tempDir, "exit-code.txt")
+		grace := 180 * time.Millisecond
+
+		var (
+			mu            sync.Mutex
+			cancelAt      time.Time
+			terminateAt   time.Time
+			cleanupAt     time.Time
+			cancelExisted bool
+		)
+
+		pm := NewProcessManager(ProcessManagerOptions{
+			TerminationGrace: 500 * time.Millisecond,
+			TerminateTree: func(ctx context.Context, pid int, g time.Duration) error {
+				mu.Lock()
+				terminateAt = time.Now()
+				_, statErr := os.Stat(cancelPath)
+				cancelExisted = statErr == nil
+				mu.Unlock()
+				return TerminateProcessTree(ctx, pid, g)
+			},
+			PrepareWindowsAdmin: func(cmd ResolvedCommand, opts RunOptions) (ResolvedCommand, *WindowsAdminArtifacts, error) {
+				return sleepCmd(), &WindowsAdminArtifacts{
+					Mode:         windowsAdminScheduledTaskMode,
+					RequestID:    "req-timeout",
+					TempDir:      tempDir,
+					ExitCodePath: exitCodePath,
+					CancelPath:   cancelPath,
+					CancelGrace:  grace,
+					Cleanup: func() {
+						mu.Lock()
+						cleanupAt = time.Now()
+						mu.Unlock()
+						_ = os.RemoveAll(tempDir)
+					},
+				}, nil
+			},
+		})
+
+		go func() {
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				if _, err := os.Stat(cancelPath); err == nil {
+					mu.Lock()
+					cancelAt = time.Now()
+					mu.Unlock()
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}()
+
+		_, err := pm.Run(context.Background(), "ignored-tool", nil, RunOptions{
+			RequiresAdmin: true,
+			Timeout:       80 * time.Millisecond,
+		})
+		if !errors.Is(err, ErrProcessTimedOut) {
+			t.Fatalf("expected ErrProcessTimedOut, got %v", err)
+		}
+
+		mu.Lock()
+		defer mu.Unlock()
+		if !cancelExisted || cancelAt.IsZero() {
+			t.Fatalf("expected cancelPath to be created before TerminateTree")
+		}
+		if elapsed := terminateAt.Sub(cancelAt); elapsed < grace-40*time.Millisecond {
+			t.Fatalf("TerminateTree ran too early after cancelPath (%v < grace %v)", elapsed, grace)
+		}
+		if cleanupAt.Before(terminateAt) {
+			t.Fatalf("cleanup ran before TerminateTree")
 		}
 	})
 }
@@ -285,4 +789,163 @@ func TestHasStaleSetupTools(t *testing.T) {
 	if HasStaleSetupTools(manifest, bundleDir, wsDir, appDataDir) {
 		t.Fatalf("expected fresh when binary and version marker both match v0.17.0")
 	}
+}
+
+func TestInstalledToolVersionConfinedAndOfflineAware(t *testing.T) {
+	newFixture := func(t *testing.T) (bundleDir, appDataDir, wsDir, markerPath, pixiPath, binPath string, step SetupStep, manifest *BundleManifest) {
+		t.Helper()
+		bundleDir = t.TempDir()
+		appDataDir = t.TempDir()
+		wsDir = t.TempDir()
+		if err := os.MkdirAll(filepath.Join(bundleDir, "scripts"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(bundleDir, "scripts", "release-tag.txt"), []byte("v0.17.0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		binPath = filepath.Join(appDataDir, "runtime", "wgsextract-cli", "bin", "wgsextract")
+		markerPath = filepath.Join(appDataDir, "runtime", "wgsextract-cli", "app", ".wgsextract-release-tag")
+		pixiPath = filepath.Join(appDataDir, "runtime", "wgsextract-cli", "app", "pixi.toml")
+		if err := os.MkdirAll(filepath.Dir(binPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(binPath, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(markerPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		step = SetupStep{
+			ID:                    "install",
+			Kind:                  "setupScript",
+			Value:                 "scripts/setup.sh",
+			ToolVersionFile:       "scripts/release-tag.txt",
+			InstalledVersionFile:  "{{appData}}/runtime/wgsextract-cli/app/.wgsextract-release-tag",
+			LegacyPixiVersionFile: "{{appData}}/runtime/wgsextract-cli/app/pixi.toml",
+		}
+		manifest = &BundleManifest{
+			ID: "wgs-extract",
+			Setup: &SetupSection{
+				Steps: []SetupStep{
+					step,
+					{ID: "cli", Kind: "pathTool", Value: "{{appData}}/runtime/wgsextract-cli/bin/wgsextract"},
+				},
+			},
+		}
+		return
+	}
+
+	t.Run("refuses symlink marker and symlink legacy pixi manifest", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("POSIX symlink test")
+		}
+		bundleDir, appDataDir, wsDir, markerPath, pixiPath, _, step, manifest := newFixture(t)
+		outside := filepath.Join(t.TempDir(), "outside.txt")
+		if err := os.WriteFile(outside, []byte("v0.17.0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		// Even with a valid legacy pixi.toml present, a symlink marker must be refused (not fall back).
+		if err := os.WriteFile(pixiPath, []byte("[workspace]\nversion = \"0.17.0\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, markerPath); err != nil {
+			t.Fatal(err)
+		}
+		if got := InstalledToolVersion(step, bundleDir, wsDir, appDataDir); got != "" {
+			t.Fatalf("expected symlink marker to be refused, got %q", got)
+		}
+		if !HasStaleSetupTools(manifest, bundleDir, wsDir, appDataDir) {
+			t.Fatalf("expected stale when marker is a symlink")
+		}
+
+		// Missing marker + symlink legacy pixi.toml must also be refused.
+		_ = os.Remove(markerPath)
+		_ = os.Remove(pixiPath)
+		outsidePixi := filepath.Join(t.TempDir(), "outside-pixi.toml")
+		if err := os.WriteFile(outsidePixi, []byte("[workspace]\nversion = \"0.17.0\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outsidePixi, pixiPath); err != nil {
+			t.Fatal(err)
+		}
+		if got := InstalledToolVersion(step, bundleDir, wsDir, appDataDir); got != "" {
+			t.Fatalf("expected symlink legacy pixi.toml to be refused, got %q", got)
+		}
+		if !HasStaleSetupTools(manifest, bundleDir, wsDir, appDataDir) {
+			t.Fatalf("expected stale when legacy pixi.toml is a symlink")
+		}
+	})
+
+	t.Run("refuses oversized marker and oversized legacy pixi manifest", func(t *testing.T) {
+		bundleDir, appDataDir, wsDir, markerPath, pixiPath, _, step, manifest := newFixture(t)
+		hugeMarker := append([]byte("v0.17.0\n"), bytes.Repeat([]byte(" "), int(maxVersionMarkerBytes)+64)...)
+		if err := os.WriteFile(markerPath, hugeMarker, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(pixiPath, []byte("[workspace]\nversion = \"0.17.0\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := InstalledToolVersion(step, bundleDir, wsDir, appDataDir); got != "" {
+			t.Fatalf("expected oversized marker to be refused, got %q", got)
+		}
+		if !HasStaleSetupTools(manifest, bundleDir, wsDir, appDataDir) {
+			t.Fatalf("expected stale when marker exceeds size limit")
+		}
+
+		_ = os.Remove(markerPath)
+		hugePixi := append([]byte("[workspace]\nversion = \"0.17.0\"\n# "), bytes.Repeat([]byte("a"), int(maxLegacyPixiBytes)+64)...)
+		if err := os.WriteFile(pixiPath, hugePixi, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := InstalledToolVersion(step, bundleDir, wsDir, appDataDir); got != "" {
+			t.Fatalf("expected oversized legacy pixi.toml to be refused, got %q", got)
+		}
+		if !HasStaleSetupTools(manifest, bundleDir, wsDir, appDataDir) {
+			t.Fatalf("expected stale when legacy pixi.toml exceeds size limit")
+		}
+	})
+
+	t.Run("refuses online-only marker, legacy pixi manifest, and pathTool without materializing", func(t *testing.T) {
+		bundleDir, appDataDir, wsDir, markerPath, pixiPath, binPath, step, manifest := newFixture(t)
+		if err := os.WriteFile(markerPath, []byte("v0.17.0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(pixiPath, []byte("[workspace]\nversion = \"0.17.0\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		// Online-only marker -> refused (does not fall back to pixi.toml).
+		markerOnline := func(_ context.Context, p string) (bool, error) {
+			return filepath.Base(p) == ".wgsextract-release-tag", nil
+		}
+		if got := InstalledToolVersionWithOptions(context.Background(), step, bundleDir, wsDir, appDataDir, markerOnline); got != "" {
+			t.Fatalf("expected online-only marker to be refused, got %q", got)
+		}
+		if !HasStaleSetupToolsWithOptions(context.Background(), manifest, bundleDir, wsDir, appDataDir, markerOnline) {
+			t.Fatalf("expected stale when marker is online-only")
+		}
+
+		// Absent marker + online-only legacy pixi.toml -> refused.
+		_ = os.Remove(markerPath)
+		pixiOnline := func(_ context.Context, p string) (bool, error) {
+			return filepath.Base(p) == "pixi.toml", nil
+		}
+		if got := InstalledToolVersionWithOptions(context.Background(), step, bundleDir, wsDir, appDataDir, pixiOnline); got != "" {
+			t.Fatalf("expected online-only pixi.toml to be refused, got %q", got)
+		}
+		if !HasStaleSetupToolsWithOptions(context.Background(), manifest, bundleDir, wsDir, appDataDir, pixiOnline) {
+			t.Fatalf("expected stale when legacy pixi.toml is online-only")
+		}
+
+		// Fresh marker + online-only pathTool -> stale.
+		if err := os.WriteFile(markerPath, []byte("v0.17.0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		binOnline := func(_ context.Context, p string) (bool, error) {
+			return filepath.Clean(p) == filepath.Clean(binPath), nil
+		}
+		if !HasStaleSetupToolsWithOptions(context.Background(), manifest, bundleDir, wsDir, appDataDir, binOnline) {
+			t.Fatalf("expected stale when pathTool binary is online-only")
+		}
+	})
 }

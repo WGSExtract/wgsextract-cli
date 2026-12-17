@@ -1,7 +1,7 @@
 import { holdLocalWork } from "./local-work.ts";
 import { desktopFetch, desktopJson } from "../desktop-api.ts";
 import { networkAllowed } from "../../../app/shared/network-settings.ts";
-import type { Network } from "./api.ts";
+import type { DesktopSettings, Network } from "./api.ts";
 import { setupLabel } from "./setup-labels.ts";
 
 export const installAllowed = (network: Network | undefined) => !!network && networkAllowed(network, "external");
@@ -15,6 +15,24 @@ export type SetupRun = {
   cliRuntimeReady?: boolean;
 };
 
+export function shouldQueueStartupAutoRunSetup({
+  initial,
+  remote,
+  settings,
+}: {
+  initial: boolean;
+  remote: boolean;
+  settings: Pick<DesktopSettings, "autoRunSetup" | "setupRevision" | "network">;
+}) {
+  return Boolean(
+    initial &&
+    !remote &&
+    settings.autoRunSetup &&
+    settings.setupRevision !== undefined &&
+    startupSetupAllowed(settings.network)
+  );
+}
+
 export function shouldAutoRunSetup(
   autoRun: boolean | undefined,
   setup: SetupRun | undefined,
@@ -23,6 +41,18 @@ export function shouldAutoRunSetup(
   return Boolean(
     autoRun && setup?.steps.length && !setup.lastRun && !setup.cliRuntimeReady && startupSetupAllowed(network)
   );
+}
+
+export function claimOneShotAutoRunSetup(
+  autoRun: boolean | undefined,
+  setup: SetupRun | undefined,
+  network: Network | undefined,
+  consume?: () => void
+) {
+  if (!autoRun) return false;
+  const shouldStart = shouldAutoRunSetup(autoRun, setup, network);
+  consume?.();
+  return shouldStart;
 }
 export type SetupEvent =
   | { type: "output"; text: string }

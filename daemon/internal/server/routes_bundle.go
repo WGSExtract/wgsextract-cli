@@ -295,7 +295,7 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request, info req
 		writeHTTPError(w, stateErr, false)
 		return
 	}
-	s.forgetStaleSetupRun(snap.manifest, snap.bundleRoot, bundleState)
+	s.forgetStaleSetupRun(r.Context(), snap.manifest, snap.bundleRoot, bundleState)
 	cliRuntimeReady := s.cliRuntimeReadyForManifest(r.Context(), snap.manifest, snap.bundleRoot)
 	stateWarning := s.takeBundleStateWarning(snap.bundleRoot)
 
@@ -1185,6 +1185,15 @@ func applyBundleStatePatch(current, patch map[string]any) {
 }
 
 func (s *Server) saveBundleStatePatch(bundleRoot string, patch map[string]any, verify func() error) (map[string]any, error) {
+	return s.saveBundleStatePatchIf(bundleRoot, patch, verify, nil)
+}
+
+func (s *Server) saveBundleStatePatchIf(
+	bundleRoot string,
+	patch map[string]any,
+	verify func() error,
+	verifyCurrent func(current map[string]any) error,
+) (map[string]any, error) {
 	canonicalRoot, err := confined.CanonicalRoot(bundleRoot)
 	if err != nil {
 		return nil, mapBundleStateError(err)
@@ -1263,6 +1272,11 @@ func (s *Server) saveBundleStatePatch(bundleRoot string, patch map[string]any, v
 				s.recordBundleStateWarning(canonicalRoot, fmt.Sprintf("Saved app state could not be read; it was reset and the old file was kept at %s.", backupPath))
 			}
 			current = defaultBundleState()
+		}
+		if verifyCurrent != nil {
+			if cerr := verifyCurrent(current); cerr != nil {
+				return cerr
+			}
 		}
 
 		applyBundleStatePatch(current, patch)

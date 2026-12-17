@@ -76,7 +76,7 @@
   import { useLanguage } from "./settings/language.svelte.ts";
   import ServerRecovery from "./settings/ServerRecovery.svelte";
   import * as toolSettingsRoutes from "./settings/dependency-route.ts";
-  import { installAllowed, startupSetupAllowed } from "./settings/setup-run.ts";
+  import { installAllowed, shouldQueueStartupAutoRunSetup } from "./settings/setup-run.ts";
   import { useUpdates } from "./settings/updates.svelte.ts";
   import { desktop, desktopToken, isAuthStatusError, type DesktopSettings, type Theme } from "./settings/api.ts";
   import type { RemoteSessionInfo, RemoteSignOutControl } from "./settings/remote-access-api.ts";
@@ -464,13 +464,7 @@
       }
       if (initial && parsed.isLibrary && desktopSettings.network.consent === "pending") {
         navigate("setup", { replace: true });
-      } else if (
-        initial &&
-        !remote &&
-        desktopSettings.autoRunSetup &&
-        desktopSettings.setupRevision !== undefined &&
-        startupSetupAllowed(desktopSettings.network)
-      ) {
+      } else if (shouldQueueStartupAutoRunSetup({ initial, remote, settings: desktopSettings })) {
         pendingAutoRunSetup = true;
         if (parsed.isLibrary) navigate("setup", { replace: true });
       }

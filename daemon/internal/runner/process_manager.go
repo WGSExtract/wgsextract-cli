@@ -42,6 +42,8 @@ type ProcessManagerOptions struct {
 	TerminateTree func(ctx context.Context, pid int, grace time.Duration) error
 	// IsTreeAlive overrides OS process-group liveness probing (intended for unit tests).
 	IsTreeAlive func(pid int) bool
+	// PrepareWindowsAdmin overrides elevated Windows command staging (intended for unit tests).
+	PrepareWindowsAdmin func(cmd ResolvedCommand, opts RunOptions) (ResolvedCommand, *WindowsAdminArtifacts, error)
 }
 
 // RunOptions configures a single managed child process execution.
@@ -189,12 +191,20 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 	if err != nil {
 		return nil, err
 	}
-	var elevatedCleanup func()
-	if opts.RequiresAdmin && runtime.GOOS == "windows" {
-		resolved, elevatedCleanup, err = PrepareWindowsAdminCommand(resolved, opts)
+	var elevatedArtifacts *WindowsAdminArtifacts
+	if opts.RequiresAdmin && (runtime.GOOS == "windows" || pm.opts.PrepareWindowsAdmin != nil) {
+		prepareFn := pm.opts.PrepareWindowsAdmin
+		if prepareFn == nil {
+			prepareFn = PrepareWindowsAdminCommandWithArtifacts
+		}
+		resolved, elevatedArtifacts, err = prepareFn(resolved, opts)
 		if err != nil {
 			return nil, err
 		}
+	}
+	var elevatedCleanup func()
+	if elevatedArtifacts != nil {
+		elevatedCleanup = elevatedArtifacts.Cleanup
 	}
 	cleanupElevatedOnce := func() {
 		if elevatedCleanup != nil {
@@ -383,6 +393,16 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 		stateMu.Unlock()
 
 		go func() {
+			elevatedWrapperExited := false
+			if elevatedArtifacts != nil && elevatedArtifacts.CancelPath != "" {
+				_ = elevatedArtifacts.SignalCancel()
+				grace := elevatedArtifacts.CancelGrace
+				if grace <= 0 {
+					grace = defaultElevatedCancelGrace
+				}
+				elevatedWrapperExited = waitForElevatedCancel(elevatedArtifacts, childExitedCh, grace)
+			}
+
 			budget := pm.opts.TerminationGrace + terminationExitBudget
 			if defaultTerminationGrace+terminationExitBudget > budget {
 				budget = defaultTerminationGrace + terminationExitBudget
@@ -390,23 +410,25 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 			termCtx, termCancel := context.WithTimeout(context.Background(), budget)
 			defer termCancel()
 
-			treeErrCh := make(chan error, 1)
-			go func() {
-				treeErrCh <- pm.opts.TerminateTree(termCtx, pid, pm.opts.TerminationGrace)
-			}()
-
 			var err error
-			select {
-			case err = <-treeErrCh:
-				if err == nil {
-					select {
-					case <-childExitedCh:
-					case <-termCtx.Done():
-						err = fmt.Errorf("Timed out waiting for process %d to terminate.", pid)
+			if !elevatedWrapperExited {
+				treeErrCh := make(chan error, 1)
+				go func() {
+					treeErrCh <- pm.opts.TerminateTree(termCtx, pid, pm.opts.TerminationGrace)
+				}()
+
+				select {
+				case err = <-treeErrCh:
+					if err == nil {
+						select {
+						case <-childExitedCh:
+						case <-termCtx.Done():
+							err = fmt.Errorf("Timed out waiting for process %d to terminate.", pid)
+						}
 					}
+				case <-termCtx.Done():
+					err = fmt.Errorf("Timed out waiting for process %d to terminate.", pid)
 				}
-			case <-termCtx.Done():
-				err = fmt.Errorf("Timed out waiting for process %d to terminate.", pid)
 			}
 
 			stateMu.Lock()

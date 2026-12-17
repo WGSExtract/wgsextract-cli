@@ -3,8 +3,8 @@
   import { desktop, type DesktopSettings } from "./api.ts";
   import {
     appendLog,
+    claimOneShotAutoRunSetup,
     installAllowed,
-    shouldAutoRunSetup,
     startupSetupAllowed,
     streamSetup,
     type SetupRun,
@@ -38,10 +38,8 @@
     error = "";
     try {
       setup = await desktop<SetupRun>("next/setup", {}, scope.signal, settings.workspaceRevision);
-      if (autoRunSetup) {
-        const shouldStart = shouldAutoRunSetup(autoRunSetup, setup, settings.network);
-        consumeAutoRunSetup?.();
-        if (shouldStart) void run(true);
+      if (claimOneShotAutoRunSetup(autoRunSetup, setup, settings.network, consumeAutoRunSetup)) {
+        void run(true);
       }
     } catch {
       if (!scope.signal.aborted) error = t.setupPlanError;
