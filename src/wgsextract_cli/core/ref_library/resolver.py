@@ -851,7 +851,10 @@ class ReferenceLibrary:
         """Whether ``self.fasta`` is evidence about the input (explicitly named,
         matched by sequence dictionary signature, or opened with no input),
         rather than the library's default fallback FASTA."""
-        return self._explicit_fasta or self._signature_match or not self.input_path
+        has_input = bool(
+            self.input_path or (self.md5 and self.md5 != _UNKNOWN_SIGNATURE)
+        )
+        return self._explicit_fasta or self._signature_match or not has_input
 
     @property
     def confirmed_build(self) -> str | None:

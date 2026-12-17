@@ -133,6 +133,24 @@ def _save_cache(path: str, data: dict[str, Any]) -> bool:
     return True
 
 
+def _missing_cram_ref_error(
+    mode_label: str, ref_model: tuple[str, str], md5_sig: str | None
+) -> UsageError:
+    """Build a UsageError naming the missing CRAM reference when identifiable."""
+    from ._reporting import _catalog_code, reference_model_name
+
+    model = reference_model_name(ref_model[0])
+    if model and model != "Unknown":
+        code = _catalog_code(md5_sig, ref_model[1])
+        install = f"ref get {code}" if code else "ref get"
+        return UsageError(
+            f"--ref required for {mode_label} with CRAM: the {model} reference "
+            f"is not installed. Install it from Reference Data "
+            f"(wgsextract {install}) or pass --ref with its FASTA."
+        )
+    return UsageError(f"--ref required for {mode_label} with CRAM.")
+
+
 def _guess_ref_model(
     md5_sig: str | None, header: str, user_fasta: str | None
 ) -> tuple[str, str]:
@@ -565,7 +583,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
         if input_file.lower().endswith(".cram") and (
             not resolved_ref or not Path(resolved_ref).is_file()
         ):
-            raise UsageError("--ref required for detailed mode with CRAM.")
+            raise _missing_cram_ref_error("detailed mode", ref_model, md5_sig)
         bins_tsv = run_depth_bins(
             input_file,
             resolved_ref,
@@ -587,7 +605,7 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
         if input_file.lower().endswith(".cram") and (
             not resolved_ref or not Path(resolved_ref).is_file()
         ):
-            raise UsageError(f"--ref required for {flag} with CRAM.")
+            raise _missing_cram_ref_error(flag, ref_model, md5_sig)
         target_outdir = outdir_arg or str(absolute_path(input_file).parent)
         with contextlib.ExitStack() as stack:
             if params.wes:
@@ -619,8 +637,12 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
             )
         return
 
-    if detailed and input_file.lower().endswith(".cram") and not resolved_ref:
-        raise UsageError("--ref required for detailed mode with CRAM.")
+    if (
+        detailed
+        and input_file.lower().endswith(".cram")
+        and (not resolved_ref or not Path(resolved_ref).is_file())
+    ):
+        raise _missing_cram_ref_error("detailed mode", ref_model, md5_sig)
 
     from wgsextract_cli.core.config import output_directory as configured_outdir
 
