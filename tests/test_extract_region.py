@@ -1,4 +1,4 @@
-"""`extract region`: one region (chrM, chrY, both, or autosomes and X) as any
+"""`reads region`: one region (chrM, chrY, both, or autosomes and X) as any
 of a BAM, a VCF and a consensus FASTA, on a tiny BAM with planted SNPs."""
 
 import json
@@ -305,7 +305,7 @@ def genome(tmp_path_factory):
 
 def _region(bam: str, outdir: Path, target: str, *extra: str) -> None:
     fast_run_wgsextract(
-        "extract", "region", "--input", bam, "--outdir", str(outdir),
+        "reads", "region", "--input", bam, "--outdir", str(outdir),
         "--target", target, *extra,
     )  # fmt: skip
 
@@ -450,7 +450,7 @@ def test_issue_1249_y_sex_check_uses_the_reference_or_says_it_was_skipped(
     moved_reference_cram, tmp_path
 ):
     cram, ref = moved_reference_cram
-    with_ref = api.extract.region(
+    with_ref = api.reads.region(
         api.ExtractRegionParams(
             input=cram, ref=ref, outdir=tmp_path / "ref", target="y", formats="bam"
         )
@@ -479,7 +479,7 @@ def test_issue_1249_y_extraction_warns_when_nonpar_sampling_cannot_start(
     bam = _write_bam([*header, read], tmp_path / "sample.bam")
     outdir = tmp_path / "out"
 
-    result = api.extract.region(
+    result = api.reads.region(
         api.ExtractRegionParams(
             input=Path(bam), outdir=outdir, target="y", formats="bam"
         )
@@ -536,7 +536,7 @@ def test_invalid_combinations_are_usage_errors(genome, tmp_path, fields, error):
 
 
 def test_api_reports_each_formats_role_and_the_variant_count(genome, tmp_path):
-    result = api.extract.region(
+    result = api.reads.region(
         api.ExtractRegionParams(
             input=genome["male"],
             outdir=tmp_path,
@@ -576,7 +576,7 @@ def test_997_autox_calling_preserves_the_original_auto_thread_plan(
         ),
     ):
         out = tmp_path / str(threads)
-        result = api.extract.region(
+        result = api.reads.region(
             api.ExtractRegionParams(
                 input=genome["male"],
                 ref=genome["ref"],

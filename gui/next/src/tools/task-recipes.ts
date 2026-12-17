@@ -4,7 +4,7 @@ import { choice, field, segments, toggle, type Recipe } from "./recipe-types.ts"
 import type { Draft } from "./schema.ts";
 
 export type TaskRecipeOperation =
-  | "extract/hirisplex-s"
+  | "report/hirisplex-s"
   | "report/diff"
   | "vcf/compare"
   | "lookup/variant"
@@ -44,7 +44,7 @@ function parseLabelledLines(lines: readonly string[]): {
 }
 
 export const taskRecipes: Readonly<Record<TaskRecipeOperation, Recipe>> = {
-  "extract/hirisplex-s": {
+  "report/hirisplex-s": {
     action: "next.guided.hirisplex.action",
     output: "next.guided.hirisplex.localOutput",
     topic: "files",

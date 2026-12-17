@@ -40,8 +40,11 @@ from ._specs.reads import PLATFORMS as PLATFORMS
 from ._specs.reads import PRESETS as PRESETS
 from ._specs.reads import READS_CONVERT_FORMATS as READS_CONVERT_FORMATS
 from ._specs.reads import REALIGN_STEPS as REALIGN_STEPS
+from ._specs.reads import REGION_FORMATS as REGION_FORMATS
+from ._specs.reads import REGION_TARGETS as REGION_TARGETS
 from ._specs.reads import SHARED_CLI_HELP as SHARED_CLI_HELP
 from ._specs.reads import SPECIES as SPECIES
+from ._specs.reads import ExtractRegionParams as ExtractRegionParams
 from ._specs.reads import ReadsAlignParams as ReadsAlignParams
 from ._specs.reads import ReadsArchiveParams as ReadsArchiveParams
 from ._specs.reads import ReadsBasecallParams as ReadsBasecallParams
@@ -211,6 +214,21 @@ def extract(
     return execute(
         params, run_reads_extract, progress=progress, cancel=cancel, check=check
     )
+
+
+def region(
+    params: ExtractRegionParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Extract one region in each chosen format (output roles ``<t>_bam``,
+    ``<t>_vcf`` and ``<t>_fasta``, ``<t>`` being ``mt``, ``y``, ``y_mt`` or
+    ``autox``; the ``variants`` metric counts the VCF's calls)."""
+    from wgsextract_cli.commands._extract_region import run_region
+
+    return execute(params, run_region, progress=progress, cancel=cancel, check=check)
 
 
 def subset(

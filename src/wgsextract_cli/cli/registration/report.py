@@ -3,9 +3,14 @@ from __future__ import annotations
 import argparse
 
 from wgsextract_cli.api._cli_args import add_arguments
-from wgsextract_cli.api._specs.report import ReportDiffParams, ReportMakeParams
+from wgsextract_cli.api._specs.report import (
+    HirisPlexParams,
+    ReportDiffParams,
+    ReportMakeParams,
+)
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.commands._messages.report import CLI_HELP
+from wgsextract_cli.core.command_messages.extract import CLI_HELP as EXTRACT_HELP
 
 _GROUP_HELP = (
     "Summarise a sample's results in one local report, or compare two reports."
@@ -49,4 +54,14 @@ def register(
         func=command_handler(
             "wgsextract_cli.commands.report_delta", "run_delta", ReportDiffParams
         )
+    )
+
+    hirisplex_parser = report_subs.add_parser(
+        "hirisplex-s",
+        parents=[base_parser],
+        help=EXTRACT_HELP["cmd_hirisplex-s"],
+    )
+    add_arguments(hirisplex_parser, HirisPlexParams)
+    hirisplex_parser.set_defaults(
+        func=command_handler("wgsextract_cli.commands._extract_hirisplex", "run")
     )

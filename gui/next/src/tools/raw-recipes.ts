@@ -20,7 +20,7 @@ export const rawRecipes = {
     "sample",
     "emit_nocall_blocks"
   ),
-  "raw/compare": recipe(
+  "consensus/compare": recipe(
     "next.data.run.raw-compare.action",
     "next.data.run.raw-compare.output",
     "next.data.run.raw-compare.lesson",
@@ -29,7 +29,7 @@ export const rawRecipes = {
     region,
     html
   ),
-  "raw/phase": {
+  "consensus/phase": {
     ...recipe(
       "next.data.run.raw-phase.action",
       "next.data.run.raw-phase.output",

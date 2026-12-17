@@ -1,4 +1,4 @@
-"""Text, TSV, and HTML renderers for ``wgsextract raw phase``."""
+"""Text, TSV, and HTML renderers for ``wgsextract consensus phase``."""
 
 from __future__ import annotations
 

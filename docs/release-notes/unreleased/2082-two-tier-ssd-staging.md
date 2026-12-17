@@ -6,7 +6,7 @@
   disk-head contention
   ([#2082, SSD working copies](https://github.com/WGSExtract/wgsextract-cli/issues/2082)).
 - Targeted alignment commands (`lineage mt`, `lineage y`, `lineage y-private`,
-  `lineage y-str`, and `extract hirisplex`) now reuse an existing SSD working
+  `lineage y-str`, and `report hirisplex-s`) now reuse an existing SSD working
   copy when cached, or stream a bounded disposable indexed BAM slice onto SSD
   temp within the configured working-copy budget and delete it on exit.
 

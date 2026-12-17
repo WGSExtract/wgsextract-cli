@@ -58,7 +58,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "ref/regulatory": ["next.data.field.regulatory-bed", "next.data.field.regulatory-bed-help"],
   },
   build: {
-    ...forOps(["ancestry/admixture", "ancestry/roh", "extract/hirisplex-s", "lookup/variant"], inputBuild),
+    ...forOps(["ancestry/admixture", "ancestry/roh", "report/hirisplex-s", "lookup/variant"], inputBuild),
     ...forOps(
       ["health/panel/audit", "health/panel/check"],
       ["next.data.recipe.reference-build", "next.data.field.panel-build-help"]
@@ -94,7 +94,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "annotate/vep": ["next.data.field.rerun-existing-output"],
   },
   formats: {
-    "extract/region": ["next.data.recipe.output-formats", "next.data.recipe.choose-whether-to-save-aligned-reads"],
+    "reads/region": ["next.data.recipe.output-formats", "next.data.recipe.choose-whether-to-save-aligned-reads"],
     microarray: ["next.data.recipe.output-formats", "next.data.field.microarray-formats-help"],
     "microarray/merge": ["next.data.field.export-formats", "next.data.field.export-formats-help"],
   },
@@ -130,7 +130,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "vcf/trio": ["next.data.recipe.minimum-depth", "next.data.recipe.when-using-bam-or-cram-require"],
   },
   min_dp: {
-    "extract/hirisplex-s": ["next.guided.hirisplex.minReads", "next.guided.hirisplex.minReadsHelp"],
+    "report/hirisplex-s": ["next.guided.hirisplex.minReads", "next.guided.hirisplex.minReadsHelp"],
     microarray: ["next.data.recipe.minimum-read-depth", "next.data.recipe.leave-a-marker-blank-when-it"],
     "consensus/dfasta": ["next.data.recipe.minimum-read-depth", "next.data.field.unread-depth-help"],
   },
@@ -189,7 +189,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
         "workflow/run",
         "ancestry/admixture",
         "ancestry/roh",
-        "extract/hirisplex-s",
+        "report/hirisplex-s",
         "health/callability",
         "health/panel/audit",
         "health/pgs",
@@ -245,7 +245,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "reads/align": ["next.data.recipe.species", "next.data.recipe.choose-the-species-whose-reference-should"],
   },
   target: {
-    "extract/region": ["next.data.recipe.chromosomes", "next.data.recipe.choose-the-chromosome-set-to-extract"],
+    "reads/region": ["next.data.recipe.chromosomes", "next.data.recipe.choose-the-chromosome-set-to-extract"],
     "microarray/liftover": ["next.data.recipe.target-build", "next.data.recipe.choose-the-build-to-write-the"],
   },
   types: {
@@ -317,7 +317,7 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
     input: ["next.data.recipe.input-file", "next.data.field.roh-input-help"],
     min_gq: ["next.data.recipe.minimum-genotype-quality", "next.data.field.roh-min-gq-help"],
   },
-  "extract/hirisplex-s": {
+  "report/hirisplex-s": {
     input: ["next.data.recipe.input-file", "next.guided.hirisplex.sourceHint"],
   },
   "health/callability": {
@@ -375,14 +375,14 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
   "qc/multiqc": {
     input: ["next.data.recipe.report-manifest-or-folder", "next.data.recipe.choose-a-report-or-result-manifest"],
   },
-  "raw/compare": {
+  "consensus/compare": {
     input: ["next.data.recipe.raw-compare-input", "next.data.recipe.raw-compare-input-help"],
     input2: ["next.data.recipe.raw-compare-input2", "next.data.recipe.raw-compare-input2-help"],
   },
   inspect: {
     verify_md5: ["next.data.recipe.raw-info-verify-md5", "next.data.recipe.raw-info-verify-md5-help"],
   },
-  "raw/phase": {
+  "consensus/phase": {
     input: ["next.data.recipe.child", "next.data.recipe.raw-phase-child-help"],
     mother: ["next.data.recipe.mother", "next.data.recipe.raw-phase-mother-help"],
     father: ["next.data.recipe.father", "next.data.recipe.raw-phase-father-help"],

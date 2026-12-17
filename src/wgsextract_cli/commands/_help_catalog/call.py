@@ -48,4 +48,9 @@ ENTRIES: dict[str, CommandHelp] = {
         "<input stem>_MT.vcf.gz (+ .tbi).",
         "wgsextract call mt --input sample.cram",
     ),
+    "call clair3-onnx": _h(
+        "Float32 Clair3 probabilities in NPY format at --output; no VCF.",
+        "wgsextract call clair3-onnx --stage pileup --model pileup.onnx "
+        "--tensors pileup.npy --output pileup.prediction",
+    ),
 }

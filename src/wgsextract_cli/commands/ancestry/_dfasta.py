@@ -200,7 +200,7 @@ def routed_dfasta(params: AncestryAdmixtureParams, path: str, outdir: Path) -> s
     ``outdir`` or beside the input, else made with ``consensus dfasta`` (which
     calls a BAM/CRAM's gVCF first)."""
     from wgsextract_cli.api._params import with_config_defaults
-    from wgsextract_cli.api._specs.raw import ConsensusDfastaParams
+    from wgsextract_cli.api._specs.consensus import ConsensusDfastaParams
     from wgsextract_cli.commands.consensus.dfasta import (
         _strip_raw_suffixes,
         run_to_fasta,

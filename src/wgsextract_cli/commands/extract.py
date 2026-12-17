@@ -11,11 +11,10 @@ from wgsextract_cli.api._specs.extract import (
     CallMtParams,
     CallYParams,
     ConsensusMtParams,
-    ExtractRegionParams,
     ReadsExtractParams,
     _ExtractParams,
 )
-from wgsextract_cli.api._specs.reads import ReadsSubsetParams
+from wgsextract_cli.api._specs.reads import ExtractRegionParams, ReadsSubsetParams
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.alignment.publication import (
     guard_alignment_output,

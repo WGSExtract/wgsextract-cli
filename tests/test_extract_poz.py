@@ -81,7 +81,7 @@ def _bam_read_names(bam_path: Path) -> set[str]:
     "command",
     [
         ["reads", "extract", "--region", "y", "--poz"],
-        ["extract", "region", "--target", "y", "--formats", "bam", "--poz"],
+        ["reads", "region", "--target", "y", "--formats", "bam", "--poz"],
     ],
 )
 def test_poz_keeps_overlapping_reads_not_other_y_or_mt(

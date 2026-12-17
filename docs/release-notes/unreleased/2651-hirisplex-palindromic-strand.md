@@ -1,6 +1,6 @@
 ## Fixes
 
-- `extract hirisplex-s` now preserves palindromic pigmentation SNPs
+- `report hirisplex-s` now preserves palindromic pigmentation SNPs
   (`rs1805009`, `rs16891982`, `rs6119471`, `rs1545397`) for recognised
   forward-strand commercial microarray exports (such as 23andMe, AncestryDNA,
   FamilyTreeDNA and MyHeritage) instead of blanking them to `NA` unless a

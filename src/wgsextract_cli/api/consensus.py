@@ -1,13 +1,15 @@
-"""``consensus``: produce consensus sequences or reconstruct a gVCF."""
+"""``consensus``: produce, compare, phase or reconstruct diploid consensus sequences."""
 
 from __future__ import annotations
 
 from wgsextract_cli.core.results import CommandResult
 
 from ._runtime import CancelToken, ProgressCallback, execute
+from ._specs.consensus import ConsensusCompareParams as ConsensusCompareParams
+from ._specs.consensus import ConsensusDfastaParams as ConsensusDfastaParams
+from ._specs.consensus import ConsensusPhaseParams as ConsensusPhaseParams
+from ._specs.consensus import ConsensusToGvcfParams as ConsensusToGvcfParams
 from ._specs.extract import ConsensusMtParams as ConsensusMtParams
-from ._specs.raw import ConsensusDfastaParams as ConsensusDfastaParams
-from ._specs.raw import ConsensusToGvcfParams as ConsensusToGvcfParams
 from .vcf_specs.files import ConsensusApplyParams as ConsensusApplyParams
 
 
@@ -66,3 +68,31 @@ def to_gvcf(
     return execute(
         params, run_from_fasta, progress=progress, cancel=cancel, check=check
     )
+
+
+def compare(
+    params: ConsensusCompareParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Compare two ``.dfna`` files, or a ``.dfna`` and a microarray RAW file."""
+    from wgsextract_cli.commands.raw_compare import run_raw_compare
+
+    return execute(
+        params, run_raw_compare, progress=progress, cancel=cancel, check=check
+    )
+
+
+def phase(
+    params: ConsensusPhaseParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Phase a child ``.dfna`` into maternal and paternal haploid FASTAs."""
+    from wgsextract_cli.commands.raw_phase import run_raw_phase
+
+    return execute(params, run_raw_phase, progress=progress, cancel=cancel, check=check)

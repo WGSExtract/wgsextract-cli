@@ -22,7 +22,6 @@ from wgsextract_cli.commands._certification import command_certification
 GROUPS = (
     api.inspect,
     api.info,
-    api.extract,
     api.qc,
     api.ancestry,
     api.health,
@@ -31,7 +30,6 @@ GROUPS = (
     api.consensus,
     api.vcf,
     api.annotate,
-    api.raw,
     api.cohort,
     api.workflow,
     api.lineage,

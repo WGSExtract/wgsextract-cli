@@ -64,12 +64,12 @@ const ops = [
     },
   },
   {
-    op: "raw/compare",
+    op: "consensus/compare",
     kind: "job",
     params: { required: ["input", "input2"], properties: { input: path, input2: path } },
   },
   {
-    op: "raw/phase",
+    op: "consensus/phase",
     kind: "job",
     params: { required: ["input"], properties: { input: path, mother: path, father: path } },
   },
@@ -1322,7 +1322,7 @@ test(
     const selectPerson = (name) => main.getByRole("checkbox", { name: `Select ${name}`, exact: true }); // locator-guard: dynamic — person name interpolation
     const bar = main.getByRole("region", { name: "Selected people", exact: true });
 
-    // 1. Stale child link on raw/phase and vcf/trio leaves all unlabeled roles blank (no mother->child promotion) and shows notice.
+    // 1. Stale child link on consensus/phase and vcf/trio leaves all unlabeled roles blank (no mother->child promotion) and shows notice.
     const benDfnaSlug = `ben-dfna-gz-${slugFor("file-ben-dfna")}`;
     const camDfnaSlug = `cam-dfna-gz-${slugFor("file-cam-dfna")}`;
     await page.goto(

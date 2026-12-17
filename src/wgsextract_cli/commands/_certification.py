@@ -134,18 +134,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "Benchmark orchestration and outputs checked on fixture inputs.",
         ),
     },
-    "extract": {
-        "extract hirisplex-s": tested(
-            "2026-12-09",
-            "test_extract_hirisplex.py",
-            "HIrisPlex-S allele counts and no-calls checked on synthetic inputs.",
-        ),
-        "extract region": tested(
-            "2026-11-25",
-            "test_extract_region.py",
-            "Regional BAM and CRAM outputs checked on fixture alignments.",
-        ),
-    },
     "microarray": {
         "microarray": validated(
             "2026-11-25",
@@ -169,18 +157,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "2026-12-01",
             "test_microarray_liftover.py",
             "RAW build liftover with fixture chains: positions, dropped and colliding markers, inverted-region complements, vendor layout and header rewrite, chain availability and refusals.",
-        ),
-    },
-    "raw": {
-        "raw compare": tested(
-            "2026-12-07",
-            "test_raw_dfasta_compare.py",
-            "Pairwise dFASTA-vs-dFASTA (SNVs, deletions, insertion contigs, regions) and dFASTA-vs-microarray concordance and mismatch reporting checked on synthetic fixtures.",
-        ),
-        "raw phase": tested(
-            "2026-12-07",
-            "test_raw_dfasta_phase.py",
-            "Mendelian trio and duo phasing of child .dfna into maternal and paternal .hfna.gz across autosomes, deletions, insertion contigs, chrM, chrY, and male chrX.",
         ),
     },
     "lineage": {
@@ -336,6 +312,11 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_extract_commands.py",
             "Haploid mitochondrial calling checked against a planted SNP.",
         ),
+        "call clair3-onnx": experimental(
+            "2026-12-01",
+            "Checks inference only; not a native Windows BAM-to-VCF pipeline.",
+            f"{REPO}/issues/1120",
+        ),
     },
     "consensus": {
         "consensus apply": tested(
@@ -357,6 +338,16 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "2026-11-25",
             "test_extract_commands.py",
             "Mitochondrial consensus checked against a planted SNP.",
+        ),
+        "consensus compare": tested(
+            "2026-12-07",
+            "test_raw_dfasta_compare.py",
+            "Pairwise dFASTA-vs-dFASTA (SNVs, deletions, insertion contigs, regions) and dFASTA-vs-microarray concordance and mismatch reporting checked on synthetic fixtures.",
+        ),
+        "consensus phase": tested(
+            "2026-12-07",
+            "test_raw_dfasta_phase.py",
+            "Mendelian trio and duo phasing of child .dfna into maternal and paternal .hfna.gz across autosomes, deletions, insertion contigs, chrM, chrY, and male chrX.",
         ),
     },
     "annotate": {
@@ -438,11 +429,6 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
         ),
     },
     "vcf": {
-        "vcf clair3-onnx": experimental(
-            "2026-12-01",
-            "Checks inference only; not a native Windows BAM-to-VCF pipeline.",
-            f"{REPO}/issues/1120",
-        ),
         "vcf filter": tested(
             "2026-11-25",
             "test_vcf_commands.py",
@@ -778,6 +764,11 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "test_extract_commands.py",
             "Preset, coordinate and BED extraction checked on fixture alignments.",
         ),
+        "reads region": tested(
+            "2026-11-25",
+            "test_extract_region.py",
+            "Regional BAM and CRAM outputs checked on fixture alignments.",
+        ),
         "reads repair": tested(
             "2026-11-25",
             "test_repair_ftdna.py",
@@ -912,6 +903,11 @@ GROUP_CERTIFICATIONS: Mapping[str, Mapping[str, Certification]] = {
             "2026-11-25",
             "test_release_recheck_delta.py",
             "Differences checked on paired fixture reports.",
+        ),
+        "report hirisplex-s": tested(
+            "2026-12-09",
+            "test_extract_hirisplex.py",
+            "HIrisPlex-S allele counts and no-calls checked on synthetic inputs.",
         ),
     },
     "lookup": {

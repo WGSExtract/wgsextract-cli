@@ -47,14 +47,9 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
         "Find your paternal (Y-DNA) and maternal (mtDNA) haplogroups.",
     ),
     CommandTier(
-        "extract",
-        CORE,
-        "Copy Y, mtDNA, unmapped or one region's reads to a file.",
-    ),
-    CommandTier(
         "reads",
         CORE,
-        "Align, realign, basecall, sort, index and archive reads.",
+        "Align, realign, extract, convert, sort and archive reads.",
     ),
     CommandTier("call", CORE, "Call variants, phase calls or impute genotypes."),
     CommandTier("consensus", CORE, "Make consensus sequences or reconstruct a gVCF."),
@@ -93,11 +88,6 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
         "Research-only clinical, PGx, gene and panel analyses.",
     ),
     CommandTier("qc", ADVANCED, "Read and VCF quality reports."),
-    CommandTier(
-        "raw",
-        ADVANCED,
-        "Compare and phase diploid FASTA (.dfna) files.",
-    ),
     CommandTier("cohort", ADVANCED, "Summarize variants across a local cohort."),
     CommandTier(
         "workflow", ADVANCED, "Run several analyses in one go, for one or many genomes."
@@ -141,7 +131,7 @@ ADVANCED_SUBCOMMANDS = frozenset(
         "reads archive",
         "reads restore",
         "lineage y-private",
-        "vcf clair3-onnx",
+        "call clair3-onnx",
         "call phase",
         "call impute",
         "call cnv",
@@ -150,6 +140,8 @@ ADVANCED_SUBCOMMANDS = frozenset(
         "consensus apply",
         "consensus dfasta",
         "consensus to-gvcf",
+        "consensus compare",
+        "consensus phase",
         "annotate chain",
         "annotate cadd",
         "annotate gerp",

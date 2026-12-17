@@ -172,7 +172,7 @@ test("#2301: multiPersonActions offers dFASTA compare, dFASTA phase and microarr
   // 2 dFASTA people + 1 empty person must NOT silently offer relatedness or phasing with only 2 sources.
   assert.deepEqual(multiPersonActions([a, b, empty]), []);
 
-  // RAW + dFASTA puts the dFASTA file first for raw/compare.
+  // RAW + dFASTA puts the dFASTA file first for consensus/compare.
   const mixedPair = multiPersonActions([c, a]);
   assert.deepEqual(
     mixedPair.map(({ key }) => key),
@@ -244,7 +244,7 @@ test("#2301: linkedFieldDrafts assigns trio roles by relationship metadata and f
   });
 
   // Same smart role assignment for dFASTA trio phasing.
-  assert.deepEqual(linkedFieldDrafts("raw/phase", library, ["f-dad-dfna", "f-child-dfna", "f-mom-dfna"]), {
+  assert.deepEqual(linkedFieldDrafts("consensus/phase", library, ["f-dad-dfna", "f-child-dfna", "f-mom-dfna"]), {
     drafts: {
       input: "/fixture/f-child-dfna.dfna.gz",
       mother: "/fixture/f-mom-dfna.dfna.gz",
@@ -265,8 +265,8 @@ test("#2301: linkedFieldDrafts assigns trio roles by relationship metadata and f
     reviewReason: undefined,
   });
 
-  // raw/compare orders dFASTA first when mixed with a microarray RAW file.
-  assert.deepEqual(linkedFieldDrafts("raw/compare", library, ["f-raw", "f-child-dfna"]), {
+  // consensus/compare orders dFASTA first when mixed with a microarray RAW file.
+  assert.deepEqual(linkedFieldDrafts("consensus/compare", library, ["f-raw", "f-child-dfna"]), {
     drafts: {
       input: "/fixture/f-child-dfna.dfna.gz",
       input2: "/fixture/f-raw.txt",
@@ -315,8 +315,8 @@ test("#2301: stale or incompatible links never promote mother to child or father
   const library: Library = { people: [ada, ben, cam, kit, momOfGordon, dadOfGordon], unassigned: [], unlisted: [] };
   const libraryWithSelf: Library = { ...library, people: [...library.people, selfChild] };
 
-  // Unlabeled raw/phase and vcf/trio with a missing source leave all unlabeled roles blank (no positional fallback).
-  assert.deepEqual(linkedFieldDrafts("raw/phase", library, ["f-deleted", "f-2-dfna", "f-3-dfna"]), {
+  // Unlabeled consensus/phase and vcf/trio with a missing source leave all unlabeled roles blank (no positional fallback).
+  assert.deepEqual(linkedFieldDrafts("consensus/phase", library, ["f-deleted", "f-2-dfna", "f-3-dfna"]), {
     drafts: {},
     needsReview: true,
     reviewReason: "unavailable",
@@ -327,8 +327,8 @@ test("#2301: stale or incompatible links never promote mother to child or father
     reviewReason: "unavailable",
   });
 
-  // Incompatible file in any slot (VCF for raw/phase, RAW for vcf/trio) leaves unlabeled roles blank.
-  assert.deepEqual(linkedFieldDrafts("raw/phase", library, ["f-1-vcf", "f-2-dfna", "f-3-dfna"]), {
+  // Incompatible file in any slot (VCF for consensus/phase, RAW for vcf/trio) leaves unlabeled roles blank.
+  assert.deepEqual(linkedFieldDrafts("consensus/phase", library, ["f-1-vcf", "f-2-dfna", "f-3-dfna"]), {
     drafts: {},
     needsReview: true,
     reviewReason: "unavailable",
@@ -342,7 +342,7 @@ test("#2301: stale or incompatible links never promote mother to child or father
   // Opening the same link (unlabeled mother, labeled self child, unlabeled father) before and after removing the child:
   // with all three present, self resolves roles cleanly; once the child disappears, unlabeled mother is NOT promoted to child.
   const samePhaseLink = ["f-1-dfna", "f-self-dfna", "f-3-dfna"];
-  assert.deepEqual(linkedFieldDrafts("raw/phase", libraryWithSelf, samePhaseLink), {
+  assert.deepEqual(linkedFieldDrafts("consensus/phase", libraryWithSelf, samePhaseLink), {
     drafts: {
       input: "/fixture/f-self-dfna.dfna.gz",
       mother: "/fixture/f-1-dfna.dfna.gz",
@@ -351,7 +351,7 @@ test("#2301: stale or incompatible links never promote mother to child or father
     needsReview: false,
     reviewReason: undefined,
   });
-  assert.deepEqual(linkedFieldDrafts("raw/phase", library, samePhaseLink), {
+  assert.deepEqual(linkedFieldDrafts("consensus/phase", library, samePhaseLink), {
     drafts: {},
     needsReview: true,
     reviewReason: "unavailable",
@@ -374,7 +374,7 @@ test("#2301: stale or incompatible links never promote mother to child or father
   });
 
   // Labeled family with missing child fills mother & father and leaves child blank.
-  assert.deepEqual(linkedFieldDrafts("raw/phase", library, ["f-mom-dfna", "f-dad-dfna", "f-gordon-deleted"]), {
+  assert.deepEqual(linkedFieldDrafts("consensus/phase", library, ["f-mom-dfna", "f-dad-dfna", "f-gordon-deleted"]), {
     drafts: {
       mother: "/fixture/f-mom-dfna.dfna.gz",
       father: "/fixture/f-dad-dfna.dfna.gz",
@@ -383,8 +383,8 @@ test("#2301: stale or incompatible links never promote mother to child or father
     reviewReason: "unavailable",
   });
 
-  // Stale first source on raw/compare and microarray/compare does not promote slot 1 into input.
-  assert.deepEqual(linkedFieldDrafts("raw/compare", library, ["f-deleted", "f-2-dfna"]), {
+  // Stale first source on consensus/compare and microarray/compare does not promote slot 1 into input.
+  assert.deepEqual(linkedFieldDrafts("consensus/compare", library, ["f-deleted", "f-2-dfna"]), {
     drafts: { input2: "/fixture/f-2-dfna.dfna.gz" },
     needsReview: true,
     reviewReason: "unavailable",
@@ -441,14 +441,17 @@ test("#2301: conflicting or ambiguous explicit parent relationships leave confli
     needsReview: true,
     reviewReason: "roles",
   });
-  assert.deepEqual(linkedFieldDrafts("raw/phase", library, ["f-alex-dfna", "f-mom-alex-dfna", "f-dad-ben-dfna"]), {
-    drafts: {
-      input: "/fixture/f-alex-dfna.dfna.gz",
-      mother: "/fixture/f-mom-alex-dfna.dfna.gz",
-    },
-    needsReview: true,
-    reviewReason: "roles",
-  });
+  assert.deepEqual(
+    linkedFieldDrafts("consensus/phase", library, ["f-alex-dfna", "f-mom-alex-dfna", "f-dad-ben-dfna"]),
+    {
+      drafts: {
+        input: "/fixture/f-alex-dfna.dfna.gz",
+        mother: "/fixture/f-mom-alex-dfna.dfna.gz",
+      },
+      needsReview: true,
+      reviewReason: "roles",
+    }
+  );
 
   // Conflicting parent targets when neither target child is present leaves all roles blank.
   assert.deepEqual(linkedFieldDrafts("vcf/trio", library, ["f-sam-vcf", "f-mom-alex-vcf", "f-dad-ben-vcf"]), {
@@ -464,11 +467,14 @@ test("#2301: conflicting or ambiguous explicit parent relationships leave confli
     needsReview: true,
     reviewReason: "roles",
   });
-  assert.deepEqual(linkedFieldDrafts("raw/phase", library, ["f-sam-dfna", "f-mom-alex-dfna", "f-dad-alex-dfna"]), {
-    drafts: {},
-    needsReview: true,
-    reviewReason: "roles",
-  });
+  assert.deepEqual(
+    linkedFieldDrafts("consensus/phase", library, ["f-sam-dfna", "f-mom-alex-dfna", "f-dad-alex-dfna"]),
+    {
+      drafts: {},
+      needsReview: true,
+      reviewReason: "roles",
+    }
+  );
   assert.deepEqual(linkedFieldDrafts("vcf/trio", library, ["f-sam-vcf", "f-mom-alex-vcf"]), {
     drafts: {},
     needsReview: true,

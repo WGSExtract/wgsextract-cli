@@ -5,7 +5,7 @@ export const opLabels: Readonly<Record<string, string>> = {
   "bam/verify-conversion": "next.jobs.task.bamVerifyConversion",
   "tools/check": "next.jobs.task.depsCheck",
   "tools/list": "next.jobs.task.depsList",
-  "extract/hirisplex-s": "next.tasks.hirisplex.name",
+  "report/hirisplex-s": "next.tasks.hirisplex.name",
   "health/panel/check": "next.jobs.task.healthPanelCheck",
   "health/paralogs": "next.jobs.task.healthParalogs",
   "health/target-cnv": "next.jobs.task.healthTargetCnv",

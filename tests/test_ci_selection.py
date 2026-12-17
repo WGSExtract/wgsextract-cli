@@ -1027,7 +1027,7 @@ def test_1496_split_help_catalog_selects_help_contract_tests() -> None:
 @pytest.mark.parametrize(
     "path",
     [
-        "src/wgsextract_cli/cli/registration/raw.py",
+        "src/wgsextract_cli/cli/registration/consensus.py",
         "src/wgsextract_cli/core/command_messages/microarray.py",
         "src/wgsextract_cli/api/_specs/cohort.py",
     ],

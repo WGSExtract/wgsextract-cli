@@ -177,7 +177,7 @@ def _rows(result):
 
 
 def _run(source, outdir, **kwargs):
-    return api.extract.hirisplex_s(
+    return api.report.hirisplex_s(
         api.HirisPlexParams(input=source, outdir=outdir, **kwargs)
     )
 
@@ -259,7 +259,7 @@ def test_hirisplex_guided_history_keeps_only_unambiguous_source_results(
     with _serve(tmp_path, [work], network="off") as http:
         status, queued = http.request(
             "POST",
-            "/ops/extract/hirisplex-s",
+            "/ops/report/hirisplex-s",
             {"input": str(source), **({"sample": "personal-name"} if selected else {})},
         )
         assert status == 202, queued
@@ -908,7 +908,7 @@ def test_alignment_filters_genotype_quality_even_at_sufficient_depth(
 
 
 def test_server_exposes_the_local_operation_and_disclosure():
-    op = find("extract/hirisplex-s")
+    op = find("report/hirisplex-s")
     assert op.kind == "job"
     assert op.params is api.HirisPlexParams
     assert op.schema()["required"] == ["input"]

@@ -105,8 +105,12 @@ _ALLOWED_EXACT = frozenset(
         "docs/release-notes/unreleased/2721-download-network-speed.md",
         "docs/release-notes/unreleased/2733-ftp-genome-downloads.md",
         "docs/release-notes/unreleased/2181-inspect-group.md",
+        "docs/release-notes/unreleased/2181-consensus-compare-phase.md",
+        "docs/release-notes/unreleased/2181-retire-extract-and-clair3-onnx.md",
         "gui/docs/changelog/unreleased/2181-cli-reorganisation.md",
         "gui/docs/changelog/unreleased/2181-qc-multiqc-metrics-only.md",
+        "gui/docs/changelog/unreleased/2181-consensus-compare-phase.md",
+        "gui/docs/changelog/unreleased/2181-retire-extract-and-clair3-onnx.md",
         # Guard test listing retired op names so humanised labels never show them.
         "gui/next/tests/humanised-labels.test.ts",
     }
@@ -122,7 +126,7 @@ _SINGLE_WORD_COMMANDS = frozenset(
 # Bare-root commands that became command groups (e.g. ``report`` -> ``report make``,
 # ``lookup`` -> ``lookup variant``); valid when followed by a subcommand or help.
 _BARE_GROUP_COMMANDS: dict[str, tuple[str, ...]] = {
-    "report": ("make", "diff"),
+    "report": ("make", "diff", "hirisplex-s"),
     "lookup": ("variant", "gene"),
     "info": ("calculate-coverage", "coverage-sample", "chip"),
 }
@@ -273,6 +277,13 @@ def test_rename_table_targets_exist_and_sources_are_retired(
         ["fastq", "info", "--help"],
         ["raw", "info", "--help"],
         ["bam", "identify", "--help"],
+        ["extract", "--help"],
+        ["extract", "region", "--help"],
+        ["extract", "hirisplex-s", "--help"],
+        ["vcf", "clair3-onnx", "--help"],
+        ["raw", "--help"],
+        ["raw", "compare", "--help"],
+        ["raw", "phase", "--help"],
     ],
 )
 def test_retired_cli_commands_are_rejected_without_aliases(
@@ -2956,5 +2967,258 @@ def test_v11_migrates_inspect_group_and_preserves_retained_info_subcommands(
         "wgsextract info --allow-online-only /data/ref.fa chip",
         "wgsextract qc coverage --input /tmp/s.bam",
         "wgsextract qc coverage --quick --input /tmp/s.bam",
+    ]
+    assert migrate_paths([tmp_path]).rewritten == 0
+
+
+def test_v13_migrates_retired_extract_group_and_clair3_onnx(tmp_path: Path) -> None:
+    cases = [
+        (
+            "extract region",
+            "reads region",
+            "extract/region",
+            "reads/region",
+            {"input": "/tmp/sample.cram", "target": "ymt", "formats": "bam,vcf"},
+        ),
+        (
+            "extract hirisplex-s",
+            "report hirisplex-s",
+            "extract/hirisplex-s",
+            "report/hirisplex-s",
+            {"input": "/tmp/sample.vcf.gz"},
+        ),
+        (
+            "vcf clair3-onnx",
+            "call clair3-onnx",
+            "vcf/clair3-onnx",
+            "call/clair3-onnx",
+            {
+                "stage": "pileup",
+                "model": "/tmp/pileup.onnx",
+                "tensors": "/tmp/pileup.npy",
+                "output": "/tmp/pileup.prediction",
+            },
+        ),
+    ]
+    for idx, (old_cmd, _new_cmd, old_op, _new_op, params) in enumerate(cases):
+        (tmp_path / f"case-{idx}.manifest.json").write_text(
+            json.dumps(_manifest(old_cmd, provenance={"params": params})),
+            encoding="utf-8",
+        )
+        job_doc = _job_doc(f"job-{idx}", old_op, old_cmd)
+        job_doc["params"] = params
+        (tmp_path / f"job-{idx}.json").write_text(json.dumps(job_doc), encoding="utf-8")
+
+    journal_path = tmp_path / "run.steps.json"
+    journal_path.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.steps/1",
+                "workflow": "workflow run",
+                "steps": {
+                    "s_region": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "extract",
+                                "region",
+                                "--input",
+                                "/tmp/sample.cram",
+                                "--target",
+                                "mt",
+                                "--formats",
+                                "fasta",
+                            ]
+                        },
+                        "outputs": [],
+                    },
+                    "s_hirisplex": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "extract",
+                                "hirisplex-s",
+                                "--input",
+                                "/tmp/sample.vcf.gz",
+                            ]
+                        },
+                        "outputs": [],
+                    },
+                    "s_clair3": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "vcf",
+                                "clair3-onnx",
+                                "--stage",
+                                "pileup",
+                            ]
+                        },
+                        "outputs": [],
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    summary = migrate_paths([tmp_path])
+    assert summary.rewritten == len(cases) * 2 + 1
+
+    for idx, (_old_cmd, new_cmd, _old_op, new_op, _params) in enumerate(cases):
+        manifest = json.loads(
+            (tmp_path / f"case-{idx}.manifest.json").read_text(encoding="utf-8")
+        )
+        assert manifest["command"] == new_cmd
+        job = json.loads((tmp_path / f"job-{idx}.json").read_text(encoding="utf-8"))
+        assert job["op"] == new_op
+        assert job["result"]["command"] == new_cmd
+
+    journal = json.loads(journal_path.read_text(encoding="utf-8"))
+    assert journal["steps"]["s_region"]["params"]["command"][:2] == ["reads", "region"]
+    assert journal["steps"]["s_hirisplex"]["params"]["command"][:2] == [
+        "report",
+        "hirisplex-s",
+    ]
+    assert journal["steps"]["s_clair3"]["params"]["command"][:2] == [
+        "call",
+        "clair3-onnx",
+    ]
+    assert migrate_paths([tmp_path]).rewritten == 0
+    assert not hasattr(api, "extract")
+
+
+def test_v13_migrates_raw_compare_and_phase_into_consensus(tmp_path: Path) -> None:
+    """MIGRATION_VERSION 13 rewrites raw compare/phase into consensus compare/phase
+    and retires the raw CLI group and api.raw module."""
+    assert not hasattr(api, "raw")
+    assert not hasattr(api, "RawCompareParams")
+    assert not hasattr(api, "RawPhaseParams")
+    assert hasattr(api.consensus, "compare")
+    assert hasattr(api.consensus, "phase")
+    assert hasattr(api, "ConsensusCompareParams")
+    assert hasattr(api, "ConsensusPhaseParams")
+
+    cases = [
+        (
+            "raw compare",
+            "consensus compare",
+            "raw/compare",
+            "consensus/compare",
+            {"input": "/tmp/a.dfna.gz", "input2": "/tmp/b.dfna.gz"},
+        ),
+        (
+            "raw phase",
+            "consensus phase",
+            "raw/phase",
+            "consensus/phase",
+            {
+                "input": "/tmp/child.dfna.gz",
+                "mother": "/tmp/mom.dfna.gz",
+                "father": "/tmp/dad.dfna.gz",
+            },
+        ),
+    ]
+    for idx, (old_cmd, _new_cmd, old_op, _new_op, params) in enumerate(cases):
+        (tmp_path / f"case-{idx}.manifest.json").write_text(
+            json.dumps(_manifest(old_cmd, provenance={"params": dict(params)})),
+            encoding="utf-8",
+        )
+        job = _job_doc(f"job-{idx}", old_op, old_cmd)
+        job["params"] = dict(params)
+        (tmp_path / f"job-{idx}.json").write_text(json.dumps(job), encoding="utf-8")
+
+    journal_path = tmp_path / "workflow.steps.json"
+    journal_path.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.steps/1",
+                "workflow": "workflow run",
+                "steps": {
+                    "s_cmp": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "raw",
+                                "compare",
+                                "--input",
+                                "/tmp/a.dfna.gz",
+                                "--input2",
+                                "/tmp/b.dfna.gz",
+                            ]
+                        },
+                    },
+                    "s_phase": {
+                        "status": "complete",
+                        "params": {
+                            "command": [
+                                "raw",
+                                "phase",
+                                "--input",
+                                "/tmp/child.dfna.gz",
+                                "--mother",
+                                "/tmp/mom.dfna.gz",
+                            ]
+                        },
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    report_path = tmp_path / "report.manifest.json"
+    report_path.write_text(
+        json.dumps(
+            {
+                "schema": REPORT_SCHEMA,
+                "sections": {
+                    "overview": {
+                        "missing": [
+                            {
+                                "command": "wgsextract raw compare --input /tmp/a.dfna.gz --input2 /tmp/b.dfna.gz"
+                            },
+                            {
+                                "command": "wgsextract raw phase --input /tmp/child.dfna.gz --mother /tmp/mom.dfna.gz"
+                            },
+                        ]
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    summary = migrate_paths([tmp_path])
+    assert summary.rewritten == len(cases) * 2 + 2
+
+    from wgsextract_cli.server.operations import find as find_op
+
+    for idx, (_old_cmd, new_cmd, _old_op, new_op, params) in enumerate(cases):
+        manifest = json.loads(
+            (tmp_path / f"case-{idx}.manifest.json").read_text(encoding="utf-8")
+        )
+        assert manifest["command"] == new_cmd
+        job = json.loads((tmp_path / f"job-{idx}.json").read_text(encoding="utf-8"))
+        assert job["op"] == new_op
+        assert job["result"]["command"] == new_cmd
+        assert job["params"] == params
+        path_guard.params_from_json(find_op(new_op), job["params"]).preflight()
+
+    migrated_journal = json.loads(journal_path.read_text(encoding="utf-8"))
+    assert migrated_journal["steps"]["s_cmp"]["params"]["command"][:2] == [
+        "consensus",
+        "compare",
+    ]
+    assert migrated_journal["steps"]["s_phase"]["params"]["command"][:2] == [
+        "consensus",
+        "phase",
+    ]
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    commands = [item["command"] for item in report["sections"]["overview"]["missing"]]
+    assert commands == [
+        "wgsextract consensus compare --input /tmp/a.dfna.gz --input2 /tmp/b.dfna.gz",
+        "wgsextract consensus phase --input /tmp/child.dfna.gz --mother /tmp/mom.dfna.gz",
     ]
     assert migrate_paths([tmp_path]).rewritten == 0

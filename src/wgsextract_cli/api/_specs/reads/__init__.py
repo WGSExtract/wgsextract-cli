@@ -37,6 +37,9 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "ReadsSubsetParams": (".files", "ReadsSubsetParams"),
     "ReadsUnindexParams": (".files", "ReadsUnindexParams"),
     "ReadsUnsortParams": (".files", "ReadsUnsortParams"),
+    "ExtractRegionParams": (".region", "ExtractRegionParams"),
+    "REGION_FORMATS": (".region", "REGION_FORMATS"),
+    "REGION_TARGETS": (".region", "REGION_TARGETS"),
 }
 __all__ = list(_LAZY_EXPORTS)
 
@@ -133,6 +136,15 @@ if TYPE_CHECKING:
     )
     from .files import (
         ReadsUnsortParams as ReadsUnsortParams,
+    )
+    from .region import (
+        REGION_FORMATS as REGION_FORMATS,
+    )
+    from .region import (
+        REGION_TARGETS as REGION_TARGETS,
+    )
+    from .region import (
+        ExtractRegionParams as ExtractRegionParams,
     )
 else:
 
