@@ -1,10 +1,7 @@
 <script lang="ts">
   import type { ResolvedAppRoute } from "../app-routing.ts";
-  import Ancestry from "../guided/Ancestry.svelte";
-  import Convert from "../guided/Convert.svelte";
-  import DnaTest from "../guided/DnaTest.svelte";
-  import GenomeExport from "../guided/GenomeExport.svelte";
-  import HirisPlex from "../guided/HirisPlex.svelte";
+  import LazyView from "../LazyView.svelte";
+  import { makeLazy } from "../route-loaders.ts";
   import type { ParsedRoute } from "../router.ts";
   import { text } from "../strings.ts";
   import type { GuidedState, TaskHeading } from "./guided-state.ts";
@@ -14,6 +11,12 @@
   import type { ToolContext } from "./task-tools.ts";
   import TaskPage from "./TaskPage.svelte";
   import TasksPage from "./TasksPage.svelte";
+
+  const AncestryView = makeLazy(() => import("../guided/Ancestry.svelte"));
+  const ConvertView = makeLazy(() => import("../guided/Convert.svelte"));
+  const DnaTestView = makeLazy(() => import("../guided/DnaTest.svelte"));
+  const GenomeExportView = makeLazy(() => import("../guided/GenomeExport.svelte"));
+  const HirisPlexView = makeLazy(() => import("../guided/HirisPlex.svelte"));
 
   // The Tasks page, a task page or the Gene page, from the app's resolved route.
   let {
@@ -37,63 +40,83 @@
 {#snippet guidedPage(kind: Exclude<TaskPageKind, "tools">, header: TaskHeading)}
   {#if kind === "dna-test"}
     {#key resolved.dnaFormKey}
-      <DnaTest
-        {header}
-        person={resolved.taskPerson}
-        fileId={resolved.taskFile}
-        formKey={resolved.dnaFormKey}
-        sources={guided.dnaSources}
-        submissions={guided.dnaSubmissions}
-        api={guided.api}
-        demo={guided.demo}
-      />
+      <LazyView loader={DnaTestView} loadingLabel={text.loading}>
+        {#snippet children(DnaTest)}
+          <DnaTest
+            {header}
+            person={resolved.taskPerson}
+            fileId={resolved.taskFile}
+            formKey={resolved.dnaFormKey}
+            sources={guided.dnaSources}
+            submissions={guided.dnaSubmissions}
+            api={guided.api}
+            demo={guided.demo}
+          />
+        {/snippet}
+      </LazyView>
     {/key}
   {:else if kind === "convert"}
     {#key parsed.path}
-      <Convert
-        {header}
-        person={resolved.taskPerson}
-        fileId={resolved.taskFile}
-        submissions={guided.conversions}
-        followUps={guided.conversionFollowUps}
-        trackConversion={guided.trackConversion}
-        installed={guided.installed}
-        historyRevision={guided.historyRevision}
-      />
+      <LazyView loader={ConvertView} loadingLabel={text.loading}>
+        {#snippet children(Convert)}
+          <Convert
+            {header}
+            person={resolved.taskPerson}
+            fileId={resolved.taskFile}
+            submissions={guided.conversions}
+            followUps={guided.conversionFollowUps}
+            trackConversion={guided.trackConversion}
+            installed={guided.installed}
+            historyRevision={guided.historyRevision}
+          />
+        {/snippet}
+      </LazyView>
     {/key}
   {:else if kind === "yfull" || kind === "dfasta"}
     {#key parsed.path}
-      <GenomeExport
-        {kind}
-        {header}
-        person={resolved.taskPerson}
-        fileId={resolved.taskFile}
-        runs={guided.exportRuns}
-        installed={guided.installed}
-        historyRevision={guided.historyRevision}
-      />
+      <LazyView loader={GenomeExportView} loadingLabel={text.loading}>
+        {#snippet children(GenomeExport)}
+          <GenomeExport
+            {kind}
+            {header}
+            person={resolved.taskPerson}
+            fileId={resolved.taskFile}
+            runs={guided.exportRuns}
+            installed={guided.installed}
+            historyRevision={guided.historyRevision}
+          />
+        {/snippet}
+      </LazyView>
     {/key}
   {:else if kind === "hirisplex-s"}
     {#key parsed.path}
-      <HirisPlex
-        {header}
-        person={resolved.taskPerson}
-        fileId={resolved.taskFile}
-        installed={guided.installed}
-        historyRevision={guided.historyRevision}
-        submissions={guided.hirisplexSubmissions}
-      />
+      <LazyView loader={HirisPlexView} loadingLabel={text.loading}>
+        {#snippet children(HirisPlex)}
+          <HirisPlex
+            {header}
+            person={resolved.taskPerson}
+            fileId={resolved.taskFile}
+            installed={guided.installed}
+            historyRevision={guided.historyRevision}
+            submissions={guided.hirisplexSubmissions}
+          />
+        {/snippet}
+      </LazyView>
     {/key}
   {:else}
     {#key parsed.path}
-      <Ancestry
-        {header}
-        person={resolved.taskPerson}
-        fileId={resolved.taskFile}
-        runs={guided.ancestryRuns}
-        installed={guided.installed}
-        historyRevision={guided.historyRevision}
-      />
+      <LazyView loader={AncestryView} loadingLabel={text.loading}>
+        {#snippet children(Ancestry)}
+          <Ancestry
+            {header}
+            person={resolved.taskPerson}
+            fileId={resolved.taskFile}
+            runs={guided.ancestryRuns}
+            installed={guided.installed}
+            historyRevision={guided.historyRevision}
+          />
+        {/snippet}
+      </LazyView>
     {/key}
   {/if}
 {/snippet}

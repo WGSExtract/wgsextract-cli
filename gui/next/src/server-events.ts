@@ -1,6 +1,6 @@
-import { desktopFetch } from "./desktop-api.ts";
+import { desktopFetch, type ApiPath } from "./desktop-api.ts";
 
-type EventHandler = (event: string, data: string) => void;
+export type EventHandler = (event: string, data: string, id?: string) => void;
 
 export type ServerEventStopReason = "client_error" | "exhausted";
 
@@ -8,16 +8,107 @@ export interface ServerEventOptions {
   baseDelayMs?: number;
   maxDelayMs?: number;
   maxAttempts?: number;
-  onStop?: (reason: ServerEventStopReason) => void;
+  headerTimeoutMs?: number;
+  heartbeatTimeoutMs?: number;
+  token?: string | false;
+  lastEventId?: string;
+  onOpen?: () => void;
+  onHealthy?: () => void;
+  onStop?: (reason: ServerEventStopReason, status?: number) => void;
+}
+
+export interface StreamOnceOptions {
+  signal: AbortSignal;
+  headerTimeoutMs?: number;
+  heartbeatTimeoutMs?: number;
+  token?: string | false;
+  lastEventId?: string;
+  onOpen?: () => void;
+  onHealthy?: () => void;
+  onUnauthorized?: () => void;
 }
 
 const DEFAULT_BASE_DELAY_MS = 1_000;
 const DEFAULT_MAX_DELAY_MS = 30_000;
 const DEFAULT_MAX_ATTEMPTS = 8;
+const MAX_SSE_BUFFER_CHARS = 256_000;
+
+/**
+ * Open a single SSE connection and stream parsed frames until EOF, abort, or timeout.
+ * Shared canonical SSE parser used by both global and per-job streams.
+ */
+export async function streamServerEventsOnce(
+  path: ApiPath,
+  onEvent: EventHandler,
+  options: StreamOnceOptions
+): Promise<{ status: number; contentType: string; lastId?: string }> {
+  const { signal, headerTimeoutMs, heartbeatTimeoutMs, token, onOpen, onHealthy } = options;
+  const streamController = new AbortController();
+  const onCallerAbort = () => streamController.abort(signal.reason);
+  if (signal.aborted) {
+    streamController.abort(signal.reason);
+  } else {
+    signal.addEventListener("abort", onCallerAbort, { once: true });
+  }
+  let headerTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastId = options.lastEventId;
+  try {
+    if (headerTimeoutMs && headerTimeoutMs > 0) {
+      headerTimer = setTimeout(() => {
+        streamController.abort(new Error("Event stream timed out waiting for headers"));
+      }, headerTimeoutMs);
+    }
+    let response: Response;
+    try {
+      response = await desktopFetch(path, {
+        signal: streamController.signal,
+        token,
+        timeoutMs: null,
+        headers: {
+          accept: "text/event-stream",
+          ...(lastId ? { "last-event-id": lastId } : {}),
+        },
+      });
+    } finally {
+      clearTimeout(headerTimer);
+      headerTimer = undefined;
+    }
+    const contentType = response.headers.get("content-type")?.split(";", 1)[0]?.trim() ?? "";
+    if (!response.ok) {
+      if (response.status === 401) options.onUnauthorized?.();
+      await response.body?.cancel();
+      return { status: response.status, contentType, lastId };
+    }
+    if (!response.body) {
+      return { status: response.status, contentType, lastId };
+    }
+    if (contentType && contentType !== "text/event-stream") {
+      await response.body.cancel();
+      return { status: response.status, contentType, lastId };
+    }
+    onOpen?.();
+    await readEventStream(
+      response.body,
+      streamController,
+      onEvent,
+      (id) => {
+        lastId = id;
+      },
+      () => {
+        onHealthy?.();
+      },
+      heartbeatTimeoutMs
+    );
+    return { status: response.status, contentType, lastId };
+  } finally {
+    clearTimeout(headerTimer);
+    signal.removeEventListener("abort", onCallerAbort);
+  }
+}
 
 /** EventSource cannot carry the existing shell token. Keep the resume cursor in a header, never the URL. */
 export function watchServerEvents(
-  path: `/v1/${string}`,
+  path: ApiPath,
   onEvent: EventHandler,
   onDisconnect: () => void,
   options: ServerEventOptions = {}
@@ -27,41 +118,32 @@ export function watchServerEvents(
   const maxAttempts = Math.max(0, options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS);
   const scope = new AbortController();
   const { signal } = scope;
-  let cursor = "";
+  let cursor = options.lastEventId ?? "";
   let wake: ReturnType<typeof setTimeout> | undefined;
   let failures = 0;
 
   async function connect() {
     try {
-      const response = await desktopFetch(path, {
+      const result = await streamServerEventsOnce(path, onEvent, {
         signal,
-        headers: { accept: "text/event-stream", ...(cursor ? { "last-event-id": cursor } : {}) },
+        headerTimeoutMs: options.headerTimeoutMs,
+        heartbeatTimeoutMs: options.heartbeatTimeoutMs,
+        token: options.token,
+        lastEventId: cursor || undefined,
+        onOpen: options.onOpen,
+        onHealthy: () => {
+          failures = 0;
+          options.onHealthy?.();
+        },
       });
-      if (
-        !response.ok ||
-        response.headers.get("content-type")?.split(";", 1)[0] !== "text/event-stream" ||
-        !response.body
-      ) {
-        await response.body?.cancel();
-        if (response.status < 500) {
-          if (!signal.aborted) {
-            onDisconnect();
-            if (!signal.aborted) options.onStop?.("client_error");
-          }
+      if (result.lastId) cursor = result.lastId;
+      const isStream = result.contentType === "text/event-stream";
+      if (!signal.aborted && (result.status < 200 || result.status >= 300 || !isStream)) {
+        if (result.status > 0 && result.status < 500) {
+          onDisconnect();
+          if (!signal.aborted) options.onStop?.("client_error", result.status);
           return;
         }
-      } else {
-        await readEvents(
-          response.body,
-          signal,
-          onEvent,
-          (id) => {
-            cursor = id;
-          },
-          () => {
-            failures = 0;
-          }
-        );
       }
     } catch {
       /* Reconcile after disconnect; abort just stops the stream. */
@@ -87,24 +169,46 @@ export function watchServerEvents(
   };
 }
 
-async function readEvents(
+async function readEventStream(
   body: ReadableStream<Uint8Array>,
-  signal: AbortSignal,
+  streamController: AbortController,
   onEvent: EventHandler,
   onID: (id: string) => void,
-  onHealthy: () => void
+  onHealthy: () => void,
+  heartbeatTimeoutMs?: number
 ): Promise<void> {
+  const { signal } = streamController;
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let pending = "";
   let event = "";
   let id: string | undefined;
   let data: string[] = [];
+  let heartbeatTimer: ReturnType<typeof setTimeout> | undefined;
+  let stalledError: Error | undefined;
+
+  const armHeartbeat = () => {
+    clearTimeout(heartbeatTimer);
+    if (!heartbeatTimeoutMs || heartbeatTimeoutMs <= 0) return;
+    heartbeatTimer = setTimeout(() => {
+      stalledError = new Error("Job event stream stalled");
+      streamController.abort(stalledError);
+      void reader.cancel(stalledError).catch(() => undefined);
+    }, heartbeatTimeoutMs);
+  };
+
   try {
     while (!signal.aborted) {
+      armHeartbeat();
       const chunk = await reader.read();
+      clearTimeout(heartbeatTimer);
+      heartbeatTimer = undefined;
+      if (stalledError) throw stalledError;
       if (chunk.done) return;
       pending += decoder.decode(chunk.value, { stream: true });
+      if (pending.length > MAX_SSE_BUFFER_CHARS) {
+        throw new Error("Job event exceeded the stream limit");
+      }
       let end: RegExpExecArray | null;
       // A CR at the end of a chunk may be the first half of a CRLF.
       while (!signal.aborted && (end = /\r\n|\n|\r(?!$)/.exec(pending))) {
@@ -114,7 +218,7 @@ async function readEvents(
           if (id !== undefined) onID(id);
           if (data.length) {
             onHealthy();
-            onEvent(event || "message", data.join("\n"));
+            onEvent(event || "message", data.join("\n"), id);
           }
           event = "";
           data = [];
@@ -133,6 +237,8 @@ async function readEvents(
       }
     }
   } finally {
+    clearTimeout(heartbeatTimer);
+    heartbeatTimer = undefined;
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }

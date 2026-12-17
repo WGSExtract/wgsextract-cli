@@ -79,10 +79,10 @@ def bundle_paths() -> list[str]:
 
 def lint(_: str) -> list[Command]:
     return [
+        npm("run", "check"),
         npm_next("run", "format:check"),
         npm_next("run", "lint"),
         npm_next("run", "typecheck"),
-        npm("run", "check"),
         [
             "node",
             f"{APP_DIR}/scripts/run-daemon.mjs",
@@ -92,6 +92,7 @@ def lint(_: str) -> list[Command]:
         ],
         python("tools/localization/lint_locales.py", "--strict"),
         python("tools/localization/lint_next_locales.py"),
+        python("scripts/gen_classic_labels.py", "--check"),
         python("-m", "ruff", "check", "tools", "scripts", "tests"),
         [
             "npx",

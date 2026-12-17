@@ -5,7 +5,7 @@
   import { lineageLinkUrl } from "../../../../app/shared/lineage-links.ts";
   import { licenseTermsUrl } from "../../../../app/shared/policy.ts";
   import { desktopLocation } from "../../desktop-location.ts";
-  import { desktopToken } from "../../settings/api.ts";
+  import { desktopFetch, desktopToken } from "../../desktop-api.ts";
   import { resolveExternalLinkAction } from "./external-link-mode.ts";
   import { text } from "./text.ts";
 
@@ -70,13 +70,9 @@
     }
     if (tab) tab.opener = null;
     try {
-      const response = await fetch(tab ? "/api/next/docs/link" : "/api/docs/open", {
+      const response = await desktopFetch(tab ? "/api/next/docs/link" : "/api/docs/open", {
         method: "POST",
-        redirect: "error",
-        headers: {
-          "content-type": "application/json",
-          ...(token ? { "x-gfc-token": token } : {}),
-        },
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({ url: target.href }),
       });
       if (!response.ok) {

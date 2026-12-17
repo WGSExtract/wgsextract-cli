@@ -97,7 +97,7 @@ test("#2682: checkToolInventory streams NDJSON progress and falls back cleanly t
       { checked: 55, total: 55, group: "optional" },
     ]
   );
-  assert.match(String((receivedHeaders[0] as Record<string, string>)?.accept ?? ""), /application\/x-ndjson/);
+  assert.match(new Headers(receivedHeaders[0]).get("accept") ?? "", /application\/x-ndjson/);
 
   globalThis.fetch = () =>
     Promise.resolve(

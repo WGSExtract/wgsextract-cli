@@ -547,3 +547,191 @@ func TestRemoteSessionRedactionAndRevocationDisconnectsNativeSSE(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeNextLogIncrementalRange(t *testing.T) {
+	t.Parallel()
+	stateDir := t.TempDir()
+	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+		StateDir:    stateDir,
+		MaxJobs:     1,
+		CancelGrace: time.Second,
+		Spawner: &serverFakeSpawner{
+			handler: func(spec jobs.WorkerLaunchSpec) jobs.WorkerProcess {
+				return newServerFakeWorker(func(_ jobs.WorkerRequest, _ io.Reader, stdout io.Writer, _ <-chan struct{}) int {
+					fmt.Fprintln(stdout, `{"event":"result","result":{"status":"ok","exit_code":0}}`)
+					return 0
+				})
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer mgr.Close(context.Background())
+
+	srv, err := New(Config{APIToken: testDesktopToken, NativeJobManager: mgr})
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	defer srv.Close()
+	ts, _ := startDesktopTestServer(t, srv)
+
+	snap, err := mgr.Submit(jobs.SubmitRequest{Op: "qc/coverage"})
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	jobID := snap.ID()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if got, gerr := mgr.Get(jobID); gerr == nil && got.Done() {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	logPath := filepath.Join(stateDir, "jobs", jobID+".log")
+	if err := os.WriteFile(logPath, []byte("line one\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	req1, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/next/jobs/"+jobID+"/log", nil)
+	req1.Header.Set(auth.APITokenHeader, testDesktopToken)
+	resp1, err := ts.Client().Do(req1)
+	if err != nil {
+		t.Fatalf("GET initial log: %v", err)
+	}
+	body1, _ := io.ReadAll(resp1.Body)
+	resp1.Body.Close()
+	if resp1.StatusCode != http.StatusOK || string(body1) != "line one\n" {
+		t.Fatalf("initial log status=%d body=%q", resp1.StatusCode, string(body1))
+	}
+	offset1 := resp1.Header.Get("X-WGSE-Log-Offset")
+	if offset1 != "9" || resp1.Header.Get("Accept-Ranges") != "bytes" {
+		t.Fatalf("initial headers offset=%q accept-ranges=%q", offset1, resp1.Header.Get("Accept-Ranges"))
+	}
+
+	// Unchanged offset -> 416 with Content-Range: bytes */9
+	req2, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/next/jobs/"+jobID+"/log", nil)
+	req2.Header.Set(auth.APITokenHeader, testDesktopToken)
+	req2.Header.Set("Range", "bytes=9-")
+	resp2, err := ts.Client().Do(req2)
+	if err != nil {
+		t.Fatalf("GET unchanged range: %v", err)
+	}
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusRequestedRangeNotSatisfiable || resp2.Header.Get("Content-Range") != "bytes */9" {
+		t.Fatalf("unchanged range status=%d content-range=%q", resp2.StatusCode, resp2.Header.Get("Content-Range"))
+	}
+
+	// Append new bytes -> 206 Partial Content with only the delta
+	f, err := os.OpenFile(logPath, os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatalf("OpenFile: %v", err)
+	}
+	if _, err := f.WriteString("line two\r\n"); err != nil {
+		f.Close()
+		t.Fatalf("append: %v", err)
+	}
+	f.Close()
+
+	req3, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/next/jobs/"+jobID+"/log", nil)
+	req3.Header.Set(auth.APITokenHeader, testDesktopToken)
+	req3.Header.Set("Range", "bytes=9-")
+	resp3, err := ts.Client().Do(req3)
+	if err != nil {
+		t.Fatalf("GET delta range: %v", err)
+	}
+	body3, _ := io.ReadAll(resp3.Body)
+	resp3.Body.Close()
+	if resp3.StatusCode != http.StatusPartialContent || string(body3) != "line two\n" {
+		t.Fatalf("delta range status=%d body=%q", resp3.StatusCode, string(body3))
+	}
+	if resp3.Header.Get("X-WGSE-Log-Offset") != "19" || resp3.Header.Get("Content-Range") != "bytes 9-18/19" {
+		t.Fatalf("delta headers offset=%q content-range=%q", resp3.Header.Get("X-WGSE-Log-Offset"), resp3.Header.Get("Content-Range"))
+	}
+}
+
+func TestNativeJobsListETagAndPagination(t *testing.T) {
+	t.Parallel()
+	mgr, err := jobs.NewManager(jobs.ManagerOptions{
+		StateDir:    t.TempDir(),
+		MaxJobs:     1,
+		CancelGrace: time.Second,
+		Spawner: &serverFakeSpawner{
+			handler: func(spec jobs.WorkerLaunchSpec) jobs.WorkerProcess {
+				return newServerFakeWorker(func(_ jobs.WorkerRequest, _ io.Reader, stdout io.Writer, _ <-chan struct{}) int {
+					fmt.Fprintln(stdout, `{"event":"result","result":{"status":"ok","exit_code":0}}`)
+					return 0
+				})
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer mgr.Close(context.Background())
+
+	srv, err := New(Config{APIToken: testDesktopToken, NativeJobManager: mgr})
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	defer srv.Close()
+	ts, _ := startDesktopTestServer(t, srv)
+
+	s1, err := mgr.Submit(jobs.SubmitRequest{Op: "qc/coverage"})
+	if err != nil {
+		t.Fatalf("Submit 1: %v", err)
+	}
+	s2, err := mgr.Submit(jobs.SubmitRequest{Op: "lineage/y"})
+	if err != nil {
+		t.Fatalf("Submit 2: %v", err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		g1, e1 := mgr.Get(s1.ID())
+		g2, e2 := mgr.Get(s2.ID())
+		if e1 == nil && e2 == nil && g1.Done() && g2.Done() {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	for _, endpoint := range []string{"/api/next/jobs?detail=1", "/v1/jobs?detail=1"} {
+		req1, _ := http.NewRequest(http.MethodGet, ts.URL+endpoint, nil)
+		req1.Header.Set(auth.APITokenHeader, testDesktopToken)
+		resp1, err := ts.Client().Do(req1)
+		if err != nil {
+			t.Fatalf("GET %s: %v", endpoint, err)
+		}
+		resp1.Body.Close()
+		etag := resp1.Header.Get("ETag")
+		if resp1.StatusCode != http.StatusOK || etag == "" {
+			t.Fatalf("GET %s status=%d etag=%q", endpoint, resp1.StatusCode, etag)
+		}
+
+		req2, _ := http.NewRequest(http.MethodGet, ts.URL+endpoint, nil)
+		req2.Header.Set(auth.APITokenHeader, testDesktopToken)
+		req2.Header.Set("If-None-Match", etag)
+		resp2, err := ts.Client().Do(req2)
+		if err != nil {
+			t.Fatalf("conditional GET %s: %v", endpoint, err)
+		}
+		body2, _ := io.ReadAll(resp2.Body)
+		resp2.Body.Close()
+		if resp2.StatusCode != http.StatusNotModified || len(body2) != 0 {
+			t.Fatalf("conditional GET %s status=%d len=%d", endpoint, resp2.StatusCode, len(body2))
+		}
+	}
+
+	// Pagination returns 1 item and marks complete=false when more exist.
+	respPage, pageBody := doJSON(t, ts.Client(), http.MethodGet, ts.URL+"/api/next/jobs?limit=1&offset=0", nil, map[string]string{
+		auth.APITokenHeader: testDesktopToken,
+	})
+	if respPage.StatusCode != http.StatusOK {
+		t.Fatalf("paged status=%d", respPage.StatusCode)
+	}
+	listed, _ := pageBody["jobs"].([]any)
+	if len(listed) != 1 || pageBody["complete"] != false {
+		t.Fatalf("paged jobs len=%d complete=%v, want 1 and false", len(listed), pageBody["complete"])
+	}
+}

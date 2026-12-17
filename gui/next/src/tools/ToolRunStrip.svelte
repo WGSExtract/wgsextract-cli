@@ -3,7 +3,9 @@
   import { onMount } from "svelte";
   import { fraction, type Job, type JobsApi } from "../jobs/api.ts";
   import { getProgressClaims } from "../jobs/progress-claims.svelte.ts";
+  import { sharedJobsStore } from "../jobs/store.svelte.ts";
   import { duration, elapsed, jobHref, percent } from "../jobs/format.ts";
+  import { pollWhileVisible, tickWhileVisible } from "../poll-visible.ts";
   import { savedRecipeSelector, savedRecipeSlug } from "../jobs/details.ts";
   import { resultHeadline } from "../jobs/result-headline.ts";
   import JobLog from "../jobs/JobLog.svelte";
@@ -38,64 +40,98 @@
     file?: GenomeFile;
   } = $props();
   const scope = new AbortController();
+  const jobsStore = sharedJobsStore();
   let current = $state<Job & { result?: ToolJob["result"] }>();
   let now = $state(Date.now());
   let unavailable = $state(false);
   let stopping = $state(false);
   let stopError = $state("");
   let confirm: HTMLDialogElement;
-  let timer: ReturnType<typeof setTimeout>;
-  const running = $derived(current?.status === "running");
+  const liveJob = $derived(jobsStore?.jobs.get(id));
+  const merged = $derived.by(() => {
+    if (!current) return liveJob && liveJob.op === op ? liveJob : undefined;
+    if (!liveJob || liveJob.op !== op) return current;
+    const progress = jobsStore?.progress(liveJob) ?? liveJob.progress ?? current.progress;
+    return { ...current, ...liveJob, progress, result: current.result ?? liveJob.result };
+  });
+  const running = $derived(merged?.status === "running");
   const progressClaims = getProgressClaims();
   $effect(() => (!unavailable && running ? progressClaims.claim(id) : undefined));
-  const active = $derived(current?.status === "queued" || running);
-  const timeRunning = $derived(current && elapsed(current.started, current.finished ?? now));
-  const measured = $derived(fraction(current?.progress));
-  const summaryOutput = $derived(resultHeadline(current) ?? output);
-  const yCall = $derived(op === "lineage/y" ? current?.result?.metrics?.haplogroup : undefined);
-  const historic = $derived(current && historicYResultNotice(current, person, file));
-  const forceNote = $derived(yResultForceNote(current));
-  const stopped = $derived(current?.status === "cancelled");
-  const interrupted = $derived(current?.status === "interrupted");
-  const receiptSlug = $derived((current && savedRecipeSlug(current)) ?? slug);
-  const receiptSelector = $derived(current && savedRecipeSelector(current));
-  const savedSeconds = $derived(current?.result?.provenance?.elapsed_s);
+  const active = $derived(merged?.status === "queued" || running);
+  const timeRunning = $derived(merged && elapsed(merged.started, merged.finished ?? now));
+  const measured = $derived(fraction(merged?.progress));
+  const summaryOutput = $derived(resultHeadline(merged) ?? output);
+  const yCall = $derived(op === "lineage/y" ? merged?.result?.metrics?.haplogroup : undefined);
+  const historic = $derived(merged && historicYResultNotice(merged, person, file));
+  const forceNote = $derived(yResultForceNote(merged));
+  const stopped = $derived(merged?.status === "cancelled");
+  const interrupted = $derived(merged?.status === "interrupted");
+  const receiptSlug = $derived((merged && savedRecipeSlug(merged)) ?? slug);
+  const receiptSelector = $derived(merged && savedRecipeSelector(merged));
+  const savedSeconds = $derived(merged?.result?.provenance?.elapsed_s);
   const finishedTime = $derived(
-    current?.finished && timeRunning
+    merged?.finished && timeRunning
       ? timeRunning
       : typeof savedSeconds === "number" && Number.isFinite(savedSeconds) && savedSeconds >= 0
         ? duration(savedSeconds)
         : undefined
   );
-  async function load() {
-    clearTimeout(timer);
+  async function load(signal: AbortSignal = scope.signal): Promise<boolean> {
     try {
-      const result = await api.get(id, scope.signal);
-      if (scope.signal.aborted) return;
+      const result = await api.get(id, signal);
+      if (signal.aborted) return false;
       if (result.id !== id || result.op !== op) {
         unavailable = true;
-        return;
+        return false;
       }
       current = result;
       unavailable = false;
-      if (["queued", "running", "cancelling"].includes(result.status)) timer = setTimeout(load, 1200);
+      return ["queued", "running", "cancelling"].includes(result.status);
     } catch {
-      if (!scope.signal.aborted) {
-        unavailable = true;
-        timer = setTimeout(load, 2500);
-      }
+      if (!signal.aborted) unavailable = true;
+      return true;
     }
   }
 
   onMount(() => {
-    void load();
-    const clock = setInterval(() => {
+    const stopClock = tickWhileVisible(() => {
       now = Date.now();
     }, 1000);
+    let stopPoll: (() => void) | undefined;
+    let unsubStore: (() => void) | undefined;
+    if (jobsStore) {
+      void load();
+      unsubStore = jobsStore.subscribeJob(id, {
+        onProgress(progress) {
+          if (current) current = { ...current, progress };
+        },
+        onStatus(status) {
+          if (status !== "queued" && status !== "running" && status !== "cancelling") {
+            void load();
+          }
+        },
+        onSnapshot(job) {
+          if (job && job.op === op && !["queued", "running"].includes(job.status) && !current?.result) {
+            void load();
+          }
+        },
+      });
+    } else {
+      stopPoll = pollWhileVisible(
+        async (signal) => {
+          const keepGoing = await load(signal);
+          if (!keepGoing) return null;
+          return unavailable ? 2500 : 1200;
+        },
+        1200,
+        { signal: scope.signal }
+      );
+    }
     return () => {
       scope.abort();
-      clearTimeout(timer);
-      clearInterval(clock);
+      unsubStore?.();
+      stopPoll?.();
+      stopClock();
     };
   });
 

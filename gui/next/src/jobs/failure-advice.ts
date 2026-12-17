@@ -1,3 +1,4 @@
+import type { FailureAdvice } from "../../../app/shared/generated/server-transport.ts";
 import { onlineOnlyPolicy, yDnaSexGatePolicy } from "../../../app/shared/policy.ts";
 import { formatList, message } from "../locale.ts";
 import type { Diagnostic } from "../tools/api.ts";
@@ -5,21 +6,7 @@ import type { Diagnostic } from "../tools/api.ts";
 const onlineOnly = onlineOnlyPolicy();
 const ySexGate = yDnaSexGatePolicy();
 
-export type FailureAdvice = {
-  reason:
-    | "missing_tool"
-    | "reference_missing"
-    | "reference_mismatch"
-    | "input_unreadable"
-    | "no_y_markers"
-    | "disk_full"
-    | "memory"
-    | "killed"
-    | "interrupted"
-    | "public_data"
-    | "offline";
-  tools?: string[];
-};
+export type { FailureAdvice };
 
 const reasons: Partial<Record<string, FailureAdvice["reason"]>> = {
   missing_dependency: "missing_tool",

@@ -6,7 +6,7 @@
 > This README and [`devdocs/`](devdocs/README.md) are oriented toward developers,
 > bundle authors and packagers.
 
-WGS Extract GUI turns a portable CLI-tool bundle into an installable desktop app for Windows, macOS, and Linux. It is one TypeScript app: a Web UI and a local Node backend, packaged as a native desktop app with [Tauri](https://tauri.app).
+WGS Extract GUI turns a portable CLI-tool bundle into an installable desktop app for Windows, macOS, and Linux. It pairs TypeScript Web UIs (the default Svelte New UI in `gui/next/` and the Classic client in `gui/app/web/src/client/`) with a local Go daemon (`../daemon/`, built as `wgsextractd`), packaged as a native desktop app with [Tauri](https://tauri.app).
 
 ![WGS Extract GUI running the WGS Extract example bundle (BAM / CRAM page, dark mode)](docs/readme-screenshot.png)
 
@@ -25,9 +25,10 @@ the desktop backend; it retains the server token and proxies selected file range
 
 | Path | Contents |
 | --- | --- |
-| `app/shared` | Runtime shared by client and server: rendering, localization, types. |
-| `app/web/src/server` | Node backend: bundle loading, setup, action execution, config. |
-| `app/web/src/client` | Browser UI. |
+| `next/` | Default Svelte 5 New UI (`/next/`). |
+| `app/shared` | Runtime shared by client and build tools: rendering, localization, generated server transport types. |
+| `../daemon/` | Local Go daemon (`wgsextractd`): serves `/next/` and `/classic/`, native job manager, bundle loading, setup, action execution, config. |
+| `app/web/src/client` | Classic browser UI (`/classic/`). |
 | `app/web/packagers/tauri` | Tauri desktop shell (Rust): window, menus, native pickers, updater. |
 | `examples/` | Example bundles. |
 | `resources/` | Built-in localized strings and icon map. |

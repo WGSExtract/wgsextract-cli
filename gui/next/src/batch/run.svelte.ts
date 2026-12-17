@@ -1,6 +1,16 @@
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { type Job } from "../jobs/api.ts";
-import { ApiError, estimate, lookupJob, newJobId, start, startAnalysisBatch, type Diagnostic } from "../tools/api.ts";
+import { pollWhileVisible } from "../poll-visible.ts";
+import {
+  ApiError,
+  estimate,
+  lookupJob,
+  newJobId,
+  start,
+  startAnalysisBatch,
+  type Diagnostic,
+  type ToolJob,
+} from "../tools/api.ts";
 import type { Params } from "../tools/schema.ts";
 import type { BatchItem, BatchPlan } from "./plan.ts";
 import { eligibleItems } from "./plan.ts";
@@ -32,7 +42,8 @@ export function createBatchRun(
   jobs: () => ReadonlyMap<string, Job>,
   refreshJobs: () => void,
   isCurrent: (item: BatchItem) => boolean,
-  cancelJob: (id: string) => Promise<unknown>
+  cancelJob: (id: string) => Promise<unknown>,
+  waitForJob: (id: string, signal: AbortSignal) => Promise<Job | ToolJob> = waitForBatchJob
 ) {
   let plan = $state.raw<BatchPlan>();
   let submissionsPending = $state(false);
@@ -268,7 +279,7 @@ export function createBatchRun(
               earlierQueryPending =
                 submission?.state !== "submitted" ||
                 signal.aborted ||
-                !(await waitForBatchJob(jobId, AbortSignal.any([signal, AbortSignal.timeout(120_000)])).catch(
+                !(await waitForJob(jobId, AbortSignal.any([signal, AbortSignal.timeout(120_000)])).catch(
                   () => undefined
                 ));
             }
@@ -367,10 +378,43 @@ export function createBatchRun(
   };
 }
 
-export async function waitForBatchJob(id: string, signal: AbortSignal) {
-  for (;;) {
-    const job = await lookupJob(id, AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
-    if (!["queued", "running", "cancelling"].includes(job.status)) return job;
-    await new Promise<void>((resolve) => setTimeout(resolve, 750));
+export function waitForBatchJob(id: string, signal: AbortSignal): Promise<ToolJob> {
+  if (signal.aborted) {
+    return Promise.reject(signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError"));
   }
+  return new Promise<ToolJob>((resolve, reject) => {
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      stop();
+      reject(signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError"));
+    };
+    const stop = pollWhileVisible(
+      async (pollSignal) => {
+        try {
+          const job = await lookupJob(id, AbortSignal.any([pollSignal, AbortSignal.timeout(15_000)]));
+          if (!["queued", "running", "cancelling"].includes(job.status)) {
+            if (!settled) {
+              settled = true;
+              signal.removeEventListener("abort", onAbort);
+              resolve(job);
+            }
+            return null;
+          }
+          return 750;
+        } catch (error) {
+          if (!settled) {
+            settled = true;
+            signal.removeEventListener("abort", onAbort);
+            reject(error instanceof Error ? error : new Error(String(error)));
+          }
+          return null;
+        }
+      },
+      750,
+      { signal }
+    );
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
 }

@@ -248,7 +248,9 @@
   <div class="summary-head">
     <h2>{message("next.ui.routes.personAncestry.ancestry-proportions")}</h2>
     {#if savedOnly && proportions}
-      <a class="ui-button" data-size="small" href={jobHref(proportions.job.id)}>View result</a>
+      <a class="ui-button" data-size="small" href={jobHref(proportions.job.id)}>
+        {message("next.personAncestry.viewResult")}
+      </a>
     {:else if canRunAdmixture && admixtureSource?.path}
       <div class="summary-actions">
         <button
@@ -273,13 +275,17 @@
             data-kind={rows.length ? "primary" : undefined}
             href={admixtureOptionsHref}
           >
-            {rows.length ? "Intervals and regions" : message("next.personCalc.options")}
+            {rows.length ? message("next.personAncestry.intervalsAndRegions") : message("next.personCalc.options")}
           </a>
         {/if}
       </div>
     {:else if proportionsHref}
       <a class="ui-button" data-size="small" href={proportionsHref}>
-        {savedOnly ? "View result" : rows.length ? "Intervals and regions" : message("next.files.estimateProportions")}
+        {savedOnly
+          ? message("next.personAncestry.viewResult")
+          : rows.length
+            ? message("next.personAncestry.intervalsAndRegions")
+            : message("next.files.estimateProportions")}
       </a>
     {/if}
   </div>

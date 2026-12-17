@@ -2311,6 +2311,16 @@ func OpenJobLogInRoot(root *os.Root, name string) (*os.File, os.FileInfo, error)
 // fixed 64 KiB chunks with incremental UTF-8 and CR/CRLF->LF normalization (never buffering
 // the selected range in memory).
 func StreamJobLogInRoot(root *os.Root, name string, tail int, maxBytes int64, onHeader func(truncated bool), dst io.Writer) error {
+	return StreamJobLogInRootWithSize(root, name, tail, maxBytes, func(truncated bool, _ int64) {
+		if onHeader != nil {
+			onHeader(truncated)
+		}
+	}, dst)
+}
+
+// StreamJobLogInRootWithSize streams a bounded tail snapshot of name inside root and passes
+// both the truncation flag and the exact end byte offset read from the file to onHeader.
+func StreamJobLogInRootWithSize(root *os.Root, name string, tail int, maxBytes int64, onHeader func(truncated bool, size int64), dst io.Writer) error {
 	if tail < 0 || maxBytes < 0 {
 		return &RequestError{
 			Status:  http.StatusBadRequest,
@@ -2324,7 +2334,7 @@ func StreamJobLogInRoot(root *os.Root, name string, tail int, maxBytes int64, on
 	}
 	if f == nil {
 		if onHeader != nil {
-			onHeader(false)
+			onHeader(false, 0)
 		}
 		return nil
 	}
@@ -2333,7 +2343,7 @@ func StreamJobLogInRoot(root *os.Root, name string, tail int, maxBytes int64, on
 	size := info.Size()
 	if size == 0 {
 		if onHeader != nil {
-			onHeader(false)
+			onHeader(false, 0)
 		}
 		return nil
 	}
@@ -2363,7 +2373,76 @@ func StreamJobLogInRoot(root *os.Root, name string, tail int, maxBytes int64, on
 		}
 	}
 	if onHeader != nil {
-		onHeader(start > 0)
+		onHeader(start > 0, size)
+	}
+	if start >= size || dst == nil {
+		return nil
+	}
+	return streamNormalizedLog(f, size-start, dst)
+}
+
+// StreamJobLogRangeInRoot streams new normalized UTF-8 log bytes starting at byte offset `from`
+// (bounded to at most `maxBytes` of the newest tail if the log grew past `maxBytes`).
+// Returns (startOffset, endOffset, totalSize, jumped, err). When from >= totalSize, no bytes
+// are written and callers can answer HTTP 416 Range Not Satisfiable.
+func StreamJobLogRangeInRoot(
+	root *os.Root,
+	name string,
+	from int64,
+	maxBytes int64,
+	onHeader func(start, end, size int64, jumped bool),
+	dst io.Writer,
+) error {
+	if from < 0 || maxBytes < 0 {
+		return &RequestError{
+			Status:  http.StatusBadRequest,
+			Code:    "usage",
+			Message: "offset and max_bytes must be nonnegative integers.",
+		}
+	}
+	f, info, err := OpenJobLogInRoot(root, name)
+	if err != nil {
+		return err
+	}
+	if f == nil {
+		if onHeader != nil {
+			onHeader(from, 0, 0, false)
+		}
+		return nil
+	}
+	defer f.Close()
+
+	size := info.Size()
+	if from >= size {
+		if onHeader != nil {
+			onHeader(from, size, size, false)
+		}
+		return nil
+	}
+	start := from
+	jumped := false
+	if maxBytes > 0 && size-start > maxBytes {
+		start = size - maxBytes
+		jumped = true
+	}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return err
+	}
+	if jumped && start > 0 {
+		var one [1]byte
+		for i := 0; i < 3; i++ {
+			n, rerr := f.Read(one[:])
+			if n == 0 || rerr != nil || (one[0]&0xC0) != 0x80 {
+				break
+			}
+			start++
+		}
+		if _, err := f.Seek(start, io.SeekStart); err != nil {
+			return err
+		}
+	}
+	if onHeader != nil {
+		onHeader(start, size, size, jumped)
 	}
 	if start >= size || dst == nil {
 		return nil

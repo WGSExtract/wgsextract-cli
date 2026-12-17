@@ -1497,6 +1497,16 @@ func (m *Manager) OpenLogFile(jobID string) (*os.File, os.FileInfo, error) {
 // StreamLog streams a bounded UTF-8 normalized snapshot of jobID's log directly to dst
 // in fixed 64 KiB chunks without buffering the selected range in memory.
 func (m *Manager) StreamLog(jobID string, tail int, maxBytes int64, onHeader func(truncated bool), dst io.Writer) error {
+	return m.StreamLogWithSize(jobID, tail, maxBytes, func(truncated bool, _ int64) {
+		if onHeader != nil {
+			onHeader(truncated)
+		}
+	}, dst)
+}
+
+// StreamLogWithSize streams a bounded UTF-8 normalized snapshot of jobID's log and passes the
+// exact end byte offset read from the file to onHeader.
+func (m *Manager) StreamLogWithSize(jobID string, tail int, maxBytes int64, onHeader func(truncated bool, size int64), dst io.Writer) error {
 	validID, err := ValidateJobID(jobID)
 	if err != nil {
 		return err
@@ -1504,7 +1514,19 @@ func (m *Manager) StreamLog(jobID string, tail int, maxBytes int64, onHeader fun
 	if _, err := m.Get(validID); err != nil {
 		return err
 	}
-	return StreamJobLogInRoot(m.history.Root(), validID+".log", tail, maxBytes, onHeader, dst)
+	return StreamJobLogInRootWithSize(m.history.Root(), validID+".log", tail, maxBytes, onHeader, dst)
+}
+
+// StreamLogRange streams incremental normalized UTF-8 log bytes starting at byte offset `from`.
+func (m *Manager) StreamLogRange(jobID string, from int64, maxBytes int64, onHeader func(start, end, size int64, jumped bool), dst io.Writer) error {
+	validID, err := ValidateJobID(jobID)
+	if err != nil {
+		return err
+	}
+	if _, err := m.Get(validID); err != nil {
+		return err
+	}
+	return StreamJobLogRangeInRoot(m.history.Root(), validID+".log", from, maxBytes, onHeader, dst)
 }
 
 // ReadLog returns a bounded UTF-8 snapshot of jobID's log file.

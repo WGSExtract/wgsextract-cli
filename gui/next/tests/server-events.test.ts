@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createBeingMadeWatchers } from "../src/being-made-watchers.ts";
 import { watchJob, type JobUpdate, type Library } from "../src/library.ts";
-import { watchServerEvents } from "../src/server-events.ts";
+import { streamServerEventsOnce, watchServerEvents } from "../src/server-events.ts";
 import * as formValidation from "../src/tools/form-validation.ts";
 import { exploreSchedules, installControlledTimers } from "./schedule.ts";
 
@@ -866,4 +866,72 @@ test("#2648: watchJob SSE 503 exhaustion, fallback status polling, and teardown 
     };
   });
   assert.ok(schedules > 1);
+});
+
+test("#2785: streamServerEventsOnce forwards Last-Event-ID, decodes multi-line frames, ignores keepalives, and returns HTTP status on failure", async (t) => {
+  const encoder = new TextEncoder();
+  let seenLastEventId: string | null = null;
+  let call = 0;
+  installMockEnvironment(t, (_path, init) => {
+    call += 1;
+    seenLastEventId = new Headers(init?.headers).get("last-event-id");
+    if (call === 2) {
+      return new Response("gone", { status: 404 });
+    }
+    if (call === 3) {
+      return new Response("unauthorized", { status: 401 });
+    }
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode(
+            ": keepalive\n\n" + "id: 7\n" + "event: progress\n" + "data: first line\n" + "data: second line\n\n"
+          )
+        );
+        controller.close();
+      },
+    });
+    return new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } });
+  });
+
+  const frames: Array<{ id?: string; event: string; data: string }> = [];
+  let opened = 0;
+  let healthy = 0;
+  const okResult = await streamServerEventsOnce(
+    "/api/next/jobs/events",
+    (event, data, id) => {
+      frames.push({ id, event, data });
+    },
+    {
+      signal: new AbortController().signal,
+      lastEventId: "6",
+      onOpen: () => {
+        opened += 1;
+      },
+      onHealthy: () => {
+        healthy += 1;
+      },
+    }
+  );
+  assert.equal(seenLastEventId, "6");
+  assert.equal(opened, 1);
+  assert.ok(healthy >= 1);
+  assert.equal(okResult.status, 200);
+  assert.equal(okResult.lastId, "7");
+  assert.deepEqual(frames, [{ id: "7", event: "progress", data: "first line\nsecond line" }]);
+
+  const notFound = await streamServerEventsOnce("/api/next/jobs/events", () => undefined, {
+    signal: new AbortController().signal,
+  });
+  assert.equal(notFound.status, 404);
+
+  let unauthorizedCalls = 0;
+  const unauth = await streamServerEventsOnce("/api/next/jobs/events", () => undefined, {
+    signal: new AbortController().signal,
+    onUnauthorized: () => {
+      unauthorizedCalls += 1;
+    },
+  });
+  assert.equal(unauth.status, 401);
+  assert.equal(unauthorizedCalls, 1);
 });

@@ -1,24 +1,29 @@
 # WGS Extract GUI Architecture
 
-WGS Extract GUI is a single TypeScript application — a Web UI and a local Node
-backend — packaged as a native desktop app for Windows, macOS, and Linux with
-[Tauri](https://tauri.app).
+WGS Extract GUI pairs two TypeScript Web UIs (the default New UI in `gui/next`
+and the Classic client in `gui/app/web/src/client`) with a local Go daemon
+(`daemon/`, built as `wgsextractd`), packaged as a native desktop app for
+Windows, macOS, and Linux with [Tauri](https://tauri.app).
 
 ## Runtime layers
 
 1. **Shared TypeScript (`gui/app/shared/`)**: Bundle manifest types, UI mode
    filtering (`basic` vs `advanced`), localization tables, workspace path
-   formatting, result-document parsing, and documentation URL helpers.
-2. **Local Node backend (`gui/app/web/src/server/`)**: Loads and validates
-   bundles against [`devdocs/schema/`](schema/), runs setup scripts and CLI
-   actions, manages the local job server ([`job-server.md`](job-server.md)),
-   checks prerequisites ([`prerequisites.md`](prerequisites.md)), reads/writes
-   `config.toml`, and serves the Web UI over an authenticated loopback socket
-   (`127.0.0.1` with a per-launch token). Packaged installers embed Node so end
-   users do not need a separate Node installation.
-3. **Browser Web UI (`gui/app/web/src/client/`)**: Renders pages, forms,
-   streaming terminal output, result cards, the built-in Genome Viewer
-   (`igv.js`), and the offline Gene Page.
+   formatting, result-document parsing, generated server transport types, and
+   documentation URL helpers.
+2. **Local Go daemon (`daemon/`)**: Serves both the New UI (`/next/`, default)
+   and Classic (`/classic/`) over an authenticated loopback socket
+   (`127.0.0.1` with a per-launch token), loads and validates bundles against
+   [`devdocs/schema/`](schema/), runs setup scripts and CLI actions, manages
+   native jobs and event streams ([`daemon/internal/jobs/`](../../daemon/internal/jobs/)),
+   checks prerequisites ([`prerequisites.md`](prerequisites.md)), and
+   reads/writes `config.toml`. Packaged installers embed `wgsextractd` so end
+   users do not need a separate Node or Go installation.
+3. **Browser Web UIs (`gui/next/` and `gui/app/web/src/client/`)**: The Svelte
+   New UI (`gui/next/`) is the default interface; the Classic client
+   (`gui/app/web/src/client/`) renders bundle pages, forms, streaming terminal
+   output, result cards, the built-in Genome Viewer (`igv.js`), and the offline
+   Gene Page.
 4. **Tauri desktop shell (`gui/app/web/packagers/tauri/`)**: Native window,
    application menus, native file/folder pickers, OS installers, and signed
    self-updates ([`distribution.md`](distribution.md)).

@@ -51,12 +51,12 @@
   let revealing = $state<string>();
   let reading = $state<{ receipt: string; kind: "report" | "variants" }>();
   let readerHeading = $state<HTMLElement>();
-  const unavailable = {
-    missing: "Moved or deleted",
-    denied: "Not available in the allowed folders",
-    changed: "Changed since this run",
-    not_saved: "Not saved by this run",
-  };
+  const unavailable = $derived({
+    missing: message("next.jobs.outputs.unavailable.missing"),
+    denied: message("next.jobs.outputs.unavailable.denied"),
+    changed: message("next.jobs.outputs.unavailable.changed"),
+    not_saved: message("next.jobs.outputs.unavailable.notSaved"),
+  });
 
   $effect(() => {
     const target = job.id;

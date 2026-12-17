@@ -2200,6 +2200,9 @@
         },
         "blocking_job": {
           "type": "string"
+        },
+        "eta_s": {
+          "type": "number"
         }
       },
       "required": [
@@ -2268,6 +2271,31 @@
         "reason"
       ]
     },
+    "JobInvocation": {
+      "type": "object",
+      "properties": {
+        "argv": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "shell": {
+          "enum": [
+            "posix",
+            "powershell"
+          ]
+        },
+        "command": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "argv",
+        "shell",
+        "command"
+      ]
+    },
     "JobDetail": {
       "type": "object",
       "properties": {
@@ -2324,6 +2352,9 @@
         "progress": {
           "$ref": "#/$defs/JobProgress"
         },
+        "working_copy": {
+          "$ref": "#/$defs/WorkingCopyUsage"
+        },
         "error": {
           "$ref": "#/$defs/JobError"
         },
@@ -2354,11 +2385,17 @@
         "destructive": {
           "const": true
         },
+        "y_sex_override": {
+          "const": true
+        },
         "analysis_key": {
           "type": "string"
         },
         "recipe_selector": {
           "type": "string"
+        },
+        "invocation": {
+          "$ref": "#/$defs/JobInvocation"
         }
       },
       "required": [
@@ -2384,31 +2421,6 @@
       },
       "required": [
         "jobs"
-      ]
-    },
-    "JobInvocation": {
-      "type": "object",
-      "properties": {
-        "argv": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "shell": {
-          "enum": [
-            "posix",
-            "powershell"
-          ]
-        },
-        "command": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "argv",
-        "shell",
-        "command"
       ]
     },
     "Job": {
@@ -2507,6 +2519,21 @@
         },
         "destructive": {
           "const": true
+        },
+        "supports_step_resume": {
+          "type": "boolean"
+        },
+        "warning_count": {
+          "type": "integer"
+        },
+        "output_count": {
+          "type": "integer"
+        },
+        "analysis_key": {
+          "type": "string"
+        },
+        "reference_download": {
+          "$ref": "#/$defs/ReferenceDownload"
         }
       },
       "required": [
