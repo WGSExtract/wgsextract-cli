@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -104,6 +105,14 @@ class LineageMtParams(DownloadParams):
         local_only=True,
     )
     qc_min_depth: float | None = depth_param()
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        yield from super().implied_paths()
+        if self.tree_file is not None:
+            from wgsextract_cli.core.haplogrep_trees import tree_file_dependencies
+
+            for dep in tree_file_dependencies(self.tree_file):
+                yield ("tree_file", dep)
 
 
 @dataclass(frozen=True, kw_only=True)

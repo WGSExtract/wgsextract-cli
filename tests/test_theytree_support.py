@@ -786,3 +786,41 @@ def test_2772_zenodo_zip_csv_format_with_bom_comments_and_per_build_alleles(
     assert "chrY\tA4737\tA0-T\t6252470\tT->G\tT\tG" in hg38_txt
     assert "chrY\tA4737\tA0-T\t10221004\tA->C\tA\tC" in t2t_txt
     assert "BAD_SNP" not in hg38_txt
+
+
+def test_2772_tree_file_read_scope_and_missing_mt_fasta_rejected(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.core import read_scope
+
+    # 1. build_mt_tree without --rcrs-fasta / --support-dir fails instead of writing broken bundle.
+    with pytest.raises(ValueError, match="requires rcrs.fasta"):
+        build_mt_tree(_synthetic_mt_snapshot(), tmp_path / "no_fasta_mt")
+
+    # 2. _load_tree_yaml enforces read_scope on both tree.yaml and referenced files,
+    #    and LineageMtParams.implied_paths() exposes bundle dependencies.
+    allowed = tmp_path / "allowed"
+    outside = tmp_path / "outside"
+    allowed.mkdir()
+    outside.mkdir()
+    secret = outside / "rcrs.fasta"
+    secret.write_text(">chrM\n" + ("A" * 16569) + "\n", encoding="utf-8")
+    (allowed / "tree.xml").write_text("<phylotree/>", encoding="utf-8")
+    (allowed / "weights.txt").write_text("", encoding="utf-8")
+    escaping_yaml = allowed / "tree.yaml"
+    escaping_yaml.write_text(
+        f"id: test\nversion: '1.0'\ntree: tree.xml\nweights: weights.txt\nfasta: {secret}\n",
+        encoding="utf-8",
+    )
+
+    with read_scope.limited_to(
+        lambda p: Path(p).resolve().is_relative_to(allowed.resolve())
+    ):
+        with pytest.raises(WGSExtractError, match="outside allowed paths"):
+            haplogrep_trees.file_tree(escaping_yaml)
+
+    vcf = allowed / "sample.vcf"
+    vcf.write_text("##fileformat=VCFv4.2\n", encoding="utf-8")
+    params = LineageMtParams(input=vcf, tree_file=escaping_yaml)
+    implied = [p.resolve() for _, p in params.implied_paths()]
+    assert secret.resolve() in implied

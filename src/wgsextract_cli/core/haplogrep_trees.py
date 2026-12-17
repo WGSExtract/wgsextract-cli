@@ -13,7 +13,7 @@ import re
 import shutil
 import tempfile
 import zipfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -144,7 +144,13 @@ def _load_tree_yaml(
     version_override: str | None = None,
 ) -> HaplogrepTree:
     """Validate and load a Haplogrep 3 ``tree.yaml`` (or folder containing it)."""
+    from wgsextract_cli.core import read_scope
+
     tree_yaml = (source / "tree.yaml") if source.is_dir() else source
+    if not read_scope.may_follow(tree_yaml):
+        raise WGSExtractError(
+            f"{where}: Haplogrep tree file is outside allowed paths: {tree_yaml}"
+        )
     if not tree_yaml.is_file():
         raise WGSExtractError(f"{where}: Haplogrep tree file not found: {tree_yaml}")
     import yaml
@@ -179,6 +185,10 @@ def _load_tree_yaml(
                 f"{where}: {tree_yaml} is missing required key {key!r}."
             )
         target = (root / rel) if not Path(rel).is_absolute() else Path(rel)
+        if not read_scope.may_follow(target):
+            raise WGSExtractError(
+                f"{where}: {tree_yaml} references {key} outside allowed paths: {target}"
+            )
         if not target.is_file():
             raise WGSExtractError(
                 f"{where}: {tree_yaml} references missing {key} file: {target}"
@@ -191,6 +201,10 @@ def _load_tree_yaml(
         opt_target = (
             (root / opt_rel) if not Path(opt_rel).is_absolute() else Path(opt_rel)
         )
+        if not read_scope.may_follow(opt_target):
+            raise WGSExtractError(
+                f"{where}: {tree_yaml} references {opt_key} outside allowed paths: {opt_target}"
+            )
         if not opt_target.is_file():
             if opt_key == "alignmentRules":
                 raise WGSExtractError(
@@ -248,6 +262,29 @@ def custom_tree_spec(tree_id: str) -> HaplogrepTree:
 def file_tree(path: Path) -> HaplogrepTree:
     """Resolve and validate a Haplogrep 3 ``tree.yaml`` passed via ``--tree-file``."""
     return _load_tree_yaml(path.expanduser(), where="--tree-file")
+
+
+def tree_file_dependencies(source: Path) -> Iterator[Path]:
+    """Yield ``tree.yaml`` and all bundle paths it references for server scope checks."""
+    expanded = source.expanduser()
+    tree_yaml = (expanded / "tree.yaml") if expanded.is_dir() else expanded
+    yield tree_yaml
+    if not tree_yaml.is_file():
+        return
+    try:
+        import yaml
+
+        data = yaml.safe_load(tree_yaml.read_text(encoding="utf-8"))
+    except (OSError, ImportError, Exception):
+        return
+    if not isinstance(data, Mapping):
+        return
+    root = tree_yaml.parent
+    for key in ("tree", "weights", "fasta", "alignmentRules", "gff", "aacTable"):
+        rel = str(data.get(key) or "").strip()
+        if not rel:
+            continue
+        yield (root / rel) if not Path(rel).is_absolute() else Path(rel)
 
 
 def selected_tree_ids(raw: str | None) -> list[str]:

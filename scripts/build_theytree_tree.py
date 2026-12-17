@@ -925,6 +925,11 @@ def build_mt_tree(
         shutil.copy2(rcrs_fasta, output_dir / "rcrs.fasta")
         if "rcrs.fasta" not in copied_support:
             copied_support.append("rcrs.fasta")
+    if not (output_dir / "rcrs.fasta").is_file():
+        raise ValueError(
+            "mtDNA bundle requires rcrs.fasta: pass --rcrs-fasta or --support-dir "
+            "containing rcrs.fasta."
+        )
     # Haplogrep 3 requires gff and aacTable paths in tree.yaml; create empty
     # placeholders when no support directory supplied them.
     for stub in ("mtdna.gff", "mtdna.aac.txt"):
