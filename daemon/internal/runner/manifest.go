@@ -156,6 +156,7 @@ type ConfigBootstrapSpec struct {
 type ControlSpec struct {
 	ID          string            `json:"id"`
 	Kind        string            `json:"kind,omitempty"`
+	PathType    string            `json:"pathType,omitempty"`
 	Label       string            `json:"label,omitempty"`
 	Value       json.RawMessage   `json:"value,omitempty"`
 	Multiple    bool              `json:"multiple,omitempty"`

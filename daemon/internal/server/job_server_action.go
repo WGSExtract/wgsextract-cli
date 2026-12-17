@@ -563,3 +563,107 @@ func (s *Server) recordRunHistoryEntry(bundleRoot string, bundleGen int64, entry
 		return nil
 	})
 }
+
+func classicJobPrimaryFile(action *runner.ActionSpec, cmdCtx runner.CommandContext, manifest *runner.BundleManifest) string {
+	if action == nil {
+		return ""
+	}
+	firstValue := func(key string) string {
+		if key == "" {
+			return ""
+		}
+		raw := cmdCtx.FieldValues[key]
+		for _, p := range runner.SplitPathList(raw) {
+			if p != "" {
+				return p
+			}
+		}
+		return ""
+	}
+	if action.PrimaryInput != "" {
+		if v := firstValue(action.PrimaryInput); v != "" {
+			return v
+		}
+	}
+	if manifest == nil || action.Command == nil {
+		return ""
+	}
+	fileControls := make(map[string]struct{})
+	for _, page := range manifest.Pages {
+		for _, sec := range page.Sections {
+			for _, ctrl := range sec.Controls {
+				if ctrl.Kind == "path" && ctrl.PathType != "directory" && ctrl.ID != "" {
+					fileControls[ctrl.ID] = struct{}{}
+				}
+			}
+		}
+	}
+	tokens := make([]string, 0, 1+len(action.Command.Arguments)+len(action.Command.OptionalArguments)*2)
+	tokens = append(tokens, action.Command.Executable)
+	tokens = append(tokens, action.Command.Arguments...)
+	for _, opt := range action.Command.OptionalArguments {
+		tokens = append(tokens, opt...)
+	}
+	for _, tok := range tokens {
+		for rest := tok; ; {
+			start := strings.Index(rest, "{{")
+			if start < 0 {
+				break
+			}
+			rest = rest[start+2:]
+			end := strings.Index(rest, "}}")
+			if end < 0 {
+				break
+			}
+			ph := strings.TrimSpace(rest[:end])
+			rest = rest[end+2:]
+			key := ph
+			if _, ok := fileControls[key]; !ok {
+				if idx := strings.LastIndex(key, "."); idx > 0 {
+					key = key[:idx]
+				}
+			}
+			if _, ok := fileControls[key]; ok {
+				if v := firstValue(key); v != "" {
+					return v
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func normalizeClassicJobHistoryEntry(cp map[string]any, table map[string]string) {
+	if title, ok := cp["title"].(string); ok {
+		if tr, found := table[title]; found {
+			cp["title"] = tr
+		}
+	}
+	if kind, ok := cp["kind"].(string); !ok || kind == "" {
+		status, _ := cp["status"].(string)
+		switch status {
+		case "succeeded", "success":
+			cp["kind"] = "success"
+		case "warning":
+			cp["kind"] = "warning"
+		case "cancelled":
+			cp["kind"] = "cancelled"
+		case "unknown":
+			cp["kind"] = "unknown"
+		default:
+			cp["kind"] = "error"
+		}
+	}
+	for _, field := range []string{"startedAt", "finishedAt"} {
+		if s, ok := cp[field].(string); ok && s != "" {
+			if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+				cp[field] = t.UnixMilli()
+			} else if t, err := time.Parse(time.RFC3339, s); err == nil {
+				cp[field] = t.UnixMilli()
+			}
+		}
+	}
+	if _, ok := cp["warningCount"]; !ok {
+		cp["warningCount"] = 0
+	}
+}
