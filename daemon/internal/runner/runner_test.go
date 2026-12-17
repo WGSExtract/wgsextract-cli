@@ -257,14 +257,18 @@ func TestProcessManagerNonElevatedRetryInvokesTerminateTreeAfterDirectChildExit(
 		t.Fatalf("expected 1 TerminateTree call after attempt 1, got %d", got)
 	}
 
-	// Wait until the direct child process has definitely exited and been reaped so childExitedCh is closed.
-	if runtime.GOOS != "windows" {
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) && IsProcessGroupAlive(handle.PID()) {
-			time.Sleep(10 * time.Millisecond)
-		}
+	// Wait deterministically until the direct child process has exited and been reaped
+	// (which also guarantees childExitedCh is closed and pipesClosed is recorded).
+	waitDone := make(chan struct{})
+	go func() {
+		defer close(waitDone)
+		_, _ = handle.Wait()
+	}()
+	select {
+	case <-waitDone:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for direct child process to exit and be reaped")
 	}
-	time.Sleep(80 * time.Millisecond)
 
 	if got := handle.TerminationState(); got != "failed" {
 		t.Fatalf("expected TerminationState == %q after attempt 1, got %q", "failed", got)

@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 )
@@ -934,4 +937,194 @@ func TestForgetStaleSetupRunSuppressesStaleResponseOnUnwritableState(t *testing.
 	if nsResp.CLIRuntimeReady || nsResp.LastRun != "" {
 		t.Fatalf("expected /api/next/setup ready=false and empty lastRun when state file is unwritable, got %+v", nsResp)
 	}
+}
+
+func TestEventStreamWriterAndUninstallStreamCleanChunkedEOFAndKeepAlive(t *testing.T) {
+	t.Run("eventStreamWriter flushes final HTTP/1.1 chunked terminator and preserves keep-alive", func(t *testing.T) {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sw := newEventStreamWriterWithTimeout(w, r, 2*time.Second)
+			sw.Start()
+			unbind := sw.BindCancel(r.Context())
+			defer func() {
+				unbind()
+				sw.Close()
+			}()
+			if err := sw.Emit(map[string]any{"type": "output", "text": "hello\n"}); err != nil {
+				t.Errorf("Emit: %v", err)
+			}
+			if err := sw.EmitTerminal(map[string]any{"type": "complete", "status": "ok"}); err != nil {
+				t.Errorf("EmitTerminal: %v", err)
+			}
+		}))
+		defer ts.Close()
+
+		client := &http.Client{
+			Transport: &http.Transport{
+				MaxIdleConnsPerHost: 1,
+				MaxConnsPerHost:     1,
+			},
+		}
+		defer client.CloseIdleConnections()
+
+		for attempt := 1; attempt <= 2; attempt++ {
+			var reused bool
+			trace := &httptrace.ClientTrace{
+				GotConn: func(info httptrace.GotConnInfo) {
+					reused = info.Reused
+				},
+			}
+			req, err := http.NewRequestWithContext(httptrace.WithClientTrace(context.Background(), trace), http.MethodPost, ts.URL+"/stream", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatalf("attempt %d: Do: %v", attempt, err)
+			}
+			body, readErr := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if readErr != nil {
+				t.Fatalf("attempt %d: ReadAll failed (truncated chunked stream): %v; partial body=%q", attempt, readErr, string(body))
+			}
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("attempt %d: status=%d body=%q", attempt, resp.StatusCode, string(body))
+			}
+			if !strings.Contains(string(body), `"type":"complete"`) || !strings.Contains(string(body), `"status":"ok"`) {
+				t.Fatalf("attempt %d: unexpected body=%q", attempt, string(body))
+			}
+			if attempt == 2 && !reused {
+				t.Fatalf("expected second request to reuse keep-alive TCP connection after clean stream Close()")
+			}
+		}
+	})
+
+	t.Run("POST /api/uninstall/stream terminates HTTP/1.1 chunked body cleanly over real TCP and keeps connection reusable", func(t *testing.T) {
+		bundleDir := t.TempDir()
+		wsDir := t.TempDir()
+		appSupportDir := t.TempDir()
+		scriptsDir := filepath.Join(bundleDir, "scripts")
+		if err := os.MkdirAll(scriptsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		uninstallScript := "scripts/uninstall.sh"
+		if runtime.GOOS == "windows" {
+			uninstallScript = "scripts/uninstall.ps1"
+			if err := os.WriteFile(filepath.Join(scriptsDir, "uninstall.ps1"), []byte("Write-Output 'cleanup-done'\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			if err := os.WriteFile(filepath.Join(scriptsDir, "uninstall.sh"), []byte("#!/bin/sh\necho cleanup-done\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		manifest := map[string]any{
+			"id":          "wgs-extract",
+			"displayName": "WGS Extract",
+			"uninstall": map[string]any{
+				"steps": []any{
+					map[string]any{
+						"id":    "cleanup-wgsextract-runtime",
+						"kind":  "setupScript",
+						"label": "Cleanup runtime",
+						"value": uninstallScript,
+					},
+				},
+			},
+			"pages": []any{
+				map[string]any{"id": "main", "title": "Main", "sections": []any{}},
+			},
+		}
+		rawManifest, _ := json.Marshal(manifest)
+		if err := os.WriteFile(filepath.Join(bundleDir, "manifest.json"), rawManifest, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		settingsPath := filepath.Join(appSupportDir, "settings.json")
+		if err := os.WriteFile(settingsPath, []byte(`{"networkConsent":"accepted","networkMode":"full","checkForUpdatesAtLaunch":false}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		srv := newBundleAssetTestServer(t, Config{
+			BundleRoot:          bundleDir,
+			WorkspaceDir:        wsDir,
+			AppSupportDir:       appSupportDir,
+			AppSettingsFilePath: settingsPath,
+			APIToken:            "tok-chunked-uninstall",
+		})
+		ts := httptest.NewServer(srv.Handler())
+		defer ts.Close()
+
+		client := &http.Client{
+			Transport: &http.Transport{
+				MaxIdleConnsPerHost: 1,
+				MaxConnsPerHost:     1,
+			},
+		}
+		defer client.CloseIdleConnections()
+
+		// 1. Stream POST /api/uninstall/stream to full io.EOF over real TCP.
+		unReq, err := http.NewRequest(http.MethodPost, ts.URL+"/api/uninstall/stream", strings.NewReader(`{"locale":""}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		unReq.Header.Set(auth.APITokenHeader, "tok-chunked-uninstall")
+		unReq.Header.Set("Content-Type", "application/json")
+		unResp, err := client.Do(unReq)
+		if err != nil {
+			t.Fatalf("POST /api/uninstall/stream Do: %v", err)
+		}
+		rawBody, readErr := io.ReadAll(unResp.Body)
+		_ = unResp.Body.Close()
+		if readErr != nil {
+			t.Fatalf("POST /api/uninstall/stream ReadAll failed (premature response end): %v; partial body=%q", readErr, string(rawBody))
+		}
+		if unResp.StatusCode != http.StatusOK {
+			t.Fatalf("POST /api/uninstall/stream status=%d body=%s", unResp.StatusCode, string(rawBody))
+		}
+
+		var sawCompleteOK bool
+		for _, line := range strings.Split(strings.TrimSpace(string(rawBody)), "\n") {
+			var ev map[string]any
+			if err := json.Unmarshal([]byte(line), &ev); err != nil {
+				t.Fatalf("invalid NDJSON line %q: %v", line, err)
+			}
+			if ev["type"] == "complete" {
+				if res, ok := ev["result"].(map[string]any); ok && res["status"] == "ok" {
+					sawCompleteOK = true
+				}
+			}
+		}
+		if !sawCompleteOK {
+			t.Fatalf("expected complete event with status=ok, got:\n%s", string(rawBody))
+		}
+
+		// 2. Follow-up request must cleanly reuse the keep-alive connection with no poisoned write deadline.
+		var reused bool
+		trace := &httptrace.ClientTrace{
+			GotConn: func(info httptrace.GotConnInfo) {
+				reused = info.Reused
+			},
+		}
+		manReq, err := http.NewRequestWithContext(httptrace.WithClientTrace(context.Background(), trace), http.MethodGet, ts.URL+"/api/manifest", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		manReq.Header.Set(auth.APITokenHeader, "tok-chunked-uninstall")
+		manResp, err := client.Do(manReq)
+		if err != nil {
+			t.Fatalf("follow-up GET /api/manifest Do: %v", err)
+		}
+		manBody, manReadErr := io.ReadAll(manResp.Body)
+		_ = manResp.Body.Close()
+		if manReadErr != nil {
+			t.Fatalf("follow-up GET /api/manifest ReadAll: %v", manReadErr)
+		}
+		if manResp.StatusCode != http.StatusOK {
+			t.Fatalf("follow-up GET /api/manifest status=%d body=%s", manResp.StatusCode, string(manBody))
+		}
+		if !reused {
+			t.Fatalf("expected follow-up GET /api/manifest to reuse keep-alive connection after /api/uninstall/stream")
+		}
+	})
 }

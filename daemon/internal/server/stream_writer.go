@@ -108,6 +108,9 @@ func (sw *eventStreamWriter) Start() {
 	if sw.flusher != nil {
 		sw.flusher.Flush()
 	}
+	if sw.rc != nil && !sw.broken.Load() && !sw.interrupted.Load() {
+		_ = sw.rc.SetWriteDeadline(time.Time{})
+	}
 }
 
 func (sw *eventStreamWriter) Emit(event any) error {
@@ -182,14 +185,24 @@ func (sw *eventStreamWriter) emitWithTimeout(event any, timeout time.Duration, t
 	if sw.flusher != nil {
 		sw.flusher.Flush()
 	}
+	if sw.rc != nil && !sw.broken.Load() && (terminal || !sw.interrupted.Load()) {
+		_ = sw.rc.SetWriteDeadline(time.Time{})
+	}
 	return nil
 }
 
 func (sw *eventStreamWriter) Close() {
-	sw.Interrupt()
+	if sw == nil {
+		return
+	}
 	sw.mu.Lock()
 	sw.closed = true
+	broken := sw.broken.Load()
+	rc := sw.rc
 	sw.mu.Unlock()
+	if !broken && rc != nil {
+		_ = rc.SetWriteDeadline(time.Time{})
+	}
 }
 
 func extractEventType(raw []byte) string {

@@ -341,9 +341,10 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 
 	var terminateFn func(context.Context) error
 	watchFailedTreeExit := func() {
-		if elevatedCancelActive && !elevatedArtifacts.HasValidExitCode() {
+		if elevatedCancelActive && !elevatedArtifacts.ConfirmedCompleteOrNeverLaunched() {
 			// Never treat unprivileged wrapper exit as confirmation that the elevated
-			// process exited when no valid elevated exit code has been observed.
+			// process exited when neither a valid elevated exit code nor affirmative
+			// proof that launch never occurred has been observed.
 			return
 		}
 		if !pm.canConfirmTreeByLive {
@@ -372,7 +373,7 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 				if !stillFailed {
 					return
 				}
-				if elevatedCancelActive && !elevatedArtifacts.HasValidExitCode() {
+				if elevatedCancelActive && !elevatedArtifacts.ConfirmedCompleteOrNeverLaunched() {
 					return
 				}
 				if !pm.opts.IsTreeAlive(pid) {
@@ -541,8 +542,9 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 		sr := stopReason
 		stateMu.Unlock()
 		// Pipe EOF alone does NOT mean the child exited (it may have closed/redirected stdout/stderr).
-		// Only remove from active tracking or close Exited() once Process.Wait has confirmed exit.
-		normalExit := ts == "" && sr == "" && (!elevatedCancelActive || ctx.Err() == nil)
+		// Only remove from active tracking or close Exited() once Process.Wait has confirmed exit
+		// and, for elevated launches, elevated completion or non-launch is affirmatively proven.
+		normalExit := ts == "" && sr == "" && (!elevatedCancelActive || (ctx.Err() == nil && elevatedArtifacts.ConfirmedCompleteOrNeverLaunched()))
 		if ex && (normalExit || ts == "confirmed") {
 			removeActive()
 			confirmExited()
@@ -652,8 +654,10 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 			if elevatedCancelActive && ctx.Err() != nil {
 				return
 			}
-			removeActive()
-			confirmExited()
+			if !elevatedCancelActive || elevatedArtifacts.ConfirmedCompleteOrNeverLaunched() {
+				removeActive()
+				confirmExited()
+			}
 		} else if ts == "failed" {
 			watchFailedTreeExit()
 		}

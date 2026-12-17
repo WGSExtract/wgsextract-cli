@@ -174,6 +174,7 @@ func TestWindowsAdminScriptsAndPrepare(t *testing.T) {
 			`C:\tmp\exit-code.txt`,
 			`C:\tmp\req123.cancel`,
 			`C:\tmp\req123.pid`,
+			`C:\tmp\req123.not-launched`,
 			"req123",
 			`C:\Program Files\WGSExtract`,
 			WindowsAdminSettings{
@@ -188,6 +189,10 @@ func TestWindowsAdminScriptsAndPrepare(t *testing.T) {
 		}
 		for _, needle := range []string{
 			"$deadline = (Get-Date).AddSeconds(2)",
+			"$notLaunchedPath = 'C:\\tmp\\req123.not-launched'",
+			"$elevatedLaunchStarted = $false",
+			"$elevatedLaunchStarted = $true",
+			"Write-AtomicAsciiFile -Path $notLaunchedPath -Value 'not-launched'",
 			"$stdoutDecoder = $fileEncoding.GetDecoder()",
 			"$stderrDecoder = $fileEncoding.GetDecoder()",
 			"$Decoder.GetCharCount($buffer, $offset, $byteCount, $false)",
@@ -231,6 +236,7 @@ func TestWindowsAdminScriptsAndPrepare(t *testing.T) {
 			`C:\tmp\exit-code.txt`,
 			`C:\tmp\uac.cancel`,
 			`C:\tmp\uac.pid`,
+			`C:\tmp\uac.not-launched`,
 			"uac1",
 			"",
 			WindowsAdminSettings{Mode: "uac"},
@@ -241,6 +247,9 @@ func TestWindowsAdminScriptsAndPrepare(t *testing.T) {
 		}
 		if !strings.Contains(wrapper, "-Verb RunAs") {
 			t.Fatalf("uac wrapper missing -Verb RunAs:\n%s", wrapper)
+		}
+		if !strings.Contains(wrapper, "$notLaunchedPath = 'C:\\tmp\\uac.not-launched'") {
+			t.Fatalf("uac wrapper missing notLaunchedPath:\n%s", wrapper)
 		}
 		if strings.Contains(wrapper, "schtasks.exe") {
 			t.Fatalf("uac wrapper must not reference schtasks.exe:\n%s", wrapper)
@@ -267,7 +276,11 @@ func TestWindowsAdminScriptsAndPrepare(t *testing.T) {
 		if cmd.Executable != "powershell.exe" || len(cmd.Args) < 5 || cmd.Args[3] != "-Command" {
 			t.Fatalf("unexpected wrapper command: %+v", cmd)
 		}
-		if artifacts.RequestID == "" || !strings.HasSuffix(artifacts.CancelPath, ".cancel") || !strings.HasSuffix(artifacts.PIDPath, ".pid") {
+		if artifacts.RequestID == "" ||
+			!strings.HasSuffix(artifacts.CancelPath, ".cancel") ||
+			!strings.HasSuffix(artifacts.PIDPath, ".pid") ||
+			!strings.HasSuffix(artifacts.NotLaunchedPath, ".not-launched") ||
+			artifacts.RequestPath != filepath.Join(queueDir, artifacts.RequestID+".pending.json") {
 			t.Fatalf("unexpected artifacts: %+v", artifacts)
 		}
 		raw, err := os.ReadFile(artifacts.LauncherPath)
@@ -335,6 +348,7 @@ func TestWindowsAdminPowerShellHelpersLive(t *testing.T) {
 		"/tmp/exit-code.txt",
 		"/tmp/req.cancel",
 		"/tmp/req.pid",
+		"/tmp/req.not-launched",
 		"req1",
 		"",
 		WindowsAdminSettings{Mode: "uac"},
@@ -658,6 +672,7 @@ func TestWindowsAdminPowerShellHelpersLive(t *testing.T) {
 			`C:\tmp\exit-code.txt`,
 			`C:\tmp\req.cancel`,
 			`C:\tmp\req.pid`,
+			`C:\tmp\req.not-launched`,
 			"req1",
 			`C:\Program Files\WGSExtract`,
 			WindowsAdminSettings{Mode: "scheduled-task", TaskName: "Task", QueueDirectory: `C:\Queue`},
@@ -683,6 +698,91 @@ func TestWindowsAdminPowerShellHelpersLive(t *testing.T) {
 			if out, err := exec.Command(pwsh, "-NoProfile", "-Command", check).CombinedOutput(); err != nil {
 				t.Fatalf("PowerShell syntax error in %s: %v\n%s", name, err, string(out))
 			}
+		}
+	})
+
+	t.Run("uac wrapper writes notLaunchedPath only when RunAs fails before launch", func(t *testing.T) {
+		// 1. UAC declined -> Start-Process throws before returning a process -> notLaunchedPath written.
+		dirDeclined := t.TempDir()
+		notLaunchedDeclined := filepath.Join(dirDeclined, "uac.not-launched")
+		exitCodeDeclined := filepath.Join(dirDeclined, "exit-code.txt")
+		uacDeclinedWrapper, err := WindowsAdminWrapperScript(
+			filepath.Join(dirDeclined, "launch.ps1"),
+			filepath.Join(dirDeclined, "stdout.txt"),
+			filepath.Join(dirDeclined, "stderr.txt"),
+			exitCodeDeclined,
+			filepath.Join(dirDeclined, "uac.cancel"),
+			filepath.Join(dirDeclined, "uac.pid"),
+			notLaunchedDeclined,
+			"uac-declined",
+			"",
+			WindowsAdminSettings{Mode: "uac"},
+			0,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		declinedHarness := strings.Join([]string{
+			"function Start-Process { throw 'The operation was canceled by the user' }",
+			uacDeclinedWrapper,
+		}, "\n")
+		var exitErr *exec.ExitError
+		runErr := exec.Command(pwsh, "-NoProfile", "-Command", declinedHarness).Run()
+		if !errors.As(runErr, &exitErr) || exitErr.ExitCode() != 1 {
+			t.Fatalf("expected exit 1 on UAC decline, got %v", runErr)
+		}
+		declinedArtifacts := &WindowsAdminArtifacts{
+			Mode:            "uac",
+			ExitCodePath:    exitCodeDeclined,
+			PIDPath:         filepath.Join(dirDeclined, "uac.pid"),
+			NotLaunchedPath: notLaunchedDeclined,
+		}
+		if !declinedArtifacts.HasNotLaunchedProof() || !declinedArtifacts.ConfirmedCompleteOrNeverLaunched() {
+			t.Fatalf("expected UAC decline wrapper to produce affirmative not-launched proof")
+		}
+
+		// 2. UAC accepted -> launcher starts and exits 1 WITHOUT writing exitCodePath -> notLaunchedPath MUST NOT be written.
+		dirStarted := t.TempDir()
+		notLaunchedStarted := filepath.Join(dirStarted, "uac.not-launched")
+		exitCodeStarted := filepath.Join(dirStarted, "exit-code.txt")
+		uacStartedWrapper, err := WindowsAdminWrapperScript(
+			filepath.Join(dirStarted, "launch.ps1"),
+			filepath.Join(dirStarted, "stdout.txt"),
+			filepath.Join(dirStarted, "stderr.txt"),
+			exitCodeStarted,
+			filepath.Join(dirStarted, "uac.cancel"),
+			filepath.Join(dirStarted, "uac.pid"),
+			notLaunchedStarted,
+			"uac-started",
+			"",
+			WindowsAdminSettings{Mode: "uac"},
+			0,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		startedHarness := strings.Join([]string{
+			"function Start-Process {",
+			"  $obj = [PSCustomObject]@{ HasExited = $true; ExitCode = 1 }",
+			"  $obj | Add-Member -MemberType ScriptMethod -Name Refresh -Value { }",
+			"  $obj | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { }",
+			"  return $obj",
+			"}",
+			uacStartedWrapper,
+		}, "\n")
+		var exitErr2 *exec.ExitError
+		runErr2 := exec.Command(pwsh, "-NoProfile", "-Command", startedHarness).Run()
+		if !errors.As(runErr2, &exitErr2) || exitErr2.ExitCode() != 1 {
+			t.Fatalf("expected exit 1 on post-launch unconfirmed launcher failure, got %v", runErr2)
+		}
+		startedArtifacts := &WindowsAdminArtifacts{
+			Mode:            "uac",
+			ExitCodePath:    exitCodeStarted,
+			PIDPath:         filepath.Join(dirStarted, "uac.pid"),
+			NotLaunchedPath: notLaunchedStarted,
+		}
+		if startedArtifacts.HasNotLaunchedProof() || startedArtifacts.ConfirmedCompleteOrNeverLaunched() {
+			t.Fatalf("expected post-launch failure without exitCodePath NOT to claim non-launch or completion")
 		}
 	})
 
@@ -1290,6 +1390,262 @@ func TestProcessManagerElevatedCancellationOrdering(t *testing.T) {
 		}
 		if pm.ActiveCount() != 1 {
 			t.Fatalf("expected ActiveCount == 1, got %d", pm.ActiveCount())
+		}
+	})
+
+	t.Run("uncancelled UAC wrapper exit without elevated exit code or non-launch proof preserves tracking and artifacts", func(t *testing.T) {
+		tempDir := t.TempDir()
+		cancelPath := filepath.Join(tempDir, "uac-uncancelled.cancel")
+		pidPath := filepath.Join(tempDir, "uac-uncancelled.pid")
+		exitCodePath := filepath.Join(tempDir, "exit-code.txt")
+		notLaunchedPath := filepath.Join(tempDir, "uac-uncancelled.not-launched")
+
+		// Pre-create cancel/pid artifacts simulating an elevated launcher that spawned its child,
+		// then failed before publishing exitCodePath while the wrapper exited 1 with an uncancelled context.
+		if err := os.WriteFile(pidPath, []byte("42429\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		exitNonZeroWrapper := func() ResolvedCommand {
+			if runtime.GOOS == "windows" {
+				return ResolvedCommand{
+					Executable: "powershell.exe",
+					Args:       []string{"-NoProfile", "-Command", "[Console]::Error.WriteLine('Elevated command remained alive after launcher failure'); exit 1"},
+				}
+			}
+			return ResolvedCommand{
+				Executable: "/bin/sh",
+				Args:       []string{"-c", "echo 'Elevated command remained alive after launcher failure' >&2; exit 1"},
+			}
+		}
+
+		var (
+			mu            sync.Mutex
+			cleanupCalled bool
+		)
+		pm := NewProcessManager(ProcessManagerOptions{
+			TerminationGrace: 500 * time.Millisecond,
+			PrepareWindowsAdmin: func(cmd ResolvedCommand, opts RunOptions) (ResolvedCommand, *WindowsAdminArtifacts, error) {
+				return exitNonZeroWrapper(), &WindowsAdminArtifacts{
+					Mode:            "uac",
+					RequestID:       "uac-uncancelled",
+					TempDir:         tempDir,
+					ExitCodePath:    exitCodePath,
+					CancelPath:      cancelPath,
+					PIDPath:         pidPath,
+					NotLaunchedPath: notLaunchedPath,
+					CancelGrace:     120 * time.Millisecond,
+					Cleanup: func() {
+						mu.Lock()
+						cleanupCalled = true
+						mu.Unlock()
+						_ = os.RemoveAll(tempDir)
+					},
+				}, nil
+			},
+		})
+
+		// Context is NEVER cancelled.
+		handle, err := pm.Start(context.Background(), "ignored-tool", nil, RunOptions{RequiresAdmin: true})
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+
+		res, waitErr := handle.Wait()
+		if waitErr != nil {
+			t.Fatalf("expected Wait to return ProcessResult (not error), got %v", waitErr)
+		}
+		if res.ExitCode == nil || *res.ExitCode != 1 {
+			t.Fatalf("expected wrapper exit code 1, got %+v", res.ExitCode)
+		}
+
+		// Both wait goroutine and pipe-close goroutine have completed (Wait drains pipesClosedCh).
+		mu.Lock()
+		gotCleanup := cleanupCalled
+		mu.Unlock()
+		if gotCleanup {
+			t.Fatalf("expected cleanup NOT to run when wrapper exited with uncancelled context and no elevated completion or non-launch proof")
+		}
+		if _, err := os.Stat(pidPath); err != nil {
+			t.Fatalf("expected pidPath preserved on disk, stat err=%v", err)
+		}
+		if _, err := os.Stat(tempDir); err != nil {
+			t.Fatalf("expected tempDir preserved on disk, stat err=%v", err)
+		}
+		select {
+		case <-handle.Exited():
+			t.Fatalf("expected handle.Exited() to stay open while elevated child completion is unconfirmed")
+		default:
+		}
+		if pm.ActiveCount() != 1 {
+			t.Fatalf("expected ActiveCount == 1 while elevated child completion is unconfirmed, got %d", pm.ActiveCount())
+		}
+
+		// Calling Terminate while exitCodePath is still absent must signal cancelPath, fail, and keep tracking/artifacts.
+		if err := handle.Terminate(context.Background()); err == nil {
+			t.Fatalf("expected Terminate to fail while elevated child still has not published exitCodePath")
+		}
+		if _, err := os.Stat(cancelPath); err != nil {
+			t.Fatalf("expected cancelPath created and preserved on disk, stat err=%v", err)
+		}
+		if _, err := os.Stat(pidPath); err != nil {
+			t.Fatalf("expected pidPath still preserved on disk after failed Terminate, stat err=%v", err)
+		}
+		if pm.ActiveCount() != 1 {
+			t.Fatalf("expected ActiveCount == 1 after failed Terminate, got %d", pm.ActiveCount())
+		}
+
+		// Once elevated completion IS affirmatively published, retry Terminate confirms and cleans up.
+		tmp := exitCodePath + ".tmp"
+		if err := os.WriteFile(tmp, []byte("125\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(tmp, exitCodePath); err != nil {
+			t.Fatal(err)
+		}
+		if err := handle.Terminate(context.Background()); err != nil {
+			t.Fatalf("expected retry Terminate after elevated exitCodePath published to succeed, got %v", err)
+		}
+		select {
+		case <-handle.Exited():
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for handle.Exited() after elevated exit code confirmation")
+		}
+		mu.Lock()
+		gotCleanup = cleanupCalled
+		mu.Unlock()
+		if !gotCleanup {
+			t.Fatalf("expected cleanup to run once elevated completion was confirmed")
+		}
+		if pm.ActiveCount() != 0 {
+			t.Fatalf("expected ActiveCount == 0 after confirmed completion, got %d", pm.ActiveCount())
+		}
+	})
+
+	t.Run("uncancelled UAC wrapper exit with affirmative non-launch proof cleans up and removes active tracking", func(t *testing.T) {
+		tempDir := t.TempDir()
+		cancelPath := filepath.Join(tempDir, "uac-declined.cancel")
+		pidPath := filepath.Join(tempDir, "uac-declined.pid")
+		exitCodePath := filepath.Join(tempDir, "exit-code.txt")
+		notLaunchedPath := filepath.Join(tempDir, "uac-declined.not-launched")
+
+		declinedWrapper := func() ResolvedCommand {
+			if runtime.GOOS == "windows" {
+				return ResolvedCommand{
+					Executable: "powershell.exe",
+					Args:       []string{"-NoProfile", "-Command", "[IO.File]::WriteAllText(" + PowerShellSingleQuotedString(notLaunchedPath) + ", 'not-launched', [Text.Encoding]::ASCII); exit 1"},
+				}
+			}
+			return ResolvedCommand{
+				Executable: "/bin/sh",
+				Args:       []string{"-c", "printf 'not-launched' > \"$1\"; exit 1", "sh", notLaunchedPath},
+			}
+		}
+
+		var (
+			mu            sync.Mutex
+			cleanupCalled bool
+		)
+		pm := NewProcessManager(ProcessManagerOptions{
+			TerminationGrace: 500 * time.Millisecond,
+			PrepareWindowsAdmin: func(cmd ResolvedCommand, opts RunOptions) (ResolvedCommand, *WindowsAdminArtifacts, error) {
+				return declinedWrapper(), &WindowsAdminArtifacts{
+					Mode:            "uac",
+					RequestID:       "uac-declined",
+					TempDir:         tempDir,
+					ExitCodePath:    exitCodePath,
+					CancelPath:      cancelPath,
+					PIDPath:         pidPath,
+					NotLaunchedPath: notLaunchedPath,
+					CancelGrace:     120 * time.Millisecond,
+					Cleanup: func() {
+						mu.Lock()
+						cleanupCalled = true
+						mu.Unlock()
+						_ = os.RemoveAll(tempDir)
+					},
+				}, nil
+			},
+		})
+
+		handle, err := pm.Start(context.Background(), "ignored-tool", nil, RunOptions{RequiresAdmin: true})
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		res, waitErr := handle.Wait()
+		if waitErr != nil {
+			t.Fatalf("Wait: %v", waitErr)
+		}
+		if res.ExitCode == nil || *res.ExitCode != 1 {
+			t.Fatalf("expected wrapper exit code 1, got %+v", res.ExitCode)
+		}
+		select {
+		case <-handle.Exited():
+		case <-time.After(2 * time.Second):
+			t.Fatalf("expected handle.Exited() to close when non-launch proof is present")
+		}
+		mu.Lock()
+		gotCleanup := cleanupCalled
+		mu.Unlock()
+		if !gotCleanup {
+			t.Fatalf("expected cleanup to run when non-launch proof is present")
+		}
+		if pm.ActiveCount() != 0 {
+			t.Fatalf("expected ActiveCount == 0 after confirmed non-launch exit, got %d", pm.ActiveCount())
+		}
+		if _, err := os.Stat(tempDir); !os.IsNotExist(err) {
+			t.Fatalf("expected tempDir removed after confirmed non-launch exit, stat err=%v", err)
+		}
+	})
+
+	t.Run("HasNotLaunchedProof rejects conflicting pid or queued broker request files", func(t *testing.T) {
+		dir := t.TempDir()
+		queueDir := filepath.Join(dir, "queue")
+		if err := os.MkdirAll(queueDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		notLaunchedPath := filepath.Join(dir, "req.not-launched")
+		pidPath := filepath.Join(dir, "req.pid")
+		reqPath := filepath.Join(queueDir, "req.pending.json")
+		runningPath := filepath.Join(queueDir, "req.pending.running.json")
+
+		if err := os.WriteFile(notLaunchedPath, []byte("not-launched"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		artifacts := &WindowsAdminArtifacts{
+			Mode:            windowsAdminScheduledTaskMode,
+			PIDPath:         pidPath,
+			NotLaunchedPath: notLaunchedPath,
+			RequestPath:     reqPath,
+		}
+		if !artifacts.HasNotLaunchedProof() {
+			t.Fatalf("expected HasNotLaunchedProof == true with only notLaunchedPath present")
+		}
+		if err := os.WriteFile(pidPath, []byte("1234"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if artifacts.HasNotLaunchedProof() {
+			t.Fatalf("expected HasNotLaunchedProof == false when pidPath exists")
+		}
+		_ = os.Remove(pidPath)
+
+		if err := os.WriteFile(reqPath, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if artifacts.HasNotLaunchedProof() {
+			t.Fatalf("expected HasNotLaunchedProof == false when pending request exists")
+		}
+		_ = os.Remove(reqPath)
+
+		if err := os.WriteFile(runningPath, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if artifacts.HasNotLaunchedProof() {
+			t.Fatalf("expected HasNotLaunchedProof == false when running request exists")
+		}
+		_ = os.Remove(runningPath)
+		if !artifacts.HasNotLaunchedProof() {
+			t.Fatalf("expected HasNotLaunchedProof == true once conflicting files are gone")
 		}
 	})
 }

@@ -32,17 +32,19 @@ type WindowsAdminSettings struct {
 
 // WindowsAdminArtifacts holds staged file paths and cancellation hooks for an elevated Windows run.
 type WindowsAdminArtifacts struct {
-	Mode         string
-	RequestID    string
-	TempDir      string
-	LauncherPath string
-	StdoutPath   string
-	StderrPath   string
-	ExitCodePath string
-	CancelPath   string
-	PIDPath      string
-	CancelGrace  time.Duration
-	Cleanup      func()
+	Mode            string
+	RequestID       string
+	TempDir         string
+	LauncherPath    string
+	StdoutPath      string
+	StderrPath      string
+	ExitCodePath    string
+	CancelPath      string
+	PIDPath         string
+	NotLaunchedPath string
+	RequestPath     string
+	CancelGrace     time.Duration
+	Cleanup         func()
 }
 
 // SignalCancel atomically creates the cancel sentinel file so the elevated launcher or
@@ -69,6 +71,57 @@ func (a *WindowsAdminArtifacts) HasValidExitCode() bool {
 	}
 	_, ok := ParseAdminExitCodeFile(a.ExitCodePath)
 	return ok
+}
+
+// HasQueuedRequest reports whether a scheduled-task broker request file is still present
+// in the queue directory (either pending or running).
+func (a *WindowsAdminArtifacts) HasQueuedRequest() bool {
+	if a == nil || a.RequestPath == "" {
+		return false
+	}
+	if _, err := os.Stat(a.RequestPath); err == nil {
+		return true
+	}
+	// Match windows-admin-task-broker.ps1:
+	// [System.IO.Path]::ChangeExtension($pendingRequest.FullName, ".running.json")
+	runningPath := strings.TrimSuffix(a.RequestPath, filepath.Ext(a.RequestPath)) + ".running.json"
+	if runningPath != a.RequestPath {
+		if _, err := os.Stat(runningPath); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// HasNotLaunchedProof reports whether the wrapper affirmatively recorded that the elevated
+// launch failed before any elevated process or queued broker request was started.
+func (a *WindowsAdminArtifacts) HasNotLaunchedProof() bool {
+	if a == nil || a.NotLaunchedPath == "" {
+		return false
+	}
+	if _, err := os.Stat(a.NotLaunchedPath); err != nil {
+		return false
+	}
+	if a.PIDPath != "" {
+		if _, err := os.Stat(a.PIDPath); err == nil {
+			return false
+		}
+	}
+	if a.HasQueuedRequest() {
+		return false
+	}
+	return true
+}
+
+// ConfirmedCompleteOrNeverLaunched reports whether it is safe to remove active tracking,
+// close Exited(), and delete staged elevated artifacts after the wrapper exits:
+// either the elevated launcher/broker affirmatively published a valid numeric exit code,
+// or the wrapper affirmatively proved the elevated launch never occurred.
+func (a *WindowsAdminArtifacts) ConfirmedCompleteOrNeverLaunched() bool {
+	if a == nil {
+		return true
+	}
+	return a.HasValidExitCode() || a.HasNotLaunchedProof()
 }
 
 // ParseAdminExitCodeFile reads path and parses a strict ASCII integer matching ^-?\d+$.
@@ -351,9 +404,10 @@ func WindowsAdminLauncherScript(
 
 // WindowsAdminWrapperScript generates the unprivileged PowerShell wrapper that triggers the elevated
 // launcher (via UAC or the scheduled-task broker), streams its stdout/stderr files with stateful
-// UTF-8 decoding, validates exitCodePath strictly, and returns its exit code.
+// UTF-8 decoding, validates exitCodePath strictly, records notLaunchedPath if launch fails before
+// spawning/queuing, and returns its exit code.
 func WindowsAdminWrapperScript(
-	launcherPath, stdoutPath, stderrPath, exitCodePath, cancelPath, pidPath, requestID, workingDirectory string,
+	launcherPath, stdoutPath, stderrPath, exitCodePath, cancelPath, pidPath, notLaunchedPath, requestID, workingDirectory string,
 	settings WindowsAdminSettings,
 	timeout time.Duration,
 ) (string, error) {
@@ -380,6 +434,9 @@ func WindowsAdminWrapperScript(
 		"[long]$stdoutPosition = 0",
 		"[long]$stderrPosition = 0",
 		fmt.Sprintf("$cancelPath = %s", PowerShellSingleQuotedString(cancelPath)),
+		fmt.Sprintf("$notLaunchedPath = %s", PowerShellSingleQuotedString(notLaunchedPath)),
+		"$elevatedLaunchStarted = $false",
+		"$process = $null",
 	}
 	if hasTimeout {
 		lines = append(lines, fmt.Sprintf("$deadline = (Get-Date).AddSeconds(%d)", timeoutSeconds))
@@ -489,6 +546,9 @@ func WindowsAdminWrapperScript(
 		fmt.Sprintf("  Write-NewFileContent -Path %s -Position ([ref]$stdoutPosition) -Decoder $stdoutDecoder -IsError $false -Flush $true", PowerShellSingleQuotedString(stdoutPath)),
 		fmt.Sprintf("  Write-NewFileContent -Path %s -Position ([ref]$stderrPosition) -Decoder $stderrDecoder -IsError $true -Flush $true", PowerShellSingleQuotedString(stderrPath)),
 		"} catch {",
+		"  if (-not $elevatedLaunchStarted -and $null -eq $process -and $notLaunchedPath -ne '') {",
+		"    try { Write-AtomicAsciiFile -Path $notLaunchedPath -Value 'not-launched' } catch {}",
+		"  }",
 		fmt.Sprintf("  $_ | Out-File -FilePath %s -Append -Encoding utf8", PowerShellSingleQuotedString(stderrPath)),
 		fmt.Sprintf("  Write-NewFileContent -Path %s -Position ([ref]$stderrPosition) -Decoder $stderrDecoder -IsError $true -Flush $true", PowerShellSingleQuotedString(stderrPath)),
 		"  exit 1",
@@ -539,6 +599,7 @@ func windowsAdminStartScript(
 			"}",
 			"Set-Content -LiteralPath $requestTmpPath -Value (($request | ConvertTo-Json -Depth 4) + \"`n\") -Encoding utf8",
 			"Move-Item -LiteralPath $requestTmpPath -Destination $requestPath -Force",
+			"$elevatedLaunchStarted = $true",
 			"$process = $null",
 			fmt.Sprintf("& schtasks.exe /Run /TN %s | Out-Null", PowerShellSingleQuotedString(settings.TaskName)),
 			fmt.Sprintf("if ($LASTEXITCODE -ne 0) { throw %s }", PowerShellSingleQuotedString(fmt.Sprintf("Could not trigger scheduled admin task '%s'.", settings.TaskName))),
@@ -556,7 +617,9 @@ func windowsAdminStartScript(
 		parts = append(parts, fmt.Sprintf("  -WorkingDirectory %s", PowerShellSingleQuotedString(workingDirectory)))
 	}
 	joined := strings.Join(parts, " `\n")
-	return strings.Split(joined, "\n"), nil
+	lines := strings.Split(joined, "\n")
+	lines = append(lines, "$elevatedLaunchStarted = $true")
+	return lines, nil
 }
 
 func windowsAdminWaitScript(settings WindowsAdminSettings, exitCodePath string) []string {
@@ -600,6 +663,11 @@ func PrepareWindowsAdminCommandWithArtifacts(cmd ResolvedCommand, opts RunOption
 	exitCodePath := filepath.Join(tempRoot, "exit-code.txt")
 	cancelPath := filepath.Join(tempRoot, requestID+".cancel")
 	pidPath := filepath.Join(tempRoot, requestID+".pid")
+	notLaunchedPath := filepath.Join(tempRoot, requestID+".not-launched")
+	requestPath := ""
+	if settings.Mode == windowsAdminScheduledTaskMode && settings.QueueDirectory != "" {
+		requestPath = filepath.Join(settings.QueueDirectory, requestID+".pending.json")
+	}
 
 	// Windows PowerShell 5.1 reads BOM-less scripts using the system code page.
 	launcher := WindowsAdminLauncherScript(cmd, opts.ElevatedEnv, stdoutPath, stderrPath, exitCodePath, cancelPath, pidPath)
@@ -608,24 +676,26 @@ func PrepareWindowsAdminCommandWithArtifacts(cmd ResolvedCommand, opts RunOption
 		return ResolvedCommand{}, nil, err
 	}
 
-	wrapper, err := WindowsAdminWrapperScript(launcherPath, stdoutPath, stderrPath, exitCodePath, cancelPath, pidPath, requestID, opts.Cwd, settings, opts.Timeout)
+	wrapper, err := WindowsAdminWrapperScript(launcherPath, stdoutPath, stderrPath, exitCodePath, cancelPath, pidPath, notLaunchedPath, requestID, opts.Cwd, settings, opts.Timeout)
 	if err != nil {
 		cleanup()
 		return ResolvedCommand{}, nil, err
 	}
 
 	artifacts := &WindowsAdminArtifacts{
-		Mode:         settings.Mode,
-		RequestID:    requestID,
-		TempDir:      tempRoot,
-		LauncherPath: launcherPath,
-		StdoutPath:   stdoutPath,
-		StderrPath:   stderrPath,
-		ExitCodePath: exitCodePath,
-		CancelPath:   cancelPath,
-		PIDPath:      pidPath,
-		CancelGrace:  defaultElevatedCancelGrace,
-		Cleanup:      cleanup,
+		Mode:            settings.Mode,
+		RequestID:       requestID,
+		TempDir:         tempRoot,
+		LauncherPath:    launcherPath,
+		StdoutPath:      stdoutPath,
+		StderrPath:      stderrPath,
+		ExitCodePath:    exitCodePath,
+		CancelPath:      cancelPath,
+		PIDPath:         pidPath,
+		NotLaunchedPath: notLaunchedPath,
+		RequestPath:     requestPath,
+		CancelGrace:     defaultElevatedCancelGrace,
+		Cleanup:         cleanup,
 	}
 	return ResolvedCommand{
 		Executable: "powershell.exe",
@@ -669,7 +739,7 @@ func waitForElevatedCancel(artifacts *WindowsAdminArtifacts, childExitedCh <-cha
 		case <-drain.C:
 		}
 	}
-	if artifacts.HasValidExitCode() {
+	if artifacts.ConfirmedCompleteOrNeverLaunched() {
 		waitWrapperDrain()
 		return true
 	}
@@ -680,9 +750,9 @@ func waitForElevatedCancel(artifacts *WindowsAdminArtifacts, childExitedCh <-cha
 	for {
 		select {
 		case <-deadline.C:
-			return artifacts.HasValidExitCode()
+			return artifacts.ConfirmedCompleteOrNeverLaunched()
 		case <-ticker.C:
-			if artifacts.HasValidExitCode() {
+			if artifacts.ConfirmedCompleteOrNeverLaunched() {
 				waitWrapperDrain()
 				return true
 			}
