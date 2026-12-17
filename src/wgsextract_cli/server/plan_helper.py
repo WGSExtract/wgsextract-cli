@@ -71,9 +71,11 @@ from .transport import Job as JobView
 # Bounds a single preflight request read from stdin (characters and UTF-8 bytes).
 MAX_REQUEST_BYTES = 4 * 1024 * 1024
 
-_BATCH_OPERATIONS = ("lineage/mt", "lineage/y", "microarray")
+_BATCH_OPERATIONS = ("lineage/mt", "lineage/y", "microarray/make")
 _BATCH_MAX_JOBS = 128
-_REDIRECTABLE = frozenset({"reads/align", "reads/realign", "reads/sort", "microarray"})
+_REDIRECTABLE = frozenset(
+    {"reads/align", "reads/realign", "reads/sort", "microarray/make"}
+)
 _RESET = frozenset(
     {
         "network",

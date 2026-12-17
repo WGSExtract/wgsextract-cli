@@ -174,7 +174,7 @@ def resolve_format_key(format_key: str) -> str | None:
     if name is None:
         raise UsageError(
             f"Unknown microarray format {format_key.strip()!r}; see "
-            "`wgsextract microarray --help` for the list."
+            "`wgsextract microarray make --help` for the list."
         )
     return name
 

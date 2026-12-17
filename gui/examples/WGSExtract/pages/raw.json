@@ -31,8 +31,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "info",
-              "chip",
+              "microarray",
+              "identify",
               "--input",
               "{{chip_file}}"
             ]
@@ -46,8 +46,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "info",
-              "chip",
+              "microarray",
+              "identify",
               "--input",
               "{{chip_file}}",
               "--detailed"
@@ -62,8 +62,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "info",
-              "chip",
+              "microarray",
+              "identify",
               "--list"
             ]
           }

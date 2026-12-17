@@ -1179,7 +1179,7 @@ about 51x, GRCh38 analysis set), without realigning it:
 | `inspect --detailed` | Oxford Nanopore, male, hg38, 18,778 bp mean read length | 95 s | 0.5 GB |
 | `lineage y` | J-ZS2721, inside J1-M267 and two levels below YFull's J-ZS2729 for HG002 | 3.5 min | 0.8 GB |
 | `lineage mt` | H5a7 (Haplogrep quality 0.95) | 12 s | 0.2 GB |
-| `microarray --formats 23andme_v5`, 2 threads | 638,466 markers, 0.17% no-calls; 99.82% genotype concordance with v4.2.1 at 2.26 M benchmark sites (99.53% where the truth has a variant) | 31 min | 1.7 GB |
+| `microarray make --formats 23andme_v5`, 2 threads | 638,466 markers, 0.17% no-calls; 99.82% genotype concordance with v4.2.1 at 2.26 M benchmark sites (99.53% where the truth has a variant) | 31 min | 1.7 GB |
 | `call sv`, 4 threads | 25,672 SVs; recall 0.758, precision 0.939 against 28,123 v5.0q SVs (table above) | 24 min | 5.6 GB |
 | `methylation --region chr20` | 65.5% of 746,117 CpGs methylated (>= 5 calls) | 43 s | 1.7 GB |
 

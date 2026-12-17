@@ -141,7 +141,7 @@ generated from the JSON Schema for the Advanced tools page.
 ## 6. Screens and the server API
 
 Operation names are the server’s (`POST /v1/ops/{op}`; list with
-`GET /v1/ops`). Queries (`info`, `info/chip`, `library/facts`, `ref/status`,
+`GET /v1/ops`). Queries (`inspect`, `microarray/identify`, `library/facts`, `ref/status`,
 `ref/list`, `library/examples`, `tools/check`) answer at once;
 everything else is a job followed with `GET /v1/jobs/{id}/events` (SSE).
 

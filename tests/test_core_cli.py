@@ -697,7 +697,7 @@ def test_example_download_says_how_to_select_it_with_genome(
 @pytest.mark.parametrize(
     ("argv", "expected"),
     [
-        (["info", "--input", "a.cram", "chip"], "a.cram"),
+        (["microarray", "--input", "a.cram", "identify"], "a.cram"),
         (["--input", "a.cram", "qc", "coverage", "--quick"], "a.cram"),
         (["qc", "coverage", "--quick", "--input", "a.cram"], "a.cram"),
         (["--input", "a.cram", "qc", "coverage", "--quick", "-i", "a.cram"], "a.cram"),

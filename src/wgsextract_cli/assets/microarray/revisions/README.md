@@ -1,6 +1,6 @@
 # Microarray chip-revision catalogue
 
-`catalogue.json` lets `wgsextract info chip` say which vendor chip revision a
+`catalogue.json` lets `wgsextract microarray identify` say which vendor chip revision a
 consumer raw-data file is. Vendors change a chip's marker content without
 renaming the chip ("23andMe v3", "AncestryDNA V2.0"), so the header alone
 cannot tell revisions apart; the marker list can.

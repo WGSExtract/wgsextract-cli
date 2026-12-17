@@ -56,7 +56,6 @@ _OPERATION_GROUPS: dict[str, Callable[[], ModuleType]] = {
     "consensus": lambda: import_module("wgsextract_cli.api.consensus"),
     "dev": lambda: import_module("wgsextract_cli.api.dev"),
     "health": lambda: import_module("wgsextract_cli.api.health"),
-    "info": lambda: import_module("wgsextract_cli.api.info"),
     "inspect": lambda: import_module("wgsextract_cli.api.inspect"),
     "library": lambda: import_module("wgsextract_cli.api.library"),
     "lineage": lambda: import_module("wgsextract_cli.api.lineage"),

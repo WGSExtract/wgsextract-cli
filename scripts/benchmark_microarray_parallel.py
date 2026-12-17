@@ -158,6 +158,7 @@ def main() -> None:
                 "-m",
                 "wgsextract_cli.main",
                 "microarray",
+                "make",
                 "--config",
                 str(absolute_path(args.config)),
                 "--input",

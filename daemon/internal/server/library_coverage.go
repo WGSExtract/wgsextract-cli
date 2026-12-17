@@ -156,7 +156,7 @@ func convertJobSexEvidence(src jobs.SexEvidence) *library.LibrarySex {
 
 // librarySexLookup returns a bounded, verified observed-sex lookup callback
 // that matches visible local library files against succeeded library/facts/detect-sex
-// and detailed info/chip jobs in ws.nativeJobs without writing to input folders.
+// and detailed microarray/identify jobs in ws.nativeJobs without writing to input folders.
 func (s *Server) librarySexLookup(ws workspaceSnapshot) library.SexLookupFunc {
 	if ws.nativeJobs == nil {
 		return nil

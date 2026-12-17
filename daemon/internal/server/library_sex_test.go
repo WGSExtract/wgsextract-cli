@@ -181,12 +181,12 @@ func TestLibrarySexEnrichmentHTTPFromCoverageDetectSexAndChip(t *testing.T) {
 		},
 	})
 
-	// 3. Chip-person: saved info/chip --detailed job receipt WITH Y-probe corroboration
+	// 3. Chip-person: saved microarray/identify --detailed job receipt WITH Y-probe corroboration
 	chipJobID := "cccccccc-1111-4222-8333-333333333333"
 	writeRawJob(chipJobID, map[string]any{
 		"schema":   jobs.RecordSchema,
 		"id":       chipJobID,
-		"op":       "info/chip",
+		"op":       "microarray/identify",
 		"kind":     "job",
 		"params":   map[string]any{"input": chipPath, "detailed": true},
 		"status":   "succeeded",
@@ -269,7 +269,7 @@ func TestLibrarySexEnrichmentHTTPFromCoverageDetectSexAndChip(t *testing.T) {
 				if f.Name == "chip_23andme.txt" {
 					sawChip = true
 					if f.Sex != "" || f.ObservedSex != nil {
-						t.Fatalf("info/chip --detailed must NOT be promoted to library sex, got file=%+v", f)
+						t.Fatalf("microarray/identify --detailed must NOT be promoted to library sex, got file=%+v", f)
 					}
 					continue
 				}

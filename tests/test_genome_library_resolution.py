@@ -464,7 +464,7 @@ def test_the_parsed_command_line_resolves_genome_inputs(library):
 
     args, explicit = parse_args(
         *_cached_parser(),
-        ["--genome", "ken mcdonald", "microarray", "--formats", "all"],
+        ["--genome", "ken mcdonald", "microarray", "make", "--formats", "all"],
     )
     apply_genome_selection(args, explicit)
 

@@ -235,7 +235,7 @@ with `rerun_of`; a partial file with no matching job uses the standalone
 catalog consent flow.
 
 Operation names are the CLI command with `/` between words: `info`,
-`info/chip`, `call/small`, `lineage/mt`, `library/facts`. Parameters
+`microarray/identify`, `call/small`, `lineage/mt`, `library/facts`. Parameters
 are the API's Params fields, for example:
 
 ```sh
@@ -1027,7 +1027,7 @@ curl -H "Authorization: ******" \
   the resend is refused, changing folders still uses the same ID, so a late
   original attempt cannot create two jobs.
 
-- **Queries and jobs.** Quick queries (`info`, `info/chip`, `library/facts`,
+- **Queries and jobs.** Quick queries (`inspect`, `microarray/identify`, `library/facts`,
   `ref/status`, `ref/list`) start at once. Analysis jobs and dedicated
   downloads have independent limits (`--max-jobs`, default 1, and
   `--max-downloads`, default 3). The job response and both job listings mark
@@ -1353,7 +1353,7 @@ example:
 ```
 
 Tools are named after the operations, with `_` between words: `info`,
-`info_chip`, `lookup_variant`, `library_facts`, and with `--allow-jobs` also `call_small`,
+`microarray_identify`, `lookup_variant`, `library_facts`, and with `--allow-jobs` also `call_small`,
 `lineage_mt` and the others. Each tool's input schema is its
 Params' JSON Schema. These tools are always offered:
 

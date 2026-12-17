@@ -335,7 +335,7 @@ def _ancestry(ctx: _Context) -> ReportAncestryDocument:
 
 
 def _microarray(ctx: _Context) -> ReportMicroarrayDocument:
-    source = ctx.latest_vcf(_command("microarray"))
+    source = ctx.latest_vcf(_command("microarray make"))
     section: ReportMicroarrayDocument = {
         **_section("microarray", [source], ctx),
         **ReportMicroarrayFields(),
@@ -345,7 +345,7 @@ def _microarray(ctx: _Context) -> ReportMicroarrayDocument:
         _missing(
             section,
             "Consumer microarray files (23andMe, AncestryDNA, ...)",
-            ctx.command_for("microarray", ctx.alignment or ctx.vcf, "cram"),
+            ctx.command_for("microarray make", ctx.alignment or ctx.vcf, "cram"),
         )
         return section
     for record in source.records("outputs"):

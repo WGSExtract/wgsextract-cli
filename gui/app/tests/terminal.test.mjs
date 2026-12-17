@@ -230,3 +230,28 @@ test("streamed terminal output caps scrollback and marks the tab truncated", asy
   assert.ok(entry.body.length <= 1_000_000);
   assert.ok(entry.body.endsWith(`${"000000119"}${"x".repeat(9_990)}\n`));
 });
+
+test("#2791 Jobs list renders saved history with ISO string timestamps without throwing", async () => {
+  const { renderJobsList } = await import("../dist/web/src/client/jobs-list.js");
+  Object.assign(state, createInitialState(), {
+    labels: {
+      terminalMainTabTitle: "Jobs",
+      jobsHistoryLabel: "Run history",
+      jobsStatusSucceededLabel: "Succeeded",
+    },
+    savedJobHistory: [
+      {
+        id: "iso-job",
+        title: "Basic info",
+        kind: "success",
+        startedAt: "2026-12-17T06:39:28.402Z",
+        finishedAt: "2026-12-17T06:39:29.156Z",
+        warningCount: 0,
+      },
+    ],
+  });
+
+  const html = renderJobsList({ id: "main", kind: "main", title: "Jobs", body: "", command: "main" });
+  assert.match(html, /Basic info/);
+  assert.match(html, /2026-12-17T06:39:28\.402Z/);
+});

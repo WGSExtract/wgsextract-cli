@@ -110,7 +110,7 @@
     var helenDay = at(14, 2) - 3 * 86400000;
     var downloadGB = 22.4;
     return [
-      make("microarray", { input: files.helen.path, outdir: files.helen.path.replace(/\/[^/]*$/, "/") },
+      make("microarray/make", { input: files.helen.path, outdir: files.helen.path.replace(/\/[^/]*$/, "/") },
         done(helenDay, helenDay + 11 * 60000, { mock: { label: "DNA-test files for Helen", metrics: { kits: 2, sites: "GEDmatch and MyHeritage" } } })),
       make("lineage/mt", { input: files.reginald.path },
         done(at(6, 8, 2), at(6, 9), { mock: { label: "mtDNA haplogroup for Reginald", metrics: { haplogroup: "K1a1b1a" },

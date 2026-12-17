@@ -298,7 +298,7 @@ export function savedResultSnippet(
       return { value: shares.map(({ label, share }) => `${label} ${percent.format(share)}`).join(" · ") };
     }
   }
-  if (job.op === "info/chip") {
+  if (job.op === "microarray/identify") {
     const summary = extractMicroarrayStatsSummary(job);
     const parts = [
       summary.chip,

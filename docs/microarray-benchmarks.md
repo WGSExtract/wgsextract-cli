@@ -198,7 +198,7 @@ aggregate results are published. No genotype-based eligibility changes were made
 How much depth does a genome need for trustworthy kits? The whole public
 HG00096 CRAM above (MD5 `d3354f61a055adfcfc988470bc507b2d`) was downsampled
 with `samtools view -s 42.FRACTION`, one seed for every level, so each smaller
-read set is contained in the larger ones. `wgsextract microarray` made all 21
+read set is contained in the larger ones. `wgsextract microarray make` made all 21
 consumer layouts at each depth (two threads, default bcftools caller), and
 every kit was scored against the sample's own Omni 2.5 chip (MD5
 `620462f7d8ffc9b82e1fff90c3aecd37`, 708,762 rsID markers with a genotype) by

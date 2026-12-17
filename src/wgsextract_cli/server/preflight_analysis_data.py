@@ -10,7 +10,7 @@ from wgsextract_cli.api._specs.health import HealthPgsParams
 from wgsextract_cli.api._specs.lineage import LineageMtParams, LineageYParams
 from wgsextract_cli.api._specs.microarray import (
     MicroarrayLiftoverParams,
-    MicroarrayParams,
+    MicroarrayMakeParams,
 )
 from wgsextract_cli.api.vcf_specs.annotations import (
     AnnotateChainParams,
@@ -280,7 +280,10 @@ def _liftover_missing(params: MicroarrayLiftoverParams) -> list[Asset]:
 
 
 def _microarray_bootstrap_missing(
-    params: MicroarrayParams, root: str, resource_roots: list[str], build: str | None
+    params: MicroarrayMakeParams,
+    root: str,
+    resource_roots: list[str],
+    build: str | None,
 ) -> list[Asset]:
     """A vendor-kit run needs reference bootstrap v1's templates, targets and
     chains, and an hg38 AADR run its GRCh37->GRCh38 chain. Nothing is
@@ -607,7 +610,7 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
         return _pgs_missing(params)
     elif isinstance(params, MicroarrayLiftoverParams):
         return _liftover_missing(params)
-    elif isinstance(params, MicroarrayParams):
+    elif isinstance(params, MicroarrayMakeParams):
         from wgsextract_cli.core.aadr_resources import AADR_ARCHIVE_URL
         from wgsextract_cli.core.microarray.aadr import (
             aadr_panel,
@@ -705,7 +708,7 @@ def analysis_data_diagnostics(
                 severity = "warning" if (optional_track or skip_missing) else "error"
             else:
                 severity = "error"
-        elif name == "microarray":
+        elif name == "microarray/make":
             # Only reference bootstrap data is missing; its label names the
             # fix and nothing is downloaded (#2609).
             hint = ""

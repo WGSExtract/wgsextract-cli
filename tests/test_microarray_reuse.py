@@ -33,7 +33,7 @@ from tests.test_microarray_library import MARKERS, _library, _sample_bam
 from tests.tool_version_cache import install_tool_version_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import install_cached_build_parser
-from wgsextract_cli.api.microarray import MicroarrayParams
+from wgsextract_cli.api.microarray import MicroarrayMakeParams
 from wgsextract_cli.commands._microarray import reuse
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core import utils as core_utils
@@ -329,6 +329,7 @@ def _base_reuse_workspace(tmp_path_factory: pytest.TempPathFactory) -> tuple[Pat
                         "--config",
                         str(config),
                         "microarray",
+                        "make",
                         "--formats",
                         "23andme_v3",
                         "--input",
@@ -399,6 +400,7 @@ def run(
     def microarray(*args: str, formats: str = "23andme_v3") -> Path:
         cli(
             "microarray",
+            "make",
             "--formats",
             formats,
             "--input",
@@ -515,7 +517,7 @@ def test_issue_1043_external_effective_sex_invalidates_saved_outputs(
     output = tmp_path / "combined.txt"
     output.write_text("rs1\tX\t100\tAA\n", encoding="utf-8")
     unit = reuse.Unit(reuse.COMBINED, tmp_path / "combined.inputs.json")
-    params = MicroarrayParams(input=Path(run.bam))
+    params = MicroarrayMakeParams(input=Path(run.bam))
     result = CommandResult("microarray")
     with collecting(result):
         result.add_output(str(output), "combined_kit")
@@ -715,6 +717,7 @@ def test_issue_853_reused_hg38_outputs_keep_the_liftover_counts(
                 "--config",
                 str(config),
                 "microarray",
+                "make",
                 "--formats",
                 "23andme_v3",
                 "--input",

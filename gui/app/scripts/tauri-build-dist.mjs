@@ -3,15 +3,30 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import {
+  resolveExplicitTauriTarget,
+  resolveTauriDaemonTarget,
+  withTauriTargetArg,
+} from "./prepare-tauri-daemon.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+const prepareDaemonPath = path.join(scriptDir, "prepare-tauri-daemon.mjs");
 const runnerPath = path.join(scriptDir, "run-tauri.mjs");
 
 if (isMainModule()) {
   await main();
 }
 
-export async function main(argv = process.argv.slice(2), env = process.env, platform = os.platform()) {
+export async function main(
+  argv = process.argv.slice(2),
+  env = process.env,
+  platform = os.platform(),
+  {
+    arch = os.arch(),
+    rustHostTriple,
+    runCommand = run,
+  } = {},
+) {
   const defaultBundles = platformBundles(platform);
   const configuredBundles = parseBundleList(env.TAURI_DIST_BUNDLES || env.TAURI_BUNDLES || "");
   const bundles = configuredBundles.length > 0 ? configuredBundles : defaultBundles;
@@ -20,13 +35,30 @@ export async function main(argv = process.argv.slice(2), env = process.env, plat
     throw new Error(`No Tauri distribution bundle targets configured for ${platform}`);
   }
 
+  const targetOptions = { platform, arch, env };
+  if (rustHostTriple !== undefined) {
+    targetOptions.rustHostTriple = rustHostTriple;
+  }
+  const resolvedTarget = resolveTauriDaemonTarget(argv, targetOptions);
+  const explicitTarget = resolveExplicitTauriTarget(argv, env);
+  const forwardedArgv = explicitTarget
+    ? withTauriTargetArg(argv, explicitTarget.targetTriple)
+    : argv;
+
+  await runCommand(
+    process.execPath,
+    [prepareDaemonPath, "--target", resolvedTarget.targetTriple],
+    env,
+  );
+
   console.log(`Building Tauri distribution bundles: ${bundles.join(", ")}`);
   const plans = distributionBuildPlans(bundles, platform);
   for (const [index, plan] of plans.entries()) {
     const planEnv = distributionPlanEnv(env, plan, index);
-    await run(
+    planEnv.TAURI_DAEMON_PREPARED_TARGET = resolvedTarget.targetTriple;
+    await runCommand(
       process.execPath,
-      [runnerPath, "build", "--bundles", plan.bundles.join(","), ...argv],
+      [runnerPath, "build", "--bundles", plan.bundles.join(","), ...forwardedArgv],
       planEnv,
     );
   }

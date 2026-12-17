@@ -74,10 +74,10 @@ const recipes: Readonly<Record<string, Reader>> = {
   "annotate/spliceai": variants,
   "annotate/gerp": variants,
   "annotate/phylop": variants,
-  microarray: { metrics: [["vcf_sample", "text"]] },
+  "microarray/make": { metrics: [["vcf_sample", "text"]] },
   inspect: { inspection: true },
   "inspect/build": { inspection: true },
-  "info/chip": { inspection: true },
+  "microarray/identify": { inspection: true },
   "qc/fastqc": {
     metrics: [
       ["total_sequences", "count"],

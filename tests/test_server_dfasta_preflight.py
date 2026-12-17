@@ -387,7 +387,7 @@ def test_dfasta_preflight_microarray_no_ref_and_relate_pair(
             "POST",
             "/estimate",
             {
-                "op": "microarray",
+                "op": "microarray/make",
                 "params": {"input": str(s1), "formats": "combined_v5"},
             },
         )
@@ -484,8 +484,8 @@ def test_dfasta_header_tag_discloses_index_without_dfna_suffix(
     [
         ("inspect", {"verify_md5": True}, "hg38.fa", "sample.dfna"),
         ("consensus/to-gvcf", {}, "hg38.fa", "sample.dfna"),
-        ("microarray", {"formats": "combined_v5"}, "hg38.fa.fai", "sample.dfna"),
-        ("microarray", {"formats": "combined_v5"}, "hg38.fa.fai", "sample.txt"),
+        ("microarray/make", {"formats": "combined_v5"}, "hg38.fa.fai", "sample.dfna"),
+        ("microarray/make", {"formats": "combined_v5"}, "hg38.fa.fai", "sample.txt"),
         ("lineage/y-private", {}, "hg38.fa", "sample.dfna"),
     ],
 )
@@ -554,7 +554,7 @@ def test_microarray_keeps_vcf_precedence_over_dfasta_header(
         {_cloud_stat_key(fai.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
     )
     values = {"input": str(source), "formats": "combined_v5"}
-    op = find("microarray")
+    op = find("microarray/make")
     assert (
         online_only_input_paths(
             op.name, params_from_json(op, values), values, PathGuard([str(tmp_path)])
@@ -676,7 +676,7 @@ def test_microarray_discloses_reference_candidates_without_reading_cloud_header(
             for p in (source, ref)
         },
     )
-    route = "/ops/microarray"
+    route = "/ops/microarray/make"
     params = {"input": str(source), "ref": str(library), "formats": "combined_v5"}
     with _serve(tmp_path, [tmp_path], network="off", in_process=True) as client:
         with record_consent_access() as access:

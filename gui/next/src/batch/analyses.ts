@@ -97,7 +97,7 @@ export const analyses: readonly Analysis[] = [
     resultHref: jobHref,
   },
   {
-    op: "microarray",
+    op: "microarray/make",
     get title() {
       return t.kits;
     },

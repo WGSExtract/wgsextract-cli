@@ -41,7 +41,7 @@ const speed = Number(values["mock-speed"]);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("Invalid --port");
 if (!Number.isFinite(speed) || speed < 0) throw new Error("Invalid --mock-speed");
 const guideOps = new Set([
-  "/v1/ops/microarray",
+  "/v1/ops/microarray/make",
   "/v1/ops/report/hirisplex-s",
   "/v1/ops/ancestry/admixture",
   "/v1/ops/lineage/y",

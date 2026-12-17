@@ -42,7 +42,7 @@
   const optionsHref = $derived(toolTaskHref("chip-info", { person, file }));
   const canLaunch = $derived(Boolean(calc && canCalculateMicroarrayStats(file, installed, remote())));
   const scopeKey = $derived(`${person?.id ?? "unassigned"}:${file.id}`);
-  const calcState = $derived(calc ? calc.stateFor("info/chip", scopeKey, file.path) : undefined);
+  const calcState = $derived(calc ? calc.stateFor("microarray/identify", scopeKey, file.path) : undefined);
   const onlineOnlyMessage = $derived(onlineOnlyReason([file]));
   const latestJob = $derived(latestMicroarrayStatsJob(file, saved));
   const summary = $derived(latestJob ? extractMicroarrayStatsSummary(latestJob) : undefined);
@@ -99,10 +99,10 @@
     const launchPersonId = person?.id;
     const launchPersonName = person?.name;
     return {
-      onStarted: (id: string) => calc?.trackSubmitted("info/chip", boundScopeKey, id, boundSource),
+      onStarted: (id: string) => calc?.trackSubmitted("microarray/identify", boundScopeKey, id, boundSource),
       onRetry: (onlineOnly?: OnlineOnlyApproval) => {
         if (!boundSource) return;
-        void calc?.launch("info/chip", boundScopeKey, boundSource, {
+        void calc?.launch("microarray/identify", boundScopeKey, boundSource, {
           onlineOnly,
           expectedPersonId: launchPersonId,
           origin: launchPersonName ? { surface: "person", people: [launchPersonName] } : { surface: "library" },
@@ -141,7 +141,7 @@
           data-size="small"
           data-kind={latestJob ? undefined : "primary"}
           disabled={calcState?.busy}
-          onclick={() => file.path && void calc?.launch("info/chip", scopeKey, file.path)}
+          onclick={() => file.path && void calc?.launch("microarray/identify", scopeKey, file.path)}
         >
           {calcState?.starting
             ? message("next.ui.guided.guidedRun.starting")
@@ -170,9 +170,9 @@
     {/if}
     {#if calcState && (calcState.starting || calcState.jobId || calcState.error)}
       {@const handlers = boundStatsCallbacks(scopeKey, file.path)}
-      {#key `${person?.id ?? "unassigned"}:info/chip:${file.id}:${file.path ?? ""}`}
+      {#key `${person?.id ?? "unassigned"}:microarray/identify:${file.id}:${file.path ?? ""}`}
         <PersonCalcStatus
-          op="info/chip"
+          op="microarray/identify"
           starting={calcState.starting}
           job={calcState.job}
           jobId={calcState.jobId}

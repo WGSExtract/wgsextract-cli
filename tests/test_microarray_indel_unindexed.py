@@ -600,6 +600,7 @@ def test_cli_prepares_unindexed_sources_without_changing_originals(
     out = tmp_path / "out"
     run_wgsextract(
         "microarray",
+        "make",
         "--input",
         str(source),
         "--ref",

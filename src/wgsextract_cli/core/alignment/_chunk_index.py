@@ -5,8 +5,9 @@ import math
 import struct
 from collections.abc import Sequence
 
+from wgsextract_cli.core.alignment.idxstats import run_idxstats
 from wgsextract_cli.core.alignment.splice import BGZF_EOF
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.utils import WGSExtractError
 
 # A BAM index's 16 kb windows are read in steps of this many bases.
 _SEGMENT_BASES = 1 << 20
@@ -115,21 +116,18 @@ def idxstats_segments(path: str, file_bytes: int) -> tuple[Segments, int]:
     """Each contig's reads spread evenly over its length, weighted by the
     file's size per record, from a BAM index's counts (samtools idxstats):
     for a CSI, which has no linear index."""
-    lines = run_command(
-        ["samtools", "idxstats", path], capture_output=True
-    ).stdout.splitlines()
-    counts = [line.split("\t") for line in lines if line.count("\t") == 3]
-    records = sum(int(mapped) + int(unmapped) for _, _, mapped, unmapped in counts)
+    counts = run_idxstats(path)
+    records = sum(row.total for row in counts)
     per_record = file_bytes / max(1, records)
     segments: Segments = {}
     unplaced = 0
-    for name, length, mapped, unmapped in counts:
-        size = (int(mapped) + int(unmapped)) * per_record
-        if name == "*":
+    for row in counts:
+        size = row.total * per_record
+        if row.name == "*":
             unplaced = round(size)
         elif size:
-            pieces = max(1, math.ceil(int(length) / _SEGMENT_BASES))
-            segments[name] = [
+            pieces = max(1, math.ceil(row.length / _SEGMENT_BASES))
+            segments[row.name] = [
                 (1 + piece * _SEGMENT_BASES, round(size / pieces))
                 for piece in range(pieces)
             ]

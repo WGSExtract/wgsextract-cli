@@ -2,11 +2,15 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestTailBufferTruncationAndUTF8Boundary(t *testing.T) {
@@ -205,5 +209,119 @@ func TestFileStateChecksOnlineOnlyBeforeOpening(t *testing.T) {
 	}
 	if valsLocal["vcf_file.isOnlineOnly"] != "false" || valsLocal["vcf_file.isGvcf"] != "true" {
 		t.Fatalf("expected local file isOnlineOnly=false isGvcf=true, got %+v", valsLocal)
+	}
+}
+
+func TestProcessManagerNonElevatedRetryInvokesTerminateTreeAfterDirectChildExit(t *testing.T) {
+	var terminateCalls atomic.Int32
+	pm := NewProcessManager(ProcessManagerOptions{
+		TerminationGrace: 300 * time.Millisecond,
+		TerminateTree: func(ctx context.Context, pid int, grace time.Duration) error {
+			call := terminateCalls.Add(1)
+			switch call {
+			case 1:
+				// Kill the direct child so childExitedCh closes, while reporting a tree-kill failure
+				// (simulating a surviving descendant on Windows where liveness probing is unavailable).
+				_ = TerminateProcessTree(ctx, pid, grace)
+				return errors.New("descendant still alive")
+			case 2:
+				return errors.New("descendant still alive on retry")
+			default:
+				return nil
+			}
+		},
+	})
+	// Simulate Windows (canConfirmTreeByLivenessPlatform == false) deterministically on all OSes.
+	pm.canConfirmTreeByLive = false
+
+	var exe string
+	var args []string
+	if runtime.GOOS == "windows" {
+		exe = "cmd.exe"
+		args = []string{"/c", "ping -n 30 127.0.0.1 >nul"}
+	} else {
+		exe = "/bin/sh"
+		args = []string{"-c", "sleep 30"}
+	}
+
+	handle, err := pm.Start(context.Background(), exe, args, RunOptions{RequiresAdmin: false})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	// Attempt 1: direct child exits, TerminateTree fails -> state must stay failed.
+	if err := handle.Terminate(context.Background()); err == nil {
+		t.Fatalf("expected first Terminate to fail while descendant is alive")
+	}
+	if got := terminateCalls.Load(); got != 1 {
+		t.Fatalf("expected 1 TerminateTree call after attempt 1, got %d", got)
+	}
+
+	// Wait deterministically until the direct child process has exited and been reaped
+	// (which also guarantees childExitedCh is closed).
+	waitDone := make(chan struct{})
+	go func() {
+		defer close(waitDone)
+		_, _ = handle.Wait()
+	}()
+	select {
+	case <-waitDone:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for direct child process to exit and be reaped")
+	}
+
+	if got := handle.TerminationState(); got != "failed" {
+		t.Fatalf("expected TerminationState == %q after attempt 1, got %q", "failed", got)
+	}
+	select {
+	case <-handle.Exited():
+		t.Fatalf("expected handle.Exited() to remain open after failed Terminate on canConfirmTreeByLive=false")
+	default:
+	}
+	if pm.ActiveCount() != 1 {
+		t.Fatalf("expected ActiveCount == 1 after attempt 1, got %d", pm.ActiveCount())
+	}
+
+	// Attempt 2: retry AFTER direct child already exited MUST still invoke TerminateTree
+	// and MUST NOT falsely confirm descendant exit.
+	if err := handle.Terminate(context.Background()); err == nil {
+		t.Fatalf("expected retry Terminate to fail when TerminateTree still fails")
+	}
+	if got := terminateCalls.Load(); got != 2 {
+		t.Fatalf("expected retry Terminate to invoke TerminateTree (calls=2), got %d", got)
+	}
+	if got := handle.TerminationState(); got != "failed" {
+		t.Fatalf("expected TerminationState == %q after failed retry, got %q", "failed", got)
+	}
+	select {
+	case <-handle.Exited():
+		t.Fatalf("expected handle.Exited() to remain open after failed retry")
+	default:
+	}
+	if pm.ActiveCount() != 1 {
+		t.Fatalf("expected ActiveCount == 1 after failed retry, got %d", pm.ActiveCount())
+	}
+
+	// Attempt 3: TerminateTree succeeds -> termination confirms and handle closes Exited().
+	if err := handle.Terminate(context.Background()); err != nil {
+		t.Fatalf("expected final retry Terminate to succeed, got %v", err)
+	}
+	if got := terminateCalls.Load(); got != 3 {
+		t.Fatalf("expected 3 TerminateTree calls total, got %d", got)
+	}
+	if got := handle.TerminationState(); got != "confirmed" {
+		t.Fatalf("expected TerminationState == %q after successful retry, got %q", "confirmed", got)
+	}
+	select {
+	case <-handle.Exited():
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for handle.Exited() after confirmed retry")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && pm.ActiveCount() != 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := pm.ActiveCount(); got != 0 {
+		t.Fatalf("expected ActiveCount == 0 after confirmed retry, got %d", got)
 	}
 }

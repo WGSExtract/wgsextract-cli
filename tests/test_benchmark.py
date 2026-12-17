@@ -193,9 +193,10 @@ def test_benchmark_result_names_include_cli_command_labels() -> None:
     )
     assert (
         benchmark._name_with_command_label(
-            "Microarray CombinedKit generation", ["microarray", "--input", "sample.bam"]
+            "Microarray CombinedKit generation",
+            ["microarray", "make", "--input", "sample.bam"],
         )
-        == "Microarray CombinedKit generation [microarray]"
+        == "Microarray CombinedKit generation [microarray make]"
     )
     assert (
         benchmark._name_with_command_label(

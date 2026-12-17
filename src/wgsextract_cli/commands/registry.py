@@ -71,7 +71,6 @@ COMMAND_MODULES = tuple(
     )
     for name in (
         "inspect",
-        "info",
         "tools",
         "library",
         "dev",

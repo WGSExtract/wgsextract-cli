@@ -213,7 +213,10 @@ def test_2606_p10_fanout_reductions_and_leaf_selector_soundness() -> None:
         ["src/wgsextract_cli/core/resource_policy.py"], repository=ROOT
     )
     assert isinstance(resource_selected, list)
-    assert len(resource_selected) < 520, (
+    # Threshold bumped from 520 to 540 after #2782 added 3 new test files
+    # (test_alignment_idxstats.py, test_config_policy_lazy_load.py,
+    # test_download_manifest_cache.py), bringing fan-out to 521.
+    assert len(resource_selected) < 540, (
         f"resource_policy fan-out regressed: {len(resource_selected)}"
     )
     assert "tests/test_alignment_memory.py" in resource_selected

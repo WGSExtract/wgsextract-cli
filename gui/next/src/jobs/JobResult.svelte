@@ -94,7 +94,7 @@
   let source = $state<SavedSource>();
   const sourceFile = $derived(inventory.find((file) => file.id === source?.id));
   const person = $derived(job ? resultPerson(job, people, inventory, source?.id) : undefined);
-  const exportRun = $derived(job?.op === "microarray");
+  const exportRun = $derived(job?.op === "microarray/make");
   const savedExport = $derived(exportRun && job?.status === "succeeded");
   const subjectFor = $derived(jobSubjects(people, inventory));
   const subject = $derived(job && subjectFor(job));

@@ -272,6 +272,7 @@ def test_real_vcf_microarray(real_dataset: RealDataset, tmp_path: Path) -> None:
     _run_ok(
         [
             "microarray",
+            "make",
             "--download",
             "--input",
             str(real_dataset.vcf),
@@ -298,6 +299,7 @@ def test_real_bam_microarray(real_dataset: RealDataset, tmp_path: Path) -> None:
     _run_ok(
         [
             "microarray",
+            "make",
             "--download",
             "--input",
             str(real_dataset.cram or real_dataset.bam),

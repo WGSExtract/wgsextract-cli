@@ -51,8 +51,8 @@ for ($index = 0; $index -lt $args.Count; $index += 1) {
     }
 }
 
-# Without --ref, microarray uses the library genome matching the input.
-if ($args.Count -gt 0 -and [string]$args[0] -eq "microarray" -and $microarrayRefPath) {
+# Without --ref, microarray make uses the library genome matching the input.
+if ($args.Count -gt 1 -and [string]$args[0] -eq "microarray" -and [string]$args[1] -eq "make" -and $microarrayRefPath) {
     if (Test-Path -LiteralPath $microarrayRefPath -PathType Container) {
         [Console]::Error.WriteLine("Reference genome must be a FASTA file, not the reference library directory: $microarrayRefPath")
         [Console]::Error.WriteLine("Choose an installed reference FASTA from the Reference genome dropdown on the Microarray page.")

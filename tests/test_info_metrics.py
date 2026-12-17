@@ -377,6 +377,56 @@ def test_cram_without_reference(genome, tmp_path, no_remote_refs, capsys):
     assert "--ref required for detailed mode with CRAM" in capsys.readouterr().err
 
 
+def test_2789_qc_coverage_cram_rejects_wrong_build_fallback_and_names_missing_ref(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2789: qc coverage on an hs37 CRAM when only hs38 is installed must fail
+    cleanly with a missing-reference UsageError naming hs37, never passing
+    hs38.fa.gz to samtools coverage."""
+    from wgsextract_cli.api._specs.qc import QcCoverageParams
+    from wgsextract_cli.commands.info import runner as info_runner
+    from wgsextract_cli.core.errors import UsageError
+
+    ref_root = tmp_path / "reflib"
+    hs38 = ref_root / "genomes" / "hs38.fa.gz"
+    hs38.parent.mkdir(parents=True)
+    hs38.write_text(">chr1\nACGT\n", encoding="utf-8")
+    Path(f"{hs38}.fai").write_text("chr1\t248956422\t6\t60\t61\n", encoding="utf-8")
+
+    cram = tmp_path / "sample.cram"
+    cram.write_bytes(b"CRAM")
+    hs37_header = "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:1\tLN:249250621\n"
+
+    monkeypatch.setattr(info_runner, "verify_dependencies", lambda *_a, **_kw: None)
+    monkeypatch.setattr(info_runner, "log_dependency_info", lambda *_a, **_kw: None)
+    monkeypatch.setattr(info_runner, "get_bam_header", lambda *_a, **_kw: hs37_header)
+    monkeypatch.setattr(info_runner, "is_unaligned", lambda *_a, **_kw: False)
+    monkeypatch.setattr(
+        info_runner,
+        "calculate_bam_md5",
+        lambda *_a, **_kw: "14b392c68a6a34d0083b360d734eb5f7",
+    )
+    from wgsextract_cli.core import config as core_config
+
+    monkeypatch.setitem(core_config.settings, "reference_library", str(ref_root))
+    monkeypatch.setattr(
+        "wgsextract_cli.commands.info.render.run_command",
+        lambda cmd, **_kw: (_ for _ in ()).throw(
+            AssertionError(f"samtools must not run with mismatched ref: {cmd}")
+        ),
+    )
+
+    with pytest.raises(UsageError) as exc:
+        info_runner.run_info(
+            QcCoverageParams(input=str(cram), outdir=str(tmp_path / "out"))
+        )
+
+    msg = str(exc.value)
+    assert "--ref required for detailed mode with CRAM" in msg
+    assert "hs37" in msg
+    assert "wgsextract ref get hs37" in msg
+
+
 @needs_htslib
 def test_cram_with_reference(genome, tmp_path, no_remote_refs):
     cram = _cram_without_reference(genome, tmp_path)

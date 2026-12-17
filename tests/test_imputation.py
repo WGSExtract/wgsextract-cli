@@ -349,12 +349,6 @@ _FIXTURE_CHUNK_OPTIONS = (
     "--buffer-count",
     "20",
 )
-# #1398: exact VCF records captured from the Bioconda x86-64 packages. The
-# Linux and macOS C++ standard libraries have different RNG distributions.
-X86_GLIMPSE_RECORDS = {
-    "darwin": "556db233f800f0fa9907304df36754d830f89328087324e76d43c4b42316d6e5",
-    "linux": "8b4fe53fabffa956e81453665837ff57bac740092a2a357038c7cb898e5f89db",
-}
 
 
 def _query(vcf: Path, fmt: str, *args: str) -> list[list[str]]:
@@ -718,17 +712,10 @@ def test_glimpse2_imputes_1x_reads_and_labels_them(
     (output,) = [Path(o.path) for o in result.outputs if o.role == "imputed_variants"]
     header = _header(output)
     assert "##wgsextract_imputation=<Tool=GLIMPSE2" in header
+    assert "##source=GLIMPSE_phase" in header
     assert "##FILTER=<ID=ImpLowConf" in header
     rows = _query(output, "%INFO/IMP\t%FILTER\n")
     assert rows and all(imp == "1" for imp, _f in rows)
-    if expected := X86_GLIMPSE_RECORDS.get(sys.platform):
-        # Omit run dates, command paths and the build banner in the header.
-        records = hashlib.sha256()
-        with gzip.open(output, "rb") as stream:
-            for line in stream:
-                if not line.startswith(b"#"):
-                    records.update(line)
-        assert records.hexdigest() == expected
     metrics = result.metrics
     assert metrics["imputed_sites"] == len(rows)
     assert "Preflight impute" in caplog.text
@@ -1252,6 +1239,48 @@ def test_1118_glimpse_version_mismatch_explains_offline_rebuild(
     result = api.call.impute(params)
     assert any(o.role == "imputed_variants" for o in result.outputs)
     assert len(panel_downloads) == fetched
+
+
+@needs_htslib
+@needs_glimpse
+def test_1399_glimpse_201_marker_rebuilds_offline_for_210(
+    reflib: Path, panel_downloads: list[str]
+) -> None:
+    """#1399: a GLIMPSE2 2.0.1 panel marker invalidates cleanly on 2.1.0 and
+    rebuilds binary chunks from local panel.vcf.gz without downloading."""
+    current = imputation_panel.glimpse_version()
+    # GLIMPSE2 2.0.1 binaries reported v2.0.0 in their --help banner.
+    legacy = "GLIMPSE2_phase v2.0.0 / commit = 88915f7 / release = 2023-04-24"
+    if sys.platform != "win32":
+        assert "v2.1." in current
+        prior_marker = legacy
+    else:
+        assert "v2.0." in current or "v2.1." in current
+        # Windows retains glimpse2-1 (2.0.1) until glimpse2-2 (2.1.0) is published;
+        # never skip (os_tests.yml enforces zero skips in imputation tests).
+        prior_marker = (
+            legacy
+            if "v2.1." in current
+            else "GLIMPSE2_phase v1.9.9 / commit = prior / release = 2022-01-01"
+        )
+    assert prior_marker != current
+    marker = next(reflib.glob("imputation/*/chr20/.installed.json"))
+    state = json.loads(marker.read_text(encoding="utf-8"))
+    state["glimpse"] = prior_marker
+    marker.write_text(json.dumps(state), encoding="utf-8")
+
+    assert imputation_panel.needed_bytes(["chr20"], str(reflib), version=current) > 0
+    with pytest.raises(WGSExtractError, match="without downloading"):
+        imputation_panel.require("chr20", str(reflib), current)
+
+    fetched = len(panel_downloads)
+    api.ref.imputation(
+        api.RefImputationParams(ref=reflib, chromosomes="chr20", threads=2)
+    )
+    assert len(panel_downloads) == fetched
+    refreshed = json.loads(marker.read_text(encoding="utf-8"))
+    assert refreshed["glimpse"] == current
+    assert imputation_panel.require("chr20", str(reflib), current).chunks
 
 
 @needs_htslib

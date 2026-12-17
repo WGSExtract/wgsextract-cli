@@ -65,23 +65,32 @@ pub(crate) fn resolve_explicit_daemon_path(
     Ok(resolved)
 }
 
-/// Searches bundled resource, dev checkout, and sidecar locations for `wgsextractd`
-/// and returns an absolute path.
+/// Searches the Tauri v2 `externalBin` sidecar location beside the running executable first,
+/// then falls back to legacy bundled resource and dev checkout locations for `wgsextractd`.
 pub(crate) fn resolve_bundled_daemon_path(
     repo_root: &Path,
     current_exe: Option<&Path>,
 ) -> Option<PathBuf> {
-    let mut candidates = vec![
-        repo_root.join("daemon").join(DAEMON_BINARY_NAME),
+    let mut candidates = Vec::new();
+    if let Some(exe_dir) = current_exe.and_then(Path::parent) {
+        candidates.push(exe_dir.join(DAEMON_BINARY_NAME));
+    }
+    candidates.push(repo_root.join("daemon").join(DAEMON_BINARY_NAME));
+    if let Some(target_triple) = option_env!("TAURI_ENV_TARGET_TRIPLE") {
+        let ext = if cfg!(windows) { ".exe" } else { "" };
+        candidates.push(
+            repo_root
+                .join("app/web/packagers/tauri/binaries")
+                .join(format!("wgsextractd-{target_triple}{ext}")),
+        );
+    }
+    candidates.extend([
         repo_root
             .join("app/web/packagers/tauri/resources/daemon")
             .join(DAEMON_BINARY_NAME),
         repo_root.join("app/dist").join(DAEMON_BINARY_NAME),
         repo_root.join(DAEMON_BINARY_NAME),
-    ];
-    if let Some(exe_dir) = current_exe.and_then(Path::parent) {
-        candidates.push(exe_dir.join(DAEMON_BINARY_NAME));
-    }
+    ]);
     candidates
         .into_iter()
         .find(|path| path.is_file())
@@ -762,7 +771,7 @@ mod command_tests {
     }
 
     #[test]
-    fn resolve_bundled_daemon_path_prefers_daemon_dir_then_root_then_sidecar() {
+    fn resolve_bundled_daemon_path_prefers_sidecar_then_daemon_dir_then_root() {
         let tmp = TempDirGuard::new("daemon-resolve");
         let repo_root = tmp.0.join("resources");
         let exe_dir = tmp.0.join("bin");
@@ -773,13 +782,6 @@ mod command_tests {
         assert_eq!(
             resolve_bundled_daemon_path(&repo_root, Some(&fake_exe)),
             None
-        );
-
-        let sidecar = exe_dir.join(DAEMON_BINARY_NAME);
-        fs::write(&sidecar, b"sidecar").unwrap();
-        assert_eq!(
-            resolve_bundled_daemon_path(&repo_root, Some(&fake_exe)),
-            Some(fs::canonicalize(&sidecar).unwrap())
         );
 
         let root_bin = repo_root.join(DAEMON_BINARY_NAME);
@@ -794,6 +796,13 @@ mod command_tests {
         assert_eq!(
             resolve_bundled_daemon_path(&repo_root, Some(&fake_exe)),
             Some(fs::canonicalize(&bundled).unwrap())
+        );
+
+        let sidecar = exe_dir.join(DAEMON_BINARY_NAME);
+        fs::write(&sidecar, b"sidecar").unwrap();
+        assert_eq!(
+            resolve_bundled_daemon_path(&repo_root, Some(&fake_exe)),
+            Some(fs::canonicalize(&sidecar).unwrap())
         );
     }
 

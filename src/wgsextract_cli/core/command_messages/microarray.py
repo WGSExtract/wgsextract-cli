@@ -1,7 +1,9 @@
 """Shared messages for the microarray commands."""
 
 CLI_HELP = {
-    "cmd_microarray": "Simulate a consumer microarray (like 23andMe or AncestryDNA) from your WGS data.",
+    "cmd_microarray": "Make, identify, compare, merge and lift microarray files.",
+    "cmd_microarray-make": "Simulate a consumer microarray (23andMe, AncestryDNA, ...) from WGS data.",
+    "cmd_microarray-identify": "Identify a microarray file's vendor, chip and revision with confidence and matching --formats template.",
     "cmd_microarray-compare": "Compare two microarray RAW files.",
     "cmd_microarray-liftover": "Change a microarray RAW file's reference build.",
     "cmd_microarray-merge": "Merge 2 to 10 microarray RAW files into a superkit.",
