@@ -358,6 +358,43 @@ def test_cli6_interrupted_indexing_reuses_verified_sha256_fasta_without_redownlo
 
 
 @needs_htslib
+@pytest.mark.parametrize("size_kind", ["below_buffer", "above_buffer"])
+def test_cli6_interrupted_indexing_reuses_verified_plain_fasta_byte_for_byte(
+    tmp_path, monkeypatch, size_kind
+):
+    """Pinned plain-FASTA reuse must rewind the OS descriptor before bgzip so
+    neither <8 KiB nor >8 KiB inputs are emptied or truncated by BufferedReader
+    read-ahead."""
+    payload = (
+        FASTA
+        if size_kind == "below_buffer"
+        else FASTA + f">chrC\n{'ACGT' * 3000}\n".encode()
+    )
+    genome = _genome()
+    genome["sha256"] = hashlib.sha256(payload).hexdigest()
+    genomes_dir = tmp_path / "genomes"
+    genomes_dir.mkdir()
+    fasta = genomes_dir / genome["final"]
+    fasta.write_bytes(payload)
+    assert get_genome_status(genome["final"], str(tmp_path)) == "unindexed"
+
+    calls: list[tuple[str, bool]] = []
+    _fake_download(monkeypatch, {genome["url"]: payload}, calls)
+
+    assert rp.download_and_process_genome(genome, str(tmp_path))
+    assert calls == []
+    installed = genomes_dir / genome["final"]
+    assert get_genome_status(genome["final"], str(tmp_path)) == "installed"
+    assert is_bgzf(str(installed))
+    assert gzip.decompress(installed.read_bytes()) == payload
+    if size_kind == "below_buffer":
+        _assert_installed(tmp_path, genome["final"])
+    else:
+        assert Path(f"{installed}.gzi").is_file()
+        assert _region(installed, "chrC:1-20") == "ACGT" * 5
+
+
+@needs_htslib
 def test_cli6_interrupted_indexing_reuses_intact_unpinned_bgzf_without_redownload(
     tmp_path, monkeypatch
 ):
@@ -603,6 +640,59 @@ def test_cli6_ensure_bgzf_and_process_require_actual_recompression_for_plain_inp
     with pytest.raises(VerifiedInputChangedError):
         rp.process_reference_file(str(plain), expected_identity=plain_ident)
 
+    # Simulate ensure_bgzf calling before_replace without reporting a published identity.
+    def _skip_published_identity(path: str, *args: Any, **kwargs: Any) -> str:
+        before_replace = kwargs.get("before_replace")
+        if before_replace is not None:
+            before_replace()
+        return path
+
+    monkeypatch.setattr(rp, "ensure_bgzf", _skip_published_identity)
+    with pytest.raises(VerifiedInputChangedError):
+        rp.process_reference_file(str(plain), expected_identity=plain_ident)
+    assert not Path(f"{plain}.fai").exists()
+    assert not Path(rp.reference_dict_path(plain)).exists()
+
+
+@needs_htslib
+def test_cli6_swap_after_ensure_bgzf_publish_fails_closed_and_redownloads(
+    tmp_path, monkeypatch
+):
+    """Swapping the published BGZF between ensure_bgzf() publishing it and
+    process_reference_file() starting indexing must fail closed on the exact
+    verified published identity and fall back to re-downloading."""
+    swapped_bgzf = _bgzip(b">swapped\nTTTTAAAA\n")
+    genome = _genome()
+    genome["sha256"] = hashlib.sha256(FASTA).hexdigest()
+    genomes_dir = tmp_path / "genomes"
+    genomes_dir.mkdir()
+    fasta = genomes_dir / genome["final"]
+    fasta.write_bytes(FASTA)
+
+    real_ensure_bgzf = rp.ensure_bgzf
+    swapped_once = False
+
+    def swap_after_publish(path: str, *args: Any, **kwargs: Any) -> str | None:
+        nonlocal swapped_once
+        result = real_ensure_bgzf(path, *args, **kwargs)
+        if not swapped_once and result is not None and Path(result) == fasta:
+            swapped_once = True
+            replacement = genomes_dir / "replacement.fa.gz"
+            replacement.write_bytes(swapped_bgzf)
+            replacement.replace(fasta)
+        return result
+
+    monkeypatch.setattr(rp, "ensure_bgzf", swap_after_publish)
+
+    calls: list[tuple[str, bool]] = []
+    _fake_download(monkeypatch, {genome["url"]: FASTA}, calls)
+
+    assert rp.download_and_process_genome(genome, str(tmp_path))
+    assert swapped_once
+    assert len(calls) == 1
+    installed = _assert_installed(tmp_path, genome["final"])
+    assert gzip.decompress(installed.read_bytes()) == FASTA
+
 
 @pytest.mark.parametrize("mode", ["pinned", "recorded_manifest", "unpinned_bgzf"])
 def test_cli6_reuse_validation_refuses_online_only_fasta_without_reading(
@@ -733,6 +823,57 @@ def test_cli6_reuse_validation_propagates_darwin_dataless_refusal(
                 rp._can_reuse_unindexed_fasta(
                     str(fasta), genome["sha256"], None, genome["url"], None
                 )
+
+    # 3. Refusal during os.fstat inside fd_regular_file_identity and regular_file_identity.
+    from wgsextract_cli.core.bgzf import (
+        fd_regular_file_identity,
+        regular_file_identity,
+    )
+
+    fasta_stat = fasta.stat()
+    fasta_id = (fasta_stat.st_dev, fasta_stat.st_ino)
+    real_os_fstat = os.fstat
+
+    def _make_refuse_fstat(fail_on_call: int) -> Any:
+        seen = 0
+
+        def refuse_fstat(fd: int) -> os.stat_result:
+            nonlocal seen
+            info = real_os_fstat(fd)
+            if (info.st_dev, info.st_ino) == fasta_id:
+                seen += 1
+                if seen == fail_on_call:
+                    raise OSError(
+                        errno.EDEADLK, "Resource deadlock avoided", str(fasta)
+                    )
+            return info
+
+        return refuse_fstat
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(os, "fstat", _make_refuse_fstat(1))
+        with fasta.open("rb") as handle:
+            with pytest.raises(OSError) as exc_info:
+                fd_regular_file_identity(handle.fileno())
+            assert exc_info.value.errno == errno.EDEADLK
+
+    with monkeypatch.context() as scoped:
+        # Call #2 hits fd_regular_file_identity inside open_regular_nofollow.
+        scoped.setattr(os, "fstat", _make_refuse_fstat(2))
+        with pytest.raises(OSError) as exc_info:
+            regular_file_identity(fasta)
+        assert exc_info.value.errno == errno.EDEADLK
+
+    for fail_on_call in (2, 3):
+        # Call #2: fd_regular_file_identity inside open_regular_nofollow.
+        # Call #3: post-digest fd_regular_file_identity(stream.fileno()).
+        with monkeypatch.context() as scoped:
+            scoped.setattr(os, "fstat", _make_refuse_fstat(fail_on_call))
+            with execution_context.bound(cli_run=True):
+                with pytest.raises(OnlineOnlyError, match="--allow-online-only PATH"):
+                    rp._can_reuse_unindexed_fasta(
+                        str(fasta), genome["sha256"], None, genome["url"], None
+                    )
 
 
 # --- is_bgzf ------------------------------------------------------------------

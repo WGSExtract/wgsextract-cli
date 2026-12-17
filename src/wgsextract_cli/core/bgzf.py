@@ -62,6 +62,8 @@ def is_bgzf(path: str) -> bool:
         with open(path, "rb") as f:
             return is_bgzf_stream(f)
     except OSError as e:
+        if dataless_read_refused(e):
+            raise
         raise WGSExtractError(f"Failed to inspect gzip header for {path}: {e}") from e
 
 
@@ -69,7 +71,9 @@ def fd_regular_file_identity(fd: int) -> RegularFileIdentity | None:
     """Stable identity for an already-open regular file descriptor, or None."""
     try:
         info = os.fstat(fd)
-    except OSError:
+    except OSError as error:
+        if dataless_read_refused(error):
+            raise
         return None
     if not stat.S_ISREG(info.st_mode) or not info.st_ino:
         return None
@@ -146,6 +150,12 @@ def regular_file_identity(path: Path) -> RegularFileIdentity | None:
     return ident
 
 
+def _rewind_fd(stream: BinaryIO) -> None:
+    """Rewind both a Python stream buffer and its underlying OS file descriptor."""
+    stream.seek(0)
+    os.lseek(stream.fileno(), 0, os.SEEK_SET)
+
+
 def _check_bgzf_stream_intact(
     stream: BinaryIO, cancel_event: CancelEvent | None
 ) -> bool:
@@ -161,7 +171,7 @@ def _check_bgzf_stream_intact(
             return False
         if cancel_event and cancel_event.is_set():
             return False
-        stream.seek(0)
+        _rewind_fd(stream)
         proc = popen(
             bgzip_command("-t"),
             stdin=stream,
@@ -319,6 +329,7 @@ def ensure_bgzf(
     before_replace: Callable[[], None] | None = None,
     expected_identity: RegularFileIdentity | None = None,
     require_recompress: bool = False,
+    on_published_identity: Callable[[RegularFileIdentity], None] | None = None,
 ) -> str | None:
     """
     Recompress path to BGZF in place (a non-.gz file becomes path + ".gz").
@@ -372,6 +383,8 @@ def ensure_bgzf(
                     raise VerifiedInputChangedError(
                         f"Reference file identity changed: {path}"
                     )
+                if on_published_identity is not None:
+                    on_published_identity(expected_identity)
             logging.info(f"{path} is already in BGZF format.")
             return path
         if cancel_event and cancel_event.is_set():
@@ -411,7 +424,7 @@ def ensure_bgzf(
                     )
                     feeder.start()
                 elif source_stream is not None:
-                    source_stream.seek(0)
+                    _rewind_fd(source_stream)
                     proc = popen(command, stdin=source_stream, stdout=f_out)
                 else:
                     proc = popen([*command, path], stdout=f_out)
@@ -459,15 +472,16 @@ def ensure_bgzf(
                 )
             if before_replace is not None:
                 before_replace()
+            need_publish_identity = (
+                expected_identity is not None or on_published_identity is not None
+            )
             tmp_identity = (
-                regular_file_identity(Path(tmp_path))
-                if expected_identity is not None
-                else None
+                regular_file_identity(Path(tmp_path)) if need_publish_identity else None
             )
             Path(tmp_path).replace(new_path)
             if new_path != path:
                 Path(path).unlink()
-            if expected_identity is not None:
+            if need_publish_identity:
                 published_identity = regular_file_identity(Path(new_path))
                 if (
                     tmp_identity is None
@@ -477,6 +491,8 @@ def ensure_bgzf(
                     raise VerifiedInputChangedError(
                         f"Recompressed reference changed after publish: {new_path}"
                     )
+                if on_published_identity is not None:
+                    on_published_identity(published_identity)
         except OSError as e:
             if dataless_read_refused(e):
                 raise

@@ -318,11 +318,18 @@ def process_reference_file(
                     active_identity = expected_identity
             else:
                 replaced = False
+                published_identity: RegularFileIdentity | None = None
 
                 def _confirm_replace() -> None:
                     nonlocal replaced
                     _require_reuse_identity(fasta_path, expected_identity)
                     replaced = True
+
+                def _record_published_identity(
+                    identity: RegularFileIdentity,
+                ) -> None:
+                    nonlocal published_identity
+                    published_identity = identity
 
                 bgzf_path = ensure_bgzf(
                     fasta_path,
@@ -331,18 +338,15 @@ def process_reference_file(
                     before_replace=_confirm_replace,
                     expected_identity=expected_identity,
                     require_recompress=True,
+                    on_published_identity=_record_published_identity,
                 )
                 if bgzf_path:
-                    if not replaced:
+                    if not replaced or published_identity is None:
                         raise VerifiedInputChangedError(
                             f"Reference was not recompressed as expected: {fasta_path}"
                         )
-                    with reference_read(bgzf_path):
-                        active_identity = regular_file_identity(Path(bgzf_path))
-                    if active_identity is None:
-                        raise VerifiedInputChangedError(
-                            f"Recompressed reference unavailable: {bgzf_path}"
-                        )
+                    _require_reuse_identity(bgzf_path, published_identity)
+                    active_identity = published_identity
         else:
             bgzf_path = ensure_bgzf(fasta_path, status_callback, cancel_event)
     except (OnlineOnlyError, VerifiedInputChangedError):
