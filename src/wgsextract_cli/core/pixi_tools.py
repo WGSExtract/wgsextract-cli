@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
@@ -56,6 +56,119 @@ def is_pixi_tool_command(path: str) -> bool:
     return executable in pixi_names and "run" in command[1:]
 
 
+class PixiPrefixInfo(NamedTuple):
+    name: str
+    prefix: Path
+    lock_hash: str | None
+
+
+def _env_bin_dirs(prefix: Path, windows: bool) -> tuple[Path, ...]:
+    if windows:
+        return (
+            prefix,
+            prefix / "Library" / "mingw-w64" / "bin",
+            prefix / "Library" / "usr" / "bin",
+            prefix / "Library" / "bin",
+            prefix / "Scripts",
+            prefix / "bin",
+        )
+    return (prefix / "bin",)
+
+
+def current_pixi_prefix_info() -> PixiPrefixInfo | None:
+    """Metadata from ``sys.prefix/conda-meta/pixi`` when running a Pixi Python."""
+    prefix = Path(sys.prefix)
+    marker = prefix / "conda-meta" / "pixi"
+    try:
+        if not marker.is_file():
+            return None
+        data = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    name = data.get("environment_name")
+    if not isinstance(name, str) or not name.strip():
+        return None
+    lock_hash = data.get("environment_lock_file_hash")
+    return PixiPrefixInfo(
+        name=name.strip(),
+        prefix=prefix,
+        lock_hash=lock_hash
+        if isinstance(lock_hash, str) and lock_hash.strip()
+        else None,
+    )
+
+
+def pixi_subprocess_env(
+    command: Sequence[str], inherited: Mapping[str, str]
+) -> dict[str, str] | None:
+    """Return an updated child env when launching directly into an unactivated
+    Pixi ``sys.prefix``, or ``None`` if ``inherited`` already has what it needs.
+
+    Preserves all caller-supplied environment overrides and leaves commands
+    outside ``sys.prefix`` untouched.
+    """
+    if not command:
+        return None
+    prefix_info = current_pixi_prefix_info()
+    if prefix_info is None:
+        return None
+    executable = str(command[0])
+    if not Path(executable).is_absolute() or not _is_relative_to(
+        executable, str(prefix_info.prefix)
+    ):
+        return None
+    exe_name = Path(executable).name.lower()
+    if exe_name in {"pixi", "pixi.exe", "pixi.cmd", "pixi.bat"}:
+        return None
+
+    windows = runtime.is_windows_host()
+    bin_dirs = [
+        str(d) for d in _env_bin_dirs(prefix_info.prefix, windows) if d.is_dir()
+    ]
+    path_key = (
+        next((k for k in inherited if k.upper() == "PATH"), "PATH")
+        if windows
+        else "PATH"
+    )
+    current_path = inherited.get(path_key, "")
+    path_entries = current_path.split(os.pathsep) if current_path else []
+    missing_bins = [d for d in bin_dirs if d not in path_entries]
+    needs_conda_prefix = not inherited.get("CONDA_PREFIX")
+
+    jvm_candidates = (
+        (
+            prefix_info.prefix / "Library" / "lib" / "jvm",
+            prefix_info.prefix / "lib" / "jvm",
+        )
+        if windows
+        else (prefix_info.prefix / "lib" / "jvm",)
+    )
+    jvm_dir = next((p for p in jvm_candidates if p.is_dir()), None)
+    needs_java_home = jvm_dir is not None and not inherited.get("JAVA_HOME")
+    server_lib = (jvm_dir / "lib" / "server") if jvm_dir is not None else None
+    needs_java_ld = (
+        server_lib is not None
+        and server_lib.is_dir()
+        and not inherited.get("JAVA_LD_LIBRARY_PATH")
+    )
+
+    if not (missing_bins or needs_conda_prefix or needs_java_home or needs_java_ld):
+        return None
+
+    child = dict(inherited)
+    if missing_bins:
+        child[path_key] = os.pathsep.join([*missing_bins, *path_entries])
+    if needs_conda_prefix:
+        child["CONDA_PREFIX"] = str(prefix_info.prefix)
+    if needs_java_home and jvm_dir is not None:
+        child["JAVA_HOME"] = str(jvm_dir)
+    if needs_java_ld and server_lib is not None:
+        child["JAVA_LD_LIBRARY_PATH"] = str(server_lib)
+    return child
+
+
 def is_pixi_tool_path(path: str) -> bool:
     """Return whether a resolved executable lives inside the active Pixi env."""
     expanded_path = str(absolute_path(expand_path(path)))
@@ -63,10 +176,16 @@ def is_pixi_tool_path(path: str) -> bool:
     if pixi_prefix and _is_relative_to(expanded_path, pixi_prefix):
         return True
     conda_prefix = os.environ.get("CONDA_PREFIX")
-    return bool(
+    if (
         conda_prefix
         and _is_pixi_environment_active()
         and _is_relative_to(expanded_path, conda_prefix)
+    ):
+        return True
+    prefix_info = current_pixi_prefix_info()
+    return bool(
+        prefix_info is not None
+        and _is_relative_to(expanded_path, str(prefix_info.prefix))
     )
 
 
@@ -330,8 +449,41 @@ def _app_workspace(pixi_cmd: str) -> _Workspace:
     return _workspace(pixi_cmd, Path(manifest[1]) if manifest else None)
 
 
+_PIXI_RUN_VALUE_FLAGS = frozenset(
+    {
+        "-e",
+        "--environment",
+        "--manifest-path",
+        "--working-directory",
+        "--executable",
+    }
+)
+
+
+def _pixi_run_command_start(command: list[str]) -> int | None:
+    """Index of the wrapped executable inside a ``pixi run ...`` argv."""
+    if not command or "run" not in command[:2]:
+        return None
+    index = command.index("run") + 1
+    while index < len(command):
+        token = command[index]
+        if token == "--":
+            index += 1
+            break
+        if token in _PIXI_RUN_VALUE_FLAGS:
+            index += 2
+            continue
+        if token.startswith("-"):
+            index += 1
+            continue
+        break
+    return index if index < len(command) else None
+
+
 def _pixi_run_workspace(command: list[str]) -> _Workspace:
-    options = command[command.index("run") + 1 : command.index("-e")]
+    start = _pixi_run_command_start(command)
+    end = start if start is not None else len(command)
+    options = command[command.index("run") + 1 : end]
     manifest = None
     for index, option in enumerate(options):
         if option == "--manifest-path" and index + 1 < len(options):
@@ -341,6 +493,33 @@ def _pixi_run_workspace(command: list[str]) -> _Workspace:
             manifest = Path(option.partition("=")[2])
             break
     return _workspace(command[0], manifest)
+
+
+def pixi_run_tool_stamp(
+    command: list[str], prefix: Path
+) -> tuple[str, FileStamp] | None:
+    """Resolve and fingerprint the underlying executable of a ``pixi run`` command."""
+    start = _pixi_run_command_start(command)
+    if start is None:
+        return None
+    inner = command[start]
+    candidate = Path(inner)
+    if candidate.is_absolute():
+        stamp = file_stamp(candidate)
+        return (str(candidate), stamp) if stamp is not None else None
+    env_bin = os.pathsep.join(
+        str(d) for d in _env_bin_dirs(prefix, runtime.is_windows_host()) if d.is_dir()
+    )
+    if not env_bin:
+        return None
+    try:
+        resolved = shutil.which(inner, path=env_bin)
+    except TypeError:
+        resolved = None
+    if not resolved:
+        return None
+    stamp = file_stamp(Path(resolved))
+    return (resolved, stamp) if stamp is not None else None
 
 
 def pixi_run_install_stamp(command: list[str], env: str) -> tuple[object, ...] | None:
@@ -353,7 +532,13 @@ def pixi_run_install_stamp(command: list[str], env: str) -> tuple[object, ...] |
     marker = prefix / "conda-meta" / "pixi"
     if not marker.is_file():
         return None
-    return workspace, prefix, file_stamp(prefix), file_stamp(marker)
+    return (
+        workspace,
+        prefix,
+        file_stamp(prefix),
+        file_stamp(marker),
+        pixi_run_tool_stamp(command, prefix),
+    )
 
 
 def clear_pixi_caches() -> None:
@@ -735,15 +920,15 @@ def _host_pixi_tool_command(tool: str) -> str | None:
         return None
 
     env = PIXI_TOOL_ENVS[tool]
-    pixi_cmd = _resolve_pixi_command()
-    if not pixi_cmd:
-        return None
-
     executable_names = _tool_executable_names(tool)
     # Look in the environment the CLI runs in first (`dev` has all of
-    # `default`), and run from it directly: `pixi run` takes seconds on Windows.
+    # `default`), and run from it directly: `pixi run` takes seconds on Windows
+    # and adds wrapper overhead on every call outside an activated shell.
     # Interpreter aliases need their dedicated environment's Python packages.
-    current = os.environ.get("PIXI_ENVIRONMENT_NAME")
+    prefix_info = current_pixi_prefix_info()
+    current = os.environ.get("PIXI_ENVIRONMENT_NAME") or (
+        prefix_info.name if prefix_info is not None else None
+    )
     found = (
         _probe_environment(
             sys.prefix,
@@ -755,42 +940,41 @@ def _host_pixi_tool_command(tool: str) -> str | None:
         else None
     )
     in_env = bool(found) or current == env
-    if not in_env and env in PIXI_ENVS_WITHOUT_PYTHON:
-        prefix = pixi_env_prefix(env)
-        if prefix and (prefix / "conda-meta" / "pixi").is_file():
-            found = _probe_environment(
-                str(prefix), list(executable_names), runtime.is_windows_host()
-            )
-    elif not in_env:
-        info = _pixi_environments(_app_workspace(pixi_cmd)).get(env)
-        if info and info.prefix and not (info.prefix / "conda-meta" / "pixi").is_file():
+    pixi_cmd: str | None = None
+    if not in_env:
+        pixi_cmd = _resolve_pixi_command()
+        if not pixi_cmd:
             return None
-        result = _probe_environment_with_pixi(pixi_cmd, env, list(executable_names))
-        if result is None:
-            return None
-        lines = result.stdout.strip().splitlines()
-        found = lines[-1] if result.returncode == 0 and lines else None
+        if env in PIXI_ENVS_WITHOUT_PYTHON:
+            prefix = pixi_env_prefix(env)
+            if prefix and (prefix / "conda-meta" / "pixi").is_file():
+                found = _probe_environment(
+                    str(prefix), list(executable_names), runtime.is_windows_host()
+                )
+        else:
+            info = _pixi_environments(_app_workspace(pixi_cmd)).get(env)
+            if (
+                info
+                and info.prefix
+                and not (info.prefix / "conda-meta" / "pixi").is_file()
+            ):
+                return None
+            result = _probe_environment_with_pixi(pixi_cmd, env, list(executable_names))
+            if result is None:
+                return None
+            lines = result.stdout.strip().splitlines()
+            found = lines[-1] if result.returncode == 0 and lines else None
 
     def command(args: list[str]) -> str:
         if not in_env:
+            assert pixi_cmd is not None
             return _pixi_run_command(pixi_cmd, env, args)
         if args[0] == "python":
             program: str | None = sys.executable
         else:
             env_bin = os.pathsep.join(
                 str(d)
-                for d in (
-                    (
-                        Path(sys.prefix),
-                        Path(sys.prefix, "Library", "mingw-w64", "bin"),
-                        Path(sys.prefix, "Library", "usr", "bin"),
-                        Path(sys.prefix, "Library", "bin"),
-                        Path(sys.prefix, "Scripts"),
-                        Path(sys.prefix, "bin"),
-                    )
-                    if runtime.is_windows_host()
-                    else (Path(sys.prefix, "bin"),)
-                )
+                for d in _env_bin_dirs(Path(sys.prefix), runtime.is_windows_host())
                 if d.is_dir()
             )
             try:

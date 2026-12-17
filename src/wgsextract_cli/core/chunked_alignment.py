@@ -70,7 +70,7 @@ from wgsextract_cli.core.utils import (
     run_pipeline,
 )
 
-SCHEMA = "wgsextract.chunked-alignment/3"
+SCHEMA = "wgsextract.chunked-alignment/4"
 DEFAULT_CHUNK_SIZE = "4G"
 # The output's contigs are split into about this many groups (and one of
 # the unmapped reads): the largest, sorted beside the output, bounds the
@@ -590,11 +590,7 @@ class ChunkedAlignment:
         return ".cram" if self.format == "CRAM" else ".bam"
 
     def _group_file(self, group: int, chunk: int) -> Path:
-        return (
-            self.workdir
-            / f"group-{group:03d}"
-            / f"chunk-{chunk:05d}{self._extension()}"
-        )
+        return self.workdir / f"group-{group:03d}" / f"chunk-{chunk:05d}.bam"
 
     def _piece(self, group: int) -> Path:
         return self.workdir / f"piece-{group:03d}{self._extension()}"

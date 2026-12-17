@@ -52,36 +52,17 @@ def chunk_group_output(
     threads: str,
     checkpoint: Path | None,
 ) -> ChunkGroupOutput:
-    from wgsextract_cli.core.alignment.cram_staging import cram_version
-    from wgsextract_cli.core.alignment.profiles import (
-        output_profile_options,
-        probe_cram_output_version,
-    )
     from wgsextract_cli.core.atomic_output import atomic_write
-    from wgsextract_cli.core.utils import WGSExtractError
 
+    del fmt, profile, checkpoint
     streaming = binary_group_splitter_available()
-    codec = output_profile_options(profile) if fmt == "CRAM" else []
-    if fmt == "CRAM" and not codec and (checkpoint is not None or streaming):
-        # samtools cat requires the same CRAM minor version for old and new groups.
-        version = (
-            cram_version(str(checkpoint))
-            if checkpoint is not None
-            else probe_cram_output_version([])
-        )
-        if version is None:
-            raise WGSExtractError(
-                "Could not determine the CRAM version for chunk groups."
-            )
-        codec = ["--output-fmt-option", f"version={version[0]}.{version[1]}"]
-    options = [
-        "-O",
-        fmt,
-        *(["--reference", reference, *codec] if fmt == "CRAM" else []),
-    ]
-    if not streaming or (
-        fmt == "CRAM" and not {"version=3.0", "version=3.1"}.intersection(codec)
-    ):
+    # Group files are read-once intermediates concatenated and re-sorted into
+    # the final output profile during assembly. Fast level-1 BAM avoids double
+    # CRAM/level-6 encoding while preserving resumable checkpoints.
+    # Note: for `samtools view`, `-l` filters by read-group library name, so
+    # compression level must be passed via `--output-fmt-option level=1`.
+    options = ["-O", "BAM", "--output-fmt-option", "level=1"]
+    if not streaming:
         return ChunkGroupOutput(options, [])
 
     manifest = workdir / "split-groups.json"
@@ -95,8 +76,8 @@ def chunk_group_output(
             "wgsextract_cli.core.alignment._chunk_groups",
             str(manifest),
             reference,
-            fmt,
-            json.dumps(codec[1::2]),
+            "BAM",
+            json.dumps(["level=1"]),
             threads,
         ],  # fmt: skip
     )
@@ -121,14 +102,13 @@ def split_groups(
         name: index for index, names in enumerate(groups) for name in names
     }
     cram = fmt == "CRAM"
-    options = (
-        {
-            "reference_filename": reference,
-            "format_options": [option.encode("ascii") for option in format_options],
-        }
-        if cram
-        else {}
-    )
+    options: dict[str, object] = {}
+    if format_options:
+        options["format_options"] = [
+            option.encode("ascii") for option in format_options
+        ]
+    if cram:
+        options["reference_filename"] = reference
     stream = sys.stdin.buffer if source_stream is None else source_stream
     with pysam.AlignmentFile(stream, "rb") as source:
         by_id = [group_by_name[name] for name in source.references]

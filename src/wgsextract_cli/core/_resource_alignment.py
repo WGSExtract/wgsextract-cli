@@ -119,10 +119,9 @@ def estimate_alignment(
     temporary = None if disk_reads is None else disk_reads * SORT_BYTES_PER_READ
     if staged and disk_reads is not None:
         scale = max(1, (read_length or 150) / 150)
-        # Round above the measured 11.6% increase for planning.
-        raw_bytes_per_read = (
-            125 if output_format == "CRAM" and output_profile == "fast" else 108
-        )
+        # Read-once raw checkpoints are written at BAM level 1 (~11.6% larger
+        # than level 6, rounded up for planning).
+        raw_bytes_per_read = 125
         raw = math.ceil(disk_reads * raw_bytes_per_read * scale)
         parts = math.ceil(disk_reads * 115 * scale)
         merge_group = min(parts, math.ceil(64 * 2_000_000 * 115 * scale))

@@ -304,7 +304,9 @@ def test_issue1130_fast_staged_raw_checkpoint_keeps_records_and_budgets_more_dis
 
     default_raw, fast_raw = raw_sizes
     assert records[0] == records[1]
-    assert 0 < fast_raw - default_raw <= disk[1] - disk[0]
+    assert default_raw == fast_raw
+    assert disk[0] == disk[1]
+    assert default_raw <= disk[0]
 
 
 @needs_tools("bwa", "samtools", "samblaster")

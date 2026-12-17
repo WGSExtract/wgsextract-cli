@@ -815,3 +815,56 @@ def test_staged_reads_are_kept_for_a_rerun_and_removed_after_success(
         "v3.1_snp.indel.deepvariant.vcf.gz",
         "v3.1_snp.indel.deepvariant.vcf.gz.tbi",
     ]
+
+
+@pytest.mark.parametrize("fmt", ["CRAM", "BAM"])
+def test_cli11_stage_cram30_writes_index_inline_without_second_pass(
+    _shared_sample: argparse.Namespace,
+    _shared_crams: dict[str, str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fmt: str,
+) -> None:
+    from typing import Any
+
+    from wgsextract_cli.core.alignment import cram_staging
+
+    seen_cmds: list[list[str]] = []
+    real_run = cram_staging.run_command
+
+    def spy_run(cmd: Any, **kwargs: Any) -> Any:
+        seen_cmds.append([str(a) for a in cmd])
+        return real_run(cmd, **kwargs)
+
+    monkeypatch.setattr(cram_staging, "run_command", spy_run)
+    work = tmp_path / f"stage_{fmt.lower()}"
+    work.mkdir()
+
+    if fmt == "CRAM":
+        staged = stage_cram30(
+            _shared_crams["3.1"],
+            _shared_sample.ref,
+            str(work),
+            "2",
+            None,
+            tool="DeepVariant",
+            why="test",
+        )
+    else:
+        staged = cram_staging.stage_bam(
+            _shared_crams["3.1"],
+            _shared_sample.ref,
+            str(work),
+            "2",
+            None,
+            tool="pbsv",
+        )
+
+    assert len(seen_cmds) == 1
+    cmd = seen_cmds[0]
+    assert "--write-index" in cmd
+    out_opt = cmd[cmd.index("-o") + 1]
+    expected_ext = ".cram.crai" if fmt == "CRAM" else ".bam.bai"
+    assert "##idx##" in out_opt and out_opt.endswith(expected_ext)
+    assert Path(staged).is_file()
+    assert Path(staged + (".crai" if fmt == "CRAM" else ".bai")).is_file()
