@@ -16,9 +16,15 @@ Unreleased changes are tracked in [fragments](changelog/unreleased/README.md).
   Windows scheduled-task admin elevation, and outdated-runtime detection on
   upgrades) so automated Windows installer lifecycle checks and upgrades run
   setup and uninstall cleanly.
+- Fixed `eventStreamWriter.Close()` in `wgsextractd` so HTTP/1.1 chunked NDJSON
+  responses flush their final terminator cleanly and preserve keep-alive
+  connections.
 - Packaged `wgsextractd` as a Tauri v2 `externalBin` sidecar instead of an
   unsigned bundle resource so macOS builds sign `wgsextractd` with the
   hardened runtime and a secure timestamp for Apple notarization.
+- Fixed a warm preflight worker handshake race in `wgsextractd` that could
+  return `503 preflight_unavailable` or `504 preflight_timeout` under
+  concurrent macOS load (`#2797`).
 
 ## [0.17.0] - 2026-12-17
 
