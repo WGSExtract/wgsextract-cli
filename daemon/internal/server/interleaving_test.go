@@ -1634,6 +1634,52 @@ func TestInterleavingEventStreamWriterInterruptUnblocksStalledWriteWithoutDeadlo
 	sw.Close()
 }
 
+// TestInterleavingEventStreamWriterCloseUnblocksStalledWriteWithoutCancel proves that calling
+// Close() concurrently while Emit() is blocked inside Write() interrupts the stalled write
+// immediately even when no context cancellation occurred beforehand, and leaves the stream
+// broken without clearing the expired write deadline.
+func TestInterleavingEventStreamWriterCloseUnblocksStalledWriteWithoutCancel(t *testing.T) {
+	bw := newDeadlineBlockingResponseWriter()
+	req := httptest.NewRequest(http.MethodGet, "/api/run?stream=sse", nil)
+	sw := newEventStreamWriterWithTimeout(bw, req, 5*time.Second)
+
+	emitErrCh := make(chan error, 1)
+	go func() {
+		emitErrCh <- sw.Emit(map[string]any{"type": "progress", "percent": 10})
+	}()
+
+	select {
+	case <-bw.writeEntered:
+	case err := <-emitErrCh:
+		t.Fatalf("Emit exited before entering blocked Write: %v", err)
+	}
+
+	closeDone := make(chan struct{})
+	go func() {
+		defer close(closeDone)
+		sw.Close()
+	}()
+
+	select {
+	case err := <-emitErrCh:
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("expected deadline error from Close-interrupted write, got %v", err)
+		}
+	case <-time.After(1 * time.Second):
+		t.Fatal("Close did not interrupt stalled Emit write within 1s")
+	}
+
+	select {
+	case <-closeDone:
+	case <-time.After(1 * time.Second):
+		t.Fatal("Close did not return within 1s after interrupting stalled write")
+	}
+
+	if err := sw.Emit(map[string]any{"type": "progress", "percent": 20}); !errors.Is(err, ErrStreamBroken) {
+		t.Fatalf("expected ErrStreamBroken after Close-interrupted write, got %v", err)
+	}
+}
+
 // TestInterleavingLibraryScanStoreSupersedeAndCloseStrictSerialization verifies that
 // starting a second deep scan cancels the first and waits strictly for runner #1 to exit
 // before invoking runner #2 (zero concurrent deep runners), and Close() drains cleanly

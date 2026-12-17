@@ -258,7 +258,7 @@ func TestProcessManagerNonElevatedRetryInvokesTerminateTreeAfterDirectChildExit(
 	}
 
 	// Wait deterministically until the direct child process has exited and been reaped
-	// (which also guarantees childExitedCh is closed and pipesClosed is recorded).
+	// (which also guarantees childExitedCh is closed).
 	waitDone := make(chan struct{})
 	go func() {
 		defer close(waitDone)

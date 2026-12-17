@@ -1459,7 +1459,7 @@ func TestProcessManagerElevatedCancellationOrdering(t *testing.T) {
 			t.Fatalf("expected wrapper exit code 1, got %+v", res.ExitCode)
 		}
 
-		// Both wait goroutine and pipe-close goroutine have completed (Wait drains pipesClosedCh).
+		// Wait() has returned after the direct child exited and was reaped.
 		mu.Lock()
 		gotCleanup := cleanupCalled
 		mu.Unlock()
