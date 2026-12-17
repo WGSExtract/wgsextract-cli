@@ -13,7 +13,9 @@ from pathlib import Path
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME, BOOTSTRAP_VERSION
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.liftover_chains import CHAINS
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.ref_library.layout import DOWNLOAD_DIRS, LEGACY_DOWNLOADS_DIR
 from wgsextract_cli.core.results import manifest_path_for
@@ -163,9 +165,9 @@ def _matches_pinned_sha256(path: Path, expected_sha256: str) -> bool:
     if not read_scope.may_follow(path) or path.is_symlink() or not path.is_file():
         return False
     try:
-        with path.open("rb") as handle:
+        with reference_read(path), path.open("rb") as handle:
             digest = hashlib.file_digest(handle, "sha256").hexdigest()
-    except OSError:
+    except (OSError, OnlineOnlyError):
         return False
     return digest == expected_sha256
 
