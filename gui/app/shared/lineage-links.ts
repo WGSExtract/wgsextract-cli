@@ -154,8 +154,6 @@ export function resultLineageLinks(
     return lineageExternalLinks(kind, target);
 }
 
-const theytreePathPattern = /^\/tree\/([^/]+)$/;
-
 function canonicalHaplogroupSegment(encoded: string): string | undefined {
     let decoded: string;
     try {
@@ -196,15 +194,6 @@ export function lineageLinkUrl(value: unknown): URL | undefined {
             : value.slice(prefix.length);
         const canonical = canonicalHaplogroupSegment(encoded);
         if (canonical) return new URL(`${prefix}${canonical}${suffix}`);
-    }
-    if (parsed.hostname === "www.theytree.com" && parsed.search === "") {
-        if (parsed.pathname === "/mttree/") {
-            return new URL("https://www.theytree.com/mttree/");
-        }
-        const match = theytreePathPattern.exec(parsed.pathname);
-        if (!match?.[1]) return undefined;
-        const canonical = canonicalHaplogroupSegment(match[1]);
-        return canonical ? new URL(`https://www.theytree.com/tree/${canonical}`) : undefined;
     }
     return undefined;
 }

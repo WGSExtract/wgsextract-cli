@@ -277,6 +277,10 @@ def verify_y_build_alleles(
     stats: Counter[str] = Counter()
     verified: list[tuple[str, str, int, str, str]] = []
     seq_len = len(fasta_seq)
+    pos_hgs: dict[int, set[str]] = defaultdict(set)
+    for _, hg, pos, _, _ in markers:
+        pos_hgs[pos].add(hg)
+    recurrent_positions = {pos for pos, hgs in pos_hgs.items() if len(hgs) >= 2}
 
     for marker, hg, pos, anc, der in markers:
         if pos <= 0 or pos > seq_len:
@@ -288,7 +292,7 @@ def verify_y_build_alleles(
             verified.append((marker, hg, pos, anc, der))
             continue
 
-        if resolved_ref is None or hg in ref_desc:
+        if resolved_ref is None or hg in ref_desc or pos in recurrent_positions:
             if base in (anc, der):
                 stats["matched_ref_or_descendant"] += 1
                 verified.append((marker, hg, pos, anc, der))
@@ -644,7 +648,7 @@ def normalize_mt_mutation(raw: str | Mapping[str, Any]) -> list[MtMutation]:
                     f"{pos}d{suffix}", pos, ref=ref, alt="-", kind="DEL", back=back
                 )
             ]
-        if mtype == "INS" or ref in {"-", ""}:
+        if mtype == "INS" or (not mtype and ref in {"-", ""}):
             return [
                 MtMutation(
                     f"{pos}.1{alt}{suffix}",

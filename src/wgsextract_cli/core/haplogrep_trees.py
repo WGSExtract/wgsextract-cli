@@ -176,8 +176,9 @@ def _load_tree_yaml(
             f"{where}: version {version_override!r} does not match "
             f"{tree_yaml}'s version {yaml_version!r}."
         )
-    root = tree_yaml.parent
-    bundle_files: list[tuple[str, Path]] = [("yaml", tree_yaml.resolve())]
+    resolved_yaml = tree_yaml.resolve()
+    root = resolved_yaml.parent
+    bundle_files: list[tuple[str, Path]] = [("yaml", resolved_yaml)]
     for key in ("tree", "weights", "fasta"):
         rel = str(data.get(key) or "").strip()
         if not rel:
@@ -279,7 +280,7 @@ def tree_file_dependencies(source: Path) -> Iterator[Path]:
         return
     if not isinstance(data, Mapping):
         return
-    root = tree_yaml.parent
+    root = tree_yaml.resolve().parent
     for key in ("tree", "weights", "fasta", "alignmentRules", "gff", "aacTable"):
         rel = str(data.get(key) or "").strip()
         if not rel:

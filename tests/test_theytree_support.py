@@ -420,9 +420,9 @@ def test_2772_theytree_outbound_links_and_result_card() -> None:
     assert tree_links_for("theytree", "O-M122") == [
         ("TheYtree", "https://www.theytree.com/tree/O-M122")
     ]
-    assert tree_links_for("theytree-rcrs", "B4a", mitochondrial=True) == [
-        ("TheYtree mtDNA", "https://www.theytree.com/mttree/")
-    ]
+    # MT TheYtree per-clade URL awaits confirmation; falls back to standard MT links.
+    mt_links = dict(tree_links_for("theytree-rcrs", "B4a", mitochondrial=True))
+    assert "YFull mtDNA" in mt_links
     assert "www.theytree.com" not in _PUBLIC_HOSTS
     redacted = Redactor().text("TheYtree: https://www.theytree.com/tree/O-M122")
     assert "O-M122" not in redacted
@@ -824,3 +824,41 @@ def test_2772_tree_file_read_scope_and_missing_mt_fasta_rejected(
     params = LineageMtParams(input=vcf, tree_file=escaping_yaml)
     implied = [p.resolve() for _, p in params.implied_paths()]
     assert secret.resolve() in implied
+
+    # 3. Symlinked tree.yaml resolves dependencies relative to its real target directory.
+    (outside / "tree.xml").write_text("<phylotree/>", encoding="utf-8")
+    (outside / "weights.txt").write_text("", encoding="utf-8")
+    target_yaml = outside / "target_tree.yaml"
+    target_yaml.write_text(
+        "id: sym\nversion: '1.0'\ntree: tree.xml\nweights: weights.txt\nfasta: rcrs.fasta\n",
+        encoding="utf-8",
+    )
+    symlink_yaml = allowed / "link_tree.yaml"
+    symlink_yaml.symlink_to(target_yaml)
+    with read_scope.limited_to(
+        lambda p: Path(p).resolve().is_relative_to(allowed.resolve())
+    ):
+        with pytest.raises(WGSExtractError, match="outside allowed paths"):
+            haplogrep_trees.file_tree(symlink_yaml)
+
+    # 4. Explicit SNV dict with omitted ref stays shorthand SNV (not insertion).
+    snv_res = normalize_mt_mutation({"pos": 152, "alt": "C", "type": "SNV"})
+    assert [m.notation for m in snv_res] == ["152C"]
+    assert snv_res[0].kind == "SNV"
+
+    # 5. Recurrent Y positions are not dropped as off-path polarity conflicts.
+    from scripts.build_theytree_tree import verify_y_build_alleles
+
+    rec_markers = [
+        ("REC_R", "R-M343", 10, "C", "T"),
+        ("REC_O", "O-M122", 10, "C", "T"),
+    ]
+    rec_seq = "A" * 9 + "T" + "A" * 10
+    rec_verified, _ = verify_y_build_alleles(
+        rec_markers,
+        build="hg38",
+        fasta_seq=rec_seq,
+        parent_of={"ROOT": "", "R-M343": "ROOT", "O-M122": "ROOT"},
+        children_map={"ROOT": ["R-M343", "O-M122"], "R-M343": [], "O-M122": []},
+    )
+    assert len(rec_verified) == 2

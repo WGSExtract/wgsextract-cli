@@ -122,16 +122,11 @@ def tree_links_for(
     if not cleaned:
         return []
     value = quote(cleaned, safe="")
+    policy_key = "theytree" if _is_theytree_id(tree_id) else tree_id
     if mitochondrial:
-        if _is_theytree_id(tree_id):
-            # Per-haplogroup MT URL pattern awaits confirmation from TheYtree;
-            # link to the verified MT tree landing page until confirmed.
-            return [("TheYtree mtDNA", "https://www.theytree.com/mttree/")]
-        ids = _MT_TREE_LINK_IDS.get(tree_id)
+        ids = _MT_TREE_LINK_IDS.get(policy_key)
         if ids is None:
             ids = _MT_TREE_LINK_IDS.get("phylotree", _MT_TREE_LINK_IDS["default"])
         return _render_links(ids, _MT_TEMPLATES, value)
-    if _is_theytree_id(tree_id):
-        return [("TheYtree", f"https://www.theytree.com/tree/{value}")]
-    ids = _Y_TREE_LINK_IDS.get(tree_id, _Y_TREE_LINK_IDS["default"])
+    ids = _Y_TREE_LINK_IDS.get(policy_key, _Y_TREE_LINK_IDS["default"])
     return _render_links(ids, _Y_TEMPLATES, value)
