@@ -5,6 +5,432 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Unreleased changes are tracked in [fragments](changelog/unreleased/README.md).
 
+## [0.17.0] - 2026-12-17
+
+### Added
+- **Eye, hair and skin colour (HIrisPlex-S)** on the New UI's Tasks page
+  creates a local CSV, counts the markers it could call, and lists those that
+  were missing or had low coverage. WGS Extract makes no prediction and never
+  sends the file. If you choose to use the Erasmus MC calculator, you open it
+  and upload the file yourself.
+- Selecting two or more people in the Library now shows matching multi-person
+  tasks (such as Compare with a relative, Family trio, Compare dFASTA files,
+  and Trio-phase dFASTA) and opens the shared task page prefilled with those
+  people's files.
+- Added a Library person and file selector across guided and full task forms in
+  the New UI, with search by person, file name, format, and reference build,
+  avatars, unavailable-file reasons, and quick switching between people and
+  files.
+- Automatically select matching file properties such as reference build and
+  sample sex from Library metadata when choosing or prefilling a source file,
+  while keeping manual overrides intact across source switches.
+- Added an intended-use selector (`personal`, `academic`, or `commercial`) to
+  the New UI first-launch setup flow and Settings so users can state how they
+  use WGS Extract without leaving offline defaults.
+- Added central-policy licence checks across the New UI that disable optional
+  third-party datasets, program installations, tool forms, option choices, and
+  `gene.iobio` links disallowed for the active intended use, showing the licence
+  summary and terms URL explaining why.
+- Genome Viewer Snapshot button on the locus bar to export the full IGV panel
+  as a PNG image ([#2618](https://github.com/WGSExtract/wgsextract-cli/pull/2618)).
+- Diploid FASTA (`.dfna.gz`) input option on the Ancestral Roots and yFull
+  pages, plus an Advanced-mode checkbox on Generate dFASTA to explicitly fill
+  uncalled positions with the reference base
+  ([#2618](https://github.com/WGSExtract/wgsextract-cli/pull/2618)).
+- Added single-entry **Yleaf Y-DNA Trees** and **Haplogrep Mito Trees** rows to **Reference Data** (each installing or removing all trees for that caller), and wired missing lineage trees into the **Cancel / Continue / Install and Continue** prerequisites dialog ([#2624, lineage trees in Reference Data and multi-tree calling](https://github.com/WGSExtract/wgsextract-cli/issues/2624)).
+- Result cards for Yleaf and Haplogrep now render clickable public tree links matched to each called tree ([#2624, lineage trees in Reference Data and multi-tree calling](https://github.com/WGSExtract/wgsextract-cli/issues/2624)).
+- Added an Advanced-only **Hide alt-site versions** checkbox (checked by default, with tooltip explaining that `-Alt` entries are original host mirrors duplicated on GitHub) to the Classic Reference Genomes table
+  ([#2626, T2T-CHM13 v2.0 masked Y PAR catalog](https://github.com/WGSExtract/wgsextract-cli/issues/2626)).
+- Reference Genomes tables now display `Y PAR masked` and `Y PAR unmasked` tags
+  for catalog assemblies that include a Y chromosome
+  ([#2626, T2T-CHM13 v2.0 masked Y PAR catalog](https://github.com/WGSExtract/wgsextract-cli/issues/2626)).
+- Front Person page calculation cards (**Find Y-DNA**, **Find mtDNA**, **Estimate Mixture**, and **Calculate coverage**) now offer inline **Review download and run…** prompts for missing analysis or catalog reference data, inline online-only file confirmation, folder-allowance auto-retry, and one-click inline index/sort/compress repairs.
+- Guided and tool preflight panels and Library **Review fix** dialogs now include inline one-click repair actions alongside tool links, with automatic preflight recheck after in-place index repairs.
+- Person front-page cards now offer one-click **Calculate coverage** / **Recalculate**, **Find Y-DNA**, **Find mtDNA**, and **Estimate Mixture** buttons that launch jobs directly with live inline progress and job links, while keeping **Options…** / **Lineage details** links for custom settings.
+- New UI download progress views (Jobs cards, Job detail view, Library
+  progress rows, and Reference Manager transfer views) now show live
+  locale-formatted network transfer speed alongside transferred bytes and hide
+  stale speeds when disconnected or when detail polling fails.
+- Person pages in the New UI now hydrate verified sample sex immediately from
+  saved coverage and sex-detection job receipts, automatically screen local
+  files in the background once when sample sex is unknown, and offer a
+  **Determine sample sex** quick action beside **Sample sex** without overriding
+  manual declarations
+  ([#2730, automatic sample sex detection](https://github.com/WGSExtract/wgsextract-cli/issues/2730)).
+- Added a one-click **Calculate microarray stats** quick action to ready local microarray rows in Person and Library file lists, reusing the inline stats runner, progress tracking, report link, and online-only download confirmation ([#2731](https://github.com/WGSExtract/wgsextract-cli/issues/2731)).
+- Added a one-click **Microarray stats** card on the Person page for people with microarray files, with a file selector, inline progress and summary (chip, build, markers, call rate, and inferred sex), report link, and microarray quick links in the sidebar ([#2731](https://github.com/WGSExtract/wgsextract-cli/issues/2731)).
+- Added an interactive circular crop editor for person photos in the New UI with pointer drag, keyboard arrow panning, zoom slider and buttons, scroll-wheel and pinch-to-zoom, reset, and an Adjust photo button to reframe existing avatars.
+- Reference genomes hosted over passive FTP (including `THG1243v3`, JHU's T2T
+  PR1 assembly) can now be downloaded from the Reference genomes page with
+  offline size disclosure, live transfer speed, resume, and cancellation
+  ([#2733, passive FTP reference genome downloads](https://github.com/WGSExtract/wgsextract-cli/issues/2733)).
+- Added a **Reads mapped** glossary entry and wired its hover/tap definition
+  tooltip onto the **Reads mapped** fact in coverage summaries.
+- Added a **Why female samples can still show reads on the Y chromosome** Learn
+  explainer (`#female-y-coverage`) and linked it from female `chrY` coverage bar
+  tooltips and the expandable **Chromosome coverage** table when non-zero Y
+  depth is present.
+- Added a custom staggered-reads FASTQ icon (`fastq.svg`) for FASTQ rows in the
+  New UI.
+- Persist the native Go daemon's library scan cache (`library-scan-cache.v1.json`, mode `0600`) inside the local state directory so unchanged BAM/CRAM/VCF headers, `wgse-fp1` fingerprints, and VCF checks are reused across restarts without writing into genome folders (#2738).
+- Add `?stale_ok=1` stale-while-revalidate loading with `X-WGSE-Library-Stale: 1`, coalesced concurrent scans, and bounded parallel sibling directory walking for faster Library startup (#2738).
+- Added a **File details & origin** card on the person page in the New UI that
+  shows saved fingerprint-verified lab/center, sequencer/machine, platform,
+  aligner or variant caller, read length and layout, reference, flowcell, and
+  run date for BAM/CRAM, FASTQ, and VCF/gVCF files, with one-click inspection
+  and read-only remote / online-only safety
+  ([#2740, file lab and sequencer detection](https://github.com/WGSExtract/wgsextract-cli/issues/2740)).
+- New UI Library and Person pages now show a compact storage breakdown bar and
+  legend grouped by file type (FASTQ, CRAM / BAM, VCF / gVCF, Microarray,
+  dFASTA, and Other), with locale-formatted sizes and clean omission when no
+  local file sizes are available.
+- New UI chromosome coverage bar charts now show instant value tooltips on
+  pointer hover, keyboard focus, and touch tap with the chromosome name,
+  locale-formatted mean depth, bases covered percentage when measured, and an
+  above-scale note for clipped bars, clamped within the plot and viewport.
+- Reference Genomes now lists the legacy UCSC NCBI Build 36 (`hg18`) reference
+  genome with an `NCBI36` build pill, ordered after GRCh37, GRCh38, and T2T
+  references.
+- Clicking any file name in a person's file list or the Library's All files view
+  now opens a dedicated File Detail page (`/next/people/<person>/files/<file>`
+  and `/next/files/<file>`) showing format details, coverage, file origin,
+  microarray stats, read/VCF quality checks, diploid FASTA details, and saved
+  results or jobs for that file.
+- Added a **Report issue** link in the New UI left sidebar that navigates to
+  Settings and expands the Problem report section automatically.
+- Added a dedicated **Report issue** page (`/next/report-issue`) in the New UI
+  sidebar with local screenshot support: capture a screen frame, paste from the
+  clipboard (`Cmd+V` / `Ctrl+V`), or attach up to 4 PNG, JPEG, or WebP files,
+  then copy or save them as PNG to attach manually to the GitHub issue form.
+  Screenshots stay local and are never uploaded automatically.
+- Files flagged with an older index (`Index is older than file`) now offer
+  **Verify index** alongside **Rebuild index** both inline on file rows and in
+  **Review fix**, testing the existing index in roughly a second and clearing
+  the warning when valid, or surfacing the diagnostic error and highlighting
+  **Rebuild index** when verification fails.
+- mtDNA haplogroup results now always include the **YFull MTree** haplogroup, with a link to its YFull page. If the tree isn't installed, the app offers to install it before the run ([#2768, YFull MTree for Haplogrep 3](https://github.com/WGSExtract/wgsextract-cli/issues/2768)).
+
+### Changed
+- Bump the bundled WGSExtract CLI installer target to `v0.17.0` ([release notes](https://github.com/WGSExtract/wgsextract-cli/releases/tag/v0.17.0)).
+- Updated desktop Classic UI, New UI, and Go daemon startup migration parity (`ExpectedMigrationVersion = 13`) to use `consensus compare` and `consensus phase` (`consensus/compare`, `consensus/phase`) after retiring the `raw` CLI group ([#2181](https://github.com/WGSExtract/wgsextract-cli/issues/2181)).
+- Updated desktop Classic UI, New UI, and Go daemon file-origin and file-info operations to use the consolidated `inspect` and `inspect build` commands ([#2181](https://github.com/WGSExtract/wgsextract-cli/issues/2181)).
+- Updated Classic Datasets & Workflows, New UI sample-facts and automatic sex
+  detection, Reference Examples transfers, and Go daemon routing to use the
+  consolidated `library` (`library list|show|scan|add|remove|set`,
+  `library facts [set|unset|detect-sex]`, `library examples`) CLI commands and
+  HTTP operations
+  ([#2181](https://github.com/WGSExtract/wgsextract-cli/issues/2181)).
+- Updated desktop Classic UI, New UI, and Go daemon microarray export and chip identification operations to use the consolidated `microarray make` and `microarray identify` commands ([#2181](https://github.com/WGSExtract/wgsextract-cli/issues/2181)).
+- Updated Classic UI and New UI MultiQC forms and saved-job reopening to use
+  `qc multiqc --metrics-only` (`qc/multiqc` with `metrics_only: true` and
+  `recipe_selector: "metrics"`) instead of the retired `qc multiqc-metrics`
+  command ([#2181](https://github.com/WGSExtract/wgsextract-cli/issues/2181)).
+- Format conversions (CRAM, BAM, paired FASTQ, and unaligned BAM) in Convert,
+  Tools, and Classic pages now use the unified `reads/convert` operation with
+  per-format options and saved-result selectors
+  ([#2181](https://github.com/WGSExtract/wgsextract-cli/issues/2181)).
+- Updated Classic Reference Genomes, Reference Data custom downloads, New UI
+  Reference Genomes & Tools, and daemon routing to use the consolidated `ref`
+  reference-genome verbs (`ref list`, `ref get`, `ref remove`,
+  `ref index --dense-sa`, `ref check [--count-ns]`) and HTTP operations
+  (`ref/list`, `ref/get`, `ref/remove`, `ref/index`, `ref/check`)
+  ([#2181](https://github.com/WGSExtract/wgsextract-cli/issues/2181)).
+- Updated desktop workflows, task routes, gene lookup, personal report, and report comparison operations to use the reorganised `report make`, `report diff`, `lookup variant`, `lookup gene`, `workflow run`, and `workflow batch` commands ([#2181](https://github.com/WGSExtract/wgsextract-cli/issues/2181)).
+- Updated Classic UI, New UI, and Go daemon operations for region extraction
+  and HIrisPlex-S export to use `reads region` (`reads/region`) and
+  `report hirisplex-s` (`report/hirisplex-s`), retiring the `extract` command
+  group, and bumped daemon startup migration to version 13
+  ([#2181](https://github.com/WGSExtract/wgsextract-cli/issues/2181)).
+- Updated Classic Tools, prerequisite checks, Next tool-inventory probes and
+  daemon routing to use the reorganised `tools` (`tools list`, `tools check`,
+  `tools needs`, `tools install`, `tools remove`) and `dev` (`dev fake-data`)
+  CLI commands and HTTP operations
+  ([#2181](https://github.com/WGSExtract/wgsextract-cli/issues/2181)).
+- Every task in the New UI now uses a curated task form with plain-language
+  guidance, sensible defaults, inline validation, and a collapsed **All
+  options** section — covering variant lookup, VCF comparison, report changes,
+  FASTQ archive and restore, GTEx and regulatory annotation, regional
+  methylation, paralogous gene typing, targeted copy-number screening, research
+  panel checks, private Y variants, runs of homozygosity, and the full
+  HIrisPlex-S form.
+- GTEx expression overlap, regulatory-region annotation, and regional
+  methylation now prefill compatible files from the Library, and unavailable
+  task messages display plain task names instead of internal identifiers.
+- Upload to YFull and Generate dFASTA now use the guided task layout. Choose one
+  source, run with the suggested settings or adjust All options, and reopen
+  saved results for that source.
+- Upload to YFull now shows the resolved output filename (for example
+  `gordon_hg38_Y_MT_T2T.bam`) in its description, sticky footer, and T2T
+  option help once a source file is chosen.
+- Trio-phase dFASTA now provides Library file selectors for Child, Mother, and
+  Father roles matching Family trio.
+- Translated all remaining Tasks page names, group headings, descriptions, and
+  search text into German, French, and Brazilian Portuguese.
+- Updated New UI global search to show each sub-tool's owning task name rather
+  than legacy category labels.
+- **DNA test files** use the reference bootstrap's prebuilt microarray targets
+  and liftOver chains. Update the bootstrap on the Reference page (v1.0.2)
+  before generating files. The "Allow missing public-data downloads" checkbox
+  is gone from DNA test file generation, and **Lift over** no longer offers a
+  chain download: everything ships with the bootstrap
+  ([#2609, missing hg18ToHg19 chain on a GRCh37 run](https://github.com/WGSExtract/wgsextract-cli/issues/2609)).
+- Before a run starts, DNA test files, **Lift over** and GRCh38 AADR exports
+  report a library without bootstrap v1, or without the chain they need, and
+  point to the Reference page. **Install** on the Reference page's microarray
+  targets row now updates the bootstrap.
+- Genome Viewer now expands to fill the available window space and resizes with
+  the window, condenses missing-resource notices to first-sentence summaries
+  with tooltips, and moves the trailing capabilities note to a title tooltip
+  ([#2618](https://github.com/WGSExtract/wgsextract-cli/pull/2618)).
+- Genome Viewer VCF tracks now color variant site bands and sample genotype
+  rows using IGV's A/C/G/T/N nucleotide palette (splitting heterozygous SNVs
+  top/bottom by allele)
+  ([#2618](https://github.com/WGSExtract/wgsextract-cli/pull/2618)).
+- Variant Calling matrix now hides redundant unavailable status text beneath
+  each caller button while keeping the full reason in tooltips
+  ([#2618](https://github.com/WGSExtract/wgsextract-cli/pull/2618)).
+- Promoted **Y tree** and **Mito tree** (renamed from **Haplogrep tree**, with `mitotree-rcrs` labeled **FamilyTreeDNA**) to Basic mode as inline multi-select checkboxes with non-commercial-use tooltips on the FamilyTreeDNA options, and removed the **Allow missing public-data downloads** checkbox from Ancestry and Admixture ([#2624, lineage trees in Reference Data and multi-tree calling](https://github.com/WGSExtract/wgsextract-cli/issues/2624)).
+- Reference Genomes now highlights the Y-PAR-masked T2T-CHM13 v2.0 reference
+  (`T2Tv20`) first as recommended and moves the unmasked `T2Tv20u` assembly to
+  the advanced section
+  ([#2626, T2T-CHM13 v2.0 masked Y PAR catalog](https://github.com/WGSExtract/wgsextract-cli/issues/2626)).
+- Narrowed the one-time health acknowledgement in the New UI to clinical and
+  medical interpretation reports (personal reports, report comparisons,
+  pharmacogenomics, and polygenic scores) so general tools — gene and rsID
+  lookup, VCF annotation and filtering, and gene typing — appear directly on
+  the Tasks and Person pages.
+- Removed the Settings toggle, restart step, and second confirmation checkbox
+  for deleting generated output files on the local desktop; deletions still
+  ask for confirmation, lab and original files remain protected from deletion,
+  and remote sessions remain read-only.
+- Always display already-saved Y-DNA haplogroup results alongside sample-sex
+  context instead of hiding them when inferred sample sex does not match.
+- Allowed shipped static documentation and repository links to open directly on
+  trusted user click without being blocked by the offline network mode, while
+  keeping exact URL validation and consent checks for sample-derived lineage
+  links.
+- The desktop app now runs on a single native Go background service (`wgsextractd`) instead of shipping a separate Node.js server alongside it, cutting installer size and starting faster across macOS, Linux, and Windows.
+- Installed programs in the New UI now displays an animated spinner and live
+  progress bar (with checked/total counts when streamed from the CLI) while
+  checking installed tools
+  ([#2682, Installed programs live progress](https://github.com/WGSExtract/wgsextract-cli/issues/2682)).
+- Cached Reference genomes, Reference data, and Installed programs status probes in the desktop daemon (`wgsextractd`) using filesystem stat keys with singleflight request deduplication, `force` refresh bypass, and immediate cache invalidation after reference, settings, or tool changes.
+- Kept the last known snapshot visible while refreshing Reference genomes, Reference data, and Installed programs, with a stable non-shifting inline refresh indicator and widened desktop table layout.
+- Widened desktop page containers on wide screens across Library, Person, Tasks, Settings, Jobs, and guided tasks, and switched the Tasks page to a two-column card grid on wide displays while preserving single-column mobile layouts.
+- Grouped the person photo actions directly with the avatar in the Person page header.
+- Reference Data now installs all AADR v66.p1 SNP panels (HO, 1240K, and 2M) together as a single ~38 MB package (`wgsextract ref aadr --install`), and all three AADR formats on the DNA Test Files page unlock together once installed ([#2696](https://github.com/WGSExtract/wgsextract-cli/issues/2696)).
+- Redesigned the Lineage cards on the Ancestry and lineage page with matching hero haplogroup typography for paternal and maternal calls, a two-column divided layout with aligned footers, a structured metadata list with tabular numbers, flush-left pill links for external tree sites, and quiet footer controls for viewing saved results and running again.
+- Compacted the Person page Lineage and Ancestral Roots cards: shortened external
+  tree link chips to **YFull**, **HRAS**, and **FTDNA** so all three fit on one
+  row on desktop while preserving full destination disclosures, and tucked the
+  source-file, lineage evidence, and ethnicity disclaimer footnotes inside
+  collapsible **Details** disclosures.
+- On female samples, emphasized the Maternal line (mtDNA) first in the Person
+  Lineage card and collapsed the Paternal line into a quiet muted note with
+  screening details tucked inside a **Details** disclosure, and moved the
+  **Y-DNA unavailable** row in the Person tasks sidebar under a collapsed
+  **More tasks** disclosure.
+- Tidied the Person page **Sample sex** row so provenance is shown in a
+  hover/focus/tap tooltip instead of inline parenthetical text, and renamed the
+  re-check action to **Redetermine sample sex** once sample sex is already known.
+- Renamed the **Microarray files** task label to **Make microarray files** so it
+  reads clearly as an action.
+- Moved the male sex-chromosome coverage depth note out of the front-line
+  Coverage card into the **chrX** / **chrY** bar chart tooltips and the
+  expandable **Chromosome coverage** table.
+- Replaced inline word-definition disclosures across the New UI (including
+  *What’s a haplogroup?* on Ancestry & lineage, *What’s a VCF?* and
+  microarray-vs-genome notes on person pages, *What’s a reference genome?* on
+  Reference genomes, *What are these files?* on microarray job outputs, and the
+  Library file-format blurb) with accessible inline hover-and-tap definition
+  tooltips supporting fine-pointer hover, touch/click toggle, keyboard focus,
+  outside-click and `Escape` dismissal, viewport clamping, and light/dark
+  themes.
+- Single-file and batch **Unlist** dialogs in the New UI now explain why WGS
+  Extract hides files instead of deleting them from disk (as a safety
+  precaution so irreplaceable genome and sequencing files are never deleted by
+  mistake), instruct users how to delete files manually in their file manager,
+  and provide a **Show in folder** shortcut inside the single-file unlist
+  dialog on the local desktop.
+- Promoted the development build bar into the browser Top Layer (`popover="manual"`)
+  so it stays visible and interactive above open modal `<dialog>` overlays, and
+  adjusted modal `<dialog>` vertical bounds to reserve space above the bar.
+- Embedded calculation and inline job progress bars on person pages now stretch
+  fluidly to match their parent container width instead of stopping at a narrow
+  static width.
+- Library **Review fix** now queues **Sort and index** inline as a non-overwriting sorted copy for blocked VCF, gVCF, and BCF files (such as uncompressed VCFs whose compressed copy already exists) instead of navigating away to a separate tool form, so several files can be queued in sequence from the same dialog with live queued, running, and completion status and inline online-only confirmation.
+- Paint the New UI Library and Person pages immediately from the daemon's cached snapshot and refresh in place in the background instead of blanking to a loading screen during initial reload or library refresh (#2738).
+- Aligned paragraph widths across Learn lessons, the Glossary, narrow pages, and bounded cards to match their enclosing containers instead of chopping lines at narrow `ch` limits.
+- Right-aligned table `Actions` headers and controls in Installed programs, Reference data, and Reference genomes, with top-aligned cells and consistent right-aligned numeric columns across New UI tables.
+- Ordered multi-build badges canonically (`GRCh37`, `GRCh38`, `CHM13v2.0` / T2T) in Reference data.
+- Redesigned the genome viewer “How to read it” guide into a full-width two-column card and removed the global `76ch` / `72ch` paragraph width caps across dashboard, library, person, viewer, reference, and utility pages.
+- Replaced the inline raw filesystem path strip on Reference genomes and Reference data with a compact Settings link and an optional collapsed “Show paths” disclosure (hidden in remote sessions).
+- Streamlined Reference genomes and Reference data row title cells with compact inline pills, curated human summaries, and technical catalog details tucked inside the collapsible `Details` drawer.
+- Improved reference matching for canonical build aliases, FASTA filename stems, and non-CRAM files, and added direct Person, Identify reference, Realign, and Inspect file links to unmatched reference rows.
+- Slimmed the guided task sticky action bar on `/next/task/microarray` and other guided tasks and eliminated sub-pixel horizontal overflow on wide viewports.
+- Rebalanced Installed programs table column widths so the Program column takes the majority of horizontal space rather than Actions.
+- Improved `/next/setup` checklist spacing, changed its primary button to “Continue to Library”, and linked “Network settings” directly to `/next/settings#network`.
+- File-format pills in New UI file rows (`CRAM`, `BAM`, `FASTQ`, `VCF`,
+  `gVCF`, `BCF`, `MICROARRAY`, `dFASTA`) are now tinted to match the storage
+  breakdown category colors across light and dark themes.
+- Moved standalone Microarray stats and File details & origin cards off the
+  Person page into each file's File Detail page to reduce clutter while keeping
+  the person's preferred coverage overview linked directly to its file page.
+- Embedded the About details (versions, license, repository link, update
+  status, and Copy versions) and **Computer name** directly inline inside
+  Settings instead of hiding them behind an Open About dialog and disclosure.
+- Tightened Problem report and Settings error alerts so every failure states
+  why it happened and offers direct recovery actions (such as copying the
+  report text or opening the GitHub new-issue page).
+- Moved the New UI problem report flow out of the Settings Diagnostics accordion
+  onto `/next/report-issue`, redirecting legacy `/next/settings#report-issue`
+  links automatically.
+
+### Removed
+- Removed the legacy **YFull 10.01** option from the Classic UI Y tree selector ([#2624, lineage trees in Reference Data and multi-tree calling](https://github.com/WGSExtract/wgsextract-cli/issues/2624)).
+- Removed the placeholder **Phone access** sidebar item and `/next/phone`
+  notice page while keeping Genome viewer and remote-browser sign-in intact.
+
+### Fixed
+- Showed saved person photos across the Jobs page (running, queued, needs-attention, and history rows), job detail headers, sidebar live job progress, relatedness results, multi-person tool pickers, batch review and outcome lists, quick search, person task headers, Genome viewer track choices, person edit dialogs, and DNA match suggestions, reusing the shared 64 px thumbnail cache.
+- Preserved person photo metadata in batch plans and resolved live person names in batch outcome summaries after renames.
+- Displayed date and time consistently for failed, interrupted, and cancelled jobs (falling back from finished to started to created) and aligned History sorting with the displayed timestamp.
+- Added vertical spacing around job log, command, setup, preflight, receipt, and conversion `<pre>` boxes so action buttons no longer sit flush against log output.
+- Fixed overlapping Classic UI async updates across storage summaries, setup
+  disk-space checks, network-mode refreshes, prerequisite checks, result card
+  dialogs, app update checks/downloads/installs, and the browser folder picker
+  so slower or cancelled requests no longer overwrite newer results or block
+  follow-up actions
+  ([#2294](https://github.com/WGSExtract/wgsextract-cli/issues/2294)).
+- Convert can now make an unaligned BAM from FASTQ files assigned to a person
+  in the Library. Convert also accepts `.fastq.bgz` and `.fq.bgz` inputs.
+- Choose files and folders from allowed folders in the Classic and Next browser interfaces on Windows, Linux, and macOS. Next can also save results and logs to a new file in an allowed folder. Remote sessions can still view or download permitted files, but cannot browse server folders or save to them.
+- Guided Convert and Ancestry and lineage use the output directory from Settings
+  when no folder is chosen, even if the source is on read-only storage. Each run
+  keeps its own subfolder, whether you choose a folder or use the server default.
+- Runs from the Library save in `WGSEv6/` beside the lab originals by default. If the lab folder is read-only or not yet allowed, preflight explains why and offers **Allow this folder** or choosing another output folder. Finished jobs show the saved paths and let you open the output folder.
+- Fixed mouse clicks on GATK and other fixed-type Variant Calling checkboxes
+  being blocked by label tooltip click handling
+  ([#2618](https://github.com/WGSExtract/wgsextract-cli/pull/2618)).
+- Detached external file and folder opening from the app's process manager so
+  opening or revealing results no longer stalls requests or closes the user's
+  file manager or browser on shutdown, and fixed Windows Explorer file
+  selection for paths with spaces
+  ([#2647](https://github.com/WGSExtract/wgsextract-cli/issues/2647)).
+- Prevented a port-agnostic `wgse_session` cookie on `127.0.0.1` or `localhost`
+  from locking out the local desktop web UI with HTTP 403 while keeping all
+  remote-listener session and origin protections intact
+  ([#2647](https://github.com/WGSExtract/wgsextract-cli/issues/2647)).
+- Open job event streams no longer hold workspace-use locks or block moving the
+  Users Workspace or storage folders, and now close cleanly when a workspace
+  move starts
+  ([#2648](https://github.com/WGSExtract/wgsextract-cli/issues/2648)).
+- Job event watchers now use exponential backoff with bounded retries on server
+  errors or stream closes, reconcile finished jobs over HTTP, and clean up
+  missing watchers
+  ([#2648](https://github.com/WGSExtract/wgsextract-cli/issues/2648)).
+- Native desktop Update and Uninstall menu commands now ignore overlapping
+  clicks while an update or uninstall workflow is already running
+  ([#2648](https://github.com/WGSExtract/wgsextract-cli/issues/2648)).
+- Tool forms no longer clear checked preflight state or flicker the Start
+  button on unrelated background library refreshes, and active job result pages
+  preserve the running view and live log across transient poll failures
+  ([#2648](https://github.com/WGSExtract/wgsextract-cli/issues/2648)).
+- Toggling Allow removals before the job server starts no longer shows a false
+  restart warning, saved-result lookups tolerate individual missing or failed
+  historical jobs with per-request timeouts, native file pickers no longer time
+  out after five minutes, and Remote Access now includes a Try again button on
+  load errors
+  ([#2648](https://github.com/WGSExtract/wgsextract-cli/issues/2648)).
+- Redesigned file rows on person and Library pages so long filenames stay
+  readable across desktop and narrow viewports instead of wrapping vertically
+  into narrow columns beside badges and buttons, unified the duplicate overflow
+  menus into one actions menu per row, aligned the select-all toolbar and row
+  checkboxes, and gave wide two-column person pages more horizontal room
+  ([#2681](https://github.com/WGSExtract/wgsextract-cli/issues/2681)).
+- Eliminated vertical table jumping and redundant re-polls on Reference data and Reference genomes, prevented mid-token wrapping in Build and multi-build Status cells, and organized secondary verify and remove row actions cleanly.
+- Fixed Starter reference files displaying Not installed when installed without a version marker, and prevented uninstalled catalog genomes from showing auxiliary sidecar file sizes instead of download size or Unknown.
+- Hid internal background query checks by default on the Jobs page and added a **Show background checks** toggle so user-initiated analyses stay front and center.
+- Added localized placeholder text to browser-mode folder path inputs in Settings so it is clear why **Choose folder…** enables once a path is entered.
+- Prevented **Version not reported** from wrapping onto two lines on the Installed programs page and improved column spacing and alignment.
+- Served the Classic UI sidebar logo and browser favicon from the app's assets directory with strict path confinement and no symlink traversal, fixing the broken icon placeholder and 404 favicon responses.
+- Recognized an already configured or installed WGS Extract Python environment when reporting Classic setup status and loading data tables, preventing false-positive Run Setup locks on My Genomes, Reference Data, Reference Genomes, and Tools.
+- Prevented stacking two Run Setup banners when setup is genuinely incomplete by showing a single prompt per page.
+- Consolidated repeated `Missing: BAM/CRAM` action captions into a single line while keeping disabled button tooltips and accessible descriptions intact.
+- Added spacing before info icons inside checkbox labels, separated side-by-side inline option groups, and constrained table containers inside grid cards to eliminate horizontal overflow on the Classic Tools page.
+- Restored saved whole-file coverage summaries (`coverage`, `depth`, and
+  `depth_estimated`) on BAM and CRAM files in the Go daemon library snapshot so
+  completed coverage runs appear on each person's page instead of `Not measured`.
+- Person-page and task runs of Y-DNA and mtDNA haplogroup analysis no longer
+  overwrite another person's saved `yleaf/hg_prediction.hg` or
+  `haplogrep_results.txt` reports in the shared default output folder.
+- Hide the **Open** action on binary sequencing, alignment, index, and
+  compressed files (`.cram`, `.bam`, `.fastq`, `.vcf.gz`, etc.), hide
+  host-only **Open** and **Show in folder** actions when browsing over
+  Tailscale or LAN so **View** and **Download** lead, and display the server's
+  error message if a file action fails.
+- Library **Review fix** and **AddIndex** now offer **Rebuild index…** for files with stale indexes (`index: "stale"`) and support BCF files, uncompressed FASTQs, and blocked index repairs without dead-end rows.
+- Batch **Ancestry proportions** and resource-backed batch analyses now resolve missing public data through the unified Batch Sheet consent flow instead of blocking every selected person.
+- Yleaf preflight, `ref status`, and `tools needs` now recognize verified pre-#2676 version-keyed Y-tree folders and report only genuinely missing or mismatched modules.
+- Microarray format matrix: label `23andMe` v2 as `v2` and mark it with the
+  Build 36 footnote in both the New UI and Classic UI, and mark `SelfDecode`
+  with the Build 38 footnote in the Classic UI to match the New UI and CLI
+  ([#2692](https://github.com/WGSExtract/wgsextract-cli/issues/2692)).
+- On Windows, the Reference Data, Reference Genomes and Tools pages no longer
+  fail with "Process timed out after 15 seconds", and Tools loads faster on
+  later visits.
+- Prevented Safari from vertically squashing and clipping person group cards,
+  format tags, and file facts inside the **Choose a person and file** dialog
+  when scrolling multiple people.
+- Fixed the "Program installation instructions" link in Settings > Installed
+  programs to point to `https://wgse.bio/wgsextract-cli/install.html` instead
+  of the broken `installation.html` URL.
+- Fixed Linux connection cost detection in the desktop daemon so wired Ethernet
+  and Wi-Fi hosts without NetworkManager (such as `systemd-networkd` / `iwd`,
+  including alongside Tailscale tunnels) are detected as Full instead of
+  falling back to Low data, while cellular and USB-tether uplinks remain Low
+  data.
+- Fixed **Open draft on GitHub** in separately authenticated desktop-bridge
+  browser sessions (such as viewing a local desktop daemon over Tailscale or a
+  reverse proxy where the browser origin is non-loopback while remaining a
+  desktop session) to open the allowlist-validated draft URL in a new
+  `noopener,noreferrer` browser tab instead of failing on host-side `xdg-open`,
+  while keeping the daemon's `desktop_only` guard intact for ordinary remote
+  sign-in sessions.
+- Desktop daemon job listings, history pruning, guided saved-result lookups,
+  coverage enrichment, and sex enrichment now order jobs using a persisted
+  monotonic admission and completion sequence instead of whole-second
+  timestamps and random IDs, so jobs created or finished within the same
+  second or across a backward clock step stay in exact order across restarts
+  ([#2759](https://github.com/WGSExtract/wgsextract-cli/issues/2759)).
+- Keep library scan coalescing, in-memory cache reuse, and warm SSD cache reuse
+  consistent across coverage, sex-evidence, and job-lineage enrichments so
+  concurrent or cached scans never return a snapshot missing requested sex or
+  lineage metadata
+  ([#2760](https://github.com/WGSExtract/wgsextract-cli/issues/2760)).
+- Library folder deep scans, genome comparison suggestions, and Python import
+  probes now launch through the shared background helper launcher, scrubbing
+  internal daemon environment variables (`GFC_*`), prepending the configured
+  Python environment's tool directory to `PATH`, isolating each subprocess in
+  its own process group, and terminating the entire child process tree cleanly
+  on cancellation or timeout
+  ([#2761](https://github.com/WGSExtract/wgsextract-cli/issues/2761)).
+- New UI Node test and browser test runs now enforce a 120-second per-test
+  timeout (`--test-timeout=120000`) locally and in GUI CI so a hung browser test
+  stops promptly
+  ([#2762](https://github.com/WGSExtract/wgsextract-cli/issues/2762)).
+- Classic mode's Jobs list now renders saved run history reliably without
+  failing on daemon-written timestamps or status fields, and option tooltips
+  (such as in Haplogroup Analysis) now display localized text instead of raw
+  string keys
+  ([#2791](https://github.com/WGSExtract/wgsextract-cli/issues/2791)).
+
+### Security
+- Online-only job approvals no longer carry over to a different file through
+  a directory symlink and a `..` path component. Use the file's direct path
+  without `..` when creating or rerunning a job
+  ([#2552, online-only approval paths](https://github.com/WGSExtract/wgsextract-cli/issues/2552)).
+
 ## [0.16.1] - 2026-12-10
 
 ### Changed
