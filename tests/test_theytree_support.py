@@ -768,6 +768,10 @@ def test_2772_zenodo_zip_csv_format_with_bom_comments_and_per_build_alleles(
                 "--snapshot",
                 str(zip_path),
                 "--drop-orphans",
+                "--pack-version",
+                "v0.0.26",
+                "--pack-date",
+                "2026-12-01",
                 "--output",
                 str(out_dir),
             ]
@@ -777,6 +781,11 @@ def test_2772_zenodo_zip_csv_format_with_bom_comments_and_per_build_alleles(
     audit = json.loads((out_dir / "audit.json").read_text(encoding="utf-8"))
     assert audit["dropped_orphans"] == ["R-ORPHAN"]
     assert audit["mutation_stats"]["skipped_badregion"] == 1
+    assert (out_dir / "theytree-tree-v0.0.26.tar.gz").is_file()
+    trees_entry = json.loads((out_dir / "trees_entry.json").read_text(encoding="utf-8"))
+    assert trees_entry["license"] == "CC-BY-4.0"
+    assert trees_entry["version"] == "v0.0.26"
+    assert "tree.json" in trees_entry["modules"]["tree"]["files"]
 
     # Per-build alleles preserve inversion complementation (T->G on hg38, A->C on t2t).
     hg38_txt = (out_dir / "positions" / "hg38.txt").read_text(encoding="utf-8")

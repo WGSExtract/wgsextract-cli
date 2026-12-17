@@ -20,10 +20,12 @@ from __future__ import annotations
 import argparse
 import csv
 import gzip
+import hashlib
 import io
 import json
 import re
 import shutil
+import tarfile
 import xml.etree.ElementTree as ET
 import zipfile
 from collections import Counter, defaultdict, deque
@@ -1020,6 +1022,100 @@ def _load_y_inputs(
     return _read_records(nodes_path), _read_records(mutations_path)
 
 
+def write_y_pack(
+    output_dir: Path,
+    *,
+    version: str,
+    release_date: str = "",
+    doi: str = "10.5281/zenodo.23127326",
+    release_tag: str = "theytree-data",
+) -> dict[str, Any]:
+    """Package converted Yleaf files into a deterministic CC-BY-4.0 ``.tar.gz`` archive."""
+    notice = (
+        "# TheYtree Y-DNA Data Attribution\n\n"
+        f"Derived from TheYtree paternal Y-DNA data package `{version}`"
+        + (f" ({release_date})" if release_date else "")
+        + ".\n"
+        "- Source: TheYtree (https://www.theytree.com)\n"
+        f"- DOI: https://zenodo.org/records/{doi.rsplit('.', 1)[-1]} ({doi})\n"
+        "- License: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)\n"
+        "- Changes: converted to native Yleaf tree.json and per-build 7-column SNP\n"
+        "  tables (hg19, hg38, t2t/CP086569.2) plus ancient transition-filtered tables,\n"
+        "  filtering paragroup '*' entries and bad-region markers.\n"
+    ).encode("utf-8")
+
+    payload_files: dict[str, bytes] = {
+        "NOTICE-TheYtree.md": notice,
+        "tree.json": (output_dir / "tree.json").read_bytes(),
+        "audit.json": (output_dir / "audit.json").read_bytes(),
+    }
+    for build in BUILDS:
+        for suffix in ("", "_ancient"):
+            rel = f"positions/{build}{suffix}.txt"
+            payload_files[rel] = (output_dir / rel).read_bytes()
+
+    archive = output_dir / f"theytree-tree-{version}.tar.gz"
+    listing: dict[str, dict[str, Any]] = {}
+    with (
+        archive.open("wb") as raw,
+        gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as gz,
+        tarfile.open(fileobj=gz, mode="w") as tar,
+    ):
+        for rel in sorted(payload_files):
+            data = payload_files[rel]
+            info = tarfile.TarInfo(name=rel)
+            info.size = len(data)
+            info.mtime = 0
+            info.mode = 0o644
+            info.uid = 0
+            info.gid = 0
+            info.uname = ""
+            info.gname = ""
+            tar.addfile(info, io.BytesIO(data))
+            listing[rel] = {
+                "size": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+            }
+
+    archive_sha256 = hashlib.sha256(archive.read_bytes()).hexdigest()
+    (output_dir / "NOTICE-TheYtree.md").write_bytes(notice)
+    (output_dir / "SHA256SUMS").write_text(
+        f"{archive_sha256}  {archive.name}\n", encoding="utf-8", newline="\n"
+    )
+    entry = {
+        "name": "TheYtree",
+        "version": version,
+        "date": release_date,
+        "license": "CC-BY-4.0",
+        "source": f"https://zenodo.org/records/{doi.rsplit('.', 1)[-1]}",
+        "doi": doi,
+        "qc": "none",
+        "data": "modules",
+        "modules": {
+            "tree": {
+                "folder": "theytree-tree",
+                "license": "CC-BY-4.0",
+                "source": f"TheYtree {version} ({doi})",
+                "notice": (
+                    f"TheYtree (https://www.theytree.com), {version}, "
+                    f"DOI {doi}, CC BY 4.0."
+                ),
+                "url": (
+                    "https://github.com/WGSExtract/wgsextract-cli/releases/"
+                    f"download/{release_tag}/{archive.name}"
+                ),
+                "sha256": archive_sha256,
+                "size": archive.stat().st_size,
+                "files": listing,
+            }
+        },
+    }
+    (output_dir / "trees_entry.json").write_text(
+        json.dumps(entry, indent=2) + "\n", encoding="utf-8", newline="\n"
+    )
+    return entry
+
+
 def main(argv: Iterable[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="kind", required=True)
@@ -1072,6 +1168,20 @@ def main(argv: Iterable[str] | None = None) -> int:
         "--t2t-fasta",
         type=Path,
         help="Optional CHM13v2.0 reference FASTA for allele audit",
+    )
+    y_cmd.add_argument(
+        "--pack-version",
+        help="Also write a deterministic theytree-tree-<version>.tar.gz pack and trees_entry.json",
+    )
+    y_cmd.add_argument(
+        "--pack-date",
+        default="",
+        help="Release date for pack metadata (e.g. 2026-12-01)",
+    )
+    y_cmd.add_argument(
+        "--pack-doi",
+        default="10.5281/zenodo.23127326",
+        help="Zenodo DOI recorded in NOTICE-TheYtree.md and trees_entry.json",
     )
 
     mt_cmd = sub.add_parser(
@@ -1127,6 +1237,18 @@ def main(argv: Iterable[str] | None = None) -> int:
             include_badregion=args.include_badregion,
             fastas=fastas or None,
         )
+        if args.pack_version:
+            entry = write_y_pack(
+                args.output,
+                version=args.pack_version,
+                release_date=args.pack_date,
+                doi=args.pack_doi,
+            )
+            audit["pack"] = {
+                "archive": f"theytree-tree-{args.pack_version}.tar.gz",
+                "sha256": entry["modules"]["tree"]["sha256"],
+                "size": entry["modules"]["tree"]["size"],
+            }
         print(json.dumps(audit, indent=2))
         return 0
 
