@@ -62,19 +62,34 @@ def normalize_haplogroup(haplogroup: object) -> str:
     return cleaned
 
 
+def _is_theytree_id(tree_id: str | None) -> bool:
+    if not tree_id:
+        return False
+    lowered = tree_id.strip().lower()
+    return lowered == "theytree" or lowered.startswith("theytree-")
+
+
 def link_target(
     haplogroup: object,
     *,
     marker: object = None,
     mitochondrial: bool = False,
+    tree_id: str | None = None,
 ) -> str:
     """Preferred normalized identifier for public tree and frequency links.
 
-    For Y-DNA results, prefer the first valid terminal branch marker (e.g.
-    ``M269`` from ``M269;PF6517;etc.``) over the long-form Yleaf haplogroup
-    name, falling back to ``haplogroup``. Mitochondrial results always use
-    ``haplogroup``.
+    For Y-DNA results on YFull/FTDNA/ISOGG, prefer the first valid terminal
+    branch marker (e.g. ``M269`` from ``M269;PF6517;etc.``) over the long-form
+    Yleaf haplogroup name, falling back to ``haplogroup``. TheYtree Y links
+    resolve canonical clade node names (e.g. ``R-M269``, ``O-M122``, ``O``)
+    rather than bare SNPs, stripping any ``*(x...)`` paragroup suffix.
+    Mitochondrial results always use ``haplogroup``.
     """
+    if not mitochondrial and _is_theytree_id(tree_id):
+        cleaned_hg = normalize_haplogroup(haplogroup)
+        if cleaned_hg:
+            return normalize_haplogroup(cleaned_hg.split("*", 1)[0])
+        return ""
     if not mitochondrial and isinstance(marker, str):
         for part in marker.split(";"):
             cleaned = normalize_haplogroup(part)
@@ -107,10 +122,11 @@ def tree_links_for(
     if not cleaned:
         return []
     value = quote(cleaned, safe="")
+    policy_key = "theytree" if _is_theytree_id(tree_id) else tree_id
     if mitochondrial:
-        ids = _MT_TREE_LINK_IDS.get(tree_id)
+        ids = _MT_TREE_LINK_IDS.get(policy_key)
         if ids is None:
             ids = _MT_TREE_LINK_IDS.get("phylotree", _MT_TREE_LINK_IDS["default"])
         return _render_links(ids, _MT_TEMPLATES, value)
-    ids = _Y_TREE_LINK_IDS.get(tree_id, _Y_TREE_LINK_IDS["default"])
+    ids = _Y_TREE_LINK_IDS.get(policy_key, _Y_TREE_LINK_IDS["default"])
     return _render_links(ids, _Y_TEMPLATES, value)
