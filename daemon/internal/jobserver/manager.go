@@ -1028,7 +1028,7 @@ func indexOfArg(args []string, target string) int {
 }
 
 // ReadAllowRemovalsFromConfig reads `[server].allow_removals` from config.toml.
-// Fails closed to false when missing or malformed, matching gui/app/web/src/server/allow-removals.ts.
+// Fails closed to false when missing or malformed.
 func ReadAllowRemovalsFromConfig(configPath string) (bool, error) {
 	if configPath == "" {
 		return false, nil

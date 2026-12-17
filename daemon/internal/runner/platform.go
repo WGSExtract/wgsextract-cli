@@ -35,8 +35,7 @@ type ResolvedCommand struct {
 	Args       []string
 }
 
-// PlatformCommand translates script and Unix-helper references into OS-native invocations,
-// matching gui/app/web/src/server/platform-command.ts.
+// PlatformCommand translates script and Unix-helper references into OS-native invocations.
 func PlatformCommand(executable string, args []string) (ResolvedCommand, error) {
 	return platformCommandForOS(executable, args, runtime.GOOS)
 }
@@ -411,7 +410,7 @@ func IsPlatformScriptReference(scriptPath, bundleRoot string) bool {
 }
 
 // ResolvePlatformScriptPath resolves a bundle script reference to the best platform-specific candidate
-// inside bundleRoot/scripts/, matching gui/app/web/src/server/platform-scripts.ts.
+// inside bundleRoot/scripts/.
 func ResolvePlatformScriptPath(scriptPath, bundleRoot string) (string, error) {
 	rel := normalizeScriptRelPath(relativeToBundleRoot(scriptPath, bundleRoot))
 	fallback, err := ResolveBundlePath(rel, bundleRoot)

@@ -23,10 +23,11 @@ import (
 
 const (
 	warmPreflightMaxIdle          = 2
-	warmPreflightIdleTTL          = 60 * time.Second
+	warmPreflightIdleTTL          = 10 * time.Minute
 	warmPreflightMaxRequests      = 200
 	warmPreflightHandshakeTimeout = 5 * time.Second
 	warmPreflightShutdownWait     = 3 * time.Second
+	warmPreflightMinReapDelay     = 10 * time.Millisecond
 )
 
 var errServeUnsupported = errors.New("plan_helper --serve protocol unsupported")
@@ -34,31 +35,6 @@ var errServeUnsupported = errors.New("plan_helper --serve protocol unsupported")
 type serveReadyBanner struct {
 	Ready    bool `json:"ready"`
 	Protocol int  `json:"protocol"`
-}
-
-func isIdempotentPreflightAction(action string) bool {
-	switch action {
-	case "list_ops",
-		"openapi",
-		"describe_op",
-		"estimate",
-		"prepare",
-		"list_lookups",
-		"lookup",
-		"capabilities",
-		"list_working_copies",
-		"job_coverage",
-		"prepare_analysis_batch",
-		"describe_rerun",
-		"prepare_rerun",
-		"prepare_alternate_output",
-		"prepare_public_download",
-		"library_scan",
-		"library_scan_validate":
-		return true
-	default:
-		return false
-	}
 }
 
 type warmPreflightWorker struct {
@@ -136,12 +112,32 @@ func (w *warmPreflightWorker) terminate() {
 }
 
 type preflightWorkerPool struct {
-	mu          sync.Mutex
-	idle        []*warmPreflightWorker
-	active      map[*warmPreflightWorker]struct{}
-	unsupported map[string]bool
-	reaper      *time.Timer
-	closed      bool
+	mu             sync.Mutex
+	idle           []*warmPreflightWorker
+	active         map[*warmPreflightWorker]struct{}
+	unsupported    map[string]bool
+	prewarming     map[string]bool
+	prewarmCancels map[*context.CancelFunc]struct{}
+	prewarmWG      sync.WaitGroup
+	idleTTL        time.Duration
+	reaper         *time.Timer
+	closed         bool
+}
+
+func (p *preflightWorkerPool) ttlLocked() time.Duration {
+	if p.idleTTL > 0 {
+		return p.idleTTL
+	}
+	return warmPreflightIdleTTL
+}
+
+func (p *preflightWorkerPool) setIdleTTL(ttl time.Duration) {
+	if ttl <= 0 {
+		return
+	}
+	p.mu.Lock()
+	p.idleTTL = ttl
+	p.mu.Unlock()
 }
 
 // canonicalEnvEntries normalizes environment slices into deterministic sorted order
@@ -240,11 +236,12 @@ func (p *preflightWorkerPool) checkout(key string) (*warmPreflightWorker, bool) 
 		p.mu.Unlock()
 		return nil, false
 	}
+	ttl := p.ttlLocked()
 	var chosen *warmPreflightWorker
 	var keep []*warmPreflightWorker
 	var discard []*warmPreflightWorker
 	for _, w := range p.idle {
-		expired := now.Sub(w.lastUsed) >= warmPreflightIdleTTL
+		expired := now.Sub(w.lastUsed) >= ttl
 		if !w.alive() || expired || w.key != key {
 			discard = append(discard, w)
 			continue
@@ -272,6 +269,37 @@ func (p *preflightWorkerPool) checkout(key string) (*warmPreflightWorker, bool) 
 		go w.terminate()
 	}
 	return chosen, false
+}
+
+func (p *preflightWorkerPool) tryBeginPrewarm(key string) bool {
+	now := time.Now()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed || p.unsupported[key] || p.prewarming[key] {
+		return false
+	}
+	ttl := p.ttlLocked()
+	for _, w := range p.idle {
+		if w.key == key && w.alive() && now.Sub(w.lastUsed) < ttl {
+			return false
+		}
+	}
+	for w := range p.active {
+		if w.key == key && w.alive() {
+			return false
+		}
+	}
+	if p.prewarming == nil {
+		p.prewarming = make(map[string]bool)
+	}
+	p.prewarming[key] = true
+	return true
+}
+
+func (p *preflightWorkerPool) endPrewarm(key string) {
+	p.mu.Lock()
+	delete(p.prewarming, key)
+	p.mu.Unlock()
 }
 
 func (p *preflightWorkerPool) registerActive(w *warmPreflightWorker) bool {
@@ -316,7 +344,7 @@ func (p *preflightWorkerPool) checkin(w *warmPreflightWorker) {
 		p.idle = p.idle[1:]
 	}
 	if p.reaper == nil {
-		p.reaper = time.AfterFunc(warmPreflightIdleTTL, p.reapExpired)
+		p.reaper = time.AfterFunc(p.ttlLocked(), p.reapExpired)
 	}
 	p.mu.Unlock()
 
@@ -329,17 +357,27 @@ func (p *preflightWorkerPool) reapExpired() {
 	now := time.Now()
 	var discard []*warmPreflightWorker
 	p.mu.Lock()
+	ttl := p.ttlLocked()
 	var keep []*warmPreflightWorker
+	var nextDelay time.Duration
 	for _, w := range p.idle {
-		if !w.alive() || now.Sub(w.lastUsed) >= warmPreflightIdleTTL {
+		age := now.Sub(w.lastUsed)
+		if !w.alive() || age >= ttl {
 			discard = append(discard, w)
 		} else {
 			keep = append(keep, w)
+			rem := ttl - age
+			if nextDelay == 0 || rem < nextDelay {
+				nextDelay = rem
+			}
 		}
 	}
 	p.idle = keep
 	if len(p.idle) > 0 && !p.closed {
-		p.reaper = time.AfterFunc(warmPreflightIdleTTL, p.reapExpired)
+		if nextDelay < warmPreflightMinReapDelay {
+			nextDelay = warmPreflightMinReapDelay
+		}
+		p.reaper = time.AfterFunc(nextDelay, p.reapExpired)
 	} else {
 		p.reaper = nil
 	}
@@ -357,6 +395,11 @@ func (p *preflightWorkerPool) closeAll() {
 		p.reaper.Stop()
 		p.reaper = nil
 	}
+	cancels := make([]context.CancelFunc, 0, len(p.prewarmCancels))
+	for cancelPtr := range p.prewarmCancels {
+		cancels = append(cancels, *cancelPtr)
+	}
+	p.prewarmCancels = nil
 	workers := append([]*warmPreflightWorker(nil), p.idle...)
 	for w := range p.active {
 		workers = append(workers, w)
@@ -365,9 +408,85 @@ func (p *preflightWorkerPool) closeAll() {
 	p.active = nil
 	p.mu.Unlock()
 
+	for _, cancel := range cancels {
+		cancel()
+	}
 	for _, w := range workers {
 		w.terminate()
 	}
+	p.prewarmWG.Wait()
+}
+
+// Prewarm starts one warm persistent Python preflight worker synchronously if none
+// is currently alive or being prewarmed for the active runtime. Best-effort: returns
+// immediately if the pool is closed, unsupported, or custom Args bypass the warm pool.
+func (e *PythonPreflightEvaluator) Prewarm(ctx context.Context) error {
+	if e == nil || e.pool.isClosed() || len(e.Args) > 0 {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if e.IdleTTL > 0 {
+		e.pool.setIdleTTL(e.IdleTTL)
+	}
+	rt, err := e.resolvePreflightRuntime(nil)
+	if err != nil {
+		return err
+	}
+	serveArgs := append(append([]string(nil), rt.args...), "--serve")
+	key := warmWorkerKeyWithIdentity(rt.executable, serveArgs, rt.cwd, rt.bridgeEnv, rt.exeIdentity)
+	if !e.pool.tryBeginPrewarm(key) {
+		return nil
+	}
+	defer e.pool.endPrewarm(key)
+
+	w, serr := e.spawnWarmPreflightWorker(ctx, rt.executable, serveArgs, rt.cwd, rt.bridgeEnv, key)
+	if serr != nil {
+		if errors.Is(serr, errServeUnsupported) {
+			e.pool.markUnsupported(key)
+		}
+		return serr
+	}
+	e.pool.checkin(w)
+	return nil
+}
+
+// StartPrewarm launches a non-blocking background prewarm tracked by the pool so
+// daemon startup is never delayed and Close() cleanly cancels and reaps the worker.
+func (e *PythonPreflightEvaluator) StartPrewarm(parentCtx context.Context) {
+	if e == nil || len(e.Args) > 0 {
+		return
+	}
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	pctx, cancel := context.WithCancel(parentCtx)
+	cancelPtr := &cancel
+
+	e.pool.mu.Lock()
+	if e.pool.closed {
+		e.pool.mu.Unlock()
+		cancel()
+		return
+	}
+	if e.pool.prewarmCancels == nil {
+		e.pool.prewarmCancels = make(map[*context.CancelFunc]struct{})
+	}
+	e.pool.prewarmCancels[cancelPtr] = struct{}{}
+	e.pool.prewarmWG.Add(1)
+	e.pool.mu.Unlock()
+
+	go func() {
+		defer func() {
+			cancel()
+			e.pool.mu.Lock()
+			delete(e.pool.prewarmCancels, cancelPtr)
+			e.pool.mu.Unlock()
+			e.pool.prewarmWG.Done()
+		}()
+		_ = e.Prewarm(pctx)
+	}()
 }
 
 // Close shuts down any idle or active persistent Python preflight workers.

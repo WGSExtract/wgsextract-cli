@@ -157,7 +157,7 @@ func ValidAPIToken(provided, expected string) bool {
 	return subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1
 }
 
-// ApplySecurityHeaders sets the baseline CSP and browser isolation headers matching request-guard.ts.
+// ApplySecurityHeaders sets the baseline CSP and browser isolation headers.
 func ApplySecurityHeaders(w http.ResponseWriter) {
 	h := w.Header()
 	h.Set("Content-Security-Policy", ContentSecurityPolicy)
@@ -222,7 +222,7 @@ func hasExplicitPort(hostname string) bool {
 	return explicitPortV4Re.MatchString(hostname)
 }
 
-// AllowedHosts computes the exact Host header allow-list for r, matching request-guard.ts.
+// AllowedHosts computes the exact Host header allow-list for r.
 func AllowedHosts(r *http.Request, listenPort int, extraHostnames []string) map[string]struct{} {
 	port := LocalPortFromRequest(r, listenPort)
 	https := IsHTTPSRequest(r)
@@ -262,7 +262,7 @@ func HasLoopbackRequestHost(r *http.Request, listenPort int) bool {
 	return ok
 }
 
-// IsLocalDesktopRequest matches request-guard.ts (#2647):
+// IsLocalDesktopRequest checks desktop loopback isolation (#2647):
 // Direct loopback desktop traffic without forwarded headers and NOT on the remote listener.
 // Crucially, browser cookies are port-agnostic across 127.0.0.1/localhost (RFC 6265 §8.5),
 // so carrying a wgse_session cookie on direct loopback desktop traffic NEVER strips desktop trust.
@@ -370,7 +370,7 @@ type GuardOptions struct {
 }
 
 // GuardRequest enforces Host allow-list, Origin CSRF check, desktop token / remote session boundary,
-// remote route allow-list, and POST Content-Type validation, matching request-guard.ts.
+// remote route allow-list, and POST Content-Type validation.
 func GuardRequest(r *http.Request, pathname string, opts GuardOptions) *HTTPError {
 	hostLower := strings.ToLower(r.Host)
 	allowed := AllowedHosts(r, opts.ListenPort, opts.Hostnames)
@@ -438,7 +438,7 @@ func mediaType(headerVal string) string {
 	return strings.ToLower(strings.TrimSpace(first))
 }
 
-// BuildSessionCookie builds an HttpOnly SameSite=Strict wgse_session cookie matching remote-access.ts.
+// BuildSessionCookie builds an HttpOnly SameSite=Strict wgse_session cookie.
 func BuildSessionCookie(value string, https, clear bool) *http.Cookie {
 	if clear {
 		return &http.Cookie{

@@ -9,8 +9,8 @@ import (
 
 const accessWriteOK = 0x2 // W_OK on POSIX (Linux, macOS, BSD)
 
-// isDirWritable checks whether dir is writable without creating or modifying any files,
-// matching os.access(dir, os.W_OK) in Python's index_access.py / library_readiness.py.
+// isDirWritable checks whether dir is writable without creating or modifying any files
+// (equivalent to os.access(dir, os.W_OK) in src/wgsextract_cli/server/index_access.py).
 func isDirWritable(dir string) bool {
 	if os.Geteuid() == 0 {
 		info, err := os.Stat(dir)

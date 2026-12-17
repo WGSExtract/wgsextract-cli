@@ -1,0 +1,731 @@
+package server
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"runtime"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/library"
+)
+
+func loadServerResponsesSchemaDefs(t *testing.T) map[string]map[string]any {
+	t.Helper()
+	_, thisFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller failed")
+	}
+	repoRoot := filepath.Clean(filepath.Join(filepath.Dir(thisFile), "..", "..", ".."))
+	schemaPath := filepath.Join(repoRoot, "src", "wgsextract_cli", "assets", "schemas", "wgsextract.server.responses.1.schema.json")
+	raw, err := os.ReadFile(schemaPath)
+	if err != nil {
+		t.Fatalf("read server responses schema %s: %v", schemaPath, err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var doc map[string]any
+	if err := dec.Decode(&doc); err != nil {
+		t.Fatalf("decode server responses schema: %v", err)
+	}
+	rawDefs, ok := doc["$defs"].(map[string]any)
+	if !ok || len(rawDefs) == 0 {
+		t.Fatalf("schema missing $defs")
+	}
+	defs := make(map[string]map[string]any, len(rawDefs))
+	for name, v := range rawDefs {
+		m, ok := v.(map[string]any)
+		if !ok {
+			t.Fatalf("$defs[%q] is not an object", name)
+		}
+		defs[name] = m
+	}
+	return defs
+}
+
+func decodeJSONUseNumber(t *testing.T, v any) any {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("json.Marshal(%T): %v", v, err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var out any
+	if err := dec.Decode(&out); err != nil {
+		t.Fatalf("json.Decode(%T): %v", v, err)
+	}
+	return out
+}
+
+func structJSONFields(typ reflect.Type) map[string]bool {
+	for typ.Kind() == reflect.Ptr {
+		typ = typ.Elem()
+	}
+	fields := make(map[string]bool)
+	for i := 0; i < typ.NumField(); i++ {
+		f := typ.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		tag := f.Tag.Get("json")
+		if tag == "" {
+			if f.Anonymous {
+				for k := range structJSONFields(f.Type) {
+					fields[k] = true
+				}
+			}
+			continue
+		}
+		name := strings.Split(tag, ",")[0]
+		if name == "-" || name == "" {
+			continue
+		}
+		fields[name] = true
+	}
+	return fields
+}
+
+func validateAgainstSchemaDef(defs map[string]map[string]any, defName string, val any) error {
+	schema, ok := defs[defName]
+	if !ok {
+		return fmt.Errorf("unknown schema definition %q", defName)
+	}
+	return validateValue(defs, schema, val, defName)
+}
+
+func validateValue(defs map[string]map[string]any, schema map[string]any, val any, path string) error {
+	if ref, ok := schema["$ref"].(string); ok {
+		const prefix = "#/$defs/"
+		if !strings.HasPrefix(ref, prefix) {
+			return fmt.Errorf("%s: unsupported $ref %q", path, ref)
+		}
+		target := strings.TrimPrefix(ref, prefix)
+		targetSchema, exists := defs[target]
+		if !exists {
+			return fmt.Errorf("%s: unresolved $ref %q", path, ref)
+		}
+		return validateValue(defs, targetSchema, val, path)
+	}
+
+	if anyOf, ok := schema["anyOf"].([]any); ok {
+		var errs []string
+		for _, sub := range anyOf {
+			subMap, ok := sub.(map[string]any)
+			if !ok {
+				continue
+			}
+			if err := validateValue(defs, subMap, val, path); err == nil {
+				return nil
+			} else {
+				errs = append(errs, err.Error())
+			}
+		}
+		return fmt.Errorf("%s: value %#v matched none of anyOf (%s)", path, val, strings.Join(errs, "; "))
+	}
+
+	if oneOf, ok := schema["oneOf"].([]any); ok {
+		matched := 0
+		var errs []string
+		for _, sub := range oneOf {
+			subMap, ok := sub.(map[string]any)
+			if !ok {
+				continue
+			}
+			if err := validateValue(defs, subMap, val, path); err == nil {
+				matched++
+			} else {
+				errs = append(errs, err.Error())
+			}
+		}
+		if matched != 1 {
+			return fmt.Errorf("%s: expected 1 oneOf match, got %d (%s)", path, matched, strings.Join(errs, "; "))
+		}
+		return nil
+	}
+
+	if constVal, hasConst := schema["const"]; hasConst {
+		if !jsonValuesEqual(val, constVal) {
+			return fmt.Errorf("%s: got %#v, want const %#v", path, val, constVal)
+		}
+	}
+
+	if enumVals, ok := schema["enum"].([]any); ok {
+		found := false
+		for _, allowed := range enumVals {
+			if jsonValuesEqual(val, allowed) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("%s: value %#v not in enum %v", path, val, enumVals)
+		}
+	}
+
+	if typ, ok := schema["type"].(string); ok {
+		if err := checkJSONType(typ, val, path); err != nil {
+			return err
+		}
+	}
+
+	switch v := val.(type) {
+	case string:
+		if minLen, ok := schemaNumber(schema["minLength"]); ok && len([]rune(v)) < int(minLen) {
+			return fmt.Errorf("%s: string len %d < minLength %d", path, len([]rune(v)), int(minLen))
+		}
+		if maxLen, ok := schemaNumber(schema["maxLength"]); ok && len([]rune(v)) > int(maxLen) {
+			return fmt.Errorf("%s: string len %d > maxLength %d", path, len([]rune(v)), int(maxLen))
+		}
+		if pat, ok := schema["pattern"].(string); ok {
+			re, err := regexp.Compile(pat)
+			if err != nil {
+				return fmt.Errorf("%s: invalid regex %q: %v", path, pat, err)
+			}
+			if !re.MatchString(v) {
+				return fmt.Errorf("%s: %q does not match pattern %q", path, v, pat)
+			}
+		}
+	case json.Number:
+		f, err := v.Float64()
+		if err != nil {
+			return fmt.Errorf("%s: invalid number %q: %v", path, v, err)
+		}
+		if minVal, ok := schemaNumber(schema["minimum"]); ok && f < minVal {
+			return fmt.Errorf("%s: %v < minimum %v", path, f, minVal)
+		}
+		if maxVal, ok := schemaNumber(schema["maximum"]); ok && f > maxVal {
+			return fmt.Errorf("%s: %v > maximum %v", path, f, maxVal)
+		}
+	case []any:
+		if itemSchema, ok := schema["items"].(map[string]any); ok {
+			for i, item := range v {
+				if err := validateValue(defs, itemSchema, item, fmt.Sprintf("%s[%d]", path, i)); err != nil {
+					return err
+				}
+			}
+		}
+	case map[string]any:
+		props, _ := schema["properties"].(map[string]any)
+		if reqList, ok := schema["required"].([]any); ok {
+			for _, reqRaw := range reqList {
+				reqKey, _ := reqRaw.(string)
+				if _, present := v[reqKey]; !present {
+					return fmt.Errorf("%s: missing required property %q", path, reqKey)
+				}
+			}
+		}
+		for k, propVal := range v {
+			if propSchemaRaw, known := props[k]; known {
+				propSchema, _ := propSchemaRaw.(map[string]any)
+				if err := validateValue(defs, propSchema, propVal, path+"."+k); err != nil {
+					return err
+				}
+				continue
+			}
+			addl, hasAddl := schema["additionalProperties"]
+			if !hasAddl {
+				if len(props) > 0 {
+					return fmt.Errorf("%s: unexpected property %q not declared in schema", path, k)
+				}
+				continue
+			}
+			switch ap := addl.(type) {
+			case bool:
+				if !ap {
+					return fmt.Errorf("%s: additionalProperties=false forbids %q", path, k)
+				}
+			case map[string]any:
+				if err := validateValue(defs, ap, propVal, path+"."+k); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func checkJSONType(expected string, val any, path string) error {
+	switch expected {
+	case "null":
+		if val != nil {
+			return fmt.Errorf("%s: expected null, got %T", path, val)
+		}
+	case "boolean":
+		if _, ok := val.(bool); !ok {
+			return fmt.Errorf("%s: expected boolean, got %T", path, val)
+		}
+	case "string":
+		if _, ok := val.(string); !ok {
+			return fmt.Errorf("%s: expected string, got %T", path, val)
+		}
+	case "array":
+		if _, ok := val.([]any); !ok {
+			return fmt.Errorf("%s: expected array, got %T", path, val)
+		}
+	case "object":
+		if _, ok := val.(map[string]any); !ok {
+			return fmt.Errorf("%s: expected object, got %T", path, val)
+		}
+	case "number":
+		if _, ok := val.(json.Number); !ok {
+			return fmt.Errorf("%s: expected number, got %T", path, val)
+		}
+	case "integer":
+		num, ok := val.(json.Number)
+		if !ok {
+			return fmt.Errorf("%s: expected integer, got %T", path, val)
+		}
+		if _, err := num.Int64(); err != nil {
+			f, ferr := num.Float64()
+			if ferr != nil || math.Trunc(f) != f {
+				return fmt.Errorf("%s: expected integer, got %s", path, num)
+			}
+		}
+	default:
+		return fmt.Errorf("%s: unsupported schema type %q", path, expected)
+	}
+	return nil
+}
+
+func schemaNumber(raw any) (float64, bool) {
+	switch n := raw.(type) {
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil
+	case float64:
+		return n, true
+	case int:
+		return float64(n), true
+	default:
+		return 0, false
+	}
+}
+
+func jsonValuesEqual(a, b any) bool {
+	na, oka := a.(json.Number)
+	nb, okb := b.(json.Number)
+	if oka && okb {
+		fa, ea := na.Float64()
+		fb, eb := nb.Float64()
+		return ea == nil && eb == nil && fa == fb
+	}
+	return reflect.DeepEqual(a, b)
+}
+
+func TestGoResponseStructsMatchServerResponseSchema(t *testing.T) {
+	defs := loadServerResponsesSchemaDefs(t)
+
+	f64 := func(v float64) *float64 { return &v }
+	i64 := func(v int64) *int64 { return &v }
+	intPtr := func(v int) *int { return &v }
+	boolPtr := func(v bool) *bool { return &v }
+	strPtr := func(v string) *string { return &v }
+
+	const hex64 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const hex64b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	const hex64c = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	const hex64d = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+
+	jobsSex := jobs.SexEvidence{Value: "Female", Method: "chrX/chrY depth", Confidence: "high", Declared: false}
+	jobsCovChrom := jobs.CoverageChromosome{Name: "chr1", Depth: f64(32.4), BreadthPct: f64(98.5)}
+	jobsCovSum := jobs.CoverageSummary{
+		JobID:         "11111111-1111-4111-8111-111111111111",
+		Scope:         "whole_file",
+		Region:        "chr1:1-1000",
+		Sampled:       false,
+		DepthMethod:   "read_counts",
+		BreadthMethod: "exact",
+		NGapsExcluded: boolPtr(true),
+		MeanDepth:     f64(31.2),
+		MappedPct:     f64(99.1),
+		ReadLength:    f64(150.0),
+		Paired:        boolPtr(true),
+		SexEvidence:   &jobsSex,
+		Chromosomes:   []jobs.CoverageChromosome{jobsCovChrom},
+	}
+	jobsWC := jobs.WorkingCopyUsage{Bytes: 4096, IdleHours: 1.5}
+	jobsProg := jobs.JobProgress{
+		Stage:          "indexing",
+		Message:        "Indexing BAM",
+		Fraction:       f64(0.5),
+		FractionScope:  "job",
+		Step:           "index",
+		StepStatus:     "running",
+		BytesDone:      i64(512),
+		BytesTotal:     i64(1024),
+		BytesPerSecond: f64(256.0),
+		EtaS:           f64(2.0),
+		WorkingCopy:    &jobsWC,
+	}
+	jobsRepair := jobs.RepairHint{
+		Op:              "reads/index",
+		Path:            "/genomes/alice.bam",
+		Params:          map[string]any{"input": "/genomes/alice.bam"},
+		RequiresConsent: true,
+	}
+	jobsErr := jobs.JobError{
+		Kind:     "input_error",
+		Message:  "Missing index",
+		Code:     strPtr("missing_index"),
+		RepairOp: "reads/index",
+		Repair:   &jobsRepair,
+	}
+	jobsFail := jobs.FailureAdvice{Reason: "missing_tool", Tools: []string{"samtools"}}
+	jobsInv := jobs.JobInvocation{Argv: []string{"wgsextract", "info"}, Shell: "posix", Command: "wgsextract info"}
+	jobsOrig := jobs.JobOrigin{Surface: "library", People: []string{"Alice"}, Position: intPtr(1), Total: intPtr(2)}
+	jobsQ := jobs.JobQueue{Position: 1, Reason: "analysis_slot", BlockingJob: "22222222-2222-4222-8222-222222222222"}
+	jobsIn := jobs.JobInputs{Paths: []string{"/genomes/alice.bam"}, SampleSelected: true}
+	jobsRefDl := jobs.ReferenceDownload{Code: "hs38", Library: "/refs"}
+
+	libSex := library.LibrarySex{Value: "Male", Method: "chrX/chrY depth", Confidence: "high", Declared: true}
+	libCovChrom := library.CoverageChromosome{Name: "chr1", Depth: f64(30.1), BreadthPct: f64(97.2)}
+	libCovSum := library.CoverageSummary{
+		JobID:         "11111111-1111-4111-8111-111111111111",
+		Scope:         "whole_file",
+		Sampled:       false,
+		NGapsExcluded: boolPtr(true),
+		MeanDepth:     f64(30.1),
+		MappedPct:     f64(99.0),
+		ReadLength:    f64(150.0),
+		Paired:        boolPtr(true),
+		SexEvidence:   &libSex,
+		Chromosomes:   []library.CoverageChromosome{libCovChrom},
+	}
+	libSel := library.LibrarySelection{Root: hex64, Path: "Alice/alice.bam", FileVersion: hex64b}
+	libReadiness := library.LibraryReadiness{
+		Index:               "present",
+		IndexBlocker:        "",
+		VariantProblem:      "",
+		VariantCheckPending: false,
+		PlainVCF:            false,
+		QuickCompress:       false,
+		QuickSort:           false,
+		FastqUncompressed:   false,
+		CoordinateSorted:    boolPtr(true),
+		Repairs:             []any{},
+		PossibleSources:     []string{"alice.bam"},
+	}
+	libAvatar := library.LibraryAvatar{
+		Path:      "/genomes/Alice/person_photo.jpg",
+		Mtime:     1700000000,
+		MediaType: "image/jpeg",
+		ETag:      "etag-1",
+		Removable: true,
+	}
+	libFile := library.LibraryFile{
+		ID:               hex64,
+		Name:             "alice.bam",
+		Kind:             library.KindBAM,
+		SizeBytes:        1024,
+		Status:           library.StatusReady,
+		Generation:       "gen-1",
+		Build:            "hg38",
+		Ref:              "hs38",
+		Depth:            f64(30.1),
+		DepthEstimated:   false,
+		Coverage:         &libCovSum,
+		Sex:              "Male",
+		SexEvidence:      &libSex,
+		ObservedSex:      &libSex,
+		Caller:           "deepvariant",
+		Kit:              "23andMe",
+		Location:         "/genomes/Alice/alice.bam",
+		Folder:           "Alice",
+		Readiness:        &libReadiness,
+		Selection:        &libSel,
+		CompressedCopyID: hex64b,
+		Job:              "11111111-1111-4111-8111-111111111111",
+		SourceIDs:        []string{hex64c},
+		ResultIDs:        []string{hex64d},
+		SourcesComplete:  true,
+		Origin:           library.OriginLab,
+		Primary:          true,
+	}
+	libPerson := library.LibraryPerson{
+		ID:                "person-1",
+		Name:              "Alice",
+		Files:             []library.LibraryFile{libFile},
+		Note:              "notes",
+		Relationship:      "self",
+		FirstTested:       "2024",
+		Folder:            "Alice",
+		Location:          "/genomes/Alice",
+		Avatar:            &libAvatar,
+		SexEvidence:       &libSex,
+		CatalogUnreadable: false,
+	}
+
+	type structContractCase struct {
+		name              string
+		defName           string
+		full              any
+		minimal           any
+		allowedSchemaOnly []string // optional schema fields populated outside this Go struct (e.g. Python enrichment)
+	}
+
+	structCases := []structContractCase{
+		// jobs package response DTOs
+		{name: "jobs.CoverageChromosome", defName: "CoverageChromosome", full: jobsCovChrom, minimal: jobs.CoverageChromosome{Name: "chr1"}},
+		{name: "jobs.CoverageSummary", defName: "CoverageSummary", full: jobsCovSum, minimal: jobs.CoverageSummary{JobID: "j1", Scope: "whole_file", Chromosomes: []jobs.CoverageChromosome{}}},
+		{name: "jobs.FailureAdvice", defName: "FailureAdvice", full: jobsFail, minimal: jobs.FailureAdvice{Reason: "missing_tool"}},
+		{
+			name:    "jobs.JobView",
+			defName: "Job",
+			full: jobs.JobView{
+				ID: "j1", Op: "file/info", Kind: jobs.KindQuery, Status: jobs.StatusSucceeded,
+				Created: "2026-01-01T00:00:00Z", Lane: "download", Started: "2026-01-01T00:00:01Z",
+				Finished: "2026-01-01T00:00:02Z", ExitCode: intPtr(0), Error: &jobsErr,
+				Progress: &jobsProg, WorkingCopy: &jobsWC, Result: map[string]any{"ok": true},
+				CancelRequested: "2026-01-01T00:00:01Z", Params: map[string]any{"input": "a.bam"},
+				RecipeSelector: "bam", YSexOverride: true, RerunOf: "j0", Invocation: &jobsInv,
+				Inputs: &jobsIn, BatchMember: true, Queue: &jobsQ, Origin: &jobsOrig,
+				Failure: &jobsFail, ReviewDownload: true, Destructive: false,
+			},
+			minimal: jobs.JobView{ID: "j1", Op: "file/info", Kind: jobs.KindQuery, Status: jobs.StatusQueued, Created: "2026-01-01T00:00:00Z"},
+		},
+		{
+			name:    "jobs.JobDetail",
+			defName: "JobDetail",
+			full: jobs.JobDetail{
+				ID: "j1", Op: "file/info", Kind: jobs.KindQuery, Status: jobs.StatusSucceeded,
+				Created: "2026-01-01T00:00:00Z", SupportsStepResume: true, OutputCount: 1, WarningCount: 0,
+				Lane: "download", Started: "2026-01-01T00:00:01Z", Finished: "2026-01-01T00:00:02Z",
+				CancelRequested: "2026-01-01T00:00:01Z", Progress: &jobsProg, Error: &jobsErr,
+				RerunOf: "j0", ReferenceDownload: &jobsRefDl, Inputs: &jobsIn, BatchMember: true,
+				Queue: &jobsQ, Origin: &jobsOrig, Failure: &jobsFail, ReviewDownload: true,
+				Destructive: false, AnalysisKey: "k1", RecipeSelector: "bam",
+			},
+			minimal: jobs.JobDetail{ID: "j1", Op: "file/info", Kind: jobs.KindQuery, Status: jobs.StatusQueued, Created: "2026-01-01T00:00:00Z"},
+		},
+		{name: "jobs.JobError", defName: "JobError", full: jobsErr, minimal: jobs.JobError{Kind: "err", Message: "failed"}},
+		{
+			name:    "jobs.JobEvent",
+			defName: "JobEvent",
+			full: jobs.JobEvent{
+				Seq: 1, Type: "progress", Time: "2026-01-01T00:00:00Z", Status: jobs.StatusRunning,
+				Stage: "index", Message: "running", Fraction: f64(0.25), FractionScope: "job",
+				Step: "s1", StepStatus: "running", BytesDone: i64(10), BytesTotal: i64(40),
+				BytesPerSecond: f64(5), EtaS: f64(6), WorkingCopy: &jobsWC,
+			},
+			minimal: jobs.JobEvent{Seq: 1, Type: "status", Time: "2026-01-01T00:00:00Z"},
+		},
+		{name: "jobs.JobHistoryUsage", defName: "JobHistoryUsage", full: jobs.JobHistoryUsage{Jobs: 10, Bytes: 2048, MinJobs: 5, MaxBytes: 1048576}, minimal: jobs.JobHistoryUsage{}},
+		{name: "jobs.JobInputs", defName: "JobInputs", full: jobsIn, minimal: jobs.JobInputs{Paths: []string{}}},
+		{name: "jobs.JobInvocation", defName: "JobInvocation", full: jobsInv, minimal: jobs.JobInvocation{Argv: []string{}, Shell: "posix", Command: ""}},
+		{name: "jobs.JobOrigin", defName: "JobOrigin", full: jobsOrig, minimal: jobs.JobOrigin{Surface: "library"}},
+		{name: "jobs.JobProgress", defName: "JobProgress", full: jobsProg, minimal: jobs.JobProgress{}},
+		{name: "jobs.JobQueue", defName: "JobQueue", full: jobsQ, minimal: jobs.JobQueue{Position: 0, Reason: "analysis_slot"}},
+		{
+			name:    "jobs.JobSummary",
+			defName: "JobSummary",
+			full:    jobs.JobSummary{ID: "j1", Op: "file/info", Status: jobs.StatusSucceeded, Created: "2026-01-01T00:00:00Z", Finished: "2026-01-01T00:00:01Z", Lane: "download"},
+			minimal: jobs.JobSummary{ID: "j1", Op: "file/info", Status: jobs.StatusQueued, Created: "2026-01-01T00:00:00Z"},
+		},
+		{
+			name:    "jobs.OnlineOnlyDisclosure",
+			defName: "OnlineOnlyDisclosure",
+			full:    jobs.OnlineOnlyDisclosure{Files: []string{"a.bam"}, References: []string{"hs38"}, Digest: hex64},
+			minimal: jobs.OnlineOnlyDisclosure{Files: []string{}, References: []string{}, Digest: hex64},
+		},
+		{
+			name:    "jobs.OperationSummary",
+			defName: "OperationSummary",
+			full:    jobs.OperationSummary{Op: "file/info", Kind: jobs.KindQuery, Summary: "Inspect file", Certification: "Certified", Destructive: false},
+			minimal: jobs.OperationSummary{Op: "file/info", Kind: jobs.KindQuery, Summary: "Inspect file", Certification: "Certified"},
+		},
+		{name: "jobs.ReferenceDownload", defName: "ReferenceDownload", full: jobsRefDl, minimal: jobsRefDl},
+		{name: "jobs.RepairHint", defName: "RepairHint", full: jobsRepair, minimal: jobs.RepairHint{Op: "reads/index", Path: "a.bam", Params: map[string]any{}}},
+		{name: "jobs.WorkingCopyUsage", defName: "WorkingCopyUsage", full: jobsWC, minimal: jobs.WorkingCopyUsage{}},
+		{name: "jobs.SexEvidence", defName: "LibrarySex", full: jobsSex, minimal: jobsSex},
+
+		// library package response DTOs
+		{
+			name:    "library.BrowseEntry",
+			defName: "BrowseEntry",
+			full:    library.BrowseEntry{Root: hex64, Path: "a.bam", Name: "a.bam", Kind: "BAM", SizeBytes: i64(1024), FileVersion: hex64b, OnlineOnly: false},
+			minimal: library.BrowseEntry{Root: hex64, Path: "a.bam", Name: "a.bam", Kind: "BAM"},
+		},
+		{name: "library.CoverageChromosome", defName: "CoverageChromosome", full: libCovChrom, minimal: library.CoverageChromosome{Name: "chr1"}},
+		{name: "library.CoverageSummary", defName: "CoverageSummary", full: libCovSum, minimal: library.CoverageSummary{JobID: "j1", Scope: "whole_file", Chromosomes: []library.CoverageChromosome{}}},
+		{
+			name:    "library.Library",
+			defName: "Library",
+			full:    library.Library{People: []library.LibraryPerson{libPerson}, Unassigned: []library.LibraryFile{libFile}, Unlisted: []library.LibraryFile{}, Truncated: false, Version: hex64},
+			minimal: library.Library{People: []library.LibraryPerson{}, Unassigned: []library.LibraryFile{}, Unlisted: []library.LibraryFile{}, Version: hex64},
+		},
+		{name: "library.LibraryAvatar", defName: "LibraryAvatar", full: libAvatar, minimal: libAvatar},
+		{
+			name:    "library.LibraryBrowse",
+			defName: "LibraryBrowse",
+			full:    library.LibraryBrowse{Entries: []library.BrowseEntry{{Root: hex64, Path: "a.bam", Name: "a.bam", Kind: "BAM"}}, Truncated: false},
+			minimal: library.LibraryBrowse{Entries: []library.BrowseEntry{}},
+		},
+		{
+			name:    "library.LibraryDisk",
+			defName: "LibraryDisk",
+			full:    library.LibraryDisk{ID: hex64, Name: "/genomes", FreeBytes: 1000, TotalBytes: 2000, ReservedBytes: i64(100), KnownReservedBytes: 100, UnestimatedJobs: 0},
+			minimal: library.LibraryDisk{ID: hex64, Name: "/genomes", FreeBytes: 0, TotalBytes: 0, ReservedBytes: nil, KnownReservedBytes: 0, UnestimatedJobs: 0},
+		},
+		{
+			name:    "library.LibraryDisks",
+			defName: "LibraryDisks",
+			full:    library.LibraryDisks{Disks: []library.LibraryDisk{{ID: hex64, Name: "/genomes", FreeBytes: 1000, TotalBytes: 2000, ReservedBytes: i64(0)}}},
+			minimal: library.LibraryDisks{Disks: []library.LibraryDisk{}},
+		},
+		{
+			name:              "library.LibraryFile",
+			defName:           "LibraryFile",
+			full:              libFile,
+			minimal:           library.LibraryFile{ID: hex64, Name: "a.bam", Kind: library.KindBAM, SizeBytes: 10, Status: library.StatusReady},
+			allowedSchemaOnly: []string{"active_job", "person_sources_complete", "sex_pending", "sex_refreshing", "y_sex_evidence"},
+		},
+		{name: "library.LibraryFileMoved", defName: "LibraryFileMoved", full: library.LibraryFileMoved{Version: hex64, PersonID: "p1"}, minimal: library.LibraryFileMoved{Version: hex64, PersonID: "p1"}},
+		{name: "library.LibraryPerson", defName: "LibraryPerson", full: libPerson, minimal: library.LibraryPerson{ID: "p1", Name: "Alice", Files: []library.LibraryFile{}}},
+		{name: "library.LibraryPersonCreated", defName: "LibraryPersonCreated", full: library.LibraryPersonCreated{Version: hex64, PersonID: "p1"}, minimal: library.LibraryPersonCreated{Version: hex64, PersonID: "p1"}},
+		{name: "library.LibraryPersonRemoved", defName: "LibraryPersonRemoved", full: library.LibraryPersonRemoved{Version: hex64, Deleted: []string{hex64b}}, minimal: library.LibraryPersonRemoved{Version: hex64}},
+		{
+			name:              "library.LibraryReadiness",
+			defName:           "LibraryReadiness",
+			full:              libReadiness,
+			minimal:           library.LibraryReadiness{},
+			allowedSchemaOnly: []string{"catalog_reference", "reference_download_bytes"},
+		},
+		{name: "library.LibraryRegistration", defName: "LibraryRegistration", full: library.LibraryRegistration{PersonID: "p1", FileID: hex64, Version: hex64b}, minimal: library.LibraryRegistration{PersonID: "p1", FileID: hex64}},
+		{
+			name:    "library.LibraryRemovableFile",
+			defName: "LibraryRemovableFile",
+			full:    library.LibraryRemovableFile{ID: hex64, Name: "a.bam", Path: "/g/a.bam", SizeBytes: 100, Indexes: []string{"/g/a.bam.bai"}},
+			minimal: library.LibraryRemovableFile{ID: hex64, Name: "a.bam", Path: "/g/a.bam", SizeBytes: 0, Indexes: []string{}},
+		},
+		{
+			name:    "library.LibraryRemovableOutputs",
+			defName: "LibraryRemovableOutputs",
+			full:    library.LibraryRemovableOutputs{Version: hex64, DestructiveAllowed: true, Files: []library.LibraryRemovableFile{{ID: hex64b, Name: "a.bam", Path: "/g/a.bam", SizeBytes: 100, Indexes: []string{}}}},
+			minimal: library.LibraryRemovableOutputs{Version: hex64, DestructiveAllowed: false, Files: []library.LibraryRemovableFile{}},
+		},
+		{name: "library.LibraryRevision", defName: "LibraryRevision", full: library.LibraryRevision{Version: hex64}, minimal: library.LibraryRevision{Version: hex64}},
+		{name: "library.LibrarySelection", defName: "LibrarySelection", full: libSel, minimal: libSel},
+		{name: "library.LibrarySex", defName: "LibrarySex", full: libSex, minimal: libSex},
+	}
+
+	for _, tc := range structCases {
+		t.Run(tc.name, func(t *testing.T) {
+			def, ok := defs[tc.defName]
+			if !ok {
+				t.Fatalf("schema $defs missing %q", tc.defName)
+			}
+			propsRaw, _ := def["properties"].(map[string]any)
+			reqSet := map[string]bool{}
+			if reqList, ok := def["required"].([]any); ok {
+				for _, r := range reqList {
+					if s, ok := r.(string); ok {
+						reqSet[s] = true
+					}
+				}
+			}
+			allowedOnly := map[string]bool{}
+			for _, k := range tc.allowedSchemaOnly {
+				allowedOnly[k] = true
+			}
+
+			// Check A: exact Go struct JSON tag <-> schema property parity.
+			goFields := structJSONFields(reflect.TypeOf(tc.full))
+			var goOnly, schemaOnly []string
+			for k := range goFields {
+				if _, exists := propsRaw[k]; !exists {
+					goOnly = append(goOnly, k)
+				}
+			}
+			for k := range propsRaw {
+				if !goFields[k] {
+					if reqSet[k] {
+						t.Errorf("%s: Go struct is missing REQUIRED schema property %q", tc.name, k)
+					}
+					if !allowedOnly[k] {
+						schemaOnly = append(schemaOnly, k)
+					}
+				}
+			}
+			for k := range allowedOnly {
+				if _, inSchema := propsRaw[k]; !inSchema {
+					t.Errorf("%s: allowedSchemaOnly entry %q no longer exists in schema %q", tc.name, k, tc.defName)
+				}
+				if goFields[k] {
+					t.Errorf("%s: allowedSchemaOnly entry %q is now present on Go struct; remove from allowlist", tc.name, k)
+				}
+			}
+			sort.Strings(goOnly)
+			sort.Strings(schemaOnly)
+			if len(goOnly) > 0 {
+				t.Errorf("%s: Go struct has JSON fields absent from schema %q: %v", tc.name, tc.defName, goOnly)
+			}
+			if len(schemaOnly) > 0 {
+				t.Errorf("%s: schema %q has undocumented properties absent from Go struct: %v", tc.name, tc.defName, schemaOnly)
+			}
+
+			// Check B: marshaled fixtures validate against the Draft 2020-12 schema definition.
+			if err := validateAgainstSchemaDef(defs, tc.defName, decodeJSONUseNumber(t, tc.full)); err != nil {
+				t.Errorf("%s full fixture failed schema %q: %v", tc.name, tc.defName, err)
+			}
+			if err := validateAgainstSchemaDef(defs, tc.defName, decodeJSONUseNumber(t, tc.minimal)); err != nil {
+				t.Errorf("%s minimal fixture failed schema %q: %v", tc.name, tc.defName, err)
+			}
+		})
+	}
+
+	// Server-emitted envelope responses constructed as maps/structs in daemon/internal/server/.
+	envelopeCases := []struct {
+		defName string
+		payload any
+	}{
+		{defName: "Health", payload: map[string]any{"ok": true, "version": "1.0.0"}},
+		{defName: "ErrorDetail", payload: map[string]any{"code": "not_found", "message": "Not found."}},
+		{defName: "Error", payload: map[string]any{"error": map[string]any{"code": "online_only", "message": "Offline"}, "online_only": jobs.OnlineOnlyDisclosure{Files: []string{"a.bam"}, References: []string{}, Digest: hex64}}},
+		{defName: "Jobs", payload: map[string]any{"jobs": []jobs.JobSummary{{ID: "j1", Op: "file/info", Status: jobs.StatusQueued, Created: "2026-01-01T00:00:00Z"}}}},
+		{defName: "DetailedJobs", payload: map[string]any{"jobs": []jobs.JobDetail{{ID: "j1", Op: "file/info", Kind: jobs.KindQuery, Status: jobs.StatusQueued, Created: "2026-01-01T00:00:00Z"}}}},
+		{defName: "Operations", payload: map[string]any{"ops": []jobs.OperationSummary{{Op: "file/info", Kind: jobs.KindQuery, Summary: "Inspect", Certification: "Certified"}}}},
+		{defName: "JobHistoryRemoved", payload: map[string]any{"removed": []string{"j1"}}},
+		{defName: "LibraryAvatarUpdate", payload: map[string]any{"avatar": libAvatar}},
+		{defName: "LibraryAvatarRemoval", payload: map[string]any{"removed": true, "avatar": nil}},
+		{defName: "WorkingCopyRemoved", payload: map[string]any{"removed": true}},
+	}
+	for _, ec := range envelopeCases {
+		t.Run("envelope."+ec.defName, func(t *testing.T) {
+			if err := validateAgainstSchemaDef(defs, ec.defName, decodeJSONUseNumber(t, ec.payload)); err != nil {
+				t.Fatalf("envelope %q failed schema validation: %v", ec.defName, err)
+			}
+		})
+	}
+}
+
+func TestResponseSchemaValidatorCatchesDrift(t *testing.T) {
+	defs := loadServerResponsesSchemaDefs(t)
+
+	// Missing required field must fail.
+	if err := validateAgainstSchemaDef(defs, "Health", decodeJSONUseNumber(t, map[string]any{"ok": true})); err == nil {
+		t.Fatal("expected missing required field 'version' to fail validation")
+	}
+	// Wrong field type must fail.
+	if err := validateAgainstSchemaDef(defs, "Health", decodeJSONUseNumber(t, map[string]any{"ok": "yes", "version": "1.0"})); err == nil {
+		t.Fatal("expected string for boolean 'ok' to fail validation")
+	}
+	// Unknown extra field must fail.
+	if err := validateAgainstSchemaDef(defs, "Health", decodeJSONUseNumber(t, map[string]any{"ok": true, "version": "1.0", "extra_drift": 1})); err == nil {
+		t.Fatal("expected unexpected extra property to fail validation")
+	}
+	// Invalid enum value must fail.
+	if err := validateAgainstSchemaDef(defs, "LibraryFile", decodeJSONUseNumber(t, map[string]any{
+		"id": "f1", "name": "a.bam", "kind": "NOT_A_REAL_KIND", "size_bytes": 10, "status": "ready",
+	})); err == nil {
+		t.Fatal("expected invalid LibraryFile.kind enum value to fail validation")
+	}
+}

@@ -23,7 +23,6 @@ const (
 var geneContigRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
 // InstalledGenes reads and validates the installed offline gene-map TSV for the reference build.
-// Matches installedViewerGenes in gui/app/web/src/server/viewer-genes.ts.
 func InstalledGenes(ctx context.Context, fasta, referenceRoot string, checkOnlineOnly OnlineOnlyFunc) (*Genes, error) {
 	metadata, err := ReferenceMetadata(fasta)
 	if err != nil {

@@ -160,8 +160,7 @@ func (s *Server) listenerDownloadNetworkPolicy() string {
 	return s.effectiveNetworkMode()
 }
 
-// handleNativeV1Downloads serves POST /v1/downloads natively in Go, matching
-// src/wgsextract_cli/server/public_downloads.py for CLI-only listeners and enforcing
+// handleNativeV1Downloads serves POST /v1/downloads natively in Go for CLI-only listeners and enforces
 // short-lived, single-use desktop approvals serialized with current network settings
 // (matching routes_rerun.go) on the authenticated desktop bridge.
 func (s *Server) handleNativeV1Downloads(

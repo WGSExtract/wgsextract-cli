@@ -189,7 +189,7 @@ func singleIfRangeMatches(h http.Header, etag string) bool {
 	return vals[0] == "" || vals[0] == etag
 }
 
-// isLocalAbsolutePath matches localAbsolute in next-job-results.ts and viewer-scope.ts.
+// isLocalAbsolutePath reports whether p is an absolute local filesystem path (not UNC/NUL).
 func isLocalAbsolutePath(p string) bool {
 	if p == "" || strings.ContainsRune(p, 0) {
 		return false

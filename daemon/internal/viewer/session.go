@@ -59,8 +59,7 @@ type libraryTrack struct {
 	format string
 }
 
-// ReferenceArgs builds the argument vector for scripts/viewer-reference.{sh,ps1},
-// matching viewerReferenceArgs in gui/app/web/src/server/viewer-session.ts.
+// ReferenceArgs builds the argument vector for scripts/viewer-reference.{sh,ps1}.
 func ReferenceArgs(input, config string, mitoOrigin bool, approvedOnlineOnlyFile string) []string {
 	args := []string{input, config}
 	if mitoOrigin {
@@ -223,7 +222,6 @@ func resolveLibraryTrack(
 }
 
 // CheckLibraryTracks preflights up to 16 result-row sample paths without granting any bytes.
-// Matches checkLibraryTracks in gui/app/web/src/server/viewer-session.ts.
 func CheckLibraryTracks(inputs []string, library LibraryConfig, expandPath func(string) string) (map[string]TrackCheckEntry, error) {
 	results := make(map[string]TrackCheckEntry, len(inputs))
 	for _, input := range inputs {
@@ -256,7 +254,6 @@ func CheckLibraryTracks(inputs []string, library LibraryConfig, expandPath func(
 
 // OpenLibraryViewer opens a local genome viewer session, resolving reference metadata,
 // optional offline annotation tables, supplemental tracks, and revocable scoped byte grants.
-// Matches openLibraryViewer in gui/app/web/src/server/viewer-session.ts.
 func OpenLibraryViewer(ctx context.Context, opts OpenLibraryOptions) (OpenResult, error) {
 	trimmedLocus := strings.TrimSpace(opts.Locus)
 	var initialRsid string

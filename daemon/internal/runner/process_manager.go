@@ -577,7 +577,7 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 		}
 
 		// Wait briefly for stdout/stderr pipes to drain; if a detached descendant keeps pipes open,
-		// finish after ExitDrain so callers do not hang forever (matching process-runner.ts).
+		// finish after ExitDrain so callers do not hang forever.
 		drainTimer := time.NewTimer(pm.opts.ExitDrain)
 		select {
 		case <-pipesClosedCh:

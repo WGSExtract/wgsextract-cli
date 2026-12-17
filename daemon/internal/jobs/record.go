@@ -29,7 +29,7 @@ const (
 	RecordSchema = "wgsextract.job/1"
 	// MaxJobEvents matches MAX_JOB_EVENTS in src/wgsextract_cli/server/job_record.py.
 	MaxJobEvents = 1024
-	// CancelledExitCode matches CANCELLED_EXIT_CODE in src/wgsextract_cli/server/jobs.py (Ctrl-C).
+	// CancelledExitCode is the exit status recorded for cancelled jobs (128 + SIGINT).
 	CancelledExitCode = 130
 	// DefaultMaxLogBytes caps per-job log growth on disk to protect against runaway tool output.
 	DefaultMaxLogBytes int64 = 16 << 20 // 16 MiB
@@ -44,7 +44,7 @@ const (
 	RemoveSourceOp = "bam/remove-source"
 	// ReferenceRemovalOp matches REFERENCE_REMOVAL in src/wgsextract_cli/server/operations.py.
 	ReferenceRemovalOp = "ref/remove"
-	// ServerStoppedMessage matches SERVER_STOPPED in src/wgsextract_cli/server/jobs.py.
+	// ServerStoppedMessage is recorded on jobs interrupted by daemon shutdown or restart.
 	ServerStoppedMessage = "Stopped because WGS Extract shut down or restarted before the job finished. Run it again."
 
 	privateFileMode os.FileMode = 0o600
@@ -698,7 +698,7 @@ func (rec *JobRecord) Summary() JobSummary {
 }
 
 // Detail projects rec to JobDetail. When includeInputs is false (e.g. remote/unauthenticated reads),
-// local input paths, analysis_key, and origin.people are omitted to match job_api.py:list_jobs.
+// local input paths, analysis_key, and origin.people are omitted.
 func (rec *JobRecord) Detail(queue *JobQueue, includeInputs bool) JobDetail {
 	outputsLen := 0
 	warningsLen := 0
@@ -2355,8 +2355,7 @@ func StreamJobLogInRoot(root *os.Root, name string, tail int, maxBytes int64, on
 	return streamNormalizedLog(f, size-start, dst)
 }
 
-// ReadJobLog reads a bounded tail snapshot of path with UTF-8 normalization,
-// matching read_job_log() in src/wgsextract_cli/server/job_logs.py.
+// ReadJobLog reads a bounded tail snapshot of path with UTF-8 normalization.
 func ReadJobLog(path string, tail int, maxBytes int64) ([]byte, bool, error) {
 	if tail < 0 || maxBytes < 0 {
 		return nil, false, &RequestError{

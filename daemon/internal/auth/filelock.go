@@ -52,8 +52,8 @@ type lockOwnerRecord struct {
 }
 
 // WithSettingsFileLock runs one read-modify-write of filePath while holding `.<name>.lock`
-// beside the canonical target behind any symlinks, matching gui/app/web/src/server/settings-lock.ts
-// and src/wgsextract_cli/core/file_lock.py.
+// beside the canonical target behind any symlinks (shared lock protocol with
+// src/wgsextract_cli/core/file_lock.py).
 func WithSettingsFileLock(filePath string, action func(target string) error) error {
 	return WithSettingsFileLockTimeout(filePath, settingsLockDefaultTimeout, action)
 }
@@ -109,7 +109,7 @@ func WithSettingsFileLockTimeout(filePath string, timeout time.Duration, action 
 }
 
 // RealPathAllowingMissing resolves symlinks as far as the path exists, including dangling
-// symlinks at the final component, matching realPathAllowingMissing() in settings-lock.ts.
+// symlinks at the final component.
 func RealPathAllowingMissing(filePath string) (string, error) {
 	abs, err := filepath.Abs(filePath)
 	if err != nil {

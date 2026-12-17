@@ -444,8 +444,7 @@ func (p *execWorkerProcess) Terminate(ctx context.Context, grace time.Duration) 
 	return p.terminateTree(ctx, p.pid, grace)
 }
 
-// UnexpectedExitMessage describes a worker that exited without writing a final result event,
-// matching unexpected_exit() in src/wgsextract_cli/server/worker_process.py.
+// UnexpectedExitMessage describes a worker that exited without writing a final result event.
 func UnexpectedExitMessage(exitCode int, signalName string) (interrupted bool, message string) {
 	if signalName != "" {
 		switch signalName {

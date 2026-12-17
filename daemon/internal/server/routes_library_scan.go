@@ -132,7 +132,7 @@ func newScanHexID() string {
 	return hex.EncodeToString(b[:])
 }
 
-// libraryScanStore ports src/wgsextract_cli/server/library_scan_jobs.py:LibraryScans.
+// libraryScanStore manages active and completed deep library folder scans.
 type libraryScanStore struct {
 	mu       sync.Mutex
 	quick    *retainedQuickScan
@@ -322,7 +322,7 @@ func (st *libraryScanStore) Close() {
 	st.activeWg.Wait()
 }
 
-// comparisonSlot ports src/wgsextract_cli/server/library_suggest_http.py:ComparisonSlot.
+// comparisonSlot serializes one active library genotype-suggestion comparison with cancellation.
 type comparisonSlot struct {
 	mu        sync.Mutex
 	activeID  string
@@ -383,6 +383,19 @@ func (cs *comparisonSlot) Run(ctx context.Context, pyExec string, payload []byte
 }
 
 func (cs *comparisonSlot) RunWithRuntime(ctx context.Context, pyExec string, env []string, cwd string, payload []byte, comparisonID string) (map[string]any, *auth.HTTPError) {
+	return cs.RunPreparedWithRuntime(ctx, pyExec, env, cwd, comparisonID, func(context.Context) ([]byte, *auth.HTTPError) {
+		return payload, nil
+	})
+}
+
+func (cs *comparisonSlot) RunPreparedWithRuntime(
+	ctx context.Context,
+	pyExec string,
+	env []string,
+	cwd string,
+	comparisonID string,
+	prepare func(context.Context) ([]byte, *auth.HTTPError),
+) (map[string]any, *auth.HTTPError) {
 	cs.mu.Lock()
 	if cs.closing {
 		cs.mu.Unlock()
@@ -411,6 +424,30 @@ func (cs *comparisonSlot) RunWithRuntime(ctx context.Context, pyExec string, env
 		cs.mu.Unlock()
 	}()
 
+	if err := runCtx.Err(); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return interruptedSuggestion("time_limit"), nil
+		}
+		return interruptedSuggestion("cancelled"), nil
+	}
+
+	payload, prepErr := prepare(runCtx)
+	cs.mu.Lock()
+	wasCancelled := cs.isCancelledLocked(comparisonID)
+	cs.mu.Unlock()
+	if wasCancelled {
+		return interruptedSuggestion("cancelled"), nil
+	}
+	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+		return interruptedSuggestion("time_limit"), nil
+	}
+	if errors.Is(runCtx.Err(), context.Canceled) {
+		return interruptedSuggestion("cancelled"), nil
+	}
+	if prepErr != nil {
+		return nil, prepErr
+	}
+
 	res, startErr := jobs.RunHardenedPython(runCtx, jobs.PythonRunOptions{
 		Executable:     pyExec,
 		Args:           []string{"-m", "wgsextract_cli.server.library_suggest"},
@@ -422,7 +459,7 @@ func (cs *comparisonSlot) RunWithRuntime(ctx context.Context, pyExec string, env
 	})
 
 	cs.mu.Lock()
-	wasCancelled := cs.isCancelledLocked(comparisonID)
+	wasCancelled = cs.isCancelledLocked(comparisonID)
 	cs.mu.Unlock()
 	if wasCancelled {
 		return interruptedSuggestion("cancelled"), nil
@@ -1462,34 +1499,98 @@ func (s *Server) handleNativeLibrarySuggest(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	reqPayload, err := json.Marshal(map[string]any{
-		"root":          rootStr,
-		"path":          pathStr,
-		"library_roots": lib.AllowedRoots(),
-		"browse_roots":  lib.BrowseRoots(),
-		"registry_path": lib.RegistryPath(),
-		"config_path":   s.explicitConfigFilePath(),
-		"workspace_dir": s.activeWorkspaceDir(),
-		"reference":     nil,
-	})
-	if err != nil {
-		writeHTTPError(w, &auth.HTTPError{Status: http.StatusInternalServerError, Code: "internal", Message: "Could not encode comparison request."}, true)
-		return
-	}
-
 	callCtx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	stopWatch := context.AfterFunc(ws.ctx, cancel)
 	defer stopWatch()
 
 	pyExec, pyEnv, pyCwd := pyEval.ResolvePythonRuntime()
-	report, rherr := s.comparisonSlot.RunWithRuntime(callCtx, pyExec, pyEnv, pyCwd, reqPayload, idStr)
+	report, rherr := s.comparisonSlot.RunPreparedWithRuntime(
+		callCtx,
+		pyExec,
+		pyEnv,
+		pyCwd,
+		idStr,
+		func(runCtx context.Context) ([]byte, *auth.HTTPError) {
+			preview, snapErr := lib.SuggestPreviewSnapshot(runCtx)
+			if snapErr != nil {
+				if runCtx.Err() != nil {
+					return nil, nil
+				}
+				return nil, &auth.HTTPError{
+					Status:  http.StatusServiceUnavailable,
+					Code:    "comparison_unavailable",
+					Message: "The comparison did not finish.",
+				}
+			}
+			reqPayload, err := json.Marshal(map[string]any{
+				"root":             rootStr,
+				"path":             pathStr,
+				"library_roots":    lib.AllowedRoots(),
+				"browse_roots":     lib.BrowseRoots(),
+				"registry_path":    lib.RegistryPath(),
+				"config_path":      s.explicitConfigFilePath(),
+				"workspace_dir":    s.activeWorkspaceDir(),
+				"reference":        nil,
+				"library_snapshot": buildSuggestPreviewPayload(preview),
+			})
+			if err != nil {
+				return nil, &auth.HTTPError{
+					Status:  http.StatusInternalServerError,
+					Code:    "internal",
+					Message: "Could not encode comparison request.",
+				}
+			}
+			return reqPayload, nil
+		},
+	)
 	if rherr != nil {
 		writeHTTPError(w, rherr, true)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, report)
+}
+
+func buildSuggestPreviewPayload(preview *library.SuggestPreview) map[string]any {
+	encodeFiles := func(files []library.SuggestPreviewFile) []map[string]any {
+		out := make([]map[string]any, 0, len(files))
+		for _, f := range files {
+			if f.Kind != library.KindVCF || f.Location == "" {
+				continue
+			}
+			out = append(out, map[string]any{
+				"id":         f.ID,
+				"kind":       string(f.Kind),
+				"location":   f.Location,
+				"size_bytes": f.SizeBytes,
+				"status":     string(f.Status),
+			})
+		}
+		return out
+	}
+	people := make([]map[string]any, 0)
+	unassigned := make([]map[string]any, 0)
+	truncated := false
+	if preview != nil {
+		truncated = preview.Truncated
+		for _, p := range preview.People {
+			vcfs := encodeFiles(p.Files)
+			if len(vcfs) == 0 {
+				continue
+			}
+			people = append(people, map[string]any{
+				"id":    p.ID,
+				"files": vcfs,
+			})
+		}
+		unassigned = encodeFiles(preview.Unassigned)
+	}
+	return map[string]any{
+		"truncated":  truncated,
+		"people":     people,
+		"unassigned": unassigned,
+	}
 }
 
 func (s *Server) handleNativeLibrarySuggestCancel(w http.ResponseWriter, r *http.Request) {

@@ -16,7 +16,7 @@ const (
 	MaxSafeJSInteger int64 = 9007199254740991
 	// RCRSContig is the pseudo-contig for Haplogrep's rCRS mtDNA positions.
 	RCRSContig = "rCRS"
-	// MaxApprovedOnlineOnly matches maxApprovedOnlineOnly in viewer-context.ts.
+	// MaxApprovedOnlineOnly caps online-only paths approved per viewer open request.
 	MaxApprovedOnlineOnly = 64
 	// MaxPathLength matches the 4096-byte path cap across viewer routes.
 	MaxPathLength = 4096

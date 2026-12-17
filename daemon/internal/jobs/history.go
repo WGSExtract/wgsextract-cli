@@ -13,9 +13,9 @@ import (
 )
 
 const (
-	// MaxJobIDLength matches MAX_JOB_ID_LENGTH in src/wgsextract_cli/server/job_history.py.
+	// MaxJobIDLength bounds accepted job identifiers in history operations.
 	MaxJobIDLength = 128
-	// MaxHistoryRemoveIDs matches MAX_HISTORY_REMOVE_IDS in src/wgsextract_cli/server/job_history.py.
+	// MaxHistoryRemoveIDs caps the number of job IDs accepted in one removal request.
 	MaxHistoryRemoveIDs = 10_000
 	pruneBatchSize      = 64
 )
@@ -56,7 +56,7 @@ func normCaseID(id string) string {
 	return id
 }
 
-// HistoryPolicy matches JobHistoryPolicy in src/wgsextract_cli/server/job_history.py.
+// HistoryPolicy configures minimum retained jobs and maximum history byte budget.
 type HistoryPolicy struct {
 	MinJobs  int
 	MaxBytes int64
@@ -302,8 +302,7 @@ func (h *HistoryStore) recoverAndIndex() error {
 	}
 
 	// Phase 2b: recover orphaned active jobs as interrupted in deterministic creation order
-	// with strictly monotonic FinishedSeq > maxSeq (preserving retention protection matching
-	// src/wgsextract_cli/server/job_history.py).
+	// with strictly monotonic FinishedSeq > maxSeq to preserve retention protection.
 	if len(orphans) > 0 {
 		sort.Slice(orphans, func(i, j int) bool {
 			return compareRecordCreatedAsc(orphans[i], orphans[j])
@@ -756,8 +755,7 @@ func (h *HistoryStore) Remove(jobIDs []string) ([]string, error) {
 	return removed, nil
 }
 
-// Prune enforces policy.MinJobs and policy.MaxBytes by reclaiming oldest prunable jobs,
-// matching JobHistory._prune_batch() in job_history.py.
+// Prune enforces policy.MinJobs and policy.MaxBytes by reclaiming oldest prunable jobs.
 func (h *HistoryStore) Prune(release func(jobID string, removeRecord bool) bool) int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -1071,8 +1069,7 @@ func cloneJobDetail(d JobDetail) JobDetail {
 	return cp
 }
 
-// MergeSummaries merges live and saved JobSummary lists sorted by created ascending,
-// matching merge_listings() in job_history.py.
+// MergeSummaries merges live and saved JobSummary lists sorted by created ascending.
 func MergeSummaries(live, saved []JobSummary, status string) []JobSummary {
 	indexed := make(map[string]JobSummary, len(saved)+len(live))
 	for _, s := range saved {
@@ -1096,8 +1093,7 @@ func MergeSummaries(live, saved []JobSummary, status string) []JobSummary {
 	return out
 }
 
-// MergeDetails merges live and saved JobDetail lists sorted by created ascending,
-// matching merge_listings() in job_history.py.
+// MergeDetails merges live and saved JobDetail lists sorted by created ascending.
 func MergeDetails(live, saved []JobDetail, status string) []JobDetail {
 	indexed := make(map[string]JobDetail, len(saved)+len(live))
 	for _, d := range saved {

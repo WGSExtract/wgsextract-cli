@@ -1599,6 +1599,7 @@ type PythonPreflightEvaluator struct {
 	Cwd           string
 	Env           []string
 	Timeout       time.Duration
+	IdleTTL       time.Duration
 	MaxConcurrent int
 
 	semOnce      sync.Once
@@ -1696,7 +1697,7 @@ func (e *PythonPreflightEvaluator) ListOperations(ctx context.Context, pctx Pref
 	clonedCtx := pctx.Clone()
 	return e.opsCache.getOrFetch(ctx, rt.staticKey, func(fetchCtx context.Context) ([]OperationSpec, error) {
 		raw, err := e.invokeWithRuntime(fetchCtx, preflightBridgeRequest{
-			Action:  "list_ops",
+			Action:  preflightActionListOps,
 			Context: clonedCtx,
 		}, clonedCtx, invokeOptions{}, &rt)
 		if err != nil {
@@ -1716,7 +1717,7 @@ func (e *PythonPreflightEvaluator) ListOperations(ctx context.Context, pctx Pref
 // DescribeOperation delegates GET /v1/ops/{op} schema description to Python.
 func (e *PythonPreflightEvaluator) DescribeOperation(ctx context.Context, opName string, pctx PreflightContext) (map[string]any, error) {
 	raw, err := e.invoke(ctx, preflightBridgeRequest{
-		Action:  "describe_op",
+		Action:  preflightActionDescribeOp,
 		Op:      opName,
 		Context: pctx,
 	})
@@ -1741,7 +1742,7 @@ func (e *PythonPreflightEvaluator) OpenAPI(ctx context.Context) (map[string]any,
 		return nil, err
 	}
 	return e.openapiCache.getOrFetch(ctx, rt.staticKey, func(fetchCtx context.Context) (map[string]any, error) {
-		raw, err := e.invokeWithRuntime(fetchCtx, preflightBridgeRequest{Action: "openapi"}, PreflightContext{}, invokeOptions{}, &rt)
+		raw, err := e.invokeWithRuntime(fetchCtx, preflightBridgeRequest{Action: preflightActionOpenAPI}, PreflightContext{}, invokeOptions{}, &rt)
 		if err != nil {
 			return nil, err
 		}
@@ -1759,7 +1760,7 @@ func (e *PythonPreflightEvaluator) Estimate(ctx context.Context, req EstimateReq
 		params = map[string]any{}
 	}
 	raw, err := e.invoke(ctx, preflightBridgeRequest{
-		Action:            "estimate",
+		Action:            preflightActionEstimate,
 		Op:                req.Op,
 		Params:            params,
 		JobID:             req.JobID,
@@ -1786,7 +1787,7 @@ func (e *PythonPreflightEvaluator) PrepareSubmission(ctx context.Context, req Pr
 		params = map[string]any{}
 	}
 	raw, err := e.invoke(ctx, preflightBridgeRequest{
-		Action:           "prepare",
+		Action:           preflightActionPrepare,
 		Op:               req.Op,
 		Params:           params,
 		JobID:            req.JobID,
@@ -1813,7 +1814,7 @@ func (e *PythonPreflightEvaluator) PrepareSubmission(ctx context.Context, req Pr
 // ListLookups delegates read-only lookup tool metadata to Python queries.QUERIES.
 func (e *PythonPreflightEvaluator) ListLookups(ctx context.Context, pctx PreflightContext) ([]LookupSpec, error) {
 	raw, err := e.invoke(ctx, preflightBridgeRequest{
-		Action:  "list_lookups",
+		Action:  preflightActionListLookups,
 		Context: pctx,
 	})
 	if err != nil {
@@ -1835,7 +1836,7 @@ func (e *PythonPreflightEvaluator) RunLookup(ctx context.Context, name string, a
 		args = map[string]any{}
 	}
 	raw, err := e.invoke(ctx, preflightBridgeRequest{
-		Action:  "lookup",
+		Action:  preflightActionLookup,
 		Name:    name,
 		Args:    args,
 		Context: pctx,
@@ -1856,7 +1857,7 @@ func (e *PythonPreflightEvaluator) RunLookupQuery(ctx context.Context, name stri
 		query = map[string][]string{}
 	}
 	raw, err := e.invoke(ctx, preflightBridgeRequest{
-		Action:  "lookup",
+		Action:  preflightActionLookup,
 		Name:    name,
 		Query:   query,
 		Context: pctx,
@@ -1889,7 +1890,7 @@ func (e *PythonPreflightEvaluator) Capabilities(ctx context.Context, pctx Prefli
 	clonedCtx := pctx.Clone()
 	return e.capsCache.getOrFetch(ctx, rt.staticKey, func(fetchCtx context.Context) (map[string]any, error) {
 		raw, err := e.invokeWithRuntime(fetchCtx, preflightBridgeRequest{
-			Action:  "capabilities",
+			Action:  preflightActionCapabilities,
 			Context: clonedCtx,
 		}, clonedCtx, invokeOptions{}, &rt)
 		if err != nil {
@@ -1906,7 +1907,7 @@ func (e *PythonPreflightEvaluator) Capabilities(ctx context.Context, pctx Prefli
 // ListWorkingCopies delegates GET /v1/working-copies to Python working_copies.inventory().
 func (e *PythonPreflightEvaluator) ListWorkingCopies(ctx context.Context, pctx PreflightContext) (map[string]any, error) {
 	raw, err := e.invoke(ctx, preflightBridgeRequest{
-		Action:  "list_working_copies",
+		Action:  preflightActionListWorkingCopies,
 		Context: pctx,
 	})
 	if err != nil {
@@ -1922,7 +1923,7 @@ func (e *PythonPreflightEvaluator) ListWorkingCopies(ctx context.Context, pctx P
 // RemoveWorkingCopy delegates DELETE /v1/working-copies/{id} to Python working_copies.remove().
 func (e *PythonPreflightEvaluator) RemoveWorkingCopy(ctx context.Context, id string, pctx PreflightContext) (map[string]any, error) {
 	raw, err := e.invoke(ctx, preflightBridgeRequest{
-		Action:  "remove_working_copy",
+		Action:  preflightActionRemoveWorkingCopy,
 		ID:      id,
 		Context: pctx,
 	})
@@ -1939,7 +1940,7 @@ func (e *PythonPreflightEvaluator) RemoveWorkingCopy(ctx context.Context, id str
 // JobCoverage delegates GET /v1/jobs/{id}/coverage verification and band parsing to Python.
 func (e *PythonPreflightEvaluator) JobCoverage(ctx context.Context, req JobCoverageRequest) (map[string]any, error) {
 	raw, err := e.invoke(ctx, preflightBridgeRequest{
-		Action:       "job_coverage",
+		Action:       preflightActionJobCoverage,
 		Job:          req.Job,
 		BinsIdentity: req.BinsIdentity,
 		Context:      req.Context,
@@ -1963,7 +1964,7 @@ func (e *PythonPreflightEvaluator) PrepareAnalysisBatch(
 	pctx PreflightContext,
 ) (*PreparedAnalysisBatch, error) {
 	raw, err := e.invoke(ctx, preflightBridgeRequest{
-		Action:           "prepare_analysis_batch",
+		Action:           preflightActionPrepareAnalysisBatch,
 		Body:             body,
 		AllowOnlineOnly:  allowOnlineOnly,
 		OnlineOnlyDigest: onlineOnlyDigest,
@@ -1987,7 +1988,7 @@ func (e *PythonPreflightEvaluator) PrepareAnalysisBatch(
 // DescribeRerun delegates GET /v1/jobs/{id}/rerun plan computation to Python job_rerun_plan.describe_rerun().
 func (e *PythonPreflightEvaluator) DescribeRerun(ctx context.Context, req RerunPlanRequest) (map[string]any, error) {
 	raw, err := e.invoke(ctx, preflightBridgeRequest{
-		Action:           "describe_rerun",
+		Action:           preflightActionDescribeRerun,
 		Job:              req.Job,
 		Review:           req.Review,
 		AllowOnlineOnly:  req.AllowOnlineOnly,
@@ -2007,7 +2008,7 @@ func (e *PythonPreflightEvaluator) DescribeRerun(ctx context.Context, req RerunP
 // PrepareRerun delegates guarded rerun parameter preparation to Python without calling JobManager.
 func (e *PythonPreflightEvaluator) PrepareRerun(ctx context.Context, req PrepareRerunRequest) (*PreparedSubmission, error) {
 	raw, err := e.invoke(ctx, preflightBridgeRequest{
-		Action:             "prepare_rerun",
+		Action:             preflightActionPrepareRerun,
 		Job:                req.Job,
 		JobID:              req.JobID,
 		Resume:             req.Resume,
@@ -2036,7 +2037,7 @@ func (e *PythonPreflightEvaluator) PrepareRerun(ctx context.Context, req Prepare
 // PrepareAlternateOutput delegates POST /v1/jobs/{id}/alternate-output checks and offline submission prep to Python.
 func (e *PythonPreflightEvaluator) PrepareAlternateOutput(ctx context.Context, req AlternateOutputRequest) (*AlternateOutputResult, error) {
 	raw, err := e.invoke(ctx, preflightBridgeRequest{
-		Action:           "prepare_alternate_output",
+		Action:           preflightActionPrepareAlternateOutput,
 		Job:              req.Job,
 		Outdir:           req.Outdir,
 		Check:            req.Check,
@@ -2065,7 +2066,7 @@ func (e *PythonPreflightEvaluator) PreparePublicDownload(
 	pctx PreflightContext,
 ) (*PublicDownloadResult, error) {
 	raw, err := e.invoke(ctx, preflightBridgeRequest{
-		Action:  "prepare_public_download",
+		Action:  preflightActionPreparePublicDownload,
 		Body:    body,
 		JobID:   jobID,
 		Context: pctx,
@@ -2119,7 +2120,7 @@ func (e *PythonPreflightEvaluator) PythonExecutable() string {
 // LibraryScanQuick delegates a synchronous bounded quick folder scan to plan_helper.py.
 func (e *PythonPreflightEvaluator) LibraryScanQuick(ctx context.Context, req LibraryScanRequest) (*LibraryScanQuickResult, error) {
 	raw, err := e.invoke(ctx, preflightBridgeRequest{
-		Action:          "library_scan",
+		Action:          preflightActionLibraryScan,
 		Path:            req.Path,
 		Layout:          req.Layout,
 		OriginMode:      req.OriginMode,
@@ -2142,7 +2143,7 @@ func (e *PythonPreflightEvaluator) LibraryScanQuick(ctx context.Context, req Lib
 // LibraryScanValidate synchronously validates a deep scan's path and options before starting background work.
 func (e *PythonPreflightEvaluator) LibraryScanValidate(ctx context.Context, req LibraryScanRequest) error {
 	_, err := e.invoke(ctx, preflightBridgeRequest{
-		Action:          "library_scan_validate",
+		Action:          preflightActionLibraryScanValidate,
 		Path:            req.Path,
 		Layout:          req.Layout,
 		OriginMode:      req.OriginMode,
@@ -2160,7 +2161,7 @@ func (e *PythonPreflightEvaluator) LibraryScanValidate(ctx context.Context, req 
 // the 4 MiB default preflight stdin cap.
 func (e *PythonPreflightEvaluator) LibraryImport(ctx context.Context, req LibraryImportRequest) (map[string]any, error) {
 	payload := map[string]any{
-		"action":           "library_import",
+		"action":           preflightActionLibraryImport,
 		"plan":             req.Plan,
 		"retained":         req.Retained,
 		"mygenomes_root":   req.MyGenomesRoot,
@@ -2250,6 +2251,9 @@ func (e *PythonPreflightEvaluator) invokeWithRuntime(
 	payload = append(payload, '\n')
 
 	if rt.useWarmPool {
+		if e.IdleTTL > 0 {
+			e.pool.setIdleTTL(e.IdleTTL)
+		}
 		action := ""
 		if br, ok := req.(preflightBridgeRequest); ok {
 			action = br.Action

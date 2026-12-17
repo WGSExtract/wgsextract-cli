@@ -10,8 +10,7 @@ import pytest
 
 from wgsextract_cli.commands._microarray.combined import zip_kit
 from wgsextract_cli.core.microarray.revisions import read_raw_bytes
-from wgsextract_cli.server.library import _kind, scan_library, stat_ctime_reliable
-from wgsextract_cli.server.path_guard import PathGuard
+from wgsextract_cli.server.library import _kind
 
 KIT = "# 23andMe\n# rsid\tchromosome\tposition\tgenotype\nrs1\t1\t1000\tAA\n"
 
@@ -67,20 +66,6 @@ def test_every_shipped_vendor_header_zipped_is_raw_data(
     with zipfile.ZipFile(kit, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(f"sample_{head.stem}{head.suffix}", head.read_bytes() + row)
     assert _kind(kit) == "RAW"
-
-
-@pytest.mark.skipif(
-    not stat_ctime_reliable(), reason="the scan cache is off without kernel ctime"
-)
-def test_a_rejected_zip_is_watched_so_rewriting_it_rescans(tmp_path: Path) -> None:
-    folder = tmp_path / "lib" / "Alice"
-    folder.mkdir(parents=True)
-    archive_path = folder / "Alice_23andMe_V3.zip"
-    with zipfile.ZipFile(archive_path, "w") as archive:
-        archive.writestr("notes.txt", "not a kit\n")
-    scan = scan_library(PathGuard([tmp_path / "lib"]))
-    assert scan.unassigned == [] and scan.people == []
-    assert archive_path in scan.watched_files
 
 
 @pytest.mark.parametrize(

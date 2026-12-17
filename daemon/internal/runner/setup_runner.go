@@ -76,7 +76,7 @@ type SetupEvent struct {
 	Summary    *SetupSummary       `json:"summary,omitempty"`
 }
 
-// MarshalJSON matches setup-runner.ts event schema (`result` field holds step result for step-complete and summary for complete).
+// MarshalJSON encodes the setup event wire schema (`result` field holds step result for step-complete and summary for complete).
 func (e SetupEvent) MarshalJSON() ([]byte, error) {
 	switch e.Type {
 	case "step-start":

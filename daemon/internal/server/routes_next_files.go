@@ -144,8 +144,7 @@ func (s *Server) checkPlatformOnlineOnly(ctx context.Context, filePath string) (
 }
 
 // isOnlineOnlyArtifact checks platform cloud-offline metadata (without opening file data)
-// and, when checkLibrary is true, checks the upstream library snapshot for online_only status,
-// matching isOnlineOnlyArtifact in gui/app/web/src/server/routes/next-files.ts.
+// and, when checkLibrary is true, checks the upstream library snapshot for online_only status.
 func (s *Server) isOnlineOnlyArtifact(ctx context.Context, ws workspaceSnapshot, resolved string, checkLibrary bool) bool {
 	if online, err := s.checkPlatformOnlineOnly(ctx, resolved); err != nil || online {
 		return true
