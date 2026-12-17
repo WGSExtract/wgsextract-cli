@@ -552,6 +552,95 @@ func TestWindowsAdminPowerShellHelpersLive(t *testing.T) {
 		}
 	})
 
+	t.Run("launcher does not publish exit code when post-spawn PID publication fails while child stays alive", func(t *testing.T) {
+		dir := t.TempDir()
+		stdoutPath := filepath.Join(dir, "stdout.txt")
+		stderrPath := filepath.Join(dir, "stderr.txt")
+		exitCodePath := filepath.Join(dir, "exit-code.txt")
+		cancelPath := filepath.Join(dir, "req.cancel")
+		// Point pidPath inside a non-existent directory so Write-AtomicAsciiFile throws
+		// immediately after Start-Process returns a live child while $cancelled is still $false.
+		badPIDPath := filepath.Join(dir, "missing-subdir", "req.pid")
+
+		launcher := WindowsAdminLauncherScript(
+			ResolvedCommand{Executable: "stub-tool.exe", Args: []string{"--run"}},
+			nil,
+			stdoutPath,
+			stderrPath,
+			exitCodePath,
+			cancelPath,
+			badPIDPath,
+		)
+		harness := strings.Join([]string{
+			"function Start-Process {",
+			"  $obj = [PSCustomObject]@{ Id = 42426; Handle = [IntPtr]1; HasExited = $false; ExitCode = $null }",
+			"  $obj | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { param($ms) return $false }",
+			"  $obj | Add-Member -MemberType ScriptMethod -Name Kill -Value { }",
+			"  $obj | Add-Member -MemberType ScriptMethod -Name Refresh -Value { }",
+			"  return $obj",
+			"}",
+			"function taskkill.exe { }",
+			"function Stop-Process { param([int]$Id, [switch]$Force, $ErrorAction) }",
+			launcher,
+		}, "\n")
+
+		cmd := exec.Command(pwsh, "-NoProfile", "-Command", harness)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		var exitErr *exec.ExitError
+		runErr := cmd.Run()
+		if !errors.As(runErr, &exitErr) || exitErr.ExitCode() != 1 {
+			t.Fatalf("expected launcher exit code 1 on post-spawn PID failure with live child, got err=%v stdout=%q stderr=%q", runErr, stdout.String(), stderr.String())
+		}
+		if _, err := os.Stat(exitCodePath); !os.IsNotExist(err) {
+			raw, _ := os.ReadFile(exitCodePath)
+			t.Fatalf("expected exitCodePath NOT to be published while child stays alive after PID-publication error, got %q (stat err=%v)", string(raw), err)
+		}
+		rawStderrFile, _ := os.ReadFile(stderrPath)
+		combinedErr := stderr.String() + "\n" + string(rawStderrFile)
+		if !strings.Contains(combinedErr, "Elevated command remained alive after launcher failure") {
+			t.Fatalf("expected stderr to report live child after launcher failure, got %q", combinedErr)
+		}
+
+		// Contrast: when catch-block termination confirms child exit, fallback exit code 1 IS published.
+		dir2 := t.TempDir()
+		exitCodePath2 := filepath.Join(dir2, "exit-code.txt")
+		badPIDPath2 := filepath.Join(dir2, "missing-subdir", "req.pid")
+		launcher2 := WindowsAdminLauncherScript(
+			ResolvedCommand{Executable: "stub-tool.exe", Args: []string{"--run"}},
+			nil,
+			filepath.Join(dir2, "stdout.txt"),
+			filepath.Join(dir2, "stderr.txt"),
+			exitCodePath2,
+			filepath.Join(dir2, "req.cancel"),
+			badPIDPath2,
+		)
+		harness2 := strings.Join([]string{
+			"function Start-Process {",
+			"  $obj = [PSCustomObject]@{ Id = 42427; Handle = [IntPtr]1; HasExited = $false; ExitCode = $null }",
+			"  $obj | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { param($ms) return [bool]$this.HasExited }",
+			"  $obj | Add-Member -MemberType ScriptMethod -Name Kill -Value { $this.HasExited = $true }",
+			"  $obj | Add-Member -MemberType ScriptMethod -Name Refresh -Value { }",
+			"  return $obj",
+			"}",
+			"function taskkill.exe { }",
+			"function Stop-Process { param([int]$Id, [switch]$Force, $ErrorAction) }",
+			launcher2,
+		}, "\n")
+		cmd2 := exec.Command(pwsh, "-NoProfile", "-Command", harness2)
+		var exitErr2 *exec.ExitError
+		err2 := cmd2.Run()
+		if !errors.As(err2, &exitErr2) || exitErr2.ExitCode() != 1 {
+			t.Fatalf("expected launcher exit code 1 when catch-block kill confirms child exit, got err=%v", err2)
+		}
+		code, ok := ParseAdminExitCodeFile(exitCodePath2)
+		if !ok || code != 1 {
+			raw, _ := os.ReadFile(exitCodePath2)
+			t.Fatalf("expected published fallback exit code 1 after confirmed child kill, got (%d, %v, raw=%q)", code, ok, string(raw))
+		}
+	})
+
 	t.Run("generated launcher and wrapper scripts parse cleanly with PowerShell parser", func(t *testing.T) {
 		launcher := WindowsAdminLauncherScript(
 			ResolvedCommand{Executable: `C:\Tools\setup.exe`, Args: []string{"--label", "", "O'Brien"}},
@@ -636,6 +725,148 @@ func TestWindowsAdminPowerShellHelpersLive(t *testing.T) {
 		}
 		if _, err := os.Stat(exitCodePath + ".tmp"); !os.IsNotExist(err) {
 			t.Fatalf("expected no leaked .tmp file after broker atomic write")
+		}
+	})
+
+	t.Run("broker does not synthesize exitCodePath after cancellation-aware launcher omits it on unkillable child", func(t *testing.T) {
+		brokerPath, err := filepath.Abs(filepath.Join("..", "..", "..", "gui", "scripts", "windows-admin-task-broker.ps1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Provide a fake SystemRoot with System32/WindowsPowerShell/v1.0/powershell.exe -> pwsh
+		// on non-Windows so the real broker script executes the launcher end-to-end.
+		brokerEnv := append([]string(nil), os.Environ()...)
+		if runtime.GOOS != "windows" {
+			fakeSysRoot := t.TempDir()
+			psDir := filepath.Join(fakeSysRoot, "System32", "WindowsPowerShell", "v1.0")
+			if err := os.MkdirAll(psDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(pwsh, filepath.Join(psDir, "powershell.exe")); err != nil {
+				t.Fatal(err)
+			}
+			brokerEnv = append(brokerEnv, "SystemRoot="+fakeSysRoot)
+		}
+
+		runBroker := func(queueDir string) ([]byte, error) {
+			c := exec.Command(pwsh, "-NoProfile", "-File", brokerPath, "-QueueDirectory", queueDir)
+			c.Env = brokerEnv
+			return c.CombinedOutput()
+		}
+
+		// 1. Cancellation-aware request: launcher runs, observes cancel on an unkillable child,
+		// exits non-zero WITHOUT writing exitCodePath -> broker MUST NOT synthesize exitCodePath.
+		dir := t.TempDir()
+		queueDir := filepath.Join(dir, "queue")
+		if err := os.MkdirAll(queueDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		stdoutPath := filepath.Join(dir, "stdout.txt")
+		stderrPath := filepath.Join(dir, "stderr.txt")
+		exitCodePath := filepath.Join(dir, "exit-code.txt")
+		cancelPath := filepath.Join(dir, "req-unkillable.cancel")
+		pidPath := filepath.Join(dir, "req-unkillable.pid")
+		launcherPath := filepath.Join(dir, "launch.ps1")
+
+		launcherBody := WindowsAdminLauncherScript(
+			ResolvedCommand{Executable: "stub-tool.exe", Args: []string{"--run"}},
+			nil,
+			stdoutPath,
+			stderrPath,
+			exitCodePath,
+			cancelPath,
+			pidPath,
+		)
+		launcherScript := strings.Join([]string{
+			"function Start-Process {",
+			"  [IO.File]::WriteAllText(" + PowerShellSingleQuotedString(cancelPath) + ", 'cancelled', [Text.Encoding]::ASCII)",
+			"  $obj = [PSCustomObject]@{ Id = 42428; Handle = [IntPtr]1; HasExited = $false; ExitCode = $null }",
+			"  $obj | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { param($ms) return $false }",
+			"  $obj | Add-Member -MemberType ScriptMethod -Name Kill -Value { }",
+			"  $obj | Add-Member -MemberType ScriptMethod -Name Refresh -Value { }",
+			"  return $obj",
+			"}",
+			"function taskkill.exe { }",
+			"function Stop-Process { param([int]$Id, [switch]$Force, $ErrorAction) }",
+			launcherBody,
+		}, "\n")
+		if err := os.WriteFile(launcherPath, []byte(launcherScript), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		reqObj := map[string]string{
+			"launcherPath": launcherPath,
+			"stderrPath":   stderrPath,
+			"exitCodePath": exitCodePath,
+			"cancelPath":   cancelPath,
+			"pidPath":      pidPath,
+		}
+		rawReq, _ := json.Marshal(reqObj)
+		if err := os.WriteFile(filepath.Join(queueDir, "req-unkillable.pending.json"), rawReq, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		out, err := runBroker(queueDir)
+		if err != nil {
+			t.Fatalf("broker invocation failed: %v\n%s", err, string(out))
+		}
+		if _, err := os.Stat(exitCodePath); !os.IsNotExist(err) {
+			raw, _ := os.ReadFile(exitCodePath)
+			t.Fatalf("broker MUST NOT synthesize exitCodePath after cancellation-aware launcher left it absent, got %q (stat err=%v)", string(raw), err)
+		}
+		rawStderr, _ := os.ReadFile(stderrPath)
+		if !strings.Contains(string(rawStderr), "Elevated command did not exit after cancellation") {
+			t.Fatalf("expected launcher stderr proving launcher ran, got stderrPath=%q brokerOut=%q", string(rawStderr), string(out))
+		}
+
+		// 2. Genuine pre-launch failure (missing launcherPath) on a cancellation-aware request
+		// MUST still synthesize fallback exit code 1.
+		missingExitCodePath := filepath.Join(dir, "missing-exit-code.txt")
+		missingStderrPath := filepath.Join(dir, "missing-stderr.txt")
+		missingReq := map[string]string{
+			"launcherPath": filepath.Join(dir, "does-not-exist.ps1"),
+			"stderrPath":   missingStderrPath,
+			"exitCodePath": missingExitCodePath,
+			"cancelPath":   filepath.Join(dir, "missing.cancel"),
+			"pidPath":      filepath.Join(dir, "missing.pid"),
+		}
+		rawMissing, _ := json.Marshal(missingReq)
+		if err := os.WriteFile(filepath.Join(queueDir, "req-missing.pending.json"), rawMissing, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err = runBroker(queueDir)
+		if err != nil {
+			t.Fatalf("broker invocation failed on missing launcher: %v\n%s", err, string(out))
+		}
+		code, ok := ParseAdminExitCodeFile(missingExitCodePath)
+		if !ok || code != 1 {
+			raw, _ := os.ReadFile(missingExitCodePath)
+			t.Fatalf("expected pre-launch missing launcher to synthesize exit code 1, got (%d, %v, raw=%q)", code, ok, string(raw))
+		}
+
+		// 3. Legacy request without cancelPath or pidPath still synthesizes launcher exit code.
+		legacyLauncherPath := filepath.Join(dir, "legacy.ps1")
+		if err := os.WriteFile(legacyLauncherPath, []byte("exit 7\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		legacyExitCodePath := filepath.Join(dir, "legacy-exit-code.txt")
+		legacyReq := map[string]string{
+			"launcherPath": legacyLauncherPath,
+			"stderrPath":   filepath.Join(dir, "legacy-stderr.txt"),
+			"exitCodePath": legacyExitCodePath,
+		}
+		rawLegacy, _ := json.Marshal(legacyReq)
+		if err := os.WriteFile(filepath.Join(queueDir, "req-legacy.pending.json"), rawLegacy, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err = runBroker(queueDir)
+		if err != nil {
+			t.Fatalf("broker invocation failed on legacy request: %v\n%s", err, string(out))
+		}
+		code, ok = ParseAdminExitCodeFile(legacyExitCodePath)
+		if !ok || code != 7 {
+			raw, _ := os.ReadFile(legacyExitCodePath)
+			t.Fatalf("expected legacy request to synthesize exit code 7, got (%d, %v, raw=%q)", code, ok, string(raw))
 		}
 	})
 }

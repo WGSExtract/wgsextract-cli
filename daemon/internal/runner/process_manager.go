@@ -423,11 +423,13 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 				elevatedConfirmed = waitForElevatedCancel(elevatedArtifacts, childExitedCh, elevatedGrace)
 			}
 
-			wrapperAlreadyExited := false
-			select {
-			case <-childExitedCh:
-				wrapperAlreadyExited = true
-			default:
+			elevatedWrapperAlreadyExited := false
+			if elevatedArtifacts != nil {
+				select {
+				case <-childExitedCh:
+					elevatedWrapperAlreadyExited = true
+				default:
+				}
 			}
 
 			budget := pm.opts.TerminationGrace + terminationExitBudget
@@ -438,7 +440,7 @@ func (pm *ProcessManager) Start(ctx context.Context, executable string, args []s
 			defer termCancel()
 
 			var err error
-			if !wrapperAlreadyExited || (pm.canConfirmTreeByLive && pm.opts.IsTreeAlive(pid)) {
+			if !elevatedWrapperAlreadyExited || (pm.canConfirmTreeByLive && pm.opts.IsTreeAlive(pid)) {
 				treeErrCh := make(chan error, 1)
 				go func() {
 					treeErrCh <- pm.opts.TerminateTree(termCtx, pid, pm.opts.TerminationGrace)
