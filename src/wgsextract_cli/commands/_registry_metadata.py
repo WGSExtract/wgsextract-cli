@@ -93,11 +93,6 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
         "Research-only clinical, PGx, gene and panel analyses.",
     ),
     CommandTier("qc", ADVANCED, "Read and VCF quality reports."),
-    CommandTier(
-        "raw",
-        ADVANCED,
-        "Compare and phase diploid FASTA (.dfna) files.",
-    ),
     CommandTier("cohort", ADVANCED, "Summarize variants across a local cohort."),
     CommandTier(
         "workflow", ADVANCED, "Run several analyses in one go, for one or many genomes."
@@ -150,6 +145,8 @@ ADVANCED_SUBCOMMANDS = frozenset(
         "consensus apply",
         "consensus dfasta",
         "consensus to-gvcf",
+        "consensus compare",
+        "consensus phase",
         "annotate chain",
         "annotate cadd",
         "annotate gerp",

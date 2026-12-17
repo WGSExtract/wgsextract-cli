@@ -77,7 +77,6 @@ COMMAND_MODULES = tuple(
         "dev",
         "extract",
         "microarray",
-        "raw",
         "lineage",
         "ancestry",
         "health",

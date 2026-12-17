@@ -180,7 +180,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.compare-dfasta");
     },
-    ops: ["raw/compare"],
+    ops: ["consensus/compare"],
     keywords: "dfasta dfna compare microarray concordance differences",
   },
   {
@@ -188,7 +188,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.trio-phase-dfasta");
     },
-    ops: ["raw/phase"],
+    ops: ["consensus/phase"],
     keywords: "dfasta dfna hfna trio duo phase mendelian haploid parents",
   },
   {

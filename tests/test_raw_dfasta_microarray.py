@@ -19,8 +19,8 @@ from tests.microarray_helpers import kit_text
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_bgzip_index_text, fast_tabix_tsv
 from wgsextract_cli import api
+from wgsextract_cli.api._specs.consensus import ConsensusDfastaParams
 from wgsextract_cli.api._specs.microarray import MicroarrayParams
-from wgsextract_cli.api._specs.raw import ConsensusDfastaParams
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core import utils as core_utils
 from wgsextract_cli.core.microarray import aadr

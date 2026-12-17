@@ -14,13 +14,18 @@ from typing import IO, Any
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._runtime import checkpoint
-from wgsextract_cli.api._specs.raw import ConsensusDfastaParams, ConsensusToGvcfParams
+from wgsextract_cli.api._specs.consensus import (
+    ConsensusDfastaParams,
+    ConsensusToGvcfParams,
+)
 from wgsextract_cli.commands.consensus.apply import (
     _reference_lengths,
 )
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.atomic_output import publish_output_set
-from wgsextract_cli.core.command_messages.raw import LOG_MESSAGES as RAW_LOG
+from wgsextract_cli.core.command_messages.consensus import (
+    LOG_MESSAGES as CONSENSUS_LOG,
+)
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
@@ -503,7 +508,9 @@ def _call_gvcf(params: ConsensusDfastaParams, ref: str, outdir: str) -> str:
             current_result().add_input(candidate, "reference_evidence")
             return str(candidate)
 
-    logging.info(RAW_LOG["raw_to_fasta_calling_gvcf"].format(input=params.input))
+    logging.info(
+        CONSENSUS_LOG["consensus_dfasta_calling_gvcf"].format(input=params.input)
+    )
     if not get_tool_path("delly"):
         logging.warning(
             "delly is not available on this computer; calling a SNP+InDel gVCF "
@@ -668,7 +675,7 @@ def run_to_fasta(params: ConsensusDfastaParams) -> None:
                 provenance_meta["include_filtered"] = "true"
 
             logging.info(
-                RAW_LOG["raw_to_fasta_writing"].format(output=out_path)
+                CONSENSUS_LOG["consensus_dfasta_writing"].format(output=out_path)
                 + (f" (region {region})" if region else "")
             )
             staged_fasta = staging_dir / out_path.name
@@ -784,7 +791,7 @@ def run_from_fasta(params: ConsensusToGvcfParams) -> None:
         else None
     )
 
-    logging.info(RAW_LOG["raw_from_fasta_writing"].format(output=out_path))
+    logging.info(CONSENSUS_LOG["consensus_to_gvcf_writing"].format(output=out_path))
     try:
         with tempfile.TemporaryDirectory(
             dir=out_path.parent, prefix=".wgse_publish_", ignore_cleanup_errors=True

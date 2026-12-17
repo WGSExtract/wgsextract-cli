@@ -31,7 +31,6 @@ GROUPS = (
     api.consensus,
     api.vcf,
     api.annotate,
-    api.raw,
     api.cohort,
     api.workflow,
     api.lineage,

@@ -1,4 +1,4 @@
-"""Tests for Stage 7 of #2324: ``wgsextract raw phase`` (trio/duo Mendelian phasing)."""
+"""Tests for Stage 7 of #2324: ``wgsextract consensus phase`` (trio/duo Mendelian phasing)."""
 
 from __future__ import annotations
 
@@ -296,8 +296,8 @@ def test_raw_phase_full_trio_autosome_indels_and_sex_chromosomes(tmp_path: Path)
         insertions=[("chr1", 8, "VV"), ("chr1", 9, "GG")],
     )
 
-    res = api.raw.phase(
-        api.RawPhaseParams(
+    res = api.consensus.phase(
+        api.ConsensusPhaseParams(
             input=kid,
             mother=mom,
             father=dad,
@@ -370,8 +370,8 @@ def test_raw_phase_duo_mother_only_and_unphased_n_masking(tmp_path: Path):
     # pos 3: R (A/G), mom=R (A/G), no dad -> unphased -> 'N' with --unphased n!
     # pos 4: S (C/G), mom=G/G -> mat=G, pat=C (phased!)
     # pos 5: K (G/T), mom=C/C -> Mendelian violation -> 'N' with --unphased n!
-    res = api.raw.phase(
-        api.RawPhaseParams(
+    res = api.consensus.phase(
+        api.ConsensusPhaseParams(
             input=kid,
             mother=mom,
             unphased="n",
@@ -403,7 +403,7 @@ def test_raw_phase_indexes_outputs_under_parent_directory(
 
     rc, _stdout, stderr = run_cli_in_process(
         [
-            "raw", "phase", "--input", str(kid), "--mother", str(mom),
+            "consensus", "phase", "--input", str(kid), "--mother", str(mom),
             "--outdir", "../results", "--no-html", "--threads", "1",
             "--compress" if compress else "--no-compress",
         ]
@@ -420,12 +420,12 @@ def test_raw_phase_indexes_outputs_under_parent_directory(
 
 
 def test_raw_phase_requires_at_least_one_parent(tmp_path: Path):
-    """raw phase rejects invocations with neither --mother nor --father."""
+    """consensus phase rejects invocations with neither --mother nor --father."""
     kid = _write_dfna(
         tmp_path / "kid.dfna", {"chr1": "ACGT"}, sample="KID", compress=False
     )
     with pytest.raises(Exception, match="at least one parent"):
-        api.RawPhaseParams(input=kid)
+        api.ConsensusPhaseParams(input=kid)
 
 
 def test_raw_phase_review_regressions(tmp_path: Path):
@@ -471,8 +471,8 @@ def test_raw_phase_review_regressions(tmp_path: Path):
         encoding="utf-8",
     )
 
-    res = api.raw.phase(
-        api.RawPhaseParams(
+    res = api.consensus.phase(
+        api.ConsensusPhaseParams(
             input=kid_raw,
             mother=mom_raw,
             father=dad_raw,
@@ -536,8 +536,8 @@ def test_raw_phase_review_regressions(tmp_path: Path):
         compress=False,
     )
     with pytest.raises(CommandFailed, match="Build mismatch"):
-        api.raw.phase(
-            api.RawPhaseParams(
+        api.consensus.phase(
+            api.ConsensusPhaseParams(
                 input=no_build_kid,
                 mother=m37,
                 father=f38,
@@ -553,8 +553,8 @@ def test_raw_phase_review_regressions(tmp_path: Path):
         compress=False,
     )
     with pytest.raises(CommandFailed, match="length mismatch"):
-        api.raw.phase(
-            api.RawPhaseParams(
+        api.consensus.phase(
+            api.ConsensusPhaseParams(
                 input=kid_raw, mother=short_m, compress=False, outdir=tmp_path / "err2"
             )
         )
@@ -580,8 +580,8 @@ def test_raw_phase_review_regressions(tmp_path: Path):
         sample="UDAD",
         compress=False,
     )
-    res_mix = api.raw.phase(
-        api.RawPhaseParams(
+    res_mix = api.consensus.phase(
+        api.ConsensusPhaseParams(
             input=idx_kid,
             mother=unidx_mom,
             father=unidx_dad,
@@ -615,8 +615,8 @@ def test_raw_phase_review_regressions(tmp_path: Path):
         sample="RDAD",
         compress=True,
     )
-    api.raw.phase(
-        api.RawPhaseParams(
+    api.consensus.phase(
+        api.ConsensusPhaseParams(
             input=region_kid,
             mother=region_mom,
             father=region_dad,
@@ -646,8 +646,8 @@ def test_raw_phase_review_regressions(tmp_path: Path):
         ">chr1_1 [anchor=chr1:1] [anchor_alleles=AG,C] [LN=1]\nH\n",
         encoding="utf-8",
     )
-    res_iupac = api.raw.phase(
-        api.RawPhaseParams(
+    res_iupac = api.consensus.phase(
+        api.ConsensusPhaseParams(
             input=dn_kid,
             mother=dn_mom,
             father=dn_dad,
@@ -667,8 +667,8 @@ def test_raw_phase_review_regressions(tmp_path: Path):
         ins = r.fetch_insertion("chr1", 1)
         assert ins is not None and ins.anchor_alleles == ("AG", "C")
 
-    res_n = api.raw.phase(
-        api.RawPhaseParams(
+    res_n = api.consensus.phase(
+        api.ConsensusPhaseParams(
             input=dn_kid,
             mother=dn_mom,
             father=dn_dad,

@@ -375,14 +375,14 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
   "qc/multiqc": {
     input: ["next.data.recipe.report-manifest-or-folder", "next.data.recipe.choose-a-report-or-result-manifest"],
   },
-  "raw/compare": {
+  "consensus/compare": {
     input: ["next.data.recipe.raw-compare-input", "next.data.recipe.raw-compare-input-help"],
     input2: ["next.data.recipe.raw-compare-input2", "next.data.recipe.raw-compare-input2-help"],
   },
   inspect: {
     verify_md5: ["next.data.recipe.raw-info-verify-md5", "next.data.recipe.raw-info-verify-md5-help"],
   },
-  "raw/phase": {
+  "consensus/phase": {
     input: ["next.data.recipe.child", "next.data.recipe.raw-phase-child-help"],
     mother: ["next.data.recipe.mother", "next.data.recipe.raw-phase-mother-help"],
     father: ["next.data.recipe.father", "next.data.recipe.raw-phase-father-help"],

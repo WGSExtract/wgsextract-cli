@@ -36,7 +36,7 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "info/chip": {"input": _FILE},
     "qc/coverage": {"input": _FILE},
     "lookup/variant": {"locus": "GRCh38:chr1:1"},
-    "raw/phase": {"mother": _FILE},
+    "consensus/phase": {"mother": _FILE},
     "microarray/merge": {"inputs": [_FILE, _DATA + r"\in2.vcf.gz"]},
     "microarray/liftover": {"input": _DATA + r"\genome.txt", "target": "38"},
     "vcf/compare": {"callset": [f"a={_FILE}", f"b={_FILE}"]},
