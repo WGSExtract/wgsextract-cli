@@ -59,12 +59,7 @@ openjdk = "17.*"
 
 [feature.pharmcat.target.unix.dependencies]
 bcftools = "==1.25"
-htslib = ">=1.24,<2"
-
-[feature.pharmcat.target.linux-64.dependencies]
-# Match the Linux caller environment's htslib 1.24-compatible build.
-bcftools = { version = "==1.25", build = "*_0" }
-htslib = ">=1.24,<1.25"
+htslib = ">=1.25,<2"
 
 [feature.pharmcat.target.osx.dependencies]
 # Keep the isolated PharmCAT bcftools off OpenMP-backed CBLAS too (#1257).
@@ -77,10 +72,10 @@ htslib = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download
 # pharmcat-windows-tools-end
 
 [feature.bio-tools.target.unix.dependencies]
-samtools = ">=1.24,<2"
+samtools = ">=1.25,<2"
 # bcftools 1.25 writes fractional INFO/MQ (#1555).
 bcftools = "==1.25"
-htslib = ">=1.24,<2"
+htslib = ">=1.25,<2"
 bwa = ">=0.7.19,<0.8"
 # bwa-mem2 aligns short reads in about 3/4 of bwa's time, with the same output.
 bwa-mem2 = ">=2.3,<3"
@@ -95,11 +90,6 @@ haplocheck = "==1.3.3"
 samblaster = ">=0.1.26,<0.2"
 # Reads GERP bigWig scores for `annotate gerp`; Bioconda builds Linux and macOS.
 pybigwig = ">=0.3.24,<0.4"
-
-[feature.bio-tools.target.linux.dependencies]
-# Build 0 links htslib 1.24, which the current Delly builds still require.
-bcftools = { version = "==1.25", build = "*_0" }
-delly = ">=2.7,<3"
 
 [feature.bio-tools.target.linux-64.dependencies]
 wget = ">=1.25,<2"
@@ -137,9 +127,9 @@ wgse-bwa = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/downlo
 wgse-minimap2 = { url = "https://github.com/WGSExtract/wgsextract-cli/releases/download/windows-tools-15/wgse-minimap2-0.4.1-win64_wgse_0.conda", sha256 = "ca0704334f357e56a8f02a72777b1957fd85418893a3a6399ebdecdd269168dd" }
 # windows-tools-end
 
-# macOS bcftools 1.25 requires htslib 1.25; Delly still requires 1.24.
+# bcftools and samtools 1.25 use htslib 1.25; Delly still requires 1.24.
 [feature.delly]
-platforms = ["osx-64", "osx-arm64"]
+platforms = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64"]
 
 [feature.delly.dependencies]
 delly = ">=2.7,<3"
