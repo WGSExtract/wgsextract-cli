@@ -177,15 +177,22 @@ func (s *Server) handleNativeV1Jobs(w http.ResponseWriter, r *http.Request, _ re
 			return true
 		}
 		status := r.URL.Query().Get("status")
+		offset, limit, paged, perr := parseListPagination(r)
+		if perr != nil {
+			writeHTTPError(w, perr, true)
+			return true
+		}
 		if queryFlag(r, "detail") {
 			includeInputs := r.Header.Get("X-WGSE-Job-Inputs") == "1"
-			writeJSON(w, http.StatusOK, map[string]any{
-				"jobs": mgr.Details(status, includeInputs),
+			items, _ := slicePage(mgr.Details(status, includeInputs), offset, limit, paged)
+			writeJSONWithETag(w, r, http.StatusOK, map[string]any{
+				"jobs": items,
 			})
 			return true
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"jobs": mgr.Summaries(status),
+		items, _ := slicePage(mgr.Summaries(status), offset, limit, paged)
+		writeJSONWithETag(w, r, http.StatusOK, map[string]any{
+			"jobs": items,
 		})
 		return true
 	}
@@ -426,14 +433,21 @@ func (s *Server) handleNativeNextJobs(w http.ResponseWriter, r *http.Request, in
 			return false
 		}
 		status := r.URL.Query().Get("status")
+		offset, limit, paged, perr := parseListPagination(r)
+		if perr != nil {
+			writeHTTPError(w, perr, false)
+			return true
+		}
 		if local {
-			writeJSON(w, http.StatusOK, map[string]any{
-				"jobs":     mgr.Details(status, true),
-				"complete": status == "",
+			items, hasMore := slicePage(mgr.Details(status, true), offset, limit, paged)
+			writeJSONWithETag(w, r, http.StatusOK, map[string]any{
+				"jobs":     items,
+				"complete": status == "" && !hasMore && offset == 0,
 			})
 		} else {
-			writeJSON(w, http.StatusOK, map[string]any{
-				"jobs": mgr.RemoteDetails(status),
+			items, _ := slicePage(mgr.RemoteDetails(status), offset, limit, paged)
+			writeJSONWithETag(w, r, http.StatusOK, map[string]any{
+				"jobs": items,
 			})
 		}
 		return true
@@ -526,7 +540,7 @@ func (s *Server) handleNativeNextJobs(w http.ResponseWriter, r *http.Request, in
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusForbidden, Message: "Job logs are only available on this computer.", Code: "desktop_only"}, false)
 			return true
 		}
-		s.serveNativeNextLogPreview(w, ws, mgr, jobID)
+		s.serveNativeNextLogPreview(w, r, ws, mgr, jobID)
 		return true
 
 	default:
@@ -535,15 +549,179 @@ func (s *Server) handleNativeNextJobs(w http.ResponseWriter, r *http.Request, in
 	}
 }
 
-func (s *Server) serveNativeNextLogPreview(w http.ResponseWriter, ws workspaceSnapshot, mgr *jobs.Manager, jobID string) {
+func parseOpenByteRange(raw string) (int64, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, "bytes=") {
+		return 0, false
+	}
+	spec := strings.TrimPrefix(trimmed, "bytes=")
+	if !strings.HasSuffix(spec, "-") || strings.Contains(spec, ",") {
+		return 0, false
+	}
+	startStr := strings.TrimSuffix(spec, "-")
+	if startStr == "" {
+		return 0, false
+	}
+	v, err := strconv.ParseInt(startStr, 10, 64)
+	if err != nil || v < 0 {
+		return 0, false
+	}
+	return v, true
+}
+
+func parseListPagination(r *http.Request) (offset, limit int, paged bool, herr *auth.HTTPError) {
+	q := r.URL.Query()
+	if rawOffset := q.Get("offset"); rawOffset != "" {
+		v, err := strconv.Atoi(rawOffset)
+		if err != nil || v < 0 {
+			return 0, 0, false, &auth.HTTPError{
+				Status:  http.StatusBadRequest,
+				Code:    "usage",
+				Message: "limit and offset must be nonnegative integers.",
+			}
+		}
+		offset = v
+		paged = true
+	}
+	if rawLimit := q.Get("limit"); rawLimit != "" {
+		v, err := strconv.Atoi(rawLimit)
+		if err != nil || v < 0 {
+			return 0, 0, false, &auth.HTTPError{
+				Status:  http.StatusBadRequest,
+				Code:    "usage",
+				Message: "limit and offset must be nonnegative integers.",
+			}
+		}
+		limit = v
+		paged = true
+	}
+	return offset, limit, paged, nil
+}
+
+func slicePage[T any](items []T, offset, limit int, paged bool) ([]T, bool) {
+	if !paged {
+		return items, false
+	}
+	total := len(items)
+	if offset >= total {
+		return []T{}, false
+	}
+	end := total
+	if limit > 0 && offset+limit < end {
+		end = offset + limit
+	}
+	return items[offset:end], end < total
+}
+
+func matchesETag(ifNoneMatch, etag string) bool {
+	if ifNoneMatch == "" || etag == "" {
+		return false
+	}
+	cleanTarget := strings.TrimPrefix(strings.TrimSpace(etag), "W/")
+	for _, part := range strings.Split(ifNoneMatch, ",") {
+		cand := strings.TrimSpace(part)
+		if cand == "*" {
+			return true
+		}
+		if strings.TrimPrefix(cand, "W/") == cleanTarget {
+			return true
+		}
+	}
+	return false
+}
+
+func writeJSONWithETag(w http.ResponseWriter, r *http.Request, status int, payload any) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		writeJSON(w, status, payload)
+		return
+	}
+	sum := sha256.Sum256(raw)
+	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Cache-Control", "no-store")
+	if matchesETag(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write(raw)
+}
+
+func (s *Server) serveNativeNextLogPreview(w http.ResponseWriter, r *http.Request, ws workspaceSnapshot, mgr *jobs.Manager, jobID string) {
 	ticket := s.logTicket(jobID, s.logTicketScope(ws))
+	fullLogHeader := "/next-job-log/" + jobID + "/" + ticket
+	if rawRange := r.Header.Get("Range"); rawRange != "" {
+		from, ok := parseOpenByteRange(rawRange)
+		if !ok {
+			writeHTTPError(w, &auth.HTTPError{
+				Status:  http.StatusRequestedRangeNotSatisfiable,
+				Code:    "invalid_range",
+				Message: "Expected Range: bytes=<offset>-",
+			}, false)
+			return
+		}
+		sinceGeneration := strings.TrimSpace(r.Header.Get("X-WGSE-Log-Generation"))
+		if sinceGeneration == "" {
+			sinceGeneration = strings.TrimSpace(r.URL.Query().Get("since_generation"))
+		}
+		if sinceGeneration == "" {
+			if rawIfRange := strings.TrimSpace(r.Header.Get("If-Range")); rawIfRange != "" {
+				sinceGeneration = strings.Trim(rawIfRange, `"`)
+			}
+		}
+		headerSent := false
+		err := mgr.StreamLogRange(jobID, from, nextLogPreviewTail, nextLogPreviewMaxBytes, sinceGeneration, func(meta jobs.LogStreamMeta) {
+			headerSent = true
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Accept-Ranges", "bytes")
+			w.Header().Set("X-WGSE-Full-Log", fullLogHeader)
+			w.Header().Set("X-WGSE-Log-Offset", strconv.FormatInt(meta.End, 10))
+			if meta.Generation != "" {
+				w.Header().Set("X-WGSE-Log-Generation", meta.Generation)
+			}
+			if meta.Reset {
+				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				if meta.Truncated {
+					w.Header().Set("X-WGSE-Log-Truncated", "1")
+				} else {
+					w.Header().Set("X-WGSE-Log-Truncated", "0")
+				}
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			if from >= meta.End {
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", meta.Size))
+				w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+				return
+			}
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", meta.Start, meta.End-1, meta.Size))
+			if meta.Truncated {
+				w.Header().Set("X-WGSE-Log-Truncated", "1")
+			} else {
+				w.Header().Set("X-WGSE-Log-Truncated", "0")
+			}
+			w.WriteHeader(http.StatusPartialContent)
+		}, w)
+		if err != nil && !headerSent {
+			writeJobsError(w, err, false)
+		}
+		return
+	}
 	headerSent := false
-	err := mgr.StreamLog(jobID, nextLogPreviewTail, nextLogPreviewMaxBytes, func(truncated bool) {
+	err := mgr.StreamLogPreview(jobID, nextLogPreviewTail, nextLogPreviewMaxBytes, func(meta jobs.LogStreamMeta) {
 		headerSent = true
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("X-WGSE-Full-Log", "/next-job-log/"+jobID+"/"+ticket)
-		if truncated {
+		w.Header().Set("Accept-Ranges", "bytes")
+		w.Header().Set("X-WGSE-Full-Log", fullLogHeader)
+		w.Header().Set("X-WGSE-Log-Offset", strconv.FormatInt(meta.End, 10))
+		if meta.Generation != "" {
+			w.Header().Set("X-WGSE-Log-Generation", meta.Generation)
+		}
+		if meta.Truncated {
 			w.Header().Set("X-WGSE-Log-Truncated", "1")
 		} else {
 			w.Header().Set("X-WGSE-Log-Truncated", "0")
@@ -609,10 +787,12 @@ func (s *Server) serveNativeV1JobLog(w http.ResponseWriter, r *http.Request, mgr
 	}
 
 	headerSent := false
-	err := mgr.StreamLog(jobID, tail, maxBytes, func(truncated bool) {
+	err := mgr.StreamLogWithSize(jobID, tail, maxBytes, func(truncated bool, size int64) {
 		headerSent = true
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Accept-Ranges", "bytes")
+		w.Header().Set("X-WGSE-Log-Offset", strconv.FormatInt(size, 10))
 		if truncated {
 			w.Header().Set("X-WGSE-Log-Truncated", "1")
 		} else {

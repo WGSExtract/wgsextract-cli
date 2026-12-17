@@ -2,14 +2,20 @@ import { createSubscriber } from "svelte/reactivity";
 
 export const languages = { en: "English", de: "Deutsch", fr: "Français", "pt-BR": "Português do Brasil" } as const;
 export type Locale = keyof typeof languages;
+export type CatalogueSection = "core" | "learn" | "tasks";
 export type LocaleTable = Readonly<Record<string, string>>;
 export type Catalogues = Readonly<Record<Locale, LocaleTable>>;
 type CatalogueLoader = () => Promise<{ default: LocaleTable }>;
+type SectionLoaders = Partial<Record<Locale, Partial<Record<CatalogueSection, CatalogueLoader>>>>;
 type Values = Record<string, string | number>;
 
 let catalogues: Partial<Record<Locale, LocaleTable>> | undefined;
 let loaders: Partial<Record<Locale, CatalogueLoader>> | undefined;
+let sectionLoaders: SectionLoaders | undefined;
 const loadingLocales = new Map<Locale, Promise<void>>();
+const loadingSections = new Map<string, Promise<void>>();
+const loadedSections = new Map<Locale, Set<CatalogueSection>>();
+const requestedSections = new Set<CatalogueSection>(["core"]);
 let locale: Locale = "en";
 let notify: (() => void) | undefined;
 const track = createSubscriber((update) => {
@@ -32,8 +38,22 @@ export function systemLocale(preferences: readonly string[]): Locale {
   return "en";
 }
 
-export function installCatalogues(value: Partial<Record<Locale, LocaleTable>>) {
+export function installCatalogues(
+  value: Partial<Record<Locale, LocaleTable>>,
+  options: { section?: CatalogueSection } = {}
+) {
   catalogues = { ...value };
+  loadedSections.clear();
+  loadingSections.clear();
+  requestedSections.clear();
+  requestedSections.add("core");
+  for (const key of Object.keys(value) as Locale[]) {
+    if (!value[key]) continue;
+    loadedSections.set(
+      key,
+      new Set<CatalogueSection>(options.section ? [options.section] : ["core", "learn", "tasks"])
+    );
+  }
   notify?.();
 }
 
@@ -43,9 +63,62 @@ export function snapshotCatalogues(): Partial<Record<Locale, LocaleTable>> | und
 
 export function registerCatalogueLoaders(value: Partial<Record<Locale, CatalogueLoader>>) {
   loaders = value;
+  sectionLoaders = undefined;
+}
+
+export function registerSectionLoaders(value: SectionLoaders) {
+  sectionLoaders = value;
+  loaders = undefined;
+}
+
+function loadLocaleSection(targetLocale: Locale, section: CatalogueSection): Promise<void> {
+  if (loadedSections.get(targetLocale)?.has(section)) return Promise.resolve();
+  const key = `${targetLocale}:${section}`;
+  const existing = loadingSections.get(key);
+  if (existing) return existing;
+  const loader = sectionLoaders?.[targetLocale]?.[section];
+  if (!loader) return Promise.resolve();
+  const loadedPromise = loader().then(({ default: table }) => {
+    catalogues = {
+      ...catalogues,
+      [targetLocale]: { ...catalogues?.[targetLocale], ...table },
+    };
+    let loaded = loadedSections.get(targetLocale);
+    if (!loaded) {
+      loaded = new Set<CatalogueSection>();
+      loadedSections.set(targetLocale, loaded);
+    }
+    loaded.add(section);
+    notify?.();
+  });
+  const handled =
+    targetLocale === "en"
+      ? loadedPromise
+      : loadedPromise.catch(() => {
+          // Fall back to the installed English catalogue if a non-English chunk cannot be loaded.
+        });
+  const pending = handled.finally(() => {
+    loadingSections.delete(key);
+  });
+  loadingSections.set(key, pending);
+  return pending;
+}
+
+export function ensureCatalogueSection(section: Exclude<CatalogueSection, "core">): Promise<void> {
+  const tasks: Promise<void>[] = [loadLocaleSection("en", section)];
+  if (locale !== "en") {
+    tasks.push(loadLocaleSection(locale, section));
+  }
+  return Promise.all(tasks).then(() => {
+    requestedSections.add(section);
+  });
 }
 
 export function ensureLocaleLoaded(value: Locale): Promise<void> {
+  if (sectionLoaders?.[value]) {
+    const tasks = [...requestedSections].map((section) => loadLocaleSection(value, section));
+    return Promise.all(tasks).then(() => undefined);
+  }
   if (catalogues?.[value]) return Promise.resolve();
   const existing = loadingLocales.get(value);
   if (existing) return existing;
@@ -67,8 +140,13 @@ export function ensureLocaleLoaded(value: Locale): Promise<void> {
 }
 
 export function setLocale(value: Locale) {
-  if (value !== "en" && !catalogues?.[value]) {
-    void ensureLocaleLoaded(value);
+  if (value !== "en") {
+    const missingSection = sectionLoaders?.[value]
+      ? [...requestedSections].some((section) => !loadedSections.get(value)?.has(section))
+      : !catalogues?.[value];
+    if (missingSection) {
+      void ensureLocaleLoaded(value);
+    }
   }
   if (locale === value) return;
   locale = value;

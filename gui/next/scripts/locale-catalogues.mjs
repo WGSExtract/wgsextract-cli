@@ -5,6 +5,35 @@ import { parse } from "smol-toml";
 const id = "virtual:next-catalogues";
 const localePrefix = "virtual:next-catalogue/";
 const supportedLocales = new Set(["en", "de", "fr", "pt-BR"]);
+export const CATALOGUE_SECTIONS = /** @type {const} */ (["core", "learn", "tasks"]);
+const supportedSections = new Set(CATALOGUE_SECTIONS);
+const learnRoutePrefixes = [
+  "next.ui.routes.dna.",
+  "next.ui.routes.sequencing.",
+  "next.ui.routes.files.",
+  "next.ui.routes.reference.",
+  "next.ui.routes.variants.",
+  "next.ui.routes.ancestry.",
+  "next.ui.routes.health.",
+  "next.ui.routes.privacy.",
+  "next.ui.routes.index.",
+  "next.ui.routes.glossary.",
+  "next.ui.routes.learnPage.",
+];
+const coreRunKeys = new Set([
+  "next.data.run.vcf-bgzf.action",
+  "next.data.run.vcf-index.action",
+  "next.data.run.vcf-sort.action",
+  "next.data.run.info-calculate-coverage.action",
+]);
+const coreGuidedPrefixes = ["next.ui.guided.guidedRun.", "next.ui.guided.convertJob.", "next.ui.guided.dnaTest."];
+const coreToolsPrefixes = [
+  "next.ui.tools.libraryPedigree.",
+  "next.ui.tools.multiSources.",
+  "next.ui.tools.toolRunStrip.",
+  "next.ui.tools.pathPicker.",
+  "next.ui.tools.artifactReader.",
+];
 const sharedKeys = new Set([
   "app.colorTheme.system",
   "app.colorTheme.light",
@@ -50,11 +79,45 @@ export async function loadLocaleCatalogue(locale, watch = () => {}) {
   );
 }
 
+export function classifyCatalogueKey(key) {
+  if (key === "next.ui.routes.reference.genome-build") return "core";
+  if (key.startsWith("next.learn.glossary.") || learnRoutePrefixes.some((prefix) => key.startsWith(prefix))) {
+    return "learn";
+  }
+  if (
+    key.startsWith("next.data.recipe.") ||
+    (key.startsWith("next.data.field.") && key !== "next.data.field.literal-region-help") ||
+    (key.startsWith("next.data.run.") && !coreRunKeys.has(key)) ||
+    (key.startsWith("next.ui.guided.") && !coreGuidedPrefixes.some((prefix) => key.startsWith(prefix))) ||
+    (key.startsWith("next.ui.tools.") && !coreToolsPrefixes.some((prefix) => key.startsWith(prefix)))
+  ) {
+    return "tasks";
+  }
+  return "core";
+}
+
+export async function loadLocaleSection(locale, section, watch = () => {}) {
+  const full = await loadLocaleCatalogue(locale, watch);
+  return Object.fromEntries(Object.entries(full).filter(([key]) => classifyCatalogueKey(key) === section));
+}
+
+export function emitCatalogueModule(table) {
+  return `export default JSON.parse(${JSON.stringify(JSON.stringify(table))});`;
+}
+
 export async function loadCatalogues(watch = () => {}) {
   const catalogues = await Promise.all(
     [...supportedLocales].map(async (locale) => [locale, await loadLocaleCatalogue(locale, watch)])
   );
   return Object.fromEntries(catalogues);
+}
+
+function parseVirtualLocaleId(raw) {
+  const [locale, section, extra] = raw.split("/");
+  if (extra !== undefined || !supportedLocales.has(locale)) return undefined;
+  if (section === undefined) return { locale };
+  if (!supportedSections.has(section)) return undefined;
+  return { locale, section };
 }
 
 export function localeCatalogues() {
@@ -63,18 +126,22 @@ export function localeCatalogues() {
     resolveId(source) {
       if (source === id) return `\0${id}`;
       if (source.startsWith(localePrefix)) {
-        const locale = source.slice(localePrefix.length);
-        if (supportedLocales.has(locale)) return `\0${source}`;
+        const parsed = parseVirtualLocaleId(source.slice(localePrefix.length));
+        if (parsed) return `\0${source}`;
       }
     },
     async load(source) {
       if (source === `\0${id}`) {
-        return `export default ${JSON.stringify(await loadCatalogues((path) => this.addWatchFile(path)))}`;
+        return emitCatalogueModule(await loadCatalogues((path) => this.addWatchFile(path)));
       }
       if (source.startsWith(`\0${localePrefix}`)) {
-        const locale = source.slice(localePrefix.length + 1);
-        if (supportedLocales.has(locale)) {
-          return `export default ${JSON.stringify(await loadLocaleCatalogue(locale, (path) => this.addWatchFile(path)))}`;
+        const parsed = parseVirtualLocaleId(source.slice(localePrefix.length + 1));
+        if (parsed) {
+          const watch = (path) => this.addWatchFile(path);
+          const table = parsed.section
+            ? await loadLocaleSection(parsed.locale, parsed.section, watch)
+            : await loadLocaleCatalogue(parsed.locale, watch);
+          return emitCatalogueModule(table);
         }
       }
     },

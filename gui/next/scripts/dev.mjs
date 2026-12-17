@@ -255,7 +255,7 @@ function createPreviewApiMiddleware(getActivePort, isStaticFile = () => false) {
       request.method === "GET" &&
       (!real || loopback || !route.endsWith("/log")) &&
       (request.url === "/v1/library" ||
-        /^\/v1\/(?:disks|jobs(?:\/[A-Za-z0-9-]+(?:\/(?:events|log))?)?)$/.test(route) ||
+        /^\/v1\/(?:disks|jobs(?:\/(?:events|[A-Za-z0-9-]+(?:\/(?:events|log))?))?)$/.test(route) ||
         (!real && (ops.test(route) || route === "/v1/system")));
     const mockEstimate = !real && request.method === "POST" && route === "/v1/estimate";
     const guidedOperation = guideOps.has(route);

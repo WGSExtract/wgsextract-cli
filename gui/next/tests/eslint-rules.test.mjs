@@ -13,3 +13,21 @@ test("lint rejects non-null assertions in Next UI TypeScript", async () => {
   const rules = result.messages.map((message) => message.ruleId);
   assert.deepEqual(rules, ["@typescript-eslint/no-non-null-assertion"]);
 });
+
+test("lint rejects hard-coded English text in Svelte markup while allowing localized expressions and acronyms", async () => {
+  const eslint = new ESLint({ cwd: root });
+  const bad = '<script lang="ts"></script>\n<p>View result</p>\n';
+  const [badResult] = await eslint.lintText(bad, { filePath: `${root}src/components/StateEmpty.svelte` });
+  assert.ok(
+    badResult.messages.some((item) => item.ruleId === "wgse/no-hardcoded-svelte-text"),
+    `expected wgse/no-hardcoded-svelte-text, got ${JSON.stringify(badResult.messages)}`
+  );
+
+  const ok =
+    '<script lang="ts">\n  import { message } from "../locale.ts";\n</script>\n<p>{message("next.shell.open")} <span>VCF</span> <code>raw_flag</code></p>\n';
+  const [okResult] = await eslint.lintText(ok, { filePath: `${root}src/components/StateEmpty.svelte` });
+  assert.deepEqual(
+    okResult.messages.filter((item) => item.ruleId === "wgse/no-hardcoded-svelte-text"),
+    []
+  );
+});

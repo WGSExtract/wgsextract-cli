@@ -1,15 +1,39 @@
-import { desktopFetch, desktopJson } from "../desktop-api.ts";
+import type {
+  Job as ServerJob,
+  JobError as ServerJobError,
+  JobInputs as ServerJobInputs,
+  JobInvocation,
+  JobProgress as Progress,
+  JobQueue as ServerJobQueue,
+  OnlineOnlyDisclosure,
+} from "../../../app/shared/generated/server-transport.ts";
+import {
+  DEFAULT_REQUEST_TIMEOUT_MS,
+  DesktopApiError,
+  desktopFetch,
+  desktopJson,
+  desktopProblem,
+  notifyUnauthorized,
+  readOnlineOnlyDisclosure,
+} from "../desktop-api.ts";
 import type { CoverageOutcome } from "../coverage/model.ts";
-import type { RepairHint } from "../repair.ts";
 import type { Estimate } from "../tools/api.ts";
-import { readDownloadConsent, type DownloadConsent } from "./consent.ts";
-import type { FailureAdvice } from "./failure-advice.ts";
+import type { DownloadConsent } from "./consent.ts";
 import { jobTimestamp } from "./format.ts";
-import type { JobOrigin } from "./origin.ts";
-import { readLogSnapshot } from "./log.ts";
-import type { WorkingCopyUsage } from "../working-copies.ts";
+import {
+  appendLogChunk,
+  isCompatibleAppendGeneration,
+  parseContentRangeTotal,
+  parseLogGeneration,
+  readLogSnapshot,
+  type LogSnapshot,
+} from "./log.ts";
+import { streamServerEventsOnce } from "../server-events.ts";
 
-export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
+export { readOnlineOnlyDisclosure };
+
+export type JobStatus = ServerJob["status"];
+export type { JobInvocation, OnlineOnlyDisclosure, Progress };
 
 export interface HistoryRemovalRequest {
   mode: "single" | "selected" | "all";
@@ -53,68 +77,28 @@ export interface JobProvenance {
   params?: Record<string, unknown>;
 }
 
-export interface Progress {
-  stage?: string;
-  step?: string;
-  step_status?: "planned" | "running" | "skipped" | "succeeded" | "failed";
-  message?: string;
-  fraction?: number;
-  fraction_scope?: "job" | "step";
-  bytes_done?: number;
-  bytes_total?: number;
-  bytes_per_second?: number;
-  eta_s?: number;
-  working_copy?: WorkingCopyUsage;
-}
+export type Diagnostic = Omit<ServerJobError, "code"> & { code?: string };
 
-export interface Diagnostic {
-  code?: string;
-  kind?: string;
-  message?: string;
-  repair_op?: string;
-  repair?: RepairHint;
-}
-
-export interface JobInvocation {
-  argv: string[];
-  shell: "posix" | "powershell";
-  command: string;
-}
-
-export interface Job {
-  id: string;
-  op: string;
-  status: JobStatus;
+export interface Job extends Omit<
+  ServerJob,
+  | "kind"
+  | "inputs"
+  | "queue"
+  | "error"
+  | "result"
+  | "destructive"
+  | "y_sex_override"
+  | "batch_member"
+  | "review_download"
+> {
+  kind?: ServerJob["kind"];
   destructive?: boolean;
   y_sex_override?: boolean;
-  kind?: "job" | "query";
-  lane?: "download";
-  created: string;
-  started?: string;
-  finished?: string;
-  progress?: Progress;
-  working_copy?: WorkingCopyUsage;
-  inputs?: { paths: string[]; sample_selected?: boolean };
   batch_member?: boolean;
-  origin?: JobOrigin;
-  failure?: FailureAdvice;
-  queue?: {
-    position?: number;
-    reason?: string;
-    blocking_job?: string;
-    eta_s?: number;
-  };
-  error?: Diagnostic;
-  cancel_requested?: string;
-  supports_step_resume?: boolean;
-  warning_count?: number;
-  output_count?: number;
-  recipe_selector?: string;
-  rerun_of?: string;
   review_download?: boolean;
-  analysis_key?: string;
-  invocation?: JobInvocation;
-  reference_download?: { code: string; library: string };
+  inputs?: Omit<ServerJobInputs, "sample_selected"> & { sample_selected?: boolean };
+  queue?: Partial<Omit<ServerJobQueue, "reason">> & { reason?: string };
+  error?: Diagnostic;
   result?: {
     inputs?: JobOutput[];
     details?: Record<string, unknown>;
@@ -122,12 +106,14 @@ export interface Job {
     warnings?: Diagnostic[];
     error?: Diagnostic;
     metrics?: Record<string, unknown>;
+    provenance?: JobProvenance;
   };
 }
 
 export type ProgressUpdate = Progress & { seq?: number };
-type StreamUpdate =
+export type StreamUpdate =
   { type: "progress"; progress: ProgressUpdate } | { type: "status"; status: JobStatus | "cancelling" };
+export type GlobalStreamUpdate = StreamUpdate & { jobId: string; op?: string; seq?: number };
 
 export function active(job: Job) {
   return job.status === "running" || job.status === "queued";
@@ -226,37 +212,12 @@ export function groupJobs(jobs: Job[], dismissed: ReadonlySet<string> = new Set(
   };
 }
 
-/**
- * The online-only files a 409 `file_online_only` named, the folders or manifests that left the job's reference
- * FASTA unconfirmed (none from older CLIs), and the digest that approves exactly them.
- */
-export interface OnlineOnlyDisclosure {
-  files: string[];
-  references: string[];
-  digest: string;
-}
-
 /** Approves a rerun's online-only files: the disclosure's digest, absent from older CLIs. */
 export interface OnlineOnlyApproval {
   digest?: string;
 }
 
-export function readOnlineOnlyDisclosure(value: unknown): OnlineOnlyDisclosure | undefined {
-  if (!value || typeof value !== "object" || !("files" in value) || !("digest" in value)) return;
-  const { files, digest } = value;
-  const references: unknown = "references" in value ? value.references : [];
-  const names = (list: unknown): list is string[] =>
-    Array.isArray(list) && list.every((name) => typeof name === "string");
-  if (names(files) && names(references) && typeof digest === "string" && /^[a-f0-9]{64}$/.test(digest))
-    return { files, references, digest };
-}
-
-export class JobRequestError extends Error {
-  readonly status: number;
-  readonly code?: string;
-  readonly consent?: DownloadConsent;
-  readonly onlineOnly?: OnlineOnlyDisclosure;
-
+export class JobRequestError extends DesktopApiError {
   constructor(
     status: number,
     code?: string,
@@ -264,18 +225,17 @@ export class JobRequestError extends Error {
     message?: string,
     onlineOnly?: OnlineOnlyDisclosure
   ) {
-    super(message ?? `Job request failed: ${status}`);
-    this.status = status;
-    this.code = code;
-    this.consent = consent;
-    this.onlineOnly = onlineOnly;
+    super(status, {
+      code,
+      consent,
+      message: message ?? `Job request failed: ${status}`,
+      onlineOnly,
+    });
   }
 }
 
-export function onlineOnlyName(message: string | undefined, fallback: string, files?: readonly string[]) {
-  if (files?.length) return files.join(", ");
-  const match = message && /^Make (.+) available on this device first\.?$/.exec(message.trim());
-  return match?.[1] || fallback;
+export function onlineOnlyName(_message: string | undefined, fallback: string, files?: readonly string[]) {
+  return files?.length ? files.join(", ") : fallback;
 }
 
 export function jobMayHaveStarted(error: unknown) {
@@ -318,34 +278,74 @@ export function createJobsApi(
     return checked(response, onUnauthorized);
   }
 
-  async function send(suffix: string, method: string, signal?: AbortSignal, lastEventId?: number) {
-    const deadline = suffix.endsWith("/events") ? undefined : AbortSignal.timeout(20_000);
-    const token = getToken();
-    const response = await fetch(`${root}${suffix}`, {
+  async function send(
+    suffix: string,
+    method: string,
+    signal?: AbortSignal,
+    lastEventId?: number,
+    extraHeaders?: Record<string, string>
+  ) {
+    const isStream = suffix.endsWith("/events");
+    const response = await desktopFetch(`${root}${suffix}`, {
       method,
-      signal: signal && deadline ? AbortSignal.any([signal, deadline]) : (signal ?? deadline),
-      redirect: "error",
-      cache: "no-store",
+      signal,
+      token: demo ? false : getToken(),
+      timeoutMs: isStream ? null : DEFAULT_REQUEST_TIMEOUT_MS,
       headers: {
-        ...(!demo && token ? { "x-gfc-token": token } : {}),
         ...(method === "POST" ? { "content-type": "application/json" } : {}),
         ...(lastEventId !== undefined ? { "last-event-id": String(lastEventId) } : {}),
+        ...extraHeaders,
       },
     });
     return checked(response, onUnauthorized);
   }
 
   let lastComplete = false;
+  let lastUnchanged = false;
+  const listCache = new Map<string, { etag: string; jobs: Job[]; complete: boolean }>();
+
+  function resolveFullLogUrl(id: string, response: Response, previousUrl?: string): string | undefined {
+    const full = response.headers.get("x-wgse-full-log");
+    const grantPath = `/next-job-log${path(id)}/`;
+    if (full && full.startsWith(grantPath) && /^[A-Za-z0-9_-]{43}$/.test(full.slice(grantPath.length))) {
+      return full;
+    }
+    return previousUrl ?? (demo ? `${root}${path(id)}/log?tail=0` : undefined);
+  }
 
   return {
     async list(signal: AbortSignal, connect: boolean): Promise<Job[]> {
-      const response = await send(connect && !demo ? "?detail=1&connect=1" : "?detail=1", "GET", signal);
+      const suffix = connect && !demo ? "?detail=1&connect=1" : "?detail=1";
+      const cached = listCache.get(suffix);
+      const response = await desktopFetch(`${root}${suffix}`, {
+        method: "GET",
+        signal,
+        token: demo ? false : getToken(),
+        timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
+        headers: cached?.etag ? { "if-none-match": cached.etag } : undefined,
+      });
+      if (response.status === 304 && cached) {
+        lastComplete = cached.complete;
+        lastUnchanged = true;
+        return cached.jobs;
+      }
+      await checked(response, onUnauthorized);
       const data = await desktopJson<{ jobs: Job[]; complete?: boolean }>(response);
       lastComplete = data.complete === true;
+      lastUnchanged = false;
+      const etag = response.headers.get("etag");
+      if (etag) {
+        listCache.set(suffix, { etag, jobs: data.jobs, complete: lastComplete });
+      } else {
+        listCache.delete(suffix);
+      }
       return data.jobs;
     },
     lastListComplete(): boolean {
       return lastComplete;
+    },
+    lastListUnchanged(): boolean {
+      return lastUnchanged;
     },
     async get(id: string, signal: AbortSignal): Promise<Job> {
       return desktopJson<Job>(await send(path(id) + (demo ? "" : "?connect=1"), "GET", signal));
@@ -386,17 +386,78 @@ export function createJobsApi(
     async startAlternate(id: string, outdir: string, jobId: string): Promise<Job> {
       return desktopJson<Job>(await alternate(id, outdir, AbortSignal.timeout(20_000), jobId));
     },
-    async log(id: string, signal: AbortSignal) {
+    async log(id: string, signal: AbortSignal, previous?: LogSnapshot): Promise<LogSnapshot> {
+      if (previous?.offset !== undefined && !demo) {
+        const rangeResp = await desktopFetch(`${root}${path(id)}/log`, {
+          method: "GET",
+          signal,
+          token: getToken(),
+          timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
+          headers: {
+            range: `bytes=${previous.offset}-`,
+            ...(previous.generation ? { "x-wgse-log-generation": previous.generation } : {}),
+          },
+        });
+        if (rangeResp.status === 416) {
+          await rangeResp.body?.cancel();
+          const responseGen = parseLogGeneration(rangeResp);
+          const generationChanged =
+            previous.generation !== undefined && responseGen !== undefined && responseGen !== previous.generation;
+          const total = parseContentRangeTotal(rangeResp.headers.get("content-range"));
+          if (!generationChanged && (total === undefined || total >= previous.offset)) {
+            return {
+              ...previous,
+              offset: previous.offset,
+              generation: responseGen ?? previous.generation,
+              unchanged: true,
+              fullUrl: resolveFullLogUrl(id, rangeResp, previous.fullUrl),
+            };
+          }
+          // File was truncated or rotated to a different generation; fall through to full snapshot.
+        } else if (rangeResp.status === 206) {
+          const chunk = await readLogSnapshot(rangeResp);
+          const compatibleGeneration = isCompatibleAppendGeneration(
+            previous.generation,
+            chunk.generation,
+            previous.offset,
+            chunk.offset
+          );
+          if (compatibleGeneration) {
+            const merged = chunk.truncated
+              ? { text: chunk.text, truncated: true }
+              : appendLogChunk(previous.text, chunk.text, previous.truncated);
+            return {
+              ...merged,
+              offset: chunk.offset ?? previous.offset,
+              generation: chunk.generation ?? previous.generation,
+              unchanged: chunk.text.length === 0 && !chunk.truncated,
+              fullUrl: resolveFullLogUrl(id, rangeResp, previous.fullUrl),
+            };
+          }
+          // File rotated to an incompatible generation; fall through to full snapshot.
+        } else if (rangeResp.ok) {
+          const snapshot = await readLogSnapshot(rangeResp);
+          const unchanged =
+            snapshot.text === previous.text &&
+            snapshot.truncated === previous.truncated &&
+            snapshot.generation === previous.generation;
+          return {
+            ...snapshot,
+            unchanged,
+            fullUrl: resolveFullLogUrl(id, rangeResp, previous.fullUrl),
+          };
+        } else {
+          await checked(rangeResp, onUnauthorized);
+        }
+      }
       const response = await send(`${path(id)}/log${demo ? "?tail=200&max_bytes=262144" : ""}`, "GET", signal);
-      const full = response.headers.get("x-wgse-full-log");
-      const grantPath = `/next-job-log${path(id)}/`;
-      const fullUrl =
-        full && full.startsWith(grantPath) && /^[A-Za-z0-9_-]{43}$/.test(full.slice(grantPath.length))
-          ? full
-          : demo
-            ? `${root}${path(id)}/log?tail=0`
-            : undefined;
-      return { ...(await readLogSnapshot(response)), fullUrl };
+      const snapshot = await readLogSnapshot(response);
+      const unchanged =
+        previous !== undefined &&
+        snapshot.text === previous.text &&
+        snapshot.truncated === previous.truncated &&
+        snapshot.generation === previous.generation;
+      return { ...snapshot, unchanged, fullUrl: resolveFullLogUrl(id, response, previous?.fullUrl) };
     },
     async cancel(id: string) {
       return send(path(id), "DELETE");
@@ -404,18 +465,18 @@ export function createJobsApi(
     async removeHistoryEntry(id: string): Promise<{ removed: string[] }> {
       const response = await desktopFetch(`/v1/job-history${path(id)}`, {
         method: "DELETE",
-        signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(20_000) : undefined,
+        timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
       });
-      return desktopJson<{ removed: string[] }>(await checked(response));
+      return desktopJson<{ removed: string[] }>(await checked(response, onUnauthorized));
     },
     async removeHistoryEntries(ids: readonly string[]): Promise<{ removed: string[] }> {
       const response = await desktopFetch("/v1/job-history/remove", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(20_000) : undefined,
+        timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
         body: JSON.stringify({ ids }),
       });
-      return desktopJson<{ removed: string[] }>(await checked(response));
+      return desktopJson<{ removed: string[] }>(await checked(response, onUnauthorized));
     },
     async rerun(
       id: string,
@@ -427,7 +488,7 @@ export function createJobsApi(
       const response = await desktopFetch(`/v1/jobs${path(id)}/rerun`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(20_000) : undefined,
+        timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
         body: JSON.stringify({
           resume,
           approval,
@@ -436,7 +497,35 @@ export function createJobsApi(
           ...(onlineOnly?.digest ? { onlineOnlyDigest: onlineOnly.digest } : {}),
         }),
       });
-      return desktopJson<Job>(await checked(response));
+      return desktopJson<Job>(await checked(response, onUnauthorized));
+    },
+    async followGlobal(
+      signal: AbortSignal,
+      update: (event: GlobalStreamUpdate) => void,
+      onOpen?: () => void
+    ): Promise<{ unsupported?: boolean }> {
+      const result = await streamServerEventsOnce(
+        `${root}/events`,
+        (event, data, id) => {
+          const decoded = decodeGlobalFrame(event, data, id);
+          if (decoded) update(decoded);
+        },
+        {
+          signal,
+          headerTimeoutMs,
+          heartbeatTimeoutMs,
+          token: demo ? false : getToken(),
+          onOpen,
+          onUnauthorized: () => notifyUnauthorized(onUnauthorized),
+        }
+      );
+      if (result.status === 404 || result.status === 405 || result.status === 501) {
+        return { unsupported: true };
+      }
+      if (result.status < 200 || result.status >= 300) {
+        throw new JobRequestError(result.status);
+      }
+      return {};
     },
     async follow(
       id: string,
@@ -445,67 +534,24 @@ export function createJobsApi(
       after?: number,
       onOpen?: () => void
     ) {
-      const streamController = new AbortController();
-      const onCallerAbort = () => streamController.abort(signal.reason);
-      if (signal.aborted) {
-        streamController.abort(signal.reason);
-      } else {
-        signal.addEventListener("abort", onCallerAbort, { once: true });
-      }
-      let headerTimer: ReturnType<typeof setTimeout> | undefined;
-      let heartbeatTimer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        headerTimer = setTimeout(() => {
-          streamController.abort(new Error("Job event stream timed out waiting for headers"));
-        }, headerTimeoutMs);
-        let response: Response;
-        try {
-          response = await send(`${path(id)}/events`, "GET", streamController.signal, after);
-        } finally {
-          clearTimeout(headerTimer);
-          headerTimer = undefined;
+      const result = await streamServerEventsOnce(
+        `${root}${path(id)}/events`,
+        (event, data, frameId) => {
+          const decoded = decodeFrame(event, data, frameId);
+          if (decoded) update(decoded);
+        },
+        {
+          signal,
+          headerTimeoutMs,
+          heartbeatTimeoutMs,
+          token: demo ? false : getToken(),
+          lastEventId: after !== undefined ? String(after) : undefined,
+          onOpen,
+          onUnauthorized: () => notifyUnauthorized(onUnauthorized),
         }
-        if (!response.body) return;
-        onOpen?.();
-        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-        let buffer = "";
-        let stalledError: Error | undefined;
-        const armHeartbeat = () => {
-          clearTimeout(heartbeatTimer);
-          heartbeatTimer = setTimeout(() => {
-            stalledError = new Error("Job event stream stalled");
-            streamController.abort(stalledError);
-            void reader.cancel(stalledError).catch(() => undefined);
-          }, heartbeatTimeoutMs);
-        };
-        try {
-          for (;;) {
-            armHeartbeat();
-            const { value, done } = await reader.read();
-            clearTimeout(heartbeatTimer);
-            heartbeatTimer = undefined;
-            if (stalledError) throw stalledError;
-            if (done || streamController.signal.aborted) return;
-            buffer += value;
-            const blocks = buffer.split(/\r?\n\r?\n/);
-            buffer = blocks.pop() ?? "";
-            if (buffer.length > 256_000) throw new Error("Job event exceeded the stream limit");
-            for (const block of blocks) {
-              if (streamController.signal.aborted) return;
-              const event = decodeEvent(block);
-              if (event) update(event);
-            }
-          }
-        } finally {
-          clearTimeout(heartbeatTimer);
-          heartbeatTimer = undefined;
-          await reader.cancel().catch(() => undefined);
-          reader.releaseLock();
-        }
-      } finally {
-        clearTimeout(headerTimer);
-        clearTimeout(heartbeatTimer);
-        signal.removeEventListener("abort", onCallerAbort);
+      );
+      if (result.status < 200 || result.status >= 300) {
+        throw new JobRequestError(result.status);
       }
     },
   };
@@ -513,68 +559,138 @@ export function createJobsApi(
 
 async function checked(response: Response, onUnauthorized?: () => void) {
   if (!response.ok) {
-    if (response.status === 401) onUnauthorized?.();
-    const problem = (await response.json().catch(() => undefined)) as
-      { error?: Diagnostic | string; code?: unknown; consent?: unknown; online_only?: unknown } | undefined;
-    const nested = problem?.error && typeof problem.error === "object" ? problem.error : undefined;
-    const flatMessage = typeof problem?.error === "string" ? problem.error : undefined;
-    const flatCode = typeof problem?.code === "string" ? problem.code : undefined;
-    throw new JobRequestError(
-      response.status,
-      nested?.code ?? flatCode,
-      readDownloadConsent(problem?.consent),
-      nested?.message ?? flatMessage,
-      readOnlineOnlyDisclosure(problem?.online_only)
-    );
+    if (response.status === 401) notifyUnauthorized(onUnauthorized);
+    const problem = await desktopProblem(response);
+    throw new JobRequestError(response.status, problem.code, problem.consent, problem.message, problem.onlineOnly);
   }
   return response;
 }
 
 export type JobsApi = ReturnType<typeof createJobsApi>;
 
-export function readProgress(value: unknown): Progress | undefined {
-  if (!value || typeof value !== "object") return undefined;
-  const record = value as Record<string, unknown>;
-  const rate = record.bytes_per_second;
-  const bytes_per_second = typeof rate === "number" && Number.isFinite(rate) && rate > 0 ? rate : undefined;
-  const progress: Progress = { ...(record as Progress) };
-  if (bytes_per_second === undefined) {
-    delete progress.bytes_per_second;
-  } else {
-    progress.bytes_per_second = bytes_per_second;
-  }
-  return progress;
+const stepStatuses = new Set<NonNullable<Progress["step_status"]>>([
+  "planned",
+  "running",
+  "skipped",
+  "succeeded",
+  "failed",
+]);
+
+function nonNegativeNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
-export function decodeEvent(block: string): StreamUpdate | undefined {
-  let event = "";
-  let seq: number | undefined;
-  const data: string[] = [];
-  for (const line of block.split(/\r?\n/)) {
-    if (line.startsWith("event:")) event = line.slice(6).trim();
-    if (line.startsWith("id:") && /^\d+$/.test(line.slice(3).trim())) seq = Number(line.slice(3));
-    if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+function positiveNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+function readStepStatus(value: unknown): Progress["step_status"] {
+  return typeof value === "string" && stepStatuses.has(value as NonNullable<Progress["step_status"]>)
+    ? (value as NonNullable<Progress["step_status"]>)
+    : undefined;
+}
+
+function readWorkingCopy(value: unknown): Progress["working_copy"] {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  const bytes = nonNegativeNumber(record.bytes);
+  const idleHours = nonNegativeNumber(record.idle_hours);
+  return bytes !== undefined && idleHours !== undefined ? { bytes, idle_hours: idleHours } : undefined;
+}
+
+export function readProgress(value: unknown): Progress | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const frac = nonNegativeNumber(record.fraction);
+  const scope = record.fraction_scope;
+  const entries: Progress = {
+    stage: typeof record.stage === "string" ? record.stage : undefined,
+    step: typeof record.step === "string" ? record.step : undefined,
+    step_status: readStepStatus(record.step_status),
+    message: typeof record.message === "string" ? record.message : undefined,
+    fraction: frac !== undefined && frac <= 1 ? frac : undefined,
+    fraction_scope: scope === "job" || scope === "step" ? scope : undefined,
+    bytes_done: nonNegativeNumber(record.bytes_done),
+    bytes_total: nonNegativeNumber(record.bytes_total),
+    bytes_per_second: positiveNumber(record.bytes_per_second),
+    eta_s: nonNegativeNumber(record.eta_s),
+    working_copy: readWorkingCopy(record.working_copy),
+  };
+  return Object.fromEntries(Object.entries(entries).filter(([, entry]) => entry !== undefined));
+}
+
+function parseStreamStatus(value: unknown): (JobStatus | "cancelling") | undefined {
+  switch (value) {
+    case "queued":
+    case "running":
+    case "cancelling":
+    case "succeeded":
+    case "failed":
+    case "cancelled":
+    case "interrupted":
+      return value;
+    default:
+      return undefined;
   }
+}
+
+function parseSeq(raw?: string): number | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  return /^\d+$/.test(trimmed) ? Number(trimmed) : undefined;
+}
+
+export function decodeFrame(event: string, data: string, id?: string): StreamUpdate | undefined {
   try {
-    const parsed: unknown = JSON.parse(data.join("\n"));
+    const parsed: unknown = JSON.parse(data);
     if (!parsed || typeof parsed !== "object") return;
+    const seq = parseSeq(id);
     if (event === "progress") {
       const progress = readProgress(parsed);
       if (progress) return { type: event, progress: { ...progress, seq } };
     }
     if (event === "status" && "status" in parsed) {
-      switch (parsed.status) {
-        case "queued":
-        case "running":
-        case "cancelling":
-        case "succeeded":
-        case "failed":
-        case "cancelled":
-        case "interrupted":
-          return { type: event, status: parsed.status };
-      }
+      const status = parseStreamStatus(parsed.status);
+      if (status) return { type: event, status };
     }
   } catch {
     /* An incomplete or malformed frame supplies no progress. */
   }
+}
+
+export function decodeGlobalFrame(event: string, data: string, id?: string): GlobalStreamUpdate | undefined {
+  try {
+    const parsed: unknown = JSON.parse(data);
+    if (!parsed || typeof parsed !== "object") return;
+    const record = parsed as Record<string, unknown>;
+    const jobId = typeof record.job_id === "string" && record.job_id ? record.job_id : undefined;
+    if (!jobId) return;
+    const op = typeof record.op === "string" ? record.op : undefined;
+    const seq =
+      typeof record.seq === "number" && Number.isSafeInteger(record.seq) && record.seq >= 0 ? record.seq : parseSeq(id);
+    const kind =
+      event === "progress" || event === "status" ? event : typeof record.type === "string" ? record.type : "";
+    if (kind === "progress") {
+      const progress = readProgress(record.progress ?? record);
+      if (progress) return { jobId, op, seq, type: "progress", progress: { ...progress, seq } };
+    }
+    if (kind === "status") {
+      const status = parseStreamStatus(record.status);
+      if (status) return { jobId, op, seq, type: "status", status };
+    }
+  } catch {
+    /* An incomplete or malformed frame supplies no progress. */
+  }
+}
+
+export function decodeEvent(block: string): StreamUpdate | undefined {
+  let event = "";
+  let id: string | undefined;
+  const data: string[] = [];
+  for (const line of block.split(/\r?\n/)) {
+    if (line.startsWith("event:")) event = line.slice(6).trim();
+    if (line.startsWith("id:")) id = line.slice(3).trim();
+    if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+  }
+  return decodeFrame(event, data.join("\n"), id);
 }

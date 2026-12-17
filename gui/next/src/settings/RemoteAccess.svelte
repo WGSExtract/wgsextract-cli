@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { formatDate } from "../locale.ts";
+  import { pollWhileVisible } from "../poll-visible.ts";
   import { text as shellText } from "../strings.ts";
   import { settingsText } from "./strings.ts";
   import {
@@ -104,18 +105,23 @@
   $effect(() => {
     if (!enabled || !loaded || loadFailed) return;
     const controller = new AbortController();
-    const timer = setInterval(() => {
-      if (busy || document.visibilityState === "hidden") return;
-      const changes = statusChanges;
-      readDesktopRemoteAccessStatus(controller.signal).then(
-        (data) => {
-          if (!controller.signal.aborted && !busy && changes === statusChanges) applyStatus(data);
-        },
-        () => undefined
-      );
-    }, SESSION_REFRESH_MS);
+    const stop = pollWhileVisible(
+      async (signal) => {
+        if (busy) return SESSION_REFRESH_MS;
+        const changes = statusChanges;
+        try {
+          const data = await readDesktopRemoteAccessStatus(signal);
+          if (!signal.aborted && !busy && changes === statusChanges) applyStatus(data);
+        } catch {
+          /* Ignore transient background poll errors; retry on the next visible interval. */
+        }
+        return SESSION_REFRESH_MS;
+      },
+      SESSION_REFRESH_MS,
+      { signal: controller.signal, immediate: false }
+    );
     return () => {
-      clearInterval(timer);
+      stop();
       controller.abort();
     };
   });

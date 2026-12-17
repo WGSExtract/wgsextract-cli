@@ -2,7 +2,16 @@ import type { PolicyUseType } from "../../../app/shared/policy.ts";
 import type { PathPickResponse } from "../../../app/shared/types.js";
 import { openBrowserPathPicker } from "../../../app/web/src/client/browser-path-picker.ts";
 import { message } from "../locale.ts";
-import { desktopBrowsePicker, invalidateDesktopManifest, readDesktopManifest } from "../desktop-api.ts";
+import {
+  DesktopApiError,
+  desktopBrowsePicker,
+  desktopFetch,
+  desktopProblem,
+  desktopToken,
+  invalidateDesktopManifest,
+  notifyUnauthorized,
+  readDesktopManifest,
+} from "../desktop-api.ts";
 import { holdLocalWork } from "./local-work.ts";
 import type { WorkingCopyPolicy } from "../working-copies.ts";
 import type { FolderSetting, StoragePlacement } from "./folders.ts";
@@ -64,38 +73,24 @@ export type DesktopSettings = {
   network: Network;
 };
 
-export function desktopToken() {
-  return (
-    (window as Window & { __GFC_API_TOKEN__?: string }).__GFC_API_TOKEN__ ??
-    document.querySelector<HTMLMetaElement>('meta[name="gfc-api-token"]')?.content ??
-    ""
-  );
-}
+export { desktopToken };
 
-function headers(revision?: string) {
-  const token = desktopToken();
+function revisionHeaders(revision?: string): Record<string, string> {
   return {
     "content-type": "application/json",
-    ...(token ? { "x-gfc-token": token } : {}),
     ...(revision !== undefined ? { "x-wgse-workspace-revision": revision } : {}),
   };
 }
 
-export class HttpStatusError extends Error {
-  readonly status: number;
-  constructor(status: number, message = `HTTP ${status}`) {
-    super(message);
-    this.status = status;
+export class HttpStatusError extends DesktopApiError {
+  constructor(status: number, message = `HTTP ${status}`, code?: string) {
+    super(status, { message, code });
   }
 }
 
-export class DesktopResponseError extends Error {
-  readonly status?: number;
-  readonly code?: string;
+export class DesktopResponseError extends DesktopApiError {
   constructor(message: string, status?: number, code?: string) {
-    super(message);
-    this.status = status;
-    this.code = code;
+    super(status ?? 0, { message, code });
   }
 }
 
@@ -106,19 +101,17 @@ export function isAuthStatusError(error: unknown): boolean {
 }
 
 async function post(path: string, body: object, signal?: AbortSignal, revision?: string) {
-  const response = await fetch(`/api/${path}`, {
+  const response = await desktopFetch(`/api/${path}`, {
     method: "POST",
-    redirect: "error",
-    headers: headers(revision),
+    headers: revisionHeaders(revision),
     body: JSON.stringify(body),
     signal,
   });
   if (!response.ok) {
-    const body = (await response.json().catch(() => undefined)) as { error?: unknown; code?: unknown } | undefined;
-    const code = typeof body?.code === "string" && body.code.trim() ? body.code.trim() : undefined;
-    if (typeof body?.error === "string" && body.error.trim())
-      throw new DesktopResponseError(body.error, response.status, code);
-    throw new HttpStatusError(response.status);
+    if (response.status === 401) notifyUnauthorized();
+    const problem = await desktopProblem(response);
+    if (problem.message) throw new DesktopResponseError(problem.message, response.status, problem.code);
+    throw new HttpStatusError(response.status, `HTTP ${response.status}`, problem.code);
   }
   return response;
 }
@@ -297,21 +290,21 @@ export async function checkToolInventory(
   onProgress?: (progress: ToolCheckProgress) => void,
   force = false
 ): Promise<Inventory> {
-  const response = await fetch("/api/next/tools", {
+  const response = await desktopFetch("/api/next/tools", {
     method: "POST",
-    redirect: "error",
     headers: {
-      ...headers(revision),
+      ...revisionHeaders(revision),
       accept: "application/x-ndjson, application/json",
     },
     body: JSON.stringify(force ? { diagnostics, force: true } : { diagnostics }),
     signal,
+    timeoutMs: null,
   });
   if (!response.ok) {
-    const body = (await response.json().catch(() => undefined)) as { error?: unknown } | undefined;
-    if (typeof body?.error === "string" && body.error.trim())
-      throw new DesktopResponseError(body.error, response.status);
-    throw new HttpStatusError(response.status);
+    if (response.status === 401) notifyUnauthorized();
+    const problem = await desktopProblem(response);
+    if (problem.message) throw new DesktopResponseError(problem.message, response.status, problem.code);
+    throw new HttpStatusError(response.status, `HTTP ${response.status}`, problem.code);
   }
   const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
   if (!contentType.includes("application/x-ndjson") || !response.body) {
