@@ -885,6 +885,29 @@ def test_2772_mt_back_mutation_notation_and_config_origin_resolution(
     assert spec.path == (bundle_dir / "tree.yaml").resolve()
 
 
+def test_2772_builtin_theytree_y_registry_and_license() -> None:
+    from wgsextract_cli.policy import resource_license
+    from wgsextract_cli.ydna.yleaf_native import trees as ytrees
+
+    assert "theytree" in ytrees.TREE_IDS
+    meta = ytrees.tree_metadata("theytree")
+    assert meta["version"] == "v0.0.26"
+    assert meta["license"] == "CC-BY-4.0"
+    assert meta["qc"] == "none"
+    assert set(meta["builds"]) == {"hg19", "hg38", "t2t"}
+    assert set(meta["modules"]) == {"tree", "positions"}
+    for mod in ("tree", "positions"):
+        assert "yleaf-theytree-v0.0.26-1" in meta["modules"][mod]["url"]
+
+    assets = ytrees.tree_download_assets("theytree", "t2t")
+    assert [a.label for a in assets] == ["theytree tree", "theytree positions"]
+    assert all(a.licenses == ("CC-BY-4.0",) for a in assets)
+
+    lic = resource_license("yleaf:theytree")
+    assert lic.license == "CC-BY-4.0"
+    assert lic.commercial_status == "allowed"
+
+
 def test_2772_tree_file_read_scope_and_missing_mt_fasta_rejected(
     tmp_path: Path,
 ) -> None:
