@@ -35,8 +35,9 @@ step() {
 step help        "$WGSE" --help
 step deps        "$WGSE" tools check
 # The reference library bootstrap is a real download (GitHub release asset with a
-# verified digest); microarray needs its vendor templates.
-step bootstrap   "$WGSE" data get bootstrap --ref "$OUT/reference"
+# verified digest); save its library path so microarray can find the vendor
+# templates even though --ref points at the mini FASTA outside the library.
+step bootstrap   "$WGSE" data get bootstrap --ref "$OUT/reference" --save-config
 # HG00096 is male, but the rebased mini genome has no informative chrX assay.
 # Declare the fixture metadata rather than weakening unknown-sex ploidy checks.
 step sample_sex  "$WGSE" library facts set --input "$BAM" --sex Male
@@ -45,7 +46,9 @@ step info_cram   "$WGSE" inspect --input "$CRAM" --ref "$REF" --outdir "$OUT/inf
 step mt_bam      "$WGSE" reads extract --region mt --input "$BAM" --ref "$REF" --outdir "$OUT/mt_bam"
 step mito_vcf    "$WGSE" call mt --input "$BAM" --ref "$REF" --outdir "$OUT/mito_vcf"
 step mt_haplo    "$WGSE" lineage mt --download --input "$BAM" --ref "$REF" --outdir "$OUT/mt_haplo"
-step y_haplo     "$WGSE" lineage y --download --input "$BAM" --ref "$REF" --outdir "$OUT/y_haplo"
+# The rebased hg19 fixture cannot identify its build from contig lengths. Reach
+# Yleaf's expected no-matching-markers result, not the unknown-build refusal.
+step y_haplo     "$WGSE" lineage y --download --input "$BAM" --ref "$REF" --build hg19 --outdir "$OUT/y_haplo"
 # Keep predictions/evidence, not downloaded tables or the fresh user's private lock.
 rm -rf "$OUT/reference/yleaf" "$OUT/reference/haplogrep3"
 step snp         "$WGSE" call small --input "$BAM" --ref "$REF" --region 20 --ploidy 2 --outdir "$OUT/snp"
