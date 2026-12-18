@@ -21,7 +21,11 @@ from scripts.ci_certify import (  # noqa: E402
     run_layer_result,
     run_release_suite,
 )
-from scripts.ci_certify_inputs import validate_environments, validate_reference  # noqa: E402
+from scripts.ci_certify_inputs import (  # noqa: E402
+    validate_environments,
+    validate_host_prerequisites,
+    validate_reference,
+)
 from scripts.ci_certify_ssh import RESULT  # noqa: E402
 from scripts.ci_changes import setup_checks  # noqa: E402
 
@@ -49,6 +53,16 @@ def execute(
     verify_checkout(sha, platform)
     head = head_selection(base, sha, platform)
     cli, targets = head.cli, head.platform_targets
+    needs_reference = (
+        name != "generic"
+        and cli
+        and bool(targets)
+        and platform in {"linux-x64", "macos-arm64", "macos-x64"}
+    )
+    if name != "generic" and (
+        targets or (platform == "linux-x64" and head.optional_tests)
+    ):
+        validate_host_prerequisites(reference=prepared_only and needs_reference)
     environments = required_environments(
         name, platform, cli, targets, optional_tests=head.optional_tests
     )
@@ -62,17 +76,7 @@ def execute(
             raise
         subprocess.run(setup, check=True, stdin=subprocess.DEVNULL)
         validate_environments(environments)
-    if (
-        name != "generic"
-        and cli
-        and targets
-        and platform
-        in {
-            "linux-x64",
-            "macos-arm64",
-            "macos-x64",
-        }
-    ):
+    if needs_reference:
         try:
             validate_reference()
         except ValueError:
