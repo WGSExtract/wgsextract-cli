@@ -71,6 +71,7 @@ from wgsextract_cli.commands.realignment import resources as realign_resources
 from wgsextract_cli.commands.realignment import steps as realign_steps
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.alignment.memory import MappingMemory
+from wgsextract_cli.core.chunked_alignment import ChunkPlan
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError, run_command
@@ -936,3 +937,117 @@ def test_2642_streamed_realign_passes_non_oversubscribed_shares_to_mapper_and_so
     duplicates = realign.align_cmd.duplicate_marker(paired=True)
     extra_stage = 1 if duplicates == "samblaster" else 0
     assert upstream_eff + mapper_t + sort_t + extra_stage <= 8
+
+
+# #2783 review: chunked groups are level-1 BAM whatever the final format. A
+# 108 GB input CRAM's synthetic sizes: groups 108e9 x 2.75 x 125/108 =
+# 343.75e9 B; final CRAM 194.4e9 and BAM 297e9 B; whole-run spills 324e9 B plus
+# 33 x 0.65 x 100 MiB merging; a 54e9 B chunk's spills 162e9 B plus the same.
+_2783_INPUT_BYTES = 108_000_000_000
+_2783_GROUPS = 343_750_000_000
+_2783_INDEX = 7_200  # 2.4 bytes per base of the 3,000-base reference
+_2783_SPILL = 326_249_195_520
+_2783_CHUNK_SPILL = 164_249_195_520
+_2783_GROUP_SPILL = 217_499_463_680  # the largest group's 2/3 of the spills
+# chr1's group holds 2/3 of the input, chr2's 1/3, the unplaced reads none.
+_2783_PLAN = ChunkPlan(
+    [], [54_000_000_000] * 2, {"chr1": 72_000_000_000, "chr2": 36_000_000_000}
+)
+
+
+def _2783_chunked_disk(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    output_format: str = "CRAM",
+    split_scratch: bool = False,
+    chunked: bool = True,
+    done_bytes: int = 0,
+) -> tuple[Path, Path, list[tuple[str, int]]]:
+    out, scratch = tmp_path / "out", tmp_path / "scratch"
+    out.mkdir()
+    scratch.mkdir()
+    source = out / "in.cram"
+    source.touch()
+    reference = tmp_path / "ref.fa"
+    (tmp_path / "ref.fa.fai").write_text(
+        "chr1\t2000\t6\t60\t61\nchr2\t1000\t2046\t60\t61\n", encoding="utf-8"
+    )
+    volumes = Volumes(monkeypatch)
+    volumes.free.update({out: 1024, scratch: 1024} if split_scratch else {out: 1024})
+    volumes.sizes[source] = _2783_INPUT_BYTES
+    monkeypatch.setitem(
+        settings, "temp_directory", str(scratch) if split_scratch else None
+    )
+    disk = realign_resources._long_read_disk_requirements(
+        str(source),
+        str(out),
+        output_format=output_format,
+        extract=False,
+        threads="1",
+        memory="100M",
+        plan=_2783_PLAN if chunked else None,
+        reference=str(reference) if chunked else None,
+        done_bytes=done_bytes,
+    )
+    return out, scratch, disk
+
+
+@pytest.mark.parametrize(
+    ("output_format", "assembling"),
+    [
+        # Merging the first group: every level-1 group plus 2/3 of the output.
+        ("CRAM", _2783_GROUPS + 129_600_000_000),
+        ("BAM", _2783_GROUPS + 198_000_000_000),
+    ],
+)
+def test_2783_chunked_disk_budgets_level1_bam_groups_beside_the_output(
+    tmp_path, monkeypatch, output_format, assembling
+):
+    out, _, disk = _2783_chunked_disk(
+        tmp_path, monkeypatch, output_format=output_format
+    )
+    assert disk == [(str(out), _2783_GROUP_SPILL + assembling)]
+
+    phases = realign_resources._long_read_disk(
+        str(out / "in.cram"),
+        output_format=output_format,
+        threads="1",
+        memory="100M",
+        plan=_2783_PLAN,
+        sequences=[("chr1", 2000), ("chr2", 1000)],
+    ).chunk_phases
+    assert phases == (
+        (_2783_GROUPS + _2783_INDEX, _2783_CHUNK_SPILL),
+        (assembling, _2783_GROUP_SPILL),
+    )
+
+
+def test_2783_split_volume_chunked_disk_keeps_groups_on_the_output_volume(
+    tmp_path, monkeypatch
+):
+    """The scratch volume holds only sort spills, so the output volume alone
+    must hold the level-1 groups; an interrupted run's work directory is
+    credited against them."""
+    out, scratch, disk = _2783_chunked_disk(
+        tmp_path, monkeypatch, split_scratch=True, done_bytes=100_000_000_000
+    )
+    assert disk == [
+        (str(out), _2783_GROUPS + 129_600_000_000 - 100_000_000_000),
+        (str(scratch), _2783_GROUP_SPILL),
+    ]
+
+
+@pytest.mark.parametrize("split_scratch", [False, True])
+def test_2783_unchunked_long_read_disk_keeps_its_cram_output_estimate(
+    tmp_path, monkeypatch, split_scratch
+):
+    out, scratch, disk = _2783_chunked_disk(
+        tmp_path, monkeypatch, split_scratch=split_scratch, chunked=False
+    )
+    cram = 194_400_000_000
+    assert disk == (
+        [(str(out), cram), (str(scratch), _2783_SPILL)]
+        if split_scratch
+        else [(str(out), _2783_SPILL + cram)]
+    )

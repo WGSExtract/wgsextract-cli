@@ -119,8 +119,9 @@ def estimate_alignment(
     temporary = None if disk_reads is None else disk_reads * SORT_BYTES_PER_READ
     if staged and disk_reads is not None:
         scale = max(1, (read_length or 150) / 150)
-        # Read-once raw checkpoints are written at BAM level 1 (~11.6% larger
-        # than level 6, rounded up for planning).
+        # Read-once raw checkpoints are written at BAM level 1: the HG002 35x
+        # calibration's 108 bytes per read, raised by level 1's measured 11.6%
+        # (#1130) and rounded up for planning.
         raw_bytes_per_read = 125
         raw = math.ceil(disk_reads * raw_bytes_per_read * scale)
         parts = math.ceil(disk_reads * 115 * scale)
@@ -205,14 +206,10 @@ def estimate_alignment(
             "Staged Metal peaks are per phase, not concurrent sums: alignment "
             "has no samblaster/sort; compressed marked parts replace the raw BAM "
             "before final merge. Generated FASTQs retire after alignment unless kept. "
-            "Disk allows 108/115 bytes per short input read for raw/marked checkpoints "
-            "and 2 GiB rolling scratch (HG002 35x calibration)."
+            f"Disk allows {raw_bytes_per_read}/115 bytes per short input read for "
+            "the level-1 raw BAM and marked checkpoints, and 2 GiB rolling scratch "
+            "(HG002 35x calibration; the raw BAM's 108 raised for level 1)."
         )
-        if raw_bytes_per_read > 108:
-            notes.append(
-                "Fast CRAM uses level-1 BAM for its raw checkpoint: disk allows "
-                f"{raw_bytes_per_read} bytes per short input read for that BAM."
-            )
         from wgsextract_cli.core.staged_alignment import safety_reserve
 
         reserve = safety_reserve(reads)

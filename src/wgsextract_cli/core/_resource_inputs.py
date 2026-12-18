@@ -51,6 +51,11 @@ _BCFTOOLS_JOBS_PER_WORKER = 16
 # from the slice; BAM's slice-scaled 2.6x is raised by the same 5% (#690).
 LONG_READ_SPILL_PER_CRAM_BYTE = 3.0
 LONG_READ_OUTPUT_PER_CRAM_BYTE = {"CRAM": 1.8, "BAM": 2.75}
+# Chunked alignment keeps its reference groups as level-1 BAM whatever the
+# final format. Level-1 BAM was 12% larger than level 6 on the #1130 HG002
+# short-read slice (666 vs 597 MiB); planning rounds that up to 125/108, the
+# staged raw checkpoint's level-1 allowance. Not yet measured for long reads.
+LEVEL1_BAM_PER_BAM_BYTE = 125 / 108
 LONG_READ_FASTQ_PER_CRAM_BYTE = 1.45
 # The same reads as level-6 BAM, bgzipped and plain tagged FASTQ.
 _LONG_READ_BYTES_PER_CRAM_BYTE = {"bam": 1.76, "gz": 1.39, "plain": 3.3}
@@ -300,11 +305,13 @@ def _input_size(paths: Sequence[str]) -> int | None:
 @dataclass(frozen=True)
 class LongReadDisk:
     """Peak bytes of a long-read minimap2 alignment: the sorter's spills, the
-    sorted output and, when kept, the tagged FASTQ.gz extracted from a BAM/CRAM."""
+    sorted output and, when kept, the tagged FASTQ.gz extracted from a BAM/CRAM.
+    ``chunk_groups`` is a chunked alignment's level-1 BAM reference groups."""
 
     spill: int
     output: int
     fastq: int
+    chunk_groups: int
 
 
 def long_read_cram_bytes(input_path: str, input_bytes: int) -> float:
@@ -333,6 +340,9 @@ def long_read_disk(
         math.ceil(spill + min(spill, merging)),
         math.ceil(cram * LONG_READ_OUTPUT_PER_CRAM_BYTE.get(output_format, 2.6)),
         math.ceil(cram * LONG_READ_FASTQ_PER_CRAM_BYTE),
+        math.ceil(
+            cram * LONG_READ_OUTPUT_PER_CRAM_BYTE["BAM"] * LEVEL1_BAM_PER_BAM_BYTE
+        ),
     )
 
 

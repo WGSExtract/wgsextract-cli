@@ -934,8 +934,8 @@ def test_disk_for_an_input_naming_contigs_differently_counts_the_largest_group()
     renamed = ChunkPlan([], [], {name[3:]: size for name, size in sizes.items()})
     output, spill = 200 * GIB, 300 * GIB
 
-    same = chunked_disk(output, spill, GIB, plan, reference)
-    assert chunked_disk(output, spill, GIB, renamed, reference) >= same
+    same = chunked_disk(output, output, spill, GIB, plan, reference)
+    assert chunked_disk(output, output, spill, GIB, renamed, reference) >= same
     assert same[0] > output * (1 + 1 / 25) and same[1] > spill / 25
 
 
