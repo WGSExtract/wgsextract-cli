@@ -955,20 +955,11 @@ func prepareBundleTestWorkspace(
 		}
 	}
 
-	if err := os.MkdirAll(workspaceRoot, 0o755); err != nil {
+	if err := prepareBundleWorkspaceCopy(manifest, sourceRoot, workspaceRoot); err != nil {
 		return "", "", err
 	}
 	if usersRoot != workspaceRoot {
 		if err := os.MkdirAll(usersRoot, 0o755); err != nil {
-			return "", "", err
-		}
-	}
-	if err := os.WriteFile(filepath.Join(workspaceRoot, workspaceSentinelFileName), []byte(workspaceSentinelContents), 0o644); err != nil {
-		return "", "", err
-	}
-
-	if filepath.Clean(sourceRoot) != filepath.Clean(workspaceRoot) {
-		if err := syncBundleSourceToWorkspace(manifest, sourceRoot, workspaceRoot); err != nil {
 			return "", "", err
 		}
 	}

@@ -31,18 +31,10 @@ func PrepareDesktopWorkspace(ctx context.Context, sourceRoot, appDataDir, usersR
 			usersRoot = workspaceRoot
 		}
 	}
-	if err := os.MkdirAll(workspaceRoot, 0o755); err != nil {
+	if err := prepareBundleWorkspaceCopy(manifest, sourceRoot, workspaceRoot); err != nil {
 		return "", "", err
-	}
-	if filepath.Clean(sourceRoot) != filepath.Clean(workspaceRoot) {
-		if err := syncBundleSourceToWorkspace(manifest, sourceRoot, workspaceRoot); err != nil {
-			return "", "", err
-		}
 	}
 	if err := migrateLegacyDesktopState(ctx, manifest, usersRoot, workspaceRoot); err != nil {
-		return "", "", err
-	}
-	if err := os.WriteFile(filepath.Join(workspaceRoot, workspaceSentinelFileName), []byte(workspaceSentinelContents), 0o644); err != nil {
 		return "", "", err
 	}
 	if usersRoot != workspaceRoot {
@@ -85,7 +77,133 @@ func assertAdoptableDesktopWorkspace(root string) error {
 	return nil
 }
 
+// prepareBundleWorkspaceCopy publishes a first copy only after it is complete and
+// marked. Existing nonempty workspaces must be approved by the caller's guard.
+func prepareBundleWorkspaceCopy(manifest *BundleManifest, sourceRoot, workspaceRoot string) error {
+	same, err := bundleWorkspaceRootsSame(sourceRoot, workspaceRoot)
+	if err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(workspaceRoot)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if same || len(entries) != 0 {
+		if err := syncBundleSourceToWorkspace(manifest, sourceRoot, workspaceRoot); err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(workspaceRoot, workspaceSentinelFileName), []byte(workspaceSentinelContents), 0o644)
+	}
+
+	if err := os.MkdirAll(filepath.Dir(workspaceRoot), 0o755); err != nil {
+		return err
+	}
+	staging, err := os.MkdirTemp(filepath.Dir(workspaceRoot), "."+filepath.Base(workspaceRoot)+"-init-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(staging) // Only the private directory created by this call.
+	if err := syncBundleSourceToWorkspace(manifest, sourceRoot, staging); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(staging, workspaceSentinelFileName), []byte(workspaceSentinelContents), 0o644); err != nil {
+		return err
+	}
+	if err := os.Chmod(staging, 0o755); err != nil {
+		return err
+	}
+	// Remove only an empty destination, never data created while copying. This
+	// also permits publishing over an existing empty directory on Windows.
+	entries, err = os.ReadDir(workspaceRoot)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if len(entries) != 0 {
+		return fmt.Errorf("bundle workspace became non-empty during initialization: %s", workspaceRoot)
+	}
+	if err == nil {
+		if err := os.Remove(workspaceRoot); err != nil {
+			return err
+		}
+	}
+	return os.Rename(staging, workspaceRoot)
+}
+
+// bundleWorkspaceRootsSame resolves physical identity before any writes. Resolve
+// the existing ancestor of an absent destination too, including symlink aliases.
+func bundleWorkspaceRootsSame(sourceRoot, workspaceRoot string) (bool, error) {
+	source, err := filepath.Abs(sourceRoot)
+	if err != nil {
+		return false, err
+	}
+	source, err = filepath.EvalSymlinks(source)
+	if err != nil {
+		return false, err
+	}
+	workspace, err := filepath.Abs(workspaceRoot)
+	if err != nil {
+		return false, err
+	}
+	ancestor := workspace
+	var missing []string
+	for {
+		_, err := os.Lstat(ancestor)
+		if err == nil {
+			break
+		}
+		if !os.IsNotExist(err) || filepath.Dir(ancestor) == ancestor {
+			return false, err
+		}
+		missing = append(missing, filepath.Base(ancestor))
+		ancestor = filepath.Dir(ancestor)
+	}
+	ancestor, err = filepath.EvalSymlinks(ancestor)
+	if err != nil {
+		return false, err
+	}
+	workspace = ancestor
+	for i := len(missing) - 1; i >= 0; i-- {
+		workspace = filepath.Join(workspace, missing[i])
+	}
+	sourceInfo, err := os.Stat(source)
+	if err != nil {
+		return false, err
+	}
+	workspaceInfo, err := os.Stat(workspace)
+	if err != nil && !os.IsNotExist(err) {
+		return false, err
+	}
+	if workspaceInfo != nil && os.SameFile(sourceInfo, workspaceInfo) {
+		return true, nil
+	}
+	for _, pair := range []struct {
+		path string
+		root os.FileInfo
+	}{{workspace, sourceInfo}, {source, workspaceInfo}} {
+		if pair.root == nil {
+			continue
+		}
+		for dir := filepath.Dir(pair.path); ; dir = filepath.Dir(dir) {
+			info, err := os.Stat(dir)
+			if err != nil && !os.IsNotExist(err) {
+				return false, err
+			}
+			if info != nil && os.SameFile(info, pair.root) {
+				return false, fmt.Errorf("bundle source and workspace overlap: %s and %s", sourceRoot, workspaceRoot)
+			}
+			if filepath.Dir(dir) == dir {
+				break
+			}
+		}
+	}
+	return false, nil
+}
+
 func syncBundleSourceToWorkspace(manifest *BundleManifest, sourceRoot, workspaceRoot string) error {
+	same, err := bundleWorkspaceRootsSame(sourceRoot, workspaceRoot)
+	if err != nil || same {
+		return err
+	}
 	preserved := preservedWorkspaceNames(manifest, workspaceRoot)
 	entries, err := os.ReadDir(sourceRoot)
 	if err != nil {
@@ -153,7 +271,8 @@ func copyPathRecursive(src, dst string) error {
 		return os.Symlink(target, dst)
 	}
 	if info.IsDir() {
-		if err := os.MkdirAll(dst, info.Mode().Perm()); err != nil {
+		// Packaged seeds may be read-only; the managed copy must allow setup writes.
+		if err := os.MkdirAll(dst, info.Mode().Perm()|0o700); err != nil {
 			return err
 		}
 		entries, err := os.ReadDir(src)
