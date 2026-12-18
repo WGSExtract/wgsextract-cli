@@ -514,8 +514,19 @@ func RunBundleUninstall(ctx context.Context, opts BundleUninstallOptions) (int, 
 		}
 	}
 
+	cleanupKept := append([]string(nil), kept...)
+	if isManagedWorkspaceDir(bundleWorkspace) {
+		for _, folder := range kept {
+			if isPathInsideDir(bundleWorkspace, folder) {
+				// Retained internal folders still need their existing ownership evidence on reinstall.
+				cleanupKept = append(cleanupKept, filepath.Join(bundleWorkspace, workspaceSentinelFileName))
+				break
+			}
+		}
+	}
+
 	if _, serr := os.Stat(bundleWorkspace); serr == nil {
-		if err := removeExcept(bundleWorkspace, kept); err != nil {
+		if err := removeExcept(bundleWorkspace, cleanupKept); err != nil {
 			return 1, err
 		}
 		keptInside := false
@@ -535,7 +546,7 @@ func RunBundleUninstall(ctx context.Context, opts BundleUninstallOptions) (int, 
 
 	if opts.RemoveAppData {
 		if _, serr := os.Stat(appData); serr == nil {
-			if err := removeExcept(appData, kept); err != nil {
+			if err := removeExcept(appData, cleanupKept); err != nil {
 				return 1, err
 			}
 			keptInside := false
