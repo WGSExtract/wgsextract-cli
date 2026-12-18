@@ -938,6 +938,24 @@ def test_ci12_app_release_watch_polls_daily_as_backstop() -> None:
         assert hour != "*", f"app_release_watch.yml should not poll hourly: {expr!r}"
 
 
+def test_2786_scan_cache_is_pr_only_but_queue_still_routes() -> None:
+    workflow = yaml.safe_load((WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["changes"]["steps"]
+    cache_steps = [
+        step
+        for step in steps
+        if step.get("with", {}).get("path") == "out/ci-scan-cache"
+    ]
+    assert len(cache_steps) == 2
+    for step in cache_steps:
+        conditions = [part.strip() for part in step.get("if", "").split("&&")]
+        assert "github.event_name == 'pull_request'" in conditions
+        assert "||" not in step["if"]
+    route = next(step for step in steps if step.get("id") == "diff")
+    assert "if" not in route
+    assert "--queue" in route["run"]
+
+
 def test_2786_pr_ci_certified_platform_literals_accepted_by_ci_changes() -> None:
     """Every --certified platform literal passed by pr_ci.yml must be accepted by
     scripts/ci_changes.py (regression for linux_arm64 vs linux-arm64)."""
