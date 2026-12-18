@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { createServer as createHttpServer, request as httpRequest } from "node:http";
+import { Agent as HttpAgent, createServer as createHttpServer, request as httpRequest } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test, { before } from "node:test";
@@ -675,6 +675,77 @@ test(
       const afterResetJobs = await (await fetch(`${reusedUrl}/v1/jobs`)).json();
       assert.equal(afterResetJobs.jobs.length, initialJobCount);
     });
+  }
+);
+
+test(
+  "mock preview reset retires pooled proxy sockets before the next proxied request (#2297)",
+  // SIGSTOP/SIGCONT pin the event-loop order; Windows has no job-control signals.
+  { timeout: 30_000, skip: process.platform === "win32" && "needs SIGSTOP/SIGCONT" },
+  async (t) => {
+    const bundleDir = await preparePreviewBundle(nextRoot, t.signal);
+    const child = spawn(
+      process.execPath,
+      ["scripts/dev.mjs", "--bundle-dir", bundleDir, "--mock-speed", "10", "--mock-tool-jobs", "--port", "0"],
+      { cwd: nextRoot, env: { ...process.env, WGSE_DEV_BUILD: "0" }, stdio: ["ignore", "ignore", "pipe", "ipc"] }
+    );
+    const exited = once(child, "exit");
+    let stderr = "";
+    child.stderr.on("data", (chunk) => {
+      stderr += String(chunk);
+    });
+    const clientAgent = new HttpAgent({ keepAlive: true, maxSockets: 1 });
+    t.after(async () => {
+      clientAgent.destroy();
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill("SIGCONT");
+        child.kill("SIGKILL");
+        await exited;
+      }
+    });
+    const nextMessage = (type, id) =>
+      new Promise((resolve, reject) => {
+        const onMessage = (message) => {
+          if (message?.type !== type || (id !== undefined && message.id !== id)) return;
+          child.off("message", onMessage);
+          child.off("exit", onExit);
+          resolve(message);
+        };
+        const onExit = (code, signal) => reject(new Error(`dev.mjs exited (${code ?? signal}):\n${stderr}`));
+        child.on("message", onMessage);
+        child.once("exit", onExit);
+      });
+    const { port } = await nextMessage("ready");
+    const getJobs = (onWritten) =>
+      new Promise((resolve, reject) => {
+        const req = httpRequest({ host: "127.0.0.1", port, path: "/v1/jobs", agent: clientAgent }, (res) => {
+          let body = "";
+          res.setEncoding("utf8");
+          res.on("data", (chunk) => {
+            body += chunk;
+          });
+          res.on("end", () => resolve({ status: res.statusCode, body }));
+        });
+        req.once("error", reject);
+        if (onWritten) req.once("finish", onWritten);
+        req.end();
+      });
+
+    for (let id = 1; id <= 3; id++) {
+      // Leave a keep-alive proxy socket to the mock server idle in the preview's pool.
+      assert.equal((await getJobs()).status, 200);
+      // Queue the reset and the next GET while the preview is stopped, so it handles both in one event-loop
+      // turn: the reset closes the pooled socket server-side and the GET is proxied before that FIN is read.
+      child.kill("SIGSTOP");
+      const resetDone = nextMessage("reset-done", id);
+      await new Promise((resolve, reject) =>
+        child.send({ type: "reset", id }, (error) => (error ? reject(error) : resolve()))
+      );
+      const afterReset = await getJobs(() => child.kill("SIGCONT"));
+      await resetDone;
+      assert.equal(afterReset.status, 200, `Proxied GET after reset ${id} must not reuse a closed mock socket`);
+      assert.ok(Array.isArray(JSON.parse(afterReset.body).jobs));
+    }
   }
 );
 
