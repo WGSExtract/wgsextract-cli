@@ -3,6 +3,7 @@ package runner
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,33 +11,30 @@ import (
 
 func TestRunBundleUninstallRetainedLogsAllowReinstall(t *testing.T) {
 	for _, tc := range []struct {
-		name            string
-		removeAppData   bool
-		removeWorkspace bool
-		marker          string
+		name                string
+		removeAppData       bool
+		removeWorkspace     bool
+		removeOnRepeat      bool
+		keepEntireWorkspace bool
+		marker              string
 	}{
 		{name: "keep-logs", marker: workspaceSentinelContents},
 		{name: "keep-logs-remove-app-data", removeAppData: true, marker: workspaceSentinelContents},
 		{name: "keep-logs-legacy-marker", removeAppData: true, marker: legacyWorkspaceSentinelContents},
+		{name: "keep-entire-workspace", keepEntireWorkspace: true, removeAppData: true, marker: workspaceSentinelContents},
 		{name: "remove-workspace", removeWorkspace: true, marker: workspaceSentinelContents},
 		{name: "remove-all", removeWorkspace: true, removeAppData: true, marker: workspaceSentinelContents},
+		{name: "keep-then-remove", removeOnRepeat: true, marker: workspaceSentinelContents},
+		{name: "keep-then-remove-all", removeOnRepeat: true, removeAppData: true, marker: workspaceSentinelContents},
 		{name: "unrecognized-marker", removeAppData: true, marker: "unrelated workspace\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			root := t.TempDir()
-			t.Setenv("HOME", root)
-			t.Setenv("USERPROFILE", root)
-			t.Setenv("LOCALAPPDATA", filepath.Join(root, "data"))
-			t.Setenv("XDG_DATA_HOME", filepath.Join(root, "data"))
-			t.Setenv("WGSEXTRACT_GUI_APP_DATA_NAME", "retained-logs-test")
-			t.Setenv("WGSEXTRACT_GUI_UNINSTALL_RESULT_FILE", "")
-			t.Setenv("APPDIR", "")
+			appData := retainedUninstallTestAppData(t)
 			source, err := filepath.Abs(filepath.Join("..", "..", "..", "gui", "examples", "WGSExtract"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			appData := AppSupportDirectory()
 			workspace, users, err := PrepareDesktopWorkspace(ctx, source, appData, "")
 			if err != nil {
 				t.Fatal(err)
@@ -63,23 +61,34 @@ func TestRunBundleUninstallRetainedLogsAllowReinstall(t *testing.T) {
 			if err := os.WriteFile(logFile, []byte("retained run log"), 0o600); err != nil {
 				t.Fatal(err)
 			}
+			if tc.keepEntireWorkspace {
+				if err := os.WriteFile(configPath, []byte(fmt.Sprintf("log_dir = %q\n", workspace)), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			markerPath := filepath.Join(workspace, workspaceSentinelFileName)
 			if err := os.WriteFile(markerPath, []byte(tc.marker), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			var output bytes.Buffer
-			code, err := RunBundleUninstall(ctx, BundleUninstallOptions{
+			opts := BundleUninstallOptions{
 				AppDataName:     "retained-logs-test",
 				BundlePath:      source,
 				RemoveWorkspace: tc.removeWorkspace,
 				RemoveAppData:   tc.removeAppData,
 				Stdout:          &output,
-			})
+			}
+			code, err := RunBundleUninstall(ctx, opts)
 			if err != nil || code != 0 {
 				t.Fatalf("uninstall: code=%d err=%v output=%s", code, err, output.String())
 			}
-			if _, err := os.Stat(filepath.Join(workspace, "manifest.json")); !os.IsNotExist(err) {
-				t.Fatalf("uninstall left internal manifest: %v", err)
+			_, manifestErr := os.Stat(filepath.Join(workspace, "manifest.json"))
+			if tc.keepEntireWorkspace {
+				if manifestErr != nil {
+					t.Fatalf("uninstall removed wholly retained workspace manifest: %v", manifestErr)
+				}
+			} else if !os.IsNotExist(manifestErr) {
+				t.Fatalf("uninstall left internal manifest: %v", manifestErr)
 			}
 			if tc.removeWorkspace {
 				for _, path := range []string{workspace, users} {
@@ -96,14 +105,31 @@ func TestRunBundleUninstallRetainedLogsAllowReinstall(t *testing.T) {
 					t.Fatalf("retained users config: %v", err)
 				}
 			}
+			output.Reset()
+			opts.RemoveWorkspace = tc.removeWorkspace || tc.removeOnRepeat
+			code, err = RunBundleUninstall(ctx, opts)
+			if err != nil || code != 0 {
+				t.Fatalf("repeated uninstall before reinstall: code=%d err=%v output=%s", code, err, output.String())
+			}
 			recognized := tc.marker == workspaceSentinelContents || tc.marker == legacyWorkspaceSentinelContents
 			marker, markerErr := os.ReadFile(markerPath)
-			if !tc.removeWorkspace && recognized {
-				if markerErr != nil || string(marker) != tc.marker {
-					t.Errorf("existing ownership evidence changed: %q %v", marker, markerErr)
+			if !opts.RemoveWorkspace && recognized {
+				wantMarker := "WGS Extract GUI retained workspace\n"
+				if tc.keepEntireWorkspace {
+					wantMarker = tc.marker
+				}
+				if markerErr != nil || string(marker) != wantMarker {
+					t.Errorf("missing retained-only ownership evidence: %q %v", marker, markerErr)
 				}
 			} else if !os.IsNotExist(markerErr) {
 				t.Fatalf("uninstall retained an unnecessary or invalid marker: %q %v", marker, markerErr)
+			}
+			if opts.RemoveWorkspace {
+				for _, path := range []string{workspace, users} {
+					if _, err := os.Stat(path); !os.IsNotExist(err) {
+						t.Fatalf("repeated uninstall left %s: %v", path, err)
+					}
+				}
 			}
 			_, _, err = PrepareDesktopWorkspace(ctx, source, appData, "")
 			if !recognized {
@@ -115,11 +141,67 @@ func TestRunBundleUninstallRetainedLogsAllowReinstall(t *testing.T) {
 			if err != nil {
 				t.Fatalf("reinstall after uninstall: %v", err)
 			}
-			if !tc.removeWorkspace {
+			if !isManagedWorkspaceDir(workspace) {
+				t.Fatal("reinstall did not restore active workspace ownership")
+			}
+			if !opts.RemoveWorkspace {
 				raw, err := os.ReadFile(logFile)
 				if err != nil || string(raw) != "retained run log" {
 					t.Fatalf("reinstall changed retained log: %q %v", raw, err)
 				}
+			}
+		})
+	}
+}
+
+func retainedUninstallTestAppData(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("USERPROFILE", root)
+	t.Setenv("LOCALAPPDATA", filepath.Join(root, "data"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(root, "data"))
+	t.Setenv("WGSEXTRACT_GUI_APP_DATA_NAME", "retained-logs-test")
+	t.Setenv("WGSEXTRACT_GUI_UNINSTALL_RESULT_FILE", "")
+	t.Setenv("APPDIR", "")
+	return AppSupportDirectory()
+}
+
+func TestRunBundleUninstallInvalidManagedWorkspaceStillFails(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		name := "malformed-manifest"
+		if missing {
+			name = "missing-manifest"
+		}
+		t.Run(name, func(t *testing.T) {
+			appData := retainedUninstallTestAppData(t)
+			source, _, users := desktopWorkspaceFixture(t)
+			workspace, _, err := PrepareDesktopWorkspace(context.Background(), source, appData, users)
+			if err != nil {
+				t.Fatal(err)
+			}
+			manifestPath := filepath.Join(workspace, "manifest.json")
+			if missing {
+				err = os.Remove(manifestPath)
+			} else {
+				err = os.WriteFile(manifestPath, []byte("{invalid manifest"), 0o600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var output bytes.Buffer
+			code, err := RunBundleUninstall(context.Background(), BundleUninstallOptions{
+				AppDataName:     "retained-logs-test",
+				BundlePath:      source,
+				RemoveWorkspace: true,
+				RemoveAppData:   true,
+				Stdout:          &output,
+			})
+			if err != nil || code != 1 {
+				t.Fatalf("invalid managed install: code=%d err=%v output=%s", code, err, output.String())
+			}
+			if !isManagedWorkspaceDir(workspace) {
+				t.Fatal("invalid managed install was removed or converted to retained ownership")
 			}
 		})
 	}

@@ -76,7 +76,7 @@ func assertAdoptableDesktopWorkspace(root string) error {
 	if err != nil {
 		return err
 	}
-	if len(entries) != 0 && !isManagedWorkspaceDir(root) {
+	if len(entries) != 0 && !isManagedWorkspaceDir(root) && !isRetainedWorkspaceDir(root) {
 		return fmt.Errorf("refusing to reuse non-empty unmanaged bundle workspace: %s", root)
 	}
 	return nil

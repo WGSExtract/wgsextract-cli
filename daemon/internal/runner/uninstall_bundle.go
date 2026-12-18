@@ -27,6 +27,8 @@ const (
 	workspaceSentinelFileName       = ".bundle-workspace"
 	workspaceSentinelContents       = "WGS Extract GUI workspace\n"
 	legacyWorkspaceSentinelContents = "GUI for CLI bundle workspace\n"
+	// Retained folders can be resynced, but no longer contain an installed bundle to uninstall.
+	retainedWorkspaceSentinelContents = "WGS Extract GUI retained workspace\n"
 
 	usersWorkspaceSentinelFileName = ".users-workspace"
 	usersWorkspaceSentinelContents = "WGS Extract users workspace\n"
@@ -156,6 +158,11 @@ func isManagedWorkspaceDir(dir string) bool {
 	}
 	s := string(data)
 	return s == workspaceSentinelContents || s == legacyWorkspaceSentinelContents
+}
+
+func isRetainedWorkspaceDir(dir string) bool {
+	data, err := os.ReadFile(filepath.Join(dir, workspaceSentinelFileName))
+	return err == nil && string(data) == retainedWorkspaceSentinelContents
 }
 
 func isUsersWorkspaceDir(dir string) bool {
@@ -515,11 +522,18 @@ func RunBundleUninstall(ctx context.Context, opts BundleUninstallOptions) (int, 
 	}
 
 	cleanupKept := append([]string(nil), kept...)
-	if isManagedWorkspaceDir(bundleWorkspace) {
+	if isManagedWorkspaceDir(bundleWorkspace) || isRetainedWorkspaceDir(bundleWorkspace) {
 		for _, folder := range kept {
 			if isPathInsideDir(bundleWorkspace, folder) {
-				// Retained internal folders still need their existing ownership evidence on reinstall.
-				cleanupKept = append(cleanupKept, filepath.Join(bundleWorkspace, workspaceSentinelFileName))
+				marker := filepath.Join(bundleWorkspace, workspaceSentinelFileName)
+				if !isPathInsideDir(folder, bundleWorkspace) {
+					// Steps succeeded. Keep resync ownership before cleanup removes the
+					// manifest. A wholly retained workspace still has its manifest.
+					if err := os.WriteFile(marker, []byte(retainedWorkspaceSentinelContents), 0o644); err != nil {
+						return 1, err
+					}
+				}
+				cleanupKept = append(cleanupKept, marker)
 				break
 			}
 		}
