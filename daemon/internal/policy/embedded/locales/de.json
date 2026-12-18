@@ -50,6 +50,7 @@
     "licenses.resource.ucsc_liftover_chains.summary": "UCSC-liftOver-Ketten: frei für akademische, gemeinnützige und private Nutzung; kommerzielle Nutzung erfordert eine Lizenz.",
     "licenses.resource.vep.summary": "Offene Daten gemäß Ensembl-Datennutzungshinweis (VEP-Software ist Apache-2.0); Ensembl angeben.",
     "licenses.resource.ybrowse.summary": "CC-BY-SA (Thomas Krahn / YSEQ); Quellenangabe und Weitergabe unter gleichen Bedingungen erforderlich.",
+    "licenses.resource.yleaf_theytree.summary": "CC-BY-4.0 (TheYtree, DOI 10.5281/zenodo.23127326); separate Datenmodule, Quellenangabe erforderlich.",
     "licenses.resource.yleaf_ybrowse_positions.summary": "CC-BY-SA (Thomas Krahn / YSEQ); separates, aus YBrowse abgeleitetes Y-Marker-Positionsmodul.",
     "licenses.resource.yleaf_yfull_tree.summary": "CC-BY-4.0 (YFull YTree); separates Datenmodul, Quellenangabe erforderlich.",
     "licenses.tool.cyrius.summary": "Die PolyForm-Strict-Lizenz von Cyrius erlaubt nur nicht-kommerzielle Nutzung und keine Weitergabe oder Bearbeitung.",

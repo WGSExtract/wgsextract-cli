@@ -167,7 +167,7 @@ function canonicalHaplogroupSegment(encoded: string): string | undefined {
     return canonical === encoded ? canonical : undefined;
 }
 
-/** Accept only canonical policy-configured YFull, HRAS, or FamilyTreeDNA Discover haplogroup URLs with no extra parameters. */
+/** Accept only canonical policy-configured YFull, HRAS, FamilyTreeDNA Discover, or TheYtree haplogroup URLs with no extra parameters. */
 export function lineageLinkUrl(value: unknown): URL | undefined {
     if (typeof value !== "string") return undefined;
     let parsed: URL;

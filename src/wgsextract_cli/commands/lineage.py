@@ -21,7 +21,9 @@ from wgsextract_cli.core.dependency_checks import (
 from wgsextract_cli.core.genotype_qc import MTDNA, warn_low_depth
 from wgsextract_cli.core.haplogrep_trees import (
     TREE_IDS,
+    available_tree_ids,
     ensure_tree,
+    file_tree,
     reference_library_for,
     selected_tree_ids,
     write_config,
@@ -239,13 +241,24 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
             "--contamination needs heteroplasmy levels (FORMAT/AF) from a BAM, CRAM, "
             "or heteroplasmy VCF; a diploid consensus FASTA does not store allele fractions."
         )
-    tree_ids = selected_tree_ids(params.tree)
-    for tid in tree_ids:
-        if tid not in TREE_IDS:
-            raise WGSExtractError(
-                f"Unknown Haplogrep tree {tid!r}; choose one of {', '.join(TREE_IDS)}."
-            )
-        require_allowed_haplogrep_tree(tid)
+    # CLI/API exclusive="tree" already rejects passing both --tree and
+    # --tree-file explicitly; when --tree-file is given, let it override a
+    # config.toml haplogrep_tree default (mirroring lineage y).
+    custom_file_tree = (
+        file_tree(params.tree_file) if params.tree_file is not None else None
+    )
+    tree_ids: list[str] = []
+    if custom_file_tree is None:
+        tree_ids = selected_tree_ids(params.tree)
+        known_ids = available_tree_ids()
+        for tid in tree_ids:
+            if tid not in known_ids:
+                raise WGSExtractError(
+                    f"Unknown Haplogrep tree {tid!r}; choose one of {', '.join(known_ids)}, "
+                    f"or add a [mt_trees.{tid}] table in config.toml."
+                )
+            if tid in TREE_IDS:
+                require_allowed_haplogrep_tree(tid)
 
     logging.info("Running mtDNA haplogroup analysis...")
 
@@ -419,20 +432,26 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
                 _require_heteroplasmy_levels(temp_vcf)
                 contamination_vcf = temp_vcf
 
-        library = reference_library_for(params.ref)
-        resolved_trees = [ensure_tree(tid, library) for tid in tree_ids]
+        if custom_file_tree is not None:
+            resolved_trees = [custom_file_tree]
+        else:
+            library = reference_library_for(params.ref)
+            resolved_trees = [ensure_tree(tid, library) for tid in tree_ids]
         tree = resolved_trees[0]
         # Haplogrep 3 reads its configuration from its working directory.
         write_config(tree, Path(tmp))
         logging.info(LOG_MESSAGES["running_haplogrep"].format(input=input_file))
+        from wgsextract_cli.core import online_only
+
         try:
-            run_command(
-                cmd
-                + ["classify", "--tree", tree.spec, "--extend-report"]
-                + ["--in", java_local_path(absolute_path(input_file))]
-                + ["--out", java_local_path(absolute_path(out_file))],
-                cwd=tmp,
-            )
+            with online_only.reference_reads(*(p for _, p in tree.files)):
+                run_command(
+                    cmd
+                    + ["classify", "--tree", tree.spec, "--extend-report"]
+                    + ["--in", java_local_path(absolute_path(input_file))]
+                    + ["--out", java_local_path(absolute_path(out_file))],
+                    cwd=tmp,
+                )
         except (OSError, subprocess.SubprocessError) as e:
             raise WGSExtractError(f"Haplogrep failed: {e}") from e
 
@@ -441,13 +460,14 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
             write_config(extra, Path(tmp))
             extra_out = str(Path(tmp, f"haplogrep_{extra.id}.txt"))
             try:
-                run_command(
-                    cmd
-                    + ["classify", "--tree", extra.spec, "--extend-report"]
-                    + ["--in", java_local_path(absolute_path(input_file))]
-                    + ["--out", java_local_path(absolute_path(extra_out))],
-                    cwd=tmp,
-                )
+                with online_only.reference_reads(*(p for _, p in extra.files)):
+                    run_command(
+                        cmd
+                        + ["classify", "--tree", extra.spec, "--extend-report"]
+                        + ["--in", java_local_path(absolute_path(input_file))]
+                        + ["--out", java_local_path(absolute_path(extra_out))],
+                        cwd=tmp,
+                    )
             except (OSError, subprocess.SubprocessError) as e:
                 raise WGSExtractError(
                     f"Haplogrep failed for tree {extra.spec}: {e}"
@@ -927,7 +947,10 @@ def _print_haplogrep_result(
     if tree_links:
         from ._lineage.links import print_tree_links
 
-        print_tree_links(row["Haplogroup"], mitochondrial=True)
+        primary_tree_id = (
+            str(tree["id"]) if isinstance(tree, dict) and tree.get("id") else None
+        )
+        print_tree_links(row["Haplogroup"], mitochondrial=True, tree_id=primary_tree_id)
     human_output("-" * 30 + "\n")
 
 

@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"strings"
@@ -230,14 +232,109 @@ func (s *Server) detectWorkingCLIRuntime(ctx context.Context) cliRuntimeStatus {
 	return cliRuntimeStatus{}
 }
 
-func (s *Server) cliRuntimeReadyForManifest(ctx context.Context, manifest *runner.BundleManifest) bool {
+func (s *Server) cliRuntimeReadyForManifest(ctx context.Context, manifest *runner.BundleManifest, bundleRoot string) bool {
 	if manifest == nil {
 		return false
 	}
 	if manifest.ID != "" && manifest.ID != "wgs-extract" {
 		return false
 	}
-	return s.detectWorkingCLIRuntime(ctx).Ready
+	if !s.detectWorkingCLIRuntime(ctx).Ready {
+		return false
+	}
+	if strings.TrimSpace(s.cfg.PythonExecutable) == "" &&
+		runner.HasStaleSetupToolsWithOptions(ctx, manifest, bundleRoot, s.activeWorkspaceDir(), s.cfg.AppSupportDir, s.cfg.IsOnlineOnlyPath) {
+		return false
+	}
+	return true
+}
+
+var (
+	errStaleSetupRunChanged   = errors.New("persisted setupRun changed concurrently")
+	errStaleSetupRunCancelled = errors.New("stale setupRun check cancelled")
+)
+
+func samePersistedSetupRun(observed, persisted map[string]any) bool {
+	if observed == nil || persisted == nil {
+		return false
+	}
+	return reflect.DeepEqual(observed, persisted)
+}
+
+// forgetStaleSetupRun clears a previously completed setupRun when an installed
+// desktop runtime tool is missing or no longer matches the bundle's pinned version.
+// Clearing is verified under the settings-file lock so a newer concurrent setup result
+// is never overwritten, and aborted cleanly if ctx is cancelled. When stale clearing
+// is confirmed but disk persistence fails for an unrelated I/O error, the stale setupRun
+// is still suppressed in the returned in-memory response.
+func (s *Server) forgetStaleSetupRun(ctx context.Context, manifest *runner.BundleManifest, bundleRoot string, bundleState map[string]any) {
+	if bundleState == nil || strings.TrimSpace(s.cfg.PythonExecutable) != "" {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	sr, ok := bundleState["setupRun"].(map[string]any)
+	if !ok || sr == nil {
+		return
+	}
+	status, _ := sr["status"].(string)
+	if status != "ok" && status != "warning" {
+		return
+	}
+	if !runner.HasStaleSetupToolsWithOptions(ctx, manifest, bundleRoot, s.activeWorkspaceDir(), s.cfg.AppSupportDir, s.cfg.IsOnlineOnlyPath) {
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	if bundleRoot == "" {
+		bundleState["setupRun"] = nil
+		return
+	}
+
+	observed := sr
+	var latestSetupRun any
+	updated, err := s.saveBundleStatePatchIf(bundleRoot, map[string]any{"setupRun": nil}, nil, func(current map[string]any) error {
+		if ctx.Err() != nil {
+			return errStaleSetupRunCancelled
+		}
+		latestSetupRun = current["setupRun"]
+		persisted, ok := latestSetupRun.(map[string]any)
+		if !ok || !samePersistedSetupRun(observed, persisted) {
+			return errStaleSetupRunChanged
+		}
+		if !runner.HasStaleSetupToolsWithOptions(ctx, manifest, bundleRoot, s.activeWorkspaceDir(), s.cfg.AppSupportDir, s.cfg.IsOnlineOnlyPath) {
+			if ctx.Err() != nil {
+				return errStaleSetupRunCancelled
+			}
+			return errStaleSetupRunChanged
+		}
+		if ctx.Err() != nil {
+			return errStaleSetupRunCancelled
+		}
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, errStaleSetupRunChanged) {
+			bundleState["setupRun"] = latestSetupRun
+			return
+		}
+		if errors.Is(err, errStaleSetupRunCancelled) || ctx.Err() != nil {
+			return
+		}
+		log.Printf("wgsextractd: could not clear stale setupRun for %s: %v", bundleRoot, err)
+		bundleState["setupRun"] = nil
+		return
+	}
+	if updated != nil {
+		bundleState["setupRun"] = updated["setupRun"]
+	} else {
+		bundleState["setupRun"] = nil
+	}
 }
 
 func (s *Server) classicCLIExtraEnv(ctx context.Context, base map[string]string) map[string]string {
@@ -569,33 +666,31 @@ func (s *Server) handleStepStream(w http.ResponseWriter, r *http.Request, info r
 		s.invalidateToolsCache()
 		s.invalidateReferencesCache()
 	}()
+	emitStepEvent := func(ev runner.SetupEvent) {
+		s.setupEventLog.append(ev)
+		if ev.Type == "complete" {
+			_ = sw.EmitTerminal(ev)
+			return
+		}
+		_ = sw.Emit(ev)
+	}
 	if isSetup {
-		summary, err = runner.RunSetup(runCtx, snap.manifest, snap.bundleRoot, s.pm, func(ev runner.SetupEvent) {
-			if ev.Type == "complete" {
-				_ = sw.EmitTerminal(ev)
-				return
-			}
-			_ = sw.Emit(ev)
-		}, runOpts)
+		summary, err = runner.RunSetup(runCtx, snap.manifest, snap.bundleRoot, s.pm, emitStepEvent, runOpts)
 	} else {
-		summary, err = runner.RunUninstall(runCtx, snap.manifest, snap.bundleRoot, s.pm, func(ev runner.SetupEvent) {
-			if ev.Type == "complete" {
-				_ = sw.EmitTerminal(ev)
-				return
-			}
-			_ = sw.Emit(ev)
-		}, runOpts)
+		summary, err = runner.RunUninstall(runCtx, snap.manifest, snap.bundleRoot, s.pm, emitStepEvent, runOpts)
 	}
 
 	if err != nil {
-		_ = sw.EmitTerminal(map[string]any{
+		errEvent := map[string]any{
 			"type": "complete",
 			"result": map[string]any{
 				"status":  "failed",
 				"results": []any{},
 				"error":   err.Error(),
 			},
-		})
+		}
+		s.setupEventLog.append(errEvent)
+		_ = sw.EmitTerminal(errEvent)
 		return
 	}
 
@@ -736,6 +831,7 @@ func (s *Server) handleNextSetup(w http.ResponseWriter, r *http.Request, info re
 		})
 	}
 	state := s.readBundleState(snap.bundleRoot)
+	s.forgetStaleSetupRun(r.Context(), snap.manifest, snap.bundleRoot, state)
 	var lastRun any
 	if sr, ok := state["setupRun"].(map[string]any); ok && sr != nil {
 		lastRun = sr["status"]
@@ -743,7 +839,7 @@ func (s *Server) handleNextSetup(w http.ResponseWriter, r *http.Request, info re
 	resp := map[string]any{
 		"revision":        snap.setupRevision,
 		"steps":           steps,
-		"cliRuntimeReady": s.detectWorkingCLIRuntime(r.Context()).Ready,
+		"cliRuntimeReady": s.cliRuntimeReadyForManifest(r.Context(), snap.manifest, snap.bundleRoot),
 	}
 	if lastRun != nil {
 		resp["lastRun"] = lastRun

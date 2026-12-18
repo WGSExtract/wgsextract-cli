@@ -100,6 +100,7 @@
       "default": ["yfull", "hras", "ftdna"],
       "ftdna": ["ftdna"],
       "isogg": ["hras"],
+      "theytree": ["theytree"],
       "yfull": ["yfull", "hras"]
     },
     "unknown_haplogroups": [
@@ -129,6 +130,11 @@
         "id": "ftdna",
         "label": "FTDNA",
         "url_template": "https://discover.familytreedna.com/y-dna/{haplogroup}/tree"
+      },
+      {
+        "id": "theytree",
+        "label": "TheYtree",
+        "url_template": "https://www.theytree.com/tree/{haplogroup}"
       }
     ]
   },

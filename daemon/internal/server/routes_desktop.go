@@ -918,6 +918,9 @@ func (s *Server) handleNextSettings(w http.ResponseWriter, r *http.Request, info
 	if s.cfg.AppVersion != "" {
 		payload["appVersion"] = s.cfg.AppVersion
 	}
+	if autoRunSetupEnabled() {
+		payload["autoRunSetup"] = true
+	}
 	if manifest != nil && manifest.Version != "" {
 		payload["bundleVersion"] = manifest.Version
 	}

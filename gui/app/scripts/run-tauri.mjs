@@ -7,10 +7,16 @@ import { spawn, execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { loadBundleMetadata } from "./bundle-metadata.mjs";
+import {
+  resolveExplicitTauriTarget,
+  resolveTauriDaemonTarget,
+  withTauriTargetArg,
+} from "./prepare-tauri-daemon.mjs";
 import { watchStyles } from "./web-styles.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const execFileAsync = promisify(execFile);
+const prepareDaemonPath = path.join(scriptDir, "prepare-tauri-daemon.mjs");
 
 const webuiRoot = path.resolve(scriptDir, "..");
 const repoRoot = path.resolve(webuiRoot, "..");
@@ -45,36 +51,72 @@ if (isMainModule()) {
   await main();
 }
 
-export async function main(argv = process.argv.slice(2), platform = os.platform()) {
+export async function main(
+  argv = process.argv.slice(2),
+  platform = os.platform(),
+  {
+    arch = os.arch(),
+    env = process.env,
+    rustHostTriple,
+    runCommand = run,
+    prepareBranding: prepareBrandingHook = prepareBranding,
+    cleanupBranding: cleanupBrandingHook = cleanupGeneratedFiles,
+  } = {},
+) {
   if (argv.length === 0) {
     throw new Error("Usage: node scripts/run-tauri.mjs <tauri args...>");
   }
 
-  await prepareBranding({ development: isDevelopmentBuild(argv) });
+  const appArgs = argv.indexOf("--");
+  let tauriArgs = appArgs === -1 ? [...argv] : argv.slice(0, appArgs);
+  const launchArgs = appArgs === -1 ? [] : argv.slice(appArgs);
+  let explicitTarget = null;
+
+  if (tauriArgs[0] === "build" || tauriArgs[0] === "dev") {
+    const targetOptions = { platform, arch, env };
+    if (rustHostTriple !== undefined) {
+      targetOptions.rustHostTriple = rustHostTriple;
+    }
+    const resolvedTarget = resolveTauriDaemonTarget(tauriArgs, targetOptions);
+    explicitTarget = resolveExplicitTauriTarget(tauriArgs, env);
+    if (explicitTarget) {
+      tauriArgs = withTauriTargetArg(tauriArgs, explicitTarget.targetTriple);
+    }
+    if (env.TAURI_DAEMON_PREPARED_TARGET !== resolvedTarget.targetTriple) {
+      await runCommand(
+        process.execPath,
+        [prepareDaemonPath, "--target", resolvedTarget.targetTriple],
+        { cwd: webuiRoot, env },
+      );
+    }
+  }
+
+  await prepareBrandingHook({
+    development: isDevelopmentBuild(tauriArgs),
+    targetTriple: explicitTarget?.targetTriple ?? null,
+    env,
+  });
   let styles;
   try {
-    if (argv[0] === "dev") styles = watchStyles();
-    const appArgs = argv.indexOf("--");
-    const tauriArgs = appArgs === -1 ? argv : argv.slice(0, appArgs);
-    const launchArgs = appArgs === -1 ? [] : argv.slice(appArgs);
-    await run(process.execPath, [tauriScript, ...tauriArgs, "-c", generatedConfigPath, ...launchArgs], {
+    if (tauriArgs[0] === "dev") styles = watchStyles();
+    await runCommand(process.execPath, [tauriScript, ...tauriArgs, "-c", generatedConfigPath, ...launchArgs], {
       cwd: tauriDir,
-      env: tauriChildEnv(process.env, platform),
+      env: tauriChildEnv(env, platform),
     });
   } finally {
     styles?.close();
-    await cleanupGeneratedFiles();
+    await cleanupBrandingHook();
   }
 }
 
-async function prepareBranding({ development = false } = {}) {
+async function prepareBranding({ development = false, targetTriple = null, env = process.env } = {}) {
   const baseConfigPath = path.join(tauriDir, "tauri.conf.json");
   const baseConfig = JSON.parse(await readFile(baseConfigPath, "utf8"));
   const bundlePath = resolveEmbeddedBundlePath();
   const bundleMetadata = await loadBundleMetadata(bundlePath);
   const appName = tauriProductName(
     resolveAppName(bundlePath, baseConfig.productName),
-    process.env.TAURI_PRODUCT_SUFFIX,
+    env.TAURI_PRODUCT_SUFFIX,
   );
   const appVersion = resolveAppVersion(bundleMetadata, baseConfig.version);
   const appIdentifier = devAppIdentifier(resolveAppIdentifier(baseConfig.identifier), development);
@@ -82,8 +124,14 @@ async function prepareBranding({ development = false } = {}) {
   await mkdir(path.dirname(generatedConfigPath), { recursive: true });
   await rm(generatedBundlePath, { recursive: true, force: true });
   await rm(generatedBrandingPath, { force: true });
-  if (process.env.TAURI_CLEAN_RELEASE_BUNDLE !== "0") {
+  if (env.TAURI_CLEAN_RELEASE_BUNDLE !== "0") {
     await rm(tauriReleaseBundlePath, { recursive: true, force: true });
+    if (targetTriple) {
+      await rm(path.join(tauriDir, "target", targetTriple, "release", "bundle"), {
+        recursive: true,
+        force: true,
+      });
+    }
   }
 
   const copied = await copyGitFiltered(bundlePath, generatedBundlePath, repoRoot);

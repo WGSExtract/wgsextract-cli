@@ -86,6 +86,7 @@ export const sharedFieldMeanings: Readonly<Record<string, string>> = {
   to: "Target output format",
   touch: "Refresh a valid index's modification time when older than the file",
   tree: "Haplogroup tree",
+  tree_file: "Custom haplogroup tree file",
   uncalled: "How positions without a call are written",
   vep_cache: "VEP cache folder",
   vep_version: "Ensembl release",
