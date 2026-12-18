@@ -78,7 +78,7 @@ class LineageMtParams(DownloadParams):
     tree_file: Path | None = param(
         None,
         help="Haplogrep 3 tree.yaml or folder (overrides --tree).",
-        path="file",
+        path="file_or_directory",
         exclusive="tree",
     )
     contamination: bool = param(

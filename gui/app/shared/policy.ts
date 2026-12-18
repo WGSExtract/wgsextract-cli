@@ -1466,8 +1466,10 @@ const RESOURCE_LICENSE_ALIASES: ReadonlyMap<string, string> = new Map([
     ["microarray-targets", "microarray"],
     ["mitotree-rcrs", "mitotree_rcrs"],
     ["ucsc-liftover-chains", "ucsc_liftover_chains"],
+    ["yleaf-theytree", "yleaf_theytree"],
     ["yleaf-ybrowse-positions", "yleaf_ybrowse_positions"],
     ["yleaf-yfull-tree", "yleaf_yfull_tree"],
+    ["yleaf:theytree", "yleaf_theytree"],
     ["yleaf:yfull-positions", "yleaf_ybrowse_positions"],
     ["yleaf:yfull-tree", "yleaf_yfull_tree"],
 ]);

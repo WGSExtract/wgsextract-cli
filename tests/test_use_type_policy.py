@@ -100,6 +100,7 @@ UNRESTRICTED_RESOURCES = (
     "phylop",
     "vep",
     "ybrowse",
+    "yleaf_theytree",
     "yleaf_ybrowse_positions",
     "yleaf_yfull_tree",
 )
@@ -517,6 +518,7 @@ def test_policy_unverified_entries_match_resource_licences_register() -> None:
         "vep-cache": "vep",
         "pharmgkb": "pharmgkb",
         "pgs-score:PGS000027": "PGS000027",
+        "yleaf:theytree": "yleaf_theytree",
         "yleaf:yfull-tree": "yleaf_yfull_tree",
         "yleaf:yfull-positions": "yleaf_ybrowse_positions",
         "ybrowse": "ybrowse",
