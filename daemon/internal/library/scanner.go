@@ -206,7 +206,8 @@ type Service struct {
 	flushClosed  bool
 	flushWG      sync.WaitGroup
 
-	// observationClockNs supplies observation times for the racily-clean rule (cache.go).
+	// observationClockNs overrides the wall clock used by the racily-clean rule (cache.go).
+	// Nil in production; tests set a fixed clock to model fresh or settled stamps.
 	observationClockNs func() int64
 
 	// Optional white-box test hooks (nil in production).
@@ -247,11 +248,10 @@ func NewService(opts Options) *Service {
 	opts.ReferenceRoots = append([]string(nil), opts.ReferenceRoots...)
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	svc := &Service{
-		opts:               opts,
-		cache:              newScanCache(),
-		bgCtx:              bgCtx,
-		bgCancel:           bgCancel,
-		observationClockNs: defaultObservationClockNs,
+		opts:     opts,
+		cache:    newScanCache(),
+		bgCtx:    bgCtx,
+		bgCancel: bgCancel,
 	}
 	if strings.TrimSpace(opts.CacheDir) != "" {
 		svc.cache.onDirty = svc.scheduleDiskFlush
@@ -271,12 +271,12 @@ func NewService(opts Options) *Service {
 	return svc
 }
 
-// defaultObservationClockNs is the wall clock; the package tests replace it in TestMain.
-var defaultObservationClockNs = func() int64 { return time.Now().UnixNano() }
-
 // observationNs returns a time no later than any filesystem read that follows the call.
 func (s *Service) observationNs() int64 {
-	return s.observationClockNs()
+	if s.observationClockNs != nil {
+		return s.observationClockNs()
+	}
+	return time.Now().UnixNano()
 }
 
 // Close cancels background revalidation, stops the async cache flush timer, and flushes

@@ -2,7 +2,6 @@ package library
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"runtime"
 	"sync/atomic"
@@ -11,14 +10,6 @@ import (
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
 )
-
-func TestMain(m *testing.M) {
-	// Package tests write fixtures and rescan within milliseconds, or move mtimes a few
-	// seconds ahead. Observe them from a day later so the racily-clean rule never applies
-	// there; the racily-clean tests below set Service.observationClockNs explicitly.
-	defaultObservationClockNs = func() int64 { return time.Now().Add(24 * time.Hour).UnixNano() }
-	os.Exit(m.Run())
-}
 
 const racyTestSecondNs = int64(time.Second)
 
@@ -267,5 +258,27 @@ func TestRacilyCleanListingRegainsWarmReuseOutsideWindow(t *testing.T) {
 				t.Fatalf("settled scan must be reused: settling=%+v warm=%+v", settling, warm)
 			}
 		})
+	}
+}
+
+// useSettledObservationClock fixes svc's observation clock one hour after now. Tests that
+// assert warm reuse of fixtures they just wrote (including mtimes moved minutes ahead) use
+// it so those stamps count as settled rather than racily clean.
+func useSettledObservationClock(svc *Service) {
+	settledAtNs := time.Now().Add(time.Hour).UnixNano()
+	svc.observationClockNs = func() int64 { return settledAtNs }
+}
+
+func TestServiceObservationNsDefaultsToWallClock(t *testing.T) {
+	svc := NewService(Options{AllowedRoots: []string{t.TempDir()}})
+	t.Cleanup(func() { _ = svc.Close() })
+	if svc.observationClockNs != nil {
+		t.Fatal("NewService must leave the observation clock unset so scans use the wall clock")
+	}
+	before := time.Now().UnixNano()
+	got := svc.observationNs()
+	after := time.Now().UnixNano()
+	if got < before || got > after {
+		t.Fatalf("observationNs() = %d, want wall clock within [%d, %d]", got, before, after)
 	}
 }

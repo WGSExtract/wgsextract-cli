@@ -505,6 +505,7 @@ func TestCacheHitAndMtimeInvalidation(t *testing.T) {
 	writeFile(t, bam2, buildTestBAM(t, "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:249250621\n"))
 
 	svc := NewService(Options{AllowedRoots: []string{root}})
+	useSettledObservationClock(svc)
 
 	// 1. Cold scan.
 	s1, err := svc.Snapshot(context.Background(), SnapshotOptions{})
