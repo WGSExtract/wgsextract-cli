@@ -190,6 +190,29 @@ def test_last_use_is_what_counts_not_age(hk):
     assert not base.exists() and not (hk.WIN / "base-vars.fd").exists()
 
 
+def test_only_named_expired_ocr_helpers_are_collected_and_evidence_survives(hk):
+    tools = hk.LAB / "macos-policy" / "tools"
+    tools.mkdir(parents=True)
+    old = tools / ("macos-policy-ocr-" + "a" * 64)
+    reused = tools / ("macos-policy-ocr-" + "b" * 64)
+    fresh = tools / ("macos-policy-ocr-" + "c" * 64)
+    unrelated = tools / "macos-policy-ocr-not-a-helper"
+    evidence = make(hk.LAB / "macos-policy" / "policy-before.json", 90)
+    unfinished = make(tools / "build-in-progress", 90)
+    for path in (old, reused, fresh, unrelated):
+        path.write_bytes(b"ocr")
+        stamp = time.time() - 90 * DAY
+        os.utime(path, (stamp, stamp))
+    os.utime(fresh, None)
+    hk.mark_used(hk.lab_key(reused))
+
+    hk.collect_garbage(images_days=7, verbose=False)
+
+    assert not old.exists()
+    assert reused.exists() and fresh.exists()
+    assert evidence.exists() and unrelated.exists() and unfinished.exists()
+
+
 def test_base_outlives_the_gui_base_built_on_it(hk):
     base = make(hk.WIN / "base.qcow2", 90)
     gui_base = make(hk.WIN / "gui-base.qcow2", 90)

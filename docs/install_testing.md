@@ -56,11 +56,11 @@ the same on demand:
 | A killed run's VM clone, container, QEMU work dir or QMP socket dir | not running and over an hour old |
 | Run evidence (`out/installlab/runs/*`) and lab logs | 14 days old (`--runs-days`) |
 | A run's `serve/` dir (installer, archive and dataset copies) | 1 day old |
-| Base images (`wgse-lab-macos-base`, Windows `base`/`gui-base`), the dataset cache, the GUI build's Docker volumes and `ubuntu:24.04` | unused for 30 days (`--images-days`) |
+| Base images (`wgse-lab-macos-base`, Windows `base`/`gui-base`), the dataset cache, macOS OCR helpers, the GUI build's Docker volumes and `ubuntu:24.04` | unused for 30 days (`--images-days`) |
 | What only `prepare` needs (Tart's OCI images, the Windows and virtio ISOs, the WebView2 installer) | unused for 7 days (`--downloads-days`) |
 | Pixi and Homebrew package caches | only with `--package-caches DAYS` |
 
-"Used" is when a run last cloned or booted it: Tart records this for its VMs
+"Used" is when a run last cloned, booted or reused it: Tart records this for its VMs
 and images, and the lab records it in `out/installlab/last-used.json` (main checkout) for the
 rest (falling back to the file's modification time). Windows' `base` is kept as
 long as `gui-base`, which is built on it. Only things the lab names and creates
@@ -223,9 +223,12 @@ authorization dialog with the disposable image's public `admin` account.
 Apple Vision reads the screenshots to locate controls instead of relying on
 screen coordinates. Swift's compiler (`swiftc`, from the host's Command Line
 Tools) and the dev Pixi environment are prerequisites; the lab does not install
-host tools. The OCR helper is compiled once per source hash in the shared lab's
-`macos-policy/tools/` directory, with a ten-minute compilation timeout. Each
-screenshot recognition still has a separate 60-second timeout. No host
+host tools. The OCR helper is cached and reused in the shared lab's
+`macos-policy/tools/` directory, keyed by its source bytes, `swiftc --version`,
+active developer directory, SDK path and version, and target architecture.
+Compilation has a ten-minute timeout; each screenshot recognition has a separate
+60-second timeout. Helpers expire under `--images-days` after their last use;
+policy evidence is not collected with them. No host
 credentials, TCC changes, policy-database edits, Gatekeeper bypasses, or app
 exceptions are involved.
 

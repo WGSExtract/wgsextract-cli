@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
+import platform
 import re
 import shutil
 import subprocess
@@ -14,6 +16,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
+
+from scripts.installlab import housekeeping
 
 HERE = Path(__file__).resolve().parent
 POLICY_KEYS = (
@@ -70,20 +74,38 @@ class Label:
 
 
 def compile_ocr(cache: Path) -> Path:
-    """Publish only completed builds; worktrees share helpers by source content."""
-    source = HERE / "macos_policy_ocr.swift"
-    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    """Publish completed builds keyed by source bytes and active Swift toolchain."""
+    source = (HERE / "macos_policy_ocr.swift").read_bytes()
+
+    def identity(*command: str) -> str:
+        return subprocess.run(
+            list(command), check=True, capture_output=True, text=True,
+            encoding="utf-8", timeout=30,
+        ).stdout.strip()  # fmt: skip
+
+    toolchain = {
+        "swift": identity("swiftc", "--version"),
+        "developer": os.environ.get("DEVELOPER_DIR") or identity("xcode-select", "-p"),
+        "sdk": identity("xcrun", "--show-sdk-path"),
+        "sdk_version": identity("xcrun", "--show-sdk-version"),
+        "architecture": platform.machine(),
+        "source": hashlib.sha256(source).hexdigest(),
+    }
+    digest = hashlib.sha256(json.dumps(toolchain, sort_keys=True).encode()).hexdigest()
     binary = cache / f"macos-policy-ocr-{digest}"
     if not binary.is_file():
         cache.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=cache) as building:
+            snapshot = Path(building) / "macos_policy_ocr.swift"
+            snapshot.write_bytes(source)
             output = Path(building) / "ocr"
             # Cold Swift/SDK compilation can take minutes on a busy host. Keep it
             # outside the UI polling deadline and the per-screenshot timeout.
             subprocess.run(
-                ["swiftc", str(source), "-o", str(output)], check=True, timeout=600
+                ["swiftc", str(snapshot), "-o", str(output)], check=True, timeout=600
             )
             output.replace(binary)
+    housekeeping.mark_used(housekeeping.lab_key(binary))
     return binary
 
 

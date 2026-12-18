@@ -250,6 +250,12 @@ def _lab_file_items(runs: float, images: float, downloads: float) -> list[Item]:
             items.append(_file_item("leftovers", qmp, LEFTOVER_AGE))
     if (LAB / "cache").exists():
         items.append(_file_item("images", LAB / "cache", images))
+    for helper in (LAB / "macos-policy" / "tools").glob("macos-policy-ocr-*"):
+        if (
+            re.fullmatch(r"macos-policy-ocr-[0-9a-f]{64}", helper.name)
+            and helper.is_file()
+        ):
+            items.append(_file_item("images", helper, images))
     for win in WIN_DIRS:
         items += _windows_items(win, qemu, runs, images, downloads)
     return items
