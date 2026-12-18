@@ -700,12 +700,21 @@ def _scan_test_inputs(
         tree = ast.parse(text, filename=str(test))
         reader = test.relative_to(root).as_posix()
         resolver = TestInputs(root, test, tree, top_directories, probes)
-        parents = {
-            child: node
-            for node in ast.walk(tree)
-            for child in ast.iter_child_nodes(node)
-        }
-        for node in ast.walk(tree):
+        nested_div: set[ast.AST] = set()
+        stack: list[ast.AST] = [tree]
+        ast_cls = ast.AST
+        list_cls = list
+        while stack:
+            node = stack.pop()
+            d = node.__dict__
+            for field in node._fields:
+                field_val = d.get(field)
+                if isinstance(field_val, ast_cls):
+                    stack.append(field_val)
+                elif isinstance(field_val, list_cls):
+                    for item in field_val:
+                        if isinstance(item, ast_cls):
+                            stack.append(item)
             literal: str | None = None
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 literal = node.value
@@ -734,8 +743,15 @@ def _scan_test_inputs(
                 references[SCHEMA_INPUTS].add(reader)
 
             if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-                parent = parents.get(node)
-                if isinstance(parent, ast.BinOp) and isinstance(parent.op, ast.Div):
+                if isinstance(node.left, ast.BinOp) and isinstance(
+                    node.left.op, ast.Div
+                ):
+                    nested_div.add(node.left)
+                if isinstance(node.right, ast.BinOp) and isinstance(
+                    node.right.op, ast.Div
+                ):
+                    nested_div.add(node.right)
+                if node in nested_div:
                     continue
                 value, anchored = resolver.eval_value(node)
                 if isinstance(value, Path):

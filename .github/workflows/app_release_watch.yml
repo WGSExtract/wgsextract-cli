@@ -6,7 +6,8 @@ name: App release watch
 # release.yml also starts it as soon as it publishes a release.
 on:
   schedule:
-    - cron: "37 * * * *"
+    # Daily backstop; release.yml dispatches this workflow directly on publication.
+    - cron: "37 4 * * *"
   workflow_dispatch:
 
 permissions:

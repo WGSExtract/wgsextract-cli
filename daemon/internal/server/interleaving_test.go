@@ -1556,6 +1556,8 @@ type deadlineBlockingResponseWriter struct {
 	unblockOnce   sync.Once
 	mu            sync.Mutex
 	deadlinePast  bool
+	lastDeadline  time.Time
+	succeedWrite  bool
 	statusWritten bool
 	body          bytes.Buffer
 }
@@ -1576,21 +1578,31 @@ func (w *deadlineBlockingResponseWriter) WriteHeader(int) {
 }
 func (w *deadlineBlockingResponseWriter) Flush() {}
 func (w *deadlineBlockingResponseWriter) SetWriteDeadline(t time.Time) error {
-	if !t.IsZero() && !t.After(time.Now().Add(50*time.Millisecond)) {
-		w.mu.Lock()
+	w.mu.Lock()
+	w.lastDeadline = t
+	expired := !t.IsZero() && !t.After(time.Now().Add(50*time.Millisecond))
+	if expired {
 		w.deadlinePast = true
-		w.mu.Unlock()
+	}
+	w.mu.Unlock()
+	if expired {
 		w.unblockOnce.Do(func() { close(w.unblockCh) })
 	}
 	return nil
+}
+func (w *deadlineBlockingResponseWriter) LastDeadline() time.Time {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.lastDeadline
 }
 func (w *deadlineBlockingResponseWriter) Write(p []byte) (int, error) {
 	w.enterOnce.Do(func() { close(w.writeEntered) })
 	<-w.unblockCh
 	w.mu.Lock()
 	past := w.deadlinePast
+	succeed := w.succeedWrite
 	w.mu.Unlock()
-	if past {
+	if past && !succeed {
 		return 0, os.ErrDeadlineExceeded
 	}
 	return w.body.Write(p)
@@ -1632,6 +1644,107 @@ func TestInterleavingEventStreamWriterInterruptUnblocksStalledWriteWithoutDeadlo
 		t.Fatalf("expected ErrStreamBroken after broken write, got %v", err)
 	}
 	sw.Close()
+}
+
+// TestInterleavingEventStreamWriterCloseUnblocksStalledWriteWithoutCancel proves that calling
+// Close() concurrently while Emit() is blocked inside Write() interrupts the stalled write
+// immediately even when no context cancellation occurred beforehand, and leaves the stream
+// broken without clearing the expired write deadline.
+func TestInterleavingEventStreamWriterCloseUnblocksStalledWriteWithoutCancel(t *testing.T) {
+	bw := newDeadlineBlockingResponseWriter()
+	req := httptest.NewRequest(http.MethodGet, "/api/run?stream=sse", nil)
+	sw := newEventStreamWriterWithTimeout(bw, req, 5*time.Second)
+
+	emitErrCh := make(chan error, 1)
+	go func() {
+		emitErrCh <- sw.Emit(map[string]any{"type": "progress", "percent": 10})
+	}()
+
+	select {
+	case <-bw.writeEntered:
+	case err := <-emitErrCh:
+		t.Fatalf("Emit exited before entering blocked Write: %v", err)
+	case <-time.After(1 * time.Second):
+		t.Fatal("timed out waiting for Emit to enter Write")
+	}
+
+	closeDone := make(chan struct{})
+	go func() {
+		defer close(closeDone)
+		sw.Close()
+	}()
+
+	select {
+	case err := <-emitErrCh:
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("expected deadline error from Close-interrupted write, got %v", err)
+		}
+	case <-time.After(1 * time.Second):
+		t.Fatal("Close did not interrupt stalled Emit write within 1s")
+	}
+
+	select {
+	case <-closeDone:
+	case <-time.After(1 * time.Second):
+		t.Fatal("Close did not return within 1s after interrupting stalled write")
+	}
+
+	if last := bw.LastDeadline(); last.IsZero() || last.After(time.Now().Add(50*time.Millisecond)) {
+		t.Fatalf("expected expired write deadline preserved after broken write, got %v", last)
+	}
+
+	if err := sw.Emit(map[string]any{"type": "progress", "percent": 20}); !errors.Is(err, ErrStreamBroken) {
+		t.Fatalf("expected ErrStreamBroken after Close-interrupted write, got %v", err)
+	}
+}
+
+// TestInterleavingEventStreamWriterContendedCloseHealthyWriteResetsDeadline proves that when
+// Close() contends on sw.mu and calls Interrupt(), but the in-flight Emit() completes cleanly
+// without breaking the stream, Close() resets the write deadline to zero so net/http can flush
+// the final chunked terminator cleanly.
+func TestInterleavingEventStreamWriterContendedCloseHealthyWriteResetsDeadline(t *testing.T) {
+	bw := newDeadlineBlockingResponseWriter()
+	bw.succeedWrite = true
+	req := httptest.NewRequest(http.MethodGet, "/api/run?stream=sse", nil)
+	sw := newEventStreamWriterWithTimeout(bw, req, 5*time.Second)
+
+	emitErrCh := make(chan error, 1)
+	go func() {
+		emitErrCh <- sw.Emit(map[string]any{"type": "progress", "percent": 10})
+	}()
+
+	select {
+	case <-bw.writeEntered:
+	case err := <-emitErrCh:
+		t.Fatalf("Emit exited before entering Write: %v", err)
+	case <-time.After(1 * time.Second):
+		t.Fatal("timed out waiting for Emit to enter Write")
+	}
+
+	closeDone := make(chan struct{})
+	go func() {
+		defer close(closeDone)
+		sw.Close()
+	}()
+
+	select {
+	case err := <-emitErrCh:
+		if err != nil {
+			t.Fatalf("expected contended healthy Emit to succeed, got %v", err)
+		}
+	case <-time.After(1 * time.Second):
+		t.Fatal("healthy contended Emit did not finish within 1s")
+	}
+
+	select {
+	case <-closeDone:
+	case <-time.After(1 * time.Second):
+		t.Fatal("Close did not return within 1s after healthy contended write")
+	}
+
+	if last := bw.LastDeadline(); !last.IsZero() {
+		t.Fatalf("expected zero write deadline after healthy contended Close, got %v", last)
+	}
 }
 
 // TestInterleavingLibraryScanStoreSupersedeAndCloseStrictSerialization verifies that

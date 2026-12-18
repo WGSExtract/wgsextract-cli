@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -69,17 +70,20 @@ class LineageMtParams(DownloadParams):
     outdir: Path | None = outdir_param()
     tree: str | None = param(
         None,
-        help=f"Haplogrep 3 tree(s), comma-separated (default: config haplogrep_tree, "
-        f"else {DEFAULT_TREE}, PhyloTree 17 Forensic Update). Choices: {', '.join(TREE_IDS)}. "
-        "mitotree-rcrs is FamilyTreeDNA Mitotree (non-commercial use only). "
-        "yfull-mtree-rcrs (YFull) always runs.",
+        help=f"Haplogrep 3 tree(s) (default: {DEFAULT_TREE}; {', '.join(TREE_IDS)}, or [mt_trees.<id>]). "
+        "mitotree-rcrs: non-commercial; yfull-mtree-rcrs always runs.",
         config_key="haplogrep_tree",
+        exclusive="tree",
+    )
+    tree_file: Path | None = param(
+        None,
+        help="Haplogrep 3 tree.yaml or folder (overrides --tree).",
+        path="file_or_directory",
+        exclusive="tree",
     )
     contamination: bool = param(
         False,
-        help="Also check for mtDNA contamination with haplocheck; a BAM/CRAM also "
-        "keeps mutserve's heteroplasmy calls for `report`. VCF input needs "
-        "heteroplasmy levels (FORMAT/AF).",
+        help="Check mtDNA contamination with haplocheck; keeps BAM/CRAM heteroplasmy calls for `report` (VCF needs FORMAT/AF).",
         action="store_true",
     )
     threads: int | None = threads_param()
@@ -96,6 +100,14 @@ class LineageMtParams(DownloadParams):
         local_only=True,
     )
     qc_min_depth: float | None = depth_param()
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        yield from super().implied_paths()
+        if self.tree_file is not None:
+            from wgsextract_cli.core.haplogrep_trees import tree_file_dependencies
+
+            for dep in tree_file_dependencies(self.tree_file):
+                yield ("tree_file", dep)
 
 
 @dataclass(frozen=True, kw_only=True)

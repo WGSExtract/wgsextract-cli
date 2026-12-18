@@ -246,7 +246,7 @@ def test_grch38_needs_the_installed_ybrowse_snapshot(tmp_path, monkeypatch):
     monkeypatch.setitem(settings, "reference_library", str(library))
     _install_yfull(library, monkeypatch, "")
     vcf = _vcf(tmp_path / "kit.vcf", ybrowse.Y_LENGTH, [])
-    with pytest.raises(CommandFailed, match="wgsextract ref ybrowse"):
+    with pytest.raises(CommandFailed, match="wgsextract data get ybrowse"):
         _private(input=Path(vcf), outdir=tmp_path / "out")
 
 

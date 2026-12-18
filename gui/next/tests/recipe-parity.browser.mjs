@@ -426,7 +426,7 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
           .waitFor();
         assert.equal(aadr2mEstimates.length, 0);
 
-        // Completing a background ref/aadr install via JobsStore refreshes ToolForm's shared resources and unlocks AADR 2M.
+        // Completing a background data/get (aadr) install via JobsStore refreshes ToolForm's shared resources and unlocks AADR 2M.
         aadrState = "installed";
         let jobsPolls = 0;
         await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => {
@@ -436,7 +436,7 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
               jobs: [
                 {
                   id: "aadr-bg-install",
-                  op: "ref/aadr",
+                  op: "data/get",
                   lane: "download",
                   status: "succeeded",
                   created: "2026-01-01",

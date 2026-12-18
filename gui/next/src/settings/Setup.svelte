@@ -14,11 +14,15 @@
     changed,
     canAdd,
     recovered,
+    autoRunSetup = false,
+    consumeAutoRunSetup,
   }: {
     settings: DesktopSettings;
     changed: (patch: Partial<DesktopSettings>) => void;
     canAdd: boolean;
     recovered: (core: boolean) => void;
+    autoRunSetup?: boolean;
+    consumeAutoRunSetup?: () => void;
   } = $props();
   let coreSetup = $state<{ retryPlan: () => void }>();
   let toolCheck: { check: () => Promise<void> } | undefined;
@@ -68,7 +72,7 @@
       <h2>{t.analysisTools}</h2>
       <p>{t.toolsHelp}</p>
       {#if settings.setupRevision !== undefined}
-        <CoreSetup bind:this={coreSetup} {settings} finished={refreshAfterSetup} />
+        <CoreSetup bind:this={coreSetup} {settings} finished={refreshAfterSetup} {autoRunSetup} {consumeAutoRunSetup} />
       {/if}
       <ToolCheck
         bind:this={toolCheck}

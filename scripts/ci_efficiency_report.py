@@ -9,14 +9,18 @@ import statistics
 import subprocess
 import time
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlencode
 
 from scripts.ci_certifications import CONTEXTS, WRITERS
 from scripts.ci_github import GitHub
+
+ROOT = Path(__file__).resolve().parents[1]
+_REVIEW_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 
 Row = dict[str, Any]
 READY = "ReadyForReviewEvent"
@@ -194,7 +198,41 @@ def hosted_jobs(run: Row) -> Iterable[tuple[int, datetime, datetime]]:
                 yield attempt, start, end
 
 
-def report(prs: list[Row], runs: list[Row], start: datetime, end: datetime) -> str:
+def overdue_process_rules(ledger_path: Path, as_of: date) -> list[tuple[str, str]]:
+    """Return ``(rule, review_date)`` pairs from ``docs/process_rules.md`` past ``as_of``."""
+    if not ledger_path.is_file():
+        return []
+    overdue: list[tuple[str, str]] = []
+    for raw_line in ledger_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line.startswith("|") or not line.endswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip("|").split("|")]
+        if len(cells) < 6 or cells[0] == "Rule" or set(cells[0]) <= {"-", ":"}:
+            continue
+        review_cell = cells[-1]
+        if review_cell.lower() == "retired":
+            continue
+        match = _REVIEW_DATE_RE.search(review_cell)
+        if not match:
+            continue
+        try:
+            due = date.fromisoformat(match.group(1))
+        except ValueError:
+            continue
+        if due < as_of:
+            overdue.append((cells[0], match.group(1)))
+    return overdue
+
+
+def report(
+    prs: list[Row],
+    runs: list[Row],
+    start: datetime,
+    end: datetime,
+    *,
+    overdue_rules: Sequence[tuple[str, str]] = (),
+) -> str:
     pr_by_branch: dict[tuple[str, str], list[Row]] = defaultdict(list)
     pr_by_number = {pr["number"]: pr for pr in prs}
     for pr in prs:
@@ -323,6 +361,15 @@ def report(prs: list[Row], runs: list[Row], start: datetime, end: datetime) -> s
                 for stage in sorted(seconds)
             ),
             f"| Total | {seconds.total() / 3600:.2f} | {wasted_seconds.total() / 3600:.2f} |",
+            *(
+                [
+                    "",
+                    f"- Overdue process-rule reviews ({len(overdue_rules)} as of {end:%Y-%m-%d}):",
+                    *(f"  - `{due}`: {rule}" for rule, due in overdue_rules),
+                ]
+                if overdue_rules
+                else []
+            ),
             "",
             "Merged PRs are sampled by merge date; rework is sampled by event date on PRs into `main`. "
             "Head changes are inferred from PR area runs and force-push events. A re-certification "
@@ -578,7 +625,8 @@ def main() -> None:
     end = midnight - timedelta(days=midnight.weekday())
     start = end - timedelta(days=7)
     prs, runs = collect(ReportGitHub(args.repository), start, end)
-    print(report(prs, runs, start, end))
+    overdue = overdue_process_rules(ROOT / "docs" / "process_rules.md", end.date())
+    print(report(prs, runs, start, end, overdue_rules=overdue))
 
 
 if __name__ == "__main__":

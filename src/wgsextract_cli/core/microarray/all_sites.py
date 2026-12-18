@@ -74,7 +74,7 @@ def all_sites_target(
     path = Path(library, *ALL_SITES_DIR, all_sites_name(tag, prefixed))
     if not (read_scope.may_follow(path) and path.is_file()):
         raise UsageError(
-            f"The reference library has no {path.name}. Run 'wgsextract ref "
+            f"The reference library has no {path.name}. Run 'wgsextract data get "
             "bootstrap' (Reference page) to install or update it."
         )
     return str(path)

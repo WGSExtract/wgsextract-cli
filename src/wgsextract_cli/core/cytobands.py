@@ -185,13 +185,13 @@ def install_cytobands(
         command = repair_command or shlex.join(
             [
                 "wgsextract",
-                "ref",
+                "data",
+                "get",
                 "cytobands",
                 "--build",
                 build,
                 "--ref",
                 str(reflib),
-                "--download",
             ]
         )
         raise DownloadRequired(

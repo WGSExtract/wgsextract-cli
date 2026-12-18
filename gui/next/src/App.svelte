@@ -76,7 +76,7 @@
   import { useLanguage } from "./settings/language.svelte.ts";
   import ServerRecovery from "./settings/ServerRecovery.svelte";
   import * as toolSettingsRoutes from "./settings/dependency-route.ts";
-  import { installAllowed } from "./settings/setup-run.ts";
+  import { installAllowed, shouldQueueStartupAutoRunSetup } from "./settings/setup-run.ts";
   import { useUpdates } from "./settings/updates.svelte.ts";
   import { registerUnauthorizedHandler } from "./desktop-api.ts";
   import { desktop, desktopToken, isAuthStatusError, type DesktopSettings, type Theme } from "./settings/api.ts";
@@ -144,6 +144,7 @@
   let refreshing = $state(false);
   let refreshError = $state(false);
   let desktopSettings = $state<DesktopSettings>();
+  let pendingAutoRunSetup = $state(false);
   const remote = $derived(Boolean(remoteSession) || desktopSettings?.remote === true);
   let desktopError = $state(false);
   let desktopSettingsStatus = $state<"loading" | "ready" | "error">("loading");
@@ -466,6 +467,9 @@
       }
       if (initial && parsed.isLibrary && desktopSettings.network.consent === "pending") {
         navigate("setup", { replace: true });
+      } else if (shouldQueueStartupAutoRunSetup({ initial, remote, settings: desktopSettings })) {
+        pendingAutoRunSetup = true;
+        if (parsed.isLibrary) navigate("setup", { replace: true });
       }
     } catch (reason) {
       if (remoteSession && isAuthStatusError(reason)) remoteSignOut?.signOut(true);
@@ -759,6 +763,10 @@
         update={updates.visible}
         checkUpdate={updates.checkManual}
         recovered={afterSetup}
+        autoRunSetup={pendingAutoRunSetup}
+        consumeAutoRunSetup={() => {
+          pendingAutoRunSetup = false;
+        }}
         canAdd={canEdit}
         {remoteSignOut}
       />

@@ -724,8 +724,8 @@ def test_1591_gnomad_mirror_feeder_only_requires_network_for_missing_raw_parts(
             )
             part.unlink()
 
-    result = api.ref.gnomad(
-        api.RefGnomadParams(ref=library, release="4.1", network=mode, download=True),
+    result = api.data.get(
+        api.DataGetParams(dataset="gnomad", ref=library, release="4.1", network=mode),
         check=False,
     )
     table = library / "downloads/gnomad_hg38.tsv.gz"
@@ -770,9 +770,9 @@ def test_1213_cancelled_gnomad_disconnects_stalled_download(
 
     def build():
         result.append(
-            api.ref.gnomad(
-                api.RefGnomadParams(
-                    ref=tmp_path, release="4.1", threads=1, download=True
+            api.data.get(
+                api.DataGetParams(
+                    dataset="gnomad", ref=tmp_path, release="4.1", threads=1
                 ),
                 cancel=cancel,
                 check=False,
@@ -829,11 +829,11 @@ def test_1213_cli_sigterm_disconnects_gnomad(source, tmp_path):
             "-c",
             script,
             source.url_for("upstream"),
-            "ref",
+            "data",
+            "get",
             "gnomad",
             "--release",
             "4.1",
-            "--download",
             "--threads",
             "1",
             "--ref",

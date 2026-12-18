@@ -33,7 +33,7 @@ LOG_MESSAGES = {
     "vcf_calling_clair3": "Calling variants using Clair3 to {output}",
     "vcf_clinvar_start": "Annotating VCF with ClinVar data: {input}",
     "vcf_clinvar_resolve": "Auto-resolved ClinVar VCF: {path}",
-    "vcf_clinvar_missing": "ClinVar VCF not found. Please run 'ref clinvar' first.",
+    "vcf_clinvar_missing": "ClinVar VCF not found. Please run 'data get clinvar' first.",
     "vcf_clinvar_filtering": "Filtering for Pathogenic/Likely Pathogenic variants to {output}",
     "vcf_clinvar_done": "ClinVar annotation and filtering complete: {output}",
     "vcf_revel_start": "Annotating VCF with REVEL scores: {input}",
@@ -42,7 +42,7 @@ LOG_MESSAGES = {
     "vcf_revel_done": "REVEL annotation and filtering complete: {output}",
     "vcf_phylop_start": "Annotating VCF with PhyloP conservation scores: {input}",
     "vcf_phylop_resolve": "Auto-resolved PhyloP file: {path}",
-    "vcf_phylop_missing": "PhyloP data file not found. Please provide with --phylop-file or run 'wgsextract ref phylop' to download phylop_<build>.bw into the reference library's 'downloads/' folder.",
+    "vcf_phylop_missing": "PhyloP data file not found. Please provide with --phylop-file or run 'wgsextract data get phylop' to download phylop_<build>.bw into the reference library's 'downloads/' folder.",
     "vcf_phylop_done": "PhyloP annotation and filtering complete: {output}",
     "vcf_cadd_start": "Annotating VCF with CADD scores: {input}",
     "vcf_cadd_resolve": "Auto-resolved CADD file: {path}",
@@ -55,11 +55,11 @@ LOG_MESSAGES = {
     "vcf_gerp_done": "GERP annotation and filtering complete: {output}",
     "vcf_gnomad_missing": "gnomAD data file not found.",
     "vcf_gnomad_done": "gnomAD annotation complete: {output}",
-    "vcf_spliceai_missing": "SpliceAI data file not found. Please run 'ref spliceai' first.",
+    "vcf_spliceai_missing": "SpliceAI data file not found. Please run 'data get spliceai' first.",
     "vcf_spliceai_done": "SpliceAI annotation complete: {output}",
-    "vcf_alphamissense_missing": "AlphaMissense data file not found. Please run 'ref alphamissense' first.",
+    "vcf_alphamissense_missing": "AlphaMissense data file not found. Please run 'data get alphamissense' first.",
     "vcf_alphamissense_done": "AlphaMissense annotation complete: {output}",
-    "vcf_pharmgkb_missing": "PharmGKB data file not found. Please run 'ref pharmgkb' first.",
+    "vcf_pharmgkb_missing": "PharmGKB data file not found. Please run 'data get pharmgkb' first.",
     "vcf_pharmgkb_grch38_only": (
         "PharmGKB annotations are placed on GRCh38, but this VCF is {build}. "
         "Lift it to GRCh38 or pass a {build} table with --pharmgkb-file."

@@ -1063,7 +1063,7 @@ func (p *numParser) parseFactor() (float64, bool) {
 	return v, true
 }
 
-// FormatGB formats gigabytes matching gui/app/web/src/server/paths.ts.
+// FormatGB formats gigabytes for Classic UI template expansion.
 func FormatGB(value float64) string {
 	if value >= 100 {
 		return fmt.Sprintf("%.0f", value)

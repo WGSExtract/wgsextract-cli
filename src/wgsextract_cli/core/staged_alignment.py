@@ -47,6 +47,7 @@ from wgsextract_cli.core.process_registry import (
     proc_registry,
     wait_for_process,
 )
+from wgsextract_cli.core.resource_policy import samtools_thread_args
 from wgsextract_cli.core.results import current_result, fingerprint, warn
 from wgsextract_cli.core.step_identity import file_identity
 from wgsextract_cli.core.temp_directory import configured_temp_directory
@@ -411,11 +412,8 @@ def run_staged_alignment(
                                 "-@",
                                 compression_threads,
                                 "-b",
-                                *(
-                                    ["--output-fmt-option", "level=1"]
-                                    if fmt == "CRAM" and output_profile == "fast"
-                                    else []
-                                ),
+                                "--output-fmt-option",
+                                "level=1",
                                 "--no-PG",
                                 "-o",
                                 partial,
@@ -446,7 +444,14 @@ def run_staged_alignment(
             if not complete:
                 run_pipeline(
                     [
-                        [samtools, "view", "-h", "--no-PG", raw],
+                        [
+                            samtools,
+                            "view",
+                            *samtools_thread_args(compression_threads),
+                            "-h",
+                            "--no-PG",
+                            raw,
+                        ],
                         [samblaster],
                         [
                             *worker,

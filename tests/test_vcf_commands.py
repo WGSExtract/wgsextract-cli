@@ -995,7 +995,7 @@ def test_annotate_vcf_per_contig_threads_match_single_process(tmp_path):
 def test_missing_annotation_resource_raises():
     from wgsextract_cli.commands.vcf.annotation_helpers import require_annotation_file
 
-    with pytest.raises(WGSExtractError, match="wgsextract ref revel"):
+    with pytest.raises(WGSExtractError, match="wgsextract data get revel"):
         require_annotation_file(None, "vcf_revel_missing", "revel")
 
 

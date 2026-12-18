@@ -34,7 +34,7 @@ const (
 
 var defaultUsersWorkspaceRe = regexp.MustCompile(`^~/([A-Za-z0-9_][A-Za-z0-9_.-]*)$`)
 
-// BundleUninstallOptions configures RunBundleUninstall (matching bundle-uninstall-cli.ts).
+// BundleUninstallOptions configures RunBundleUninstall.
 type BundleUninstallOptions struct {
 	AppDataName     string
 	PrintWorkspace  bool
@@ -352,8 +352,8 @@ func removeExcept(directory string, kept []string) error {
 	return nil
 }
 
-// RunBundleUninstall executes a bundle's uninstall steps and cleans up workspaces/app data,
-// matching gui/app/web/src/server/bundle-uninstall-cli.ts. Returns exit code (0 or 1).
+// RunBundleUninstall executes a bundle's uninstall steps and cleans up workspaces/app data.
+// Returns exit code (0 or 1).
 func RunBundleUninstall(ctx context.Context, opts BundleUninstallOptions) (int, error) {
 	stdout := opts.Stdout
 	if stdout == nil {
@@ -559,7 +559,7 @@ func RunBundleUninstall(ctx context.Context, opts BundleUninstallOptions) (int, 
 	return 0, nil
 }
 
-// ParseUninstallArgs parses bundle-uninstall-cli.ts style flags in any order.
+// ParseUninstallArgs parses `wgsextractd uninstall-bundle` flags in any order.
 func ParseUninstallArgs(argv []string) (BundleUninstallOptions, error) {
 	const usage = "Usage: wgsextractd uninstall-bundle [--app-data-name <name>] [--print-workspace] [--remove-workspace] [--remove-app-data] <bundle>"
 	var opts BundleUninstallOptions

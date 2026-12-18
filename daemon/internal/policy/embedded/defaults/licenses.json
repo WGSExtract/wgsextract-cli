@@ -319,6 +319,17 @@
       "summary": "CC-BY-SA (Thomas Krahn / YSEQ); attribution and share-alike required.",
       "use_status": "verified"
     },
+    "yleaf_theytree": {
+      "allowed_use": ["personal", "academic", "commercial"],
+      "attribution": "TheYtree (https://www.theytree.com), DOI 10.5281/zenodo.23127326",
+      "commercial_status": "allowed",
+      "license": "CC-BY-4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "redistributable": true,
+      "restrictions": "Separate data module, not part of WGS Extract; attribution and indication of changes required.",
+      "summary": "CC-BY-4.0 (TheYtree, DOI 10.5281/zenodo.23127326); separate data modules, attribution required.",
+      "use_status": "verified"
+    },
     "yleaf_ybrowse_positions": {
       "allowed_use": ["personal", "academic", "commercial"],
       "attribution": "YBrowse snps_hg38.csv, CC-BY-SA Thomas Krahn YSEQ (2022)",

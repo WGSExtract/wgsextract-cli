@@ -201,12 +201,21 @@ def _library_template(
 def test_1458_acmg_data_requires_opt_in_even_for_remote_size_probes(
     publishers, library
 ):
-    preview = api.ref.acmg_data(_params(library, dry_run=True, download=False))
+    preview = api.data.get(_params(library, dry_run=True))
     assert "UCSC RepeatMasker" in preview.text
-    result = api.ref.acmg_data(_params(library, download=False), check=False)
+    result = api.data.check(
+        api.DataCheckParams(
+            dataset="acmg-data",
+            ref=library[0],
+            chromosomes="chr1",
+            spliceai_file=library[1],
+        ),
+        check=False,
+    )
     assert result.exit_code != 0 and result.error
     assert (
-        "RepeatMasker" in result.error.message and "--download" in result.error.message
+        "RepeatMasker" in result.error.message
+        and "data get acmg-data" in result.error.message
     )
     assert publishers.requests == []
 
@@ -228,7 +237,7 @@ def test_1458_bp3_and_region_flags_reach_fastvep(
             dest_url=publishers.url_for(""),
         )
     else:
-        api.ref.acmg_data(_params(library, site_data=site_data))
+        api.data.get(_params(library, site_data=site_data))
     template = (FIXTURES / "in_vep.vcf").read_text(encoding="utf-8")
     extra = (
         "1\t1023\t.\tTGTG\tT\t50\tPASS\t.\tGT\t0/1\n"
@@ -298,6 +307,6 @@ def test_1458_restoring_the_same_track_does_not_stream_gnomad_again(
     # A track-index repair fits, but rebuilding all of the gnomAD work does not.
     monkeypatch.setattr(shutil, "disk_usage", lambda _: SimpleNamespace(free=2_000_000))
     publishers.requests.clear()
-    api.ref.acmg_data(_params(library))
+    api.data.get(_params(library))
     assert index.is_file()
     assert publishers.gets() == []

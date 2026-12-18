@@ -193,6 +193,89 @@
           }
         }
       }
+    },
+    "theytree": {
+      "name": "TheYtree",
+      "version": "v0.0.26",
+      "date": "2026-12-01",
+      "license": "CC-BY-4.0",
+      "source": "https://zenodo.org/records/23127326",
+      "doi": "10.5281/zenodo.23127326",
+      "terms": "TheYtree v0.0.26 (10.5281/zenodo.23127326) is licensed under CC BY 4.0.",
+      "builds": [
+        "hg19",
+        "hg38",
+        "t2t"
+      ],
+      "data": "modules",
+      "tree": "tree.json",
+      "positions": "positions/{build}.txt",
+      "positions_ancient": "positions/{build}_ancient.txt",
+      "qc": "none",
+      "modules": {
+        "tree": {
+          "folder": "theytree-tree",
+          "license": "CC-BY-4.0",
+          "source": "TheYtree v0.0.26 (10.5281/zenodo.23127326)",
+          "notice": "TheYtree (https://www.theytree.com), v0.0.26, DOI 10.5281/zenodo.23127326, CC BY 4.0.",
+          "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/yleaf-theytree-v0.0.26-1/theytree-tree-v0.0.26.tar.gz",
+          "sha256": "1b2069404955a5930cb8e4c1267ef7f10c41f7a39043d5140e965a5b3263bfb1",
+          "size": 395106,
+          "files": {
+            "NOTICE-TheYtree.md": {
+              "size": 503,
+              "sha256": "d062743787c7701a1269a0f38635110a5ff3e38b01554e5ab3377614e5993ef0"
+            },
+            "audit.json": {
+              "size": 1016,
+              "sha256": "cbd679221f20169479ffe15c28bb1cf010b08945091f1bb0ee02cdd69b7789e6"
+            },
+            "tree.json": {
+              "size": 1925475,
+              "sha256": "027740f8f8dfbc315e84ee16dffd323397fa789b61372cea7097a5fd400c6265"
+            }
+          }
+        },
+        "positions": {
+          "folder": "theytree-positions",
+          "license": "CC-BY-4.0",
+          "source": "TheYtree v0.0.26 (10.5281/zenodo.23127326)",
+          "notice": "TheYtree (https://www.theytree.com), v0.0.26, DOI 10.5281/zenodo.23127326, CC BY 4.0.",
+          "url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/yleaf-theytree-v0.0.26-1/theytree-positions-v0.0.26.tar.gz",
+          "sha256": "39d4a4e386b4111139937f90a51d3c9d336a250dce2cd4cb3610227180226221",
+          "size": 21111616,
+          "files": {
+            "NOTICE-TheYtree.md": {
+              "size": 503,
+              "sha256": "d062743787c7701a1269a0f38635110a5ff3e38b01554e5ab3377614e5993ef0"
+            },
+            "positions/hg19.txt": {
+              "size": 14205649,
+              "sha256": "7fc968c73c2d5443940010166c6e64b622c293cae2837cfd7073d07d04379836"
+            },
+            "positions/hg19_ancient.txt": {
+              "size": 9023143,
+              "sha256": "f7b41489c0141a0d81cf7583d1e5893904f84135fe621efef6d9775053f77df7"
+            },
+            "positions/hg38.txt": {
+              "size": 14222029,
+              "sha256": "cd7938d1af2959b91c37cde6fae256e212f10fe5340ad082448c722efe941e62"
+            },
+            "positions/hg38_ancient.txt": {
+              "size": 9032997,
+              "sha256": "4816fd1fac5a603f0495effcd0d0df69ac1258740f9a2c27f8ef3c13f2b81808"
+            },
+            "positions/t2t.txt": {
+              "size": 14551255,
+              "sha256": "1bc2fcb9d40c5bbbaa4d8e0f75765dd09d66564a2e9bbfc7f9be95ae0f95227a"
+            },
+            "positions/t2t_ancient.txt": {
+              "size": 9292839,
+              "sha256": "65a9cefa458043a9a61777a9a8e1ffbe9f794a306ac1d4c7ca90875008535bc3"
+            }
+          }
+        }
+      }
     }
   }
 }

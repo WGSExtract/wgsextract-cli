@@ -122,7 +122,9 @@ export function active(job: Job) {
 const backgroundProbeOps = new Set([
   "ref/status",
   "ref/list",
-  "ref/recheck",
+  "data/status",
+  "data/list",
+  "data/recheck",
   "tools/list",
   "tools/check",
   "library/list",

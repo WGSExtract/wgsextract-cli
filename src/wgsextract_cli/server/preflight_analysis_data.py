@@ -287,7 +287,7 @@ def _microarray_bootstrap_missing(
 ) -> list[Asset]:
     """A vendor-kit run needs reference bootstrap v1's templates, targets and
     chains, and an hg38 AADR run its GRCh37->GRCh38 chain. Nothing is
-    downloaded for them: the run is blocked until ``ref bootstrap`` (#2609)."""
+    downloaded for them: the run is blocked until ``data get bootstrap`` (#2609)."""
     from wgsextract_cli.core.liftover_chains import MISSING_CHAIN_HINT
     from wgsextract_cli.core.microarray.aadr import (
         aadr_panel,
@@ -317,7 +317,7 @@ def _microarray_bootstrap_missing(
 
 
 def _bootstrap_asset(label: str) -> Asset:
-    """Missing bootstrap data: the label says to run `ref bootstrap`; a
+    """Missing bootstrap data: the label says to run `data get bootstrap`; a
     microarray run never downloads it (#2609)."""
     return Asset(label.rstrip("."))
 
@@ -547,10 +547,19 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
     """Name prerequisites that can be detected without opening sample reads."""
     if isinstance(params, LineageMtParams):
         filled_mt = with_config_defaults(params)
+        if filled_mt.tree_file is not None:
+            try:
+                haplogrep_trees.file_tree(filled_mt.tree_file)
+            except WGSExtractError as error:
+                return [Asset(str(error))]
+            return []
         library = haplogrep_trees.reference_library_for(filled_mt.ref)
         missing_mt: list[Asset] = []
         try:
             for tid in haplogrep_trees.selected_tree_ids(filled_mt.tree):
+                if tid not in haplogrep_trees.MANIFEST["trees"]:
+                    haplogrep_trees.custom_tree_spec(tid)
+                    continue
                 tree = haplogrep_trees.tree_location(tid, library)
                 meta = haplogrep_trees.MANIFEST["trees"][tree.id]
                 if not _cached(tree.path.parent, meta["files"]):
@@ -687,9 +696,7 @@ def analysis_data_diagnostics(
             hint = "Make the scoring file available on this device to check if these references are needed."
             severity: Literal["error", "warning"] = "warning"
         elif target and target["kind"] == "resource":
-            hint = (
-                f"Install {target['label']} first with 'wgsextract ref {target['id']}'."
-            )
+            hint = f"Install {target['label']} first with 'wgsextract data get {target['id']}'."
             if name == "annotate/chain":
                 from wgsextract_cli.api.vcf_specs.annotations import (
                     MANDATORY_CHAIN_TRACKS,

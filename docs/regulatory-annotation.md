@@ -3,7 +3,7 @@
 Install the opt-in GRCh38 track, then annotate a coordinate-sorted VCF or BCF:
 
 ```sh
-wgsextract ref regulatory --source screen --build hg38 --download
+wgsextract data get regulatory --source screen --build hg38 --download
 wgsextract annotate regulatory --input sample.vcf.gz
 wgsextract vcf export --input regulatory_annotated.vcf.gz
 ```
@@ -24,7 +24,7 @@ Credit: the ENCODE Project and [SCREEN cCRE Registry v4](https://screen.wenglab.
 The [ENCODE data release policy](https://www.genome.ucsc.edu/ENCODE/terms.html)
 allows unrestricted use of released data.
 
-On an offline machine, use `wgsextract ref regulatory --bed GRCh38-cCREs.bed`
+On an offline machine, use `wgsextract data get regulatory --bed GRCh38-cCREs.bed`
 instead. The file may be gzip-compressed and must have the six SCREEN v4
 columns (chromosome, zero-based start, exclusive end, DHS accession, cCRE
 accession, class), with each chromosome grouped and sorted by start. Only

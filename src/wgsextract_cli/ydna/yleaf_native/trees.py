@@ -34,15 +34,18 @@ from . import data as _data
 from .data import ensure_data, extract_archive, verified
 from .predict import QcRules
 
-_MODULE_POLICY_LICENSES: dict[str, str] = {
-    "tree": "yleaf_yfull_tree",
-    "positions": "yleaf_ybrowse_positions",
-    "polarity": "yleaf_ybrowse_positions",
+_MODULE_POLICY_LICENSES: dict[tuple[str, str], str] = {
+    ("yfull", "tree"): "yleaf_yfull_tree",
+    ("yfull", "positions"): "yleaf_ybrowse_positions",
+    ("theytree", "tree"): "yleaf_theytree",
+    ("theytree", "positions"): "yleaf_theytree",
+    ("ftdna", "polarity"): "yleaf_ybrowse_positions",
+    ("isogg", "polarity"): "yleaf_ybrowse_positions",
 }
 
 
-def _module_license(module: str, spec: dict[str, Any]) -> str:
-    policy_id = _MODULE_POLICY_LICENSES.get(module)
+def _module_license(tree_id: str, module: str, spec: dict[str, Any]) -> str:
+    policy_id = _MODULE_POLICY_LICENSES.get((tree_id, module))
     if policy_id is not None:
         return resource_license(policy_id).license
     return str(spec["license"]) if spec.get("license") else ""
@@ -148,8 +151,12 @@ def tree_metadata(tree_id: str) -> dict[str, Any]:
     return meta
 
 
-def qc_rules(profile: str, data: Path) -> QcRules:
+def qc_rules(profile: str, data: Path | None) -> QcRules:
     """``profile``'s QC1 backbone tables in Yleaf's data folder ``data``."""
+    if profile == "none":
+        return QcRules()
+    if data is None:
+        raise WGSExtractError(f"Yleaf QC profile {profile!r} requires Yleaf data.")
     rules = MANIFEST["qc"][profile]
     tables = data / "hg_prediction_tables"
     return QcRules(
@@ -162,6 +169,8 @@ def qc_rules(profile: str, data: Path) -> QcRules:
 
 def shared_qc_rules(profile: str, library: Path | None = None) -> QcRules:
     """``qc_rules`` in Yleaf's build-independent tables, downloaded if missing."""
+    if profile == "none":
+        return QcRules()
     return qc_rules(profile, ensure_data(None, library))
 
 
@@ -322,24 +331,27 @@ def tree_download_assets(
 
     meta = tree_metadata(tree_id)
     modular = meta["data"] == "modules"
+    needs_yleaf_qc = not modular or meta.get("qc") != "none"
     base = Path(library or resolve_reference_library())
     assets = manifest()
     archives = assets["archives"]
     data_root = archive_root(assets, base)
-    prediction = archives["hg_prediction_tables"]
-    found: list[TreeDownloadAsset] = [
-        TreeDownloadAsset(
-            label="Yleaf prediction tables",
-            url=str(prediction["url"]),
-            archive=data_root / Path(prediction["url"]).name,
-            extract_root=data_root,
-            files=prediction["files"],
-            size=prediction["size"]
-            if isinstance(prediction.get("size"), int)
-            else None,
-            licenses=_archive_licenses(prediction["files"]),
+    found: list[TreeDownloadAsset] = []
+    if needs_yleaf_qc:
+        prediction = archives["hg_prediction_tables"]
+        found.append(
+            TreeDownloadAsset(
+                label="Yleaf prediction tables",
+                url=str(prediction["url"]),
+                archive=data_root / Path(prediction["url"]).name,
+                extract_root=data_root,
+                files=prediction["files"],
+                size=prediction["size"]
+                if isinstance(prediction.get("size"), int)
+                else None,
+                licenses=_archive_licenses(prediction["files"]),
+            )
         )
-    ]
     if not modular:
         builds = (build,) if build in BUILDS else BUILDS
         for key in builds:
@@ -357,7 +369,7 @@ def tree_download_assets(
             )
     for module in required_modules(tree_id, use_panel=use_panel):
         spec = meta["modules"][module]
-        licence = _module_license(module, spec)
+        licence = _module_license(tree_id, module, spec)
         found.append(
             TreeDownloadAsset(
                 label=f"{tree_id} {module}",
@@ -452,13 +464,18 @@ def ensure_tree(
         return ensure_custom_tree(tree_id, build, library, panel)
     meta = tree_metadata(tree_id)
     modular = meta["data"] == "modules"
-    # Modules carry the tree and marker tables; Yleaf's archive supplies QC1's.
-    data = ensure_data(None if modular else build, library)
+    needs_yleaf_data = not modular or meta.get("qc") != "none"
+    # Modules carry the tree and marker tables; Yleaf's archive supplies QC1's
+    # when the tree uses a Yleaf QC profile.
+    data = (
+        ensure_data(None if modular else build, library) if needs_yleaf_data else None
+    )
     resolved_modules = {
         module: ensure_module(tree_id, module, library)
         for module in required_modules(tree_id, use_panel=bool(panel))
     }
     tree_root = resolved_modules["tree"] if modular else data
+    assert tree_root is not None
     root: Path | None = resolved_modules.get("positions") if modular else data
     tables = {
         key: {b: root / meta[key].format(build=b) for b in meta["builds"]}

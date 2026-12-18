@@ -26,7 +26,9 @@ from wgsextract_cli.core.artifacts import (
     unrecorded_output,
 )
 from wgsextract_cli.core.config import config_args
-from wgsextract_cli.core.haplogrep_trees import configured_tree_spec
+from wgsextract_cli.core.haplogrep_trees import (
+    configured_tree_step as configured_mt_tree_step,
+)
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.annotation_resolver import (
     require_annotation_fingerprint_access,
@@ -402,7 +404,7 @@ def run_vcf_workflow(
             "annotation_skipped",
             f"Skipping annotation and discovery for {Path(vcf_path).name}: "
             f"no annotation data is installed for {anns}. Download it with "
-            "'wgsextract ref clinvar' (and the other 'ref' annotation commands).",
+            "'wgsextract data get clinvar' (and the other 'ref' annotation commands).",
             annotation=anns,
             reason="no annotation data installed",
             path=str(vcf_path),
@@ -599,8 +601,8 @@ def run_bam_chain(
         tree_inputs: dict[str, str] = {}
         if name == "mt-haplogroup":
             tools.append("haplogrep3")
-            # The configured tree and its pin shape the call, too.
-            params["tree"] = configured_tree_spec()
+            # The configured tree, its pin, and custom bundle files shape the call.
+            params["tree"], tree_inputs = configured_mt_tree_step()
         else:
             from wgsextract_cli.ydna.yleaf_native.custom_trees import (
                 configured_tree_step,

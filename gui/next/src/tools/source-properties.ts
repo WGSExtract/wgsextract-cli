@@ -14,9 +14,6 @@ const SKIP_OPERATIONS = new Set([
   "library/facts/detect-sex",
   "library/set",
   "dev/fake-data",
-  "vep/download",
-  "vep/delete",
-  "vep/verify",
 ]);
 
 const EXACT_GRCH38 = new Set([
@@ -192,7 +189,7 @@ export function inferredToolProperties(input: {
   rows?: readonly PresentedField[];
 }): Record<string, string> {
   const { op, schema, library, rows } = input;
-  if (SKIP_OPERATIONS.has(op) || op.startsWith("ref/")) return {};
+  if (SKIP_OPERATIONS.has(op) || op.startsWith("ref/") || op.startsWith("data/")) return {};
 
   const resolved =
     !input.file && input.path && library

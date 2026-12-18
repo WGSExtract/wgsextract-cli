@@ -24,7 +24,7 @@ function W([string]$Name, [string[]]$CliArgs) {
 
 W "help" @("--help")
 W "deps" @("tools", "check")
-W "bootstrap" @("ref", "bootstrap", "--ref", (Join-Path $Out "reference"))
+W "bootstrap" @("data", "get", "bootstrap", "--ref", (Join-Path $Out "reference"))
 # The truncated mini genome cannot infer HG00096's known male sex.
 W "sample_sex" @("library", "facts", "set", "--input", $BAM, "--sex", "Male")
 W "info" @("inspect", "--input", $BAM, "--ref", $REF, "--outdir", (Join-Path $Out "info"), "--detailed")

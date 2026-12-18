@@ -130,7 +130,7 @@ def _list_targets(params: MicroarrayLiftoverParams) -> None:
             "ready": "available",
             "same": "the input is already on this build",
             "unavailable": "no liftOver chain leads here",
-            "missing": "needs 'wgsextract ref bootstrap': "
+            "missing": "needs 'wgsextract data get bootstrap': "
             + ", ".join(c.name for c in status.missing),
         }[status.state]
         human_output(f"  {BUILD_NAMES[status.target]:<20} {note}")

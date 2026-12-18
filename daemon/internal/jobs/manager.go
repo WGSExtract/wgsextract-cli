@@ -20,9 +20,9 @@ import (
 )
 
 const (
-	// MaxFinishedJobs matches MAX_FINISHED_JOBS in src/wgsextract_cli/server/jobs.py.
+	// MaxFinishedJobs bounds the in-memory finished job cache.
 	MaxFinishedJobs = 128
-	// DefaultCancelGrace matches CANCEL_GRACE_SECONDS in src/wgsextract_cli/server/jobs.py.
+	// DefaultCancelGrace is the grace period before force-killing a cancelled job.
 	DefaultCancelGrace = 30 * time.Second
 	// DefaultKillGrace bounds SIGTERM -> SIGKILL escalation during process-tree termination.
 	DefaultKillGrace = 3 * time.Second
@@ -298,7 +298,7 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 		seq:                  history.MaxSeq(),
 	}
 	m.cond = sync.NewCond(&m.mu)
-	// Run an initial retention pass on startup just like jobs.py.
+	// Run an initial history retention pass on startup.
 	m.history.Prune(m.canReleaseHistory)
 	return m, nil
 }
@@ -2318,7 +2318,7 @@ func (m *Manager) launchWorker(mj *managedJob, aw *activeWorker, recSnapshot *Jo
 		return
 	}
 
-	// Persist running record before delivering request (matching jobs.py).
+	// Persist running record before delivering request to the worker.
 	_ = saveRecordInRoot(m.history.Root(), recSnapshot)
 
 	<-aw.stdinLock

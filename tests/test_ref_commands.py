@@ -35,8 +35,10 @@ from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import fast_bgzip, fast_bgzip_index
 from wgsextract_cli import api
 from wgsextract_cli.api import (
+    DataCheckParams,
+    DataGetParams,
+    DataRemoveParams,
     RefCheckParams,
-    RefGeneMapParams,
     RefGetParams,
     RefIndexParams,
     RefListParams,
@@ -1019,7 +1021,7 @@ def test_issue_825_library_delete_waits_for_no_index_build(tmp_path, genomes):
     ]
 
 
-# --- ref gene-map / resource downloads / bootstrap ------------------------------
+# --- data get gene-map / resource downloads / bootstrap -------------------------
 
 REFGENE_GZ = gzip.compress(
     b"0\tNM_007294\tchr17\t-\t43044294\t43125364\t0\t0\t0\t0\t0\t0\tBRCA1\tcmpl\tcmpl\t0,\n"
@@ -1042,7 +1044,7 @@ def _gene_maps(lib: Path) -> list[str]:
 
 def test_gene_map_command_installs_and_deletes_both_builds(tmp_path, ucsc, capsys):
     # PR #458 review: the success message went to stdout through the API too.
-    api.ref.gene_map(RefGeneMapParams(ref=tmp_path, delete=False))
+    api.data.get(DataGetParams(dataset="gene-map", ref=tmp_path))
     assert capsys.readouterr().out == ""
     assert _gene_maps(tmp_path) == ["genes_hg19.tsv", "genes_hg38.tsv"]
     assert "BRCA1\tchr17\t43044295\t43125364" in (
@@ -1052,7 +1054,7 @@ def test_gene_map_command_installs_and_deletes_both_builds(tmp_path, ucsc, capsy
     with patch.object(
         sys,
         "argv",
-        ["wgsextract", "ref", "gene-map", "--ref", str(tmp_path), "--delete"],
+        ["wgsextract", "data", "remove", "gene-map", "--ref", str(tmp_path)],
     ):
         main()
     assert "Successfully deleted Gene Maps." in capsys.readouterr().out
@@ -1065,7 +1067,7 @@ def test_a_fasta_ref_names_the_library_above_its_genomes_folder(tmp_path, ucsc):
     fasta = tmp_path / "genomes" / "hg38.fa"
     fasta.parent.mkdir()
     fasta.write_text(">chr1\nA\n", encoding="utf-8")
-    api.ref.gene_map(RefGeneMapParams(ref=fasta, delete=False))
+    api.data.get(DataGetParams(dataset="gene-map", ref=fasta))
     assert _gene_maps(tmp_path) == ["genes_hg19.tsv", "genes_hg38.tsv"]
 
 
@@ -1074,11 +1076,11 @@ def test_gene_map_command_reports_failures(tmp_path, ucsc):
     with pytest.raises(
         api.CommandFailed, match="Gene Map download cancelled or failed"
     ):
-        api.ref.gene_map(RefGeneMapParams(ref=tmp_path, delete=False))
+        api.data.get(DataGetParams(dataset="gene-map", ref=tmp_path))
 
     (tmp_path / "downloads" / "genes_hg19.tsv").mkdir()  # can't be unlinked
     with pytest.raises(api.CommandFailed, match="Failed to delete Gene Maps"):
-        api.ref.gene_map(RefGeneMapParams(ref=tmp_path, delete=True))
+        api.data.remove(DataRemoveParams(dataset="gene-map", ref=tmp_path))
 
 
 VCF = (
@@ -1106,8 +1108,7 @@ def _bgzf(tmp_path: Path, text: str, index: bool) -> dict[str, bytes]:
 
 
 def _resource(name: str, **fields):
-    params = getattr(api, f"Ref{name.capitalize()}Params")
-    return getattr(api.ref, name)(params(**fields))
+    return api.data.get(DataGetParams(dataset=name, **fields))
 
 
 @needs_tools("bgzip", "tabix", "bcftools")
@@ -1126,7 +1127,7 @@ def _resource(name: str, **fields):
         ("spliceai", {}, SPLICEAI_URLS, "spliceai_{}.vcf.gz", "vcf-indexed"),
         (
             "gnomad",
-            {"release": "2.1.1", "download": True},
+            {"release": "2.1.1"},
             GNOMAD_URLS,
             "gnomad_{}.vcf.bgz",
             "vcf-bgzf",
@@ -1157,8 +1158,8 @@ def test_resource_commands_install_indexed_files(
     lib = tmp_path / "library"
 
     if command == "gnomad":
-        with pytest.raises(api.CommandFailed, match="missing.*--download"):
-            api.ref.gnomad(api.RefGnomadParams(ref=lib))
+        with pytest.raises(api.CommandFailed, match="missing"):
+            api.data.check(DataCheckParams(dataset="gnomad", ref=lib))
         assert not server.requests
 
     _resource(command, ref=lib, **extra)
@@ -1192,7 +1193,7 @@ def test_pharmgkb_command_builds_its_table(tmp_path, monkeypatch, server):
     monkeypatch.setattr(pharmgkb, "CLINICAL_URL", server.url_for("clinical.zip"))
     monkeypatch.setattr(pharmgkb, "VARIANTS_URL", server.url_for("variants.zip"))
 
-    api.ref.pharmgkb(api.RefPharmgkbParams(ref=tmp_path))
+    api.data.get(DataGetParams(dataset="pharmgkb", ref=tmp_path))
 
     with gzip.open(tmp_path / "downloads" / "pharmgkb_hg38.tsv.gz", "rt", encoding="utf-8") as f:  # fmt: skip
         assert "chr16\t31096368\tC\tT\trs200|VKORC1|1A|Dosage|warfarin" in f.read()
@@ -1203,7 +1204,7 @@ def test_resource_download_failure_names_the_resource(tmp_path, monkeypatch, ser
     for build in CLINVAR_URLS:
         monkeypatch.setitem(CLINVAR_URLS, build, server.url_for(build))
     with pytest.raises(api.CommandFailed, match="ClinVar setup failed"):
-        api.ref.clinvar(api.RefClinvarParams(ref=tmp_path))
+        api.data.get(DataGetParams(dataset="clinvar", ref=tmp_path))
 
 
 def _cadd_hg19() -> list[str]:
@@ -1251,7 +1252,7 @@ def test_failed_bootstrap_does_not_save_the_library(tmp_path, monkeypatch, serve
     reflib = tmp_path / "library"
 
     with pytest.raises(api.CommandFailed, match="bootstrap failed"):
-        api.ref.bootstrap(api.RefBootstrapParams(ref=reflib))
+        api.data.get(DataGetParams(dataset="bootstrap", ref=reflib))
 
     assert len(server.gets()) == 3  # retried
     config.reload_settings()

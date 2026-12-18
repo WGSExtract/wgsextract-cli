@@ -110,7 +110,7 @@ def aadr_installed(reflib_dir: str | None = None) -> bool:
 
 
 def _require_verified(path: Path, expected_sha256: str, label: str) -> Path:
-    hint = f"Run 'wgsextract ref aadr --ref {path.parent.parent}'."
+    hint = f"Run 'wgsextract data get aadr --ref {path.parent.parent}'."
     if not read_scope.may_follow(path):
         raise WGSExtractError(f"{label} is outside the allowed folders: {path}.")
     if not path.is_file():

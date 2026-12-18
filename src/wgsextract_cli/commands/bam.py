@@ -1,8 +1,6 @@
-import gzip
 import logging
 import subprocess
 import tempfile
-import zlib
 from os import fspath
 from pathlib import Path
 
@@ -30,12 +28,12 @@ from wgsextract_cli.core.alignment.publication import (
 from wgsextract_cli.core.alignment.sambamba import run_sam_index
 from wgsextract_cli.core.alignment.samtools_commands import (
     SamtoolsSortLimitError,
-    _use_sambamba,
     alignment_index,
     get_sam_sort_cmd,
     indexed_output,
     regular_files_bytes,
     sort_memory,
+    validate_crai_order,
     written_index,
 )
 from wgsextract_cli.core.dependency_checks import (
@@ -259,8 +257,18 @@ def run_sort(params: ReadsSortParams) -> None:
         *(p for p in (resolved_ref, region if is_region_file(region) else None) if p),
     )
     region_options, regions = samtools_region_args(region)
-    view_cmd = ["samtools", "view", "-uh", "--no-PG", *cram_opt, *region_options,
-                "--", input_path, *regions]  # fmt: skip
+    view_cmd = [
+        "samtools",
+        "view",
+        "-uh",
+        "--no-PG",
+        *samtools_thread_args(threads),
+        *cram_opt,
+        *region_options,
+        "--",
+        input_path,
+        *regions,
+    ]
 
     def sort_and_index() -> None:
         with (
@@ -306,7 +314,9 @@ def run_sort(params: ReadsSortParams) -> None:
                             reader.kill()
                 sort_cmd = sort_command(decoded_bytes)
             run_pipeline([view_cmd, sort_cmd], description="Coordinate sort")
-            if not alignment_index(staged):
+            if fmt == "CRAM":
+                validate_crai_order(Path(written_index(staged)))
+            elif not alignment_index(staged):
                 run_sam_index(staged, threads=threads)
 
     logging.info(LOG_MESSAGES["sorting_file"].format(input=input_path, output=out_file))
@@ -511,59 +521,6 @@ def run_unsort(params: ReadsUnsortParams) -> None:
     )
 
 
-def validate_crai_order(crai_path: Path) -> None:
-    """Reject an inline ``--write-index`` CRAI whose same-reference containers
-    have descending start coordinates (matching HTSlib ``cram_index.c``)."""
-    prev_ref_id = -2
-    prev_start = 0
-    cur_offset: int | None = None
-    cur_ref_id: int | None = None
-    cur_min_start = 0
-
-    def _flush_container() -> None:
-        nonlocal prev_ref_id, prev_start
-        if cur_offset is None:
-            return
-        if cur_ref_id is not None and cur_ref_id >= 0:
-            if prev_ref_id == cur_ref_id and cur_min_start < prev_start:
-                raise WGSExtractError(
-                    "CRAM file is not sorted by chromosome / position; "
-                    "cannot publish CRAM index."
-                )
-            prev_ref_id = cur_ref_id
-            prev_start = cur_min_start
-        else:
-            prev_ref_id = -2
-            prev_start = 0
-
-    try:
-        with gzip.open(crai_path, "rt", encoding="ascii") as stream:
-            for raw_line in stream:
-                line = raw_line.strip()
-                if not line:
-                    continue
-                parts = line.split("\t")
-                if len(parts) < 6:
-                    raise ValueError("Malformed CRAI entry.")
-                ref_id = int(parts[0])
-                start = int(parts[1])
-                offset = int(parts[3])
-                if cur_offset != offset:
-                    _flush_container()
-                    cur_offset = offset
-                    cur_ref_id = ref_id
-                    cur_min_start = start
-                elif cur_ref_id != ref_id:
-                    cur_ref_id = -2
-                elif start < cur_min_start:
-                    cur_min_start = start
-            _flush_container()
-    except WGSExtractError:
-        raise
-    except (OSError, EOFError, zlib.error, ValueError) as exc:
-        raise WGSExtractError(f"Invalid CRAM index {crai_path}: {exc}") from exc
-
-
 def run_to_cram(params: ReadsConvertParams) -> None:
     from wgsextract_cli.core.execution_context import current
 
@@ -657,27 +614,20 @@ def run_to_bam(params: ReadsConvertParams) -> None:
     try:
         with staged_alignment_output(out_file) as staged:
             region_options, regions = samtools_region_args(region)
-            if _use_sambamba():
-                run_command(
-                    ["samtools", "view", "-bh", *cram_opt, "-@", threads, "-o", staged]
-                    + [*region_options, "--", input_path, *regions]
-                )
-                run_sam_index(staged, threads=threads)
-            else:
-                run_command(
-                    [
-                        "samtools",
-                        "view",
-                        "-bh",
-                        "--write-index",
-                        *cram_opt,
-                        "-@",
-                        threads,
-                        "-o",
-                        indexed_output(staged),
-                    ]
-                    + [*region_options, "--", input_path, *regions]
-                )
+            run_command(
+                [
+                    "samtools",
+                    "view",
+                    "-bh",
+                    "--write-index",
+                    *cram_opt,
+                    "-@",
+                    threads,
+                    "-o",
+                    indexed_output(staged),
+                ]
+                + [*region_options, "--", input_path, *regions]
+            )
     except (OSError, subprocess.SubprocessError) as e:
         raise WGSExtractError(f"Conversion to BAM failed: {e}") from e
     current_result().set_reference(resolved_ref)

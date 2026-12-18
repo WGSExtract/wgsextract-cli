@@ -98,7 +98,7 @@ sample declaration.
 
 VEP can't find a complete local annotation cache for the selected engine,
 species, build and release. Correct the cache path if it is already
-installed. Otherwise use the `vep download` command named in the error or
+installed. Otherwise use the `data get vep` command named in the error or
 install the matching cache in [Reference Data](../gui/docs/reference-data.md).
 See [VEP engines and caches](vep-engines.md).
 

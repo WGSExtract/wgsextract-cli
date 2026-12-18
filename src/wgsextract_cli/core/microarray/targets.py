@@ -1,7 +1,7 @@
 """Build a genome-wide microarray target from the chip templates.
 
 A microarray kit is genotyped at its chip's positions. The templates the
-reference library ships (``ref bootstrap``), plus the few the CLI ships, list
+reference library ships (``data get bootstrap``), plus the few the CLI ships, list
 every chip's markers on its native build (GRCh37, but NCBI36 for FTDNA's
 Affymetrix list and 23andMe v2 and GRCh38 for the FTDNA Y lists and SelfDecode),
 lifted to GRCh37 with the bootstrap's Ensembl chains, so their union is the
@@ -253,7 +253,7 @@ def _chain_sha256(path: str, _size: int, _mtime_ns: int) -> str:
 def _warn_unpinned_chain(path: str, name: str) -> None:
     logging.warning(
         f"{path} is not the reference bootstrap's {name} (its SHA-256 differs) "
-        "and no pinned copy was found; using it anyway. Run 'wgsextract ref "
+        "and no pinned copy was found; using it anyway. Run 'wgsextract data get "
         "bootstrap' to restore it if chip markers land in the wrong place."
     )
 

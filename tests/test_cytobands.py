@@ -18,7 +18,7 @@ import pytest
 
 from tests.http_server import RangeServer, serving
 from wgsextract_cli import api
-from wgsextract_cli.api.ref import RefCytobandsParams
+from wgsextract_cli.api.data import DataCheckParams, DataGetParams
 from wgsextract_cli.core import cytobands
 from wgsextract_cli.core.ref_library import downloads
 from wgsextract_cli.main import main
@@ -105,20 +105,18 @@ def test_1148_cytobands_require_explicit_download_and_reuse_offline(
     body = table(build)
     compressed = gzip.compress(body + b"chr1_alt\t0\t50\t\tgneg\n", mtime=0)
     source(monkeypatch, server, build, compressed)
-    params = RefCytobandsParams(ref=tmp_path, build=build)
+    check_params = DataCheckParams(dataset="cytobands", ref=tmp_path, build=build)
     with pytest.raises(api.CommandFailed, match=f"cytobands_{build}.tsv"):
-        api.ref.cytobands(params)
+        api.data.check(check_params)
     assert server.requests == []
-    result = api.ref.cytobands(
-        RefCytobandsParams(ref=tmp_path, build=build, download=True)
-    )
+    result = api.data.get(DataGetParams(dataset="cytobands", ref=tmp_path, build=build))
     target = tmp_path / "downloads" / f"cytobands_{build}.tsv"
     assert target.read_bytes() == body
     assert any(output.role == "reference_resource" for output in result.outputs)
     server.requests.clear()
     manifest = target.parent / "manifests" / f"{target.name}.manifest.json"
     record = manifest.read_bytes()
-    reused = api.ref.cytobands(params)
+    reused = api.data.check(check_params)
     assert not reused.outputs
     assert any(item.path == str(target) for item in reused.inputs)
     assert manifest.read_bytes() == record
@@ -132,21 +130,26 @@ def test_1591_cytoband_network_mode_does_not_replace_download_consent(
 ) -> None:
     body = table("hg38")
     source(monkeypatch, server, "hg38", _compressed_table("hg38"))
-    with pytest.raises(api.CommandFailed, match="--download"):
-        api.ref.cytobands(
-            RefCytobandsParams(ref=tmp_path, network="low", allow_large_download=True)
+    with pytest.raises(api.CommandFailed, match="data get cytobands"):
+        api.data.check(
+            DataCheckParams(
+                dataset="cytobands",
+                ref=tmp_path,
+                network="low",
+                allow_large_download=True,
+            )
         )
     with pytest.raises(api.CommandFailed, match="--network off"):
-        api.ref.cytobands(
-            RefCytobandsParams(
+        api.data.get(
+            DataGetParams(
+                dataset="cytobands",
                 ref=tmp_path,
                 network="off",
-                download=True,
                 allow_large_download=True,
             )
         )
     assert not server.requests
-    api.ref.cytobands(RefCytobandsParams(ref=tmp_path, network="low", download=True))
+    api.data.get(DataGetParams(dataset="cytobands", ref=tmp_path, network="low"))
     assert (tmp_path / "downloads/cytobands_hg38.tsv").read_bytes() == body
     assert "cytoBand.txt.gz" in server.get_paths
 
@@ -181,7 +184,7 @@ def test_1148_malformed_cytoband_download_never_publishes(
 ) -> None:
     source(monkeypatch, server, "hg38", gzip.compress(bad, mtime=0))
     with pytest.raises(api.CommandFailed, match="Invalid cytoband"):
-        api.ref.cytobands(RefCytobandsParams(ref=tmp_path, build="hg38", download=True))
+        api.data.get(DataGetParams(dataset="cytobands", ref=tmp_path, build="hg38"))
     assert not (tmp_path / "downloads" / "cytobands_hg38.tsv").exists()
 
 
@@ -195,12 +198,12 @@ def test_1148_truncated_gzip_and_checksum_mismatch_preserve_installed_bytes(
     compressed = _compressed_table("hg38")
     source(monkeypatch, server, "hg38", compressed[:-8])
     with pytest.raises(api.CommandFailed, match="Invalid cytoband archive"):
-        api.ref.cytobands(RefCytobandsParams(ref=tmp_path, build="hg38", download=True))
+        api.data.get(DataGetParams(dataset="cytobands", ref=tmp_path, build="hg38"))
     assert target.read_bytes() == original
     source(monkeypatch, server, "hg38", compressed)
     server.files["cytoBand.txt.gz"] = compressed[:-1] + b"x"
     with pytest.raises(api.CommandFailed, match="Failed to download"):
-        api.ref.cytobands(RefCytobandsParams(ref=tmp_path, build="hg38", download=True))
+        api.data.get(DataGetParams(dataset="cytobands", ref=tmp_path, build="hg38"))
     assert target.read_bytes() == original
 
 
@@ -212,13 +215,13 @@ def test_1148_cytobands_resume_partial_and_changed_url_cannot_mix_sources(
     compressed = _compressed_table("hg38")
     source(monkeypatch, server, "hg38", compressed, "first.gz")
     server.drops = 10
-    params = RefCytobandsParams(ref=tmp_path, build="hg38", download=True)
+    params = DataGetParams(dataset="cytobands", ref=tmp_path, build="hg38")
     with pytest.raises(api.CommandFailed, match="Failed to download"):
-        api.ref.cytobands(params)
+        api.data.get(params)
     assert list((tmp_path / "downloads").glob("*.partial"))
     server.drops = 0
     source(monkeypatch, server, "hg38", compressed, "second.gz")
-    api.ref.cytobands(params)
+    api.data.get(params)
     assert (tmp_path / "downloads" / "cytobands_hg38.tsv").read_bytes() == table("hg38")
     assert "second.gz" in server.get_paths
     assert not list((tmp_path / "downloads").glob("*.partial*"))
@@ -235,7 +238,7 @@ def test_1153_install_preserves_user_archive_and_public_permissions(
     server.files["user-archive"] = b"user archive"
     api.ref.get(api.RefGetParams(url=server.url_for("user-archive"), out=archive))
     source(monkeypatch, server, "hg38", _compressed_table("hg38"))
-    result = api.ref.cytobands(RefCytobandsParams(ref=tmp_path, download=True))
+    result = api.data.get(DataGetParams(dataset="cytobands", ref=tmp_path))
     target = tmp_path / "downloads" / "cytobands_hg38.tsv"
     assert target.read_bytes() == table("hg38")
     assert archive.read_bytes() == b"user archive"
@@ -323,11 +326,21 @@ def test_1153_cli_repair_hint_keeps_selected_ref_and_config(
     library = tmp_path / "library with 'quotes'"
     config.write_text("", encoding="utf-8")
     with pytest.raises(SystemExit):
-        main(["--config", str(config), "--ref", str(library), "ref", "cytobands"])
+        main(
+            [
+                "--config",
+                str(config),
+                "--ref",
+                str(library),
+                "data",
+                "check",
+                "cytobands",
+            ]
+        )
     error = capsys.readouterr().err
     assert shlex.quote(str(config)) in error
     assert shlex.quote(str(library)) in error
-    assert "--download" in error
+    assert "data get cytobands" in error
 
 
 def test_1153_default_library_ignores_configured_external_fasta(
@@ -348,7 +361,7 @@ def test_1153_default_library_ignores_configured_external_fasta(
     )
     with api.scoped_config(config):
         source(monkeypatch, server, "hg38", _compressed_table("hg38"))
-        api.ref.cytobands(RefCytobandsParams(download=True))
+        api.data.get(DataGetParams(dataset="cytobands"))
         assert (library / "downloads" / "cytobands_hg38.tsv").read_bytes() == table(
             "hg38"
         )
@@ -356,10 +369,10 @@ def test_1153_default_library_ignores_configured_external_fasta(
         target = library / "downloads" / "cytobands_hg38.tsv"
         manifest = target.parent / "manifests" / f"{target.name}.manifest.json"
         record = manifest.read_bytes()
-        main(["--config", str(config), "ref", "cytobands"])
+        main(["--config", str(config), "data", "get", "cytobands"])
         assert str(target) in capsys.readouterr().out
         assert manifest.read_bytes() == record
-        api.ref.cytobands(RefCytobandsParams(ref=fasta, download=True))
+        api.data.get(DataGetParams(dataset="cytobands", ref=fasta))
         assert (
             fasta.parent / "downloads" / "cytobands_hg38.tsv"
         ).read_bytes() == table("hg38")
@@ -391,10 +404,10 @@ def test_1153_viewer_invalid_existing_table_is_repaired(
     target.parent.mkdir()
     target.write_bytes(bad)
     source(monkeypatch, server, "hg38", _compressed_table("hg38"))
-    with pytest.raises(api.CommandFailed, match="--download"):
-        api.ref.cytobands(RefCytobandsParams(ref=tmp_path))
+    with pytest.raises(api.CommandFailed, match="data get cytobands"):
+        api.data.check(DataCheckParams(dataset="cytobands", ref=tmp_path))
     assert not server.requests
-    api.ref.cytobands(RefCytobandsParams(ref=tmp_path, download=True))
+    api.data.get(DataGetParams(dataset="cytobands", ref=tmp_path))
     assert target.read_bytes() == table("hg38")
 
 
@@ -411,7 +424,9 @@ def test_1153_viewer_valid_newlines_and_band_limit_reuse_offline(
     target = tmp_path / "downloads" / "cytobands_hg38.tsv"
     target.parent.mkdir()
     target.write_bytes(body)
-    assert not api.ref.cytobands(RefCytobandsParams(ref=tmp_path)).outputs
+    assert not api.data.check(
+        DataCheckParams(dataset="cytobands", ref=tmp_path)
+    ).outputs
     assert target.read_bytes() == body
 
 
@@ -428,10 +443,10 @@ def test_1153_escaping_table_symlink_can_be_reinstalled(
     except OSError:
         pytest.skip("Symlinks unavailable.")
     source(monkeypatch, server, "hg38", _compressed_table("hg38"))
-    with pytest.raises(api.CommandFailed, match="--download"):
-        api.ref.cytobands(RefCytobandsParams(ref=library))
+    with pytest.raises(api.CommandFailed, match="data get cytobands"):
+        api.data.check(DataCheckParams(dataset="cytobands", ref=library))
     assert not server.requests
-    api.ref.cytobands(RefCytobandsParams(ref=library, download=True))
+    api.data.get(DataGetParams(dataset="cytobands", ref=library))
     assert not target.is_symlink()
     assert target.read_bytes() == outside.read_bytes() == table("hg38")
 
@@ -443,7 +458,9 @@ def test_1141_older_library_cytobands_in_ref_still_validate_offline(tmp_path):
     legacy.parent.mkdir()
     legacy.write_bytes(table("hg38"))
 
-    result = api.ref.cytobands(RefCytobandsParams(ref=tmp_path, build="hg38"))
+    result = api.data.check(
+        DataCheckParams(dataset="cytobands", ref=tmp_path, build="hg38")
+    )
 
     assert any(item.path == str(legacy) for item in result.inputs)
     assert not (tmp_path / "downloads").exists()

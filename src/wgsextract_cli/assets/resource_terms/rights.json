@@ -155,6 +155,15 @@
     },
     {
       "catalog": "yleaf-tree",
+      "entries": ["theytree/tree", "theytree/positions"],
+      "source_url": "https://zenodo.org/records/23127326",
+      "license": "CC-BY-4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "attribution": "TheYtree (https://www.theytree.com), v0.0.26, DOI 10.5281/zenodo.23127326; converted to WGSE's native Yleaf tree and marker table formats. Retain NOTICE-TheYtree.md and identify changes.",
+      "restrictions": "Attribution and indication of changes."
+    },
+    {
+      "catalog": "yleaf-tree",
       "entries": ["yfull/positions", "ftdna/polarity", "isogg/polarity"],
       "source_url": "https://ybrowse.org/gbrowse2/gff/snps_hg38.csv",
       "license": "CC BY-SA (version unspecified)",

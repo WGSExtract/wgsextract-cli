@@ -21,9 +21,8 @@ from wgsextract_cli.core.utils import run_command
 
 
 def needs_tools(*tools: str) -> pytest.MarkDecorator:
-    """Skip unless every tool resolves."""
-    missing = [tool for tool in tools if not get_tool_path(tool)]
-    return pytest.mark.skipif(bool(missing), reason=f"{'/'.join(missing)} missing")
+    """Skip unless every tool resolves (evaluated lazily at test setup, not import time)."""
+    return pytest.mark.needs_tools(*tools)
 
 
 needs_htslib = needs_tools("bcftools", "bgzip", "tabix", "samtools")

@@ -1066,7 +1066,7 @@ def test_installers_record_only_the_files_they_add_or_change(tmp_path):
     before = results.file_snapshot(library)
     (library / "downloads" / "new.vcf.gz").write_text("new", encoding="utf-8")
     (library / ".partial" / "chunk").write_text("work", encoding="utf-8")
-    result = results.CommandResult("ref clinvar")
+    result = results.CommandResult("data get")
     with results.collecting(result):
         changed = results.record_changed_files(library, before, "reference_resource")
     assert [Path(p).name for p in changed] == ["new.vcf.gz"]

@@ -923,7 +923,7 @@ class ReferenceLibrary:
         ):
             self.vep_cache = configured_vep_cache
             return
-        # `vep download` writes into the library, so only its cache is used.
+        # `data get vep` writes into the library, so only its cache is used.
         assert self.root is not None
         for search_dir in [self.root, str(Path(self.root, "vep"))]:
             if Path(search_dir).is_dir() and any(

@@ -93,7 +93,7 @@ var (
 	negNumStartRe    = regexp.MustCompile(`^-\d`)
 )
 
-// ExistingOutputResult mirrors gui/app/web/src/server/existing-output.ts.
+// ExistingOutputResult reports whether an action's declared output already exists on disk.
 type ExistingOutputResult struct {
 	Kind       string          `json:"kind"`
 	Document   *ResultDocument `json:"document,omitempty"`

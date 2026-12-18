@@ -50,6 +50,7 @@
     "licenses.resource.ucsc_liftover_chains.summary": "Cadeias liftOver da UCSC: gratuitas para uso acadêmico, sem fins lucrativos e pessoal; o uso comercial requer licença.",
     "licenses.resource.vep.summary": "Dados abertos conforme o aviso de dados do Ensembl (software VEP sob Apache-2.0); dê crédito ao Ensembl.",
     "licenses.resource.ybrowse.summary": "CC-BY-SA (Thomas Krahn / YSEQ); atribuição e compartilhamento sob a mesma licença obrigatórios.",
+    "licenses.resource.yleaf_theytree.summary": "CC-BY-4.0 (TheYtree, DOI 10.5281/zenodo.23127326); módulos de dados separados, atribuição obrigatória.",
     "licenses.resource.yleaf_ybrowse_positions.summary": "CC-BY-SA (Thomas Krahn / YSEQ); módulo separado de posições de marcadores Y derivado do YBrowse.",
     "licenses.resource.yleaf_yfull_tree.summary": "CC-BY-4.0 (YFull YTree); módulo de dados separado, atribuição obrigatória.",
     "licenses.tool.cyrius.summary": "A licença PolyForm Strict do Cyrius permite somente uso não comercial, sem distribuição nem modificação.",

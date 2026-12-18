@@ -1730,10 +1730,32 @@ def _run_fake_pharmcat_pipeline(
     return 0, "", ""
 
 
-def install_in_process_caller_fakes(monkeypatch: pytest.MonkeyPatch) -> None:
+_REAL_STAND_INS: bool = False
+
+
+def set_real_stand_ins(enabled: bool) -> None:
+    """Toggle ``--real-stand-ins`` mode (disables in-process stand-in interception)."""
+    global _REAL_STAND_INS
+    _REAL_STAND_INS = bool(enabled)
+
+
+def use_real_stand_ins() -> bool:
+    """Return True when ``--real-stand-ins`` disables in-process stand-in fakes."""
+    return _REAL_STAND_INS
+
+
+def install_in_process_caller_fakes(
+    monkeypatch: pytest.MonkeyPatch, *, force: bool = False
+) -> None:
     """Run FakeGatk, FakeClair3, FakeParabricks, FakeDocker, fake nvidia-smi,
     fake wgse-clair3, fake pharmcat_pipeline, and pipeline vcf_alleles.py stages
-    in-process at ``ProcessRegistry.spawn``."""
+    in-process at ``ProcessRegistry.spawn``.
+
+    Skipped when ``--real-stand-ins`` is active unless ``force=True`` is passed
+    by an interception-specific unit test.
+    """
+    if _REAL_STAND_INS and not force:
+        return
     current_spawn = process_registry.ProcessRegistry.spawn
 
     def spawn(
@@ -1903,6 +1925,8 @@ def install_in_process_scripts(
     Falls back to real OS subprocesses when stdout is inherited (``stdout=None``)
     so OS-level file-descriptor tests (``capfd``) observe genuine child output.
     """
+    if _REAL_STAND_INS:
+        return
     current_spawn = process_registry.ProcessRegistry.spawn
 
     def spawn(

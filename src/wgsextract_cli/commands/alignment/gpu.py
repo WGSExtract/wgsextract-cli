@@ -13,8 +13,15 @@ from wgsextract_cli.core.alignment.fastq import (
 from wgsextract_cli.core.alignment.profiles import (
     output_profile_options,
 )
-from wgsextract_cli.core.alignment.publication import retired_alignment_indexes
-from wgsextract_cli.core.alignment.samtools_commands import written_index
+from wgsextract_cli.core.alignment.publication import (
+    refuse_output_aliases,
+    retired_alignment_indexes,
+)
+from wgsextract_cli.core.alignment.samtools_commands import (
+    indexed_output,
+    validate_crai_order,
+    written_index,
+)
 from wgsextract_cli.core.atomic_output import (
     atomic_outputs_enabled,
     safe_output,
@@ -194,24 +201,30 @@ def _gpu_align(
                 [setup.ref, *reads, pb_out, tmp],
             )
             if convert:
+                refuse_output_aliases(
+                    [written_index(staged)], [staged], input_indexes=False
+                )
                 run_command(
                     [
                         "samtools",
                         "view",
                         "-C",
+                        "--write-index",
                         "-@",
                         setup.compression_threads or setup.threads,
                         "-T",
                         setup.ref,
                     ]
                     + output_profile_options(job.output_profile or "default")
-                    + ["-o", staged, pb_out]
+                    + ["-o", indexed_output(staged), pb_out]
                 )
             if job.exact_reads is not None:
                 check_primary_reads(
                     staged, job.exact_reads, setup.ref, threads=setup.threads
                 )
             Path(pb_out.rsplit(".", 1)[0] + "_chrs.txt").unlink(missing_ok=True)
-            if convert or atomic_outputs_enabled():
+            if convert:
+                validate_crai_order(Path(written_index(staged)))
+            elif atomic_outputs_enabled():
                 _index_output(staged, threads=setup.threads)
     record_alignment(out_path, f"parabricks {tool}", setup.ref)

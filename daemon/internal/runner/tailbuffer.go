@@ -2,8 +2,7 @@ package runner
 
 import "unicode/utf8"
 
-// TailBuffer keeps the last limit bytes written to it in amortized O(len(chunk)) time,
-// matching gui/app/web/src/server/tail-buffer.ts.
+// TailBuffer keeps the last limit bytes written to it in amortized O(len(chunk)) time.
 type TailBuffer struct {
 	limit   int
 	chunks  [][]byte

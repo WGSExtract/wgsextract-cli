@@ -471,7 +471,7 @@ def installed_grch37(
     """The derived GRCh37 resource, verified and still matching the installed
     GRCh38 snapshot it was lifted from."""
     install = (
-        "Derive it with wgsextract ref ybrowse --grch37 (lifts with "
+        "Derive it with wgsextract data get ybrowse --grch37 (lifts with "
         f"the reference bootstrap's {CHAIN_NAME}), or give a chain with --chain PATH."
     )
     version = current_version(library / "ybrowse" / "hg19", guard_reads=guard_reads)

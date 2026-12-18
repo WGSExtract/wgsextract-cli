@@ -855,7 +855,7 @@ def test_ancestry_without_the_1kg_sketches_says_how_to_install_them(family, tmp_
         check=False,
     )
     assert result.status == "failed"
-    assert "ref somalier" in result.error.message
+    assert "data get somalier" in result.error.message
 
 
 def test_windows_is_refused_with_a_reason(tmp_path, monkeypatch):
@@ -870,7 +870,7 @@ def test_windows_is_refused_with_a_reason(tmp_path, monkeypatch):
     assert "not available on Windows" in result.error.message
 
 
-# --- ref somalier: pinned downloads (the network is faked) ----------------
+# --- data get somalier: pinned downloads (the network is faked) ----------------
 
 
 @pytest.fixture
@@ -926,7 +926,7 @@ def fake_somalier_downloads(monkeypatch):
 
 def test_ref_somalier_installs_and_deletes(tmp_path, fake_somalier_downloads):
     fake_somalier_downloads()
-    result = api.ref.somalier(api.RefSomalierParams(ref=tmp_path))
+    result = api.data.get(api.DataGetParams(dataset="somalier", ref=tmp_path))
 
     folder = tmp_path / "somalier"
     assert (folder / "sites.hg38.vcf.gz").is_file()
@@ -940,7 +940,7 @@ def test_ref_somalier_installs_and_deletes(tmp_path, fake_somalier_downloads):
     labels, sketches = somalier_resources.require_ancestry(str(tmp_path))
     assert labels.is_file() and len(sketches) == 3
 
-    api.ref.somalier(api.RefSomalierParams(ref=tmp_path, delete=True))
+    api.data.remove(api.DataRemoveParams(dataset="somalier", ref=tmp_path))
     assert not folder.exists()
 
 
@@ -948,7 +948,9 @@ def test_ref_somalier_refuses_an_archive_with_paths_outside(
     tmp_path, fake_somalier_downloads
 ):
     fake_somalier_downloads({"1kg-somalier/../../escape.somalier": b"x"})
-    result = api.ref.somalier(api.RefSomalierParams(ref=tmp_path), check=False)
+    result = api.data.get(
+        api.DataGetParams(dataset="somalier", ref=tmp_path), check=False
+    )
 
     assert result.status == "failed"
     assert "Unexpected entry" in result.error.message
@@ -958,7 +960,7 @@ def test_ref_somalier_refuses_an_archive_with_paths_outside(
 
 def test_a_modified_sites_file_is_refused(tmp_path, fake_somalier_downloads):
     fake_somalier_downloads()
-    api.ref.somalier(api.RefSomalierParams(ref=tmp_path))
+    api.data.get(api.DataGetParams(dataset="somalier", ref=tmp_path))
     sites = tmp_path / "somalier" / "sites.hg38.vcf.gz"
     sites.write_bytes(b"tampered")
     resource = somalier_resources.SITES["hg38", True]
@@ -970,7 +972,7 @@ def test_a_modified_sites_file_is_refused(tmp_path, fake_somalier_downloads):
 def test_a_changed_1kg_sketch_is_refused(tmp_path, fake_somalier_downloads):
     """#614 review: the labelled sketches are checked on every use."""
     fake_somalier_downloads()
-    api.ref.somalier(api.RefSomalierParams(ref=tmp_path))
+    api.data.get(api.DataGetParams(dataset="somalier", ref=tmp_path))
     somalier_resources.require_ancestry(str(tmp_path))
     (tmp_path / "somalier" / "1kg-somalier" / "S1.somalier").write_bytes(b"changed")
 

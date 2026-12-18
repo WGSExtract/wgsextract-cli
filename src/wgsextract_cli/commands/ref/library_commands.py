@@ -7,32 +7,11 @@ from wgsextract_cli.api._ref_genomes import (
     RefGetParams,
     RefRemoveParams,
 )
-from wgsextract_cli.api._ref_resources import (
-    RefAlphamissenseParams,
-    RefCaddParams,
-    RefClinvarParams,
-    RefDbsnpParams,
-    RefGerpParams,
-    RefGnomadParams,
-    RefPharmgkbParams,
-    RefPhylopParams,
-    RefRevelParams,
-    RefSpliceaiParams,
-    _Resource,
-)
-from wgsextract_cli.api._ref_ybrowse import RefYbrowseParams
 from wgsextract_cli.api._runtime import cancel_event
-from wgsextract_cli.api._specs.ref import (
-    RefAadrParams,
-    RefAncestryParams,
-    RefBootstrapParams,
-    RefGeneMapParams,
-    RefGnomadSvParams,
-    RefHaplogrepParams,
-    RefImputationParams,
-    RefMicroarrayTargetsParams,
-    RefSomalierParams,
-    RefYleafParams,
+from wgsextract_cli.api._specs.data import (
+    DataCheckParams,
+    DataGetParams,
+    DataRemoveParams,
 )
 from wgsextract_cli.commands._messages.ref import LOG_MESSAGES
 from wgsextract_cli.core import (
@@ -66,7 +45,7 @@ from wgsextract_cli.core.gene_map import (
 )
 
 # Module level so the per-command dependency scan sees the chain download
-# that `ref bootstrap` and `ref aadr` make.
+# that `data get bootstrap` and `data get aadr` make.
 from wgsextract_cli.core.ref_library import removal as library_removal
 from wgsextract_cli.core.ref_library.assets import (
     reference_genomes_dir,
@@ -96,17 +75,19 @@ from wgsextract_cli.core.utils import UsageError, WGSExtractError, get_resource_
 
 from .core_commands import download_url_fasta
 
+_DataOp = DataGetParams | DataCheckParams | DataRemoveParams
+
 
 def _library(ref: Path | None) -> str:
     return resolve_reference_library(reference_library_of(ref) if ref else None)
 
 
-def run_aadr(params: RefAadrParams) -> None:
+def run_aadr(params: _DataOp, *, delete: bool = False) -> None:
     from wgsextract_cli.core.aadr_resources import aadr_dir, aadr_install_lock_path
     from wgsextract_cli.core.file_lock import exclusive_lock
 
     reflib = _library(params.ref)
-    if params.delete:
+    if delete:
         paths = library_removal.aadr_paths(reflib)
         lock_path = aadr_install_lock_path(reflib)
         guard_path = lock_path.with_name(f"{lock_path.name}.guard")
@@ -137,10 +118,10 @@ def run_aadr(params: RefAadrParams) -> None:
     )
 
 
-def run_somalier(params: RefSomalierParams) -> None:
+def run_somalier(params: _DataOp, *, delete: bool = False) -> None:
     reflib = _library(params.ref)
     name = "somalier sites and 1000 Genomes sketches"
-    if params.delete:
+    if delete:
         _delete(name, [somalier_resources.folder(reflib)])
         return
     for path in somalier_resources.install(reflib, cancel=cancel_event()):
@@ -148,10 +129,10 @@ def run_somalier(params: RefSomalierParams) -> None:
     logging.info(f"Installed the {name} in {somalier_resources.folder(reflib)}")
 
 
-def run_ancestry_reference(params: RefAncestryParams) -> None:
+def run_ancestry_reference(params: _DataOp, *, delete: bool = False) -> None:
     reflib = _library(params.ref)
     name = "ancestry reference (HGDP+1KG)"
-    if params.delete:
+    if delete:
         _delete(name, [ancestry_reference.folder(reflib)])
         return
     path = ancestry_reference.install(reflib, cancel=cancel_event())
@@ -165,13 +146,13 @@ def run_ancestry_reference(params: RefAncestryParams) -> None:
     logging.info(f"Installed the {name}: {path}, {regions.name}, {painting.name}")
 
 
-def run_yleaf_reference(params: RefYleafParams) -> None:
+def run_yleaf_reference(params: _DataOp, *, delete: bool = False) -> None:
     from wgsextract_cli.core.ref_library.resolver import library_roots
     from wgsextract_cli.ydna.yleaf_native import trees
 
     reflib = Path(resolve_reference_library(library_roots(params.ref).root))
     name = "Yleaf Y-DNA trees and tables"
-    if params.delete:
+    if delete:
         _delete(name, [reflib / "yleaf"])
         return
     builds = (params.build,) if params.build else trees.BUILDS
@@ -183,12 +164,12 @@ def run_yleaf_reference(params: RefYleafParams) -> None:
     logging.info(f"Installed {name}: {', '.join(trees.TREE_IDS)}")
 
 
-def run_haplogrep_reference(params: RefHaplogrepParams) -> None:
+def run_haplogrep_reference(params: _DataOp, *, delete: bool = False) -> None:
     from wgsextract_cli.core import haplogrep_trees
 
     reflib = Path(haplogrep_trees.reference_library_for(params.ref))
     name = "Haplogrep mtDNA trees"
-    if params.delete:
+    if delete:
         _delete(name, [reflib / "haplogrep3"])
         return
     for installed in haplogrep_trees.ensure_trees(haplogrep_trees.TREE_IDS, reflib):
@@ -196,17 +177,18 @@ def run_haplogrep_reference(params: RefHaplogrepParams) -> None:
     logging.info(f"Installed {name}: {', '.join(haplogrep_trees.TREE_IDS)}")
 
 
-def run_gnomad_sv(params: RefGnomadSvParams) -> None:
+def run_gnomad_sv(params: _DataOp, *, delete: bool = False) -> None:
     reflib = _library(params.ref)
+    source = params.effective_source()
     builds = [params.build] if params.build else ["hg38", "hg19"]
-    catalogues = [cat for b in builds if (cat := gnomad_sv.catalogue(params.source, b))]
+    catalogues = [cat for b in builds if (cat := gnomad_sv.catalogue(source, b))]
     if not catalogues:
         raise UsageError(
-            f"gnomAD has no {params.source} SV catalogue for {params.build}; "
+            f"gnomAD has no {source} SV catalogue for {params.build}; "
             "gnomAD-LR (--source lr) is GRCh38 only."
         )
     name = ", ".join(f"{c.label} ({c.build})" for c in catalogues)
-    if params.delete:
+    if delete:
         _delete(
             f"{name} tables",
             [p for c in catalogues for p in gnomad_sv.delete(reflib, c)],
@@ -230,13 +212,13 @@ def _delete(
         human_output(f"No {resource_name} installed; nothing to delete.")
 
 
-def run_imputation(params: RefImputationParams) -> None:
+def run_imputation(params: _DataOp, *, delete: bool = False) -> None:
     from wgsextract_cli.core import imputation_panel
 
     imputation_panel.require_supported_platform()
     reflib = _library(params.ref)
     base = imputation_panel.folder(reflib)
-    if params.delete:
+    if delete:
         chroms = (
             imputation_panel.chromosomes(params.chromosomes)
             if params.chromosomes
@@ -252,7 +234,8 @@ def run_imputation(params: RefImputationParams) -> None:
     verify_dependencies(["bcftools", "tabix", "GLIMPSE2_chunk",
                          "GLIMPSE2_split_reference", "GLIMPSE2_phase"])  # fmt: skip
     imputation_panel.check_disk(chroms, reflib)
-    threads = get_resource_threads(params.threads)
+    raw_threads = params.threads if isinstance(params, DataGetParams) else None
+    threads = get_resource_threads(raw_threads)
     for chrom in chroms:
         path = imputation_panel.install_chromosome(
             chrom, reflib, int(threads), cancel=cancel_event()
@@ -261,11 +244,11 @@ def run_imputation(params: RefImputationParams) -> None:
         logging.info(f"Installed the {chrom} imputation panel in {path}")
 
 
-def run_ybrowse(params: RefYbrowseParams) -> None:
+def run_ybrowse(params: _DataOp, *, delete: bool = False) -> None:
     from wgsextract_cli.core.ybrowse import install_snapshot, require_allowed_paths
 
     library = Path(_library(params.ref))
-    if params.delete:
+    if delete:
         paths = library_removal.ybrowse_paths(str(library))
         require_allowed_paths([library / "ybrowse", *paths])
         _delete(
@@ -274,6 +257,7 @@ def run_ybrowse(params: RefYbrowseParams) -> None:
             [library / "ybrowse"],
         )
         return
+    assert isinstance(params, DataGetParams)
     if params.chain and not params.grch37:
         raise UsageError("--chain applies only with --grch37.")
     if not params.grch37:
@@ -408,9 +392,9 @@ def _install_from_mirrors(
     raise WGSExtractError(f"Failed to install genome {mirrors[0]['final']}{tried}.")
 
 
-def run_gene_map(params: RefGeneMapParams) -> None:
+def run_gene_map(params: _DataOp, *, delete: bool = False) -> None:
     reflib = _library(params.ref)
-    if params.delete:
+    if delete:
         _delete_gene_maps(reflib)
     else:
         _download_gene_maps(reflib)
@@ -446,18 +430,18 @@ def _run_downloader(
     logging.info("%s setup complete.", resource_name)
 
 
-def run_clinvar(params: RefClinvarParams) -> None:
-    if params.delete:
+def run_clinvar(params: _DataOp, *, delete: bool = False) -> None:
+    if delete:
         _delete_resource(_library(params.ref), "clinvar", "ClinVar")
         return
     _run_downloader(_library(params.ref), "ClinVar", download_clinvar)
 
 
-def run_dbsnp(params: RefDbsnpParams) -> None:
+def run_dbsnp(params: _DataOp, *, delete: bool = False) -> None:
     reflib = _library(params.ref)
     builds = (params.build,) if params.build else ("hg38", "hg19")
     label = f"dbSNP common rsIDs ({', '.join(builds)})"
-    if params.delete:
+    if delete:
         removed = library_removal.remove_dbsnp(reflib, builds)
         current_result().add_metrics(deleted=len(removed))
         if removed:
@@ -472,16 +456,16 @@ def run_dbsnp(params: RefDbsnpParams) -> None:
     logging.info("Installed %s.", label)
 
 
-def run_revel(params: RefRevelParams) -> None:
-    if params.delete:
+def run_revel(params: _DataOp, *, delete: bool = False) -> None:
+    if delete:
         _delete_resource(_library(params.ref), "revel", "REVEL")
         return
     _run_downloader(_library(params.ref), "REVEL", download_revel)
 
 
-def run_phylop(params: RefPhylopParams) -> None:
-    build = params.build
-    if params.delete:
+def run_phylop(params: _DataOp, *, delete: bool = False) -> None:
+    build = params.effective_build("hg38")
+    if delete:
         _delete_resource(_library(params.ref), "phylop", f"PhyloP {build}", build=build)
         return
     _run_downloader(
@@ -492,25 +476,29 @@ def run_phylop(params: RefPhylopParams) -> None:
     )
 
 
-def run_gnomad(params: RefGnomadParams) -> None:
+def run_gnomad(
+    params: _DataOp, *, download: bool = False, delete: bool = False
+) -> None:
     reflib = _library(params.ref)
-    if params.delete:
+    release = params.effective_release()
+    if delete:
         _delete(
-            f"gnomAD v{params.release} files",
-            library_removal.gnomad_release_paths(reflib, params.release),
+            f"gnomAD v{release} files",
+            library_removal.gnomad_release_paths(reflib, release),
         )
         return
-    if params.release == "4.1":
-        workers = int(params.threads) if params.threads else 6
+    if release == "4.1":
+        raw_threads = params.threads if isinstance(params, DataGetParams) else None
+        workers = int(raw_threads) if raw_threads else 6
         _run_downloader(
             reflib,
             "gnomAD v4.1",
             lambda lib: build_gnomad_af(
-                lib, workers, cancel_event=cancel_event(), download=params.download
+                lib, workers, cancel_event=cancel_event(), download=download
             ),
             "build",
         )
-    elif params.download:
+    elif download:
         verify_dependencies(["tabix"])
         _run_downloader(reflib, "gnomAD", download_gnomad)
     else:
@@ -521,7 +509,7 @@ def run_gnomad(params: RefGnomadParams) -> None:
         if missing:
             raise WGSExtractError(
                 f"gnomAD v2.1.1 VCF or index missing: {', '.join(missing)}. "
-                "To install the public VCFs, run: wgsextract ref gnomad --download"
+                "To install the public VCFs, run: wgsextract data get gnomad"
             )
         from wgsextract_cli.core.ref_library.download_manifest import (
             verify_indexed_download,
@@ -541,23 +529,23 @@ def _delete_resource(
     )
 
 
-def run_spliceai(params: RefSpliceaiParams) -> None:
-    if params.delete:
+def run_spliceai(params: _DataOp, *, delete: bool = False) -> None:
+    if delete:
         _delete_resource(_library(params.ref), "spliceai", "SpliceAI")
         return
     _run_downloader(_library(params.ref), "SpliceAI", download_spliceai)
 
 
-def run_alphamissense(params: RefAlphamissenseParams) -> None:
-    if params.delete:
+def run_alphamissense(params: _DataOp, *, delete: bool = False) -> None:
+    if delete:
         _delete_resource(_library(params.ref), "alphamissense", "AlphaMissense")
         return
     _run_downloader(_library(params.ref), "AlphaMissense", download_alphamissense)
 
 
-def run_pharmgkb(params: RefPharmgkbParams) -> None:
+def run_pharmgkb(params: _DataOp, *, delete: bool = False) -> None:
     reflib = _library(params.ref)
-    if params.delete:
+    if delete:
         if library_removal.remove_pharmgkb(reflib):
             human_output("Deleted PharmGKB.")
         else:
@@ -566,9 +554,9 @@ def run_pharmgkb(params: RefPharmgkbParams) -> None:
     _run_downloader(reflib, "PharmGKB", download_pharmgkb, "download")
 
 
-def run_cadd(params: RefCaddParams) -> None:
-    build = params.build
-    if params.delete:
+def run_cadd(params: _DataOp, *, delete: bool = False) -> None:
+    build = params.effective_build("hg38")
+    if delete:
         _delete_resource(_library(params.ref), "cadd", f"CADD {build}", build=build)
         return
     _run_downloader(
@@ -579,9 +567,9 @@ def run_cadd(params: RefCaddParams) -> None:
     )
 
 
-def run_gerp(params: RefGerpParams) -> None:
-    build = params.build
-    if params.delete:
+def run_gerp(params: _DataOp, *, delete: bool = False) -> None:
+    build = params.effective_build("hg38")
+    if delete:
         _delete_resource(_library(params.ref), "gerp", f"GERP {build}", build=build)
         return
     _run_downloader(
@@ -592,7 +580,7 @@ def run_gerp(params: RefGerpParams) -> None:
     )
 
 
-def run_bootstrap(params: RefBootstrapParams) -> None:
+def run_bootstrap(params: DataGetParams) -> None:
     from wgsextract_cli.core.config import save_config
     from wgsextract_cli.core.execution_context import current
     from wgsextract_cli.core.reference_processing import download_bootstrap
@@ -605,7 +593,7 @@ def run_bootstrap(params: RefBootstrapParams) -> None:
     if not download_bootstrap(reflib, cancel_event=cancel_event()):
         raise WGSExtractError("Reference library bootstrap failed.")
     # The bootstrap carries every liftOver chain. The AADR 2M panel is not part
-    # of it: its server is slow, so it is an explicit 'ref aadr --install'.
+    # of it: its server is slow, so it is an explicit 'data get aadr'.
     record_changed_files(reflib, before, "reference_resource")
     current_result().set_manifest_stem(Path(reflib, "bootstrap"))
     if should_save_reflib:
@@ -616,11 +604,11 @@ def run_bootstrap(params: RefBootstrapParams) -> None:
     )
 
 
-def run_microarray_targets(params: RefMicroarrayTargetsParams) -> None:
+def run_microarray_targets(params: _DataOp, *, delete: bool = False) -> None:
     from wgsextract_cli.core.microarray.all_sites import all_sites_target
 
     reflib = _library(params.ref)
-    if params.delete:
+    if delete:
         # Bootstrap v1 ships the targets; only ones older releases built go.
         _delete("microarray targets", library_removal.microarray_target_paths(reflib))
         return
@@ -631,28 +619,146 @@ def run_microarray_targets(params: RefMicroarrayTargetsParams) -> None:
             current_result().add_output(target + ".tbi", "reference_resource")
 
 
-cmd_aadr = cli_handler(RefAadrParams, run_aadr)
-cmd_ybrowse = cli_handler(RefYbrowseParams, run_ybrowse)
-cmd_somalier = cli_handler(RefSomalierParams, run_somalier)
-cmd_ancestry_reference = cli_handler(RefAncestryParams, run_ancestry_reference)
-cmd_yleaf_reference = cli_handler(RefYleafParams, run_yleaf_reference)
-cmd_haplogrep_reference = cli_handler(RefHaplogrepParams, run_haplogrep_reference)
-cmd_gnomad_sv = cli_handler(RefGnomadSvParams, run_gnomad_sv)
-cmd_imputation = cli_handler(RefImputationParams, run_imputation)
+def check_gnomad(params: DataCheckParams) -> None:
+    reflib = _library(params.ref)
+    release = params.effective_release()
+    if release == "4.1":
+        _run_downloader(
+            reflib,
+            "gnomAD v4.1",
+            lambda lib: build_gnomad_af(
+                lib, 6, cancel_event=cancel_event(), download=False
+            ),
+            "build",
+        )
+        return
+    paths = [download_path(reflib, f"gnomad_{b}.vcf.bgz") for b in GNOMAD_URLS]
+    missing = [
+        str(p) for p in paths if not (p.is_file() and Path(f"{p}.tbi").is_file())
+    ]
+    if missing:
+        raise WGSExtractError(
+            f"gnomAD v2.1.1 VCF or index missing: {', '.join(missing)}. "
+            "To install the public VCFs, run: wgsextract data get gnomad"
+        )
+    from wgsextract_cli.core.ref_library.download_manifest import (
+        verify_indexed_download,
+    )
+
+    for path in paths:
+        verify_indexed_download(path)
+    logging.info("gnomAD v2.1.1 is already installed.")
+
+
+def remove_library_dataset(params: DataRemoveParams) -> None:
+    ds = params.dataset
+    reflib = _library(params.ref)
+    if ds == "aadr":
+        _delete(
+            "AADR 2M SNP metadata",
+            library_removal.aadr_paths(reflib),
+            [Path(reflib, "aadr")],
+        )
+    elif ds == "somalier":
+        _delete(
+            "somalier sites and 1000 Genomes sketches",
+            [somalier_resources.folder(reflib)],
+        )
+    elif ds == "ancestry":
+        _delete(
+            "ancestry reference (HGDP+1KG)",
+            [ancestry_reference.folder(reflib)],
+        )
+    elif ds == "yleaf":
+        from wgsextract_cli.core.ref_library.resolver import library_roots
+
+        yl_lib = Path(resolve_reference_library(library_roots(params.ref).root))
+        _delete("Yleaf Y-DNA trees and tables", [yl_lib / "yleaf"])
+    elif ds == "haplogrep":
+        from wgsextract_cli.core import haplogrep_trees
+
+        hg_lib = Path(haplogrep_trees.reference_library_for(params.ref))
+        _delete("Haplogrep mtDNA trees", [hg_lib / "haplogrep3"])
+    elif ds == "gnomad-sv":
+        source = params.effective_source()
+        builds = [params.build] if params.build else ["hg38", "hg19"]
+        catalogues = [cat for b in builds if (cat := gnomad_sv.catalogue(source, b))]
+        if not catalogues:
+            raise UsageError(
+                f"gnomAD has no {source} SV catalogue for {params.build}; "
+                "gnomAD-LR (--source lr) is GRCh38 only."
+            )
+        name = ", ".join(f"{c.label} ({c.build})" for c in catalogues)
+        _delete(
+            f"{name} tables",
+            [p for c in catalogues for p in gnomad_sv.delete(reflib, c)],
+        )
+    elif ds == "imputation":
+        from wgsextract_cli.core import imputation_panel
+
+        imputation_panel.require_supported_platform()
+        base = imputation_panel.folder(reflib)
+        chroms = (
+            imputation_panel.chromosomes(params.chromosomes)
+            if params.chromosomes
+            else list(imputation_panel.AUTOSOMES)
+        )
+        _delete(
+            f"imputation panel ({', '.join(chroms)})",
+            [base / c for c in chroms if (base / c).exists()],
+            [base, base.parent],
+        )
+    elif ds == "ybrowse":
+        from wgsextract_cli.core.ybrowse import require_allowed_paths
+
+        library = Path(reflib)
+        paths = library_removal.ybrowse_paths(str(library))
+        require_allowed_paths([library / "ybrowse", *paths])
+        _delete("yBrowse snapshots", paths, [library / "ybrowse"])
+    elif ds == "gene-map":
+        _delete_gene_maps(reflib)
+    elif ds == "clinvar":
+        _delete_resource(reflib, "clinvar", "ClinVar")
+    elif ds == "dbsnp":
+        dbsnp_builds = (params.build,) if params.build else ("hg38", "hg19")
+        label = f"dbSNP common rsIDs ({', '.join(dbsnp_builds)})"
+        removed = library_removal.remove_dbsnp(reflib, dbsnp_builds)
+        current_result().add_metrics(deleted=len(removed))
+        if removed:
+            human_output(f"Deleted {label} ({len(removed)} item(s)).")
+        else:
+            human_output(f"No {label} installed to delete.")
+    elif ds == "revel":
+        _delete_resource(reflib, "revel", "REVEL")
+    elif ds == "phylop":
+        build = params.effective_build("hg38")
+        _delete_resource(reflib, "phylop", f"PhyloP {build}", build=build)
+    elif ds == "gnomad":
+        release = params.effective_release()
+        _delete(
+            f"gnomAD v{release} files",
+            library_removal.gnomad_release_paths(reflib, release),
+        )
+    elif ds == "spliceai":
+        _delete_resource(reflib, "spliceai", "SpliceAI")
+    elif ds == "alphamissense":
+        _delete_resource(reflib, "alphamissense", "AlphaMissense")
+    elif ds == "pharmgkb":
+        if library_removal.remove_pharmgkb(reflib):
+            human_output("Deleted PharmGKB.")
+        else:
+            human_output("No PharmGKB installed; nothing to delete.")
+    elif ds == "cadd":
+        build = params.effective_build("hg38")
+        _delete_resource(reflib, "cadd", f"CADD {build}", build=build)
+    elif ds == "gerp":
+        build = params.effective_build("hg38")
+        _delete_resource(reflib, "gerp", f"GERP {build}", build=build)
+    elif ds == "microarray-targets":
+        _delete("microarray targets", library_removal.microarray_target_paths(reflib))
+    else:
+        raise UsageError(f"Dataset {ds!r} cannot be removed.")
+
+
 cmd_get = cli_handler(RefGetParams, run_get)
 cmd_remove = cli_handler(RefRemoveParams, run_remove)
-cmd_gene_map = cli_handler(RefGeneMapParams, run_gene_map)
-cmd_bootstrap = cli_handler(RefBootstrapParams, run_bootstrap)
-cmd_microarray_targets = cli_handler(RefMicroarrayTargetsParams, run_microarray_targets)
-RESOURCE_COMMANDS: tuple[tuple[type[_Resource], Callable[..., None]], ...] = (
-    (RefClinvarParams, run_clinvar),
-    (RefDbsnpParams, run_dbsnp),
-    (RefRevelParams, run_revel),
-    (RefPhylopParams, run_phylop),
-    (RefGnomadParams, run_gnomad),
-    (RefSpliceaiParams, run_spliceai),
-    (RefAlphamissenseParams, run_alphamissense),
-    (RefPharmgkbParams, run_pharmgkb),
-    (RefCaddParams, run_cadd),
-    (RefGerpParams, run_gerp),
-)

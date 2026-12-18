@@ -108,12 +108,13 @@ certify *args:
     pixi run --no-install python scripts/ci_certify.py @args
     exit $LASTEXITCODE
 
-# Format, lint, typecheck and test
-check: fmt lint typecheck test
+# Format, lint, typecheck and parallel unit/integration tests
+check: fmt lint typecheck
+    pixi run test -n auto --dist loadgroup
 
-# Read-only CI checks plus generated small/full-genome integration tests
+# Read-only CI checks plus parallel tests and generated small/full-genome integration tests
 ci: lint typecheck
-    pixi run test --basetemp=out/ci-pytest-tmp
+    pixi run test -n auto --dist loadgroup --basetemp=out/ci-pytest-tmp
     pixi run test-e2e-fake --basetemp=out/ci-e2e-pytest-tmp
 
 # Check that external tools are installed

@@ -137,8 +137,7 @@ func (s *Server) cachedNextToolsWithProgress(
 	)
 }
 
-// checkNextTools runs the production `tools/list` job on the local upstream job server,
-// matching gui/app/web/src/server/next-tool-check.ts.
+// checkNextTools runs the production `tools/list` job on the local upstream job server.
 func (s *Server) checkNextTools(ctx context.Context, diagnostics bool) map[string]any {
 	return s.checkNextToolsWithProgress(ctx, diagnostics, nil)
 }

@@ -8,7 +8,7 @@ values. The annotations come from the INFO fields our own commands write:
   and HGVS of one transcript per allele (see ``pick_csq``), rsIDs, ClinVar
   and gnomAD values when the VCF lacks the dedicated fields below, and VEP's
   1000 Genomes ``AF`` and ``MAX_AF``. Each frequency column names its source:
-  a vep-rs cache built by `vep download` has 1000 Genomes frequencies but no
+  a vep-rs cache built by `data get vep` has 1000 Genomes frequencies but no
   gnomAD ones, and 1000 Genomes values never fill ``gnomad_af``.
 - ``CLNSIG``/``CLNDN`` (`annotate clinvar`), ``GNOMAD_AF`` (`annotate gnomad`),
   ``PHARMGKB`` (`annotate pharmgkb`) and ``WGSE_CONF``/``WGSE_CONF_REASONS`` (depth-aware
@@ -231,7 +231,7 @@ PANEL_AUDIT_COLUMNS: tuple[Column, ...] = (
         REAL,
         "VEP's MAX_AF: this ALT's highest frequency in any population VEP's cache "
         "has (gnomAD and 1000 Genomes in Ensembl VEP's cache; 1000 Genomes only "
-        "in a vep-rs cache from `vep download`).",
+        "in a vep-rs cache from `data get vep`).",
     ),
     Column(
         "ad_ref",

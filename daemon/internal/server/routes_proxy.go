@@ -36,7 +36,7 @@ var (
 	lastEventIDRe    = regexp.MustCompile(`^\d{1,15}$`)
 	altOutputQueryRe = regexp.MustCompile(`^allow_online_only=1(?:&online_only_digest=[a-f0-9]{64})?$`)
 
-	// Strict desktop /v1/* route patterns matching gui/app/web/src/server/routes/job-server.ts.
+	// Strict desktop /v1/* route patterns.
 	v1OperationRe               = regexp.MustCompile(`^/v1/ops/[a-z0-9-]+(?:/[a-z0-9-]+)*$`)
 	v1JobRe                     = regexp.MustCompile(`^/v1/jobs/[A-Za-z0-9-]+$`)
 	v1JobEventsRe               = regexp.MustCompile(`^/v1/jobs/[A-Za-z0-9-]+/events$`)
@@ -301,7 +301,7 @@ func (s *Server) handleV1Proxy(w http.ResponseWriter, r *http.Request, info requ
 	photoUpload := (method == http.MethodPost || method == http.MethodPut) && photoRoute
 	photoRead := (method == http.MethodGet || method == http.MethodHead) && photoRoute
 
-	// Enforce per-route query restrictions matching job-server.ts.
+	// Enforce per-route query restrictions.
 	switch {
 	case pathname == "/v1/working-copies" || v1WorkingCopyRe.MatchString(pathname):
 		if rawQuery != "" {
@@ -921,13 +921,24 @@ func (s *Server) handlePathPick(w http.ResponseWriter, r *http.Request, info req
 		return
 	}
 	if resp.StatusCode == http.StatusOK && (kind == "directory" || kind == "folder" || kind == "bundle") {
-		var picked struct {
-			Cancelled bool   `json:"cancelled"`
-			Path      string `json:"path"`
-		}
-		if json.Unmarshal(body, &picked) == nil && !picked.Cancelled && picked.Path != "" {
-			if kind == "directory" || kind == "folder" || isBundleFileOrDir(picked.Path) {
-				s.RememberPickedBundle(picked.Path)
+		var picked map[string]any
+		if json.Unmarshal(body, &picked) == nil && picked != nil {
+			cancelled, _ := picked["cancelled"].(bool)
+			pickedPath, _ := picked["path"].(string)
+			if !cancelled && pickedPath != "" {
+				if kind == "directory" || kind == "folder" || isBundleFileOrDir(pickedPath) {
+					s.RememberPickedBundle(pickedPath)
+				}
+				if reqBody.NewRoot && (kind == "directory" || kind == "folder") {
+					if canon, err := filepath.EvalSymlinks(pickedPath); err == nil && canon != "" {
+						picked["canonicalPath"] = canon
+					} else {
+						picked["canonicalPath"] = filepath.Clean(pickedPath)
+					}
+					if enriched, err := json.Marshal(picked); err == nil {
+						body = enriched
+					}
+				}
 			}
 		}
 	}

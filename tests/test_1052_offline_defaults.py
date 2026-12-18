@@ -78,7 +78,7 @@ def test_1591_default_cli_commands_never_attempt_network(tmp_path: Path) -> None
         (["vcf", "repair", "--vcf-input", str(vcf), "--output", str(prepared)], 0),
         (["inspect", "--input", str(prepared)], 0),
         (["ref", "status", "--ref", str(library)], 0),
-        (["ref", "microarray-targets", "--ref", str(library)], 2),
+        (["data", "get", "microarray-targets", "--ref", str(library)], 2),
         (["microarray", "make", "--input", str(vcf), "--ref", str(fasta),
           "--ref-vcf-tab", str(targets)], 0),
         (["report", "make", "--input", bam, "--outdir", str(tmp_path)], 0),
@@ -144,7 +144,7 @@ finally:
     )
     assert run.returncode == 0, run.stdout[-3000:] + run.stderr
     # #2609: the targets ship with the bootstrap; nothing offers a download.
-    assert "ref bootstrap" in run.stderr and "--download" not in run.stderr
+    assert "data get bootstrap" in run.stderr and "--download" not in run.stderr
     output = tmp_path / "WGSEv6"
     assert (output / "fake_mtDNA.bam").is_file()
     assert "rsFake\t1\t20\tAG" in (output / "fake_CombinedKit.txt").read_text(
@@ -343,7 +343,7 @@ def test_1052_missing_ancestry_names_data_and_confirmation_without_connecting(
     assert result.error is not None
     assert "HGDP+1KG" in result.error.message
     assert "--download" in result.error.message
-    assert "ref ancestry" in result.error.message
+    assert "data get ancestry" in result.error.message
     assert not blocked_network
 
 

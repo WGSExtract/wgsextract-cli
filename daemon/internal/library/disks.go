@@ -36,7 +36,7 @@ type volumeUsage struct {
 }
 
 // ListDisks returns deduplicated local disk free/total space across allowed roots,
-// never following symlinks or network paths, matching library.py:list_disks().
+// never following symlinks or network paths.
 func (s *Service) ListDisks(ctx context.Context, unspecified DiskReservation) (*LibraryDisks, error) {
 	if ctx == nil {
 		ctx = context.Background()

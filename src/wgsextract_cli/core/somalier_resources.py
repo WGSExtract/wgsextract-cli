@@ -1,5 +1,5 @@
 """somalier's sites files and the labelled 1000 Genomes sketches, installed
-explicitly into the reference library (``ref somalier --install``) and
+explicitly into the reference library (``data get somalier``) and
 checked against pinned SHA-256 digests before every use.
 
 - Sites files (MIT, brentp/somalier release attachments): the ~17,800 common
@@ -96,7 +96,7 @@ def folder(reflib: str | None = None) -> Path:
 
 
 def _hint(reflib: Path) -> str:
-    return f"Run 'wgsextract ref somalier --ref {reflib}'."
+    return f"Run 'wgsextract data get somalier --ref {reflib}'."
 
 
 def _verified(path: Path, resource: Resource, what: str) -> Path:

@@ -86,7 +86,7 @@ def test_vep_run_assembly_aliases_preserve_the_runtime_destination(flag, caplog)
 
 
 def test_vep_download_assembly_still_selects_the_cache_build():
-    args, _ = _parse(["vep", "download", "--assembly", "GRCh37"])
+    args, _ = _parse(["data", "get", "vep", "--assembly", "GRCh37"])
     assert args.assembly == "GRCh37"
 
 

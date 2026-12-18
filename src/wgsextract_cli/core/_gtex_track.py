@@ -50,7 +50,7 @@ def _track_paths(table: PurePath) -> tuple[Path, ...]:
 
 
 def install_flags(pairs: str | None) -> list[str]:
-    return ["--download"] if pairs is None else ["--pairs", pairs, "--download"]
+    return [] if pairs is None else ["--pairs", pairs]
 
 
 def label(pairs: str | None) -> str:
@@ -59,7 +59,7 @@ def label(pairs: str | None) -> str:
 
 def missing(table: Path, pairs: str | None = None) -> str:
     install = shlex.join(
-        ["wgsextract", "ref", "gtex", "--ref", str(table.parent.parent), *install_flags(pairs)]
+        ["wgsextract", "data", "get", "gtex", "--ref", str(table.parent.parent), *install_flags(pairs)]
     )  # fmt: skip
     return f"{label(pairs)} (GRCh38) is missing or damaged. To fix this, run: {install}"
 

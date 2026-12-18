@@ -56,6 +56,7 @@ export type DesktopSettings = {
   workspaceRevision?: string;
   setupRevision?: number;
   bundleGeneration?: number;
+  autoRunSetup?: boolean;
   setupLabels?: Record<string, string>;
   appVersion?: string;
   appVersionDev?: boolean;

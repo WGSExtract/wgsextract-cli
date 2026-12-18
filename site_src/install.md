@@ -55,7 +55,7 @@ curl -fsSL https://raw.githubusercontent.com/WGSExtract/wgsextract-cli/main/inst
 export PATH="$PWD/wgsextract-cli:$PATH"
 
 # Initialize reference library data
-wgsextract ref bootstrap
+wgsextract data get bootstrap
 wgsextract ref list
 wgsextract ref get hs38
 
@@ -238,15 +238,15 @@ Most genome operations need a reference genome and companion files. The referenc
 ::: grid two
 ::: card
 ### Bootstrap data
-`ref bootstrap` initializes the library scaffolding and common metadata. Its archive is checked against a SHA-256 pinned in the program. A finished install leaves a `.bootstrap-<version>` marker in the library. If a run is interrupted, the archive stays in the library and the next run re-extracts it. Then use the library commands to list and install supported builds such as hs38.
+`data get bootstrap` initializes the library scaffolding and common metadata. Its archive is checked against a SHA-256 pinned in the program. A finished install leaves a `.bootstrap-<version>` marker in the library. If a run is interrupted, the archive stays in the library and the next run re-extracts it. Then use the library commands to list and install supported builds such as hs38.
 
 ```
-wgsextract ref bootstrap
+wgsextract data get bootstrap
 wgsextract ref list
 wgsextract ref get hs38
 ```
 
-Annotation data comes from `ref clinvar`, `ref gnomad`, `ref revel`, `ref phylop`, `ref gerp`, `ref spliceai`, `ref alphamissense`, `ref pharmgkb`, and `ref gene-map`. `ref phylop` and `ref gerp` download one build's per-base scores (about 10 GB each; `--build hg19` for hg19). `ref spliceai` downloads Ensembl's open hg38 scores (28.9 GB); hg19 scores need an Illumina BaseSpace login, so it explains where to put a manually downloaded file.
+Annotation data comes from `data get clinvar`, `data get gnomad`, `data get revel`, `data get phylop`, `data get gerp`, `data get spliceai`, `data get alphamissense`, `data get pharmgkb`, and `data get gene-map`. `data get phylop` and `data get gerp` download one build's per-base scores (about 10 GB each; `--build hg19` for hg19). `data get spliceai` downloads Ensembl's open hg38 scores (28.9 GB); hg19 scores need an Illumina BaseSpace login, so it explains where to put a manually downloaded file.
 :::
 
 ::: card

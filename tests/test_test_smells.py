@@ -302,3 +302,76 @@ def test_a_non_utf8_test_path_is_still_checked(tmp_path: Path) -> None:
 
     assert result.returncode == 0
     assert "tests/test_\\udcff.py:7: TS001" in result.stdout
+
+
+def test_ts003_flags_wall_clock_thresholds_but_allows_scaling_ratios(
+    tmp_path: Path,
+) -> None:
+    tests = _repo(tmp_path)
+    (tests / "test_timing.py").write_text(
+        "import time\n"
+        "def test_bad():\n"
+        "    t0 = time.perf_counter()\n"
+        "    elapsed_ms = (time.perf_counter() - t0) * 1000\n"
+        "    assert elapsed_ms < 50.0\n"
+        "    assert time.monotonic() - t0 < 0.5\n"
+        "def test_ok_scaling_and_contract():\n"
+        "    t0 = time.perf_counter()\n"
+        "    d1 = time.perf_counter() - t0\n"
+        "    d4 = time.perf_counter() - t0\n"
+        "    assert d4 <= d1 * 10\n"
+        "    assert d1 < 1.0  # contract: deliberate timeout check\n",
+        encoding="utf-8",
+    )
+
+    result = _smells(tmp_path, flags=("--check",))
+
+    assert result.returncode == 1
+    assert "tests/test_timing.py:5: TS003" in result.stdout
+    assert "tests/test_timing.py:6: TS003" in result.stdout
+    assert "tests/test_timing.py:11:" not in result.stdout
+    assert "tests/test_timing.py:12:" not in result.stdout
+
+
+def test_ts003_scopes_timer_taint_per_function_and_clears_on_reassignment(
+    tmp_path: Path,
+) -> None:
+    """TS003 must not leak timer taint across functions/methods or past reassignment."""
+    tests = _repo(tmp_path)
+    (tests / "test_scoped.py").write_text(
+        "import time\n"
+        "def test_records_timer():\n"
+        "    start = time.monotonic()\n"
+        "    assert start > 0  # contract: positive monotonic clock\n"
+        "def test_unrelated_same_name():\n"
+        "    start = 1\n"
+        "    assert start < 2\n"
+        "class TestMethods:\n"
+        "    def test_first(self):\n"
+        "        start = time.perf_counter()\n"
+        "        _ = start\n"
+        "    def test_second(self):\n"
+        "        start = 1\n"
+        "        assert start < 2\n"
+        "def test_reassigned_clears_taint():\n"
+        "    start = time.monotonic()\n"
+        "    _ = start\n"
+        "    start = 1\n"
+        "    assert start < 2\n"
+        "    start = time.monotonic()\n"
+        "    assert start < 2\n"
+        "def test_tuple_unpacking_only_taints_timer_element():\n"
+        "    start, count = time.monotonic(), 1\n"
+        "    assert count < 2\n"
+        "    assert start < 2\n",
+        encoding="utf-8",
+    )
+
+    result = _smells(tmp_path, flags=("--check",))
+
+    assert result.returncode == 1
+    findings = [line for line in result.stdout.splitlines() if ": TS003" in line]
+    assert findings == [
+        "tests/test_scoped.py:21: TS003 asserts wall-clock elapsed time against a fixed threshold",
+        "tests/test_scoped.py:25: TS003 asserts wall-clock elapsed time against a fixed threshold",
+    ]

@@ -238,6 +238,7 @@ func runServe(args []string) error {
 	allowReferenceRemoval := fs.Bool("allow-reference-removal", false, "allow authenticated catalog reference removal (ref/remove with token) on loopback HTTP")
 	networkFlag := fs.String("network", "", "optional listener network policy cap ('off', 'low', or 'full')")
 	pythonBin := fs.String("python", "", "Python executable path for worker.py and preflight delegation (defaults to python3)")
+	prewarmPython := fs.Bool("prewarm-python", true, "prewarm one persistent Python preflight worker in the background once the listener is up")
 	cliOnly := fs.Bool("cli-only", false, "restrict listener to CLI /v1 and/or /mcp protocol with Bearer auth, disabling desktop /api/* and remote listener")
 	watchParentStdin := fs.Bool("watch-parent-stdin", false, "shut down cleanly when stdin reaches EOF (parent launcher exit)")
 	maxJobsFlag := fs.Int("max-jobs", 0, "maximum concurrent analysis jobs for native job manager (0 for default)")
@@ -713,6 +714,14 @@ func runServe(args []string) error {
 		}
 	} else if !*cliOnly {
 		fmt.Printf("WGS Extract GUI Web UI: http://%s/\n", net.JoinHostPort(*host, strconv.Itoa(boundPort)))
+	}
+
+	// Prewarm one persistent Python preflight worker in the background once the
+	// listener is up so the first user request avoids a cold Python import.
+	if *prewarmPython {
+		if pyEval := jobs.UnwrapPythonPreflight(preflightEvaluator); pyEval != nil {
+			pyEval.StartPrewarm(serveCtx)
+		}
 	}
 
 	select {

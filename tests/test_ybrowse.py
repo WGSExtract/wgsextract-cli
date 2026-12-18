@@ -260,9 +260,9 @@ def test_actual_targeted_call_preserves_called_gt_and_allele_specific_names(
     monkeypatch.setitem(settings, "reference_library", str(library))
     if command == ["call", "y", "--ybrowse"] and name == "chrY":
         run_wgsextract(
-            "ref",
+            "data",
+            "get",
             "ybrowse",
-            "--install",
             "--snapshot",
             str(mini_snapshot(tmp_path / "mini.vcf")),
             "--ref",
@@ -379,7 +379,7 @@ def test_a_bootstrap_ybrowse_vcf_is_not_used_issue_509(
     )
     monkeypatch.setitem(settings, "reference_library", str(library))
     out = tmp_path / "output"
-    with pytest.raises(WGSExtractError, match="wgsextract ref ybrowse"):
+    with pytest.raises(WGSExtractError, match="wgsextract data get ybrowse"):
         run_wgsextract(
             "call",
             "y",

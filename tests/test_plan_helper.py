@@ -1389,6 +1389,100 @@ def test_library_suggest_without_reference_or_config_path_does_not_keyerror(
     assert result["reason"] == "panel_unavailable"
 
 
+def test_library_suggest_consumes_go_library_snapshot_without_python_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.server import library as server_library
+    from wgsextract_cli.server import library_suggest
+
+    assert not hasattr(server_library, "scan_library")
+
+    base = tmp_path.resolve()
+    root = base / "genomes"
+    alice_dir = root / "Alice"
+    alice_dir.mkdir(parents=True)
+    source_vcf = root / "incoming.vcf"
+    source_vcf.write_text(_minimal_vcf_text("S1"), encoding="utf-8")
+    cand_vcf = alice_dir / "alice.vcf"
+    cand_vcf.write_text(_minimal_vcf_text("Alice"), encoding="utf-8")
+    offline_vcf = alice_dir / "offline.vcf"
+    offline_vcf.write_text(_minimal_vcf_text("Offline"), encoding="utf-8")
+    ref_dir = base / "refs"
+    ref_dir.mkdir()
+
+    # Provide a dummy panel and fingerprint/compare hooks so we verify snapshot filtering directly.
+    monkeypatch.setattr(
+        library_suggest, "load_panels", lambda *_args, **_kw: [object()]
+    )
+    monkeypatch.setattr(
+        library_suggest, "fingerprint", lambda *_args, **_kw: {"calls": 1}
+    )
+    compared_count = 0
+
+    def _fake_compare(_a: object, _b: object) -> library_suggest.Evidence:
+        nonlocal compared_count
+        compared_count += 1
+        return library_suggest.Evidence(
+            shared_sites=500,
+            chromosomes=22,
+            relatedness=0.99,
+            ibs0=0,
+        )
+
+    monkeypatch.setattr(library_suggest, "compare", _fake_compare)
+
+    result = library_suggest.empty_suggestion()
+    req: library_suggest.ComparisonRequest = {
+        "root": library_suggest._id(root),
+        "path": "incoming.vcf",
+        "library_roots": [str(root)],
+        "browse_roots": [str(root)],
+        "registry_path": str(base / "library.json"),
+        "reference": str(ref_dir),
+        "panels": [{"sha256": "0" * 64, "name": "p.vcf", "build": "hg38"}],
+        "library_snapshot": {
+            "truncated": True,
+            "people": [
+                {
+                    "id": "person-alice",
+                    "files": [
+                        {
+                            "id": library_suggest._id(cand_vcf),
+                            "kind": "VCF",
+                            "location": str(cand_vcf),
+                            "size_bytes": cand_vcf.stat().st_size,
+                            "status": "ready",
+                        },
+                        {
+                            "id": library_suggest._id(offline_vcf),
+                            "kind": "VCF",
+                            "location": str(offline_vcf),
+                            "size_bytes": offline_vcf.stat().st_size,
+                            "status": "online_only",
+                        },
+                    ],
+                }
+            ],
+            "unassigned": [],
+        },
+    }
+    library_suggest._compare(req, result)
+    assert compared_count == 1
+    assert result["compared"] == 1
+    assert result["incomplete"] is True
+    assert len(result["matches"]) == 1
+    assert result["matches"][0]["person_id"] == "person-alice"
+
+
+def test_preflight_actions_dispatch_table_and_idempotency_complete() -> None:
+    assert set(plan_helper.PREFLIGHT_ACTIONS) == set(plan_helper._ACTION_HANDLERS)
+    assert plan_helper.PREFLIGHT_ACTIONS[plan_helper.ACTION_LIST_OPS] is True
+    assert (
+        plan_helper.PREFLIGHT_ACTIONS[plan_helper.ACTION_REMOVE_WORKING_COPY] is False
+    )
+    assert plan_helper.PREFLIGHT_ACTIONS[plan_helper.ACTION_LIBRARY_IMPORT] is False
+
+
 def test_run_serve_loop_reuses_worker_isolates_stdout_and_reloads_config(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2021,3 +2115,122 @@ def test_prepare_info_chip_detailed_isolates_same_named_inputs(tmp_path: Path) -
     assert prep_quick["ok"] is True, prep_quick
     assert prep_quick["data"]["outdir"] == str(out_root.resolve())
     assert not prep_quick["data"].get("isolated_outdir")
+
+
+def test_2181_prepare_public_download_binds_reference_library_distinct_from_fasta(
+    tmp_path: Path,
+) -> None:
+    """#2181 P1: data/get public downloads bind reference_library, validate ref, and keep VEP/test-genome exceptions."""
+    ref_lib = tmp_path / "configured_library"
+    ref_lib.mkdir()
+    fasta_lib = tmp_path / "fasta_library"
+    (fasta_lib / "genomes").mkdir(parents=True)
+    fasta = fasta_lib / "genomes" / "hs38.fa"
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+    vep_cache = tmp_path / "vep_cache"
+    vep_cache.mkdir()
+    mygenomes = tmp_path / "mygenomes"
+    mygenomes.mkdir()
+    config_file = tmp_path / "config.toml"
+    config_file.write_text(
+        f"reference_library = {json.dumps(str(ref_lib))}\n"
+        f"reference_fasta = {json.dumps(str(fasta))}\n"
+        f"vep_cache_directory = {json.dumps(str(vep_cache))}\n"
+        f"mygenomes_library = {json.dumps(str(mygenomes))}\n",
+        encoding="utf-8",
+    )
+    ctx = {
+        "allowed": [str(tmp_path)],
+        "config_path": str(config_file),
+        "network": "full",
+    }
+
+    review = plan_helper.handle_request(
+        {
+            "action": "prepare_public_download",
+            "body": {"kind": "resource", "id": "clinvar"},
+            "context": ctx,
+        }
+    )
+    assert review["ok"] is True, review
+    folders = list(review["data"]["plan"]["folders"])
+    assert folders
+    assert all(
+        Path(folder).resolve().is_relative_to(ref_lib.resolve()) for folder in folders
+    ), folders
+    assert not any(
+        Path(folder).resolve().is_relative_to(fasta_lib.resolve()) for folder in folders
+    )
+
+    launch = plan_helper.handle_request(
+        {
+            "action": "prepare_public_download",
+            "body": {
+                "kind": "resource",
+                "id": "clinvar",
+                "plan": review["data"]["plan"]["plan"],
+                "network": "full",
+                "allow_large_download": True,
+            },
+            "context": ctx,
+        }
+    )
+    assert launch["ok"] is True, launch
+    assert Path(launch["data"]["submission"]["params"]["ref"]).resolve() == (
+        ref_lib.resolve()
+    )
+
+    # Explicit file passed as options.ref must be rejected by _set_public_download_library_ref.
+    bad_ref = plan_helper.handle_request(
+        {
+            "action": "prepare_public_download",
+            "body": {
+                "kind": "resource",
+                "id": "clinvar",
+                "options": {"ref": str(fasta)},
+            },
+            "context": ctx,
+        }
+    )
+    assert bad_ref["ok"] is False
+    assert bad_ref["error"]["status"] == 400
+
+    # VEP keeps its exception (destinations stay in vep_cache, ref is not forced to reference_library).
+    vep_review = plan_helper.handle_request(
+        {
+            "action": "prepare_public_download",
+            "body": {"kind": "resource", "id": "vep"},
+            "context": ctx,
+        }
+    )
+    assert vep_review["ok"] is True, vep_review
+    vep_launch = plan_helper.handle_request(
+        {
+            "action": "prepare_public_download",
+            "body": {
+                "kind": "resource",
+                "id": "vep",
+                "plan": vep_review["data"]["plan"]["plan"],
+                "network": "full",
+                "allow_large_download": True,
+            },
+            "context": ctx,
+        }
+    )
+    assert vep_launch["ok"] is True, vep_launch
+    assert vep_launch["data"]["submission"]["params"].get("ref") is None
+
+    # test-genome keeps its exception (targets mygenomes_library, no ref param).
+    tg_review = plan_helper.handle_request(
+        {
+            "action": "prepare_public_download",
+            "body": {"kind": "resource", "id": "test-genome"},
+            "context": ctx,
+        }
+    )
+    assert tg_review["ok"] is True, tg_review
+    tg_folders = list(tg_review["data"]["plan"]["folders"])
+    assert tg_folders and all(
+        Path(folder).resolve().is_relative_to(mygenomes.resolve())
+        for folder in tg_folders
+    )

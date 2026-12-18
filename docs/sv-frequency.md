@@ -7,8 +7,8 @@ catalogues, adds its population frequency, and flags the common ones, so the
 variant table and the personal report can put the rare SVs first.
 
 ```sh
-wgsextract ref gnomad-sv              # once: gnomAD-SV (GRCh38 1.7 GB, GRCh37 141 MB downloads)
-wgsextract ref gnomad-sv --source lr  # optional, GRCh38: gnomAD-LR long-read SVs (53 GB, one chromosome at a time)
+wgsextract data get gnomad-sv              # once: gnomAD-SV (GRCh38 1.7 GB, GRCh37 141 MB downloads)
+wgsextract data get gnomad-sv --source lr  # optional, GRCh38: gnomAD-LR long-read SVs (53 GB, one chromosome at a time)
 wgsextract call sv --input me.cram               # or call cnv, or any VCF of SVs
 wgsextract annotate gnomad-sv --vcf-input sv.vcf.gz
 wgsextract vcf export --vcf-input sv_freq_annotated.vcf.gz

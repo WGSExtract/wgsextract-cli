@@ -19,7 +19,6 @@ var (
 )
 
 // SupplementalTracks validates and prepares user-supplied BED, bedGraph, and bigWig overlay tracks.
-// Matches supplementalViewerTracks in gui/app/web/src/server/viewer-tracks.ts.
 func SupplementalTracks(
 	ctx context.Context,
 	paths []string,

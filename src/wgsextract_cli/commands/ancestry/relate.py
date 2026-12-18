@@ -732,7 +732,7 @@ def run_relate(params: AncestryRelateParams) -> None:
         ancestry = not sites and somalier_resources.installed(reflib)
         if not ancestry:
             logging.info(
-                "Skipping ancestry: 'wgsextract ref somalier' installs "
+                "Skipping ancestry: 'wgsextract data get somalier' installs "
                 "the 1000 Genomes sketches it compares against."
             )
     labels, labelled = (

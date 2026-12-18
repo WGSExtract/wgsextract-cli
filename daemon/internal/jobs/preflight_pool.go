@@ -23,49 +23,36 @@ import (
 
 const (
 	warmPreflightMaxIdle          = 2
-	warmPreflightIdleTTL          = 60 * time.Second
+	warmPreflightIdleTTL          = 10 * time.Minute
 	warmPreflightMaxRequests      = 200
-	warmPreflightHandshakeTimeout = 5 * time.Second
+	warmPreflightHandshakeTimeout = 15 * time.Second
 	warmPreflightShutdownWait     = 3 * time.Second
+	warmPreflightMinReapDelay     = 10 * time.Millisecond
 )
 
-var errServeUnsupported = errors.New("plan_helper --serve protocol unsupported")
+var (
+	errServeUnsupported      = errors.New("plan_helper --serve protocol unsupported")
+	errWarmWorkerExitedEarly = errors.New("warm preflight worker exited during handshake")
+	errWarmFallbackOneShot   = errors.New("warm preflight worker unavailable; fall back to one-shot")
+)
+
+func preflightContextRequestError(err error) *RequestError {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return &RequestError{Status: http.StatusGatewayTimeout, Code: "preflight_timeout", Message: "Operation preflight timed out."}
+	}
+	return &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight was cancelled."}
+}
 
 type serveReadyBanner struct {
 	Ready    bool `json:"ready"`
 	Protocol int  `json:"protocol"`
 }
 
-func isIdempotentPreflightAction(action string) bool {
-	switch action {
-	case "list_ops",
-		"openapi",
-		"describe_op",
-		"estimate",
-		"prepare",
-		"list_lookups",
-		"lookup",
-		"capabilities",
-		"list_working_copies",
-		"job_coverage",
-		"prepare_analysis_batch",
-		"describe_rerun",
-		"prepare_rerun",
-		"prepare_alternate_output",
-		"prepare_public_download",
-		"library_scan",
-		"library_scan_validate":
-		return true
-	default:
-		return false
-	}
-}
-
 type warmPreflightWorker struct {
-	key      string
-	cmd      *exec.Cmd
-	stdin    io.WriteCloser
-	stdout   *bufio.Reader
+	key    string
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	stdout *bufio.Reader
 	// exited closes as soon as the child's stderr pipe hits EOF (indicating
 	// process exit) WITHOUT calling cmd.Wait(), keeping the OS PID pinned
 	// (unrecyclable) until terminate() finishes signalling and reaps via cmd.Wait().
@@ -79,6 +66,12 @@ type warmPreflightWorker struct {
 }
 
 func (w *warmPreflightWorker) alive() bool {
+	w.termMu.Lock()
+	terminated := w.terminated
+	w.termMu.Unlock()
+	if terminated {
+		return false
+	}
 	select {
 	case <-w.exited:
 		return false
@@ -136,12 +129,33 @@ func (w *warmPreflightWorker) terminate() {
 }
 
 type preflightWorkerPool struct {
-	mu          sync.Mutex
-	idle        []*warmPreflightWorker
-	active      map[*warmPreflightWorker]struct{}
-	unsupported map[string]bool
-	reaper      *time.Timer
-	closed      bool
+	mu                   sync.Mutex
+	idle                 []*warmPreflightWorker
+	active               map[*warmPreflightWorker]struct{}
+	unsupported          map[string]bool
+	prewarming           map[string]bool
+	prewarmCancels       map[*context.CancelFunc]struct{}
+	prewarmWG            sync.WaitGroup
+	idleTTL              time.Duration
+	reaper               *time.Timer
+	closed               bool
+	testOnReleaseDiscard func() // optional test seam invoked while releaseDiscard runs
+}
+
+func (p *preflightWorkerPool) ttlLocked() time.Duration {
+	if p.idleTTL > 0 {
+		return p.idleTTL
+	}
+	return warmPreflightIdleTTL
+}
+
+func (p *preflightWorkerPool) setIdleTTL(ttl time.Duration) {
+	if ttl <= 0 {
+		return
+	}
+	p.mu.Lock()
+	p.idleTTL = ttl
+	p.mu.Unlock()
 }
 
 // canonicalEnvEntries normalizes environment slices into deterministic sorted order
@@ -240,11 +254,12 @@ func (p *preflightWorkerPool) checkout(key string) (*warmPreflightWorker, bool) 
 		p.mu.Unlock()
 		return nil, false
 	}
+	ttl := p.ttlLocked()
 	var chosen *warmPreflightWorker
 	var keep []*warmPreflightWorker
 	var discard []*warmPreflightWorker
 	for _, w := range p.idle {
-		expired := now.Sub(w.lastUsed) >= warmPreflightIdleTTL
+		expired := now.Sub(w.lastUsed) >= ttl
 		if !w.alive() || expired || w.key != key {
 			discard = append(discard, w)
 			continue
@@ -274,6 +289,37 @@ func (p *preflightWorkerPool) checkout(key string) (*warmPreflightWorker, bool) 
 	return chosen, false
 }
 
+func (p *preflightWorkerPool) tryBeginPrewarm(key string) bool {
+	now := time.Now()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed || p.unsupported[key] || p.prewarming[key] {
+		return false
+	}
+	ttl := p.ttlLocked()
+	for _, w := range p.idle {
+		if w.key == key && w.alive() && now.Sub(w.lastUsed) < ttl {
+			return false
+		}
+	}
+	for w := range p.active {
+		if w.key == key && w.alive() {
+			return false
+		}
+	}
+	if p.prewarming == nil {
+		p.prewarming = make(map[string]bool)
+	}
+	p.prewarming[key] = true
+	return true
+}
+
+func (p *preflightWorkerPool) endPrewarm(key string) {
+	p.mu.Lock()
+	delete(p.prewarming, key)
+	p.mu.Unlock()
+}
+
 func (p *preflightWorkerPool) registerActive(w *warmPreflightWorker) bool {
 	p.mu.Lock()
 	if p.closed {
@@ -292,8 +338,12 @@ func (p *preflightWorkerPool) registerActive(w *warmPreflightWorker) bool {
 func (p *preflightWorkerPool) releaseDiscard(w *warmPreflightWorker) {
 	p.mu.Lock()
 	delete(p.active, w)
+	hook := p.testOnReleaseDiscard
 	p.mu.Unlock()
 	w.terminate()
+	if hook != nil {
+		hook()
+	}
 }
 
 func (p *preflightWorkerPool) checkin(w *warmPreflightWorker) {
@@ -316,7 +366,7 @@ func (p *preflightWorkerPool) checkin(w *warmPreflightWorker) {
 		p.idle = p.idle[1:]
 	}
 	if p.reaper == nil {
-		p.reaper = time.AfterFunc(warmPreflightIdleTTL, p.reapExpired)
+		p.reaper = time.AfterFunc(p.ttlLocked(), p.reapExpired)
 	}
 	p.mu.Unlock()
 
@@ -329,17 +379,27 @@ func (p *preflightWorkerPool) reapExpired() {
 	now := time.Now()
 	var discard []*warmPreflightWorker
 	p.mu.Lock()
+	ttl := p.ttlLocked()
 	var keep []*warmPreflightWorker
+	var nextDelay time.Duration
 	for _, w := range p.idle {
-		if !w.alive() || now.Sub(w.lastUsed) >= warmPreflightIdleTTL {
+		age := now.Sub(w.lastUsed)
+		if !w.alive() || age >= ttl {
 			discard = append(discard, w)
 		} else {
 			keep = append(keep, w)
+			rem := ttl - age
+			if nextDelay == 0 || rem < nextDelay {
+				nextDelay = rem
+			}
 		}
 	}
 	p.idle = keep
 	if len(p.idle) > 0 && !p.closed {
-		p.reaper = time.AfterFunc(warmPreflightIdleTTL, p.reapExpired)
+		if nextDelay < warmPreflightMinReapDelay {
+			nextDelay = warmPreflightMinReapDelay
+		}
+		p.reaper = time.AfterFunc(nextDelay, p.reapExpired)
 	} else {
 		p.reaper = nil
 	}
@@ -357,6 +417,11 @@ func (p *preflightWorkerPool) closeAll() {
 		p.reaper.Stop()
 		p.reaper = nil
 	}
+	cancels := make([]context.CancelFunc, 0, len(p.prewarmCancels))
+	for cancelPtr := range p.prewarmCancels {
+		cancels = append(cancels, *cancelPtr)
+	}
+	p.prewarmCancels = nil
 	workers := append([]*warmPreflightWorker(nil), p.idle...)
 	for w := range p.active {
 		workers = append(workers, w)
@@ -365,9 +430,85 @@ func (p *preflightWorkerPool) closeAll() {
 	p.active = nil
 	p.mu.Unlock()
 
+	for _, cancel := range cancels {
+		cancel()
+	}
 	for _, w := range workers {
 		w.terminate()
 	}
+	p.prewarmWG.Wait()
+}
+
+// Prewarm starts one warm persistent Python preflight worker synchronously if none
+// is currently alive or being prewarmed for the active runtime. Best-effort: returns
+// immediately if the pool is closed, unsupported, or custom Args bypass the warm pool.
+func (e *PythonPreflightEvaluator) Prewarm(ctx context.Context) error {
+	if e == nil || e.pool.isClosed() || len(e.Args) > 0 {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if e.IdleTTL > 0 {
+		e.pool.setIdleTTL(e.IdleTTL)
+	}
+	rt, err := e.resolvePreflightRuntime(nil)
+	if err != nil {
+		return err
+	}
+	serveArgs := append(append([]string(nil), rt.args...), "--serve")
+	key := warmWorkerKeyWithIdentity(rt.executable, serveArgs, rt.cwd, rt.bridgeEnv, rt.exeIdentity)
+	if !e.pool.tryBeginPrewarm(key) {
+		return nil
+	}
+	defer e.pool.endPrewarm(key)
+
+	w, serr := e.spawnWarmPreflightWorker(ctx, rt.executable, serveArgs, rt.cwd, rt.bridgeEnv, key)
+	if serr != nil {
+		if errors.Is(serr, errServeUnsupported) {
+			e.pool.markUnsupported(key)
+		}
+		return serr
+	}
+	e.pool.checkin(w)
+	return nil
+}
+
+// StartPrewarm launches a non-blocking background prewarm tracked by the pool so
+// daemon startup is never delayed and Close() cleanly cancels and reaps the worker.
+func (e *PythonPreflightEvaluator) StartPrewarm(parentCtx context.Context) {
+	if e == nil || len(e.Args) > 0 {
+		return
+	}
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	pctx, cancel := context.WithCancel(parentCtx)
+	cancelPtr := &cancel
+
+	e.pool.mu.Lock()
+	if e.pool.closed {
+		e.pool.mu.Unlock()
+		cancel()
+		return
+	}
+	if e.pool.prewarmCancels == nil {
+		e.pool.prewarmCancels = make(map[*context.CancelFunc]struct{})
+	}
+	e.pool.prewarmCancels[cancelPtr] = struct{}{}
+	e.pool.prewarmWG.Add(1)
+	e.pool.mu.Unlock()
+
+	go func() {
+		defer func() {
+			cancel()
+			e.pool.mu.Lock()
+			delete(e.pool.prewarmCancels, cancelPtr)
+			e.pool.mu.Unlock()
+			e.pool.prewarmWG.Done()
+		}()
+		_ = e.Prewarm(pctx)
+	}()
 }
 
 // Close shuts down any idle or active persistent Python preflight workers.
@@ -387,6 +528,9 @@ func (e *PythonPreflightEvaluator) spawnWarmPreflightWorker(
 	env []string,
 	key string,
 ) (*warmPreflightWorker, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	cmd := exec.Command(executable, args...)
 	if cwd != "" {
 		cmd.Dir = cwd
@@ -406,6 +550,12 @@ func (e *PythonPreflightEvaluator) spawnWarmPreflightWorker(
 	stderrPipe, err := cmd.StderrPipe()
 	if err != nil {
 		_ = stdinPipe.Close()
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		_ = stdinPipe.Close()
+		_ = stdoutPipe.Close()
+		_ = stderrPipe.Close()
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
@@ -439,20 +589,36 @@ func (e *PythonPreflightEvaluator) spawnWarmPreflightWorker(
 	hsCtx, hsCancel := context.WithTimeout(ctx, warmPreflightHandshakeTimeout)
 	watchStop := make(chan struct{})
 	watchExited := make(chan struct{})
+	handshakeAborted := false
 	go func() {
 		defer close(watchExited)
 		select {
 		case <-hsCtx.Done():
+			handshakeAborted = true
 			w.terminate()
 		case <-watchStop:
 		}
 	}()
 	bannerLine, oversized, readErr := readBoundedLine(w.stdout, 4096)
+	if e.testAfterHandshakeRead != nil {
+		e.testAfterHandshakeRead(func() {
+			hsCancel()
+			<-watchExited
+		})
+	}
 	close(watchStop)
 	<-watchExited
 	hsCancel()
 
-	if oversized || readErr != nil || len(bannerLine) == 0 {
+	validBanner := false
+	if !oversized && readErr == nil && len(bannerLine) > 0 {
+		var banner serveReadyBanner
+		if err := json.Unmarshal(bannerLine, &banner); err == nil && banner.Ready && banner.Protocol == 1 {
+			validBanner = true
+		}
+	}
+
+	if handshakeAborted || !w.alive() || e.pool.isClosed() {
 		e.pool.releaseDiscard(w)
 		if e.pool.isClosed() {
 			return nil, context.Canceled
@@ -460,11 +626,19 @@ func (e *PythonPreflightEvaluator) spawnWarmPreflightWorker(
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		if validBanner {
+			return nil, errWarmWorkerExitedEarly
+		}
 		return nil, errServeUnsupported
 	}
-	var banner serveReadyBanner
-	if err := json.Unmarshal(bannerLine, &banner); err != nil || !banner.Ready || banner.Protocol != 1 {
+	if !validBanner {
 		e.pool.releaseDiscard(w)
+		if e.pool.isClosed() {
+			return nil, context.Canceled
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, errServeUnsupported
 	}
 	return w, nil
@@ -527,6 +701,9 @@ func (e *PythonPreflightEvaluator) invokeWarmWithIdentity(
 	if e.pool.isClosed() {
 		return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
 	}
+	if err := runCtx.Err(); err != nil {
+		return nil, preflightContextRequestError(err)
+	}
 	serveArgs := append(append([]string(nil), resolvedArgs...), "--serve")
 	key := warmWorkerKeyWithIdentity(resolvedExecutable, serveArgs, cwd, env, exeIdentity)
 	if e.pool.isUnsupported(key) {
@@ -535,14 +712,31 @@ func (e *PythonPreflightEvaluator) invokeWarmWithIdentity(
 
 	canRetryRead := isIdempotentPreflightAction(action)
 	for attempt := 0; attempt < 2; attempt++ {
-		w, closed := e.pool.checkout(key)
-		if closed {
+		if e.pool.isClosed() {
 			return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
 		}
-		reused := w != nil
+		if err := runCtx.Err(); err != nil {
+			return nil, preflightContextRequestError(err)
+		}
+		var (
+			w      *warmPreflightWorker
+			closed bool
+		)
+		// Only reuse an idle worker on the initial attempt; a bounded retry
+		// always spawns a fresh worker so a second stale idle worker cannot
+		// defeat recovery.
+		if attempt == 0 {
+			w, closed = e.pool.checkout(key)
+			if closed {
+				return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
+			}
+		}
 		if w == nil {
 			if e.pool.isClosed() {
 				return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
+			}
+			if err := runCtx.Err(); err != nil {
+				return nil, preflightContextRequestError(err)
 			}
 			var serr error
 			w, serr = e.spawnWarmPreflightWorker(runCtx, resolvedExecutable, serveArgs, cwd, env, key)
@@ -550,15 +744,18 @@ func (e *PythonPreflightEvaluator) invokeWarmWithIdentity(
 				if e.pool.isClosed() {
 					return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
 				}
+				if err := runCtx.Err(); err != nil {
+					return nil, preflightContextRequestError(err)
+				}
+				if errors.Is(serr, errWarmWorkerExitedEarly) {
+					if attempt == 0 {
+						continue
+					}
+					return nil, errWarmFallbackOneShot
+				}
 				if errors.Is(serr, errServeUnsupported) {
 					e.pool.markUnsupported(key)
 					return nil, errServeUnsupported
-				}
-				if runCtx.Err() != nil {
-					if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-						return nil, &RequestError{Status: http.StatusGatewayTimeout, Code: "preflight_timeout", Message: "Operation preflight timed out."}
-					}
-					return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight was cancelled."}
 				}
 				return nil, &RequestError{
 					Status:  http.StatusServiceUnavailable,
@@ -595,18 +792,25 @@ func (e *PythonPreflightEvaluator) invokeWarmWithIdentity(
 			e.pool.releaseDiscard(w)
 			return nil, &RequestError{Status: http.StatusInternalServerError, Code: "internal", Message: "Preflight response exceeded size limit."}
 		}
-		if runCtx.Err() != nil {
+		if err := runCtx.Err(); err != nil {
 			e.pool.releaseDiscard(w)
-			if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-				return nil, &RequestError{Status: http.StatusGatewayTimeout, Code: "preflight_timeout", Message: "Operation preflight timed out."}
-			}
-			return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight was cancelled."}
+			return nil, preflightContextRequestError(err)
+		}
+		if e.pool.isClosed() {
+			e.pool.releaseDiscard(w)
+			return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
 		}
 		if writeErr != nil || readErr != nil || len(line) == 0 {
 			e.pool.releaseDiscard(w)
+			if e.pool.isClosed() {
+				return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_cancelled", Message: "Operation preflight pool is closed."}
+			}
+			if err := runCtx.Err(); err != nil {
+				return nil, preflightContextRequestError(err)
+			}
 			// Only retry when zero bytes were written (not delivered) or the
 			// action is explicitly allowlisted as idempotent/read-only.
-			if reused && attempt == 0 && ((writeErr != nil && nWritten == 0) || canRetryRead) {
+			if attempt == 0 && ((writeErr != nil && nWritten == 0) || canRetryRead) {
 				continue
 			}
 			return nil, &RequestError{Status: http.StatusServiceUnavailable, Code: "preflight_unavailable", Message: "Python preflight exited without a response."}

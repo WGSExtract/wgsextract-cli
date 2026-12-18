@@ -269,40 +269,20 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "ref remove": _n(SECONDS, scale=""),
         "ref index": _n(HOURS, *_SAM, optional="bwa bwa-mem2", scale=REFERENCE),
         "ref check": _n(MINUTES, *_SAM, scale=REFERENCE),
-        "ref status": _n(SECONDS, optional="tabix", scale=""),
-        "ref recheck": _n(SECONDS, scale=""),
-        "ref bootstrap": _n(DOWNLOAD),
-        "ref aadr": _n(DOWNLOAD),
-        "ref acmg-data": _n(DOWNLOAD, "bcftools", "bgzip", "fastvep", "tabix"),
-        "ref somalier": _n(DOWNLOAD),
-        "ref ancestry": _n(DOWNLOAD),
-        "ref yleaf": _n(DOWNLOAD),
-        "ref haplogrep": _n(DOWNLOAD),
-        "ref gnomad-sv": _n(DOWNLOAD, "bcftools", "bgzip", "tabix"),
-        "ref imputation": _n(
+        "ref status": _n(SECONDS, scale=""),
+        # data
+        "data list": _n(SECONDS, scale=""),
+        "data status": _n(SECONDS, scale=""),
+        "data get": _n(
             DOWNLOAD,
-            "bcftools",
-            "GLIMPSE2_chunk",
-            "GLIMPSE2_phase",
-            "GLIMPSE2_split_reference",
-            "tabix",
-        ),  # fmt: skip
-        "ref ybrowse": _n(DOWNLOAD, "bgzip", "tabix", optional="bcftools samtools"),
-        "ref microarray-targets": _n(MINUTES),
-        "ref gene-map": _n(DOWNLOAD, optional="bgzip tabix"),
-        "ref cytobands": _n(DOWNLOAD),
-        "ref regulatory": _n(DOWNLOAD, optional="bgzip tabix"),
-        "ref gtex": _n(DOWNLOAD),
-        "ref clinvar": _n(DOWNLOAD, optional="bgzip tabix"),
-        "ref dbsnp": _n(DOWNLOAD, optional="bgzip tabix"),
-        "ref revel": _n(DOWNLOAD, optional="bgzip tabix"),
-        "ref phylop": _n(DOWNLOAD),
-        "ref gnomad": _n(DOWNLOAD, optional="bcftools bgzip tabix"),
-        "ref spliceai": _n(DOWNLOAD, optional="bgzip tabix"),
-        "ref alphamissense": _n(DOWNLOAD, optional="bgzip tabix"),
-        "ref pharmgkb": _n(DOWNLOAD, optional="bgzip tabix"),
-        "ref cadd": _n(DOWNLOAD),
-        "ref gerp": _n(DOWNLOAD),
+            optional=(
+                "bcftools bgzip fastvep GLIMPSE2_chunk GLIMPSE2_phase "
+                "GLIMPSE2_split_reference samtools tabix tar vep-cache-builder"
+            ),
+        ),
+        "data check": _n(SECONDS, optional="bcftools bgzip tabix", scale=""),
+        "data remove": _n(SECONDS, scale=""),
+        "data recheck": _n(SECONDS, scale=""),
         # reads
         "reads align": _n(
             HOURS,
@@ -332,11 +312,6 @@ COMMAND_NEEDS: Mapping[str, CommandNeeds] = MappingProxyType(
         "reads repair": _n(MINUTES, *_SAM, optional="bcftools"),
         "reads archive": _n(MINUTES),
         "reads restore": _n(MINUTES),
-        # vep
-        # Minutes with vep-rs, the default; hours with Ensembl VEP.
-        "vep download": _n(DOWNLOAD, "samtools", "vep-cache-builder", optional="tar"),
-        "vep verify": _n(SECONDS, scale=""),
-        "vep delete": _n(SECONDS, scale=""),
         # workflow
         "workflow run": _n(HOURS, *_CALL, optional="bgzip"),
         "workflow batch": _n(INSTANT),

@@ -111,7 +111,7 @@ def require_annotation_file(
         msg = LOG_MESSAGES.get(message_key, f"Missing data file for {resource_id}")
         install = " ".join(part for part in (resource_id, install_args) if part)
         raise WGSExtractError(
-            f"REQUIRED DATA MISSING: {msg}\nTo fix this, run: wgsextract ref {install}"
+            f"REQUIRED DATA MISSING: {msg}\nTo fix this, run: wgsextract data get {install}"
         )
     from wgsextract_cli.core.ref_library.download_manifest import (
         verify_indexed_download,
@@ -207,7 +207,7 @@ def _index_tabix_annotation(
         raise WGSExtractError(
             f"{label} resource {prepared_path} is plain gzip, not BGZF, so it cannot "
             f"be indexed. Recompress it with 'gzip -dc FILE | bgzip -c > FILE.bgz' "
-            f"or re-download it with 'wgsextract ref'."
+            f"or re-download it with 'wgsextract data get'."
         )
     index_path = prepared_path + ".tbi"
     needs_index = not Path(index_path).exists() or (
@@ -470,7 +470,17 @@ def annotate_vcf(
                 f.writelines(line + "\n" for line in header_lines)
             cmd += ["-h", header_path]
         annotated = str(Path(work, "annotated.vcf.gz"))
+        already_normalized = False
         try:
+            was_pre_normalized = False
+            if reference and is_allele_matching:
+                from .matching import (
+                    is_query_normalized,
+                    mark_query_normalized,
+                    normalized_inputs,
+                )
+
+                was_pre_normalized = is_query_normalized(input_vcf, reference)
             input_vcf = _clear_annotations(
                 input_vcf, work, remove, columns, keep_existing
             )
@@ -479,8 +489,6 @@ def annotate_vcf(
             # marks split records, whose PL/DP4 confidence labels can't judge.
             split = str(Path(work, "split.vcf.gz"))
             if reference and is_allele_matching:
-                from .matching import normalized_inputs
-
                 input_vcf, annotation, columns = normalized_inputs(
                     input_vcf,
                     annotation,
@@ -494,12 +502,19 @@ def annotate_vcf(
                     annotation_source,
                     prepare_table=label == "gnomAD",
                     build_checked=not pre_validated_scores,
+                    pre_normalized=was_pre_normalized,
+                    threads=n_threads,
                 )
                 cmd[cmd.index("-a") + 1] = annotation
                 cmd[cmd.index("-c") + 1] = columns
+                already_normalized = True
             else:
                 input_vcf = _with_original_ad(input_vcf, work)
-            if snv_only_no_ref:
+            if already_normalized:
+                # normalized_inputs already split multiallelics, left-aligned,
+                # uppercased alleles, sorted and indexed the query.
+                split = input_vcf
+            elif snv_only_no_ref:
                 skipped_indels = _split_and_count_non_snvs(input_vcf, split)
                 ensure_vcf_indexed(split)
                 if skipped_indels:
@@ -540,6 +555,8 @@ def annotate_vcf(
             # Renamed into place only once complete (work is beside ann_out).
             _move_into_place(annotated, ann_out)
             ensure_vcf_indexed(ann_out)
+            if already_normalized and reference:
+                mark_query_normalized(ann_out, reference)
         except (OSError, subprocess.SubprocessError) as e:
             stderr = getattr(e, "stderr", None)
             detail = f"{e}\n{stderr.strip()}" if stderr else str(e)

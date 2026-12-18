@@ -1213,3 +1213,119 @@ def test_merge_attach_rg_declares_the_read_groups_it_tags(genome, tmp_path):
     assert {r[6] for r in _records(out)} == {"RG:Z:a", "RG:Z:b"}
     declared = {h.split("\t")[1] for h in _header(out) if h.startswith("@RG")}
     assert declared == {"ID:a", "ID:b"}
+
+
+@pytest.mark.parametrize("fmt", ["bam", "cram"])
+def test_cli11_reads_sort_uses_threaded_decode_and_inline_write_index(
+    genome, tmp_path, monkeypatch, fmt
+):
+    from wgsextract_cli.commands import bam as bam_mod
+
+    real_tool_path = samtools_commands.get_tool_path
+    monkeypatch.setattr(
+        samtools_commands,
+        "get_tool_path",
+        lambda tool, **kw: None if tool == "sambamba" else real_tool_path(tool, **kw),
+    )
+    seen_stages: list[list[list[str]]] = []
+    index_calls = 0
+    real_pipeline = bam_mod.run_pipeline
+    real_index = bam_mod.run_sam_index
+
+    def spy_pipeline(stages, **kwargs):
+        seen_stages.append([[str(a) for a in stage] for stage in stages])
+        return real_pipeline(stages, **kwargs)
+
+    def spy_index(*args, **kwargs):
+        nonlocal index_calls
+        index_calls += 1
+        return real_index(*args, **kwargs)
+
+    monkeypatch.setattr(bam_mod, "run_pipeline", spy_pipeline)
+    monkeypatch.setattr(bam_mod, "run_sam_index", spy_index)
+
+    src = _cram(genome, tmp_path) if fmt == "cram" else genome["bam"]
+    out_dir = tmp_path / f"out_{fmt}"
+    argv = [
+        "sort",
+        "--input",
+        str(src),
+        "--outdir",
+        str(out_dir),
+        "--threads",
+        "4",
+    ]
+    if fmt == "cram":
+        argv += ["--ref", genome["ref"]]
+    fast_run_wgsextract("reads", *argv, "--memory", "100M")
+
+    assert len(seen_stages) == 1
+    view_cmd, sort_cmd = seen_stages[0]
+    assert "-@" in view_cmd and view_cmd[view_cmd.index("-@") + 1] == "3"
+    assert "--write-index" in sort_cmd
+    out_opt = sort_cmd[sort_cmd.index("-o") + 1]
+    expected_ext = ".cram.crai" if fmt == "cram" else ".bam.bai"
+    assert "##idx##" in out_opt and out_opt.endswith(expected_ext)
+    assert index_calls == 0
+
+    out_file = out_dir / f"s_sorted.{fmt}"
+    assert Path(f"{out_file}.{'crai' if fmt == 'cram' else 'bai'}").is_file()
+    assert _records(out_file, genome["ref"] if fmt == "cram" else None) == _records(
+        genome["bam"]
+    )
+
+
+def test_cli11_to_bam_uses_write_index_even_when_sambamba_available(
+    genome, tmp_path, monkeypatch, no_remote_refs
+):
+    from wgsextract_cli.commands import bam as bam_mod
+
+    real_tool_path = samtools_commands.get_tool_path
+    monkeypatch.setattr(
+        samtools_commands,
+        "get_tool_path",
+        lambda tool, **kw: (
+            "/usr/bin/sambamba" if tool == "sambamba" else real_tool_path(tool, **kw)
+        ),
+    )
+    commands: list[list[str]] = []
+    index_calls = 0
+    real_run = bam_mod.run_command
+    real_index = bam_mod.run_sam_index
+
+    def spy_run(cmd, **kwargs):
+        commands.append([str(a) for a in cmd])
+        return real_run(cmd, **kwargs)
+
+    def spy_index(*args, **kwargs):
+        nonlocal index_calls
+        index_calls += 1
+        return real_index(*args, **kwargs)
+
+    monkeypatch.setattr(bam_mod, "run_command", spy_run)
+    monkeypatch.setattr(bam_mod, "run_sam_index", spy_index)
+
+    cram = _cram(genome, tmp_path)
+    out_dir = tmp_path / "to_bam_out"
+    _bam(
+        "convert",
+        "--to",
+        "bam",
+        "--input",
+        str(cram),
+        "--ref",
+        genome["ref"],
+        "--outdir",
+        str(out_dir),
+        "--threads",
+        "2",
+    )
+
+    view_cmds = [c for c in commands if len(c) >= 2 and c[1] == "view"]
+    assert len(view_cmds) == 1
+    assert "--write-index" in view_cmds[0]
+    out_opt = view_cmds[0][view_cmds[0].index("-o") + 1]
+    assert "##idx##" in out_opt and out_opt.endswith(".bam.bai")
+    assert index_calls == 0
+    assert (out_dir / "s.bam").is_file()
+    assert (out_dir / "s.bam.bai").is_file()

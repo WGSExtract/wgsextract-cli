@@ -228,7 +228,7 @@ def execute(command: Command) -> int:
         # Native unit tests don't need the release bundle or its generated assets.
         env = {
             **os.environ,
-            "TAURI_CONFIG": '{"build":{"frontendDist":null},"bundle":{"resources":[]}}',
+            "TAURI_CONFIG": '{"build":{"frontendDist":null},"bundle":{"resources":[],"externalBin":[]}}',
         }
     return subprocess.run(
         [executable, *command[1:]], cwd=REPO_ROOT, check=False, env=env

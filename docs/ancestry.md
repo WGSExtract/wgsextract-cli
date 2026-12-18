@@ -63,8 +63,8 @@ The reference is one file (about 16 MB). It holds the sites, the component
 allele frequencies for K=7 and K=12, and a PCA of the reference samples, which
 [polygenic scores](pgs.md) use for their ancestry-adjusted percentiles. It is downloaded from this project's GitHub
 release `ancestry-ref-1` into `<library>/ancestry/` only with `--download`, or with
-`wgsextract ref ancestry`. Its SHA-256 is pinned and checked before
-every use. `ref ancestry --delete` removes it. It covers GRCh38, GRCh37
+`wgsextract data get ancestry`. Its SHA-256 is pinned and checked before
+every use. `data remove ancestry` removes it. It covers GRCh38, GRCh37
 (186,306 of the sites lift over) and T2T-CHM13 (140,020).
 `scripts/ancestry_reference/` rebuilds it from gnomAD. For the maintainer-only
 `package` step, pass `--config /path/to/config.toml` with the local assemblies:
@@ -88,7 +88,7 @@ sites in its own row index, and pins the first file's SHA-256. A run fits the
 regions on whichever of those sites your data covers, so an input that reaches
 fewer of them gets wider intervals, and below 2,000 the regional view is left
 out rather than reported badly.
-`ref ancestry` installs both, and `--download` fetches both.
+`data get ancestry` installs both, and `--download` fetches both.
 Without it the run gives K=7 and K=12 only, and the log says how to add it.
 If it can't be downloaded, the run goes on without it. If it is installed but
 fails its own pin, the run stops, as for the first file.
@@ -131,7 +131,7 @@ groups are given at two sets of sites:
 
 The file pins the first file's SHA-256.
 
-`ref ancestry` installs it with the other two files. It also
+`data get ancestry` installs it with the other two files. It also
 removes the files development builds used for painting,
 `wgsextract-ancestry-regions-hgdp1kg-v1.npz` and
 `wgsextract-ancestry-painting-hgdp1kg-v1.npz`. A painting run downloads it
@@ -203,8 +203,8 @@ the reference represents the person. A share of zero is where the fit ends
 The K=7 mixture shares of at least 0.5% are recorded in the
 [sample workspace](sample-workspace.md) as the `ancestry` fact, and the
 [personal report](personal-report.md) shows each view, the regions largest
-first. `wgsextract ref status` lists the regional file, and
-`--verify-resource ancestry` checks it against its pin when it is installed.
+first. `wgsextract data status` lists the regional file, and
+`wgsextract data check ancestry` checks it against its pin when it is installed.
 
 ## Accuracy
 

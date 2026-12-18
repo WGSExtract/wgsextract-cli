@@ -1,4 +1,4 @@
-# Recorded resource releases, `ref recheck` and `report diff`
+# Recorded resource releases, `data recheck` and `report diff`
 
 A finding rests on the public data it was annotated with. ClinVar
 reclassifies variants every week, so the same calls can give a different
@@ -24,11 +24,11 @@ resources of the runs its sections show, so a report's manifest keeps the
 releases its findings rest on. Manifests written before this have no
 `resources` field: their releases are unknown.
 
-## `ref recheck`: are newer releases out?
+## `data recheck`: are newer releases out?
 
 ```sh
-wgsextract ref recheck HG002/HG002_personal_report.manifest.json --answers answers.json
-wgsextract ref recheck HG002/HG002_personal_report.manifest.json --online --save-answers answers.json
+wgsextract data recheck HG002/HG002_personal_report.manifest.json --answers answers.json
+wgsextract data recheck HG002/HG002_personal_report.manifest.json --online --save-answers answers.json
 ```
 
 It reads the manifests' recorded releases and compares each with the newest

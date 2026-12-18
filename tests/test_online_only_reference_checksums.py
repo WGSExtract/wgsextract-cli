@@ -33,15 +33,11 @@ from tests.session_probe_cache import install_session_probe_cache
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.api import (
-    RefGeneMapParams,
+    DataCheckParams,
+    DataGetParams,
     RefGetParams,
-    RefGnomadParams,
-    RefGtexParams,
     RefStatusParams,
-    VepDownloadParams,
-    VepVerifyParams,
 )
-from wgsextract_cli.api._params import param_fields
 from wgsextract_cli.api._specs import _target_cnv_data as giab
 from wgsextract_cli.api.vcf_specs.annotations import (
     AnnotateGerpParams,
@@ -55,7 +51,7 @@ from wgsextract_cli.commands.annotate.population import run_phylop
 from wgsextract_cli.commands.health import target_cnv_data
 from wgsextract_cli.commands.ref import library_commands, managed_resources
 from wgsextract_cli.commands.ref.gtex import run_gtex
-from wgsextract_cli.commands.ref.library_commands import run_gnomad
+from wgsextract_cli.commands.ref.library_commands import check_gnomad
 from wgsextract_cli.commands.vcf import clair3_models
 from wgsextract_cli.commands.vcf.annotation_helpers import require_annotation_file
 from wgsextract_cli.core import (
@@ -739,7 +735,7 @@ def test_2536_ref_gtex_cli_approves_only_exact_online_only_files(
     receipt, digest = _write_gtex_track(table)
     _offline(monkeypatch, table, receipt)
     monkeypatch.chdir(tmp_path)
-    cmd = ["ref", "gtex", "--ref", str(library), "--network", "off", "--json"]
+    cmd = ["data", "check", "gtex", "--ref", str(library), "--network", "off", "--json"]
 
     with monkeypatch.context() as patch:
         attempts = _forbid_reads(patch, {table, receipt})
@@ -1145,7 +1141,7 @@ def test_verify_if_recorded_requires_exact_approval(
 def test_verify_vep_rs_cache_requires_exact_approval(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    params = VepVerifyParams(vep_cache=tmp_path, engine="vep-rs")
+    params = DataCheckParams(dataset="vep", vep_cache=tmp_path, engine="vep-rs")
     version = params.version_dir()
     transcript = version / "transcripts" / "1"
     transcript.mkdir(parents=True)
@@ -1372,23 +1368,23 @@ def _review_case(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, op: str
 ) -> tuple[dict[str, Any], Path]:
     params: dict[str, Any] = {"outdir": str(tmp_path)}
-    if op == "vep/download":
-        request = VepDownloadParams(
-            vep_cache=tmp_path, engine="vep-rs", variations=False
+    if op == "data/get:vep":
+        request = DataGetParams(
+            dataset="vep", vep_cache=tmp_path, engine="vep-rs", variations=False
         )
         cloud = vep_rs.staging_dir(request) / "Homo_sapiens.GRCh38.116.gff3.gz"
         cloud.parent.mkdir(parents=True)
         cloud.with_name(f"{cloud.name}.ok").write_text("", encoding="ascii")
-        params = request.to_dict()
-    elif op == "vep/verify":
-        request = VepVerifyParams(vep_cache=tmp_path, engine="vep-rs")
+        params = {k: v for k, v in request.to_dict().items() if k != "save_config"}
+    elif op == "data/check:vep":
+        request = DataCheckParams(dataset="vep", vep_cache=tmp_path, engine="vep-rs")
         version = request.version_dir()
         version.mkdir(parents=True)
         cloud = version / "protein.json.gz"
         (version / "CHECKSUMS.sha256").write_text(
             f"{'a' * 64}  {cloud.name}\n", encoding="utf-8"
         )
-        params = request.to_dict()
+        params = {k: v for k, v in request.to_dict().items() if k != "save_config"}
     elif op == "clair3":
         for name in clair3_models.MODEL_FILES:
             (tmp_path / name).write_bytes(b"weight")
@@ -1405,53 +1401,53 @@ def _review_case(
         params.update(
             caller="deepvariant", input=str(tmp_path / "sample.bam"), model_type="WGS"
         )
-    elif op.startswith("ref/"):
-        params = {"ref": str(tmp_path)}
+    elif op == "ref/get":
+        params = {"ref": str(tmp_path), "genome": "hs38"}
+        (tmp_path / "genomes").mkdir(parents=True, exist_ok=True)
+        cloud = tmp_path / "genomes" / "hs38.fa.gz.partial.segments"
+    elif op.startswith(("data/get:", "data/check:")):
+        _, dataset = op.split(":", 1)
+        params = {"dataset": dataset, "ref": str(tmp_path)}
         folder = tmp_path / "downloads"
         name = {
-            "ref/bootstrap": BOOTSTRAP_FILENAME,
-            "ref/cadd": "cadd_hg38.tsv.gz",
-            "ref/gerp": "gerp_hg38.bw",
-            "ref/phylop": "phylop_hg38.bw",
-            "ref/clinvar": "clinvar_hg38.vcf.gz",
-            "ref/alphamissense": "alphamissense_hg38.tsv.gz",
-            "ref/revel": "revel_hg38.tsv.gz",
-            "ref/spliceai": "spliceai_hg38.vcf.gz",
-        }.get(op)
-        if op == "ref/bootstrap":
+            "bootstrap": BOOTSTRAP_FILENAME,
+            "cadd": "cadd_hg38.tsv.gz",
+            "gerp": "gerp_hg38.bw",
+            "phylop": "phylop_hg38.bw",
+            "clinvar": "clinvar_hg38.vcf.gz",
+            "alphamissense": "alphamissense_hg38.tsv.gz",
+            "revel": "revel_hg38.tsv.gz",
+            "spliceai": "spliceai_hg38.vcf.gz",
+        }.get(dataset if op.startswith("data/get:") else "")
+        if op == "data/get:bootstrap":
             params.pop("ref")
             monkeypatch.setitem(settings, "reference_library", str(tmp_path))
             folder = tmp_path
         if name:
             cloud = folder / f"{name}.partial.source"
-        elif op == "ref/dbsnp":
+        elif op == "data/get:dbsnp":
             params["build"] = "hg38"
             cloud = Path(
                 f"{dbsnp.dbsnp_vcf_path(tmp_path, 'hg38')}.tbi.partial.segments"
             )
-        elif op == "ref/get":
-            params["genome"] = "hs38"
-            cloud = tmp_path / "genomes" / "hs38.fa.gz.partial.segments"
-        elif op == "ref/gene-map":
+        elif op == "data/get:gene-map":
             cloud = folder / "refGene_hg19.txt.gz.partial.source"
-        elif op == "ref/status":
-            params.update(verify_resource="phylop", resource_build="hg19")
+        elif op == "data/check:phylop":
+            params["build"] = "hg19"
             track = tmp_path / "ref" / "phylop_hg19.bw"
             track.parent.mkdir()
             track.touch()
             cloud = manifest_path(track)
-        elif op == "ref/gtex":
-            params["download"] = True
+        elif op == "data/get:gtex":
             cloud = Path(f"{gtex_data.path(str(tmp_path))}.partial.source")
-        elif op == "ref/regulatory":
-            params["download"] = True
+        elif op == "data/get:regulatory":
             cloud = Path(f"{regulatory_data.path(str(tmp_path))}.partial.segments")
-        elif op == "ref/acmg-data":
-            params.update(download=True, chromosomes="chr22")
+        elif op == "data/get:acmg-data":
+            params["chromosomes"] = "chr22"
             sources = _acmg_data_plan.folder(tmp_path) / "sources"
             cloud = sources / "clinvar_20260412.vcf.gz.partial.source"
         else:
-            assert op == "ref/gnomad-sv"
+            assert op == "data/get:gnomad-sv"
             params["build"] = "hg38"
             cat = gnomad_sv.CATALOGUES["sr", "hg38"]
             _, _, _, target = next(
@@ -1550,24 +1546,24 @@ def _assert_estimate_approval(
         "health/pgx",
         "methylation/regions",
         "clair3",
-        "vep/download",
-        "vep/verify",
-        "ref/bootstrap",
+        "data/get:vep",
+        "data/check:vep",
+        "data/get:bootstrap",
         "ref/get",
-        "ref/gene-map",
-        "ref/status",
-        "ref/cadd",
-        "ref/dbsnp",
-        "ref/gerp",
-        "ref/phylop",
-        "ref/gnomad-sv",
-        "ref/gtex",
-        "ref/regulatory",
-        "ref/acmg-data",
-        "ref/alphamissense",
-        "ref/clinvar",
-        "ref/revel",
-        "ref/spliceai",
+        "data/get:gene-map",
+        "data/check:phylop",
+        "data/get:cadd",
+        "data/get:dbsnp",
+        "data/get:gerp",
+        "data/get:phylop",
+        "data/get:gnomad-sv",
+        "data/get:gtex",
+        "data/get:regulatory",
+        "data/get:acmg-data",
+        "data/get:alphamissense",
+        "data/get:clinvar",
+        "data/get:revel",
+        "data/get:spliceai",
     ],
 )
 def test_checksum_estimate_discloses_but_never_opens_online_only_asset(
@@ -1577,18 +1573,18 @@ def test_checksum_estimate_discloses_but_never_opens_online_only_asset(
     _assert_estimate_approval(
         tmp_path,
         monkeypatch,
-        "call/small" if "caller" in params else op,
+        "call/small" if "caller" in params else op.split(":", 1)[0],
         params,
         {cloud},
     )
 
 
-@pytest.mark.parametrize("op", ["ref/get", "ref/gene-map", "ref/status"])
+@pytest.mark.parametrize("op", ["ref/get", "data/get:gene-map", "data/check:phylop"])
 def test_cli_checksum_disclosure_names_retained_reference_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, op: str
 ) -> None:
     raw, cloud = _review_case(tmp_path, monkeypatch, op)
-    params = params_from_json(find(op), raw)
+    params = params_from_json(find(op.split(":", 1)[0]), raw)
     _offline(monkeypatch, cloud)
     attempts = _forbid_reads(monkeypatch, {cloud})
 
@@ -1681,7 +1677,7 @@ def _assert_reference_operation_approval(
                 attempts = _forbid_reads(patch, {withheld})
                 hook = (
                     _forbid_status_native_reads(patch, withheld)
-                    if op == "ref/status"
+                    if op in {"ref/status", "data/check"}
                     else None
                 )
                 with (
@@ -1807,14 +1803,14 @@ def test_ref_gene_map_approves_raw_receipts_and_resume_files(
             partial = Path(f"{source}.partial")
             partial.write_bytes(raw[:8])
             write_source(url, partial, Revision())
-        params = RefGeneMapParams(ref=tmp_path, network="full")
+        params = DataGetParams(dataset="gene-map", ref=tmp_path, network="full")
         _assert_reference_operation_approval(
             tmp_path,
             monkeypatch,
-            "ref/gene-map",
-            {"ref": str(tmp_path), "network": "full"},
+            "data/get",
+            {"dataset": "gene-map", "ref": str(tmp_path), "network": "full"},
             receipts[0],
-            lambda: api.ref.gene_map(params),
+            lambda: api.data.get(params),
         )
     for build in gene_map.GENE_MAP_URLS:
         assert "BRCA1\tchr17\t43044295\t43125364" in (
@@ -2043,9 +2039,24 @@ def _observe_status_guarded_reads(
     [
         *(
             (kind, "default")
-            for field in param_fields(RefStatusParams)
-            if field.name == "verify_resource"
-            for kind in field.spec.choices or ()
+            for kind in (
+                "clinvar",
+                "revel",
+                "gnomad",
+                "cadd",
+                "gerp",
+                "phylop",
+                "spliceai",
+                "alphamissense",
+                "pharmgkb",
+                "ancestry",
+                "bootstrap",
+                "ybrowse",
+                "aadr",
+                "gene-map",
+                "dbsnp",
+                "microarray-targets",
+            )
         ),
         ("phylop", "tabix"),
         ("gnomad", "2.1.1"),
@@ -2059,15 +2070,19 @@ def test_ref_status_verify_resource_discloses_observed_guarded_reads(
 ) -> None:
     build = "hg19" if variant in {"hg19", "2.1.1"} else "hg38"
     ref = str(tmp_path)
-    raw = {"ref": ref, "verify_resource": kind, "resource_build": build}
+    from wgsextract_cli.api._specs.data import _BUILD_DATASETS_CHECK
+
+    raw: dict[str, Any] = {"dataset": kind, "ref": ref}
+    if kind in _BUILD_DATASETS_CHECK:
+        raw["build"] = build
     if kind == "gnomad" and variant != "default":
-        raw["resource_release"] = variant
+        raw["release"] = variant
     required = _status_verification_files(tmp_path, monkeypatch, kind, build, variant)
-    params = RefStatusParams(
+    params = DataCheckParams(
+        dataset=kind,
         ref=tmp_path,
-        verify_resource=kind,
-        resource_build=build,
-        resource_release=raw.get("resource_release"),
+        build=raw.get("build"),
+        release=raw.get("release"),
     )
     expected_unread = set()
     locally_read = set()
@@ -2100,12 +2115,12 @@ def test_ref_status_verify_resource_discloses_observed_guarded_reads(
             for path in expected_unread:
                 _forbid_status_native_reads(patch, path)
             _observe_status_guarded_reads(patch, guarded)
-            return api.ref.status(params)
+            return api.data.check(params)
 
     result = _assert_reference_operation_approval(
         tmp_path,
         monkeypatch,
-        "ref/status",
+        "data/check",
         raw,
         required,
         run,
@@ -2135,10 +2150,10 @@ def test_ref_status_bootstrap_discloses_resolved_paths_through_a_symlink(
     result = _assert_reference_operation_approval(
         tmp_path,
         monkeypatch,
-        "ref/status",
-        {"ref": str(alias), "verify_resource": "bootstrap"},
+        "data/check",
+        {"dataset": "bootstrap", "ref": str(alias)},
         asset,
-        lambda: api.ref.status(RefStatusParams(ref=alias, verify_resource="bootstrap")),
+        lambda: api.data.check(DataCheckParams(dataset="bootstrap", ref=alias)),
         clouds=clouds,
         check_refusal={alias_manifest, asset},
     )
@@ -2167,12 +2182,10 @@ def test_ref_status_bootstrap_discloses_assets_through_symlinked_child_directori
     result = _assert_reference_operation_approval(
         tmp_path,
         monkeypatch,
-        "ref/status",
-        {"ref": str(library), "verify_resource": "bootstrap"},
+        "data/check",
+        {"dataset": "bootstrap", "ref": str(library)},
         asset,
-        lambda: api.ref.status(
-            RefStatusParams(ref=library, verify_resource="bootstrap")
-        ),
+        lambda: api.data.check(DataCheckParams(dataset="bootstrap", ref=library)),
         clouds={manifest, asset, alias / asset.name},
         check_refusal={manifest, asset},
     )
@@ -2270,7 +2283,7 @@ class Test2585BootstrapFallbackBudget:
         unrelated_cloud = library / "unrelated_cache.bin"
         unrelated_cloud.write_bytes(b"cache")
 
-        params = {"ref": str(library), "verify_resource": "bootstrap"}
+        params = {"dataset": "bootstrap", "ref": str(library)}
         guard = PathGuard([tmp_path])
         expected_digest = online_only_digest([manifest], [library])
         manifest_only_digest = online_only_digest([manifest])
@@ -2281,7 +2294,7 @@ class Test2585BootstrapFallbackBudget:
             self._pad_scandir(cloud_patch, library, overflow=5)
             with monkeypatch.context() as patch:
                 attempts = _forbid_reads(patch, {manifest, unrelated_cloud, asset})
-                plan = estimate({"op": "ref/status", "params": params}, guard, manager)
+                plan = estimate({"op": "data/check", "params": params}, guard, manager)
                 assert plan["online_only_digest"] == expected_digest
                 assert plan["online_only_references"] == [library.name]
                 diagnostics = {
@@ -2312,7 +2325,7 @@ class Test2585BootstrapFallbackBudget:
                 assert "ann_vcf" not in unconfirmed_row["message"]
 
                 submission = manager.prepare_submission(
-                    find("ref/status"), params, guard
+                    find("data/check"), params, guard
                 )
                 assert submission.online_only == (manifest,)
                 assert submission.unconfirmed_references == (library,)
@@ -2343,7 +2356,7 @@ class Test2585BootstrapFallbackBudget:
 
                 job = Job(
                     id="interrupted-bootstrap",
-                    op="ref/status",
+                    op="data/check",
                     kind="job",
                     status="interrupted",
                     started=job_timestamp(),
@@ -2381,8 +2394,8 @@ class Test2585BootstrapFallbackBudget:
                     with pytest.raises(
                         api.CommandFailed, match=f"Make {asset.name} available"
                     ) as failed:
-                        api.ref.status(
-                            RefStatusParams(ref=library, verify_resource="bootstrap")
+                        api.data.check(
+                            DataCheckParams(dataset="bootstrap", ref=library)
                         )
                     assert isinstance(failed.value.__cause__, OnlineOnlyError)
                     assert attempts == []
@@ -2394,8 +2407,8 @@ class Test2585BootstrapFallbackBudget:
                 read_scope.limited_to(guard.allows),
                 execution_context.bound(server_job=True, approved_online_only=approved),
             ):
-                result = api.ref.status(
-                    RefStatusParams(ref=library, verify_resource="bootstrap")
+                result = api.data.check(
+                    DataCheckParams(dataset="bootstrap", ref=library)
                 )
             assert result.status == "ok"
             assert result.details["resource"] == "bootstrap"
@@ -2405,7 +2418,7 @@ class Test2585BootstrapFallbackBudget:
             _offline(cloud_patch, asset)
             self._pad_scandir(cloud_patch, library, overflow=5)
             local_plan = estimate(
-                {"op": "ref/status", "params": params}, guard, manager
+                {"op": "data/check", "params": params}, guard, manager
             )
             assert local_plan["online_only_references"] == []
             assert local_plan["online_only_digest"] == online_only_digest([asset])
@@ -2414,7 +2427,7 @@ class Test2585BootstrapFallbackBudget:
                 for row in local_plan["diagnostics"]
             )
             local_submission = manager.prepare_submission(
-                find("ref/status"), params, guard
+                find("data/check"), params, guard
             )
             local_approved = local_submission.require_admissible(
                 allow_online_only=True,
@@ -2426,8 +2439,8 @@ class Test2585BootstrapFallbackBudget:
                     server_job=True, approved_online_only=local_approved
                 ),
             ):
-                result = api.ref.status(
-                    RefStatusParams(ref=library, verify_resource="bootstrap")
+                result = api.data.check(
+                    DataCheckParams(dataset="bootstrap", ref=library)
                 )
             assert result.status == "ok"
             assert result.details["resource"] == "bootstrap"
@@ -2450,8 +2463,8 @@ class Test2585BootstrapFallbackBudget:
             _offline(scan_patch, manifest, asset)
             self._pad_scandir(scan_patch, library, overflow=0)
             submission = manager.prepare_submission(
-                find("ref/status"),
-                {"ref": str(library), "verify_resource": "bootstrap"},
+                find("data/check"),
+                {"dataset": "bootstrap", "ref": str(library)},
                 guard,
             )
         assert submission.online_only == (manifest,)
@@ -2481,15 +2494,15 @@ class Test2585BootstrapFallbackBudget:
             return real_scandir(path)
 
         guard = PathGuard([tmp_path])
-        params = {"ref": str(library), "verify_resource": "bootstrap"}
+        params = {"dataset": "bootstrap", "ref": str(library)}
         manager = estimate_adapter(config_path=tmp_path / "config.toml")
         with monkeypatch.context() as scan_patch:
             _offline(scan_patch, manifest, asset, unrelated)
             scan_patch.setattr(os, "scandir", blocked_scandir)
-            submission = manager.prepare_submission(find("ref/status"), params, guard)
+            submission = manager.prepare_submission(find("data/check"), params, guard)
             assert submission.online_only == (manifest,)
             assert submission.unconfirmed_references == (nested,)
-            plan = estimate({"op": "ref/status", "params": params}, guard, manager)
+            plan = estimate({"op": "data/check", "params": params}, guard, manager)
         assert plan["online_only_references"] == [nested.name]
         assert ("reference_unconfirmed", "ref", "warning", str(nested)) in {
             (row["code"], row["field"], row["severity"], row.get("path"))
@@ -2518,8 +2531,8 @@ class Test2585BootstrapFallbackBudget:
             )
             self._pad_scandir(scan_patch, library, overflow=5)
             submission = manager.prepare_submission(
-                find("ref/status"),
-                {"ref": str(library), "verify_resource": "bootstrap"},
+                find("data/check"),
+                {"dataset": "bootstrap", "ref": str(library)},
                 guard,
             )
         assert submission.online_only == ()
@@ -2640,8 +2653,8 @@ def test_ref_status_ybrowse_estimate_does_not_open_online_only_pointer(
     _assert_estimate_approval(
         tmp_path,
         monkeypatch,
-        "ref/status",
-        {"ref": str(tmp_path), "verify_resource": "ybrowse"},
+        "data/check",
+        {"dataset": "ybrowse", "ref": str(tmp_path)},
         clouds,
     )
     assert attempts == []
@@ -2650,7 +2663,7 @@ def test_ref_status_ybrowse_estimate_does_not_open_online_only_pointer(
 def test_vep_verify_review_discloses_candidates_under_online_only_manifest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    params = VepVerifyParams(vep_cache=tmp_path, engine="vep-rs")
+    params = DataCheckParams(dataset="vep", vep_cache=tmp_path, engine="vep-rs")
     version = params.version_dir()
     transcript = version / "transcripts" / "1" / "transcripts.json.gz"
     transcript.parent.mkdir(parents=True)
@@ -2663,7 +2676,7 @@ def test_vep_verify_review_discloses_candidates_under_online_only_manifest(
     _assert_estimate_approval(
         tmp_path,
         monkeypatch,
-        "vep/verify",
+        "data/check",
         json.loads(json.dumps(params.to_dict(), default=str)),
         {manifest, transcript},
     )
@@ -2695,7 +2708,7 @@ def test_clair3_review_discloses_weights_when_bam_header_is_online_only(
         "health/pgx",
         "methylation/regions",
         "clair3",
-        "vep/verify",
+        "data/check:vep",
     ],
 )
 def test_offline_rerun_review_discloses_checksum_read(
@@ -2706,7 +2719,7 @@ def test_offline_rerun_review_discloses_checksum_read(
     attempts = _forbid_reads(monkeypatch, {cloud})
     job = Job(
         id="interrupted-checksum",
-        op="call/small" if "caller" in params else op,
+        op="call/small" if "caller" in params else op.split(":", 1)[0],
         kind="job",
         status="interrupted",
         params=params,
@@ -2721,10 +2734,10 @@ def test_offline_rerun_review_discloses_checksum_read(
 def test_vep_rerun_review_keeps_cloud_and_public_download_approval_separate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    params, cloud = _review_case(tmp_path, monkeypatch, "vep/download")
+    params, cloud = _review_case(tmp_path, monkeypatch, "data/get:vep")
     job = Job(
         id="interrupted-vep",
-        op="vep/download",
+        op="data/get",
         kind="job",
         status="interrupted",
         started=job_timestamp(),
@@ -2856,14 +2869,26 @@ def test_library_bigwig_review_approval_includes_its_receipt(
 
 
 @pytest.mark.parametrize(
-    "op,names",
+    "op,raw_extra,names",
     [
-        ("ref/cadd", ("cadd_hg38.tsv.gz", "cadd_indel_hg38.tsv.gz")),
-        ("ref/gnomad", ("gnomad_hg38.vcf.bgz", "gnomad_hg19.vcf.bgz")),
+        (
+            "data/get",
+            {"dataset": "cadd"},
+            ("cadd_hg38.tsv.gz", "cadd_indel_hg38.tsv.gz"),
+        ),
+        (
+            "data/check",
+            {"dataset": "gnomad", "release": "2.1.1"},
+            ("gnomad_hg38.vcf.bgz", "gnomad_hg19.vcf.bgz"),
+        ),
     ],
 )
 def test_installed_annotation_review_includes_receipts_for_all_existing_indexes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, op: str, names: tuple[str, ...]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    op: str,
+    raw_extra: dict[str, Any],
+    names: tuple[str, ...],
 ) -> None:
     downloads = tmp_path / "downloads"
     downloads.mkdir()
@@ -2874,13 +2899,15 @@ def test_installed_annotation_review_includes_receipts_for_all_existing_indexes(
             path.write_bytes(path.name.encode())
             clouds.add(_retained_receipt(path))
     approved, _ = _assert_estimate_approval(
-        tmp_path, monkeypatch, op, {"ref": str(tmp_path)}, clouds
+        tmp_path, monkeypatch, op, {**raw_extra, "ref": str(tmp_path)}, clouds
     )
     with execution_context.bound(server_job=True, approved_online_only=approved):
-        if op == "ref/cadd":
+        if raw_extra["dataset"] == "cadd":
             assert annotation_resources.download_cadd(str(tmp_path))
         else:
-            run_gnomad(RefGnomadParams(ref=tmp_path))
+            check_gnomad(
+                DataCheckParams(dataset="gnomad", release="2.1.1", ref=tmp_path)
+            )
 
 
 @pytest.mark.parametrize("cloud_file", ["table", "receipt"])
@@ -2890,11 +2917,11 @@ def test_ref_gtex_late_online_only_refusal_never_downloads_or_replaces_track(
     table = gtex_data.path(str(tmp_path))
     receipt, _ = _write_gtex_track(table)
     original = {path: path.read_bytes() for path in (table, receipt)}
-    params = RefGtexParams(ref=tmp_path, download=True)
-    raw = {"ref": str(tmp_path), "download": True}
+    params = DataGetParams(dataset="gtex", ref=tmp_path)
+    raw = {"dataset": "gtex", "ref": str(tmp_path)}
     guard = PathGuard([tmp_path])
     manager = estimate_adapter(config_path=tmp_path / "config.toml")
-    admitted = manager.prepare_submission(find("ref/gtex"), raw, guard)
+    admitted = manager.prepare_submission(find("data/get"), raw, guard)
     approved = admitted.require_admissible()
     assert not approved
     cloud = receipt if cloud_file == "receipt" else table
@@ -2912,7 +2939,7 @@ def test_ref_gtex_late_online_only_refusal_never_downloads_or_replaces_track(
     ):
         run_gtex(params)
     approved, _ = _assert_estimate_approval(
-        tmp_path, monkeypatch, "ref/gtex", raw, {cloud}
+        tmp_path, monkeypatch, "data/get", raw, {cloud}
     )
     with execution_context.bound(server_job=True, approved_online_only=approved):
         run_gtex(params)
@@ -2923,8 +2950,12 @@ def test_ref_gtex_late_online_only_refusal_never_downloads_or_replaces_track(
 def test_vep_rs_review_approval_covers_table_resume_without_completion_marker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
 ) -> None:
-    request = VepDownloadParams(
-        vep_cache=tmp_path, engine="vep-rs", assembly="GRCh37", variations=False
+    request = DataGetParams(
+        dataset="vep",
+        vep_cache=tmp_path,
+        engine="vep-rs",
+        assembly="GRCh37",
+        variations=False,
     )
     dest = vep_rs.staging_dir(request) / "core_dumps" / f"transcript{suffix}"
     dest.parent.mkdir(parents=True)
@@ -2943,8 +2974,12 @@ def test_vep_rs_review_approval_covers_table_resume_without_completion_marker(
     approved, _ = _assert_estimate_approval(
         tmp_path,
         monkeypatch,
-        "vep/download",
-        json.loads(json.dumps(request.to_dict(), default=str)),
+        "data/get",
+        {
+            k: v
+            for k, v in json.loads(json.dumps(request.to_dict(), default=str)).items()
+            if k != "save_config"
+        },
         {source, state},
     )
     with execution_context.bound(server_job=True, approved_online_only=approved):

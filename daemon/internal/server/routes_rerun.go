@@ -87,7 +87,7 @@ func (st *rerunApprovalStore) put(app rerunApproval) (string, error) {
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", err
 	}
-	// Format as UUIDv4-style string matching randomUUID() in job-rerun.ts.
+	// Format as a lowercase UUIDv4 string.
 	raw[6] = (raw[6] & 0x0f) | 0x40
 	raw[8] = (raw[8] & 0x3f) | 0x80
 	ticket := fmt.Sprintf("%s-%s-%s-%s-%s",
@@ -289,7 +289,7 @@ func (s *Server) handleJobRerun(w http.ResponseWriter, r *http.Request, info req
 	stopWatch := context.AfterFunc(ws.ctx, cancel)
 	defer stopWatch()
 
-	// Serialize rerun with the job admission gate, matching job-server.ts.
+	// Serialize rerun with the job admission gate.
 	if ws.admissionGate != nil {
 		select {
 		case ws.admissionGate <- struct{}{}:

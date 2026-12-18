@@ -643,8 +643,8 @@ func PathID(path string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// FileGeneration computes the per-file generation hash matching library_snapshot.py:
-// hashlib.sha256(encoded_json([file["id"], stamp])).hexdigest().
+// FileGeneration computes the canonical per-file generation hash:
+// sha256(encoded_json([file.ID, stamp])).hexdigest().
 func FileGeneration(fileID string, stamp FileStamp) string {
 	raw := encodePythonCanonicalJSON([]any{fileID, stamp.PythonTuple()})
 	sum := sha256.Sum256(raw)
@@ -821,8 +821,7 @@ func SortFiles(files []LibraryFile) {
 	})
 }
 
-// SortPeople sorts people by case-insensitive display name then opaque ID,
-// matching combine_library() in library_snapshot.py.
+// SortPeople sorts people by case-insensitive display name then opaque ID.
 func SortPeople(people []LibraryPerson) {
 	sort.Slice(people, func(i, j int) bool {
 		na, nb := strings.ToLower(people[i].Name), strings.ToLower(people[j].Name)

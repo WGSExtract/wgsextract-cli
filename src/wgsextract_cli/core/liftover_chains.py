@@ -5,7 +5,7 @@ Ensembl's assembly-mapping chains (no restrictions on use) link NCBI36, GRCh37
 and GRCh38 in both directions; the bootstrap renames their contigs ``chr1`` ...
 ``chrM`` (``scripts/bootstrap_chains.py``). The T2T consortium's CHM13 v2.0
 chains (CC0) link CHM13 with GRCh37 and GRCh38. Nothing downloads a chain at
-run time: a missing one means the library needs ``wgsextract ref bootstrap``.
+run time: a missing one means the library needs ``wgsextract data get bootstrap``.
 Each is pinned by the SHA-256 of the copy the bootstrap ships.
 """
 
@@ -132,6 +132,6 @@ CHAINS: dict[tuple[str, str], ChainSource] = {
 }
 
 MISSING_CHAIN_HINT = (
-    "It ships with the reference bootstrap: run 'wgsextract ref bootstrap' "
+    "It ships with the reference bootstrap: run 'wgsextract data get bootstrap' "
     "(Reference page) to install or update it."
 )

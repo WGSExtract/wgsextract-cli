@@ -118,7 +118,7 @@ pixi run -e pacbio wgsextract call sv --pacbio
 
 ::: card
 ### vep
-Optional Ensembl VEP environment (`--engine ensembl`) for `annotate vep`. The default VEP engine (`vep-rs`) runs natively on Linux, macOS, and Windows with no extra environment (`wgsextract annotate vep --input calls.vcf.gz`); only the optional Ensembl Perl environment is unavailable on native Windows.
+Optional Ensembl VEP environment (`--engine ensembl`) for `annotate vep`, `data get vep`, and `data check vep`. The default VEP engine (`vep-rs`) runs natively on Linux, macOS, and Windows with no extra environment (`wgsextract annotate vep --input calls.vcf.gz`); only the optional Ensembl Perl environment is unavailable on native Windows.
 
 ```
 pixi run -e vep wgsextract annotate vep --input calls.vcf.gz --engine ensembl

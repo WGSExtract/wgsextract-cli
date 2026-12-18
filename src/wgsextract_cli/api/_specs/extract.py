@@ -74,7 +74,7 @@ class CallYParams(_ExtractParams):
     ybrowse: bool = param(
         False,
         help="Call installed, allele-annotated yBrowse SNP targets (GRCh38, or "
-        "GRCh37 after ref ybrowse --grch37; no downloads).",
+        "GRCh37 after data get ybrowse --grch37; no downloads).",
         action="store_true",
     )
     y_scope: str = _y_scope_param()

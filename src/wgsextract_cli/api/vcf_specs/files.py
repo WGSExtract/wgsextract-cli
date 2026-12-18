@@ -594,8 +594,19 @@ class CallImputeParams(Params):
     """Impute a GRCh38 sample from the 1000 Genomes 30x panel into
     ``imputed.vcf.gz``: low-coverage reads (``input``, GLIMPSE2), genotype-only
     VCF (``vcf_input``, Beagle 5), or microarray raw-data file (``raw_input``,
-    lifted to GRCh38, Beagle 5). Imputed sites carry INFO/IMP and low-GP sites
-    are FILTERed ``ImpLowConf``."""
+    lifted to GRCh38, Beagle 5).
+
+    Every imputed record carries INFO/IMP, the header a
+    ``##wgsextract_imputation`` line, and records whose most likely genotype
+    has GP below ``min_gp`` (GLIMPSE2: 0.9, Beagle: 0.95) are FILTERed
+    ``ImpLowConf``. Site INFO/DR2 is not a single-sample confidence measure:
+    ``min_info`` is an explicit opt-in site filter, meaningful only for
+    multi-sample cohorts. Install panel chromosomes with ``data get imputation``.
+
+    GLIMPSE2 runs ``threads`` chunks at once, one thread each, largest
+    first, as many as fit the memory available (or ``memory`` per chunk);
+    the output doesn't depend on how many.
+    """
 
     COMMAND = "call impute"
     UI_INPUT_ALTERNATIVES = (

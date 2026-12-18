@@ -10,7 +10,6 @@ import (
 )
 
 // InstalledTranscripts discovers and validates the installed RefSeq BED12 transcript model track.
-// Matches installedViewerTranscripts in gui/app/web/src/server/viewer-transcripts.ts.
 func InstalledTranscripts(ctx context.Context, fasta, referenceRoot string, checkOnlineOnly OnlineOnlyFunc) (*Transcripts, error) {
 	metadata, err := ReferenceMetadata(fasta)
 	if err != nil {
@@ -20,7 +19,7 @@ func InstalledTranscripts(ctx context.Context, fasta, referenceRoot string, chec
 }
 
 func installedTranscriptsWithMetadata(ctx context.Context, metadata *RefMetadata, referenceRoot string, checkOnlineOnly OnlineOnlyFunc) (*Transcripts, error) {
-	command := fmt.Sprintf("wgsextract ref gene-map --ref %s", ShellQuote(referenceRoot))
+	command := fmt.Sprintf("wgsextract data get gene-map --ref %s", ShellQuote(referenceRoot))
 	fileName := "transcripts"
 	notice := func(code string) *Transcripts {
 		return &Transcripts{

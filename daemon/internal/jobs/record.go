@@ -31,7 +31,7 @@ const (
 	RecordSchema = "wgsextract.job/1"
 	// MaxJobEvents matches MAX_JOB_EVENTS in src/wgsextract_cli/server/job_record.py.
 	MaxJobEvents = 1024
-	// CancelledExitCode matches CANCELLED_EXIT_CODE in src/wgsextract_cli/server/jobs.py (Ctrl-C).
+	// CancelledExitCode is the exit status recorded for cancelled jobs (128 + SIGINT).
 	CancelledExitCode = 130
 	// DefaultMaxLogBytes caps per-job log growth on disk to protect against runaway tool output.
 	DefaultMaxLogBytes int64 = 16 << 20 // 16 MiB
@@ -46,7 +46,7 @@ const (
 	RemoveSourceOp = "bam/remove-source"
 	// ReferenceRemovalOp matches REFERENCE_REMOVAL in src/wgsextract_cli/server/operations.py.
 	ReferenceRemovalOp = "ref/remove"
-	// ServerStoppedMessage matches SERVER_STOPPED in src/wgsextract_cli/server/jobs.py.
+	// ServerStoppedMessage is recorded on jobs interrupted by daemon shutdown or restart.
 	ServerStoppedMessage = "Stopped because WGS Extract shut down or restarted before the job finished. Run it again."
 
 	privateFileMode os.FileMode = 0o600
@@ -700,7 +700,7 @@ func (rec *JobRecord) Summary() JobSummary {
 }
 
 // Detail projects rec to JobDetail. When includeInputs is false (e.g. remote/unauthenticated reads),
-// local input paths, analysis_key, and origin.people are omitted to match job_api.py:list_jobs.
+// local input paths, analysis_key, and origin.people are omitted.
 func (rec *JobRecord) Detail(queue *JobQueue, includeInputs bool) JobDetail {
 	outputsLen := 0
 	warningsLen := 0
@@ -1114,31 +1114,7 @@ func SupportsStepResume(params map[string]any) bool {
 
 var (
 	downloadInstallers = map[string]struct{}{
-		"ref/aadr":                {},
-		"ref/alphamissense":       {},
-		"ref/ancestry":            {},
-		"ref/bootstrap":           {},
-		"ref/cadd":                {},
-		"ref/clinvar":             {},
-		"ref/dbsnp":               {},
-		"ref/gene-map":            {},
-		"ref/gerp":                {},
-		"ref/get":                 {},
-		"ref/gnomad-sv":           {},
-		"ref/imputation":          {},
-		"ref/pharmgkb":            {},
-		"ref/phylop":              {},
-		"ref/revel":               {},
-		"ref/somalier":            {},
-		"ref/spliceai":            {},
-		"vep/download":            {},
-	}
-	optInDownloadInstallers = map[string]struct{}{
-		"ref/acmg-data":  {},
-		"ref/cytobands":  {},
-		"ref/gnomad":     {},
-		"ref/gtex":       {},
-		"ref/regulatory": {},
+		"ref/get": {},
 	}
 	readsExtractPresets = map[string]struct{}{
 		"mt":       {},
@@ -1167,19 +1143,23 @@ func IsDownload(op string, params map[string]any) bool {
 	if _, ok := downloadInstallers[op]; ok {
 		return true
 	}
+	if op == "data/get" {
+		dataset := strParam(params, "dataset")
+		if dataset == "ybrowse" {
+			return !truthy(params["snapshot"]) && !truthy(params["grch37"])
+		}
+		if dataset == "regulatory" && truthy(params["bed"]) {
+			return false
+		}
+		if dataset == "microarray-targets" {
+			return false
+		}
+		return true
+	}
 	if op == "library/examples" {
 		if boolParam(params, "test_genome") {
 			return boolParam(params, "install")
 		}
-		return boolParam(params, "download")
-	}
-	if op == "ref/ybrowse" {
-		return !truthy(params["snapshot"]) && !truthy(params["grch37"])
-	}
-	if op == "ref/regulatory" && truthy(params["bed"]) {
-		return false
-	}
-	if _, ok := optInDownloadInstallers[op]; ok {
 		return boolParam(params, "download")
 	}
 	return false
@@ -1188,7 +1168,7 @@ func IsDownload(op string, params map[string]any) bool {
 // JobDeletesData reports whether op/params delete user or reference data, matching operations.py.
 func JobDeletesData(op string, params map[string]any) bool {
 	switch op {
-	case RemoveSourceOp, ReferenceRemovalOp, "vep/delete":
+	case RemoveSourceOp, ReferenceRemovalOp, "data/remove":
 		return true
 	}
 	if boolParam(params, "delete") {
@@ -1373,6 +1353,10 @@ func recipeSelector(op string, params map[string]any) string {
 	case "ref/check":
 		if boolParam(params, "count_ns") {
 			return "count-ns"
+		}
+	case "data/get", "data/check", "data/remove":
+		if ds := strParam(params, "dataset"); ds != "" {
+			return ds
 		}
 	}
 	return ""
@@ -2805,8 +2789,7 @@ func StreamJobLogRangeInRoot(
 	return streamNormalizedLog(f, end-start, dst, false)
 }
 
-// ReadJobLog reads a bounded tail snapshot of path with UTF-8 normalization,
-// matching read_job_log() in src/wgsextract_cli/server/job_logs.py.
+// ReadJobLog reads a bounded tail snapshot of path with UTF-8 normalization.
 func ReadJobLog(path string, tail int, maxBytes int64) ([]byte, bool, error) {
 	if tail < 0 || maxBytes < 0 {
 		return nil, false, &RequestError{

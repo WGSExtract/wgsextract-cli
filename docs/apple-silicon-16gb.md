@@ -70,7 +70,7 @@ Two passes ran every command family:
   - `health repeats`, `health hla` and `health cyp2d6` refuse it because its
     scaled reference is neither GRCh37 nor GRCh38;
   - `microarray` needs the hg38-to-hg19 liftover chain from the reference
-    library (`ref bootstrap`).
+    library (`data get bootstrap`).
 
   The other two were faults:
   - `reads convert --to fastq` was run without its required `--r1`/`--r2` (a test-script

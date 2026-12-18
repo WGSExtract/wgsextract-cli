@@ -25,6 +25,7 @@ export const extraFieldLabels: Readonly<Record<string, string>> = {
   count_ns: "next.data.field.count-ns",
   coverage: "next.data.field.coverage",
   cram_version: "next.data.recipe.cram-version",
+  dataset: "next.data.field.dataset",
   delete: "next.data.field.delete",
   delete_outputs: "next.data.field.delete-outputs",
   dense_sa: "next.data.field.dense-sa",

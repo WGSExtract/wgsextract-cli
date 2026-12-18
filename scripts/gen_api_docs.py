@@ -35,13 +35,13 @@ GROUPS = (
     api.methylation,
     api.microarray,
     api.ref,
+    api.data,
     api.sign,
     api.report,
     api.lookup,
     api.library,
     api.support,
     api.tools,
-    api.vep,
     api.dev,
 )
 RUNTIME = (api.ProgressEvent, api.ProgressCallback, api.CancelToken, api.CommandFailed)

@@ -331,7 +331,10 @@ $Reference = Join-Path $ReferenceWorkspace "reference"
 New-Item -ItemType Directory -Force -Path $Reference | Out-Null
 Copy-Item -LiteralPath (Join-Path (Split-Path $PSScriptRoot) "hg19-mini.ploidy.txt") `
     -Destination (Join-Path $Reference "ploidy.txt")
-$DaemonRunner = Join-Path $InstallDir "daemon\wgsextractd.exe"
+$DaemonRunner = Join-Path $InstallDir "wgsextractd.exe"
+if (-not (Test-Path -LiteralPath $DaemonRunner)) {
+    $DaemonRunner = Join-Path $InstallDir "daemon\wgsextractd.exe"
+}
 if (Test-Path -LiteralPath $DaemonRunner) {
     $ActionArgs = @($DaemonRunner,
         "test-bundle",

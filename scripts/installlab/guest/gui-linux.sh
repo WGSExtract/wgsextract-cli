@@ -117,9 +117,15 @@ app_actions() {
     fi
     reference_workspace=${USERS_ARGS:+$USERS_WORKSPACE}
     install_mini_genome_ploidy "${reference_workspace:-$WORKSPACE}" "$HERE" || return 1
-    if [ -x "$APP_DIR/daemon/wgsextractd" ]; then
+    daemon_bin=""
+    if [ -x "$(dirname "$APP_BIN")/wgsextractd" ]; then
+        daemon_bin="$(dirname "$APP_BIN")/wgsextractd"
+    elif [ -x "$APP_DIR/daemon/wgsextractd" ]; then
+        daemon_bin="$APP_DIR/daemon/wgsextractd"
+    fi
+    if [ -n "$daemon_bin" ]; then
         WGSEXTRACT_GUI_APP_DATA_NAME="${APP_DATA##*/}" \
-            GUI_FOR_CLI_APP_SUPPORT_NAME="$APP_ID" "$APP_DIR/daemon/wgsextractd" \
+            GUI_FOR_CLI_APP_SUPPORT_NAME="$APP_ID" "$daemon_bin" \
             test-bundle \
             --plan "$HERE/gui-plan.json" --workspace "$WORKSPACE" ${USERS_ARGS:+"$USERS_ARGS" "$USERS_WORKSPACE"} \
             --report "$R/bundle-report.json" --log "$R/bundle-test.log" \

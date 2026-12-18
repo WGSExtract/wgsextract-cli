@@ -212,6 +212,7 @@ def raw_managed_bcftools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pat
     monkeypatch.setenv("PIXI_EXE", str(pixi.exe))
     monkeypatch.setenv("PATH", str(pixi.host_bin))
     monkeypatch.delenv("PIXI_ENVIRONMENT_NAME", raising=False)
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "host-python"))
     return prefix / "bin"
 
 
