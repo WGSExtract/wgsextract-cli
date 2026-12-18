@@ -1506,3 +1506,42 @@ def test_2786_publish_issue_body_names_the_single_nightly_scope(
     assert len(bodies) == 1
     assert "Standing" not in bodies[0]
     assert "this nightly only (not a rolling rate): 1/3 (at least 33.33%" in bodies[0]
+
+
+@pytest.mark.parametrize("attribution", ["measured", "partial"])
+@pytest.mark.parametrize(
+    ("confirmed", "observed", "threshold", "trips"),
+    [
+        (1, 3, 0.3333, True),  # 0.33333... rounds to the threshold but exceeds it
+        (1, 6, 0.16669, False),  # 0.16666... rounds above the threshold but is below
+        (1, 20, 0.05, False),  # exactly at the threshold does not trip
+    ],
+)
+def test_2786_escape_rate_trips_on_the_unrounded_ratio(
+    attribution: str, confirmed: int, observed: int, threshold: float, trips: bool
+) -> None:
+    from scripts.ci_impact_backstop import escape_rate_summary
+
+    stats = escape_rate_summary(
+        confirmed, observed, threshold=threshold, attribution=attribution
+    )
+    assert stats["trip_kill_switch"] is trips
+    assert stats["escape_rate"] == round(confirmed / observed, 4)
+
+
+def test_2786_emit_undefined_rate_is_never_within_threshold(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from scripts.ci_impact_backstop import (
+        emit_escape_rate_summary,
+        escape_rate_summary,
+    )
+
+    summary = tmp_path / "summary.md"
+    line = emit_escape_rate_summary(escape_rate_summary(0, 0), summary=summary)
+
+    assert "within threshold" not in line
+    assert "within threshold" not in capsys.readouterr().out
+    markdown = summary.read_text(encoding="utf-8")
+    assert "| OK |" not in markdown
+    assert "UNATTRIBUTED (no observed failing test files)" in markdown

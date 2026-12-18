@@ -337,12 +337,14 @@ def escape_rate_summary(
         raise ValueError(f"unknown attribution state: {attribution!r}")
     if attribution == "unavailable" and confirmed_misses:
         raise ValueError("unavailable attribution cannot confirm misses")
-    rate = (
-        round(confirmed_misses / observed_failures, 4)
+    ratio = (
+        confirmed_misses / observed_failures
         if attribution != "unavailable" and observed_failures
         else None
     )
-    trip = rate is not None and rate > threshold
+    # Compare the exact ratio; only the reported value is rounded.
+    trip = ratio is not None and ratio > threshold
+    rate = round(ratio, 4) if ratio is not None else None
     return {
         "confirmed_misses": confirmed_misses,
         "observed_failures": observed_failures,
@@ -385,10 +387,16 @@ def emit_escape_rate_summary(
         print(line)
         print(f"::warning::{line}")
         status = f"TRIP KILL SWITCH (`{kill_switch}`)"
-    elif attribution == "unavailable":
-        line = f"{prefix} — unattributed: {reason or 'attribution did not run'}"
+    elif raw_rate is None:
+        if not reason:
+            reason = (
+                "no observed failing test files"
+                if not observed
+                else "attribution did not run"
+            )
+        line = f"{prefix} — unattributed: {reason}"
         print(line)
-        status = f"UNATTRIBUTED ({reason or 'attribution did not run'})"
+        status = f"UNATTRIBUTED ({reason})"
     elif attribution == "partial":
         line = f"{prefix} — partial attribution: {reason or 'attribution incomplete'}"
         print(line)
